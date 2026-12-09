@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -62,19 +63,13 @@ func IsUnclassifiedPendingTool(tc *state.ToolCallEntry) bool {
 }
 
 var toolSemanticIcons = map[string]*ui.SVG{
-	"read": icons.FileText, "write": icons.FilePlus, "edit": icons.FileCode, "ls": icons.FolderTree,
-	"glob": icons.Search, "grep": icons.Search, "recall": icons.Search,
-	"bash": icons.Terminal, "bash_output": icons.ListTodo, "bg_delivery": icons.Terminal,
-	"monitor": icons.Eye, "schedule_wakeup": icons.AlarmClock,
-	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat,
-	"skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
-	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain,
-	"lsp": icons.Code2, "symbol": icons.Code2, "skin_studio_theme": icons.Palette,
-	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText,
-	"read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders, "send_to_session": icons.Send,
-	"spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward,
-	"dismiss_task": icons.Undo2, "archive_session": icons.Archive,
-	"stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
+	"read": icons.FileText, "write": icons.FilePlus, "edit": icons.FileCode, "ls": icons.FolderTree, "glob": icons.Search, "grep": icons.Search, "recall": icons.Search,
+	"bash": icons.Terminal, "bash_output": icons.ListTodo, "bg_delivery": icons.Terminal, "monitor": icons.Eye, "schedule_wakeup": icons.AlarmClock,
+	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat, "skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
+	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain, "lsp": icons.Code2, "symbol": icons.Code2, "skin_studio_theme": icons.Palette,
+	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
+	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
+	"archive_session": icons.Archive, "stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
 }
 
 // ToolSemanticIcon 对齐旧 Plume tool-icons.tsx 的工具语义图标。
@@ -128,13 +123,6 @@ func ToolCategoryMerges(cat string) bool {
 	default:
 		return true
 	}
-}
-
-var fixedToolDisplayNames = map[string]string{
-	"read_main_chat": "翻看主会话", "control_main": "控制主会话", "send_to_session": "发给其他会话",
-	"spawn_session": "建议新会话", "hand_off_to_session": "移交给新会话", "dismiss_task": "撤回建议",
-	"archive_session": "归档会话", "stop_subagent": "停止子任务", "yield": "提交结果", "bg_delivery": "后台命令结束",
-	"guardian_review": "自动审批审查",
 }
 
 func toolDisplayNameFor(m locales.Messages, name string) string {
@@ -194,12 +182,11 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbAskUser()
 	case "submit_plan":
 		return m.ToolVerbSubmitPlan()
-	default:
-		if strings.HasPrefix(name, "mcp__") {
-			return m.ToolVerbMCPCall()
-		}
-		return name
 	}
+	if strings.HasPrefix(name, "mcp__") {
+		return m.ToolVerbMCPCall()
+	}
+	return name
 }
 
 type toolGroupSnap struct {
@@ -216,6 +203,16 @@ type toolGroupSnap struct {
 type indexedToolMember struct {
 	idx int
 	mb  state.ToolGroupMember
+}
+type toolRowsView struct {
+	total int
+	shown []indexedToolMember
+}
+type toolRowSnap struct {
+	live, running, expandable, expanded, waitingApproval bool
+	bgLiveJobID, statusMark, iconKey                     string
+	added, removed                                       int
+	lbl                                                  ToolCallLabel
 }
 
 func memberStableKey(item indexedToolMember) string {
@@ -279,7 +276,6 @@ func paneScopedKey(cp *state.ChatPane, name string) string {
 	}
 	return name
 }
-
 func paneSessionID(a *state.App, cp *state.ChatPane) string {
 	if cp != nil {
 		if a != nil && a.IsLegacyPrimaryPane(cp) {
@@ -292,14 +288,12 @@ func paneSessionID(a *state.App, cp *state.ChatPane) string {
 	}
 	return ""
 }
-
 func paneCollapsedApprovalPtr(a *state.App, cp *state.ChatPane) *string {
 	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
 		return &cp.CollapsedApprovalID
 	}
 	return &a.Overlays.CollapsedApprovalID
 }
-
 func clearPaneCollapsedApproval(a *state.App, id string) {
 	if a == nil || id == "" {
 		return
@@ -313,17 +307,13 @@ func clearPaneCollapsedApproval(a *state.App, id string) {
 		}
 	}
 }
-
 func focusPaneComposerInput(a *state.App, cp *state.ChatPane) {
 	if cp != nil && cp.Composer.InputHandle != (ui.Element{}) {
 		cp.Composer.InputHandle.Focus()
-		return
-	}
-	if a != nil && a.Composer.InputHandle != (ui.Element{}) {
+	} else if a != nil && a.Composer.InputHandle != (ui.Element{}) {
 		a.Composer.InputHandle.Focus()
 	}
 }
-
 func paneColumnHandle(a *state.App, cp *state.ChatPane) ui.Element {
 	if cp != nil && cp.PaneHandle != (ui.Element{}) {
 		return cp.PaneHandle
@@ -386,6 +376,17 @@ func buildAskReplyValues(ap *statewf.AskUserPayload, selected map[int]bool, cust
 	return statewf.AskUserReply{}, false
 }
 
+func planCommentKey(idx int, cm statewf.PlanComment) string {
+	return cmp.Or(cm.ID, fmt.Sprintf("i%d", idx))
+}
+func findPlanComment(comments []statewf.PlanComment, key string) (int, statewf.PlanComment, bool) {
+	for idx, cm := range comments {
+		if planCommentKey(idx, cm) == key {
+			return idx, cm, true
+		}
+	}
+	return -1, statewf.PlanComment{}, false
+}
 func collapseShrinkHeight(shown ui.Reader[float32], bodyEl ui.Element) float32 {
 	var h float32
 	if shown != nil {

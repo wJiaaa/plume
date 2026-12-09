@@ -2,6 +2,11 @@
 package dialog
 
 import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
 	"plume/internal/app/settings/models"
@@ -13,6 +18,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -62,8 +68,8 @@ type view struct {
 }
 
 // BuildSettingsOverlay 渲染主设置模态浮层壳与当前分组页。
-func BuildSettingsOverlay(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSettingsOverlay(p)
+func BuildSettingsOverlay(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSettingsOverlay()
 }
 
 // HasSettingsChildOverlay 报告设置弹窗上方是否存在未关闭的子浮层或弹窗。
@@ -82,8 +88,8 @@ func OpenPluginSettings(a *state.App, pluginID string) {
 }
 
 // BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。
-func BuildCommandsSettingsOverlays(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildCommandsSettingsOverlays(p)
+func BuildCommandsSettingsOverlays(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildCommandsSettingsOverlays()
 }
 
 // HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
@@ -93,8 +99,8 @@ func HasSettingsCommandsOverlay(a *state.App) bool {
 }
 
 // BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
-func BuildPersonalizationSettingsOverlays(a *state.App, p theme.Palette) {
-	(&view{App: a}).buildPersonalizationSettingsOverlays(p)
+func BuildPersonalizationSettingsOverlays(a *state.App) {
+	(&view{App: a}).buildPersonalizationSettingsOverlays()
 }
 
 // OpenScriptsSettings 打开设置弹窗并定位到「项目脚本」页（可选指定初始项目作用域）。
@@ -108,18 +114,18 @@ func OpenScriptEditor(a *state.App, projectID, scriptID string) {
 }
 
 // BuildScriptsSettingsOverlays 渲染项目脚本设置页的作用域菜单、480px 编辑弹窗与确认弹窗。
-func BuildScriptsSettingsOverlays(a *state.App, p theme.Palette) {
-	(&view{App: a}).buildScriptsSettingsOverlays(p)
+func BuildScriptsSettingsOverlays(a *state.App) {
+	(&view{App: a}).buildScriptsSettingsOverlays()
 }
 
 // BuildSetupStatusBar 渲染工作树初始化同步屏障期间位于输入框上方的等待状态条。
-func BuildSetupStatusBar(a *state.App, p theme.Palette) {
-	(&view{App: a}).buildSetupStatusBar(p)
+func BuildSetupStatusBar(a *state.App) {
+	(&view{App: a}).buildSetupStatusBar()
 }
 
 // BuildSettingsExtOverlays 渲染 Phase 6 钩子、网页搜索、索引库、默认模型、记忆与插件设置页的子浮层。
-func BuildSettingsExtOverlays(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildExtSettingsOverlays(p)
+func BuildSettingsExtOverlays(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildExtSettingsOverlays()
 }
 
 // RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
@@ -157,4 +163,197 @@ func CommandsSettingsActiveCWD(a *state.App) string {
 // RemoveCommandFromSettings 从设置命令页移出并删除指定磁盘命令。
 func RemoveCommandFromSettings(a *state.App, h *Host, cmd commands.DiskCommand, cwd string, m locales.Messages) {
 	(&view{App: a, host: h.orEmpty()}).removeCommandFromSettings(cmd, cwd, m)
+}
+
+func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string {
+	for _, group := range SettingsNavGroups {
+		for _, item := range group.Items {
+			if item.ID == id {
+				return item.Label(m)
+			}
+		}
+	}
+	return ""
+}
+
+func (a *view) settingsSectionTitle(m locales.Messages, id state.SettingsSectionID) string {
+	if name := settingsSectionName(m, id); name != "" {
+		return name
+	}
+	if pluginID, ok := strings.CutPrefix(string(id), externalSettingsSectionPrefix); ok && pluginID != "" {
+		if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found && entry.Title != "" {
+			return entry.Title
+		}
+		return pluginID
+	}
+	return ""
+}
+
+type settingsNavMetrics struct {
+	compact bool
+	tight   bool
+}
+
+func computeSettingsNavMetrics(winW float32) settingsNavMetrics {
+	return settingsNavMetrics{
+		compact: winW > 0 && winW < kit.CompactWindowWidth,
+		tight:   winW > 0 && winW < 960,
+	}
+}
+
+func settingsDialogBounds(winW, winH float32) (w, h float32) {
+	margin := float32(64)
+	switch {
+	case winW < 520:
+		margin = 16
+	case winW < 960:
+		margin = 24
+	}
+	w = min(winW-margin, float32(1280))
+	if minW := min(winW, float32(360)); w < minW {
+		w = minW
+	}
+	h = min(winH*0.85, float32(872))
+	if h < 400 {
+		h = max(winH-32, min(winH, float32(320)))
+	}
+	return w, h
+}
+
+type archivedProjectGroup struct {
+	key, label string
+	sessions   []session.Summary
+}
+
+type archivedFlatRow struct {
+	key, groupKey, label string
+	isHeader, first      bool
+	count                int
+	summary              session.Summary
+}
+
+type archivedViewData struct {
+	query         string
+	allCount      int
+	archived      []session.Summary
+	groups        []archivedProjectGroup
+	forceExpanded bool
+}
+
+func (a *view) resolveArchivedData(rawQuery string, m locales.Messages) archivedViewData {
+	if a.Settings.ArchivedProjectFilter != "" && a.Settings.ArchivedProjectFilter != archivedLooseGroupKey {
+		if pr, _ := a.FindProject(a.Settings.ArchivedProjectFilter); pr == nil {
+			a.Settings.ArchivedProjectFilter = ""
+		}
+	}
+	q := strings.ToLower(strings.TrimSpace(rawQuery))
+	allCount, archived := a.archivedSessionsCached(q, a.Settings.ArchivedProjectFilter)
+	return archivedViewData{
+		query: q, allCount: allCount, archived: archived,
+		groups:        a.buildArchivedGroups(archived, m),
+		forceExpanded: q != "" || a.Settings.ArchivedProjectFilter != "" || a.Settings.ArchivedSelectMode,
+	}
+}
+
+func (a *view) archivedSelectedIDs(archived []session.Summary) []string {
+	selectedIDs := make([]string, 0)
+	for _, sess := range archived {
+		if a.Settings.ArchivedSelected[sess.ID] {
+			selectedIDs = append(selectedIDs, sess.ID)
+		}
+	}
+	return selectedIDs
+}
+
+func (a *view) anyArchivedGroupCollapsed(groups []archivedProjectGroup) bool {
+	for _, g := range groups {
+		if !a.Settings.ArchivedExpandedGroups[g.key] {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *view) toggleArchivedSelected(sessionID string) {
+	if a.Settings.ArchivedSelected[sessionID] {
+		delete(a.Settings.ArchivedSelected, sessionID)
+	} else {
+		a.Settings.ArchivedSelected[sessionID] = true
+	}
+	a.Signals.Notify(kit.DomainSettings)
+}
+
+type archivedPalette struct {
+	r        ui.Reader[theme.Palette]
+	ink      func() s.Color
+	inkMuted func() s.Color
+	inkFaint func() s.Color
+	accent   func() s.Color
+	lineSoft func() s.Color
+	card     s.Attr
+}
+
+func newArchivedPalette() archivedPalette {
+	r := theme.Reader()
+	return archivedPalette{
+		r:        r,
+		ink:      theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }),
+		inkMuted: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }),
+		inkFaint: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }),
+		accent:   theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }),
+		lineSoft: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft }),
+		card: theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
+	}
+}
+
+func archivedReactiveBtn(key string, labelFn func() string, onClick func()) {
+	action.Button(action.ButtonSpec{Key: key, Tone: action.ToneOutline, Size: action.SizeMD, LabelFunc: labelFn, OnClick: onClick})
+}
+
+func isPluginSettingsSection(sec state.SettingsSectionID) bool {
+	if strings.HasPrefix(string(sec), externalSettingsSectionPrefix) {
+		return true
+	}
+	switch sec {
+	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage:
+		return true
+	}
+	return false
+}
+
+func (a *view) hasPluginSettingsChildOverlay() bool {
+	if a.RT == nil || a.RT.Plugins == nil {
+		return false
+	}
+	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
+		if soc.HasSettingsOverlay() {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *view) resetPluginSettingsOverlays() {
+	if a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
+		soc.ResetSettingsOverlays()
+	}
+}
+
+func (a *view) activePluginDetailName(m locales.Messages) string {
+	if a.Settings.SettingsSection != state.SecPlugins || a.RT == nil || a.RT.Plugins == nil {
+		return ""
+	}
+	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {
+		for _, item := range a.RT.Plugins.Catalog(m) {
+			if item.ID == selectedID && item.HasSettings {
+				return item.Name
+			}
+		}
+	}
+	return ""
 }

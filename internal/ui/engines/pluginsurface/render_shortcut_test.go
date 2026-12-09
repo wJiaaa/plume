@@ -53,8 +53,7 @@ func TestIconOnlyComposerItemVisibilityAndGesture(t *testing.T) {
 
 	var rendered bool
 	tester := ui.NewTester(func() {
-		p := testPalette(false)
-		rendered = st.BuildSlot(p, uischema.SlotComposerItem)
+		rendered = st.BuildSlot(uischema.SlotComposerItem)
 	}, 320, 64)
 	tester.Frame()
 	if !rendered {
@@ -133,7 +132,7 @@ func TestNativeSettingsShortcutSubmitOnChangeAndActionRow(t *testing.T) {
 		p := testPalette(false)
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			if !st.BuildNativeSettings(p, "com.plumeai.screenshot") {
+			if !st.BuildNativeSettings("com.plumeai.screenshot") {
 				t.Errorf("expected BuildNativeSettings to render")
 			}
 		})

@@ -28,13 +28,13 @@ func newSettingsTester(t *testing.T, h *uiTestHarness, darkSig *ui.Signal[bool])
 				s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
 			).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-					h.plugin.BuildSettingsBody(pal, m)
+					h.plugin.BuildSettingsBody(m)
 				})
 			})
 			ui.Dynamic(func() {
 				_ = h.app.Signals.Watch(kit.DomainOverlays)
 				if h.plugin.HasSettingsOverlay() {
-					h.plugin.BuildSettingsOverlays(pal, m)
+					h.plugin.BuildSettingsOverlays(m)
 				}
 			})
 		})

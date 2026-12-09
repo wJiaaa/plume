@@ -26,7 +26,7 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 	v := &view{App: a}
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			v.buildQuotePreviewPopover(p)
+			v.buildQuotePreviewPopover()
 		})
 	}, 640, 360)
 	tt.SetLocale("zh-Hans")
@@ -65,7 +65,7 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 	vSingle := &view{App: aSingle}
 	ttSingle := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			vSingle.buildQuotePreviewPopover(p)
+			vSingle.buildQuotePreviewPopover()
 		})
 	}, 640, 260)
 	ttSingle.SetLocale("zh-Hans")

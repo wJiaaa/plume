@@ -3,7 +3,6 @@ package composer
 
 import (
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
@@ -25,14 +24,12 @@ import (
 func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
 	return a.contextUsageForSession(a.CurrentID)
 }
-
 func (a *view) contextUsageForPane(pc paneComposer) (state.ContextUsageInfo, bool) {
 	if sid := pc.sid(); sid != "" || pc.isLegacy {
 		return a.contextUsageForSession(sid)
 	}
 	return state.ContextUsageInfo{}, false
 }
-
 func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo, bool) {
 	if sessionID == "" {
 		sessionID = a.CurrentID
@@ -159,22 +156,24 @@ func mergePostUsageDelta(segments []state.ContextSegment, extra int) []state.Con
 	return append(segments, state.ContextSegment{Key: "messages", Tokens: extra})
 }
 
-// buildContextRingTriggerFor 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
-func (a *view) buildContextRingTriggerFor(pc paneComposer, info state.ContextUsageInfo, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
-	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
-	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
-	disabled := pc.cp.Child.ComposerDisabled
-	hovered := ui.NewSignal(false)
+type ctxRingSnap struct {
+	show, warn           bool
+	ratio                float32
+	usedTok, winTok, pct int
+}
+
+// buildContextRingTriggerFor 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底，>=80% 切红；弧度与文案全响应式绑定 + Repaint。
+func (a *view) buildContextRingTriggerFor(pc paneComposer, snapMemo *ui.Memo[ctxRingSnap], pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
+	disabled, hovered := pc.cp.Child.ComposerDisabled, ui.NewSignal(false)
 	menuOpenHere := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID)
 	}
-	attrs := []s.Attr{s.Width(28), s.Height(28), s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center)}
+	attrs := []s.Attr{s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) })}
 	if disabled {
 		attrs = append(attrs, s.Opacity(0.45))
 	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Opacity(func() float32 {
+		attrs = append(attrs, s.Cursor(s.CursorPointer), theme.HoverOf(pal), s.Opacity(func() float32 {
 			if menuOpenHere() || hovered.Get() {
 				return 1.0
 			}
@@ -182,30 +181,31 @@ func (a *view) buildContextRingTriggerFor(pc paneComposer, info state.ContextUsa
 		}))
 	}
 	btn := ui.ButtonBase().Key(pc.scoped("ctx-meter-btn")).Style(attrs...).
-		Label(m.ChatContextUsageLabel()).Tooltip(tip).Disabled(disabled).
-		Ref(&pc.cp.ContextBtnHandle)
+		Label(func() string { return readMsgs().ChatContextUsageLabel() }).
+		Tooltip(func() string {
+			sn := snapMemo.Get()
+			return readMsgs().ChatContextUsageTooltip(sn.pct, kit.FormatTokens(sn.usedTok), kit.FormatTokens(sn.winTok))
+		}).Disabled(disabled).Ref(&pc.cp.ContextBtnHandle)
 	if pc.isLegacy {
 		btn.Ref(&a.Overlays.ContextBtnHandle)
 	}
-	if !disabled {
-		btn.OnHover(hovered.Set)
-	}
-
-	ratio := float32(min(max(info.Ratio, 0), 1))
-	trackCol, arcCol := p.Line, p.Accent
-	if info.Ratio >= 0.80 {
-		arcCol = p.Danger
-	}
+	ui.Watch(snapMemo.Get, func(_, _ ctxRingSnap) { btn.Repaint() })
+	theme.RepaintOn(btn, pal)
 	btn.Draw(func(painter *ui.Painter, r ui.Rect) {
+		cur, sn := pal.Peek(), snapMemo.Peek()
+		arcCol := cur.Accent
+		if sn.warn {
+			arcCol = cur.Danger
+		}
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		const radius, strokeW float32 = 5.25, 2.0 // 14px 视框内对应 Electron 24px 视框的 r=9、strokeWidth=3.4
-		painter.StrokePath(circleFromTop(cx, cy, radius), strokeW, trackCol)
-		if ratio > 0 {
-			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
+		const radius, strokeW float32 = 5.25, 2.0
+		painter.StrokePath(circleFromTop(cx, cy, radius), strokeW, cur.Line)
+		if sn.ratio > 0 {
+			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), sn.ratio)), strokeW, arcCol)
 		}
 	})
 	if !disabled {
-		btn.OnClick(func() {
+		btn.OnHover(hovered.Set).OnClick(func() {
 			open := !ui.Untrack(menuOpenHere)
 			a.CloseTransientPopovers()
 			a.Overlays.ContextMenuOpen = open
@@ -360,7 +360,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	}
 	return false
 }
-func (a *view) buildExternalComposerItemsFor(p theme.Palette, pc paneComposer, onWidth func(float32)) {
+func (a *view) buildExternalComposerItemsFor(pc paneComposer, onWidth func(float32)) {
 	if a == nil || pc.cp.Mode == pane.ModeChild {
 		if onWidth != nil {
 			onWidth(0)
@@ -372,7 +372,7 @@ func (a *view) buildExternalComposerItemsFor(p theme.Palette, pc paneComposer, o
 		ui.Dynamic(func() {
 			a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
 			if a.RT != nil && a.RT.Plugins != nil {
-				a.RT.Plugins.BuildComposerItems(p, pc.sid())
+				a.RT.Plugins.BuildComposerItems(pc.sid())
 			}
 		})
 	})
@@ -381,7 +381,7 @@ func (a *view) buildExternalComposerItemsFor(p theme.Palette, pc paneComposer, o
 		ui.Watch(func() float32 { return rowSize.Get().Width }, func(w, _ float32) { onWidth(w) })
 	}
 }
-func (a *view) buildExternalComposerHintFor(p theme.Palette, pc paneComposer) {
+func (a *view) buildExternalComposerHintFor(pc paneComposer) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
@@ -392,7 +392,7 @@ func (a *view) buildExternalComposerHintFor(p theme.Palette, pc paneComposer) {
 		ui.Column().Key(pc.scoped("composer-ext-hint")).Style(s.Width(s.Fill), s.Padding(0, 16, 6, 16)).Children(func() {
 			ui.Dynamic(func() {
 				a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
-				a.RT.Plugins.BuildComposerHint(p, pc.sid())
+				a.RT.Plugins.BuildComposerHint(pc.sid())
 			})
 		})
 	})

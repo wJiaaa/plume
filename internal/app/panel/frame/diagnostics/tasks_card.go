@@ -16,7 +16,6 @@ import (
 )
 
 func buildJobCard(
-	p theme.Palette,
 	st *statediag.JobsPanelState,
 	host TasksHost,
 	bridge *tasksBridge,
@@ -38,22 +37,26 @@ func buildJobCard(
 		return lit
 	}
 
+	pal := theme.Reader()
 	card := ui.Column().Key("diag-job-card-"+jobID).Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.BorderWidth(1), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) }),
 		s.Background(func() s.Color {
+			cur := pal.Get()
 			if isHighlighted() {
-				return p.AccentDim
+				return cur.AccentDim
 			}
-			return p.Card
+			return cur.Card
 		}),
 		s.BorderColor(func() s.Color {
+			cur := pal.Get()
 			if isHighlighted() {
-				return p.Accent
+				return cur.Accent
 			}
 			if bridge.selectedJobID.Get() == jobID {
-				return p.Line
+				return cur.Line
 			}
-			return p.LineSoft
+			return cur.LineSoft
 		}),
 	)
 
@@ -68,7 +71,7 @@ func buildJobCard(
 	}
 
 	card.Children(func() {
-		buildJobCardHeader(p, st, host, bridge, jobID, lookupJob, isExpanded, lbl, ic)
+		buildJobCardHeader(st, host, bridge, jobID, lookupJob, isExpanded, lbl, ic)
 
 		ui.Show(func() bool {
 			job, ok := lookupJob(jobID)
@@ -80,7 +83,7 @@ func buildJobCard(
 					return
 				}
 				if eps := st.EndpointsFor(job); len(eps) > 0 {
-					buildJobEndpoints(p, host, jobID, eps, lbl, ic)
+					buildJobEndpoints(host, jobID, eps, lbl, ic)
 				}
 			})
 		})
@@ -96,18 +99,17 @@ func buildJobCard(
 						return ""
 					}
 					return strings.TrimSpace(job.ErrText)
-				}).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+				}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
 			})
 		})
 
 		ui.Show(isExpanded, func() {
-			buildJobExpandedBody(p, st, host, bridge, jobID, lookupJob, lbl)
+			buildJobExpandedBody(st, host, bridge, jobID, lookupJob, lbl)
 		})
 	})
 }
 
 func buildJobCardHeader(
-	p theme.Palette,
 	st *statediag.JobsPanelState,
 	host TasksHost,
 	bridge *tasksBridge,
@@ -124,6 +126,8 @@ func buildJobCardHeader(
 		}
 		return title
 	}
+	pal := theme.Reader()
+	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	initJob, _ := peekJob(host, jobID)
 
 	ui.Row().Key("diag-job-head-"+jobID).Style(
@@ -132,9 +136,11 @@ func buildJobCardHeader(
 	).Children(func() {
 		toggle := ui.ButtonBase().Key("diag-job-toggle-"+jobID).Style(
 			s.Grow(1), s.MinWidth(0), s.MinHeight(theme.HeightForm),
-			s.Padding(theme.Space4, theme.Space8), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
-			theme.HoverAttr(p.Animating),
+			s.Padding(theme.Space4, theme.Space8), s.Cursor(s.CursorPointer),
+			s.Background(s.Transparent),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+			}),
 		).Label(func() string {
 			job, _ := lookupJob(jobID)
 			return jobTitle(job)
@@ -156,7 +162,7 @@ func buildJobCardHeader(
 		toggle.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Icon(ic.Chevron).Style(
-					s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true),
+					s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true),
 					s.Rotate(func() float32 {
 						if isExpanded() {
 							return 90
@@ -170,11 +176,12 @@ func buildJobCardHeader(
 				}).Style(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
 					s.TextColor(func() s.Color {
+						cur := pal.Get()
 						job, ok := lookupJob(jobID)
 						if ok && job.FinishedAt != nil {
-							return p.InkMuted
+							return cur.InkMuted
 						}
-						return p.Ink
+						return cur.Ink
 					}),
 					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
@@ -182,7 +189,7 @@ func buildJobCardHeader(
 					job, ok := lookupJob(jobID)
 					return ok && job.Kind == bgjobs.KindMonitor
 				}, func() {
-					display.Badge(p, display.BadgeSpec{Text: lbl.MonitorBadge, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: lbl.MonitorBadge, Tone: display.BadgeInfo})
 				})
 			})
 		})
@@ -214,7 +221,7 @@ func buildJobCardHeader(
 
 		ui.DynamicOn(phaseMemo.Get, func(ph headerPhase) {
 			if ph.ended {
-				display.Badge(p, display.BadgeSpec{
+				display.Badge(display.BadgeSpec{
 					Key:  "diag-job-outcome-" + jobID,
 					Text: ph.badge,
 					Tone: ph.tone,
@@ -231,21 +238,22 @@ func buildJobCardHeader(
 				return FormatElapsedSec(job.StartedAt, host.nowAt(bridge.tick.Get()))
 			}).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-				s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 			)
 
 			if ph.stopping {
-				display.Badge(p, display.BadgeSpec{Text: lbl.JobStopping, Tone: display.BadgeWarning})
-				killAttrs := []s.Attr{
+				display.Badge(display.BadgeSpec{Text: lbl.JobStopping, Tone: display.BadgeWarning})
+				ui.ButtonBase().Key("diag-job-kill-"+jobID).Style(
 					s.Width(theme.HeightSM), s.Height(theme.HeightSM),
-					s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center),
-					s.Background(p.Danger.Alpha(0.14)), theme.HoverAttr(p.Animating),
-				}
-				if !ph.busy {
-					killAttrs = append(killAttrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(p.Danger.Alpha(0.22))))
-				}
-				ui.ButtonBase().Key("diag-job-kill-" + jobID).Style(killAttrs...).
-					Label(lbl.ForceKill).Tooltip(lbl.ForceKill).Disabled(ph.busy).
+					s.Align(s.Center), s.Justify(s.Center),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						attrs := []s.Attr{s.Radius(cur.RSM), s.Background(cur.Danger.Alpha(0.14)), theme.HoverAttr(cur.Animating)}
+						if !ph.busy {
+							attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Danger.Alpha(0.22))))
+						}
+						return s.Of(attrs...)
+					}),
+				).Label(lbl.ForceKill).Tooltip(lbl.ForceKill).Disabled(ph.busy).
 					OnClick(func() {
 						if job, ok := peekJob(host, jobID); ok {
 							st.RequestForceKill(job)
@@ -253,28 +261,29 @@ func buildJobCardHeader(
 						}
 					}).
 					Children(func() {
-						ui.Icon(ic.ForceKill).Style(s.Width(13), s.Height(13), s.TextColor(p.Danger))
+						ui.Icon(ic.ForceKill).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
 					})
 				return
 			}
 
-			stopAttrs := []s.Attr{
+			ui.ButtonBase().Key("diag-job-stop-"+jobID).Style(
 				s.Width(theme.HeightSM), s.Height(theme.HeightSM),
-				s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center),
-				s.Background(p.Elevated), theme.HoverAttr(p.Animating),
-			}
-			if !ph.busy {
-				stopAttrs = append(stopAttrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)))
-			}
-			ui.ButtonBase().Key("diag-job-stop-" + jobID).Style(stopAttrs...).
-				Label(lbl.Stop).Tooltip(lbl.Stop).Disabled(ph.busy).
+				s.Align(s.Center), s.Justify(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					attrs := []s.Attr{s.Radius(cur.RSM), s.Background(cur.Elevated), theme.HoverAttr(cur.Animating)}
+					if !ph.busy {
+						attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover)))
+					}
+					return s.Of(attrs...)
+				}),
+			).Label(lbl.Stop).Tooltip(lbl.Stop).Disabled(ph.busy).
 				OnClick(func() {
 					if host.OnStopJob == nil {
 						return
 					}
 					st.BusyJobID = jobID
 					st.ActionError = ""
-					err := host.OnStopJob(host.SessionID, jobID, false)
+					err := host.OnStopJob(host.currentSessionID(), jobID, false)
 					st.BusyJobID = ""
 					if err != nil {
 						st.ActionError = err.Error()
@@ -282,20 +291,21 @@ func buildJobCardHeader(
 					bridge.syncFromState()
 				}).
 				Children(func() {
-					ui.Icon(ic.Stop).Style(s.Width(10), s.Height(10), s.TextColor(p.Ink))
+					ui.Icon(ic.Stop).Style(s.Width(10), s.Height(10), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })))
 				})
 		})
 	})
 }
 
 func buildJobEndpoints(
-	p theme.Palette,
 	host TasksHost,
 	jobID string,
 	eps []bgjobs.ServiceEndpoint,
 	lbl Labels,
 	ic Icons,
 ) {
+	pal := theme.Reader()
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key("diag-job-eps-"+jobID).Style(
 		s.Width(s.Fill), s.Padding(0, theme.Space10, theme.Space6, 32), s.Gap(theme.Space4),
 	).Children(func() {
@@ -311,40 +321,36 @@ func buildJobEndpoints(
 			}
 			rowKey := fmt.Sprintf("diag-job-ep-%s-%d", jobID, idx)
 			ui.Row().Key(rowKey).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-				chipAttrs := []s.Attr{
-					s.Height(theme.HeightXS), s.Padding(0, theme.Space8),
-					s.Radius(p.RSM), s.Align(s.Center), s.Background(p.Elevated),
-					theme.HoverAttr(p.Animating),
-				}
-				if ep.URL != "" {
-					chipAttrs = append(chipAttrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)))
-				}
-				chip := ui.ButtonBase().Key(rowKey + "-chip").Style(chipAttrs...).Label(addr)
+				chip := ui.ButtonBase().Key(rowKey+"-chip").Style(
+					s.Height(theme.HeightXS), s.Padding(0, theme.Space8), s.Align(s.Center),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						attrs := []s.Attr{s.Radius(cur.RSM), s.Background(cur.Elevated), theme.HoverAttr(cur.Animating)}
+						if ep.URL != "" {
+							attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover)))
+						}
+						return s.Of(attrs...)
+					}),
+				).Label(addr)
 				if ep.URL != "" {
 					chip.Tooltip(ep.URL).OnClick(func() {
 						if host.OnOpenURL != nil {
-							host.OnOpenURL(ep.URL, host.SessionID)
+							host.OnOpenURL(ep.URL, host.currentSessionID())
 						} else if host.OnOpenExternal != nil {
 							host.OnOpenExternal(ep.URL)
 						}
 					})
 				}
 				chip.Children(func() {
-					ui.Text(addr).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true))
+					ui.Text(addr).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
 				})
 
 				ui.Spacer()
 				if ep.URL != "" {
 					if host.OnOpenURL != nil {
-						action.IconButton(p, action.IconSpec{
-							Key:      rowKey + "-open",
-							Icon:     ic.OpenBuiltin,
-							Label:    lbl.OpenBuiltin,
-							Tooltip:  lbl.OpenBuiltin,
-							Size:     theme.HeightXS,
-							IconSize: 12,
-							Radius:   p.RSM,
-							OnClick:  func() { host.OnOpenURL(ep.URL, host.SessionID) },
+						action.IconButton(action.IconSpec{
+							Key: rowKey + "-open", Icon: ic.OpenBuiltin, Label: lbl.OpenBuiltin, Tooltip: lbl.OpenBuiltin,
+							Size: theme.HeightXS, IconSize: 12,
+							OnClick: func() { host.OnOpenURL(ep.URL, host.currentSessionID()) },
 						})
 					}
 					if host.OnOpenExternal != nil {
@@ -352,27 +358,16 @@ func buildJobEndpoints(
 						if host.OnOpenURL == nil {
 							extLabel = "在浏览器中打开"
 						}
-						action.IconButton(p, action.IconSpec{
-							Key:      rowKey + "-ext",
-							Icon:     ic.OpenSystem,
-							Label:    extLabel,
-							Tooltip:  extLabel,
-							Size:     theme.HeightXS,
-							IconSize: 12,
-							Radius:   p.RSM,
-							OnClick:  func() { host.OnOpenExternal(ep.URL) },
+						action.IconButton(action.IconSpec{
+							Key: rowKey + "-ext", Icon: ic.OpenSystem, Label: extLabel, Tooltip: extLabel,
+							Size: theme.HeightXS, IconSize: 12,
+							OnClick: func() { host.OnOpenExternal(ep.URL) },
 						})
 					}
 				}
-				action.CopyButton(p, action.CopySpec{
-					Key:      rowKey + "-copy",
-					Label:    lbl.CopyURL,
-					Tooltip:  lbl.CopyURL,
-					Text:     copyVal,
-					Size:     theme.HeightXS,
-					IconSize: 12,
-					Radius:   p.RSM,
-					OnWrite:  host.OnCopyText,
+				action.CopyButton(action.CopySpec{
+					Key: rowKey + "-copy", Label: lbl.CopyURL, Tooltip: lbl.CopyURL, Text: copyVal,
+					Size: theme.HeightXS, IconSize: 12, OnWrite: host.OnCopyText,
 				})
 			})
 		}

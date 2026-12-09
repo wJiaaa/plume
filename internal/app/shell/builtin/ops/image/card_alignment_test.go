@@ -17,7 +17,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/ui/tokens/theme"
 )
 
 func makeCardTestBitmap(t *testing.T, w, h int, col color.NRGBA) (*ui.Bitmap, []byte) {
@@ -73,7 +72,6 @@ func TestCardGeneratingMultiCanvasProgressAndRetryCaption(t *testing.T) {
 	app := &state.App{DataDir: t.TempDir()}
 	plg := New(app, nil)
 	plg.enabled.Store(true)
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 
 	startedAt := time.Now().Add(-15 * time.Second).UnixMilli()
@@ -103,7 +101,7 @@ func TestCardGeneratingMultiCanvasProgressAndRetryCaption(t *testing.T) {
 				if retrying.Get() {
 					live += string(retryBytes) + "\n"
 				}
-				plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+				plg.BuildToolCard(m, stateplugins.ToolCardReq{
 					CallID:     "call-gen",
 					ToolName:   domain.ToolName,
 					Done:       false,
@@ -196,19 +194,18 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 		ErrorInfo: &domain.ErrorInfo{Hint: domain.ErrorHintBilling, RetryAfterMs: 12 * 60_000, Detail: "quota raw detail"},
 	})
 
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	fallbackBuilt := false
 
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(16)).Children(func() {
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "c-single-partial", ToolName: domain.ToolName, Done: true, Details: detSingleBytes, Width: 880,
 			})
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "c-quota", ToolName: domain.ToolName, Done: true, IsError: true, Details: detQuotaBytes, Width: 880,
 			})
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "c-fallback", ToolName: domain.ToolName, Done: true, IsError: true, Result: "generic error", Width: 880,
 				BuildFallback: func() { fallbackBuilt = true },
 			})
@@ -267,7 +264,7 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	// 验证多图点击灯箱携带完整图集与点击索引，且定位闪烁不改变图片位置（零抖动）
 	multiTester := ui.NewTester(func() {
 		ui.Column().Key("mroot").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "c-multi", ToolName: domain.ToolName, Done: true, Details: detMultiBytes, Width: 880,
 			})
 		})
@@ -298,7 +295,7 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	app.Overlays.Lightbox = nil
 	popTester := ui.NewTester(func() {
 		ui.Column().Key("proot").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				PaneID: "popout:s1", CallID: "c-pop", ToolName: domain.ToolName, Done: true, Details: detMultiBytes, Width: 880,
 			})
 		})

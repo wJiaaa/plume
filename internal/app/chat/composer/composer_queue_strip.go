@@ -2,8 +2,10 @@
 package composer
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,7 +37,7 @@ type Host struct {
 	Tools     *chattools.Host
 	Cards     *cards.Host
 
-	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar   func(p theme.Palette)
+	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar   func()
 	EffectivePermissionLabelFor                                               func(m locales.Messages, cwd string) string
 	AddAttachmentsFromDialogFor                                               func(cp *pane.ChatPane)
 	AddAttachmentsFromDialog, OpenCommandsSettings                            func()
@@ -68,69 +70,79 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
+type queueRowSnap struct {
+	exists, steered, sortable, running bool
+	idx, steeredCount                  int
+	preview, text                      string
+}
+
 // buildQueueStripFor 复刻现代极简排队卡片：独立圆角浮层白卡 + 可折叠顶栏 + 极净消息列表与 1.0 OnPointer 拖拽排序。
-func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer, p theme.Palette) {
-	m, reduced := locales.In(ui.Current().Locale()), a.ReduceMotion() || p.Reduced
+func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
+	c, pal := ui.Current(), theme.Reader()
+	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
+	inkMutedCol, inkFaintCol := palMuted(pal), palFaint(pal)
 	openSig, dragRev := ui.NewSignal(true), ui.NewSignal(0)
 	bumpDrag := func() { dragRev.Set(dragRev.Peek() + 1) }
 
-	strip := ui.Column().Key(pc.scoped("queue-strip")).Style(
-		s.Width(s.Fill), s.Padding(8, 12, 8, 14), s.Gap(2), s.Radius(p.RCard),
-		s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-		s.Shadow(s.BoxShadow{Y: 3, Blur: 12, Spread: -5, Color: s.RGBA(0, 0, 0, kit.LerpFloat32(0.06, 0.28, p.DarkMix))}),
-		theme.MotionAttr(motion.CollapseSpec()),
-	).Role(ui.RoleList).Label(m.ChatQueueListLabel())
-	strip.Children(func() {
-		head := ui.ButtonBase().Key(pc.scoped("queue-head")).Style(
-			s.Width(s.Fill), s.Height(26), s.Padding(0, 2), s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating),
-		).Label(func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainComposer)
-			return fmt.Sprintf("%s (%d)", m.ChatQueueListLabel(), len(view.Queue))
-		}).Expanded(openSig).OnClick(func() { openSig.Set(!openSig.Peek()) })
-		head.Children(func() {
+	// 排队 ID 列表用 slices.Equal 短路：流式吐 token 期间队列 ID 列表未变时零重建、零 OnCleanup、不断拖拽。
+	queueIDsMemo := ui.NewMemoFunc(func() []string {
+		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		ids := make([]string, len(view.Queue))
+		for i, it := range view.Queue {
+			ids[i] = it.ID
+		}
+		return ids
+	}, slices.Equal)
+	ui.Watch(func() uint64 {
+		var h uint64 = 1
+		for _, id := range queueIDsMemo.Get() {
+			h = kit.FnvMixString(h, id)
+		}
+		return h
+	}, func(_, _ uint64) {
+		if view.QueueDragging && (len(view.Queue)-countSteeredQueueItems(view.Queue) <= 1 || !queueHasDragTarget(view)) {
+			resetQueueDrag(view)
+			bumpDrag()
+		}
+	})
+
+	ui.Column().Key(pc.scoped("queue-strip")).Style(
+		s.Width(s.Fill), s.Padding(8, 12, 8, 14), s.Gap(2), s.BorderWidth(1), s.Overflow(s.Clip), theme.MotionAttr(motion.CollapseSpec()),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineSoft), s.Shadow(s.BoxShadow{Y: 3, Blur: 12, Spread: -5, Color: s.RGBA(0, 0, 0, kit.LerpFloat32(0.06, 0.28, cur.DarkMix))}))
+		}),
+	).Role(ui.RoleList).Label(func() string { return readMsgs().ChatQueueListLabel() }).Children(func() {
+		ui.ButtonBase().Key(pc.scoped("queue-head")).Style(
+			s.Width(s.Fill), s.Height(26), s.Padding(0, 2), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverOf(pal),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
+		).Label(func() string { return fmt.Sprintf("%s (%d)", readMsgs().ChatQueueListLabel(), len(queueIDsMemo.Get())) }).
+			Expanded(openSig).OnClick(func() { openSig.Set(!openSig.Peek()) }).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
-				ui.Text(m.ChatQueueListLabel()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
-				ui.Box().Style(s.Padding(1, 7), s.Radius(p.RPill), s.Background(p.CardHover), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(func() string {
-						a.watchDomains(kit.DomainChat, kit.DomainComposer)
-						return fmt.Sprintf("%d", len(view.Queue))
-					}).
-						Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.SingleLine(true))
+				ui.Text(func() string { return readMsgs().ChatQueueListLabel() }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.SingleLine(true), s.NoShrink(true))
+				ui.Box().Style(s.Padding(1, 7), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RPill), s.Background(cur.CardHover)) })).Children(func() {
+					ui.Text(func() string { return fmt.Sprintf("%d", len(queueIDsMemo.Get())) }).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true))
 				})
 				ui.Text(func() string {
 					a.watchDomains(kit.DomainChat)
 					if view.Cancel != nil {
-						return m.ChatQueueWaitingStatus()
+						return readMsgs().ChatQueueWaitingStatus()
 					}
-					return m.ChatQueuePausedStatus()
-				}).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				anim.RotatingDropdownChevron(openSig, 13, p.IconMuted, reduced)
+					return readMsgs().ChatQueuePausedStatus()
+				}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaintCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				anim.RotatingDropdownChevron(openSig, 13, palIconMuted(pal), ui.Untrack(readRed))
 			})
 		})
-		anim.PlumeCollapse(pc.scoped("queue-list-body"), openSig, reduced, func() {
+		anim.PlumeCollapseDynamic(pc.scoped("queue-list-body"), openSig, readRed, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(1)).Children(func() {
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainPlugins)
-					running, nowTip := view.Cancel != nil, m.ChatQueueSendNow()
-					if running {
-						nowTip = m.ChatQueueSendNowBusyTooltip()
-					}
-					steeredCount := countSteeredQueueItems(view.Queue)
-					normalSortable := len(view.Queue)-steeredCount > 1
-					if view.QueueDragging && (!normalSortable || !queueHasDragTarget(view)) {
-						resetQueueDrag(view)
-					}
-					for idx, item := range view.Queue {
-						a.buildQueueItemRow(view, pc, idx, item, steeredCount, normalSortable, running, nowTip, m, p, reduced, dragRev, bumpDrag)
-					}
+				ui.For(queueIDsMemo, func(id string) string { return id }, func(itemID string) {
+					a.buildQueueItemRow(view, pc, itemID, pal, readRed, readMsgs, dragRev, bumpDrag)
 				})
 			})
 		})
 	})
 }
 
-func countSteeredQueueItems(items []session.QueueItem) int {
-	n := 0
+func countSteeredQueueItems(items []session.QueueItem) (n int) {
 	for _, it := range items {
 		if it.Steered {
 			n++
@@ -138,16 +150,11 @@ func countSteeredQueueItems(items []session.QueueItem) int {
 	}
 	return n
 }
-
 func resetQueueDrag(view *state.SessionView) {
 	view.QueueDragging, view.QueueDragID, view.QueueDragDeltaY = false, "", 0
 }
-
 func queueItemPreview(q session.QueueItem, m locales.Messages) string {
-	preview := strings.TrimSpace(q.Preview)
-	if preview == "" {
-		preview = strings.TrimSpace(q.DisplayText)
-	}
+	preview := cmp.Or(strings.TrimSpace(q.Preview), strings.TrimSpace(q.DisplayText))
 	if preview == "" {
 		clean, _ := nativeui.StripInterfaceValues(q.Text)
 		preview = strings.TrimSpace(clean)
@@ -156,59 +163,64 @@ func queueItemPreview(q session.QueueItem, m locales.Messages) string {
 		preview = preview[:nl]
 	}
 	if preview == "" && len(q.Attachments) > 0 {
-		preview = m.ChatQueueAttachmentsPreview(len(q.Attachments))
+		return m.ChatQueueAttachmentsPreview(len(q.Attachments))
 	}
 	return preview
 }
-
 func queueRowDragOffset(view *state.SessionView, idx int, steered bool, rowH float32) float32 {
 	if !view.QueueDragging || steered {
 		return 0
 	}
-	switch {
-	case idx == view.QueueDragFrom:
+	if idx == view.QueueDragFrom {
 		return view.QueueDragDeltaY
-	case view.QueueDragFrom < view.QueueDragTo && idx > view.QueueDragFrom && idx <= view.QueueDragTo:
+	}
+	if view.QueueDragFrom < view.QueueDragTo && idx > view.QueueDragFrom && idx <= view.QueueDragTo {
 		return -rowH
-	case view.QueueDragFrom > view.QueueDragTo && idx >= view.QueueDragTo && idx < view.QueueDragFrom:
+	}
+	if view.QueueDragFrom > view.QueueDragTo && idx >= view.QueueDragTo && idx < view.QueueDragFrom {
 		return rowH
-	default:
-		return 0
 	}
+	return 0
 }
-
-func (a *view) buildQueueItemRow(view *state.SessionView, pc paneComposer, idx int, q session.QueueItem, steeredCount int, normalSortable, running bool, nowTip string, m locales.Messages, p theme.Palette, reduced bool, dragRev *ui.Signal[int], bumpDrag func()) {
+func (a *view) buildQueueItemRow(view *state.SessionView, pc paneComposer, itemID string, pal ui.Reader[theme.Palette], readRed func() bool, readMsgs func() locales.Messages, dragRev *ui.Signal[int], bumpDrag func()) {
 	const rowH float32 = 32
-	rowSortable := normalSortable && !q.Steered
-	preview := queueItemPreview(q, m)
+	snapMemo := ui.NewMemo(func() queueRowSnap {
+		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		steeredCount := countSteeredQueueItems(view.Queue)
+		normalSortable := len(view.Queue)-steeredCount > 1
+		for idx, q := range view.Queue {
+			if q.ID == itemID {
+				return queueRowSnap{true, q.Steered, normalSortable && !q.Steered, view.Cancel != nil, idx, steeredCount, queueItemPreview(q, readMsgs()), q.Text}
+			}
+		}
+		return queueRowSnap{}
+	})
 	rowHovered := ui.NewSignal(false)
-	draggingThis := func() bool {
-		_ = dragRev.Get()
-		return view.QueueDragging && view.QueueDragID == q.ID
-	}
+	draggingThis := func() bool { _ = dragRev.Get(); return view.QueueDragging && view.QueueDragID == itemID }
 	shiftAnim := anim.AnimateToOrJump(func() float32 {
 		_ = dragRev.Get()
-		if view.QueueDragging && view.QueueDragID == q.ID {
+		sn := snapMemo.Get()
+		if !sn.exists || (view.QueueDragging && view.QueueDragID == itemID) {
 			return 0
 		}
-		return queueRowDragOffset(view, idx, q.Steered, rowH)
-	}, ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut}, func() bool { return reduced })
-
-	row := ui.Row().Key(pc.scoped("qitem-"+q.ID)).Style(
-		s.Width(s.Fill), s.Height(rowH), s.Padding(0, 2), s.Radius(p.RSM), s.Align(s.Center), s.Gap(8),
-		theme.HoverAttr(p.Animating),
-		s.Dynamic(func() s.Attr {
+		return queueRowDragOffset(view, sn.idx, sn.steered, rowH)
+	}, ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut}, readRed)
+	row := ui.Row().Key(pc.scoped("qitem-"+itemID)).Style(
+		s.Width(s.Fill), s.Height(rowH), s.Padding(0, 2), s.Align(s.Center), s.Gap(8), theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			if draggingThis() {
-				return s.Of(s.Background(p.CardHover), s.ZIndex(2))
+				return s.Of(s.Radius(cur.RSM), s.Background(cur.CardHover), s.ZIndex(2))
 			}
+			bg := s.Transparent
 			if rowHovered.Get() {
-				return s.Background(p.CardHover)
+				bg = cur.CardHover
 			}
-			return s.Background(s.Transparent)
+			return s.Of(s.Radius(cur.RSM), s.Background(bg))
 		}),
 		ui.LivePose(func() s.Transform {
 			if draggingThis() {
-				return s.Transform{Y: queueRowDragOffset(view, idx, q.Steered, rowH)}
+				sn := snapMemo.Get()
+				return s.Transform{Y: queueRowDragOffset(view, sn.idx, sn.steered, rowH)}
 			}
 			if y := shiftAnim.Get(); y != 0 {
 				return s.Transform{Y: y}
@@ -216,41 +228,34 @@ func (a *view) buildQueueItemRow(view *state.SessionView, pc paneComposer, idx i
 			return s.Transform{}
 		}),
 	).OnHover(rowHovered.Set)
-
-	bindDrag := func(el ui.Element) {
-		if rowSortable {
-			a.bindQueueRowDrag(el, view, idx, q.ID, steeredCount, rowH, bumpDrag)
-		}
-	}
+	bindDrag := func(el ui.Element) { a.bindQueueRowDrag(el, view, itemID, snapMemo, rowH, bumpDrag) }
 	row.Children(func() {
-		if rowSortable {
-			ui.Show(func() bool { return rowHovered.Get() || draggingThis() }, func() {
-				gripHovered := ui.NewSignal(false)
-				grip := ui.ButtonBase().Key(pc.scoped("qgrip-"+q.ID)).Style(s.Width(14), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab)).
-					Label(m.ChatQueueDragTooltip()).Tooltip(m.ChatQueueDragTooltip()).OnHover(gripHovered.Set)
-				grip.Children(func() {
-					ui.Icon(icons.GripVertical).Style(s.Width(12.5), s.Height(12.5), s.TextColor(func() s.Color {
-						if gripHovered.Get() {
-							return p.Ink
-						}
-						return p.IconMuted
-					}))
-				})
-				bindDrag(grip)
+		ui.Show(func() bool { return snapMemo.Get().sortable && (rowHovered.Get() || draggingThis()) }, func() {
+			gripHovered := ui.NewSignal(false)
+			grip := ui.ButtonBase().Key(pc.scoped("qgrip-"+itemID)).Style(s.Width(14), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab)).
+				Label(func() string { return readMsgs().ChatQueueDragTooltip() }).Tooltip(func() string { return readMsgs().ChatQueueDragTooltip() }).OnHover(gripHovered.Set)
+			grip.Children(func() {
+				ui.Icon(icons.GripVertical).Style(s.Width(12.5), s.Height(12.5), s.TextColor(func() s.Color {
+					if gripHovered.Get() {
+						return pal.Get().Ink
+					}
+					return pal.Get().IconMuted
+				}))
 			})
-		}
-		if q.Steered {
-			ui.Row().Key(pc.scoped("qsteer-badge-"+q.ID)).Style(s.NoShrink(true), s.Padding(2, 6), s.Radius(p.RPill), s.Background(p.Accent.Alpha(0.14)), s.Align(s.Center)).Children(func() {
-				ui.Text(m.QueueSteerBadge()).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true))
+			bindDrag(grip)
+		})
+		ui.Show(func() bool { return snapMemo.Get().steered }, func() {
+			ui.Row().Key(pc.scoped("qsteer-badge-"+itemID)).Style(s.NoShrink(true), s.Padding(2, 6), s.Align(s.Center), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RPill), s.Background(cur.Accent.Alpha(0.14))) })).Children(func() {
+				ui.Text(func() string { return readMsgs().QueueSteerBadge() }).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palAccent(pal)), s.SingleLine(true))
 			})
-		}
-		ui.Text(preview).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-		a.buildQueueRowActions(view, pc, q, running, nowTip, m, p)
+		})
+		ui.Text(func() string { return snapMemo.Get().preview }).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		a.buildQueueRowActions(view, pc, itemID, snapMemo, readMsgs, pal)
 	})
 	bindDrag(row)
 }
 
-func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, idx int, itemID string, steeredCount int, rowH float32, bumpDrag func()) {
+func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, itemID string, snapMemo *ui.Memo[queueRowSnap], rowH float32, bumpDrag func()) {
 	const dragThreshold float32 = 4
 	clearDrag := func(notify bool) {
 		if view.QueueDragID == itemID {
@@ -262,17 +267,17 @@ func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, idx int,
 		}
 	}
 	el.OnPointer(func(ev ui.PointerEvent) {
+		sn := snapMemo.Peek()
 		switch ev.Kind {
 		case ui.PointerPress:
-			if ev.Button == 0 {
-				view.QueueDragID, view.QueueDragFrom, view.QueueDragTo = itemID, idx, idx
-				view.QueueDragStartY, view.QueueDragDeltaY, view.QueueDragging = ev.Window.Y, 0, false
+			if ev.Button == 0 && sn.sortable {
+				view.QueueDragID, view.QueueDragFrom, view.QueueDragTo, view.QueueDragStartY, view.QueueDragDeltaY, view.QueueDragging = itemID, sn.idx, sn.idx, ev.Window.Y, 0, false
 			}
 		case ui.PointerMove:
 			if view.QueueDragID != itemID {
 				return
 			}
-			if view.QueueDragFrom != idx {
+			if !sn.sortable || view.QueueDragFrom != sn.idx {
 				clearDrag(true)
 				return
 			}
@@ -283,9 +288,9 @@ func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, idx int,
 			if !view.QueueDragging {
 				return
 			}
-			minDelta, maxDelta := -float32(view.QueueDragFrom-steeredCount)*rowH, float32(len(view.Queue)-1-view.QueueDragFrom)*rowH
+			minDelta, maxDelta := -float32(view.QueueDragFrom-sn.steeredCount)*rowH, float32(len(view.Queue)-1-view.QueueDragFrom)*rowH
 			view.QueueDragDeltaY = min(max(rawDY, minDelta), maxDelta)
-			view.QueueDragTo = min(max(view.QueueDragFrom+int(math.Round(float64(view.QueueDragDeltaY/rowH))), steeredCount), len(view.Queue)-1)
+			view.QueueDragTo = min(max(view.QueueDragFrom+int(math.Round(float64(view.QueueDragDeltaY/rowH))), sn.steeredCount), len(view.Queue)-1)
 			bumpDrag()
 		case ui.PointerRelease:
 			if view.QueueDragID != itemID {
@@ -295,7 +300,7 @@ func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, idx int,
 			resetQueueDrag(view)
 			if dragging {
 				bumpDrag()
-				if from != to && from >= steeredCount && from < len(view.Queue) && a.host.MoveQueueItem != nil {
+				if from != to && from >= sn.steeredCount && from < len(view.Queue) && a.host.MoveQueueItem != nil {
 					a.host.MoveQueueItem(view, itemID, to-from)
 					a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 				}
@@ -311,89 +316,84 @@ func (a *view) bindQueueRowDrag(el ui.Element, view *state.SessionView, idx int,
 		}
 	}
 	el.OnShortcut(0, ui.KeyUp, func() {
-		if idx > steeredCount {
+		if sn := snapMemo.Peek(); sn.sortable && sn.idx > sn.steeredCount {
 			moveBy(-1)
 		}
 	}).OnShortcut(0, ui.KeyDown, func() {
-		if idx+1 < len(view.Queue) {
+		if sn := snapMemo.Peek(); sn.sortable && sn.idx+1 < len(view.Queue) {
 			moveBy(1)
 		}
 	})
 	ui.OnCleanup(func() { clearDrag(false) })
 }
 
-func (a *view) buildQueueRowActions(view *state.SessionView, pc paneComposer, q session.QueueItem, running bool, nowTip string, m locales.Messages, p theme.Palette) {
-	var pluginActs []stateplugins.QueueActionItem
-	if a.RT != nil && a.RT.Plugins != nil {
-		pluginActs = a.RT.Plugins.QueueActions(stateplugins.QueueActionReq{PaneID: pc.cp.ID, SessionID: pc.sid(), ItemID: q.ID, ItemText: q.Text, IsChild: pc.cp.IsChild()}, m)
-	}
+func (a *view) buildQueueRowActions(view *state.SessionView, pc paneComposer, itemID string, snapMemo *ui.Memo[queueRowSnap], readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
 	runItem := func(fn func(*state.SessionView, string)) func() {
 		return func() {
 			if fn != nil {
-				fn(view, q.ID)
+				fn(view, itemID)
 				a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 			}
 		}
 	}
-	moreOpen := ui.NewSignal(false)
+	pluginActsMemo := ui.NewMemoFunc(func() []stateplugins.QueueActionItem {
+		a.watchDomains(kit.DomainPlugins)
+		if a.RT == nil || a.RT.Plugins == nil {
+			return nil
+		}
+		return a.RT.Plugins.QueueActions(stateplugins.QueueActionReq{PaneID: pc.cp.ID, SessionID: pc.sid(), ItemID: itemID, ItemText: snapMemo.Get().text, IsChild: pc.cp.IsChild()}, readMsgs())
+	}, nil)
+	hasPluginActs, moreOpen := ui.NewMemo(func() bool { return len(pluginActsMemo.Get()) > 0 }), ui.NewSignal(false)
 	var moreEl ui.Element
-	ui.Row().Key(pc.scoped("qacts-"+q.ID)).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
-		if running && !q.Steered && a.host.PromoteQueueItemToSteer != nil {
-			a.queueIconButton(pc.scoped("qsteer-"+q.ID), icons.Zap, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, false, p, runItem(a.host.PromoteQueueItemToSteer))
-		}
-		a.queueIconButton(pc.scoped("qnow-"+q.ID), icons.ArrowRight, m.ChatQueueSendNow(), nowTip, false, false, p, runItem(a.host.SendQueueItemNow))
-		if len(pluginActs) == 0 {
-			a.queueIconButton(pc.scoped("qedit-"+q.ID), icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, false, p, runItem(a.host.EditQueueItem))
-		}
-		a.queueIconButton(pc.scoped("qdel-"+q.ID), icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, false, p, runItem(a.host.RemoveQueueItem))
-		if len(pluginActs) > 0 {
-			kit.IconButton(p, kit.IconButtonSpec{
-				Key: pc.scoped("qmore-" + q.ID), Icon: icons.MoreHorizontal, Label: "更多操作", Tooltip: "更多操作",
-				Size: 26, IconSize: 14, Radius: p.RSM, Ref: &moreEl, OnClick: func() { moreOpen.Set(!moreOpen.Peek()) },
-			})
-		}
-	})
-	if len(pluginActs) > 0 {
-		ui.Show(moreOpen, func() {
-			kit.Popover(p, kit.PopoverSpec{
-				Key: pc.scoped("qmore-pop-" + q.ID), Anchor: moreEl, Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd,
-				Width: 180, Role: ui.RoleMenu, Label: "更多操作", OnClose: func() { moreOpen.Set(false) },
-				Body: func(_ ui.Element) {
-					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-						Key: pc.scoped("qmore-edit-" + q.ID), Icon: icons.Pencil, Label: m.ChatEditMessageLabel(),
-						OnClick: func() { moreOpen.Set(false); runItem(a.host.EditQueueItem)() },
-					})
-					for _, item := range pluginActs {
-						act := item
-						kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-							Key: pc.scoped("qplug-" + q.ID + "-" + act.Key), Icon: act.Icon, Label: act.Label, Disabled: act.Disabled,
-							OnClick: func() {
-								moreOpen.Set(false)
-								if act.OnClick != nil {
-									act.OnClick()
-								}
-							},
-						})
-					}
-				},
-			})
+	p := pal.Peek()
+	msgFn := func(f func(locales.Messages) string) func() string { return func() string { return f(readMsgs()) } }
+	ui.Row().Key(pc.scoped("qacts-"+itemID)).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
+		ui.Show(func() bool {
+			sn := snapMemo.Get()
+			return sn.running && !sn.steered && a.host.PromoteQueueItemToSteer != nil
+		}, func() {
+			a.queueIconButton(pc.scoped("qsteer-"+itemID), icons.Zap, msgFn(locales.Messages.QueuePromoteSteer), msgFn(locales.Messages.QueuePromoteSteer), false, runItem(a.host.PromoteQueueItemToSteer))
 		})
-	}
+		a.queueIconButton(pc.scoped("qnow-"+itemID), icons.ArrowRight, msgFn(locales.Messages.ChatQueueSendNow), func() string {
+			if snapMemo.Get().running {
+				return readMsgs().ChatQueueSendNowBusyTooltip()
+			}
+			return readMsgs().ChatQueueSendNow()
+		}, false, runItem(a.host.SendQueueItemNow))
+		ui.Show(func() bool { return !hasPluginActs.Get() }, func() {
+			a.queueIconButton(pc.scoped("qedit-"+itemID), icons.Pencil, msgFn(locales.Messages.ChatEditMessageLabel), msgFn(locales.Messages.ChatEditMessageLabel), false, runItem(a.host.EditQueueItem))
+		})
+		a.queueIconButton(pc.scoped("qdel-"+itemID), icons.Trash2, msgFn(locales.Messages.ChatQueueDeleteItem), msgFn(locales.Messages.ChatQueueDeleteItem), true, runItem(a.host.RemoveQueueItem))
+		ui.Show(hasPluginActs, func() {
+			kit.IconButton(kit.IconButtonSpec{Key: pc.scoped("qmore-" + itemID), Icon: icons.MoreHorizontal, Label: "更多操作", Tooltip: "更多操作", Size: 26, IconSize: 14, Radius: p.RSM, Ref: &moreEl, OnClick: func() { moreOpen.Set(!moreOpen.Peek()) }})
+		})
+	})
+	ui.Show(func() bool { return hasPluginActs.Get() && moreOpen.Get() }, func() {
+		acts := ui.Untrack(pluginActsMemo.Get)
+		kit.Popover(kit.PopoverSpec{
+			Key: pc.scoped("qmore-pop-" + itemID), Anchor: moreEl, Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: 180, Role: ui.RoleMenu, Label: "更多操作", OnClose: func() { moreOpen.Set(false) },
+			Body: func(_ ui.Element) {
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: pc.scoped("qmore-edit-" + itemID), Icon: icons.Pencil, Label: ui.Untrack(readMsgs).ChatEditMessageLabel(), OnClick: func() { moreOpen.Set(false); runItem(a.host.EditQueueItem)() }})
+				for _, item := range acts {
+					act := item
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: pc.scoped("qplug-" + itemID + "-" + act.Key), Icon: act.Icon, Label: act.Label, Disabled: act.Disabled, OnClick: func() {
+						moreOpen.Set(false)
+						if act.OnClick != nil {
+							act.OnClick()
+						}
+					}})
+				}
+			},
+		})
+	})
 }
-
-func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip string, danger, disabled bool, p theme.Palette, onClick func()) {
+func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip func() string, danger bool, onClick func()) {
 	tone := kit.IconToneGhost
 	if danger {
 		tone = kit.IconToneDangerHover
 	}
-	kit.IconButton(p, kit.IconButtonSpec{Key: key, Icon: icon, Label: label, Tooltip: tip, Size: 26, IconSize: 14, Radius: p.RSM, Tone: tone, Disabled: disabled, OnClick: onClick})
+	kit.IconButton(kit.IconButtonSpec{Key: key, Icon: icon, LabelFunc: label, TooltipFunc: tip, Size: 26, IconSize: 14, Radius: theme.Peek().RSM, Tone: tone, OnClick: onClick})
 }
-
 func queueHasDragTarget(view *state.SessionView) bool {
-	for _, it := range view.Queue {
-		if it.ID == view.QueueDragID && !it.Steered {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(view.Queue, func(it session.QueueItem) bool { return it.ID == view.QueueDragID && !it.Steered })
 }

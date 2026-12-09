@@ -36,7 +36,6 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime/extproviders"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *app) wireChatHosts() {
@@ -110,8 +109,8 @@ func (a *app) wireChatHosts() {
 		},
 	}
 	a.chat.cards = chattranscript.CardsHost{
-		BuildMarkdown: func(key, text, docDir string, p theme.Palette) {
-			chatmd.BuildDocumentMarkdown(s, &a.chat.markdown, key, text, docDir, p)
+		BuildMarkdown: func(key, text, docDir string) {
+			chatmd.BuildDocumentMarkdown(s, &a.chat.markdown, key, text, docDir)
 		},
 		CarryOnSession:        a.turns.CarryOnSession,
 		ContinueCurrent:       continueCurrent,
@@ -135,8 +134,8 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown,
-		BuildThinkingBlock: func(sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
-			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, sv, m, live, p)
+		BuildThinkingBlock: func(sv *state.SessionView, m *state.ChatMessage, live bool) {
+			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, sv, m, live)
 		},
 		EffectivePermission:     bind0R3(s, sidebarproj.EffectivePermission),
 		EffectivePermissionFor:  a.turns.EffectivePermissionFor,
@@ -154,8 +153,8 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.running = chatrun.Host{
 		ModelMenu: &a.chat.modelmenu,
-		BuildComposer: func(p theme.Palette, centered bool) {
-			chatcomposer.BuildComposer(s, &a.chat.composer, p, centered)
+		BuildComposer: func(centered bool) {
+			chatcomposer.BuildComposer(s, &a.chat.composer, centered)
 		},
 	}
 	a.chat.composer = chatcomposer.Host{
@@ -163,9 +162,9 @@ func (a *app) wireChatHosts() {
 		Running:                   &a.chat.running,
 		Tools:                     &a.chat.tools,
 		Cards:                     &a.chat.cards,
-		BuildSetupStatusBar:       bind1(s, setdialog.BuildSetupStatusBar),
-		BuildComposerExtWidgets:   func(p theme.Palette) { turnhost.BuildComposerExtWidgets(s, &a.turnHost, p) },
-		BuildComposerWorkspaceBar: bind1H(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
+		BuildSetupStatusBar:       bind0(s, setdialog.BuildSetupStatusBar),
+		BuildComposerExtWidgets:   func() { turnhost.BuildComposerExtWidgets(s, &a.turnHost) },
+		BuildComposerWorkspaceBar: bind0H(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
 		EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
 			eff, _, _ := a.turns.EffectivePermissionFor(cwd)
 			return chattools.PermissionModeLabelFor(m, eff)
@@ -229,8 +228,8 @@ func (a *app) wireChatHosts() {
 		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
 		AttachFilePathsFor:     a.sessions.AttachFilePathsFor,
 		AttachFilePaths:        a.sessions.AttachFilePaths,
-		BuildEnvironmentCard: func(sv *state.SessionView, width float32, p theme.Palette) {
-			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, sv, width, p)
+		BuildEnvironmentCard: func(sv *state.SessionView, width float32) {
+			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, sv, width)
 		},
 		OpenSession:     a.sessions.OpenSession,
 		ContinueSession: continueSession,

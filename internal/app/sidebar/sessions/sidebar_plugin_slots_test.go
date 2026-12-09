@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubSidebarPlugin struct {
@@ -46,10 +45,10 @@ func (p *stubSidebarPlugin) ActiveSessionID() string {
 	return ""
 }
 func (p *stubSidebarPlugin) VisibleSessionIDs() []string { return append([]string(nil), p.stageVis...) }
-func (p *stubSidebarPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubSidebarPlugin) BuildStageBody(float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
-func (p *stubSidebarPlugin) SessionBadges(stateplugins.SidebarSessionReq, theme.Palette, locales.Messages) []stateplugins.SidebarBadge {
+func (p *stubSidebarPlugin) SessionBadges(stateplugins.SidebarSessionReq, locales.Messages) []stateplugins.SidebarBadge {
 	return nil
 }
 func (p *stubSidebarPlugin) SessionMenuItems(req stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarMenuItem {
@@ -146,12 +145,11 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 		ExportSessionMarkdown: func(string) {},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("title-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.ChatTitleMenuHandle)
 			ui.Box().Key("row-anchor").Style(s.Width(28), s.Height(28)).Ref(&a.SessionMenuAnchorHandle)
-			BuildSessionMenu(a, h, p)
+			BuildSessionMenu(a, h)
 		})
 	}, 960, 640)
 	tester.SetLocale("zh-Hans")

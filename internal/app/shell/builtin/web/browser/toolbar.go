@@ -1,5 +1,5 @@
-// toolbar.go 实现内置浏览器顶部工具栏：前进/后退/刷新、地址与书签搜索联想框、收藏星标、
-// 视口预设与缩放菜单、DevTools、检查元素按钮与系统浏览器打开按钮。
+// toolbar.go 实现内置浏览器常驻顶部工具栏：前进/后退/刷新、地址与书签搜索联想框、收藏星标、
+// 视口预设与缩放菜单、DevTools、检查元素按钮与系统浏览器打开按钮（零整页重建、Tooltip 身份稳定）。
 package browser
 
 import (
@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/browser"
@@ -20,30 +21,13 @@ import (
 )
 
 func (p *Plugin) buildToolbar(
-	pal theme.Palette,
-	m locales.Messages,
-	sessionID string,
-	cwd string,
-	activeTab *domain.TabInfo,
-	handle domain.PageHandle,
+	r ui.Reader[theme.Palette], c *ui.Context,
+	sessionID, cwd string, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
-	var curURL, curTitle string
-	var canBack, canFwd, loading bool
-	var curVP domain.ViewportSpec
-	if activeTab != nil {
-		curURL = activeTab.URL
-		curTitle = activeTab.Title
-		curVP = activeTab.Viewport
-	}
-	if handle != nil {
-		canBack = handle.CanGoBack()
-		canFwd = handle.CanGoForward()
-		loading = handle.IsLoading()
-	}
-
-	draftSig := p.addrDraftSig(sessionID, curURL)
-	wantFocus := p.addrFocused[sessionID]
-	if wantFocus && activeTab != nil {
+	initSnap := stateMemo.Peek()
+	draftSig := p.addrDraftSig(sessionID, initSnap.curURL)
+	autoFocus := p.addrFocused[sessionID] && initSnap.activeTab != nil
+	if autoFocus {
 		p.addrFocused[sessionID] = false
 	}
 	addrEl := p.addrEls[sessionID]
@@ -51,147 +35,147 @@ func (p *Plugin) buildToolbar(
 		addrEl = new(ui.Element)
 		p.addrEls[sessionID] = addrEl
 	}
-	inspectOn := p.inspectActive
-	vpOpen := p.viewportMenuOpen
+	ui.Watch(p.focusRev.Get, func(_, _ uint64) {
+		if !p.addrFocused[sessionID] || stateMemo.Peek().activeTab == nil {
+			return
+		}
+		p.addrFocused[sessionID] = false
+		c.Post(func() {
+			if addrEl.Valid() {
+				addrEl.Focus()
+			}
+		})
+	})
+
+	loadingMemo := ui.NewMemo(func() bool { return stateMemo.Get().loading })
+	noTabFn := func() bool { return stateMemo.Get().activeTab == nil }
+	noURLFn := func() bool { return stateMemo.Get().curURL == "" }
+	bookmarkedMemo := ui.NewMemo(func() bool {
+		_ = p.bookmarkRev.Get()
+		u := stateMemo.Get().curURL
+		return u != "" && p.settings.HasBookmark(u)
+	})
+	vpOpenMemo := ui.NewMemo(func() bool {
+		_ = p.overlayRev.Get()
+		return p.viewportMenuOpen && stateMemo.Get().activeTab != nil
+	})
+	inspectActiveMemo := ui.NewMemo(func() bool { _ = p.inspectRev.Get(); return p.inspectActive })
+	initPlaceholder := locNow(c).BrowserAddressPlaceholder()
 
 	ui.Row().Key("browser-toolbar-"+sessionID).Style(
 		s.Width(s.Fill), s.Height(40), s.NoShrink(true),
-		s.Padding(0, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft), s.Background(pal.Shell),
+		s.Padding(0, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.BorderColor(cur.LineSoft), s.Background(cur.Shell)) }),
 	).Children(func() {
-		action.IconButton(pal, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key: "browser-back-" + sessionID, Icon: icons.ArrowLeft,
-			Label: m.BrowserBack(), Tooltip: m.BrowserBack(),
-			Size: theme.HeightSM, IconSize: 13.5, Disabled: !canBack, ShrinkZero: true,
+			LabelFunc: locFn(c, locales.Messages.BrowserBack), TooltipFunc: locFn(c, locales.Messages.BrowserBack),
+			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, DisabledFunc: func() bool { return !stateMemo.Get().canBack },
 			OnClick: func() {
-				if handle != nil {
-					_, _ = handle.Act(p.lifeCtx(), domain.ActRequest{Action: "back"})
+				if h := stateMemo.Peek().handle; h != nil {
+					_, _ = h.Act(p.lifeCtx(), domain.ActRequest{Action: "back"})
 					p.bumpPanel()
 				}
 			},
 		})
-		action.IconButton(pal, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key: "browser-fwd-" + sessionID, Icon: icons.ArrowRight,
-			Label: m.BrowserForward(), Tooltip: m.BrowserForward(),
-			Size: theme.HeightSM, IconSize: 13.5, Disabled: !canFwd, ShrinkZero: true,
+			LabelFunc: locFn(c, locales.Messages.BrowserForward), TooltipFunc: locFn(c, locales.Messages.BrowserForward),
+			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, DisabledFunc: func() bool { return !stateMemo.Get().canFwd },
 			OnClick: func() {
-				if handle != nil {
-					_, _ = handle.Act(p.lifeCtx(), domain.ActRequest{Action: "forward"})
+				if h := stateMemo.Peek().handle; h != nil {
+					_, _ = h.Act(p.lifeCtx(), domain.ActRequest{Action: "forward"})
 					p.bumpPanel()
 				}
 			},
 		})
-		reloadIcon := icons.RefreshCw
-		if loading {
-			reloadIcon = icons.Close
-		}
-		action.IconButton(pal, action.IconSpec{
-			Key: "browser-reload-" + sessionID, Icon: reloadIcon,
-			Label: m.BrowserReload(), Tooltip: m.BrowserReload(),
-			Size: theme.HeightSM, IconSize: 13.5, Disabled: activeTab == nil, ShrinkZero: true,
-			OnClick: func() {
-				if handle != nil {
-					_, _ = handle.Act(p.lifeCtx(), domain.ActRequest{Action: "reload"})
+		buildReactiveToggleIconBtn(
+			r, "browser-reload-"+sessionID, locFn(c, locales.Messages.BrowserReload),
+			loadingMemo.Get, func() bool { return false }, noTabFn, icons.RefreshCw, icons.Close,
+			func() {
+				if h := stateMemo.Peek().handle; h != nil {
+					_, _ = h.Act(p.lifeCtx(), domain.ActRequest{Action: "reload"})
 					p.bumpPanel()
 				}
 			},
-		})
+		)
 
-		// 地址与书签搜索输入框。
+		// 地址与书签搜索输入框（常驻挂载，不随收藏/检查/刷新重建）。
 		ui.Row().Key("browser-addr-wrap-"+sessionID).Style(s.Grow(1), s.MinWidth(120), s.Align(s.Center)).Children(func() {
-			_, inEl := form.TextField(pal, form.TextFieldSpec{
-				BoxKey:      "browser-addr-box-" + sessionID,
-				InputKey:    "browser-addr-in-" + sessionID,
-				Value:       draftSig,
-				Label:       m.BrowserAddressPlaceholder(),
-				Placeholder: m.BrowserAddressPlaceholder(),
-				PrefixIcon:  icons.Globe,
-				Height:      theme.HeightSM,
-				FontSize:    theme.FontCaption,
-				CardBg:      true,
-				Ref:         addrEl,
-				OnChange:    func(v string) { p.addrDrafts[sessionID] = v },
+			_, _ = form.TextField(form.TextFieldSpec{
+				BoxKey: "browser-addr-box-" + sessionID, InputKey: "browser-addr-in-" + sessionID, Value: draftSig,
+				Label: initPlaceholder, Placeholder: initPlaceholder, PrefixIcon: icons.Globe,
+				Height: theme.HeightSM, FontSize: theme.FontCaption, CardBg: true, AutoFocus: autoFocus, Ref: addrEl,
+				OnChange: func(v string) { p.addrDrafts[sessionID] = v },
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
-						openNew := p.consumePendingNewTab(sessionID)
-						p.navigateFromOmnibox(m, sessionID, cwd, draftSig.Peek(), openNew)
+						p.navigateFromOmnibox(locNow(c), sessionID, cwd, draftSig.Peek(), p.consumePendingNewTab(sessionID))
 						return true
 					}
 					return false
 				},
 			})
-			if wantFocus && activeTab != nil && inEl != (ui.Element{}) {
-				inEl.Focus()
+		})
+
+		// 收藏书签星标按钮（常驻 ButtonBase 保持稳定 nodeID 与 Tooltip）。
+		starTip := func() string {
+			curM := locales.In(c.Locale())
+			if bookmarkedMemo.Get() {
+				return curM.BrowserBookmarkRemove()
 			}
-		})
-
-		// 收藏书签星标按钮。
-		bookmarked := curURL != "" && p.settings.HasBookmark(curURL)
-		starIcon := icons.Star
-		starTip := m.BrowserBookmarkAdd()
-		if bookmarked {
-			starIcon = icons.StarFilled
-			starTip = m.BrowserBookmarkRemove()
+			return curM.BrowserBookmarkAdd()
 		}
-		action.IconButton(pal, action.IconSpec{
-			Key: "browser-star-" + sessionID, Icon: starIcon,
-			Label: starTip, Tooltip: starTip,
-			Size: theme.HeightSM, IconSize: 13.5, Active: bookmarked, Disabled: curURL == "", ShrinkZero: true,
-			OnClick: func() {
-				if bookmarked {
-					_, _ = p.settings.RemoveBookmark(curURL)
-				} else {
-					_, _ = p.settings.AddBookmark(curTitle, curURL)
+		buildReactiveToggleIconBtn(
+			r, "browser-star-"+sessionID, starTip, bookmarkedMemo.Get, bookmarkedMemo.Get, noURLFn,
+			icons.Star, icons.StarFilled,
+			func() {
+				st := stateMemo.Peek()
+				if st.curURL == "" {
+					return
 				}
-				p.bumpPanel()
+				if p.settings.HasBookmark(st.curURL) {
+					_, _ = p.settings.RemoveBookmark(st.curURL)
+				} else {
+					_, _ = p.settings.AddBookmark(st.curTitle, st.curURL)
+				}
+				p.bumpBookmark()
 			},
-		})
+		)
 
-		// 视口与缩放下拉触发按钮。
-		action.IconButton(pal, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key: "browser-vp-btn-" + sessionID, Icon: icons.Monitor,
-			Label: m.BrowserViewportLabel(), Tooltip: m.BrowserViewportLabel(),
-			Size: theme.HeightSM, IconSize: 13.5, Active: vpOpen, Disabled: activeTab == nil,
-			ShrinkZero: true, Ref: &p.viewportAnchor,
-			OnClick: func() {
-				p.viewportMenuOpen = !p.viewportMenuOpen
-				p.bumpPanel()
-			},
+			LabelFunc: locFn(c, locales.Messages.BrowserViewportLabel), TooltipFunc: locFn(c, locales.Messages.BrowserViewportLabel),
+			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, Ref: &p.viewportAnchor,
+			ActiveFunc: vpOpenMemo.Get, DisabledFunc: noTabFn,
+			OnClick: func() { p.viewportMenuOpen = !p.viewportMenuOpen; p.bumpOverlay() },
 		})
-
-		// 元素检查模式开关按钮。
-		action.IconButton(pal, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key: "browser-inspect-btn-" + sessionID, Icon: icons.Telescope,
-			Label: m.BrowserInspect(), Tooltip: m.BrowserInspect(),
-			Size: theme.HeightSM, IconSize: 13.5, Active: inspectOn, Disabled: activeTab == nil, ShrinkZero: true,
-			OnClick: func() {
-				p.toggleInspectMode(sessionID, handle)
-			},
+			LabelFunc: locFn(c, locales.Messages.BrowserInspect), TooltipFunc: locFn(c, locales.Messages.BrowserInspect),
+			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, ActiveFunc: inspectActiveMemo.Get, DisabledFunc: noTabFn,
+			OnClick: func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
 		})
-
-		// DevTools 开关按钮。
-		action.IconButton(pal, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key: "browser-devtools-" + sessionID, Icon: icons.Code2,
-			Label: m.BrowserDevTools(), Tooltip: m.BrowserDevTools(),
-			Size: theme.HeightSM, IconSize: 13.5, Disabled: activeTab == nil, ShrinkZero: true,
+			LabelFunc: locFn(c, locales.Messages.BrowserDevTools), TooltipFunc: locFn(c, locales.Messages.BrowserDevTools),
+			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, DisabledFunc: noTabFn,
 			OnClick: func() {
-				if mp, ok := handle.(*mygoPage); ok {
+				if mp, ok := stateMemo.Peek().handle.(*mygoPage); ok {
 					mp.ToggleDevTools()
 				}
 			},
 		})
-
-		// 在系统浏览器中打开（严格校验 http/https 白名单，绝不放行 file:// 或其他危险协议）。
-		action.IconButton(pal, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key: "browser-ext-open-" + sessionID, Icon: icons.ExternalLink,
-			Label: m.BrowserOpenExternal(), Tooltip: m.BrowserOpenExternal(),
-			Size: theme.HeightSM, IconSize: 13.5, Disabled: curURL == "", ShrinkZero: true,
+			LabelFunc: locFn(c, locales.Messages.BrowserOpenExternal), TooltipFunc: locFn(c, locales.Messages.BrowserOpenExternal),
+			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, DisabledFunc: noURLFn,
 			OnClick: func() {
+				curURL := stateMemo.Peek().curURL
 				if curURL == "" {
 					return
 				}
 				if _, isLocal, vErr := domain.ValidateOpenURLScheme(curURL); vErr != nil || isLocal {
-					p.notifyToast(m.BrowserSchemeBlocked(), true)
+					p.notifyToast(locNow(c).BrowserSchemeBlocked(), true)
 					return
 				}
 				if err := mygo.Shell.OpenExternal(curURL); err != nil {
@@ -201,107 +185,134 @@ func (p *Plugin) buildToolbar(
 		})
 	})
 
-	if vpOpen && activeTab != nil {
-		p.buildViewportPopover(pal, m, sessionID, activeTab.ID, curVP)
-	}
+	ui.Show(vpOpenMemo.Get, func() { p.buildViewportPopover(r, c, sessionID, stateMemo) })
+
 	// 地址栏输入与当前 URL 不同且命中书签时，展示轻量书签联想快捷行。
-	if activeTab != nil {
-		ui.DynamicOn(draftSig.Get, func(draft string) {
-			if draft == "" || draft == curURL {
-				return
-			}
-			hits := p.settings.MatchBookmarks(draft, 5)
-			if len(hits) == 0 {
-				return
-			}
-			ui.Row().Key("browser-addr-suggest-"+sessionID).Style(
-				s.Width(s.Fill), s.Padding(theme.Space4, theme.Space8), s.Gap(theme.Space6),
-				s.Align(s.Center), s.Wrap(true), s.Background(pal.Sidebar),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
-			).Children(func() {
-				for _, bm := range hits {
-					b := bm
-					action.Button(pal, action.ButtonSpec{
-						Key: "browser-sug-" + b.ID, Label: b.Title, Icon: icons.StarFilled,
-						Tone: action.ToneGhost, Size: action.SizeXS,
-						OnClick: func() {
-							openNew := p.consumePendingNewTab(sessionID)
-							p.navigateFromOmnibox(m, sessionID, cwd, b.URL, openNew)
-						},
-					})
-				}
-			})
-		})
+	type suggestKey struct {
+		hasTab        bool
+		draft, curURL string
+		bmRev         uint64
 	}
+	ui.DynamicOn(func() suggestKey {
+		st := stateMemo.Get()
+		return suggestKey{st.activeTab != nil, draftSig.Get(), st.curURL, p.bookmarkRev.Get()}
+	}, func(sk suggestKey) {
+		if !sk.hasTab || sk.draft == "" || sk.draft == sk.curURL {
+			return
+		}
+		hits := p.settings.MatchBookmarks(sk.draft, 5)
+		if len(hits) == 0 {
+			return
+		}
+		ui.Row().Key("browser-addr-suggest-"+sessionID).Style(
+			s.Width(s.Fill), s.Padding(theme.Space4, theme.Space8), s.Gap(theme.Space6),
+			s.Align(s.Center), s.Wrap(true), s.BorderWidth(0, 0, 1, 0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft)) }),
+		).Children(func() {
+			for _, bm := range hits {
+				b := bm
+				action.Button(action.ButtonSpec{
+					Key: "browser-sug-" + b.ID, Label: b.Title, Icon: icons.StarFilled, Tone: action.ToneGhost, Size: action.SizeXS,
+					OnClick: func() { p.navigateFromOmnibox(locNow(c), sessionID, cwd, b.URL, p.consumePendingNewTab(sessionID)) },
+				})
+			}
+		})
+	})
+}
+
+// buildReactiveToggleIconBtn 保持外层 ButtonBase 常驻（稳定 nodeID 与 Tooltip），仅按状态切换内部图标与样式。
+func buildReactiveToggleIconBtn(
+	r ui.Reader[theme.Palette], key string, tipFn func() string,
+	onFn, activeFn, disabledFn func() bool, offIcon, onIcon *ui.SVG, onClick func(),
+) ui.Element {
+	btn := ui.ButtonBase().Key(key).Group().Style(
+		s.Width(theme.HeightSM), s.Height(theme.HeightSM), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Dynamic(func() s.Attr {
+			cur, dis, act := r.Get(), disabledFn(), activeFn()
+			if dis {
+				return s.Of(s.Radius(cur.RBtn), s.Background(s.Transparent), s.TextColor(cur.Icon.Alpha(theme.IconDisabledAlpha)), s.Cursor(s.CursorDefault), theme.HoverAttr(cur.Animating))
+			}
+			bg, fg := s.Transparent, cur.Icon
+			if act {
+				bg, fg = cur.CardHover, cur.Ink
+			}
+			parts := []s.Attr{s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg), s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink))}
+			if !cur.Reduced {
+				parts = append(parts, s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink), s.Scale(theme.PressScaleDown)), theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating))
+			} else {
+				parts = append(parts, s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+			}
+			return s.Of(parts...)
+		}),
+	).Label(tipFn).Disabled(disabledFn).DimDisabled(false)
+	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
+	btn.Children(func() {
+		ui.DynamicOn(onFn, func(on bool) {
+			ic := offIcon
+			if on {
+				ic = onIcon
+			}
+			ui.Icon(ic).Style(s.Width(13.5), s.Height(13.5), s.NoShrink(true))
+		})
+	})
+	btn.OnClick(func() {
+		if !ui.Untrack(disabledFn) {
+			onClick()
+		}
+	})
+	return btn
 }
 
 func (p *Plugin) buildViewportPopover(
-	pal theme.Palette,
-	m locales.Messages,
-	sessionID, tabID string,
-	curVP domain.ViewportSpec,
+	r ui.Reader[theme.Palette], c *ui.Context,
+	sessionID string, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
-	overlay.Popover(pal, overlay.PopoverSpec{
-		Key:          "browser-vp-popover",
-		Anchor:       p.viewportAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        220,
-		HandleEscape: true,
-		Label:        m.BrowserViewportLabel(),
-		OnClose: func() {
-			p.viewportMenuOpen = false
-			p.bumpPanel()
-		},
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	overlay.Popover(overlay.PopoverSpec{
+		Key: "browser-vp-popover", Anchor: p.viewportAnchor, Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
+		Width: 220, HandleEscape: true, Label: locNow(c).BrowserViewportLabel(),
+		OnClose: func() { p.viewportMenuOpen = false; p.bumpOverlay() },
 		Body: func(_ ui.Element) {
-			presets := []struct {
-				preset domain.ViewportPreset
-				label  string
-			}{
-				{domain.ViewportResponsive, m.BrowserViewportResponsive()},
-				{domain.ViewportDesktop, m.BrowserViewportDesktop()},
-				{domain.ViewportTablet, m.BrowserViewportTablet()},
-				{domain.ViewportMobile, m.BrowserViewportMobile()},
-			}
-			for _, item := range presets {
-				pr := item.preset
-				overlay.MenuItem(pal, overlay.MenuItemSpec{
-					Key:      "browser-vp-" + string(pr),
-					Title:    item.label,
-					Selected: curVP.Preset == pr,
-					OnClick: func() {
-						_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, tabID, domain.ViewportSpec{
-							Preset: pr,
-							Zoom:   curVP.Zoom,
-						}, false)
-						p.viewportMenuOpen = false
-						p.bumpPanel()
-					},
-				})
-			}
-			overlay.MenuSeparator(pal)
-			ui.Row().Key("browser-zoom-row").Style(
-				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Align(s.Center), s.Gap(theme.Space6),
-			).Children(func() {
-				ui.Text(m.BrowserZoomLabel()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.Grow(1))
-				action.IconButton(pal, action.IconSpec{
-					Key: "browser-zoom-out", Icon: icons.Minus, Label: "-", Size: theme.HeightXS, IconSize: 12,
-					OnClick: func() {
-						_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, tabID, domain.ViewportSpec{
-							Preset: curVP.Preset, Width: curVP.Width, Height: curVP.Height, Zoom: curVP.Zoom - 0.1,
-						}, false)
-						p.bumpPanel()
-					},
-				})
-				ui.Text(fmt.Sprintf("%.0f%%", curVP.Zoom*100)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
-				action.IconButton(pal, action.IconSpec{
-					Key: "browser-zoom-in", Icon: icons.Plus, Label: "+", Size: theme.HeightXS, IconSize: 12,
-					OnClick: func() {
-						_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, tabID, domain.ViewportSpec{
-							Preset: curVP.Preset, Width: curVP.Width, Height: curVP.Height, Zoom: curVP.Zoom + 0.1,
-						}, false)
-						p.bumpPanel()
-					},
+			ui.DynamicOn(func() domain.ViewportSpec { return stateMemo.Get().curVP }, func(curVP domain.ViewportSpec) {
+				curM := locNow(c)
+				presets := []struct {
+					preset domain.ViewportPreset
+					label  string
+				}{
+					{domain.ViewportResponsive, curM.BrowserViewportResponsive()},
+					{domain.ViewportDesktop, curM.BrowserViewportDesktop()},
+					{domain.ViewportTablet, curM.BrowserViewportTablet()},
+					{domain.ViewportMobile, curM.BrowserViewportMobile()},
+				}
+				for _, item := range presets {
+					pr := item.preset
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key: "browser-vp-" + string(pr), Title: item.label, Selected: curVP.Preset == pr,
+						OnClick: func() {
+							if st := stateMemo.Peek(); st.activeTab != nil {
+								_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, st.activeTab.ID, domain.ViewportSpec{Preset: pr, Zoom: curVP.Zoom}, false)
+							}
+							p.viewportMenuOpen = false
+							p.bumpOverlay()
+							p.bumpPanel()
+						},
+					})
+				}
+				overlay.MenuSeparator()
+				ui.Row().Key("browser-zoom-row").Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+					ui.Text(locFn(c, locales.Messages.BrowserZoomLabel)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
+					updateZoom := func(delta float64) {
+						if st := stateMemo.Peek(); st.activeTab != nil {
+							_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, st.activeTab.ID, domain.ViewportSpec{
+								Preset: curVP.Preset, Width: curVP.Width, Height: curVP.Height, Zoom: curVP.Zoom + delta,
+							}, false)
+							p.bumpPanel()
+						}
+					}
+					action.IconButton(action.IconSpec{Key: "browser-zoom-out", Icon: icons.Minus, Label: "-", Size: theme.HeightXS, IconSize: 12, OnClick: func() { updateZoom(-0.1) }})
+					ui.Text(fmt.Sprintf("%.0f%%", curVP.Zoom*100)).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
+					action.IconButton(action.IconSpec{Key: "browser-zoom-in", Icon: icons.Plus, Label: "+", Size: theme.HeightXS, IconSize: 12, OnClick: func() { updateZoom(0.1) }})
 				})
 			})
 		},
@@ -340,13 +351,12 @@ func (p *Plugin) navigateFromOmnibox(m locales.Messages, sessionID, cwd, raw str
 
 func (p *Plugin) toggleInspectMode(sessionID string, handle domain.PageHandle) {
 	next := !p.inspectActive
-	p.inspectActive = next
-	p.inspectSession = sessionID
+	p.inspectActive, p.inspectSession = next, sessionID
 	if !next {
 		p.inspectCard = nil
 	}
 	if mp, ok := handle.(*mygoPage); ok {
 		mp.SetInspectMode(next)
 	}
-	p.bumpPanel()
+	p.bumpInspect()
 }

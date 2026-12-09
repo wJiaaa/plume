@@ -24,7 +24,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/theme"
 )
 
 func encodeSolidPNG(t *testing.T, w, h int) []byte {
@@ -274,8 +273,7 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	closed := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
 		ui.Show(func() bool { return !closed.Get() }, func() {
-			p := theme.Compute(false, s.Hex("#339cff"), 1.0)
-			overlay.ContextMenu(p, overlay.ContextMenuSpec{
+			overlay.ContextMenu(overlay.ContextMenuSpec{
 				Key:     "esc-test-ctx",
 				Point:   ui.Point{X: 80, Y: 80},
 				Label:   "上下文测试菜单",

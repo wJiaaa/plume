@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubRailPlugin struct {
@@ -39,10 +38,10 @@ func (p *stubRailPlugin) Deactivate(context.Context) error        { return nil }
 func (p *stubRailPlugin) IsStageActive() bool                     { return p.stageOn }
 func (p *stubRailPlugin) ActiveSessionID() string                 { return "" }
 func (p *stubRailPlugin) VisibleSessionIDs() []string             { return p.stageVis }
-func (p *stubRailPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubRailPlugin) BuildStageBody(float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
-func (p *stubRailPlugin) SessionBadges(req stateplugins.SidebarSessionReq, _ theme.Palette, _ locales.Messages) []stateplugins.SidebarBadge {
+func (p *stubRailPlugin) SessionBadges(req stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarBadge {
 	return p.badgesBySession[req.SessionID]
 }
 func (p *stubRailPlugin) SessionMenuItems(stateplugins.SidebarSessionReq, locales.Messages) []stateplugins.SidebarMenuItem {
@@ -96,10 +95,9 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(320), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now(), p)
+			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now())
 		})
 	}, 320, 360)
 	tester.SetLocale("zh-Hans")

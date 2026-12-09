@@ -3,11 +3,13 @@ package ssh
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
@@ -21,79 +23,120 @@ type sshTermSlotKey struct {
 	initErr   string
 }
 
-func (p *Plugin) buildCenterTerminalPane(pal theme.Palette, m locales.Messages) {
+type termAppearanceKey struct {
+	darkMix  float32
+	bg       s.Color
+	fg       s.Color
+	okCol    s.Color
+	errCol   s.Color
+	fontFam  string
+	fontSize float32
+}
+
+func (p *Plugin) findTab(sessionID string) *sshTab {
+	for _, t := range p.tabs {
+		if t.SessionID == sessionID {
+			return t
+		}
+	}
+	return nil
+}
+
+func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
+
+	tabIDsMemo := ui.NewMemoFunc(func() []string {
+		_ = p.watchTabs()
+		out := make([]string, len(p.tabs))
+		for i, t := range p.tabs {
+			out[i] = t.SessionID
+		}
+		return out
+	}, slices.Equal)
+
 	// 1. 顶部标签条 + 操作按钮（SFTP / 问 AI / AI 助手开关）
 	ui.Row().Key("ssh-term-topbar").Style(
 		s.Width(s.Fill), s.Height(38), s.Padding(0, theme.Space10), s.Gap(theme.Space6),
-		s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft), s.NoShrink(true),
+		s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.NoShrink(true),
+		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		// 多连接标签页
+		// 多连接标签页（ui.For 按 SessionID 保活，切标签不重建标签条）
 		ui.Row().Key("ssh-tab-strip").Style(
 			s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4), s.Align(s.Center), s.Overflow(s.Clip),
 		).Children(func() {
-			ui.Dynamic(func() {
-				_ = p.watchTabs()
-				for _, t := range p.tabs {
-					cur := t
-					active := cur.SessionID == p.activeTabID
-					pillAttrs := []s.Attr{
-						s.Height(theme.HeightCompact), s.Padding(0, theme.Space8),
-						s.Gap(theme.Space6), s.Radius(pal.RSM), s.Align(s.Center),
-						s.MinWidth(0), s.Cursor(s.CursorPointer),
-						theme.HoverAttr(pal.Animating),
-					}
-					if active {
-						pillAttrs = append(pillAttrs, s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft))
-					} else {
-						pillAttrs = append(pillAttrs, s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)))
-					}
-					pill := ui.Row().Key("ssh-tab-" + cur.SessionID).Style(pillAttrs...)
-					pill.OnClick(func() {
-						p.activeTabID = cur.SessionID
-						p.syncMetricsTarget()
-						if p.sftpOpen {
-							p.openSFTPForActiveTab()
+			ui.For(tabIDsMemo, func(id string) string { return id }, func(sid string) {
+				pill := ui.Row().Key("ssh-tab-"+sid).Style(
+					s.Height(theme.HeightCompact), s.Padding(0, theme.Space8),
+					s.Gap(theme.Space6), s.Align(s.Center), s.MinWidth(0), s.Cursor(s.CursorPointer),
+					s.Dynamic(func() s.Attr {
+						_ = p.watchTabs()
+						cur := r.Get()
+						if p.activeTabID == sid {
+							return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderWidth(1), s.BorderColor(cur.LineSoft))
 						}
-						p.notifyTabs()
-						p.notifyHosts()
-						p.notifyMetrics()
-					})
-					pill.Children(func() {
-						dotCol := pal.Ok
-						if cur.Disconnected {
-							dotCol = pal.Danger
+						return s.Of(s.Radius(cur.RSM), s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(cur.CardHover)))
+					}),
+					theme.HoverOf(r),
+				)
+				pill.OnClick(func() {
+					p.activeTabID = sid
+					p.syncMetricsTarget()
+					if p.sftpOpen {
+						p.openSFTPForActiveTab()
+					}
+					p.notifyTabs()
+					p.notifyHosts()
+					p.notifyMetrics()
+				})
+				pill.Children(func() {
+					ui.Box().Style(
+						s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+						s.Background(func() s.Color {
+							_ = p.watchTabs()
+							cur := r.Get()
+							if t := p.findTab(sid); t != nil && t.Disconnected {
+								return cur.Danger
+							}
+							return cur.Ok
+						}),
+					)
+					ui.Text(func() string {
+						_ = p.watchTabs()
+						if t := p.findTab(sid); t != nil {
+							return t.Name
 						}
-						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol), s.NoShrink(true))
-						ui.Text(cur.Name).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.Ink), s.SingleLine(true), s.MinWidth(0))
-						action.IconButton(pal, action.IconSpec{
-							Key:      "ssh-tab-close-" + cur.SessionID,
-							Icon:     icons.Close,
-							Label:    m.SshHostDisconnect(),
-							Size:     16,
-							IconSize: 10,
-							OnClick: func() {
-								p.closeTab(cur.SessionID)
-							},
-						})
+						return ""
+					}).Style(
+						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					action.IconButton(action.IconSpec{
+						Key:       "ssh-tab-close-" + sid,
+						Icon:      icons.Close,
+						LabelFunc: func() string { return liveMessages(c, m).SshHostDisconnect() },
+						Size:      16,
+						IconSize:  10,
+						OnClick:   func() { p.closeTab(sid) },
 					})
-				}
+				})
 			})
 		})
 
 		// 右侧快捷操作组
-		ui.Dynamic(func() {
-			_ = p.watchTabs()
-			sftpOpen := p.ui.sftpOpen.Get()
-			rightOpen := p.ui.rightOpen.Get()
-			tab := p.activeTab()
-			ui.Row().Key("ssh-term-actions").Style(s.Gap(theme.Space6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				action.Button(pal, action.ButtonSpec{
-					Key:      "ssh-sftp-toggle-btn",
-					Label:    m.SshTermSFTP(),
-					Icon:     icons.FolderOpen,
-					Tone:     toggleTone(sftpOpen),
-					Size:     action.SizeSM,
-					Disabled: tab == nil || tab.Disconnected,
+		ui.Row().Key("ssh-term-actions").Style(s.Gap(theme.Space6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.DynamicOn(p.ui.sftpOpen.Get, func(sftpOpen bool) {
+				action.Button(action.ButtonSpec{
+					Key:       "ssh-sftp-toggle-btn",
+					LabelFunc: func() string { return liveMessages(c, m).SshTermSFTP() },
+					Icon:      icons.FolderOpen,
+					Tone:      toggleTone(sftpOpen),
+					Size:      action.SizeSM,
+					DisabledFunc: func() bool {
+						_ = p.watchTabs()
+						tab := p.activeTab()
+						return tab == nil || tab.Disconnected
+					},
 					OnClick: func() {
 						next := !p.sftpOpen
 						p.setSFTPOpen(next)
@@ -102,26 +145,27 @@ func (p *Plugin) buildCenterTerminalPane(pal theme.Palette, m locales.Messages) 
 						}
 					},
 				})
-				action.Button(pal, action.ButtonSpec{
-					Key:      "ssh-ask-ai-btn",
-					Label:    m.SshTermAskAI(),
-					Icon:     icons.Sparkles,
-					Tone:     action.ToneOutline,
-					Size:     action.SizeSM,
-					Disabled: tab == nil,
-					OnClick: func() {
-						p.AskAIFromActiveTerminal("")
-					},
-				})
-				action.Button(pal, action.ButtonSpec{
-					Key:   "ssh-assistant-toggle-btn",
-					Label: m.SshTermAssistant(),
-					Icon:  icons.Bot,
-					Tone:  toggleTone(rightOpen),
-					Size:  action.SizeSM,
-					OnClick: func() {
-						p.setRightOpen(!p.rightOpen)
-					},
+			})
+			action.Button(action.ButtonSpec{
+				Key:       "ssh-ask-ai-btn",
+				LabelFunc: func() string { return liveMessages(c, m).SshTermAskAI() },
+				Icon:      icons.Sparkles,
+				Tone:      action.ToneOutline,
+				Size:      action.SizeSM,
+				DisabledFunc: func() bool {
+					_ = p.watchTabs()
+					return p.activeTab() == nil
+				},
+				OnClick: func() { p.AskAIFromActiveTerminal("") },
+			})
+			ui.DynamicOn(p.ui.rightOpen.Get, func(rightOpen bool) {
+				action.Button(action.ButtonSpec{
+					Key:       "ssh-assistant-toggle-btn",
+					LabelFunc: func() string { return liveMessages(c, m).SshTermAssistant() },
+					Icon:      icons.Bot,
+					Tone:      toggleTone(rightOpen),
+					Size:      action.SizeSM,
+					OnClick:   func() { p.setRightOpen(!p.rightOpen) },
 				})
 			})
 		})
@@ -148,27 +192,54 @@ func (p *Plugin) buildCenterTerminalPane(pal theme.Palette, m locales.Messages) 
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 				s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Space24),
 			).Children(func() {
-				feedback.EmptyState(pal, feedback.EmptySpec{
-					Key:      "ssh-term-empty",
-					Icon:     icons.SquareTerminal,
-					Title:    m.SshRailTitle(),
-					Subtitle: m.SshTermEmpty(),
+				ui.DynamicOn(c.Locale, func(loc string) {
+					lm := locales.In(loc)
+					feedback.EmptyState(feedback.EmptySpec{
+						Key:      "ssh-term-empty",
+						Icon:     icons.SquareTerminal,
+						Title:    lm.SshRailTitle(),
+						Subtitle: lm.SshTermEmpty(),
+					})
 				})
 			})
 			return
 		}
 
 		// 3. 5s 资源监控条（CPU / 内存 / 磁盘 / 上下行网速；失焦时展示暂停状态）
-		p.buildMetricsBar(pal, m, tab)
+		p.buildMetricsBar(m, tab)
 
-		// 4. 交互式终端主画布（严格使用 SetTheme(th, th)，严禁 UseTheme）
-		p.syncTabTerminalTheme(tab, pal)
+		// 4. 交互式终端主画布（严格使用 SetTheme(th, th) 与 SetFont 响应 r + DomainSettings 热更新，严禁 UseTheme）
+		p.syncTabTerminalTheme(tab, r.Peek())
+		if tab.Term != nil && (theme.IsBound() || p.app != nil) {
+			ui.Watch(func() termAppearanceKey {
+				cur := r.Get()
+				if p.app != nil {
+					_ = p.app.Signals.Watch(kit.DomainSettings)
+				}
+				fam, sz := p.resolvedTerminalFont()
+				return termAppearanceKey{
+					darkMix:  kit.QuantizedDarkMix(cur.DarkMix),
+					bg:       cur.Shell,
+					fg:       cur.Ink,
+					okCol:    cur.Ok,
+					errCol:   cur.Danger,
+					fontFam:  fam,
+					fontSize: sz,
+				}
+			}, func(_, _ termAppearanceKey) {
+				p.syncTabTerminalTheme(tab, r.Peek())
+			})
+		}
+
 		ui.Column().Key("ssh-term-body-"+tab.SessionID).Style(
 			s.Grow(1), s.MinHeight(120), s.Width(s.Fill), s.Overflow(s.Clip),
 		).Children(func() {
 			if tab.InitErr != "" {
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(tab.InitErr).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Danger))
+					ui.Text(tab.InitErr).Style(
+						s.FontSize(theme.FontSmall),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+					)
 				})
 				return
 			}
@@ -183,23 +254,26 @@ func (p *Plugin) buildCenterTerminalPane(pal theme.Palette, m locales.Messages) 
 			}, func() {
 				ui.Row().Key("ssh-term-disc-"+tab.SessionID).Style(
 					s.NoShrink(true), s.Width(s.Fill), s.Padding(theme.Space6, theme.Space12),
-					s.Gap(theme.Space8), s.Align(s.Center),
-					s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+					s.Gap(theme.Space8), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 				).Children(func() {
 					ui.Text(func() string {
 						_ = p.watchTabs()
 						return fmt.Sprintf("%s@%s disconnected (code %d)", tab.User, tab.Addr, tab.ExitCode)
-					}).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Danger), s.Grow(1), s.MinWidth(0))
-					action.Button(pal, action.ButtonSpec{
-						Key:   "ssh-reconnect-" + tab.SessionID,
-						Label: m.SshHostReconnect(),
-						Icon:  icons.RefreshCw,
-						Tone:  action.ToneOutline,
-						Size:  action.SizeXS,
+					}).Style(
+						s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+					)
+					action.Button(action.ButtonSpec{
+						Key:       "ssh-reconnect-" + tab.SessionID,
+						LabelFunc: func() string { return liveMessages(c, m).SshHostReconnect() },
+						Icon:      icons.RefreshCw,
+						Tone:      action.ToneOutline,
+						Size:      action.SizeXS,
 						OnClick: func() {
 							hid := tab.HostID
 							p.closeTab(tab.SessionID)
-							p.connectHostAsync(hid, pal)
+							p.connectHostAsync(hid)
 						},
 					})
 				})
@@ -208,35 +282,51 @@ func (p *Plugin) buildCenterTerminalPane(pal theme.Palette, m locales.Messages) 
 	})
 }
 
-func (p *Plugin) buildMetricsBar(pal theme.Palette, m locales.Messages, tab *sshTab) {
+func (p *Plugin) buildMetricsBar(m locales.Messages, tab *sshTab) {
+	c := ui.Current()
+	r := theme.Reader()
+	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	pausedFn := func() bool {
+		_ = p.watchMetrics()
+		poller := p.metricsPoller()
+		return poller != nil && !poller.IsActive()
+	}
+
 	ui.Row().Key("ssh-metrics-bar").Style(
 		s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Padding(0, theme.Space12), s.Gap(theme.Space12),
-		s.Align(s.Center), s.Background(pal.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+		s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		ui.Text(fmt.Sprintf("%s@%s", tab.User, tab.Addr)).Style(
-			s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
-			s.TextColor(pal.Ink), s.SingleLine(true), s.MinWidth(0),
+			s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.MinWidth(0),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
-		ui.Dynamic(func() {
-			_ = p.watchMetrics()
-			snap := tab.Metrics
-			poller := p.metricsPoller()
-			paused := poller != nil && !poller.IsActive()
-			if paused {
-				ui.Text(m.SshMetricsPaused()).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint), s.SingleLine(true))
-				return
-			}
+		ui.Show(pausedFn, func() {
+			ui.Text(func() string { return liveMessages(c, m).SshMetricsPaused() }).Style(
+				s.FontSize(theme.FontMicro), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			)
+		})
+		ui.Show(func() bool { return !pausedFn() }, func() {
 			ui.Row().Key("ssh-metrics-values").Style(s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-				ui.Text(fmt.Sprintf("CPU %.1f%%", snap.CPUPercent)).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkMuted), s.SingleLine(true))
-				ui.Text(fmt.Sprintf("MEM %s/%s", formatBytes(snap.MemUsedBytes), formatBytes(snap.MemTotalBytes))).Style(
-					s.FontSize(theme.FontMicro), s.TextColor(pal.InkMuted), s.SingleLine(true),
-				)
-				ui.Text(fmt.Sprintf("DISK %s/%s", formatBytes(snap.DiskUsedBytes), formatBytes(snap.DiskTotalBytes))).Style(
-					s.FontSize(theme.FontMicro), s.TextColor(pal.InkMuted), s.SingleLine(true),
-				)
-				ui.Text(fmt.Sprintf("NET ↓%s/s ↑%s/s", formatBytes(uint64(max(0.0, snap.NetRxBps))), formatBytes(uint64(max(0.0, snap.NetTxBps))))).Style(
-					s.FontSize(theme.FontMicro), s.TextColor(pal.InkMuted), s.SingleLine(true),
-				)
+				ui.Text(func() string {
+					_ = p.watchMetrics()
+					return fmt.Sprintf("CPU %.1f%%", tab.Metrics.CPUPercent)
+				}).Style(s.FontSize(theme.FontMicro), s.TextColor(mutedCol), s.SingleLine(true))
+				ui.Text(func() string {
+					_ = p.watchMetrics()
+					return fmt.Sprintf("MEM %s/%s", formatBytes(tab.Metrics.MemUsedBytes), formatBytes(tab.Metrics.MemTotalBytes))
+				}).Style(s.FontSize(theme.FontMicro), s.TextColor(mutedCol), s.SingleLine(true))
+				ui.Text(func() string {
+					_ = p.watchMetrics()
+					return fmt.Sprintf("DISK %s/%s", formatBytes(tab.Metrics.DiskUsedBytes), formatBytes(tab.Metrics.DiskTotalBytes))
+				}).Style(s.FontSize(theme.FontMicro), s.TextColor(mutedCol), s.SingleLine(true))
+				ui.Text(func() string {
+					_ = p.watchMetrics()
+					return fmt.Sprintf("NET ↓%s/s ↑%s/s", formatBytes(uint64(max(0.0, tab.Metrics.NetRxBps))), formatBytes(uint64(max(0.0, tab.Metrics.NetTxBps))))
+				}).Style(s.FontSize(theme.FontMicro), s.TextColor(mutedCol), s.SingleLine(true))
 			})
 		})
 	})

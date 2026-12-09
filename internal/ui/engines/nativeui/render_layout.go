@@ -14,11 +14,19 @@ import (
 
 type renderCtx struct {
 	p           theme.Palette
+	pal         ui.Reader[theme.Palette]
 	state       *BlockState
 	opts        RenderOptions
 	interactive bool
 	labels      Labels
 	seq         int
+}
+
+func (r *renderCtx) reader() ui.Reader[theme.Palette] {
+	if r.pal != nil {
+		return r.pal
+	}
+	return theme.Reader()
 }
 
 func (r *renderCtx) nextKey(tag string) string {
@@ -39,33 +47,50 @@ func (r *renderCtx) persist() {
 }
 
 // RenderStreamingPlaceholder 在 ```ui 流式围栏尚未闭合时展示带动画指示的安静占位卡片，闭合后自动展开。
-func RenderStreamingPlaceholder(p theme.Palette, key string, labels Labels, reduced bool) ui.Element {
+func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Element {
+	pal := theme.Reader()
+	themeReduced := theme.ReducedOf(pal)
 	lbl := labels.withDefaults()
 	card := ui.Row().Key(key+"-streaming").Style(
 		s.Width(s.Fill), s.MaxWidth(560), s.Margin(8, 0),
 		s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10), s.Align(s.Center),
-		s.Radius(p.RCard), s.Background(p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Card.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
+				s.BorderColor(cur.LineSoft),
+			)
+		}),
 	)
 	card.Children(func() {
-		dotAttrs := []s.Attr{s.Width(8), s.Height(8), s.Radius(4), s.Background(p.Accent), s.NoShrink(true)}
-		if reduced || p.Reduced {
+		dotAttrs := []s.Attr{
+			s.Width(8), s.Height(8), s.Radius(4),
+			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
+			s.NoShrink(true),
+		}
+		if reduced || (!theme.IsBound() && pal.Peek().Reduced) {
 			dotAttrs = append(dotAttrs, s.Opacity(0.75))
 		} else {
 			pulse := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
 			dotAttrs = append(dotAttrs, ui.LiveOpacity(func() float32 {
-				return 0.35 + 0.55*pulse.Get()
+				v := pulse.Get()
+				if themeReduced() {
+					return 0.75
+				}
+				return 0.35 + 0.55*v
 			}))
 		}
+		mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		ui.Box().Style(dotAttrs...)
-		ui.Icon(icons.Sparkles).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true))
+		ui.Icon(icons.Sparkles).Style(s.Width(14), s.Height(14), s.TextColor(mutedCol), s.NoShrink(true))
+		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(mutedCol), s.SingleLine(true))
 	})
 	return card
 }
 
 // Render 解析、校验并渲染完整的 ```ui 原生界面块；解析或硬门限越界时返回诊断与 error，由上层整块退源码。
-func Render(p theme.Palette, src string, state *BlockState, opts RenderOptions) (*Diagnostic, error) {
+func Render(src string, state *BlockState, opts RenderOptions) (*Diagnostic, error) {
 	if state == nil {
 		state = NewBlockState()
 	}
@@ -77,12 +102,12 @@ func Render(p theme.Palette, src string, state *BlockState, opts RenderOptions) 
 		}
 		return diag, err
 	}
-	RenderResolved(p, roots, state, opts)
+	RenderResolved(roots, state, opts)
 	return nil, nil
 }
 
 // RenderResolved 将已经完成求值与校验的节点树渲染为原生 MyGo 1.0 Retained 组件。
-func RenderResolved(p theme.Palette, roots []*ResolvedNode, state *BlockState, opts RenderOptions) ui.Element {
+func RenderResolved(roots []*ResolvedNode, state *BlockState, opts RenderOptions) ui.Element {
 	if state == nil {
 		state = NewBlockState()
 	}
@@ -90,10 +115,11 @@ func RenderResolved(p theme.Palette, roots []*ResolvedNode, state *BlockState, o
 	if opts.Key == "" {
 		opts.Key = "nativeui"
 	}
+	pal := theme.Reader()
 	labels := opts.Labels.withDefaults()
 	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(680), s.Margin(8, 0), s.Gap(theme.Space10))
 	buildTree := func(inter bool) {
-		rc := &renderCtx{p: p, state: state, opts: opts, interactive: inter, labels: labels}
+		rc := &renderCtx{p: pal.Peek(), pal: pal, state: state, opts: opts, interactive: inter, labels: labels}
 		for _, node := range roots {
 			rc.renderNode(node)
 		}
@@ -157,22 +183,28 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderCard(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	title := propString(n.Props, "title")
 	subtitle := propString(n.Props, "subtitle", "description")
 	card := ui.Column().Key(r.nextKey("card")).Style(
 		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space12),
-		s.Radius(p.RCard), s.Background(p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Card.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
+				s.BorderColor(cur.LineSoft),
+			)
+		}),
 	)
 	card.Children(func() {
 		if title != "" || subtitle != "" {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 				if title != "" {
-					ui.Text(title).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+					ui.Text(title).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })))
 				}
 				if subtitle != "" {
-					ui.Text(subtitle).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+					ui.Text(subtitle).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				}
 			})
 		}
@@ -225,7 +257,7 @@ func (r *renderCtx) renderGrid(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderTabs(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	var tabs []*ResolvedNode
 	for _, ch := range n.Children {
 		if ch != nil && ch.Type == CompTab {
@@ -257,17 +289,10 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 		return 0
 	})
 
-	selectedTabStyle := s.Of(
-		s.Background(p.CardHover),
-		s.TextColor(p.Ink),
-		s.FontWeight(theme.WeightMedium),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-	)
-
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 		ui.Row().Key(key+"-bar").Style(
 			s.Width(s.Fill), s.Gap(theme.Space4), s.Wrap(true),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft), s.Padding(0, 0, theme.Space6, 0),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.Padding(0, 0, theme.Space6, 0),
 		).Children(func() {
 			for i, tb := range tabs {
 				idx := i
@@ -278,12 +303,23 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 				}
 				isSel := func() bool { return activeIdx.Get() == idx }
 				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-tab-%d", key, i)).Style(
-					s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Radius(p.RBtn),
+					s.Height(theme.HeightMD), s.Padding(0, theme.Space10),
 					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.TextColor(p.InkMuted), s.FontWeight(theme.WeightRegular),
-					s.Hover(s.Background(p.CardHover.Alpha(0.65)), s.TextColor(p.Ink)),
-					s.When(isSel, selectedTabStyle),
-					theme.HoverAttr(p.Animating),
+					s.Background(s.Transparent), s.FontWeight(theme.WeightRegular),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RBtn),
+							s.TextColor(cur.InkMuted),
+							s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink)),
+							s.When(isSel,
+								s.Background(cur.CardHover),
+								s.TextColor(cur.Ink),
+								s.FontWeight(theme.WeightMedium),
+								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+							),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
 				).Label(lbl).Selected(isSel)
 				btn.Children(func() {
 					ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.SingleLine(true))
@@ -296,7 +332,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 			}
 		})
 		ui.DynamicOn(activeIdx.Get, func(idx int) {
-			panelRC := &renderCtx{p: r.p, state: r.state, opts: r.opts, interactive: r.interactive, labels: r.labels, seq: r.seq + (idx+1)*1000}
+			panelRC := &renderCtx{p: r.p, pal: pal, state: r.state, opts: r.opts, interactive: r.interactive, labels: r.labels, seq: r.seq + (idx+1)*1000}
 			ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 				for _, ch := range tabs[idx].Children {
 					panelRC.renderNode(ch)
@@ -314,16 +350,17 @@ func tabIDFor(tb *ResolvedNode, idx int) string {
 }
 
 func (r *renderCtx) renderDivider(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
+	lineCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	lbl := propString(n.Props, "label", "text")
 	if lbl == "" {
-		ui.Box().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Height(1), s.Background(p.LineSoft), s.Margin(theme.Space4, 0))
+		ui.Box().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Height(1), s.Background(lineCol), s.Margin(theme.Space4, 0))
 		return
 	}
 	ui.Row().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Margin(theme.Space4, 0)).Children(func() {
-		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(p.LineSoft))
-		ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
-		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(p.LineSoft))
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(lineCol))
+		ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true))
+		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(lineCol))
 	})
 }
 

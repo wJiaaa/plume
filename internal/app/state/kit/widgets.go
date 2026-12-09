@@ -62,8 +62,8 @@ const (
 )
 
 // IconButton 渲染标准图标按钮。
-func IconButton(p theme.Palette, spec IconButtonSpec) ui.Element {
-	return action.IconButton(p, spec)
+func IconButton(spec IconButtonSpec) ui.Element {
+	return action.IconButton(spec)
 }
 
 // AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
@@ -77,23 +77,23 @@ func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color, reduc
 }
 
 // ActionButton 渲染标准文字/图标操作按钮。
-func ActionButton(p theme.Palette, spec ActionButtonSpec) ui.Element {
-	return action.Button(p, spec)
+func ActionButton(spec ActionButtonSpec) ui.Element {
+	return action.Button(spec)
 }
 
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
-func CopyIconButton(p theme.Palette, spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyIconButton(spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
 	if spec.Label == "" {
 		spec.Label = locales.In(ui.Current().Locale()).CommonCopy()
 	}
-	return action.CopyButton(p, spec)
+	return action.CopyButton(spec)
 }
 
 // CopyPillSpec 透传带文字标签的固定宽度复制按钮参数。
 type CopyPillSpec = action.CopyPillSpec
 
 // CopyPillButton 渲染固定宽度、零抖动的图标+文字复制按钮（自动填充默认本地化文案），返回元素与反馈态信号。
-func CopyPillButton(p theme.Palette, spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	m := locales.In(ui.Current().Locale())
 	if spec.CopyText == "" {
 		spec.CopyText = m.CommonCopy()
@@ -104,7 +104,7 @@ func CopyPillButton(p theme.Palette, spec CopyPillSpec) (ui.Element, *ui.Signal[
 	if spec.Label == "" {
 		spec.Label = spec.CopyText
 	}
-	return action.CopyPillButton(p, spec)
+	return action.CopyPillButton(spec)
 }
 
 // BuildEdgeResizer 渲染带统一 CardInset 底边距的面板边缘拖拽调节器。
@@ -116,13 +116,13 @@ func BuildEdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 }
 
 // SplitPaneToggleButton 渲染侧栏/右侧面板折叠切换按钮。
-func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide, reduced bool, p theme.Palette, onClick func()) ui.Element {
-	return layout.SplitPaneToggle(p, key, label, tip, open, rightSide, reduced, onClick)
+func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide, reduced bool, onClick func()) ui.Element {
+	return layout.SplitPaneToggle(key, label, tip, open, rightSide, reduced, onClick)
 }
 
 // PlumeSwitch 渲染带平滑滑动旋钮的布尔开关。
-func PlumeSwitch(key, label string, checked *ui.Signal[bool], reduced bool, p theme.Palette, onChange func(bool)) ui.Element {
-	return form.Switch(p, key, label, checked, reduced, onChange)
+func PlumeSwitch(key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) ui.Element {
+	return form.Switch(key, label, checked, reduced, onChange)
 }
 
 // DrawWhiteKnob 绘制开关或滑块上的白色高光圆钮。
@@ -131,21 +131,21 @@ func DrawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix fl
 }
 
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认本地化清除标签）。
-func SearchInputBox(p theme.Palette, spec SearchInputSpec) ui.Element {
+func SearchInputBox(spec SearchInputSpec) ui.Element {
 	if spec.ClearLabel == "" {
 		spec.ClearLabel = locales.In(ui.Current().Locale()).CommonClearSearch()
 	}
-	return form.SearchBox(p, spec)
+	return form.SearchBox(spec)
 }
 
 // PanelPlaceholder 渲染空状态提示块。
-func PanelPlaceholder(p theme.Palette, spec PlaceholderSpec) {
-	feedback.EmptyState(p, spec)
+func PanelPlaceholder(spec PlaceholderSpec) {
+	feedback.EmptyState(spec)
 }
 
 // DiffStat 渲染绿 +N / 红 −M 改动行数统计。
-func DiffStat(p theme.Palette, added, removed int, fontSize, gap float32, grouped, showZero bool) {
-	display.DiffStat(p, added, removed, fontSize, gap, grouped, showZero)
+func DiffStat(added, removed int, fontSize, gap float32, grouped, showZero bool) {
+	display.DiffStat(added, removed, fontSize, gap, grouped, showZero)
 }
 
 // StatusDot 渲染实心或空心状态指示圆点。
@@ -154,8 +154,8 @@ func StatusDot(size float32, col s.Color, hollow bool) ui.Element {
 }
 
 // MarkNumber 渲染实心强调色圆形白字序号标（供计划审批卡与计划面板评论序号复用）。
-func MarkNumber(p theme.Palette, n int) ui.Element {
-	return display.MarkNumber(p, n)
+func MarkNumber(n int) ui.Element {
+	return display.MarkNumber(n)
 }
 
 // UIDomain 标识主窗口中可独立订阅的细粒度渲染域，状态变更仅触发对应域的保留模式子树更新。

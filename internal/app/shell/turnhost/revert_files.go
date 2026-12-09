@@ -349,7 +349,7 @@ func ExecuteRevertWithFiles(
 func currentUILocale() (loc string) {
 	defer func() { _ = recover() }()
 	if cur := ui.Current(); cur != nil {
-		return cur.Locale()
+		return ui.Untrack(cur.Locale)
 	}
 	return ""
 }

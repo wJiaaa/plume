@@ -29,12 +29,12 @@ func (*countingCardPlugin) Deactivate(context.Context) error        { return nil
 func (*countingCardPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return req.ToolName == "task"
 }
-func (p *countingCardPlugin) BuildToolCard(_ theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *countingCardPlugin) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
 	p.builds.Add(1)
 	ui.Text("card-" + req.CallID)
 }
 func (*countingCardPlugin) MatchDeliveryRow(stateplugins.DeliveryRowReq) bool { return false }
-func (*countingCardPlugin) BuildDeliveryRow(theme.Palette, locales.Messages, stateplugins.DeliveryRowReq) {
+func (*countingCardPlugin) BuildDeliveryRow(locales.Messages, stateplugins.DeliveryRowReq) {
 }
 
 func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
@@ -65,13 +65,14 @@ func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
 	pal := theme.Compute(false, style.Color{}, 0)
 	v := &view{App: a}
 	tt := ui.NewTester(func() {
-		v.buildToolGroupOrPluginCardsLiveFor(
-			sv, cp, "grp-1",
-			func() []state.ToolGroupMember { return members },
-			func() bool { return false },
-			func() float32 { return 720 },
-			pal,
-		)
+		theme.With(pal, func() {
+			v.buildToolGroupOrPluginCardsLiveFor(
+				sv, cp, "grp-1",
+				func() []state.ToolGroupMember { return members },
+				func() bool { return false },
+				func() float32 { return 720 },
+			)
+		})
 	}, 900, 480)
 	tt.Frame()
 

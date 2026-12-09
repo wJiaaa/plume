@@ -81,14 +81,11 @@ func (a *view) buildUserBubbleFor(
 	freshMount bool,
 	arriveTracker *anim.UserBubbleArriveTracker,
 	readColW func() float32,
-	p theme.Palette,
 	chipCopyMap map[ui.Element]map[int]string,
 ) {
-	c := ui.Current()
-	loc := c.Locale()
-	msgs := locales.In(loc)
-	cwd := a.paneCWD(cp, view)
-	reduced := a.ReduceMotion() || p.Reduced
+	c, pal := ui.Current(), theme.Reader()
+	loc, readMsgs, readRed := ui.Untrack(c.Locale), func() locales.Messages { return locales.In(c.Locale()) }, a.reducedReader(pal)
+	msgs, cwd, reduced := locales.In(loc), a.paneCWD(cp, view), ui.Untrack(readRed)
 
 	row := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Align(s.End))
 	rowHovered := ui.NewSignal(false)
@@ -117,19 +114,19 @@ func (a *view) buildUserBubbleFor(
 	row.Children(func() {
 		ui.DynamicOn(editingMemo.Get, func(editing bool) {
 			if editing {
-				a.buildInlineMessageEditorFor(view, cp, m, p)
+				a.buildInlineMessageEditorFor(view, cp, m, pal, readMsgs)
 				return
 			}
-			a.buildUserBubbleImagesFor(cp, m, sentFiles, lbImages, msgs, p)
-			a.buildUserBubbleBodyFor(view, cp, m, &bubbleCache, lbImages, cwd, readColW, msgs, reduced, p, chipCopyMap)
+			a.buildUserBubbleImagesFor(cp, m, sentFiles, lbImages, readMsgs, pal)
+			a.buildUserBubbleBodyFor(view, cp, m, &bubbleCache, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap)
 			ui.Box().Style(s.Padding(4, 4, 0, 0)).Children(func() {
-				a.buildUserMessageActionsFor(view, cp, m, row, rowHovered.Get, readLastUser, readRunning, p)
+				a.buildUserMessageActionsFor(view, cp, m, row, rowHovered.Get, readLastUser, readRunning)
 			})
 		})
 	})
 }
 
-func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage, sentFiles []kit.SentAttachment, lbImages []state.LightboxImage, msgs locales.Messages, p theme.Palette) {
+func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage, sentFiles []kit.SentAttachment, lbImages []state.LightboxImage, readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
 	if len(m.Images) == 0 {
 		return
 	}
@@ -143,15 +140,15 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 			previewImg := func() { a.OpenImageLightboxFor(paneID(cp), lbImages, imgIdx) }
 			hovered := ui.NewSignal(false)
 			tile := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Style(
-				s.Width(80), s.Height(80), s.Radius(p.RBtn), s.BorderWidth(1), s.Background(p.Card),
-				s.Overflow(s.Clip), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
-				s.Dynamic(func() s.Attr {
+				s.Width(80), s.Height(80), s.BorderWidth(1), s.Overflow(s.Clip),
+				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					if hovered.Get() {
-						return s.Of(s.BorderColor(p.LineFloat), s.Opacity(0.92))
+						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineFloat), s.Opacity(0.92))
 					}
-					return s.BorderColor(p.Line)
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.Line))
 				}),
-			).Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title).
+			).Label(func() string { return readMsgs().ChatViewImageLabel(lbImages[imgIdx].Title) }).Tooltip(lbImages[imgIdx].Title).
 				OnHover(hovered.Set).OnClick(previewImg).
 				ContextMenu(func(menu *ui.Menu) {
 					composer.BuildSentAttachmentContextMenu(a.App, a.host.Composer, sentImg, previewImg, menu)
@@ -164,7 +161,6 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 					if bmp, _ := a.host.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax); bmp != nil {
 						return bmp
 					}
-					// 仅未就绪时订阅版本信号；解码完成后提前返回自动退订，避免同屏已就绪图片被其他图解码引发 O(N²) 重建。
 					_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
 					bmp, _ := a.host.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax)
 					return bmp
@@ -173,7 +169,7 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 					if bmp != nil {
 						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					} else {
-						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkFaint))
+						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(palFaint(pal)))
 					}
 				})
 			})
@@ -181,24 +177,12 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 	})
 }
 
-func (a *view) buildUserBubbleBodyFor(
-	view *state.SessionView,
-	cp *pane.ChatPane,
-	m *state.ChatMessage,
-	bubbleCache *kit.SentBubbleCache,
-	lbImages []state.LightboxImage,
-	cwd string,
-	readColW func() float32,
-	msgs locales.Messages,
-	reduced bool,
-	p theme.Palette,
-	chipCopyMap map[ui.Element]map[int]string,
-) {
+func (a *view) buildUserBubbleBodyFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, bubbleCache *kit.SentBubbleCache, lbImages []state.LightboxImage, cwd string, readColW func() float32, readMsgs func() locales.Messages, readRed func() bool, pal ui.Reader[theme.Palette], chipCopyMap map[ui.Element]map[int]string) {
 	spoken := bubbleCache.Spoken
 	if strings.TrimSpace(spoken) == "" {
 		return
 	}
-	c := ui.Current()
+	c, curP := ui.Current(), pal.Peek()
 	bodySize := a.Prefs.FontSizeValue()
 	lineH := bodySize * (24.0 / 14.0)
 	foldH := float32(bubbleFoldTo) * lineH
@@ -225,8 +209,8 @@ func (a *view) buildUserBubbleBodyFor(
 	foldedFn := func() bool { return foldable && !expandedSig.Get() }
 
 	ui.Column().Style(
-		s.MaxWidth(func() s.Length { return s.Px(calcMaxW()) }),
-		s.Padding(10, 16), s.Radius(p.RBubble), s.Background(p.BubbleUserBg),
+		s.MaxWidth(func() s.Length { return s.Px(calcMaxW()) }), s.Padding(10, 16),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg)) }),
 	).Children(func() {
 		bodyBox := ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("ubody-%d", m.Id))).Style(s.Dynamic(func() s.Attr {
 			if foldedFn() {
@@ -236,7 +220,7 @@ func (a *view) buildUserBubbleBodyFor(
 		}))
 		bodyBox.Children(func() {
 			if bubbleCache.HasChips {
-				sid := paneSessionID(cp, view)
+				sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
 				chipSegs := make([]display.InlineChipSegment, 0, len(bubbleCache.Segments))
 				for segIdx, seg := range bubbleCache.Segments {
 					if seg.File == nil {
@@ -244,7 +228,7 @@ func (a *view) buildUserBubbleBodyFor(
 						continue
 					}
 					file := *seg.File
-					ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, p)
+					ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, curP)
 					tip := ""
 					if file.Bodiless {
 						tip = msgs.ChatAttachmentFilenameOnly()
@@ -265,26 +249,27 @@ func (a *view) buildUserBubbleBodyFor(
 						},
 					})
 				}
-				paraEl, copyMap := display.InlineChipParagraph(p, display.InlineChipParagraphSpec{
+				paraEl, copyMap := display.InlineChipParagraph(display.InlineChipParagraphSpec{
 					Key: paneScopedKey(cp, fmt.Sprintf("ubchips-%d", m.Id)), FontSize: bodySize, LineHeight: 24.0 / 14.0,
-					MaxChipW: min(float32(240), max(float32(96), innerTextW-8)), TextColor: p.Ink, ReduceMotion: reduced, Segments: chipSegs,
+					MaxChipW: min(float32(240), max(float32(96), innerTextW-8)), TextColor: curP.Ink, ReduceMotion: ui.Untrack(readRed), Segments: chipSegs,
 				})
 				if len(copyMap) > 0 && chipCopyMap != nil {
 					chipCopyMap[paraEl] = copyMap
 					ui.OnCleanup(func() { delete(chipCopyMap, paraEl) })
 				}
 			} else {
-				bubbleMD := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, p, cwd, m.Id, chatmd.KindBubble)
+				bubbleMD := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, curP, cwd, m.Id, chatmd.KindBubble)
 				markdown.View(spoken, bubbleMD).Key(paneScopedKey(cp, fmt.Sprintf("ubmd-%d", m.Id)))
 			}
-			// 合成实际气泡底色绘制纯 GPU 底部渐隐条，避免 MaskLinearGradient 触发 CPU ClipMask。
 			ui.Show(foldedFn, func() {
-				fadeBg := p.BubbleUserBg.Over(p.Shell)
-				ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("ubfade-%d", m.Id))).Style(
+				fadeBox := ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("ubfade-%d", m.Id))).Style(
 					s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foldH*0.30), s.ZIndex(10),
-				).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-					painter.FillGradient(r, anim.PlumeEdgeFadeGradient(fadeBg, 0), 0)
+				).IgnoreInput(true)
+				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+					cur := pal.Peek()
+					painter.FillGradient(r, anim.PlumeEdgeFadeGradient(cur.BubbleUserBg.Over(cur.Shell), 0), 0)
 				})
+				theme.RepaintOn(fadeBox, pal)
 			})
 		})
 
@@ -292,18 +277,19 @@ func (a *view) buildUserBubbleBodyFor(
 			btnHovered := ui.NewSignal(false)
 			toggleLabel := func() string {
 				if expandedSig.Get() {
-					return msgs.ChatCollapse()
+					return readMsgs().ChatCollapse()
 				}
-				return msgs.ChatExpandFull()
+				return readMsgs().ChatExpandFull()
 			}
 			btn := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("ubfold-%d", m.Id))).Style(
-				s.AlignSelf(s.Start), s.Margin(6, 0, 0, -6), s.Height(22), s.Padding(0, 6), s.Radius(p.RSM),
-				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating),
-				s.Dynamic(func() s.Attr {
+				s.AlignSelf(s.Start), s.Margin(6, 0, 0, -6), s.Height(22), s.Padding(0, 6),
+				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), theme.HoverOf(pal),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					bg := s.Transparent
 					if btnHovered.Get() {
-						return s.Background(p.CardHover)
+						bg = cur.CardHover
 					}
-					return s.Background(s.Transparent)
+					return s.Of(s.Radius(cur.RSM), s.Background(bg))
 				}),
 			).Label(toggleLabel).OnHover(btnHovered.Set).OnClick(func() {
 				shrinking := float32(0)
@@ -316,10 +302,11 @@ func (a *view) buildUserBubbleBodyFor(
 			})
 			btn.Children(func() {
 				ui.Text(toggleLabel).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(func() s.Color {
+					cur := pal.Get()
 					if btnHovered.Get() {
-						return p.Ink
+						return cur.Ink
 					}
-					return p.InkMuted
+					return cur.InkMuted
 				}))
 			})
 		}
@@ -327,9 +314,8 @@ func (a *view) buildUserBubbleBodyFor(
 }
 
 // buildInlineMessageEditorFor 在用户气泡原地展开编辑框，提交时优先调用会话级 SubmitInlineEditFor。
-func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
-	msgs := locales.In(ui.Current().Locale())
-	sid := paneSessionID(cp, view)
+func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
+	sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
 	draftSig := ui.NewSignal(m.InlineEditDraft)
 	ui.Watch(draftSig.Get, func(val, _ string) { m.InlineEditDraft = val })
 
@@ -351,13 +337,21 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 	}
 
 	box := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msgedit-%d", m.Id))).Style(
-		s.Width(s.Fill), s.Radius(p.RBubble), s.BorderWidth(1), s.BorderColor(p.LineFloat),
-		s.Background(p.Card), s.Padding(12, 16), s.Gap(8),
-	).OnShortcut(0, ui.KeyEscape, cancelEdit)
+		s.Width(s.Fill), s.BorderWidth(1), s.Padding(12, 16), s.Gap(8),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBubble), s.BorderColor(cur.LineFloat), s.Background(cur.Card))
+		}),
+	).OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+			cancelEdit()
+			return true
+		}
+		return false
+	})
 	box.Children(func() {
 		in := ui.TextAreaBase(draftSig).Lines(1, 12)
-		in.Key(paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id))).Label(msgs.ChatEditMessageLabel()).Style(
-			s.FontSize(a.Prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(p.Ink), s.CaretColor(p.Ink),
+		in.Key(paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id))).Label(func() string { return readMsgs().ChatEditMessageLabel() }).Style(
+			s.FontSize(a.Prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
 		).AutoFocus().ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		m.InlineEditHandle = in.Element
 		anim.ProtectInnerScroll(in.Element)
@@ -381,15 +375,15 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			return strings.TrimSpace(draftSig.Get()) != "" || len(m.Images) > 0 || len(m.FileRefs) > 0
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6), s.Align(s.Center)).Children(func() {
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key: paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)), Label: msgs.CommonCancel(),
 				Tooltip: msgs.ChatCancelShortcut(), Icon: icons.Close, IconSize: 13,
 				Tone: action.ToneGhost, Size: action.SizeMD, FontWeight: theme.WeightMedium, OnClick: cancelEdit,
 			})
 			ui.DynamicOn(canSubmitMemo.Get, func(canSubmit bool) {
-				action.Button(p, action.ButtonSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)), Label: msgs.CommonSend(),
-					Tooltip: msgs.ChatSendShortcut(), Icon: icons.Check, IconSize: 13,
+				action.Button(action.ButtonSpec{
+					Key: paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)), Label: ui.Untrack(readMsgs).CommonSend(),
+					Tooltip: ui.Untrack(readMsgs).ChatSendShortcut(), Icon: icons.Check, IconSize: 13,
 					Tone: action.TonePrimary, Size: action.SizeMD, FontWeight: theme.WeightMedium,
 					Disabled: !canSubmit, OnClick: submitEdit,
 				})

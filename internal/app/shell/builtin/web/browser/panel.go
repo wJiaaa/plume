@@ -5,8 +5,10 @@ package browser
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -20,6 +22,14 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type browserViewportKey struct {
+	hasTab, crashed, shown            bool
+	tabID, fallbackTitle, fallbackURL string
+	wv                                *mygo.WebView
+	vpPreset                          domain.ViewportPreset
+	vpW, vpH                          int
+}
+
 // PanelSpecs 声明右侧多标签面板中的内置浏览器入口（无会话也可使用）。
 func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 	if !p.enabled.Load() {
@@ -30,14 +40,8 @@ func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 		hint = "Ctrl+Shift+B"
 	}
 	return []stateplugins.PluginPanelSpec{{
-		Kind:         domain.PanelKind,
-		Title:        m.BrowserPanelTitle(),
-		Description:  m.BrowserPanelDesc(),
-		Icon:         icons.Compass,
-		ShortcutHint: hint,
-		TailKey:      ui.KeyB,
-		Multiple:     false,
-		Order:        20,
+		Kind: domain.PanelKind, Title: m.BrowserPanelTitle(), Description: m.BrowserPanelDesc(),
+		Icon: icons.Compass, ShortcutHint: hint, TailKey: ui.KeyB, Multiple: false, Order: 20,
 	}}
 }
 
@@ -46,8 +50,7 @@ func (p *Plugin) PanelTabMeta(_ int, kind string, m locales.Messages) (stateplug
 	if kind != domain.PanelKind || p.app == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	sid := p.app.ActiveSessionID()
-	for _, t := range p.mgr.ListTabs(sid) {
+	for _, t := range p.mgr.ListTabs(p.app.ActiveSessionID()) {
 		if t.ActiveForUser && strings.TrimSpace(t.Title) != "" {
 			return stateplugins.PanelTabMeta{Title: t.Title}, true
 		}
@@ -62,6 +65,7 @@ func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
 	}
 	delete(p.popoutState, tabID)
 	p.viewportMenuOpen = false
+	p.bumpOverlay()
 	p.bumpPanel()
 }
 
@@ -70,21 +74,25 @@ func (p *Plugin) PanelConsumesEscape(_ int, kind string) bool {
 	if kind != domain.PanelKind {
 		return false
 	}
-	consumed := p.viewportMenuOpen || p.inspectActive
-	p.viewportMenuOpen = false
-	p.inspectActive = false
-	if consumed {
-		p.bumpPanel()
+	vpWas, inspWas := p.viewportMenuOpen, p.inspectActive
+	p.viewportMenuOpen, p.inspectActive = false, false
+	if vpWas {
+		p.bumpOverlay()
 	}
-	return consumed
+	if inspWas {
+		p.bumpInspect()
+	}
+	return vpWas || inspWas
 }
 
-// BuildPanelBody 渲染内置浏览器面板主体。
-func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req stateplugins.PanelBodyReq) {
+// BuildPanelBody 渲染内置浏览器面板主体（常驻标签条/工具栏/地址栏/星标与按结构键切换的视口容器）。
+func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	if !p.enabled.Load() {
 		return
 	}
 	p.ensureSignals()
+	c, r := ui.Current(), theme.Reader()
+
 	sid := strings.TrimSpace(req.SessionID)
 	if sid == "" {
 		sid = strings.TrimSpace(req.OwnerSessionID)
@@ -93,16 +101,11 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 		sid = p.app.ActiveSessionID()
 	}
 
-	// 绑定当前渲染窗口的 WebView 工厂，并检测「弹出独立窗 / 收回主面板」或窗口工厂切换：
-	// 一旦变化立即销毁该会话全部已加载标签句柄，随后按新工厂重建，杜绝跨窗口句柄失效。
+	// 检测「弹出独立窗 / 收回主面板」或窗口工厂切换并销毁旧窗口句柄。
 	factoryChanged := p.driver.BindSessionFactory(sid, req.Popout, req.WindowID, req.NewWebView)
-	popoutChanged := false
 	prevPopout, seenPopout := p.popoutState[req.TabID]
-	if seenPopout && prevPopout != req.Popout {
-		popoutChanged = true
-	}
 	p.popoutState[req.TabID] = req.Popout
-	if popoutChanged || factoryChanged {
+	if (seenPopout && prevPopout != req.Popout) || factoryChanged {
 		p.mgr.UnloadSessionHandles(sid)
 	}
 
@@ -124,138 +127,133 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 	}
 
 	notifVer := ui.NewSignal(p.uiNotif.Version())
-	ui.OnCleanup(p.uiNotif.Watch(ui.Current(), func() { notifVer.Set(p.uiNotif.Version()) }))
+	ui.OnCleanup(p.uiNotif.Watch(c, func() { notifVer.Set(p.uiNotif.Version()) }))
+
+	stateMemo := ui.NewMemo(func() *browserPanelSnap {
+		_ = p.panelRev.Get()
+		_ = notifVer.Get()
+		return p.samplePanelSnap(c, sid, req.Shown)
+	})
+	vpMemo := ui.NewMemo(func() browserViewportKey {
+		st := stateMemo.Get()
+		if st.activeTab == nil {
+			return browserViewportKey{}
+		}
+		vk := browserViewportKey{
+			hasTab: true, tabID: st.activeTab.ID, crashed: st.crashed, wv: st.wv, shown: req.Shown,
+			vpPreset: st.activeTab.Viewport.Preset, vpW: st.activeTab.Viewport.Width, vpH: st.activeTab.Viewport.Height,
+		}
+		if st.wv == nil || !req.Shown {
+			vk.fallbackTitle, vk.fallbackURL = st.activeTab.Title, st.activeTab.URL
+		}
+		return vk
+	})
 
 	ui.Column().Key(fmt.Sprintf("browser-panel-%d-%s", req.TabID, sid)).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip),
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })), s.Overflow(s.Clip),
 	).Children(func() {
-		ui.DynamicOn(func() [2]uint64 {
-			return [2]uint64{p.panelRev.Get(), notifVer.Get()}
-		}, func([2]uint64) {
-			p.inBuild = true
-			defer func() { p.inBuild = false }()
-
-			tabs := p.mgr.ListTabs(sid)
-			var activeTab *domain.TabInfo
-			for i := range tabs {
-				if tabs[i].ActiveForUser {
-					t := tabs[i]
-					activeTab = &t
-					break
-				}
-			}
-			if activeTab == nil && len(tabs) > 0 {
-				t := tabs[0]
-				activeTab = &t
-			}
-
-			var handle domain.PageHandle
-			if activeTab != nil {
-				if activeTab.Loaded {
-					handle = p.mgr.HandleByID(sid, activeTab.ID)
-				} else if req.Shown {
-					// 被 LRU 卸载或因弹出窗切换而卸载的标签切回来时按新工厂自动重载。
-					if updated, h, err := p.mgr.ResolveHandle(p.lifeCtx(), sid, activeTab.ID, false); err == nil {
-						activeTab = &updated
-						handle = h
-					}
-				}
-			}
-			if handle != nil {
-				p.pollInspectCapture(sid, handle)
-			}
-
-			p.buildInnerTabStrip(pal, m, sid, tabs, activeTab)
-			p.buildToolbar(pal, m, sid, req.CWD, activeTab, handle)
-
-			// 跳转中顶部细进度提示条（非空页顶部转圈/加载态）。
-			if activeTab != nil && activeTab.Loading {
-				p.buildTopLoadingBar(pal, sid)
-			}
-			p.buildInspectBar(pal, m, sid, handle)
-
-			if activeTab == nil {
-				p.buildEmptyStartView(pal, m, sid, req.CWD)
+		p.buildInnerTabStrip(r, c, sid, stateMemo)
+		p.buildToolbar(r, c, sid, req.CWD, stateMemo)
+		ui.Show(func() bool { st := stateMemo.Get(); return st.activeTab != nil && st.activeTab.Loading }, func() {
+			ui.Row().Key("browser-loading-"+sid).Style(
+				s.Width(s.Fill), s.Height(2), s.NoShrink(true),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent.Alpha(0.75) })),
+			)
+		})
+		p.buildInspectBar(r, c, sid, stateMemo, notifVer)
+		ui.DynamicOn(vpMemo.Get, func(vk browserViewportKey) {
+			if !vk.hasTab {
+				p.buildEmptyStartView(r, c, sid, req.CWD)
 				return
 			}
-			p.buildWebViewViewport(pal, m, sid, *activeTab, handle, req.Shown)
+			p.buildWebViewViewport(r, c, sid, vk, stateMemo)
 		})
 	})
 }
 
 func (p *Plugin) buildInnerTabStrip(
-	pal theme.Palette,
-	m locales.Messages,
-	sessionID string,
-	tabs []domain.TabInfo,
-	activeTab *domain.TabInfo,
+	r ui.Reader[theme.Palette], c *ui.Context,
+	sessionID string, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
+	tabIDsMemo := ui.NewMemoFunc(func() []string {
+		tabs := stateMemo.Get().tabs
+		ids := make([]string, len(tabs))
+		for i, t := range tabs {
+			ids[i] = t.ID
+		}
+		return ids
+	}, slices.Equal)
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+
 	ui.Row().Key("browser-tabs-"+sessionID).Style(
 		s.Width(s.Fill), s.Height(32), s.NoShrink(true),
-		s.Padding(0, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft), s.Background(pal.Sidebar),
+		s.Padding(0, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.BorderColor(cur.LineSoft), s.Background(cur.Sidebar)) }),
 	).Children(func() {
-		for _, tab := range tabs {
-			t := tab
-			isActive := activeTab != nil && activeTab.ID == t.ID
-			bg, border := s.Transparent, s.Transparent
-			if isActive {
-				bg, border = pal.Card, pal.LineSoft
-			}
-			pillAttrs := []s.Attr{
-				s.Height(24), s.MaxWidth(160), s.Padding(0, theme.Space6), s.Gap(theme.Space4),
-				s.Align(s.Center), s.Radius(pal.RBtn), s.BorderWidth(1), s.BorderColor(border),
-				s.Cursor(s.CursorPointer), s.Background(bg),
-			}
-			if !isActive {
-				pillAttrs = append(pillAttrs, s.Hover(s.Background(pal.CardHover)))
-			}
-			pill := ui.Row().Key("browser-tab-" + t.ID).Style(pillAttrs...)
-			pal.Hover(pill)
-			pill.Children(func() {
-				label := strings.TrimSpace(t.Title)
-				if label == "" {
-					label = t.URL
+		ui.For(tabIDsMemo, func(id string) string { return id }, func(tabID string) {
+			findTab := func(tabs []domain.TabInfo) (domain.TabInfo, bool) {
+				for _, t := range tabs {
+					if t.ID == tabID {
+						return t, true
+					}
 				}
-				ui.Text(label).Style(
-					s.FontSize(theme.FontLabel), s.TextColor(pal.Ink),
-					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-				)
-				action.IconButton(pal, action.IconSpec{
-					Key: "browser-tab-close-" + t.ID, Icon: icons.Close, Label: m.BrowserCloseTab(),
-					Size: 16, IconSize: 10, NoTooltip: true, ShrinkZero: true,
-					OnClick: func() {
-						_ = p.mgr.CloseTab(sessionID, t.ID)
-						p.bumpPanel()
-					},
+				return domain.TabInfo{}, false
+			}
+			isActiveMemo := ui.NewMemo(func() bool { st := stateMemo.Get(); return st.activeTab != nil && st.activeTab.ID == tabID })
+			pill := ui.Row().Key("browser-tab-"+tabID).Style(
+				s.Height(24), s.MaxWidth(160), s.Padding(0, theme.Space6), s.Gap(theme.Space4),
+				s.Align(s.Center), s.BorderWidth(1), s.Cursor(s.CursorPointer),
+				s.Dynamic(func() s.Attr {
+					cur, active := r.Get(), isActiveMemo.Get()
+					bg, border := s.Transparent, s.Transparent
+					if active {
+						bg, border = cur.Card, cur.LineSoft
+					}
+					parts := []s.Attr{s.Radius(cur.RBtn), s.BorderColor(border), s.Background(bg), theme.HoverAttr(cur.Animating)}
+					if !active {
+						parts = append(parts, s.Hover(s.Background(cur.CardHover)))
+					}
+					return s.Of(parts...)
+				}),
+			)
+			pill.Children(func() {
+				ui.Text(func() string {
+					if t, ok := findTab(stateMemo.Get().tabs); ok {
+						if lbl := strings.TrimSpace(t.Title); lbl != "" {
+							return lbl
+						}
+						return t.URL
+					}
+					return ""
+				}).Style(s.FontSize(theme.FontLabel), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				action.IconButton(action.IconSpec{
+					Key: "browser-tab-close-" + tabID, Icon: icons.Close,
+					LabelFunc: locFn(c, locales.Messages.BrowserCloseTab), Size: 16, IconSize: 10, NoTooltip: true, ShrinkZero: true,
+					OnClick: func() { _ = p.mgr.CloseTab(sessionID, tabID); p.bumpPanel() },
 				})
 			})
 			pill.OnClick(func() {
-				_, _ = p.mgr.SwitchTab(sessionID, t.ID, false)
+				t, _ := findTab(stateMemo.Peek().tabs)
+				_, _ = p.mgr.SwitchTab(sessionID, tabID, false)
 				p.setAddrDraft(sessionID, t.URL)
 				delete(p.pendingNewTab, sessionID)
 				p.bumpPanel()
 			})
-		}
-		action.IconButton(pal, action.IconSpec{
+		})
+		action.IconButton(action.IconSpec{
 			Key: "browser-new-tab-" + sessionID, Icon: icons.Plus,
-			Label: m.BrowserNewTab(), Tooltip: m.BrowserNewTab(),
+			LabelFunc: locFn(c, locales.Messages.BrowserNewTab), TooltipFunc: locFn(c, locales.Messages.BrowserNewTab),
 			Size: 24, IconSize: 13, ShrinkZero: true,
 			OnClick: func() { p.startNewBlankTab(sessionID) },
 		})
 	})
 }
 
-func (p *Plugin) buildTopLoadingBar(pal theme.Palette, sessionID string) {
-	ui.Row().Key("browser-loading-"+sessionID).Style(
-		s.Width(s.Fill), s.Height(2), s.NoShrink(true), s.Background(pal.Accent.Alpha(0.75)),
-	)
-}
-
-func (p *Plugin) buildEmptyStartView(pal theme.Palette, m locales.Messages, sessionID, cwd string) {
+func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, sessionID, cwd string) {
 	draftSig := p.addrDraftSig(sessionID, "")
-	wantFocus := p.addrFocused[sessionID]
-	if wantFocus {
+	autoFocus := p.addrFocused[sessionID]
+	if autoFocus {
 		p.addrFocused[sessionID] = false
 	}
 	emptyEl := p.emptyAddrEls[sessionID]
@@ -263,43 +261,53 @@ func (p *Plugin) buildEmptyStartView(pal theme.Palette, m locales.Messages, sess
 		emptyEl = new(ui.Element)
 		p.emptyAddrEls[sessionID] = emptyEl
 	}
+	ui.Watch(p.focusRev.Get, func(_, _ uint64) {
+		if !p.addrFocused[sessionID] {
+			return
+		}
+		p.addrFocused[sessionID] = false
+		c.Post(func() {
+			if emptyEl.Valid() {
+				emptyEl.Focus()
+			}
+		})
+	})
 
+	initPlaceholder := locNow(c).BrowserAddressPlaceholder()
 	ui.Column().Key("browser-empty-"+sessionID).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 		s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24), s.Gap(theme.Space16),
 	).Children(func() {
-		ui.Icon(icons.Compass).Style(s.Width(28), s.Height(28), s.TextColor(pal.InkFaint))
-		ui.Text(m.BrowserEmptyTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink))
-		ui.Text(m.BrowserEmptySubtitle()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted))
-
+		ui.Icon(icons.Compass).Style(s.Width(28), s.Height(28), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+		ui.Text(locFn(c, locales.Messages.BrowserEmptyTitle)).Style(
+			s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		)
+		ui.Text(locFn(c, locales.Messages.BrowserEmptySubtitle)).Style(
+			s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
 		ui.Row().Key("browser-empty-search-"+sessionID).Style(s.Width(360), s.MaxWidth(420)).Children(func() {
-			_, inEl := form.TextField(pal, form.TextFieldSpec{
-				BoxKey:      "browser-empty-box-" + sessionID,
-				InputKey:    "browser-empty-in-" + sessionID,
-				Value:       draftSig,
-				Label:       m.BrowserAddressPlaceholder(),
-				Placeholder: m.BrowserAddressPlaceholder(),
-				PrefixIcon:  icons.Search,
-				Height:      theme.HeightLG,
-				CardBg:      true,
-				Ref:         emptyEl,
-				OnChange:    func(v string) { p.addrDrafts[sessionID] = v },
+			_, _ = form.TextField(form.TextFieldSpec{
+				BoxKey: "browser-empty-box-" + sessionID, InputKey: "browser-empty-in-" + sessionID, Value: draftSig,
+				Label: initPlaceholder, Placeholder: initPlaceholder, PrefixIcon: icons.Search,
+				Height: theme.HeightLG, CardBg: true, AutoFocus: autoFocus, Ref: emptyEl,
+				OnChange: func(v string) { p.addrDrafts[sessionID] = v },
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
 						p.consumePendingNewTab(sessionID)
-						p.navigateFromOmnibox(m, sessionID, cwd, draftSig.Peek(), true)
+						p.navigateFromOmnibox(locNow(c), sessionID, cwd, draftSig.Peek(), true)
 						return true
 					}
 					return false
 				},
 			})
-			if wantFocus && inEl != (ui.Element{}) {
-				inEl.Focus()
-			}
 		})
 
-		ui.DynamicOn(draftSig.Get, func(draft string) {
-			bookmarks := p.settings.MatchBookmarks(draft, 8)
+		type emptyBmKey struct {
+			draft string
+			rev   uint64
+		}
+		ui.DynamicOn(func() emptyBmKey { return emptyBmKey{draftSig.Get(), p.bookmarkRev.Get()} }, func(k emptyBmKey) {
+			bookmarks := p.settings.MatchBookmarks(k.draft, 8)
 			if len(bookmarks) == 0 {
 				return
 			}
@@ -308,10 +316,9 @@ func (p *Plugin) buildEmptyStartView(pal theme.Palette, m locales.Messages, sess
 			).Children(func() {
 				for _, bm := range bookmarks {
 					b := bm
-					action.Button(pal, action.ButtonSpec{
-						Key: "browser-bm-chip-" + b.ID, Label: b.Title, Icon: icons.Globe,
-						Tone: action.ToneOutline, Size: action.SizeXS,
-						OnClick: func() { p.navigateFromOmnibox(m, sessionID, cwd, b.URL, true) },
+					action.Button(action.ButtonSpec{
+						Key: "browser-bm-chip-" + b.ID, Label: b.Title, Icon: icons.Globe, Tone: action.ToneOutline, Size: action.SizeXS,
+						OnClick: func() { p.navigateFromOmnibox(locNow(c), sessionID, cwd, b.URL, true) },
 					})
 				}
 			})
@@ -320,57 +327,53 @@ func (p *Plugin) buildEmptyStartView(pal theme.Palette, m locales.Messages, sess
 }
 
 func (p *Plugin) buildWebViewViewport(
-	pal theme.Palette,
-	m locales.Messages,
-	sessionID string,
-	tab domain.TabInfo,
-	handle domain.PageHandle,
-	shown bool,
+	r ui.Reader[theme.Palette], c *ui.Context,
+	sessionID string, vk browserViewportKey, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
-	if mp, ok := handle.(*mygoPage); ok {
-		if mp.IsCrashed() {
-			ui.Column().Key("browser-crash-"+tab.ID).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-				s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space24),
-			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(24), s.Height(24), s.TextColor(pal.Danger))
-				ui.Text(m.BrowserCrashTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-				action.Button(pal, action.ButtonSpec{
-					Key: "browser-crash-reload-" + tab.ID, Label: m.BrowserCrashReload(),
-					Icon: icons.RefreshCw, Tone: action.TonePrimary, Size: action.SizeSM,
-					OnClick: func() { mp.RecoverCrash() },
-				})
+	if vk.crashed {
+		ui.Column().Key("browser-crash-"+vk.tabID).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space24),
+		).Children(func() {
+			ui.Icon(icons.TriangleAlert).Style(s.Width(24), s.Height(24), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
+			ui.Text(locFn(c, locales.Messages.BrowserCrashTitle)).Style(
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			)
+			action.Button(action.ButtonSpec{
+				Key: "browser-crash-reload-" + vk.tabID, LabelFunc: locFn(c, locales.Messages.BrowserCrashReload),
+				Icon: icons.RefreshCw, Tone: action.TonePrimary, Size: action.SizeSM,
+				OnClick: func() {
+					if mp, ok := stateMemo.Peek().handle.(*mygoPage); ok {
+						mp.RecoverCrash()
+					}
+				},
 			})
-			return
-		}
-		if wv := mp.WebView(); wv != nil && !wv.IsDestroyed() && shown {
-			ui.Column().Key("browser-wv-stage-"+tab.ID).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Background(pal.Sidebar),
-			).Children(func() {
-				el := ui.WebView(wv).Key("browser-wv-" + tab.ID)
-				if tab.Viewport.Preset != domain.ViewportResponsive && tab.Viewport.Width > 0 && tab.Viewport.Height > 0 {
-					el.Style(
-						s.Width(float32(tab.Viewport.Width)), s.Height(float32(tab.Viewport.Height)),
-						s.BorderWidth(1), s.BorderColor(pal.LineSoft),
-					)
-				} else {
-					el.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-				}
-			})
-			return
-		}
+		})
+		return
 	}
-
+	if vk.wv != nil && !vk.wv.IsDestroyed() && vk.shown {
+		ui.Column().Key("browser-wv-stage-"+vk.tabID).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Sidebar })),
+		).Children(func() {
+			el := ui.WebView(vk.wv).Key("browser-wv-" + vk.tabID)
+			if vk.vpPreset != domain.ViewportResponsive && vk.vpW > 0 && vk.vpH > 0 {
+				el.Style(
+					s.Width(float32(vk.vpW)), s.Height(float32(vk.vpH)), s.BorderWidth(1),
+					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				)
+			} else {
+				el.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+			}
+		})
+		return
+	}
 	// 无原生 WebView 环境或隐藏时的优雅降级占位（零 panic）。
-	ui.Column().Key("browser-fallback-"+tab.ID).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-		s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24),
+	ui.Column().Key("browser-fallback-"+vk.tabID).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24),
 	).Children(func() {
-		feedback.EmptyState(pal, feedback.EmptySpec{
-			Key:      "browser-fallback-empty-" + sessionID,
-			Icon:     icons.Compass,
-			Title:    tab.Title,
-			Subtitle: tab.URL + "\n" + m.BrowserWebViewUnavailable(),
+		feedback.EmptyState(feedback.EmptySpec{
+			Key: "browser-fallback-empty-" + sessionID, Icon: icons.Compass,
+			Title: vk.fallbackTitle, Subtitle: vk.fallbackURL + "\n" + locNow(c).BrowserWebViewUnavailable(),
 		})
 	})
 }

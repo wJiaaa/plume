@@ -43,7 +43,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	barDelegated := false
 	var delegatedSID string
 	host := &Host{
-		BuildWorktreeComposerBar: func(p theme.Palette, sid string) {
+		BuildWorktreeComposerBar: func(sid string) {
 			barDelegated = true
 			delegatedSID = sid
 			ui.Text("wt-chip-delegated-" + sid)
@@ -70,7 +70,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	// 1. 新对话关态仅展示纯图标方块（24×24，不渲染「工作树」文字）；点击后开启内存态并展开「工作树」文字，不写持久化 Prefs。
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildComposerWorkspaceBarFor(p, nil)
+		v.buildComposerWorkspaceBarFor(nil)
 	}, 640, 100)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -130,7 +130,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	secPane := &state.ChatPane{ID: "secondary", SessionID: "sess-secondary"}
 	secTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildComposerWorkspaceBarFor(p, secPane)
+		v.buildComposerWorkspaceBarFor(secPane)
 	}, 640, 100)
 	secTester.SetLocale("zh-Hans")
 	secTester.Frame()

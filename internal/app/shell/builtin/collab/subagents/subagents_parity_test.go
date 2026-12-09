@@ -53,7 +53,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	preTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildComposerAbove(pal, locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
+		h.plugin.BuildComposerAbove(locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
 			PaneID: "primary", SessionID: "parent-pre", CWD: h.wsDir, Width: 560,
 		})
 	}, 640, 200)
@@ -70,7 +70,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 		ui.Column().Key("bar-stage").Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(16),
 		).Children(func() {
-			h.plugin.BuildComposerAbove(pal, locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
+			h.plugin.BuildComposerAbove(locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 560,
 			})
 		})
@@ -199,7 +199,7 @@ func TestElectronParityTaskBriefFoldStructuredReportDedupAndWayBack(t *testing.T
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
 			TabID: 3, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 420, PanelH: 900,
 		})
 	}, 420, 900)
@@ -284,7 +284,7 @@ func TestElectronParityBatchDeliveryFlowRowAndCollabHubPlumbing(t *testing.T) {
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildDeliveryRow(pal, locales.In(ui.Current().Locale()), stateplugins.DeliveryRowReq{
+		h.plugin.BuildDeliveryRow(locales.In(ui.Current().Locale()), stateplugins.DeliveryRowReq{
 			SessionID: "parent-1", MessageSeq: 9, DeliveryKind: ds.Kind, SourceSession: ds.SourceSession, Status: ds.Status, Details: ds.Details,
 		})
 	}, 520, 80)
@@ -329,7 +329,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
 			TabID: 4, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 420, PanelH: 900,
 		})
 	}, 420, 900)
@@ -395,7 +395,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 	fbTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildToolCard(pal, locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
+		h.plugin.BuildToolCard(locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
 			SessionID: "parent-1", CallID: "bad-call", ToolName: "task", IsError: true, Done: true,
 			BuildFallback: func() { fallbackCalled = true },
 		})
@@ -418,7 +418,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 	rowTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildDeliveryRow(pal, locales.In(ui.Current().Locale()), stateplugins.DeliveryRowReq{
+		h.plugin.BuildDeliveryRow(locales.In(ui.Current().Locale()), stateplugins.DeliveryRowReq{
 			SessionID: "parent-1", MessageSeq: 12, DeliveryKind: domain.PluginID, Details: fourEntries,
 		})
 	}, 600, 80)
@@ -455,7 +455,7 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 		ui.Dynamic(func() {
 			pal := theme.Compute(false, theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
 				TabID: 6, Kind: domain.PanelKind, SessionID: curSession.Get(), CWD: h.wsDir, PanelW: 420, PanelH: 900,
 			})
 		})
@@ -533,7 +533,7 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 	envTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		secs[0].Render(pal)
+		secs[0].Render()
 	}, 420, 200)
 	envTester.SetLocale("zh-Hans")
 	envTester.Frame()

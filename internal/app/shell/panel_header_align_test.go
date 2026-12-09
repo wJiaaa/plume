@@ -428,9 +428,9 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			}
 			chatR := h.app.ActivePane().PaneRect
 			if chatR.W < chatBefore.W-4 {
-				t.Fatalf("展开动画第 %d 帧对话列被横向挤窄：got=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.Panels.PanelRect)
+				t.Fatalf("展开动画第 %d 帧对话列被横向挤窄：got=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.panelRect())
 			}
-			if pr := h.app.Panels.PanelRect; pr.W > 0 && pr.H > 0 && pr.Y < chatR.Y+chatR.H-2 {
+			if pr := h.panelRect(); pr.W > 0 && pr.H > 0 && pr.Y < chatR.Y+chatR.H-2 {
 				t.Fatalf("展开动画第 %d 帧面板应始终位于对话下方而非右侧：chat=%+v panel=%+v", step, chatR, pr)
 			}
 		}
@@ -443,7 +443,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			t.Fatalf("点击打开面板失败：%v", err)
 		}
 		h.settle()
-		openPanelR := h.app.Panels.PanelRect
+		openPanelR := h.panelRect()
 		if openPanelR.H < 150 || openPanelR.W < chatBefore.W-4 {
 			t.Fatalf("展开落位后面板应占满底部区域：chat=%+v panel=%+v", chatBefore, openPanelR)
 		}
@@ -461,7 +461,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			}
 			h.tester.Frame()
 			chatR := h.app.ActivePane().PaneRect
-			pr := h.app.Panels.PanelRect
+			pr := h.panelRect()
 			if step == 0 {
 				if greetNow, ok := h.tester.Find(greetLabel); !ok {
 					t.Fatalf("收起窄窗面板首帧找不到欢迎问候语 %q", greetLabel)
@@ -497,8 +497,8 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			t.Fatal("收起动画期间应观察到底部面板平滑向下缩小的中间帧，而非单帧瞬消")
 		}
 		h.settle()
-		if h.app.Panels.PanelRect.H > 1 {
-			t.Fatalf("收起落位后应清空 PanelRect，实际=%+v", h.app.Panels.PanelRect)
+		if h.panelRect().H > 1 {
+			t.Fatalf("收起落位后应清空 PanelRect，实际=%+v", h.panelRect())
 		}
 	})
 
@@ -522,7 +522,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			h.tester.Frame()
 			chatR := h.app.ActivePane().PaneRect
 			if chatR.W > 0 && chatR.W < chatBefore.W-4 {
-				t.Fatalf("窄窗全屏收起第 %d 帧对话列被挤窄：chat=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.Panels.PanelRect)
+				t.Fatalf("窄窗全屏收起第 %d 帧对话列被挤窄：chat=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.panelRect())
 			}
 			toggleR, hasToggle := h.tester.Find("打开面板")
 			if tabR, ok := h.tester.Find("开始"); ok {

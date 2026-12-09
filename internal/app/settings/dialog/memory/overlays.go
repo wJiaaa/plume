@@ -16,32 +16,32 @@ import (
 )
 
 // BuildMemoryOverlays 挂载记忆管理页的全部响应式下拉浮层、只读查看弹窗与二次确认弹窗。
-func BuildMemoryOverlays(p theme.Palette, st *State, host Host) {
+func BuildMemoryOverlays(st *State, host Host) {
 	if st == nil {
 		return
 	}
-	st.ensureSignals()
+	st.mount(host)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	ui.Show(st.projectMenuSig, func() {
-		buildWorkspacePopover(p, st, host, lbl, ic)
+		buildWorkspacePopover(st, host, lbl, ic)
 	})
 	ui.Show(st.previewOpenSig, func() {
 		ui.DynamicOn(st.previewRev.Get, func(uint64) {
-			buildReadOnlyPreviewDialog(p, st, host, lbl, ic)
+			buildReadOnlyPreviewDialog(st, host, lbl, ic)
 		})
 	})
 	ui.Show(st.clearOpenSig, func() {
 		ui.DynamicOn(st.clearRev.Get, func(uint64) {
-			buildClearConfirmDialog(p, st, host, lbl, ic)
+			buildClearConfirmDialog(st, host, lbl, ic)
 		})
 	})
 }
 
-func buildWorkspacePopover(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 	wsRoot, _ := activeWorkspace(st, host)
-	overlay.Popover(p, overlay.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "memory-ws-popover",
 		Anchor:    st.ProjectAnchor,
 		Placement: overlay.PlacementBottom,
@@ -57,7 +57,7 @@ func buildWorkspacePopover(p theme.Palette, st *State, host Host, lbl Labels, ic
 		Body: func(ui.Element) {
 			for _, raw := range host.Projects {
 				pr := raw
-				overlay.MenuItem(p, overlay.MenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "memory-ws-opt-" + pr.ID,
 					Title:    pr.Name,
 					Subtitle: compactDisplayPath(pr.RootPath),
@@ -75,7 +75,7 @@ func buildWorkspacePopover(p theme.Palette, st *State, host Host, lbl Labels, ic
 	})
 }
 
-func buildReadOnlyPreviewDialog(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 	pv := st.Preview
 	if pv == nil {
 		return
@@ -86,7 +86,12 @@ func buildReadOnlyPreviewDialog(p theme.Palette, st *State, host Host, lbl Label
 		bodyText = lbl.PreviewEmptyContent
 	}
 
-	overlay.ModalDialog(p, overlay.ModalDialogSpec{
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey:    "memory-preview-backdrop",
 		DialogKey:      "memory-preview-dialog",
 		Label:          pv.Title,
@@ -100,36 +105,41 @@ func buildReadOnlyPreviewDialog(p theme.Palette, st *State, host Host, lbl Label
 				// 标题与只读元信息
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-						ui.Icon(ic.Eye).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
-						ui.Text(pv.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+						ui.Icon(ic.Eye).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
+						ui.Text(pv.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 						if pv.Badge != "" {
-							display.Badge(p, display.BadgeSpec{Text: pv.Badge, Tone: display.BadgeInfo})
+							display.Badge(display.BadgeSpec{Text: pv.Badge, Tone: display.BadgeInfo})
 						}
-						display.Badge(p, display.BadgeSpec{Text: lbl.CmdReadOnlyBadge, Tone: display.BadgeNeutral})
+						display.Badge(display.BadgeSpec{Text: lbl.CmdReadOnlyBadge, Tone: display.BadgeNeutral})
 					})
-					ui.Text(prompted).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
+					ui.Text(prompted).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 					if pv.Path != "" {
-						ui.Text(pv.Path).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(pv.Path).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 					}
 				})
 
 				// 可滚动只读内容区
-				layout.NativeScroll(p, "memory-preview-scroll", nil, layout.NativeScrollOptions{
+				layout.NativeScroll("memory-preview-scroll", nil, layout.NativeScrollOptions{
 					MinHeight:   180,
 					MaxHeight:   400,
 					Grow:        true,
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Radius(p.RBtn), s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
-						ui.Text(bodyText).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(p.Ink))
+					ui.Box().Style(
+						s.Width(s.Fill), s.Padding(theme.Space12), s.BorderWidth(1),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+						}),
+					).Children(func() {
+						ui.Text(bodyText).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(ink))
 					})
 				})
 
 				// 底部按钮区
 				ui.Row().Key("memory-preview-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					if pv.Path != "" && host.OnOpenPath != nil {
-						action.Button(p, action.ButtonSpec{
+						action.Button(action.ButtonSpec{
 							Key:   "memory-preview-open-file",
 							Label: lbl.PreviewOpenFile,
 							Icon:  ic.ExternalLink,
@@ -141,7 +151,7 @@ func buildReadOnlyPreviewDialog(p theme.Palette, st *State, host Host, lbl Label
 						})
 					}
 					ui.Spacer()
-					overlay.DialogActionButton(p, "memory-preview-close", lbl.Close, overlay.DialogTonePrimary, false, func() {
+					overlay.DialogActionButton("memory-preview-close", lbl.Close, overlay.DialogTonePrimary, false, func() {
 						st.setPreview(nil)
 					})
 				})
@@ -150,7 +160,7 @@ func buildReadOnlyPreviewDialog(p theme.Palette, st *State, host Host, lbl Label
 	})
 }
 
-func buildClearConfirmDialog(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildClearConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
 	target := st.ClearTarget
 	if target == nil {
 		return
@@ -159,11 +169,12 @@ func buildClearConfirmDialog(p theme.Palette, st *State, host Host, lbl Labels, 
 	if confirmLabel == "" {
 		confirmLabel = lbl.ConfirmDelete
 	}
-	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+	r := theme.Reader()
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "memory-clear-backdrop",
 		DialogKey:    "memory-clear-confirm",
 		Icon:         ic.Trash,
-		IconColor:    p.Danger,
+		IconColor:    r.Peek().Danger,
 		Title:        target.Title,
 		Detail:       target.Detail,
 		CancelKey:    "memory-clear-cancel",

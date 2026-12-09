@@ -45,19 +45,17 @@ type mcpSpillItem struct {
 type toolMediaImage struct{ Title, Path, MediaType, Data string }
 
 // BuildToolMediaStripForGroup 按工具组内调用 ID 精确匹配关联消息的 ToolImages，并渲染缩略图与 MCP 文档预览卡。
-func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
-	BuildToolMediaStripForGroupExcluding(a, h, view, cp, sid, groupKey, members, nil, p)
+func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember) {
+	BuildToolMediaStripForGroupExcluding(a, h, view, cp, sid, groupKey, members, nil)
 }
 
 func inlineDataFingerprint(data string) string {
-	if n := len(data); n == 0 {
-		return ""
-	} else if n <= 96 {
+	n := len(data)
+	if n <= 96 {
 		return data
-	} else {
-		mid := n / 2
-		return fmt.Sprintf("b%d:%s:%s:%s", n, data[:32], data[mid-16:mid+16], data[n-32:])
 	}
+	mid := n / 2
+	return fmt.Sprintf("b%d:%s:%s:%s", n, data[:32], data[mid-16:mid+16], data[n-32:])
 }
 
 // ToolMediaStripSignature 为工具组关联媒体与文档生成 O(1) 轻量稳定签名，供外层 ui.DynamicOn 精确去重，
@@ -86,9 +84,9 @@ func ToolMediaStripSignature(view *state.SessionView, members, handled []state.T
 }
 
 // BuildToolMediaStripForGroupExcluding 按工具组匹配关联消息的 ToolImages，并排除已由插件卡片自绘的图片路径。
-func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember, p theme.Palette) {
+func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember) {
 	msgImages := collectGroupMessageImages(view, members, handled)
-	BuildToolMediaStrip(a, h, cp, sid, groupKey, members, msgImages, p)
+	BuildToolMediaStrip(a, h, cp, sid, groupKey, members, msgImages)
 }
 
 func collectGroupMessageImages(view *state.SessionView, members, handled []state.ToolGroupMember) []llm.Content {
@@ -162,7 +160,7 @@ func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]
 }
 
 // BuildToolMediaStrip 在工具组下方渲染工具结果图片缩略图与 MCP 嵌入文档预览卡；无媒体/文档时零开销返回。
-func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content, p theme.Palette) {
+func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content) {
 	if a == nil {
 		return
 	}
@@ -171,21 +169,16 @@ func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKe
 	if len(images) == 0 && len(docs) == 0 {
 		return
 	}
-	paneID := ""
+	paneID, keyPrefix := "", "tmedia-"+groupKey
 	if cp != nil {
-		paneID = cp.ID
+		paneID, keyPrefix = cp.ID, cp.ScopedKey(keyPrefix)
 	}
-	keyPrefix := "tmedia-" + groupKey
-	if cp != nil {
-		keyPrefix = cp.ScopedKey(keyPrefix)
-	}
-
 	ui.Column().Key(keyPrefix).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0), s.Gap(6)).Children(func() {
 		if len(images) > 0 {
-			buildToolImageThumbRow(a, host, paneID, keyPrefix, images, p)
+			buildToolImageThumbRow(a, host, paneID, keyPrefix, images)
 		}
 		if len(docs) > 0 {
-			buildToolDocumentCards(a, host, cp, sid, keyPrefix, docs, p)
+			buildToolDocumentCards(a, host, cp, sid, keyPrefix, docs)
 		}
 	})
 }
@@ -237,7 +230,8 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 	return images, docs
 }
 
-func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, images []toolMediaImage, p theme.Palette) {
+func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, images []toolMediaImage) {
+	pal := theme.Reader()
 	lbImages := make([]state.LightboxImage, len(images))
 	for i, img := range images {
 		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
@@ -246,8 +240,11 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 		for idx, item := range images {
 			img, imgIdx := item, idx
 			tile := ui.ButtonBase().Key(fmt.Sprintf("%s-img-%d", keyPrefix, idx)).Style(
-				s.Width(76), s.Height(76), s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.Line), s.Background(p.Card), s.Overflow(s.Clip),
-				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center), s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)), theme.HoverAttr(p.Animating),
+				s.Width(76), s.Height(76), s.BorderWidth(1), s.Overflow(s.Clip),
+				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center), theme.HoverOf(pal),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line), s.Background(cur.Card), s.Hover(s.BorderColor(cur.LineFloat), s.Opacity(0.92)))
+				}),
 			).Label(img.Title).Tooltip(img.Title)
 			tile.Children(func() {
 				srcMemo := ui.NewMemo(func() ui.ImageSource {
@@ -260,9 +257,9 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 				ui.DynamicOn(srcMemo.Get, func(src ui.ImageSource) {
 					if src != nil {
 						ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-					} else {
-						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkMuted))
+						return
 					}
+					ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(palMuted(pal)))
 				})
 			})
 			tile.OnClick(func() {
@@ -317,9 +314,9 @@ func resolveToolMediaImageSource(a *state.App, h *Host, img toolMediaImage) ui.I
 	}
 	return nil
 }
-
-func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem, p theme.Palette) {
-	popoutPane := a.WindowPopoutPane()
+func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem) {
+	pal := theme.Reader()
+	curP, popoutPane := pal.Peek(), a.WindowPopoutPane()
 	if popoutPane == nil && cp != nil && cp.IsPopout() {
 		popoutPane = cp
 	}
@@ -331,14 +328,19 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 				name = doc.ID
 			}
 			sizeText, docPath := formatToolDocBytes(doc.Bytes), resolveMCPDocumentPath(a.DataDir, sid, doc.ID)
-			row := ui.Row().Key(rowKey).Style(s.Width(s.Fill), s.MinHeight(34), s.Padding(5, 10), s.Gap(8), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), theme.HoverAttr(p.Animating))
+			row := ui.Row().Key(rowKey).Style(
+				s.Width(s.Fill), s.MinHeight(34), s.Padding(5, 10), s.Gap(8), s.BorderWidth(1), s.Align(s.Center), theme.HoverOf(pal),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}),
+			)
 			row.Children(func() {
-				ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.Shrink(0))
-				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
+				ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.Shrink(0))
+				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
 				if sizeText != "" {
-					ui.Text(sizeText).Style(s.FontSize(11.5), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0))
+					ui.Text(sizeText).Style(s.FontSize(11.5), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0))
 				}
-				action.Button(p, action.ButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key: rowKey + "-preview", Label: "预览", Icon: icons.Eye, IconSize: 12, Tone: action.ToneGhost, Size: action.SizeSM,
 					OnClick: func() {
 						if docPath == "" {
@@ -351,8 +353,8 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 						}
 					},
 				})
-				action.IconButton(p, action.IconSpec{
-					Key: rowKey + "-open", Icon: icons.ExternalLink, Label: "打开", Tooltip: "用外部应用打开", Size: 22, IconSize: 12, Radius: p.RSM, ShrinkZero: true,
+				action.IconButton(action.IconSpec{
+					Key: rowKey + "-open", Icon: icons.ExternalLink, Label: "打开", Tooltip: "用外部应用打开", Size: 22, IconSize: 12, Radius: curP.RSM, ShrinkZero: true,
 					OnClick: func() {
 						if docPath == "" {
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})
@@ -367,7 +369,6 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 		}
 	})
 }
-
 func resolveMCPDocumentPath(dataDir, sessionID, docID string) string {
 	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(docID) == "" {
 		return ""
@@ -384,16 +385,15 @@ func resolveMCPDocumentPath(dataDir, sessionID, docID string) string {
 	}
 	return cand
 }
-
 func formatToolDocBytes(n int) string {
-	switch {
-	case n <= 0:
+	if n <= 0 {
 		return ""
-	case n < 1024:
-		return fmt.Sprintf("%d B", n)
-	case n < 1024*1024:
-		return fmt.Sprintf("%.1f KB", float64(n)/1024.0)
-	default:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1024.0*1024.0))
 	}
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	if n < 1024*1024 {
+		return fmt.Sprintf("%.1f KB", float64(n)/1024.0)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1024.0*1024.0))
 }

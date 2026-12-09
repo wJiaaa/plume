@@ -57,7 +57,6 @@ func (a *view) buildProviderTestButton(
 	providerID string,
 	testing, hasRes bool,
 	res llm.ProviderTestResult,
-	p theme.Palette,
 	m locales.Messages,
 	beforeTest func(),
 ) {
@@ -67,6 +66,9 @@ func (a *view) buildProviderTestButton(
 		}
 		a.runProviderTest(providerID, "")
 	}
+	r := theme.Reader()
+	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 	key := "provider-test-btn-" + providerID
 	switch {
 	case testing:
@@ -75,31 +77,35 @@ func (a *view) buildProviderTestButton(
 		if run != nil && run.target != "" {
 			tip = fmt.Sprintf("%s · %s", m.CommonCancel(), run.target)
 		}
+		tickSig := a.Settings.SettingsModels.EnsureTestElapsedTick()
 		btn := ui.ButtonBase().Key(key).Style(
-			s.Height(theme.HeightForm), s.Padding(0, theme.Space12), s.Radius(p.RBtn),
-			s.Gap(theme.Space6), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(p.Accent.Alpha(0.08)),
-			s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.35)),
-			s.Hover(s.Background(p.Accent.Alpha(0.13))),
-			s.Pressed(s.Background(p.Accent.Alpha(0.18))),
-			theme.HoverAttr(p.Animating),
+			s.Height(theme.HeightForm), s.Padding(0, theme.Space12),
+			s.Gap(theme.Space6), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(cur.Accent.Alpha(0.08)), s.BorderColor(cur.Accent.Alpha(0.35)),
+					s.Hover(s.Background(cur.Accent.Alpha(0.13))),
+					s.Pressed(s.Background(cur.Accent.Alpha(0.18))),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
 		).Label(m.ProviderTesting()).Tooltip(tip)
 		btn.Children(func() {
-			a.DrawActionSpinner(13, p.Accent)
+			a.DrawActionSpinner(13, r.Peek().Accent)
 			ui.Text(func() string {
-				_ = a.Signals.Watch(kit.DomainSettings)
+				_ = tickSig.Get()
 				if elapsed := a.providerTestElapsedSeconds(a.activeTestRun(providerID, "")); elapsed > 0 {
 					return fmt.Sprintf("%s %ds", m.ProviderTesting(), elapsed)
 				}
 				return m.ProviderTesting()
 			}).Style(
 				s.FontFeatures("tnum"), s.FontSize(theme.FontControl),
-				s.FontWeight(theme.WeightMedium), s.TextColor(p.Accent), s.SingleLine(true),
+				s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true),
 			)
 		})
 		btn.OnClick(func() { a.cancelProviderTest(providerID, "") })
 	case hasRes && !res.OK:
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:     key,
 			Label:   m.ProviderTestFailed(),
 			Tooltip: res.Message,
@@ -115,24 +121,27 @@ func (a *view) buildProviderTestButton(
 			tip = fmt.Sprintf("%s · %d ms", res.Message, res.LatencyMs)
 		}
 		btn := ui.ButtonBase().Key(key).Style(
-			s.Height(theme.HeightForm), s.Padding(0, theme.Space12), s.Radius(p.RBtn),
-			s.Gap(theme.Space6), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(p.Ok.Alpha(0.10)),
-			s.BorderWidth(1), s.BorderColor(p.Ok.Alpha(0.35)),
-			s.Hover(s.Background(p.Ok.Alpha(0.15))),
-			s.Pressed(s.Background(p.Ok.Alpha(0.20))),
-			theme.HoverAttr(p.Animating),
+			s.Height(theme.HeightForm), s.Padding(0, theme.Space12),
+			s.Gap(theme.Space6), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(cur.Ok.Alpha(0.10)), s.BorderColor(cur.Ok.Alpha(0.35)),
+					s.Hover(s.Background(cur.Ok.Alpha(0.15))),
+					s.Pressed(s.Background(cur.Ok.Alpha(0.20))),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
 		).Label(m.ProviderTest()).Tooltip(tip)
 		btn.Children(func() {
-			ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Ok), s.NoShrink(true))
+			ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(okColor), s.NoShrink(true))
 			ui.Text(lbl).Style(
 				s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption),
-				s.FontWeight(theme.WeightMedium), s.TextColor(p.Ok), s.SingleLine(true),
+				s.FontWeight(theme.WeightMedium), s.TextColor(okColor), s.SingleLine(true),
 			)
 		})
 		btn.OnClick(triggerTest)
 	default:
-		action.Button(p, action.ButtonSpec{Key: key, Label: m.ProviderTest(), Icon: icons.Zap, Tone: action.ToneOutline, Size: action.SizeLG, OnClick: triggerTest})
+		action.Button(action.ButtonSpec{Key: key, Label: m.ProviderTest(), Icon: icons.Zap, Tone: action.ToneOutline, Size: action.SizeLG, OnClick: triggerTest})
 	}
 }
 
@@ -142,14 +151,13 @@ func (a *view) buildProviderTestFeedback(
 	providerID string,
 	testing, hasRes bool,
 	res llm.ProviderTestResult,
-	p theme.Palette,
 	_ locales.Messages,
 ) {
 	if testing || !hasRes || res.OK {
 		return
 	}
 	ui.Box().Key("provider-test-error-"+providerID).Style(s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space12, theme.Space16)).Children(func() {
-		feedback.Banner(p, feedback.BannerSpec{
+		feedback.Banner(feedback.BannerSpec{
 			Key:    "provider-test-err-banner-" + providerID,
 			Tone:   feedback.BannerDanger,
 			Icon:   icons.CircleAlert,
@@ -162,12 +170,11 @@ func (a *view) buildProviderTestFeedback(
 func (a *view) buildFetchModelsButton(
 	key string,
 	fetching, disabled bool,
-	p theme.Palette,
 	m locales.Messages,
 	onClick func(),
 ) {
 	if !fetching {
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:      key,
 			Label:    m.ProviderModelsFetch(),
 			Icon:     icons.Download,
@@ -178,12 +185,19 @@ func (a *view) buildFetchModelsButton(
 		})
 		return
 	}
+	r := theme.Reader()
 	ui.Row().Key(key).Style(
-		s.Height(theme.HeightSM), s.Padding(0, theme.Space8), s.Radius(p.RSM),
-		s.Gap(theme.Space4), s.Align(s.Center), s.Background(p.Accent.Alpha(0.08)),
+		s.Height(theme.HeightSM), s.Padding(0, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RSM), s.Background(cur.Accent.Alpha(0.08)))
+		}),
 	).Children(func() {
-		a.DrawActionSpinner(12, p.Accent)
-		ui.Text(m.ProviderModelsFetching()).Style(s.FontSize(theme.FontLabel), s.TextColor(p.Accent), s.SingleLine(true))
+		a.DrawActionSpinner(12, r.Peek().Accent)
+		ui.Text(m.ProviderModelsFetching()).Style(
+			s.FontSize(theme.FontLabel),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+			s.SingleLine(true),
+		)
 	})
 }
 
@@ -191,7 +205,6 @@ func (a *view) buildFetchModelsButton(
 func (a *view) buildModelTestButton(
 	key, providerID, modelID string,
 	isImage, testing bool,
-	p theme.Palette,
 	m locales.Messages,
 ) {
 	if !testing {
@@ -199,7 +212,7 @@ func (a *view) buildModelTestButton(
 		if isImage {
 			tip = m.ProviderModelsTestImage()
 		}
-		action.IconButton(p, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key:      key,
 			Icon:     icons.Play,
 			Label:    m.ProviderModelsTestOne() + " " + modelID,
@@ -211,16 +224,21 @@ func (a *view) buildModelTestButton(
 		})
 		return
 	}
+	r := theme.Reader()
 	btn := ui.ButtonBase().Key(key).Style(
-		s.Width(theme.HeightCompact), s.Height(theme.HeightCompact), s.Radius(p.RSM),
+		s.Width(theme.HeightCompact), s.Height(theme.HeightCompact),
 		s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(p.Accent.Alpha(0.08)),
-		s.Hover(s.Background(p.Accent.Alpha(0.13))),
-		s.Pressed(s.Background(p.Accent.Alpha(0.18))),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RSM), s.Background(cur.Accent.Alpha(0.08)),
+				s.Hover(s.Background(cur.Accent.Alpha(0.13))),
+				s.Pressed(s.Background(cur.Accent.Alpha(0.18))),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	).Label(m.CommonCancel() + " " + modelID).Tooltip(m.CommonCancel())
 	btn.Children(func() {
-		a.DrawActionSpinner(12, p.Accent)
+		a.DrawActionSpinner(12, r.Peek().Accent)
 	})
 	btn.OnClick(func() { a.cancelProviderTest(providerID, modelID) })
 }

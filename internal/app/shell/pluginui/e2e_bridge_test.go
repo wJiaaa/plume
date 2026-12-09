@@ -281,7 +281,9 @@ func TestE2EPluginUIBridgeWithRealRuntime(t *testing.T) {
 		},
 	})
 	t.Cleanup(mgr.Close)
-	mgr.SyncTheme(theme.Compute(true, s.Hex("#339cff"), 0.5))
+	theme.With(theme.Compute(true, s.Hex("#339cff"), 0.5), func() {
+		mgr.SyncTheme()
+	})
 
 	mountSurf := func(id string) *surfaceInstance {
 		inst, merr := mgr.EnsureMounted(nil, SurfaceDescriptor{

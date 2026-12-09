@@ -109,7 +109,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 			p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio)
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
 				ui.Box().Style(s.Grow(1))
-				sidebarproj.BuildComposerWorkspaceBarFor(&h.app.App, &h.app.sidebar.projects, p, h.app.ActivePane())
+				sidebarproj.BuildComposerWorkspaceBarFor(&h.app.App, &h.app.sidebar.projects, h.app.ActivePane())
 			})
 		})
 	}, 860, 480)

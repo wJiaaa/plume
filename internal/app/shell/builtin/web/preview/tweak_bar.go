@@ -21,49 +21,51 @@ import (
 )
 
 func (p *Plugin) buildTweakBar(
-	pal theme.Palette,
-	m locales.Messages,
+	r ui.Reader[theme.Palette],
+	c *ui.Context,
 	keyPrefix string,
 	snap domain.Snapshot,
+	revFn func() [2]uint64,
 ) {
 	if snap.Tweak == nil || len(snap.Tweak.Groups) == 0 {
 		return
 	}
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
-	readOnly := p.isSessionReadOnlyMain(snap.SessionID)
+	appReduced := p.app != nil && p.app.ReduceMotion()
 
 	rt := p.hostMgr.cardSnapshot(snap.ID)
 	vals := make(map[string]any, len(rt.tweakValues))
 	for k, v := range rt.tweakValues {
 		vals[k] = v
 	}
-	dirty := rt.tweakDirty
 
 	updateValue := func(key string, val any) {
 		wasDirty := p.hostMgr.cardSnapshot(snap.ID).tweakDirty
 		cp := p.hostMgr.updateTweakValue(snap.ID, key, val)
 		p.hostMgr.ApplyTweaksToLiveWebView(snap.ID, cp)
-		// 首次变脏时刷新底部重置/发送按钮的启用态；后续连续调节直接经由绑定 Signal 就地更新，零重建失焦。
+		// 首次变脏时通过信号驱动底部重置/发送按钮的 DisabledFunc，控件本身常驻零失焦。
 		if !wasDirty {
 			p.bumpUI()
 		}
 	}
 
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key(keyPrefix+"-tweak-bar").Style(
-		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10),
-		s.Background(pal.Sidebar), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10), s.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		for _, grp := range snap.Tweak.Groups {
 			g := grp
 			ui.Column().Key(keyPrefix+"-tg-"+g.ID).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(g.Title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.InkMuted))
+				ui.Text(g.Title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(inkMuted))
 				for _, ctrl := range g.Controls {
 					ct := ctrl
 					curVal := vals[ct.Key]
 					if curVal == nil {
 						curVal = ct.Value
 					}
-					p.buildTweakControlRow(pal, snap.ID, keyPrefix+"-tc-"+ct.Key, ct, curVal, reduced, updateValue)
+					p.buildTweakControlRow(r, snap.ID, keyPrefix+"-tc-"+ct.Key, ct, curVal, appReduced, updateValue)
 				}
 			})
 		}
@@ -72,21 +74,29 @@ func (p *Plugin) buildTweakBar(
 		ui.Row().Key(keyPrefix+"-tweak-actions").Style(
 			s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space6),
 		).Children(func() {
-			action.Button(pal, action.ButtonSpec{
-				Key: keyPrefix + "-tweak-reset", Label: m.PreviewWebTweakReset(),
-				Icon: icons.RotateCcw, Tone: action.ToneGhost, Size: action.SizeXS,
-				Disabled: !dirty,
+			action.Button(action.ButtonSpec{
+				Key:       keyPrefix + "-tweak-reset",
+				LabelFunc: func() string { return locales.In(c.Locale()).PreviewWebTweakReset() },
+				Icon:      icons.RotateCcw, Tone: action.ToneGhost, Size: action.SizeXS,
+				DisabledFunc: func() bool {
+					_ = revFn()
+					return !p.hostMgr.cardSnapshot(snap.ID).tweakDirty
+				},
 				OnClick: func() {
 					p.resetTweaks(snap)
 					p.bumpUI()
 				},
 			})
-			action.Button(pal, action.ButtonSpec{
-				Key: keyPrefix + "-tweak-send", Label: m.PreviewWebTweakSend(),
-				Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
-				Disabled: !dirty || readOnly,
+			action.Button(action.ButtonSpec{
+				Key:       keyPrefix + "-tweak-send",
+				LabelFunc: func() string { return locales.In(c.Locale()).PreviewWebTweakSend() },
+				Icon:      icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
+				DisabledFunc: func() bool {
+					_ = revFn()
+					return !p.hostMgr.cardSnapshot(snap.ID).tweakDirty || p.isSessionReadOnlyMain(snap.SessionID)
+				},
 				OnClick: func() {
-					p.SendTweakChanges(snap, m)
+					p.SendTweakChanges(snap, locales.In(ui.Untrack(c.Locale)))
 					p.bumpUI()
 				},
 			})
@@ -95,36 +105,38 @@ func (p *Plugin) buildTweakBar(
 }
 
 func (p *Plugin) buildTweakControlRow(
-	pal theme.Palette,
+	r ui.Reader[theme.Palette],
 	snapID string,
 	key string,
 	ctrl domain.TweakControl,
 	curVal any,
-	reduced bool,
+	appReduced bool,
 	onChange func(string, any),
 ) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		ui.Text(ctrl.Label).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.Width(112),
+			s.FontSize(theme.FontCaption), s.TextColor(ink), s.Width(112),
 			s.SingleLine(true), s.Ellipsis("…"), s.NoShrink(true),
 		)
 		switch ctrl.Type {
 		case domain.TweakToggle:
 			checked, _ := curVal.(bool)
 			sig := p.tweakBoolSig(snapID, ctrl.Key, checked)
-			form.Switch(pal, key+"-sw", ctrl.Label, sig, reduced, func(v bool) { onChange(ctrl.Key, v) })
+			form.Switch(key+"-sw", ctrl.Label, sig, appReduced, func(v bool) { onChange(ctrl.Key, v) })
 		case domain.TweakSlider:
 			fv := toFloat64(curVal, ctrl.Min)
 			sig := p.tweakFloatSig(snapID, ctrl.Key, fv)
-			form.Slider(pal, form.SliderSpec{
+			form.Slider(form.SliderSpec{
 				Key: key + "-sl", Label: ctrl.Label, Value: sig, Min: ctrl.Min, Max: ctrl.Max, Width: 148,
 				OnChange: func(v float64) { onChange(ctrl.Key, v) },
 			})
-			ui.Text(func() string { return fmt.Sprintf("%.2g", sig.Get()) }).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted))
+			ui.Text(func() string { return fmt.Sprintf("%.2g", sig.Get()) }).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
 		case domain.TweakNumber:
 			fv := toFloat64(curVal, ctrl.Min)
 			sig := p.tweakFloatSig(snapID, ctrl.Key, fv)
-			form.NumberField(pal, form.NumberFieldSpec{
+			form.NumberField(form.NumberFieldSpec{
 				Key: key + "-num", Label: ctrl.Label, Value: sig, Min: ctrl.Min, Max: ctrl.Max, Step: ctrl.Step,
 				OnChange: func(v float64) { onChange(ctrl.Key, v) },
 			})
@@ -134,7 +146,7 @@ func (p *Plugin) buildTweakControlRow(
 			ui.Row().Style(s.Grow(1), s.Wrap(true), s.Gap(theme.Space4)).Children(func() {
 				for _, opt := range ctrl.Options {
 					o := opt
-					action.Chip(pal, action.ChipSpec{
+					action.Chip(action.ChipSpec{
 						Key:          key + "-opt-" + o.Value,
 						Label:        o.Label,
 						SelectedFunc: func() bool { return sig.Get() == o.Value },
@@ -152,7 +164,7 @@ func (p *Plugin) buildTweakControlRow(
 			}
 			sig := p.tweakTextSig(snapID, ctrl.Key, strVal)
 			ui.Row().Style(s.Grow(1), s.MinWidth(100)).Children(func() {
-				_, _ = form.TextField(pal, form.TextFieldSpec{
+				_, _ = form.TextField(form.TextFieldSpec{
 					BoxKey: key + "-box", InputKey: key + "-in", Value: sig, Label: ctrl.Label,
 					Height: theme.HeightSM, FontSize: theme.FontCaption,
 					OnChange: func(v string) { onChange(ctrl.Key, v) },

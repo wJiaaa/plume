@@ -93,8 +93,8 @@ func TestTracePanelFilterFocusBindResizeKeyboardAndSafeExport(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildTracePanel(p, st, host)
-		BuildTraceOverlays(p, st, host)
+		BuildTracePanel(st, host)
+		BuildTraceOverlays(st, host)
 	}, 960, 680)
 
 	// 1. 搜索框经 FocusBind 聚焦后，按 Esc 必须真正清空 FocusField 实现真失焦。

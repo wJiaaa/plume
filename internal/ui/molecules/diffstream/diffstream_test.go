@@ -49,7 +49,7 @@ func TestDiffStreamToolbarNarrowHidesSplitAndRendersStickyItem(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(style.Background(p.Shell))
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			Toolbar(p, ToolbarSpec{
+			Toolbar(ToolbarSpec{
 				Key:            "ds-bar",
 				FileCountText:  "2 个文件",
 				TotalAdded:     12,
@@ -67,7 +67,7 @@ func TestDiffStreamToolbarNarrowHidesSplitAndRendersStickyItem(t *testing.T) {
 				OnSplitChange:  func(s bool) { splitMode = s },
 				OnWrapToggle:   func() { wrapToggled = true },
 			})
-			FileItem(p, FileItemSpec{
+			FileItem(FileItemSpec{
 				Key:          "ds-item-0",
 				Path:         "internal/app/main.go",
 				Icon:         icons.FileCode,

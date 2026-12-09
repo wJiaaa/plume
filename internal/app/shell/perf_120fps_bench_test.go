@@ -40,6 +40,17 @@ type perfHarness struct {
 	dataDir string
 }
 
+func (h *perfHarness) panelRect() ui.Rect {
+	if h == nil || h.app == nil || !h.app.Panels.PanelHandle.Valid() {
+		return ui.Rect{}
+	}
+	r := h.app.Panels.PanelHandle.Bounds()
+	if r.W <= 0 || r.H <= 0 {
+		return ui.Rect{}
+	}
+	return r
+}
+
 func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 	tb.Helper()
 	dataDir := tb.TempDir()
@@ -459,7 +470,7 @@ func runHeavyDragResize120(tb testing.TB) (frameLatencyStats, float32, float32) 
 
 	// 先将右侧预览与中栏对话流都滚动到中段历史阅读位置，准备测量拖拽过程中的锚点漂移！
 	tab := h.app.ActivePanelTab()
-	previewRect := h.app.Panels.PanelRect
+	previewRect := h.panelRect()
 	previewPt := ui.Point{X: previewRect.X + previewRect.W*0.5, Y: previewRect.Y + previewRect.H*0.5}
 	for i := 0; i < 18; i++ {
 		h.tester.Scroll(previewPt, 0, 110)

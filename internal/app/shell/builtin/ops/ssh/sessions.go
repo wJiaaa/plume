@@ -32,11 +32,13 @@ type sshTab struct {
 	InitErr      string
 	Metrics      domain.MetricsSnapshot
 
-	// 终端换肤缓存：按 (DarkMix, Shell, Ink) 增量调 term.SetTheme(th, th)
+	// 终端换肤缓存：按 (DarkMix, Shell, Ink, Ok, Danger) 增量调 term.SetTheme(th, th)
 	termDarkMix    float32
 	termDarkMixSet bool
 	termBg         s.Color
 	termFg         s.Color
+	termOk         s.Color
+	termDanger     s.Color
 	termFontFamily string
 	termFontSize   float32
 }
@@ -59,14 +61,14 @@ func (p *Plugin) activeTab() *sshTab {
 	return nil
 }
 
-func (p *Plugin) connectHostAsync(hostID string, pal theme.Palette) {
+func (p *Plugin) connectHostAsync(hostID string) {
 	pool := p.Pool()
 	if pool == nil || !p.enabled.Load() {
 		return
 	}
 	baseCtx := p.pluginBaseCtx()
 
-	initTheme := buildSSHTerminalTheme(pal)
+	initTheme := buildSSHTerminalTheme(theme.Peek())
 	fontFam, fontSize := p.resolvedTerminalFont()
 
 	go func() {
@@ -88,7 +90,6 @@ func (p *Plugin) connectHostAsync(hostID string, pal theme.Palette) {
 						Addr:        unk.Addr,
 						KeyType:     unk.KeyType,
 						Fingerprint: unk.Fingerprint,
-						Pal:         pal,
 					}
 					p.notifyModals()
 				})
@@ -260,10 +261,12 @@ func (p *Plugin) syncTabTerminalTheme(tab *sshTab, pal theme.Palette) {
 		return
 	}
 	mix := kit.QuantizedDarkMix(pal.DarkMix)
-	if !tab.termDarkMixSet || tab.termDarkMix != mix || tab.termBg != pal.Shell || tab.termFg != pal.Ink {
+	if !tab.termDarkMixSet || tab.termDarkMix != mix || tab.termBg != pal.Shell || tab.termFg != pal.Ink || tab.termOk != pal.Ok || tab.termDanger != pal.Danger {
 		tab.termDarkMix = mix
 		tab.termBg = pal.Shell
 		tab.termFg = pal.Ink
+		tab.termOk = pal.Ok
+		tab.termDanger = pal.Danger
 		tab.termDarkMixSet = true
 		th := buildSSHTerminalTheme(pal)
 		tab.Term.SetTheme(th, th)

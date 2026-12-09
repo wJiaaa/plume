@@ -17,7 +17,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -34,6 +33,7 @@ type deliveryHoverCtrl struct {
 	entry          *statewf.DeliveryEntry
 	previewPathSig *ui.Signal[string]
 	ctxMenuSig     *ui.Signal[deliveryCtxMenuState]
+	disposed       bool
 	popHovered     bool
 	openCancel     func()
 	hideCancel     func()
@@ -59,6 +59,12 @@ func (d *deliveryHoverCtrl) stopTimers() {
 	cancelFn(&d.hideCancel)
 }
 
+func (d *deliveryHoverCtrl) dispose() {
+	d.disposed = true
+	d.popHovered = false
+	d.stopTimers()
+}
+
 func (d *deliveryHoverCtrl) clear() {
 	d.stopTimers()
 	d.popHovered = false
@@ -70,7 +76,7 @@ func (d *deliveryHoverCtrl) clear() {
 }
 
 func (d *deliveryHoverCtrl) setRowHover(path string, in bool) {
-	if d.entry == nil {
+	if d.disposed || d.entry == nil {
 		return
 	}
 	if in {
@@ -79,14 +85,15 @@ func (d *deliveryHoverCtrl) setRowHover(path string, in bool) {
 		}
 		cancelFn(&d.hideCancel)
 		d.entry.LeaveSince = time.Time{}
-		d.entry.HoverPath, d.entry.HoverSince = path, d.c.Now()
+		expectedHover := d.c.Now()
+		d.entry.HoverPath, d.entry.HoverSince = path, expectedHover
 		if d.previewPathSig.Peek() == path || d.entry.PreviewFocus {
 			return
 		}
 		cancelFn(&d.openCancel)
 		d.openCancel = d.c.After(deliveryHoverOpenDelay, func() {
 			d.openCancel = nil
-			if d.entry.HoverPath == path && !d.ctxMenuSig.Peek().Open {
+			if !d.disposed && d.entry != nil && d.entry.HoverPath == path && d.entry.HoverSince.Equal(expectedHover) && !d.ctxMenuSig.Peek().Open {
 				d.entry.PreviewPath = path
 				d.previewPathSig.Set(path)
 			}
@@ -101,6 +108,9 @@ func (d *deliveryHoverCtrl) setRowHover(path string, in bool) {
 }
 
 func (d *deliveryHoverCtrl) setPopHover(in bool) {
+	if d.disposed {
+		return
+	}
 	d.popHovered = in
 	if in {
 		cancelFn(&d.hideCancel)
@@ -159,17 +169,18 @@ func (d *deliveryHoverCtrl) openContextMenu(f filechanges.ChangedFile, pt ui.Poi
 func (d *deliveryHoverCtrl) closeContextMenu() { d.ctxMenuSig.Set(deliveryCtxMenuState{}) }
 
 func (d *deliveryHoverCtrl) maybeScheduleHide() {
-	if d.entry == nil || d.entry.PreviewFocus || d.popHovered || d.hideCancel != nil {
+	if d.disposed || d.entry == nil || d.entry.PreviewFocus || d.popHovered || d.hideCancel != nil {
 		return
 	}
 	cur := d.previewPathSig.Peek()
 	if cur == "" || d.entry.HoverPath == cur {
 		return
 	}
-	d.entry.LeaveSince = d.c.Now()
+	expectedLeave := d.c.Now()
+	d.entry.LeaveSince = expectedLeave
 	d.hideCancel = d.c.After(deliveryHoverHideDelay, func() {
 		d.hideCancel = nil
-		if d.entry == nil || d.entry.PreviewFocus || d.popHovered || d.entry.HoverPath == cur {
+		if d.disposed || d.entry == nil || d.entry.PreviewFocus || d.popHovered || d.entry.HoverPath == cur || !d.entry.LeaveSince.Equal(expectedLeave) {
 			return
 		}
 		d.entry.PreviewPath, d.entry.LeaveSince = "", time.Time{}
@@ -177,23 +188,35 @@ func (d *deliveryHoverCtrl) maybeScheduleHide() {
 	})
 }
 
-func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
+func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, detailSize, captionSize float32, m locales.Messages) {
 	anchor := entry.RowHandles[f.Path]
 	if anchor == nil || !anchor.Valid() {
 		return
 	}
+	c, pal := ui.Current(), theme.Reader()
+	readRed := reducedReader(a, pal, false)
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	curP := pal.Peek()
 	wantKey := f.Path + ":" + entry.Signature
 	if entry.PreviewDiff == nil || *diffCacheKey != wantKey {
 		entry.PreviewDiff, *diffCacheKey = buildCompactDiffState(f), wantKey
 	}
 	ds := entry.PreviewDiff
 	if h.PlumeEditorTheme != nil {
-		ds.Theme = h.PlumeEditorTheme(p, p.Float)
+		ds.Theme = h.PlumeEditorTheme(curP, curP.Float)
 	}
 	ds.Font = editor.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11), a.Prefs.CodeFontSizeValue()-1.5)}
 	ds.LineHeight = a.Prefs.CodeLineHeightValue()
 	ds.Indicators = a.Prefs.DiffIndicators()
 	ds.Wrap = a.Prefs.DiffWrapEnabled()
+
+	paneID := ""
+	if pp := a.WindowPopoutPane(); pp != nil {
+		paneID = pp.ID
+	} else if a.Overlays.RenderPane != nil {
+		paneID = a.Overlays.RenderPane.ID
+	}
+	mountedDS := kit.AcquireDiffState(fmt.Sprintf("delivery-pop-%s-%s", paneID, entry.TurnKey), ds)
 
 	popW := anchor.Bounds().W
 	if popW <= 0 {
@@ -208,29 +231,32 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 		ui.OnCleanup(func() { ctrl.popHovered = false })
 
 		pop := ui.Column().Key("delivery-pop-"+entry.TurnKey).Style(
-			s.Width(popW), s.MaxHeight(420), s.Radius(p.RCard),
-			s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
+			s.Width(popW), s.MaxHeight(420), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
+			}),
 		)
-		p.Motion(pop, kit.PopoverMotion(kit.PopoverTop))
-		kit.ApplyPopoverShadow(pop, p)
+		curP.Motion(pop, kit.PopoverMotion(kit.PopoverTop))
 
 		pop.Children(func() {
 			ui.Row().Style(
 				s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
 			).Children(func() {
-				buildDeliveryFileName(f.DisplayPath, detailSize, p)
-				buildDeliveryCounts(p, f.Added, f.Removed, captionSize)
+				buildDeliveryFileName(f.DisplayPath, detailSize)
+				buildDeliveryCounts(f.Added, f.Removed, captionSize)
 				if h.RequestDeliveryUndo != nil {
-					tip := m.DeliveryUndoFileTip()
-					if !f.CanUndo && f.UndoReason != "" {
-						tip = f.UndoReason
+					tipFn := func() string {
+						if !f.CanUndo && f.UndoReason != "" {
+							return f.UndoReason
+						}
+						return readMsgs().DeliveryUndoFileTip()
 					}
-					action.IconButton(p, action.IconSpec{
+					kit.IconButton(kit.IconButtonSpec{
 						Key: "delivery-pop-undo-" + entry.TurnKey, Icon: icons.Undo2,
-						Label: m.DeliveryUndoButton(), Tooltip: tip,
-						Size: 22, IconSize: 14, Radius: p.RBtn,
-						Disabled: entry.Undoing || !f.CanUndo, ShrinkZero: true,
+						LabelFunc: func() string { return readMsgs().DeliveryUndoButton() }, TooltipFunc: tipFn,
+						Size: 22, IconSize: 14, Radius: curP.RBtn,
+						Disabled: entry.Undoing || !f.CanUndo,
 						OnClick: func() {
 							ctrl.clear()
 							h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
@@ -238,37 +264,43 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 					})
 				}
 			})
-			layout.NativeScroll(p, "delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
-				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: 4,
+			layout.NativeScroll("delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
+				MaxHeight: 372, GuardNested: true, ReducedFn: readRed, TopInset: 4, BottomInset: 4,
 			}, func() {
-				editor.DiffView(kit.IsolatedDiffState(ds)).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
+				diffEl := editor.DiffView(mountedDS).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
+				if h.PlumeEditorTheme != nil && theme.IsBound() {
+					ui.Watch(pal.Get, func(next, _ theme.Palette) {
+						mountedDS.Theme = h.PlumeEditorTheme(next, next.Float)
+						diffEl.Repaint()
+					})
+				}
 			})
 		})
 	})
 }
 
-func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string, st deliveryCtxMenuState, p theme.Palette, m locales.Messages) {
-	overlay.ContextMenu(p, overlay.ContextMenuSpec{
+func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string, st deliveryCtxMenuState, m locales.Messages) {
+	overlay.ContextMenu(overlay.ContextMenuSpec{
 		Key: "delivery-ctx-" + cacheKey, Point: st.Point, Label: st.DisplayPath, OnClose: ctrl.closeContextMenu,
 		Body: func() {
 			if h.OpenFilePreview != nil && !st.IsDeleted {
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key: "dctx-open", Icon: icons.ExternalLink, Label: m.MdContextOpenInFiles(),
 					OnClick: func() { ctrl.closeContextMenu(); h.OpenFilePreview(st.Path) },
 				})
 			}
 			if !st.IsDeleted {
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key: "dctx-reveal", Icon: icons.FolderOpen, Label: m.SettingsRevealInFinder(),
 					OnClick: func() { ctrl.closeContextMenu(); mygo.Shell.ShowItemInFolder(st.Path) },
 				})
 			}
-			kit.PopoverMenuSeparator(p)
-			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+			kit.PopoverMenuSeparator()
+			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 				Key: "dctx-copy-rel", Icon: icons.Copy, Label: m.MdContextCopyRelPath(),
 				OnClick: func() { ctrl.closeContextMenu(); ui.Current().WriteClipboard(st.DisplayPath) },
 			})
-			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 				Key: "dctx-copy-abs", Icon: icons.Copy, Label: m.MdContextCopyAbsPath(),
 				OnClick: func() { ctrl.closeContextMenu(); ui.Current().WriteClipboard(st.Path) },
 			})
@@ -305,23 +337,25 @@ func findChangedFile(files []filechanges.ChangedFile, path string) (filechanges.
 }
 
 // buildDeliveryFileName 按旧版 FileName 渲染「dir/」(InkMuted) +「name」(Ink) 紧密拼接的单行路径。
-func buildDeliveryFileName(displayPath string, fontSize float32, p theme.Palette) {
+func buildDeliveryFileName(displayPath string, fontSize float32) {
+	pal := theme.Reader()
 	dir, name := splitFileDisplay(displayPath)
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
 		if dir != "" {
-			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(0))
+			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(0))
 		} else {
-			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 }
 
 // buildDeliveryCounts 按旧版 Counts 渲染界面字体 + tnum 的 +added / −removed 统计。
-func buildDeliveryCounts(p theme.Palette, added, removed int, fontSize float32) {
+func buildDeliveryCounts(added, removed int, fontSize float32) {
+	pal := theme.Reader()
 	ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(5)).Children(func() {
-		ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(p.Ok), s.SingleLine(true))
-		ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(p.Danger), s.SingleLine(true))
+		ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(palOk(pal)), s.SingleLine(true))
+		ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(palDanger(pal)), s.SingleLine(true))
 	})
 }
 

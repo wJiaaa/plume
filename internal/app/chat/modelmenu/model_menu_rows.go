@@ -15,14 +15,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type visibleMenuRow struct {
-	key          string
-	isHead       bool
-	foldable     bool
-	sectionKey   string
+// visibleRowRef 仅保留 ui.For 复用子树所需的稳定行身份（不含 flatIdx/sectionCount/topGap 等易变字段），
+// 确保折叠上方分组或搜索过滤时下方行零重建，易变字段在行内按 key 响应式查询。
+type visibleRowRef struct {
+	key        string
+	isHead     bool
+	foldable   bool
+	sectionKey string
+	modelIndex int
+}
+
+type visibleMenuRowData struct {
 	sectionTitle string
 	sectionCount int
-	modelIndex   int
 	modelID      string
 	modelName    string
 	displayLabel string
@@ -36,15 +41,19 @@ type visibleMenuRow struct {
 type visibleMenuWindow struct {
 	topSpacer    float32
 	bottomSpacer float32
-	rows         []visibleMenuRow
+	refs         []visibleRowRef
+	byKey        map[string]visibleMenuRowData
 }
 
 func sameVisibleMenuWindow(a, b visibleMenuWindow) bool {
-	if a.topSpacer != b.topSpacer || a.bottomSpacer != b.bottomSpacer || len(a.rows) != len(b.rows) {
+	if a.topSpacer != b.topSpacer || a.bottomSpacer != b.bottomSpacer || len(a.refs) != len(b.refs) {
 		return false
 	}
-	for i := range a.rows {
-		if a.rows[i] != b.rows[i] {
+	for i := range a.refs {
+		if a.refs[i] != b.refs[i] {
+			return false
+		}
+		if a.byKey[a.refs[i].key] != b.byKey[b.refs[i].key] {
 			return false
 		}
 	}
@@ -61,16 +70,16 @@ type menuSnapshot struct {
 
 type menuRenderCtx struct {
 	a           *view
-	p           theme.Palette
-	m           locales.Messages
+	pal         ui.Reader[theme.Palette]
+	readRed     func() bool
+	readMsgs    func() locales.Messages
 	targetPane  *state.ChatPane
-	rowRadius   float32
 	searchable  bool
-	reduced     bool
 	querySig    *ui.Signal[string]
 	keyedSig    *ui.Signal[bool]
 	collapseRev *ui.Signal[int]
 	snapMemo    *ui.Memo[menuSnapshot]
+	windowMemo  *ui.Memo[visibleMenuWindow]
 	activeSel   *ui.Selector[int]
 	pointerGate *kit.PointerHoverGate
 	onRowHover  func(flatIdx int)
@@ -87,19 +96,24 @@ func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY
 	if startIdx >= endIdx {
 		return visibleMenuWindow{topSpacer: snap.layout.totalH}
 	}
-	rows := make([]visibleMenuRow, 0, endIdx-startIdx)
+	n := endIdx - startIdx
+	refs := make([]visibleRowRef, 0, n)
+	byKey := make(map[string]visibleMenuRowData, n)
 	for i := startIdx; i < endIdx; i++ {
 		item := items[i]
 		sec := snap.sections[item.sectionIdx]
 		if item.isHead {
-			rows = append(rows, visibleMenuRow{
-				key:          "model-section-" + sec.key,
-				isHead:       true,
-				foldable:     sec.foldable,
-				sectionKey:   sec.key,
+			key := "model-section-" + sec.key
+			refs = append(refs, visibleRowRef{
+				key:        key,
+				isHead:     true,
+				foldable:   sec.foldable,
+				sectionKey: sec.key,
+			})
+			byKey[key] = visibleMenuRowData{
 				sectionTitle: sec.title,
 				sectionCount: len(sec.models),
-			})
+			}
 			continue
 		}
 		topGap := item.topGap
@@ -115,10 +129,13 @@ func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY
 		if snap.clashes[modelLowerName(model)] {
 			displayLabel = model.Name + " · " + model.Provider
 		}
-		rows = append(rows, visibleMenuRow{
-			key:          fmt.Sprintf("model-row-%s-%d", sec.key, item.modelIndex),
-			sectionKey:   sec.key,
-			modelIndex:   item.modelIndex,
+		key := fmt.Sprintf("model-row-%s-%d", sec.key, item.modelIndex)
+		refs = append(refs, visibleRowRef{
+			key:        key,
+			sectionKey: sec.key,
+			modelIndex: item.modelIndex,
+		})
+		byKey[key] = visibleMenuRowData{
 			modelID:      model.Id,
 			modelName:    model.Name,
 			displayLabel: displayLabel,
@@ -127,65 +144,75 @@ func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY
 			flatIdx:      item.flatIdx,
 			topGap:       topGap,
 			shortcut:     shortcut,
-		})
+		}
 	}
 	last := items[endIdx-1]
 	return visibleMenuWindow{
 		topSpacer:    items[startIdx].top,
 		bottomSpacer: max(float32(0), snap.layout.totalH-(last.top+last.height)),
-		rows:         rows,
+		refs:         refs,
+		byKey:        byKey,
 	}
 }
 
 // buildModelSectionHead 渲染收藏列表小标题或可折叠供应商分组头。
-func buildModelSectionHead(rc *menuRenderCtx, row visibleMenuRow) {
-	p := rc.p
-	count := fmt.Sprintf("%d", row.sectionCount)
-	if !row.foldable {
-		ui.Row().Key(row.key).Style(
+func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
+	pal := rc.pal
+	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	rowData := ui.NewMemo(func() visibleMenuRowData {
+		return rc.windowMemo.Get().byKey[ref.key]
+	})
+	countFn := func() string { return fmt.Sprintf("%d", rowData.Get().sectionCount) }
+	if !ref.foldable {
+		ui.Row().Key(ref.key).Style(
 			s.Width(s.Fill), s.Height(modelMenuFavHeadHeight),
 			s.Padding(2, 8, 0, 8), s.Gap(6), s.Align(s.Center),
 		).Children(func() {
-			ui.Icon(icons.StarFilled).Style(s.Width(10), s.Height(10), s.TextColor(p.InkFaint), s.NoShrink(true))
-			ui.Text(row.sectionTitle).Style(s.FontSize(12), s.TextColor(p.InkFaint))
-			ui.Text(count).Style(s.FontSize(12), s.TextColor(p.InkFaint.Alpha(0.7)), s.FontFeatures("tnum"))
+			ui.Icon(icons.StarFilled).Style(s.Width(10), s.Height(10), s.TextColor(inkFaintCol), s.NoShrink(true))
+			ui.Text(func() string { return rowData.Get().sectionTitle }).Style(s.FontSize(12), s.TextColor(inkFaintCol))
+			ui.Text(countFn).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.7) })), s.FontFeatures("tnum"))
 		})
 		return
 	}
 
 	openFn := func() bool {
 		_ = rc.collapseRev.Get()
-		return rc.querySig.Get() != "" || !rc.a.Overlays.ModelMenuCollapsed[row.sectionKey]
+		return rc.querySig.Get() != "" || !rc.a.Overlays.ModelMenuCollapsed[ref.sectionKey]
 	}
-	head := ui.ButtonBase().Key(row.key).Group().Style(
+	head := ui.ButtonBase().Key(ref.key).Group().Style(
 		s.Width(s.Fill), s.Height(modelMenuSectionHeadHeight), s.Padding(0, 8), s.Gap(6),
-		s.Radius(rc.rowRadius), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)))
+		}),
 	).Expanded(openFn)
 
+	groupHoverMuted := theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+		return s.GroupHover(s.TextColor(cur.InkMuted))
+	})
 	head.Children(func() {
-		anim.RotatingChevron(openFn, 11, p.InkFaint, 0, rc.reduced).Style(
-			s.GroupHover(s.TextColor(p.InkMuted)),
-			theme.HoverAttr(p.Animating),
+		anim.RotatingChevron(openFn, 11, inkFaintCol, 0, ui.Untrack(rc.readRed)).Style(
+			groupHoverMuted,
+			theme.HoverOf(pal),
 		)
-		ui.Text(row.sectionTitle).Style(
-			s.FontSize(12), s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)),
+		ui.Text(func() string { return rowData.Get().sectionTitle }).Style(
+			s.FontSize(12), s.TextColor(inkFaintCol), groupHoverMuted,
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-			theme.HoverAttr(p.Animating),
+			theme.HoverOf(pal),
 		)
-		ui.Text(count).Style(
-			s.FontSize(12), s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)),
+		ui.Text(countFn).Style(
+			s.FontSize(12), s.TextColor(inkFaintCol), groupHoverMuted,
 			s.FontFeatures("tnum"), s.NoShrink(true),
-			theme.HoverAttr(p.Animating),
+			theme.HoverOf(pal),
 		)
 	})
 	head.OnClick(func() {
-		folded := rc.querySig.Peek() == "" && rc.a.Overlays.ModelMenuCollapsed[row.sectionKey]
+		folded := rc.querySig.Peek() == "" && rc.a.Overlays.ModelMenuCollapsed[ref.sectionKey]
 		if rc.a.Overlays.ModelMenuCollapsed == nil {
 			rc.a.Overlays.ModelMenuCollapsed = map[string]bool{}
 		}
-		rc.a.Overlays.ModelMenuCollapsed[row.sectionKey] = !folded
+		rc.a.Overlays.ModelMenuCollapsed[ref.sectionKey] = !folded
 		rc.collapseRev.Set(rc.collapseRev.Peek() + 1)
 	})
 }
@@ -214,37 +241,48 @@ func modelRowBackground(p theme.Palette, selected, isActive, hovered, useActive 
 }
 
 // buildModelMenuRow 渲染 28px 单条模型行（厂商标、滚读名、数字快捷键、悬停窗口↔收藏星交换）。
-func buildModelMenuRow(rc *menuRenderCtx, row visibleMenuRow) {
-	p := rc.p
+func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
+	pal := rc.pal
+	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	rowData := ui.NewMemo(func() visibleMenuRowData {
+		return rc.windowMemo.Get().byKey[ref.key]
+	})
+	initData := ui.Untrack(rowData.Get)
 	hovered := ui.NewSignal(false)
-	isSelected := func() bool { return rc.snapMemo.Get().selectedIdx == row.modelIndex }
-	attrs := []s.Attr{
-		s.Width(s.Fill), s.Height(modelMenuRowHeight), s.Radius(rc.rowRadius),
+	isSelected := func() bool { return rc.snapMemo.Get().selectedIdx == ref.modelIndex }
+	rowEl := ui.Row().Key(ref.key).Style(
+		s.Width(s.Fill), s.Height(modelMenuRowHeight),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(func() s.Color {
+		theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			useAct := rc.searchable || rc.keyedSig.Get()
-			return modelRowBackground(p, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)
+			idx := rowData.Get().flatIdx
+			return s.Of(
+				s.Radius(kit.PopoverRowRadius(cur)),
+				s.Background(modelRowBackground(cur, isSelected(), useAct && rc.activeSel.Is(idx), hovered.Get(), useAct)),
+			)
 		}),
-		theme.HoverAttr(p.Animating),
-	}
-	if row.topGap > 0 {
-		attrs = append(attrs, s.Margin(row.topGap, 0, 0, 0))
-	}
-
-	rowEl := ui.Row().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(row.displayLabel)
+		s.Dynamic(func() s.Attr {
+			if g := rowData.Get().topGap; g > 0 {
+				return s.Margin(g, 0, 0, 0)
+			}
+			return s.Margin(0)
+		}),
+	).Role(ui.RoleMenuItem).Label(func() string { return rowData.Get().displayLabel })
 	rowEl.OnHover(func(in bool) {
 		hovered.Set(in)
 		if in && rc.pointerGate.CanHoverSelect() {
-			rc.onRowHover(row.flatIdx)
+			rc.onRowHover(rowData.Peek().flatIdx)
 		}
 	})
 	rowEl.OnPointerMove(func(lx, ly float32) {
 		if rc.pointerGate.OnPointerMove(rowEl, lx, ly) {
-			rc.onRowHover(row.flatIdx)
+			rc.onRowHover(rowData.Peek().flatIdx)
 		}
 	})
 	rowEl.OnClick(func() {
-		rc.chooseModel(row.modelIndex)
+		rc.chooseModel(ref.modelIndex)
 	})
 
 	swapProg := anim.AnimateToOrJump(func() float32 {
@@ -252,17 +290,18 @@ func buildModelMenuRow(rc *menuRenderCtx, row visibleMenuRow) {
 			return 1
 		}
 		return 0
-	}, anim.HoverFadeAnimation(), func() bool { return rc.reduced })
+	}, anim.HoverFadeAnimation(), rc.readRed)
 
 	starredMemo := ui.NewMemo(func() bool {
 		_ = rc.a.Signals.Watch(kit.DomainOverlays)
-		return rc.a.IsModelStarred(row.modelID)
+		return rc.a.IsModelStarred(rowData.Get().modelID)
 	})
 	starTipMemo := ui.NewMemo(func() string {
+		m := rc.readMsgs()
 		if starredMemo.Get() {
-			return rc.m.ModelMenuUnfavoriteTooltip()
+			return m.ModelMenuUnfavoriteTooltip()
 		}
-		return rc.m.ModelMenuFavoriteTooltip()
+		return m.ModelMenuFavoriteTooltip()
 	})
 
 	rowEl.Children(func() {
@@ -271,39 +310,41 @@ func buildModelMenuRow(rc *menuRenderCtx, row visibleMenuRow) {
 			s.Padding(0, 4, 0, 8), s.Gap(8), s.Align(s.Center),
 		).Children(func() {
 			ui.Box().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				kit.BuildModelBrandIcon(row.brand, 14, p)
+				kit.BuildModelBrandIcon(initData.brand, 14)
 			})
-			anim.PlumeScrollText(row.key+"-name", row.displayLabel, 14, 400, p.Ink, hovered, rc.reduced)
+			anim.PlumeScrollText(ref.key+"-name", func() string { return rowData.Get().displayLabel }, 14, 400, inkCol, hovered, ui.Untrack(rc.readRed))
 		})
 
-		if !rc.searchable && rc.querySig.Peek() == "" {
-			digit := ""
-			if row.shortcut > 0 {
-				digit = fmt.Sprintf("%d", row.shortcut)
-			}
-			ui.Box().Style(s.Width(13), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				if digit != "" {
-					ui.Text(digit).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint))
-				}
+		if !rc.searchable {
+			ui.Show(func() bool { return rc.querySig.Get() == "" }, func() {
+				ui.Box().Style(s.Width(13), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(func() string {
+						if sc := rowData.Get().shortcut; sc > 0 {
+							return fmt.Sprintf("%d", sc)
+						}
+						return ""
+					}).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(inkFaintCol))
+				})
 			})
 		}
 
 		// 一格两用：窗口宽度占位，收藏星叠放，悬停时原地错位淡换。
 		ui.Box().Style(s.Height(s.Fill), s.NoShrink(true), s.Padding(0, 12, 0, 10), s.Justify(s.Center)).Children(func() {
-			ui.Text(row.window).Style(
-				s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint),
+			ui.Text(func() string { return rowData.Get().window }).Style(
+				s.Font("monospace"), s.FontSize(12), s.TextColor(inkFaintCol),
 				ui.LivePose(func() s.Transform { return s.Transform{Y: -4 * swapProg.Get()} }),
 				ui.LiveOpacity(func() float32 { return 1 - swapProg.Get() }),
 			).IgnoreInput(true)
 
 			starHovered := ui.NewSignal(false)
-			star := ui.ButtonBase().Key(row.key+"-star").Style(
+			star := ui.ButtonBase().Key(ref.key+"-star").Style(
 				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-				s.Radius(p.RSM), s.Padding(0, 12, 0, 0),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
+				s.Padding(0, 12, 0, 0),
 				s.Align(s.Center), s.Justify(s.End), s.Cursor(s.CursorPointer),
 				ui.LivePose(func() s.Transform { return s.Transform{Y: 4 * (1 - swapProg.Get())} }),
 				ui.LiveOpacity(swapProg),
-			).Label(func() string { return starTipMemo.Get() + " " + row.modelName }).
+			).Label(func() string { return starTipMemo.Get() + " " + rowData.Get().modelName }).
 				Tooltip(starTipMemo).IgnoreInput(func() bool { return !hovered.Get() })
 			star.OnHover(starHovered.Set)
 			star.Children(func() {
@@ -315,18 +356,19 @@ func buildModelMenuRow(rc *menuRenderCtx, row visibleMenuRow) {
 				}).Style(
 					s.Width(12.5), s.Height(12.5),
 					s.TextColor(func() s.Color {
+						cur := pal.Get()
 						if starredMemo.Get() {
-							return p.Accent
+							return cur.Accent
 						}
 						if starHovered.Get() {
-							return p.Ink
+							return cur.Ink
 						}
-						return p.InkFaint
+						return cur.InkFaint
 					}),
 				)
 			})
 			star.OnClick(func() {
-				rc.a.toggleModelStar(row.modelID)
+				rc.a.toggleModelStar(rowData.Peek().modelID)
 			})
 		})
 	})

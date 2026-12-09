@@ -10,23 +10,46 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) {
+type transferMenuKey struct {
+	open         bool
+	hasChatGPT   bool
+	authorizing  bool
+	chatGPTBusy  bool
+	hasProviders bool
+}
+
+type rowMenuKey struct {
+	providerID string
+	modelID    string
+}
+
+func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 	st := &a.Settings.SettingsModels
 
-	ui.Dynamic(func() {
-		_ = a.Signals.Watch(kit.DomainSettings)
+	ui.DynamicOn(func() transferMenuKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSettings)
 		if !st.TransferMenuOpen {
+			return transferMenuKey{}
+		}
+		return transferMenuKey{
+			open:         true,
+			hasChatGPT:   len(a.ChatgptProviders) > 0,
+			authorizing:  st.ChatgptAuthorizing,
+			chatGPTBusy:  setproviders.ChatGPTBusy(a.App),
+			hasProviders: len(a.Providers) > 0,
+		}
+	}, func(tk transferMenuKey) {
+		if !tk.open {
 			return
 		}
 		closeTransfer := func() {
 			st.TransferMenuOpen = false
-			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.Signals.Notify(kit.DomainOverlays)
 		}
-		kit.Popover(p, kit.PopoverSpec{
+		kit.Popover(kit.PopoverSpec{
 			Key:       "models-transfer-menu",
 			Anchor:    st.TransferBtnH,
 			Placement: kit.PopoverBottom,
@@ -37,24 +60,24 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 			OnClose:   closeTransfer,
 			Body: func(_ ui.Element) {
 				chatGPTTitle := m.ProviderChatGPTConnect()
-				if len(a.ChatgptProviders) > 0 {
+				if tk.hasChatGPT {
 					chatGPTTitle = m.ProviderChatGPTSwitchAccount()
 				}
-				if st.ChatgptAuthorizing {
+				if tk.authorizing {
 					chatGPTTitle = m.ProviderChatGPTConnecting()
 				}
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      "models-connect-chatgpt",
 					Icon:     icons.Sparkles,
 					Title:    chatGPTTitle,
-					Disabled: setproviders.ChatGPTBusy(a.App),
+					Disabled: tk.chatGPTBusy,
 					OnClick: func() {
 						closeTransfer()
 						setproviders.StartChatGPTOAuth(a.App, a.host.Providers)
 					},
 				})
-				kit.PopoverMenuSeparator(p)
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuSeparator()
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:   "models-import",
 					Icon:  icons.Download,
 					Title: m.ProviderTransferImport(),
@@ -63,7 +86,7 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 						setproviders.OpenProviderImportPicker(a.App)
 					},
 				})
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:   "models-import-legacy",
 					Icon:  icons.Folder,
 					Title: m.ProviderLegacyImport(),
@@ -72,32 +95,33 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 						setproviders.OpenLegacyPlumeImportPreview(a.App)
 					},
 				})
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      "models-export",
 					Icon:     icons.ArrowUpRight,
 					Title:    m.ProviderTransferExport(),
-					Disabled: len(a.Providers) == 0,
+					Disabled: !tk.hasProviders,
 					OnClick: func() {
 						st.TransferMenuOpen = false
 						st.ExportConfirm = true
-						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						a.Signals.Notify(kit.DomainOverlays)
 					},
 				})
 			},
 		})
 	})
 
-	ui.Dynamic(func() {
-		_ = a.Signals.Watch(kit.DomainSettings)
+	ui.DynamicOn(func() rowMenuKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		if st.RowMenuModelID == "" || st.RowMenuProviderID == "" {
+		return rowMenuKey{providerID: st.RowMenuProviderID, modelID: st.RowMenuModelID}
+	}, func(rk rowMenuKey) {
+		if rk.modelID == "" || rk.providerID == "" {
 			return
 		}
-		prov := setproviders.FindDisplayProvider(a.App, st.RowMenuProviderID)
+		prov := setproviders.FindDisplayProvider(a.App, rk.providerID)
 		var mod *llm.ProviderModel
 		if prov != nil {
 			for i := range prov.Models {
-				if prov.Models[i].ModelID == st.RowMenuModelID {
+				if prov.Models[i].ModelID == rk.modelID {
 					cand := prov.Models[i]
 					mod = &cand
 					break
@@ -115,12 +139,12 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 		closeMenu := func() {
 			st.RowMenuModelID = ""
 			st.RowMenuProviderID = ""
-			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.Signals.Notify(kit.DomainOverlays)
 		}
 
-		kit.Popover(p, kit.PopoverSpec{
+		kit.Popover(kit.PopoverSpec{
 			Key:       "provider-model-row-menu",
-			Anchor:    *st.RowMenuHandleFor(st.RowMenuProviderID, st.RowMenuModelID),
+			Anchor:    *st.RowMenuHandleFor(rk.providerID, rk.modelID),
 			Placement: kit.PopoverBottom,
 			Align:     kit.PopoverAlignEnd,
 			Width:     kit.PopoverWidthCompact,
@@ -128,7 +152,7 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 			Label:     mod.ModelID,
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      "pm-menu-default",
 					Icon:     icons.Check,
 					Title:    m.ProviderModelsMakeDefault(),
@@ -147,7 +171,7 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 				if isStarred {
 					starLbl, starIc = m.ModelMenuUnfavoriteTooltip(), icons.StarFilled
 				}
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:              "pm-menu-star",
 					Icon:             starIc,
 					Title:            starLbl,
@@ -161,7 +185,7 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 						a.Signals.Notify(kit.DomainSettings)
 					},
 				})
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:   "pm-menu-edit",
 					Icon:  icons.Pencil,
 					Title: m.ProviderModelsEdit(),
@@ -169,11 +193,11 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 						st.RowMenuModelID = ""
 						st.RowMenuProviderID = ""
 						st.OpenModelModal(*prov, mod)
-						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						a.Signals.Notify(kit.DomainOverlays)
 					},
 				})
-				kit.PopoverMenuSeparator(p)
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuSeparator()
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:    "pm-menu-del",
 					Icon:   icons.Trash2,
 					Title:  m.ProviderModelsDelete(),
@@ -182,7 +206,7 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 						st.RowMenuModelID = ""
 						st.RowMenuProviderID = ""
 						st.DeleteModelsConf = &state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: []string{mod.ModelID}}
-						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						a.Signals.Notify(kit.DomainOverlays)
 					},
 				})
 			},

@@ -54,10 +54,10 @@ func TestWebSearchLayoutNoOverflowAcrossWidthsAndLocales(t *testing.T) {
 				c.Root().Style(s.Background(p.Shell))
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-						BuildWebSearchPage(p, st, host)
+						BuildWebSearchPage(st, host)
 					})
 				})
-				BuildWebSearchOverlays(p, st, host)
+				BuildWebSearchOverlays(st, host)
 			}, float32(tc.w), float32(tc.h))
 			tester.SetDark(true)
 			tester.SetLocale(tc.locale)
@@ -118,10 +118,10 @@ func TestWebSearchVisualSnapshots(t *testing.T) {
 			c.Root().Style(s.Background(p.Shell))
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-					BuildWebSearchPage(p, st, host)
+					BuildWebSearchPage(st, host)
 				})
 			})
-			BuildWebSearchOverlays(p, st, host)
+			BuildWebSearchOverlays(st, host)
 		}, float32(w), float32(h))
 		tester.SetDark(dark)
 		if locale != "" {

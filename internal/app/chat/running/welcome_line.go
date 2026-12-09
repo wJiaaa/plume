@@ -60,7 +60,8 @@ func (a *view) resolveWelcomeLine(loc string) welcomeLineState {
 	return welcomeLineState{key: "text-" + strconv.FormatUint(h.Sum64(), 36), text: clean}
 }
 
-func (a *view) buildWelcomeLine(p theme.Palette, cp *state.ChatPane, lineMemo *ui.Memo[welcomeLineState], subSize, subLH, subTracking func() float32, reduced bool) {
+func (a *view) buildWelcomeLine(pal ui.Reader[theme.Palette], cp *state.ChatPane, lineMemo *ui.Memo[welcomeLineState], subSize, subLH, subTracking func() float32, readRed func() bool) {
+	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Show(func() bool {
 		st := lineMemo.Get()
 		return st.loading || st.text != ""
@@ -82,13 +83,13 @@ func (a *view) buildWelcomeLine(p theme.Palette, cp *state.ChatPane, lineMemo *u
 				st := ui.Untrack(lineMemo.Get)
 				line := ui.Text(st.text).Key(paneScopedKey(cp, "welcome-line-"+key)).Style(
 					s.FontSize(subSize), s.LineHeight(subLH), s.LetterSpacing(subTracking),
-					s.TextColor(p.InkMuted), s.TextAlign(s.Center),
+					s.TextColor(inkMutedCol), s.TextAlign(s.Center),
 				)
 				draft := &a.Composer.ComposerDraftState
 				if cp != nil && !a.IsLegacyPrimaryPane(cp) {
 					draft = &cp.Composer.ComposerDraftState
 				}
-				if !reduced && !p.Animating && draft.WelcomeLineAnimatedKey != key {
+				if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeLineAnimatedKey != key {
 					draft.WelcomeLineAnimatedKey = key
 					anim.AnimateFrom(line, s.Transform{}, s.Transform{}, 0, 1, ui.Animation{
 						Duration: anim.PlumeDurationSlow,

@@ -76,8 +76,9 @@ func bindCopyFeedback(c *ui.Context, external *ui.Signal[bool], text string, tex
 }
 
 // CopyButton 渲染带 1.8s 已复制对勾反馈的复制图标按钮，返回按钮元素与已复制状态信号。
-func CopyButton(p theme.Palette, spec CopySpec) (ui.Element, *ui.Signal[bool]) {
+func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 	c := ui.Current()
+	r := theme.Reader()
 	size := spec.Size
 	if size <= 0 {
 		size = theme.HeightSM
@@ -93,14 +94,6 @@ func CopyButton(p theme.Palette, spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 			iconSize = 12
 		}
 	}
-	radius := spec.Radius
-	if radius <= 0 {
-		if size >= theme.HeightCompact {
-			radius = p.RBtn
-		} else {
-			radius = p.RSM
-		}
-	}
 	label := spec.Label
 	if label == "" {
 		label = "Copy"
@@ -114,46 +107,60 @@ func CopyButton(p theme.Palette, spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 	if !bg.IsSet() {
 		bg = s.Transparent
 	}
-	hoverBg := spec.HoverBg
-	if !hoverBg.IsSet() {
-		hoverBg = p.CardHover
-	}
-	fg := spec.IdleFg
-	if !fg.IsSet() {
-		fg = p.Icon
-	}
-	hoverFg := spec.HoverFg
-	if !hoverFg.IsSet() {
-		hoverFg = p.Ink
-	}
 
 	copied, onCopy := bindCopyFeedback(c, spec.Copied, spec.Text, spec.TextFunc, spec.OnWrite)
 
 	attrs := []s.Attr{
 		s.Width(size), s.Height(size),
-		s.Radius(radius),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
 		s.Background(bg),
-		s.TextColor(fg),
-		s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			radius := spec.Radius
+			if radius <= 0 {
+				if size >= theme.HeightCompact {
+					radius = cur.RBtn
+				} else {
+					radius = cur.RSM
+				}
+			}
+			hoverBg := spec.HoverBg
+			if !hoverBg.IsSet() {
+				hoverBg = cur.CardHover
+			}
+			fg := spec.IdleFg
+			if !fg.IsSet() {
+				fg = cur.Icon
+			}
+			hoverFg := spec.HoverFg
+			if !hoverFg.IsSet() {
+				hoverFg = cur.Ink
+			}
+			parts := make([]s.Attr, 0, 7)
+			parts = append(parts,
+				s.Radius(radius),
+				s.TextColor(fg),
+				s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+			)
+			if cur.Reduced {
+				parts = append(parts,
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(hoverFg)),
+					theme.HoverAttr(cur.Animating),
+				)
+			} else {
+				parts = append(parts,
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(hoverFg), s.Scale(theme.PressScaleDown)),
+					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
+				)
+			}
+			parts = append(parts, s.When(copied,
+				s.TextColor(cur.Ok),
+				s.Hover(s.TextColor(cur.Ok)),
+				s.Pressed(s.TextColor(cur.Ok)),
+			))
+			return s.Of(parts...)
+		}),
 	}
-	if p.Reduced {
-		attrs = append(attrs,
-			s.Pressed(s.Background(p.Elevated), s.TextColor(hoverFg)),
-			theme.HoverAttr(p.Animating),
-		)
-	} else {
-		attrs = append(attrs,
-			s.Pressed(s.Background(p.Elevated), s.TextColor(hoverFg), s.Scale(theme.PressScaleDown)),
-			theme.HoverWithAttr(motion.ButtonTransitionSpec(), p.Animating),
-		)
-	}
-	attrs = append(attrs, s.When(copied,
-		s.TextColor(p.Ok),
-		s.Hover(s.TextColor(p.Ok)),
-		s.Pressed(s.TextColor(p.Ok)),
-	))
 
 	btn := ui.ButtonBase().Key(spec.Key).Group().Style(attrs...).Label(label).Tooltip(tip).OnClick(onCopy)
 	btn.Children(func() {
@@ -162,14 +169,14 @@ func CopyButton(p theme.Palette, spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 				s.Width(iconSize), s.Height(iconSize),
 				s.Align(s.Center), s.Justify(s.Center),
 			}
-			if !p.Reduced {
+			if !r.Peek().Reduced {
 				slotAttrs = append(slotAttrs, copyCheckPopAttr)
 			}
 			ui.Box().Key(spec.Key + "-check").Style(slotAttrs...).Children(func() {
 				ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
 			})
 		}, func() {
-			AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{}, p.Reduced)
+			AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{}, !theme.IsBound() && r.Peek().Reduced)
 		})
 	})
 	return btn, copied
@@ -194,8 +201,9 @@ type CopyPillSpec struct {
 }
 
 // CopyPillButton 渲染锁定固定宽度、零横向跳动与零白色遮罩的图标+文字复制按钮（支持 Lucide Animated 与对勾弹性弹出）。
-func CopyPillButton(p theme.Palette, spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	c := ui.Current()
+	r := theme.Reader()
 	copyText := spec.CopyText
 	if copyText == "" {
 		copyText = "Copy"
@@ -224,14 +232,6 @@ func CopyPillButton(p theme.Palette, spec CopyPillSpec) (ui.Element, *ui.Signal[
 	if iconSize <= 0 {
 		iconSize = 13.5
 	}
-	radius := spec.Radius
-	if radius <= 0 {
-		radius = p.RSM
-	}
-	ink := spec.Ink
-	if !ink.IsSet() || ink.A == 0 {
-		ink = p.Ink
-	}
 
 	wCopy := ui.ShapeText(copyText, s.FontSize(fontSize), 0).Width
 	wCopied := ui.ShapeText(copiedText, s.FontSize(fontSize), 0).Width
@@ -248,30 +248,44 @@ func CopyPillButton(p theme.Palette, spec CopyPillSpec) (ui.Element, *ui.Signal[
 	attrs := []s.Attr{
 		s.Height(height), s.Width(stableW),
 		s.Padding(0, padX),
-		s.Radius(radius),
 		s.Justify(s.Center), s.Align(s.Center),
 		s.Cursor(s.CursorPointer),
 		s.NoShrink(true),
 		s.Background(s.Transparent),
-		s.TextColor(ink.Alpha(0.74)),
-		s.Hover(s.Background(ink.Alpha(0.07)), s.TextColor(ink)),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			radius := spec.Radius
+			if radius <= 0 {
+				radius = cur.RSM
+			}
+			ink := spec.Ink
+			if !ink.IsSet() || ink.A == 0 {
+				ink = cur.Ink
+			}
+			parts := make([]s.Attr, 0, 7)
+			parts = append(parts,
+				s.Radius(radius),
+				s.TextColor(ink.Alpha(0.74)),
+				s.Hover(s.Background(ink.Alpha(0.07)), s.TextColor(ink)),
+			)
+			if cur.Reduced {
+				parts = append(parts,
+					s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink)),
+					theme.HoverAttr(cur.Animating),
+				)
+			} else {
+				parts = append(parts,
+					s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink), s.Scale(theme.PressScaleDown)),
+					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
+				)
+			}
+			parts = append(parts, s.When(copied,
+				s.TextColor(cur.Ok),
+				s.Hover(s.TextColor(cur.Ok)),
+				s.Pressed(s.TextColor(cur.Ok)),
+			))
+			return s.Of(parts...)
+		}),
 	}
-	if p.Reduced {
-		attrs = append(attrs,
-			s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink)),
-			theme.HoverAttr(p.Animating),
-		)
-	} else {
-		attrs = append(attrs,
-			s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink), s.Scale(theme.PressScaleDown)),
-			theme.HoverWithAttr(motion.ButtonTransitionSpec(), p.Animating),
-		)
-	}
-	attrs = append(attrs, s.When(copied,
-		s.TextColor(p.Ok),
-		s.Hover(s.TextColor(p.Ok)),
-		s.Pressed(s.TextColor(p.Ok)),
-	))
 
 	btn := ui.ButtonBase().Key(spec.Key).Group().Style(attrs...).Label(label).Tooltip(tip).OnClick(onCopy)
 	btn.Children(func() {
@@ -282,14 +296,14 @@ func CopyPillButton(p theme.Palette, spec CopyPillSpec) (ui.Element, *ui.Signal[
 					s.Align(s.Center), s.Justify(s.Center),
 					s.NoShrink(true),
 				}
-				if !p.Reduced {
+				if !r.Peek().Reduced {
 					slotAttrs = append(slotAttrs, copyCheckPopAttr)
 				}
 				ui.Box().Key(spec.Key + "-ico-copied").Style(slotAttrs...).Children(func() {
 					ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
 				})
 			}, func() {
-				AnimatedIconGroup(spec.Key+"-ico-copy", icons.Copy, iconSize, s.Color{}, p.Reduced)
+				AnimatedIconGroup(spec.Key+"-ico-copy", icons.Copy, iconSize, s.Color{}, !theme.IsBound() && r.Peek().Reduced)
 			})
 			ui.Text(func() string {
 				if copied.Get() {

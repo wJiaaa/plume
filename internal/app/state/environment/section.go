@@ -52,7 +52,7 @@ type SectionSnapshot struct {
 	HasContent bool
 	Running    bool
 	Attention  string
-	Render     func(p theme.Palette)
+	Render     func()
 }
 
 func placeRank(place Place) int {

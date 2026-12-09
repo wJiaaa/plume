@@ -228,6 +228,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		run(false)
 		return
 	}
+	tickSig := a.Settings.SettingsModels.EnsureTestElapsedTick()
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -236,7 +237,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 			case <-probeCtx.Done():
 				return
 			case <-ticker.C:
-				rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings) })
+				rt.Dispatch(func() { tickSig.Set(tickSig.Peek() + 1) })
 			}
 		}
 	}()

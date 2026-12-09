@@ -40,7 +40,8 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 	childPane.SessionID = "child-1"
 
 	tt := ui.NewTester(func() {
-		BuildChatPaneFor(a, nil, p, childPane)
+		theme.Bind(ui.NewSignal(p))
+		BuildChatPaneFor(a, nil, childPane)
 	}, 840, 620)
 	tt.Frame()
 	if tt.HasText(locales.In("").ChatForkHere()) {
@@ -343,7 +344,9 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		cards.ApplyCompactionProgressToView(sv, st.stage, false, "auto", "", st.attempt, st.errText, 12, 4, nil)
 		run := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 		tt := ui.NewTester(func() {
-			cards.BuildCompactionRow(p, m, "cmp-test", &run, false)
+			theme.With(p, func() {
+				cards.BuildCompactionRow(m, "cmp-test", &run, false)
+			})
 		}, 700, 120)
 		tt.Frame()
 		if !strings.Contains(strings.Join(tt.Texts(), " "), st.want) {
@@ -360,7 +363,9 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	}
 	doneRun := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 	ttDone := ui.NewTester(func() {
-		cards.BuildCompactionRow(p, m, "cmp-done", &doneRun, false)
+		theme.With(p, func() {
+			cards.BuildCompactionRow(m, "cmp-done", &doneRun, false)
+		})
 	}, 700, 120)
 	ttDone.Frame()
 	if !ttDone.HasText(m.CompactDoneSummary(12, 4)) {
@@ -372,7 +377,9 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	cards.ApplyCompactionProgressToView(svManual, "running", true, "manual", "", 0, "", 10, 3, &session.CompactionRun{Note: "保留接口设计"})
 	manRun := svManual.CompactionRuns[0]
 	ttMan := ui.NewTester(func() {
-		cards.BuildCompactionRow(p, m, "cmp-man", &manRun, false)
+		theme.With(p, func() {
+			cards.BuildCompactionRow(m, "cmp-man", &manRun, false)
+		})
 	}, 700, 140)
 	ttMan.Frame()
 	joined := strings.Join(ttMan.Texts(), " ")
@@ -426,9 +433,11 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 
 	v := newView(a, nil)
 	ttFoot := ui.NewTester(func() {
-		cards.BuildInlineTodoCard(a, nil, sv, 640, p)
-		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true, p)
-		cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}}, p)
+		theme.With(p, func() {
+			cards.BuildInlineTodoCard(a, nil, sv, 640)
+			v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
+			cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}})
+		})
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")
@@ -444,7 +453,9 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}}
 	a.Views["sub-2"] = &state.SessionView{Id: "sub-2", Cancel: func() {}}
 	ttBlocked := ui.NewTester(func() {
-		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true, p)
+		theme.With(p, func() {
+			v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
+		})
 	}, 800, 120)
 	ttBlocked.Frame()
 	if ttBlocked.HasText(locales.In("").ChatContinue()) {
@@ -459,7 +470,9 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	abortedMsg := &state.ChatMessage{Id: 3, Seq: 3, Mine: false, Done: true, Stopped: true, Failed: "context canceled"}
 	sv.Messages = append(sv.Messages, abortedMsg)
 	ttAbort := ui.NewTester(func() {
-		v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true, p)
+		theme.With(p, func() {
+			v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true)
+		})
 	}, 800, 120)
 	ttAbort.Frame()
 	if ttAbort.HasText(locales.In("").RetryConfirmButton()) {
@@ -507,7 +520,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 	childPane.SessionID = "child-2"
 	briefByID := map[int]string{}
 	childPane.Child = pane.ChildHooks{
-		RenderFirstUserMsg: func(_ theme.Palette, msgText string, msgID int, _ float32) bool {
+		RenderFirstUserMsg: func(msgText string, msgID int, _ float32) bool {
 			briefByID[msgID] = msgText
 			return true
 		},
@@ -516,7 +529,8 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	tt := ui.NewTester(func() {
-		BuildChatPaneFor(a, nil, p, childPane)
+		theme.Bind(ui.NewSignal(p))
+		BuildChatPaneFor(a, nil, childPane)
 	}, 720, 480)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()

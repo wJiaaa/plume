@@ -173,9 +173,31 @@ func textForMessages(m locales.Messages) uiText {
 	return zhText
 }
 
-func textForUI(m locales.Messages) uiText {
-	if c := ui.Current(); c != nil {
+func safeCurrentUI() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func textReaderForUI(m locales.Messages) func() uiText {
+	c := safeCurrentUI()
+	fallback := textForMessages(m)
+	if c == nil {
+		return func() uiText { return fallback }
+	}
+	return func() uiText {
 		if loc := strings.TrimSpace(c.Locale()); loc != "" {
+			if isEnglishLocaleTag(loc) {
+				return enText
+			}
+			return zhText
+		}
+		return fallback
+	}
+}
+
+func textForUI(m locales.Messages) uiText {
+	if c := safeCurrentUI(); c != nil {
+		if loc := strings.TrimSpace(ui.Untrack(c.Locale)); loc != "" {
 			if isEnglishLocaleTag(loc) {
 				return enText
 			}

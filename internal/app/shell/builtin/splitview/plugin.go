@@ -228,9 +228,16 @@ func tryCurrentUI() (c *ui.Context) {
 
 func (p *Plugin) messages() locales.Messages {
 	if c := tryCurrentUI(); c != nil {
-		return locales.In(c.Locale())
+		return locales.In(ui.Untrack(c.Locale))
 	}
 	return locales.In(i18n.Locale())
+}
+
+func (p *Plugin) messagesReader() func() locales.Messages {
+	if c := tryCurrentUI(); c != nil {
+		return func() locales.Messages { return locales.In(c.Locale()) }
+	}
+	return func() locales.Messages { return locales.In(i18n.Locale()) }
 }
 
 func (p *Plugin) windowWidth() float32 {

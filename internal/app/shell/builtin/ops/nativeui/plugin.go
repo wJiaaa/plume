@@ -141,10 +141,28 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 }
 
 // BuildSettingsBody 在「设置 › 插件 › 原生界面块与下一步建议」展示能力摘要。
-func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildSettingsBody(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
+	msgOf := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return m
+	}
 	ui.Column().Key("nativeui-settings").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Text(m.RichUiSettingsSummary()).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(pal.InkMuted))
-		ui.Text(m.RichUiSettingsLimits()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.InkFaint))
+		ui.Text(func() string {
+			return msgOf().RichUiSettingsSummary()
+		}).Style(
+			s.FontSize(theme.FontSmall), s.LineHeight(1.5),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+		ui.Text(func() string {
+			return msgOf().RichUiSettingsLimits()
+		}).Style(
+			s.FontSize(theme.FontCaption), s.LineHeight(1.45),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		)
 	})
 }
 

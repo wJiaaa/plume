@@ -150,13 +150,15 @@ type welcomeLayout struct {
 // buildWelcomeFor 渲染极简新对话欢迎页：
 // 柔灰渐变 Plume 双瓣羽毛 Logo、个性化问候语、可选居中欢迎页扩展行与极简单层输入框整体光学垂直居中；
 // 矮窗或多行草稿超出视口时由外层 NativeScroll 接管平滑纵向滚动。
-func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildComposer func()) {
+func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	c := ui.Current()
-	loc := c.Locale()
-	m, reduced := locales.In(loc), a.ReduceMotion() || p.Reduced
+	pal := theme.Reader()
+	palRed := theme.ReducedOf(pal)
+	readRed := func() bool { return a.ReduceMotion() || palRed() }
+	mountedAt := c.Now()
 	lineMemo := ui.NewMemo(func() welcomeLineState {
 		_ = a.Signals.Watch(kit.DomainPlugins)
-		return a.resolveWelcomeLine(loc)
+		return a.resolveWelcomeLine(c.Locale())
 	})
 
 	winSize := c.Size()
@@ -201,8 +203,8 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 	welcomeScroll := draft.EnsureWelcomeScroll()
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
-	anim.NativeScroll(p, paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
-		Reduced:         reduced,
+	anim.NativeScroll(paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
+		ReducedFn:       readRed,
 		TopInset:        6,
 		BottomInset:     6,
 		OnScrollElement: func(sc ui.Element) { scSize = sc.Size() },
@@ -235,7 +237,7 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 				s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
 				s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
 			)
-			if !reduced && !p.Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
+			if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
 				draft.WelcomeAnimatedShown = welcomeShown + 1
 				anim.AnimateFrom(hero, s.Transform{Y: 10, Scale: 0.96}, s.Transform{}, 0, 1, ui.Animation{
 					Duration: anim.PlumeDurationReveal,
@@ -243,24 +245,24 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 				})
 			}
 			hero.Children(func() {
-				buildWelcomeBrandMark(p, cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+				buildWelcomeBrandMark(pal, cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
 				ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
 					s.Width(s.Fill), s.Align(s.Center),
 					s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),
 				).Children(func() {
-					ui.Text(greetingFor(m, c.Now())).Key(paneScopedKey(cp, "welcome-greeting")).Style(
+					ui.Text(func() string { return greetingFor(locales.In(c.Locale()), mountedAt) }).Key(paneScopedKey(cp, "welcome-greeting")).Style(
 						s.FontSize(func() float32 { return layoutMemo.Get().heroSize }),
 						s.FontWeight(theme.WeightRegular),
 						s.LineHeight(func() float32 { return layoutMemo.Get().heroLH }),
 						s.LetterSpacing(func() float32 { return layoutMemo.Get().heroTracking }),
-						s.TextColor(p.Ink),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 						s.TextAlign(s.Center),
 					)
-					a.buildWelcomeLine(p, cp, lineMemo,
+					a.buildWelcomeLine(pal, cp, lineMemo,
 						func() float32 { return layoutMemo.Get().subSize },
 						func() float32 { return layoutMemo.Get().subLH },
 						func() float32 { return layoutMemo.Get().subTracking },
-						reduced,
+						readRed,
 					)
 				})
 			})
@@ -274,7 +276,7 @@ func (a *view) buildWelcomeFor(p theme.Palette, cp *state.ChatPane, buildCompose
 				if buildComposer != nil {
 					buildComposer()
 				} else if a.host.BuildComposer != nil {
-					a.host.BuildComposer(p, true)
+					a.host.BuildComposer(true)
 				}
 			})
 

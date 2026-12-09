@@ -32,7 +32,7 @@ type fileActionBar struct {
 	start   int
 	lineH   float32
 	width   float32
-	p       theme.Palette
+	pal     ui.Reader[theme.Palette]
 	reduced bool
 
 	triggerSig, probeSig *ui.Signal[bool]
@@ -40,25 +40,22 @@ type fileActionBar struct {
 	geomSig              *ui.Signal[fileActionGeom]
 	alphaSig             *ui.Signal[float32]
 
-	linkActive, barHover, linkKeyFocus bool
-	btnKeyFocus                        int
-	hasPtr, wrapped, below             bool
-	ptrX, ptrY, rowTop, rowBot         float32
-	offset, anchorX                    float32
-	showing, fadingOut, disposed       bool
-	repositionQueued                   bool
-	settleCancel, lingerCancel         func()
-	fadeLoop                           *ui.FrameLoop
+	linkActive, barHover, linkKeyFocus, hasPtr, wrapped, below, showing, fadingOut, disposed, repositionQueued bool
+	btnKeyFocus                                                                                                int
+	ptrX, ptrY, rowTop, rowBot, offset, anchorX                                                                float32
+	settleCancel, lingerCancel                                                                                 func()
+	fadeLoop                                                                                                   *ui.FrameLoop
 }
 
 // MarkdownFileActionBar 在 Retained Mode 链接元素挂载时绑定悬停/键盘聚焦出口条，并返回可供路径提示查询的避让定位器。
-func MarkdownFileActionBar(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32, p theme.Palette, reduced bool) markdown.FileActionPlacement {
+func MarkdownFileActionBar(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32, reduced bool) markdown.FileActionPlacement {
 	if len(actions) == 0 {
 		return markdown.FileActionPlacement{}
 	}
+	pal := theme.Reader()
 	ctrl := &fileActionBar{
 		c: ui.Current(), link: link, actions: actions, start: start, lineH: lineH,
-		width: float32(24*len(actions) + 4), p: p, reduced: reduced || p.Reduced,
+		width: float32(24*len(actions) + 4), pal: pal, reduced: reduced,
 		triggerSig: ui.NewSignal(false), probeSig: ui.NewSignal(false),
 		modeSig: ui.NewSignal(fileActionMode{}), geomSig: ui.NewSignal(fileActionGeom{}),
 		alphaSig: ui.NewSignal[float32](0),
@@ -66,6 +63,8 @@ func MarkdownFileActionBar(link ui.Element, actions []markdown.FileLinkAction, s
 	ctrl.bind()
 	return markdown.FileActionPlacement{Resolve: ctrl.placement}
 }
+
+func (b *fileActionBar) isReduced() bool { return b.reduced || b.pal.Peek().Reduced }
 
 func (b *fileActionBar) placement() markdown.FileActionPlacement {
 	below, wrapped, rowTop, rowBot, anchorX := b.below, b.wrapped, b.rowTop, b.rowBot, b.anchorX
@@ -82,7 +81,6 @@ func (b *fileActionBar) placement() markdown.FileActionPlacement {
 func (b *fileActionBar) active() bool {
 	return b.linkActive || b.barHover || b.linkKeyFocus || b.btnKeyFocus > 0
 }
-
 func cancelFn(fn *func()) {
 	if *fn != nil {
 		(*fn)()
@@ -145,7 +143,7 @@ func (b *fileActionBar) show(instant bool) {
 	b.fadingOut = false
 	b.showing = true
 	b.modeSig.Set(fileActionMode{visible: true, below: b.below})
-	if instant || b.reduced {
+	if instant || b.isReduced() {
 		b.stopTimers(false, false, true)
 		b.alphaSig.Set(1)
 		return
@@ -227,7 +225,7 @@ func (b *fileActionBar) maybeLinger() {
 		if b.disposed || b.active() {
 			return
 		}
-		if b.reduced {
+		if b.isReduced() {
 			b.hide()
 			return
 		}
@@ -242,7 +240,7 @@ func (b *fileActionBar) resumeIfFading() {
 		return
 	}
 	b.fadingOut = false
-	if b.reduced {
+	if b.isReduced() {
 		b.stopTimers(false, false, true)
 		b.alphaSig.Set(1)
 	} else {
@@ -353,12 +351,14 @@ func (b *fileActionBar) buildBar(mode fileActionMode) {
 	wrap.Children(func() {
 		bar := ui.Row().Style(
 			s.Width(b.width), s.Height(fileActionHeight), s.Padding(2), s.Gap(2),
-			s.Align(s.Center), s.Justify(s.Center), s.Radius(8),
-			s.Background(b.p.Float), s.BorderWidth(1), s.BorderColor(b.p.LineFloat),
+			s.Align(s.Center), s.Justify(s.Center), s.Radius(8), s.BorderWidth(1),
+			theme.StyleOf(b.pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
+			}),
 		)
-		b.p.ApplyPopoverShadow(bar).Children(func() {
+		bar.Children(func() {
 			for i, item := range b.actions {
-				btn := action.IconButton(b.p, action.IconSpec{
+				btn := action.IconButton(action.IconSpec{
 					Key: strconv.Itoa(i), Icon: item.Icon, Label: item.Label,
 					NoTooltip: mode.below, Size: 22, IconSize: 14, Radius: 6, OnClick: item.OnClick,
 				})

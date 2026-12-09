@@ -147,12 +147,27 @@ var enMessages = uiMessages{
 	},
 }
 
-func currentUILocale() (loc string) {
+func currentUIContext() (c *ui.Context) {
 	defer func() { _ = recover() }()
-	if c := ui.Current(); c != nil {
-		return strings.ToLower(strings.TrimSpace(c.Locale()))
+	return ui.Current()
+}
+
+func currentUILocale() string {
+	if c := currentUIContext(); c != nil {
+		return strings.ToLower(strings.TrimSpace(ui.Untrack(c.Locale)))
 	}
 	return ""
+}
+
+func readMessagesForUI(c *ui.Context, m locales.Messages) func() uiMessages {
+	return func() uiMessages {
+		if c != nil {
+			if loc := strings.TrimSpace(c.Locale()); loc != "" {
+				return messagesFromLocales(locales.In(loc))
+			}
+		}
+		return messagesFromLocales(m)
+	}
 }
 
 func isEnglishLocale(m locales.Messages) bool {

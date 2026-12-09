@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubV2SlotsContributor struct {
@@ -24,7 +23,7 @@ type stubV2SlotsContributor struct {
 }
 
 func (s *stubV2SlotsContributor) MatchCodeBlock(req CodeBlockReq) bool { return req.Language == s.lang }
-func (s *stubV2SlotsContributor) BuildCodeBlock(_ theme.Palette, _ CodeBlockReq) bool {
+func (s *stubV2SlotsContributor) BuildCodeBlock(_ CodeBlockReq) bool {
 	s.renderedFlags["code_block"]++
 	return true
 }
@@ -32,7 +31,7 @@ func (s *stubV2SlotsContributor) BuildCodeBlock(_ theme.Palette, _ CodeBlockReq)
 func (s *stubV2SlotsContributor) MatchDocumentViewer(req DocumentViewerReq) bool {
 	return req.FilePath == s.ext
 }
-func (s *stubV2SlotsContributor) BuildDocumentViewer(_ theme.Palette, _ DocumentViewerReq) bool {
+func (s *stubV2SlotsContributor) BuildDocumentViewer(_ DocumentViewerReq) bool {
 	s.renderedFlags["document_viewer"]++
 	return true
 }
@@ -40,33 +39,33 @@ func (s *stubV2SlotsContributor) BuildDocumentViewer(_ theme.Palette, _ Document
 func (s *stubV2SlotsContributor) MatchRequestCard(req RequestCardReq) bool {
 	return req.ToolName == s.tool
 }
-func (s *stubV2SlotsContributor) BuildRequestCard(_ theme.Palette, _ RequestCardReq) bool {
+func (s *stubV2SlotsContributor) BuildRequestCard(_ RequestCardReq) bool {
 	s.renderedFlags["request_card"]++
 	return true
 }
 
 func (s *stubV2SlotsContributor) HasConversationCards(string) bool { return s.hasCards }
-func (s *stubV2SlotsContributor) BuildConversationCards(_ theme.Palette, _ ConversationCardReq) bool {
+func (s *stubV2SlotsContributor) BuildConversationCards(_ ConversationCardReq) bool {
 	s.renderedFlags["conversation_card"]++
 	return s.hasCards
 }
 
 func (s *stubV2SlotsContributor) HasComposerHint(_ string) bool { return true }
-func (s *stubV2SlotsContributor) BuildComposerItems(_ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildComposerItems(_ string) bool {
 	s.renderedFlags["composer_item"]++
 	return true
 }
-func (s *stubV2SlotsContributor) BuildComposerHint(_ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildComposerHint(_ string) bool {
 	s.renderedFlags["composer_hint"]++
 	return true
 }
 
 func (s *stubV2SlotsContributor) HasTurnFooter(_ string) bool { return true }
-func (s *stubV2SlotsContributor) BuildTurnFooter(_ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildTurnFooter(_ string) bool {
 	s.renderedFlags["turn_footer"]++
 	return true
 }
-func (s *stubV2SlotsContributor) BuildReplyActions(_ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildReplyActions(_ string) bool {
 	s.renderedFlags["reply_action"]++
 	return true
 }
@@ -113,13 +112,13 @@ func TestV2SlotContributorsDispatchAndTerminalPrecedence(t *testing.T) {
 	if reg.FindRequestCardContributor(RequestCardReq{ToolName: "bash"}) == nil {
 		t.Fatal("expected RequestCardContributor match")
 	}
-	if !reg.HasConversationCards("s1") || !reg.BuildConversationCards(theme.Palette{}, ConversationCardReq{SessionID: "s1"}) {
+	if !reg.HasConversationCards("s1") || !reg.BuildConversationCards(ConversationCardReq{SessionID: "s1"}) {
 		t.Fatal("expected ConversationCardContributor rendered")
 	}
-	if !reg.BuildComposerItems(theme.Palette{}, "s1") || !reg.BuildComposerHint(theme.Palette{}, "s1") {
+	if !reg.BuildComposerItems("s1") || !reg.BuildComposerHint("s1") {
 		t.Fatal("expected ComposerSlotContributor rendered")
 	}
-	if !reg.BuildTurnFooter(theme.Palette{}, "s1") || !reg.BuildReplyActions(theme.Palette{}, "s1") {
+	if !reg.BuildTurnFooter("s1") || !reg.BuildReplyActions("s1") {
 		t.Fatal("expected TurnSlotContributor rendered")
 	}
 
@@ -152,7 +151,7 @@ type stubSidebarRowStyleExt struct {
 	active bool
 }
 
-func (s *stubSidebarRowStyleExt) DecorateSidebarRow(SidebarRowStyleReq, theme.Palette, locales.Messages) SidebarRowDecoration {
+func (s *stubSidebarRowStyleExt) DecorateSidebarRow(SidebarRowStyleReq, locales.Messages) SidebarRowDecoration {
 	if !s.active {
 		return SidebarRowDecoration{}
 	}
@@ -170,12 +169,12 @@ func TestRegistryDecorateSidebarRowPriorityAndUnregister(t *testing.T) {
 	defer unregLow()
 	unregHigh := reg.RegisterExternalContributor(ExternalContributor{ID: "ext.high", Priority: 10, Contributor: high})
 
-	dec := reg.DecorateSidebarRow(SidebarRowStyleReq{SessionID: "s1", Status: SidebarRowRunning}, theme.Palette{}, locales.Messages{})
+	dec := reg.DecorateSidebarRow(SidebarRowStyleReq{SessionID: "s1", Status: SidebarRowRunning}, locales.Messages{})
 	if !dec.Active || dec.Pill == nil || dec.Pill.Text != "00:45" {
 		t.Fatalf("expected higher priority decorator 00:45, got %+v", dec)
 	}
 	unregHigh()
-	dec = reg.DecorateSidebarRow(SidebarRowStyleReq{SessionID: "s1", Status: SidebarRowRunning}, theme.Palette{}, locales.Messages{})
+	dec = reg.DecorateSidebarRow(SidebarRowStyleReq{SessionID: "s1", Status: SidebarRowRunning}, locales.Messages{})
 	if !dec.Active || dec.Pill == nil || dec.Pill.Text != "01:00" {
 		t.Fatalf("expected fallback decorator 01:00 after unregister, got %+v", dec)
 	}

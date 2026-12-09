@@ -289,13 +289,12 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 	// 1. 顶部空间不足时，首选 popoverTop 的弹层应自动翻到触发器下方 8px。
 	open := ui.NewSignal(true)
 	var anchor ui.Element
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16, 40)).Children(func() {
 			ui.ButtonBase().Key("top-trigger").Style(s.Width(100), s.Height(28)).Label("顶部按钮").Ref(&anchor)
 		})
 		ui.Show(open, func() {
-			kit.Popover(p, kit.PopoverSpec{
+			kit.Popover(kit.PopoverSpec{
 				Key:       "flip-test",
 				Anchor:    anchor,
 				Placement: kit.PopoverTop,

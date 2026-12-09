@@ -779,9 +779,9 @@ func (s *facadeSlotStub) SessionDeleteNote(sessionID string) (stateplugins.Sessi
 	return stateplugins.SessionDeleteNote{}, false
 }
 
-func (s *facadeSlotStub) BuildComposerChips(p theme.Palette, sessionID string) {
+func (s *facadeSlotStub) BuildComposerChips(sessionID string) {
 	if s.chipFn != nil {
-		s.chipFn(p, sessionID)
+		s.chipFn(theme.Peek(), sessionID)
 	}
 }
 
@@ -1081,14 +1081,14 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 		},
 	)
 
-	BuildComposerChips(a, theme.Palette{}, "sess-42")
+	BuildComposerChips(a, "sess-42")
 	want := []string{"ext.chip-first:sess-42", "plume.chip-main:sess-42", "ext.chip-last:sess-42"}
 	if !slices.Equal(rendered, want) {
 		t.Fatalf("BuildComposerChips rendered = %v, want %v", rendered, want)
 	}
 
 	rendered = nil
-	BuildWorktreeComposerBar(a, theme.Palette{}, "sess-99")
+	BuildWorktreeComposerBar(a, "sess-99")
 	wantCompat := []string{"ext.chip-first:sess-99", "plume.chip-main:sess-99", "ext.chip-last:sess-99"}
 	if !slices.Equal(rendered, wantCompat) {
 		t.Fatalf("BuildWorktreeComposerBar rendered = %v, want %v", rendered, wantCompat)
@@ -1098,7 +1098,7 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered = nil
-	BuildComposerChips(a, theme.Palette{}, "sess-7")
+	BuildComposerChips(a, "sess-7")
 	wantAfterDisable := []string{"ext.chip-first:sess-7", "ext.chip-last:sess-7"}
 	if !slices.Equal(rendered, wantAfterDisable) {
 		t.Fatalf("BuildComposerChips after disable = %v, want %v", rendered, wantAfterDisable)

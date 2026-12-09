@@ -40,11 +40,11 @@ func newViewTester(st *State, host *Host, dark bool) *ui.Tester {
 		c.Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Key("test-root").Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-				BuildPage(p, m, st, *host)
+				BuildPage(m, st, *host)
 			})
 		})
 		ui.Overlay(func() {})
-		BuildOverlays(p, m, st, *host)
+		BuildOverlays(m, st, *host)
 	}, 900, 760)
 	tester.SetDark(dark)
 	return tester

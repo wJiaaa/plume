@@ -4,6 +4,7 @@ package cards
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
@@ -21,7 +22,7 @@ import (
 
 // Host 定义交付卡片、工具媒体条、协作跳转与待办卡片所需的最小跨大域回调契约。
 type Host struct {
-	BuildMarkdown               func(key, text, docDir string, p theme.Palette)
+	BuildMarkdown               func(key, text, docDir string)
 	CarryOnSession              func(sessionID, prompt string)
 	ContinueCurrent             func()
 	ContinueSession             func(sessionID string)
@@ -45,15 +46,18 @@ func (h *Host) orEmpty() *Host {
 }
 
 // BuildTranscriptEdgeFade 渲染对话流顶/底边缘渐隐遮罩（保留兼容入口）。
-func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height func() float32, angle float32, p theme.Palette) {
+func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height func() float32, angle float32) {
+	pal := theme.Reader()
 	pos := s.Bottom(0)
 	if atTop {
 		pos = s.Top(0)
 	}
 	ui.Show(show, func() {
-		ui.Box().Key(key).Style(s.Position(s.Absolute), pos, s.Left(0), s.Right(0), s.ZIndex(10), s.Height(func() s.Length { return s.Px(height()) })).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.FillGradient(r, anim.PlumeEdgeFadeGradient(p.Shell, angle), 0)
+		box := ui.Box().Key(key).Style(s.Position(s.Absolute), pos, s.Left(0), s.Right(0), s.ZIndex(10), s.Height(func() s.Length { return s.Px(height()) })).IgnoreInput(true)
+		box.Draw(func(painter *ui.Painter, r ui.Rect) {
+			painter.FillGradient(r, anim.PlumeEdgeFadeGradient(pal.Peek().Shell, angle), 0)
 		})
+		theme.RepaintOn(box, pal)
 	})
 }
 
@@ -61,12 +65,11 @@ func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height fu
 // 零 Element.Mask（杜绝 CPU raster.ClipMask 与 Metal waitLast() 停顿）：
 // 顶缘最多 20px 渐隐；底部悬浮输入框模式下下方严格以 p.Shell 实底遮盖防圆角漏字，
 // 滚至底时渐隐带收敛于 24px（保持末行 100% 清晰），向上回看时平滑抬升至 72px 柔和消融。
-func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, readDockH func() float32, p theme.Palette) {
+func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, readDockH func() float32) {
 	if scrollSt == nil {
 		return
 	}
-	topGrad := anim.PlumeEdgeFadeGradient(p.Shell, 180)
-	botGrad := anim.PlumeEdgeFadeGradient(p.Shell, 0)
+	pal := theme.Reader()
 
 	topHMemo := ui.NewMemo(func() float32 {
 		curY := scrollSt.Y()
@@ -76,12 +79,14 @@ func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[s
 		return float32(math.Round(float64(min(float32(20), curY))))
 	})
 	ui.Show(func() bool { return topHMemo.Get() > 0.5 }, func() {
-		ui.Box().Key(keyPrefix+"-edge-fade-top").Style(
+		topBox := ui.Box().Key(keyPrefix+"-edge-fade-top").Style(
 			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.ZIndex(10),
 			s.Height(func() s.Length { return s.Px(topHMemo.Get()) }),
-		).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.FillGradient(r, topGrad, 0)
+		).IgnoreInput(true)
+		topBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+			painter.FillGradient(r, anim.PlumeEdgeFadeGradient(pal.Peek().Shell, 180), 0)
 		})
+		theme.RepaintOn(topBox, pal)
 	})
 
 	botMemo := ui.NewMemo(func() [2]float32 {
@@ -111,16 +116,18 @@ func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[s
 			s.Height(func() s.Length { m := botMemo.Get(); return s.Px(m[0] + m[1]) }),
 		).IgnoreInput(true)
 		botBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+			shell := pal.Peek().Shell
 			m := botMemo.Peek()
 			fadeH := min(r.H, max(float32(0), m[0]))
 			if fadeH > 0.5 {
-				painter.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: fadeH}, botGrad, 0)
+				painter.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: fadeH}, anim.PlumeEdgeFadeGradient(shell, 0), 0)
 			}
 			if solidH := r.H - fadeH; solidH > 0.5 {
-				painter.Fill(ui.Rect{X: r.X, Y: r.Y + fadeH, W: r.W, H: solidH}, p.Shell, 0)
+				painter.Fill(ui.Rect{X: r.X, Y: r.Y + fadeH, W: r.W, H: solidH}, shell, 0)
 			}
 		})
 		ui.Watch(botMemo.Get, func(_, _ [2]float32) { botBox.Repaint() })
+		theme.RepaintOn(botBox, pal)
 	})
 }
 
@@ -262,4 +269,56 @@ func HoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
 		}
 		return idle
 	}
+}
+
+func palInk(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
+}
+func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
+}
+func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
+}
+func palIcon(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Icon })
+}
+func palIconMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.IconMuted })
+}
+func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
+}
+func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
+}
+func palOk(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ok })
+}
+func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.LineSoft })
+}
+func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() bool {
+	pr := theme.ReducedOf(r)
+	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
+}
+
+// TranscriptItemsEqual 判断虚拟列表渲染项结构是否未变，避免无关信号触发 ui.List 重置离屏行高估算。
+func TranscriptItemsEqual(a, b []state.TranscriptItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := &a[i], &b[i]
+		if x.Kind != y.Kind || x.Key != y.Key || x.TopGap != y.TopGap ||
+			x.Turn != y.Turn || x.RoundIdx != y.RoundIdx ||
+			x.WindowHiddenCount != y.WindowHiddenCount || x.WindowStepCount != y.WindowStepCount ||
+			x.Msg != y.Msg || x.ReplyDoc != y.ReplyDoc || x.ReplyChunkIdx != y.ReplyChunkIdx ||
+			x.ShowTimeSep != y.ShowTimeSep || x.GroupKey != y.GroupKey ||
+			x.Compaction != y.Compaction || x.FromModel != y.FromModel || x.ToModel != y.ToModel ||
+			!slices.Equal(x.TurnMessages, y.TurnMessages) {
+			return false
+		}
+	}
+	return true
 }

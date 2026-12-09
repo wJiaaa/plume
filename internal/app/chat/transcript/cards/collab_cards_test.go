@@ -52,19 +52,19 @@ func (p *stubCollabCardPlugin) Deactivate(context.Context) error        { return
 func (p *stubCollabCardPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.matchTool && req.ToolName == "subagent_run"
 }
-func (p *stubCollabCardPlugin) BuildToolCard(pal theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *stubCollabCardPlugin) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
 	p.toolCardCalls = append(p.toolCardCalls, req)
-	ui.Box().Key("custom-tool-"+req.CallID).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(pal.Card)).Children(func() {
-		ui.Text(p.customTool+":"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
+	ui.Box().Key("custom-tool-"+req.CallID).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(theme.Peek().Card)).Children(func() {
+		ui.Text(p.customTool+":"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(theme.Peek().Ink))
 	})
 }
 func (p *stubCollabCardPlugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return p.matchDelivery && req.DeliveryKind == "subagent_report"
 }
-func (p *stubCollabCardPlugin) BuildDeliveryRow(pal theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *stubCollabCardPlugin) BuildDeliveryRow(_ locales.Messages, req stateplugins.DeliveryRowReq) {
 	p.deliveryCalls = append(p.deliveryCalls, req)
-	ui.Box().Key("custom-deliv-"+req.SourceSession).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(pal.Card)).Children(func() {
-		ui.Text(p.customDelivery+":"+req.Summary).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
+	ui.Box().Key("custom-deliv-"+req.SourceSession).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(theme.Peek().Card)).Children(func() {
+		ui.Text(p.customDelivery+":"+req.Summary).Style(s.FontSize(12.5), s.TextColor(theme.Peek().Ink))
 	})
 }
 
@@ -76,16 +76,18 @@ func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
 		ui.Dynamic(func() {
 			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
 			m := locales.In(ui.Current().Locale())
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-				BuildPeerLetterRow(p, m, PeerLetterSpec{
-					Key:           "letter-1",
-					FromSessionID: "sess-backend",
-					FromLabel:     "后端联调会话",
-					Summary:       "接口字段已对齐",
-					Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
-					Status:        "read",
-					Reduced:       true,
-					OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
+			theme.With(p, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+					BuildPeerLetterRow(m, PeerLetterSpec{
+						Key:           "letter-1",
+						FromSessionID: "sess-backend",
+						FromLabel:     "后端联调会话",
+						Summary:       "接口字段已对齐",
+						Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
+						Status:        "read",
+						Reduced:       true,
+						OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
+					})
 				})
 			})
 		})
@@ -154,26 +156,28 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		m := locales.In(ui.Current().Locale())
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-			BuildDeliveryRow(a, host, p, m, DeliveryRowSpec{
-				Key:           "deliv-1",
-				PaneID:        "primary",
-				SessionID:     "sess-main",
-				DeliveryKind:  "subagent_report",
-				SourceSession: "sess-worker",
-				Status:        "done",
-				Summary:       "安全检查完成",
-				Body:          "未发现越权漏洞，全部 12 项单测通过。",
-				Reduced:       true,
-			})
-			toolMatched = TryBuildPluginToolCard(a, p, m, stateplugins.ToolCardReq{
-				CallID:   "call-1",
-				ToolName: "subagent_run",
-				Input:    json.RawMessage(`{"task":"audit"}`),
-			})
-			toolUnmatched = TryBuildPluginToolCard(a, p, m, stateplugins.ToolCardReq{
-				CallID:   "call-2",
-				ToolName: "read_file",
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+				BuildDeliveryRow(a, host, m, DeliveryRowSpec{
+					Key:           "deliv-1",
+					PaneID:        "primary",
+					SessionID:     "sess-main",
+					DeliveryKind:  "subagent_report",
+					SourceSession: "sess-worker",
+					Status:        "done",
+					Summary:       "安全检查完成",
+					Body:          "未发现越权漏洞，全部 12 项单测通过。",
+					Reduced:       true,
+				})
+				toolMatched = TryBuildPluginToolCard(a, m, stateplugins.ToolCardReq{
+					CallID:   "call-1",
+					ToolName: "subagent_run",
+					Input:    json.RawMessage(`{"task":"audit"}`),
+				})
+				toolUnmatched = TryBuildPluginToolCard(a, m, stateplugins.ToolCardReq{
+					CallID:   "call-2",
+					ToolName: "read_file",
+				})
 			})
 		})
 	}, 520, 360)
@@ -239,12 +243,14 @@ func TestHandedOffStripAndAnsweredByLightDark(t *testing.T) {
 		ui.Dynamic(func() {
 			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
 			m := locales.In(ui.Current().Locale())
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildHandedOffStrip(p, m, items, func(sid string) {
-					clicked = append(clicked, sid)
+			theme.With(p, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+					BuildHandedOffStrip(m, items, func(sid string) {
+						clicked = append(clicked, sid)
+					})
+					BuildAnsweredBy(m, "架构评审员")
+					BuildAnsweredBy(m, "   ")
 				})
-				BuildAnsweredBy(p, m, "架构评审员")
-				BuildAnsweredBy(p, m, "   ")
 			})
 		})
 	}, 520, 320)
@@ -296,8 +302,10 @@ func TestBuildHandedOffStripForSessionFiltersActiveSpawned(t *testing.T) {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		p.Reduced = false
 		m := locales.In(ui.Current().Locale())
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-			BuildHandedOffStripForSession(a, host, p, m, "primary", "parent")
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+				BuildHandedOffStripForSession(a, host, m, "primary", "parent")
+			})
 		})
 	}, 520, 160)
 	tester.SetLocale("zh-Hans")
@@ -329,23 +337,25 @@ func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *tes
 	}
 	var mdRendered string
 	host := &Host{
-		BuildMarkdown: func(key, text, _ string, p theme.Palette) {
+		BuildMarkdown: func(key, text, _ string) {
 			mdRendered = text
-			ui.Text("MD:"+text).Key(key).Style(s.FontSize(13), s.TextColor(p.InkMuted))
+			ui.Text("MD:"+text).Key(key).Style(s.FontSize(13), s.TextColor(theme.Peek().InkMuted))
 		},
 	}
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		m := locales.In(ui.Current().Locale())
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-			BuildHandedOffStripForSession(a, host, p, m, "primary", "parent")
-			BuildDeliveryRow(a, host, p, m, DeliveryRowSpec{
-				Key:           "md-deliv",
-				SessionID:     "parent",
-				SourceSession: "run-idle",
-				Title:         "刚起步的新会话",
-				Body:          "## 结论\n- 已完成",
-				DefaultOpen:   true,
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+				BuildHandedOffStripForSession(a, host, m, "primary", "parent")
+				BuildDeliveryRow(a, host, m, DeliveryRowSpec{
+					Key:           "md-deliv",
+					SessionID:     "parent",
+					SourceSession: "run-idle",
+					Title:         "刚起步的新会话",
+					Body:          "## 结论\n- 已完成",
+					DefaultOpen:   true,
+				})
 			})
 		})
 	}, 520, 240)
@@ -405,12 +415,14 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		ui.Column().Key("multi-deliv-root").Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(p.Shell),
-		).Children(func() {
-			for _, sp := range specs {
-				BuildDeliveryRow(nil, &Host{}, p, locales.In("zh-Hans"), sp)
-			}
+		theme.With(p, func() {
+			ui.Column().Key("multi-deliv-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(p.Shell),
+			).Children(func() {
+				for _, sp := range specs {
+					BuildDeliveryRow(nil, &Host{}, locales.In("zh-Hans"), sp)
+				}
+			})
 		})
 	}, 640, 240)
 	tester.SetLocale("zh-Hans")

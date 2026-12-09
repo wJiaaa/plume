@@ -3,7 +3,9 @@ package ssh
 
 import (
 	"context"
+	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -301,4 +303,65 @@ func (p *Plugin) deleteSFTPEntryAsync(sid string, cli *domain.SFTPClient, ent do
 			}
 		})
 	}()
+}
+
+// SetTestImportPreview 供测试直接注入 Excel 导入预览数据并打开预览弹窗。
+func (p *Plugin) SetTestImportPreview(prev domain.ImportPreview) {
+	p.importGen++
+	p.importModal = &importPreviewModal{Gen: p.importGen, Loaded: true, Preview: prev}
+	p.notifyModals()
+}
+
+// HasAnyModal 报告 SSH 运维台内是否打开任意模态弹窗。
+func (p *Plugin) HasAnyModal() bool {
+	return p.hostModal != nil || p.tofuModal != nil || p.importModal != nil || p.batchModal != nil || p.sftpState.pendingDelete != nil
+}
+
+// TestBatchModalOpen 报告批量执行弹窗当前是否打开（供测试查询）。
+func (p *Plugin) TestBatchModalOpen() bool {
+	return p.batchModal != nil && strings.TrimSpace(p.batchModal.Command) >= ""
+}
+
+func (p *Plugin) exportTemplateToDownloads(m locales.Messages) {
+	dst := filepath.Join(domain.DefaultDownloadsDir(), fmt.Sprintf("plume-ssh-hosts-template-%s.xlsx", time.Now().Format("20060102")))
+	if err := domain.ExportTemplate(dst); err != nil {
+		p.notifyToast(err.Error(), true)
+		return
+	}
+	p.notifyToast(m.SshHostsExportTemplate()+": "+dst, false)
+}
+
+func (p *Plugin) openImportDialog(m locales.Messages) {
+	p.importGen++
+	gen := p.importGen
+	p.importModal = &importPreviewModal{Gen: gen}
+	p.notifyModals()
+	if p.app != nil && p.app.Host.OpenFileDialog != nil {
+		openFn := p.app.Host.OpenFileDialog
+		go func() {
+			paths, err := openFn(mygo.OpenDialogOptions{
+				Title:   m.SshImportPickFile(),
+				Filters: []mygo.FileFilter{{Name: "Excel (.xlsx)", Extensions: []string{"xlsx"}}},
+			})
+			if err != nil || len(paths) == 0 {
+				return
+			}
+			prev, perr := domain.ParseImportXLSX(paths[0], p.Store())
+			p.dispatchUI(func() {
+				// 校验插件仍在启用态且弹窗世代号匹配，严防关闭弹窗后后台回调复活模态框。
+				if !p.enabled.Load() || p.importModal == nil || p.importModal.Gen != gen {
+					return
+				}
+				if perr != nil {
+					p.importModal.ErrText = perr.Error()
+					p.notifyModals()
+					return
+				}
+				p.importModal.Preview = prev
+				p.importModal.Loaded = true
+				p.importModal.ErrText = ""
+				p.notifyModals()
+			})
+		}()
+	}
 }

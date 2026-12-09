@@ -84,7 +84,7 @@ func TestPreviewCardPosterCenteredAndWidthTracksContainerOnPanelClose(t *testing
 	tester := ui.NewTester(func() {
 		ui.Column().Key("chat-col").Style(s.Width(func() s.Length { return s.Px(curWSig.Get()) })).Children(func() {
 			ui.DynamicOn(curWSig.Get, func(w float32) {
-				p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+				p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 					PaneID: "main", SessionID: "sess-p1", CallID: "call-close", ToolName: domain.ToolName,
 					Details: detailsRaw, Done: true, Width: w,
 				})

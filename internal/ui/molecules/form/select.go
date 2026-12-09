@@ -44,7 +44,8 @@ func hasValidImage(src ui.ImageSource) bool {
 }
 
 // Select 渲染标准单行下拉选择触发器，遵循 Satin 扁平实面、聚焦/展开描边与主题平滑过渡规范。
-func Select(p theme.Palette, spec SelectSpec) ui.Element {
+func Select(spec SelectSpec) ui.Element {
+	r := theme.Reader()
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightDefault
@@ -59,21 +60,31 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 	if initDisplay == "" {
 		initDisplay = spec.Placeholder
 	}
-	label := spec.Label
-	if label == "" {
-		label = initDisplay
-	}
 
-	openBorder := p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
 	attrs := []style.Attr{
 		style.Height(h),
 		style.Padding(0, theme.Space8, 0, theme.Space10),
-		style.Radius(p.RBtn),
 		style.Align(style.Center),
-		style.Background(p.Card),
 		style.BorderWidth(1),
-		style.BorderColor(p.Line),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			base := []style.Attr{
+				style.Radius(cur.RBtn),
+				style.Background(cur.Card),
+				style.BorderColor(cur.Line),
+				theme.HoverAttr(cur.Animating),
+			}
+			if !spec.Disabled {
+				base = append(base, style.Hover(style.Background(cur.CardHover)))
+			}
+			if spec.Open != nil {
+				openBorder := cur.Accent.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))
+				base = append(base, style.When(spec.Open,
+					style.Background(cur.CardHover),
+					style.BorderColor(openBorder),
+				))
+			}
+			return style.Of(base...)
+		}),
 	}
 	if spec.FillWidth {
 		attrs = append(attrs, style.Width(style.Fill))
@@ -83,19 +94,22 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 	if spec.Disabled {
 		attrs = append(attrs, style.Opacity(0.45))
 	} else {
-		attrs = append(attrs,
-			style.Cursor(style.CursorPointer),
-			style.Hover(style.Background(p.CardHover)),
-		)
-	}
-	if spec.Open != nil {
-		attrs = append(attrs, style.When(spec.Open,
-			style.Background(p.CardHover),
-			style.BorderColor(openBorder),
-		))
+		attrs = append(attrs, style.Cursor(style.CursorPointer))
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Label(label).Disabled(spec.Disabled)
+	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Disabled(spec.Disabled)
+	if spec.Label != "" {
+		btn.Label(spec.Label)
+	} else if spec.ValueFunc != nil {
+		btn.Label(func() string {
+			if v := spec.ValueFunc(); v != "" {
+				return v
+			}
+			return spec.Placeholder
+		})
+	} else {
+		btn.Label(initDisplay)
+	}
 	if !spec.Disabled {
 		btn.Group()
 	}
@@ -130,30 +144,37 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 				}).Style(
 					style.FontSize(theme.FontControl),
 					style.TextColor(func() style.Color {
+						cur := r.Get()
 						if spec.ValueFunc() == "" {
-							return p.InkFaint
+							return cur.InkFaint
 						}
-						return p.Ink
+						return cur.Ink
 					}),
 					style.SingleLine(true), style.Grow(1), style.MinWidth(0),
 				)
 			} else {
-				textCol := p.Ink
-				if spec.Value == "" {
-					textCol = p.InkFaint
-				}
-				ui.Text(initDisplay).Style(style.FontSize(theme.FontControl), style.TextColor(textCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				ui.Text(initDisplay).Style(
+					style.FontSize(theme.FontControl),
+					style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color {
+						if spec.Value == "" {
+							return cur.InkFaint
+						}
+						return cur.Ink
+					})),
+					style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+				)
 			}
 			chevKey := spec.Key
 			if chevKey == "" {
 				chevKey = spec.Label
 			}
+			initP := r.Peek()
 			if spec.Open != nil && !spec.Disabled {
-				action.AnimatedIcon(chevKey+"-chev", icons.ChevronDown, 14, p.IconMuted, func() bool {
+				action.AnimatedIcon(chevKey+"-chev", icons.ChevronDown, 14, initP.IconMuted, func() bool {
 					return spec.Open.Get() || hovered.Get()
-				}, p.Reduced)
+				}, initP.Reduced)
 			} else {
-				action.AnimatedIconGroup(chevKey+"-chev", icons.ChevronDown, 14, p.IconMuted, p.Reduced || spec.Disabled)
+				action.AnimatedIconGroup(chevKey+"-chev", icons.ChevronDown, 14, initP.IconMuted, initP.Reduced || spec.Disabled)
 			}
 		})
 	})

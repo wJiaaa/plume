@@ -51,18 +51,18 @@ func ApplySkinStudioID(a *state.App, h *Host, id *string) bool {
 }
 
 // BuildSkinStudioDialogs 渲染换肤工坊的「保存当前外观」「导入作品」与「删除确认」子模态窗。
-func BuildSkinStudioDialogs(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSkinStudioDialogs(p)
+func BuildSkinStudioDialogs(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSkinStudioDialogs()
 }
 
 // BuildSkinStudioOverlay 渲染居中的「换肤工坊」模态弹窗（含原地微缩放淡入淡出与暗幕遮罩）。
-func BuildSkinStudioOverlay(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSkinStudioOverlay(p)
+func BuildSkinStudioOverlay(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSkinStudioOverlay()
 }
 
 // BuildSkinStudioQuickPopover 渲染左侧栏「换肤工坊」按钮悬停时弹出的快捷切换浮层。
-func BuildSkinStudioQuickPopover(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSkinStudioQuickPopover(p)
+func BuildSkinStudioQuickPopover(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSkinStudioQuickPopover()
 }
 
 // BindQuickPopoverTrigger 为左侧栏换肤工坊按钮绑定锚点元素与悬停/按压态事件，驱动快捷切换浮层。
@@ -133,23 +133,23 @@ func NewThemeResolver(a *state.App, h *Host) *theme.Resolver {
 // ResolvedThemePalette 计算当前稳态主题调色板快照（适用于无过渡场景与静态渲染）。
 func ResolvedThemePalette(a *state.App, h *Host) theme.Palette {
 	t := themeTarget(a, h, false)
-	var p theme.Palette
+	var out theme.Palette
 	if t.Skin != nil {
 		skin := *t.Skin
 		if skin.Accent.A == 0 {
 			skin.Accent = t.Accent
 		}
-		p = theme.ApplySkin(theme.Compute(skin.Dark, skin.Accent, t.Contrast), skin)
+		out = theme.ApplySkin(theme.Compute(skin.Dark, skin.Accent, t.Contrast), skin)
 	} else {
-		p = theme.ComputeWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
+		out = theme.ComputeWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
 	}
-	p.Reduced = t.Reduced
-	return p
+	out.Reduced = t.Reduced
+	return out
 }
 
 // BuildBackdropLayer 按作用域（"outer" | "new_chat" | "in_chat"）渲染首页背景图与无偏色磨砂层。
-func BuildBackdropLayer(a *state.App, h *Host, p theme.Palette, scope string) {
-	(&view{App: a, host: h.orEmpty()}).buildBackdropLayer(p, scope)
+func BuildBackdropLayer(a *state.App, h *Host, scope string) {
+	(&view{App: a, host: h.orEmpty()}).buildBackdropLayer(scope)
 }
 
 // SyncNativeAppearance 将当前激活皮肤（或无皮肤时的用户主题偏好）同步到宿主原生外观（NSAppearance）。

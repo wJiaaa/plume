@@ -278,7 +278,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("只读子智能体不应登记可写子窗格，got=%d", len(h.app.Composer.VisibleChildPanes))
 	}
 	m := locales.In("zh-Hans")
-	attInfo, ok := findAccessInfoWithin(h.tester, m.AppAttachDialogTitle(), h.app.Panels.PanelRect)
+	attInfo, ok := findAccessInfoWithin(h.tester, m.AppAttachDialogTitle(), h.panelRect())
 	if !ok {
 		t.Fatalf("完成态子智能体应保留禁用态 SteerMode 附件按钮（%s）", m.AppAttachDialogTitle())
 	}
@@ -298,8 +298,8 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	if len(saPane.Composer.Attachments) != 2 {
 		t.Fatalf("点击完成态禁用附件按钮不应追加子窗格附件，got=%d", len(saPane.Composer.Attachments))
 	}
-	panelCenterX := h.app.Panels.PanelRect.X + h.app.Panels.PanelRect.W/2
-	panelCenterY := h.app.Panels.PanelRect.Y + h.app.Panels.PanelRect.H/2
+	panelCenterX := h.panelRect().X + h.panelRect().W/2
+	panelCenterY := h.panelRect().Y + h.panelRect().H/2
 	deskbridge.DispatchFileDrop(&h.app.App, &h.app.desktop.bridge, []string{specPath}, panelCenterX, panelCenterY)
 	h.settle()
 	if len(h.app.Composer.Attachments) != 0 {

@@ -12,7 +12,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // collectContributors 按注册表内既定的 (Priority, Manifest.ID) 顺序提取所有已启用且实现 T 的插件快照。
@@ -92,10 +91,10 @@ func (r *Registry) SidebarContributors() []SidebarContributor {
 }
 
 // SidebarBadges 按确定性顺序聚合全部侧栏贡献者为目标会话提供的角标。
-func (r *Registry) SidebarBadges(req SidebarSessionReq, p theme.Palette, m locales.Messages) []SidebarBadge {
+func (r *Registry) SidebarBadges(req SidebarSessionReq, m locales.Messages) []SidebarBadge {
 	var out []SidebarBadge
 	for _, sc := range r.SidebarContributors() {
-		out = append(out, sc.SessionBadges(req, p, m)...)
+		out = append(out, sc.SessionBadges(req, m)...)
 	}
 	return out
 }
@@ -257,9 +256,9 @@ func (r *Registry) ComposerAboveContributors() []ComposerAboveContributor {
 }
 
 // BuildComposerAbove 按确定性顺序渲染聊天输入框上方的全部插件扩展条。
-func (r *Registry) BuildComposerAbove(p theme.Palette, m locales.Messages, req ComposerAboveReq) {
+func (r *Registry) BuildComposerAbove(m locales.Messages, req ComposerAboveReq) {
 	for _, cc := range r.ComposerAboveContributors() {
-		cc.BuildComposerAbove(p, m, req)
+		cc.BuildComposerAbove(m, req)
 	}
 }
 
@@ -318,10 +317,10 @@ func (r *Registry) NotificationContributors() []NotificationContributor {
 }
 
 // NotificationItems 聚合全部插件通知条目并按 (Priority, ID) 稳定排序。
-func (r *Registry) NotificationItems(p theme.Palette, m locales.Messages) []NotificationItem {
+func (r *Registry) NotificationItems(m locales.Messages) []NotificationItem {
 	var out []NotificationItem
 	for _, nc := range r.NotificationContributors() {
-		out = append(out, nc.NotificationItems(p, m)...)
+		out = append(out, nc.NotificationItems(m)...)
 	}
 	slices.SortStableFunc(out, func(a, b NotificationItem) int {
 		if c := cmp.Compare(a.Priority, b.Priority); c != 0 {

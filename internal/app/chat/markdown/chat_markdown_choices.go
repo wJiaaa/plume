@@ -22,7 +22,7 @@ const choiceSettleMS int64 = 1000
 
 // tryBuildChoicesBlock 尝试将顶层助手正文中的 ```choices 围栏块渲染为交互决策选择卡；
 // 返回 true 表示已接管（含流式隐藏、已关闭隐藏、已打字取代移除或正常渲染），返回 false 表示非顶层助手正文。
-func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
+func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessionID, paneID string) bool {
 	if !strings.EqualFold(strings.TrimSpace(b.Language), "choices") {
 		return false
 	}
@@ -49,206 +49,227 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, p theme.Palette, 
 	}
 
 	c := ui.Current()
+	pal := theme.Reader()
 	srcLine := b.SourceLine()
 	var cancelSettle func()
-	ui.OnCleanup(func() {
+	stopSettle := func() {
 		if cancelSettle != nil {
 			cancelSettle()
 			cancelSettle = nil
 		}
-	})
+	}
+	ui.OnCleanup(stopSettle)
 
-	ui.Dynamic(func() {
-		open := b.Open()
-		code := b.Code()
-		_ = a.Signals.Watch(kit.DomainChat)
+	type choiceRenderKey struct {
+		code, pickedLabel, errMsg, persistKey, cardKey, locale string
+		valid, done, dismissed, canSend                        bool
+		outcome                                                workflow.ChoiceOutcome
+	}
+	settleRev := ui.NewSignal(uint64(0))
 
-		streaming := open || !ownerMsg.Done
-		// 流式尚未闭合围栏或 JSON 尚未写完时静默隐藏，防止界面闪烁裸 JSON（对齐 Electron ChoiceBlock）。
-		if streaming && open {
+	// 先由 DynamicOn(b.Open) 门控流式未闭合态（零读 b.Code、零订 DomainChat），闭合后再按精细快照键渲染，
+	// 确保后续新消息流式吐字不会销毁重建旧消息的决策选择卡。
+	ui.DynamicOn(b.Open, func(open bool) {
+		if open {
 			return
 		}
-		block, ok := workflow.ParseChoicesBlock(code)
-		if !ok {
-			if !streaming {
-				a.renderPlainCodeBlock(b, p, msgID, sessionID, paneID)
-			}
-			return
-		}
-
-		a.AgentRuntime.Workflow.EnsureInit()
 		targetSessionID := resolvedSID
-		// 使用基于数据库消息序号的稳定持久键，跨重启后仍精准命中已关闭记录。
-		persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
-		if ownerMsg.Seq >= 0 {
-			persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
-		}
-		cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
 		renderKey := fmt.Sprintf("choice-%s-%d-%d", view.UiKey(), msgID, srcLine)
 		if paneID != "" {
 			renderKey = fmt.Sprintf("choice-%s-%s-%d-%d", paneID, view.UiKey(), msgID, srcLine)
 		}
 
-		if isChoiceCardDismissed(a.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey) {
-			return
-		}
-
-		outcome := workflow.ChoicePending
-		pickedIdx := -1
-		if !streaming {
-			laterUserTexts := collectLaterUserTexts(view, msgID)
-			outcome, pickedIdx = workflow.OutcomeOf(block, laterUserTexts)
-		}
-		if outcome == workflow.ChoiceSuperseded {
-			delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-			return
-		}
-
-		pickedLabel := ""
-		if outcome == workflow.ChoicePicked && pickedIdx >= 0 && pickedIdx < len(block.Items) {
-			delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-			pickedLabel = block.Items[pickedIdx].Label
-		} else {
-			pickedLabel = a.resolveChoicePicking(c, view, cardKey, &cancelSettle)
-		}
-
-		canSend := !streaming && (a.host.SendChoiceCardMessageFor != nil || a.host.SendChoiceCardMessage != nil)
-		errMsg := a.AgentRuntime.Workflow.ChoiceError[cardKey]
-		locale := ""
-		if cur := activeUICtx(c); cur != nil {
-			locale = cur.Locale()
-		}
-		m := locales.In(locale)
-		reduced := a.ReduceMotion() || p.Reduced
-
-		// 外框与 Electron .plume-choice 一致：max-width 480px、14×16 内边距、gap 12px、30% card 浅底、选完前后同宽。
-		card := ui.Column().Key("choice-card-"+renderKey).Style(
-			s.Width(s.Fill), s.MaxWidth(480), s.Margin(14, 0, 0, 0),
-			s.Padding(14, 16), s.Gap(12), s.Radius(p.RCard),
-			s.Background(p.Card.Alpha(0.30)), s.BorderWidth(1), s.BorderColor(p.Line),
-		)
-		card.Children(func() {
-			if block.Summary != "" {
-				ui.Text(block.Summary).Style(
-					s.FontSize(theme.FontControl), s.LineHeight(1.5),
-					s.TextColor(p.InkMuted), s.Padding(0, 32, 0, 0),
-				)
+		snapMemo := ui.NewMemo(func() choiceRenderKey {
+			_ = a.Signals.Watch(kit.DomainChat)
+			_ = settleRev.Get()
+			code := b.Code()
+			block, ok := workflow.ParseChoicesBlock(code)
+			done := ownerMsg.Done
+			persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
+			if ownerMsg.Seq >= 0 {
+				persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
 			}
+			cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
+			locale := ""
+			if cur := activeUICtx(c); cur != nil {
+				locale = cur.Locale()
+			}
+			if !ok {
+				return choiceRenderKey{code: code, done: done, persistKey: persistKey, cardKey: cardKey, locale: locale}
+			}
+			dismissed := isChoiceCardDismissed(a.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey)
+			outcome, pickedIdx := workflow.ChoicePending, -1
+			if done {
+				outcome, pickedIdx = workflow.OutcomeOf(block, collectLaterUserTexts(view, msgID))
+			}
+			pickedLabel := ""
+			if outcome == workflow.ChoicePicked && pickedIdx >= 0 && pickedIdx < len(block.Items) {
+				pickedLabel = block.Items[pickedIdx].Label
+			} else if outcome == workflow.ChoicePending {
+				if pick, exists := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; exists && pick.StartedAt > 0 {
+					pickedLabel = pick.Label
+				}
+			}
+			canSend := done && (a.host.SendChoiceCardMessageFor != nil || a.host.SendChoiceCardMessage != nil)
+			return choiceRenderKey{
+				code: code, valid: true, done: done, dismissed: dismissed, outcome: outcome,
+				pickedLabel: pickedLabel, errMsg: a.AgentRuntime.Workflow.ChoiceError[cardKey],
+				canSend: canSend, persistKey: persistKey, cardKey: cardKey, locale: locale,
+			}
+		})
 
-			if pickedLabel != "" {
-				// 已选态保留卡片、摘要与问题，答案紧跟问题（间距 4px，对齐 Electron gap:12px + margin-top:-8px）。
-				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-					qStyle := []s.Attr{
-						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-						s.LineHeight(1.5), s.TextColor(p.Ink),
-					}
-					if block.Summary == "" {
-						qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
-					}
-					ui.Text(block.Question).Style(qStyle...)
-					ui.Text(pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(p.InkMuted))
-				})
+		type settleWatchKey struct {
+			cardKey                  string
+			outcome                  workflow.ChoiceOutcome
+			hasPick, running, queued bool
+			rev                      uint64
+		}
+		ui.Watch(func() settleWatchKey {
+			_ = a.Signals.Watch(kit.DomainChat)
+			rev := settleRev.Get()
+			sk := snapMemo.Get()
+			pick, hasPick := a.AgentRuntime.Workflow.ChoicePicking[sk.cardKey]
+			return settleWatchKey{
+				cardKey: sk.cardKey, outcome: sk.outcome,
+				hasPick: hasPick && pick.StartedAt > 0, running: view.Cancel != nil, queued: len(view.Queue) > 0, rev: rev,
+			}
+		}, func(w, _ settleWatchKey) {
+			if w.cardKey == "" {
 				return
 			}
-
-			qStyle := []s.Attr{
-				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-				s.LineHeight(1.5), s.TextColor(p.Ink),
+			a.AgentRuntime.Workflow.EnsureInit()
+			if w.outcome == workflow.ChoiceSuperseded || w.outcome == workflow.ChoicePicked {
+				stopSettle()
+				delete(a.AgentRuntime.Workflow.ChoicePicking, w.cardKey)
+				return
 			}
-			if block.Summary == "" {
-				qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
+			if !w.hasPick {
+				stopSettle()
+				return
 			}
-			ui.Text(block.Question).Style(qStyle...)
+			before := a.AgentRuntime.Workflow.ChoicePicking[w.cardKey]
+			if lbl := a.resolveChoicePicking(c, view, w.cardKey, &cancelSettle, func() { settleRev.Set(settleRev.Peek() + 1) }); lbl == "" && before.StartedAt > 0 {
+				settleRev.Set(settleRev.Peek() + 1)
+			}
+		})
 
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				for idx, item := range block.Items {
-					a.renderChoiceOptionButton(p, renderKey, idx, targetSessionID, cardKey, item, canSend)
+		ui.DynamicOn(snapMemo.Get, func(sk choiceRenderKey) {
+			if !sk.valid {
+				if sk.done {
+					a.renderPlainCodeBlock(b, msgID, sessionID, paneID)
+				}
+				return
+			}
+			if sk.dismissed || sk.outcome == workflow.ChoiceSuperseded {
+				return
+			}
+			block, ok := workflow.ParseChoicesBlock(sk.code)
+			if !ok {
+				return
+			}
+			m := locales.In(sk.locale)
+			inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+			mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+
+			// 外框与 Electron .plume-choice 一致：max-width 480px、14×16 内边距、gap 12px、30% card 浅底、选完前后同宽。
+			card := ui.Column().Key("choice-card-"+renderKey).Style(
+				s.Width(s.Fill), s.MaxWidth(480), s.Margin(14, 0, 0, 0), s.Padding(14, 16), s.Gap(12), s.BorderWidth(1),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card.Alpha(0.30)), s.BorderColor(cur.Line))
+				}),
+			)
+			card.Children(func() {
+				if block.Summary != "" {
+					ui.Text(block.Summary).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol), s.Padding(0, 32, 0, 0))
+				}
+				qStyle := []s.Attr{s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.5), s.TextColor(inkCol)}
+				if block.Summary == "" {
+					qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
+				}
+				if sk.pickedLabel != "" {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+						ui.Text(block.Question).Style(qStyle...)
+						ui.Text(sk.pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(mutedCol))
+					})
+					return
+				}
+				ui.Text(block.Question).Style(qStyle...)
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+					for idx, item := range block.Items {
+						a.renderChoiceOptionButton(pal, renderKey, idx, targetSessionID, sk.cardKey, item, sk.canSend)
+					}
+				})
+				if sk.errMsg != "" {
+					ui.Text(sk.errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+				}
+				if sk.canSend && a.host.DismissChoiceCard != nil {
+					closeBtn := ui.ButtonBase().Key("choice-close-"+renderKey).Group().Style(
+						s.Position(s.Absolute), s.Top(8), s.Right(8), s.Width(theme.HeightMD), s.Height(theme.HeightMD),
+						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RBtn), s.TextColor(cur.InkFaint),
+								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+								s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+								theme.HoverAttr(cur.Animating),
+							)
+						}),
+					).Label(m.ChoiceCardDismissTip()).Tooltip(m.ChoiceCardDismissTip())
+					closeBtn.Children(func() {
+						kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{}, a.ReduceMotion())
+					})
+					closeBtn.OnClick(func() {
+						a.host.DismissChoiceCard(targetSessionID, sk.persistKey)
+						a.Signals.Notify(kit.DomainChat)
+					})
 				}
 			})
-
-			if errMsg != "" {
-				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
-			}
-
-			if canSend && a.host.DismissChoiceCard != nil {
-				closeBtn := ui.ButtonBase().Key("choice-close-"+renderKey).Group().Style(
-					s.Position(s.Absolute), s.Top(8), s.Right(8),
-					s.Width(theme.HeightMD), s.Height(theme.HeightMD), s.Radius(p.RBtn),
-					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.TextColor(p.InkFaint),
-					s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-					s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-					theme.HoverAttr(p.Animating),
-				).Label(m.ChoiceCardDismissTip()).Tooltip(m.ChoiceCardDismissTip())
-				closeBtn.Children(func() {
-					kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{}, reduced)
-				})
-				closeBtn.OnClick(func() {
-					a.host.DismissChoiceCard(targetSessionID, persistKey)
-					a.Signals.Notify(kit.DomainChat)
-				})
-			}
 		})
 	})
 	return true
 }
 
-func (a *view) renderChoiceOptionButton(
-	p theme.Palette,
-	renderKey string,
-	idx int,
-	targetSessionID, cardKey string,
-	it workflow.ChoiceItem,
-	canSend bool,
-) {
-	attrs := []s.Attr{
-		s.MinHeight(32), s.MaxWidth(s.Percent(100)), s.MinWidth(0),
-		s.Padding(4, 12), s.Radius(p.RBtn),
-		s.Align(s.Center), s.Justify(s.Start),
-		theme.HoverAttr(p.Animating),
-	}
-	var fg s.Color
+func (a *view) renderChoiceOptionButton(pal ui.Reader[theme.Palette], renderKey string, idx int, targetSessionID, cardKey string, it workflow.ChoiceItem, canSend bool) {
 	weight := theme.WeightRegular
 	if it.Recommended {
-		// 对齐 Electron primary：bg-ink text-shell font-medium hover:opacity-90 disabled:opacity-40。
-		fg, weight = p.Shell, theme.WeightMedium
-		attrs = append(attrs, s.Background(p.Ink))
-		if !canSend {
-			attrs = append(attrs, s.Opacity(0.40))
-		} else {
-			attrs = append(attrs,
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(p.Ink.Mix(p.Shell, 0.10))),
-				s.Pressed(s.Background(p.Ink.Mix(p.Shell, 0.18))),
-			)
-		}
-	} else {
-		// 对齐 Electron .plume-choice-plain：前景薄纱 5% / hover 10% / active 14%。
-		fg = p.Ink
-		attrs = append(attrs, s.Background(p.Ink.Alpha(0.05)))
-		if !canSend {
-			attrs = append(attrs, s.Opacity(0.45))
-		} else {
-			attrs = append(attrs,
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(p.Ink.Alpha(0.10))),
-				s.Pressed(s.Background(p.Ink.Alpha(0.14))),
-			)
-		}
+		weight = theme.WeightMedium
 	}
-
-	btn := ui.ButtonBase().Key(fmt.Sprintf("choice-opt-%s-%d", renderKey, idx)).Style(attrs...).
-		Disabled(!canSend).Label(it.Label)
+	attrs := []s.Attr{
+		s.MinHeight(32), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Padding(4, 12), s.Align(s.Center), s.Justify(s.Start),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			parts := []s.Attr{s.Radius(cur.RBtn), theme.HoverAttr(cur.Animating)}
+			if it.Recommended {
+				parts = append(parts, s.Background(cur.Ink))
+				if !canSend {
+					parts = append(parts, s.Opacity(0.40))
+				} else {
+					parts = append(parts, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Ink.Mix(cur.Shell, 0.10))), s.Pressed(s.Background(cur.Ink.Mix(cur.Shell, 0.18))))
+				}
+			} else {
+				parts = append(parts, s.Background(cur.Ink.Alpha(0.05)))
+				if !canSend {
+					parts = append(parts, s.Opacity(0.45))
+				} else {
+					parts = append(parts, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Ink.Alpha(0.10))), s.Pressed(s.Background(cur.Ink.Alpha(0.14))))
+				}
+			}
+			return s.Of(parts...)
+		}),
+	}
+	btn := ui.ButtonBase().Key(fmt.Sprintf("choice-opt-%s-%d", renderKey, idx)).Style(attrs...).Disabled(!canSend).Label(it.Label)
 	btn.Children(func() {
 		ui.Text(it.Label).Style(
-			s.FontSize(theme.FontTitle), s.FontWeight(weight), s.LineHeight(1.5),
-			s.TextColor(fg), s.TextAlign(s.Start), s.MinWidth(0), s.Shrink(1),
+			s.FontSize(theme.FontTitle), s.FontWeight(weight), s.LineHeight(1.5), s.TextAlign(s.Start), s.MinWidth(0), s.Shrink(1),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+				if it.Recommended {
+					return cur.Shell
+				}
+				return cur.Ink
+			})),
 		)
 	})
 	if canSend {
 		btn.OnClick(func() {
-			// 先写入标签占位（StartedAt 保持 0），由 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态；
-			// 若校验失败则由 turnhost 清理并写入 ChoiceError，不干扰只做回调断言的单测桩。
 			a.AgentRuntime.Workflow.PrimeChoicePickLabel(cardKey, it.Label)
 			if a.host.SendChoiceCardMessageFor != nil {
 				a.host.SendChoiceCardMessageFor(targetSessionID, cardKey, it.Send)
@@ -261,7 +282,7 @@ func (a *view) renderChoiceOptionButton(
 }
 
 // resolveChoicePicking 维护点击后的瞬时已选过渡态，对齐 Electron SETTLE_MS(1000ms) 结算释放逻辑。
-func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, cardKey string, cancelSettle *func()) string {
+func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, cardKey string, cancelSettle *func(), onExpire func()) string {
 	pick, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]
 	if !ok || pick.StartedAt <= 0 {
 		return ""
@@ -305,19 +326,13 @@ func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, card
 		wait := time.Duration(choiceSettleMS-elapsed) * time.Millisecond
 		*cancelSettle = cur.After(wait, func() {
 			*cancelSettle = nil
+			if onExpire != nil {
+				onExpire()
+			}
 			a.Signals.Notify(kit.DomainChat)
 		})
 	}
 	return pick.Label
-}
-
-func findOwnerMessage(view *state.SessionView, msgID int) *state.ChatMessage {
-	for _, m := range view.Messages {
-		if m != nil && m.Id == msgID {
-			return m
-		}
-	}
-	return nil
 }
 
 func isChoiceCardDismissed(stored, persistKey, cardKey string) bool {

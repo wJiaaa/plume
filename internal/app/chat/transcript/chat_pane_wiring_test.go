@@ -75,15 +75,15 @@ func (f *fakeChatSlotsPlugin) Manifest() stateplugins.BuiltinManifest {
 func (f *fakeChatSlotsPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (f *fakeChatSlotsPlugin) Deactivate(context.Context) error        { return nil }
 
-func (f *fakeChatSlotsPlugin) BuildComposerAbove(p theme.Palette, _ locales.Messages, req stateplugins.ComposerAboveReq) {
+func (f *fakeChatSlotsPlugin) BuildComposerAbove(_ locales.Messages, req stateplugins.ComposerAboveReq) {
 	f.composerCalls = append(f.composerCalls, req)
 	label := "插件条-" + req.PaneID + "-" + req.SessionID
 	ui.ButtonBase().Key("plug-above-"+req.PaneID).Style(
-		s.Height(24), s.Padding(0, 8), s.Radius(p.RSM), s.Background(p.Card),
+		s.Height(24), s.Padding(0, 8), s.Radius(theme.Peek().RSM), s.Background(theme.Peek().Card),
 	).Label(label).OnClick(func() {
 		f.composerClicks = append(f.composerClicks, req.PaneID+":"+req.SessionID)
 	}).Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.TextColor(p.Ink))
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 	})
 }
 
@@ -200,9 +200,10 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildChatPaneFor(a, host, p, left)
-			BuildChatPaneFor(a, host, p, right)
+			BuildChatPaneFor(a, host, left)
+			BuildChatPaneFor(a, host, right)
 		})
 	}, 1400, 820)
 	tester.Frame()
@@ -259,7 +260,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	workspaceBarCalls := 0
 	childHost := &Host{
 		Composer: &composer.Host{
-			BuildComposerWorkspaceBar: func(theme.Palette) {
+			BuildComposerWorkspaceBar: func() {
 				workspaceBarCalls++
 			},
 		},
@@ -273,7 +274,8 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	// 1. 空会话态：不渲染欢迎大卡片，且不调用工作区条。
 	a.Views["sess-child"] = &state.SessionView{Id: "sess-child"}
 	tester := ui.NewTester(func() {
-		BuildChatPaneFor(a, childHost, p, child)
+		theme.Bind(ui.NewSignal(p))
+		BuildChatPaneFor(a, childHost, child)
 	}, 1280, 760)
 	tester.Frame()
 	if workspaceBarCalls != 0 {
@@ -379,7 +381,8 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			p := theme.Compute(true, s.RGB(59, 130, 246), 1.0)
 
 			tester := ui.NewTester(func() {
-				BuildChatPaneFor(a, nil, p, child)
+				theme.Bind(ui.NewSignal(p))
+				BuildChatPaneFor(a, nil, child)
 			}, tc.width, tc.height)
 			tester.Frame()
 			tester.Frame()
@@ -459,7 +462,8 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	// 1. Plugins == nil 时零报错、无插件文案。
 	nilTester := ui.NewTester(func() {
-		BuildChatPaneFor(a, nil, p, left)
+		theme.Bind(ui.NewSignal(p))
+		BuildChatPaneFor(a, nil, left)
 	}, 800, 680)
 	nilTester.Frame()
 	if nilTester.HasText("插件条-") || nilTester.HasText("侧边打开-") {
@@ -476,9 +480,10 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	a.RT = &state.Runtime{Plugins: reg}
 
 	dualTester := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildChatPaneFor(a, nil, p, left)
-			BuildChatPaneFor(a, nil, p, right)
+			BuildChatPaneFor(a, nil, left)
+			BuildChatPaneFor(a, nil, right)
 		})
 	}, 1400, 820)
 	dualTester.Frame()
@@ -530,7 +535,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
 		ui.Dynamic(func() {
 			_ = a.Signals.Watch(kit.DomainOverlays)
-			newView(a, nil).buildSelectionQuotePopoverFor(sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now(), p)
+			newView(a, nil).buildSelectionQuotePopoverFor(sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now())
 		})
 	}, 640, 480)
 	selTester.Frame()

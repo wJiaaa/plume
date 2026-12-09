@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -22,7 +23,7 @@ type sessionMenuRenderKey struct {
 }
 
 // buildSessionMenu 画对齐旧 Plume SessionMenu.tsx + Popover.tsx 的 190px 动作菜单。
-func (a *view) buildSessionMenu(p theme.Palette) {
+func (a *view) buildSessionMenu() {
 	ui.DynamicOn(func() sessionMenuRenderKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -50,11 +51,11 @@ func (a *view) buildSessionMenu(p theme.Palette) {
 			})
 			return
 		}
-		a.renderActiveSessionMenu(k.menu, k.anchor, p)
+		a.renderActiveSessionMenu(k.menu, k.anchor)
 	})
 }
 
-func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.Element, p theme.Palette) {
+func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.Element) {
 	summary, ok := a.FindSession(menu.SessionID)
 	if !ok {
 		a.CloseSessionMenu()
@@ -69,6 +70,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	}
 
 	var (
+		disposed         bool
 		openInRowHovered bool
 		submenuHovered   bool
 		cancelLeave      func()
@@ -79,17 +81,21 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			cancelLeave = nil
 		}
 	}
-	ui.OnCleanup(stopLeaveTimer)
+	ui.OnCleanup(func() {
+		disposed = true
+		stopLeaveTimer()
+	})
 
 	scheduleSubmenuLeave := func() {
-		if !menu.OpenInSubmenu || openInRowHovered || submenuHovered {
+		if disposed || !menu.OpenInSubmenu || openInRowHovered || submenuHovered {
 			return
 		}
 		stopLeaveTimer()
-		menu.OpenInLeaveAt = c.Now()
+		expectedLeave := c.Now()
+		menu.OpenInLeaveAt = expectedLeave
 		cancelLeave = c.After(sessionSubmenuLeaveDelay, func() {
 			cancelLeave = nil
-			if a.SessionList.Menu != menu || openInRowHovered || submenuHovered {
+			if disposed || a.SessionList.Menu != menu || openInRowHovered || submenuHovered || !menu.OpenInLeaveAt.Equal(expectedLeave) {
 				return
 			}
 			menu.OpenInSubmenu = false
@@ -135,7 +141,8 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 		spec.Anchor = anchor
 	}
 
-	rowRadius := kit.PopoverRowRadius(p)
+	r := theme.Reader()
+	rowRadius := kit.PopoverRowRadius(r.Peek())
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	var mainPluginItems, openInPluginItems []stateplugins.SidebarMenuItem
 	if a.RT != nil && a.RT.Plugins != nil {
@@ -151,7 +158,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 
 	spec.Body = func(_ ui.Element) {
 		if menu.Mode == "projects" {
-			a.buildSessionMenuProjectsPage(menu, summary, p)
+			a.buildSessionMenuProjectsPage(menu, summary)
 			return
 		}
 		if !summary.Archived {
@@ -159,19 +166,19 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			if summary.Pinned {
 				pinIcon, pinLabel = icons.PinOff, m.SessionMenuUnpin()
 			}
-			a.sessionMenuItem("smenu-pin", pinIcon, pinLabel, false, rowRadius, p, func() {
+			a.sessionMenuItem("smenu-pin", pinIcon, pinLabel, false, rowRadius, func() {
 				closeMenu()
 				a.setSessionPinned(summary.ID, !summary.Pinned)
 			})
 		}
-		a.sessionMenuItem("smenu-rename", icons.Pencil, m.SessionMenuRename(), false, rowRadius, p, func() {
+		a.sessionMenuItem("smenu-rename", icons.Pencil, m.SessionMenuRename(), false, rowRadius, func() {
 			a.openSessionRenameFor(summary, popoutPaneID)
 		})
 		archiveIcon, archiveLabel := icons.Archive, m.SessionMenuArchive()
 		if summary.Archived {
 			archiveIcon, archiveLabel = icons.ArchiveRestore, m.SettingsArchivedRestore()
 		}
-		a.sessionMenuItem("smenu-archive", archiveIcon, archiveLabel, false, rowRadius, p, func() {
+		a.sessionMenuItem("smenu-archive", archiveIcon, archiveLabel, false, rowRadius, func() {
 			closeMenu()
 			a.setSessionArchived(summary.ID, !summary.Archived)
 		})
@@ -180,14 +187,14 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			if summary.Unread {
 				readIcon, readLabel = icons.MailOpen, m.SessionMenuMarkRead()
 			}
-			a.sessionMenuItem("smenu-unread", readIcon, readLabel, false, rowRadius, p, func() {
+			a.sessionMenuItem("smenu-unread", readIcon, readLabel, false, rowRadius, func() {
 				closeMenu()
 				a.setSessionUnreadWithToast(summary.ID, !summary.Unread, true)
 			})
 		}
 
-		kit.PopoverMenuSeparator(p)
-		kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+		kit.PopoverMenuSeparator()
+		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 			Key:      "smenu-project",
 			Icon:     icons.Folder,
 			IconSize: 13,
@@ -200,16 +207,14 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 				a.Signals.Notify(kit.DomainOverlays)
 			},
 		})
-		openInBtn := kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-			Key:           "smenu-open-in",
-			Icon:          icons.ExternalLink,
-			IconSize:      13,
-			Title:         m.SessionMenuOpenIn(),
-			Active:        menu.OpenInSubmenu,
-			TrailingIcon:  icons.Chevron,
-			TrailingSize:  13,
-			TrailingColor: p.InkFaint,
-			Ref:           &menu.OpenInAnchorHandle,
+		openInBtn := kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+			Key:          "smenu-open-in",
+			Icon:         icons.ExternalLink,
+			IconSize:     13,
+			Title:        m.SessionMenuOpenIn(),
+			TrailingIcon: icons.Chevron,
+			TrailingSize: 13,
+			Ref:          &menu.OpenInAnchorHandle,
 			OnClick: func() {
 				stopLeaveTimer()
 				menu.OpenInSubmenu = true
@@ -218,7 +223,23 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 				a.Signals.Notify(kit.DomainOverlays)
 			},
 		})
+		openInBtn.Style(theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			bg := s.Transparent
+			if a.SessionList.Menu == menu && menu.OpenInSubmenu {
+				bg = cur.CardHover
+			}
+			return s.Of(
+				s.Background(bg),
+				s.Hover(s.Background(cur.CardHover)),
+				s.Pressed(s.Background(cur.Elevated)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}))
 		openInBtn.OnHover(func(in bool) {
+			if disposed {
+				return
+			}
 			openInRowHovered = in
 			menu.OpenInRowWasHovered = in
 			if in {
@@ -234,36 +255,36 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			scheduleSubmenuLeave()
 		})
 		if len(mainPluginItems) > 0 {
-			kit.PopoverMenuSeparator(p)
-			a.renderSidebarPluginMenuItems(p, "smenu-main-plugin", mainPluginItems)
+			kit.PopoverMenuSeparator()
+			a.renderSidebarPluginMenuItems("smenu-main-plugin", mainPluginItems)
 		}
 
-		kit.PopoverMenuSeparator(p)
+		kit.PopoverMenuSeparator()
 		if cwd := a.SessionCWD(summary.ID); cwd != "" {
 			dir := cwd
-			a.sessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
+			a.sessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder(), false, rowRadius, func() {
 				closeMenu()
 				mygo.Shell.ShowItemInFolder(dir)
 			})
-			a.sessionMenuItem("smenu-copy-cwd", icons.Copy, m.SessionMenuCopyCWD(), false, rowRadius, p, func() {
+			a.sessionMenuItem("smenu-copy-cwd", icons.Copy, m.SessionMenuCopyCWD(), false, rowRadius, func() {
 				c.WriteClipboard(dir)
 				closeMenu()
 				a.PushToast(ui.Toast{Title: m.SessionMenuCopiedCWDToast(), Type: "success"})
 			})
 		}
-		a.sessionMenuItem("smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite(), false, rowRadius, p, func() {
+		a.sessionMenuItem("smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite(), false, rowRadius, func() {
 			closeMenu()
 			if a.host.ExportSessionSQLite != nil {
 				a.host.ExportSessionSQLite(summary.ID)
 			}
 		})
-		a.sessionMenuItem("smenu-export-md", icons.FileDown, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {
+		a.sessionMenuItem("smenu-export-md", icons.FileDown, m.SessionMenuExportMarkdown(), false, rowRadius, func() {
 			closeMenu()
 			if a.host.ExportSessionMarkdown != nil {
 				a.host.ExportSessionMarkdown(summary.ID)
 			}
 		})
-		a.sessionMenuItem("smenu-view-trace", icons.History, m.SessionMenuViewTrace(), false, rowRadius, p, func() {
+		a.sessionMenuItem("smenu-view-trace", icons.History, m.SessionMenuViewTrace(), false, rowRadius, func() {
 			closeMenu()
 			if a.host.OpenTracePanel != nil {
 				a.host.OpenTracePanel(summary.ID)
@@ -277,24 +298,27 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 				}
 			}
 		})
-		a.sessionMenuItem("smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, rowRadius, p, func() {
+		a.sessionMenuItem("smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, rowRadius, func() {
 			c.WriteClipboard(summary.ID)
 			closeMenu()
 			a.PushToast(ui.Toast{Title: m.SessionMenuCopiedIDToast(), Type: "success"})
 		})
 
-		kit.PopoverMenuSeparator(p)
-		a.sessionMenuItem("smenu-delete", icons.Trash2, m.CommonDelete(), true, rowRadius, p, func() {
+		kit.PopoverMenuSeparator()
+		a.sessionMenuItem("smenu-delete", icons.Trash2, m.CommonDelete(), true, rowRadius, func() {
 			a.openSessionDeleteConfirmFor(summary, popoutPaneID)
 		})
 	}
-	kit.Popover(p, spec)
+	kit.Popover(spec)
 
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SessionList.Menu == menu && menu.Mode == "" && menu.OpenInSubmenu
 	}, func() {
 		a.buildSessionOpenInSubmenu(menu, summary, openInPluginItems, func(in bool) {
+			if disposed {
+				return
+			}
 			submenuHovered = in
 			if in {
 				stopLeaveTimer()
@@ -303,12 +327,12 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 				return
 			}
 			scheduleSubmenuLeave()
-		}, p)
+		})
 	})
 }
 
-func (a *view) sessionMenuItem(key string, icon *ui.SVG, label string, danger bool, _ float32, p theme.Palette, onClick func()) {
-	kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+func (a *view) sessionMenuItem(key string, icon *ui.SVG, label string, danger bool, _ float32, onClick func()) {
+	kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 		Key:      key,
 		Icon:     icon,
 		IconSize: 13,

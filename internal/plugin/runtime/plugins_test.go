@@ -368,7 +368,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 					ui.Text(streamText).Style(s.FontSize(14), s.TextColor(pal.Ink))
 				})
 			})
-			surfaceStat.BuildSlot(pal, uischema.SlotComposerAbove)
+			surfaceStat.BuildSlot(uischema.SlotComposerAbove)
 		})
 	}, 1240, 760)
 	tester.Frame()

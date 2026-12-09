@@ -12,7 +12,17 @@ import (
 	"plume/internal/core/workspace"
 )
 
+func cancelDragHoverTimer(st *state.FilesPanelState) {
+	if st == nil || st.DragHoverCancel == nil {
+		return
+	}
+	cancel := st.DragHoverCancel
+	st.DragHoverCancel = nil
+	cancel()
+}
+
 func ResetFilesDragState(st *state.FilesPanelState) {
+	cancelDragHoverTimer(st)
 	st.DragActivePath = ""
 	st.DragDeltaX = 0
 	st.DragDeltaY = 0
@@ -36,7 +46,7 @@ func (a *view) bindFileTreeRowDrag(
 	st *state.FilesPanelState,
 	rowsFn func() []FlatFileRow,
 	rowEls map[string]ui.Element,
-	n *state.FileTreeNode,
+	nodePath string,
 	rowIsRoot bool,
 	row ui.Element,
 	dragSuppressed *bool,
@@ -62,20 +72,20 @@ func (a *view) bindFileTreeRowDrag(
 				return
 			}
 			*dragSuppressed = false
-			if st.DragActivePath == "" && !rowIsRoot && !workspace.IsProtectedRoot(st.AllRoots(), n.Path) {
+			if st.DragActivePath == "" && !rowIsRoot && !workspace.IsProtectedRoot(st.AllRoots(), nodePath) {
 				startPt = ev.Window
-				st.DragActivePath = n.Path
+				st.DragActivePath = nodePath
 				st.DragDeltaX = 0
 				st.DragDeltaY = 0
 			}
 		case ui.PointerMove:
-			if st.DragActivePath != n.Path {
+			if st.DragActivePath != nodePath {
 				return
 			}
 			st.DragDeltaX = ev.Window.X - startPt.X
 			st.DragDeltaY = ev.Window.Y - startPt.Y
 			if len(st.DragSourcePaths) == 0 && (st.DragDeltaX*st.DragDeltaX+st.DragDeltaY*st.DragDeltaY >= 36) {
-				st.DragSourcePaths = a.filesEffectiveSelection(st, n.Path)
+				st.DragSourcePaths = a.filesEffectiveSelection(st, nodePath)
 			}
 			if len(st.DragSourcePaths) > 0 {
 				a.finalizeFileTreeDrag(st, rowsFn(), collectRects(), FileTreeDragSample{
@@ -87,7 +97,7 @@ func (a *view) bindFileTreeRowDrag(
 				})
 			}
 		case ui.PointerRelease:
-			if st.DragActivePath != n.Path {
+			if st.DragActivePath != nodePath {
 				return
 			}
 			ended := len(st.DragSourcePaths) > 0
@@ -101,7 +111,7 @@ func (a *view) bindFileTreeRowDrag(
 				Mods:           ev.Mods,
 			})
 		case ui.PointerCancel:
-			if st.DragActivePath == n.Path {
+			if st.DragActivePath == nodePath {
 				a.finalizeFileTreeDrag(st, rowsFn(), nil, FileTreeDragSample{
 					ActiveRendered: true,
 					Canceled:       true,
@@ -148,14 +158,16 @@ func (a *view) finalizeFileTreeDrag(st *state.FilesPanelState, rows []FlatFileRo
 				dstDir = filepath.Dir(hitNode.Path)
 			}
 			if st.DragHoverDir != dstDir {
+				cancelDragHoverTimer(st)
 				st.DragHoverDir = dstDir
 				st.DragHoverSince = now
 				a.Signals.Notify(kit.DomainPanel)
 				if hitNode.IsDir && !hitNode.Open && c != nil {
-					dirNode := hitNode
 					targetDir := dstDir
-					c.After(600*time.Millisecond, func() {
-						if st.DragActivePath != "" && st.DragHoverDir == targetDir && !dirNode.Open {
+					st.DragHoverCancel = c.After(600*time.Millisecond, func() {
+						st.DragHoverCancel = nil
+						dirNode := findFileTreeNode(st.Roots, targetDir)
+						if st.DragActivePath != "" && st.DragHoverDir == targetDir && dirNode != nil && dirNode.IsDir && !dirNode.Open {
 							dirNode.Open = true
 							if !dirNode.Loaded && !dirNode.Loading {
 								a.loadFileTreeDir(st, dirNode, nil)
@@ -165,6 +177,7 @@ func (a *view) finalizeFileTreeDrag(st *state.FilesPanelState, rows []FlatFileRo
 					})
 				}
 			} else if hitNode.IsDir && !hitNode.Open && !st.DragHoverSince.IsZero() && now.Sub(st.DragHoverSince) >= 600*time.Millisecond {
+				cancelDragHoverTimer(st)
 				hitNode.Open = true
 				if !hitNode.Loaded && !hitNode.Loading {
 					a.loadFileTreeDir(st, hitNode, nil)
@@ -172,6 +185,7 @@ func (a *view) finalizeFileTreeDrag(st *state.FilesPanelState, rows []FlatFileRo
 				a.Signals.Notify(kit.DomainPanel)
 			}
 		} else if st.DragHoverDir != "" {
+			cancelDragHoverTimer(st)
 			st.DragHoverDir = ""
 			st.DragHoverSince = time.Time{}
 			a.Signals.Notify(kit.DomainPanel)

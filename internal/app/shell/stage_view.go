@@ -88,17 +88,18 @@ func (a *app) stageColumnSigSlot(stageActive bool) float32 {
 	}
 	return base + mode + float32(math.Round(float64(share)*1000))
 }
-func (a *app) buildStageBodySlot(p theme.Palette, baseStageW func() float32, freeze func() bool, maxProgress func() float32, content func()) {
-	panelframe.BuildFrozenStageSlot("main-stage-clip", "main-stage-inner", baseStageW, freeze, freeze, maxProgress, func() (s.Color, bool) { return p.Shell, freeze() }, content)
+func (a *app) buildStageBodySlot(palRes ui.Reader[theme.Palette], baseStageW func() float32, freeze func() bool, maxProgress func() float32, content func()) {
+	panelframe.BuildFrozenStageSlot("main-stage-clip", "main-stage-inner", baseStageW, freeze, freeze, maxProgress, func() (s.Color, bool) { return palRes.Peek().Shell, freeze() }, content)
 }
-func (a *app) buildStageTopSlot(p theme.Palette, baseTopW func() float32, freeze func() bool, maxProgress func() float32, vibrancy ui.Reader[bool], content func()) {
-	panelframe.BuildFrozenStageSlot("stage-top-clip", "stage-top-inner", baseTopW, freeze, func() bool { return freeze() || maxProgress() > 0 }, maxProgress, func() (s.Color, bool) { return p.WindowOuterColor(false), !vibrancy.Peek() }, content)
+func (a *app) buildStageTopSlot(palRes ui.Reader[theme.Palette], baseTopW func() float32, freeze func() bool, maxProgress func() float32, vibrancy ui.Reader[bool], content func()) {
+	panelframe.BuildFrozenStageSlot("stage-top-clip", "stage-top-inner", baseTopW, freeze, func() bool { return freeze() || maxProgress() > 0 }, maxProgress, func() (s.Color, bool) { return palRes.Peek().WindowOuterColor(false), !vibrancy.Peek() }, content)
 }
 
-func (a *app) buildChatStageContent(p theme.Palette, m locales.Messages, inCardChatTop bool, geomMemo *ui.Memo[shellFrameGeom]) {
+func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], inCardChatTop bool, geomMemo *ui.Memo[shellFrameGeom]) {
+	lineFloat := theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	singleChat := func() {
 		if !inCardChatTop {
-			chattranscript.BuildChatPane(&a.App, &a.chat.transcript, p)
+			chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
 			return
 		}
 		ui.Column().Key("chat-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
@@ -106,25 +107,30 @@ func (a *app) buildChatStageContent(p theme.Palette, m locales.Messages, inCardC
 			ui.Row().Key("chat-top-row").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6),
 				s.Padding(func() s.Edges { return s.Pad(0, geomMemo.Get().chatPadRight, 0, 10) }),
-				s.When(func() bool { return titleMemo.Get().show }, s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat))),
+				s.Dynamic(func() s.Attr {
+					if titleMemo.Get().show {
+						return s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat()))
+					}
+					return s.Attr{}
+				}),
 			).Children(func() {
 				ui.DynamicOn(titleMemo.Get, func(tk topTitleKey) {
 					stageW := geomMemo.Peek().stageW
 					if tk.show {
 						a.Overlays.EnvCard.SyncStageWidth(stageW)
-						a.sessions.BuildChatTitleControl(p)
+						a.sessions.BuildChatTitleControl()
 						ui.Spacer().Style(s.MinWidth(4))
-						a.buildMainSessionToolbar(p, m, stageW)
+						a.buildMainSessionToolbar(palRes, stageW)
 					} else {
 						ui.Spacer()
-						sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, p, stageW, false)
+						sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
 					}
 				})
 			})
 			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				prevH := a.ChatSplit.StageH
 				a.ChatSplit.StageH = max(float32(0), prevH-kit.MainToolbarHeight)
-				chattranscript.BuildChatPane(&a.App, &a.chat.transcript, p)
+				chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
 				a.ChatSplit.StageH = prevH
 			})
 		})
@@ -142,7 +148,7 @@ func (a *app) buildChatStageContent(p theme.Palette, m locales.Messages, inCardC
 					stageH = a.ChatSplit.StageH
 				}
 				a.ChatSplit.StageW = g.stageW
-				ok := sl.BuildStageBody(p, g.stageW, stageH, a.makeStagePaneRenderer(p, g.chatPadRight))
+				ok := sl.BuildStageBody(g.stageW, stageH, a.makeStagePaneRenderer(palRes, g.chatPadRight))
 				a.ChatSplit.StageW = 0
 				if ok {
 					return
@@ -153,7 +159,7 @@ func (a *app) buildChatStageContent(p theme.Palette, m locales.Messages, inCardC
 	})
 }
 
-func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewState) {
+func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState) {
 	ui.Row().Key("shell-top-row").Style(
 		s.Height(func() s.Length { return s.Px(vs.layoutMemo.Get().topInsetH) }), s.NoShrink(true), s.Width(s.Fill),
 		s.Padding(0, kit.CardInset, 0, 0), s.Align(s.Stretch),
@@ -177,13 +183,14 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 		})
 		ui.DynamicOn(topMemo.Get, func(tk topKey) {
 			if tk.standalone {
-				pageToolbarFn := a.resolvePageToolbarFn(p, m, a.resolveActiveRailPage(m))
+				m := locales.In(ui.Untrack(ui.Current().Locale))
+				pageToolbarFn := a.resolvePageToolbarFn(palRes, a.resolveActiveRailPage(m))
 				ui.Row().Key("ext-top-drag").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Padding(func() s.Edges { return s.Pad(0, 14, 0, vs.geomMemo.Get().titlePadLeft) })).DragWindow().Children(func() {
 					if pageToolbarFn != nil {
 						ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Align(s.Center), s.Gap(4)).Children(pageToolbarFn)
 					}
 					ui.Spacer()
-					sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, p, vs.layoutMemo.Peek().winW, false)
+					sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
 				})
 				return
 			}
@@ -196,13 +203,15 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 					return g.stageW
 				}
 				freezeTop := func() bool { g := vs.geomMemo.Get(); return !g.slide.SingleStacked && g.slide.MaxProgress > 0 }
-				a.buildStageTopSlot(p, baseTopW, freezeTop, func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, vs.vibrancy, func() {
+				a.buildStageTopSlot(palRes, baseTopW, freezeTop, func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, vs.vibrancy, func() {
 					if tk.splitTop {
-						ui.Dynamic(func() {
+						ui.DynamicOn(func() [4]float32 {
 							g := vs.geomMemo.Get()
+							return [4]float32{g.stageW, g.stageH, g.titlePadLeft, g.chatPadRight}
+						}, func(dims [4]float32) {
 							if a.RT != nil && a.RT.Plugins != nil {
 								if ts, ok := a.RT.Plugins.ActiveStageLayout().(stateplugins.StageTopRowContributor); ok {
-									ts.BuildStageTopRow(p, g.stageW, g.stageH, g.titlePadLeft, g.chatPadRight, a.makeStageTitleRenderer(p))
+									ts.BuildStageTopRow(dims[0], dims[1], dims[2], dims[3], a.makeStageTitleRenderer(palRes))
 								}
 							}
 						})
@@ -213,19 +222,19 @@ func (a *app) buildMacTopRow(p theme.Palette, m locales.Messages, vs *shellViewS
 							stageW := vs.geomMemo.Peek().stageW
 							if tk.show {
 								a.Overlays.EnvCard.SyncStageWidth(stageW)
-								a.sessions.BuildChatTitleControl(p)
+								a.sessions.BuildChatTitleControl()
 								ui.Spacer().Style(s.MinWidth(4))
-								a.buildMainSessionToolbar(p, m, stageW)
+								a.buildMainSessionToolbar(palRes, stageW)
 							} else {
 								ui.Spacer()
-								sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, p, stageW, false)
+								sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
 							}
 						})
 					})
 				})
 			}
 			if !tk.singleStacked {
-				panelframe.BuildPanelTopRowLive(&a.App, &a.panels.frame, p, panelframe.PanelTopRowLiveLayout{
+				panelframe.BuildPanelTopRowLive(&a.App, &a.panels.frame, panelframe.PanelTopRowLiveLayout{
 					PanelW: func() float32 { return 1 + vs.geomMemo.Get().geom.TargetInnerW }, PanelProgress: func() float32 { return vs.geomMemo.Get().slide.PanelProgress },
 					MaxProgress: func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
 					RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad }, Compact: func() bool { return vs.layoutMemo.Get().narrowDrawer },
@@ -261,29 +270,30 @@ func (a *app) resolveStagePane(req stateplugins.PaneRenderReq) *pane.ChatPane {
 	}
 	return cp
 }
-func (a *app) buildStagePaneTitleControls(p theme.Palette, req stateplugins.StagePaneTopRowReq) {
+func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req stateplugins.StagePaneTopRowReq) {
 	cp, keySuffix := a.resolveStagePane(stateplugins.PaneRenderReq{PaneID: req.PaneID, SessionID: req.SessionID}), req.PaneID
 	if keySuffix == "" {
 		keySuffix = req.Side
 	}
-	a.sessions.BuildChatTitleControlForPane(p, req.SessionID, cp)
+	a.sessions.BuildChatTitleControlForPane(req.SessionID, cp)
 	ui.Spacer().Style(s.MinWidth(4))
 	if req.SessionID != "" {
 		if req.Focused && cp.StageW > 0 {
 			a.Overlays.EnvCard.SyncStageWidth(cp.StageW)
 		}
-		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, p, req.SessionID, "split-"+keySuffix+"-", req.Focused)
+		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, req.SessionID, "split-"+keySuffix+"-", req.Focused)
 	}
 	if req.Split && req.OnClose != nil {
-		kit.IconButton(p, kit.IconButtonSpec{Key: "split-close-" + keySuffix, Icon: icons.Close, Label: req.CloseTip, Tooltip: req.CloseTip, Size: 28, IconSize: 13, Radius: p.RBtn, ShrinkZero: true, OnClick: req.OnClose})
+		kit.IconButton(kit.IconButtonSpec{Key: "split-close-" + keySuffix, Icon: icons.Close, Label: req.CloseTip, Tooltip: req.CloseTip, Size: 28, IconSize: 13, Radius: palRes.Peek().RBtn, ShrinkZero: true, OnClick: req.OnClose})
 	}
 }
-func (a *app) makeStageTitleRenderer(p theme.Palette) func(stateplugins.StagePaneTopRowReq) {
+func (a *app) makeStageTitleRenderer(palRes ui.Reader[theme.Palette]) func(stateplugins.StagePaneTopRowReq) {
 	return func(req stateplugins.StagePaneTopRowReq) {
-		ui.Row().Key("split-"+req.PaneID+"-top-full").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, req.PadRight, 0, req.PadLeft)).DragWindow().Children(func() { a.buildStagePaneTitleControls(p, req) })
+		ui.Row().Key("split-"+req.PaneID+"-top-full").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, req.PadRight, 0, req.PadLeft)).DragWindow().Children(func() { a.buildStagePaneTitleControls(palRes, req) })
 	}
 }
-func (a *app) makeStagePaneRenderer(p theme.Palette, rightPad float32) func(stateplugins.PaneRenderReq) {
+func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad float32) func(stateplugins.PaneRenderReq) {
+	lineFloat := theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	return func(req stateplugins.PaneRenderReq) {
 		cp := a.resolveStagePane(req)
 		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.RT != nil && a.RT.Store != nil {
@@ -301,7 +311,7 @@ func (a *app) makeStagePaneRenderer(p theme.Palette, rightPad float32) func(stat
 			cp.StageH, a.ChatSplit.StageH = req.Height, req.Height
 		}
 		if !req.Split || runtime.GOOS == "darwin" {
-			chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, p, cp)
+			chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp)
 			return
 		}
 		keyPrefix, padRight := "split-"+cp.ID+"-", float32(8)
@@ -309,14 +319,14 @@ func (a *app) makeStagePaneRenderer(p theme.Palette, rightPad float32) func(stat
 			padRight = rightPad
 		}
 		ui.Column().Key(keyPrefix+"card-col").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			topAttrs := []s.Attr{s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, padRight, 0, 10), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat)}
+			topAttrs := []s.Attr{s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, padRight, 0, 10), s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat)}
 			if !req.Focused {
 				topAttrs = append(topAttrs, s.Opacity(0.6))
 			}
 			ui.Row().Key(keyPrefix + "card-top").Style(topAttrs...).Children(func() {
-				a.buildStagePaneTitleControls(p, stateplugins.StagePaneTopRowReq{PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true, Width: req.Width, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip, OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus})
+				a.buildStagePaneTitleControls(palRes, stateplugins.StagePaneTopRowReq{PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true, Width: req.Width, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip, OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus})
 			})
-			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() { chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, p, cp) })
+			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() { chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp) })
 		})
 	}
 }

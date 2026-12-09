@@ -38,10 +38,10 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			Card(p, CardSpec{Key: "demo-card", Dividers: true}, func() {
-				Badge(p, BadgeSpec{Key: "b-ok", Text: "已完成", Tone: BadgeSuccess, Dot: true})
-				MarkNumber(p, 7)
-				DiffStat(p, 1280, 42, 12, 4, true, false)
+			Card(CardSpec{Key: "demo-card", Dividers: true}, func() {
+				Badge(BadgeSpec{Key: "b-ok", Text: "已完成", Tone: BadgeSuccess, Dot: true})
+				MarkNumber(7)
+				DiffStat(1280, 42, 12, 4, true, false)
 			})
 			Collapse("demo-collapse", true, true, func() {
 				ui.Text("折叠区内部文本").Style(s.FontSize(12), s.TextColor(p.Ink))

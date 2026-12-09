@@ -88,6 +88,7 @@ type SidebarProjectDragState struct {
 	From, To                       int
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
+	DragY                          *ui.Signal[float32]
 }
 type SidebarSessionDragState struct {
 	Active, Started                bool
@@ -96,6 +97,7 @@ type SidebarSessionDragState struct {
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
 	RootIDs                        []string
+	DragY                          *ui.Signal[float32]
 }
 type SessionTreeNode struct {
 	Summary  session.Summary
@@ -130,10 +132,11 @@ type SessionListState struct {
 	ProjectSortBtnHandle ui.Element
 	ShownByProject       map[string]int
 
-	ProjDrag  SidebarProjectDragState
-	SessDrag  SidebarSessionDragState
-	ProjRects map[string]ui.Rect
-	SessRects map[string]ui.Rect
+	ProjDrag         SidebarProjectDragState
+	SessDrag         SidebarSessionDragState
+	ProjRects        map[string]ui.Rect
+	SessRects        map[string]ui.Rect
+	ProjEls, SessEls map[string]ui.Element
 
 	HoverCard   SidebarHoverCardState
 	Shortcuts   SidebarShortcutsUIState
@@ -149,6 +152,7 @@ type SidebarShortcutDragState struct {
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
 	IDs                            []string
+	DragY                          *ui.Signal[float32]
 }
 
 // SidebarShortcutMenuState 描述右键快捷项、顶部导航项或「新对话」时在指针处弹出的上下文菜单。
@@ -170,6 +174,7 @@ type SidebarShortcutsUIState struct {
 	ContextMenu                                       *SidebarShortcutMenuState
 	Drag, TopNavDrag                                  SidebarShortcutDragState
 	ItemRects, TopNavRects                            map[string]ui.Rect
+	ItemEls, TopNavEls                                map[string]ui.Element
 	OrderTrack                                        []string
 	LeavingCollapses                                  map[string]bool
 }
@@ -222,26 +227,25 @@ type HoverPluginPartsEntry struct {
 }
 
 type SidebarHoverCardState struct {
-	HoverKind  SidebarHoverCardKind
-	HoverID    string
-	HoverRect  ui.Rect
-	HoverSince time.Time
-
-	ShownKind  SidebarHoverCardKind
-	ShownID    string
-	ShownRect  ui.Rect
-	Leaving    bool
-	LeaveSince time.Time
-
+	HoverKind         SidebarHoverCardKind
+	HoverID           string
+	HoverRect         ui.Rect
+	HoverSince        time.Time
+	ShownKind         SidebarHoverCardKind
+	ShownID           string
+	ShownRect         ui.Rect
+	Leaving           bool
+	LeaveSince        time.Time
 	SeenThisFrame     bool
 	LastScrollY       float32
 	LastDrawerScrollY float32
 	MeasuredH         float32
-
-	StatsCache       map[string]CachedSessionStats
-	StatsLoading     map[string]int64
-	PluginPartsCache map[string]HoverPluginPartsEntry
-	LoadCancel       context.CancelFunc
+	MeasuredHSig      *ui.Signal[float32]
+	LeavingSig        *ui.Signal[bool]
+	StatsCache        map[string]CachedSessionStats
+	StatsLoading      map[string]int64
+	PluginPartsCache  map[string]HoverPluginPartsEntry
+	LoadCancel        context.CancelFunc
 }
 
 func (hc *SidebarHoverCardState) CancelLoad() {
@@ -256,6 +260,12 @@ func (a *App) DismissSidebarHoverCard() {
 	hc := &a.SessionList.HoverCard
 	hc.HoverKind, hc.HoverID, hc.HoverRect, hc.HoverSince = HoverCardNone, "", ui.Rect{}, time.Time{}
 	hc.ShownKind, hc.ShownID, hc.ShownRect, hc.Leaving, hc.LeaveSince, hc.MeasuredH = HoverCardNone, "", ui.Rect{}, false, time.Time{}, 0
+	if hc.MeasuredHSig != nil {
+		hc.MeasuredHSig.Set(0)
+	}
+	if hc.LeavingSig != nil {
+		hc.LeavingSig.Set(false)
+	}
 	rm := &a.SessionList.RailMeter
 	rm.ShownID, rm.HoverSince, rm.LeaveSince = "", time.Time{}, time.Time{}
 }
@@ -270,30 +280,22 @@ func (a *App) CloseSessionMenu() {
 func (a *App) HasSessionDialog() bool {
 	return a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil
 }
-
-// HasSessionOverlay 判断侧栏会话菜单或会话弹窗是否打开。
 func (a *App) HasSessionOverlay() bool { return a.SessionList.Menu != nil || a.HasSessionDialog() }
-
-// HasProjectDialog 判断项目目录编辑、移除或新建弹窗是否打开。
 func (a *App) HasProjectDialog() bool {
 	return a.Workspace.ProjectFoldersModal != "" || a.Workspace.ProjectRemoveConfirm != nil || a.Workspace.ProjectCreate != nil
 }
-
-// CurrentView 返回当前激活会话（或欢迎页草稿）对应的 SessionView。
 func (a *App) CurrentView() *SessionView {
 	if a.CurrentID == "" {
 		return a.Draft
 	}
 	return a.Views[a.CurrentID]
 }
-
-// IsRunning 判断指定会话是否正在执行模型推理轮次。
 func (a *App) IsRunning(sessionID string) bool {
 	view := a.Views[sessionID]
 	return view != nil && view.Cancel != nil
 }
 
-// FindSession 按 ID 查找会话摘要。
+// 侧栏分支与分组查询辅助。
 func (a *App) FindSession(id string) (session.Summary, bool) {
 	for _, s := range a.Sessions {
 		if s.ID == id {
@@ -379,18 +381,13 @@ func (a *App) SessionCWD(sessionID string) string {
 	}
 	return ""
 }
-
-// CurrentSessionCWD 返回当前会话或新对话所处的工作目录。
 func (a *App) CurrentSessionCWD() string { return a.SessionCWD(a.CurrentID) }
-
-// OpenPluginMarket 导航至侧栏扩展中心的「插件市场」页。
 func (a *App) OpenPluginMarket() {
 	if a != nil {
 		a.AgentRuntime.SidebarNav.OpenExtensions(&a.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
 	}
 }
 
-// 侧栏分区折叠键与拖拽阈值常量。
 const (
 	SectionKeyPinned, SectionKeyRecent, SectionKeyProjects = "§pinned", "§recent", "§projects"
 	ProjectKeyPrefix, SidebarDragThreshold                 = "proj:", float32(4)

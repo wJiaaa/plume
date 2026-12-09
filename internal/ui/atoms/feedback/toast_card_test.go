@@ -22,7 +22,7 @@ func TestToastCardRendersCountAndActions(t *testing.T) {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-				cardEl = ToastCard(p, ToastCardSpec{
+				cardEl = ToastCard(ToastCardSpec{
 					Key:        "toast-1",
 					Tone:       BannerDanger,
 					Icon:       icons.CircleAlert,

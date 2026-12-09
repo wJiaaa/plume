@@ -40,13 +40,13 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-			Field(p, FieldSpec{
+			Field(FieldSpec{
 				Key:      "f-name",
 				Label:    "项目名称",
 				Required: true,
 				Error:    "名称不能为空",
 			}, func() {
-				TextField(p, TextFieldSpec{
+				TextField(TextFieldSpec{
 					InputKey:    "tf-name",
 					Value:       name,
 					Label:       "项目名称",
@@ -56,7 +56,7 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 					Invalid:     true,
 				})
 			})
-			SearchBox(p, SearchBoxSpec{
+			SearchBox(SearchBoxSpec{
 				BoxKey:      "sb-box",
 				InputKey:    "sb-input",
 				ClearKey:    "sb-clear",
@@ -65,7 +65,7 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				Placeholder: "搜索",
 				ClearLabel:  "清空搜索",
 			})
-			PopoverSearchBar(p, PopoverSearchSpec{
+			PopoverSearchBar(PopoverSearchSpec{
 				BarKey:      "ps-bar",
 				InputKey:    "ps-input",
 				ClearKey:    "ps-clear",
@@ -74,11 +74,11 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				ClearLabel:  "清空浮层搜索",
 				OnEscape:    func() { escaped = true },
 			})
-			Switch(p, "sw-auto", "自动保存", checked, true, func(v bool) { switchChanged = v })
-			Segmented(p, "seg-view", seg, []string{"列表", "网格", "树形"}, false, true, func(int) {
+			Switch("sw-auto", "自动保存", checked, true, func(v bool) { switchChanged = v })
+			Segmented("seg-view", seg, []string{"列表", "网格", "树形"}, false, true, func(int) {
 				segChanged = true
 			})
-			SegmentedOptions(p, "seg-diff-layout", iconSeg, []SegmentedOption{
+			SegmentedOptions("seg-diff-layout", iconSeg, []SegmentedOption{
 				{Label: "统一视图", Icon: icons.Rows3, IconOnly: true},
 				{Label: "分栏视图", Icon: icons.Columns, IconOnly: true},
 			}, true, true)
@@ -132,10 +132,9 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 func TestSegmentedUnselectedMinusOneCanPickFirstOption(t *testing.T) {
 	selected := ui.NewSignal(-1)
 	changed := false
-	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-			Segmented(p, "seg-unselected", selected, []string{"关闭", "低", "中", "高"}, false, true, func(int) {
+			Segmented("seg-unselected", selected, []string{"关闭", "低", "中", "高"}, false, true, func(int) {
 				changed = true
 			})
 		})
@@ -203,8 +202,8 @@ func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
 			}
 		})
 		card.Children(func() {
-			Segmented(p, "sim-lang", langSel, []string{"跟随系统", "简体中文", "English"}, false, true)
-			permTrack = Segmented(p, "sim-perm", permSel, []string{"请求批准", "帮我批准", "完全访问"}, false, true)
+			Segmented("sim-lang", langSel, []string{"跟随系统", "简体中文", "English"}, false, true)
+			permTrack = Segmented("sim-perm", permSel, []string{"请求批准", "帮我批准", "完全访问"}, false, true)
 		})
 	}, 1512, 400)
 
@@ -262,7 +261,7 @@ func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
 		ui.Box().Style(s.Scale(0.85), s.Padding(12)).Children(func() {
-			Segmented(p, "sim-scale", scaleSel, []string{"左项", "中项", "右项"}, false, true)
+			Segmented("sim-scale", scaleSel, []string{"左项", "中项", "右项"}, false, true)
 		})
 	}, 600, 180)
 	scaleTester.Frame()
@@ -284,13 +283,12 @@ func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
 }
 
 func TestSegmentedKeyboardAndCheckedState(t *testing.T) {
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	sel := ui.NewSignal(0)
 	var history []int
 
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-			Segmented(p, "seg-kb", sel, []string{"请求批准", "帮我批准", "完全访问"}, false, true, func(idx int) {
+			Segmented("seg-kb", sel, []string{"请求批准", "帮我批准", "完全访问"}, false, true, func(idx int) {
 				history = append(history, idx)
 			}).Label("默认权限模式")
 		})

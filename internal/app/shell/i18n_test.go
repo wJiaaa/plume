@@ -149,10 +149,13 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	if len(switched) != 1 || switched[0] != "en" {
 		t.Fatalf("点击 English 应调用 setLocale(\"en\")，实际：%v", switched)
 	}
-	for _, want := range []string{"Settings", "Appearance", "General", "Interface language", "System", "Conversation & model", "Default permission mode"} {
+	for _, want := range []string{"Settings", "Appearance", "General", "Interface language", "System", "Conversation & model", "Default permission mode", "Home", "Marketplace"} {
 		if !h.tester.HasText(want) {
-			t.Fatalf("切到英文后常规设置页缺少 %q，当前文本：%q", want, h.tester.Texts())
+			t.Fatalf("切到英文后常规设置页/侧栏缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}
+	}
+	if h.tester.HasText("主页") || h.tester.HasText("插件市场") {
+		t.Fatalf("切到英文后侧栏不应残留中文导航文案，当前文本：%q", h.tester.Texts())
 	}
 
 	// 切到外观页确认所有静态切片重构项也实时为英文。
@@ -176,7 +179,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	if len(switched) != 2 || switched[1] != "" {
 		t.Fatalf("点击 System 应调用 setLocale(\"\")，实际：%v", switched)
 	}
-	for _, want := range []string{"界面语言", "跟随系统", "对话与模型行为"} {
+	for _, want := range []string{"界面语言", "跟随系统", "对话与模型行为", "主页", "插件市场"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("切回跟随系统后应恢复默认中文 %q，当前文本：%q", want, h.tester.Texts())
 		}
@@ -189,10 +192,13 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.settle()
 
 	// 1. 欢迎页与侧栏在英文模式下应完整渲染英文，且不再展示已移除的快捷建议按钮与 Plan 按钮。
-	for _, want := range []string{"New chat", "No chats yet.", "Connect Magpie", "Auto-approve"} {
+	for _, want := range []string{"Home", "Marketplace", "New chat", "No chats yet.", "Connect Magpie", "Auto-approve"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("英文欢迎页/侧栏缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}
+	}
+	if h.tester.HasText("主页") || h.tester.HasText("插件市场") {
+		t.Fatalf("英文模式下侧栏不应残留中文「主页」/「插件市场」，当前文本：%q", h.tester.Texts())
 	}
 	if h.tester.HasText("Plan") {
 		t.Fatalf("极简输入框不应再展示已移除的 Plan 按钮，当前文本：%q", h.tester.Texts())

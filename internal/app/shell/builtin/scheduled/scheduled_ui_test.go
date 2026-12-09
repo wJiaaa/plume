@@ -256,7 +256,7 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		pal.Reduced = true
-		h.plugin.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 900, 720)
+		h.plugin.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 900, 720)
 	}, 900, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -499,7 +499,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	if pages := h.reg.RailPages(zh); len(pages) != 1 || pages[0].BadgeCount != 2 {
 		t.Fatalf("expected RailPage BadgeCount=2, got %+v", pages)
 	}
-	notifs := h.reg.NotificationItems(theme.Compute(false, s.Hex("#339cff"), 0.6), zh)
+	notifs := h.reg.NotificationItems(zh)
 	if len(notifs) != 2 || !notifs[0].Unread || !notifs[1].Unread {
 		t.Fatalf("expected 2 unread notification items, got %+v", notifs)
 	}
@@ -515,7 +515,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 			ui.Column().Key("alert-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
 			).Children(func() {
-				h.reg.BuildComposerAbove(pal, zh, stateplugins.ComposerAboveReq{
+				h.reg.BuildComposerAbove(zh, stateplugins.ComposerAboveReq{
 					SessionID: "s-main",
 					IsChild:   isChild,
 				})
@@ -626,7 +626,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 		ui.Column().Key("sched-set-root").Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
 		).Children(func() {
-			h.plugin.BuildSettingsBody(pal, zh)
+			h.plugin.BuildSettingsBody(zh)
 		})
 	}, 640, 260)
 	settingsTester.SetLocale("zh-Hans")
@@ -681,7 +681,7 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 		ui.Dynamic(func() {
 			pal := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
 			pal.Reduced = true
-			h.plugin.BuildRailPage(pal, locales.In(locSig.Get()), domain.RailPageID, 900, 620)
+			h.plugin.BuildRailPage(locales.In(locSig.Get()), domain.RailPageID, 900, 620)
 		})
 	}, 900, 620)
 	tester.SetLocale("zh-Hans")
@@ -738,7 +738,7 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 	if oldTimer == nil || !oldTimer.Stopped() {
 		t.Fatal("hot disable must stop startup catchup timer")
 	}
-	if len(h.reg.RailPages(locales.In("zh-Hans"))) != 0 || len(h.reg.CmdKEntries("", locales.In("zh-Hans"))) != 0 || len(h.reg.NotificationItems(theme.Palette{}, locales.In("zh-Hans"))) != 0 {
+	if len(h.reg.RailPages(locales.In("zh-Hans"))) != 0 || len(h.reg.CmdKEntries("", locales.In("zh-Hans"))) != 0 || len(h.reg.NotificationItems(locales.In("zh-Hans"))) != 0 {
 		t.Fatal("disabled plugin must not expose rail pages, Cmd+K, or notifications")
 	}
 
@@ -773,7 +773,7 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 20; j++ {
 				_ = h.plugin.RailPages(zh)
-				_ = h.plugin.NotificationItems(theme.Palette{}, zh)
+				_ = h.plugin.NotificationItems(zh)
 				_ = h.plugin.CmdKEntries("s1", zh)
 				_ = h.plugin.UnseenFailureCount()
 				h.plugin.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventTurnFinished, SessionID: "s-none", Outcome: "completed"})
@@ -882,7 +882,7 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 760, 640)
+		h.plugin.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 760, 640)
 	}, 760, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -965,7 +965,7 @@ func TestScheduledVisualParitySnapshotsAndStates(t *testing.T) {
 		ui.Dynamic(func() {
 			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 			pal.Reduced = true
-			h.plugin.BuildRailPage(pal, locales.In(locSig.Get()), domain.RailPageID, w, ht)
+			h.plugin.BuildRailPage(locales.In(locSig.Get()), domain.RailPageID, w, ht)
 		})
 	}, w, ht)
 	tester.SetLocale("zh-Hans")
@@ -1114,7 +1114,7 @@ func TestScheduledVisualParitySnapshotsAndStates(t *testing.T) {
 			ui.Column().Key("alert-shot-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(pal.Shell),
 			).Children(func() {
-				h.reg.BuildComposerAbove(pal, locales.In("zh-Hans"), stateplugins.ComposerAboveReq{
+				h.reg.BuildComposerAbove(locales.In("zh-Hans"), stateplugins.ComposerAboveReq{
 					SessionID: "s-main",
 				})
 			})

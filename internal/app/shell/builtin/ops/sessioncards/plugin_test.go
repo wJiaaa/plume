@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/sessioncards"
+	"plume/internal/ui/tokens/theme"
 )
 
 type memPrefStore struct {
@@ -74,7 +75,7 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 	}
 	defer p.Deactivate(context.Background())
 
-	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	_ = kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
 	msg := locales.In("zh-Hans")
 	t0 := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
 
@@ -93,7 +94,7 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 			SessionID: "s-run",
 			Status:    st,
 			Now:       t0.Add(45 * time.Second),
-		}, pal, msg); dec.Active {
+		}, msg); dec.Active {
 			t.Fatalf("状态 %q 不应触发卡片装饰: %+v", st, dec)
 		}
 	}
@@ -105,7 +106,7 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 		Status:       stateplugins.SidebarRowApproval,
 		WaitingCount: 1,
 		Now:          waitAt,
-	}, pal, msg)
+	}, msg)
 	if !waitDec.Active || !waitDec.HasBackground || waitDec.BorderWidth <= 0 || !waitDec.HideLeadingStatus || !waitDec.HideUpdatedAt {
 		t.Fatalf("待审批态装饰字段异常: %+v", waitDec)
 	}
@@ -120,7 +121,7 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 		Status:       stateplugins.SidebarRowApproval,
 		WaitingCount: 1,
 		Now:          waitAt.Add(50 * time.Second),
-	}, pal, msg)
+	}, msg)
 	if waitLater.Pill == nil || waitLater.Pill.Text != "01:43" {
 		t.Fatalf("待审批持续期间计时应冻结在 01:43，实际=%+v", waitLater.Pill)
 	}
@@ -130,13 +131,13 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 		SessionID: "s-run",
 		Status:    stateplugins.SidebarRowRunning,
 		Now:       waitAt.Add(60 * time.Second),
-	}, pal, msg)
+	}, msg)
 	waitSecond := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
 		SessionID:    "s-run",
 		Status:       stateplugins.SidebarRowApproval,
 		WaitingCount: 1,
 		Now:          t0.Add(2*time.Minute + 10*time.Second),
-	}, pal, msg)
+	}, msg)
 	if waitSecond.Pill == nil || waitSecond.Pill.Text != "02:10" {
 		t.Fatalf("二次审批应重新定格为 02:10，实际=%+v", waitSecond.Pill)
 	}
@@ -152,7 +153,7 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 		SessionID: "s-run",
 		Status:    stateplugins.SidebarRowDone,
 		Now:       t0.Add(3 * time.Minute),
-	}, pal, msg)
+	}, msg)
 	if !doneDec.Active || !doneDec.HasBackground || doneDec.BorderWidth <= 0 || !doneDec.HideLeadingStatus || !doneDec.HideUpdatedAt {
 		t.Fatalf("完成态装饰字段异常: %+v", doneDec)
 	}
@@ -172,7 +173,7 @@ func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 			SessionID: "s-run",
 			Status:    st,
 			Now:       t0.Add(4 * time.Minute),
-		}, pal, msg); off.Active {
+		}, msg); off.Active {
 			t.Fatalf("停用后状态 %q 不应再装饰侧栏行", st)
 		}
 	}
@@ -201,7 +202,7 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 	}
 	defer p.Deactivate(context.Background())
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	_ = kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	msg := locales.In("zh-Hans")
 
 	// 热启用后已完成会话回退读取 View.Messages[].RunStartedAt/FinishedAt 得到 04:16。
@@ -209,14 +210,14 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		SessionID: "s-done",
 		Status:    stateplugins.SidebarRowDone,
 		Now:       t0.Add(5 * time.Minute),
-	}, pal, msg)
+	}, msg)
 	if !dec.Active || dec.Pill == nil || dec.Pill.Text != "04:16" {
 		t.Fatalf("回退读取完成耗时应得 04:16，实际=%+v", dec.Pill)
 	}
 
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			p.BuildSettingsBody(pal, msg)
+			p.BuildSettingsBody(msg)
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
@@ -246,7 +247,7 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		Selected:  true,
 		Visible:   true,
 		Now:       t0.Add(6 * time.Minute),
-	}, pal, msg)
+	}, msg)
 	if !kept.Active || kept.Pill == nil || kept.Pill.Text != "05:00" {
 		t.Fatalf("关闭查看清除后应保留绿色完成卡片 05:00，实际=%+v", kept)
 	}
@@ -257,7 +258,7 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		Status:       stateplugins.SidebarRowApproval,
 		WaitingCount: 1,
 		Now:          t0.Add(time.Minute + 43*time.Second),
-	}, pal, msg)
+	}, msg)
 	if !waitDec.Active || waitDec.Pill == nil || waitDec.Pill.Text != "01:43" || waitDec.TrailingWidget == nil {
 		t.Fatalf("热启用待审批会话应回退读取 01:43 并提供问号图标，实际=%+v", waitDec)
 	}
@@ -270,7 +271,7 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		SessionID: "s-done",
 		Status:    stateplugins.SidebarRowDone,
 		Now:       t0.Add(6 * time.Minute),
-	}, pal, msg)
+	}, msg)
 	if !noTimer.Active || noTimer.Pill == nil || noTimer.Pill.Text != "" || noTimer.Pill.Icon == nil {
 		t.Fatalf("关闭耗时后应保留纯勾选绿色胶囊，实际=%+v", noTimer)
 	}
@@ -279,7 +280,7 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		Status:       stateplugins.SidebarRowApproval,
 		WaitingCount: 1,
 		Now:          t0.Add(6 * time.Minute),
-	}, pal, msg)
+	}, msg)
 	if !noTimerWait.Active || noTimerWait.Pill != nil || noTimerWait.TrailingWidget == nil {
 		t.Fatalf("关闭耗时后待审批行应隐藏计时胶囊但保留问号图标，实际=%+v", noTimerWait)
 	}
@@ -294,7 +295,7 @@ func TestSessionCardsConcurrentEventAndDecorateRaceSafety(t *testing.T) {
 	}
 	defer p.Deactivate(context.Background())
 
-	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	_ = kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
 	msg := locales.In("en")
 	base := time.Now()
 
@@ -333,7 +334,77 @@ func TestSessionCardsConcurrentEventAndDecorateRaceSafety(t *testing.T) {
 			SessionID: "s-race",
 			Status:    st,
 			Now:       base.Add(time.Duration(i+10) * time.Second),
-		}, pal, msg)
+		}, msg)
 	}
 	wg.Wait()
+}
+
+func TestSessionCardsSettingsAndTrailingWidgetZeroRebuildReactive(t *testing.T) {
+	a := &state.App{Views: map[string]*state.SessionView{}}
+	p := New(a)
+	hc := &fakeHostCtx{prefs: &memPrefStore{}}
+	if err := p.Activate(hc); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Deactivate(context.Background())
+
+	darkSig := ui.NewSignal(false)
+	reducedSig := ui.NewSignal(false)
+	mounts := 0
+	mZH := locales.In("zh-Hans")
+	dec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID:    "s-wait",
+		Status:       stateplugins.SidebarRowApproval,
+		WaitingCount: 1,
+		Now:          time.Now(),
+	}, mZH)
+	if dec.TrailingWidget == nil {
+		t.Fatal("expected approval TrailingWidget")
+	}
+
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     darkSig.Get(),
+				Accent:   theme.AccentBlue,
+				Contrast: 0.5,
+				Reduced:  reducedSig.Get(),
+			}
+		})
+		theme.Bind(res)
+		mounts++
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			p.BuildSettingsBody(mZH)
+			dec.TrailingWidget(false)
+		})
+	}, 640, 400)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	if !tt.HasText(mZH.SessionCardsShowTimerTitle()) {
+		t.Fatalf("expected Chinese switch title, texts=%v", tt.Texts())
+	}
+	darkSig.Set(true)
+	tt.Advance(60 * time.Millisecond)
+	tt.Advance(240 * time.Millisecond)
+	reducedSig.Set(true)
+	tt.SetLocale("en")
+	tt.Frame()
+
+	if mounts != 1 {
+		t.Fatalf("expected zero rebuild on theme/reduced/locale switch, mounts=%d", mounts)
+	}
+	if !tt.HasText(locales.In("en").SessionCardsShowTimerTitle()) {
+		t.Fatalf("expected English switch title after locale switch, texts=%v", tt.Texts())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected Untracked=%v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected StaticEffects=%v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("unexpected OwnedWrites=%v", ow)
+	}
 }

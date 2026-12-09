@@ -1,8 +1,10 @@
-// overlays.go 挂载「设置 › 默认模型」5 个共享模型选择弹层，并响应动态回退模型提示与互斥开关。
+// overlays.go 挂载「设置 › 默认模型」5 个共享模型选择弹层，并响应动态模型列表、语言切换与回退模型提示。
 package defaultmodels
 
 import (
 	"strings"
+
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
@@ -10,19 +12,23 @@ import (
 )
 
 // BuildOverlays 挂载全部 5 个模型选择弹层的响应式浮层入口（各自按 modelpicker.State 的 1.0 信号显隐，同一时刻至多展开一个）。
-func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
+func BuildOverlays(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		return
 	}
 	st.mount(host)
 
-	reduced := host.Reduced || p.Reduced
+	r := theme.Reader()
+	readMsg := reactiveMessages(m)
+	reduced := ui.Untrack(st.reducedOf(host, r))
+	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
+	imageOpts := func() []modelpicker.Option { return st.imageModelsOf(host) }
 
-	modelpicker.BuildPopover(p, &st.Chat, modelpicker.Spec{
+	modelpicker.BuildPopover(&st.Chat, modelpicker.Spec{
 		Key:          "defmodel-chat-popover",
-		Label:        m.SettingsDefaultChatModelTitle(),
+		LabelFunc:    func() string { return readMsg().SettingsDefaultChatModelTitle() },
 		SelectedFunc: st.chatModelSig.Get,
-		Options:      host.ChatModels,
+		OptionsFunc:  chatOpts,
 		Reduced:      reduced,
 		OnSelect: func(modelID string) {
 			st.SetActionError("")
@@ -37,14 +43,14 @@ func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
 		},
 	})
 
-	modelpicker.BuildPopover(p, &st.Image, modelpicker.Spec{
-		Key:                "defmodel-image-popover",
-		Label:              m.SettingsImageModelTitle(),
-		SelectedFunc:       st.imageModelSig.Get,
-		Options:            host.ImageModels,
-		FollowDefaultLabel: m.SettingsImageModelAuto(),
-		FollowDefaultHint:  strings.TrimSpace(host.EffectiveImageHint),
-		Reduced:            reduced,
+	modelpicker.BuildPopover(&st.Image, modelpicker.Spec{
+		Key:                    "defmodel-image-popover",
+		LabelFunc:              func() string { return readMsg().SettingsImageModelTitle() },
+		SelectedFunc:           st.imageModelSig.Get,
+		OptionsFunc:            imageOpts,
+		FollowDefaultLabelFunc: func() string { return readMsg().SettingsImageModelAuto() },
+		FollowDefaultHintFunc:  func() string { return st.effectiveImageHintOf(host) },
+		Reduced:                reduced,
 		OnSelect: func(modelID string) {
 			st.SetActionError("")
 			picked := strings.TrimSpace(modelID)
@@ -55,14 +61,14 @@ func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
 		},
 	})
 
-	modelpicker.BuildPopover(p, &st.Title, modelpicker.Spec{
-		Key:                "defmodel-title-popover",
-		Label:              m.SettingsTitleModel(),
-		SelectedFunc:       st.titleModelSig.Get,
-		Options:            host.ChatModels,
-		FollowDefaultLabel: m.SettingsTitleModelFollow(),
+	modelpicker.BuildPopover(&st.Title, modelpicker.Spec{
+		Key:                    "defmodel-title-popover",
+		LabelFunc:              func() string { return readMsg().SettingsTitleModel() },
+		SelectedFunc:           st.titleModelSig.Get,
+		OptionsFunc:            chatOpts,
+		FollowDefaultLabelFunc: func() string { return readMsg().SettingsTitleModelFollow() },
 		FollowDefaultHintFunc: func() string {
-			return optionDisplayName(st.chatModelSig.Get(), host.ChatModels)
+			return optionDisplayName(st.chatModelSig.Get(), chatOpts())
 		},
 		Reduced: reduced,
 		OnSelect: func(modelID string) {
@@ -75,18 +81,18 @@ func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
 		},
 	})
 
-	modelpicker.BuildPopover(p, &st.Memory, modelpicker.Spec{
-		Key:                "defmodel-memory-popover",
-		Label:              m.SettingsMemoryModelTitle(),
-		SelectedFunc:       st.memoryModelSig.Get,
-		Options:            host.ChatModels,
-		FollowDefaultLabel: m.SettingsMemoryModelFollow(),
+	modelpicker.BuildPopover(&st.Memory, modelpicker.Spec{
+		Key:                    "defmodel-memory-popover",
+		LabelFunc:              func() string { return readMsg().SettingsMemoryModelTitle() },
+		SelectedFunc:           st.memoryModelSig.Get,
+		OptionsFunc:            chatOpts,
+		FollowDefaultLabelFunc: func() string { return readMsg().SettingsMemoryModelFollow() },
 		FollowDefaultHintFunc: func() string {
 			fallbackID := st.titleModelSig.Get()
 			if fallbackID == "" {
 				fallbackID = st.chatModelSig.Get()
 			}
-			return optionDisplayName(fallbackID, host.ChatModels)
+			return optionDisplayName(fallbackID, chatOpts())
 		},
 		Reduced: reduced,
 		OnSelect: func(modelID string) {
@@ -102,14 +108,14 @@ func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
 		},
 	})
 
-	modelpicker.BuildPopover(p, &st.SideChat, modelpicker.Spec{
-		Key:                "defmodel-sidechat-popover",
-		Label:              m.SettingsSideChatModelTitle(),
-		SelectedFunc:       st.sideChatModelSig.Get,
-		Options:            host.ChatModels,
-		FollowDefaultLabel: m.SettingsSideChatModelFollow(),
+	modelpicker.BuildPopover(&st.SideChat, modelpicker.Spec{
+		Key:                    "defmodel-sidechat-popover",
+		LabelFunc:              func() string { return readMsg().SettingsSideChatModelTitle() },
+		SelectedFunc:           st.sideChatModelSig.Get,
+		OptionsFunc:            chatOpts,
+		FollowDefaultLabelFunc: func() string { return readMsg().SettingsSideChatModelFollow() },
 		FollowDefaultHintFunc: func() string {
-			return optionDisplayName(st.chatModelSig.Get(), host.ChatModels)
+			return optionDisplayName(st.chatModelSig.Get(), chatOpts())
 		},
 		Reduced: reduced,
 		OnSelect: func(modelID string) {

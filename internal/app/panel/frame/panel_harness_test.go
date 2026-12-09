@@ -133,8 +133,8 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		SyncCurrentSessionPanelPersistence: func() {},
 	}
 	a.previewHost = panelpreview.Host{
-		BuildPreviewFileTree: func(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
-			panelfiles.BuildPreviewFileTree(&a.App, &a.filesHost, keyPrefix, st, openPath, onPick, p)
+		BuildPreviewFileTree: func(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string)) {
+			panelfiles.BuildPreviewFileTree(&a.App, &a.filesHost, keyPrefix, st, openPath, onPick)
 		},
 		ConfigureDocumentMarkdownOptions: func(_ *markdown.Options, _ theme.Palette, _, _ string) {},
 		NotifyPopoutWindows:              func() {},
@@ -194,7 +194,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {
-						panelframe.BuildPanel(&a.App, &a.frameHost, p, rk.panelW, 1, 0, false, false, 0)
+						panelframe.BuildPanel(&a.App, &a.frameHost, rk.panelW, 1, 0, false, false, 0)
 					}
 				})
 			})

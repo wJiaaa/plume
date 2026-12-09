@@ -24,7 +24,7 @@ const (
 	defaultBranchDlgW  float32 = 420
 )
 
-func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildBranchPopover(m locales.Messages, st *State, host Host) {
 	cwd := strings.TrimSpace(host.CWD)
 	if cwd == "" || !host.GitIsRepo || strings.TrimSpace(host.GitRepoProblem) != "" {
 		ui.Current().Post(func() {
@@ -42,13 +42,6 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 		st.Touch()
 	}
 
-	menuW := overlay.PopoverWidthWide
-	if st.BranchAnchor.Valid() {
-		if r := st.BranchAnchor.Bounds(); r.W > 0 {
-			menuW = max(overlay.PopoverWidthDefault, r.W)
-		}
-	}
-
 	currentBranch := ""
 	if host.GitStatus != nil {
 		currentBranch = strings.TrimSpace(host.GitStatus.Branch)
@@ -56,19 +49,21 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 	querySig := st.BranchQuerySignal()
 	scrollSt := st.EnsureBranchScroll()
 
-	overlay.Popover(p, overlay.PopoverSpec{
-		Key:          "env-branch-popover",
-		Anchor:       st.BranchAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        menuW,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        m.BranchMenuLabel(),
-		ScrollState:  scrollSt,
-		HandleEscape: true,
-		OnClose:      closeMenu,
+	overlay.Popover(overlay.PopoverSpec{
+		Key:              "env-branch-popover",
+		Anchor:           st.BranchAnchor,
+		Placement:        overlay.PlacementBottom,
+		Align:            overlay.AlignStart,
+		Width:            overlay.PopoverWidthWide,
+		MinWidth:         overlay.PopoverWidthDefault,
+		MatchAnchorWidth: true,
+		MaxHeight:        overlay.PopoverMaxHeight,
+		Surface:          overlay.SurfaceMenu,
+		Role:             ui.RoleMenu,
+		Label:            m.BranchMenuLabel(),
+		ScrollState:      scrollSt,
+		HandleEscape:     true,
+		OnClose:          closeMenu,
 		OnCard: func(card ui.Element) {
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				if querySig.Peek() != "" {
@@ -80,7 +75,7 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 			})
 		},
 		Header: func() {
-			form.PopoverSearchBar(p, form.PopoverSearchSpec{
+			form.PopoverSearchBar(form.PopoverSearchSpec{
 				BarKey:      "env-branch-search-bar",
 				InputKey:    "env-branch-search-in",
 				ClearKey:    "env-branch-search-clear",
@@ -127,7 +122,7 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 					if list == nil {
-						renderBranchSkeleton(p)
+						renderBranchSkeleton()
 						return
 					}
 					if len(local) == 0 && len(remote) == 0 && !canCreate {
@@ -135,12 +130,12 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 						if len(list.Local) == 0 && len(list.Remote) == 0 {
 							emptyText = m.BranchMenuNotGitRepo()
 						}
-						overlay.MenuEmpty(p, emptyText)
+						overlay.MenuEmpty(emptyText)
 						return
 					}
 					if canCreate {
 						targetNew := sanitizedNew
-						overlay.MenuItem(p, overlay.MenuItemSpec{
+						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:           "env-branch-create-" + targetNew,
 							Title:         m.EnvGitCreateBranch(targetNew),
 							Tooltip:       targetNew,
@@ -156,16 +151,16 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 							},
 						})
 						if len(local) > 0 || len(remote) > 0 {
-							overlay.MenuSeparator(p)
+							overlay.MenuSeparator()
 						}
 					}
 					for _, name := range local {
-						renderEnvBranchItem(p, host, cwd, "env-branch-local-", name, name == currentBranch, closeMenu)
+						renderEnvBranchItem(host, cwd, "env-branch-local-", name, name == currentBranch, closeMenu)
 					}
 					if len(remote) > 0 {
-						overlay.MenuSection(p, "env-branch-remote-hdr", m.BranchMenuRemoteSection(), theme.Space6)
+						overlay.MenuSection("env-branch-remote-hdr", m.BranchMenuRemoteSection(), theme.Space6)
 						for _, name := range remote {
-							renderEnvBranchItem(p, host, cwd, "env-branch-remote-", name, false, closeMenu)
+							renderEnvBranchItem(host, cwd, "env-branch-remote-", name, false, closeMenu)
 						}
 					}
 				})
@@ -174,19 +169,21 @@ func buildBranchPopover(p theme.Palette, m locales.Messages, st *State, host Hos
 	})
 }
 
-func renderBranchSkeleton(p theme.Palette) {
+func renderBranchSkeleton() {
+	r := theme.Reader()
+	skelAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RXS), s.Background(cur.CardHover)) })
 	for i := range branchSkeletonRows {
 		barW := float32(140 - i*16)
 		ui.Row().Key(fmt.Sprintf("env-branch-skel-%d", i)).Style(
 			s.Width(s.Fill), s.Height(30), s.Padding(0, theme.Space8), s.Gap(theme.Space8), s.Align(s.Center),
 		).Children(func() {
-			ui.Box().Style(s.Width(13), s.Height(13), s.Radius(p.RXS), s.Background(p.CardHover))
-			ui.Box().Style(s.Width(barW), s.Height(11), s.Radius(p.RXS), s.Background(p.CardHover))
+			ui.Box().Style(s.Width(13), s.Height(13), skelAttr)
+			ui.Box().Style(s.Width(barW), s.Height(11), skelAttr)
 		})
 	}
 }
 
-func renderEnvBranchItem(p theme.Palette, host Host, cwd, keyPrefix, name string, isCurrent bool, closeMenu func()) {
+func renderEnvBranchItem(host Host, cwd, keyPrefix, name string, isCurrent bool, closeMenu func()) {
 	target := name
 	syncText := ""
 	if isCurrent && host.GitStatus != nil {
@@ -199,7 +196,7 @@ func renderEnvBranchItem(p theme.Palette, host Host, cwd, keyPrefix, name string
 		}
 		syncText = strings.Join(parts, " ")
 	}
-	overlay.MenuItem(p, overlay.MenuItemSpec{
+	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:           keyPrefix + name,
 		Title:         name,
 		Tooltip:       name,
@@ -220,7 +217,7 @@ func renderEnvBranchItem(p theme.Palette, host Host, cwd, keyPrefix, name string
 	})
 }
 
-func buildGitActionsPopover(p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildGitActionsPopover(m locales.Messages, st *State, host Host) {
 	cwd := strings.TrimSpace(host.CWD)
 	if cwd == "" || !host.GitIsRepo || host.GitStatus == nil || strings.TrimSpace(host.GitRepoProblem) != "" {
 		ui.Current().Post(func() {
@@ -235,34 +232,28 @@ func buildGitActionsPopover(p theme.Palette, m locales.Messages, st *State, host
 	items := BuildGitMenuItems(status, busy, m)
 	notice := gitActionsMenuNotice(status, m)
 
-	menuW := overlay.PopoverWidthDefault
-	if st.GitActionsAnchor.Valid() {
-		if r := st.GitActionsAnchor.Bounds(); r.W > 0 {
-			menuW = r.W
-		}
-	}
-
-	overlay.Popover(p, overlay.PopoverSpec{
-		Key:       "env-git-actions-popover",
-		Anchor:    st.GitActionsAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignEnd,
-		Width:     menuW,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     m.EnvGitMoreActions(),
+	overlay.Popover(overlay.PopoverSpec{
+		Key:              "env-git-actions-popover",
+		Anchor:           st.GitActionsAnchor,
+		Placement:        overlay.PlacementBottom,
+		Align:            overlay.AlignEnd,
+		Width:            overlay.PopoverWidthDefault,
+		MatchAnchorWidth: true,
+		MaxHeight:        overlay.PopoverMaxHeight,
+		Surface:          overlay.SurfaceMenu,
+		Role:             ui.RoleMenu,
+		Label:            m.EnvGitMoreActions(),
 		OnClose: func() {
 			st.GitActionsMenu = false
 			st.Touch()
 		},
 		Body: func(ui.Element) {
 			if notice != "" {
-				renderGitMenuNotice(p, notice)
+				renderGitMenuNotice(notice)
 			}
 			for _, item := range items {
 				it := item
-				btn := overlay.MenuItem(p, overlay.MenuItemSpec{
+				btn := overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "env-git-act-" + it.ID,
 					Title:    it.Label,
 					Icon:     gitActionSVG(it.Icon),
@@ -302,20 +293,24 @@ func gitActionsMenuNotice(st gitutil.Status, m locales.Messages) string {
 	}
 }
 
-func renderGitMenuNotice(p theme.Palette, notice string) {
+func renderGitMenuNotice(notice string) {
+	r := theme.Reader()
+	warnCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	ui.Row().Key("env-git-menu-notice").Style(
 		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8),
 		s.Margin(0, 0, theme.Space4, 0), s.Gap(theme.Space6), s.Align(s.Start),
-		s.Radius(overlay.PopoverRowRadius(p)), s.Background(p.Warning.Alpha(0.10)),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Background(cur.Warning.Alpha(0.10)))
+		}),
 	).Children(func() {
 		ui.Box().Style(s.Padding(theme.Space2, 0, 0, 0), s.NoShrink(true)).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(p.Warning))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(warnCol))
 		})
-		ui.Text(notice).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Warning), s.Grow(1), s.MinWidth(0))
+		ui.Text(notice).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(warnCol), s.Grow(1), s.MinWidth(0))
 	})
 }
 
-func buildDefaultBranchConfirmDialog(p theme.Palette, m locales.Messages, st *State, host Host) {
+func buildDefaultBranchConfirmDialog(m locales.Messages, st *State, host Host) {
 	confirm := st.GitWork.ConfirmDefault
 	if confirm == nil {
 		return
@@ -339,20 +334,21 @@ func buildDefaultBranchConfirmDialog(p theme.Palette, m locales.Messages, st *St
 		}
 	}
 
-	overlay.ModalDialog(p, overlay.ModalDialogSpec{
+	r := theme.Reader()
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "env-git-default-confirm",
 		Label:     title,
 		Width:     defaultBranchDlgW,
 		OnClose:   onCancel,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-				ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(p.InkMuted))
+				ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Spacer()
-				overlay.DialogActionButton(p, "env-git-default-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, onCancel)
-				overlay.DialogActionButton(p, "env-git-default-ok", m.EnvGitDefaultBranchConfirm(), overlay.DialogTonePrimary, false, onConfirm)
+				overlay.DialogActionButton("env-git-default-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, onCancel)
+				overlay.DialogActionButton("env-git-default-ok", m.EnvGitDefaultBranchConfirm(), overlay.DialogTonePrimary, false, onConfirm)
 			})
 		},
 	})

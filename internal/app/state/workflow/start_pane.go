@@ -11,10 +11,12 @@ type StartPaneState struct {
 	ExpandedSections    map[string]bool
 	CustomizeMenuOpen   bool
 	CustomizeMenuIdx    int
+	CustomizeMenuIdxSig *ui.Signal[int]
 	CustomizeBtnHandle  ui.Element
 	CustomizeMenuHandle ui.Element
 	PluginsMenuOpen     bool
 	PluginsMenuIdx      int
+	PluginsMenuIdxSig   *ui.Signal[int]
 	PluginsBtnHandle    ui.Element
 	PluginsMenuHandle   ui.Element
 
@@ -38,8 +40,14 @@ func (s *StartPaneState) CloseMenus() {
 	}
 	s.CustomizeMenuOpen = false
 	s.CustomizeMenuIdx = -1
+	if s.CustomizeMenuIdxSig != nil {
+		s.CustomizeMenuIdxSig.Set(-1)
+	}
 	s.PluginsMenuOpen = false
 	s.PluginsMenuIdx = -1
+	if s.PluginsMenuIdxSig != nil {
+		s.PluginsMenuIdxSig.Set(-1)
+	}
 }
 
 // SyncSession 在切换会话时自动清理上一会话的搜索筛选词、局部展开态与旧浮层，保留持久显隐偏好。

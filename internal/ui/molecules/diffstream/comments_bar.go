@@ -25,19 +25,20 @@ type CommentsBarSpec struct {
 }
 
 // CommentsBar 渲染贴底的 Diff 评论聚合条：展示「N 条评论」、清除按钮与「发给 Agent」主按钮。
-func CommentsBar(p theme.Palette, spec CommentsBarSpec) {
+func CommentsBar(spec CommentsBarSpec) {
 	if spec.Count <= 0 {
 		return
 	}
+	r := theme.Reader()
 	ui.Row().Key(spec.Key).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Height(40),
-		s.Padding(0, 10, 0, 12), s.Gap(8), s.Align(s.Center),
-		s.Background(p.Shell), s.BorderColor(p.Line), s.BorderWidth(1, 0, 0, 0),
+		s.Padding(0, 10, 0, 12), s.Gap(8), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.Line)) }),
 	).Children(func() {
-		ui.Icon(icons.MessageSquare).Style(s.Width(13.5), s.Height(13.5), s.TextColor(p.Accent), s.NoShrink(true))
-		ui.Text(spec.CountLabel).Style(s.FontSize(12.5), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		ui.Icon(icons.MessageSquare).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
+		ui.Text(spec.CountLabel).Style(s.FontSize(12.5), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		ui.Spacer().Style(s.MinWidth(4))
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-clear",
 			Label:    spec.ClearLabel,
 			Tone:     action.ToneGhost,
@@ -45,7 +46,7 @@ func CommentsBar(p theme.Palette, spec CommentsBarSpec) {
 			Disabled: spec.Disabled,
 			OnClick:  spec.OnClear,
 		})
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-send",
 			Label:    spec.SendLabel,
 			Icon:     icons.Send,
@@ -72,50 +73,54 @@ type CommentCardSpec struct {
 }
 
 // CommentCard 渲染内嵌在 Diff 行下的已保存评论卡片（含行号标签、正文与编辑/删除按钮）。
-func CommentCard(p theme.Palette, spec CommentCardSpec) {
+func CommentCard(spec CommentCardSpec) {
+	r := theme.Reader()
+	initP := r.Peek()
 	ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Padding(4, 10)).Children(func() {
 		ui.Column().Key(spec.Key+"-card").Style(
-			s.Width(s.Fill), s.Padding(8, 10), s.Gap(4),
-			s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line),
+			s.Width(s.Fill), s.Padding(8, 10), s.Gap(4), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.Line))
+			}),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(p.Accent), s.NoShrink(true))
+				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 				if spec.RangeLabel != "" {
-					ui.Text(spec.RangeLabel).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(spec.RangeLabel).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true))
 				}
 				if spec.Stale && spec.StaleLabel != "" {
-					ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(p.Warning), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.SingleLine(true), s.NoShrink(true))
 				}
 				ui.Spacer().Style(s.MinWidth(4))
 				if spec.OnEdit != nil {
-					action.IconButton(p, action.IconSpec{
+					action.IconButton(action.IconSpec{
 						Key:        spec.Key + "-edit",
 						Icon:       icons.Pencil,
 						Label:      spec.EditTip,
 						Tooltip:    spec.EditTip,
 						Size:       20,
 						IconSize:   11.5,
-						Radius:     p.RSM,
+						Radius:     initP.RSM,
 						ShrinkZero: true,
 						OnClick:    spec.OnEdit,
 					})
 				}
 				if spec.OnDelete != nil {
-					action.IconButton(p, action.IconSpec{
+					action.IconButton(action.IconSpec{
 						Key:        spec.Key + "-del",
 						Icon:       icons.Trash2,
 						Label:      spec.DeleteTip,
 						Tooltip:    spec.DeleteTip,
 						Size:       20,
 						IconSize:   11.5,
-						Radius:     p.RSM,
+						Radius:     initP.RSM,
 						Tone:       action.IconToneDangerHover,
 						ShrinkZero: true,
 						OnClick:    spec.OnDelete,
 					})
 				}
 			})
-			ui.Text(spec.Body).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(p.Ink))
+			ui.Text(spec.Body).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		})
 	})
 }
@@ -134,27 +139,30 @@ type CommentComposerSpec struct {
 }
 
 // CommentComposer 渲染内嵌在 Diff 行下的评论编写卡（支持 Cmd/Ctrl+Enter 保存与 Escape 取消）。
-func CommentComposer(p theme.Palette, spec CommentComposerSpec) {
+func CommentComposer(spec CommentComposerSpec) {
 	if spec.Draft == nil {
 		return
 	}
+	r := theme.Reader()
 	draft := spec.Draft
 	ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Padding(4, 10)).Children(func() {
 		ui.Column().Key(spec.Key+"-box").Style(
-			s.Width(s.Fill), s.Padding(8, 10), s.Gap(6),
-			s.Radius(p.RBtn), s.Background(p.Float),
-			s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.45)),
+			s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.Accent.Alpha(0.45)))
+			}),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(p.Accent), s.NoShrink(true))
+				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 				if spec.RangeLabel != "" {
-					ui.Text(spec.RangeLabel).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(p.InkMuted), s.SingleLine(true))
+					ui.Text(spec.RangeLabel).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
 				}
 			})
 			ui.Box().Style(
-				s.Width(s.Fill), s.MinHeight(44), s.Padding(6, 8),
-				s.Radius(p.RSM), s.Background(p.Input),
-				s.BorderWidth(1), s.BorderColor(p.LineSoft),
+				s.Width(s.Fill), s.MinHeight(44), s.Padding(6, 8), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
+				}),
 			).Children(func() {
 				ta := ui.TextAreaBase(draft).Placeholder(spec.Placeholder).Lines(2, 6)
 				ta.OnTextKey(func(k ui.TextKey) bool {
@@ -174,31 +182,32 @@ func CommentComposer(p theme.Palette, spec CommentComposerSpec) {
 					return false
 				})
 				in := ta.Key(spec.Key+"-in").
-					Style(s.Width(s.Fill), s.MinHeight(32), s.PlaceholderColor(p.InkFaint), s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(p.Ink)).
+					Style(
+						s.Width(s.Fill), s.MinHeight(32), s.FontSize(12.5), s.LineHeight(1.45),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+						}),
+					).
 					Label(spec.Placeholder)
 				if spec.InputRef != nil {
 					in.Ref(spec.InputRef)
 				}
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(6)).Children(func() {
-				action.Button(p, action.ButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key:     spec.Key + "-cancel",
 					Label:   spec.CancelLabel,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
 					OnClick: spec.OnCancel,
 				})
-				ui.DynamicOn(func() bool {
-					return strings.TrimSpace(draft.Get()) != ""
-				}, func(canSave bool) {
-					action.Button(p, action.ButtonSpec{
-						Key:      spec.Key + "-save",
-						Label:    spec.SaveLabel,
-						Tone:     action.TonePrimary,
-						Size:     action.SizeXS,
-						Disabled: !canSave,
-						OnClick:  spec.OnSave,
-					})
+				action.Button(action.ButtonSpec{
+					Key:          spec.Key + "-save",
+					Label:        spec.SaveLabel,
+					Tone:         action.TonePrimary,
+					Size:         action.SizeXS,
+					DisabledFunc: func() bool { return strings.TrimSpace(draft.Get()) == "" },
+					OnClick:      spec.OnSave,
 				})
 			})
 		})

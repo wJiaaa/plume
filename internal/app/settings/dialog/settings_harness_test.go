@@ -178,24 +178,23 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 	h.app = newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
 	h.tester = ui.NewTesterWith(func() {
 		h.app.winCtx = ui.Current()
-		type themeKey struct {
-			dark    bool
-			reduced bool
-		}
-		ui.DynamicOn(func() themeKey {
+		palRes := theme.NewResolver(func() theme.Target {
 			_ = h.app.Signals.Watch(kit.DomainTheme)
 			_ = h.app.Signals.Watch(kit.DomainSettings)
-			return themeKey{
-				dark:    h.app.appearanceHost.ResolvedDarkTarget(),
-				reduced: h.app.ReduceMotion(),
+			return theme.Target{
+				Dark:     h.app.appearanceHost.ResolvedDarkTarget(),
+				Accent:   state.AccentPresets[0].Color,
+				Contrast: 0.5,
+				Reduced:  h.app.ReduceMotion(),
 			}
-		}, func(tk themeKey) {
-			p := theme.Compute(tk.dark, state.AccentPresets[0].Color, 0.5)
-			p.Reduced = tk.reduced
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				setdialog.BuildSettingsOverlay(&h.app.App, &h.app.dialogHost, p)
-				setmodels.BuildSettingsModelsOverlays(&h.app.App, &h.app.modelsHost, p)
-			})
+		})
+		theme.Bind(palRes)
+		ui.Box().Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() {
+			setdialog.BuildSettingsOverlay(&h.app.App, &h.app.dialogHost)
+			setmodels.BuildSettingsModelsOverlays(&h.app.App, &h.app.modelsHost)
 		})
 	}, 1240, 760, ui.TesterOptions{Now: time.Now()})
 	h.tester.SetLocale("zh-Hans")

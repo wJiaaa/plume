@@ -47,7 +47,6 @@ import (
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *app) wireSettingsHosts() {
@@ -181,8 +180,8 @@ func (a *app) wirePanelHosts() {
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 	}
 	a.panels.preview = panelpreview.Host{
-		BuildPreviewFileTree: func(kp string, st *state.FilesPanelState, openPath string, onPick func(string), p theme.Palette) {
-			panelfiles.BuildPreviewFileTree(s, &a.panels.files, kp, st, openPath, onPick, p)
+		BuildPreviewFileTree: func(kp string, st *state.FilesPanelState, openPath string, onPick func(string)) {
+			panelfiles.BuildPreviewFileTree(s, &a.panels.files, kp, st, openPath, onPick)
 		},
 		ConfigureDocumentMarkdownOptions:   docMdOpts,
 		NotifyPopoutWindows:                notifyPopout,
@@ -286,10 +285,10 @@ func (a *app) wireSidebarHosts() {
 	}
 	a.sidebar.projects = sidebarproj.Host{
 		Sessions: &a.sidebar.sessions,
-		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time, p theme.Palette) {
-			sidebarrail.BuildSessionTreeNodes(s, &a.sidebar.rail, kp, pid, nodes, roots, drag, now, p)
+		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time) {
+			sidebarrail.BuildSessionTreeNodes(s, &a.sidebar.rail, kp, pid, nodes, roots, drag, now)
 		},
-		BuildWorktreeComposerBar:          func(p theme.Palette, sid string) { shellbuiltin.BuildWorktreeComposerBar(s, p, sid) },
+		BuildWorktreeComposerBar:          func(sid string) { shellbuiltin.BuildWorktreeComposerBar(s, sid) },
 		SessionHasWorktree:                func(sid string) bool { return shellbuiltin.SessionHasWorktree(s, sid) },
 		WorktreePickForProject:            func(pid string) bool { return shellbuiltin.WorktreePickForProject(s, pid) },
 		SetWorktreePickForProject:         func(pid string, on bool) { shellbuiltin.SetWorktreePickForProject(s, pid, on) },

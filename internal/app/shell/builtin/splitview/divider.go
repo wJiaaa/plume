@@ -21,11 +21,11 @@ const (
 // buildDividerHitZone 渲染 9px 分割线拖拽热区（左 1px + 右 8px 避让左屏滚动条），
 // 使用 1.0 OnPointer 完整处理 0px 单击、拖拽改比例、双击复位 0.5 与 PointerCancel 回滚清态。
 func (p *Plugin) buildDividerHitZone(
-	pal theme.Palette,
-	m locales.Messages,
+	r ui.Reader[theme.Palette],
+	readMsgs func() locales.Messages,
 	layMemo *ui.Memo[splitdomain.Layout],
 	stageW func() float32,
-	reduced bool,
+	reducedFn func() bool,
 ) {
 	hoveredSig := ui.NewSignal(false)
 	focusedSig := ui.NewSignal(false)
@@ -40,7 +40,8 @@ func (p *Plugin) buildDividerHitZone(
 		s.Width(splitdomain.DragHitWidth),
 		s.ZIndex(25),
 		s.Cursor(s.CursorResizeColumn),
-	).Focusable().Role(ui.RoleSplitter).Label(m.SplitDividerLabel())
+	).Focusable().Role(ui.RoleSplitter).Label(func() string { return readMsgs().SplitDividerLabel() })
+	theme.RepaintOn(hit, r)
 
 	hit.OnHover(func(in bool) {
 		hoveredSig.Set(in)
@@ -156,30 +157,31 @@ func (p *Plugin) buildDividerHitZone(
 			return 1
 		}
 		return 0
-	}, anim.HoverFadeAnimation(), func() bool { return reduced })
+	}, anim.HoverFadeAnimation(), reducedFn)
 	ui.Watch(gripAlpha.Get, func(_, _ float32) {
 		hit.Repaint()
 	})
 
-	hit.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+	hit.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		alpha := gripAlpha.Peek()
 		if alpha <= 0.005 {
 			return
 		}
-		gripColor := pal.InkFaint.Alpha(theme.Lerp(0.42, 0.52, pal.DarkMix) * alpha)
+		curPal := r.Peek()
+		gripColor := curPal.InkFaint.Alpha(theme.Lerp(0.42, 0.52, curPal.DarkMix) * alpha)
 		if draggingSig.Peek() || focusedSig.Peek() {
-			gripColor = pal.Accent.Alpha(alpha)
+			gripColor = curPal.Accent.Alpha(alpha)
 		}
-		centerY := r.Y + r.H/2
+		centerY := rect.Y + rect.H/2
 		if p.drag.hasPointerY {
-			centerY = r.Y + p.drag.pointerY
+			centerY = rect.Y + p.drag.pointerY
 		}
-		minY := r.Y + splitGripHeight/2 + 8
-		maxY := r.Y + r.H - splitGripHeight/2 - 8
+		minY := rect.Y + splitGripHeight/2 + 8
+		maxY := rect.Y + rect.H - splitGripHeight/2 - 8
 		if maxY >= minY {
 			centerY = min(max(centerY, minY), maxY)
 		}
-		gripX := r.X + splitdomain.DragHitLeft + (splitdomain.DividerWidth-splitGripWidth)/2
+		gripX := rect.X + splitdomain.DragHitLeft + (splitdomain.DividerWidth-splitGripWidth)/2
 		gripRect := ui.Rect{
 			X: gripX,
 			Y: centerY - splitGripHeight/2,

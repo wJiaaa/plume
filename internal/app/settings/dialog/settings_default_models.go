@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) defaultModelsState() *defaultmodels.State {
@@ -117,6 +116,48 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		SideChatModel:      sideModel,
 		SideChatEnabled:    sideEnabled,
 		Reduced:            a.ReduceMotion(),
+		ChatModelsFunc: func() []modelpicker.Option {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = a.Signals.Watch(kit.DomainComposer)
+			return composerModelPickerOptions(a.Models)
+		},
+		ImageModelsFunc: func() []modelpicker.Option {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = a.Signals.Watch(kit.DomainComposer)
+			return composerModelPickerOptions(setproviders.ImageModels(a.App))
+		},
+		EffectiveImageHintFunc: func() string {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = a.Signals.Watch(kit.DomainComposer)
+			imgs := setproviders.ImageModels(a.App)
+			if len(imgs) > 0 {
+				return strings.TrimSpace(imgs[0].Name)
+			}
+			return ""
+		},
+		AutoTitleEnabledFunc: func() bool {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return a.Prefs.AutoTitleEnabled()
+		},
+		MemoryAvailableFunc: func() bool {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return a.RT != nil && a.RT.ExtBundle != nil && a.RT.ExtBundle.Memory != nil
+		},
+		MemoryAutoEnabledFunc: func() bool {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return st.MemoryAutoEnabled
+		},
+		SideChatEnabledFunc: func() bool {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = a.Signals.Watch(kit.DomainPlugins)
+			_, enabled := a.sideChatDefaultModelValue()
+			return enabled
+		},
+		ReducedFunc: func() bool {
+			_ = a.Signals.Watch(kit.DomainTheme)
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return a.ReduceMotion()
+		},
 		OnSelectChatModel: func(modelID string) {
 			setproviders.SetDefaultModelID(a.App, a.host.Providers, modelID)
 		},
@@ -153,15 +194,38 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	}
 }
 
-func (a *view) buildDefaultModelsSettingsPage(p theme.Palette, m locales.Messages) {
-	st := a.defaultModelsState()
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+func (a *view) watchDefaultModelsHostSync(st *defaultmodels.State) {
+	first := true
+	ui.Watch(func() uint64 {
+		return a.Signals.Watch(kit.DomainSettings) ^
+			(a.Signals.Watch(kit.DomainComposer) << 1) ^
+			(a.Signals.Watch(kit.DomainPlugins) << 2)
+	}, func(_, _ uint64) {
+		if first {
+			first = false
+			return
+		}
 		st.SyncHost(a.defaultModelsHost(st))
 	})
-	defaultmodels.BuildPage(p, m, st, a.defaultModelsHost(st))
 }
 
-func (a *view) buildDefaultModelsSettingsOverlays(p theme.Palette) {
+func (a *view) buildDefaultModelsSettingsPage(m locales.Messages) {
 	st := a.defaultModelsState()
-	defaultmodels.BuildOverlays(p, locales.In(ui.Current().Locale()), st, a.defaultModelsHost(st))
+	a.watchDefaultModelsHostSync(st)
+	defaultmodels.BuildPage(m, st, a.defaultModelsHost(st))
+}
+
+func (a *view) buildDefaultModelsSettingsOverlays() {
+	ui.DynamicOn(func() bool {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecDefaultModels
+	}, func(active bool) {
+		if !active {
+			return
+		}
+		st := a.defaultModelsState()
+		a.watchDefaultModelsHostSync(st)
+		defaultmodels.BuildOverlays(locales.In(ui.Current().Locale()), st, a.defaultModelsHost(st))
+	})
 }

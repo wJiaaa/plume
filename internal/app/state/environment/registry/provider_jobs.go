@@ -39,7 +39,7 @@ func (jobsProvider) Attention(ctx ProviderContext) string {
 	return ctx.labels().JobsAttention(monitors)
 }
 
-func (jobsProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	running := activeJobs(ctx.Jobs)
 	snap := environment.SectionSnapshot{
@@ -56,8 +56,8 @@ func (jobsProvider) Build(p theme.Palette, ctx ProviderContext) environment.Sect
 		return snap
 	}
 	snap.HasContent = true
-	snap.Render = func(p theme.Palette) {
-		renderJobsSection(p, ctx, running)
+	snap.Render = func() {
+		renderJobsSection(ctx, running)
 	}
 	return snap
 }
@@ -90,15 +90,16 @@ func firstJobEndpoint(job bgjobs.JobSnapshot, epMap map[string][]bgjobs.ServiceE
 	return bgjobs.ServiceEndpoint{}, false
 }
 
-func renderJobsSection(p theme.Palette, ctx ProviderContext, running []bgjobs.JobSnapshot) {
+func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
+	r := theme.Reader()
 	lbl := ctx.labels()
 	ic := ctx.icons()
-	ringCol := environment.CardSurfaceColor(p)
+	ringCol := environment.CardSurfaceColor(r.Peek())
 
 	ui.Column().Key("env-jobs-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 		if errMsg := strings.TrimSpace(ctx.JobsError); errMsg != "" {
 			ui.Box().Key("env-jobs-err").Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space10)).Children(func() {
-				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
 			})
 		}
 		for _, raw := range running {
@@ -134,7 +135,7 @@ func renderJobsSection(p theme.Palette, ctx ProviderContext, running []bgjobs.Jo
 				onStop = func() { ctx.OnStopJob(sid, jid) }
 			}
 			busy := job.Status == bgjobs.StatusStopping || (ctx.Runtime != nil && ctx.Runtime.BusyJobID == job.ID)
-			table.EnvironmentRow(p, table.EnvironmentRowSpec{
+			table.EnvironmentRow(table.EnvironmentRowSpec{
 				Key:            "env-job-" + job.ID,
 				Icon:           rowIcon,
 				Title:          title,

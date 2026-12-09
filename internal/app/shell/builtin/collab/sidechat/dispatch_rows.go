@@ -11,46 +11,52 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 func buildDispatchDestRow(
-	pal theme.Palette,
+	r ui.Reader[theme.Palette],
 	key string,
 	icon *ui.SVG,
-	label, tip string,
+	labelFn, tipFn func() string,
 	busyFn, disabledFn func() bool,
-	reduced bool,
+	appReduced bool,
 	trailing func(),
 	onPick func(),
 ) {
 	enabledFn := func() bool { return !disabledFn() }
+	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	row := ui.Row().Key(key).Group().Style(
 		s.Width(s.Fill), s.Height(34), s.Align(s.Center),
-		s.Padding(0, theme.Space4, 0, theme.Space10), s.Gap(theme.Space8), s.Radius(pal.RBtn),
-		s.Background(pal.Card),
-		s.When(enabledFn,
-			s.Hover(s.Background(pal.CardHover)),
-			s.Pressed(s.Background(pal.Elevated)),
-		),
+		s.Padding(0, theme.Space4, 0, theme.Space10), s.Gap(theme.Space8),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.Background(cur.Card),
+				s.When(enabledFn,
+					s.Hover(s.Background(cur.CardHover)),
+					s.Pressed(s.Background(cur.Elevated)),
+				),
+			)
+		}),
+		theme.HoverOf(r),
 	)
-	pal.Hover(row)
 
 	row.Children(func() {
 		pick := ui.ButtonBase().Key(key+"-pick").Style(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 			s.When(enabledFn, s.Cursor(s.CursorPointer)),
-		).Label(label).Tooltip(tip).Disabled(disabledFn)
+		).Label(labelFn).Tooltip(tipFn).Disabled(disabledFn)
 		pick.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Show(busyFn, func() {
-					anim.DrawStatusSpinner(15, pal.InkMuted, reduced)
+					anim.DrawStatusSpinner(15, mutedCol, appReduced)
 				}, func() {
-					ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(pal.InkMuted), s.NoShrink(true))
+					ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(mutedCol), s.NoShrink(true))
 				})
-				ui.Text(label).Style(
-					s.FontSize(theme.FontSmall), s.TextColor(pal.Ink),
+				ui.Text(labelFn).Style(
+					s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 			})
@@ -70,111 +76,136 @@ func buildDispatchDestRow(
 			s.Margin(0, theme.Space4, 0, 0), s.NoShrink(true),
 			s.Opacity(0),
 			s.When(enabledFn, s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1))),
+			theme.HoverOf(r),
 		)
-		pal.Hover(goWrap).Children(func() {
-			ui.Icon(icons.Chevron).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint))
+		goWrap.Children(func() {
+			ui.Icon(icons.Chevron).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
 	})
 }
 
 func (p *Plugin) buildResolvedDispatchRow(
-	pal theme.Palette,
-	tr sideMessages,
-	cardKey, title string,
+	r ui.Reader[theme.Palette],
+	readTr func() sideMessages,
+	cardKey, rawTitle string,
 	st *dispatchCardUIState,
-	ph dispatchViewPhase,
+	phMemo *ui.Memo[dispatchViewPhase],
+	targetID string,
+	canJump bool,
 ) {
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
+	initDest := phMemo.Peek().dest
 	ic := icons.Forward
-	chosenTitle := tr.DispatchDoneMain()
-	switch ph.dest {
+	switch initDest {
 	case "existing":
 		ic = icons.Repeat
-		targetName := strings.TrimSpace(ph.targetTitle)
-		if targetName == "" {
-			if sum, ok := p.lookupSessionUI(ph.targetID); ok && strings.TrimSpace(sum.Title) != "" {
-				targetName = sum.Title
-			} else {
-				targetName = ph.targetID
-			}
-		}
-		chosenTitle = tr.DispatchDoneExisting(targetName)
 	case "new":
 		ic = icons.SquarePen
-		chosenTitle = tr.DispatchDoneNew()
 	case "here":
 		ic = icons.MessageCircle
-		chosenTitle = tr.DispatchDoneHere()
 	}
-
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
-	trailing := ""
-	if ph.failed {
-		trailing = tr.DispatchStatusFailed()
+	chosenTitleFn := func() string {
+		ph := phMemo.Get()
+		tr := readTr()
+		switch ph.dest {
+		case "existing":
+			targetName := strings.TrimSpace(ph.targetTitle)
+			if targetName == "" {
+				if sum, ok := p.lookupSessionUI(ph.targetID); ok && strings.TrimSpace(sum.Title) != "" {
+					targetName = sum.Title
+				} else {
+					targetName = ph.targetID
+				}
+			}
+			return tr.DispatchDoneExisting(targetName)
+		case "new":
+			return tr.DispatchDoneNew()
+		case "here":
+			return tr.DispatchDoneHere()
+		default:
+			return tr.DispatchDoneMain()
+		}
 	}
-	canJump := ph.targetID != "" && (ph.dest == "new" || ph.dest == "existing")
 
 	renderInner := func(interactive bool) {
-		fgAttr := func(base, hover s.Color) s.Attr {
+		fgAttr := func(base, hover func(theme.Palette) s.Color) s.Attr {
 			if !interactive {
-				return s.TextColor(base)
+				return s.TextColor(theme.ColorOf(r, base))
 			}
 			return s.Of(
-				s.TextColor(base),
-				s.GroupHover(s.TextColor(hover)),
-				s.GroupFocusWithin(s.TextColor(hover)),
-				theme.HoverAttr(pal.Animating),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					hc := hover(cur)
+					return s.Of(s.TextColor(base(cur)), s.GroupHover(s.TextColor(hc)), s.GroupFocusWithin(s.TextColor(hc)))
+				}),
+				theme.HoverOf(r),
 			)
 		}
+		faintFn := func(cur theme.Palette) s.Color { return cur.InkFaint }
+		mutedFn := func(cur theme.Palette) s.Color { return cur.InkMuted }
+		inkFn := func(cur theme.Palette) s.Color { return cur.Ink }
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MaxWidth(s.Percent(100))).Children(func() {
-			ui.Icon(ic).Style(s.Width(13), s.Height(13), fgAttr(pal.InkFaint, pal.InkMuted), s.NoShrink(true))
-			ui.Text(chosenTitle).Style(s.FontSize(13), fgAttr(pal.InkFaint, pal.InkMuted), s.SingleLine(true), s.NoShrink(true))
-			if title != "" {
-				dotAttrs := []s.Attr{s.Width(2), s.Height(2), s.Radius(1), s.Background(pal.InkFaint.Alpha(0.45)), s.NoShrink(true)}
-				if interactive {
-					dotAttrs = append(dotAttrs, s.GroupHover(s.Background(pal.InkMuted.Alpha(0.45))))
-				}
-				ui.Box().Style(dotAttrs...)
-				if ph.running {
-					ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-						anim.PlumeGlideText(title, 13, pal.InkFaint, pal.Ink, reduced)
-					})
+			ui.Icon(ic).Style(s.Width(13), s.Height(13), fgAttr(faintFn, mutedFn), s.NoShrink(true))
+			ui.Text(chosenTitleFn).Style(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.NoShrink(true))
+			ui.Box().Style(
+				s.Width(2), s.Height(2), s.Radius(1), s.NoShrink(true),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					if interactive {
+						return s.Of(s.Background(cur.InkFaint.Alpha(0.45)), s.GroupHover(s.Background(cur.InkMuted.Alpha(0.45))))
+					}
+					return s.Background(cur.InkFaint.Alpha(0.45))
+				}),
+			)
+			ui.Show(func() bool { return phMemo.Get().running }, func() {
+				ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+					if rawTitle != "" {
+						anim.PlumeGlideText(rawTitle, 13, theme.ColorOf(r, faintFn), theme.ColorOf(r, inkFn), appReduced)
+					} else {
+						anim.PlumeGlideText(func() string { return readTr().DispatchCardBadge() }, 13, theme.ColorOf(r, faintFn), theme.ColorOf(r, inkFn), appReduced)
+					}
+				})
+			}, func() {
+				titleStyle := s.Of(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				if rawTitle != "" {
+					ui.Text(rawTitle).Style(titleStyle)
 				} else {
-					ui.Text(title).Style(
-						s.FontSize(13), fgAttr(pal.InkFaint, pal.InkMuted),
-						s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
-					)
+					ui.Text(func() string { return readTr().DispatchCardBadge() }).Style(titleStyle)
 				}
-			}
-			if trailing != "" {
-				ui.Text(trailing).Style(
-					s.FontSize(13), s.TextColor(pal.Danger),
+			})
+			ui.Show(func() bool { return phMemo.Get().failed }, func() {
+				ui.Text(func() string { return readTr().DispatchStatusFailed() }).Style(
+					s.FontSize(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 					s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true),
 				)
-			}
+			})
 			if canJump {
 				ui.Icon(icons.Chevron).Style(
 					s.Width(12), s.Height(12),
-					fgAttr(pal.InkFaint.Alpha(0.80), pal.InkMuted.Alpha(0.80)),
+					fgAttr(func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.80) }, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(0.80) }),
 					s.NoShrink(true),
 				)
 			}
 		})
 	}
 
+	tipFn := func() string { return phMemo.Get().errText }
 	if canJump {
-		targetID := ph.targetID
-		targetLabel := strings.TrimSpace(st.TargetTitle)
-		if targetLabel == "" {
-			targetLabel = title
-		}
 		btn := ui.ButtonBase().Key(cardKey+"-jump-"+targetID).Group().Style(
 			s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24),
-			s.Padding(0), s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		).Label(tr.DispatchOpenSessionTip() + ": " + targetLabel)
-		if ph.errText != "" {
-			btn.Tooltip(ph.errText)
-		}
-		pal.Hover(btn).Children(func() {
+			s.Padding(0), s.Align(s.Center), s.Cursor(s.CursorPointer),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
+			theme.HoverOf(r),
+		).Label(func() string {
+			tr := readTr()
+			targetLabel := strings.TrimSpace(st.TargetTitle)
+			if targetLabel == "" {
+				targetLabel = rawTitle
+			}
+			if targetLabel == "" {
+				targetLabel = tr.DispatchCardBadge()
+			}
+			return tr.DispatchOpenSessionTip() + ": " + targetLabel
+		}).Tooltip(tipFn)
+		btn.Children(func() {
 			renderInner(true)
 		})
 		btn.OnClick(func() { p.openSession(targetID) })
@@ -183,10 +214,7 @@ func (p *Plugin) buildResolvedDispatchRow(
 
 	row := ui.Row().Key(cardKey+"-done").Style(
 		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Align(s.Center),
-	)
-	if ph.errText != "" {
-		row.Tooltip(ph.errText)
-	}
+	).Tooltip(tipFn)
 	row.Children(func() {
 		renderInner(false)
 	})
@@ -222,17 +250,16 @@ func (p *Plugin) modelDisplayLabel(modelID, fallback string) string {
 }
 
 func (p *Plugin) buildModelPickerPopover(
-	pal theme.Palette,
 	key string,
 	mp *modelpicker.State,
 	selectedFunc func() string,
-	followLabel string,
+	followLabelFn func() string,
 	onPick func(modelID string),
 	onClose func(),
 ) {
-	modelpicker.BuildPopover(pal, mp, modelpicker.Spec{
+	modelpicker.BuildPopover(mp, modelpicker.Spec{
 		Key:           key,
-		Label:         followLabel,
+		LabelFunc:     followLabelFn,
 		PlainRowLabel: true,
 		SelectedFunc:  selectedFunc,
 		OptionsFunc: func() []modelpicker.Option {
@@ -255,11 +282,111 @@ func (p *Plugin) buildModelPickerPopover(
 			}
 			return opts
 		},
-		FollowDefaultLabel: followLabel,
-		Placement:          kit.PopoverBottom,
-		Align:              kit.PopoverAlignEnd,
-		Reduced:            pal.Reduced,
-		OnSelect:           onPick,
-		OnClose:            onClose,
+		FollowDefaultLabelFunc: followLabelFn,
+		Placement:              kit.PopoverBottom,
+		Align:                  kit.PopoverAlignEnd,
+		Reduced:                !theme.IsBound() && p.app != nil && p.app.ReduceMotion(),
+		OnSelect:               onPick,
+		OnClose:                onClose,
+	})
+}
+
+func (p *Plugin) buildNewSessionModelAndEffortControls(
+	r ui.Reader[theme.Palette],
+	readM func() locales.Messages,
+	readTr func() sideMessages,
+	cardKey string,
+	st *dispatchCardUIState,
+	stRev *ui.Signal[uint64],
+	enabledFn, disabledFn func() bool,
+	mdlOpenSig *ui.Signal[bool],
+) {
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+
+	// 模型选择按钮（对齐 Electron ui.ModelControls：厂商标 + Ink 字色 + 下拉箭头）
+	mdlBtn := ui.ButtonBase().Key(cardKey+"-model-select").Style(
+		s.Height(26), s.Padding(0, 6),
+		s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.When(enabledFn, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover))),
+				s.When(func() bool { return enabledFn() && mdlOpenSig.Get() }, s.Background(cur.CardHover)),
+			)
+		}),
+		theme.HoverOf(r),
+	).Label(func() string {
+		_ = stRev.Get()
+		return p.modelDisplayLabel(st.ModelID, readTr().DispatchModelInherit())
+	}).Tooltip(func() string { return readTr().DispatchModelLabel() }).Disabled(disabledFn).Ref(&st.mp.Anchor)
+	mdlBtn.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(3), s.MinWidth(0)).Children(func() {
+			ui.DynamicOn(func() kit.ModelBrand {
+				_ = stRev.Get()
+				if mdlInfo, hasMdl := p.resolveDispatchModelInfo(st.ModelID); hasMdl {
+					return kit.BrandOfModel(mdlInfo.ModelID, mdlInfo.Name)
+				}
+				return ""
+			}, func(brand kit.ModelBrand) {
+				if brand != "" {
+					kit.BuildModelBrandIcon(brand, 12)
+				}
+			})
+			ui.Text(func() string {
+				_ = stRev.Get()
+				return p.modelDisplayLabel(st.ModelID, readTr().DispatchModelInherit())
+			}).Style(
+				s.FontSize(12.5), s.TextColor(inkCol),
+				s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(96),
+			)
+			ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(mutedCol), s.NoShrink(true))
+		})
+	})
+	mdlBtn.OnClick(func() {
+		if !disabledFn() {
+			st.EffortMenuOpen = false
+			st.mp.Toggle()
+			st.bump()
+		}
+	})
+
+	// 思考档位选择按钮（对齐 Electron EffortTrigger：Brain 图标 + Ink 字色 + 下拉箭头）
+	effBtn := ui.ButtonBase().Key(cardKey+"-effort-select").Style(
+		s.Height(26), s.Padding(0, 6),
+		s.Align(s.Center), s.NoShrink(true), s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.When(enabledFn, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.CardHover))),
+				s.When(func() bool {
+					_ = stRev.Get()
+					return enabledFn() && st.EffortMenuOpen
+				}, s.Background(cur.CardHover)),
+			)
+		}),
+		theme.HoverOf(r),
+	).Label(func() string {
+		_ = stRev.Get()
+		return p.effortDisplayLabel(st.ThinkingEffort, readTr(), readM())
+	}).Tooltip(func() string { return readTr().DispatchEffortLabel() }).Disabled(disabledFn).Ref(&st.effortAnchor)
+	effBtn.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
+			ui.Icon(icons.Brain).Style(s.Width(13), s.Height(13), s.TextColor(inkCol), s.NoShrink(true))
+			ui.Text(func() string {
+				_ = stRev.Get()
+				return p.effortDisplayLabel(st.ThinkingEffort, readTr(), readM())
+			}).Style(s.FontSize(12.5), s.TextColor(inkCol), s.SingleLine(true), s.MaxWidth(64))
+			ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(mutedCol), s.NoShrink(true))
+		})
+	})
+	effBtn.OnClick(func() {
+		if !disabledFn() {
+			st.EffortMenuOpen = !st.EffortMenuOpen
+			if st.EffortMenuOpen {
+				st.mp.Close()
+			}
+			st.bump()
+		}
 	})
 }

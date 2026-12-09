@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) rememberPluginPanelMeta(spec stateplugins.PluginPanelSpec) {
@@ -236,7 +235,11 @@ func (a *view) launchPluginPanelKind(kind state.PanelTabKind) {
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
-func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW func() float32) {
+type liveSizePanelContributor interface {
+	BuildPanelBodyWithSize(m locales.Messages, req stateplugins.PanelBodyReq, size ui.Reader[ui.Size])
+}
+
+func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, bodyW func() float32) {
 	m := locales.In(currentLocale())
 	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
@@ -244,41 +247,50 @@ func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, 
 	host := ui.Column().Key(fmt.Sprintf("panel-plugin-host-%d", tab.Id)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
 	)
-	rect := host.Bounds()
-	var winW, winH float32
-	if c := currentUIContext(); c != nil {
-		sz := c.Size().Peek()
-		winW, winH = sz.Width, sz.Height
-	}
-	// 停靠面板优先使用当前帧已确定的 bodyW，避免展开/折叠或拖拽调宽时读到上一帧滞后的 host.Bounds().W 造成内容右溢或留黑边。
-	panelW := float32(0)
-	if bodyW != nil {
-		panelW = ui.Untrack(bodyW)
-	}
-	if popout || panelW <= 0 {
-		panelW = rect.W
-	}
-	if panelW <= 0 {
-		if popout {
-			panelW = winW
-		} else if a.Panels.PanelLastBodyW > 0 {
-			panelW = a.Panels.PanelLastBodyW
-		} else if a.Panels.PanelRect.W > 0 {
-			panelW = max(float32(0), a.Panels.PanelRect.W-1)
-		} else {
-			panelW = state.NormalizePanelWidth(a.Prefs.PanelWidth)
+	hostSize := host.Size()
+	c := currentUIContext()
+	fallbackSize := func() (float32, float32) {
+		var winW, winH float32
+		if c != nil {
+			sz := c.Size().Get()
+			winW, winH = sz.Width, sz.Height
 		}
-	}
-	panelH := rect.H
-	if panelH <= 0 {
+		var panelW, panelH float32
+		if bodyW != nil && !popout {
+			panelW = bodyW()
+		}
+		if panelW <= 0 {
+			if popout {
+				panelW = winW
+			} else if a.Panels.PanelLastBodyW > 0 {
+				panelW = a.Panels.PanelLastBodyW
+			} else if a.Panels.PanelHandle.Valid() && a.Panels.PanelHandle.Bounds().W > 0 {
+				panelW = max(float32(0), a.Panels.PanelHandle.Bounds().W-1)
+			} else {
+				panelW = state.NormalizePanelWidth(a.Prefs.PanelWidth)
+			}
+		}
 		if popout {
 			panelH = max(float32(0), winH-40)
-		} else if a.Panels.PanelRect.H > kit.MainToolbarHeight {
-			panelH = a.Panels.PanelRect.H - kit.MainToolbarHeight
+		} else if a.Panels.PanelHandle.Valid() && a.Panels.PanelHandle.Bounds().H > kit.MainToolbarHeight {
+			panelH = a.Panels.PanelHandle.Bounds().H - kit.MainToolbarHeight
 		} else if winH > kit.MainToolbarHeight+kit.CardInset*2 {
 			panelH = winH - kit.MainToolbarHeight - kit.CardInset*2
 		}
+		return panelW, panelH
 	}
+	liveSize := ui.NewMemo(func() ui.Size {
+		sz := hostSize.Get()
+		fw, fh := fallbackSize()
+		if sz.Width <= 0 {
+			sz.Width = fw
+		}
+		if sz.Height <= 0 {
+			sz.Height = fh
+		}
+		return sz
+	})
+	initSize := liveSize.Peek()
 
 	contrib, spec, ok := a.findPluginPanel(string(tab.Kind), m)
 	host.Children(func() {
@@ -291,19 +303,24 @@ func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, 
 		if title := strings.TrimSpace(spec.Title); title != "" {
 			tab.Title = title
 		}
-		contrib.BuildPanelBody(p, m, stateplugins.PanelBodyReq{
+		req := stateplugins.PanelBodyReq{
 			TabID:          tab.Id,
 			Kind:           string(tab.Kind),
 			SessionID:      sessionID,
 			OwnerSessionID: ownerSessionID,
 			CWD:            cwd,
-			PanelW:         panelW,
-			PanelH:         panelH,
+			PanelW:         initSize.Width,
+			PanelH:         initSize.Height,
 			Popout:         popout,
 			Shown:          popout || a.Panels.PanelOpen || a.Overlays.RenderPane != nil,
 			WindowID:       windowID,
 			NewWebView:     newWebView,
-		})
+		}
+		if live, ok := contrib.(liveSizePanelContributor); ok {
+			live.BuildPanelBodyWithSize(m, req, liveSize)
+			return
+		}
+		contrib.BuildPanelBody(m, req)
 	})
 }
 

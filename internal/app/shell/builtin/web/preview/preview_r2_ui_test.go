@@ -85,7 +85,7 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 
 	// 1. 点击静帧激活卡片 -> 严禁授予用户手势，模拟 WebView onload 立即调 OnBridgeSend 必须被拒！
 	tester := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-poster", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -151,7 +151,7 @@ func TestR2PosterKeepsClearCenterAndPlacesBadgeAtBottomRight(t *testing.T) {
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-poster-corner", CallID: "call-poster-corner", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -272,7 +272,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 
 	// 1. 主窗激活卡片 -> 使用主窗工厂创建 chatWV #1。
 	tMain := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: false, WindowID: "main",
 		})
@@ -298,7 +298,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	// 2. 切到独立会话窗（通过 ToolCardReq.Popout/WindowID/NewWebView）：销毁旧 chatWV 并用弹出窗工厂重建 chatWV #2。
 	popFactory1 := makeSharedClosurePreviewFactory("pop-1", &popCalls)
 	tPop := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-1", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: true, WindowID: "session-win-1", NewWebView: popFactory1,
 		})
@@ -321,7 +321,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	var popCalls2 atomic.Int32
 	popFactory2 := makeSharedClosurePreviewFactory("pop-2", &popCalls2)
 	tPop2 := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-2", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: true, WindowID: "session-win-2", NewWebView: popFactory2,
 		})
@@ -351,7 +351,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	}
 	a.Overlays.RenderPane = popWinRec.EnsurePane()
 	tFallback := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-fb", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -377,7 +377,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	a.Overlays.RenderPane = nil
 	a.Panels.SessionWindows = nil
 	tBackMain := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: false, WindowID: "main",
 		})

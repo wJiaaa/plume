@@ -16,10 +16,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/oauth"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -318,36 +321,23 @@ func serverStateLabel(st mcp.ServerStatus) string {
 	}
 }
 
+var (
+	loginReasonLabels = map[oauth.LoginReason]string{oauth.ReasonExpired: "授权已过期", oauth.ReasonScope: "需补充权限", oauth.ReasonIssuer: "需重新验证"}
+	hookStatusLabels  = map[hooks.RunStatus]string{hooks.RunStatusOK: "正常", hooks.RunStatusBlocked: "已阻断", hooks.RunStatusUntrusted: "未信任", hooks.RunStatusFailed: "失败", hooks.RunStatusTimeout: "超时", hooks.RunStatusAsync: "后台"}
+)
+
 func loginReasonText(r oauth.LoginReason) string {
-	switch r {
-	case oauth.ReasonExpired:
-		return "授权已过期"
-	case oauth.ReasonScope:
-		return "需补充权限"
-	case oauth.ReasonIssuer:
-		return "需重新验证"
-	default:
-		return "需要 OAuth 登录"
+	if lbl, ok := loginReasonLabels[r]; ok {
+		return lbl
 	}
+	return "需要 OAuth 登录"
 }
 
 func hookStatusLabel(st hooks.RunStatus) string {
-	switch st {
-	case hooks.RunStatusOK:
-		return "正常"
-	case hooks.RunStatusBlocked:
-		return "已阻断"
-	case hooks.RunStatusUntrusted:
-		return "未信任"
-	case hooks.RunStatusFailed:
-		return "失败"
-	case hooks.RunStatusTimeout:
-		return "超时"
-	case hooks.RunStatusAsync:
-		return "后台"
-	default:
-		return string(st)
+	if lbl, ok := hookStatusLabels[st]; ok {
+		return lbl
 	}
+	return string(st)
 }
 
 func shortPath(p string) string {
@@ -355,9 +345,7 @@ func shortPath(p string) string {
 	if clean == "" {
 		return ""
 	}
-	dir := filepath.Dir(clean)
-	base := filepath.Base(clean)
-	parent := filepath.Base(dir)
+	base, parent := filepath.Base(clean), filepath.Base(filepath.Dir(clean))
 	if parent == "." || parent == string(filepath.Separator) || parent == "" {
 		return base
 	}
@@ -376,4 +364,37 @@ func formatDurationMs(ms int64) string {
 		return strconv.FormatInt(ms, 10) + "ms"
 	}
 	return fmt.Sprintf("%.2fs", float64(ms)/1000)
+}
+
+func pickOr[T any](fn func() T, fallback T) T {
+	if fn != nil {
+		return fn()
+	}
+	return fallback
+}
+
+func (h HubHost) projects() []stateext.ProjectOption { return pickOr(h.ProjectsFunc, h.Projects) }
+func (h HubHost) skillResult() skills.SkillLoadResult {
+	return pickOr(h.SkillResultFunc, h.SkillResult)
+}
+func (h HubHost) connectors() []stateext.ConnectorItem { return pickOr(h.ConnectorsFunc, h.Connectors) }
+func (h HubHost) pluginSources() []coremarket.ResolvedPluginSource {
+	return pickOr(h.PluginSourcesFunc, h.PluginSources)
+}
+func (h HubHost) pluginMeta() map[string]stateext.InstalledPluginMeta {
+	return pickOr(h.PluginMetaFunc, h.PluginMeta)
+}
+func (h HubHost) stewardActiveID() string {
+	return pickOr(h.StewardActiveFunc, h.StewardActivePluginID)
+}
+func (h HubHost) stewardDisplayName() string {
+	return pickOr(h.StewardDisplayNameFunc, h.StewardDisplayName)
+}
+
+func liveLocaleLabel(explicit string, pick func(locales.Messages) string) func() string {
+	if strings.TrimSpace(explicit) != "" {
+		return func() string { return explicit }
+	}
+	c := ui.Current()
+	return func() string { return pick(locales.In(c.Locale())) }
 }

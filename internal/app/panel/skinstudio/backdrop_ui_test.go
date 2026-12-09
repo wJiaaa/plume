@@ -79,12 +79,14 @@ func TestSkinStudioBackdropCardAndLayerRender(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
-		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildBackdropLayer(app, h, p, "outer")
-			BuildBackdropLayer(app, h, p, "new_chat")
-			BuildBackdropLayer(app, h, p, "in_chat")
+		theme.With(p, func() {
+			ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildBackdropLayer(app, h, "outer")
+				BuildBackdropLayer(app, h, "new_chat")
+				BuildBackdropLayer(app, h, "in_chat")
+			})
+			BuildSkinStudioOverlay(app, h)
 		})
-		BuildSkinStudioOverlay(app, h, p)
 	}, 720, 680)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
@@ -190,7 +192,9 @@ func TestBackdropGenGuardAndApplyNilClearsCache(t *testing.T) {
 	syncHost := &Host{}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func() {
-		BuildBackdropLayer(syncApp, syncHost, p, "new_chat")
+		theme.With(p, func() {
+			BuildBackdropLayer(syncApp, syncHost, "new_chat")
+		})
 	}, 200, 200)
 	tester.Frame()
 	assertCleanSkinSignals(t, tester)

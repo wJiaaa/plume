@@ -90,7 +90,7 @@ func (a *ExternalUIAdapter) InterceptClosePanelTab(tabID int, kind string, confi
 }
 
 // BuildPanelTabOverlay 挂载外部插件面板关闭守卫的响应式原生确认对话框，遵循主题四红线与暗幕防误关契约。
-func (a *ExternalUIAdapter) BuildPanelTabOverlay(p theme.Palette, _ locales.Messages) {
+func (a *ExternalUIAdapter) BuildPanelTabOverlay(_ locales.Messages) {
 	if a == nil {
 		return
 	}
@@ -98,24 +98,25 @@ func (a *ExternalUIAdapter) BuildPanelTabOverlay(p theme.Palette, _ locales.Mess
 	ui.OnCleanup(a.promptNotif.Watch(ui.Current(), func() { ver.Set(a.promptNotif.Version()) }))
 	ui.DynamicOn(ver.Get, func(uint64) {
 		if prompt := a.closePrompt.Load(); prompt != nil {
-			a.renderPanelCloseOverlay(p, prompt)
+			a.renderPanelCloseOverlay(prompt)
 		}
 	})
 }
 
-func (a *ExternalUIAdapter) renderPanelCloseOverlay(p theme.Palette, prompt *panelClosePrompt) {
-	winSize := ui.Current().Size()
-	scrimAlpha, backdropAttr := theme.Lerp(0.40, 0.50, p.DarkMix), theme.DialogBackdropAttr(p.Reduced)
+func (a *ExternalUIAdapter) renderPanelCloseOverlay(prompt *panelClosePrompt) {
+	winSize, r := ui.Current().Size(), theme.Reader()
+	reducedFn := theme.ReducedOf(r)
 	dismiss := func() {
 		if a.closePrompt.CompareAndSwap(prompt, nil) {
 			a.promptNotif.Notify()
 		}
 	}
-
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("ext-panel-close-backdrop").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Background(s.RGBA(0, 0, 0, scrimAlpha)), backdropAttr,
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(s.RGBA(0, 0, 0, theme.Lerp(0.40, 0.50, cur.DarkMix))), theme.DialogBackdropAttr(cur.Reduced))
+			}),
 		)
 		backdrop.OnPress(func(down bool) {
 			if down {
@@ -123,24 +124,25 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlay(p theme.Palette, prompt *pan
 			}
 		})
 		ui.Box().Key("ext-panel-close-host").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Align(s.Center), s.Justify(s.Center), backdropAttr,
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return theme.DialogBackdropAttr(cur.Reduced) }),
 		).PassThrough(true).Children(func() {
 			card := ui.Column().Key("ext-panel-close-dialog").Style(
 				s.Width(func() s.Length { return s.Px(min(float32(380), max(float32(280), winSize.Get().Width-32))) }),
 				s.MaxHeight(func() s.Length { return s.Px(max(float32(180), winSize.Get().Height-32)) }),
-				s.Padding(theme.Space16), s.Gap(theme.Space12), s.Radius(p.RDialog),
-				s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
-				theme.DialogShadowAttr(p.DarkMix),
+				s.Padding(theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix))
+				}),
 			).Modal().Role(ui.RoleDialog).Label(prompt.title)
-			theme.AttachDialogEnterScale(card, p.Reduced)
+			theme.AttachDialogEnterScale(card, ui.Untrack(reducedFn))
 			card.OverlayShortcut(0, ui.KeyEscape, dismiss)
 			card.Children(func() {
-				ui.Text(prompt.title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-				ui.Text(prompt.message).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Text(prompt.title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Text(prompt.message).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				ui.Row().Key("ext-panel-close-actions").Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					buildCloseDialogBtn(p, "ext-panel-close-cancel", "取消", false, dismiss)
-					buildCloseDialogBtn(p, "ext-panel-close-confirm", "仍然关闭", true, func() {
+					buildCloseDialogBtn(r, "ext-panel-close-cancel", "取消", false, dismiss)
+					buildCloseDialogBtn(r, "ext-panel-close-confirm", "仍然关闭", true, func() {
 						dismiss()
 						if prompt.confirmClose != nil {
 							prompt.confirmClose()
@@ -152,23 +154,28 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlay(p theme.Palette, prompt *pan
 	})
 }
 
-func buildCloseDialogBtn(p theme.Palette, key, label string, danger bool, onClick func()) {
-	bg, hoverBg, fg, weight := p.Card, p.CardHover, p.Ink, theme.WeightRegular
+func buildCloseDialogBtn(r ui.Reader[theme.Palette], key, label string, danger bool, onClick func()) {
+	weight := theme.WeightRegular
 	if danger {
-		bg, hoverBg, fg, weight = p.Danger, p.Danger.Mix(s.RGB(0, 0, 0), 0.12), p.OnAccent, theme.WeightMedium
+		weight = theme.WeightMedium
 	}
-	attrs := []s.Attr{
-		s.Height(theme.HeightDefault), s.Padding(0, theme.Space12), s.Radius(p.RBtn),
-		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(bg), s.Hover(s.Background(hoverBg)),
-		theme.HoverAttr(p.Animating),
-	}
-	if !danger {
-		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(p.LineSoft))
-	}
-	btn := ui.ButtonBase().Key(key).Style(attrs...).Label(label)
+	btn := ui.ButtonBase().Key(key).Style(
+		s.Height(theme.HeightDefault), s.Padding(0, theme.Space12), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if danger {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Danger), s.Hover(s.Background(cur.Danger.Mix(s.RGB(0, 0, 0), 0.12))))
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.Hover(s.Background(cur.CardHover)), s.BorderWidth(1), s.BorderColor(cur.LineSoft))
+		}),
+		theme.HoverOf(r),
+	).Label(label)
 	btn.Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(weight), s.SingleLine(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			if danger {
+				return cur.OnAccent
+			}
+			return cur.Ink
+		})))
 	})
 	btn.OnClick(onClick)
 }
@@ -251,7 +258,7 @@ func (a *ExternalUIAdapter) MatchToolCard(req stateplugins.ToolCardReq) bool {
 }
 
 // BuildToolCard 渲染外部插件自定义工具调用 HTML 卡片，将 Input/Result/Details/Status 透传给 MountUI，挂载失败回退 BuildFallback。
-func (a *ExternalUIAdapter) BuildToolCard(p theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (a *ExternalUIAdapter) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
 	e, ok := a.matchToolCard(req.ToolName)
 	if !ok {
 		if req.BuildFallback != nil {
@@ -260,7 +267,7 @@ func (a *ExternalUIAdapter) BuildToolCard(p theme.Palette, _ locales.Messages, r
 		return
 	}
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), req.CallID)
-	a.mountExtraHTML(p, e, sid, uischema.SlotToolCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
+	a.mountExtraHTML(e, sid, uischema.SlotToolCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		buildToolCardContext(req), req.Width, 0, defaultCardHeight, req.BuildFallback)
 }
 
@@ -270,11 +277,11 @@ func (a *ExternalUIAdapter) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool
 }
 
 // BuildDeliveryRow 渲染外部插件自定义后台投递 HTML 卡片并透传初始上下文载荷。
-func (a *ExternalUIAdapter) BuildDeliveryRow(p theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (a *ExternalUIAdapter) BuildDeliveryRow(_ locales.Messages, req stateplugins.DeliveryRowReq) {
 	if entries := a.slotsByKind(pluginapi.UISlotAgentDelivery, ""); len(entries) > 0 {
 		e := entries[0]
 		sid := fmt.Sprintf("%s:%s:%d", externalSlotKey(e.PluginID, e.Slot.ID), req.SessionID, req.MessageSeq)
-		a.mountExtraHTML(p, e, sid, uischema.SlotAgentDelivery, req.SessionID, "", false, "", nil,
+		a.mountExtraHTML(e, sid, uischema.SlotAgentDelivery, req.SessionID, "", false, "", nil,
 			buildDeliveryRowContext(req), req.Width, 0, defaultCardHeight, nil)
 	}
 }
@@ -369,20 +376,8 @@ func buildDeliveryRowContext(req stateplugins.DeliveryRowReq) json.RawMessage {
 	return raw
 }
 
-func firstNodeSummaryText(nodes []uischema.Node) string {
-	for _, n := range nodes {
-		if t := firstNonEmptyStr(n.Text, n.Title, n.Label); t != "" {
-			return t
-		}
-		if sub := firstNodeSummaryText(n.Children); sub != "" {
-			return sub
-		}
-	}
-	return ""
-}
-
 // DecorateSidebarRow 将外部插件按会话 ID 发布的 session_mark 文档（ID 为 "row:<sessionID>" 或 Subtitle 等于 sessionID）映射为侧栏行装饰。
-func (a *ExternalUIAdapter) DecorateSidebarRow(req stateplugins.SidebarRowStyleReq, p theme.Palette, _ locales.Messages) stateplugins.SidebarRowDecoration {
+func (a *ExternalUIAdapter) DecorateSidebarRow(req stateplugins.SidebarRowStyleReq, _ locales.Messages) stateplugins.SidebarRowDecoration {
 	if req.SessionID == "" {
 		return stateplugins.SidebarRowDecoration{}
 	}
@@ -390,7 +385,7 @@ func (a *ExternalUIAdapter) DecorateSidebarRow(req stateplugins.SidebarRowStyleR
 		if s.Document.ID != "row:"+req.SessionID && strings.TrimSpace(s.Document.Subtitle) != req.SessionID {
 			continue
 		}
-		return buildExternalSidebarRowDecoration(s.Document, p)
+		return buildExternalSidebarRowDecoration(s.Document)
 	}
 	return stateplugins.SidebarRowDecoration{}
 }

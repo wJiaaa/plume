@@ -6,6 +6,7 @@ package image
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -55,13 +56,11 @@ func formatGalleryDayHeading(locale string, m locales.Messages, day, now time.Ti
 }
 
 func (p *Plugin) buildGalleryGrid(
-	pal theme.Palette,
 	m locales.Messages,
 	entries []domain.GalleryEntry,
 	idx domain.GalleryIndex,
 	narrow bool,
 	gridW float32,
-	reduced bool,
 ) {
 	sections := domain.GroupByLocalDay(entries)
 	targetH := galleryTargetW
@@ -69,13 +68,14 @@ func (p *Plugin) buildGalleryGrid(
 		targetH = galleryTargetN
 	}
 	c := ui.Current()
+	r := theme.Reader()
 	now := c.Now()
-	locale := c.Locale()
 	p.detailMotion.beginTileFrame()
 
 	ui.Column().Key("gallery-grid").Style(s.Width(s.Fill)).Children(func() {
 		for _, sec := range sections {
-			dayKey := sec.Day.Format("2006-01-02")
+			secDay := sec.Day
+			dayKey := secDay.Format("2006-01-02")
 			aspects := make([]float32, len(sec.Items))
 			for i, item := range sec.Items {
 				aspects[i] = domain.AspectOf(item.Record.Width, item.Record.Height, item.Record.AspectRatio)
@@ -88,11 +88,19 @@ func (p *Plugin) buildGalleryGrid(
 				ui.Row().Key("gallery-day-head-"+dayKey).Style(
 					s.Align(s.Baseline), s.Gap(8), s.Margin(0, 0, 10, 0),
 				).Children(func() {
-					ui.Text(formatGalleryDayHeading(locale, m, sec.Day, now)).Style(
-						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+					ui.Text(func() string {
+						loc := ""
+						if c != nil {
+							loc = c.Locale()
+						}
+						return formatGalleryDayHeading(loc, liveMessages(c, m), secDay, now)
+					}).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
 					ui.Text(strconv.Itoa(len(sec.Items))).Style(
-						s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.FontFeatures("tnum"),
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
 				})
 
@@ -106,7 +114,7 @@ func (p *Plugin) buildGalleryGrid(
 									continue
 								}
 								entry := sec.Items[placed.Index]
-								p.buildGalleryTile(pal, m, entry, placed.Width, placed.Height, idx.FamilySizes[entry.Record.MediaPath], reduced)
+								p.buildGalleryTile(m, entry, placed.Width, placed.Height, idx.FamilySizes[entry.Record.MediaPath])
 							}
 						})
 					}
@@ -117,13 +125,14 @@ func (p *Plugin) buildGalleryGrid(
 }
 
 func (p *Plugin) buildGalleryTile(
-	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
 	tileW, tileH float32,
 	familySize int,
-	reduced bool,
 ) {
+	c := ui.Current()
+	r := theme.Reader()
+	reducedFn := p.reduceMotionFn(r)
 	media := entry.Record.MediaPath
 	words := entryAskWords(entry.Record)
 	sessTitle := p.liveSessionTitle(entry.Record)
@@ -137,16 +146,18 @@ func (p *Plugin) buildGalleryTile(
 	}
 	tile = ui.ButtonBase().Key("gtile-"+media).Ref(&tile).Label(words).Style(
 		s.Width(tileW), s.Height(tileH), s.NoShrink(true),
-		s.Radius(pal.RBtn), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
-		s.Background(func() s.Color {
+		s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
+		s.Dynamic(func() s.Attr {
+			cur := r.Get()
+			bg := cur.Card
 			if hideForFlight() {
-				return s.Transparent
+				bg = s.Transparent
 			}
-			return pal.Card
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg))
 		}),
 	).OnHover(hoveredSig.Set)
-	tile.Draw(func(_ *ui.Painter, r ui.Rect) {
-		p.detailMotion.recordTileBounds(media, r)
+	tile.Draw(func(_ *ui.Painter, rect ui.Rect) {
+		p.detailMotion.recordTileBounds(media, rect)
 	})
 
 	isActive := func() bool {
@@ -160,7 +171,7 @@ func (p *Plugin) buildGalleryTile(
 	}, ui.Animation{
 		Duration: 260 * time.Millisecond,
 		Ease:     theme.EasePlumeOut,
-	}, p.reduceMotion)
+	}, reducedFn)
 
 	capAlpha := theme.AnimateToOrJump(func() float32 {
 		if isActive() {
@@ -171,7 +182,7 @@ func (p *Plugin) buildGalleryTile(
 		Duration:  140 * time.Millisecond,
 		Ease:      theme.EasePlumeOut,
 		NonMotion: true,
-	}, p.reduceMotion)
+	}, reducedFn)
 
 	tile.Children(func() {
 		ui.Show(func() bool { return !hideForFlight() }, func() {
@@ -188,11 +199,12 @@ func (p *Plugin) buildGalleryTile(
 			})
 
 			if familySize > 1 {
-				tip := m.GalleryChainTip(familySize)
-				ui.Row().Key("gtile-chip-"+media).Label(tip).Tooltip(tip).Style(
+				tipFn := func() string { return liveMessages(c, m).GalleryChainTip(familySize) }
+				ui.Row().Key("gtile-chip-"+media).Label(tipFn).Tooltip(tipFn).Style(
 					s.Position(s.Absolute), s.Top(8), s.Left(8), s.Height(20),
-					s.Padding(0, 7), s.Radius(pal.RCard), s.Background(s.RGBA(0, 0, 0, 0.42)),
+					s.Padding(0, 7), s.Background(s.RGBA(0, 0, 0, 0.42)),
 					s.Align(s.Center), s.Gap(3),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) }),
 				).Children(func() {
 					ui.Icon(icons.Layers).Style(s.Width(11), s.Height(11), s.TextColor(whiteText))
 					ui.Text(strconv.Itoa(familySize)).Style(
@@ -211,8 +223,8 @@ func (p *Plugin) buildGalleryTile(
 						return s.Transform{Y: (1 - capAlpha.Get()) * 4}
 					}),
 				).IgnoreInput(true)
-				capBox.Draw(func(painter *ui.Painter, r ui.Rect) {
-					painter.FillGradient(r, ui.LinearGradient{
+				capBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
+					painter.FillGradient(rect, ui.LinearGradient{
 						Angle: 180,
 						From:  s.Transparent,
 						To:    s.RGBA(0, 0, 0, 0.62),
@@ -242,6 +254,86 @@ func (p *Plugin) buildGalleryTile(
 		if ctx := ui.Current(); ctx != nil {
 			curNow = ctx.Now()
 		}
-		p.openGalleryMediaFrom(media, rect, pal.RBtn, curNow, p.reduceMotion())
+		p.openGalleryMediaFrom(media, rect, r.Peek().RBtn, curNow, ui.Untrack(reducedFn))
 	})
+}
+
+func (p *Plugin) buildGalleryEmptyState(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
+	ui.Column().Key("gallery-empty").Style(
+		s.Width(s.Fill), s.Padding(112, 0), s.Align(s.Center), s.Gap(8),
+	).Children(func() {
+		ui.Icon(icons.Images).Style(
+			s.Width(28), s.Height(28), s.Margin(0, 0, 8, 0),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		)
+		ui.Text(func() string { return liveMessages(c, m).GalleryEmptyTitle() }).Style(
+			s.FontSize(theme.FontBody), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		)
+		ui.Text(func() string { return liveMessages(c, m).GalleryEmptyBody() }).Style(
+			s.MaxWidth(360), s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+	})
+}
+
+func (p *Plugin) buildGalleryNoMatchState(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
+	ui.Column().Key("gallery-no-match").Style(
+		s.Width(s.Fill), s.Padding(96, 0), s.Align(s.Center),
+	).Children(func() {
+		ui.Text(func() string { return liveMessages(c, m).GalleryNoMatch() }).Style(
+			s.FontSize(theme.FontControl), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+	})
+}
+
+func isGalleryZhLocale(locale string) bool {
+	low := strings.ToLower(strings.TrimSpace(locale))
+	return low == "" || strings.HasPrefix(low, "zh")
+}
+
+func containStageBox(spaceW, spaceH, aspect float32, naturalW int) (float32, float32) {
+	if spaceW <= 0 || spaceH <= 0 {
+		return 0, 0
+	}
+	if aspect <= 0 {
+		aspect = 1
+	}
+	w := min(spaceW, spaceH*aspect)
+	if naturalW > 0 {
+		w = min(w, float32(naturalW))
+	}
+	w = max(float32(0), w)
+	return w, w / aspect
+}
+
+func (p *Plugin) resolvedPanelWidth(availW float32) (curW, maxW float32) {
+	if p.panelWidth <= 0 {
+		if saved := p.Store().PanelWidth(); saved >= galleryPanelMinW && saved <= galleryPanelMaxW {
+			p.panelWidth = saved
+		} else {
+			p.panelWidth = galleryPanelDefaultW
+		}
+	}
+	maxW = galleryPanelMaxW
+	if availW > 0 {
+		maxW = min(galleryPanelMaxW, max(galleryPanelMinW, availW*0.48))
+	}
+	return min(max(p.panelWidth, galleryPanelMinW), maxW), maxW
+}
+
+func formatGalleryWhen(locale string, ts time.Time) string {
+	if ts.IsZero() {
+		return ""
+	}
+	local := ts.In(time.Local)
+	if isGalleryZhLocale(locale) {
+		return fmt.Sprintf("%d月%d日 %s", int(local.Month()), local.Day(), local.Format("15:04"))
+	}
+	return local.Format("Jan 2, 15:04")
 }

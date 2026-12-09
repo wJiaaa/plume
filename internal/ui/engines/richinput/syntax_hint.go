@@ -223,15 +223,54 @@ func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontS
 	}
 }
 
+// LiveComposerTheme 返回使用 MyGo 1.0 s.Palette.* 令牌的 richtext.Theme，
+// 让光标、选区、代码块底色、引用竖线与标题色在零重建切换主题与 Oklab 渐变期间实时重绘。
+func LiveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
+	if fontSize <= 0 {
+		fontSize = defaultFontSize
+	}
+	if codeFont == "" {
+		codeFont = "monospace"
+	}
+	codeSize := float32(0.90)
+	if codeFontSize > 0 {
+		codeSize = codeFontSize / fontSize
+	}
+	sp := s.Palette
+	h1 := richtext.HeadingStyle{Size: (fontSize + 4) / fontSize, Weight: 600, Color: sp.Text, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
+	h2 := richtext.HeadingStyle{Size: (fontSize + 2) / fontSize, Weight: 600, Color: sp.Text, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
+	h3 := richtext.HeadingStyle{Size: 1.0, Weight: 600, Color: sp.Text, Top: 0.04, Bottom: 0.03, LineHeight: 1.3}
+	return &richtext.Theme{
+		Text:                sp.Text,
+		Muted:               sp.TextMuted,
+		Link:                sp.Accent,
+		Caret:               sp.Text,
+		Selection:           sp.Selection,
+		CodeFont:            codeFont,
+		CodeSize:            codeSize,
+		Code:                sp.Text,
+		CodeBackground:      sp.SurfaceHover,
+		CodeBlockBackground: sp.Text.Alpha(0.045),
+		CodeBlockRadius:     0.43,
+		CodeBlockPadding:    [2]float32{0.57, 0.28},
+		Headings:            [6]richtext.HeadingStyle{h1, h2, h3, h3, h3, h3},
+		Indent:              1.3,
+		Marker:              sp.TextMuted,
+		Checkbox:            sp.Accent,
+		Checkmark:           sp.AccentText,
+		QuoteBar:            sp.Border,
+		QuoteText:           sp.TextMuted,
+		QuoteBarWidth:       2,
+		ParagraphSpacing:    0,
+	}
+}
+
 func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Signal[bool], initPal, p theme.Palette, codeFont string, matcher TokenMatcher, paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
 	if len(spans) == 0 {
 		syncIMEComposingFromEmptyDoc(c, composingSig, paraIndex, doc, "")
 		return spans
 	}
 	spans = normalizeChipObjectSpans(spans)
-	if pStyle.CodeBlock {
-		return spans
-	}
 	objText := string(richtext.ObjectReplacement)
 	for i := range spans {
 		rs := s.Resolve(spans[i].Style)
@@ -239,6 +278,10 @@ func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Si
 		bg := rs.Background()
 		var extras []s.Attr
 		switch {
+		case pStyle.CodeBlock && spans[i].Text != objText:
+			if !col.IsSet() || col == initPal.Ink {
+				extras = append(extras, s.TextColor(p.Ink))
+			}
 		case rs.Strikethrough() && (!col.IsSet() || col == initPal.Ink):
 			extras = append(extras, s.TextColor(p.InkMuted))
 		case !col.IsSet() && spans[i].Text != objText:
@@ -260,6 +303,9 @@ func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Si
 		if len(extras) > 0 {
 			spans[i].Style = s.Of(append([]s.Attr{spans[i].Style}, extras...)...)
 		}
+	}
+	if pStyle.CodeBlock {
+		return spans
 	}
 	var sb strings.Builder
 	for _, sp := range spans {

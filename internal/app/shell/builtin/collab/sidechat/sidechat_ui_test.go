@@ -247,7 +247,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 				if tabID == 0 {
 					return
 				}
-				h.plugin.BuildPanelBody(p, m, stateplugins.PanelBodyReq{
+				h.plugin.BuildPanelBody(m, stateplugins.PanelBodyReq{
 					TabID:     tabID,
 					Kind:      sidechatdomain.PanelKind,
 					SessionID: h.parent.ID,
@@ -257,7 +257,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 					Shown:     shown,
 				})
 			})
-			h.plugin.BuildPanelTabOverlay(p, m)
+			h.plugin.BuildPanelTabOverlay(m)
 		})
 	}, 360, 640)
 	tester.SetLocale("zh-Hans")

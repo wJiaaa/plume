@@ -214,7 +214,7 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		pl.BuildWorktreeComposerBar(p, "s-err")
+		pl.BuildWorktreeComposerBar("s-err")
 	}, 640, 480)
 	drainUI()
 	tester.Frame()
@@ -246,7 +246,7 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	})
 	chipTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		pl.BuildWorktreeComposerBar(p, "s-1")
+		pl.BuildWorktreeComposerBar("s-1")
 	}, 640, 480)
 	drainUI()
 	chipTester.Frame()
@@ -306,8 +306,8 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	setTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		m := locales.In(ui.Current().Locale())
-		pl.BuildSettingsBody(p, m)
-		pl.BuildSettingsOverlays(p, m)
+		pl.BuildSettingsBody(m)
+		pl.BuildSettingsOverlays(m)
 	}, 720, 680)
 	drainUI()
 	setTester.Frame()
@@ -490,9 +490,9 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 			a.Overlays.RenderPane = leftPane
-			pl.BuildWorktreeComposerBar(p, "s-left")
+			pl.BuildWorktreeComposerBar("s-left")
 			a.Overlays.RenderPane = rightPane
-			pl.BuildWorktreeComposerBar(p, "s-right")
+			pl.BuildWorktreeComposerBar("s-right")
 			a.Overlays.RenderPane = nil
 		})
 	}, 800, 320)

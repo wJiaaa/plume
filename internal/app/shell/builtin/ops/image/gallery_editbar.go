@@ -21,35 +21,47 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type editActionMode uint8
+
+const (
+	editModeDisabled editActionMode = iota
+	editModeReady
+	editModeRunning
+)
+
 func (p *Plugin) buildGalleryEditBar(
-	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
-	reduced bool,
 ) {
+	c := ui.Current()
+	r := theme.Reader()
+	reducedFn := p.reduceMotionFn(r)
 	placeholderFn := func() string {
 		_ = p.markedRev.Get()
+		lm := liveMessages(c, m)
 		if len(p.markedPNG) > 0 {
-			return m.GalleryEditMarkedPlaceholder()
+			return lm.GalleryEditMarkedPlaceholder()
 		}
-		return m.GalleryEditPlaceholder()
+		return lm.GalleryEditPlaceholder()
 	}
 
 	ui.Row().Key("gallery-editbar").Style(
 		s.Width(s.Fill), s.MaxWidth(600), s.Padding(6, 6, 6, 8), s.Gap(6),
-		s.Align(s.Center), s.Radius(pal.RCard), s.Background(pal.Card),
-		s.BorderWidth(1), s.BorderColor(pal.Line),
+		s.Align(s.Center), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
+		}),
 	).Children(func() {
-		action.IconButton(pal, action.IconSpec{
-			Key:        "gallery-annotate",
-			Icon:       icons.PenLine,
-			Size:       theme.HeightMD,
-			IconSize:   16,
-			Tone:       action.IconToneMuted,
-			ShrinkZero: true,
-			Label:      m.GalleryAnnotate(),
-			Tooltip:    m.GalleryAnnotate(),
-			OnClick:    func() { p.openGalleryAnnotate(entry) },
+		action.IconButton(action.IconSpec{
+			Key:         "gallery-annotate",
+			Icon:        icons.PenLine,
+			Size:        theme.HeightMD,
+			IconSize:    16,
+			Tone:        action.IconToneMuted,
+			ShrinkZero:  true,
+			LabelFunc:   func() string { return liveMessages(c, m).GalleryAnnotate() },
+			TooltipFunc: func() string { return liveMessages(c, m).GalleryAnnotate() },
+			OnClick:     func() { p.openGalleryAnnotate(entry) },
 		})
 
 		ui.Show(func() bool {
@@ -58,12 +70,12 @@ func (p *Plugin) buildGalleryEditBar(
 		}, func() {
 			ui.Box().Key("gallery-marked-wrap").Style(s.Width(32), s.Height(32), s.NoShrink(true)).Children(func() {
 				ui.Box().Key("gallery-marked-img").Style(
-					s.Width(32), s.Height(32), s.Radius(pal.RBtn),
-					s.BorderWidth(1), s.BorderColor(pal.Line),
-					s.Background(pal.Elevated), s.Overflow(s.Clip),
+					s.Width(32), s.Height(32), s.BorderWidth(1), s.Overflow(s.Clip),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line), s.Background(cur.Elevated))
+					}),
 				).Children(func() {
-					ui.Dynamic(func() {
-						_ = p.markedRev.Get()
+					ui.DynamicOn(p.markedRev.Get, func(uint64) {
 						if p.markedBmp != nil {
 							ui.Image(p.markedBmp).Fit(ui.Cover).Style(
 								s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
@@ -74,38 +86,46 @@ func (p *Plugin) buildGalleryEditBar(
 							s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 							s.Align(s.Center), s.Justify(s.Center),
 						).Children(func() {
-							ui.Icon(icons.Images).Style(s.Width(14), s.Height(14), s.TextColor(pal.InkFaint))
+							ui.Icon(icons.Images).Style(
+								s.Width(14), s.Height(14),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+							)
 						})
 					})
 				})
+				unmarkTip := func() string { return liveMessages(c, m).GalleryUnmark() }
 				unmark := ui.ButtonBase().Key("gallery-unmark").
-					Label(m.GalleryUnmark()).Tooltip(m.GalleryUnmark()).
+					Label(unmarkTip).Tooltip(unmarkTip).
 					Style(
 						s.Position(s.Absolute), s.Top(-6), s.Right(-6),
-						s.Width(16), s.Height(16), s.Radius(8), s.Background(pal.Ink),
+						s.Width(16), s.Height(16), s.Radius(8),
+						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 					)
 				unmark.Children(func() {
-					ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(pal.Shell))
+					ui.Icon(icons.Close).Style(
+						s.Width(10), s.Height(10),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+					)
 				})
 				unmark.OnClick(p.clearMarkedImage)
 			})
 		})
 
-		editFocusSig := ui.NewSignal(false)
 		inp := ui.TextInputBase(p.editDraftSig).Placeholder(placeholderFn).
 			OnChange(func() { p.editDraft = p.editDraftSig.Peek() })
 		inp.Key("gallery-edit-words").Ref(&p.editEl).
 			Label(placeholderFn).
-			FocusBind(editFocusSig, true).
+			FocusBind(p.editFocusedSig, true).
 			Style(
-				s.Grow(1), s.MinWidth(0), s.Padding(0, 6),
-				s.FontSize(theme.FontBody), s.TextColor(pal.Ink), s.PlaceholderColor(pal.InkFaint),
+				s.Grow(1), s.MinWidth(0), s.Padding(0, 6), s.FontSize(theme.FontBody),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		inp.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				editFocusSig.Set(false)
+				p.editFocusedSig.Set(false)
 				if p.detailBackEl.Valid() {
 					p.detailBackEl.Focus()
 				}
@@ -117,7 +137,7 @@ func (p *Plugin) buildGalleryEditBar(
 				if strings.TrimSpace(words) == "" && len(p.markedPNG) == 0 {
 					return true
 				}
-				if p.submitGalleryEdit(m, entry, words) {
+				if p.submitGalleryEdit(peekMessages(c, m), entry, words) {
 					k.SetText("")
 					p.setEditDraft("")
 				}
@@ -126,56 +146,80 @@ func (p *Plugin) buildGalleryEditBar(
 			return false
 		})
 
-		ui.Dynamic(func() {
+		modeFn := func() editActionMode {
 			_ = p.runningRev.Get()
 			_ = p.markedRev.Get()
-			draft := p.editDraftSig.Get()
-			running := p.isSessionRunning(entry.Record.SessionID)
-			ready := strings.TrimSpace(draft) != "" || len(p.markedPNG) > 0
-
-			switch {
-			case running:
+			if p.isSessionRunning(entry.Record.SessionID) {
+				return editModeRunning
+			}
+			if strings.TrimSpace(p.editDraftSig.Get()) != "" || len(p.markedPNG) > 0 {
+				return editModeReady
+			}
+			return editModeDisabled
+		}
+		ui.DynamicOn(modeFn, func(mode editActionMode) {
+			initReduced := ui.Untrack(reducedFn)
+			switch mode {
+			case editModeRunning:
+				stopLbl := func() string { return liveMessages(c, m).CommonStop() }
 				actBtn := ui.ButtonBase().Key("gallery-edit-action").Group().
-					Label(m.CommonStop()).Tooltip(m.CommonStop()).
+					Label(stopLbl).Tooltip(stopLbl).
 					Style(
-						s.Width(28), s.Height(28), s.Radius(pal.RBtn), s.NoShrink(true),
+						s.Width(28), s.Height(28), s.NoShrink(true),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-						s.Background(pal.Elevated), s.Hover(s.Background(pal.CardHover)),
-						theme.HoverAttr(pal.Animating),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RBtn), s.Background(cur.Elevated),
+								s.Hover(s.Background(cur.CardHover)), s.TextColor(cur.Ink),
+							)
+						}),
+						theme.HoverOf(r),
 					)
 				actBtn.Children(func() {
-					action.AnimatedIconGroup("gallery-edit-stop-ic", icons.Stop, 18, pal.Ink, reduced)
+					action.AnimatedIconGroup("gallery-edit-stop-ic", icons.Stop, 18, s.Color{}, initReduced)
 				})
 				actBtn.OnClick(func() {
 					if p.shellHost.StopSession != nil && strings.TrimSpace(entry.Record.SessionID) != "" {
 						p.shellHost.StopSession(entry.Record.SessionID)
 					}
 				})
-			case ready:
+			case editModeReady:
+				sendLbl := func() string { return liveMessages(c, m).GalleryEditSend() }
 				actBtn := ui.ButtonBase().Key("gallery-edit-action").Group().
-					Label(m.GalleryEditSend()).Tooltip(m.GalleryEditSend()).
+					Label(sendLbl).Tooltip(sendLbl).
 					Style(
-						s.Width(28), s.Height(28), s.Radius(pal.RBtn), s.NoShrink(true),
+						s.Width(28), s.Height(28), s.NoShrink(true),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-						s.Background(pal.Ink), s.Hover(s.Background(pal.Ink.Alpha(0.80))),
-						theme.HoverAttr(pal.Animating),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RBtn), s.Background(cur.Ink),
+								s.Hover(s.Background(cur.Ink.Alpha(0.80))), s.TextColor(cur.Shell),
+							)
+						}),
+						theme.HoverOf(r),
 					)
 				actBtn.Children(func() {
-					action.AnimatedIconGroup("gallery-edit-send-ic", icons.Send, 15, pal.Shell, reduced)
+					action.AnimatedIconGroup("gallery-edit-send-ic", icons.Send, 15, s.Color{}, initReduced)
 				})
 				actBtn.OnClick(func() {
-					p.submitGalleryEdit(m, entry, p.editDraft)
+					p.submitGalleryEdit(peekMessages(c, m), entry, p.editDraft)
 				})
 			default:
+				sendLbl := func() string { return liveMessages(c, m).GalleryEditSend() }
 				actBtn := ui.ButtonBase().Key("gallery-edit-action").Disabled(true).
-					Label(m.GalleryEditSend()).Tooltip(m.GalleryEditSend()).
+					Label(sendLbl).Tooltip(sendLbl).
 					Style(
-						s.Width(28), s.Height(28), s.Radius(pal.RBtn), s.NoShrink(true),
+						s.Width(28), s.Height(28), s.NoShrink(true),
 						s.Align(s.Center), s.Justify(s.Center),
-						s.Background(pal.CardHover.Alpha(0.70)),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.CardHover.Alpha(0.70)))
+						}),
 					)
 				actBtn.Children(func() {
-					ui.Icon(icons.Send).Style(s.Width(15), s.Height(15), s.TextColor(pal.InkFaint))
+					ui.Icon(icons.Send).Style(
+						s.Width(15), s.Height(15),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					)
 				})
 			}
 		})
@@ -294,24 +338,6 @@ func (p *Plugin) prepareGalleryEditAttachment(m locales.Messages, entry domain.G
 	return media, full, galleryMediaMIME(media, entry.Record.MediaType), true
 }
 
-func (p *Plugin) galleryTargetSessionExists(sid string) bool {
-	if sid == "" {
-		return false
-	}
-	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil && len(p.app.Sessions) > 0 {
-		if _, ok := p.app.FindSession(sid); ok {
-			return true
-		}
-		if p.app.Views != nil {
-			if _, ok := p.app.Views[sid]; ok {
-				return true
-			}
-		}
-		return false
-	}
-	return true
-}
-
 func (p *Plugin) sessionHasNonEmptyDraft(sid string) bool {
 	if p.app == nil || sid == "" {
 		return false
@@ -349,20 +375,4 @@ func (p *Plugin) sessionHasNonEmptyDraft(sid string) bool {
 		}
 	}
 	return false
-}
-
-func galleryMediaMIME(mediaPath, hint string) string {
-	if h := strings.TrimSpace(hint); h != "" {
-		return h
-	}
-	switch strings.ToLower(filepath.Ext(mediaPath)) {
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".webp":
-		return "image/webp"
-	case ".gif":
-		return "image/gif"
-	default:
-		return "image/png"
-	}
 }

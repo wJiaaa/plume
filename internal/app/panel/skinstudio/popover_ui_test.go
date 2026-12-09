@@ -54,7 +54,7 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 					s.Width(48), s.NoShrink(true), s.Height(s.Fill),
 					s.Align(s.Center), s.Justify(s.End), s.Padding(0, 0, 48, 0),
 				).Children(func() {
-					btn := kit.IconButton(p, kit.IconButtonSpec{
+					btn := kit.IconButton(kit.IconButtonSpec{
 						Key:       "rail-skin-studio",
 						Icon:      icons.Palette,
 						Label:     m.SkinStudioTitle(),
@@ -75,8 +75,8 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 					ui.Text("主对话舞台预览区").Style(s.FontSize(15), s.TextColor(p.Ink))
 				})
 			})
-			BuildSkinStudioQuickPopover(app, h, p)
-			BuildSkinStudioOverlay(app, h, p)
+			BuildSkinStudioQuickPopover(app, h)
+			BuildSkinStudioOverlay(app, h)
 		})
 	}, 900, 620, ui.TesterOptions{
 		Preferences:  ui.Preferences{ReduceMotion: true},

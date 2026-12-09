@@ -137,10 +137,10 @@ func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 			h.app.Overlays.LastWinW = w
 			ui.Column().Key("ui-test-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Row().Key("ui-test-top").Style(s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill)).Children(func() {
-					h.plugin.BuildStageTopRow(p, w, hh-kit.MainToolbarHeight, 10, 10, nil)
+					h.plugin.BuildStageTopRow(w, hh-kit.MainToolbarHeight, 10, 10, nil)
 				})
 				ui.Row().Key("ui-test-body").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-					h.plugin.BuildStageBody(p, w, hh-kit.MainToolbarHeight, func(req stateplugins.PaneRenderReq) {
+					h.plugin.BuildStageBody(w, hh-kit.MainToolbarHeight, func(req stateplugins.PaneRenderReq) {
 						lastReqs[req.PaneID] = req
 						mounts[req.PaneID]++
 						ui.Box().Key("body-content-"+req.PaneID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Accent)).Children(func() {
@@ -233,7 +233,7 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 		sz := ui.Untrack(ui.Current().Size().Get)
 		w, hh := sz.Width, sz.Height
 		h.app.Overlays.LastWinW = w
-		h.plugin.BuildStageBody(p, w, hh, func(req stateplugins.PaneRenderReq) {
+		h.plugin.BuildStageBody(w, hh, func(req stateplugins.PaneRenderReq) {
 			ui.Box().Key("drag-pane-"+req.PaneID).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 	}, 1200, 720)
@@ -348,10 +348,10 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 		p.Reduced = true
 		ui.Column().Key("deg-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Row().Key("deg-top").Style(s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill)).Children(func() {
-				lastTopRendered = h.plugin.BuildStageTopRow(p, 1200, 600, 10, 10, nil)
+				lastTopRendered = h.plugin.BuildStageTopRow(1200, 600, 10, 10, nil)
 			})
 			ui.Row().Key("deg-body-row").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				h.plugin.BuildStageBody(p, 1200, 600, func(req stateplugins.PaneRenderReq) {
+				h.plugin.BuildStageBody(1200, 600, func(req stateplugins.PaneRenderReq) {
 					ui.Box().Key("deg-body-"+req.PaneID).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 						ui.Text("DegBody:" + req.SessionID)
 					})

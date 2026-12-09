@@ -164,7 +164,7 @@ func TestPerfDragResizePreservesReadingAnchorAndSmoothWrap(t *testing.T) {
 	}
 
 	// 将右侧预览滚动到中段，锁定当前顶部可见章节。
-	panelRect := h.app.Panels.PanelRect
+	panelRect := h.panelRect()
 	previewPt := ui.Point{X: panelRect.X + panelRect.W*0.5, Y: panelRect.Y + panelRect.H*0.5}
 	for i := 0; i < 18; i++ {
 		h.tester.Scroll(previewPt, 0, 110)
@@ -194,7 +194,7 @@ func TestPerfDragResizePreservesReadingAnchorAndSmoothWrap(t *testing.T) {
 		h.tester.MoveTo(ui.Point{X: startX + dx, Y: dragY})
 		h.drain()
 		h.tester.Frame()
-		curPanel := h.app.Panels.PanelRect
+		curPanel := h.panelRect()
 		r, ok := h.tester.Find(anchorHeading)
 		if !ok {
 			t.Fatalf("拖拽 dx=%.0f 后阅读锚点 %q 飞出视口", dx, anchorHeading)
@@ -249,6 +249,12 @@ func TestPerf120FPSBudgetsGate(t *testing.T) {
 	}
 	if pDrift > 28 || cDrift > 28 {
 		t.Fatalf("重负载拖拽期间阅读锚点漂移超 1 行高度 (<=28px): previewDrift=%.1fpx chatDrift=%.1fpx", pDrift, cDrift)
+	}
+
+	themeStats := runThemeTransition190msZeroRebuild(t)
+	t.Logf("ThemeTransition190msZeroRebuild: avg=%.2fms p50=%.2fms p95=%.2fms max=%.2fms", themeStats.avgMS, themeStats.p50MS, themeStats.p95MS, themeStats.maxMS)
+	if strict && (themeStats.p95MS >= 8.0 || themeStats.maxMS >= 16.67) {
+		t.Fatalf("190ms 主题渐变零重建帧耗时超标 (目标 p95<8ms, max<16.67ms): %+v", themeStats)
 	}
 	_ = state.MediaThumbCardMax
 }

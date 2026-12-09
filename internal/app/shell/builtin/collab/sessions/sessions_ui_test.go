@@ -214,7 +214,7 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 			ui.Box().Key("sent-row-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
 			).Children(func() {
-				h.plugin.BuildToolCard(pal, m, cur)
+				h.plugin.BuildToolCard(m, cur)
 			})
 		})
 	}, 640, 260)
@@ -361,7 +361,7 @@ func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 			ui.Box().Key("settings-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
 			).Children(func() {
-				h.plugin.BuildSettingsBody(pal, locales.In(locSig.Get()))
+				h.plugin.BuildSettingsBody(locales.In(locSig.Get()))
 			})
 		})
 	}, 680, 420)

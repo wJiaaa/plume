@@ -144,6 +144,19 @@ func modelLowerName(m state.ComposerModel) string {
 	return strings.ToLower(strings.TrimSpace(m.Name))
 }
 
+func normalizeModelSearch(str string) string {
+	str = strings.ToLower(strings.TrimSpace(str))
+	var b strings.Builder
+	b.Grow(len(str))
+	for _, r := range str {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func clampModelMenuActive(active, count int) int {
 	if count <= 0 {
 		return -1

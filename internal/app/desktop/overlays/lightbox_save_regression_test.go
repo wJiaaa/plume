@@ -20,7 +20,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 func assertReactiveClean(t *testing.T, tt *ui.Tester) {
@@ -69,11 +68,9 @@ func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 	}
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "shot.png", Path: att.MediaPath}}, 0)
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			(&view{App: a}).buildImageLightbox(p)
+			(&view{App: a}).buildImageLightbox()
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
@@ -187,10 +184,8 @@ func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = true
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
-			(&view{App: a}).buildImageLightbox(p)
+			(&view{App: a}).buildImageLightbox()
 		})
 	}, 1000, 700)
 	tester.SetLocale("zh-Hans")

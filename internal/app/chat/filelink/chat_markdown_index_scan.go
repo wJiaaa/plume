@@ -277,23 +277,40 @@ func addContextWaiter(waiters *map[*ui.Context]struct{}, ctx *ui.Context) {
 }
 
 // RevisionFor 返回指定窗口上下文的响应式索引修订号；无上下文时退回原子快照。
+// 采用活跃引用计数回收冷条目，严禁清表误杀仍在监听的主窗信号。
 func (s *WorkspaceIndexStore) RevisionFor(ctx *ui.Context) uint64 {
 	if ctx == nil {
 		return s.Revision.Load()
 	}
 	s.Mu.Lock()
 	if s.revSigs == nil {
-		s.revSigs = map[*ui.Context]*ui.Signal[uint64]{}
+		s.revSigs = map[*ui.Context]*revSigEntry{}
 	}
-	sig := s.revSigs[ctx]
-	if sig == nil {
+	entry := s.revSigs[ctx]
+	if entry == nil {
 		if len(s.revSigs) >= 64 {
-			clear(s.revSigs)
+			for k, v := range s.revSigs {
+				if v.refs <= 0 {
+					delete(s.revSigs, k)
+				}
+			}
 		}
-		sig = ui.NewSignal(s.Revision.Load())
-		s.revSigs[ctx] = sig
+		entry = &revSigEntry{sig: ui.NewSignal(s.Revision.Load())}
+		s.revSigs[ctx] = entry
 	}
+	entry.refs++
+	sig := entry.sig
 	s.Mu.Unlock()
+	ui.OnCleanup(func() {
+		s.Mu.Lock()
+		if entry.refs > 0 {
+			entry.refs--
+		}
+		if entry.refs <= 0 && len(s.revSigs) > 64 && s.revSigs[ctx] == entry {
+			delete(s.revSigs, ctx)
+		}
+		s.Mu.Unlock()
+	})
 	return sig.Get()
 }
 
@@ -310,14 +327,18 @@ func (s *WorkspaceIndexStore) notifyWorkspaceWaiters(waiters map[*ui.Context]str
 			continue
 		}
 		seen[ctx] = struct{}{}
-		targets = append(targets, target{ctx: ctx, sig: s.revSigs[ctx]})
+		var sig *ui.Signal[uint64]
+		if entry := s.revSigs[ctx]; entry != nil {
+			sig = entry.sig
+		}
+		targets = append(targets, target{ctx: ctx, sig: sig})
 	}
-	for ctx, sig := range s.revSigs {
-		if ctx == nil {
+	for ctx, entry := range s.revSigs {
+		if ctx == nil || entry == nil {
 			continue
 		}
 		if _, ok := seen[ctx]; !ok {
-			targets = append(targets, target{ctx: ctx, sig: sig})
+			targets = append(targets, target{ctx: ctx, sig: entry.sig})
 		}
 	}
 	s.Mu.Unlock()

@@ -106,7 +106,7 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
-			BuildSidebar(a, h, p, 260, 1, 0)
+			BuildSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 360)
 	tester.SetLocale("zh-Hans")
@@ -156,7 +156,7 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(420), s.Height(60)).Children(func() {
-			BuildTopToolbarForPage(a, h, p, 12, 40, false, func() {
+			BuildTopToolbarForPage(a, h, 12, 40, false, func() {
 				ui.Text("PAGE-TOOLBAR-SLOT").Style(s.FontSize(12), s.TextColor(p.Ink))
 			})
 		})

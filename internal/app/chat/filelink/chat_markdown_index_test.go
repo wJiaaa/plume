@@ -1,11 +1,14 @@
 package filelink
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func pauseScans(t *testing.T, index *WorkspaceIndexStore) func() {
@@ -148,5 +151,63 @@ func TestInvalidateMidScanTriggersFollowupRescan(t *testing.T) {
 	}
 	if got := refreshCalls.Load(); got != 2 {
 		t.Fatalf("期望首轮扫描与自动补扫各回调一次，got=%d", got)
+	}
+}
+
+func TestRevisionForEvictsColdOnlyAndKeepsActiveSignal(t *testing.T) {
+	var index WorkspaceIndexStore
+	var activeCtx *ui.Context
+	var activeRev uint64
+
+	tt := ui.NewTester(func() {
+		activeCtx = ui.Current()
+		ui.Text(func() string {
+			activeRev = index.RevisionFor(activeCtx)
+			return fmt.Sprintf("rev=%d", activeRev)
+		})
+	}, 240, 80)
+	tt.Frame()
+
+	// 模拟 70 个瞬时窗口上下文已卸载（refs 归零），不应误杀活跃窗口的 revSig。
+	index.Mu.Lock()
+	for range 70 {
+		coldCtx := &ui.Context{}
+		index.revSigs[coldCtx] = &revSigEntry{sig: ui.NewSignal(uint64(0)), refs: 0}
+	}
+	index.Mu.Unlock()
+
+	// 触发一次新窗口加入以激活冷条目清理。
+	other := ui.NewTester(func() {
+		otherCtx := ui.Current()
+		ui.Text(func() string { return fmt.Sprintf("r=%d", index.RevisionFor(otherCtx)) })
+	}, 120, 40)
+	other.Frame()
+	other.Close()
+
+	index.Mu.Lock()
+	_, activeKept := index.revSigs[activeCtx]
+	mapLen := len(index.revSigs)
+	index.Mu.Unlock()
+	if !activeKept {
+		t.Fatal("冷条目淘汰误杀了仍在活跃监听的窗口 revSig")
+	}
+	if mapLen > 10 {
+		t.Fatalf("冷条目应已被淘汰回收，got mapLen=%d", mapLen)
+	}
+
+	nextRev := index.Revision.Add(1)
+	index.notifyWorkspaceWaiters(nil, nextRev)
+	tt.Frame()
+	if activeRev != nextRev {
+		t.Fatalf("活跃窗口应在通知后刷新修订号，got=%d want=%d", activeRev, nextRev)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects: %v", got)
 	}
 }

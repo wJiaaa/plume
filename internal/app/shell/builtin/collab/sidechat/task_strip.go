@@ -3,6 +3,7 @@ package sidechat
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -10,6 +11,7 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -72,18 +74,28 @@ func (p *Plugin) visibleChildTasks(childID string) []delivery.ChildTask {
 
 // buildTaskStrip 在侧边聊天转录与输入框之间渲染无边框、无底色的极简回执行（对齐 Electron TaskStrip.tsx）：
 // 仅保留最近 3 条已收场（完成/失败/随主会话中断）+ 全部排队/运行中任务，操作按钮仅在悬停时显露。
-func (p *Plugin) buildTaskStrip(pal theme.Palette, tr sideMessages, parentID, childID string) {
+func (p *Plugin) buildTaskStrip(m locales.Messages, parentID, childID string) {
 	if p.app == nil || p.app.RT.ChildTasks == nil || childID == "" {
 		return
 	}
+	r := theme.Reader()
+	readTr := readSideMessages(currentUIContext(), m)
 	revSig := p.mountUISignal()
-	ui.DynamicOn(func() [2]uint64 {
-		return [2]uint64{revSig.Get(), p.app.Signals.Watch(kit.DomainPanel)}
-	}, func([2]uint64) {
+	taskIDsMemo := ui.NewMemoFunc(func() []string {
+		_ = revSig.Get()
+		_ = p.app.Signals.Watch(kit.DomainPanel)
 		shown := p.visibleChildTasks(childID)
 		if len(shown) == 0 {
-			return
+			return nil
 		}
+		ids := make([]string, len(shown))
+		for i, tk := range shown {
+			ids[i] = tk.ID
+		}
+		return ids
+	}, slices.Equal)
+
+	ui.Show(func() bool { return len(taskIDsMemo.Get()) > 0 }, func() {
 		// 对齐 Electron side-chat.css `.plume-side-tasks-list`：窄栏铺满、宽栏按 ChatMaxWidth 居中，左右 8px、底 4px。
 		ui.Row().Key("sidechat-taskstrip-"+childID).Style(
 			s.Width(s.Fill), s.NoShrink(true), s.Justify(s.Center),
@@ -92,77 +104,129 @@ func (p *Plugin) buildTaskStrip(pal theme.Palette, tr sideMessages, parentID, ch
 				s.Grow(1), s.MinWidth(0), s.MaxWidth(p.app.ChatMaxWidth()),
 				s.Padding(0, theme.Space8, theme.Space4, theme.Space8), s.Gap(1),
 			).Children(func() {
-				for _, task := range shown {
-					p.buildTaskStripRow(pal, tr, parentID, task)
-				}
+				ui.For(taskIDsMemo, func(id string) string { return id }, func(taskID string) {
+					p.buildTaskStripRow(r, readTr, revSig, parentID, childID, taskID)
+				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildTaskStripRow(pal theme.Palette, tr sideMessages, parentID string, tk delivery.ChildTask) {
-	title := strings.TrimSpace(tk.Title)
-	if title == "" {
-		title = strings.TrimSpace(tk.Instruction)
+type taskStripSnap struct {
+	task  delivery.ChildTask
+	found bool
+}
+
+func (p *Plugin) findVisibleTask(childID, taskID string) (delivery.ChildTask, bool) {
+	for _, tk := range p.visibleChildTasks(childID) {
+		if tk.ID == taskID {
+			return tk, true
+		}
 	}
-	ic, icCol, statusText := taskRowLook(tk.Status, pal, tr)
-	tip := title + "\n\n" + statusText
-	if strings.TrimSpace(tk.Error) != "" {
-		tip += ": " + strings.TrimSpace(tk.Error)
+	return delivery.ChildTask{}, false
+}
+
+func (p *Plugin) buildTaskStripRow(r ui.Reader[theme.Palette], readTr func() sideMessages, revSig *ui.Signal[uint64], parentID, childID, taskID string) {
+	snapMemo := ui.NewMemo(func() taskStripSnap {
+		_ = revSig.Get()
+		_ = p.app.Signals.Watch(kit.DomainPanel)
+		tk, ok := p.findVisibleTask(childID, taskID)
+		return taskStripSnap{task: tk, found: ok}
+	})
+	titleFn := func() string {
+		tk := snapMemo.Get().task
+		if title := strings.TrimSpace(tk.Title); title != "" {
+			return title
+		}
+		return strings.TrimSpace(tk.Instruction)
+	}
+	tipFn := func() string {
+		tk := snapMemo.Get().task
+		_, _, stText := taskRowMeta(tk.Status, theme.Palette{}, readTr())
+		tip := titleFn() + "\n\n" + stText
+		if errStr := strings.TrimSpace(tk.Error); errStr != "" {
+			tip += ": " + errStr
+		}
+		return tip
 	}
 
-	row := ui.Row().Key("sidechat-task-row-"+tk.ID).Group().Style(
+	row := ui.Row().Key("sidechat-task-row-"+taskID).Group().Style(
 		s.Width(s.Fill), s.Align(s.Center),
-		s.Padding(theme.Space4, theme.Space6), s.Gap(theme.Space6), s.Radius(pal.RSM),
+		s.Padding(theme.Space4, theme.Space6), s.Gap(theme.Space6),
 		s.Background(s.Transparent),
-		s.Hover(s.Background(pal.CardHover)),
-	).Tooltip(tip)
-	pal.Hover(row)
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)))
+		}),
+		theme.HoverOf(r),
+	).Tooltip(tipFn)
 
 	row.Children(func() {
-		ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(icCol), s.NoShrink(true))
-		ui.Text(title).Style(
-			s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted),
+		ui.DynamicOn(func() delivery.ChildTaskStatus { return snapMemo.Get().task.Status }, func(st delivery.ChildTaskStatus) {
+			ic, _, _ := taskRowMeta(st, theme.Palette{}, sideMessages{})
+			ui.Icon(ic).Style(
+				s.Width(12), s.Height(12), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					_, col, _ := taskRowMeta(st, cur, sideMessages{})
+					return col
+				})),
+			)
+		})
+		ui.Text(titleFn).Style(
+			s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 
-		switch {
-		case tk.Status == delivery.ChildTaskQueued:
-			buildTaskHoverIconBtn(pal, "sidechat-task-runnow-"+tk.ID, icons.Play, tr.RunNowTaskTooltip(), func() {
-				p.runDispatchedTaskNow(parentID, tk)
+		ui.Show(func() bool { return snapMemo.Get().task.Status == delivery.ChildTaskQueued }, func() {
+			buildTaskHoverIconBtn(r, "sidechat-task-runnow-"+taskID, icons.Play, func() string { return readTr().RunNowTaskTooltip() }, func() {
+				if sn := snapMemo.Peek(); sn.found {
+					p.runDispatchedTaskNow(parentID, sn.task)
+				}
 			})
-			buildTaskHoverIconBtn(pal, "sidechat-task-withdraw-"+tk.ID, icons.Undo, tr.CancelTaskTooltip(), func() {
-				p.withdrawDispatchedTask(parentID, tk)
+			buildTaskHoverIconBtn(r, "sidechat-task-withdraw-"+taskID, icons.Undo, func() string { return readTr().CancelTaskTooltip() }, func() {
+				if sn := snapMemo.Peek(); sn.found {
+					p.withdrawDispatchedTask(parentID, sn.task)
+				}
 			})
-			buildTaskHoverIconBtn(pal, "sidechat-task-remove-"+tk.ID, icons.Close, tr.RemoveTaskTooltip(), func() {
-				p.cancelDispatchedTask(parentID, tk.ID)
-				p.dismissTask(tk.ID)
+			buildTaskHoverIconBtn(r, "sidechat-task-remove-"+taskID, icons.Close, func() string { return readTr().RemoveTaskTooltip() }, func() {
+				p.cancelDispatchedTask(parentID, taskID)
+				p.dismissTask(taskID)
 			})
-		case tk.Status == delivery.ChildTaskFailed || isInterruptedCancel(tk):
-			buildTaskHoverIconBtn(pal, "sidechat-task-retry-"+tk.ID, icons.RotateCcw, tr.RetryTaskTooltip(), func() {
-				p.retryDispatchedTask(parentID, tk)
+		})
+		ui.Show(func() bool {
+			tk := snapMemo.Get().task
+			return tk.Status == delivery.ChildTaskFailed || isInterruptedCancel(tk)
+		}, func() {
+			buildTaskHoverIconBtn(r, "sidechat-task-retry-"+taskID, icons.RotateCcw, func() string { return readTr().RetryTaskTooltip() }, func() {
+				if sn := snapMemo.Peek(); sn.found {
+					p.retryDispatchedTask(parentID, sn.task)
+				}
 			})
-			buildTaskHoverIconBtn(pal, "sidechat-task-dismiss-"+tk.ID, icons.Close, tr.RemoveTaskTooltip(), func() {
-				p.dismissTask(tk.ID)
+			buildTaskHoverIconBtn(r, "sidechat-task-dismiss-"+taskID, icons.Close, func() string { return readTr().RemoveTaskTooltip() }, func() {
+				p.dismissTask(taskID)
 			})
-		}
+		})
 	})
 }
 
-func buildTaskHoverIconBtn(pal theme.Palette, key string, icon *ui.SVG, label string, onClick func()) {
+func buildTaskHoverIconBtn(r ui.Reader[theme.Palette], key string, icon *ui.SVG, labelFn func() string, onClick func()) {
 	btn := ui.ButtonBase().Key(key).Style(
-		s.Width(18), s.Height(18), s.Radius(pal.RXS),
+		s.Width(18), s.Height(18),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(s.CursorPointer), s.NoShrink(true),
 		s.Background(s.Transparent), s.Opacity(0),
 		s.GroupHover(s.Opacity(1)),
 		s.GroupFocusWithin(s.Opacity(1)),
-		s.Hover(s.Background(pal.Elevated), s.Opacity(1)),
-		s.Focused(s.Background(pal.Elevated), s.Opacity(1)),
-	).Label(label).Tooltip(label)
-	pal.Hover(btn)
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RXS),
+				s.Hover(s.Background(cur.Elevated), s.Opacity(1)),
+				s.Focused(s.Background(cur.Elevated), s.Opacity(1)),
+			)
+		}),
+		theme.HoverOf(r),
+	).Label(labelFn).Tooltip(labelFn)
 	btn.Children(func() {
-		ui.Icon(icon).Style(s.Width(11), s.Height(11), s.TextColor(pal.InkMuted))
+		ui.Icon(icon).Style(s.Width(11), s.Height(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 	})
 	btn.OnClick(onClick)
 }
@@ -305,19 +369,17 @@ func (p *Plugin) retryDispatchedTask(parentID string, tk delivery.ChildTask) {
 	})
 }
 
-func taskRowLook(st delivery.ChildTaskStatus, pal theme.Palette, tr sideMessages) (*ui.SVG, s.Color, string) {
+func taskRowMeta(st delivery.ChildTaskStatus, cur theme.Palette, tr sideMessages) (*ui.SVG, s.Color, string) {
 	switch st {
-	case delivery.ChildTaskQueued:
-		return icons.Clock, pal.InkFaint, tr.TaskStatusQueued()
 	case delivery.ChildTaskRunning:
-		return icons.RefreshCw, pal.InkMuted, tr.TaskStatusRunning()
+		return icons.RefreshCw, cur.InkMuted, tr.TaskStatusRunning()
 	case delivery.ChildTaskDone:
-		return icons.Check, pal.Ok, tr.TaskStatusDone()
+		return icons.Check, cur.Ok, tr.TaskStatusDone()
 	case delivery.ChildTaskFailed:
-		return icons.TriangleAlert, pal.Danger, tr.TaskStatusFailed()
+		return icons.TriangleAlert, cur.Danger, tr.TaskStatusFailed()
 	case delivery.ChildTaskCancelled:
-		return icons.Close, pal.InkFaint, tr.TaskStatusCancelled()
+		return icons.Close, cur.InkFaint, tr.TaskStatusCancelled()
 	default:
-		return icons.Clock, pal.InkFaint, string(st)
+		return icons.Clock, cur.InkFaint, tr.TaskStatusQueued()
 	}
 }

@@ -22,15 +22,17 @@ const (
 
 // BuildToggle 渲染 28×28 的环境卡片开关按钮：
 // 卡片收起且存在未隐藏分区提醒时，将提醒短语以「 · 」拼接到无障碍标签与悬停提示，并在图标右上角叠加 6×6 强调色圆点。
-func BuildToggle(p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
-	BuildToggleScoped(p, m, st, host, sections, "", true)
+func BuildToggle(m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
+	BuildToggleScoped(m, st, host, sections, "", true)
 }
 
 // BuildToggleScoped 按指定键前缀渲染环境卡片开关按钮，支持双分屏左右顶栏并行渲染而不发生键碰撞。
-func BuildToggleScoped(p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot, keyPrefix string, bindHandle bool) {
+func BuildToggleScoped(m locales.Messages, st *State, host Host, sections []SectionSnapshot, keyPrefix string, bindHandle bool) {
 	if st == nil {
 		return
 	}
+	c := ui.Current()
+	r := theme.Reader()
 	wrap := ui.Box().Key(keyPrefix+"env-toggle-wrap").Style(s.Width(theme.HeightMD), s.Height(theme.HeightMD), s.NoShrink(true))
 	if bindHandle {
 		// 捕获阶段记录按下态，确保点击顶栏开关关闭窄屏悬浮卡片时不被卡片 OnPressOutside 抢关重开。
@@ -61,9 +63,13 @@ func BuildToggleScoped(p theme.Palette, m locales.Messages, st *State, host Host
 			if !effectiveOpen {
 				noted = CollectAttention(prefs, sections)
 			}
+			baseLabel := m.EnvToggleLabel()
+			if loc := c.Locale(); loc != "" {
+				baseLabel = locales.In(loc).EnvToggleLabel()
+			}
 			return toggleState{
 				open:   effectiveOpen,
-				label:  buildToggleLabel(m.EnvToggleLabel(), noted),
+				label:  buildToggleLabel(baseLabel, noted),
 				hasDot: len(noted) > 0,
 			}
 		})
@@ -71,24 +77,27 @@ func BuildToggleScoped(p theme.Palette, m locales.Messages, st *State, host Host
 		btnKey := keyPrefix + "env-toggle"
 		btn := ui.ButtonBase().Key(btnKey).Group().Style(
 			s.Width(theme.HeightMD), s.Height(theme.HeightMD), s.NoShrink(true),
-			s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center),
+			s.Align(s.Center), s.Justify(s.Center),
 			s.Cursor(s.CursorPointer),
-			s.Dynamic(func() s.Attr {
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				bg, fg := s.Transparent, cur.Icon
 				if stateMemo.Get().open {
-					return s.Of(s.Background(p.Elevated), s.TextColor(p.Ink))
+					bg, fg = cur.Elevated, cur.Ink
 				}
-				return s.Of(s.Background(s.Transparent), s.TextColor(p.Icon))
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg),
+					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+					theme.HoverAttr(cur.Animating),
+				)
 			}),
-			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-			theme.HoverAttr(p.Animating),
 		).Label(func() string { return stateMemo.Get().label }).Expanded(func() bool { return stateMemo.Get().open })
 		theme.AttachTooltip(btn, func() string { return stateMemo.Get().label }, theme.TooltipTop)
 		if bindHandle {
 			btn.Ref(&st.ToggleBtn)
 		}
 		btn.Children(func() {
-			action.AnimatedIconGroup(btnKey+"-anim", icons.SquareMenu, toggleIconSize, s.Color{}, p.Reduced)
+			action.AnimatedIconGroup(btnKey+"-anim", icons.SquareMenu, toggleIconSize, s.Color{}, r.Peek().Reduced)
 		})
 		btn.OnClick(func() {
 			st.TogglePressedInside = false
@@ -124,7 +133,7 @@ func BuildToggleScoped(p theme.Palette, m locales.Messages, st *State, host Host
 			ui.Box().Key(keyPrefix+"env-toggle-dot").Style(
 				s.Position(s.Absolute), s.Top(toggleDotTop), s.Right(toggleDotRight),
 				s.Width(toggleDotSize), s.Height(toggleDotSize), s.Radius(toggleDotSize/2),
-				s.Background(p.Accent),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 			).IgnoreInput(true)
 		})
 	})
@@ -140,17 +149,28 @@ func buildToggleLabel(base string, noted []string) string {
 	return strings.Join(parts, " · ")
 }
 
-func buildEmptySectionsPrompt(p theme.Palette, m locales.Messages, st *State) {
-	hoverAnim := theme.HoverAttr(p.Animating)
+func buildEmptySectionsPrompt(m locales.Messages, st *State) {
+	c := ui.Current()
+	r := theme.Reader()
+	labelFn := func() string {
+		if loc := c.Locale(); loc != "" {
+			return locales.In(loc).EnvChooseSections()
+		}
+		return m.EnvChooseSections()
+	}
 	ui.Column().Key("env-card-empty").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space6)).Children(func() {
-		label := m.EnvChooseSections()
 		btn := ui.ButtonBase().Key("env-card-choose-sections").Group().Style(
 			s.Width(s.Fill), s.MinHeight(theme.HeightForm),
-			s.Padding(0, theme.Space10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
-			s.TextColor(p.InkFaint), s.Hover(s.TextColor(p.InkMuted)), s.Pressed(s.TextColor(p.InkMuted)),
-			hoverAnim,
-		).Label(label).Ref(&st.SectionsAnchor)
+			s.Padding(0, theme.Space10), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RBtn),
+					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.InkMuted)),
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.InkMuted)),
+					s.TextColor(cur.InkFaint), theme.HoverAttr(cur.Animating),
+				)
+			}),
+		).Label(labelFn).Ref(&st.SectionsAnchor)
 		btn.OnClick(func() {
 			wasOpen := st.SectionsMenu && !st.UsePointAnchor
 			st.CloseMenus()
@@ -163,7 +183,7 @@ func buildEmptySectionsPrompt(p theme.Palette, m locales.Messages, st *State) {
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.Gap(theme.Space10), s.Align(s.Center)).Children(func() {
 				ui.Icon(icons.Settings2).Style(s.Width(14), s.Height(14), s.NoShrink(true))
-				ui.Text(label).Style(s.FontSize(theme.FontCaption), s.SingleLine(true))
+				ui.Text(labelFn).Style(s.FontSize(theme.FontCaption), s.SingleLine(true))
 			})
 		})
 	})

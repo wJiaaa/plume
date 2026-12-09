@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
@@ -41,31 +42,21 @@ type Host struct {
 	Tools    *chattools.Host
 	Cards    *cards.Host
 
-	AddQuote                func(rawText, from string)
-	SyncSessionWindowDraft  func(sessionID string)
-	HasModalBackdropOpen    func() bool
-	HasAnyOverlayOpen       func() bool
-	AttachFilePathsFor      func(cp *pane.ChatPane, paths []string)
-	AttachFilePaths         func(paths []string)
-	BuildBackdropLayer      func(p theme.Palette, scope string)
-	BuildEnvironmentCard    func(sv *state.SessionView, width float32, p theme.Palette)
-	OpenSession             func(id string)
-	ContinueSession         func(sessionID string)
-	ContinueCurrent         func()
-	RetryLastTurnFor        func(sessionID string)
-	RequestRevertMessageFor func(sessionID string, m *state.ChatMessage, isLastUser bool)
-	RequestRevertMessage    func(m *state.ChatMessage, isLastUser bool)
-	BeginInlineEditFor      func(sessionID string, m *state.ChatMessage)
-	BeginInlineEdit         func(m *state.ChatMessage)
-	ForkAtMessageFor        func(sessionID string, m *state.ChatMessage)
-	ForkAtMessage           func(m *state.ChatMessage)
-	OpenHookRunsModal       func(sessionID string)
-	MediaThumbBitmapState   func(path string, maxSide int) (*ui.Bitmap, bool)
-	SubmitInlineEditFor     func(sessionID string, m *state.ChatMessage)
-	SubmitInlineEdit        func(m *state.ChatMessage)
-	CancelInlineEdit        func(m *state.ChatMessage)
-	StopSteward             func()
-	SyncVisiblePluginCards  func(paneID, sessionID string, visible VisiblePluginCards)
+	AddQuote                                                           func(rawText, from string)
+	SyncSessionWindowDraft, OpenSession, ContinueSession               func(string)
+	RetryLastTurnFor, OpenHookRunsModal                                func(string)
+	HasModalBackdropOpen, HasAnyOverlayOpen                            func() bool
+	ContinueCurrent, StopSteward                                       func()
+	AttachFilePathsFor                                                 func(cp *pane.ChatPane, paths []string)
+	AttachFilePaths                                                    func(paths []string)
+	BuildBackdropLayer                                                 func(scope string)
+	BuildEnvironmentCard                                               func(sv *state.SessionView, width float32)
+	RequestRevertMessageFor                                            func(sessionID string, m *state.ChatMessage, isLastUser bool)
+	RequestRevertMessage                                               func(m *state.ChatMessage, isLastUser bool)
+	BeginInlineEditFor, ForkAtMessageFor, SubmitInlineEditFor          func(sessionID string, m *state.ChatMessage)
+	BeginInlineEdit, ForkAtMessage, SubmitInlineEdit, CancelInlineEdit func(m *state.ChatMessage)
+	MediaThumbBitmapState                                              func(path string, maxSide int) (*ui.Bitmap, bool)
+	SyncVisiblePluginCards                                             func(paneID, sessionID string, visible VisiblePluginCards)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -80,10 +71,7 @@ type view struct {
 	host *Host
 }
 
-func newView(a *state.App, h *Host) *view {
-	return &view{App: a, host: h.orEmpty()}
-}
-
+func newView(a *state.App, h *Host) *view { return &view{App: a, host: h.orEmpty()} }
 func (a *view) watchDomains(domains ...kit.UIDomain) {
 	if a == nil || a.App == nil {
 		return
@@ -94,37 +82,37 @@ func (a *view) watchDomains(domains ...kit.UIDomain) {
 }
 
 // BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, h, p, a.ActivePane())）。
-func BuildChatPane(a *state.App, h *Host, p theme.Palette) {
-	newView(a, h).buildChatPaneFor(p, a.ActivePane())
+func BuildChatPane(a *state.App, h *Host) {
+	newView(a, h).buildChatPaneFor(a.ActivePane())
 }
 
 // BuildChatPaneFor 为指定 ChatPane 渲染会话与键完全隔离的对话主窗格（供单屏、M1 双分屏与 M2 子会话复用）。
-func BuildChatPaneFor(a *state.App, h *Host, p theme.Palette, cp *pane.ChatPane) {
-	newView(a, h).buildChatPaneFor(p, cp)
+func BuildChatPaneFor(a *state.App, h *Host, cp *pane.ChatPane) {
+	newView(a, h).buildChatPaneFor(cp)
 }
 
 // BuildThinkingBlock 为当前渲染窗格（优先 a.Overlays.RenderPane，回落 ActivePane）绘制思考过程块。
-func BuildThinkingBlock(a *state.App, h *Host, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
+func BuildThinkingBlock(a *state.App, h *Host, sv *state.SessionView, m *state.ChatMessage, live bool) {
 	cp := a.Overlays.RenderPane
 	if cp == nil {
 		cp = a.ActivePane()
 	}
-	newView(a, h).buildThinkingBlockFor(sv, cp, m, live, p)
+	newView(a, h).buildThinkingBlockFor(sv, cp, m, live)
 }
 
 // BuildThinkingBlockFor 为指定 ChatPane 绘制可折叠思考过程块。
-func BuildThinkingBlockFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
-	newView(a, h).buildThinkingBlockFor(sv, cp, m, live, p)
+func BuildThinkingBlockFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool) {
+	newView(a, h).buildThinkingBlockFor(sv, cp, m, live)
 }
 
 // BuildTranscript 为当前激活窗格渲染消息流列表。
-func BuildTranscript(a *state.App, h *Host, sv *state.SessionView, p theme.Palette) {
-	newView(a, h).buildTranscriptFor(sv, a.ActivePane(), p)
+func BuildTranscript(a *state.App, h *Host, sv *state.SessionView) {
+	newView(a, h).buildTranscriptFor(sv, a.ActivePane())
 }
 
 // BuildTranscriptFor 为指定 ChatPane 渲染会话与键隔离的消息流列表。
-func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
-	newView(a, h).buildTranscriptFor(sv, cp, p)
+func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane) {
+	newView(a, h).buildTranscriptFor(sv, cp)
 }
 
 // ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。
@@ -141,7 +129,6 @@ func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindo
 func ApplyCompactionProgressToView(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun) {
 	cards.ApplyCompactionProgressToView(sv, stage, manual, via, reason, attempt, errText, beforeMsgs, afterMsgs, run)
 }
-
 func paneID(cp *pane.ChatPane) string {
 	if cp != nil {
 		return cp.ID
@@ -168,6 +155,25 @@ func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
 		return a.SessionCWD(sid)
 	}
 	return a.CurrentSessionCWD()
+}
+func palInk(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
+}
+func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
+}
+func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
+}
+func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
+}
+func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
+}
+func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {
+	pr := theme.ReducedOf(r)
+	return func() bool { return (a != nil && a.App != nil && a.ReduceMotion()) || pr() }
 }
 func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
@@ -197,16 +203,11 @@ func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
 	if dst == nil || src == nil || dst == src {
 		return
 	}
-	dst.Theme, dst.Extensions, dst.Reveal = src.Theme, src.Extensions, src.Reveal
-	dst.WrapCode, dst.ShareSelection, dst.StripEmoji = src.WrapCode, src.ShareSelection, src.StripEmoji
-	dst.OnLink, dst.LinkMenu, dst.Preview = src.OnLink, src.LinkMenu, src.Preview
-	dst.LinkIcon, dst.LinkIconRevision, dst.LinkColor, dst.LinkTransition = src.LinkIcon, src.LinkIconRevision, src.LinkColor, src.LinkTransition
-	dst.Anchor, dst.AnchorBlock, dst.OnTask = src.Anchor, src.AnchorBlock, src.OnTask
-	dst.Resolve, dst.CodeLink, dst.FileLink, dst.FileActionBar = src.Resolve, src.CodeLink, src.FileLink, src.FileActionBar
-	dst.LoadImage, dst.OnImageClick, dst.OpenImage, dst.ImageScope = src.LoadImage, src.OnImageClick, src.OpenImage, src.ImageScope
-	dst.ResolveRevision, dst.ResolveScope = src.ResolveRevision, src.ResolveScope
-	dst.CodeBlock, dst.Code, dst.Math, dst.InlineMath = src.CodeBlock, src.Code, src.Math, src.InlineMath
-	dst.HTML, dst.Block, dst.BlockKinds = src.HTML, src.Block, src.BlockKinds
+	dst.Theme, dst.Extensions, dst.Reveal, dst.WrapCode, dst.ShareSelection, dst.StripEmoji = src.Theme, src.Extensions, src.Reveal, src.WrapCode, src.ShareSelection, src.StripEmoji
+	dst.OnLink, dst.LinkMenu, dst.Preview, dst.LinkIcon, dst.LinkIconRevision, dst.LinkColor, dst.LinkTransition = src.OnLink, src.LinkMenu, src.Preview, src.LinkIcon, src.LinkIconRevision, src.LinkColor, src.LinkTransition
+	dst.Anchor, dst.AnchorBlock, dst.OnTask, dst.Resolve, dst.CodeLink, dst.FileLink, dst.FileActionBar = src.Anchor, src.AnchorBlock, src.OnTask, src.Resolve, src.CodeLink, src.FileLink, src.FileActionBar
+	dst.LoadImage, dst.OnImageClick, dst.OpenImage, dst.ImageScope, dst.ResolveRevision, dst.ResolveScope = src.LoadImage, src.OnImageClick, src.OpenImage, src.ImageScope, src.ResolveRevision, src.ResolveScope
+	dst.CodeBlock, dst.Code, dst.Math, dst.InlineMath, dst.HTML, dst.Block, dst.BlockKinds = src.CodeBlock, src.Code, src.Math, src.InlineMath, src.HTML, src.Block, src.BlockKinds
 }
 
 const userBubbleBudgetCapRunes = 600
@@ -265,14 +266,12 @@ func transcriptRoundWeights(messages []*state.ChatMessage) []int {
 func isRegularUserMsg(m *state.ChatMessage) bool {
 	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && !cards.IsBackgroundCommandDelivery(m) && !cards.IsSpawnedReportDelivery(m)
 }
-
 func isHumanUserMsg(m *state.ChatMessage) bool {
 	return isRegularUserMsg(m) && m.Delivery == nil && m.Peer == nil
 }
 
 // countTranscriptRounds 按与 buildTranscriptItemsInternal 一致的切轮规则统计会话总回合数。
-func countTranscriptRounds(messages []*state.ChatMessage) int {
-	rounds := 0
+func countTranscriptRounds(messages []*state.ChatMessage) (rounds int) {
 	for i, m := range messages {
 		if i == 0 || isRegularUserMsg(m) {
 			rounds++
@@ -389,7 +388,6 @@ func (a *view) syncVisiblePluginCardsForSnap(cp *pane.ChatPane, sid string, view
 	}
 	a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
 }
-
 func boolFloat(b bool) float32 {
 	if b {
 		return 1

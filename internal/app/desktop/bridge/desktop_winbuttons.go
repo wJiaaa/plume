@@ -73,44 +73,72 @@ func (a *view) toggleSidebarClean() {
 
 // buildWindowsCaptionButtons 仅在 Windows 顶带右侧绘制最小化、最大化/还原、关闭三枚按钮；
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
-func (a *view) buildWindowsCaptionButtons(p theme.Palette, h float32) {
-	a.buildWindowsCaptionButtonsFor(p, h, "win", a.hasModalBackdropOpen(),
-		a.Host.MinimizeMainWindow, a.Host.ToggleMaximizeMainWindow, a.Host.CloseMainWindow)
+func (a *view) buildWindowsCaptionButtons(h float32) {
+	a.buildWindowsCaptionButtonsForLive(h, "win", func() bool {
+		a.Signals.Watch(kit.DomainOverlays)
+		a.Signals.Watch(kit.DomainSettings)
+		a.Signals.Watch(kit.DomainSidebar)
+		a.Signals.Watch(kit.DomainPanel)
+		return a.hasModalBackdropOpen()
+	}, a.Host.MinimizeMainWindow, a.Host.ToggleMaximizeMainWindow, a.Host.CloseMainWindow)
 }
 
 func (a *view) buildWindowsCaptionButtonsFor(
-	p theme.Palette, h float32, keyPrefix string, dimmed bool,
+	h float32, keyPrefix string, dimmed bool,
+	onMin, onMax, onClose func(),
+) {
+	a.buildWindowsCaptionButtonsForLive(h, keyPrefix, func() bool { return dimmed }, onMin, onMax, onClose)
+}
+
+func (a *view) buildWindowsCaptionButtonsForLive(
+	h float32, keyPrefix string, dimmedFn func() bool,
 	onMin, onMax, onClose func(),
 ) {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	a.buildWindowsCaptionButtonsContent(p, h, keyPrefix, dimmed, onMin, onMax, onClose)
+	a.buildWindowsCaptionButtonsContentLive(h, keyPrefix, dimmedFn, onMin, onMax, onClose)
 }
 
 func (a *view) buildWindowsCaptionButtonsContent(
-	p theme.Palette, h float32, keyPrefix string, dimmed bool,
+	h float32, keyPrefix string, dimmed bool,
 	onMin, onMax, onClose func(),
 ) {
-	m := locales.In(ui.Current().Locale())
-	alpha := float32(1)
-	if dimmed {
-		alpha = kit.LerpFloat32(0.6, 0.5, p.DarkMix)
+	a.buildWindowsCaptionButtonsContentLive(h, keyPrefix, func() bool { return dimmed }, onMin, onMax, onClose)
+}
+
+func (a *view) buildWindowsCaptionButtonsContentLive(
+	h float32, keyPrefix string, dimmedFn func() bool,
+	onMin, onMax, onClose func(),
+) {
+	c := ui.Current()
+	r := theme.Reader()
+	heightAttr := s.Height(s.Fill)
+	if h > 0 {
+		heightAttr = s.Height(h)
 	}
 	ui.Row().Key(keyPrefix+"-caption-buttons").
-		Style(s.Height(h), s.NoShrink(true), s.Align(s.Stretch), s.Opacity(alpha)).
+		Style(
+			heightAttr, s.NoShrink(true), s.Align(s.Stretch),
+			s.Opacity(func() float32 {
+				if dimmedFn != nil && dimmedFn() {
+					return kit.LerpFloat32(0.6, 0.5, r.Get().DarkMix)
+				}
+				return 1
+			}),
+		).
 		Children(func() {
-			a.winCaptionBtn(keyPrefix+"-btn-min", m.WindowMinimizeLabel(), icons.Minus, false, false, p, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-min", func() string { return locales.In(c.Locale()).WindowMinimizeLabel() }, icons.Minus, false, false, r, func() {
 				if onMin != nil {
 					onMin()
 				}
 			})
-			a.winCaptionBtn(keyPrefix+"-btn-max", m.WindowMaximizeLabel(), icons.Maximize2, false, true, p, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-max", func() string { return locales.In(c.Locale()).WindowMaximizeLabel() }, icons.Maximize2, false, true, r, func() {
 				if onMax != nil {
 					onMax()
 				}
 			})
-			a.winCaptionBtn(keyPrefix+"-btn-close", m.WindowCloseLabel(), icons.Close, true, false, p, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-close", func() string { return locales.In(c.Locale()).WindowCloseLabel() }, icons.Close, true, false, r, func() {
 				if onClose != nil {
 					onClose()
 				}
@@ -118,30 +146,36 @@ func (a *view) buildWindowsCaptionButtonsContent(
 		})
 }
 
-func (a *view) winCaptionBtn(key, label string, icon *ui.SVG, danger, maximize bool, p theme.Palette, onClick func()) {
-	hoverBg, hoverFg := p.CardHover, p.Ink
-	if danger {
-		hoverBg = p.Danger
-		hoverFg = s.RGB(255, 255, 255)
-	}
-	reduced := p.Reduced || (a.App != nil && a.ReduceMotion())
+func (a *view) winCaptionBtn(key string, labelFn func() string, icon *ui.SVG, danger, maximize bool, r ui.Reader[theme.Palette], onClick func()) {
+	reducedFn := theme.ReducedOf(r)
+	staticReduced := !theme.IsBound() && (ui.Untrack(reducedFn) || (a.App != nil && a.ReduceMotion()))
 	btn := ui.ButtonBase().Key(key).
-		Label(label).
-		Tooltip(label).
+		Label(labelFn).
+		Tooltip(labelFn).
 		Style(
 			s.Width(44), s.Height(s.Fill),
 			s.Align(s.Center), s.Justify(s.Center),
 			s.Cursor(s.CursorPointer),
 			s.Background(s.Transparent),
-			s.TextColor(p.InkMuted),
-			s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				hoverBg, hoverFg := cur.CardHover, cur.Ink
+				if danger {
+					hoverBg = cur.Danger
+					hoverFg = s.RGB(255, 255, 255)
+				}
+				return s.Of(
+					s.TextColor(cur.InkMuted),
+					s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
 		)
 	btn.Group()
 	if maximize {
 		btn.MaximizeButton()
 	}
-	p.Hover(btn).Children(func() {
-		action.AnimatedIconGroup(key+"-ico", icon, 12.5, s.Color{}, reduced)
+	btn.Children(func() {
+		action.AnimatedIconGroup(key+"-ico", icon, 12.5, s.Color{}, staticReduced)
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)

@@ -40,14 +40,15 @@ func FileKindSVGAndColor(ext string, p theme.Palette) (*ui.SVG, s.Color) {
 
 // applyTooltipLook 给 markdown Preview 浮层套上 Satin 实体卡片外观（p.Float + 1px 边框 + 浮层轻影），
 // 确保浅/深色下文字对比清晰且不与反色 Tooltip 底色冲突。
-func applyTooltipLook(tip ui.Element, p theme.Palette) {
+func applyTooltipLook(tip ui.Element) {
+	r := theme.Reader()
 	t := ui.Untrack(ui.Current().Theme)
 	tip.Style(
-		s.MaxWidth(t.Space(80)), s.Padding(6, 10), s.Radius(p.RBtn),
-		s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat),
-		s.TextColor(p.Ink), s.FontSize(t.FontSize-1),
+		s.MaxWidth(t.Space(80)), s.Padding(6, 10), s.BorderWidth(1), s.FontSize(t.FontSize-1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), s.TextColor(cur.Ink), theme.PopoverShadowAttr(cur.DarkMix))
+		}),
 	)
-	p.ApplyPopoverShadow(tip)
 }
 
 func (a *view) openLocalPathChecked(p string) {
@@ -71,20 +72,21 @@ func (a *view) openFilePreviewFromContext(target string, line int, fromPopout bo
 }
 
 // buildFileRefPreviewTooltip 渲染文件签悬停出口条：展示完整相对路径（含行号）与直达操作提示。
-func (a *view) buildFileRefPreviewTooltip(p theme.Palette, dest, cwd string) func(tip ui.Element) {
-	return a.buildFileRefPreviewTooltipFor(p, dest, cwd, a.ActiveSessionID())
+func (a *view) buildFileRefPreviewTooltip(dest, cwd string) func(tip ui.Element) {
+	return a.buildFileRefPreviewTooltipFor(dest, cwd, a.ActiveSessionID())
 }
 
-func (a *view) buildFileRefPreviewTooltipFor(p theme.Palette, dest, cwd, sessionID string) func(tip ui.Element) {
+func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(tip ui.Element) {
 	c := ui.Current()
+	r := theme.Reader()
 	m := locales.In(c.Locale())
 	makeTip := func(shown, hint string) func(tip ui.Element) {
 		return func(tip ui.Element) {
-			applyTooltipLook(tip, p)
+			applyTooltipLook(tip)
 			tip.Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text(shown).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.Ink))
-					ui.Text(hint).Style(s.FontSize(11), s.TextColor(p.InkFaint))
+					ui.Text(shown).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+					ui.Text(hint).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 				})
 			})
 		}
@@ -287,7 +289,7 @@ func (a *view) filterSafeCandidatePaths(cands []string) []string {
 }
 
 // buildFileCandidatesPopover 当同名模糊文件签被点击时弹出可滚动候选路径列表，供用户直达目标文件。
-func (a *view) buildFileCandidatesPopover(p theme.Palette) {
+func (a *view) buildFileCandidatesPopover() {
 	menuMemo := ui.NewMemoFunc(func() *state.FileCandidatesMenuState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		st := a.Overlays.FileCandidatesMenu
@@ -303,17 +305,17 @@ func (a *view) buildFileCandidatesPopover(p theme.Palette) {
 		if st == nil || len(st.Candidates) == 0 {
 			return
 		}
-		a.renderFileCandidatesPopover(st, p)
+		a.renderFileCandidatesPopover(st)
 	})
 }
 
-func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState, p theme.Palette) {
+func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	r := theme.Reader()
 	winSize := c.Size()
-	reduced := a.ReduceMotion() || p.Reduced
-	scrimAlpha := kit.LerpFloat32(0.22, 0.38, p.DarkMix)
-	backdropAttr := theme.DialogBackdropAttr(reduced)
+	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(r)() }
+	initRed := ui.Untrack(readRed)
+	titleFn := func() string { return locales.In(c.Locale()).MdFileCandidatesTitle() }
 	closeMenu := func() {
 		a.Overlays.FileCandidatesMenu = nil
 		a.Signals.Notify(kit.DomainOverlays)
@@ -322,8 +324,9 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState, p 
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("fcand-backdrop").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Background(s.RGBA(0, 0, 0, scrimAlpha)), backdropAttr,
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, kit.LerpFloat32(0.22, 0.38, cur.DarkMix)) })),
 		)
+		theme.ApplyDialogBackdrop(backdrop, initRed)
 		backdrop.OnPress(func(down bool) {
 			if down {
 				closeMenu()
@@ -336,23 +339,21 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState, p 
 			s.Left(func() s.Length { return s.Px((winSize.Get().Width - cardW()) / 2) }),
 			s.Top(func() s.Length { return s.Px(max(float32(64), winSize.Get().Height*0.20)) }),
 			s.Width(func() s.Length { return s.Px(cardW()) }),
-			s.Radius(p.RDialog), s.Background(p.Float),
-			s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Padding(12), s.Gap(6), backdropAttr,
-		).Modal().Role(ui.RoleDialog).Label(m.MdFileCandidatesTitle())
-		theme.AttachDialogEnterScale(card, reduced)
-		p.CacheLayer(card)
-		kit.ApplyDialogShadow(card, p)
+			s.BorderWidth(1), s.Padding(12), s.Gap(6),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix))
+			}),
+		).Modal().Role(ui.RoleDialog).Label(titleFn)
+		theme.ApplyDialogBackdrop(card, initRed)
+		theme.AttachDialogEnterScale(card, initRed)
 		card.OverlayShortcut(0, ui.KeyEscape, closeMenu)
 
 		card.Children(func() {
-			ui.Text(m.MdFileCandidatesTitle()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.Ink))
-			ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(p.InkFaint))
+			ui.Text(titleFn).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+			ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 			listMaxH := min(float32(320), max(float32(140), winSize.Peek().Height-200))
-			layout.NativeScroll(p, "fcand-scroll", nil, layout.NativeScrollOptions{
-				MaxHeight:   listMaxH,
-				Reduced:     reduced,
-				TopInset:    4,
-				BottomInset: 4,
+			layout.NativeScroll("fcand-scroll", nil, layout.NativeScrollOptions{
+				MaxHeight: listMaxH, ReducedFn: readRed, TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(4, 0, 0, 0)).Children(func() {
 					for _, cand := range st.Candidates {
@@ -361,17 +362,18 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState, p 
 						if a.host.PreviewRelPath != nil {
 							rel = a.host.PreviewRelPath(target)
 						}
+						ext := strings.ToLower(filepath.Ext(target))
 						btn := ui.ButtonBase().Key("fcand-item-"+target).Style(
-							s.Width(s.Fill), s.Height(30), s.Padding(0, 8),
-							s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
-							s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
-							theme.HoverAttr(p.Animating),
+							s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+							}),
 						).Label(rel)
 						btn.Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-								ic, col := FileKindSVGAndColor(filepath.Ext(target), p)
-								ui.Icon(ic).Style(s.Width(13.5), s.Height(13.5), s.TextColor(col), s.NoShrink(true))
-								ui.Text(rel).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle()
+								ic, _ := FileKindSVGAndColor(ext, r.Peek())
+								ui.Icon(ic).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FileExtColor(ext, cur) })), s.NoShrink(true))
+								ui.Text(rel).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle()
 							})
 						})
 						btn.OnClick(func() {

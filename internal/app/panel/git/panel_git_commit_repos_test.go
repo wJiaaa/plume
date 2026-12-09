@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
@@ -106,11 +107,16 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	staged, unstaged := splitGitChanges(status.Changes)
 	v := &view{App: a, host: &Host{CreateTurnModel: func(state.ComposerModel) agent.Model { return model }}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildGitCommitDialog(1, st, staged, unstaged, GitSyncPlan{Branch: "main"}, p)
+		ui.Show(func() bool {
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			_ = a.Signals.Watch(kit.DomainPanel)
+			return st.CommitDialogOpen
+		}, func() {
+			v.buildGitCommitDialog(1, st)
+		})
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -208,7 +214,7 @@ func TestGitHeaderShowsRepoSwitcherForSiblingSubRepos(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildGitPane(tab, p)
+		v.buildGitPane(tab)
 	}, 420, 560)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

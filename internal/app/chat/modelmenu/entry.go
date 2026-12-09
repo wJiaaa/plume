@@ -5,7 +5,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/ui/tokens/theme"
 )
 
 // ProjectModelOverride 是模型菜单所需的最小项目级模型配置投影，避免反向依赖 workspace/project。
@@ -41,26 +40,26 @@ func ActiveThinkingEffort(a *state.App, h *Host) llm.ThinkingEffort {
 	return (&view{App: a, host: h.orEmpty()}).activeThinkingEffort()
 }
 
-func BuildModelMenu(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildModelMenu(p)
+func BuildModelMenu(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildModelMenu()
 }
 
-func BuildModelSwitchConfirmDialog(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildModelSwitchConfirmDialog(p)
+func BuildModelSwitchConfirmDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildModelSwitchConfirmDialog()
 }
 
-func BuildModelTrigger(a *state.App, h *Host, p theme.Palette, compact bool) {
-	(&view{App: a, host: h.orEmpty()}).buildModelTriggerFor(p, compact, a.ActivePane())
+func BuildModelTrigger(a *state.App, h *Host, compact bool) {
+	(&view{App: a, host: h.orEmpty()}).buildModelTriggerFor(compact, a.ActivePane())
 }
 
 // BuildModelTriggerFor 为指定 ChatPane 渲染模型切换触发按钮并绑定对应窗格锚点句柄。
-func BuildModelTriggerFor(a *state.App, h *Host, p theme.Palette, compact bool, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildModelTriggerFor(p, compact, cp)
+func BuildModelTriggerFor(a *state.App, h *Host, compact bool, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildModelTriggerFor(compact, cp)
 }
 
 // BuildReadOnlyModelBadgeFor 为子会话插话输入框渲染只读模型与思考档位徽章（不可切换，悬停提示原因）。
-func BuildReadOnlyModelBadgeFor(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane, tip string) {
-	(&view{App: a, host: h.orEmpty()}).buildReadOnlyModelBadgeFor(p, cp, tip)
+func BuildReadOnlyModelBadgeFor(a *state.App, h *Host, cp *state.ChatPane, tip string) {
+	(&view{App: a, host: h.orEmpty()}).buildReadOnlyModelBadgeFor(cp, tip)
 }
 
 func ChooseModel(a *state.App, h *Host, index int) {

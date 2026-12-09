@@ -254,6 +254,17 @@ func (s *State) IsEffectiveOpen(mode CardMode, prefs Prefs) bool {
 	return prefs.Open
 }
 
+// CanDockWidth 以纯只读方式判断给定宽度是否满足宽屏侧停靠阈值（零信号写入，可供 ui.NewMemo 安全调用）。
+func (s *State) CanDockWidth(stageWidth float32) bool {
+	if s == nil {
+		return false
+	}
+	if stageWidth <= 0 {
+		stageWidth = s.LastStageWidth
+	}
+	return CanDock(stageWidth)
+}
+
 // SyncStageWidth 记录当前帧对话窗格原始净宽，并在跨越宽/窄屏并排阈值时清理瞬态浮层与退场残影。
 func (s *State) SyncStageWidth(stageWidth float32) bool {
 	if s == nil {
@@ -293,12 +304,7 @@ func (s *State) CloseMenus() {
 		return
 	}
 	changed := s.SectionsMenu || s.UsePointAnchor || s.OpenInMenu || s.BranchMenu || s.BranchFocus || s.GitActionsMenu
-	s.SectionsMenu = false
-	s.UsePointAnchor = false
-	s.OpenInMenu = false
-	s.BranchMenu = false
-	s.BranchFocus = false
-	s.GitActionsMenu = false
+	s.SectionsMenu, s.UsePointAnchor, s.OpenInMenu, s.BranchMenu, s.BranchFocus, s.GitActionsMenu = false, false, false, false, false, false
 	if changed && s.rev != nil {
 		s.Touch()
 	}
@@ -306,40 +312,29 @@ func (s *State) CloseMenus() {
 
 // ResetForSession 在切换会话或变更会话工作目录时幂等重置失效的浮层、滚动、引用展开与 Git 瞬态。
 func (s *State) ResetForSession(sessionID, cwd string) {
-	if s == nil {
-		return
-	}
-	if s.ActiveSessionID == sessionID && s.ActiveCWD == cwd {
+	if s == nil || (s.ActiveSessionID == sessionID && s.ActiveCWD == cwd) {
 		return
 	}
 	if s.ActiveSessionID != sessionID {
 		s.CloseMenus()
-		s.OverlayOpen = false
-		s.DockedActive = false
-		s.OverlayVisible = false
+		s.OverlayOpen, s.DockedActive, s.OverlayVisible, s.AllReferences, s.LastCardHeight = false, false, false, false, 0
 		if s.BodyScroll != nil {
 			s.BodyScroll.ScrollTo(0, 0)
 		}
-		s.AllReferences = false
 		s.SetBranchQuery("")
 		if s.BranchScroll != nil {
 			s.BranchScroll.ScrollTo(0, 0)
 		}
-		s.LastCardHeight = 0
 	}
 	if s.ActiveCWD != cwd {
-		s.OpenInMenu = false
-		s.BranchMenu = false
-		s.BranchFocus = false
-		s.GitActionsMenu = false
+		s.OpenInMenu, s.BranchMenu, s.BranchFocus, s.GitActionsMenu = false, false, false, false
 		s.SetBranchQuery("")
 		if s.BranchScroll != nil {
 			s.BranchScroll.ScrollTo(0, 0)
 		}
 		s.GitWork.ResetForCWD()
 	}
-	s.ActiveSessionID = sessionID
-	s.ActiveCWD = cwd
+	s.ActiveSessionID, s.ActiveCWD = sessionID, cwd
 }
 
 // Host 向环境卡片视图注入当前会话快照、持久化偏好与宿主动作回调，避免视图层反向依赖 internal/app。
@@ -354,9 +349,10 @@ type Host struct {
 	PrefsFunc   func() Prefs // 可选响应式偏好读取器（1.0 Retained 视图优先读取，确保折叠/显隐平滑过渡）
 	OnSavePrefs func(Prefs)
 
-	Mode            CardMode
-	HasOpenSubMenu  bool
-	OnCloseSubMenus func()
+	Mode               CardMode
+	HasOpenSubMenu     bool
+	HasOpenSubMenuFunc func() bool // 可选响应式子菜单/外部模态打开探测（用于门控 ModeOverlay 的 Esc 快捷键）
+	OnCloseSubMenus    func()
 
 	OpenTargets        []OpenTarget
 	SelectedOpenID     string
@@ -394,4 +390,11 @@ func (h Host) currentPrefs() Prefs {
 		return h.PrefsFunc()
 	}
 	return h.Prefs
+}
+
+func (h Host) hasOpenSubMenu() bool {
+	if h.HasOpenSubMenuFunc != nil {
+		return h.HasOpenSubMenuFunc()
+	}
+	return h.HasOpenSubMenu
 }

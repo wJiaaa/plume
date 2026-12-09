@@ -28,8 +28,10 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildTopToolbarForPage(a, h, p, 82, 40, true, nil)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			BuildTopToolbarForPage(a, h, 82, 40, true, nil)
+		})
 	}, 420, 80)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -71,8 +73,10 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebar(a, h, p, 248, 1, 40)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			BuildSidebar(a, h, 248, 1, 40)
+		})
 	}, 320, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -106,17 +110,17 @@ func (st *stubPageSidebarPlugin) HasRailPageSidebar(pageID string) bool {
 	return pageID == st.sidebarPageID
 }
 
-func (st *stubPageSidebarPlugin) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
+func (st *stubPageSidebarPlugin) BuildRailPageSidebar(_ locales.Messages, req state.PageSidebarReq) {
 	ui.Column().Key(req.KeyPrefix+"stub-custom-sb").Style(
 		s.Grow(1), s.Width(s.Fill), s.Padding(8, 10), s.Gap(6),
 	).Children(func() {
-		ui.Text("插件自定义侧栏头部").Style(s.FontSize(13), s.TextColor(p.Ink))
+		ui.Text("插件自定义侧栏头部").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
 		btn := ui.ButtonBase().Key(req.KeyPrefix+"stub-custom-sb-act").Style(
-			s.Width(s.Fill), s.Height(30), s.Padding(0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+			s.Width(s.Fill), s.Height(30), s.Padding(0, 10), s.Radius(theme.Peek().RBtn), s.Cursor(s.CursorPointer),
 		).Label("执行侧栏动作")
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-				ui.Text("触发动作").Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
+				ui.Text("触发动作").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink), s.SingleLine(true))
 			})
 		})
 		btn.OnClick(func() { st.clicked++ })
@@ -161,8 +165,10 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebar(a, h, p, 248, 1, 40)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			BuildSidebar(a, h, 248, 1, 40)
+		})
 	}, 1200, 600)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -199,8 +205,10 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 
 	// 3. 窄窗抽屉同样渲染自定义侧栏。
 	drawerTester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebarDrawer(a, h, p, 40)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			BuildSidebarDrawer(a, h, 40)
+		})
 	}, 520, 600)
 	drawerTester.SetLocale("zh-Hans")
 	drawerTester.Frame()

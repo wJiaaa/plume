@@ -28,7 +28,7 @@ func TestUI11SidebarLiveZeroRebuildDuring60Resizes(t *testing.T) {
 	sideWSig := ui.NewSignal(float32(260))
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebarLive(a, h, p, SidebarLiveLayout{
+			BuildSidebarLive(a, h, SidebarLiveLayout{
 				SidebarW:     sideWSig.Get,
 				OpenProgress: func() float32 { return 1 },
 				TopSpacerH:   36,
@@ -76,7 +76,7 @@ func TestUI10CollapsedProjectsShowsChevronAndLongTitleClearsAge(t *testing.T) {
 		p.Reduced = true
 		tt := ui.NewTester(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Sidebar)).Children(func() {
-				BuildSidebarLive(a, &Host{}, p, SidebarLiveLayout{
+				BuildSidebarLive(a, &Host{}, SidebarLiveLayout{
 					SidebarW:     func() float32 { return 240 },
 					OpenProgress: func() float32 { return 1 },
 					TopSpacerH:   36,
@@ -157,7 +157,7 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 	openProg := ui.NewSignal(float32(1))
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebarLive(a, &Host{}, p, SidebarLiveLayout{
+			BuildSidebarLive(a, &Host{}, SidebarLiveLayout{
 				SidebarW:     func() float32 { return 260 },
 				OpenProgress: openProg.Get,
 				TopSpacerH:   36,

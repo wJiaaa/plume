@@ -187,7 +187,7 @@ func copyColorHintText(m locales.Messages, copied bool) string {
 
 // buildPickOverlayLayer 渲染独立于底图的压暗、窗口蓝框/尺寸胶囊与 17×17 放大镜层，
 // 对齐旧版 .shot-layer：隐身首帧保持 0 透明度，上屏后按 150ms ease-out 平滑淡入（减少动效时瞬切）。
-func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme.Palette, m locales.Messages, reducedFn func() bool) {
+func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, palReader ui.Reader[theme.Palette], locFn func() string, reducedFn func() bool) {
 	attrs := []s.Attr{
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 	}
@@ -207,6 +207,7 @@ func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme
 	}
 
 	pickLayer := ui.Box().Key("shot-pick-layer").Style(attrs...).IgnoreInput(true)
+	theme.RepaintOn(pickLayer, palReader)
 	pickLayer.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if enterAlpha != nil && enterAlpha.Peek() <= 0.001 {
 			return
@@ -217,10 +218,17 @@ func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme
 				hoverWinImg = mapped
 			}
 		}
-		drawPickOverlayLayer(painter, r, sess, imgB, hoverWinImg, pal, m)
+		curLoc := ""
+		if locFn != nil {
+			curLoc = ui.Untrack(locFn)
+		}
+		drawPickOverlayLayer(painter, r, sess, imgB, hoverWinImg, palReader.Peek(), locales.In(curLoc))
 	})
 	ui.Effect(func() {
 		_ = sess.watchUI()
+		if locFn != nil {
+			_ = locFn()
+		}
 		if enterAlpha != nil {
 			_ = enterAlpha.Get()
 		}

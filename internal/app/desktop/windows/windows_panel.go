@@ -263,6 +263,7 @@ func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
 	overlays.BindPanelPopoutPaneID(paneID)
 
 	palReader := a.windowPaletteReader()
+	theme.Bind(palReader)
 	c.Root().Style(s.Background(func() s.Color { return palReader.Get().Shell })).ObserveInput(func(ev ui.InputEvent) {
 		a.Overlays.ShiftHeld = ev.Mods&ui.Shift != 0
 	})
@@ -284,74 +285,68 @@ func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
 	}
 
 	pinnedSig := ui.NewSignal(pw.AlwaysOnTop)
-	ui.Dynamic(func() {
-		p := palReader.Get()
-		m := locales.In(c.Locale())
-		ui.Column().Key(fmt.Sprintf("pw-root-%d", pw.Id)).Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell),
-		).Children(func() {
-			ui.Row().Key(fmt.Sprintf("pw-hdr-%d", pw.Id)).Style(
-				s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
-				s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(8), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
-			).DragWindow().Children(func() {
-				ui.Icon(a.host.PanelTabIcon(pw.Tab)).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-				ui.Text(a.host.PanelTabLabelFor(pw.Tab, m)).Style(
-					s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.Ink),
-					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				)
+	ui.Column().Key(fmt.Sprintf("pw-root-%d", pw.Id)).Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background),
+	).Children(func() {
+		ui.Row().Key(fmt.Sprintf("pw-hdr-%d", pw.Id)).Style(
+			s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
+			s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(8), s.Align(s.Center),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		).DragWindow().Children(func() {
+			ui.Icon(func() *ui.SVG {
+				a.Signals.Watch(kit.DomainPanel)
+				if a.host.PanelTabIcon != nil {
+					return a.host.PanelTabIcon(pw.Tab)
+				}
+				return icons.Folder
+			}).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Text(func() string {
+				a.Signals.Watch(kit.DomainPanel)
+				m := locales.In(c.Locale())
+				if a.host.PanelTabLabelFor != nil {
+					return a.host.PanelTabLabelFor(pw.Tab, m)
+				}
+				return ""
+			}).Style(
+				s.FontSize(13.5), s.FontWeight(600), s.TextColor(s.Palette.Text),
+				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			)
 
-				ui.Dynamic(func() {
-					pinned := pinnedSig.Get()
-					pinTip, pinIcon := m.WindowPin(), icons.Pin
-					if pinned {
-						pinTip, pinIcon = m.WindowUnpin(), icons.PinOff
-					}
-					a.popoutHeaderButton(fmt.Sprintf("pw-pin-%d", pw.Id), pinTip, pinIcon, pinned, p, func() {
-						pw.AlwaysOnTop = !pw.AlwaysOnTop
-						pinnedSig.Set(pw.AlwaysOnTop)
-						if pw.Win != nil {
-							pw.Win.SetAlwaysOnTop(pw.AlwaysOnTop)
-						}
-					})
-				})
-
-				a.popoutHeaderButton(fmt.Sprintf("pw-dock-%d", pw.Id), m.WindowDockToMain(), icons.CornerDownLeft, false, p, func() {
-					a.dockPanelWindow(pw)
-				})
-				if runtime.GOOS == "windows" {
-					onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(pw.Win)
-					bridge.BuildWindowsCaptionButtonsFor(a.App, p, headerH, fmt.Sprintf("pw-%d", pw.Id), a.host.PanelTabHasGitDialog(pw.Tab), onMin, onMax, onClose)
+			a.popoutPinButton(fmt.Sprintf("pw-pin-%d", pw.Id), pinnedSig, palReader, func() {
+				pw.AlwaysOnTop = !pw.AlwaysOnTop
+				pinnedSig.Set(pw.AlwaysOnTop)
+				if pw.Win != nil {
+					pw.Win.SetAlwaysOnTop(pw.AlwaysOnTop)
 				}
 			})
 
-			ui.Column().Key(fmt.Sprintf("pw-body-%d", pw.Id)).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-			).Children(func() {
-				if a.host.BuildSinglePanelTabContent != nil {
-					a.host.BuildSinglePanelTabContent(pw.Tab, p, 0)
-				}
+			a.popoutHeaderButton(fmt.Sprintf("pw-dock-%d", pw.Id), func() string {
+				return locales.In(c.Locale()).WindowDockToMain()
+			}, icons.CornerDownLeft, palReader, func() {
+				a.dockPanelWindow(pw)
 			})
+			if runtime.GOOS == "windows" {
+				onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(pw.Win)
+				bridge.BuildWindowsCaptionButtonsForLive(a.App, headerH, fmt.Sprintf("pw-%d", pw.Id), func() bool {
+					a.Signals.Watch(kit.DomainPanel)
+					a.Signals.Watch(kit.DomainOverlays)
+					return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.Tab)
+				}, onMin, onMax, onClose)
+			}
 		})
-		a.buildPanelWindowExtras(pw, p, m)
-		overlays.BuildPanelWindowLightbox(a.App, a.host.Overlays, p, paneID)
-		overlays.BuildToastViewportAt(a.App, p, headerH+8)
-	})
-}
 
-func (a *view) popoutHeaderButton(key, tip string, icon *ui.SVG, active bool, p theme.Palette, onClick func()) {
-	kit.IconButton(p, kit.IconButtonSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    tip,
-		Tooltip:  tip,
-		Size:     26,
-		IconSize: 13.5,
-		Radius:   p.RSM,
-		Tone:     kit.IconToneActiveAccent,
-		Active:   active,
-		OnClick:  onClick,
+		ui.Column().Key(fmt.Sprintf("pw-body-%d", pw.Id)).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		).Children(func() {
+			if a.host.BuildSinglePanelTabContent != nil {
+				a.host.BuildSinglePanelTabContent(pw.Tab, 0)
+			}
+		})
 	})
+	a.buildPanelWindowExtras(pw, locales.In(ui.Untrack(c.Locale)))
+	overlays.BuildPanelWindowLightbox(a.App, a.host.Overlays, paneID)
+	overlays.BuildToastViewportAt(a.App, headerH+8)
 }
 
 func (a *view) notifyPopoutWindows() {

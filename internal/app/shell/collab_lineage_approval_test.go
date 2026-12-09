@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"plume/internal/ui/tokens/theme"
 	"slices"
 	"strings"
 	"sync"
@@ -30,7 +31,6 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 type m2ScopeProbeTool struct {
@@ -127,29 +127,29 @@ func (p *m2CollabTestPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 func (p *m2CollabTestPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.matchTool != "" && req.ToolName == p.matchTool
 }
-func (p *m2CollabTestPlugin) BuildToolCard(pal theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *m2CollabTestPlugin) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
 	p.mu.Lock()
 	p.toolHits++
 	p.lastTool = req
 	p.mu.Unlock()
 	ui.Row().Key("m2-plugin-tool-"+req.CallID).Style(
-		s.Width(s.Fill), s.Padding(6, 10), s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		s.Width(s.Fill), s.Padding(6, 10), s.Radius(theme.Peek().RCard), s.Background(theme.Peek().Card), s.BorderWidth(1), s.BorderColor(theme.Peek().LineSoft),
 	).Children(func() {
-		ui.Text("插件自绘工具卡:"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
+		ui.Text("插件自绘工具卡:"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(theme.Peek().Ink))
 	})
 }
 func (p *m2CollabTestPlugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return p.matchDeliv != "" && req.DeliveryKind == p.matchDeliv
 }
-func (p *m2CollabTestPlugin) BuildDeliveryRow(pal theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *m2CollabTestPlugin) BuildDeliveryRow(_ locales.Messages, req stateplugins.DeliveryRowReq) {
 	p.mu.Lock()
 	p.delivHits++
 	p.lastDeliv = req
 	p.mu.Unlock()
 	ui.Row().Key("m2-plugin-deliv-"+req.SourceSession).Style(
-		s.Width(s.Fill), s.Padding(6, 10), s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		s.Width(s.Fill), s.Padding(6, 10), s.Radius(theme.Peek().RCard), s.Background(theme.Peek().Card), s.BorderWidth(1), s.BorderColor(theme.Peek().LineSoft),
 	).Children(func() {
-		ui.Text("插件自绘投递行:"+req.Summary).Style(s.FontSize(12.5), s.TextColor(pal.Ink))
+		ui.Text("插件自绘投递行:"+req.Summary).Style(s.FontSize(12.5), s.TextColor(theme.Peek().Ink))
 	})
 }
 
@@ -536,20 +536,22 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 			if darkSig.Get() {
 				pal = pDark
 			}
-			showChild := showChildSig.Get()
-			ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-				ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
-					chattools.BuildApprovalBannerFor(a, toolsHost, pal, a.Composer.Panes.Primary)
-				})
-				if showChild {
-					cpChild.Build(a, pal, childchat.Options{
-						PaneID:         "subagents-panel",
-						SessionID:      "sess-child",
-						Width:          360,
-						Height:         600,
-						ClaimApprovals: true,
+			theme.With(pal, func() {
+				showChild := showChildSig.Get()
+				ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+					ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
+						chattools.BuildApprovalBannerFor(a, toolsHost, a.Composer.Panes.Primary)
 					})
-				}
+					if showChild {
+						cpChild.Build(a, childchat.Options{
+							PaneID:         "subagents-panel",
+							SessionID:      "sess-child",
+							Width:          360,
+							Height:         600,
+							ClaimApprovals: true,
+						})
+					}
+				})
 			})
 		})
 	}, 900, 640)
@@ -707,12 +709,11 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 	}
 	a.Views["sess-main"] = sv
 
-	pLight := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
 			a.Signals.Watch(kit.DomainAll)
 			ui.Column().Key("m2-transcript-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary, pLight)
+				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
 			})
 		})
 	}, 820, 760)

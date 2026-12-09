@@ -19,7 +19,7 @@ import (
 )
 
 type sessionToolbarContributor interface {
-	BuildSessionToolbar(p theme.Palette, m locales.Messages, sessionID string)
+	BuildSessionToolbar(m locales.Messages, sessionID string)
 }
 
 func (a *view) resolvedWindowThemeTarget(watchPrefs bool) kit.ThemeTarget {
@@ -54,27 +54,27 @@ func (a *view) resolvedWindowThemeTarget(watchPrefs bool) kit.ThemeTarget {
 func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 	if a.host.ResolvedDarkTarget != nil {
 		t := a.resolvedWindowThemeTarget(false)
-		var p theme.Palette
+		var out theme.Palette
 		if t.Skin != nil {
 			acc := t.Skin.Accent
 			if !acc.IsSet() || acc.A == 0 {
 				acc = t.Accent
 			}
-			p = theme.ApplySkin(theme.Compute(t.Skin.Dark, acc, t.Contrast), *t.Skin)
+			out = theme.ApplySkin(theme.Compute(t.Skin.Dark, acc, t.Contrast), *t.Skin)
 		} else {
-			p = kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
+			out = kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
 		}
-		p.Reduced = t.Reduced
-		return p, t.UIFont
+		out.Reduced = t.Reduced
+		return out, t.UIFont
 	}
 	if a.host.ResolvedThemePalette != nil {
-		p := a.host.ResolvedThemePalette()
-		return p, a.Prefs.UiFontStackFor(p.DarkMix >= 0.5)
+		out := a.host.ResolvedThemePalette()
+		return out, a.Prefs.UiFontStackFor(out.DarkMix >= 0.5)
 	}
 	t := a.resolvedWindowThemeTarget(false)
-	p := kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
-	p.Reduced = t.Reduced
-	return p, t.UIFont
+	out := kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
+	out.Reduced = t.Reduced
+	return out, t.UIFont
 }
 
 // windowPaletteReader 为独立弹出窗口构造响应式主题读取器，自动同步原生 ui.Theme 与 UI 字体栈。
@@ -96,13 +96,13 @@ func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
 	})
 }
 
-func (a *view) buildSessionPluginToolbar(p theme.Palette, m locales.Messages, sessionID string) {
+func (a *view) buildSessionPluginToolbar(m locales.Messages, sessionID string) {
 	if (a.RT == nil || a.RT.Plugins == nil) || sessionID == "" {
 		return
 	}
 	for _, plug := range a.RT.Plugins.EnabledPlugins() {
 		if tc, ok := plug.(sessionToolbarContributor); ok {
-			tc.BuildSessionToolbar(p, m, sessionID)
+			tc.BuildSessionToolbar(m, sessionID)
 		}
 	}
 }
@@ -201,6 +201,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	cp := sw.EnsurePane()
 
 	palReader := a.windowPaletteReader()
+	theme.Bind(palReader)
 	c.Root().Style(s.Background(func() s.Color { return palReader.Get().Shell })).ObserveInput(func(ev ui.InputEvent) {
 		a.Overlays.ShiftHeld = ev.Mods&ui.Shift != 0
 		if a.host.ObserveSelectionQuotePopoutInput != nil {
@@ -231,116 +232,115 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	}
 
 	pinnedSig := ui.NewSignal(sw.AlwaysOnTop)
-	type winPalKey struct {
-		pal theme.Palette
-		loc string
-	}
-	ui.DynamicOn(func() winPalKey {
-		pal := palReader.Get()
-		pal.Reduced = false
-		return winPalKey{pal: pal, loc: c.Locale()}
-	}, func(k winPalKey) {
-		p := k.pal
-		m := locales.In(k.loc)
-		ui.Column().Key("sw-root-"+sw.SessionID).Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell),
-		).Children(func() {
-			if a.host.BuildBackdropLayer != nil {
-				ui.Box().Key("sw-backdrop-host-outer-"+sw.SessionID).Style(
-					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1),
-				).IgnoreInput(true).Children(func() {
-					a.host.BuildBackdropLayer(p, "outer")
-				})
-			}
-			ui.Row().Key("sw-header-"+sw.SessionID).Style(
-				s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
-				s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(6), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
-			).DragWindow().Children(func() {
-				if a.host.BuildChatTitleControlFor != nil {
-					a.host.BuildChatTitleControlFor(p, sw.SessionID, cp)
-				} else {
-					title := ""
+	ui.Column().Key("sw-root-"+sw.SessionID).Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background),
+	).Children(func() {
+		if a.host.BuildBackdropLayer != nil {
+			ui.Box().Key("sw-backdrop-host-outer-"+sw.SessionID).Style(
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1),
+			).IgnoreInput(true).Children(func() {
+				a.host.BuildBackdropLayer("outer")
+			})
+		}
+		ui.Row().Key("sw-header-"+sw.SessionID).Style(
+			s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
+			s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(6), s.Align(s.Center),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		).DragWindow().Children(func() {
+			if a.host.BuildChatTitleControlFor != nil {
+				a.host.BuildChatTitleControlFor(sw.SessionID, cp)
+			} else {
+				ui.Icon(icons.Folder).Style(
+					s.Width(15), s.Height(15),
+					s.TextColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					s.NoShrink(true),
+				)
+				ui.Text(func() string {
+					a.Signals.Watch(kit.DomainSidebar)
+					_ = c.Locale()
 					if a.host.SessionTitleByID != nil {
-						title = a.host.SessionTitleByID(sw.SessionID)
+						return a.host.SessionTitleByID(sw.SessionID)
 					}
-					ui.Icon(icons.Folder).Style(s.Width(15), s.Height(15), s.TextColor(p.InkFaint), s.NoShrink(true))
-					ui.Text(title).Style(
-						s.FontSize(a.Prefs.FontSizeValue()), s.FontWeight(400), s.TextColor(p.Ink),
-						s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-					)
+					return ""
+				}).Style(
+					s.FontSize(func() float32 {
+						a.Signals.Watch(kit.DomainSettings)
+						return a.Prefs.FontSizeValue()
+					}),
+					s.FontWeight(400), s.TextColor(s.Palette.Text),
+					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				)
+			}
+			ui.Spacer().Style(s.MinWidth(4))
+			ui.Row().Key("sw-session-toolbar-"+sw.SessionID).Style(
+				s.NoShrink(true), s.Align(s.Center), s.Gap(4),
+			).Children(func() {
+				a.buildSessionPluginToolbar(locales.In(ui.Untrack(c.Locale)), sw.SessionID)
+				overlays.BuildEnvironmentToggleForPane(a.App, a.host.Overlays, cp)
+			})
+
+			a.popoutPinButton("sw-pin-"+sw.SessionID, pinnedSig, palReader, func() {
+				sw.AlwaysOnTop = !sw.AlwaysOnTop
+				pinnedSig.Set(sw.AlwaysOnTop)
+				if sw.Win != nil {
+					sw.Win.SetAlwaysOnTop(sw.AlwaysOnTop)
 				}
-				ui.Spacer().Style(s.MinWidth(4))
-				ui.Row().Key("sw-session-toolbar-"+sw.SessionID).Style(
-					s.NoShrink(true), s.Align(s.Center), s.Gap(4),
-				).Children(func() {
-					a.buildSessionPluginToolbar(p, m, sw.SessionID)
-					overlays.BuildEnvironmentToggleForPane(a.App, a.host.Overlays, p, cp)
-				})
+			})
 
-				ui.Dynamic(func() {
-					pinned := pinnedSig.Get()
-					pinTip, pinIcon := m.WindowPin(), icons.Pin
-					if pinned {
-						pinTip, pinIcon = m.WindowUnpin(), icons.PinOff
-					}
-					a.popoutHeaderButton("sw-pin-"+sw.SessionID, pinTip, pinIcon, pinned, p, func() {
-						sw.AlwaysOnTop = !sw.AlwaysOnTop
-						pinnedSig.Set(sw.AlwaysOnTop)
-						if sw.Win != nil {
-							sw.Win.SetAlwaysOnTop(sw.AlwaysOnTop)
-						}
-					})
-				})
-
-				a.popoutHeaderButton("sw-dock-"+sw.SessionID, m.WindowOpenInMain(), icons.ArrowUpRight, false, p, func() {
-					if bridge.HasBlockingNavModal(a.App, a.host.Bridge, true, true) {
-						if a.Host.FocusMainWindow != nil {
-							a.Host.FocusMainWindow()
-						}
-						return
-					}
-					sid := sw.SessionID
-					a.Settings.SettingsOpen = false
-					a.Overlays.CmdKOpen = false
-					a.CloseTransientPopovers()
-					a.closeSessionWindow(sid)
-					a.host.OpenSession(sid)
+			a.popoutHeaderButton("sw-dock-"+sw.SessionID, func() string {
+				return locales.In(c.Locale()).WindowOpenInMain()
+			}, icons.ArrowUpRight, palReader, func() {
+				if bridge.HasBlockingNavModal(a.App, a.host.Bridge, true, true) {
 					if a.Host.FocusMainWindow != nil {
 						a.Host.FocusMainWindow()
 					}
-				})
-				if runtime.GOOS == "windows" {
-					onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(sw.Win)
-					bridge.BuildWindowsCaptionButtonsFor(a.App, p, headerH, "sw-"+sw.SessionID, false, onMin, onMax, onClose)
+					return
+				}
+				sid := sw.SessionID
+				a.Settings.SettingsOpen = false
+				a.Overlays.CmdKOpen = false
+				a.CloseTransientPopovers()
+				a.closeSessionWindow(sid)
+				a.host.OpenSession(sid)
+				if a.Host.FocusMainWindow != nil {
+					a.Host.FocusMainWindow()
 				}
 			})
+			if runtime.GOOS == "windows" {
+				onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(sw.Win)
+				bridge.BuildWindowsCaptionButtonsFor(a.App, headerH, "sw-"+sw.SessionID, false, onMin, onMax, onClose)
+			}
+		})
 
-			ui.Row().Key("sw-body-"+sw.SessionID).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-			).Children(func() {
-				if a.host.BuildChatPaneFor != nil {
-					a.host.BuildChatPaneFor(p, cp)
-				} else if a.host.BuildComposerFor != nil {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-						if a.host.BuildBackdropLayer != nil {
-							scope := "new_chat"
-							if sv := a.ViewForPane(cp); sv != nil && len(sv.Messages) > 0 {
-								scope = "in_chat"
-							}
+		ui.Row().Key("sw-body-"+sw.SessionID).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		).Children(func() {
+			if a.host.BuildChatPaneFor != nil {
+				a.host.BuildChatPaneFor(cp)
+			} else if a.host.BuildComposerFor != nil {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+					if a.host.BuildBackdropLayer != nil {
+						hasMsgs := ui.NewMemo(func() bool {
+							a.Signals.Watch(kit.DomainChat)
+							sv := a.ViewForPane(cp)
+							return sv != nil && len(sv.Messages) > 0
+						})
+						mountBackdrop := func(scope string) {
 							ui.Box().Key("sw-backdrop-host-"+scope+"-"+sw.SessionID).Style(
 								s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1),
 							).IgnoreInput(true).Children(func() {
-								a.host.BuildBackdropLayer(p, scope)
+								a.host.BuildBackdropLayer(scope)
 							})
 						}
-						ui.Spacer()
-						a.host.BuildComposerFor(p, cp)
-					})
-				}
-			})
+						ui.Show(hasMsgs.Get, func() { mountBackdrop("in_chat") }, func() { mountBackdrop("new_chat") })
+					}
+					ui.Spacer()
+					a.host.BuildComposerFor(cp)
+				})
+			}
 		})
-		overlays.BuildSessionWindowOverlays(a.App, a.host.Overlays, p, cp)
-		overlays.BuildToastViewportAt(a.App, p, headerH+8)
 	})
+	overlays.BuildSessionWindowOverlays(a.App, a.host.Overlays, cp)
+	overlays.BuildToastViewportAt(a.App, headerH+8)
 }

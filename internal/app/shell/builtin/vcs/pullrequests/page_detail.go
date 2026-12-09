@@ -19,33 +19,55 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildEmptyDetailPane(pal theme.Palette, m locales.Messages) {
-	ui.Column().Key("pr-detail-empty").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+type prDetailSnap struct {
+	summary forge.PRSummary
+	detail  *forge.PRDetail
+	loading bool
+	errText string
+	gen     int
+}
+
+func (p *Plugin) buildEmptyDetailPane(r ui.Reader[theme.Palette], c *ui.Context) {
+	ui.Column().Key("pr-detail-empty").Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+	).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(44), s.NoShrink(true))
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Padding(theme.Space24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(m.PrSelectHintTitle()).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint), s.TextAlign(s.Center))
+			ui.Text(prLocFn(c, locales.Messages.PrSelectHintTitle)).Style(
+				s.FontSize(theme.FontSmall),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				s.TextAlign(s.Center),
+			)
 		})
 	})
 }
 
-func (p *Plugin) buildDetailPane(pal theme.Palette, m locales.Messages, pr forge.PRSummary, paneWidth float32) {
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
-	key := pr.Key()
+func (p *Plugin) sampleDetailSnap(prKey string) *prDetailSnap {
+	p.inBuild = true
+	defer func() { p.inBuild = false }()
 
-	ent := p.details[key]
-	if ent == nil {
+	var pr forge.PRSummary
+	if svc := p.Service(); svc != nil {
+		for _, item := range svc.Snapshot().Items {
+			if item.Key() == prKey {
+				pr = item
+				break
+			}
+		}
+	}
+	ent := p.details[prKey]
+	if ent == nil && pr.Number > 0 {
 		p.loadPRDetailAsync(pr, false)
-		ent = p.details[key]
+		ent = p.details[prKey]
 	}
-	var (
-		loading bool
-		errText string
-		detail  *forge.PRDetail
-	)
+	var loading bool
+	var errText string
+	var detail *forge.PRDetail
+	var gen int
 	if ent != nil {
-		loading, errText, detail = ent.loading, ent.errText, ent.detail
+		loading, errText, detail, gen = ent.loading, ent.errText, ent.detail, ent.gen
 	}
-
 	curSummary := pr
 	if detail != nil && detail.Summary.Number > 0 {
 		curSummary = detail.Summary
@@ -65,10 +87,9 @@ func (p *Plugin) buildDetailPane(pal theme.Palette, m locales.Messages, pr forge
 			curSummary.UpdatedAt = pr.UpdatedAt
 		}
 	}
-
-	// 首次拿到该 PR 详情且存在失败检查时自动展开「检查」区，单条评论默认展开，对齐旧版 Electron 行为。
-	if detail != nil && p.detailOpenedKey != key {
-		p.detailOpenedKey = key
+	// 首次拿到该 PR 详情且存在失败检查时自动展开「检查」区，单条评论默认展开。
+	if detail != nil && p.detailOpenedKey != prKey {
+		p.detailOpenedKey = prKey
 		if hasFailedChecks(detail.Checks) {
 			p.checksOpen = true
 		}
@@ -76,86 +97,117 @@ func (p *Plugin) buildDetailPane(pal theme.Palette, m locales.Messages, pr forge
 			p.activityItemExp[commentEntryKey(detail.Comments[0], 0)] = true
 		}
 	}
+	return &prDetailSnap{summary: curSummary, detail: detail, loading: loading, errText: errText, gen: gen}
+}
 
-	activeTab := p.detailTab
-	if activeTab == "" {
-		activeTab = "summary"
+func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key string, paneWidth float32, reducedFn func() bool) {
+	detailMemo := ui.NewMemo(func() *prDetailSnap {
+		_ = p.pageRevFn()
+		return p.sampleDetailSnap(key)
+	})
+	activeTabFn := func() string {
+		_ = p.pageRev.Get()
+		if p.detailTab == "" {
+			return "summary"
+		}
+		return p.detailTab
 	}
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	ui.Column().Key("pr-detail-pane-"+key).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(pal.Shell),
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() {
-		// 1. 详情顶栏（44px，无底横线）：摘要/代码 Tab + 刷新/浏览器打开/Agent 审查图标钮
+		// 1. 详情顶栏（44px 常驻挂载）：摘要/代码 Tab + 刷新/浏览器打开/Agent 审查图标钮。
 		ui.Row().Key("pr-detail-hdr-"+key).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Height(44),
 			s.Padding(0, theme.Space12), s.Gap(theme.Space4), s.Align(s.Center),
 		).Children(func() {
-			buildSubtlePillButton(pal, "pr-tab-summary", m.PrSectionSummary(), activeTab == "summary", func() {
+			buildSubtlePillButton(r, "pr-tab-summary", prLocFn(c, locales.Messages.PrSectionSummary), func() bool { return activeTabFn() == "summary" }, func() {
 				p.detailTab = "summary"
 				p.bumpPage()
 			})
-			buildSubtlePillButton(pal, "pr-tab-code", m.PrTabCode(), activeTab == "code", func() {
+			buildSubtlePillButton(r, "pr-tab-code", prLocFn(c, locales.Messages.PrTabCode), func() bool { return activeTabFn() == "code" }, func() {
 				p.detailTab = "code"
 				p.bumpPage()
 			})
 			ui.Spacer()
-			action.IconButton(pal, action.IconSpec{
-				Key: "pr-detail-reload-btn", Icon: icons.RefreshCw, Label: m.PrReload(), Tooltip: m.PrReload(),
-				Size: 26, IconSize: 13, Radius: pal.RBtn, Disabled: loading, ShrinkZero: true,
-				OnClick: func() {
-					p.loadPRDetailAsync(curSummary, true)
-					p.bumpPage()
-				},
+			action.IconButton(action.IconSpec{
+				Key: "pr-detail-reload-btn", Icon: icons.RefreshCw,
+				LabelFunc: prLocFn(c, locales.Messages.PrReload), TooltipFunc: prLocFn(c, locales.Messages.PrReload),
+				Size: 26, IconSize: 13, DisabledFunc: func() bool { return detailMemo.Get().loading }, ShrinkZero: true,
+				OnClick: func() { p.loadPRDetailAsync(detailMemo.Peek().summary, true); p.bumpPage() },
 			})
-			if curSummary.WebURL != "" {
-				action.IconButton(pal, action.IconSpec{
-					Key: "pr-open-web-btn", Icon: icons.ExternalLink, Label: m.PrOpenExternal(), Tooltip: m.PrOpenExternal(),
-					Size: 26, IconSize: 13, Radius: pal.RBtn, ShrinkZero: true,
-					OnClick: func() { p.openURL(curSummary.WebURL) },
+			ui.Show(func() bool { return detailMemo.Get().summary.WebURL != "" }, func() {
+				action.IconButton(action.IconSpec{
+					Key: "pr-open-web-btn", Icon: icons.ExternalLink,
+					LabelFunc: prLocFn(c, locales.Messages.PrOpenExternal), TooltipFunc: prLocFn(c, locales.Messages.PrOpenExternal),
+					Size: 26, IconSize: 13, ShrinkZero: true,
+					OnClick: func() { p.openURL(detailMemo.Peek().summary.WebURL) },
 				})
-			}
-			action.IconButton(pal, action.IconSpec{
-				Key: "pr-review-agent-btn", Icon: icons.Bot, Label: m.PrReviewWithAgent(), Tooltip: m.PrReviewWithAgent(),
-				Size: 26, IconSize: 13, Radius: pal.RBtn, ShrinkZero: true,
-				OnClick: func() { p.handoffPRToAgent(m, curSummary, detail, true) },
+			})
+			action.IconButton(action.IconSpec{
+				Key: "pr-review-agent-btn", Icon: icons.Bot,
+				LabelFunc: prLocFn(c, locales.Messages.PrReviewWithAgent), TooltipFunc: prLocFn(c, locales.Messages.PrReviewWithAgent),
+				Size: 26, IconSize: 13, ShrinkZero: true,
+				OnClick: func() {
+					st := detailMemo.Peek()
+					p.handoffPRToAgent(prLocNow(c), st.summary, st.detail, true)
+				},
 			})
 		})
 
-		if errText != "" {
+		ui.DynamicOn(func() string { return detailMemo.Get().errText }, func(errText string) {
+			if errText == "" {
+				return
+			}
 			ui.Row().Key("pr-detail-err-"+key).Style(
 				s.NoShrink(true), s.Width(s.Fill),
 				s.Margin(theme.Space4, theme.Space16, theme.Space8, theme.Space16),
-				s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center),
-				s.Radius(pal.RBtn), s.BorderWidth(1), s.BorderColor(pal.Line),
+				s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line)) }),
 			).Children(func() {
-				ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Danger), s.Grow(1), s.MinWidth(0), s.LineHeight(1.4))
-				action.Button(pal, action.ButtonSpec{
-					Key: "pr-detail-retry-" + key, Label: m.CommonRetry(), Tone: action.ToneOutline, Size: action.SizeXS,
-					OnClick: func() {
-						p.loadPRDetailAsync(curSummary, true)
-						p.bumpPage()
-					},
+				ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(danger), s.Grow(1), s.MinWidth(0), s.LineHeight(1.4))
+				action.Button(action.ButtonSpec{
+					Key: "pr-detail-retry-" + key, LabelFunc: prLocFn(c, locales.Messages.CommonRetry),
+					Tone: action.ToneOutline, Size: action.SizeXS,
+					OnClick: func() { p.loadPRDetailAsync(detailMemo.Peek().summary, true); p.bumpPage() },
 				})
 			})
-		}
+		})
 
-		if activeTab == "code" {
-			if detail != nil {
-				p.buildPRDiffSection(pal, m, key, detail.Diff, paneWidth, reduced)
-			} else {
+		type bodyKey struct {
+			tab                string
+			hasDetail, loading bool
+			gen                int
+		}
+		ui.DynamicOn(func() bodyKey {
+			st := detailMemo.Get()
+			return bodyKey{activeTabFn(), st.detail != nil, st.loading, st.gen}
+		}, func(bk bodyKey) {
+			st := detailMemo.Peek()
+			if bk.tab == "code" {
+				if st.detail != nil {
+					p.buildPRDiffSection(prLocNow(c), key, st.detail.Diff, paneWidth, reducedFn)
+					return
+				}
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					txt := m.PrNoDiff()
-					if loading {
-						txt = m.PrRefreshing()
-					}
-					ui.Text(txt).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint))
+					ui.Text(func() string {
+						curM := locales.In(c.Locale())
+						if bk.loading {
+							return curM.PrRefreshing()
+						}
+						return curM.PrNoDiff()
+					}).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
 				})
+				return
 			}
-		} else {
-			p.buildSummaryView(pal, m, key, curSummary, detail, loading, reduced)
-		}
+			p.buildSummaryView(r, c, key, st.summary, st.detail, bk.loading, reducedFn)
+		})
 
-		p.buildReviewComposerBar(pal, m, curSummary)
+		// 底部审查条常驻挂载，不随摘要/代码 Tab 或折叠开关重建失焦。
+		p.buildReviewComposerBar(prLocNow(c), detailMemo.Peek().summary)
 	})
 }
 
@@ -201,69 +253,83 @@ func buildActivityEntries(m locales.Messages, pr forge.PRSummary, detail *forge.
 	return out
 }
 
-func (p *Plugin) buildActivityList(pal theme.Palette, m locales.Messages, prKey, baseURL string, entries []activityEntry, now time.Time, reduced bool) {
+func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, prKey, baseURL string, entries []activityEntry, now time.Time, reducedFn func() bool) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	okCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
+
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		for _, ent := range entries {
 			e := ent
-			rel := ""
-			if !e.at.IsZero() {
-				rel = kit.SessionAgeFor(m, e.at, now)
-			}
 			if e.kind == "opened" || e.kind == "commit" {
-				ic, icCol := icons.GitCommit, pal.InkFaint
+				ic, icCol := icons.GitCommit, inkFaint
 				if e.kind == "opened" {
-					ic, icCol = icons.GitPullRequest, pal.Ok
+					ic, icCol = icons.GitPullRequest, okCol
 				}
 				ui.Row().Key("pr-ev-"+prKey+"-"+e.key).Style(
 					s.Width(s.Fill), s.Padding(theme.Space4, theme.Space12), s.Gap(theme.Space10), s.Align(s.Center),
 				).Children(func() {
 					ui.Icon(ic).Style(s.Width(13), s.Height(13), s.TextColor(icCol), s.NoShrink(true))
-					ui.Text(e.body).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					ui.Text(e.body).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					if e.kind == "commit" && e.author != "" {
-						ui.Text(e.author).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+						ui.Text(e.author).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 					}
 					if e.sha != "" {
-						ui.Text(e.sha).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+						ui.Text(e.sha).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 					}
-					if rel != "" {
-						ui.Text(rel).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+					if !e.at.IsZero() {
+						ui.Text(func() string { return kit.SessionAgeFor(locales.In(c.Locale()), e.at, now) }).Style(
+							s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
+						)
 					}
 				})
 				continue
 			}
 
-			// 评论/审查：对齐旧版 framed Disclosure（透明底 + 1px LineSoft 细边圆角框）
 			hasBody := strings.TrimSpace(e.body) != ""
-			isOpen := p.activityItemExp[e.key] && hasBody
+			openMemo := ui.NewMemo(func() bool { _ = p.pageRev.Get(); return p.activityItemExp[e.key] && hasBody })
 			ui.Column().Key("pr-cmt-"+prKey+"-"+e.key).Style(
-				s.Width(s.Fill), s.Radius(pal.RBtn), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Overflow(s.Clip),
+				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft)) }),
 			).Children(func() {
 				hd := ui.ButtonBase().Key("pr-cmt-hd-"+prKey+"-"+e.key).Group().Style(
 					s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Cursor(s.CursorPointer),
-				).Expanded(isOpen).Label(e.author)
+				).Expanded(openMemo.Get).Label(e.author)
 				hd.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						chev := icons.Chevron
-						if isOpen {
-							chev = icons.ChevronDown
-						}
-						ui.Icon(chev).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.GroupHover(s.TextColor(pal.InkMuted)), s.NoShrink(true))
-						p.buildAvatar(pal, e.author, e.avatarURL, baseURL, 18)
-						ui.Text(e.author).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.SingleLine(true), s.NoShrink(true))
-						if e.reviewState != "" {
-							ui.Text(prVerdictLabel(m, e.reviewState)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
-						}
-						if !isOpen {
-							preview := firstBodyLine(e.body)
-							if preview == "" {
-								preview = m.PrActivityNoText()
+						ui.DynamicOn(openMemo.Get, func(isOpen bool) {
+							chev := icons.Chevron
+							if isOpen {
+								chev = icons.ChevronDown
 							}
-							ui.Text(preview).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-						} else {
-							ui.Spacer()
+							ui.Icon(chev).Style(
+								s.Width(12), s.Height(12), s.NoShrink(true),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.InkMuted)))
+								}),
+							)
+						})
+						p.buildAvatar(r, e.author, e.avatarURL, baseURL, 18)
+						ui.Text(e.author).Style(s.FontSize(theme.FontSmall), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+						if e.reviewState != "" {
+							ui.Text(func() string { return prVerdictLabel(locales.In(c.Locale()), e.reviewState) }).Style(
+								s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
+							)
 						}
-						if rel != "" {
-							ui.Text(rel).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+						ui.Show(func() bool { return !openMemo.Get() }, func() {
+							ui.Text(func() string {
+								if preview := firstBodyLine(e.body); preview != "" {
+									return preview
+								}
+								return locales.In(c.Locale()).PrActivityNoText()
+							}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						})
+						ui.Show(openMemo.Get, func() { ui.Spacer() })
+						if !e.at.IsZero() {
+							ui.Text(func() string { return kit.SessionAgeFor(locales.In(c.Locale()), e.at, now) }).Style(
+								s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
+							)
 						}
 					})
 				})
@@ -273,9 +339,9 @@ func (p *Plugin) buildActivityList(pal theme.Palette, m locales.Messages, prKey,
 						p.bumpPage()
 					}
 				})
-				display.CollapsibleBlock("pr-cmt-body-"+prKey+"-"+e.key, isOpen, reduced, func() {
+				display.CollapseDynamic("pr-cmt-body-"+prKey+"-"+e.key, openMemo, reducedFn, func() {
 					ui.Box().Style(s.Width(s.Fill), s.Padding(0, theme.Space12, theme.Space12, theme.Space12)).Children(func() {
-						p.buildPRMarkdown(pal, "pr-cmt-md-"+prKey+"-"+e.key, e.body)
+						p.buildPRMarkdown(r, "pr-cmt-md-"+prKey+"-"+e.key, e.body)
 					})
 				})
 			})

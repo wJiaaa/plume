@@ -109,27 +109,56 @@ func (p *Plugin) ensureSignals() {
 	if p.settingsRev == nil {
 		p.settingsRev = ui.NewSignal[uint64](0)
 	}
+	if p.bookmarkRev == nil {
+		p.bookmarkRev = ui.NewSignal[uint64](0)
+	}
+	if p.inspectRev == nil {
+		p.inspectRev = ui.NewSignal[uint64](0)
+	}
+	if p.overlayRev == nil {
+		p.overlayRev = ui.NewSignal[uint64](0)
+	}
+	if p.focusRev == nil {
+		p.focusRev = ui.NewSignal[uint64](0)
+	}
+}
+
+func (p *Plugin) bumpSignal(sig *ui.Signal[uint64]) {
+	if p == nil || p.inBuild || sig == nil {
+		return
+	}
+	sig.Set(sig.Peek() + 1)
 }
 
 func (p *Plugin) bumpPanel() {
 	if p == nil || p.inBuild {
 		return
 	}
-	if p.panelRev != nil {
-		p.panelRev.Set(p.panelRev.Peek() + 1)
-	}
+	p.bumpSignal(p.panelRev)
 	if p.app != nil {
 		p.app.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
 	}
 }
 
+func (p *Plugin) bumpBookmark() {
+	if p == nil || p.inBuild {
+		return
+	}
+	p.bumpSignal(p.bookmarkRev)
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainSettings)
+	}
+}
+
+func (p *Plugin) bumpInspect() { p.bumpSignal(p.inspectRev) }
+func (p *Plugin) bumpOverlay() { p.bumpSignal(p.overlayRev) }
+func (p *Plugin) bumpFocus()   { p.bumpSignal(p.focusRev) }
+
 func (p *Plugin) bumpSettings() {
 	if p == nil || p.inBuild {
 		return
 	}
-	if p.settingsRev != nil {
-		p.settingsRev.Set(p.settingsRev.Peek() + 1)
-	}
+	p.bumpSignal(p.settingsRev)
 	if p.app != nil {
 		p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	}
@@ -258,7 +287,7 @@ func (p *Plugin) startNewBlankTab(sessionID string) {
 	p.setAddrDraft(sid, "")
 	p.addrFocused[sid] = true
 	p.pendingNewTab[sid] = true
-	p.bumpPanel()
+	p.bumpFocus()
 }
 
 func (p *Plugin) toggleActiveDevTools(sessionID string) {

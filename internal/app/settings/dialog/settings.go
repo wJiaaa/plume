@@ -3,7 +3,6 @@ package dialog
 
 import (
 	"runtime"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -32,37 +31,17 @@ var (
 	permissionValues = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 )
 
-func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string {
-	for _, group := range SettingsNavGroups {
-		for _, item := range group.Items {
-			if item.ID == id {
-				return item.Label(m)
-			}
-		}
-	}
-	return ""
-}
-
-func (a *view) settingsSectionTitle(m locales.Messages, id state.SettingsSectionID) string {
-	if name := settingsSectionName(m, id); name != "" {
-		return name
-	}
-	if pluginID, ok := strings.CutPrefix(string(id), externalSettingsSectionPrefix); ok && pluginID != "" {
-		if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found && entry.Title != "" {
-			return entry.Title
-		}
-		return pluginID
-	}
-	return ""
-}
-
-func (a *view) buildSettingsOverlay(p theme.Palette) {
+func (a *view) buildSettingsOverlay() {
 	openReader := func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Settings.SettingsOpen
 	}
-	reducedFn := a.ReduceMotion
+	reducedFn := func() bool {
+		_ = a.Signals.Watch(kit.DomainTheme)
+		_ = a.Signals.Watch(kit.DomainSettings)
+		return a.ReduceMotion()
+	}
 	track := &a.host.overlayTrack
 	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
 	prewarm := useSettingsPrewarm(openReader, &a.host.prewarmDone, func() {
@@ -87,24 +66,27 @@ func (a *view) buildSettingsOverlay(p theme.Palette) {
 	// 保持主设置浮层直接位于外层最浅 depth，确保与同帧触发的子弹窗（经 Memo 派发）相比永远先 pushLayer 垫底。
 	// 空闲预热帧与真实打开态分离挂载，避免预热期触发 Modal 截断底层 Hover/无障碍树或漏挂透明离屏效果导致闪屏。
 	realMounted := func() bool { return openReader() || mounted.Get() }
+	reopenGen := theme.DialogReopenGen(openReader, mounted)
 	ui.Show(realMounted, func() {
-		a.buildSettingsOverlayBody(p, track, openReader, animating, reducedFn(), false)
+		ui.DynamicOn(reopenGen.Get, func(_ int) {
+			a.buildSettingsOverlayBody(track, openReader, animating, reducedFn, false)
+		})
 	})
 	ui.Show(func() bool { return !realMounted() && prewarm.Get() }, func() {
-		a.buildSettingsOverlayBody(p, track, openReader, animating, reducedFn(), true)
+		a.buildSettingsOverlayBody(track, openReader, animating, reducedFn, true)
 	})
 }
 
 func (a *view) buildSettingsOverlayBody(
-	p theme.Palette,
 	track *theme.DialogMotionTrack,
 	openReader func() bool,
 	animating ui.Reader[bool],
-	reduced bool,
+	reducedFn func() bool,
 	prewarmOnly bool,
 ) {
 	c := ui.Current()
 	winSize := c.Size()
+	r := theme.Reader()
 	leavingReader := func() bool { return !openReader() }
 
 	type sectionState struct {
@@ -134,8 +116,9 @@ func (a *view) buildSettingsOverlayBody(
 		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	}
 
+	releaseModal := theme.MountModalGuardLayer("settings-modal-guard", !prewarmOnly && ui.Untrack(openReader))
+
 	ui.Overlay(func() {
-		tintAlpha := kit.LerpFloat32(0.60, 0.64, p.DarkMix)
 		backdrop := ui.Box().Key("settings-backdrop").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 		).IgnoreInput(leavingReader).AccessHidden(leavingReader)
@@ -156,7 +139,7 @@ func (a *view) buildSettingsOverlayBody(
 				closeSettings()
 			}
 		})
-		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
+		backdrop.Draw(func(painter *ui.Painter, rect ui.Rect) {
 			cur, moving, _ := track.Sample(painter.Now())
 			if moving {
 				painter.RepaintNext()
@@ -164,9 +147,11 @@ func (a *view) buildSettingsOverlayBody(
 			if cur <= settingsOverlayEpsilon {
 				return
 			}
-			tint := p.Shell.Alpha(tintAlpha)
-			kit.DrawFrostedSurfaceOpacity(painter, r, 4, tint, tint, 0, cur)
+			curP := r.Peek()
+			tint := curP.Shell.Alpha(kit.LerpFloat32(0.60, 0.64, curP.DarkMix))
+			kit.DrawFrostedSurfaceOpacity(painter, rect, 4, tint, tint, 0, cur)
 		})
+		theme.RepaintOn(backdrop, r)
 
 		host := ui.Box().Key("settings-host").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
@@ -185,95 +170,107 @@ func (a *view) buildSettingsOverlayBody(
 					_, h := settingsDialogBounds(sz.Width, sz.Height)
 					return s.Px(h)
 				}),
-				s.Align(s.Stretch), s.Radius(p.RDialog), s.Background(p.Shell),
-				s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip), theme.DialogShadowAttr(p.DarkMix),
+				s.Align(s.Stretch), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
+				}),
 			).Role(ui.RoleDialog).Label(func() string {
 				return locales.In(c.Locale()).SettingsTitle()
 			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 			if !prewarmOnly {
-				card.Modal()
+				ui.Watch(openReader, func(open, _ bool) {
+					if !open {
+						releaseModal()
+					}
+				})
+				ui.Effect(func() {
+					if animating.Get() || !openReader() {
+						card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
+					} else {
+						card.Effect(nil)
+					}
+				})
+			} else {
+				card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
 			}
 
-			ui.Effect(func() {
-				if prewarmOnly || animating.Get() || !openReader() {
-					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
-				} else {
-					card.Effect(nil)
-				}
-			})
-
 			if !prewarmOnly {
-				card.OverlayShortcut(0, ui.KeyEscape, func() {
-					if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
-						return
+				ui.Show(openReader, func() {
+					card.OverlayShortcut(0, ui.KeyEscape, func() {
+						if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
+							return
+						}
+						if a.Settings.SettingsSection == state.SecPlugins && a.pluginsState().InDetail() {
+							a.closePluginDetail()
+							return
+						}
+						closeSettings()
+					})
+					canRunNavShortcut := func() bool {
+						return a.Settings.SettingsOpen && !a.hasSettingsChildOverlay() &&
+							(a.host.HasBlockingNavModal == nil || !a.host.HasBlockingNavModal(true, true))
 					}
-					if a.Settings.SettingsSection == state.SecPlugins && a.pluginsState().InDetail() {
-						a.closePluginDetail()
-						return
-					}
-					closeSettings()
-				})
-				canRunNavShortcut := func() bool {
-					return a.Settings.SettingsOpen && !a.hasSettingsChildOverlay() &&
-						(a.host.HasBlockingNavModal == nil || !a.host.HasBlockingNavModal(true, true))
-				}
-				card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
-					if !canRunNavShortcut() {
-						return
-					}
-					a.Settings.SettingsOpen = false
-					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-					if a.host.ToggleCmdK != nil {
-						a.host.ToggleCmdK()
-					}
-				})
-				card.OverlayShortcut(ui.Cmd, ui.KeyN, func() {
-					if !canRunNavShortcut() {
-						return
-					}
-					a.Settings.SettingsOpen = false
-					a.Overlays.CmdKOpen = false
-					a.CloseTransientPopovers()
-					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-					if a.host.OpenSession != nil {
-						a.host.OpenSession("")
-					}
+					card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
+						if !canRunNavShortcut() {
+							return
+						}
+						a.Settings.SettingsOpen = false
+						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						if a.host.ToggleCmdK != nil {
+							a.host.ToggleCmdK()
+						}
+					})
+					card.OverlayShortcut(ui.Cmd, ui.KeyN, func() {
+						if !canRunNavShortcut() {
+							return
+						}
+						a.Settings.SettingsOpen = false
+						a.Overlays.CmdKOpen = false
+						a.CloseTransientPopovers()
+						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						if a.host.OpenSession != nil {
+							a.host.OpenSession("")
+						}
+					})
 				})
 			}
 
 			card.Children(func() {
-				a.buildSettingsNav(p, winSize, reduced)
-				a.buildSettingsRightPane(p, winSize, reduced, closeSettings)
+				a.buildSettingsNav(winSize, reducedFn)
+				a.buildSettingsRightPane(winSize, reducedFn, closeSettings)
 			})
 		})
 	})
 }
 
-func (a *view) buildSettingsRightPane(p theme.Palette, winSize ui.Reader[ui.Size], reduced bool, closeSettings func()) {
+func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], reducedFn func() bool, closeSettings func()) {
 	c := ui.Current()
+	r := theme.Reader()
 	ui.Column().Key("settings-right").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		header := ui.Row().Key("settings-header").Style(
 			s.Height(48), s.NoShrink(true), s.Align(s.Center),
 			s.Padding(0, 10, 0, 20), s.Gap(10),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.Line),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Line })),
 		)
 		if runtime.GOOS == "darwin" {
 			header.DragWindow()
 		}
 		header.Children(func() {
-			a.buildSettingsBreadcrumb(p)
+			a.buildSettingsBreadcrumb()
 			ui.Spacer()
-			m := locales.In(c.Locale())
-			kit.IconButton(p, kit.IconButtonSpec{
-				Key:      "settings-close",
-				Icon:     icons.Close,
-				Label:    m.SettingsCloseLabel(),
-				Tooltip:  m.SettingsCloseTooltip(),
-				Size:     30,
-				IconSize: 15,
-				Radius:   p.RBtn,
-				Tone:     kit.IconToneMuted,
-				OnClick:  closeSettings,
+			ui.DynamicOn(c.Locale, func(loc string) {
+				m := locales.In(loc)
+				kit.IconButton(kit.IconButtonSpec{
+					Key:      "settings-close",
+					Icon:     icons.Close,
+					Label:    m.SettingsCloseLabel(),
+					Tooltip:  m.SettingsCloseTooltip(),
+					Size:     30,
+					IconSize: 15,
+					Radius:   r.Peek().RBtn,
+					Tone:     kit.IconToneMuted,
+					OnClick:  closeSettings,
+				})
 			})
 		})
 
@@ -301,7 +298,7 @@ func (a *view) buildSettingsRightPane(p theme.Palette, winSize ui.Reader[ui.Size
 					s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), padAttr(24, 24, 28),
 				).Children(func() {
 					ui.Column().Key("settings-page-archived").Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720), s.Height(s.Fill), s.Gap(24)).Children(func() {
-						a.buildArchivedPage(p, m)
+						a.buildArchivedPage(m)
 					})
 				})
 			case state.SecModels:
@@ -309,19 +306,19 @@ func (a *view) buildSettingsRightPane(p theme.Palette, winSize ui.Reader[ui.Size
 					s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), padAttr(24, 20, 32),
 				).Children(func() {
 					ui.Column().Key("settings-page-models").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(24)).Children(func() {
-						models.BuildModelsPage(a.App, a.host.Models, p, m)
+						models.BuildModelsPage(a.App, a.host.Models, m)
 					})
 				})
 			default:
 				scrollSt := kit.EnsureScroll(&a.Settings.SettingsScroll)
-				anim.NativeScroll(p, "settings-scroll", scrollSt, anim.NativeScrollOptions{
-					Reduced:     reduced,
+				anim.NativeScroll("settings-scroll", scrollSt, anim.NativeScrollOptions{
+					ReducedFn:   reducedFn,
 					TopInset:    6,
 					BottomInset: 6,
 				}, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), padAttr(24, 40, 28)).Children(func() {
 						ui.Column().Key("settings-page-"+string(pk.sec)).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720), s.Gap(24)).Children(func() {
-							a.buildScrollableSettingsSection(pk.sec, p, m)
+							a.buildScrollableSettingsSection(pk.sec, m)
 						})
 					})
 				})
@@ -330,69 +327,71 @@ func (a *view) buildSettingsRightPane(p theme.Palette, winSize ui.Reader[ui.Size
 	})
 }
 
-func (a *view) buildSettingsBreadcrumb(p theme.Palette) {
+func (a *view) buildSettingsBreadcrumb() {
 	c := ui.Current()
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("settings-breadcrumb").Style(s.Align(s.Center), s.Gap(10), s.Shrink(1), s.MinWidth(0)).Children(func() {
 		ui.Dynamic(func() {
 			_ = a.Signals.Watch(kit.DomainSettings)
 			m := locales.In(c.Locale())
-			ui.Text(m.SettingsTitle()).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(p.InkMuted), s.NoShrink(true))
-			ui.Text("/").Style(s.FontSize(14), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Text(m.SettingsTitle()).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(inkMuted), s.NoShrink(true))
+			ui.Text("/").Style(s.FontSize(14), s.TextColor(inkFaint), s.NoShrink(true))
 			secName := a.settingsSectionTitle(m, a.Settings.SettingsSection)
 			detailName := a.activePluginDetailName(m)
 			if detailName == "" {
-				ui.Text(secName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(secName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				return
 			}
 			hovered := ui.NewSignal(false)
 			crumb := ui.ButtonBase().Key("settings-breadcrumb-plugins").Style(
-				s.Height(24), s.Padding(0, theme.Space6), s.Radius(p.RSM),
-				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.NoShrink(true),
-				s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
-				theme.HoverAttr(p.Animating),
+				s.Height(24), s.Padding(0, theme.Space6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.NoShrink(true),
+				s.Background(s.Transparent),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+				}),
 			).Label(secName).OnHover(func(in bool) { hovered.Set(in) })
 			crumb.Children(func() {
-				ui.Text(secName).Style(
-					s.FontSize(14), s.FontWeight(500), s.SingleLine(true),
-					s.TextColor(func() s.Color {
-						if hovered.Get() {
-							return p.Ink
-						}
-						return p.InkMuted
-					}),
-				)
+				ui.Text(secName).Style(s.FontSize(14), s.FontWeight(500), s.SingleLine(true), s.TextColor(func() s.Color {
+					cur := r.Get()
+					if hovered.Get() {
+						return cur.Ink
+					}
+					return cur.InkMuted
+				}))
 			})
 			crumb.OnClick(func() {
-				if !a.Settings.SettingsOpen {
-					return
+				if a.Settings.SettingsOpen {
+					a.closePluginDetail()
 				}
-				a.closePluginDetail()
 			})
-			ui.Text("/").Style(s.FontSize(14), s.TextColor(p.InkFaint), s.NoShrink(true))
-			ui.Text(detailName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text("/").Style(s.FontSize(14), s.TextColor(inkFaint), s.NoShrink(true))
+			ui.Text(detailName).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		})
 	})
 }
 
-func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID, p theme.Palette, m locales.Messages) {
+func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID, m locales.Messages) {
 	switch sec {
 	case state.SecAppearance:
-		appearance.BuildAppearancePage(a.App, a.host.Appearance, p, m)
+		appearance.BuildAppearancePage(a.App, a.host.Appearance, m)
 	case state.SecGeneral:
-		a.buildGeneralPage(p, m)
+		a.buildGeneralPage(m)
 	case state.SecDefaultModels:
-		a.buildDefaultModelsSettingsPage(p, m)
+		a.buildDefaultModelsSettingsPage(m)
 	case state.SecPersonalization:
-		a.buildPersonalizationSettingsPage(p, m)
+		a.buildPersonalizationSettingsPage(m)
 	case state.SecCommands:
-		a.buildCommandsSettingsPage(p, m)
+		a.buildCommandsSettingsPage(m)
 	case state.SecScripts:
-		a.buildScriptsSettingsPage(p)
+		a.buildScriptsSettingsPage()
 	case state.SecStorage:
-		storage.BuildStoragePage(a.App, a.host.Storage, p, m)
+		storage.BuildStoragePage(a.App, a.host.Storage, m)
 	case state.SecAbout:
-		storage.BuildAboutPage(a.App, a.host.Storage, p, m)
+		storage.BuildAboutPage(a.App, a.host.Storage, m)
 	default:
-		a.buildExtOrPluginSettingsSection(sec, p, m)
+		a.buildExtOrPluginSettingsSection(sec, m)
 	}
 }

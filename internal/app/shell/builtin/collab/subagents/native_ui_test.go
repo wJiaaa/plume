@@ -76,7 +76,7 @@ func TestProviderNativeSubagentRendersPanelBarAndEnvWithoutStop(t *testing.T) {
 
 	// 1. AgentsBar 渲染原生子智能体描述与实时活动。
 	barTester := ui.NewTester(func() {
-		h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+		h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
 			SessionID: "parent-1", PaneID: "main", CWD: h.wsDir,
 		})
 	}, 640, 120)
@@ -94,7 +94,7 @@ func TestProviderNativeSubagentRendersPanelBarAndEnvWithoutStop(t *testing.T) {
 	if len(secs) != 1 || !secs[0].Running || secs[0].ItemCount != 1 {
 		t.Fatalf("unexpected environment sections: %+v", secs)
 	}
-	envTester := ui.NewTester(func() { secs[0].Render(pal) }, 320, 200)
+	envTester := ui.NewTester(func() { secs[0].Render() }, 320, 200)
 	envTester.SetLocale("zh-Hans")
 	envTester.Frame()
 	if !envTester.HasText("分析插件协议") {
@@ -107,7 +107,7 @@ func TestProviderNativeSubagentRendersPanelBarAndEnvWithoutStop(t *testing.T) {
 	// 3. 右侧面板渲染 TaskBrief + 只读活动卡片 + 禁用插话提示，无停止按钮。
 	h.plugin.selectedTask["parent-1"] = rec.ID
 	panelTester := ui.NewTester(func() {
-		h.plugin.BuildPanelBody(pal, m, stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(m, stateplugins.PanelBodyReq{
 			TabID: 1, SessionID: "parent-1", CWD: h.wsDir, PanelW: 420,
 		})
 	}, 420, 560)
@@ -126,7 +126,7 @@ func TestProviderNativeSubagentRendersPanelBarAndEnvWithoutStop(t *testing.T) {
 
 	// 4. 对话流 TaskCard 渲染并能定位到同一个原生任务。
 	cardTester := ui.NewTester(func() {
-		h.plugin.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+		h.plugin.BuildToolCard(m, stateplugins.ToolCardReq{
 			SessionID: "parent-1", PaneID: "main", CallID: "subagent-thr-native-1",
 			ToolName: "subagent", Input: in, Pending: true,
 		})

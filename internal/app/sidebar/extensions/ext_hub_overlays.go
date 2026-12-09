@@ -8,45 +8,48 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
 // BuildHubOverlays 渲染扩展中心页的全部顶层模态弹窗与二次确认框（含本地上传审阅与 Steward 授权，零 PressedOutside 冲突）。
-func BuildHubOverlays(p theme.Palette, st *stateext.HubState, host HubHost) {
+func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	if st == nil {
 		return
 	}
 	st.EnsureInit()
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	sig, _ := extmarket.AcquireHubSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
-	lbl, ic, reduced := host.Labels.Resolve(), host.Icons.Resolve(), host.Reduced || p.Reduced
+	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
 
-	buildSkillTrashConfirm(p, st, sig, host, lbl, ic)
-	buildSkillEditorDialog(p, st, sig, host, lbl, ic)
-	buildDeleteServerConfirm(p, st, sig, host, lbl, ic)
-	buildServerEditorDialog(p, st, sig, host, lbl, ic, reduced)
-	extmarket.BuildLocalUploadReviewDialog(p, st, confirmLocalUploadCallback(host))
-	extmarket.BuildStewardConfirmDialog(p, st, host.OnClaimSteward)
+	buildSkillTrashConfirm(r, st, sig, host, lbl, ic)
+	buildSkillEditorDialog(r, st, sig, host, lbl, ic, reducedFn)
+	buildDeleteServerConfirm(r, st, sig, host, lbl, ic)
+	buildServerEditorDialog(r, st, sig, host, lbl, ic, reducedFn)
+	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
+	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
 }
 
-func buildSkillTrashConfirm(p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
+func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
 	ui.Show(sig.TrashOpen, func() {
 		target := st.TrashTarget
 		if target == nil {
 			return
 		}
-		overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey: "ext-skill-trash-backdrop", DialogKey: "ext-skill-trash-dialog",
-			Label: lbl.SkillTrashTitle, Width: 420, Icon: ic.Trash, IconColor: p.Danger,
+			Label: lbl.SkillTrashTitle, Width: 420, Icon: ic.Trash, IconColor: r.Peek().Danger,
 			Title:     fmt.Sprintf("将技能「%s」移至废纸篓？", target.Name),
 			Detail:    lbl.SkillTrashDetail + "\n路径：" + target.Path,
 			CancelKey: "ext-skill-trash-cancel", CancelLabel: lbl.Cancel,
@@ -70,41 +73,39 @@ func buildSkillTrashConfirm(p theme.Palette, st *stateext.HubState, sig *extmark
 	})
 }
 
-func buildSkillEditorDialog(p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
+func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons, reducedFn func() bool) {
+	lc := extmarket.NewLiveColors()
 	ui.Show(sig.SkillEditorOpen, func() {
 		ed := &st.SkillEditor
 		ui.Watch(sig.SkillEditorFocus.Get, func(cur, _ string) { ed.FocusField = cur })
-		isContentFocused := func() bool { return sig.SkillEditorFocus.Peek() == "content" }
 
-		overlay.ModalDialog(p, overlay.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-skill-ed-backdrop", DialogKey: "ext-skill-ed-dialog",
 			Label: lbl.SkillEditTitle, Width: stateext.SkillEditorWidth,
-			BlockCloseFunc: sig.SkillEditorSaving.Peek, BlockEscapeFunc: isContentFocused,
+			BlockCloseFunc: sig.SkillEditorSaving.Peek, ReducedFn: reducedFn,
+			OnEscape: func() bool {
+				if sig.SkillEditorFocus.Peek() == "content" {
+					ed.FocusField = "dialog"
+					sig.SkillEditorFocus.Set("dialog")
+					return true
+				}
+				return false
+			},
 			OnClose: func() { ed.Close(); sig.SyncFromState() },
 			Body: func() {
 				shell := ui.Column().Key("ext-skill-ed-shell").
 					Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(theme.Space20), style.Gap(theme.Space12))
-				shell.OnShortcut(0, ui.KeyEscape, func() {
-					if sig.SkillEditorFocus.Peek() == "content" {
-						ed.FocusField = "dialog"
-						sig.SkillEditorFocus.Set("dialog")
-					}
-				})
 				shell.Children(func() {
 					// 使用与文本域平级的零尺寸焦点锚点，确保设 FocusBind("dialog") 时焦点真正离开文本域而非停留在子孙节点。
 					ui.Box().Key("ext-skill-ed-focus-anchor").Style(style.Position(style.Absolute), style.Width(0), style.Height(0)).FocusBind(sig.SkillEditorFocus, "dialog")
 					ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
-						ui.Icon(ic.Edit).Style(style.Width(16), style.Height(16), style.TextColor(p.InkMuted), style.NoShrink(true))
-						ui.Textf("%s · %s", lbl.SkillEditTitle, ed.SkillName).Style(style.FontSize(theme.FontH2), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(p.Ink))
+						ui.Icon(ic.Edit).Style(style.Width(16), style.Height(16), style.TextColor(lc.InkMuted), style.NoShrink(true))
+						ui.Textf("%s · %s", lbl.SkillEditTitle, ed.SkillName).Style(style.FontSize(theme.FontH2), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(lc.Ink))
 					})
-					ui.Text(ed.SkillPath).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(p.InkFaint), style.SingleLine(true))
+					ui.Text(ed.SkillPath).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(lc.InkFaint), style.SingleLine(true))
 					ui.Box().Key("ext-skill-ed-box").Style(
 						style.Width(style.Fill), style.Grow(1), style.MinHeight(220),
-						style.Padding(theme.Space8, theme.Space10), style.Radius(p.RBtn), style.Background(p.Input),
-						style.BorderWidth(1), style.BorderColor(p.Line),
-						style.Hover(style.BorderColor(p.InkFaint.Alpha(0.55))),
-						style.FocusWithin(style.BorderColor(p.Accent.Alpha(0.55))),
-						theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+						style.Padding(theme.Space8, theme.Space10), style.BorderWidth(1), lc.FieldBox(),
 					).Children(func() {
 						ui.TextAreaBase(sig.SkillEditorContent).
 							OnChange(func() { ed.Content = sig.SkillEditorContent.Peek(); ed.Error = ""; sig.SkillEditorError.Set("") }).
@@ -117,18 +118,23 @@ func buildSkillEditorDialog(p theme.Palette, st *stateext.HubState, sig *extmark
 								return false
 							}).
 							Key("ext-skill-ed-content").Ref(&ed.ContentHandle).FocusBind(sig.SkillEditorFocus, "content").
-							Style(style.Width(style.Fill), style.MinHeight(200), style.MaxHeight(340), style.Font("monospace"), style.FontSize(theme.FontControl), style.LineHeight(1.45), style.TextColor(p.Ink)).
+							Style(style.Width(style.Fill), style.MinHeight(200), style.MaxHeight(340), style.Font("monospace"), style.FontSize(theme.FontControl), style.LineHeight(1.45), style.TextColor(lc.Ink)).
 							Label(lbl.SkillEditTitle).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 					})
 					ui.Show(func() bool { return sig.SkillEditorError.Get() != "" }, func() {
-						ui.Text(sig.SkillEditorError).Style(style.FontSize(theme.FontCaption), style.TextColor(p.Danger))
+						ui.Text(sig.SkillEditorError).Style(style.FontSize(theme.FontCaption), style.TextColor(lc.Danger))
 					})
-					ui.Dynamic(func() {
-						saving := sig.SkillEditorSaving.Get()
-						empty := strings.TrimSpace(sig.SkillEditorContent.Get()) == ""
-						ui.Row().Key("ext-skill-ed-footer").Style(style.Width(style.Fill), style.NoShrink(true), style.Justify(style.End), style.Gap(theme.Space8)).Children(func() {
-							overlay.DialogActionButton(p, "ext-skill-ed-cancel", lbl.Cancel, overlay.DialogToneSecondary, saving, func() { ed.Close(); sig.SyncFromState() })
-							overlay.DialogActionButton(p, "ext-skill-ed-save", lbl.Save, overlay.DialogTonePrimary, saving || empty, func() {
+					ui.Row().Key("ext-skill-ed-footer").Style(style.Width(style.Fill), style.NoShrink(true), style.Justify(style.End), style.Gap(theme.Space8)).Children(func() {
+						action.Button(action.ButtonSpec{
+							Key: "ext-skill-ed-cancel", Label: lbl.Cancel, Tone: action.ToneSecondary, Size: action.SizeXL,
+							DisabledFunc: sig.SkillEditorSaving.Get, OnClick: func() { ed.Close(); sig.SyncFromState() },
+						})
+						action.Button(action.ButtonSpec{
+							Key: "ext-skill-ed-save", Label: lbl.Save, Tone: action.TonePrimary, Size: action.SizeXL,
+							DisabledFunc: func() bool {
+								return sig.SkillEditorSaving.Get() || strings.TrimSpace(sig.SkillEditorContent.Get()) == ""
+							},
+							OnClick: func() {
 								ed.Content = sig.SkillEditorContent.Peek()
 								if host.OnSaveSkillFile == nil {
 									ed.Close()
@@ -148,7 +154,7 @@ func buildSkillEditorDialog(p theme.Palette, st *stateext.HubState, sig *extmark
 								st.ActionError, st.ActionNotice = "", fmt.Sprintf("已保存技能「%s」。", ed.SkillName)
 								ed.Close()
 								sig.SyncFromState()
-							})
+							},
 						})
 					})
 				})
@@ -157,15 +163,15 @@ func buildSkillEditorDialog(p theme.Palette, st *stateext.HubState, sig *extmark
 	})
 }
 
-func buildDeleteServerConfirm(p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
+func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
 	ui.Show(sig.DeleteServerOpen, func() {
 		target := st.DeleteServerTarget
 		if target == nil {
 			return
 		}
-		overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey: "ext-srv-del-backdrop", DialogKey: "ext-srv-del-dialog",
-			Label: lbl.ConnectorDeleteTitle, Width: 420, Icon: ic.Trash, IconColor: p.Danger,
+			Label: lbl.ConnectorDeleteTitle, Width: 420, Icon: ic.Trash, IconColor: r.Peek().Danger,
 			Title: fmt.Sprintf("删除连接器「%s」？", target.Name), Detail: lbl.ConnectorDeleteDesc,
 			CancelKey: "ext-srv-del-cancel", CancelLabel: lbl.Cancel,
 			ConfirmKey: "ext-srv-del-confirm", ConfirmLabel: lbl.Delete, ConfirmTone: overlay.DialogToneDanger,
@@ -240,7 +246,7 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 	}
 	if hasInlineSettings && host.BuildPluginInlineSettings != nil {
 		id := entry.ID
-		cb.BuildInlineSettings = func(pal theme.Palette) bool { return host.BuildPluginInlineSettings(id, pal) }
+		cb.BuildInlineSettings = func() bool { return host.BuildPluginInlineSettings(id) }
 	}
 	return cb
 }
@@ -275,15 +281,14 @@ func confirmLocalUploadCallback(host HubHost) func(extmarket.LocalUploadApproval
 	return nil
 }
 
-func buildHubNotices(p theme.Palette, _ *stateext.HubState, sig *extmarket.HubSignals, ic Icons) {
+func buildHubNotices(_ *stateext.HubState, sig *extmarket.HubSignals, ic Icons) {
 	render := func(boxKey, bannerKey string, tone feedback.BannerTone, icon *ui.SVG, textSig *ui.Signal[string]) {
-		ui.Show(func() bool { return strings.TrimSpace(textSig.Get()) != "" }, func() {
-			ui.Dynamic(func() {
-				if msg := strings.TrimSpace(textSig.Get()); msg != "" {
-					ui.Box().Key(boxKey).Style(style.Width(style.Fill), style.Padding(theme.Space12, 0, 0, 0)).Children(func() {
-						feedback.Banner(p, feedback.BannerSpec{Key: bannerKey, Tone: tone, Icon: icon, Detail: msg})
-					})
-				}
+		ui.DynamicOn(func() string { return strings.TrimSpace(textSig.Get()) }, func(msg string) {
+			if msg == "" {
+				return
+			}
+			ui.Box().Key(boxKey).Style(style.Width(style.Fill), style.Padding(theme.Space12, 0, 0, 0)).Children(func() {
+				feedback.Banner(feedback.BannerSpec{Key: bannerKey, Tone: tone, Icon: icon, Detail: msg})
 			})
 		})
 	}

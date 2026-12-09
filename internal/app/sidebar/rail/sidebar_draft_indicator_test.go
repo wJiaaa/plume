@@ -99,7 +99,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(280), s.Height(220), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, rootIDs, false, now, pal)
+			BuildSessionTreeNodes(a, h, "sess-", "", nodes, rootIDs, false, now)
 		})
 	}, 320, 260)
 	tester.SetLocale("zh-Hans")

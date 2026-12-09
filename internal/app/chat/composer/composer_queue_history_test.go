@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 type stubQueuePlugin struct {
@@ -66,7 +67,8 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	cp.SessionID = "s1"
 
 	tt := ui.NewTester(func() {
-		v.buildComposerFor(p, false, cp)
+		theme.Bind(ui.NewSignal(p))
+		v.buildComposerFor(false, cp)
 	}, 900, 320)
 	tt.Frame()
 	assertCleanReactive(t, tt)
@@ -106,7 +108,9 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 
 	// 无插件动作时直接展示编辑按钮，不显示「更多操作」。
 	tNoPlug := ui.NewTester(func() {
-		v.buildQueueStripFor(a.Views["s1"], pc, p)
+		theme.With(p, func() {
+			v.buildQueueStripFor(a.Views["s1"], pc)
+		})
 	}, 800, 240)
 	tNoPlug.Frame()
 	if tNoPlug.HasText("更多操作") {
@@ -132,7 +136,9 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	}
 
 	tPlug := ui.NewTester(func() {
-		v.buildQueueStripFor(a.Views["s1"], pc, p)
+		theme.With(p, func() {
+			v.buildQueueStripFor(a.Views["s1"], pc)
+		})
 	}, 800, 280)
 	tPlug.Frame()
 	if !tPlug.HasText("更多操作") {
@@ -367,7 +373,8 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	v := newView(a, nil)
 
 	tt := ui.NewTester(func() {
-		v.buildComposerFor(p, false, cp)
+		theme.Bind(ui.NewSignal(p))
+		v.buildComposerFor(false, cp)
 	}, 920, 360)
 	tt.Frame()
 
@@ -436,7 +443,9 @@ func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
-		v.buildQueueStripFor(sv, pc, p)
+		theme.With(p, func() {
+			v.buildQueueStripFor(sv, pc)
+		})
 	}, 760, 220)
 	tt.Frame()
 
@@ -490,8 +499,9 @@ func TestUI08DisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *t
 		v := newView(a, nil)
 
 		tt := ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(340), s.Background(p.Shell)).Children(func() {
-				v.buildComposerFor(p, false, cp)
+				v.buildComposerFor(false, cp)
 			})
 		}, 360, 220)
 		tt.SetLocale("zh-Hans")

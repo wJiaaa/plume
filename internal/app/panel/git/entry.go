@@ -55,18 +55,18 @@ type view struct {
 }
 
 // BuildEnvCommitDialogOverlay 渲染环境卡片触发的 Git 提交说明弹窗浮层。
-func BuildEnvCommitDialogOverlay(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildEnvCommitDialogOverlay(p)
+func BuildEnvCommitDialogOverlay(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvCommitDialogOverlay()
 }
 
 // BuildGitPane 渲染右侧面板 Git 标签页（含改动/历史/分支三视图与对应弹窗浮层）。
-func BuildGitPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildGitPane(tab, p)
+func BuildGitPane(a *state.App, h *Host, tab *state.PanelTab) {
+	(&view{App: a, host: h.orEmpty()}).buildGitPane(tab)
 }
 
 // GitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
-func GitSmallPillButton(a *state.App, key, label string, p theme.Palette, disabled bool, onClick func()) {
-	(&view{App: a}).gitSmallPillButton(key, label, p, disabled, onClick)
+func GitSmallPillButton(a *state.App, key, label string, disabled bool, onClick func()) {
+	(&view{App: a}).gitSmallPillButton(key, label, disabled, onClick)
 }
 
 // HasMainGitDialog 报告主窗口 Git 面板或环境卡片提交弹窗是否存在打开的模态框。
@@ -259,16 +259,26 @@ func toEditorSide(side diffstream.CommentSide) editor.DiffSide {
 	return editor.DiffNew
 }
 
-func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitutil.DiffItem, entry *state.GitDiffEntry, ds *editor.DiffState, p theme.Palette, m locales.Messages) {
+func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitutil.DiffItem, entry *state.GitDiffEntry, ds *editor.DiffState) {
+	if ds == nil {
+		return
+	}
 	root := filepath.Clean(strings.TrimSpace(st.Status.Root))
 	if root == "" {
 		return
 	}
-	openDraft := func(r editor.DiffLineRange) {
-		lo, hi := r.Start, r.End
-		if hi < lo {
-			lo, hi = hi, lo
+	clearSel := func() {
+		ds.SetSelectedLines(editor.DiffLineRange{}, false)
+		if entry != nil && entry.DiffState != nil && entry.DiffState != ds {
+			entry.DiffState.SetSelectedLines(editor.DiffLineRange{}, false)
 		}
+		ds.Refresh()
+		if entry != nil && entry.DiffState != nil {
+			kit.SyncDiffClones(entry.DiffState)
+		}
+	}
+	openDraft := func(r editor.DiffLineRange) {
+		lo, hi := min(r.Start, r.End), max(r.Start, r.End)
 		a.setDiffDraftFor(root, &diffCommentDraft{
 			repoRoot: root, itemKey: item.Key, path: item.Path,
 			side: toCommentSide(r.Side), startLine: lo + 1, endLine: hi + 1,
@@ -276,8 +286,7 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 		})
 		a.Signals.Notify(kit.DomainPanel)
 	}
-	ds.LineSelection = true
-	ds.OnLineSelection = openDraft
+	ds.LineSelection, ds.OnLineSelection = true, openDraft
 	ds.OnGutterButton = func(r editor.DiffLineRange) {
 		if sel, ok := ds.SelectedLines(); ok && sel.Side == r.Side && r.Start >= sel.Start && r.Start <= sel.End {
 			openDraft(sel)
@@ -285,13 +294,10 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 		}
 		openDraft(r)
 	}
-
-	comments := listScopedDiffComments(root, item.Key, item.Path)
-	draft := a.diffDraftFor(root)
+	comments, draft := listScopedDiffComments(root, item.Key, item.Path), a.diffDraftFor(root)
 	hasDraft := draft != nil && draft.itemKey == item.Key && draft.repoRoot == root
 	if len(comments) == 0 && !hasDraft {
-		ds.Annotations = nil
-		ds.RenderAnnotation = nil
+		ds.Annotations, ds.RenderAnnotation = nil, nil
 		return
 	}
 
@@ -316,17 +322,18 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 	}
 	ds.Annotations = anns
 	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
+		m := locales.In(ui.Current().Locale())
 		keyStr, _ := ann.Key.(string)
 		if strings.HasPrefix(keyStr, "draft:") && hasDraft {
 			sig := draft.ensureTextSig("")
 			rng := diffstream.DiffComment{StartLine: draft.startLine, EndLine: draft.endLine}.LineRangeLabel()
-			diffstream.CommentComposer(p, diffstream.CommentComposerSpec{
+			diffstream.CommentComposer(diffstream.CommentComposerSpec{
 				Key: fmt.Sprintf("git-dc-ed-%d-%s", tabID, item.Key), RangeLabel: rng,
 				Draft: sig, InputRef: &draft.input,
 				Placeholder: m.GitP8CommentPlaceholder(), CancelLabel: m.GitP8CommentCancel(), SaveLabel: m.GitP8CommentSave(),
 				OnCancel: func() {
 					a.setDiffDraftFor(root, nil)
-					ds.SetSelectedLines(editor.DiffLineRange{}, false)
+					clearSel()
 					a.Signals.Notify(kit.DomainPanel)
 				},
 				OnSave: func() {
@@ -346,7 +353,7 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 						})
 					}
 					a.setDiffDraftFor(root, nil)
-					ds.SetSelectedLines(editor.DiffLineRange{}, false)
+					clearSel()
 					a.Signals.Notify(kit.DomainPanel)
 				},
 			})
@@ -365,7 +372,7 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 			if !found {
 				return
 			}
-			diffstream.CommentCard(p, diffstream.CommentCardSpec{
+			diffstream.CommentCard(diffstream.CommentCardSpec{
 				Key: fmt.Sprintf("git-dc-card-%d-%s", tabID, cm.ID), RangeLabel: cm.LineRangeLabel(),
 				Body: cm.Body, Stale: cm.Stale, StaleLabel: m.GitP8CommentStale(),
 				EditTip: m.GitP8CommentEdit(), DeleteTip: m.GitP8CommentDelete(),

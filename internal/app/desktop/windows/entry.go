@@ -19,11 +19,11 @@ type Host struct {
 
 	ActiveSkinOverride               func() *theme.SkinOverride
 	ApplySessionProjectForClear      func(sessionID string)
-	BuildBackdropLayer               func(p theme.Palette, scope string)
-	BuildChatPaneFor                 func(p theme.Palette, cp *state.ChatPane)
-	BuildChatTitleControlFor         func(p theme.Palette, sessionID string, cp *state.ChatPane)
-	BuildComposerFor                 func(p theme.Palette, cp *state.ChatPane)
-	BuildSinglePanelTabContent       func(tab *state.PanelTab, p theme.Palette, frozenTermW float32)
+	BuildBackdropLayer               func(scope string)
+	BuildChatPaneFor                 func(cp *state.ChatPane)
+	BuildChatTitleControlFor         func(sessionID string, cp *state.ChatPane)
+	BuildComposerFor                 func(cp *state.ChatPane)
+	BuildSinglePanelTabContent       func(tab *state.PanelTab, frozenTermW float32)
 	CleanupPanelTab                  func(tab *state.PanelTab)
 	ClearComposerDraft               func(setText func(string))
 	DisposeSessionView               func(view *state.SessionView)

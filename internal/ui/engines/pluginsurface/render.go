@@ -3,6 +3,7 @@ package pluginsurface
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -14,125 +15,118 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func (st *State) mountScopedSurfaceList(scopeKey string, fetch func() []Surface, container func(children func()), renderOne func(Surface)) {
+	scopeRev := st.watchScope(scopeKey, fetch)
+	docKeys := ui.NewMemoFunc(func() []string {
+		_ = scopeRev.Get()
+		cur := fetch()
+		if len(cur) == 0 {
+			return nil
+		}
+		out := make([]string, len(cur))
+		for i, surf := range cur {
+			out[i] = surfaceDocKey(surf)
+		}
+		return out
+	}, slices.Equal)
+	ui.Show(func() bool { return len(docKeys.Get()) > 0 }, func() {
+		container(func() {
+			ui.For(docKeys, func(k string) string { return k }, func(dk string) {
+				docRev := st.watchScope("doc:"+scopeKey+"\x00"+dk, func() []Surface {
+					return findSurfaceByDocKey(fetch(), dk)
+				})
+				ui.DynamicOn(docRev.Get, func(_ uint64) {
+					if found := findSurfaceByDocKey(fetch(), dk); len(found) > 0 {
+						renderOne(found[0])
+					}
+				})
+			})
+		})
+	})
+}
+
 // BuildSlot 按原生轻槽位类型挂载全局作用域响应式 Retained 渲染器，并在 SetSurfaces 更新时自动增量重绘；
 // 返回挂载时刻该槽位是否已有活跃快照，空槽位时不产出任何可见元素。
-func (st *State) BuildSlot(p Palette, slot uischema.SlotKind) bool {
-	return st.BuildSlotForSession(p, slot, "")
+func (st *State) BuildSlot(slot uischema.SlotKind) bool {
+	return st.BuildSlotForSession(slot, "")
 }
 
 // BuildSlotForSession 按原生轻槽位类型与可选会话作用域挂载响应式 Retained 渲染器，
 // 全局文档（SessionID == ""）与匹配 sessionID 的会话私有文档同时可见。
-func (st *State) BuildSlotForSession(p Palette, slot uischema.SlotKind, sessionID string) bool {
+func (st *State) BuildSlotForSession(slot uischema.SlotKind, sessionID string) bool {
 	if st == nil || !slot.IsNativeSlot() {
 		return false
 	}
-	items := st.slotSurfacesForSession(slot, sessionID)
-	has := len(items) > 0
-	switch slot {
-	case uischema.SlotComposerChip,
-		uischema.SlotComposerItem,
-		uischema.SlotSessionToolbar,
-		uischema.SlotTurnFooter,
-		uischema.SlotReplyAction:
-		has = len(visibleInlineSurfaces(items)) > 0
-	}
-	ui.DynamicOn(st.Rev, func(_ uint64) {
+	isInline := slot == uischema.SlotComposerChip ||
+		slot == uischema.SlotComposerItem ||
+		slot == uischema.SlotSessionToolbar ||
+		slot == uischema.SlotTurnFooter ||
+		slot == uischema.SlotReplyAction
+	fetch := func() []Surface {
 		cur := st.slotSurfacesForSession(slot, sessionID)
-		if len(cur) == 0 {
-			return
+		if isInline {
+			return visibleInlineSurfaces(cur)
 		}
-		st.renderSlotItems(p, slot, cur)
-	})
-	return has
-}
-
-func (st *State) renderSlotItems(p Palette, slot uischema.SlotKind, items []Surface) {
-	switch slot {
-	case uischema.SlotComposerChip,
-		uischema.SlotComposerItem,
-		uischema.SlotSessionToolbar,
-		uischema.SlotTurnFooter,
-		uischema.SlotReplyAction:
-		visible := visibleInlineSurfaces(items)
-		if len(visible) == 0 {
-			return
-		}
-		ui.Row().Key("pslot-"+string(slot)).Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			for _, surf := range visible {
-				st.buildInlineSurface(p, surf)
-			}
-		})
-	case uischema.SlotSessionMark:
-		ui.Row().Key("pslot-"+string(slot)).Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-			for _, surf := range items {
-				st.buildMarkSurface(p, surf)
-			}
-		})
-	case uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote:
-		ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			for _, surf := range items {
-				st.buildBannerSurface(p, surf)
-			}
-		})
-	case uischema.SlotPageSidebar:
-		ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
-			for _, surf := range items {
-				st.BuildPageSidebar(p, "", surf)
-			}
-		})
-	default:
-		ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-			for _, surf := range items {
-				st.BuildSurfaceCard(p, surf)
-			}
-		})
+		return cur
 	}
+	has := len(fetch()) > 0
+	scopeKey := "slot:" + string(slot) + "\x00" + sessionID
+	switch {
+	case isInline:
+		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
+			ui.Row().Key("pslot-"+string(slot)).Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(children)
+		}, func(surf Surface) { st.buildInlineSurface(surf) })
+	case slot == uischema.SlotSessionMark:
+		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
+			ui.Row().Key("pslot-"+string(slot)).Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space4)).Children(children)
+		}, func(surf Surface) { st.buildMarkSurface(surf) })
+	case slot == uischema.SlotWelcomeLine || slot == uischema.SlotComposerHint || slot == uischema.SlotDeleteNote:
+		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
+			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(children)
+		}, func(surf Surface) { st.buildBannerSurface(surf) })
+	case slot == uischema.SlotPageSidebar:
+		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
+			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(children)
+		}, func(surf Surface) { st.BuildPageSidebar("", surf) })
+	default:
+		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
+			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(children)
+		}, func(surf Surface) { st.BuildSurfaceCard(surf) })
+	}
+	return has
 }
 
 // BuildEnvSections 挂载指定会话环境卡片位置（EnvPosition）的响应式环境区块渲染器；
 // 返回挂载时刻是否存在文档，空态时零节点输出并在快照更新后自动呈现。
-func (st *State) BuildEnvSections(p Palette, pos uischema.EnvPosition) bool {
+func (st *State) BuildEnvSections(pos uischema.EnvPosition) bool {
 	if st == nil || !pos.Valid() {
 		return false
 	}
-	has := len(st.envSectionSurfaces(pos)) > 0
-	ui.DynamicOn(st.Rev, func(_ uint64) {
-		items := st.envSectionSurfaces(pos)
-		if len(items) == 0 {
-			return
-		}
-		ui.Column().Key("pslot-env-"+string(pos)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-			for _, surf := range items {
-				st.BuildSurfaceCard(p, surf)
-			}
-		})
-	})
+	fetch := func() []Surface { return st.envSectionSurfaces(pos) }
+	has := len(fetch()) > 0
+	st.mountScopedSurfaceList("env:"+string(pos), fetch, func(children func()) {
+		ui.Column().Key("pslot-env-"+string(pos)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(children)
+	}, func(surf Surface) { st.BuildSurfaceCard(surf) })
 	return has
 }
 
 // BuildNativeSettings 挂载指定纯 Go 插件的 native_settings 原生配置表单响应式渲染器；
 // 返回挂载时刻是否存在文档，空态时零节点输出并在快照更新后自动呈现。
-func (st *State) BuildNativeSettings(p Palette, owner string) bool {
+func (st *State) BuildNativeSettings(owner string) bool {
 	if st == nil || owner == "" {
 		return false
 	}
-	has := len(st.nativeSettingsSurfaces(owner)) > 0
-	ui.DynamicOn(st.Rev, func(_ uint64) {
-		items := st.nativeSettingsSurfaces(owner)
-		if len(items) == 0 {
-			return
-		}
-		ui.Column().Key("pslot-settings-"+owner).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
-			for _, surf := range items {
-				st.buildNativeSettingsSurface(p, surf)
-			}
-		})
-	})
+	fetch := func() []Surface { return st.nativeSettingsSurfaces(owner) }
+	has := len(fetch()) > 0
+	st.mountScopedSurfaceList("settings:"+owner, fetch, func(children func()) {
+		ui.Column().Key("pslot-settings-"+owner).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(children)
+	}, func(surf Surface) { st.buildNativeSettingsSurface(surf) })
 	return has
 }
 
 // BuildSurfaceCard 渲染单份原生轻文档卡片，完整呈现来源标识、标题副标题、12 类声明式节点及校验反馈。
-func (st *State) BuildSurfaceCard(p Palette, surf Surface) {
+func (st *State) BuildSurfaceCard(surf Surface) {
+	r := theme.Reader()
 	doc := surf.Document
 	keyPrefix := surfaceKeyPrefix(surf)
 	ownerLabel := surfaceOwnerLabel(surf)
@@ -142,7 +136,7 @@ func (st *State) BuildSurfaceCard(p Palette, surf Surface) {
 		variant = display.CardElevated
 	}
 
-	card := display.Card(p, display.CardSpec{
+	card := display.Card(display.CardSpec{
 		Key:     keyPrefix,
 		Variant: variant,
 		PadY:    theme.Space10,
@@ -152,10 +146,10 @@ func (st *State) BuildSurfaceCard(p Palette, surf Surface) {
 		ui.Row().Key(keyPrefix+"-meta").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Text("插件 · "+ownerLabel).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			if badge := strings.TrimSpace(doc.Badge); badge != "" {
-				display.Badge(p, display.BadgeSpec{
+				display.Badge(display.BadgeSpec{
 					Key:      keyPrefix + "-badge",
 					Text:     badge,
 					Tone:     display.BadgeNeutral,
@@ -164,13 +158,13 @@ func (st *State) BuildSurfaceCard(p Palette, surf Surface) {
 			}
 		})
 		if title := strings.TrimSpace(doc.Title); title != "" {
-			ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)))
 		}
 		if sub := strings.TrimSpace(doc.Subtitle); sub != "" {
-			ui.Text(sub).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+			ui.Text(sub).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 		}
-		st.buildNodes(p, keyPrefix, surf, doc.Nodes, false)
-		st.buildValidationSummary(p, surf)
+		st.buildNodes(keyPrefix, surf, doc.Nodes, false)
+		st.buildValidationSummary(surf)
 	})
 	if doc.Disabled {
 		card.Style(s.Opacity(0.55))
@@ -180,12 +174,12 @@ func (st *State) BuildSurfaceCard(p Palette, surf Surface) {
 	}
 }
 
-func (st *State) buildInlineSurface(p Palette, surf Surface) {
+func (st *State) buildInlineSurface(surf Surface) {
 	doc := surf.Document
 	keyPrefix := surfaceKeyPrefix(surf)
 	if len(doc.Nodes) == 0 {
 		if isIconOnlySurface(doc) {
-			st.renderIconOnlyComposerButton(p, keyPrefix, surf)
+			st.renderIconOnlyComposerButton(keyPrefix, surf)
 			return
 		}
 		label := inlineLabel(doc)
@@ -193,7 +187,7 @@ func (st *State) buildInlineSurface(p Palette, surf Surface) {
 			return
 		}
 		owner, gen, docID, rev := surf.Owner, surf.Generation, doc.ID, surf.Revision
-		action.Chip(p, action.ChipSpec{
+		action.Chip(action.ChipSpec{
 			Key:      keyPrefix + "-chip",
 			Label:    label,
 			Tooltip:  inlineTooltip(surf),
@@ -208,6 +202,7 @@ func (st *State) buildInlineSurface(p Palette, surf Surface) {
 		return
 	}
 
+	r := theme.Reader()
 	attrs := []s.Attr{s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space6)}
 	if doc.Disabled {
 		attrs = append(attrs, s.Opacity(0.55))
@@ -218,22 +213,22 @@ func (st *State) buildInlineSurface(p Palette, surf Surface) {
 	}
 	row.Children(func() {
 		if title := strings.TrimSpace(doc.Title); title != "" {
-			ui.Text(title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
+			ui.Text(title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true))
 		}
 		if badge := strings.TrimSpace(doc.Badge); badge != "" {
-			display.Badge(p, display.BadgeSpec{
+			display.Badge(display.BadgeSpec{
 				Key:      keyPrefix + "-badge",
 				Text:     badge,
 				Tone:     display.BadgeNeutral,
 				FontSize: theme.FontMicro,
 			})
 		}
-		st.buildNodes(p, keyPrefix, surf, doc.Nodes, true)
-		st.buildValidationSummary(p, surf)
+		st.buildNodes(keyPrefix, surf, doc.Nodes, true)
+		st.buildValidationSummary(surf)
 	})
 }
 
-func (st *State) buildMarkSurface(p Palette, surf Surface) {
+func (st *State) buildMarkSurface(surf Surface) {
 	doc := surf.Document
 	keyPrefix := surfaceKeyPrefix(surf)
 	if len(doc.Nodes) == 0 {
@@ -241,7 +236,7 @@ func (st *State) buildMarkSurface(p Palette, surf Surface) {
 		if label == "" {
 			return
 		}
-		el := display.Badge(p, display.BadgeSpec{
+		el := display.Badge(display.BadgeSpec{
 			Key:      keyPrefix + "-mark",
 			Text:     label,
 			Tone:     display.BadgeInfo,
@@ -259,7 +254,7 @@ func (st *State) buildMarkSurface(p Palette, surf Surface) {
 	}
 	row.Children(func() {
 		if label := inlineLabel(doc); label != "" {
-			display.Badge(p, display.BadgeSpec{
+			display.Badge(display.BadgeSpec{
 				Key:      keyPrefix + "-mark",
 				Text:     label,
 				Tone:     display.BadgeInfo,
@@ -267,27 +262,28 @@ func (st *State) buildMarkSurface(p Palette, surf Surface) {
 				FontSize: theme.FontMicro,
 			})
 		}
-		st.buildNodes(p, keyPrefix, surf, doc.Nodes, true)
+		st.buildNodes(keyPrefix, surf, doc.Nodes, true)
 	})
 }
 
-func (st *State) buildBannerSurface(p Palette, surf Surface) {
+func (st *State) buildBannerSurface(surf Surface) {
+	r := theme.Reader()
 	doc := surf.Document
 	keyPrefix := surfaceKeyPrefix(surf)
-	bg := p.Card
-	border := p.LineSoft
-	if doc.Slot == uischema.SlotDeleteNote {
-		bg = p.Danger.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix))
-		border = p.Danger.Alpha(theme.Lerp(0.24, 0.34, p.DarkMix))
-	}
+	isDelete := doc.Slot == uischema.SlotDeleteNote
 	attrs := []s.Attr{
 		s.Width(s.Fill),
 		s.Padding(theme.Space8, theme.Space10),
 		s.Gap(theme.Space4),
-		s.Radius(p.RBtn),
-		s.Background(bg),
 		s.BorderWidth(1),
-		s.BorderColor(border),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg, border := cur.Card, cur.LineSoft
+			if isDelete {
+				bg = cur.Danger.Alpha(theme.Lerp(0.06, 0.10, cur.DarkMix))
+				border = cur.Danger.Alpha(theme.Lerp(0.24, 0.34, cur.DarkMix))
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
+		}),
 	}
 	if doc.Disabled {
 		attrs = append(attrs, s.Opacity(0.55))
@@ -302,21 +298,21 @@ func (st *State) buildBannerSurface(p Palette, surf Surface) {
 		if title != "" || badge != "" {
 			ui.Row().Key(keyPrefix+"-hd").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				if title != "" {
-					titleCol := p.Ink
-					if doc.Slot == uischema.SlotDeleteNote {
-						titleCol = p.Danger
+					titleColFn := colorInk
+					if isDelete {
+						titleColFn = colorDanger
 					}
 					ui.Text(title).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(titleCol), s.Grow(1), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(r, titleColFn)), s.Grow(1), s.MinWidth(0),
 					)
 				}
 				if badge != "" {
 					tone := display.BadgeNeutral
-					if doc.Slot == uischema.SlotDeleteNote {
+					if isDelete {
 						tone = display.BadgeDanger
 					}
-					display.Badge(p, display.BadgeSpec{
+					display.Badge(display.BadgeSpec{
 						Key:      keyPrefix + "-badge",
 						Text:     badge,
 						Tone:     tone,
@@ -326,14 +322,14 @@ func (st *State) buildBannerSurface(p Palette, surf Surface) {
 			})
 		}
 		if sub := strings.TrimSpace(doc.Subtitle); sub != "" {
-			ui.Text(sub).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+			ui.Text(sub).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 		}
-		st.buildNodes(p, keyPrefix, surf, doc.Nodes, false)
-		st.buildValidationSummary(p, surf)
+		st.buildNodes(keyPrefix, surf, doc.Nodes, false)
+		st.buildValidationSummary(surf)
 	})
 }
 
-func (st *State) buildValidationSummary(p Palette, surf Surface) {
+func (st *State) buildValidationSummary(surf Surface) {
 	if st == nil {
 		return
 	}
@@ -341,9 +337,10 @@ func (st *State) buildValidationSummary(p Palette, surf Surface) {
 	if draft == nil || draft.validationError == nil {
 		return
 	}
+	r := theme.Reader()
 	errSig := draft.validationError
 	ui.Show(func() bool { return errSig.Get() != "" }, func() {
-		ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+		ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
 	})
 }
 

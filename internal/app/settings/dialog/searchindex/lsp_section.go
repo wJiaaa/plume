@@ -13,7 +13,6 @@ import (
 	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -132,8 +131,10 @@ func copyIndexText(st *IndexState, host IndexHost, text, toastMsg string) {
 	}
 }
 
-func buildLSPSection(p theme.Palette, st *IndexState, host IndexHost, wsRoot string, lbl Labels, ic Icons) {
-	reduced := host.Reduced || p.Reduced
+func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, lbl Labels, ic Icons) {
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
+	reducedFn := func() bool { return host.Reduced || theme.ReducedOf(r)() }
 
 	ui.Column().Key("index-lsp-section").Style(style.Width(style.Fill), style.Gap(theme.Space8)).Children(func() {
 		ui.DynamicOn(st.lspRev.Get, func(_ uint64) {
@@ -149,109 +150,127 @@ func buildLSPSection(p theme.Palette, st *IndexState, host IndexHost, wsRoot str
 			}
 
 			ui.Row().Key("index-lsp-head").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8), style.Padding(0, theme.Space2)).Children(func() {
-				ui.Text(lbl.LSPTitle).Style(style.FontSize(theme.FontSmall), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(p.InkMuted), style.SingleLine(true))
-				display.Badge(p, display.BadgeSpec{
-					Key:      "index-lsp-ready-summary",
-					Text:     lbl.LSPReadySummary(readyCount, totalCount),
-					Tone:     display.BadgeNeutral,
-					FontSize: theme.FontMicro,
+				ui.Text(lbl.LSPTitle).Style(style.FontSize(theme.FontSmall), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted), style.SingleLine(true))
+				display.Badge(display.BadgeSpec{
+					Key: "index-lsp-ready-summary", Text: lbl.LSPReadySummary(readyCount, totalCount),
+					Tone: display.BadgeNeutral, FontSize: theme.FontMicro,
 				})
 				ui.Spacer()
 				refreshLabel := lbl.LSPRefresh
 				if st.LSPProbing {
 					refreshLabel = lbl.LSPProbingText
 				}
-				action.Button(p, action.ButtonSpec{
-					Key:      "index-lsp-refresh",
-					Label:    refreshLabel,
-					Icon:     ic.Refresh,
-					Tone:     action.ToneGhost,
-					Size:     action.SizeSM,
-					Disabled: st.LSPProbing,
-					OnClick: func() {
-						RefreshLSPProbe(st, host, wsRoot)
-					},
+				action.Button(action.ButtonSpec{
+					Key: "index-lsp-refresh", Label: refreshLabel, Icon: ic.Refresh,
+					Tone: action.ToneGhost, Size: action.SizeSM, Disabled: st.LSPProbing,
+					OnClick: func() { RefreshLSPProbe(st, host, wsRoot) },
 				})
 			})
 
-			ui.Column().Key("index-lsp-card").Style(style.Width(style.Fill), style.Radius(p.RCard), style.Background(p.Card), style.BorderWidth(1), style.BorderColor(p.LineSoft), style.Gap(1), style.Overflow(style.Clip)).Dividers(style.Rule{Width: 1, Color: p.LineSoft}).Children(func() {
+			ui.Column().Key("index-lsp-card").Style(
+				style.Width(style.Fill), style.BorderWidth(1), style.Gap(1), style.Overflow(style.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+					return style.Of(style.Radius(cur.RCard), style.Background(cur.Card), style.BorderColor(cur.LineSoft))
+				}),
+			).Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 				for _, raw := range st.LSPStatuses {
 					item := raw
-					buildLSPRow(p, st, host, item, reduced, lbl, ic)
+					buildLSPRow(st, host, item, reducedFn, lbl, ic)
 				}
 			})
 		})
 	})
 }
 
-func buildLSPRow(p theme.Palette, st *IndexState, host IndexHost, item LSPProbeStatus, reduced bool, lbl Labels, ic Icons) {
+func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn func() bool, lbl Labels, ic Icons) {
 	c := ui.Current()
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })
 	meta := lspMetaFor(item.Language)
-	langCol := lspLangColor(item.Language, p)
+	langColFn := theme.ColorOf(r, func(cur theme.Palette) style.Color { return lspLangColor(item.Language, cur) })
 	expSig := st.lspExpandedSignal(item.Language)
 	winSize := c.Size()
 	narrow := func() bool {
 		w := winSize.Get().Width
 		return w > 0 && w < 560
 	}
-	rowHoverBg := p.CardHover.Alpha(theme.Lerp(0.60, 0.48, p.DarkMix))
 
 	ui.Column().Key("index-lsp-row-" + string(item.Language)).Style(style.Width(style.Fill)).Children(func() {
 		ui.Row().Key("index-lsp-main-"+string(item.Language)).Style(
 			style.Width(style.Fill), style.Wrap(true), style.Padding(theme.Space10, theme.Space16),
 			style.GapX(theme.Space12), style.GapY(theme.Space8), style.Align(style.Center),
-			style.Background(style.Transparent), style.Hover(style.Background(rowHoverBg)),
-			theme.HoverAttr(p.Animating),
+			style.Background(style.Transparent),
+			theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+				hoverBg := cur.CardHover.Alpha(theme.Lerp(0.60, 0.48, cur.DarkMix))
+				return style.Of(style.Hover(style.Background(hoverBg)), theme.HoverAttr(cur.Animating))
+			}),
 		).Children(func() {
 			ui.Row().Style(style.Grow(1), style.Basis(180), style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.Align(style.Center), style.Gap(theme.Space12)).Children(func() {
-				chipBg := langCol.Alpha(theme.Lerp(0.12, 0.18, p.DarkMix))
-				ui.Box().Style(style.Width(26), style.Height(26), style.Radius(p.RSM), style.Background(chipBg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
-					ui.Text(meta.Abbr).Style(style.Font("monospace"), style.FontSize(theme.FontMicro), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(langCol), style.SingleLine(true))
+				ui.Box().Style(
+					style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+					theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+						chipBg := lspLangColor(item.Language, cur).Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
+						return style.Of(style.Radius(cur.RSM), style.Background(chipBg))
+					}),
+				).Children(func() {
+					ui.Text(meta.Abbr).Style(style.Font("monospace"), style.FontSize(theme.FontMicro), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(langColFn), style.SingleLine(true))
 				})
 
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space2)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.GapX(theme.Space6), style.GapY(2), style.Wrap(true)).Children(func() {
-						ui.Text(item.DisplayName).Style(style.FontSize(theme.FontControl), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(p.Ink), style.SingleLine(true))
+						ui.Text(item.DisplayName).Style(style.FontSize(theme.FontControl), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(ink), style.SingleLine(true))
 						if item.Found && item.ServerName != "" {
-							ui.Box().Style(style.Padding(1, theme.Space6), style.Radius(p.RXS), style.Background(p.Elevated), style.NoShrink(true)).Children(func() {
-								ui.Text(item.ServerName).Style(style.Font("monospace"), style.FontSize(theme.FontMicro), style.TextColor(p.InkMuted), style.SingleLine(true))
+							ui.Box().Style(
+								style.Padding(1, theme.Space6), style.NoShrink(true),
+								theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+									return style.Of(style.Radius(cur.RXS), style.Background(cur.Elevated))
+								}),
+							).Children(func() {
+								ui.Text(item.ServerName).Style(style.Font("monospace"), style.FontSize(theme.FontMicro), style.TextColor(inkMuted), style.SingleLine(true))
 							})
 						}
 						if item.Found && item.RunningPID > 0 {
-							ui.Text(lbl.LSPRunningBadge(item.RunningPID)).Style(style.Font("monospace"), style.FontFeatures("tnum"), style.FontSize(theme.FontMicro), style.TextColor(p.InkFaint), style.SingleLine(true))
+							ui.Text(lbl.LSPRunningBadge(item.RunningPID)).Style(style.Font("monospace"), style.FontFeatures("tnum"), style.FontSize(theme.FontMicro), style.TextColor(inkFaint), style.SingleLine(true))
 						}
 					})
 
 					if item.Found {
-						pathEl := ui.Text(item.BinaryPath).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(p.InkFaint), style.SingleLine(true), style.Ellipsis("…"))
+						pathEl := ui.Text(item.BinaryPath).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(inkFaint), style.SingleLine(true), style.Ellipsis("…"))
 						if item.BinaryPath != "" {
 							pathEl.Tooltip(item.BinaryPath)
 						}
 					} else if meta.Expected != "" {
-						ui.Text(lbl.LSPNeedsPrefix+meta.Expected).Style(style.FontSize(theme.FontLabel), style.TextColor(p.InkFaint), style.SingleLine(true), style.Ellipsis("…"))
+						ui.Text(lbl.LSPNeedsPrefix+meta.Expected).Style(style.FontSize(theme.FontLabel), style.TextColor(inkFaint), style.SingleLine(true), style.Ellipsis("…"))
 					}
 				})
 			})
 
-			buildLSPRowRight(p, st, host, item, expSig, narrow, lbl, ic)
+			buildLSPRowRight(st, host, item, expSig, narrow, lbl, ic)
 		})
 
 		if !item.Found {
-			display.Collapse("index-lsp-collapse-"+string(item.Language), expSig, reduced, func() {
-				buildLSPInstallDrawer(p, st, host, item, meta, narrow, lbl, ic)
+			display.CollapseDynamic("index-lsp-collapse-"+string(item.Language), expSig, reducedFn, func() {
+				buildLSPInstallDrawer(st, host, item, meta, narrow, lbl, ic)
 			})
 		}
 	})
 }
 
-func buildLSPRowRight(p theme.Palette, st *IndexState, host IndexHost, item LSPProbeStatus, expSig *ui.Signal[bool], narrow func() bool, lbl Labels, ic Icons) {
+func buildLSPRowRight(st *IndexState, host IndexHost, item LSPProbeStatus, expSig *ui.Signal[bool], narrow func() bool, lbl Labels, ic Icons) {
+	r := theme.Reader()
 	ui.Row().Key("index-lsp-right-"+string(item.Language)).Style(style.Align(style.Center), style.Gap(theme.Space10), style.NoShrink(true)).Children(func() {
-		dotCol, statusText, statusFg := p.Warning, lbl.LSPMissingBadge, p.InkMuted
+		statusText := lbl.LSPMissingBadge
+		dotCol := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })
+		statusFg := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 		if item.Found {
-			dotCol, statusText, statusFg = p.Ok, lbl.LSPFoundBadge, p.Ink
+			statusText = lbl.LSPFoundBadge
+			dotCol = theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ok })
+			statusFg = theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
 		}
 		ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space4), style.NoShrink(true)).Children(func() {
-			feedback.StatusDot(6, dotCol, false)
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dotCol), style.NoShrink(true))
 			ui.Text(statusText).Style(style.FontSize(theme.FontCaption), style.TextColor(statusFg), style.SingleLine(true))
 		})
 
@@ -268,17 +287,10 @@ func buildLSPRowRight(p theme.Palette, st *IndexState, host IndexHost, item LSPP
 					if copied {
 						btnLabel, btnIcon = lbl.CopiedStatus, ic.CheckBold
 					}
-					action.Button(p, action.ButtonSpec{
-						Key:      "index-lsp-copypath-" + string(item.Language),
-						Label:    btnLabel,
-						Icon:     btnIcon,
-						IconSize: 11,
-						Tone:     action.ToneGhost,
-						Size:     action.SizeSM,
-						Disabled: item.BinaryPath == "",
-						OnClick: func() {
-							copyIndexText(st, host, item.BinaryPath, lbl.CopyPathToast)
-						},
+					action.Button(action.ButtonSpec{
+						Key: "index-lsp-copypath-" + string(item.Language), Label: btnLabel, Icon: btnIcon, IconSize: 11,
+						Tone: action.ToneGhost, Size: action.SizeSM, Disabled: item.BinaryPath == "",
+						OnClick: func() { copyIndexText(st, host, item.BinaryPath, lbl.CopyPathToast) },
 					}).Label(fmt.Sprintf("%s · %s", lbl.CopyPathAction, item.DisplayName))
 				})
 				return
@@ -289,71 +301,74 @@ func buildLSPRowRight(p theme.Palette, st *IndexState, host IndexHost, item LSPP
 				if expanded {
 					btnLabel, btnIcon, tone = lbl.LSPCollapseGuideAction, ic.ChevronUp, action.ToneSecondary
 				}
-				action.Button(p, action.ButtonSpec{
-					Key:      "index-lsp-toggle-" + string(item.Language),
-					Label:    btnLabel,
-					Icon:     btnIcon,
-					IconSize: 11,
-					Tone:     tone,
-					Size:     action.SizeSM,
-					OnClick: func() {
-						st.ToggleLSPExpanded(item.Language)
-					},
+				action.Button(action.ButtonSpec{
+					Key: "index-lsp-toggle-" + string(item.Language), Label: btnLabel, Icon: btnIcon, IconSize: 11,
+					Tone: tone, Size: action.SizeSM,
+					OnClick: func() { st.ToggleLSPExpanded(item.Language) },
 				}).Label(fmt.Sprintf("%s · %s", lbl.LSPInstallGuideAction, item.DisplayName)).Expanded(expanded)
 			})
 		})
 	})
 }
 
-func buildLSPInstallDrawer(p theme.Palette, st *IndexState, host IndexHost, item LSPProbeStatus, meta lspDisplayMeta, narrow func() bool, lbl Labels, ic Icons) {
-	drawerBg := p.Elevated.Alpha(theme.Lerp(0.36, 0.32, p.DarkMix))
+func buildLSPInstallDrawer(st *IndexState, host IndexHost, item LSPProbeStatus, meta lspDisplayMeta, narrow func() bool, lbl Labels, ic Icons) {
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	ui.Column().Key("index-lsp-drawer-"+string(item.Language)).Style(
 		style.Width(style.Fill),
 		style.Padding(theme.Space10, theme.Space16, theme.Space12, 54),
 		style.When(narrow, style.Padding(theme.Space10, theme.Space16, theme.Space12, theme.Space16)),
-		style.Gap(theme.Space6), style.Background(drawerBg),
-		style.BorderColor(p.LineSoft), style.BorderWidth(1, 0, 0, 0),
+		style.Gap(theme.Space6), style.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			return style.Of(style.Background(cur.Elevated.Alpha(theme.Lerp(0.36, 0.32, cur.DarkMix))), style.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		if len(meta.Commands) == 0 {
 			if item.InstallHint != "" {
-				ui.Text(item.InstallHint).Style(style.FontSize(theme.FontLabel), style.LineHeight(1.45), style.TextColor(p.InkMuted))
+				ui.Text(item.InstallHint).Style(style.FontSize(theme.FontLabel), style.LineHeight(1.45), style.TextColor(inkMuted))
 			}
 			return
 		}
-		ui.Text(lbl.LSPInstallGuideHint).Style(style.FontSize(theme.FontLabel), style.LineHeight(1.45), style.TextColor(p.InkMuted))
+		ui.Text(lbl.LSPInstallGuideHint).Style(style.FontSize(theme.FontLabel), style.LineHeight(1.45), style.TextColor(inkMuted))
 		for idx, raw := range meta.Commands {
 			cmd := raw
-			buildLSPCommandLine(p, st, host, item.Language, idx, cmd, lbl, ic)
+			buildLSPCommandLine(st, host, item.Language, idx, cmd, lbl, ic)
 		}
 	})
 }
 
-func buildLSPCommandLine(p theme.Palette, st *IndexState, host IndexHost, lang corelsp.Language, idx int, cmd lspInstallCmd, lbl Labels, ic Icons) {
+func buildLSPCommandLine(st *IndexState, host IndexHost, lang corelsp.Language, idx int, cmd lspInstallCmd, lbl Labels, ic Icons) {
+	r := theme.Reader()
 	copiedMemo := ui.NewMemo(func() bool {
 		return cmd.Command != "" && st.copiedTextSig.Get() == cmd.Command
 	})
-	ui.Row().Key(fmt.Sprintf("index-lsp-cmd-%s-%d", lang, idx)).Style(style.Width(style.Fill), style.Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space10), style.Gap(theme.Space8), style.Radius(p.RSM), style.Background(p.Shell), style.BorderWidth(1), style.BorderColor(p.LineSoft), style.Align(style.Center)).Children(func() {
+	ui.Row().Key(fmt.Sprintf("index-lsp-cmd-%s-%d", lang, idx)).Style(
+		style.Width(style.Fill), style.Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space10),
+		style.Gap(theme.Space8), style.BorderWidth(1), style.Align(style.Center),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			return style.Of(style.Radius(cur.RSM), style.Background(cur.Shell), style.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
 		if cmd.Tag != "" {
-			ui.Box().Style(style.Padding(1, theme.Space6), style.Radius(p.RXS), style.Background(p.Elevated), style.NoShrink(true)).Children(func() {
-				ui.Text(cmd.Tag).Style(style.FontSize(theme.FontMicro), style.TextColor(p.InkFaint), style.SingleLine(true))
+			ui.Box().Style(
+				style.Padding(1, theme.Space6), style.NoShrink(true),
+				theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+					return style.Of(style.Radius(cur.RXS), style.Background(cur.Elevated))
+				}),
+			).Children(func() {
+				ui.Text(cmd.Tag).Style(style.FontSize(theme.FontMicro), style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })), style.SingleLine(true))
 			})
 		}
-		ui.Text(cmd.Command).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(p.Ink), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0)).Tooltip(cmd.Command)
+		ui.Text(cmd.Command).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0)).Tooltip(cmd.Command)
 		ui.DynamicOn(copiedMemo.Get, func(copied bool) {
 			btnLabel, btnIcon := lbl.CopyAction, ic.Copy
 			if copied {
 				btnLabel, btnIcon = lbl.CopiedStatus, ic.CheckBold
 			}
-			action.Button(p, action.ButtonSpec{
-				Key:      fmt.Sprintf("index-lsp-copy-%s-%d", lang, idx),
-				Label:    btnLabel,
-				Icon:     btnIcon,
-				IconSize: 11,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeXS,
-				OnClick: func() {
-					copyIndexText(st, host, cmd.Command, lbl.CopyCmdToast)
-				},
+			action.Button(action.ButtonSpec{
+				Key: fmt.Sprintf("index-lsp-copy-%s-%d", lang, idx), Label: btnLabel, Icon: btnIcon, IconSize: 11,
+				Tone: action.ToneGhost, Size: action.SizeXS,
+				OnClick: func() { copyIndexText(st, host, cmd.Command, lbl.CopyCmdToast) },
 			}).Label(fmt.Sprintf("%s · %s", lbl.CopyAction, cmd.Command))
 		})
 	})

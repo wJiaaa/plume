@@ -69,7 +69,7 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	// 1. 非 Git 项目建议卡应隐藏工作树图标开关。
 	plainTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		pl.BuildToolCard(p, locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
+		pl.BuildToolCard(locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
 			SessionID: "s-plain",
 			CallID:    "call-plain",
 			ToolName:  domain.ToolSpawnSession,
@@ -87,7 +87,7 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	// 2. Git 项目建议卡应展示纯图标工作树开关且可点击切换。
 	gitTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		pl.BuildToolCard(p, locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
+		pl.BuildToolCard(locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
 			SessionID: "s-git",
 			CallID:    "call-git",
 			ToolName:  domain.ToolSpawnSession,

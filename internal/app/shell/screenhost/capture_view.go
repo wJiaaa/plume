@@ -8,7 +8,6 @@ import (
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/screencap"
 	"plume/internal/ui/tokens/theme"
 )
@@ -19,8 +18,18 @@ func (s *Service) buildCaptureOverlayView(sess *captureSession) {
 	}
 	sess.initSignals()
 	c := ui.Current()
-	pal := theme.Compute(true, st.RGB(59, 130, 246), 0.6)
-	m := locales.In(c.Locale())
+	palBound := theme.IsBound()
+	palReader := theme.Reader()
+	palReduced := theme.ReducedOf(palReader)
+	reducedFn := func() bool {
+		if s != nil && s.cfg.ReduceMotion != nil {
+			return s.cfg.ReduceMotion()
+		}
+		if palBound {
+			return palReduced()
+		}
+		return s.reduceMotion()
+	}
 	c.Root().Style(st.Background(st.Transparent))
 
 	var host ui.Element
@@ -29,10 +38,10 @@ func (s *Service) buildCaptureOverlayView(sess *captureSession) {
 	host.Children(func() {
 		ui.DynamicOn(sess.phaseSig.Get, func(ph capturePhase) {
 			if ph == phasePick {
-				s.buildPickPhase(pal, m, sess)
+				s.buildPickPhase(palReader, c.Locale, sess, reducedFn)
 				return
 			}
-			s.buildAnnotatePhase(pal, m, sess, host, hostSize)
+			s.buildAnnotatePhase(palReader, c.Locale, sess, host, hostSize)
 		})
 	})
 }
@@ -116,7 +125,7 @@ func (s *Service) bindAnnotateShortcuts(root ui.Element, sess *captureSession) {
 	})
 }
 
-func (s *Service) buildPickPhase(pal theme.Palette, m locales.Messages, sess *captureSession) {
+func (s *Service) buildPickPhase(palReader ui.Reader[theme.Palette], locFn func() string, sess *captureSession, reducedFn func() bool) {
 	imgB := sess.res.Image.Bounds()
 	root := ui.Box().Key("shot-overlay-root").Style(
 		st.Width(st.Fill), st.Height(st.Fill), st.Cursor(st.CursorCrosshair),
@@ -222,6 +231,6 @@ func (s *Service) buildPickPhase(pal theme.Palette, m locales.Messages, sess *ca
 		}
 	})
 	root.Children(func() {
-		buildPickOverlayLayer(sess, imgB, pal, m, s.reduceMotion)
+		buildPickOverlayLayer(sess, imgB, palReader, locFn, reducedFn)
 	})
 }

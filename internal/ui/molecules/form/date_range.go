@@ -106,7 +106,8 @@ func (st *dateRangeState) syncViewMonth(slot uint8, now time.Time) {
 }
 
 // DateRangePicker 渲染带日历区间弹层的标准日期区间选择器，支持直接点选、快捷跨度预设与键盘编辑。
-func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
+func DateRangePicker(spec DateRangeSpec) {
+	r := theme.Reader()
 	c := ui.Current()
 	startLabel := spec.StartLabel
 	if startLabel == "" {
@@ -171,7 +172,7 @@ func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
 			pair := ui.Row().Key(spec.Key+"-pair").Ref(&st.anchor).
 				Style(style.Grow(1), style.Basis(260), style.MinWidth(0), style.MaxWidth(340), style.Gap(theme.Space6), style.Align(style.Center))
 			pair.Children(func() {
-				buildDateSlotBox(p, dateSlotSpec{
+				buildDateSlotBox(r, dateSlotSpec{
 					boxKey:   spec.Key + "-start-box",
 					inputKey: spec.Key + "-start",
 					calKey:   spec.Key + "-start-cal",
@@ -200,8 +201,8 @@ func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
 						}
 					},
 				})
-				ui.Text("–").Style(style.FontSize(theme.FontBody), style.TextColor(p.InkFaint), style.NoShrink(true))
-				buildDateSlotBox(p, dateSlotSpec{
+				ui.Text("–").Style(style.FontSize(theme.FontBody), style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })), style.NoShrink(true))
+				buildDateSlotBox(r, dateSlotSpec{
 					boxKey:   spec.Key + "-end-box",
 					inputKey: spec.Key + "-end",
 					calKey:   spec.Key + "-end-cal",
@@ -237,7 +238,7 @@ func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
 					for _, pr := range spec.Presets {
 						preset := pr
 						days := max(1, preset.Days)
-						action.Chip(p, action.ChipSpec{
+						action.Chip(action.ChipSpec{
 							Key:   spec.Key + "-pre-" + preset.Key,
 							Label: preset.Label,
 							SelectedFunc: func() bool {
@@ -266,12 +267,12 @@ func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
 		})
 
 		ui.Show(invalidFn, func() {
-			ui.Text(readErr).Style(style.FontSize(theme.FontCaption), style.TextColor(p.Danger))
+			ui.Text(readErr).Style(style.FontSize(theme.FontCaption), style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Danger })))
 		})
 	})
 
 	ui.Show(st.open, func() {
-		renderDateRangeCalendarPopover(p, spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
+		renderDateRangeCalendarPopover(spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
 	})
 }
 
@@ -291,43 +292,50 @@ type dateSlotSpec struct {
 	onEdited    func(string)
 }
 
-func buildDateSlotBox(p theme.Palette, s dateSlotSpec) {
-	activeBorder := p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
+func buildDateSlotBox(r ui.Reader[theme.Palette], s dateSlotSpec) {
 	box := ui.Row().Key(s.boxKey).Style(
 		style.Grow(1), style.MinWidth(108), style.Height(theme.HeightMD),
 		style.Padding(0, theme.Space8, 0, theme.Space4), style.Gap(theme.Space4),
-		style.Radius(p.RBtn), style.Background(p.Input),
-		style.BorderWidth(1), style.BorderColor(p.Line),
-		style.Hover(style.BorderColor(p.InkFaint.Alpha(0.55))),
-		style.FocusWithin(style.BorderColor(p.InkFaint.Alpha(0.55))),
-		style.When(s.active,
-			style.BorderColor(activeBorder),
-			style.Hover(style.BorderColor(activeBorder)),
-			style.FocusWithin(style.BorderColor(activeBorder)),
-		),
-		style.When(s.invalid,
-			style.BorderColor(p.Danger),
-			style.Hover(style.BorderColor(p.Danger)),
-			style.FocusWithin(style.BorderColor(p.Danger)),
-		),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
-		style.Align(style.Center),
+		style.BorderWidth(1), style.Align(style.Center),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			activeBorder := cur.Accent.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))
+			focusBorder := cur.InkFaint.Alpha(0.55)
+			return style.Of(
+				style.Radius(cur.RBtn), style.Background(cur.Input), style.BorderColor(cur.Line),
+				style.Hover(style.BorderColor(focusBorder)),
+				style.FocusWithin(style.BorderColor(focusBorder)),
+				style.When(s.active,
+					style.BorderColor(activeBorder),
+					style.Hover(style.BorderColor(activeBorder)),
+					style.FocusWithin(style.BorderColor(activeBorder)),
+				),
+				style.When(s.invalid,
+					style.BorderColor(cur.Danger),
+					style.Hover(style.BorderColor(cur.Danger)),
+					style.FocusWithin(style.BorderColor(cur.Danger)),
+				),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			)
+		}),
 	)
 
 	box.Children(func() {
 		calBtn := ui.ButtonBase().Key(s.calKey).Style(
 			style.Width(20), style.Height(20),
-			style.Radius(p.RXS), style.Align(style.Center), style.Justify(style.Center),
+			style.Align(style.Center), style.Justify(style.Center),
 			style.Cursor(style.CursorPointer),
 			style.Background(style.Transparent),
-			style.TextColor(p.IconMuted),
-			style.Hover(style.Background(p.CardHover), style.TextColor(p.Icon)),
-			style.When(s.active,
-				style.Background(p.AccentDim),
-				style.TextColor(p.Accent),
-				style.Hover(style.Background(p.AccentDim), style.TextColor(p.Accent)),
-			),
-			theme.HoverAttr(p.Animating),
+			theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+				return style.Of(
+					style.Radius(cur.RXS), style.TextColor(cur.IconMuted),
+					style.Hover(style.Background(cur.CardHover), style.TextColor(cur.Icon)),
+					style.When(s.active,
+						style.Background(cur.AccentDim), style.TextColor(cur.Accent),
+						style.Hover(style.Background(cur.AccentDim), style.TextColor(cur.Accent)),
+					),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
 		).Label(s.calLabel).OnClick(s.onTrigger)
 		calBtn.Children(func() {
 			ui.Icon(icons.Calendar).Style(style.Width(12.5), style.Height(12.5))
@@ -348,7 +356,12 @@ func buildDateSlotBox(p theme.Palette, s dateSlotSpec) {
 		})
 		in := ti.Key(s.inputKey).
 			Label(s.label).
-			Style(style.PlaceholderColor(p.InkFaint), style.FontSize(theme.FontSmall), style.FontFeatures("tnum"), style.TextColor(p.Ink), style.Grow(1), style.MinWidth(0)).
+			Style(
+				style.FontSize(theme.FontSmall), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0),
+				theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+					return style.Of(style.PlaceholderColor(cur.InkFaint), style.TextColor(cur.Ink))
+				}),
+			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		in.OnFocus(func(focused bool) {
 			if focused {

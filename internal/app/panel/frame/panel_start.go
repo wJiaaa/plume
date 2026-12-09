@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // isCoreFlatPanelKind 判定平铺在开始页顶部的核心快捷面板，其余第三方/扩展面板自动收纳进「插件 >」子菜单。
@@ -29,19 +28,18 @@ func isCoreFlatPanelKind(kind state.PanelTabKind) bool {
 	}
 }
 
-func (a *view) buildPanelStartPane(tab *state.PanelTab, p theme.Palette) {
-	a.buildPanelStartPaneScoped(tab, a.currentPanelSessionID(), "", p, nil)
+func (a *view) buildPanelStartPane(tab *state.PanelTab) {
+	a.buildPanelStartPaneScoped(tab, a.currentPanelSessionID(), "", nil)
 }
 
 func (a *view) buildPanelStartPaneScoped(
 	tab *state.PanelTab,
 	sid, keyPrefix string,
-	p theme.Palette,
 	onLaunch func(state.PanelTabKind),
 ) {
 	a.Panels.StartPane.SyncSession(sid)
-	data, host := a.prepareStartPaneView(tab, sid, keyPrefix, p, onLaunch)
-	startpane.Build(p, &a.Panels.StartPane, data, host)
+	data, host := a.prepareStartPaneView(tab, sid, keyPrefix, onLaunch)
+	startpane.Build(&a.Panels.StartPane, data, host)
 }
 
 type startOverlayKey struct {
@@ -50,7 +48,7 @@ type startOverlayKey struct {
 	pluginsBtnID   uint64
 }
 
-func (a *view) buildStartPaneOverlays(p theme.Palette) {
+func (a *view) buildStartPaneOverlays() {
 	ui.DynamicOn(func() startOverlayKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		if !a.Panels.StartPane.HasOpenMenu() || !a.Panels.PanelOpen {
@@ -77,15 +75,14 @@ func (a *view) buildStartPaneOverlays(p theme.Palette) {
 		}
 		tab := a.ActivePanelTab()
 		sid := a.currentPanelSessionID()
-		data, host := a.prepareStartPaneView(tab, sid, "", p, nil)
-		startpane.BuildOverlays(p, &a.Panels.StartPane, data, host)
+		data, host := a.prepareStartPaneView(tab, sid, "", nil)
+		startpane.BuildOverlays(&a.Panels.StartPane, data, host)
 	})
 }
 
 func (a *view) prepareStartPaneView(
 	tab *state.PanelTab,
 	sid, keyPrefix string,
-	p theme.Palette,
 	onLaunch func(state.PanelTabKind),
 ) (startpane.ViewData, startpane.Host) {
 	m := locales.In(currentLocale())
@@ -163,7 +160,7 @@ func (a *view) prepareStartPaneView(
 		}
 		plan.OpenPlanPanel(a.App, a.host.Plan, targetSID, reqID, title, filePath, md)
 	}
-	sections := startpane.CollectAllSections(a.App, p, sid, cwd, pluginSnap, startpane.CollectCallbacks{
+	sections := startpane.CollectAllSections(a.App, sid, cwd, pluginSnap, startpane.CollectCallbacks{
 		LaunchKind: func(kind state.PanelTabKind) {
 			if onLaunch != nil {
 				onLaunch(kind)
@@ -192,7 +189,7 @@ func (a *view) prepareStartPaneView(
 		Quick:       quick,
 		PluginItems: plugins,
 		Sections:    sections,
-		Reduced:     p.Reduced || a.ReduceMotion(),
+		Reduced:     a.ReduceMotion(),
 	}
 	host := startpane.Host{
 		Revision: a.Signals.Signal(kit.DomainPanel),

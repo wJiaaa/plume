@@ -26,9 +26,7 @@ func (p *Plugin) MentionItems(req stateplugins.MentionQuery, m locales.Messages)
 	if !p.enabled.Load() {
 		return nil
 	}
-	msg := bundleFor(m)
-	roles := p.Registry().EnabledRolesFor(req.CWD)
-	q := strings.ToLower(strings.TrimSpace(req.Query))
+	msg, roles, q := bundleFor(m), p.Registry().EnabledRolesFor(req.CWD), strings.ToLower(strings.TrimSpace(req.Query))
 	out := make([]stateplugins.MentionItem, 0, len(roles))
 	for i, role := range roles {
 		desc := msg.roleDesc(role)
@@ -51,9 +49,7 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return nil
 	}
-	tasks := p.Registry().Store().ListTasks(req.SessionID)
-	msg := bundleFor(m)
-	running, queued := 0, 0
+	tasks, msg, running, queued := p.Registry().Store().ListTasks(req.SessionID), bundleFor(m), 0, 0
 	for _, t := range tasks {
 		if t.State == domain.TaskRunning {
 			running++
@@ -61,93 +57,100 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 			queued++
 		}
 	}
-	avatars := p.avatarMapFor(req.CWD)
-	sid, tasksSnap := req.SessionID, orderRosterTasks(tasks)
-
+	avatars, sid, tasksSnap := p.avatarMapFor(req.CWD), req.SessionID, orderRosterTasks(tasks)
 	return []environment.SectionSnapshot{{
 		ID: environment.SectionID(domain.PanelKind), Place: environment.PlaceOutput, Order: 20,
 		Label: msg.EnvSectionTitle, ShowCount: false, ItemCount: len(tasksSnap),
-		HasContent: len(tasksSnap) > 0, Running: running > 0 || queued > 0,
-		Attention: msg.envAttention(running, queued),
-		Render: func(pal theme.Palette) {
-			p.renderEnvironmentSection(pal, msg, sid, tasksSnap, avatars, running > 0)
-		},
+		HasContent: len(tasksSnap) > 0, Running: running > 0 || queued > 0, Attention: msg.envAttention(running, queued),
+		Render: func() { p.renderEnvironmentSection(m, sid, tasksSnap, avatars, running > 0) },
 	}}
 }
 
+type envRowSnap struct {
+	agent, desc, rightText       string
+	state                        domain.TaskState
+	waiting, canStop, isStopping bool
+}
+
 func (p *Plugin) renderEnvironmentSection(
-	pal theme.Palette, msg msgBundle, sid string,
+	m locales.Messages, sid string,
 	tasksSnap []domain.TaskRecord, avatars map[string]display.Avatar, anyRunning bool,
 ) {
-	revSig := p.mountUISignal()
-	tickSig := mountSecondTicker(anyRunning)
-	ui.DynamicOn(func() uint64 { return revSig.Get() ^ (tickSig.Get() << 1) }, func(uint64) {
-		now := uiNow()
-		ui.Column().Key("env-subagents-"+sid).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-			for _, item := range tasksSnap {
+	r, readMsg := theme.Reader(), readBundleForUI(currentUIContext(), m)
+	revSig, tickSig := p.mountUISignal(), mountSecondTicker(anyRunning)
+	ui.Column().Key("env-subagents-"+sid).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+		ui.For(tasksSnap, func(t domain.TaskRecord) string { return t.ID }, func(item domain.TaskRecord) {
+			tid := item.ID
+			snapMemo := ui.NewMemo(func() envRowSnap {
+				_, _ = revSig.Get(), tickSig.Get()
 				t := item
-				if cur, ok := p.Registry().Store().GetTask(t.ID); ok {
+				if cur, ok := p.Registry().Store().GetTask(tid); ok {
 					t = cur
 				}
-				waiting := p.hasPendingApproval(t.SessionID)
-				metrics := p.taskMetrics(t, now)
-				desc := strings.TrimSpace(t.Description)
-				if desc == "" {
-					desc = msg.DefaultTaskTitle
-				}
-				ui.Row().Key("env-subagent-wrap-"+t.ID).Style(s.Width(s.Fill), s.Height(theme.HeightMD), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-					btn := ui.ButtonBase().Key("env-subagent-row-"+t.ID).Style(
-						s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, theme.Space6), s.Radius(pal.RSM),
-						s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
-					).Label("@" + t.Agent + " " + desc).Tooltip("@" + t.Agent)
-					pal.Hover(btn)
-					btn.Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-							display.AgentAvatar(p.taskAvatar(sid, t.ID, t.Agent, avatars), 16, taskAvatarMood(t.State, waiting))
-							ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-							rightText, rightCol := msg.statusLabel(t.State), pal.InkFaint
-							if waiting {
-								rightText, rightCol = msg.StatusWaitingApproval, pal.Accent
-							} else if t.State == domain.TaskFailed {
-								rightCol = pal.Danger
-							}
-							if t.State == domain.TaskRunning {
-								if clock := msg.formatClockElapsed(metrics.Elapsed); clock != "" {
-									rightText += " · " + clock
-								}
-							}
-							ui.Text(rightText).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(rightCol), s.SingleLine(true), s.NoShrink(true))
-						})
-					})
-					btn.OnClick(func() { p.OpenPanelForTask(sid, t.ID) })
-
-					if t.State.IsActive() && !t.IsProviderNative() {
-						tid := t.ID
-						stopping := p.ui.stoppingTasks[tid]
-						stopAttrs := []s.Attr{s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Radius(pal.RSM), s.Align(s.Center), s.NoShrink(true), s.Background(s.Transparent)}
-						if !stopping {
-							stopAttrs = append(stopAttrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.Danger.Alpha(0.10))))
-						}
-						stopBtn := ui.ButtonBase().Key("env-subagent-stop-" + tid).Group().Style(stopAttrs...).
-							Label(msg.StopBtn).Tooltip(msg.StopTaskTip).Disabled(stopping)
-						if !stopping {
-							pal.Hover(stopBtn)
-							stopBtn.OnClick(func() {
-								p.ui.stoppingTasks[tid] = true
-								_, _ = p.Registry().StopTask("", tid)
-								p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
-							})
-						}
-						txtAttrs := []s.Attr{s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true)}
-						if !stopping {
-							txtAttrs = append(txtAttrs, s.GroupHover(s.TextColor(pal.Danger)))
-						}
-						stopBtn.Children(func() { ui.Text(msg.StopBtn).Style(txtAttrs...) })
-					} else {
-						delete(p.ui.stoppingTasks, t.ID)
+				msg, waiting := readMsg(), p.hasPendingApproval(t.SessionID)
+				rightText := chooseStr(waiting, msg.StatusWaitingApproval, msg.statusLabel(t.State))
+				if t.State == domain.TaskRunning {
+					if clock := msg.formatClockElapsed(p.taskMetrics(t, uiNow()).Elapsed); clock != "" {
+						rightText += " · " + clock
 					}
+				}
+				canStop := t.State.IsActive() && !t.IsProviderNative()
+				if !canStop {
+					delete(p.ui.stoppingTasks, tid)
+				}
+				return envRowSnap{t.Agent, chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle), rightText, t.State, waiting, canStop, p.ui.stoppingTasks[tid]}
+			})
+			ui.Row().Key("env-subagent-wrap-"+tid).Style(s.Width(s.Fill), s.Height(theme.HeightMD), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+				btn := ui.ButtonBase().Key("env-subagent-row-"+tid).Style(
+					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, theme.Space6),
+					s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover))) }),
+					theme.HoverOf(r),
+				).Label(func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc }).Tooltip(func() string { return "@" + snapMemo.Get().agent })
+				btn.Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+						ui.DynamicOn(func() string { sn := snapMemo.Get(); return fmt.Sprintf("%s|%s|%v", sn.agent, sn.state, sn.waiting) }, func(string) {
+							sn := snapMemo.Peek()
+							display.AgentAvatar(p.taskAvatar(sid, tid, sn.agent, avatars), 16, taskAvatarMood(sn.state, sn.waiting))
+						})
+						ui.Text(func() string { return snapMemo.Get().desc }).Style(s.FontSize(theme.FontLabel), s.TextColor(palInk(r)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(func() string { return snapMemo.Get().rightText }).Style(
+							s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
+							s.TextColor(func() s.Color {
+								cur, sn := r.Get(), snapMemo.Get()
+								return chooseColor(sn.waiting, cur.Accent, chooseColor(sn.state == domain.TaskFailed, cur.Danger, cur.InkFaint))
+							}),
+						)
+					})
 				})
-			}
+				btn.OnClick(func() { p.OpenPanelForTask(sid, tid) })
+
+				ui.Show(func() bool { return snapMemo.Get().canStop }, func() {
+					stoppingFn := func() bool { return snapMemo.Get().isStopping }
+					stopBtn := ui.ButtonBase().Key("env-subagent-stop-"+tid).Group().Style(
+						s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Align(s.Center), s.NoShrink(true), s.Background(s.Transparent),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RSM), s.When(func() bool { return !stoppingFn() }, s.Cursor(s.CursorPointer), s.Hover(s.Background(cur.Danger.Alpha(0.10)))))
+						}),
+						theme.HoverOf(r),
+					).Label(func() string { return readMsg().StopBtn }).Tooltip(func() string { return readMsg().StopTaskTip }).Disabled(stoppingFn)
+					stopBtn.OnClick(func() {
+						if !stoppingFn() {
+							p.ui.stoppingTasks[tid] = true
+							_, _ = p.Registry().StopTask("", tid)
+							p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
+						}
+					})
+					stopBtn.Children(func() {
+						ui.Text(func() string { return readMsg().StopBtn }).Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.TextColor(cur.InkFaint), s.When(func() bool { return !stoppingFn() }, s.GroupHover(s.TextColor(cur.Danger))))
+							}),
+						)
+					})
+				})
+			})
 		})
 	})
 }
@@ -184,14 +187,17 @@ func (p *Plugin) HandleGlobalShortcut(activeSessionID string) bool {
 	if !p.enabled.Load() || currentUIContext() == nil {
 		return false
 	}
-	sid := strings.TrimSpace(activeSessionID)
+	fallbackSID := strings.TrimSpace(activeSessionID)
 	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyU, func() {
 		if !p.enabled.Load() {
 			return
 		}
-		cur := sid
-		if cur == "" && p.app != nil {
+		cur := ""
+		if p.app != nil {
 			cur = strings.TrimSpace(p.app.ActiveSessionID())
+		}
+		if cur == "" {
+			cur = fallbackSID
 		}
 		if cur == "" && (p.app == nil || p.app.FindPanelTabByKind(domain.PanelKind) == nil) {
 			return
@@ -237,11 +243,7 @@ func (p *Plugin) waitingApprovalSummary(parentID string, msg msgBundle) string {
 			continue
 		}
 		if waiting, detail := p.pendingApprovalDetail(t.SessionID); waiting {
-			label := "@" + t.Agent
-			if detail != "" {
-				label += " (" + detail + ")"
-			}
-			items = append(items, label)
+			items = append(items, "@"+t.Agent+chooseStr(detail != "", " ("+detail+")", ""))
 		}
 	}
 	if len(items) == 0 {
@@ -275,7 +277,8 @@ func (p *Plugin) liveTaskActivity(t domain.TaskRecord, msg msgBundle) string {
 		}
 		for j := len(m.ToolCalls) - 1; j >= 0; j-- {
 			if tc := m.ToolCalls[j]; tc != nil && !tc.Done {
-				return chooseStr(strings.TrimSpace(tc.EnsureParsedArgs().Description) != "", strings.TrimSpace(tc.EnsureParsedArgs().Description), chooseStr(strings.TrimSpace(tc.Summary) != "", strings.TrimSpace(tc.Summary), tc.Name))
+				desc := strings.TrimSpace(tc.EnsureParsedArgs().Description)
+				return chooseStr(desc != "", desc, chooseStr(strings.TrimSpace(tc.Summary) != "", strings.TrimSpace(tc.Summary), tc.Name))
 			}
 		}
 	}
@@ -341,6 +344,7 @@ func menuSigFor(sigs map[string]*ui.Signal[bool], flags map[string]bool, key str
 	sigs[key] = ui.NewSignal(flags[key])
 	return sigs[key]
 }
+
 func (st *panelUIState) setMenuOpen(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string, open bool) {
 	flags[key] = open
 	if sig := sigs[key]; sig != nil && sig.Peek() != open {

@@ -54,8 +54,9 @@ func buildToolbarLabels(m locales.Messages) eng.ToolbarLabels {
 	}
 }
 
-// registerModalShortcuts 注册看图器标注浮层的分层 Esc、Undo/Redo、删除选中与方向键微调快捷键。
-func registerModalShortcuts(h *Host, sess *Session) {
+// registerModalShortcuts 注册看图器标注浮层的分层 Esc、Undo/Redo、删除选中与方向键微调快捷键；
+// 文本编辑聚焦期间经 ui.Show 彻底卸载非 Esc 快捷键，绝不吞掉输入框内的退格、删除、撤销或方向键。
+func registerModalShortcuts(h *Host, sess *Session, canvasEl ui.Element) {
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if sess.Canvas.TextFocused() {
 			sess.Canvas.FlushText(sess.Doc)
@@ -69,48 +70,47 @@ func registerModalShortcuts(h *Host, sess *Session) {
 		}
 		Close(h)
 	})
-	redo := func() {
-		if sess.Canvas.TextFocused() {
-			return
+
+	ui.Show(func() bool {
+		if sess.Doc != nil {
+			_ = sess.Doc.Rev()
 		}
-		if sess.Doc.Redo() {
-			sess.Canvas.SyncTextSelection(sess.Doc)
+		if canvasEl.Valid() && canvasEl.FocusWithin() {
+			return false
 		}
-	}
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, redo)
-	ui.Shortcut(ui.Ctrl, ui.KeyY, redo)
-	ui.Shortcut(ui.Cmd, ui.KeyZ, func() {
-		if sess.Canvas.TextFocused() {
-			return
-		}
-		if sess.Doc.Undo() {
-			sess.Canvas.SyncTextSelection(sess.Doc)
-		}
-	})
-	del := func() {
-		if sess.Canvas.TextFocused() {
-			return
-		}
-		if sess.Doc.DeleteSelected() && sess.Doc.FindItem(sess.Canvas.EditingTextID) == nil {
-			sess.Canvas.EditingTextID = 0
-		}
-	}
-	ui.Shortcut(0, ui.KeyDelete, del)
-	ui.Shortcut(0, ui.KeyBackspace, del)
-	nudge := func(dx, dy float64) func() {
-		return func() {
-			if sess.Canvas.TextFocused() {
-				return
+		return !sess.Canvas.TextFocused()
+	}, func() {
+		redo := func() {
+			if sess.Doc.Redo() {
+				sess.Canvas.SyncTextSelection(sess.Doc)
 			}
-			sess.Doc.NudgeSelected(dx, dy)
 		}
-	}
-	ui.Shortcut(0, ui.KeyLeft, nudge(-1, 0))
-	ui.Shortcut(ui.Shift, ui.KeyLeft, nudge(-10, 0))
-	ui.Shortcut(0, ui.KeyRight, nudge(1, 0))
-	ui.Shortcut(ui.Shift, ui.KeyRight, nudge(10, 0))
-	ui.Shortcut(0, ui.KeyUp, nudge(0, -1))
-	ui.Shortcut(ui.Shift, ui.KeyUp, nudge(0, -10))
-	ui.Shortcut(0, ui.KeyDown, nudge(0, 1))
-	ui.Shortcut(ui.Shift, ui.KeyDown, nudge(0, 10))
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, redo)
+		ui.Shortcut(ui.Ctrl, ui.KeyY, redo)
+		ui.Shortcut(ui.Cmd, ui.KeyZ, func() {
+			if sess.Doc.Undo() {
+				sess.Canvas.SyncTextSelection(sess.Doc)
+			}
+		})
+		del := func() {
+			if sess.Doc.DeleteSelected() && sess.Doc.FindItem(sess.Canvas.EditingTextID) == nil {
+				sess.Canvas.EditingTextID = 0
+			}
+		}
+		ui.Shortcut(0, ui.KeyDelete, del)
+		ui.Shortcut(0, ui.KeyBackspace, del)
+		nudge := func(dx, dy float64) func() {
+			return func() {
+				sess.Doc.NudgeSelected(dx, dy)
+			}
+		}
+		ui.Shortcut(0, ui.KeyLeft, nudge(-1, 0))
+		ui.Shortcut(ui.Shift, ui.KeyLeft, nudge(-10, 0))
+		ui.Shortcut(0, ui.KeyRight, nudge(1, 0))
+		ui.Shortcut(ui.Shift, ui.KeyRight, nudge(10, 0))
+		ui.Shortcut(0, ui.KeyUp, nudge(0, -1))
+		ui.Shortcut(ui.Shift, ui.KeyUp, nudge(0, -10))
+		ui.Shortcut(0, ui.KeyDown, nudge(0, 1))
+		ui.Shortcut(ui.Shift, ui.KeyDown, nudge(0, 10))
+	})
 }

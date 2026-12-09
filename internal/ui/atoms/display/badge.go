@@ -32,15 +32,54 @@ type BadgeSpec struct {
 }
 
 // Badge 渲染语义状态标签或轻量徽章。
-func Badge(p theme.Palette, spec BadgeSpec) ui.Element {
+func Badge(spec BadgeSpec) ui.Element {
+	r := theme.Reader()
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = theme.FontLabel
 	}
-	dotCol, softBg, softFg := badgeColors(p, spec.Tone)
 
-	bg := softBg
-	fg := softFg
+	el := ui.Row()
+	if spec.Key != "" {
+		el.Key(spec.Key)
+	}
+	el.Style(
+		s.NoShrink(true),
+		s.Padding(theme.Space2, theme.Space8),
+		s.Gap(theme.Space6),
+		s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			_, bg, _ := badgeResolvedColors(cur, spec)
+			if spec.Outlined {
+				return s.Of(s.Radius(cur.RSM), s.Background(bg), s.BorderWidth(1), s.BorderColor(cur.LineSoft))
+			}
+			return s.Of(s.Radius(cur.RSM), s.Background(bg))
+		}),
+	).Children(func() {
+		if spec.Dot {
+			ui.Box().Style(
+				s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					dot, _, _ := badgeColors(cur, spec.Tone)
+					return dot
+				})),
+			)
+		}
+		ui.Text(spec.Text).Style(
+			s.FontSize(fontSize),
+			s.FontWeight(theme.WeightMedium),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				_, _, fg := badgeResolvedColors(cur, spec)
+				return fg
+			})),
+			s.SingleLine(true),
+		)
+	})
+	return el
+}
+
+func badgeResolvedColors(p theme.Palette, spec BadgeSpec) (dot, bg, fg s.Color) {
+	dot, bg, fg = badgeColors(p, spec.Tone)
 	if spec.Dot {
 		bg = p.Elevated
 		fg = p.Ink
@@ -48,34 +87,7 @@ func Badge(p theme.Palette, spec BadgeSpec) ui.Element {
 			fg = p.InkMuted
 		}
 	}
-
-	attrs := []s.Attr{
-		s.NoShrink(true),
-		s.Padding(theme.Space2, theme.Space8),
-		s.Gap(theme.Space6),
-		s.Radius(p.RSM),
-		s.Background(bg),
-		s.Align(s.Center),
-	}
-	if spec.Outlined {
-		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(p.LineSoft))
-	}
-	el := ui.Row()
-	if spec.Key != "" {
-		el.Key(spec.Key)
-	}
-	el.Style(attrs...).Children(func() {
-		if spec.Dot {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol), s.NoShrink(true))
-		}
-		ui.Text(spec.Text).Style(
-			s.FontSize(fontSize),
-			s.FontWeight(theme.WeightMedium),
-			s.TextColor(fg),
-			s.SingleLine(true),
-		)
-	})
-	return el
+	return dot, bg, fg
 }
 
 func badgeColors(p theme.Palette, tone BadgeTone) (dot, bg, fg s.Color) {
@@ -94,16 +106,18 @@ func badgeColors(p theme.Palette, tone BadgeTone) (dot, bg, fg s.Color) {
 }
 
 // MarkNumber 渲染圆形强调色序号标（对齐 Electron MarkNumber：16px 实心强调色圆底 + 白字等宽数字）。
-func MarkNumber(p theme.Palette, n int) ui.Element {
+func MarkNumber(n int) ui.Element {
+	r := theme.Reader()
 	return ui.Box().Style(
 		s.Height(16), s.MinWidth(16), s.Padding(0, 4), s.Radius(8),
-		s.Background(p.Accent), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	).Children(func() {
 		ui.Text(strconv.Itoa(n)).Style(
 			s.FontSize(theme.FontMicro),
 			s.FontWeight(theme.WeightSemibold),
 			s.FontFeatures("tnum"),
-			s.TextColor(p.OnAccent),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.OnAccent })),
 			s.SingleLine(true),
 		)
 	})

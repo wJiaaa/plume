@@ -48,19 +48,19 @@ func testAllSlotsView(st *State, settingsOwner string, dark bool, rendered *map[
 					(*rendered)[name] = ok
 				}
 			}
-			mark("session_mark", st.BuildSlot(p, uischema.SlotSessionMark))
-			mark("welcome_line", st.BuildSlot(p, uischema.SlotWelcomeLine))
-			mark("session_toolbar", st.BuildSlot(p, uischema.SlotSessionToolbar))
-			mark("composer_above", st.BuildSlot(p, uischema.SlotComposerAbove))
-			mark("composer_chip", st.BuildSlot(p, uischema.SlotComposerChip))
-			mark("composer_item", st.BuildSlot(p, uischema.SlotComposerItem))
-			mark("composer_hint", st.BuildSlot(p, uischema.SlotComposerHint))
-			mark("turn_footer", st.BuildSlot(p, uischema.SlotTurnFooter))
-			mark("reply_action", st.BuildSlot(p, uischema.SlotReplyAction))
-			mark("delete_note", st.BuildSlot(p, uischema.SlotDeleteNote))
-			mark("env_top", st.BuildEnvSections(p, uischema.EnvPositionTop))
-			mark("env_after_tools", st.BuildEnvSections(p, uischema.EnvPositionAfterTools))
-			mark("native_settings", st.BuildNativeSettings(p, settingsOwner))
+			mark("session_mark", st.BuildSlot(uischema.SlotSessionMark))
+			mark("welcome_line", st.BuildSlot(uischema.SlotWelcomeLine))
+			mark("session_toolbar", st.BuildSlot(uischema.SlotSessionToolbar))
+			mark("composer_above", st.BuildSlot(uischema.SlotComposerAbove))
+			mark("composer_chip", st.BuildSlot(uischema.SlotComposerChip))
+			mark("composer_item", st.BuildSlot(uischema.SlotComposerItem))
+			mark("composer_hint", st.BuildSlot(uischema.SlotComposerHint))
+			mark("turn_footer", st.BuildSlot(uischema.SlotTurnFooter))
+			mark("reply_action", st.BuildSlot(uischema.SlotReplyAction))
+			mark("delete_note", st.BuildSlot(uischema.SlotDeleteNote))
+			mark("env_top", st.BuildEnvSections(uischema.EnvPositionTop))
+			mark("env_after_tools", st.BuildEnvSections(uischema.EnvPositionAfterTools))
+			mark("native_settings", st.BuildNativeSettings(settingsOwner))
 		})
 	}
 }
@@ -496,7 +496,7 @@ func TestAllTwelveNodeKindsAndAttributes(t *testing.T) {
 				p := testPalette(dark)
 				c.Root().Style(s.Background(p.Shell))
 				ui.Column().Key("nodes-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space12)).Children(func() {
-					st.BuildSurfaceCard(p, surface)
+					st.BuildSurfaceCard(surface)
 				})
 			}, 960, 1200)
 			tester.SetDark(dark)
@@ -559,7 +559,7 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 		p := testPalette(false)
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("rev-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space12)).Children(func() {
-			st.BuildSlot(p, uischema.SlotComposerAbove)
+			st.BuildSlot(uischema.SlotComposerAbove)
 		})
 	}, 960, 640)
 
@@ -626,10 +626,9 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 
 func TestPageSidebarPaneReactiveMount(t *testing.T) {
 	st := NewState(nil)
-	p := testPalette(false)
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			st.BuildPageSidebarPane(p, "sb-test", "pre-", "fixture.page", "nav", false, func() {
+			st.BuildPageSidebarPane("sb-test", "pre-", "fixture.page", "nav", false, func() {
 				ui.Text("等待插件侧栏")
 			})
 		})

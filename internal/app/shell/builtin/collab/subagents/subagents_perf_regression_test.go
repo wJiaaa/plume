@@ -4,23 +4,20 @@ package subagents
 import (
 	"testing"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
-	"plume/internal/ui/tokens/theme"
 )
 
 func TestAvatarMapForSkipsToolSchemaGenerationAndCachesByVersion(t *testing.T) {
 	h := newUITestHarness(t)
-	pal := theme.Compute(false, style.Color{}, 0)
 	m := locales.In("zh-Hans")
 
 	tt := ui.NewTester(func() {
 		for i := 0; i < 4; i++ {
-			h.plugin.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			h.plugin.BuildToolCard(m, stateplugins.ToolCardReq{
 				PaneID: "main", SessionID: "parent-1", CallID: "call-" + string(rune('1'+i)),
 				ToolName: "task", Summary: "可研报告章节",
 			})

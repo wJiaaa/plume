@@ -55,7 +55,7 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildPlanPane(a, &Host{}, tab, p)
+		BuildPlanPane(a, &Host{}, tab)
 	}, 1400, 720)
 	tt.Frame()
 	tt.Frame()

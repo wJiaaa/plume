@@ -2,8 +2,8 @@
 package overlays
 
 import (
-	"fmt"
 	"path/filepath"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,22 +12,35 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
-func callOverlay(fn func(theme.Palette), p theme.Palette) {
+// BuildGlobalOverlaysLive 挂载主窗口常驻浮层，支持动态顶栏内边距读取函数（供 shell/view.go 选用）。
+func BuildGlobalOverlaysLive(a *state.App, h *Host, drawerTopFn func() float32) {
+	(&view{App: a, host: h.orEmpty()}).buildGlobalOverlaysWithTop(0, drawerTopFn)
+}
+
+func callOverlay(fn func()) {
 	if fn != nil {
-		fn(p)
+		fn()
 	}
 }
 
-func callOverlayAt(fn func(theme.Palette, float32), p theme.Palette, top float32) {
-	if fn != nil {
-		fn(p, top)
+func callOverlayAtLive(fn func(float32), fixed float32, liveFn func() float32) {
+	if fn == nil {
+		return
 	}
+	if liveFn == nil {
+		fn(fixed)
+		return
+	}
+	ui.DynamicOn(liveFn, func(top float32) {
+		fn(top)
+	})
 }
 
-func (a *view) showOverlay(fn func(theme.Palette), p theme.Palette, cond func() bool, domains ...kit.UIDomain) {
+func (a *view) showOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
 	if fn == nil {
 		return
 	}
@@ -40,12 +53,14 @@ func (a *view) showOverlay(fn func(theme.Palette), p theme.Palette, cond func() 
 			}
 		}
 		return cond()
-	}, func() {
-		fn(p)
-	})
+	}, fn)
 }
 
-func (a *view) buildGlobalOverlays(p theme.Palette, drawerTop float32) {
+func (a *view) buildGlobalOverlays(drawerTop float32) {
+	a.buildGlobalOverlaysWithTop(drawerTop, nil)
+}
+
+func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() float32) {
 	// 常驻 Overlay 节点以保证退场动画播完。
 	ui.Overlay(func() {})
 	host := a.host.orEmpty()
@@ -56,154 +71,153 @@ func (a *view) buildGlobalOverlays(p theme.Palette, drawerTop float32) {
 	anchorInPopout := func() bool { return a.IsPopoutPaneID(a.Overlays.AnchorPaneID) }
 	targetInPopout := func() bool { return a.IsPopoutPaneID(a.Overlays.TargetPaneID) }
 
-	callOverlayAt(b.BuildSidebarDrawer, p, drawerTop)
-	a.showOverlay(b.BuildSessionMenu, p, func() bool {
+	callOverlayAtLive(b.BuildSidebarDrawer, drawerTop, drawerTopFn)
+	a.showOverlay(b.BuildSessionMenu, func() bool {
 		return a.SessionList.Menu != nil && !(a.SessionList.Menu.BelowAnchor && anchorInPopout())
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectMenu, p, func() bool {
+	a.showOverlay(b.BuildProjectMenu, func() bool {
 		return a.Workspace.ProjectMenu != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectSortMenu, p, func() bool {
+	a.showOverlay(b.BuildProjectSortMenu, func() bool {
 		return a.SessionList.ProjectSortMenuOpen
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildSidebarShortcutsPicker, p, func() bool {
+	a.showOverlay(b.BuildSidebarShortcutsPicker, func() bool {
 		return a.SessionList.Shortcuts.HasOverlay()
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectPickerPopover, p, func() bool {
+	a.showOverlay(b.BuildProjectPickerPopover, func() bool {
 		return !anchorInPopout() && a.Workspace.ProjectPickerOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildBranchMenuPopover, p, func() bool {
+	a.showOverlay(b.BuildBranchMenuPopover, func() bool {
 		return !anchorInPopout() && a.Workspace.BranchMenuOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildPermissionMenu, p, func() bool {
+	a.showOverlay(b.BuildPermissionMenu, func() bool {
 		return !anchorInPopout() && a.Overlays.PermMenuOpen
 	}, kit.DomainOverlays)
-	a.buildNotifyMenu(p)
-	callOverlay(b.BuildSkinStudioQuickPopover, p)
-	callOverlay(b.BuildRailMeterPopover, p)
-	a.showOverlay(a.buildContextPopover, p, func() bool {
+	a.buildNotifyMenu()
+	callOverlay(b.BuildRailMeterPopover)
+	a.showOverlay(a.buildContextPopover, func() bool {
 		return !anchorInPopout() && a.Overlays.ContextMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildQuotePreviewPopover, p, func() bool {
+	a.showOverlay(a.buildQuotePreviewPopover, func() bool {
 		if anchorInPopout() {
 			return false
 		}
 		anchorPane := state.AnchorPane(a.App)
 		return a.Composer.QuotePreviewID != "" || (anchorPane != nil && anchorPane.Composer.QuotePreviewID != "")
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildComposerAutocompletePopover, p, func() bool {
+	a.showOverlay(b.BuildComposerAutocompletePopover, func() bool {
 		if anchorInPopout() {
 			return false
 		}
 		anchorPane := state.AnchorPane(a.App)
 		return a.Composer.Ac.Open || (anchorPane != nil && anchorPane.Composer.Ac.Open)
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildThinkingMenu, p, func() bool {
+	a.showOverlay(b.BuildThinkingMenu, func() bool {
 		return !anchorInPopout() && a.Overlays.ThinkingMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildPanelAddMenu, p, func() bool {
+	a.showOverlay(b.BuildPanelAddMenu, func() bool {
 		return a.Panels.PanelAddMenuOpen
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildStartPaneOverlays, p, func() bool {
+	a.showOverlay(b.BuildStartPaneOverlays, func() bool {
 		return a.Panels.StartPane.HasOpenMenu()
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildModelMenu, p, func() bool {
+	a.showOverlay(b.BuildModelMenu, func() bool {
 		return !anchorInPopout() && a.Overlays.ModelMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildEnvironmentOverlays, p, func() bool {
+	a.showOverlay(a.buildEnvironmentOverlays, func() bool {
 		_ = a.Overlays.EnvCard.Version()
 		_ = a.AgentRuntime.EnvRuntime.Version()
 		return a.Overlays.EnvCard.HasOpenOverlay() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen
 	}, kit.DomainOverlays)
-	callOverlay(b.BuildDiagnosticsOverlays, p)
-	a.showOverlay(b.BuildEnvCommitDialogOverlay, p, func() bool {
+	callOverlay(b.BuildDiagnosticsOverlays)
+	a.showOverlay(b.BuildEnvCommitDialogOverlay, func() bool {
 		return a.Workspace.EnvCommitState != nil && a.Workspace.EnvCommitState.CommitDialogOpen
 	}, kit.DomainOverlays)
-	a.buildCmdKOverlay(p)
-	callOverlay(b.BuildSettingsOverlay, p)
-	callOverlay(b.BuildSkinStudioOverlay, p)
+	a.buildCmdKOverlay()
+	callOverlay(b.BuildSettingsOverlay)
+	callOverlay(b.BuildSkinStudioOverlay)
 	ui.Show(func() bool {
 		a.Signals.Watch(kit.DomainSettings)
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Settings.SettingsOpen
 	}, func() {
-		callOverlay(b.BuildSettingsModelsOverlays, p)
-		callOverlay(b.BuildCommandsSettingsOverlays, p)
-		callOverlay(b.BuildPersonalizationSettingsOverlays, p)
-		callOverlay(b.BuildScriptsSettingsOverlays, p)
-		callOverlay(b.BuildSettingsExtOverlays, p)
+		callOverlay(b.BuildSettingsModelsOverlays)
+		callOverlay(b.BuildCommandsSettingsOverlays)
+		callOverlay(b.BuildPersonalizationSettingsOverlays)
+		callOverlay(b.BuildScriptsSettingsOverlays)
+		callOverlay(b.BuildSettingsExtOverlays)
 	})
-	callOverlay(b.BuildExtensionsOverlays, p)
-	a.showOverlay(b.BuildUpdateDialog, p, func() bool {
+	callOverlay(b.BuildExtensionsOverlays)
+	a.showOverlay(b.BuildUpdateDialog, func() bool {
 		return b.IsUpdateDialogOpen != nil && b.IsUpdateDialogOpen()
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildSessionRenameDialog, p, func() bool {
+	a.showOverlay(b.BuildSessionRenameDialog, func() bool {
 		return a.SessionList.Rename != nil && !targetInPopout()
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildSessionDeleteDialog, p, func() bool {
+	a.showOverlay(b.BuildSessionDeleteDialog, func() bool {
 		return a.SessionList.ConfirmDelete != nil && !targetInPopout()
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectFoldersDialog, p, func() bool {
+	a.showOverlay(b.BuildProjectFoldersDialog, func() bool {
 		return a.Workspace.ProjectFoldersModal != ""
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectRemoveDialog, p, func() bool {
+	a.showOverlay(b.BuildProjectRemoveDialog, func() bool {
 		return a.Workspace.ProjectRemoveConfirm != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectCreateDialog, p, func() bool {
+	a.showOverlay(b.BuildProjectCreateDialog, func() bool {
 		return a.Workspace.ProjectCreate != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildFullAccessConfirmDialog, p, func() bool {
+	a.showOverlay(b.BuildFullAccessConfirmDialog, func() bool {
 		return a.Overlays.FullAccessConfirm && !targetInPopout()
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildRevertConfirmDialog, p, func() bool {
+	a.showOverlay(a.buildRevertConfirmDialog, func() bool {
 		return a.Overlays.RevertConfirm != nil && !targetInPopout()
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildRevertWithFilesDialog, p, func() bool {
+	a.showOverlay(a.buildRevertWithFilesDialog, func() bool {
 		return a.AgentRuntime.Workflow.RevertModal != nil && !targetInPopout()
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildDeliveryUndoConfirmDialog, p, func() bool {
+	a.showOverlay(a.buildDeliveryUndoConfirmDialog, func() bool {
 		return a.AgentRuntime.Workflow.UndoConfirm != nil && !targetInPopout()
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildRetryConfirmDialog, p, func() bool {
+	a.showOverlay(a.buildRetryConfirmDialog, func() bool {
 		return a.Overlays.RetryConfirm && !targetInPopout()
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildArchivedClearDialog, p, func() bool {
+	a.showOverlay(a.buildArchivedClearDialog, func() bool {
 		return a.Settings.ArchivedClearConfirm
 	}, kit.DomainOverlays, kit.DomainSettings)
-	a.showOverlay(b.BuildStorageAndArchiveConfirmDialogs, p, func() bool {
+	a.showOverlay(b.BuildStorageAndArchiveConfirmDialogs, func() bool {
 		return a.Overlays.StoragePurgeConfirm != nil || len(a.Overlays.ArchivedBatchDeleteIDs) > 0
 	}, kit.DomainOverlays, kit.DomainSettings)
-	a.showOverlay(b.BuildTerminalCloseConfirmDialog, p, func() bool {
+	a.showOverlay(b.BuildTerminalCloseConfirmDialog, func() bool {
 		return a.Overlays.TerminalCloseConfirm != nil
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildTerminalRenameDialog, p, func() bool {
+	a.showOverlay(b.BuildTerminalRenameDialog, func() bool {
 		return a.Overlays.TerminalRename != nil
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildFilesConfirmDialogs, p, func() bool {
+	a.showOverlay(b.BuildFilesConfirmDialogs, func() bool {
 		return (a.Overlays.FileDeleteConfirm != nil && len(a.Overlays.FileDeleteConfirm.Paths) > 0) || a.Overlays.FileConflictConfirm != nil
 	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showOverlay(b.BuildFileCandidatesPopover, p, func() bool {
+	a.showOverlay(b.BuildFileCandidatesPopover, func() bool {
 		return a.Overlays.FileCandidatesMenu != nil && len(a.Overlays.FileCandidatesMenu.Candidates) > 0 && !a.IsPopoutPaneID(a.Overlays.FileCandidatesMenu.PaneID)
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildModelSwitchConfirmDialog, p, func() bool {
+	a.showOverlay(b.BuildModelSwitchConfirmDialog, func() bool {
 		return a.Overlays.ModelSwitchConfirm != nil
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildSkinStudioDialogs, p, func() bool {
+	a.showOverlay(b.BuildSkinStudioDialogs, func() bool {
 		return a.SkinStudio.SaveDialogOpen || a.SkinStudio.ImportDialogOpen || a.SkinStudio.RemoveConfirm != nil
 	}, kit.DomainOverlays)
-	a.buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+	a.buildImageLightboxFor(func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && !a.IsPopoutPaneID(lb.PaneID)
 	})
 	if host.Annotate != nil {
-		deskannotate.BuildOverlay(a.App, host.Annotate, p)
+		deskannotate.BuildOverlay(a.App, host.Annotate)
 	}
-	callOverlayAt(b.BuildSidebarHoverCard, p, drawerTop)
-	callOverlay(b.BuildSidebarCarriedPill, p)
-	a.buildToastViewport(p)
+	callOverlayAtLive(b.BuildSidebarHoverCard, drawerTop, drawerTopFn)
+	callOverlay(b.BuildSidebarCarriedPill)
+	a.buildToastViewport()
 }
 
 // buildSessionWindowOverlays 在独立会话窗口自身的 ui.Context 中按窗格归属挂载输入框相关弹层与确认框。
-func (a *view) buildSessionWindowOverlays(p theme.Palette, cp *state.ChatPane) {
+func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 	ui.Overlay(func() {})
 	if cp == nil {
 		return
@@ -216,31 +230,31 @@ func (a *view) buildSessionWindowOverlays(p theme.Palette, cp *state.ChatPane) {
 	isAnchor := func() bool { return a.Overlays.AnchorPaneID == cp.ID }
 	isTarget := func() bool { return a.Overlays.TargetPaneID == cp.ID }
 
-	a.showOverlay(b.BuildSessionMenu, p, func() bool {
+	a.showOverlay(b.BuildSessionMenu, func() bool {
 		return isAnchor() && a.SessionList.Menu != nil && a.SessionList.Menu.BelowAnchor
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectPickerPopover, p, func() bool {
+	a.showOverlay(b.BuildProjectPickerPopover, func() bool {
 		return isAnchor() && a.Workspace.ProjectPickerOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildBranchMenuPopover, p, func() bool {
+	a.showOverlay(b.BuildBranchMenuPopover, func() bool {
 		return isAnchor() && a.Workspace.BranchMenuOpen
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildPermissionMenu, p, func() bool {
+	a.showOverlay(b.BuildPermissionMenu, func() bool {
 		return isAnchor() && a.Overlays.PermMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildContextPopover, p, func() bool {
+	a.showOverlay(a.buildContextPopover, func() bool {
 		return isAnchor() && a.Overlays.ContextMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildQuotePreviewPopover, p, func() bool {
+	a.showOverlay(a.buildQuotePreviewPopover, func() bool {
 		return isAnchor() && cp.Composer.QuotePreviewID != ""
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildComposerAutocompletePopover, p, func() bool {
+	a.showOverlay(b.BuildComposerAutocompletePopover, func() bool {
 		return isAnchor() && cp.Composer.Ac.Open
 	}, kit.DomainOverlays, kit.DomainComposer)
-	a.showOverlay(b.BuildThinkingMenu, p, func() bool {
+	a.showOverlay(b.BuildThinkingMenu, func() bool {
 		return isAnchor() && a.Overlays.ThinkingMenuOpen
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildModelMenu, p, func() bool {
+	a.showOverlay(b.BuildModelMenu, func() bool {
 		return isAnchor() && a.Overlays.ModelMenuOpen
 	}, kit.DomainOverlays)
 	ui.Show(func() bool {
@@ -253,131 +267,116 @@ func (a *view) buildSessionWindowOverlays(p theme.Palette, cp *state.ChatPane) {
 		_ = sw.EnvRuntime.Version()
 		return sw.EnvCard.HasOpenOverlay() || sw.EnvRuntime.ScriptsMenuOpen
 	}, func() {
-		a.buildEnvironmentOverlaysFor(p, cp)
+		a.buildEnvironmentOverlaysFor(cp)
 	})
-	a.showOverlay(b.BuildFileCandidatesPopover, p, func() bool {
+	a.showOverlay(b.BuildFileCandidatesPopover, func() bool {
 		return a.Overlays.FileCandidatesMenu != nil && len(a.Overlays.FileCandidatesMenu.Candidates) > 0 && a.Overlays.FileCandidatesMenu.PaneID == cp.ID
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildFullAccessConfirmDialog, p, func() bool {
+	a.showOverlay(b.BuildFullAccessConfirmDialog, func() bool {
 		return isTarget() && a.Overlays.FullAccessConfirm
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildRevertConfirmDialog, p, func() bool {
+	a.showOverlay(a.buildRevertConfirmDialog, func() bool {
 		return isTarget() && a.Overlays.RevertConfirm != nil
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildRevertWithFilesDialog, p, func() bool {
+	a.showOverlay(a.buildRevertWithFilesDialog, func() bool {
 		return isTarget() && a.AgentRuntime.Workflow.RevertModal != nil
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildDeliveryUndoConfirmDialog, p, func() bool {
+	a.showOverlay(a.buildDeliveryUndoConfirmDialog, func() bool {
 		return isTarget() && a.AgentRuntime.Workflow.UndoConfirm != nil
 	}, kit.DomainOverlays)
-	a.showOverlay(a.buildRetryConfirmDialog, p, func() bool {
+	a.showOverlay(a.buildRetryConfirmDialog, func() bool {
 		return isTarget() && a.Overlays.RetryConfirm
 	}, kit.DomainOverlays)
-	a.showOverlay(b.BuildSessionRenameDialog, p, func() bool {
+	a.showOverlay(b.BuildSessionRenameDialog, func() bool {
 		return isTarget() && a.SessionList.Rename != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildSessionDeleteDialog, p, func() bool {
+	a.showOverlay(b.BuildSessionDeleteDialog, func() bool {
 		return isTarget() && a.SessionList.ConfirmDelete != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+	a.buildImageLightboxFor(func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == cp.ID
 	})
 }
 
-func (v *ctxPopoverView) renderMemoryFilesSegment(segTokens int) {
-	row := v.renderMetricRowEl("ctx-seg-memoryFiles",
-		ctxSwatchSquare, kit.ContextSegmentColor("memoryFiles", v.p),
-		popoverSegmentLabel(v.m, "memoryFiles"), segTokens, v.info.WindowTotal, v.activeMain, "memoryFiles", true)
+func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) {
+	hasFiles := func() bool { return len(v.usage.Get().info.MemoryFiles) > 0 }
+	row := v.renderMetricRowEl("ctx-seg-memoryFiles", ctxSwatchSquare,
+		func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("memoryFiles", cur) },
+		func(m locales.Messages) string { return popoverSegmentLabel(m, "memoryFiles") },
+		tokensFn, totalFn, v.activeMain, "memoryFiles", hasFiles)
 	row.OnClick(func() {
-		v.memoryFilesOpen.Set(!v.memoryFilesOpen.Peek())
+		if len(v.usage.Peek().info.MemoryFiles) > 0 {
+			v.memoryFilesOpen.Set(!v.memoryFilesOpen.Peek())
+		}
 	})
-	ui.Show(v.memoryFilesOpen.Get, func() {
-		ui.Column().Key("ctx-mem-files").Style(
-			s.Width(s.Fill), s.Padding(2, 2, 4, 22), s.Gap(2),
-		).Children(func() {
-			for idx, mf := range v.info.MemoryFiles {
-				f := mf
-				label := kit.ShortenHomePath(f.Path)
-				fRow := ui.Row().Key(fmt.Sprintf("ctx-mf-%d", idx)).Style(
-					s.Width(s.Fill), s.Padding(3, 6), s.Radius(v.p.RSM),
-					s.Align(s.Center), s.Gap(theme.Space6), s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(v.p.CardHover)),
+	pathsMemo := ui.NewMemoFunc(func() []string {
+		files := v.usage.Get().info.MemoryFiles
+		out := make([]string, len(files))
+		for i, f := range files {
+			out[i] = f.Path
+		}
+		return out
+	}, slices.Equal)
+	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ui.Show(func() bool { return v.memoryFilesOpen.Get() && hasFiles() }, func() {
+		ui.Column().Key("ctx-mem-files").Style(s.Width(s.Fill), s.Padding(2, 2, 4, 22), s.Gap(2)).Children(func() {
+			ui.For(pathsMemo, func(p string) string { return p }, func(filePath string) {
+				fRow := ui.Row().Key("ctx-mf-"+filePath).Style(
+					s.Width(s.Fill), s.Padding(3, 6), s.Align(s.Center), s.Gap(theme.Space6), s.Cursor(s.CursorPointer),
+					theme.StyleOf(v.r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+					}),
 				)
-				v.p.Hover(fRow)
-				theme.AttachTooltip(fRow, f.Path, theme.TooltipTop)
+				theme.AttachTooltip(fRow, filePath, theme.TooltipTop)
 				fRow.OnClick(func() {
 					if v.onOpenFile != nil {
-						v.onOpenFile(f.Path, filepath.Base(f.Path))
+						v.onOpenFile(filePath, filepath.Base(filePath))
 					}
 				})
 				fRow.Children(func() {
-					ui.Text(label).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(v.p.InkMuted),
+					ui.Text(kit.ShortenHomePath(filePath)).Style(
+						s.FontSize(theme.FontMicro), s.TextColor(inkMutedCol),
 						s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 					).TruncateStart()
-					ui.Text(kit.FormatTokens(f.Tokens)).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(v.p.InkFaint),
-						s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
-					)
+					ui.Text(func() string {
+						for _, f := range v.usage.Get().info.MemoryFiles {
+							if f.Path == filePath {
+								return kit.FormatTokens(f.Tokens)
+							}
+						}
+						return "0"
+					}).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaintCol), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 				})
-			}
+			})
 		})
 	})
 }
 
-func buildContextSwatch(p theme.Palette, kind ctxSwatchKind, col s.Color) {
-	switch kind {
-	case ctxSwatchFreeSquare:
-		ui.Box().Style(
-			s.Width(ctxSwatchSlotSize), s.Height(ctxSwatchSlotSize), s.Radius(3),
-			s.Background(p.Ink.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(0.24)),
-			s.NoShrink(true),
-		)
-	case ctxSwatchCircle:
-		ui.Box().Style(
-			s.Width(ctxSwatchSlotSize), s.Height(ctxSwatchSlotSize),
-			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-		).Children(func() {
-			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(col))
-		})
-	default:
-		ui.Box().Style(
-			s.Width(ctxSwatchSlotSize), s.Height(ctxSwatchSlotSize), s.Radius(3),
-			s.Background(col), s.NoShrink(true),
-		)
-	}
-}
-
-func formatContextPercent(part, total int) string {
-	if total <= 0 || part <= 0 {
-		return "0.0%"
-	}
-	pct := min(100.0, (float64(part)/float64(total))*100)
-	if pct < 0.05 {
-		return "<0.1%"
-	}
-	return fmt.Sprintf("%.1f%%", pct)
-}
-
-func popoverSegmentLabel(m locales.Messages, key string) string {
-	switch key {
-	case "systemPrompt":
-		return m.ContextSegSystem()
-	case "memoryFiles":
-		return m.ContextSegMemoryFiles()
-	case "tools":
-		return m.ContextSegTools()
-	case "subagents":
-		return m.ContextSegSubagents()
-	case "plugins":
-		return m.ContextSegPlugins()
-	case "mcpTools":
-		return m.ContextSegMCPTools()
-	case "skills":
-		return m.ContextSegSkills()
-	case "messages":
-		return m.ContextSegMessages()
-	default:
-		return m.ContextSegFree()
-	}
+func (v *ctxPopoverView) buildReactiveSegmentedBar(
+	key string, h, gap float32, totalFn func() float32,
+	segsFn func(theme.Palette) []display.BarSegment,
+	trackColorFn func(theme.Palette, string) s.Color, activeSig *ui.Signal[string],
+) {
+	bar := ui.Box().Key(key).Style(
+		s.Width(s.Fill), s.Height(h), s.Radius(h/2), s.Overflow(s.Clip),
+		s.Background(func() s.Color { return trackColorFn(v.r.Get(), activeSig.Get()) }),
+	)
+	bar.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		cur := v.r.Peek()
+		segs := dimBarSegments(segsFn(cur), activeSig.Peek())
+		paintSegmentedBarRects(painter, rect, gap, totalFn(), segs, cur.Accent)
+	})
+	theme.RepaintOn(bar, v.r)
+	ui.Watch(activeSig.Get, func(_, _ string) {
+		if bar.Valid() {
+			bar.Repaint()
+		}
+	})
+	ui.Effect(func() {
+		_ = v.usage.Get()
+		if bar.Valid() {
+			bar.Repaint()
+		}
+	})
 }

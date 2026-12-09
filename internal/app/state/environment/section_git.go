@@ -11,7 +11,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 // inlineSuccessDuration 对齐 Electron INLINE_SUCCESS_MS，行内成功反馈保持 6 秒后自动回落为常规操作行。
@@ -19,8 +18,8 @@ const inlineSuccessDuration = 6 * time.Second
 
 // BuildGitBranchSection 构建环境卡片「分支」分区快照（PlaceVCS, Order 10）：
 // 非 Git 目录或仓库损坏时隐藏内容但保留菜单元数据；会话工作树分支显示只读 GitFork 行，常规分支支持搜索、切换与新建。
-func BuildGitBranchSection(p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
-	_ = p
+func BuildGitBranchSection(m locales.Messages, st *State, host Host) SectionSnapshot {
+
 	snap := SectionSnapshot{
 		ID:    SectionGitBranch,
 		Place: PlaceVCS,
@@ -43,8 +42,8 @@ func BuildGitBranchSection(p theme.Palette, m locales.Messages, st *State, host 
 	}
 	if branch != "" && strings.HasPrefix(branch, prefix) {
 		snap.HasContent = true
-		snap.Render = func(p theme.Palette) {
-			table.EnvironmentRow(p, table.EnvironmentRowSpec{
+		snap.Render = func() {
+			table.EnvironmentRow(table.EnvironmentRowSpec{
 				Key:   "env-git-branch",
 				Icon:  icons.GitFork,
 				Title: branch,
@@ -59,8 +58,8 @@ func BuildGitBranchSection(p theme.Palette, m locales.Messages, st *State, host 
 	tip := formatBranchTooltip(status, branch, displayLabel, busy, m)
 
 	snap.HasContent = true
-	snap.Render = func(p theme.Palette) {
-		table.EnvironmentSplitRow(p, table.EnvironmentSplitRowSpec{
+	snap.Render = func() {
+		table.EnvironmentSplitRow(table.EnvironmentSplitRowSpec{
 			Key:       "env-git-branch",
 			Icon:      icons.GitBranch,
 			Title:     displayLabel,
@@ -94,8 +93,8 @@ func BuildGitBranchSection(p theme.Palette, m locales.Messages, st *State, host 
 
 // BuildGitActionsSection 构建环境卡片「Git 操作」分区快照（PlaceVCS, Order 20）：
 // 非 Git 仓库项目目录显示一键「初始化 Git」；Git 仓库显示分体操作行（左半推荐动作，右半下拉菜单）。
-func BuildGitActionsSection(p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
-	_ = p
+func BuildGitActionsSection(m locales.Messages, st *State, host Host) SectionSnapshot {
+
 	snap := SectionSnapshot{
 		ID:    SectionGitActions,
 		Place: PlaceVCS,
@@ -112,7 +111,7 @@ func BuildGitActionsSection(p theme.Palette, m locales.Messages, st *State, host
 			return snap
 		}
 		snap.HasContent = true
-		snap.Render = func(p theme.Palette) {
+		snap.Render = func() {
 			ui.DynamicOn(func() bool {
 				_ = st.Version()
 				return st.GitWork.Initializing
@@ -124,7 +123,7 @@ func BuildGitActionsSection(p theme.Palette, m locales.Messages, st *State, host
 				} else if host.OnInitGit != nil {
 					onClick = func() { host.OnInitGit(cwd) }
 				}
-				table.EnvironmentRow(p, table.EnvironmentRowSpec{
+				table.EnvironmentRow(table.EnvironmentRowSpec{
 					Key:     "env-git-init",
 					Icon:    icons.GitBranchPlus,
 					Title:   title,
@@ -142,7 +141,7 @@ func BuildGitActionsSection(p theme.Palette, m locales.Messages, st *State, host
 
 	status := *host.GitStatus
 	snap.HasContent = true
-	snap.Render = func(p theme.Palette) {
+	snap.Render = func() {
 		type workKey struct {
 			busy     bool
 			progress string
@@ -182,7 +181,7 @@ func BuildGitActionsSection(p theme.Palette, m locales.Messages, st *State, host
 				onHover = func() { host.OnRefreshGit(cwd) }
 			}
 
-			table.EnvironmentSplitRow(p, table.EnvironmentSplitRowSpec{
+			table.EnvironmentSplitRow(table.EnvironmentSplitRowSpec{
 				Key:       "env-git-actions",
 				Icon:      icon,
 				Title:     title,

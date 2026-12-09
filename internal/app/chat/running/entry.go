@@ -4,13 +4,12 @@ package running
 import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义欢迎页、思考档位菜单与运行指示行所需的最小跨大域回调契约。
 type Host struct {
 	ModelMenu     *chatmodelmenu.Host
-	BuildComposer func(p theme.Palette, centered bool)
+	BuildComposer func(centered bool)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -25,45 +24,45 @@ type view struct {
 	host *Host
 }
 
-func BuildRunningIndicator(a *state.App, sv *state.SessionView, turnMsgs []*state.ChatMessage, m *state.ChatMessage, p theme.Palette) {
-	(&view{App: a}).buildRunningIndicatorFor(sv, a.ActivePane(), turnMsgs, m, p)
+func BuildRunningIndicator(a *state.App, sv *state.SessionView, turnMsgs []*state.ChatMessage, m *state.ChatMessage) {
+	(&view{App: a}).buildRunningIndicatorFor(sv, a.ActivePane(), turnMsgs, m)
 }
 
 // BuildRunningIndicatorFor 为指定 ChatPane 与会话视图渲染运行状态指示行。
-func BuildRunningIndicatorFor(a *state.App, sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, m *state.ChatMessage, p theme.Palette) {
-	(&view{App: a}).buildRunningIndicatorFor(sv, cp, turnMsgs, m, p)
+func BuildRunningIndicatorFor(a *state.App, sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, m *state.ChatMessage) {
+	(&view{App: a}).buildRunningIndicatorFor(sv, cp, turnMsgs, m)
 }
 
 // BuildRunningIndicatorLive 为流式追加回合消息挂载 Retained 响应式运行状态指示行，保持思考球、短语保持与读数缓走连续。
-func BuildRunningIndicatorLive(a *state.App, sv *state.SessionView, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage, p theme.Palette) {
-	(&view{App: a}).buildRunningIndicatorReactive(sv, a.ActivePane(), readTurnMsgs, readMsg, p)
+func BuildRunningIndicatorLive(a *state.App, sv *state.SessionView, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
+	(&view{App: a}).buildRunningIndicatorReactive(sv, a.ActivePane(), readTurnMsgs, readMsg)
 }
 
 // BuildRunningIndicatorForLive 为指定 ChatPane 挂载 Retained 响应式运行状态指示行。
-func BuildRunningIndicatorForLive(a *state.App, sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage, p theme.Palette) {
-	(&view{App: a}).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, p)
+func BuildRunningIndicatorForLive(a *state.App, sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
+	(&view{App: a}).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg)
 }
 
-func BuildThinkingMenu(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildThinkingMenu(p)
+func BuildThinkingMenu(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildThinkingMenu()
 }
 
-func BuildThinkingTrigger(a *state.App, h *Host, p theme.Palette, iconOnly bool) {
-	(&view{App: a, host: h.orEmpty()}).buildThinkingTriggerFor(p, iconOnly, a.ActivePane())
+func BuildThinkingTrigger(a *state.App, h *Host, iconOnly bool) {
+	(&view{App: a, host: h.orEmpty()}).buildThinkingTriggerFor(iconOnly, a.ActivePane())
 }
 
 // BuildThinkingTriggerFor 为指定 ChatPane 渲染推理强度触发按钮。
-func BuildThinkingTriggerFor(a *state.App, h *Host, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildThinkingTriggerFor(p, iconOnly, cp)
+func BuildThinkingTriggerFor(a *state.App, h *Host, iconOnly bool, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildThinkingTriggerFor(iconOnly, cp)
 }
 
-func BuildWelcome(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildWelcomeFor(p, a.ActivePane(), nil)
+func BuildWelcome(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildWelcomeFor(a.ActivePane(), nil)
 }
 
 // BuildWelcomeFor 为指定 ChatPane 渲染空会话欢迎页；buildComposer 非空时用于渲染该窗格的居中输入框。
-func BuildWelcomeFor(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane, buildComposer func()) {
-	(&view{App: a, host: h.orEmpty()}).buildWelcomeFor(p, cp, buildComposer)
+func BuildWelcomeFor(a *state.App, h *Host, cp *state.ChatPane, buildComposer func()) {
+	(&view{App: a, host: h.orEmpty()}).buildWelcomeFor(cp, buildComposer)
 }
 
 func paneScopedKey(cp *state.ChatPane, name string) string {

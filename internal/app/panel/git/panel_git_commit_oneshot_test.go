@@ -239,11 +239,10 @@ func TestGitCommitDialogTier3DisablesGenerateUIAndShowsReason(t *testing.T) {
 			return "bad", pluginapi.EngineTurnUsage{}, nil
 		},
 	})
-	staged := st.Status.Changes
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		v.buildGitCommitDialogBody(1, st, staged, nil, GitSyncPlan{Branch: "main"}, pal)
+		v.buildGitCommitDialog(1, st)
 	}, 720, 560)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

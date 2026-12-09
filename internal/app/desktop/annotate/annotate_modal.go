@@ -180,30 +180,38 @@ func commitSaveAs(a *state.App, h *Host, m locales.Messages) error {
 	return nil
 }
 
-func buildOverlay(a *state.App, h *Host, p theme.Palette) {
+func buildOverlay(a *state.App, h *Host) {
 	if h == nil {
 		return
 	}
 	if a != nil {
 		h.app = a
 	}
+	r := theme.Reader()
+	reducedFn := func() bool {
+		return theme.ReducedOf(r)() || (a != nil && a.WatchReduceMotion())
+	}
 	sig := h.ensureSignal()
 	ui.DynamicOn(sig.Get, func(sess *Session) {
 		if sess == nil {
 			return
 		}
-		m := locales.In(ui.Current().Locale())
-		labels := buildToolbarLabels(m)
+		c := ui.Current()
+		initM := locales.In(ui.Untrack(c.Locale))
+		labels := buildToolbarLabels(initM)
+		staticReduced := !theme.IsBound() && ui.Untrack(reducedFn)
+		curMessages := func() locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+
 		ui.Overlay(func() {
-			backdrop := ui.Box().Key("annotate-backdrop").Style(
+			ui.Box().Key("annotate-backdrop").Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 				s.Background(s.RGBA(12, 12, 14, 0.86)),
-				theme.DialogBackdropAttr(p.Reduced),
-			).Modal().Role(ui.RoleDialog).Label(m.AnnotateTitle())
-			_ = backdrop
+				s.Dynamic(func() s.Attr { return theme.DialogBackdropAttr(reducedFn()) }),
+			).Modal().Role(ui.RoleDialog).Label(func() string {
+				return locales.In(c.Locale()).AnnotateTitle()
+			})
 
-			registerModalShortcuts(h, sess)
-
+			var canvasEl ui.Element
 			ui.Column().Key("annotate-shell").Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 				s.Padding(16, 20), s.Gap(12),
@@ -212,21 +220,24 @@ func buildOverlay(a *state.App, h *Host, p theme.Palette) {
 				ui.Row().Key("annotate-header").Style(
 					s.Width(s.Fill), s.Align(s.Center), s.Gap(12),
 				).Children(func() {
-					ui.Text(m.AnnotateTitle()).Style(
+					ui.Text(func() string {
+						return locales.In(c.Locale()).AnnotateTitle()
+					}).Style(
 						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
 						s.TextColor(s.RGB(255, 255, 255)), s.MaxLines(1), s.NoShrink(true),
 					)
 					ui.Spacer()
+					cancelTip := func() string { return locales.In(c.Locale()).AnnotateCancel() }
 					closeBtn := ui.ButtonBase().Key("annotate-close").Style(
 						s.Width(30), s.Height(30), s.Radius(15),
 						s.Align(s.Center), s.Justify(s.Center),
 						s.Cursor(s.CursorPointer),
 						s.Hover(s.Background(s.RGBA(255, 255, 255, 0.14))),
-					).Group().Label(m.AnnotateCancel())
-					p.Hover(closeBtn)
-					theme.AttachTooltip(closeBtn, m.AnnotateCancel(), theme.TooltipBottom)
+						theme.HoverOf(r),
+					).Group().Label(cancelTip)
+					theme.AttachTooltip(closeBtn, cancelTip, theme.TooltipBottom)
 					closeBtn.Children(func() {
-						action.AnimatedIconGroup("annotate-close-ico", icons.Close, 15, s.RGB(255, 255, 255), p.Reduced)
+						action.AnimatedIconGroup("annotate-close-ico", icons.Close, 15, s.RGB(255, 255, 255), staticReduced)
 					})
 					closeBtn.OnClick(func() { Close(h) })
 				})
@@ -234,10 +245,11 @@ func buildOverlay(a *state.App, h *Host, p theme.Palette) {
 				// 主画布区
 				ui.Box().Key("annotate-canvas-wrap").Style(
 					s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-					s.Radius(p.RCard), s.Background(s.RGBA(20, 20, 24, 0.9)),
+					s.Radius(func() float32 { return r.Get().RCard }),
+					s.Background(s.RGBA(20, 20, 24, 0.9)),
 					s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.10)), s.Overflow(s.Clip),
 				).Children(func() {
-					eng.BuildCanvasWithOptions("annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, p, m.AnnotateTextPlaceholder(), eng.CanvasOptions{
+					canvasEl = eng.BuildCanvasWithOptions("annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, initM.AnnotateTextPlaceholder(), eng.CanvasOptions{
 						SrcImg:     sess.SrcNRGBA,
 						ShowMosaic: true,
 					})
@@ -248,7 +260,7 @@ func buildOverlay(a *state.App, h *Host, p theme.Palette) {
 					s.Width(s.Fill), s.Align(s.Center), s.Gap(12),
 				).Children(func() {
 					ui.Spacer()
-					eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, p, eng.ToolbarConfig{
+					eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, eng.ToolbarConfig{
 						Labels:     labels,
 						BubbleSide: eng.BubbleAbove,
 						OnSelectMutated: func() {
@@ -256,50 +268,52 @@ func buildOverlay(a *state.App, h *Host, p theme.Palette) {
 						},
 					})
 					ui.Spacer()
-					action.Button(p, action.ButtonSpec{
-						Key:     "annotate-btn-cancel",
-						Label:   m.AnnotateCancel(),
-						Tone:    action.ToneOutline,
-						Size:    action.SizeSM,
-						OnClick: func() { Close(h) },
+					action.Button(action.ButtonSpec{
+						Key:       "annotate-btn-cancel",
+						LabelFunc: func() string { return locales.In(c.Locale()).AnnotateCancel() },
+						Tone:      action.ToneOutline,
+						Size:      action.SizeSM,
+						OnClick:   func() { Close(h) },
 					})
 					if sess.FromBubble || sess.OnAttach != nil {
-						action.Button(p, action.ButtonSpec{
-							Key:   "annotate-btn-insert",
-							Label: m.AnnotateDoneInsert(),
-							Tone:  action.ToneAccent,
-							Size:  action.SizeSM,
+						action.Button(action.ButtonSpec{
+							Key:       "annotate-btn-insert",
+							LabelFunc: func() string { return locales.In(c.Locale()).AnnotateDoneInsert() },
+							Tone:      action.ToneAccent,
+							Size:      action.SizeSM,
 							OnClick: func() {
 								sess.Canvas.FlushText(sess.Doc)
-								_ = commitInsertToComposer(a, h, m)
+								_ = commitInsertToComposer(a, h, curMessages())
 							},
 						})
 					} else {
 						if filepath.IsAbs(sess.SrcPath) {
-							action.Button(p, action.ButtonSpec{
-								Key:   "annotate-btn-save-orig",
-								Label: m.AnnotateSaveOriginal(),
-								Tone:  action.ToneOutline,
-								Size:  action.SizeSM,
+							action.Button(action.ButtonSpec{
+								Key:       "annotate-btn-save-orig",
+								LabelFunc: func() string { return locales.In(c.Locale()).AnnotateSaveOriginal() },
+								Tone:      action.ToneOutline,
+								Size:      action.SizeSM,
 								OnClick: func() {
 									sess.Canvas.FlushText(sess.Doc)
-									_ = commitSaveOriginal(a, h, m)
+									_ = commitSaveOriginal(a, h, curMessages())
 								},
 							})
 						}
-						action.Button(p, action.ButtonSpec{
-							Key:   "annotate-btn-save-as",
-							Label: m.AnnotateSaveAs(),
-							Tone:  action.ToneAccent,
-							Size:  action.SizeSM,
+						action.Button(action.ButtonSpec{
+							Key:       "annotate-btn-save-as",
+							LabelFunc: func() string { return locales.In(c.Locale()).AnnotateSaveAs() },
+							Tone:      action.ToneAccent,
+							Size:      action.SizeSM,
 							OnClick: func() {
 								sess.Canvas.FlushText(sess.Doc)
-								_ = commitSaveAs(a, h, m)
+								_ = commitSaveAs(a, h, curMessages())
 							},
 						})
 					}
 				})
 			})
+
+			registerModalShortcuts(h, sess, canvasEl)
 		})
 	})
 }

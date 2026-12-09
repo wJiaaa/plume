@@ -46,9 +46,9 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -123,9 +123,9 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -245,9 +245,9 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, sidebarW, 1, 40)
+			BuildSidebar(a, h, sidebarW, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -342,9 +342,9 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 290, 1, 40)
+			BuildSidebar(a, h, 290, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -446,9 +446,9 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 420, 480)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

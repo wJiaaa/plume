@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -16,14 +17,16 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义文件预览与交付审核面板所需的最小跨大域回调契约。
 type Host struct {
-	BuildPreviewFileTree               func(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette)
+	BuildPreviewFileTree               func(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string))
 	ConfigureDocumentMarkdownOptions   func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	NotifyPopoutWindows                func()
 	OpenFilesPanel                     func()
@@ -48,13 +51,13 @@ type view struct {
 }
 
 // BuildPreviewPane 渲染文件预览标签页。
-func BuildPreviewPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPreviewPane(tab, p)
+func BuildPreviewPane(a *state.App, h *Host, tab *state.PanelTab) {
+	(&view{App: a, host: h.orEmpty()}).buildPreviewPane(tab)
 }
 
 // BuildReviewPane 渲染隐藏交付审核标签页。
-func BuildReviewPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildReviewPane(tab, p)
+func BuildReviewPane(a *state.App, h *Host, tab *state.PanelTab) {
+	(&view{App: a, host: h.orEmpty()}).buildReviewPane(tab)
 }
 
 // OpenReviewPanel 打开或复用隐藏的交付审核标签页。
@@ -116,7 +119,7 @@ func (a *view) cleanupPluginDocumentViewer(tab *state.PanelTab, st *state.Previe
 	}
 }
 
-func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) bool {
+func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.PreviewPanelState) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || tab == nil || st == nil || st.ShowSource || strings.TrimSpace(st.Path) == "" {
 		return false
 	}
@@ -138,7 +141,7 @@ func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.Previ
 	ui.Column().Key(fmt.Sprintf("prev-plugin-doc-%d", tab.Id)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
 	).Children(func() {
-		rendered = dv.BuildDocumentViewer(p, req)
+		rendered = dv.BuildDocumentViewer(req)
 	})
 	st.PluginDocViewerMounted = rendered
 	return rendered
@@ -171,6 +174,110 @@ func previewRelToRoot(root, cleanPath, canonPath string) (string, bool) {
 	return "", false
 }
 
+func (a *view) workspaceForTab(tab *state.PanelTab) (cwd string, extra []string, roots []string) {
+	sid := a.CurrentID
+	if tab != nil {
+		for _, pw := range a.Panels.PanelWindows {
+			if pw != nil && pw.Tab == tab {
+				sid = pw.OwnerSessionID
+				break
+			}
+		}
+	}
+	cwd = a.SessionCWD(sid)
+	if proj := a.ProjectForSession(sid); proj != nil {
+		extra = proj.ExtraFolders()
+	}
+	if cwd != "" {
+		roots = append(roots, cwd)
+	}
+	roots = append(roots, extra...)
+	return cwd, extra, roots
+}
+
+func (a *view) currentWorkspaceRoots() []string {
+	_, _, roots := a.workspaceForTab(nil)
+	return roots
+}
+
+func (a *view) previewExternalOpenTooltip(m locales.Messages, mode state.PreviewMode) string {
+	if previewShouldUseCodeEditor(mode) {
+		pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+		if pref != kit.PreferredEditorReveal {
+			if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
+				return m.MdContextOpenInEditor(ed.Name)
+			}
+		}
+	}
+	return m.PreviewOpenDefault()
+}
+
+func (a *view) openPreviewExternally(st *state.PreviewPanelState) {
+	if st == nil || st.Path == "" {
+		return
+	}
+	if previewShouldUseCodeEditor(st.Mode) {
+		pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+		if pref != kit.PreferredEditorReveal {
+			if ed, ok := kit.PreferredEditorFor(pref); ok {
+				if err := kit.OpenPathInEditor(ed, st.Path, 0); err != nil {
+					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				}
+				return
+			}
+		}
+	}
+	var err error
+	if a.Host.OpenPathFn != nil {
+		err = a.Host.OpenPathFn(st.Path)
+	} else {
+		err = mygo.Shell.OpenPath(st.Path)
+	}
+	if err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	}
+}
+
+func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, useExternalHelper bool, st *state.PreviewPanelState) {
+	c := ui.Current()
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		kit.ActionButton(kit.ActionButtonSpec{
+			Key: keyPrefix + "-open", LabelFunc: func() string { return locales.In(c.Locale()).PreviewOpenDefault() },
+			Tone: kit.ActionToneCard, Size: kit.ActionSizeMD,
+			OnClick: func() {
+				if useExternalHelper && st != nil {
+					a.openPreviewExternally(st)
+					return
+				}
+				if err := mygo.Shell.OpenPath(filePath); err != nil {
+					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				}
+			},
+		})
+		kit.ActionButton(kit.ActionButtonSpec{
+			Key: keyPrefix + "-show", LabelFunc: func() string { return locales.In(c.Locale()).SettingsRevealInFinder() },
+			Tone: kit.ActionToneCard, Size: kit.ActionSizeMD,
+			OnClick: func() { mygo.Shell.ShowItemInFolder(filePath) },
+		})
+	})
+}
+
+func previewFallbackPresentation(m locales.Messages, st *state.PreviewPanelState) (*ui.SVG, string) {
+	sizeStr := kit.FormatByteSize(st.SizeBytes)
+	switch st.FallbackReason {
+	case state.PreviewFallbackImageTooLarge:
+		meta := sizeStr
+		if st.ImgW > 0 && st.ImgH > 0 {
+			meta = fmt.Sprintf("%d × %d · %s", st.ImgW, st.ImgH, sizeStr)
+		}
+		return icons.Image, m.PreviewImageTooLargeSubtitle(meta)
+	case state.PreviewFallbackImageDecodeFailed:
+		return icons.Image, m.PreviewImageDecodeFailedSubtitle(sizeStr)
+	default:
+		return icons.File, m.PreviewBinarySubtitle(sizeStr)
+	}
+}
+
 func (a *view) previewRelPath(clean string) string {
 	return previewRelPathInRoots(clean, a.currentWorkspaceRoots())
 }
@@ -185,15 +292,17 @@ func previewRelPathInRoots(clean string, roots []string) string {
 	return kit.ShortenHomePath(clean)
 }
 
-func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanelState) {
+	pal := theme.Reader()
+	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	if a.host.ReplyMarkdownTheme != nil {
-		st.Md.Theme = a.host.ReplyMarkdownTheme(p)
+		st.Md.Theme = a.host.ReplyMarkdownTheme(pal.Peek())
 	}
 	st.Md.WrapCode = previewMarkdownWrapCode(len(st.Text))
 	st.Md.ShareSelection = true
 	st.Md.Reveal = nil
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
-		a.host.ConfigureDocumentMarkdownOptions(&st.Md, p, filepath.Dir(st.Path), st.Text)
+		a.host.ConfigureDocumentMarkdownOptions(&st.Md, pal.Peek(), filepath.Dir(st.Path), st.Text)
 	}
 	scrollSt := kit.EnsureScroll(&st.ScrollState)
 	prep := st.MdPrepared
@@ -240,15 +349,15 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 			listEl.Key(fmt.Sprintf("prev-md-list-%d-%d", tab.Id, st.ContentGen)).
 				TrackScroll(scrollSt).Scrollbars(false).
 				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
-			layout.AttachNativeListPhysics(p, fmt.Sprintf("prev-md-scroll-%d-%d", tab.Id, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
-				Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+			layout.AttachNativeListPhysics(fmt.Sprintf("prev-md-scroll-%d-%d", tab.Id, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
+				ReducedFn: reducedFn, TopInset: 6, BottomInset: 6,
 				OnScrollEvent: func(_ ui.ScrollEvent) { anchor.ClearLock() },
 			})
 		})
 		return
 	}
-	layout.NativeScroll(p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), scrollSt, layout.NativeScrollOptions{
-		Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+	layout.NativeScroll(fmt.Sprintf("prev-md-scroll-%d", tab.Id), scrollSt, layout.NativeScrollOptions{
+		ReducedFn: reducedFn, TopInset: 6, BottomInset: 6,
 	}, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 			ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id)).Style(

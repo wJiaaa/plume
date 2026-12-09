@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -280,15 +279,16 @@ func (a *view) loadMemoryDocumentPreview(st *state.PreviewPanelState, sessionID 
 	}()
 }
 
-func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
+	pal := theme.Reader()
 	m := locales.In(ui.Current().Locale())
 	rt, ok := st.DocState.(*docPreviewRuntimeState)
 	if !ok || rt == nil || rt.Preview == nil {
-		kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+		kit.PanelPlaceholder(kit.PlaceholderSpec{
 			Key:       fmt.Sprintf("prev-doc-empty-%d", tab.Id),
 			Icon:      icons.FileText,
 			IconSize:  24,
-			IconColor: p.InkFaint,
+			IconColor: pal.Peek().InkFaint,
 			Title:     m.PreviewOpenFailedTitle(),
 			Subtitle:  st.ErrText,
 		})
@@ -300,7 +300,7 @@ func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPa
 		if st.DocMemoryID != "" {
 			badge = m.DocPrevMemoryBadge()
 		}
-		docgrid.Build(p, &rt.GridState, docgrid.Spec{
+		docgrid.Build(&rt.GridState, docgrid.Spec{
 			Key:             fmt.Sprintf("prev-doc-grid-%d-%d", tab.Id, st.ContentGen),
 			Tables:          rt.GridData,
 			TotalTables:     rt.Preview.TotalTables,
@@ -335,7 +335,7 @@ func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPa
 	if st.Path != "" {
 		title = filepath.Base(st.Path)
 	}
-	kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+	kit.PanelPlaceholder(kit.PlaceholderSpec{
 		Key:      fmt.Sprintf("prev-doc-fb-%d", tab.Id),
 		Icon:     icons.FileText,
 		Title:    title,
@@ -344,14 +344,7 @@ func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPa
 			if st.Path == "" {
 				return
 			}
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				kit.PanelActionButton(fmt.Sprintf("prev-doc-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
-					a.openPreviewExternally(st)
-				})
-				kit.PanelActionButton(fmt.Sprintf("prev-doc-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
-					mygo.Shell.ShowItemInFolder(st.Path)
-				})
-			})
+			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-doc-%d", tab.Id), st.Path, true, st)
 		},
 	})
 }

@@ -10,7 +10,6 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubRailPageOverlayPlugin struct {
@@ -30,7 +29,7 @@ func (p *stubRailPageOverlayPlugin) Deactivate(context.Context) error        { r
 func (p *stubRailPageOverlayPlugin) RailPages(locales.Messages) []stateplugins.RailPageSpec {
 	return []stateplugins.RailPageSpec{{ID: "test-rail-page", Title: "测试独立页"}}
 }
-func (p *stubRailPageOverlayPlugin) BuildRailPage(_ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
+func (p *stubRailPageOverlayPlugin) BuildRailPage(_ locales.Messages, _ string, _, _ float32) {
 	ui.Box().Key("test-rail-page-body").Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 func (p *stubRailPageOverlayPlugin) HasRailPageOverlay() bool { return p.overlayOpen }

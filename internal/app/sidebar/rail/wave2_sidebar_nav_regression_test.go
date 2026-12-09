@@ -5,6 +5,7 @@ package rail
 import (
 	"context"
 	"math"
+	"plume/internal/ui/tokens/theme"
 	"slices"
 	"testing"
 	"time"
@@ -19,7 +20,6 @@ import (
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubCustomSidebarPlugin struct {
@@ -37,12 +37,12 @@ func (p *stubCustomSidebarPlugin) Deactivate(context.Context) error        { ret
 func (p *stubCustomSidebarPlugin) RailPages(locales.Messages) []stateplugins.RailPageSpec {
 	return []stateplugins.RailPageSpec{{ID: p.pageID, Title: p.title, Icon: icons.Server, Order: 20}}
 }
-func (p *stubCustomSidebarPlugin) BuildRailPage(theme.Palette, locales.Messages, string, float32, float32) {
+func (p *stubCustomSidebarPlugin) BuildRailPage(locales.Messages, string, float32, float32) {
 }
 func (p *stubCustomSidebarPlugin) HasRailPageSidebar(pageID string) bool { return pageID == p.pageID }
-func (p *stubCustomSidebarPlugin) BuildRailPageSidebar(pal theme.Palette, _ locales.Messages, _ state.PageSidebarReq) {
+func (p *stubCustomSidebarPlugin) BuildRailPageSidebar(_ locales.Messages, _ state.PageSidebarReq) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-		ui.Text(p.bodyText).Style(s.FontSize(13), s.TextColor(pal.Ink))
+		ui.Text(p.bodyText).Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
 	})
 }
 
@@ -87,7 +87,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, sidebarW, 1, 40)
+			BuildSidebar(a, h, sidebarW, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
@@ -142,9 +142,9 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 600)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

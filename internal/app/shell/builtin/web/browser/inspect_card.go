@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -24,6 +25,66 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+type browserPanelSnap struct {
+	tabs                              []domain.TabInfo
+	activeTab                         *domain.TabInfo
+	handle                            domain.PageHandle
+	curURL, curTitle                  string
+	curVP                             domain.ViewportSpec
+	canBack, canFwd, loading, crashed bool
+	wv                                *mygo.WebView
+}
+
+func locFn(c *ui.Context, fn func(locales.Messages) string) func() string {
+	return func() string { return fn(locales.In(c.Locale())) }
+}
+
+func locNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+
+func (p *Plugin) samplePanelSnap(c *ui.Context, sid string, shown bool) *browserPanelSnap {
+	tabs := p.mgr.ListTabs(sid)
+	var activeTab *domain.TabInfo
+	for i := range tabs {
+		if tabs[i].ActiveForUser {
+			t := tabs[i]
+			activeTab = &t
+			break
+		}
+	}
+	if activeTab == nil && len(tabs) > 0 {
+		t := tabs[0]
+		activeTab = &t
+	}
+	var handle domain.PageHandle
+	if activeTab != nil {
+		if activeTab.Loaded {
+			handle = p.mgr.HandleByID(sid, activeTab.ID)
+		} else if shown {
+			if updated, h, err := p.mgr.ResolveHandle(p.lifeCtx(), sid, activeTab.ID, false); err == nil {
+				activeTab = &updated
+				handle = h
+			}
+		}
+	}
+	if handle != nil {
+		p.pollInspectCaptureDeferred(c, sid, handle)
+	}
+	snap := &browserPanelSnap{tabs: tabs, activeTab: activeTab, handle: handle}
+	if activeTab != nil {
+		snap.curURL, snap.curTitle, snap.curVP, snap.loading = activeTab.URL, activeTab.Title, activeTab.Viewport, activeTab.Loading
+	}
+	if handle != nil {
+		snap.canBack, snap.canFwd, snap.loading = handle.CanGoBack(), handle.CanGoForward(), handle.IsLoading()
+		if mp, ok := handle.(*mygoPage); ok {
+			snap.crashed = mp.IsCrashed()
+			if wv := mp.WebView(); wv != nil && !wv.IsDestroyed() {
+				snap.wv = wv
+			}
+		}
+	}
+	return snap
+}
 
 // FormatInspectPrompt 把元素检查捕获结果格式化为清晰紧凑的 Markdown 上下文块。
 func FormatInspectPrompt(cap *InspectCapture) string {
@@ -65,11 +126,11 @@ func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
 	p.inspectSession = sessionID
 	p.inspectCard = cap
 	p.inspectActive = false
-	p.bumpPanel()
+	p.bumpInspect()
 	p.requestRepaint()
 }
 
-func (p *Plugin) pollInspectCapture(sessionID string, handle domain.PageHandle) {
+func (p *Plugin) pollInspectCaptureDeferred(c *ui.Context, sessionID string, handle domain.PageHandle) {
 	active := p.inspectActive && (p.inspectSession == "" || p.inspectSession == sessionID)
 	if !active {
 		return
@@ -79,69 +140,98 @@ func (p *Plugin) pollInspectCapture(sessionID string, handle domain.PageHandle) 
 		return
 	}
 	if capData, found := mp.PopInspectCapture(p.lifeCtx()); found && capData != nil {
-		p.SetInspectCapture(sessionID, capData)
+		if c != nil {
+			c.Post(func() { p.SetInspectCapture(sessionID, capData) })
+		} else {
+			p.SetInspectCapture(sessionID, capData)
+		}
 	}
 }
 
 func (p *Plugin) buildInspectBar(
-	pal theme.Palette,
-	m locales.Messages,
+	r ui.Reader[theme.Palette],
+	c *ui.Context,
 	sessionID string,
-	handle domain.PageHandle,
+	stateMemo *ui.Memo[*browserPanelSnap],
+	notifVer *ui.Signal[uint64],
 ) {
-	active := p.inspectActive
-	card := p.inspectCard
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	barStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Background(cur.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(cur.LineSoft))
+	})
 
-	if active {
-		ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
-			s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center),
-			s.Background(pal.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
-		).Children(func() {
-			ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(pal.Accent), s.NoShrink(true))
-			ui.Text(m.BrowserInspectActive()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0))
-			action.Button(pal, action.ButtonSpec{
-				Key: "browser-inspect-cancel", Label: m.BrowserInspectCancel(),
-				Tone: action.ToneGhost, Size: action.SizeXS,
-				OnClick: func() { p.toggleInspectMode(sessionID, handle) },
+	ui.DynamicOn(func() [2]uint64 {
+		return [2]uint64{p.inspectRev.Get(), notifVer.Get()}
+	}, func([2]uint64) {
+		active := p.inspectActive
+		card := p.inspectCard
+
+		if active {
+			ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
+				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center),
+				barStyle,
+			).Children(func() {
+				ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(accent), s.NoShrink(true))
+				ui.Text(func() string { return locales.In(c.Locale()).BrowserInspectActive() }).Style(
+					s.FontSize(theme.FontCaption), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+				)
+				action.Button(action.ButtonSpec{
+					Key:       "browser-inspect-cancel",
+					LabelFunc: func() string { return locales.In(c.Locale()).BrowserInspectCancel() },
+					Tone:      action.ToneGhost,
+					Size:      action.SizeXS,
+					OnClick:   func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
+				})
 			})
-		})
-		return
-	}
-	if card == nil {
-		return
-	}
-	ui.Column().Key("browser-inspect-card-"+sessionID).Style(
-		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
-		s.Background(pal.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
-	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			display.Badge(pal, display.BadgeSpec{Key: "browser-inspect-tag", Text: m.BrowserInspectTitle(), Tone: display.BadgeInfo})
-			ui.Text(card.Selector).Style(
-				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-				s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-			)
-			action.Button(pal, action.ButtonSpec{
-				Key: "browser-inspect-send", Label: m.BrowserInspectSendToAgent(),
-				Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
-				OnClick: func() {
-					p.SendInspectToDraft(sessionID, card, handle, m.BrowserInspectSentToast())
-				},
-			})
-			action.IconButton(pal, action.IconSpec{
-				Key: "browser-inspect-dismiss", Icon: icons.Close, Label: m.BrowserInspectCancel(),
-				Size: theme.HeightXS, IconSize: 12,
-				OnClick: func() {
-					p.inspectCard = nil
-					p.bumpPanel()
-				},
-			})
-		})
-		if snippet := strings.TrimSpace(card.OuterHTML); snippet != "" {
-			if len(snippet) > 160 {
-				snippet = snippet[:160] + "…"
-			}
-			ui.Text(snippet).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
+			return
 		}
+		if card == nil {
+			return
+		}
+		ui.Column().Key("browser-inspect-card-"+sessionID).Style(
+			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
+			barStyle,
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				display.Badge(display.BadgeSpec{
+					Key: "browser-inspect-tag", Text: locales.In(ui.Untrack(c.Locale)).BrowserInspectTitle(), Tone: display.BadgeInfo,
+				})
+				ui.Text(card.Selector).Style(
+					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+					s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+				)
+				action.Button(action.ButtonSpec{
+					Key:       "browser-inspect-send",
+					LabelFunc: func() string { return locales.In(c.Locale()).BrowserInspectSendToAgent() },
+					Icon:      icons.Send,
+					Tone:      action.TonePrimary,
+					Size:      action.SizeXS,
+					OnClick: func() {
+						toast := locales.In(ui.Untrack(c.Locale)).BrowserInspectSentToast()
+						p.SendInspectToDraft(sessionID, card, stateMemo.Peek().handle, toast)
+					},
+				})
+				action.IconButton(action.IconSpec{
+					Key:       "browser-inspect-dismiss",
+					Icon:      icons.Close,
+					LabelFunc: func() string { return locales.In(c.Locale()).BrowserInspectCancel() },
+					Size:      theme.HeightXS,
+					IconSize:  12,
+					OnClick: func() {
+						p.inspectCard = nil
+						p.bumpInspect()
+					},
+				})
+			})
+			if snippet := strings.TrimSpace(card.OuterHTML); snippet != "" {
+				if len(snippet) > 160 {
+					snippet = snippet[:160] + "…"
+				}
+				ui.Text(snippet).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
+			}
+		})
 	})
 }
 
@@ -210,7 +300,7 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 	p.inspectCard = nil
 	p.inspectActive = false
 	a.Signals.Notify(kit.DomainComposer, kit.DomainPanel, kit.DomainOverlays)
-	p.bumpPanel()
+	p.bumpInspect()
 
 	if toast != "" {
 		p.notifyToast(toast, false)

@@ -181,7 +181,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 			p.Reduced = true
 			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				chattranscript.BuildTranscript(a, host, view, p)
+				chattranscript.BuildTranscript(a, host, view)
 			})
 		})
 	}, 960, 1080)

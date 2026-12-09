@@ -13,14 +13,13 @@ import (
 	"plume/internal/app/state/anim"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.Task, reduced bool) {
+func (p *Plugin) buildTaskCard(r ui.Reader[theme.Palette], readText func() uiText, initialTask domain.Task, reducedFn func() bool) {
 	c := ui.Current()
 	taskID := initialTask.ID
 	keyPrefix := "sched-card-" + taskID
@@ -101,26 +100,34 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 		scheduleStartOff(draft.startingUntil.Sub(c.Now()))
 	}
 
-	cardBg := pal.Shell.MixOklab(pal.Card, 0.40)
-	palSig := ui.NewSignal(pal)
-	borderAnim := theme.AnimateColorTo(palSig, func() s.Color {
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	accentCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	violetCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
+	warningCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
+
+	borderAnim := theme.AnimateColorTo(r, func() s.Color {
+		cur := r.Get()
 		if draft.litSig.Get() {
-			return pal.Accent
+			return cur.Accent
 		}
-		return pal.Line
+		return cur.Line
 	}, ui.Animation{
 		Duration: 300 * time.Millisecond,
 		Ease:     anim.EasePlumeSoft,
 	})
 
 	card := ui.Column().Key(keyPrefix).Style(
-		s.Width(s.Fill), s.Radius(pal.RBtn), s.Background(cardBg), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.Overflow(s.Clip),
 		s.BorderWidth(1), s.BorderColor(borderAnim.Get),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell.MixOklab(cur.Card, 0.40)))
+		}),
 	)
 
 	scrollIntoCard := func() {
 		var scrollAnim *ui.Animation
-		if !reduced {
+		if !ui.Untrack(reducedFn) {
 			smooth := ui.Smooth
 			scrollAnim = &smooth
 		}
@@ -132,8 +139,8 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 		scrollIntoCard()
 	}
 
-	if !reduced {
-		pal.Motion(card, motion.Spec{
+	if !ui.Untrack(reducedFn) {
+		theme.ApplyMotion(card, motion.Spec{
 			Transition: ui.Transition{
 				Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: theme.EasePlumeOut},
 				Opacity:   true,
@@ -165,14 +172,28 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 		}
 	})
 
+	statusKindMemo := ui.NewMemo(func() uint8 {
+		_ = p.watchUI()
+		cur := p.latestTask(taskID, initialTask)
+		if p.sessionHasPendingApproval(cur.LastSessionID) {
+			return 2
+		}
+		if cur.LastStatus == domain.StatusRunning ||
+			(cur.LastSessionID != "" && p.app != nil && p.isSessionBusyOnUI(p.app, cur.LastSessionID)) {
+			return 1
+		}
+		return 0
+	})
+
 	card.Children(func() {
 		// 1. 卡片头部行：时钟图标 + 透明无框名称输入 + (运行中/等待处理状态) + ▶ 立即运行 + 开关 + 删除确认钮。
 		ui.Row().Key(keyPrefix+"-hdr").Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10),
 			s.Padding(theme.Space10, theme.Space16),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
-			ui.Icon(icons.Clock).Style(s.Width(14), s.Height(14), s.TextColor(pal.InkMuted), s.NoShrink(true))
+			ui.Icon(icons.Clock).Style(s.Width(14), s.Height(14), s.TextColor(inkMutedCol), s.NoShrink(true))
 
 			ti := ui.TextInputBase(draft.nameSig)
 			ti.OnTextKey(func(k ui.TextKey) bool {
@@ -187,8 +208,8 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 				return false
 			})
 			ti.Key(keyPrefix+"-name").
-				Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontBody), s.TextColor(pal.Ink)).
-				Label(t.NameAriaLabel).
+				Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontBody), s.TextColor(inkCol)).
+				Label(func() string { return readText().NameAriaLabel }).
 				Ref(&draft.nameEl).
 				FocusBind(draft.focusSig, "name").
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
@@ -200,21 +221,13 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 					}
 				})
 
-			// 运行中 / 等待处理状态指示。
-			ui.Dynamic(func() {
-				_ = p.watchUI()
-				cur := p.latestTask(taskID, initialTask)
-				waitingApproval := p.sessionHasPendingApproval(cur.LastSessionID)
-				taskRunning := cur.LastStatus == domain.StatusRunning ||
-					(cur.LastSessionID != "" && p.app != nil && p.isSessionBusyOnUI(p.app, cur.LastSessionID))
-				if !waitingApproval && !taskRunning {
-					return
-				}
+			// 运行中 / 等待处理状态指示（仅在状态出现时挂载，零粗粒度重建）。
+			ui.Show(func() bool { return statusKindMemo.Get() != 0 }, func() {
 				statusRow := ui.Row().Key(keyPrefix+"-status").Style(
 					s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true),
 				)
-				if !reduced {
-					pal.Motion(statusRow, motion.Spec{
+				if !ui.Untrack(reducedFn) {
+					theme.ApplyMotion(statusRow, motion.Spec{
 						Transition: ui.Transition{
 							Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: theme.EasePlumeOut},
 							Opacity:   true,
@@ -228,75 +241,74 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 					ui.Box().Style(
 						s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 					).Children(func() {
-						if waitingApproval {
-							feedback.StatusDot(7, pal.Warning, false)
-						} else {
-							anim.DrawPlumeBreathe(12, pal.Accent, pal.Violet, reduced)
-						}
+						ui.Show(func() bool { return statusKindMemo.Get() == 2 }, func() {
+							ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true), s.Background(warningCol))
+						})
+						ui.Show(func() bool { return statusKindMemo.Get() == 1 }, func() {
+							anim.DrawPlumeBreathe(12, accentCol, violetCol, ui.Untrack(reducedFn))
+						})
 					})
-					statusText := t.Running
-					if waitingApproval {
-						statusText = t.Waiting
-					}
-					ui.Text(statusText).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted), s.SingleLine(true))
+					ui.Text(func() string {
+						if statusKindMemo.Get() == 2 {
+							return readText().Waiting
+						}
+						return readText().Running
+					}).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMutedCol), s.SingleLine(true))
 				})
 			})
 
-			ui.DynamicOn(draft.startingSig.Get, func(starting bool) {
-				action.IconButton(pal, action.IconSpec{
-					Key:        keyPrefix + "-run",
-					Icon:       icons.PlayOutline,
-					Label:      t.RunNow,
-					Tooltip:    t.RunNow,
-					Size:       theme.HeightCompact,
-					IconSize:   12,
-					Radius:     pal.RBtn,
-					Tone:       action.IconToneGhost,
-					Disabled:   starting,
-					ShrinkZero: true,
-					OnClick: func() {
-						runTask := p.commitTextFields(taskID, draft)
-						draft.startingUntil = c.Now().Add(scheduledRunCooldownDur)
-						draft.startingSig.Set(true)
-						scheduleStartOff(scheduledRunCooldownDur)
-						p.triggerRunNowFromUI(runTask)
-						p.notifyUI()
-					},
-				})
+			action.IconButton(action.IconSpec{
+				Key:          keyPrefix + "-run",
+				Icon:         icons.PlayOutline,
+				LabelFunc:    func() string { return readText().RunNow },
+				TooltipFunc:  func() string { return readText().RunNow },
+				Size:         theme.HeightCompact,
+				IconSize:     12,
+				Tone:         action.IconToneGhost,
+				DisabledFunc: draft.startingSig.Get,
+				ShrinkZero:   true,
+				OnClick: func() {
+					runTask := p.commitTextFields(taskID, draft)
+					draft.startingUntil = c.Now().Add(scheduledRunCooldownDur)
+					draft.startingSig.Set(true)
+					scheduleStartOff(scheduledRunCooldownDur)
+					p.triggerRunNowFromUI(runTask)
+					p.notifyUI()
+				},
 			})
 
-			form.Switch(pal, keyPrefix+"-enabled", t.EnabledAriaLabel, draft.enabledSig, reduced, func(on bool) {
+			form.Switch(keyPrefix+"-enabled", ui.Untrack(readText).EnabledAriaLabel, draft.enabledSig, false, func(on bool) {
 				if st := p.Store(); st != nil {
 					if updated, err := st.SetEnabled(taskID, on); err == nil {
 						draft.syncedUpdatedAt = updated.UpdatedAt
 					}
 					p.notifyUI()
 				}
-			})
+			}).Label(func() string { return readText().EnabledAriaLabel })
 
-			ui.Dynamic(func() {
+			delLabelFn := func() string {
 				_ = p.watchUI()
-				cur := p.latestTask(taskID, initialTask)
-				delLabel := t.deleteOne(cur.Name)
-				action.IconButton(pal, action.IconSpec{
-					Key:        keyPrefix + "-delete",
-					Icon:       icons.Trash2,
-					Label:      delLabel,
-					Tooltip:    delLabel,
-					Size:       theme.HeightXS,
-					IconSize:   13,
-					Radius:     pal.RBtn,
-					Tone:       action.IconToneDangerHover,
-					ShrinkZero: true,
-					OnClick: func() {
-						p.openTimeMenu = nil
-						p.confirmDelete = &pendingDeleteConfirm{
-							taskID:   cur.ID,
-							taskName: cur.Name,
-						}
-						p.notifyOverlay()
-					},
-				})
+				return readText().deleteOne(p.latestTask(taskID, initialTask).Name)
+			}
+			action.IconButton(action.IconSpec{
+				Key:         keyPrefix + "-delete",
+				Icon:        icons.Trash2,
+				LabelFunc:   delLabelFn,
+				TooltipFunc: delLabelFn,
+				Size:        theme.HeightXS,
+				IconSize:    13,
+				Radius:      r.Peek().RBtn,
+				Tone:        action.IconToneDangerHover,
+				ShrinkZero:  true,
+				OnClick: func() {
+					cur := p.latestTask(taskID, initialTask)
+					p.openTimeMenu = nil
+					p.confirmDelete = &pendingDeleteConfirm{
+						taskID:   cur.ID,
+						taskName: cur.Name,
+					}
+					p.notifyOverlay()
+				},
 			})
 		})
 
@@ -306,7 +318,7 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 		).Children(func() {
 			// 2a. 提示词字段（点击标签或留白均可聚焦输入区）。
 			ui.Column().Key(keyPrefix+"-prompt-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-				lbl := ui.Text(t.PromptLabel).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted))
+				lbl := ui.Text(func() string { return readText().PromptLabel }).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMutedCol))
 				lbl.OnPress(func(down bool) {
 					if down {
 						draft.promptEl.Focus()
@@ -314,11 +326,16 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 				})
 				pbox := ui.Box().Key(keyPrefix+"-prompt-box").Style(
 					s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
-					s.Radius(pal.RBtn), s.Background(pal.Card),
-					s.BorderWidth(1), s.BorderColor(pal.LineSoft),
-					s.FocusWithin(s.BorderColor(pal.InkFaint.Alpha(0.55))),
+					s.BorderWidth(1),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RBtn), s.Background(cur.Card),
+							s.BorderColor(cur.LineSoft),
+							s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+						)
+					}),
+					theme.HoverWithOf(r, motion.FieldFocusSpec()),
 				)
-				pal.HoverWith(pbox, motion.FieldFocusSpec())
 				pbox.OnPress(func(down bool) {
 					if down && !draft.promptEl.Focused() {
 						draft.promptEl.Focus()
@@ -330,9 +347,9 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 						Style(
 							s.Width(s.Fill), s.MinHeight(44), s.MaxHeight(140),
 							s.FontSize(theme.FontControl), s.LineHeight(1.625),
-							s.TextColor(pal.Ink),
+							s.TextColor(inkCol),
 						).
-						Label(t.PromptLabel).
+						Label(func() string { return readText().PromptLabel }).
 						Ref(&draft.promptEl).
 						FocusBind(draft.focusSig, "prompt").
 						ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
@@ -348,10 +365,10 @@ func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.T
 			})
 
 			// 2b. 调度配置 + 右侧只读工作区路径。
-			p.buildScheduleRow(pal, t, keyPrefix, initialTask, draft, reduced)
+			p.buildScheduleRow(r, readText, keyPrefix, initialTask, draft)
 
 			// 2c. 运行记录行（上次运行 + 下次运行/已停用 + 打开上次会话图标钮 + 失败原因）。
-			p.buildCardRunsRow(pal, t, keyPrefix, initialTask)
+			p.buildCardRunsRow(r, readText, keyPrefix, initialTask)
 		})
 	})
 }

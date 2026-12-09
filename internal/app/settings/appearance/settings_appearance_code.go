@@ -63,11 +63,11 @@ func (a *view) resetCodeAppearanceDefaults() {
 	a.Settings.AppearanceFonts.CodeFontDraft = ""
 }
 
-func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
+func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 	reduced := a.ReduceMotion()
 
-	table.SectionBlockWithAction(p, m.SettingsCodeAppearanceGroup(), func() {
-		action.Button(p, action.ButtonSpec{
+	table.SectionBlockWithAction(m.SettingsCodeAppearanceGroup(), func() {
+		action.Button(action.ButtonSpec{
 			Key:      "reset-code-appearance",
 			Label:    m.SettingsCodeResetButton(),
 			Icon:     icons.RotateCcw,
@@ -81,8 +81,8 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 			},
 		})
 	}, func() {
-		kit.SettingsRow(m.SettingsCodeLightThemeTitle(), m.SettingsCodeLightThemeDetail(), p, func() {
-			sel := form.Select(p, form.SelectSpec{
+		kit.SettingsRow(m.SettingsCodeLightThemeTitle(), m.SettingsCodeLightThemeDetail(), func() {
+			sel := form.Select(form.SelectSpec{
 				Key:   "set-code-light-theme",
 				Label: m.SettingsCodeLightThemeTitle(),
 				ValueFunc: func() string {
@@ -104,8 +104,8 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 			})
 		})
 
-		kit.SettingsRow(m.SettingsCodeDarkThemeTitle(), m.SettingsCodeDarkThemeDetail(), p, func() {
-			sel := form.Select(p, form.SelectSpec{
+		kit.SettingsRow(m.SettingsCodeDarkThemeTitle(), m.SettingsCodeDarkThemeDetail(), func() {
+			sel := form.Select(form.SelectSpec{
 				Key:   "set-code-dark-theme",
 				Label: m.SettingsCodeDarkThemeTitle(),
 				ValueFunc: func() string {
@@ -127,7 +127,7 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 			})
 		})
 
-		kit.SettingsRow(m.SettingsInlineCodeTitle(), m.SettingsInlineCodeDetail(), p, func() {
+		kit.SettingsRow(m.SettingsInlineCodeTitle(), m.SettingsInlineCodeDetail(), func() {
 			modeSig := watchAppearanceSignal(a, func() int {
 				cur := a.Prefs.ResolvedInlineCodeMode()
 				for i, v := range inlineCodeModeValues {
@@ -138,7 +138,7 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 				return 0
 			})
 			labels := []string{m.SettingsInlineCodeApp(), m.SettingsInlineCodeSyntax(), m.SettingsInlineCodeCustom()}
-			anim.PlumeSegmented(p, "set-inline-code-mode", modeSig, labels, false, reduced, func(idx int) {
+			anim.PlumeSegmented("set-inline-code-mode", modeSig, labels, false, reduced, func(idx int) {
 				a.Prefs.InlineCodeMode = inlineCodeModeValues[idx]
 				a.saveAndNotify()
 			})
@@ -152,30 +152,56 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 				_ = a.appearanceRevision()
 				return a.effectiveDarkMode()
 			}, func(darkMode bool) {
-				a.buildInlineCodeCustomRows(p, m, darkMode)
+				a.buildInlineCodeCustomRows(m, darkMode)
 			})
 		})
 
-		kit.SettingsRow("行内代码描边", "为行内代码标签显示细描边，增强与正文的边界区分。", p, func() {
+		kit.SettingsRow("行内代码描边", "为行内代码标签显示细描边，增强与正文的边界区分。", func() {
 			borderSig := watchAppearanceSignal(a, func() bool { return a.Prefs.InlineCodeBorderEnabled() })
-			kit.SettingsSwitch("set-inline-code-border", "行内代码描边", borderSig, reduced, p, func(on bool) {
+			kit.SettingsSwitch("set-inline-code-border", "行内代码描边", borderSig, reduced, func(on bool) {
 				a.Prefs.InlineCodeBorder = state.BoolPtr(on)
 				a.saveAndNotify()
 			})
 		})
 
-		ui.Dynamic(func() {
+		type codePreviewKey struct {
+			lightTheme, darkTheme, codeFont, inlineMode string
+			inlineLightBg, inlineLightFg                string
+			inlineDarkBg, inlineDarkFg                  string
+			bodySize, codeSize                          float32
+			lineHeight, letterSpacing                   float32
+			inlineBorder, darkMode                      bool
+		}
+		ui.DynamicOn(func() codePreviewKey {
 			_ = a.appearanceRevision()
-			lightSpec := codetheme.FindLight(a.Prefs.CodeLightThemeID())
-			darkSpec := codetheme.FindDark(a.Prefs.CodeDarkThemeID())
-			a.buildCodeAppearancePreviewRow(p, m, lightSpec, darkSpec)
+			cs := a.Prefs.CodeStyle()
+			return codePreviewKey{
+				lightTheme:    a.Prefs.CodeLightThemeID(),
+				darkTheme:     a.Prefs.CodeDarkThemeID(),
+				codeFont:      a.ResolvedCodeFont(),
+				inlineMode:    cs.InlineCode.Mode,
+				inlineLightBg: cs.InlineCode.LightBg,
+				inlineLightFg: cs.InlineCode.LightFg,
+				inlineDarkBg:  cs.InlineCode.DarkBg,
+				inlineDarkFg:  cs.InlineCode.DarkFg,
+				bodySize:      a.Prefs.FontSizeValue(),
+				codeSize:      cs.FontSize,
+				lineHeight:    cs.LineHeight,
+				letterSpacing: cs.LetterSpacingEm,
+				inlineBorder:  cs.InlineCodeBorder,
+				darkMode:      a.effectiveDarkMode(),
+			}
+		}, func(k codePreviewKey) {
+			lightSpec := codetheme.FindLight(k.lightTheme)
+			darkSpec := codetheme.FindDark(k.darkTheme)
+			a.buildCodeAppearancePreviewRow(m, lightSpec, darkSpec)
 		})
 
-		a.buildCodeFontRows(p, m)
+		a.buildCodeFontRows(m)
 
-		kit.SettingsRow(m.SettingsCodeFontSizeTitle(), m.SettingsCodeFontSizeDetail(), p, func() {
+		kit.SettingsRow(m.SettingsCodeFontSizeTitle(), m.SettingsCodeFontSizeDetail(), func() {
 			codeSizeSig := watchAppearanceSignal(a, func() float64 { return float64(a.Prefs.CodeFontSizeValue()) })
-			form.NumberField(p, form.NumberFieldSpec{
+			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-codefontsize",
 				Label: m.SettingsCodeFontSizeTitle(),
 				Value: codeSizeSig,
@@ -190,7 +216,7 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 			})
 		})
 
-		kit.SettingsRow(m.SettingsCodeLineHeightTitle(), m.SettingsCodeLineHeightDetail(), p, func() {
+		kit.SettingsRow(m.SettingsCodeLineHeightTitle(), m.SettingsCodeLineHeightDetail(), func() {
 			lhPresetSig := watchAppearanceSignal(a, func() int {
 				curLH := a.Prefs.CodeLineHeightValue()
 				for i, v := range codeLineHeightPresetVals {
@@ -208,13 +234,13 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 				m.SettingsCodeLineHeightWidest(),
 			}
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
-				anim.PlumeSegmented(p, "set-code-lh-preset", lhPresetSig, labels, false, reduced, func(idx int) {
+				anim.PlumeSegmented("set-code-lh-preset", lhPresetSig, labels, false, reduced, func(idx int) {
 					if idx >= 0 && idx < len(codeLineHeightPresetVals) {
 						a.Prefs.CodeLineHeight = codeLineHeightPresetVals[idx]
 						a.saveAndNotify()
 					}
 				})
-				form.NumberField(p, form.NumberFieldSpec{
+				form.NumberField(form.NumberFieldSpec{
 					Key:   "set-code-lh-num",
 					Label: m.SettingsCodeLineHeightTitle(),
 					Value: lhNumSig,
@@ -230,9 +256,9 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 			})
 		})
 
-		kit.SettingsRow("代码字距", "调整代码块与编辑器的字符间距（单位 em，范围 -0.05 至 0.20）。", p, func() {
+		kit.SettingsRow("代码字距", "调整代码块与编辑器的字符间距（单位 em，范围 -0.05 至 0.20）。", func() {
 			lsSig := watchAppearanceSignal(a, func() float64 { return float64(a.Prefs.CodeLetterSpacingValue()) })
-			form.NumberField(p, form.NumberFieldSpec{
+			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-code-letter-spacing",
 				Label: "代码字距",
 				Value: lsSig,
@@ -250,7 +276,7 @@ func (a *view) buildCodeAppearanceSection(p theme.Palette, m locales.Messages) {
 	})
 }
 
-func (a *view) buildInlineCodeCustomRows(p theme.Palette, m locales.Messages, darkMode bool) {
+func (a *view) buildInlineCodeCustomRows(m locales.Messages, darkMode bool) {
 	bgTitle, fgTitle := m.SettingsInlineCodeLightBg(), m.SettingsInlineCodeLightFg()
 	if darkMode {
 		bgTitle, fgTitle = m.SettingsInlineCodeDarkBg(), m.SettingsInlineCodeDarkFg()
@@ -275,8 +301,8 @@ func (a *view) buildInlineCodeCustomRows(p theme.Palette, m locales.Messages, da
 		return savedFg == "" || strings.EqualFold(readFg(), codetheme.ReadableInk(readBg()))
 	}
 
-	kit.SettingsRow(bgTitle, "", p, func() {
-		a.buildColorFieldWithPicker(p, "set-inline-bg", bgTitle, readBg, false, func(hex string) {
+	kit.SettingsRow(bgTitle, "", func() {
+		a.buildColorFieldWithPicker("set-inline-bg", bgTitle, readBg, false, func(hex string) {
 			nextFg := readFg()
 			if isAutoFg() {
 				nextFg = codetheme.ReadableInk(hex)
@@ -292,18 +318,33 @@ func (a *view) buildInlineCodeCustomRows(p theme.Palette, m locales.Messages, da
 		})
 	})
 
-	fgDetail := ""
-	if isAutoFg() {
-		fgDetail = m.SettingsInlineCodeFollowsBg()
-	}
-	kit.SettingsRow(fgTitle, fgDetail, p, func() {
-		a.buildColorFieldWithPicker(p, "set-inline-fg", fgTitle, readFg, false, func(hex string) {
-			if darkMode {
-				a.Prefs.InlineCodeDarkFg = hex
-			} else {
-				a.Prefs.InlineCodeLightFg = hex
-			}
-			a.saveAndNotify()
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	autoFgMemo := ui.NewMemo(func() bool {
+		_ = a.appearanceRevision()
+		return isAutoFg()
+	})
+
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(14, theme.Space16),
+		s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
+			ui.Text(fgTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Show(autoFgMemo, func() {
+				ui.Text(m.SettingsInlineCodeFollowsBg()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint)).Selectable()
+			})
+		})
+		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
+			a.buildColorFieldWithPicker("set-inline-fg", fgTitle, readFg, false, func(hex string) {
+				if darkMode {
+					a.Prefs.InlineCodeDarkFg = hex
+				} else {
+					a.Prefs.InlineCodeLightFg = hex
+				}
+				a.saveAndNotify()
+			})
 		})
 	})
 }

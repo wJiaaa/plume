@@ -14,27 +14,33 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildCodeAppearancePreviewRow(p theme.Palette, m locales.Messages, lightSpec, darkSpec codetheme.Spec) {
+func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, darkSpec codetheme.Spec) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	cs := a.Prefs.CodeStyle()
 	codeSize := cs.FontSize
 	lineHeight := cs.LineHeight
 	letterSpacingPx := codeSize * cs.LetterSpacingEm
 	codeFont := a.ResolvedCodeFont()
-	fallbackCodeBg := p.CodeBg
-	if fallbackCodeBg.A == 0 {
-		fallbackCodeBg = p.Shell.Mix(s.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, p.DarkMix))
-	}
-	inlineBg, inlineFg := codetheme.ResolveInlineColors(p, fallbackCodeBg, lightSpec, darkSpec, cs.InlineCode)
-	inlineBorderCol := s.Color{}
-	if cs.InlineCodeBorder {
-		inlineBorderCol = inlineFg.Alpha(0.22)
+	resolveInline := func(cur theme.Palette) (inlineBg, inlineFg, borderCol s.Color) {
+		fallbackCodeBg := cur.CodeBg
+		if fallbackCodeBg.A == 0 {
+			fallbackCodeBg = cur.Shell.Mix(s.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, cur.DarkMix))
+		}
+		inlineBg, inlineFg = codetheme.ResolveInlineColors(cur, fallbackCodeBg, lightSpec, darkSpec, cs.InlineCode)
+		if cs.InlineCodeBorder {
+			borderCol = inlineFg.Alpha(0.22)
+		}
+		return inlineBg, inlineFg, borderCol
 	}
 
 	ui.Column().Key("code-appearance-preview").Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(10)).Children(func() {
 		// 行内代码实时例句预览（支持实时预览描边与代码字距）。
 		previewBox := ui.Box().Style(
-			s.Width(s.Fill), s.Padding(10, 12), s.Radius(p.RBtn),
-			s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+			s.Width(s.Fill), s.Padding(10, 12), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+			}),
 		)
 		previewBox.Children(func() {
 			parts := strings.Split(m.SettingsCodePreviewInline(), "`")
@@ -46,21 +52,30 @@ func (a *view) buildCodeAppearancePreviewRow(p theme.Palette, m locales.Messages
 						continue
 					}
 					if i%2 == 1 {
-						pillAttrs := []s.Attr{
-							s.Padding(1, 5), s.Radius(max(3, inlineSize/4)), s.Background(inlineBg),
-						}
-						if inlineBorderCol.A > 0 {
-							pillAttrs = append(pillAttrs, s.BorderWidth(1), s.BorderColor(inlineBorderCol))
-						}
-						ui.Box().Style(pillAttrs...).Children(func() {
-							tAttrs := []s.Attr{s.Font(codeFont), s.FontSize(inlineSize), s.TextColor(inlineFg)}
+						ui.Box().Style(
+							s.Padding(1, 5), s.Radius(max(3, inlineSize/4)),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								bg, _, bCol := resolveInline(cur)
+								if bCol.A > 0 {
+									return s.Of(s.Background(bg), s.BorderWidth(1), s.BorderColor(bCol))
+								}
+								return s.Background(bg)
+							}),
+						).Children(func() {
+							tAttrs := []s.Attr{
+								s.Font(codeFont), s.FontSize(inlineSize),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+									_, fg, _ := resolveInline(cur)
+									return fg
+								})),
+							}
 							if cs.LetterSpacingEm != 0 {
 								tAttrs = append(tAttrs, s.LetterSpacing(inlineSize*cs.LetterSpacingEm))
 							}
 							ui.Text(part).Style(tAttrs...)
 						})
 					} else {
-						ui.Text(part).Style(s.FontSize(bodySize), s.TextColor(p.Ink))
+						ui.Text(part).Style(s.FontSize(bodySize), s.TextColor(ink))
 					}
 				}
 			})
@@ -68,13 +83,14 @@ func (a *view) buildCodeAppearancePreviewRow(p theme.Palette, m locales.Messages
 
 		// 浅色与深色双卡代码语法 + 增删底色预览；窄宽容器下自动上下堆叠。
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10), s.Align(s.Stretch)).Children(func() {
-			buildCodePreviewCard("preview-light", m.SettingsCodePreviewLight(), codetheme.Label(m, lightSpec), m.SettingsCodePreviewComment(), lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx, p)
-			buildCodePreviewCard("preview-dark", m.SettingsCodePreviewDark(), codetheme.Label(m, darkSpec), m.SettingsCodePreviewComment(), darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx, p)
+			buildCodePreviewCard("preview-light", m.SettingsCodePreviewLight(), codetheme.Label(m, lightSpec), m.SettingsCodePreviewComment(), lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx)
+			buildCodePreviewCard("preview-dark", m.SettingsCodePreviewDark(), codetheme.Label(m, darkSpec), m.SettingsCodePreviewComment(), darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx)
 		})
 	})
 }
 
-func buildCodePreviewCard(key, modeLabel, themeName, commentLine string, spec codetheme.Spec, codeFont string, codeSize, lineHeight, letterSpacingPx float32, p theme.Palette) {
+func buildCodePreviewCard(key, modeLabel, themeName, commentLine string, spec codetheme.Spec, codeFont string, codeSize, lineHeight, letterSpacingPx float32) {
+	r := theme.Reader()
 	edTheme := codetheme.SingleModeTheme(spec)
 	bg := edTheme.Background
 	fg := edTheme.Text
@@ -83,7 +99,8 @@ func buildCodePreviewCard(key, modeLabel, themeName, commentLine string, spec co
 
 	ui.Column().Key(key).Style(
 		s.Grow(1), s.Basis(240), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
-		s.Radius(p.RBtn), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Overflow(s.Clip),
+		s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }),
 	).Children(func() {
 		ui.Row().Style(
 			s.Width(s.Fill), s.Padding(6, 10),

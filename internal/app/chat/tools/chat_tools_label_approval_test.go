@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
@@ -108,9 +109,9 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
 	// 1. ask_user 区分「已取消」(denied) 与「没人回答」(unanswered)，均非错误。
-	deniedSpans := toolMarkSpans(m, toolMarks{status: "denied"}, 12, p)
-	unansweredSpans := toolMarkSpans(m, toolMarks{status: "unanswered"}, 12, p)
-	stoppedSpans := toolMarkSpans(m, toolMarks{status: "stopped"}, 12, p)
+	deniedSpans := toolMarkSpans(m, p, toolMarks{status: "denied"}, 12)
+	unansweredSpans := toolMarkSpans(m, p, toolMarks{status: "unanswered"}, 12)
+	stoppedSpans := toolMarkSpans(m, p, toolMarks{status: "stopped"}, 12)
 	joinSpans := func(sp []ui.Span) string {
 		var b strings.Builder
 		for _, s := range sp {
@@ -203,7 +204,9 @@ func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
 	cp.SessionID = "s1"
 
 	tt := ui.NewTester(func() {
-		v.buildApprovalBannerFor(p, cp)
+		theme.With(p, func() {
+			v.buildApprovalBannerFor(cp)
+		})
 	}, 760, 420)
 	tt.Frame()
 	joined := strings.Join(tt.Texts(), "\n")
@@ -348,7 +351,9 @@ func TestApprovalCardRendersSummaryWhenDistinctFromTitleAndReason(t *testing.T) 
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s1"
 		tt := ui.NewTester(func() {
-			v.buildApprovalBannerFor(p, cp)
+			theme.With(p, func() {
+				v.buildApprovalBannerFor(cp)
+			})
 		}, 760, 420)
 		tt.Frame()
 		return tt.Texts()

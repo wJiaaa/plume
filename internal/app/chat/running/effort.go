@@ -21,28 +21,6 @@ const (
 	effortSliderRows = 3
 )
 
-// effortThrustPulse 对齐旧 Plume models.css @keyframes plume-thrust：
-// 周期 1.5s，起得陡（0%→18%）、拖得长（18%→70%），按离滑块远近错开让脉冲往回跑。
-func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alpha, scale float32) {
-	const periodMs = 1500.0
-	delayMs := float64((effortSliderCols-1-col)*34 + row*60)
-	phase := math.Mod(nowMs-delayMs, periodMs)
-	if phase < 0 {
-		phase += periodMs
-	}
-	t := float32(phase / periodMs)
-	switch {
-	case t < 0.18:
-		k := anim.EasePlumeSoft(t / 0.18)
-		return baseIntensity + (1-baseIntensity)*k, 1 + 0.35*k
-	case t < 0.70:
-		k := anim.EasePlumeSoft((t - 0.18) / 0.52)
-		return 1 - (1-baseIntensity)*k, 1.35 - 0.35*k
-	default:
-		return baseIntensity, 1
-	}
-}
-
 func (a *view) thinkingModelAndOptions(cp *state.ChatPane) ([]kit.ThinkingOption, int) {
 	model, ok := modelmenu.ModelForPane(a.App, a.host.ModelMenu, cp)
 	if !ok {
@@ -54,13 +32,17 @@ func (a *view) thinkingModelAndOptions(cp *state.ChatPane) ([]kit.ThinkingOption
 }
 
 // buildThinkingTriggerFor 为指定 ChatPane 画输入框右侧与模型选择器成对的推理强度按钮。
-func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state.ChatPane) {
+func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		return len(a.Models) > 0
 	}, func() {
-		m := locales.In(ui.Current().Locale())
-		reduced, hoveredSig := a.ReduceMotion() || p.Reduced, ui.NewSignal(false)
+		c := ui.Current()
+		pal := theme.Reader()
+		palRed := theme.ReducedOf(pal)
+		readRed := func() bool { return a.ReduceMotion() || palRed() }
+		readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+		hoveredSig := ui.NewSignal(false)
 		type triggerSnap struct {
 			optVal, optLabel, tip string
 			menuOpen              bool
@@ -77,6 +59,7 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 			_ = a.Signals.Watch(kit.DomainComposer)
 			_ = a.Signals.Watch(kit.DomainSettings)
 			_ = a.Signals.Watch(kit.DomainChat)
+			m := readMsgs()
 			options, idx := a.thinkingModelAndOptions(cp)
 			opt := options[idx]
 			lbl := opt.Label(m)
@@ -86,12 +69,13 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 		activeHover := ui.NewMemo(func() bool { return snapMemo.Get().menuOpen || hoveredSig.Get() })
 
 		attrs := []s.Attr{
-			s.NoShrink(true), s.Radius(p.RBtn), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating),
-			s.Dynamic(func() s.Attr {
+			s.NoShrink(true), s.Cursor(s.CursorPointer), theme.HoverOf(pal),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				bg := s.Transparent
 				if activeHover.Get() {
-					return s.Background(p.CardHover)
+					bg = cur.CardHover
 				}
-				return s.Background(s.Transparent)
+				return s.Of(s.Radius(cur.RBtn), s.Background(bg))
 			}),
 		}
 		if iconOnly {
@@ -114,17 +98,21 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 		roll := anim.VerticalRollTransition()
 		btn.Children(func() {
 			textCol := func() s.Color {
+				cur := pal.Get()
 				if activeHover.Get() {
-					return p.Ink
+					return cur.Ink
 				}
-				return p.InkMuted
+				return cur.InkMuted
 			}
-			ui.DynamicOn(activeHover.Get, func(hot bool) {
-				icFg := p.Icon
-				if hot {
-					icFg = p.Ink
+			iconCol := func() s.Color {
+				cur := pal.Get()
+				if activeHover.Get() {
+					return cur.Ink
 				}
-				kit.AnimatedIcon(paneScopedKey(cp, "effort-brain"), icons.Brain, 14, icFg, activeHover, reduced)
+				return cur.Icon
+			}
+			ui.Box().Style(s.TextColor(iconCol), s.NoShrink(true)).Children(func() {
+				kit.AnimatedIcon(paneScopedKey(cp, "effort-brain"), icons.Brain, 14, s.Color{}, activeHover, ui.Untrack(readRed))
 			})
 			if !iconOnly {
 				ui.DynamicOn(scopeMemo.Get, func(scope string) {
@@ -133,8 +121,8 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 					).Children(func() {
 						ui.DynamicOn(func() string { return snapMemo.Get().optVal }, func(val string) {
 							lblBox := ui.Box().Key(paneScopedKey(cp, "effort-trigger-label-"+val))
-							if !reduced {
-								p.Motion(lblBox, roll)
+							if !ui.Untrack(readRed) {
+								pal.Peek().Motion(lblBox, roll)
 							}
 							lblBox.Children(func() {
 								ui.Text(func() string { return snapMemo.Get().optLabel }).Style(
@@ -144,7 +132,9 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 						})
 					})
 				})
-				kit.AnimatedIcon(paneScopedKey(cp, "effort-chev"), icons.ChevronDown, 12, p.IconMuted, activeHover, reduced)
+				ui.Box().Style(s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })), s.NoShrink(true)).Children(func() {
+					kit.AnimatedIcon(paneScopedKey(cp, "effort-chev"), icons.ChevronDown, 12, s.Color{}, activeHover, ui.Untrack(readRed))
+				})
 			}
 		})
 		btn.OnClick(func() {
@@ -166,7 +156,7 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 }
 
 // buildThinkingMenu 画点开推理强度按钮后的点阵滑杆弹层。
-func (a *view) buildThinkingMenu(p theme.Palette) {
+func (a *view) buildThinkingMenu() {
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSettings)
@@ -177,13 +167,15 @@ func (a *view) buildThinkingMenu(p theme.Palette) {
 			return
 		}
 		c := ui.Current()
-		m, reduced := locales.In(c.Locale()), a.ReduceMotion() || p.Reduced
+		pal := theme.Reader()
+		palRed := theme.ReducedOf(pal)
+		readRed := func() bool { return a.ReduceMotion() || palRed() }
+		readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+		inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+		inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 		targetPane := state.AnchorPane(a.App)
-		options, initIdx := a.thinkingModelAndOptions(targetPane)
+		options, _ := a.thinkingModelAndOptions(targetPane)
 		maxIdx := len(options) - 1
-		if int(math.Round(a.Overlays.ThinkingSliderVal)) != initIdx {
-			a.Overlays.ThinkingSliderVal = float64(initIdx)
-		}
 
 		roll := anim.VerticalRollTransition()
 		const contentW float32 = kit.PopoverWidthDefault - 2 - 24
@@ -193,8 +185,9 @@ func (a *view) buildThinkingMenu(p theme.Palette) {
 		}
 		const detailLineH float32 = 13 * 1.5
 		detailMinH := detailLineH
+		initMsgs := ui.Untrack(readMsgs)
 		for _, opt := range options {
-			h := c.ShapeText(opt.Detail(m), s.FontSize(13), contentW).Height
+			h := c.ShapeText(opt.Detail(initMsgs), s.FontSize(13), contentW).Height
 			lines := max(1, int(math.Ceil(float64(h)/float64(singleLineH)-0.1)))
 			detailMinH = max(detailMinH, float32(lines)*detailLineH)
 		}
@@ -212,10 +205,10 @@ func (a *view) buildThinkingMenu(p theme.Palette) {
 		})
 
 		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ThinkingBtnHandle }, a.Overlays.ThinkingBtnHandle)
-		kit.Popover(p, kit.PopoverSpec{
+		kit.Popover(kit.PopoverSpec{
 			Key: "thinking-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
 			Placement: kit.PopoverTop, Align: kit.PopoverAlignCenter, Width: kit.PopoverWidthDefault,
-			Surface: kit.PopoverSurfacePanel, Role: ui.RoleGroup, Label: m.EffortTitle(),
+			Surface: kit.PopoverSurfacePanel, Role: ui.RoleGroup, Label: initMsgs.EffortTitle(),
 			OnClose: func() {
 				a.Overlays.ThinkingMenuOpen = false
 				a.Overlays.ThinkingHelpOpen = false
@@ -226,73 +219,81 @@ func (a *view) buildThinkingMenu(p theme.Palette) {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12)).Children(func() {
 					// 标题行：推理强度 + 当前档位（普通蓝 / 最高档紫）+ 右侧「?」帮助按钮。
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text(m.EffortTitle()).Style(s.FontSize(14), s.TextColor(p.InkMuted), s.SingleLine(true))
+						ui.Text(func() string { return readMsgs().EffortTitle() }).Style(s.FontSize(14), s.TextColor(inkMutedCol), s.SingleLine(true))
 						ui.DynamicOn(curIdxMemo.Get, func(idx int) {
 							opt, atMax := options[idx], len(options) > 1 && idx == maxIdx
-							valCol := p.Accent
-							if atMax {
-								valCol = p.Violet
-							}
+							valCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+								if atMax {
+									return cur.Violet
+								}
+								return cur.Accent
+							})
 							box := ui.Box().Key("effort-menu-val-" + string(opt.Value))
-							p.Motion(box, roll).Children(func() {
-								ui.Text(opt.Label(m)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(valCol), s.SingleLine(true))
+							if !ui.Untrack(readRed) {
+								pal.Peek().Motion(box, roll)
+							}
+							box.Children(func() {
+								ui.Text(func() string { return opt.Label(readMsgs()) }).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(valCol), s.SingleLine(true))
 							})
 						})
 						ui.Spacer()
-						ui.DynamicOn(helpOpenMemo.Get, func(helpOpen bool) {
-							kit.IconButton(p, kit.IconButtonSpec{
-								Key: "effort-help-btn", Icon: icons.CircleHelp, Label: m.EffortHelpButton(),
-								Size: 22, IconSize: 13, Radius: p.RBtn, Active: helpOpen,
-								OnClick: func() {
-									a.Overlays.ThinkingHelpOpen = !a.Overlays.ThinkingHelpOpen
-									a.Signals.Notify(kit.DomainOverlays)
-								},
-							})
+						kit.IconButton(kit.IconButtonSpec{
+							Key: "effort-help-btn", Icon: icons.CircleHelp,
+							LabelFunc: func() string { return readMsgs().EffortHelpButton() },
+							Size:      22, IconSize: 13, Radius: pal.Peek().RBtn, ActiveFunc: helpOpenMemo.Get,
+							OnClick: func() {
+								a.Overlays.ThinkingHelpOpen = !a.Overlays.ThinkingHelpOpen
+								a.Signals.Notify(kit.DomainOverlays)
+							},
 						})
 					})
 
 					// 方向标注：更快 ↔ 更聪明。
 					ui.Row().Style(s.Width(s.Fill), s.Margin(8, 0, 6, 0), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-						ui.Text(m.EffortFaster()).Style(s.FontSize(13), s.TextColor(p.InkFaint), s.SingleLine(true))
-						ui.Text(m.EffortSmarter()).Style(s.FontSize(13), s.TextColor(p.InkFaint), s.SingleLine(true))
+						ui.Text(func() string { return readMsgs().EffortFaster() }).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.SingleLine(true))
+						ui.Text(func() string { return readMsgs().EffortSmarter() }).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.SingleLine(true))
 					})
 
 					// 点阵分档滑杆（19 列 × 3 行，支持点击、拖拽与方向键切档）。
-					a.buildEffortDotSlider(m, targetPane, curIdxMemo, maxIdx, options, reduced, p)
+					a.buildEffortDotSlider(readMsgs, targetPane, curIdxMemo, maxIdx, options, readRed, pal)
 
 					// 当前档位说明，固定为最大说明高度避免换档抖动。
 					ui.Box().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.MinHeight(detailMinH)).Children(func() {
 						ui.DynamicOn(curIdxMemo.Get, func(idx int) {
 							opt := options[idx]
 							box := ui.Box().Key("effort-detail-" + string(opt.Value)).Style(s.Width(s.Fill))
-							p.Motion(box, roll).Children(func() {
-								ui.Text(opt.Detail(m)).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(p.InkFaint))
+							if !ui.Untrack(readRed) {
+								pal.Peek().Motion(box, roll)
+							}
+							box.Children(func() {
+								ui.Text(func() string { return opt.Detail(readMsgs()) }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkFaintCol))
 							})
 						})
 					})
 
 					// 可折叠的各档位说明（点击右上角「?」展开/收起）。
-					anim.PlumeCollapsibleBlock("effort-help", helpOpenMemo, reduced, func() {
+					anim.PlumeCollapseDynamic("effort-help", helpOpenMemo, readRed, func() {
 						ui.Column().Style(
 							s.Width(s.Fill), s.Margin(10, 0, 0, 0), s.Padding(10, 0, 0, 0),
-							s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft), s.Gap(4),
+							s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.Gap(4),
 						).Children(func() {
 							for idx, entry := range options {
 								eIdx, eOpt := idx, entry
 								ui.Row().Key("effort-help-"+string(eOpt.Value)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
-									ui.Text(eOpt.Label(m)).Style(
+									ui.Text(func() string { return eOpt.Label(readMsgs()) }).Style(
 										s.MinWidth(28), s.NoShrink(true), s.FontSize(12), s.LineHeight(1.5),
 										s.TextColor(func() s.Color {
+											cur := pal.Get()
 											if curIdxMemo.Get() == eIdx {
-												return p.Ink
+												return cur.Ink
 											}
-											return p.InkFaint
+											return cur.InkFaint
 										}),
 									)
-									ui.Text(eOpt.Detail(m)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.InkFaint))
+									ui.Text(func() string { return eOpt.Detail(readMsgs()) }).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(inkFaintCol))
 								})
 							}
-							ui.Text(m.EffortProviderNote()).Style(s.Padding(4, 0, 0, 0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.InkFaint))
+							ui.Text(func() string { return readMsgs().EffortProviderNote() }).Style(s.Padding(4, 0, 0, 0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(inkFaintCol))
 						})
 					})
 				})
@@ -301,27 +302,29 @@ func (a *view) buildThinkingMenu(p theme.Palette) {
 	})
 }
 
-func (a *view) buildEffortDotSlider(m locales.Messages, targetPane *state.ChatPane, curIdxMemo *ui.Memo[int], maxIdx int, options []kit.ThinkingOption, reduced bool, p theme.Palette) {
+func (a *view) buildEffortDotSlider(readMsgs func() locales.Messages, targetPane *state.ChatPane, curIdxMemo *ui.Memo[int], maxIdx int, options []kit.ThinkingOption, readRed func() bool, pal ui.Reader[theme.Palette]) {
 	sliderSig := ui.NewSignal(float64(ui.Untrack(curIdxMemo.Get)))
 	slider := ui.SliderBase(sliderSig, 0.0, float64(maxIdx), ui.SliderOptions{Step: 1}).Key("effort-slider").Style(
 		s.Width(s.Fill), s.Height(24), s.Padding(0, 8), s.Cursor(s.CursorPointer),
-	).Label(m.EffortSliderLabel())
+	).Label(func() string { return readMsgs().EffortSliderLabel() })
 
 	animRatio := anim.AnimateToOrJump(func() float32 {
 		if maxIdx <= 0 {
 			return 0
 		}
 		return float32(curIdxMemo.Get()) / float32(maxIdx)
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}, func() bool { return reduced })
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}, readRed)
 	atMaxMemo := ui.NewMemo(func() bool { return len(options) > 1 && curIdxMemo.Get() == maxIdx })
 
 	ui.Watch(animRatio.Get, func(_, _ float32) { slider.Repaint() })
 	ui.Watch(atMaxMemo.Get, func(_, _ bool) { slider.Repaint() })
+	theme.RepaintOn(slider, pal)
 
 	slider.Draw(func(painter *ui.Painter, r ui.Rect) {
+		cur := pal.Peek()
 		ratio, atMax := animRatio.Peek(), atMaxMemo.Peek()
 		litCols := int(math.Round(float64(ratio) * effortSliderCols))
-		painter.Fill(r, p.Card, p.RSM)
+		painter.Fill(r, cur.Card, cur.RSM)
 
 		const (
 			insetX  float32 = 6
@@ -334,12 +337,12 @@ func (a *view) buildEffortDotSlider(m locales.Messages, targetPane *state.ChatPa
 		gridH := float32(effortSliderRows)*dotSize + float32(effortSliderRows-1)*rowGap
 		topY := r.Y + (r.H-gridH)/2
 
-		litColor := p.Accent
+		litColor := cur.Accent
 		if atMax {
-			litColor = p.Violet
+			litColor = cur.Violet
 		}
-		dimColor := p.InkFaint.Alpha(0.30)
-		animateThrust := atMax && litCols > 0 && !reduced
+		dimColor := cur.InkFaint.Alpha(0.30)
+		animateThrust := atMax && litCols > 0 && !ui.Untrack(readRed)
 		var nowMs float64
 		if animateThrust {
 			painter.AnimationFrameRate(anim.DecorativeFrameRate)
@@ -367,7 +370,7 @@ func (a *view) buildEffortDotSlider(m locales.Messages, targetPane *state.ChatPa
 		}
 
 		knobCX, knobCY := r.X+8+ratio*max(float32(0), r.W-16), r.Y+r.H/2
-		kit.DrawWhiteKnob(painter, ui.Rect{X: knobCX - 7.5, Y: knobCY - 7.5, W: 15, H: 15}, p.RXS, p.DarkMix)
+		kit.DrawWhiteKnob(painter, ui.Rect{X: knobCX - 7.5, Y: knobCY - 7.5, W: 15, H: 15}, cur.RXS, cur.DarkMix)
 	})
 
 	slider.OnChange(func() {

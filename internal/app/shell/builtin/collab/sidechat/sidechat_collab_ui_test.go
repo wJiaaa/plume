@@ -62,7 +62,7 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
 			ui.DynamicOn(func() string { return reqSig.Get().CallID }, func(string) {
 				cur := *reqSig.Peek()
-				h.plugin.BuildToolCard(p, locales.In("zh-Hans"), cur)
+				h.plugin.BuildToolCard(locales.In("zh-Hans"), cur)
 			})
 		})
 	}, 460, 520)
@@ -277,7 +277,7 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 			p := theme.Compute(dark, s.RGB(59, 130, 246), 1.0)
 			p.Reduced = true
 			mEn := locales.In("en")
-			h.plugin.BuildSettingsBody(p, mEn)
+			h.plugin.BuildSettingsBody(mEn)
 		})
 	}, 600, 320)
 	settingsTester.SetLocale("en")
@@ -363,7 +363,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 		p.Reduced = true
-		h.plugin.BuildPanelBody(p, mZH, stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: tab.Id, Kind: sidechatdomain.PanelKind, SessionID: h.parent.ID, PanelW: 360, PanelH: 520, Shown: true,
 		})
 	}, 360, 520)

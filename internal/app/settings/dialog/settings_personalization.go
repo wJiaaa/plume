@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) personalizationState() *persview.State {
@@ -96,7 +95,7 @@ func (a *view) personalizationHost(_ locales.Messages) persview.Host {
 	}
 }
 
-func (a *view) buildPersonalizationSettingsPage(p theme.Palette, m locales.Messages) {
+func (a *view) buildPersonalizationSettingsPage(m locales.Messages) {
 	st := a.personalizationState()
 	host := a.personalizationHost(m)
 	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization && !a.Settings.SettingsPersonalizationActive {
@@ -104,10 +103,18 @@ func (a *view) buildPersonalizationSettingsPage(p theme.Palette, m locales.Messa
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false
 	}
-	persview.BuildPage(p, m, st, host)
+	first := true
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		if first {
+			first = false
+			return
+		}
+		st.SyncHost(a.personalizationHost(m))
+	})
+	persview.BuildPage(m, st, host)
 }
 
-func (a *view) buildPersonalizationSettingsOverlays(p theme.Palette) {
+func (a *view) buildPersonalizationSettingsOverlays() {
 	c := ui.Current()
 	active := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
@@ -119,6 +126,6 @@ func (a *view) buildPersonalizationSettingsOverlays(p theme.Palette) {
 			return
 		}
 		m := locales.In(c.Locale())
-		persview.BuildOverlays(p, m, a.personalizationState(), a.personalizationHost(m))
+		persview.BuildOverlays(m, a.personalizationState(), a.personalizationHost(m))
 	})
 }

@@ -18,28 +18,30 @@ type DividerRowSpec struct {
 }
 
 // DividerRow 渲染一行左右 1px 浅细线夹居中图标和简短标签的静音分隔条。
-func DividerRow(p theme.Palette, spec DividerRowSpec) ui.Element {
-	fg := spec.Color
-	if !fg.IsSet() || fg.A == 0 {
-		fg = p.InkFaint
+func DividerRow(spec DividerRowSpec) ui.Element {
+	r := theme.Reader()
+	lineCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+	fgAttr := s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }))
+	if spec.Color.IsSet() && spec.Color.A != 0 {
+		fgAttr = s.TextColor(spec.Color)
 	}
 	row := ui.Row().Key(spec.Key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Padding(theme.Space4, 0))
 	row.Children(func() {
-		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(p.LineSoft))
+		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(lineCol))
 		ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			if spec.Icon != nil {
-				ui.Icon(spec.Icon).Style(s.Width(12), s.Height(12), s.TextColor(fg), s.NoShrink(true))
+				ui.Icon(spec.Icon).Style(s.Width(12), s.Height(12), fgAttr, s.NoShrink(true))
 			}
 			tip := spec.Detail
 			if tip == "" {
 				tip = spec.Text
 			}
-			t := ui.Text(spec.Text).Style(s.FontSize(11.5), s.TextColor(fg), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			t := ui.Text(spec.Text).Style(s.FontSize(11.5), fgAttr, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if tip != "" {
 				t.Tooltip(tip)
 			}
 		})
-		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(p.LineSoft))
+		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(lineCol))
 	})
 	return row
 }

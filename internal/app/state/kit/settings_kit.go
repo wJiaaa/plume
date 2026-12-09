@@ -22,23 +22,23 @@ var (
 )
 
 // SettingsSectionBlock 渲染设置页分组标题与内容卡片容器。
-func SettingsSectionBlock(title string, p theme.Palette, rows func()) {
-	table.SectionBlock(p, title, rows)
+func SettingsSectionBlock(title string, rows func()) {
+	table.SectionBlock(title, rows)
 }
 
 // SettingsRow 渲染设置页标准「标题/说明 + 右侧控件」行。
-func SettingsRow(title, detail string, p theme.Palette, control func()) {
-	table.SettingRow(p, title, detail, control)
+func SettingsRow(title, detail string, control func()) {
+	table.SettingRow(title, detail, control)
 }
 
 // SettingsSwitch 渲染设置页开关控件。
-func SettingsSwitch(key, label string, checked *ui.Signal[bool], reduceMotion bool, p theme.Palette, onChange func(bool)) ui.Element {
-	return PlumeSwitch(key, label, checked, reduceMotion, p, onChange)
+func SettingsSwitch(key, label string, checked *ui.Signal[bool], reduceMotion bool, onChange func(bool)) ui.Element {
+	return PlumeSwitch(key, label, checked, reduceMotion, onChange)
 }
 
 // SettingsButton 渲染设置页常规轮廓按钮。
-func SettingsButton(key, label string, p theme.Palette, onClick func()) {
-	ActionButton(p, ActionButtonSpec{
+func SettingsButton(key, label string, onClick func()) {
+	ActionButton(ActionButtonSpec{
 		Key:     key,
 		Label:   label,
 		Tone:    ActionToneOutline,
@@ -48,8 +48,8 @@ func SettingsButton(key, label string, p theme.Palette, onClick func()) {
 }
 
 // SettingsDangerButton 渲染设置页危险操作轮廓按钮。
-func SettingsDangerButton(key, label string, p theme.Palette, onClick func()) {
-	ActionButton(p, ActionButtonSpec{
+func SettingsDangerButton(key, label string, onClick func()) {
+	ActionButton(ActionButtonSpec{
 		Key:     key,
 		Label:   label,
 		Tone:    ActionToneDangerOutline,
@@ -87,21 +87,24 @@ func SettingsModelsLayoutWidths(winW float32) (modelsW, detailW float32, narrow 
 }
 
 // BuildProviderFieldRow 渲染供应商与模型弹窗的定宽左标签表单行；窄宽容器下自动换为上下堆叠。
-func BuildProviderFieldRow(label, note string, p theme.Palette, control func()) {
+func BuildProviderFieldRow(label, note string, control func()) {
+	r := theme.Reader()
 	ui.Row().Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
 		s.GapX(theme.Space12), s.GapY(theme.Space6), s.Align(s.Start),
 	).Children(func() {
 		ui.Row().Style(s.Width(84), s.MinHeight(theme.HeightForm), s.NoShrink(true), s.Align(s.Center)).Children(func() {
-			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		})
 		ui.Column().Style(s.Grow(1), s.Basis(320), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space6)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.MinWidth(0), s.Align(s.Center)).Children(control)
 			if note != "" {
-				noteColor := p.InkFaint
-				if label == "API Key" {
-					noteColor = p.Danger
-				}
+				noteColor := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					if label == "API Key" {
+						return cur.Danger
+					}
+					return cur.InkFaint
+				})
 				ui.Text(note).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(noteColor))
 			}
 		})

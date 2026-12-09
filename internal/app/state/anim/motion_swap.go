@@ -40,8 +40,23 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 	reduced bool,
 	draw func(moving ui.Reader[bool]),
 ) {
+	PlumeSwapContentOnBg(key, swapKey, contentW, boxH, st, reduced, nil, draw)
+}
+
+// PlumeSwapContentOnBg 与 PlumeSwapContent 相同，但允许显式指定所在容器表面色（如胶囊底色），避免增宽右缘渐隐误透出外层 Shell 颜色。
+func PlumeSwapContentOnBg[K ui.StringValue, W layout.Float32Value](
+	key string,
+	swapKey K,
+	contentW W,
+	boxH float32,
+	st SwapStyle,
+	reduced bool,
+	fadeBg func() s.Color,
+	draw func(moving ui.Reader[bool]),
+) {
 	readKey, _, _ := stringValueReader(swapKey)
 	readW, _, _ := float32ValueReader(contentW)
+	readRed := reducedReader(reduced)
 	targetW := func() float32 {
 		w := readW()
 		if w > 0 {
@@ -52,10 +67,10 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 
 	widthAnim := theme.AnimateToOrJump(targetW, ui.Animation{
 		Spring: ui.SpringOptions{Duration: st.widthDur, Bounce: 0},
-	}, func() bool { return reduced })
+	}, readRed)
 
 	moving := ui.NewMemo(func() bool {
-		if reduced {
+		if readRed() {
 			return false
 		}
 		return math.Abs(float64(widthAnim.Get()-targetW())) > 0.5
@@ -88,6 +103,11 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 			return
 		}
 		bg := painter.Theme().Background
+		if fadeBg != nil {
+			if c := ui.Untrack(fadeBg); c.IsSet() {
+				bg = c
+			}
+		}
 		painter.FillGradient(
 			ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H},
 			ui.LinearGradient{Angle: 90, From: bg.Alpha(0), To: bg},
@@ -96,20 +116,17 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 	})
 	ui.Watch(moving.Get, func(_, _ bool) { wrap.Repaint() })
 
-	swapLayerAttr := s.Attr{}
-	if !reduced {
-		swapLayerAttr = s.Of(
-			ui.Animate(&ui.Transition{
-				Animation:    ui.Animation{Duration: st.enterDur, Ease: st.enterEase},
-				Opacity:      true,
-				Pose:         true,
-				ExitDuration: 100 * time.Millisecond,
-				ExitEase:     ui.CubicBezier(0.22, 1, 0.36, 1),
-			}),
-			s.Enter(s.Y(st.enterY), s.Opacity(0)),
-			s.Exit(s.Y(-st.enterY), s.Opacity(0)),
-		)
-	}
+	swapAnimAttr := s.Of(
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: st.enterDur, Ease: st.enterEase},
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: 100 * time.Millisecond,
+			ExitEase:     ui.CubicBezier(0.22, 1, 0.36, 1),
+		}),
+		s.Enter(s.Y(st.enterY), s.Opacity(0)),
+		s.Exit(s.Y(-st.enterY), s.Opacity(0)),
+	)
 
 	wrap.Children(func() {
 		ui.DynamicOn(readKey, func(k string) {
@@ -117,7 +134,12 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 				s.Height(boxH),
 				s.Align(s.Center),
 				s.When(func() bool { return !moving.Get() }, s.Width(s.Fill)),
-				swapLayerAttr,
+				s.Dynamic(func() s.Attr {
+					if readRed() {
+						return s.Attr{}
+					}
+					return swapAnimAttr
+				}),
 			)
 			inner.Children(func() {
 				if draw != nil {
@@ -129,12 +151,13 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 }
 
 // plumeAnimatedText 是一句纯文字的换句：按 swapKey 换句，同一 swapKey 里字变了只缓宽度。
-func plumeAnimatedText[K, T ui.StringValue](
+func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 	key string,
 	swapKey K,
 	text T,
 	fontSize float32,
-	baseCol, litCol s.Color,
+	baseCol BC,
+	litCol LC,
 	glide bool,
 	st SwapStyle,
 	reduced bool,
@@ -162,7 +185,7 @@ func plumeAnimatedText[K, T ui.StringValue](
 		ui.Text(text).Style(
 			s.FontSize(fontSize),
 			s.FontFeatures("tnum"),
-			s.TextColor(baseCol),
+			textColorAttr(baseCol),
 			s.Dynamic(func() s.Attr {
 				if moving.Get() {
 					return s.NoWrap(true)
@@ -174,12 +197,12 @@ func plumeAnimatedText[K, T ui.StringValue](
 }
 
 // PlumeRollText 对齐旧 Plume RollWords：rollKey 换了才滚，同一 rollKey 里字变了只缓宽度。
-func PlumeRollText[K, T ui.StringValue](key string, rollKey K, text T, fontSize float32, baseCol, litCol s.Color, glide, reduced bool) {
+func PlumeRollText[K, T ui.StringValue, BC, LC ColorValue](key string, rollKey K, text T, fontSize float32, baseCol BC, litCol LC, glide, reduced bool) {
 	plumeAnimatedText(key, rollKey, text, fontSize, baseCol, litCol, glide, SwapStyleRoll, reduced)
 }
 
 // PlumeSwapText 对齐旧 Plume SwapText：swapKey 换了才原地交叉淡入淡出，同一 swapKey 里字变了只缓宽度。
-func PlumeSwapText[K, T ui.StringValue](key string, swapKey K, text T, fontSize float32, baseCol, litCol s.Color, glide, reduced bool) {
+func PlumeSwapText[K, T ui.StringValue, BC, LC ColorValue](key string, swapKey K, text T, fontSize float32, baseCol BC, litCol LC, glide, reduced bool) {
 	plumeAnimatedText(key, swapKey, text, fontSize, baseCol, litCol, glide, SwapStyleSwap, reduced)
 }
 

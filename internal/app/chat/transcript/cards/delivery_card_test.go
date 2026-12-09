@@ -109,8 +109,10 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Dynamic(func() {
 			p := kit.PlumePalette(darkSig.Get(), theme.AccentBlue, 0)
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(240, 28, 24, 28)).Children(func() {
-				BuildDeliveryCard(a, host, view, "delivery-t1-3", turnMsgs, p)
+			theme.With(p, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(240, 28, 24, 28)).Children(func() {
+					BuildDeliveryCard(a, host, view, "delivery-t1-3", turnMsgs)
+				})
 			})
 		})
 	}, 720, 480)
@@ -198,7 +200,9 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	}
 	ttWarn := ui.NewTester(func() {
 		p := kit.PlumePalette(false, theme.AccentBlue, 0)
-		BuildDeliveryCard(a, host, view, "delivery-warn-only", warnMsgs, p)
+		theme.With(p, func() {
+			BuildDeliveryCard(a, host, view, "delivery-warn-only", warnMsgs)
+		})
 	}, 640, 200)
 	ttWarn.Frame()
 	if len(ttWarn.Texts()) != 0 {

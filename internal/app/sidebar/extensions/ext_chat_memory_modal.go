@@ -13,6 +13,7 @@ import (
 
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/commands/skills"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -112,102 +113,120 @@ func SyncMemoryPreviewState(st *stateext.MemoryPreviewState) {
 }
 
 // BuildMemoryFileModal 渲染只读记忆文件查看弹窗（零 PressedOutside 冲突）。
-func BuildMemoryFileModal(p theme.Palette, st *stateext.MemoryPreviewState, host MemoryModalHost) {
+func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost) {
 	if st == nil {
 		return
 	}
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	reducedFn := theme.ReducedOf(r)
 	sig := acquireMemoryModalSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	ui.Show(sig.open, func() {
-		overlay.ModalDialog(p, overlay.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-mem-modal-backdrop",
 			DialogKey:   "ext-mem-modal-dialog",
 			Label:       st.Title,
 			Width:       stateext.MemoryModalWidth,
+			ReducedFn:   reducedFn,
 			OnClose:     func() { st.Close(); sig.sync() },
 			Body: func() {
 				ui.Column().Key("ext-mem-modal-shell").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
-					ui.Dynamic(func() {
-						_ = sig.rev.Get()
-						promptedText := lbl.MemoryNeverPrompt
-						if ts := st.LastPromptedTime(); !ts.IsZero() {
-							promptedText = formatTimestamp(ts)
-						}
-
-						ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-							ui.Icon(ic.Brain).Style(s.Width(16), s.Height(16), s.TextColor(p.Accent), s.NoShrink(true))
-							ui.Text(st.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-							display.Badge(p, display.BadgeSpec{Text: memoryKindLabel(st.Kind), Tone: display.BadgeInfo})
-							display.Badge(p, display.BadgeSpec{Text: lbl.MemoryReadOnly, Tone: display.BadgeNeutral, Outlined: true})
-							action.IconButton(p, action.IconSpec{
-								Key: "ext-mem-modal-x", Icon: ic.Close, Label: lbl.Close, Size: theme.HeightMD, IconSize: 14,
-								OnClick: func() { st.Close(); sig.sync() },
-							})
+					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+						ui.Icon(ic.Brain).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
+						ui.Text(func() string { _ = sig.rev.Get(); return st.Title }).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.DynamicOn(func() string { _ = sig.rev.Get(); return st.Kind }, func(kind string) {
+							display.Badge(display.BadgeSpec{Text: memoryKindLabel(kind), Tone: display.BadgeInfo})
 						})
+						display.Badge(display.BadgeSpec{Text: lbl.MemoryReadOnly, Tone: display.BadgeNeutral, Outlined: true})
+						action.IconButton(action.IconSpec{
+							Key: "ext-mem-modal-x", Icon: ic.Close, Label: lbl.Close, Size: theme.HeightMD, IconSize: 14,
+							OnClick: func() { st.Close(); sig.sync() },
+						})
+					})
 
-						ui.Column().Key("ext-mem-meta").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space4), s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
-							if st.Path != "" {
-								ui.Text("文件路径："+st.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted))
-							}
-							ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-								ui.Text("最后进入提示词时间："+promptedText).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.Ink))
-								if st.Chars > 0 {
-									ui.Textf("内容规模：%d 字符", st.Chars).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
+					ui.Column().Key("ext-mem-meta").Style(
+						s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space4), s.BorderWidth(1),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
+						}),
+					).Children(func() {
+						ui.Show(func() bool { _ = sig.rev.Get(); return st.Path != "" }, func() {
+							ui.Text(func() string { _ = sig.rev.Get(); return "文件路径：" + st.Path }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+							ui.Text(func() string {
+								_ = sig.rev.Get()
+								if ts := st.LastPromptedTime(); !ts.IsZero() {
+									return "最后进入提示词时间：" + formatTimestamp(ts)
 								}
+								return "最后进入提示词时间：" + lbl.MemoryNeverPrompt
+							}).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(ink))
+							ui.Show(func() bool { _ = sig.rev.Get(); return st.Chars > 0 }, func() {
+								ui.Text(func() string { _ = sig.rev.Get(); return fmt.Sprintf("内容规模：%d 字符", st.Chars) }).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 							})
 						})
+					})
 
-						if st.LoadError != "" {
-							feedback.Banner(p, feedback.BannerSpec{
-								Key: "ext-mem-err", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.LoadError,
-							})
+					ui.DynamicOn(func() string { _ = sig.rev.Get(); return st.LoadError }, func(errMsg string) {
+						if errMsg != "" {
+							feedback.Banner(feedback.BannerSpec{Key: "ext-mem-err", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg})
 						}
+					})
 
-						layout.NativeScroll(p, "ext-mem-scroll", st.ScrollState(), layout.NativeScrollOptions{
-							MinHeight: 180, MaxHeight: 380, Grow: true, TopInset: 4, BottomInset: 4,
-						}, func() {
-							ui.Column().Key("ext-mem-content").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space6)).Children(func() {
-								if strings.TrimSpace(st.Content) == "" {
-									ui.Text("该记忆文件当前为空。").Style(s.FontSize(theme.FontSmall), s.TextColor(p.InkFaint))
+					layout.NativeScroll("ext-mem-scroll", st.ScrollState(), layout.NativeScrollOptions{
+						MinHeight: 180, MaxHeight: 380, Grow: true, TopInset: 4, BottomInset: 4, ReducedFn: reducedFn,
+					}, func() {
+						ui.Column().Key("ext-mem-content").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space6)).Children(func() {
+							ui.DynamicOn(func() string { _ = sig.rev.Get(); return st.Content }, func(content string) {
+								if strings.TrimSpace(content) == "" {
+									ui.Text("该记忆文件当前为空。").Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
 									return
 								}
-								lines, truncated := sliceMemoryPreviewLines(st.Content, maxMemoryPreviewLines, maxMemoryPreviewBytes)
+								lines, truncated := sliceMemoryPreviewLines(content, maxMemoryPreviewLines, maxMemoryPreviewBytes)
 								for i, line := range lines {
-									buildMemoryReadOnlyLine(p, i, line)
+									buildMemoryReadOnlyLine(r, i, line)
 								}
 								if truncated {
-									feedback.Banner(p, feedback.BannerSpec{
+									feedback.Banner(feedback.BannerSpec{
 										Key: "ext-mem-truncated", Tone: feedback.BannerInfo, Icon: ic.Alert,
 										Detail: fmt.Sprintf("内容较长，仅预览前 %d 行（上限 %d KiB）；请点击下方「%s」查看完整文件。", len(lines), maxMemoryPreviewBytes/1024, lbl.OpenExternal),
 									})
 								}
 							})
-						}).Style(s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft))
-
-						ui.Row().Key("ext-mem-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-							if host.OnCopyText != nil && st.Content != "" {
-								action.Button(p, action.ButtonSpec{
-									Key: "ext-mem-copy", Label: lbl.Copy, Icon: ic.Copy, Tone: action.ToneOutline, Size: action.SizeMD,
-									OnClick: func() { host.OnCopyText(st.Content) },
-								})
-							}
-							if host.OnOpenPath != nil && st.Path != "" {
-								action.Button(p, action.ButtonSpec{
-									Key: "ext-mem-open-ext", Label: lbl.OpenExternal, Icon: ic.ExternalLink, Tone: action.ToneOutline, Size: action.SizeMD,
-									OnClick: func() {
-										if err := host.OnOpenPath(st.Path); err != nil {
-											st.LoadError = err.Error()
-											sig.sync()
-										}
-									},
-								})
-							}
-							ui.Spacer()
-							overlay.DialogActionButton(p, "ext-mem-close", lbl.Close, overlay.DialogToneSecondary, false, func() { st.Close(); sig.sync() })
 						})
+					}).Style(
+						s.BorderWidth(1),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+						}),
+					)
+
+					ui.Row().Key("ext-mem-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+						ui.Show(func() bool { _ = sig.rev.Get(); return host.OnCopyText != nil && st.Content != "" }, func() {
+							action.Button(action.ButtonSpec{
+								Key: "ext-mem-copy", Label: lbl.Copy, Icon: ic.Copy, Tone: action.ToneOutline, Size: action.SizeMD,
+								OnClick: func() { host.OnCopyText(st.Content) },
+							})
+						})
+						ui.Show(func() bool { _ = sig.rev.Get(); return host.OnOpenPath != nil && st.Path != "" }, func() {
+							action.Button(action.ButtonSpec{
+								Key: "ext-mem-open-ext", Label: lbl.OpenExternal, Icon: ic.ExternalLink, Tone: action.ToneOutline, Size: action.SizeMD,
+								OnClick: func() {
+									if err := host.OnOpenPath(st.Path); err != nil {
+										st.LoadError = err.Error()
+										sig.sync()
+									}
+								},
+							})
+						})
+						ui.Spacer()
+						overlay.DialogActionButton("ext-mem-close", lbl.Close, overlay.DialogToneSecondary, false, func() { st.Close(); sig.sync() })
 					})
 				})
 			},
@@ -251,7 +270,7 @@ func sliceMemoryPreviewLines(content string, maxLines, maxBytes int) ([]string, 
 	return lines, truncated
 }
 
-func buildMemoryReadOnlyLine(p theme.Palette, idx int, line string) {
+func buildMemoryReadOnlyLine(r ui.Reader[theme.Palette], idx int, line string) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		ui.Box().Key(fmt.Sprintf("ext-mem-ln-%d", idx)).Style(s.Height(theme.Space4))
@@ -259,23 +278,19 @@ func buildMemoryReadOnlyLine(p theme.Palette, idx int, line string) {
 	}
 	if strings.HasPrefix(trimmed, "#") {
 		heading := strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
-		ui.Text(heading).Style(s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightSemibold)), s.LineHeight(1.45), s.TextColor(p.Ink))
+		ui.Text(heading).Style(s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightSemibold)), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		return
 	}
-	ui.Text(line).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(p.InkMuted))
+	ui.Text(line).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 }
 
+var memoryKindLabels = map[string]string{"user": "个人记忆", "learned": "项目经验", "summary": "自动摘要"}
+
 func memoryKindLabel(kind string) string {
-	switch kind {
-	case "user":
-		return "个人记忆"
-	case "learned":
-		return "项目经验"
-	case "summary":
-		return "自动摘要"
-	default:
-		return "记忆文件"
+	if lbl, ok := memoryKindLabels[kind]; ok {
+		return lbl
 	}
+	return "记忆文件"
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -301,4 +316,83 @@ func mergeUniqueStrings(groups ...[]string) []string {
 		}
 	}
 	return out
+}
+
+func findSkillByPath(res skills.SkillLoadResult, path string) (skills.Skill, bool) {
+	for _, sk := range res.Skills {
+		if sk.Path == path {
+			return sk, true
+		}
+	}
+	return skills.Skill{}, false
+}
+
+func skillPathsOf(items []skills.Skill) []string {
+	out := make([]string, len(items))
+	for i, sk := range items {
+		out[i] = sk.Path
+	}
+	return out
+}
+
+func buildSkillsEmptyBox(lc extmarket.LiveColors, title, subtitle, monoDir string) {
+	ui.Column().Key("ext-skills-empty-box").Style(
+		s.Width(s.Fill), s.Padding(theme.Space32, theme.Space24), s.Gap(theme.Space8), s.Align(s.Center), s.BorderWidth(1),
+		theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.LineSoft)) }),
+	).Children(func() {
+		ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink))
+		if subtitle != "" {
+			ui.Text(subtitle).Style(s.FontSize(theme.FontSmall), s.TextColor(lc.InkMuted))
+		}
+		if monoDir != "" {
+			ui.Text(monoDir).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.InkFaint))
+		}
+	})
+}
+
+func dimColor(r ui.Reader[theme.Palette], dimmedFn func() bool, primary bool) func() s.Color {
+	return func() s.Color {
+		cur := r.Get()
+		col := cur.InkMuted
+		if primary {
+			col = cur.Ink
+		}
+		if dimmedFn() {
+			return col.Alpha(0.55)
+		}
+		return col
+	}
+}
+
+func openSkillEditor(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, sk skills.Skill) {
+	content := sk.Content
+	if host.OnReadSkillFile != nil {
+		raw, err := host.OnReadSkillFile(sk.Path)
+		if !applyHubErr(st, err) {
+			sig.SyncFromState()
+			return
+		}
+		content = raw
+	}
+	st.ActionError = ""
+	st.OpenSkillEditor(sk, content)
+	sig.SyncFromState()
+}
+
+func toggleCollection(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, collectionID string, enabled bool) {
+	if host.OnToggleCollection != nil {
+		applyHubErr(st, host.OnToggleCollection(collectionID, enabled))
+		sig.SyncFromState()
+	}
+}
+
+func hubTabLabel(tab stateext.HubTab, lbl Labels) string {
+	switch stateext.NormalizeHubTab(tab) {
+	case stateext.TabSkills:
+		return lbl.TabSkills
+	case stateext.TabConnectors:
+		return lbl.TabConnectors
+	default:
+		return lbl.TabPlugins
+	}
 }

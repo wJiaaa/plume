@@ -129,49 +129,50 @@ type HeadingStyle struct {
 // and colors, a code span tinted with its text color, code colored as the
 // code editor colors it, and the spacing of the chat apps.
 func DefaultTheme(t *ui.Theme) *Theme {
+	sp := style.Palette
 	th := &Theme{
 		FontSize:            t.FontSize,
 		Font:                t.Font,
 		CodeFont:            "monospace",
 		LineHeight:          1.5,
 		CodeLineHeight:      1.4,
-		Text:                t.Text,
-		Muted:               t.TextMuted,
-		Link:                t.Accent,
-		Strong:              t.Text,
+		Text:                sp.Text,
+		Muted:               sp.TextMuted,
+		Link:                sp.Accent,
+		Strong:              sp.Text,
 		StrongWeight:        600,
-		Code:                t.Text,
-		CodeBackground:      t.Text.Alpha(0.07),
+		Code:                sp.Text,
+		CodeBackground:      sp.Text.Alpha(0.07),
 		CodeSize:            0.875,
 		CodePaddingX:        0,
 		BlockSpacing:        0.75,
 		ItemSpacing:         0.25,
 		ListIndent:          1.6,
-		QuoteBar:            t.Border,
-		QuoteText:           t.TextMuted,
+		QuoteBar:            sp.Border,
+		QuoteText:           sp.TextMuted,
 		QuoteBarWidth:       3,
 		Alerts:              alertColors(t.Dark),
-		Rule:                t.Border,
-		CodeBlockBackground: t.Text.Alpha(0.04),
-		CodeBlockBorder:     t.Border,
+		Rule:                sp.Border,
+		CodeBlockBackground: sp.Text.Alpha(0.04),
+		CodeBlockBorder:     sp.Border,
 		CodeBlockRadius:     t.Radius + 2,
 		CodeBlockPadding:    0.85,
 		CodeColors:          editor.DefaultTheme(t),
-		TableBorder:         t.Border,
-		TableHeader:         t.Text.Alpha(0.04),
+		TableBorder:         sp.Border,
+		TableHeader:         sp.Text.Alpha(0.04),
 		TableCellPadding:    [2]float32{0.6, 0.4},
 		TableMaxColumn:      24,
 		Mark:                style.RGBA(250, 204, 21, 0.35),
-		Deleted:             t.TextMuted,
+		Deleted:             sp.TextMuted,
 		LinkUnderline:       0.4,
-		Kbd:                 t.Surface,
+		Kbd:                 sp.Surface,
 		KbdRadius:           t.Radius,
 		KbdPaddingX:         5,
-		Checkbox:            t.Accent,
-		CheckboxBorder:      t.TextMuted,
+		Checkbox:            sp.Accent,
+		CheckboxBorder:      sp.TextMuted,
 		CheckboxSize:        13,
 		CheckboxBorderWidth: 1,
-		TaskDone:            t.TextMuted,
+		TaskDone:            sp.TextMuted,
 	}
 	if t.FontSize == 0 {
 		th.FontSize = 14
@@ -180,9 +181,9 @@ func DefaultTheme(t *ui.Theme) *Theme {
 	weights := [6]int{700, 650, 600, 600, 600, 600}
 	lineHeights := [...]float32{1.25, 1.3, 1.35, 1.4, 1.4, 1.4}
 	for i := range th.Headings {
-		th.Headings[i] = HeadingStyle{Size: sizes[i], Weight: weights[i], Color: t.Text, Top: 1.4, Bottom: 0.55, LineHeight: lineHeights[i]}
+		th.Headings[i] = HeadingStyle{Size: sizes[i], Weight: weights[i], Color: sp.Text, Top: 1.4, Bottom: 0.55, LineHeight: lineHeights[i]}
 	}
-	th.Headings[5].Color = t.TextMuted
+	th.Headings[5].Color = sp.TextMuted
 	return th
 }
 

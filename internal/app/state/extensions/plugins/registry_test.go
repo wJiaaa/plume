@@ -17,7 +17,6 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubTool struct {
@@ -94,11 +93,11 @@ func (p *fullStubPlugin) AllowToolForSession(sessionID, _ string) bool {
 func (p *fullStubPlugin) IsStageActive() bool         { return p.stageActive }
 func (p *fullStubPlugin) ActiveSessionID() string     { return p.activeSessID }
 func (p *fullStubPlugin) VisibleSessionIDs() []string { return slices.Clone(p.visibleSess) }
-func (p *fullStubPlugin) BuildStageBody(_ theme.Palette, _, _ float32, _ func(PaneRenderReq)) bool {
+func (p *fullStubPlugin) BuildStageBody(_, _ float32, _ func(PaneRenderReq)) bool {
 	return p.stageActive
 }
 
-func (p *fullStubPlugin) SessionBadges(_ SidebarSessionReq, _ theme.Palette, _ locales.Messages) []SidebarBadge {
+func (p *fullStubPlugin) SessionBadges(_ SidebarSessionReq, _ locales.Messages) []SidebarBadge {
 	return []SidebarBadge{{Key: p.manifest.ID, Label: p.manifest.ID}}
 }
 
@@ -111,12 +110,12 @@ func (p *fullStubPlugin) InterceptSessionClick(_ string, _ ui.Modifiers) bool {
 }
 
 func (p *fullStubPlugin) MatchToolCard(req ToolCardReq) bool { return req.ToolName == p.manifest.ID }
-func (p *fullStubPlugin) BuildToolCard(_ theme.Palette, _ locales.Messages, _ ToolCardReq) {
+func (p *fullStubPlugin) BuildToolCard(_ locales.Messages, _ ToolCardReq) {
 }
 func (p *fullStubPlugin) MatchDeliveryRow(req DeliveryRowReq) bool {
 	return req.DeliveryKind == p.manifest.ID
 }
-func (p *fullStubPlugin) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ DeliveryRowReq) {
+func (p *fullStubPlugin) BuildDeliveryRow(_ locales.Messages, _ DeliveryRowReq) {
 }
 
 func (p *fullStubPlugin) PanelSpecs(_ locales.Messages) []PluginPanelSpec {
@@ -125,7 +124,7 @@ func (p *fullStubPlugin) PanelSpecs(_ locales.Messages) []PluginPanelSpec {
 	}
 	return []PluginPanelSpec{{Kind: p.panelKind, Title: p.manifest.ID, Order: p.priority}}
 }
-func (p *fullStubPlugin) BuildPanelBody(_ theme.Palette, _ locales.Messages, _ PanelBodyReq) {
+func (p *fullStubPlugin) BuildPanelBody(_ locales.Messages, _ PanelBodyReq) {
 }
 func (p *fullStubPlugin) CleanupPanelTab(_ int, _ string)          {}
 func (p *fullStubPlugin) PanelConsumesEscape(_ int, _ string) bool { return false }
@@ -147,7 +146,7 @@ func (p *fullStubPlugin) SelectionActions(_ SelectionActionReq, _ locales.Messag
 func (p *fullStubPlugin) QueueActions(_ QueueActionReq, _ locales.Messages) []QueueActionItem {
 	return []QueueActionItem{{Key: p.manifest.ID, Label: p.manifest.ID}}
 }
-func (p *fullStubPlugin) BuildComposerAbove(_ theme.Palette, _ locales.Messages, _ ComposerAboveReq) {
+func (p *fullStubPlugin) BuildComposerAbove(_ locales.Messages, _ ComposerAboveReq) {
 }
 func (p *fullStubPlugin) EnvironmentSections(_ EnvironmentSectionReq, _ locales.Messages) []environment.SectionSnapshot {
 	return []environment.SectionSnapshot{{ID: environment.SectionID(p.manifest.ID), Place: environment.PlaceBackground}}
@@ -158,12 +157,12 @@ func (p *fullStubPlugin) RailPages(_ locales.Messages) []RailPageSpec {
 	}
 	return []RailPageSpec{{ID: p.railPageID, Title: p.manifest.ID, Order: p.priority}}
 }
-func (p *fullStubPlugin) BuildRailPage(_ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
+func (p *fullStubPlugin) BuildRailPage(_ locales.Messages, _ string, _, _ float32) {
 }
-func (p *fullStubPlugin) NotificationItems(_ theme.Palette, _ locales.Messages) []NotificationItem {
+func (p *fullStubPlugin) NotificationItems(_ locales.Messages) []NotificationItem {
 	return []NotificationItem{{ID: p.manifest.ID, Title: p.manifest.ID, Priority: p.priority}}
 }
-func (p *fullStubPlugin) BuildSettingsBody(_ theme.Palette, _ locales.Messages) {}
+func (p *fullStubPlugin) BuildSettingsBody(_ locales.Messages) {}
 
 func (p *fullStubPlugin) OnSessionEvent(ev SessionEvent) {
 	p.mu.Lock()
@@ -386,7 +385,7 @@ func TestRegistryDeterministicOrderCatalogAndEvents(t *testing.T) {
 	if vis := reg.VisibleStageSessionIDs(); !slices.Equal(vis, []string{"sess-a", "sess-b"}) {
 		t.Fatalf("VisibleStageSessionIDs = %v", vis)
 	}
-	if badges := reg.SidebarBadges(SidebarSessionReq{SessionID: "s1"}, theme.Palette{}, locales.Messages{}); len(badges) != 3 || badges[0].Key != "plume.alpha" {
+	if badges := reg.SidebarBadges(SidebarSessionReq{SessionID: "s1"}, locales.Messages{}); len(badges) != 3 || badges[0].Key != "plume.alpha" {
 		t.Fatalf("unexpected badges: %+v", badges)
 	}
 	if menus := reg.SidebarMenuItems(SidebarSessionReq{SessionID: "s1"}, locales.Messages{}); len(menus) != 3 || menus[0].Key != "plume.alpha" {
@@ -419,7 +418,7 @@ func TestRegistryDeterministicOrderCatalogAndEvents(t *testing.T) {
 	if reg.RailPageContributorFor("alpha-page", locales.Messages{}) == nil {
 		t.Fatal("expected RailPageContributorFor match")
 	}
-	if len(reg.NotificationItems(theme.Palette{}, locales.Messages{})) != 3 {
+	if len(reg.NotificationItems(locales.Messages{})) != 3 {
 		t.Fatal("expected 3 NotificationItems")
 	}
 	if reg.SettingsContributorFor("plume.alpha") == nil {
@@ -490,7 +489,7 @@ func TestRegistryConcurrentRaceSafety(t *testing.T) {
 				_ = reg.EnabledPlugins()
 				_ = reg.Catalog(locales.Messages{})
 				reg.PublishEvent(SessionEvent{Kind: EventPaneFocusChanged, SessionID: "s1"})
-				_ = reg.SidebarBadges(SidebarSessionReq{SessionID: "s1"}, theme.Palette{}, locales.Messages{})
+				_ = reg.SidebarBadges(SidebarSessionReq{SessionID: "s1"}, locales.Messages{})
 			}
 		}(g)
 	}
@@ -605,7 +604,7 @@ func (s *slotStubContributor) SessionDeleteNote(_ string) (SessionDeleteNote, bo
 	return s.note, s.hasNote
 }
 
-func (s *slotStubContributor) BuildComposerChips(_ theme.Palette, sessionID string) {
+func (s *slotStubContributor) BuildComposerChips(sessionID string) {
 	if s.chipTrace != nil {
 		*s.chipTrace = append(*s.chipTrace, s.id+":"+sessionID)
 	}
@@ -678,7 +677,7 @@ func TestRegistryStandardSlotsPriorityAndExternalContributors(t *testing.T) {
 	collectChipIDs := func() []string {
 		chipTrace = nil
 		for _, ch := range reg.ComposerChipContributors() {
-			ch.BuildComposerChips(theme.Palette{}, "s")
+			ch.BuildComposerChips("s")
 		}
 		return slices.Clone(chipTrace)
 	}

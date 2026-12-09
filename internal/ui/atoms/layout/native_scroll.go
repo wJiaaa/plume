@@ -28,16 +28,17 @@ type NativeScrollOptions struct {
 	GuardNested   bool // 内嵌防穿透锁：不回弹、自身可滚时认领不让外层抢跑、单次滑到底不穿透外层
 
 	// 独立 Overlay 滚动条样式与内缩。
-	HideScrollbar  bool        // 隐藏独立 Overlay 滚动条
-	AlwaysShowBar  bool        // 常驻显示滚动条（如长日志）
-	ShowBarOnHover bool        // 悬停滚动容器任意区域时以柔和透明度浮现滚动条，提高可滚动可发现性
-	TopInset       float32     // 滚动条顶部内缩
-	BottomInset    float32     // 滚动条底部内缩
-	RightInset     float32     // 滚动条右侧内缩
-	Reduced        bool        // 减弱动态效果（自动关闭一切弹性与平滑过渡）
-	ReducedFn      func() bool // 可选实时减弱动态效果读取器（热切换偏好不重建视图树时即时生效）
-	EdgeFadeColor  s.Color     // 非透明时按实际滚动位置在上下边界绘制纯 GPU 渐隐虚化遮罩
-	EdgeFadeHeight float32     // 上下渐隐遮罩高度（<=0 时默认 26）
+	HideScrollbar     bool           // 隐藏独立 Overlay 滚动条
+	AlwaysShowBar     bool           // 常驻显示滚动条（如长日志）
+	ShowBarOnHover    bool           // 悬停滚动容器任意区域时以柔和透明度浮现滚动条，提高可滚动可发现性
+	TopInset          float32        // 滚动条顶部内缩
+	BottomInset       float32        // 滚动条底部内缩
+	RightInset        float32        // 滚动条右侧内缩
+	Reduced           bool           // 减弱动态效果（自动关闭一切弹性与平滑过渡）
+	ReducedFn         func() bool    // 可选实时减弱动态效果读取器（热切换偏好不重建视图树时即时生效）
+	EdgeFadeColor     s.Color        // 非透明时按实际滚动位置在上下边界绘制纯 GPU 渐隐虚化遮罩
+	EdgeFadeColorFunc func() s.Color // 可选响应式渐隐底色（优先于 EdgeFadeColor，用于主题零重建同步）
+	EdgeFadeHeight    float32        // 上下渐隐遮罩高度（<=0 时默认 26）
 
 	// OnScrollElement 可选回调，允许调用方在内部 ui.ScrollView 上附加自定义样式或读取几何。
 	OnScrollElement func(sc ui.Element)
@@ -56,18 +57,22 @@ func ProtectInnerScroll(_ ui.Element) {}
 
 // attachVerticalScrollChrome 为竖向滚动容器与虚拟列表统一挂载物理驱动、右缘悬停探测、滚轮入口与 Overlay 滚动条。
 func attachVerticalScrollChrome(
-	p theme.Palette, key string, wrap, scrollEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions,
-) (*scrollPhysicsDriver, func() float32, bool) {
+	key string, wrap, scrollEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions,
+) (*scrollPhysicsDriver, func() float32, func() bool) {
 	claim := sharedScrollClaim(ui.Current())
-	reduced := opts.Reduced || p.Reduced
+	palReader := theme.Reader()
+	themeReduced := theme.ReducedOf(palReader)
+	reducedFn := func() bool {
+		return opts.Reduced || (opts.ReducedFn != nil && opts.ReducedFn()) || themeReduced()
+	}
 	effOpts := opts
-	effOpts.Reduced = reduced
+	effOpts.Reduced = opts.Reduced
 	if effOpts.GuardNested {
 		effOpts.DisableBounce = true
 	}
 
-	drv := mountScrollPhysics(key, scrollEl, st, false, reduced)
-	drv.reducedFn = opts.ReducedFn
+	drv := mountScrollPhysics(key, scrollEl, st, false, opts.Reduced)
+	drv.reducedFn = func() bool { return ui.Untrack(reducedFn) }
 	hostHoveredSig := ui.NewSignal(false)
 	edgeHotSig := ui.NewSignal(false)
 	targetSize := scrollEl.Size()
@@ -130,7 +135,7 @@ func attachVerticalScrollChrome(
 	})
 
 	if !opts.HideScrollbar {
-		OverlayScrollbar(p, OverlayScrollbarSpec{
+		OverlayScrollbar(OverlayScrollbarSpec{
 			Key:             key + "-sb",
 			State:           st,
 			ScrollElement:   scrollEl,
@@ -138,7 +143,8 @@ func attachVerticalScrollChrome(
 			OverscrollFunc:  drv.overSig.Get,
 			HostHoveredFunc: hostHoveredSig.Get,
 			EdgeHoveredFunc: func() bool { return edgeHotSig.Get() && hostHoveredSig.Get() },
-			Reduced:         reduced,
+			Reduced:         opts.Reduced,
+			ReducedFn:       reducedFn,
 			TopInset:        opts.TopInset,
 			BottomInset:     opts.BottomInset,
 			RightInset:      opts.RightInset,
@@ -147,12 +153,12 @@ func attachVerticalScrollChrome(
 			OnUserDrag:      drv.cancel,
 		})
 	}
-	return drv, viewHeightFn, reduced
+	return drv, viewHeightFn, reducedFn
 }
 
 // NativeScroll 构建带 macOS 原生滚动物理（中段直通原生引擎 + 边界橡皮筋回弹）与独立统一 Overlay 滚动条的竖向滚动容器。
 // 返回外层裁剪容器 Element，调用方可在其上追加外边距、边框或圆角等装饰。
-func NativeScroll(p theme.Palette, key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
+func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
 	wrap := ui.Column().Key(key + "-native-wrap").Style(nativeWrapStyle(opts)...)
 	if st == nil {
 		st = ui.NewScrollState()
@@ -165,7 +171,7 @@ func NativeScroll(p theme.Palette, key string, st *ui.ScrollState, opts NativeSc
 		if opts.OnScrollElement != nil {
 			opts.OnScrollElement(sc)
 		}
-		drv, viewHeightFn, reduced := attachVerticalScrollChrome(p, key, wrap, sc, st, opts)
+		drv, viewHeightFn, reducedFn := attachVerticalScrollChrome(key, wrap, sc, st, opts)
 
 		sc.Children(func() {
 			content := ui.Column().Key(key+"-native-body").Style(
@@ -182,26 +188,34 @@ func NativeScroll(p theme.Palette, key string, st *ui.ScrollState, opts NativeSc
 		})
 
 		if opts.OnOverflow != nil {
-			opts.OnOverflow(ui.Untrack(st.MaxY) > 1)
 			ui.Watch(func() bool { return st.MaxY() > 1 }, func(ov, _ bool) {
 				opts.OnOverflow(ov)
 			})
 		}
 
-		if opts.EdgeFadeColor.A > 0 {
+		if opts.EdgeFadeColorFunc != nil || opts.EdgeFadeColor.A > 0 {
+			bgFn := opts.EdgeFadeColorFunc
+			if bgFn == nil {
+				col := opts.EdgeFadeColor
+				bgFn = func() s.Color { return col }
+			}
+			baseFadeH := opts.EdgeFadeHeight
+			if baseFadeH <= 0 {
+				baseFadeH = 26
+			}
 			ui.Show(func() bool { return st.MaxY() > 1 }, func() {
-				fadeH := opts.EdgeFadeHeight
-				if fadeH <= 0 {
-					fadeH = 26
+				fadeH := func() float32 {
+					h := baseFadeH
+					if vh := viewHeightFn(); vh > 0 && h > vh*0.36 {
+						h = max(float32(10), vh*0.36)
+					}
+					return h
 				}
-				if vh := ui.Untrack(viewHeightFn); vh > 0 && fadeH > vh*0.36 {
-					fadeH = max(float32(10), vh*0.36)
-				}
-				VerticalEdgeFade(
-					key+"-edge", opts.EdgeFadeColor, fadeH,
+				VerticalEdgeFadeDynamic(
+					key+"-edge", bgFn, fadeH,
 					func() bool { return st.Y() > 0.5 },
 					func() bool { return st.MaxY()-st.Y() > 0.5 },
-					reduced,
+					reducedFn,
 				)
 			})
 		}
@@ -245,14 +259,14 @@ func nativeInnerStyle(opts NativeScrollOptions) []s.Attr {
 // AttachNativeListPhysics 为虚拟列表（ui.List）无侵入挂载纯 GPU 橡皮筋弹性回弹与独立统一 Overlay 滚动条，
 // 返回实时越界位移只读信号。滚轮拦截绑定在 wrap 上，绝不覆盖 listEl 内置虚拟列表滚动处理器。
 func AttachNativeListPhysics(
-	p theme.Palette, key string,
+	key string,
 	wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions,
 ) ui.Reader[float32] {
 	if st == nil {
 		return ui.NewSignal(float32(0))
 	}
 	opts.listWheelGlide = true
-	drv, _, _ := attachVerticalScrollChrome(p, key, wrap, listEl, st, opts)
+	drv, _, _ := attachVerticalScrollChrome(key, wrap, listEl, st, opts)
 	listEl.Style(ui.LivePose(func() s.Transform {
 		ry := float32(math.Round(float64(-drv.overSig.Get())))
 		if ry == 0 {

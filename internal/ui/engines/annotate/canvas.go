@@ -132,12 +132,12 @@ func resolveCanvasMapping(box ui.Rect, doc *Document, opts CanvasOptions) Viewpo
 }
 
 // BuildCanvas 渲染可交互的标注画布（默认 Contain 居中适配模式）。
-func BuildCanvas(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, p theme.Palette, textPlaceholder string) ui.Element {
-	return BuildCanvasWithOptions(key, srcBmp, doc, st, p, textPlaceholder, CanvasOptions{ShowMosaic: true})
+func BuildCanvas(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, textPlaceholder string) ui.Element {
+	return BuildCanvasWithOptions(key, srcBmp, doc, st, textPlaceholder, CanvasOptions{ShowMosaic: true})
 }
 
 // BuildCanvasWithOptions 渲染可交互标注画布，支持原地截屏开窗映射与实时马赛克像素源。
-func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, p theme.Palette, textPlaceholder string, opts CanvasOptions) ui.Element {
+func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, textPlaceholder string, opts CanvasOptions) ui.Element {
 	if doc == nil || st == nil {
 		return ui.Element{}
 	}
@@ -234,8 +234,10 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 		}
 	})
 
+	palReader := theme.Reader()
 	useExternalClip := opts.Viewport != nil || opts.ViewportFunc != nil
 	canvas.Draw(func(painter *ui.Painter, r ui.Rect) {
+		curPal := palReader.Peek()
 		m := ui.Untrack(func() ViewportMapping {
 			return resolveCanvasMapping(r, doc, opts)
 		})
@@ -255,20 +257,21 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 					it.StepNumber = stepSeq
 				}
 				editingThis := it.Kind == ToolText && it.ID == st.EditingTextID && textFocused
-				paintPreviewItem(painter, m, it, it.ID == doc.SelectedID, editingThis, opts.SrcImg, st, p)
+				paintPreviewItem(painter, m, it, it.ID == doc.SelectedID, editingThis, opts.SrcImg, st, curPal)
 			}
 			if st.Draft != nil {
 				dIt := *st.Draft
 				if dIt.Kind == ToolStep {
 					dIt.StepNumber = doc.NextStep
 				}
-				paintPreviewItem(painter, m, dIt, false, false, opts.SrcImg, st, p)
+				paintPreviewItem(painter, m, dIt, false, false, opts.SrcImg, st, curPal)
 			}
 			if opts.ShowMosaic && doc.ActiveTool == ToolMosaic && st.HasHover && !st.Dragging {
 				paintMosaicCursor(painter, m, st.HoverPt, doc.MosaicBrush)
 			}
 		})
 	})
+	theme.RepaintOn(canvas, palReader)
 
 	ui.Effect(func() {
 		_ = doc.Rev()
@@ -280,9 +283,13 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 		}
 		canvas.Repaint()
 	})
-	ui.Watch(func() uint64 {
-		return doc.Rev() ^ (st.rev() << 1)
-	}, func(_, _ uint64) {
+	type canvasWatchKey struct {
+		docRev uint64
+		stRev  uint64
+	}
+	ui.Watch(func() canvasWatchKey {
+		return canvasWatchKey{docRev: doc.Rev(), stRev: st.rev()}
+	}, func(_, _ canvasWatchKey) {
 		sel := st.SyncTextSelection(doc)
 		if sel != nil && st.PendingTextFocus {
 			st.PendingTextFocus = false
@@ -365,10 +372,7 @@ func renderInlineTextEditor(canvas ui.Element, canvasSize ui.Reader[ui.Size], ke
 				}).
 				OnShortcut(ui.Cmd, ui.KeyEnter, commit).
 				OnShortcut(ui.Ctrl, ui.KeyEnter, commit)
-			if st.PendingTextFocus {
-				st.PendingTextFocus = false
-				el.AutoFocus()
-			}
+			_ = el
 			ui.OnCleanup(func() {
 				st.TextEl = ui.Element{}
 			})

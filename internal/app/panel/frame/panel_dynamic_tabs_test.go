@@ -3,6 +3,7 @@ package frame
 import (
 	"context"
 	"fmt"
+	"plume/internal/ui/tokens/theme"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -14,7 +15,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubDynamicPanelPlugin struct {
@@ -49,19 +49,19 @@ func (p *stubDynamicPanelPlugin) VisibleSessionIDs() []string {
 	}
 	return []string{p.stageSessionID}
 }
-func (p *stubDynamicPanelPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubDynamicPanelPlugin) BuildStageBody(float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
 func (p *stubDynamicPanelPlugin) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return p.specs
 }
-func (p *stubDynamicPanelPlugin) BuildPanelBody(pal theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *stubDynamicPanelPlugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	p.reqs = append(p.reqs, req)
 	label := fmt.Sprintf("插件面板:%s:%s:%s", req.Kind, req.SessionID, req.CWD)
 	ui.Column().Key(fmt.Sprintf("stub-body-%d", req.TabID)).Style(
 		s.Grow(1), s.Width(s.Fill), s.Padding(8),
 	).Children(func() {
-		ui.Text(label).Style(s.FontSize(13), s.TextColor(pal.Ink), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(theme.Peek().Ink), s.SingleLine(true))
 	})
 }
 func (p *stubDynamicPanelPlugin) CleanupPanelTab(tabID int, kind string) {
@@ -131,14 +131,15 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	localeReady := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.DynamicOn(popoutTabSig.Get, func(popTab *state.PanelTab) {
 					if popTab != nil {
-						BuildSinglePanelTabContent(a, h, popTab, p, 0)
+						BuildSinglePanelTabContent(a, h, popTab, 0)
 						return
 					}
-					BuildPanel(a, h, p, 380, 1, 0, true, false, 10)
+					BuildPanel(a, h, 380, 1, 0, true, false, 10)
 				})
 			})
 		})

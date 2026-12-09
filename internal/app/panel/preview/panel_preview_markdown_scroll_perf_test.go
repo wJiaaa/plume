@@ -73,7 +73,7 @@ func TestLargeMarkdownPreviewFastFirstScrollAndStrategy(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildPreviewPane(a, h, tab, p)
+			BuildPreviewPane(a, h, tab)
 		})
 	}, 640, 760)
 	tester.SetLocale("zh-Hans")

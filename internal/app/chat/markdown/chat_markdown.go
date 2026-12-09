@@ -6,13 +6,17 @@ import (
 	"math"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/markdown/diagram"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 )
@@ -188,14 +192,22 @@ func (a *view) thinkingMarkdownTheme(p theme.Palette) *markdown.Theme {
 }
 
 // buildDocumentMarkdown 以静态文档模式（无流式逐字揭示）渲染完整 Markdown 内容，供窄屏计划审批卡正文等处复用。
-func (a *view) buildDocumentMarkdown(key, text, docDir string, p theme.Palette) {
+func (a *view) buildDocumentMarkdown(key, text, docDir string) {
+	pal := theme.Reader()
+	curP := pal.Peek()
 	wrap := ui.Box().Key(key).Style(s.Width(s.Fill)).Selectable()
 	opts := &markdown.Options{
-		Theme:          a.replyMarkdownTheme(p),
+		Theme:          a.replyMarkdownTheme(curP),
 		WrapCode:       true,
 		ShareSelection: true,
 	}
-	a.configureDocumentMarkdownOptions(opts, p, docDir, text)
+	if theme.IsBound() {
+		opts.ThemeFunc = func() *markdown.Theme {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return a.replyMarkdownTheme(pal.Get())
+		}
+	}
+	a.configureDocumentMarkdownOptions(opts, curP, docDir, text)
 	wrap.Children(func() {
 		markdown.View(text, opts).Key(key + "-md")
 	})
@@ -234,4 +246,136 @@ func cssRGBA(col s.Color) string {
 		str = "0"
 	}
 	return fmt.Sprintf("rgba(%d,%d,%d,%s)", col.R, col.G, col.B, str)
+}
+
+const inlineMathCacheCap = 400
+
+type inlineMathSVGEntry struct {
+	svg  *ui.SVG
+	tick atomic.Int64
+}
+
+type inlineMathCache struct {
+	items sync.Map
+	count atomic.Int32
+	clock atomic.Int64
+}
+
+var coloredInlineMathCache = &inlineMathCache{}
+
+func (c *inlineMathCache) get(key string) (*ui.SVG, bool) {
+	if raw, ok := c.items.Load(key); ok {
+		entry := raw.(*inlineMathSVGEntry)
+		entry.tick.Store(c.clock.Add(1))
+		return entry.svg, true
+	}
+	return nil, false
+}
+
+func (c *inlineMathCache) put(key string, svg *ui.SVG) {
+	if svg == nil {
+		return
+	}
+	entry := &inlineMathSVGEntry{svg: svg}
+	entry.tick.Store(c.clock.Add(1))
+	if _, loaded := c.items.LoadOrStore(key, entry); !loaded {
+		if c.count.Add(1) > inlineMathCacheCap {
+			cutoff := c.clock.Load() - inlineMathCacheCap/2
+			c.items.Range(func(k, v any) bool {
+				if v.(*inlineMathSVGEntry).tick.Load() <= cutoff {
+					if _, removed := c.items.LoadAndDelete(k); removed {
+						c.count.Add(-1)
+					}
+				}
+				return true
+			})
+		}
+		return
+	}
+	c.items.Store(key, entry)
+}
+
+func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col s.Color) *ui.SVG {
+	if rawSVG == "" || !strings.Contains(rawSVG, "currentColor") {
+		return fallback
+	}
+	key := fmt.Sprintf("%s|%.1f|%02x%02x%02x%02x", tex, size, col.R, col.G, col.B, col.A)
+	if cached, ok := coloredInlineMathCache.get(key); ok {
+		return cached
+	}
+	parsed, err := ui.ParseSVG([]byte(strings.ReplaceAll(rawSVG, "currentColor", cssRGBA(col))))
+	if err != nil || parsed == nil {
+		return fallback
+	}
+	coloredInlineMathCache.put(key, parsed)
+	return parsed
+}
+
+func buildCenteredHScroll(key string, reduced bool, marginV, padV, padH float32, child func()) {
+	sc := ui.ScrollView()
+	if key != "" {
+		sc.Key(key)
+	}
+	attrs := []s.Attr{s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Padding(padV, padH)}
+	if marginV > 0 {
+		attrs = append(attrs, s.Margin(marginV, 0))
+	}
+	sc.Style(attrs...)
+	overX := anim.AttachNativeHorizontalPhysics(sc, nil, anim.NativeScrollHorizontalOptions{Reduced: reduced})
+	sc.Children(func() {
+		ui.Row().Style(
+			s.MinWidth(s.Percent(100)), s.Justify(s.Center), s.Align(s.Center),
+			ui.LivePose(func() s.Transform {
+				if ox := overX.Get(); ox != 0 {
+					return s.Transform{X: -ox}
+				}
+				return s.Transform{}
+			}),
+		).Children(child)
+	})
+}
+
+func (a *view) buildDisplayMathBlock(tex string, pal ui.Reader[theme.Palette], kind OptionKind) {
+	if pal == nil {
+		pal = theme.Reader()
+	}
+	reduced := a.ReduceMotion() || pal.Peek().Reduced
+	fontSize := a.Prefs.FontSizeValue()
+	if fontSize <= 0 {
+		fontSize = theme.FontTitle
+	}
+	res, err := diagram.RenderMath(tex, true, fontSize*1.08)
+	if err != nil || res.SVG == nil {
+		buildCenteredHScroll("", reduced, 0, theme.Space6, theme.Space8, func() {
+			ui.Text(tex).Style(
+				s.Font("monospace"), s.FontSize(theme.FontSmall),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.NoWrap(true),
+			).Selectable()
+		})
+		return
+	}
+	buildCenteredHScroll("", reduced, theme.Space6, theme.Space6, theme.Space4, func() {
+		ui.Image(res.SVG).Fit(ui.Contain).Style(
+			s.Width(res.Width), s.Height(res.Height), s.NoShrink(true),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+				if kind == KindThinking {
+					return cur.InkFaint
+				}
+				return cur.Ink
+			})),
+		)
+	})
+}
+
+func findOwnerMessage(view *state.SessionView, msgID int) *state.ChatMessage {
+	if view == nil {
+		return nil
+	}
+	for _, m := range view.Messages {
+		if m != nil && m.Id == msgID {
+			return m
+		}
+	}
+	return nil
 }

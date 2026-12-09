@@ -234,6 +234,13 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 		return ui.Element{}
 	}
 	cr, _ := st.customCellRow(cell, header)
+	if st.themeTick != nil {
+		ui.Watch(st.themeTick.Get, func(rev, prev uint64) {
+			if rev != prev && cell >= 0 && cell < st.doc.Len() {
+				st.syncPara(cr, cell, cellSpanStyle(st, header))
+			}
+		})
+	}
 	s := style.Of(style.TextAlign(align), style.FontFeatures("tnum"), optAttr(!wrap, style.NoWrap(true)))
 	return st.text(cr, s)
 }
@@ -245,4 +252,34 @@ func StreamingActive() bool {
 		return false
 	}
 	return st.reveal.Active()
+}
+
+func (st *viewState) themeColor(pick func(*Theme) style.Color) func() style.Color {
+	return func() style.Color {
+		if st.themeTick != nil {
+			_ = st.themeTick.Get()
+		}
+		return pick(&st.th)
+	}
+}
+
+func (st *viewState) bindThemeUpdates() {
+	if st.o.ThemeFunc == nil {
+		return
+	}
+	first := true
+	ui.WatchFunc(st.o.ThemeFunc, func(next, _ *Theme) {
+		if first {
+			first = false
+			return
+		}
+		resolved := resolve(next, DefaultTheme(ui.Untrack(st.c.Theme)))
+		if resolved == st.th {
+			return
+		}
+		st.th = resolved
+		st.themeRev++
+		st.themeTick.Set(st.themeRev)
+		st.tick.Set(st.tick.Peek() + 1)
+	}, func(a, b *Theme) bool { return a == b })
 }

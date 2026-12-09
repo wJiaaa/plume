@@ -14,13 +14,13 @@ import (
 )
 
 // BuildPopover 渲染与会话窗一致的模型选择弹层（搜索、左侧品牌筛选轨、按供应商分组折叠、品牌标与上下文大小）。
-func BuildPopover(p theme.Palette, st *State, spec Spec) {
+func BuildPopover(st *State, spec Spec) {
 	if st == nil {
 		return
 	}
 	st.ensureSignals()
 	ui.Show(st.openSig.Get, func() {
-		buildPopoverOpen(p, st, spec)
+		buildPopoverOpen(st, spec)
 	})
 }
 
@@ -29,7 +29,7 @@ type popoverMode struct {
 	railed     bool
 }
 
-func buildPopoverOpen(p theme.Palette, st *State, spec Spec) {
+func buildPopoverOpen(st *State, spec Spec) {
 	readOptions := func() []Option {
 		if spec.OptionsFunc != nil {
 			return spec.OptionsFunc()
@@ -70,7 +70,7 @@ func buildPopoverOpen(p theme.Palette, st *State, spec Spec) {
 		cat := ui.Untrack(catalogMemo.Get)
 		searchable := len(cat.options) >= pickerSearchFrom
 		railed := searchable && len(cat.houses) >= 2
-		buildPopoverCard(p, st, spec, popoverMode{searchable: searchable, railed: railed}, selectedMemo, catalogMemo, pointerGate, readFollowHint)
+		buildPopoverCard(st, spec, popoverMode{searchable: searchable, railed: railed}, selectedMemo, catalogMemo, pointerGate, readFollowHint)
 		return
 	}
 
@@ -79,12 +79,11 @@ func buildPopoverOpen(p theme.Palette, st *State, spec Spec) {
 		searchable := len(cat.options) >= pickerSearchFrom
 		return popoverMode{searchable: searchable, railed: searchable && len(cat.houses) >= 2}
 	}, func(mode popoverMode) {
-		buildPopoverCard(p, st, spec, mode, selectedMemo, catalogMemo, pointerGate, readFollowHint)
+		buildPopoverCard(st, spec, mode, selectedMemo, catalogMemo, pointerGate, readFollowHint)
 	})
 }
 
 func buildPopoverCard(
-	p theme.Palette,
 	st *State,
 	spec Spec,
 	mode popoverMode,
@@ -93,10 +92,22 @@ func buildPopoverCard(
 	pointerGate *kit.PointerHoverGate,
 	readFollowHint func() string,
 ) {
-	m := locales.In(ui.Current().Locale())
-	reduced := spec.Reduced || p.Reduced
+	c := ui.Current()
+	r := theme.Reader()
+	readReduced := func() bool { return spec.Reduced || r.Get().Reduced }
 	scroll := st.EnsureScroll()
-	followLabel := strings.TrimSpace(spec.FollowDefaultLabel)
+	readFollowLabel := func() string {
+		if spec.FollowDefaultLabelFunc != nil {
+			return strings.TrimSpace(spec.FollowDefaultLabelFunc())
+		}
+		return strings.TrimSpace(spec.FollowDefaultLabel)
+	}
+	readSpecLabel := func() string {
+		if spec.LabelFunc != nil {
+			return spec.LabelFunc()
+		}
+		return spec.Label
+	}
 
 	effectivePickMemo := ui.NewMemo(func() string {
 		cat := catalogMemo.Get()
@@ -120,6 +131,7 @@ func buildPopoverCard(
 		}
 		shownGroups := filterGroups(cat.options, baseGroups, query)
 		needle := normalizeSearch(query)
+		followLabel := readFollowLabel()
 		showFollow := followLabel != "" && pick == railPickAll &&
 			(needle == "" || strings.Contains(normalizeSearch(followLabel), needle))
 		selID := selectedMemo.Get()
@@ -172,10 +184,10 @@ func buildPopoverCard(
 		}
 	}
 
-	var cardEl ui.Element
+	var cardSize ui.Reader[ui.Size]
 	currentViewH := func() float32 {
-		if cardEl.Valid() {
-			return viewportHeightFromCard(cardEl.Bounds().H, mode.searchable)
+		if cardSize != nil {
+			return viewportHeightFromCard(cardSize.Peek().Height, mode.searchable)
 		}
 		return viewportHeightFromCard(0, mode.searchable)
 	}
@@ -216,9 +228,9 @@ func buildPopoverCard(
 	if popKey == "" {
 		popKey = "shared-model-picker"
 	}
-	rowGroupLabel := spec.Label
+	rowGroupLabel := readSpecLabel
 	if spec.PlainRowLabel {
-		rowGroupLabel = ""
+		rowGroupLabel = func() string { return "" }
 	}
 	anchor := st.Anchor
 	if spec.AnchorOverride != nil {
@@ -226,14 +238,15 @@ func buildPopoverCard(
 	}
 
 	rc := &pickerRenderCtx{
-		p:             p,
-		m:             m,
+		p:             r.Peek(),
+		r:             r,
+		c:             c,
 		st:            st,
 		popKey:        popKey,
 		rowGroupLabel: rowGroupLabel,
-		rowRadius:     kit.PopoverRowRadius(p),
 		searchable:    mode.searchable,
-		reduced:       reduced,
+		reduced:       spec.Reduced,
+		readReduced:   readReduced,
 		selectedMemo:  selectedMemo,
 		layoutMemo:    layoutMemo,
 		activeSel:     activeSel,
@@ -258,7 +271,7 @@ func buildPopoverCard(
 		Width:        menuW,
 		Surface:      kit.PopoverSurfaceMenu,
 		Role:         ui.RoleMenu,
-		Label:        spec.Label,
+		Label:        ui.Untrack(readSpecLabel),
 		ScrollState:  scroll,
 		HandleEscape: true,
 		OnClose:      closeMenu,
@@ -278,7 +291,7 @@ func buildPopoverCard(
 	}
 
 	popSpec.OnCard = func(card ui.Element) {
-		cardEl = card
+		cardSize = card.Size()
 		card.OnPointerMove(func(x, y float32) {
 			pointerGate.ObserveMove(card, x, y)
 		})
@@ -295,7 +308,9 @@ func buildPopoverCard(
 	}
 
 	popSpec.Body = func(card ui.Element) {
-		cardSize := card.Size()
+		if cardSize == nil {
+			cardSize = card.Size()
+		}
 		windowMemo := ui.NewMemoFunc(func() visibleWindow {
 			snap := layoutMemo.Get()
 			viewH := viewportHeightFromCard(cardSize.Get().Height, mode.searchable)
@@ -305,7 +320,7 @@ func buildPopoverCard(
 		ui.Show(func() bool {
 			return len(layoutMemo.Get().layout.items) == 0
 		}, func() {
-			kit.PopoverMenuEmpty(m.ModelMenuEmpty(), p)
+			kit.PopoverMenuEmpty(locales.In(c.Locale()).ModelMenuEmpty())
 		}, func() {
 			ui.Box().Key(popKey+"-vspacer-top").Style(
 				s.Width(s.Fill),
@@ -320,7 +335,7 @@ func buildPopoverCard(
 				case itemFollowDefault, itemOrphanSaved:
 					buildSpecialRow(rc, row)
 				case itemSeparator:
-					kit.PopoverMenuSeparator(p)
+					kit.PopoverMenuSeparator()
 				case itemSectionHead:
 					buildSectionHead(rc, row)
 				case itemModelRow:
@@ -334,5 +349,5 @@ func buildPopoverCard(
 		})
 	}
 
-	kit.Popover(p, popSpec)
+	kit.Popover(popSpec)
 }

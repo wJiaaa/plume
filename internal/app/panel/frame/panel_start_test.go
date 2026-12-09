@@ -144,8 +144,8 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(a, h, p, winW, 1, 0, true, false, 10)
-				BuildStartPaneOverlays(a, h, p)
+				BuildPanel(a, h, winW, 1, 0, true, false, 10)
+				BuildStartPaneOverlays(a, h)
 			})
 		})
 	}, winW, winH)
@@ -270,9 +270,9 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(a, h, p, 420, 1, 0, true, false, 10)
+				BuildPanel(a, h, 420, 1, 0, true, false, 10)
 			})
-			BuildPanelAddMenu(a, h, p)
+			BuildPanelAddMenu(a, h)
 		})
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")

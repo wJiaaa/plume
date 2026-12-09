@@ -3,6 +3,7 @@ package plugins
 
 import (
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,63 +16,91 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func catalogOf(host Host, m locales.Messages) []stateplugins.PluginOverview {
+	if host.Catalog == nil {
+		return nil
+	}
+	return host.Catalog(m)
+}
+
+func splitPluginsBySource(all []stateplugins.PluginOverview) (builtins, externals []stateplugins.PluginOverview) {
+	for _, item := range all {
+		if item.Source == stateplugins.SourceExternal {
+			externals = append(externals, item)
+		} else {
+			builtins = append(builtins, item)
+		}
+	}
+	return builtins, externals
+}
+
+func pluginGroupStructKey(items []stateplugins.PluginOverview) string {
+	if len(items) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, item := range items {
+		if i > 0 {
+			b.WriteByte('\x00')
+		}
+		b.WriteString(item.ID)
+		if item.CanDisable {
+			b.WriteByte('d')
+		}
+		if item.HasSettings {
+			b.WriteByte('s')
+		}
+	}
+	return b.String()
+}
+
 // BuildPage 渲染「设置 › 插件」统一管理页；选中插件时渲染完整宽度的二级配置详情页，否则渲染内置与外部插件分组列表。
-func BuildPage(p theme.Palette, m locales.Messages, st *State, host Host) {
+func BuildPage(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		st = &State{}
 	}
 	st.ensureSignals()
 	c := ui.Current()
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
-	type viewKey struct {
-		rev      uint64
-		selected string
-	}
-	ui.DynamicOn(func() viewKey {
-		return viewKey{
-			rev:      st.pageRev.Get(),
-			selected: st.selectedSig.Get(),
+	ui.DynamicOn(func() string {
+		sel := st.selectedSig.Get()
+		if sel == "" || host.BuildSettingsBody == nil {
+			return ""
 		}
-	}, func(vk viewKey) {
-		var all []stateplugins.PluginOverview
-		if host.Catalog != nil {
-			all = host.Catalog(m)
+		_ = st.pageRev.Get()
+		if item, ok := findPluginByID(catalogOf(host, m), sel); ok && item.HasSettings {
+			return sel
 		}
-
-		if vk.selected != "" {
-			if item, ok := findPluginByID(all, vk.selected); ok && item.HasSettings && host.BuildSettingsBody != nil {
-				buildPluginDetailPage(p, m, st, host, item)
-				return
+		// 目标插件已卸载或不再支持配置时立即清字段回退列表，并延后同步信号避免视图构建期内写信号。
+		st.SelectedPluginID = ""
+		c.Post(func() {
+			if st.selectedSig != nil && st.selectedSig.Peek() != st.SelectedPluginID {
+				st.selectedSig.Set(st.SelectedPluginID)
 			}
-			// 目标插件已卸载或不再支持配置时立即清字段回退列表，并延后同步信号避免视图构建期内写信号。
-			st.SelectedPluginID = ""
-			c.Post(func() {
-				if st.selectedSig != nil && st.selectedSig.Peek() != st.SelectedPluginID {
-					st.selectedSig.Set(st.SelectedPluginID)
-				}
-			})
-		}
-
-		var builtins, externals []stateplugins.PluginOverview
-		for _, item := range all {
-			if item.Source == stateplugins.SourceExternal {
-				externals = append(externals, item)
-			} else {
-				builtins = append(builtins, item)
+		})
+		return ""
+	}, func(detailID string) {
+		if detailID != "" {
+			if item, ok := findPluginByID(catalogOf(host, m), detailID); ok {
+				buildPluginDetailPage(m, st, host, item)
+				return
 			}
 		}
 
 		ui.Column().Key("plugins-page").Style(s.Width(s.Fill), s.Gap(theme.Space24)).Children(func() {
 			ui.Column().Key("plugins-header").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(m.SettingsPluginsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-				ui.Text(m.SettingsPluginsSubtitle()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Text(m.SettingsPluginsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(m.SettingsPluginsSubtitle()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
 
 			ui.DynamicOn(st.errSig.Get, func(errMsg string) {
 				if errMsg == "" {
 					return
 				}
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "plugins-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   icons.CircleAlert,
@@ -79,24 +108,46 @@ func BuildPage(p theme.Palette, m locales.Messages, st *State, host Host) {
 				})
 			})
 
-			buildPluginGroup(p, "builtin", m.SettingsPluginsSectionBuiltin(), len(builtins), func() {
-				if len(builtins) == 0 {
-					buildEmptyPluginRow(p, "plugins-empty-builtin", icons.Box, m.SettingsPluginsEmptyBuiltin())
-					return
-				}
-				for idx, item := range builtins {
-					buildBuiltinPluginRow(p, m, st, host, item, idx > 0)
-				}
+			buildPluginGroup("builtin", m.SettingsPluginsSectionBuiltin(), func() int {
+				_ = st.pageRev.Get()
+				b, _ := splitPluginsBySource(catalogOf(host, m))
+				return len(b)
+			}, func() {
+				ui.DynamicOn(func() string {
+					_ = st.pageRev.Get()
+					b, _ := splitPluginsBySource(catalogOf(host, m))
+					return pluginGroupStructKey(b)
+				}, func(string) {
+					builtins, _ := splitPluginsBySource(catalogOf(host, m))
+					if len(builtins) == 0 {
+						buildEmptyPluginRow("plugins-empty-builtin", icons.Box, m.SettingsPluginsEmptyBuiltin())
+						return
+					}
+					for idx, item := range builtins {
+						buildBuiltinPluginRow(m, st, host, item, idx > 0)
+					}
+				})
 			})
 
-			buildPluginGroup(p, "external", m.SettingsPluginsSectionExternal(), len(externals), func() {
-				if len(externals) == 0 {
-					buildEmptyPluginRow(p, "plugins-empty-external", icons.Shield, m.SettingsPluginsEmptyExternal())
-					return
-				}
-				for idx, item := range externals {
-					buildExternalPluginRow(p, m, st, host, item, idx > 0)
-				}
+			buildPluginGroup("external", m.SettingsPluginsSectionExternal(), func() int {
+				_ = st.pageRev.Get()
+				_, ext := splitPluginsBySource(catalogOf(host, m))
+				return len(ext)
+			}, func() {
+				ui.DynamicOn(func() string {
+					_ = st.pageRev.Get()
+					_, ext := splitPluginsBySource(catalogOf(host, m))
+					return pluginGroupStructKey(ext)
+				}, func(string) {
+					_, externals := splitPluginsBySource(catalogOf(host, m))
+					if len(externals) == 0 {
+						buildEmptyPluginRow("plugins-empty-external", icons.Shield, m.SettingsPluginsEmptyExternal())
+						return
+					}
+					for idx, item := range externals {
+						buildExternalPluginRow(m, st, host, item, idx > 0)
+					}
+				})
 			})
 		})
 	})
@@ -111,32 +162,38 @@ func findPluginByID(all []stateplugins.PluginOverview, id string) (stateplugins.
 	return stateplugins.PluginOverview{}, false
 }
 
-func buildPluginGroup(p theme.Palette, key, title string, count int, body func()) {
+func buildPluginGroup(key, title string, countFn func() int, body func()) {
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key("plugins-grp-"+key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space2), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
-			if count > 0 {
-				display.Badge(p, display.BadgeSpec{
-					Text: strconv.Itoa(count),
-					Tone: display.BadgeNeutral,
-				})
-			}
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
+			ui.DynamicOn(countFn, func(count int) {
+				if count > 0 {
+					display.Badge(display.BadgeSpec{Text: strconv.Itoa(count), Tone: display.BadgeNeutral})
+				}
+			})
 		})
 		ui.Column().Key("plugins-card-"+key).Style(
-			s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(body)
 	})
 }
 
-func buildEmptyPluginRow(p theme.Palette, key string, icon *ui.SVG, text string) {
+func buildEmptyPluginRow(key string, icon *ui.SVG, text string) {
+	r := theme.Reader()
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space10), s.Align(s.Center)).Children(func() {
 		ui.Box().Style(
-			s.Width(28), s.Height(28), s.Radius(p.RBtn), s.Background(p.Elevated),
-			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Elevated))
+			}),
 		).Children(func() {
-			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(p.InkFaint))
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
-		ui.Text(text).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
+		ui.Text(text).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
 	})
 }

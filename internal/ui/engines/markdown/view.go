@@ -4,7 +4,6 @@ package markdown
 import (
 	"reflect"
 	"slices"
-	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/style"
@@ -16,6 +15,7 @@ import (
 // 在视图构建前配置并复用同一个 *Options；函数型字段可在内部读取 ui.Signal 自动触发响应。
 type Options struct {
 	Theme      *Theme
+	ThemeFunc  func() *Theme // 可选响应式主题源（主窗口零重建切主题/换肤时原地刷新 Markdown 颜色与字号）
 	Extensions parser.Extensions
 
 	// 链接点击、右键菜单、悬停预览、图标与配色扩展。
@@ -42,11 +42,11 @@ type Options struct {
 	FileActionBar func(link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
 
 	// 图片异步加载、作用域缓存隔离与点击/灯箱回调。
-	LoadImage     func(url string) (ui.ImageSource, error)
-	OnImageClick  func(dest, alt string)
-	ImageScope    string
-	OpenImage     func(info ImageInfo)
-	imageRevision atomic.Uint64
+	LoadImage    func(url string) (ui.ImageSource, error)
+	OnImageClick func(dest, alt string)
+	ImageScope   string
+	OpenImage    func(info ImageInfo)
+	allowRemote  atomic.Bool
 
 	// 代码块、数学公式、HTML 与通用块级接管钩子（代码块钩子每块仅运行一次）。
 	CodeBlock  func(b *CodeBlockView)
@@ -62,54 +62,27 @@ type Options struct {
 	Reveal         *Reveal
 	ShareSelection bool
 
-	images     sync.Map // ImageScope + URL → *imageEntry
-	imageCount atomic.Int32
-	imageBytes atomic.Int64
-	imageClock atomic.Int64
-	imgSubsMu  sync.Mutex
-	imgSubs    map[*viewState]func()
+	sharedImages *imageCache
+	ownImages    imageCache
 }
 
-// ClearImages 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
-func (o *Options) ClearImages() {
+// ShareImageCache 让当前 Options 与 base 共享同一份解码图片 LRU 缓存，
+// 在保持逐消息回调严格隔离的同时避免虚拟列表复用/重挂载重复解码本地高清图。
+func (o *Options) ShareImageCache(base *Options) {
+	if o == nil || base == nil || o == base {
+		return
+	}
+	o.sharedImages = base.imgCache()
+}
+
+func (o *Options) imgCache() *imageCache {
 	if o == nil {
-		return
+		return nil
 	}
-	o.images.Clear()
-	o.imageCount.Store(0)
-	o.imageBytes.Store(0)
-	o.imageRevision.Add(1)
-	o.notifyImageChange()
-}
-
-func (o *Options) subscribeImageChange(st *viewState, fn func()) func() {
-	o.imgSubsMu.Lock()
-	if o.imgSubs == nil {
-		o.imgSubs = map[*viewState]func(){}
+	if o.sharedImages != nil {
+		return o.sharedImages
 	}
-	o.imgSubs[st] = fn
-	o.imgSubsMu.Unlock()
-	return func() {
-		o.imgSubsMu.Lock()
-		delete(o.imgSubs, st)
-		o.imgSubsMu.Unlock()
-	}
-}
-
-func (o *Options) notifyImageChange() {
-	o.imgSubsMu.Lock()
-	if len(o.imgSubs) == 0 {
-		o.imgSubsMu.Unlock()
-		return
-	}
-	fns := make([]func(), 0, len(o.imgSubs))
-	for _, fn := range o.imgSubs {
-		fns = append(fns, fn)
-	}
-	o.imgSubsMu.Unlock()
-	for _, fn := range fns {
-		fn()
-	}
+	return &o.ownImages
 }
 
 // FileLink 描述单个文件链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
@@ -238,7 +211,8 @@ type viewState struct {
 	root, footnotes, cur             *blockRow
 	revealed                         *ui.Signal[bool]
 	tick, synced                     *ui.Signal[int]
-	imgTick                          *ui.Signal[uint64]
+	imgTick, themeTick               *ui.Signal[uint64]
+	themeRev                         uint64
 	stopTick                         func()
 	elems                            map[uint64]elemNote
 	nested                           []*nestedView
@@ -270,17 +244,22 @@ func (st *viewState) making(r *blockRow, fn func()) {
 }
 
 func (st *viewState) mountRoot(c *ui.Context, root ui.Element) {
-	th := &st.th
-	root.BaseStyle(style.Of(
-		style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text),
-		optAttr(th.Font != "", style.Font(th.Font)),
-		optAttr(th.LetterSpacing != 0, style.LetterSpacing(th.Em(th.LetterSpacing))),
-	))
+	root.Style(style.Dynamic(func() style.Attr {
+		if st.themeTick != nil {
+			_ = st.themeTick.Get()
+		}
+		th := &st.th
+		return style.Of(
+			style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text),
+			optAttr(th.Font != "", style.Font(th.Font)),
+			optAttr(th.LetterSpacing != 0, style.LetterSpacing(th.Em(th.LetterSpacing))),
+		)
+	}))
 	alive := true
 	unsubImg := st.o.subscribeImageChange(st, func() {
 		c.Post(func() {
 			if alive {
-				st.imgTick.Set(st.o.imageRevision.Load())
+				st.imgTick.Set(st.o.ImageRevision())
 			}
 		})
 	})
@@ -327,7 +306,7 @@ func (st *viewState) mountChildren(c *ui.Context, root ui.Element) {
 		st.blocks(c, st.root)
 		ui.Show(func() bool { return len(st.footnotes.kids.Get()) > 0 }, func() {
 			ui.Column().Style(style.Padding(th.Em(1.2), 0, th.Em(0.6), 0)).Children(func() {
-				ui.Box().Style(style.Height(1), style.Background(th.Rule))
+				ui.Box().Style(style.Height(1), style.Background(st.themeColor(func(t *Theme) style.Color { return t.Rule })))
 			})
 			ui.For(st.footnotes.kids, rowKey, func(r *blockRow) { st.footnote(c, r) })
 		})
@@ -342,16 +321,23 @@ func buildWithShown(c *ui.Context, src func() string, streaming func() bool, ini
 	if ext == 0 {
 		ext = parser.Default
 	}
+	initTh := o.Theme
+	if o.ThemeFunc != nil {
+		if live := ui.Untrack(o.ThemeFunc); live != nil {
+			initTh = live
+		}
+	}
 	st := &viewState{
-		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(o.Theme, DefaultTheme(ui.Untrack(c.Theme))),
+		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(initTh, DefaultTheme(ui.Untrack(c.Theme))),
 		initialShown: initialShown, root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
-		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.imageRevision.Load()),
+		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.ImageRevision()), themeTick: ui.NewSignal[uint64](0),
 	}
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th
 	root := ui.Column()
 	st.mountRoot(c, root)
 	st.mountChildren(c, root)
 	st.followResolvers()
+	st.bindThemeUpdates()
 
 	firstRun := true
 	ui.Watch(func() viewInput {

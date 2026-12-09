@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // GitChangeDiffKey 构造暂存/未暂存作用域下的唯一 Diff 缓存键。
@@ -258,8 +257,8 @@ func (a *view) hasMainGitDialog() bool {
 }
 
 // gitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
-func (a *view) gitSmallPillButton(key, label string, p theme.Palette, disabled bool, onClick func()) {
-	kit.ActionButton(p, kit.ActionButtonSpec{
+func (a *view) gitSmallPillButton(key, label string, disabled bool, onClick func()) {
+	kit.ActionButton(kit.ActionButtonSpec{
 		Key: key, Label: label, Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
 		Disabled: disabled, OnClick: onClick,
 	})
@@ -319,7 +318,7 @@ func (a *view) openEnvCommitDialog(cwd string) {
 }
 
 // buildEnvCommitDialogOverlay 在未打开右侧 Git 面板时，经主窗口全局浮层独立挂载提交与推送弹窗。
-func (a *view) buildEnvCommitDialogOverlay(p theme.Palette) {
+func (a *view) buildEnvCommitDialogOverlay() {
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainPanel)
@@ -333,10 +332,7 @@ func (a *view) buildEnvCommitDialogOverlay(p theme.Palette) {
 		if cached, ok := a.cachedGitStatusFor(st.Cwd); ok && cached != nil && cached.IsRepo {
 			st.Status = *cached
 		}
-		m := locales.In(ui.Current().Locale())
-		staged, unstaged := splitGitChanges(st.Status.Changes)
-		plan := ComputeGitSyncPlan(st.Status, m)
-		a.buildGitCommitDialog(-1, st, staged, unstaged, plan, p)
+		a.buildGitCommitDialog(-1, st)
 	})
 }
 

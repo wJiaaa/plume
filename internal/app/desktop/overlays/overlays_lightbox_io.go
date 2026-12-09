@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
@@ -177,19 +176,28 @@ func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, i
 }
 
 func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()) {
-	p, m := ctrl.p, ctrl.m
-	chromeTr := anim.LightboxChromeTransition(ctrl.isReduced())
-	glassIconBtn := func(key string, ic *ui.SVG, label, tip string, tipSide theme.TooltipPlacement, onClick func()) {
-		btn := ui.ButtonBase().Key(key).Style(lbIconBtnAttr).Group().Label(label)
-		p.Hover(btn)
-		theme.AttachTooltip(btn, tip, tipSide)
-		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite, ctrl.isReduced()) })
+	r, c := ctrl.r, ctrl.c
+	curMsg := func() locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+	locStr := func(fn func(locales.Messages) string) func() string {
+		return func() string { return fn(locales.In(c.Locale())) }
+	}
+	chromeMotionAttr := s.Dynamic(func() s.Attr {
+		return theme.MotionAttr(anim.LightboxChromeTransition(ctrl.watchReduced()))
+	})
+	hoverAttr := theme.HoverOf(r)
+	staticReduced := !theme.IsBound() && ctrl.isReduced()
+	glassIconBtn := func(key string, ic *ui.SVG, label, tip func(locales.Messages) string, tipSide theme.TooltipPlacement, onClick func()) {
+		btn := ui.ButtonBase().Key(key).Style(lbIconBtnAttr, hoverAttr).Group().Label(locStr(label))
+		theme.AttachTooltip(btn, locStr(tip), tipSide)
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite, staticReduced) })
 		btn.OnClick(onClick)
 	}
 
 	// 顶栏：仅右上角毛玻璃工具条（不渲染左上角文件名）。
-	topBar := ui.Row().Key("lightbox-topbar").Style(s.Position(s.Absolute), s.Top(16), s.Right(20), s.Align(s.Center)).PassThrough(true)
-	p.Motion(topBar, chromeTr).Children(func() {
+	topBar := ui.Row().Key("lightbox-topbar").Style(
+		s.Position(s.Absolute), s.Top(16), s.Right(20), s.Align(s.Center), chromeMotionAttr,
+	).PassThrough(true)
+	topBar.Children(func() {
 		ui.Row().Key("lightbox-toolbar").Style(
 			s.Padding(4), s.Gap(2), s.Radius(19), s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center),
 		).Children(func() {
@@ -201,70 +209,66 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 				}
 			}
 			if openAnnotate != nil {
-				glassIconBtn("lightbox-annotate", icons.Pencil, m.AnnotateButton(), m.AnnotateButtonTooltip(), theme.TooltipBottom, func() {
-					a.openLightboxAnnotate(ctrl.imageAt(ctrl.idxSig.Peek()), m, openAnnotate)
+				glassIconBtn("lightbox-annotate", icons.Pencil, locales.Messages.AnnotateButton, locales.Messages.AnnotateButtonTooltip, theme.TooltipBottom, func() {
+					a.openLightboxAnnotate(ctrl.imageAt(ctrl.idxSig.Peek()), curMsg(), openAnnotate)
 				})
 			}
-			cpBtn := ui.ButtonBase().Key("lightbox-copy").Style(lbIconBtnAttr).Group().Label(m.LightboxCopyLabel())
-			p.Hover(cpBtn)
-			theme.AttachTooltip(cpBtn, m.LightboxCopyTooltip(), theme.TooltipBottom)
+			cpBtn := ui.ButtonBase().Key("lightbox-copy").Style(lbIconBtnAttr, hoverAttr).Group().Label(locStr(locales.Messages.LightboxCopyLabel))
+			theme.AttachTooltip(cpBtn, locStr(locales.Messages.LightboxCopyTooltip), theme.TooltipBottom)
 			cpBtn.Children(func() {
-				ui.Dynamic(func() {
-					if ctrl.copiedSig.Get() {
-						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(p.Ok))
-						return
-					}
-					kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite, ctrl.isReduced())
+				ui.Show(ctrl.copiedSig.Get, func() {
+					ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })))
+				}, func() {
+					kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite, staticReduced)
 				})
 			})
 			cpBtn.OnClick(func() {
-				if a.copyLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), m) {
+				if a.copyLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), curMsg()) {
 					ctrl.markCopied()
 				}
 			})
-			glassIconBtn("lightbox-save", icons.Download, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), theme.TooltipBottom, func() {
-				a.saveLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), m)
+			glassIconBtn("lightbox-save", icons.Download, locales.Messages.LightboxSaveAsLabel, locales.Messages.LightboxSaveAsTooltip, theme.TooltipBottom, func() {
+				a.saveLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), curMsg())
 			})
-			glassIconBtn("lightbox-close", icons.Close, m.LightboxCloseLabel(), m.SettingsCloseTooltip(), theme.TooltipBottom, a.CloseImageLightbox)
+			glassIconBtn("lightbox-close", icons.Close, locales.Messages.LightboxCloseLabel, locales.Messages.SettingsCloseTooltip, theme.TooltipBottom, a.CloseImageLightbox)
 		})
 	})
 
 	// 左下角毛玻璃缩放条（- / 真实缩放% / + / 适应）。
 	zoomBar := ui.Row().Key("lightbox-zoombar").Style(
 		s.Position(s.Absolute), s.Left(20), s.Bottom(20), s.Padding(4, 6), s.Gap(2), s.Radius(19),
-		s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center),
+		s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center), chromeMotionAttr,
 	)
-	p.Motion(zoomBar, chromeTr).Children(func() {
-		glassIconBtn("lightbox-zoom-out", icons.ZoomOut, m.LightboxZoomOutLabel(), m.LightboxZoomOutTooltip(), theme.TooltipTop, zoomOut)
+	zoomBar.Children(func() {
+		glassIconBtn("lightbox-zoom-out", icons.ZoomOut, locales.Messages.LightboxZoomOutLabel, locales.Messages.LightboxZoomOutTooltip, theme.TooltipTop, zoomOut)
 		pctBtn := ui.ButtonBase().Key("lightbox-zoom-pct").Style(
 			s.Height(28), s.Padding(0, 8), s.Radius(14), s.Align(s.Center), s.Justify(s.Center),
-			s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.14))),
-		).Label(m.LightboxZoomResetLabel())
-		p.Hover(pctBtn)
-		theme.AttachTooltip(pctBtn, m.LightboxZoomResetTooltip(), theme.TooltipTop)
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.14))), hoverAttr,
+		).Label(locStr(locales.Messages.LightboxZoomResetLabel))
+		theme.AttachTooltip(pctBtn, locStr(locales.Messages.LightboxZoomResetTooltip), theme.TooltipTop)
 		pctBtn.Children(func() {
 			ui.Text(func() string {
 				return fmt.Sprintf("%d%%", max(1, int(math.Round(float64(ctrl.fitScaleSig.Get()*ctrl.scaleSig.Get())*100))))
 			}).Style(s.FontSize(12), s.TextColor(lbWhite), s.FontFeatures("tnum"), s.SingleLine(true))
 		})
 		pctBtn.OnClick(ctrl.resetTransform)
-		glassIconBtn("lightbox-zoom-in", icons.ZoomIn, m.LightboxZoomInLabel(), m.LightboxZoomInTooltip(), theme.TooltipTop, zoomIn)
+		glassIconBtn("lightbox-zoom-in", icons.ZoomIn, locales.Messages.LightboxZoomInLabel, locales.Messages.LightboxZoomInTooltip, theme.TooltipTop, zoomIn)
 		ui.Show(ctrl.transformedSig.Get, func() {
-			glassIconBtn("lightbox-zoom-fit", icons.Maximize2, m.LightboxZoomFitLabel(), m.LightboxZoomFitTooltip(), theme.TooltipTop, ctrl.resetTransform)
+			glassIconBtn("lightbox-zoom-fit", icons.Maximize2, locales.Messages.LightboxZoomFitLabel, locales.Messages.LightboxZoomFitTooltip, theme.TooltipTop, ctrl.resetTransform)
 		})
 	})
 
 	ui.Show(func() bool { lb := ctrl.curLB(); return lb != nil && len(lb.Images) > 1 }, func() {
-		a.buildLightboxPager(ctrl, chromeTr)
+		a.buildLightboxPager(ctrl, chromeMotionAttr, staticReduced)
 	})
 }
 
-func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeTr motion.Spec) {
-	p, m := ctrl.p, ctrl.m
+func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.Attr, staticReduced bool) {
+	c := ctrl.c
 	pagerWrap := ui.Row().Key("lightbox-pager-wrap").Style(
-		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(22), s.Justify(s.Center),
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(22), s.Justify(s.Center), chromeMotionAttr,
 	).PassThrough(true)
-	p.Motion(pagerWrap, chromeTr).Children(func() {
+	pagerWrap.Children(func() {
 		ui.Row().Key("lightbox-pager").Style(
 			s.Height(30), s.Padding(0, 12), s.Radius(15), s.Background(lbGlassBg),
 			s.BorderWidth(1), s.BorderColor(lbGlassBorder), s.Align(s.Center), s.Justify(s.Center),
@@ -279,18 +283,18 @@ func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeTr motion.Spec)
 		})
 	})
 	navTopFn := func() s.Length { return s.Px(max(float32(60), (ctrl.winSize.Get().Height-36)/2)) }
-	buildNavBtn := func(key string, sideAttr s.Attr, ic *ui.SVG, label string, delta int) {
+	buildNavBtn := func(key string, sideAttr s.Attr, ic *ui.SVG, labelFn func() string, delta int) {
 		btn := ui.ButtonBase().Key(key).Style(
 			s.Position(s.Absolute), sideAttr, s.Top(navTopFn), s.Width(36), s.Height(36), s.Radius(18),
 			s.Background(lbGlassBg), s.BorderWidth(1), s.BorderColor(lbGlassBorder),
 			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.24))),
-		).Group().Label(label)
-		p.Motion(btn, chromeTr)
-		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite, ctrl.isReduced()) })
+			chromeMotionAttr,
+		).Group().Label(labelFn)
+		btn.Children(func() { kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite, staticReduced) })
 		btn.OnClick(func() { ctrl.stepIndex(delta) })
 	}
-	buildNavBtn("lightbox-prev", s.Left(20), icons.ChevronLeft, m.LightboxPrev(), -1)
-	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, m.LightboxNext(), 1)
+	buildNavBtn("lightbox-prev", s.Left(20), icons.ChevronLeft, func() string { return locales.In(c.Locale()).LightboxPrev() }, -1)
+	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, func() string { return locales.In(c.Locale()).LightboxNext() }, 1)
 }
 
 func (a *view) buildLightboxClosingLayer(c *ui.Context, st *lightboxMotionState, scheduleFlight func()) {
@@ -366,7 +370,7 @@ func (ctrl *lightboxModalCtrl) stepIndex(delta int) {
 	if lb == nil || len(lb.Images) <= 1 {
 		return
 	}
-	ctrl.st.startSlideStep(ctrl.c, lb, delta, ctrl.winSize.Peek(), ctrl.p.RCard, ctrl.isReduced(), ctrl.v.resolveLightboxSource)
+	ctrl.st.startSlideStep(ctrl.c, lb, delta, ctrl.winSize.Peek(), ctrl.r.Peek().RCard, ctrl.isReduced(), ctrl.v.resolveLightboxSource)
 	ctrl.flyingSig.Set(false)
 	ctrl.idxSig.Set(lb.Index)
 	ctrl.resetTransform()

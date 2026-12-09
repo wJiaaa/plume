@@ -77,7 +77,7 @@ func runAutocompleteHoverScenario(t *testing.T, kind state.ComposerTriggerKind, 
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Justify(s.End)).Children(func() {
 			ui.Box().Key("mock-composer").Style(s.Width(s.Fill), s.Height(48), s.Background(p.Float)).Ref(&a.Composer.ComposerHandle)
 		})
-		v.buildComposerAutocompletePopover(p)
+		v.buildComposerAutocompletePopover()
 	}, 720, 520)
 
 	tt.Frame()

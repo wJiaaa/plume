@@ -2,17 +2,22 @@
 package composer
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/commands"
 	"plume/internal/core/commands/skills"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -24,21 +29,14 @@ import (
 const (
 	acSourceProject  = "project"
 	acSourcePersonal = "personal"
-)
-
-const (
-	acCacheTTL   = 8 * time.Second
-	acMaxFiles   = 2500
-	acMaxResults = 40
+	acCacheTTL       = 8 * time.Second
+	acMaxFiles       = 2500
+	acMaxResults     = 40
 )
 
 func isCommandTokenRune(r rune) bool {
-	return (r >= 'a' && r <= 'z') ||
-		(r >= 'A' && r <= 'Z') ||
-		(r >= '0' && r <= '9') ||
-		r == ':' || r == '_' || r == '-'
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == ':' || r == '_' || r == '-'
 }
-
 func isAutocompleteBreakRune(r rune) bool {
 	return unicode.IsSpace(r) || r == richtext.ObjectReplacement
 }
@@ -50,14 +48,9 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 	if cursorRunes < 0 || cursorRunes > len(runes) {
 		cursorRunes = len(runes)
 	}
-	if cursorRunes == 0 {
+	if cursorRunes == 0 || (cursorRunes < len(runes) && !isAutocompleteBreakRune(runes[cursorRunes])) {
 		return state.ComposerTrigger{}
 	}
-	// 光标紧贴后续非空白且非内联芯片字符时不弹补全，避免在词中编辑时误弹。
-	if cursorRunes < len(runes) && !isAutocompleteBreakRune(runes[cursorRunes]) {
-		return state.ComposerTrigger{}
-	}
-
 	backticks := 0
 	for i := 0; i < cursorRunes; i++ {
 		if runes[i] == '`' {
@@ -65,7 +58,6 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 		}
 	}
 	inInlineCode := backticks%2 == 1
-
 	// 1. 行首（允许前导空白）的 / 命令：反引号行内代码中不触发，/ 后仅允许 [a-zA-Z0-9:_-]。
 	leading := 0
 	for leading < cursorRunes && unicode.IsSpace(runes[leading]) {
@@ -80,15 +72,9 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 			}
 		}
 		if valid {
-			return state.ComposerTrigger{
-				Kind:      state.TriggerSlash,
-				StartRune: leading,
-				EndRune:   cursorRunes,
-				Query:     string(runes[leading+1 : cursorRunes]),
-			}
+			return state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: leading, EndRune: cursorRunes, Query: string(runes[leading+1 : cursorRunes])}
 		}
 	}
-
 	// 2. 光标所在词元开头的 @ 或 $（其前必须是行首、空白或内联芯片，避免 email 等误触发；行内代码中不触发 $）。
 	wordStart := cursorRunes
 	for wordStart > 0 && !isAutocompleteBreakRune(runes[wordStart-1]) {
@@ -101,12 +87,7 @@ func ParseComposerTrigger(text string, cursorRunes int) state.ComposerTrigger {
 			if ch == '$' {
 				kind = state.TriggerDollar
 			}
-			return state.ComposerTrigger{
-				Kind:      kind,
-				StartRune: wordStart,
-				EndRune:   cursorRunes,
-				Query:     string(runes[wordStart+1 : cursorRunes]),
-			}
+			return state.ComposerTrigger{Kind: kind, StartRune: wordStart, EndRune: cursorRunes, Query: string(runes[wordStart+1 : cursorRunes])}
 		}
 	}
 	return state.ComposerTrigger{}
@@ -145,18 +126,10 @@ func (a *view) invalidateAutocompleteCaches() {
 		if ac == nil {
 			return
 		}
-		ac.FileCacheKey = ""
-		ac.FileCacheAt = time.Time{}
-		ac.FileCacheLoading = false
+		ac.FileCacheKey, ac.FileCacheAt, ac.FileCacheLoading, ac.Files = "", time.Time{}, false, nil
+		ac.ExtCacheKey, ac.ExtCacheAt, ac.ExtCacheLoading, ac.Commands, ac.Skills, ac.CachedItemsValid = "", time.Time{}, false, nil, nil, false
 		ac.FileCacheGen++
-		ac.Files = nil
-		ac.ExtCacheKey = ""
-		ac.ExtCacheAt = time.Time{}
-		ac.ExtCacheLoading = false
 		ac.ExtCacheGen++
-		ac.Commands = nil
-		ac.Skills = nil
-		ac.CachedItemsValid = false
 	}
 	resetAc(&a.Composer.Ac)
 	for _, cp := range a.VisiblePanes() {
@@ -170,24 +143,18 @@ func (a *view) invalidateAutocompleteCaches() {
 		}
 	}
 }
-
 func acSourceLabel(m locales.Messages, sourceKind string) string {
 	if sourceKind == acSourceProject {
 		return m.SidebarSectionProjects()
 	}
 	return m.AcSourcePersonal()
 }
-
 func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedSig uint64) {
-	sessionsSig = 14695981039346656037
-	sid := pc.sid()
+	sessionsSig, sid := uint64(14695981039346656037), pc.sid()
 	for _, s := range a.Sessions {
-		if s.Archived || s.ID == sid {
-			continue
+		if !s.Archived && s.ID != sid {
+			sessionsSig = kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(sessionsSig, s.ID), s.Title), uint64(s.UpdatedAt))
 		}
-		sessionsSig = kit.FnvMixString(sessionsSig, s.ID)
-		sessionsSig = kit.FnvMixString(sessionsSig, s.Title)
-		sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(s.UpdatedAt))
 	}
 	if reg := a.RT.Plugins; reg != nil {
 		sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(len(reg.MentionContributors())))
@@ -199,62 +166,72 @@ func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedS
 	}
 	return sessionsSig, touchedSig
 }
-
-// appendPluginMentionItems 接入内置插件 MentionItems 扩展槽（Plugins 为空或无贡献时零开销）。
 func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, query string, out []state.AcItem) []state.AcItem {
 	if a.RT == nil || a.RT.Plugins == nil {
 		return out
 	}
-	reg := a.RT.Plugins
-	mentions := reg.MentionItems(stateplugins.MentionQuery{
-		PaneID:    pc.cp.ID,
-		SessionID: pc.sid(),
-		CWD:       pc.cwd(),
-		Query:     query,
-	}, m)
-	if len(mentions) == 0 {
-		return out
-	}
+	mentions := a.RT.Plugins.MentionItems(stateplugins.MentionQuery{PaneID: pc.cp.ID, SessionID: pc.sid(), CWD: pc.cwd(), Query: query}, m)
 	for _, item := range mentions {
 		if query != "" {
-			if _, ok := acMatchScore(query, item.Title); !ok {
-				if _, ok2 := acMatchScore(query, item.InsertText); !ok2 {
-					if _, ok3 := acMatchScore(query, item.Subtitle); !ok3 {
-						continue
+			_, ok1 := acMatchScore(query, item.Title)
+			_, ok2 := acMatchScore(query, item.InsertText)
+			_, ok3 := acMatchScore(query, item.Subtitle)
+			if !ok1 && !ok2 && !ok3 {
+				continue
+			}
+		}
+		group, ic := cmp.Or(item.Category, m.CmdKGroupAction()), item.Icon
+		if ic == nil {
+			ic = icons.Sparkles
+		}
+		out = append(out, state.AcItem{Id: "mention-" + item.ID, GroupKey: "plugin-mention-" + group, Group: group, Kind: state.AcKindSkill, Title: item.Title, Subtitle: item.Subtitle, Insert: item.InsertText, Icon: ic})
+	}
+	return out
+}
+func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
+	targetSID := cmp.Or(sessionID, a.CurrentID)
+	model, hasModel := a.contextTargetModel(targetSID)
+	all := kit.SlashCommandEntries(m, disk)
+	if hasModel && !enginecaps.SupportsCompact(model) {
+		all = slices.DeleteFunc(all, func(e commands.Entry) bool {
+			return e.Action == commands.ActionCompact || strings.EqualFold(strings.TrimSpace(e.Name), "compact")
+		})
+	}
+	if a.RT != nil && a.RT.Plugins != nil {
+		if extra := a.RT.Plugins.SlashCommands(m); len(extra) > 0 {
+			seen := make(map[string]struct{}, len(all))
+			for _, e := range all {
+				seen[strings.ToLower(strings.TrimSpace(e.Name))] = struct{}{}
+			}
+			for _, e := range extra {
+				if key := strings.ToLower(strings.TrimSpace(e.Name)); key != "" {
+					if _, dup := seen[key]; !dup {
+						seen[key], all = struct{}{}, append(all, e)
 					}
 				}
 			}
 		}
-		group := item.Category
-		if group == "" {
-			group = m.CmdKGroupAction()
-		}
-		ic := item.Icon
-		if ic == nil {
-			ic = icons.Sparkles
-		}
-		out = append(out, state.AcItem{
-			Id:       "mention-" + item.ID,
-			GroupKey: "plugin-mention-" + group,
-			Group:    group,
-			Kind:     state.AcKindSkill,
-			Title:    item.Title,
-			Subtitle: item.Subtitle,
-			Insert:   item.InsertText,
-			Icon:     ic,
-		})
 	}
-	return out
+	if a.host.EngineSlashCommands != nil && hasModel && enginecaps.IsExternalEngine(model) {
+		cwd := ""
+		if enginecaps.SupportsCWDCommands(model) {
+			cwd = a.SessionCWD(targetSID)
+		}
+		raw := a.host.EngineSlashCommands(cmp.Or(strings.TrimSpace(model.AgentID), strings.TrimSpace(model.ProviderID)), cwd)
+		specs := make([]kit.EngineSlashCommandSpec, len(raw))
+		for i, e := range raw {
+			specs[i] = kit.EngineSlashCommandSpec{Name: e.Name, Description: e.Description, ArgumentHint: e.ArgumentHint}
+		}
+		all = kit.MergeEngineSlashCommands(all, model.Provider, specs)
+	}
+	return all
 }
-
 func (a *view) mcpManager() *mcp.Manager {
 	if a.RT == nil || a.RT.ExtBundle == nil {
 		return nil
 	}
 	return a.RT.ExtBundle.MCP
 }
-
-// mcpPromptsSignature 计算当前已连接 MCP 服务器 prompt 列表的内容签名，用于斜杠补全缓存失效判定。
 func (a *view) mcpPromptsSignature(kind state.ComposerTriggerKind) uint64 {
 	if kind != state.TriggerSlash {
 		return 0
@@ -269,9 +246,7 @@ func (a *view) mcpPromptsSignature(kind state.ComposerTriggerKind) uint64 {
 	}
 	var sig uint64 = 14695981039346656037
 	for _, pc := range prompts {
-		sig = kit.FnvMixString(sig, pc.CommandName)
-		sig = kit.FnvMixString(sig, pc.ServerName)
-		sig = kit.FnvMixString(sig, pc.Template.Description)
+		sig = kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(sig, pc.CommandName), pc.ServerName), pc.Template.Description)
 	}
 	return sig
 }
@@ -387,12 +362,39 @@ func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []stat
 		if sk.Scope == skills.SkillScopeWorkspace {
 			srcKind = acSourceProject
 		}
-		out = append(out, state.LocalSkill{
-			Name:        sk.Name,
-			Description: sk.Description,
-			Path:        sk.Path,
-			SourceKind:  srcKind,
-		})
+		out = append(out, state.LocalSkill{Name: sk.Name, Description: sk.Description, Path: sk.Path, SourceKind: srcKind})
 	}
 	return out
+}
+func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
+	scroll := ac.EnsureScroll()
+	if ac.Trigger.Kind == state.TriggerSlash {
+		viewH := cmp.Or(ac.MenuViewH, float32(290))
+		compact := ac.MenuWidth > 0 && ac.MenuWidth < kit.CommandMenuCompactBreakpoint
+		scroll.ScrollTo(0, kit.CommandMenuActiveScrollY(ac.SlashCommandMenuItems(nil), ac.Active, ac.Trigger.Query == "", compact, locales.In(i18n.Locale()).AcGroupCommands(), viewH, scroll.Y()))
+		return
+	}
+	const estRowH float32 = 34
+	viewH := float32(224)
+	if ac.Trigger.Kind == state.TriggerDollar {
+		viewH = 270
+	}
+	if y, top := scroll.Y(), float32(ac.Active)*estRowH; top < y {
+		scroll.ScrollTo(0, top)
+	} else if bot := top + estRowH; bot > y+viewH {
+		scroll.ScrollTo(0, max(float32(0), bot-viewH))
+	}
+}
+func acEmptyText(m locales.Messages, kind state.ComposerTriggerKind, loading bool) string {
+	switch kind {
+	case state.TriggerSlash:
+		return m.AcEmptyCommands()
+	case state.TriggerDollar:
+		return m.AcEmptySkills()
+	case state.TriggerAt:
+		if loading {
+			return m.AcScanningWorkspace()
+		}
+	}
+	return m.AcEmptyRefs()
 }

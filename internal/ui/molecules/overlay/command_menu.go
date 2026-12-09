@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -59,6 +58,7 @@ type CommandMenuSpec struct {
 	ShowGroups   bool
 	Items        []CommandMenuItem
 	Active       int
+	ActiveFunc   func() int // 可选响应式当前高亮下标，避免键盘上下移动触发整表重建
 	ScrollState  *ui.ScrollState
 	PointerGate  *PointerHoverGate // 可选持久键鼠防抢焦门控；未传时由组件挂载作用域自动创建
 	HandleEscape bool
@@ -124,71 +124,78 @@ func CommandMenuActiveScrollY(items []CommandMenuItem, active int, showGroups, c
 	return curY
 }
 
-// CommandMenu 渲染锚定于输入框上方的原生命令补全菜单。
-func CommandMenu(p theme.Palette, spec CommandMenuSpec) {
+// CommandMenu 渲染锚定于输入框上方的原生命令补全菜单（窗口缩放仅在断点切换布局，绝不随 1px 重建 Popover）。
+func CommandMenu(spec CommandMenuSpec) {
+	r := theme.Reader()
 	winSize := ui.Current().Size()
 	gate := spec.PointerGate
 	if gate == nil {
 		gate = NewPointerHoverGate()
 	}
-	ui.Dynamic(func() {
-		winW := winSize.Get().Width
-		availW := max(float32(160), winW-PopoverEdgeMargin*2)
-		width := min(cmp.Or(spec.Width, CommandMenuDefaultWidth), availW)
-		maxH := cmp.Or(spec.MaxHeight, CommandMenuMaxHeight)
-		label := cmp.Or(spec.Label, spec.HeaderTitle)
-		compactTwoLine := width < CommandMenuCompactBreakpoint
+	wantW := cmp.Or(spec.Width, CommandMenuDefaultWidth)
+	maxH := cmp.Or(spec.MaxHeight, CommandMenuMaxHeight)
+	label := cmp.Or(spec.Label, spec.HeaderTitle)
+	widthMemo := ui.NewMemo(func() float32 {
+		availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
+		return min(wantW, availW)
+	})
+	compactMemo := ui.NewMemo(func() bool { return widthMemo.Get() < CommandMenuCompactBreakpoint })
+	showEscMemo := ui.NewMemo(func() bool { return widthMemo.Get() >= commandMenuEscMinW })
 
-		var footerFn func()
-		if spec.FooterHints != "" {
-			footerFn = func() { renderCommandMenuFooter(p, spec.Key, spec.FooterHints, width) }
-		}
-		Popover(p, PopoverSpec{
-			Key:            spec.Key,
-			Anchor:         spec.Anchor,
-			Column:         spec.Column,
-			Placement:      PlacementTop,
-			Align:          AlignStart,
-			Surface:        SurfaceMenu,
-			Width:          width,
-			MaxHeight:      maxH,
-			Role:           ui.RoleMenu,
-			Label:          label,
-			ScrollState:    spec.ScrollState,
-			ScrollEdgeFade: true,
-			NoExit:         true,
-			HandleEscape:   spec.HandleEscape,
-			OnClose:        spec.OnClose,
-			OnCard: func(card ui.Element) {
-				card.OnPointerMove(func(lx, ly float32) { gate.ObserveMove(card, lx, ly) })
-				if spec.OnCard != nil {
-					spec.OnCard(card)
-				}
-			},
-			Header: func() { renderCommandMenuHeader(p, spec) },
-			Footer: footerFn,
-			Body:   func(ui.Element) { renderCommandMenuBody(p, spec, gate, width, compactTwoLine) },
-		})
+	var footerFn func()
+	if spec.FooterHints != "" {
+		footerFn = func() { renderCommandMenuFooter(r, spec.Key, spec.FooterHints, showEscMemo) }
+	}
+	Popover(PopoverSpec{
+		Key:            spec.Key,
+		Anchor:         spec.Anchor,
+		Column:         spec.Column,
+		Placement:      PlacementTop,
+		Align:          AlignStart,
+		Surface:        SurfaceMenu,
+		Width:          wantW,
+		MaxHeight:      maxH,
+		Role:           ui.RoleMenu,
+		Label:          label,
+		ScrollState:    spec.ScrollState,
+		ScrollEdgeFade: true,
+		NoExit:         true,
+		HandleEscape:   spec.HandleEscape,
+		OnClose:        spec.OnClose,
+		OnCard: func(card ui.Element) {
+			card.OnPointerMove(func(lx, ly float32) { gate.ObserveMove(card, lx, ly) })
+			if spec.OnCard != nil {
+				spec.OnCard(card)
+			}
+		},
+		Header: func() { renderCommandMenuHeader(r, spec) },
+		Footer: footerFn,
+		Body: func(ui.Element) {
+			ui.DynamicOn(compactMemo.Get, func(compactTwoLine bool) {
+				renderCommandMenuBody(r, spec, gate, widthMemo, compactTwoLine)
+			})
+		},
 	})
 }
 
-func renderCommandMenuHeader(p theme.Palette, spec CommandMenuSpec) {
+func renderCommandMenuHeader(r ui.Reader[theme.Palette], spec CommandMenuSpec) {
 	ui.Row().Key(spec.Key+"-hdr").Style(
 		s.Width(s.Fill), s.Padding(7, 14, 7, 14), s.Align(s.Center), s.Gap(8),
 	).Children(func() {
 		if spec.HeaderTitle != "" {
 			ui.Text(spec.HeaderTitle).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(p.InkMuted), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
 			)
 		}
 		if spec.Query != "" {
 			ui.Box().Key(spec.Key+"-query").Style(
-				s.Padding(1, 6), s.Radius(p.RXS), s.Background(p.AccentDim), s.NoShrink(true),
+				s.Padding(1, 6), s.NoShrink(true),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RXS), s.Background(cur.AccentDim)) }),
 			).Children(func() {
 				ui.Text("/"+spec.Query).Style(
 					s.Font("monospace"), s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
-					s.TextColor(p.Accent), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.SingleLine(true),
 				)
 			})
 		}
@@ -196,16 +203,17 @@ func renderCommandMenuHeader(p theme.Palette, spec CommandMenuSpec) {
 		if len(spec.Items) > 0 {
 			ui.Text(strconv.Itoa(len(spec.Items))).Style(
 				s.Font("monospace"), s.FontFeatures("tnum"),
-				s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true),
+				s.FontSize(theme.FontMicro), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.NoShrink(true),
 			)
 		}
 	})
 }
 
-func renderCommandMenuFooter(p theme.Palette, key, hints string, width float32) {
-	bg := p.Ink.Alpha(theme.Lerp(0.02, 0.03, p.DarkMix))
+func renderCommandMenuFooter(r ui.Reader[theme.Palette], key, hints string, showEsc *ui.Memo[bool]) {
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(key+"-ftr").Style(
-		s.Width(s.Fill), s.Height(28), s.Padding(0, 14), s.Background(bg),
+		s.Width(s.Fill), s.Height(28), s.Padding(0, 14),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(theme.Lerp(0.02, 0.03, cur.DarkMix)) })),
 		s.Align(s.Center), s.Gap(12),
 	).Children(func() {
 		for _, raw := range strings.Split(hints, " · ") {
@@ -216,7 +224,7 @@ func renderCommandMenuFooter(p theme.Palette, key, hints string, width float32) 
 			keys, act, ok := strings.Cut(seg, " ")
 			act = strings.TrimSpace(act)
 			if !ok || keys == "" || act == "" {
-				ui.Text(seg).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(seg).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 				continue
 			}
 			ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
@@ -229,169 +237,23 @@ func renderCommandMenuFooter(p theme.Palette, key, hints string, width float32) 
 						if k == "Enter" {
 							k = "↵"
 						}
-						renderCommandMenuKeycap(p, k)
+						renderCommandMenuKeycap(r, k)
 					}
 				})
-				ui.Text(act).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(act).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			})
 		}
 		ui.Spacer()
-		if width >= commandMenuEscMinW {
-			renderCommandMenuKeycap(p, "Esc")
-		}
+		ui.Show(showEsc, func() { renderCommandMenuKeycap(r, "Esc") })
 	})
 }
 
-func renderCommandMenuKeycap(p theme.Palette, label string) {
+func renderCommandMenuKeycap(r ui.Reader[theme.Palette], label string) {
 	ui.Box().Style(
-		s.Height(17), s.Padding(0, 5), s.Radius(4), s.Background(p.Float),
-		s.BorderWidth(1), s.BorderColor(p.LineFloat),
+		s.Height(17), s.Padding(0, 5), s.Radius(4), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Float), s.BorderColor(cur.LineFloat)) }),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	).Children(func() {
-		ui.Text(label).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(p.InkMuted), s.SingleLine(true))
+		ui.Text(label).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
 	})
-}
-
-func renderCommandMenuBody(p theme.Palette, spec CommandMenuSpec, gate *PointerHoverGate, width float32, compactTwoLine bool) {
-	if len(spec.Items) == 0 {
-		MenuEmpty(p, spec.EmptyText)
-		return
-	}
-	var cmdColW float32
-	if !compactTwoLine {
-		cmdColW = measureCommandMenuColW(spec.Items, width)
-	}
-	lastNotified := spec.Active
-	notifyHover := func(hoverIdx int) {
-		if spec.OnHover == nil || hoverIdx == lastNotified {
-			return
-		}
-		lastNotified = hoverIdx
-		spec.OnHover(hoverIdx)
-	}
-	lastGroupKey := ""
-	for i, item := range spec.Items {
-		var showDiv, showLbl bool
-		lastGroupKey, showDiv, showLbl = commandMenuGroupHeader(spec.ShowGroups, i, item, lastGroupKey, spec.HeaderTitle)
-		if showDiv {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(5, 8, 3, 8), s.Background(p.LineSoft))
-		}
-		if showLbl {
-			ui.Row().Key(spec.Key+"-grp-"+lastGroupKey).Style(s.Width(s.Fill), s.Height(commandMenuGroupRowH), s.Padding(0, 10), s.Align(s.Center)).Children(func() {
-				ui.Text(item.Group).Style(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
-			})
-		}
-		renderCommandMenuRow(p, spec, i, item, cmdColW, compactTwoLine, gate, notifyHover)
-	}
-}
-func measureCommandMenuColW(items []CommandMenuItem, width float32) float32 {
-	maxCol := max(commandMenuMinColW, min(commandMenuMaxColW, width*commandMenuColMaxFrac))
-	cmdStyle, argStyle := s.Of(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium)), s.Of(s.Font("monospace"), s.FontSize(theme.FontLabel))
-	var widest float32
-	for _, it := range items {
-		w := ui.ShapeText(it.Prefix+it.Name, cmdStyle, 0).Width
-		if it.ArgHint != "" {
-			w += ui.ShapeText(" "+it.ArgHint, argStyle, 0).Width
-		}
-		widest = max(widest, w)
-	}
-	return min(max(widest+8, commandMenuMinColW), maxCol)
-}
-func renderCommandMenuSpans(p theme.Palette, item CommandMenuItem, active bool, extra ...s.Attr) {
-	prefixCol := p.InkFaint
-	if active {
-		prefixCol = p.Accent
-	}
-	mono := func(text string, col s.Color) {
-		ui.Text(text).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(col))
-	}
-	ui.RichText(func() {
-		if item.Prefix != "" {
-			mono(item.Prefix, prefixCol)
-		}
-		if colon := strings.LastIndexByte(item.Name, ':'); colon >= 0 {
-			mono(item.Name[:colon+1], p.InkMuted)
-			if tail := item.Name[colon+1:]; tail != "" {
-				mono(tail, p.Ink)
-			}
-		} else if item.Name != "" {
-			mono(item.Name, p.Ink)
-		}
-		if item.ArgHint != "" {
-			ui.Text(" "+item.ArgHint).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
-		}
-	}).Style(append([]s.Attr{s.SingleLine(true), s.Ellipsis("…")}, extra...)...)
-}
-func renderCommandMenuRow(p theme.Palette, spec CommandMenuSpec, idx int, item CommandMenuItem, cmdColW float32, compactTwoLine bool, gate *PointerHoverGate, notifyHover func(int)) {
-	rowKey, label := cmp.Or(item.Key, spec.Key+"-item-"+strconv.Itoa(idx)), cmp.Or(item.Title, item.Prefix+item.Name)
-	rowH, active, bg := CommandMenuSingleRowH, idx == spec.Active, s.Transparent
-	if compactTwoLine {
-		rowH = CommandMenuTwoLineRowH
-	}
-	if active {
-		bg = p.CardHover
-	}
-	// 键盘上下切项不加背景色过渡，保证焦点高亮零延迟跟手。
-	row := ui.ButtonBase().Key(rowKey).Style(
-		s.Width(s.Fill), s.Height(rowH), s.Padding(0, 10), s.Radius(PopoverRowRadius(p)),
-		s.Cursor(s.CursorPointer), s.Background(bg), s.Pressed(s.Background(p.Elevated)),
-	).Role(ui.RoleMenuItem).Label(label)
-	if spec.OnHover != nil {
-		hoverIdx := idx
-		row.OnHover(func(in bool) {
-			if in && gate.CanHoverSelect() {
-				notifyHover(hoverIdx)
-			}
-		})
-		row.OnPointerMove(func(lx, ly float32) {
-			if gate.OnPointerMove(row, lx, ly) {
-				notifyHover(hoverIdx)
-			}
-		})
-	}
-	ic, iconCol, descCol := cmp.Or(item.Icon, icons.Terminal), p.IconMuted, p.InkFaint
-	if active {
-		iconCol, descCol = p.Accent, p.InkMuted
-	}
-	row.Children(func() {
-		if !compactTwoLine {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Box().Style(s.Width(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
-				})
-				ui.Box().Style(s.Width(cmdColW), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Start)).Children(func() {
-					renderCommandMenuSpans(p, item, active, s.Width(s.Fill))
-				})
-				if item.Description != "" {
-					ui.Text(item.Description).Style(s.FontSize(theme.FontCaption), s.TextColor(descCol), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-				} else {
-					ui.Spacer()
-				}
-				if item.Source != "" {
-					ui.Text(item.Source).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-				}
-			})
-			return
-		}
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center), s.Gap(2)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Box().Style(s.Width(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(iconCol))
-				})
-				renderCommandMenuSpans(p, item, active, s.Grow(1), s.MinWidth(0))
-				if item.Source != "" {
-					ui.Text(item.Source).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-				}
-			})
-			if item.Description != "" {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(0, 0, 0, 24)).Children(func() {
-					ui.Text(item.Description).Style(s.FontSize(theme.FontLabel), s.TextColor(descCol), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill))
-				})
-			}
-		})
-	})
-	if spec.OnSelect != nil {
-		selectIdx := idx
-		row.OnClick(func() { spec.OnSelect(selectIdx) })
-	}
 }

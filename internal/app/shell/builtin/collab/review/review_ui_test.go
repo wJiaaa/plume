@@ -339,7 +339,7 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 			ui.Column().Key("brief-card-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
 			).Children(func() {
-				h.plugin.BuildToolCard(pal, m, req)
+				h.plugin.BuildToolCard(m, req)
 			})
 		})
 	}, 620, 320)
@@ -420,8 +420,8 @@ func TestReviewBriefCardRenderPreviewCallbackAndDualThemes(t *testing.T) {
 		pal.Reduced = true
 		m := locales.In("zh-Hans")
 		ui.Column().Key("brief-states-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-			h.plugin.BuildToolCard(pal, m, pendingReq)
-			h.plugin.BuildToolCard(pal, m, errReq)
+			h.plugin.BuildToolCard(m, pendingReq)
+			h.plugin.BuildToolCard(m, errReq)
 		})
 	}, 620, 320)
 	stateTester.SetLocale("zh-Hans")
@@ -455,7 +455,7 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 			ui.Column().Key("settings-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(pal.Shell),
 			).Children(func() {
-				h.plugin.BuildSettingsBody(pal, m)
+				h.plugin.BuildSettingsBody(m)
 			})
 		})
 	}, 640, 220)

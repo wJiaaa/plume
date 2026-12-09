@@ -53,7 +53,7 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
-			BuildTrigger(p, st, TriggerSpec{
+			BuildTrigger(st, TriggerSpec{
 				Key:                "test-model-trigger",
 				Label:              "记忆整理模型",
 				SelectedFunc:       selectedSig.Get,
@@ -62,7 +62,7 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 				Width:              220,
 			})
 		})
-		BuildPopover(p, st, Spec{
+		BuildPopover(st, Spec{
 			Key:                "test-model-popover",
 			Label:              "记忆整理模型",
 			SelectedFunc:       selectedSig.Get,
@@ -175,7 +175,7 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
-			BuildTrigger(p, st, TriggerSpec{
+			BuildTrigger(st, TriggerSpec{
 				Key:                "kb-model-trigger",
 				Label:              "默认模型",
 				SelectedFunc:       selectedSig.Get,
@@ -184,7 +184,7 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 				Width:              220,
 			})
 		})
-		BuildPopover(p, st, Spec{
+		BuildPopover(st, Spec{
 			Key:                "kb-model-popover",
 			Label:              "默认模型",
 			SelectedFunc:       selectedSig.Get,
@@ -272,7 +272,7 @@ func TestModelPickerCompactAndDynamicOptionsWithOrphan(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
-			BuildTrigger(p, st, TriggerSpec{
+			BuildTrigger(st, TriggerSpec{
 				Key:                "dyn-model-trigger",
 				Label:              "动态模型",
 				SelectedFunc:       selectedSig.Get,
@@ -281,7 +281,7 @@ func TestModelPickerCompactAndDynamicOptionsWithOrphan(t *testing.T) {
 				Width:              220,
 			})
 		})
-		BuildPopover(p, st, Spec{
+		BuildPopover(st, Spec{
 			Key:                "dyn-model-popover",
 			Label:              "动态模型",
 			SelectedFunc:       selectedSig.Get,

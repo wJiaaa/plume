@@ -167,12 +167,17 @@ func BuildTabSlideLayout(
 		return 0
 	}
 
+	r := theme.Reader()
+	isReduced := func() bool {
+		return reduced || r.Peek().Reduced
+	}
+
 	stepFrame := func(now time.Time) bool {
 		if !st.leavingActive {
 			return false
 		}
 		slideW := currentSlideW()
-		if reduced || slideW <= 0 {
+		if isReduced() || slideW <= 0 {
 			st.clearTransition()
 			inTxSig.Set(0)
 			outTxSig.Set(0)
@@ -218,9 +223,14 @@ func BuildTabSlideLayout(
 	})
 
 	if activeTabSig != nil {
+		firstWatch := true
 		ui.Watch(activeTabSig.Get, func(next, _ stateext.HubTab) {
+			if firstWatch {
+				firstWatch = false
+				return
+			}
 			slideW := currentSlideW()
-			st.syncTarget(next, slideW, reduced, time.Time{})
+			st.syncTarget(next, slideW, isReduced(), time.Time{})
 			if st.leavingActive {
 				pairSig.Set(tabSlidePair{current: st.current, leaving: st.leaving, active: true})
 				outTxSig.Set(st.leavingStartTx)

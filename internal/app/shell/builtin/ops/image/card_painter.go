@@ -267,7 +267,7 @@ func lerpF64(a, b, t float64) float64 {
 // 底层淡点阵（42% ink，0.85px 半径）随两团柔边光斑 3.2s 交替漂移；
 // 上层亮点阵（70% ink，1.15px 半径）随 135° 斜向光带 2.4s 从左上扫向右下；
 // reduced 模式下停留在静态参考帧且零重绘。
-func drawDotMatrixCanvas(painter *ui.Painter, r ui.Rect, pal theme.Palette, radius float32, reduced bool) {
+func drawDotMatrixCanvas(painter *ui.Painter, r ui.Rect, radius float32, pal theme.Palette, reduced bool) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
@@ -334,7 +334,7 @@ func drawDotMatrixCanvas(painter *ui.Painter, r ui.Rect, pal theme.Palette, radi
 }
 
 // drawCardFlashOutline 在画布外缘绘制 4px 单次淡入淡出轮廓光圈，不改变任何布局尺寸避免抖动。
-func drawCardFlashOutline(painter *ui.Painter, r ui.Rect, pal theme.Palette, radius float32, elapsedMs float64, reduced bool) {
+func drawCardFlashOutline(painter *ui.Painter, r ui.Rect, radius float32, pal theme.Palette, elapsedMs float64, reduced bool) {
 	if reduced || elapsedMs < 0 || elapsedMs > cardFlashDelayMs+cardFlashDurMs {
 		return
 	}

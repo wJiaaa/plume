@@ -34,10 +34,11 @@ func (p *stubRowStylePlugin) Manifest() stateplugins.BuiltinManifest {
 func (p *stubRowStylePlugin) Activate(stateplugins.HostContext) error { p.enabled = true; return nil }
 func (p *stubRowStylePlugin) Deactivate(context.Context) error        { p.enabled = false; return nil }
 
-func (p *stubRowStylePlugin) DecorateSidebarRow(req stateplugins.SidebarRowStyleReq, pal theme.Palette, _ locales.Messages) stateplugins.SidebarRowDecoration {
+func (p *stubRowStylePlugin) DecorateSidebarRow(req stateplugins.SidebarRowStyleReq, _ locales.Messages) stateplugins.SidebarRowDecoration {
 	if !p.enabled {
 		return stateplugins.SidebarRowDecoration{}
 	}
+	pal := theme.Peek()
 	switch req.Status {
 	case stateplugins.SidebarRowRunning:
 		return stateplugins.SidebarRowDecoration{
@@ -56,7 +57,7 @@ func (p *stubRowStylePlugin) DecorateSidebarRow(req stateplugins.SidebarRowStyle
 				BorderColor: pal.Accent.Alpha(0.48),
 				Mono:        true,
 			},
-			TrailingWidget: func(_ theme.Palette, _ bool) {
+			TrailingWidget: func(_ bool) {
 				p.trailingHits++
 				ui.Box().Key("test-trailing-"+req.SessionID).Style(s.Width(14), s.Height(14), s.NoShrink(true))
 			},
@@ -124,8 +125,10 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 	}
 	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
-		ui.Box().Style(s.Width(280), s.Height(320), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-run", "s-done", "s-idle"}, false, now, pal)
+		theme.With(pal, func() {
+			ui.Box().Style(s.Width(280), s.Height(320), s.Padding(8)).Children(func() {
+				BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-run", "s-done", "s-idle"}, false, now)
+			})
 		})
 	}, 320, 360)
 	tester.SetLocale("zh-Hans")

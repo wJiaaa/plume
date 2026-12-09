@@ -25,7 +25,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // LocalInspectInfo 转发 marketops.LocalInspectInfo，供 shell 装配 InspectLocalDir 而不越界直引 marketops。
@@ -379,12 +378,12 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 		notifyDomains(s, kit.DomainSettings, kit.DomainOverlays)
 		notify()
 	}
-	h.BuildPluginInlineSettings = func(pluginID string, pal theme.Palette) bool {
+	h.BuildPluginInlineSettings = func(pluginID string) bool {
 		if s.RT == nil || s.RT.Plugins == nil {
 			return false
 		}
 		if sc := s.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
-			sc.BuildSettingsBody(pal, locales.In(currentUILocale()))
+			sc.BuildSettingsBody(locales.In(currentUILocale()))
 			return true
 		}
 		return false

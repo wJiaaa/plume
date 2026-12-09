@@ -45,7 +45,7 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildElicitationCard(p, st, ElicitationHost{
+		BuildElicitationCard(st, ElicitationHost{
 			Reduced: true,
 			OnAnswer: func(_ mcp.ElicitContext, ans mcp.ElicitAnswer) error {
 				gotAnswers = append(gotAnswers, ans)
@@ -173,9 +173,9 @@ func TestPendingHooksBannerAndWorktreeIsolatedApproval(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			BuildPendingHooksBanner(p, st, host)
+			BuildPendingHooksBanner(st, host)
 		})
-		BuildPendingHooksDialog(p, st, host)
+		BuildPendingHooksDialog(st, host)
 	}, 840, 760)
 
 	// 1. 输入框上方横幅准确显示「该项目有 2 条待审核钩子」，点击「逐条审查」弹出审查框。
@@ -256,7 +256,7 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(p, runsState, HookRunsHost{
+		BuildHookRunsModal(runsState, HookRunsHost{
 			Records:    records,
 			OnCopyText: func(text string) { copied = text },
 		})
@@ -301,7 +301,7 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 	var openedPath string
 	memTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildMemoryFileModal(p, memState, MemoryModalHost{
+		BuildMemoryFileModal(memState, MemoryModalHost{
 			OnOpenPath: func(path string) error {
 				openedPath = path
 				return nil

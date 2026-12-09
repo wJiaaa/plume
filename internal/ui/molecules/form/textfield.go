@@ -40,7 +40,8 @@ type TextFieldSpec struct {
 }
 
 // TextField 渲染统一视觉与交互契约的单行输入框，返回外框容器与内部输入元素。
-func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
+func TextField(spec TextFieldSpec) (box, input ui.Element) {
+	r := theme.Reader()
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightDefault
@@ -52,10 +53,6 @@ func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
 	padX := spec.PadX
 	if padX <= 0 {
 		padX = theme.Space8
-	}
-	radius := spec.Radius
-	if radius <= 0 {
-		radius = p.RBtn
 	}
 	boxKey := spec.BoxKey
 	if boxKey == "" {
@@ -78,15 +75,6 @@ func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
 		val = ui.NewSignal("")
 	}
 
-	bg := p.Input
-	border := p.Line
-	if spec.CardBg {
-		bg = p.Card
-		border = p.LineSoft
-	}
-	if spec.Invalid {
-		border = p.Danger
-	}
 	bw := spec.BorderWidth
 	if bw <= 0 {
 		bw = 1
@@ -97,32 +85,48 @@ func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
 		s.Height(h),
 		s.Padding(0, padX),
 		s.Gap(theme.Space6),
-		s.Radius(radius),
-		s.Background(bg),
 		s.BorderWidth(bw),
-		s.BorderColor(border),
 		s.Align(s.Center),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			rad := spec.Radius
+			if rad <= 0 {
+				rad = cur.RBtn
+			}
+			bg, border := cur.Input, cur.Line
+			if spec.CardBg {
+				bg, border = cur.Card, cur.LineSoft
+			}
+			if spec.Invalid {
+				border = cur.Danger
+			}
+			base := []s.Attr{
+				s.Radius(rad), s.Background(bg), s.BorderColor(border),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			}
+			if !spec.Disabled && !spec.Invalid {
+				focusBorder := cur.InkFaint.Alpha(0.55)
+				base = append(base, s.Hover(s.BorderColor(focusBorder)))
+				if spec.FocusAccent {
+					focusAttrs := []s.Attr{s.BorderColor(cur.Accent.Alpha(0.75))}
+					if spec.BorderWidth <= 0 {
+						focusAttrs = append(focusAttrs, s.BorderWidth(1.5))
+					}
+					base = append(base, s.FocusWithin(focusAttrs...))
+				} else {
+					base = append(base, s.FocusWithin(s.BorderColor(focusBorder)))
+				}
+			}
+			return s.Of(base...)
+		}),
 	}
 	if spec.Disabled {
 		boxAttrs = append(boxAttrs, s.Opacity(0.50))
-	} else if !spec.Invalid {
-		boxAttrs = append(boxAttrs, s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))))
-		if spec.FocusAccent {
-			focusAttrs := []s.Attr{s.BorderColor(p.Accent.Alpha(0.75))}
-			if spec.BorderWidth <= 0 {
-				focusAttrs = append(focusAttrs, s.BorderWidth(1.5))
-			}
-			boxAttrs = append(boxAttrs, s.FocusWithin(focusAttrs...))
-		} else {
-			boxAttrs = append(boxAttrs, s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))))
-		}
 	}
 
 	box = ui.Row().Key(boxKey).Style(boxAttrs...)
 	box.Children(func() {
 		if spec.PrefixIcon != nil {
-			ui.Icon(spec.PrefixIcon).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Icon(spec.PrefixIcon).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		}
 		ti := ui.TextInputBase(val).Placeholder(spec.Placeholder)
 		if spec.OnTextKey != nil {
@@ -136,7 +140,12 @@ func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
 		}
 		input = ti.Key(spec.InputKey).
 			Label(label).
-			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(fontSize), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			Style(
+				s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+				}),
+			).
 			Disabled(spec.Disabled).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.Ref != nil {
@@ -147,13 +156,12 @@ func TextField(p theme.Palette, spec TextFieldSpec) (box, input ui.Element) {
 		}
 		if spec.Clearable && !spec.Disabled {
 			ui.Show(func() bool { return val.Get() != "" }, func() {
-				action.IconButton(p, action.IconSpec{
+				action.IconButton(action.IconSpec{
 					Key:      clearKey,
 					Icon:     icons.Close,
 					Label:    clearLabel,
 					Size:     18,
 					IconSize: 11,
-					Radius:   p.RSM,
 					OnClick: func() {
 						val.Set("")
 						if spec.OnChange != nil {

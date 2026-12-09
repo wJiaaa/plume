@@ -32,63 +32,60 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type (
-	pageToolbarContributor interface {
-		BuildPageToolbar(p theme.Palette, m locales.Messages, pageID string)
-	}
-	railPageToolbarContributor interface {
-		BuildRailPageToolbar(p theme.Palette, m locales.Messages, pageID string)
-	}
-	sessionToolbarContributor interface {
-		BuildSessionToolbar(p theme.Palette, m locales.Messages, sessionID string)
-	}
-)
-
-func (a *app) resolvePageToolbarFn(p theme.Palette, m locales.Messages, railPage stateplugins.RailPageContributor) func() {
+func (a *app) resolvePageToolbarFn(palRes ui.Reader[theme.Palette], railPage stateplugins.RailPageContributor) func() {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
-		return func() { turnhost.BuildExtensionsTopBar(&a.App, p) }
+		return func() { turnhost.BuildExtensionsTopBar(&a.App) }
 	}
 	if railPage == nil {
 		return nil
 	}
 	pageID := a.Overlays.ActivePluginRailPage
 	switch tc := any(railPage).(type) {
-	case pageToolbarContributor:
-		return func() { tc.BuildPageToolbar(p, m, pageID) }
-	case railPageToolbarContributor:
-		return func() { tc.BuildRailPageToolbar(p, m, pageID) }
+	case interface {
+		BuildPageToolbar(locales.Messages, string)
+	}:
+		return func() { tc.BuildPageToolbar(locales.In(ui.Untrack(ui.Current().Locale)), pageID) }
+	case interface {
+		BuildRailPageToolbar(locales.Messages, string)
+	}:
+		return func() { tc.BuildRailPageToolbar(locales.In(ui.Untrack(ui.Current().Locale)), pageID) }
 	}
 	return nil
 }
 
-func (a *app) buildMainSessionToolbar(p theme.Palette, m locales.Messages, stageW float32) {
+func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW float32) {
+	m := locales.In(ui.Untrack(ui.Current().Locale))
 	if a.RT.Plugins != nil && a.CurrentID != "" {
 		for _, plug := range a.RT.Plugins.EnabledPlugins() {
-			if tc, ok := plug.(sessionToolbarContributor); ok {
-				tc.BuildSessionToolbar(p, m, a.CurrentID)
+			if tc, ok := plug.(interface {
+				BuildSessionToolbar(locales.Messages, string)
+			}); ok {
+				tc.BuildSessionToolbar(m, a.CurrentID)
 			}
 		}
 	}
 	if a.extUI != nil && a.CurrentID != "" {
-		a.extUI.BuildSessionToolbar(p, a.CurrentID)
+		a.extUI.BuildSessionToolbar(a.CurrentID)
 	}
 	if a.CurrentID != "" && a.CurrentProject() == nil {
 		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
 			btn := ui.ButtonBase().Key("chat-ws-top-btn").Style(
-				s.Height(24), s.Padding(0, 8), s.Radius(p.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer),
-				s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)), theme.HoverAttr(p.Animating),
+				s.Height(24), s.Padding(0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+				}),
 			).Label("临时工作区").OnClick(func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) })
 			theme.AttachTooltip(btn, "临时工作区："+chatCWD+" · 点击查看文件", theme.TooltipBottom)
 			btn.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Icon(icons.FolderOpen).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.Icon), s.NoShrink(true))
-					ui.Text("临时工作区").Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
+					ui.Icon(icons.FolderOpen).Style(s.Width(12.5), s.Height(12.5), s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true))
+					ui.Text("临时工作区").Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
 				})
 			})
 		}
 	}
-	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, p, stageW, false)
-	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays, p)
+	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
+	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays)
 }
 
 // registerGlobalShortcuts 在主窗口根视图挂载时一次性声明式注册全局快捷键与插件/条件键位仲裁。
@@ -115,11 +112,15 @@ func (a *app) registerGlobalShortcuts() {
 		ui.Shortcut(mods, key, func() { runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, kind) }) })
 	}
 
-	ui.Dynamic(func() {
-		a.watchDomains(kit.DomainPlugins, kit.DomainOverlays, kit.DomainLayout)
-		if !modalOpen() && a.Overlays.ActivePluginRailPage == "" && a.RT != nil && a.RT.Plugins != nil {
-			a.RT.Plugins.HandleGlobalShortcut(a.ActiveSessionID())
-		}
+	ui.Show(func() bool {
+		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
+		return !modalOpen() && a.Overlays.ActivePluginRailPage == ""
+	}, func() {
+		ui.DynamicOn(a.Signals.Signal(kit.DomainPlugins).Get, func(uint64) {
+			if a.RT != nil && a.RT.Plugins != nil {
+				a.RT.Plugins.HandleGlobalShortcut(a.ActiveSessionID())
+			}
+		})
 	})
 
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.triggerCmdKShortcut)

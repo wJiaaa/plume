@@ -72,16 +72,20 @@ func (a *view) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) bool {
 // buildPanelTabEdgeFades 在不透明顶栏的横向滚动标签条左右两端绘制纯 GPU FillGradient 渐隐条（IgnoreInput(true)），
 // 零 Element.Mask（杜绝拖拽改宽与横向滚动触发 CPU ClipMask + Metal waitLast()）；
 // macOS 动态毛玻璃顶栏下跳过实色补丁保持零白块色差与干净硬件裁切。
-func (a *view) buildPanelTabEdgeFades(p theme.Palette, inCardHeader bool, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+func (a *view) buildPanelTabEdgeFades(inCardHeader bool, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+	pal := theme.Reader()
 	var vibrancy ui.Reader[bool]
 	if !inCardHeader {
 		if c := currentUIContext(); c != nil {
 			vibrancy = c.Vibrancy()
 		}
 	}
-	bg := p.Shell
-	if !inCardHeader {
-		bg = p.WindowBg
+	fadeColor := func() s.Color {
+		cur := pal.Peek()
+		if !inCardHeader {
+			return cur.WindowBg
+		}
+		return cur.Shell
 	}
 	fadeMemo := ui.NewMemo(func() [2]float32 {
 		if !inCardHeader && vibrancy != nil && vibrancy.Get() {
@@ -100,11 +104,21 @@ func (a *view) buildPanelTabEdgeFades(p theme.Palette, inCardHeader bool, scroll
 		}
 		return [2]float32{leftPx, rightPx}
 	})
-	layout.HorizontalEdgeFade(
-		"panel-tabs-edge", bg,
-		func() float32 { return fadeMemo.Get()[0] },
-		func() float32 { return fadeMemo.Get()[1] },
-	)
+	paintSide := func(suffix string, pos s.Attr, angle float32, idx int) {
+		ui.Show(func() bool { return fadeMemo.Get()[idx] > 0.5 }, func() {
+			el := ui.Box().Key("panel-tabs-edge"+suffix).Style(
+				s.Position(s.Absolute), pos, s.Top(0), s.Bottom(0), s.ZIndex(10),
+				s.Width(func() s.Length { return s.Px(fadeMemo.Get()[idx]) }),
+			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+				if bg := fadeColor(); bg.IsSet() && bg.A > 0 {
+					painter.FillGradient(r, layout.EdgeFadeGradient(bg, angle), 0)
+				}
+			})
+			theme.RepaintOn(el, pal)
+		})
+	}
+	paintSide("-left", s.Left(0), 90, 0)
+	paintSide("-right", s.Right(0), 270, 1)
 }
 
 // revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开左右缘渐隐羽化区避免切成半截残影。
@@ -148,24 +162,31 @@ func revealPanelTabInScroll(chip, scroll ui.Element, scrollSt *ui.ScrollState, i
 }
 
 // buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（窄面板下非激活标签适度收窄优先保障激活标签完整展示）+ 关闭按钮 + 中键关闭。
-func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab, isFirst, isLast bool, scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size], p theme.Palette) {
-	m := locales.In(currentLocale())
-	label := a.panelTabLabelFor(tab, m)
+func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab, isFirst, isLast bool, scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+	c := currentUIContext()
+	pal := theme.Reader()
+	msgsFn := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return locales.In("")
+	}
+	labelFn := func() string { return a.panelTabLabelFor(tab, msgsFn()) }
 	tabID := tab.Id
-	reduced := p.Reduced || a.ReduceMotion()
 	chipHoverSig := ui.NewSignal(false)
 
-	bg, hoverBg, fg := s.Transparent, p.CardHover.Alpha(0.6), p.Icon
-	if current {
-		bg, hoverBg, fg = p.CardHover, p.CardHover, p.Ink
-	}
 	chip := ui.Row().Key(fmt.Sprintf("panel-tab-%d", tabID)).Group().Style(
-		s.Height(26), s.NoShrink(true), s.Align(s.Center), s.Padding(0, 2, 0, 0), s.Radius(p.RBtn),
-		s.Background(bg), s.Hover(s.Background(hoverBg)), theme.HoverAttr(p.Animating),
+		s.Height(26), s.NoShrink(true), s.Align(s.Center), s.Padding(0, 2, 0, 0),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			bg, hoverBg := s.Transparent, cur.CardHover.Alpha(0.6)
+			if current {
+				bg, hoverBg = cur.CardHover, cur.CardHover
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.Hover(s.Background(hoverBg)), theme.HoverAttr(cur.Animating))
+		}),
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
 	if current {
-		c := currentUIContext()
 		chipSize := chip.Size()
 		var lastWrapW, lastMaxX float32
 		didReveal := !reveal
@@ -237,22 +258,28 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab,
 
 	chip.Children(func() {
 		sel := ui.ButtonBase().Key(fmt.Sprintf("panel-tab-sel-%d", tabID)).
-			Role(ui.RoleTab).AccessSelected(current).Label(label).Style(
+			Role(ui.RoleTab).AccessSelected(current).Label(labelFn).Style(
 			s.Height(s.Fill), s.Padding(0, 4, 0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.TextColor(fg), s.GroupHover(s.TextColor(p.Ink)), theme.HoverAttr(p.Animating),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				fg := cur.Icon
+				if current {
+					fg = cur.Ink
+				}
+				return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+			}),
 		)
-		if tip := a.panelTabTooltipFor(tab, m); tip != "" {
-			theme.AttachTooltip(sel, tip, theme.TooltipBottom)
+		if a.panelTabTooltipFor(tab, msgsFn()) != "" {
+			theme.AttachTooltip(sel, func() string { return a.panelTabTooltipFor(tab, msgsFn()) }, theme.TooltipBottom)
 		}
 		sel.Children(func() {
-			unread := a.panelTabUnread(tab, m)
+			unread := a.panelTabUnread(tab, msgsFn())
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				a.buildPanelTabIconWithBadge(tab, s.Color{}, unread, chipHoverSig, p)
+				a.buildPanelTabIconWithBadge(tab, s.Color{}, unread, chipHoverSig)
 				maxLabelW := float32(160)
 				if multiTab && !current {
 					maxLabelW = 116
 				}
-				ui.Text(label).Style(s.FontSize(13), s.MaxWidth(maxLabelW), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(labelFn).Style(s.FontSize(13), s.MaxWidth(maxLabelW), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
 		sel.OnClick(func() { a.selectPanelTab(tabID) })
@@ -260,22 +287,26 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab,
 		if tab.Kind == state.PanelTerminal {
 			termTab := tab
 			sel.ContextMenu(func(menu *ui.Menu) {
-				menu.Item(m.TerminalRenameAction()).OnClick(func() {
+				menu.Item(msgsFn().TerminalRenameAction()).OnClick(func() {
 					terminal.OpenTerminalRenameDialog(a.App, a.host.Terminal, termTab)
 				})
 			})
 		}
 
-		closeLabel := m.PanelCloseTabLabel(label)
+		closeLabelFn := func() string { return msgsFn().PanelCloseTabLabel(labelFn()) }
 		closeHoverSig := ui.NewSignal(false)
-		closeBtn := ui.ButtonBase().Key(fmt.Sprintf("panel-tab-close-%d", tabID)).Label(closeLabel).Style(
-			s.Width(16), s.Height(16), s.NoShrink(true), s.Radius(p.RSM),
+		closeBtn := ui.ButtonBase().Key(fmt.Sprintf("panel-tab-close-%d", tabID)).Label(closeLabelFn).Style(
+			s.Width(16), s.Height(16), s.NoShrink(true),
 			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			s.Dynamic(func() s.Attr {
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 				ch := closeHoverSig.Get()
 				bgCol := s.Transparent
 				if ch {
-					bgCol = p.Elevated
+					bgCol = cur.Elevated
+				}
+				fg := cur.Icon
+				if current {
+					fg = cur.Ink
 				}
 				opacity := float32(0)
 				switch {
@@ -284,14 +315,13 @@ func (a *view) buildPanelTabChip(tab *state.PanelTab, current, reveal, multiTab,
 				case current || chipHoverSig.Get():
 					opacity = 0.60
 				}
-				return s.Of(s.Background(bgCol), s.Opacity(opacity))
+				return s.Of(s.Radius(cur.RSM), s.Background(bgCol), s.TextColor(fg), s.Opacity(opacity), theme.HoverAttr(cur.Animating))
 			}),
-			theme.HoverAttr(p.Animating),
 		)
 		closeBtn.OnHover(func(in bool) { closeHoverSig.Set(in) })
-		theme.AttachTooltip(closeBtn, closeLabel, theme.TooltipBottom)
+		theme.AttachTooltip(closeBtn, closeLabelFn, theme.TooltipBottom)
 		closeBtn.Children(func() {
-			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, fg, closeHoverSig, reduced)
+			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, s.Color{}, closeHoverSig, a.ReduceMotion())
 		})
 		closeBtn.OnClick(func() { a.closePanelTab(tabID) })
 		attachMiddleClose(closeBtn)

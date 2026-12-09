@@ -63,12 +63,12 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 			).Children(func() {
 				ui.Text("输入消息，/ 命令，$ 技能，@ 引用").Style(s.FontSize(14), s.TextColor(p.InkFaint))
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					BuildModelTriggerFor(a, nil, p, false, a.Composer.Panes.Primary)
+					BuildModelTriggerFor(a, nil, false, a.Composer.Panes.Primary)
 					ui.Text("高").Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
 				})
 			})
 		})
-		BuildModelMenu(a, nil, p)
+		BuildModelMenu(a, nil)
 	}, 520, 340)
 
 	tester.Frame()
@@ -203,10 +203,10 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 		p.Reduced = a.ReduceMotion()
 		theme.ApplyContextWithFont(p, "")
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Align(s.Center), s.Gap(8)).Children(func() {
-			BuildModelTriggerFor(a, nil, p, false, a.Composer.Panes.Primary)
+			BuildModelTriggerFor(a, nil, false, a.Composer.Panes.Primary)
 			ui.Text("高").Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
 		})
-		BuildModelMenu(a, nil, p)
+		BuildModelMenu(a, nil)
 	}, 480, 120)
 
 	tester.Frame()

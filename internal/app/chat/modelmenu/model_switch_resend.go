@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) confirmModelSwitchAndResend() {
@@ -167,7 +166,7 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 	})
 }
 
-func (a *view) buildModelSwitchConfirmDialog(p theme.Palette) {
+func (a *view) buildModelSwitchConfirmDialog() {
 	confirmMemo := ui.NewMemoFunc(func() *state.ModelSwitchConfirmState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.ModelSwitchConfirm
@@ -180,7 +179,7 @@ func (a *view) buildModelSwitchConfirmDialog(p theme.Palette) {
 			return
 		}
 		m := locales.In(ui.Current().Locale())
-		kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "mswitch-backdrop",
 			DialogKey:    "mswitch-dialog",
 			Width:        400,

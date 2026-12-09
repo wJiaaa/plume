@@ -1,11 +1,9 @@
-// overlays_popovers.go 渲染活动栏通知菜单、引用预览及各类危险确认弹窗（上下文弹层位于 overlays_context_popover.go）。
+// overlays_popovers.go 渲染活动栏通知菜单、引用预览弹层及上下文分段条绘制与图例辅助。
 package overlays
 
 import (
 	"fmt"
 	"slices"
-	"sort"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -13,181 +11,47 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// NotificationEntry 描述活动栏通知菜单中的单条状态或提醒项。
-type NotificationEntry struct {
-	ID        string
-	SessionID string
-	Title     string
-	Status    string
-	Color     s.Color
-	Priority  int
-	Unread    bool
-	OnClick   func()
-}
-
-// isSessionVisibleOnScreen 判断会话是否正在主窗单屏、双分屏或独立会话窗中可见，避免对当前可见会话误报未读结果。
-func (a *view) isSessionVisibleOnScreen(sid string) bool {
-	if sid == "" {
-		return false
-	}
-	if a.host.IsSessionVisible != nil && a.host.IsSessionVisible(sid) {
-		return true
-	}
-	if a.CurrentID == sid {
-		return true
-	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
-			return slices.Contains(sl.VisibleSessionIDs(), sid)
-		}
-	}
-	return !a.IsCompactWindow() && a.Composer.Panes.HasSession(sid)
-}
-
-func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []NotificationEntry {
-	var out []NotificationEntry
-	bySession := map[string]int{}
-	for _, sess := range a.Sessions {
-		if sess.Archived {
-			continue
-		}
-		target, ok := a.resolveNotificationTarget(sess)
-		if !ok {
-			continue
-		}
-		title := target.Title
-		if title == "" {
-			title = m.TrayNewSessionFallback()
-		}
-		visible := a.isSessionVisibleOnScreen(target.ID)
-		var cand NotificationEntry
-		hasCand := false
-		switch {
-		case a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(sess.ID):
-			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1, Unread: true}
-			hasCand = true
-		case !visible && a.SessionActivity(sess.ID) == state.ActivityFailed:
-			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0, Unread: true}
-			hasCand = true
-		case !visible && a.SessionActivity(sess.ID) == state.ActivityDone:
-			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1, Unread: true}
-			hasCand = true
-		case a.IsRunning(sess.ID):
-			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusRunning(), Color: p.Accent, Priority: 2}
-			hasCand = true
-		}
-		if !hasCand {
-			continue
-		}
-		if idx, exists := bySession[target.ID]; exists {
-			if cand.Priority < out[idx].Priority {
-				out[idx] = cand
-			}
-		} else {
-			bySession[target.ID] = len(out)
-			out = append(out, cand)
-		}
-	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		for _, item := range a.RT.Plugins.NotificationItems(p, m) {
-			targetSID := strings.TrimSpace(item.SessionID)
-			if targetSID != "" {
-				if sum, ok := a.FindSession(targetSID); ok && isHiddenSubsessionSummary(sum) {
-					if parent, ok := a.resolveNotificationTarget(sum); ok {
-						targetSID = parent.ID
-					} else if item.OnClick == nil {
-						targetSID = ""
-					}
-				}
-			}
-			col := item.Color
-			if !col.IsSet() {
-				col = p.Accent
-			}
-			out = append(out, NotificationEntry{
-				ID:        item.ID,
-				SessionID: targetSID,
-				Title:     item.Title,
-				Status:    item.Status,
-				Color:     col,
-				Priority:  item.Priority,
-				Unread:    item.Unread,
-				OnClick:   item.OnClick,
-			})
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Priority < out[j].Priority })
-	return out
-}
-
-func (a *view) unreadNotificationCount() int {
-	seenSessions := map[string]bool{}
-	for _, sess := range a.Sessions {
-		if sess.Archived {
-			continue
-		}
-		target, ok := a.resolveNotificationTarget(sess)
-		if !ok || seenSessions[target.ID] {
-			continue
-		}
-		if a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(sess.ID) {
-			seenSessions[target.ID] = true
-			continue
-		}
-		if a.isSessionVisibleOnScreen(target.ID) {
-			continue
-		}
-		if act := a.SessionActivity(sess.ID); act == state.ActivityDone || act == state.ActivityFailed {
-			seenSessions[target.ID] = true
-		}
-	}
-	n := len(seenSessions)
-	if a.RT != nil && a.RT.Plugins != nil {
-		loc := ""
-		if a.Host.ChosenLocale != nil {
-			loc = a.Host.ChosenLocale()
-		}
-		seenPlugin := map[string]bool{}
-		for i, item := range a.RT.Plugins.NotificationItems(theme.Palette{}, locales.In(loc)) {
-			if !item.Unread {
-				continue
-			}
-			key := item.ID
-			if key == "" {
-				key = fmt.Sprintf("idx:%d", i)
-			}
-			if !seenPlugin[key] {
-				seenPlugin[key] = true
-				n++
-			}
-		}
-	}
-	return n
-}
-
-func (a *view) buildNotifyMenu(p theme.Palette) {
+func (a *view) buildNotifyMenu() {
+	r := theme.Reader()
 	ui.Show(func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.NotifyMenuOpen
 	}, func() {
 		c := ui.Current()
-		m := locales.In(c.Locale())
-		entries := a.notificationEntries(m, p)
-		rowRadius := kit.PopoverRowRadius(p)
+		type notifySnap struct {
+			entries []NotificationEntry
+			keys    []string
+			byKey   map[string]int
+		}
+		snapMemo := ui.NewMemoFunc(func() notifySnap {
+			a.Signals.Watch(kit.DomainOverlays)
+			a.Signals.Watch(kit.DomainSidebar)
+			a.Signals.Watch(kit.DomainChat)
+			entries := a.notificationEntries(locales.In(c.Locale()))
+			keys := make([]string, len(entries))
+			byKey := make(map[string]int, len(entries))
+			for i, item := range entries {
+				k := fmt.Sprintf("notif-%d-%s-%s", i, item.ID, item.SessionID)
+				keys[i] = k
+				byKey[k] = i
+			}
+			return notifySnap{entries: entries, keys: keys, byKey: byKey}
+		}, nil)
+		keysMemo := ui.NewMemoFunc(func() []string { return snapMemo.Get().keys }, slices.Equal)
+		inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+		inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+		inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 		spec := kit.PopoverSpec{
-			Key:       "notify-menu",
-			Anchor:    a.Overlays.NotifyBtnHandle,
-			Placement: kit.PopoverTop,
-			Align:     kit.PopoverAlignStart,
-			Width:     kit.PopoverWidthPanel,
-			MaxHeight: kit.PopoverMaxHeight,
-			Role:      ui.RoleMenu,
-			Label:     m.RailNotifications(),
+			Key: "notify-menu", Anchor: a.Overlays.NotifyBtnHandle,
+			Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
+			Width: kit.PopoverWidthPanel, MaxHeight: kit.PopoverMaxHeight,
+			Role: ui.RoleMenu, Label: locales.In(ui.Untrack(c.Locale)).RailNotifications(),
 			OnClose: func() {
 				a.Overlays.NotifyMenuOpen = false
 				a.Overlays.NotifyClosedAt = c.Now()
@@ -203,36 +67,56 @@ func (a *view) buildNotifyMenu(p theme.Palette) {
 		spec.Body = func(_ ui.Element) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8, 6, 8), s.Align(s.Center)).Children(func() {
-					ui.Text(m.RailNotifications()).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.InkMuted))
+					ui.Text(func() string { return locales.In(c.Locale()).RailNotifications() }).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(inkMutedCol))
 					ui.Spacer()
-					if len(entries) > 0 {
-						ui.Text(m.NotifyItemCount(len(entries))).Style(s.FontSize(11.5), s.TextColor(p.InkFaint))
-					}
+					ui.Show(func() bool { return len(keysMemo.Get()) > 0 }, func() {
+						ui.Text(func() string { return locales.In(c.Locale()).NotifyItemCount(len(keysMemo.Get())) }).Style(s.FontSize(11.5), s.TextColor(inkFaintCol))
+					})
 				})
-				if len(entries) == 0 {
-					kit.PopoverMenuEmpty(m.NotifyEmpty(), p)
-					return
-				}
-				for idx, item := range entries {
-					e := item
-					rowKey := fmt.Sprintf("notif-%d-%s-%s", idx, e.ID, e.SessionID)
+				ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Padding(16, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text(func() string { return locales.In(c.Locale()).NotifyEmpty() }).Style(s.FontSize(12.5), s.TextColor(inkFaintCol))
+					})
+				})
+				ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
+					lookup := func() (NotificationEntry, bool) {
+						snap := snapMemo.Get()
+						if idx, ok := snap.byKey[rowKey]; ok && idx < len(snap.entries) {
+							return snap.entries[idx], true
+						}
+						return NotificationEntry{}, false
+					}
 					row := ui.ButtonBase().Key(rowKey).Style(
-						s.Width(s.Fill), s.Padding(8, 8), s.Radius(rowRadius),
-						s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)),
-					).Role(ui.RoleMenuItem).Label(e.Title + " · " + e.Status)
-					p.Hover(row).Children(func() {
+						s.Width(s.Fill), s.Padding(8, 8), s.Cursor(s.CursorPointer),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(kit.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+						}),
+					).Role(ui.RoleMenuItem).Label(func() string { e, _ := lookup(); return e.Title + " · " + e.Status })
+					row.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-							kit.StatusDot(7, e.Color, false)
+							ui.Box().Style(
+								s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true),
+								s.Background(func() s.Color { e, _ := lookup(); return e.Color }),
+							)
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-								ui.Text(e.Title).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
-								ui.Text(e.Status).Style(s.FontSize(11.5), s.TextColor(e.Color), s.SingleLine(true))
+								ui.Text(func() string { e, _ := lookup(); return e.Title }).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true))
+								ui.Text(func() string { e, _ := lookup(); return e.Status }).Style(
+									s.FontSize(11.5), s.SingleLine(true),
+									s.TextColor(func() s.Color { e, _ := lookup(); return e.Color }),
+								)
 							})
-							ui.Icon(icons.ArrowUpRight).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+							ui.Icon(icons.ArrowUpRight).Style(s.Width(13), s.Height(13), s.TextColor(inkFaintCol), s.NoShrink(true))
 						})
 					})
 					row.OnClick(func() {
+						snap := snapMemo.Peek()
+						idx, ok := snap.byKey[rowKey]
 						a.Overlays.NotifyMenuOpen = false
 						a.Signals.Notify(kit.DomainOverlays)
+						if !ok || idx >= len(snap.entries) {
+							return
+						}
+						e := snap.entries[idx]
 						if e.OnClick != nil {
 							e.OnClick()
 							return
@@ -241,60 +125,17 @@ func (a *view) buildNotifyMenu(p theme.Palette) {
 							a.host.OpenSession(e.SessionID)
 						}
 					})
-				}
+				})
 			})
 		}
-		kit.Popover(p, spec)
-	})
-}
-
-func (a *view) buildRevertConfirmDialog(p theme.Palette) {
-	if a.Overlays.RevertConfirm == nil {
-		return
-	}
-	m := locales.In(ui.Current().Locale())
-	kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
-		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
-		Title: m.RevertConfirmTitle(), Detail: m.RevertConfirmDetail(),
-		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: m.RevertConfirmButton(), ConfirmTone: kit.DialogToneDanger,
-		OnCancel: func() { a.Overlays.RevertConfirm = nil; a.ClearConfirmTarget(); a.Signals.Notify(kit.DomainOverlays) },
-		OnConfirm: func() {
-			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
-			if a.host.ConfirmRevertMessage != nil {
-				a.host.ConfirmRevertMessage()
-			}
-		},
-	})
-}
-
-// buildRetryConfirmDialog 对齐旧 Plume ResumeRow.tsx 的「重新生成这次回答？」确认框，避免误丢长回合工作。
-func (a *view) buildRetryConfirmDialog(p theme.Palette) {
-	if !a.Overlays.RetryConfirm {
-		return
-	}
-	m := locales.In(ui.Current().Locale())
-	kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
-		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
-		Title: m.RetryConfirmTitle(), Detail: m.RetryConfirmDetail(),
-		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: m.RetryConfirmButton(), ConfirmTone: kit.DialogToneDanger,
-		OnCancel: func() { a.Overlays.RetryConfirm = false; a.ClearConfirmTarget(); a.Signals.Notify(kit.DomainOverlays) },
-		OnConfirm: func() {
-			targetSID := a.Overlays.TargetSessionID
-			a.Overlays.RetryConfirm = false
-			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
-			if targetSID != "" && a.host.RetryLastTurnFor != nil {
-				a.host.RetryLastTurnFor(targetSID)
-			} else if a.host.RetryLastTurn != nil {
-				a.host.RetryLastTurn()
-			}
-		},
+		kit.Popover(spec)
 	})
 }
 
 // buildQuotePreviewPopover 点开行内引文芯片后在其正上方弹出 6 行完整引文及右上角移除图标按钮。
-func (a *view) buildQuotePreviewPopover(p theme.Palette) {
+func (a *view) buildQuotePreviewPopover() {
+	r := theme.Reader()
+	reducedOf := theme.ReducedOf(r)
 	ui.DynamicOn(func() string {
 		a.Signals.Watch(kit.DomainOverlays)
 		a.Signals.Watch(kit.DomainComposer)
@@ -319,20 +160,14 @@ func (a *view) buildQuotePreviewPopover(p theme.Palette) {
 			a.ClearAnchorPane()
 			return
 		}
+		c := ui.Current()
 		anchorRect := draft.QuoteChipRect(current.Id)
-		m := locales.In(ui.Current().Locale())
-		kit.Popover(p, kit.PopoverSpec{
-			Key:        "quote-preview-popover",
-			Anchor:     current.Handle,
-			AnchorRect: anchorRect,
-			Column:     state.AnchorPaneHandle(a.App),
-			Placement:  kit.PopoverTop,
-			Align:      kit.PopoverAlignStart,
-			Width:      kit.PopoverWidthPanel,
-			MaxHeight:  360,
-			Surface:    kit.PopoverSurfacePanel,
-			Role:       ui.RoleDialog,
-			Label:      m.QuotePopoverLabel(),
+		staticReduced := !theme.IsBound() && (a.ReduceMotion() || ui.Untrack(reducedOf))
+		kit.Popover(kit.PopoverSpec{
+			Key: "quote-preview-popover", Anchor: current.Handle, AnchorRect: anchorRect,
+			Column: state.AnchorPaneHandle(a.App), Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
+			Width: kit.PopoverWidthPanel, MaxHeight: 360, Surface: kit.PopoverSurfacePanel,
+			Role: ui.RoleDialog, Label: locales.In(ui.Untrack(c.Locale)).QuotePopoverLabel(),
 			OnClose: func() {
 				draft.QuotePreviewID = ""
 				draft.QuoteChips.AnchorRect = ui.Rect{}
@@ -344,19 +179,26 @@ func (a *view) buildQuotePreviewPopover(p theme.Palette) {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(8), s.Align(s.Start)).Children(func() {
 					ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Padding(1, 0)).Children(func() {
 						ui.Text(current.Text).Style(
-							s.FontSize(13), s.LineHeight(1.5), s.TextColor(p.Ink), s.MaxLines(6),
+							s.FontSize(13), s.LineHeight(1.5),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.MaxLines(6),
 						).Selectable()
 					})
+					rmTip := func() string { return locales.In(c.Locale()).ChatRemoveQuote() }
 					rm := ui.ButtonBase().Key("quote-preview-rm").Style(
-						s.Width(22), s.Height(22), s.Radius(p.RXS),
-						s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-						s.Cursor(s.CursorPointer), s.TextColor(p.InkFaint),
-						s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-					).Group().Label(m.ChatRemoveQuote())
-					p.Hover(rm)
-					theme.AttachTooltip(rm, m.ChatRemoveQuote(), theme.TooltipTop)
+						s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+						s.Cursor(s.CursorPointer),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RXS), s.TextColor(cur.InkFaint),
+								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+								theme.HoverAttr(cur.Animating),
+							)
+						}),
+					).Group().Label(rmTip)
+					theme.AttachTooltip(rm, rmTip, theme.TooltipTop)
 					rm.Children(func() {
-						kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{}, a.ReduceMotion() || p.Reduced)
+						kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{}, staticReduced)
 					})
 					rm.OnClick(func() {
 						draft.RemoveQuoteByID(current.Id)
@@ -369,25 +211,173 @@ func (a *view) buildQuotePreviewPopover(p theme.Palette) {
 	})
 }
 
-func (a *view) buildArchivedClearDialog(p theme.Palette) {
-	if !a.Settings.ArchivedClearConfirm {
+func buildMainBarSegments(info state.ContextUsageInfo, cur theme.Palette) []display.BarSegment {
+	if len(info.Segments) > 0 {
+		segs := make([]display.BarSegment, 0, len(info.Segments))
+		for _, seg := range info.Segments {
+			segs = append(segs, display.BarSegment{Key: seg.Key, Value: float32(seg.Tokens), Color: kit.ContextSegmentColor(seg.Key, cur)})
+		}
+		return segs
+	}
+	if info.UsedTokens > 0 {
+		return []display.BarSegment{{Key: "used", Value: float32(info.UsedTokens), Color: kit.ContextSegmentColor("messages", cur)}}
+	}
+	return nil
+}
+
+func buildCacheBarSegments(snap ctxUsageSnap, cur theme.Palette) []display.BarSegment {
+	if !snap.info.Measured || snap.stepTotal <= 0 {
+		return nil
+	}
+	var segs []display.BarSegment
+	if snap.cacheReused > 0 {
+		segs = append(segs, display.BarSegment{Key: "cacheReuse", Value: float32(snap.cacheReused), Color: kit.ContextSegmentColor("cacheReuse", cur)})
+	}
+	if snap.newInput > 0 {
+		segs = append(segs, display.BarSegment{Key: "newInput", Value: float32(snap.newInput), Color: kit.ContextSegmentColor("newInput", cur)})
+	}
+	return segs
+}
+
+func dimBarSegments(segs []display.BarSegment, activeKey string) []display.BarSegment {
+	if len(segs) == 0 {
+		return nil
+	}
+	out := make([]display.BarSegment, len(segs))
+	for i, seg := range segs {
+		seg.Opacity = 1
+		if activeKey != "" && activeKey != seg.Key {
+			seg.Opacity = ctxDimBarOpacity
+		}
+		out[i] = seg
+	}
+	return out
+}
+
+func paintSegmentedBarRects(painter *ui.Painter, rect ui.Rect, gap, total float32, segs []display.BarSegment, fallback s.Color) {
+	if rect.W <= 0 || rect.H <= 0 || len(segs) == 0 {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
-	kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
-		BackdropKey: "arch-clear-backdrop", DialogKey: "arch-clear-dialog", Width: 400, EstHeight: 168,
-		Title: m.ArchivedClearConfirmTitle(), Detail: m.ArchivedClearConfirmDetail(),
-		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: m.ArchivedClearConfirmButton(), ConfirmTone: kit.DialogToneDanger,
-		OnCancel: func() {
-			a.Settings.ArchivedClearConfirm = false
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
-		},
-		OnConfirm: func() {
-			a.Settings.ArchivedClearConfirm = false
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
-			if a.host.DeleteAllArchivedSessions != nil {
-				a.host.DeleteAllArchivedSessions()
-			}
-		},
-	})
+	var sum float32
+	for _, seg := range segs {
+		if seg.Value > 0 {
+			sum += seg.Value
+		}
+	}
+	total = max(total, sum)
+	if total <= 0 {
+		return
+	}
+	type barItem struct {
+		pct float32
+		col s.Color
+	}
+	items := make([]barItem, 0, len(segs))
+	var sumPct float32
+	for _, seg := range segs {
+		if seg.Value <= 0 {
+			continue
+		}
+		pct := max(float32(0.8), (seg.Value/total)*100)
+		col := seg.Color
+		if !col.IsSet() || col.A == 0 {
+			col = fallback
+		}
+		if seg.Opacity > 0 && seg.Opacity < 1 {
+			col = col.Alpha(float32(col.A) / 255 * seg.Opacity)
+		}
+		items = append(items, barItem{pct: pct, col: col})
+		sumPct += pct
+	}
+	if len(items) == 0 {
+		return
+	}
+	if sumPct > 100 {
+		sc := 100 / sumPct
+		for i := range items {
+			items[i].pct *= sc
+		}
+	}
+	if gap < 0 || len(items) == 1 {
+		gap = 0
+	}
+	if totalGaps := gap * float32(len(items)-1); totalGaps >= rect.W*0.4 {
+		gap = (rect.W * 0.4) / float32(len(items)-1)
+	}
+	avail := rect.W - gap*float32(len(items)-1)
+	if avail <= 0 {
+		return
+	}
+	widths := make([]float32, len(items))
+	var sumW float32
+	for i, it := range items {
+		widths[i] = max(float32(4), rect.W*(it.pct/100))
+		sumW += widths[i]
+	}
+	if sumW > avail {
+		sc := avail / sumW
+		for i := range widths {
+			widths[i] *= sc
+		}
+	}
+	maxR := rect.H / 2
+	var x float32
+	for i, it := range items {
+		if widths[i] > 0 {
+			painter.Fill(ui.Rect{X: rect.X + x, Y: rect.Y, W: widths[i], H: rect.H}, it.col, min(maxR, widths[i]/2))
+		}
+		x += widths[i] + gap
+	}
+}
+
+func buildContextSwatch(r ui.Reader[theme.Palette], kind ctxSwatchKind, colFn func(theme.Palette) s.Color) {
+	switch kind {
+	case ctxSwatchFreeSquare:
+		ui.Box().Style(
+			s.Width(ctxSwatchSlotSize), s.Height(ctxSwatchSlotSize), s.Radius(3), s.BorderWidth(1), s.NoShrink(true),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Ink.Alpha(0.10)), s.BorderColor(cur.Ink.Alpha(0.24)))
+			}),
+		)
+	case ctxSwatchCircle:
+		ui.Box().Style(s.Width(ctxSwatchSlotSize), s.Height(ctxSwatchSlotSize), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(theme.ColorOf(r, colFn)))
+		})
+	default:
+		ui.Box().Style(s.Width(ctxSwatchSlotSize), s.Height(ctxSwatchSlotSize), s.Radius(3), s.Background(theme.ColorOf(r, colFn)), s.NoShrink(true))
+	}
+}
+
+func formatContextPercent(part, total int) string {
+	if total <= 0 || part <= 0 {
+		return "0.0%"
+	}
+	pct := min(100.0, (float64(part)/float64(total))*100)
+	if pct < 0.05 {
+		return "<0.1%"
+	}
+	return fmt.Sprintf("%.1f%%", pct)
+}
+
+func popoverSegmentLabel(m locales.Messages, key string) string {
+	switch key {
+	case "systemPrompt":
+		return m.ContextSegSystem()
+	case "memoryFiles":
+		return m.ContextSegMemoryFiles()
+	case "tools":
+		return m.ContextSegTools()
+	case "subagents":
+		return m.ContextSegSubagents()
+	case "plugins":
+		return m.ContextSegPlugins()
+	case "mcpTools":
+		return m.ContextSegMCPTools()
+	case "skills":
+		return m.ContextSegSkills()
+	case "messages":
+		return m.ContextSegMessages()
+	default:
+		return m.ContextSegFree()
+	}
 }

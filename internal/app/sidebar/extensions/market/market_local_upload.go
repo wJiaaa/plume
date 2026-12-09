@@ -20,6 +20,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/overlay"
@@ -233,57 +234,84 @@ func readBoundedManifestNoSymlink(baseDir string) ([]byte, error) {
 
 // BuildLocalUploadReviewDialog 渲染本地插件上传前的权限审阅与 SHA-256 指纹确认模态弹窗（须在顶层 Overlay 调用）。
 func BuildLocalUploadReviewDialog(
-	p theme.Palette, st *stateext.HubState,
+	st *stateext.HubState,
 	onConfirm func(approval LocalUploadApproval) error,
 ) {
 	if st == nil {
 		return
 	}
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	cardStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+	})
 	sig, _ := AcquireHubSignals(st)
+	type previewKey struct {
+		id, dir, manSHA, artSHA, uiDig, errText string
+	}
 	ui.Show(sig.LocalUploadOpen, func() {
-		overlay.ModalDialog(p, overlay.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey:    "market-local-upload-backdrop",
 			DialogKey:      "market-local-upload-dialog",
 			Label:          "审阅并信任本地插件",
 			Width:          540,
-			BlockCloseFunc: func() bool { _ = sig.Rev.Get(); return st.LocalUpload.Submitting },
+			BlockCloseFunc: func() bool { return st.LocalUpload.Submitting },
 			OnClose:        func() { st.CloseLocalUploadReview(); sig.SyncFromState() },
 			Body: func() {
 				ui.Column().Key("market-local-upload-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Icon(icons.ShieldAlert).Style(s.Width(18), s.Height(18), s.TextColor(p.Warning), s.NoShrink(true))
-						ui.Text("审阅并信任本地插件").Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink))
+						ui.Icon(icons.ShieldAlert).Style(s.Width(18), s.Height(18), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
+						ui.Text("审阅并信任本地插件").Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
 					})
-					ui.Dynamic(func() {
+					ui.DynamicOn(func() previewKey {
 						_ = sig.Rev.Get()
+						pv := st.LocalUpload.Preview
+						return previewKey{id: pv.ID, dir: pv.SrcDir, manSHA: pv.ManifestSHA256, artSHA: pv.ArtifactSHA256, uiDig: pv.UIAssetsDigest, errText: st.LocalUpload.Error}
+					}, func(_ previewKey) {
 						up := &st.LocalUpload
 						pv := up.Preview
 						if pv.ID == "" && up.Error == "" {
-							ui.Column().Key("market-local-inspecting").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
-								ui.Text("正在后台校验插件清单并计算 SHA-256 指纹…").Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted))
+							ui.Column().Key("market-local-inspecting").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1), cardStyle).Children(func() {
+								ui.Text("正在后台校验插件清单并计算 SHA-256 指纹…").Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted))
 								if pv.SrcDir != "" {
-									ui.Text(pv.SrcDir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
+									ui.Text(pv.SrcDir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 								}
 							})
 						} else if pv.ID != "" {
-							buildLocalUploadMetaSummary(p, pv)
-							buildLocalUploadPermissions(p, pv)
-							buildLocalUploadFingerprints(p, pv)
-							feedback.Banner(p, feedback.BannerSpec{
+							buildLocalUploadMetaSummary(r, pv)
+							buildLocalUploadPermissions(r, pv)
+							buildLocalUploadFingerprints(r, pv)
+							feedback.Banner(feedback.BannerSpec{
 								Key: "market-local-upload-warn", Tone: feedback.BannerWarning, Icon: icons.TriangleAlert,
 								Detail: "本地插件未经官方 Ed25519 签名；确认信任后将按上方指纹写入本地信任表，文件变动后需重新审阅。",
 							})
 						}
 						if up.Error != "" {
-							ui.Text(up.Error).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.Danger))
+							ui.Text(up.Error).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
 						}
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
-							overlay.DialogActionButton(p, "market-local-upload-cancel", "取消", overlay.DialogToneSecondary, up.Submitting, func() { st.CloseLocalUploadReview(); sig.SyncFromState() })
-							lbl := "确认信任并安装"
-							if up.Submitting {
-								lbl = "安装中…"
-							}
-							overlay.DialogActionButton(p, "market-local-upload-confirm", lbl, overlay.DialogTonePrimary, up.Submitting || pv.ID == "", func() {
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
+						action.Button(action.ButtonSpec{
+							Key: "market-local-upload-cancel", Label: "取消", Tone: action.ToneSecondary, Size: action.SizeXL,
+							DisabledFunc: func() bool { _ = sig.Rev.Get(); return st.LocalUpload.Submitting },
+							OnClick:      func() { st.CloseLocalUploadReview(); sig.SyncFromState() },
+						})
+						action.Button(action.ButtonSpec{
+							Key:  "market-local-upload-confirm",
+							Tone: action.TonePrimary, Size: action.SizeXL,
+							LabelFunc: func() string {
+								_ = sig.Rev.Get()
+								if st.LocalUpload.Submitting {
+									return "安装中…"
+								}
+								return "确认信任并安装"
+							},
+							DisabledFunc: func() bool { _ = sig.Rev.Get(); return st.LocalUpload.Submitting || st.LocalUpload.Preview.ID == "" },
+							OnClick: func() {
+								up := &st.LocalUpload
+								pv := up.Preview
 								if onConfirm == nil {
 									st.CloseLocalUploadReview()
 									sig.SyncFromState()
@@ -303,7 +331,7 @@ func BuildLocalUploadReviewDialog(
 									st.CloseLocalUploadReview()
 								}
 								sig.SyncFromState()
-							})
+							},
 						})
 					})
 				})
@@ -312,29 +340,34 @@ func BuildLocalUploadReviewDialog(
 	})
 }
 
-func buildLocalUploadMetaSummary(p theme.Palette, pv stateext.LocalPluginPreview) {
-	ui.Column().Key("market-local-meta").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
+func buildLocalUploadMetaSummary(r ui.Reader[theme.Palette], pv stateext.LocalPluginPreview) {
+	ui.Column().Key("market-local-meta").Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(pv.DisplayName).Style(s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink))
-			ui.Text(pv.ID).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
+			ui.Text(pv.DisplayName).Style(s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+			ui.Text(pv.ID).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 			if pv.Version != "" {
-				display.Badge(p, display.BadgeSpec{Text: "v" + pv.Version, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(display.BadgeSpec{Text: "v" + pv.Version, Tone: display.BadgeNeutral, Outlined: true})
 			}
-			display.Badge(p, display.BadgeSpec{Text: RuntimeDisplayLabel(pv.Runtime), Tone: display.BadgeInfo})
-			display.Badge(p, display.BadgeSpec{Text: fmt.Sprintf("Protocol v%d", pv.ProtocolVersion), Tone: display.BadgeNeutral, Outlined: true})
+			display.Badge(display.BadgeSpec{Text: RuntimeDisplayLabel(pv.Runtime), Tone: display.BadgeInfo})
+			display.Badge(display.BadgeSpec{Text: fmt.Sprintf("Protocol v%d", pv.ProtocolVersion), Tone: display.BadgeNeutral, Outlined: true})
 		})
 		if pv.SrcDir != "" {
-			ui.Text(pv.SrcDir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
+			ui.Text(pv.SrcDir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true))
 		}
 	})
 }
 
-func buildLocalUploadPermissions(p theme.Palette, pv stateext.LocalPluginPreview) {
+func buildLocalUploadPermissions(r ui.Reader[theme.Palette], pv stateext.LocalPluginPreview) {
 	ui.Column().Key("market-local-perms").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Text("申请的权限与边界").Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
+		ui.Text("申请的权限与边界").Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 			if len(pv.Capabilities) == 0 {
-				display.Badge(p, display.BadgeSpec{Text: "未申请额外宿主能力", Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: "未申请额外宿主能力", Tone: display.BadgeNeutral})
 			} else {
 				for idx, capItem := range pv.Capabilities {
 					txt := capItem.Name
@@ -345,55 +378,21 @@ func buildLocalUploadPermissions(p theme.Palette, pv stateext.LocalPluginPreview
 					if capItem.Name == "process.stdio" {
 						spec = display.BadgeSpec{Key: spec.Key, Text: txt, Tone: display.BadgeWarning, Dot: true}
 					}
-					display.Badge(p, spec)
+					display.Badge(spec)
 				}
 			}
 			if strings.EqualFold(pv.Observe, "all") {
-				display.Badge(p, display.BadgeSpec{Key: "local-observe-all", Text: "observe: all（观察全部会话）", Tone: display.BadgeWarning, Dot: true})
+				display.Badge(display.BadgeSpec{Key: "local-observe-all", Text: "observe: all（观察全部会话）", Tone: display.BadgeWarning, Dot: true})
 			}
 			if strings.EqualFold(pv.Manage, "sessions") {
-				display.Badge(p, display.BadgeSpec{Key: "local-manage-sessions", Text: "manage: sessions（会话代管）", Tone: display.BadgeDanger, Dot: true})
+				display.Badge(display.BadgeSpec{Key: "local-manage-sessions", Text: "manage: sessions（会话代管）", Tone: display.BadgeDanger, Dot: true})
 			}
 		})
-		buildLocalBadgeRow(p, "网络域名白名单：", "local-dom", pv.NetworkDomains, display.BadgeInfo)
-		buildLocalBadgeRow(p, "外部执行引擎：", "local-engine", pv.Engines, display.BadgeWarning)
-		buildLocalBadgeRow(p, "宿主代管程序白名单：", "local-bin", pv.ProcessBinaries, display.BadgeDanger)
+		buildLocalBadgeRow(r, "网络域名白名单：", "local-dom", pv.NetworkDomains, display.BadgeInfo)
+		buildLocalBadgeRow(r, "外部执行引擎：", "local-engine", pv.Engines, display.BadgeWarning)
+		buildLocalBadgeRow(r, "宿主代管程序白名单：", "local-bin", pv.ProcessBinaries, display.BadgeDanger)
 		if len(pv.ProcessBinaries) > 0 {
-			feedback.Banner(p, feedback.BannerSpec{
-				Key: "market-local-procstdio-warn", Tone: feedback.BannerDanger, Icon: icons.ShieldAlert,
-				Detail: "高危权限提示：该插件声明了 process.stdio 能力，信任后可请求宿主启动并与上述白名单内的本机程序通信，请仅信任来源可靠的插件。",
-			})
-		}
-	})
-}
-
-func buildLocalBadgeRow(p theme.Palette, label, keyPrefix string, items []string, tone display.BadgeTone) {
-	if len(items) == 0 {
-		return
-	}
-	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
-		for idx, item := range items {
-			display.Badge(p, display.BadgeSpec{Key: fmt.Sprintf("%s-%d", keyPrefix, idx), Text: item, Tone: tone, Outlined: true})
-		}
-	})
-}
-
-func buildLocalUploadFingerprints(p theme.Palette, pv stateext.LocalPluginPreview) {
-	ui.Column().Key("market-local-sha").Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space4), s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
-		ui.Text("SHA-256 指纹").Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.InkMuted))
-		if pv.ManifestSHA256 != "" {
-			ui.Text("manifest.json: "+pv.ManifestSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(p.Ink))
-		}
-		if pv.ArtifactSHA256 != "" {
-			artLabel := strings.TrimSpace(pv.ArtifactPath)
-			if artLabel == "" {
-				artLabel = "artifact"
-			}
-			ui.Text(artLabel+": "+pv.ArtifactSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(p.Ink))
-		}
-		if pv.UIAssetsDigest != "" {
-			ui.Text("uiAssets: "+pv.UIAssetsDigest).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(p.Ink))
+			feedback.Banner(feedback.BannerSpec{Key: "market-local-procstdio-warn", Tone: feedback.BannerDanger, Icon: icons.ShieldAlert, Detail: "高危权限提示：该插件声明了 process.stdio 能力，信任后可请求宿主启动并与上述白名单内的本机程序通信，请仅信任来源可靠的插件。"})
 		}
 	})
 }

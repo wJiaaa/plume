@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"plume/internal/ui/tokens/theme"
 	"runtime"
 	"sync"
 	"testing"
@@ -18,7 +19,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type hostSlotTestPlugin struct {
@@ -71,14 +71,14 @@ func (p *hostSlotTestPlugin) VisibleSessionIDs() []string {
 	}
 	return out
 }
-func (p *hostSlotTestPlugin) BuildStageBody(pal theme.Palette, width, height float32, renderPane func(stateplugins.PaneRenderReq)) bool {
+func (p *hostSlotTestPlugin) BuildStageBody(width, height float32, renderPane func(stateplugins.PaneRenderReq)) bool {
 	if !p.stageActive {
 		return false
 	}
 	half := max(float32(1), (width-1)/2)
 	ui.Row().Key("test-stage-split").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
 		ui.Column().Key("test-stage-left").Style(s.Width(half), s.Height(s.Fill)).Children(func() {
-			ui.Text("STAGE-LEFT-HEADER").Style(s.FontSize(12), s.TextColor(pal.Ink))
+			ui.Text("STAGE-LEFT-HEADER").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 			renderPane(stateplugins.PaneRenderReq{
 				PaneID:    "left",
 				SessionID: p.leftSID,
@@ -89,7 +89,7 @@ func (p *hostSlotTestPlugin) BuildStageBody(pal theme.Palette, width, height flo
 			})
 		})
 		ui.Column().Key("test-stage-right").Style(s.Width(half), s.Height(s.Fill)).Children(func() {
-			ui.Text("STAGE-RIGHT-HEADER").Style(s.FontSize(12), s.TextColor(pal.Ink))
+			ui.Text("STAGE-RIGHT-HEADER").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 			renderPane(stateplugins.PaneRenderReq{
 				PaneID:    "right",
 				SessionID: p.rightSID,
@@ -103,7 +103,7 @@ func (p *hostSlotTestPlugin) BuildStageBody(pal theme.Palette, width, height flo
 	return true
 }
 
-func (p *hostSlotTestPlugin) SessionBadges(req stateplugins.SidebarSessionReq, _ theme.Palette, _ locales.Messages) []stateplugins.SidebarBadge {
+func (p *hostSlotTestPlugin) SessionBadges(req stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarBadge {
 	if !p.stageActive {
 		return nil
 	}

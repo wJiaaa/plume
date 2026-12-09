@@ -24,6 +24,7 @@ type panelPaneIdentity struct {
 	tabID      int
 	kind       state.PanelTabKind
 	pluginOK   bool
+	diagSID    string
 	startSID   string
 	startCWD   string
 	catalogSig string
@@ -43,7 +44,10 @@ type panelLiveMetrics struct {
 
 // buildPanelLive 按响应式几何源渲染右侧并排面板：常规展开与拖拽改宽期间壳层与正文子树零重建，
 // 仅通过响应式样式实时同步宽度、边框透明度与淡隐遮罩，并冻结终端/大文件重排至松手提交。
-func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
+func (a *view) buildPanelLive(live PanelLiveLayout) {
+	pal := theme.Reader()
+	shellBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
+	lineFloat := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	readF := func(fn func() float32) float32 {
 		if fn != nil {
 			return fn()
@@ -80,7 +84,6 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 		a.pruneDisabledPluginTabs(false)
 		if mode.collapsed {
 			a.Panels.PanelLastBodyW = 0
-			a.Panels.PanelRect = ui.Rect{}
 			ui.Box().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(
 				s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
 			)
@@ -88,7 +91,7 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 		}
 		fullyMaximized := mode.fullyMaximized
 		shellAttrs := []s.Attr{
-			s.Height(s.Fill), s.Align(s.Stretch), s.Background(p.Shell), s.Overflow(s.Clip),
+			s.Height(s.Fill), s.Align(s.Stretch), s.Background(shellBg), s.Overflow(s.Clip),
 		}
 		if fullyMaximized {
 			shellAttrs = append(shellAttrs, s.Grow(1), s.MinWidth(0))
@@ -96,7 +99,7 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 			shellAttrs = append(shellAttrs,
 				s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
 				s.BorderWidth(0, 0, 0, 1),
-				s.BorderColor(func() s.Color { return p.LineFloat.Alpha(max(float32(0), 1-metricsMemo.Get().maxProgress)) }),
+				s.BorderColor(func() s.Color { return pal.Get().LineFloat.Alpha(max(float32(0), 1-metricsMemo.Get().maxProgress)) }),
 			)
 		}
 		shell := ui.Row().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(shellAttrs...)
@@ -108,12 +111,11 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 			m := metricsMemo.Get()
 			dragging := a.Panels.PanelResizer.IsDragging() || a.SidebarResizer.IsDragging()
 			if shell.Valid() {
-				a.Panels.PanelRect = shell.Bounds()
-				if a.Panels.PanelRect.W > 0 && !dragging && !m.maxMoving {
+				if boundsW := shell.Bounds().W; boundsW > 0 && !dragging && !m.maxMoving {
 					if fullyMaximized {
-						a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
+						a.Panels.PanelLastBodyW = boundsW
 					} else {
-						a.Panels.PanelLastBodyW = max(float32(0), a.Panels.PanelRect.W-1)
+						a.Panels.PanelLastBodyW = max(float32(0), boundsW-1)
 					}
 				}
 			} else if !dragging && !m.maxMoving {
@@ -150,7 +152,7 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 		}
 
 		shell.Children(func() {
-			bodyAttrs := []s.Attr{s.Height(s.Fill), s.Background(p.Shell)}
+			bodyAttrs := []s.Attr{s.Height(s.Fill), s.Background(shellBg)}
 			if fullyMaximized {
 				bodyAttrs = append(bodyAttrs, s.Grow(1), s.MinWidth(0), s.Width(s.Fill))
 			} else {
@@ -163,17 +165,25 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 			if !fullyMaximized {
 				body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 					if pp := metricsMemo.Peek().panelProgress; pp < 0.999 {
-						painter.Fill(r, p.Shell.Alpha(1-pp), 0)
+						painter.Fill(r, pal.Peek().Shell.Alpha(1-pp), 0)
 					}
 				})
-				ui.Watch(func() float32 { return metricsMemo.Get().panelProgress }, func(_, _ float32) { body.Repaint() })
+				firstProg := true
+				ui.Watch(func() float32 { return metricsMemo.Get().panelProgress }, func(_, _ float32) {
+					if firstProg {
+						firstProg = false
+						return
+					}
+					body.Repaint()
+				})
+				theme.RepaintOn(body, pal)
 			}
 			body.Children(func() {
 				if live.InCardHeader {
 					topRow := ui.Row().Key("panel-top-row").Style(
 						s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 						s.Align(s.Stretch), s.Overflow(s.Clip),
-						s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
+						s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat),
 					)
 					topRow.Children(func() {
 						if fullyMaximized {
@@ -181,7 +191,7 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 								s.Padding(func() s.Edges { return s.Pad(0, metricsMemo.Get().toggleRightPad, 0, 10) }),
 							).Children(func() {
-								a.buildPanelHeaderControls(p, mode.compact, true, animatingFn)
+								a.buildPanelHeaderControls(mode.compact, true, animatingFn)
 							})
 							return
 						}
@@ -199,12 +209,12 @@ func (a *view) buildPanelLive(p theme.Palette, live PanelLiveLayout) {
 								}),
 								s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
 							).Children(func() {
-								a.buildPanelHeaderControls(p, mode.compact, true, animatingFn)
+								a.buildPanelHeaderControls(mode.compact, true, animatingFn)
 							})
 						})
 					})
 				}
-				a.buildPanelPane(p, bodyWFn, frozenTermWFn)
+				a.buildPanelPane(bodyWFn, frozenTermWFn)
 			})
 		})
 	})
@@ -289,7 +299,7 @@ func (a *view) startCatalogSignature(sid string) string {
 	return sb.String()
 }
 
-func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW func() float32) {
+func (a *view) buildPanelPane(bodyW, frozenTermW func() float32) {
 	ui.DynamicOn(func() panelPaneIdentity {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		_ = a.Signals.Watch(kit.DomainPlugins)
@@ -314,13 +324,20 @@ func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW func() float32
 			kind:     tab.Kind,
 			pluginOK: true,
 		}
-		if tab.Kind == state.PanelStart {
+		switch tab.Kind {
+		case state.PanelStart:
 			sid := a.currentPanelSessionID()
 			id.startSID = sid
 			id.startCWD = a.SessionCWD(sid)
 			id.catalogSig = a.startCatalogSignature(sid)
-		} else if !isBuiltinPanelKind(tab.Kind) {
-			id.pluginOK = a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil
+		case state.PanelTasks:
+			id.diagSID = a.CurrentID
+		case state.PanelTrace:
+			id.diagSID = a.traceSessionID()
+		default:
+			if !isBuiltinPanelKind(tab.Kind) {
+				id.pluginOK = a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil
+			}
 		}
 		return id
 	}, func(id panelPaneIdentity) {
@@ -334,35 +351,35 @@ func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW func() float32
 				ui.Box().Key("panel-empty").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 				return
 			}
-			a.buildPanelStartPane(nil, p)
+			a.buildPanelStartPane(nil)
 			return
 		}
-		a.buildSinglePanelTabContent(tab, p, bodyW, frozenTermW)
+		a.buildSinglePanelTabContent(tab, bodyW, frozenTermW)
 	})
 }
 
-func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW, frozenTermW func() float32) {
+func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, bodyW, frozenTermW func() float32) {
 	switch tab.Kind {
 	case state.PanelStart:
-		a.buildPanelStartPane(tab, p)
+		a.buildPanelStartPane(tab)
 	case state.PanelFiles:
-		files.BuildFilesPane(a.App, a.host.Files, tab, p)
+		files.BuildFilesPane(a.App, a.host.Files, tab)
 	case state.PanelPreview:
-		preview.BuildPreviewPane(a.App, a.host.Preview, tab, p)
+		preview.BuildPreviewPane(a.App, a.host.Preview, tab)
 	case state.PanelGit:
-		git.BuildGitPane(a.App, a.host.Git, tab, p)
+		git.BuildGitPane(a.App, a.host.Git, tab)
 	case state.PanelReview:
-		preview.BuildReviewPane(a.App, a.host.Preview, tab, p)
+		preview.BuildReviewPane(a.App, a.host.Preview, tab)
 	case state.PanelPlan:
-		plan.BuildPlanPane(a.App, a.host.Plan, tab, p)
+		plan.BuildPlanPane(a.App, a.host.Plan, tab)
 	case state.PanelTasks:
-		a.buildTasksPane(p)
+		a.buildTasksPane()
 	case state.PanelTrace:
-		a.buildTracePane(p, bodyW)
+		a.buildTracePane(bodyW)
 	case state.PanelTerminal, "":
 		a.ensureTerminalToggleWiring()
-		terminal.BuildTerminalPaneLive(a.App, a.host.Terminal, tab, p, frozenTermW)
+		terminal.BuildTerminalPaneLive(a.App, a.host.Terminal, tab, frozenTermW)
 	default:
-		a.buildPluginPanelTabContent(tab, p, bodyW)
+		a.buildPluginPanelTabContent(tab, bodyW)
 	}
 }

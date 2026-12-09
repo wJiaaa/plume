@@ -185,36 +185,56 @@ func (p *Plugin) updateTaskSchedule(taskID string, draft *taskCardDraft, kind do
 	}
 }
 
+type runsSnapshot struct {
+	lastText    string
+	nextText    string
+	hasNext     bool
+	lastSessID  string
+	hasLastSess bool
+	errText     string
+	hasErr      bool
+}
+
 func (p *Plugin) buildScheduleRow(
-	pal theme.Palette,
-	t uiText,
+	r ui.Reader[theme.Palette],
+	readText func() uiText,
 	keyPrefix string,
 	initialTask domain.Task,
 	draft *taskCardDraft,
-	reduced bool,
 ) {
 	taskID := initialTask.ID
+	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(keyPrefix+"-row").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space12),
 	).Children(func() {
-		form.Segmented(pal, keyPrefix+"-kind", draft.kindSig, []string{t.Daily, t.Every}, false, reduced, func(kindIdx int) {
-			if p.openTimeMenu != nil && p.openTimeMenu.taskID == taskID {
-				p.openTimeMenu = nil
-				p.notifyOverlay()
-			}
-			cur := p.latestTask(taskID, initialTask)
-			if kindIdx == 1 {
-				draft.intervalSig.Set(float64(domain.DefaultIntervalMinutes))
-				p.updateTaskSchedule(taskID, draft, domain.ScheduleInterval, cur.DailyTime, domain.DefaultIntervalMinutes)
-			} else {
-				p.updateTaskSchedule(taskID, draft, domain.ScheduleDaily, domain.DefaultDailyTime, cur.IntervalMinutes)
-			}
-			p.notifyUI()
+		ui.DynamicOn(func() bool { return readText().English }, func(bool) {
+			t := ui.Untrack(readText)
+			form.Segmented(keyPrefix+"-kind", draft.kindSig, []string{t.Daily, t.Every}, false, false, func(kindIdx int) {
+				if p.openTimeMenu != nil && p.openTimeMenu.taskID == taskID {
+					p.openTimeMenu = nil
+					p.notifyOverlay()
+				}
+				cur := p.latestTask(taskID, initialTask)
+				if kindIdx == 1 {
+					draft.intervalSig.Set(float64(domain.DefaultIntervalMinutes))
+					p.updateTaskSchedule(taskID, draft, domain.ScheduleInterval, cur.DailyTime, domain.DefaultIntervalMinutes)
+				} else {
+					p.updateTaskSchedule(taskID, draft, domain.ScheduleDaily, domain.DefaultDailyTime, cur.IntervalMinutes)
+				}
+				p.notifyUI()
+			})
 		})
 
-		ui.DynamicOn(draft.kindSig.Get, func(kindIdx int) {
-			if kindIdx == 1 {
-				form.NumberField(pal, form.NumberFieldSpec{
+		type kindFieldKey struct {
+			kind int
+			en   bool
+		}
+		ui.DynamicOn(func() kindFieldKey {
+			return kindFieldKey{kind: draft.kindSig.Get(), en: readText().English}
+		}, func(k kindFieldKey) {
+			if k.kind == 1 {
+				t := ui.Untrack(readText)
+				form.NumberField(form.NumberFieldSpec{
 					Key:    keyPrefix + "-interval",
 					Label:  t.IntervalMinutes,
 					Value:  draft.intervalSig,
@@ -233,7 +253,7 @@ func (p *Plugin) buildScheduleRow(
 				})
 				return
 			}
-			p.buildTimeField(pal, t, keyPrefix, initialTask, draft)
+			p.buildTimeField(r, readText, keyPrefix, initialTask, draft)
 		})
 
 		ui.Box().Style(s.Grow(1), s.MinWidth(0))
@@ -242,60 +262,77 @@ func (p *Plugin) buildScheduleRow(
 			_ = p.watchUI()
 			cwdText := strings.TrimSpace(p.latestTask(taskID, initialTask).CWD)
 			if cwdText == "" {
-				return t.NoWorkspace
+				return readText().NoWorkspace
 			}
 			return cwdText
-		}).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint))
+		}).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(inkFaintCol))
 	})
 }
 
-func (p *Plugin) buildCardRunsRow(pal theme.Palette, t uiText, keyPrefix string, initialTask domain.Task) {
+func (p *Plugin) buildCardRunsRow(r ui.Reader[theme.Palette], readText func() uiText, keyPrefix string, initialTask domain.Task) {
 	taskID := initialTask.ID
-	ui.Dynamic(func() {
+	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	dangerCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+
+	runsMemo := ui.NewMemo(func() runsSnapshot {
 		_ = p.watchUI()
+		t := readText()
 		cur := p.latestTask(taskID, initialTask)
 		now := p.now()
-		ui.Row().Key(keyPrefix+"-runs").Style(
-			s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space12),
-		).Children(func() {
-			ui.Text(t.lastRunText(formatTimestampLocale(cur.LastRunAt, now, t))).Style(
-				s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint),
+		nextStr, hasNext := describeNextRun(cur, now, t)
+		errStr := strings.TrimSpace(cur.LastError)
+		return runsSnapshot{
+			lastText:    t.lastRunText(formatTimestampLocale(cur.LastRunAt, now, t)),
+			nextText:    t.nextRunText(nextStr),
+			hasNext:     hasNext,
+			lastSessID:  cur.LastSessionID,
+			hasLastSess: cur.LastSessionID != "" && p.lastSessionExists(cur.LastSessionID),
+			errText:     t.failedBecause(errStr),
+			hasErr:      errStr != "",
+		}
+	})
+
+	ui.Row().Key(keyPrefix+"-runs").Style(
+		s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space12),
+	).Children(func() {
+		ui.Text(func() string { return runsMemo.Get().lastText }).Style(
+			s.FontSize(theme.FontSmall), s.TextColor(inkFaintCol),
+		)
+
+		ui.Show(func() bool { return runsMemo.Get().hasNext }, func() {
+			ui.Text(func() string { return runsMemo.Get().nextText }).Style(
+				s.FontSize(theme.FontSmall), s.TextColor(inkFaintCol),
 			)
+		})
 
-			if nextStr, ok := describeNextRun(cur, now, t); ok {
-				ui.Text(t.nextRunText(nextStr)).Style(
-					s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint),
-				)
-			}
+		ui.Show(func() bool { return runsMemo.Get().hasLastSess }, func() {
+			action.IconButton(action.IconSpec{
+				Key:         keyPrefix + "-open-last",
+				Icon:        icons.ExternalLink,
+				LabelFunc:   func() string { return readText().OpenLast },
+				TooltipFunc: func() string { return readText().OpenLast },
+				Size:        20,
+				IconSize:    13,
+				Tone:        action.IconToneGhost,
+				ShrinkZero:  true,
+				OnClick: func() {
+					sid := ui.Untrack(runsMemo.Get).lastSessID
+					if sid == "" {
+						return
+					}
+					if st := p.Store(); st != nil {
+						_, _ = st.MarkSeen(taskID)
+					}
+					p.openSession(sid)
+					p.notifyUI()
+				},
+			})
+		})
 
-			if cur.LastSessionID != "" && p.lastSessionExists(cur.LastSessionID) {
-				sid := cur.LastSessionID
-				tid := cur.ID
-				action.IconButton(pal, action.IconSpec{
-					Key:        keyPrefix + "-open-last",
-					Icon:       icons.ExternalLink,
-					Label:      t.OpenLast,
-					Tooltip:    t.OpenLast,
-					Size:       20,
-					IconSize:   13,
-					Radius:     pal.RSM,
-					Tone:       action.IconToneGhost,
-					ShrinkZero: true,
-					OnClick: func() {
-						if st := p.Store(); st != nil {
-							_, _ = st.MarkSeen(tid)
-						}
-						p.openSession(sid)
-						p.notifyUI()
-					},
-				})
-			}
-
-			if errStr := strings.TrimSpace(cur.LastError); errStr != "" {
-				ui.Text(t.failedBecause(errStr)).Style(
-					s.FontSize(theme.FontSmall), s.TextColor(pal.Danger),
-				)
-			}
+		ui.Show(func() bool { return runsMemo.Get().hasErr }, func() {
+			ui.Text(func() string { return runsMemo.Get().errText }).Style(
+				s.FontSize(theme.FontSmall), s.TextColor(dangerCol),
+			)
 		})
 	})
 }

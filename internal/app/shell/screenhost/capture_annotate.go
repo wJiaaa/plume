@@ -11,11 +11,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (s *Service) buildAnnotatePhase(pal theme.Palette, m locales.Messages, sess *captureSession, host ui.Element, hostSize ui.Reader[ui.Size]) {
+func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn func() string, sess *captureSession, host ui.Element, hostSize ui.Reader[ui.Size]) {
 	if sess.doc == nil {
 		enterAnnotatePhase(sess)
 	}
 	sess.canvas.SyncTextSelection(sess.doc)
+	initLoc := ""
+	if locFn != nil {
+		initLoc = ui.Untrack(locFn)
+	}
+	initM := locales.In(initLoc)
 	imgB := sess.res.Image.Bounds()
 	fallbackW := float32(sess.res.Bounds.Dx())
 	fallbackH := float32(sess.res.Bounds.Dy())
@@ -122,7 +127,7 @@ func (s *Service) buildAnnotatePhase(pal theme.Palette, m locales.Messages, sess
 				return st.Of(st.Left(selR.X), st.Top(selR.Y), st.Width(selR.W), st.Height(selR.H))
 			}),
 		).Children(func() {
-			eng.BuildCanvasWithOptions("shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, pal, m.AnnotateTextPlaceholder(), eng.CanvasOptions{
+			eng.BuildCanvasWithOptions("shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, initM.AnnotateTextPlaceholder(), eng.CanvasOptions{
 				SrcImg: sess.res.Image,
 				ViewportFunc: func() eng.ViewportMapping {
 					bounds := ui.Untrack(resolveBounds)
@@ -136,19 +141,21 @@ func (s *Service) buildAnnotatePhase(pal theme.Palette, m locales.Messages, sess
 			})
 		})
 
-		ui.Box().Key("shot-sel-frame").Style(
+		selFrame := ui.Box().Key("shot-sel-frame").Style(
 			st.Position(st.Absolute),
 			st.Dynamic(func() st.Attr {
 				_ = sess.watchUI()
 				selR, _ := resolveSel()
 				return st.Of(st.Left(selR.X), st.Top(selR.Y), st.Width(selR.W), st.Height(selR.H))
 			}),
-		).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+		).IgnoreInput(true)
+		theme.RepaintOn(selFrame, palReader)
+		selFrame.Draw(func(painter *ui.Painter, r ui.Rect) {
 			painter.Border(ui.Rect{X: r.X - 1, Y: r.Y - 1, W: r.W + 2, H: r.H + 2}, st.RGBA(0, 0, 0, 0.35), 1, 0)
-			painter.Border(r, pal.Accent, 1, 0)
+			painter.Border(r, palReader.Peek().Accent, 1, 0)
 		})
 
-		s.buildSelectionEdgeAndHandles(pal, sess, resolveSel, imgB)
+		s.buildSelectionEdgeAndHandles(palReader, sess, resolveSel, imgB)
 
 		ui.Box().Key("shot-toolbar-anchor").Style(
 			st.Position(st.Absolute), st.Cursor(st.CursorDefault),
@@ -157,33 +164,42 @@ func (s *Service) buildAnnotatePhase(pal theme.Palette, m locales.Messages, sess
 				return st.Of(st.Left(tbPos.X), st.Top(tbPos.Y))
 			}),
 		).Children(func() {
-			eng.BuildFloatingToolbar("shot-ann-tb", sess.doc, pal, eng.ToolbarConfig{
-				Labels: overlayToolbarLabels(m),
-				BubbleSideFunc: func() eng.BubbleSide {
-					tbPos, _, _ := resolveToolbarPos()
-					return tbPos.BubbleSide
-				},
-				ViewportWFunc: func() float32 {
-					_, bounds, _ := resolveToolbarPos()
-					return bounds.W
-				},
-				BarLeftFunc: func() float32 {
-					tbPos, _, _ := resolveToolbarPos()
-					return tbPos.X
-				},
-				OnPin:           onPin,
-				OnDownload:      onDownload,
-				OnCancel:        func() { s.closeCaptureWindow(captureOutcome{action: "cancel"}) },
-				OnConfirm:       func() { s.completeCaptureAction(sess, "copy") },
-				GrabbingFunc:    func() bool { _ = sess.watchUI(); return sess.toolbar.dragging },
-				OnSelectMutated: func() { sess.canvas.SyncTextSelection(sess.doc); sess.bump() },
-				OnBarDrag: func(dx, dy float32, held, canceled bool) {
-					bounds := root.Bounds()
-					estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, sess.allowPin, sess.allowSave, true)
-					sess.toolbar.handleDrag(dx, dy, held, canceled, estBarW, eng.ToolbarHeightPx, eng.BubbleReservePx, bounds.W, bounds.H)
-					sess.bump()
-				},
-			})
+			buildToolbar := func(m locales.Messages) {
+				eng.BuildFloatingToolbar("shot-ann-tb", sess.doc, eng.ToolbarConfig{
+					Labels: overlayToolbarLabels(m),
+					BubbleSideFunc: func() eng.BubbleSide {
+						tbPos, _, _ := resolveToolbarPos()
+						return tbPos.BubbleSide
+					},
+					ViewportWFunc: func() float32 {
+						_, bounds, _ := resolveToolbarPos()
+						return bounds.W
+					},
+					BarLeftFunc: func() float32 {
+						tbPos, _, _ := resolveToolbarPos()
+						return tbPos.X
+					},
+					OnPin:           onPin,
+					OnDownload:      onDownload,
+					OnCancel:        func() { s.closeCaptureWindow(captureOutcome{action: "cancel"}) },
+					OnConfirm:       func() { s.completeCaptureAction(sess, "copy") },
+					GrabbingFunc:    func() bool { _ = sess.watchUI(); return sess.toolbar.dragging },
+					OnSelectMutated: func() { sess.canvas.SyncTextSelection(sess.doc); sess.bump() },
+					OnBarDrag: func(dx, dy float32, held, canceled bool) {
+						bounds := root.Bounds()
+						estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, sess.allowPin, sess.allowSave, true)
+						sess.toolbar.handleDrag(dx, dy, held, canceled, estBarW, eng.ToolbarHeightPx, eng.BubbleReservePx, bounds.W, bounds.H)
+						sess.bump()
+					},
+				})
+			}
+			if locFn != nil {
+				ui.DynamicOn(locFn, func(loc string) {
+					buildToolbar(locales.In(loc))
+				})
+			} else {
+				buildToolbar(initM)
+			}
 		})
 	})
 }

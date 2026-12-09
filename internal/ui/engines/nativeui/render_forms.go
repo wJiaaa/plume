@@ -47,7 +47,7 @@ func extractOptions(raw any) []optionItem {
 }
 
 func (r *renderCtx) renderInput(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	ph := propString(n.Props, "placeholder")
@@ -67,9 +67,9 @@ func (r *renderCtx) renderInput(n *ResolvedNode) {
 
 	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		if lbl != "" {
-			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
+			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 		}
-		form.TextField(p, form.TextFieldSpec{
+		form.TextField(form.TextFieldSpec{
 			BoxKey:      key + "-box",
 			InputKey:    key + "-ed",
 			Value:       valSig,
@@ -86,7 +86,7 @@ func (r *renderCtx) renderInput(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderSelect(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	ph := propString(n.Props, "placeholder")
@@ -129,14 +129,11 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 		return cur
 	}
 
-	selBg := p.Accent.Alpha(theme.Lerp(0.12, 0.18, p.DarkMix))
-	selOptAttr := s.Of(s.Background(selBg), s.Hover(s.Background(selBg)))
-
 	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		if lbl != "" {
-			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
+			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 		}
-		form.Select(p, form.SelectSpec{
+		form.Select(form.SelectSpec{
 			Key:         key + "-btn",
 			Label:       lbl,
 			ValueFunc:   displayText,
@@ -156,26 +153,37 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 			},
 		})
 		if !disabled && len(opts) > 0 {
+			inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+			accentCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })
 			ui.Show(openSig, func() {
 				ui.Column().Key(key+"-menu").Style(
 					s.Width(s.Fill), s.Padding(theme.Space4, theme.Space4), s.Gap(theme.Space2),
-					s.Radius(p.RBtn), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Line),
+					s.BorderWidth(1),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.Line))
+					}),
 				).Children(func() {
 					for i, opt := range opts {
 						item := opt
 						isSelected := func() bool { return curVal() == item.Value }
 						row := ui.ButtonBase().Key(fmt.Sprintf("%s-opt-%d", key, i)).Style(
-							s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8), s.Radius(p.RSM),
+							s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
 							s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-							s.Hover(s.Background(p.CardHover)),
-							s.When(isSelected, selOptAttr),
-							theme.HoverAttr(p.Animating),
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								selBg := cur.Accent.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
+								return s.Of(
+									s.Radius(cur.RSM),
+									s.Hover(s.Background(cur.CardHover)),
+									s.When(isSelected, s.Background(selBg), s.Hover(s.Background(selBg))),
+									theme.HoverAttr(cur.Animating),
+								)
+							}),
 						).Label(item.Label)
 						row.Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-								ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true))
+								ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(inkCol), s.SingleLine(true))
 								ui.Show(isSelected, func() {
-									ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Accent), s.NoShrink(true))
+									ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(accentCol), s.NoShrink(true))
 								})
 							})
 						})
@@ -212,7 +220,7 @@ func choiceIsSelected(state *BlockState, name string, multi bool, val string) bo
 }
 
 func (r *renderCtx) renderChoice(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	multi := propBool(n.Props, "multiple", "multi")
@@ -230,17 +238,9 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 		_ = r.state.EnsureDefault(name, propString(n.Props, "default", "value"))
 	}
 
-	selBg := p.Accent.Alpha(theme.Lerp(0.14, 0.22, p.DarkMix))
-	selAttr := s.Of(
-		s.Background(selBg),
-		s.BorderColor(p.Accent.Alpha(0.55)),
-		s.TextColor(p.Accent),
-		s.Hover(s.Background(selBg)),
-	)
-
 	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		if lbl != "" {
-			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
+			ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 			for i, opt := range opts {
@@ -250,17 +250,32 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 					return choiceIsSelected(r.state, name, multi, item.Value)
 				}
 				attrs := []s.Attr{
-					s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Radius(p.RBtn),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line), s.TextColor(p.Ink),
-					theme.HoverAttr(p.Animating),
+					s.Height(theme.HeightMD), s.Padding(0, theme.Space10),
+					s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						selBg := cur.Accent.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix))
+						base := []s.Attr{
+							s.Radius(cur.RBtn),
+							s.Background(cur.Card), s.BorderColor(cur.Line), s.TextColor(cur.Ink),
+							theme.HoverAttr(cur.Animating),
+						}
+						if !disabled {
+							base = append(base, s.Hover(s.Background(cur.CardHover)))
+						}
+						base = append(base, s.When(isSel,
+							s.Background(selBg),
+							s.BorderColor(cur.Accent.Alpha(0.55)),
+							s.TextColor(cur.Accent),
+							s.Hover(s.Background(selBg)),
+						))
+						return s.Of(base...)
+					}),
 				}
 				if disabled {
 					attrs = append(attrs, s.Opacity(0.45))
 				} else {
-					attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)))
+					attrs = append(attrs, s.Cursor(s.CursorPointer))
 				}
-				attrs = append(attrs, s.When(isSel, selAttr))
 
 				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-ch-%d", key, i)).Style(attrs...).Disabled(disabled).Label(item.Label).Checked(isSel)
 				btn.Children(func() {
@@ -300,7 +315,7 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderToggle(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	cur := toBool(r.state.EnsureDefault(name, propBool(n.Props, "default", "value", "checked")))
@@ -323,9 +338,9 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 	}
 	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		if lbl != "" {
-			ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
+			ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0))
 		}
-		sw := form.Switch(p, key+"-sw", lbl, valSig, r.opts.ReducedMotion, func(next bool) {
+		sw := form.Switch(key+"-sw", lbl, valSig, r.opts.ReducedMotion, func(next bool) {
 			if !disabled && r.state.SetValue(name, next) {
 				r.persist()
 			}

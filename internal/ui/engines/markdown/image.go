@@ -57,36 +57,84 @@ const (
 
 var markdownImageSem = make(chan struct{}, markdownImageWorkers)
 
-type allowRemoteImagesKey struct{}
+type imageCache struct {
+	images        sync.Map // ImageScope + URL → *imageEntry
+	imageCount    atomic.Int32
+	imageBytes    atomic.Int64
+	imageClock    atomic.Int64
+	imageRevision atomic.Uint64
+	imgSubsMu     sync.Mutex
+	imgSubs       map[*viewState]func()
+}
+
+// ClearImages 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
+func (o *Options) ClearImages() {
+	ic := o.imgCache()
+	if ic == nil {
+		return
+	}
+	ic.images.Clear()
+	ic.imageCount.Store(0)
+	ic.imageBytes.Store(0)
+	ic.imageRevision.Add(1)
+	ic.notifyImageChange()
+}
+
+func (o *Options) subscribeImageChange(st *viewState, fn func()) func() {
+	ic := o.imgCache()
+	if ic == nil {
+		return func() {}
+	}
+	ic.imgSubsMu.Lock()
+	if ic.imgSubs == nil {
+		ic.imgSubs = map[*viewState]func(){}
+	}
+	ic.imgSubs[st] = fn
+	ic.imgSubsMu.Unlock()
+	return func() {
+		ic.imgSubsMu.Lock()
+		delete(ic.imgSubs, st)
+		ic.imgSubsMu.Unlock()
+	}
+}
+
+func (ic *imageCache) notifyImageChange() {
+	ic.imgSubsMu.Lock()
+	if len(ic.imgSubs) == 0 {
+		ic.imgSubsMu.Unlock()
+		return
+	}
+	fns := make([]func(), 0, len(ic.imgSubs))
+	for _, fn := range ic.imgSubs {
+		fns = append(fns, fn)
+	}
+	ic.imgSubsMu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
 
 // SetAllowRemoteImages 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
 func (o *Options) SetAllowRemoteImages(allow bool) {
-	if o == nil {
+	if o == nil || o.allowRemote.Swap(allow) == allow {
 		return
 	}
-	if allow {
-		o.images.Store(allowRemoteImagesKey{}, true)
-		return
-	}
-	o.images.Delete(allowRemoteImagesKey{})
+	ic := o.imgCache()
+	ic.imageRevision.Add(1)
+	ic.notifyImageChange()
 }
 
 // AllowsRemoteImages 报告是否允许在文档预览模式安全拉取 HTTPS 远程图片。
 func (o *Options) AllowsRemoteImages() bool {
-	if o == nil {
-		return false
-	}
-	v, ok := o.images.Load(allowRemoteImagesKey{})
-	b, _ := v.(bool)
-	return ok && b
+	return o != nil && o.allowRemote.Load()
 }
 
 // ImageRevision 返回当前 Options 的图片就绪缓存版本号。
 func (o *Options) ImageRevision() uint64 {
-	if o == nil {
-		return 0
+	if ic := o.imgCache(); ic != nil {
+		return ic.imageRevision.Load()
 	}
-	return o.imageRevision.Load()
+	return 0
 }
 
 func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
@@ -130,20 +178,21 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 		return info
 	}
 	o := st.o
+	ic := o.imgCache()
 	cacheKey := o.ImageScope + "\x00" + rawURL
-	value, loaded := o.images.Load(cacheKey)
+	value, loaded := ic.images.Load(cacheKey)
 	if !loaded {
-		if o.imageCount.Load() >= maxCachedMarkdownImages || o.imageBytes.Load() >= maxCachedMarkdownImageBytes {
-			o.evictOldestImages(maxCachedMarkdownImages / 4)
+		if ic.imageCount.Load() >= maxCachedMarkdownImages || ic.imageBytes.Load() >= maxCachedMarkdownImageBytes {
+			ic.evictOldestImages(maxCachedMarkdownImages / 4)
 		}
 		entry := &imageEntry{}
-		entry.lastUsed.Store(o.imageClock.Add(1))
-		if value, loaded = o.images.LoadOrStore(cacheKey, entry); !loaded {
-			o.imageCount.Add(1)
+		entry.lastUsed.Store(ic.imageClock.Add(1))
+		if value, loaded = ic.images.LoadOrStore(cacheKey, entry); !loaded {
+			ic.imageCount.Add(1)
 		}
 	}
 	entry := value.(*imageEntry)
-	entry.lastUsed.Store(o.imageClock.Add(1))
+	entry.lastUsed.Store(ic.imageClock.Add(1))
 	if !loaded {
 		load := o.LoadImage
 		go func() {
@@ -155,11 +204,11 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 			entry.src, entry.err, entry.done = src, err, true
 			entry.bytes.Store(sz)
 			entry.mu.Unlock()
-			if sz > 0 && o.imageBytes.Add(sz) > maxCachedMarkdownImageBytes {
-				o.evictOldestImages(maxCachedMarkdownImages / 4)
+			if sz > 0 && ic.imageBytes.Add(sz) > maxCachedMarkdownImageBytes {
+				ic.evictOldestImages(maxCachedMarkdownImages / 4)
 			}
-			o.imageRevision.Add(1)
-			o.notifyImageChange()
+			ic.imageRevision.Add(1)
+			ic.notifyImageChange()
 		}()
 	}
 	entry.mu.Lock()
@@ -177,7 +226,7 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 	return info
 }
 
-func (o *Options) evictOldestImages(count int) {
+func (ic *imageCache) evictOldestImages(count int) {
 	if count <= 0 {
 		return
 	}
@@ -186,7 +235,7 @@ func (o *Options) evictOldestImages(count int) {
 		used int64
 	}
 	items := make([]agedKey, 0, maxCachedMarkdownImages)
-	o.images.Range(func(k, v any) bool {
+	ic.images.Range(func(k, v any) bool {
 		if e, ok := v.(*imageEntry); ok {
 			items = append(items, agedKey{key: k, used: e.lastUsed.Load()})
 		}
@@ -198,7 +247,7 @@ func (o *Options) evictOldestImages(count int) {
 	slices.SortFunc(items, func(a, b agedKey) int { return cmp.Compare(a.used, b.used) })
 	evicted, freed := int32(0), int64(0)
 	for _, it := range items[:min(count, len(items))] {
-		if raw, existed := o.images.LoadAndDelete(it.key); existed {
+		if raw, existed := ic.images.LoadAndDelete(it.key); existed {
 			evicted++
 			if e, ok := raw.(*imageEntry); ok {
 				freed += e.bytes.Swap(0)
@@ -206,13 +255,13 @@ func (o *Options) evictOldestImages(count int) {
 		}
 	}
 	if evicted > 0 {
-		if o.imageCount.Add(-evicted) < 0 {
-			o.imageCount.Store(0)
+		if ic.imageCount.Add(-evicted) < 0 {
+			ic.imageCount.Store(0)
 		}
-		if freed > 0 && o.imageBytes.Add(-freed) < 0 {
-			o.imageBytes.Store(0)
+		if freed > 0 && ic.imageBytes.Add(-freed) < 0 {
+			ic.imageBytes.Store(0)
 		}
-		o.imageRevision.Add(1)
+		ic.imageRevision.Add(1)
 	}
 }
 
@@ -255,7 +304,11 @@ func (st *viewState) images(c *ui.Context, r *blockRow) {
 	th := &st.th
 	ui.Row().Style(style.Wrap(true), style.Gap(th.Em(0.5)), style.AlignSelf(style.Stretch)).Children(func() {
 		ui.For(r.imgs, func(ref imageRef) imageRef { return ref }, func(ref imageRef) {
-			if !ref.pending && isRemoteImageURL(ref.dest) && !(st.o.AllowsRemoteImages() && isHTTPSImageURL(ref.dest)) {
+			isBlockedRemote := func() bool {
+				_ = st.imgTick.Get()
+				return !ref.pending && isRemoteImageURL(ref.dest) && !(st.o.AllowsRemoteImages() && isHTTPSImageURL(ref.dest))
+			}
+			ui.Show(isBlockedRemote, func() {
 				label := ref.alt
 				if label == "" {
 					label = ref.dest
@@ -265,41 +318,41 @@ func (st *viewState) images(c *ui.Context, r *blockRow) {
 					btn.OnClick(func() { st.o.OnLink(ref.dest) })
 				}
 				btn.Children(func() { ui.Text(label).Style(style.TextColor(th.Link), style.FontSize(th.Em(0.875))) })
-				return
-			}
-			ui.DynamicOn(func() ImageState {
-				if st := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State; st == ImageReady {
-					return ImageReady
-				}
-				_ = st.imgTick.Get()
-				return st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State
-			}, func(state ImageState) {
-				info := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending)
-				if state != ImageReady || info.Source == nil {
-					st.imagePlaceholder(c, ref.alt)
-					return
-				}
-				w, h := ui.ImageSize(info.Source)
-				renderImg := func() ui.Element {
-					is := style.Of(style.MaxWidth(style.Percent(100)), style.Radius(th.Em(0.3)))
-					if w > 0 && h > 0 {
-						is = style.Of(is, style.Height(style.Auto), style.AspectRatio(w/h))
+			}, func() {
+				ui.DynamicOn(func() ImageState {
+					if state := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State; state == ImageReady {
+						return ImageReady
 					}
-					im := ui.Image(func() ui.ImageSource { return info.Source }).Fit(ui.Contain).Style(is)
-					if ref.title != "" {
-						im.Tooltip(ref.title)
+					_ = st.imgTick.Get()
+					return st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State
+				}, func(state ImageState) {
+					info := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending)
+					if state != ImageReady || info.Source == nil {
+						st.imagePlaceholder(c, ref.alt)
+						return
 					}
-					return im
-				}
-				if st.o.OpenImage != nil {
-					ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer), style.MaxWidth(style.Percent(100))).
-						Role(ui.RoleImage).Label(ref.alt).OnClick(func() { st.o.OpenImage(info) }).Children(func() { renderImg() })
-					return
-				}
-				img := renderImg().Label(ref.alt)
-				if st.o.OnImageClick != nil {
-					img.Style(style.Cursor(style.CursorPointer)).OnClick(func() { st.o.OnImageClick(ref.dest, ref.alt) })
-				}
+					w, h := ui.ImageSize(info.Source)
+					renderImg := func() ui.Element {
+						is := style.Of(style.MaxWidth(style.Percent(100)), style.Radius(th.Em(0.3)))
+						if w > 0 && h > 0 {
+							is = style.Of(is, style.Height(style.Auto), style.AspectRatio(w/h))
+						}
+						im := ui.Image(func() ui.ImageSource { return info.Source }).Fit(ui.Contain).Style(is)
+						if ref.title != "" {
+							im.Tooltip(ref.title)
+						}
+						return im
+					}
+					if st.o.OpenImage != nil {
+						ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer), style.MaxWidth(style.Percent(100))).
+							Role(ui.RoleImage).Label(ref.alt).OnClick(func() { st.o.OpenImage(info) }).Children(func() { renderImg() })
+						return
+					}
+					img := renderImg().Label(ref.alt)
+					if st.o.OnImageClick != nil {
+						img.Style(style.Cursor(style.CursorPointer)).OnClick(func() { st.o.OnImageClick(ref.dest, ref.alt) })
+					}
+				})
 			})
 		})
 	})

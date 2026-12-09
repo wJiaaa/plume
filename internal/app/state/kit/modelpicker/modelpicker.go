@@ -286,39 +286,43 @@ func (s *State) Notify() {
 // Spec 描述模型选择弹层的配置与回调。
 // SelectedFunc / OptionsFunc / FollowDefaultHintFunc 为可选 1.0 响应式读取器，设置时优先于静态字段。
 type Spec struct {
-	Key                   string
-	Label                 string
-	PlainRowLabel         bool        // 为 true 时菜单行无障碍标签直接使用模型名（不加 Label 前缀）
-	AnchorOverride        *ui.Element // 可选：多行共用同一 State 时覆写当次弹层锚点元素
-	ColumnHandle          ui.Element  // 可选：限制弹层对齐在指定窗格列边界内
-	SelectedID            string
-	SelectedFunc          func() string
-	Options               []Option
-	OptionsFunc           func() []Option
-	FollowDefaultLabel    string
-	FollowDefaultHint     string // 可选：跟随默认项右侧附带的实际继承模型名提示
-	FollowDefaultHintFunc func() string
-	Placement             kit.PopoverPlacement
-	Align                 kit.PopoverAlign
-	Reduced               bool
-	OnSelect              func(modelID string)
-	OnClose               func()
+	Key                    string
+	Label                  string
+	LabelFunc              func() string
+	PlainRowLabel          bool        // 为 true 时菜单行无障碍标签直接使用模型名（不加 Label 前缀）
+	AnchorOverride         *ui.Element // 可选：多行共用同一 State 时覆写当次弹层锚点元素
+	ColumnHandle           ui.Element  // 可选：限制弹层对齐在指定窗格列边界内
+	SelectedID             string
+	SelectedFunc           func() string
+	Options                []Option
+	OptionsFunc            func() []Option
+	FollowDefaultLabel     string
+	FollowDefaultLabelFunc func() string
+	FollowDefaultHint      string // 可选：跟随默认项右侧附带的实际继承模型名提示
+	FollowDefaultHintFunc  func() string
+	Placement              kit.PopoverPlacement
+	Align                  kit.PopoverAlign
+	Reduced                bool
+	OnSelect               func(modelID string)
+	OnClose                func()
 }
 
 // TriggerSpec 描述模型选择触发按钮的展示配置。
 // SelectedFunc / OptionsFunc / DisabledFunc 为可选 1.0 响应式读取器，设置时优先于静态字段。
 type TriggerSpec struct {
-	Key                string
-	Label              string
-	SelectedID         string
-	SelectedFunc       func() string
-	Options            []Option
-	OptionsFunc        func() []Option
-	FollowDefaultLabel string
-	Width              float32
-	Disabled           bool
-	DisabledFunc       func() bool
-	OnClick            func()
+	Key                    string
+	Label                  string
+	LabelFunc              func() string
+	SelectedID             string
+	SelectedFunc           func() string
+	Options                []Option
+	OptionsFunc            func() []Option
+	FollowDefaultLabel     string
+	FollowDefaultLabelFunc func() string
+	Width                  float32
+	Disabled               bool
+	DisabledFunc           func() bool
+	OnClick                func()
 }
 
 // DisplayLabel 返回触发器应显示的模型名称（空值返回默认跟随文案）。

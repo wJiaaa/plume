@@ -41,11 +41,11 @@ func buildBarDivider() {
 	ui.Box().Style(s.Width(1), s.Height(20), s.Margin(0, 6), s.Background(glassDivider))
 }
 
-func buildGlassIconBtn(p theme.Palette, key string, ic *ui.SVG, iconSz float32, label string, activeFn, disabledFn, grabbingFn func() bool, onClick func()) {
+func buildGlassIconBtn(pal ui.Reader[theme.Palette], key string, ic *ui.SVG, iconSz float32, label string, activeFn, disabledFn, grabbingFn func() bool, onClick func()) {
 	isDisabled := func() bool { return disabledFn != nil && disabledFn() }
 	btn := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Disabled(isDisabled).Style(
 		glassBtnBaseStyle,
-		theme.HoverAttr(p.Animating),
+		theme.HoverOf(pal),
 		s.Cursor(func() s.CursorShape {
 			if grabbingFn != nil && grabbingFn() {
 				return s.CursorGrabbing
@@ -71,10 +71,10 @@ func buildGlassIconBtn(p theme.Palette, key string, ic *ui.SVG, iconSz float32, 
 	btn.OnClick(onClick)
 }
 
-func buildCancelBtn(p theme.Palette, key, label string, grabbingFn func() bool, onClick func()) {
+func buildCancelBtn(pal ui.Reader[theme.Palette], key, label string, grabbingFn func() bool, onClick func()) {
 	btn := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Style(
 		cancelBtnBaseStyle,
-		theme.HoverAttr(p.Animating),
+		theme.HoverOf(pal),
 		s.Cursor(func() s.CursorShape {
 			if grabbingFn != nil && grabbingFn() {
 				return s.CursorGrabbing
@@ -88,11 +88,11 @@ func buildCancelBtn(p theme.Palette, key, label string, grabbingFn func() bool, 
 	btn.OnClick(onClick)
 }
 
-func buildConfirmBtn(p theme.Palette, key string, ic *ui.SVG, label string, disabledFn, grabbingFn func() bool, onClick func()) {
+func buildConfirmBtn(pal ui.Reader[theme.Palette], key string, ic *ui.SVG, label string, disabledFn, grabbingFn func() bool, onClick func()) {
 	isDisabled := func() bool { return disabledFn != nil && disabledFn() }
 	btn := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Disabled(isDisabled).Style(
 		glassBtnBaseStyle,
-		theme.HoverAttr(p.Animating),
+		theme.HoverOf(pal),
 		s.Cursor(func() s.CursorShape {
 			if grabbingFn != nil && grabbingFn() {
 				return s.CursorGrabbing

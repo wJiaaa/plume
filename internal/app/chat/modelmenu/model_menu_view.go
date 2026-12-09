@@ -20,13 +20,13 @@ type modelMenuOpenMode struct {
 	notice     string
 }
 
-func (a *view) buildModelMenu(p theme.Palette) {
+func (a *view) buildModelMenu() {
 	openMemo := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.ModelMenuOpen
 	})
 	ui.Show(openMemo, func() {
-		a.buildModelMenuOpen(p)
+		a.buildModelMenuOpen()
 	})
 }
 
@@ -64,8 +64,12 @@ func resolveEffectiveRailPick(cur state.ModelRailPick, railed, hasStarred bool, 
 	return state.RailPickAll
 }
 
-func (a *view) buildModelMenuOpen(p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildModelMenuOpen() {
+	c := ui.Current()
+	pal := theme.Reader()
+	palRed := theme.ReducedOf(pal)
+	readRed := func() bool { return a.ReduceMotion() || palRed() }
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	targetPane := state.AnchorPane(a.App)
 	targetSID := a.paneSessionID(targetPane)
 	scroll := kit.EnsureScroll(&a.Overlays.ModelMenuScroll)
@@ -118,12 +122,12 @@ func (a *view) buildModelMenuOpen(p theme.Palette) {
 		return modelMenuOpenMode{
 			searchable: searchable,
 			railed:     railed,
-			notice:     modelMenuLockNotice(m, b.lock, b.scope.hiddenCount),
+			notice:     modelMenuLockNotice(readMsgs(), b.lock, b.scope.hiddenCount),
 		}
 	})
 
 	ui.DynamicOn(modeMemo.Get, func(mode modelMenuOpenMode) {
-		a.buildModelMenuCard(p, m, mode, targetPane, scroll, querySig, pickSig, activeSig, keyedSig, collapseRev, pointerGate, func() (modelMenuScope, *state.ModelMenuCache, []string) {
+		a.buildModelMenuCard(pal, readRed, readMsgs, mode, targetPane, scroll, querySig, pickSig, activeSig, keyedSig, collapseRev, pointerGate, func() (modelMenuScope, *state.ModelMenuCache, []string) {
 			b := bundleMemo.Get()
 			return b.scope, b.cache, b.starred
 		})
@@ -131,8 +135,9 @@ func (a *view) buildModelMenuOpen(p theme.Palette) {
 }
 
 func (a *view) buildModelMenuCard(
-	p theme.Palette,
-	m locales.Messages,
+	pal ui.Reader[theme.Palette],
+	readRed func() bool,
+	readMsgs func() locales.Messages,
 	mode modelMenuOpenMode,
 	targetPane *state.ChatPane,
 	scroll *ui.ScrollState,
@@ -144,7 +149,6 @@ func (a *view) buildModelMenuCard(
 	pointerGate *kit.PointerHoverGate,
 	readBundle func() (modelMenuScope, *state.ModelMenuCache, []string),
 ) {
-	reduced := a.ReduceMotion() || p.Reduced
 	effectivePickMemo := ui.NewMemo(func() state.ModelRailPick {
 		scope, _, _ := readBundle()
 		return resolveEffectiveRailPick(pickSig.Get(), mode.railed, len(scope.allFavs) > 0, scope.houses)
@@ -161,6 +165,7 @@ func (a *view) buildModelMenuCard(
 	})
 
 	snapMemo := ui.NewMemoFunc(func() menuSnapshot {
+		m := readMsgs()
 		scope, cache, starred := readBundle()
 		pick := effectivePickMemo.Get()
 		query := querySig.Get()
@@ -254,9 +259,9 @@ func (a *view) buildModelMenuCard(
 		menuW = modelMenuRailWidth
 	}
 	rc := &menuRenderCtx{
-		a: a, p: p, m: m, targetPane: targetPane,
-		rowRadius: kit.PopoverRowRadius(p), searchable: mode.searchable, reduced: reduced,
-		querySig: querySig, keyedSig: keyedSig, collapseRev: collapseRev,
+		a: a, pal: pal, readRed: readRed, readMsgs: readMsgs, targetPane: targetPane,
+		searchable: mode.searchable,
+		querySig:   querySig, keyedSig: keyedSig, collapseRev: collapseRev,
 		snapMemo: snapMemo, activeSel: activeSel,
 		pointerGate: pointerGate,
 		onRowHover: func(flatIdx int) {
@@ -267,6 +272,7 @@ func (a *view) buildModelMenuCard(
 		chooseModel: chooseModel,
 	}
 
+	initMsgs := ui.Untrack(readMsgs)
 	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ModelBtnHandle }, a.Overlays.ModelBtnHandle)
 	spec := kit.PopoverSpec{
 		Key:          "model-pop-card",
@@ -276,7 +282,7 @@ func (a *view) buildModelMenuCard(
 		Align:        kit.PopoverAlignStart,
 		Width:        menuW,
 		Role:         ui.RoleMenu,
-		Label:        m.ModelMenuTitle(),
+		Label:        initMsgs.ModelMenuTitle(),
 		ScrollState:  scroll,
 		NoExit:       true,
 		HandleEscape: true,
@@ -285,18 +291,18 @@ func (a *view) buildModelMenuCard(
 	if mode.searchable {
 		spec.Height = modelMenuMaxHeight
 		spec.Header = func() {
-			a.buildModelMenuSearch(p, m, querySig, resetList, moveActive, commitActive)
+			a.buildModelMenuSearch(pal, readMsgs, querySig, resetList, moveActive, commitActive)
 		}
 	} else {
 		spec.MaxHeight = modelMenuMaxHeight
 	}
 	if mode.railed {
 		spec.Aside = func() {
-			a.buildModelRail(p, m, housesMemo, hasStarredMemo, pickSel, pickSig, resetList, reduced)
+			a.buildModelRail(pal, readMsgs, housesMemo, hasStarredMemo, pickSel, pickSig, resetList, readRed)
 		}
 	}
 	if mode.notice != "" {
-		spec.Footer = func() { buildModelMenuLockFooter(p, mode.notice) }
+		spec.Footer = func() { buildModelMenuLockFooter(pal, mode.notice) }
 	}
 
 	spec.OnCard = func(card ui.Element) {
@@ -340,13 +346,17 @@ func (a *view) buildModelMenuCard(
 			viewH := modelMenuViewportHeight(cardSize.Get().Height, mode.searchable)
 			return buildVisibleMenuWindow(a, snap, mode.searchable, scroll.Y(), viewH)
 		}, sameVisibleMenuWindow)
+		rc.windowMemo = windowMemo
+		rowRefsMemo := ui.NewMemoFunc(func() []visibleRowRef {
+			return windowMemo.Get().refs
+		}, slices.Equal)
 
 		ui.Show(func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
 			return len(a.Models) == 0
 		}, func() {
-			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-				Key: "model-menu-add-provider", Icon: icons.Plus, Title: m.ModelSettingsAddProvider(),
+			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				Key: "model-menu-add-provider", Icon: icons.Plus, Title: ui.Untrack(readMsgs).ModelSettingsAddProvider(),
 				OnClick: func() {
 					a.closeModelMenu()
 					a.Settings.SettingsSection = state.SecModels
@@ -357,17 +367,17 @@ func (a *view) buildModelMenuCard(
 			})
 		}, func() {
 			ui.Show(func() bool { return len(snapMemo.Get().sections) == 0 }, func() {
-				kit.PopoverMenuEmpty(m.ModelMenuEmpty(), p)
+				kit.PopoverMenuEmpty(ui.Untrack(readMsgs).ModelMenuEmpty())
 			}, func() {
 				ui.Box().Key("model-vspacer-top").Style(
 					s.Width(s.Fill),
 					s.Height(func() s.Length { return s.Px(windowMemo.Get().topSpacer) }),
 				)
-				ui.For(func() []visibleMenuRow { return windowMemo.Get().rows }, func(row visibleMenuRow) string { return row.key }, func(row visibleMenuRow) {
-					if row.isHead {
-						buildModelSectionHead(rc, row)
+				ui.For(rowRefsMemo, func(ref visibleRowRef) string { return ref.key }, func(ref visibleRowRef) {
+					if ref.isHead {
+						buildModelSectionHead(rc, ref)
 					} else {
-						buildModelMenuRow(rc, row)
+						buildModelMenuRow(rc, ref)
 					}
 				})
 				ui.Box().Key("model-vspacer-bot").Style(
@@ -377,5 +387,5 @@ func (a *view) buildModelMenuCard(
 			})
 		})
 	}
-	kit.Popover(p, spec)
+	kit.Popover(spec)
 }

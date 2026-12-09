@@ -61,7 +61,7 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 			tester := ui.NewTester(func() {
 				c := ui.Current()
 				c.Root().Style(s.Background(p.Shell))
-				AvatarPile(p, AvatarPileOptions{
+				AvatarPile(AvatarPileOptions{
 					Key:      "test-pile",
 					Items:    items,
 					FocusID:  "t4",
@@ -91,7 +91,7 @@ func TestAgentAvatarAnimatedMoodTransitionsAndReduced(t *testing.T) {
 		tester := ui.NewTester(func() {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
-			AgentAvatarAnimated("anim-av", av, 22, mood, p, hovered)
+			AgentAvatarAnimated("anim-av", av, 22, mood, hovered)
 		}, 120, 80)
 		tester.Frame()
 		hovered.Set(true)
@@ -123,7 +123,7 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 	measure := func(expanded bool) float32 {
 		var el ui.Element
 		tester := ui.NewTester(func() {
-			el = AvatarPile(p, AvatarPileOptions{
+			el = AvatarPile(AvatarPileOptions{
 				Key: "fixed-w-pile", Items: items, Size: 22, Max: 4,
 				Surface: p.Card.Alpha(0.60), Expanded: expanded, Reduced: true,
 			})

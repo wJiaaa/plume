@@ -16,7 +16,7 @@ import (
 )
 
 // BuildPage 渲染「设置 › 钩子」管理页主体内容（浮层与模态弹窗由 BuildOverlays 挂载）。
-func BuildPage(p theme.Palette, st *State, host Host) {
+func BuildPage(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -28,13 +28,14 @@ func BuildPage(p theme.Palette, st *State, host Host) {
 
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
-	reduced := host.Reduced || p.Reduced
+	r := theme.Reader()
+	reduced := host.Reduced || ui.Untrack(theme.ReducedOf(r))
 
 	ui.Column().Key("hooks-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
-		buildHeader(p, host, lbl, ic)
-		buildScopeBar(p, st, host, lbl, ic, reduced)
+		buildHeader(host, lbl, ic)
+		buildScopeBar(st, host, lbl, ic, reduced)
 		if lbl.BoundaryBannerTitle != "" || lbl.BoundaryBannerDetail != "" {
-			feedback.Banner(p, feedback.BannerSpec{
+			feedback.Banner(feedback.BannerSpec{
 				Key:    "hooks-engine-boundary-banner",
 				Tone:   feedback.BannerInfo,
 				Icon:   ic.Info,
@@ -53,7 +54,7 @@ func BuildPage(p theme.Palette, st *State, host Host) {
 
 			// 项目作用域待审核指纹数提示条
 			if st.Scope == ScopeProject && len(st.Inspection.Pending) > 0 {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "hooks-pending-banner",
 					Tone:   feedback.BannerWarning,
 					Icon:   ic.Shield,
@@ -63,7 +64,7 @@ func BuildPage(p theme.Palette, st *State, host Host) {
 			}
 
 			if st.LoadError != "" {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "hooks-load-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
@@ -73,7 +74,7 @@ func BuildPage(p theme.Palette, st *State, host Host) {
 			}
 
 			if st.ActionError != "" {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "hooks-action-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
@@ -82,29 +83,32 @@ func BuildPage(p theme.Palette, st *State, host Host) {
 			}
 
 			if totalCount == 0 {
-				buildEmptyCard(p, st, lbl, ic)
+				buildEmptyCard(st, lbl, ic)
 			}
 
-			buildEventGroups(p, st, host, grouped, lbl, ic)
+			buildEventGroups(st, host, grouped, lbl, ic)
 		})
 	})
 }
 
-func buildHeader(p theme.Palette, host Host, lbl Labels, ic Icons) {
+func buildHeader(host Host, lbl Labels, ic Icons) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("hooks-header").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space12), s.Wrap(true)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(220), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.Icon(ic.Hook).Style(s.Width(17), s.Height(17), s.TextColor(p.InkMuted), s.NoShrink(true))
-				ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+				ui.Icon(ic.Hook).Style(s.Width(17), s.Height(17), s.TextColor(inkMuted), s.NoShrink(true))
+				ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			})
-			ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+			ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 			recordsLabel := lbl.ViewRecords
 			if host.RecentRecordsCount > 0 {
 				recordsLabel = fmt.Sprintf("%s · %d", lbl.ViewRecords, host.RecentRecordsCount)
 			}
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key:      "hooks-view-records-btn",
 				Label:    recordsLabel,
 				Icon:     ic.History,
@@ -121,9 +125,9 @@ func buildHeader(p theme.Palette, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, reduced bool) {
+func buildScopeBar(st *State, host Host, lbl Labels, ic Icons, reduced bool) {
 	ui.Row().Key("hooks-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-		form.Segmented(p, "hooks-scope-seg", st.scopeSegSig, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, reduced, func(scopeIdx int) {
+		form.Segmented("hooks-scope-seg", st.scopeSegSig, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, reduced, func(scopeIdx int) {
 			if scopeIdx == 1 {
 				if proj := selectedProject(st, host.Projects); proj != nil {
 					st.SelectProject(proj.ID)
@@ -140,7 +144,7 @@ func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, 
 		})
 
 		ui.Show(func() bool { return st.scopeSegSig.Get() == 1 && len(host.Projects) > 0 }, func() {
-			form.Select(p, form.SelectSpec{
+			form.Select(form.SelectSpec{
 				Key:   "hooks-project-select",
 				Label: lbl.ProjectsGroup,
 				ValueFunc: func() string {
@@ -166,7 +170,7 @@ func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, 
 			if !showAll {
 				filterLabel = lbl.ShowAllEvents
 			}
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key:   "hooks-filter-events-btn",
 				Label: filterLabel,
 				Tone:  action.ToneGhost,
@@ -179,7 +183,7 @@ func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, 
 			})
 		})
 
-		action.IconButton(p, action.IconSpec{
+		action.IconButton(action.IconSpec{
 			Key:      "hooks-refresh-btn",
 			Icon:     ic.Refresh,
 			Label:    lbl.Refresh,
@@ -192,7 +196,7 @@ func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, 
 				Reload(st, host)
 			},
 		})
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:   "hooks-add-btn",
 			Label: lbl.AddHook,
 			Icon:  ic.Add,
@@ -205,19 +209,22 @@ func buildScopeBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, 
 	})
 }
 
-func buildEmptyCard(p theme.Palette, st *State, lbl Labels, ic Icons) {
+func buildEmptyCard(st *State, lbl Labels, ic Icons) {
+	r := theme.Reader()
 	title, detail := lbl.EmptyGlobalTitle, lbl.EmptyGlobalDetail
 	if st.Scope == ScopeProject {
 		title, detail = lbl.EmptyProjectTitle, lbl.EmptyProjectDetail
 	}
 	ui.Column().Key("hooks-empty-card").Style(
 		s.Width(s.Fill), s.Padding(theme.Space20, theme.Space16),
-		s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
-		s.Align(s.Center), s.Gap(theme.Space8),
+		s.BorderWidth(1), s.Align(s.Center), s.Gap(theme.Space8),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
-		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-		ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint), s.TextAlign(s.Center))
-		action.Button(p, action.ButtonSpec{
+		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+		ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.TextAlign(s.Center))
+		action.Button(action.ButtonSpec{
 			Key:   "hooks-empty-add-btn",
 			Label: lbl.AddHook,
 			Icon:  ic.Add,

@@ -62,7 +62,6 @@ type windowFocusTarget interface {
 	OnFocus(func()) func()
 	OnBlur(func()) func()
 	Update(func())
-	Invalidate()
 }
 
 // bindMainWindowFocusBridge 同步维护主窗口聚焦状态，并在获焦/失焦瞬间立即触发主窗与弹出窗重绘，
@@ -91,7 +90,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			}
 			a.Signals.Notify(kit.DomainOverlays)
 		})
-		win.Invalidate()
 	})
 	offBlur = win.OnBlur(func() {
 		focusState.Store(-1)
@@ -102,7 +100,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			}
 			a.Signals.Notify(kit.DomainOverlays)
 		})
-		win.Invalidate()
 	})
 	return offFocus, offBlur
 }

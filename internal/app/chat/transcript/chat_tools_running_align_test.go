@@ -63,7 +63,7 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c = ui.Current()
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
 		})
 	}, 720, 220)
 	// 等待入场淡入结束并落到扫光安静相位（Phase=0.25，全行稳定在 inkFaint）。
@@ -132,7 +132,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c = ui.Current()
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
 		})
 	}, 720, 220)
 
@@ -331,7 +331,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
 		})
 	}, 760, 260)
 	tt.SetLocale("zh-Hans")

@@ -149,23 +149,37 @@ func HitTestSegmentedBar(width, gap, total float32, segments []BarSegment, x flo
 }
 
 // SegmentedBar 渲染一条带圆角裁切的多色连续分段进度条（支持段间缝隙，总和超限时自动归一化防溢出）。
-func SegmentedBar(p theme.Palette, spec SegmentedBarSpec) ui.Element {
+func SegmentedBar(spec SegmentedBarSpec) ui.Element {
+	palReader := theme.Reader()
 	h := spec.Height
 	if h <= 0 {
 		h = 6
 	}
 	r := h / 2
-	trackCol := spec.TrackColor
-	if !trackCol.IsSet() || trackCol.A == 0 {
-		trackCol = p.Ink.Alpha(0.10)
+	trackAttr := s.Background(theme.ColorOf(palReader, func(cur theme.Palette) s.Color {
+		return cur.Ink.Alpha(0.10)
+	}))
+	if spec.TrackColor.IsSet() && spec.TrackColor.A != 0 {
+		trackAttr = s.Background(spec.TrackColor)
 	}
-	laid := computeLaidBarSegments(spec.Total, spec.Segments, p.Accent)
+	initLaid := computeLaidBarSegments(spec.Total, spec.Segments, palReader.Peek().Accent)
+	hasFallback := false
+	for _, seg := range spec.Segments {
+		if seg.Value > 0 && (!seg.Color.IsSet() || seg.Color.A == 0) {
+			hasFallback = true
+			break
+		}
+	}
 	gap := spec.Gap
-	bar := ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Height(h), s.Radius(r), s.Background(trackCol), s.Overflow(s.Clip))
-	if len(laid) == 0 {
+	bar := ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Height(h), s.Radius(r), trackAttr, s.Overflow(s.Clip))
+	if len(initLaid) == 0 {
 		return bar
 	}
 	bar.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		laid := initLaid
+		if hasFallback {
+			laid = computeLaidBarSegments(spec.Total, spec.Segments, palReader.Peek().Accent)
+		}
 		rects := layoutBarPixels(rect.W, gap, laid)
 		maxR := rect.H / 2
 		for _, seg := range rects {
@@ -177,5 +191,8 @@ func SegmentedBar(p theme.Palette, spec SegmentedBarSpec) ui.Element {
 			painter.Fill(ui.Rect{X: rect.X + seg.x, Y: rect.Y, W: seg.w, H: rect.H}, seg.col, segR)
 		}
 	})
+	if hasFallback {
+		theme.RepaintOn(bar, palReader)
+	}
 	return bar
 }

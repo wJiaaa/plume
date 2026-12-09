@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -42,8 +41,8 @@ type runningStatus struct {
 	warn      bool
 }
 
-func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, msg *state.ChatMessage, p theme.Palette) {
-	a.buildRunningIndicatorReactive(sv, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return msg }, p)
+func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, msg *state.ChatMessage) {
+	a.buildRunningIndicatorReactive(sv, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return msg })
 }
 
 // buildRunningIndicatorReactive 对齐旧 Plume RunningRow.tsx + RunningIndicator.tsx：
@@ -51,9 +50,11 @@ func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPan
 // - 正在流式输出正文时占 28px 透明槽不晃动，断流满 2 秒重新浮现；
 // - 思考与流式工具参数均驱动进展、心电图、估算 token 与速率；
 // - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + CountUp 缓走。
-func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage, p theme.Palette) {
+func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
 	c := ui.Current()
-	msgs, reduced := locales.In(c.Locale()), a.ReduceMotion() || p.Reduced
+	pal := theme.Reader()
+	palRed := theme.ReducedOf(pal)
+	readRed := func() bool { return a.ReduceMotion() || palRed() }
 	sid := a.CurrentID
 	if cp != nil {
 		sid = cp.SessionID
@@ -65,6 +66,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 	clockTick := ui.NewSignal(uint64(0))
 	var fallbackRun state.TurnRunMetrics
 	computeSnap := func(now time.Time) runningViewSnap {
+		msgs := locales.In(c.Locale())
 		turnMsgs, m := readTurnMsgs(), readMsg()
 		if m == nil {
 			return runningViewSnap{mode: 1}
@@ -207,6 +209,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 	ui.Effect(func() { arm(snapMemo.Get().nextWake) })
 	ui.OnCleanup(clearTimer)
 
+	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	type modeKey struct {
 		mode    uint8
 		turnKey int
@@ -215,18 +218,22 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		switch mk.mode {
 		case 0:
 			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(s.Height(28), s.Gap(8), s.Align(s.Center)).Children(func() {
-				anim.DrawStatusSpinner(14, p.InkMuted, reduced)
-				ui.Text(func() string { return snapMemo.Get().waitText }).Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true))
+				anim.DrawStatusSpinner(14, inkMutedCol, ui.Untrack(readRed))
+				ui.Text(func() string { return snapMemo.Get().waitText }).Style(s.FontSize(13), s.TextColor(inkMutedCol), s.SingleLine(true))
 			})
 		case 1:
 			ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("run-slot-%d", mk.turnKey))).Style(s.Height(28))
 		default:
-			a.renderRunningActiveRow(cp, mk.turnKey, p, reduced, snapMemo)
+			a.renderRunningActiveRow(cp, mk.turnKey, pal, readRed, snapMemo)
 		}
 	})
 }
 
-func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, p theme.Palette, reduced bool, snapMemo *ui.Memo[runningViewSnap]) {
+func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, pal ui.Reader[theme.Palette], readRed func() bool, snapMemo *ui.Memo[runningViewSnap]) {
+	reduced := ui.Untrack(readRed)
+	curPal := pal.Peek()
+	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	rowHovered := ui.NewSignal(false)
 	row := ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("run-%d", turnKey))).Style(
 		s.Width(s.Fill), s.MinHeight(28), s.Wrap(true), s.Align(s.Center),
@@ -269,59 +276,51 @@ func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, p theme.P
 		return lastStatus
 	})
 
-	sep := anim.PlumeReadoutSeparator(p)
+	sep := anim.PlumeReadoutSeparator()
 	readoutText := func(fn func() string) func() {
 		return func() {
-			ui.Text(fn).Style(s.FontSize(13), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(fn).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 		}
 	}
 	initSn := ui.Untrack(snapMemo.Get)
 	hasPhrase := func() bool { return strings.TrimSpace(phraseMemo.Get().text) != "" }
+	stageBaseCol := func() s.Color {
+		cur := pal.Get()
+		if statusMemo.Get().warn {
+			return cur.Warning
+		}
+		return cur.InkFaint
+	}
+	stageLitCol := func() s.Color {
+		cur := pal.Get()
+		if statusMemo.Get().warn {
+			return cur.Warning.Mix(cur.Ink, 0.45)
+		}
+		return cur.InkMuted
+	}
 	row.Children(func() {
 		// 图标与当前短语绑定为不可压缩首段，防止窄面板把短语压成 0px 造成蓝图标后残留孤立中点「·」；其余读数支持自然折行零硬裁。
 		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
-			kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), initSn.modelID, initSn.modelName, 20, true, rowHovered, p, reduced)
+			kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), initSn.modelID, initSn.modelName, 20, true, rowHovered, reduced)
 			ui.Show(hasPhrase, func() {
 				ui.Box().Style(s.Width(6), s.NoShrink(true))
-				anim.PlumeSwapText(paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), func() string { return phraseMemo.Get().key }, func() string { return phraseMemo.Get().text }, 13, p.InkFaint, p.Ink, true, reduced)
+				anim.PlumeSwapText(paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), func() string { return phraseMemo.Get().key }, func() string { return phraseMemo.Get().text }, 13, inkFaintCol, inkCol, true, reduced)
 			})
 		})
-		anim.PlumeReadout(p, paneScopedKey(cp, "run-elapsed"), true, hasPhrase, sep, reduced, readoutText(func() string { return kit.FormatElapsed(snapMemo.Get().elapsed) }))
-		anim.PlumeReadout(p, paneScopedKey(cp, "run-tokens"), func() bool { return snapMemo.Get().tokens > 0 }, true, sep, reduced, readoutText(func() string {
+		anim.PlumeReadout(paneScopedKey(cp, "run-elapsed"), true, hasPhrase, sep, reduced, readoutText(func() string { return kit.FormatElapsed(snapMemo.Get().elapsed) }))
+		anim.PlumeReadout(paneScopedKey(cp, "run-tokens"), func() bool { return snapMemo.Get().tokens > 0 }, true, sep, reduced, readoutText(func() string {
 			return "↓ " + kit.FormatTokens(max(1, int(math.Round(float64(tokensAnim.Get()))))) + " tokens"
 		}))
-		anim.PlumeReadout(p, paneScopedKey(cp, "run-rate"), func() bool { return snapMemo.Get().showRate && rateAnim.Get() >= 0.05 }, true, sep, reduced, readoutText(func() string { return fmt.Sprintf("%.1f tok/s", rateAnim.Get()) }))
-		anim.PlumeReadout(p, paneScopedKey(cp, "run-trace"), func() bool { return snapMemo.Get().showTrace }, true, sep, reduced, func() {
-			anim.DrawStreamTrace(func() []anim.TextArrival { return snapMemo.Get().arrivals }, p.Accent, reduced)
+		anim.PlumeReadout(paneScopedKey(cp, "run-rate"), func() bool { return snapMemo.Get().showRate && rateAnim.Get() >= 0.05 }, true, sep, reduced, readoutText(func() string { return fmt.Sprintf("%.1f tok/s", rateAnim.Get()) }))
+		anim.PlumeReadout(paneScopedKey(cp, "run-trace"), func() bool { return snapMemo.Get().showTrace }, true, sep, reduced, func() {
+			anim.DrawStreamTrace(func() []anim.TextArrival { return snapMemo.Get().arrivals }, curPal.Accent, reduced)
 		})
-		anim.PlumeReadout(p, paneScopedKey(cp, "run-stage"), func() bool { return snapMemo.Get().statusText != "" }, true, sep, reduced, func() {
-			ui.DynamicOn(func() bool { return statusMemo.Get().warn }, func(warn bool) {
-				if ui.Untrack(statusMemo.Get).text == "" {
-					return
-				}
-				baseCol, litCol := p.InkFaint, p.InkMuted
-				if warn {
-					baseCol, litCol = p.Warning, p.Warning.Mix(p.Ink, 0.45)
-				}
-				anim.PlumeRollText(paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)), func() string { return statusMemo.Get().key }, func() string { return statusMemo.Get().text }, 13, baseCol, litCol, true, reduced)
+		anim.PlumeReadout(paneScopedKey(cp, "run-stage"), func() bool { return snapMemo.Get().statusText != "" }, true, sep, reduced, func() {
+			ui.Show(func() bool { return statusMemo.Get().text != "" }, func() {
+				anim.PlumeRollText(paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)), func() string { return statusMemo.Get().key }, func() string { return statusMemo.Get().text }, 13, stageBaseCol, stageLitCol, true, reduced)
 			})
 		})
 	})
-}
-
-// TurnRunningCalls 返回本轮已开跑且未完成的调用，按开跑先后排序（对齐 RunningIndicator runningCalls）。
-// 参数还在写、排着队或等批准（startedAt 为零）的不算。
-func TurnRunningCalls(turnMsgs []*state.ChatMessage) []*state.ToolCallEntry {
-	var running []*state.ToolCallEntry
-	for _, tm := range turnMsgs {
-		for _, tc := range tm.ToolCalls {
-			if !tc.Done && !tc.StartedAt.IsZero() {
-				running = append(running, tc)
-			}
-		}
-	}
-	slices.SortStableFunc(running, func(a, b *state.ToolCallEntry) int { return a.StartedAt.Compare(b.StartedAt) })
-	return running
 }
 
 // latestTurnCall 返回本轮最新开跑的调用，无运行中调用时返回最近完成的调用（对齐 RunningIndicator latestCall）。
@@ -352,26 +351,6 @@ func latestTurnCall(turnMsgs []*state.ChatMessage, sv *state.SessionView) latest
 		return latestCallInfo{name: sv.LastToolName, summary: sv.LastToolSummary, finishedAt: sv.LastToolFinishedAt, ok: true}
 	}
 	return latestCallInfo{}
-}
-
-// RunningRowShouldHide 判断当前步正文是否应让运行行隐去（对齐 running-line.ts looksLikeAnswer || leadsTheTurn）。
-func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) bool {
-	if m == nil || m.Done || len(m.ToolCalls) > 0 {
-		return false
-	}
-	trimmed := strings.TrimSpace(m.Text)
-	if trimmed == "" {
-		return false
-	}
-	if strings.Contains(trimmed, "\n") || utf8.RuneCountInString(trimmed) > runningAnswerChars {
-		return true
-	}
-	for _, tm := range turnMsgs {
-		if len(tm.ToolCalls) > 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。

@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chatfilelink "plume/internal/app/chat/filelink"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 )
@@ -100,7 +99,7 @@ func TestFileActionsPointerCrossing(t *testing.T) {
 }
 
 func testFileActionBar(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
-	return chatfilelink.MarkdownFileActionBar(link, actions, start, lineH, kit.PlumePalette(false, s.Hex("#339cff"), 0), false)
+	return chatfilelink.MarkdownFileActionBar(link, actions, start, lineH, false)
 }
 
 // 常规悬停文件签时：操作条在上方，路径提示在底部，且两者绝不重叠（对齐 Electron 版）。

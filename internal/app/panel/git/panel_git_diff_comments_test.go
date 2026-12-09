@@ -119,7 +119,7 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildGitPane(tab, p)
+		v.buildGitPane(tab)
 	}, 640, 620)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -193,7 +193,7 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildGitPane(tab, p)
+		v.buildGitPane(tab)
 	}, 640, 620)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -264,7 +264,7 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildGitPane(tab, p)
+		v.buildGitPane(tab)
 	}, 520, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -371,7 +371,7 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildGitPane(tab, p)
+		v.buildGitPane(tab)
 	}, 640, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

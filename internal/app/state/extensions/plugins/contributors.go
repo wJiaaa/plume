@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // ExternalContributor 描述外部插件或宿主适配器注入到标准扩展槽队列中的贡献者条目。
@@ -219,9 +218,9 @@ type externalSettingsContributor struct {
 	pluginID string
 }
 
-func (e externalSettingsContributor) BuildSettingsBody(p theme.Palette, _ locales.Messages) {
+func (e externalSettingsContributor) BuildSettingsBody(_ locales.Messages) {
 	if e.provider != nil {
-		e.provider.BuildPluginSettingsBody(p, e.pluginID)
+		e.provider.BuildPluginSettingsBody(e.pluginID)
 	}
 }
 

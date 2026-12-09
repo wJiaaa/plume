@@ -4,7 +4,6 @@ package storage
 import (
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义存储清理与关于页所需的跨大域回调契约。
@@ -46,18 +45,18 @@ type view struct {
 }
 
 // BuildAboutPage 渲染「设置 › 关于」页面。
-func BuildAboutPage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildAboutPage(p, m)
+func BuildAboutPage(a *state.App, h *Host, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildAboutPage(m)
 }
 
 // BuildStorageAndArchiveConfirmDialogs 渲染存储清理与已归档批量删除的二次确认弹窗。
-func BuildStorageAndArchiveConfirmDialogs(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildStorageAndArchiveConfirmDialogs(p)
+func BuildStorageAndArchiveConfirmDialogs(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildStorageAndArchiveConfirmDialogs()
 }
 
 // BuildStoragePage 渲染「设置 › 存储」页面。
-func BuildStoragePage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildStoragePage(p, m)
+func BuildStoragePage(a *state.App, h *Host, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildStoragePage(m)
 }
 
 // DeleteAllArchivedSessions 触发清空全部已归档会话。

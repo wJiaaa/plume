@@ -37,19 +37,24 @@ type ToastCardSpec struct {
 	CloseButton  func() ui.Element
 }
 
-// ToastCard 渲染克制浮层提示条卡片，严守主题过渡与无硬编码色值规范。
-func ToastCard(p theme.Palette, spec ToastCardSpec) ui.Element {
-	var iconCol s.Color
-	switch spec.Tone {
+func toastIconColor(p theme.Palette, tone BannerTone) s.Color {
+	switch tone {
 	case BannerSuccess:
-		iconCol = p.Ok
+		return p.Ok
 	case BannerWarning:
-		iconCol = p.Warning
+		return p.Warning
 	case BannerDanger:
-		iconCol = p.Danger
+		return p.Danger
 	default:
-		iconCol = p.InkMuted
+		return p.InkMuted
 	}
+}
+
+// ToastCard 渲染克制浮层提示条卡片，严守主题过渡与无硬编码色值规范。
+func ToastCard(spec ToastCardSpec) ui.Element {
+	r := theme.Reader()
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	var card ui.Element
 	if spec.Root != nil {
@@ -61,38 +66,46 @@ func ToastCard(p theme.Palette, spec ToastCardSpec) ui.Element {
 		s.MaxWidth(480),
 		s.Padding(theme.Space8, theme.Space8, theme.Space8, theme.Space12),
 		s.Gap(theme.Space8),
-		s.Radius(p.RCard),
-		s.Background(p.Float),
 		s.BorderWidth(1),
-		s.BorderColor(p.LineFloat),
 		s.Align(s.Center),
-		theme.DialogShadowAttr(p.DarkMix),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Float),
+				s.BorderColor(cur.LineFloat),
+				theme.DialogShadowAttr(cur.DarkMix),
+			)
+		}),
 	)
 	if spec.OnHover != nil {
 		card.OnHover(spec.OnHover)
 	}
 
-	hoverAttr := theme.HoverAttr(p.Animating)
-
 	card.Children(func() {
 		if spec.Icon != nil {
-			ui.Icon(spec.Icon).Style(s.Width(14), s.Height(14), s.TextColor(iconCol), s.NoShrink(true))
+			ui.Icon(spec.Icon).Style(
+				s.Width(14), s.Height(14),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return toastIconColor(cur, spec.Tone) })),
+				s.NoShrink(true),
+			)
 		}
 		ui.Column().Style(s.Shrink(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Gap(theme.Space6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 				ui.Text(spec.Title).Style(
-					s.FontSize(theme.FontControl), s.TextColor(p.Ink),
+					s.FontSize(theme.FontControl), s.TextColor(inkCol),
 					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)
 				if spec.Count > 1 {
 					ui.Box().Style(
-						s.Height(18), s.Padding(0, theme.Space6), s.Radius(p.RSM),
+						s.Height(18), s.Padding(0, theme.Space6),
 						s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-						s.Background(p.CardHover),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RSM), s.Background(cur.CardHover))
+						}),
 					).Children(func() {
 						ui.Textf("×%d", spec.Count).Style(
 							s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
-							s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.SingleLine(true),
+							s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true),
 						)
 					})
 				}
@@ -100,7 +113,7 @@ func ToastCard(p theme.Palette, spec ToastCardSpec) ui.Element {
 			if spec.Detail != "" {
 				ui.Text(spec.Detail).Style(
 					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
-					s.TextColor(p.InkMuted), s.MaxLines(2),
+					s.TextColor(inkMutedCol), s.MaxLines(2),
 				)
 			}
 		})
@@ -115,23 +128,29 @@ func ToastCard(p theme.Palette, spec ToastCardSpec) ui.Element {
 			}
 			if a.Icon != nil {
 				// Toast 已位于 coreOverlay 内，严禁在此对子按钮追加提示气泡触发嵌套 Overlay。
-				bg := s.Transparent
-				hoverBg := p.CardHover
-				fg := p.InkMuted
-				hoverFg := p.Ink
-				if a.Accent {
-					bg = p.Accent.Alpha(theme.Lerp(0.12, 0.18, p.DarkMix))
-					hoverBg = p.Accent.Alpha(theme.Lerp(0.20, 0.28, p.DarkMix))
-					fg = p.Accent
-					hoverFg = p.Accent
-				}
+				aAccent := a.Accent
 				btn.Label(a.Label).Style(
 					s.Width(theme.HeightXS), s.Height(theme.HeightXS),
-					s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center),
+					s.Align(s.Center), s.Justify(s.Center),
 					s.Cursor(s.CursorPointer), s.NoShrink(true),
-					s.Background(bg), s.TextColor(fg),
-					s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-					hoverAttr,
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						bg := s.Transparent
+						hoverBg := cur.CardHover
+						fg := cur.InkMuted
+						hoverFg := cur.Ink
+						if aAccent {
+							bg = cur.Accent.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
+							hoverBg = cur.Accent.Alpha(theme.Lerp(0.20, 0.28, cur.DarkMix))
+							fg = cur.Accent
+							hoverFg = cur.Accent
+						}
+						return s.Of(
+							s.Radius(cur.RSM),
+							s.Background(bg), s.TextColor(fg),
+							s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
 				).Children(func() {
 					ui.Icon(a.Icon).Style(s.Width(13), s.Height(13))
 				})
@@ -139,21 +158,23 @@ func ToastCard(p theme.Palette, spec ToastCardSpec) ui.Element {
 					btn.OnClick(a.OnClick)
 				}
 			} else if a.Label != "" {
-				bg := p.Card
-				hoverBg := p.CardHover
-				fg := p.Ink
-				if a.Accent {
-					bg = p.AccentDim
-					hoverBg = p.AccentDim
-					fg = p.Accent
-				}
+				aAccent := a.Accent
 				btn.Label(a.Label).Style(
 					s.Height(theme.HeightSM), s.Padding(0, theme.Space8),
-					s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center),
+					s.Align(s.Center), s.Justify(s.Center),
 					s.Cursor(s.CursorPointer), s.NoShrink(true),
-					s.Background(bg), s.TextColor(fg),
-					s.Hover(s.Background(hoverBg)),
-					hoverAttr,
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						bg, hoverBg, fg := cur.Card, cur.CardHover, cur.Ink
+						if aAccent {
+							bg, hoverBg, fg = cur.AccentDim, cur.AccentDim, cur.Accent
+						}
+						return s.Of(
+							s.Radius(cur.RSM),
+							s.Background(bg), s.TextColor(fg),
+							s.Hover(s.Background(hoverBg)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
 				).Children(func() {
 					ui.Text(a.Label).Style(
 						s.FontSize(theme.FontCaption),
@@ -175,11 +196,16 @@ func ToastCard(p theme.Palette, spec ToastCardSpec) ui.Element {
 			}
 			closeBtn.Label(spec.CloseLabel).Style(
 				s.Width(theme.HeightXS), s.Height(theme.HeightXS),
-				s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center),
+				s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorPointer), s.NoShrink(true),
-				s.Background(s.Transparent), s.TextColor(p.InkFaint),
-				s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-				hoverAttr,
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Radius(cur.RSM),
+						s.Background(s.Transparent), s.TextColor(cur.InkFaint),
+						s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+						theme.HoverAttr(cur.Animating),
+					)
+				}),
 			).Children(func() {
 				ui.Icon(spec.CloseIcon).Style(s.Width(11.5), s.Height(11.5))
 			})

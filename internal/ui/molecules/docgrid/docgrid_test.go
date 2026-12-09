@@ -87,7 +87,7 @@ func TestDocGridHeadlessTabsVirtualizationAndFooter(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			Build(p, st, spec)
+			Build(st, spec)
 		})
 	}, 640, 360)
 	tester.Frame()
@@ -146,7 +146,7 @@ func TestDocGridEmptyStatesAndZeroStateSafe(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			Build(p, st, Spec{
+			Build(st, Spec{
 				Key: "empty-dg",
 				Labels: Labels{
 					EmptyNoTables: "未找到数据表",

@@ -101,53 +101,58 @@ func DrawThreadBranchConnector(col s.Color) {
 }
 
 // buildThreadFoldedBadge 画后续会话折起时的状态摘要徽章（waiting > running > failed > done）或条数胶囊。
-func (a *view) buildThreadFoldedBadge(children []session.Summary, p theme.Palette, reduced bool) {
+func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) {
 	if len(children) == 0 {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
+	c := ui.Current()
+	r := theme.Reader()
 	mark, activeCount := a.groupActivityOf(children)
 	switch mark {
 	case GroupMarkApproval:
-		a.groupActivityDot(m.SidebarGroupApproval(activeCount), p.Warning)
+		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
 		return
 	case GroupMarkRunning:
-		tip := m.SidebarGroupRunning(activeCount)
+		tip := func() string { return locales.In(c.Locale()).SidebarGroupRunning(activeCount) }
 		ui.Box().Style(s.Width(14), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
-			anim.DrawActionSpinner(14, p.Accent, reduced)
+			anim.DrawActionSpinner(14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }), reduced || r.Peek().Reduced)
 		})
 		return
 	case GroupMarkFailed:
-		a.groupActivityDot(m.SidebarStatusFailedUnread(), p.Danger)
+		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarStatusFailedUnread() }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
 		return
 	case GroupMarkDone:
-		a.groupActivityDot(m.SidebarStatusDoneUnread(), p.Ok)
+		a.groupActivityDotLive(func() string { return locales.In(c.Locale()).SidebarStatusDoneUnread() }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
 		return
 	}
 	ui.Box().Style(
 		s.Height(16), s.MinWidth(18), s.Padding(0, 6), s.Radius(8), s.NoShrink(true),
-		s.Justify(s.Center), s.Align(s.Center), s.Background(p.Ink.Alpha(0.10)),
+		s.Justify(s.Center), s.Align(s.Center),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(0.10) })),
 	).Children(func() {
-		ui.Text(fmt.Sprintf("%d", len(children))).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true))
+		ui.Text(fmt.Sprintf("%d", len(children))).Style(
+			s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
+		)
 	})
 }
 
 // buildThreadFoldButton 画有后续会话的父行行首 20×20（size=xs）折叠箭头按钮，悬停或聚焦时盖在状态槽原位。
-func (a *view) buildThreadFoldButton(
-	key, sessionID, title string,
-	collapsed, reduced bool,
-	p theme.Palette,
-	onRightClick func(ui.Element),
-) ui.Element {
-	m := locales.In(ui.Current().Locale())
-	tip := m.SidebarCollapseFollowUps()
-	ariaLabel := m.SidebarCollapseFollowUpsOne(title)
-	if collapsed {
-		tip = m.SidebarExpandFollowUps()
-		ariaLabel = m.SidebarExpandFollowUpsOne(title)
+func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
+	c, r := ui.Current(), theme.Reader()
+	tip := func() string {
+		if collapsed {
+			return locales.In(c.Locale()).SidebarExpandFollowUps()
+		}
+		return locales.In(c.Locale()).SidebarCollapseFollowUps()
+	}
+	ariaLabel := func() string {
+		if collapsed {
+			return locales.In(c.Locale()).SidebarExpandFollowUpsOne(title)
+		}
+		return locales.In(c.Locale()).SidebarCollapseFollowUpsOne(title)
 	}
 	var btn ui.Element
-	wrap := p.Motion(
+	wrap := theme.ApplyMotion(
 		ui.Box().Key(key+"-wrap").Style(
 			s.Position(s.Absolute), s.Left(7), s.Top(6), s.Width(20), s.Height(20),
 			s.Justify(s.Center), s.Align(s.Center),
@@ -156,12 +161,16 @@ func (a *view) buildThreadFoldButton(
 	)
 	wrap.Children(func() {
 		btn = ui.ButtonBase().Key(key).Style(
-			s.Width(20), s.Height(20), s.Radius(p.RSM),
+			s.Width(20), s.Height(20),
 			s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent), s.TextColor(p.InkMuted),
-			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-			theme.HoverAttr(p.Animating),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RSM), s.Background(s.Transparent), s.TextColor(cur.InkMuted),
+					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
 		).Label(ariaLabel).Tooltip(tip)
 		if onRightClick != nil {
 			btn.OnPointer(func(ev ui.PointerEvent) {
@@ -179,7 +188,7 @@ func (a *view) buildThreadFoldButton(
 				s.Width(12), s.Height(12), s.NoShrink(true),
 				s.Pose(s.Transform{Rotate: rot}),
 			}
-			if !reduced {
+			if !reduced && !r.Peek().Reduced {
 				icAttrs = append(icAttrs, theme.MotionAttr(motion.Spec{
 					Transition: ui.Transition{
 						Animation: ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong},

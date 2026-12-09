@@ -54,7 +54,7 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildReviewPane(tab, p)
+		v.buildReviewPane(tab)
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

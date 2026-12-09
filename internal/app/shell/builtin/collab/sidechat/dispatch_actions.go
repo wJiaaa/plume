@@ -18,7 +18,6 @@ import (
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/theme"
 )
 
 type dispatchCardUIState struct {
@@ -59,15 +58,15 @@ func (p *Plugin) effortDisplayLabel(effort string, tr sideMessages, m locales.Me
 }
 
 func (p *Plugin) buildEffortPickerPopover(
-	pal theme.Palette,
-	m locales.Messages,
+	readM func() locales.Messages,
 	key string,
 	anchor ui.Element,
 	selectedEffort, inheritLabel string,
 	onPick func(effort string),
 	onClose func(),
 ) {
-	overlay.Popover(pal, overlay.PopoverSpec{
+	m := ui.Untrack(readM)
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       key,
 		Anchor:    anchor,
 		Placement: overlay.PlacementBottom,
@@ -75,7 +74,7 @@ func (p *Plugin) buildEffortPickerPopover(
 		MaxHeight: 220,
 		OnClose:   onClose,
 		Body: func(_ ui.Element) {
-			overlay.MenuItem(pal, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      key + "-inherit",
 				Title:    inheritLabel,
 				Selected: strings.TrimSpace(selectedEffort) == "",
@@ -83,7 +82,7 @@ func (p *Plugin) buildEffortPickerPopover(
 			})
 			for _, opt := range kit.ThinkingOptions {
 				val := string(opt.Value)
-				overlay.MenuItem(pal, overlay.MenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      key + "-eff-" + val,
 					Title:    opt.Label(m),
 					Selected: strings.EqualFold(strings.TrimSpace(selectedEffort), val),

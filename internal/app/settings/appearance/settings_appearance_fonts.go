@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/tokens/theme"
 )
 
 const defaultSystemMonoStack = `ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace`
@@ -134,14 +133,19 @@ func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFo
 	return out
 }
 
-func (a *view) buildUIFontRow(p theme.Palette, m locales.Messages, darkMode bool) {
+func (a *view) buildUIFontRow(m locales.Messages, darkMode bool) {
 	st := &a.Settings.AppearanceFonts
 	readSaved := func() string { return a.Prefs.UiFontStackFor(darkMode) }
 	if !st.UiFontEditing {
 		st.UiFontDraft = readSaved()
 	}
 	draftSig := ui.NewSignal(st.UiFontDraft)
+	firstSync := true
 	ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+		if firstSync {
+			firstSync = false
+			return
+		}
 		if st.UiFontEditing {
 			return
 		}
@@ -152,9 +156,9 @@ func (a *view) buildUIFontRow(p theme.Palette, m locales.Messages, darkMode bool
 		}
 	})
 
-	kit.SettingsRow(m.SettingsAppearanceUIFontTitle(), "", p, func() {
+	kit.SettingsRow(m.SettingsAppearanceUIFontTitle(), "", func() {
 		ui.Box().Style(s.Width(220)).Children(func() {
-			_, input := form.TextField(p, form.TextFieldSpec{
+			_, input := form.TextField(form.TextFieldSpec{
 				BoxKey:      "set-uifont-box",
 				InputKey:    "set-uifont",
 				Value:       draftSig,
@@ -187,7 +191,7 @@ func (a *view) buildUIFontRow(p theme.Palette, m locales.Messages, darkMode bool
 	})
 }
 
-func (a *view) buildCodeFontRows(p theme.Palette, m locales.Messages) {
+func (a *view) buildCodeFontRows(m locales.Messages) {
 	a.ensureMonoFontsProbed()
 	st := &a.Settings.AppearanceFonts
 
@@ -202,8 +206,8 @@ func (a *view) buildCodeFontRows(p theme.Palette, m locales.Messages) {
 		return name
 	}
 
-	kit.SettingsRow(m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), p, func() {
-		sel := form.Select(p, form.SelectSpec{
+	kit.SettingsRow(m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), func() {
+		sel := form.Select(form.SelectSpec{
 			Key:   "set-code-font",
 			Label: m.SettingsCodeFontTitle(),
 			ValueFunc: func() string {
@@ -256,7 +260,12 @@ func (a *view) buildCodeFontRows(p theme.Palette, m locales.Messages) {
 			st.CodeFontDraft = a.Prefs.CodeFontRaw()
 		}
 		draftSig := ui.NewSignal(st.CodeFontDraft)
+		firstSync := true
 		ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+			if firstSync {
+				firstSync = false
+				return
+			}
 			if st.CodeFontEditing {
 				return
 			}
@@ -266,9 +275,9 @@ func (a *view) buildCodeFontRows(p theme.Palette, m locales.Messages) {
 				draftSig.Set(saved)
 			}
 		})
-		kit.SettingsRow(m.SettingsCodeFontCustomStackTitle(), m.SettingsCodeFontCustomStackDetail(), p, func() {
+		kit.SettingsRow(m.SettingsCodeFontCustomStackTitle(), m.SettingsCodeFontCustomStackDetail(), func() {
 			ui.Box().Style(s.Width(240)).Children(func() {
-				_, input := form.TextField(p, form.TextFieldSpec{
+				_, input := form.TextField(form.TextFieldSpec{
 					BoxKey:      "set-codefont-custom-box",
 					InputKey:    "set-codefont-custom",
 					Value:       draftSig,

@@ -4,7 +4,6 @@
 package image
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -57,7 +56,7 @@ func (p *Plugin) HasRailPageOverlay() bool {
 }
 
 // BuildRailPage 渲染画廊主舞台：底层常驻按天相册保留滚动位置，选中图片时叠加全页详情覆盖层。
-func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID string, width, height float32) {
+func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, height float32) {
 	if pageID != galleryRailPageID || !p.enabled.Load() {
 		return
 	}
@@ -74,11 +73,14 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 	p.ensureUISignals()
 	p.uiMounted.Store(true)
 	p.mountGalleryMotionLoop()
-	reduced := p.reduceMotion()
+	c := ui.Current()
+	r := theme.Reader()
+	reducedFn := p.reduceMotionFn(r)
 
 	var pageBox ui.Element
 	pageBox = ui.Box().Key("gallery-page").Ref(&pageBox).Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
 	)
 	pageSize := pageBox.Size()
 
@@ -114,6 +116,19 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 		return &shown
 	})
 
+	type galleryGridKey struct {
+		rev    uint64
+		query  string
+		narrow bool
+		gridWQ int
+	}
+	type galleryDetailKey struct {
+		media   string
+		leaving bool
+		narrow  bool
+		familyN int
+	}
+
 	pageBox.Children(func() {
 		// 第一层：相册层始终挂载，打开详情时仅忽略输入以保留滚动位。
 		album := ui.Column().Key("gallery-album").Style(
@@ -121,12 +136,12 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 		).IgnoreInput(func() bool {
 			return p.openMediaSig.Get() != ""
 		})
-		album.Draw(func(_ *ui.Painter, r ui.Rect) {
-			p.detailMotion.albumBounds = r
+		album.Draw(func(_ *ui.Painter, rect ui.Rect) {
+			p.detailMotion.albumBounds = rect
 		})
 		album.Children(func() {
-			layout.NativeScroll(pal, "gallery-scroll", kit.EnsureScroll(&p.galleryScroll), layout.NativeScrollOptions{
-				Reduced:     reduced,
+			layout.NativeScroll("gallery-scroll", kit.EnsureScroll(&p.galleryScroll), layout.NativeScrollOptions{
+				ReducedFn:   reducedFn,
 				TopInset:    6,
 				BottomInset: 6,
 			}, func() {
@@ -141,10 +156,10 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 							return s.Padding(24, padX, 40, padX)
 						}),
 					).Children(func() {
-						p.buildGalleryAlbumHeader(pal, m, idxMemo, viewDims, narrowMemo)
-						ui.Dynamic(func() {
-							idx := *idxMemo.Get()
-							shown := *shownMemo.Get()
+						p.buildGalleryAlbumHeader(m, idxMemo, viewDims, narrowMemo)
+						ui.DynamicOn(func() galleryGridKey {
+							rev := p.watchUI()
+							q := p.searchQuerySig.Get()
 							narrow := narrowMemo.Get()
 							w, _ := viewDims()
 							padX := float32(32)
@@ -159,13 +174,17 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 								contentW = galleryMaxContentWidth
 							}
 							gridW := max(float32(120), contentW-2*padX)
+							return galleryGridKey{rev: rev, query: q, narrow: narrow, gridWQ: int(gridW)}
+						}, func(k galleryGridKey) {
+							idx := *ui.Untrack(idxMemo.Get)
+							shown := *ui.Untrack(shownMemo.Get)
 							switch {
 							case len(idx.Drawn) == 0:
-								p.buildGalleryEmptyState(pal, m)
+								p.buildGalleryEmptyState(m)
 							case len(shown) == 0:
-								p.buildGalleryNoMatchState(pal, m)
+								p.buildGalleryNoMatchState(m)
 							default:
-								p.buildGalleryGrid(pal, m, shown, idx, narrow, gridW, reduced)
+								p.buildGalleryGrid(m, shown, idx, k.narrow, float32(k.gridWQ))
 							}
 						})
 					})
@@ -174,47 +193,66 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 		})
 
 		// 第二层：全页作品详情覆盖层（含关闭飞回缩略图阶段的只读退场层）。
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() galleryDetailKey {
 			openMedia := p.openMediaSig.Get()
 			closing := p.closingDetailSig.Get()
 			if openMedia == "" && !closing {
+				return galleryDetailKey{}
+			}
+			narrow := narrowMemo.Get()
+			idx := *idxMemo.Get()
+			if openMedia != "" {
+				if _, ok := idx.ByMedia[openMedia]; ok {
+					return galleryDetailKey{media: openMedia, narrow: narrow, familyN: idx.FamilySizes[openMedia]}
+				}
+				return galleryDetailKey{}
+			}
+			if p.detailMotion.closingActive() {
+				cm := p.detailMotion.closingEntry.Record.MediaPath
+				return galleryDetailKey{media: cm, leaving: true, narrow: narrow, familyN: idx.FamilySizes[cm]}
+			}
+			return galleryDetailKey{}
+		}, func(dk galleryDetailKey) {
+			if dk.media == "" {
 				return
 			}
-			idx := *idxMemo.Get()
-			narrow := narrowMemo.Get()
-			if openMedia != "" {
-				if opened, ok := idx.ByMedia[openMedia]; ok {
-					p.buildGalleryDetail(pal, m, opened, idx, shownMemo, narrow, viewDims, reduced, false)
+			idx := *ui.Untrack(idxMemo.Get)
+			if !dk.leaving {
+				if opened, ok := idx.ByMedia[dk.media]; ok {
+					p.buildGalleryDetail(m, opened, idx, shownMemo, dk.narrow, viewDims, false)
 				}
 				return
 			}
 			if p.detailMotion.closingActive() {
-				p.buildGalleryDetail(pal, m, p.detailMotion.closingEntry, idx, shownMemo, narrow, viewDims, reduced, true)
+				p.buildGalleryDetail(m, p.detailMotion.closingEntry, idx, shownMemo, dk.narrow, viewDims, true)
 			}
 		})
 	})
+	_ = c
 }
 
 func (p *Plugin) buildGalleryAlbumHeader(
-	pal theme.Palette,
 	m locales.Messages,
 	idxMemo *ui.Memo[*domain.GalleryIndex],
 	viewDims func() (float32, float32),
 	narrowMemo *ui.Memo[bool],
 ) {
+	c := ui.Current()
+	r := theme.Reader()
 	ui.Row().Key("gallery-header").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Justify(s.SpaceBetween),
 		s.Gap(12), s.Padding(0, 0, 8, 0),
 	).Children(func() {
 		ui.Column().Key("gallery-heading").Style(s.MinWidth(0)).Children(func() {
-			ui.Text(m.GalleryPageTitle()).Style(
-				s.FontSize(theme.FontH1), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink),
+			ui.Text(func() string { return liveMessages(c, m).GalleryPageTitle() }).Style(
+				s.FontSize(theme.FontH1), s.FontWeight(theme.WeightSemibold),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 			ui.Text(func() string {
-				return m.GalleryCountLabel(len(idxMemo.Get().Drawn))
+				return liveMessages(c, m).GalleryCountLabel(len(idxMemo.Get().Drawn))
 			}).Style(
-				s.Margin(6, 0, 0, 0), s.FontSize(theme.FontControl),
-				s.TextColor(pal.InkMuted), s.FontFeatures("tnum"),
+				s.Margin(6, 0, 0, 0), s.FontSize(theme.FontControl), s.FontFeatures("tnum"),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
 		})
 		ui.Show(func() bool { return len(idxMemo.Get().Drawn) > 0 }, func() {
@@ -242,46 +280,22 @@ func (p *Plugin) buildGalleryAlbumHeader(
 				return false
 			})
 			wrap.Children(func() {
-				form.SearchBox(pal, form.SearchBoxSpec{
-					BoxKey:      "gallery-search-box",
-					InputKey:    "gallery-search-input",
-					ClearKey:    "gallery-search-clear",
-					Query:       p.searchQuerySig,
-					Label:       m.GallerySearchPlaceholder(),
-					Placeholder: m.GallerySearchPlaceholder(),
-					ClearLabel:  m.CommonClearSearch(),
-					Ref:         &p.searchEl,
-					OnChange:    func(q string) { p.searchQuery = q },
+				ui.DynamicOn(c.Locale, func(loc string) {
+					lm := locales.In(loc)
+					form.SearchBox(form.SearchBoxSpec{
+						BoxKey:      "gallery-search-box",
+						InputKey:    "gallery-search-input",
+						ClearKey:    "gallery-search-clear",
+						Query:       p.searchQuerySig,
+						Label:       lm.GallerySearchPlaceholder(),
+						Placeholder: lm.GallerySearchPlaceholder(),
+						ClearLabel:  lm.CommonClearSearch(),
+						Ref:         &p.searchEl,
+						OnChange:    func(q string) { p.searchQuery = q },
+					})
 				})
 			})
 		})
-	})
-}
-
-func (p *Plugin) buildGalleryEmptyState(pal theme.Palette, m locales.Messages) {
-	ui.Column().Key("gallery-empty").Style(
-		s.Width(s.Fill), s.Padding(112, 0), s.Align(s.Center), s.Gap(8),
-	).Children(func() {
-		ui.Icon(icons.Images).Style(
-			s.Width(28), s.Height(28), s.TextColor(pal.InkFaint), s.Margin(0, 0, 8, 0),
-		)
-		ui.Text(m.GalleryEmptyTitle()).Style(
-			s.FontSize(theme.FontBody), s.TextColor(pal.Ink), s.TextAlign(s.Center),
-		)
-		ui.Text(m.GalleryEmptyBody()).Style(
-			s.MaxWidth(360), s.FontSize(theme.FontControl), s.LineHeight(1.5),
-			s.TextColor(pal.InkMuted), s.TextAlign(s.Center),
-		)
-	})
-}
-
-func (p *Plugin) buildGalleryNoMatchState(pal theme.Palette, m locales.Messages) {
-	ui.Column().Key("gallery-no-match").Style(
-		s.Width(s.Fill), s.Padding(96, 0), s.Align(s.Center),
-	).Children(func() {
-		ui.Text(m.GalleryNoMatch()).Style(
-			s.FontSize(theme.FontControl), s.TextColor(pal.InkMuted), s.TextAlign(s.Center),
-		)
 	})
 }
 
@@ -347,50 +361,4 @@ func entryAskWords(rec domain.Record) string {
 		return ask
 	}
 	return strings.TrimSpace(rec.Prompt)
-}
-
-func isGalleryZhLocale(locale string) bool {
-	low := strings.ToLower(strings.TrimSpace(locale))
-	return low == "" || strings.HasPrefix(low, "zh")
-}
-
-func containStageBox(spaceW, spaceH, aspect float32, naturalW int) (float32, float32) {
-	if spaceW <= 0 || spaceH <= 0 {
-		return 0, 0
-	}
-	if aspect <= 0 {
-		aspect = 1
-	}
-	w := min(spaceW, spaceH*aspect)
-	if naturalW > 0 {
-		w = min(w, float32(naturalW))
-	}
-	w = max(float32(0), w)
-	return w, w / aspect
-}
-
-func (p *Plugin) resolvedPanelWidth(availW float32) (curW, maxW float32) {
-	if p.panelWidth <= 0 {
-		if saved := p.Store().PanelWidth(); saved >= galleryPanelMinW && saved <= galleryPanelMaxW {
-			p.panelWidth = saved
-		} else {
-			p.panelWidth = galleryPanelDefaultW
-		}
-	}
-	maxW = galleryPanelMaxW
-	if availW > 0 {
-		maxW = min(galleryPanelMaxW, max(galleryPanelMinW, availW*0.48))
-	}
-	return min(max(p.panelWidth, galleryPanelMinW), maxW), maxW
-}
-
-func formatGalleryWhen(locale string, ts time.Time) string {
-	if ts.IsZero() {
-		return ""
-	}
-	local := ts.In(time.Local)
-	if isGalleryZhLocale(locale) {
-		return fmt.Sprintf("%d月%d日 %s", int(local.Month()), local.Day(), local.Format("15:04"))
-	}
-	return local.Format("Jan 2, 15:04")
 }

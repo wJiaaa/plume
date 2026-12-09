@@ -142,12 +142,12 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(248), s.Height(s.Fill), s.Background(pal.WindowBg)).Children(func() {
-				p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
+				p.BuildRailPageSidebar(msg, stateplugins.PageSidebarReq{
 					PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 				})
 			})
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
-				p.BuildRailPage(pal, msg, domain.RailPageID, 832, 720)
+				p.BuildRailPage(msg, domain.RailPageID, 832, 720)
 			})
 		})
 	}, 1080, 720)
@@ -230,7 +230,7 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	a.SidebarOpen = true
 	drawerTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(pal.SidebarSurface))
-		p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
+		p.BuildRailPageSidebar(msg, stateplugins.PageSidebarReq{
 			PageID: domain.RailPageID, KeyPrefix: "drawer-", Width: 248, StickyBg: pal.SidebarSurface, ReducedMotion: true,
 		})
 	}, 248, 720)
@@ -282,8 +282,8 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	}
 	setTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(pal.Shell))
-		p.BuildSettingsBody(pal, msg)
-		p.BuildSettingsOverlays(pal, msg)
+		p.BuildSettingsBody(msg)
+		p.BuildSettingsOverlays(msg)
 	}, 720, 560)
 	setTester.Frame()
 	if setTester.HasText("ghp_secret_never_echo_999") {
@@ -324,7 +324,7 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	}
 	envTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(pal.Shell))
-		secs[0].Render(pal)
+		secs[0].Render()
 	}, 360, 80)
 	envTester.Frame()
 	if !envTester.HasText("#77 Env match PR") || !envTester.HasText(msg.PrEnvCheckSuccess()) {
@@ -500,7 +500,7 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	// 验证提交态渲染时文本域被禁用
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(pal.Shell))
-		p.buildReviewComposerBar(pal, msg, pr)
+		p.buildReviewComposerBar(msg, pr)
 	}, 640, 200)
 	tester.Frame()
 	foundDisabledInput := false

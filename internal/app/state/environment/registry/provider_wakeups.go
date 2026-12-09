@@ -52,7 +52,7 @@ func (wakeupsProvider) Attention(ctx ProviderContext) string {
 	return ctx.labels().WakeupsAttention(checkIns, prompts, loops)
 }
 
-func (wakeupsProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+func (wakeupsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:        SectionWakeups,
@@ -67,8 +67,8 @@ func (wakeupsProvider) Build(p theme.Palette, ctx ProviderContext) environment.S
 		return snap
 	}
 	snap.HasContent = true
-	snap.Render = func(p theme.Palette) {
-		renderWakeupsSection(p, ctx)
+	snap.Render = func() {
+		renderWakeupsSection(ctx)
 	}
 	return snap
 }
@@ -94,7 +94,7 @@ func WakeupProgressAndUrgent(w wakeups.Entry, now time.Time) (progress *float32,
 	return &ratio, urgent
 }
 
-func renderWakeupsSection(p theme.Palette, ctx ProviderContext) {
+func renderWakeupsSection(ctx ProviderContext) {
 	c := ui.Current()
 	lbl := ctx.labels()
 	ic := ctx.icons()
@@ -136,7 +136,7 @@ func renderWakeupsSection(p theme.Palette, ctx ProviderContext) {
 					onCancel = func() { ctx.OnCancelWakeup(sid, wid) }
 				}
 				busy := ctx.Runtime != nil && ctx.Runtime.BusyWakeupID == w.ID
-				table.EnvironmentRow(p, table.EnvironmentRowSpec{
+				table.EnvironmentRow(table.EnvironmentRowSpec{
 					Key:            "env-wakeup-" + w.ID,
 					Icon:           rowIcon,
 					Title:          wakeupTitle(w),

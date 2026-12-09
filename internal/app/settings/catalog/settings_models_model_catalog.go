@@ -25,19 +25,33 @@ func (a *view) buildModelCatalogFill(
 	d *state.ModelEditorModalState,
 	trimmedID func() string,
 	onFilled func(),
-	p theme.Palette,
 	m locales.Messages,
 ) {
 	querySig := ui.NewSignal(d.CatalogQuery)
 	scrollSt := kit.EnsureScroll(&d.CatalogScroll)
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+
+	hasSearchResults := ui.NewMemo(func() bool {
+		q := strings.TrimSpace(querySig.Get())
+		return q != "" && len(catalog.SearchCatalog(q, catalogSearchLimit)) > 0
+	})
+	missingResults := ui.NewMemo(func() bool {
+		q := strings.TrimSpace(querySig.Get())
+		return q != "" && !hasSearchResults.Get()
+	})
 
 	ui.Column().Key("medit-catalog").Style(
-		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8),
-		s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.Line),
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line))
+		}),
 	).Children(func() {
-		ui.Text(m.CatalogFill()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-		ui.Text(m.CatalogFillDetail()).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(p.InkFaint))
-		form.TextField(p, form.TextFieldSpec{
+		ui.Text(m.CatalogFill()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+		ui.Text(m.CatalogFillDetail()).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkFaint))
+		form.TextField(form.TextFieldSpec{
 			BoxKey:      "medit-catalog-box",
 			InputKey:    "medit-catalog-in",
 			ClearKey:    "medit-catalog-clear",
@@ -56,39 +70,42 @@ func (a *view) buildModelCatalogFill(
 				d.CatalogQuery = ""
 			},
 		})
-		ui.Dynamic(func() {
-			query := strings.TrimSpace(querySig.Get())
-			tid := strings.TrimSpace(d.ModelID)
+		ui.DynamicOn(func() string {
+			if strings.TrimSpace(querySig.Get()) != "" {
+				return ""
+			}
 			if trimmedID != nil {
-				tid = strings.TrimSpace(trimmedID())
+				return strings.TrimSpace(trimmedID())
 			}
-			if query == "" {
-				if tid == "" {
-					return
-				}
-				// 没搜索时，按模型 ID 和 Base URL 自动找到的那条作为建议，一下就能填。
-				if entry, ok := catalog.CatalogModelFor(d.BaseURL, tid); ok {
-					buildCatalogResultRow(d, querySig, entry, m.CatalogSuggested(), onFilled, p, m)
-				}
+			return strings.TrimSpace(d.ModelID)
+		}, func(tid string) {
+			if tid == "" {
 				return
 			}
-			results := catalog.SearchCatalog(query, catalogSearchLimit)
-			if len(results) == 0 {
-				ui.Text(m.CatalogMissing()).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.Padding(theme.Space4, 0))
-				return
+			// 没搜索时，按模型 ID 和 Base URL 自动找到的那条作为建议，一下就能填。
+			if entry, ok := catalog.CatalogModelFor(d.BaseURL, tid); ok {
+				buildCatalogResultRow(d, querySig, entry, m.CatalogSuggested(), onFilled, m)
 			}
-			layout.NativeScroll(p, "medit-catalog-scroll", scrollSt, layout.NativeScrollOptions{
+		})
+		ui.Show(missingResults, func() {
+			ui.Text(m.CatalogMissing()).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.Padding(theme.Space4, 0))
+		})
+		ui.Show(hasSearchResults, func() {
+			layout.NativeScroll("medit-catalog-scroll", scrollSt, layout.NativeScrollOptions{
 				MaxHeight:   192,
 				Label:       m.CatalogResults(),
 				GuardNested: true,
-				Reduced:     a.ReduceMotion(),
+				ReducedFn:   a.ReduceMotion,
 				TopInset:    4,
 				BottomInset: 4,
 			}, func() {
-				ui.Column().Style(s.Width(s.Fill)).Children(func() {
-					for _, entry := range results {
-						buildCatalogResultRow(d, querySig, entry, "", onFilled, p, m)
-					}
+				ui.Dynamic(func() {
+					results := catalog.SearchCatalog(strings.TrimSpace(querySig.Get()), catalogSearchLimit)
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						for _, entry := range results {
+							buildCatalogResultRow(d, querySig, entry, "", onFilled, m)
+						}
+					})
 				})
 			})
 		})
@@ -101,25 +118,27 @@ func buildCatalogResultRow(
 	entry catalog.CatalogEntry,
 	prefix string,
 	onFilled func(),
-	p theme.Palette,
 	m locales.Messages,
 ) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	price := m.CatalogNoPrice()
 	if entry.Model.InputPrice != nil && entry.Model.OutputPrice != nil {
 		price = m.CatalogPrice(strconv.FormatFloat(*entry.Model.InputPrice, 'f', -1, 64), strconv.FormatFloat(*entry.Model.OutputPrice, 'f', -1, 64))
 	}
 	detail := entry.ProviderID + " · " + kit.FormatWindow(entry.Model.ContextWindow) + " · " + price
 	row := ui.ButtonBase().Key("medit-catalog-row-"+entry.ProviderID+"/"+entry.Model.ID).Style(
-		s.Width(s.Fill), s.Padding(theme.Space8), s.Radius(p.RBtn), s.Gap(theme.Space2),
-		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		s.Hover(s.Background(p.Accent.Alpha(0.10))),
-		theme.HoverAttr(p.Animating),
+		s.Width(s.Fill), s.Padding(theme.Space8), s.Gap(theme.Space2),
+		s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Hover(s.Background(cur.Accent.Alpha(0.10))), theme.HoverAttr(cur.Animating))
+		}),
 	).Label(prefix + entry.Model.ID + " " + detail)
 	row.Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(prefix+entry.Model.ID).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.MinWidth(0))
-			ui.Text(detail).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.MinWidth(0))
+			ui.Text(prefix+entry.Model.ID).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.MinWidth(0))
+			ui.Text(detail).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.MinWidth(0))
 		})
 	})
 	model := entry.Model

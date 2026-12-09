@@ -50,20 +50,23 @@ func scheduleLightboxTimer(c *ui.Context, cancel *func(), sample func(time.Time)
 	onDone()
 }
 
-func (a *view) buildImageLightbox(p theme.Palette) {
-	a.buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+func (a *view) buildImageLightbox() {
+	a.buildImageLightboxFor(func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0
 	})
 }
 
-func (a *view) buildImageLightboxFor(p theme.Palette, match func(*state.ImageLightboxState) bool) {
+func (a *view) buildImageLightboxFor(match func(*state.ImageLightboxState) bool) {
 	c := ui.Current()
+	r := theme.Reader()
+	reducedOf := theme.ReducedOf(r)
 	var localMotion lightboxMotionState
 	st := &localMotion
 	if a.host != nil && WindowOverlayPaneID(a.App) == "" {
 		st = &a.host.lightboxMotion
 	}
-	isReduced := func() bool { return p.Reduced || a.ReduceMotion() }
+	isReduced := func() bool { return ui.Untrack(reducedOf) || a.ReduceMotion() }
+	watchReduced := func() bool { return reducedOf() || a.WatchReduceMotion() }
 	readLB := func() *state.ImageLightboxState {
 		a.Signals.Watch(kit.DomainOverlays)
 		if lb := a.Overlays.Lightbox; match(lb) {
@@ -71,7 +74,7 @@ func (a *view) buildImageLightboxFor(p theme.Palette, match func(*state.ImageLig
 		}
 		return nil
 	}
-	initOpen, initFlying, initClosing, initSliding := st.syncFromApp(c, ui.Untrack(readLB), p.RCard, isReduced(), a.resolveLightboxSource)
+	initOpen, initFlying, initClosing, initSliding := st.syncFromApp(c, ui.Untrack(readLB), r.Peek().RCard, isReduced(), a.resolveLightboxSource)
 	openSig, flyingSig := ui.NewSignal(initOpen), ui.NewSignal(initFlying)
 	closingSig, slidingSig := ui.NewSignal(initClosing), ui.NewSignal(initSliding)
 
@@ -116,7 +119,7 @@ func (a *view) buildImageLightboxFor(p theme.Palette, match func(*state.ImageLig
 	ui.Watch(readLB, func(lb, _ *state.ImageLightboxState) {
 		cancelTimer(&cancelFlight)
 		cancelTimer(&cancelSlide)
-		open, flying, closing, sliding := st.syncFromApp(c, lb, p.RCard, isReduced(), a.resolveLightboxSource)
+		open, flying, closing, sliding := st.syncFromApp(c, lb, r.Peek().RCard, isReduced(), a.resolveLightboxSource)
 		flyingSig.Set(flying)
 		closingSig.Set(closing)
 		slidingSig.Set(sliding)
@@ -132,7 +135,7 @@ func (a *view) buildImageLightboxFor(p theme.Palette, match func(*state.ImageLig
 	// 打开态：整层作为 Modal 根容器，Tab 焦点圈完整覆盖工具条与切图按钮；关闭瞬间卸载 Modal 立即放行底层输入。
 	ui.Show(openSig.Get, func() {
 		if lb := ui.Untrack(readLB); lb != nil && len(lb.Images) > 0 {
-			a.buildLightboxOpenModal(p, st, readLB, flyingSig, slidingSig, isReduced, scheduleFlight, scheduleSlide)
+			a.buildLightboxOpenModal(r, st, readLB, flyingSig, slidingSig, isReduced, watchReduced, scheduleFlight, scheduleSlide)
 		}
 	})
 	// 退场态：无 Modal、IgnoreInput + AccessHidden 的纯动画层，倒飞回源矩形或轻缩淡出。
@@ -144,12 +147,11 @@ func (a *view) buildImageLightboxFor(p theme.Palette, match func(*state.ImageLig
 type lightboxModalCtrl struct {
 	v                             *view
 	c                             *ui.Context
-	p                             theme.Palette
-	m                             locales.Messages
+	r                             ui.Reader[theme.Palette]
 	st                            *lightboxMotionState
 	winSize                       ui.Reader[ui.Size]
 	curLB                         func() *state.ImageLightboxState
-	isReduced                     func() bool
+	isReduced, watchReduced       func() bool
 	flyingSig, slidingSig         *ui.Signal[bool]
 	idxSig                        *ui.Signal[int]
 	scaleSig, fitScaleSig, dprSig *ui.Signal[float32]
@@ -160,8 +162,8 @@ type lightboxModalCtrl struct {
 }
 
 func (a *view) buildLightboxOpenModal(
-	p theme.Palette, st *lightboxMotionState, curLB func() *state.ImageLightboxState,
-	flyingSig, slidingSig *ui.Signal[bool], isReduced func() bool, scheduleFlight, scheduleSlide func(),
+	r ui.Reader[theme.Palette], st *lightboxMotionState, curLB func() *state.ImageLightboxState,
+	flyingSig, slidingSig *ui.Signal[bool], isReduced, watchReduced func() bool, scheduleFlight, scheduleSlide func(),
 ) {
 	c := ui.Current()
 	lb0 := ui.Untrack(curLB)
@@ -172,8 +174,8 @@ func (a *view) buildLightboxOpenModal(
 		lb0.Scale = 1
 	}
 	ctrl := &lightboxModalCtrl{
-		v: a, c: c, p: p, m: locales.In(c.Locale()), st: st, winSize: c.Size(), curLB: curLB,
-		isReduced: isReduced, flyingSig: flyingSig, slidingSig: slidingSig,
+		v: a, c: c, r: r, st: st, winSize: c.Size(), curLB: curLB,
+		isReduced: isReduced, watchReduced: watchReduced, flyingSig: flyingSig, slidingSig: slidingSig,
 		idxSig: ui.NewSignal(lb0.Index), scaleSig: ui.NewSignal(lb0.Scale),
 		fitScaleSig: ui.NewSignal[float32](1), dprSig: ui.NewSignal[float32](1),
 		transformedSig: ui.NewSignal(lb0.Scale != 1 || lb0.OffsetX != 0 || lb0.OffsetY != 0),
@@ -202,7 +204,9 @@ func (a *view) buildLightboxOpenModal(
 
 	ui.Overlay(func() {
 		root := ui.Box().Key("lightbox-dialog").Style(lbFullAbs).Role(ui.RoleDialog).Modal().
-			Label(func() string { return ctrl.m.LightboxLabel(ctrl.imageAt(ctrl.idxSig.Get()).Title) })
+			Label(func() string {
+				return locales.In(c.Locale()).LightboxLabel(ctrl.imageAt(ctrl.idxSig.Get()).Title)
+			})
 		root.OverlayShortcut(0, ui.KeyEscape, a.CloseImageLightbox)
 		zoomIn := func() { ctrl.setScale(ui.Untrack(curLB).Scale * 1.25) }
 		zoomOut := func() { ctrl.setScale(ui.Untrack(curLB).Scale / 1.25) }
@@ -255,7 +259,7 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 		stage.Draw(func(_ *ui.Painter, r ui.Rect) {
 			ctrl.st.lastRest = r
 			if ctrl.st.track.Phase == anim.ImageFlightOpening {
-				ctrl.st.track.SetTarget(r, ctrl.p.RCard)
+				ctrl.st.track.SetTarget(r, ctrl.r.Peek().RCard)
 			}
 		})
 		stage.OnClick(func() {})
@@ -322,17 +326,31 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 					}
 					ui.Box().Style(boxAttr).Children(func() {
 						ui.Show(func() bool { return !ctrl.flyingSig.Get() && !ctrl.slidingSig.Get() }, func() {
-							ui.Image(func() ui.ImageSource { return source }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(ctrl.p.RCard))
+							ui.Image(func() ui.ImageSource { return source }).Fit(ui.Contain).Style(
+								s.Width(s.Fill), s.Height(s.Fill),
+								s.Radius(func() float32 { return ctrl.r.Get().RCard }),
+							)
 						})
 					})
 					return
 				}
-				msg := ctrl.m.LightboxLoadFailed(cur.Title)
-				if bmpLoading {
-					msg = ctrl.m.CommonLoading()
-				}
-				ui.Box().Style(s.Padding(24, 32), s.Radius(ctrl.p.RCard), s.Background(ctrl.p.Float)).Children(func() {
-					ui.Text(msg).Style(s.FontSize(13), s.TextColor(ctrl.p.InkMuted))
+				title := cur.Title
+				ui.Box().Style(
+					s.Padding(24, 32),
+					theme.StyleOf(ctrl.r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RCard), s.Background(cur.Float))
+					}),
+				).Children(func() {
+					ui.Text(func() string {
+						m := locales.In(ctrl.c.Locale())
+						if bmpLoading {
+							return m.CommonLoading()
+						}
+						return m.LightboxLoadFailed(title)
+					}).Style(
+						s.FontSize(13),
+						s.TextColor(theme.ColorOf(ctrl.r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
 				})
 			})
 		})
@@ -367,7 +385,7 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 			if ctrl.st.lastSource != nil && ctrl.st.lastRest.W > 0 && ctrl.st.lastRest.H > 0 {
 				r := ctrl.st.lastRest
 				r.X += enterDX
-				anim.PaintFlightImage(painter, ctrl.st.lastSource, anim.ImageFlightRect{Rect: r, Radius: ctrl.p.RCard}, 1)
+				anim.PaintFlightImage(painter, ctrl.st.lastSource, anim.ImageFlightRect{Rect: r, Radius: ctrl.r.Peek().RCard}, 1)
 			}
 		})
 	})

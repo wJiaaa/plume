@@ -68,8 +68,8 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, p, m)
-		BuildSettingsModelsOverlays(a, host, p)
+		BuildModelsPage(a, host, m)
+		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -193,7 +193,9 @@ func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
 
 		tester := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildSettingsModelsOverlays(a, nil, p)
+			theme.With(p, func() {
+				BuildSettingsModelsOverlays(a, nil)
+			})
 		}, float32(winW), 900)
 		tester.SetLocale("en")
 		tester.Frame()

@@ -17,7 +17,6 @@ import (
 )
 
 func buildDynamicSection(
-	p theme.Palette,
 	st *state.StartPaneState,
 	keyPrefix string,
 	sec SectionSnapshot,
@@ -26,6 +25,8 @@ func buildDynamicSection(
 	notify func(),
 	reduced bool,
 ) {
+	pal := theme.Reader()
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	secKey := keyPrefix + "panel-start-sec-" + string(sec.ID)
 	expanded := searching || st.IsExpanded(string(sec.ID))
 	visible := sec.Items
@@ -45,35 +46,34 @@ func buildDynamicSection(
 		).Children(func() {
 			ui.Text(lbl.SectionTitle(sec.ID)).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true),
 			)
 			if sec.Running {
-				feedback.StatusDot(6, p.Accent, false)
+				feedback.StatusDot(6, pal.Peek().Accent, false)
 			}
 			ui.Box().Key(secKey+"-cnt").Style(
-				s.Padding(1, 6), s.Radius(999), s.Background(p.Elevated), s.NoShrink(true),
+				s.Padding(1, 6), s.Radius(999), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Elevated })), s.NoShrink(true),
 			).Children(func() {
 				ui.Text(strconv.Itoa(sec.Count())).Style(
 					s.FontSize(11), s.FontFeatures("tnum"),
-					s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true),
+					s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted), s.SingleLine(true),
 				)
 			})
 		})
 
 		for idx, rawItem := range visible {
-			buildSectionItemRow(p, secKey, idx, rawItem, reduced)
+			buildSectionItemRow(secKey, idx, rawItem, reduced)
 		}
 
 		// 超出 4 条时底部显示「查看全部 / 收起」（对齐参考图），展开时若存在专属面板则附轻量直达按钮。
 		hasMore := !searching && len(sec.Items) > DefaultPreviewLimit
 		if hasMore || (expanded && sec.OnViewAll != nil && sec.Count() > DefaultPreviewLimit) {
-			buildSectionFooter(p, st, secKey, sec, lbl, expanded, hasMore, notify)
+			buildSectionFooter(st, secKey, sec, lbl, expanded, hasMore, notify)
 		}
 	})
 }
 
 func buildSectionFooter(
-	p theme.Palette,
 	st *state.StartPaneState,
 	secKey string,
 	sec SectionSnapshot,
@@ -81,7 +81,7 @@ func buildSectionFooter(
 	expanded, hasMore bool,
 	notify func(),
 ) {
-	hoverAttr := theme.HoverAttr(p.Animating)
+	pal := theme.Reader()
 	ui.Row().Key(secKey+"-foot").Style(
 		s.Width(s.Fill), s.Padding(theme.Space2, theme.Space10, 0, theme.Space10),
 		s.Align(s.Center), s.Gap(theme.Space12),
@@ -92,10 +92,10 @@ func buildSectionFooter(
 				toggleText = lbl.ShowLess
 			}
 			btn := ui.ButtonBase().Key(secKey+"-toggle").Label(toggleText).Style(
-				s.Height(24), s.Padding(0, theme.Space2), s.Radius(p.RSM),
-				s.Cursor(s.CursorPointer), s.Align(s.Center),
-				s.TextColor(p.InkMuted), s.Hover(s.TextColor(p.Ink)), s.Pressed(s.TextColor(p.Ink)),
-				hoverAttr,
+				s.Height(24), s.Padding(0, theme.Space2), s.Cursor(s.CursorPointer), s.Align(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.TextColor(cur.InkMuted), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+				}),
 			)
 			btn.Children(func() {
 				ui.Text(toggleText).Style(
@@ -113,10 +113,10 @@ func buildSectionFooter(
 				panelLabel = lbl.OpenInPanel
 			}
 			openBtn := ui.ButtonBase().Key(secKey+"-open-panel").Label(panelLabel).Style(
-				s.Height(24), s.Padding(0, theme.Space2), s.Radius(p.RSM),
-				s.Cursor(s.CursorPointer), s.Align(s.Center),
-				s.TextColor(p.InkFaint), s.Hover(s.TextColor(p.Accent)), s.Pressed(s.TextColor(p.Accent)),
-				hoverAttr,
+				s.Height(24), s.Padding(0, theme.Space2), s.Cursor(s.CursorPointer), s.Align(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.TextColor(cur.InkFaint), s.Hover(s.TextColor(cur.Accent)), s.Pressed(s.TextColor(cur.Accent)), theme.HoverAttr(cur.Animating))
+				}),
 			)
 			openBtn.Children(func() {
 				ui.Text(panelLabel).Style(s.FontSize(theme.FontLabel), s.SingleLine(true))
@@ -129,13 +129,13 @@ func buildSectionFooter(
 }
 
 func buildSectionItemRow(
-	p theme.Palette,
 	secKey string,
 	idx int,
 	item SectionItem,
 	reduced bool,
 ) {
-	hoverAttr := theme.HoverAttr(p.Animating)
+	pal := theme.Reader()
+	reducedFn := theme.ReducedOf(pal)
 	itemKey := item.Key
 	if itemKey == "" {
 		itemKey = fmt.Sprintf("row-%d", idx)
@@ -143,30 +143,31 @@ func buildSectionItemRow(
 	rowKey := secKey + "-it-" + itemKey
 	row := ui.ButtonBase().Key(rowKey).Group().Label(item.Title).Style(
 		s.Width(s.Fill), s.Height(sectionRowHeight),
-		s.Padding(0, theme.Space10), s.Radius(p.RBtn),
-		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-		s.Pressed(s.Background(p.Elevated)),
-		hoverAttr,
+		s.Padding(0, theme.Space10), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
+				theme.HoverAttr(cur.Animating), theme.PressMotionAttr(reduced || reducedFn()),
+			)
+		}),
 	)
 	if item.Tooltip != "" {
 		theme.AttachTooltip(row, item.Tooltip, theme.TooltipLeft)
 	}
-	theme.ApplyPressMotion(row, reduced)
 
 	icon := item.Icon
 	if icon == nil {
 		icon = icons.FileText
 	}
 	iconAttrs := []s.Attr{s.Width(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
-	if item.IconColor.IsSet() {
+	if item.IconColorFn != nil {
+		iconAttrs = append(iconAttrs, s.TextColor(theme.ColorOf(pal, item.IconColorFn)))
+	} else if item.IconColor.IsSet() {
 		iconAttrs = append(iconAttrs, s.TextColor(item.IconColor))
 	} else {
-		iconAttrs = append(iconAttrs,
-			s.TextColor(p.Icon), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)),
-			hoverAttr,
-		)
+		iconAttrs = append(iconAttrs, theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.TextColor(cur.Icon), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+		}))
 	}
 
 	row.Children(func() {
@@ -177,25 +178,25 @@ func buildSectionItemRow(
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				titleEl := ui.Text(item.Title).Style(
 					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
-					s.TextColor(p.Ink), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
 				)
 				if item.Subtitle == "" {
 					titleEl.Style(s.Grow(1), s.MinWidth(0))
 				} else {
 					titleEl.Style(s.Shrink(1), s.MinWidth(0))
 					ui.Text(item.Subtitle).Style(
-						s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint),
+						s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 						s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
 				}
 			})
 			if item.Running {
-				feedback.StatusDot(6, toneColor(p, item.Tone, p.Accent), false)
+				feedback.StatusDot(6, toneColor(pal.Peek(), item.Tone, pal.Peek().Accent), false)
 			}
 			if item.Trailing != "" {
 				ui.Text(item.Trailing).Style(
 					s.FontSize(11), s.FontFeatures("tnum"),
-					s.TextColor(toneColor(p, item.Tone, p.InkFaint)),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneColor(cur, item.Tone, cur.InkFaint) })),
 					s.SingleLine(true), s.NoShrink(true),
 				)
 			}
@@ -209,13 +210,13 @@ func buildSectionItemRow(
 }
 
 func buildBrowserFallbackRow(
-	p theme.Palette,
 	keyPrefix, query string,
 	lbl Labels,
 	host Host,
 	reduced bool,
 ) {
-	hoverAttr := theme.HoverAttr(p.Animating)
+	pal := theme.Reader()
+	reducedFn := theme.ReducedOf(pal)
 	trimmed := strings.TrimSpace(query)
 	icon := icons.Search
 	text := lbl.SearchInBrowser(trimmed)
@@ -225,24 +226,25 @@ func buildBrowserFallbackRow(
 	}
 	row := ui.ButtonBase().Key(keyPrefix+"panel-start-browser-fallback").Group().Label(text).Style(
 		s.Width(s.Fill), s.Height(quickRowHeight),
-		s.Padding(0, theme.Space10), s.Radius(p.RBtn),
-		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-		s.Pressed(s.Background(p.Elevated)),
-		hoverAttr,
+		s.Padding(0, theme.Space10), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
+				theme.HoverAttr(cur.Animating), theme.PressMotionAttr(reduced || reducedFn()),
+			)
+		}),
 	)
-	theme.ApplyPressMotion(row, reduced)
 
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 			ui.Box().Style(
-				s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.TextColor(p.Accent),
+				s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
 			).Children(func() {
 				action.AnimatedIconGroup(keyPrefix+"panel-start-fallback-ic", icon, 15, s.Color{}, reduced)
 			})
-			ui.Text(text).Style(s.FontSize(theme.FontBody), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			ui.Icon(icons.ExternalLink).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Text(text).Style(s.FontSize(theme.FontBody), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Icon(icons.ExternalLink).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		})
 	})
 	row.OnClick(func() {
@@ -253,20 +255,20 @@ func buildBrowserFallbackRow(
 }
 
 func buildAllHiddenBanner(
-	p theme.Palette,
 	keyPrefix string,
 	lbl Labels,
 	host Host,
 	notify func(),
 ) {
+	pal := theme.Reader()
 	ui.Row().Key(keyPrefix+"panel-start-all-hidden").Style(
 		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space10, 0, theme.Space10),
 		s.Align(s.Center), s.Gap(theme.Space8),
 	).Children(func() {
 		ui.Text(lbl.AllHiddenHint).Style(
-			s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:   keyPrefix + "panel-start-restore-all",
 			Label: lbl.RestoreAllSections,
 			Icon:  icons.RotateCcw,

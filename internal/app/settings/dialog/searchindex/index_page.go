@@ -21,7 +21,7 @@ import (
 )
 
 // BuildIndexPage 渲染「设置 › 索引库与语言服务」主体页面。
-func BuildIndexPage(p theme.Palette, st *IndexState, host IndexHost) {
+func BuildIndexPage(st *IndexState, host IndexHost) {
 	if st == nil {
 		return
 	}
@@ -41,10 +41,14 @@ func BuildIndexPage(p theme.Palette, st *IndexState, host IndexHost) {
 		return ws
 	})
 
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+
 	ui.Column().Key("index-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
 		ui.Column().Key("index-header").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-			ui.Text(lbl.IndexTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink))
-			ui.Text(lbl.IndexSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+			ui.Text(lbl.IndexTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+			ui.Text(lbl.IndexSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 		})
 
 		ui.DynamicOn(wsMemo.Get, func(wsRoot string) {
@@ -53,7 +57,7 @@ func BuildIndexPage(p theme.Palette, st *IndexState, host IndexHost) {
 			ensureLSPProbed(st, host, wsRoot)
 
 			if wsRoot == "" {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "index-no-workspace",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.Folder,
@@ -62,7 +66,7 @@ func BuildIndexPage(p theme.Palette, st *IndexState, host IndexHost) {
 			} else {
 				ui.DynamicOn(st.rev.Get, func(_ uint64) {
 					if st.StatsError != "" {
-						feedback.Banner(p, feedback.BannerSpec{
+						feedback.Banner(feedback.BannerSpec{
 							Key:    "index-stats-error",
 							Tone:   feedback.BannerDanger,
 							Icon:   ic.Alert,
@@ -70,7 +74,7 @@ func BuildIndexPage(p theme.Palette, st *IndexState, host IndexHost) {
 						})
 					}
 					if st.HasStats && st.Stats.Truncated {
-						feedback.Banner(p, feedback.BannerSpec{
+						feedback.Banner(feedback.BannerSpec{
 							Key:    "index-truncated-banner",
 							Tone:   feedback.BannerWarning,
 							Icon:   ic.Alert,
@@ -79,48 +83,49 @@ func BuildIndexPage(p theme.Palette, st *IndexState, host IndexHost) {
 						})
 					}
 				})
-				buildWorkspaceIndexSection(p, st, host, wsRoot, wsName, lbl, ic)
+				buildWorkspaceIndexSection(st, host, wsRoot, wsName, lbl, ic)
 			}
 
-			buildLSPSection(p, st, host, wsRoot, lbl, ic)
+			buildLSPSection(st, host, wsRoot, lbl, ic)
 		})
 	})
 }
 
-func buildWorkspaceIndexSection(p theme.Palette, st *IndexState, host IndexHost, wsRoot, wsName string, lbl Labels, ic Icons) {
+func buildWorkspaceIndexSection(st *IndexState, host IndexHost, wsRoot, wsName string, lbl Labels, ic Icons) {
+	r := theme.Reader()
 	ui.Column().Key("index-ws-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Text(lbl.IndexSectionTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.InkMuted), s.Padding(0, theme.Space2))
-		ui.Column().Key("index-stats-card").Style(s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip)).Children(func() {
-			buildWorkspaceHeaderRow(p, st, host, wsRoot, wsName, lbl, ic)
+		ui.Text(lbl.IndexSectionTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Padding(0, theme.Space2))
+		ui.Column().Key("index-stats-card").Style(
+			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		).Children(func() {
+			buildWorkspaceHeaderRow(st, host, wsRoot, wsName, lbl, ic)
 			ui.DynamicOn(st.rev.Get, func(_ uint64) {
-				buildStatsStrip(p, st, lbl)
-				buildLanguageCoverage(p, st, lbl)
+				buildStatsStrip(st, lbl)
+				buildLanguageCoverage(st, lbl)
 			})
-			buildEmbeddedSearchFooter(p, st, host, wsRoot, lbl, ic)
+			buildEmbeddedSearchFooter(st, host, wsRoot, lbl, ic)
 		})
 	})
 }
 
-func buildWorkspaceHeaderRow(p theme.Palette, st *IndexState, host IndexHost, wsRoot, wsName string, lbl Labels, ic Icons) {
+func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName string, lbl Labels, ic Icons) {
+	r := theme.Reader()
 	ui.Row().Key("index-ws-toolbar").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Wrap(true)).Children(func() {
 		if len(host.Projects) > 1 {
-			form.Select(p, form.SelectSpec{
-				Key:   "index-ws-select",
-				Label: lbl.WorkspaceLabel,
-				Value: wsName,
-				Width: 240,
-				Open:  st.projectMenuSig,
-				Ref:   &st.ProjectAnchor,
-				OnClick: func() {
-					st.setProjectMenu(!st.ProjectMenuOpen)
-				},
+			form.Select(form.SelectSpec{
+				Key: "index-ws-select", Label: lbl.WorkspaceLabel, Value: wsName, Width: 240,
+				Open: st.projectMenuSig, Ref: &st.ProjectAnchor,
+				OnClick: func() { st.setProjectMenu(!st.ProjectMenuOpen) },
 			})
 			ui.Spacer()
 		} else {
 			ui.Row().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Icon(ic.Folder).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true))
-				ui.Text(wsRoot).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				ui.Icon(ic.Folder).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(wsRoot).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 			})
 		}
 
@@ -132,28 +137,28 @@ func buildWorkspaceHeaderRow(p theme.Palette, st *IndexState, host IndexHost, ws
 			if rebuilding {
 				rebuildLabel = lbl.RebuildingAction
 			}
-			action.Button(p, action.ButtonSpec{
-				Key:      "index-rebuild-btn",
-				Label:    rebuildLabel,
-				Icon:     ic.Refresh,
-				Tone:     action.ToneOutline,
-				Size:     action.SizeMD,
-				Disabled: wsRoot == "" || rebuilding,
-				OnClick: func() {
-					_ = RebuildIndex(st, host, wsRoot) // 错误写入 st.StatsError 横幅。
-				},
+			action.Button(action.ButtonSpec{
+				Key: "index-rebuild-btn", Label: rebuildLabel, Icon: ic.Refresh,
+				Tone: action.ToneOutline, Size: action.SizeMD, Disabled: wsRoot == "" || rebuilding,
+				OnClick: func() { _ = RebuildIndex(st, host, wsRoot) }, // 错误写入 st.StatsError 横幅。
 			})
 		})
 	})
 }
 
-func buildStatsStrip(p theme.Palette, st *IndexState, lbl Labels) {
-	cacheText, cacheSub, cacheDot := lbl.CacheColdText, lbl.CacheColdSub, p.InkFaint
+func buildStatsStrip(st *IndexState, lbl Labels) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	cacheText, cacheSub := lbl.CacheColdText, lbl.CacheColdSub
+	cacheDotFn := inkFaint
 	if st.HasStats {
 		if st.Stats.CacheHit {
-			cacheText, cacheSub, cacheDot = lbl.CacheHitText, lbl.CacheHitSub, p.Ok
+			cacheText, cacheSub = lbl.CacheHitText, lbl.CacheHitSub
+			cacheDotFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 		} else {
-			cacheText, cacheSub, cacheDot = lbl.CacheReadyText, lbl.CacheReadySub, p.Accent
+			cacheText, cacheSub = lbl.CacheReadyText, lbl.CacheReadySub
+			cacheDotFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		}
 	}
 	pct := 0
@@ -161,37 +166,40 @@ func buildStatsStrip(p theme.Palette, st *IndexState, lbl Labels) {
 		pct = min(100, int(math.Round(float64(st.Stats.SymbolCount)*100/float64(symbols.MaxSymbols))))
 	}
 
-	ui.Row().Key("index-stats-strip").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.GapX(theme.Space16), s.GapY(theme.Space10), s.Wrap(true), s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Key("index-stats-strip").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.GapX(theme.Space16), s.GapY(theme.Space10), s.Wrap(true), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Column().Key("index-stat-files").Style(s.Grow(1), s.Basis(130), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(lbl.StatFilesLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
-			ui.Text(formatGroupedInt(st.Stats.FileCount)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink), s.SingleLine(true))
-			ui.Text(lbl.SkippedSummary(st.Stats.SkippedLarge, st.Stats.SkippedBinary)).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(lbl.StatFilesLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
+			ui.Text(formatGroupedInt(st.Stats.FileCount)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink), s.SingleLine(true))
+			ui.Text(lbl.SkippedSummary(st.Stats.SkippedLarge, st.Stats.SkippedBinary)).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
 		ui.Column().Key("index-stat-symbols").Style(s.Grow(1), s.Basis(150), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(lbl.StatSymbolsLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
+			ui.Text(lbl.StatSymbolsLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 			ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(formatGroupedInt(st.Stats.SymbolCount)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink), s.SingleLine(true))
-				ui.Text("/ "+formatGroupedInt(symbols.MaxSymbols)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
+				ui.Text(formatGroupedInt(st.Stats.SymbolCount)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink), s.SingleLine(true))
+				ui.Text("/ "+formatGroupedInt(symbols.MaxSymbols)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 			})
-			ui.Text(lbl.CapacitySummary(pct)).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true))
+			ui.Text(lbl.CapacitySummary(pct)).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 		})
 
 		ui.Column().Key("index-stat-cache").Style(s.Grow(1), s.Basis(120), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(lbl.StatCacheLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
+			ui.Text(lbl.StatCacheLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 			ui.Row().Style(s.Height(22), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				feedback.StatusDot(6, cacheDot, false)
-				ui.Text(cacheText).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink), s.SingleLine(true))
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(cacheDotFn), s.NoShrink(true))
+				ui.Text(cacheText).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink), s.SingleLine(true))
 			})
-			ui.Text(cacheSub).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(cacheSub).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 		})
 	})
 }
 
-func buildLanguageCoverage(p theme.Palette, st *IndexState, lbl Labels) {
+func buildLanguageCoverage(st *IndexState, lbl Labels) {
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("index-lang-dist").Style(s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space8)).Children(func() {
 		if !st.HasStats || len(st.Stats.ByLanguage) == 0 {
-			ui.Text(lbl.NoLanguagesHint).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+			ui.Text(lbl.NoLanguagesHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			return
 		}
 		type langPair struct {
@@ -201,14 +209,13 @@ func buildLanguageCoverage(p theme.Palette, st *IndexState, lbl Labels) {
 		pairs := make([]langPair, 0, len(st.Stats.ByLanguage))
 		total := 0
 		for k, v := range st.Stats.ByLanguage {
-			if v <= 0 {
-				continue
+			if v > 0 {
+				pairs = append(pairs, langPair{Lang: k, Count: v})
+				total += v
 			}
-			pairs = append(pairs, langPair{Lang: k, Count: v})
-			total += v
 		}
 		if total == 0 {
-			ui.Text(lbl.NoLanguagesHint).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+			ui.Text(lbl.NoLanguagesHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			return
 		}
 		sort.Slice(pairs, func(i, j int) bool {
@@ -218,58 +225,53 @@ func buildLanguageCoverage(p theme.Palette, st *IndexState, lbl Labels) {
 			return pairs[i].Lang < pairs[j].Lang
 		})
 
+		curPal := r.Peek()
 		segments := make([]display.BarSegment, 0, len(pairs))
 		for _, item := range pairs {
-			segments = append(segments, display.BarSegment{
-				Key:   item.Lang,
-				Value: float32(item.Count),
-				Color: indexLanguageColor(item.Lang, p),
-			})
+			segments = append(segments, display.BarSegment{Key: item.Lang, Value: float32(item.Count), Color: indexLanguageColor(item.Lang, curPal)})
 		}
-		display.SegmentedBar(p, display.SegmentedBarSpec{
-			Key:        "index-lang-bar",
-			Height:     6,
-			Gap:        2,
-			TrackColor: p.Elevated,
-			Total:      float32(total),
-			Segments:   segments,
+		display.SegmentedBar(display.SegmentedBarSpec{
+			Key: "index-lang-bar", Height: 6, Gap: 2, TrackColor: curPal.Elevated, Total: float32(total), Segments: segments,
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space12), s.GapY(theme.Space4)).Children(func() {
 			for _, item := range pairs {
-				col := indexLanguageColor(item.Lang, p)
+				langKey := item.Lang
 				pct := float64(item.Count) * 100 / float64(total)
-				ui.Row().Key("index-lang-"+item.Lang).Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-					feedback.StatusDot(6, col, false)
-					ui.Text(indexLanguageLabel(item.Lang)).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true))
-					ui.Textf("%s (%.1f%%)", formatGroupedInt(item.Count), pct).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true))
+				ui.Row().Key("index-lang-"+langKey).Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return indexLanguageColor(langKey, cur) })), s.NoShrink(true))
+					ui.Text(indexLanguageLabel(langKey)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
+					ui.Textf("%s (%.1f%%)", formatGroupedInt(item.Count), pct).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 				})
 			}
 		})
 	})
 }
 
-func buildEmbeddedSearchFooter(p theme.Palette, st *IndexState, host IndexHost, wsRoot string, lbl Labels, ic Icons) {
+func buildEmbeddedSearchFooter(st *IndexState, host IndexHost, wsRoot string, lbl Labels, ic Icons) {
 	c := ui.Current()
 	winSize := c.Size()
-	footerBg := p.Elevated.Alpha(theme.Lerp(0.32, 0.28, p.DarkMix))
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	inputFocused := ui.NewSignal(false)
 	boxHovered := ui.NewSignal(false)
 
-	ui.Column().Key("index-trysearch-card").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space8), s.Background(footerBg), s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Column().Key("index-trysearch-card").Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space8), s.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Elevated.Alpha(theme.Lerp(0.32, 0.28, cur.DarkMix))), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
 		box := ui.Row().Key("index-search-box").Style(
-			s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.Gap(theme.Space6),
-			s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
-			s.BorderWidth(1),
-			s.BorderColor(func() s.Color {
-				return fieldBorder(p, inputFocused.Get(), boxHovered.Get())
+			s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.Gap(theme.Space6), s.Align(s.Center), s.BorderWidth(1),
+			s.Dynamic(func() s.Attr {
+				cur := r.Get()
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(fieldBorder(cur, inputFocused.Get(), boxHovered.Get())), theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating))
 			}),
-			theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
-		).OnHover(func(in bool) {
-			boxHovered.Set(in)
-		})
+		).OnHover(func(in bool) { boxHovered.Set(in) })
 		box.Children(func() {
-			ui.Icon(ic.Search).Style(s.Width(14), s.Height(14), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Icon(ic.Search).Style(s.Width(14), s.Height(14), s.TextColor(inkFaint), s.NoShrink(true))
 			in := ui.TextInputBase(st.querySig).
 				Placeholder(lbl.TrySearchPlaceholder).
 				OnChange(func() {
@@ -288,25 +290,15 @@ func buildEmbeddedSearchFooter(p theme.Palette, st *IndexState, host IndexHost, 
 					}
 					return false
 				})
-			in.Key("index-search-in").
-				Ref(&st.SearchHandle).
-				FocusBind(st.focusSig, "index-query").
-				OnFocus(func(on bool) { inputFocused.Set(on) }).
-				Label(lbl.TrySearchTitle).
-				Style(s.PlaceholderColor(p.InkFaint), s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			in.Key("index-search-in").Ref(&st.SearchHandle).FocusBind(st.focusSig, "index-query").
+				OnFocus(func(on bool) { inputFocused.Set(on) }).Label(lbl.TrySearchTitle).
+				Style(s.PlaceholderColor(inkFaint), s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 
 			ui.Show(func() bool { return st.querySig.Get() != "" }, func() {
-				action.IconButton(p, action.IconSpec{
-					Key:      "index-search-clear",
-					Icon:     ic.Close,
-					Label:    "清空试搜词",
-					Size:     18,
-					IconSize: 11,
-					OnClick: func() {
-						st.setQuery("")
-						_ = RunInteractiveSearch(st, host, wsRoot)
-					},
+				action.IconButton(action.IconSpec{
+					Key: "index-search-clear", Icon: ic.Close, Label: "清空试搜词", Size: 18, IconSize: 11,
+					OnClick: func() { st.setQuery(""); _ = RunInteractiveSearch(st, host, wsRoot) },
 				})
 			})
 			ui.Show(func() bool {
@@ -316,33 +308,41 @@ func buildEmbeddedSearchFooter(p theme.Palette, st *IndexState, host IndexHost, 
 				w := winSize.Get().Width
 				return w <= 0 || w >= 560
 			}, func() {
-				ui.Text(lbl.SearchLiveHint).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(lbl.SearchLiveHint).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			})
 		})
 
 		ui.DynamicOn(st.resultRev.Get, func(_ uint64) {
 			if st.QueryHint != "" {
-				ui.Text(st.QueryHint).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Warning))
+				ui.Text(st.QueryHint).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })))
 			}
 			if st.SearchError != "" {
-				ui.Text(st.SearchError).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+				ui.Text(st.SearchError).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
 			}
 			if st.HasResult {
-				buildSearchResultsList(p, st.Result, host, wsRoot, lbl)
+				buildSearchResultsList(st.Result, host, wsRoot, lbl)
 			}
 		})
 	})
 }
 
-func buildSearchResultsList(p theme.Palette, res symbols.SearchResult, host IndexHost, wsRoot string, lbl Labels) {
+func buildSearchResultsList(res symbols.SearchResult, host IndexHost, wsRoot string, lbl Labels) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(res.Hits) == 0 {
-		ui.Text(lbl.SearchNoResults).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+		ui.Text(lbl.SearchNoResults).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 		return
 	}
-	hoverBg := p.CardHover.Alpha(0.7)
 	ui.Column().Key("index-search-results").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Text(lbl.SearchMatchSummary(len(res.Hits), res.TotalMatches)).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
-		ui.Column().Style(s.Width(s.Fill), s.Radius(p.RBtn), s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Gap(1), s.Overflow(s.Clip)).Dividers(s.Rule{Width: 1, Color: p.LineSoft}).Children(func() {
+		ui.Text(lbl.SearchMatchSummary(len(res.Hits), res.TotalMatches)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+		ui.Column().Style(
+			s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+			}),
+		).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
 			for idx, raw := range res.Hits {
 				sym := raw.Symbol
 				loc := fmt.Sprintf("%s:%d", sym.File, sym.Line)
@@ -352,26 +352,25 @@ func buildSearchResultsList(p theme.Palette, res symbols.SearchResult, host Inde
 				}
 				row := ui.ButtonBase().Key(fmt.Sprintf("index-hit-%d-%s-%d", idx, sym.File, sym.Line)).
 					Style(
-						s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Cursor(s.CursorPointer),
-						s.Background(s.Transparent), s.Hover(s.Background(hoverBg)),
-						theme.HoverAttr(p.Animating),
-					).
-					Label(fmt.Sprintf("%s %s", symTitle, loc)).
-					OnClick(func() {
-						if host.OnOpenFileAtLine != nil {
-							target := sym.File
-							if wsRoot != "" {
-								target = filepath.Join(wsRoot, filepath.FromSlash(sym.File))
-							}
-							host.OnOpenFileAtLine(target, sym.Line)
+						s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Hover(s.Background(cur.CardHover.Alpha(0.7))), theme.HoverAttr(cur.Animating))
+						}),
+					).Label(fmt.Sprintf("%s %s", symTitle, loc)).OnClick(func() {
+					if host.OnOpenFileAtLine != nil {
+						target := sym.File
+						if wsRoot != "" {
+							target = filepath.Join(wsRoot, filepath.FromSlash(sym.File))
 						}
-					})
+						host.OnOpenFileAtLine(target, sym.Line)
+					}
+				})
 				row.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						display.Badge(p, display.BadgeSpec{Text: string(sym.Kind), Tone: kindBadgeTone(sym.Kind)})
-						ui.Text(symTitle).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(40))
+						display.Badge(display.BadgeSpec{Text: string(sym.Kind), Tone: kindBadgeTone(sym.Kind)})
+						ui.Text(symTitle).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(40))
 						ui.Spacer()
-						ui.Text(loc).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+						ui.Text(loc).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 					})
 				})
 			}

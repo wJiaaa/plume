@@ -13,20 +13,23 @@ import (
 )
 
 type spawnBtnSpec struct {
-	key      string
-	label    string
-	tooltip  string
-	icon     *ui.SVG
-	iconSize float32
-	height   float32
-	fontSize float32
-	primary  bool
-	disabled bool
-	onClick  func()
+	key        string
+	label      string
+	labelFn    func() string
+	tooltip    string
+	tooltipFn  func() string
+	icon       *ui.SVG
+	iconSize   float32
+	height     float32
+	fontSize   float32
+	primary    bool
+	disabled   bool
+	disabledFn func() bool
+	onClick    func()
 }
 
 // buildSpawnActionBtn 按 Electron button.size.md(32px) / sm(26px) 与 primary / subtle 语义渲染按钮。
-func buildSpawnActionBtn(pal theme.Palette, spec spawnBtnSpec) {
+func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 	h := spec.height
 	if h <= 0 {
 		h = 32
@@ -36,126 +39,187 @@ func buildSpawnActionBtn(pal theme.Palette, spec spawnBtnSpec) {
 		fs = 13.5
 	}
 	weight := theme.WeightRegular
-	var bg, fg, hoverBg, pressBg, hoverFg, pressFg s.Color
 	if spec.primary {
 		weight = theme.WeightMedium
-		bg, fg = pal.Ink, pal.Shell
-		hoverBg, pressBg = pal.Ink.Mix(pal.Shell, 0.14), pal.Ink.Mix(pal.Shell, 0.24)
-		hoverFg, pressFg = pal.Shell, pal.Shell
-	} else {
-		bg, fg = s.Transparent, pal.InkMuted
-		hoverBg, pressBg = pal.CardHover, pal.Elevated
-		hoverFg, pressFg = pal.Ink, pal.Ink
 	}
+	isDisabled := func() bool {
+		if spec.disabledFn != nil {
+			return spec.disabledFn()
+		}
+		return spec.disabled
+	}
+	enabledFn := func() bool { return !isDisabled() }
 
-	attrs := []s.Attr{
-		s.Height(h), s.Padding(0, 12), s.Radius(pal.RBtn),
-		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-		s.Background(bg), s.TextColor(fg),
-	}
-	if !spec.disabled {
-		attrs = append(attrs,
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-			s.Focused(s.Background(hoverBg), s.TextColor(hoverFg)),
-			s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
+	btnStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		var bg, fg, hoverBg, pressBg, hoverFg, pressFg s.Color
+		if spec.primary {
+			bg, fg = cur.Ink, cur.Shell
+			hoverBg, pressBg = cur.Ink.Mix(cur.Shell, 0.14), cur.Ink.Mix(cur.Shell, 0.24)
+			hoverFg, pressFg = cur.Shell, cur.Shell
+		} else {
+			bg, fg = s.Transparent, cur.InkMuted
+			hoverBg, pressBg = cur.CardHover, cur.Elevated
+			hoverFg, pressFg = cur.Ink, cur.Ink
+		}
+		base := s.Of(s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg))
+		if spec.disabledFn == nil && spec.disabled {
+			return base
+		}
+		return s.Of(
+			base,
+			s.When(enabledFn,
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+				s.Focused(s.Background(hoverBg), s.TextColor(hoverFg)),
+				s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
+			),
 		)
+	})
+	btn := ui.ButtonBase().Key(spec.key).Group().Style(
+		s.Height(h), s.Padding(0, 12),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		btnStyle, theme.HoverOf(r),
+	)
+	if spec.labelFn != nil {
+		btn.Label(spec.labelFn)
+	} else {
+		btn.Label(spec.label)
 	}
-	btn := ui.ButtonBase().Key(spec.key).Group().Style(attrs...).Label(spec.label).Disabled(spec.disabled)
-	if spec.tooltip != "" {
+	if spec.disabledFn != nil {
+		btn.Disabled(spec.disabledFn)
+	} else {
+		btn.Disabled(spec.disabled)
+	}
+	if spec.tooltipFn != nil {
+		btn.Tooltip(spec.tooltipFn)
+	} else if spec.tooltip != "" {
 		btn.Tooltip(spec.tooltip)
 	}
-	fgAttrs := []s.Attr{s.TextColor(fg)}
-	if !spec.disabled && !spec.primary {
-		fgAttrs = append(fgAttrs,
-			s.GroupHover(s.TextColor(hoverFg)),
-			s.GroupFocusWithin(s.TextColor(hoverFg)),
-			s.GroupPressed(s.TextColor(pressFg)),
+
+	fgStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		if spec.primary {
+			return s.TextColor(cur.Shell)
+		}
+		base := s.TextColor(cur.InkMuted)
+		if spec.disabledFn == nil && spec.disabled {
+			return base
+		}
+		return s.Of(
+			base,
+			s.When(enabledFn,
+				s.GroupHover(s.TextColor(cur.Ink)),
+				s.GroupFocusWithin(s.TextColor(cur.Ink)),
+				s.GroupPressed(s.TextColor(cur.Ink)),
+			),
 		)
-	}
-	pal.Hover(btn).Children(func() {
+	})
+	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			if spec.icon != nil {
 				sz := spec.iconSize
 				if sz <= 0 {
 					sz = 14
 				}
-				icAttrs := append([]s.Attr{s.Width(sz), s.Height(sz), s.NoShrink(true)}, fgAttrs...)
-				ui.Icon(spec.icon).Style(icAttrs...)
+				ui.Icon(spec.icon).Style(s.Width(sz), s.Height(sz), s.NoShrink(true), fgStyle)
 			}
-			txtAttrs := append([]s.Attr{s.FontSize(fs), s.FontWeight(weight), s.SingleLine(true)}, fgAttrs...)
-			ui.Text(spec.label).Style(txtAttrs...)
+			txtAttrs := []s.Attr{s.FontSize(fs), s.FontWeight(weight), s.SingleLine(true), fgStyle}
+			if spec.labelFn != nil {
+				ui.Text(spec.labelFn).Style(txtAttrs...)
+			} else {
+				ui.Text(spec.label).Style(txtAttrs...)
+			}
 		})
 	})
-	if !spec.disabled && spec.onClick != nil {
-		btn.OnClick(spec.onClick)
+	if spec.onClick != nil {
+		btn.OnClick(func() {
+			if !isDisabled() {
+				spec.onClick()
+			}
+		})
 	}
 }
 
 type spawnFlowRowSpec struct {
 	key            string
 	verb           string
+	verbFn         func() string
 	summary        string
 	trailing       string
+	trailingFn     func() string
 	trailingDanger bool
 	running        bool
 	showChevron    bool
 	label          string
-	reduced        bool
+	labelFn        func() string
+	appReduced     bool
 	onClick        func()
 }
 
 // buildSpawnFlowRow 渲染无边框、无底色、按内容自适应宽度且固定 24px 高的过程行（对齐 Electron FlowRow + flow.css）。
-func buildSpawnFlowRow(pal theme.Palette, spec spawnFlowRowSpec) {
+func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
+	hasVerb := spec.verbFn != nil || spec.verb != ""
+	hasTrailing := spec.trailingFn != nil || spec.trailing != ""
+
 	renderInner := func(interactive bool) {
-		fgAttr := func(base, hover s.Color) s.Attr {
+		fgAttr := func(base, hover func(theme.Palette) s.Color) s.Attr {
 			if !interactive {
-				return s.TextColor(base)
+				return s.TextColor(theme.ColorOf(r, base))
 			}
 			return s.Of(
-				s.TextColor(base),
-				s.GroupHover(s.TextColor(hover)),
-				s.GroupFocusWithin(s.TextColor(hover)),
-				theme.HoverAttr(pal.Animating),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					hc := hover(cur)
+					return s.Of(s.TextColor(base(cur)), s.GroupHover(s.TextColor(hc)), s.GroupFocusWithin(s.TextColor(hc)))
+				}),
+				theme.HoverOf(r),
 			)
 		}
+		faintFn := func(cur theme.Palette) s.Color { return cur.InkFaint }
+		mutedFn := func(cur theme.Palette) s.Color { return cur.InkMuted }
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MaxWidth(s.Percent(100))).Children(func() {
-			ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), fgAttr(pal.InkFaint, pal.InkMuted), s.NoShrink(true))
-			if spec.verb != "" {
-				ui.Text(spec.verb).Style(s.FontSize(13), fgAttr(pal.InkFaint, pal.InkMuted), s.SingleLine(true), s.NoShrink(true))
+			ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), fgAttr(faintFn, mutedFn), s.NoShrink(true))
+			if spec.verbFn != nil {
+				ui.Text(spec.verbFn).Style(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.NoShrink(true))
+			} else if spec.verb != "" {
+				ui.Text(spec.verb).Style(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.NoShrink(true))
 			}
-			if spec.verb != "" && spec.summary != "" {
-				dotStyle := []s.Attr{s.Width(2), s.Height(2), s.Radius(1), s.Background(pal.InkFaint.Alpha(0.45)), s.NoShrink(true)}
-				if interactive {
-					dotStyle = append(dotStyle, s.GroupHover(s.Background(pal.InkMuted.Alpha(0.45))))
-				}
-				ui.Box().Style(dotStyle...)
+			if hasVerb && spec.summary != "" {
+				ui.Box().Style(
+					s.Width(2), s.Height(2), s.Radius(1), s.NoShrink(true),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						if interactive {
+							return s.Of(s.Background(cur.InkFaint.Alpha(0.45)), s.GroupHover(s.Background(cur.InkMuted.Alpha(0.45))))
+						}
+						return s.Background(cur.InkFaint.Alpha(0.45))
+					}),
+				)
 			}
 			if spec.summary != "" {
 				if spec.running {
 					ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-						anim.PlumeGlideText(spec.summary, 13, pal.InkFaint, pal.Ink, spec.reduced)
+						anim.PlumeGlideText(spec.summary, 13, theme.ColorOf(r, faintFn), theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }), spec.appReduced)
 					})
 				} else {
 					ui.Text(spec.summary).Style(
-						s.FontSize(13), fgAttr(pal.InkFaint, pal.InkMuted),
+						s.FontSize(13), fgAttr(faintFn, mutedFn),
 						s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 					)
 				}
 			}
-			if spec.trailing != "" {
-				trailAttr := fgAttr(pal.InkFaint, pal.InkMuted)
+			if hasTrailing {
+				trailAttr := fgAttr(faintFn, mutedFn)
 				if spec.trailingDanger {
-					trailAttr = s.TextColor(pal.Danger)
+					trailAttr = s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
 				}
-				ui.Text(spec.trailing).Style(
-					s.FontSize(13), trailAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true),
-				)
+				if spec.trailingFn != nil {
+					ui.Text(spec.trailingFn).Style(s.FontSize(13), trailAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true))
+				} else {
+					ui.Text(spec.trailing).Style(s.FontSize(13), trailAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true))
+				}
 			}
 			if spec.showChevron {
 				ui.Icon(icons.Chevron).Style(
 					s.Width(12), s.Height(12),
-					fgAttr(pal.InkFaint.Alpha(0.80), pal.InkMuted.Alpha(0.80)),
+					fgAttr(func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.80) }, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(0.80) }),
 					s.NoShrink(true),
 				)
 			}
@@ -171,73 +235,87 @@ func buildSpawnFlowRow(pal theme.Palette, spec spawnFlowRowSpec) {
 		return
 	}
 
-	ariaLabel := strings.TrimSpace(spec.label)
-	if ariaLabel == "" {
-		ariaLabel = strings.TrimSpace(spec.summary)
-	}
-	if ariaLabel == "" {
-		ariaLabel = strings.TrimSpace(spec.verb)
-	}
 	btn := ui.ButtonBase().Key(spec.key).Group().Style(
 		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24),
-		s.Padding(0), s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
-	).Label(ariaLabel)
-	pal.Hover(btn).Children(func() {
+		s.Padding(0), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
+		theme.HoverOf(r),
+	)
+	if spec.labelFn != nil {
+		btn.Label(spec.labelFn)
+	} else {
+		ariaLabel := strings.TrimSpace(spec.label)
+		if ariaLabel == "" {
+			ariaLabel = strings.TrimSpace(spec.summary)
+		}
+		if ariaLabel == "" {
+			ariaLabel = strings.TrimSpace(spec.verb)
+		}
+		btn.Label(ariaLabel)
+	}
+	btn.Children(func() {
 		renderInner(true)
 	})
 	btn.OnClick(spec.onClick)
 }
 
-func (p *Plugin) buildWritingSpawnRow(pal theme.Palette, txt uiStrings, cardKey, title string) {
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
-	buildSpawnFlowRow(pal, spawnFlowRowSpec{
-		key:     cardKey + "-writing",
-		verb:    txt.cardWritingPrefix,
-		summary: strings.TrimSpace(title),
-		running: true,
-		reduced: reduced,
+func (p *Plugin) buildWritingSpawnRow(r ui.Reader[theme.Palette], readTxt func() uiStrings, cardKey, title string) {
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
+	buildSpawnFlowRow(r, spawnFlowRowSpec{
+		key:        cardKey + "-writing",
+		verbFn:     func() string { return readTxt().cardWritingPrefix },
+		summary:    strings.TrimSpace(title),
+		running:    true,
+		appReduced: appReduced,
 	})
 }
 
-func (p *Plugin) buildStartedFlowRow(pal theme.Palette, txt uiStrings, cardKey, verb, title, targetID string) {
+func (p *Plugin) buildStartedFlowRow(r ui.Reader[theme.Palette], readTxt func() uiStrings, cardKey string, verbFn func() string, title, targetID string) {
 	targetID = strings.TrimSpace(targetID)
 	st := p.inspectStartedRowStatus(targetID)
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 
-	trailing := ""
-	label := title
-	if st.failed {
-		trailing = txt.statusFailed
-		if label != "" {
-			label = label + " · " + txt.statusFailed
-		} else {
-			label = txt.statusFailed
+	var trailingFn func() string
+	labelFn := func() string {
+		if st.failed {
+			failed := readTxt().statusFailed
+			if title != "" {
+				return title + " · " + failed
+			}
+			return failed
 		}
+		if title != "" {
+			return title
+		}
+		return verbFn()
+	}
+	if st.failed {
+		trailingFn = func() string { return readTxt().statusFailed }
 	}
 	var onClick func()
 	if targetID != "" {
 		sid := targetID
 		onClick = func() { p.openSession(sid) }
 	}
-	buildSpawnFlowRow(pal, spawnFlowRowSpec{
+	buildSpawnFlowRow(r, spawnFlowRowSpec{
 		key:            cardKey + "-started",
-		verb:           verb,
+		verbFn:         verbFn,
 		summary:        strings.TrimSpace(title),
-		trailing:       trailing,
+		trailingFn:     trailingFn,
 		trailingDanger: st.failed,
 		running:        st.running,
 		showChevron:    targetID != "",
-		label:          label,
-		reduced:        reduced,
+		labelFn:        labelFn,
+		appReduced:     appReduced,
 		onClick:        onClick,
 	})
 }
 
-func (p *Plugin) buildNotedFlowRow(pal theme.Palette, cardKey, verb, title, trailing string) {
-	buildSpawnFlowRow(pal, spawnFlowRowSpec{
-		key:      cardKey + "-noted",
-		verb:     verb,
-		summary:  strings.TrimSpace(title),
-		trailing: trailing,
+func (p *Plugin) buildNotedFlowRow(r ui.Reader[theme.Palette], cardKey string, verbFn func() string, title string, trailingFn func() string) {
+	buildSpawnFlowRow(r, spawnFlowRowSpec{
+		key:        cardKey + "-noted",
+		verbFn:     verbFn,
+		summary:    strings.TrimSpace(title),
+		trailingFn: trailingFn,
 	})
 }

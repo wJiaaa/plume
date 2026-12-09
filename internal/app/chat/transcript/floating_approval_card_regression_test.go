@@ -86,18 +86,18 @@ func (p *stubCountingRequestCardPlugin) MatchRequestCard(req stateplugins.Reques
 	return req.Kind == string(statewf.RequestKindOffer)
 }
 
-func (p *stubCountingRequestCardPlugin) BuildRequestCard(pal theme.Palette, req stateplugins.RequestCardReq) bool {
+func (p *stubCountingRequestCardPlugin) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	p.buildCalls++
 	p.lastExtra = req.ExtraCountReader
 	ui.Column().Key("stub-plugin-offer-"+req.RequestID).Style(
-		s.Width(s.Fill), s.Padding(12, 16), s.Radius(pal.RDialog),
-		s.Background(pal.Float), s.BorderWidth(1), s.BorderColor(pal.Line),
+		s.Width(s.Fill), s.Padding(12, 16), s.Radius(theme.Peek().RDialog),
+		s.Background(theme.Peek().Float), s.BorderWidth(1), s.BorderColor(theme.Peek().Line),
 	).Role(ui.RoleDialog).Label("插件询问卡").Children(func() {
-		ui.Text("插件询问卡正文").Style(s.FontSize(14), s.TextColor(pal.Ink))
+		ui.Text("插件询问卡正文").Style(s.FontSize(14), s.TextColor(theme.Peek().Ink))
 		ui.Show(func() bool { return req.ExtraCountReader != nil && req.ExtraCountReader() > 0 }, func() {
 			ui.Text(func() string {
 				return "排队+" + string(rune('0'+req.ExtraCountReader()))
-			}).Style(s.FontSize(12), s.TextColor(pal.InkFaint))
+			}).Style(s.FontSize(12), s.TextColor(theme.Peek().InkFaint))
 		})
 	})
 	return true
@@ -131,7 +131,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.ApplyContextWithFont(p, "")
-		BuildChatPaneFor(a, host, p, cp)
+		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
 	advanceFrames(tt, 6, 16*time.Millisecond)
@@ -334,7 +334,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.ApplyContextWithFont(p, "")
-		BuildChatPaneFor(a, host, p, cp)
+		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
 	advanceFrames(tt, 14, 24*time.Millisecond)
@@ -493,7 +493,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.ApplyContextWithFont(pDark, "")
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Background(pDark.Shell)).Children(func() {
-			composer.BuildComposerFor(a, compHost, pDark, cp)
+			composer.BuildComposerFor(a, compHost, cp)
 		})
 	}, 820, 680)
 	tt.SetLocale("zh-Hans")

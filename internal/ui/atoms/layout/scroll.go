@@ -83,7 +83,7 @@ func SubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.ScrollbarStyle
 }
 
 // VerticalScrollThumb 委托独立 OverlayScrollbar 组件绘制 4px→6px 悬停加宽、滚时淡入淡出的统一竖向滑块。
-func VerticalScrollThumb[V Float32Value, H ui.BoolValue](p theme.Palette, key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
+func VerticalScrollThumb[V Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
 	readVH, staticVH, vhStatic := float32ValueReader(viewH)
 	readHov, staticHov, hovStatic := boolValueReader(hostHovered)
 	spec := OverlayScrollbarSpec{
@@ -99,7 +99,7 @@ func VerticalScrollThumb[V Float32Value, H ui.BoolValue](p theme.Palette, key st
 	if !hovStatic {
 		spec.HostHoveredFunc = readHov
 	}
-	OverlayScrollbar(p, spec)
+	OverlayScrollbar(spec)
 }
 
 // EdgeFadeGradient 返回 8 段 ease-out 边缘渐隐梯度（angle=180 顶缘向下、0 底缘向上、90 左缘向右、270 右缘向左）。
@@ -119,22 +119,46 @@ func EdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
 	}
 }
 
-func renderEdgeFadeStrip[V ui.BoolValue](key string, bg s.Color, angle, fadeH float32, show V, atTop, reduced bool) {
+func renderEdgeFadeStrip[V ui.BoolValue, H Float32Value](key string, bgFn func() s.Color, angle float32, fadeH H, show V, atTop bool, reducedFn func() bool) {
 	readShow, staticShow, isStatic := boolValueReader(show)
-	grad := EdgeFadeGradient(bg, angle)
+	readH, staticH, hStatic := float32ValueReader(fadeH)
 	posAttr := s.Bottom(0)
 	if atTop {
 		posAttr = s.Top(0)
+	}
+	heightAttr := func() s.Attr {
+		if hStatic {
+			h := staticH
+			if h <= 0 {
+				h = 26
+			}
+			return s.Height(h)
+		}
+		return s.Height(func() s.Length {
+			h := readH()
+			if h <= 0 {
+				h = 26
+			}
+			return s.Px(h)
+		})
+	}()
+	paintFade := func(el ui.Element) {
+		el.Draw(func(painter *ui.Painter, r ui.Rect) {
+			col := ui.Untrack(bgFn)
+			if col.IsSet() && col.A > 0 {
+				painter.FillGradient(r, EdgeFadeGradient(col, angle), 0)
+			}
+		})
+		theme.RepaintOnTheme(el)
 	}
 	if isStatic {
 		if !staticShow {
 			return
 		}
-		ui.Box().Key(key).Style(
-			s.Position(s.Absolute), posAttr, s.Left(0), s.Right(0), s.Height(fadeH), s.ZIndex(20),
-		).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.FillGradient(r, grad, 0)
-		})
+		el := ui.Box().Key(key).Style(
+			s.Position(s.Absolute), posAttr, s.Left(0), s.Right(0), heightAttr, s.ZIndex(20),
+		).IgnoreInput(true)
+		paintFade(el)
 		return
 	}
 	fadeAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: easeOut, NonMotion: true}
@@ -143,14 +167,13 @@ func renderEdgeFadeStrip[V ui.BoolValue](key string, bg s.Color, angle, fadeH fl
 			return 1
 		}
 		return 0
-	}, fadeAnim, func() bool { return reduced })
+	}, fadeAnim, reducedFn)
 	ui.Show(func() bool { return alpha.Get() > 0.004 }, func() {
-		ui.Box().Key(key).Style(
-			s.Position(s.Absolute), posAttr, s.Left(0), s.Right(0), s.Height(fadeH), s.ZIndex(20),
+		el := ui.Box().Key(key).Style(
+			s.Position(s.Absolute), posAttr, s.Left(0), s.Right(0), heightAttr, s.ZIndex(20),
 			ui.LiveOpacity(alpha),
-		).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.FillGradient(r, grad, 0)
-		})
+		).IgnoreInput(true)
+		paintFade(el)
 	})
 }
 
@@ -160,11 +183,22 @@ func VerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, 
 	if !bg.IsSet() || bg.A == 0 {
 		return
 	}
-	if fadeH <= 0 {
-		fadeH = 26
+	themeReduced := theme.Reduced()
+	VerticalEdgeFadeDynamic(key, func() s.Color { return bg }, fadeH, showTop, showBottom, func() bool {
+		return reduced || themeReduced()
+	})
+}
+
+// VerticalEdgeFadeDynamic 支持响应式渐隐底色、动态高度与动态减弱动效判定，避免首帧高度或主题色冻结。
+func VerticalEdgeFadeDynamic[T, B ui.BoolValue, H Float32Value](key string, bgFn func() s.Color, fadeH H, showTop T, showBottom B, reducedFn func() bool) {
+	if bgFn == nil {
+		return
 	}
-	renderEdgeFadeStrip(key+"-fade-top", bg, 180, fadeH, showTop, true, reduced)
-	renderEdgeFadeStrip(key+"-fade-bot", bg, 0, fadeH, showBottom, false, reduced)
+	if reducedFn == nil {
+		reducedFn = theme.Reduced()
+	}
+	renderEdgeFadeStrip(key+"-fade-top", bgFn, 180, fadeH, showTop, true, reducedFn)
+	renderEdgeFadeStrip(key+"-fade-bot", bgFn, 0, fadeH, showBottom, false, reducedFn)
 }
 
 // HorizontalEdgeFade 在不透明背景横向滚动容器左右边界绘制纯 GPU 8 段 ease-out 渐隐条，

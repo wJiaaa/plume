@@ -10,12 +10,11 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/theme"
 )
 
 // BuildSetupStatusBar 在工作树初始化同步等待期间渲染紧凑状态条；bar 未激活时直接返回。
-func BuildSetupStatusBar(p theme.Palette, bar *statediag.SetupStatusBar, lbl Labels, ic Icons, now time.Time) {
+func BuildSetupStatusBar(bar *statediag.SetupStatusBar, lbl Labels, ic Icons, now time.Time) {
 	c := ui.Current()
 	if bar == nil || !bar.Active {
 		return
@@ -50,23 +49,29 @@ func BuildSetupStatusBar(p theme.Palette, bar *statediag.SetupStatusBar, lbl Lab
 		}
 	})
 
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ui.Row().Key("scripts-setup-status-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8),
-		s.Align(s.Center), s.Radius(p.RBtn), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Align(s.Center), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
-		feedback.StatusDot(7, p.Accent, false)
+		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(accent), s.NoShrink(true))
 		ui.Text(lbl.SetupRunning(bar.ScriptName)).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted),
+			s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 		)
 		ui.Text(func() string {
 			return formatSetupElapsed(elapsedSig.Get())
 		}).Style(
 			s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-			s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true),
+			s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 		)
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:      "scripts-setup-open-terminal",
 			Label:    lbl.ViewTerminal,
 			Icon:     ic.Terminal,

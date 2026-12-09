@@ -33,7 +33,7 @@ func TestSliderAndSelectComponents(t *testing.T) {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-				Slider(p, SliderSpec{
+				Slider(SliderSpec{
 					Key:      "sl-contrast",
 					Label:    "对比度",
 					Value:    sliderVal,
@@ -41,7 +41,7 @@ func TestSliderAndSelectComponents(t *testing.T) {
 					Max:      1,
 					OnChange: func(float64) { sliderChanged = true },
 				})
-				Slider(p, SliderSpec{
+				Slider(SliderSpec{
 					Key:      "sl-disabled",
 					Label:    "禁用滑杆",
 					Value:    disabledVal,
@@ -50,7 +50,7 @@ func TestSliderAndSelectComponents(t *testing.T) {
 					Disabled: true,
 					OnChange: func(float64) { disabledSliderChanged = true },
 				})
-				Select(p, SelectSpec{
+				Select(SelectSpec{
 					Key:          "sel-editor",
 					Label:        "默认编辑器",
 					Value:        "Zed",
@@ -60,7 +60,7 @@ func TestSliderAndSelectComponents(t *testing.T) {
 					OnClick:      func() { selectClicked = true },
 				})
 				var nilBitmap *ui.Bitmap
-				Select(p, SelectSpec{
+				Select(SelectSpec{
 					Key:          "sel-disabled",
 					Label:        "禁用选择框",
 					Placeholder:  "不可用",

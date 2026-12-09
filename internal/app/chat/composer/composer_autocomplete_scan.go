@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"cmp"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,8 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 )
@@ -19,7 +24,6 @@ import (
 func (a *view) ensureWorkspaceFilesLoaded() {
 	a.ensureWorkspaceFilesLoadedFor(a.composerBinding(a.ActivePane()))
 }
-
 func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	ac := pc.ac
 	var roots []string
@@ -52,8 +56,7 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	if update == nil {
 		return
 	}
-	ac.FileCacheKey, ac.FileCacheLoading = key, true
-	ac.FileCacheGen++
+	ac.FileCacheKey, ac.FileCacheLoading, ac.FileCacheGen = key, true, ac.FileCacheGen+1
 	gen, notify := ac.FileCacheGen, a.host.NotifyPopoutWindows
 	go func() {
 		entries := scanWorkspaceEntries(roots, acMaxFiles)
@@ -61,8 +64,7 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 			if ac.FileCacheGen != gen {
 				return
 			}
-			ac.FileCacheLoading, ac.FileCacheAt, ac.Files, ac.CachedItemsValid = false, time.Now(), entries, false
-			ac.FileCacheGen++
+			ac.FileCacheLoading, ac.FileCacheAt, ac.Files, ac.CachedItemsValid, ac.FileCacheGen = false, time.Now(), entries, false, ac.FileCacheGen+1
 			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if len(a.Panels.SessionWindows) > 0 && notify != nil {
 				notify()
@@ -70,7 +72,6 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 		})
 	}()
 }
-
 func scanWorkspaceEntries(roots []string, limit int) []state.AcFileEntry {
 	var out []state.AcFileEntry
 	multi := len(roots) > 1
@@ -272,19 +273,12 @@ func discoverLocalSkills(cwd, dataDir string) []state.LocalSkill {
 				continue
 			}
 			seen[key] = true
-			desc := strings.TrimSpace(fmDesc)
-			out = append(out, state.LocalSkill{
-				Name:        name,
-				Description: desc,
-				Path:        skillFile,
-				SourceKind:  ds.sourceKind,
-			})
+			out = append(out, state.LocalSkill{Name: name, Description: strings.TrimSpace(fmDesc), Path: skillFile, SourceKind: ds.sourceKind})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
-
 func parseSkillFrontmatter(path string) (name, desc string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -299,10 +293,8 @@ func parseSkillFrontmatter(path string) (name, desc string) {
 	if end < 0 {
 		return "", firstNonEmptyLine(s)
 	}
-	header := rest[:end]
-	for _, line := range strings.Split(header, "\n") {
-		line = strings.TrimSpace(line)
-		if k, v, ok := strings.Cut(line, ":"); ok {
+	for _, line := range strings.Split(rest[:end], "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), ":"); ok {
 			v = strings.Trim(strings.TrimSpace(v), `"'`)
 			switch strings.ToLower(strings.TrimSpace(k)) {
 			case "name":
@@ -314,11 +306,9 @@ func parseSkillFrontmatter(path string) (name, desc string) {
 	}
 	return name, desc
 }
-
 func firstNonEmptyLine(s string) string {
 	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(strings.TrimLeft(line, "#"))
-		if line != "" {
+		if line = strings.TrimSpace(strings.TrimLeft(line, "#")); line != "" {
 			if r := []rune(line); len(r) > 80 {
 				return string(r[:80]) + "…"
 			}
@@ -327,14 +317,12 @@ func firstNonEmptyLine(s string) string {
 	}
 	return ""
 }
-
 func acMatchScore(query, target string) (int, bool) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return 1, true
 	}
-	t := strings.ToLower(target)
-	base := strings.ToLower(filepath.Base(target))
+	t, base := strings.ToLower(target), strings.ToLower(filepath.Base(target))
 	switch {
 	case base == q || t == q:
 		return 100, true
@@ -347,13 +335,10 @@ func acMatchScore(query, target string) (int, bool) {
 	case strings.Contains(t, q):
 		return 30, true
 	default:
-		// 简单子序列匹配（如 "cs" 匹配 "composer_state.go"）。
-		qi := 0
-		qRunes := []rune(q)
+		qi, qRunes := 0, []rune(q)
 		for _, r := range t {
 			if r == qRunes[qi] {
-				qi++
-				if qi == len(qRunes) {
+				if qi++; qi == len(qRunes) {
 					return 15, true
 				}
 			}
@@ -390,4 +375,23 @@ func ExecutePluginDollarCommand(a *state.App, sessionID, name, args string) bool
 		}
 	}
 	return false
+}
+func (a *view) guardUnsupportedCompactFor(sessionID, raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	inv, isSlash := commands.ParseInvocation(trimmed)
+	_, isAt := commands.ParseAtCompactCommand(trimmed)
+	if !(isSlash && inv.Trigger == '/' && inv.Name == "compact") && !isAt {
+		return false
+	}
+	model, ok := a.contextTargetModel(cmp.Or(sessionID, a.CurrentID))
+	if !ok || enginecaps.SupportsCompact(model) {
+		return false
+	}
+	name := cmp.Or(strings.TrimSpace(model.Provider), strings.TrimSpace(model.Name), model.Id)
+	msg := "当前引擎 " + name + " 不支持 /compact 上下文压缩"
+	if loc := strings.ToLower(strings.TrimSpace(i18n.Locale())); loc != "" && !strings.HasPrefix(loc, "zh") {
+		msg = "Current engine " + name + " does not support /compact"
+	}
+	a.PushToast(ui.Toast{Title: msg, Type: "warning"})
+	return true
 }

@@ -82,8 +82,17 @@ func OrderAvatarPile(items []AvatarPileItem, focusID string, maxCount int) (show
 	return ordered[:room], len(ordered) - room
 }
 
+func whenNotReduced(r ui.Reader[theme.Palette], attr s.Attr) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		if cur.Reduced {
+			return s.Attr{}
+		}
+		return attr
+	})
+}
+
 // AvatarPile 渲染一组重叠圆形底盘的子智能体头像；支持 FocusID 置顶、超额 +N 币与悬停微扇开。
-func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
+func AvatarPile(opts AvatarPileOptions) ui.Element {
 	if len(opts.Items) == 0 {
 		return ui.Element{}
 	}
@@ -111,18 +120,21 @@ func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
 	faceSize := max(float32(10), float32(math.Round(float64(size)*0.74)))
 	step := max(float32(8), float32(math.Round(float64(size)*0.68)))
 	ring := max(float32(1.5), float32(math.Round(float64(size)*0.08)))
-	surface := opts.Surface
-	if !surface.IsSet() || surface.A == 0 {
-		surface = p.Card
-	} else if surface.A < 255 {
-		// 半透明边框会透出底下叠放的头像，合成到实底后再描边确保挖空视觉干净（对齐 Electron motion.css）。
-		surface = p.Shell.Mix(surface.Alpha(1), float32(surface.A)/255.0)
-	}
-	coinBg := p.Elevated
-	if coinBg == surface {
-		coinBg = p.CardHover
-	}
-	reduced := opts.Reduced || p.Reduced
+	r := theme.Reader()
+	coinThemeAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		surface := opts.Surface
+		if !surface.IsSet() || surface.A == 0 {
+			surface = cur.Card
+		} else if surface.A < 255 {
+			// 半透明边框会透出底下叠放的头像，合成到实底后再描边确保挖空视觉干净（对齐 Electron motion.css）。
+			surface = cur.Shell.Mix(surface.Alpha(1), float32(surface.A)/255.0)
+		}
+		coinBg := cur.Elevated
+		if coinBg == surface {
+			coinBg = cur.CardHover
+		}
+		return s.Of(s.Background(coinBg), s.BorderColor(surface))
+	})
 
 	// 始终按展开态预留固定宽度（size + (n-1)*(step + fan)），确保悬停扇开时右侧标题纹丝不动。
 	const fanStep float32 = 2
@@ -131,23 +143,18 @@ func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
 		reservedW = size + float32(coinCount-1)*(step+fanStep)
 	}
 	host := ui.Box().Key(key).Group().Style(s.Width(reservedW), s.Height(size), s.NoShrink(true))
-	spreadTransition := ui.Animate(&ui.Transition{
-		Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut},
-		Pose:      true,
-	})
+	var spreadAttr s.Attr
+	if !opts.Reduced {
+		spreadAttr = whenNotReduced(r, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut}, Pose: true}))
+	}
 
 	coinAttrs := func(idx int) []s.Attr {
-		baseX := float32(idx) * step
-		attrs := make([]s.Attr, 0, 15)
+		attrs := make([]s.Attr, 0, 12)
 		attrs = append(attrs,
-			s.Position(s.Absolute),
-			s.Left(baseX), s.Top(0),
-			s.Width(size), s.Height(size),
-			s.Radius(size/2),
+			s.Position(s.Absolute), s.Left(float32(idx)*step), s.Top(0),
+			s.Width(size), s.Height(size), s.Radius(size/2),
 			s.Align(s.Center), s.Justify(s.Center),
-			s.Background(coinBg),
-			s.BorderWidth(ring), s.BorderColor(surface),
-			s.ZIndex(idx+1),
+			s.BorderWidth(ring), coinThemeAttr, s.ZIndex(idx+1),
 		)
 		if coinCount > 1 && idx > 0 {
 			dx := float32(idx) * fanStep
@@ -157,8 +164,8 @@ func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
 			} else if opts.Expanded {
 				attrs = append(attrs, s.X(dx))
 			}
-			if !reduced {
-				attrs = append(attrs, spreadTransition)
+			if !opts.Reduced {
+				attrs = append(attrs, spreadAttr)
 			}
 		}
 		return attrs
@@ -168,7 +175,7 @@ func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
 		for idx, it := range shown {
 			coinKey := fmt.Sprintf("%s-coin-%d-%s", key, idx, it.ID)
 			ui.Box().Key(coinKey).Style(coinAttrs(idx)...).Children(func() {
-				agentAvatarAnimatedCore(coinKey+"-av", it.Avatar, faceSize, func() AvatarMood { return it.Mood }, true, p, false, false)
+				agentAvatarAnimatedCore(coinKey+"-av", it.Avatar, faceSize, func() AvatarMood { return it.Mood }, true, false, false)
 			})
 		}
 		if overflow > 0 {
@@ -179,7 +186,7 @@ func AvatarPile(p theme.Palette, opts AvatarPileOptions) ui.Element {
 				ui.Textf("+%d", overflow).Style(
 					s.Font("monospace"), s.FontFeatures("tnum"),
 					s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(p.InkMuted), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
 				)
 			})
 		}
@@ -227,14 +234,30 @@ func boolWhenAttr(cond any, attrs ...s.Attr) s.Attr {
 	}
 }
 
-// AgentAvatarAnimated 渲染带微动效的子智能体形象（工作态漂浮、等待态 2.6s 慢呼吸、悬停微抬、完成弹跳与失败轻抖），
-// 严格遵守 p.Reduced 减弱动效偏好并避免任何零时长回退动画。
-func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, p theme.Palette, hostHovered H) ui.Element {
-	readMood, staticMood := avatarMoodReader(mood)
-	return agentAvatarAnimatedCore(key, avatar, size, readMood, staticMood, p, hostHovered, true)
+type avatarWatchSample struct {
+	mood    AvatarMood
+	reduced bool
 }
 
-func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood func() AvatarMood, staticMood bool, p theme.Palette, hostHovered any, interactive bool) ui.Element {
+func avatarMoodOpacity(m AvatarMood) float32 {
+	switch m {
+	case AvatarMoodWaiting:
+		return 0.50
+	case AvatarMoodStopped:
+		return 0.75
+	default:
+		return 1
+	}
+}
+
+// AgentAvatarAnimated 渲染带微动效的子智能体形象（工作态漂浮、等待态 2.6s 慢呼吸、悬停微抬、完成弹跳与失败轻抖），
+// 严格遵守响应式减弱动效偏好并避免任何零时长回退动画。
+func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H) ui.Element {
+	readMood, staticMood := avatarMoodReader(mood)
+	return agentAvatarAnimatedCore(key, avatar, size, readMood, staticMood, hostHovered, true)
+}
+
+func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood func() AvatarMood, staticMood bool, hostHovered any, interactive bool) ui.Element {
 	c := ui.Current()
 	if size <= 0 {
 		size = 20
@@ -250,17 +273,16 @@ func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood f
 		tier = 1
 	}
 
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
 	wrapAttrs := []s.Attr{s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
-	if interactive && !p.Reduced {
+	if interactive {
 		lift := -max(float32(0.8), size*0.05)
-		wrapAttrs = append(wrapAttrs,
+		wrapAttrs = append(wrapAttrs, whenNotReduced(r, s.Of(
 			s.Hover(s.Y(lift), s.Scale(1.07)),
 			boolWhenAttr(hostHovered, s.Y(lift), s.Scale(1.07)),
-			ui.Animate(&ui.Transition{
-				Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: theme.EasePlumeOut},
-				Pose:      true,
-			}),
-		)
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: theme.EasePlumeOut}, Pose: true}),
+		)))
 	}
 
 	wrap := ui.Box().Key(key).Style(wrapAttrs...)
@@ -270,33 +292,19 @@ func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood f
 		attrs := make([]s.Attr, 0, 4+len(extraAttrs))
 		attrs = append(attrs, s.Width(size), s.Height(size), s.NoShrink(true))
 		if staticMood {
-			switch curMood {
-			case AvatarMoodWaiting:
-				attrs = append(attrs, s.Opacity(0.50))
-			case AvatarMoodStopped:
-				attrs = append(attrs, s.Opacity(0.75))
+			if op := avatarMoodOpacity(curMood); op < 1 {
+				attrs = append(attrs, s.Opacity(op))
 			}
 			attrs = append(attrs, extraAttrs...)
 			ui.Image(agentAvatarSVGTier(avatar, curMood, tier)).Fit(ui.Contain).Style(attrs...)
 			return
 		}
-		attrs = append(attrs, s.Opacity(func() float32 {
-			switch readMood() {
-			case AvatarMoodWaiting:
-				return 0.50
-			case AvatarMoodStopped:
-				return 0.75
-			default:
-				return 1
-			}
-		}))
+		attrs = append(attrs, s.Opacity(func() float32 { return avatarMoodOpacity(readMood()) }))
 		attrs = append(attrs, extraAttrs...)
-		ui.Image(func() ui.ImageSource {
-			return agentAvatarSVGTier(avatar, readMood(), tier)
-		}).Fit(ui.Contain).Style(attrs...)
+		ui.Image(func() ui.ImageSource { return agentAvatarSVGTier(avatar, readMood(), tier) }).Fit(ui.Contain).Style(attrs...)
 	}
 
-	if p.Reduced {
+	if !theme.IsBound() && r.Peek().Reduced {
 		wrap.Children(func() { buildAvatarImage() })
 		return wrap
 	}
@@ -306,10 +314,15 @@ func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood f
 	var reactStart time.Time
 
 	needsLoop := func(m AvatarMood) bool {
-		return reactKind != 0 || m == AvatarMoodWorking || m == AvatarMoodWaiting
+		return !r.Peek().Reduced && (reactKind != 0 || m == AvatarMoodWorking || m == AvatarMoodWaiting)
 	}
 
 	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if r.Peek().Reduced {
+			reactKind = 0
+			poseSig.Set(s.Transform{})
+			return false
+		}
 		var pose s.Transform
 		switch reactKind {
 		case 1:
@@ -358,17 +371,20 @@ func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood f
 	ui.OnCleanup(loop.Stop)
 
 	if !staticMood {
-		ui.Watch(readMood, func(next, prev AvatarMood) {
-			wasActive := prev == AvatarMoodWorking || prev == AvatarMoodWaiting
-			if wasActive && next == AvatarMoodDone {
-				reactKind = 1
-				reactStart = c.Now()
-			} else if wasActive && (next == AvatarMoodFailed || next == AvatarMoodStopped) {
-				reactKind = 2
-				reactStart = c.Now()
+		ui.Watch(func() avatarWatchSample {
+			return avatarWatchSample{mood: readMood(), reduced: themeReduced()}
+		}, func(next, prev avatarWatchSample) {
+			curMood = next.mood
+			if next.reduced {
+				reactKind = 0
+			} else if next.mood != prev.mood && (prev.mood == AvatarMoodWorking || prev.mood == AvatarMoodWaiting) {
+				if next.mood == AvatarMoodDone {
+					reactKind, reactStart = 1, c.Now()
+				} else if next.mood == AvatarMoodFailed || next.mood == AvatarMoodStopped {
+					reactKind, reactStart = 2, c.Now()
+				}
 			}
-			curMood = next
-			if needsLoop(curMood) {
+			if !next.reduced && needsLoop(curMood) {
 				loop.Start()
 			} else {
 				loop.Stop()
@@ -377,8 +393,6 @@ func agentAvatarAnimatedCore(key string, avatar Avatar, size float32, readMood f
 		})
 	}
 
-	wrap.Children(func() {
-		buildAvatarImage(ui.LivePose(poseSig))
-	})
+	wrap.Children(func() { buildAvatarImage(ui.LivePose(poseSig)) })
 	return wrap
 }

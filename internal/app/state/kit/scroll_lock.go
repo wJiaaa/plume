@@ -2,6 +2,7 @@
 package kit
 
 import (
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -200,32 +201,25 @@ func (l *NestedScrollLock) HandleEditorPreScroll(ev ui.ScrollEvent, now time.Tim
 }
 
 func (l *NestedScrollLock) handleBoundaryHit(ev ui.ScrollEvent, now time.Time, dir int) bool {
-	if l.lockDir != dir {
-		l.lockDir = 0
-		l.lastWasMomentum = false
-		l.glideDir = 0
+	reset := func() bool {
+		l.lockDir, l.lastWasMomentum, l.glideDir = 0, false, 0
 		return false
+	}
+	if l.lockDir != dir {
+		return reset()
 	}
 	gap := now.Sub(l.lastEventAt)
 	if ev.Momentum {
 		if gap < nestedScrollMomentumGap {
-			l.lastEventAt = now
-			l.lastWasMomentum = true
+			l.lastEventAt, l.lastWasMomentum = now, true
 			return true
 		}
-		l.lockDir = 0
-		l.lastWasMomentum = false
-		l.glideDir = 0
-		return false
+		return reset()
 	}
 	if l.lastWasMomentum || gap >= nestedScrollIdleGap {
-		l.lockDir = 0
-		l.lastWasMomentum = false
-		l.glideDir = 0
-		return false
+		return reset()
 	}
-	l.lastEventAt = now
-	l.lastWasMomentum = false
+	l.lastEventAt, l.lastWasMomentum = now, false
 	return true
 }
 
@@ -256,77 +250,140 @@ func ScrollMaxY(st *ui.ScrollState) float32 {
 	return st.MaxY()
 }
 
-// IsolatedEditorState 拷贝公开配置字段并共享底层 *editor.Buffer，返回带全新私有渲染态的新 *editor.State，
-// 防止重挂、分屏或主题渐变重建时旧 editor.View 的 OnCleanup 将活跃视图的 ed.c 置 nil 导致 onScroll SIGSEGV。
-func IsolatedEditorState(src *editor.State) *editor.State {
-	if src == nil {
-		return nil
-	}
-	dst := &editor.State{
-		Buffer: src.Buffer, Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Indent: src.Indent,
-		SoftWrap: src.SoftWrap, WrapColumn: src.WrapColumn, LineNumbers: src.LineNumbers, GutterDigits: src.GutterDigits,
-		ReadOnly: src.ReadOnly, Whitespace: src.Whitespace, WrapGuides: src.WrapGuides, NoIndentGuides: src.NoIndentGuides,
-		NoScrollPastEnd: src.NoScrollPastEnd, ScrollMargin: src.ScrollMargin, NoAutoClose: src.NoAutoClose,
-		NoFolding: src.NoFolding, NoActiveLine: src.NoActiveLine, CursorShape: src.CursorShape, FitContent: src.FitContent,
-		KeepScrollbars: src.KeepScrollbars, NoScrollbars: src.NoScrollbars, Scrollbar: src.Scrollbar,
-		Placeholder: src.Placeholder, Label: src.Label, Theme: src.Theme, Bindings: src.Bindings,
-		MultiCursorModifier: src.MultiCursorModifier, DiffBase: src.DiffBase, OnCompletion: src.OnCompletion,
-		OnHover: src.OnHover, HoverDelay: src.HoverDelay, NoPointerHover: src.NoPointerHover, OnDefinition: src.OnDefinition,
-		NoDefinitionClick: src.NoDefinitionClick, NoDefinitionLink: src.NoDefinitionLink, OnGutterClick: src.OnGutterClick,
-		ContextMenu: src.ContextMenu, GutterMarks: src.GutterMarks, LineBackgrounds: src.LineBackgrounds,
-		TextBackgrounds: src.TextBackgrounds, OnInput: src.OnInput, NoInputMethod: src.NoInputMethod,
-		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
-		RenderCompletions: src.RenderCompletions, RenderHover: src.RenderHover,
-	}
-	if sy := src.ScrollY(); sy > 0 {
-		dst.SetScrollY(sy)
-	}
-	if sx := src.ScrollX(); sx > 0 {
-		dst.SetScrollX(sx)
-	}
-	return dst
+type mountClone[S any] struct {
+	state S
+	token uint64
 }
 
-// PrepareEditorMount 返回与 src 共享底层 Buffer 的独立 *editor.State 供单次 editor.View 挂载使用，
-// 保持外部 src 指针稳定不变，同时在卸载时仅将用户实际滚动后的新位置同步回 src，彻底隔绝旧视图 OnCleanup 置空活跃 ed.c 的崩溃。
-func PrepareEditorMount(src *editor.State) *editor.State {
-	mounted := IsolatedEditorState(src)
-	if mounted == nil {
+type mountGroup[S any] struct {
+	owner  string
+	token  uint64
+	clones map[string]*mountClone[S]
+}
+
+type mountRegistry[S comparable] struct {
+	groups sync.Map // S -> *mountGroup[S]（单个 State 归属单一 UI 线程，sync.Map 隔离跨测试并发）
+}
+
+var (
+	editorMounts = &mountRegistry[*editor.State]{}
+	diffMounts   = &mountRegistry[*editor.DiffState]{}
+)
+
+func (r *mountRegistry[S]) groupFor(src S, create bool) *mountGroup[S] {
+	if v, ok := r.groups.Load(src); ok {
+		return v.(*mountGroup[S])
+	}
+	if !create {
 		return nil
 	}
-	initY, initX := mounted.ScrollY(), mounted.ScrollX()
+	actual, _ := r.groups.LoadOrStore(src, &mountGroup[S]{})
+	return actual.(*mountGroup[S])
+}
+
+func (r *mountRegistry[S]) acquire(paneID string, src S, cloneFn func(S) S, onCloneRelease func(src, clone S)) S {
+	if paneID == "" {
+		paneID = "default"
+	}
+	g := r.groupFor(src, true)
+	if g.owner == "" || g.owner == paneID {
+		g.owner, g.token = paneID, g.token+1
+		tok := g.token
+		ui.OnCleanup(func() {
+			if g.owner == paneID && g.token == tok {
+				g.owner = ""
+				if len(g.clones) == 0 {
+					r.groups.Delete(src)
+				}
+			}
+		})
+		return src
+	}
+	clone := cloneFn(src)
+	if g.clones == nil {
+		g.clones = map[string]*mountClone[S]{}
+	}
+	tok := uint64(1)
+	if prev := g.clones[paneID]; prev != nil {
+		tok = prev.token + 1
+	}
+	g.clones[paneID] = &mountClone[S]{state: clone, token: tok}
 	ui.OnCleanup(func() {
-		if y := mounted.ScrollY(); y != initY {
-			src.SetScrollY(y)
+		if onCloneRelease != nil {
+			onCloneRelease(src, clone)
 		}
-		if x := mounted.ScrollX(); x != initX {
-			src.SetScrollX(x)
+		if slot := g.clones[paneID]; slot != nil && slot.token == tok {
+			delete(g.clones, paneID)
+		}
+		if g.owner == "" && len(g.clones) == 0 {
+			r.groups.Delete(src)
 		}
 	})
-	return mounted
+	return clone
 }
 
-// IsolatedDiffState 拷贝公开配置字段并共享底层 Old/New *editor.Buffer，返回带全新私有渲染态的 *editor.DiffState，
-// 防止重挂或双窗共享同一 DiffState 时旧 DiffView 的 OnCleanup 清空活跃侧栏/对话流 DiffView 的 ed.c 引发崩溃。
-func IsolatedDiffState(src *editor.DiffState) *editor.DiffState {
+func (r *mountRegistry[S]) clonesOf(src S) []S {
+	g := r.groupFor(src, false)
+	if g == nil || len(g.clones) == 0 {
+		return nil
+	}
+	out := make([]S, 0, len(g.clones))
+	for _, slot := range g.clones {
+		out = append(out, slot.state)
+	}
+	return out
+}
+
+// AcquireEditorState 按窗格标识获取可安全挂载的 *editor.State：单窗格或同窗格重挂零克隆复用 src，多窗格并发自动隔离。
+func AcquireEditorState(paneID string, src *editor.State) *editor.State {
 	if src == nil {
 		return nil
 	}
-	dst := &editor.DiffState{
-		Old: src.Old, New: src.New, Layout: src.Layout, SplitPercent: src.SplitPercent, Editable: src.Editable,
-		Inline: src.Inline, Indicators: src.Indicators, ContextLines: src.ContextLines,
-		ExpansionLines: src.ExpansionLines, ExpandUnchanged: src.ExpandUnchanged,
-		NoBackground: src.NoBackground, NoLineNumbers: src.NoLineNumbers, Wrap: src.Wrap, FitContent: src.FitContent,
-		ScrollPastEnd: src.ScrollPastEnd, KeepScrollbars: src.KeepScrollbars, NoScrollbars: src.NoScrollbars,
-		Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Theme: src.Theme, Bindings: src.Bindings,
-		MultiCursorModifier: src.MultiCursorModifier, HunkActions: src.HunkActions, LineSelection: src.LineSelection,
-		OnLineSelection: src.OnLineSelection, OnGutterButton: src.OnGutterButton, Annotations: src.Annotations,
-		RenderAnnotation: src.RenderAnnotation, OnView: src.OnView, RenderSeparator: src.RenderSeparator,
-		RenderHunkActions: src.RenderHunkActions, RenderGutterButton: src.RenderGutterButton,
-		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
+	initY, initX := src.ScrollY(), src.ScrollX()
+	return editorMounts.acquire(paneID, src, cloneEditorState, func(s, clone *editor.State) {
+		if y := clone.ScrollY(); y != initY {
+			s.SetScrollY(y)
+		}
+		if x := clone.ScrollX(); x != initX {
+			s.SetScrollX(x)
+		}
+	})
+}
+
+// SyncEditorClones 将 src 上的视觉与高亮字段同步到所有并发挂载的副窗格副本并触发重绘。
+func SyncEditorClones(src *editor.State) {
+	if src == nil {
+		return
 	}
-	if sy := src.ScrollY(); sy > 0 {
-		dst.SetScrollY(sy)
+	for _, dst := range editorMounts.clonesOf(src) {
+		dst.Theme, dst.Font, dst.LineHeight = src.Theme, src.Font, src.LineHeight
+		dst.SoftWrap, dst.LineNumbers, dst.ReadOnly = src.SoftWrap, src.LineNumbers, src.ReadOnly
+		dst.LineBackgrounds, dst.TextBackgrounds, dst.GutterMarks = src.LineBackgrounds, src.TextBackgrounds, src.GutterMarks
+		dst.Refresh()
 	}
-	return dst
+}
+
+// AcquireDiffState 按窗格标识获取可安全挂载的 *editor.DiffState：单窗格或同窗格重挂零克隆复用 src，多窗格并发自动隔离。
+func AcquireDiffState(paneID string, src *editor.DiffState) *editor.DiffState {
+	if src == nil {
+		return nil
+	}
+	initY := src.ScrollY()
+	return diffMounts.acquire(paneID, src, cloneDiffState, func(s, clone *editor.DiffState) {
+		if y := clone.ScrollY(); y != initY {
+			s.SetScrollY(y)
+		}
+	})
+}
+
+// SyncDiffClones 将 src 上的布局、主题与标注字段同步到所有并发挂载的副窗格副本并触发重绘。
+func SyncDiffClones(src *editor.DiffState) {
+	if src == nil {
+		return
+	}
+	for _, dst := range diffMounts.clonesOf(src) {
+		dst.Layout, dst.Theme, dst.Font, dst.LineHeight, dst.Wrap = src.Layout, src.Theme, src.Font, src.LineHeight, src.Wrap
+		dst.Annotations, dst.OnLineSelection, dst.OnGutterButton = src.Annotations, src.OnLineSelection, src.OnGutterButton
+		dst.Refresh()
+	}
 }

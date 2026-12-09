@@ -63,6 +63,8 @@ func NewSessionListState() state.SessionListState {
 		ShownByProject: map[string]int{},
 		ProjRects:      map[string]ui.Rect{},
 		SessRects:      map[string]ui.Rect{},
+		ProjEls:        map[string]ui.Element{},
+		SessEls:        map[string]ui.Element{},
 	}
 }
 
@@ -321,7 +323,8 @@ func (a *view) clearActivePaneIfMatch(id string) {
 }
 
 // BuildSidebarBadges 在侧栏会话行右侧渲染插件贡献的紧凑语义角标；无角标时零额外节点。
-func BuildSidebarBadges(rowKey string, badges []stateplugins.SidebarBadge, p theme.Palette) {
+func BuildSidebarBadges(rowKey string, badges []stateplugins.SidebarBadge) {
+	r := theme.Reader()
 	for idx, b := range badges {
 		if b.Label == "" && b.Icon == nil {
 			continue
@@ -330,17 +333,22 @@ func BuildSidebarBadges(rowKey string, badges []stateplugins.SidebarBadge, p the
 		if key == "" {
 			key = fmt.Sprintf("b%d", idx)
 		}
-		fg := b.Color
-		if fg == (s.Color{}) {
-			fg = p.InkMuted
-			if b.Muted {
-				fg = p.InkFaint
+		badgeColor, muted := b.Color, b.Muted
+		fg := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			if badgeColor != (s.Color{}) {
+				return badgeColor
 			}
-		}
-		bg := p.Ink.Alpha(0.08)
-		if !b.Muted && b.Color != (s.Color{}) {
-			bg = b.Color.Alpha(0.14)
-		}
+			if muted {
+				return cur.InkFaint
+			}
+			return cur.InkMuted
+		})
+		bg := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			if !muted && badgeColor != (s.Color{}) {
+				return badgeColor.Alpha(0.14)
+			}
+			return cur.Ink.Alpha(0.08)
+		})
 		pill := ui.Row().Key(rowKey+"-badge-"+key).Style(
 			s.Height(16), s.MinWidth(16), s.Padding(0, 5), s.Radius(4), s.NoShrink(true),
 			s.Align(s.Center), s.Gap(3), s.Background(bg),

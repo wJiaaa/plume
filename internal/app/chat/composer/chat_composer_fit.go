@@ -72,7 +72,6 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 }
 
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
-	// 左侧组：附件按钮 + 外部插件按钮（Level 2 收起）+ 模型非文字部分与推理强度（或连接引导按钮）。
 	leftW, rightW := ComposerBarButtonSize, float32(0)
 	addLeft := func(w float32) {
 		if w > 0 {
@@ -114,8 +113,6 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 	addRight(ComposerSendButtonSize)
 	return leftW + composerBarGap + rightW
 }
-
-// measureComposerFitMetricsFor 按目标窗格当前按钮文案实测宽度构建退让计算指标（与卡片宽度解耦，避免滑行/拖拽每帧重复 ShapeText）。
 func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, pc paneComposer, hasCtx, hasModel bool, extLeftW float32) ComposerFitMetrics {
 	if c == nil {
 		return ComposerFitMetrics{}
@@ -125,24 +122,17 @@ func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, p
 	if a.host.EffectivePermissionLabelFor != nil {
 		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd())
 	}
-	metrics := ComposerFitMetrics{
-		PermFullW: 48 + measureW(permLabel), PermIconW: ComposerBarButtonSize,
-		ExternalLeftW: extLeftW, HasMeter: hasCtx, HasModel: hasModel,
-		ModelChromeW: ComposerModelChromeWidth, ModelCompactChromeW: ComposerModelCompactChromeWidth,
-		ThinkingIconW: ComposerBarButtonSize,
-	}
+	metrics := ComposerFitMetrics{PermFullW: 48 + measureW(permLabel), PermIconW: ComposerBarButtonSize, ExternalLeftW: extLeftW, HasMeter: hasCtx, HasModel: hasModel, ModelChromeW: ComposerModelChromeWidth, ModelCompactChromeW: ComposerModelCompactChromeWidth, ThinkingIconW: ComposerBarButtonSize}
 	if hasModel {
 		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, a.host.ModelMenu, pc.cp)
 		metrics.ModelNameW = measureW(modelLabel)
 		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-		opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, pc.cp), options)]
-		metrics.ThinkingW = 44 + measureW(opt.Label(m))
+		metrics.ThinkingW = 44 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, pc.cp), options)].Label(m))
 	} else {
 		metrics.ConnectMagpieW = 34 + measureW(m.ChatConnectMagpie())
 	}
 	return metrics
 }
-
 func bindPressState(el ui.Element, active func() bool, dst *ui.Signal[bool]) {
 	el.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Button == 0 && (active == nil || active()) {
@@ -152,7 +142,6 @@ func bindPressState(el ui.Element, active func() bool, dst *ui.Signal[bool]) {
 		}
 	})
 }
-
 func centerScalePose(sc *ui.Animated) s.Attr {
 	return ui.LivePose(func() s.Transform {
 		if v := sc.Get(); v != 1 {
@@ -162,7 +151,7 @@ func centerScalePose(sc *ui.Animated) s.Attr {
 	})
 }
 
-func (a *view) buildComposerAttachBtn(p theme.Palette, pc paneComposer, m locales.Messages, disabled, reduced bool, microSpring ui.Animation) {
+func (a *view) buildComposerAttachBtn(pal ui.Reader[theme.Palette], pc paneComposer, readMsgs func() locales.Messages, disabled bool, readRed func() bool, microSpring ui.Animation) {
 	attHovered, attPressed := ui.NewSignal(false), ui.NewSignal(false)
 	attAttrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center)}
 	if disabled {
@@ -176,38 +165,40 @@ func (a *view) buildComposerAttachBtn(p theme.Palette, pc paneComposer, m locale
 				return 1.04
 			}
 			return 1
-		}, microSpring, func() bool { return reduced })
-		attAttrs = append(attAttrs, centerScalePose(attScale), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Dynamic(func() s.Attr {
+		}, microSpring, readRed)
+		attAttrs = append(attAttrs, centerScalePose(attScale), s.Cursor(s.CursorPointer), theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			if attPressed.Get() {
-				return s.Background(p.Elevated)
+				return s.Background(cur.Elevated)
 			}
 			if attHovered.Get() {
-				return s.Background(p.CardHover)
+				return s.Background(cur.CardHover)
 			}
 			return s.Background(s.Transparent)
 		}))
 	}
-	btn := ui.ButtonBase().Key(pc.scoped("composer-attach")).Style(attAttrs...).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip()).Disabled(disabled)
+	btn := ui.ButtonBase().Key(pc.scoped("composer-attach")).Style(attAttrs...).
+		Label(func() string { return readMsgs().AppAttachDialogTitle() }).Tooltip(func() string { return readMsgs().ChatAttachTooltip() }).Disabled(disabled)
 	if !disabled {
 		btn.OnHover(attHovered.Set).OnClick(func() { a.openAttachmentsDialogFor(pc) })
 		bindPressState(btn, nil, attPressed)
 	}
 	btn.Children(func() {
-		kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, p.Icon, func() bool { h := attHovered.Get(); return !disabled && h }, reduced)
+		ui.Box().Style(s.TextColor(palIcon(pal)), s.NoShrink(true)).Children(func() {
+			kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, s.Color{}, func() bool { return !disabled && attHovered.Get() }, ui.Untrack(readRed))
+		})
 	})
 }
 
 // buildComposerToolbarFor 为目标 ChatPane 渲染 Retained 响应式底部工具栏（零输入框重建与失焦）。
-func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW func() float32, hasModelFn, runningFn, canSendFn func() bool, submit func()) {
-	c := ui.Current()
-	m := locales.In(c.Locale())
-	steer, disabled, reduced := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled, a.ReduceMotion() || p.Reduced
-	microSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}
-	extItemsW := ui.NewSignal(float32(0))
+func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, hasModelFn, runningFn, canSendFn func() bool, submit func()) {
+	c, pal := ui.Current(), theme.Reader()
+	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
+	steer, disabled := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled
+	microSpring, extItemsW := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}, ui.NewSignal(float32(0))
 	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
 		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
 		_, hasCtx := a.contextUsageForPane(pc)
-		return a.measureComposerFitMetricsFor(c, m, pc, hasCtx, hasModelFn(), extItemsW.Get())
+		return a.measureComposerFitMetricsFor(c, readMsgs(), pc, hasCtx, hasModelFn(), extItemsW.Get())
 	})
 	fitMemo := ui.NewMemo(func() int {
 		a.watchDomains(kit.DomainLayout)
@@ -221,13 +212,12 @@ func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW f
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 	})
-
 	ui.Row().Key(pc.scoped("composer-bar")).Style(s.Width(s.Fill), s.Padding(2, 16, 10, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(composerBarGap)).Children(func() {
 		ui.Row().Key(pc.scoped("composer-bar-left")).Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
-			a.buildComposerAttachBtn(p, pc, m, disabled, reduced, microSpring)
+			a.buildComposerAttachBtn(pal, pc, readMsgs, disabled, readRed, microSpring)
 			if !steer {
 				ui.Show(func() bool { return fitMemo.Get() < ComposerFitNoMeter }, func() {
-					a.buildExternalComposerItemsFor(p, pc, func(w float32) {
+					a.buildExternalComposerItemsFor(pc, func(w float32) {
 						if extItemsW.Peek() != w {
 							extItemsW.Set(w)
 						}
@@ -239,34 +229,39 @@ func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW f
 			ui.DynamicOn(modelSlotMemo.Get, func(mk modelSlotKey) {
 				if mk.hasModel && pc.cp.Child.ReadOnlyModelBadge {
 					if pc.sid() != "" {
-						modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, p, pc.cp, pc.cp.Child.ModelBadgeTip)
+						modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, pc.cp, pc.cp.Child.ModelBadgeTip)
 					}
 				} else if mk.hasModel && !steer {
-					modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, p, mk.thinkIconOnly, pc.cp)
-					chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, p, mk.thinkIconOnly, pc.cp)
+					modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, mk.thinkIconOnly, pc.cp)
+					chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, mk.thinkIconOnly, pc.cp)
 				} else if !steer {
-					a.buildConnectMagpieButtonFor(pc, p)
+					a.buildConnectMagpieButtonFor(pc)
 				}
 			})
 		})
-
 		ui.Row().Key(pc.scoped("composer-bar-right")).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
 			if !steer {
 				permMemo := ui.NewMemo(func() bool { return fitMemo.Get() >= ComposerFitNoPermLabel })
-				ui.DynamicOn(permMemo.Get, func(iconOnly bool) { chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, p, iconOnly, pc.cp) })
+				ui.DynamicOn(permMemo.Get, func(iconOnly bool) {
+					chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, iconOnly, pc.cp)
+				})
 			}
-			ui.Dynamic(func() {
+			ctxRingMemo := ui.NewMemo(func() ctxRingSnap {
 				a.watchDomains(kit.DomainChat, kit.DomainComposer)
-				if info, hasCtx := a.contextUsageForPane(pc); hasCtx && !disabled && (fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
-					a.buildContextRingTriggerFor(pc, info, p)
+				info, hasCtx := a.contextUsageForPane(pc)
+				if !hasCtx || disabled || !(fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
+					return ctxRingSnap{}
 				}
+				r := float32(min(max(info.Ratio, 0), 1))
+				return ctxRingSnap{show: true, warn: info.Ratio >= 0.80, ratio: r, usedTok: info.UsedTokens, winTok: info.WindowTotal, pct: int(math.Round(float64(r) * 100))}
 			})
-			a.buildComposerSendBtn(p, pc, m, steer, disabled, reduced, microSpring, runningFn, canSendFn, submit)
+			ui.Show(func() bool { return ctxRingMemo.Get().show }, func() { a.buildContextRingTriggerFor(pc, ctxRingMemo, pal, readMsgs) })
+			a.buildComposerSendBtn(pal, pc, readMsgs, steer, disabled, readRed, microSpring, runningFn, canSendFn, submit)
 		})
 	})
 }
 
-func (a *view) buildComposerSendBtn(p theme.Palette, pc paneComposer, m locales.Messages, steer, disabled, reduced bool, microSpring ui.Animation, runningFn, canSendFn func() bool, submit func()) {
+func (a *view) buildComposerSendBtn(pal ui.Reader[theme.Palette], pc paneComposer, readMsgs func() locales.Messages, steer, disabled bool, readRed func() bool, microSpring ui.Animation, runningFn, canSendFn func() bool, submit func()) {
 	actHovered, actPressed := ui.NewSignal(false), ui.NewSignal(false)
 	actMode := ui.NewMemo(func() uint8 {
 		if runningFn() && !steer {
@@ -288,50 +283,56 @@ func (a *view) buildComposerSendBtn(p theme.Palette, pc paneComposer, m locales.
 		default:
 			return 1
 		}
-	}, microSpring, func() bool { return reduced })
+	}, microSpring, readRed)
 	actLabel := func() string {
 		if actMode.Get() == 1 {
-			return m.CommonStop()
+			return readMsgs().CommonStop()
 		}
-		return m.CommonSend()
+		return readMsgs().CommonSend()
 	}
 	action := ui.ButtonBase().Key(pc.scoped("send-stop")).Style(
 		s.Width(ComposerSendButtonSize), s.Height(ComposerSendButtonSize), s.NoShrink(true), s.Radius(ComposerSendButtonSize/2),
-		s.Align(s.Center), s.Justify(s.Center), theme.HoverAttr(p.Animating), centerScalePose(sendScale),
-		s.Dynamic(func() s.Attr {
+		s.Align(s.Center), s.Justify(s.Center), theme.HoverOf(pal), centerScalePose(sendScale),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			if actMode.Get() == 0 {
-				return s.Background(p.Ink.Alpha(0.14))
+				return s.Background(cur.Ink.Alpha(0.14))
 			}
-			bg := p.Ink
+			bg := cur.Ink
 			if actPressed.Get() {
-				bg = p.Ink.Alpha(0.76)
+				bg = cur.Ink.Alpha(0.76)
 			} else if actHovered.Get() {
-				bg = p.Ink.Alpha(0.86)
+				bg = cur.Ink.Alpha(0.86)
 			}
 			return s.Of(s.Background(bg), s.Cursor(s.CursorPointer))
 		}),
 	).Disabled(func() bool { return actMode.Get() == 0 }).Label(actLabel).Tooltip(actLabel).OnHover(actHovered.Set).OnClick(func() {
-		switch actMode.Peek() {
-		case 1:
+		if actMode.Peek() == 1 {
 			if sid := pc.sid(); sid != "" && a.host.StopSession != nil {
 				a.host.StopSession(sid)
 			} else if a.host.StopCurrent != nil {
 				a.host.StopCurrent()
 			}
-		case 2:
+		} else if actMode.Peek() == 2 {
 			submit()
 		}
 	})
 	bindPressState(action, func() bool { return actMode.Peek() != 0 }, actPressed)
+	isStopMemo := ui.NewMemo(func() bool { return actMode.Get() == 1 })
 	action.Children(func() {
-		ui.DynamicOn(actMode.Get, func(mode uint8) {
-			icon, iconSize, iconCol := icons.Send, float32(15), p.Float
-			if mode == 1 {
-				icon, iconSize = icons.Stop, 12
-			} else if mode == 0 {
-				iconCol = p.Icon.Alpha(0.62)
+		ui.Box().Style(s.TextColor(func() s.Color {
+			cur := pal.Get()
+			if actMode.Get() == 0 {
+				return cur.Icon.Alpha(0.62)
 			}
-			kit.AnimatedIcon(pc.scoped("send-stop-ico"), icon, iconSize, iconCol, func() bool { return mode != 0 && actHovered.Get() }, reduced)
+			return cur.Float
+		}), s.NoShrink(true)).Children(func() {
+			ui.DynamicOn(isStopMemo.Get, func(isStop bool) {
+				icon, iconSize := icons.Send, float32(15)
+				if isStop {
+					icon, iconSize = icons.Stop, 12
+				}
+				kit.AnimatedIcon(pc.scoped("send-stop-ico"), icon, iconSize, s.Color{}, func() bool { return actMode.Get() != 0 && actHovered.Get() }, ui.Untrack(readRed))
+			})
 		})
 	})
 }

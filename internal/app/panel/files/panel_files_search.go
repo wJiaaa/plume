@@ -237,8 +237,10 @@ const (
 	searchModeHits
 )
 
-func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64]) {
+	c := ui.Current()
+	pal := theme.Reader()
+	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	modeFn := func() searchViewMode {
 		_ = panelRev.Get()
 		if st.Searching {
@@ -256,13 +258,23 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 			ui.Box().Key(fmt.Sprintf("files-searching-%d", tab.Id)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
 			).Children(func() {
-				ui.Text(m.FilesSearching()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint), s.Padding(12, 8))
+				ui.Text(func() string {
+					return locales.In(c.Locale()).FilesSearching()
+				}).Style(
+					s.FontSize(12.5), s.Padding(12, 8),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 			})
 		case searchModeEmpty:
 			ui.Box().Key(fmt.Sprintf("files-nomatch-%d", tab.Id)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
 			).Children(func() {
-				ui.Text(m.FilesNoMatch()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint), s.Padding(12, 8))
+				ui.Text(func() string {
+					return locales.In(c.Locale()).FilesNoMatch()
+				}).Style(
+					s.FontSize(12.5), s.Padding(12, 8),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 			})
 		case searchModeHits:
 			hitsMemo := ui.NewMemoFunc(func() []state.FileSearchHit {
@@ -276,23 +288,34 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 			searchWrap.Children(func() {
 				listEl := ui.List(hitsMemo, func(hit state.FileSearchHit) string { return hit.Path }, func(hit state.FileSearchHit, _ ui.ListRow) {
 					row := ui.ButtonBase().Key(fmt.Sprintf("fhit-%d-%s", tab.Id, hit.Path)).Label(hit.Rel).Style(
-						s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(p.RSM),
+						s.Width(s.Fill), s.Height(28), s.Padding(0, 8),
 						s.Align(s.Center), s.Cursor(s.CursorPointer),
 						s.Dynamic(func() s.Attr {
 							_ = panelRev.Get()
+							cur := pal.Get()
+							bg := s.Transparent
 							if st.SelectedPath == hit.Path {
-								return s.Background(p.CardHover)
+								bg = cur.CardHover
 							}
-							return s.Background(s.Transparent)
+							return s.Of(
+								s.Radius(cur.RSM),
+								s.Background(bg),
+								s.Hover(s.Background(cur.CardHover.Alpha(0.7))),
+								theme.HoverAttr(cur.Animating),
+							)
 						}),
-						s.Hover(s.Background(p.CardHover.Alpha(0.7))),
-						theme.HoverAttr(p.Animating),
 					)
 					row.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 							look := icons.FileLookFor(hit.Rel, false, false)
-							ui.Icon(look.Icon).Style(s.Width(13), s.Height(13), s.TextColor(look.Color(p.DarkMix)), s.NoShrink(true))
-							ui.Text(hit.Rel).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							ui.Icon(look.Icon).Style(
+								s.Width(13), s.Height(13), s.NoShrink(true),
+								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return look.Color(cur.DarkMix) })),
+							)
+							ui.Text(hit.Rel).Style(
+								s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+							)
 						})
 					})
 					row.OnClick(func() {
@@ -308,8 +331,8 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
 				st.SearchScrollTo = func(i int) { listEl.ScrollTo(i, s.Center) }
 				ui.OnCleanup(func() { st.SearchScrollTo = nil })
-				anim.AttachNativeListPhysics(p, fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-					Reduced:     a.ReduceMotion(),
+				anim.AttachNativeListPhysics(fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				})

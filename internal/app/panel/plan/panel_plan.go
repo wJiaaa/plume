@@ -3,8 +3,6 @@ package plan
 
 import (
 	"fmt"
-	"log"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -22,94 +20,6 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
-	a.ClosePanelAddMenu()
-	plans := collectApprovedPlansCached(a.App, a.Views[sessionID])
-	st := &statewf.PlanPanelState{
-		SessionID: sessionID,
-		RequestID: reqID,
-		Title:     title,
-		FilePath:  filePath,
-		Markdown:  md,
-		Plans:     plans,
-	}
-	a.loadPlanContentIfNeeded(st)
-	// 仅复用归属同一会话的已弹出独立计划窗，防止跨会话覆写 OwnerSessionID 导致收回错切或误删关窗。
-	for _, pw := range a.Panels.PanelWindows {
-		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPlan && pw.OwnerSessionID == sessionID {
-			pw.Tab.Plan = st
-			if pw.Win != nil {
-				pw.Win.Update(func() {})
-				pw.Win.Focus()
-			}
-			a.Signals.Notify(kit.DomainPanel)
-			return
-		}
-	}
-	a.Panels.PanelOpen = true
-	if existing := a.FindPanelTabByKind(state.PanelPlan); existing != nil {
-		a.DropActiveStartTab()
-		existing.Plan = st
-		a.Panels.ActivePanelTabID = existing.Id
-		if a.host.SyncCurrentSessionPanelPersistence != nil {
-			a.host.SyncCurrentSessionPanelPersistence()
-		}
-		a.Signals.Notify(kit.DomainPanel)
-		return
-	}
-	a.Panels.NextPanelTabID++
-	tab := &state.PanelTab{
-		Id:   a.Panels.NextPanelTabID,
-		Kind: state.PanelPlan,
-		Plan: st,
-	}
-	a.InsertPanelTab(tab)
-	if a.host.SyncCurrentSessionPanelPersistence != nil {
-		a.host.SyncCurrentSessionPanelPersistence()
-	}
-	a.Signals.Notify(kit.DomainPanel)
-}
-
-func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
-	if st == nil || st.Markdown != "" || st.FilePath == "" {
-		return
-	}
-	path := st.FilePath
-	if a.RT == nil || !a.RT.HasDispatch() {
-		if raw, err := os.ReadFile(path); err == nil {
-			st.Markdown = string(raw)
-		} else {
-			log.Printf("plume: read plan file %q failed: %v", path, err)
-		}
-		return
-	}
-	st.Loading = true
-	rt := a.RT
-	rt.Spawn(func() {
-		raw, err := os.ReadFile(path)
-		rt.Dispatch(func() {
-			if st.FilePath != path {
-				return
-			}
-			st.Loading = false
-			if err != nil {
-				log.Printf("plume: async read plan file %q failed: %v", path, err)
-				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.Signals.Notify(kit.DomainPanel)
-				if a.host.NotifyPopoutWindows != nil {
-					a.host.NotifyPopoutWindows()
-				}
-				return
-			}
-			st.Markdown = string(raw)
-			a.Signals.Notify(kit.DomainPanel)
-			if a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
-		})
-	})
-}
 
 type planBodyKey struct {
 	loading    bool
@@ -141,12 +51,15 @@ func (a *view) syncPlanMetadata(st *statewf.PlanPanelState) (*state.PendingAppro
 	return pending, rev, totalChoices
 }
 
-func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
+func (a *view) buildPlanPane(tab *state.PanelTab) {
 	if tab == nil {
 		return
 	}
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	pal := theme.Reader()
+	reducedFn := theme.ReducedOf(pal)
+	isReduced := func() bool { return a.ReduceMotion() || reducedFn() }
+	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 	localRev := ui.NewSignal[uint64](0)
 	bump := func() {
@@ -168,7 +81,12 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 	var extMenuEl ui.Element
 	var lastAutoQuote string
 
+	firstRev := true
 	ui.Watch(revTick, func(_, _ uint64) {
+		if firstRev {
+			firstRev = false
+			return
+		}
 		if tab.Plan != nil && tab.Plan.Markdown != mdTextSig.Peek() {
 			mdTextSig.Set(tab.Plan.Markdown)
 		}
@@ -183,18 +101,18 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 	ui.Column().Key(fmt.Sprintf("plan-pane-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		ui.DynamicOn(isEmpty, func(empty bool) {
 			if empty {
-				kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+				kit.PanelPlaceholder(kit.PlaceholderSpec{
 					Key:       fmt.Sprintf("plan-empty-%d", tab.Id),
 					Icon:      icons.FileText,
 					IconSize:  28,
-					IconColor: p.InkFaint,
-					Title:     m.PlanPanelEmpty(),
+					IconColor: pal.Peek().InkFaint,
+					Title:     msgsFn().PlanPanelEmpty(),
 					PadBottom: 20,
 				})
 				return
 			}
 
-			a.buildPlanToolbar(tab, revTick, extMenuOpen, &extMenuEl, bump, p, m)
+			a.buildPlanToolbar(tab, revTick, extMenuOpen, &extMenuEl, bump, msgsFn())
 
 			bodyKey := func() planBodyKey {
 				_ = revTick()
@@ -220,7 +138,9 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 				}
 				if k.loading {
 					ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text(m.CommonLoading()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
+						ui.Text(func() string { return msgsFn().CommonLoading() }).Style(
+							s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+						)
 					})
 					return
 				}
@@ -230,6 +150,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 						if lang := editor.LanguageFor("plan.md"); lang != nil {
 							buf.SetLanguage(lang)
 						}
+						curP := pal.Peek()
 						ed := &editor.State{
 							Buffer:          buf,
 							ReadOnly:        true,
@@ -239,23 +160,59 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 							LineHeight:      a.Prefs.CodeLineHeightValue(),
 						}
 						if a.host.PlumeEditorTheme != nil {
-							ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
+							ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
 						}
+						firstSrcSync := true
+						type srcStyleKey struct {
+							p        theme.Palette
+							settings uint64
+						}
+						ui.Watch(func() srcStyleKey {
+							return srcStyleKey{p: pal.Get(), settings: a.Signals.Watch(kit.DomainSettings)}
+						}, func(cur, _ srcStyleKey) {
+							if firstSrcSync {
+								firstSrcSync = false
+								return
+							}
+							ed.Font = editor.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
+							ed.LineHeight = a.Prefs.CodeLineHeightValue()
+							if a.host.PlumeEditorTheme != nil {
+								ed.Theme = a.host.PlumeEditorTheme(cur.p, cur.p.Shell)
+							}
+							ed.Refresh()
+						})
 						editor.View(ed).Key(fmt.Sprintf("plan-src-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 					})
 					return
 				}
 
 				if a.host.ReplyMarkdownTheme != nil {
-					mdOpts.Theme = a.host.ReplyMarkdownTheme(p)
+					mdOpts.Theme = a.host.ReplyMarkdownTheme(pal.Peek())
 				}
 				mdOpts.WrapCode = true
 				mdOpts.ShareSelection = true
 				mdOpts.Reveal = nil
 				if a.host.ConfigureDocumentMarkdownOptions != nil {
-					a.host.ConfigureDocumentMarkdownOptions(mdOpts, p, k.docDir, mdTextSig.Peek())
+					a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), k.docDir, mdTextSig.Peek())
+					firstMD := true
 					ui.Watch(mdTextSig.Get, func(next, _ string) {
-						a.host.ConfigureDocumentMarkdownOptions(mdOpts, p, k.docDir, next)
+						if firstMD {
+							firstMD = false
+							return
+						}
+						a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), k.docDir, next)
+					})
+				}
+				if theme.IsBound() {
+					firstPal := true
+					ui.Watch(pal.Get, func(cur, _ theme.Palette) {
+						if firstPal {
+							firstPal = false
+							return
+						}
+						if a.host.ReplyMarkdownTheme != nil {
+							mdOpts.Theme = a.host.ReplyMarkdownTheme(cur)
+						}
 					})
 				}
 
@@ -322,14 +279,14 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 							listEl.Key(fmt.Sprintf("plan-md-list-%d", tab.Id)).
 								TrackScroll(scrollSt).Scrollbars(false).
 								Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
-							layout.AttachNativeListPhysics(p, fmt.Sprintf("plan-scroll-%d", tab.Id), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
-								Reduced: a.ReduceMotion(), TopInset: 6, BottomInset: 6,
+							layout.AttachNativeListPhysics(fmt.Sprintf("plan-scroll-%d", tab.Id), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
+								ReducedFn: isReduced, TopInset: 6, BottomInset: 6,
 							})
 						})
 						return
 					}
-					layout.NativeScroll(p, fmt.Sprintf("plan-scroll-%d", tab.Id), st.ScrollState(), layout.NativeScrollOptions{
-						Reduced:     a.ReduceMotion(),
+					layout.NativeScroll(fmt.Sprintf("plan-scroll-%d", tab.Id), st.ScrollState(), layout.NativeScrollOptions{
+						ReducedFn:   isReduced,
 						TopInset:    6,
 						BottomInset: 6,
 					}, func() {
@@ -363,7 +320,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 				_, rev, _ := a.syncPlanMetadata(st)
 				return rev != nil
 			}, func() {
-				a.buildPlanReviewCommentBar(tab, revTick, selectedQuote, quoteInput, noteInput, bump, p, m)
+				a.buildPlanReviewCommentBar(tab, revTick, selectedQuote, quoteInput, noteInput, bump, msgsFn())
 			})
 		})
 	})
@@ -377,13 +334,13 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
 	}, func() {
-		a.buildPlanPickerPopover(tab, revTick, bump, p, m)
+		a.buildPlanPickerPopover(tab, revTick, bump, msgsFn())
 	})
 
 	ui.Show(func() bool {
 		_ = revTick()
 		return extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
 	}, func() {
-		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen, p, m)
+		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen, msgsFn())
 	})
 }

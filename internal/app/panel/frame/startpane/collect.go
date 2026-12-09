@@ -10,7 +10,6 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 // CollectCallbacks 定义由 panel/frame 注入的全部只读定位与打开回调（零跨垂直域反向依赖）。
@@ -33,7 +32,6 @@ type CollectCallbacks struct {
 // CollectAllSections 汇总当前会话全部 11 类动态分区快照，严格按 SectionCatalog 确定性顺序产出。
 func CollectAllSections(
 	a *state.App,
-	p theme.Palette,
 	sid, cwd string,
 	plug state.StartPanePluginSnapshot,
 	cb CollectCallbacks,
@@ -41,7 +39,7 @@ func CollectAllSections(
 	scratchRoot := sessionScratchRoot(a, sid)
 	h := harvestSessionCached(a, sid, cwd, scratchRoot)
 	return []SectionSnapshot{
-		BuildPRSection(p, plug.PullRequests, cb.OpenPullRequest, func() {
+		BuildPRSection(plug.PullRequests, cb.OpenPullRequest, func() {
 			if cb.OpenPullRequest != nil {
 				cb.OpenPullRequest("")
 			}

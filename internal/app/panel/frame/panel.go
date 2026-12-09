@@ -281,46 +281,39 @@ func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, p
 		}
 		return min(max(state.NormalizeSidebarWidth(a.Prefs.SidebarWidth), kit.SidebarMinWidth), mw)
 	}
-	prefPtr := &a.Prefs.PanelWidth
+	if widthSig == nil {
+		widthSig = ui.NewSignal(panelW)
+	}
+	resetting := false
 	defW := kit.PanelDefaultWidth
+	if a.CurrentID != "" {
+		splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
+		defW = min(maxPanelW, max(minPanelW, defaultSessionPanelWidth(winW, splitActive)))
+	}
 	onCommit := func() {
-		a.SavePreferences()
+		if a.CurrentID != "" {
+			a.syncPanelPersistence()
+		} else {
+			a.SavePreferences()
+		}
 		a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 	}
 	onReset := func() {
-		a.Prefs.PanelWidth = kit.PanelDefaultWidth
-		a.SavePreferences()
+		resetting = true
+		if a.CurrentID != "" {
+			a.ensureSessionPanelWidthSlot(a.CurrentID).Width = 0
+			a.syncPanelPersistence()
+		} else {
+			a.Prefs.PanelWidth = kit.PanelDefaultWidth
+			a.SavePreferences()
+		}
 		a.Signals.Notify(kit.DomainLayout)
 	}
-	if a.CurrentID != "" {
-		st := a.ensureSessionPanelWidthSlot(a.CurrentID)
-		prefPtr = &st.Width
-		splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
-		defaultTarget := defaultSessionPanelWidth(winW, splitActive)
-		defW = min(maxPanelW, max(minPanelW, defaultTarget))
-		onCommit = func() {
-			a.syncPanelPersistence()
-			a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
-		}
-		onReset = func() {
-			st.Width = 0
-			a.syncPanelPersistence()
-			a.Signals.Notify(kit.DomainLayout)
-		}
-	}
 	return kit.BuildEdgeResizer(&a.Panels.PanelResizer, kit.EdgeResizerSpec{
-		Key:          "panel-resizer",
-		Label:        m.PanelResizeLabel(),
-		Enabled:      a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && maxProgress <= 0.01 && panelW >= 1 && maxPanelW > minPanelW,
-		TopInset:     topInset,
-		CurWidth:     panelW,
-		MinWidth:     minPanelW,
-		MaxWidth:     maxPanelW,
-		DefaultWidth: defW,
-		Width:        widthSig,
-		PrefWidth:    prefPtr,
-		Active:       activeSig,
-		InvertDelta:  true,
+		Key: "panel-resizer", Label: m.PanelResizeLabel(),
+		Enabled:  a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && maxProgress <= 0.01 && panelW >= 1 && maxPanelW > minPanelW,
+		TopInset: topInset, CurWidth: panelW, MinWidth: minPanelW, MaxWidth: maxPanelW, DefaultWidth: defW,
+		Width: widthSig, Active: activeSig, InvertDelta: true,
 		DynamicBounds: func() (float32, float32, float32, float32) {
 			_ = a.Signals.Watch(kit.DomainLayout)
 			ww := liveWinW()
@@ -333,13 +326,18 @@ func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, p
 			return pw, minW, maxW, dw
 		},
 		LeftX: func(w float32) float32 { return liveWinW() - kit.CardInset - w - 4 },
-		Recompute: func() float32 {
-			ww := ui.Untrack(liveWinW)
-			w, _, _ := a.panelWidthFor(ww, liveSideW(ww))
-			return w
+		OnChange: func(next float32) {
+			if resetting {
+				resetting = false
+				return
+			}
+			if a.CurrentID != "" {
+				a.ensureSessionPanelWidthSlot(a.CurrentID).Width = next
+			} else {
+				a.Prefs.PanelWidth = next
+			}
 		},
-		OnReset:  onReset,
-		OnCommit: onCommit,
+		OnReset: onReset, OnCommit: onCommit,
 	})
 }
 

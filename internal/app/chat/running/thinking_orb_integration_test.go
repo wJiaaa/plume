@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 // TestThinkingOrbMonochromeRenderAndMotion 验证 9 种 Mood 在深/浅色下均为严格纯单色灰白、
@@ -17,7 +18,7 @@ import (
 func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 	moods := []string{"breathing", "working", "searching", "solving", "listening", "connecting", "weaving", "composing", "shaping"}
 	for _, dark := range []bool{true, false} {
-		p := kit.PlumePalette(dark, s.Hex("#339cff"), 0)
+		_ = kit.PlumePalette(dark, s.Hex("#339cff"), 0)
 		bg := s.Hex("#191919")
 		if !dark {
 			bg = s.Hex("#ffffff")
@@ -25,7 +26,7 @@ func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 		for _, mood := range moods {
 			tt := ui.NewTester(func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					anim.DrawThinkingOrbForMood(20, mood, p, false)
+					anim.DrawThinkingOrbForMood(20, mood, false)
 				})
 			}, 28, 28)
 			tt.SetScale(2)
@@ -77,10 +78,10 @@ func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 	}
 
 	// ReduceMotion 下应冻结在 0.6s 代表帧，推进时间像素不变。
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	_ = kit.PlumePalette(true, s.Hex("#339cff"), 0)
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#191919")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			anim.DrawThinkingOrbForMood(20, "working", p, true)
+			anim.DrawThinkingOrbForMood(20, "working", true)
 		})
 	}, 28, 28)
 	tt.SetScale(2)
@@ -175,10 +176,12 @@ func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-			chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg }, p)
-			chatrun.BuildThinkingTriggerFor(a, &chatrun.Host{}, p, false, cp)
-			chatrun.BuildThinkingMenu(a, &chatrun.Host{}, p)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+				chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg })
+				chatrun.BuildThinkingTriggerFor(a, &chatrun.Host{}, false, cp)
+				chatrun.BuildThinkingMenu(a, &chatrun.Host{})
+			})
 		})
 	}, 640, 480)
 	tt.Frame()

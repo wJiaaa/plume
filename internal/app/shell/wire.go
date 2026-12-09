@@ -55,6 +55,7 @@ func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
 func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
 	return func(x A) (R1, R2) { return fn(s, x) }
 }
+func bind0H[H any](s *state.App, h *H, fn func(*state.App, *H)) func() { return func() { fn(s, h) } }
 func bind0HR[H, R any](s *state.App, h *H, fn func(*state.App, *H) R) func() R {
 	return func() R { return fn(s, h) }
 }
@@ -109,50 +110,49 @@ func (a *app) wireHosts() {
 	a.wireDesktopHosts()
 	a.wireChatHosts()
 	a.wireRuntimeHosts()
-	a.buildBackdropLayer = bind2H(s, &a.panels.skinstudio, panelskinstudio.BuildBackdropLayer)
+	a.buildBackdropLayer = bind1H(s, &a.panels.skinstudio, panelskinstudio.BuildBackdropLayer)
 	a.overlayBuilders = deskoverlays.OverlayBuilders{
-		BuildSidebarDrawer:                   bind2H(s, &a.sidebar.rail, sidebarrail.BuildSidebarDrawer),
-		BuildSidebarShortcutsPicker:          bind1H(s, &a.sidebar.rail, sidebarrail.BuildSidebarShortcutsPicker),
-		BuildSessionMenu:                     bind1H(s, &a.sidebar.sessions, sidebarsess.BuildSessionMenu),
-		BuildProjectMenu:                     bind1H(s, &a.sidebar.projects, sidebarproj.BuildProjectMenu),
-		BuildProjectSortMenu:                 bind1H(s, &a.sidebar.sessions, sidebarsess.BuildProjectSortMenu),
-		BuildProjectPickerPopover:            bind1H(s, &a.sidebar.projects, sidebarproj.BuildProjectPickerPopover),
-		BuildBranchMenuPopover:               bind1H(s, &a.sidebar.projects, sidebarproj.BuildBranchMenuPopover),
-		BuildPermissionMenu:                  bind1H(s, &a.chat.tools, chattools.BuildPermissionMenu),
-		BuildComposerAutocompletePopover:     bind1H(s, &a.chat.composer, chatcomposer.BuildComposerAutocompletePopover),
-		BuildThinkingMenu:                    bind1H(s, &a.chat.running, chatrun.BuildThinkingMenu),
-		BuildPanelAddMenu:                    bind1H(s, &a.panels.frame, panelframe.BuildPanelAddMenu),
-		BuildStartPaneOverlays:               bind1H(s, &a.panels.frame, panelframe.BuildStartPaneOverlays),
-		BuildModelMenu:                       bind1H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelMenu),
-		BuildDiagnosticsOverlays:             bind1H(s, &a.panels.frame, panelframe.BuildDiagnosticsOverlays),
-		BuildEnvCommitDialogOverlay:          bind1H(s, &a.panels.git, panelgit.BuildEnvCommitDialogOverlay),
-		BuildSettingsOverlay:                 bind1H(s, &a.settings.dialog, setdialog.BuildSettingsOverlay),
-		BuildSettingsModelsOverlays:          bind1H(s, &a.settings.models, setmodels.BuildSettingsModelsOverlays),
-		BuildCommandsSettingsOverlays:        bind1H(s, &a.settings.dialog, setdialog.BuildCommandsSettingsOverlays),
-		BuildPersonalizationSettingsOverlays: bind1(s, setdialog.BuildPersonalizationSettingsOverlays),
-		BuildScriptsSettingsOverlays:         bind1(s, setdialog.BuildScriptsSettingsOverlays),
-		BuildSettingsExtOverlays:             bind1H(s, &a.settings.dialog, setdialog.BuildSettingsExtOverlays),
-		BuildExtensionsOverlays:              bind1H(s, &a.turnHost, turnhost.BuildExtensionsOverlays),
+		BuildSidebarDrawer:                   bind1H(s, &a.sidebar.rail, sidebarrail.BuildSidebarDrawer),
+		BuildSidebarShortcutsPicker:          bind0H(s, &a.sidebar.rail, sidebarrail.BuildSidebarShortcutsPicker),
+		BuildSessionMenu:                     bind0H(s, &a.sidebar.sessions, sidebarsess.BuildSessionMenu),
+		BuildProjectMenu:                     bind0H(s, &a.sidebar.projects, sidebarproj.BuildProjectMenu),
+		BuildProjectSortMenu:                 bind0H(s, &a.sidebar.sessions, sidebarsess.BuildProjectSortMenu),
+		BuildProjectPickerPopover:            bind0H(s, &a.sidebar.projects, sidebarproj.BuildProjectPickerPopover),
+		BuildBranchMenuPopover:               bind0H(s, &a.sidebar.projects, sidebarproj.BuildBranchMenuPopover),
+		BuildPermissionMenu:                  bind0H(s, &a.chat.tools, chattools.BuildPermissionMenu),
+		BuildComposerAutocompletePopover:     bind0H(s, &a.chat.composer, chatcomposer.BuildComposerAutocompletePopover),
+		BuildThinkingMenu:                    bind0H(s, &a.chat.running, chatrun.BuildThinkingMenu),
+		BuildPanelAddMenu:                    bind0H(s, &a.panels.frame, panelframe.BuildPanelAddMenu),
+		BuildStartPaneOverlays:               bind0H(s, &a.panels.frame, panelframe.BuildStartPaneOverlays),
+		BuildModelMenu:                       bind0H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelMenu),
+		BuildDiagnosticsOverlays:             bind0H(s, &a.panels.frame, panelframe.BuildDiagnosticsOverlays),
+		BuildEnvCommitDialogOverlay:          bind0H(s, &a.panels.git, panelgit.BuildEnvCommitDialogOverlay),
+		BuildSettingsOverlay:                 bind0H(s, &a.settings.dialog, setdialog.BuildSettingsOverlay),
+		BuildSettingsModelsOverlays:          bind0H(s, &a.settings.models, setmodels.BuildSettingsModelsOverlays),
+		BuildCommandsSettingsOverlays:        bind0H(s, &a.settings.dialog, setdialog.BuildCommandsSettingsOverlays),
+		BuildPersonalizationSettingsOverlays: bind0(s, setdialog.BuildPersonalizationSettingsOverlays),
+		BuildScriptsSettingsOverlays:         bind0(s, setdialog.BuildScriptsSettingsOverlays),
+		BuildSettingsExtOverlays:             bind0H(s, &a.settings.dialog, setdialog.BuildSettingsExtOverlays),
+		BuildExtensionsOverlays:              bind0H(s, &a.turnHost, turnhost.BuildExtensionsOverlays),
 		IsUpdateDialogOpen:                   bind0R(s, deskupdater.IsUpdateDialogOpen),
-		BuildUpdateDialog:                    bind1H(s, &a.desktop.updater, deskupdater.BuildUpdateDialog),
-		BuildSessionRenameDialog:             bind1(s, sidebarsess.BuildSessionRenameDialog),
-		BuildSessionDeleteDialog:             bind1H(s, &a.sidebar.sessions, sidebarsess.BuildSessionDeleteDialog),
-		BuildProjectFoldersDialog:            bind1H(s, &a.sidebar.projects, sidebarproj.BuildProjectFoldersDialog),
-		BuildProjectRemoveDialog:             bind1H(s, &a.sidebar.projects, sidebarproj.BuildProjectRemoveDialog),
-		BuildProjectCreateDialog:             bind1H(s, &a.sidebar.projects, sidebarproj.BuildProjectCreateDialog),
-		BuildFullAccessConfirmDialog:         bind1H(s, &a.chat.tools, chattools.BuildFullAccessConfirmDialog),
-		BuildStorageAndArchiveConfirmDialogs: bind1H(s, &a.settings.storage, setstorage.BuildStorageAndArchiveConfirmDialogs),
-		BuildTerminalCloseConfirmDialog:      bind1H(s, &a.panels.terminal, panelterminal.BuildTerminalCloseConfirmDialog),
-		BuildTerminalRenameDialog:            bind1H(s, &a.panels.terminal, panelterminal.BuildTerminalRenameDialog),
-		BuildFilesConfirmDialogs:             bind1H(s, &a.panels.files, panelfiles.BuildFilesConfirmDialogs),
-		BuildFileCandidatesPopover:           bind1H(s, &a.chat.filelink, chatfilelink.BuildFileCandidatesPopover),
-		BuildModelSwitchConfirmDialog:        bind1H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelSwitchConfirmDialog),
-		BuildSkinStudioQuickPopover:          bind1H(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioQuickPopover),
-		BuildRailMeterPopover:                bind1H(s, &a.sidebar.rail, sidebarrail.BuildRailMeterPopover),
-		BuildSkinStudioOverlay:               bind1H(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioOverlay),
-		BuildSkinStudioDialogs:               bind1H(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
-		BuildSidebarHoverCard:                bind2H(s, &a.sidebar.sessions, sidebarsess.BuildSidebarHoverCard),
-		BuildSidebarCarriedPill:              bind1(s, sidebarproj.BuildSidebarCarriedPill),
+		BuildUpdateDialog:                    bind0H(s, &a.desktop.updater, deskupdater.BuildUpdateDialog),
+		BuildSessionRenameDialog:             bind0(s, sidebarsess.BuildSessionRenameDialog),
+		BuildSessionDeleteDialog:             bind0H(s, &a.sidebar.sessions, sidebarsess.BuildSessionDeleteDialog),
+		BuildProjectFoldersDialog:            bind0H(s, &a.sidebar.projects, sidebarproj.BuildProjectFoldersDialog),
+		BuildProjectRemoveDialog:             bind0H(s, &a.sidebar.projects, sidebarproj.BuildProjectRemoveDialog),
+		BuildProjectCreateDialog:             bind0H(s, &a.sidebar.projects, sidebarproj.BuildProjectCreateDialog),
+		BuildFullAccessConfirmDialog:         bind0H(s, &a.chat.tools, chattools.BuildFullAccessConfirmDialog),
+		BuildStorageAndArchiveConfirmDialogs: bind0H(s, &a.settings.storage, setstorage.BuildStorageAndArchiveConfirmDialogs),
+		BuildTerminalCloseConfirmDialog:      bind0H(s, &a.panels.terminal, panelterminal.BuildTerminalCloseConfirmDialog),
+		BuildTerminalRenameDialog:            bind0H(s, &a.panels.terminal, panelterminal.BuildTerminalRenameDialog),
+		BuildFilesConfirmDialogs:             bind0H(s, &a.panels.files, panelfiles.BuildFilesConfirmDialogs),
+		BuildFileCandidatesPopover:           bind0H(s, &a.chat.filelink, chatfilelink.BuildFileCandidatesPopover),
+		BuildModelSwitchConfirmDialog:        bind0H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelSwitchConfirmDialog),
+		BuildRailMeterPopover:                bind0H(s, &a.sidebar.rail, sidebarrail.BuildRailMeterPopover),
+		BuildSkinStudioOverlay:               bind0H(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioOverlay),
+		BuildSkinStudioDialogs:               bind0H(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
+		BuildSidebarHoverCard:                bind1H(s, &a.sidebar.sessions, sidebarsess.BuildSidebarHoverCard),
+		BuildSidebarCarriedPill:              bind0(s, sidebarproj.BuildSidebarCarriedPill),
 	}
 }
 
@@ -279,7 +279,7 @@ func (a *app) wireDesktopHosts() {
 				a.screenHost.SetShortcutsSuspended(suspended)
 			}
 		},
-		BuildWindowsCaptionButtons: bind2H(s, &a.desktop.bridge, deskbridge.BuildWindowsCaptionButtons),
+		BuildWindowsCaptionButtons: bind1H(s, &a.desktop.bridge, deskbridge.BuildWindowsCaptionButtons),
 	}
 	a.desktop.updater = deskupdater.Host{
 		ResolvedThemePalette: bind0HR(s, &a.panels.skinstudio, panelskinstudio.ResolvedThemePalette),
@@ -356,10 +356,10 @@ func (a *app) wireDesktopHosts() {
 		ActiveSkinOverride:          bind0R(s, panelskinstudio.ActiveSkinOverride),
 		ApplySessionProjectForClear: bind1(s, chatcomposer.ApplySessionProjectForClear),
 		BuildBackdropLayer:          a.renderBackdropLayer,
-		BuildChatPaneFor:            bind2H(s, &a.chat.transcript, chattranscript.BuildChatPaneFor),
+		BuildChatPaneFor:            bind1H(s, &a.chat.transcript, chattranscript.BuildChatPaneFor),
 		BuildChatTitleControlFor:    a.sessions.BuildChatTitleControlForPane,
-		BuildComposerFor:            bind2H(s, &a.chat.composer, chatcomposer.BuildComposerFor),
-		BuildSinglePanelTabContent:  bind3H(s, &a.panels.frame, panelframe.BuildSinglePanelTabContent),
+		BuildComposerFor:            bind1H(s, &a.chat.composer, chatcomposer.BuildComposerFor),
+		BuildSinglePanelTabContent:  bind2H(s, &a.panels.frame, panelframe.BuildSinglePanelTabContent),
 		CleanupPanelTab:             bind1(s, panelframe.CleanupPanelTab),
 		ClearComposerDraft:          func(fn func(string)) { chatcomposer.ClearComposerDraft(s, &a.chat.composer, fn) },
 		DisposeSessionView:          a.sessions.DisposeSessionView,

@@ -150,19 +150,20 @@ func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
 }
 
 // buildPanelTabIconWithBadge 绘制面板标签图标并在存在未读状态时于左上角叠加 6px 强调色圆点（对齐 Electron TabIcon）。
-func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unread bool, hovered *ui.Signal[bool], p theme.Palette) {
+func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unread bool, hovered *ui.Signal[bool]) {
+	pal := theme.Reader()
 	icon := a.panelTabIcon(tab)
 	icoKey := fmt.Sprintf("panel-tab-ico-%d", tab.Id)
-	reduced := p.Reduced || a.ReduceMotion()
 	if !unread {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, reduced)
+		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, a.ReduceMotion())
 		return
 	}
 	ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Children(func() {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, reduced)
+		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, a.ReduceMotion())
 		ui.Box().Style(
 			s.Position(s.Absolute), s.Top(s.Offset(-2)), s.Left(s.Offset(-2)),
-			s.Width(6), s.Height(6), s.Radius(3), s.Background(p.Accent),
+			s.Width(6), s.Height(6), s.Radius(3),
+			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
 		)
 	})
 }
@@ -177,7 +178,7 @@ func (a *view) interceptPluginPanelClose(tab *state.PanelTab) bool {
 	})
 }
 
-func (a *view) buildPluginPanelOverlays(p theme.Palette) {
+func (a *view) buildPluginPanelOverlays() {
 	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return
 	}
@@ -185,7 +186,7 @@ func (a *view) buildPluginPanelOverlays(p theme.Palette) {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainPlugins)
-		a.RT.Plugins.BuildPanelTabOverlays(p, locales.In(currentLocale()))
+		a.RT.Plugins.BuildPanelTabOverlays(locales.In(currentLocale()))
 	})
 }
 

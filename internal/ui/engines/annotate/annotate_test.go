@@ -136,12 +136,11 @@ func TestAnnotateCanvasAndToolbarRender(t *testing.T) {
 	doc := NewDocument(120, 90)
 	doc.AddItem(Item{Kind: ToolArrow, Start: Point{10, 10}, End: Point{80, 60}})
 	st := &CanvasState{}
-	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-			BuildToolbar("ann-tb", doc, p, ToolbarLabels{})
-			BuildCanvas("ann-cv", bmp, doc, st, p, "Type...")
+			BuildToolbar("ann-tb", doc, ToolbarLabels{})
+			BuildCanvas("ann-cv", bmp, doc, st, "Type...")
 		})
 	}, 640, 480)
 	tester.Frame()
@@ -269,9 +268,8 @@ func TestAnnotateCJKExportAndPreviewText(t *testing.T) {
 	pDoc.AddItem(Item{Kind: ToolText, Color: PresetColors[3], FontSize: 18, Start: Point{70, 20}, Text: "预览中文", TextWidth: 80})
 	pDoc.SelectedID = 0 // 非选中态触发 painter.Text 预览渲染
 	st := &CanvasState{}
-	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tester := ui.NewTester(func() {
-		BuildCanvas("ann-preview-cjk", bmp, pDoc, st, p, "输入")
+		BuildCanvas("ann-preview-cjk", bmp, pDoc, st, "输入")
 	}, 320, 200)
 	tester.Frame()
 
@@ -360,16 +358,15 @@ func TestAnnotateRedoWeightsBrushMosaicShiftAndDynamicSteps(t *testing.T) {
 	// 4. 实时预览与属性气泡（上/下方向）真渲染无 panic
 	st := &CanvasState{}
 	bmp := ui.NewBitmap(src)
-	pal := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	doc.SetActiveTool(ToolText)
 	tester := ui.NewTester(func() {
 		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCanvasWithOptions("cv", bmp, doc, st, pal, "输入", CanvasOptions{
+			BuildCanvasWithOptions("cv", bmp, doc, st, "输入", CanvasOptions{
 				SrcImg:     src,
 				ShowMosaic: true,
 			})
 			ui.Box().Key("tb-wrap").Style(s.Position(s.Absolute), s.Left(20), s.Top(80)).Children(func() {
-				BuildFloatingToolbar("tb", doc, pal, ToolbarConfig{
+				BuildFloatingToolbar("tb", doc, ToolbarConfig{
 					BubbleSide: BubbleBelow,
 					ViewportW:  800,
 					BarLeft:    20,
@@ -398,13 +395,12 @@ func TestAnnotateRetainedInteractions(t *testing.T) {
 	bmp := ui.NewBitmap(src)
 	doc := NewDocument(200, 160)
 	st := &CanvasState{}
-	pal := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	dragEvents := 0
 	var lastDragDX float32
 
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-			BuildFloatingToolbar("tb", doc, pal, ToolbarConfig{
+			BuildFloatingToolbar("tb", doc, ToolbarConfig{
 				BubbleSide: BubbleBelow,
 				ViewportW:  800,
 				BarLeft:    0,
@@ -413,7 +409,7 @@ func TestAnnotateRetainedInteractions(t *testing.T) {
 					lastDragDX += dx
 				},
 			})
-			BuildCanvas("cv", bmp, doc, st, pal, "输入标注")
+			BuildCanvas("cv", bmp, doc, st, "输入标注")
 		})
 	}, 800, 520)
 	tester.Frame()
@@ -479,7 +475,7 @@ func TestFloatingToolbarBubbleAboveClickable(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			BuildFloatingToolbar("tb-above", doc, p, ToolbarConfig{
+			BuildFloatingToolbar("tb-above", doc, ToolbarConfig{
 				BubbleSide: BubbleAbove,
 				Labels: ToolbarLabels{
 					Pen: "Pen", Thick: "Thick", ColorBlue: "Blue",

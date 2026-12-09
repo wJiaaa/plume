@@ -41,18 +41,19 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tester := ui.NewTester(func() {
-		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildToolMediaStripForGroupExcluding(
-				app,
-				nil,
-				view,
-				nil,
-				"s1",
-				"grp-1",
-				[]state.ToolGroupMember{{Call: normalCall}},
-				[]state.ToolGroupMember{{Call: handledCall}},
-				pal,
-			)
+		theme.With(pal, func() {
+			ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildToolMediaStripForGroupExcluding(
+					app,
+					nil,
+					view,
+					nil,
+					"s1",
+					"grp-1",
+					[]state.ToolGroupMember{{Call: normalCall}},
+					[]state.ToolGroupMember{{Call: handledCall}},
+				)
+			})
 		})
 	}, 480, 240)
 	tester.Frame()

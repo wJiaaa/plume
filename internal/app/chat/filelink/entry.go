@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义文件签解析、预览打开与多窗口刷新所需的最小跨大域回调契约。
@@ -31,18 +30,18 @@ type view struct {
 }
 
 // BuildFileCandidatesPopover 渲染同名模糊文件签的候选路径浮层。
-func BuildFileCandidatesPopover(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildFileCandidatesPopover(p)
+func BuildFileCandidatesPopover(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildFileCandidatesPopover()
 }
 
 // BuildFileRefPreviewTooltip 按激活窗格会话构建文件签悬停提示。
-func BuildFileRefPreviewTooltip(a *state.App, p theme.Palette, dest, cwd string) func(tip ui.Element) {
-	return (&view{App: a}).buildFileRefPreviewTooltip(p, dest, cwd)
+func BuildFileRefPreviewTooltip(a *state.App, dest, cwd string) func(tip ui.Element) {
+	return (&view{App: a}).buildFileRefPreviewTooltip(dest, cwd)
 }
 
 // BuildFileRefPreviewTooltipFor 按显式 (cwd, sessionID) 构建文件签悬停提示。
-func BuildFileRefPreviewTooltipFor(a *state.App, p theme.Palette, dest, cwd, sessionID string) func(tip ui.Element) {
-	return (&view{App: a}).buildFileRefPreviewTooltipFor(p, dest, cwd, sessionID)
+func BuildFileRefPreviewTooltipFor(a *state.App, dest, cwd, sessionID string) func(tip ui.Element) {
+	return (&view{App: a}).buildFileRefPreviewTooltipFor(dest, cwd, sessionID)
 }
 
 // BuildMarkdownLinkContextMenu 按激活窗格会话构建文件签或外链右键菜单。

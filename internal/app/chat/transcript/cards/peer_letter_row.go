@@ -13,9 +13,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,8 +35,7 @@ type PeerLetterSpec struct {
 	OnOpenSource  func(sessionID string)
 }
 
-func isEnglishUI() bool {
-	c := ui.Current()
+func isEnglishCtx(c *ui.Context) bool {
 	return c != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en")
 }
 
@@ -66,31 +64,39 @@ func collabStatusColor(status string, p theme.Palette) s.Color {
 }
 
 // BuildPeerLetterRow 渲染可折叠的「来自 X」跨会话来信行，支持展开阅读全文与行尾 ArrowUpRight 跳转来源会话。
-func BuildPeerLetterRow(p theme.Palette, _ locales.Messages, spec PeerLetterSpec) {
-	en := isEnglishUI()
-	fromLabel := strings.TrimSpace(spec.FromLabel)
-	if fromLabel == "" {
-		fromLabel = strings.TrimSpace(spec.FromSessionID)
+func BuildPeerLetterRow(_ locales.Messages, spec PeerLetterSpec) {
+	c, pal := ui.Current(), theme.Reader()
+	readRed := reducedReader(nil, pal, spec.Reduced)
+	rawFrom := strings.TrimSpace(spec.FromLabel)
+	if rawFrom == "" {
+		rawFrom = strings.TrimSpace(spec.FromSessionID)
 	}
-	if fromLabel == "" {
-		if en {
-			fromLabel = "linked session"
-		} else {
-			fromLabel = "关联会话"
+	headlineFn := func() string {
+		en := isEnglishCtx(c)
+		lbl := rawFrom
+		if lbl == "" {
+			if en {
+				lbl = "linked session"
+			} else {
+				lbl = "关联会话"
+			}
 		}
+		if en {
+			return "From " + lbl
+		}
+		return "来自 " + lbl
 	}
-	headline := "来自 " + fromLabel
-	openTip := "前往来源会话"
-	if en {
-		headline = "From " + fromLabel
-		openTip = "Open source session"
+	openTipFn := func() string {
+		if isEnglishCtx(c) {
+			return "Open source session"
+		}
+		return "前往来源会话"
 	}
 
 	rowKey := strings.TrimSpace(spec.Key)
 	if rowKey == "" {
-		rowKey = "peer-letter-" + spec.FromSessionID + "-" + fromLabel
+		rowKey = "peer-letter-" + spec.FromSessionID + "-" + rawFrom
 	}
-	reduced := spec.Reduced || p.Reduced
 	bodyText := strings.TrimSpace(spec.Body)
 	preview := strings.TrimSpace(spec.Summary)
 	if preview == "" {
@@ -98,45 +104,46 @@ func BuildPeerLetterRow(p theme.Palette, _ locales.Messages, spec PeerLetterSpec
 	}
 	hasBody := bodyText != ""
 
-	openSig := ui.NewSignal(spec.DefaultOpen)
-	hotSig := ui.NewSignal(false)
-	palSig := ui.NewSignal(p)
-	chevCol := theme.AnimateColorTo(palSig, func() s.Color {
+	openSig, hotSig := ui.NewSignal(spec.DefaultOpen), ui.NewSignal(false)
+	chevCol := theme.AnimateColorTo(pal, func() s.Color {
+		cur := pal.Get()
 		if (hasBody && hotSig.Get()) || openSig.Get() {
-			return p.InkMuted
+			return cur.InkMuted
 		}
-		return p.InkFaint
+		return cur.InkFaint
 	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut, NonMotion: true})
 	chevDeg := anim.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 90
 		}
 		return 0
-	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut}, func() bool { return reduced })
+	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut}, readRed)
 
 	card := ui.Column().Key(rowKey).Style(
-		s.Width(s.Fill), s.Radius(p.RCard),
-		s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	)
 	card.Children(func() {
 		ui.Row().Key(rowKey+"-hdr").Style(
 			s.Width(s.Fill), s.MinHeight(32), s.Padding(0, 6, 0, 4), s.Align(s.Center), s.Gap(4),
 		).Children(func() {
 			attrs := []s.Attr{
-				s.Grow(1), s.MinWidth(0), s.MinHeight(30),
-				s.Padding(4, 6), s.Radius(p.RSM), s.Align(s.Center),
-				s.Background(s.Transparent), theme.HoverAttr(p.Animating),
+				s.Grow(1), s.MinWidth(0), s.MinHeight(30), s.Padding(4, 6), s.Align(s.Center),
+				s.Background(s.Transparent), theme.HoverOf(pal),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					if !hasBody {
+						return s.Radius(cur.RSM)
+					}
+					return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)), s.Focused(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)))
+				}),
 			}
 			if hasBody {
-				attrs = append(attrs,
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(p.CardHover)),
-					s.Focused(s.Background(p.CardHover)),
-					s.Pressed(s.Background(p.Elevated)),
-				)
+				attrs = append(attrs, s.Cursor(s.CursorPointer))
 			}
 			toggle := ui.ButtonBase().Key(rowKey + "-toggle").Style(attrs...).
-				Label(headline).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
+				Label(headlineFn).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
 			if hasBody {
 				var hovered, focused bool
 				syncHot := func() { hotSig.Set(hovered || focused) }
@@ -157,52 +164,45 @@ func BuildPeerLetterRow(p theme.Palette, _ locales.Messages, spec PeerLetterSpec
 							return icons.MailOpen
 						}
 						return icons.Mail
-					}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.InkMuted), s.Shrink(0))
-					ui.Text(headline).Style(
-						s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(0),
+					}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(palMuted(pal)), s.Shrink(0))
+					ui.Text(headlineFn).Style(
+						s.FontSize(12.5), s.FontWeight(500), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(0),
 					)
 					ui.Show(func() bool { return !openSig.Get() && preview != "" }, func() {
 						ui.Text(preview).Style(
-							s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							s.FontSize(12), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 					}, func() {
 						ui.Spacer().Style(s.MinWidth(4))
 					})
 					if st := strings.TrimSpace(spec.Status); st != "" {
-						stCol := collabStatusColor(st, p)
+						stColFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return collabStatusColor(st, cur) })
 						ui.Box().Key(rowKey+"-status").Style(
 							s.Height(16), s.Padding(0, 5), s.Radius(4), s.Shrink(0),
-							s.Align(s.Center), s.Justify(s.Center), s.Background(stCol.Alpha(0.12)),
+							s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color { return stColFn().Alpha(0.12) }),
 						).Children(func() {
-							ui.Text(st).Style(s.FontSize(10.5), s.FontWeight(500), s.TextColor(stCol), s.SingleLine(true))
+							ui.Text(st).Style(s.FontSize(10.5), s.FontWeight(500), s.TextColor(stColFn), s.SingleLine(true))
 						})
 					}
 				})
 			})
 
 			if spec.OnOpenSource != nil && strings.TrimSpace(spec.FromSessionID) != "" {
-				targetID := strings.TrimSpace(spec.FromSessionID)
-				action.IconButton(p, action.IconSpec{
-					Key:        rowKey + "-jump",
-					Icon:       icons.ArrowUpRight,
-					Label:      openTip,
-					Tooltip:    openTip,
-					Size:       22,
-					IconSize:   12.5,
-					Radius:     p.RSM,
-					ShrinkZero: true,
-					OnClick:    func() { spec.OnOpenSource(targetID) },
+				targetID, curP := strings.TrimSpace(spec.FromSessionID), pal.Peek()
+				kit.IconButton(kit.IconButtonSpec{
+					Key: rowKey + "-jump", Icon: icons.ArrowUpRight, LabelFunc: openTipFn, TooltipFunc: openTipFn,
+					Size: 22, IconSize: 12.5, Radius: curP.RSM, OnClick: func() { spec.OnOpenSource(targetID) },
 				})
 			}
 		})
 
 		if hasBody {
-			display.Collapse(rowKey+"-body", openSig, reduced, func() {
+			anim.PlumeCollapseDynamic(rowKey+"-body", openSig, readRed, func() {
 				ui.Column().Key(rowKey+"-body-inner").Style(
 					s.Width(s.Fill), s.Padding(8, 12, 10, 26),
-					s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+					s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal)),
 				).Children(func() {
-					ui.Text(bodyText).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(p.Ink)).Selectable()
+					ui.Text(bodyText).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(palInk(pal))).Selectable()
 				})
 			})
 		}

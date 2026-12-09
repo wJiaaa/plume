@@ -215,3 +215,76 @@ func hasEnabledAccount(views []domain.AccountView) bool {
 	}
 	return false
 }
+
+type prListSnap struct {
+	hasAccts     bool
+	enabledAccts []domain.AccountView
+	acctErrs     map[string]string
+	firstErr     string
+	visible      domain.GroupedPRs
+	totalVisible int
+}
+
+func groupItemsOf(g domain.GroupedPRs, group forge.PRGroup) []forge.PRSummary {
+	switch group {
+	case forge.GroupWaitingReview:
+		return g.WaitingReview
+	case forge.GroupAuthored:
+		return g.Authored
+	default:
+		return g.Reviewed
+	}
+}
+
+func filterGroupedByTab(g domain.GroupedPRs, tab string) domain.GroupedPRs {
+	switch tab {
+	case "reviewing":
+		return domain.GroupedPRs{WaitingReview: g.WaitingReview}
+	case "authored":
+		return domain.GroupedPRs{Authored: g.Authored}
+	default:
+		return g
+	}
+}
+
+func firstVisiblePR(g domain.GroupedPRs) (forge.PRSummary, bool) {
+	if len(g.WaitingReview) > 0 {
+		return g.WaitingReview[0], true
+	}
+	if len(g.Authored) > 0 {
+		return g.Authored[0], true
+	}
+	if len(g.Reviewed) > 0 {
+		return g.Reviewed[0], true
+	}
+	return forge.PRSummary{}, false
+}
+
+func (p *Plugin) sampleListSnap(query string) *prListSnap {
+	svc := p.Service()
+	if svc == nil {
+		return &prListSnap{}
+	}
+	accounts := svc.Store().List()
+	if len(accounts) == 0 {
+		return &prListSnap{}
+	}
+	var enabled []domain.AccountView
+	for _, a := range accounts {
+		if a.Enabled {
+			enabled = append(enabled, a)
+		}
+	}
+	snap := svc.Snapshot()
+	firstErr := ""
+	for _, msg := range snap.AccountErrors {
+		firstErr = msg
+		break
+	}
+	grouped := domain.FilterAndGroup(snap.Items, domain.FilterOptions{AccountID: p.filterAccount, Query: query})
+	vis := filterGroupedByTab(grouped, p.listFilter)
+	return &prListSnap{
+		hasAccts: true, enabledAccts: enabled, acctErrs: snap.AccountErrors,
+		firstErr: firstErr, visible: vis, totalVisible: vis.Total(),
+	}
+}

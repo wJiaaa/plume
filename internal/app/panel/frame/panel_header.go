@@ -16,20 +16,23 @@ import (
 )
 
 // buildPanelToggle 画钉在工作区右上角的单颗面板开关，开合时留在原处，图标右侧那格随开合淡入淡出。
-func (a *view) buildPanelToggle(p theme.Palette, top, right float32) {
-	m := locales.In(currentLocale())
-	reduced := p.Reduced || a.ReduceMotion()
+func (a *view) buildPanelToggle(top, right float32) {
+	c := currentUIContext()
 	openFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		return a.Panels.PanelOpen
 	}
 	labelFn := func() string {
+		m := locales.In("")
+		if c != nil {
+			m = locales.In(c.Locale())
+		}
 		if openFn() {
 			return m.PanelToggleClose()
 		}
 		return m.PanelToggleOpen()
 	}
-	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, reduced, p, func() {
+	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, a.ReduceMotion(), func() {
 		a.togglePanel()
 	}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
 }
@@ -42,7 +45,7 @@ type panelTopRowMetrics struct {
 
 // buildPanelTopRowLive 响应式渲染 macOS 顶行里右侧面板上方的标签条与右端操作区：
 // 拖拽调宽与滑行期间仅更新宽度/内边距/透明度和分隔线重绘，零重建保留横向滚动位置与动画连续性。
-func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout) {
+func (a *view) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 	readF := func(fn func() float32) float32 {
 		if fn != nil {
 			return fn()
@@ -96,21 +99,30 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
 				).Children(func() {
-					a.buildPanelHeaderControls(p, mode.compact, false, func() bool { return false })
+					a.buildPanelHeaderControls(mode.compact, false, func() bool { return false })
 				})
 			})
 			return
 		}
+		pal := theme.Reader()
 		topRow := ui.Row().Key("panel-top-row").Style(
 			s.Width(func() s.Length { return s.Px(1 + metricsMemo.Get().innerW) }),
 			s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 		)
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if a := metricsMemo.Peek().dividerAlpha; a > 0.005 {
-				painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, p.LineFloat.Alpha(a), 0)
+				painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-20)/2, W: 1, H: 20}, pal.Peek().LineFloat.Alpha(a), 0)
 			}
 		})
-		ui.Watch(func() float32 { return metricsMemo.Get().dividerAlpha }, func(_, _ float32) { topRow.Repaint() })
+		firstDiv := true
+		ui.Watch(func() float32 { return metricsMemo.Get().dividerAlpha }, func(_, _ float32) {
+			if firstDiv {
+				firstDiv = false
+				return
+			}
+			topRow.Repaint()
+		})
+		theme.RepaintOn(topRow, pal)
 		topRow.Children(func() {
 			clip := ui.Row().Key("panel-top-clip").Style(
 				s.Width(func() s.Length { return s.Px(metricsMemo.Get().clipW) }),
@@ -137,7 +149,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					_ = a.Signals.Watch(kit.DomainPanel)
 					return !a.Panels.PanelOpen
 				}).Children(func() {
-					a.buildPanelHeaderControls(p, mode.compact, false, animatingFn)
+					a.buildPanelHeaderControls(mode.compact, false, animatingFn)
 				})
 			})
 		})
@@ -146,9 +158,21 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (a *view) buildPanelHeaderControls(p theme.Palette, compact, inCardHeader bool, maxMoving func() bool) {
-	m := locales.In(currentLocale())
-	reduced := p.Reduced || a.ReduceMotion()
+func (a *view) buildPanelHeaderControls(compact, inCardHeader bool, maxMoving func() bool) {
+	a.buildPanelHeaderControlsLive(func() bool { return compact }, inCardHeader, maxMoving)
+}
+
+func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader bool, maxMoving func() bool) {
+	c := currentUIContext()
+	pal := theme.Reader()
+	reducedFn := theme.ReducedOf(pal)
+	isReduced := func() bool { return reducedFn() || a.ReduceMotion() }
+	msgsFn := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return locales.In("")
+	}
 	scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
 	animatingMemo := ui.NewMemo(func() bool { return maxMoving != nil && maxMoving() })
 
@@ -157,12 +181,12 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact, inCardHeader b
 		wrapSize := wrap.Size()
 		wrap.Children(func() {
 			scroll := ui.ScrollView().Key("panel-tabs-scroll").Scrollbars(false).TrackScroll(scrollSt).
-				Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
+				Role(ui.RoleTabList).Label(func() string { return msgsFn().PanelTabListLabel() }).
 				Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.MinWidth(0), s.Align(s.Center))
 			overX := layout.AttachNativeHorizontalPhysics(scroll, scrollSt, layout.NativeScrollHorizontalOptions{
-				Reduced: reduced,
+				ReducedFn: isReduced,
 				OnScroll: func(ev ui.ScrollEvent) bool {
-					return a.handlePanelTabScrollInput(ev, reduced)
+					return a.handlePanelTabScrollInput(ev, ui.Untrack(isReduced))
 				},
 			})
 			scroll.Children(func() {
@@ -179,65 +203,102 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact, inCardHeader b
 					ui.Dynamic(func() {
 						_ = a.Signals.Watch(kit.DomainPanel)
 						_ = a.Signals.Watch(kit.DomainPlugins)
+						m := msgsFn()
 						activeID, needReveal := a.syncPanelHeaderRevealState(m, animatingMemo.Get())
 						multiTab := len(a.Panels.PanelTabs) > 1
 						for idx, tab := range a.Panels.PanelTabs {
 							current := tab.Id == activeID
 							isFirst, isLast := idx == 0, idx == len(a.Panels.PanelTabs)-1
-							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isFirst, isLast, scroll, scrollSt, wrapSize, p)
+							a.buildPanelTabChip(tab, current, current && needReveal, multiTab, isFirst, isLast, scroll, scrollSt, wrapSize)
 						}
 					})
 				})
 			})
-			a.buildPanelTabEdgeFades(p, inCardHeader, scrollSt, wrapSize)
+			a.buildPanelTabEdgeFades(inCardHeader, scrollSt, wrapSize)
 		})
 
-		kit.IconButton(p, kit.IconButtonSpec{
+		addLabelFn := func() string { return msgsFn().PanelAddLabel() }
+		kit.IconButton(kit.IconButtonSpec{
 			Key:              "panel-add-tab",
 			Icon:             icons.Plus,
-			Label:            m.PanelAddLabel(),
-			Tooltip:          m.PanelAddLabel(),
+			LabelFunc:        addLabelFn,
+			TooltipFunc:      addLabelFn,
 			TooltipPlacement: kit.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
-			Radius:           p.RBtn,
 			ShrinkZero:       true,
 			Ref:              &a.Panels.PanelAddBtnHandle,
 			OnClick:          func() { a.openNewStartTab() },
-		})
+		}).Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }))
 	})
 
 	ui.Spacer().Style(s.MinWidth(4), s.Height(s.Fill)).DragWindow()
 
-	ui.Dynamic(func() {
+	showPopout := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		active := a.ActivePanelTab()
+		return active != nil && active.Kind != state.PanelStart
+	})
+	showFullScreen := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainPanel)
 		_ = a.Signals.Watch(kit.DomainLayout)
-		active := a.ActivePanelTab()
-		showPopout := active != nil && active.Kind != state.PanelStart
-		showFullScreen := !compact || a.Panels.PanelHeader.Maximized
-		if !showPopout && !showFullScreen {
-			return
-		}
+		return (compactFn == nil || !compactFn()) || a.Panels.PanelHeader.Maximized
+	})
+	maximizedMemo := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		return a.Panels.PanelHeader.Maximized
+	})
+	ui.Show(func() bool { return showPopout.Get() || showFullScreen.Get() }, func() {
 		ui.Row().Key("panel-top-actions").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
-			if showPopout {
-				popID := active.Id
-				a.panelTopActionButton("panel-popout-tab", m.PanelPopoutLabel(), icons.ExternalLink, p, func() {
-					if a.host.PopoutPanelTab != nil {
-						a.host.PopoutPanelTab(popID)
+			ui.Show(showPopout, func() {
+				popLabelFn := func() string { return msgsFn().PanelPopoutLabel() }
+				kit.IconButton(kit.IconButtonSpec{
+					Key:              "panel-popout-tab",
+					Icon:             icons.ExternalLink,
+					LabelFunc:        popLabelFn,
+					TooltipFunc:      popLabelFn,
+					TooltipPlacement: kit.TooltipBottom,
+					Size:             20,
+					IconSize:         12,
+					ShrinkZero:       true,
+					OnClick: func() {
+						if active := a.ActivePanelTab(); active != nil && a.host.PopoutPanelTab != nil {
+							a.host.PopoutPanelTab(active.Id)
+						}
+					},
+				})
+			})
+			ui.Show(showFullScreen, func() {
+				fullLabelFn := func() string {
+					if maximizedMemo.Get() {
+						return msgsFn().PanelExitFullScreenLabel()
 					}
-				})
-			}
-			if showFullScreen {
-				fullLabel := m.PanelFullScreenLabel()
-				fullIcon := icons.Maximize2
-				if a.Panels.PanelHeader.Maximized {
-					fullLabel = m.PanelExitFullScreenLabel()
-					fullIcon = icons.Minimize2
+					return msgsFn().PanelFullScreenLabel()
 				}
-				a.panelTopActionButton("panel-maximize-tab", fullLabel, fullIcon, p, func() {
-					a.togglePanelMaximized()
+				hoverSig := ui.NewSignal(false)
+				btn := ui.ButtonBase().Key("panel-maximize-tab").Label(fullLabelFn).Style(
+					s.Width(20), s.Height(20), s.NoShrink(true),
+					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RSM), s.Background(s.Transparent), s.TextColor(cur.Icon),
+							s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+							s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
+				)
+				btn.OnHover(func(in bool) { hoverSig.Set(in) })
+				theme.AttachTooltip(btn, fullLabelFn, theme.TooltipBottom)
+				btn.Children(func() {
+					ui.Show(maximizedMemo, func() {
+						kit.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig, a.ReduceMotion())
+					}, func() {
+						kit.AnimatedIcon("panel-max-ico-max", icons.Maximize2, 12, s.Color{}, hoverSig, a.ReduceMotion())
+					})
 				})
-			}
+				btn.OnClick(func() { a.togglePanelMaximized() })
+			})
 		})
 	})
 }
@@ -276,20 +337,4 @@ func (a *view) syncPanelHeaderRevealState(m locales.Messages, animating bool) (a
 	a.Panels.PanelHeader.LastPanelOpen = false
 	a.Panels.PanelHeader.LastMaxMoving = false
 	return activeID, false
-}
-
-// panelTopActionButton 绘制面板顶栏右端 20×20（xs）辅助图标按钮，对齐 Electron IconButton size="xs"。
-func (a *view) panelTopActionButton(key, label string, icon *ui.SVG, p theme.Palette, onClick func()) {
-	kit.IconButton(p, kit.IconButtonSpec{
-		Key:              key,
-		Icon:             icon,
-		Label:            label,
-		Tooltip:          label,
-		TooltipPlacement: kit.TooltipBottom,
-		Size:             20,
-		IconSize:         12,
-		Radius:           p.RSM,
-		ShrinkZero:       true,
-		OnClick:          onClick,
-	})
 }

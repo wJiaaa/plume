@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func makeLongMarkdownReply(round int) string {
@@ -341,7 +342,9 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	cp.SessionID = sv2.Id
 	cp.StageW = 860
 	tt := ui.NewTester(func() {
-		BuildTranscriptFor(a2, nil, sv2, cp, p)
+		theme.With(p, func() {
+			BuildTranscriptFor(a2, nil, sv2, cp)
+		})
 	}, 860, 480)
 	tt.Frame()
 	// 停在底部展开 10 轮：因为从未离底超一屏，不应被当场收回。
@@ -385,7 +388,9 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	vp := &sv.TranscriptViewport
 
 	tt := ui.NewTester(func() {
-		BuildTranscriptFor(a, nil, sv, cp, p)
+		theme.With(p, func() {
+			BuildTranscriptFor(a, nil, sv, cp)
+		})
 	}, 860, 560)
 	tt.Frame()
 	tt.Frame()
@@ -511,7 +516,9 @@ func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *
 	cp.StageW = 860
 
 	tt := ui.NewTester(func() {
-		BuildTranscriptFor(a, nil, sv, cp, p)
+		theme.With(p, func() {
+			BuildTranscriptFor(a, nil, sv, cp)
+		})
 	}, 860, 560)
 	tt.Frame()
 	tt.Frame()

@@ -114,12 +114,12 @@ type Plugin struct {
 	scrolledCall      string
 
 	// MyGo 1.0 响应式信号（仅 UI 主线程读写）。
-	uiRev, markedRev, runningRev, motionRev *ui.Signal[uint64]
-	searchQuerySig, openMediaSig            *ui.Signal[string]
-	editDraftSig                            *ui.Signal[string]
-	panelWidthSig                           *ui.Signal[float32]
-	copiedPromptSig, closingDetailSig       *ui.Signal[bool]
-	motionLoop                              *ui.FrameLoop
+	uiRev, markedRev, runningRev, motionRev           *ui.Signal[uint64]
+	searchQuerySig, openMediaSig                      *ui.Signal[string]
+	editDraftSig                                      *ui.Signal[string]
+	panelWidthSig                                     *ui.Signal[float32]
+	copiedPromptSig, closingDetailSig, editFocusedSig *ui.Signal[bool]
+	motionLoop                                        *ui.FrameLoop
 }
 
 // New 构造绑定指定应用状态内核的 AI 生图与画廊内置插件实例。

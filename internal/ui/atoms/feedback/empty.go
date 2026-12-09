@@ -24,18 +24,19 @@ type EmptySpec struct {
 }
 
 // EmptyState 渲染居中对齐的空状态或异常占位组件。
-func EmptyState(p theme.Palette, spec EmptySpec) {
+func EmptyState(spec EmptySpec) {
+	r := theme.Reader()
 	iconSize := spec.IconSize
 	if iconSize <= 0 {
 		iconSize = 28
 	}
-	iconColor := spec.IconColor
-	if !iconColor.IsSet() {
-		iconColor = p.InkFaint
+	iconColorAttr := s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }))
+	if spec.IconColor.IsSet() {
+		iconColorAttr = s.TextColor(spec.IconColor)
 	}
-	subColor := spec.SubColor
-	if !subColor.IsSet() {
-		subColor = p.InkMuted
+	subColorAttr := s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
+	if spec.SubColor.IsSet() {
+		subColorAttr = s.TextColor(spec.SubColor)
 	}
 	subSize := spec.SubSize
 	if subSize <= 0 {
@@ -53,13 +54,16 @@ func EmptyState(p theme.Palette, spec EmptySpec) {
 	)
 	col.Children(func() {
 		if spec.Icon != nil {
-			ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColor))
+			ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), iconColorAttr)
 		}
 		if spec.Title != "" {
-			ui.Text(spec.Title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+			ui.Text(spec.Title).Style(
+				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			)
 		}
 		if spec.Subtitle != "" {
-			ui.Text(spec.Subtitle).Style(s.FontSize(subSize), s.TextColor(subColor), s.TextAlign(s.Center))
+			ui.Text(spec.Subtitle).Style(s.FontSize(subSize), subColorAttr, s.TextAlign(s.Center))
 		}
 		if spec.Actions != nil {
 			spec.Actions()

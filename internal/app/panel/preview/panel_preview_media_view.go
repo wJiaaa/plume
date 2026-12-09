@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -34,11 +33,11 @@ type mediaControlSpec struct {
 	onRate   func(float64)
 }
 
-func (a *view) buildVideoPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildVideoPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
+	c := ui.Current()
 	vp := st.VideoPlayer
 	if vp == nil {
-		a.buildMediaFallbackPane(tab, st, icons.Film, p)
+		a.buildMediaFallbackPane(tab, st, icons.Film)
 		return
 	}
 	ui.Column().Key(fmt.Sprintf("prev-video-wrap-%d", tab.Id)).Style(
@@ -54,7 +53,7 @@ func (a *view) buildVideoPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 					s.Align(s.Center), s.Justify(s.Center),
 				).IgnoreInput(true).Children(func() {
-					ui.Text(m.PreviewVideoLoading()).Style(s.FontSize(12.5), s.TextColor(s.RGB(210, 210, 214)))
+					ui.Text(func() string { return locales.In(c.Locale()).PreviewVideoLoading() }).Style(s.FontSize(12.5), s.TextColor(s.RGB(210, 210, 214)))
 				})
 			})
 		})
@@ -79,19 +78,19 @@ func (a *view) buildVideoPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 			onMute: func() { vp.SetMuted(!vp.Muted()) },
 			onLoop: func() { vp.SetLoop(!vp.Loop()) },
 			onRate: func(r float64) { vp.SetRate(r) },
-		}, p)
+		})
 	})
 }
 
-func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
+	c := ui.Current()
+	pal := theme.Reader()
 	ap := st.AudioPlayer
 	if ap == nil {
-		a.buildMediaFallbackPane(tab, st, icons.Music, p)
+		a.buildMediaFallbackPane(tab, st, icons.Music)
 		return
 	}
 	tick := ui.NewSignal(0)
-	cur := ui.Current()
 	var cancelPoll func()
 	alive := true
 	stopPoll := func() {
@@ -106,7 +105,7 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 		if !alive || !ap.Playing() {
 			return
 		}
-		cancelPoll = cur.After(120*time.Millisecond, func() {
+		cancelPoll = c.After(120*time.Millisecond, func() {
 			if !alive {
 				return
 			}
@@ -139,14 +138,22 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(10),
 		).Children(func() {
 			ui.Box().Style(
-				s.Width(64), s.Height(64), s.Radius(16), s.Background(p.Card),
-				s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center),
+				s.Width(64), s.Height(64), s.Radius(16), s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}),
 			).Children(func() {
-				ui.Icon(icons.Music).Style(s.Width(28), s.Height(28), s.TextColor(p.Accent))
+				ui.Icon(icons.Music).Style(s.Width(28), s.Height(28), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })))
 			})
-			ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(p.Ink), s.SingleLine(true))
-			ui.Text(fmt.Sprintf("%s · %s", m.PreviewAudioTitle(), kit.FormatByteSize(st.SizeBytes))).Style(
-				s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"),
+			ui.Text(filepath.Base(st.Path)).Style(
+				s.FontSize(14), s.FontWeight(600), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+			)
+			ui.Text(func() string {
+				return fmt.Sprintf("%s · %s", locales.In(c.Locale()).PreviewAudioTitle(), kit.FormatByteSize(st.SizeBytes))
+			}).Style(
+				s.FontSize(12), s.FontFeatures("tnum"),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			)
 		})
 		a.buildMediaControlBar(fmt.Sprintf("actrl-%d", tab.Id), mediaControlSpec{
@@ -178,13 +185,16 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 			},
 			onLoop: func() { ap.SetLoop(!ap.Loop()); bump() },
 			onRate: func(r float64) { ap.SetSpeed(r); bump() },
-		}, p)
+		})
 	})
 }
 
-func (a *view) buildMediaControlBar(key string, ms mediaControlSpec, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 	cur := ui.Current()
+	pal := theme.Reader()
+	playingMemo := ui.NewMemo(ms.playing)
+	mutedMemo := ui.NewMemo(ms.muted)
+	loopMemo := ui.NewMemo(ms.loop)
 	durSecMemo := ui.NewMemo(func() float64 {
 		d := ms.dur().Seconds()
 		if d <= 0 {
@@ -211,26 +221,52 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec, p theme.Pal
 		})
 	})
 
-	ui.Row().Key(key).Style(
-		s.NoShrink(true), s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Align(s.Center),
-		s.Background(p.Card), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
-	).Children(func() {
-		ui.Dynamic(func() {
-			playIcon, playLabel := icons.Play, m.PreviewMediaPlay()
-			if ms.playing() {
-				playIcon, playLabel = icons.Pause, m.PreviewMediaPause()
-			}
-			kit.PanelHeaderIconButton(key+"-play", playLabel, playLabel, playIcon, p, ms.onToggle)
+	mediaToggleBtn := func(btnKey string, labelFn func() string, iconFn func() *ui.SVG, onClick func()) {
+		btn := ui.ButtonBase().Key(btnKey).Style(
+			s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+			theme.StyleOf(pal, func(cp theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cp.RSM), s.Background(s.Transparent), s.TextColor(cp.Icon),
+					s.Hover(s.Background(cp.CardHover), s.TextColor(cp.Ink)),
+					s.Pressed(s.Background(cp.Elevated), s.TextColor(cp.Ink)),
+					theme.HoverAttr(cp.Animating),
+				)
+			}),
+		).Label(labelFn).Tooltip(labelFn)
+		btn.Children(func() {
+			ui.Icon(iconFn).Style(s.Width(13), s.Height(13), s.NoShrink(true))
 		})
+		btn.OnClick(onClick)
+	}
+
+	ui.Row().Key(key).Style(
+		s.NoShrink(true), s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(pal, func(cp theme.Palette) s.Attr {
+			return s.Of(s.Background(cp.Card), s.BorderColor(cp.LineSoft))
+		}),
+	).Children(func() {
+		mediaToggleBtn(key+"-play", func() string {
+			m := locales.In(cur.Locale())
+			if playingMemo.Get() {
+				return m.PreviewMediaPause()
+			}
+			return m.PreviewMediaPlay()
+		}, func() *ui.SVG {
+			if playingMemo.Get() {
+				return icons.Pause
+			}
+			return icons.Play
+		}, ms.onToggle)
+
 		ui.Text(func() string { return formatMediaDuration(ms.pos()) }).Style(
-			s.FontSize(11), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.NoShrink(true),
+			s.FontSize(11), s.FontFeatures("tnum"), s.NoShrink(true),
+			s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })),
 		)
 		ui.Box().Style(s.Grow(1), s.MinWidth(40)).Children(func() {
-			ui.Dynamic(func() {
-				maxSec := durSecMemo.Get()
-				form.Slider(p, form.SliderSpec{
+			ui.DynamicOn(durSecMemo.Get, func(maxSec float64) {
+				form.Slider(form.SliderSpec{
 					Key:   key + "-seek",
-					Label: m.MediaSeekSliderLabel(),
+					Label: locales.In(cur.Locale()).MediaSeekSliderLabel(),
 					Value: seekSig,
 					Min:   0,
 					Max:   maxSec,
@@ -243,19 +279,30 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec, p theme.Pal
 			})
 		})
 		ui.Text(func() string { return formatMediaDuration(ms.dur()) }).Style(
-			s.FontSize(11), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.NoShrink(true),
+			s.FontSize(11), s.FontFeatures("tnum"), s.NoShrink(true),
+			s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })),
 		)
-		ui.Dynamic(func() {
-			muteIcon, muteLabel := icons.Volume2, m.PreviewMediaMute()
-			if ms.muted() {
-				muteIcon, muteLabel = icons.VolumeX, m.PreviewMediaUnmute()
+
+		mediaToggleBtn(key+"-mute", func() string {
+			m := locales.In(cur.Locale())
+			if mutedMemo.Get() {
+				return m.PreviewMediaUnmute()
 			}
-			kit.PanelHeaderIconButton(key+"-mute", muteLabel, muteLabel, muteIcon, p, ms.onMute)
-		})
+			return m.PreviewMediaMute()
+		}, func() *ui.SVG {
+			if mutedMemo.Get() {
+				return icons.VolumeX
+			}
+			return icons.Volume2
+		}, ms.onMute)
+
+		speedTipFn := func() string { return locales.In(cur.Locale()).PreviewMediaSpeed() }
 		rateBtn := ui.ButtonBase().Key(key+"-rate").Style(
-			s.Height(24), s.Padding(0, 6), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-		).Label(m.PreviewMediaSpeed()).Tooltip(m.PreviewMediaSpeed())
+			s.Height(24), s.Padding(0, 6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+			theme.StyleOf(pal, func(cp theme.Palette) s.Attr {
+				return s.Of(s.Radius(cp.RSM), s.Background(s.Transparent), s.Hover(s.Background(cp.CardHover)), theme.HoverAttr(cp.Animating))
+			}),
+		).Label(speedTipFn).Tooltip(speedTipFn)
 		rateBtn.Children(func() {
 			ui.Text(func() string {
 				r := ms.rate()
@@ -263,7 +310,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec, p theme.Pal
 					r = 1
 				}
 				return strconv.FormatFloat(r, 'f', -1, 64) + "x"
-			}).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(p.InkMuted))
+			}).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
 		})
 		rateBtn.OnClick(func() {
 			r := ms.rate()
@@ -276,82 +323,57 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec, p theme.Pal
 			}
 			ms.onRate(next)
 		})
-		ui.Dynamic(func() {
-			kit.IconButton(p, kit.IconButtonSpec{
-				Key:      key + "-loop",
-				Icon:     icons.Repeat,
-				Label:    m.PreviewMediaLoop(),
-				Tooltip:  m.PreviewMediaLoop(),
-				Size:     24,
-				IconSize: 13,
-				Radius:   p.RSM,
-				Active:   ms.loop(),
-				OnClick:  ms.onLoop,
-			})
+
+		loopLabelFn := func() string { return locales.In(cur.Locale()).PreviewMediaLoop() }
+		kit.IconButton(kit.IconButtonSpec{
+			Key:         key + "-loop",
+			Icon:        icons.Repeat,
+			LabelFunc:   loopLabelFn,
+			TooltipFunc: loopLabelFn,
+			Size:        24,
+			IconSize:    13,
+			Radius:      pal.Peek().RSM,
+			ActiveFunc:  loopMemo.Get,
+			OnClick:     ms.onLoop,
 		})
 	})
 }
 
-func (a *view) buildMediaFallbackPane(tab *state.PanelTab, st *state.PreviewPanelState, ic *ui.SVG, p theme.Palette) {
+func (a *view) buildMediaFallbackPane(tab *state.PanelTab, st *state.PreviewPanelState, ic *ui.SVG) {
 	m := locales.In(ui.Current().Locale())
-	kit.PanelPlaceholder(p, kit.PlaceholderSpec{
-		Key:      fmt.Sprintf("prev-media-fb-%d", tab.Id),
-		Icon:     ic,
-		Title:    filepath.Base(st.Path),
-		Subtitle: m.PreviewMediaUnsupported(),
-		Actions: func() {
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				kit.PanelActionButton(fmt.Sprintf("prev-mf-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
-					if err := mygo.Shell.OpenPath(st.Path); err != nil {
-						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-					}
-				})
-				kit.PanelActionButton(fmt.Sprintf("prev-mf-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
-					mygo.Shell.ShowItemInFolder(st.Path)
-				})
-			})
-		},
+	kit.PanelPlaceholder(kit.PlaceholderSpec{
+		Key: fmt.Sprintf("prev-media-fb-%d", tab.Id), Icon: ic, Title: filepath.Base(st.Path), Subtitle: m.PreviewMediaUnsupported(),
+		Actions: func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tab.Id), st.Path, false, nil) },
 	})
 }
 
-func (a *view) buildPDFPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildPDFPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
+	c, pal := ui.Current(), theme.Reader()
 	a.ensurePDFWebView(st)
 	if st.PdfWebView != nil && !st.PdfWebView.IsDestroyed() {
-		ui.WebView(st.PdfWebView).Key(fmt.Sprintf("prev-pdf-wv-%d", tab.Id)).Style(
-			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-		)
+		ui.WebView(st.PdfWebView).Key(fmt.Sprintf("prev-pdf-wv-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 		return
 	}
-	layout.NativeScroll(p, fmt.Sprintf("prev-pdf-scroll-%d", tab.Id), nil, layout.NativeScrollOptions{
-		Reduced:     a.ReduceMotion(),
-		TopInset:    6,
-		BottomInset: 6,
+	layout.NativeScroll(fmt.Sprintf("prev-pdf-scroll-%d", tab.Id), nil, layout.NativeScrollOptions{
+		ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 6, BottomInset: 6,
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(16), s.Gap(12)).Children(func() {
 			if st.Bitmap != nil {
 				ui.Box().Style(
-					s.Width(s.Fill), s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.LineSoft),
-					s.Background(p.Card), s.Padding(8), s.Align(s.Center), s.Justify(s.Center),
+					s.Width(s.Fill), s.BorderWidth(1), s.Padding(8), s.Align(s.Center), s.Justify(s.Center),
+					theme.StyleOf(pal, func(cp theme.Palette) s.Attr {
+						return s.Of(s.Radius(cp.RBtn), s.BorderColor(cp.LineSoft), s.Background(cp.Card))
+					}),
 				).Children(func() {
 					ui.Image(st.Bitmap).Fit(ui.Contain).Style(s.MaxWidth(s.Percent(100)))
 				})
-				ui.Text(m.PreviewPdfFirstPageNote()).Style(s.FontSize(12), s.TextColor(p.InkFaint))
+				ui.Text(func() string { return locales.In(c.Locale()).PreviewPdfFirstPageNote() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
 			} else {
-				ui.Icon(icons.FileText).Style(s.Width(32), s.Height(32), s.TextColor(p.InkFaint))
-				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(p.Ink))
-				ui.Text(m.PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes))).Style(s.FontSize(12.5), s.TextColor(p.InkMuted))
+				ui.Icon(icons.FileText).Style(s.Width(32), s.Height(32), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
+				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.Ink })))
+				ui.Text(func() string { return locales.In(c.Locale()).PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes)) }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
 			}
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				kit.PanelActionButton(fmt.Sprintf("prev-pdf-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
-					if err := mygo.Shell.OpenPath(st.Path); err != nil {
-						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-					}
-				})
-				kit.PanelActionButton(fmt.Sprintf("prev-pdf-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
-					mygo.Shell.ShowItemInFolder(st.Path)
-				})
-			})
+			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-pdf-%d", tab.Id), st.Path, false, nil)
 		})
 	})
 }

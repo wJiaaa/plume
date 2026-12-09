@@ -95,7 +95,8 @@ func CollapsibleBlock[V ui.BoolValue](key string, open V, reduced bool, body fun
 // 消除收起中段透明度提前清零导致的空白残影空洞，并在裁切底边叠加柔化渐隐防止文字横向硬腰斩；
 // 收起途中阻断内部输入（对齐 inert），返回响应式当前露出高度 Reader 供调用方补偿滚动锚点。
 func Collapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Reader[float32] {
-	return CollapseDynamic(key, open, func() bool { return reduced }, fn)
+	themeReduced := theme.Reduced()
+	return CollapseDynamic(key, open, func() bool { return reduced || themeReduced() }, fn)
 }
 
 // CollapseDynamic 与 Collapse 行为一致，但通过 reducedFn 实时感知「减弱动态效果」热切换而不重建子树。
@@ -106,8 +107,9 @@ func CollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, 
 // CollapseDynamicWithFadeBg 与 CollapseDynamic 行为一致，并在 surfaceBg 非透明时用其作为裁切底边柔化渐隐色，
 // 避免毛玻璃/抬升浮卡（p.Float）折叠途中误叠全局背景色（p.Shell）产生暗边色差。
 func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn func() bool, surfaceBg s.Color, fn func()) ui.Reader[float32] {
-	if reducedFn == nil {
-		reducedFn = func() bool { return false }
+	themeReduced := theme.Reduced()
+	effReduced := func() bool {
+		return (reducedFn != nil && reducedFn()) || themeReduced()
 	}
 	isOpen, staticOpen, isStatic := boolValueReader(open)
 	if isStatic {
@@ -131,17 +133,20 @@ func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn fun
 		Duration:  collapseDuration,
 		Ease:      theme.EasePlumeOut,
 		NonMotion: true,
-	}, reducedFn)
+	}, effReduced)
 
 	mounted := ui.NewMemo(func() bool {
 		return isOpen() || grow.Get() > 0
 	})
 
-	var clipSize ui.Reader[ui.Size]
+	heightSig := ui.NewSignal(float32(0))
 	ui.Show(mounted, func() {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
-		clipSize = clip.Size()
-		ui.OnCleanup(func() { clipSize = nil })
+		clipSize := clip.Size()
+		ui.Watch(func() float32 { return clipSize.Get().Height }, func(h, _ float32) {
+			heightSig.Set(h)
+		})
+		ui.OnCleanup(func() { heightSig.Set(0) })
 
 		var bodySize ui.Reader[ui.Size]
 		clip.Children(func() {
@@ -194,12 +199,7 @@ func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn fun
 		}))
 	})
 
-	return ui.NewMemo(func() float32 {
-		if !mounted.Get() || clipSize == nil {
-			return 0
-		}
-		return clipSize.Get().Height
-	})
+	return heightSig
 }
 
 // Spring 是一个临界阻尼弹簧的位置和速度（每毫秒），由 AdvanceSpring 推进。行露出和对话贴底追赶共用。
@@ -247,7 +247,7 @@ func mountRevealClip(key string, viewSig *ui.Signal[revealFrameState], fn func()
 // RevealRows 使用双级串联临界阻尼弹簧实现连续新增行的顺滑露出（位置、速度与加速度全程连续）。
 func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func()) {
 	readCount, _, isStatic := intValueReader(rowCount)
-	if isStatic || reduced {
+	if isStatic || reduced || theme.Peek().Reduced {
 		ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 			inner := ui.Column().Key(key+"-inner").Style(s.Width(s.Fill), s.NoShrink(true))
 			if fn != nil {
@@ -329,7 +329,7 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 // RevealEntrance 为实时新挂载的流式块（如正文后紧接插入的新工具组）提供首帧 0 高起步的双级临界阻尼弹簧高度缓释，
 // 消除新行首帧硬撑高度触发 ui.List.FollowEnd 单帧硬拉跳屏；历史加载或减弱动效时零开销直接满高。
 func RevealEntrance(key string, live, reduced bool, fn func()) {
-	if !live || reduced {
+	if !live || reduced || theme.Peek().Reduced {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
 		if fn != nil {
 			clip.Children(fn)

@@ -21,29 +21,29 @@ type blockKey struct {
 }
 
 type blockRow struct {
-	key                                blockKey
-	i, pass, end, line                 int
-	top, alpha, width                  *ui.Signal[float32]
-	rev                                uint32
-	imageRev, linkIconRev, resolveRev  uint64
-	resolveScope                       string
-	base                               spanStyle
-	built, hasPtr                      bool
-	para                               para
-	pieces                             *ui.Signal[[]*pieceRow]
-	plain, label, text                 *ui.Signal[string]
-	textEl, el                         ui.Element
-	ptrX, ptrY                         float32
-	kids                               *ui.Signal[[]*blockRow]
-	kidMap                             map[blockKey]*blockRow
-	number, ver                        *ui.Signal[int]
-	task                               *ui.Signal[parser.Task]
-	listOrderedStart, listOrderedCount int
-	listOrderedMarker                  byte
-	code                               *codeState
-	tab                                *tableState
-	imgs                               *ui.Signal[[]imageRef]
-	seen                               [4]int
+	key                                         blockKey
+	i, pass, end, line                          int
+	top, alpha, width                           *ui.Signal[float32]
+	rev                                         uint32
+	imageRev, linkIconRev, resolveRev, themeRev uint64
+	resolveScope                                string
+	base                                        spanStyle
+	built, hasPtr, moveHooked                   bool
+	para                                        para
+	pieces                                      *ui.Signal[[]*pieceRow]
+	plain, label, text                          *ui.Signal[string]
+	textEl, el                                  ui.Element
+	ptrX, ptrY, linkLineH                       float32
+	kids                                        *ui.Signal[[]*blockRow]
+	kidMap                                      map[blockKey]*blockRow
+	number, ver                                 *ui.Signal[int]
+	task                                        *ui.Signal[parser.Task]
+	listOrderedStart, listOrderedCount          int
+	listOrderedMarker                           byte
+	code                                        *codeState
+	tab                                         *tableState
+	imgs                                        *ui.Signal[[]imageRef]
+	seen                                        [4]int
 }
 
 func newRow(k blockKey) *blockRow {
@@ -261,9 +261,7 @@ func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	case parser.List:
 		st.syncList(r, j, listDepth, base)
 	case parser.Table:
-		if !st.matchesBlockHook(parser.Table) {
-			st.syncTable(r, j, base)
-		}
+		st.syncTable(r, j, base)
 	case parser.FootnoteDefinition:
 		st.syncKids(r, j, false, 0, base)
 	}
@@ -296,9 +294,6 @@ func (st *viewState) blockHook(c *ui.Context, r *blockRow) {
 			made := false
 			ui.Untrack(func() struct{} { made = st.o.Block(st.doc, r.i); return struct{}{} })
 			if !made {
-				if r.key.kind == parser.Table && r.tab == nil {
-					st.syncTable(r, r.i, spanStyle{})
-				}
 				st.content(c, r)
 			}
 		})
@@ -317,7 +312,7 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 	case parser.Heading:
 		st.heading(r)
 	case parser.ThematicBreak:
-		ui.Box().Style(style.Height(0.5), style.Background(th.Rule), style.AlignSelf(style.Stretch))
+		ui.Box().Style(style.Height(0.5), style.Background(st.themeColor(func(t *Theme) style.Color { return t.Rule })), style.AlignSelf(style.Stretch))
 	case parser.CodeBlock:
 		st.codeBlock(r)
 	case parser.HTMLBlock:
@@ -325,7 +320,7 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 			ui.Dynamic(func() { st.making(r, func() { st.o.HTML(r.text.Get()) }) })
 			return
 		}
-		st.note(ui.Text(r.text).Style(style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(th.Muted), style.LetterSpacing(0)), r, nil, 0)
+		st.note(ui.Text(r.text).Style(style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.LetterSpacing(0)), r, nil, 0)
 	case parser.MathBlock:
 		st.mathBlock(c, r)
 	case parser.Quote:
@@ -334,8 +329,8 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 			return
 		}
 		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
-			ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(th.QuoteBar), style.NoShrink(true))
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 0, th.Em(0.85)), style.TextColor(th.QuoteText)).Children(func() { st.blocks(c, r) })
+			ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(st.themeColor(func(t *Theme) style.Color { return t.QuoteBar })), style.NoShrink(true))
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 0, th.Em(0.85)), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.QuoteText }))).Children(func() { st.blocks(c, r) })
 		})
 	case parser.List:
 		st.list(c, r)
@@ -345,13 +340,15 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 }
 
 func (st *viewState) heading(r *blockRow) {
-	th, h := &st.th, st.th.Headings[r.key.level-1]
+	lvl := r.key.level - 1
+	th, h := &st.th, st.th.Headings[lvl]
+	colFn := st.themeColor(func(t *Theme) style.Color { return t.Headings[lvl].Color })
 	if r.key.listDepth > 0 {
-		st.text(r, style.Of(style.FontWeight(style.Weight(600)), style.TextColor(h.Color))).Role(ui.RoleHeading).Level(r.key.level)
+		st.text(r, style.Of(style.FontWeight(style.Weight(600)), style.TextColor(colFn))).Role(ui.RoleHeading).Level(r.key.level)
 		return
 	}
 	size := th.Em(h.Size)
-	s := style.Of(style.FontSize(size), style.FontWeight(style.Weight(h.Weight)), style.TextColor(h.Color),
+	s := style.Of(style.FontSize(size), style.FontWeight(style.Weight(h.Weight)), style.TextColor(colFn),
 		optAttr(h.LineHeight != 0, style.LineHeight(h.LineHeight)), optAttr(h.LetterSpacing != 0, style.LetterSpacing(size*h.LetterSpacing)))
 	if !h.Rule {
 		st.text(r, s).Role(ui.RoleHeading).Level(r.key.level)
@@ -359,7 +356,7 @@ func (st *viewState) heading(r *blockRow) {
 	}
 	ui.Column().Style(style.Gap(th.Em(0.3))).Children(func() {
 		st.text(r, s).Role(ui.RoleHeading).Level(r.key.level)
-		ui.Box().Style(style.Height(1), style.Background(th.Rule))
+		ui.Box().Style(style.Height(1), style.Background(st.themeColor(func(t *Theme) style.Color { return t.Rule })))
 	})
 }
 
@@ -373,7 +370,7 @@ func (st *viewState) mathBlock(c *ui.Context, r *blockRow) {
 	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		st.note(ui.Text(r.text).Style(
-			style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(th.Muted), style.LetterSpacing(0), style.NoWrap(true),
+			style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.LetterSpacing(0), style.NoWrap(true),
 			ui.LivePose(func() style.Transform { return style.Transform{X: -overX.Get()} }),
 		), r, nil, 0)
 	})
@@ -381,14 +378,16 @@ func (st *viewState) mathBlock(c *ui.Context, r *blockRow) {
 
 func (st *viewState) alert(c *ui.Context, r *blockRow) {
 	th, a := &st.th, r.key.alert
-	color := th.Text
-	if a >= 1 && int(a) <= len(th.Alerts) {
-		color = th.Alerts[a-1]
-	}
+	colFn := st.themeColor(func(t *Theme) style.Color {
+		if a >= 1 && int(a) <= len(t.Alerts) {
+			return t.Alerts[a-1]
+		}
+		return t.Text
+	})
 	ui.Row().Style(style.Align(style.Stretch)).Children(func() {
-		ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(color), style.NoShrink(true))
+		ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(colFn), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 0, th.Em(0.85))).Children(func() {
-			ui.Row().Style(style.Align(style.Center), style.Gap(th.Em(0.5)), style.TextColor(color), style.Padding(0, 0, th.Em(th.ItemSpacing*2), 0)).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(th.Em(0.5)), style.TextColor(colFn), style.Padding(0, 0, th.Em(th.ItemSpacing*2), 0)).Children(func() {
 				if icon := alertIcon(a); icon != nil {
 					ui.Icon(icon)
 				}

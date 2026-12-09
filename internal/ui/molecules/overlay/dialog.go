@@ -31,6 +31,8 @@ type ModalDialogSpec struct {
 	BlockCloseFunc  func() bool // 可选动态阻断关闭回调（如子浮层打开期间为 true）
 	BlockEscape     bool
 	BlockEscapeFunc func() bool // 可选动态阻断 Escape 关闭回调（如输入框聚焦时先退焦）
+	OnEscape        func() bool // 可选 Escape 拦截回调（返回 true 表示已消费，如输入框退焦；false 则继续走默认关闭）
+	ReducedFn       func() bool // 可选动态 ReduceMotion 读取器（未提供时自动跟随窗口主题绑定）
 	OnClose         func()
 	Body            func()
 }
@@ -73,7 +75,7 @@ type ConfirmDialogSpec struct {
 // ModalDialog 渲染带半透明暗幕的居中模态卡片，支持暗幕按下与 Escape 关闭。
 // 动效与交互对齐旧版 Plume Overlay：200ms EasePlumeOut 原地 0.98→1 缩放淡入、120ms EasePlumeIn 原地淡出，
 // 零纵向位移与零元素级缩放（规避大屏 CPU ClipMask），整屏暗幕拦截点击穿透并遵循应用内三态 ReduceMotion。
-func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
+func ModalDialog(spec ModalDialogSpec) {
 	c := ui.Current()
 	winSize := c.Size()
 	minW := spec.MinWidth
@@ -85,8 +87,16 @@ func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
 		targetW = 400
 	}
 
-	scrimAlpha := theme.Lerp(0.40, 0.50, p.DarkMix)
-	backdropAttr := theme.DialogBackdropAttr(p.Reduced)
+	pal := theme.Reader()
+	readReduced := func() bool {
+		if spec.ReducedFn != nil {
+			return spec.ReducedFn()
+		}
+		return pal.Get().Reduced
+	}
+	backdropAttr := s.Dynamic(func() s.Attr {
+		return theme.DialogBackdropAttr(readReduced())
+	})
 
 	backdropKey := spec.BackdropKey
 	if backdropKey == "" {
@@ -107,7 +117,9 @@ func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
 		backdrop := ui.Box().Key(backdropKey).Style(
 			s.Position(s.Absolute),
 			s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Background(s.RGBA(0, 0, 0, scrimAlpha)),
+			s.Background(func() s.Color {
+				return s.RGBA(0, 0, 0, theme.Lerp(0.40, 0.50, pal.Get().DarkMix))
+			}),
 			backdropAttr,
 		)
 		backdrop.OnPress(func(down bool) {
@@ -131,7 +143,6 @@ func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
 			s.Align(s.Center), s.Justify(s.Center),
 			backdropAttr,
 		).PassThrough(true)
-
 		host.Children(func() {
 			card := ui.Column().Key(spec.DialogKey).Style(
 				s.Width(func() s.Length {
@@ -140,17 +151,20 @@ func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
 				s.MaxHeight(func() s.Length {
 					return s.Px(max(float32(200), winSize.Get().Height-32))
 				}),
-				s.Radius(p.RDialog),
-				s.Background(p.Float),
+				s.Radius(func() float32 { return pal.Get().RDialog }),
+				s.Background(func() s.Color { return pal.Get().Float }),
 				s.BorderWidth(1),
-				s.BorderColor(p.LineFloat),
+				s.BorderColor(func() s.Color { return pal.Get().LineFloat }),
 				s.Overflow(s.Clip),
-				theme.DialogShadowAttr(p.DarkMix),
+				s.Dynamic(func() s.Attr { return theme.DialogShadowAttr(pal.Get().DarkMix) }),
 			).Modal().Role(ui.RoleDialog).Label(spec.Label)
 
-			theme.AttachDialogEnterScale(card, p.Reduced)
-			// BlockEscape 仅阻止 Escape 快捷键关闭（供输入框 FocusBind 先退焦），绝不阻止点击暗幕关闭。
+			theme.AttachDialogEnterScale(card, ui.Untrack(readReduced))
+			// 统一在此处承接弹窗内 Escape：先交由 OnEscape 处理（如输入框退焦），未消费再按阻断条件关闭弹窗。
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
+				if spec.OnEscape != nil && spec.OnEscape() {
+					return
+				}
 				if !isCloseBlocked() && !isEscapeBlocked() && spec.OnClose != nil {
 					spec.OnClose()
 				}
@@ -163,7 +177,7 @@ func ModalDialog(p theme.Palette, spec ModalDialogSpec) {
 }
 
 // ConfirmDialog 渲染标准确认弹窗，取消按钮居左、确认按钮固定居右。
-func ConfirmDialog(p theme.Palette, spec ConfirmDialogSpec) {
+func ConfirmDialog(spec ConfirmDialogSpec) {
 	label := spec.Label
 	if label == "" {
 		label = spec.Title
@@ -189,7 +203,7 @@ func ConfirmDialog(p theme.Palette, spec ConfirmDialogSpec) {
 		gap = theme.Space12
 	}
 
-	ModalDialog(p, ModalDialogSpec{
+	ModalDialog(ModalDialogSpec{
 		BackdropKey:    spec.BackdropKey,
 		DialogKey:      spec.DialogKey,
 		Label:          label,
@@ -200,47 +214,52 @@ func ConfirmDialog(p theme.Palette, spec ConfirmDialogSpec) {
 		BlockCloseFunc: spec.BlockCloseFunc,
 		OnClose:        spec.OnCancel,
 		Body: func() {
+			r := theme.Reader()
+			inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+			mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(gap)).Children(func() {
 				if spec.Icon != nil {
 					iconSize := spec.IconSize
 					if iconSize <= 0 {
 						iconSize = 18
 					}
-					iconColor := spec.IconColor
-					if !iconColor.IsSet() || iconColor.A == 0 {
-						iconColor = p.Danger
-					}
+					iconColorFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+						if spec.IconColor.IsSet() && spec.IconColor.A > 0 {
+							return spec.IconColor
+						}
+						return cur.Danger
+					})
 					rowGap := theme.Space8
 					if iconSize >= 20 {
 						rowGap = theme.Space10
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
-						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColor), s.NoShrink(true))
-						ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColorFn), s.NoShrink(true))
+						ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
 					})
 				} else {
-					ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+					ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
 				}
 				if spec.Detail != "" {
-					ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(p.InkMuted))
+					ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(mutedCol))
 				}
 				if spec.Body != nil {
 					spec.Body()
 				}
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				DialogActionButton(p, spec.CancelKey, cancelLabel, DialogToneSecondary, spec.CancelDisabled, spec.OnCancel)
+				DialogActionButton(spec.CancelKey, cancelLabel, DialogToneSecondary, spec.CancelDisabled, spec.OnCancel)
 				if spec.AlternateLabel != "" {
-					DialogActionButton(p, spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
+					DialogActionButton(spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
 				}
-				DialogActionButton(p, spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)
+				DialogActionButton(spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)
 			})
 		},
 	})
 }
 
 // DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮。
-func DialogActionButton(p theme.Palette, key, label string, tone DialogActionTone, disabled bool, onClick func()) {
+func DialogActionButton(key, label string, tone DialogActionTone, disabled bool, onClick func()) {
 	btnTone := action.ToneSecondary
 	switch tone {
 	case DialogTonePrimary:
@@ -248,7 +267,7 @@ func DialogActionButton(p theme.Palette, key, label string, tone DialogActionTon
 	case DialogToneDanger:
 		btnTone = action.ToneDanger
 	}
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:      key,
 		Label:    label,
 		Tone:     btnTone,

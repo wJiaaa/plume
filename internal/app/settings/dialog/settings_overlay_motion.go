@@ -28,37 +28,6 @@ const (
 // settingsPrewarmDelay 让预热避开启动期的加载帧，又早于用户通常第一次打开设置的时机。
 const settingsPrewarmDelay = 3 * time.Second
 
-type settingsNavMetrics struct {
-	compact bool
-	tight   bool
-}
-
-func computeSettingsNavMetrics(winW float32) settingsNavMetrics {
-	return settingsNavMetrics{
-		compact: winW > 0 && winW < kit.CompactWindowWidth,
-		tight:   winW > 0 && winW < 960,
-	}
-}
-
-func settingsDialogBounds(winW, winH float32) (w, h float32) {
-	margin := float32(64)
-	switch {
-	case winW < 520:
-		margin = 16
-	case winW < 960:
-		margin = 24
-	}
-	w = min(winW-margin, float32(1280))
-	if minW := min(winW, float32(360)); w < minW {
-		w = minW
-	}
-	h = min(winH*0.85, float32(872))
-	if h < 400 {
-		h = max(winH-32, min(winH, float32(320)))
-	}
-	return w, h
-}
-
 // useSettingsPrewarm 在关闭态延迟触发一次不可见的单帧预挂载，提前热身文本排版与字形缓存；
 // 用户提前打开设置或作用域清理时立即取消定时器；若外部静默改写了 SettingsOpen 却未发信号，触发 onLateOpen 补齐同步。
 func useSettingsPrewarm(openReader func() bool, doneFlag *bool, onLateOpen func()) ui.Reader[bool] {
@@ -184,8 +153,11 @@ func (a *view) findExternalSettingsNavEntry(m locales.Messages, pluginID string)
 	return stateplugins.SettingsNavEntry{}, false
 }
 
-func (a *view) buildSettingsNav(p theme.Palette, winSize ui.Reader[ui.Size], reduced bool) {
+func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size], reducedFn func() bool) {
 	c := ui.Current()
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	type navKey struct {
 		metrics  settingsNavMetrics
 		loc      string
@@ -222,12 +194,16 @@ func (a *view) buildSettingsNav(p theme.Palette, winSize ui.Reader[ui.Size], red
 			}
 			hovered := ui.NewSignal(false)
 			attrs := []s.Attr{
-				s.Height(theme.HeightForm), s.Width(s.Fill), s.Radius(p.RBtn), s.Overflow(s.Clip),
+				s.Height(theme.HeightForm), s.Width(s.Fill), s.Overflow(s.Clip),
 				s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-				s.Hover(s.Background(p.CardHover)),
-				s.When(isSel, s.Background(p.CardHover)),
-				s.Pressed(s.Background(p.Elevated)),
-				theme.HoverAttr(p.Animating),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)),
+						s.When(isSel, s.Background(cur.CardHover)),
+						s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating),
+					)
+				}),
+				s.Dynamic(func() s.Attr { return theme.PressMotionAttr(reducedFn()) }),
 			}
 			if nk.metrics.compact {
 				attrs = append(attrs, s.Align(s.Center), s.Justify(s.Center))
@@ -242,20 +218,26 @@ func (a *view) buildSettingsNav(p theme.Palette, winSize ui.Reader[ui.Size], red
 			if nk.metrics.compact || nk.metrics.tight {
 				btn.Tooltip(label)
 			}
-			theme.ApplyPressMotion(btn, reduced)
-			btn.Children(func() {
-				iconCol := p.Icon
-				if ui.Untrack(isSel) {
-					iconCol = p.Ink
+			iconColor := func() s.Color {
+				cur := r.Get()
+				if isSel() {
+					return cur.Ink
 				}
+				return cur.Icon
+			}
+			btn.Children(func() {
 				if nk.metrics.compact {
-					kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, iconCol, hovered, reduced)
+					ui.Box().Style(s.TextColor(iconColor), s.NoShrink(true)).Children(func() {
+						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered, false)
+					})
 					return
 				}
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, iconCol, hovered, reduced)
+					ui.Box().Style(s.TextColor(iconColor), s.NoShrink(true)).Children(func() {
+						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered, false)
+					})
 					ui.Text(label).Style(
-						s.FontSize(nk.fontSize), s.TextColor(p.Ink),
+						s.FontSize(nk.fontSize), s.TextColor(ink),
 						s.FontWeight(theme.WeightRegular), s.When(isSel, s.FontWeight(theme.WeightMedium)),
 						s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
@@ -273,11 +255,13 @@ func (a *view) buildSettingsNav(p theme.Palette, winSize ui.Reader[ui.Size], red
 			})
 		}
 		ui.Column().Key("settings-nav").Style(
-			s.Width(navWidth), s.NoShrink(true), s.Height(s.Fill),
-			s.Background(p.Sidebar), s.BorderWidth(0, 1, 0, 0), s.BorderColor(p.Line),
+			s.Width(navWidth), s.NoShrink(true), s.Height(s.Fill), s.BorderWidth(0, 1, 0, 0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.Line))
+			}),
 		).Children(func() {
-			anim.NativeScroll(p, "settings-nav-scroll", nil, anim.NativeScrollOptions{
-				Reduced: reduced, TopInset: 4, BottomInset: 4,
+			anim.NativeScroll("settings-nav-scroll", nil, anim.NativeScrollOptions{
+				ReducedFn: reducedFn, TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Style(s.Padding(padTop, padX, theme.Space16, padX), s.Gap(theme.Space8)).Children(func() {
 					for _, group := range SettingsNavGroups {
@@ -285,7 +269,7 @@ func (a *view) buildSettingsNav(p theme.Palette, winSize ui.Reader[ui.Size], red
 							if !nk.metrics.compact {
 								ui.Text(group.Title(m)).Style(
 									s.FontSize(nk.fontSize-2), s.FontWeight(theme.WeightRegular),
-									s.LineHeight(1.45), s.TextColor(p.InkMuted), s.Padding(theme.Space12, 0, theme.Space6, 0),
+									s.LineHeight(1.45), s.TextColor(inkMuted), s.Padding(theme.Space12, 0, theme.Space6, 0),
 								)
 							}
 							for _, item := range group.Items {

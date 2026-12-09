@@ -18,7 +18,6 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -147,24 +146,38 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 			HasContent: true,
 			Running:    targetPR.Checks == forge.CheckPending,
 			Attention:  attention,
-			Render: func(pal theme.Palette) {
+			Render: func() {
+				c, r := ui.Current(), theme.Reader()
+				checkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return checkStateColor(cur, targetPR.Checks) })
 				row := ui.ButtonBase().Key("env-pr-row-"+targetPR.Key()).Style(
-					s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8),
-					s.Radius(pal.RSM), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
+					s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Cursor(s.CursorPointer),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RSM), s.Background(s.Transparent), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+					}),
 				).Label(fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title))
-				pal.Hover(row)
 				row.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-						ui.Icon(icons.GitPullRequestArrow).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent), s.NoShrink(true))
+						ui.Icon(icons.GitPullRequestArrow).Style(
+							s.Width(13), s.Height(13), s.NoShrink(true),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+						)
 						ui.Text(fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title)).Style(
 							s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-							s.TextColor(pal.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
-						feedback.StatusDot(6, checkStateColor(pal, targetPR.Checks), targetPR.Checks == forge.CheckNone)
-						ui.Text(checkLabel).Style(
-							s.FontSize(11), s.TextColor(checkStateColor(pal, targetPR.Checks)),
-							s.SingleLine(true), s.NoShrink(true),
+						ui.Box().Style(
+							s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								col := checkStateColor(cur, targetPR.Checks)
+								if targetPR.Checks == forge.CheckNone {
+									return s.Of(s.BorderWidth(1.2), s.BorderColor(col))
+								}
+								return s.Background(col)
+							}),
+						)
+						ui.Text(func() string { return envCheckLabel(locales.In(c.Locale()), targetPR.Checks) }).Style(
+							s.FontSize(11), s.TextColor(checkCol), s.SingleLine(true), s.NoShrink(true),
 						)
 					})
 				})
@@ -242,6 +255,63 @@ func checkStateColor(pal theme.Palette, st forge.CheckState) s.Color {
 	default:
 		return pal.InkFaint
 	}
+}
+
+func prCheckItemLook(pal theme.Palette, m locales.Messages, st forge.CheckState) (*ui.SVG, s.Color, string) {
+	switch st {
+	case forge.CheckSuccess:
+		return icons.Check, pal.Ok, m.PrCheckPassed()
+	case forge.CheckFailure:
+		return icons.Close, pal.Danger, m.PrCheckFailed()
+	default:
+		return icons.CircleDashed, pal.InkFaint, m.PrCheckPending()
+	}
+}
+
+func prChecksSummaryText(pal theme.Palette, m locales.Messages, agg forge.CheckState, checks []forge.CheckItem) (string, s.Color) {
+	if len(checks) == 0 {
+		switch agg {
+		case forge.CheckFailure:
+			return m.PrEnvCheckFailure(), pal.Danger
+		case forge.CheckSuccess:
+			return m.PrEnvCheckSuccess(), pal.Ok
+		case forge.CheckPending:
+			return m.PrEnvCheckPending(), pal.InkFaint
+		default:
+			return m.PrNoChecks(), pal.InkFaint
+		}
+	}
+	failed, pending := 0, 0
+	for _, ch := range checks {
+		if ch.Conclusion == forge.CheckFailure {
+			failed++
+		} else if ch.Conclusion == forge.CheckPending {
+			pending++
+		}
+	}
+	if failed > 0 {
+		return m.PrChecksFailedSummary(failed, len(checks)), pal.Danger
+	}
+	if pending > 0 {
+		return m.PrChecksRunningSummary(pending, len(checks)), pal.InkFaint
+	}
+	return m.PrChecksPassedSummary(len(checks)), pal.Ok
+}
+
+func prMergeStatusLabel(m locales.Messages, pr forge.PRSummary) string {
+	switch strings.ToUpper(pr.State) {
+	case "MERGED":
+		return m.PrStateMerged()
+	case "CLOSED":
+		return m.PrStateClosed()
+	}
+	if pr.Draft {
+		return m.PrStateDraft()
+	}
+	if strings.EqualFold(pr.Mergeable, "CONFLICTING") {
+		return m.PrStateConflicted()
+	}
+	return m.PrStateReviewable()
 }
 
 // ListStartPanePRs 返回缓存的拉取请求列表（优先匹配当前工作区仓库），零同步网络/磁盘阻塞。

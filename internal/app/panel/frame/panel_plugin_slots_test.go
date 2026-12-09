@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubStagePlugin struct {
@@ -30,7 +29,7 @@ func (p *stubStagePlugin) Deactivate(context.Context) error        { return nil 
 func (p *stubStagePlugin) IsStageActive() bool                     { return p.active }
 func (p *stubStagePlugin) ActiveSessionID() string                 { return "" }
 func (p *stubStagePlugin) VisibleSessionIDs() []string             { return nil }
-func (p *stubStagePlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubStagePlugin) BuildStageBody(float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return p.active
 }
 

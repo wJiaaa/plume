@@ -11,13 +11,12 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 封装开始页所需的最小跨大域回调，由 internal/app/shell 统一装配。
 type Host struct {
 	SetGlobalShortcutsSuspended func(suspended bool)
-	BuildWindowsCaptionButtons  func(p theme.Palette, height float32)
+	BuildWindowsCaptionButtons  func(height float32)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -76,7 +75,7 @@ func IsActive(a *state.App, st *State) bool {
 }
 
 // BuildOnboardingLayer 在主窗口最顶层渲染极简液态玻璃开始页与全屏波面转场。
-func BuildOnboardingLayer(a *state.App, h *Host, st *State, p theme.Palette) {
+func BuildOnboardingLayer(a *state.App, h *Host, st *State) {
 	if a == nil || st == nil {
 		return
 	}
@@ -85,6 +84,6 @@ func BuildOnboardingLayer(a *state.App, h *Host, st *State, p theme.Palette) {
 		a.Signals.Watch(kit.DomainOverlays)
 		return IsActive(a, st)
 	}, func() {
-		(&view{App: a, host: host, st: st}).buildRoot(p)
+		(&view{App: a, host: host, st: st}).buildRoot()
 	})
 }

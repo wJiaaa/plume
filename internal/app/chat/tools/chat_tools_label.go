@@ -221,19 +221,11 @@ func (l ToolCallLabel) plainText() string {
 	return strings.Join(parts, " ")
 }
 
-func toolDisplayName(name string) string {
-	return toolDisplayNameFor(locales.In(i18n.Locale()), name)
-}
-
-func toolGroupHeadline(calls []*state.ToolCallEntry, running bool) string {
-	return toolGroupHeadlineWithThoughts(calls, 0, false)
-}
-
-// toolGroupHeadlineWithThoughts 对齐旧 Plume call-words.ts 的 summarizeCalls：
-// 按种类计数，文件类按路径去重，失败附注（N 个失败），夹带思考附注「思考 N 次」；不再硬拼「正在」前缀。
-// thoughtFirst：这一段从推理开头，「思考 N 次」排在最前——先有的那半句不被后来的挤开。
-func toolGroupHeadlineWithThoughts(calls []*state.ToolCallEntry, thoughts int, thoughtFirst bool) string {
-	return ToolGroupHeadlineWithThoughtsFor(locales.In(i18n.Locale()), calls, thoughts, thoughtFirst)
+var fixedToolDisplayNames = map[string]string{
+	"read_main_chat": "翻看主会话", "control_main": "控制主会话", "send_to_session": "发给其他会话",
+	"spawn_session": "建议新会话", "hand_off_to_session": "移交给新会话", "dismiss_task": "撤回建议",
+	"archive_session": "归档会话", "stop_subagent": "停止子任务", "yield": "提交结果", "bg_delivery": "后台命令结束",
+	"guardian_review": "自动审批审查",
 }
 
 func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCallEntry, thoughts int, thoughtFirst bool) string {

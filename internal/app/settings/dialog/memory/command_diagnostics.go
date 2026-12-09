@@ -5,6 +5,7 @@ package memory
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,9 +28,17 @@ type commandDiagSnapshot struct {
 	dirExists []bool
 }
 
+func sameCommandDiagSnapshot(a, b commandDiagSnapshot) bool {
+	return slices.Equal(a.sources, b.sources) &&
+		slices.Equal(a.dirExists, b.dirExists) &&
+		slices.Equal(a.result.Items, b.result.Items) &&
+		slices.Equal(a.result.Shadows, b.result.Shadows) &&
+		slices.Equal(a.result.Diagnostics, b.result.Diagnostics)
+}
+
 // BuildCommandDiagnosticsSection 渲染可嵌入「设置 › 命令」页的轻量只读诊断区块。
 // 通过组件级信号、TTL 定时刷新与可选工作区监听避免高频重扫。
-func BuildCommandDiagnosticsSection(p theme.Palette, host CommandDiagnosticsHost) {
+func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 	c := ui.Current()
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
@@ -80,7 +89,7 @@ func BuildCommandDiagnosticsSection(p theme.Palette, host CommandDiagnosticsHost
 	}
 
 	initWS := ui.Untrack(readWS)
-	snapSig := ui.NewSignalFunc(scanOnce(initWS), nil)
+	snapSig := ui.NewSignalFunc(scanOnce(initWS), sameCommandDiagSnapshot)
 
 	var cancelTTL func()
 	var scheduleTTL func()
@@ -117,13 +126,16 @@ func BuildCommandDiagnosticsSection(p theme.Palette, host CommandDiagnosticsHost
 		})
 	}
 
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key("cmd-diag-section").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space8)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(lbl.CmdDiagTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-				ui.Text(lbl.CmdDiagSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Text(lbl.CmdDiagTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(lbl.CmdDiagSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "cmd-diag-refresh-btn",
 				Icon:     ic.Refresh,
 				Label:    lbl.Refresh + "命令诊断",
@@ -145,10 +157,10 @@ func BuildCommandDiagnosticsSection(p theme.Palette, host CommandDiagnosticsHost
 					builtins = append(builtins, item)
 				}
 			}
-			buildCommandSourcesCard(p, snap.sources, snap.dirExists, host.OnOpenDir, lbl, ic)
-			buildCommandShadowsCard(p, snap.result.Shadows, lbl)
-			buildCommandErrorsCard(p, snap.result.Diagnostics, lbl)
-			buildCommandBuiltinsCard(p, builtins, lbl, ic)
+			buildCommandSourcesCard(r, snap.sources, snap.dirExists, host.OnOpenDir, lbl, ic)
+			buildCommandShadowsCard(r, snap.result.Shadows, lbl)
+			buildCommandErrorsCard(r, snap.result.Diagnostics, lbl)
+			buildCommandBuiltinsCard(r, builtins, lbl, ic)
 		})
 	})
 }
@@ -161,33 +173,43 @@ func probeCommandDirs(sources []commands.Source) []bool {
 	return flags
 }
 
-func buildCommandSourcesCard(p theme.Palette, sources []commands.Source, existsFlags []bool, onOpenDir func(string), lbl Labels, ic Icons) {
-	ui.Column().Key("cmd-diag-sources-card").Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-	).Children(func() {
+func diagCardStyle(r ui.Reader[theme.Palette]) s.Attr {
+	return s.Of(
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
+	)
+}
+
+func buildCommandSourcesCard(r ui.Reader[theme.Palette], sources []commands.Source, existsFlags []bool, onOpenDir func(string), lbl Labels, ic Icons) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+	ui.Column().Key("cmd-diag-sources-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdSourcesTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-			ui.Text(strconv.Itoa(len(sources))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+			ui.Text(lbl.CmdSourcesTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(strconv.Itoa(len(sources))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		for idx, src := range sources {
 			dir := src.Dir
 			exists := idx < len(existsFlags) && existsFlags[idx]
 			row := ui.Row().Key(fmt.Sprintf("cmd-diag-src-%d", idx)).Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
-				s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			)
 			row.Children(func() {
-				display.Badge(p, display.BadgeSpec{Text: fmt.Sprintf("#%d", idx+1), Tone: display.BadgeInfo})
-				display.Badge(p, display.BadgeSpec{Text: sourceOriginBadge(src.Scope, src.Origin), Tone: display.BadgeNeutral})
-				ui.Text(dir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+				display.Badge(display.BadgeSpec{Text: fmt.Sprintf("#%d", idx+1), Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: sourceOriginBadge(src.Scope, src.Origin), Tone: display.BadgeNeutral})
+				ui.Text(dir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 				if exists {
-					display.Badge(p, display.BadgeSpec{Text: lbl.CmdDirExistsBadge, Tone: display.BadgeSuccess, Dot: true})
+					display.Badge(display.BadgeSpec{Text: lbl.CmdDirExistsBadge, Tone: display.BadgeSuccess, Dot: true})
 				} else {
-					display.Badge(p, display.BadgeSpec{Text: lbl.CmdDirMissingBadge, Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{Text: lbl.CmdDirMissingBadge, Tone: display.BadgeNeutral})
 				}
 				if onOpenDir != nil {
-					action.IconButton(p, action.IconSpec{
+					action.IconButton(action.IconSpec{
 						Key:      fmt.Sprintf("cmd-diag-open-src-%d", idx),
 						Icon:     ic.FolderOpen,
 						Label:    "打开目录 " + dir,
@@ -202,95 +224,98 @@ func buildCommandSourcesCard(p theme.Palette, sources []commands.Source, existsF
 	})
 }
 
-func buildCommandShadowsCard(p theme.Palette, shadows []skills.CommandShadow, lbl Labels) {
-	ui.Column().Key("cmd-diag-shadows-card").Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-	).Children(func() {
+func buildCommandShadowsCard(r ui.Reader[theme.Palette], shadows []skills.CommandShadow, lbl Labels) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+	ui.Column().Key("cmd-diag-shadows-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdShadowsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-			ui.Text(strconv.Itoa(len(shadows))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+			ui.Text(lbl.CmdShadowsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(strconv.Itoa(len(shadows))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		if len(shadows) == 0 {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Text(lbl.CmdShadowsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(lbl.CmdShadowsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			return
 		}
 		for idx, sh := range shadows {
 			ui.Column().Key(fmt.Sprintf("cmd-diag-shadow-%d", idx)).Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.Gap(2),
-				s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-					ui.Text("/"+sh.Name).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-					display.Badge(p, display.BadgeSpec{Text: "胜出：" + sh.WinnerSource, Tone: display.BadgeWarning})
+					ui.Text("/"+sh.Name).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					display.Badge(display.BadgeSpec{Text: "胜出：" + sh.WinnerSource, Tone: display.BadgeWarning})
 				})
-				ui.Textf("被遮蔽：%s", sh.ShadowedPath).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Textf("被遮蔽：%s", sh.ShadowedPath).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		}
 	})
 }
 
-func buildCommandErrorsCard(p theme.Palette, diags []commands.Diagnostic, lbl Labels) {
-	ui.Column().Key("cmd-diag-errors-card").Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-	).Children(func() {
+func buildCommandErrorsCard(r ui.Reader[theme.Palette], diags []commands.Diagnostic, lbl Labels) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+	ui.Column().Key("cmd-diag-errors-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdErrorsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-			ui.Text(strconv.Itoa(len(diags))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+			ui.Text(lbl.CmdErrorsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(strconv.Itoa(len(diags))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		if len(diags) == 0 {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Text(lbl.CmdErrorsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(lbl.CmdErrorsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			return
 		}
 		for idx, d := range diags {
 			ui.Column().Key(fmt.Sprintf("cmd-diag-err-%d", idx)).Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.Gap(2),
-				s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-					display.Badge(p, display.BadgeSpec{Text: diagnosticKindLabel(d.Problem), Tone: diagnosticTone(d.Problem)})
-					ui.Text(d.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)))
+					display.Badge(display.BadgeSpec{Text: diagnosticKindLabel(d.Problem), Tone: diagnosticTone(d.Problem)})
+					ui.Text(d.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)))
 				})
 				if strings.TrimSpace(d.Detail) != "" {
-					ui.Text(d.Detail).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted))
+					ui.Text(d.Detail).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
 				}
 			})
 		}
 	})
 }
 
-func buildCommandBuiltinsCard(p theme.Palette, builtins []skills.CommandItem, lbl Labels, ic Icons) {
-	ui.Column().Key("cmd-diag-builtins-card").Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-	).Children(func() {
+func buildCommandBuiltinsCard(r ui.Reader[theme.Palette], builtins []skills.CommandItem, lbl Labels, ic Icons) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+	ui.Column().Key("cmd-diag-builtins-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdBuiltinsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-			ui.Text(strconv.Itoa(len(builtins))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+			ui.Text(lbl.CmdBuiltinsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(strconv.Itoa(len(builtins))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		for _, item := range builtins {
 			ui.Row().Key("cmd-diag-builtin-"+item.Name).Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
-				s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			).Children(func() {
-				ui.Icon(ic.Terminal).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
+				ui.Icon(ic.Terminal).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-						ui.Text("/"+item.Name).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true))
+						ui.Text("/"+item.Name).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 						if item.ArgumentHint != "" {
-							ui.Text(item.ArgumentHint).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
+							ui.Text(item.ArgumentHint).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 						}
 					})
 					if item.Description != "" {
-						ui.Text(item.Description).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(item.Description).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
 					}
 				})
-				display.Badge(p, display.BadgeSpec{Text: lbl.CmdReadOnlyBadge, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: lbl.CmdReadOnlyBadge, Tone: display.BadgeNeutral})
 			})
 		}
 	})

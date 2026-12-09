@@ -80,13 +80,15 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	host := &Host{
-		BuildComposer: func(_ theme.Palette, _ bool) {
+		BuildComposer: func(_ bool) {
 			ui.Box().Key("test-composer").Style(s.Width(s.Fill), s.Height(80)).Label("test-composer-box")
 		},
 	}
 
 	tester := ui.NewTester(func() {
-		BuildWelcome(app, host, p)
+		theme.With(p, func() {
+			BuildWelcome(app, host)
+		})
 	}, 900, 680)
 
 	// 1. 未就绪态：留 1 行空占位防输入框跳动，同时触发 RefreshWelcomeLine。
@@ -143,7 +145,7 @@ func TestWelcomeFirstFrameComposerDoesNotCollapse(t *testing.T) {
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	var paintedYs []float32
 	host := &Host{
-		BuildComposer: func(_ theme.Palette, _ bool) {
+		BuildComposer: func(_ bool) {
 			box := ui.Box().Key("test-composer").Style(s.Width(s.Fill), s.Height(86))
 			box.DrawOver(func(_ *ui.Painter, r ui.Rect) {
 				paintedYs = append(paintedYs, r.Y)
@@ -152,7 +154,9 @@ func TestWelcomeFirstFrameComposerDoesNotCollapse(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		BuildWelcome(app, host, p)
+		theme.With(p, func() {
+			BuildWelcome(app, host)
+		})
 	}, 900, 680)
 	tester.Frame()
 

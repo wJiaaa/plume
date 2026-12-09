@@ -38,8 +38,8 @@ type TableMeasureCache struct {
 }
 
 type tableRuntimeKey struct {
-	opts  *markdown.Options
-	start int
+	tableKey string
+	docOpts  *markdown.Options
 }
 
 type tableRuntimeState struct {
@@ -55,11 +55,17 @@ var (
 	tableRuntimeCount atomic.Int32
 )
 
-func lookupTableRuntime(opts *markdown.Options, start int) *tableRuntimeState {
-	if opts == nil {
+// lookupTableRuntime 按 (paneID, sessionID, msgID, start) 严格隔离表格测量与横向滚动状态，
+// 杜绝同窗格多条消息共享 *ui.ScrollState 互相劫持横向滚动；文档预览（msgID<=0）附加 opts 指针隔离。
+func lookupTableRuntime(tableKey string, msgID int, opts *markdown.Options) *tableRuntimeState {
+	var docOpts *markdown.Options
+	if msgID <= 0 {
+		docOpts = opts
+	}
+	if tableKey == "" && docOpts == nil {
 		return &tableRuntimeState{scroll: ui.NewScrollState()}
 	}
-	key := tableRuntimeKey{opts: opts, start: start}
+	key := tableRuntimeKey{tableKey: tableKey, docOpts: docOpts}
 	if raw, ok := tableRuntimeMap.Load(key); ok {
 		return raw.(*tableRuntimeState)
 	}
@@ -136,7 +142,7 @@ func (a *view) measureMarkdownTableFor(
 		}
 		k := 0
 		for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-			w := markdown.MeasureCell(cell, rb.Header)
+			w := ui.Untrack(func() float32 { return markdown.MeasureCell(cell, rb.Header) })
 			mc.cellsFlat[base+k] = cell
 			mc.ColWidths[k] = max(mc.ColWidths[k], w+2*padX+2)
 			k++

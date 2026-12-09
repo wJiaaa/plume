@@ -2604,5 +2604,10 @@
   "railMeterRefreshItem": "Refresh %s",
   "railMeterOpenSettings": "Open plugin settings",
   "railMeterClickOpenSettings": "Click to open plugin settings",
-  "railMeterMetricFallback": "Metric"
+  "railMeterMetricFallback": "Metric",
+  "sidebarNavHome": "Home",
+  "sidebarNavHomeDesc": "Return to chat",
+  "sidebarNavHomeTooltip": "Home · Return to chat",
+  "sidebarNavMarketplace": "Marketplace",
+  "sidebarNavMarketplaceDesc": "Skills, connectors, and plugins"
 }

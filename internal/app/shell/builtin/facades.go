@@ -9,7 +9,6 @@ import (
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/ui/tokens/theme"
 )
 
 func enabledPlugin[T any](a *state.App, id string) (T, bool) {
@@ -132,7 +131,7 @@ func RestoreSessionWorktreeIfNeeded(a *state.App, sessionID string) (string, err
 }
 
 // BuildComposerChips 按确定性顺序渲染所有已启用 ComposerChipContributor 在输入框工具区贡献的状态小签。
-func BuildComposerChips(a *state.App, pal theme.Palette, sessionID string) {
+func BuildComposerChips(a *state.App, sessionID string) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
@@ -140,13 +139,13 @@ func BuildComposerChips(a *state.App, pal theme.Palette, sessionID string) {
 		if contrib == nil {
 			continue
 		}
-		contrib.BuildComposerChips(pal, sessionID)
+		contrib.BuildComposerChips(sessionID)
 	}
 }
 
 // BuildWorktreeComposerBar 在工作区栏渲染输入框扩展状态签（保持既有签名兼容，底层路由至标准 ComposerChipContributor 槽位）。
-func BuildWorktreeComposerBar(a *state.App, pal theme.Palette, sessionID string) {
-	BuildComposerChips(a, pal, sessionID)
+func BuildWorktreeComposerBar(a *state.App, sessionID string) {
+	BuildComposerChips(a, sessionID)
 }
 
 // SessionHasWorktree 报告指定会话是否存在活跃工作树记录（不含建树失败记录），供工作区栏互斥隐藏分支签。

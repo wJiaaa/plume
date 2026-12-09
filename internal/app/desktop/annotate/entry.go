@@ -7,7 +7,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义看图器标注模态浮层所需的最小跨大域回调契约，并持有主线程独占的当前标注会话（零锁、零全局 map）。
@@ -96,6 +95,6 @@ func CommitSaveAs(a *state.App, h *Host, m locales.Messages) error {
 }
 
 // BuildOverlay 渲染全屏深色标注模态浮层（严禁同时检查 PressedOutside 与 backdrop.Pressed）。
-func BuildOverlay(a *state.App, h *Host, p theme.Palette) {
-	buildOverlay(a, h, p)
+func BuildOverlay(a *state.App, h *Host) {
+	buildOverlay(a, h)
 }

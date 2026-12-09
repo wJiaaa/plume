@@ -249,12 +249,18 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		o = &defaultOptions
 	}
 	ch := prep.chunks[chunkIdx]
+	initTh := o.Theme
+	if o.ThemeFunc != nil {
+		if live := ui.Untrack(o.ThemeFunc); live != nil {
+			initTh = live
+		}
+	}
 	st := &viewState{
 		c:          c,
 		o:          o,
 		doc:        prep.doc,
 		ext:        prep.ext,
-		th:         resolve(o.Theme, DefaultTheme(ui.Untrack(c.Theme))),
+		th:         resolve(initTh, DefaultTheme(ui.Untrack(c.Theme))),
 		docVersion: 1,
 		lastRaw:    prep.src,
 		notes:      prep.notes,
@@ -262,7 +268,8 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		footnotes:  newRow(blockKey{kind: parser.Root}),
 		revealed:   ui.NewSignal(true),
 		tick:       ui.NewSignal(0).OwnedWrite(),
-		imgTick:    ui.NewSignal(o.imageRevision.Load()),
+		imgTick:    ui.NewSignal(o.ImageRevision()),
+		themeTick:  ui.NewSignal[uint64](0),
 	}
 	st.reveal.SnapTo(prep.src)
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th
@@ -270,6 +277,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	st.mountRoot(c, root)
 	st.mountChildren(c, root)
 	st.followResolvers()
+	st.bindThemeUpdates()
 
 	hasImages := chunkContainsImages(prep.doc, ch.BlockIndices)
 	ui.Watch(func() chunkInput {

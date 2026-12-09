@@ -47,8 +47,8 @@ type configurableTestPlugin struct {
 	testPlugin
 }
 
-func (p *configurableTestPlugin) BuildSettingsBody(pal theme.Palette, _ locales.Messages) {
-	ui.Text(p.settingsText).Key("stub-settings-body-"+p.manifest.ID).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+func (p *configurableTestPlugin) BuildSettingsBody(_ locales.Messages) {
+	ui.Text(p.settingsText).Key("stub-settings-body-"+p.manifest.ID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 }
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
@@ -171,12 +171,12 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 			pref.SetPluginEnabled(pluginID, enabled)
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, p theme.Palette, msg locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string, msg locales.Messages) bool {
 			sc := reg.SettingsContributorFor(pluginID)
 			if sc == nil {
 				return false
 			}
-			sc.BuildSettingsBody(p, msg)
+			sc.BuildSettingsBody(msg)
 			return true
 		},
 		OnOpenDetail: func(pluginID string) {
@@ -190,8 +190,10 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.DynamicOn(dark.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
-			ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(p, m, st, host)
+			theme.With(p, func() {
+				ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildPage(m, st, host)
+				})
 			})
 		})
 	}, 760, 860)
@@ -413,16 +415,18 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 			toggledVal = enabled
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, pal theme.Palette, _ locales.Messages) bool {
-			ui.Text("外部插件内联设置表单").Key("ext-settings-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+			ui.Text("外部插件内联设置表单").Key("ext-settings-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
 		},
 	}
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildPage(p, m, st, host)
+		theme.With(p, func() {
+			ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildPage(m, st, host)
+			})
 		})
 	}, 780, 960)
 
@@ -493,7 +497,9 @@ func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
 	}
 	tester := ui.NewTester(func() {
 		p := theme.Compute(true, s.Hex("#3B82F6"), 0)
-		BuildPage(p, m, st, host)
+		theme.With(p, func() {
+			BuildPage(m, st, host)
+		})
 	}, 720, 600)
 
 	tester.Frame()
@@ -572,8 +578,8 @@ func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
 				}},
 			}}
 		},
-		BuildSettingsBody: func(pluginID string, pal theme.Palette, _ locales.Messages) bool {
-			ui.Text("Codex 插件配置区").Key("codex-cfg-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+			ui.Text("Codex 插件配置区").Key("codex-cfg-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
 		},
 	}
@@ -581,8 +587,10 @@ func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.DynamicOn(dark.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
-			ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(p, m, st, host)
+			theme.With(p, func() {
+				ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildPage(m, st, host)
+				})
 			})
 		})
 	}, 780, 860)

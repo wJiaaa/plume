@@ -33,15 +33,15 @@ func (s *slideStubSidebarPlugin) HasRailPageSidebar(pageID string) bool {
 	return pageID == s.sidebarPageID
 }
 
-func (sb *slideStubSidebarPlugin) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
+func (sb *slideStubSidebarPlugin) BuildRailPageSidebar(_ locales.Messages, req state.PageSidebarReq) {
 	ui.Column().Key(req.KeyPrefix+"slide-stub-"+sb.sidebarPageID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(8, 10), s.Gap(6)).Children(func() {
-		ui.Text(sb.headerText).Style(s.FontSize(13), s.TextColor(p.Ink))
+		ui.Text(sb.headerText).Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
 		btn := ui.ButtonBase().Key(req.KeyPrefix+"slide-stub-btn-"+sb.sidebarPageID).Style(
-			s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+			s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Radius(theme.Peek().RBtn), s.Cursor(s.CursorPointer),
 		).Label(sb.actionLabel)
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-				ui.Text(sb.actionLabel).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
+				ui.Text(sb.actionLabel).Style(s.FontSize(13), s.TextColor(theme.Peek().Ink), s.SingleLine(true))
 			})
 		})
 		btn.OnClick(func() { sb.clicked++ })
@@ -110,9 +110,11 @@ func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = reduced
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, sidebarW, 1, 40)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+				BuildSidebar(a, h, sidebarW, 1, 40)
+			})
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
@@ -414,8 +416,10 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	permTester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
 	drawerTester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebarDrawer(fx.app, fx.host, p, 40)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			BuildSidebarDrawer(fx.app, fx.host, 40)
+		})
 	}, 520, 560)
 	drawerTester.SetLocale("zh-Hans")
 	t.Cleanup(func() { drawerTester.SetLocale("") })

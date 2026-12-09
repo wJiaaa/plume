@@ -94,8 +94,8 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildTasksPanel(p, st, host)
-		BuildTasksOverlays(p, st, host)
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
 	}, 520, 720)
 
 	// 1. 首帧打开面板：按需触发一次端口发现，展示整秒计时 1m05s 与端口签 127.0.0.1:5173。

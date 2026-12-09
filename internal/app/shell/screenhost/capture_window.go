@@ -308,6 +308,7 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 		if sess.revealedSig != nil {
 			sess.revealedSig.Set(true)
 		}
+		sess.bump()
 		if sh, ok := win.(interface{ Show() }); ok {
 			sh.Show()
 		}
@@ -318,9 +319,6 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 					sb.SetBounds(targetBounds)
 				}
 			}
-		}
-		if inv, ok := win.(interface{ Invalidate() }); ok {
-			inv.Invalidate()
 		}
 	})
 }

@@ -233,73 +233,103 @@ func HasBodyContent(t domain.TaskRecord) bool {
 }
 
 // BuildActivityCard 渲染外部引擎原生子智能体的只读执行过程卡片（动态引擎名称/图标 + 模型标签 + 实时步骤流）。
-func BuildActivityCard(pal theme.Palette, key string, t domain.TaskRecord, en bool) {
-	BuildActivityCardWithMeta(pal, key, t, en, ResolveMeta(t.Provider))
+func BuildActivityCard(key string, t domain.TaskRecord, en bool) {
+	BuildActivityCardWithMeta(key, t, en, ResolveMeta(t.Provider))
+}
+
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
 }
 
 // BuildActivityCardWithMeta 使用显式注入的 EngineMeta 渲染外部引擎原生子智能体的只读执行过程卡片。
-func BuildActivityCardWithMeta(pal theme.Palette, key string, t domain.TaskRecord, en bool, meta EngineMeta) {
+func BuildActivityCardWithMeta(key string, t domain.TaskRecord, en bool, meta EngineMeta) {
 	if !HasBodyContent(t) {
 		return
 	}
-	title := "执行过程"
-	runningHint := "正在外部引擎中运行…"
-	if en {
-		title = "Activity"
-		runningHint = "Running in external engine…"
-	}
-	var metaParts []string
-	if prov := ProviderLabelWithMeta(t.Provider, meta); prov != "" {
-		metaParts = append(metaParts, prov)
-	}
-	if model := strings.TrimSpace(t.Model); model != "" {
-		metaParts = append(metaParts, model)
-	}
-	if len(t.ActivityLog) > 0 {
-		if en {
-			metaParts = append(metaParts, fmt.Sprintf("%d steps", len(t.ActivityLog)))
-		} else {
-			metaParts = append(metaParts, fmt.Sprintf("%d 条记录", len(t.ActivityLog)))
+	r := theme.Reader()
+	c := currentUIContext()
+	isEn := func() bool {
+		if c != nil {
+			if loc := strings.ToLower(strings.TrimSpace(c.Locale())); loc != "" {
+				return strings.HasPrefix(loc, "en")
+			}
 		}
+		return en
 	}
+	prov := ProviderLabelWithMeta(t.Provider, meta)
+	model := strings.TrimSpace(t.Model)
+	logLen := len(t.ActivityLog)
+	hasMeta := prov != "" || model != "" || logLen > 0
 	cardIcon := IconForName(meta.Icon)
 	if cardIcon == nil {
 		cardIcon = icons.ListTodo
 	}
+	faintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	ui.Column().Key(key).Style(
-		s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card),
-		s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		s.Width(s.Fill), s.BorderWidth(1),
 		s.Padding(theme.Space8, 14, theme.Space10, 14), s.Gap(theme.Space6),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Icon(cardIcon).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			if len(metaParts) > 0 {
-				ui.Text(strings.Join(metaParts, " · ")).Style(
-					s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true),
+			ui.Icon(cardIcon).Style(s.Width(13), s.Height(13), s.TextColor(faintCol), s.NoShrink(true))
+			ui.Text(func() string {
+				if isEn() {
+					return "Activity"
+				}
+				return "执行过程"
+			}).Style(s.FontSize(theme.FontLabel), s.TextColor(faintCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			if hasMeta {
+				ui.Text(func() string {
+					var metaParts []string
+					if prov != "" {
+						metaParts = append(metaParts, prov)
+					}
+					if model != "" {
+						metaParts = append(metaParts, model)
+					}
+					if logLen > 0 {
+						if isEn() {
+							metaParts = append(metaParts, fmt.Sprintf("%d steps", logLen))
+						} else {
+							metaParts = append(metaParts, fmt.Sprintf("%d 条记录", logLen))
+						}
+					}
+					return strings.Join(metaParts, " · ")
+				}).Style(
+					s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true),
 				)
 			}
 		})
 
 		cur := strings.TrimSpace(t.CurrentActivity)
 		if len(t.ActivityLog) == 0 && cur == "" && t.State.IsActive() {
-			ui.Text(runningHint).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
+			ui.Text(func() string {
+				if isEn() {
+					return "Running in external engine…"
+				}
+				return "正在外部引擎中运行…"
+			}).Style(s.FontSize(theme.FontLabel), s.TextColor(mutedCol), s.SingleLine(true))
 			return
 		}
 		if len(t.ActivityLog) > 0 {
 			ui.Column().Key(key+"-lines").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 				for i, line := range t.ActivityLog {
-					col := pal.InkMuted
+					col := mutedCol
 					if t.State.IsActive() && i == len(t.ActivityLog)-1 && cur == "" {
-						col = pal.Ink
+						col = inkCol
 					}
 					ui.Text(line).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(col)).Selectable()
 				}
 			})
 		}
 		if cur != "" && (len(t.ActivityLog) == 0 || t.ActivityLog[len(t.ActivityLog)-1] != cur) {
-			ui.Text(cur).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(pal.Ink)).Selectable()
+			ui.Text(cur).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(inkCol)).Selectable()
 		}
 	})
 }

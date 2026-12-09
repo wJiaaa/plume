@@ -323,10 +323,14 @@ func queueItemToPendingAttachments(item session.QueueItem) []state.PendingAttach
 // --- SettingsContributor ---
 
 // BuildSettingsBody 在「设置 › 插件 › 侧边聊天」中渲染关标签确认开关与快捷入口说明。
-func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
-	tr := msgFor(m)
+func (p *Plugin) BuildSettingsBody(m locales.Messages) {
+	r := theme.Reader()
+	readTr := readSideMessages(currentUIContext(), m)
 	confirmSig := ui.NewSignal(p.prefs.confirmCloseEnabled())
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	faintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key("sidechat-settings").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		// 1. 关闭标签前确认开关。
@@ -334,44 +338,49 @@ func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(tr.SettingsConfirmCloseLabel()).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+				ui.Text(func() string { return readTr().SettingsConfirmCloseLabel() }).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
 				)
-				ui.Text(tr.SettingsConfirmCloseHint()).Style(
-					s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint),
+				ui.Text(func() string { return readTr().SettingsConfirmCloseHint() }).Style(
+					s.FontSize(theme.FontLabel), s.TextColor(faintCol),
 				)
 			})
-			form.Switch(pal, "sidechat-settings-confirm-sw", tr.SettingsConfirmCloseLabel(), confirmSig, reduced, func(on bool) {
+			sw := form.Switch("sidechat-settings-confirm-sw", ui.Untrack(readTr).SettingsConfirmCloseLabel(), confirmSig, appReduced, func(on bool) {
 				v := on
 				p.prefs.ConfirmCloseTab = &v
 				p.savePrefs()
 			})
+			sw.Label(func() string { return readTr().SettingsConfirmCloseLabel() })
 		})
 
 		// 2. 快捷键提示。
 		ui.Row().Key("sidechat-settings-shortcuts").Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true),
-			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
-			ui.Text(tr.SettingsShortcutsLabel()).Style(
-				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkMuted),
+			ui.Text(func() string { return readTr().SettingsShortcutsLabel() }).Style(
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(mutedCol),
 			)
-			buildKeycapHint(pal, tr.SettingsShortcutPanel(), sideChatShortcutLabel())
-			buildKeycapHint(pal, tr.SettingsShortcutBtw(), "/btw")
+			buildKeycapHint(r, func() string { return readTr().SettingsShortcutPanel() }, sideChatShortcutLabel())
+			buildKeycapHint(r, func() string { return readTr().SettingsShortcutBtw() }, "/btw")
 		})
 	})
 }
 
-func buildKeycapHint(pal theme.Palette, label, keys string) {
+func buildKeycapHint(r ui.Reader[theme.Palette], labelFn func() string, keys string) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
+		ui.Text(labelFn).Style(s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
 		ui.Box().Style(
-			s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Radius(pal.RXS),
-			s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+			s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.BorderWidth(1),
 			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RXS), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
 			ui.Text(keys).Style(
-				s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(pal.Ink), s.SingleLine(true),
+				s.Font("monospace"), s.FontSize(theme.FontMicro),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
 			)
 		})
 	})

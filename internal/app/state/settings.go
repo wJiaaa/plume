@@ -171,14 +171,16 @@ type LegacyImportModalState struct {
 }
 
 type ProviderDeleteConfirmState struct {
-	ProviderID   string
-	ProviderName string
-	ModelCount   int
+	ProviderID, ProviderName string
+	ModelCount               int
 }
-
 type ModelDeleteConfirmState struct {
 	ProviderID string
 	ModelIDs   []string
+}
+type StoragePurgeConfirmState struct {
+	Days       int
+	Start, End string
 }
 
 // settingsModelsState 保存模型设置页选中供应商、表单草稿、异步测速/拉取态与子弹窗状态。
@@ -207,6 +209,7 @@ type SettingsModelsState struct {
 	TestingModels       map[string]bool
 	ModelTestResults    map[string]llm.ProviderTestResult
 	ActiveTests         any // 惰性持有 settings/providers 的运行态连接探测句柄与耗时信息
+	TestElapsedTick     *ui.Signal[uint64]
 	FetchingProviders   map[string]bool
 	FetchError          string
 
@@ -239,6 +242,12 @@ func (s *SettingsModelsState) SyncEditorDraft(p *llm.ProviderConfig) {
 		return
 	}
 	s.DraftForID, s.DraftName, s.DraftBaseURL, s.DraftAPIKey, s.ShowAPIKey = p.ID, p.Name, p.BaseURL, "", false
+}
+func (s *SettingsModelsState) EnsureTestElapsedTick() *ui.Signal[uint64] {
+	if s.TestElapsedTick == nil {
+		s.TestElapsedTick = ui.NewSignal(uint64(0))
+	}
+	return s.TestElapsedTick
 }
 func (s *SettingsModelsState) OpenAddModal() {
 	s.AddModal = &ProviderAddModalState{Api: llm.APIOpenAIChat, AutoFetch: true}
@@ -335,17 +344,10 @@ type ProjectLayerCard struct {
 }
 
 type ProjectLayersState struct {
-	Loaded  bool
-	Loading bool
-	Gen     int
-	Sig     uint64
-	Items   []ProjectLayerCard
-}
-
-type StoragePurgeConfirmState struct {
-	Days  int
-	Start string
-	End   string
+	Loaded, Loading bool
+	Gen             int
+	Sig             uint64
+	Items           []ProjectLayerCard
 }
 
 // SettingsNavItem 与 SettingsNavGroup 定义设置侧栏及命令面板共享的静态导航分组元数据。

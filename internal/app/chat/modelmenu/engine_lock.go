@@ -227,11 +227,12 @@ func modelMenuLockNotice(m locales.Messages, lock sessionEngineLock, hiddenCount
 	return ""
 }
 
-func buildModelMenuLockFooter(p theme.Palette, notice string) {
+func buildModelMenuLockFooter(pal ui.Reader[theme.Palette], notice string) {
+	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("model-menu-lock-footer").Style(
 		s.Width(s.Fill), s.Padding(8, 12), s.Gap(6), s.Align(s.Center),
 	).Children(func() {
-		ui.Icon(icons.Lock).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
-		ui.Text(notice).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.Grow(1), s.MinWidth(0))
+		ui.Icon(icons.Lock).Style(s.Width(12), s.Height(12), s.TextColor(inkFaintCol), s.NoShrink(true))
+		ui.Text(notice).Style(s.FontSize(12), s.TextColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
 	})
 }

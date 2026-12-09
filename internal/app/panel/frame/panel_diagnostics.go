@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) openSingletonDiagTab(kind state.PanelTabKind) {
@@ -31,14 +30,12 @@ func (a *view) openSingletonDiagTab(kind state.PanelTabKind) {
 	a.syncPanelPersistence()
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
 }
-
 func (a *view) openTasksPanel(locateJobID string) {
 	if id := strings.TrimSpace(locateJobID); id != "" {
 		a.AgentRuntime.JobsPanel.RequestLocate(id)
 	}
 	a.openSingletonDiagTab(state.PanelTasks)
 }
-
 func (a *view) openTracePanel(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -50,7 +47,6 @@ func (a *view) openTracePanel(sessionID string) {
 	}
 	a.openSingletonDiagTab(state.PanelTrace)
 }
-
 func (a *view) copyDiagText(text string) {
 	if c := currentUIContext(); c != nil {
 		c.WriteClipboard(text)
@@ -58,7 +54,6 @@ func (a *view) copyDiagText(text string) {
 		a.Host.WriteClipboardText(text)
 	}
 }
-
 func (a *view) dispatchDiagUI(fn func()) {
 	if a != nil && a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(fn)
@@ -66,14 +61,23 @@ func (a *view) dispatchDiagUI(fn func()) {
 	}
 	fn()
 }
+func (a *view) livePanelBoundsW() float32 {
+	if a.Panels.PanelHandle.Valid() {
+		if w := a.Panels.PanelHandle.Bounds().W; w > 0 {
+			return w
+		}
+	}
+	return a.Panels.PanelLastBodyW
+}
 
 func (a *view) tasksHost(shown bool) diagpanel.TasksHost {
-	sid, scratchRoot := a.CurrentID, ""
+	scratchRoot := ""
 	if a.RT != nil && a.RT.ScratchMgr != nil {
 		scratchRoot = a.RT.ScratchMgr.Root()
 	}
+	curSID := func() string { return a.CurrentID }
 	listJobs := func() []bgjobs.JobSnapshot {
-		if a.RT != nil && a.RT.BgJobs != nil && sid != "" {
+		if sid := curSID(); a.RT != nil && a.RT.BgJobs != nil && sid != "" {
 			return a.RT.BgJobs.List(sid)
 		}
 		return nil
@@ -82,10 +86,11 @@ func (a *view) tasksHost(shown bool) diagpanel.TasksHost {
 	if a.Host.OpenPathFn != nil {
 		openFile = a.Host.OpenPathFn
 	}
+	sid := curSID()
 	return diagpanel.TasksHost{
-		SessionID: sid, Shown: shown, Reduced: a.ReduceMotion(), ScratchRoot: scratchRoot,
+		SessionID: sid, SessionIDFunc: curSID, Shown: shown, Reduced: a.ReduceMotion(), ScratchRoot: scratchRoot,
 		Jobs: listJobs(), Subagents: a.collectSubagentItems(sid),
-		JobsFunc: listJobs, SubagentsFunc: func() []diagpanel.SubagentItem { return a.collectSubagentItems(sid) },
+		JobsFunc: listJobs, SubagentsFunc: func() []diagpanel.SubagentItem { return a.collectSubagentItems(curSID()) },
 		Revision: a.Signals.Signal(kit.DomainPanel), OnDiscoverEndpoints: a.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
 			if a.RT == nil || a.RT.BgJobs == nil {
@@ -165,20 +170,6 @@ func (a *view) stopSubagentFromTasks(taskID string) error {
 	}
 	a.dispatchDiagUI(func() { a.Signals.Notify(kit.DomainPanel) })
 	return nil
-}
-
-// TriggerEndpointDiscoveryForSession 按需触发指定会话后台任务的端口发现（供环境卡片打开等外部入口一行调用）。
-func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
-	if a == nil || a.RT == nil || a.RT.BgJobs == nil {
-		return
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		sid = a.CurrentID
-	}
-	if sid != "" {
-		(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.BgJobs.List(sid))
-	}
 }
 
 func (a *view) lifeCtx() context.Context {
@@ -322,35 +313,42 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 }
 
 func (a *view) traceHost(shown bool, panelW float32) diagpanel.TraceHost {
-	sid := a.traceSessionID()
+	curSID := func() string { return a.traceSessionID() }
+	sid := curSID()
 	if shown && sid != "" && a.RT != nil && (a.RT.Diagnostics != nil || a.RT.Store != nil) {
 		if cache := a.AgentRuntime.TracePanel.SessionCache(sid); !cache.Loading && cache.Version != a.traceCacheVersion(sid) {
 			a.refreshTraceEntriesAsync(sid)
 		}
 	}
-	title := ""
-	if sid != "" && a.host.SessionTitleByID != nil {
-		title = a.host.SessionTitleByID(sid)
+	titleFor := func(id string) string {
+		if id != "" && a.host.SessionTitleByID != nil {
+			return a.host.SessionTitleByID(id)
+		}
+		return ""
 	}
 	effectiveW := panelW
 	if effectiveW <= 0 {
-		effectiveW = a.Panels.PanelRect.W
+		effectiveW = a.livePanelBoundsW()
 	}
 	cache := a.AgentRuntime.TracePanel.SessionCache(sid)
 	panelWidthFn := func() float32 {
 		if panelW > 0 {
 			return panelW
 		}
-		return a.Panels.PanelRect.W
+		return a.livePanelBoundsW()
 	}
 	return diagpanel.TraceHost{
-		SessionID: sid, SessionTitle: title, PanelWidth: effectiveW, Shown: shown, Reduced: a.ReduceMotion(),
+		SessionID: sid, SessionIDFunc: curSID, SessionTitle: titleFor(sid), SessionTitleFunc: func() string { return titleFor(curSID()) },
+		PanelWidth: effectiveW, Shown: shown, Reduced: a.ReduceMotion(),
 		Entries: cache.Entries, Version: cache.Version, Loading: cache.Loading, LoadError: cache.Error,
-		EntriesFunc:    func() []corediag.Entry { return a.AgentRuntime.TracePanel.SessionCache(sid).Entries },
-		LoadingFunc:    func() bool { return a.AgentRuntime.TracePanel.SessionCache(sid).Loading },
-		LoadErrorFunc:  func() string { return a.AgentRuntime.TracePanel.SessionCache(sid).Error },
+		EntriesFunc:    func() []corediag.Entry { return a.AgentRuntime.TracePanel.SessionCache(curSID()).Entries },
+		LoadingFunc:    func() bool { return a.AgentRuntime.TracePanel.SessionCache(curSID()).Loading },
+		LoadErrorFunc:  func() string { return a.AgentRuntime.TracePanel.SessionCache(curSID()).Error },
 		PanelWidthFunc: panelWidthFn, Revision: a.Signals.Signal(kit.DomainPanel),
 		OnRefresh: func(targetSID string) {
+			if targetSID == "" {
+				targetSID = curSID()
+			}
 			if targetSID != "" {
 				a.AgentRuntime.TracePanel.SessionCache(targetSID).Version = ""
 				a.refreshTraceEntriesAsync(targetSID)
@@ -359,6 +357,9 @@ func (a *view) traceHost(shown bool, panelW float32) diagpanel.TraceHost {
 		OnReadRequest: func(targetSID, requestID string) (*corediag.RequestPayload, error) {
 			if a.RT == nil || a.RT.Diagnostics == nil {
 				return nil, nil
+			}
+			if targetSID == "" {
+				targetSID = curSID()
 			}
 			return a.RT.Diagnostics.ReadRequest(targetSID, requestID)
 		},
@@ -369,29 +370,17 @@ func (a *view) traceHost(shown bool, panelW float32) diagpanel.TraceHost {
 	}
 }
 
-func (a *view) buildTasksPane(p theme.Palette) {
-	diagpanel.BuildTasksPanel(p, &a.AgentRuntime.JobsPanel, a.tasksHost(true))
+func (a *view) buildTasksPane() {
+	diagpanel.BuildTasksPanel(&a.AgentRuntime.JobsPanel, a.tasksHost(true))
 }
-func (a *view) buildTracePane(p theme.Palette, bodyW func() float32) {
+func (a *view) buildTracePane(bodyW func() float32) {
 	w := float32(0)
 	if bodyW != nil {
 		w = ui.Untrack(bodyW)
 	}
 	host := a.traceHost(true, w)
 	if bodyW != nil {
-		host.PanelWidthFunc = func() float32 { return max(bodyW(), a.Panels.PanelRect.W) }
+		host.PanelWidthFunc = func() float32 { return max(bodyW(), a.livePanelBoundsW()) }
 	}
-	diagpanel.BuildTracePanel(p, &a.AgentRuntime.TracePanel, host)
-}
-
-func HasDiagnosticsModalOpen(s *state.App) bool {
-	return s != nil && (s.AgentRuntime.JobsPanel.ConfirmForceKill != nil || s.AgentRuntime.JobsPanel.FullLogDrawerOpen)
-}
-func HasDiagnosticsPopoverOpen(s *state.App) bool {
-	return s != nil && (s.AgentRuntime.TracePanel.FilterMenuOpen || s.AgentRuntime.TracePanel.Export.MenuOpen)
-}
-func (a *view) buildDiagnosticsOverlays(p theme.Palette) {
-	diagpanel.BuildTasksOverlays(p, &a.AgentRuntime.JobsPanel, a.tasksHost(true))
-	diagpanel.BuildTraceOverlays(p, &a.AgentRuntime.TracePanel, a.traceHost(true, 0))
-	a.buildPluginPanelOverlays(p)
+	diagpanel.BuildTracePanel(&a.AgentRuntime.TracePanel, host)
 }

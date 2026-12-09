@@ -71,7 +71,7 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	// 1. 验证 BuildRailPage 不再自绘二级左侧列表栏（零重复搜索框/三态筛选按钮）
 	stageOnly := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(pal.Shell))
-		p.BuildRailPage(pal, msg, domain.RailPageID, 960, 720)
+		p.BuildRailPage(msg, domain.RailPageID, 960, 720)
 	}, 960, 720)
 	stageOnly.Frame()
 	if stageOnly.HasText(msg.PrSearchPlaceholder()) || stageOnly.HasText(msg.PrFilterReviewing()) {
@@ -81,7 +81,7 @@ func TestPRSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	// 2. 单独渲染左侧自定义主侧栏，精确验证三态筛选、分组折叠/展开、悬停外链按钮与搜索过滤
 	sideTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(pal.WindowBg))
-		p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
+		p.BuildRailPageSidebar(msg, stateplugins.PageSidebarReq{
 			PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 		})
 	}, 248, 720)

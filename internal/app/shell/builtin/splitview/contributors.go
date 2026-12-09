@@ -8,13 +8,12 @@ import (
 	"plume/internal/infra/locales"
 	splitdomain "plume/internal/plugin/builtin/splitview"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 // --- SidebarContributor ---
 
 // SessionBadges 返回 nil：对齐 Electron 旧版 Sidebar.tsx，侧栏仅对双屏会话做同等高亮，不叠加「左/右」角标。
-func (p *Plugin) SessionBadges(_ stateplugins.SidebarSessionReq, _ theme.Palette, _ locales.Messages) []stateplugins.SidebarBadge {
+func (p *Plugin) SessionBadges(_ stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarBadge {
 	return nil
 }
 

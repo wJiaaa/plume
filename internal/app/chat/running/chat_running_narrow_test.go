@@ -42,7 +42,7 @@ func TestUI06NarrowRunningRowKeepsPhraseVisibleAndWrapsWithoutClipping(t *testin
 	const narrowW = 280
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(narrowW), s.Padding(8)).Children(func() {
-			BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply, p)
+			BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
 		})
 	}, narrowW, 120)
 	tt.SetLocale("zh-Hans")

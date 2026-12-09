@@ -8,7 +8,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func findMenuItemByLabel(items []*mygo.MenuItem, label string) *mygo.MenuItem {
@@ -54,7 +53,6 @@ type fakeFocusWin struct {
 	onFocusFn     func()
 	onBlurFn      func()
 	updates       int
-	invalidates   int
 }
 
 func (w *fakeFocusWin) IsFocused() bool { return w.nativeFocused }
@@ -69,7 +67,6 @@ func (w *fakeFocusWin) Update(fn func()) {
 		fn()
 	}
 }
-func (w *fakeFocusWin) Invalidate() { w.invalidates++ }
 
 func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 	popoutNotified := 0
@@ -90,7 +87,7 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 		t.Fatal("初始聚焦窗口应返回 true")
 	}
 
-	// 即使系统原生 win.IsFocused() 延迟一帧尚未变成 false，OnBlur 当帧仍必须立刻返回 false 并触发 Invalidate。
+	// 即使系统原生 win.IsFocused() 延迟一帧尚未变成 false，OnBlur 当帧仍必须立刻返回 false 并经 Update 通知弹出窗与浮层域。
 	win.onBlurFn()
 	if a.Host.IsWindowFocused() {
 		t.Fatal("OnBlur 触发后 IsWindowFocused 必须立即返回 false")
@@ -98,8 +95,8 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 	if a.Overlays.ShiftHeld {
 		t.Fatal("OnBlur 触发后应清零 ShiftHeld")
 	}
-	if win.invalidates == 0 || popoutNotified == 0 {
-		t.Fatalf("OnBlur 应立即触发 Invalidate 与弹出窗刷新：inv=%d pop=%d", win.invalidates, popoutNotified)
+	if win.updates == 0 || popoutNotified == 0 {
+		t.Fatalf("OnBlur 应立即触发 Update 与弹出窗刷新：updates=%d pop=%d", win.updates, popoutNotified)
 	}
 
 	// 重新获焦后立即恢复为 true 并通知 OnMainWindowFocused。
@@ -111,13 +108,12 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 
 func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 	a := &state.App{Prefs: state.DefaultPreferences()}
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	minClicks, maxClicks, closeClicks := 0, 0, 0
 	m := locales.In("zh-Hans")
 
 	tester := ui.NewTester(func() {
 		(&view{App: a}).buildWindowsCaptionButtonsContent(
-			p, 38, "testwin", false,
+			38, "testwin", false,
 			func() { minClicks++ },
 			func() { maxClicks++ },
 			func() { closeClicks++ },

@@ -16,7 +16,6 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubPopoutPlugin struct {
@@ -38,7 +37,7 @@ func (p *stubPopoutPlugin) Deactivate(context.Context) error        { return nil
 func (p *stubPopoutPlugin) InterceptClosePanelTab(int, string, func()) bool {
 	return false
 }
-func (p *stubPopoutPlugin) BuildPanelTabOverlay(theme.Palette, locales.Messages) {
+func (p *stubPopoutPlugin) BuildPanelTabOverlay(locales.Messages) {
 	p.overlayBuilt++
 }
 func (p *stubPopoutPlugin) CmdKEntries(string, locales.Messages) []stateplugins.PluginCmdKEntry {
@@ -104,7 +103,7 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.Folder },
 		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "项目文件" },
 		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
-		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ theme.Palette, _ float32) {
+		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 		},
 	}
@@ -150,10 +149,10 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 	}
 	h := &Host{
 		SessionTitleByID: func(string) string { return "独立窗会话" },
-		BuildBackdropLayer: func(_ theme.Palette, scope string) {
+		BuildBackdropLayer: func(scope string) {
 			scopes = append(scopes, scope)
 		},
-		BuildComposerFor: func(_ theme.Palette, _ *state.ChatPane) {
+		BuildComposerFor: func(_ *state.ChatPane) {
 			ui.Box().Key("stub-composer").Style(s.Height(40), s.Width(s.Fill))
 		},
 	}
@@ -200,7 +199,7 @@ func (p *stubPanelSpecPlugin) Deactivate(context.Context) error        { return 
 func (p *stubPanelSpecPlugin) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return p.specs
 }
-func (p *stubPanelSpecPlugin) BuildPanelBody(theme.Palette, locales.Messages, stateplugins.PanelBodyReq) {
+func (p *stubPanelSpecPlugin) BuildPanelBody(locales.Messages, stateplugins.PanelBodyReq) {
 }
 func (p *stubPanelSpecPlugin) CleanupPanelTab(int, string)          {}
 func (p *stubPanelSpecPlugin) PanelConsumesEscape(int, string) bool { return false }

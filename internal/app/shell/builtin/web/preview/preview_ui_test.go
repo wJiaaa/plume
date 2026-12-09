@@ -190,7 +190,7 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 
 	// 1. 流式参数生成期显示无脚本静态草稿，绝不执行脚本。
 	draftTester := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID:    "main",
 			SessionID: "sess-p1",
 			CallID:    "call-stream",
@@ -249,7 +249,7 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	*focused = false
 	detailsRaw, _ := json.Marshal(domain.CardDetails{SnapshotID: snap.ID, Title: snap.Title, Published: true, Height: 360})
 	blurTester := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-pub", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -264,7 +264,7 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	*focused = true
 	p.openInRightPanel(snap)
 	movedTester := ui.NewTester(func() {
-		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+		p.BuildToolCard(mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-pub", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -290,7 +290,7 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 
 	// 5. 右侧面板渲染零 panic，且删会话级联清理。
 	panelTester := ui.NewTester(func() {
-		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: 2, Kind: domain.PanelKind, SessionID: "sess-p1", PanelW: 520, PanelH: 640, Shown: true,
 		})
 	}, 520, 640)

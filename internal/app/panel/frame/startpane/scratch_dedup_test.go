@@ -8,7 +8,6 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 )
@@ -68,8 +67,7 @@ func TestUI17StartPaneDeduplicatesScratchVirtualAndPhysicalPaths(t *testing.T) {
 	}
 
 	var opened []string
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0)
-	sections := startpane.CollectAllSections(a, p, sid, "/workspace/demo", state.StartPanePluginSnapshot{}, startpane.CollectCallbacks{
+	sections := startpane.CollectAllSections(a, sid, "/workspace/demo", state.StartPanePluginSnapshot{}, startpane.CollectCallbacks{
 		OpenFilePreview: func(path string) { opened = append(opened, path) },
 	})
 

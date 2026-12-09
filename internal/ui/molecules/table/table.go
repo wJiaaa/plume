@@ -3,6 +3,7 @@ package table
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -81,7 +82,11 @@ func makeTableRowItems(prefix string, count int, rowKey func(int) string) []tabl
 }
 
 // Table 渲染标准 0 竖线、1px 横向分隔线的数据表格，统一圆角卡片外框与悬停行反馈。
-func Table(p theme.Palette, spec TableSpec) ui.Element {
+func Table(spec TableSpec) ui.Element {
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return spec.Reduced || themeReduced() }
+
 	padY := float32(9)
 	padX := theme.Space12
 	fontSize := theme.FontControl
@@ -100,23 +105,38 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 		rowBaseAttr,
 		s.Cursor(s.CursorPointer),
 		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-		s.Pressed(s.Background(p.Elevated)),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Hover(s.Background(cur.CardHover)),
+				s.Pressed(s.Background(cur.Elevated)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	)
 
 	wrap := applyKey(ui.Column(), spec.Key).Style(
 		tableWrapBaseStyle,
-		s.Radius(p.RCard),
-		s.Background(p.Card),
-		s.BorderColor(p.LineSoft),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Card),
+				s.BorderColor(cur.LineSoft),
+			)
+		}),
 	).Role(ui.RoleList).Label(spec.Label)
 
-	renderRow := func(item tableRowItem) {
+	renderRow := func(item tableRowItem, indexOf func() int) {
 		var rowEl ui.Element
 		if spec.OnRowClick != nil {
-			idx := item.index
-			rowEl = applyKey(ui.ButtonBase(), item.key).Style(rowClickAttr).OnClick(func() { spec.OnRowClick(idx) })
+			rowEl = applyKey(ui.ButtonBase(), item.key).Style(rowClickAttr).OnClick(func() {
+				idx := item.index
+				if indexOf != nil {
+					idx = ui.Untrack(indexOf)
+				}
+				if idx >= 0 {
+					spec.OnRowClick(idx)
+				}
+			})
 		} else {
 			rowEl = applyKey(ui.Box(), item.key).Style(rowBaseAttr)
 		}
@@ -125,9 +145,18 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 				for colIdx := range spec.Columns {
 					cell := ui.Row().Key(fmt.Sprintf("%s-c-%d", item.key, colIdx)).Style(colStyles[colIdx])
 					cell.Children(func() {
-						if spec.RenderCell != nil {
-							spec.RenderCell(item.index, colIdx)
+						if spec.RenderCell == nil {
+							return
 						}
+						if indexOf != nil {
+							ui.DynamicOn(indexOf, func(idx int) {
+								if idx >= 0 {
+									spec.RenderCell(idx, colIdx)
+								}
+							})
+							return
+						}
+						spec.RenderCell(item.index, colIdx)
 					})
 				}
 			})
@@ -140,7 +169,7 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 			empty = "No data"
 		}
 		ui.Box().Key(spec.Key + "-empty").Style(tableEmptyBoxStyle).Children(func() {
-			ui.Text(empty).Style(s.FontSize(fontSize), s.TextColor(p.InkFaint))
+			ui.Text(empty).Style(s.FontSize(fontSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
 	}
 
@@ -149,12 +178,13 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 		ui.Row().Key(spec.Key+"-head").Style(
 			tableHeadBaseStyle,
 			s.Padding(padY, padX),
-			s.Background(p.Sidebar),
-			s.BorderColor(p.LineSoft),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
 			for i, col := range spec.Columns {
 				ui.Row().Key(fmt.Sprintf("%s-h-%d", spec.Key, i)).Style(colStyles[i]).Children(func() {
-					ui.Text(col.Title).Style(tableHeadTextStyle, s.TextColor(p.InkMuted))
+					ui.Text(col.Title).Style(tableHeadTextStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				})
 			}
 		})
@@ -163,9 +193,25 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 			rowItems := ui.NewMemoFunc(func() []tableRowItem {
 				return makeTableRowItems(spec.Key, spec.RowCountFunc(), spec.RowKey)
 			}, slices.Equal)
+			rowIndexMap := ui.NewMemoFunc(func() map[string]int {
+				items := rowItems.Get()
+				m := make(map[string]int, len(items))
+				for _, it := range items {
+					m[it.key] = it.index
+				}
+				return m
+			}, maps.Equal)
 			ui.Show(func() bool { return len(rowItems.Get()) == 0 }, renderEmpty, func() {
-				ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: p.LineSoft}).Children(func() {
-					ui.For(rowItems, func(it tableRowItem) string { return it.key }, renderRow)
+				ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+					ui.For(rowItems, func(it tableRowItem) string { return it.key }, func(it tableRowItem) {
+						rowKey := it.key
+						renderRow(it, func() int {
+							if idx, ok := rowIndexMap.Get()[rowKey]; ok {
+								return idx
+							}
+							return -1
+						})
+					})
 				})
 			})
 			return
@@ -175,9 +221,9 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 			renderEmpty()
 			return
 		}
-		ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: p.LineSoft}).Children(func() {
+		ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
 			for _, it := range makeTableRowItems(spec.Key, spec.RowCount, spec.RowKey) {
-				renderRow(it)
+				renderRow(it, nil)
 			}
 		})
 	}
@@ -191,7 +237,10 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 		wrap.OnHover(hostHoveredSig.Set)
 
 		sc := ui.ScrollView().Key(spec.Key + "-scroll").Scrollbars(false).TrackScroll(spec.Scroll).Style(tableHScrollStyle)
-		overX := layout.AttachNativeHorizontalPhysics(sc, spec.Scroll, layout.NativeScrollHorizontalOptions{Reduced: spec.Reduced || p.Reduced})
+		overX := layout.AttachNativeHorizontalPhysics(sc, spec.Scroll, layout.NativeScrollHorizontalOptions{
+			Reduced:   spec.Reduced,
+			ReducedFn: reducedFn,
+		})
 		var inner ui.Element
 		sc.Children(func() {
 			inner = ui.Column().Key(spec.Key+"-inner").Style(
@@ -209,11 +258,11 @@ func Table(p theme.Palette, spec TableSpec) ui.Element {
 		scSize := sc.Size()
 		innerSize := inner.Size()
 		HorizontalScrollThumb(
-			p, spec.Key+"-hthumb", spec.Scroll,
+			spec.Key+"-hthumb", spec.Scroll,
 			func() float32 { return scSize.Get().Width },
 			func() float32 { return innerSize.Get().Width },
 			hostHoveredSig,
-			spec.Reduced || p.Reduced,
+			ui.Untrack(reducedFn),
 		)
 	})
 	return wrap

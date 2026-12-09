@@ -52,7 +52,7 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
-			BuildTrigger(p, st, TriggerSpec{
+			BuildTrigger(st, TriggerSpec{
 				Key:                "hover-picker-trigger",
 				Label:              "整理模型",
 				SelectedFunc:       selectedSig.Get,
@@ -61,7 +61,7 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 				Width:              220,
 			})
 		})
-		BuildPopover(p, st, Spec{
+		BuildPopover(st, Spec{
 			Key:                "hover-picker-popover",
 			Label:              "整理模型",
 			SelectedFunc:       selectedSig.Get,

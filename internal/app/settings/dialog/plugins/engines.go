@@ -16,52 +16,79 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPluginEnginesSection(p theme.Palette, m locales.Messages, st *State, item stateplugins.PluginOverview, detailMode bool) {
+type engineEntrySnap struct {
+	status       string
+	modelCount   int
+	commandCount int
+	fromCache    bool
+	probing      bool
+	errMsg       string
+	enabled      bool
+	hasRefresh   bool
+}
+
+func findPluginEngine(host Host, m locales.Messages, pluginID, agentID string, fallbackItem stateplugins.PluginOverview, fallbackEng stateplugins.PluginEngineOverview) (stateplugins.PluginOverview, stateplugins.PluginEngineOverview) {
+	if cur, ok := findPluginByID(catalogOf(host, m), pluginID); ok {
+		for _, e := range cur.Engines {
+			if e.AgentID == agentID {
+				return cur, e
+			}
+		}
+		return cur, fallbackEng
+	}
+	return fallbackItem, fallbackEng
+}
+
+func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, detailMode bool) {
 	if len(item.Engines) == 0 {
 		return
 	}
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	if detailMode {
 		ui.Column().Key("plugin-detail-engines-"+item.ID).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
-				ui.Icon(icons.Terminal).Style(s.Width(13), s.Height(13), s.TextColor(p.InkMuted))
+				ui.Icon(icons.Terminal).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted))
 				ui.Text(m.SettingsPluginsEngineTitle()).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted),
 				)
 			})
 			ui.Column().Key("plugin-detail-engines-card-"+item.ID).Style(
-				s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-				s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}),
 			).Children(func() {
 				for idx, eng := range item.Engines {
-					buildPluginEngineEntry(p, m, st, item, eng, "plugin-detail-eng-", true, idx > 0)
+					buildPluginEngineEntry(m, st, host, item, eng, "plugin-detail-eng-", true, idx > 0)
 				}
 			})
 		})
 		return
 	}
-	bg := p.Elevated.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
 	ui.Column().Key("plugin-row-engines-"+item.ID).Style(
-		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space8),
-		s.Radius(p.RBtn), s.Background(bg), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space8), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg := cur.Elevated.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		for idx, eng := range item.Engines {
-			buildPluginEngineEntry(p, m, st, item, eng, "plugin-row-eng-", false, idx > 0)
+			buildPluginEngineEntry(m, st, host, item, eng, "plugin-row-eng-", false, idx > 0)
 		}
 	})
 }
 
 func buildPluginEngineEntry(
-	p theme.Palette, m locales.Messages, st *State,
+	m locales.Messages, st *State, host Host,
 	item stateplugins.PluginOverview, eng stateplugins.PluginEngineOverview,
 	keyPrefix string, detailMode, topDivider bool,
 ) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	aid := eng.AgentID
-	probing := st.isProbing(aid)
-	errMsg := strings.TrimSpace(st.probeError(aid))
-	if errMsg == "" {
-		errMsg = strings.TrimSpace(eng.LastError)
-	}
-	statusLabel, statusTone := engineStatusBadge(eng.Status, errMsg, m)
+	pid := item.ID
+	engineCount := len(item.Engines)
 
 	attrs := []s.Attr{s.Width(s.Fill), s.Gap(theme.Space8)}
 	if detailMode {
@@ -70,85 +97,111 @@ func buildPluginEngineEntry(
 		attrs = append(attrs, s.Padding(theme.Space8, 0, 0, 0))
 	}
 	if topDivider {
-		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
+	}
+
+	readSnap := func() (engineEntrySnap, stateplugins.PluginEngineOverview) {
+		curItem, curEng := findPluginEngine(host, m, pid, aid, item, eng)
+		errMsg := strings.TrimSpace(st.probeError(aid))
+		if errMsg == "" {
+			errMsg = strings.TrimSpace(curEng.LastError)
+		}
+		return engineEntrySnap{
+			status:       curEng.Status,
+			modelCount:   curEng.ModelCount,
+			commandCount: curEng.CommandCount,
+			fromCache:    curEng.FromCache,
+			probing:      st.isProbing(aid),
+			errMsg:       errMsg,
+			enabled:      curItem.Status == stateplugins.StatusEnabled,
+			hasRefresh:   curEng.Refresh != nil,
+		}, curEng
 	}
 
 	ui.Column().Key(keyPrefix + aid).Style(attrs...).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space6), s.Wrap(true)).Children(func() {
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-				if detailMode || len(item.Engines) > 1 {
-					name := strings.TrimSpace(eng.DisplayName)
-					if name == "" {
-						name = aid
-					}
-					ui.Text(name).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-				}
-				display.Badge(p, display.BadgeSpec{
-					Key:  keyPrefix + "status-" + aid,
-					Text: statusLabel,
-					Tone: statusTone,
-					Dot:  true,
-				})
-				display.Badge(p, display.BadgeSpec{
-					Key:  keyPrefix + "models-" + aid,
-					Text: m.SettingsPluginsEngineModelCount(eng.ModelCount),
-					Tone: display.BadgeNeutral,
-				})
-				display.Badge(p, display.BadgeSpec{
-					Key:  keyPrefix + "cmds-" + aid,
-					Text: m.SettingsPluginsEngineCommandCount(eng.CommandCount),
-					Tone: display.BadgeNeutral,
-				})
-				if eng.FromCache {
-					display.Badge(p, display.BadgeSpec{
-						Key:      keyPrefix + "cached-" + aid,
-						Text:     m.SettingsPluginsEngineCachedBadge(),
-						Tone:     display.BadgeNeutral,
-						Outlined: true,
-					})
-				}
-			})
-
-			probeLabel := m.SettingsPluginsEngineProbe()
-			if probing {
-				probeLabel = m.SettingsPluginsEngineProbing()
-			}
-			refresh := eng.Refresh
-			action.Button(p, action.ButtonSpec{
-				Key:      keyPrefix + "probe-" + aid,
-				Label:    probeLabel,
-				Icon:     icons.RefreshCw,
-				Tone:     action.ToneOutline,
-				Size:     action.SizeSM,
-				Disabled: probing || refresh == nil || item.Status != stateplugins.StatusEnabled,
-				OnClick: func() {
-					if refresh == nil || st.isProbing(aid) {
-						return
-					}
-					st.setProbing(aid, true)
-					st.setProbeError(aid, "")
-					st.notifyPage()
-					refresh(func(err error) {
-						st.setProbing(aid, false)
-						if err != nil {
-							st.setProbeError(aid, err.Error())
-						} else {
-							st.setProbeError(aid, "")
+		ui.DynamicOn(func() engineEntrySnap {
+			_ = st.pageRev.Get()
+			snap, _ := readSnap()
+			return snap
+		}, func(snap engineEntrySnap) {
+			_, curEng := readSnap()
+			statusLabel, statusTone := engineStatusBadge(snap.status, snap.errMsg, m)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space6), s.Wrap(true)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+					if detailMode || engineCount > 1 {
+						name := strings.TrimSpace(curEng.DisplayName)
+						if name == "" {
+							name = aid
 						}
-						st.notifyPage()
+						ui.Text(name).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					}
+					display.Badge(display.BadgeSpec{
+						Key:  keyPrefix + "status-" + aid,
+						Text: statusLabel,
+						Tone: statusTone,
+						Dot:  true,
 					})
-				},
-			})
-		})
+					display.Badge(display.BadgeSpec{
+						Key:  keyPrefix + "models-" + aid,
+						Text: m.SettingsPluginsEngineModelCount(snap.modelCount),
+						Tone: display.BadgeNeutral,
+					})
+					display.Badge(display.BadgeSpec{
+						Key:  keyPrefix + "cmds-" + aid,
+						Text: m.SettingsPluginsEngineCommandCount(snap.commandCount),
+						Tone: display.BadgeNeutral,
+					})
+					if snap.fromCache {
+						display.Badge(display.BadgeSpec{
+							Key:      keyPrefix + "cached-" + aid,
+							Text:     m.SettingsPluginsEngineCachedBadge(),
+							Tone:     display.BadgeNeutral,
+							Outlined: true,
+						})
+					}
+				})
 
-		if errMsg != "" {
-			feedback.Banner(p, feedback.BannerSpec{
-				Key:    keyPrefix + "err-" + aid,
-				Tone:   feedback.BannerDanger,
-				Icon:   icons.CircleAlert,
-				Detail: errMsg,
+				probeLabel := m.SettingsPluginsEngineProbe()
+				if snap.probing {
+					probeLabel = m.SettingsPluginsEngineProbing()
+				}
+				refresh := curEng.Refresh
+				action.Button(action.ButtonSpec{
+					Key:      keyPrefix + "probe-" + aid,
+					Label:    probeLabel,
+					Icon:     icons.RefreshCw,
+					Tone:     action.ToneOutline,
+					Size:     action.SizeSM,
+					Disabled: snap.probing || !snap.hasRefresh || !snap.enabled,
+					OnClick: func() {
+						if refresh == nil || st.isProbing(aid) {
+							return
+						}
+						st.setProbing(aid, true)
+						st.setProbeError(aid, "")
+						st.notifyPage()
+						refresh(func(err error) {
+							st.setProbing(aid, false)
+							if err != nil {
+								st.setProbeError(aid, err.Error())
+							} else {
+								st.setProbeError(aid, "")
+							}
+							st.notifyPage()
+						})
+					},
+				})
 			})
-		}
+
+			if snap.errMsg != "" {
+				feedback.Banner(feedback.BannerSpec{
+					Key:    keyPrefix + "err-" + aid,
+					Tone:   feedback.BannerDanger,
+					Icon:   icons.CircleAlert,
+					Detail: snap.errMsg,
+				})
+			}
+		})
 	})
 }
 

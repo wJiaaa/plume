@@ -2,17 +2,21 @@
 package frame
 
 import (
+	"math"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
+	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义右侧面板框架所需的最小跨大域回调与 5 个叶子面板子 Host。
@@ -84,8 +88,8 @@ type PanelTopRowLiveLayout struct {
 }
 
 // BuildPanel 渲染右侧并排面板外壳与当前激活标签页正文。
-func BuildPanel(a *state.App, h *Host, p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
-	BuildPanelLive(a, h, p, PanelLiveLayout{
+func BuildPanel(a *state.App, h *Host, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
+	BuildPanelLive(a, h, PanelLiveLayout{
 		InnerPanelW:    func() float32 { return innerPanelW },
 		PanelProgress:  func() float32 { return panelProgress },
 		MaxProgress:    func() float32 { return maxProgress },
@@ -96,13 +100,13 @@ func BuildPanel(a *state.App, h *Host, p theme.Palette, innerPanelW, panelProgre
 }
 
 // BuildPanelLive 按响应式几何源渲染右侧并排面板外壳与正文，消除拖拽改宽与开合过渡中的整树重建。
-func BuildPanelLive(a *state.App, h *Host, p theme.Palette, live PanelLiveLayout) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelLive(p, live)
+func BuildPanelLive(a *state.App, h *Host, live PanelLiveLayout) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelLive(live)
 }
 
 // BuildPanelAddMenu 渲染右侧面板顶栏“+”号新建面板弹出菜单浮层。
-func BuildPanelAddMenu(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelAddMenu(p)
+func BuildPanelAddMenu(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelAddMenu()
 }
 
 // BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区。
@@ -111,13 +115,13 @@ func BuildPanelResizer(a *state.App, h *Host, winW, sidebarW, panelW, minPanelW,
 }
 
 // BuildPanelToggle 渲染钉在工作区右上角的右侧面板折叠切换按钮。
-func BuildPanelToggle(a *state.App, h *Host, p theme.Palette, top, right float32) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelToggle(p, top, right)
+func BuildPanelToggle(a *state.App, h *Host, top, right float32) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelToggle(top, right)
 }
 
 // BuildPanelTopRow 渲染 macOS 顶行里右侧面板上方的标签条与右端操作区。
-func BuildPanelTopRow(a *state.App, h *Host, p theme.Palette, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
-	BuildPanelTopRowLive(a, h, p, PanelTopRowLiveLayout{
+func BuildPanelTopRow(a *state.App, h *Host, panelW, panelProgress, maxProgress, leftPad, rightPad float32, compact bool) {
+	BuildPanelTopRowLive(a, h, PanelTopRowLiveLayout{
 		PanelW:        func() float32 { return panelW },
 		PanelProgress: func() float32 { return panelProgress },
 		MaxProgress:   func() float32 { return maxProgress },
@@ -128,13 +132,13 @@ func BuildPanelTopRow(a *state.App, h *Host, p theme.Palette, panelW, panelProgr
 }
 
 // BuildPanelTopRowLive 按响应式几何源渲染 macOS 顶行面板标签条与右端操作区，避免拖拽改宽期间重建标签滚动条。
-func BuildPanelTopRowLive(a *state.App, h *Host, p theme.Palette, live PanelTopRowLiveLayout) {
-	(&view{App: a, host: h.orEmpty()}).buildPanelTopRowLive(p, live)
+func BuildPanelTopRowLive(a *state.App, h *Host, live PanelTopRowLiveLayout) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelTopRowLive(live)
 }
 
 // BuildSinglePanelTabContent 渲染单个独立面板标签页正文（用于主面板或独立弹出窗口）。
-func BuildSinglePanelTabContent(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenTermW float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSinglePanelTabContent(tab, p, nil, func() float32 { return frozenTermW })
+func BuildSinglePanelTabContent(a *state.App, h *Host, tab *state.PanelTab, frozenTermW float32) {
+	(&view{App: a, host: h.orEmpty()}).buildSinglePanelTabContent(tab, nil, func() float32 { return frozenTermW })
 }
 
 // CleanupPanelTab 回收单个面板标签页占用的终端进程、监听或插件资源。
@@ -243,13 +247,13 @@ func OpenTracePanel(a *state.App, h *Host, sessionID string) {
 }
 
 // BuildDiagnosticsOverlays 挂载诊断面板（后台任务/调用轨迹）与插件标签关闭确认浮层。
-func BuildDiagnosticsOverlays(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildDiagnosticsOverlays(p)
+func BuildDiagnosticsOverlays(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildDiagnosticsOverlays()
 }
 
 // BuildStartPaneOverlays 挂载右侧面板「开始」页的自定义分区勾选菜单与插件扩展子菜单浮层。
-func BuildStartPaneOverlays(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildStartPaneOverlays(p)
+func BuildStartPaneOverlays(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildStartPaneOverlays()
 }
 
 const (
@@ -264,3 +268,110 @@ const (
 	paneMaxShare           float32 = 0.85
 	paneSplitterHit        float32 = 9
 )
+
+// SplitProgressSnapEps 定义侧栏/面板弹簧滑行尾帧的吸附阈值，消除亚像素抖动导致的重排。
+const SplitProgressSnapEps float32 = 0.002
+
+// SnapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，返回吸附后的进度及是否仍在运动。
+func SnapSplitProgress(raw float32, open bool) (float32, bool) {
+	p := min(float32(1), max(float32(0), raw))
+	if open && p >= 1-SplitProgressSnapEps {
+		return 1, false
+	}
+	if !open && p <= SplitProgressSnapEps {
+		return 0, false
+	}
+	return p, true
+}
+
+// PanelSlideLayout 汇总当前帧右侧面板的开关、全屏与上下排滑行状态。
+type PanelSlideLayout struct {
+	Open, WantMax, MaxMoving, FullyMaximized, SingleStacked bool
+	PanelProgress, MaxProgress                              float32
+}
+
+// PanelHorizontalGeometry 描述横排右侧面板在当前滑行帧的目标内宽与对话剩余宽度。
+type PanelHorizontalGeometry struct {
+	RegularInnerW, FullInnerW, TargetInnerW, CurPanelW, BasePanelW, ChatRemainingW float32
+}
+
+// HorizontalGeometry 计算横排右侧面板在当前帧的几何尺寸。
+func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, curSidebarW, panelW float32) PanelHorizontalGeometry {
+	if sl.SingleStacked {
+		return PanelHorizontalGeometry{}
+	}
+	regularInnerW := max(float32(0), panelW-1)
+	fullInnerW := regularInnerW
+	if frameInnerW > 0 {
+		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
+	}
+	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.MaxProgress)
+	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
+		targetInnerW = float32(math.Round(float64(targetInnerW)))
+	}
+	curPanelW := kit.SplitShellWidth(targetInnerW, sl.PanelProgress)
+	return PanelHorizontalGeometry{
+		RegularInnerW: regularInnerW, FullInnerW: fullInnerW, TargetInnerW: targetInnerW,
+		CurPanelW: curPanelW, BasePanelW: kit.SplitShellWidth(regularInnerW, sl.PanelProgress),
+		ChatRemainingW: max(float32(0), fullInnerW-curPanelW),
+	}
+}
+
+// HasDiagnosticsModalOpen 报告后台任务面板的强停确认框或完整日志抽屉是否处于打开态。
+func HasDiagnosticsModalOpen(s *state.App) bool {
+	return s != nil && (s.AgentRuntime.JobsPanel.ConfirmForceKill != nil || s.AgentRuntime.JobsPanel.FullLogDrawerOpen)
+}
+
+// HasDiagnosticsPopoverOpen 报告调用轨迹面板的筛选或导出浮层是否处于打开态。
+func HasDiagnosticsPopoverOpen(s *state.App) bool {
+	return s != nil && (s.AgentRuntime.TracePanel.FilterMenuOpen || s.AgentRuntime.TracePanel.Export.MenuOpen)
+}
+
+// TriggerEndpointDiscoveryForSession 按需触发指定会话后台任务的端口发现（供环境卡片打开等外部入口一行调用）。
+func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
+	if a == nil || a.RT == nil || a.RT.BgJobs == nil {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = a.CurrentID
+	}
+	if sid != "" {
+		(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.BgJobs.List(sid))
+	}
+}
+
+type diagOverlayKey struct {
+	open bool
+	sid  string
+}
+
+func (a *view) buildDiagnosticsOverlays() {
+	ui.DynamicOn(func() diagOverlayKey {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainChat)
+		if !HasDiagnosticsModalOpen(a.App) {
+			return diagOverlayKey{}
+		}
+		return diagOverlayKey{open: true, sid: a.CurrentID}
+	}, func(k diagOverlayKey) {
+		if k.open {
+			diagpanel.BuildTasksOverlays(&a.AgentRuntime.JobsPanel, a.tasksHost(false))
+		}
+	})
+	ui.DynamicOn(func() diagOverlayKey {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainChat)
+		if !HasDiagnosticsPopoverOpen(a.App) {
+			return diagOverlayKey{}
+		}
+		return diagOverlayKey{open: true, sid: a.traceSessionID()}
+	}, func(k diagOverlayKey) {
+		if k.open {
+			diagpanel.BuildTraceOverlays(&a.AgentRuntime.TracePanel, a.traceHost(false, 0))
+		}
+	})
+	a.buildPluginPanelOverlays()
+}

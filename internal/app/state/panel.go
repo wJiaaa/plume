@@ -180,9 +180,9 @@ type FilesPanelState struct {
 	DragSourcePaths []string
 	DragHoverDir    string
 	DragHoverSince  time.Time
-
-	WatchCancel context.CancelFunc
-	WatchGen    int
+	DragHoverCancel func()
+	WatchCancel     context.CancelFunc
+	WatchGen        int
 }
 
 func (st *FilesPanelState) StopWatchers() {
@@ -359,6 +359,7 @@ type SkinStudioState struct {
 	SuppressBackdropPress bool
 	RailBtnHandle         ui.Element
 	RailHovered           bool
+	RailHoverSig          *ui.Signal[bool]
 	QuickPopoverOpen      bool
 	QuickSuppressed       bool
 	QuickHoverSince       time.Time
@@ -378,9 +379,7 @@ type SkinStudioState struct {
 
 // DismissQuickPopover 立即关闭左侧栏换肤工坊悬停快捷浮层并清零悬停计时。
 func (s *SkinStudioState) DismissQuickPopover() {
-	s.QuickPopoverOpen = false
-	s.QuickHoverSince = time.Time{}
-	s.QuickLeaveSince = time.Time{}
+	s.QuickPopoverOpen, s.QuickHoverSince, s.QuickLeaveSince = false, time.Time{}, time.Time{}
 }
 
 // OpenImageLightboxFor 在指定窗格所属窗口中打开全屏图片灯箱并关闭所有临时弹层。

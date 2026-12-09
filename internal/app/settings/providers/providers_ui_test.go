@@ -61,15 +61,15 @@ func TestProviderUIWidgetsAndLegacyDialogSignalsClean(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			setproviders.BuildReadOnlyProviderConnectionCard(a, host, prov, false, true, llm.ProviderTestResult{OK: true, LatencyMs: 42, Message: "ok"}, p, m)
-			setproviders.BuildProviderTestButton(a, host, "prov-testing", true, false, llm.ProviderTestResult{}, p, m, nil)
-			setproviders.BuildProviderTestFeedback(a, "prov-err", false, true, llm.ProviderTestResult{OK: false, Message: "401 unauthorized"}, p, m)
-			setproviders.BuildFetchModelsButton(a, "fetch-idle", false, false, p, m, func() {})
-			setproviders.BuildFetchModelsButton(a, "fetch-busy", true, false, p, m, func() {})
-			setproviders.BuildModelTestButton(a, host, "mtest-idle", "openai", "gpt-5", false, false, p, m)
-			setproviders.BuildModelTestButton(a, host, "mtest-busy", "openai", "gpt-5", false, true, p, m)
+			setproviders.BuildReadOnlyProviderConnectionCard(a, host, prov, false, true, llm.ProviderTestResult{OK: true, LatencyMs: 42, Message: "ok"}, m)
+			setproviders.BuildProviderTestButton(a, host, "prov-testing", true, false, llm.ProviderTestResult{}, m, nil)
+			setproviders.BuildProviderTestFeedback(a, "prov-err", false, true, llm.ProviderTestResult{OK: false, Message: "401 unauthorized"}, m)
+			setproviders.BuildFetchModelsButton(a, "fetch-idle", false, false, m, func() {})
+			setproviders.BuildFetchModelsButton(a, "fetch-busy", true, false, m, func() {})
+			setproviders.BuildModelTestButton(a, host, "mtest-idle", "openai", "gpt-5", false, false, m)
+			setproviders.BuildModelTestButton(a, host, "mtest-busy", "openai", "gpt-5", false, true, m)
 		})
-		setproviders.BuildLegacyPlumeImportDialog(a, host, p, m)
+		setproviders.BuildLegacyPlumeImportDialog(a, host, m)
 	}, 960, 1000)
 	tester.Frame()
 

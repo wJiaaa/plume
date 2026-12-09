@@ -49,26 +49,26 @@ func BubbleMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
 	return (&view{App: a}).bubbleMarkdownTheme(p)
 }
 
-func BuildDocumentMarkdown(a *state.App, h *Host, key, text, docDir string, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildDocumentMarkdown(key, text, docDir, p)
+func BuildDocumentMarkdown(a *state.App, h *Host, key, text, docDir string) {
+	(&view{App: a, host: h.orEmpty()}).buildDocumentMarkdown(key, text, docDir)
 }
 
 func ConfigureDocumentMarkdownOptions(a *state.App, h *Host, opts *markdown.Options, p theme.Palette, docDir, docText string) {
 	(&view{App: a, host: h.orEmpty()}).configureDocumentMarkdownOptions(opts, p, docDir, docText)
 }
 
-func ConfigureMarkdownOptions(a *state.App, h *Host, opts *markdown.Options, p theme.Palette, cwd string, msgID int) {
-	(&view{App: a, host: h.orEmpty()}).configureMarkdownOptions(opts, p, cwd, msgID)
+func ConfigureMarkdownOptions(a *state.App, h *Host, opts *markdown.Options, cwd string, msgID int) {
+	(&view{App: a, host: h.orEmpty()}).configureMarkdownOptions(opts, cwd, msgID)
 }
 
 // ConfigureMarkdownOptionsForPane 将指定 ChatPane 的会话与窗格上下文装配到给定 opts。
-func ConfigureMarkdownOptionsForPane(a *state.App, h *Host, target *state.ChatPane, opts *markdown.Options, p theme.Palette, cwd string, msgID int, kind OptionKind) {
-	(&view{App: a, host: h.orEmpty()}).configureMarkdownOptionsForPane(target, opts, p, cwd, msgID, kind)
+func ConfigureMarkdownOptionsForPane(a *state.App, h *Host, target *state.ChatPane, opts *markdown.Options, cwd string, msgID int, kind OptionKind) {
+	(&view{App: a, host: h.orEmpty()}).configureMarkdownOptionsForPane(target, opts, cwd, msgID, kind)
 }
 
 // ConfigureMarkdownOptionsForSession 以独立绑定上下文把显式 (cwd, sessionID, msgID, kind) 装配到指定 opts。
-func ConfigureMarkdownOptionsForSession(a *state.App, h *Host, opts *markdown.Options, p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) {
-	(&view{App: a, host: h.orEmpty()}).configureMarkdownOptionsForSession(opts, p, cwd, sessionID, msgID, kind)
+func ConfigureMarkdownOptionsForSession(a *state.App, h *Host, opts *markdown.Options, cwd, sessionID string, msgID int, kind OptionKind) {
+	(&view{App: a, host: h.orEmpty()}).configureMarkdownOptionsForSession(opts, cwd, sessionID, msgID, kind)
 }
 
 // OptionsForPane 返回绑定到目标 ChatPane 独占槽位的 *markdown.Options，双分屏同帧互不串位。

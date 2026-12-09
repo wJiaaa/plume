@@ -272,3 +272,70 @@ func (a *view) submitProjectCreate() {
 		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 	}
 }
+
+func (a *view) selectWorkspaceProjectFromPicker(projectID string) {
+	fromPopout := state.AnchorPane(a.App).IsPopout()
+	a.closeProjectPicker()
+	a.selectWorkspaceProject(projectID)
+	if fromPopout {
+		if a.RT != nil && a.RT.HasDispatch() {
+			a.RT.Dispatch(func() {})
+		}
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
+		}
+	}
+}
+
+func (a *view) openProjectPickerFor(cp *state.ChatPane) {
+	a.CloseTransientPopovers()
+	a.Workspace.ProjectPickerOpen = true
+	a.Workspace.ProjectPickerQuery = ""
+	kit.EnsureScroll(&a.Workspace.ProjectPickerScroll).ScrollTo(0, 0)
+	a.SetAnchorPane(cp)
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func (a *view) closeProjectPicker() {
+	if !a.Workspace.ProjectPickerOpen {
+		return
+	}
+	a.Workspace.ProjectPickerOpen = false
+	a.Workspace.ProjectPickerQuery = ""
+	a.Workspace.ProjectSearchHandle = ui.Element{}
+	a.ClearAnchorPane()
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func (a *view) openBranchMenuFor(cp *state.ChatPane, cwd string) {
+	a.CloseTransientPopovers()
+	a.Workspace.BranchMenuOpen = true
+	a.Workspace.BranchMenuQuery = ""
+	kit.EnsureScroll(&a.Workspace.BranchMenuScroll).ScrollTo(0, 0)
+	a.SetAnchorPane(cp)
+	a.loadBranchesFor(cwd)
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func (a *view) closeBranchMenu() {
+	if !a.Workspace.BranchMenuOpen {
+		return
+	}
+	a.Workspace.BranchMenuOpen = false
+	a.Workspace.BranchMenuQuery = ""
+	a.Workspace.BranchSearchHandle = ui.Element{}
+	a.ClearAnchorPane()
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func (a *view) openProjectMenuAtAnchor(projectID string) {
+	a.CloseTransientPopovers()
+	a.Workspace.ProjectMenu = &state.ProjectMenuState{ProjectID: projectID}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+}
+
+func (a *view) openProjectMenuAtPoint(projectID string, pt ui.Point) {
+	a.CloseTransientPopovers()
+	a.Workspace.ProjectMenu = &state.ProjectMenuState{ProjectID: projectID, FromPoint: true, Point: pt}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+}

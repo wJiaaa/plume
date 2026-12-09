@@ -43,21 +43,185 @@ type HandedOffItem struct {
 
 // BuildHandedOffStripForSession 统一扫描当前会话派生的全部活跃顶层会话（spawn-session / side-chat / plan handoff），
 // 仅在存在运行中或等待审批会话时于待办卡片上方渲染 HandedOffStrip（对齐 Electron Composer.tsx）。
-func BuildHandedOffStripForSession(a *state.App, h *Host, p theme.Palette, m locales.Messages, paneID, sessionID string) {
+func BuildHandedOffStripForSession(a *state.App, h *Host, m locales.Messages, paneID, sessionID string) {
 	if a == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	oid := strings.TrimSpace(sessionID)
-	ui.Dynamic(func() {
+	oid, pal := strings.TrimSpace(sessionID), theme.Reader()
+	readRed := reducedReader(a, pal, false)
+	itemsMemo := ui.NewMemoFunc(func() []HandedOffItem {
 		_ = a.Signals.Watch(kit.DomainChat)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
-		items := collectHandedOffItems(a, oid, p.Reduced)
-		if len(items) == 0 {
-			return
+		return collectHandedOffItems(a, oid, readRed())
+	}, slices.Equal)
+	idsMemo := ui.NewMemoFunc(func() []string {
+		items := itemsMemo.Get()
+		ids := make([]string, len(items))
+		for i, it := range items {
+			ids[i] = it.SessionID
 		}
-		BuildHandedOffStripScoped(p, m, paneID, items, h.orEmpty().OpenSession)
+		return ids
+	}, slices.Equal)
+	ui.Show(func() bool { return len(idsMemo.Get()) > 0 }, func() {
+		buildHandedOffStripLive(pal, m, paneID, itemsMemo, idsMemo, readRed, h.orEmpty().OpenSession)
 	})
+}
+
+func buildHandedOffStripLive(pal ui.Reader[theme.Palette], m locales.Messages, keyPrefix string, itemsMemo *ui.Memo[[]HandedOffItem], idsMemo *ui.Memo[[]string], readRed func() bool, onOpen func(sessionID string)) {
+	c := ui.Current()
+	readMsgs := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return m
+	}
+	pfx := ""
+	if trimmed := strings.TrimSpace(keyPrefix); trimmed != "" {
+		pfx = trimmed + "-"
+	}
+	ui.Column().Key(pfx+"handed-off-strip").Style(
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
+		ui.For(idsMemo, func(id string) string { return id }, func(itemID string) {
+			rowMemo := ui.NewMemo(func() struct {
+				idx  int
+				item HandedOffItem
+			} {
+				for i, it := range itemsMemo.Get() {
+					if it.SessionID == itemID {
+						return struct {
+							idx  int
+							item HandedOffItem
+						}{i, it}
+					}
+				}
+				return struct {
+					idx  int
+					item HandedOffItem
+				}{idx: -1}
+			})
+			buildHandedOffStripRow(c, pal, readMsgs, pfx, itemID, rowMemo, readRed, onOpen)
+		})
+	})
+}
+
+func resolveHandedOffRowDisplay(it HandedOffItem, m locales.Messages, en bool) (title, step, aria string) {
+	sid := strings.TrimSpace(it.SessionID)
+	title = cmp.Or(strings.TrimSpace(it.Title), sid, m.TrayNewSessionFallback())
+	step = strings.TrimSpace(it.CurrentStep)
+	if it.Status == HandedOffWaiting {
+		if wt := strings.TrimSpace(it.WaitingText); wt != "" {
+			step = wt
+		} else if step == "" {
+			step = m.SidebarStatusApproval()
+		}
+	}
+	if step == "" && it.Status == HandedOffFailed {
+		if en {
+			step = "Stopped short"
+		} else {
+			step = m.NotifyStatusFailed()
+		}
+	}
+	aria = title
+	if step != "" {
+		aria = title + " · " + step
+	}
+	return title, step, aria
+}
+
+func buildHandedOffStripRow(c *ui.Context, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, pfx, itemID string, rowMemo *ui.Memo[struct {
+	idx  int
+	item HandedOffItem
+}], readRed func() bool, onOpen func(sessionID string)) {
+	sid := strings.TrimSpace(itemID)
+	clickable := onOpen != nil && sid != ""
+	titleFn := func() string {
+		t, _, _ := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs(), isEnglishCtx(c))
+		return t
+	}
+	stepFn := func() string {
+		_, st, _ := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs(), isEnglishCtx(c))
+		return st
+	}
+	ariaFn := func() string {
+		_, _, a := resolveHandedOffRowDisplay(rowMemo.Get().item, readMsgs(), isEnglishCtx(c))
+		return a
+	}
+	attrs := []s.Attr{
+		s.Width(s.Fill), s.Height(36), s.Padding(0, 12), s.Align(s.Center),
+		s.Background(s.Transparent), theme.HoverOf(pal),
+		s.Dynamic(func() s.Attr {
+			if rowMemo.Get().idx > 0 {
+				return s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.Get().LineSoft))
+			}
+			return s.BorderWidth(0)
+		}),
+	}
+	if clickable {
+		attrs = append(attrs, s.Cursor(s.CursorPointer), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Hover(s.Background(cur.CardHover)), s.Focused(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)))
+		}))
+	}
+	row := ui.ButtonBase().Key(pfx + "handed-off-row-" + sid).Style(attrs...).Label(ariaFn).Disabled(!clickable).DimDisabled(false)
+	row.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			statusKeyMemo := ui.NewMemo(func() struct {
+				st         HandedOffStatus
+				useSpinner bool
+			} {
+				it := rowMemo.Get().item
+				return struct {
+					st         HandedOffStatus
+					useSpinner bool
+				}{it.Status, it.UseSpinner}
+			})
+			ui.DynamicOn(statusKeyMemo.Get, func(k struct {
+				st         HandedOffStatus
+				useSpinner bool
+			}) {
+				buildHandedOffStatusSlot(k.st, k.useSpinner, ui.Untrack(readRed), pal)
+			})
+			ui.Text(titleFn).Style(
+				s.FontSize(13), s.TextColor(palMuted(pal)),
+				s.MaxWidth(s.Percent(45)), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(0),
+			)
+			ui.Show(func() bool { return stepFn() != "" }, func() {
+				ui.Show(func() bool { return rowMemo.Get().item.Status == HandedOffRunning }, func() {
+					ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+						anim.PlumeGlideText(stepFn, 13, palFaint(pal), palInk(pal), ui.Untrack(readRed))
+					})
+				}, func() {
+					ui.Text(stepFn).Style(
+						s.FontSize(13), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+						s.TextColor(func() s.Color {
+							cur := pal.Get()
+							switch rowMemo.Get().item.Status {
+							case HandedOffWaiting:
+								return cur.Warning
+							case HandedOffFailed:
+								return cur.Danger
+							default:
+								return cur.InkFaint
+							}
+						}),
+					)
+				})
+			}, func() {
+				ui.Spacer().Style(s.MinWidth(4))
+			})
+			if clickable {
+				ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(palFaint(pal)), s.Shrink(0))
+			}
+		})
+	})
+	if clickable {
+		row.OnClick(func() { onOpen(sid) })
+	}
 }
 
 func collectHandedOffItems(a *state.App, oid string, paletteReduced bool) []HandedOffItem {
@@ -127,151 +291,90 @@ func collectHandedOffItems(a *state.App, oid string, paletteReduced bool) []Hand
 }
 
 // BuildHandedOffStrip 在主输入框上方渲染在跑或等审批的关联会话进度条与当前步，点击可跳转对应会话。
-func BuildHandedOffStrip(p theme.Palette, m locales.Messages, items []HandedOffItem, onOpen func(sessionID string)) {
-	BuildHandedOffStripScoped(p, m, "", items, onOpen)
+func BuildHandedOffStrip(m locales.Messages, items []HandedOffItem, onOpen func(sessionID string)) {
+	BuildHandedOffStripScoped(m, "", items, onOpen)
 }
 
 // BuildHandedOffStripScoped 按 keyPrefix 隔离多窗格键命名渲染已交出关联会话进度条（36px 行高、步骤扫光、Chevron 箭头）。
-func BuildHandedOffStripScoped(p theme.Palette, m locales.Messages, keyPrefix string, items []HandedOffItem, onOpen func(sessionID string)) {
+func BuildHandedOffStripScoped(m locales.Messages, keyPrefix string, items []HandedOffItem, onOpen func(sessionID string)) {
 	if len(items) == 0 {
 		return
+	}
+	c, pal := ui.Current(), theme.Reader()
+	readMsgs := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return m
 	}
 	pfx := ""
 	if trimmed := strings.TrimSpace(keyPrefix); trimmed != "" {
 		pfx = trimmed + "-"
 	}
-	en := isEnglishUI()
 	ui.Column().Key(pfx+"handed-off-strip").Style(
-		s.Width(s.Fill), s.Radius(p.RCard),
-		s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		for idx, item := range items {
-			it := item
+			it, rowIdx := item, idx
 			sid := strings.TrimSpace(it.SessionID)
-			title := strings.TrimSpace(it.Title)
-			if title == "" {
-				title = sid
-			}
-			if title == "" {
-				title = m.TrayNewSessionFallback()
-			}
-			step := strings.TrimSpace(it.CurrentStep)
-			if it.Status == HandedOffWaiting {
-				if wt := strings.TrimSpace(it.WaitingText); wt != "" {
-					step = wt
-				} else if step == "" {
-					step = m.SidebarStatusApproval()
-				}
-			}
-			// 对齐 Electron HandedOffStrip.tsx:44：运行中尚未调用工具时右侧留空，不额外填充「运行中」。
-			if step == "" && it.Status == HandedOffFailed {
-				if en {
-					step = "Stopped short"
-				} else {
-					step = m.NotifyStatusFailed()
-				}
-			}
-
-			ariaLabel := title
-			if step != "" {
-				ariaLabel = title + " · " + step
-			}
-			rowKey := fmt.Sprintf("%shanded-off-row-%d-%s", pfx, idx, sid)
-			clickable := onOpen != nil && sid != ""
-			attrs := []s.Attr{
-				s.Width(s.Fill), s.Height(36), s.Padding(0, 12), s.Align(s.Center),
-				s.Background(s.Transparent), theme.HoverAttr(p.Animating),
-			}
-			if idx > 0 {
-				attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
-			}
-			if clickable {
-				attrs = append(attrs,
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(p.CardHover)),
-					s.Focused(s.Background(p.CardHover)),
-					s.Pressed(s.Background(p.Elevated)),
-				)
-			}
-			row := ui.ButtonBase().Key(rowKey).Style(attrs...).
-				Label(ariaLabel).Disabled(!clickable).DimDisabled(false)
-
-			reduced := it.Reduced || p.Reduced
-			stepCol := p.InkFaint
-			if it.Status == HandedOffWaiting {
-				stepCol = p.Warning
-			} else if it.Status == HandedOffFailed {
-				stepCol = p.Danger
-			}
-
-			row.Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					buildHandedOffStatusSlot(it.Status, it.UseSpinner, reduced, p)
-					ui.Text(title).Style(
-						s.FontSize(13), s.TextColor(p.InkMuted),
-						s.MaxWidth(s.Percent(45)), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(0),
-					)
-					if step != "" {
-						if it.Status == HandedOffRunning {
-							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-								anim.PlumeGlideText(step, 13, p.InkFaint, p.Ink, reduced)
-							})
-						} else {
-							ui.Text(step).Style(
-								s.FontSize(13), s.TextColor(stepCol),
-								s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-							)
-						}
-					} else {
-						ui.Spacer().Style(s.MinWidth(4))
-					}
-					if clickable {
-						ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.Shrink(0))
-					}
-				})
+			rowMemo := ui.NewMemo(func() struct {
+				idx  int
+				item HandedOffItem
+			} {
+				return struct {
+					idx  int
+					item HandedOffItem
+				}{rowIdx, it}
 			})
-			if clickable {
-				targetID := sid
-				row.OnClick(func() { onOpen(targetID) })
-			}
+			buildHandedOffStripRow(c, pal, readMsgs, pfx, cmp.Or(sid, fmt.Sprintf("%d", rowIdx)), rowMemo, reducedReader(nil, pal, it.Reduced), func(target string) {
+				if onOpen != nil && sid != "" {
+					onOpen(sid)
+				}
+			})
 		}
 	})
 }
 
-func buildHandedOffStatusSlot(status HandedOffStatus, useSpinner, reduced bool, p theme.Palette) {
+func buildHandedOffStatusSlot(status HandedOffStatus, useSpinner, reduced bool, pal ui.Reader[theme.Palette]) {
 	ui.Box().Style(s.Width(14), s.Height(14), s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		switch status {
 		case HandedOffWaiting:
-			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(p.Warning))
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
 		case HandedOffFailed:
-			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(p.Danger))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal)))
 		case HandedOffDone:
-			ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.TextColor(p.Ok))
+			ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.TextColor(palOk(pal)))
 		default:
 			if useSpinner {
-				anim.DrawActionSpinner(12, p.Accent, reduced)
+				anim.DrawActionSpinner(12, palAccent(pal), reduced)
 				return
 			}
-			anim.DrawPlumeBreathe(12, p.Accent, p.Violet, reduced)
+			anim.DrawPlumeBreathe(12, palAccent(pal), theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Violet }), reduced)
 		}
 	})
 }
 
 // BuildAnsweredBy 在工具卡片底部渲染轻量的「由 X 代答」归属注脚行。
-func BuildAnsweredBy(p theme.Palette, _ locales.Messages, byLabel string) {
+func BuildAnsweredBy(_ locales.Messages, byLabel string) {
 	who := strings.TrimSpace(byLabel)
 	if who == "" {
 		return
 	}
-	text := "由 " + who + " 代答"
-	if isEnglishUI() {
-		text = "Answered by " + who
+	c, pal := ui.Current(), theme.Reader()
+	textFn := func() string {
+		if isEnglishCtx(c) {
+			return "Answered by " + who
+		}
+		return "由 " + who + " 代答"
 	}
 	ui.Row().Key("answered-by-"+who).Style(
 		s.Width(s.Fill), s.Padding(5, 10), s.Gap(5), s.Align(s.Center),
-		s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal)),
 	).Children(func() {
-		ui.Icon(icons.CornerDownLeft).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint), s.Shrink(0))
-		ui.Text(text).Style(s.FontSize(11.5), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Icon(icons.CornerDownLeft).Style(s.Width(11), s.Height(11), s.TextColor(palFaint(pal)), s.Shrink(0))
+		ui.Text(textFn).Style(s.FontSize(11.5), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 	})
 }

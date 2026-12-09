@@ -58,7 +58,7 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildCmdKOverlay(p)
+		v.buildCmdKOverlay()
 	}, 760, 620)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()

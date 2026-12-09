@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) repathPreviewTabs(oldPath, newPath string) {
@@ -191,9 +190,7 @@ func (a *view) openDirInTerminalTab(dir string) {
 			a.host.SyncCurrentSessionPanelPersistence()
 		}
 		a.Signals.Notify(kit.DomainPanel)
-		if existing.Handle.Valid() {
-			existing.Handle.Focus()
-		}
+		a.focusElementDeferred(&existing.Handle)
 		return
 	}
 	a.Panels.NextPanelTabID++
@@ -212,13 +209,13 @@ func (a *view) openDirInTerminalTab(dir string) {
 		a.host.SyncCurrentSessionPanelPersistence()
 	}
 	a.Signals.Notify(kit.DomainPanel)
-	if tab.Term != nil && tab.Handle.Valid() {
-		tab.Handle.Focus()
+	if tab.Term != nil {
+		a.focusElementDeferred(&tab.Handle)
 	}
 }
 
-func (a *view) buildFilesConfirmDialogs(p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildFilesConfirmDialogs() {
+	c := ui.Current()
 	overlayRev := a.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
@@ -230,7 +227,8 @@ func (a *view) buildFilesConfirmDialogs(p theme.Palette) {
 		if dc == nil || len(dc.Paths) == 0 {
 			return
 		}
-		kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+		m := locales.In(c.Locale())
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "files-delete-backdrop",
 			DialogKey:    "files-delete-confirm",
 			Width:        400,
@@ -257,7 +255,8 @@ func (a *view) buildFilesConfirmDialogs(p theme.Palette) {
 		if fc == nil {
 			return
 		}
-		kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+		m := locales.In(c.Locale())
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "files-conflict-backdrop",
 			DialogKey:    "files-conflict-confirm",
 			Width:        400,

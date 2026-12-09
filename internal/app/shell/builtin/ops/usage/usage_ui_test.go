@@ -77,8 +77,8 @@ func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 		pal.DarkMix = mix
 		pal.Reduced = true
 		tester := ui.NewTester(func() {
-			plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
-			plug.BuildSettingsOverlays(pal, locales.In("zh-Hans"))
+			plug.BuildSettingsBody(locales.In("zh-Hans"))
+			plug.BuildSettingsOverlays(locales.In("zh-Hans"))
 		}, 920, 1400)
 		tester.SetLocale("zh-Hans")
 		tester.Frame()
@@ -102,8 +102,8 @@ func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
-		plug.BuildSettingsOverlays(pal, locales.In("zh-Hans"))
+		plug.BuildSettingsBody(locales.In("zh-Hans"))
+		plug.BuildSettingsOverlays(locales.In("zh-Hans"))
 	}, 920, 1400)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -137,8 +137,7 @@ func TestUsageSettingsPageHeadlessRenderAndInteractions(t *testing.T) {
 		t.Fatal(err)
 	}
 	testerOff := ui.NewTester(func() {
-		pal := theme.Compute(false, theme.AccentBlue, 0.6)
-		plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
+		plug.BuildSettingsBody(locales.In("zh-Hans"))
 	}, 920, 900)
 	testerOff.Frame()
 	if testerOff.HasText("有效 Token") {

@@ -20,12 +20,37 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func (a *view) focusElementDeferred(ref *ui.Element) {
+	if ref == nil {
+		return
+	}
+	focus := func() {
+		if ref.Valid() {
+			ref.Focus()
+		}
+	}
+	if c := currentUIContext(); c != nil {
+		c.Post(focus)
+		return
+	}
+	if a.RT != nil && a.RT.HasDispatch() {
+		a.RT.Dispatch(focus)
+		return
+	}
+	focus()
+}
+
 func (a *view) restartTerminalTab(tab *state.PanelTab) {
 	a.stopTerminal(tab)
 	a.startTerminal(tab)
 	a.Signals.Notify(kit.DomainPanel)
-	if tab.Term != nil && tab.Handle.Valid() {
-		tab.Handle.Focus()
+	if tab.Term != nil {
+		a.focusElementDeferred(&tab.Handle)
 	}
 }
 
@@ -94,9 +119,7 @@ func (a *view) runCommandInTerminal(raw string) {
 	tab.Term.Paste(cmd)
 	tab.Term.Send([]byte("\r"))
 	a.Signals.Notify(kit.DomainPanel)
-	if tab.Handle.Valid() {
-		tab.Handle.Focus()
-	}
+	a.focusElementDeferred(&tab.Handle)
 }
 
 func (a *view) startTerminal(tab *state.PanelTab) {
@@ -238,14 +261,48 @@ type termPaneMode struct {
 	hasTerm bool
 }
 
-func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW func() float32) {
+type termAppearKey struct {
+	settings uint64
+	themeRev uint64
+	darkMix  float32
+	shell    s.Color
+	ink      s.Color
+}
+
+func (a *view) buildTerminalPane(tab *state.PanelTab, frozenW func() float32) {
 	if tab == nil {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
+	c := ui.Current()
+	pal := theme.Reader()
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 	layoutRev := a.Signals.Signal(kit.DomainLayout)
-	a.syncTerminalAppearance(tab, p)
+	settingsRev := a.Signals.Signal(kit.DomainSettings)
+	themeRev := a.Signals.Signal(kit.DomainTheme)
+	a.syncTerminalAppearance(tab, pal)
+
+	appearFirst := true
+	ui.Watch(func() termAppearKey {
+		sr := settingsRev.Get()
+		tr := themeRev.Get()
+		cur := pal.Peek()
+		if theme.IsBound() {
+			cur = pal.Get()
+		}
+		return termAppearKey{
+			settings: sr,
+			themeRev: tr,
+			darkMix:  kit.QuantizedDarkMix(cur.DarkMix),
+			shell:    cur.Shell,
+			ink:      cur.Ink,
+		}
+	}, func(_, _ termAppearKey) {
+		if appearFirst {
+			appearFirst = false
+			return
+		}
+		a.syncTerminalAppearance(tab, pal)
+	})
 
 	modeKey := func() termPaneMode {
 		_ = panelRev.Get()
@@ -257,15 +314,16 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW f
 	}
 
 	ui.DynamicOn(modeKey, func(mode termPaneMode) {
+		m := locales.In(c.Locale())
 		if mode.initErr != "" {
-			kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+			kit.PanelPlaceholder(kit.PlaceholderSpec{
 				Key:       fmt.Sprintf("panel-err-%d", tab.Id),
 				Icon:      icons.SquareTerminal,
 				Title:     m.PanelTerminalStartFailed(),
 				Subtitle:  mode.initErr,
 				PadBottom: 20,
 				Actions: func() {
-					kit.PanelActionButton(fmt.Sprintf("panel-retry-%d", tab.Id), m.CommonRetry(), p, func() {
+					kit.PanelActionButton(fmt.Sprintf("panel-retry-%d", tab.Id), m.CommonRetry(), func() {
 						a.restartTerminalTab(tab)
 					})
 				},
@@ -275,14 +333,14 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW f
 		if !mode.hasTerm || tab.Term == nil {
 			return
 		}
-		a.syncTerminalAppearance(tab, p)
+		a.syncTerminalAppearance(tab, pal)
 
 		ui.Column().Key(fmt.Sprintf("panel-pane-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Show(func() bool {
 				_ = panelRev.Get()
 				return tab.SearchOpen && tab.Term != nil
 			}, func() {
-				a.buildTerminalSearchBar(tab, panelRev, p)
+				a.buildTerminalSearchBar(tab, panelRev)
 			})
 
 			// 拖拽面板或侧栏分界线期间固定终端视口宽度并由外层裁切，避免每帧触发 SIGWINCH 清空提示符闪烁，松手后一次性重排。
@@ -316,14 +374,17 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, p theme.Palette, frozenW f
 			}, func() {
 				ui.Row().Key(fmt.Sprintf("panel-exited-%d", tab.Id)).Style(
 					s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center),
-					s.Padding(8, 12), s.Gap(10),
-					s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+					s.Padding(8, 12), s.Gap(10), s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 				).Children(func() {
 					ui.Text(func() string {
 						_ = panelRev.Get()
-						return m.PanelTerminalExited(tab.ExitCode)
-					}).Style(s.FontSize(12.5), s.TextColor(p.InkFaint), s.Grow(1), s.MinWidth(0))
-					kit.PanelActionButton(fmt.Sprintf("panel-restart-%d", tab.Id), m.PanelTerminalNew(), p, func() {
+						return locales.In(c.Locale()).PanelTerminalExited(tab.ExitCode)
+					}).Style(
+						s.FontSize(12.5), s.Grow(1), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					)
+					kit.PanelActionButton(fmt.Sprintf("panel-restart-%d", tab.Id), locales.In(c.Locale()).PanelTerminalNew(), func() {
 						a.restartTerminalTab(tab)
 					})
 				})

@@ -183,8 +183,8 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	}
 
 	// 4. 在画布中心拖拽平移并用 CancelPress 验证拖拽态必被清理。
-	cx := h.app.Panels.PanelRect.X + h.app.Panels.PanelRect.W/2
-	cy := h.app.Panels.PanelRect.Y + h.app.Panels.PanelRect.H/2
+	cx := h.panelRect().X + h.panelRect().W/2
+	cy := h.panelRect().Y + h.panelRect().H/2
 	h.tester.MoveTo(ui.Point{X: cx, Y: cy})
 	h.tester.Frame()
 	if cur := h.tester.Cursor(); cur != s.CursorGrab {

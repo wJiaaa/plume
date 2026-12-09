@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"plume/internal/ui/tokens/theme"
 	"runtime"
 	"testing"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type railPageHostTestPlugin struct {
@@ -55,13 +55,13 @@ func (p *railPageHostTestPlugin) RailPages(locales.Messages) []stateplugins.Rail
 	}
 }
 
-func (p *railPageHostTestPlugin) BuildRailPage(pal theme.Palette, _ locales.Messages, pageID string, width, height float32) {
+func (p *railPageHostTestPlugin) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
 	p.lastPageID = pageID
 	p.lastW = width
 	p.lastH = height
 	ui.Column().Key("test-rail-page-"+pageID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(8)).Children(func() {
-		ui.Text("RAIL-PAGE-BODY:"+pageID).Style(s.FontSize(16), s.TextColor(pal.Ink))
-		ui.Text("插件独立页正文内容").Style(s.FontSize(13), s.TextColor(pal.InkMuted))
+		ui.Text("RAIL-PAGE-BODY:"+pageID).Style(s.FontSize(16), s.TextColor(theme.Peek().Ink))
+		ui.Text("插件独立页正文内容").Style(s.FontSize(13), s.TextColor(theme.Peek().InkMuted))
 	})
 }
 

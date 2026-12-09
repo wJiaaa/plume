@@ -125,7 +125,7 @@ func TestNativeScrollInterruptsScrollToAndProtectsInnerTextArea(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "interrupt-demo", st, NativeScrollOptions{}, func() {
+			NativeScroll("interrupt-demo", st, NativeScrollOptions{}, func() {
 				for range 40 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48))
 				}
@@ -157,7 +157,7 @@ func TestNativeScrollInterruptsScrollToAndProtectsInnerTextArea(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "outer-with-ta", outerSt, NativeScrollOptions{}, func() {
+			NativeScroll("outer-with-ta", outerSt, NativeScrollOptions{}, func() {
 				ta := ui.TextAreaBase(textSig).Key("inner-ta").Style(s.Width(s.Fill), s.Height(100))
 				ProtectInnerScroll(ta)
 				for range 30 {
@@ -184,7 +184,7 @@ func TestNativeScrollAndOverlayScrollbarEndToEndFrames(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "demo-native", st, NativeScrollOptions{}, func() {
+			NativeScroll("demo-native", st, NativeScrollOptions{}, func() {
 				for range 40 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48), s.Background(p.Card))
 				}
@@ -216,7 +216,7 @@ func TestNativeScrollAndOverlayScrollbarEndToEndFrames(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(pRed.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(pRed, "demo-reduced", stRed, NativeScrollOptions{Reduced: true}, func() {
+			NativeScroll("demo-reduced", stRed, NativeScrollOptions{Reduced: true}, func() {
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(40))
 				}
@@ -240,10 +240,10 @@ func TestNativeScrollMaxHeightCompactAndGuardNestedWithReduced(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			shortWrap = NativeScroll(p, "compact-short", shortSt, NativeScrollOptions{MaxHeight: 200}, func() {
+			shortWrap = NativeScroll("compact-short", shortSt, NativeScrollOptions{MaxHeight: 200}, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(60))
 			})
-			longWrap = NativeScroll(p, "compact-long", longSt, NativeScrollOptions{MaxHeight: 200}, func() {
+			longWrap = NativeScroll("compact-long", longSt, NativeScrollOptions{MaxHeight: 200}, func() {
 				for range 12 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(40))
 				}
@@ -293,7 +293,7 @@ func TestOverlayScrollbarHiddenPassThroughAndWakeDragPageClick(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "sb-demo", st, NativeScrollOptions{}, func() {
+			NativeScroll("sb-demo", st, NativeScrollOptions{}, func() {
 				for i := range 40 {
 					row := ui.Row().Style(s.Width(s.Fill), s.Height(40))
 					if i == 6 {
@@ -369,7 +369,7 @@ func TestNativeScrollNoSecondaryBounceFromTailMomentum(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "tail-momentum", st, NativeScrollOptions{}, func() {
+			NativeScroll("tail-momentum", st, NativeScrollOptions{}, func() {
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48))
 				}
@@ -414,7 +414,7 @@ func TestNativeScrollFirstBounceFrameNo50msTeleport(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "no-teleport", st, NativeScrollOptions{}, func() {
+			NativeScroll("no-teleport", st, NativeScrollOptions{}, func() {
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48))
 				}
@@ -459,7 +459,7 @@ func TestNativeScrollCleanStopNoSubpixelJitterTail(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "clean-stop", st, NativeScrollOptions{}, func() {
+			NativeScroll("clean-stop", st, NativeScrollOptions{}, func() {
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48))
 				}
@@ -537,7 +537,7 @@ func TestNativeScrollRubberbandSmoothAsymptoteAndExactCatch(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "quick-release", stLive, NativeScrollOptions{}, func() {
+			NativeScroll("quick-release", stLive, NativeScrollOptions{}, func() {
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48))
 				}
@@ -566,7 +566,7 @@ func TestNativeScrollSameVSyncArriveBoundaryThenBounceNotKilled(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			NativeScroll(p, "same-vsync-hit", st, NativeScrollOptions{}, func() {
+			NativeScroll("same-vsync-hit", st, NativeScrollOptions{}, func() {
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(48))
 				}

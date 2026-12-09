@@ -51,7 +51,6 @@ func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
 func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readLive func() bool, body func() ui.Element) ui.Reader[bool] {
 	initLive := readLive != nil && ui.Untrack(readLive)
 	settledSig, pinnedHSig := ui.NewSignal(!initLive), ui.NewSignal(float32(-1))
-
 	wrap := ui.Column().Key(key).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
 		if h := pinnedHSig.Get(); h >= 0 {
 			return s.Height(s.Px(h))
@@ -66,12 +65,9 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 	if !initLive {
 		return settledSig
 	}
-
 	c, st := ui.Current(), &replyGrowth{seenLive: true}
 	var step func(time.Time) bool
-	loop := ui.OnFrame(func(f ui.Frame) bool {
-		return step != nil && step(f.Now)
-	})
+	loop := ui.OnFrame(func(f ui.Frame) bool { return step != nil && step(f.Now) })
 	loop.Stop()
 	step = func(now time.Time) bool {
 		live := readLive != nil && ui.Untrack(readLive)
@@ -202,23 +198,18 @@ func (st *replyGrowth) outputRate(now time.Time) float64 {
 	return st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs) / (followFlowTauMs * (1 - math.Exp(-elapsed/followFlowTauMs)))
 }
 func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int {
-	if len(items) == 0 {
-		return -1
-	}
-	firstVis = max(0, firstVis)
-	for i := firstVis; i < len(items); i++ {
+	for i := max(0, firstVis); i < len(items); i++ {
 		if items[i].RoundIdx >= 0 {
 			return items[i].RoundIdx
 		}
 	}
-	for i := min(firstVis-1, len(items)-1); i >= 0; i-- {
+	for i := min(max(0, firstVis)-1, len(items)-1); i >= 0; i-- {
 		if items[i].RoundIdx >= 0 {
 			return items[i].RoundIdx
 		}
 	}
 	return -1
 }
-
 func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem) {
 	if vp == nil {
 		return
@@ -271,27 +262,26 @@ func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.Transc
 	if hasLater || (!atEnd && viewH > 0 && distanceToBottom > viewH) {
 		vp.WindowLeftBottom = true
 	}
-	if !vp.WindowLeftBottom || !atBottom || holding || vp.Returning || scrolling {
-		return false
-	}
-	minTurns := kit.DefaultTranscriptWindowTurns
-	if len(roundWeights) > 0 {
-		minTurns = kit.DefaultWindowSizeForWeights(roundWeights)
-	}
-	if endRound-startRound <= minTurns {
-		vp.WindowLeftBottom = false
-		return false
-	}
-	firstVis := 0
-	if vp.ListEl != nil {
-		firstVis, _ = vp.ListEl.Visible()
-	}
-	if visRound := firstVisibleTranscriptRound(items, firstVis); visRound < 0 || visRound <= startRound+1 {
-		return false
-	} else if keepCount := max(minTurns, totalRounds-max(startRound, visRound-1)); keepCount < endRound-startRound {
-		vp.Window.KeepLastWithMin(keepCount, minTurns)
-		vp.WindowLeftBottom = false
-		return true
+	if vp.WindowLeftBottom && atBottom && !holding && !vp.Returning && !scrolling {
+		minTurns := kit.DefaultTranscriptWindowTurns
+		if len(roundWeights) > 0 {
+			minTurns = kit.DefaultWindowSizeForWeights(roundWeights)
+		}
+		if endRound-startRound <= minTurns {
+			vp.WindowLeftBottom = false
+			return false
+		}
+		firstVis := 0
+		if vp.ListEl != nil {
+			firstVis, _ = vp.ListEl.Visible()
+		}
+		if visRound := firstVisibleTranscriptRound(items, firstVis); visRound > startRound+1 {
+			if keepCount := max(minTurns, totalRounds-max(startRound, visRound-1)); keepCount < endRound-startRound {
+				vp.Window.KeepLastWithMin(keepCount, minTurns)
+				vp.WindowLeftBottom = false
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -300,21 +290,34 @@ func setIfChanged[T comparable](sig *ui.Signal[T], v T) {
 		sig.Set(v)
 	}
 }
-func startIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func() bool, onTick func(time.Time)) {
+func watchIntervalTicker(c *ui.Context, interval time.Duration, activeFn, keepGoing func() bool, onTick func(time.Time)) {
 	var cancel, arm func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
 	arm = func() {
+		if cancel != nil {
+			return
+		}
 		cancel = c.After(interval, func() {
 			cancel = nil
-			onTick(c.Now())
 			if keepGoing == nil || keepGoing() {
-				arm()
+				onTick(c.Now())
+				if keepGoing == nil || keepGoing() {
+					arm()
+				}
 			}
 		})
 	}
-	arm()
-	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
+	ui.OnCleanup(stop)
+	ui.Watch(activeFn, func(active, _ bool) {
+		if active {
+			arm()
+		} else {
+			stop()
 		}
 	})
 }
@@ -369,17 +372,16 @@ func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
 }
 
 // buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主（满足父节点 laid==true 契约），实时回写高度联动留白并平滑跟移 Bottom。
-func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, readDockW func() float32) {
+func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() float32) {
 	dockHSig, colWFn, maxW, isCompactPad, toolsHost := cp.EnsureComposerDockH(), cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout(), a.host.Tools
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
 	cp.EnsureApprovalFloatH()
-	bottomReader := cards.SmoothFloatingDockBottom(dockHSig, 8, func() bool { return a.ReduceMotion() || p.Reduced })
+	bottomReader := cards.SmoothFloatingDockBottom(dockHSig, 8, a.reducedReader(theme.Reader()))
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
-		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
-		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
+		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }), s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
 		s.Dynamic(func() s.Attr {
 			a.watchDomains(kit.DomainLayout)
 			if isCompactPad {
@@ -391,7 +393,7 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, 
 	).PassThrough(true).Children(func() {
 		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).PassThrough(true)
 		colSize := cardCol.Size()
-		cardCol.Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, p, cp) })
+		cardCol.Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, cp) })
 		ui.Watch(colSize.Get, func(sz, _ ui.Size) { cp.SetApprovalFloatH(sz.Height) })
 		ui.OnCleanup(func() { cp.SetApprovalFloatH(0) })
 	})

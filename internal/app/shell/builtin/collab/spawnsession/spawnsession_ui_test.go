@@ -262,9 +262,9 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 			ui.Column().Key("cards-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10), s.Background(p.Shell),
 			).Children(func() {
-				h.plugin.BuildToolCard(p, m, pendingReq)
-				h.plugin.BuildToolCard(p, m, inheritedReq)
-				h.plugin.BuildToolCard(p, m, hoReq)
+				h.plugin.BuildToolCard(m, pendingReq)
+				h.plugin.BuildToolCard(m, inheritedReq)
+				h.plugin.BuildToolCard(m, hoReq)
 			})
 		})
 	}, 720, 620)
@@ -424,10 +424,10 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10), s.Background(p.Shell),
 		).Children(func() {
 			// BuildComposerAbove 在 Offer 已入审批队列时必须跳过，避免与审批栏叠层重复渲染。
-			h.plugin.BuildComposerAbove(p, m, stateplugins.ComposerAboveReq{
+			h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
 				PaneID: "primary", SessionID: h.origin.ID, Width: 680, Focused: true,
 			})
-			h.plugin.BuildRequestCard(p, reqCard)
+			h.plugin.BuildRequestCard(reqCard)
 			ui.DynamicOn(envRev.Get, func(uint64) {
 				secs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{
 					SessionID: h.origin.ID, CWD: h.origin.CWD,
@@ -435,11 +435,11 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 				for _, sec := range secs {
 					ui.Text(sec.Label).Style(s.FontSize(12), s.TextColor(p.Ink))
 					if sec.Render != nil {
-						sec.Render(p)
+						sec.Render()
 					}
 				}
 			})
-			h.plugin.BuildGeneralSettingsRows(p, m)
+			h.plugin.BuildGeneralSettingsRows(m)
 		})
 	}, 720, 760)
 	tester.SetLocale("zh-Hans")

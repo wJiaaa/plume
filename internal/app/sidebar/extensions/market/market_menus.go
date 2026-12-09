@@ -11,7 +11,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildProjectScopeButton(p theme.Palette, st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
+func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	projects := func() []stateext.ProjectOption {
 		if spec.ProjectsFunc != nil {
 			return spec.ProjectsFunc()
@@ -21,42 +25,56 @@ func buildProjectScopeButton(p theme.Palette, st *stateext.HubState, sig *HubSig
 	menuOpenFn := func() bool { return sig.OpenMenu.Get() == "project" }
 	btn := ui.ButtonBase().Key("market-project-scope").Ref(&st.Market.ProjectMenuAnchor).Style(
 		s.Height(theme.HeightForm), s.MaxWidth(240), s.Padding(0, theme.Space12),
-		s.Radius(p.RBtn), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-		s.BorderWidth(1), s.BorderColor(p.Line),
-		s.Hover(s.Background(p.CardHover)), s.When(menuOpenFn, s.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.BorderColor(cur.Line),
+				s.Hover(s.Background(cur.CardHover)),
+				s.When(menuOpenFn, s.Background(cur.CardHover)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	).Label(spec.PersonalLabel)
 	btn.OnClick(func() {
 		st.Market.ToggleMenu("project")
 		sig.SyncFromState()
 	})
+	type scopeSnap struct {
+		label  string
+		isProj bool
+	}
+	scopeMemo := ui.NewMemo(func() scopeSnap {
+		_ = sig.SelectedProjectPath.Get()
+		_ = sig.Rev.Get()
+		if chosen := st.Market.ResolveProject(projects()); chosen != nil {
+			return scopeSnap{label: chosen.Name, isProj: true}
+		}
+		return scopeSnap{label: spec.PersonalLabel, isProj: false}
+	})
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
-			ui.Dynamic(func() {
-				_ = sig.SelectedProjectPath.Get()
-				_ = sig.Rev.Get()
-				chosen := st.Market.ResolveProject(projects())
-				label, ic := spec.PersonalLabel, icons.Monitor
-				if chosen != nil {
-					label, ic = chosen.Name, icons.Folder
+			ui.DynamicOn(func() bool { return scopeMemo.Get().isProj }, func(isProj bool) {
+				ic := icons.Monitor
+				if isProj {
+					ic = icons.Folder
 				}
-				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-				ui.Text(label).Style(s.FontSize(marketFontLabel), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
 			})
+			ui.Text(func() string { return scopeMemo.Get().label }).Style(s.FontSize(marketFontLabel), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
 		})
 	})
 
 	ui.Show(menuOpenFn, func() {
 		list := projects()
 		chosen := st.Market.ResolveProject(list)
-		overlay.Popover(p, overlay.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key: "market-project-popover", Anchor: st.Market.ProjectMenuAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 			Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight,
 			HandleEscape: true, OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
 			Body: func(_ ui.Element) {
-				overlay.MenuItem(p, overlay.MenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key: "market-proj-personal", Title: spec.PersonalLabel, Icon: icons.Monitor,
 					Selected: chosen == nil,
 					OnClick: func() {
@@ -69,11 +87,11 @@ func buildProjectScopeButton(p theme.Palette, st *stateext.HubState, sig *HubSig
 					},
 				})
 				if len(list) > 0 {
-					overlay.MenuSeparator(p)
-					overlay.MenuSection(p, "market-proj-sec", spec.ProjectsLabel, 4)
+					overlay.MenuSeparator()
+					overlay.MenuSection("market-proj-sec", spec.ProjectsLabel, 4)
 					for _, proj := range list {
 						pr := proj
-						overlay.MenuItem(p, overlay.MenuItemSpec{
+						overlay.MenuItem(overlay.MenuItemSpec{
 							Key: "market-proj-" + pr.ID, Title: pr.Name, Icon: icons.Folder,
 							Selected: chosen != nil && chosen.Path == pr.Path,
 							OnClick: func() {
@@ -93,13 +111,21 @@ func buildProjectScopeButton(p theme.Palette, st *stateext.HubState, sig *HubSig
 }
 
 func buildDarkMenuButton(
-	p theme.Palette, st *stateext.HubState, sig *HubSignals,
+	st *stateext.HubState, sig *HubSignals,
 	key, menuID, label string, showChevron bool, anchorRef *ui.Element, body func(ui.Element),
 ) {
+	r := theme.Reader()
+	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
+	shellSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell.Alpha(0.75) })
 	btn := ui.ButtonBase().Key(key).Ref(anchorRef).Style(
-		s.Height(theme.HeightLG), s.Padding(0, theme.Space16), s.Radius(p.RBtn),
-		s.Cursor(s.CursorPointer), s.Background(p.Ink),
-		s.Hover(s.Background(p.Ink.Alpha(0.88))), theme.HoverAttr(p.Animating),
+		s.Height(theme.HeightLG), s.Padding(0, theme.Space16), s.Cursor(s.CursorPointer),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.Background(cur.Ink),
+				s.Hover(s.Background(cur.Ink.Alpha(0.88))),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	).Label(label)
 	btn.OnClick(func() {
 		st.Market.ToggleMenu(menuID)
@@ -107,15 +133,15 @@ func buildDarkMenuButton(
 	})
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(p.Shell), s.NoShrink(true))
-			ui.Text(label).Style(s.FontSize(marketFontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Shell), s.SingleLine(true))
+			ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(shellCol), s.NoShrink(true))
+			ui.Text(label).Style(s.FontSize(marketFontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(shellCol), s.SingleLine(true))
 			if showChevron {
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(p.Shell.Alpha(0.75)), s.NoShrink(true))
+				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(shellSoft), s.NoShrink(true))
 			}
 		})
 	})
 	ui.Show(func() bool { return sig.OpenMenu.Get() == menuID }, func() {
-		overlay.Popover(p, overlay.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key: key + "-popover", Anchor: *anchorRef,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 			Width: overlay.PopoverWidthWide, HandleEscape: true,
@@ -125,10 +151,10 @@ func buildDarkMenuButton(
 	})
 }
 
-func buildAddSkillButton(p theme.Palette, st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
-	buildDarkMenuButton(p, st, sig, "market-add-skill", "add-skill", spec.AddSkillLabel, false, &st.Market.AddSkillMenuAnchor, func(_ ui.Element) {
+func buildAddSkillButton(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
+	buildDarkMenuButton(st, sig, "market-add-skill", "add-skill", spec.AddSkillLabel, false, &st.Market.AddSkillMenuAnchor, func(_ ui.Element) {
 		if spec.OnWriteSkill != nil {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: "market-skill-write-ai", Title: spec.WriteSkillLabel, Subtitle: spec.WriteSkillDetail,
 				Icon: icons.Sparkles,
 				OnClick: func() {
@@ -139,7 +165,7 @@ func buildAddSkillButton(p theme.Palette, st *stateext.HubState, sig *HubSignals
 			})
 		}
 		if spec.OnOpenSkillDir != nil {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: "market-skill-open-dir", Title: spec.OpenSkillDirLabel, Subtitle: spec.OpenSkillDirDetail,
 				Icon: icons.FolderOpen,
 				OnClick: func() {
@@ -152,10 +178,10 @@ func buildAddSkillButton(p theme.Palette, st *stateext.HubState, sig *HubSignals
 	})
 }
 
-func buildNewPluginButton(p theme.Palette, st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
-	buildDarkMenuButton(p, st, sig, "market-create-plugin", "new-plugin", "新建插件", true, &st.NewPluginMenuAnchor, func(_ ui.Element) {
+func buildNewPluginButton(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
+	buildDarkMenuButton(st, sig, "market-create-plugin", "new-plugin", "新建插件", true, &st.NewPluginMenuAnchor, func(_ ui.Element) {
 		if spec.OnCreatePlugin != nil {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: "market-plugin-write-ai", Title: "让 Agent 写一个", Subtitle: "新建对话并预填 $plume-plugin 技能引导", Icon: icons.Sparkles,
 				OnClick: func() {
 					st.Market.CloseMenu()
@@ -165,7 +191,7 @@ func buildNewPluginButton(p theme.Palette, st *stateext.HubState, sig *HubSignal
 			})
 		}
 		if spec.OnPickLocalPlugin != nil {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: "market-plugin-upload-local", Title: "从本地上传", Subtitle: "选择本地 v2 插件目录并审阅权限与 SHA-256 指纹", Icon: icons.FolderOpen,
 				OnClick: func() {
 					st.Market.CloseMenu()

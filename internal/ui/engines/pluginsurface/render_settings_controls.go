@@ -12,49 +12,49 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
 
 func (st *State) renderSettingsNodeRow(
-	p Palette, key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
+	key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
 ) {
 	switch n.Kind {
 	case uischema.NodeToggle:
-		st.renderSettingsToggleRow(p, key, surf, n, draft)
+		st.renderSettingsToggleRow(key, surf, n, draft)
 	case uischema.NodeSelect:
-		st.renderSettingsSelectRow(p, key, stableKey, surf, n, draft)
+		st.renderSettingsSelectRow(key, stableKey, surf, n, draft)
 	case uischema.NodeInput:
-		renderSettingsInputRow(p, key, surf, n, draft)
+		renderSettingsInputRow(key, surf, n, draft)
 	case uischema.NodeShortcut:
-		st.renderSettingsShortcutRow(p, key, stableKey, surf, n, draft)
+		st.renderSettingsShortcutRow(key, stableKey, surf, n, draft)
 	case uischema.NodeRow:
 		if n.Align == "between" {
-			st.renderSettingsActionRow(p, key, surf, n)
+			st.renderSettingsActionRow(key, surf, n)
 			return
 		}
 		ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Gap(theme.Space6)).Children(func() {
-			st.buildNodes(p, key, surf, []uischema.Node{n}, false)
+			st.buildNodes(key, surf, []uischema.Node{n}, false)
 		})
 	case uischema.NodeKV:
 		if id, tags, ok := splitModelKV(n); ok {
-			renderSettingsModelRow(p, key, n, id, tags)
+			renderSettingsModelRow(key, n, id, tags)
 		} else {
-			renderSettingsKVRow(p, key, n)
+			renderSettingsKVRow(key, n)
 		}
 	case uischema.NodeCallout:
 		ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16)).Children(func() {
-			st.renderSettingsCallout(p, key, surf, n, false)
+			st.renderSettingsCallout(key, surf, n, false)
 		})
 	default:
 		ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Gap(theme.Space6)).Children(func() {
-			st.buildNodes(p, key, surf, []uischema.Node{n}, false)
+			st.buildNodes(key, surf, []uischema.Node{n}, false)
 		})
 	}
 }
 
-func (st *State) renderSettingsToggleRow(p Palette, key string, surf Surface, n uischema.Node, draft *draftState) {
+func (st *State) renderSettingsToggleRow(key string, surf Surface, n uischema.Node, draft *draftState) {
+	r := theme.Reader()
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.boolSignal(n)
 
@@ -70,9 +70,9 @@ func (st *State) renderSettingsToggleRow(p Palette, key string, surf Surface, n 
 		lblBtn := ui.ButtonBase().Key(key + "-tgl-lbl-" + n.ID).Style(lblAttrs...).Label(n.Label).Disabled(disabled)
 		lblBtn.Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 				if tip := strings.TrimSpace(n.Tooltip); tip != "" {
-					ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+					ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 				}
 			})
 		})
@@ -89,7 +89,7 @@ func (st *State) renderSettingsToggleRow(p Palette, key string, surf Surface, n 
 			lblBtn.OnClick(func() { commit(!valSig.Peek()) })
 			onChange = commit
 		}
-		sw := form.Switch(p, key+"-tgl-sw-"+n.ID, n.Label, valSig, p.Reduced, onChange)
+		sw := form.Switch(key+"-tgl-sw-"+n.ID, n.Label, valSig, false, onChange)
 		if disabled {
 			sw.Disabled(true).Style(s.Cursor(s.CursorDefault))
 		}
@@ -97,14 +97,14 @@ func (st *State) renderSettingsToggleRow(p Palette, key string, surf Surface, n 
 }
 
 func (st *State) renderSettingsSelectRow(
-	p Palette, key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
+	key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
 ) {
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.selectSignal(n)
 	errSig := draft.errorSignal(n.ID)
 
 	if shouldUseSegmentedSelect(n) {
-		st.renderSettingsSegmentedSelect(p, key, stableKey, surf, n, valSig, errSig, disabled, draft)
+		st.renderSettingsSegmentedSelect(key, stableKey, surf, n, valSig, errSig, disabled, draft)
 		return
 	}
 
@@ -113,7 +113,7 @@ func (st *State) renderSettingsSelectRow(
 		colAttrs = append(colAttrs, s.Opacity(0.50))
 	}
 	ui.Column().Key(key + "-sel-col-" + n.ID).Style(colAttrs...).Children(func() {
-		renderSettingsFieldHeader(p, n.Label, n.Tooltip, n.Required)
+		renderSettingsFieldHeader(n.Label, n.Tooltip, n.Required)
 		ui.Row().Key(key+"-sel-chips-"+n.ID).Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 			owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
 			for _, opt := range n.Options {
@@ -128,7 +128,7 @@ func (st *State) renderSettingsSelectRow(
 						}
 					}
 				}
-				action.Chip(p, action.ChipSpec{
+				action.Chip(action.ChipSpec{
 					Key:          fmt.Sprintf("%s-opt-%s-%s", key, n.ID, opt.ID),
 					Label:        opt.Label,
 					SelectedFunc: func() bool { return valSig.Get() == optID },
@@ -138,12 +138,12 @@ func (st *State) renderSettingsSelectRow(
 				})
 			}
 		})
-		renderInlineFieldError(p, errSig)
+		renderInlineFieldError(errSig)
 	})
 }
 
 func (st *State) renderSettingsSegmentedSelect(
-	p Palette, key, stableKey string, surf Surface, n uischema.Node,
+	key, stableKey string, surf Surface, n uischema.Node,
 	valSig, errSig *ui.Signal[string], disabled bool, draft *draftState,
 ) {
 	labels := make([]string, len(n.Options))
@@ -165,6 +165,7 @@ func (st *State) renderSettingsSegmentedSelect(
 		}
 	})
 
+	r := theme.Reader()
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(13, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Wrap(true)}
 	if disabled {
 		rowAttrs = append(rowAttrs, s.Opacity(0.50))
@@ -172,27 +173,27 @@ func (st *State) renderSettingsSegmentedSelect(
 	ui.Row().Key(key + "-sel-row-" + n.ID).Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 				if n.Required {
-					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(p.Danger))
+					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, colorDanger)))
 				}
 			})
 			tip := strings.TrimSpace(n.Tooltip)
 			if tip != "" {
-				ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+				ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 			} else {
 				ui.Text(func() string {
 					if i := findIdx(valSig.Get()); i >= 0 {
 						return n.Options[i].Label
 					}
 					return ""
-				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 			}
-			renderInlineFieldError(p, errSig)
+			renderInlineFieldError(errSig)
 		})
 
 		owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
-		form.Segmented(p, stableKey+"-seg-"+n.ID, segSig, labels, false, p.Reduced, func(next int) {
+		form.Segmented(stableKey+"-seg-"+n.ID, segSig, labels, false, false, func(next int) {
 			if disabled || draft == nil || next < 0 || next >= len(n.Options) {
 				if prev := findIdx(valSig.Peek()); segSig.Peek() != prev {
 					segSig.Set(prev)
@@ -208,7 +209,8 @@ func (st *State) renderSettingsSegmentedSelect(
 	})
 }
 
-func renderSettingsInputRow(p Palette, key string, surf Surface, n uischema.Node, draft *draftState) {
+func renderSettingsInputRow(key string, surf Surface, n uischema.Node, draft *draftState) {
+	r := theme.Reader()
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.textSignal(n)
 	errSig := draft.errorSignal(n.ID)
@@ -225,82 +227,76 @@ func renderSettingsInputRow(p Palette, key string, surf Surface, n uischema.Node
 	inPrefix := key + "-in-" + n.ID
 
 	ui.Column().Key(key+"-in-col-"+n.ID).Style(s.Width(s.Fill), s.Padding(13, theme.Space16), s.Gap(theme.Space6)).Children(func() {
-		renderSettingsFieldHeader(p, n.Label, n.Tooltip, n.Required)
+		renderSettingsFieldHeader(n.Label, n.Tooltip, n.Required)
 		switch {
 		case n.Multiline && !n.Secret:
-			boxAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.Line)}
-			if disabled {
-				boxAttrs = append(boxAttrs, s.Opacity(0.50))
-			}
-			if hasErr != nil {
-				boxAttrs = append(boxAttrs, s.When(hasErr, s.BorderColor(p.Danger)))
-			}
-			ui.Box().Key(inPrefix + "-box").Style(boxAttrs...).Children(func() {
-				ta := ui.TextAreaBase(valSig).Placeholder(n.Placeholder).Key(inPrefix+"-ta").Label(n.Label).Disabled(disabled).
-					Style(s.Width(s.Fill), s.MinHeight(64), s.MaxHeight(140), s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint)).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				ta.OnChange(clearErr)
-				layout.ProtectInnerScroll(ta)
-			})
+			renderMultilineInput(inPrefix, n, valSig, hasErr, disabled, clearErr)
 		case n.Secret:
-			renderSecretInput(p, inPrefix, n, valSig, hasErr, disabled, clearErr)
+			renderSecretInput(inPrefix, n, valSig, hasErr, disabled, clearErr)
 		default:
-			box, _ := form.TextField(p, form.TextFieldSpec{
+			box, _ := form.TextField(form.TextFieldSpec{
 				BoxKey: inPrefix + "-box", InputKey: inPrefix + "-ed", Value: valSig,
 				Label: n.Label, Placeholder: n.Placeholder,
 				Height: theme.HeightDefault, Disabled: disabled,
 				OnChange: func(string) { clearErr() },
 			})
 			if hasErr != nil {
-				box.Style(s.When(hasErr, s.BorderColor(p.Danger)))
+				box.Style(theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.When(hasErr, s.BorderColor(cur.Danger))
+				}))
 			}
 		}
-		renderInlineFieldError(p, errSig)
+		renderInlineFieldError(errSig)
 	})
 }
 
-func renderInlineFieldError(p Palette, errSig *ui.Signal[string]) {
+func renderInlineFieldError(errSig *ui.Signal[string]) {
 	if errSig == nil {
 		return
 	}
+	r := theme.Reader()
 	ui.Show(func() bool { return errSig.Get() != "" }, func() {
-		ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+		ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
 	})
 }
 
-func renderSettingsFieldHeader(p Palette, label, tooltip string, required bool) {
+func renderSettingsFieldHeader(label, tooltip string, required bool) {
+	r := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 			if required {
-				ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(p.Danger))
+				ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, colorDanger)))
 			}
 		})
 		if tip := strings.TrimSpace(tooltip); tip != "" {
-			ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+			ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkFaint)))
 		}
 	})
 }
 
-func renderSettingsModelRow(p Palette, key string, n uischema.Node, modelID string, tags []string) {
+func renderSettingsModelRow(key string, n uischema.Node, modelID string, tags []string) {
+	r := theme.Reader()
 	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12), s.Wrap(true))
 	if tip := strings.TrimSpace(n.Tooltip); tip != "" {
 		row.Tooltip(tip)
 	}
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(n.Key).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Ellipsis("…"))
-			ui.Text(modelID).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(n.Key).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(modelID).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.SingleLine(true), s.Ellipsis("…"))
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true), s.NoShrink(true)).Children(func() {
 			for i, tag := range tags {
-				display.Badge(p, display.BadgeSpec{Key: fmt.Sprintf("%s-t%d", key, i), Text: tag, Tone: display.BadgeNeutral, Outlined: true, FontSize: theme.FontMicro})
+				display.Badge(display.BadgeSpec{Key: fmt.Sprintf("%s-t%d", key, i), Text: tag, Tone: display.BadgeNeutral, Outlined: true, FontSize: theme.FontMicro})
 			}
 		})
 	})
 }
 
-func renderSettingsKVRow(p Palette, key string, n uischema.Node) {
+func renderSettingsKVRow(key string, n uischema.Node) {
+	r := theme.Reader()
+	tone := n.Tone
 	val, _ := n.StringValue()
 	tip := strings.TrimSpace(n.Tooltip)
 	if tip == "" {
@@ -311,9 +307,9 @@ func renderSettingsKVRow(p Palette, key string, n uischema.Node) {
 		row.Tooltip(tip)
 	}
 	row.Children(func() {
-		ui.Text(n.Key).Style(s.Width(132), s.NoShrink(true), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Text(n.Key).Style(s.Width(132), s.NoShrink(true), s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-			valAttrs := []s.Attr{s.FontSize(theme.FontCaption), s.TextColor(nodeTextColor(p, n.Tone, false)), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0)}
+			valAttrs := []s.Attr{s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, tone, false) })), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0)}
 			if n.Mono {
 				valAttrs = append(valAttrs, s.Font("monospace"))
 			}
@@ -322,7 +318,7 @@ func renderSettingsKVRow(p Palette, key string, n uischema.Node) {
 	})
 }
 
-func (st *State) renderSettingsToolbarButton(p Palette, key string, surf Surface, n uischema.Node) {
+func (st *State) renderSettingsToolbarButton(key string, surf Surface, n uischema.Node) {
 	disabled := surf.Document.Disabled || n.Disabled
 	tip := n.Tooltip
 	if tip == "" && n.Href != "" {
@@ -338,14 +334,14 @@ func (st *State) renderSettingsToolbarButton(p Palette, key string, surf Surface
 		tone = action.ToneAccent
 	}
 	owner, gen, docID, rev, actID, reqGesture := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.RequiresGesture
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key: key + "-tbtn-" + n.ID, Label: n.Label, Tooltip: tip,
 		Tone: tone, Size: action.SizeSM, Disabled: disabled,
 		OnClick: func() { _ = st.submitUIAction(owner, gen, docID, rev, actID, reqGesture) },
 	})
 }
 
-func (st *State) buildSettingsSaveBar(p Palette, key string, surf Surface, btn uischema.Node, draft *draftState) {
+func (st *State) buildSettingsSaveBar(key string, surf Surface, btn uischema.Node, draft *draftState) {
 	owner, gen, docID, rev, actID, reqGesture := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, btn.ID, btn.RequiresGesture
 	tip := btn.Tooltip
 	if tip == "" && btn.Href != "" {
@@ -359,20 +355,27 @@ func (st *State) buildSettingsSaveBar(p Palette, key string, surf Surface, btn u
 	docNodes := surf.Document.Nodes
 	docDisabled := surf.Document.Disabled
 
+	r := theme.Reader()
 	ui.Show(func() bool { return draftIsDirty(docNodes, draft) }, func() {
-		ui.Row().Key(key+"-save-dirty").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Radius(p.RCard), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.35)), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12), s.Wrap(true)).Children(func() {
+		ui.Row().Key(key+"-save-dirty").Style(
+			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.BorderWidth(1),
+			s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12), s.Wrap(true),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.Accent.Alpha(0.35)))
+			}),
+		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(p.Accent), s.NoShrink(true))
-				ui.Text("有未保存的更改").Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorAccent)), s.NoShrink(true))
+				ui.Text("有未保存的更改").Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
-				action.Button(p, action.ButtonSpec{Key: key + "-revert", Label: "还原", Tone: action.ToneGhost, Size: action.SizeMD, Disabled: docDisabled, OnClick: func() { resetDraftToDoc(docNodes, draft) }})
-				action.Button(p, submitSpec)
+				action.Button(action.ButtonSpec{Key: key + "-revert", Label: "还原", Tone: action.ToneGhost, Size: action.SizeMD, Disabled: docDisabled, OnClick: func() { resetDraftToDoc(docNodes, draft) }})
+				action.Button(submitSpec)
 			})
 		})
 	}, func() {
 		ui.Row().Key(key+"-save-clean").Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space2), s.Align(s.Center), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
-			action.Button(p, submitSpec)
+			action.Button(submitSpec)
 		})
 	})
 }

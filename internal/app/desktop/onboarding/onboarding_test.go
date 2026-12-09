@@ -8,7 +8,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/ui/engines/backdrop/liquidglass"
-	"plume/internal/ui/tokens/theme"
 )
 
 func TestShouldAutoShowRules(t *testing.T) {
@@ -51,8 +50,7 @@ func TestPureLiquidGlassLaunchFlowAndShortcutsRestore(t *testing.T) {
 	var ctx *ui.Context
 	tester := ui.NewTester(func() {
 		ctx = ui.Current()
-		p := theme.Compute(false, theme.AccentBlue, 0.6)
-		BuildOnboardingLayer(app, host, &st, p)
+		BuildOnboardingLayer(app, host, &st)
 	}, 1160, 740)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -104,9 +102,9 @@ func TestReducedMotionAndNarrowViewportLaunch(t *testing.T) {
 	Open(app, &st, time.Date(2026, 12, 6, 13, 0, 0, 0, time.UTC))
 
 	tester := ui.NewTester(func() {
-		p := theme.Compute(true, theme.AccentBlue, 0.6)
-		BuildOnboardingLayer(app, &Host{}, &st, p)
+		BuildOnboardingLayer(app, &Host{}, &st)
 	}, 760, 500)
+	tester.SetDark(true)
 	tester.SetLocale("en")
 	tester.Frame()
 

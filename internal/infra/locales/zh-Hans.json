@@ -6725,5 +6725,10 @@
   "railMeterRefreshItem": "刷新 %s",
   "railMeterOpenSettings": "打开插件设置",
   "railMeterClickOpenSettings": "点击打开插件设置",
-  "railMeterMetricFallback": "指标"
+  "railMeterMetricFallback": "指标",
+  "sidebarNavHome": "主页",
+  "sidebarNavHomeDesc": "返回对话主舞台",
+  "sidebarNavHomeTooltip": "主页 · 返回对话",
+  "sidebarNavMarketplace": "插件市场",
+  "sidebarNavMarketplaceDesc": "技能、连接器与插件市场"
 }

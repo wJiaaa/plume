@@ -134,19 +134,19 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				})
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				BuildModelBrandIcon(BrandClaude, 16, p)
-				DrawPlumeBrandMark("plume-mark", 20, activeSig, hoverSig, p, false)
-				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, p, false)
-				_, copiedSig = CopyIconButton(p, CopyButtonSpec{Key: "kit-copy", Text: "hello"})
-				PlumeSwitch("kit-sw", "Toggle", checkedSig, false, p, nil)
-				SplitPaneToggleButton("kit-split", "Sidebar", "Sidebar", activeSig, false, false, p, nil)
+				BuildModelBrandIcon(BrandClaude, 16)
+				DrawPlumeBrandMark("plume-mark", 20, activeSig, hoverSig, false)
+				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, false)
+				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: "hello"})
+				PlumeSwitch("kit-sw", "Toggle", checkedSig, false, nil)
+				SplitPaneToggleButton("kit-split", "Sidebar", "Sidebar", activeSig, false, false, nil)
 				StatusDot(6, p.Ok, false)
-				MarkNumber(p, 1)
-				DiffStat(p, 5, 2, 12, 4, true, false)
+				MarkNumber(1)
+				DiffStat(5, 2, 12, 4, true, false)
 			})
-			BuildCommandArgHintRow(p, "cmd-hint", 8, "plan", "[goal]")
-			BuildPopoverSearchBar("pop-search", querySig, nil, "Search...", p, nil)
-			BuildProviderFieldRow("Model", "Hint", p, func() {
+			BuildCommandArgHintRow("cmd-hint", 8, "plan", "[goal]")
+			BuildPopoverSearchBar("pop-search", querySig, nil, "Search...", nil)
+			BuildProviderFieldRow("Model", "Hint", func() {
 				ui.Text("gpt-5.4")
 			})
 			sc := ui.ScrollView().Style(s.Width(200), s.Height(60))
@@ -164,7 +164,7 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				DefaultWidth: 280,
 				LeftX:        func(w float32) float32 { return w },
 			})
-			MiniActionButton("kit-mini", icons.Plus, "Add", p, nil)
+			MiniActionButton("kit-mini", icons.Plus, "Add", nil)
 		})
 	}, 460, 360)
 

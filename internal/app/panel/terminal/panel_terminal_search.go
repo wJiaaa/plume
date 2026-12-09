@@ -130,9 +130,7 @@ func (a *view) openTerminalSearch(tab *state.PanelTab) {
 	tab.SearchOpen = true
 	tab.SearchFocusPending = true
 	a.Signals.Notify(kit.DomainPanel)
-	if tab.SearchHandle.Valid() {
-		tab.SearchHandle.Focus()
-	}
+	a.focusElementDeferred(&tab.SearchHandle)
 }
 
 func (a *view) closeTerminalSearch(tab *state.PanelTab) {
@@ -145,8 +143,8 @@ func (a *view) closeTerminalSearch(tab *state.PanelTab) {
 		tab.Term.EndSearch()
 	}
 	a.Signals.Notify(kit.DomainPanel)
-	if tab.Term != nil && tab.Handle.Valid() {
-		tab.Handle.Focus()
+	if tab.Term != nil {
+		a.focusElementDeferred(&tab.Handle)
 	}
 }
 

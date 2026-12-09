@@ -35,13 +35,14 @@ func splitDailyTime(raw string) (hour, minute string) {
 }
 
 func (p *Plugin) buildTimeField(
-	pal theme.Palette,
-	t uiText,
+	r ui.Reader[theme.Palette],
+	readText func() uiText,
 	keyPrefix string,
 	initialTask domain.Task,
 	draft *taskCardDraft,
 ) {
 	taskID := initialTask.ID
+	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	hourOpen := ui.NewMemo(func() bool {
 		_ = p.watchOverlay()
 		return p.openTimeMenu != nil && p.openTimeMenu.taskID == taskID && p.openTimeMenu.part == timePartHour
@@ -62,7 +63,7 @@ func (p *Plugin) buildTimeField(
 	}
 
 	ui.Row().Key(keyPrefix+"-time").Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-		buildTimeSelectTrigger(pal, keyPrefix+"-hour", t.hoursAriaLabel(), hourText, hourOpen, &draft.hourAnchor, func() {
+		buildTimeSelectTrigger(r, keyPrefix+"-hour", func() string { return readText().hoursAriaLabel() }, hourText, hourOpen, &draft.hourAnchor, func() {
 			if hourOpen.Peek() {
 				p.openTimeMenu = nil
 			} else {
@@ -70,8 +71,8 @@ func (p *Plugin) buildTimeField(
 			}
 			p.notifyOverlay()
 		})
-		ui.Text(":").Style(s.FontSize(theme.FontControl), s.TextColor(pal.InkFaint), s.SingleLine(true))
-		buildTimeSelectTrigger(pal, keyPrefix+"-min", t.minutesAriaLabel(), minText, minOpen, &draft.minAnchor, func() {
+		ui.Text(":").Style(s.FontSize(theme.FontControl), s.TextColor(inkFaintCol), s.SingleLine(true))
+		buildTimeSelectTrigger(r, keyPrefix+"-min", func() string { return readText().minutesAriaLabel() }, minText, minOpen, &draft.minAnchor, func() {
 			if minOpen.Peek() {
 				p.openTimeMenu = nil
 			} else {
@@ -83,30 +84,38 @@ func (p *Plugin) buildTimeField(
 }
 
 func buildTimeSelectTrigger(
-	pal theme.Palette,
-	key, label string,
+	r ui.Reader[theme.Palette],
+	key string,
+	label func() string,
 	value func() string,
 	open *ui.Memo[bool],
 	anchor *ui.Element,
 	onClick func(),
 ) {
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	btn := ui.ButtonBase().Key(key).Style(
 		s.Height(theme.HeightDefault),
 		s.Padding(0, theme.Space10, 0, theme.Space12),
-		s.Radius(pal.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(pal.Card),
-		s.Hover(s.Background(pal.CardHover)),
-		s.When(open, s.Background(pal.CardHover)),
+		s.Align(s.Center), s.Cursor(s.CursorPointer),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Background(cur.Card),
+				s.Hover(s.Background(cur.CardHover)),
+				s.When(open, s.Background(cur.CardHover)),
+			)
+		}),
+		theme.HoverOf(r),
 	).Label(label).Expanded(open).Ref(anchor)
-	pal.Hover(btn)
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(value).Style(
 				s.FontSize(theme.FontControl), s.FontFeatures("tnum"),
-				s.TextColor(pal.Ink), s.SingleLine(true),
+				s.TextColor(inkCol), s.SingleLine(true),
 			)
 			ui.Icon(icons.ChevronDown).Style(
-				s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.NoShrink(true),
+				s.Width(13), s.Height(13), s.TextColor(inkFaintCol), s.NoShrink(true),
 				s.When(open, s.Rotate(180)),
 			)
 		})
@@ -116,7 +125,7 @@ func buildTimeSelectTrigger(
 	}
 }
 
-func (p *Plugin) buildTimeFieldPopover(pal theme.Palette, t uiText, tasks []domain.Task) {
+func (p *Plugin) buildTimeFieldPopover(t uiText, tasks []domain.Task) {
 	if p.openTimeMenu == nil {
 		return
 	}
@@ -154,7 +163,7 @@ func (p *Plugin) buildTimeFieldPopover(pal theme.Palette, t uiText, tasks []doma
 		popKey = "sched-time-pop-" + target.ID + "-m"
 	}
 
-	overlay.Popover(pal, overlay.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       popKey,
 		Anchor:    anchor,
 		Placement: overlay.PlacementBottom,
@@ -175,7 +184,7 @@ func (p *Plugin) buildTimeFieldPopover(pal theme.Palette, t uiText, tasks []doma
 			}
 			for _, opt := range options {
 				val := opt
-				item := overlay.MenuItem(pal, overlay.MenuItemSpec{
+				item := overlay.MenuItem(overlay.MenuItemSpec{
 					Key:       popKey + "-" + val,
 					Title:     val,
 					Monospace: true,

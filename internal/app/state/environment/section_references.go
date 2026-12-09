@@ -68,8 +68,8 @@ func DedupeReferences(files []ReferenceFile, images []ReferenceImage) ([]Referen
 // BuildReferencesSection 构建环境卡片「引用」分区快照（PlaceOutput, Order 90）：
 // 无任何有效文件或图片引用时隐藏内容并保留菜单元数据；有内容时按文件芯片行 + 图片缩略图条展示，
 // 默认每类最多显示 8 项并在超限时提供「还有 N 项」一键展开入口。
-func BuildReferencesSection(p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
-	_ = p
+func BuildReferencesSection(m locales.Messages, st *State, host Host) SectionSnapshot {
+
 	snap := SectionSnapshot{
 		ID:        SectionReferences,
 		Place:     PlaceOutput,
@@ -88,7 +88,7 @@ func BuildReferencesSection(p theme.Palette, m locales.Messages, st *State, host
 
 	snap.HasContent = true
 	snap.ItemCount = total
-	snap.Render = func(p theme.Palette) {
+	snap.Render = func() {
 		ui.DynamicOn(func() bool {
 			_ = st.Version()
 			return st.AllReferences
@@ -111,13 +111,13 @@ func BuildReferencesSection(p theme.Palette, m locales.Messages, st *State, host
 				s.Gap(theme.Space6),
 			).Children(func() {
 				if len(visibleFiles) > 0 {
-					renderReferenceFilesRow(p, visibleFiles, host.OnOpenFile)
+					renderReferenceFilesRow(visibleFiles, host.OnOpenFile)
 				}
 				if len(visibleImages) > 0 {
-					renderReferenceImagesRow(p, m, visibleImages, host.OnOpenImage)
+					renderReferenceImagesRow(m, visibleImages, host.OnOpenImage)
 				}
 				if !showAll && remaining > 0 {
-					renderReferenceMoreButton(p, m.EnvMoreItems(remaining), st)
+					renderReferenceMoreButton(m.EnvMoreItems(remaining), st)
 				}
 			})
 		})
@@ -125,19 +125,22 @@ func BuildReferencesSection(p theme.Palette, m locales.Messages, st *State, host
 	return snap
 }
 
-func renderReferenceFilesRow(p theme.Palette, files []ReferenceFile, onOpenFile func(string)) {
-	hoverAnim := theme.HoverAttr(p.Animating)
+func renderReferenceFilesRow(files []ReferenceFile, onOpenFile func(string)) {
+	r := theme.Reader()
 	ui.Row().Key("env-refs-files").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 		for i, file := range files {
 			f := file
 			chip := ui.ButtonBase().Key("env-ref-file-"+strconv.Itoa(i)).Group().Style(
 				s.Height(theme.HeightSM), s.MaxWidth(s.Percent(100)), s.MinWidth(0),
 				s.Padding(0, theme.Space8, 0, theme.Space6), s.Gap(refChipGap),
-				s.Align(s.Center), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
-				s.Background(p.CardHover),
-				s.Hover(s.Background(p.Elevated)),
-				s.Pressed(s.Background(p.Elevated)),
-				hoverAnim,
+				s.Align(s.Center), s.Cursor(s.CursorPointer),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Radius(cur.RSM), s.Background(cur.CardHover),
+						s.Hover(s.Background(cur.Elevated)), s.Pressed(s.Background(cur.Elevated)),
+						theme.HoverAttr(cur.Animating),
+					)
+				}),
 			).Label(f.Name).Tooltip(f.Path)
 			chip.OnClick(func() {
 				if onOpenFile != nil {
@@ -145,13 +148,12 @@ func renderReferenceFilesRow(p theme.Palette, files []ReferenceFile, onOpenFile 
 				}
 			})
 			chip.Children(func() {
-				ui.Icon(icons.File).Style(s.Width(refChipIconSize), s.Height(refChipIconSize), s.TextColor(p.InkFaint), s.NoShrink(true))
+				ui.Icon(icons.File).Style(s.Width(refChipIconSize), s.Height(refChipIconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 				ui.Text(f.Name).Style(
 					s.FontSize(theme.FontCaption),
-					s.TextColor(p.InkMuted),
-					s.GroupHover(s.TextColor(p.Ink)),
-					s.GroupPressed(s.TextColor(p.Ink)),
-					hoverAnim,
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+					}),
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 			})
@@ -159,15 +161,18 @@ func renderReferenceFilesRow(p theme.Palette, files []ReferenceFile, onOpenFile 
 	})
 }
 
-func renderReferenceImagesRow(p theme.Palette, m locales.Messages, images []ReferenceImage, onOpenImage func(int)) {
+func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpenImage func(int)) {
+	r := theme.Reader()
 	prefix := m.EnvSectionReferences()
 	ui.Row().Key("env-refs-images").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 		for i, img := range images {
 			imgIdx := i
 			label := prefix + " " + strconv.Itoa(imgIdx+1)
 			tile := ui.ButtonBase().Key("env-ref-img-"+strconv.Itoa(imgIdx)).Style(
-				s.Width(refThumbWidth), s.Height(refThumbHeight), s.Radius(p.RSM),
-				s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Background(p.Card),
+				s.Width(refThumbWidth), s.Height(refThumbHeight), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.BorderColor(cur.LineFloat), s.Background(cur.Card))
+				}),
 				s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorPointer), s.Hover(s.Opacity(0.92)),
 			).Label(label)
@@ -180,17 +185,17 @@ func renderReferenceImagesRow(p theme.Palette, m locales.Messages, images []Refe
 				if img.Bitmap != nil {
 					ui.Image(img.Bitmap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				} else {
-					ui.Icon(icons.Image).Style(s.Width(refThumbIconSize), s.Height(refThumbIconSize), s.TextColor(p.InkFaint))
+					ui.Icon(icons.Image).Style(s.Width(refThumbIconSize), s.Height(refThumbIconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 				}
 			})
 		}
 	})
 }
 
-func renderReferenceMoreButton(p theme.Palette, label string, st *State) {
-	hoverAnim := theme.HoverAttr(p.Animating)
+func renderReferenceMoreButton(label string, st *State) {
+	r := theme.Reader()
 	btn := ui.ButtonBase().Key("env-refs-more").Group().Style(
-		s.Height(theme.HeightSM), s.Padding(0, theme.Space6), s.Radius(p.RSM),
+		s.Height(theme.HeightSM), s.Padding(0, theme.Space6), s.Radius(func() float32 { return r.Get().RSM }),
 		s.Background(s.Transparent), s.Align(s.Center), s.Cursor(s.CursorPointer),
 	).Label(label)
 	btn.OnClick(func() {
@@ -200,18 +205,17 @@ func renderReferenceMoreButton(p theme.Palette, label string, st *State) {
 	btn.Children(func() {
 		ui.Text(label).Style(
 			s.FontSize(theme.FontCaption),
-			s.TextColor(p.InkFaint),
-			s.GroupHover(s.TextColor(p.InkMuted)),
-			s.GroupPressed(s.TextColor(p.InkMuted)),
-			hoverAnim,
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.InkMuted)), s.GroupPressed(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+			}),
 			s.SingleLine(true),
 		)
 	})
 }
 
 // BuildPlansSection 构建环境卡片输出区「计划」分节（PlaceOutput, Order 80），列出本会话已批准落盘的计划文件。
-func BuildPlansSection(p theme.Palette, m locales.Messages, _ *State, host Host) SectionSnapshot {
-	_ = p
+func BuildPlansSection(m locales.Messages, _ *State, host Host) SectionSnapshot {
+
 	snap := SectionSnapshot{
 		ID:        SectionPlans,
 		Place:     PlaceOutput,
@@ -225,8 +229,8 @@ func BuildPlansSection(p theme.Palette, m locales.Messages, _ *State, host Host)
 	plans := host.ApprovedPlans
 	snap.HasContent = true
 	snap.ItemCount = len(plans)
-	snap.Render = func(p theme.Palette) {
-		hoverAnim := theme.HoverAttr(p.Animating)
+	snap.Render = func() {
+		r := theme.Reader()
 		ui.Column().Key("env-plans-list").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			for i, item := range plans {
 				pl := item
@@ -236,16 +240,18 @@ func BuildPlansSection(p theme.Palette, m locales.Messages, _ *State, host Host)
 				}
 				btn := ui.ButtonBase().Key("env-plan-"+strconv.Itoa(i)).Style(
 					s.Width(s.Fill), s.Height(theme.HeightSM),
-					s.Padding(0, theme.Space6), s.Radius(p.RSM), s.Align(s.Center),
-					s.Cursor(s.CursorPointer),
-					s.Background(p.Card), s.Hover(s.Background(p.CardHover)),
-					s.BorderWidth(1), s.BorderColor(p.LineSoft),
-					hoverAnim,
+					s.Padding(0, theme.Space6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RSM), s.Background(cur.Card), s.Hover(s.Background(cur.CardHover)),
+							s.BorderColor(cur.LineSoft), theme.HoverAttr(cur.Animating),
+						)
+					}),
 				).Label(lbl).Tooltip(pl.FilePath)
 				btn.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Icon(icons.FileText).Style(s.Width(refChipIconSize), s.Height(refChipIconSize), s.TextColor(p.Accent), s.NoShrink(true))
-						ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Icon(icons.FileText).Style(s.Width(refChipIconSize), s.Height(refChipIconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
+						ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					})
 				})
 				btn.OnClick(func() {

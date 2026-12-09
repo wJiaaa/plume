@@ -30,7 +30,8 @@ type NumberFieldSpec struct {
 }
 
 // NumberField 渲染数值输入控件：支持合法草稿过滤、上下方向键、微调步进按钮、回车与失焦自动钳制提交。
-func NumberField(p theme.Palette, spec NumberFieldSpec) ui.Element {
+func NumberField(spec NumberFieldSpec) ui.Element {
+	r := theme.Reader()
 	step := spec.Step
 	if step <= 0 {
 		step = 1
@@ -122,18 +123,21 @@ func NumberField(p theme.Palette, spec NumberFieldSpec) ui.Element {
 		boxAttrs := []s.Attr{
 			s.Width(width), s.Height(height),
 			s.Padding(0, theme.Space4, 0, theme.Space8), s.Gap(theme.Space2),
-			s.Radius(p.RBtn), s.Background(p.Input),
-			s.BorderWidth(1), s.BorderColor(p.Line),
-			s.Align(s.Center),
-			theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+			s.BorderWidth(1), s.Align(s.Center),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				base := []s.Attr{
+					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				}
+				if !spec.Disabled {
+					focusBorder := cur.InkFaint.Alpha(0.55)
+					base = append(base, s.Hover(s.BorderColor(focusBorder)), s.FocusWithin(s.BorderColor(focusBorder)))
+				}
+				return s.Of(base...)
+			}),
 		}
 		if spec.Disabled {
 			boxAttrs = append(boxAttrs, s.Opacity(0.45))
-		} else {
-			boxAttrs = append(boxAttrs,
-				s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-				s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
-			)
 		}
 
 		box := ui.Row().Key(spec.Key + "-box").Style(boxAttrs...)
@@ -163,7 +167,7 @@ func NumberField(p theme.Palette, spec NumberFieldSpec) ui.Element {
 			})
 			input := ti.Key(spec.Key).
 				Label(spec.Label).
-				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0)).
 				Disabled(spec.Disabled).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 			input.OnFocus(func(in bool) {
@@ -180,22 +184,24 @@ func NumberField(p theme.Palette, spec NumberFieldSpec) ui.Element {
 						s.Radius(3), s.Align(s.Center), s.Justify(s.Center),
 						s.Cursor(s.CursorPointer),
 						s.Background(s.Transparent),
-						s.Hover(s.Background(p.CardHover)),
-						theme.HoverAttr(p.Animating),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+						}),
 					)
+					stepIconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 					ui.ButtonBase().Key(spec.Key + "-inc").Style(stepAttrs).Label(spec.Label + " +").Children(func() {
-						ui.Icon(icons.ChevronUp).Style(s.Width(10), s.Height(10), s.TextColor(p.InkMuted))
+						ui.Icon(icons.ChevronUp).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
 					}).OnClick(func() { applyStep(step) })
 
 					ui.ButtonBase().Key(spec.Key + "-dec").Style(stepAttrs).Label(spec.Label + " -").Children(func() {
-						ui.Icon(icons.ChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(p.InkMuted))
+						ui.Icon(icons.ChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
 					}).OnClick(func() { applyStep(-step) })
 				})
 			}
 		})
 
 		if spec.Unit != "" {
-			unitAttrs := []s.Attr{s.FontSize(theme.FontSmall), s.TextColor(p.InkFaint), s.NoShrink(true)}
+			unitAttrs := []s.Attr{s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true)}
 			if spec.Disabled {
 				unitAttrs = append(unitAttrs, s.Opacity(0.45))
 			}

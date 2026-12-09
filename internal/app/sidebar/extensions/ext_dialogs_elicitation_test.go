@@ -37,7 +37,7 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 	}
 	skillTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(p, hub, HubHost{Reduced: true})
+		BuildHubOverlays(hub, HubHost{Reduced: true})
 	}, 960, 760)
 	skillTester.Frame()
 	if !hub.SkillEditor.Open || hub.SkillEditor.FocusField != "content" {
@@ -71,7 +71,7 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 	hub.ServerEditor.OpenNew("user")
 	srvTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(p, hub, HubHost{Reduced: true})
+		BuildHubOverlays(hub, HubHost{Reduced: true})
 	}, 960, 760)
 	srvTester.Frame()
 	if !hub.ServerEditor.Open || hub.ServerEditor.FocusField != "name" {
@@ -92,7 +92,7 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 	runs.FocusField = "search"
 	runsTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(p, runs, HookRunsHost{})
+		BuildHookRunsModal(runs, HookRunsHost{})
 	}, 960, 760)
 	runsTester.Frame()
 	runsTester.Key(0, ui.KeyEscape)
@@ -147,7 +147,7 @@ func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
 	switchedTo := ""
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildElicitationCard(p, st, ElicitationHost{
+		BuildElicitationCard(st, ElicitationHost{
 			Reduced:              true,
 			CurrentSessionIDFunc: currentSID.Get,
 			OnSwitchSession:      func(sid string) { switchedTo = sid },
@@ -211,7 +211,7 @@ func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
 	switchedTo := ""
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildElicitationCard(p, st, ElicitationHost{
+		BuildElicitationCard(st, ElicitationHost{
 			Reduced:              true,
 			FilterBySession:      true,
 			CurrentSessionIDFunc: currentSID.Get,
@@ -296,7 +296,7 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, 960, 820)
 	tester.Frame()
 
@@ -350,7 +350,7 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 	var copied string
 	memTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildMemoryFileModal(p, memState, MemoryModalHost{
+		BuildMemoryFileModal(memState, MemoryModalHost{
 			OnCopyText: func(text string) { copied = text },
 		})
 	}, 860, 720)
@@ -385,7 +385,7 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 	runsState.Show("s1")
 	runsTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(p, runsState, HookRunsHost{
+		BuildHookRunsModal(runsState, HookRunsHost{
 			Records: []hooks.RunRecord{
 				{ID: "hk-s1", SessionID: "s1", Event: hooks.EventPreToolUse, Command: "cmd-s1", Status: hooks.RunStatusOK},
 				{ID: "hk-s2", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "cmd-s2", Status: hooks.RunStatusBlocked},

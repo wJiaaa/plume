@@ -23,9 +23,27 @@ func currentUIContext() (ctx *ui.Context) {
 
 func currentUILocale() string {
 	if c := currentUIContext(); c != nil {
-		return strings.TrimSpace(c.Locale())
+		return strings.TrimSpace(ui.Untrack(c.Locale))
 	}
 	return ""
+}
+
+func readLocalesForUI(c *ui.Context, m locales.Messages) func() locales.Messages {
+	return func() locales.Messages {
+		if c != nil {
+			if loc := strings.TrimSpace(c.Locale()); loc != "" {
+				return locales.In(loc)
+			}
+		}
+		return m
+	}
+}
+
+func readSideMessages(c *ui.Context, m locales.Messages) func() sideMessages {
+	readM := readLocalesForUI(c, m)
+	return func() sideMessages {
+		return msgFromLocale(readM())
+	}
 }
 
 func msgFor(m locales.Messages) sideMessages {

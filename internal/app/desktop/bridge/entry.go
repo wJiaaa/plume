@@ -3,7 +3,6 @@ package bridge
 
 import (
 	"plume/internal/app/state"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义桌面原生桥接（菜单、托盘、拖放、窗口按钮与模态门控）所需的最小跨大域回调契约。
@@ -47,12 +46,17 @@ type view struct {
 	host *Host
 }
 
-func BuildWindowsCaptionButtons(a *state.App, h *Host, p theme.Palette, height float32) {
-	(&view{App: a, host: h.orEmpty()}).buildWindowsCaptionButtons(p, height)
+func BuildWindowsCaptionButtons(a *state.App, h *Host, height float32) {
+	(&view{App: a, host: h.orEmpty()}).buildWindowsCaptionButtons(height)
 }
 
-func BuildWindowsCaptionButtonsFor(a *state.App, p theme.Palette, h float32, keyPrefix string, dimmed bool, onMin, onMax, onClose func()) {
-	(&view{App: a}).buildWindowsCaptionButtonsFor(p, h, keyPrefix, dimmed, onMin, onMax, onClose)
+func BuildWindowsCaptionButtonsFor(a *state.App, h float32, keyPrefix string, dimmed bool, onMin, onMax, onClose func()) {
+	(&view{App: a}).buildWindowsCaptionButtonsFor(h, keyPrefix, dimmed, onMin, onMax, onClose)
+}
+
+// BuildWindowsCaptionButtonsForLive 渲染响应式压暗态的 Windows 自绘窗口控制按钮，供零重建弹出窗使用。
+func BuildWindowsCaptionButtonsForLive(a *state.App, h float32, keyPrefix string, dimmedFn func() bool, onMin, onMax, onClose func()) {
+	(&view{App: a}).buildWindowsCaptionButtonsForLive(h, keyPrefix, dimmedFn, onMin, onMax, onClose)
 }
 
 func ChangeLocale(a *state.App, tag string) {

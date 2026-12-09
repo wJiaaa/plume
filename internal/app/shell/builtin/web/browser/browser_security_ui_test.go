@@ -237,7 +237,7 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 
 	// 首帧主窗绑定。
 	t1 := ui.NewTester(func() {
-		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: false,
 		})
 	}, 640, 720)
@@ -247,7 +247,7 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 	// 弹出到独立窗并传入新窗工厂：该会话除当前展示重建的活跃页外，其余标签旧句柄必须全部卸载。
 	popoutFactory := func(mygo.WebViewOptions) *mygo.WebView { return nil }
 	t2 := ui.NewTester(func() {
-		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: false, Popout: true, NewWebView: popoutFactory,
 		})
 	}, 640, 720)
@@ -279,7 +279,7 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: 11, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
 		})
 	}, 640, 720)

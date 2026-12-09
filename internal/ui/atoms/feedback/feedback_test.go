@@ -31,13 +31,13 @@ func TestFeedbackComponentsRender(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 				StatusDot(8, p.Ok, false)
 				StatusDot(8, p.Warning, true)
-				Banner(p, BannerSpec{
+				Banner(BannerSpec{
 					Key:    "banner-warn",
 					Tone:   BannerWarning,
 					Title:  "网络已断开",
 					Detail: "请检查本地网关服务状态",
 				})
-				EmptyState(p, EmptySpec{
+				EmptyState(EmptySpec{
 					Key:      "empty-list",
 					Title:    "暂无会话",
 					Subtitle: "点击左上角新建会话开始对话",

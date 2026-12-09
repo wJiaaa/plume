@@ -81,7 +81,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(48), s.Height(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-				BuildRailNavItems(p, &nav, RailNavHost{
+				BuildRailNavItems(&nav, RailNavHost{
 					ExtensionsBadge: 2,
 					OnSelectPage: func(page stateext.SidebarPage) {
 						switchedPages = append(switchedPages, page)
@@ -92,8 +92,8 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
 				ui.DynamicOn(pageSig.Get, func(page stateext.SidebarPage) {
 					if page == stateext.PageExtensions {
-						BuildHubPage(p, &hub, host)
-						BuildHubOverlays(p, &hub, host)
+						BuildHubPage(&hub, host)
+						BuildHubOverlays(&hub, host)
 						return
 					}
 					ui.Text("对话工作台视图")
@@ -284,8 +284,8 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
-		BuildHubOverlays(p, hub, host)
+		BuildHubPage(hub, host)
+		BuildHubOverlays(hub, host)
 	}, 980, 900)
 
 	tester.Frame()
@@ -460,8 +460,8 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
-		BuildHubOverlays(p, hub, host)
+		BuildHubPage(hub, host)
+		BuildHubOverlays(hub, host)
 	}, 980, 860)
 
 	tester.Frame()
@@ -559,7 +559,7 @@ func TestSkillsGridHidesCardAbsolutePathsAndExpandsDiagnostics(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, 1180, 760)
 	tester.Frame()
 	tester.Frame()
@@ -655,9 +655,9 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 		ui.Show(renderOverlays, func() {
-			BuildHubOverlays(p, hub, host)
+			BuildHubOverlays(hub, host)
 		})
 	}, 1040, 820)
 	tester.Frame()
@@ -824,11 +824,11 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 			loadedEntry = entry
 			hub.Market.Readmes[entry.ID+"@"+entry.Version] = "# 本地插件文档\n\n![本地截图](assets/preview.png)"
 		},
-		BuildPluginInlineSettings: func(pluginID string, pal theme.Palette) bool {
+		BuildPluginInlineSettings: func(pluginID string) bool {
 			if pluginID != "vendor.purelocal" {
 				return false
 			}
-			ui.Text("纯本地插件内联配置区").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+			ui.Text("纯本地插件内联配置区").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
 			return true
 		},
 		OnClaimSteward: func(pluginID string) error {
@@ -839,10 +839,12 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	}
 
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
-		ui.Show(renderOverlays, func() {
-			BuildHubOverlays(p, hub, host)
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			BuildHubPage(hub, host)
+			ui.Show(renderOverlays, func() {
+				BuildHubOverlays(hub, host)
+			})
 		})
 	}, 1040, 900)
 	tester.Frame()

@@ -40,6 +40,11 @@ type settingsMsg struct {
 	avatarShapes, avatarColors, avatarTaken                                   string
 }
 
+func readSettingsMsgForUI(c *ui.Context, m locales.Messages) func() settingsMsg {
+	readM := readLocalesForUI(c, m)
+	return func() settingsMsg { return settingsMsgFor(readM()) }
+}
+
 func settingsMsgFor(m locales.Messages) settingsMsg {
 	binZH, binEN := "回收站", "the Trash"
 	if runtime.GOOS == "darwin" {
@@ -47,7 +52,7 @@ func settingsMsgFor(m locales.Messages) settingsMsg {
 	} else if runtime.GOOS == "windows" {
 		binEN = "the Recycle Bin"
 	}
-	if isEnglishLocale(m) {
+	if strings.HasPrefix(m.MenuAboutApp(), "About") {
 		return settingsMsg{
 			en: true, agentsTitle: "Subagents", searchPlaceholder: "Search subagents...",
 			groupInstalled: "Installed", groupBuiltin: "Built-in subagents",
@@ -267,16 +272,10 @@ func rowThinkingTriggerLabel(ch domain.AgentChoice, mt modelThinkingState, m loc
 }
 
 func synthesizeDefaultThinkingOptions() []llm.ThinkingOption {
-	want := map[llm.ThinkingEffort]bool{
-		llm.ThinkingOff: true, llm.ThinkingLow: true, llm.ThinkingMedium: true, llm.ThinkingHigh: true,
+	return []llm.ThinkingOption{
+		{ID: llm.ThinkingOff}, {ID: llm.ThinkingLow},
+		{ID: llm.ThinkingMedium, IsDefault: true}, {ID: llm.ThinkingHigh},
 	}
-	out := make([]llm.ThinkingOption, 0, 4)
-	for _, lv := range llm.StandardThinkingLevels {
-		if want[lv] {
-			out = append(out, llm.ThinkingOption{ID: lv, IsDefault: lv == llm.ThinkingMedium})
-		}
-	}
-	return out
 }
 
 func isRiskyToolKind(kind prompt.ToolKind) bool {
@@ -368,12 +367,12 @@ func chooseStr(cond bool, yes, no string) string {
 	}
 	return no
 }
-func rosterIDsSignature(tasks []domain.TaskRecord) string {
+func taskIDs(tasks []domain.TaskRecord) []string {
 	ids := make([]string, len(tasks))
 	for i, t := range tasks {
 		ids[i] = t.ID
 	}
-	return strings.Join(ids, "\x00")
+	return ids
 }
 func findTaskByID(tasks []domain.TaskRecord, id string) (domain.TaskRecord, bool) {
 	for _, t := range tasks {

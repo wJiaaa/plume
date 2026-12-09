@@ -17,35 +17,32 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildTopRightMeterOverflowButton(p theme.Palette, keyPrefix string, hidden []state.RailMeterItem) ui.Element {
+func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyPrefix string, hidden []state.RailMeterItem) ui.Element {
+	c := ui.Current()
 	rm := &a.SessionList.RailMeter
-	m := locales.In(ui.Current().Locale())
-	label := fmt.Sprintf(m.RailMeterMoreStatusCount(), len(hidden))
+	hiddenLen := len(hidden)
 	isActive := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return rm.ShownID == OverflowID
 	}
 
 	btn := ui.ButtonBase().Key(keyPrefix+"top-meters-more").Style(
-		s.Width(topMeterSlotSize), s.Height(topMeterSlotSize), s.Radius(p.RBtn),
+		s.Width(topMeterSlotSize), s.Height(topMeterSlotSize),
 		s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
-		s.Background(func() s.Color {
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg, fg := s.Transparent, cur.Icon
 			if isActive() {
-				return p.CardHover
+				bg, fg = cur.CardHover, cur.Ink
 			}
-			return s.Transparent
+			return s.Of(
+				s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg),
+				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+				s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+				theme.HoverAttr(cur.Animating),
+			)
 		}),
-		s.TextColor(func() s.Color {
-			if isActive() {
-				return p.Ink
-			}
-			return p.Icon
-		}),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-		theme.HoverAttr(p.Animating),
-	).Label(label)
-	theme.ApplyPressMotion(btn, a.ReduceMotion() || p.Reduced)
+	).Label(func() string { return fmt.Sprintf(locales.In(c.Locale()).RailMeterMoreStatusCount(), hiddenLen) })
+	theme.ApplyPressMotion(btn, a.ReduceMotion() || r.Peek().Reduced)
 
 	btn.OnHover(func(in bool) {
 		if in {
@@ -60,11 +57,18 @@ func (a *view) buildTopRightMeterOverflowButton(p theme.Palette, keyPrefix strin
 		}
 	})
 
-	alertCol, hasAlert := overflowMeterAlertColor(hidden, p)
+	_, hasAlert := overflowMeterAlertColor(hidden, r.Peek())
 	btn.Children(func() {
 		ui.Icon(icons.MoreHorizontal).Style(s.Width(14), s.Height(14))
 		if hasAlert {
-			kit.StatusDot(5, alertCol, false).Style(s.Position(s.Absolute), s.Right(3), s.Top(3))
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Right(3), s.Top(3),
+				s.Width(5), s.Height(5), s.Radius(2.5), s.NoShrink(true),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					col, _ := overflowMeterAlertColor(hidden, cur)
+					return col
+				})),
+			)
 		}
 	})
 	btn.OnClick(func() {
@@ -113,7 +117,7 @@ func overflowMeterAlertColor(items []state.RailMeterItem, p theme.Palette) (s.Co
 }
 
 func (a *view) buildRailMeterOverflowPopover(
-	p theme.Palette,
+	r ui.Reader[theme.Palette],
 	items []state.RailMeterItem,
 	placement kit.PopoverPlacement,
 	align kit.PopoverAlign,
@@ -139,38 +143,30 @@ func (a *view) buildRailMeterOverflowPopover(
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 
-	kit.Popover(p, kit.PopoverSpec{
-		Key:       "rail-meter-popover-overflow",
-		Anchor:    handle,
-		Placement: placement,
-		Align:     align,
-		Width:     288,
-		MaxHeight: 420,
-		Surface:   kit.PopoverSurfacePanel,
-		NoScroll:  true,
-		Role:      ui.RoleDialog,
-		Label:     locales.In(ui.Current().Locale()).RailMeterMoreStatus(),
-		OnClose:   dismiss,
+	kit.Popover(kit.PopoverSpec{
+		Key: "rail-meter-popover-overflow", Anchor: handle,
+		Placement: placement, Align: align, Width: 288, MaxHeight: 420,
+		Surface: kit.PopoverSurfacePanel, NoScroll: true, Role: ui.RoleDialog,
+		Label: locales.In(ui.Current().Locale()).RailMeterMoreStatus(), OnClose: dismiss,
 		OnCard: func(card ui.Element) {
 			card.OnHover(func(in bool) {
 				if in {
+					a.host.cancelClose()
 					rm.LeaveSince = time.Time{}
 					return
 				}
 				a.scheduleRailMeterClose()
 			})
 		},
-		Header: func() {
-			a.buildOverflowMeterHeader(p, hidden)
-		},
-		Body: func(_ ui.Element) {
-			a.buildOverflowMeterBody(p, hidden)
-		},
+		Header: func() { a.buildOverflowMeterHeader(r, hidden) },
+		Body:   func(_ ui.Element) { a.buildOverflowMeterBody(r, hidden) },
 	})
 }
 
-func (a *view) buildOverflowMeterHeader(p theme.Palette, hidden []state.RailMeterItem) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []state.RailMeterItem) {
+	c := ui.Current()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	hasAnyRefresh := false
 	for _, it := range hidden {
 		if it.OnRefresh != nil {
@@ -181,20 +177,22 @@ func (a *view) buildOverflowMeterHeader(p theme.Palette, hidden []state.RailMete
 	ui.Row().Key("rail-meter-ovf-hdr").Style(
 		s.Width(s.Fill), s.Padding(10, 10, 8, 12), s.Align(s.Center), s.Gap(6),
 	).Children(func() {
-		ui.Text(m.RailMeterMoreStatus()).Style(
-			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink), s.SingleLine(true),
+		ui.Text(func() string { return locales.In(c.Locale()).RailMeterMoreStatus() }).Style(
+			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.SingleLine(true),
 		)
 		ui.Box().Style(
-			s.Padding(1, 6), s.Radius(p.RSM), s.Background(p.Sidebar),
-			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.NoShrink(true),
+			s.Padding(1, 6), s.BorderWidth(1), s.NoShrink(true),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RSM), s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
 			ui.Text(fmt.Sprintf("%d", len(hidden))).Style(
-				s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		})
 		ui.Spacer()
 		if hasAnyRefresh {
-			a.buildRailMeterHeaderIconBtn(p, "rail-meter-ovf-refresh-all", m.RailMeterRefreshAll(), icons.RefreshCw, func() {
+			a.buildRailMeterHeaderIconBtn(r, "rail-meter-ovf-refresh-all", func() string { return locales.In(c.Locale()).RailMeterRefreshAll() }, icons.RefreshCw, func() {
 				for _, it := range hidden {
 					if it.OnRefresh != nil {
 						it.OnRefresh()
@@ -205,36 +203,44 @@ func (a *view) buildOverflowMeterHeader(p theme.Palette, hidden []state.RailMete
 	})
 }
 
-func (a *view) buildOverflowMeterBody(p theme.Palette, hidden []state.RailMeterItem) {
-	rowRadius := kit.PopoverRowRadius(p)
+func (a *view) buildOverflowMeterBody(r ui.Reader[theme.Palette], hidden []state.RailMeterItem) {
 	ui.Column().Key("rail-meter-ovf-body").Style(
 		s.Width(s.Fill), s.Padding(6, 6, 8, 6), s.Gap(4),
 	).Children(func() {
 		for _, item := range hidden {
-			a.buildOverflowMeterRow(p, item, rowRadius)
+			a.buildOverflowMeterRow(r, item)
 		}
 	})
 }
 
-func (a *view) buildOverflowMeterRow(p theme.Palette, item state.RailMeterItem, rowRadius float32) {
+func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.RailMeterItem) {
+	c := ui.Current()
 	key := "rail-meter-ovf-row-" + item.ID
-	trackCol := p.Ink.Alpha(theme.Lerp(0.12, 0.16, p.DarkMix))
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Row().Key(key).Style(
-		s.Width(s.Fill), s.Padding(6, 6, 6, 8), s.Radius(rowRadius), s.Align(s.Center), s.Gap(6),
-		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+		s.Width(s.Fill), s.Padding(6, 6, 6, 8), s.Align(s.Center), s.Gap(6),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(kit.PopoverRowRadius(cur)), s.Background(s.Transparent),
+				s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating),
+			)
+		}),
 	).Children(func() {
 		mainBtn := ui.ButtonBase().Key(key+"-main").Style(
 			s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer),
 		).Label(item.Title)
 		mainBtn.Children(func() {
-			// 左侧迷你 24×24 同心环 + 品牌图标。
 			glyph := ui.Box().Key(key+"-glyph").Style(
 				s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
 			)
-			glyph.Draw(func(painter *ui.Painter, r ui.Rect) {
-				drawMeterRingGlyph(painter, r, item, trackCol, p, true)
+			glyph.Draw(func(painter *ui.Painter, rect ui.Rect) {
+				cur := r.Peek()
+				trackCol := cur.Ink.Alpha(theme.Lerp(0.12, 0.16, cur.DarkMix))
+				drawMeterRingGlyph(painter, rect, item, trackCol, cur, true)
 			})
+			theme.RepaintOn(glyph, r)
 			glyph.Children(func() {
 				svg, mono := resolveRailMeterVisualIcon(item.IconName, item.Icon)
 				iconSz := float32(9.5)
@@ -243,7 +249,7 @@ func (a *view) buildOverflowMeterRow(p theme.Palette, item state.RailMeterItem, 
 				}
 				attrs := []s.Attr{s.Width(iconSz), s.Height(iconSz), s.NoShrink(true)}
 				if mono {
-					attrs = append(attrs, s.TextColor(p.Ink))
+					attrs = append(attrs, s.TextColor(ink))
 				}
 				if item.Disabled {
 					attrs = append(attrs, s.Opacity(0.45))
@@ -251,23 +257,24 @@ func (a *view) buildOverflowMeterRow(p theme.Palette, item state.RailMeterItem, 
 				ui.Image(svg).Fit(ui.Contain).Style(attrs...)
 			})
 
-			// 中间：标题 + 套餐胶囊 + 剩余百分比明细行。
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
 					ui.Text(item.Title).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-						s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 					if plan := strings.TrimSpace(item.Subtitle); plan != "" {
 						ui.Box().Style(
-							s.Padding(1, 5), s.Radius(p.RSM), s.Background(p.Sidebar),
-							s.BorderWidth(1), s.BorderColor(p.LineSoft), s.NoShrink(true),
+							s.Padding(1, 5), s.BorderWidth(1), s.NoShrink(true),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RSM), s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+							}),
 						).Children(func() {
-							ui.Text(plan).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted), s.SingleLine(true))
+							ui.Text(plan).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))
 						})
 					}
 				})
-				buildOverflowMeterSummaryLine(p, item)
+				buildOverflowMeterSummaryLine(r, item)
 			})
 		})
 		mainBtn.OnClick(func() {
@@ -281,40 +288,46 @@ func (a *view) buildOverflowMeterRow(p theme.Palette, item state.RailMeterItem, 
 			}
 		})
 
-		// 右侧：独立刷新小图标按钮（不冒泡触发整行打开设置）。
 		if item.OnRefresh != nil {
-			m := locales.In(ui.Current().Locale())
-			rHoverBg := p.Ink.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix))
 			btn := ui.ButtonBase().Key(key+"-refresh").Style(
-				s.Width(24), s.Height(24), s.Radius(p.RSM), s.Justify(s.Center), s.Align(s.Center),
+				s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center),
 				s.NoShrink(true), s.Cursor(s.CursorPointer),
-				s.Background(s.Transparent), s.TextColor(p.InkMuted),
-				s.Hover(s.Background(rHoverBg), s.TextColor(p.Ink)),
-				s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-				theme.HoverAttr(p.Animating),
-			).Label(fmt.Sprintf(m.RailMeterRefreshItem(), item.Title))
-			btn.Children(func() {
-				ui.Icon(icons.RefreshCw).Style(s.Width(11.5), s.Height(11.5))
-			})
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					rHoverBg := cur.Ink.Alpha(theme.Lerp(0.08, 0.14, cur.DarkMix))
+					return s.Of(
+						s.Radius(cur.RSM), s.Background(s.Transparent), s.TextColor(cur.InkMuted),
+						s.Hover(s.Background(rHoverBg), s.TextColor(cur.Ink)),
+						s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+						theme.HoverAttr(cur.Animating),
+					)
+				}),
+			).Label(func() string { return fmt.Sprintf(locales.In(c.Locale()).RailMeterRefreshItem(), item.Title) })
+			btn.Children(func() { ui.Icon(icons.RefreshCw).Style(s.Width(11.5), s.Height(11.5)) })
 			btn.OnClick(item.OnRefresh)
 		}
 	})
 }
 
-func buildOverflowMeterSummaryLine(p theme.Palette, item state.RailMeterItem) {
+func buildOverflowMeterSummaryLine(r ui.Reader[theme.Palette], item state.RailMeterItem) {
+	c := ui.Current()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(item.Rings) > 0 {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			for i, r := range item.Rings {
+			for i, ring := range item.Rings {
 				if i >= 2 {
 					break
 				}
-				pct := int(math.Round(math.Min(100, math.Max(0, r.RemainingPercent))))
-				col := railMeterColor(r.RemainingPercent, p)
-				lbl := compactMeterRingLabel(r.Label, i)
+				rem := ring.RemainingPercent
+				pct := int(math.Round(math.Min(100, math.Max(0, rem))))
+				lbl := compactMeterRingLabel(ring.Label, i)
 				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Shrink(1), s.MinWidth(0)).Children(func() {
-					ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(col), s.NoShrink(true))
+					ui.Box().Style(
+						s.Width(5), s.Height(5), s.Radius(2.5), s.NoShrink(true),
+						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return railMeterColor(rem, cur) })),
+					)
 					ui.Text(fmt.Sprintf("%s %d%%", lbl, pct)).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted),
+						s.FontSize(theme.FontMicro), s.TextColor(inkMuted),
 						s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 				})
@@ -322,14 +335,16 @@ func buildOverflowMeterSummaryLine(p theme.Palette, item state.RailMeterItem) {
 		})
 		return
 	}
-	msg := strings.TrimSpace(item.Notice)
-	if msg == "" {
-		msg = strings.TrimSpace(item.Badge)
+	rawMsg := strings.TrimSpace(item.Notice)
+	if rawMsg == "" {
+		rawMsg = strings.TrimSpace(item.Badge)
 	}
-	if msg == "" {
-		msg = locales.In(ui.Current().Locale()).RailMeterClickOpenSettings()
-	}
-	ui.Text(msg).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true))
+	ui.Text(func() string {
+		if rawMsg != "" {
+			return rawMsg
+		}
+		return locales.In(c.Locale()).RailMeterClickOpenSettings()
+	}).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 }
 
 func compactMeterRingLabel(raw string, idx int) string {

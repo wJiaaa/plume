@@ -4,8 +4,6 @@ package overlay
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 // ContextMenuSpec 描述在指定屏幕坐标弹出的右键菜单。
@@ -19,7 +17,7 @@ type ContextMenuSpec struct {
 }
 
 // ContextMenu 在 spec.Point 处渲染右键上下文菜单，自动避让窗口边界并响应 Esc/点外关闭。
-func ContextMenu(p theme.Palette, spec ContextMenuSpec) {
+func ContextMenu(spec ContextMenuSpec) {
 	if spec.Body == nil {
 		return
 	}
@@ -27,7 +25,7 @@ func ContextMenu(p theme.Palette, spec ContextMenuSpec) {
 	if w <= 0 {
 		w = PopoverWidthCompact
 	}
-	Popover(p, PopoverSpec{
+	Popover(PopoverSpec{
 		Key:       spec.Key,
 		FromPoint: true,
 		Point:     spec.Point,

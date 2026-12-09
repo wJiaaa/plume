@@ -1,4 +1,4 @@
-// transition.go 提供 MyGo 1.0 主题安全的悬停/结构过渡、离屏缓存、阴影与无回闪颜色动画门面。
+// transition.go 提供 MyGo 1.0 主题安全的悬停/结构过渡、阴影与无回闪颜色动画门面。
 package theme
 
 import (
@@ -25,7 +25,8 @@ func MotionAttr(sp motion.Spec) s.Attr {
 
 // ApplyMotion 是全站所有结构性过渡（弹窗、浮层、抽屉、遮罩、折叠、标签弹入、Toast、换词滚动）的统一安全入口。
 func ApplyMotion(el ui.Element, sp motion.Spec) ui.Element {
-	return el.Style(MotionAttr(sp))
+	el.Style(MotionAttr(sp))
+	return el
 }
 
 // Motion 是 Palette 上的结构性过渡便捷方法，等价于 ApplyMotion。
@@ -58,36 +59,6 @@ func HoverWithStyle(pal ui.Reader[Palette], sp motion.Spec) s.Attr {
 	return s.Dynamic(func() s.Attr {
 		return HoverWithAttr(sp, pal.Get().Animating)
 	})
-}
-
-// Hover 为交互元素施加标准 120ms 悬停色过渡；全局主题 Oklab 渐变期自动跳过局部颜色滞后。
-func (p Palette) Hover(el ui.Element) ui.Element {
-	if p.Animating {
-		return el.Style(ui.Animate(nil))
-	}
-	return el.Style(motion.HoverColors())
-}
-
-// HoverWith 为需要自定义颜色/阴影交互过渡的控件施加过渡；全局主题 Oklab 渐变期自动剥离颜色滞后。
-func (p Palette) HoverWith(el ui.Element, sp motion.Spec) ui.Element {
-	return el.Style(motion.SanitizeSpec(sp, p.Animating))
-}
-
-// CacheLayer 在界面稳态时为大型弹窗/面板开启离屏 GPU 缓存；
-// 在明暗渐变期自动跳过离屏缓存，避免每帧整张离屏纹理重复光栅化拖慢帧率。
-func (p Palette) CacheLayer(el ui.Element) ui.Element {
-	if p.Animating {
-		return el
-	}
-	return el.Cache()
-}
-
-// CacheLayerIf 仅在 active 为真且非主题渐变期时开启离屏缓存。
-func (p Palette) CacheLayerIf(el ui.Element, active bool) ui.Element {
-	if !active || p.Animating {
-		return el
-	}
-	return el.Cache()
 }
 
 // AnimateColorTo 为交互前景/图标色提供主题安全的 1.0 响应式颜色动画：
@@ -139,12 +110,45 @@ func PopoverShadowAttr(darkMix float32) s.Attr {
 	)
 }
 
-// ApplyDialogShadow 为模态弹窗施加随 DarkMix 连续过渡的双层阴影。
-func (p Palette) ApplyDialogShadow(el ui.Element) ui.Element {
-	return el.Style(DialogShadowAttr(p.DarkMix))
+// DialogReopenGen 返回在退场淡出途中重新打开时递增的代次信号，确保模态守卫层始终先于视觉层压栈。
+func DialogReopenGen(open func() bool, mounted ui.Reader[bool]) ui.Reader[int] {
+	gen := ui.NewSignal(0)
+	wasLeaving := false
+	ui.Watch(open, func(next, prev bool) {
+		if !next && prev && mounted.Peek() {
+			wasLeaving = true
+			return
+		}
+		if next && !prev && wasLeaving && mounted.Peek() {
+			wasLeaving = false
+			gen.Set(gen.Peek() + 1)
+		}
+	})
+	ui.Watch(mounted.Get, func(on, _ bool) {
+		if !on {
+			wasLeaving = false
+		}
+	})
+	return gen
 }
 
-// ApplyPopoverShadow 为锚点浮层施加随 DarkMix 连续过渡的轻盈双层阴影。
-func (p Palette) ApplyPopoverShadow(el ui.Element) ui.Element {
-	return el.Style(PopoverShadowAttr(p.DarkMix))
+// MountModalGuardLayer 在视觉浮层之前挂载独立模态层：打开期间锁住底层交互并记录原焦点；
+// 关闭时于卡片 IgnoreInput(true) 后调用返回的 release 立即弹出该层，在 t=0ms 归还焦点并解锁底层点击，
+// 同时保持上层视觉浮层继续播完退场动画。
+func MountModalGuardLayer(key string, enabled bool) func() {
+	guardOpen := ui.NewSignal(enabled)
+	if enabled {
+		ui.Show(guardOpen.Get, func() {
+			ui.Overlay(func() {
+				ui.Box().Key(key).Style(
+					s.Position(s.Absolute), s.Width(0), s.Height(0),
+				).IgnoreInput(true).AccessHidden(true).Modal()
+			})
+		})
+	}
+	return func() {
+		if guardOpen.Peek() {
+			guardOpen.Set(false)
+		}
+	}
 }

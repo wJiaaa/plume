@@ -66,7 +66,7 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		v.buildSessionDeleteDialog(p)
+		v.buildSessionDeleteDialog()
 	}, 600, 480)
 	tester.Frame()
 	joined := strings.Join(tester.Texts(), "\n")

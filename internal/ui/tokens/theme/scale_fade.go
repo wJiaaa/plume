@@ -280,8 +280,7 @@ func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content 
 	paintScaleFade(p, box, content, inset, scale, 1)
 }
 
-// DialogBackdropAttr 返回对齐旧版 Plume 的弹窗遮罩/容器纯淡入淡出样式属性：
-// 入场 200ms EasePlumeOut，退场 120ms EasePlumeIn；reduced 为 true 时单帧瞬切。
+// DialogBackdropAttr 返回弹窗遮罩/容器淡入淡出样式属性；reduced 为 true 时单帧瞬切。
 func DialogBackdropAttr(reduced bool) s.Attr {
 	if reduced {
 		return s.Attr{}
@@ -289,7 +288,16 @@ func DialogBackdropAttr(reduced bool) s.Attr {
 	return dialogBackdropFadeAttr
 }
 
-// AttachDialogEnterScale 为弹窗卡片挂载 200ms 原地微缩放（0.98 → 1）入场效果，落定后自动卸载离屏效果。
+// ApplyDialogBackdrop 为模态遮罩/容器施加标准淡入淡出。
+func ApplyDialogBackdrop(el ui.Element, reduced bool) ui.Element {
+	if reduced {
+		return el
+	}
+	el.Style(DialogBackdropAttr(false))
+	return el
+}
+
+// AttachDialogEnterScale 为弹窗卡片挂载 200ms 原地微缩放（0.98 → 1）入场效果。
 func AttachDialogEnterScale(card ui.Element, reduced bool) ui.Element {
 	if reduced {
 		return card

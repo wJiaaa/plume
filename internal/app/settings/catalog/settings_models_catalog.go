@@ -18,12 +18,15 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
+func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Messages) {
 	st := &a.Settings.SettingsModels
 	// 仅 Magpie 外部网关同步的模型目录保持只读；ChatGPT 订阅通道允许正常增删改测模型。
 	managed := prov.ID == setproviders.MagpieVirtualProviderID
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key("provider-models-sec-"+prov.ID).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 		ui.Row().Key("provider-models-head-"+prov.ID).Style(
@@ -31,26 +34,26 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, p theme.Palet
 			s.GapX(theme.Space6), s.GapY(theme.Space6),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(m.ProviderModelsTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+				ui.Text(m.ProviderModelsTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 				if len(prov.Models) > 0 {
 					ui.Text(fmt.Sprintf("%d", len(prov.Models))).Style(
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-						s.TextColor(p.InkFaint), s.Padding(0, 0, 0, theme.Space2),
+						s.TextColor(inkFaint), s.Padding(0, 0, 0, theme.Space2),
 					)
 				}
 			})
 
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
 				if !managed && st.SelectingModels {
-					a.buildModelBatchSelectActions(prov, p, m)
+					a.buildModelBatchSelectActions(prov, m)
 				} else if !managed {
-					a.buildModelSectionActions(prov, fetching, testingProvider, p, m)
+					a.buildModelSectionActions(prov, fetching, testingProvider, m)
 				}
 			})
 		})
 
 		if !managed && st.FetchError != "" {
-			feedback.Banner(p, feedback.BannerSpec{
+			feedback.Banner(feedback.BannerSpec{
 				Key:    "provider-fetch-error",
 				Tone:   feedback.BannerDanger,
 				Icon:   icons.CircleAlert,
@@ -60,23 +63,25 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, p theme.Palet
 
 		// 模型列表卡片（每行对齐 Electron ProviderModels.tsx：图标 + modelID + 别名 + 默认徽标 + 延迟 + 能力标记 + 窗口 + 测速/更多）
 		ui.Column().Key("provider-models-card-"+prov.ID).Style(
-			s.Width(s.Fill), s.Radius(p.RCard),
-			s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
 			if len(prov.Models) == 0 {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(24, theme.Space16), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(m.ProviderModelsEmpty()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkFaint))
+					ui.Text(m.ProviderModelsEmpty()).Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint))
 				})
 				return
 			}
 			for i, mod := range prov.Models {
-				a.buildProviderModelRow(prov, mod, i > 0, managed, p, m)
+				a.buildProviderModelRow(prov, mod, i > 0, managed, m)
 			}
 		})
 	})
 }
 
-func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
+func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.Messages) {
 	st := &a.Settings.SettingsModels
 	pickedIDs := a.pickedProviderModelIDs(prov)
 	allPicked := len(prov.Models) > 0 && len(pickedIDs) == len(prov.Models)
@@ -84,7 +89,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, p theme.Pal
 	if allPicked {
 		selAllLbl = m.SettingsArchivedDeselectAll()
 	}
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:   "models-sel-all",
 		Label: selAllLbl,
 		Tone:  action.ToneGhost,
@@ -103,7 +108,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, p theme.Pal
 			a.Signals.Notify(kit.DomainSettings)
 		},
 	})
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:      "models-del-picked",
 		Label:    m.ProviderModelsDeleteSelected(len(pickedIDs)),
 		Icon:     icons.Trash2,
@@ -118,7 +123,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, p theme.Pal
 			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 		},
 	})
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:   "models-sel-done",
 		Label: m.SettingsArchivedBatchDone(),
 		Tone:  action.ToneGhost,
@@ -131,14 +136,14 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, p theme.Pal
 	})
 }
 
-func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testingProvider bool, p theme.Palette, m locales.Messages) {
+func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testingProvider bool, m locales.Messages) {
 	st := &a.Settings.SettingsModels
 	if !prov.ReadOnlyConnection {
-		setproviders.BuildFetchModelsButton(a.App, "provider-fetch-models-"+prov.ID, fetching, testingProvider, p, m, func() {
+		setproviders.BuildFetchModelsButton(a.App, "provider-fetch-models-"+prov.ID, fetching, testingProvider, m, func() {
 			setproviders.RunProviderFetchModels(a.App, prov.ID)
 		})
 	}
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:   "provider-add-model-" + prov.ID,
 		Label: m.ProviderModelsAdd(),
 		Icon:  icons.Plus,
@@ -150,7 +155,7 @@ func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testi
 		},
 	})
 	if len(prov.Models) > 1 {
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:   "provider-select-models-" + prov.ID,
 			Label: m.ProviderModelsSelect(),
 			Icon:  icons.CheckSquare,

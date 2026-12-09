@@ -64,8 +64,8 @@ func TestHooksPageProjectPendingTrustApproveRejectAndRecords(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildPage(p, st, host)
-		BuildOverlays(p, st, host)
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 900, 960)
 
 	tester.Frame()
@@ -149,8 +149,8 @@ func TestHooksEditorProjectAutoTrustFocusBindAndDeleteConfirm(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildPage(p, st, host)
-		BuildOverlays(p, st, host)
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 900, 960)
 
 	tester.Frame()
@@ -288,8 +288,10 @@ func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildPage(p, st, host)
-		BuildOverlays(p, st, host)
+		theme.With(p, func() {
+			BuildPage(st, host)
+			BuildOverlays(st, host)
+		})
 	}, 900, 960)
 
 	tester.Frame()
@@ -371,7 +373,7 @@ func TestHooksPageDisplaysEnginePhysicalBoundaryBanner(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildPage(p, st, host)
+		BuildPage(st, host)
 	}, 900, 960)
 
 	tester.Frame()

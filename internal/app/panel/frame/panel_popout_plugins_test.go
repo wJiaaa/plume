@@ -56,7 +56,7 @@ func (p *stubPluginPanel) Deactivate(context.Context) error        { return nil 
 func (p *stubPluginPanel) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return []stateplugins.PluginPanelSpec{{Kind: "test-wv-kind", Title: "WV Panel"}}
 }
-func (p *stubPluginPanel) BuildPanelBody(_ theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *stubPluginPanel) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	p.lastReq = req
 	ui.Box().Key("wv-body").Style(s.Width(s.Fill), s.Height(s.Fill))
 }
@@ -97,7 +97,8 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	mainTab := &state.PanelTab{Id: 1, Kind: "test-wv-kind"}
 	a.Panels.PanelTabs = []*state.PanelTab{mainTab}
 	tester := ui.NewTester(func() {
-		(&view{App: a}).buildPluginPanelTabContent(mainTab, pal, nil)
+		theme.Bind(ui.NewSignal(pal))
+		(&view{App: a}).buildPluginPanelTabContent(mainTab, nil)
 	}, 600, 400)
 	tester.Frame()
 	assertNoReactiveIssues(t, tester)
@@ -117,7 +118,8 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
 	popTester := ui.NewTester(func() {
-		(&view{App: a}).buildPluginPanelTabContent(popTab, pal, nil)
+		theme.Bind(ui.NewSignal(pal))
+		(&view{App: a}).buildPluginPanelTabContent(popTab, nil)
 	}, 600, 400)
 	popTester.Frame()
 	assertNoReactiveIssues(t, popTester)
@@ -136,7 +138,8 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	pwNoWin := &state.PanelPopoutWindow{Id: 10, OwnerSessionID: "sess-owner", Tab: noWinTab, Win: nil}
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pwNoWin}
 	noWinTester := ui.NewTester(func() {
-		(&view{App: a}).buildPluginPanelTabContent(noWinTab, pal, nil)
+		theme.Bind(ui.NewSignal(pal))
+		(&view{App: a}).buildPluginPanelTabContent(noWinTab, nil)
 	}, 600, 400)
 	noWinTester.Frame()
 	assertNoReactiveIssues(t, noWinTester)

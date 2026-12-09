@@ -49,8 +49,8 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildTasksPanel(p, st, host)
-		BuildTasksOverlays(p, st, host)
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
 	}, 520, 720)
 	tester.Frame()
 

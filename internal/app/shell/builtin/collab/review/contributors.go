@@ -196,17 +196,12 @@ func (p *Plugin) deliverReviewPrompt(sessionID, promptText string) bool {
 // --- SettingsContributor ---
 
 // BuildSettingsBody 在「设置 › 插件 › 代码审阅」渲染默认审阅力度三档切换、当前力度说明与命令提示。
-func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
-	t := textForUI(m)
+func (p *Plugin) BuildSettingsBody(m locales.Messages) {
+	r := theme.Reader()
+	readT := readTextForUI(currentUIContext(), m)
 	cur := p.DefaultEffort()
 	selectedSig := ui.NewSignal(effortIndex(cur))
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
-
-	labels := []string{
-		t.EffortLow,
-		t.EffortMedium,
-		t.EffortHigh,
-	}
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	effortForIndex := func(idx int) reviewdomain.Effort {
 		if idx >= 0 && idx < len(effortOrder) {
 			return effortOrder[idx]
@@ -220,44 +215,50 @@ func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.Grow(1), s.MinWidth(0)).Children(func() {
-				ui.Text(t.EffortLabel).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-				ui.DynamicOn(selectedSig.Get, func(idx int) {
-					display.Badge(pal, display.BadgeSpec{
-						Key:  "review-effort-badge",
-						Text: effortLabel(t, effortForIndex(idx)),
-						Tone: display.BadgeNeutral,
-					})
-				})
+				ui.Text(func() string { return readT().EffortLabel }).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				buildBriefBadge(r, "review-effort-badge", func() string {
+					return effortLabel(readT(), effortForIndex(selectedSig.Get()))
+				}, display.BadgeNeutral, false)
 			})
 
-			form.Segmented(pal, "review-effort-seg", selectedSig, labels, true, reduced, func(idx int) {
-				if idx >= 0 && idx < len(effortOrder) {
-					_ = p.SetDefaultEffort(effortOrder[idx])
-				}
+			ui.DynamicOn(func() bool { return readT().English }, func(bool) {
+				t := ui.Untrack(readT)
+				labels := []string{t.EffortLow, t.EffortMedium, t.EffortHigh}
+				form.Segmented("review-effort-seg", selectedSig, labels, true, appReduced, func(idx int) {
+					if idx >= 0 && idx < len(effortOrder) {
+						_ = p.SetDefaultEffort(effortOrder[idx])
+					}
+				})
 			})
 		})
 
 		// 2. 当前力度说明 + 命令用法提示。
 		ui.Column().Key("review-settings-desc").Style(
 			s.Width(s.Fill), s.Gap(theme.Space6),
-			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			ui.Text(func() string {
-				return effortDesc(t, effortForIndex(selectedSig.Get()))
-			}).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
+				return effortDesc(readT(), effortForIndex(selectedSig.Get()))
+			}).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-				ui.Text(t.UsageLabel).Style(
+				ui.Text(func() string { return readT().UsageLabel }).Style(
 					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-					s.TextColor(pal.InkFaint), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true),
 				)
 				ui.Box().Style(
-					s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Radius(pal.RXS),
-					s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+					s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.BorderWidth(1),
 					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RXS), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+					}),
 				).Children(func() {
-					ui.Text(t.UsageHint).Style(
+					ui.Text(func() string { return readT().UsageHint }).Style(
 						s.Font("monospace"), s.FontSize(theme.FontMicro),
-						s.TextColor(pal.Ink), s.SingleLine(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
 					)
 				})
 			})

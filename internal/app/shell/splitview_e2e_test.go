@@ -247,7 +247,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	if leftWithPanel.W < splitdomain.MinPaneWidth || rightWithPanel.W < splitdomain.MinPaneWidth {
 		t.Fatalf("打开面板后 1600px 窗口仍应为双屏各预留 >= 420px: left=%+v right=%+v", leftWithPanel, rightWithPanel)
 	}
-	sharedPanelRect := h.app.Panels.PanelRect
+	sharedPanelRect := h.panelRect()
 	if sharedPanelRect.W < 300 || sharedPanelRect.H <= 100 {
 		t.Fatalf("双分屏下最右侧应渲染唯一共享面板: panel=%+v", sharedPanelRect)
 	}
@@ -504,10 +504,10 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Fatalf("完整主窗口开启面板后未找到分屏分割线 %q", m.SplitDividerLabel())
 	}
 	if math.Abs(float64(divRect.X-(leftRect.X+leftRect.W-splitdomain.DragHitLeft))) > 2 {
-		t.Errorf("分割线热区 X 应贴合左屏右缘: div=%+v left=%+v right=%+v panel=%+v", divRect, leftRect, rightRect, h.app.Panels.PanelRect)
+		t.Errorf("分割线热区 X 应贴合左屏右缘: div=%+v left=%+v right=%+v panel=%+v", divRect, leftRect, rightRect, h.panelRect())
 	}
-	if math.Abs(float64((rightRect.X+rightRect.W)-h.app.Panels.PanelRect.X)) > 3 {
-		t.Errorf("右屏右缘应紧贴右侧面板左缘（无溢出或空隙）: right=%+v panel=%+v", rightRect, h.app.Panels.PanelRect)
+	if math.Abs(float64((rightRect.X+rightRect.W)-h.panelRect().X)) > 3 {
+		t.Errorf("右屏右缘应紧贴右侧面板左缘（无溢出或空隙）: right=%+v panel=%+v", rightRect, h.panelRect())
 	}
 
 	// 开启右侧面板时验证几何贴合与右屏 320px 最小宽保护（拖拽时不会挤破右屏最小宽）。
@@ -644,7 +644,7 @@ func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 	h.settle()
 
 	rightPaneR := h.app.Composer.Panes.Secondary.PaneRect
-	panelR := h.app.Panels.PanelRect
+	panelR := h.panelRect()
 	if panelR.W < 300 || math.Abs(float64((rightPaneR.X+rightPaneR.W)-panelR.X)) > 3 {
 		t.Fatalf("右侧面板应位于双分屏整体最右侧并紧贴右屏右缘: right=%+v panel=%+v", rightPaneR, panelR)
 	}
@@ -732,7 +732,7 @@ func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 	}
 	left1280 := h.app.Composer.Panes.Primary.PaneRect
 	right1280 := h.app.Composer.Panes.Secondary.PaneRect
-	panel1280 := h.app.Panels.PanelRect
+	panel1280 := h.panelRect()
 	if left1280.W < splitdomain.MinPaneWidth-1 || right1280.W < splitdomain.MinPaneWidth-1 || panel1280.W < 260 {
 		t.Fatalf("1280×900 三栏并排尺寸异常: left=%+v right=%+v panel=%+v", left1280, right1280, panel1280)
 	}

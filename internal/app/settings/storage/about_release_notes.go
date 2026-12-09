@@ -63,7 +63,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	return SelectAboutReleaseNotes(raw, locale)
 }
 
-func (a *view) buildCurrentVersionNotesSection(curVersion string, p theme.Palette, _ locales.Messages) {
+func (a *view) buildCurrentVersionNotesSection(curVersion string, _ locales.Messages) {
 	locale := ui.Current().Locale()
 	notes := CurrentVersionAboutNotes(curVersion, locale)
 	if notes == "" {
@@ -73,9 +73,10 @@ func (a *view) buildCurrentVersionNotesSection(curVersion string, p theme.Palett
 	if !isZhLocale(locale) {
 		sectionTitle = fmt.Sprintf("What's New in v%s", strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
 	}
-	kit.SettingsSectionBlock(sectionTitle, p, func() {
+	inkMuted := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })
+	kit.SettingsSectionBlock(sectionTitle, func() {
 		ui.Column().Key("about-current-release-notes").Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(6)).Children(func() {
-			ui.Text(notes).Style(s.FontSize(12.5), s.LineHeight(1.55), s.TextColor(p.InkMuted))
+			ui.Text(notes).Style(s.FontSize(12.5), s.LineHeight(1.55), s.TextColor(inkMuted))
 		})
 	})
 }

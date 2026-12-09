@@ -18,7 +18,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildSkillDiagnosticNotices(p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, diags []skills.SkillDiagnostic, ic Icons) {
+func buildSkillDiagnosticNotices(st *stateext.HubState, sig *extmarket.HubSignals, diags []skills.SkillDiagnostic, ic Icons) {
 	var failed, warned []skills.SkillDiagnostic
 	failedFiles, warnedFiles := map[string]bool{}, map[string]bool{}
 	for _, d := range diags {
@@ -35,14 +35,14 @@ func buildSkillDiagnosticNotices(p theme.Palette, st *stateext.HubState, sig *ex
 	}
 	if len(failed) > 0 {
 		buildExpandableDiagNotice(
-			p, "ext-skills-diag-failed", p.Danger, ic.Alert,
+			"ext-skills-diag-failed", func(cur theme.Palette) s.Color { return cur.Danger }, ic.Alert,
 			fmt.Sprintf("%d 个技能加载失败，已跳过", len(failedFiles)),
 			failed, &st.Market.DiagFailedOpen, sig.DiagFailedOpen,
 		)
 	}
 	if len(warned) > 0 {
 		buildExpandableDiagNotice(
-			p, "ext-skills-diag-warn", p.Warning, ic.Warning,
+			"ext-skills-diag-warn", func(cur theme.Palette) s.Color { return cur.Warning }, ic.Warning,
 			fmt.Sprintf("%d 个技能有描述规范提示", len(warnedFiles)),
 			warned, &st.Market.DiagWarnOpen, sig.DiagWarnOpen,
 		)
@@ -50,32 +50,37 @@ func buildSkillDiagnosticNotices(p theme.Palette, st *stateext.HubState, sig *ex
 }
 
 func buildExpandableDiagNotice(
-	p theme.Palette, key string, tone s.Color, icon *ui.SVG,
+	key string, toneFn func(theme.Palette) s.Color, icon *ui.SVG,
 	title string, items []skills.SkillDiagnostic, openPtr *bool, openSig *ui.Signal[bool],
 ) {
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space12), s.Gap(theme.Space4), s.Radius(p.RBtn), s.Background(tone.Alpha(0.09))).Children(func() {
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space12), s.Gap(theme.Space4),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(toneFn(cur).Alpha(0.09))) }),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(tone), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
-			ui.Dynamic(func() {
-				toggleLbl := "查看"
-				if openSig.Get() {
-					toggleLbl = "收起"
-				}
-				action.Button(p, action.ButtonSpec{
-					Key: key + "-toggle", Label: toggleLbl, Tone: action.ToneGhost, Size: action.SizeSM,
-					OnClick: func() {
-						*openPtr = !*openPtr
-						openSig.Set(*openPtr)
-					},
-				})
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, toneFn)), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+			action.Button(action.ButtonSpec{
+				Key: key + "-toggle", Tone: action.ToneGhost, Size: action.SizeSM,
+				LabelFunc: func() string {
+					if openSig.Get() {
+						return "收起"
+					}
+					return "查看"
+				},
+				OnClick: func() {
+					*openPtr = !*openPtr
+					openSig.Set(*openPtr)
+				},
 			})
 		})
 		ui.Show(openSig, func() {
 			for i, d := range items {
 				ui.Row().Key(fmt.Sprintf("%s-item-%d", key, i)).Style(s.Width(s.Fill), s.Padding(2, 0, 2, 22)).Children(func() {
 					ui.Textf("%s — %s", d.Path, skillProblemText(d)).
-						Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+						Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 				})
 			}
 		})
@@ -83,18 +88,22 @@ func buildExpandableDiagNotice(
 }
 
 func buildSkillConflictsSection(
-	p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
+	st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
 	conflicts []skills.ConflictGroup, lbl Labels, ic Icons,
 ) {
-	dashCol := p.Line.Alpha(theme.Lerp(0.85, 0.95, p.DarkMix))
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	openFn := sig.ConflictsOpen.Get
 
 	box := ui.Column().Key("ext-skill-conflicts").Style(
-		s.Width(s.Fill), s.Padding(theme.Space4, theme.Space16), s.Gap(theme.Space10), s.Radius(p.RCard),
+		s.Width(s.Fill), s.Padding(theme.Space4, theme.Space16), s.Gap(theme.Space10),
+		s.Radius(func() float32 { return r.Get().RCard }),
 		s.When(openFn, s.Padding(theme.Space4, theme.Space16, theme.Space12, theme.Space16)),
 	)
-	box.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-		drawDashedBorder(painter, r, dashCol, 6, 4, 1)
+	theme.RepaintOn(box, r)
+	box.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
+		cur := r.Peek()
+		drawDashedBorder(painter, rect, cur.Line.Alpha(theme.Lerp(0.85, 0.95, cur.DarkMix)), 6, 4, 1)
 	})
 	box.Children(func() {
 		headBtn := ui.ButtonBase().Key("ext-skill-conflicts-head").Style(s.Width(s.Fill), s.Height(38), s.Cursor(s.CursorPointer)).Label(lbl.ConflictSection)
@@ -111,7 +120,7 @@ func buildSkillConflictsSection(
 		headBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Icon(ic.Chevron).Style(
-					s.Width(13), s.Height(13), s.TextColor(p.InkMuted), s.NoShrink(true),
+					s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true),
 					s.Rotate(func() float32 {
 						if openFn() {
 							return 90
@@ -120,12 +129,12 @@ func buildSkillConflictsSection(
 					}),
 				)
 				ui.Textf("%d 组%s", len(conflicts), lbl.ConflictSection).
-					Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.InkMuted))
+					Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(inkMuted))
 			})
 		})
 		ui.Show(openFn, func() {
 			for _, grp := range conflicts {
-				buildShadowedConflictCard(p, st, sig, host, grp, lbl)
+				buildShadowedConflictCard(r, st, sig, host, grp, lbl)
 			}
 		})
 	})
@@ -133,114 +142,152 @@ func buildSkillConflictsSection(
 
 // buildShadowedConflictCard 渲染单组同名遮蔽技能对比行，支持展开逐行 diff 并一键「改用那个」。
 func buildShadowedConflictCard(
-	p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
+	r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
 	grp skills.ConflictGroup, lbl Labels,
 ) {
-	ui.Column().Key("ext-conflict-card-"+grp.Name).Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ui.Column().Key("ext-conflict-card-"+grp.Name).Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(grp.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink))
-			display.Badge(p, display.BadgeSpec{Text: lbl.ConflictWinner, Tone: display.BadgeSuccess, Dot: true})
-			ui.Text(scopeLabelSkill(grp.Winner.Scope, grp.Winner.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
-			ui.Text(grp.Winner.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(grp.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+			display.Badge(display.BadgeSpec{Text: lbl.ConflictWinner, Tone: display.BadgeSuccess, Dot: true})
+			ui.Text(scopeLabelSkill(grp.Winner.Scope, grp.Winner.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
+			ui.Text(grp.Winner.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 
 		for _, sh := range grp.Shadowed {
 			shadowed := sh
-			ui.Column().Key("ext-conflict-sh-"+shadowed.Path).Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6), s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
-				ui.Dynamic(func() {
-					_ = sig.Rev.Get()
-					diffOpen := st.DiffConflict != nil &&
-						st.DiffConflict.SkillName == grp.Name &&
-						st.DiffConflict.Shadowed.Path == shadowed.Path
+			diffOpenFn := func() bool {
+				_ = sig.Rev.Get()
+				return st.DiffConflict != nil &&
+					st.DiffConflict.SkillName == grp.Name &&
+					st.DiffConflict.Shadowed.Path == shadowed.Path
+			}
+			ui.Column().Key("ext-conflict-sh-"+shadowed.Path).Style(
+				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
+				}),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+					display.Badge(display.BadgeSpec{Text: lbl.ConflictShadowed, Tone: display.BadgeWarning})
+					ui.Text(scopeLabelSkill(shadowed.Scope, shadowed.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
+					ui.Text(shadowed.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						display.Badge(p, display.BadgeSpec{Text: lbl.ConflictShadowed, Tone: display.BadgeWarning})
-						ui.Text(scopeLabelSkill(shadowed.Scope, shadowed.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
-						ui.Text(shadowed.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-
-						diffLbl := lbl.ConflictDiffBtn
-						if diffOpen {
-							diffLbl = lbl.ConflictHideDiff
-						}
-						action.Button(p, action.ButtonSpec{
-							Key: "ext-conflict-diff-" + shadowed.Path, Label: diffLbl,
-							Tone: action.ToneOutline, Size: action.SizeSM,
-							OnClick: func() {
-								if diffOpen {
-									st.CloseConflictDiff()
-									sig.SyncFromState()
-									return
-								}
-								diffFn := host.OnDiffSkills
-								if diffFn == nil {
-									diffFn = skills.DiffSkillFiles
-								}
-								lines, err := diffFn(grp.Winner.Path, shadowed.Path)
-								errText := ""
-								if err != nil {
-									errText = err.Error()
-								}
-								st.OpenConflictDiff(grp, shadowed, lines, errText)
-								sig.SyncFromState()
-							},
-						})
-
-						action.Button(p, action.ButtonSpec{
-							Key: "ext-conflict-use-" + shadowed.Path, Label: lbl.ConflictUseThat,
-							Tone: action.TonePrimary, Size: action.SizeSM,
-							OnClick: func() {
-								if host.OnSetPreferred == nil {
-									return
-								}
-								if !applyHubErr(st, host.OnSetPreferred(grp.Name, shadowed.Path)) {
-									sig.SyncFromState()
-									return
-								}
-								st.ActionNotice = fmt.Sprintf("已将技能 %q 切换为来源 %s", grp.Name, shortPath(shadowed.Path))
+					action.Button(action.ButtonSpec{
+						Key: "ext-conflict-diff-" + shadowed.Path, Tone: action.ToneOutline, Size: action.SizeSM,
+						LabelFunc: func() string {
+							if diffOpenFn() {
+								return lbl.ConflictHideDiff
+							}
+							return lbl.ConflictDiffBtn
+						},
+						OnClick: func() {
+							if ui.Untrack(diffOpenFn) {
 								st.CloseConflictDiff()
 								sig.SyncFromState()
-							},
-						})
+								return
+							}
+							diffFn := host.OnDiffSkills
+							if diffFn == nil {
+								diffFn = skills.DiffSkillFiles
+							}
+							lines, err := diffFn(grp.Winner.Path, shadowed.Path)
+							errText := ""
+							if err != nil {
+								errText = err.Error()
+							}
+							st.OpenConflictDiff(grp, shadowed, lines, errText)
+							sig.SyncFromState()
+						},
 					})
 
-					if diffOpen {
-						buildConflictDiffLines(p, st.DiffConflict)
-					}
+					action.Button(action.ButtonSpec{
+						Key: "ext-conflict-use-" + shadowed.Path, Label: lbl.ConflictUseThat,
+						Tone: action.TonePrimary, Size: action.SizeSM,
+						OnClick: func() {
+							if host.OnSetPreferred == nil {
+								return
+							}
+							if !applyHubErr(st, host.OnSetPreferred(grp.Name, shadowed.Path)) {
+								sig.SyncFromState()
+								return
+							}
+							st.ActionNotice = fmt.Sprintf("已将技能 %q 切换为来源 %s", grp.Name, shortPath(shadowed.Path))
+							st.CloseConflictDiff()
+							sig.SyncFromState()
+						},
+					})
+				})
+
+				ui.Show(diffOpenFn, func() {
+					buildConflictDiffLines(r, st.DiffConflict)
 				})
 			})
 		}
 	})
 }
 
-func buildConflictDiffLines(p theme.Palette, diff *stateext.SkillConflictDiffState) {
+func buildConflictDiffLines(r ui.Reader[theme.Palette], diff *stateext.SkillConflictDiffState) {
 	if diff == nil {
 		return
 	}
 	if diff.LoadError != "" {
-		ui.Text("读取对比内容失败："+diff.LoadError).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+		ui.Text("读取对比内容失败："+diff.LoadError).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
 		return
 	}
-	ui.Column().Key("ext-conflict-diff-box-"+diff.Shadowed.Path).Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Gap(theme.Space2), s.Radius(p.RSM), s.Background(p.CodeBg), s.BorderWidth(1), s.BorderColor(p.LineSoft)).Children(func() {
+	ui.Column().Key("ext-conflict-diff-box-"+diff.Shadowed.Path).Style(
+		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Gap(theme.Space2), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RSM), s.Background(cur.CodeBg), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
 		if len(diff.Lines) == 0 {
-			ui.Text("两份 SKILL.md 内容完全一致。").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
+			ui.Text("两份 SKILL.md 内容完全一致。").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 			return
 		}
 		limit := min(len(diff.Lines), 60)
 		for i := range limit {
 			ln := diff.Lines[i]
-			prefix, bg, fg := " ", s.Transparent, p.InkMuted
-			switch ln.Op {
-			case '-':
-				prefix, bg, fg = "-", p.Danger.Alpha(theme.Lerp(0.10, 0.16, p.DarkMix)), p.Danger
-			case '+':
-				prefix, bg, fg = "+", p.Ok.Alpha(theme.Lerp(0.10, 0.16, p.DarkMix)), p.Ok
+			op := ln.Op
+			prefix := " "
+			if op == '-' || op == '+' {
+				prefix = string(op)
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Padding(1, theme.Space4), s.Radius(p.RXS), s.Background(bg)).Children(func() {
-				ui.Text(prefix+" "+ln.Text).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.35), s.TextColor(fg))
+			ui.Row().Style(
+				s.Width(s.Fill), s.Padding(1, theme.Space4),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					bg := s.Transparent
+					if op == '-' {
+						bg = cur.Danger.Alpha(theme.Lerp(0.10, 0.16, cur.DarkMix))
+					} else if op == '+' {
+						bg = cur.Ok.Alpha(theme.Lerp(0.10, 0.16, cur.DarkMix))
+					}
+					return s.Of(s.Radius(cur.RXS), s.Background(bg))
+				}),
+			).Children(func() {
+				ui.Text(prefix+" "+ln.Text).Style(
+					s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.35),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+						if op == '-' {
+							return cur.Danger
+						}
+						if op == '+' {
+							return cur.Ok
+						}
+						return cur.InkMuted
+					})),
+				)
 			})
 		}
 		if len(diff.Lines) > limit {
-			ui.Textf("… 还有 %d 行差异未展开", len(diff.Lines)-limit).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+			ui.Textf("… 还有 %d 行差异未展开", len(diff.Lines)-limit).Style(s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		}
 	})
 }
@@ -291,22 +338,17 @@ func skillProblemText(d skills.SkillDiagnostic) string {
 	case skills.SkillProblemUnreadable:
 		return "无法读取文件：" + d.Detail
 	default:
-		if d.Detail != "" {
-			return d.Detail
-		}
-		return string(d.Problem)
+		return firstNonEmpty(d.Detail, string(d.Problem))
 	}
 }
 
+var shortProblemLabels = map[skills.SkillProblem]string{skills.SkillProblemShortDescription: "描述偏短", skills.SkillProblemLongDescription: "描述超长"}
+
 func shortProblemLabel(p skills.SkillProblem) string {
-	switch p {
-	case skills.SkillProblemShortDescription:
-		return "描述偏短"
-	case skills.SkillProblemLongDescription:
-		return "描述超长"
-	default:
-		return "规范提示"
+	if lbl, ok := shortProblemLabels[p]; ok {
+		return lbl
 	}
+	return "规范提示"
 }
 
 func partitionVisibleSkills(list []skills.Skill, personalDir string) (proj, personal, plugins, others []skillDirGroup) {

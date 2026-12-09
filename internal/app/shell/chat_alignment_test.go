@@ -2683,7 +2683,6 @@ func TestNestedScrollLockStateMachine(t *testing.T) {
 }
 
 func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
-	p := kit.PlumePalette(false, style.Color{}, 0.5)
 	var outLines []string
 	for i := 1; i <= 40; i++ {
 		outLines = append(outLines, fmt.Sprintf("nested-scroll-output-line-%02d: verifying boundary lock", i))
@@ -2719,7 +2718,7 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 				}
 				ui.Dynamic(func() {
 					if !showEditor.Get() {
-						anim.NativeScroll(p, "inner-nested-scroll", innerScroll, anim.NativeScrollOptions{
+						anim.NativeScroll("inner-nested-scroll", innerScroll, anim.NativeScrollOptions{
 							MaxHeight:   200,
 							GuardNested: true,
 							Reduced:     true,

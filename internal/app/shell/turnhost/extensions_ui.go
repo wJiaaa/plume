@@ -50,7 +50,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 		WorkspaceDir:       currentSkillCWD(),
 		PersonalSkillsDir:  personalSkillsDir,
 		HasTopWindowHeader: true,
-		Reduced:            s.ReduceMotion(),
+		Reduced:            !theme.IsBound() && s.ReduceMotion(),
 		ProjectsFunc:       func() []stateext.ProjectOption { return marketops.CollectProjectOptions(s) },
 		SkillResultFunc:    func() skills.SkillLoadResult { return loadSnap().skillRes },
 		ConnectorsFunc:     func() []stateext.ConnectorItem { return loadSnap().connectors },
@@ -230,11 +230,11 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 }
 
 // BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑（轻量构建，不重复扫盘）。
-func BuildExtensionsTopBar(s *state.App, p theme.Palette) {
+func BuildExtensionsTopBar(s *state.App) {
 	if s == nil {
 		return
 	}
-	sidebarext.BuildHubTopBar(p, &s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
+	sidebarext.BuildHubTopBar(&s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
 		Revision:        s.Signals.Signal(kit.DomainPlugins),
 		SkillResult:     hubCacheFor(s).skillRes,
 		SkillResultFunc: func() skills.SkillLoadResult { return hubCacheFor(s).skillRes },
@@ -242,27 +242,27 @@ func BuildExtensionsTopBar(s *state.App, p theme.Palette) {
 }
 
 // BuildExtensionsHubPage 渲染活动栏切换到「插件市场」页后的主工作区内容。
-func BuildExtensionsHubPage(s *state.App, h *Host, p theme.Palette) {
+func BuildExtensionsHubPage(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
-	sidebarext.BuildHubPage(p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, h, true))
+	sidebarext.BuildHubPage(&s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, h, true))
 }
 
 // BuildExtensionsOverlays 挂载扩展中心弹窗、待审核钩子逐条审查弹窗、500 条钩子运行记录与记忆文件只读弹窗。
 // Retained Mode 下所有弹窗由内部 ui.Show 信号门控，因此无条件挂载且不提前触发冷启动扫盘。
-func BuildExtensionsOverlays(s *state.App, h *Host, p theme.Palette) {
+func BuildExtensionsOverlays(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
 	overlayRev := s.Signals.Signal(kit.DomainOverlays)
 	hubHost := buildExtensionsHubHost(s, h, false)
 	hubHost.Revision = overlayRev
-	sidebarext.BuildHubOverlays(p, &s.AgentRuntime.ExtensionsHub, hubHost)
+	sidebarext.BuildHubOverlays(&s.AgentRuntime.ExtensionsHub, hubHost)
 	phHost := pendingHooksHost(s)
 	phHost.Revision = overlayRev
-	sidebarext.BuildPendingHooksDialog(p, &s.AgentRuntime.PendingHooks, phHost)
-	sidebarext.BuildHookRunsModal(p, &s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
+	sidebarext.BuildPendingHooksDialog(&s.AgentRuntime.PendingHooks, phHost)
+	sidebarext.BuildHookRunsModal(&s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
 		Revision: overlayRev,
 		RecordsFunc: func() []hooks.RunRecord {
 			b := s.RT.ExtBundle
@@ -276,7 +276,7 @@ func BuildExtensionsOverlays(s *state.App, h *Host, p theme.Palette) {
 		},
 		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
 	})
-	sidebarext.BuildMemoryFileModal(p, &s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
+	sidebarext.BuildMemoryFileModal(&s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
 		Revision:   overlayRev,
 		OnOpenPath: mygo.Shell.OpenPath,
 		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
@@ -295,17 +295,17 @@ func copyTextToClipboard(s *state.App, text string) {
 }
 
 // BuildComposerExtWidgets 在对话输入框上方渲染待审核项目钩子横幅与 MCP Elicitation 三出口表单卡。
-func BuildComposerExtWidgets(s *state.App, h *Host, p theme.Palette) {
+func BuildComposerExtWidgets(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
 	composerRev := s.Signals.Signal(kit.DomainComposer)
 	phHost := pendingHooksHost(s)
 	phHost.Revision = composerRev
-	sidebarext.BuildPendingHooksBanner(p, &s.AgentRuntime.PendingHooks, phHost)
-	sidebarext.BuildElicitationCard(p, &s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
+	sidebarext.BuildPendingHooksBanner(&s.AgentRuntime.PendingHooks, phHost)
+	sidebarext.BuildElicitationCard(&s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
 		Revision:             composerRev,
-		Reduced:              s.ReduceMotion(),
+		Reduced:              !theme.IsBound() && s.ReduceMotion(),
 		FilterBySession:      true,
 		CurrentSessionID:     s.CurrentID,
 		CurrentSessionIDFunc: func() string { return s.CurrentID },

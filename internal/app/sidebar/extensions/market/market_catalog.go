@@ -41,13 +41,14 @@ func CountOutdatedEntries(snap coremarket.CatalogSnapshot) int {
 
 // BuildCatalogView 根据当前分类（插件按货架分节；技能/连接器窗口化平铺网格）响应式渲染市场目录。
 func BuildCatalogView(
-	p theme.Palette, st *stateext.HubState,
+	st *stateext.HubState,
 	tab stateext.HubTab, cols int, entries []coremarket.Entry, query string,
 	otherLabel string, cb CatalogCallbacks,
 ) {
 	if st == nil {
 		return
 	}
+	r := theme.Reader()
 	sig, _ := AcquireHubSignals(st)
 	filterSig := sig.FilterSignal(tab)
 	querySig := sig.QuerySignal(tab)
@@ -79,60 +80,90 @@ func BuildCatalogView(
 		return query
 	}
 
+	type catalogLayoutKey struct {
+		mode       uint8 // 0=loading, 1=empty, 2=shelves, 3=flat
+		cols       int
+		filter     string
+		query      string
+		entriesKey string
+	}
+	var cachedFiltered []coremarket.Entry
+	layoutMemo := ui.NewMemo(func() catalogLayoutKey {
+		_ = sig.Rev.Get()
+		filter := filterSig.Get()
+		q := readQuery()
+		curCols := readCols()
+		allEntries := readEntries()
+		snap := st.Market.Catalog
+		if st.Market.CatalogLoading && !snap.Loaded && len(allEntries) == 0 {
+			cachedFiltered = nil
+			return catalogLayoutKey{mode: 0}
+		}
+		filtered := filterCatalogEntries(allEntries, filter, q)
+		cachedFiltered = filtered
+		if len(filtered) == 0 {
+			return catalogLayoutKey{mode: 1, query: strings.TrimSpace(q)}
+		}
+		var b strings.Builder
+		for i, e := range filtered {
+			if i > 0 {
+				b.WriteByte('\x00')
+			}
+			b.WriteString(e.ID)
+			b.WriteByte('@')
+			b.WriteString(e.Version)
+		}
+		mode := uint8(3)
+		if tab == stateext.TabPlugins && filter == stateext.FilterAll {
+			mode = 2
+		}
+		return catalogLayoutKey{mode: mode, cols: curCols, filter: filter, entriesKey: b.String()}
+	})
+
 	ui.Column().Key("market-catalog-root-" + string(tab)).Style(s.Width(s.Fill)).Children(func() {
-		ui.Show(func() bool {
+		ui.DynamicOn(func() string {
 			_ = sig.Rev.Get()
-			return strings.TrimSpace(st.Market.Catalog.CatalogError) != ""
-		}, func() {
-			ui.Dynamic(func() {
-				_ = sig.Rev.Get()
-				if errMsg := strings.TrimSpace(st.Market.Catalog.CatalogError); errMsg != "" {
-					ui.Box().Key("market-catalog-err-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space12, 0, 0, 0)).Children(func() {
-						feedback.Banner(p, feedback.BannerSpec{
-							Key: "market-catalog-err", Tone: feedback.BannerWarning, Icon: icons.TriangleAlert,
-							Detail: "无法连接在线目录，当前显示已缓存条目：" + errMsg,
-						})
-					})
-				}
+			return strings.TrimSpace(st.Market.Catalog.CatalogError)
+		}, func(errMsg string) {
+			if errMsg == "" {
+				return
+			}
+			ui.Box().Key("market-catalog-err-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space12, 0, 0, 0)).Children(func() {
+				feedback.Banner(feedback.BannerSpec{
+					Key: "market-catalog-err", Tone: feedback.BannerWarning, Icon: icons.TriangleAlert,
+					Detail: "无法连接在线目录，当前显示已缓存条目：" + errMsg,
+				})
 			})
 		})
 
-		ui.Dynamic(func() {
-			_ = sig.Rev.Get()
-			filter := filterSig.Get()
-			q := readQuery()
-			curCols := readCols()
-			allEntries := readEntries()
-			snap := st.Market.Catalog
-
-			if st.Market.CatalogLoading && !snap.Loaded && len(allEntries) == 0 {
+		ui.DynamicOn(layoutMemo.Get, func(lk catalogLayoutKey) {
+			switch lk.mode {
+			case 0:
 				ui.Box().Key("market-catalog-loading").Style(s.Width(s.Fill), s.Padding(theme.Space24, 0, 0, 0)).Children(func() {
-					feedback.EmptyState(p, feedback.EmptySpec{
+					feedback.EmptyState(feedback.EmptySpec{
 						Key: "market-loading-state", Icon: icons.Store, Title: "正在读取在线目录…",
 						Subtitle: "正在连接插件市场索引，稍后将展示可安装的技能合集与连接器。",
 					})
 				})
 				return
-			}
-
-			filtered := filterCatalogEntries(allEntries, filter, q)
-			if len(filtered) == 0 {
-				title := "该分类暂无可展示条目"
-				sub := "请稍后点击刷新重试，或切换到「已安装」查看本机项目。"
-				if strings.TrimSpace(q) != "" {
-					title = "没有匹配的结果"
-					sub = fmt.Sprintf("搜索关键词：%q", strings.TrimSpace(q))
+			case 1:
+				title, sub := "该分类暂无可展示条目", "请稍后点击刷新重试，或切换到「已安装」查看本机项目。"
+				if lk.query != "" {
+					title, sub = "没有匹配的结果", fmt.Sprintf("搜索关键词：%q", lk.query)
 				}
 				ui.Box().Key("market-catalog-empty-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
-					feedback.EmptyState(p, feedback.EmptySpec{
+					feedback.EmptyState(feedback.EmptySpec{
 						Key: "market-catalog-empty", Icon: icons.Store, Title: title, Subtitle: sub,
 					})
 				})
 				return
 			}
 
-			// 插件分类在「全部分类」时按货架分节，技能与连接器分类平铺一张 1/2/3 列窗口化网格。
-			if tab == stateext.TabPlugins && filter == stateext.FilterAll {
+			filtered := append([]coremarket.Entry(nil), cachedFiltered...)
+			renderCard := func(item coremarket.Entry) {
+				buildCatalogCardLive(r, st, sig, item, otherLabel, cb)
+			}
+			if lk.mode == 2 {
 				shelves := coremarket.Shelves(filtered)
 				ui.Column().Key("market-plugin-shelves").Style(s.Width(s.Fill), s.Gap(theme.Space24), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
 					for _, shelf := range shelves {
@@ -142,9 +173,9 @@ func BuildCatalogView(
 						}
 						items := shelf.Entries
 						ui.Column().Key("market-shelf-" + shelf.Category).Style(s.Width(s.Fill)).Children(func() {
-							BuildShelfHeader(p, "market-shelf-hd-"+shelf.Category, title, len(items), "", false, nil)
-							BuildCardGrid("market-shelf-grid-"+shelf.Category, curCols, len(items), func(idx int) {
-								BuildCatalogCard(p, items[idx], snap, st.Market.Icons[items[idx].IconURL], st.Market.BusyEntryID, otherLabel, cb)
+							BuildShelfHeader("market-shelf-hd-"+shelf.Category, title, len(items), "", false, nil)
+							BuildCardGrid("market-shelf-grid-"+shelf.Category, lk.cols, len(items), func(idx int) {
+								renderCard(items[idx])
 							})
 						})
 					}
@@ -154,19 +185,13 @@ func BuildCatalogView(
 
 			ui.Box().Key("market-flat-grid-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
 				BuildCardGridWindowed(CardGridWindowSpec{
-					Key:         "market-flat-grid-" + string(tab) + "-" + filter,
-					Cols:        curCols,
-					Count:       len(filtered),
-					ScrollState: st.HubScrollState(),
-					ViewHeightFunc: func() float32 {
-						return sig.ScrollViewH.Get()
-					},
-					ContentTopFunc: func() (float32, bool) {
-						return sig.ScrollContentTop.Get(), sig.ScrollContentReady.Get()
-					},
-					Render: func(idx int) {
-						BuildCatalogCard(p, filtered[idx], snap, st.Market.Icons[filtered[idx].IconURL], st.Market.BusyEntryID, otherLabel, cb)
-					},
+					Key:            "market-flat-grid-" + string(tab) + "-" + lk.filter,
+					Cols:           lk.cols,
+					Count:          len(filtered),
+					ScrollState:    st.HubScrollState(),
+					ViewHeightFunc: func() float32 { return sig.ScrollViewH.Get() },
+					ContentTopFunc: func() (float32, bool) { return sig.ScrollContentTop.Get(), sig.ScrollContentReady.Get() },
+					Render:         func(idx int) { renderCard(filtered[idx]) },
 				})
 			})
 		})
@@ -189,31 +214,66 @@ func filterCatalogEntries(entries []coremarket.Entry, filter, query string) []co
 
 // BuildCatalogCard 绘制单张市场目录卡片（40×40 真实 PNG Logo 或官方高清图、单行标题、动作按钮、2 行截断说明与贴底元信息）。
 func BuildCatalogCard(
-	p theme.Palette, entry coremarket.Entry,
+	entry coremarket.Entry,
 	snap coremarket.CatalogSnapshot, logo *ui.Bitmap, busyID string, otherLabel string, cb CatalogCallbacks,
 ) {
-	item := entry
-	sources := cb.PluginSources
+	r := theme.Reader()
+	sources, meta := cb.PluginSources, cb.PluginMeta
 	if cb.PluginSourcesFunc != nil {
 		sources = cb.PluginSourcesFunc()
 	}
-	meta := cb.PluginMeta
 	if cb.PluginMetaFunc != nil {
 		meta = cb.PluginMetaFunc()
 	}
-	itemState := ResolveCatalogItemState(snap, item, sources, meta)
-	busy := busyID == item.ID
+	itemState := ResolveCatalogItemState(snap, entry, sources, meta)
+	buildCatalogCardFrame(r, entry, logo, otherLabel, cb, func() {
+		buildCatalogCardAction(r, entry, itemState, busyID == entry.ID, cb.OnInstall, cb.OnOpenDetail)
+	})
+}
 
+func buildCatalogCardLive(
+	r ui.Reader[theme.Palette], st *stateext.HubState, sig *HubSignals,
+	entry coremarket.Entry, otherLabel string, cb CatalogCallbacks,
+) {
+	type cardActionKey struct {
+		st   CatalogItemState
+		busy bool
+	}
+	logo := st.Market.Icons[entry.IconURL]
+	buildCatalogCardFrame(r, entry, logo, otherLabel, cb, func() {
+		ui.DynamicOn(func() cardActionKey {
+			_ = sig.Rev.Get()
+			sources, meta := cb.PluginSources, cb.PluginMeta
+			if cb.PluginSourcesFunc != nil {
+				sources = cb.PluginSourcesFunc()
+			}
+			if cb.PluginMetaFunc != nil {
+				meta = cb.PluginMetaFunc()
+			}
+			return cardActionKey{
+				st:   ResolveCatalogItemState(st.Market.Catalog, entry, sources, meta),
+				busy: st.Market.BusyEntryID == entry.ID,
+			}
+		}, func(ak cardActionKey) {
+			buildCatalogCardAction(r, entry, ak.st, ak.busy, cb.OnInstall, cb.OnOpenDetail)
+		})
+	})
+}
+
+func buildCatalogCardFrame(
+	r ui.Reader[theme.Palette], item coremarket.Entry,
+	logo *ui.Bitmap, otherLabel string, cb CatalogCallbacks, renderAction func(),
+) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	card := ui.Row().Key("market-card-"+item.ID).Style(
 		s.Width(s.Fill), s.Height(defaultMarketGridRowH),
 		s.Padding(theme.Space12, theme.Space12+2), s.Gap(theme.Space12),
-		s.Radius(p.RCard), s.Align(s.Start),
-		CardInteractiveStyle(p, false),
+		s.Radius(func() float32 { return r.Get().RCard }), s.Align(s.Start),
+		CardInteractiveStyle(false),
 	)
-
 	card.Children(func() {
-		BuildEntryIcon(p, item.Name, logo, 40, p.RBtn, false)
-
+		BuildEntryIcon(item.Name, logo, 40, r.Peek().RBtn, false)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.MinHeight(26)).Children(func() {
 				titleBtn := ui.ButtonBase().Key("market-card-open-"+item.ID).Style(s.Grow(1), s.MinWidth(0), s.Cursor(s.CursorPointer)).Label(item.Name)
@@ -223,11 +283,10 @@ func BuildCatalogCard(
 					}
 				})
 				titleBtn.Children(func() {
-					ui.Text(item.Name).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Width(s.Fill))
+					ui.Text(item.Name).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Width(s.Fill))
 				})
-				buildCatalogCardAction(p, item, itemState, busy, cb.OnInstall, cb.OnOpenDetail)
+				renderAction()
 			})
-
 			desc := strings.TrimSpace(item.Description)
 			if desc == "" {
 				desc = "暂无说明"
@@ -239,23 +298,22 @@ func BuildCatalogCard(
 				}
 			})
 			descBtn.Children(func() {
-				ui.Text(desc).Style(s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(p.InkMuted), s.MaxLines(2), s.Width(s.Fill))
+				ui.Text(desc).Style(s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2), s.Width(s.Fill))
 			})
-
 			ui.Spacer().Style(s.MinHeight(theme.Space4))
-			buildCatalogCardFooter(p, item, otherLabel)
+			buildCatalogCardFooter(r, item, otherLabel)
 		})
 	})
 }
 
 func buildCatalogCardAction(
-	p theme.Palette, item coremarket.Entry,
+	r ui.Reader[theme.Palette], item coremarket.Entry,
 	st CatalogItemState, busy bool,
 	onInstall func(coremarket.Entry), onOpen func(coremarket.Entry),
 ) {
 	if !st.Installed {
 		if !item.CanDirectInstall() {
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key: "market-card-view-" + item.ID, Label: "查看", Tone: action.ToneOutline, Size: action.SizeSM,
 				OnClick: func() {
 					if onOpen != nil {
@@ -266,9 +324,9 @@ func buildCatalogCardAction(
 			return
 		}
 		if item.Kind == coremarket.KindSkill {
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key: "market-card-plus-" + item.ID, Icon: icons.Plus, Label: "安装 " + item.Name, Tooltip: "安装",
-				Size: theme.HeightSM, IconSize: 13.5, Radius: p.RSM, Tone: action.IconToneSubtle, Disabled: busy,
+				Size: theme.HeightSM, IconSize: 13.5, Radius: r.Peek().RSM, Tone: action.IconToneSubtle, Disabled: busy,
 				OnClick: func() {
 					if onInstall != nil {
 						onInstall(item)
@@ -281,7 +339,7 @@ func buildCatalogCardAction(
 		if busy {
 			lbl = "安装中…"
 		}
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key: "market-card-install-" + item.ID, Label: lbl, Tone: action.ToneOutline, Size: action.SizeSM, Disabled: busy,
 			OnClick: func() {
 				if onInstall != nil {
@@ -297,7 +355,7 @@ func buildCatalogCardAction(
 		if busy {
 			lbl = "更新中…"
 		}
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key: "market-card-update-" + item.ID, Label: lbl, Tone: action.ToneAccent, Size: action.SizeSM, Disabled: busy,
 			OnClick: func() {
 				if onInstall != nil {
@@ -307,23 +365,21 @@ func buildCatalogCardAction(
 		})
 		return
 	}
-
-	if st.Failed {
+	statusText := func(txt string, colFn func(theme.Palette) s.Color) {
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-			ui.Text("加载失败").Style(s.FontSize(marketFontCaption), s.TextColor(p.Danger), s.SingleLine(true))
+			ui.Text(txt).Style(s.FontSize(marketFontCaption), s.TextColor(theme.ColorOf(r, colFn)), s.SingleLine(true))
 		})
+	}
+	if st.Failed {
+		statusText("加载失败", func(cur theme.Palette) s.Color { return cur.Danger })
 		return
 	}
 	if st.PendingTrust {
-		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-			ui.Text("待授权").Style(s.FontSize(marketFontCaption), s.TextColor(p.Warning), s.SingleLine(true))
-		})
+		statusText("待授权", func(cur theme.Palette) s.Color { return cur.Warning })
 		return
 	}
 	if st.Disabled {
-		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-			ui.Text("已停用").Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
-		})
+		statusText("已停用", func(cur theme.Palette) s.Color { return cur.InkFaint })
 		return
 	}
 	if originLbl := CatalogOriginLabel(st.Origin); originLbl != "" {
@@ -332,58 +388,13 @@ func buildCatalogCardAction(
 			tone, outlined = display.BadgeNeutral, true
 		}
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-			display.Badge(p, display.BadgeSpec{Text: originLbl, Tone: tone, Outlined: outlined, FontSize: theme.FontCaption})
+			display.Badge(display.BadgeSpec{Text: originLbl, Tone: tone, Outlined: outlined, FontSize: theme.FontCaption})
 		})
 		return
 	}
-
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-		ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint), s.NoShrink(true))
-		ui.Text("已安装").Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
+		ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint), s.NoShrink(true))
+		ui.Text("已安装").Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 	})
-}
-
-func buildCatalogCardFooter(p theme.Palette, item coremarket.Entry, otherLabel string) {
-	if item.Kind == coremarket.KindSkill {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
-			if item.SkillsCount > 0 {
-				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.NoShrink(true)).Children(func() {
-					ui.Icon(icons.Layers).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint), s.NoShrink(true))
-					ui.Textf("%d 技能", item.SkillsCount).Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
-				})
-			}
-			if item.Author != "" {
-				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.MinWidth(0), s.Shrink(1)).Children(func() {
-					ui.Icon(icons.User).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint), s.NoShrink(true))
-					ui.Text(item.Author).Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true))
-				})
-			}
-			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory {
-				ui.Text(cat).Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-			}
-		})
-		return
-	}
-	if item.Author != "" || (item.Category != "" && item.Category != coremarket.UnfiledCategory) {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			if item.Author != "" {
-				ui.Text(item.Author).Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(1))
-			}
-			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory && cat != otherLabel {
-				ui.Text(cat).Style(s.FontSize(marketFontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-			}
-		})
-	}
-}
-
-// RuntimeDisplayLabel 将清单运行轨道键归一化为可读徽标文案（Node / Native）。
-func RuntimeDisplayLabel(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case coremarket.RuntimeNode:
-		return "Node"
-	case coremarket.RuntimeNativeBin:
-		return "Native"
-	default:
-		return strings.TrimSpace(raw)
-	}
 }

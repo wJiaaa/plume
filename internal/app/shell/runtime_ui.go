@@ -33,14 +33,13 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) syncPluginUIFrame(p theme.Palette) {
+func (a *app) syncPluginUIFrame() {
 	if a.pluginUIMgr == nil {
 		return
 	}
-	a.pluginUIMgr.SyncTheme(p)
+	a.pluginUIMgr.SyncTheme()
 	settingsOpen := a.Settings.SettingsOpen
 	secondaryAboveSettings := deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, false) ||
 		deskupdater.IsUpdateDialogOpen(&a.App) ||
@@ -337,9 +336,9 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 	notifyComposer()
 }
 
-func (a *app) renderBackdropLayer(p theme.Palette, scope string) {
+func (a *app) renderBackdropLayer(scope string) {
 	if a.buildBackdropLayer != nil {
-		a.buildBackdropLayer(p, scope)
+		a.buildBackdropLayer(scope)
 	}
 }
 func (a *app) resolveActiveRailPage(m locales.Messages) stateplugins.RailPageContributor {

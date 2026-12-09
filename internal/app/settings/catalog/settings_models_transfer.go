@@ -21,7 +21,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildProviderImportDialog(p theme.Palette, m locales.Messages) {
+func (a *view) buildProviderImportDialog(m locales.Messages) {
 	ui.DynamicOn(func() *state.ProviderImportModalState {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -30,11 +30,11 @@ func (a *view) buildProviderImportDialog(p theme.Palette, m locales.Messages) {
 		if d == nil {
 			return
 		}
-		a.buildProviderImportDialogBody(d, p, m)
+		a.buildProviderImportDialogBody(d, m)
 	})
 }
 
-func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, p theme.Palette, m locales.Messages) {
+func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, m locales.Messages) {
 	closeModal := func() {
 		a.Settings.SettingsModels.ImportModal = nil
 		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -42,6 +42,10 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 	selRev := ui.NewSignal(uint64(0))
 	bump := func() { selRev.Set(selRev.Peek() + 1) }
 	scrollSt := kit.EnsureScroll(&d.Scroll)
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	computePlan := func() (chosen []llm.ProviderConfig, adds, replaces int, allSelected bool) {
 		for _, entry := range d.Preview.Entries {
@@ -58,32 +62,35 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 		return chosen, adds, replaces, len(chosen) == len(d.Preview.Entries)
 	}
 
-	overlay.ModalDialog(p, overlay.ModalDialogSpec{
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "provider-import-dialog",
 		Label:     m.ProviderTransferImportTitle(),
 		Width:     560,
 		EstHeight: 460,
+		ReducedFn: a.ReduceMotion,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(m.ProviderTransferImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-					display.Badge(p, display.BadgeSpec{
+					ui.Text(m.ProviderTransferImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					display.Badge(display.BadgeSpec{
 						Text:     fmt.Sprintf("%d", len(d.Preview.Entries)),
 						Tone:     display.BadgeNeutral,
 						FontSize: theme.FontMicro,
 					})
 				})
 
-				ui.Dynamic(func() {
+				ui.DynamicOn(func() bool {
 					_ = selRev.Get()
 					_, _, _, allSelected := computePlan()
+					return allSelected
+				}, func(allSelected bool) {
 					selectLabel, selectIcon := m.SettingsArchivedSelectAll(), icons.Square
 					if allSelected {
 						selectLabel, selectIcon = m.SettingsArchivedDeselectAll(), icons.CheckSquare
 					}
 					ui.Row().Style(s.Width(s.Fill)).Children(func() {
-						action.Button(p, action.ButtonSpec{
+						action.Button(action.ButtonSpec{
 							Key:   "pimp-select-all",
 							Label: selectLabel,
 							Icon:  selectIcon,
@@ -106,9 +113,9 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 					})
 				})
 
-				layout.NativeScroll(p, "provider-import-scroll", scrollSt, layout.NativeScrollOptions{
+				layout.NativeScroll("provider-import-scroll", scrollSt, layout.NativeScrollOptions{
 					MaxHeight:   300,
-					Reduced:     a.ReduceMotion(),
+					ReducedFn:   a.ReduceMotion,
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
@@ -116,26 +123,33 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 						_ = selRev.Get()
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 							for _, entry := range d.Preview.Entries {
-								buildProviderImportRow(entry, d, bump, p, m)
+								buildProviderImportRow(entry, d, bump, m)
 							}
 						})
 					})
 				})
 				if d.Preview.Dropped > 0 {
-					ui.Text(m.ProviderTransferDropped(d.Preview.Dropped)).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+					ui.Text(m.ProviderTransferDropped(d.Preview.Dropped)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 				}
 
-				ui.Dynamic(func() {
-					_ = selRev.Get()
-					chosen, adds, replaces, _ := computePlan()
-					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-						// 上面选择的后果，放在按下去之前会看的地方。
-						ui.Text(m.ProviderTransferImportPlan(adds, replaces)).Style(
-							s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-							s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-						)
-						overlay.DialogActionButton(p, "pimp-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
-						overlay.DialogActionButton(p, "pimp-ok", m.ProviderTransferImportSelected(len(chosen)), overlay.DialogTonePrimary, len(chosen) == 0, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+					// 上面选择的后果，放在按下去之前会看的地方。
+					ui.Text(func() string {
+						_ = selRev.Get()
+						_, adds, replaces, _ := computePlan()
+						return m.ProviderTransferImportPlan(adds, replaces)
+					}).Style(
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+						s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					)
+					overlay.DialogActionButton("pimp-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
+					ui.DynamicOn(func() int {
+						_ = selRev.Get()
+						chosen, _, _, _ := computePlan()
+						return len(chosen)
+					}, func(chosenCount int) {
+						overlay.DialogActionButton("pimp-ok", m.ProviderTransferImportSelected(chosenCount), overlay.DialogTonePrimary, chosenCount == 0, func() {
+							chosen, _, _, _ := computePlan()
 							setproviders.ConfirmProviderImport(a.App, a.host.Providers, chosen)
 						})
 					})
@@ -145,66 +159,78 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 	})
 }
 
-func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, onToggle func(), p theme.Palette, m locales.Messages) {
+func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, onToggle func(), m locales.Messages) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	id := entry.Provider.ID
 	checked := d.Selected[id]
-	bg, border := p.Card, p.Line
-	hoverBg := p.CardHover.Alpha(0.4)
-	if checked {
-		bg, border = p.Accent.Alpha(0.04), p.Accent.Alpha(0.4)
-		hoverBg = bg
-	}
 	row := ui.ButtonBase().Key("pimp-row-"+id).Style(
-		s.Width(s.Fill), s.Padding(theme.Space10), s.Radius(p.RBtn),
-		s.Gap(theme.Space10), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
-		s.Hover(s.Background(hoverBg)),
-		theme.HoverAttr(p.Animating),
+		s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space10),
+		s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg, border, hoverBg := cur.Card, cur.Line, cur.CardHover.Alpha(0.4)
+			if checked {
+				bg, border, hoverBg = cur.Accent.Alpha(0.04), cur.Accent.Alpha(0.4), cur.Accent.Alpha(0.04)
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border), s.Hover(s.Background(hoverBg)), theme.HoverAttr(cur.Animating))
+		}),
 	).Label(entry.Provider.Name).Checked(checked)
 	row.Children(func() {
-		cbIc, cbCol := icons.Square, p.InkFaint
+		cbIc := icons.Square
 		if checked {
-			cbIc, cbCol = icons.CheckSquare, p.Accent
+			cbIc = icons.CheckSquare
 		}
-		ui.Icon(cbIc).Style(s.Width(16), s.Height(16), s.TextColor(cbCol), s.NoShrink(true))
+		ui.Icon(cbIc).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
+			if checked {
+				return r.Get().Accent
+			}
+			return r.Get().InkFaint
+		}))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				ui.Text(entry.Provider.Name).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true), s.MinWidth(0))
+				ui.Text(entry.Provider.Name).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true), s.MinWidth(0))
 				badgeTxt, badgeTone := m.ProviderTransferBadgeAdd(), display.BadgeNeutral
 				if entry.Action == "replace" {
 					badgeTxt, badgeTone = m.ProviderTransferBadgeReplace(), display.BadgeInfo
 				}
-				display.Badge(p, display.BadgeSpec{Text: badgeTxt, Tone: badgeTone, FontSize: theme.FontMicro})
+				display.Badge(display.BadgeSpec{Text: badgeTxt, Tone: badgeTone, FontSize: theme.FontMicro})
 			})
-			ui.Text(entry.Provider.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.MinWidth(0))
+			ui.Text(entry.Provider.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.MinWidth(0))
 			if entry.KeepsLocalKey && entry.HostChanged {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4), s.Align(s.Center)).Children(func() {
-					ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(p.Warning), s.NoShrink(true))
+					ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(warning), s.NoShrink(true))
 					ui.Text(m.ProviderTransferKeyKeptHostChanged()).Style(
-						s.FontSize(theme.FontCaption), s.TextColor(p.Warning), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+						s.FontSize(theme.FontCaption), s.TextColor(warning), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
 					)
 				})
 			}
 		})
-		ui.Box().Style(s.Padding(theme.Space2, theme.Space6), s.Radius(p.RXS), s.Background(p.Shell), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Padding(theme.Space2, theme.Space6), s.NoShrink(true), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RXS), s.Background(cur.Shell))
+		})).Children(func() {
 			ui.Text(m.ProviderTransferModelCount(entry.ModelCount)).Style(
-				s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true),
+				s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true),
 			)
 		})
 		// 三种状态，因为「文件里没有 key」有两种意思：沿用本机的，或导入后要自己填。
-		keyTip, keyCol := m.ProviderTransferKeyMissing(), p.Danger
+		keyTip := m.ProviderTransferKeyMissing()
+		keyColFn := func(cur theme.Palette) s.Color { return cur.Danger }
 		switch {
 		case entry.HasAPIKey:
-			keyTip, keyCol = m.ProviderTransferKeyIncluded(), p.Ok
+			keyTip = m.ProviderTransferKeyIncluded()
+			keyColFn = func(cur theme.Palette) s.Color { return cur.Ok }
 		case entry.KeepsLocalKey:
-			keyTip, keyCol = m.ProviderTransferKeyKept(), p.InkFaint
+			keyTip = m.ProviderTransferKeyKept()
+			keyColFn = func(cur theme.Palette) s.Color { return cur.InkFaint }
 			if entry.HostChanged {
 				keyTip = m.ProviderTransferKeyKeptHostChanged()
-				keyCol = p.Warning
+				keyColFn = func(cur theme.Palette) s.Color { return cur.Warning }
 			}
 		}
 		ui.Box().Style(s.NoShrink(true)).Label(keyTip).Tooltip(keyTip).Children(func() {
-			ui.Icon(icons.Lock).Style(s.Width(14), s.Height(14), s.TextColor(keyCol))
+			ui.Icon(icons.Lock).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, keyColFn)))
 		})
 	})
 	row.OnClick(func() {

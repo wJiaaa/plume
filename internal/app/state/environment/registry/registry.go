@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // SectionProvider 定义环境卡片单个分节的注册契约（ID、区域、排序、标题、条目构建与收起态 attention 探测）。
@@ -23,7 +22,7 @@ type SectionProvider interface {
 	Place() environment.Place
 	Order() int
 	Title(ctx ProviderContext) string
-	Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot
+	Build(ctx ProviderContext) environment.SectionSnapshot
 	Attention(ctx ProviderContext) string
 }
 
@@ -219,14 +218,14 @@ func (r *Registry) Providers() []SectionProvider {
 }
 
 // BuildSections 遍历全部已注册提供器构建本帧环境卡片分区快照，自动对齐 Attention 与元数据。
-func (r *Registry) BuildSections(p theme.Palette, ctx ProviderContext) []environment.SectionSnapshot {
+func (r *Registry) BuildSections(ctx ProviderContext) []environment.SectionSnapshot {
 	ordered := r.Providers()
 	if len(ordered) == 0 {
 		return nil
 	}
 	out := make([]environment.SectionSnapshot, 0, len(ordered))
 	for _, prov := range ordered {
-		snap := prov.Build(p, ctx)
+		snap := prov.Build(ctx)
 		if snap.ID == "" {
 			snap.ID = prov.ID()
 		}
@@ -267,7 +266,7 @@ func (r *Registry) CollectAttention(ctx ProviderContext) []string {
 }
 
 // BuildToggle 渲染顶栏环境卡片开关按钮，并在收起态以注册表全部未隐藏分节的 attention 点亮圆点。
-func (r *Registry) BuildToggle(p theme.Palette, ctx ProviderContext) {
+func (r *Registry) BuildToggle(ctx ProviderContext) {
 	if ctx.EnvState == nil {
 		return
 	}
@@ -283,34 +282,48 @@ func (r *Registry) BuildToggle(p theme.Palette, ctx ProviderContext) {
 			Attention: strings.TrimSpace(prov.Attention(ctx)),
 		})
 	}
-	environment.BuildToggle(p, ctx.Messages, ctx.EnvState, ctx.Host, snaps)
+	environment.BuildToggle(ctx.Messages, ctx.EnvState, ctx.Host, snaps)
 }
 
 // BuildCard 渲染完整注册制环境卡片主体（含右键显隐菜单与全隐藏管理入口）。
-func (r *Registry) BuildCard(p theme.Palette, ctx ProviderContext, stageWidth float32) []environment.SectionSnapshot {
+func (r *Registry) BuildCard(ctx ProviderContext, stageWidth float32) []environment.SectionSnapshot {
 	if ctx.EnvState == nil {
 		return nil
 	}
-	sections := r.BuildSections(p, ctx)
-	environment.BuildCard(p, ctx.Messages, ctx.EnvState, ctx.Host, stageWidth, sections)
+	sections := r.BuildSections(ctx)
+	host := ctx.Host
+	if rt := ctx.Runtime; rt != nil {
+		prevFn, prevBool := host.HasOpenSubMenuFunc, host.HasOpenSubMenu
+		host.HasOpenSubMenuFunc = func() bool {
+			_ = rt.Version()
+			if rt.ScriptsMenuOpen {
+				return true
+			}
+			if prevFn != nil {
+				return prevFn()
+			}
+			return prevBool
+		}
+	}
+	environment.BuildCard(ctx.Messages, ctx.EnvState, host, stageWidth, sections)
 	return sections
 }
 
 // BuildOverlays 挂载环境卡片全部子浮层（既有子菜单/右键显隐菜单/默认分支确认 + scripts 下拉菜单）。
-func (r *Registry) BuildOverlays(p theme.Palette, ctx ProviderContext, sections []environment.SectionSnapshot) {
+func (r *Registry) BuildOverlays(ctx ProviderContext, sections []environment.SectionSnapshot) {
 	if ctx.EnvState == nil {
 		return
 	}
 	if len(sections) == 0 {
-		sections = r.BuildSections(p, ctx)
+		sections = r.BuildSections(ctx)
 	}
-	environment.BuildOverlays(p, ctx.Messages, ctx.EnvState, ctx.Host, sections)
+	environment.BuildOverlays(ctx.Messages, ctx.EnvState, ctx.Host, sections)
 	if rt := ctx.Runtime; rt != nil {
 		ui.Show(func() bool {
 			_ = rt.Version()
 			return rt.ScriptsMenuOpen
 		}, func() {
-			buildScriptsMenuPopover(p, ctx)
+			buildScriptsMenuPopover(ctx)
 		})
 	}
 }

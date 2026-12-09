@@ -9,7 +9,7 @@ import (
 )
 
 // BuildOverlays 挂载钩子设置页的全部响应式下拉浮层与模态弹窗。
-func BuildOverlays(p theme.Palette, st *State, host Host) {
+func BuildOverlays(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -18,22 +18,22 @@ func BuildOverlays(p theme.Palette, st *State, host Host) {
 	ic := host.Icons.Resolve()
 
 	ui.Show(st.projectMenuSig, func() {
-		buildProjectPopover(p, st, host, lbl, ic)
+		buildProjectPopover(st, host, lbl, ic)
 	})
 	ui.Show(st.editorOpenSig, func() {
 		ui.DynamicOn(st.editorRev.Get, func(uint64) {
-			buildHookEditorDialog(p, st, host, lbl, ic)
+			buildHookEditorDialog(st, host, lbl, ic)
 		})
 	})
 	ui.Show(st.deleteOpenSig, func() {
 		ui.DynamicOn(st.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(p, st, host, lbl, ic)
+			buildDeleteConfirmDialog(st, host, lbl, ic)
 		})
 	})
 }
 
-func buildProjectPopover(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
-	overlay.Popover(p, overlay.PopoverSpec{
+func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "hooks-project-popover",
 		Anchor:    st.ProjectAnchor,
 		Placement: overlay.PlacementBottom,
@@ -49,7 +49,7 @@ func buildProjectPopover(p theme.Palette, st *State, host Host, lbl Labels, ic I
 		Body: func(ui.Element) {
 			for _, raw := range host.Projects {
 				pr := raw
-				overlay.MenuItem(p, overlay.MenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "hooks-project-opt-" + pr.ID,
 					Title:    pr.Name,
 					Label:    lbl.ProjectsGroup + " · " + pr.Name,
@@ -66,16 +66,17 @@ func buildProjectPopover(p theme.Palette, st *State, host Host, lbl Labels, ic I
 	})
 }
 
-func buildDeleteConfirmDialog(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildDeleteConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
 	}
-	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+	r := theme.Reader()
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "hooks-del-backdrop",
 		DialogKey:    "hooks-del-confirm",
 		Icon:         ic.Delete,
-		IconColor:    p.Danger,
+		IconColor:    r.Peek().Danger,
 		Title:        lbl.DeleteConfirmTitle(target.Name),
 		Detail:       lbl.DeleteConfirmDetail,
 		CancelKey:    "hooks-del-cancel",

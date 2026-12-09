@@ -77,7 +77,7 @@ func TestEnvironmentRowVariantsAndHoverAction(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Float))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(4)).Children(func() {
-			EnvironmentRow(p, EnvironmentRowSpec{
+			EnvironmentRow(EnvironmentRowSpec{
 				Key:         "row-running",
 				Icon:        icons.Terminal,
 				Title:       "dev-server",
@@ -88,7 +88,7 @@ func TestEnvironmentRowVariantsAndHoverAction(t *testing.T) {
 				OnClick:     func() { mainClicks++ },
 				OnAction:    func() { actionClicks++ },
 			})
-			EnvironmentRow(p, EnvironmentRowSpec{
+			EnvironmentRow(EnvironmentRowSpec{
 				Key:      "row-stacked",
 				Icon:     icons.Clock,
 				Title:    "定时同步仓库",
@@ -96,7 +96,7 @@ func TestEnvironmentRowVariantsAndHoverAction(t *testing.T) {
 				Fact:     "12m",
 				Progress: progress,
 			})
-			EnvironmentRow(p, EnvironmentRowSpec{
+			EnvironmentRow(EnvironmentRowSpec{
 				Key:      "row-urgent",
 				Icon:     icons.Bell,
 				Title:    "超时倒计时检查",
@@ -195,7 +195,7 @@ func TestEnvironmentSplitRowModesStatesAndThemes(t *testing.T) {
 			tester := ui.NewTester(func() {
 				ui.Current().Root().Style(s.Background(p.Float))
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(4)).Children(func() {
-					EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+					EnvironmentSplitRow(EnvironmentSplitRowSpec{
 						Key:         "split-open",
 						IconBitmap:  bmp,
 						Title:       "在 Zed 中打开",
@@ -206,7 +206,7 @@ func TestEnvironmentSplitRowModesStatesAndThemes(t *testing.T) {
 						OnMenuClick: func() { splitMenuClicks++; openSig.Set(!openSig.Peek()) },
 						OnHover:     func() { hoverCount++ },
 					})
-					EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+					EnvironmentSplitRow(EnvironmentSplitRowSpec{
 						Key:         "select-branch",
 						Icon:        icons.GitBranch,
 						Title:       "feat/env-card",
@@ -214,7 +214,7 @@ func TestEnvironmentSplitRowModesStatesAndThemes(t *testing.T) {
 						Open:        true,
 						OnMenuClick: func() { selectClicks++ },
 					})
-					EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+					EnvironmentSplitRow(EnvironmentSplitRowSpec{
 						Key:      "split-working",
 						Icon:     icons.CloudUpload,
 						Title:    "正在推送…",
@@ -222,7 +222,7 @@ func TestEnvironmentSplitRowModesStatesAndThemes(t *testing.T) {
 						HideMenu: true,
 						OnClick:  func() { workingClicks++ },
 					})
-					EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+					EnvironmentSplitRow(EnvironmentSplitRowSpec{
 						Key:      "split-disabled",
 						Icon:     icons.GitCommit,
 						Title:    "提交",
@@ -326,7 +326,7 @@ func buildBenchEnvironmentRowsView(p theme.Palette) func() {
 	return func() {
 		ui.Current().Root().Style(s.Background(p.Float))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2)).Children(func() {
-			EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+			EnvironmentSplitRow(EnvironmentSplitRowSpec{
 				Key:         "open-in",
 				Icon:        icons.SquareArrowOutUpRight,
 				Title:       "在 Zed 中打开",
@@ -334,13 +334,13 @@ func buildBenchEnvironmentRowsView(p theme.Palette) func() {
 				OnClick:     noop,
 				OnMenuClick: noop,
 			})
-			EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+			EnvironmentSplitRow(EnvironmentSplitRowSpec{
 				Key:         "branch",
 				Icon:        icons.GitBranch,
 				Title:       "feat/env-card-primitives",
 				OnMenuClick: noop,
 			})
-			EnvironmentSplitRow(p, EnvironmentSplitRowSpec{
+			EnvironmentSplitRow(EnvironmentSplitRowSpec{
 				Key:         "git-actions",
 				Icon:        icons.CloudUpload,
 				Title:       "提交并推送",
@@ -349,7 +349,7 @@ func buildBenchEnvironmentRowsView(p theme.Palette) func() {
 				OnMenuClick: noop,
 			})
 			for i := range rows {
-				EnvironmentRow(p, rows[i])
+				EnvironmentRow(rows[i])
 			}
 		})
 	}

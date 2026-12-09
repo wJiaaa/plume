@@ -280,7 +280,7 @@ func TestPreviewPopoutFactorySwitchAndHasAnyWindowFocused(t *testing.T) {
 	p.openInRightPanel(snap)
 	// 主窗首帧绑定。
 	t1 := ui.NewTester(func() {
-		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: 30, Kind: domain.PanelKind, SessionID: "sess-p1", PanelW: 500, PanelH: 600, Shown: true, Popout: false,
 		})
 	}, 500, 600)
@@ -300,7 +300,7 @@ func TestPreviewPopoutFactorySwitchAndHasAnyWindowFocused(t *testing.T) {
 		return nil
 	}
 	t2 := ui.NewTester(func() {
-		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 			TabID: 30, Kind: domain.PanelKind, SessionID: "sess-p1", PanelW: 500, PanelH: 600, Shown: true, Popout: true, NewWebView: popoutFactory,
 		})
 	}, 500, 600)

@@ -18,9 +18,7 @@ import (
 	"plume/internal/ui/engines/markdown"
 )
 
-const (
-	maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
-)
+const maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
 func tryPreviewUI() (c *ui.Context) {
@@ -72,6 +70,8 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			default:
 				if line > 0 && st.Ed != nil && st.TextSlice != state.PreviewSliceTail {
 					jumpEditorToLine(st.Ed, st.Text, line)
+					st.Ed.Refresh()
+					kit.SyncEditorClones(st.Ed)
 					st.TargetLine = 0
 					if cur := tryPreviewUI(); cur != nil {
 						st.RevealAt = cur.Now()

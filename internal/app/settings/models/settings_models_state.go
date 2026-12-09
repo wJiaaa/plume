@@ -37,7 +37,7 @@ func apiFormatIndex(api llm.APIFormat, fallback int) int {
 }
 
 // buildProviderAvatar 对齐 Electron ProviderAvatar：按名称稳定哈希生成色相，在浅/深色下自动与 ink 混合保证可读性。
-func buildProviderAvatar(name string, size float32, dimmed bool, p theme.Palette) {
+func buildProviderAvatar(name string, size float32, dimmed bool) {
 	hue := 7
 	for _, r := range name {
 		hue = (hue*31 + int(r)) % 360
@@ -52,20 +52,30 @@ func buildProviderAvatar(name string, size float32, dimmed bool, p theme.Palette
 	}
 	base := hslColor(float64(hue), 0.65, 0.52)
 	bg := base.Alpha(0.15)
-	fg := base.MixOklab(p.Ink, 0.28)
-	radius, fontSize := p.RSM, theme.FontCaption
+	r := theme.Reader()
+	fontSize := theme.FontCaption
 	if size >= 32 {
-		radius, fontSize = p.RBtn, theme.FontH3
+		fontSize = theme.FontH3
 	}
 	attrs := []s.Attr{
-		s.Width(size), s.Height(size), s.Radius(radius), s.Background(bg),
+		s.Width(size), s.Height(size), s.Background(bg),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if size >= 32 {
+				return s.Radius(cur.RBtn)
+			}
+			return s.Radius(cur.RSM)
+		}),
 	}
 	if dimmed {
 		attrs = append(attrs, s.Opacity(0.5))
 	}
 	ui.Box().Style(attrs...).Children(func() {
-		ui.Text(initial).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold), s.TextColor(fg), s.SingleLine(true))
+		ui.Text(initial).Style(
+			s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return base.MixOklab(cur.Ink, 0.28) })),
+			s.SingleLine(true),
+		)
 	})
 }
 
@@ -115,14 +125,19 @@ type passwordFieldSpec struct {
 }
 
 // buildPasswordTextField 渲染等宽密码单行输入框，响应式切换明文/密文掩码且保持焦点不断。
-func buildPasswordTextField(p theme.Palette, spec passwordFieldSpec) {
+func buildPasswordTextField(spec passwordFieldSpec) {
+	r := theme.Reader()
 	box := ui.Row().Key(spec.boxKey).Style(
 		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Gap(theme.Space6),
-		s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.Line),
-		s.Align(s.Center),
-		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-		s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		s.BorderWidth(1), s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+				s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+				s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			)
+		}),
 	)
 	box.Children(func() {
 		ti := ui.TextInputBase(spec.value).
@@ -140,8 +155,11 @@ func buildPasswordTextField(p theme.Palette, spec passwordFieldSpec) {
 		el := ti.Key(spec.inputKey).
 			Label(spec.label).
 			Style(
-				s.PlaceholderColor(p.InkFaint), s.Font("monospace"),
-				s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
+				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				s.Font("monospace"),
+				s.FontSize(theme.FontControl),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.Grow(1), s.MinWidth(0),
 			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.ref != nil {

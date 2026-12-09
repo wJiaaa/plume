@@ -37,14 +37,15 @@ var (
 	dgCellNumTextBase   = s.Of(dgCellTextBase, s.FontFeatures("tnum"))
 )
 
-func buildGridViewport(p theme.Palette, st *State, spec Spec, tabIdx int, tbl TableData, colWidths []float32) {
+func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx int, tbl TableData, colWidths []float32) {
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(tbl.Headers) == 0 || len(tbl.Rows) == 0 {
 		emptyText := spec.Labels.EmptyTable
 		if emptyText == "" {
 			emptyText = "Empty"
 		}
 		ui.Column().Key(spec.Key + "-empty-body").Style(dgEmptyBodyStyle).Children(func() {
-			ui.Text(emptyText).Style(s.FontSize(13), s.TextColor(p.InkFaint))
+			ui.Text(emptyText).Style(s.FontSize(13), s.TextColor(inkFaint))
 		})
 		return
 	}
@@ -61,20 +62,26 @@ func buildGridViewport(p theme.Palette, st *State, spec Spec, tabIdx int, tbl Ta
 	hostHoveredSig := ui.NewSignal(false)
 	host.OnHover(hostHoveredSig.Set)
 	hostSize := host.Size()
-	effReduced := spec.Reduced || p.Reduced
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return spec.Reduced || themeReduced() }
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	rowStyle := s.Of(
 		dgDataRowBaseStyle,
 		s.Width(totalW),
-		s.BorderColor(p.LineSoft),
 		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.BorderColor(cur.LineSoft),
+				s.Hover(s.Background(cur.CardHover)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	)
 
 	host.Children(func() {
 		hsc := ui.ScrollView().Key(spec.Key + "-hscroll").Scrollbars(false).TrackScroll(st.HScroll).Style(dgHScrollStyle)
-		overX := layout.AttachNativeHorizontalPhysics(hsc, st.HScroll, layout.NativeScrollHorizontalOptions{Reduced: effReduced})
+		overX := layout.AttachNativeHorizontalPhysics(hsc, st.HScroll, layout.NativeScrollHorizontalOptions{Reduced: spec.Reduced, ReducedFn: reducedFn})
 		hsc.Children(func() {
 			ui.Column().Key(spec.Key+"-hinner").Style(
 				s.MinWidth(s.Percent(100)),
@@ -89,11 +96,12 @@ func buildGridViewport(p theme.Palette, st *State, spec Spec, tabIdx int, tbl Ta
 				}),
 			).Children(func() {
 				// 固定列头（0 竖线，仅 1px 底横线）
-				buildHeaderRow(p, spec.Key, tbl, colWidths, totalW)
+				buildHeaderRow(r, spec.Key, tbl, colWidths, totalW)
 
 				// 竖向滚动正文：全站统一 layout.NativeScroll + ui.For 虚拟化行窗口切片
-				layout.NativeScroll(p, fmt.Sprintf("%s-vscroll-%d", spec.Key, tabIdx), st.VScroll, layout.NativeScrollOptions{
-					Reduced:     effReduced,
+				layout.NativeScroll(fmt.Sprintf("%s-vscroll-%d", spec.Key, tabIdx), st.VScroll, layout.NativeScrollOptions{
+					Reduced:     spec.Reduced,
+					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 10,
 				}, func() {
@@ -124,7 +132,7 @@ func buildGridViewport(p theme.Palette, st *State, spec Spec, tabIdx int, tbl Ta
 							s.Height(func() s.Length { return s.Px(float32(visWindow.Get().start) * RowHeight) }),
 						)
 						ui.For(visibleRows, func(rIdx int) int { return rIdx }, func(rIdx int) {
-							buildDataRow(p, spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle)
+							buildDataRow(spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, ink, inkFaint)
 						})
 						ui.Box().Key("dg-sp-bot").Style(
 							s.Width(totalW),
@@ -137,36 +145,39 @@ func buildGridViewport(p theme.Palette, st *State, spec Spec, tabIdx int, tbl Ta
 		})
 		hscSize := hsc.Size()
 		table.HorizontalScrollThumb(
-			p, spec.Key+"-hthumb", st.HScroll,
+			spec.Key+"-hthumb", st.HScroll,
 			func() float32 { return hscSize.Get().Width },
 			totalW,
 			hostHoveredSig,
-			effReduced,
+			spec.Reduced,
 		)
 	})
 }
 
-func buildHeaderRow(p theme.Palette, key string, tbl TableData, colWidths []float32, totalW float32) {
+func buildHeaderRow(r ui.Reader[theme.Palette], key string, tbl TableData, colWidths []float32, totalW float32) {
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key(key+"-hdr").Style(
 		dgHeaderBaseStyle,
 		s.Width(totalW),
-		s.Background(p.Sidebar),
-		s.BorderColor(p.LineSoft),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		if tbl.ShowRowNumbers {
 			ui.Row().Style(dgRowNumCellStyle).Children(func() {
-				ui.Text("#").Style(dgRowNumHeadText, s.TextColor(p.InkFaint))
+				ui.Text("#").Style(dgRowNumHeadText, s.TextColor(inkFaint))
 			})
 		}
 		for i, h := range tbl.Headers {
 			ui.Row().Key(fmt.Sprintf("%s-hc-%d", key, i)).Style(dgHeaderCellBase, s.Width(colWidths[i])).Children(func() {
-				ui.Text(h).Style(dgHeaderTextBase, s.TextColor(p.InkMuted)).Tooltip(h)
+				ui.Text(h).Style(dgHeaderTextBase, s.TextColor(inkMuted)).Tooltip(h)
 			})
 		}
 	})
 }
 
-func buildDataRow(p theme.Palette, key string, tabIdx, rIdx int, tbl TableData, colWidths []float32, rowStyle s.Attr) {
+func buildDataRow(key string, tabIdx, rIdx int, tbl TableData, colWidths []float32, rowStyle s.Attr, ink, inkFaint func() s.Color) {
 	rowNum := rIdx + 1
 	if rIdx < len(tbl.RowNumbers) && tbl.RowNumbers[rIdx] > 0 {
 		rowNum = tbl.RowNumbers[rIdx]
@@ -176,7 +187,7 @@ func buildDataRow(p theme.Palette, key string, tabIdx, rIdx int, tbl TableData, 
 	rowEl.Children(func() {
 		if tbl.ShowRowNumbers {
 			ui.Row().Style(dgRowNumCellStyle).Children(func() {
-				ui.Text(strconv.Itoa(rowNum)).Style(dgRowNumBodyText, s.TextColor(p.InkFaint))
+				ui.Text(strconv.Itoa(rowNum)).Style(dgRowNumBodyText, s.TextColor(inkFaint))
 			})
 		}
 		for cIdx, w := range colWidths {
@@ -192,9 +203,9 @@ func buildDataRow(p theme.Palette, key string, tabIdx, rIdx int, tbl TableData, 
 				if cell.Text == "" {
 					return
 				}
-				fg := p.Ink
+				fg := ink
 				if cell.Null {
-					fg = p.InkFaint
+					fg = inkFaint
 				}
 				txtBase := dgCellTextBase
 				if cell.Numeric {

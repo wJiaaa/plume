@@ -60,9 +60,17 @@ type drawnInlineChip struct {
 	radius   float32
 }
 
+func inlineChipBgColor(cur theme.Palette, hovered bool) s.Color {
+	if hovered {
+		return cur.InkFaint.Alpha(theme.Lerp(0.22, 0.34, cur.DarkMix))
+	}
+	return cur.InkFaint.Alpha(theme.Lerp(0.13, 0.22, cur.DarkMix))
+}
+
 // InlineChipParagraph 渲染包含行内附件芯片的只读富文本段落，支持自动折行、悬停平滑底色、左键点击与右键菜单。
 // 返回段落元素及「对象 rune 偏移 -> 【label】」映射，供外层容器在 CopyData 与划词引用中还原干净文本。
-func InlineChipParagraph(p theme.Palette, spec InlineChipParagraphSpec) (ui.Element, map[int]string) {
+func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]string) {
+	palReader := theme.Reader()
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = theme.FontTitle
@@ -71,22 +79,17 @@ func InlineChipParagraph(p theme.Palette, spec InlineChipParagraphSpec) (ui.Elem
 	if lineHeight <= 0 {
 		lineHeight = 24.0 / 14.0
 	}
-	textColor := spec.TextColor
-	if !textColor.IsSet() || textColor.A == 0 {
-		textColor = p.Ink
-	}
-	radius := p.RXS
-	if radius <= 0 {
-		radius = 4
+	hasCustomText := spec.TextColor.IsSet() && spec.TextColor.A != 0
+	resolveInk := func(cur theme.Palette) s.Color {
+		if hasCustomText {
+			return spec.TextColor
+		}
+		return cur.Ink
 	}
 
 	var chipCache inlineChipCache
 	var copyMap map[int]string
 	runeOffset := 0
-
-	idleBg := p.InkFaint.Alpha(theme.Lerp(0.13, 0.22, p.DarkMix))
-	hoverBg := p.InkFaint.Alpha(theme.Lerp(0.22, 0.34, p.DarkMix))
-	instant := spec.ReduceMotion || p.Reduced || p.Animating
 
 	para := ui.RichText(func() {
 		for idx, seg := range spec.Segments {
@@ -105,10 +108,16 @@ func InlineChipParagraph(p theme.Palette, spec InlineChipParagraphSpec) (ui.Elem
 				chipKey = fmt.Sprintf("%s-chip-%d", spec.Key, idx)
 			}
 
-			bgAnim := ui.NewAnimatedColor(idleBg, ui.Animation{
-				Duration: inlineChipHoverTime,
-				Ease:     ui.EaseOut,
-			})
+			hovered := ui.NewSignal(false)
+			var bgAnim *ui.AnimatedColor
+			if !spec.ReduceMotion {
+				bgAnim = theme.AnimateColorTo(palReader, func() s.Color {
+					return inlineChipBgColor(palReader.Get(), hovered.Get())
+				}, ui.Animation{
+					Duration: inlineChipHoverTime,
+					Ease:     ui.EaseOut,
+				})
+			}
 
 			var chipEl ui.Element
 			chipEl = ui.Box().Key(chipKey).
@@ -119,27 +128,31 @@ func InlineChipParagraph(p theme.Palette, spec InlineChipParagraphSpec) (ui.Elem
 					s.BaselineShift(-vis.descent),
 					s.Cursor(s.CursorPointer),
 				).
-				OnHover(func(in bool) {
-					target := idleBg
-					if in {
-						target = hoverBg
+				OnHover(hovered.Set).
+				Draw(func(pa *ui.Painter, rect ui.Rect) {
+					cur := palReader.Peek()
+					rad := cur.RXS
+					if rad <= 0 {
+						rad = 4
 					}
-					if instant {
-						bgAnim.Jump(target)
-					} else {
-						bgAnim.Set(target)
+					bg := inlineChipBgColor(cur, hovered.Peek())
+					if bgAnim != nil {
+						bg = bgAnim.Peek()
 					}
-				}).
-				Draw(func(pa *ui.Painter, r ui.Rect) {
-					paintInlineChip(pa, r, drawnInlineChip{
+					paintInlineChip(pa, rect, drawnInlineChip{
 						vis:      vis,
-						bg:       bgAnim.Peek(),
-						ink:      textColor,
-						inkMuted: p.InkMuted,
-						radius:   radius,
+						bg:       bg,
+						ink:      resolveInk(cur),
+						inkMuted: cur.InkMuted,
+						radius:   rad,
 					})
 				})
-			ui.Watch(bgAnim.Get, func(_, _ s.Color) { chipEl.Repaint() })
+			if bgAnim != nil {
+				ui.Watch(bgAnim.Get, func(_, _ s.Color) { chipEl.Repaint() })
+			} else {
+				ui.Watch(hovered.Get, func(_, _ bool) { chipEl.Repaint() })
+			}
+			theme.RepaintOn(chipEl, palReader)
 
 			if chip.OnClick != nil {
 				chipEl.OnClick(chip.OnClick)
@@ -163,7 +176,11 @@ func InlineChipParagraph(p theme.Palette, spec InlineChipParagraphSpec) (ui.Elem
 	if spec.Key != "" {
 		para.Key(spec.Key)
 	}
-	para.Style(s.FontSize(fontSize), s.LineHeight(lineHeight), s.TextColor(textColor))
+	textColorAttr := s.TextColor(theme.ColorOf(palReader, resolveInk))
+	if hasCustomText {
+		textColorAttr = s.TextColor(spec.TextColor)
+	}
+	para.Style(s.FontSize(fontSize), s.LineHeight(lineHeight), textColorAttr)
 	return para, copyMap
 }
 

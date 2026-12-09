@@ -61,8 +61,10 @@ func TestTodoCardElectronLayoutHeadlinesAndOrder(t *testing.T) {
 	view := makeTodoSessionView("s-run", items, true, "", "")
 
 	tt := ui.NewTester(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			BuildFloatingTodoCard(a, host, view, 960, 640, p)
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				BuildFloatingTodoCard(a, host, view, 960, 640)
+			})
 		})
 	}, 960, 640)
 	tt.Frame()
@@ -146,7 +148,9 @@ func TestTodoCardCarryOnPromptsAndZeroJumpHoverOffer(t *testing.T) {
 	}
 	vPaused := makeTodoSessionView("s-pause", baseItems, false, session.StopReasonAborted, "")
 	ttPaused := ui.NewTester(func() {
-		BuildInlineTodoCard(aPaused, hostPaused, vPaused, 640, p)
+		theme.With(p, func() {
+			BuildInlineTodoCard(aPaused, hostPaused, vPaused, 640)
+		})
 	}, 640, 360)
 	ttPaused.Frame()
 	ttPaused.Frame()
@@ -185,7 +189,9 @@ func TestTodoCardCarryOnPromptsAndZeroJumpHoverOffer(t *testing.T) {
 	}
 	vFail := makeTodoSessionView("s-fail", baseItems, false, session.StopReasonError, "network error")
 	ttFail := ui.NewTester(func() {
-		BuildInlineTodoCard(aFail, hostFail, vFail, 640, p)
+		theme.With(p, func() {
+			BuildInlineTodoCard(aFail, hostFail, vFail, 640)
+		})
 	}, 640, 360)
 	ttFail.Frame()
 	if !ttFail.HasText("停在 · 执行迁移脚本") {
@@ -218,7 +224,9 @@ func TestTodoCardCarryOnPromptsAndZeroJumpHoverOffer(t *testing.T) {
 	aNotStart := &state.App{CurrentID: "s-ns"}
 	vNotStart := makeTodoSessionView("s-ns", notStartedItems, false, "", "")
 	ttNS := ui.NewTester(func() {
-		BuildInlineTodoCard(aNotStart, nil, vNotStart, 640, p)
+		theme.With(p, func() {
+			BuildInlineTodoCard(aNotStart, nil, vNotStart, 640)
+		})
 	}, 640, 360)
 	ttNS.Frame()
 	if !ttNS.HasText("待开始") || !ttNS.HasText("0/2") {
@@ -250,8 +258,10 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			BuildFloatingTodoCard(a, nil, view, 960, 640, p)
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				BuildFloatingTodoCard(a, nil, view, 960, 640)
+			})
 		})
 	}, 960, 640)
 
@@ -318,10 +328,12 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	a := &state.App{CurrentID: "s-pos"}
 	a.Prefs.TodoPosition = "transcript"
 	ttCornerSkipped := ui.NewTester(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildFloatingTodoCard(a, nil, view, 960, 640, p)
-			BuildDockedTodoCard(a, nil, view, 640, p)
-			BuildInlineTodoCard(a, nil, view, 600, p)
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildFloatingTodoCard(a, nil, view, 960, 640)
+				BuildDockedTodoCard(a, nil, view, 640)
+				BuildInlineTodoCard(a, nil, view, 600)
+			})
 		})
 	}, 960, 640)
 	ttCornerSkipped.Frame()
@@ -331,8 +343,10 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	assertCleanReactive(t, ttCornerSkipped)
 
 	ttTranscript := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			BuildTranscriptTodoCard(a, nil, view, p)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+				BuildTranscriptTodoCard(a, nil, view)
+			})
 		})
 	}, 720, 420)
 	ttTranscript.Frame()

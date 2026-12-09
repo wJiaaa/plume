@@ -18,7 +18,7 @@ import (
 
 // buildMarkdownDetails 对单块完整闭合的 <details>...</details> HTMLBlock 渲染轻量折叠卡片
 // （对齐旧 Plume Disclosure variant="framed"）。被空行拆分成多块的片段返回 false 交由默认渲染。
-func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *markdown.Options, p theme.Palette, msgID int, sessionID, paneID string) bool {
+func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *markdown.Options, msgID int, sessionID, paneID string) bool {
 	b := d.Block(blockIdx)
 	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
 	summary, body, defaultOpen, ok := ParseDetailsHTML(raw)
@@ -26,14 +26,15 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 		return false
 	}
 	c := ui.Current()
+	pal := theme.Reader()
+	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }
 	locale := ""
 	if c != nil {
-		locale = c.Locale()
+		locale = ui.Untrack(c.Locale)
 	}
 	if summary == "" {
 		summary = locales.In(locale).MarkdownDetailsDefaultSummary()
 	}
-	reduced := a.ReduceMotion() || p.Reduced
 	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 	if paneID != "" {
 		detailsKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Start)
@@ -41,26 +42,28 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 
 	open := ui.NewSignal(defaultOpen)
 	hovered := ui.NewSignal(false)
-	arrowCol := anim.ChevronHoverColor(nil, hovered,
-		func(theme.Palette) s.Color { return p.InkFaint },
-		func(theme.Palette) s.Color { return p.InkMuted },
+	arrowCol := anim.ChevronHoverColor(pal, hovered,
+		func(cur theme.Palette) s.Color { return cur.InkFaint },
+		func(cur theme.Palette) s.Color { return cur.InkMuted },
 	)
 
 	card := ui.Column().Key("mddetails-"+detailsKey).Style(
-		s.Width(s.Fill), s.Margin(2, 0),
-		s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.Margin(2, 0), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft))
+		}),
 	)
 	card.Children(func() {
 		hdr := ui.ButtonBase().Key("mddetails-hdr-"+detailsKey).Style(
 			s.Width(s.Fill), s.Padding(8, 12), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		).Label(summary).Expanded(open).OnHover(hovered.Set)
 		hdr.Children(func() {
-			anim.RotatingChevron(open, 13, p.InkFaint, 0, reduced).Style(s.TextColor(arrowCol.Get))
+			anim.RotatingChevron(open, 13, arrowCol.Get, 0, a.ReduceMotion())
 			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 				markdown.View(summary, opts).Key("mddetails-summary-md-" + detailsKey)
 			})
 		})
-		bodyShown := anim.PlumeCollapse("mddetails-body-"+detailsKey, open, reduced, func() {
+		bodyShown := anim.PlumeCollapseDynamic("mddetails-body-"+detailsKey, open, readRed, func() {
 			if body == "" {
 				return
 			}

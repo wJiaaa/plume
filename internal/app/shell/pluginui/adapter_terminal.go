@@ -164,10 +164,10 @@ func (a *ExternalUIAdapter) buildRailMeterItem(surf pluginsurface.Surface) (stat
 			_ = surfaces.SubmitActionForRevision(owner, gen, docID, rev, actID)
 		}
 	}
-	var renderPopover func(p theme.Palette)
+	var renderPopover func()
 	if a.cfg.Surfaces != nil {
 		surfaces, snap := a.cfg.Surfaces, surf
-		renderPopover = func(p theme.Palette) { surfaces.BuildPopoverBody(p, snap) }
+		renderPopover = func() { surfaces.BuildPopoverBody(snap) }
 	}
 	return stateplugins.RailMeterItem{
 		ID: externalSlotKey(surf.Owner, doc.ID), PluginID: surf.Owner, SlotID: doc.ID,
@@ -283,7 +283,7 @@ func (a *ExternalUIAdapter) HasRailPageSidebar(pageID string) bool {
 }
 
 // BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染外部插件发布的 page_sidebar 原生轻槽位文档。
-func (a *ExternalUIAdapter) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req stateplugins.PageSidebarReq) {
+func (a *ExternalUIAdapter) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageSidebarReq) {
 	if a == nil || a.cfg.Surfaces == nil {
 		return
 	}
@@ -291,14 +291,17 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(p theme.Palette, _ locales.Mess
 	if !ok {
 		return
 	}
+	r := theme.Reader()
+	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	scrollKey := req.KeyPrefix + "ext-page-sidebar-scroll-" + sanitizeSurfaceSegment(req.PageID)
 	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
-	a.cfg.Surfaces.BuildPageSidebarPane(p, scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
+	a.cfg.Surfaces.BuildPageSidebarPane(scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-			ui.Icon(resolveSlotIcon(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true), s.MinWidth(0))
+			ui.Icon(resolveSlotIcon(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(inkMutedCol), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.SingleLine(true), s.MinWidth(0))
 		})
-		ui.Text("等待插件推送侧栏内容…").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint), s.Padding(4, 4))
+		ui.Text("等待插件推送侧栏内容…").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaintCol), s.Padding(4, 4))
 	})
 }
 
@@ -337,24 +340,27 @@ func (a *ExternalUIAdapter) ensureNativeSettingsMounted(slots []ExternalSlotEntr
 }
 
 func (a *ExternalUIAdapter) renderNativeSettingsSection(
-	p theme.Palette, pluginID string, nativeSlots []ExternalSlotEntry, nativeDocs []pluginsurface.Surface,
+	pluginID string, nativeSlots []ExternalSlotEntry, nativeDocs []pluginsurface.Surface,
 ) {
 	if len(nativeDocs) > 0 && a.cfg.Surfaces != nil {
 		if pluginID != "" {
-			a.cfg.Surfaces.BuildNativeSettings(p, pluginID)
+			a.cfg.Surfaces.BuildNativeSettings(pluginID)
 		} else {
-			a.cfg.Surfaces.BuildSlot(p, uischema.SlotNativeSettings)
+			a.cfg.Surfaces.BuildSlot(uischema.SlotNativeSettings)
 		}
 		return
 	}
 	if len(nativeSlots) == 0 {
 		return
 	}
+	r := theme.Reader()
 	ui.Row().Key("ext-native-settings-loading-"+pluginID).Style(
-		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Radius(p.RCard),
-		s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.BorderWidth(1), s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
-		ui.Text("正在加载原生配置…").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
+		ui.Text("正在加载原生配置…").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 	})
 }
 

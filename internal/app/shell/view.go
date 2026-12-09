@@ -48,6 +48,7 @@ type shellViewState struct {
 func (a *app) view() {
 	c := ui.Current()
 	palRes := panelskinstudio.NewThemeResolver(&a.App, &a.panels.skinstudio)
+	theme.Bind(palRes)
 
 	a.scheduleToastFlushEffect(c)
 	ui.Effect(func() {
@@ -56,7 +57,7 @@ func (a *app) view() {
 	})
 	ui.Effect(func() {
 		a.watchDomains(kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
-		a.syncPluginUIFrame(palRes.Get())
+		a.syncPluginUIFrame()
 	})
 	a.registerGlobalShortcuts()
 
@@ -73,20 +74,10 @@ func (a *app) view() {
 	ui.Watch(func() float32 { return palRes.Get().BackdropAlpha }, func(_, _ float32) { rootEl.Repaint() })
 
 	vs := a.initShellViewState(c, palRes, vibrancy)
-	type rootRenderKey struct {
-		p   theme.Palette
-		loc string
-	}
-	ui.DynamicOn(func() rootRenderKey {
-		p := palRes.Get()
-		p.Reduced = false
-		return rootRenderKey{p: p, loc: c.Locale()}
-	}, func(rk rootRenderKey) {
-		p, m := rk.p, locales.In(rk.loc)
-		a.buildShellBody(p, m, vs)
-		deskoverlays.BuildGlobalOverlays(&a.App, &a.desktop.overlays, p, vs.layoutMemo.Peek().topInsetH)
-		deskonboarding.BuildOnboardingLayer(&a.App, &a.desktop.onboarding, &a.onboarding, p)
-	})
+	a.buildShellBody(palRes, vs)
+	deskoverlays.BuildGlobalOverlaysLive(&a.App, &a.desktop.overlays, func() float32 { return vs.layoutMemo.Get().topInsetH })
+	deskonboarding.BuildOnboardingLayer(&a.App, &a.desktop.onboarding, &a.onboarding)
+	panelskinstudio.BuildSkinStudioQuickPopover(&a.App, &a.panels.skinstudio)
 }
 
 func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy ui.Reader[bool]) *shellViewState {
@@ -131,14 +122,17 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	})
 
 	var prevStandalone, prevNarrow bool
-	ui.Effect(func() {
+	ui.Watch(func() [3]float32 {
 		ls := layoutMemo.Get()
-		a.Overlays.LastWinW = ls.winW
-		if ls.inStandalonePage && ls.narrowDrawer && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
+		return [3]float32{ls.winW, boolToFloat32(ls.inStandalonePage), boolToFloat32(ls.narrowDrawer)}
+	}, func(cur, _ [3]float32) {
+		a.Overlays.LastWinW = cur[0]
+		inStandalone, narrow := cur[1] > 0.5, cur[2] > 0.5
+		if inStandalone && narrow && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
 			a.SidebarOpen = false
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
+			c.Post(func() { a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout) })
 		}
-		prevStandalone, prevNarrow = ls.inStandalonePage, ls.narrowDrawer
+		prevStandalone, prevNarrow = inStandalone, narrow
 	})
 
 	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
@@ -206,14 +200,16 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			chatPadRight: chatPadRight, titlePadLeft: titlePadLeft, panelTopLeftPad: panelTopLeftPad,
 		}
 	})
-	ui.Effect(func() {
+	ui.Watch(func() [7]float32 {
 		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
 		ls, g := layoutMemo.Get(), geomMemo.Get()
 		stageActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
-		a.ChatSplit.ColumnSig = [6]float32{ls.winW, ls.sidebarW, g.curSidebarW, ls.panelW, g.geom.CurPanelW, a.stageColumnSigSlot(stageActive)}
-		if g.stageW > 0 && !a.Composer.Panes.IsSplit() {
+		return [7]float32{ls.winW, ls.sidebarW, g.curSidebarW, ls.panelW, g.geom.CurPanelW, a.stageColumnSigSlot(stageActive), g.stageW}
+	}, func(cur, _ [7]float32) {
+		a.ChatSplit.ColumnSig = [6]float32{cur[0], cur[1], cur[2], cur[3], cur[4], cur[5]}
+		if cur[6] > 0 && !a.Composer.Panes.IsSplit() {
 			prevDocked, prevOverlay := a.Overlays.EnvCard.DockedActive, a.Overlays.EnvCard.OverlayOpen
-			a.Overlays.EnvCard.SyncStageWidth(g.stageW)
+			a.Overlays.EnvCard.SyncStageWidth(cur[6])
 			if a.Overlays.EnvCard.DockedActive != prevDocked || a.Overlays.EnvCard.OverlayOpen != prevOverlay {
 				c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 			}
@@ -230,7 +226,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	}
 }
 
-func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewState) {
+func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState) {
 	buildResizersAndSidebar := func(topInset float32) {
 		ui.Show(func() bool {
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
@@ -247,7 +243,7 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 			panelframe.BuildPanelResizer(&a.App, &a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen), ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress, topInset, vs.panelDragW, vs.panelEdge)
 		})
 		ui.Show(func() bool { return !vs.layoutMemo.Get().narrowDrawer }, func() {
-			sidebarrail.BuildSidebarLive(&a.App, &a.sidebar.rail, p, sidebarrail.SidebarLiveLayout{
+			sidebarrail.BuildSidebarLive(&a.App, &a.sidebar.rail, sidebarrail.SidebarLiveLayout{
 				SidebarW:     func() float32 { return vs.layoutMemo.Get().sidebarW },
 				OpenProgress: func() float32 { return vs.geomMemo.Get().inlineOpen },
 				TopSpacerH:   topInset,
@@ -259,7 +255,7 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 			ui.Box().Key("backdrop-host-outer").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() {
 				ui.Dynamic(func() {
 					a.watchDomains(kit.DomainPlugins, kit.DomainSettings, kit.DomainTheme)
-					a.buildBackdropLayer(p, "outer")
+					a.buildBackdropLayer("outer")
 				})
 			})
 		}
@@ -273,7 +269,9 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 					return [2]float32{ls.topInsetH + (kit.MainToolbarHeight-28)/2, kit.CardInset + 8}
 				}
 				return [2]float32{(ls.topInsetH - 28) / 2, ls.panelToggleRight}
-			}, func(pos [2]float32) { panelframe.BuildPanelToggle(&a.App, &a.panels.frame, p, pos[0], pos[1]) })
+			}, func(pos [2]float32) {
+				panelframe.BuildPanelToggle(&a.App, &a.panels.frame, pos[0], pos[1])
+			})
 		})
 	}
 	if vs.hasHeaderBar {
@@ -289,16 +287,17 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 				return headerKey{ls.topInsetH, ls.headerStart, ls.headerEnd, ls.railPageID, ls.inExtensions}
 			}, func(hk headerKey) {
 				ui.Row().Key("window-header").Style(s.Height(hk.topH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(2), s.Padding(0, hk.end, 0, hk.start)).DragWindow().Children(func() {
-					sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, p, true, a.resolvePageToolbarFn(p, m, a.resolveActiveRailPage(m)))
+					m := locales.In(ui.Untrack(ui.Current().Locale))
+					sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, true, a.resolvePageToolbarFn(palRes, a.resolveActiveRailPage(m)))
 					if runtime.GOOS == "windows" {
 						ui.Spacer()
-						deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, p, hk.topH)
+						deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, hk.topH)
 					}
 				})
 			})
 			ui.Row().Key("shell-body").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
 				buildResizersAndSidebar(0)
-				ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), framePad).Children(func() { a.buildMainFrame(p, m, vs, true) })
+				ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs, true) })
 			})
 			buildPanelToggle()
 		})
@@ -308,18 +307,23 @@ func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewS
 		outerBackdrop()
 		buildResizersAndSidebar(vs.layoutMemo.Peek().topInsetH)
 		ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-			a.buildMacTopRow(p, m, vs)
-			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(p, m, vs, false) })
+			a.buildMacTopRow(palRes, vs)
+			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs, false) })
 		})
 		ui.DynamicOn(func() [2]float32 { ls := vs.layoutMemo.Get(); return [2]float32{ls.navStartX, ls.topInsetH} }, func(pos [2]float32) {
-			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, p, pos[0], pos[1], true, nil)
+			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, pos[0], pos[1], true, nil)
 		})
 		buildPanelToggle()
 	})
 }
 
-func (a *app) buildMainFrame(p theme.Palette, m locales.Messages, vs *shellViewState, inCardChatTop bool) {
-	mainFrame := ui.Row().Key("main-frame").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Radius(p.RCard), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Background(p.Shell), s.Overflow(s.Clip))
+func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState, inCardChatTop bool) {
+	mainFrame := ui.Row().Key("main-frame").Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.LineFloat), s.Background(cur.Shell))
+		}),
+	)
 	mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		g, sAlpha, pAlpha := vs.geomMemo.Peek(), vs.sidebarEdgeAlpha.Peek(), vs.panelEdgeAlpha.Peek()
 		showSide := sAlpha > 0.005 && g.curSidebarW >= 1
@@ -327,26 +331,21 @@ func (a *app) buildMainFrame(p theme.Palette, m locales.Messages, vs *shellViewS
 		if !showSide && !showPanel {
 			return
 		}
-		maxAlpha := kit.LerpFloat32(0.14, 0.16, p.DarkMix)
-		painter.Clip(r, p.RCard, func() {
+		cur := palRes.Peek()
+		maxAlpha := kit.LerpFloat32(0.14, 0.16, cur.DarkMix)
+		painter.Clip(r, cur.RCard, func() {
 			if showSide {
-				painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*sAlpha), 0)
+				painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, cur.Ink.Alpha(maxAlpha*sAlpha), 0)
 			}
 			if showPanel {
-				painter.Fill(ui.Rect{X: r.X + r.W - 2 - g.geom.CurPanelW, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*pAlpha), 0)
+				painter.Fill(ui.Rect{X: r.X + r.W - 2 - g.geom.CurPanelW, Y: r.Y + 1, W: 2, H: r.H - 2}, cur.Ink.Alpha(maxAlpha*pAlpha), 0)
 			}
 		})
 	})
+	theme.RepaintOn(mainFrame, palRes)
 	ui.Watch(func() [4]float32 {
 		sA, pA, g := vs.sidebarEdgeAlpha.Get(), vs.panelEdgeAlpha.Get(), vs.geomMemo.Get()
-		var sw, pw float32
-		if sA > 0.005 {
-			sw = g.curSidebarW
-		}
-		if pA > 0.005 {
-			pw = g.geom.CurPanelW
-		}
-		return [4]float32{sA, pA, sw, pw}
+		return [4]float32{sA, pA, g.curSidebarW * boolToFloat32(sA > 0.005), g.geom.CurPanelW * boolToFloat32(pA > 0.005)}
 	}, func(_, _ [4]float32) { mainFrame.Repaint() })
 
 	type pageKey struct{ mode, railID string }
@@ -362,25 +361,26 @@ func (a *app) buildMainFrame(p theme.Palette, m locales.Messages, vs *shellViewS
 		ui.DynamicOn(pageMemo.Get, func(pk pageKey) {
 			switch pk.mode {
 			case "ext":
-				turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, p)
+				turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost)
 			case "rail":
-				ui.Dynamic(func() {
-					if g, rc := vs.geomMemo.Get(), a.resolveActiveRailPage(m); rc != nil {
-						ui.Box().Key("plugin-rail-page-"+pk.railID).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.Shell)).Children(func() { rc.BuildRailPage(p, m, pk.railID, g.frameInnerW, g.stageH) })
+				ui.DynamicOn(func() [2]float32 { g := vs.geomMemo.Get(); return [2]float32{g.frameInnerW, g.stageH} }, func(sz [2]float32) {
+					m := locales.In(ui.Untrack(ui.Current().Locale))
+					if rc := a.resolveActiveRailPage(m); rc != nil {
+						ui.Box().Key("plugin-rail-page-"+pk.railID).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell }))).Children(func() { rc.BuildRailPage(m, pk.railID, sz[0], sz[1]) })
 					}
 				})
 			default:
 				ui.Show(func() bool { return !vs.geomMemo.Get().slide.FullyMaximized }, func() {
-					a.buildStageBodySlot(p, func() float32 { return vs.geomMemo.Get().stageW }, func() bool { g := vs.geomMemo.Get(); return !g.slide.SingleStacked && g.slide.MaxProgress > 0 }, func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, func() {
-						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, p, panelframe.MainStageLayout{
+					a.buildStageBodySlot(palRes, func() float32 { return vs.geomMemo.Get().stageW }, func() bool { g := vs.geomMemo.Get(); return !g.slide.SingleStacked && g.slide.MaxProgress > 0 }, func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, func() {
+						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, panelframe.MainStageLayout{
 							StageH: func() float32 { return vs.geomMemo.Get().stageH }, PanelProgress: func() float32 { return vs.geomMemo.Get().slide.PanelProgress },
 							MaxProgress: func() float32 { return vs.geomMemo.Get().slide.MaxProgress }, Stacked: func() bool { return vs.geomMemo.Get().slide.SingleStacked },
 							Compact: func() bool { return vs.layoutMemo.Get().narrowDrawer },
-						}, func() { a.buildChatStageContent(p, m, inCardChatTop, vs.geomMemo) })
+						}, func() { a.buildChatStageContent(palRes, inCardChatTop, vs.geomMemo) })
 					})
 				})
 				ui.Show(func() bool { return !vs.geomMemo.Get().slide.SingleStacked }, func() {
-					panelframe.BuildPanelLive(&a.App, &a.panels.frame, p, panelframe.PanelLiveLayout{
+					panelframe.BuildPanelLive(&a.App, &a.panels.frame, panelframe.PanelLiveLayout{
 						InnerPanelW:    func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 						PanelProgress:  func() float32 { return vs.geomMemo.Get().slide.PanelProgress },
 						MaxProgress:    func() float32 { return vs.geomMemo.Get().slide.MaxProgress },

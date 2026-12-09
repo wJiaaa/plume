@@ -209,7 +209,7 @@ func ClearProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Ke
 }
 
 // BuildWebSearchOverlays 挂载网页搜索设置页的可选确认浮层。
-func BuildWebSearchOverlays(p theme.Palette, st *WebSearchState, host WebSearchHost) {
+func BuildWebSearchOverlays(st *WebSearchState, host WebSearchHost) {
 	if st == nil {
 		return
 	}
@@ -228,11 +228,11 @@ func BuildWebSearchOverlays(p theme.Palette, st *WebSearchState, host WebSearchH
 			return
 		}
 		name := providerDisplayNameLocale(string(target), en)
-		overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "websearch-clear-backdrop",
 			DialogKey:    "websearch-clear-confirm",
 			Icon:         ic.Trash,
-			IconColor:    p.Danger,
+			IconColor:    theme.Reader().Peek().Danger,
 			Title:        lbl.ClearConfirmTitle(name),
 			Detail:       lbl.ClearConfirmDetail,
 			CancelKey:    "websearch-clear-cancel",

@@ -3,7 +3,7 @@
 package scheduled
 
 import (
-	"strings"
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -46,7 +46,7 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 
 // BuildRailPage 渲染左侧活动栏「定时任务」主舞台页面（整页可滚动：标题/说明 + 新建方形图标钮 + 空态或卡片列表）。
 // 进入页面时自动将当前未查看失败标为已查看（卡片上仍保留最近失败原因供排查）。
-func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID string, width, _ float32) {
+func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, _ float32) {
 	if !p.enabled.Load() || pageID != domain.RailPageID {
 		return
 	}
@@ -58,33 +58,52 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 		_, _ = st.MarkAllSeen()
 	}
 
-	t := textForUI(m)
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+	r := theme.Reader()
+	palRed := theme.ReducedOf(r)
+	reducedFn := func() bool {
+		return palRed() || (p.app != nil && p.app.ReduceMotion())
+	}
+	readText := textReaderForUI(m)
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	padX := theme.Space32
 	if width > 0 && width < scheduledNarrowThreshold {
 		padX = theme.Space16
 	}
 
-	listKeyMemo := ui.NewMemo(func() string {
+	taskIDsMemo := ui.NewMemoFunc(func() []string {
 		_ = p.watchUI()
 		items := st.List()
-		var b strings.Builder
+		ids := make([]string, len(items))
 		for i, item := range items {
-			if i > 0 {
-				b.WriteByte('\n')
-			}
-			b.WriteString(item.ID)
+			ids[i] = item.ID
 		}
-		return b.String()
+		return ids
+	}, slices.Equal)
+	hasTasksMemo := ui.NewMemo(func() bool {
+		return len(taskIDsMemo.Get()) > 0
+	})
+	if p.focusTaskID != "" {
+		if _, ok := st.Get(p.focusTaskID); !ok {
+			p.focusTaskID = ""
+		}
+	}
+	ui.Watch(p.watchUI, func(_, _ uint64) {
+		if p.focusTaskID != "" {
+			if _, ok := st.Get(p.focusTaskID); !ok {
+				p.focusTaskID = ""
+			}
+		}
 	})
 
 	ui.Column().Key("scheduled-page").Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Background(pal.Shell),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() {
-		layout.NativeScroll(pal, "scheduled-page-scroll", kit.EnsureScroll(&p.pageScroll), layout.NativeScrollOptions{
-			Reduced:     reduced,
+		layout.NativeScroll("scheduled-page-scroll", kit.EnsureScroll(&p.pageScroll), layout.NativeScrollOptions{
+			ReducedFn:   reducedFn,
 			TopInset:    6,
 			BottomInset: 6,
 		}, func() {
@@ -100,77 +119,108 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 						s.Padding(0, 0, theme.Space24, 0),
 					).Children(func() {
 						ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
-							ui.Text(t.Title).Style(
+							ui.Text(func() string { return readText().Title }).Style(
 								s.FontSize(theme.FontH1), s.FontWeight(theme.WeightSemibold),
-								s.LineHeight(1.3), s.TextColor(pal.Ink),
+								s.LineHeight(1.3), s.TextColor(inkCol),
 							)
 							ui.Box().Style(s.MaxWidth(560), s.Margin(theme.Space6, 0, 0, 0)).Children(func() {
-								ui.Text(t.Intro).Style(
-									s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(pal.InkMuted),
+								ui.Text(func() string { return readText().Intro }).Style(
+									s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(inkMutedCol),
 								)
 							})
 						})
-						buildHeaderAddButton(pal, t, reduced, func() {
-							p.createTaskImmediately(t)
+						buildHeaderAddButton(r, readText, reducedFn, func() {
+							p.createTaskImmediately(ui.Untrack(readText))
 						})
 					})
 
-					// 2. 空态与任务卡片列表（仅任务集合增删或重排时重建列表，避免卡片内输入失焦）。
-					ui.DynamicOn(listKeyMemo.Get, func(key string) {
-						tasks := st.List()
-						if len(tasks) == 0 {
-							p.focusTaskID = ""
-							ui.Column().Key("scheduled-empty-state").Style(
-								s.Width(s.Fill), s.Padding(64, 0), s.Align(s.Center), s.Gap(theme.Space2),
-							).Children(func() {
-								ui.Text(t.Empty).Style(
-									s.FontSize(theme.FontControl), s.LineHeight(1.5),
-									s.TextColor(pal.InkFaint), s.TextAlign(s.Center),
-								)
-								ui.Text(t.EmptyHint).Style(
-									s.FontSize(theme.FontControl), s.LineHeight(1.5),
-									s.TextColor(pal.InkFaint), s.TextAlign(s.Center),
-								)
-							})
-							return
-						}
-
-						ui.Column().Key("scheduled-list").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
-							for _, item := range tasks {
-								p.buildTaskCard(pal, t, item, reduced)
-							}
+					// 2. 空态与任务卡片列表：列表用 ui.For 按任务 ID 精准保活，增删其它任务不销毁已有卡片输入框焦点。
+					ui.Show(func() bool { return !hasTasksMemo.Get() }, func() {
+						p.focusTaskID = ""
+						ui.Column().Key("scheduled-empty-state").Style(
+							s.Width(s.Fill), s.Padding(64, 0), s.Align(s.Center), s.Gap(theme.Space2),
+						).Children(func() {
+							ui.Text(func() string { return readText().Empty }).Style(
+								s.FontSize(theme.FontControl), s.LineHeight(1.5),
+								s.TextColor(inkFaintCol), s.TextAlign(s.Center),
+							)
+							ui.Text(func() string { return readText().EmptyHint }).Style(
+								s.FontSize(theme.FontControl), s.LineHeight(1.5),
+								s.TextColor(inkFaintCol), s.TextAlign(s.Center),
+							)
 						})
-						// 若目标聚焦任务已不存在，清理一次性聚焦标记避免残留。
-						if p.focusTaskID != "" {
-							p.focusTaskID = ""
-						}
+					})
+					ui.Show(hasTasksMemo, func() {
+						ui.Column().Key("scheduled-list").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+							ui.For(taskIDsMemo, func(id string) string { return id }, func(taskID string) {
+								if item, ok := st.Get(taskID); ok {
+									p.buildTaskCard(r, readText, item, reducedFn)
+								}
+							})
+						})
 					})
 				})
 			})
 		})
 	})
 
-	// 4. 页内浮层：时间选择下拉弹层与删除确认弹窗（均受 HasRailPageOverlay 保护，Escape 先关浮层不离页）。
-	ui.Dynamic(func() {
+	// 4. 页内浮层：时间选择下拉弹层与删除确认弹窗按各自状态细粒度门控（受 HasRailPageOverlay 保护，Escape 先关浮层不离页）。
+	type timeMenuKey struct {
+		taskID string
+		part   timePickerPart
+		en     bool
+	}
+	ui.DynamicOn(func() timeMenuKey {
 		_ = p.watchOverlay()
-		tasks := st.List()
-		p.buildTimeFieldPopover(pal, t, tasks)
-		p.buildDeleteConfirmDialog(pal, t)
+		if p.openTimeMenu == nil {
+			return timeMenuKey{}
+		}
+		return timeMenuKey{taskID: p.openTimeMenu.taskID, part: p.openTimeMenu.part, en: readText().English}
+	}, func(k timeMenuKey) {
+		if k.taskID == "" {
+			return
+		}
+		p.buildTimeFieldPopover(ui.Untrack(readText), st.List())
+	})
+
+	type deleteDialogKey struct {
+		taskID   string
+		taskName string
+		en       bool
+	}
+	ui.DynamicOn(func() deleteDialogKey {
+		_ = p.watchOverlay()
+		if p.confirmDelete == nil {
+			return deleteDialogKey{}
+		}
+		return deleteDialogKey{taskID: p.confirmDelete.taskID, taskName: p.confirmDelete.taskName, en: readText().English}
+	}, func(k deleteDialogKey) {
+		if k.taskID == "" {
+			return
+		}
+		p.buildDeleteConfirmDialog(r, ui.Untrack(readText))
 	})
 }
 
-func buildHeaderAddButton(pal theme.Palette, t uiText, reduced bool, onClick func()) {
+func buildHeaderAddButton(r ui.Reader[theme.Palette], readText func() uiText, reducedFn func() bool, onClick func()) {
 	btn := ui.ButtonBase().Key("scheduled-new-task-btn").Group().Style(
-		s.Width(26), s.Height(26), s.Radius(pal.RBtn),
+		s.Width(26), s.Height(26),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(pal.Line),
-		s.Hover(s.Background(pal.CardHover), s.BorderColor(pal.InkFaint)),
-		s.Pressed(s.Background(pal.Elevated), s.BorderColor(pal.InkFaint)),
-	).Label(t.NewBtn).Tooltip(t.NewBtn)
-	pal.Hover(btn)
+		s.Background(s.Transparent), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.BorderColor(cur.Line),
+				s.TextColor(cur.Ink),
+				s.Hover(s.Background(cur.CardHover), s.BorderColor(cur.InkFaint)),
+				s.Pressed(s.Background(cur.Elevated), s.BorderColor(cur.InkFaint)),
+			)
+		}),
+		theme.HoverOf(r),
+	).Label(func() string { return readText().NewBtn }).Tooltip(func() string { return readText().NewBtn })
 	btn.Children(func() {
-		action.AnimatedIconGroup("scheduled-new-task-ico", icons.Plus, 12, pal.Ink, reduced)
+		action.AnimatedIconGroup("scheduled-new-task-ico", icons.Plus, 12, s.Color{}, ui.Untrack(reducedFn))
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)
@@ -208,18 +258,18 @@ func (p *Plugin) createTaskImmediately(t uiText) {
 	p.notifyUI()
 }
 
-func (p *Plugin) buildDeleteConfirmDialog(pal theme.Palette, t uiText) {
+func (p *Plugin) buildDeleteConfirmDialog(r ui.Reader[theme.Palette], t uiText) {
 	if p.confirmDelete == nil {
 		return
 	}
 	pending := *p.confirmDelete
-	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "scheduled-delete-backdrop",
 		DialogKey:    "scheduled-delete-confirm",
 		Width:        400,
 		Icon:         icons.TriangleAlert,
 		IconSize:     20,
-		IconColor:    pal.Danger,
+		IconColor:    r.Peek().Danger,
 		Title:        t.deleteConfirm(pending.taskName),
 		Detail:       t.DeleteDetail,
 		CancelKey:    "scheduled-delete-cancel",

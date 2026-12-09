@@ -60,7 +60,7 @@ func (a *view) updateProgressRatio() float32 {
 	return a.host.UpdateProgressRatio()
 }
 
-func (a *view) buildAboutPage(p theme.Palette, m locales.Messages) {
+func (a *view) buildAboutPage(m locales.Messages) {
 	curVersion := ""
 	if a.host.AppVersionString != nil {
 		curVersion = a.host.AppVersionString()
@@ -86,24 +86,28 @@ func (a *view) buildAboutPage(p theme.Palette, m locales.Messages) {
 		return 3
 	}
 
-	kit.SettingsSectionBlock("Plume", p, func() {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+
+	kit.SettingsSectionBlock("Plume", func() {
 		ui.Row().Key("about-brand-row").Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
 			if logo := AboutBrandLogoBitmap(); logo != nil {
-				ui.Image(logo).Fit(ui.Contain).Key("about-brand-logo").Style(s.Width(36), s.Height(36), s.Radius(p.RBtn), s.NoShrink(true))
+				ui.Image(logo).Fit(ui.Contain).Key("about-brand-logo").Style(
+					s.Width(36), s.Height(36), s.NoShrink(true),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }),
+				)
 			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text("Plume").Style(s.FontSize(14.5), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-				ui.Text(m.SettingsAboutBrandTagline()).Style(s.FontSize(12), s.TextColor(p.InkFaint))
+				ui.Text("Plume").Style(s.FontSize(14.5), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(m.SettingsAboutBrandTagline()).Style(s.FontSize(12), s.TextColor(inkFaint))
 			})
 		})
 
-		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainSettings)
-			a.buildAboutUpdateRows(p, m, curVersion, locale, isZH)
-		})
+		a.buildAboutUpdateRows(m, curVersion, locale, isZH)
 
-		kit.SettingsRow(m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), p, func() {
-			sel := form.Select(p, form.SelectSpec{
+		kit.SettingsRow(m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), func() {
+			sel := form.Select(form.SelectSpec{
 				Key:   "set-update-freq",
 				Label: m.SettingsAboutUpdateFreqTitle(),
 				ValueFunc: func() string {
@@ -125,48 +129,64 @@ func (a *view) buildAboutPage(p theme.Palette, m locales.Messages) {
 			})
 		})
 
-		kit.SettingsRow(m.SettingsAboutReleasesTitle(), m.SettingsAboutReleasesDetail(), p, func() {
-			kit.SettingsButton("open-releases", m.SettingsAboutReleasesButton(), p, func() {
+		kit.SettingsRow(m.SettingsAboutReleasesTitle(), m.SettingsAboutReleasesDetail(), func() {
+			kit.SettingsButton("open-releases", m.SettingsAboutReleasesButton(), func() {
 				if err := mygo.Shell.OpenExternal("https://github.com/wJiaaa/plume/releases"); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				}
 			})
 		})
 
-		kit.SettingsRow(m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo %s", runtime.Version(), runtime.GOOS, runtime.GOARCH, resolvedMyGoVersion()), p, nil)
-		kit.SettingsRow(m.SettingsAboutDataDirTitle(), a.DataDir, p, func() {
-			kit.SettingsButton("show-data-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(a.DataDir) })
+		kit.SettingsRow(m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo %s", runtime.Version(), runtime.GOOS, runtime.GOARCH, resolvedMyGoVersion()), nil)
+		kit.SettingsRow(m.SettingsAboutDataDirTitle(), a.DataDir, func() {
+			kit.SettingsButton("show-data-dir", m.SettingsRevealInFinder(), func() { mygo.Shell.ShowItemInFolder(a.DataDir) })
 		})
 	})
 
-	a.buildCurrentVersionNotesSection(curVersion, p, m)
+	a.buildCurrentVersionNotesSection(curVersion, m)
 }
 
-func (a *view) buildAboutUpdateRows(p theme.Palette, m locales.Messages, curVersion, locale string, isZH bool) {
-	statusDesc := m.SettingsAboutVersionBase(curVersion)
-	switch a.Host.Upd.Status {
-	case state.UpdateChecking:
-		statusDesc += " · " + m.SettingsAboutStatusChecking()
-	case state.UpdateUpToDate:
-		statusDesc += " · " + m.SettingsAboutStatusUpToDate()
-	case state.UpdateAvailable:
-		statusDesc += " · " + m.SettingsAboutStatusAvailable(a.Host.Upd.Version)
-	case state.UpdateDownloading:
-		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
-		statusDesc += " · " + m.SettingsAboutStatusDownloading(a.Host.Upd.Version, pct)
-	case state.UpdatePaused:
-		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
-		if isZH {
-			statusDesc += fmt.Sprintf(" · 已暂停下载 v%s（%d%%）", a.Host.Upd.Version, pct)
-		} else {
-			statusDesc += fmt.Sprintf(" · Paused v%s (%d%%)", a.Host.Upd.Version, pct)
+type aboutUpdateNotesKey struct {
+	show    bool
+	version string
+	notes   string
+}
+
+func (a *view) buildAboutUpdateRows(m locales.Messages, curVersion, locale string, isZH bool) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+
+	statusDescFn := func() string {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		statusDesc := m.SettingsAboutVersionBase(curVersion)
+		switch a.Host.Upd.Status {
+		case state.UpdateChecking:
+			statusDesc += " · " + m.SettingsAboutStatusChecking()
+		case state.UpdateUpToDate:
+			statusDesc += " · " + m.SettingsAboutStatusUpToDate()
+		case state.UpdateAvailable:
+			statusDesc += " · " + m.SettingsAboutStatusAvailable(a.Host.Upd.Version)
+		case state.UpdateDownloading:
+			pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
+			statusDesc += " · " + m.SettingsAboutStatusDownloading(a.Host.Upd.Version, pct)
+		case state.UpdatePaused:
+			pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
+			if isZH {
+				statusDesc += fmt.Sprintf(" · 已暂停下载 v%s（%d%%）", a.Host.Upd.Version, pct)
+			} else {
+				statusDesc += fmt.Sprintf(" · Paused v%s (%d%%)", a.Host.Upd.Version, pct)
+			}
+		case state.UpdateReady:
+			statusDesc += " · " + m.SettingsAboutStatusReady(a.Host.Upd.Version)
+		case state.UpdateUnsupported:
+			statusDesc += " · " + m.SettingsAboutStatusUnsupported()
+		case state.UpdateError:
+			statusDesc += " · " + m.SettingsAboutStatusError()
 		}
-	case state.UpdateReady:
-		statusDesc += " · " + m.SettingsAboutStatusReady(a.Host.Upd.Version)
-	case state.UpdateUnsupported:
-		statusDesc += " · " + m.SettingsAboutStatusUnsupported()
-	case state.UpdateError:
-		statusDesc += " · " + m.SettingsAboutStatusError()
+		return statusDesc
 	}
 
 	cancelUpdate := func() {
@@ -177,82 +197,134 @@ func (a *view) buildAboutUpdateRows(p theme.Palette, m locales.Messages, curVers
 		}
 	}
 
-	kit.SettingsRow(m.SettingsAboutVersionTitle(), statusDesc, p, func() {
-		switch a.Host.Upd.Status {
-		case state.UpdateChecking:
-			kit.SettingsButton("update-checking", m.SettingsAboutButtonChecking(), p, func() {})
-		case state.UpdateAvailable:
-			kit.SettingsButton("update-install", m.SettingsAboutButtonInstall(), p, func() {
-				if a.host.InstallPendingUpdate != nil {
-					a.host.InstallPendingUpdate()
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(14, theme.Space16),
+		s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
+			ui.Text(m.SettingsAboutVersionTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(statusDescFn).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint)).Selectable()
+		})
+		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
+			ui.DynamicOn(func() state.UpdateStatus {
+				_ = a.Signals.Watch(kit.DomainSettings)
+				return a.Host.Upd.Status
+			}, func(status state.UpdateStatus) {
+				switch status {
+				case state.UpdateChecking:
+					kit.SettingsButton("update-checking", m.SettingsAboutButtonChecking(), func() {})
+				case state.UpdateAvailable:
+					kit.SettingsButton("update-install", m.SettingsAboutButtonInstall(), func() {
+						if a.host.InstallPendingUpdate != nil {
+							a.host.InstallPendingUpdate()
+						}
+					})
+				case state.UpdateDownloading:
+					pauseLbl := "Pause"
+					if isZH {
+						pauseLbl = "暂停"
+					}
+					ui.Row().Style(s.Gap(6)).Children(func() {
+						if a.host.PausePendingUpdate != nil {
+							kit.SettingsButton("update-pause", pauseLbl, a.host.PausePendingUpdate)
+						}
+						kit.SettingsButton("update-cancel", m.SettingsAboutButtonCancel(), cancelUpdate)
+					})
+				case state.UpdatePaused:
+					resumeLbl := "Resume"
+					if isZH {
+						resumeLbl = "继续"
+					}
+					ui.Row().Style(s.Gap(6)).Children(func() {
+						if a.host.ResumePendingUpdate != nil {
+							kit.SettingsButton("update-resume", resumeLbl, a.host.ResumePendingUpdate)
+						}
+						kit.SettingsButton("update-cancel-paused", m.SettingsAboutButtonCancel(), cancelUpdate)
+					})
+				case state.UpdateReady:
+					kit.SettingsButton("update-relaunch", m.SettingsAboutButtonRelaunch(), func() {
+						if a.host.RelaunchForUpdate != nil {
+							a.host.RelaunchForUpdate()
+						}
+					})
+				default:
+					kit.SettingsButton("update-check", m.SettingsAboutButtonCheck(), func() {
+						if a.host.CheckForUpdates != nil {
+							a.host.CheckForUpdates(true)
+						}
+					})
 				}
 			})
-		case state.UpdateDownloading:
-			pauseLbl := "Pause"
-			if isZH {
-				pauseLbl = "暂停"
-			}
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				if a.host.PausePendingUpdate != nil {
-					kit.SettingsButton("update-pause", pauseLbl, p, a.host.PausePendingUpdate)
-				}
-				kit.SettingsButton("update-cancel", m.SettingsAboutButtonCancel(), p, cancelUpdate)
-			})
-		case state.UpdatePaused:
-			resumeLbl := "Resume"
-			if isZH {
-				resumeLbl = "继续"
-			}
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				if a.host.ResumePendingUpdate != nil {
-					kit.SettingsButton("update-resume", resumeLbl, p, a.host.ResumePendingUpdate)
-				}
-				kit.SettingsButton("update-cancel-paused", m.SettingsAboutButtonCancel(), p, cancelUpdate)
-			})
-		case state.UpdateReady:
-			kit.SettingsButton("update-relaunch", m.SettingsAboutButtonRelaunch(), p, func() {
-				if a.host.RelaunchForUpdate != nil {
-					a.host.RelaunchForUpdate()
-				}
-			})
-		default:
-			kit.SettingsButton("update-check", m.SettingsAboutButtonCheck(), p, func() {
-				if a.host.CheckForUpdates != nil {
-					a.host.CheckForUpdates(true)
-				}
-			})
-		}
+		})
 	})
 
-	if a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused {
-		ratio := a.updateProgressRatio()
-		barCol := p.Accent
-		if a.Host.Upd.Status == state.UpdatePaused {
-			barCol = p.Warning
-		}
-		ui.Box().Key("update-progress-track").Style(s.Width(s.Fill), s.Height(4)).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.Fill(r, p.LineSoft, 2)
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		return a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused
+	}, func() {
+		track := ui.Box().Key("update-progress-track").Style(s.Width(s.Fill), s.Height(4))
+		track.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			cur := r.Peek()
+			ratio := a.updateProgressRatio()
+			barCol := cur.Accent
+			if a.Host.Upd.Status == state.UpdatePaused {
+				barCol = cur.Warning
+			}
+			painter.Fill(rect, cur.LineSoft, 2)
 			if ratio > 0 {
-				painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, barCol, 2)
+				painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W * ratio, H: rect.H}, barCol, 2)
 			}
 		})
-	}
-	if a.Host.Upd.Status == state.UpdateError && a.Host.Upd.ErrText != "" {
-		ui.Text(a.Host.Upd.ErrText).Style(s.FontSize(12), s.TextColor(p.Danger))
-	}
-	if a.Host.Upd.Notes != "" && (a.Host.Upd.Status == state.UpdateAvailable || a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused || a.Host.Upd.Status == state.UpdateReady) {
-		notesText := SelectAboutReleaseNotes(a.Host.Upd.Notes, locale)
+		theme.RepaintOn(track, r)
+		firstSync := true
+		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+			if firstSync {
+				firstSync = false
+				return
+			}
+			track.Repaint()
+		})
+	})
+
+	ui.DynamicOn(func() string {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		if a.Host.Upd.Status == state.UpdateError {
+			return a.Host.Upd.ErrText
+		}
+		return ""
+	}, func(errText string) {
+		if errText == "" {
+			return
+		}
+		ui.Text(errText).Style(s.FontSize(12), s.TextColor(danger))
+	})
+
+	ui.DynamicOn(func() aboutUpdateNotesKey {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		st := a.Host.Upd.Status
+		show := a.Host.Upd.Notes != "" && (st == state.UpdateAvailable || st == state.UpdateDownloading || st == state.UpdatePaused || st == state.UpdateReady)
+		if !show {
+			return aboutUpdateNotesKey{}
+		}
+		return aboutUpdateNotesKey{show: true, version: a.Host.Upd.Version, notes: a.Host.Upd.Notes}
+	}, func(nk aboutUpdateNotesKey) {
+		if !nk.show {
+			return
+		}
+		notesText := SelectAboutReleaseNotes(nk.notes, locale)
 		if a.host.LocalizedUpdateNotes != nil {
-			if localized := strings.TrimSpace(a.host.LocalizedUpdateNotes(a.Host.Upd.Notes, locale)); localized != "" {
+			if localized := strings.TrimSpace(a.host.LocalizedUpdateNotes(nk.notes, locale)); localized != "" {
 				notesText = localized
 			}
 		}
 		ui.Column().Key("update-notes").Style(
-			s.Width(s.Fill), s.Padding(10, 12), s.Gap(4), s.Radius(p.RBtn),
-			s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+			s.Width(s.Fill), s.Padding(10, 12), s.Gap(4), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
-			ui.Text(m.SettingsAboutNotesTitle(a.Host.Upd.Version)).Style(s.FontSize(12.5), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-			ui.Text(notesText).Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.InkMuted))
+			ui.Text(m.SettingsAboutNotesTitle(nk.version)).Style(s.FontSize(12.5), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(notesText).Style(s.FontSize(12), s.LineHeight(1.5), s.TextColor(inkMuted))
 		})
-	}
+	})
 }

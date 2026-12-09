@@ -1,7 +1,33 @@
-// signals.go 管理 plume.usage 设置页主线程独占的 MyGo 1.0 响应式信号初始化与状态同步（零互斥锁）。
+// signals.go 管理 plume.usage 设置页主线程独占的 MyGo 1.0 响应式信号初始化、状态同步与主题/语言读取辅助（零互斥锁）。
 package usage
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func liveMessages(c *ui.Context, fallback locales.Messages) locales.Messages {
+	if c != nil {
+		return locales.In(c.Locale())
+	}
+	return fallback
+}
+
+func peekMessages(c *ui.Context, fallback locales.Messages) locales.Messages {
+	if c != nil {
+		return locales.In(ui.Untrack(c.Locale))
+	}
+	return fallback
+}
+
+func (p *Plugin) reduceMotionFn(r ui.Reader[theme.Palette]) func() bool {
+	themeReduced := theme.ReducedOf(r)
+	return func() bool {
+		return (p.app != nil && p.app.ReduceMotion()) || themeReduced()
+	}
+}
 
 func (p *Plugin) ensureSignals() {
 	if p.revSig == nil {

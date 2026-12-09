@@ -53,7 +53,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	tester := ui.NewTester(func() {
 		a.BindWindowPopout(sw)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildFileCandidatesPopover(a, h, p)
+			BuildFileCandidatesPopover(a, h)
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")

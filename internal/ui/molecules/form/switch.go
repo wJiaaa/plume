@@ -17,50 +17,33 @@ var switchTrackMotion = motion.Spec{
 }
 
 // Switch 渲染 38×22 拨动开关（用于立即生效的布尔设置），遵循主题平滑过渡与减少动态效果降级。
-func Switch(p theme.Palette, key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) ui.Element {
-	return SwitchDisabled(p, key, label, checked, false, reduced, onChange)
+func Switch(key, label string, checked *ui.Signal[bool], reduced bool, onChange func(bool)) ui.Element {
+	return SwitchDisabled(key, label, checked, false, reduced, onChange)
 }
 
-// SwitchDisabled 渲染支持禁用态的 38×22 拨动开关；disabled=true 时呈现置灰不可点击态且不触发 onChange。
-func SwitchDisabled(p theme.Palette, key, label string, checked *ui.Signal[bool], disabled, reduced bool, onChange func(bool)) ui.Element {
+// SwitchDisabled 渲染支持禁用态的 38×22 拨动开关；disabled=true 时保留原生 Switch 语义与勾选位并呈现置灰不可点击态。
+func SwitchDisabled(key, label string, checked *ui.Signal[bool], disabled, reduced bool, onChange func(bool)) ui.Element {
 	if checked == nil {
 		checked = ui.NewSignal(false)
 	}
-	isReduced := reduced || p.Reduced
-
-	knobBorder := s.RGBA(0, 0, 0, theme.Lerp(0.14, 0.32, p.DarkMix))
-	shadowBlur := theme.Lerp(2.5, 3, p.DarkMix)
-	shadowAlpha := theme.Lerp(0.16, 0.55, p.DarkMix)
-	if disabled {
-		sw := ui.Box().Key(key).Style(
-			s.Width(38), s.Height(22),
-			s.Radius(11),
-			s.Cursor(s.CursorDefault),
-			s.Background(p.Line),
-			s.Opacity(0.45),
-		).Label(label)
-		sw.Children(func() {
-			ui.Box().Key(key+"-knob").Style(
-				s.Position(s.Absolute), s.Left(3), s.Top(3),
-				s.Width(16), s.Height(16),
-				s.Radius(8),
-				s.Background(s.RGB(255, 255, 255)),
-				s.BorderWidth(1), s.BorderColor(knobBorder),
-				s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: shadowBlur, Spread: 0, Color: s.RGBA(0, 0, 0, shadowAlpha)}),
-			)
-		})
-		return sw
-	}
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return reduced || themeReduced() }
 
 	sw := ui.SwitchBase(checked).Key(key).Style(
 		s.Width(38), s.Height(22),
 		s.Radius(11),
 		s.Cursor(s.CursorPointer),
-		s.Background(p.Line),
-		s.When(checked, s.Background(p.Accent)),
-		theme.HoverWithAttr(switchTrackMotion, p.Animating),
-	).Label(label)
-	if onChange != nil {
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Background(cur.Line),
+				s.When(checked, s.Background(cur.Accent)),
+				theme.HoverWithAttr(switchTrackMotion, cur.Animating),
+			)
+		}),
+		s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
+	).Label(label).Disabled(disabled)
+	if !disabled && onChange != nil {
 		sw.OnChange(func() { onChange(checked.Peek()) })
 	}
 
@@ -69,7 +52,7 @@ func SwitchDisabled(p theme.Palette, key, label string, checked *ui.Signal[bool]
 			return 16
 		}
 		return 0
-	}, motion.SwitchOvershootAnim(), func() bool { return isReduced })
+	}, motion.SwitchOvershootAnim(), reducedFn)
 
 	sw.Children(func() {
 		ui.Box().Key(key+"-knob").Style(
@@ -77,8 +60,17 @@ func SwitchDisabled(p theme.Palette, key, label string, checked *ui.Signal[bool]
 			s.Width(16), s.Height(16),
 			s.Radius(8),
 			s.Background(s.RGB(255, 255, 255)),
-			s.BorderWidth(1), s.BorderColor(knobBorder),
-			s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: shadowBlur, Spread: 0, Color: s.RGBA(0, 0, 0, shadowAlpha)}),
+			s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.BorderColor(s.RGBA(0, 0, 0, theme.Lerp(0.14, 0.32, cur.DarkMix))),
+					s.Shadow(s.BoxShadow{
+						X: 0, Y: 1,
+						Blur:  theme.Lerp(2.5, 3, cur.DarkMix),
+						Color: s.RGBA(0, 0, 0, theme.Lerp(0.16, 0.55, cur.DarkMix)),
+					}),
+				)
+			}),
 			ui.LivePose(func() s.Transform {
 				return s.Transform{X: knobX.Get()}
 			}),

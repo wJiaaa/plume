@@ -87,15 +87,17 @@ func readBoolVal[V ui.BoolValue](v V) func() bool {
 // HorizontalScrollThumb 在横向溢出的容器底边自绘 4px 细横滚滑块：
 // 悬停容器淡入，悬停滑块或拖动时加深并加宽至 6px，支持直接拖拽水平滚动。
 func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.BoolValue](
-	p theme.Palette, key string, st *ui.ScrollState, viewW V, contentW C, hostHovered H, reduced bool,
+	key string, st *ui.ScrollState, viewW V, contentW C, hostHovered H, reduced bool,
 ) {
 	if st == nil {
 		return
 	}
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return reduced || themeReduced() }
 	readViewW := readFloat32Val(viewW)
 	readContentW := readFloat32Val(contentW)
 	readHostHov := readBoolVal(hostHovered)
-	effReduced := reduced || p.Reduced
 
 	metrics := ui.NewMemo(func() hScrollMetrics {
 		return computeHScrollMetrics(readViewW(), readContentW(), st.X(), st.MaxX())
@@ -113,14 +115,14 @@ func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.Bo
 				return 0.50
 			}
 			return 0
-		}, ui.Animation{Duration: scrollThumbDurationBase, Ease: scrollThumbEaseOut, NonMotion: true}, func() bool { return effReduced })
+		}, ui.Animation{Duration: scrollThumbDurationBase, Ease: scrollThumbEaseOut, NonMotion: true}, reducedFn)
 
 		heightAnim := theme.AnimateToOrJump(func() float32 {
 			if hoveredSig.Get() || draggingSig.Get() {
 				return 6
 			}
 			return 4
-		}, ui.Animation{Duration: motion.DurationInstant, Ease: scrollThumbEaseOut}, func() bool { return effReduced })
+		}, ui.Animation{Duration: motion.DurationInstant, Ease: scrollThumbEaseOut}, reducedFn)
 
 		var dragStartWinX, dragStartX, dragStartTravel, dragStartMaxX float32
 		grab := applyKey(ui.Box(), key).Style(
@@ -166,7 +168,7 @@ func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.Bo
 				s.Width(func() s.Length { return s.Px(metrics.Get().thumbW) }),
 				s.Height(func() s.Length { return s.Px(heightAnim.Get()) }),
 				s.Radius(func() float32 { return heightAnim.Get() / 2 }),
-				s.Background(p.InkFaint),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				ui.LiveOpacity(opacityAnim),
 			).IgnoreInput(true)
 		})

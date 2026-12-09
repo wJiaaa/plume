@@ -26,9 +26,19 @@ func (a *view) resolveFileDropPane(x, y float32) *state.ChatPane {
 }
 
 // activePanelAtPoint 返回命中坐标 (x, y) 的右侧面板当前激活标签及其外框矩形。
+// 优先读取 PanelHandle.Bounds() 实时布局矩形，仅在无头单测未挂载 PanelHandle 时回退历史 PanelRect。
 func (a *view) activePanelAtPoint(x, y float32) (*state.PanelTab, ui.Rect) {
-	if a.Panels.PanelOpen && rectContainsPoint(a.Panels.PanelRect, x, y) {
-		return a.ActivePanelTab(), a.Panels.PanelRect
+	if !a.Panels.PanelOpen {
+		return nil, ui.Rect{}
+	}
+	var rect ui.Rect
+	if a.Panels.PanelHandle.Valid() {
+		rect = a.Panels.PanelHandle.Bounds()
+	} else {
+		rect = a.Panels.PanelRect
+	}
+	if rectContainsPoint(rect, x, y) {
+		return a.ActivePanelTab(), rect
 	}
 	return nil, ui.Rect{}
 }

@@ -27,9 +27,9 @@ func TestReferencesEmptyHiddenButInMenuCatalog(t *testing.T) {
 	var sections []SectionSnapshot
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		sections = BuildSections(p, m, st, host)
+		sections = BuildSections(m, st, host)
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCard(p, m, st, host, 800, sections)
+			BuildCard(m, st, host, 800, sections)
 		})
 	}, 800, 560)
 	tester.Frame()
@@ -143,9 +143,9 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		sections := BuildSections(p, m, st, host)
+		sections := BuildSections(m, st, host)
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCard(p, m, st, host, 800, sections)
+			BuildCard(m, st, host, 800, sections)
 		})
 	}, 800, 720)
 	tester.Frame()

@@ -4,6 +4,7 @@ package worktree
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,121 +19,149 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildSettingsManagedList(pal theme.Palette, m locales.Messages) {
-	ui.Dynamic(func() {
+func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Context) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+	cardStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+	})
+
+	snapMemo := ui.NewMemo(func() *[]wt.ManagedWorktree {
 		_ = p.watchSettings()
-		var items []wt.ManagedWorktree
-		if cur := p.managed.Load(); cur != nil {
-			items = append([]wt.ManagedWorktree(nil), (*cur)...)
+		cur := p.managed.Load()
+		if cur == nil {
+			empty := []wt.ManagedWorktree(nil)
+			return &empty
 		}
-		loading := p.loadingList.Load()
-
-		ui.Column().Key("wt-settings-list-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(m.WtSettingsListTitle()).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
-				)
-				action.Button(pal, action.ButtonSpec{
-					Key:      "wt-settings-refresh",
-					Label:    m.WtSettingsRefresh(),
-					Icon:     icons.RefreshCw,
-					Tone:     action.ToneGhost,
-					Size:     action.SizeXS,
-					Disabled: loading,
-					OnClick:  func() { p.refreshManagedListAsync() },
-				})
-			})
-
-			if len(items) == 0 {
-				ui.Box().Style(
-					s.Width(s.Fill), s.Padding(theme.Space20), s.Radius(pal.RCard),
-					s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
-					s.Align(s.Center), s.Justify(s.Center),
-				).Children(func() {
-					ui.Text(m.WtSettingsListEmpty()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted))
-				})
-				return
+		cp := append([]wt.ManagedWorktree(nil), (*cur)...)
+		return &cp
+	})
+	idsMemo := ui.NewMemoFunc(func() []string {
+		items := *snapMemo.Get()
+		ids := make([]string, len(items))
+		for i, it := range items {
+			ids[i] = it.SessionID
+		}
+		return ids
+	}, slices.Equal)
+	lookupItem := func(id string) (wt.ManagedWorktree, int, bool) {
+		items := *snapMemo.Get()
+		for i, it := range items {
+			if it.SessionID == id {
+				return it, i, true
 			}
+		}
+		return wt.ManagedWorktree{}, -1, false
+	}
 
-			ui.Column().Style(
-				s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card),
-				s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Overflow(s.Clip),
+	ui.Column().Key("wt-settings-list-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Text(wtLocFn(c, locales.Messages.WtSettingsListTitle)).Style(
+				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+			)
+			action.Button(action.ButtonSpec{
+				Key: "wt-settings-refresh", LabelFunc: wtLocFn(c, locales.Messages.WtSettingsRefresh),
+				Icon: icons.RefreshCw, Tone: action.ToneGhost, Size: action.SizeXS,
+				DisabledFunc: func() bool { _ = p.watchSettings(); return p.loadingList.Load() },
+				OnClick:      func() { p.refreshManagedListAsync() },
+			})
+		})
+
+		ui.Show(func() bool { return len(idsMemo.Get()) == 0 }, func() {
+			ui.Box().Style(
+				s.Width(s.Fill), s.Padding(theme.Space20), s.BorderWidth(1), cardStyle,
+				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				for i, item := range items {
-					it := item
-					if i > 0 {
-						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.LineSoft))
-					}
-					p.buildManagedWorktreeRow(pal, m, it)
-				}
+				ui.Text(wtLocFn(c, locales.Messages.WtSettingsListEmpty)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
+			})
+		})
+
+		ui.Show(func() bool { return len(idsMemo.Get()) > 0 }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), cardStyle).Children(func() {
+				ui.For(idsMemo, func(id string) string { return id }, func(sessionID string) {
+					ui.Show(func() bool { _, idx, ok := lookupItem(sessionID); return ok && idx > 0 }, func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(lineSoft))
+					})
+					p.buildManagedWorktreeRow(r, c, sessionID, lookupItem)
+				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildManagedWorktreeRow(pal theme.Palette, m locales.Messages, item wt.ManagedWorktree) {
-	rec := item.Record
-	projLabel := p.projectDisplayName(rec.Project, rec.RepoRoot)
-	statusText, statusCol := managedStatusBadge(item, pal, m)
+func (p *Plugin) buildManagedWorktreeRow(
+	r ui.Reader[theme.Palette], c *ui.Context,
+	sessionID string, lookup func(string) (wt.ManagedWorktree, int, bool),
+) {
+	var initItem wt.ManagedWorktree
+	if !ui.Untrack(func() bool { var ok bool; initItem, _, ok = lookup(sessionID); return ok }) {
+		return
+	}
+	readItem := func() wt.ManagedWorktree {
+		if cur, _, ok := lookup(sessionID); ok {
+			return cur
+		}
+		return initItem
+	}
 
-	ui.Row().Key("wt-list-row-"+item.SessionID).Style(
-		s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center),
-	).Children(func() {
-		ui.Icon(icons.GitFork).Style(s.Width(14), s.Height(14), s.TextColor(statusCol), s.NoShrink(true))
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
+	statusColFn := func() s.Color {
+		_, col := managedStatusBadge(readItem(), r.Get(), wtLocNow(c))
+		return col
+	}
+
+	ui.Row().Key("wt-list-row-"+sessionID).Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Icon(icons.GitFork).Style(s.Width(14), s.Height(14), s.TextColor(statusColFn), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(projLabel).Style(
-					s.FontSize(12.5), s.FontWeight(theme.WeightMedium),
-					s.TextColor(pal.Ink), s.SingleLine(true), s.NoShrink(true),
-				)
-				ui.Text(rec.Branch).Style(
-					s.Font("monospace"), s.FontSize(11.5), s.TextColor(pal.InkMuted),
-					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				ui.Text(func() string {
+					rec := readItem().Record
+					return p.projectDisplayName(rec.Project, rec.RepoRoot)
+				}).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(func() string { return readItem().Record.Branch }).Style(
+					s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text(rec.Root).Style(
-					s.Font("monospace"), s.FontSize(11), s.TextColor(pal.InkFaint),
-					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				).Tooltip(rec.Root)
-				ui.Text(statusText).Style(s.FontSize(11), s.TextColor(statusCol), s.SingleLine(true), s.NoShrink(true))
-				if item.Probe.UnmergedCount > 0 {
-					ui.Text(m.WtSettingsStatusUnmerged(item.Probe.UnmergedCount)).Style(
-						s.FontSize(11), s.TextColor(pal.Warning), s.SingleLine(true), s.NoShrink(true),
-					)
-				}
+				ui.Text(func() string { return readItem().Record.Root }).Style(
+					s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				).Tooltip(func() string { return readItem().Record.Root })
+				ui.Text(func() string {
+					txt, _ := managedStatusBadge(readItem(), r.Peek(), locales.In(c.Locale()))
+					return txt
+				}).Style(s.FontSize(11), s.TextColor(statusColFn), s.SingleLine(true), s.NoShrink(true))
+				ui.Show(func() bool { return readItem().Probe.UnmergedCount > 0 }, func() {
+					ui.Text(func() string {
+						return locales.In(c.Locale()).WtSettingsStatusUnmerged(readItem().Probe.UnmergedCount)
+					}).Style(s.FontSize(11), s.TextColor(warn), s.SingleLine(true), s.NoShrink(true))
+				})
 			})
 		})
 		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-			action.IconButton(pal, action.IconSpec{
-				Key:        "wt-row-reveal-" + item.SessionID,
-				Icon:       icons.FolderOpen,
-				Label:      m.WtMenuReveal(),
-				Tooltip:    m.WtMenuReveal(),
-				Size:       26,
-				IconSize:   13,
-				Radius:     pal.RBtn,
-				Disabled:   !item.Probe.Exists || strings.TrimSpace(rec.Root) == "",
-				ShrinkZero: true,
+			action.IconButton(action.IconSpec{
+				Key: "wt-row-reveal-" + sessionID, Icon: icons.FolderOpen,
+				LabelFunc: wtLocFn(c, locales.Messages.WtMenuReveal), TooltipFunc: wtLocFn(c, locales.Messages.WtMenuReveal),
+				Size: 26, IconSize: 13, ShrinkZero: true,
+				DisabledFunc: func() bool {
+					it := readItem()
+					return !it.Probe.Exists || strings.TrimSpace(it.Record.Root) == ""
+				},
 				OnClick: func() {
-					if p.revealFn != nil && rec.Root != "" {
-						p.revealFn(rec.Root)
+					if root := ui.Untrack(readItem).Record.Root; p.revealFn != nil && root != "" {
+						p.revealFn(root)
 					}
 				},
 			})
-			action.IconButton(pal, action.IconSpec{
-				Key:        "wt-row-del-" + item.SessionID,
-				Icon:       icons.Trash2,
-				Label:      m.WtSettingsDeleteConfirmTitle(),
-				Tooltip:    m.WtSettingsDeleteConfirmTitle(),
-				Size:       26,
-				IconSize:   13,
-				Radius:     pal.RBtn,
-				Tone:       action.IconToneDangerHover,
-				ShrinkZero: true,
+			action.IconButton(action.IconSpec{
+				Key: "wt-row-del-" + sessionID, Icon: icons.Trash2,
+				LabelFunc: wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle), TooltipFunc: wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle),
+				Size: 26, IconSize: 13, Tone: action.IconToneDangerHover, ShrinkZero: true,
 				OnClick: func() {
-					cp := item
+					cp := ui.Untrack(readItem)
 					p.settings.deleteConfirm = &cp
 					p.notifyOverlayUI()
 				},
@@ -222,8 +251,6 @@ func (p *Plugin) pickRootDirFromDialog() {
 			return
 		}
 		picked := strings.TrimSpace(paths[0])
-		p.runUI(func() {
-			p.saveConfigRootDir(picked)
-		})
+		p.runUI(func() { p.saveConfigRootDir(picked) })
 	}()
 }

@@ -59,7 +59,7 @@ func TestLocalUploadV21EnginesAndProcessStdioReview(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildLocalUploadReviewDialog(p, &hub, nil)
+		BuildLocalUploadReviewDialog(&hub, nil)
 	}, 960, 820)
 	tester.Frame()
 

@@ -279,7 +279,11 @@ func studioRGBAToUI(c skinstudio.RGBA) s.Color {
 }
 
 func buildThemeSkinOverride(skin skinstudio.StudioSkin) theme.SkinOverride {
-	res := skinstudio.ResolveSkinTokens(skin.ToSkin())
+	return buildThemeSkinOverrideFromSkin(skin.ID, skin.ToSkin())
+}
+
+func buildThemeSkinOverrideFromSkin(id string, skin skinstudio.Skin) theme.SkinOverride {
+	res := skinstudio.ResolveSkinTokens(skin)
 	col := func(key string) s.Color {
 		if c, ok := res.Colors[key]; ok {
 			return studioRGBAToUI(c)
@@ -287,7 +291,7 @@ func buildThemeSkinOverride(skin skinstudio.StudioSkin) theme.SkinOverride {
 		return s.Color{}
 	}
 	ov := theme.SkinOverride{
-		Key:           skin.ID,
+		Key:           id,
 		Dark:          skin.Base == "dark",
 		WindowBg:      col("root"),
 		WindowTint:    col("window-tint"),

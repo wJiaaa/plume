@@ -130,12 +130,13 @@ func relInsideRoot(root, cleanPath, canonPath string) (string, bool) {
 }
 
 // buildPreviewFileTree 渲染预览顶栏下拉 Popover 内的紧凑文件树（顶部搜索已由 PopoverSpec.Header 承载，此处独占唯一滚动区）。
-func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
+func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string)) {
 	if st == nil {
 		return
 	}
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	pal := theme.Reader()
+	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 
 	syncSearchQuery := func() {
@@ -144,8 +145,17 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 			a.runFilesSearch(st)
 		}
 	}
-	syncSearchQuery()
-	ui.Watch(panelRev.Get, func(_, _ uint64) { syncSearchQuery() })
+	if st.Query != st.PrevQuery {
+		c.Post(syncSearchQuery)
+	}
+	firstWatch := true
+	ui.Watch(panelRev.Get, func(_, _ uint64) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		syncSearchQuery()
+	})
 
 	cleanOpen := ""
 	openBase := ""
@@ -180,13 +190,13 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 			return strings.TrimSpace(st.Query) != ""
 		}, func(inSearch bool) {
 			if inSearch {
-				a.buildEmbeddedFileSearchResults(keyPrefix, st, panelRev, isSameOpenPath, onPick, p)
+				a.buildEmbeddedFileSearchResults(keyPrefix, st, panelRev, isSameOpenPath, onPick)
 				return
 			}
 
 			rowsMemo := ui.NewMemoFunc(func() []FlatFileRow {
 				_ = panelRev.Get()
-				rows, needLoad := collectFlatTreeRows(st, m, true)
+				rows, needLoad := collectFlatTreeRows(st, locales.In(c.Locale()), true)
 				if len(needLoad) > 0 {
 					c.Post(func() {
 						for _, dir := range needLoad {
@@ -199,7 +209,6 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 				return rows
 			}, slices.Equal)
 
-			reduced := a.ReduceMotion()
 			scrollSt := kit.EnsureScroll(&st.TreeScroll)
 			popTreeWrap := ui.Box().Key(keyPrefix+"-tree-wrap").Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
@@ -208,31 +217,34 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 				listEl := ui.List(rowsMemo, func(r FlatFileRow) string { return r.Key }, func(r FlatFileRow, _ ui.ListRow) {
 					switch r.Kind {
 					case flatFileLoading:
-						ui.Text(r.Text).Style(s.FontSize(11.5), s.TextColor(p.InkFaint), s.Padding(2, 8, 2, 24+14*float32(r.Depth)))
+						ui.Text(r.Text).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(2, 8, 2, 24+14*float32(r.Depth)))
 						return
 					case flatFileErr:
-						ui.Text(r.Text).Style(s.FontSize(11.5), s.TextColor(p.Danger), s.Padding(2, 8, 2, 24+14*float32(r.Depth)))
+						ui.Text(r.Text).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })), s.Padding(2, 8, 2, 24+14*float32(r.Depth)))
 						return
 					}
 					n := r.Node
 					multiRoot := len(st.Roots) > 1
 					isCurrent := !n.IsDir && isSameOpenPath(n.Path)
-					baseBg := s.Transparent
-					if isCurrent {
-						baseBg = p.CardHover
-					} else if multiRoot && r.IsRoot {
-						baseBg = p.Card.Alpha(0.75)
-					}
 					row := ui.ButtonBase().Key(keyPrefix+"-n-"+n.Path).
 						Role(ui.RoleTreeItem).Label(n.Name).
 						Style(
 							s.Width(s.Fill), s.Height(26),
-							s.Padding(0, 6, 0, 8+14*float32(r.Depth)), s.Radius(p.RSM),
-							s.Align(s.Center), s.Cursor(s.CursorPointer),
-							s.Background(baseBg),
-							s.Hover(s.Background(p.CardHover.Alpha(0.65))),
-							s.FocusVisible(s.Background(p.CardHover.Alpha(0.65))),
-							theme.HoverAttr(p.Animating),
+							s.Padding(0, 6, 0, 8+14*float32(r.Depth)), s.Align(s.Center), s.Cursor(s.CursorPointer),
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								baseBg := s.Transparent
+								if isCurrent {
+									baseBg = cur.CardHover
+								} else if multiRoot && r.IsRoot {
+									baseBg = cur.Card.Alpha(0.75)
+								}
+								return s.Of(
+									s.Radius(cur.RSM), s.Background(baseBg),
+									s.Hover(s.Background(cur.CardHover.Alpha(0.65))),
+									s.FocusVisible(s.Background(cur.CardHover.Alpha(0.65))),
+									theme.HoverAttr(cur.Animating),
+								)
+							}),
 						)
 					isOpen := func() bool { _ = panelRev.Get(); return n.Open }
 					if n.IsDir {
@@ -241,24 +253,35 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 					row.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
 							if n.IsDir {
-								anim.RotatingChevron(isOpen, 11, p.InkFaint, 0, reduced)
+								anim.RotatingChevron(isOpen, 11, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint }), 0, false)
 								ui.Icon(func() *ui.SVG {
 									_ = panelRev.Get()
 									return icons.FileLookFor(n.Name, true, n.Open).Icon
 								}).Style(
 									s.Width(13.5), s.Height(13.5), s.NoShrink(true),
-									s.TextColor(icons.FileLookFor(n.Name, true, n.Open).Color(p.DarkMix)),
+									s.TextColor(func() s.Color {
+										_ = panelRev.Get()
+										return icons.FileLookFor(n.Name, true, n.Open).Color(pal.Get().DarkMix)
+									}),
 								)
 							} else {
 								ui.Box().Style(s.Width(11), s.NoShrink(true))
 								look := icons.FileLookFor(n.Name, false, false)
-								ui.Icon(look.Icon).Style(s.Width(13.5), s.Height(13.5), s.TextColor(look.Color(p.DarkMix)), s.NoShrink(true))
+								ui.Icon(look.Icon).Style(
+									s.Width(13.5), s.Height(13.5), s.NoShrink(true),
+									s.TextColor(func() s.Color { return look.Color(pal.Get().DarkMix) }),
+								)
 							}
-							nameCol := p.Ink
-							if strings.HasPrefix(n.Name, ".") {
-								nameCol = p.InkMuted
+							isDot := strings.HasPrefix(n.Name, ".")
+							nameAttrs := []s.Attr{
+								s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+									if isDot {
+										return cur.InkMuted
+									}
+									return cur.Ink
+								})),
 							}
-							nameAttrs := []s.Attr{s.FontSize(12.5), s.TextColor(nameCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0)}
 							if isCurrent || (multiRoot && r.IsRoot) {
 								nameAttrs = append(nameAttrs, s.FontWeight(theme.WeightMedium))
 							}
@@ -282,8 +305,8 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 				listEl.Key(keyPrefix + "-list")
 				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				listEl.TrackScroll(scrollSt).Scrollbars(false).Role(ui.RoleTree)
-				anim.AttachNativeListPhysics(p, keyPrefix+"-list", popTreeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-					Reduced:     reduced,
+				anim.AttachNativeListPhysics(keyPrefix+"-list", popTreeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				})
@@ -298,9 +321,10 @@ func (a *view) buildEmbeddedFileSearchResults(
 	panelRev *ui.Signal[uint64],
 	isSameOpenPath func(string) bool,
 	onPick func(path string),
-	p theme.Palette,
 ) {
-	m := locales.In(ui.Current().Locale())
+	c := ui.Current()
+	pal := theme.Reader()
+	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	modeFn := func() searchViewMode {
 		_ = panelRev.Get()
 		if st.Searching {
@@ -316,11 +340,11 @@ func (a *view) buildEmbeddedFileSearchResults(
 		switch mode {
 		case searchModeSearching:
 			ui.Box().Key(keyPrefix+"-searching").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(8)).Children(func() {
-				ui.Text(m.FilesSearching()).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.Padding(8, 6))
+				ui.Text(func() string { return locales.In(c.Locale()).FilesSearching() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
 			})
 		case searchModeEmpty:
 			ui.Box().Key(keyPrefix+"-nomatch").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(8)).Children(func() {
-				ui.Text(m.FilesNoMatch()).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.Padding(8, 6))
+				ui.Text(func() string { return locales.In(c.Locale()).FilesNoMatch() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
 			})
 		case searchModeHits:
 			hitsMemo := ui.NewMemoFunc(func() []state.FileSearchHit {
@@ -333,21 +357,22 @@ func (a *view) buildEmbeddedFileSearchResults(
 			)
 			popSearchWrap.Children(func() {
 				listEl := ui.List(hitsMemo, func(hit state.FileSearchHit) string { return hit.Path }, func(hit state.FileSearchHit, _ ui.ListRow) {
-					baseBg := s.Transparent
-					if isSameOpenPath(hit.Path) {
-						baseBg = p.CardHover
-					}
+					same := isSameOpenPath(hit.Path)
 					row := ui.ButtonBase().Key(fmt.Sprintf("%s-hit-%s", keyPrefix, hit.Path)).Label(hit.Rel).Style(
-						s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Radius(p.RSM),
-						s.Align(s.Center), s.Cursor(s.CursorPointer),
-						s.Background(baseBg), s.Hover(s.Background(p.CardHover.Alpha(0.7))),
-						theme.HoverAttr(p.Animating),
+						s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							baseBg := s.Transparent
+							if same {
+								baseBg = cur.CardHover
+							}
+							return s.Of(s.Radius(cur.RSM), s.Background(baseBg), s.Hover(s.Background(cur.CardHover.Alpha(0.7))), theme.HoverAttr(cur.Animating))
+						}),
 					)
 					row.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 							look := icons.FileLookFor(hit.Rel, false, false)
-							ui.Icon(look.Icon).Style(s.Width(13), s.Height(13), s.TextColor(look.Color(p.DarkMix)), s.NoShrink(true))
-							ui.Text(hit.Rel).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							ui.Icon(look.Icon).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(func() s.Color { return look.Color(pal.Get().DarkMix) }))
+							ui.Text(hit.Rel).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						})
 					})
 					row.OnClick(func() {
@@ -359,8 +384,8 @@ func (a *view) buildEmbeddedFileSearchResults(
 				listEl.Key(keyPrefix + "-search-list")
 				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
-				anim.AttachNativeListPhysics(p, keyPrefix+"-search-list", popSearchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-					Reduced:     a.ReduceMotion(),
+				anim.AttachNativeListPhysics(keyPrefix+"-search-list", popSearchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+					ReducedFn:   reducedFn,
 					TopInset:    4,
 					BottomInset: 4,
 				})

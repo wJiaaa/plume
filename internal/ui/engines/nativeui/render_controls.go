@@ -17,7 +17,7 @@ import (
 
 // renderSlider 基于 MyGo 1.0 原生 ui.SliderBase 实现步进连续滑杆，自动支持指针点击拖拽、键盘方向键步进与跨窗格同步。
 func (r *renderCtx) renderSlider(n *ResolvedNode) {
-	p := r.p
+	pal := r.reader()
 	name := propString(n.Props, "name", "id")
 	lbl := propString(n.Props, "label", "title")
 	unit := propString(n.Props, "unit")
@@ -48,10 +48,10 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 	ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			if lbl != "" {
-				ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
+				ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 			}
 			ui.Text(func() string { return formatAny(valSig.Get()) + unit }).Style(
-				s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(p.Ink),
+				s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 		})
 
@@ -64,6 +64,7 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 
 		track := ui.SliderBase(valSig, minV, maxV, ui.SliderOptions{Step: step}).
 			Key(key + "-track").Style(trackAttrs...).Label(lbl).Disabled(disabled)
+		theme.RepaintOn(track, pal)
 		ui.Effect(func() {
 			_ = valSig.Get()
 			track.Repaint()
@@ -77,13 +78,14 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 			})
 		}
 		track.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			curPal := pal.Peek()
 			curVal := clampStep(valSig.Peek(), minV, maxV, step)
 			ratio := float32((curVal - minV) / (maxV - minV))
 			tx, tw, cy := rect.X+theme.Space8, max(float32(1), rect.W-theme.Space16), rect.Y+rect.H/2
-			painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw, H: 4}, p.Line, 2)
-			painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw * ratio, H: 4}, p.Accent, 2)
+			painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw, H: 4}, curPal.Line, 2)
+			painter.Fill(ui.Rect{X: tx, Y: cy - 2, W: tw * ratio, H: 4}, curPal.Accent, 2)
 			cx := tx + tw*ratio
-			form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, p.DarkMix)
+			form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 		})
 	})
 }
@@ -142,7 +144,7 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 			btnLabel = r.labels.Sent
 			ic = icons.Check
 		}
-		action.Button(r.p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:      key,
 			Label:    btnLabel,
 			Icon:     ic,

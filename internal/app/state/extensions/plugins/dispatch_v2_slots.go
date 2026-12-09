@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // CodeBlockContributors 返回全部已启用的围栏代码块贡献者（含内置与外部）。
@@ -117,10 +116,10 @@ func (r *Registry) HasConversationCards(sessionID string) bool {
 }
 
 // BuildConversationCards 依次渲染全部已启用贡献者提供的对话流富卡片，任一渲染成功返回 true。
-func (r *Registry) BuildConversationCards(p theme.Palette, req ConversationCardReq) bool {
+func (r *Registry) BuildConversationCards(req ConversationCardReq) bool {
 	rendered := false
 	for _, cc := range r.ConversationCardContributors() {
-		if cc.BuildConversationCards(p, req) {
+		if cc.BuildConversationCards(req) {
 			rendered = true
 		}
 	}
@@ -133,10 +132,10 @@ func (r *Registry) ComposerSlotContributors() []ComposerSlotContributor {
 }
 
 // BuildComposerItems 依次渲染输入框工具区中的扩展项，任一有内容输出返回 true。
-func (r *Registry) BuildComposerItems(p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildComposerItems(sessionID string) bool {
 	rendered := false
 	for _, cs := range r.ComposerSlotContributors() {
-		if cs.BuildComposerItems(p, sessionID) {
+		if cs.BuildComposerItems(sessionID) {
 			rendered = true
 		}
 	}
@@ -154,10 +153,10 @@ func (r *Registry) HasComposerHint(sessionID string) bool {
 }
 
 // BuildComposerHint 依次渲染输入框提示区中的扩展提示，任一有内容输出返回 true。
-func (r *Registry) BuildComposerHint(p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildComposerHint(sessionID string) bool {
 	rendered := false
 	for _, cs := range r.ComposerSlotContributors() {
-		if cs.BuildComposerHint(p, sessionID) {
+		if cs.BuildComposerHint(sessionID) {
 			rendered = true
 		}
 	}
@@ -180,10 +179,10 @@ func (r *Registry) HasTurnFooter(sessionID string) bool {
 }
 
 // BuildTurnFooter 依次渲染助手回复页脚扩展槽，任一有内容输出返回 true。
-func (r *Registry) BuildTurnFooter(p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildTurnFooter(sessionID string) bool {
 	rendered := false
 	for _, ts := range r.TurnSlotContributors() {
-		if ts.BuildTurnFooter(p, sessionID) {
+		if ts.BuildTurnFooter(sessionID) {
 			rendered = true
 		}
 	}
@@ -191,10 +190,10 @@ func (r *Registry) BuildTurnFooter(p theme.Palette, sessionID string) bool {
 }
 
 // BuildReplyActions 依次渲染助手回复操作条扩展槽，任一有内容输出返回 true。
-func (r *Registry) BuildReplyActions(p theme.Palette, sessionID string) bool {
+func (r *Registry) BuildReplyActions(sessionID string) bool {
 	rendered := false
 	for _, ts := range r.TurnSlotContributors() {
-		if ts.BuildReplyActions(p, sessionID) {
+		if ts.BuildReplyActions(sessionID) {
 			rendered = true
 		}
 	}
@@ -285,9 +284,9 @@ func (r *Registry) SidebarRowStyleContributors() []SidebarRowStyleContributor {
 }
 
 // DecorateSidebarRow 按确定性顺序询问已启用的侧栏行样式贡献者，返回首个 Active=true 的装饰方案。
-func (r *Registry) DecorateSidebarRow(req SidebarRowStyleReq, p theme.Palette, m locales.Messages) SidebarRowDecoration {
+func (r *Registry) DecorateSidebarRow(req SidebarRowStyleReq, m locales.Messages) SidebarRowDecoration {
 	for _, sc := range r.SidebarRowStyleContributors() {
-		if dec := sc.DecorateSidebarRow(req, p, m); dec.Active {
+		if dec := sc.DecorateSidebarRow(req, m); dec.Active {
 			return dec
 		}
 	}

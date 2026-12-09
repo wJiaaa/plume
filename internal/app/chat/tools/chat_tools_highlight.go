@@ -10,7 +10,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
@@ -22,17 +21,26 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func tokenizeShellSpans(cmd, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
-	return codeview.TokenizeShell(cmd, fontFamily, size, ct, p)
+func palInk(pal ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(pal, func(c theme.Palette) s.Color { return c.Ink })
+}
+func palMuted(pal ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(pal, func(c theme.Palette) s.Color { return c.InkMuted })
+}
+func palFaint(pal ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(pal, func(c theme.Palette) s.Color { return c.InkFaint })
+}
+func palIcon(pal ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(pal, func(c theme.Palette) s.Color { return c.Icon })
+}
+func palAccent(pal ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(pal, func(c theme.Palette) s.Color { return c.Accent })
+}
+func palLineSoft(pal ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(pal, func(c theme.Palette) s.Color { return c.LineSoft })
 }
 
-func tokenizeJSONSpans(src, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
-	return codeview.TokenizeJSON(src, fontFamily, size, ct, p)
-}
-
-func isWebToolName(name string) bool {
-	return name == "web_search" || name == "web_fetch"
-}
+func isWebToolName(name string) bool { return name == "web_search" || name == "web_fetch" }
 
 // extractURLsFromText 从工具参数或返回结果中轻量扫描去重的 http(s) URL（上限 limit 条）。
 func extractURLsFromText(text string, limit int) []string {
@@ -125,8 +133,7 @@ func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icon
 	return out
 }
 
-// renderColoredBadge 按 DarkMix 连续插值使用 ui.Image 渲染原色多色官方 SVG（绝不用 ui.Icon 避免单色蒙版糊黑）。
-func renderColoredBadge(b *icons.BrandBadge, size, darkMix float32) {
+func renderColoredBadgeReactive(b *icons.BrandBadge, size float32, pal ui.Reader[theme.Palette]) {
 	if b == nil {
 		return
 	}
@@ -137,37 +144,29 @@ func renderColoredBadge(b *icons.BrandBadge, size, darkMix float32) {
 		return
 	}
 	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Children(func() {
-		if b.Light != nil && darkMix < 0.999 {
-			ui.Image(b.Light).Fit(ui.Contain).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(1-darkMix),
-			)
+		if b.Light != nil {
+			ui.Image(b.Light).Fit(ui.Contain).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(func() float32 { return 1 - pal.Get().DarkMix }))
 		}
-		if b.Dark != nil && darkMix > 0.001 {
-			ui.Image(b.Dark).Fit(ui.Contain).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(darkMix),
-			)
+		if b.Dark != nil {
+			ui.Image(b.Dark).Fit(ui.Contain).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(func() float32 { return pal.Get().DarkMix }))
 		}
 	})
 }
 
-// renderBrandBadgeCluster 渲染工具胶囊内聚合微叠的彩色官方品牌图标组（带底色外环隔离叠层）。
-func renderBrandBadgeCluster(badges []*icons.BrandBadge, chipBg s.Color, darkMix float32) {
+func renderBrandBadgeClusterReactive(badges []*icons.BrandBadge, chipBg func() s.Color, pal ui.Reader[theme.Palette]) {
 	if len(badges) == 0 {
 		return
 	}
 	ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		for idx, b := range badges {
 			attrs := []s.Attr{
-				s.Width(17), s.Height(17), s.Radius(8.5),
-				s.Background(chipBg), s.BorderWidth(1.2), s.BorderColor(chipBg),
-				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Width(17), s.Height(17), s.Radius(8.5), s.BorderWidth(1.2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Dynamic(func() s.Attr { bg := chipBg(); return s.Of(s.Background(bg), s.BorderColor(bg)) }),
 			}
 			if idx > 0 {
 				attrs = append(attrs, s.Margin(0, 0, 0, -4))
 			}
-			ui.Box().Style(attrs...).Children(func() {
-				renderColoredBadge(b, 15, darkMix)
-			})
+			ui.Box().Style(attrs...).Children(func() { renderColoredBadgeReactive(b, 15, pal) })
 		}
 	})
 }
@@ -205,16 +204,17 @@ func codeviewLabelsForLocale(loc string) codeview.Labels {
 	return lb
 }
 
-func renderToolLeadingIcon(ik, toolName string, badge *icons.BrandBadge, p theme.Palette, reduced bool) {
+func renderToolLeadingIcon(ik, toolName string, badge *icons.BrandBadge, reduced bool) {
+	pal := theme.Reader()
 	switch {
 	case ik == "spin":
-		anim.DrawStatusSpinner(12.5, p.Icon, reduced)
+		anim.DrawStatusSpinner(12.5, palIcon(pal), reduced)
 	case ik == "fail":
-		ui.Icon(icons.CircleAlert).Style(s.Width(13.5), s.Height(13.5), s.TextColor(p.Danger), s.NoShrink(true))
+		ui.Icon(icons.CircleAlert).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })), s.NoShrink(true))
 	case strings.HasPrefix(ik, "badge:") && badge != nil:
-		renderColoredBadge(badge, 14, p.DarkMix)
+		renderColoredBadgeReactive(badge, 14, pal)
 	default:
-		ui.Icon(ToolSemanticIcon(toolName)).Style(s.Width(13.5), s.Height(13.5), s.TextColor(p.Icon), s.NoShrink(true))
+		ui.Icon(ToolSemanticIcon(toolName)).Style(s.Width(13.5), s.Height(13.5), s.TextColor(palIcon(pal)), s.NoShrink(true))
 	}
 }
 
@@ -239,22 +239,18 @@ func isRedundantLSPathInput(toolName string, raw json.RawMessage) bool {
 		return false
 	}
 	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil || len(obj) == 0 {
+	if json.Unmarshal(raw, &obj) != nil || len(obj) != 1 {
 		return false
 	}
-	if len(obj) == 1 {
-		_, hasPath := obj["path"]
-		return hasPath
-	}
-	return false
+	_, hasPath := obj["path"]
+	return hasPath
 }
 
 // startTickerSignal 启动周期性计时信号，并在组件卸载时自动停止，避免泄漏定时器。
 func startTickerSignal[T comparable](initVal T, step time.Duration, sample func(now time.Time) (T, time.Duration)) *ui.Signal[T] {
-	c := ui.Current()
-	sig := ui.NewSignal(initVal)
+	c, sig := ui.Current(), ui.NewSignal(initVal)
 	var cancel func()
-	var arm func(wait time.Duration)
+	var arm func(time.Duration)
 	arm = func(wait time.Duration) {
 		if wait <= 0 {
 			return
@@ -317,50 +313,55 @@ func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEnt
 	if tc == nil || !tc.Done {
 		return "", s.Transparent
 	}
+	status, exitCode := "", (*int)(nil)
 	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
-		switch snap.Status {
-		case bgjobs.StatusExited:
-			if snap.ExitCode != nil {
-				return fmt.Sprintf("在后台跑完了（退出码 %d）", *snap.ExitCode), p.Ok
-			}
-			return "在后台跑完了", p.Ok
-		case bgjobs.StatusFailed:
-			if snap.ExitCode != nil {
-				return fmt.Sprintf("在后台失败（退出码 %d）", *snap.ExitCode), p.Danger
-			}
-			return "在后台失败", p.Danger
-		case bgjobs.StatusStopped:
-			return "已停止", p.InkFaint
-		}
+		status, exitCode = string(snap.Status), snap.ExitCode
+	} else if tc.Name == "bash_output" || tc.Name == "bg_delivery" {
+		status = strings.ToLower(strings.TrimSpace(ExtractToolJSONString(tc.Details, "status")))
 	}
-	if tc.Name == "bash_output" || tc.Name == "bg_delivery" {
-		switch strings.ToLower(strings.TrimSpace(ExtractToolJSONString(tc.Details, "status"))) {
-		case "exited":
-			return "在后台跑完了", p.Ok
-		case "failed":
-			return "在后台失败", p.Danger
-		case "stopped":
-			return "已停止", p.InkFaint
+	switch status {
+	case string(bgjobs.StatusExited):
+		if exitCode != nil {
+			return fmt.Sprintf("在后台跑完了（退出码 %d）", *exitCode), p.Ok
 		}
+		return "在后台跑完了", p.Ok
+	case string(bgjobs.StatusFailed):
+		if exitCode != nil {
+			return fmt.Sprintf("在后台失败（退出码 %d）", *exitCode), p.Danger
+		}
+		return "在后台失败", p.Danger
+	case string(bgjobs.StatusStopped):
+		return "已停止", p.InkFaint
 	}
 	return "", s.Transparent
 }
 
-func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, p theme.Palette, reduced bool) {
-	c, startAt := ui.Current(), liveThink.ThinkingStartedAt
-	sample := func(now time.Time) (time.Duration, time.Duration) {
-		if startAt.IsZero() {
-			return 0, 0
+func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, reduced bool) {
+	c, pal, elapsedSig := ui.Current(), theme.Reader(), ui.NewSignal(time.Duration(0))
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
 		}
-		return max(time.Duration(0), now.Sub(startAt)), 250 * time.Millisecond
 	}
-	initDur, wait := sample(c.Now())
-	elapsedSig := startTickerSignal(initDur, wait, sample)
-	wordMemo := ui.NewMemo(func() string { return kit.LiveThinkingWord(elapsedSig.Get()) })
-	ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(p.InkFaint.Alpha(0.45)), s.NoShrink(true))
-	anim.PlumeRollText(paneScopedKey(cp, "grp-think-"+groupKey), wordMemo, wordMemo, 12.5, p.InkFaint, p.Ink, true, reduced)
+	ui.OnCleanup(stop)
+	var arm func(time.Time)
+	arm = func(startAt time.Time) {
+		stop()
+		if startAt.IsZero() {
+			elapsedSig.Set(0)
+			return
+		}
+		elapsedSig.Set(max(time.Duration(0), c.Now().Sub(startAt)))
+		cancel = c.After(250*time.Millisecond, func() { cancel = nil; arm(startAt) })
+	}
+	ui.Watch(func() time.Time { _ = a.Signals.Watch(kit.DomainChat); return liveThink.ThinkingStartedAt }, func(startAt, _ time.Time) { arm(startAt) })
+	wordMemo, faintCol := ui.NewMemo(func() string { return kit.LiveThinkingWord(elapsedSig.Get()) }), palFaint(pal)
+	ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(func() s.Color { return faintCol().Alpha(0.45) }), s.NoShrink(true))
+	anim.PlumeRollText(paneScopedKey(cp, "grp-think-"+groupKey), wordMemo, wordMemo, 12.5, faintCol, palInk(pal), true, reduced)
 	ui.Show(func() bool { return elapsedSig.Get() >= time.Second }, func() {
-		ui.Text(func() string { return kit.FormatElapsed(elapsedSig.Get()) }).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(func() string { return kit.FormatElapsed(elapsedSig.Get()) }).Style(s.FontSize(12), s.TextColor(faintCol), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 	})
 }
 
@@ -373,23 +374,24 @@ func groupBadgeKeyAndSources(calls []*state.ToolCallEntry) (ids string, ws int) 
 		ids = strings.Join(parts, ",")
 	}
 	for _, tc := range calls {
-		if tc.Name == "web_search" || tc.Name == "web_fetch" {
+		if isWebToolName(tc.Name) {
 			return ids, countDistinctWebSources(calls)
 		}
 	}
 	return ids, 0
 }
 
-func (a *view) buildInlineGroupThought(view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool, p theme.Palette) {
+func (a *view) buildInlineGroupThought(view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool) {
+	pal := theme.Reader()
 	attrs := []s.Attr{s.Width(s.Fill), s.Padding(4, 10)}
 	if idx > 0 {
-		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal)))
 	}
 	ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.Id))).Style(attrs...).Children(func() {
 		if a.host.BuildThinkingBlock != nil {
 			prev := a.Overlays.RenderPane
 			a.Overlays.RenderPane = cp
-			a.host.BuildThinkingBlock(view, m, live, p)
+			a.host.BuildThinkingBlock(view, m, live)
 			a.Overlays.RenderPane = prev
 		}
 	})

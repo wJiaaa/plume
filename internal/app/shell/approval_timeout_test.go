@@ -9,10 +9,8 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	deskoverlays "plume/internal/app/desktop/overlays"
-	setdialog "plume/internal/app/settings/dialog"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -81,8 +79,7 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	if mark != sidebarsess.GroupMarkApproval || cnt != 1 {
 		t.Fatalf("分组摘要应优先返回 groupMarkApproval(1)，实际 (%q, %d)", mark, cnt)
 	}
-	p := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.5)
-	entries := deskoverlays.NotificationEntries(&h.app.App, &h.app.desktop.overlays, locales.In("zh-Hans"), p)
+	entries := deskoverlays.NotificationEntries(&h.app.App, &h.app.desktop.overlays, locales.In("zh-Hans"))
 	if len(entries) < 2 || entries[0].SessionID != s1.ID {
 		t.Fatalf("通知菜单应将待批准会话置顶，实际：%+v", entries)
 	}

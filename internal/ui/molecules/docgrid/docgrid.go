@@ -132,7 +132,8 @@ var (
 )
 
 // Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（layout.NativeScroll + ui.For 窗口切片）+ 底部统计条。
-func Build(p theme.Palette, st *State, spec Spec) {
+func Build(st *State, spec Spec) {
+	r := theme.Reader()
 	if st == nil {
 		st = NewState()
 	} else {
@@ -143,7 +144,7 @@ func Build(p theme.Palette, st *State, spec Spec) {
 		if emptyText == "" {
 			emptyText = "No sheets or tables found"
 		}
-		feedback.EmptyState(p, feedback.EmptySpec{
+		feedback.EmptyState(feedback.EmptySpec{
 			Key:      spec.Key + "-empty-all",
 			Icon:     icons.FileSpreadsheet,
 			Title:    emptyText,
@@ -160,44 +161,26 @@ func Build(p theme.Palette, st *State, spec Spec) {
 		return idx
 	})
 
-	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(p.Shell)).Children(func() {
+	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell }))).Children(func() {
 		// 1. 工作表 / 数据库表切换标签栏（保留挂载不随切表重建）
-		buildTabStrip(p, st, spec, activeIdx)
+		buildTabStrip(r, st, spec, activeIdx)
 
 		// 2. 当前激活表的主网格视口与底部统计条
 		ui.DynamicOn(activeIdx.Get, func(tabIdx int) {
 			active := spec.Tables[tabIdx]
 			colWidths := st.resolveColWidths(tabIdx, active)
-			buildGridViewport(p, st, spec, tabIdx, active, colWidths)
-			buildFooterBar(p, spec, active)
+			buildGridViewport(r, st, spec, tabIdx, active, colWidths)
+			buildFooterBar(r, spec, active)
 		})
 	})
 }
 
-func buildTabStrip(p theme.Palette, st *State, spec Spec, activeIdx *ui.Memo[int]) {
-	hoverAnim := theme.HoverAttr(p.Animating)
-	baseTabAttr := s.Of(
-		dgTabBtnBaseStyle,
-		s.Radius(p.RSM),
-		s.Background(s.Transparent),
-		s.BorderColor(s.Transparent),
-		s.TextColor(p.InkMuted),
-		s.FontWeight(theme.WeightRegular),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-		hoverAnim,
-	)
-	selectedTabAttr := s.Of(
-		s.Background(p.Card),
-		s.BorderColor(p.LineSoft),
-		s.TextColor(p.Ink),
-		s.FontWeight(theme.WeightMedium),
-		s.Hover(s.Background(p.Card), s.TextColor(p.Ink)),
-	)
-
+func buildTabStrip(r ui.Reader[theme.Palette], st *State, spec Spec, activeIdx *ui.Memo[int]) {
 	strip := ui.Row().Key(spec.Key+"-tabs-bar").Style(
 		dgTabBarBaseStyle,
-		s.Background(p.Sidebar),
-		s.BorderColor(p.LineSoft),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+		}),
 	)
 	strip.Children(func() {
 		sc := ui.ScrollView().Key(spec.Key + "-tabs-scroll").Scrollbars(false).TrackScroll(st.TabScroll).Style(dgTabScrollStyle)
@@ -213,9 +196,27 @@ func buildTabStrip(p theme.Palette, st *State, spec Spec, activeIdx *ui.Memo[int
 					if tbl.Kind == "table" || tbl.Kind == "view" {
 						ic = icons.Database
 					}
+					isActive := func() bool { return activeIdx.Get() == i }
 					btn := ui.ButtonBase().Key(fmt.Sprintf("%s-tab-%d", spec.Key, i)).Style(
-						baseTabAttr,
-						s.When(func() bool { return activeIdx.Get() == i }, selectedTabAttr),
+						dgTabBtnBaseStyle,
+						s.Background(s.Transparent),
+						s.BorderColor(s.Transparent),
+						s.FontWeight(theme.WeightRegular),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RSM),
+								s.TextColor(cur.InkMuted),
+								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+								theme.HoverAttr(cur.Animating),
+								s.When(isActive,
+									s.Background(cur.Card),
+									s.BorderColor(cur.LineSoft),
+									s.TextColor(cur.Ink),
+									s.FontWeight(theme.WeightMedium),
+									s.Hover(s.Background(cur.Card), s.TextColor(cur.Ink)),
+								),
+							)
+						}),
 					).Label(label).OnClick(func() {
 						st.SetActiveTab(i)
 					})
@@ -231,7 +232,7 @@ func buildTabStrip(p theme.Palette, st *State, spec Spec, activeIdx *ui.Memo[int
 	})
 }
 
-func buildFooterBar(p theme.Palette, spec Spec, tbl TableData) {
+func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 	shownRows := len(tbl.Rows)
 	totalRows := max(tbl.TotalRows, shownRows)
 	var countLabel string
@@ -263,19 +264,22 @@ func buildFooterBar(p theme.Palette, spec Spec, tbl TableData) {
 		}
 	}
 
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(spec.Key+"-footer").Style(
 		dgFooterBaseStyle,
-		s.Background(p.Sidebar),
-		s.BorderColor(p.LineSoft),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
-		ui.Text(countLabel).Style(dgFooterCountStyle, s.TextColor(p.InkMuted))
+		ui.Text(countLabel).Style(dgFooterCountStyle, s.TextColor(inkMuted))
 		for _, note := range notes {
-			ui.Text("·").Style(dgFooterDotStyle, s.TextColor(p.InkFaint))
-			ui.Text(note).Style(dgFooterNoteStyle, s.TextColor(p.InkFaint))
+			ui.Text("·").Style(dgFooterDotStyle, s.TextColor(inkFaint))
+			ui.Text(note).Style(dgFooterNoteStyle, s.TextColor(inkFaint))
 		}
 		ui.Spacer()
 		if spec.Labels.ReadOnlyBadge != "" {
-			ui.Text(spec.Labels.ReadOnlyBadge).Style(dgFooterBadgeStyle, s.TextColor(p.InkFaint))
+			ui.Text(spec.Labels.ReadOnlyBadge).Style(dgFooterBadgeStyle, s.TextColor(inkFaint))
 		}
 	})
 }

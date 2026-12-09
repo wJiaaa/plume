@@ -196,24 +196,28 @@ func (p *Plugin) revealCardImageInFileManager(rec domain.Record) {
 	mygo.Shell.ShowItemInFolder(full)
 }
 
-func buildCardHoverActionBar(pal theme.Palette, m locales.Messages, rec domain.Record, reduced bool, onEdit, onDownload func()) {
+func buildCardHoverActionBar(m locales.Messages, rec domain.Record, reduced bool, onEdit, onDownload func()) {
+	c := ui.Current()
+	r := theme.Reader()
 	ui.Row().Key("imggen-hover-acts-"+rec.ID).Style(
 		s.Position(s.Absolute), s.Left(10), s.Right(10), s.Bottom(10),
 		s.Align(s.End), s.Justify(s.SpaceBetween),
 	).PassThrough(true).Children(func() {
+		editLbl := func() string { return liveMessages(c, m).ImgGenEditBtn() }
 		editBtn := ui.ButtonBase().Key("imggen-h-edit-"+rec.ID).Group().
-			Label(m.ImgGenEditBtn()).
+			Label(editLbl).
 			Style(
-				s.Height(32), s.Padding(0, 12), s.Radius(pal.RBtn),
+				s.Height(32), s.Padding(0, 12),
 				s.Align(s.Center), s.Cursor(s.CursorPointer),
 				s.Background(s.RGBA(0, 0, 0, 0.42)),
 				s.Hover(s.Background(s.RGBA(0, 0, 0, 0.58))),
-				theme.HoverAttr(pal.Animating),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }),
+				theme.HoverOf(r),
 			)
 		editBtn.Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				action.AnimatedIconGroup("imggen-h-edit-ic-"+rec.ID, icons.Pencil, 14, s.RGBA(255, 255, 255, 0.96), reduced)
-				ui.Text(m.ImgGenEditBtn()).Style(
+				ui.Text(editLbl).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
 					s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.SingleLine(true),
 				)
@@ -221,18 +225,77 @@ func buildCardHoverActionBar(pal theme.Palette, m locales.Messages, rec domain.R
 		})
 		editBtn.OnClick(onEdit)
 
+		dlLbl := func() string { return liveMessages(c, m).ImgGenDownloadBtn() }
 		dlBtn := ui.ButtonBase().Key("imggen-h-dl-"+rec.ID).Group().
-			Label(m.ImgGenDownloadBtn()).Tooltip(m.ImgGenDownloadBtn()).
+			Label(dlLbl).Tooltip(dlLbl).
 			Style(
-				s.Width(32), s.Height(32), s.Radius(pal.RBtn),
+				s.Width(32), s.Height(32),
 				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 				s.Background(s.RGBA(0, 0, 0, 0.42)),
 				s.Hover(s.Background(s.RGBA(0, 0, 0, 0.58))),
-				theme.HoverAttr(pal.Animating),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }),
+				theme.HoverOf(r),
 			)
 		dlBtn.Children(func() {
 			action.AnimatedIconGroup("imggen-h-dl-ic-"+rec.ID, icons.Download, 15, s.RGBA(255, 255, 255, 0.96), reduced)
 		})
 		dlBtn.OnClick(onDownload)
 	})
+}
+
+func (p *Plugin) checkCardFlash(now time.Time, callID string, recs []domain.Record) (flashing, needScroll bool) {
+	if p.flashUntil.IsZero() || now.After(p.flashUntil) {
+		return false, false
+	}
+	matched := p.flashCallID != "" && callID == p.flashCallID
+	if !matched && p.flashMedia != "" {
+		for _, r := range recs {
+			if r.MediaPath == p.flashMedia {
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		return false, false
+	}
+	if p.scrolledCall != callID {
+		p.scrolledCall = callID
+		needScroll = true
+	}
+	return true, needScroll
+}
+
+func (p *Plugin) galleryTargetSessionExists(sid string) bool {
+	if sid == "" {
+		return false
+	}
+	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil && len(p.app.Sessions) > 0 {
+		if _, ok := p.app.FindSession(sid); ok {
+			return true
+		}
+		if p.app.Views != nil {
+			if _, ok := p.app.Views[sid]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func galleryMediaMIME(mediaPath, hint string) string {
+	if h := strings.TrimSpace(hint); h != "" {
+		return h
+	}
+	switch strings.ToLower(filepath.Ext(mediaPath)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	default:
+		return "image/png"
+	}
 }

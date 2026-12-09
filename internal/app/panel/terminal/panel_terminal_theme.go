@@ -4,6 +4,7 @@ package terminal
 import (
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -91,19 +92,25 @@ func mixTerminalThemeFor(bg, fg s.Color, darkMix float32) *terminal.Theme {
 	return &out
 }
 
-func (a *view) syncTerminalAppearance(tab *state.PanelTab, p theme.Palette) {
+func (a *view) syncTerminalAppearance(tab *state.PanelTab, pal ui.Reader[theme.Palette]) {
 	if tab == nil || tab.Term == nil {
 		return
 	}
+	var cur theme.Palette
+	if pal != nil {
+		cur = pal.Peek()
+	} else {
+		cur = theme.Peek()
+	}
 	// 终端配色必须调用 SetTheme(th, th)（UseTheme 仅对无 View 服务端终端生效），
 	// 并按 (darkMix, shell, ink) 缓存同步：兼顾明暗过渡、自定义基底色与换肤工坊皮肤。
-	targetMix := kit.QuantizedDarkMix(p.DarkMix)
-	if !tab.TermDarkMixSet || tab.TermDarkMix != targetMix || tab.TermThemeBg != p.Shell || tab.TermThemeFg != p.Ink {
+	targetMix := kit.QuantizedDarkMix(cur.DarkMix)
+	if !tab.TermDarkMixSet || tab.TermDarkMix != targetMix || tab.TermThemeBg != cur.Shell || tab.TermThemeFg != cur.Ink {
 		tab.TermDarkMix = targetMix
-		tab.TermThemeBg = p.Shell
-		tab.TermThemeFg = p.Ink
+		tab.TermThemeBg = cur.Shell
+		tab.TermThemeFg = cur.Ink
 		tab.TermDarkMixSet = true
-		th := mixTerminalThemeFor(p.Shell, p.Ink, targetMix)
+		th := mixTerminalThemeFor(cur.Shell, cur.Ink, targetMix)
 		tab.Term.SetTheme(th, th)
 	}
 	wantFontFamily := a.ResolvedCodeFont()

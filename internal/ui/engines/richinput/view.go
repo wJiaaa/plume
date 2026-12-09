@@ -24,6 +24,7 @@ const (
 type Options struct {
 	Key               string
 	Label             string
+	LabelFunc         func() string // 可选响应式无障碍标签（优先于 Label，随语言切换零重建更新）
 	Placeholder       string
 	PlaceholderFunc   func() string // 可选响应式占位文案（优先于 Placeholder，按列宽与运行态实时切换）
 	FontSize          float32
@@ -52,6 +53,7 @@ type Options struct {
 	Menu              func(m *ui.Menu)
 	GhostSuggestion   func() string // 可选响应式幽灵建议文案
 	GhostHint         string
+	GhostHintFunc     func() string // 可选响应式幽灵提示文案（优先于 GhostHint）
 	OnAcceptGhost     func(suggestion string)
 }
 
@@ -62,7 +64,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		st = &State{}
 	}
 	if pal == nil {
-		pal = ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+		pal = theme.Reader()
 	}
 	fontSize := opts.FontSize
 	if fontSize <= 0 {
@@ -234,7 +236,12 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		menuFn(m)
 	}
 
-	rtTheme := ComposerTheme(initPal, fontSize, resolvedCodeFont, opts.CodeFontSize)
+	var rtTheme *richtext.Theme
+	if theme.IsBound() {
+		rtTheme = LiveComposerTheme(fontSize, resolvedCodeFont, opts.CodeFontSize)
+	} else {
+		rtTheme = ComposerTheme(initPal, fontSize, resolvedCodeFont, opts.CodeFontSize)
+	}
 	if useEditorPadX {
 		rtTheme.Padding = [2]float32{padX, editorMinPadY}
 	}
@@ -243,13 +250,13 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		effectivePlaceholder = ""
 	}
 
+	type spansVerKey struct{ tokens, chips, stChips, hover, theme int }
+	var lastSpansKey spansVerKey
+	spansMonVer := 0
+
 	editorOpts := richtext.EditorOptions{
-		Label:       opts.Label,
-		Placeholder: effectivePlaceholder,
-		FontSize:    fontSize,
-		LineHeight:  lineHeight,
-		Theme:       rtTheme,
-		Menu:        resolvedMenu,
+		Label: opts.Label, Placeholder: effectivePlaceholder, FontSize: fontSize, LineHeight: lineHeight,
+		Theme: rtTheme, Menu: resolvedMenu,
 		OnChange: func() {
 			_ = TryConvertInlineLink(doc)
 			syncDocToValue()
@@ -272,10 +279,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 				}
 				return
 			}
-			if (modsDown|modsUp)&ui.Cmd == 0 {
-				return
-			}
-			if isAllowedLinkURL(url) {
+			if (modsDown|modsUp)&ui.Cmd != 0 && isAllowedLinkURL(url) {
 				c.OpenURL(url)
 			}
 		},
@@ -283,7 +287,12 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			return styleEditorSpans(c, doc, composingSig, initPal, pal.Peek(), resolvedCodeFont, opts.TokenMatcher, paraIndex, pStyle, spans)
 		},
 		SpansVersion: func() int {
-			return opts.tokensVersion() ^ (opts.chipsVersion() << 11) ^ (st.chipsVersion() << 3) ^ (hoverChipRev.Get() << 7) ^ (themeRev.Get() << 15)
+			cur := spansVerKey{opts.tokensVersion(), opts.chipsVersion(), st.chipsVersion(), hoverChipRev.Get(), themeRev.Get()}
+			if cur != lastSpansKey {
+				lastSpansKey = cur
+				spansMonVer++
+			}
+			return spansMonVer
 		},
 	}
 
@@ -300,6 +309,9 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 					s.Width(s.Fill),
 					s.Height(func() s.Length { return s.Px(heightSig.Get()) }),
 				)
+			}
+			if opts.LabelFunc != nil {
+				ed.Label(opts.LabelFunc)
 			}
 			if opts.AutoFocus {
 				ed.AutoFocus()
@@ -359,12 +371,15 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		})
 	}
 	if opts.Chips != nil || opts.ChipsVersion != nil {
+		type chipsSyncKey struct {
+			ver, count, availW int
+		}
 		wrapSize := wrap.Size()
-		ui.Watch(func() int {
-			_ = wrapSize.Get()
+		ui.Watch(func() chipsSyncKey {
+			w := int(math.Round(float64(wrapSize.Get().Width)))
 			chips := opts.chips()
-			return opts.chipsVersion() ^ len(chips)
-		}, func(_, _ int) {
+			return chipsSyncKey{ver: opts.chipsVersion(), count: len(chips), availW: w}
+		}, func(_, _ chipsSyncKey) {
 			chips := ui.Untrack(opts.chips)
 			if len(chips) > 0 {
 				var out string

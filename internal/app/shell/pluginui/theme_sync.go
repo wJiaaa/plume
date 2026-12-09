@@ -92,10 +92,11 @@ func (m *Manager) ResolveThemeCSS(_, _ string) string {
 }
 
 // SyncTheme 计算最新色板 CSS 指纹；仅当指纹实际变化时向全部活跃插件 WebView 推送主题刷新脚本，零无谓重刷。
-func (m *Manager) SyncTheme(p theme.Palette) {
+func (m *Manager) SyncTheme() {
 	if m == nil {
 		return
 	}
+	p := theme.Peek()
 	css := BuildPaletteCSS(p)
 	hash := hashThemeCSS(css)
 	bgColor := strings.ToLower(theme.ColorToHex(p.Shell))

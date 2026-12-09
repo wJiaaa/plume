@@ -105,11 +105,10 @@ func (p *Plugin) InterceptClosePanelTab(tabID int, kind string, confirmClose fun
 }
 
 // BuildPanelTabOverlay 在全局浮层阶段绘制挂起的侧边聊天关闭确认框（即使关闭的是后台标签也能正常呈现）。
-func (p *Plugin) BuildPanelTabOverlay(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildPanelTabOverlay(m locales.Messages) {
 	if !p.enabled.Load() {
 		return
 	}
-	tr := msgFor(m)
 	revSig := p.mountUISignal()
 	ui.DynamicOn(func() *closeTabConfirmState {
 		_ = revSig.Get()
@@ -124,7 +123,7 @@ func (p *Plugin) BuildPanelTabOverlay(pal theme.Palette, m locales.Messages) {
 		if st == nil {
 			return
 		}
-		p.buildCloseConfirmDialog(pal, tr, st)
+		p.buildCloseConfirmDialog(m, st)
 	})
 }
 
@@ -156,10 +155,11 @@ func (p *Plugin) PanelConsumesEscape(tabID int, kind string) bool {
 }
 
 // BuildPanelBody 渲染单个顶层侧边聊天面板标签的正文：直接承载居中 PanelEmpty 空态、消息流、轻量化 TaskStrip 与子会话输入框（无嵌套次级标签栏）。
-func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *Plugin) BuildPanelBody(m locales.Messages, req stateplugins.PanelBodyReq) {
 	if !p.enabled.Load() || p.app == nil {
 		return
 	}
+	r := theme.Reader()
 	_ = p.mountUISignal()
 	tr := msgFor(m)
 	paneID := sideChatPaneID(req.TabID)
@@ -176,7 +176,8 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 
 	claimVisible := req.Shown || req.Popout
 	root := ui.Column().Key(fmt.Sprintf("sidechat-body-%d", req.TabID)).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip),
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })), s.Overflow(s.Clip),
 	)
 	root.Children(func() {
 		if sideID == "" {
@@ -184,51 +185,52 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 			return
 		}
 		p.ensureSessionView(sideID)
-		p.childPane.Build(p.app, pal, childchat.Options{
+		p.childPane.Build(p.app, childchat.Options{
 			PaneID:         paneID,
 			SessionID:      sideID,
 			Width:          req.PanelW,
 			Popout:         req.Popout,
 			Placeholder:    tr.ComposerPlaceholder(),
 			ClaimApprovals: claimVisible,
-			EmptySlot: func(ep theme.Palette) {
-				buildSideChatEmptyState(ep, tr)
+			EmptySlot: func() {
+				buildSideChatEmptyState(m)
 			},
-			AboveComposerSlot: func(sp theme.Palette) {
-				p.buildTaskStrip(sp, tr, parentID, sideID)
+			AboveComposerSlot: func() {
+				p.buildTaskStrip(m, parentID, sideID)
 			},
 		})
 	})
 }
 
 // buildSideChatEmptyState 复用 kit.PanelPlaceholder 绘制对齐 Electron PanelEmpty 的居中空态。
-func buildSideChatEmptyState(pal theme.Palette, tr sideMessages) {
-	kit.PanelPlaceholder(pal, kit.PlaceholderSpec{
+func buildSideChatEmptyState(m locales.Messages) {
+	tr := msgFor(m)
+	kit.PanelPlaceholder(kit.PlaceholderSpec{
 		Key:       "sidechat-empty-state",
 		Icon:      icons.MessagesSquare,
 		IconSize:  30,
-		IconColor: pal.InkFaint,
 		Title:     tr.PanelTitle(),
 		Subtitle:  tr.EmptySubtitle(),
-		SubColor:  pal.InkMuted,
 		SubSize:   theme.FontLabel,
 		Gap:       theme.Space8,
 		PadBottom: 24,
 	})
 }
 
-func (p *Plugin) buildCloseConfirmDialog(pal theme.Palette, tr sideMessages, st *closeTabConfirmState) {
+func (p *Plugin) buildCloseConfirmDialog(m locales.Messages, st *closeTabConfirmState) {
 	if st == nil {
 		return
 	}
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+	r := theme.Reader()
+	readTr := readSideMessages(currentUIContext(), m)
+	tr := ui.Untrack(readTr)
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	dontAskSig := ui.NewSignal(st.DontAsk)
-	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		DialogKey:    "sidechat-close-confirm",
 		Title:        tr.CloseConfirmTitle(),
 		Detail:       tr.CloseConfirmDetail(),
 		Icon:         icons.Trash2,
-		IconColor:    pal.Danger,
 		Width:        380,
 		CancelKey:    "sidechat-close-cancel",
 		CancelLabel:  tr.Cancel(),
@@ -247,14 +249,18 @@ func (p *Plugin) buildCloseConfirmDialog(pal theme.Palette, tr sideMessages, st 
 			).Children(func() {
 				lblBtn := ui.ButtonBase().Key("sidechat-close-dontask-lbl").Style(
 					s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Cursor(s.CursorPointer),
-				).Label(tr.CloseConfirmDontAsk())
+				).Label(func() string { return readTr().CloseConfirmDontAsk() })
 				lblBtn.Children(func() {
 					ui.Row().Style(s.Width(s.Fill)).Children(func() {
-						ui.Text(tr.CloseConfirmDontAsk()).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted))
+						ui.Text(func() string { return readTr().CloseConfirmDontAsk() }).Style(
+							s.FontSize(theme.FontSmall),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						)
 					})
 				})
 				lblBtn.OnClick(func() { toggleDontAsk(!dontAskSig.Peek()) })
-				form.Switch(pal, "sidechat-close-dontask-sw", tr.CloseConfirmDontAsk()+" switch", dontAskSig, reduced, toggleDontAsk)
+				sw := form.Switch("sidechat-close-dontask-sw", tr.CloseConfirmDontAsk()+" switch", dontAskSig, appReduced, toggleDontAsk)
+				sw.Label(func() string { return readTr().CloseConfirmDontAsk() + " switch" })
 			})
 		},
 		OnCancel: func() {

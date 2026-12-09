@@ -36,7 +36,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		openPreviewTabs(t, h, "motion.go")
 		h.settle()
 
-		normalPanelW := h.app.Panels.PanelRect.W
+		normalPanelW := h.panelRect().W
 		normalChatW := h.app.ActivePane().PaneRect.W
 		fullBtn, ok := h.tester.Find("全屏")
 		if !ok {
@@ -62,14 +62,14 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			if step > 0 {
 				h.tester.Frame()
 			}
-			expandWidths = append(expandWidths, h.app.Panels.PanelRect.W)
+			expandWidths = append(expandWidths, h.panelRect().W)
 			if btn, ok := h.tester.Find("退出全屏"); ok {
 				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 1.5 {
 					t.Fatalf("展开动画第 %d 帧右上角按钮横向漂移：got=%.1f want=%.1f", step, btn.X, normalFullBtnX)
 				}
 			}
-			if h.app.Panels.PanelRect.W < normalPanelW-1.5 {
-				t.Fatalf("展开动画第 %d 帧面板宽度不应缩窄到常规宽以下：got=%.1f base=%.1f", step, h.app.Panels.PanelRect.W, normalPanelW)
+			if h.panelRect().W < normalPanelW-1.5 {
+				t.Fatalf("展开动画第 %d 帧面板宽度不应缩窄到常规宽以下：got=%.1f base=%.1f", step, h.panelRect().W, normalPanelW)
 			}
 			// 展开覆盖期间主聊天列保持原定宽裁剪，不被挤压成极窄条。
 			if h.tester.HasText("检查展开动画") {
@@ -79,7 +79,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			}
 		}
 		h.settle()
-		fullPanelW := h.app.Panels.PanelRect.W
+		fullPanelW := h.panelRect().W
 		if fullPanelW < normalPanelW+300 {
 			t.Fatalf("全屏落位后面板宽度应明显增大：normal=%.1f full=%.1f", normalPanelW, fullPanelW)
 		}
@@ -109,7 +109,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			if step > 0 {
 				h.tester.Frame()
 			}
-			restoreWidths = append(restoreWidths, h.app.Panels.PanelRect.W)
+			restoreWidths = append(restoreWidths, h.panelRect().W)
 			if btn, ok := h.tester.Find("全屏"); ok {
 				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 1.5 {
 					t.Fatalf("还原动画第 %d 帧右上角按钮横向漂移：got=%.1f want=%.1f", step, btn.X, normalFullBtnX)
@@ -122,8 +122,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			}
 		}
 		h.settle()
-		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - normalPanelW)); diff > 1.5 {
-			t.Fatalf("退出全屏落位后应恢复原面板宽度：got=%.1f want=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
+		if diff := math.Abs(float64(h.panelRect().W - normalPanelW)); diff > 1.5 {
+			t.Fatalf("退出全屏落位后应恢复原面板宽度：got=%.1f want=%.1f", h.panelRect().W, normalPanelW)
 		}
 		if !h.tester.HasText("检查展开动画") {
 			t.Fatal("退出全屏落位后应恢复主聊天正文")
@@ -181,7 +181,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		for range 5 {
 			h.tester.Frame()
 		}
-		midW := h.app.Panels.PanelRect.W
+		midW := h.panelRect().W
 		if midW <= normalPanelW+15 || midW >= normalPanelW+500 {
 			t.Fatalf("展开中途宽度应处于起点与全屏之间：mid=%.1f normal=%.1f", midW, normalPanelW)
 		}
@@ -192,8 +192,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if h.app.Panels.PanelHeader.Maximized {
 			t.Fatal("中途反向后 Maximized 应为 false")
 		}
-		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - normalPanelW)); diff > 1.5 {
-			t.Fatalf("中途反向落位后应回到原宽度：got=%.1f want=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
+		if diff := math.Abs(float64(h.panelRect().W - normalPanelW)); diff > 1.5 {
+			t.Fatalf("中途反向落位后应回到原宽度：got=%.1f want=%.1f", h.panelRect().W, normalPanelW)
 		}
 		if h.tester.FrameRequested() {
 			t.Fatal("中途反向落位后不应残留 FramePending")
@@ -206,18 +206,18 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			t.Fatalf("点击全屏失败：%v", err)
 		}
 		h.settle()
-		fullW := h.app.Panels.PanelRect.W
+		fullW := h.panelRect().W
 		if err := h.tester.Click("收起面板"); err != nil {
 			t.Fatalf("全屏态点击收起面板失败：%v", err)
 		}
 		// 首帧应从全屏宽平滑起步，不直接瞬缩回常规分栏宽。
-		if firstW := h.app.Panels.PanelRect.W; firstW < fullW-40 {
+		if firstW := h.panelRect().W; firstW < fullW-40 {
 			t.Fatalf("全屏态收起面板首帧不应瞬缩回常规宽：first=%.1f full=%.1f normal=%.1f", firstW, fullW, normalPanelW)
 		}
 		sawMid := false
 		for range 24 {
 			h.tester.Frame()
-			if w := h.app.Panels.PanelRect.W; w > 20 && w < fullW-20 {
+			if w := h.panelRect().W; w > 20 && w < fullW-20 {
 				sawMid = true
 			}
 		}
@@ -225,8 +225,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			t.Fatal("全屏态收起面板期间应观察到平滑收缩中间帧")
 		}
 		h.settle()
-		if h.app.Panels.PanelOpen || h.app.Panels.PanelHeader.Maximized || h.app.Panels.PanelRect.W > 1 {
-			t.Fatalf("全屏态收起面板落位异常：open=%v max=%v rect=%+v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized, h.app.Panels.PanelRect)
+		if h.app.Panels.PanelOpen || h.app.Panels.PanelHeader.Maximized || h.panelRect().W > 1 {
+			t.Fatalf("全屏态收起面板落位异常：open=%v max=%v rect=%+v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized, h.panelRect())
 		}
 	})
 
@@ -236,8 +236,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h.tester.Frame()
 		h.tester.Frame()
 		h.tester.Frame()
-		if h.app.Panels.PanelRect.W < normalPanelW+300 {
-			t.Fatalf("开启减少动态效果时全屏应 0ms 立即到位：got=%.1f normal=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
+		if h.panelRect().W < normalPanelW+300 {
+			t.Fatalf("开启减少动态效果时全屏应 0ms 立即到位：got=%.1f normal=%.1f", h.panelRect().W, normalPanelW)
 		}
 		if h.tester.FrameRequested() {
 			t.Fatal("开启减少动态效果全屏到位后不应残留动画帧")
@@ -246,8 +246,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h.tester.Frame()
 		h.tester.Frame()
 		h.tester.Frame()
-		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - normalPanelW)); diff > 1.5 {
-			t.Fatalf("开启减少动态效果时退出全屏应 0ms 立即恢复原宽：got=%.1f want=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
+		if diff := math.Abs(float64(h.panelRect().W - normalPanelW)); diff > 1.5 {
+			t.Fatalf("开启减少动态效果时退出全屏应 0ms 立即恢复原宽：got=%.1f want=%.1f", h.panelRect().W, normalPanelW)
 		}
 		if h.tester.FrameRequested() {
 			t.Fatal("开启减少动态效果退出全屏后不应残留动画帧")
@@ -270,7 +270,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			t.Fatalf("打开窄窗面板失败：%v", err)
 		}
 		h.settle()
-		normalH := h.app.Panels.PanelRect.H
+		normalH := h.panelRect().H
 		if normalH < 150 {
 			t.Fatalf("前置条件失败：窄窗底部面板高度异常 %.1f", normalH)
 		}
@@ -284,14 +284,14 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 				h.tester.Advance(16 * time.Millisecond)
 			}
 			h.tester.Frame()
-			pr := h.app.Panels.PanelRect
+			pr := h.panelRect()
 			expandHeights = append(expandHeights, pr.H)
 			if pr.W > 0 && pr.W < chatBefore.W-4 {
 				t.Fatalf("窄窗全屏展开第 %d 帧面板不应缩窄为右侧列宽：got=%.1f want>=%.1f", step, pr.W, chatBefore.W-4)
 			}
 		}
 		h.settle()
-		fullH := h.app.Panels.PanelRect.H
+		fullH := h.panelRect().H
 		if fullH < normalH+200 {
 			t.Fatalf("窄窗全屏落位后面板高度应明显增大：normal=%.1f full=%.1f", normalH, fullH)
 		}
@@ -315,15 +315,15 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 				h.tester.Advance(16 * time.Millisecond)
 			}
 			h.tester.Frame()
-			pr := h.app.Panels.PanelRect
+			pr := h.panelRect()
 			restoreHeights = append(restoreHeights, pr.H)
 			if pr.W > 0 && pr.W < chatBefore.W-4 {
 				t.Fatalf("窄窗退出全屏第 %d 帧面板不应缩窄为右侧列宽：got=%.1f want>=%.1f", step, pr.W, chatBefore.W-4)
 			}
 		}
 		h.settle()
-		if diff := math.Abs(float64(h.app.Panels.PanelRect.H - normalH)); diff > 2 {
-			t.Fatalf("窄窗退出全屏落位后应恢复底部面板原高度：got=%.1f want=%.1f", h.app.Panels.PanelRect.H, normalH)
+		if diff := math.Abs(float64(h.panelRect().H - normalH)); diff > 2 {
+			t.Fatalf("窄窗退出全屏落位后应恢复底部面板原高度：got=%.1f want=%.1f", h.panelRect().H, normalH)
 		}
 		midDown := map[int]bool{}
 		for _, hh := range restoreHeights {
@@ -365,7 +365,7 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 		t.Fatalf("应登记 1 个可见侧边聊天子窗格，got=%d", len(h.app.Composer.VisibleChildPanes))
 	}
 	sidePane := h.app.Composer.VisibleChildPanes[0]
-	normalPanelW := h.app.Panels.PanelRect.W
+	normalPanelW := h.panelRect().W
 	wantPanelRight := float32(1440) - kit.CardInset - 1
 	sendLabel := locales.In("zh-Hans").CommonSend()
 
@@ -390,7 +390,7 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 
 	assertFrameInvariants := func(phase string, step int) {
 		t.Helper()
-		pr := h.app.Panels.PanelRect
+		pr := h.panelRect()
 		if pr.W <= 0 {
 			return
 		}
@@ -446,7 +446,7 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	assertFrameInvariants("展开落位", 99)
 
 	// 展开落位后（1440px 窗口，面板宽约 1139px）：输入框应按 ChatMaxWidth(864px) 居中，不拉满整行。
-	fullPR := h.app.Panels.PanelRect
+	fullPR := h.panelRect()
 	if fullPR.W < 1050 {
 		t.Fatalf("1440px 窗口展开后侧边面板应宽于 1050px，实际=%+v", fullPR)
 	}
@@ -484,8 +484,8 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	}
 	h.settle()
 	assertFrameInvariants("还原落位", 99)
-	if diff := math.Abs(float64(h.app.Panels.PanelRect.W - normalPanelW)); diff > 2 {
-		t.Fatalf("还原落位后面板应回到初始分栏宽：got=%.1f want=%.1f", h.app.Panels.PanelRect.W, normalPanelW)
+	if diff := math.Abs(float64(h.panelRect().W - normalPanelW)); diff > 2 {
+		t.Fatalf("还原落位后面板应回到初始分栏宽：got=%.1f want=%.1f", h.panelRect().W, normalPanelW)
 	}
 }
 
@@ -511,7 +511,7 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 
 	panelframe.SetPanelMaximized(&h.app.App, true)
 	h.settle()
-	fullPR := h.app.Panels.PanelRect
+	fullPR := h.panelRect()
 	if fullPR.W < 1050 {
 		t.Fatalf("全屏展开后面板应宽于 1050px，实际=%+v", fullPR)
 	}
@@ -546,7 +546,7 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 	openPreviewTabs(t, h, "main.go")
 	h.settle()
 
-	openPanelW := h.app.Panels.PanelRect.W
+	openPanelW := h.panelRect().W
 	openChatW := h.app.ActivePane().PaneRect.W
 	if openPanelW < 300 || openChatW < 400 {
 		t.Fatalf("前置条件失败：panelW=%.1f chatW=%.1f", openPanelW, openChatW)
@@ -559,13 +559,13 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 				h.tester.Advance(16 * time.Millisecond)
 			}
 			h.tester.Frame()
-			if diff := math.Abs(float64(h.app.Panels.PanelRect.W - openPanelW)); diff > 1.5 {
-				t.Fatalf("%s 第 %d 帧右侧面板宽度发生跳变：got=%.1f want=%.1f", phase, step, h.app.Panels.PanelRect.W, openPanelW)
+			if diff := math.Abs(float64(h.panelRect().W - openPanelW)); diff > 1.5 {
+				t.Fatalf("%s 第 %d 帧右侧面板宽度发生跳变：got=%.1f want=%.1f", phase, step, h.panelRect().W, openPanelW)
 			}
 		}
 		h.settle()
-		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - openPanelW)); diff > 1.5 {
-			t.Fatalf("%s 落位后右侧面板宽度变化：got=%.1f want=%.1f", phase, h.app.Panels.PanelRect.W, openPanelW)
+		if diff := math.Abs(float64(h.panelRect().W - openPanelW)); diff > 1.5 {
+			t.Fatalf("%s 落位后右侧面板宽度变化：got=%.1f want=%.1f", phase, h.panelRect().W, openPanelW)
 		}
 	}
 

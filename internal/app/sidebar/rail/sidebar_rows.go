@@ -1,4 +1,4 @@
-// sidebar_rows.go 渲染侧栏会话树节点、活动状态点、1.0 拖拽排序绑定与单条会话行。
+// sidebar_rows.go 渲染侧栏会话树节点、活动状态点、1.0 拖拽排序绑定（SessEls 活体元素）与单条会话行。
 package rail
 
 import (
@@ -19,13 +19,14 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func sessionDropLine(key string, accent s.Color) {
-	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
+func sessionDropLine(key string, r ui.Reader[theme.Palette]) {
+	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })))
 }
 
 // buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
-func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {
-	canDrag, reduced := draggable && projectID != "" && len(nodes) > 1, a.ReduceMotion() || p.Reduced
+func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
+	r := theme.Reader()
+	canDrag, reduced := draggable && projectID != "" && len(nodes) > 1, a.ReduceMotion() || r.Peek().Reduced
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		for idx, node := range nodes {
 			n, i := node, idx
@@ -34,21 +35,11 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 					_ = a.Signals.Watch(kit.DomainSidebar)
 					d := a.SessionList.SessDrag
 					return d.Started && d.ProjectID == projectID && d.To == i && d.From > i
-				}, func() { sessionDropLine(keyPrefix+"drop-before-"+n.Summary.ID, p.Accent) })
+				}, func() { sessionDropLine(keyPrefix+"drop-before-"+n.Summary.ID, r) })
 			}
 			nodeWrap := ui.Column().Key(keyPrefix + "node-" + n.Summary.ID).Style(s.Width(s.Fill))
-			if canDrag {
-				nodeWrap.Draw(func(_ *ui.Painter, r ui.Rect) {
-					if r.H > 0 {
-						if a.SessionList.SessRects == nil {
-							a.SessionList.SessRects = map[string]ui.Rect{}
-						}
-						a.SessionList.SessRects[projectID+":"+n.Summary.ID] = r
-					}
-				})
-			}
 			nodeWrap.Children(func() {
-				a.sessionRow(keyPrefix, n.Summary, now, p, sessionRowOpts{children: n.Children, projectID: projectID, dragIndex: i, canDrag: canDrag, rootIDs: rootIDs})
+				a.sessionRow(keyPrefix, n.Summary, now, sessionRowOpts{children: n.Children, projectID: projectID, dragIndex: i, canDrag: canDrag, rootIDs: rootIDs, dragHost: nodeWrap})
 				if len(n.Children) > 0 {
 					anim.PlumeCollapse(keyPrefix+"children-"+n.Summary.ID, func() bool {
 						_ = a.Signals.Watch(kit.DomainSidebar)
@@ -56,7 +47,7 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 					}, reduced, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(2)).Children(func() {
 							for _, child := range n.Children {
-								a.sessionRow(keyPrefix+"child-", child, now, p, sessionRowOpts{nested: true})
+								a.sessionRow(keyPrefix+"child-", child, now, sessionRowOpts{nested: true})
 							}
 						})
 					})
@@ -68,7 +59,7 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 					_ = a.Signals.Watch(kit.DomainSidebar)
 					d := a.SessionList.SessDrag
 					return d.Started && d.ProjectID == projectID && d.To == i && d.From < i
-				}, func() { sessionDropLine(keyPrefix+"drop-after-"+n.Summary.ID, p.Accent) })
+				}, func() { sessionDropLine(keyPrefix+"drop-after-"+n.Summary.ID, r) })
 			}
 		}
 	})
@@ -81,6 +72,7 @@ type sessionRowOpts struct {
 	dragIndex int
 	canDrag   bool
 	rootIDs   []string
+	dragHost  ui.Element
 }
 
 func bindSessionRowKbFocus(el ui.Element, kbModeSig *ui.Signal[bool]) {
@@ -97,19 +89,20 @@ func bindSessionRowKbFocus(el ui.Element, kbModeSig *ui.Signal[bool]) {
 }
 
 // sessionRow 对齐旧 Plume SessionRow.tsx + HoverRow.tsx：
-// 外层行承载悬停与底色（含按下 p.Elevated）；标题 14px 常规字重满色（选中不加粗），悬停时右侧浮出置顶、归档、更多三颗图标按钮，
-// 行尾时间淡出、标题右缘自动清空让位并在读不全时延迟 300ms 滚两遍；支持右键打开会话菜单与项目内拖拽排序。
-func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Time, p theme.Palette, opts sessionRowOpts) {
-	m := locales.In(ui.Current().Locale())
+// 外层行承载悬停与底色；标题 14px 常规字重满色，悬停时右侧浮出置顶、归档、更多三颗图标按钮，支持右键菜单与项目内拖拽排序。
+func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Time, opts sessionRowOpts) {
+	c := ui.Current()
+	r := theme.Reader()
+	m := locales.In(ui.Untrack(c.Locale))
 	title := summary.Title
 	if title == "" {
 		title = m.TrayNewSessionFallback()
 	}
 	rowKey, sessionID := keyPrefix+summary.ID, summary.ID
 	hasChildren := len(opts.children) > 0
-	reduced := a.ReduceMotion() || p.Reduced
+	reduced := a.ReduceMotion() || r.Peek().Reduced
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 
-	// 3 颗 22px 按钮 + 2 处 2px 间距 + 6px 右内距 + 8px 左侧呼吸缝 = 84px；固定让位 78px 零滞后防叠字。
 	const controlsReserve float32 = 22*3 + 2*2 + 6 + 8
 
 	hoveredSig := ui.NewSignal(false)
@@ -147,12 +140,12 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainPlugins)
 		_ = a.Signals.Watch(kit.DomainOverlays)
+		curP := r.Get()
 		return a.resolveSidebarRowDecoration(
-			summary, opts, selected(), hoveredSig.Get(), pressedSig.Get(), revealMemo.Get(), reduced, now, p, m,
+			summary, opts, selected(), hoveredSig.Get(), pressedSig.Get(), revealMemo.Get(), a.ReduceMotion() || curP.Reduced, now, locales.In(c.Locale()),
 		)
 	}, nil)
 
-	c := ui.Current()
 	var cancelRefresh func()
 	stopRefresh := func() {
 		if cancelRefresh != nil {
@@ -187,10 +180,9 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 
 	shellAttrs := []s.Attr{
 		s.Width(s.Fill), s.Height(32),
-		s.Dynamic(func() s.Attr {
-			return sidebarRowShellAttr(decMemo.Get(), selected(), revealMemo.Get(), pressedSig.Get(), p)
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(sidebarRowShellAttr(decMemo.Get(), selected(), revealMemo.Get(), pressedSig.Get(), cur), theme.HoverAttr(cur.Animating))
 		}),
-		theme.HoverAttr(p.Animating),
 	}
 	if opts.canDrag {
 		shellAttrs = append(shellAttrs, s.Opacity(func() float32 {
@@ -217,11 +209,11 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase().Key(rowKey+"-btn").Style(
 			s.Width(s.Fill), s.Height(32), s.Padding(0, 8, 0, 10), s.Cursor(s.CursorPointer),
-			s.Dynamic(func() s.Attr {
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				if d := decMemo.Get(); d.Active && d.Radius > 0 {
 					return s.Radius(d.Radius)
 				}
-				return s.Radius(p.RBtn)
+				return s.Radius(cur.RBtn)
 			}),
 		).Label(title)
 		mainBtn.OnPress(func(down bool) {
@@ -246,9 +238,13 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 
 		consumeDrag := func() bool { return false }
 		if opts.canDrag {
+			dragEl := opts.dragHost
+			if dragEl == (ui.Element{}) {
+				dragEl = shell
+			}
 			consumeDrag = sidebarsess.BindSessionRowDrag(a.App, mainBtn, sidebarsess.SessionRowDragSpec{
 				ProjectID: opts.projectID, SessionID: sessionID, Title: title, Index: opts.dragIndex, RootIDs: opts.rootIDs,
-				Shell: func() ui.Element { return shell },
+				Shell: func() ui.Element { return dragEl },
 				OnReorder: func(pid string, rids []string, from, to int) {
 					projects.ReorderProjectSession(a.App, a.host.Projects, pid, rids, from, to)
 				},
@@ -263,7 +259,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		mainBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				if opts.nested {
-					sidebarsess.DrawThreadBranchConnector(p.InkFaint)
+					sidebarsess.DrawThreadBranchConnector(r.Peek().InkFaint)
 				}
 				ui.Show(func() bool {
 					d := decMemo.Get()
@@ -276,30 +272,41 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 								return 0
 							}
 							return 1
-						}, anim.HoverFadeAnimation(), func() bool { return reduced })
+						}, anim.HoverFadeAnimation(), reducedFn)
 						statusWrap.Style(ui.LiveOpacity(alpha))
 					}
 					statusWrap.Children(func() {
-						ui.Dynamic(func() {
+						ui.DynamicOn(func() statusMarkKey {
 							_ = a.Signals.Watch(kit.DomainSidebar)
-							a.sessionStatusMark(summary, p)
+							_ = a.Signals.Watch(kit.DomainSettings)
+							return a.computeStatusMarkKey(summary, c.Locale())
+						}, func(_ statusMarkKey) {
+							a.sessionStatusMark(summary, r)
 						})
 					})
 				})
 
-				ui.DynamicOn(func() s.Color { return sidebarRowTitleColor(decMemo.Get(), p) }, func(titleCol s.Color) {
-					anim.PlumeScrollTextWithClear(
-						rowKey+"-title", title, 14, theme.WeightRegular, titleCol,
-						func() bool { return hoveredSig.Get() && !menuOpen() },
-						revealMemo, controlsReserve-6, reduced,
-					)
-				})
+				anim.PlumeScrollTextWithClear(
+					rowKey+"-title", title, 14, theme.WeightRegular,
+					func() s.Color { return sidebarRowTitleColor(decMemo.Get(), r.Get()) },
+					func() bool { return hoveredSig.Get() && !menuOpen() },
+					revealMemo, controlsReserve-6, reduced,
+				)
 				ui.Show(func() bool { return !revealMemo.Get() }, func() {
-					ui.Dynamic(func() {
-						_ = a.Signals.Watch(kit.DomainSidebar)
-						_ = a.Signals.Watch(kit.DomainComposer)
-						_ = a.Signals.Watch(kit.DomainPlugins)
-						a.buildSidebarRowTrailing(rowKey, summary, opts, selected(), collapsed(), decMemo.Get(), reduced, now, p, m)
+					type trailKey struct {
+						sbVer, compVer, plugVer uint64
+						sel, col                bool
+						decTick                 uint64
+						locale                  string
+					}
+					ui.DynamicOn(func() trailKey {
+						return trailKey{
+							sbVer: a.Signals.Watch(kit.DomainSidebar), compVer: a.Signals.Watch(kit.DomainComposer),
+							plugVer: a.Signals.Watch(kit.DomainPlugins), sel: selected(), col: collapsed(),
+							decTick: refreshTick.Get(), locale: c.Locale(),
+						}
+					}, func(tk trailKey) {
+						a.buildSidebarRowTrailing(rowKey, summary, opts, tk.sel, tk.col, decMemo.Peek(), reduced, now, r, locales.In(tk.locale))
 					})
 				})
 			})
@@ -311,7 +318,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 			}
 			a.SessionList.Shortcuts.ExitAllEditModes()
 			a.DismissSidebarHoverCard()
-			mods := ui.Current().Modifiers()
+			mods := c.Modifiers()
 			if (a.RT == nil || a.RT.Plugins == nil) || !a.RT.Plugins.InterceptSidebarClick(sessionID, mods) {
 				if a.host.OpenSession != nil {
 					a.host.OpenSession(sessionID)
@@ -321,31 +328,32 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		})
 
 		ui.Show(showFoldMemo, func() {
-			ui.Dynamic(func() {
-				foldBtn := sidebarsess.BuildThreadFoldButton(a.App, rowKey+"-fold", sessionID, title, collapsed(), reduced, p, openContextMenuFromEl)
+			ui.DynamicOn(collapsed, func(isCollapsed bool) {
+				foldBtn := sidebarsess.BuildThreadFoldButton(a.App, rowKey+"-fold", sessionID, title, isCollapsed, reduced, openContextMenuFromEl)
 				bindSessionRowKbFocus(foldBtn, kbModeSig)
 			})
 		})
 
 		ui.Show(revealMemo, func() {
-			p.Motion(
+			curM := locales.In(c.Locale())
+			theme.ApplyMotion(
 				ui.Row().Key(rowKey+"-actions").Style(
 					s.Position(s.Absolute), s.Right(6), s.Top(5), s.Height(22), s.Gap(2), s.Align(s.Center),
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				pinIcon, pinTip, pinLabel := icons.Pin, m.SidebarPinSession(), m.SidebarPinSessionLabel(title)
+				pinIcon, pinTip, pinLabel := icons.Pin, curM.SidebarPinSession(), curM.SidebarPinSessionLabel(title)
 				if summary.Pinned {
-					pinIcon, pinTip, pinLabel = icons.PinOff, m.SessionMenuUnpin(), m.SidebarUnpinSessionLabel(title)
+					pinIcon, pinTip, pinLabel = icons.PinOff, curM.SessionMenuUnpin(), curM.SidebarUnpinSessionLabel(title)
 				}
-				pinBtn := kit.SidebarSmallIconButton(rowKey+"-pin", pinLabel, pinTip, pinIcon, false, p, func() {
+				pinBtn := kit.SidebarSmallIconButton(rowKey+"-pin", pinLabel, pinTip, pinIcon, false, func() {
 					sidebarsess.SetSessionPinned(a.App, a.host.Sessions, sessionID, !summary.Pinned)
 				}, openContextMenuFromEl)
-				archiveBtn := kit.SidebarSmallIconButton(rowKey+"-archive", m.SidebarArchiveSessionLabel(title), m.SidebarArchiveSession(), icons.Archive, false, p, func() {
+				archiveBtn := kit.SidebarSmallIconButton(rowKey+"-archive", curM.SidebarArchiveSessionLabel(title), curM.SidebarArchiveSession(), icons.Archive, false, func() {
 					sidebarsess.SetSessionArchived(a.App, a.host.Sessions, sessionID, true)
 				}, openContextMenuFromEl)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", m.SidebarSessionActionsLabel(title), m.SidebarSessionActions(), icons.MoreHorizontal, menuOpenRaw(), p, func() {
+				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", curM.SidebarSessionActionsLabel(title), curM.SidebarSessionActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
 					mn := a.SessionList.Menu
 					if mn != nil && mn.SessionID == sessionID && mn.AnchorKey == rowKey && !mn.BelowAnchor && !mn.FromPoint {
 						a.CloseSessionMenu()
@@ -361,7 +369,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 				ui.Effect(func() {
 					if menuOpen() && a.SessionList.Menu != nil && !a.SessionList.Menu.FromPoint && a.SessionMenuAnchorHandle != moreBtn {
 						a.SessionMenuAnchorHandle = moreBtn
-						ui.Current().Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+						c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 					}
 				})
 				ui.OnCleanup(func() {

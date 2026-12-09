@@ -100,29 +100,31 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 	prov llm.ProviderConfig,
 	testing, hasTestRes bool,
 	testRes llm.ProviderTestResult,
-	p theme.Palette,
 	m locales.Messages,
 ) {
-	kit.SettingsSectionBlock(m.ProviderConnectionSection(), p, func() {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
 		if prov.Route == llm.ProviderRouteChatGPTPlan && a.ChatgptAccountLabel != "" {
-			kit.BuildProviderFieldRow(m.ProviderChatGPTAccountLabel(), "", p, func() {
-				ui.Text(a.ChatgptAccountLabel).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true))
+			kit.BuildProviderFieldRow(m.ProviderChatGPTAccountLabel(), "", func() {
+				ui.Text(a.ChatgptAccountLabel).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true))
 			})
 		}
-		kit.BuildProviderFieldRow("Base URL", m.ProviderReadOnlyHint(), p, func() {
-			ui.Text(prov.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true))
+		kit.BuildProviderFieldRow("Base URL", m.ProviderReadOnlyHint(), func() {
+			ui.Text(prov.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true))
 		})
-		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", p, func() {
-			ui.Text(llm.APIFormatLabel(prov.API)).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true))
+		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", func() {
+			ui.Text(llm.APIFormatLabel(prov.API)).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true))
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, p, m, nil)
+			a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, m, nil)
 			if prov.Route == llm.ProviderRouteChatGPTPlan {
 				switchLabel := m.ProviderChatGPTSwitchAccount()
 				if a.Settings.SettingsModels.ChatgptAuthorizing {
 					switchLabel = m.ProviderChatGPTConnecting()
 				}
-				action.Button(p, action.ButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key:      "provider-switch-account-" + prov.ID,
 					Label:    switchLabel,
 					Icon:     icons.RefreshCw,
@@ -131,7 +133,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 					Disabled: a.chatGPTBusy(),
 					OnClick:  a.startChatGPTOAuth,
 				})
-				action.Button(p, action.ButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key:     "provider-usage-link-" + prov.ID,
 					Label:   m.ProviderUsageLink(),
 					Icon:    icons.ExternalLink,
@@ -141,7 +143,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				})
 			}
 		})
-		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, p, m)
+		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, m)
 	})
 }
 

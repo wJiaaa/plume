@@ -12,9 +12,71 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/ui/tokens/theme"
 )
+
+func liveMessages(c *ui.Context, fallback locales.Messages) locales.Messages {
+	if c != nil {
+		return locales.In(c.Locale())
+	}
+	return fallback
+}
+
+func peekMessages(c *ui.Context, fallback locales.Messages) locales.Messages {
+	if c != nil {
+		return locales.In(ui.Untrack(c.Locale))
+	}
+	return fallback
+}
+
+func (p *Plugin) reduceMotionFn(r ui.Reader[theme.Palette]) func() bool {
+	themeReduced := theme.ReducedOf(r)
+	return func() bool {
+		return (p != nil && p.app != nil && p.app.ReduceMotion()) || themeReduced()
+	}
+}
+
+func (p *Plugin) canHandleDetailNav(leaving bool) bool {
+	if leaving {
+		return false
+	}
+	if p.editFocusedSig != nil && p.editFocusedSig.Get() {
+		return false
+	}
+	if p.app != nil {
+		_ = p.app.Signals.Watch(kit.DomainOverlays)
+		_ = p.app.Signals.Watch(kit.DomainSettings)
+		if p.app.Overlays.Lightbox != nil || p.app.Settings.SettingsOpen || p.app.Overlays.CmdKOpen {
+			return false
+		}
+	}
+	if p.shellHost.HasAnnotateOpen != nil && p.shellHost.HasAnnotateOpen() {
+		return false
+	}
+	return true
+}
+
+func (p *Plugin) canHandleDetailNavNow(leaving bool) bool {
+	if leaving {
+		return false
+	}
+	if p.editFocusedSig != nil && p.editFocusedSig.Peek() {
+		return false
+	}
+	if p.editEl.Valid() && ui.Untrack(p.editEl.Focused) {
+		return false
+	}
+	if p.app != nil && (p.app.Overlays.Lightbox != nil || p.app.Settings.SettingsOpen || p.app.Overlays.CmdKOpen) {
+		return false
+	}
+	if p.shellHost.HasAnnotateOpen != nil && p.shellHost.HasAnnotateOpen() {
+		return false
+	}
+	return true
+}
 
 type galleryDetailMotion struct {
 	track        anim.ImageFlightTrack
@@ -168,6 +230,9 @@ func (p *Plugin) openGalleryMedia(mediaPath string) {
 func (p *Plugin) closeGalleryDetail() {
 	p.setOpenMedia("")
 	p.setEditDraft("")
+	if p.editFocusedSig != nil && p.editFocusedSig.Peek() {
+		p.editFocusedSig.Set(false)
+	}
 	p.pendingDetailBack = false
 	p.detailMotion.reset()
 	p.setClosingDetail(false)

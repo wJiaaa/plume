@@ -61,7 +61,6 @@ import (
 	"plume/internal/infra/platform"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/theme"
 )
 
 type panelHosts struct {
@@ -129,7 +128,7 @@ type app struct {
 	frameVisibleCodeBlocks map[string]map[string]struct{}
 	pluginRT               atomic.Pointer[pluginruntime.Runtime]
 	mainWin                atomic.Pointer[mygo.Window]
-	buildBackdropLayer     func(p theme.Palette, scope string)
+	buildBackdropLayer     func(scope string)
 	claimStewardFn         func(pluginID string) error
 	stopStewardFn          func()
 }

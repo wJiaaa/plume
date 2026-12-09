@@ -3,13 +3,11 @@ package rail
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -35,14 +33,14 @@ type sidebarShortcutItem struct {
 
 // buildShortcutCatalog 汇总当前全部导航入口：常驻「主页」+ 内置「插件市场」+ 已启用插件注册的动态 RailPages。
 func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
-	extLabels := (sidebarext.Labels{}).Resolve()
 	extBadge := a.AgentRuntime.PendingHooks.PendingCount()
+	marketTitle := m.SidebarNavMarketplace()
 	items := []sidebarShortcutItem{
 		{
 			ID:             state.SidebarTopNavHome,
-			Title:          "主页",
-			Description:    "返回对话主舞台",
-			Tooltip:        "主页 · 返回对话",
+			Title:          m.SidebarNavHome(),
+			Description:    m.SidebarNavHomeDesc(),
+			Tooltip:        m.SidebarNavHomeTooltip(),
 			Icon:           icons.House,
 			IsBuiltin:      true,
 			Locked:         true,
@@ -51,9 +49,9 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 		},
 		{
 			ID:           state.SidebarShortcutExtensions,
-			Title:        extLabels.RailExtensions,
-			Description:  "技能、连接器与插件市场",
-			Tooltip:      extLabels.RailExtensions,
+			Title:        marketTitle,
+			Description:  m.SidebarNavMarketplaceDesc(),
+			Tooltip:      marketTitle,
 			Icon:         icons.Puzzle,
 			BadgeCount:   extBadge,
 			BadgeDanger:  true,
@@ -240,16 +238,19 @@ func (a *view) activeTopNavID() string {
 }
 
 // drawTopNavVerticalDropLine 绘制顶部横向胶囊导航拖拽重排时的竖向落点指示线。
-func drawTopNavVerticalDropLine(key string, col s.Color) {
-	ui.Box().Key(key).Style(s.Width(6), s.Height(30), s.NoShrink(true)).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-		if r.H <= 8 {
+func drawTopNavVerticalDropLine(key string, r ui.Reader[theme.Palette]) {
+	box := ui.Box().Key(key).Style(s.Width(6), s.Height(30), s.NoShrink(true)).IgnoreInput(true)
+	box.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		if rect.H <= 8 {
 			return
 		}
-		cx := r.X + r.W/2
-		painter.Fill(ui.Rect{X: cx - 1, Y: r.Y + 4, W: 2, H: r.H - 8}, col, 1)
-		painter.Fill(ui.Rect{X: cx - 2.5, Y: r.Y + 2, W: 5, H: 5}, col, 2.5)
-		painter.Fill(ui.Rect{X: cx - 2.5, Y: r.Y + r.H - 7, W: 5, H: 5}, col, 2.5)
+		col := r.Peek().Accent
+		cx := rect.X + rect.W/2
+		painter.Fill(ui.Rect{X: cx - 1, Y: rect.Y + 4, W: 2, H: rect.H - 8}, col, 1)
+		painter.Fill(ui.Rect{X: cx - 2.5, Y: rect.Y + 2, W: 5, H: 5}, col, 2.5)
+		painter.Fill(ui.Rect{X: cx - 2.5, Y: rect.Y + rect.H - 7, W: 5, H: 5}, col, 2.5)
 	})
+	theme.RepaintOn(box, r)
 }
 
 // syncShortcutOrderTrack 计算兼顾「新增从 0 展开」「移出原地收拢」「拖拽即时重排」的稳定渲染序列。
@@ -343,16 +344,19 @@ func roundedRectPath(r ui.Rect, radius float32) *ui.Path {
 }
 
 // drawShortcutDropLine 绘制带两端细圆锚点的拖拽插入线，提升排序落点的清晰度与精致感。
-func drawShortcutDropLine(key string, col s.Color) {
-	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(6), s.NoShrink(true)).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-		if r.W <= 8 {
+func drawShortcutDropLine(key string, r ui.Reader[theme.Palette]) {
+	box := ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(6), s.NoShrink(true)).IgnoreInput(true)
+	box.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		if rect.W <= 8 {
 			return
 		}
-		cy := r.Y + r.H/2
-		painter.Fill(ui.Rect{X: r.X + 4, Y: cy - 1, W: r.W - 8, H: 2}, col, 1)
-		painter.Fill(ui.Rect{X: r.X + 2, Y: cy - 2.5, W: 5, H: 5}, col, 2.5)
-		painter.Fill(ui.Rect{X: r.X + r.W - 7, Y: cy - 2.5, W: 5, H: 5}, col, 2.5)
+		col := r.Peek().Accent
+		cy := rect.Y + rect.H/2
+		painter.Fill(ui.Rect{X: rect.X + 4, Y: cy - 1, W: rect.W - 8, H: 2}, col, 1)
+		painter.Fill(ui.Rect{X: rect.X + 2, Y: cy - 2.5, W: 5, H: 5}, col, 2.5)
+		painter.Fill(ui.Rect{X: rect.X + rect.W - 7, Y: cy - 2.5, W: 5, H: 5}, col, 2.5)
 	})
+	theme.RepaintOn(box, r)
 }
 
 // drawLongPressRingOverlay 在长按蓄力超过 100ms 时绘制严格贴合按钮圆角轮廓的柔和微描边与极轻内晕，彻底取代突兀底部黑杠。
@@ -364,35 +368,4 @@ func drawLongPressRingOverlay(painter *ui.Painter, r ui.Rect, radius, progress f
 	rad := min(radius, min(r.W, r.H)/2)
 	painter.Fill(r, col.Alpha(0.06*prog), rad)
 	painter.StrokePath(roundedRectPath(r, rad), 1.25, col.Alpha(0.16+0.26*prog))
-}
-
-func formatShortcutBadgeCount(n int) string {
-	switch {
-	case n <= 0:
-		return ""
-	case n > 99:
-		return "99+"
-	default:
-		return strconv.Itoa(n)
-	}
-}
-
-func buildShortcutBadgePill(key string, count int, danger bool, p theme.Palette) {
-	label := formatShortcutBadgeCount(count)
-	if label == "" {
-		return
-	}
-	bg := p.Accent
-	if danger {
-		bg = p.Danger
-	}
-	ui.Box().Key(key).Style(
-		s.MinWidth(16), s.Height(16), s.Padding(0, 4), s.Radius(8),
-		s.Background(bg), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
-	).IgnoreInput(true).Children(func() {
-		ui.Text(label).Style(
-			s.Font("monospace"), s.FontSize(9.5), s.FontWeight(theme.WeightSemibold),
-			s.LineHeight(1), s.FontFeatures("tnum"), s.TextColor(p.OnAccent), s.SingleLine(true),
-		)
-	})
 }

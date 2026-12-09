@@ -7,7 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -215,4 +218,69 @@ func (p *Plugin) AskAIFromActiveTerminal(selectedOverride string) string {
 		p.childPane.FocusComposer(sshChildPaneID)
 	}
 	return sanitized
+}
+
+func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
+	if ctx != nil && strings.TrimSpace(ctx.DataDir()) != "" {
+		return ctx.DataDir()
+	}
+	if p.app != nil {
+		if p.app.RT != nil && strings.TrimSpace(p.app.RT.DataDir) != "" {
+			return p.app.RT.DataDir
+		}
+		if strings.TrimSpace(p.app.DataDir) != "" {
+			return p.app.DataDir
+		}
+	}
+	return "."
+}
+
+func (p *Plugin) requestRepaint() {
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.RequestRepaint()
+	}
+	if !p.ui.mounted.Load() {
+		return
+	}
+	p.dispatchUI(func() {
+		p.notifyApprovals()
+		if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+			p.app.Signals.Notify(kit.DomainPlugins)
+		}
+	})
+}
+
+func (p *Plugin) dispatchUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
+		return
+	}
+	fn()
+}
+
+func (p *Plugin) notifyToast(text string, isError bool) {
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.NotifyToast(text, isError)
+		return
+	}
+	if p.app != nil {
+		kind := ""
+		if isError {
+			kind = "error"
+		}
+		p.dispatchUI(func() {
+			p.app.PushToast(ui.Toast{Title: text, Type: kind})
+		})
+	}
+}
+
+func clipRunes(str string, maxLen int) string {
+	r := []rune(strings.TrimSpace(str))
+	if len(r) <= maxLen {
+		return string(r)
+	}
+	return string(r[:maxLen]) + "…"
 }

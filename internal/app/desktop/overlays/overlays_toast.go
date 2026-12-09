@@ -2,8 +2,11 @@
 package overlays
 
 import (
+	"fmt"
 	"os"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -18,18 +21,167 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// NotificationEntry 描述活动栏通知菜单中的单条状态或提醒项。
+type NotificationEntry struct {
+	ID        string
+	SessionID string
+	Title     string
+	Status    string
+	Color     s.Color
+	Priority  int
+	Unread    bool
+	OnClick   func()
+}
+
+// isSessionVisibleOnScreen 判断会话是否正在主窗单屏、双分屏或独立会话窗中可见，避免对当前可见会话误报未读结果。
+func (a *view) isSessionVisibleOnScreen(sid string) bool {
+	if sid == "" {
+		return false
+	}
+	if a.host.IsSessionVisible != nil && a.host.IsSessionVisible(sid) {
+		return true
+	}
+	if a.CurrentID == sid {
+		return true
+	}
+	if a.RT != nil && a.RT.Plugins != nil {
+		if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
+			return slices.Contains(sl.VisibleSessionIDs(), sid)
+		}
+	}
+	return !a.IsCompactWindow() && a.Composer.Panes.HasSession(sid)
+}
+
+func (a *view) notificationEntries(m locales.Messages) []NotificationEntry {
+	p := theme.Reader().Get()
+	var out []NotificationEntry
+	bySession := map[string]int{}
+	for _, sess := range a.Sessions {
+		if sess.Archived {
+			continue
+		}
+		target, ok := a.resolveNotificationTarget(sess)
+		if !ok {
+			continue
+		}
+		title := target.Title
+		if title == "" {
+			title = m.TrayNewSessionFallback()
+		}
+		visible := a.isSessionVisibleOnScreen(target.ID)
+		var cand NotificationEntry
+		hasCand := false
+		switch {
+		case a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(sess.ID):
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1, Unread: true}
+			hasCand = true
+		case !visible && a.SessionActivity(sess.ID) == state.ActivityFailed:
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusFailed(), Color: p.Danger, Priority: 0, Unread: true}
+			hasCand = true
+		case !visible && a.SessionActivity(sess.ID) == state.ActivityDone:
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusDone(), Color: p.Ok, Priority: 1, Unread: true}
+			hasCand = true
+		case a.IsRunning(sess.ID):
+			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusRunning(), Color: p.Accent, Priority: 2}
+			hasCand = true
+		}
+		if !hasCand {
+			continue
+		}
+		if idx, exists := bySession[target.ID]; exists {
+			if cand.Priority < out[idx].Priority {
+				out[idx] = cand
+			}
+		} else {
+			bySession[target.ID] = len(out)
+			out = append(out, cand)
+		}
+	}
+	if a.RT != nil && a.RT.Plugins != nil {
+		for _, item := range a.RT.Plugins.NotificationItems(m) {
+			targetSID := strings.TrimSpace(item.SessionID)
+			if targetSID != "" {
+				if sum, ok := a.FindSession(targetSID); ok && isHiddenSubsessionSummary(sum) {
+					if parent, ok := a.resolveNotificationTarget(sum); ok {
+						targetSID = parent.ID
+					} else if item.OnClick == nil {
+						targetSID = ""
+					}
+				}
+			}
+			col := item.Color
+			if !col.IsSet() {
+				col = p.Accent
+			}
+			out = append(out, NotificationEntry{
+				ID: item.ID, SessionID: targetSID, Title: item.Title, Status: item.Status,
+				Color: col, Priority: item.Priority, Unread: item.Unread, OnClick: item.OnClick,
+			})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Priority < out[j].Priority })
+	return out
+}
+
+func (a *view) unreadNotificationCount() int {
+	seenSessions := map[string]bool{}
+	for _, sess := range a.Sessions {
+		if sess.Archived {
+			continue
+		}
+		target, ok := a.resolveNotificationTarget(sess)
+		if !ok || seenSessions[target.ID] {
+			continue
+		}
+		if a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(sess.ID) {
+			seenSessions[target.ID] = true
+			continue
+		}
+		if a.isSessionVisibleOnScreen(target.ID) {
+			continue
+		}
+		if act := a.SessionActivity(sess.ID); act == state.ActivityDone || act == state.ActivityFailed {
+			seenSessions[target.ID] = true
+		}
+	}
+	n := len(seenSessions)
+	if a.RT != nil && a.RT.Plugins != nil {
+		loc := ""
+		if a.Host.ChosenLocale != nil {
+			loc = a.Host.ChosenLocale()
+		}
+		seenPlugin := map[string]bool{}
+		for i, item := range a.RT.Plugins.NotificationItems(locales.In(loc)) {
+			if !item.Unread {
+				continue
+			}
+			key := item.ID
+			if key == "" {
+				key = fmt.Sprintf("idx:%d", i)
+			}
+			if !seenPlugin[key] {
+				seenPlugin[key] = true
+				n++
+			}
+		}
+	}
+	return n
+}
+
 var (
 	toastSecretBearerRe = regexp.MustCompile(`(?i)\b(bearer|token)\s+[A-Za-z0-9._\-/+:=]{8,}`)
 	toastSecretKeyRe    = regexp.MustCompile(`\b(sk-[A-Za-z0-9_\-]{10,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z\-_]{20,})\b`)
 	toastURLCredsRe     = regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s@]+)@`)
 )
 
-func (a *view) buildToastViewport(p theme.Palette) {
-	a.buildToastViewportAt(p, kit.MainToolbarHeight+10)
+func (a *view) buildToastViewport() {
+	a.buildToastViewportAt(kit.MainToolbarHeight + 10)
 }
 
-func (a *view) buildToastViewportAt(p theme.Palette, topPad float32) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildToastViewportAt(topPad float32) {
+	c := ui.Current()
+	r := theme.Reader()
+	reducedOf := theme.ReducedOf(r)
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		viewport.Style(
 			s.Position(s.Absolute),
@@ -40,8 +192,8 @@ func (a *view) buildToastViewportAt(p theme.Palette, topPad float32) {
 			s.Gap(8),
 		).PassThrough(true)
 	}, func(t ui.ToastParts) {
-		if !p.Reduced && (a.App == nil || !a.ReduceMotion()) {
-			p.Motion(t.Root, motion.ToastSpec())
+		if !ui.Untrack(reducedOf) && (a.App == nil || !a.ReduceMotion()) {
+			theme.ApplyMotion(t.Root, motion.ToastSpec())
 		}
 
 		tone, icon := feedback.BannerInfo, icons.Info
@@ -72,12 +224,12 @@ func (a *view) buildToastViewportAt(p theme.Palette, topPad float32) {
 		if t.ID != "" && a.App != nil {
 			count = a.Overlays.ToastCounts[t.ID]
 		}
-		feedback.ToastCard(p, feedback.ToastCardSpec{
+		feedback.ToastCard(feedback.ToastCardSpec{
 			Key:          "toast-card-" + keyID,
 			Tone:         tone,
 			Icon:         icon,
 			CloseIcon:    icons.Close,
-			CloseLabel:   m.CommonDismissToast(),
+			CloseLabel:   locales.In(ui.Untrack(c.Locale)).CommonDismissToast(),
 			Title:        t.Title,
 			Detail:       t.Description,
 			Count:        count,

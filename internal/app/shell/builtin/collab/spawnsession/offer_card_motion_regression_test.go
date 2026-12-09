@@ -56,7 +56,7 @@ func TestOfferCardEnterExitMotionAndReactiveExtraCount(t *testing.T) {
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(p.Shell),
 		).Children(func() {
 			ui.Show(showSig.Get, func() {
-				h.plugin.BuildRequestCard(p, reqCard)
+				h.plugin.BuildRequestCard(reqCard)
 			})
 		})
 	}, 720, 420)

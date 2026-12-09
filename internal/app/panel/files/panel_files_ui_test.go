@@ -81,13 +81,13 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(320), s.Height(s.Fill)).Children(func() {
-				BuildFilesPane(a, h, tab, p)
+				BuildFilesPane(a, h, tab)
 			})
 			ui.Column().Style(s.Width(280), s.Height(s.Fill)).Children(func() {
-				BuildPreviewFileTree(a, h, "prev-tree", st, mainFile, func(path string) { pickedPath = path }, p)
+				BuildPreviewFileTree(a, h, "prev-tree", st, mainFile, func(path string) { pickedPath = path })
 			})
 		})
-		BuildFilesConfirmDialogs(a, h, p)
+		BuildFilesConfirmDialogs(a, h)
 	}, 640, 520)
 	tt.Frame()
 	tt.Frame()

@@ -73,12 +73,12 @@ func TestSpawnCardStreamingErrorOfferWithdrawnAndDismissStates(t *testing.T) {
 		ui.Column().Key("align-root").Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10), s.Background(p.Shell),
 		).Children(func() {
-			h.plugin.BuildToolCard(p, m, streamingReq)
-			h.plugin.BuildToolCard(p, m, errorReq)
-			h.plugin.BuildToolCard(p, m, offerAccReq)
-			h.plugin.BuildToolCard(p, m, offerDecReq)
-			h.plugin.BuildToolCard(p, m, withdrawnReq)
-			h.plugin.BuildToolCard(p, m, dismissibleReq)
+			h.plugin.BuildToolCard(m, streamingReq)
+			h.plugin.BuildToolCard(m, errorReq)
+			h.plugin.BuildToolCard(m, offerAccReq)
+			h.plugin.BuildToolCard(m, offerDecReq)
+			h.plugin.BuildToolCard(m, withdrawnReq)
+			h.plugin.BuildToolCard(m, dismissibleReq)
 		})
 	}, 760, 560)
 	tester.SetLocale("zh-Hans")
@@ -154,7 +154,7 @@ func TestStartedFlowRowNoBorderNoRunningBadgeAndClearsFailedOnRead(t *testing.T)
 			ui.Column().Key("started-flow-root").Style(
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(p.Shell),
 			).Children(func() {
-				h.plugin.BuildToolCard(p, m, req)
+				h.plugin.BuildToolCard(m, req)
 			})
 		})
 	}, 680, 120)
@@ -219,7 +219,7 @@ func TestElectronModelDefaultsAndSingleLineEnvRow(t *testing.T) {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
 		ui.Column().Key("def-mdl-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-			h.plugin.BuildToolCard(p, m, stateplugins.ToolCardReq{
+			h.plugin.BuildToolCard(m, stateplugins.ToolCardReq{
 				SessionID: h.origin.ID, CallID: "call-def-mdl", ToolName: domain.ToolSpawnSession,
 				Details: detPending, Done: true,
 			})

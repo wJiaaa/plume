@@ -24,125 +24,174 @@ func (a *view) buildPlanToolbar(
 	extMenuOpen *ui.Signal[bool],
 	extMenuEl *ui.Element,
 	bump func(),
-	p theme.Palette,
-	m locales.Messages,
+	_ locales.Messages,
 ) {
+	c := ui.Current()
+	pal := theme.Reader()
+	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	tabID := tab.Id
+	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
+
+	type toolbarSnap struct {
+		hasPlan     bool
+		multiChoice bool
+		pickerOpen  bool
+		showSource  bool
+		label       string
+		filePath    string
+		shortPath   string
+	}
+	snapMemo := ui.NewMemo(func() toolbarSnap {
+		_ = revTick()
+		st := tab.Plan
+		if st == nil {
+			return toolbarSnap{}
+		}
+		_, _, totalChoices := a.syncPlanMetadata(st)
+		label := st.Title
+		if strings.TrimSpace(label) == "" {
+			label = filepath.Base(st.FilePath)
+		}
+		if label == "" {
+			label = msgsFn().PlanPanelTab()
+		}
+		return toolbarSnap{
+			hasPlan:     true,
+			multiChoice: totalChoices > 1,
+			pickerOpen:  st.PickerOpen,
+			showSource:  st.ShowSource,
+			label:       label,
+			filePath:    st.FilePath,
+			shortPath:   kit.ShortenHomePath(st.FilePath),
+		}
+	})
+	labelFn := func() string { return snapMemo.Get().label }
+	pathFn := func() string { return snapMemo.Get().filePath }
+	shortPathFn := func() string { return snapMemo.Get().shortPath }
+	hasPath := ui.NewMemo(func() bool { return snapMemo.Get().filePath != "" })
+	multiChoice := ui.NewMemo(func() bool { return snapMemo.Get().multiChoice })
+
 	ui.Row().Key(fmt.Sprintf("plan-bar-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Height(36),
-		s.Padding(0, 10, 0, 12), s.Gap(6), s.Align(s.Center),
-		s.Background(p.Shell), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+		s.Padding(0, 10, 0, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		ui.Dynamic(func() {
-			_ = revTick()
-			openNow := extMenuOpen.Get()
-			st := tab.Plan
-			if st == nil {
-				return
-			}
-			_, _, totalChoices := a.syncPlanMetadata(st)
-
-			ui.Icon(icons.FileText).Style(s.Width(13), s.Height(13), s.TextColor(p.Accent), s.NoShrink(true))
-			label := st.Title
-			if strings.TrimSpace(label) == "" {
-				label = filepath.Base(st.FilePath)
-			}
-			if label == "" {
-				label = m.PlanPanelTab()
-			}
-			if totalChoices > 1 {
-				baseBg := s.Transparent
-				if st.PickerOpen {
-					baseBg = p.CardHover
-				}
-				btn := ui.ButtonBase().Key(fmt.Sprintf("plan-picker-btn-%d", tabID)).Ref(&st.PickerBtnHandle).
-					Label(label).Tooltip(st.FilePath).
+		ui.Show(func() bool { return snapMemo.Get().hasPlan }, func() {
+			ui.Icon(icons.FileText).Style(
+				s.Width(13), s.Height(13), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
+			)
+			ui.Show(multiChoice, func() {
+				btn := ui.ButtonBase().Key(fmt.Sprintf("plan-picker-btn-%d", tabID)).
+					Label(labelFn).Tooltip(pathFn).
 					Style(
-						s.Padding(3, 6), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
-						s.Background(baseBg), s.Hover(s.Background(p.CardHover)),
-						theme.HoverAttr(p.Animating),
+						s.Padding(3, 6), s.Cursor(s.CursorPointer),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							bg := s.Transparent
+							if snapMemo.Get().pickerOpen {
+								bg = cur.CardHover
+							}
+							return s.Of(s.Radius(cur.RSM), s.Background(bg), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+						}),
 					)
+				if tab.Plan != nil {
+					btn.Ref(&tab.Plan.PickerBtnHandle)
+				}
 				btn.Children(func() {
 					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-						ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true))
-						ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint))
+						ui.Text(labelFn).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+						ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint))
 					})
 				})
 				btn.OnClick(func() {
-					st.PickerOpen = !st.PickerOpen
-					bump()
-				})
-			} else {
-				ui.Text(label).Tooltip(st.FilePath).Style(
-					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true),
-				)
-			}
-
-			if st.FilePath != "" {
-				ui.Text(kit.ShortenHomePath(st.FilePath)).Tooltip(st.FilePath).Style(
-					s.FontSize(11.5), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				)
-			} else {
-				ui.Spacer().Style(s.MinWidth(4))
-			}
-
-			if st.FilePath != "" {
-				openTip := m.PlanOpenExternalTip()
-				if pref := strings.TrimSpace(a.Prefs.PreferredEditor); pref != kit.PreferredEditorReveal {
-					if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
-						openTip = m.MdContextOpenInEditor(ed.Name)
+					if tab.Plan != nil {
+						tab.Plan.PickerOpen = !tab.Plan.PickerOpen
+						bump()
 					}
-				}
-				filePath := st.FilePath
-				ui.Row().Key(fmt.Sprintf("plan-ext-grp-%d", tabID)).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(1)).Children(func() {
-					action.IconButton(p, action.IconSpec{
-						Key:        fmt.Sprintf("plan-ext-%d", tabID),
-						Icon:       icons.ExternalLink,
-						Label:      openTip,
-						Tooltip:    openTip,
-						Size:       24,
-						IconSize:   12.5,
-						Radius:     p.RBtn,
-						ShrinkZero: true,
-						OnClick:    func() { a.openPlanFileExternal(filePath) },
-					})
-					kit.IconButton(p, kit.IconButtonSpec{
-						Key:         fmt.Sprintf("plan-ext-menu-%d", tabID),
-						Icon:        icons.ChevronDown,
-						Label:       "切换外部应用",
-						Tooltip:     "切换外部应用",
-						Size:        20,
-						IconSize:    11,
-						Radius:      p.RBtn,
-						Active:      openNow,
-						Expanded:    openNow,
-						HasExpanded: true,
-						NoTooltip:   openNow,
-						Ref:         extMenuEl,
-						OnClick:     func() { extMenuOpen.Set(!extMenuOpen.Peek()) },
-					})
 				})
-			}
-
-			srcTip := m.PlanViewSourceTip()
-			if st.ShowSource {
-				srcTip = m.PlanViewDocumentTip()
-			}
-			action.IconButton(p, action.IconSpec{
-				Key:        fmt.Sprintf("plan-src-toggle-%d", tabID),
-				Icon:       icons.FileCode,
-				Label:      srcTip,
-				Tooltip:    srcTip,
-				Size:       24,
-				IconSize:   12.5,
-				Radius:     p.RBtn,
-				Active:     st.ShowSource,
-				ShrinkZero: true,
-				OnClick: func() {
-					st.ShowSource = !st.ShowSource
-					bump()
-				},
+			}, func() {
+				ui.Text(labelFn).Tooltip(pathFn).Style(
+					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true),
+				)
 			})
+
+			ui.Show(hasPath, func() {
+				ui.Text(shortPathFn).Tooltip(pathFn).Style(
+					s.FontSize(11.5), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
+			}, func() {
+				ui.Spacer().Style(s.MinWidth(4))
+			})
+
+			ui.Show(hasPath, func() {
+				openTipFn := func() string {
+					_ = a.Signals.Watch(kit.DomainSettings)
+					m := msgsFn()
+					if pref := strings.TrimSpace(a.Prefs.PreferredEditor); pref != kit.PreferredEditorReveal {
+						if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
+							return m.MdContextOpenInEditor(ed.Name)
+						}
+					}
+					return m.PlanOpenExternalTip()
+				}
+				btnRadius := theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) })
+				ui.Row().Key(fmt.Sprintf("plan-ext-grp-%d", tabID)).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(1)).Children(func() {
+					action.IconButton(action.IconSpec{
+						Key:         fmt.Sprintf("plan-ext-%d", tabID),
+						Icon:        icons.ExternalLink,
+						LabelFunc:   openTipFn,
+						TooltipFunc: openTipFn,
+						Size:        24,
+						IconSize:    12.5,
+						ShrinkZero:  true,
+						OnClick:     func() { a.openPlanFileExternal(snapMemo.Peek().filePath) },
+					}).Style(btnRadius)
+					kit.IconButton(kit.IconButtonSpec{
+						Key:   fmt.Sprintf("plan-ext-menu-%d", tabID),
+						Icon:  icons.ChevronDown,
+						Label: "切换外部应用",
+						TooltipFunc: func() string {
+							if extMenuOpen.Get() {
+								return ""
+							}
+							return "切换外部应用"
+						},
+						Size:         20,
+						IconSize:     11,
+						ActiveFunc:   extMenuOpen.Get,
+						ExpandedFunc: extMenuOpen.Get,
+						HasExpanded:  true,
+						Ref:          extMenuEl,
+						OnClick:      func() { extMenuOpen.Set(!extMenuOpen.Peek()) },
+					}).Style(btnRadius)
+				})
+			})
+
+			srcTipFn := func() string {
+				m := msgsFn()
+				if snapMemo.Get().showSource {
+					return m.PlanViewDocumentTip()
+				}
+				return m.PlanViewSourceTip()
+			}
+			action.IconButton(action.IconSpec{
+				Key:         fmt.Sprintf("plan-src-toggle-%d", tabID),
+				Icon:        icons.FileCode,
+				LabelFunc:   srcTipFn,
+				TooltipFunc: srcTipFn,
+				Size:        24,
+				IconSize:    12.5,
+				ActiveFunc:  func() bool { return snapMemo.Get().showSource },
+				ShrinkZero:  true,
+				OnClick: func() {
+					if tab.Plan != nil {
+						tab.Plan.ShowSource = !tab.Plan.ShowSource
+						bump()
+					}
+				},
+			}).Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }))
 		})
 	})
 }
@@ -151,7 +200,6 @@ func (a *view) buildPlanPickerPopover(
 	tab *state.PanelTab,
 	revTick func() uint64,
 	bump func(),
-	p theme.Palette,
 	m locales.Messages,
 ) {
 	st := tab.Plan
@@ -159,7 +207,7 @@ func (a *view) buildPlanPickerPopover(
 		return
 	}
 	tabID := tab.Id
-	kit.Popover(p, kit.PopoverSpec{
+	kit.Popover(kit.PopoverSpec{
 		Key:       fmt.Sprintf("plan-picker-%d", tabID),
 		Anchor:    st.PickerBtnHandle,
 		Placement: kit.PopoverBottom,
@@ -181,7 +229,7 @@ func (a *view) buildPlanPickerPopover(
 					if strings.TrimSpace(label) == "" {
 						label = m.PlanPanelTab()
 					}
-					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 						Key:      fmt.Sprintf("plan-pick-pending-%d", tabID),
 						Icon:     icons.FileText,
 						Title:    label,
@@ -201,7 +249,7 @@ func (a *view) buildPlanPickerPopover(
 				}
 				for idx, item := range st.Plans {
 					pl := item
-					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 						Key:      fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
 						Icon:     icons.FileText,
 						Title:    pl.Title,
@@ -247,7 +295,6 @@ func (a *view) buildPlanExternalAppMenu(
 	filePath string,
 	anchor *ui.Element,
 	open *ui.Signal[bool],
-	p theme.Palette,
 	m locales.Messages,
 ) {
 	editors := kit.DetectInstalledEditors()
@@ -256,7 +303,7 @@ func (a *view) buildPlanExternalAppMenu(
 	if anchor != nil {
 		anchorEl = *anchor
 	}
-	kit.Popover(p, kit.PopoverSpec{
+	kit.Popover(kit.PopoverSpec{
 		Key:       fmt.Sprintf("plan-ext-pop-%d", tabID),
 		Anchor:    anchorEl,
 		Placement: kit.PopoverBottom,
@@ -268,7 +315,7 @@ func (a *view) buildPlanExternalAppMenu(
 		Body: func(_ ui.Element) {
 			for _, item := range editors {
 				ed := item
-				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
 					Icon:     icons.ExternalLink,
 					Title:    ed.Name,
@@ -283,7 +330,7 @@ func (a *view) buildPlanExternalAppMenu(
 					},
 				})
 			}
-			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 				Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
 				Icon:     icons.FileText,
 				Title:    m.PreviewOpenDefault(),
@@ -295,7 +342,7 @@ func (a *view) buildPlanExternalAppMenu(
 					}
 				},
 			})
-			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 				Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
 				Icon:  icons.FolderOpen,
 				Title: kit.PreferredEditorRevealLabel(m),

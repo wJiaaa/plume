@@ -2,6 +2,8 @@
 package market
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -13,38 +15,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildTabFilterBar 按当前一级分类提取货架名并根据视口宽度自适应计算内联货架数后渲染筛选条。
-func BuildTabFilterBar(p theme.Palette, st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel string) {
-	if st == nil {
-		return
-	}
-	sig, _ := AcquireHubSignals(st)
-	ui.Dynamic(func() {
-		tab := sig.ActiveTab.Get()
-		buildTabFilterBarDynamic(p, st, sig, tab, true, installedLabel, allLabel, moreLabel, otherLabel)
-	})
+type filterBarKey struct {
+	tab        stateext.HubTab
+	maxInline  int
+	shelvesKey string
 }
 
-// BuildTabFilterBarFor 为指定一级分类渲染筛选条；interactive 为 false（滑轨退场层）时跳过共享句柄绑定与弹层渲染。
-func BuildTabFilterBarFor(p theme.Palette, st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel string) {
-	if st == nil {
-		return
-	}
-	sig, _ := AcquireHubSignals(st)
+func computeFilterBarKey(st *stateext.HubState, sig *HubSignals, tab stateext.HubTab) filterBarKey {
 	normTab := stateext.NormalizeHubTab(tab)
-	ui.Dynamic(func() {
-		buildTabFilterBarDynamic(p, st, sig, normTab, interactive, installedLabel, allLabel, moreLabel, otherLabel)
-	})
-}
-
-func buildTabFilterBarDynamic(
-	p theme.Palette, st *stateext.HubState, sig *HubSignals, tab stateext.HubTab, interactive bool,
-	installedLabel, allLabel, moreLabel, otherLabel string,
-) {
 	vw := sig.ViewWidth.Get()
 	_ = sig.Rev.Get()
 	kind := coremarket.KindPlugin
-	switch stateext.NormalizeHubTab(tab) {
+	switch normTab {
 	case stateext.TabSkills:
 		kind = coremarket.KindSkill
 	case stateext.TabConnectors:
@@ -61,25 +43,61 @@ func buildTabFilterBarDynamic(
 	} else if vw > 0 && vw < 960 {
 		maxInline = 4
 	}
-	buildFilterBarWithSignals(p, st, sig, tab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline, interactive)
+	return filterBarKey{tab: normTab, maxInline: maxInline, shelvesKey: strings.Join(names, "\x00")}
+}
+
+// BuildTabFilterBar 按当前一级分类提取货架名并根据视口宽度自适应计算内联货架数后渲染筛选条。
+func BuildTabFilterBar(st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel string) {
+	if st == nil {
+		return
+	}
+	sig, _ := AcquireHubSignals(st)
+	ui.DynamicOn(func() filterBarKey {
+		return computeFilterBarKey(st, sig, sig.ActiveTab.Get())
+	}, func(k filterBarKey) {
+		var names []string
+		if k.shelvesKey != "" {
+			names = strings.Split(k.shelvesKey, "\x00")
+		}
+		buildFilterBarWithSignals(st, sig, k.tab, names, installedLabel, allLabel, moreLabel, otherLabel, k.maxInline, true)
+	})
+}
+
+// BuildTabFilterBarFor 为指定一级分类渲染筛选条；interactive 为 false（滑轨退场层）时跳过共享句柄绑定与弹层渲染。
+func BuildTabFilterBarFor(st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel string) {
+	if st == nil {
+		return
+	}
+	sig, _ := AcquireHubSignals(st)
+	normTab := stateext.NormalizeHubTab(tab)
+	ui.DynamicOn(func() filterBarKey {
+		return computeFilterBarKey(st, sig, normTab)
+	}, func(k filterBarKey) {
+		var names []string
+		if k.shelvesKey != "" {
+			names = strings.Split(k.shelvesKey, "\x00")
+		}
+		buildFilterBarWithSignals(st, sig, k.tab, names, installedLabel, allLabel, moreLabel, otherLabel, k.maxInline, interactive)
+	})
 }
 
 // BuildFilterBar 渲染单行筛选条：「已安装」（Blocks 图标）｜「全部分类」（LayoutGrid 图标）+ 货架签（超出收进「更多」）。
 func BuildFilterBar(
-	p theme.Palette, st *stateext.HubState, tab stateext.HubTab,
+	st *stateext.HubState, tab stateext.HubTab,
 	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int,
 ) {
 	if st == nil {
 		return
 	}
 	sig, _ := AcquireHubSignals(st)
-	buildFilterBarWithSignals(p, st, sig, tab, shelves, installedLabel, allLabel, moreLabel, otherLabel, maxInline, true)
+	buildFilterBarWithSignals(st, sig, tab, shelves, installedLabel, allLabel, moreLabel, otherLabel, maxInline, true)
 }
 
 func buildFilterBarWithSignals(
-	p theme.Palette, st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
+	st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
 	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int, interactive bool,
 ) {
+	r := theme.Reader()
 	filterSig := sig.FilterSignal(tab)
 	shown := shelves
 	if len(shown) <= 1 {
@@ -102,7 +120,7 @@ func buildFilterBarWithSignals(
 	}
 
 	ui.Row().Key("market-filters-"+string(tab)).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4)).Children(func() {
-		buildFilterChip(p, "market-f-installed-"+string(tab), installedLabel, icons.Blocks,
+		buildFilterChip("market-f-installed-"+string(tab), installedLabel, icons.Blocks,
 			func() bool { return filterSig.Get() == stateext.FilterInstalled },
 			func() {
 				if interactive {
@@ -111,8 +129,12 @@ func buildFilterBarWithSignals(
 				}
 			},
 		)
-		ui.Box().Style(style.Width(1), style.Height(16), style.Background(p.Line), style.Margin(0, theme.Space6), style.NoShrink(true))
-		buildFilterChip(p, "market-f-all-"+string(tab), allLabel, icons.LayoutGrid,
+		ui.Box().Style(
+			style.Width(1), style.Height(16),
+			style.Background(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Line })),
+			style.Margin(0, theme.Space6), style.NoShrink(true),
+		)
+		buildFilterChip("market-f-all-"+string(tab), allLabel, icons.LayoutGrid,
 			func() bool { return filterSig.Get() == stateext.FilterAll },
 			func() {
 				if interactive {
@@ -123,7 +145,7 @@ func buildFilterBarWithSignals(
 		)
 		for _, cat := range visible {
 			shelf := cat
-			buildFilterChip(p, "market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), shelfIconFor(shelf),
+			buildFilterChip("market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), shelfIconFor(shelf),
 				func() bool { return filterSig.Get() == shelf },
 				func() {
 					if interactive {
@@ -134,15 +156,17 @@ func buildFilterBarWithSignals(
 			)
 		}
 		if len(overflow) > 0 {
-			buildOverflowShelvesButton(p, st, sig, tab, filterSig, overflow, moreLabel, nameOf, interactive)
+			buildOverflowShelvesButton(st, sig, tab, filterSig, overflow, moreLabel, nameOf, interactive)
 		}
 	})
 }
 
 func buildOverflowShelvesButton(
-	p theme.Palette, st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
+	st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
 	filterSig *ui.Signal[string], overflow []string, moreLabel string, nameOf func(string) string, interactive bool,
 ) {
+	r := theme.Reader()
+	initReduced := r.Peek().Reduced
 	activeCat := func() (string, bool) {
 		cur := filterSig.Get()
 		for _, cat := range overflow {
@@ -159,9 +183,13 @@ func buildOverflowShelvesButton(
 	btn := ui.ButtonBase().Key("market-f-more-"+string(tab)).Group().Style(
 		style.Height(theme.HeightForm), style.Padding(0, 14), style.Radius(16),
 		style.Cursor(style.CursorPointer), style.Background(style.Transparent),
-		style.Hover(style.Background(p.CardHover.Alpha(0.6))),
-		style.When(moreActiveFn, style.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			return style.Of(
+				style.Hover(style.Background(cur.CardHover.Alpha(0.6))),
+				style.When(moreActiveFn, style.Background(cur.CardHover)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	).Label(moreLabel)
 	if interactive {
 		btn.Ref(&st.Market.MoreShelvesAnchor)
@@ -170,28 +198,46 @@ func buildOverflowShelvesButton(
 	}
 	btn.Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
-			ui.Dynamic(func() {
-				cat, active := activeCat()
-				moreText, moreIcon := moreLabel, icons.MoreHorizontal
-				if active {
-					moreText, moreIcon = nameOf(cat), shelfIconFor(cat)
-				}
-				ui.Box().Style(
-					style.TextColor(p.Icon), style.GroupHover(style.TextColor(p.Ink)),
-					style.When(active, style.TextColor(p.Ink)),
-				).Children(func() {
-					action.AnimatedIcon("market-f-more-ico-"+string(tab), moreIcon, 15, style.Color{}, moreHovFn, p.Reduced)
-				})
-				weight := theme.WeightRegular
-				if active {
-					weight = theme.WeightMedium
-				}
-				ui.Text(moreText).Style(
-					style.FontSize(marketFontLabel), style.FontWeight(style.Weight(weight)),
-					style.TextColor(p.InkMuted), style.GroupHover(style.TextColor(p.Ink)),
-					style.When(active, style.TextColor(p.Ink)), style.SingleLine(true),
+			ui.Box().Style(theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+				return style.Of(
+					style.TextColor(cur.Icon),
+					style.GroupHover(style.TextColor(cur.Ink)),
+					style.When(moreActiveFn, style.TextColor(cur.Ink)),
 				)
-				action.AnimatedIcon("market-f-more-chev-"+string(tab), icons.ChevronDown, 13, p.IconMuted, moreHovFn, p.Reduced)
+			})).Children(func() {
+				ui.DynamicOn(func() string {
+					if cat, ok := activeCat(); ok {
+						return cat
+					}
+					return ""
+				}, func(cat string) {
+					moreIcon := icons.MoreHorizontal
+					if cat != "" {
+						moreIcon = shelfIconFor(cat)
+					}
+					action.AnimatedIcon("market-f-more-ico-"+string(tab), moreIcon, 15, style.Color{}, moreHovFn, initReduced)
+				})
+			})
+			ui.Text(func() string {
+				if cat, ok := activeCat(); ok {
+					return nameOf(cat)
+				}
+				return moreLabel
+			}).Style(
+				style.FontSize(marketFontLabel),
+				style.FontWeight(style.Weight(theme.WeightRegular)),
+				style.When(moreActiveFn, style.FontWeight(style.Weight(theme.WeightMedium))),
+				theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+					return style.Of(
+						style.TextColor(cur.InkMuted),
+						style.GroupHover(style.TextColor(cur.Ink)),
+						style.When(moreActiveFn, style.TextColor(cur.Ink)),
+					)
+				}),
+				style.SingleLine(true),
+			)
+			ui.Box().Style(style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.IconMuted }))).Children(func() {
+				action.AnimatedIcon("market-f-more-chev-"+string(tab), icons.ChevronDown, 13, style.Color{}, moreHovFn, initReduced)
 			})
 		})
 	})
@@ -201,7 +247,7 @@ func buildOverflowShelvesButton(
 	}
 	ui.Show(func() bool { return sig.OpenMenu.Get() == "more-shelves" }, func() {
 		cur := filterSig.Peek()
-		overlay.Popover(p, overlay.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key: "market-more-shelves-pop", Anchor: st.Market.MoreShelvesAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
 			Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
@@ -209,7 +255,7 @@ func buildOverflowShelvesButton(
 			Body: func(_ ui.Element) {
 				for _, cat := range overflow {
 					shelf := cat
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf), Selected: cur == shelf,
 						OnClick: func() { st.Market.ToggleFilter(tab, shelf); sig.SyncFromState() },
 					})
@@ -219,29 +265,43 @@ func buildOverflowShelvesButton(
 	})
 }
 
-func buildFilterChip(p theme.Palette, key, label string, icon *ui.SVG, activeFn func() bool, onClick func()) {
+func buildFilterChip(key, label string, icon *ui.SVG, activeFn func() bool, onClick func()) {
+	r := theme.Reader()
+	initReduced := r.Peek().Reduced
 	btn := ui.ButtonBase().Key(key).Group().Style(
 		style.Height(theme.HeightForm), style.Padding(0, 14), style.Radius(16),
 		style.Cursor(style.CursorPointer), style.Background(style.Transparent),
-		style.Hover(style.Background(p.CardHover.Alpha(0.6))),
-		style.When(activeFn, style.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			return style.Of(
+				style.Hover(style.Background(cur.CardHover.Alpha(0.6))),
+				style.When(activeFn, style.Background(cur.CardHover)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	).Label(label)
 	btn.OnClick(onClick)
 	btn.Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
 			if icon != nil {
-				ui.Box().Style(
-					style.TextColor(p.Icon), style.GroupHover(style.TextColor(p.Ink)),
-					style.When(activeFn, style.TextColor(p.Ink)),
-				).Children(func() {
-					action.AnimatedIconGroup(key+"-ico", icon, 15, style.Color{}, p.Reduced)
+				ui.Box().Style(theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+					return style.Of(
+						style.TextColor(cur.Icon),
+						style.GroupHover(style.TextColor(cur.Ink)),
+						style.When(activeFn, style.TextColor(cur.Ink)),
+					)
+				})).Children(func() {
+					action.AnimatedIconGroup(key+"-ico", icon, 15, style.Color{}, initReduced)
 				})
 			}
 			ui.Text(label).Style(
 				style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightRegular)),
-				style.TextColor(p.InkMuted), style.GroupHover(style.TextColor(p.Ink)),
-				style.When(activeFn, style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(p.Ink)),
+				theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+					return style.Of(
+						style.TextColor(cur.InkMuted),
+						style.GroupHover(style.TextColor(cur.Ink)),
+						style.When(activeFn, style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(cur.Ink)),
+					)
+				}),
 				style.SingleLine(true),
 			)
 		})

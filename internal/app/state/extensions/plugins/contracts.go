@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // 1. AgentContributor 向 Agent 内核贡献原生工具、执行钩子以及按会话过滤规则。
@@ -64,7 +63,7 @@ type StagePaneTopRowReq struct {
 // 并报告当前帧在给定舞台宽度下是否实际并排渲染双屏。
 type StageTopRowContributor interface {
 	IsSplitRendered(winW, stageW float32) bool
-	BuildStageTopRow(p theme.Palette, width, stageH, leftPad, rightPad float32, renderTitle func(req StagePaneTopRowReq)) bool
+	BuildStageTopRow(width, stageH, leftPad, rightPad float32, renderTitle func(req StagePaneTopRowReq)) bool
 }
 
 // 2. StageLayoutContributor 接管主聊天舞台的多窗格布局渲染、可见会话查询与当前激活会话解析。
@@ -72,7 +71,7 @@ type StageLayoutContributor interface {
 	IsStageActive() bool
 	ActiveSessionID() string
 	VisibleSessionIDs() []string
-	BuildStageBody(p theme.Palette, width, height float32, renderPane func(req PaneRenderReq)) bool
+	BuildStageBody(width, height float32, renderPane func(req PaneRenderReq)) bool
 }
 
 // SidebarBadge 描述侧边栏单条会话行右侧展示的语义角标（如分屏左/右标识或协作状态）。
@@ -120,7 +119,7 @@ type SidebarSessionReq struct {
 
 // 3. SidebarContributor 向侧边栏会话行角标、右键菜单与点击交互提供扩展点。
 type SidebarContributor interface {
-	SessionBadges(req SidebarSessionReq, p theme.Palette, m locales.Messages) []SidebarBadge
+	SessionBadges(req SidebarSessionReq, m locales.Messages) []SidebarBadge
 	SessionMenuItems(req SidebarSessionReq, m locales.Messages) []SidebarMenuItem
 	InterceptSessionClick(sessionID string, mods ui.Modifiers) bool
 }
@@ -169,9 +168,9 @@ type DeliveryRowReq struct {
 // 4. ChatCardContributor 在聊天消息流中自定义工具卡片与后台投递行的渲染。
 type ChatCardContributor interface {
 	MatchToolCard(req ToolCardReq) bool
-	BuildToolCard(p theme.Palette, m locales.Messages, req ToolCardReq)
+	BuildToolCard(m locales.Messages, req ToolCardReq)
 	MatchDeliveryRow(req DeliveryRowReq) bool
-	BuildDeliveryRow(p theme.Palette, m locales.Messages, req DeliveryRowReq)
+	BuildDeliveryRow(m locales.Messages, req DeliveryRowReq)
 }
 
 // 5. PanelTabContributor 及相关面板契约定义于 contracts_panel.go。
@@ -281,7 +280,7 @@ type ComposerAboveReq struct {
 
 // 10. ComposerAboveContributor 在聊天输入框上方按需渲染状态条或交互确认条。
 type ComposerAboveContributor interface {
-	BuildComposerAbove(p theme.Palette, m locales.Messages, req ComposerAboveReq)
+	BuildComposerAbove(m locales.Messages, req ComposerAboveReq)
 }
 
 // EnvironmentSectionReq 描述会话右上角环境卡片采集扩展分区时的纯值上下文。
@@ -312,7 +311,7 @@ type RailPageSpec struct {
 // 12. RailPageContributor 向左侧活动栏注册并渲染独立主舞台页面。
 type RailPageContributor interface {
 	RailPages(m locales.Messages) []RailPageSpec
-	BuildRailPage(p theme.Palette, m locales.Messages, pageID string, width, height float32)
+	BuildRailPage(m locales.Messages, pageID string, width, height float32)
 }
 
 // RailPageOverlayContributor 可由 RailPageContributor 按需实现，报告独立主舞台页面内是否正展示模态弹窗或下拉菜单，
@@ -335,24 +334,24 @@ type NotificationItem struct {
 
 // 13. NotificationContributor 向活动栏通知菜单与未读角标计数贡献扩展条目。
 type NotificationContributor interface {
-	NotificationItems(p theme.Palette, m locales.Messages) []NotificationItem
+	NotificationItems(m locales.Messages) []NotificationItem
 }
 
 // 14. SettingsContributor 在「设置 › 插件」或对应独立设置页中为当前插件渲染专属原生配置表单。
 type SettingsContributor interface {
-	BuildSettingsBody(p theme.Palette, m locales.Messages)
+	BuildSettingsBody(m locales.Messages)
 }
 
 // GeneralSettingsContributor 允许内置插件向「设置 › 常规」行为分组贡献原生配置行（对齐 Electron page: "general"）。
 type GeneralSettingsContributor interface {
-	BuildGeneralSettingsRows(p theme.Palette, m locales.Messages)
+	BuildGeneralSettingsRows(m locales.Messages)
 }
 
 // SettingsOverlayContributor 是 SettingsContributor 的可选扩展，用于将插件设置页的下拉浮层、
 // 模态编辑器与确认弹窗挂载到宿主顶层 Overlay，防止外侧点击或 Escape 误关外层设置弹窗。
 type SettingsOverlayContributor interface {
 	HasSettingsOverlay() bool
-	BuildSettingsOverlays(p theme.Palette, m locales.Messages)
+	BuildSettingsOverlays(m locales.Messages)
 	ResetSettingsOverlays()
 }
 
@@ -383,11 +382,11 @@ type DeleteNoteContributor interface {
 
 // ComposerChipContributor 允许内置或外部插件在输入框工具区渲染状态小签。
 type ComposerChipContributor interface {
-	BuildComposerChips(p theme.Palette, sessionID string)
+	BuildComposerChips(sessionID string)
 }
 
 // ExternalSettingsProvider 允许宿主外部插件 UI 适配器按 pluginID 按需提供外部插件的设置页渲染。
 type ExternalSettingsProvider interface {
 	HasPluginSettings(pluginID string) bool
-	BuildPluginSettingsBody(p theme.Palette, pluginID string)
+	BuildPluginSettingsBody(pluginID string)
 }

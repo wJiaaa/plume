@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -152,52 +153,46 @@ func triggerTodoAction(a *state.App, h *Host, sessionID string, st todoStepState
 
 // buildTodoHeadActionButton 渲染对齐 Electron IconButton(size="xs") 的安静透明动作钮：
 // 平时无底色 + ink-faint，悬停出 card-hover + ink，按下升至 elevated。
-func buildTodoHeadActionButton(a *state.App, h *Host, key, sessionID string, act todoActionSpec, st todoStepState, unfinished int, p theme.Palette) {
+func buildTodoHeadActionButton(a *state.App, h *Host, key, sessionID string, st todoStepState, unfinished int, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
+	actIcon := resolveTodoAction(st, ui.Untrack(readMsgs)).Icon
+	tipFn := func() string { return resolveTodoAction(st, readMsgs()).Tip }
 	btn := ui.ButtonBase().Key(key).Style(
-		s.Width(todoHeadActSize), s.Height(todoHeadActSize), s.Radius(p.RSM), s.Shrink(0),
+		s.Width(todoHeadActSize), s.Height(todoHeadActSize), s.Shrink(0),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent), s.TextColor(p.InkFaint),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-		theme.HoverAttr(p.Animating),
-	).Label(act.Tip).Tooltip(act.Tip)
+		theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RSM), s.Background(s.Transparent), s.TextColor(cur.InkFaint),
+				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+				s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+			)
+		}),
+	).Label(tipFn).Tooltip(tipFn)
 	btn.Children(func() {
-		ui.Icon(act.Icon).Style(s.Width(todoHeadIconSize), s.Height(todoHeadIconSize), theme.HoverAttr(p.Animating))
+		ui.Icon(actIcon).Style(s.Width(todoHeadIconSize), s.Height(todoHeadIconSize), theme.HoverOf(pal))
 	})
 	btn.OnClick(func() { triggerTodoAction(a, h, sessionID, st, unfinished) })
 }
 
 // buildTodoLeadingMark 在固定 15×15 格子里渲染 6 态行记号；
 // 对进行中且可操作的条目始终挂载 15×15 透明按钮，悬停 1000ms 后原地切换为动作图标，零排版跳动。
-func buildTodoLeadingMark(
-	a *state.App,
-	h *Host,
-	sid, sessionID string,
-	idx int,
-	it workflow.TodoItem,
-	st todoStepState,
-	act todoActionSpec,
-	hasAction bool,
-	showAction *ui.Signal[bool],
-	unfinished int,
-	reduced bool,
-	p theme.Palette,
-	m locales.Messages,
-) {
+func buildTodoLeadingMark(a *state.App, h *Host, sid, sessionID string, idx int, it workflow.TodoItem, st todoStepState, hasAction bool, showAction *ui.Signal[bool], unfinished int, readRed func() bool, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
 	if it.Status == workflow.TodoInProgress && hasAction {
+		actIcon := resolveTodoAction(st, ui.Untrack(readMsgs)).Icon
+		tipFn := func() string { return resolveTodoAction(st, readMsgs()).Tip }
 		btn := ui.ButtonBase().Key(fmt.Sprintf("todo-act-%s-%d", sid, idx)).Style(
 			s.Width(todoMarkBoxSize), s.Height(todoMarkBoxSize),
 			s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
-			s.TextColor(p.InkFaint),
-			s.Hover(s.TextColor(p.Ink)),
-			s.Pressed(s.TextColor(p.Ink)),
-			theme.HoverAttr(p.Animating),
-		).Label(act.Tip).Tooltip(act.Tip)
+			theme.HoverOf(pal),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.TextColor(cur.InkFaint), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
+			}),
+		).Label(tipFn).Tooltip(tipFn)
 		btn.Children(func() {
 			ui.Show(showAction, func() {
-				ui.Icon(act.Icon).Style(s.Width(todoRowIconSize), s.Height(todoRowIconSize), theme.HoverAttr(p.Animating))
+				ui.Icon(actIcon).Style(s.Width(todoRowIconSize), s.Height(todoRowIconSize), theme.HoverOf(pal))
 			}, func() {
-				renderTodoMarkGlyph(it, st, reduced, p, m)
+				renderTodoMarkGlyph(a, it, st, readRed, pal, readMsgs)
 			})
 		})
 		btn.OnClick(func() { triggerTodoAction(a, h, sessionID, st, unfinished) })
@@ -205,45 +200,45 @@ func buildTodoLeadingMark(
 	}
 
 	ui.Box().Style(s.Width(todoMarkBoxSize), s.Height(todoMarkBoxSize), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
-		renderTodoMarkGlyph(it, st, reduced, p, m)
+		renderTodoMarkGlyph(a, it, st, readRed, pal, readMsgs)
 	})
 }
 
-func renderTodoMarkGlyph(it workflow.TodoItem, st todoStepState, reduced bool, p theme.Palette, m locales.Messages) {
+func renderTodoMarkGlyph(a *state.App, it workflow.TodoItem, st todoStepState, readRed func() bool, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
 	switch {
 	case it.Status == workflow.TodoCompleted:
-		drawTodoCompletedGlyph(p.IconMuted)
+		ui.Icon(icons.CheckCircle).Style(s.Width(15), s.Height(15), s.TextColor(palIconMuted(pal)), s.Shrink(0))
 	case it.Status == workflow.TodoInProgress && st.Failed:
-		ui.Box().Style(s.Width(todoDotSize), s.Height(todoDotSize), s.Radius(todoDotSize/2), s.Background(p.Danger)).Label(m.TodoFailed())
+		ui.Box().Style(s.Width(todoDotSize), s.Height(todoDotSize), s.Radius(todoDotSize/2), s.Background(palDanger(pal))).Label(func() string { return readMsgs().TodoFailed() })
 	case it.Status == workflow.TodoInProgress && st.Paused:
-		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Justify(s.Center)).Label(m.TodoPaused()).Children(func() {
-			ui.Box().Style(s.Width(2), s.Height(8), s.Radius(1), s.Background(p.Icon))
-			ui.Box().Style(s.Width(2), s.Height(8), s.Radius(1), s.Background(p.Icon))
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Justify(s.Center)).Label(func() string { return readMsgs().TodoPaused() }).Children(func() {
+			ui.Box().Style(s.Width(2), s.Height(8), s.Radius(1), s.Background(palIcon(pal)))
+			ui.Box().Style(s.Width(2), s.Height(8), s.Radius(1), s.Background(palIcon(pal)))
 		})
 	case it.Status == workflow.TodoInProgress && st.Idle:
-		drawTodoPulseMatrix(p.Ink, true)
+		drawTodoPulseMatrix(a, pal, nil)
 	case it.Status == workflow.TodoInProgress:
-		drawTodoPulseMatrix(p.Ink, reduced)
+		drawTodoPulseMatrix(a, pal, readRed)
 	default:
-		drawTodoPendingGlyph(p.IconMuted)
+		drawTodoPendingGlyph(pal)
 	}
 }
 
-func drawTodoCompletedGlyph(col s.Color) {
-	ui.Icon(icons.CheckCircle).Style(s.Width(15), s.Height(15), s.TextColor(col), s.Shrink(0))
-}
-
-func drawTodoPendingGlyph(col s.Color) {
-	ui.Box().Style(s.Width(15), s.Height(15), s.Shrink(0)).Draw(func(painter *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		dia := float32(13.5)
-		painter.Border(ui.Rect{X: cx - dia/2, Y: cy - dia/2, W: dia, H: dia}, col, 1.25, dia/2)
+func drawTodoPendingGlyph(pal ui.Reader[theme.Palette]) {
+	box := ui.Box().Style(s.Width(15), s.Height(15), s.Shrink(0))
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		cx, cy, dia := r.X+r.W/2, r.Y+r.H/2, float32(13.5)
+		painter.Border(ui.Rect{X: cx - dia/2, Y: cy - dia/2, W: dia, H: dia}, pal.Peek().IconMuted, 1.25, dia/2)
 	})
+	theme.RepaintOn(box, pal)
 }
 
 // drawTodoPulseMatrix 绘制对齐任务列表参考图的 3×2 横向六点呼吸脉冲点阵动画（每颗清晰可见且与竖排拖拽手柄明确区分）。
-func drawTodoPulseMatrix(col s.Color, static bool) {
-	ui.Box().Style(s.Width(15), s.Height(15), s.Shrink(0)).Draw(func(painter *ui.Painter, r ui.Rect) {
+func drawTodoPulseMatrix(a *state.App, pal ui.Reader[theme.Palette], readRed func() bool) {
+	box := ui.Box().Style(s.Width(15), s.Height(15), s.Shrink(0))
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		static := readRed == nil || ui.Untrack(readRed)
+		col := pal.Peek().Ink
 		var phase float64
 		if !static {
 			painter.AnimationFrameRate(anim.DecorativeFrameRate)
@@ -258,14 +253,16 @@ func drawTodoPulseMatrix(col s.Color, static bool) {
 			{dx, dy / 2}, {0, dy / 2}, {-dx, dy / 2},
 		}
 		for i, pt := range pts {
-			alpha := float32(0.88)
-			rad := float32(1.4)
+			alpha, rad := float32(0.88), float32(1.4)
 			if !static {
 				wave := 0.5 + 0.5*math.Sin(phase-float64(i)*math.Pi/3)
-				alpha = float32(0.42 + 0.58*wave)
-				rad = float32(1.25 + 0.30*wave)
+				alpha, rad = float32(0.42+0.58*wave), float32(1.25+0.30*wave)
 			}
 			painter.Fill(ui.Rect{X: cx + pt[0] - rad, Y: cy + pt[1] - rad, W: rad * 2, H: rad * 2}, col.Alpha(alpha), rad)
 		}
 	})
+	theme.RepaintOn(box, pal)
+	if readRed != nil && a != nil {
+		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) { box.Repaint() })
+	}
 }

@@ -103,36 +103,94 @@ func SectionDivider(p theme.Palette) s.Color {
 	return p.LineSoft.Alpha(theme.Lerp(0.85, 0.78, p.DarkMix))
 }
 
+func cardFrameStyle(r ui.Reader[theme.Palette], ct *editor.Theme, softFill bool) s.Attr {
+	return s.Of(
+		s.Width(s.Fill), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if softFill {
+				return s.Of(s.Background(cur.Card), s.Radius(cur.RBtn))
+			}
+			return s.Of(s.Background(CardSurface(cur, ct)), s.BorderWidth(1), s.BorderColor(CardBorder(cur)), s.Radius(cur.RBtn))
+		}),
+	)
+}
+
+func renderSectionDivider(r ui.Reader[theme.Palette]) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, SectionDivider)))
+}
+
+func codeInkOf(ct *editor.Theme, p theme.Palette) s.Color {
+	if ct != nil && ct.Text.A > 0 {
+		return ct.Text
+	}
+	return p.Ink
+}
+
+func renderLiveSpans(
+	r ui.Reader[theme.Palette], initP theme.Palette, full, preview []ui.Span,
+	clipped bool, expanded *ui.Signal[bool], lineHeight float32, grow bool,
+	rebuild func(cur theme.Palette) ([]ui.Span, []ui.Span),
+) {
+	attrs := []s.Attr{s.LineHeight(lineHeight)}
+	if grow {
+		attrs = append(attrs, s.Grow(1), s.MinWidth(0))
+	}
+	if !theme.IsBound() {
+		if !clipped {
+			ui.Spans(preview).Style(attrs...).Selectable()
+			return
+		}
+		ui.Spans(func() []ui.Span {
+			if expanded.Get() {
+				return full
+			}
+			return preview
+		}).Style(attrs...).Selectable()
+		return
+	}
+	ui.Spans(func() []ui.Span {
+		cur := r.Get()
+		f, pv := full, preview
+		if cur != initP && rebuild != nil {
+			f, pv = rebuild(cur)
+		}
+		if clipped && !expanded.Get() {
+			return pv
+		}
+		return f
+	}).Style(attrs...).Selectable()
+}
+
 // buildSectionBar 渲染卡片顶部或分区标题栏（左端语义标题与计数微标，右端稳态复制按钮）。
 func buildSectionBar(
-	p theme.Palette,
+	r ui.Reader[theme.Palette],
 	key string,
 	title, meta string,
 	isErr bool,
 	copyText, copyLabel, copyCaption, copiedCaption string,
 	copied *ui.Signal[bool],
-	ink s.Color,
+	ct *editor.Theme,
 ) {
-	if !ink.IsSet() || ink.A == 0 {
-		ink = p.Ink
-	}
-	titleCol := p.InkFaint
-	if isErr {
-		titleCol = p.Danger
-	}
+	initP := r.Peek()
+	ink := codeInkOf(ct, initP)
 	ui.Row().Key(key+"-bar").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
 		if isErr {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(p.Danger), s.NoShrink(true))
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })), s.NoShrink(true))
 		}
 		if title != "" {
-			ui.Text(title).Style(s.Font("monospace"), s.FontSize(11.5), s.FontWeight(500), s.TextColor(titleCol), s.SingleLine(true), s.NoShrink(true)).Unselectable()
+			ui.Text(title).Style(s.Font("monospace"), s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				if isErr {
+					return cur.Danger
+				}
+				return cur.InkFaint
+			})), s.SingleLine(true), s.NoShrink(true)).Unselectable()
 		}
 		if meta != "" {
-			ui.Text(meta).Style(s.FontSize(11), s.TextColor(p.InkFaint.Alpha(0.82)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Unselectable()
+			ui.Text(meta).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.82) })), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Unselectable()
 		}
 		ui.Spacer()
 		if copyText != "" {
-			action.CopyPillButton(p, action.CopyPillSpec{
+			action.CopyPillButton(action.CopyPillSpec{
 				Key:        key + "-copy",
 				Label:      copyLabel,
 				CopyText:   copyCaption,
@@ -142,7 +200,7 @@ func buildSectionBar(
 				Height:     22,
 				FontSize:   11.5,
 				IconSize:   12,
-				Radius:     p.RSM,
+				Radius:     initP.RSM,
 				Ink:        ink,
 			})
 		}
@@ -242,10 +300,11 @@ var expandChevronMotion = theme.MotionAttr(motion.Spec{
 // BuildExpandToggleBar 渲染卡片或列表底部的极简「展开全部 / 收起」切换行（零灰底重框，与主画布清爽融合）。
 // label 与 expanded 既可传静态值也可传函数/信号，便于 Retained 树中零重建原地切换与旋转。
 func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
-	p theme.Palette, key string, label L, expanded E, withTopBorder, reduced bool, onToggle func(),
+	key string, label L, expanded E, withTopBorder, reduced bool, onToggle func(),
 ) ui.Element {
+	r := theme.Reader()
 	if withTopBorder {
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(SectionDivider(p)))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, SectionDivider)))
 	}
 	attrs := []s.Attr{
 		s.Width(s.Fill),
@@ -256,13 +315,18 @@ func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
 		s.Align(s.Center),
 		s.Cursor(s.CursorPointer),
 		s.Background(s.Transparent),
-		s.TextColor(p.InkMuted),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-		theme.HoverAttr(p.Animating),
-	}
-	if !withTopBorder {
-		attrs = append(attrs, s.Radius(p.RSM))
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			a := []s.Attr{
+				s.TextColor(cur.InkMuted),
+				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+				s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+				theme.HoverAttr(cur.Animating),
+			}
+			if !withTopBorder {
+				a = append(a, s.Radius(cur.RSM))
+			}
+			return s.Of(a...)
+		}),
 	}
 
 	readExp, staticExp, isStatic := boolValueReader(expanded)
@@ -276,8 +340,13 @@ func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
 			}
 		} else {
 			icAttrs = append(icAttrs, s.When(readExp, s.Rotate(180)))
-			if !reduced && !p.Reduced {
-				icAttrs = append(icAttrs, expandChevronMotion)
+			if !reduced {
+				icAttrs = append(icAttrs, theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					if cur.Reduced {
+						return s.Attr{}
+					}
+					return expandChevronMotion
+				}))
 			}
 		}
 		ui.Icon(icons.ChevronDown).Style(icAttrs...)

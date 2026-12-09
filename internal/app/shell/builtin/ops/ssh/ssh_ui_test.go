@@ -124,7 +124,7 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 	if len(pages) != 1 || pages[0].BadgeCount != 1 {
 		t.Fatalf("待批 ssh_run 应显示活动栏红点角标 1，got=%+v", pages)
 	}
-	notifs := plug.NotificationItems(theme.Compute(false, theme.AccentBlue, 0.6), locales.In("zh-Hans"))
+	notifs := plug.NotificationItems(locales.In("zh-Hans"))
 	if len(notifs) != 1 || !notifs[0].Unread {
 		t.Fatalf("离页等批应在通知菜单产出未读项，got=%+v", notifs)
 	}
@@ -138,12 +138,12 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 		tester, unmount := mountSSHTestView(1280, 760, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(248), s.Height(s.Fill)).Children(func() {
-					plug.BuildRailPageSidebar(pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
+					plug.BuildRailPageSidebar(locales.In("zh-Hans"), stateplugins.PageSidebarReq{
 						PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 					})
 				})
 				ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-					plug.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 1032, 760)
+					plug.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 1032, 760)
 				})
 			})
 		})
@@ -165,7 +165,7 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	tester, unmount := mountSSHTestView(1280, 760, func() {
-		plug.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+		plug.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
 	})
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -207,7 +207,7 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 		},
 	})
 	testerImp, unmountImp := mountSSHTestView(1280, 760, func() {
-		plug.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+		plug.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
 	})
 	testerImp.SetLocale("zh-Hans")
 	testerImp.Frame()
@@ -228,7 +228,7 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 	}
 	plug.batchModal.Snapshot = &snap
 	testerBatch, unmountBatch := mountSSHTestView(1280, 760, func() {
-		plug.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+		plug.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
 	})
 	testerBatch.SetLocale("zh-Hans")
 	testerBatch.Frame()
@@ -240,7 +240,7 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 
 	// 设置页摘要渲染验证（BuildSettingsBody 无 Context 1.0 契约）。
 	testerSet, unmountSet := mountSSHTestView(640, 240, func() {
-		plug.BuildSettingsBody(pal, locales.In("zh-Hans"))
+		plug.BuildSettingsBody(locales.In("zh-Hans"))
 	})
 	testerSet.SetLocale("zh-Hans")
 	testerSet.Frame()
@@ -270,7 +270,7 @@ func TestSSHSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 
 	// 1. 验证 BuildRailPage 不再自绘二级主机库栏（零重复新建主机/收起主机库控件）。
 	stageOnly, unmountStage := mountSSHTestView(1032, 760, func() {
-		plug.BuildRailPage(pal, m, domain.RailPageID, 1032, 760)
+		plug.BuildRailPage(m, domain.RailPageID, 1032, 760)
 	})
 	stageOnly.SetLocale("zh-Hans")
 	stageOnly.Frame()
@@ -284,12 +284,12 @@ func TestSSHSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
 	tester, unmount := mountSSHTestView(1280, 760, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(248), s.Height(s.Fill)).Children(func() {
-				plug.BuildRailPageSidebar(pal, m, stateplugins.PageSidebarReq{
+				plug.BuildRailPageSidebar(m, stateplugins.PageSidebarReq{
 					PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 				})
 			})
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-				plug.BuildRailPage(pal, m, domain.RailPageID, 1032, 760)
+				plug.BuildRailPage(m, domain.RailPageID, 1032, 760)
 			})
 		})
 	})
@@ -426,12 +426,12 @@ func TestSSHInteractiveFormsSearchMetricsAndSFTPRetainedMode(t *testing.T) {
 	tester, unmount := mountSSHTestView(1280, 760, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(248), s.Height(s.Fill)).Children(func() {
-				plug.BuildRailPageSidebar(pal, m, stateplugins.PageSidebarReq{
+				plug.BuildRailPageSidebar(m, stateplugins.PageSidebarReq{
 					PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 				})
 			})
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-				plug.BuildRailPage(pal, m, domain.RailPageID, 1032, 760)
+				plug.BuildRailPage(m, domain.RailPageID, 1032, 760)
 			})
 		})
 	})

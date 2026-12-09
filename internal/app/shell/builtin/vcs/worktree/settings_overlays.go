@@ -26,55 +26,67 @@ func (p *Plugin) ResetSettingsOverlays() {
 }
 
 // BuildSettingsOverlays 在宿主顶层 Overlay 槽位渲染工作树设置页的删除确认对话框。
-func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
-	ui.Dynamic(func() {
+func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
+	c, r := ui.Current(), theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
+
+	ui.DynamicOn(func() string {
 		_ = p.watchOverlay()
+		if p.settings.deleteConfirm == nil {
+			return ""
+		}
+		return p.settings.deleteConfirm.SessionID
+	}, func(targetID string) {
 		target := p.settings.deleteConfirm
-		if target == nil {
+		if targetID == "" || target == nil {
 			return
 		}
 		item := *target
-		closeDlg := func() {
-			p.ResetSettingsOverlays()
-		}
+		curM := wtLocNow(c)
+		closeDlg := func() { p.ResetSettingsOverlays() }
 
-		overlay.ModalDialog(pal, overlay.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			DialogKey: "wt-settings-del-dlg-" + item.SessionID,
-			Label:     m.WtSettingsDeleteConfirmTitle(),
+			Label:     curM.WtSettingsDeleteConfirmTitle(),
 			Width:     440,
+			ReducedFn: p.wtReducedFn(r),
 			OnClose:   closeDlg,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Icon(icons.TriangleAlert).Style(s.Width(16), s.Height(16), s.TextColor(pal.Danger), s.NoShrink(true))
-						ui.Text(m.WtSettingsDeleteConfirmTitle()).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(pal.Ink))
+						ui.Icon(icons.TriangleAlert).Style(s.Width(16), s.Height(16), s.TextColor(danger), s.NoShrink(true))
+						ui.Text(wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle)).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(ink))
 					})
-					ui.Text(m.WtSettingsDeleteConfirmDetail(item.Record.Root, item.Record.Branch)).Style(
-						s.FontSize(13), s.LineHeight(1.5), s.TextColor(pal.InkMuted),
-					)
-					isEN := strings.HasPrefix(strings.ToLower(m.CommonCancel()), "cancel")
+					ui.Text(func() string {
+						return locales.In(c.Locale()).WtSettingsDeleteConfirmDetail(item.Record.Root, item.Record.Branch)
+					}).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkMuted))
 					isDirty := item.Probe.Dirty || item.Probe.Conflicted || len(item.Probe.Uncommitted) > 0
 					if isDirty {
 						cnt := len(item.Probe.Uncommitted)
 						if cnt == 0 {
 							cnt = len(item.Probe.ConflictFiles)
 						}
-						warn := fmt.Sprintf("存在 %d 处未提交改动或冲突，安全删除会拒绝执行；请先提交或清理后再删。", cnt)
-						if isEN {
-							warn = fmt.Sprintf("%d uncommitted changes or conflicts found; safe delete will refuse until committed or cleaned.", cnt)
-						}
-						ui.Text(warn).Style(s.FontSize(12), s.TextColor(pal.Danger))
+						ui.Text(func() string {
+							if strings.HasPrefix(strings.ToLower(locales.In(c.Locale()).CommonCancel()), "cancel") {
+								return fmt.Sprintf("%d uncommitted changes or conflicts found; safe delete will refuse until committed or cleaned.", cnt)
+							}
+							return fmt.Sprintf("存在 %d 处未提交改动或冲突，安全删除会拒绝执行；请先提交或清理后再删。", cnt)
+						}).Style(s.FontSize(12), s.TextColor(danger))
 					}
 					if !isDirty && item.Probe.UnmergedCount > 0 {
-						warn := fmt.Sprintf("分支 %s 还有 %d 个未合并提交；本次仅移除工作树目录，分支将保留。", item.Record.Branch, item.Probe.UnmergedCount)
-						if isEN {
-							warn = fmt.Sprintf("Branch %s has %d unmerged commits; only the worktree directory will be removed and the branch will be kept.", item.Record.Branch, item.Probe.UnmergedCount)
-						}
-						ui.Text(warn).Style(s.FontSize(12), s.TextColor(pal.Warning))
+						ui.Text(func() string {
+							if strings.HasPrefix(strings.ToLower(locales.In(c.Locale()).CommonCancel()), "cancel") {
+								return fmt.Sprintf("Branch %s has %d unmerged commits; only the worktree directory will be removed and the branch will be kept.", item.Record.Branch, item.Probe.UnmergedCount)
+							}
+							return fmt.Sprintf("分支 %s 还有 %d 个未合并提交；本次仅移除工作树目录，分支将保留。", item.Record.Branch, item.Probe.UnmergedCount)
+						}).Style(s.FontSize(12), s.TextColor(warn))
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-						overlay.DialogActionButton(pal, "wt-del-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeDlg)
-						overlay.DialogActionButton(pal, "wt-del-ok", m.CommonDelete(), overlay.DialogToneDanger, isDirty, func() {
+						overlay.DialogActionButton("wt-del-cancel", curM.CommonCancel(), overlay.DialogToneSecondary, false, closeDlg)
+						overlay.DialogActionButton("wt-del-ok", curM.CommonDelete(), overlay.DialogToneDanger, isDirty, func() {
 							closeDlg()
 							p.runDeleteManagedWorktree(item)
 						})

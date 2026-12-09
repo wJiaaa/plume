@@ -152,23 +152,24 @@ func EstimateToolbarWidth(hasSelected, hasPin, hasDownload, hasCancel, hasConfir
 }
 
 // BuildToolbar 渲染默认配置的深色玻璃浮动标注工具条（兼容已有无头测试与简短调用）。
-func BuildToolbar(key string, doc *Document, p theme.Palette, labels ToolbarLabels) {
-	BuildFloatingToolbar(key, doc, p, ToolbarConfig{
+func BuildToolbar(key string, doc *Document, labels ToolbarLabels) {
+	BuildFloatingToolbar(key, doc, ToolbarConfig{
 		Labels:     labels,
 		BubbleSide: BubbleAbove,
 	})
 }
 
 // BuildFloatingToolbar 渲染完整的旧版对齐浮动标注工具条及其指向性属性气泡。
-func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg ToolbarConfig) {
+func BuildFloatingToolbar(key string, doc *Document, cfg ToolbarConfig) {
 	if doc == nil {
 		return
 	}
+	pal := theme.Reader()
 	doc.ensureRev()
 	wrap := ui.Box().Key(key + "-wrap").KeepFocus()
 	wrap.Children(func() {
 		if !cfg.HideBubble {
-			buildPropertiesBubble(key+"-bubble", doc, p, cfg)
+			buildPropertiesBubble(key+"-bubble", doc, pal, cfg)
 		}
 		bar := ui.Row().Key(key).Style(
 			s.Padding(toolbarPadY, toolbarPadX), s.Gap(toolbarGap), s.Radius(16),
@@ -192,7 +193,7 @@ func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg Toolba
 			for _, tool := range AllTools {
 				t := tool
 				lbl := cfg.Labels.toolLabel(t)
-				buildGlassIconBtn(p, key+"-tool-"+string(t), toolIcon(t), 18, lbl,
+				buildGlassIconBtn(pal, key+"-tool-"+string(t), toolIcon(t), 18, lbl,
 					func() bool { _ = doc.Rev(); return doc.ActiveTool == t },
 					nil, cfg.grabbing,
 					func() {
@@ -206,7 +207,7 @@ func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg Toolba
 
 			buildBarDivider()
 
-			buildGlassIconBtn(p, key+"-undo", icons.Undo2, 18, nonEmpty(cfg.Labels.Undo, "Undo"),
+			buildGlassIconBtn(pal, key+"-undo", icons.Undo2, 18, nonEmpty(cfg.Labels.Undo, "Undo"),
 				nil, func() bool { _ = doc.Rev(); return !doc.CanUndo() }, cfg.grabbing,
 				func() {
 					if doc.Undo() && cfg.OnSelectMutated != nil {
@@ -214,7 +215,7 @@ func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg Toolba
 					}
 				},
 			)
-			buildGlassIconBtn(p, key+"-redo", icons.Redo2, 18, nonEmpty(cfg.Labels.Redo, "Redo"),
+			buildGlassIconBtn(pal, key+"-redo", icons.Redo2, 18, nonEmpty(cfg.Labels.Redo, "Redo"),
 				nil, func() bool { _ = doc.Rev(); return !doc.CanRedo() }, cfg.grabbing,
 				func() {
 					if doc.Redo() && cfg.OnSelectMutated != nil {
@@ -223,7 +224,7 @@ func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg Toolba
 				},
 			)
 			ui.Show(func() bool { _ = doc.Rev(); return doc.SelectedID != 0 }, func() {
-				buildGlassIconBtn(p, key+"-del", icons.Delete, 18, nonEmpty(cfg.Labels.DeleteSelected, "Delete"),
+				buildGlassIconBtn(pal, key+"-del", icons.Delete, 18, nonEmpty(cfg.Labels.DeleteSelected, "Delete"),
 					nil, nil, cfg.grabbing,
 					func() {
 						if doc.DeleteSelected() && cfg.OnSelectMutated != nil {
@@ -232,7 +233,7 @@ func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg Toolba
 					},
 				)
 			})
-			buildGlassIconBtn(p, key+"-clear", icons.Trash2, 18, nonEmpty(cfg.Labels.Clear, "Clear"),
+			buildGlassIconBtn(pal, key+"-clear", icons.Trash2, 18, nonEmpty(cfg.Labels.Clear, "Clear"),
 				nil, func() bool { _ = doc.Rev(); return !doc.Dirty() }, cfg.grabbing,
 				func() {
 					doc.Clear()
@@ -245,24 +246,24 @@ func BuildFloatingToolbar(key string, doc *Document, p theme.Palette, cfg Toolba
 			if cfg.OnPin != nil || cfg.OnDownload != nil {
 				buildBarDivider()
 				if cfg.OnPin != nil {
-					buildGlassIconBtn(p, key+"-pin", icons.Pin, 18, nonEmpty(cfg.Labels.Pin, "Pin"), nil, nil, cfg.grabbing, cfg.OnPin)
+					buildGlassIconBtn(pal, key+"-pin", icons.Pin, 18, nonEmpty(cfg.Labels.Pin, "Pin"), nil, nil, cfg.grabbing, cfg.OnPin)
 				}
 				if cfg.OnDownload != nil {
-					buildGlassIconBtn(p, key+"-dl", icons.Download, 18, nonEmpty(cfg.Labels.Download, "Download"), nil, nil, cfg.grabbing, cfg.OnDownload)
+					buildGlassIconBtn(pal, key+"-dl", icons.Download, 18, nonEmpty(cfg.Labels.Download, "Download"), nil, nil, cfg.grabbing, cfg.OnDownload)
 				}
 			}
 
 			if cfg.OnCancel != nil || cfg.OnConfirm != nil {
 				buildBarDivider()
 				if cfg.OnCancel != nil {
-					buildCancelBtn(p, key+"-cancel", nonEmpty(cfg.Labels.Cancel, "Cancel"), cfg.grabbing, cfg.OnCancel)
+					buildCancelBtn(pal, key+"-cancel", nonEmpty(cfg.Labels.Cancel, "Cancel"), cfg.grabbing, cfg.OnCancel)
 				}
 				if cfg.OnConfirm != nil {
 					ic := icons.CheckBold
 					if cfg.ConfirmDownload {
 						ic = icons.Download
 					}
-					buildConfirmBtn(p, key+"-confirm", ic, nonEmpty(cfg.Labels.Confirm, "Done"), cfg.confirmDisabled, cfg.grabbing, cfg.OnConfirm)
+					buildConfirmBtn(pal, key+"-confirm", ic, nonEmpty(cfg.Labels.Confirm, "Done"), cfg.confirmDisabled, cfg.grabbing, cfg.OnConfirm)
 				}
 			}
 		})

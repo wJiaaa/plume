@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
@@ -167,10 +168,11 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 		const winW, winH = 820, 760
 		localeReady := ui.NewSignal(false)
 		tester := ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
 			ui.Show(localeReady, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-					startpane.Build(p, st, data, host)
-					startpane.BuildOverlays(p, st, data, host)
+					startpane.Build(st, data, host)
+					startpane.BuildOverlays(st, data, host)
 				})
 			})
 		}, winW, winH)

@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义侧栏会话列表与操作菜单所需的最小跨大域回调契约。
@@ -36,9 +35,30 @@ type Host struct {
 	SyncSessionModelAndEffortOnSwitch func()
 	WorktreeDeleteWarning             func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
 
-	pinnedGen   map[string]uint64
-	unreadGen   map[string]uint64
-	archivedGen map[string]uint64
+	pinnedGen        map[string]uint64
+	unreadGen        map[string]uint64
+	archivedGen      map[string]uint64
+	hoverOpenCancel  func()
+	hoverLeaveCancel func()
+}
+
+func (h *Host) cancelHoverOpen() {
+	if h != nil && h.hoverOpenCancel != nil {
+		h.hoverOpenCancel()
+		h.hoverOpenCancel = nil
+	}
+}
+
+func (h *Host) cancelHoverLeave() {
+	if h != nil && h.hoverLeaveCancel != nil {
+		h.hoverLeaveCancel()
+		h.hoverLeaveCancel = nil
+	}
+}
+
+func (h *Host) cancelHoverTimers() {
+	h.cancelHoverOpen()
+	h.cancelHoverLeave()
 }
 
 func nextMutationGen(m *map[string]uint64, id string) uint64 {
@@ -101,40 +121,36 @@ type view struct {
 	host *Host
 }
 
-func BeginSidebarHoverCardFrame(a *state.App, h *Host) {
-	(&view{App: a, host: h.orEmpty()}).beginSidebarHoverCardFrame()
+func BuildGroupActivity(a *state.App, h *Host, sessions []session.Summary, count int, countColor s.Color) {
+	(&view{App: a, host: h.orEmpty()}).buildGroupActivity(sessions, count, countColor)
 }
 
-func BuildGroupActivity(a *state.App, h *Host, sessions []session.Summary, count int, countColor s.Color, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildGroupActivity(sessions, count, countColor, p)
+func BuildProjectSortMenu(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectSortMenu()
 }
 
-func BuildProjectSortMenu(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectSortMenu(p)
+func BuildSessionDeleteDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionDeleteDialog()
 }
 
-func BuildSessionDeleteDialog(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionDeleteDialog(p)
+func BuildSessionMenu(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionMenu()
 }
 
-func BuildSessionMenu(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionMenu(p)
+func BuildSessionRenameDialog(a *state.App) {
+	(&view{App: a}).buildSessionRenameDialog()
 }
 
-func BuildSessionRenameDialog(a *state.App, p theme.Palette) {
-	(&view{App: a}).buildSessionRenameDialog(p)
+func BuildSidebarHoverCard(a *state.App, h *Host, topInset float32) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarHoverCard(topInset)
 }
 
-func BuildSidebarHoverCard(a *state.App, h *Host, p theme.Palette, topInset float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarHoverCard(p, topInset)
+func BuildThreadFoldButton(a *state.App, key, sessionID, title string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
+	return (&view{App: a}).buildThreadFoldButton(key, sessionID, title, collapsed, reduced, onRightClick)
 }
 
-func BuildThreadFoldButton(a *state.App, key, sessionID, title string, collapsed, reduced bool, p theme.Palette, onRightClick func(ui.Element)) ui.Element {
-	return (&view{App: a}).buildThreadFoldButton(key, sessionID, title, collapsed, reduced, p, onRightClick)
-}
-
-func BuildThreadFoldedBadge(a *state.App, h *Host, children []session.Summary, p theme.Palette, reduced bool) {
-	(&view{App: a, host: h.orEmpty()}).buildThreadFoldedBadge(children, p, reduced)
+func BuildThreadFoldedBadge(a *state.App, h *Host, children []session.Summary, reduced bool) {
+	(&view{App: a, host: h.orEmpty()}).buildThreadFoldedBadge(children, reduced)
 }
 
 func CanStepHistory(a *state.App, delta int) bool {
@@ -239,8 +255,8 @@ func SessionStatusRollup(a *state.App, h *Host, id string) SessionRollupStatus {
 	return (&view{App: a, host: h.orEmpty()}).sessionStatusRollup(id)
 }
 
-func SessionMenuItem(a *state.App, key string, icon *ui.SVG, label string, danger bool, arg0 float32, p theme.Palette, onClick func()) {
-	(&view{App: a}).sessionMenuItem(key, icon, label, danger, arg0, p, onClick)
+func SessionMenuItem(a *state.App, key string, icon *ui.SVG, label string, danger bool, arg0 float32, onClick func()) {
+	(&view{App: a}).sessionMenuItem(key, icon, label, danger, arg0, onClick)
 }
 
 func SetSessionActivity(a *state.App, id string, mark state.SessionActivity) {
@@ -311,4 +327,35 @@ func ToggleSectionCollapsed(a *state.App, key string) {
 
 func TrackSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
 	(&view{App: a, host: h.orEmpty()}).trackSidebarHoverCard(kind, id, rect)
+}
+
+// EnsureDragY 懒初始化并返回拖拽垂直坐标信号，避免重置拖拽状态结构体时清空既有信号引用。
+func EnsureDragY(sig **ui.Signal[float32], initial float32) *ui.Signal[float32] {
+	if *sig == nil {
+		*sig = ui.NewSignal(initial)
+	}
+	return *sig
+}
+
+// ComputeDropTargetFromEls 按挂载期登记的活体元素实时 Bounds 计算拖拽落点索引；仅当测试未挂载整列时回退 rects。
+func ComputeDropTargetFromEls(ids []string, els map[string]ui.Element, fallbackRects map[string]ui.Rect, keyPrefix string, from int, pointerY float32) int {
+	if len(ids) == 0 {
+		return from
+	}
+	rects := make(map[string]ui.Rect, len(ids))
+	for _, id := range ids {
+		k := keyPrefix + id
+		if el, ok := els[k]; ok && el.Valid() {
+			if b := el.Bounds(); b.H > 0 {
+				rects[k] = b
+				continue
+			}
+		}
+		if fallbackRects != nil {
+			if r, ok := fallbackRects[k]; ok && r.H > 0 {
+				rects[k] = r
+			}
+		}
+	}
+	return kit.ComputeDropTargetIndex(ids, rects, keyPrefix, from, pointerY)
 }

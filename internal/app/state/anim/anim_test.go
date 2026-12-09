@@ -50,7 +50,7 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 				DrawActionSpinner(14, p.Accent, false)
 				DrawStatusSpinner(14, p.InkMuted, false)
 				DrawPlumeBreathe(12, p.Accent, p.Violet, false)
-				DrawThinkingOrbForMood(16, "breathing", p, false)
+				DrawThinkingOrbForMood(16, "breathing", false)
 				DrawStreamTrace(arrSig, p.Accent, false)
 				RotatingChevron(openSig, 12, p.Ink, 0, false)
 				ToolChevron("tool-chev", openSig, openSig, p.InkMuted, false)
@@ -61,7 +61,7 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 			PlumeScrollText("scroll-txt", textSig, 13, s.Regular, p.Ink, openSig, false)
 			PlumeScrollText("scroll-static", "Static marquee string without reactive source", 13, s.Regular, p.Ink, openSig, false)
 			PlumeSwapText("swap-txt", keySig, textSig, 13, p.InkFaint, p.Ink, false, false)
-			PlumeReadout(p, "readout-1", openSig, true, PlumeReadoutSeparator(p), false, func() {
+			PlumeReadout("readout-1", openSig, true, PlumeReadoutSeparator(), false, func() {
 				ui.Text("42 tokens")
 			})
 		})

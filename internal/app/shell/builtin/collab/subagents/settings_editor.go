@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/guard"
-	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -24,27 +23,27 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildAgentEditorDialog(pal theme.Palette, _ locales.Messages, sm settingsMsg) {
-	st := p.settings
-	ed := st.editor
+func (p *Plugin) buildAgentEditorDialog(r ui.Reader[theme.Palette], readSM func() settingsMsg, ed *agentEditorState) {
 	if ed == nil {
 		return
 	}
+	st, readReduced := p.settings, p.reducedReader(r)
 	editing, tools := ed.record != nil && !ed.copy, p.availableToolOptions()
-	title, subtitle := sm.addTitle, sm.editorIntro
-	if editing {
-		title = fmt.Sprintf(sm.editTitle, ed.record.Definition.Name)
-		if ed.record.Scope == domain.AgentScopeBuiltin {
-			subtitle = sm.saveAsCustom
-		}
+	titleFn := func() string {
+		sm := readSM()
+		return chooseStr(editing, fmt.Sprintf(sm.editTitle, func() string {
+			if ed.record != nil {
+				return ed.record.Definition.Name
+			}
+			return ""
+		}()), sm.addTitle)
 	}
-
-	closeKeepingDraft := func() {
-		st.stashEditorDraft()
-		st.editor = nil
-		p.bumpOverlay()
+	subtitleFn := func() string {
+		sm := readSM()
+		return chooseStr(editing && ed.record.Scope == domain.AgentScopeBuiltin, sm.saveAsCustom, sm.editorIntro)
 	}
 	submit := func() {
+		sm := ui.Untrack(readSM)
 		ed.setErr("")
 		saveReq := domain.AgentSave{Scope: ed.scope, Draft: cloneAgentDraft(ed.draft)}
 		if ed.record != nil {
@@ -64,134 +63,118 @@ func (p *Plugin) buildAgentEditorDialog(pal theme.Palette, _ locales.Messages, s
 		p.bumpUI(kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 	}
 
-	overlay.ModalDialog(pal, overlay.ModalDialogSpec{
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "subagents-editor-backdrop", DialogKey: "subagents-editor-dialog",
-		Label: title, Width: 640,
+		Label: ui.Untrack(titleFn), Width: 640, ReducedFn: readReduced,
 		BlockCloseFunc: func() bool { return ed.avatarPickerOpenSig.Get() || ed.scopeOpenSig.Get() || st.deleteTarget != nil },
-		OnClose:        closeKeepingDraft,
+		OnClose:        func() { st.stashEditorDraft(); st.editor = nil; p.bumpOverlay() },
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space4)).Children(func() {
-					ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink))
-					ui.Text(subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
+					ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(palInk(r)))
+					ui.Text(subtitleFn).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(palMuted(r)))
 				})
-				layout.NativeScroll(pal, "subagents-ed-scroll", ed.ensureScroll(), layout.NativeScrollOptions{
-					Reduced: p.app != nil && p.app.ReduceMotion(), TopInset: 4, BottomInset: 4,
-				}, func() {
-					p.buildEditorFields(pal, sm, ed, editing, tools)
+				layout.NativeScroll("subagents-ed-scroll", ed.ensureScroll(), layout.NativeScrollOptions{ReducedFn: readReduced, TopInset: 4, BottomInset: 4}, func() {
+					p.buildEditorFields(r, readSM, readReduced, ed, editing, tools)
 				})
-				p.buildEditorFooter(pal, sm, ed, editing, submit)
+				p.buildEditorFooter(r, readSM, ed, editing, submit)
 			})
 		},
 	})
 }
 
-func (p *Plugin) buildEditorFields(pal theme.Palette, sm settingsMsg, ed *agentEditorState, editing bool, tools []domain.ToolOption) {
+func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() settingsMsg, readReduced func() bool, ed *agentEditorState, editing bool, tools []domain.ToolOption) {
+	smInit := ui.Untrack(readSM)
 	scopeLabel := func(sc domain.AgentScope) string {
+		sm := readSM()
 		if sc == domain.AgentScopeProject {
-			if ed.projectName != "" {
-				return ed.projectName
-			}
-			return sm.currentProject
+			return chooseStr(ed.projectName != "", ed.projectName, sm.currentProject)
 		}
 		return sm.allProjects
 	}
-
+	fieldCol := func(key string, labelFn func() string, colAttrs []s.Attr, body func()) {
+		ui.Column().Key(key).Style(append(colAttrs, s.Gap(theme.Space6))...).Children(func() {
+			ui.Text(labelFn).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)))
+			body()
+		})
+	}
 	ui.Column().Key("subagents-ed-fields").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		ui.Row().Key("subagents-ed-head").Style(s.Width(s.Fill), s.Align(s.End), s.Gap(theme.Space12)).Children(func() {
-			p.buildEditorAvatarBox(pal, sm, ed)
-
-			ui.Column().Key("subagents-ed-name").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(sm.nameLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-				form.TextField(pal, form.TextFieldSpec{
-					BoxKey: "subagents-ed-name-box", InputKey: "subagents-ed-name-in",
-					Value: ed.nameSig, Label: sm.nameLabel, Placeholder: "code-reviewer",
-					Height: theme.HeightForm, Disabled: editing, AutoFocus: ed.focusName, Ref: &ed.nameHandle,
+			p.buildEditorAvatarBox(r, readSM, ed)
+			fieldCol("subagents-ed-name", func() string { return readSM().nameLabel }, []s.Attr{s.Grow(1), s.MinWidth(0)}, func() {
+				form.TextField(form.TextFieldSpec{
+					BoxKey: "subagents-ed-name-box", InputKey: "subagents-ed-name-in", Value: ed.nameSig, Label: smInit.nameLabel,
+					Placeholder: "code-reviewer", Height: theme.HeightForm, Disabled: editing, AutoFocus: ed.focusName, Ref: &ed.nameHandle,
 					OnChange: func(v string) { ed.draft.Name = v; ed.clearErrAndLeaving() },
 				})
 				ed.focusName = false
 			})
-
-			ui.Column().Key("subagents-ed-scope").Style(s.Width(176), s.NoShrink(true), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(sm.scopeLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
+			fieldCol("subagents-ed-scope", func() string { return readSM().scopeLabel }, []s.Attr{s.Width(176), s.NoShrink(true)}, func() {
 				if editing {
 					ui.Row().Key("subagents-ed-scope-fixed").Style(
-						s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10),
-						s.Radius(pal.RBtn), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Align(s.Center),
-					).Tooltip(sm.scopeFixed).Children(func() {
-						ui.Text(scopeLabel(ed.scope)).Style(s.FontSize(theme.FontControl), s.TextColor(pal.InkMuted), s.SingleLine(true))
+						s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.BorderWidth(1), s.Align(s.Center),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+						}),
+					).Tooltip(func() string { return readSM().scopeFixed }).Children(func() {
+						ui.Text(func() string { return scopeLabel(ed.scope) }).Style(s.FontSize(theme.FontControl), s.TextColor(palMuted(r)), s.SingleLine(true))
 					})
 				} else {
-					form.Select(pal, form.SelectSpec{
-						Key: "subagents-ed-scope-sel", Label: sm.scopeLabel,
-						ValueFunc: func() string { return scopeLabel(ed.scopeSig.Get()) },
+					form.Select(form.SelectSpec{
+						Key: "subagents-ed-scope-sel", Label: smInit.scopeLabel, ValueFunc: func() string { return scopeLabel(ed.scopeSig.Get()) },
 						FillWidth: true, Height: theme.HeightForm, Open: ed.scopeOpenSig, Ref: &ed.scopeBtn,
-						OnClick: func() {
-							ed.setScopeOpen(!ed.scopeOpenSig.Peek())
-							ed.setAvatarPickerOpen(false)
-						},
+						OnClick: func() { ed.setScopeOpen(!ed.scopeOpenSig.Peek()); ed.setAvatarPickerOpen(false) },
 					})
 				}
 			})
 		})
-
-		ui.Column().Key("subagents-ed-desc").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(sm.purposeLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-			form.TextField(pal, form.TextFieldSpec{
-				BoxKey: "subagents-ed-desc-box", InputKey: "subagents-ed-desc-in",
-				Value: ed.descSig, Label: sm.purposeLabel, Placeholder: sm.purposePlaceholder,
-				Height: theme.HeightForm, Ref: &ed.descHandle,
+		fieldCol("subagents-ed-desc", func() string { return readSM().purposeLabel }, []s.Attr{s.Width(s.Fill)}, func() {
+			form.TextField(form.TextFieldSpec{
+				BoxKey: "subagents-ed-desc-box", InputKey: "subagents-ed-desc-in", Value: ed.descSig, Label: smInit.purposeLabel,
+				Placeholder: smInit.purposePlaceholder, Height: theme.HeightForm, Ref: &ed.descHandle,
 				OnChange: func(v string) { ed.draft.Description = v; ed.clearErrAndLeaving() },
 			})
 		})
-
-		ui.Column().Key("subagents-ed-prompt").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(sm.instructionsLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-			ui.Box().Key("subagents-ed-prompt-box").Style(
-				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Radius(pal.RBtn), s.Background(pal.Input),
-				s.BorderWidth(1), s.BorderColor(pal.Line), s.Hover(s.BorderColor(pal.InkFaint.Alpha(0.55))),
-				s.FocusWithin(s.BorderColor(pal.Accent.Alpha(0.55))), theme.HoverWithAttr(motion.FieldFocusSpec(), pal.Animating),
-			).Children(func() {
-				ta := ui.TextAreaBase(ed.promptSig).Placeholder(sm.instructionsPlaceholder).
-					OnChange(func() { ed.draft.Prompt = ed.promptSig.Peek(); ed.clearErrAndLeaving() }).
-					Key("subagents-ed-prompt-in").Style(
-					s.Width(s.Fill), s.MinHeight(132), s.MaxHeight(220), s.Font("monospace"),
-					s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(pal.Ink), s.PlaceholderColor(pal.InkFaint),
-				).Label(sm.instructionsLabel).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		fieldCol("subagents-ed-prompt", func() string { return readSM().instructionsLabel }, []s.Attr{s.Width(s.Fill)}, func() {
+			ui.Box().Key("subagents-ed-prompt-box").Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+						s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))), theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating))
+				})).Children(func() {
+				ta := ui.TextAreaBase(ed.promptSig).Placeholder(smInit.instructionsPlaceholder).
+					OnChange(func() { ed.draft.Prompt = ed.promptSig.Peek(); ed.clearErrAndLeaving() }).Key("subagents-ed-prompt-in").
+					Style(s.Width(s.Fill), s.MinHeight(132), s.MaxHeight(220), s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(palInk(r)), s.PlaceholderColor(palFaint(r))).
+					Label(func() string { return readSM().instructionsLabel }).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 				layout.ProtectInnerScroll(ta)
 			})
 		})
-
-		p.buildEditorToolsField(pal, sm, ed, tools)
+		p.buildEditorToolsField(r, readSM, ed, tools)
 		if ed.record != nil && hasAdvancedDefinition(ed.record.Definition) {
-			p.buildEditorAdvancedDisclosure(pal, sm, ed)
+			p.buildEditorAdvancedDisclosure(r, readSM, readReduced, ed)
 		}
-		ui.Text(sm.draftNote).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(pal.InkFaint))
+		ui.Text(func() string { return readSM().draftNote }).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(palFaint(r)))
 		ui.Show(func() bool { return ed.errSig.Get() != "" }, func() {
-			ui.Text(ed.errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.Danger))
+			ui.Text(ed.errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(palDanger(r)))
 		})
 	})
 }
 
-func (p *Plugin) buildEditorAvatarBox(pal theme.Palette, sm settingsMsg, ed *agentEditorState) {
+func (p *Plugin) buildEditorAvatarBox(r ui.Reader[theme.Palette], readSM func() settingsMsg, ed *agentEditorState) {
+	pickTip, shuffleTip := func() string { return readSM().pickAvatar }, func() string { return readSM().shuffleAvatar }
 	ui.Row().Key("subagents-ed-avatar-wrap").Style(s.Align(s.End), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 		btn := ui.ButtonBase().Key("subagents-ed-avatar-btn").Style(
-			s.Width(44), s.Height(44), s.Radius(pal.RCard), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.Line), s.Hover(s.Background(pal.CardHover)),
-			s.When(ed.avatarPickerOpenSig, s.Background(pal.CardHover), s.BorderColor(pal.Accent.Alpha(0.55))),
-		).Label(sm.pickAvatar).Tooltip(sm.pickAvatar).Expanded(ed.avatarPickerOpenSig).Ref(&ed.avatarBtn)
-		pal.Hover(btn)
+			s.Width(44), s.Height(44), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), theme.HoverOf(r),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)),
+					s.When(ed.avatarPickerOpenSig, s.Background(cur.CardHover), s.BorderColor(cur.Accent.Alpha(0.55))))
+			}),
+		).Label(pickTip).Tooltip(pickTip).Expanded(ed.avatarPickerOpenSig).Ref(&ed.avatarBtn)
 		btn.Children(func() {
 			ui.DynamicOn(ed.avatarSig.Get, func(string) { display.AgentAvatar(editorFace(ed), 36, display.AvatarMoodIdle) })
 		})
-		btn.OnClick(func() {
-			ed.setAvatarPickerOpen(!ed.avatarPickerOpenSig.Peek())
-			ed.setScopeOpen(false)
-		})
-
-		action.IconButton(pal, action.IconSpec{
-			Key: "subagents-ed-avatar-shuffle", Icon: icons.Shuffle, Label: sm.shuffleAvatar, Tooltip: sm.shuffleAvatar,
-			Size: 22, IconSize: 12, Tone: action.IconToneMuted,
+		btn.OnClick(func() { ed.setAvatarPickerOpen(!ed.avatarPickerOpenSig.Peek()); ed.setScopeOpen(false) })
+		action.IconButton(action.IconSpec{
+			Key: "subagents-ed-avatar-shuffle", Icon: icons.Shuffle, LabelFunc: shuffleTip, TooltipFunc: shuffleTip, Size: 22, IconSize: 12, Tone: action.IconToneMuted,
 			OnClick: func() {
 				ed.setAvatar(display.FormatAvatar(display.FreshAvatar(append(slices.Clone(ed.taken), editorFace(ed)))))
 				ed.setLeaving(false)
@@ -200,10 +183,28 @@ func (p *Plugin) buildEditorAvatarBox(pal theme.Palette, sm settingsMsg, ed *age
 	})
 }
 
-func (p *Plugin) buildEditorToolsField(pal theme.Palette, sm settingsMsg, ed *agentEditorState, tools []domain.ToolOption) {
+func (p *Plugin) buildEditorToolsField(r ui.Reader[theme.Palette], readSM func() settingsMsg, ed *agentEditorState, tools []domain.ToolOption) {
+	smInit, risky, seen := ui.Untrack(readSM), map[string]bool{}, map[string]bool{}
+	names := make([]string, 0, len(tools)+len(ed.draft.Tools))
+	addName := func(n string) {
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for _, t := range tools {
+		if isRiskyToolKind(t.Kind) {
+			risky[t.Name] = true
+		}
+		addName(t.Name)
+	}
+	for _, t := range ed.draft.Tools {
+		addName(t)
+	}
+
 	ui.Column().Key("subagents-ed-tools").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6)).Children(func() {
-		ui.Text(sm.allowedTools).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-		form.Segmented(pal, "subagents-ed-tools-seg", ed.toolsSegSig, []string{sm.allToolsOption, sm.customTools}, false, pal.Reduced, func(segIdx int) {
+		ui.Text(func() string { return readSM().allowedTools }).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)))
+		form.Segmented("subagents-ed-tools-seg", ed.toolsSegSig, []string{smInit.allToolsOption, smInit.customTools}, false, p.appReducedStatic(), func(segIdx int) {
 			ed.draft.AllTools = segIdx == 0
 			if !ed.draft.AllTools && len(ed.draft.Tools) == 0 {
 				ed.draft.Tools = starterToolNames(tools)
@@ -211,83 +212,66 @@ func (p *Plugin) buildEditorToolsField(pal theme.Palette, sm settingsMsg, ed *ag
 			ed.clearErrAndLeaving()
 			ed.bump()
 		})
-		ui.Text(sm.toolsNote).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint))
-
+		ui.Text(func() string { return readSM().toolsNote }).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)))
 		ui.Show(func() bool { return ed.toolsSegSig.Get() != 0 }, func() {
-			ui.DynamicOn(ed.rev.Get, func(uint64) {
-				risky, seen := map[string]bool{}, map[string]bool{}
-				names := make([]string, 0, len(tools)+len(ed.draft.Tools))
-				for _, t := range tools {
-					if isRiskyToolKind(t.Kind) {
-						risky[t.Name] = true
-					}
-					if !seen[t.Name] {
-						seen[t.Name] = true
-						names = append(names, t.Name)
-					}
+			ui.Row().Key("subagents-ed-tools-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
+				for _, tName := range names {
+					name := tName
+					checkedFn := func() bool { _ = ed.rev.Get(); return slices.Contains(ed.draft.Tools, name) }
+					p.buildToolChip(r, name, checkedFn, risky[name], func() {
+						if slices.Contains(ed.draft.Tools, name) {
+							ed.draft.Tools = slices.DeleteFunc(ed.draft.Tools, func(item string) bool { return item == name })
+						} else {
+							ed.draft.Tools = append(ed.draft.Tools, name)
+						}
+						ed.clearErrAndLeaving()
+						ed.bump()
+					})
 				}
-				for _, t := range ed.draft.Tools {
-					if !seen[t] {
-						seen[t] = true
-						names = append(names, t)
-					}
-				}
-				ui.Row().Key("subagents-ed-tools-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
-					for _, tName := range names {
-						name, checked := tName, slices.Contains(ed.draft.Tools, tName)
-						p.buildToolChip(pal, name, checked, risky[name], func() {
-							if checked {
-								ed.draft.Tools = slices.DeleteFunc(ed.draft.Tools, func(item string) bool { return item == name })
-							} else {
-								ed.draft.Tools = append(ed.draft.Tools, name)
-							}
-							ed.clearErrAndLeaving()
-							ed.bump()
-						})
-					}
-				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildToolChip(pal theme.Palette, name string, checked, risky bool, onToggle func()) {
+func (p *Plugin) buildToolChip(r ui.Reader[theme.Palette], name string, checkedFn func() bool, risky bool, onToggle func()) {
 	btn := ui.ButtonBase().Key("subagents-tool-"+name).Style(
-		s.Height(theme.HeightMD), s.Width(134), s.Padding(0, theme.Space8), s.Radius(pal.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Hover(s.Background(pal.CardHover)),
+		s.Height(theme.HeightMD), s.Width(134), s.Padding(0, theme.Space8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), theme.HoverOf(r),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Hover(s.Background(cur.CardHover)))
+		}),
 	).Label(name)
-	pal.Hover(btn)
 	btn.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
-			boxBg, boxBorder := s.Transparent, pal.Line
-			if checked {
-				boxBg, boxBorder = pal.Ink, pal.Ink
-			}
 			ui.Box().Style(
-				s.Width(15), s.Height(15), s.Radius(4), s.Background(boxBg), s.BorderWidth(1), s.BorderColor(boxBorder),
-				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Width(15), s.Height(15), s.Radius(4), s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					if checkedFn() {
+						return s.Of(s.Background(cur.Ink), s.BorderColor(cur.Ink))
+					}
+					return s.Of(s.Background(s.Transparent), s.BorderColor(cur.Line))
+				}),
 			).Children(func() {
-				if checked {
-					ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(pal.Shell))
-				}
+				ui.Show(checkedFn, func() { ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(palShell(r))) })
 			})
-			ui.Text(name).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(name).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			if risky {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(pal.Danger), s.NoShrink(true))
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(palDanger(r)), s.NoShrink(true))
 			}
 		})
 	})
 	btn.OnClick(onToggle)
 }
 
-func (p *Plugin) buildEditorAdvancedDisclosure(pal theme.Palette, sm settingsMsg, ed *agentEditorState) {
+func (p *Plugin) buildEditorAdvancedDisclosure(r ui.Reader[theme.Palette], readSM func() settingsMsg, readReduced func() bool, ed *agentEditorState) {
 	def := ed.record.Definition
-	ui.Column().Key("subagents-ed-adv").Style(s.Width(s.Fill), s.Radius(pal.RBtn), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Overflow(s.Clip)).Children(func() {
+	ui.Column().Key("subagents-ed-adv").Style(s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		})).Children(func() {
 		hdr := ui.ButtonBase().Key("subagents-ed-adv-btn").Style(
-			s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
-		).Label(sm.advancedTitle).Expanded(ed.advancedOpenSig)
-		pal.Hover(hdr)
+			s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Hover(s.Background(cur.CardHover)) }), theme.HoverOf(r),
+		).Label(func() string { return readSM().advancedTitle }).Expanded(ed.advancedOpenSig)
 		hdr.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				rot := theme.AnimateToOrJump(func() float32 {
@@ -295,58 +279,51 @@ func (p *Plugin) buildEditorAdvancedDisclosure(pal theme.Palette, sm settingsMsg
 						return 90
 					}
 					return 0
-				}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, func() bool { return pal.Reduced })
-				ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkMuted), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
-				ui.Text(sm.advancedTitle).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true))
+				}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, readReduced)
+				ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(palMuted(r)), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
+				ui.Text(func() string { return readSM().advancedTitle }).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true))
 			})
 		})
 		hdr.OnClick(func() { ed.setAdvancedOpen(!ed.advancedOpenSig.Peek()) })
-
-		display.Collapse("subagents-ed-adv-body", ed.advancedOpenSig, pal.Reduced, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft)).Children(func() {
-				ui.Text(sm.advancedNote).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(pal.InkMuted))
-				ui.Text(formatAdvancedJSON(def)).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(pal.InkMuted)).Selectable()
+		display.CollapseDynamic("subagents-ed-adv-body", ed.advancedOpenSig.Get, readReduced, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(r))).Children(func() {
+				ui.Text(func() string { return readSM().advancedNote }).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(palMuted(r)))
+				ui.Text(formatAdvancedJSON(def)).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(palMuted(r))).Selectable()
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildEditorFooter(pal theme.Palette, sm settingsMsg, ed *agentEditorState, editing bool, submit func()) {
-	st := p.settings
+func (p *Plugin) buildEditorFooter(r ui.Reader[theme.Palette], readSM func() settingsMsg, ed *agentEditorState, editing bool, submit func()) {
+	st, smInit := p.settings, ui.Untrack(readSM)
+	discard := func() { st.clearEditorDraft(ed.draftKey); st.editor = nil; p.bumpOverlay() }
 	ui.Row().Key("subagents-ed-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-		ui.DynamicOn(ed.leavingSig.Get, func(leaving bool) {
-			if leaving {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(sm.unsaved).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-					ui.Spacer()
-					overlay.DialogActionButton(pal, "subagents-ed-keep", sm.keepEditing, overlay.DialogToneSecondary, false, func() { ed.setLeaving(false) })
-					overlay.DialogActionButton(pal, "subagents-ed-discard", sm.discard, overlay.DialogToneDanger, false, func() {
-						st.clearEditorDraft(ed.draftKey)
-						st.editor = nil
-						p.bumpOverlay()
-					})
-				})
-				return
-			}
+		ui.Show(ed.leavingSig.Get, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string { return readSM().unsaved }).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)))
+				ui.Spacer()
+				overlay.DialogActionButton("subagents-ed-keep", smInit.keepEditing, overlay.DialogToneSecondary, false, func() { ed.setLeaving(false) })
+				overlay.DialogActionButton("subagents-ed-discard", smInit.discard, overlay.DialogToneDanger, false, discard)
+			})
+		})
+		ui.Show(func() bool { return !ed.leavingSig.Get() }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				if editing && ed.record.Scope != domain.AgentScopeBuiltin && !ed.record.Customized {
-					overlay.DialogActionButton(pal, "subagents-ed-delete", sm.deleteBtn, overlay.DialogToneDanger, false, func() {
+					overlay.DialogActionButton("subagents-ed-delete", smInit.deleteBtn, overlay.DialogToneDanger, false, func() {
 						cp := *ed.record
 						st.deleteTarget, st.deleteFromEditor = &cp, true
 						p.bumpOverlay()
 					})
 				}
 				ui.Spacer()
-				overlay.DialogActionButton(pal, "subagents-ed-cancel", sm.cancel, overlay.DialogToneSecondary, false, func() {
+				overlay.DialogActionButton("subagents-ed-cancel", smInit.cancel, overlay.DialogToneSecondary, false, func() {
 					if ed.isDirty() {
 						ed.setLeaving(true)
 						return
 					}
-					st.clearEditorDraft(ed.draftKey)
-					st.editor = nil
-					p.bumpOverlay()
+					discard()
 				})
-				overlay.DialogActionButton(pal, "subagents-ed-save", sm.save, overlay.DialogTonePrimary, false, submit)
+				overlay.DialogActionButton("subagents-ed-save", smInit.save, overlay.DialogTonePrimary, false, submit)
 			})
 		})
 	})
@@ -384,12 +361,35 @@ func chooseColor(cond bool, yes, no s.Color) s.Color {
 	}
 	return no
 }
-func buildRotateChevron(key string, openSig *ui.Signal[bool], pal theme.Palette) {
+
+func (p *Plugin) appReducedStatic() bool {
+	return !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
+}
+
+func (p *Plugin) reducedReader(r ui.Reader[theme.Palette]) func() bool {
+	palRed := theme.ReducedOf(r)
+	return func() bool {
+		if theme.IsBound() {
+			return palRed()
+		}
+		return palRed() || (p.app != nil && p.app.ReduceMotion())
+	}
+}
+
+func (p *Plugin) makeAvatarPileItems(parentID string, tasks []domain.TaskRecord, avatars map[string]display.Avatar) []display.AvatarPileItem {
+	items := make([]display.AvatarPileItem, 0, len(tasks))
+	for _, t := range tasks {
+		items = append(items, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(parentID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
+	}
+	return items
+}
+
+func buildRotateChevron(key string, openSig *ui.Signal[bool], r ui.Reader[theme.Palette]) {
 	rot := theme.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 180
 		}
 		return 0
-	}, ui.Animation{Duration: panelChevronDur, Ease: theme.EasePlumeOut}, func() bool { return pal.Reduced })
-	ui.Icon(icons.ChevronDown).Key(key).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
+	}, ui.Animation{Duration: panelChevronDur, Ease: theme.EasePlumeOut}, theme.ReducedOf(r))
+	ui.Icon(icons.ChevronDown).Key(key).Style(s.Width(12), s.Height(12), s.TextColor(palFaint(r)), s.NoShrink(true), ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }))
 }

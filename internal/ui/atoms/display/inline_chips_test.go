@@ -63,7 +63,7 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 			host := ui.Box().Key("host").Style(s.Width(360), s.Padding(12), s.Background(p.BubbleUserBg)).Selectable()
 			chipMap = map[ui.Element]map[int]string{}
 			host.Children(func() {
-				el, m := InlineChipParagraph(p, InlineChipParagraphSpec{
+				el, m := InlineChipParagraph(InlineChipParagraphSpec{
 					Key:          "bubble-p",
 					FontSize:     14,
 					LineHeight:   24.0 / 14.0,
@@ -171,7 +171,7 @@ func TestInlineChipBaselineMatchesSurroundingText(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16), s.Align(s.Start)).Children(func() {
 			ui.Column().Style(s.Padding(10, 16), s.Radius(16), s.Background(pal.BubbleUserBg)).Children(func() {
-				InlineChipParagraph(pal, InlineChipParagraphSpec{
+				InlineChipParagraph(InlineChipParagraphSpec{
 					Key:          "align-p",
 					FontSize:     14,
 					LineHeight:   24.0 / 14.0,

@@ -217,7 +217,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 			pal.Reduced = true
 			c := ui.Current()
 			sz := c.Size().Get()
-			h.plugin.BuildPanelBody(pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(locales.In(c.Locale()), stateplugins.PanelBodyReq{
 				TabID:     1,
 				Kind:      domain.PanelKind,
 				SessionID: "parent-1",
@@ -330,22 +330,22 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 			ui.Column().Key("all-slots").Style(
 				s.Width(s.Fill), s.Padding(8), s.Gap(8), s.Background(pal.Shell),
 			).Children(func() {
-				h.plugin.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+				h.plugin.BuildToolCard(m, stateplugins.ToolCardReq{
 					SessionID: "parent-1", CallID: runningTask.ToolCallID, ToolName: "task", Details: taskDetails, Done: true,
 				})
-				h.plugin.BuildDeliveryRow(pal, m, stateplugins.DeliveryRowReq{
+				h.plugin.BuildDeliveryRow(m, stateplugins.DeliveryRowReq{
 					SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
 				})
-				h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+				h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
 					SessionID: "parent-1", CWD: h.wsDir, Width: 600,
 				})
-				envSecs[0].Render(pal)
-				h.plugin.BuildSettingsBody(pal, m)
+				envSecs[0].Render()
+				h.plugin.BuildSettingsBody(m)
 			})
 			ui.Dynamic(func() {
 				_ = h.app.Signals.Watch(kit.DomainOverlays)
 				if h.plugin.HasSettingsOverlay() {
-					h.plugin.BuildSettingsOverlays(pal, m)
+					h.plugin.BuildSettingsOverlays(m)
 				}
 			})
 		})
@@ -439,7 +439,7 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 		ui.Dynamic(func() {
 			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
 				TabID: 2, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600,
 			})
 		})
@@ -554,10 +554,10 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
 		ui.Column().Key("metrics-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-			h.plugin.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
+			h.plugin.BuildToolCard(mZH, stateplugins.ToolCardReq{
 				SessionID: parent.ID, CallID: runningTask.ToolCallID, ToolName: "task", Done: false, Pending: true,
 			})
-			h.plugin.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
 				TabID: 1, Kind: domain.PanelKind, SessionID: parent.ID, CWD: h.wsDir, PanelW: 380, PanelH: 520,
 			})
 		})

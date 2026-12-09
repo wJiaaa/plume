@@ -155,7 +155,7 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		BuildSidebarHoverCard(a, h, p, 40)
+		BuildSidebarHoverCard(a, h, 40)
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -218,7 +218,7 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
-		BuildSessionMenu(a, nil, p)
+		BuildSessionMenu(a, nil)
 	}, 480, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

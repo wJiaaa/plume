@@ -31614,3 +31614,63 @@ func RailMeterMetricFallback() string {
 func (msgs Messages) RailMeterMetricFallback() string {
 	return Catalog.Format(msgs.locale, "railMeterMetricFallback", nil)
 }
+
+// SidebarNavHome says "主页"
+// in the language the app shows.
+func SidebarNavHome() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavHome() })
+}
+
+// SidebarNavHome says "主页"
+// in the language of msgs.
+func (msgs Messages) SidebarNavHome() string {
+	return Catalog.Format(msgs.locale, "sidebarNavHome", nil)
+}
+
+// SidebarNavHomeDesc says "返回对话主舞台"
+// in the language the app shows.
+func SidebarNavHomeDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavHomeDesc() })
+}
+
+// SidebarNavHomeDesc says "返回对话主舞台"
+// in the language of msgs.
+func (msgs Messages) SidebarNavHomeDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavHomeDesc", nil)
+}
+
+// SidebarNavHomeTooltip says "主页 · 返回对话"
+// in the language the app shows.
+func SidebarNavHomeTooltip() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavHomeTooltip() })
+}
+
+// SidebarNavHomeTooltip says "主页 · 返回对话"
+// in the language of msgs.
+func (msgs Messages) SidebarNavHomeTooltip() string {
+	return Catalog.Format(msgs.locale, "sidebarNavHomeTooltip", nil)
+}
+
+// SidebarNavMarketplace says "插件市场"
+// in the language the app shows.
+func SidebarNavMarketplace() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMarketplace() })
+}
+
+// SidebarNavMarketplace says "插件市场"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMarketplace() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMarketplace", nil)
+}
+
+// SidebarNavMarketplaceDesc says "技能、连接器与插件市场"
+// in the language the app shows.
+func SidebarNavMarketplaceDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMarketplaceDesc() })
+}
+
+// SidebarNavMarketplaceDesc says "技能、连接器与插件市场"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMarketplaceDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMarketplaceDesc", nil)
+}

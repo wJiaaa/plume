@@ -30,7 +30,8 @@ type CardSpec struct {
 }
 
 // Card 渲染带清晰实面与 1px 细腻描边的卡片容器。
-func Card(p theme.Palette, spec CardSpec, body func()) ui.Element {
+func Card(spec CardSpec, body func()) ui.Element {
+	r := theme.Reader()
 	padY := spec.PadY
 	if padY <= 0 {
 		padY = theme.Space12
@@ -43,20 +44,6 @@ func Card(p theme.Palette, spec CardSpec, body func()) ui.Element {
 	if gap <= 0 {
 		gap = theme.Space8
 	}
-	radius := spec.Radius
-	if radius <= 0 {
-		radius = p.RCard
-	}
-	bg := p.Card
-	border := p.LineSoft
-	switch spec.Variant {
-	case CardElevated:
-		bg = p.Shell
-		border = p.Line
-	case CardSubtle:
-		bg = p.Sidebar
-		border = p.LineSoft
-	}
 
 	col := ui.Column()
 	if spec.Key != "" {
@@ -66,13 +53,24 @@ func Card(p theme.Palette, spec CardSpec, body func()) ui.Element {
 		s.Width(s.Fill),
 		s.Padding(padY, padX),
 		s.Gap(gap),
-		s.Radius(radius),
-		s.Background(bg),
 		s.BorderWidth(1),
-		s.BorderColor(border),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			radius := spec.Radius
+			if radius <= 0 {
+				radius = cur.RCard
+			}
+			bg, border := cur.Card, cur.LineSoft
+			switch spec.Variant {
+			case CardElevated:
+				bg, border = cur.Shell, cur.Line
+			case CardSubtle:
+				bg, border = cur.Sidebar, cur.LineSoft
+			}
+			return s.Of(s.Radius(radius), s.Background(bg), s.BorderColor(border))
+		}),
 	)
 	if spec.Dividers {
-		col.Dividers(s.Rule{Width: 1, Color: p.LineSoft})
+		col.Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
 	}
 	if body != nil {
 		col.Children(body)

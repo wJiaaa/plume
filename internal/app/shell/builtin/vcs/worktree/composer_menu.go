@@ -39,11 +39,13 @@ func revealMenuLabel(m locales.Messages) string {
 	}
 }
 
-func (p *Plugin) buildWorktreeMenuPopover(pal theme.Palette, m locales.Messages, slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
-	if !p.composer.menuOpen || p.composer.menuSessionID != sid || p.composer.menuSlotKey != slotKey {
-		return
-	}
+func (p *Plugin) buildWorktreeMenuPopover(
+	r ui.Reader[theme.Palette], c *ui.Context,
+	slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool,
+) {
 	anchor := *p.menuAnchorFor(slotKey)
+	curM := wtLocNow(c)
+	curP := r.Peek()
 	rec := snap.Record
 	rawBase := strings.TrimSpace(rec.Base)
 	baseLabel := rawBase
@@ -52,87 +54,58 @@ func (p *Plugin) buildWorktreeMenuPopover(pal theme.Palette, m locales.Messages,
 	}
 	probed := !snap.ProbedAt.IsZero()
 	uncommitted := len(snap.Probe.Uncommitted)
-	ahead := snap.Probe.UnmergedCount
-	behind := snap.Probe.BehindCount
+	ahead, behind := snap.Probe.UnmergedCount, snap.Probe.BehindCount
 	busyKind := p.composerBusyKind(sid)
 	busy := busyKind != ""
 
-	mergeWhy := computeMergeDisabledReason(m, rawBase, probed, detached, conflicted, running, uncommitted, ahead)
-	syncWhy := computeSyncDisabledReason(m, rawBase, probed, detached, running, uncommitted, behind)
+	mergeWhy := computeMergeDisabledReason(curM, rawBase, probed, detached, conflicted, running, uncommitted, ahead)
+	syncWhy := computeSyncDisabledReason(curM, rawBase, probed, detached, running, uncommitted, behind)
 
 	closeMenu := func() {
-		p.composer.menuOpen = false
-		p.composer.menuSessionID = ""
-		p.composer.menuSlotKey = ""
+		p.composer.menuOpen, p.composer.menuSessionID, p.composer.menuSlotKey = false, "", ""
 		p.notifyMenuUI()
 	}
 
 	var footerFn func()
 	if note := p.composer.menuNote; note != nil && note.sessionID == sid && note.text != "" {
 		noteCopy := *note
-		footerFn = func() {
-			p.buildWorktreeMenuFooter(pal, m, slotKey, sid, noteCopy, closeMenu)
-		}
+		footerFn = func() { p.buildWorktreeMenuFooter(r, c, slotKey, sid, noteCopy, closeMenu) }
 	}
 
-	overlay.Popover(pal, overlay.PopoverSpec{
-		Key:       "wt-menu-" + slotKey,
-		Anchor:    anchor,
-		Placement: overlay.PlacementTop,
-		Align:     overlay.AlignStart,
-		Width:     overlay.PopoverWidthWide,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Label:     m.WtMenuTitle(),
-		Footer:    footerFn,
-		OnClose:   closeMenu,
+	overlay.Popover(overlay.PopoverSpec{
+		Key: "wt-menu-" + slotKey, Anchor: anchor, Placement: overlay.PlacementTop, Align: overlay.AlignStart,
+		Width: overlay.PopoverWidthWide, MaxHeight: overlay.PopoverMaxHeight,
+		Label: curM.WtMenuTitle(), Footer: footerFn, OnClose: closeMenu,
 		Body: func(ui.Element) {
-			buildWorktreeStatusHeader(pal, m, rec.Branch, baseLabel, snap, detached, conflicted)
-			overlay.MenuSeparator(pal)
+			buildWorktreeStatusHeader(r, c, rec.Branch, baseLabel, snap, detached, conflicted)
+			overlay.MenuSeparator()
 
 			if conflicted {
-				p.buildWorktreeConflictSection(pal, m, slotKey, sid, baseLabel, snap.Probe.ConflictFiles, running || busy, closeMenu)
-				overlay.MenuSeparator(pal)
+				p.buildWorktreeConflictSection(r, c, slotKey, sid, baseLabel, snap.Probe.ConflictFiles, running || busy, closeMenu)
+				overlay.MenuSeparator()
 			}
 
 			mergeIconCol := s.Color{}
 			if busyKind == "merge" {
-				mergeIconCol = pal.Accent
+				mergeIconCol = curP.Accent
 			}
-			overlay.MenuItem(pal, overlay.MenuItemSpec{
-				Key:           "wt-act-merge-" + slotKey,
-				Title:         m.WtMenuMergeToBase(baseLabel),
-				Subtitle:      mergeWhy,
-				TitleSize:     theme.FontTitle,
-				TitleWeight:   theme.WeightRegular,
-				Icon:          icons.GitMerge,
-				IconSize:      13,
-				IconSlotWidth: 18,
-				IconColor:     mergeIconCol,
-				Disabled:      mergeWhy != "" || busy,
-				OnClick: func() {
-					p.runMergeToBase(sid)
-				},
+			overlay.MenuItem(overlay.MenuItemSpec{
+				Key: "wt-act-merge-" + slotKey, Title: curM.WtMenuMergeToBase(baseLabel), Subtitle: mergeWhy,
+				TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+				Icon: icons.GitMerge, IconSize: 13, IconSlotWidth: 18, IconColor: mergeIconCol,
+				Disabled: mergeWhy != "" || busy, OnClick: func() { p.runMergeToBase(sid) },
 			})
 
 			if !conflicted {
 				syncIconCol := s.Color{}
 				if busyKind == "sync" {
-					syncIconCol = pal.Accent
+					syncIconCol = curP.Accent
 				}
-				overlay.MenuItem(pal, overlay.MenuItemSpec{
-					Key:           "wt-act-sync-" + slotKey,
-					Title:         m.WtMenuSyncFromBase(baseLabel),
-					Subtitle:      syncWhy,
-					TitleSize:     theme.FontTitle,
-					TitleWeight:   theme.WeightRegular,
-					Icon:          icons.RefreshCw,
-					IconSize:      13,
-					IconSlotWidth: 18,
-					IconColor:     syncIconCol,
-					Disabled:      syncWhy != "" || busy,
-					OnClick: func() {
-						p.runSyncFromBase(sid)
-					},
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key: "wt-act-sync-" + slotKey, Title: curM.WtMenuSyncFromBase(baseLabel), Subtitle: syncWhy,
+					TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+					Icon: icons.RefreshCw, IconSize: 13, IconSlotWidth: 18, IconColor: syncIconCol,
+					Disabled: syncWhy != "" || busy, OnClick: func() { p.runSyncFromBase(sid) },
 				})
 			}
 
@@ -140,15 +113,11 @@ func (p *Plugin) buildWorktreeMenuPopover(pal theme.Palette, m locales.Messages,
 			if revealTarget == "" {
 				revealTarget = strings.TrimSpace(rec.Root)
 			}
-			overlay.MenuItem(pal, overlay.MenuItemSpec{
-				Key:           "wt-act-reveal-" + slotKey,
-				Title:         revealMenuLabel(m),
-				TitleSize:     theme.FontTitle,
-				TitleWeight:   theme.WeightRegular,
-				Icon:          icons.FolderOpen,
-				IconSize:      13,
-				IconSlotWidth: 18,
-				Disabled:      detached || revealTarget == "",
+			overlay.MenuItem(overlay.MenuItemSpec{
+				Key: "wt-act-reveal-" + slotKey, Title: revealMenuLabel(curM),
+				TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+				Icon: icons.FolderOpen, IconSize: 13, IconSlotWidth: 18,
+				Disabled: detached || revealTarget == "",
 				OnClick: func() {
 					closeMenu()
 					if p.revealFn != nil && revealTarget != "" {
@@ -194,101 +163,100 @@ func computeSyncDisabledReason(m locales.Messages, rawBase string, probed, detac
 	}
 }
 
-func buildWorktreeStatusHeader(pal theme.Palette, m locales.Messages, branch, base string, snap sessionSnapshot, detached, conflicted bool) {
-	facts := []string{m.WtStatusCutFrom(base)}
-	if detached {
-		facts = append(facts, m.WtStatusTakenBack())
-	}
-	if snap.Probe.UnmergedCount > 0 {
-		facts = append(facts, m.WtStatusAhead(snap.Probe.UnmergedCount))
-	}
-	if snap.Probe.BehindCount > 0 {
-		facts = append(facts, m.WtStatusBehind(snap.Probe.BehindCount))
-	}
-	// 同步冲突期间修改的文件即冲突文件，由下方冲突区块点名列出，此处不重复计数。
-	if !detached && !conflicted && len(snap.Probe.Uncommitted) > 0 {
-		facts = append(facts, m.WtStatusUncommitted(len(snap.Probe.Uncommitted)))
-	}
+func buildWorktreeStatusHeader(r ui.Reader[theme.Palette], c *ui.Context, branch, base string, snap sessionSnapshot, detached, conflicted bool) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(6, 12, 4, 12), s.Gap(2)).Children(func() {
-		ui.Text(branch).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(pal.Ink), s.SingleLine(true))
-		ui.Text(strings.Join(facts, " · ")).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(pal.InkFaint))
+		ui.Text(branch).Style(
+			s.Font("monospace"), s.FontSize(theme.FontControl),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
+		)
+		ui.Text(func() string {
+			m := locales.In(c.Locale())
+			facts := []string{m.WtStatusCutFrom(base)}
+			if detached {
+				facts = append(facts, m.WtStatusTakenBack())
+			}
+			if snap.Probe.UnmergedCount > 0 {
+				facts = append(facts, m.WtStatusAhead(snap.Probe.UnmergedCount))
+			}
+			if snap.Probe.BehindCount > 0 {
+				facts = append(facts, m.WtStatusBehind(snap.Probe.BehindCount))
+			}
+			// 同步冲突期间修改的文件即冲突文件，由下方冲突区块点名列出，此处不重复计数。
+			if !detached && !conflicted && len(snap.Probe.Uncommitted) > 0 {
+				facts = append(facts, m.WtStatusUncommitted(len(snap.Probe.Uncommitted)))
+			}
+			return strings.Join(facts, " · ")
+		}).Style(
+			s.FontSize(theme.FontCaption), s.LineHeight(1.35),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		)
 	})
 }
 
-func (p *Plugin) buildWorktreeConflictSection(pal theme.Palette, m locales.Messages, slotKey, sid, baseLabel string, conflictFiles []string, disabled bool, closeMenu func()) {
+func (p *Plugin) buildWorktreeConflictSection(
+	r ui.Reader[theme.Palette], c *ui.Context,
+	slotKey, sid, baseLabel string, conflictFiles []string, disabled bool, closeMenu func(),
+) {
+	curM := wtLocNow(c)
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 12, 2, 12), s.Align(s.Center), s.Gap(6)).Children(func() {
-		ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(pal.Warning), s.NoShrink(true))
-		ui.Text(m.WtMenuConflicts(baseLabel)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.SingleLine(true))
+		ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
+		ui.Text(func() string { return locales.In(c.Locale()).WtMenuConflicts(baseLabel) }).Style(
+			s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
+		)
 	})
 	if len(conflictFiles) > 0 {
 		ui.Box().Style(s.Width(s.Fill), s.Padding(0, 12, 4, 12)).Tooltip(strings.Join(conflictFiles, ", ")).Children(func() {
-			ui.Text(formatNamedFiles(conflictFiles, m)).Style(
-				s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.SingleLine(true),
+			ui.Text(func() string { return formatNamedFiles(conflictFiles, locales.In(c.Locale())) }).Style(
+				s.Font("monospace"), s.FontSize(theme.FontCaption),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
 			)
 		})
 	}
-	overlay.MenuItem(pal, overlay.MenuItemSpec{
-		Key:           "wt-act-resolve-" + slotKey,
-		Title:         m.WtMenuResolveConflict(),
-		TitleSize:     theme.FontTitle,
-		TitleWeight:   theme.WeightRegular,
-		Icon:          icons.MessageSquare,
-		IconSize:      13,
-		IconSlotWidth: 18,
-		Disabled:      disabled,
-		OnClick: func() {
-			closeMenu()
-			p.sendConflictToAgent(sid, baseLabel, conflictFiles)
-		},
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key: "wt-act-resolve-" + slotKey, Title: curM.WtMenuResolveConflict(),
+		TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+		Icon: icons.MessageSquare, IconSize: 13, IconSlotWidth: 18, Disabled: disabled,
+		OnClick: func() { closeMenu(); p.sendConflictToAgent(sid, baseLabel, conflictFiles) },
 	})
-	overlay.MenuItem(pal, overlay.MenuItemSpec{
-		Key:           "wt-act-abort-" + slotKey,
-		Title:         m.WtMenuAbortSync(),
-		TitleSize:     theme.FontTitle,
-		TitleWeight:   theme.WeightRegular,
-		Icon:          icons.Undo,
-		IconSize:      13,
-		IconSlotWidth: 18,
-		Disabled:      disabled,
-		OnClick: func() {
-			p.runAbortSync(sid)
-		},
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key: "wt-act-abort-" + slotKey, Title: curM.WtMenuAbortSync(),
+		TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+		Icon: icons.Undo, IconSize: 13, IconSlotWidth: 18, Disabled: disabled,
+		OnClick: func() { p.runAbortSync(sid) },
 	})
 }
 
-func (p *Plugin) buildWorktreeMenuFooter(pal theme.Palette, m locales.Messages, slotKey, sid string, note composerMenuNote, closeMenu func()) {
+func (p *Plugin) buildWorktreeMenuFooter(
+	r ui.Reader[theme.Palette], c *ui.Context,
+	slotKey, sid string, note composerMenuNote, closeMenu func(),
+) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(4)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(6)).Children(func() {
 			if note.tone == "ok" {
 				ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
-					ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(pal.Ok))
+					ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })))
 				})
 				ui.Text(note.text).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(pal.InkMuted), s.Grow(1), s.MinWidth(0),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0),
 				)
 			} else {
 				ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(pal.Warning))
+					ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })))
 				})
 				ui.Text(note.text).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0),
 				)
 			}
 		})
 		if note.archive {
 			ui.Box().Style(s.Width(s.Fill), s.Margin(0, -8)).Children(func() {
-				overlay.MenuItem(pal, overlay.MenuItemSpec{
-					Key:           "wt-act-archive-" + slotKey,
-					Title:         m.WtMenuArchive(),
-					TitleSize:     theme.FontTitle,
-					TitleWeight:   theme.WeightRegular,
-					Icon:          icons.Archive,
-					IconSize:      13,
-					IconSlotWidth: 18,
-					OnClick: func() {
-						closeMenu()
-						p.archiveWorktreeSession(sid)
-					},
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key: "wt-act-archive-" + slotKey, Title: wtLocNow(c).WtMenuArchive(),
+					TitleSize: theme.FontTitle, TitleWeight: theme.WeightRegular,
+					Icon: icons.Archive, IconSize: 13, IconSlotWidth: 18,
+					OnClick: func() { closeMenu(); p.archiveWorktreeSession(sid) },
 				})
 			})
 		}
@@ -301,29 +269,15 @@ func (p *Plugin) describeMergeOutcome(ctx context.Context, sessionID, base strin
 		if res.AlreadyUpToDate {
 			return &composerMenuNote{tone: "ok", text: m.WtWhyNothing()}
 		}
-		commits := res.Commits
-		if commits <= 0 {
-			commits = 1
-		}
+		commits := max(res.Commits, 1)
 		archived := p.isSessionArchivedAsync(ctx, sessionID)
-		return &composerMenuNote{
-			tone:    "ok",
-			text:    m.WtNoteMerged(commits, base),
-			archive: !archived,
-		}
+		return &composerMenuNote{tone: "ok", text: m.WtNoteMerged(commits, base), archive: !archived}
 	}
 	if errors.Is(err, wt.ErrWorktreeDirty) {
-		n := res.UncommittedCount
-		if n <= 0 {
-			n = 1
-		}
-		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(n)}
+		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(max(res.UncommittedCount, 1))}
 	}
 	if errors.Is(err, wt.ErrMergeConflict) && len(res.ConflictFiles) > 0 {
-		return &composerMenuNote{
-			tone: "warn",
-			text: m.WtNoteMergeConflict(formatNamedFiles(res.ConflictFiles, m), base),
-		}
+		return &composerMenuNote{tone: "warn", text: m.WtNoteMergeConflict(formatNamedFiles(res.ConflictFiles, m), base)}
 	}
 	return &composerMenuNote{tone: "warn", text: describeWorktreeRefusal(m, err, base, res.ElsewherePath)}
 }
@@ -332,24 +286,15 @@ func describeSyncOutcome(base string, res wt.SyncResult, err error) *composerMen
 	m := locales.In(i18n.Locale())
 	if err == nil {
 		if res.Conflicted {
-			// 同步冲突由菜单顶部的冲突区块说明并列出文件，不重复在底部显示。
 			return nil
 		}
 		if res.AlreadyUpToDate {
 			return &composerMenuNote{tone: "ok", text: m.WtWhyUpToDate()}
 		}
-		commits := res.Commits
-		if commits <= 0 {
-			commits = 1
-		}
-		return &composerMenuNote{tone: "ok", text: m.WtNoteSynced(commits, base)}
+		return &composerMenuNote{tone: "ok", text: m.WtNoteSynced(max(res.Commits, 1), base)}
 	}
 	if errors.Is(err, wt.ErrWorktreeDirty) {
-		n := res.UncommittedCount
-		if n <= 0 {
-			n = 1
-		}
-		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(n)}
+		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(max(res.UncommittedCount, 1))}
 	}
 	return &composerMenuNote{tone: "warn", text: describeWorktreeRefusal(m, err, base, "")}
 }

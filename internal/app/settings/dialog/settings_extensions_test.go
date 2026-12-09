@@ -97,10 +97,12 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-			v.buildDefaultModelsSettingsPage(p, m)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+				v.buildDefaultModelsSettingsPage(m)
+			})
+			v.buildExtSettingsOverlays()
 		})
-		v.buildExtSettingsOverlays(p)
 	}, 760, 760)
 	tester.Frame()
 
@@ -203,13 +205,13 @@ func (p *dialogStubPlugin) Deactivate(context.Context) error        { return nil
 func (p *dialogStubPlugin) AgentTools() []agent.Tool                { return nil }
 func (p *dialogStubPlugin) AgentHooks() []agent.Hook                { return nil }
 func (p *dialogStubPlugin) AllowToolForSession(_, _ string) bool    { return true }
-func (p *dialogStubPlugin) BuildSettingsBody(pal theme.Palette, _ locales.Messages) {
-	display.Card(pal, display.CardSpec{Key: "stub-cfg-card"}, func() {
+func (p *dialogStubPlugin) BuildSettingsBody(_ locales.Messages) {
+	display.Card(display.CardSpec{Key: "stub-cfg-card"}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
-			ui.Text("全局快捷键与截图保存位置").Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
-			ui.Text("二级详情页独享 720px 设置页宽度，不再嵌在列表行折叠区内。").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
+			ui.Text("全局快捷键与截图保存位置").Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.Peek().Ink))
+			ui.Text("二级详情页独享 720px 设置页宽度，不再嵌在列表行折叠区内。").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.Peek().InkMuted))
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-				action.Button(pal, action.ButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key:   "stub-cfg-btn",
 					Label: "测试配置操作",
 					Tone:  action.ToneOutline,
@@ -275,7 +277,7 @@ func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 			p := theme.Compute(isDark, theme.AccentBlue, 0.5)
 			p.Reduced = true
 			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildSettingsOverlay(app, host, p)
+			BuildSettingsOverlay(app, host)
 		})
 	}, 1080, 760)
 	tester.SetDark(true)
@@ -364,11 +366,11 @@ func (dialogExtSettingsProvider) HasPluginSettings(pluginID string) bool {
 	return pluginID == "com.plumeai.codex"
 }
 
-func (dialogExtSettingsProvider) BuildPluginSettingsBody(p theme.Palette, _ string) {
-	display.Card(p, display.CardSpec{Key: "ext-codex-card"}, func() {
+func (dialogExtSettingsProvider) BuildPluginSettingsBody(_ string) {
+	display.Card(display.CardSpec{Key: "ext-codex-card"}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space8)).Children(func() {
-			ui.Text("Codex 引擎独立配置面板").Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-			ui.Text("支持完整宽度的原生表单或隔离 HTML 设置页。").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+			ui.Text("Codex 引擎独立配置面板").Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.Peek().Ink))
+			ui.Text("支持完整宽度的原生表单或隔离 HTML 设置页。").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.Peek().InkMuted))
 		})
 	})
 }

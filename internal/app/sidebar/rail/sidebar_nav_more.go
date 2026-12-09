@@ -16,7 +16,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildTopNavMorePopover(p theme.Palette) {
+func (a *view) buildTopNavMorePopover() {
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -31,7 +31,7 @@ func (a *view) buildTopNavMorePopover(p theme.Palette) {
 			st.TopMoreOpen = false
 			return
 		}
-		a.buildNavOverflowMenu(p, navOverflowSpec{
+		a.buildNavOverflowMenu(navOverflowSpec{
 			Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义侧栏导航",
 			Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: kit.PopoverBottom, Items: overflow,
 			OnClose: func() {
@@ -42,7 +42,7 @@ func (a *view) buildTopNavMorePopover(p theme.Palette) {
 	})
 }
 
-func (a *view) buildShortcutListMorePopover(p theme.Palette) {
+func (a *view) buildShortcutListMorePopover() {
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -56,7 +56,7 @@ func (a *view) buildShortcutListMorePopover(p theme.Palette) {
 			st.ListMoreOpen = false
 			return
 		}
-		a.buildNavOverflowMenu(p, navOverflowSpec{
+		a.buildNavOverflowMenu(navOverflowSpec{
 			Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义侧栏导航",
 			Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: kit.PopoverRight, Items: overflow,
 			OnClose: func() {
@@ -75,9 +75,10 @@ type navOverflowSpec struct {
 	OnClose                          func()
 }
 
-func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
-	reduced := p.Reduced || a.ReduceMotion()
-	rowRadius := kit.PopoverRowRadius(p)
+func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	reduced := a.ReduceMotion() || r.Peek().Reduced
 	spec := kit.PopoverSpec{
 		Key: cfg.Key, Anchor: cfg.Anchor, Placement: cfg.Placement, Align: kit.PopoverAlignStart,
 		Width: kit.PopoverWidthCompact, MaxHeight: kit.PopoverMaxHeight,
@@ -94,15 +95,23 @@ func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
 				it := item
 				active := a.isTopNavItemActive(it.ID)
 				rowKey := cfg.Key + "-item-" + it.ID
-				baseBg, iconFg, weight := s.Transparent, p.Icon, theme.WeightRegular
+				weight := theme.WeightRegular
 				if active {
-					baseBg, iconFg, weight = p.CardHover, p.Ink, theme.WeightMedium
+					weight = theme.WeightMedium
 				}
 				row := ui.ButtonBase().Key(rowKey).Group().Style(
-					s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Radius(rowRadius),
-					s.Cursor(s.CursorPointer), s.Background(baseBg), s.TextColor(p.Ink),
-					s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
-					theme.HoverAttr(p.Animating),
+					s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Cursor(s.CursorPointer),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						baseBg := s.Transparent
+						if active {
+							baseBg = cur.CardHover
+						}
+						return s.Of(
+							s.Radius(kit.PopoverRowRadius(cur)), s.Background(baseBg), s.TextColor(cur.Ink),
+							s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
 				).Label(it.Title)
 				theme.ApplyPressMotion(row, reduced)
 
@@ -110,16 +119,22 @@ func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 						ui.Box().Key(rowKey+"-ic-slot").Style(
 							s.Width(18), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
-							s.TextColor(iconFg), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								iconFg := cur.Icon
+								if active {
+									iconFg = cur.Ink
+								}
+								return s.Of(s.TextColor(iconFg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
+							}),
 						).Children(func() { kit.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}, reduced) })
 						ui.Text(it.Title).Style(
 							s.FontSize(theme.FontControl), s.FontWeight(weight),
-							s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						if it.BadgeCount > 0 {
-							buildShortcutBadgePill(rowKey+"-badge", it.BadgeCount, it.BadgeDanger, p)
+							buildShortcutBadgePill(rowKey+"-badge", it.BadgeCount, it.BadgeDanger)
 						} else if active {
-							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Ink))
+							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(ink))
 						}
 					})
 				})
@@ -136,8 +151,8 @@ func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
 				row.OnClick(func() { cfg.OnClose(); a.activateNavItem(it.ID) })
 			}
 
-			kit.PopoverMenuSeparator(p)
-			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+			kit.PopoverMenuSeparator()
+			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: cfg.CustomizeTitle,
 				OnClick: func() {
 					cfg.OnClose()
@@ -146,7 +161,7 @@ func (a *view) buildNavOverflowMenu(p theme.Palette, cfg navOverflowSpec) {
 			})
 		})
 	}
-	kit.Popover(p, spec)
+	kit.Popover(spec)
 }
 
 func (a *view) resolvedSidebarInnerWidth() float32 {
@@ -159,14 +174,14 @@ func (a *view) resolvedSidebarInnerWidth() float32 {
 }
 
 // buildShortcutActivePill 渲染快捷项与「更多」行左侧通用的 2.5px 强调色竖胶囊激活指示条。
-func buildShortcutActivePill(key string, pillP ui.Reader[float32], accent s.Color) {
+func buildShortcutActivePill(key string, pillP ui.Reader[float32], r ui.Reader[theme.Palette]) {
 	ui.Show(func() bool { return pillP.Get() > 0.02 }, func() {
 		ui.Box().Key(key).Style(
 			s.Position(s.Absolute), s.Left(2), s.Width(2.5), s.Radius(1.25),
-			s.Dynamic(func() s.Attr {
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				v := pillP.Get()
 				h := 14 * v
-				return s.Of(s.Top((30-h)/2), s.Height(h), s.Background(accent.Alpha(v)))
+				return s.Of(s.Top((30-h)/2), s.Height(h), s.Background(cur.Accent.Alpha(v)))
 			}),
 		).IgnoreInput(true)
 	})
@@ -206,38 +221,25 @@ func buildAnimatedShortcutRigidSlot(
 }
 
 // buildAnimatedShortcutMoreSlot 以 220ms 临界阻尼刚体缩放承载入口二底端「更多」收纳行进退场。
-func (a *view) buildAnimatedShortcutMoreSlot(
-	p theme.Palette, keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap], reduced bool,
-) {
+func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap], reduced bool) {
+	r := theme.Reader()
 	wantMoreFn := func() bool { return snapMemo.Get().wantMore }
 	moreP := anim.AnimateToOrJump(func() float32 {
 		if wantMoreFn() {
 			return 1
 		}
 		return 0
-	}, shortcutRowMotionAnim, func() bool { return reduced })
-	buildAnimatedShortcutRigidSlot(
-		keyPrefix+"shortcuts-more-slot", moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
-		nil, func() bool { return !wantMoreFn() },
-		func() {
-			a.buildShortcutListMoreRow(p, keyPrefix, func() ([]sidebarShortcutItem, int) {
-				sn := snapMemo.Get()
-				return sn.overflowList, sn.overflowCount
-			}, wantMoreFn, reduced)
-		},
-	)
+	}, shortcutRowMotionAnim, func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced })
+	buildAnimatedShortcutRigidSlot(keyPrefix+"shortcuts-more-slot", moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70, nil, func() bool { return !wantMoreFn() }, func() {
+		a.buildShortcutListMoreRow(r, keyPrefix, func() ([]sidebarShortcutItem, int) { sn := snapMemo.Get(); return sn.overflowList, sn.overflowCount }, wantMoreFn, reduced)
+	})
 }
 
 // buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行。
-func (a *view) buildShortcutListMoreRow(
-	p theme.Palette, keyPrefix string, overflowFn func() ([]sidebarShortcutItem, int),
-	interactiveFn func() bool, reduced bool,
-) {
-	st := &a.SessionList.Shortcuts
-	rowKey := keyPrefix + "shortcut-list-more"
-	hoveredSig := ui.NewSignal(false)
-	pressedSig := ui.NewSignal(false)
-
+func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix string, overflowFn func() ([]sidebarShortcutItem, int), interactiveFn func() bool, reduced bool) {
+	st, rowKey := &a.SessionList.Shortcuts, keyPrefix+"shortcut-list-more"
+	hoveredSig, pressedSig := ui.NewSignal(false), ui.NewSignal(false)
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	activeState := func() (activeTitle string, badgeSum, overflowCount int, active bool) {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -247,19 +249,18 @@ func (a *view) buildShortcutListMoreRow(
 	}
 
 	shell := ui.Box().Key(rowKey).Style(
-		s.Width(s.Fill), s.Height(30), s.Radius(p.RBtn),
-		s.Background(func() s.Color {
+		s.Width(s.Fill), s.Height(30),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			_, _, _, active := activeState()
 			inter := interactiveFn()
+			bg := s.Transparent
 			if inter && pressedSig.Get() {
-				return p.Elevated
+				bg = cur.Elevated
+			} else if active || (inter && hoveredSig.Get()) {
+				bg = cur.CardHover
 			}
-			if active || (inter && hoveredSig.Get()) {
-				return p.CardHover
-			}
-			return s.Transparent
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), theme.HoverAttr(cur.Animating))
 		}),
-		theme.HoverAttr(p.Animating),
 	).Ref(&st.ListMoreHandle)
 	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
 
@@ -268,11 +269,12 @@ func (a *view) buildShortcutListMoreRow(
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return reduced })
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced })
 
 	shell.Children(func() {
 		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10),
+			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
 		).Label("更多快捷功能").IgnoreInput(func() bool { return !interactiveFn() })
 		btn.OnPress(func(down bool) { pressedSig.Set(down) })
 		theme.ApplyPressMotion(btn, reduced)
@@ -284,10 +286,11 @@ func (a *view) buildShortcutListMoreRow(
 					return active || (interactiveFn() && (hoveredSig.Get() || pressedSig.Get()))
 				}
 				ui.Box().Style(s.NoShrink(true), s.TextColor(func() s.Color {
+					cur := r.Get()
 					if hot() {
-						return p.Ink
+						return cur.Ink
 					}
-					return p.Icon
+					return cur.Icon
 				})).Children(func() {
 					kit.AnimatedIcon(rowKey+"-icon", icons.MoreHorizontal, 15, s.Color{}, func() bool { return interactiveFn() && hoveredSig.Get() }, reduced)
 				})
@@ -298,25 +301,31 @@ func (a *view) buildShortcutListMoreRow(
 					return "更多"
 				}).Style(
 					s.FontSize(13.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-					s.Dynamic(func() s.Attr {
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 						activeTitle, _, _, _ := activeState()
-						w, col := theme.WeightRegular, p.InkMuted
+						w, col := theme.WeightRegular, cur.InkMuted
 						if activeTitle != "" {
 							w = theme.WeightMedium
 						}
 						if hot() {
-							col = p.Ink
+							col = cur.Ink
 						}
 						return s.Of(s.FontWeight(w), s.TextColor(col))
 					}),
 				)
-				ui.Dynamic(func() {
+				type moreCountKey struct {
+					badgeSum int
+					cnt      int
+				}
+				ui.DynamicOn(func() moreCountKey {
 					_, badgeSum, cnt, _ := activeState()
-					if badgeSum > 0 {
-						buildShortcutBadgePill(rowKey+"-badge", badgeSum, true, p)
+					return moreCountKey{badgeSum: badgeSum, cnt: cnt}
+				}, func(k moreCountKey) {
+					if k.badgeSum > 0 {
+						buildShortcutBadgePill(rowKey+"-badge", k.badgeSum, true)
 						return
 					}
-					ui.Text(strconv.Itoa(cnt)).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
+					ui.Text(strconv.Itoa(k.cnt)).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(inkFaint), s.SingleLine(true))
 				})
 			})
 		})
@@ -330,7 +339,7 @@ func (a *view) buildShortcutListMoreRow(
 				a.toggleListMore()
 			}
 		})
-		buildShortcutActivePill(rowKey+"-pill", pillP, p.Accent)
+		buildShortcutActivePill(rowKey+"-pill", pillP, r)
 	})
 }
 

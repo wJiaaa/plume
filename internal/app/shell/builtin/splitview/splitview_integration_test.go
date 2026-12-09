@@ -20,7 +20,6 @@ func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 	h := newSplitTestHarness(t)
 	h.app.Overlays.LastWinW = 1200
 	m := locales.In("zh-Hans")
-	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	// 1. 侧栏菜单注入「打开方式 › 分屏」；标题栏菜单省略。
 	items := h.plugin.SessionMenuItems(stateplugins.SidebarSessionReq{SessionID: "s2", InTitleBar: false}, m)
@@ -42,10 +41,10 @@ func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 			deskwin.IsSessionHighlightedInSidebar(h.app, "s2"),
 			deskwin.IsSessionHighlightedInSidebar(h.app, "s3"))
 	}
-	if badges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s1"}, pal, m); len(badges) != 0 {
+	if badges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s1"}, m); len(badges) != 0 {
 		t.Fatalf("aligned with Electron: must not render sidebar split badges, got %+v", badges)
 	}
-	if badges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s2"}, pal, m); len(badges) != 0 {
+	if badges := h.plugin.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "s2"}, m); len(badges) != 0 {
 		t.Fatalf("aligned with Electron: must not render sidebar split badges, got %+v", badges)
 	}
 
@@ -78,7 +77,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 					h.plugin.ensureRev().Get()
 					return h.plugin.IsStageActive()
 				}, func() {
-					h.plugin.BuildStageTopRow(p, 1200, 600, 10, 10, nil)
+					h.plugin.BuildStageTopRow(1200, 600, 10, 10, nil)
 				})
 			})
 			ui.Row().Key("test-body").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
@@ -86,7 +85,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 					h.plugin.ensureRev().Get()
 					return h.plugin.IsStageActive()
 				}, func() {
-					h.plugin.BuildStageBody(p, 1200, 600, func(req stateplugins.PaneRenderReq) {
+					h.plugin.BuildStageBody(1200, 600, func(req stateplugins.PaneRenderReq) {
 						ui.Box().Key("close-pane-"+req.PaneID).Style(s.Width(s.Fill), s.Height(s.Fill))
 					})
 				})
@@ -171,7 +170,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 		t.Fatal("hot disable must unregister extra visibility check for s2")
 	}
 	tester.Frame()
-	if h.plugin.BuildStageBody(theme.Palette{}, 1200, 640, nil) {
+	if h.plugin.BuildStageBody(1200, 640, nil) {
 		t.Fatal("disabled plugin BuildStageBody must return false")
 	}
 	assertCleanSignals(t, tester)

@@ -48,9 +48,7 @@ func (a *view) startFilesCreate(st *state.FilesPanelState, baseDir string, isDir
 	st.CreateBaseDir = baseDir
 	st.NewFileDraft = ""
 	a.Signals.Notify(kit.DomainPanel)
-	if st.NewFileInput.Valid() {
-		st.NewFileInput.Focus()
-	}
+	a.focusElementDeferred(&st.NewFileInput)
 }
 
 func (a *view) startFilesRename(st *state.FilesPanelState, target string) {

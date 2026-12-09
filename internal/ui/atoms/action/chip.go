@@ -26,7 +26,7 @@ type ChipSpec struct {
 }
 
 // Chip 渲染克制圆角芯片按钮，自动处理悬停、选中态与禁用态。
-func Chip(p theme.Palette, spec ChipSpec) ui.Element {
+func Chip(spec ChipSpec) ui.Element {
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightCompact
@@ -40,45 +40,50 @@ func Chip(p theme.Palette, spec ChipSpec) ui.Element {
 		fontSize = theme.FontCaption
 	}
 
-	selBg, selBorder, selFg := p.CardHover, p.Line, p.Ink
-	if spec.Accent {
-		selBg, selBorder, selFg = p.AccentDim, p.Accent, p.Accent
-	}
-	selectedLook := s.Of(
-		s.Background(selBg),
-		s.BorderColor(selBorder),
-		s.TextColor(selFg),
-		s.FontWeight(theme.WeightMedium),
-		s.Hover(s.Background(selBg), s.BorderColor(selBorder), s.TextColor(selFg)),
-	)
-
-	attrs := make([]s.Attr, 0, 14)
+	r := theme.Reader()
+	attrs := make([]s.Attr, 0, 10)
 	attrs = append(attrs,
 		s.Height(h),
 		s.Padding(0, padX),
-		s.Radius(p.RSM),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		s.Background(p.Input),
 		s.BorderWidth(1),
-		s.BorderColor(p.LineSoft),
-		s.TextColor(p.InkMuted),
 		s.FontWeight(theme.WeightRegular),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			selBg, selBorder, selFg := cur.CardHover, cur.Line, cur.Ink
+			if spec.Accent {
+				selBg, selBorder, selFg = cur.AccentDim, cur.Accent, cur.Accent
+			}
+			selectedLook := s.Of(
+				s.Background(selBg),
+				s.BorderColor(selBorder),
+				s.TextColor(selFg),
+				s.FontWeight(theme.WeightMedium),
+				s.Hover(s.Background(selBg), s.BorderColor(selBorder), s.TextColor(selFg)),
+			)
+			parts := make([]s.Attr, 0, 7)
+			parts = append(parts,
+				s.Radius(cur.RSM),
+				s.Background(cur.Input),
+				s.BorderColor(cur.LineSoft),
+				s.TextColor(cur.InkMuted),
+				theme.HoverAttr(cur.Animating),
+			)
+			if !spec.Disabled {
+				parts = append(parts, s.Hover(s.Background(cur.CardHover), s.BorderColor(cur.Line), s.TextColor(cur.Ink)))
+			}
+			if spec.SelectedFunc != nil {
+				parts = append(parts, s.When(spec.SelectedFunc, selectedLook))
+			} else if spec.Selected {
+				parts = append(parts, selectedLook)
+			}
+			return s.Of(parts...)
+		}),
 	)
 	if !spec.Disabled {
-		attrs = append(attrs,
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(p.CardHover), s.BorderColor(p.Line), s.TextColor(p.Ink)),
-		)
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
 	} else {
 		attrs = append(attrs, s.Disabled(s.Opacity(0.45)))
-	}
-
-	if spec.SelectedFunc != nil {
-		attrs = append(attrs, s.When(spec.SelectedFunc, selectedLook))
-	} else if spec.Selected {
-		attrs = append(attrs, selectedLook)
 	}
 
 	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Label(spec.Label).Disabled(spec.Disabled)

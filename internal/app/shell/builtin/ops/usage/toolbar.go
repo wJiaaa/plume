@@ -51,13 +51,14 @@ func (p *Plugin) setProviderMenuOpen(open bool) {
 }
 
 // BuildSettingsOverlays 在宿主顶层 Overlay 中渲染供应商下拉选择菜单。
-func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 	p.syncPageVisible()
 	p.ensureSignals()
+	c := ui.Current()
 	ui.Show(func() bool {
 		return p.providerMenuOpenSig.Get() || p.providerMenuOpen
 	}, func() {
-		overlay.Popover(pal, overlay.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:          "usage-provider-popover",
 			Anchor:       p.providerBtnHandle,
 			Placement:    overlay.PlacementBottom,
@@ -72,9 +73,10 @@ func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
 			Body: func(_ ui.Element) {
 				ui.DynamicOn(p.revSig.Get, func(uint64) {
 					ui.Column().Key("usage-provider-menu-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-						p.buildProviderMenuItem(pal, "", m.UsageProviderAll())
+						p.buildProviderMenuItem("", func() string { return liveMessages(c, m).UsageProviderAll() })
 						for _, prov := range p.report.Providers {
-							p.buildProviderMenuItem(pal, prov, prov)
+							provName := prov
+							p.buildProviderMenuItem(provName, func() string { return provName })
 						}
 					})
 				})
@@ -83,26 +85,34 @@ func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
 	})
 }
 
-func (p *Plugin) buildProviderMenuItem(pal theme.Palette, value, label string) {
+func (p *Plugin) buildProviderMenuItem(value string, labelFn func() string) {
+	r := theme.Reader()
 	selected := strings.EqualFold(p.filter.Provider, value)
-	attrs := []s.Attr{
+	row := ui.ButtonBase().Key("usage-prov-opt-"+value).Style(
 		s.Width(s.Fill), s.Height(overlay.PopoverMenuRowH),
-		s.Padding(0, theme.Space8), s.Radius(overlay.PopoverRowRadius(pal)),
-		s.Align(s.Center), s.Cursor(s.CursorPointer),
-	}
-	if selected {
-		attrs = append(attrs, s.Background(pal.AccentDim))
-	} else {
-		attrs = append(attrs, s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)))
-	}
-	row := ui.ButtonBase().Key("usage-prov-opt-" + value).Style(attrs...).Label(label)
-	pal.Hover(row).Children(func() {
-		ui.Text(label).Style(
-			s.FontSize(theme.FontSmall), s.TextColor(pal.Ink),
-			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		s.Padding(0, theme.Space8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if selected {
+				return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Background(cur.AccentDim))
+			}
+			return s.Of(
+				s.Radius(overlay.PopoverRowRadius(cur)),
+				s.Background(s.Transparent),
+				s.Hover(s.Background(cur.CardHover)),
+			)
+		}),
+		theme.HoverOf(r),
+	).Label(labelFn)
+	row.Children(func() {
+		ui.Text(labelFn).Style(
+			s.FontSize(theme.FontSmall), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
 		if selected {
-			ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent), s.NoShrink(true))
+			ui.Icon(icons.Check).Style(
+				s.Width(13), s.Height(13), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+			)
 		}
 	})
 	row.OnClick(func() {
@@ -112,61 +122,69 @@ func (p *Plugin) buildProviderMenuItem(pal theme.Palette, value, label string) {
 	})
 }
 
-func (p *Plugin) buildToolbar(pal theme.Palette, m locales.Messages) {
-	reduced := p.app != nil && p.app.ReduceMotion()
+func (p *Plugin) buildToolbar(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
+	reducedFn := p.reduceMotionFn(r)
 	ui.Column().Key("usage-toolbar").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		// 第一行：区间分段器 + 自动刷新档位 + 手刷 + 导出 CSV
 		ui.Row().Key("usage-toolbar-row1").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center),
 		).Children(func() {
-			rangeLabels := []string{
-				m.UsageRangeToday(), m.UsageRange7D(), m.UsageRange30D(), m.UsageRangeAll(), m.UsageRangeCustom(),
-			}
-			form.Segmented(pal, "usage-range-seg", p.rangeSig, rangeLabels, true, reduced, func(idx int) {
-				p.rangeIdx = idx
-				if idx >= 0 && idx < len(rangeOrder) {
-					p.filter.Range = rangeOrder[idx]
-					p.recomputeReport()
+			ui.DynamicOn(c.Locale, func(loc string) {
+				lm := locales.In(loc)
+				rangeLabels := []string{
+					lm.UsageRangeToday(), lm.UsageRange7D(), lm.UsageRange30D(), lm.UsageRangeAll(), lm.UsageRangeCustom(),
 				}
+				form.Segmented("usage-range-seg", p.rangeSig, rangeLabels, true, ui.Untrack(reducedFn), func(idx int) {
+					p.rangeIdx = idx
+					if idx >= 0 && idx < len(rangeOrder) {
+						p.filter.Range = rangeOrder[idx]
+						p.recomputeReport()
+					}
+				})
 			})
 
 			ui.Box().Style(s.Grow(1), s.MinWidth(0))
 
-			refreshLabels := []string{m.UsageAutoRefreshOff(), "5s", "30s", "60s"}
-			form.Segmented(pal, "usage-refresh-seg", p.refreshSig, refreshLabels, true, reduced, func(idx int) {
-				p.refreshIdx = idx
-				if idx >= 0 && idx < len(refreshSteps) {
-					p.refreshSec.Store(refreshSteps[idx])
-				}
+			ui.DynamicOn(c.Locale, func(loc string) {
+				lm := locales.In(loc)
+				refreshLabels := []string{lm.UsageAutoRefreshOff(), "5s", "30s", "60s"}
+				form.Segmented("usage-refresh-seg", p.refreshSig, refreshLabels, true, ui.Untrack(reducedFn), func(idx int) {
+					p.refreshIdx = idx
+					if idx >= 0 && idx < len(refreshSteps) {
+						p.refreshSec.Store(refreshSteps[idx])
+					}
+				})
 			})
 
-			ui.Dynamic(func() {
-				loading := p.loadingSig.Get() || p.loading.Load()
-				exportBusy := p.exportBusySig.Get()
-				_ = p.revSig.Get()
-				action.Button(pal, action.ButtonSpec{
-					Key:      "usage-refresh-btn",
-					Label:    m.UsageRefreshNow(),
-					Icon:     icons.RefreshCw,
-					Tone:     action.ToneOutline,
-					Size:     action.SizeSM,
-					Disabled: loading,
-					OnClick: func() {
-						p.dirty.Store(true)
-						p.RefreshAsync()
-					},
-				})
-				action.Button(pal, action.ButtonSpec{
-					Key:      "usage-export-csv-btn",
-					Label:    m.UsageExportCSV(),
-					Icon:     icons.Download,
-					Tone:     action.ToneOutline,
-					Size:     action.SizeSM,
-					Disabled: exportBusy || len(p.report.FilteredRows) == 0,
-					OnClick: func() {
-						p.exportCSVAsync(m)
-					},
-				})
+			action.Button(action.ButtonSpec{
+				Key:       "usage-refresh-btn",
+				LabelFunc: func() string { return liveMessages(c, m).UsageRefreshNow() },
+				Icon:      icons.RefreshCw,
+				Tone:      action.ToneOutline,
+				Size:      action.SizeSM,
+				DisabledFunc: func() bool {
+					return p.loadingSig.Get() || p.loading.Load()
+				},
+				OnClick: func() {
+					p.dirty.Store(true)
+					p.RefreshAsync()
+				},
+			})
+			action.Button(action.ButtonSpec{
+				Key:       "usage-export-csv-btn",
+				LabelFunc: func() string { return liveMessages(c, m).UsageExportCSV() },
+				Icon:      icons.Download,
+				Tone:      action.ToneOutline,
+				Size:      action.SizeSM,
+				DisabledFunc: func() bool {
+					_ = p.revSig.Get()
+					return p.exportBusySig.Get() || len(p.report.FilteredRows) == 0
+				},
+				OnClick: func() {
+					p.exportCSVAsync(peekMessages(c, m))
+				},
 			})
 		})
 
@@ -179,39 +197,57 @@ func (p *Plugin) buildToolbar(pal theme.Palette, m locales.Messages) {
 				if strings.TrimSpace(p.filter.Provider) != "" {
 					return p.filter.Provider
 				}
-				return m.UsageProviderAll()
+				return liveMessages(c, m).UsageProviderAll()
 			}
 			provBtn := ui.ButtonBase().Key("usage-provider-btn").Style(
 				s.Height(theme.HeightMD), s.Padding(0, theme.Space10), s.Gap(theme.Space6),
-				s.Radius(pal.RBtn), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
-				s.Hover(s.Background(pal.CardHover)), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				s.BorderWidth(1), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft),
+						s.Hover(s.Background(cur.CardHover)),
+					)
+				}),
+				theme.HoverOf(r),
 			).Ref(&p.providerBtnHandle).Label(provLabelFn)
-			pal.Hover(provBtn).Children(func() {
-				ui.Icon(icons.ListFilter).Style(s.Width(12.5), s.Height(12.5), s.TextColor(pal.InkMuted), s.NoShrink(true))
-				ui.Text(provLabelFn).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.NoWrap(true))
-				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true))
+			provBtn.Children(func() {
+				ui.Icon(icons.ListFilter).Style(
+					s.Width(12.5), s.Height(12.5), s.NoShrink(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
+				ui.Text(provLabelFn).Style(
+					s.FontSize(theme.FontSmall), s.NoWrap(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				ui.Icon(icons.ChevronDown).Style(
+					s.Width(12), s.Height(12), s.NoShrink(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 			})
 			provBtn.OnClick(func() {
 				p.setProviderMenuOpen(!p.providerMenuOpen)
 			})
 
-			searchBox := form.SearchBox(pal, form.SearchBoxSpec{
-				BoxKey:      "usage-search-box",
-				InputKey:    "usage-search-input",
-				ClearKey:    "usage-search-clear",
-				Query:       p.querySig,
-				Label:       m.UsageSearchPlaceholder(),
-				Placeholder: m.UsageSearchPlaceholder(),
-				Height:      theme.HeightMD,
-				Ref:         &p.searchHandle,
-				OnChange: func(q string) {
-					if p.filter.Query != q {
-						p.filter.Query = q
-						p.recomputeReport()
-					}
-				},
+			ui.DynamicOn(c.Locale, func(loc string) {
+				lm := locales.In(loc)
+				searchBox := form.SearchBox(form.SearchBoxSpec{
+					BoxKey:      "usage-search-box",
+					InputKey:    "usage-search-input",
+					ClearKey:    "usage-search-clear",
+					Query:       p.querySig,
+					Label:       lm.UsageSearchPlaceholder(),
+					Placeholder: lm.UsageSearchPlaceholder(),
+					Height:      theme.HeightMD,
+					Ref:         &p.searchHandle,
+					OnChange: func(q string) {
+						if p.filter.Query != q {
+							p.filter.Query = q
+							p.recomputeReport()
+						}
+					},
+				})
+				searchBox.Style(s.Grow(1), s.MinWidth(180))
 			})
-			searchBox.Style(s.Grow(1), s.MinWidth(180))
 		})
 
 		// 自定义起止日期行（仅当区间选「自定义」时展开）
@@ -219,7 +255,7 @@ func (p *Plugin) buildToolbar(pal theme.Palette, m locales.Messages) {
 			_ = p.revSig.Get()
 			return p.filter.Range == domain.RangeCustom
 		}, func() {
-			form.DateRangePicker(pal, form.DateRangeSpec{
+			form.DateRangePicker(form.DateRangeSpec{
 				Key:   "usage-custom-date",
 				Start: p.startDateSig,
 				End:   p.endDateSig,

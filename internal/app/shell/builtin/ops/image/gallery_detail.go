@@ -19,14 +19,12 @@ import (
 )
 
 func (p *Plugin) buildGalleryDetail(
-	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
 	idx domain.GalleryIndex,
 	shownMemo *ui.Memo[*[]domain.GalleryEntry],
 	narrow bool,
 	viewDims func() (float32, float32),
-	reduced bool,
 	leaving bool,
 ) {
 	step := func(delta int) {
@@ -47,23 +45,14 @@ func (p *Plugin) buildGalleryDetail(
 		p.openGalleryMedia(order[(at+delta+len(order))%len(order)].Record.MediaPath)
 	}
 	c := ui.Current()
+	r := theme.Reader()
+	reducedFn := p.reduceMotionFn(r)
 	closeAnimated := func() {
 		if leaving {
 			return
 		}
-		p.closeGalleryDetailAnimated(entry, c.Now(), pal.RBtn, pal.RCard, p.reduceMotion())
-	}
-	canHandleNav := func() bool {
-		if leaving || (p.editEl.Valid() && ui.Untrack(p.editEl.Focused)) {
-			return false
-		}
-		if p.app != nil && p.app.Overlays.Lightbox != nil {
-			return false
-		}
-		if p.shellHost.HasAnnotateOpen != nil && p.shellHost.HasAnnotateOpen() {
-			return false
-		}
-		return true
+		cur := r.Peek()
+		p.closeGalleryDetailAnimated(entry, c.Now(), cur.RBtn, cur.RCard, ui.Untrack(reducedFn))
 	}
 
 	var detail ui.Element
@@ -71,27 +60,31 @@ func (p *Plugin) buildGalleryDetail(
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 		s.ZIndex(30),
 	)
-	detail.Draw(func(painter *ui.Painter, r ui.Rect) {
-		p.paintGalleryBackdrop(painter, r, pal)
+	theme.RepaintOn(detail, r)
+	detail.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		p.paintGalleryBackdrop(painter, rect, r.Peek())
 	})
 	if leaving {
 		detail.IgnoreInput(true).AccessHidden(true)
 	} else {
 		detail.OnClick(func() {}) // 阻断点击穿透到底层相册
-		ui.Shortcut(0, ui.KeyEscape, func() {
-			if canHandleNav() {
-				closeAnimated()
-			}
-		})
-		ui.Shortcut(0, ui.KeyLeft, func() {
-			if canHandleNav() {
-				step(-1)
-			}
-		})
-		ui.Shortcut(0, ui.KeyRight, func() {
-			if canHandleNav() {
-				step(1)
-			}
+		// 用 ui.Show 门控全局快捷键：编辑条聚焦或存在上层模态时彻底卸载快捷键，绝不吞键。
+		ui.Show(func() bool { return p.canHandleDetailNav(leaving) }, func() {
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				if p.canHandleDetailNavNow(leaving) {
+					closeAnimated()
+				}
+			})
+			ui.Shortcut(0, ui.KeyLeft, func() {
+				if p.canHandleDetailNavNow(leaving) {
+					step(-1)
+				}
+			})
+			ui.Shortcut(0, ui.KeyRight, func() {
+				if p.canHandleDetailNavNow(leaving) {
+					step(1)
+				}
+			})
 		})
 	}
 
@@ -111,28 +104,30 @@ func (p *Plugin) buildGalleryDetail(
 	detail.Children(func() {
 		persistWidth := func() { _ = p.Store().SetPanelWidth(p.panelWidth) }
 		if !leaving && !narrow {
-			layout.EdgeResizer(&p.panelResizer, layout.EdgeResizerSpec{
-				Key:          "gallery-panel-resizer",
-				Label:        m.GalleryResizePanel(),
-				Enabled:      true,
-				CurWidth:     curPanelW,
-				MinWidth:     galleryPanelMinW,
-				MaxWidth:     panelMaxW,
-				DefaultWidth: galleryPanelDefaultW,
-				Width:        p.panelWidthSig,
-				PrefWidth:    &p.panelWidth,
-				InvertDelta:  true,
-				LeftX: func(w float32) float32 {
-					avW, _ := availDims()
-					return avW - w - 4
-				},
-				Recompute: func() float32 {
-					avW := ui.Untrack(func() float32 { w, _ := availDims(); return w })
-					cur, _ := p.resolvedPanelWidth(avW)
-					return cur
-				},
-				OnReset:  persistWidth,
-				OnCommit: persistWidth,
+			ui.DynamicOn(c.Locale, func(loc string) {
+				layout.EdgeResizer(&p.panelResizer, layout.EdgeResizerSpec{
+					Key:          "gallery-panel-resizer",
+					Label:        locales.In(loc).GalleryResizePanel(),
+					Enabled:      true,
+					CurWidth:     curPanelW,
+					MinWidth:     galleryPanelMinW,
+					MaxWidth:     panelMaxW,
+					DefaultWidth: galleryPanelDefaultW,
+					Width:        p.panelWidthSig,
+					PrefWidth:    &p.panelWidth,
+					InvertDelta:  true,
+					LeftX: func(w float32) float32 {
+						avW, _ := availDims()
+						return avW - w - 4
+					},
+					Recompute: func() float32 {
+						avW := ui.Untrack(func() float32 { w, _ := availDims(); return w })
+						cur, _ := p.resolvedPanelWidth(avW)
+						return cur
+					},
+					OnReset:  persistWidth,
+					OnCommit: persistWidth,
+				})
 			})
 		} else {
 			p.panelResizer.Finish(persistWidth)
@@ -149,8 +144,8 @@ func (p *Plugin) buildGalleryDetail(
 			)
 		}
 		body.Children(func() {
-			p.buildGalleryDetailMain(pal, m, entry, shownMemo, step, closeAnimated, narrow, availDims, reduced, leaving)
-			p.buildGalleryDetailPanel(pal, m, entry, idx, narrow, availDims, reduced, leaving)
+			p.buildGalleryDetailMain(m, entry, shownMemo, step, closeAnimated, narrow, availDims, leaving)
+			p.buildGalleryDetailPanel(m, entry, idx, narrow, availDims, leaving)
 		})
 
 		p.buildGalleryFlightLayer(entry.Record.MediaPath)
@@ -158,7 +153,6 @@ func (p *Plugin) buildGalleryDetail(
 
 	if p.pendingDetailBack {
 		p.pendingDetailBack = false
-		c := ui.Current()
 		cancel := c.After(0, func() {
 			if p.detailBackEl.Valid() {
 				p.detailBackEl.Focus()
@@ -169,7 +163,6 @@ func (p *Plugin) buildGalleryDetail(
 }
 
 func (p *Plugin) buildGalleryDetailMain(
-	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
 	shownMemo *ui.Memo[*[]domain.GalleryEntry],
@@ -177,7 +170,6 @@ func (p *Plugin) buildGalleryDetailMain(
 	onClose func(),
 	narrow bool,
 	availDims func() (float32, float32),
-	reduced bool,
 	leaving bool,
 ) {
 	mainAttrs := []s.Attr{s.Grow(1), s.MinWidth(0), s.MinHeight(0)}
@@ -187,8 +179,8 @@ func (p *Plugin) buildGalleryDetailMain(
 		mainAttrs = append(mainAttrs, s.Height(s.Fill))
 	}
 	ui.Column().Key("gallery-detail-main").Style(mainAttrs...).Children(func() {
-		p.buildGalleryDetailTopBar(pal, m, entry.Record.MediaPath, shownMemo, step, onClose, leaving)
-		p.buildGalleryDetailStage(pal, m, entry, narrow, availDims, leaving)
+		p.buildGalleryDetailTopBar(m, entry.Record.MediaPath, shownMemo, step, onClose, leaving)
+		p.buildGalleryDetailStage(m, entry, narrow, availDims, leaving)
 
 		editPad := s.Padding(16, 32, 24, 32)
 		if narrow {
@@ -201,13 +193,12 @@ func (p *Plugin) buildGalleryDetailMain(
 			editRow.IgnoreInput(true).AccessHidden(true)
 		}
 		editRow.Children(func() {
-			p.buildGalleryEditBar(pal, m, entry, reduced)
+			p.buildGalleryEditBar(m, entry)
 		})
 	})
 }
 
 func (p *Plugin) buildGalleryDetailTopBar(
-	pal theme.Palette,
 	m locales.Messages,
 	curMedia string,
 	shownMemo *ui.Memo[*[]domain.GalleryEntry],
@@ -215,6 +206,8 @@ func (p *Plugin) buildGalleryDetailTopBar(
 	onClose func(),
 	leaving bool,
 ) {
+	c := ui.Current()
+	r := theme.Reader()
 	bar := ui.Row().Key("gallery-detail-bar").Style(
 		s.Width(s.Fill), s.Height(44), s.NoShrink(true),
 		s.Padding(0, 14), s.Align(s.Center), s.Gap(4), p.galleryChromeAttr(),
@@ -223,8 +216,9 @@ func (p *Plugin) buildGalleryDetailTopBar(
 		bar.IgnoreInput(true).AccessHidden(true)
 	}
 	bar.Children(func() {
-		action.IconButton(pal, action.IconSpec{
-			Key: "gallery-detail-back", Icon: icons.ArrowLeft, Label: m.GalleryCloseDetail(),
+		action.IconButton(action.IconSpec{
+			Key: "gallery-detail-back", Icon: icons.ArrowLeft,
+			LabelFunc: func() string { return liveMessages(c, m).GalleryCloseDetail() },
 			NoTooltip: true, Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted,
 			Ref: &p.detailBackEl, OnClick: onClose,
 		})
@@ -250,15 +244,18 @@ func (p *Plugin) buildGalleryDetailTopBar(
 					return fmt.Sprintf("%d / %d", pos[0]+1, pos[1])
 				}).Style(
 					s.Margin(0, 4, 0, 0), s.FontSize(theme.FontCaption),
-					s.TextColor(pal.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					s.FontFeatures("tnum"), s.SingleLine(true),
 				)
-				action.IconButton(pal, action.IconSpec{
-					Key: "gallery-detail-prev", Icon: icons.ChevronLeft, Label: m.GalleryPrevious(),
-					Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(-1) },
+				action.IconButton(action.IconSpec{
+					Key: "gallery-detail-prev", Icon: icons.ChevronLeft,
+					LabelFunc: func() string { return liveMessages(c, m).GalleryPrevious() },
+					Size:      theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(-1) },
 				})
-				action.IconButton(pal, action.IconSpec{
-					Key: "gallery-detail-next", Icon: icons.Chevron, Label: m.GalleryNext(),
-					Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(1) },
+				action.IconButton(action.IconSpec{
+					Key: "gallery-detail-next", Icon: icons.Chevron,
+					LabelFunc: func() string { return liveMessages(c, m).GalleryNext() },
+					Size:      theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(1) },
 				})
 			})
 		})
@@ -266,13 +263,14 @@ func (p *Plugin) buildGalleryDetailTopBar(
 }
 
 func (p *Plugin) buildGalleryDetailStage(
-	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
 	narrow bool,
 	availDims func() (float32, float32),
 	leaving bool,
 ) {
+	c := ui.Current()
+	r := theme.Reader()
 	var stage ui.Element
 	stage = ui.Box().Key("gallery-detail-stage").Ref(&stage).Style(
 		s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
@@ -315,30 +313,31 @@ func (p *Plugin) buildGalleryDetailStage(
 			d := boxDims.Get()
 			return d[0] > 0 && d[1] > 0
 		}, func() {
-			c := ui.Current()
 			hideStatic := func() bool {
 				_ = p.motionRev.Get()
 				return leaving || p.detailMotion.flyingOpen() || anim.LightboxOwnsSource(c, entry.Record.MediaPath)
 			}
 			var frame ui.Element
 			frame = ui.ButtonBase().Key("gallery-stage-frame-"+entry.Record.MediaPath).Ref(&frame).
-				Label(m.GalleryZoom()).
+				Label(func() string { return liveMessages(c, m).GalleryZoom() }).
 				Style(
 					s.Width(func() s.Length { return s.Px(boxDims.Get()[0]) }),
 					s.Height(func() s.Length { return s.Px(boxDims.Get()[1]) }),
-					s.Radius(pal.RCard), s.Overflow(s.Clip), s.Cursor(s.CursorZoomIn),
-					s.Background(func() s.Color {
+					s.Overflow(s.Clip), s.Cursor(s.CursorZoomIn),
+					s.Dynamic(func() s.Attr {
+						cur := r.Get()
+						bg := cur.Card
 						if hideStatic() {
-							return s.Transparent
+							bg = s.Transparent
 						}
-						return pal.Card
+						return s.Of(s.Radius(cur.RCard), s.Background(bg))
 					}),
 				)
 			if !leaving {
-				frame.Draw(func(_ *ui.Painter, r ui.Rect) {
-					p.detailMotion.stageRect = r
+				frame.Draw(func(_ *ui.Painter, rect ui.Rect) {
+					p.detailMotion.stageRect = rect
 					if p.detailMotion.flyingOpen() {
-						p.detailMotion.track.SetTarget(r, pal.RCard)
+						p.detailMotion.track.SetTarget(rect, r.Peek().RCard)
 					}
 				})
 			}
@@ -361,7 +360,10 @@ func (p *Plugin) buildGalleryDetailStage(
 							s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 							s.Align(s.Center), s.Justify(s.Center),
 						).Children(func() {
-							ui.Icon(icons.Images).Style(s.Width(28), s.Height(28), s.TextColor(pal.InkFaint))
+							ui.Icon(icons.Images).Style(
+								s.Width(28), s.Height(28),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+							)
 						})
 					}
 				})
@@ -372,7 +374,7 @@ func (p *Plugin) buildGalleryDetailStage(
 					if rect.W <= 0 || rect.H <= 0 {
 						rect = p.detailMotion.stageRect
 					}
-					p.openGalleryLightboxFrom(entry, rect, pal.RCard)
+					p.openGalleryLightboxFrom(entry, rect, r.Peek().RCard)
 				})
 			}
 		})

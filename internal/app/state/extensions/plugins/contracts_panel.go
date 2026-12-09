@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // PanelAvailabilityContext 描述判定面板当前能否新开的上下文（对齐 Electron PanelAvailabilityContext）。
@@ -62,7 +61,7 @@ type PanelTabMeta struct {
 // 5. PanelTabContributor 向右侧工具面板贡献自定义标签页。
 type PanelTabContributor interface {
 	PanelSpecs(m locales.Messages) []PluginPanelSpec
-	BuildPanelBody(p theme.Palette, m locales.Messages, req PanelBodyReq)
+	BuildPanelBody(m locales.Messages, req PanelBodyReq)
 	CleanupPanelTab(tabID int, kind string)
 	PanelConsumesEscape(tabID int, kind string) bool
 }
@@ -76,5 +75,5 @@ type PanelTabMetaProvider interface {
 // InterceptClosePanelTab 返回 true 表示由插件接管（例如弹出关闭确认框并在确认后调用 confirmClose），返回 false 表示宿主立即关闭。
 type PanelTabCloseGuard interface {
 	InterceptClosePanelTab(tabID int, kind string, confirmClose func()) bool
-	BuildPanelTabOverlay(p theme.Palette, m locales.Messages)
+	BuildPanelTabOverlay(m locales.Messages)
 }

@@ -155,7 +155,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildUpdateDialog(a, nil, p)
+		BuildUpdateDialog(a, nil)
 	}, 900, 680)
 	tester.Frame()
 
@@ -248,7 +248,7 @@ func TestUpdateDialogPausedStateRendersResumeAndCancel(t *testing.T) {
 	defer CloseUpdateDialog(a)
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildUpdateDialog(a, nil, p)
+		BuildUpdateDialog(a, nil)
 	}, 900, 680)
 	tester.Frame()
 	if !tester.HasText("继续") || !tester.HasText("取消") {

@@ -159,7 +159,8 @@ func (st *sidebarBodySlideState) syncTarget(next sidebarBodyTarget, nextOrder in
 }
 
 // buildSidebarBodySlide 在固定顶栏与底栏之间的裁剪视口中渲染侧栏主体，并在不同主体切换时驱动方案 A 轻推淡入。
-func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req sidebarBodySlideReq) {
+func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq) {
+	r := theme.Reader()
 	readNavSnapshot := func() (target sidebarBodyTarget, order int) {
 		catalog := a.buildShortcutCatalog(m)
 		topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
@@ -201,7 +202,7 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 		if !st.transitionActive {
 			return false
 		}
-		if req.reduced || currentW() <= 0 {
+		if req.reduced || a.ReduceMotion() || r.Peek().Reduced || currentW() <= 0 {
 			st.clearTransition()
 			inTxSig.Set(0)
 			outTxSig.Set(0)
@@ -274,6 +275,7 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 		pageID      string
 		activeNavID string
 	}
+	firstNavWatch := true
 	ui.Watch(func() navKey {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -281,6 +283,10 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 		_, pageID := a.activePageSidebar(m)
 		return navKey{pageID: pageID, activeNavID: a.activeTopNavID()}
 	}, func(_, _ navKey) {
+		if firstNavWatch {
+			firstNavWatch = false
+			return
+		}
 		next, nextOrder := readNavSnapshot()
 		if next.id != "" {
 			a.SessionList.Shortcuts.EditMode = false
@@ -288,7 +294,7 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 			a.SessionList.Shortcuts.ListMoreOpen = false
 		}
 		prevID := st.current.id
-		st.syncTarget(next, nextOrder, currentW(), req.reduced)
+		st.syncTarget(next, nextOrder, currentW(), req.reduced || a.ReduceMotion() || r.Peek().Reduced)
 		if st.transitionActive && next.id != prevID {
 			showLeaving := st.leavingStartAlpha > 0.01
 			outTxSig.Set(st.leavingStartTx)
@@ -332,7 +338,7 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 				s.ZIndex(1), s.X(outTxSig.Get), s.Opacity(outAlphaSig.Get),
 			).IgnoreInput(true)
 			outPane.Children(func() {
-				a.renderSidebarBodyTarget(p, m, req, leaving)
+				a.renderSidebarBodyTarget(m, req, leaving)
 			})
 		})
 
@@ -346,19 +352,19 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 				s.X(inTxSig.Get), s.Opacity(inAlphaSig.Get),
 			)
 			inPane.Children(func() {
-				a.renderSidebarBodyTarget(p, m, req, current)
+				a.renderSidebarBodyTarget(m, req, current)
 			})
 		})
 	})
 }
 
-func (a *view) renderSidebarBodyTarget(p theme.Palette, m locales.Messages, req sidebarBodySlideReq, target sidebarBodyTarget) {
+func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideReq, target sidebarBodyTarget) {
 	if target.id != "" && target.contrib != nil {
 		w := float32(0)
 		if req.sidebarW != nil {
 			w = ui.Untrack(req.sidebarW)
 		}
-		target.contrib.BuildRailPageSidebar(p, m, state.PageSidebarReq{
+		target.contrib.BuildRailPageSidebar(m, state.PageSidebarReq{
 			PageID:        target.id,
 			KeyPrefix:     req.keyPrefix,
 			Width:         w,
@@ -368,5 +374,5 @@ func (a *view) renderSidebarBodyTarget(p theme.Palette, m locales.Messages, req 
 		})
 		return
 	}
-	a.buildSidebarDefaultChatBody(p, m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter, req.reduced)
+	a.buildSidebarDefaultChatBody(m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter, req.reduced)
 }

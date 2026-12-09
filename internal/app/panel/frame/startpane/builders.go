@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -15,7 +16,6 @@ import (
 
 // BuildPRSection 将插件缓存的 PR 摘要切片映射为「拉取请求」动态分区快照。
 func BuildPRSection(
-	p theme.Palette,
 	prs []state.StartPanePRItem,
 	onOpenPR func(key string),
 	onViewAll func(),
@@ -27,14 +27,18 @@ func BuildPRSection(
 	running := false
 	for _, raw := range prs {
 		pr := raw
-		ic, icCol := icons.GitPullRequest, p.Ok
+		ic := icons.GitPullRequest
+		icColFn := func(cur theme.Palette) s.Color { return cur.Ok }
 		switch pr.State {
 		case "draft":
-			ic, icCol = icons.GitPullRequestDraft, p.InkFaint
+			ic = icons.GitPullRequestDraft
+			icColFn = func(cur theme.Palette) s.Color { return cur.InkFaint }
 		case "merged":
-			ic, icCol = icons.GitMerge, p.Accent
+			ic = icons.GitMerge
+			icColFn = func(cur theme.Palette) s.Color { return cur.Accent }
 		case "closed":
-			ic, icCol = icons.GitPullRequestClosed, p.Danger
+			ic = icons.GitPullRequestClosed
+			icColFn = func(cur theme.Palette) s.Color { return cur.Danger }
 		}
 		tone := ToneNeutral
 		itemRunning := false
@@ -54,16 +58,16 @@ func BuildPRSection(
 		}
 		key := pr.Key
 		items = append(items, SectionItem{
-			Key:        key,
-			Title:      title,
-			Subtitle:   pr.Repo,
-			Trailing:   fmt.Sprintf("#%d", pr.Number),
-			Tooltip:    fmt.Sprintf("#%d %s (%s)", pr.Number, title, pr.Repo),
-			SearchText: fmt.Sprintf("%s #%d %s", pr.Repo, pr.Number, title),
-			Icon:       ic,
-			IconColor:  icCol,
-			Tone:       tone,
-			Running:    itemRunning,
+			Key:         key,
+			Title:       title,
+			Subtitle:    pr.Repo,
+			Trailing:    fmt.Sprintf("#%d", pr.Number),
+			Tooltip:     fmt.Sprintf("#%d %s (%s)", pr.Number, title, pr.Repo),
+			SearchText:  fmt.Sprintf("%s #%d %s", pr.Repo, pr.Number, title),
+			Icon:        ic,
+			IconColorFn: icColFn,
+			Tone:        tone,
+			Running:     itemRunning,
 			OnClick: func() {
 				if onOpenPR != nil {
 					onOpenPR(key)

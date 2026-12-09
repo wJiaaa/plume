@@ -173,8 +173,8 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.DynamicOn(ctxRev.Get, func(uint64) {
 			snapCtx := ctx
-			secs := reg.BuildCard(p, snapCtx, 420)
-			reg.BuildOverlays(p, snapCtx, secs)
+			secs := reg.BuildCard(snapCtx, 420)
+			reg.BuildOverlays(snapCtx, secs)
 		})
 	}, 460, 640)
 
@@ -297,8 +297,8 @@ func TestWakeupsSectionLiveTimerTicksAndCleansUpOnUnmount(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		secs := reg.BuildCard(p, ctx, 420)
-		reg.BuildOverlays(p, ctx, secs)
+		secs := reg.BuildCard(ctx, 420)
+		reg.BuildOverlays(ctx, secs)
 	}, 460, 480)
 
 	tester.Frame()

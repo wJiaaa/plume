@@ -42,7 +42,7 @@ func (a *view) openNewStartTab() {
 
 // buildPanelAddMenu 画添加面板弹出菜单（保留兼容入口供快捷键/显式打开场景使用）。
 // 展示图标、名称与右侧快捷键，已打开的单实例面板置灰不可重复添加；支持方向键/Home/End/Enter/Esc 与快捷键尾键直达。
-func (a *view) buildPanelAddMenu(p theme.Palette) {
+func (a *view) buildPanelAddMenu() {
 	ui.DynamicOn(func() addMenuOverlayKey {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		if !a.Panels.PanelAddMenuOpen || !a.Panels.PanelOpen {
@@ -57,11 +57,11 @@ func (a *view) buildPanelAddMenu(p theme.Palette) {
 		if !k.open {
 			return
 		}
-		a.buildPanelAddMenuPopover(p)
+		a.buildPanelAddMenuPopover()
 	})
 }
 
-func (a *view) buildPanelAddMenuPopover(p theme.Palette) {
+func (a *view) buildPanelAddMenuPopover() {
 	m := locales.In(currentLocale())
 	entries := a.availablePanelCatalog(a.currentPanelSessionID(), m)
 	enabled := make([]bool, len(entries))
@@ -101,7 +101,8 @@ func (a *view) buildPanelAddMenuPopover(p theme.Palette) {
 		}
 	}
 
-	kit.Popover(p, kit.PopoverSpec{
+	pal := theme.Reader()
+	kit.Popover(kit.PopoverSpec{
 		Key:          "panel-add-menu",
 		Anchor:       a.Panels.PanelAddBtnHandle,
 		Placement:    kit.PopoverBottom,
@@ -152,7 +153,7 @@ func (a *view) buildPanelAddMenuPopover(p theme.Palette) {
 				entry := item
 				idx := i
 				isEnabled := enabled[i]
-				el := kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				el := kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:          "panel-add-item-" + string(entry.kind),
 					Icon:         entry.icon,
 					Title:        entry.title,
@@ -167,9 +168,9 @@ func (a *view) buildPanelAddMenuPopover(p theme.Palette) {
 					OnClick: func() { a.launchPanelKind(entry.kind) },
 				})
 				if isEnabled {
-					el.Style(s.Dynamic(func() s.Attr {
+					el.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						if idxSig.Get() == idx {
-							return s.Background(p.CardHover)
+							return s.Background(cur.CardHover)
 						}
 						return s.Attr{}
 					}))

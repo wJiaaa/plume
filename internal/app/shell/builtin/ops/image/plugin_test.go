@@ -21,7 +21,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanImageSignals(t *testing.T, tr *ui.Tester) {
@@ -111,7 +110,6 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 	}
 
 	// 验证流光进度卡、错误卡、完成卡及画廊详情页真渲染不 panic
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	detBytes, _ := json.Marshal(domain.ToolOutputDetails{
 		Prompt:  rec2.Prompt,
@@ -123,17 +121,17 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "call-p", ToolName: domain.ToolName, Done: false, Width: 600,
 				Input: json.RawMessage(`{"aspect_ratio":"16:9","count":2}`),
 			})
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "call-e", ToolName: domain.ToolName, Done: true, IsError: true, Result: "quota exceeded", Width: 600,
 			})
-			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(m, stateplugins.ToolCardReq{
 				CallID: "call-2", ToolName: domain.ToolName, Done: true, Details: detBytes, Width: 600,
 			})
-			plg.BuildRailPage(pal, m, galleryRailPageID, 960, 640)
+			plg.BuildRailPage(m, galleryRailPageID, 960, 640)
 		})
 	}, 960, 640)
 	tester.Frame()

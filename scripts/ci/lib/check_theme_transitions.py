@@ -122,19 +122,19 @@ def main() -> int:
             raw_line = raw_lines[lineno - 1].strip() if lineno - 1 < len(raw_lines) else ""
             if re_transition_dot.search(line) or re_transition_line.search(line) or re_style_transition.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止裸调 Transition(...)，请改用 theme.HoverAttr / theme.MotionAttr / p.Hover / p.Motion | {raw_line}"
+                    f"{rel}:{lineno}: 禁止裸调 Transition(...)，请改用 theme.HoverAttr / theme.HoverOf / theme.LiveHover / theme.MotionAttr / theme.ApplyMotion | {raw_line}"
                 )
             if re_cache_dot.search(line) or re_cache_line.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止裸调 Element.Cache()，请改用 p.CacheLayer(el) | {raw_line}"
+                    f"{rel}:{lineno}: 禁止裸调 Element.Cache()（明暗渐变期逐帧重建离屏纹理），请由主题安全封装或直接 GPU 绘制替代 | {raw_line}"
                 )
             if has_raw_animate_color(line) or re_animate_color_line.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止裸调 Element.AnimateColor(...)，请改用 theme.Palette.AnimateColor | {raw_line}"
+                    f"{rel}:{lineno}: 禁止裸调 Element.AnimateColor(...)，请改用 theme.AnimateColorTo 或响应式 theme.ColorOf | {raw_line}"
                 )
             if re_pdark.search(line):
                 violations.append(
-                    f"{rel}:{lineno}: 禁止使用 p.Dark 布尔硬切颜色/透明度，请使用连续 p.DarkMix 与 theme.Lerp | {raw_line}"
+                    f"{rel}:{lineno}: 禁止使用 p.Dark 布尔硬切颜色/透明度，请使用连续 cur.DarkMix 与 theme.Lerp | {raw_line}"
                 )
 
     if violations:

@@ -12,16 +12,17 @@ import (
 var readoutEase = ui.CubicBezier(0, 0, 0.2, 1)
 
 // PlumeReadoutSeparator 返回画读数前分隔点的函数。
-func PlumeReadoutSeparator(p theme.Palette) func() {
+func PlumeReadoutSeparator() func() {
+	r := theme.Reader()
 	return func() {
-		ui.Text("·").Style(s.FontSize(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ui.Text("·").Style(s.FontSize(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 	}
 }
 
 // PlumeReadout 画一段可开合读数：开合时宽度与透明度同步走 300ms 缓动，稳态时跟随内容自然宽度；
 // 收起完毕后自动卸载内部内容，避免看不见的心电图/扫光继续每帧重绘。
-func PlumeReadout[O, S ui.BoolValue](p theme.Palette, key string, open O, separated S, sep func(), reduced bool, content func()) {
-	_ = p
+func PlumeReadout[O, S ui.BoolValue](key string, open O, separated S, sep func(), reduced bool, content func()) {
+
 	readOpen, staticOpen, openStatic := boolValueReader(open)
 	readSep, _, _ := boolValueReader(separated)
 
@@ -54,21 +55,13 @@ func PlumeReadout[O, S ui.BoolValue](p theme.Palette, key string, open O, separa
 		return
 	}
 
-	if reduced {
-		ui.Show(readOpen, func() {
-			ui.Row().Key(key).Style(s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
-				renderInner(nil)
-			})
-		})
-		return
-	}
-
+	readRed := reducedReader(reduced)
 	grow := theme.AnimateToOrJump(func() float32 {
 		if readOpen() {
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: PlumeDurationSlow, Ease: readoutEase, NonMotion: true}, func() bool { return false })
+	}, ui.Animation{Duration: PlumeDurationSlow, Ease: readoutEase, NonMotion: true}, readRed)
 
 	mounted := ui.NewMemo(func() bool {
 		return readOpen() || grow.Get() > 0.001

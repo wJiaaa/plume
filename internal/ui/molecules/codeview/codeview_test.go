@@ -192,7 +192,7 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 				return struct{}{}
 			})
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(16), s.Background(p.Shell)).Children(func() {
-				ExecCard(p, ExecCardSpec{
+				ExecCard(ExecCardSpec{
 					Key:        "fib-exec",
 					Command:    cmdRaw,
 					Output:     outRaw,
@@ -204,7 +204,7 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 					OutCopied:  outCopied,
 					Labels:     zhLabels,
 				})
-				OutputCard(p, OutputCardSpec{
+				OutputCard(OutputCardSpec{
 					Key:        "dir-out",
 					Raw:        dirRaw,
 					ToolHint:   "ls",
@@ -215,7 +215,7 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 					Copied:     dirCopied,
 					Labels:     zhLabels,
 				})
-				CodeBox(p, CodeBoxSpec{
+				CodeBox(CodeBoxSpec{
 					Key:        "soft-box",
 					Raw:        "echo hello",
 					IsShell:    true,

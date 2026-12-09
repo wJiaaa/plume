@@ -66,22 +66,29 @@ type EnvironmentRowSpec struct {
 }
 
 // EnvironmentRow 渲染环境卡片标准行（32px 最小行高、16×16 图标列、可选运行绿点/双行说明/底部进度条与悬停动作按钮）。
-func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
+func EnvironmentRow(spec EnvironmentRowSpec) ui.Element {
+	r := theme.Reader()
 	stacked := spec.Detail != ""
 	hasAction := spec.ActionLabel != "" && spec.OnAction != nil
 	hasProgress := spec.Progress != nil
 	interactive := spec.OnClick != nil || hasAction
-	hoverAnim := theme.HoverAttr(p.Animating)
 
-	rowAttrs := make([]s.Attr, 0, 7)
-	rowAttrs = append(rowAttrs, envRowBaseStyle, s.Radius(p.RBtn), s.Background(s.Transparent))
-	if interactive {
-		rowAttrs = append(rowAttrs,
-			s.Hover(s.Background(p.CardHover)),
-			s.FocusWithin(s.Background(p.CardHover)),
-			hoverAnim,
-		)
-	}
+	rowAttrs := make([]s.Attr, 0, 5)
+	rowAttrs = append(rowAttrs,
+		envRowBaseStyle,
+		s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if !interactive {
+				return s.Radius(cur.RBtn)
+			}
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Hover(s.Background(cur.CardHover)),
+				s.FocusWithin(s.Background(cur.CardHover)),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
+	)
 	row := applyKey(ui.Box(), spec.Key).Style(rowAttrs...)
 	if interactive {
 		row.Group()
@@ -94,20 +101,17 @@ func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 		rowActive = ui.NewMemo(func() bool { return rowHoveredSig.Get() || row.FocusWithin() })
 	}
 
-	titleAttr := envInteractiveTextAttr(p.Ink.Alpha(0.85), p.Ink, interactive, true)
-	iconBase := p.InkFaint
-	iconHover := p.InkMuted
-	if spec.Urgent {
-		iconBase, iconHover = p.Accent, p.Accent
-	}
-	iconAttr := envInteractiveTextAttr(iconBase, iconHover, interactive && !spec.Urgent, true)
-	factCol := envSelectColor(spec.Urgent, p.Accent, p.InkFaint)
+	titleAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return envInteractiveTextAttr(cur.Ink.Alpha(0.85), cur.Ink, interactive, true)
+	})
+	iconAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		iconBase, iconHover := cur.InkFaint, cur.InkMuted
+		if spec.Urgent {
+			iconBase, iconHover = cur.Accent, cur.Accent
+		}
+		return envInteractiveTextAttr(iconBase, iconHover, interactive && !spec.Urgent, true)
+	})
 
-	ringCol := spec.RingColor
-	if !ringCol.IsSet() {
-		ringCol = p.Float
-	}
-	hoverRingCol := ringCol.Mix(p.Ink, theme.Lerp(0.05, 0.075, p.DarkMix))
 	var iconHot bool
 	var iconBox ui.Element
 
@@ -124,6 +128,14 @@ func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 			}
 		})
 	}
+	if spec.Running && interactive {
+		ui.Effect(func() {
+			_ = row.FocusWithin()
+			if iconBox.Valid() {
+				iconBox.Repaint()
+			}
+		})
+	}
 
 	padTop, padBottom := theme.Space6, theme.Space6
 	if stacked {
@@ -137,22 +149,14 @@ func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 		ui.Row().Style(envInnerRowStyle).Children(func() {
 			var mainEl ui.Element
 			if spec.OnClick != nil {
-				mainBtn := ui.ButtonBase().Key("main").Style(
+				mainEl = ui.ButtonBase().Key("main").Style(
 					envMainBaseStyle,
-					s.Radius(p.RBtn),
 					s.Cursor(s.CursorPointer),
 					s.Background(s.Transparent),
-					s.Pressed(s.Background(p.Elevated)),
-					hoverAnim,
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBtn), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+					}),
 				).Label(spec.Title).OnClick(spec.OnClick)
-				if spec.Running {
-					mainBtn.OnFocus(func(bool) {
-						if iconBox.Valid() {
-							iconBox.Repaint()
-						}
-					})
-				}
-				mainEl = mainBtn
 			} else {
 				mainEl = ui.Box().Key("main").Style(envMainBaseStyle)
 			}
@@ -165,13 +169,13 @@ func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 					align = s.Start
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Padding(padTop, theme.Space10, padBottom, theme.Space10), s.Gap(theme.Space10), s.Align(align)).Children(func() {
-					iconBox = renderEnvIcon(p, spec.Icon, spec.IconBitmap, iconAttr, spec.Running, ringCol, hoverRingCol, stacked, func() bool {
+					iconBox = renderEnvIcon(r, spec.Icon, spec.IconBitmap, iconAttr, spec.Running, spec.RingColor, stacked, func() bool {
 						return iconHot || (interactive && ui.Untrack(row.FocusWithin))
 					})
 					if stacked {
 						ui.Column().Style(envStackedColStyle).Children(func() {
 							ui.Text(spec.Title).Style(envTitleFillStyle, titleAttr)
-							ui.Text(spec.Detail).Style(envDetailBaseStyle, s.TextColor(p.InkFaint))
+							ui.Text(spec.Detail).Style(envDetailBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 						})
 					} else {
 						ui.Text(spec.Title).Style(envTitleGrowStyle, titleAttr)
@@ -181,7 +185,9 @@ func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 			if spec.Fact != "" {
 				renderFact := func() {
 					ui.Box().Style(envFactWrapStyle).Children(func() {
-						ui.Text(spec.Fact).Style(envFactBaseStyle, s.TextColor(factCol))
+						ui.Text(spec.Fact).Style(envFactBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+							return envSelectColor(spec.Urgent, cur.Accent, cur.InkFaint)
+						})))
 					})
 				}
 				if hasAction {
@@ -193,23 +199,23 @@ func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 		})
 		if hasAction {
 			ui.Show(rowActive, func() {
-				renderEnvRowAction(p, spec.ActionLabel, spec.ActionDisabled, stacked, spec.OnAction)
+				renderEnvRowAction(r, spec.ActionLabel, spec.ActionDisabled, stacked, spec.OnAction)
 			})
 		}
 	})
 
 	if hasProgress {
-		attachEnvRowProgress(row, p, *spec.Progress, spec.Urgent)
+		attachEnvRowProgress(row, r, *spec.Progress, spec.Urgent)
 	}
 	return row
 }
 
-func renderEnvIconTitle(p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, title string, iconAttr, titleAttr s.Attr) {
-	renderEnvIcon(p, svg, bmp, iconAttr, false, s.Transparent, s.Transparent, false, nil)
+func renderEnvIconTitle(svg *ui.SVG, bmp *ui.Bitmap, title string, iconAttr, titleAttr s.Attr) {
+	renderEnvIcon(theme.Reader(), svg, bmp, iconAttr, false, s.Transparent, false, nil)
 	ui.Text(title).Style(envTitleGrowStyle, titleAttr)
 }
 
-func renderEnvIcon(p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, iconAttr s.Attr, running bool, ringCol, hoverRingCol s.Color, stacked bool, isHot func() bool) ui.Element {
+func renderEnvIcon(r ui.Reader[theme.Palette], svg *ui.SVG, bmp *ui.Bitmap, iconAttr s.Attr, running bool, customRing s.Color, stacked bool, isHot func() bool) ui.Element {
 	boxStyle := envIconBoxBaseStyle
 	if stacked {
 		boxStyle = envIconBoxStackStyle
@@ -223,39 +229,49 @@ func renderEnvIcon(p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, iconAttr s.Attr
 		}
 	})
 	if running {
-		dotCol := p.Ok
-		box.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			dotR := ui.Rect{X: r.X + r.W - (envRowDotSize - 2), Y: r.Y + r.H - (envRowDotSize - 1), W: envRowDotSize, H: envRowDotSize}
-			ringR := ui.Rect{X: dotR.X - envRowDotRingWidth, Y: dotR.Y - envRowDotRingWidth, W: dotR.W + envRowDotRingWidth*2, H: dotR.H + envRowDotRingWidth*2}
+		box.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
+			cur := r.Peek()
+			ringCol := customRing
+			if !ringCol.IsSet() {
+				ringCol = cur.Float
+			}
 			curRing := ringCol
 			if isHot != nil && isHot() {
-				curRing = hoverRingCol
+				curRing = ringCol.Mix(cur.Ink, theme.Lerp(0.05, 0.075, cur.DarkMix))
 			}
+			dotR := ui.Rect{X: rect.X + rect.W - (envRowDotSize - 2), Y: rect.Y + rect.H - (envRowDotSize - 1), W: envRowDotSize, H: envRowDotSize}
+			ringR := ui.Rect{X: dotR.X - envRowDotRingWidth, Y: dotR.Y - envRowDotRingWidth, W: dotR.W + envRowDotRingWidth*2, H: dotR.H + envRowDotRingWidth*2}
 			painter.Fill(ringR, curRing, ringR.W/2)
-			painter.Fill(dotR, dotCol, dotR.W/2)
+			painter.Fill(dotR, cur.Ok, dotR.W/2)
 		})
+		theme.RepaintOn(box, r)
 	}
 	return box
 }
 
-func renderEnvRowAction(p theme.Palette, label string, disabled, stacked bool, onAction func()) {
+func renderEnvRowAction(r ui.Reader[theme.Palette], label string, disabled, stacked bool, onAction func()) {
 	top := float32(5)
 	if stacked {
 		top = theme.Space6
 	}
-	attrs := make([]s.Attr, 0, 9)
+	attrs := make([]s.Attr, 0, 5)
 	attrs = append(attrs,
-		envActionBaseStyle, s.Top(top), s.Radius(p.RXS),
-		s.Background(p.Elevated), s.TextColor(p.Ink), theme.HoverAttr(p.Animating),
+		envActionBaseStyle, s.Top(top),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			base := []s.Attr{s.Radius(cur.RXS), s.Background(cur.Elevated), s.TextColor(cur.Ink), theme.HoverAttr(cur.Animating)}
+			if !disabled {
+				base = append(base,
+					s.Hover(s.TextColor(cur.Danger)),
+					s.Pressed(s.Background(cur.Danger.Alpha(0.15)), s.TextColor(cur.Danger)),
+				)
+			}
+			return s.Of(base...)
+		}),
 	)
 	if disabled {
 		attrs = append(attrs, envDisabledStyle)
 	} else {
-		attrs = append(attrs,
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.TextColor(p.Danger)),
-			s.Pressed(s.Background(p.Danger.Alpha(0.15)), s.TextColor(p.Danger)),
-		)
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
 	}
 	btn := ui.ButtonBase().Key("action").Style(attrs...).Label(label).Disabled(disabled).DimDisabled(false)
 	if !disabled {
@@ -266,21 +282,22 @@ func renderEnvRowAction(p theme.Palette, label string, disabled, stacked bool, o
 	})
 }
 
-func attachEnvRowProgress(row ui.Element, p theme.Palette, progress float32, urgent bool) {
+func attachEnvRowProgress(row ui.Element, r ui.Reader[theme.Palette], progress float32, urgent bool) {
 	frac := min(float32(1), max(float32(0), progress))
-	fillCol := envSelectColor(urgent, p.Accent, p.Ink.Alpha(0.26))
-	trackCol := p.LineSoft
-	row.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-		w := r.W - 36 - 10
+	row.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
+		w := rect.W - 36 - 10
 		if w <= 0 {
 			return
 		}
-		trackR := ui.Rect{X: r.X + 36, Y: r.Y + r.H - 5 - envRowProgressH, W: w, H: envRowProgressH}
-		painter.Fill(trackR, trackCol, envRowProgressH/2)
+		cur := r.Peek()
+		fillCol := envSelectColor(urgent, cur.Accent, cur.Ink.Alpha(0.26))
+		trackR := ui.Rect{X: rect.X + 36, Y: rect.Y + rect.H - 5 - envRowProgressH, W: w, H: envRowProgressH}
+		painter.Fill(trackR, cur.LineSoft, envRowProgressH/2)
 		if frac > 0 {
 			painter.Fill(ui.Rect{X: trackR.X, Y: trackR.Y, W: trackR.W * frac, H: envRowProgressH}, fillCol, envRowProgressH/2)
 		}
 	})
+	theme.RepaintOn(row, r)
 }
 
 func envInteractiveTextAttr(base, hot s.Color, interactive, includeFocus bool) s.Attr {

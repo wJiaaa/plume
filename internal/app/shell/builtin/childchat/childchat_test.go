@@ -73,7 +73,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 				Width:     340,
 				Height:    640,
 				ReadOnly:  readOnlySig.Get(),
-				HeaderSlot: func(p theme.Palette) {
+				HeaderSlot: func() {
 					btn := ui.ButtonBase().Key("hdr-slot-btn").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Background(p.Card)).Label("子智能体头部槽")
 					btn.Children(func() {
 						ui.Text("子智能体头部槽").Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true))
@@ -82,7 +82,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 				},
 			}
 			if withAboveSlotSig.Get() {
-				opts.AboveComposerSlot = func(p theme.Palette) {
+				opts.AboveComposerSlot = func() {
 					btn := ui.ButtonBase().Key("above-slot-btn").Style(s.Width(s.Fill), s.Height(26), s.Padding(0, 8), s.Background(p.Card)).Label("输入框上方协作槽")
 					btn.Children(func() {
 						ui.Text("输入框上方协作槽").Style(s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true))
@@ -90,7 +90,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 					btn.OnClick(func() { aboveClicks++ })
 				}
 			}
-			cp.Build(a, p, opts)
+			cp.Build(a, opts)
 		})
 	}, 340, 640)
 	tester.SetLocale("zh-Hans")
@@ -197,11 +197,10 @@ func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
 
 	sidASig := ui.NewSignal("s-a")
 	claimASig := ui.NewSignal(true)
-	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Dynamic(func() {
-				cp.Build(a, p, Options{
+				cp.Build(a, Options{
 					PaneID:         "side-1",
 					SessionID:      sidASig.Get(),
 					Width:          340,
@@ -210,7 +209,7 @@ func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
 					OnClaim:        claimFn,
 				})
 			})
-			cp.Build(a, p, Options{
+			cp.Build(a, Options{
 				PaneID:         "side-2",
 				SessionID:      "s-b",
 				Width:          340,
@@ -269,20 +268,19 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	})
 	readOnlySig := ui.NewSignal(false)
 	popoutSig := ui.NewSignal(false)
-	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			cp.Build(a, p, Options{
+			cp.Build(a, Options{
 				PaneID:    "sidechat-drop-1",
 				SessionID: "s-drop",
 				Width:     360,
 				Height:    520,
 				ReadOnly:  readOnlySig.Get(),
 				Popout:    popoutSig.Get(),
-				EmptySlot: func(ep theme.Palette) {
+				EmptySlot: func() {
 					ui.Box().Key("empty-slot").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 				},
-				AboveComposerSlot: func(ap theme.Palette) {
+				AboveComposerSlot: func() {
 					ui.Box().Key("above-slot").Style(s.Height(20), s.Width(s.Fill))
 				},
 			})

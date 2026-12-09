@@ -11,7 +11,6 @@ import (
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/app/state/kit"
 	corescripts "plume/internal/core/workspace/project/scripts"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) ensureScriptsStore() *corescripts.Store {
@@ -94,11 +93,11 @@ func (a *view) scriptsSettingsHost() scriptssettings.Host {
 	}
 }
 
-func (a *view) buildScriptsSettingsPage(p theme.Palette) {
-	scriptssettings.BuildPage(p, &a.AgentRuntime.ScriptsSettings, a.scriptsSettingsHost())
+func (a *view) buildScriptsSettingsPage() {
+	scriptssettings.BuildPage(&a.AgentRuntime.ScriptsSettings, a.scriptsSettingsHost())
 }
 
-func (a *view) buildScriptsSettingsOverlays(p theme.Palette) {
+func (a *view) buildScriptsSettingsOverlays() {
 	active := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -108,11 +107,11 @@ func (a *view) buildScriptsSettingsOverlays(p theme.Palette) {
 		if !on {
 			return
 		}
-		scriptssettings.BuildOverlays(p, &a.AgentRuntime.ScriptsSettings, a.scriptsSettingsHost())
+		scriptssettings.BuildOverlays(&a.AgentRuntime.ScriptsSettings, a.scriptsSettingsHost())
 	})
 }
 
-func (a *view) buildSetupStatusBar(p theme.Palette) {
+func (a *view) buildSetupStatusBar() {
 	c := ui.Current()
 	ui.Dynamic(func() {
 		_ = a.Signals.Watch(kit.DomainSettings)
@@ -122,6 +121,6 @@ func (a *view) buildSetupStatusBar(p theme.Palette) {
 		if !bar.Active || (bar.SessionID != "" && bar.SessionID != a.CurrentID) {
 			return
 		}
-		scriptssettings.BuildSetupStatusBar(p, bar, scriptssettings.DefaultLabels(), scriptssettings.Icons{}, c.Now())
+		scriptssettings.BuildSetupStatusBar(bar, scriptssettings.DefaultLabels(), scriptssettings.Icons{}, c.Now())
 	})
 }

@@ -16,38 +16,46 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildEventGroups(p theme.Palette, st *State, host Host, grouped map[corehooks.Event][]HookEntry, lbl Labels, ic Icons) {
+func buildEventGroups(st *State, host Host, grouped map[corehooks.Event][]HookEntry, lbl Labels, ic Icons) {
 	ui.Column().Key("hooks-event-groups").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		for _, ev := range corehooks.AllEvents {
 			items := grouped[ev]
 			if !st.ShowAllEvents && len(items) == 0 {
 				continue
 			}
-			buildSingleEventGroup(p, st, host, ev, items, lbl, ic)
+			buildSingleEventGroup(st, host, ev, items, lbl, ic)
 		}
 	})
 }
 
-func buildSingleEventGroup(p theme.Palette, st *State, host Host, ev corehooks.Event, items []HookEntry, lbl Labels, ic Icons) {
+func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []HookEntry, lbl Labels, ic Icons) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	ui.Column().Key("hooks-group-"+string(ev)).Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		// 分组头：事件名 + 条数 + 说明 + 快捷添加
 		ui.Row().Key("hooks-group-head-"+string(ev)).Style(
 			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
-			s.Background(p.Elevated.Alpha(theme.Lerp(0.45, 0.35, p.DarkMix))),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				return cur.Elevated.Alpha(theme.Lerp(0.45, 0.35, cur.DarkMix))
+			})),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(string(ev)).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-					ui.Text(strconv.Itoa(len(items))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+					ui.Text(string(ev)).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					ui.Text(strconv.Itoa(len(items))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
 				if desc := lbl.EventDescriptions[ev]; desc != "" {
-					ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+					ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 				}
 			})
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "hooks-group-add-" + string(ev),
 				Icon:     ic.Add,
 				Label:    lbl.AddForEvent(ev),
@@ -64,29 +72,35 @@ func buildSingleEventGroup(p theme.Palette, st *State, host Host, ev corehooks.E
 		if len(items) == 0 {
 			ui.Row().Key("hooks-group-empty-"+string(ev)).Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16),
-				s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			).Children(func() {
-				ui.Text(lbl.EmptyEventHint).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+				ui.Text(lbl.EmptyEventHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			return
 		}
 
 		for _, raw := range items {
 			entry := raw
-			buildHookRow(p, st, host, entry, lbl, ic)
+			buildHookRow(r, st, host, entry, lbl, ic)
 		}
 	})
 }
 
-func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl Labels, ic Icons) {
+func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEntry, lbl Labels, ic Icons) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	rowKey := fmt.Sprintf("hooks-row-%s-%d-%d", entry.Event, entry.GroupIndex, entry.HookIndex)
 	row := ui.Row().Key(rowKey).Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
 		s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8),
-		s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
-		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover.Alpha(0.6))),
-		theme.HoverAttr(p.Animating),
+		s.BorderWidth(1, 0, 0, 0), s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.BorderColor(cur.LineSoft),
+				s.Hover(s.Background(cur.CardHover.Alpha(0.6))),
+				theme.HoverAttr(cur.Animating),
+			)
+		}),
 	)
 
 	name := entry.DisplayName()
@@ -107,27 +121,27 @@ func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl La
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-				ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-				display.Badge(p, display.BadgeSpec{Text: matcherText, Tone: display.BadgeNeutral})
-				display.Badge(p, display.BadgeSpec{Text: modeText, Tone: display.BadgeInfo})
-				display.Badge(p, display.BadgeSpec{Text: lbl.TimeoutSeconds(timeoutSec), Tone: display.BadgeNeutral})
+				ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				display.Badge(display.BadgeSpec{Text: matcherText, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: modeText, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: lbl.TimeoutSeconds(timeoutSec), Tone: display.BadgeNeutral})
 				if entry.Definition.IsAsync() {
-					display.Badge(p, display.BadgeSpec{Text: lbl.AsyncBadge, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: lbl.AsyncBadge, Tone: display.BadgeInfo})
 				}
 				if !entry.Definition.IsEnabled() {
-					display.Badge(p, display.BadgeSpec{Text: lbl.DisabledBadge, Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{Text: lbl.DisabledBadge, Tone: display.BadgeNeutral})
 				}
 				if entry.Scope == corehooks.ScopeProject {
-					buildTrustBadge(p, entry.Trust, lbl)
+					buildTrustBadge(entry.Trust, lbl)
 				}
 			})
-			ui.Text(cmdPreview).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(cmdPreview).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
 		ui.Row().Key(rowKey+"-acts").Style(s.Wrap(true), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 			if entry.Scope == corehooks.ScopeProject {
 				if entry.Trust != corehooks.TrustApproved {
-					action.Button(p, action.ButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-approve",
 						Label:   lbl.ApproveAction,
 						Tooltip: lbl.ApproveNamed(name),
@@ -140,7 +154,7 @@ func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl La
 					})
 				}
 				if entry.Trust != corehooks.TrustRejected {
-					action.Button(p, action.ButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reject",
 						Label:   lbl.RejectAction,
 						Tooltip: lbl.RejectNamed(name),
@@ -153,7 +167,7 @@ func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl La
 					})
 				}
 			}
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-edit",
 				Icon:     ic.Edit,
 				Label:    lbl.EditNamed(name),
@@ -165,7 +179,7 @@ func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl La
 					st.openEditorEdit(entry)
 				},
 			})
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-del",
 				Icon:     ic.Delete,
 				Label:    lbl.DeleteNamed(name),
@@ -187,13 +201,13 @@ func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl La
 	})
 }
 
-func buildTrustBadge(p theme.Palette, trust corehooks.TrustStatus, lbl Labels) {
+func buildTrustBadge(trust corehooks.TrustStatus, lbl Labels) {
 	switch trust {
 	case corehooks.TrustApproved:
-		display.Badge(p, display.BadgeSpec{Text: lbl.TrustApproved, Tone: display.BadgeSuccess, Dot: true})
+		display.Badge(display.BadgeSpec{Text: lbl.TrustApproved, Tone: display.BadgeSuccess, Dot: true})
 	case corehooks.TrustRejected:
-		display.Badge(p, display.BadgeSpec{Text: lbl.TrustRejected, Tone: display.BadgeDanger, Dot: true})
+		display.Badge(display.BadgeSpec{Text: lbl.TrustRejected, Tone: display.BadgeDanger, Dot: true})
 	default:
-		display.Badge(p, display.BadgeSpec{Text: lbl.TrustPending, Tone: display.BadgeWarning, Dot: true})
+		display.Badge(display.BadgeSpec{Text: lbl.TrustPending, Tone: display.BadgeWarning, Dot: true})
 	}
 }

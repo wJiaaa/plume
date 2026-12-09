@@ -190,8 +190,7 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 
 func buildPinWindowView(bmp *ui.Bitmap, onClose func()) {
 	c := ui.Current()
-	pal := theme.Compute(true, st.RGB(59, 130, 246), 0.6)
-	m := locales.In(c.Locale())
+	palReader := theme.Reader()
 	c.Root().Style(st.Background(st.Transparent))
 
 	hovered := ui.NewSignal(false)
@@ -220,8 +219,8 @@ func buildPinWindowView(bmp *ui.Bitmap, onClose func()) {
 				st.BorderWidth(1), st.BorderColor(st.RGBA(255, 255, 255, 0.20)),
 				st.Shadow(st.BoxShadow{Y: 4, Blur: 12, Color: st.RGBA(0, 0, 0, 0.35)}),
 				st.Cursor(st.CursorPointer),
-				theme.HoverAttr(pal.Animating),
-			).Label(m.ShotPinnedClose())
+				theme.HoverOf(palReader),
+			).Label(func() string { return locales.In(c.Locale()).ShotPinnedClose() })
 			closeBtn.Children(func() {
 				ui.Icon(icons.Close).Style(st.Width(13), st.Height(13), st.TextColor(st.RGB(255, 255, 255)))
 			})

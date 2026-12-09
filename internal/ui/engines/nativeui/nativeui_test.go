@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanReactive(t *testing.T, tt *ui.Tester) {
@@ -67,14 +65,13 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
   </Stack>
 </Card>`
 
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	st := NewBlockState()
 	var sentDisplay, sentModel string
 	var persisted []json.RawMessage
 	interactive := ui.NewSignal(true)
 
 	tt := ui.NewTester(func() {
-		diag, err := Render(p, src, st, RenderOptions{
+		diag, err := Render(src, st, RenderOptions{
 			Key:             "test-all-22",
 			InteractiveFunc: interactive.Get,
 			OnStateChange: func(raw json.RawMessage) {
@@ -162,10 +159,9 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 }
 
 func TestStreamingPlaceholderReducedAndAnimated(t *testing.T) {
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	for _, reduced := range []bool{false, true} {
 		tt := ui.NewTester(func() {
-			RenderStreamingPlaceholder(p, "stream-ph", Labels{}, reduced)
+			RenderStreamingPlaceholder("stream-ph", Labels{}, reduced)
 		}, 600, 160)
 		tt.Frame()
 		tt.Advance(240 * time.Millisecond)
@@ -370,11 +366,10 @@ func TestEachButtonPreservesScopeDataAndUniqueIDs(t *testing.T) {
   ]
 }`
 
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	st := NewBlockState()
 	var sent []string
 	tt := ui.NewTester(func() {
-		if _, err := Render(p, src, st, RenderOptions{
+		if _, err := Render(src, st, RenderOptions{
 			Key:         "each-btn",
 			Interactive: true,
 			OnSend: func(disp, _ string) bool {
@@ -421,8 +416,6 @@ func TestRenderMarkdownForCopyAlignsGlobalCodeBlockIndex(t *testing.T) {
 }
 
 func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
-
 	// L3-16: Chart 过滤 NaN / Inf + Tabs 非交互态不标脏不落盘
 	src := `<Stack>
   <Chart kind="bar" x="k" y="v" data='[{"k":"a","v":"NaN"},{"k":"b","v":"Inf"},{"k":"c","v":10}]' />
@@ -435,7 +428,7 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 	st := NewBlockState()
 	persistCalls := 0
 	tt := ui.NewTester(func() {
-		if _, err := Render(p, src, st, RenderOptions{
+		if _, err := Render(src, st, RenderOptions{
 			Key:         "ro-tabs",
 			Interactive: false,
 			OnStateChange: func(json.RawMessage) {
@@ -460,7 +453,7 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 	shared := NewBlockState()
 	selectSrc := `<Select name="region" label="区域" options='["ap-east","us-west"]' default="ap-east" />`
 	tMain := ui.NewTester(func() {
-		if _, err := Render(p, selectSrc, shared, RenderOptions{
+		if _, err := Render(selectSrc, shared, RenderOptions{
 			Key:         "blk-1",
 			PaneKey:     "pane-main",
 			Interactive: true,
@@ -469,7 +462,7 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 		}
 	}, 400, 300)
 	tSplit := ui.NewTester(func() {
-		if _, err := Render(p, selectSrc, shared, RenderOptions{
+		if _, err := Render(selectSrc, shared, RenderOptions{
 			Key:         "blk-1",
 			PaneKey:     "pane-split",
 			Interactive: true,

@@ -69,19 +69,35 @@ func setFloat32IfChanged(sig *ui.Signal[float32], val float32) {
 	}
 }
 
-func (v *view) buildRoot(p theme.Palette) {
+func (v *view) buildRoot() {
 	c := ui.Current()
-	m := locales.In(c.Locale())
-	lp := liquidglass.ResolvePalette(p)
-	reduced := v.ReduceMotion() || p.Reduced
+	palReader := theme.Reader()
+	lpMemo := ui.NewMemo(func() liquidglass.Palette {
+		return liquidglass.ResolvePalette(palReader.Get())
+	})
+	reducedMemo := ui.NewMemo(func() bool {
+		return v.WatchReduceMotion() || theme.ReducedOf(palReader)()
+	})
+	initReduced := ui.Untrack(reducedMemo.Get)
 	now := c.Now()
 	if v.st.EnteredAt.IsZero() {
 		v.st.Reset(now)
 	}
 
-	anim := v.newOnboardingAnim(now, reduced)
-	if !reduced {
+	anim := v.newOnboardingAnim(now, initReduced)
+	if !initReduced {
 		ui.OnFrame(func(f ui.Frame) bool {
+			if reducedMemo.Peek() {
+				v.st.LogoPop = liquidglass.Spring{X: 1}
+				setFloat32IfChanged(anim.logoScale, 1)
+				setFloat32IfChanged(anim.opBadge, 1)
+				setFloat32IfChanged(anim.offBadge, 0)
+				setFloat32IfChanged(anim.opTitle, 1)
+				setFloat32IfChanged(anim.offTitle, 0)
+				setFloat32IfChanged(anim.opSlide, 1)
+				setFloat32IfChanged(anim.offSlide, 0)
+				return false
+			}
 			logoActive := v.stepLogoSpring(f.Now)
 			setFloat32IfChanged(anim.logoScale, liquidglass.Clamp32(float32(v.st.LogoPop.X), 0.90, 1.10))
 			opB, offB, a0 := liquidglass.RiseIn(f.Now, v.st.EnteredAt, 30*time.Millisecond, 660*time.Millisecond, 10, false)
@@ -122,11 +138,11 @@ func (v *view) buildRoot(p theme.Palette) {
 	})
 
 	liquidglass.BuildEffectHost(liquidglass.EffectHostSpec{
-		Key:     "plume-onboarding",
-		Palette: lp,
-		Wave:    &v.st.Wave,
-		Slide:   &v.st.Slide,
-		Reduced: reduced,
+		Key:           "plume-onboarding",
+		PaletteReader: lpMemo,
+		Wave:          &v.st.Wave,
+		Slide:         &v.st.Slide,
+		ReducedReader: reducedMemo,
 		GatherFunc: func(now time.Time, win ui.Size) liquidglass.GatherParams {
 			if v.st.Phase != PhaseLaunch {
 				return liquidglass.GatherParams{}
@@ -143,7 +159,7 @@ func (v *view) buildRoot(p theme.Palette) {
 			}
 		},
 	}, func() {
-		v.buildCanvas(c, p, lp, m, reduced, heroSize, maxSlideW, anim)
+		v.buildCanvas(c, palReader, lpMemo, reducedMemo, heroSize, maxSlideW, anim)
 	})
 }
 
@@ -160,17 +176,23 @@ func (v *view) stepLogoSpring(now time.Time) bool {
 }
 
 func (v *view) buildCanvas(
-	c *ui.Context, p theme.Palette, lp liquidglass.Palette, m locales.Messages,
-	reduced bool, heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
+	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[liquidglass.Palette],
+	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
 	bar := c.TitleBar()
 	auraVals := liquidglass.AuraShader.NewValues()
 
-	root := ui.Column().Key("ob-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+	root := ui.Column().Key("ob-root").Style(
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Background(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Shell })),
+	)
 	root.Draw(func(painter *ui.Painter, r ui.Rect) {
 		v.st.Wave.NoteAccelerated(painter.Accelerated())
-		liquidglass.DrawAmbientAura(painter, r, 0.50, 0.36, lp, p.Accent, reduced, auraVals)
-	}).Children(func() {
+		curP := palReader.Peek()
+		liquidglass.DrawAmbientAura(painter, r, 0.50, 0.36, lpMemo.Peek(), curP.Accent, reducedMemo.Peek(), auraVals)
+	})
+	theme.RepaintOn(root, palReader)
+	root.Children(func() {
 		// 隐形窗口拖拽区（仅承接窗口拖动与 Windows 控制钮）
 		ui.Row().Key("ob-drag-bar").
 			Style(
@@ -185,21 +207,20 @@ func (v *view) buildCanvas(
 			Children(func() {
 				ui.Spacer()
 				if runtime.GOOS == "windows" && v.host.BuildWindowsCaptionButtons != nil {
-					ui.Dynamic(func() {
-						dragH := max(float32(38), bar.Get().Height)
-						v.host.BuildWindowsCaptionButtons(p, dragH)
-					})
+					v.host.BuildWindowsCaptionButtons(0)
 				}
 			})
 
-		v.buildLaunchHero(c, p, lp, m, reduced, heroSize, maxSlideW, anim)
+		v.buildLaunchHero(c, palReader, lpMemo, reducedMemo, heroSize, maxSlideW, anim)
 	})
 }
 
 func (v *view) buildLaunchHero(
-	c *ui.Context, p theme.Palette, lp liquidglass.Palette, m locales.Messages,
-	reduced bool, heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
+	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[liquidglass.Palette],
+	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
+	slideLabelMemo := ui.NewMemo(func() string { return locales.In(c.Locale()).OnboardingSlideLabel() })
+	slidePendingMemo := ui.NewMemo(func() string { return locales.In(c.Locale()).OnboardingSlidePending() })
 	ui.Column().Key("ob-launch-hero").
 		Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 32, 24, 32)).
 		Children(func() {
@@ -213,7 +234,7 @@ func (v *view) buildLaunchHero(
 						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offBadge.Get()} }),
 					).
 					Children(func() {
-						v.buildBrandBadge(p, 62, reduced, anim.logoScale)
+						v.buildBrandBadge(palReader, 62, reducedMemo, anim.logoScale)
 					})
 
 				ui.Box().Key("ob-launch-title-wrap").
@@ -223,12 +244,12 @@ func (v *view) buildLaunchHero(
 						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offTitle.Get()} }),
 					).
 					Children(func() {
-						ui.Text(m.OnboardingLaunchTitle()).Style(
+						ui.Text(func() string { return locales.In(c.Locale()).OnboardingLaunchTitle() }).Style(
 							s.FontSize(heroSize.Get),
 							s.FontWeight(theme.WeightSemibold),
 							s.LineHeight(1.14),
 							s.LetterSpacing(-1.3),
-							s.TextColor(p.Ink),
+							s.TextColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Ink })),
 							s.TextAlign(s.Center),
 						)
 					})
@@ -240,12 +261,13 @@ func (v *view) buildLaunchHero(
 						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offSlide.Get()} }),
 					).
 					Children(func() {
-						liquidglass.BuildSlideToConfirm(lp, &v.st.Slide, liquidglass.SlideSpec{
-							Key:            "ob-liquid-slide",
-							Label:          m.OnboardingSlideLabel(),
-							PendingLabel:   m.OnboardingSlidePending(),
-							MaxWidthReader: maxSlideW,
-							Reduced:        reduced,
+						liquidglass.BuildSlideToConfirm(lpMemo.Peek(), &v.st.Slide, liquidglass.SlideSpec{
+							Key:                "ob-liquid-slide",
+							Palette:            lpMemo,
+							LabelReader:        slideLabelMemo,
+							PendingLabelReader: slidePendingMemo,
+							MaxWidthReader:     maxSlideW,
+							ReducedReader:      reducedMemo,
 							OnSweepStart: func(origin ui.Point) {
 								v.startWaveAndComplete(c, origin)
 							},
@@ -258,21 +280,27 @@ func (v *view) buildLaunchHero(
 }
 
 // buildBrandBadge 渲染居中悬浮的 Plume 羽灵玻璃徽章：真高斯蓝紫缓慢呼吸光晕 + 顶部 1px 内高光 + 透明双瓣羽毛 Logo。
-func (v *view) buildBrandBadge(p theme.Palette, size float32, reduced bool, logoScale ui.Reader[float32]) {
-	d := p.DarkMix
+func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32, reducedMemo ui.Reader[bool], logoScale ui.Reader[float32]) {
 	logoSz := size * 0.62
 	rad := size * 0.29
 
-	tileBg := liquidglass.MixColor(s.RGB(255, 255, 255), s.RGB(30, 32, 38), d)
-	tileBorder := liquidglass.MixColor(s.RGBA(15, 23, 42, 20.0/255.0), s.RGBA(255, 255, 255, 30.0/255.0), d)
 	tile := ui.Box().Key("ob-brand-tile").Style(
 		s.Width(size), s.Height(size), s.Radius(rad),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-		s.Background(tileBg), s.BorderWidth(1), s.BorderColor(tileBorder),
-		s.Shadow(
-			s.BoxShadow{Y: 10, Blur: theme.Lerp(24, 28, d), Spread: -6, Color: s.RGBA(12, 18, 34, theme.Lerp(0.10, 0.44, d))},
-			s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(12, 18, 34, theme.Lerp(0.05, 0.24, d))},
-		),
+		s.BorderWidth(1),
+		theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
+			d := cur.DarkMix
+			tileBg := liquidglass.MixColor(s.RGB(255, 255, 255), s.RGB(30, 32, 38), d)
+			tileBorder := liquidglass.MixColor(s.RGBA(15, 23, 42, 20.0/255.0), s.RGBA(255, 255, 255, 30.0/255.0), d)
+			return s.Of(
+				s.Background(tileBg),
+				s.BorderColor(tileBorder),
+				s.Shadow(
+					s.BoxShadow{Y: 10, Blur: theme.Lerp(24, 28, d), Spread: -6, Color: s.RGBA(12, 18, 34, theme.Lerp(0.10, 0.44, d))},
+					s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(12, 18, 34, theme.Lerp(0.05, 0.24, d))},
+				),
+			)
+		}),
 		ui.LivePose(func() s.Transform {
 			sc := logoScale.Get()
 			return s.Transform{ScaleX: sc, ScaleY: sc}
@@ -280,8 +308,9 @@ func (v *view) buildBrandBadge(p theme.Palette, size float32, reduced bool, logo
 	)
 
 	tile.Draw(func(painter *ui.Painter, r ui.Rect) {
+		d := palReader.Peek().DarkMix
 		breathe := float32(0.5)
-		if !reduced {
+		if !reducedMemo.Peek() {
 			painter.AnimationFrameRate(30)
 			ms := math.Mod(float64(painter.Now().UnixMilli()), 5200.0)
 			if ms < 0 {
@@ -297,14 +326,19 @@ func (v *view) buildBrandBadge(p theme.Palette, size float32, reduced bool, logo
 		painter.Shadow(r, rad, 4, 3, blur2, 0, g2)
 	})
 	tile.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		d := palReader.Peek().DarkMix
 		hi := liquidglass.MixColor(s.RGBA(255, 255, 255, 215.0/255.0), s.RGBA(255, 255, 255, 42.0/255.0), d)
 		painter.Line(r.X+rad*0.7, r.Y+0.8, r.X+r.W-rad*0.7, r.Y+0.8, 1, hi)
 	})
+	theme.RepaintOn(tile, palReader)
 	tile.Children(func() {
 		if bmp := brandLogoBitmap(); bmp != nil {
 			ui.Image(bmp).Fit(ui.Contain).Key("ob-brand-logo").Style(s.Width(logoSz), s.Height(logoSz))
 		} else {
-			ui.Icon(icons.Sparkles).Style(s.Width(logoSz*0.75), s.Height(logoSz*0.75), s.TextColor(p.Accent))
+			ui.Icon(icons.Sparkles).Style(
+				s.Width(logoSz*0.75), s.Height(logoSz*0.75),
+				s.TextColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Accent })),
+			)
 		}
 	})
 }

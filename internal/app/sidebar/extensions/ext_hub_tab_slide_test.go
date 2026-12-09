@@ -79,7 +79,7 @@ func newHubSlideTester(hub *stateext.HubState, host HubHost, reduced bool, w, h 
 	host.Reduced = reduced
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, float32(w), float32(h))
 	tester.Frame()
 	tester.Frame()

@@ -15,7 +15,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels, ic Icons, reduced bool) {
+func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, ic Icons, reducedFn func() bool) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("memory-files-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Dynamic(func() {
 			_ = st.pageRev.Get()
@@ -23,10 +25,10 @@ func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels
 			hasProjectData := st.HasProject && (len(st.Project.LearnedEntries) > 0 || strings.TrimSpace(st.Project.SummaryRaw) != "")
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(lbl.ProjectSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+				ui.Text(lbl.ProjectSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 				ui.Spacer()
 				if st.HasProject {
-					action.Button(p, action.ButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:      "memory-clear-project-all",
 						Label:    lbl.ClearAllProjectAction,
 						Icon:     ic.Trash,
@@ -47,7 +49,7 @@ func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels
 			})
 
 			if wsRoot == "" {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-no-ws-banner",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.Folder,
@@ -57,7 +59,7 @@ func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels
 			}
 
 			if st.IsWorktree {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-worktree-banner",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.GitBranch,
@@ -71,13 +73,15 @@ func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels
 			}
 
 			ui.Column().Key("memory-files-card").Style(
-				s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-				s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}),
 			).Children(func() {
-				buildProjectContextBar(p, st, host, wsRoot, wsName, lbl, ic, reduced)
+				buildProjectContextBar(r, st, host, wsRoot, wsName, lbl, ic, reducedFn)
 
 				// 1. 项目 learned.md 文件行
-				buildMemoryFileRow(p, memoryRowSpec{
+				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-learned",
 					Icon:           ic.FileText,
 					Title:          lbl.LearnedFileTitle,
@@ -118,7 +122,7 @@ func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels
 						sumStatus = sumStatus + " · " + lbl.LastSummarizedPrefix + formatTimestamp(st.Project.LastSummarizedAt, "")
 					}
 				}
-				buildMemoryFileRow(p, memoryRowSpec{
+				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-summary",
 					Icon:           ic.Brain,
 					Title:          lbl.SummaryFileTitle,
@@ -153,15 +157,18 @@ func buildProjectMemorySection(p theme.Palette, st *State, host Host, lbl Labels
 
 			if !st.IsWorktree {
 				ui.Row().Key("memory-worktree-hint").Style(s.Width(s.Fill), s.Padding(0, theme.Space4), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-					ui.Icon(ic.GitBranch).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
-					ui.Text(lbl.WorktreeGeneralHint).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+					ui.Icon(ic.GitBranch).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
+					ui.Text(lbl.WorktreeGeneralHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 				})
 			}
 		})
 	})
 }
 
-func buildProjectContextBar(p theme.Palette, st *State, host Host, wsRoot, wsName string, lbl Labels, ic Icons, reduced bool) {
+func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, wsRoot, wsName string, lbl Labels, ic Icons, reducedFn func() bool) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ctxIcon := ic.Folder
 	if st.IsWorktree {
 		ctxIcon = ic.GitBranch
@@ -170,24 +177,32 @@ func buildProjectContextBar(p theme.Palette, st *State, host Host, wsRoot, wsNam
 	if strings.TrimSpace(displayPath) == "" {
 		displayPath = wsRoot
 	}
-	barBg := p.Input.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
-	openBorder := p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
 
 	ui.Row().Key("memory-ws-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16),
-		s.Background(barBg), s.BorderColor(p.LineSoft),
 		s.Align(s.Center), s.Gap(theme.Space10), s.BorderWidth(0, 0, 1, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Background(cur.Input.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
+				s.BorderColor(cur.LineSoft),
+			)
+		}),
 	).Children(func() {
 		if len(host.Projects) > 1 {
 			openSig := st.projectMenuSig
 			btn := ui.ButtonBase().Key("memory-ws-select").
 				Style(
 					s.Height(theme.HeightMD), s.MaxWidth(240), s.Padding(0, theme.Space8, 0, theme.Space10),
-					s.Radius(p.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line),
-					s.Hover(s.Background(p.CardHover)),
-					s.When(openSig, s.Background(p.CardHover), s.BorderColor(openBorder)),
-					theme.HoverAttr(p.Animating),
+					s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						openBorder := cur.Accent.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))
+						return s.Of(
+							s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.Line),
+							s.Hover(s.Background(cur.CardHover)),
+							s.When(openSig, s.Background(cur.CardHover), s.BorderColor(openBorder)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
 				).
 				Label(lbl.WorkspaceLabel).
 				Expanded(openSig).
@@ -198,22 +213,23 @@ func buildProjectContextBar(p theme.Palette, st *State, host Host, wsRoot, wsNam
 					return 180
 				}
 				return 0
-			}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, func() bool { return reduced })
+			}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reducedFn)
 
 			btn.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 					ui.Icon(ctxIcon).Style(
 						s.Width(13.5), s.Height(13.5), s.NoShrink(true),
 						s.TextColor(func() s.Color {
+							cur := r.Get()
 							if openSig.Get() {
-								return p.Accent
+								return cur.Accent
 							}
-							return p.InkMuted
+							return cur.InkMuted
 						}),
 					)
-					ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+					ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 					ui.Icon(ic.ChevronDown).Style(
-						s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true),
+						s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true),
 						ui.LivePose(func() s.Transform { return s.Transform{Rotate: caretDeg.Get()} }),
 					)
 				})
@@ -223,19 +239,19 @@ func buildProjectContextBar(p theme.Palette, st *State, host Host, wsRoot, wsNam
 			})
 		} else {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-				ui.Icon(ctxIcon).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Icon(ctxIcon).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
+				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			})
 		}
 
 		if compact := compactDisplayPath(displayPath); compact != "" {
-			ui.Text(compact).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Text(compact).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 		} else {
 			ui.Spacer()
 		}
 
 		if st.IsWorktree {
-			display.Badge(p, display.BadgeSpec{Text: lbl.WorktreeSharedBadge, Tone: display.BadgeInfo})
+			display.Badge(display.BadgeSpec{Text: lbl.WorktreeSharedBadge, Tone: display.BadgeInfo})
 		}
 	})
 }
@@ -255,16 +271,19 @@ type memoryRowSpec struct {
 	OnClear        func()
 }
 
-func buildMemoryFileRow(p theme.Palette, spec memoryRowSpec, lbl Labels, ic Icons) {
+func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labels, ic Icons) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	viewHovered := ui.NewSignal(false)
 	rowAttrs := []s.Attr{
-		s.Width(s.Fill), s.Align(s.Center),
-		s.Background(s.Transparent),
-		s.When(viewHovered, s.Background(p.CardHover.Alpha(0.6))),
-		theme.HoverAttr(p.Animating),
+		s.Width(s.Fill), s.Align(s.Center), s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.When(viewHovered, s.Background(cur.CardHover.Alpha(0.6))), theme.HoverAttr(cur.Animating))
+		}),
 	}
 	if spec.TopDivider {
-		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
+		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
 	}
 	row := ui.Row().Key(spec.Key).Style(rowAttrs...)
 	promptedText := lbl.LastPromptedPrefix + formatTimestamp(spec.LastPromptedAt, lbl.NeverPrompted)
@@ -280,28 +299,33 @@ func buildMemoryFileRow(p theme.Palette, spec memoryRowSpec, lbl Labels, ic Icon
 		viewBtn.OnClick(spec.OnView)
 		viewBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
-				ui.Box().Style(s.Width(30), s.Height(30), s.Radius(p.RSM), s.Background(p.Elevated), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-					ui.Icon(spec.Icon).Style(s.Width(15), s.Height(15), s.TextColor(p.InkMuted))
+				ui.Box().Style(
+					s.Width(30), s.Height(30), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RSM), s.Background(cur.Elevated))
+					}),
+				).Children(func() {
+					ui.Icon(spec.Icon).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted))
 				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-						ui.Text(spec.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-						display.Badge(p, display.BadgeSpec{Text: spec.Badge, Tone: spec.BadgeTone})
-						ui.Text(spec.StatusText).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted))
+						ui.Text(spec.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						display.Badge(display.BadgeSpec{Text: spec.Badge, Tone: spec.BadgeTone})
+						ui.Text(spec.StatusText).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-						ui.Icon(ic.Clock).Style(s.Width(11.5), s.Height(11.5), s.TextColor(p.InkFaint), s.NoShrink(true))
-						ui.Text(promptedText).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
+						ui.Icon(ic.Clock).Style(s.Width(11.5), s.Height(11.5), s.TextColor(inkFaint), s.NoShrink(true))
+						ui.Text(promptedText).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 					})
 					if spec.Path != "" {
-						ui.Text(spec.Path).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(spec.Path).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 					}
 				})
 			})
 		})
 
 		ui.Row().Key(spec.Key+"-acts").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space4), s.Padding(0, theme.Space16, 0, theme.Space4)).Children(func() {
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      spec.Key + "-clear",
 				Icon:     ic.Trash,
 				Label:    lbl.ClearNamed(spec.Title),

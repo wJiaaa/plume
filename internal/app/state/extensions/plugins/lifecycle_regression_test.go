@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 type cleanupOverlayStub struct {
@@ -30,7 +29,7 @@ func (s *cleanupOverlayStub) PanelSpecs(locales.Messages) []PluginPanelSpec {
 	}
 	return []PluginPanelSpec{{Kind: "stub-panel", Title: "Stub"}}
 }
-func (s *cleanupOverlayStub) BuildPanelBody(theme.Palette, locales.Messages, PanelBodyReq) {
+func (s *cleanupOverlayStub) BuildPanelBody(locales.Messages, PanelBodyReq) {
 }
 func (s *cleanupOverlayStub) CleanupPanelTab(tabID int, kind string) {
 	if kind != "stub-panel" {
@@ -40,7 +39,7 @@ func (s *cleanupOverlayStub) CleanupPanelTab(tabID int, kind string) {
 }
 func (s *cleanupOverlayStub) PanelConsumesEscape(int, string) bool { return false }
 func (s *cleanupOverlayStub) HasSettingsOverlay() bool             { return false }
-func (s *cleanupOverlayStub) BuildSettingsOverlays(theme.Palette, locales.Messages) {
+func (s *cleanupOverlayStub) BuildSettingsOverlays(locales.Messages) {
 }
 func (s *cleanupOverlayStub) ResetSettingsOverlays() { s.overlayReset++ }
 

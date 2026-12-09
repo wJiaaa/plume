@@ -43,8 +43,21 @@ type traceBridge struct {
 	exportMenuOpen *ui.Signal[bool]
 
 	sessionID     string
+	sessionIDFn   func() string
 	onReadRequest func(sessionID, requestID string) (*corediag.RequestPayload, error)
 	entriesFn     func() []corediag.Entry
+}
+
+func (b *traceBridge) currentSessionID() string {
+	if b != nil && b.sessionIDFn != nil {
+		if sid := b.sessionIDFn(); sid != "" {
+			return sid
+		}
+	}
+	if b != nil {
+		return b.sessionID
+	}
+	return ""
 }
 
 var (
@@ -181,10 +194,10 @@ func (b *traceBridge) loadRequestForSelected() {
 	if b.entriesFn != nil {
 		entries = b.entriesFn()
 	} else {
-		entries = st.SessionCache(b.sessionID).Entries
+		entries = st.SessionCache(b.currentSessionID()).Entries
 	}
 	if entry, ok := findEntryByID(entries, st.SelectedEntryID); ok {
-		ensureRequestPayloadLoaded(st, b.sessionID, b.onReadRequest, entry)
+		ensureRequestPayloadLoaded(st, b.currentSessionID(), b.onReadRequest, entry)
 	}
 }
 
@@ -213,7 +226,7 @@ func (b *traceBridge) selectEntry(e corediag.Entry) {
 		return
 	}
 	b.st.SelectEntry(e)
-	ensureRequestPayloadLoaded(b.st, b.sessionID, b.onReadRequest, e)
+	ensureRequestPayloadLoaded(b.st, b.currentSessionID(), b.onReadRequest, e)
 	b.syncFromState()
 }
 
@@ -275,7 +288,12 @@ func watchExternalRevision(rev *ui.Signal[uint64], syncFn func()) {
 	if rev == nil || syncFn == nil {
 		return
 	}
+	first := true
 	ui.Watch(rev.Get, func(_, _ uint64) {
+		if first {
+			first = false
+			return
+		}
 		syncFn()
 	})
 }

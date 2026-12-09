@@ -6,7 +6,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义模型设置页与子弹窗所需的最小跨大域回调契约。
@@ -45,11 +44,11 @@ type view struct {
 }
 
 // BuildModelsPage 渲染「设置 › 模型」主页面。
-func BuildModelsPage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildModelsPage(p, m)
+func BuildModelsPage(a *state.App, h *Host, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildModelsPage(m)
 }
 
 // BuildSettingsModelsOverlays 渲染模型设置页相关的全部锚点菜单与模态弹窗。
-func BuildSettingsModelsOverlays(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSettingsModelsOverlays(p)
+func BuildSettingsModelsOverlays(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSettingsModelsOverlays()
 }

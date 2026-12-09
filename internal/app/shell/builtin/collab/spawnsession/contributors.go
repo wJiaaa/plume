@@ -65,16 +65,15 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 		HasContent: true,
 		Running:    runningCount > 0 || waitingCount > 0,
 		Attention:  txt.envAttention(waitingCount),
-		Render: func(pal theme.Palette) {
-			p.renderLinkedSessionsSection(pal, m, states)
+		Render: func() {
+			p.renderLinkedSessionsSection(m, states)
 		},
 	}
 	return []environment.SectionSnapshot{snap}
 }
 
-func (p *Plugin) renderLinkedSessionsSection(pal theme.Palette, m locales.Messages, states []linkedSessionState) {
-	txt := stringsFor(m)
-	ringCol := environment.CardSurfaceColor(pal)
+func (p *Plugin) renderLinkedSessionsSection(m locales.Messages, states []linkedSessionState) {
+	readTxt := readStringsForUI(currentUIContext(), m)
 	anyRunning := false
 	for _, st := range states {
 		if st.running {
@@ -83,67 +82,76 @@ func (p *Plugin) renderLinkedSessionsSection(pal theme.Palette, m locales.Messag
 		}
 	}
 
-	renderRows := func() {
-		now := p.svc.Now()
-		ui.Column().Key("env-started-sessions").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-			for _, item := range states {
-				st := item
-				sid := st.summary.ID
-				title := strings.TrimSpace(st.summary.Title)
-				if title == "" {
-					title = sid
-				}
-				statusLabel := p.linkedStatusWord(st, txt)
-				fact := statusLabel
-				if st.running {
-					elapsed := formatLinkedDuration(st.summary, true, now)
-					if elapsed == "" {
-						elapsed = st.elapsed
-					}
-					if elapsed != "" {
-						fact = statusLabel + " · " + elapsed
-					}
-				}
-				table.EnvironmentRow(pal, table.EnvironmentRowSpec{
-					Key:       "env-spawned-" + sid,
-					Icon:      icons.MessageSquarePlus,
-					Title:     title,
-					Fact:      fact,
-					Running:   st.running,
-					RingColor: ringCol,
-					Tip:       txt.cardOpenTip,
-					OnClick: func() {
-						p.openSession(sid)
-					},
+	var tickSig *ui.Signal[uint64]
+	if anyRunning {
+		tickSig = ui.NewSignal[uint64](0)
+		if c := currentUIContext(); c != nil {
+			var cancel func()
+			var schedule func()
+			schedule = func() {
+				cancel = c.After(time.Second, func() {
+					tickSig.Update(func(v uint64) uint64 { return v + 1 })
+					schedule()
 				})
 			}
-		})
-	}
-
-	if !anyRunning {
-		renderRows()
-		return
-	}
-
-	tickSig := ui.NewSignal[uint64](0)
-	if c := ui.Current(); c != nil {
-		var cancel func()
-		var schedule func()
-		schedule = func() {
-			cancel = c.After(time.Second, func() {
-				tickSig.Update(func(v uint64) uint64 { return v + 1 })
-				schedule()
+			schedule()
+			ui.OnCleanup(func() {
+				if cancel != nil {
+					cancel()
+				}
 			})
 		}
-		schedule()
-		ui.OnCleanup(func() {
-			if cancel != nil {
-				cancel()
+	}
+
+	renderRow := func(st linkedSessionState, txt uiStrings, now time.Time) {
+		sid := st.summary.ID
+		title := strings.TrimSpace(st.summary.Title)
+		if title == "" {
+			title = sid
+		}
+		statusLabel := p.linkedStatusWord(st, txt)
+		fact := statusLabel
+		if st.running {
+			elapsed := formatLinkedDuration(st.summary, true, now)
+			if elapsed == "" {
+				elapsed = st.elapsed
 			}
+			if elapsed != "" {
+				fact = statusLabel + " · " + elapsed
+			}
+		}
+		table.EnvironmentRow(table.EnvironmentRowSpec{
+			Key:     "env-spawned-" + sid,
+			Icon:    icons.MessageSquarePlus,
+			Title:   title,
+			Fact:    fact,
+			Running: st.running,
+			Tip:     txt.cardOpenTip,
+			OnClick: func() {
+				p.openSession(sid)
+			},
 		})
 	}
-	ui.DynamicOn(tickSig.Get, func(uint64) {
-		renderRows()
+
+	ui.Column().Key("env-started-sessions").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+		for _, item := range states {
+			st := item
+			if st.running && tickSig != nil {
+				ui.DynamicOn(func() [2]uint64 {
+					enFlag := uint64(0)
+					if readTxt().envSectionTitle == "Related chats" {
+						enFlag = 1
+					}
+					return [2]uint64{tickSig.Get(), enFlag}
+				}, func([2]uint64) {
+					renderRow(st, ui.Untrack(readTxt), p.svc.Now())
+				})
+				continue
+			}
+			ui.DynamicOn(func() bool { return readTxt().envSectionTitle == "Related chats" }, func(bool) {
+				renderRow(st, ui.Untrack(readTxt), p.svc.Now())
+			})
+		}
 	})
 }
 
@@ -197,28 +205,28 @@ func (*Plugin) linkedStatusWord(st linkedSessionState, txt uiStrings) string {
 // --- GeneralSettingsContributor ---
 
 // BuildGeneralSettingsRows 在「设置 › 常规」行为分组渲染「另开会话前先问我」（offers）持久化开关（对齐 Electron page: "general"）。
-func (p *Plugin) BuildGeneralSettingsRows(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildGeneralSettingsRows(m locales.Messages) {
 	if !p.enabled.Load() {
 		return
 	}
-	txt := stringsFor(m)
-	reduced := pal.Reduced
-	if p.app != nil {
-		reduced = reduced || p.app.ReduceMotion()
-	}
-	toggleLabel := "开关：" + txt.settingsOffersName
-	if isEnglishContext(m) {
-		toggleLabel = "Toggle: " + txt.settingsOffersName
-	}
+	readTxt := readStringsForUI(currentUIContext(), m)
+	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	revSig := p.mountUISignal()
 	ui.Show(func() bool {
 		_ = revSig.Get()
 		return p.enabled.Load()
 	}, func() {
 		checkedSig := ui.NewSignal(p.OffersEnabled())
-		kit.SettingsRow(txt.settingsOffersName, txt.settingsOffersDesc, pal, func() {
-			kit.SettingsSwitch("spawnsession-offers-switch", toggleLabel, checkedSig, reduced, pal, func(next bool) {
-				p.SetOffersEnabled(next)
+		ui.DynamicOn(func() bool { return readTxt().envSectionTitle == "Related chats" }, func(en bool) {
+			txt := ui.Untrack(readTxt)
+			toggleLabel := "开关：" + txt.settingsOffersName
+			if en {
+				toggleLabel = "Toggle: " + txt.settingsOffersName
+			}
+			kit.SettingsRow(txt.settingsOffersName, txt.settingsOffersDesc, func() {
+				kit.SettingsSwitch("spawnsession-offers-switch", toggleLabel, checkedSig, appReduced, func(next bool) {
+					p.SetOffersEnabled(next)
+				})
 			})
 		})
 	})

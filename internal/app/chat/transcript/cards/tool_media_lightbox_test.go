@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
@@ -40,8 +41,10 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildToolMediaStrip(a, nil, cp, "s1", "grp-1", nil, msgImages, p)
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildToolMediaStrip(a, nil, cp, "s1", "grp-1", nil, msgImages)
+			})
 		})
 	}, 480, 220)
 	tester.SetLocale("zh-Hans")

@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
-func TestPrepareEditorMountAndIsolatedDiffStateSurviveRemountScroll(t *testing.T) {
+func TestAcquireEditorAndDiffStateSurviveRemountScroll(t *testing.T) {
 	var lines strings.Builder
 	for i := 1; i <= 120; i++ {
 		fmt.Fprintf(&lines, "line %03d: Plume editor scroll crash regression guard\n", i)
@@ -29,8 +29,8 @@ func TestPrepareEditorMountAndIsolatedDiffStateSurviveRemountScroll(t *testing.T
 	tester := ui.NewTester(func() {
 		ui.DynamicOn(gen.Get, func(g int) {
 			ui.Column().Key(fmt.Sprintf("wrap-%d", g)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				editor.View(PrepareEditorMount(srcEd)).Key(fmt.Sprintf("ed-%d", g)).Style(s.Width(s.Fill), s.Height(220))
-				editor.DiffView(IsolatedDiffState(srcDiff)).Key(fmt.Sprintf("diff-%d", g)).Style(s.Width(s.Fill), s.Height(220))
+				editor.View(AcquireEditorState("remount-pane", srcEd)).Key(fmt.Sprintf("ed-%d", g)).Style(s.Width(s.Fill), s.Height(220))
+				editor.DiffView(AcquireDiffState("remount-pane", srcDiff)).Key(fmt.Sprintf("diff-%d", g)).Style(s.Width(s.Fill), s.Height(220))
 			})
 		})
 	}, 640, 480)

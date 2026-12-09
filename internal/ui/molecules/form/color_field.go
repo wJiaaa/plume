@@ -43,7 +43,8 @@ func displayHex(raw string) string {
 }
 
 // ColorField 渲染色块触发器 + 等宽 #RRGGBB 输入框，返回外框容器与色块触发按钮（供调用方挂接 overlay.Popover）。
-func ColorField(p theme.Palette, spec ColorFieldSpec) (box, trigger ui.Element) {
+func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
+	r := theme.Reader()
 	val := spec.Value
 	if val == nil {
 		val = ui.NewSignal("")
@@ -87,39 +88,43 @@ func ColorField(p theme.Palette, spec ColorFieldSpec) (box, trigger ui.Element) 
 		if norm, ok := CanonicalHex(val.Get()); ok {
 			return s.Hex(norm)
 		}
-		return p.CardHover
+		return r.Get().CardHover
 	})
 
 	boxAttrs := []s.Attr{
 		s.Width(width), s.Height(theme.HeightDefault),
 		s.Padding(0, theme.Space8, 0, theme.Space6), s.Gap(theme.Space6),
-		s.Radius(p.RBtn), s.Background(p.Input),
-		s.BorderWidth(1), s.BorderColor(p.Line),
-		s.Align(s.Center),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		s.BorderWidth(1), s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			base := []s.Attr{
+				s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			}
+			if !spec.ReadOnly {
+				focusBorder := cur.InkFaint.Alpha(0.55)
+				base = append(base, s.Hover(s.BorderColor(focusBorder)), s.FocusWithin(s.BorderColor(focusBorder)))
+			}
+			base = append(base, s.When(func() bool { return !validMemo.Get() },
+				s.BorderColor(cur.Danger),
+				s.Hover(s.BorderColor(cur.Danger)),
+				s.FocusWithin(s.BorderColor(cur.Danger)),
+			))
+			return s.Of(base...)
+		}),
 	}
 	if spec.ReadOnly {
 		boxAttrs = append(boxAttrs, s.Opacity(0.75))
-	} else {
-		boxAttrs = append(boxAttrs,
-			s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-			s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
-		)
 	}
-	boxAttrs = append(boxAttrs, s.When(func() bool { return !validMemo.Get() },
-		s.BorderColor(p.Danger),
-		s.Hover(s.BorderColor(p.Danger)),
-		s.FocusWithin(s.BorderColor(p.Danger)),
-	))
 
 	box = ui.Row().Key(spec.Key + "-box").Style(boxAttrs...)
 	box.Children(func() {
 		swatchAttrs := []s.Attr{
 			s.Width(18), s.Height(18),
-			s.Radius(p.RXS),
 			s.Background(swatchColor),
-			s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(0.18)),
-			s.NoShrink(true),
+			s.BorderWidth(1), s.NoShrink(true),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Ink.Alpha(0.18)))
+			}),
 		}
 		canPick := !spec.ReadOnly && spec.OnPickClick != nil
 		if canPick {
@@ -171,10 +176,11 @@ func ColorField(p theme.Palette, spec ColorFieldSpec) (box, trigger ui.Element) 
 			Style(
 				s.Font("monospace"), s.FontSize(theme.FontSmall),
 				s.TextColor(func() s.Color {
+					cur := r.Get()
 					if !validMemo.Get() {
-						return p.Danger
+						return cur.Danger
 					}
-					return p.Ink
+					return cur.Ink
 				}),
 				s.Grow(1), s.MinWidth(0),
 			).

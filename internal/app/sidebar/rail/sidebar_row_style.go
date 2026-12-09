@@ -3,6 +3,8 @@
 package rail
 
 import (
+	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -19,6 +22,33 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type statusMarkKey struct {
+	mark      sidebarsess.GroupActivityMark
+	activeRun int
+	bgCount   int
+	visible   bool
+	unread    bool
+	runStyle  string
+	wtBranch  string
+	wtDet     bool
+	wtConf    bool
+	wtOK      bool
+	locale    string
+}
+
+func (a *view) computeStatusMarkKey(summary session.Summary, locale string) statusMarkKey {
+	rollup := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID)
+	k := statusMarkKey{
+		mark: rollup.Mark, activeRun: rollup.ActiveRunCount, bgCount: rollup.BackgroundCount,
+		visible: a.isSessionHighlighted(summary.ID), unread: summary.Unread,
+		runStyle: a.Prefs.RunningIndicatorStyle(), locale: locale,
+	}
+	if a.host.SessionWorktreeMark != nil {
+		k.wtBranch, k.wtDet, k.wtConf, k.wtOK = a.host.SessionWorktreeMark(summary.ID)
+	}
+	return k
+}
+
 func sidebarRowTitleColor(dec stateplugins.SidebarRowDecoration, p theme.Palette) s.Color {
 	if dec.Active && dec.TitleColor != (s.Color{}) {
 		return dec.TitleColor
@@ -27,29 +57,24 @@ func sidebarRowTitleColor(dec stateplugins.SidebarRowDecoration, p theme.Palette
 }
 
 func (a *view) buildSidebarRowTrailing(
-	rowKey string,
-	summary session.Summary,
-	opts sessionRowOpts,
-	selected, collapsed bool,
-	dec stateplugins.SidebarRowDecoration,
-	reduced bool,
-	now time.Time,
-	p theme.Palette,
-	m locales.Messages,
+	rowKey string, summary session.Summary, opts sessionRowOpts,
+	selected, collapsed bool, dec stateplugins.SidebarRowDecoration, reduced bool,
+	now time.Time, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	if len(opts.children) > 0 && collapsed {
-		sidebarsess.BuildThreadFoldedBadge(a.App, a.host.Sessions, opts.children, p, reduced)
+		sidebarsess.BuildThreadFoldedBadge(a.App, a.host.Sessions, opts.children, reduced)
 	}
 	if dec.Active && dec.Pill != nil {
-		buildSidebarRowPill(rowKey, *dec.Pill, p)
+		buildSidebarRowPill(rowKey, *dec.Pill, r)
 	}
 	if (!dec.Active || !dec.HideDefaultBadges) && a.RT != nil && a.RT.Plugins != nil {
-		if badges := a.RT.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), p, m); len(badges) > 0 {
-			sidebarsess.BuildSidebarBadges(rowKey, badges, p)
+		if badges := a.RT.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), m); len(badges) > 0 {
+			sidebarsess.BuildSidebarBadges(rowKey, badges)
 		}
 	}
 	if dec.Active && dec.TrailingWidget != nil {
-		dec.TrailingWidget(p, reduced)
+		dec.TrailingWidget(reduced)
 	}
 	showDraft := !selected && a.HasSessionDraft(summary.ID)
 	if showDraft {
@@ -57,23 +82,20 @@ func (a *view) buildSidebarRowTrailing(
 		ui.Box().Key(rowKey+"-draft").Style(
 			s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 		).Label(tip).Tooltip(tip).Children(func() {
-			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(p.InkMuted))
+			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted))
 		})
 	} else if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
 		at := time.UnixMilli(summary.UpdatedAt)
 		ui.Text(kit.SessionAgeFor(m, at, now)).Style(
-			s.FontSize(12), s.TextColor(p.InkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
+			s.FontSize(12), s.TextColor(inkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
 		).Tooltip(sidebarsess.SessionExactTime(at))
 	}
 }
 
 func (a *view) resolveSidebarRowDecoration(
-	summary session.Summary,
-	opts sessionRowOpts,
+	summary session.Summary, opts sessionRowOpts,
 	selected, hovered, pressed, reveal, reduced bool,
-	now time.Time,
-	p theme.Palette,
-	m locales.Messages,
+	now time.Time, m locales.Messages,
 ) stateplugins.SidebarRowDecoration {
 	if a.RT == nil || a.RT.Plugins == nil {
 		return stateplugins.SidebarRowDecoration{}
@@ -81,26 +103,12 @@ func (a *view) resolveSidebarRowDecoration(
 	rollup := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID)
 	status := mapRollupToRowStatus(rollup, selected)
 	return a.RT.Plugins.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
-		SessionID:       summary.ID,
-		ParentID:        summary.ParentID(),
-		ProjectID:       summary.ProjectID,
-		Title:           summary.Title,
-		Status:          status,
-		ActiveRunCount:  rollup.ActiveRunCount,
-		BackgroundCount: rollup.BackgroundCount,
-		WaitingCount:    rollup.WaitingCount,
-		Selected:        selected,
-		Visible:         selected,
-		Hovered:         hovered,
-		Pressed:         pressed,
-		RevealActions:   reveal,
-		Nested:          opts.nested,
-		Pinned:          summary.Pinned,
-		Unread:          summary.Unread,
-		HasChildren:     len(opts.children) > 0,
-		ReducedMotion:   reduced,
-		Now:             now,
-	}, p, m)
+		SessionID: summary.ID, ParentID: summary.ParentID(), ProjectID: summary.ProjectID, Title: summary.Title,
+		Status: status, ActiveRunCount: rollup.ActiveRunCount, BackgroundCount: rollup.BackgroundCount, WaitingCount: rollup.WaitingCount,
+		Selected: selected, Visible: selected, Hovered: hovered, Pressed: pressed, RevealActions: reveal,
+		Nested: opts.nested, Pinned: summary.Pinned, Unread: summary.Unread, HasChildren: len(opts.children) > 0,
+		ReducedMotion: reduced, Now: now,
+	}, m)
 }
 
 func mapRollupToRowStatus(rollup sidebarsess.SessionRollupStatus, visible bool) stateplugins.SidebarRowStatus {
@@ -118,21 +126,29 @@ func mapRollupToRowStatus(rollup sidebarsess.SessionRollupStatus, visible bool) 
 	}
 }
 
-func buildSidebarRowPill(rowKey string, pill stateplugins.SidebarRowPill, p theme.Palette) {
+func buildSidebarRowPill(rowKey string, pill stateplugins.SidebarRowPill, r ui.Reader[theme.Palette]) {
 	if pill.Text == "" && pill.Icon == nil {
 		return
 	}
-	fg := pill.TextColor
-	if fg == (s.Color{}) {
-		fg = p.InkMuted
-	}
-	bg := pill.BgColor
-	if bg == (s.Color{}) {
-		bg = fg.Alpha(theme.Lerp(0.10, 0.16, p.DarkMix))
-	}
+	fgFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+		if pill.TextColor != (s.Color{}) {
+			return pill.TextColor
+		}
+		return cur.InkMuted
+	})
 	attrs := []s.Attr{
-		s.Height(20), s.Padding(0, 7), s.Radius(p.RPill), s.NoShrink(true),
-		s.Align(s.Center), s.Gap(4), s.Background(bg),
+		s.Height(20), s.Padding(0, 7), s.NoShrink(true), s.Align(s.Center), s.Gap(4),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			fg := pill.TextColor
+			if fg == (s.Color{}) {
+				fg = cur.InkMuted
+			}
+			bg := pill.BgColor
+			if bg == (s.Color{}) {
+				bg = fg.Alpha(theme.Lerp(0.10, 0.16, cur.DarkMix))
+			}
+			return s.Of(s.Radius(cur.RPill), s.Background(bg))
+		}),
 	}
 	if pill.BorderColor.A > 0 {
 		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(pill.BorderColor))
@@ -143,10 +159,10 @@ func buildSidebarRowPill(rowKey string, pill stateplugins.SidebarRowPill, p them
 	}
 	badge.Children(func() {
 		if pill.Icon != nil {
-			ui.Icon(pill.Icon).Style(s.Width(10), s.Height(10), s.TextColor(fg), s.NoShrink(true))
+			ui.Icon(pill.Icon).Style(s.Width(10), s.Height(10), s.TextColor(fgFn), s.NoShrink(true))
 		}
 		if pill.Text != "" {
-			txtAttrs := []s.Attr{s.FontSize(11), s.FontWeight(600), s.TextColor(fg), s.SingleLine(true)}
+			txtAttrs := []s.Attr{s.FontSize(11), s.FontWeight(600), s.TextColor(fgFn), s.SingleLine(true)}
 			if pill.Mono {
 				txtAttrs = append(txtAttrs, s.Font("monospace"))
 			}
@@ -199,42 +215,71 @@ func sidebarRowShellAttr(dec stateplugins.SidebarRowDecoration, selected, reveal
 	return s.Of(s.Radius(radius), s.Background(bg), s.BorderWidth(0))
 }
 
+func reactiveStatusDot(size float32, col func() s.Color, hollow bool) ui.Element {
+	attrs := []s.Attr{s.Width(size), s.Height(size), s.Radius(size / 2), s.NoShrink(true)}
+	if hollow {
+		attrs = append(attrs, s.BorderWidth(1.2), s.BorderColor(col))
+	} else {
+		attrs = append(attrs, s.Background(col))
+	}
+	return ui.Box().Style(attrs...)
+}
+
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态。
-func (a *view) sessionStatusMark(summary session.Summary, p theme.Palette) {
-	m, rollup, visible := locales.In(ui.Current().Locale()), sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID), a.isSessionHighlighted(summary.ID)
+func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Palette]) {
+	m, rollup, visible := locales.In(ui.Untrack(ui.Current().Locale)), sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID), a.isSessionHighlighted(summary.ID)
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
 	switch {
 	case rollup.WaitingCount > 0:
-		slot.Tooltip(m.SidebarStatusApproval()).Children(func() { kit.StatusDot(7, p.Warning, false) })
+		slot.Tooltip(m.SidebarStatusApproval()).Children(func() {
+			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }), false)
+		})
 	case rollup.RunningCount > 0:
-		reduced, tip := a.ReduceMotion() || p.Reduced, m.SidebarStatusRunning()
+		reduced, tip := a.ReduceMotion() || r.Peek().Reduced, m.SidebarStatusRunning()
 		if rollup.ActiveRunCount == 0 && rollup.BackgroundCount > 0 {
 			tip = "等待后台任务"
 		}
+		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
 		slot.Label(tip).Tooltip(tip).Children(func() {
 			if a.Prefs.RunningIndicatorStyle() == "spinner" {
-				anim.DrawActionSpinner(12, p.Accent, reduced)
+				anim.DrawActionSpinner(12, accent, reduced)
 				return
 			}
-			anim.DrawPlumeBreathe(12, p.Accent, p.Violet, reduced)
+			anim.DrawPlumeBreathe(12, accent, violet, reduced)
 		})
 	case !visible && rollup.HasFailed:
-		slot.Tooltip(m.SidebarStatusFailedUnread()).Children(func() { kit.StatusDot(7, p.Danger, false) })
+		slot.Tooltip(m.SidebarStatusFailedUnread()).Children(func() {
+			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }), false)
+		})
 	case !visible && rollup.HasDone:
-		slot.Tooltip(m.SidebarStatusDoneUnread()).Children(func() { kit.StatusDot(7, p.Ok, false) })
+		slot.Tooltip(m.SidebarStatusDoneUnread()).Children(func() {
+			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }), false)
+		})
 	case summary.Unread:
-		slot.Tooltip(m.SidebarStatusUnread()).Children(func() { kit.StatusDot(7, p.Accent, false) })
+		slot.Tooltip(m.SidebarStatusUnread()).Children(func() {
+			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }), false)
+		})
 	default:
 		if a.host.SessionWorktreeMark != nil {
 			if branch, detached, conflict, ok := a.host.SessionWorktreeMark(summary.ID); ok {
-				tip, col := m.WtSidebarTip(branch), p.InkMuted
+				tip := m.WtSidebarTip(branch)
 				if conflict {
-					tip, col = m.WtSidebarConflictTip(branch), p.Warning
+					tip = m.WtSidebarConflictTip(branch)
 				} else if detached {
-					tip, col = m.WtSidebarDetachedTip(branch), p.InkFaint
+					tip = m.WtSidebarDetachedTip(branch)
 				}
+				colFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					if conflict {
+						return cur.Warning
+					}
+					if detached {
+						return cur.InkFaint
+					}
+					return cur.InkMuted
+				})
 				slot.Tooltip(tip).Children(func() {
-					attrs := []s.Attr{s.Width(12), s.Height(12), s.TextColor(col)}
+					attrs := []s.Attr{s.Width(12), s.Height(12), s.TextColor(colFn)}
 					if detached {
 						attrs = append(attrs, s.Opacity(0.45))
 					}
@@ -243,7 +288,9 @@ func (a *view) sessionStatusMark(summary session.Summary, p theme.Palette) {
 				return
 			}
 		}
-		slot.Children(func() { kit.StatusDot(7, p.LineFloat, true) })
+		slot.Children(func() {
+			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat }), true)
+		})
 	}
 }
 
@@ -259,4 +306,87 @@ func (a *view) isSessionHighlighted(sid string) bool {
 		return true
 	}
 	return a.RT != nil && a.RT.Plugins != nil && slices.Contains(a.RT.Plugins.VisibleStageSessionIDs(), sid)
+}
+
+func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix string) {
+	c := ui.Current()
+	reduced := a.ReduceMotion() || r.Peek().Reduced
+	readUpd := func() (state.UpdateStatus, string, int) {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainSettings)
+		pct := 0
+		if a.host.UpdateProgressRatio != nil {
+			pct = int(math.Round(float64(a.host.UpdateProgressRatio() * 100)))
+		}
+		return a.Host.Upd.Status, a.Host.Upd.Version, pct
+	}
+	statusCol := func(cur theme.Palette, st state.UpdateStatus) s.Color {
+		switch st {
+		case state.UpdatePaused:
+			return cur.Warning
+		case state.UpdateReady:
+			return cur.Ok
+		default:
+			return cur.Accent
+		}
+	}
+	tipFn := func() string {
+		curM := locales.In(c.Locale())
+		st, ver, pct := readUpd()
+		switch st {
+		case state.UpdateDownloading:
+			return curM.SettingsAboutStatusDownloading(ver, pct)
+		case state.UpdatePaused:
+			return fmt.Sprintf("更新 v%s 已暂停（%d%%）", ver, pct)
+		case state.UpdateReady:
+			return curM.RailUpdateReadyTooltip(ver)
+		default:
+			return curM.SettingsAboutStatusAvailable(ver)
+		}
+	}
+	btn := ui.ButtonBase().Key(keyPrefix+"footer-update").Group().Style(
+		s.Width(28), s.Height(28), s.Radius(14), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
+		s.Cursor(s.CursorPointer), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			st, _, _ := readUpd()
+			col := statusCol(cur, st)
+			return s.Of(
+				s.Background(col.Alpha(0.14)), s.BorderColor(col.Alpha(0.42)), s.TextColor(col),
+				s.Hover(s.Background(col.Alpha(0.24))), theme.HoverAttr(cur.Animating),
+			)
+		}),
+	).Label(func() string { return locales.In(c.Locale()).RailUpdateLabel() })
+	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
+	theme.ApplyPressMotion(btn, reduced)
+	btn.Children(func() {
+		kit.AnimatedIconGroup(keyPrefix+"footer-update-icon", icons.Download, 13.5, s.Color{}, reduced)
+	})
+	btn.OnClick(func() {
+		a.CloseTransientPopovers()
+		a.Overlays.CmdKOpen = false
+		if a.host.OpenUpdateDialog != nil {
+			a.host.OpenUpdateDialog()
+			a.Signals.Notify(kit.DomainOverlays)
+			return
+		}
+		a.Settings.SettingsSection = state.SecAbout
+		a.Settings.SettingsOpen = true
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	})
+}
+
+func (a *view) buildProjectSortAction(keyPrefix string, m locales.Messages) {
+	sortBtn := kit.SidebarSmallIconButton(keyPrefix+"sec-projects-sort", m.SidebarProjectListSettings(), m.SidebarProjectListSettings(), icons.ListFilter, a.SessionList.ProjectSortMenuOpen, func() {
+		next := !a.SessionList.ProjectSortMenuOpen
+		a.CloseTransientPopovers()
+		a.SessionList.ProjectSortMenuOpen = next
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	}, nil)
+	if prev := a.SessionList.ProjectSortBtnHandle; prev != sortBtn {
+		a.SessionList.ProjectSortBtnHandle = sortBtn
+		if a.SessionList.ProjectSortMenuOpen {
+			ui.Current().Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+		}
+	}
 }

@@ -357,7 +357,7 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 }
 
 // BuildSettingsBody 在「设置 › 使用统计」渲染完整工具条、KPI、堆叠柱状图、双环图、缓存未命中分析与 53 周热力图。
-func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 	p.syncPageVisible()
 	if !p.enabled.Load() {
 		return
@@ -368,27 +368,31 @@ func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
 	}
 	p.ensureSignals()
 
+	c := ui.Current()
 	ui.Show(func() bool {
 		_ = p.revSig.Get()
 		return p.enabled.Load()
 	}, func() {
 		ui.Column().Key("usage-settings-body").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
-			p.buildToolbar(pal, m)
+			p.buildToolbar(m)
 			ui.DynamicOn(p.revSig.Get, func(uint64) {
 				if p.report.KPI.RequestCount == 0 && p.report.Heatmap.ActiveDays == 0 {
-					feedback.EmptyState(pal, feedback.EmptySpec{
-						Key:      "usage-empty-state",
-						Icon:     icons.BarChart3,
-						Title:    m.UsageEmpty(),
-						Subtitle: m.SettingsUsageIntro(),
+					ui.DynamicOn(c.Locale, func(loc string) {
+						lm := locales.In(loc)
+						feedback.EmptyState(feedback.EmptySpec{
+							Key:      "usage-empty-state",
+							Icon:     icons.BarChart3,
+							Title:    lm.UsageEmpty(),
+							Subtitle: lm.SettingsUsageIntro(),
+						})
 					})
 					return
 				}
-				p.buildKPIGrid(pal, m)
-				p.buildStackedChartCard(pal, m)
-				p.buildDonutChartsRow(pal, m)
-				p.buildCacheMissCard(pal, m)
-				p.buildHeatmapCard(pal, m)
+				p.buildKPIGrid(m)
+				p.buildStackedChartCard(m)
+				p.buildDonutChartsRow(m)
+				p.buildCacheMissCard(m)
+				p.buildHeatmapCard(m)
 			})
 		})
 	})

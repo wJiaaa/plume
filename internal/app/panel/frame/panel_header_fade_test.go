@@ -88,7 +88,7 @@ func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			tester := ui.NewTester(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Background(tc.backdrop)).Children(func() {
 					ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-					BuildPanelTopRowLive(a, h, p, PanelTopRowLiveLayout{
+					BuildPanelTopRowLive(a, h, PanelTopRowLiveLayout{
 						PanelW:        func() float32 { return 340 },
 						PanelProgress: func() float32 { return 1 },
 						MaxProgress:   func() float32 { return 0 },

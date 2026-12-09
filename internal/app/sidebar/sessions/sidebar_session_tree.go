@@ -2,20 +2,15 @@
 package sessions
 
 import (
-	"fmt"
 	"math"
 	"sort"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func sidebarGroupsSignature(sessions []session.Summary, projects []project.Project, globalSort string) uint64 {
@@ -254,18 +249,32 @@ type SessionRowDragSpec struct {
 	OnReorder func(projectID string, rootIDs []string, from, to int)
 }
 
-// BindSessionRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定会话行拖拽排序（按下→阈值判定→重排→松手/取消/卸载全路径清态），
+// BindSessionRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定会话行拖拽排序（挂载期登记活体元素，拖动中经 DragY 信号丝滑跟手不广播 Overlays），
 // 返回 consumeSuppressed 供行 OnClick 判断是否应抑制紧随真实拖拽松手后的单击（0px 原地点击绝不误抑）。
 func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (consumeSuppressed func() bool) {
 	if a == nil || el == (ui.Element{}) {
 		return func() bool { return false }
 	}
+	regKey := spec.ProjectID + ":" + spec.SessionID
+	regEl := el
+	if spec.Shell != nil {
+		if sh := spec.Shell(); sh != (ui.Element{}) {
+			regEl = sh
+		}
+	}
+	if spec.SessionID != "" {
+		if a.SessionList.SessEls == nil {
+			a.SessionList.SessEls = map[string]ui.Element{}
+		}
+		a.SessionList.SessEls[regKey] = regEl
+	}
 	suppressClick := false
 	clearDrag := func(notify bool) {
 		if a.SessionList.SessDrag.Active && a.SessionList.SessDrag.SessionID == spec.SessionID {
-			a.SessionList.SessDrag = state.SidebarSessionDragState{}
+			dragY := a.SessionList.SessDrag.DragY
+			a.SessionList.SessDrag = state.SidebarSessionDragState{DragY: dragY}
 			if notify {
-				a.Signals.Notify(kit.DomainSidebar)
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			}
 		}
 	}
@@ -278,17 +287,19 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			}
 			suppressClick = false
 			if spec.Shell != nil {
-				if sh := spec.Shell(); sh != (ui.Element{}) {
-					if a.SessionList.SessRects == nil {
-						a.SessionList.SessRects = map[string]ui.Rect{}
+				if sh := spec.Shell(); sh != (ui.Element{}) && spec.SessionID != "" {
+					if a.SessionList.SessEls == nil {
+						a.SessionList.SessEls = map[string]ui.Element{}
 					}
-					a.SessionList.SessRects[spec.ProjectID+":"+spec.SessionID] = sh.Bounds()
+					a.SessionList.SessEls[regKey] = sh
+					regEl = sh
 				}
 			}
+			dragY := EnsureDragY(&sd.DragY, ev.Window.Y)
 			*sd = state.SidebarSessionDragState{
 				Active: true, Started: false, ProjectID: spec.ProjectID, SessionID: spec.SessionID, Title: spec.Title,
 				From: spec.Index, To: spec.Index, StartX: ev.Window.X, StartY: ev.Window.Y,
-				PointerX: ev.Window.X, PointerY: ev.Window.Y, RootIDs: spec.RootIDs,
+				PointerX: ev.Window.X, PointerY: ev.Window.Y, RootIDs: spec.RootIDs, DragY: dragY,
 			}
 		case ui.PointerMove:
 			if !sd.Active || sd.SessionID != spec.SessionID {
@@ -296,13 +307,16 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			}
 			sd.DeltaX, sd.DeltaY = ev.Window.X-sd.StartX, ev.Window.Y-sd.StartY
 			sd.PointerX, sd.PointerY = ev.Window.X, ev.Window.Y
+			dragY := EnsureDragY(&sd.DragY, ev.Window.Y)
 			if !sd.Started && float32(math.Abs(float64(sd.DeltaY))) >= state.SidebarDragThreshold {
 				sd.Started = true
+				dragY.Set(ev.Window.Y)
 				a.DismissSidebarHoverCard()
 				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			}
 			if sd.Started {
-				if nextTo := kit.ComputeDropTargetIndex(sd.RootIDs, a.SessionList.SessRects, sd.ProjectID+":", sd.From, sd.PointerY); nextTo != sd.To {
+				dragY.Set(ev.Window.Y)
+				if nextTo := ComputeDropTargetFromEls(sd.RootIDs, a.SessionList.SessEls, a.SessionList.SessRects, sd.ProjectID+":", sd.From, sd.PointerY); nextTo != sd.To {
 					sd.To = nextTo
 					a.Signals.Notify(kit.DomainSidebar)
 				}
@@ -312,13 +326,14 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 				return
 			}
 			snap := *sd
-			*sd = state.SidebarSessionDragState{}
+			dragY := sd.DragY
+			*sd = state.SidebarSessionDragState{DragY: dragY}
 			if snap.Started {
 				suppressClick = true
 				if snap.From != snap.To && spec.OnReorder != nil {
 					spec.OnReorder(snap.ProjectID, snap.RootIDs, snap.From, snap.To)
 				}
-				a.Signals.Notify(kit.DomainSidebar)
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			}
 		case ui.PointerCancel:
 			suppressClick = false
@@ -326,6 +341,9 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 		}
 	})
 	ui.OnCleanup(func() {
+		if a.SessionList.SessEls != nil && a.SessionList.SessEls[regKey] == regEl {
+			delete(a.SessionList.SessEls, regKey)
+		}
 		suppressClick = false
 		clearDrag(false)
 	})
@@ -363,32 +381,4 @@ func (a *view) groupActivityOf(sessions []session.Summary) (mark GroupActivityMa
 	default:
 		return groupMarkNone, 0
 	}
-}
-
-func (a *view) buildGroupActivity(sessions []session.Summary, count int, countColor s.Color, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
-	mark, activeCount := a.groupActivityOf(sessions)
-	switch mark {
-	case GroupMarkApproval:
-		a.groupActivityDot(m.SidebarGroupApproval(activeCount), p.Warning)
-	case groupMarkRunning:
-		tip := m.SidebarGroupRunning(activeCount)
-		ui.Box().Style(s.Width(14), s.Height(14), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
-			anim.DrawActionSpinner(14, p.Accent, a.ReduceMotion())
-		})
-	case groupMarkFailed:
-		a.groupActivityDot(m.SidebarStatusFailedUnread(), p.Danger)
-	case groupMarkDone:
-		a.groupActivityDot(m.SidebarStatusDoneUnread(), p.Ok)
-	default:
-		if count > 0 {
-			ui.Text(fmt.Sprintf("%d", count)).Style(s.FontSize(12), s.TextColor(countColor), s.SingleLine(true))
-		}
-	}
-}
-
-func (a *view) groupActivityDot(tip string, col s.Color) {
-	ui.Box().Style(s.Width(14), s.Height(14), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
-		kit.StatusDot(7, col, false)
-	})
 }

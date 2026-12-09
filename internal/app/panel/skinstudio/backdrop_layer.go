@@ -83,15 +83,17 @@ func (a *view) activeSkinBackground() (skinKey string, skinBG *background.SkinBa
 
 // buildBackdropLayer 根据 scope（"outer" | "new_chat" | "in_chat"）挂载底层背景图与无偏色磨砂层。
 // 磨砂层（Grain）与背景图完全解耦；外圈只叠磨砂，对话/新对话按皮肤优先决策叠绘背景与磨砂。
-func (a *view) buildBackdropLayer(p theme.Palette, scope string) {
+func (a *view) buildBackdropLayer(scope string) {
+	pal := theme.Reader()
 	ui.Dynamic(func() {
 		_ = a.Signals.Watch(kit.DomainTheme)
+		darkMix := pal.Get().DarkMix
 		grain := a.Prefs.GrainEnabled()
 		if scope == "outer" {
 			if !grain {
 				return
 			}
-			backdrop.BuildBackdropOverlay("plume-backdrop-outer", nil, nil, backdrop.LayerSpec{Grain: true}, p.DarkMix)
+			backdrop.BuildBackdropOverlay("plume-backdrop-outer", nil, nil, backdrop.LayerSpec{Grain: true}, darkMix)
 			return
 		}
 
@@ -104,7 +106,7 @@ func (a *view) buildBackdropLayer(p theme.Palette, scope string) {
 		eff, hasBG := background.ResolveEffective(a.DataDir, skinKey, skinBG, a.resolveGlobalBackgroundConfig(), bgScope)
 		if !hasBG {
 			if grain {
-				backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, nil, nil, backdrop.LayerSpec{Grain: true}, p.DarkMix)
+				backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, nil, nil, backdrop.LayerSpec{Grain: true}, darkMix)
 			}
 			return
 		}
@@ -121,7 +123,7 @@ func (a *view) buildBackdropLayer(p theme.Palette, scope string) {
 			Strength: float32(eff.Strength),
 			Effect:   engineEff,
 			Grain:    grain,
-		}, p.DarkMix)
+		}, darkMix)
 	})
 }
 

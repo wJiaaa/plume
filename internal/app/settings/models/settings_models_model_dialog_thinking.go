@@ -157,47 +157,61 @@ func computeModelValidation(d *state.ModelEditorModalState, id, ctxRaw, outRaw s
 	return v
 }
 
-func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uint64], p theme.Palette, m locales.Messages) {
-	ui.Column().Key("medit-thinking-levels").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Padding(theme.Space4, theme.Space12)).Children(func() {
-		ui.Text(m.ModelEditorThinkingLevels()).Style(s.FontSize(theme.FontLabel), s.TextColor(p.Ink))
-		ui.Dynamic(func() {
-			_ = rev.Get()
-			current := llm.ModelThinkingOptions(true, llm.EncodeThinkingOptions(d.ThinkingOptions))
-			selected := make(map[llm.ThinkingEffort]bool, len(current))
-			for _, option := range current {
-				selected[option.ID] = true
+func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uint64], m locales.Messages) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	isSelected := func(level llm.ThinkingEffort) bool {
+		_ = rev.Get()
+		for _, option := range llm.ModelThinkingOptions(true, llm.EncodeThinkingOptions(d.ThinkingOptions)) {
+			if option.ID == level {
+				return true
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space4), s.GapY(theme.Space4)).Children(func() {
-				for _, rawLevel := range llm.StandardThinkingLevels {
-					level := rawLevel
-					checked := selected[level]
-					label := kit.ThinkingEffortOption(level).Label(m)
-					bg := p.Input
-					if checked {
-						bg = p.Elevated
-					}
-					btn := ui.ButtonBase().Key("medit-thinking-level-"+string(level)).Style(
-						s.Padding(theme.Space4, theme.Space8), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
-						s.Background(bg), s.BorderWidth(1), s.BorderColor(p.Line),
-						s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-					).Label(label)
-					btn.Children(func() {
-						ui.Text(label).Style(s.FontSize(theme.FontLabel), s.TextColor(p.Ink), s.SingleLine(true))
-					})
-					btn.OnClick(func() {
-						selected[level] = !selected[level]
-						levels := make([]llm.ThinkingEffort, 0, len(selected))
-						for _, candidate := range llm.StandardThinkingLevels {
-							if selected[candidate] {
-								levels = append(levels, candidate)
-							}
+		}
+		return false
+	}
+
+	ui.Column().Key("medit-thinking-levels").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Padding(theme.Space4, theme.Space12)).Children(func() {
+		ui.Text(m.ModelEditorThinkingLevels()).Style(s.FontSize(theme.FontLabel), s.TextColor(ink))
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space4), s.GapY(theme.Space4)).Children(func() {
+			for _, rawLevel := range llm.StandardThinkingLevels {
+				level := rawLevel
+				label := kit.ThinkingEffortOption(level).Label(m)
+				btn := ui.ButtonBase().Key("medit-thinking-level-"+string(level)).Style(
+					s.Padding(theme.Space4, theme.Space8), s.Cursor(s.CursorPointer), s.BorderWidth(1),
+					s.Dynamic(func() s.Attr {
+						cur := r.Get()
+						bg := cur.Input
+						if isSelected(level) {
+							bg = cur.Elevated
 						}
-						d.ThinkingOptions = llm.ThinkingOptionsWithLevels(current, levels)
-						rev.Set(rev.Peek() + 1)
-					})
-				}
-			})
+						return s.Of(
+							s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(cur.Line),
+							s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating),
+						)
+					}),
+				).Label(label)
+				btn.Children(func() {
+					ui.Text(label).Style(s.FontSize(theme.FontLabel), s.TextColor(ink), s.SingleLine(true))
+				})
+				btn.OnClick(func() {
+					current := llm.ModelThinkingOptions(true, llm.EncodeThinkingOptions(d.ThinkingOptions))
+					selected := make(map[llm.ThinkingEffort]bool, len(current))
+					for _, option := range current {
+						selected[option.ID] = true
+					}
+					selected[level] = !selected[level]
+					levels := make([]llm.ThinkingEffort, 0, len(selected))
+					for _, candidate := range llm.StandardThinkingLevels {
+						if selected[candidate] {
+							levels = append(levels, candidate)
+						}
+					}
+					d.ThinkingOptions = llm.ThinkingOptionsWithLevels(current, levels)
+					rev.Set(rev.Peek() + 1)
+				})
+			}
 		})
-		ui.Text(m.ModelEditorThinkingLevelsDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkFaint))
+		ui.Text(m.ModelEditorThinkingLevelsDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 	})
 }

@@ -46,37 +46,54 @@ func (a *view) resolveSelectedProvider() ([]llm.ProviderConfig, *llm.ProviderCon
 	return providers, selected
 }
 
-func (a *view) buildModelsPage(p theme.Palette, m locales.Messages) {
+type catalogStatusKey struct {
+	source   string
+	updated  int64
+	count    int
+	updating bool
+	hasRes   bool
+	status   catalog.CatalogSyncStatus
+	errText  string
+}
+
+func providerListSignature(providers []llm.ProviderConfig) uint64 {
+	h := uint64(14695981039346656037)
+	h = kit.FnvMixUint64(h, uint64(len(providers)))
+	for i := range providers {
+		p := &providers[i]
+		h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, p.ID), p.Name), p.ManagedBy), p.Enabled)
+	}
+	return h
+}
+
+func (a *view) buildModelsPage(m locales.Messages) {
 	st := &a.Settings.SettingsModels
+	r := theme.Reader()
 	a.resolveSelectedProvider()
 
 	ui.Row().Key("models-page-header").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
-		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainSettings)
-			a.buildModelCatalogStatus(p, m)
-		})
-		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainSettings)
+		a.buildModelCatalogStatus(m)
+		transferOpenFn := func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
-			action.IconButton(p, action.IconSpec{
-				Key:         "models-transfer-more",
-				Icon:        icons.MoreHorizontal,
-				Label:       m.CommonMore(),
-				Size:        theme.HeightForm,
-				IconSize:    16,
-				Radius:      p.RBtn,
-				Tone:        action.IconToneMuted,
-				Active:      st.TransferMenuOpen,
-				HasExpanded: true,
-				Expanded:    st.TransferMenuOpen,
-				Ref:         &st.TransferBtnH,
-				OnClick: func() {
-					st.TransferMenuOpen = !st.TransferMenuOpen
-					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-				},
-			})
+			return st.TransferMenuOpen
+		}
+		action.IconButton(action.IconSpec{
+			Key:          "models-transfer-more",
+			Icon:         icons.MoreHorizontal,
+			Label:        m.CommonMore(),
+			Size:         theme.HeightForm,
+			IconSize:     16,
+			Tone:         action.IconToneMuted,
+			ActiveFunc:   transferOpenFn,
+			HasExpanded:  true,
+			ExpandedFunc: transferOpenFn,
+			Ref:          &st.TransferBtnH,
+			OnClick: func() {
+				st.TransferMenuOpen = !st.TransferMenuOpen
+				a.Signals.Notify(kit.DomainOverlays)
+			},
 		})
-		action.Button(p, action.ButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:   "models-add-provider",
 			Label: m.ModelSettingsAddProvider(),
 			Icon:  icons.Plus,
@@ -89,18 +106,24 @@ func (a *view) buildModelsPage(p theme.Palette, m locales.Messages) {
 		})
 	})
 
-	ui.Dynamic(func() {
+	ui.DynamicOn(func() string {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		if store := setproviders.EnsureProviderStore(a.App); store != nil {
 			if uerr := store.UnreadableError(); uerr != nil {
-				feedback.Banner(p, feedback.BannerSpec{
-					Key:    "models-vault-unreadable",
-					Tone:   feedback.BannerWarning,
-					Icon:   icons.CircleAlert,
-					Detail: m.ProviderVaultUnreadableBanner(uerr.Error()),
-				})
+				return uerr.Error()
 			}
 		}
+		return ""
+	}, func(errText string) {
+		if errText == "" {
+			return
+		}
+		feedback.Banner(feedback.BannerSpec{
+			Key:    "models-vault-unreadable",
+			Tone:   feedback.BannerWarning,
+			Icon:   icons.CircleAlert,
+			Detail: m.ProviderVaultUnreadableBanner(errText),
+		})
 	})
 
 	// 主从分栏设置卡片（按扣除弹窗外边距、导航栏与页内边距后的实际净宽判定，避免 760–1040px 下编辑器被压窄）。
@@ -117,8 +140,10 @@ func (a *view) buildModelsPage(p theme.Palette, m locales.Messages) {
 		}
 		shell.Style(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-			s.Radius(p.RCard), s.Background(p.Shell),
-			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+			s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+			}),
 		)
 		shell.Children(func() {
 			ui.DynamicOn(func() bool {
@@ -126,16 +151,27 @@ func (a *view) buildModelsPage(p theme.Palette, m locales.Messages) {
 				return len(setproviders.AllDisplayProviders(a.App)) > 0
 			}, func(hasProviders bool) {
 				if hasProviders {
-					a.buildProviderListPane(narrow, p, m)
+					a.buildProviderListPane(narrow, m)
 				}
 			})
-			a.buildProviderDetailPane(p, m)
+			a.buildProviderDetailPane(m)
 		})
 	})
 }
 
-func (a *view) buildProviderListPane(narrow bool, p theme.Palette, m locales.Messages) {
-	paneAttrs := []s.Attr{s.NoShrink(true), s.Background(p.Sidebar), s.BorderColor(p.LineSoft)}
+func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
+
+	paneAttrs := []s.Attr{
+		s.NoShrink(true),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+		}),
+	}
 	if narrow {
 		paneAttrs = append(paneAttrs, s.Width(s.Fill), s.MaxHeight(152), s.BorderWidth(0, 0, 1, 0))
 	} else {
@@ -143,37 +179,43 @@ func (a *view) buildProviderListPane(narrow bool, p theme.Palette, m locales.Mes
 	}
 	scrollSt := kit.EnsureScroll(&a.Settings.SettingsModels.ProviderListScroll)
 	ui.Column().Key("models-provider-pane").Style(paneAttrs...).Children(func() {
-		anim.NativeScroll(p, "models-provider-scroll", scrollSt, anim.NativeScrollOptions{
-			Reduced:     a.ReduceMotion(),
+		anim.NativeScroll("models-provider-scroll", scrollSt, anim.NativeScrollOptions{
+			ReducedFn:   a.ReduceMotion,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
-			ui.Dynamic(func() {
+			ui.DynamicOn(func() uint64 {
 				_ = a.Signals.Watch(kit.DomainSettings)
-				providers, selected := a.resolveSelectedProvider()
+				providers, _ := a.resolveSelectedProvider()
+				return providerListSignature(providers)
+			}, func(uint64) {
+				providers, _ := a.resolveSelectedProvider()
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space2)).Children(func() {
 					for _, prov := range providers {
 						item := prov
-						isSelected := selected != nil && selected.ID == item.ID
-						baseBg := s.Transparent
-						hoverBg := p.CardHover.Alpha(0.6)
-						if isSelected {
-							baseBg = p.CardHover
-							hoverBg = p.CardHover
+						id := item.ID
+						isSelected := func() bool {
+							_ = a.Signals.Watch(kit.DomainSettings)
+							return a.Settings.SettingsModels.SelectedID == id
 						}
-						btn := ui.ButtonBase().Key("provider-item-"+item.ID).Style(
+						btn := ui.ButtonBase().Key("provider-item-"+id).Style(
 							s.Width(s.Fill), s.Height(36), s.Padding(0, theme.Space8),
-							s.Radius(p.RBtn), s.Gap(theme.Space8), s.Align(s.Center), s.Cursor(s.CursorPointer),
-							s.Background(baseBg),
-							s.Hover(s.Background(hoverBg)),
-							s.Pressed(s.Background(p.Elevated)),
-							theme.HoverAttr(p.Animating),
+							s.Gap(theme.Space8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(
+									s.Radius(cur.RBtn),
+									s.Hover(s.Background(cur.CardHover.Alpha(0.6))),
+									s.When(isSelected, s.Background(cur.CardHover), s.Hover(s.Background(cur.CardHover))),
+									s.Pressed(s.Background(cur.Elevated)),
+									theme.HoverAttr(cur.Animating),
+								)
+							}),
 						).Label(item.Name)
 						btn.Children(func() {
-							buildProviderAvatar(item.Name, 22, !item.Enabled, p)
-							nameFg := p.Ink
+							buildProviderAvatar(item.Name, 22, !item.Enabled)
+							nameFg := ink
 							if !item.Enabled {
-								nameFg = p.InkMuted
+								nameFg = inkMuted
 							}
 							ui.Text(item.Name).Style(
 								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
@@ -181,21 +223,20 @@ func (a *view) buildProviderListPane(narrow bool, p theme.Palette, m locales.Mes
 							)
 							if item.ManagedBy != "" {
 								if !item.Enabled {
-									ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.NoShrink(true))
+									ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
 								}
-								display.Badge(p, display.BadgeSpec{
+								display.Badge(display.BadgeSpec{
 									Text:     m.ModelSettingsPluginTag(),
 									Tone:     display.BadgeNeutral,
 									Outlined: true,
 									FontSize: theme.FontMicro,
 								})
 							} else if item.Enabled {
-								feedback.StatusDot(6, p.Ok, false)
+								ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(okColor), s.NoShrink(true))
 							} else {
-								ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(p.InkFaint), s.NoShrink(true))
+								ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
 							}
 						})
-						id := item.ID
 						btn.OnClick(func() { setproviders.SelectSettingsProvider(a.App, id) })
 					}
 				})
@@ -204,7 +245,7 @@ func (a *view) buildProviderListPane(narrow bool, p theme.Palette, m locales.Mes
 	})
 }
 
-func (a *view) buildProviderDetailPane(p theme.Palette, m locales.Messages) {
+func (a *view) buildProviderDetailPane(m locales.Messages) {
 	ui.Column().Key("models-detail-pane").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		ui.DynamicOn(func() detailPaneKey {
 			_ = a.Signals.Watch(kit.DomainSettings)
@@ -219,88 +260,111 @@ func (a *view) buildProviderDetailPane(p theme.Palette, m locales.Messages) {
 			}
 		}, func(k detailPaneKey) {
 			if !k.hasAny {
-				a.buildEmptyProvidersPane(p, m)
+				a.buildEmptyProvidersPane(m)
 				return
 			}
 			if k.id == setproviders.MagpieVirtualProviderID {
-				a.buildMagpieManagedEditor(p, m)
+				a.buildMagpieManagedEditor(m)
 				return
 			}
-			a.buildProviderEditor(k.id, p, m)
+			a.buildProviderEditor(k.id, m)
 		})
 	})
 }
 
-func (a *view) buildEmptyProvidersPane(p theme.Palette, m locales.Messages) {
-	ui.Dynamic(func() {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		feedback.EmptyState(p, feedback.EmptySpec{
-			Key:      "models-no-providers",
-			Icon:     icons.Layers,
-			IconSize: 28,
-			Title:    m.ModelSettingsNoProviders(),
-			Subtitle: m.ModelSettingsNoProvidersHint(),
-			Actions: func() {
-				ui.Row().Style(s.Wrap(true), s.Justify(s.Center), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					action.Button(p, action.ButtonSpec{
-						Key:   "models-add-first",
-						Label: m.ModelSettingsAddFirst(),
-						Icon:  icons.Plus,
-						Tone:  action.TonePrimary,
-						Size:  action.SizeLG,
-						OnClick: func() {
-							a.Settings.SettingsModels.OpenAddModal()
-							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-						},
-					})
-					connectLabel := m.ProviderChatGPTConnect()
-					if a.Settings.SettingsModels.ChatgptAuthorizing {
-						connectLabel = m.ProviderChatGPTConnecting()
-					}
-					action.Button(p, action.ButtonSpec{
-						Key:      "models-connect-chatgpt-empty",
-						Label:    connectLabel,
-						Icon:     icons.Sparkles,
-						Tone:     action.ToneOutline,
-						Size:     action.SizeLG,
-						Disabled: setproviders.ChatGPTBusy(a.App),
-						OnClick:  func() { setproviders.StartChatGPTOAuth(a.App, a.host.Providers) },
-					})
+func (a *view) buildEmptyProvidersPane(m locales.Messages) {
+	feedback.EmptyState(feedback.EmptySpec{
+		Key:      "models-no-providers",
+		Icon:     icons.Layers,
+		IconSize: 28,
+		Title:    m.ModelSettingsNoProviders(),
+		Subtitle: m.ModelSettingsNoProvidersHint(),
+		Actions: func() {
+			ui.Row().Style(s.Wrap(true), s.Justify(s.Center), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				action.Button(action.ButtonSpec{
+					Key:   "models-add-first",
+					Label: m.ModelSettingsAddFirst(),
+					Icon:  icons.Plus,
+					Tone:  action.TonePrimary,
+					Size:  action.SizeLG,
+					OnClick: func() {
+						a.Settings.SettingsModels.OpenAddModal()
+						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					},
 				})
-			},
-		})
+				action.Button(action.ButtonSpec{
+					Key: "models-connect-chatgpt-empty",
+					LabelFunc: func() string {
+						_ = a.Signals.Watch(kit.DomainSettings)
+						if a.Settings.SettingsModels.ChatgptAuthorizing {
+							return m.ProviderChatGPTConnecting()
+						}
+						return m.ProviderChatGPTConnect()
+					},
+					Icon: icons.Sparkles,
+					Tone: action.ToneOutline,
+					Size: action.SizeLG,
+					DisabledFunc: func() bool {
+						_ = a.Signals.Watch(kit.DomainSettings)
+						return setproviders.ChatGPTBusy(a.App)
+					},
+					OnClick: func() { setproviders.StartChatGPTOAuth(a.App, a.host.Providers) },
+				})
+			})
+		},
 	})
 }
 
 // buildModelCatalogStatus 显示模型目录的来源、版本日期与条目数，并给出手动更新入口：上限、能力和价格都从这份目录来。
-func (a *view) buildModelCatalogStatus(p theme.Palette, m locales.Messages) {
+func (a *view) buildModelCatalogStatus(m locales.Messages) {
 	st := &a.Settings.SettingsModels
-	doc := catalog.ActiveCatalog()
-	ui.Row().Key("models-catalog-status").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-		ui.Text(m.ModelSettingsCatalogStatus(doc.Source.Name, doc.UpdatedTime().Local().Format("2006-01-02"), doc.ModelCount())).Style(
-			s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-		)
-		updateLabel := m.ModelSettingsCatalogUpdate()
-		if st.UpdatingCatalog {
-			updateLabel = m.ModelSettingsCatalogUpdating()
+	r := theme.Reader()
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+
+	ui.DynamicOn(func() catalogStatusKey {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		doc := catalog.ActiveCatalog()
+		k := catalogStatusKey{
+			source:   doc.Source.Name,
+			updated:  doc.UpdatedTime().Unix(),
+			count:    doc.ModelCount(),
+			updating: st.UpdatingCatalog,
 		}
-		action.Button(p, action.ButtonSpec{
-			Key:      "models-catalog-update",
-			Label:    updateLabel,
-			Tone:     action.ToneGhost,
-			Size:     action.SizeXS,
-			Disabled: st.UpdatingCatalog,
-			OnClick:  func() { setproviders.UpdateModelCatalogNow(a.App, a.host.Providers) },
-		})
 		if res := st.CatalogResult; res != nil && !st.UpdatingCatalog {
-			text, col := m.ModelSettingsCatalogUnchanged(), p.InkFaint
-			switch res.Status {
-			case catalog.CatalogFailed:
-				text, col = m.ModelSettingsCatalogFailed(res.Error), p.Danger
-			case catalog.CatalogUpdated:
-				text = m.ModelSettingsCatalogUpdated()
-			}
-			ui.Text(text).Style(s.FontSize(theme.FontCaption), s.TextColor(col), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			k.hasRes = true
+			k.status = res.Status
+			k.errText = res.Error
 		}
+		return k
+	}, func(k catalogStatusKey) {
+		doc := catalog.ActiveCatalog()
+		ui.Row().Key("models-catalog-status").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+			ui.Text(m.ModelSettingsCatalogStatus(k.source, doc.UpdatedTime().Local().Format("2006-01-02"), k.count)).Style(
+				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			)
+			updateLabel := m.ModelSettingsCatalogUpdate()
+			if k.updating {
+				updateLabel = m.ModelSettingsCatalogUpdating()
+			}
+			action.Button(action.ButtonSpec{
+				Key:      "models-catalog-update",
+				Label:    updateLabel,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeXS,
+				Disabled: k.updating,
+				OnClick:  func() { setproviders.UpdateModelCatalogNow(a.App, a.host.Providers) },
+			})
+			if k.hasRes {
+				text, col := m.ModelSettingsCatalogUnchanged(), inkFaint
+				switch k.status {
+				case catalog.CatalogFailed:
+					text, col = m.ModelSettingsCatalogFailed(k.errText), danger
+				case catalog.CatalogUpdated:
+					text = m.ModelSettingsCatalogUpdated()
+				}
+				ui.Text(text).Style(s.FontSize(theme.FontCaption), s.TextColor(col), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			}
+		})
 	})
 }

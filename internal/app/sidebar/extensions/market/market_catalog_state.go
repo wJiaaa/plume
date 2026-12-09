@@ -3,6 +3,7 @@
 package market
 
 import (
+	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -163,7 +164,7 @@ type PluginSourceCardCallbacks struct {
 
 // BuildPluginSourceCard 渲染已安装插件来源卡片，支持点击进入详情页，对本地上传插件提供卸载本地版（及恢复市场版）操作按钮。
 func BuildPluginSourceCard(
-	p theme.Palette, st *stateext.HubState,
+	st *stateext.HubState,
 	src coremarket.ResolvedPluginSource, cb PluginSourceCardCallbacks,
 ) {
 	originText := "市场"
@@ -183,15 +184,18 @@ func BuildPluginSourceCard(
 		}
 	}
 
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	id := src.ID
 	card := ui.Row().Key("ext-plugin-src-"+id).Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(92),
 		s.Padding(theme.Space12, theme.Space12+2), s.Gap(theme.Space12),
-		s.Radius(p.RCard), s.Align(s.Start),
-		CardInteractiveStyle(p, false),
+		s.Radius(func() float32 { return r.Get().RCard }), s.Align(s.Start),
+		CardInteractiveStyle(false),
 	)
 	card.Children(func() {
-		BuildEntryIcon(p, id, st.Market.IconForEntryOrID(id, src.Dir, ""), 40, p.RBtn, false)
+		BuildEntryIcon(id, st.Market.IconForEntryOrID(id, src.Dir, ""), 40, r.Peek().RBtn, false)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				titleAttrs := []s.Attr{s.Grow(1), s.MinWidth(0)}
@@ -203,11 +207,11 @@ func BuildPluginSourceCard(
 					titleBtn.OnClick(func() { cb.OnOpenDetail(id) })
 				}
 				titleBtn.Children(func() {
-					ui.Text(id).Style(s.Font("monospace"), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Width(s.Fill))
+					ui.Text(id).Style(s.Font("monospace"), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Width(s.Fill))
 				})
-				display.Badge(p, display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
 				if shadowsMarket {
-					display.Badge(p, display.BadgeSpec{Text: "覆盖市场版", Tone: display.BadgeWarning})
+					display.Badge(display.BadgeSpec{Text: "覆盖市场版", Tone: display.BadgeWarning})
 				}
 			})
 			detail := src.Dir
@@ -219,10 +223,10 @@ func BuildPluginSourceCard(
 					descBtn := ui.ButtonBase().Key("ext-plugin-src-desc-"+id).Style(s.Width(s.Fill), s.Cursor(s.CursorPointer)).Label("查看详情 " + id)
 					descBtn.OnClick(func() { cb.OnOpenDetail(id) })
 					descBtn.Children(func() {
-						ui.Text(detail).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkFaint), s.MaxLines(2), s.Width(s.Fill))
+						ui.Text(detail).Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.MaxLines(2), s.Width(s.Fill))
 					})
 				} else {
-					ui.Text(detail).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkFaint), s.MaxLines(2))
+					ui.Text(detail).Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.MaxLines(2))
 				}
 			}
 			if src.Origin == coremarket.OriginLocal && cb.OnUninstallLocal != nil {
@@ -231,7 +235,7 @@ func BuildPluginSourceCard(
 					btnLabel, btnIcon = "卸载本地版并恢复市场版", icons.RotateCcw
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
-					action.Button(p, action.ButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key: "ext-plugin-uninstall-local-" + id, Label: btnLabel, Icon: btnIcon,
 						Tone: action.ToneDangerOutline, Size: action.SizeSM,
 						OnClick: func() {
@@ -244,5 +248,88 @@ func BuildPluginSourceCard(
 				})
 			}
 		})
+	})
+}
+
+func buildCatalogCardFooter(r ui.Reader[theme.Palette], item coremarket.Entry, otherLabel string) {
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	if item.Kind == coremarket.KindSkill {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
+			if item.SkillsCount > 0 {
+				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.NoShrink(true)).Children(func() {
+					ui.Icon(icons.Layers).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint), s.NoShrink(true))
+					ui.Textf("%d 技能", item.SkillsCount).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+				})
+			}
+			if item.Author != "" {
+				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.MinWidth(0), s.Shrink(1)).Children(func() {
+					ui.Icon(icons.User).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint), s.NoShrink(true))
+					ui.Text(item.Author).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+				})
+			}
+			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory {
+				ui.Text(cat).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
+			}
+		})
+		return
+	}
+	if item.Author != "" || (item.Category != "" && item.Category != coremarket.UnfiledCategory) {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			if item.Author != "" {
+				ui.Text(item.Author).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.Shrink(1))
+			}
+			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory && cat != otherLabel {
+				ui.Text(cat).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
+			}
+		})
+	}
+}
+
+// RuntimeDisplayLabel 将清单运行轨道键归一化为可读徽标文案（Node / Native）。
+func RuntimeDisplayLabel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case coremarket.RuntimeNode:
+		return "Node"
+	case coremarket.RuntimeNativeBin:
+		return "Native"
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
+func buildLocalBadgeRow(r ui.Reader[theme.Palette], label, keyPrefix string, items []string, tone display.BadgeTone) {
+	if len(items) == 0 {
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		for idx, item := range items {
+			display.Badge(display.BadgeSpec{Key: fmt.Sprintf("%s-%d", keyPrefix, idx), Text: item, Tone: tone, Outlined: true})
+		}
+	})
+}
+
+func buildLocalUploadFingerprints(r ui.Reader[theme.Palette], pv stateext.LocalPluginPreview) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	ui.Column().Key("market-local-sha").Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space4), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
+		ui.Text("SHA-256 指纹").Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		if pv.ManifestSHA256 != "" {
+			ui.Text("manifest.json: "+pv.ManifestSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(ink))
+		}
+		if pv.ArtifactSHA256 != "" {
+			artLabel := strings.TrimSpace(pv.ArtifactPath)
+			if artLabel == "" {
+				artLabel = "artifact"
+			}
+			ui.Text(artLabel+": "+pv.ArtifactSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(ink))
+		}
+		if pv.UIAssetsDigest != "" {
+			ui.Text("uiAssets: "+pv.UIAssetsDigest).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(ink))
+		}
 	})
 }

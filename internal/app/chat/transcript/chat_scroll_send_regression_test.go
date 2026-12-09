@@ -29,7 +29,7 @@ func TestUI01SendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.
 
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			BuildTranscriptFor(a, &Host{}, sv, cp, p)
+			BuildTranscriptFor(a, &Host{}, sv, cp)
 		})
 	}, 840, 520)
 	tt.SetLocale("zh-Hans")
@@ -126,7 +126,7 @@ func TestUI03TranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			BuildTranscriptFor(a, &Host{}, sv, cp, p)
+			BuildTranscriptFor(a, &Host{}, sv, cp)
 		})
 	}, 800, 480)
 	tt.SetLocale("zh-Hans")
@@ -167,7 +167,7 @@ func TestUI09TranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T)
 	const viewH float32 = 460
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			BuildTranscriptFor(a, &Host{}, sv, cp, p)
+			BuildTranscriptFor(a, &Host{}, sv, cp)
 		})
 	}, 800, viewH)
 	tt.SetLocale("zh-Hans")

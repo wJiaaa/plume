@@ -121,10 +121,9 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	}
 	a.Prefs.CollapsedSections = []string{state.SectionKeyRecent}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(540)).Children(func() {
-			BuildSidebar(a, h, p, 260, 1, 0)
+			BuildSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 560)
 	tester.SetLocale("zh-Hans")

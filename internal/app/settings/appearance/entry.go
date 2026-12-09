@@ -50,7 +50,12 @@ func (a *view) appearanceRevision() appearanceRev {
 
 func watchAppearanceSignal[T comparable](a *view, read func() T) *ui.Signal[T] {
 	sig := ui.NewSignal(read())
+	firstSync := true
 	ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+		if firstSync {
+			firstSync = false
+			return
+		}
 		if next := read(); sig.Peek() != next {
 			sig.Set(next)
 		}
@@ -95,6 +100,6 @@ func (a *view) saveAndNotify(domains ...kit.UIDomain) {
 }
 
 // BuildAppearancePage 渲染「设置 › 外观」页面。
-func BuildAppearancePage(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildAppearancePage(p, m)
+func BuildAppearancePage(a *state.App, h *Host, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildAppearancePage(m)
 }

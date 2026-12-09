@@ -34,6 +34,7 @@ type TasksHost struct {
 	LoadError string
 
 	// 可选 1.0 响应式读源与外部修订信号：非空时优先于静态快照字段使用。
+	SessionIDFunc func() string
 	JobsFunc      func() []bgjobs.JobSnapshot
 	SubagentsFunc func() []statediag.SubagentItem
 	LoadErrorFunc func() string
@@ -54,6 +55,13 @@ type TasksHost struct {
 	OnOpenExternal func(rawURL string)
 	OnOpenFile     func(path string) error
 	OnCopyText     func(text string)
+}
+
+func (h TasksHost) currentSessionID() string {
+	if h.SessionIDFunc != nil {
+		return h.SessionIDFunc()
+	}
+	return h.SessionID
 }
 
 func (h TasksHost) currentJobs() []bgjobs.JobSnapshot {
@@ -88,21 +96,24 @@ func (h TasksHost) nowAt(tick time.Time) time.Time {
 }
 
 // BuildTasksPanel 渲染右侧「后台任务」面板主体（含筛选条、运行中/已结束分区、端口签与 240px 输出区）。
-func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHost) {
+func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	if st == nil {
 		return
 	}
 	c := ui.Current()
-	st.ResetForSession(host.SessionID)
+	pal := theme.Reader()
+	reducedFn := theme.ReducedOf(pal)
+	sid := host.currentSessionID()
+	st.ResetForSession(sid)
 	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
 
 	initNow := resolveInitTime(host.Now)
 	initJobs := host.currentJobs()
 	discoveredNow := false
-	if host.Shown && host.OnDiscoverEndpoints != nil && (!st.EndpointsLoaded || st.EndpointsSessionID != host.SessionID) {
+	if host.Shown && host.OnDiscoverEndpoints != nil && (!st.EndpointsLoaded || st.EndpointsSessionID != sid) {
 		st.EndpointsLoaded = true
-		st.EndpointsSessionID = host.SessionID
-		host.OnDiscoverEndpoints(host.SessionID, initJobs)
+		st.EndpointsSessionID = sid
+		host.OnDiscoverEndpoints(sid, initJobs)
 		discoveredNow = true
 	}
 
@@ -147,15 +158,15 @@ func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHo
 	}
 
 	ui.Column().Key("diag-tasks-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-		buildTasksToolbar(p, st, host, bridge, lbl, ic)
+		buildTasksToolbar(st, host, bridge, lbl, ic)
 
-		buildReactiveBanner(p, "diag-tasks-load-err", feedback.BannerDanger, ic.Alert,
+		buildReactiveBanner("diag-tasks-load-err", feedback.BannerDanger, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
 			func() string { _ = bridge.rev.Get(); return host.currentLoadError() })
-		buildReactiveBanner(p, "diag-tasks-act-err", feedback.BannerDanger, ic.Alert,
+		buildReactiveBanner("diag-tasks-act-err", feedback.BannerDanger, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
 			func() string { _ = bridge.rev.Get(); return strings.TrimSpace(st.ActionError) })
-		buildReactiveBanner(p, "diag-tasks-locate-miss", feedback.BannerInfo, ic.Alert,
+		buildReactiveBanner("diag-tasks-locate-miss", feedback.BannerInfo, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
 			func() string {
 				_ = bridge.rev.Get()
@@ -172,12 +183,12 @@ func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHo
 		})
 
 		ui.Show(isEmpty, func() {
-			feedback.EmptyState(p, feedback.EmptySpec{
+			feedback.EmptyState(feedback.EmptySpec{
 				Key: "diag-tasks-empty", Icon: ic.Tasks, Title: lbl.TasksTitle, Subtitle: lbl.TaskEmpty,
 			})
 		}, func() {
-			layout.NativeScroll(p, "diag-tasks-scroll", st.ScrollState(), layout.NativeScrollOptions{
-				Reduced: host.Reduced || p.Reduced, TopInset: 4, BottomInset: 4,
+			layout.NativeScroll("diag-tasks-scroll", st.ScrollState(), layout.NativeScrollOptions{
+				ReducedFn: func() bool { return host.Reduced || reducedFn() }, TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 					ui.Column().Key("diag-tasks-list").Style(
@@ -185,7 +196,7 @@ func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHo
 						s.Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10), s.Gap(theme.Space12),
 					).Children(func() {
 						ui.Show(func() bool { return len(runningJobIDs.Get())+len(runningSubIDs.Get()) > 0 }, func() {
-							buildTaskGroup(p, "running", lbl.JobRunning,
+							buildTaskGroup("running", lbl.JobRunning,
 								func() int { return len(runningJobIDs.Get()) + len(runningSubIDs.Get()) },
 								func() string {
 									_ = bridge.rev.Get()
@@ -196,16 +207,16 @@ func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHo
 								},
 								nil, nil, ic, func() {
 									ui.For(runningSubIDs, func(id string) string { return id }, func(id string) {
-										buildSubagentCard(p, st, host, bridge, id, lookupSub, lbl, ic)
+										buildSubagentCard(st, host, bridge, id, lookupSub, lbl, ic)
 									})
 									ui.For(runningJobIDs, func(id string) string { return id }, func(id string) {
-										buildJobCard(p, st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
+										buildJobCard(st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
 									})
 								})
 						})
 
 						ui.Show(func() bool { return len(endedJobIDs.Get())+len(endedSubIDs.Get()) > 0 }, func() {
-							buildTaskGroup(p, "ended", lbl.JobEnded,
+							buildTaskGroup("ended", lbl.JobEnded,
 								func() int { return len(endedJobIDs.Get()) + len(endedSubIDs.Get()) },
 								nil, bridge.endedOpen,
 								func() {
@@ -213,10 +224,10 @@ func BuildTasksPanel(p theme.Palette, st *statediag.JobsPanelState, host TasksHo
 									bridge.endedOpen.Set(st.EndedOpen)
 								}, ic, func() {
 									ui.For(endedSubIDs, func(id string) string { return id }, func(id string) {
-										buildSubagentCard(p, st, host, bridge, id, lookupSub, lbl, ic)
+										buildSubagentCard(st, host, bridge, id, lookupSub, lbl, ic)
 									})
 									ui.For(endedJobIDs, func(id string) string { return id }, func(id string) {
-										buildJobCard(p, st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
+										buildJobCard(st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
 									})
 								})
 						})
@@ -262,26 +273,27 @@ func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 	})
 }
 
-func buildTasksToolbar(p theme.Palette, st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
+func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
+	pal := theme.Reader()
 	ui.Row().Key("diag-tasks-toolbar").Style(
 		s.Width(s.Fill), s.NoShrink(true),
 		s.Padding(theme.Space6, theme.Space10, theme.Space6, theme.Space10),
 		s.Gap(theme.Space6), s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		form.Segmented(p, "diag-tasks-filter", bridge.filter, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, host.Reduced || p.Reduced, func(sel int) {
+		form.Segmented("diag-tasks-filter", bridge.filter, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, host.Reduced, func(sel int) {
 			st.Filter = statediag.JobFilter(sel)
 			bridge.bump()
 		})
 		ui.Spacer()
 		if host.OnDiscoverEndpoints != nil {
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key: "diag-tasks-refresh", Icon: ic.Refresh, Label: lbl.Refresh, Tooltip: lbl.Refresh,
-				Size: theme.HeightSM, IconSize: 13, Radius: p.RSM,
+				Size: theme.HeightSM, IconSize: 13,
 				OnClick: func() {
 					st.ActionError = ""
 					st.DiscoveryError = ""
-					host.OnDiscoverEndpoints(host.SessionID, host.currentJobs())
+					host.OnDiscoverEndpoints(host.currentSessionID(), host.currentJobs())
 					bridge.syncFromState()
 				},
 			})
@@ -290,9 +302,11 @@ func buildTasksToolbar(p theme.Palette, st *statediag.JobsPanelState, host Tasks
 }
 
 func buildTaskGroup(
-	p theme.Palette, kind, title string, countFn func() int, alertTipFn func() string,
+	kind, title string, countFn func() int, alertTipFn func() string,
 	openSig *ui.Signal[bool], onToggle func(), ic Icons, body func(),
 ) {
+	pal := theme.Reader()
+	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("diag-tasks-group-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Key("diag-tasks-group-head-"+kind).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			renderTitle := func() {
@@ -308,16 +322,18 @@ func buildTaskGroup(
 					}
 					ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 					ui.Text(func() string { return strconv.Itoa(countFn()) }).Style(
-						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true))
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true))
 				})
 			}
 			if onToggle != nil && openSig != nil {
 				ui.ButtonBase().Key("diag-tasks-group-toggle-"+kind).Style(
-					s.Padding(theme.Space2, theme.Space4), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
-					s.TextColor(p.InkFaint), s.Hover(s.TextColor(p.InkMuted)), theme.HoverAttr(p.Animating),
+					s.Padding(theme.Space2, theme.Space4), s.Cursor(s.CursorPointer),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RSM), s.TextColor(cur.InkFaint), s.Hover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+					}),
 				).Label(title).Expanded(openSig).OnClick(onToggle).Children(renderTitle)
 			} else {
-				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(p.InkMuted)).Children(renderTitle)
+				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Children(renderTitle)
 			}
 			ui.Spacer()
 			if alertTipFn != nil {
@@ -325,7 +341,7 @@ func buildTaskGroup(
 					ui.Dynamic(func() {
 						if tip := alertTipFn(); tip != "" {
 							ui.Box().Key("diag-tasks-port-alert").Tooltip(tip).Label(tip).Children(func() {
-								ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(p.Warning))
+								ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
 							})
 						}
 					})
@@ -344,12 +360,12 @@ func buildTaskGroup(
 	})
 }
 
-func buildReactiveBanner(p theme.Palette, key string, tone feedback.BannerTone, icon *ui.SVG, pad s.Attr, detailFn func() string) {
+func buildReactiveBanner(key string, tone feedback.BannerTone, icon *ui.SVG, pad s.Attr, detailFn func() string) {
 	ui.Show(func() bool { return detailFn() != "" }, func() {
 		ui.Dynamic(func() {
 			if msg := detailFn(); msg != "" {
 				ui.Box().Key(key).Style(s.Width(s.Fill), pad).Children(func() {
-					feedback.Banner(p, feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, Detail: msg})
+					feedback.Banner(feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, Detail: msg})
 				})
 			}
 		})

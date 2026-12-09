@@ -32,11 +32,11 @@ type Options struct {
 	ModelBadgeTip      string
 	Popout             bool
 	Placeholder        string
-	HeaderSlot         func(p theme.Palette)
-	EmptySlot          func(p theme.Palette)
-	AboveComposerSlot  func(p theme.Palette)
-	RenderFirstUserMsg func(p theme.Palette, msgText string, msgID int, maxW float32) bool
-	RenderTurnFooter   func(p theme.Palette, maxW float32)
+	HeaderSlot         func()
+	EmptySlot          func()
+	AboveComposerSlot  func()
+	RenderFirstUserMsg func(msgText string, msgID int, maxW float32) bool
+	RenderTurnFooter   func(maxW float32)
 	FilterReplyText    func(msgID int, isLastReply bool, text string) string
 	ClaimApprovals     bool
 	OnClaim            func(sessionID, owner string) func()
@@ -239,7 +239,7 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *paneEntry, paneID string, op
 }
 
 // Build 以 pane.ModeChild 模式渲染子会话完整聊天区（含可选头部插槽、消息流、输入框上方插槽与富文本输入）。
-func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
+func (cp *ChildPane) Build(a *state.App, opts Options) {
 	if cp == nil || a == nil {
 		return
 	}
@@ -264,7 +264,9 @@ func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
 	}
 	cp.syncClaim(a, entry, id, opts)
 
-	rootAttrs := []s.Attr{s.Background(p.Shell), s.Overflow(s.Clip)}
+	r := theme.Reader()
+	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
+	rootAttrs := []s.Attr{s.Background(shellCol), s.Overflow(s.Clip)}
 	// 仅在显式定宽高（独立定框测试）时锁定宽度；停靠面板与弹出窗由外层容器掌宽，避免单帧滞后引发右溢裁切或右侧空缝。
 	if opts.Width > 0 && opts.Height > 0 {
 		rootAttrs = append(rootAttrs, s.Width(opts.Width), s.NoShrink(true))
@@ -302,14 +304,14 @@ func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
 	root.Children(func() {
 		if opts.HeaderSlot != nil {
 			ui.Column().Key(chatPane.ScopedKey("childchat-header")).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
-				opts.HeaderSlot(p)
+				opts.HeaderSlot()
 			})
 		}
 
 		// 默认读写模式且无额外空态或输入框上方插槽时直接委托 BuildChatPaneFor（完整复用拖放与 ModeChild 管线）。
 		if canWrite && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
 			ui.Row().Key(chatPane.ScopedKey("childchat-body")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
-				transcript.BuildChatPaneFor(a, cp.host, p, chatPane)
+				transcript.BuildChatPaneFor(a, cp.host, chatPane)
 			})
 			return
 		}
@@ -318,7 +320,7 @@ func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
 		isModalOpen := func() bool {
 			return cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
 		}
-		paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(p.Shell))
+		paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(shellCol))
 		chatPane.PaneHandle = paneEl
 		paneEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { chatPane.PaneRect = r })
 		if canWrite {
@@ -353,17 +355,17 @@ func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
 				switch mode {
 				case 2:
 					if sv := a.ViewForPane(chatPane); sv != nil {
-						transcript.BuildTranscriptFor(a, cp.host, sv, chatPane, p)
+						transcript.BuildTranscriptFor(a, cp.host, sv, chatPane)
 					}
 				case 1:
-					opts.EmptySlot(p)
+					opts.EmptySlot()
 				default:
 					ui.Box().Key(chatPane.ScopedKey("transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 				}
 			})
 			if opts.AboveComposerSlot != nil {
 				ui.Column().Key(chatPane.ScopedKey("above-composer-slot")).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
-					opts.AboveComposerSlot(p)
+					opts.AboveComposerSlot()
 				})
 			}
 			if !opts.ReadOnly {
@@ -371,10 +373,10 @@ func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
 				if cp.host != nil {
 					compHost = cp.host.Composer
 				}
-				composer.BuildComposerFor(a, compHost, p, chatPane)
+				composer.BuildComposerFor(a, compHost, chatPane)
 			}
 			ui.Show(dragOver, func() {
-				transcript.BuildFileDropOverlay(chatPane.ScopedKey("chat-drop-overlay"), p)
+				transcript.BuildFileDropOverlay(chatPane.ScopedKey("chat-drop-overlay"))
 			})
 		})
 	})

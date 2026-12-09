@@ -19,14 +19,74 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildSkinStudioBackdropCard(p theme.Palette, m locales.Messages) {
-	reduced := a.ReduceMotion() || p.Reduced
-	bg := a.Prefs.ChatBackground
-	hasGlobal := bg != nil && background.IsValidFileName(bg.File)
-	_, skinBG := a.activeSkinBackground()
-	hasSkinBG := skinBG != nil
+type backdropCardSnap struct {
+	hasGlobal   bool
+	fileBase    string
+	hasSkinBG   bool
+	grain       bool
+	fitIdx      int
+	strengthIdx int
+	effect      background.EffectMode
+	onNewChat   bool
+	inChat      bool
+}
 
-	grainSig := ui.NewSignal(a.Prefs.GrainEnabled())
+func (a *view) buildSkinStudioBackdropCard(_ locales.Messages) {
+	c := ui.Current()
+	pal := theme.Reader()
+	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
+	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
+
+	snapMemo := ui.NewMemo(func() backdropCardSnap {
+		_ = a.Signals.Watch(kit.DomainTheme)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		bg := a.Prefs.ChatBackground
+		hasGlobal := bg != nil && background.IsValidFileName(bg.File)
+		_, skinBG := a.activeSkinBackground()
+		snap := backdropCardSnap{
+			hasGlobal: hasGlobal,
+			hasSkinBG: skinBG != nil,
+			grain:     a.Prefs.GrainEnabled(),
+			onNewChat: a.Prefs.ChatBackgroundShowOnNewChat(),
+			inChat:    a.Prefs.ChatBackgroundShowInChat(),
+		}
+		if hasGlobal {
+			snap.fileBase = filepath.Base(bg.File)
+			if background.NormalizeFit(background.FitMode(bg.Fit)) == background.FitTile {
+				snap.fitIdx = 1
+			}
+			snap.strengthIdx = background.NearestStrengthPresetIndex(bg.Strength)
+			snap.effect = background.NormalizeEffect(background.EffectMode(bg.Effect))
+		}
+		return snap
+	})
+	initSnap := snapMemo.Peek()
+	grainSig := ui.NewSignal(initSnap.grain)
+	fitSig := ui.NewSignal(initSnap.fitIdx)
+	onNewSig := ui.NewSignal(initSnap.onNewChat)
+	inChatSig := ui.NewSignal(initSnap.inChat)
+	firstSync := true
+	ui.Watch(snapMemo.Get, func(cur, _ backdropCardSnap) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		if grainSig.Peek() != cur.grain {
+			grainSig.Set(cur.grain)
+		}
+		if fitSig.Peek() != cur.fitIdx {
+			fitSig.Set(cur.fitIdx)
+		}
+		if onNewSig.Peek() != cur.onNewChat {
+			onNewSig.Set(cur.onNewChat)
+		}
+		if inChatSig.Peek() != cur.inChat {
+			inChatSig.Set(cur.inChat)
+		}
+	})
+
 	toggleGrain := func(on bool) {
 		if on {
 			a.Prefs.Grain = "grain"
@@ -37,85 +97,84 @@ func (a *view) buildSkinStudioBackdropCard(p theme.Palette, m locales.Messages) 
 		a.notifyPopout()
 		a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
 	}
+	hasGlobalMemo := ui.NewMemo(func() bool { return snapMemo.Get().hasGlobal })
 
 	ui.Column().Key("skin-backdrop-card").Style(
-		s.Width(s.Fill), s.Padding(8, 12), s.Gap(8),
-		s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line),
+		s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
+		}),
 	).Children(func() {
-		// 卡片顶行：无全局图时与磨砂开关紧凑同排，有背景图时展开完整调节项，保持配色画廊首屏可见
 		ui.Row().Key("skin-backdrop-head").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8),
 		).Children(func() {
-			ui.Icon(icons.FileImage).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-			ui.Text(m.BackdropCardTitle()).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink), s.NoShrink(true),
+			ui.Icon(icons.FileImage).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
+			ui.Text(func() string { return msgsFn().BackdropCardTitle() }).Style(
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.NoShrink(true),
 			)
 			ui.Spacer()
-			if hasGlobal {
-				ui.Text(filepath.Base(bg.File)).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.MaxWidth(110),
+			ui.Show(hasGlobalMemo, func() {
+				ui.Text(func() string { return snapMemo.Get().fileBase }).Style(
+					s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.MaxWidth(110),
 				)
-			}
-			kit.PanelActionButton("skin-bg-upload", m.BackdropUpload(), p, func() {
-				a.pickGlobalBackgroundImage(m)
 			})
-			if hasGlobal {
-				kit.PanelActionButton("skin-bg-clear", m.BackdropClear(), p, func() {
+			kit.PanelActionButton("skin-bg-upload", msgsFn().BackdropUpload(), func() {
+				a.pickGlobalBackgroundImage(msgsFn())
+			})
+			ui.Show(hasGlobalMemo, func() {
+				kit.PanelActionButton("skin-bg-clear", msgsFn().BackdropClear(), func() {
 					a.clearGlobalBackground()
-					a.PushToast(ui.Toast{Title: m.BackdropClearedToast(), Type: "success"})
+					a.PushToast(ui.Toast{Title: msgsFn().BackdropClearedToast(), Type: "success"})
 				})
-			} else {
+			}, func() {
 				ui.Row().Key("skin-backdrop-grain-inline").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text(m.BackdropGrainLabel()).Style(
-						s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.NoShrink(true),
-					).Tooltip(m.BackdropGrainDetail())
-					kit.SettingsSwitch("skin-bg-grain", m.BackdropGrainLabel(), grainSig, reduced, p, toggleGrain)
+					ui.Text(func() string { return msgsFn().BackdropGrainLabel() }).Style(
+						s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.NoShrink(true),
+					).Tooltip(func() string { return msgsFn().BackdropGrainDetail() })
+					kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, a.ReduceMotion(), toggleGrain)
 				})
-			}
+			})
 		})
 
-		if hasSkinBG {
+		ui.Show(func() bool { return snapMemo.Get().hasSkinBG }, func() {
 			ui.Row().Key("skin-backdrop-override-hint").Style(
-				s.Width(s.Fill), s.Padding(6, 10), s.Gap(8), s.Align(s.Center),
-				s.Radius(p.RBtn), s.Background(p.AccentDim), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.28)),
+				s.Width(s.Fill), s.Padding(6, 10), s.Gap(8), s.Align(s.Center), s.BorderWidth(1),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.AccentDim), s.BorderColor(cur.Accent.Alpha(0.28)))
+				}),
 			).Children(func() {
-				ui.Icon(icons.Info).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.NoShrink(true))
-				ui.Text(m.BackdropSkinOverrideHint()).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
+				ui.Icon(icons.Info).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
+				ui.Text(func() string { return msgsFn().BackdropSkinOverrideHint() }).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 				)
 			})
-		}
+		})
 
-		// 存在全局背景图时展开详细调节项与独立磨砂行。
-		if hasGlobal {
-			a.buildBackdropFitAndStrength(p, m, bg, reduced)
-			a.buildBackdropEffectChips(p, m, bg)
-			a.buildBackdropPlacementRow(p, m, reduced)
+		ui.Show(hasGlobalMemo, func() {
+			a.buildBackdropFitAndStrength(pal, msgsFn, snapMemo, fitSig)
+			a.buildBackdropEffectChips(pal, msgsFn, snapMemo)
+			a.buildBackdropPlacementRow(pal, msgsFn, onNewSig, inChatSig)
 			ui.Row().Key("skin-backdrop-grain-row").Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
-				s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+				s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 			).Children(func() {
-				ui.Text(m.BackdropGrainLabel()).Style(
-					s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
-				).Tooltip(m.BackdropGrainDetail())
-				kit.SettingsSwitch("skin-bg-grain", m.BackdropGrainLabel(), grainSig, reduced, p, toggleGrain)
+				ui.Text(func() string { return msgsFn().BackdropGrainLabel() }).Style(
+					s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+				).Tooltip(func() string { return msgsFn().BackdropGrainDetail() })
+				kit.SettingsSwitch("skin-bg-grain", msgsFn().BackdropGrainLabel(), grainSig, a.ReduceMotion(), toggleGrain)
 			})
-		}
+		})
 	})
 }
 
-func (a *view) buildBackdropFitAndStrength(p theme.Palette, m locales.Messages, bg *state.ChatBackgroundPrefs, reduced bool) {
-	// 铺放方式：铺满 | 平铺
+func (a *view) buildBackdropFitAndStrength(pal ui.Reader[theme.Palette], msgsFn func() locales.Messages, snapMemo *ui.Memo[backdropCardSnap], fitSig *ui.Signal[int]) {
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("skin-bg-fit-row").Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text(m.BackdropFitLabel()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(func() string { return msgsFn().BackdropFitLabel() }).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true))
 		ui.Spacer()
-		fitIdx := 0
-		if background.NormalizeFit(background.FitMode(bg.Fit)) == background.FitTile {
-			fitIdx = 1
-		}
-		fitSig := ui.NewSignal(fitIdx)
-		fitLabels := []string{m.BackdropFitCover(), m.BackdropFitTile()}
-		anim.PlumeSegmented(p, "skin-bg-fit-seg", fitSig, fitLabels, false, reduced, func(idx int) {
+		m := msgsFn()
+		anim.PlumeSegmented("skin-bg-fit-seg", fitSig, []string{m.BackdropFitCover(), m.BackdropFitTile()}, false, a.ReduceMotion(), func(idx int) {
 			cfg := a.ensureGlobalBackgroundPrefs()
 			if idx == 1 {
 				cfg.Fit = string(background.FitTile)
@@ -128,17 +187,14 @@ func (a *view) buildBackdropFitAndStrength(p theme.Palette, m locales.Messages, 
 		})
 	})
 
-	// 5 档浓度刻度：[0.08, 0.16, 0.24, 0.38, 0.52]
 	ui.Row().Key("skin-bg-strength-row").Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text(m.BackdropStrengthLabel()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(func() string { return msgsFn().BackdropStrengthLabel() }).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true))
 		ui.Spacer()
-		curIdx := background.NearestStrengthPresetIndex(bg.Strength)
 		ui.Row().Key("skin-bg-strength-pills").Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			for i, val := range background.StrengthPresets {
-				preset := val
-				active := i == curIdx
+				idx, preset := i, val
 				label := fmt.Sprintf("%d%%", int(preset*100+0.5))
-				a.buildBackdropOptionPill(fmt.Sprintf("skin-bg-str-%d", i), label, active, p, func() {
+				a.buildBackdropOptionPill(fmt.Sprintf("skin-bg-str-%d", idx), func() string { return label }, func() bool { return snapMemo.Get().strengthIdx == idx }, pal, func() {
 					cfg := a.ensureGlobalBackgroundPrefs()
 					cfg.Strength = preset
 					a.SavePreferences()
@@ -150,14 +206,15 @@ func (a *view) buildBackdropFitAndStrength(p theme.Palette, m locales.Messages, 
 	})
 }
 
-func (a *view) buildBackdropEffectChips(p theme.Palette, m locales.Messages, bg *state.ChatBackgroundPrefs) {
-	curEff := background.NormalizeEffect(background.EffectMode(bg.Effect))
+func (a *view) buildBackdropEffectChips(pal ui.Reader[theme.Palette], msgsFn func() locales.Messages, snapMemo *ui.Memo[backdropCardSnap]) {
 	ui.Column().Key("skin-bg-effects").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		ui.Text(m.BackdropEffectLabel()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted))
+		ui.Text(func() string { return msgsFn().BackdropEffectLabel() }).Style(
+			s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
 		ui.Row().Key("skin-bg-effect-pills").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 			for _, eff := range background.AllEffects {
 				target := eff
-				a.buildBackdropOptionPill("skin-bg-eff-"+string(eff), backdropEffectLabel(m, eff), curEff == eff, p, func() {
+				a.buildBackdropOptionPill("skin-bg-eff-"+string(target), func() string { return backdropEffectLabel(msgsFn(), target) }, func() bool { return snapMemo.Get().effect == target }, pal, func() {
 					cfg := a.ensureGlobalBackgroundPrefs()
 					cfg.Effect = string(target)
 					a.SavePreferences()
@@ -169,15 +226,16 @@ func (a *view) buildBackdropEffectChips(p theme.Palette, m locales.Messages, bg 
 	})
 }
 
-func (a *view) buildBackdropPlacementRow(p theme.Palette, m locales.Messages, reduced bool) {
-	onNewSig := ui.NewSignal(a.Prefs.ChatBackgroundShowOnNewChat())
-	inChatSig := ui.NewSignal(a.Prefs.ChatBackgroundShowInChat())
+func (a *view) buildBackdropPlacementRow(pal ui.Reader[theme.Palette], msgsFn func() locales.Messages, onNewSig, inChatSig *ui.Signal[bool]) {
+	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	ui.Row().Key("skin-bg-place-row").Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Text(m.BackdropPlacementLabel()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(func() string { return msgsFn().BackdropPlacementLabel() }).Style(
+			s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true),
+		)
 		ui.Spacer()
 		ui.Row().Key("skin-bg-place-new").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text(m.BackdropShowNewChat()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
-			kit.SettingsSwitch("skin-bg-on-new", m.BackdropShowNewChat(), onNewSig, reduced, p, func(on bool) {
+			ui.Text(func() string { return msgsFn().BackdropShowNewChat() }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
+			kit.SettingsSwitch("skin-bg-on-new", msgsFn().BackdropShowNewChat(), onNewSig, a.ReduceMotion(), func(on bool) {
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.OnNewChat = state.BoolPtr(on)
 				a.SavePreferences()
@@ -186,8 +244,8 @@ func (a *view) buildBackdropPlacementRow(p theme.Palette, m locales.Messages, re
 			})
 		})
 		ui.Row().Key("skin-bg-place-in").Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text(m.BackdropShowInChat()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
-			kit.SettingsSwitch("skin-bg-in-chat", m.BackdropShowInChat(), inChatSig, reduced, p, func(on bool) {
+			ui.Text(func() string { return msgsFn().BackdropShowInChat() }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink))
+			kit.SettingsSwitch("skin-bg-in-chat", msgsFn().BackdropShowInChat(), inChatSig, a.ReduceMotion(), func(on bool) {
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.InChat = state.BoolPtr(on)
 				a.SavePreferences()
@@ -198,31 +256,24 @@ func (a *view) buildBackdropPlacementRow(p theme.Palette, m locales.Messages, re
 	})
 }
 
-func (a *view) buildBackdropOptionPill(key, label string, active bool, p theme.Palette, onClick func()) {
-	attrs := []s.Attr{
-		s.Height(26), s.Padding(0, 9), s.Radius(p.RBtn),
-		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.BorderWidth(1), theme.HoverAttr(p.Animating),
-	}
-	fgCol := p.InkMuted
-	weight := theme.WeightRegular
-	if active {
-		fgCol = p.Accent
-		weight = theme.WeightSemibold
-		attrs = append(attrs, s.Background(p.AccentDim), s.BorderColor(p.Accent))
-	} else {
-		attrs = append(attrs,
-			s.Background(s.Transparent), s.BorderColor(p.Line),
-			s.Hover(s.Background(p.CardHover)),
-		)
-	}
-	btn := ui.ButtonBase().Key(key).Group().Style(attrs...).Label(label)
+func (a *view) buildBackdropOptionPill(key string, labelFn func() string, activeFn func() bool, pal ui.Reader[theme.Palette], onClick func()) {
+	btn := ui.ButtonBase().Key(key).Group().Style(
+		s.Height(26), s.Padding(0, 9), s.Align(s.Center), s.Justify(s.Center),
+		s.Cursor(s.CursorPointer), s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			if activeFn() {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.AccentDim), s.BorderColor(cur.Accent), theme.HoverAttr(cur.Animating))
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Background(s.Transparent), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+		}),
+	).Label(labelFn)
 	btn.Children(func() {
-		textAttrs := []s.Attr{s.FontSize(theme.FontCaption), s.FontWeight(weight), s.TextColor(fgCol), s.SingleLine(true)}
-		if !active {
-			textAttrs = append(textAttrs, s.GroupHover(s.TextColor(p.Ink)))
-		}
-		ui.Text(label).Style(textAttrs...)
+		ui.Text(labelFn).Style(s.FontSize(theme.FontCaption), s.SingleLine(true), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			if activeFn() {
+				return s.Of(s.FontWeight(theme.WeightSemibold), s.TextColor(cur.Accent))
+			}
+			return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)))
+		}))
 	})
 	btn.OnClick(onClick)
 }

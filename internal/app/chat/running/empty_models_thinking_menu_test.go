@@ -10,6 +10,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
@@ -34,8 +35,10 @@ func TestEmptyModelsThinkingMenuNoPanic(t *testing.T) {
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tt := ui.NewTester(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			chatrun.BuildThinkingMenu(a, &chatrun.Host{}, p)
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				chatrun.BuildThinkingMenu(a, &chatrun.Host{})
+			})
 		})
 	}, 600, 400)
 	tt.Frame()

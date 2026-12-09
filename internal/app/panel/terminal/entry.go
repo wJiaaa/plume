@@ -3,7 +3,6 @@ package terminal
 
 import (
 	"plume/internal/app/state"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义终端面板所需的最小跨大域回调契约。
@@ -33,24 +32,24 @@ type view struct {
 	host *Host
 }
 
-func BuildTerminalCloseConfirmDialog(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildTerminalCloseConfirmDialog(p)
+func BuildTerminalCloseConfirmDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalCloseConfirmDialog()
 }
 
-func BuildTerminalPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenW float32) {
-	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, p, func() float32 { return frozenW })
+func BuildTerminalPane(a *state.App, h *Host, tab *state.PanelTab, frozenW float32) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, func() float32 { return frozenW })
 }
 
 // BuildTerminalPaneLive 渲染支持响应式冻结宽度的终端窗格，供右侧分屏面板拖拽/滑行期间零重建更新。
-func BuildTerminalPaneLive(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette, frozenW func() float32) {
+func BuildTerminalPaneLive(a *state.App, h *Host, tab *state.PanelTab, frozenW func() float32) {
 	if frozenW == nil {
 		frozenW = func() float32 { return 0 }
 	}
-	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, p, frozenW)
+	(&view{App: a, host: h.orEmpty()}).buildTerminalPane(tab, frozenW)
 }
 
-func BuildTerminalRenameDialog(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildTerminalRenameDialog(p)
+func BuildTerminalRenameDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildTerminalRenameDialog()
 }
 
 func CommitTerminalRename(a *state.App, h *Host) {

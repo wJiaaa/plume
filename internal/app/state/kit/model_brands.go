@@ -109,27 +109,30 @@ func BrandDisplayName(m locales.Messages, brand ModelBrand) string {
 }
 
 // BuildModelBrandIcon 渲染单色或彩色厂商图标，未知厂商退回通用 Box 图标。
-func BuildModelBrandIcon(brand ModelBrand, size float32, p theme.Palette) ui.Element {
+func BuildModelBrandIcon(brand ModelBrand, size float32) ui.Element {
+	r := theme.Reader()
 	spec, ok := BrandMarks[brand]
 	if !ok || spec.SVG == nil {
-		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(p.Icon), s.NoShrink(true))
+		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true))
 	}
 	if spec.Mono {
-		return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(p.Ink), s.NoShrink(true))
+		return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.NoShrink(true))
 	}
 	return ui.Image(spec.SVG).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
 
 // BuildModelBrandIconMuted 渲染禁用态低饱和灰化厂商图标：纯轮廓厂商单色着 InkFaint，双色圆底标降透明。
-func BuildModelBrandIconMuted(brand ModelBrand, size float32, p theme.Palette) ui.Element {
+func BuildModelBrandIconMuted(brand ModelBrand, size float32) ui.Element {
+	r := theme.Reader()
+	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	spec, ok := BrandMarks[brand]
 	if !ok || spec.SVG == nil {
-		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(p.InkFaint), s.NoShrink(true))
+		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(faint), s.NoShrink(true))
 	}
 	if brand == BrandHunyuan || brand == BrandStepFun {
 		return ui.Image(spec.SVG).Style(s.Width(size), s.Height(size), s.Opacity(0.45), s.NoShrink(true))
 	}
-	return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(p.InkFaint), s.NoShrink(true))
+	return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(faint), s.NoShrink(true))
 }
 
 var (
@@ -155,10 +158,8 @@ func encodePlumeBrandMarkBitmap(src image.Image, dark bool) *ui.Bitmap {
 	minY, maxY := b.Max.Y, b.Min.Y
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			_, _, _, a := src.At(x, y).RGBA()
-			if a > 0x0400 {
-				minY = min(minY, y)
-				maxY = max(maxY, y)
+			if _, _, _, a := src.At(x, y).RGBA(); a > 0x0400 {
+				minY, maxY = min(minY, y), max(maxY, y)
 			}
 		}
 	}
@@ -166,22 +167,12 @@ func encodePlumeBrandMarkBitmap(src image.Image, dark bool) *ui.Bitmap {
 		minY, maxY = b.Min.Y, b.Max.Y-1
 	}
 	spanY := float64(max(1, maxY-minY))
-	topR, topG, topB, botR, botG, botB := 52.0, 56.0, 64.0, 112.0, 118.0, 128.0
-	lumaWeight := 28.0
+	topR, topG, topB, botR, botG, botB, lumaWeight := 52.0, 56.0, 64.0, 112.0, 118.0, 128.0, 28.0
 	if dark {
-		topR, topG, topB, botR, botG, botB = 244.0, 245.0, 248.0, 184.0, 190.0, 200.0
-		lumaWeight = 26.0
+		topR, topG, topB, botR, botG, botB, lumaWeight = 244.0, 245.0, 248.0, 184.0, 190.0, 200.0, 26.0
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	clamp := func(v float64) uint8 {
-		if v <= 0 {
-			return 0
-		}
-		if v >= 255 {
-			return 255
-		}
-		return uint8(math.Round(v))
-	}
+	clamp := func(v float64) uint8 { return uint8(math.Round(min(255, max(0, v)))) }
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		ty := math.Min(1, math.Max(0, float64(y-minY)/spanY))
 		baseR, baseG, baseB := topR+(botR-topR)*ty, topG+(botG-topG)*ty, topB+(botB-topB)*ty
@@ -239,108 +230,107 @@ func plumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced boo
 	return 0, 0, 1, 1
 }
 
-func readBoolVal[V ui.BoolValue](v V) func() bool {
+func readBoolVal[V ui.BoolValue](v V) (func() bool, bool) {
 	switch x := any(v).(type) {
 	case bool:
-		return func() bool { return x }
+		return func() bool { return x }, true
 	case func() bool:
 		if x == nil {
-			return func() bool { return false }
+			return func() bool { return false }, true
 		}
-		return x
+		return x, false
 	case *ui.Signal[bool]:
-		return x.Get
+		return x.Get, false
 	case *ui.Memo[bool]:
-		return x.Get
+		return x.Get, false
 	case *ui.Async[bool]:
-		return x.Get
+		return x.Get, false
 	default:
-		return func() bool { return false }
+		return func() bool { return false }, true
 	}
 }
 
 func attachBrandMarkMotion[A, H ui.BoolValue](
-	mark ui.Element,
-	active A,
-	hovered H,
-	reduced bool,
-	sample func(elapsed time.Duration, active, hovered bool) (dy, rotDeg, scale, opacity float32),
+	mark ui.Element, active A, hovered H, reduced bool,
+	sample func(elapsed time.Duration, active, hovered, red bool) (dy, rotDeg, scale, opacity float32),
 ) {
-	readActive := readBoolVal(active)
-	readHovered := readBoolVal(hovered)
-	if reduced {
-		return
-	}
+	readActive, activeStatic := readBoolVal(active)
+	readHovered, hoveredStatic := readBoolVal(hovered)
+	redFn := theme.Reduced()
+	readRed := func() bool { return reduced || redFn() }
 	c := ui.Current()
 	t0 := c.Now()
-	initActive := ui.Untrack(readActive)
-	initHovered := ui.Untrack(readHovered)
-	dy0, rot0, sc0, op0 := sample(0, initActive, initHovered)
-
-	poseSig := ui.NewSignal(s.Transform{Y: dy0, Rotate: rot0, Scale: sc0})
-	opSig := ui.NewSignal(op0)
+	initActive, initHovered, initRed := ui.Untrack(readActive), ui.Untrack(readHovered), ui.Untrack(readRed)
+	dy0, rot0, sc0, op0 := sample(0, initActive, initHovered, initRed)
+	poseSig, opSig := ui.NewSignal(s.Transform{Y: dy0, Rotate: rot0, Scale: sc0}), ui.NewSignal(op0)
 	mark.Style(ui.LivePose(poseSig), ui.LiveOpacity(opSig))
 
-	curActive := initActive
-	curHovered := initHovered
+	curActive, curHovered, curRed := initActive, initHovered, initRed
 	loop := ui.OnFrame(func(f ui.Frame) bool {
-		if !curActive {
+		if !curActive || curRed {
 			return false
 		}
-		dy, rot, sc, op := sample(max(time.Duration(0), f.Now.Sub(t0)), true, curHovered)
+		dy, rot, sc, op := sample(max(time.Duration(0), f.Now.Sub(t0)), true, curHovered, false)
 		poseSig.Set(s.Transform{Y: dy, Rotate: rot, Scale: sc})
 		opSig.Set(op)
 		return true
 	})
-	if !initActive {
+	if !initActive || initRed {
 		loop.Stop()
 	}
 	ui.OnCleanup(loop.Stop)
 
-	type statePair struct{ active, hovered bool }
-	ui.Watch(func() statePair {
-		return statePair{active: readActive(), hovered: readHovered()}
-	}, func(next, _ statePair) {
-		wasActive := curActive
-		curActive, curHovered = next.active, next.hovered
-		if next.active {
-			if !wasActive {
+	if activeStatic && hoveredStatic && !theme.IsBound() {
+		return
+	}
+	type stateTri struct{ active, hovered, red bool }
+	ui.Watch(func() stateTri {
+		return stateTri{readActive(), readHovered(), readRed()}
+	}, func(next, _ stateTri) {
+		wasMoving := curActive && !curRed
+		curActive, curHovered, curRed = next.active, next.hovered, next.red
+		if next.active && !next.red {
+			if !wasMoving {
 				t0 = c.Now()
 			}
 			loop.Start()
 			return
 		}
 		loop.Stop()
-		dy, rot, sc, op := sample(0, false, next.hovered)
+		dy, rot, sc, op := sample(0, next.active, next.hovered, next.red)
 		poseSig.Set(s.Transform{Y: dy, Rotate: rot, Scale: sc})
 		opSig.Set(op)
 	})
 }
 
 // DrawPlumeBrandMark 渲染无圆圈底、纯透明本体的 Plume 双瓣羽毛微动效徽标（自动按 DarkMix 平滑切换明暗）。
-func DrawPlumeBrandMark[A, H ui.BoolValue](key string, size float32, active A, hovered H, p theme.Palette, reduced bool) ui.Element {
+func DrawPlumeBrandMark[A, H ui.BoolValue](key string, size float32, active A, hovered H, reduced bool) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
+	r := theme.Reader()
 	host := ui.Box().Key(key).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label("Plume")
 	lightBmp, darkBmp := plumeBrandMarkBitmaps()
-	d := p.DarkMix
 	host.Children(func() {
 		iconSide := max(float32(15), size*0.86)
 		mark := ui.Box().Key(key+"-mark").Style(s.Width(iconSide), s.Height(iconSide), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
-		attachBrandMarkMotion(mark, active, hovered, reduced, func(elapsed time.Duration, act, hov bool) (float32, float32, float32, float32) {
-			return plumeBrandMarkTransform(elapsed, act, hov, reduced)
-		})
+		attachBrandMarkMotion(mark, active, hovered, reduced, plumeBrandMarkTransform)
 		mark.Children(func() {
-			if lightBmp != nil && d < 0.999 {
-				ui.Image(lightBmp).Fit(ui.Contain).Key(key+"-light").Style(
-					s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(1-d),
-				)
+			if lightBmp != nil {
+				ui.Show(func() bool { return r.Get().DarkMix < 0.999 }, func() {
+					ui.Image(lightBmp).Fit(ui.Contain).Key(key+"-light").Style(
+						s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
+						s.Opacity(func() float32 { return 1 - r.Get().DarkMix }),
+					)
+				})
 			}
-			if darkBmp != nil && d > 0.001 {
-				ui.Image(darkBmp).Fit(ui.Contain).Key(key+"-dark").Style(
-					s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(d),
-				)
+			if darkBmp != nil {
+				ui.Show(func() bool { return r.Get().DarkMix > 0.001 }, func() {
+					ui.Image(darkBmp).Fit(ui.Contain).Key(key+"-dark").Style(
+						s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
+						s.Opacity(func() float32 { return r.Get().DarkMix }),
+					)
+				})
 			}
 		})
 	})
@@ -349,19 +339,20 @@ func DrawPlumeBrandMark[A, H ui.BoolValue](key string, size float32, active A, h
 
 // DrawModelBrandMark 按当前消息/会话实际使用的模型动态渲染对应的官方厂商微动效徽标（透明无圆圈底）；
 // 未识别出具体模型厂商时自动回退至纯净 Plume 羽毛微动效徽标。
-func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, size float32, active A, hovered H, p theme.Palette, reduced bool) ui.Element {
+func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, size float32, active A, hovered H, reduced bool) ui.Element {
 	brand := BrandOfModel(modelID, displayName)
 	spec, ok := BrandMarks[brand]
 	if !ok || spec.SVG == nil {
-		return DrawPlumeBrandMark(key, size, active, hovered, p, reduced)
+		return DrawPlumeBrandMark(key, size, active, hovered, reduced)
 	}
 	if size <= 0 {
 		size = 20
 	}
+	r := theme.Reader()
 	host := ui.Box().Key(key).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(spec.Name)
-	sampleFn := func(elapsed time.Duration, act, hov bool) (dy, rotDeg, scale, opacity float32) {
+	sampleFn := func(elapsed time.Duration, act, hov, red bool) (dy, rotDeg, scale, opacity float32) {
 		if brand == BrandOpenAI || brand == BrandClaude {
-			if reduced {
+			if red {
 				return 0, 0, 1, 1
 			}
 			if act {
@@ -372,8 +363,7 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 				scale = 1.0 + 0.036*float32(math.Sin(breathPhase))
 				opacity = 0.84 + 0.16*float32(0.5+0.5*math.Sin(breathPhase-math.Pi/2))
 				if hov {
-					scale += 0.05
-					opacity = 1
+					scale, opacity = scale+0.05, 1
 				}
 				return 0, rotDeg, scale, opacity
 			}
@@ -382,7 +372,7 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 			}
 			return 0, 0, 1, 1
 		}
-		return plumeBrandMarkTransform(elapsed, act, hov, reduced)
+		return plumeBrandMarkTransform(elapsed, act, hov, red)
 	}
 	host.Children(func() {
 		iconSide := max(float32(15), size*0.82)
@@ -390,7 +380,7 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 		attachBrandMarkMotion(mark, active, hovered, reduced, sampleFn)
 		mark.Children(func() {
 			if spec.Mono {
-				ui.Icon(spec.SVG).Key(key+"-svg").Style(s.Width(iconSide), s.Height(iconSide), s.TextColor(p.Ink))
+				ui.Icon(spec.SVG).Key(key+"-svg").Style(s.Width(iconSide), s.Height(iconSide), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 				return
 			}
 			ui.Image(spec.SVG).Fit(ui.Contain).Key(key+"-svg").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill))

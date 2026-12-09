@@ -22,17 +22,18 @@ var (
 )
 
 // SectionBlock 渲染带分组标题的设置/详情列表容器，内部子行自动带 1px 细腻分隔线。
-func SectionBlock(p theme.Palette, title string, rows func()) {
-	SectionBlockWithAction(p, title, nil, rows)
+func SectionBlock(title string, rows func()) {
+	SectionBlockWithAction(title, nil, rows)
 }
 
 // SectionBlockWithAction 渲染带分组标题与可选右侧头部操作（如独立「恢复默认」）的设置分组容器。
-func SectionBlockWithAction(p theme.Palette, title string, headerAction func(), rows func()) {
+func SectionBlockWithAction(title string, headerAction func(), rows func()) {
+	r := theme.Reader()
 	ui.Column().Style(sectionOuterStyle).Children(func() {
 		if title != "" || headerAction != nil {
 			ui.Row().Style(sectionHeadRowStyle).Children(func() {
 				if title != "" {
-					ui.Text(title).Style(sectionTitleBaseStyle, s.TextColor(p.InkMuted))
+					ui.Text(title).Style(sectionTitleBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				} else {
 					ui.Spacer()
 				}
@@ -43,21 +44,22 @@ func SectionBlockWithAction(p theme.Palette, title string, headerAction func(), 
 		}
 		ui.Column().Style(
 			sectionCardBaseStyle,
-			s.Radius(p.RCard),
-			s.Background(p.Card),
-			s.BorderColor(p.LineSoft),
-		).Dividers(s.Rule{Width: 1, Color: p.LineSoft}).Children(rows)
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(rows)
 	})
 }
 
 // SettingRow 渲染设置分组中的标准项：左侧标题+可选可复制说明，右侧紧凑控件槽。
 // 容器过窄时保留左侧最低可读宽度，右侧控件自动换至下一行，避免正文被压成竖条或顶出卡片。
-func SettingRow(p theme.Palette, title, detail string, control func()) {
+func SettingRow(title, detail string, control func()) {
+	r := theme.Reader()
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Column().Style(settingMetaStyle).Children(func() {
-			ui.Text(title).Style(settingTitleBaseStyle, s.TextColor(p.Ink))
+			ui.Text(title).Style(settingTitleBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 			if detail != "" {
-				ui.Text(detail).Style(settingDetailBaseStyle, s.TextColor(p.InkFaint)).Selectable()
+				ui.Text(detail).Style(settingDetailBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }))).Selectable()
 			}
 		})
 		if control != nil {

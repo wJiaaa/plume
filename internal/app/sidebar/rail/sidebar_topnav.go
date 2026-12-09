@@ -1,4 +1,4 @@
-// sidebar_topnav.go 渲染侧栏常驻顶部横向 Pill 胶囊导航栏（恒定槽位、丝滑弹簧切页、直接横向拖排与自适应更多菜单）。
+// sidebar_topnav.go 渲染侧栏常驻顶部横向 Pill 胶囊导航栏（恒定槽位、丝滑弹簧切页、TopNavEls 活体拖排与自适应更多菜单）。
 package rail
 
 import (
@@ -45,7 +45,8 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap
 	}
 	if st.TopNavDrag.Active {
 		if _, ok := visibleIdx[st.TopNavDrag.ItemID]; !ok {
-			st.TopNavDrag = state.SidebarShortcutDragState{}
+			dragY := st.TopNavDrag.DragY
+			st.TopNavDrag = state.SidebarShortcutDragState{DragY: dragY}
 		}
 	}
 	return &topNavSnap{
@@ -56,23 +57,18 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap
 }
 
 // buildSidebarTopNavOnly 渲染三段式常驻骨架顶部的横向胶囊导航栏（与默认对话页及插件自定义侧栏 0px 稳定对齐）。
-func (a *view) buildSidebarTopNavOnly(p theme.Palette, keyPrefix string, availW func() float32) {
-	if a.SessionList.Shortcuts.TopNavRects == nil {
-		a.SessionList.Shortcuts.TopNavRects = make(map[string]ui.Rect)
-	}
-	reduced := p.Reduced || a.ReduceMotion()
+func (a *view) buildSidebarTopNavOnly(keyPrefix string, availW func() float32) {
+	r := theme.Reader()
+	reduced := a.ReduceMotion() || r.Peek().Reduced
 	ui.Column().Key(keyPrefix+"sidebar-topnav-frame").Style(
 		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10),
-	).Children(func() { a.buildSidebarTopNavBar(p, keyPrefix, availW, reduced) })
+	).Children(func() { a.buildSidebarTopNavBar(r, keyPrefix, availW, reduced) })
 }
 
 // buildSidebarTopNavBar 渲染常驻顶部横向 Pill 胶囊导航栏：恒定槽位零挤走、直接按住拖排、右键/长按呼出统一自定义浮层。
-func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW func() float32, reduced bool) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix string, availW func() float32, reduced bool) {
+	c := ui.Current()
 	st := &a.SessionList.Shortcuts
-	if st.TopNavRects == nil {
-		st.TopNavRects = make(map[string]ui.Rect)
-	}
 
 	var prevSnap *topNavSnap
 	snapMemo := ui.NewMemo(func() *topNavSnap {
@@ -83,14 +79,13 @@ func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW f
 		if availW != nil {
 			w = availW()
 		}
-		next := a.computeTopNavSnap(m, w)
+		next := a.computeTopNavSnap(locales.In(c.Locale()), w)
 		if prevSnap != nil && topNavSnapEquivalent(prevSnap, next) {
 			return prevSnap
 		}
 		prevSnap = next
 		return next
 	})
-	palSig := ui.NewSignal(p)
 
 	bar := ui.Row().Key(keyPrefix+"sidebar-topnav-bar").Style(
 		s.Width(s.Fill), s.Height(topNavItemHeight+8), s.NoShrink(true), s.Padding(4, 0), s.Align(s.Center),
@@ -100,106 +95,120 @@ func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW f
 	bar.Children(func() {
 		ui.DynamicOn(func() string { return snapMemo.Get().visibleSig }, func(_ string) {
 			for idx, item := range snapMemo.Peek().visible {
-				a.buildTopNavCapsuleItem(p, palSig, keyPrefix, idx, item, snapMemo, reduced)
+				a.buildTopNavCapsuleItem(r, keyPrefix, idx, item, snapMemo, reduced)
 			}
 		})
 		ui.Show(func() bool { return len(snapMemo.Get().overflow) > 0 }, func() {
-			a.buildTopNavMoreButton(p, keyPrefix, snapMemo, reduced)
+			a.buildTopNavMoreButton(r, keyPrefix, snapMemo, reduced)
 		})
 	})
 }
 
 func (a *view) buildTopNavCapsuleItem(
-	p theme.Palette, palSig *ui.Signal[theme.Palette], keyPrefix string, idx int,
-	item sidebarShortcutItem, snapMemo *ui.Memo[*topNavSnap], reduced bool,
+	r ui.Reader[theme.Palette], keyPrefix string, idx int,
+	initItem sidebarShortcutItem, snapMemo *ui.Memo[*topNavSnap], reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
-	itemKey, radius := keyPrefix+"topnav-"+item.ID, topNavItemHeight/2
-	expandedW, labelWrapMaxW := topNavExpandedWidth(item.Title), topNavLabelWrapWidth(item.Title)
-
-	activeFn := func() bool { return snapMemo.Get().displayActiveID == item.ID }
-	canDragFn := func() bool { return snapMemo.Get().canDragAny && !item.Locked }
+	itemID, itemKey, radius := initItem.ID, keyPrefix+"topnav-"+initItem.ID, topNavItemHeight/2
+	liveItem := func() sidebarShortcutItem {
+		sn := snapMemo.Get()
+		if i, ok := sn.visibleIdx[itemID]; ok && i < len(sn.visible) {
+			return sn.visible[i]
+		}
+		return initItem
+	}
+	reducedFn := func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced }
+	activeFn := func() bool { return snapMemo.Get().displayActiveID == itemID }
+	canDragFn := func() bool { return snapMemo.Get().canDragAny && !initItem.Locked }
 	isDragging := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.TopNavDrag.Started }
 
 	ui.Show(func() bool {
 		return canDragFn() && isDragging() && st.TopNavDrag.To == idx && st.TopNavDrag.From > idx
-	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-before-"+item.ID, p.Accent) })
+	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-before-"+itemID, r) })
 
 	expand := anim.AnimateToOrJump(func() float32 {
 		if activeFn() {
 			return 1
 		}
 		return 0
-	}, topNavCapsuleSpring, func() bool { return reduced })
+	}, topNavCapsuleSpring, reducedFn)
 
 	hoveredSig, pressedSig, chargeSig := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal[float32](0)
-	activeBg := p.Ink.Alpha(theme.Lerp(0.075, 0.12, p.DarkMix))
-	activeHoverBg := p.Ink.Alpha(theme.Lerp(0.105, 0.155, p.DarkMix))
-
-	bgAnim := theme.AnimateColorTo(palSig, func() s.Color {
+	bgAnim := theme.AnimateColorTo(r, func() s.Color {
+		cur := r.Get()
 		act, hov, prs := activeFn(), hoveredSig.Get(), pressedSig.Get()
 		switch {
 		case prs:
-			return p.Elevated
+			return cur.Elevated
 		case act && hov:
-			return activeHoverBg
+			return cur.Ink.Alpha(theme.Lerp(0.105, 0.155, cur.DarkMix))
 		case act:
-			return activeBg
+			return cur.Ink.Alpha(theme.Lerp(0.075, 0.12, cur.DarkMix))
 		case hov:
-			return p.CardHover
+			return cur.CardHover
 		default:
 			return s.Transparent
 		}
 	}, topNavColorAnim)
-	fgAnim := func(idle s.Color) *ui.AnimatedColor {
-		return theme.AnimateColorTo(palSig, func() s.Color {
+	fgAnim := func(pickIdle func(theme.Palette) s.Color) *ui.AnimatedColor {
+		return theme.AnimateColorTo(r, func() s.Color {
+			cur := r.Get()
 			if activeFn() || hoveredSig.Get() || pressedSig.Get() {
-				return p.Ink
+				return cur.Ink
 			}
-			return idle
+			return pickIdle(cur)
 		}, topNavColorAnim)
 	}
-	iconFgAnim, textFgAnim := fgAnim(p.Icon), fgAnim(p.InkMuted)
+	iconFgAnim := fgAnim(func(cur theme.Palette) s.Color { return cur.Icon })
+	textFgAnim := fgAnim(func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	var slot ui.Element
 	slot = ui.Box().Key(itemKey).Style(
 		s.Height(topNavItemHeight), s.Radius(radius), s.NoShrink(true),
-		s.Width(func() s.Length { return s.Px(topNavIconWidth + (expandedW-topNavIconWidth)*clamp01(expand.Get())) }),
+		s.Width(func() s.Length {
+			expW := topNavExpandedWidth(liveItem().Title)
+			return s.Px(topNavIconWidth + (expW-topNavIconWidth)*clamp01(expand.Get()))
+		}),
 		s.Background(bgAnim.Get),
 		s.Opacity(func() float32 {
-			if canDragFn() && isDragging() && st.TopNavDrag.ItemID == item.ID {
+			if canDragFn() && isDragging() && st.TopNavDrag.ItemID == itemID {
 				return 0.42
 			}
 			return 1
 		}),
 	)
 	slot.OnHover(func(in bool) { hoveredSig.Set(in) })
-	slot.Draw(func(_ *ui.Painter, r ui.Rect) {
-		if r.W > 0 {
-			if st.TopNavRects == nil {
-				st.TopNavRects = map[string]ui.Rect{}
-			}
-			st.TopNavRects[item.ID] = r
+	if st.TopNavEls == nil {
+		st.TopNavEls = map[string]ui.Element{}
+	}
+	st.TopNavEls[itemID] = slot
+	ui.OnCleanup(func() {
+		if st.TopNavEls != nil && st.TopNavEls[itemID] == slot {
+			delete(st.TopNavEls, itemID)
 		}
 	})
-	slot.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+	slot.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
-			drawLongPressRingOverlay(painter, r, radius, prog, p.Accent)
+			drawLongPressRingOverlay(painter, rect, radius, prog, r.Peek().Accent)
 		}
 	})
+	theme.RepaintOn(slot, r)
 
 	slot.Children(func() {
 		btn := ui.ButtonBase().Key(itemKey+"-btn").Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Cursor(s.CursorPointer),
-		).Label(item.Title)
-		if !ui.Untrack(activeFn) {
-			theme.AttachTooltip(btn, item.Tooltip, theme.TooltipBottom)
-		}
+		).Label(func() string { return liveItem().Title })
+		theme.AttachTooltip(btn, func() string {
+			if activeFn() {
+				return ""
+			}
+			return liveItem().Tooltip
+		}, theme.TooltipBottom)
 		theme.ApplyPressMotion(btn, reduced)
 
 		consumeGesture := a.bindNavItemGesture(btn, navGestureSpec{
-			Slot: state.SidebarNavSlotTopBar, ItemID: item.ID, Title: item.Title, Horizontal: true,
-			CanDrag: func() bool { return snapMemo.Peek().canDragAny && !item.Locked },
+			Slot: state.SidebarNavSlotTopBar, ItemID: itemID, Title: initItem.Title, Horizontal: true,
+			CanDrag: func() bool { return snapMemo.Peek().canDragAny && !initItem.Locked },
 			Index:   func() int { return idx },
 			IDs:     func() []string { return snapMemo.Peek().visibleIDs },
 			Host:    func() ui.Element { return slot },
@@ -210,7 +219,7 @@ func (a *view) buildTopNavCapsuleItem(
 				}
 				return to
 			},
-			OnRightClick: func(_ ui.Point) { a.openTopNavContextMenu(slot, item.ID, item.Title) },
+			OnRightClick: func(_ ui.Point) { a.openTopNavContextMenu(slot, itemID, ui.Untrack(liveItem).Title) },
 			OnLongPress:  func() { a.openUnifiedNavCustomizer(true) },
 			OnReorder: func(ids []string, from, to int) {
 				if a.Prefs.MoveSidebarTopNav(ids, from, to) {
@@ -226,21 +235,22 @@ func (a *view) buildTopNavCapsuleItem(
 			}
 		})
 
-		// 固定 9px 左边距 + 16px 图标：无论激活与否，首图标中心恒与下方列表图标垂直一线对齐，0px 水平抖动。
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 0, 0, 9), s.Align(s.Center)).Children(func() {
 				ui.Box().Key(itemKey+"-ic-box").Style(
 					s.Width(16), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 					s.TextColor(iconFgAnim.Get),
 				).Children(func() {
-					kit.AnimatedIcon(itemKey+"-ic", item.Icon, 15.5, s.Color{}, func() bool {
+					kit.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
 						return hoveredSig.Get() && !isDragging()
 					}, reduced)
 				})
-				ui.Show(func() bool { return labelWrapMaxW*clamp01(expand.Get()) > 1 }, func() {
+				ui.Show(func() bool { return topNavLabelWrapWidth(liveItem().Title)*clamp01(expand.Get()) > 1 }, func() {
 					ui.Row().Key(itemKey+"-label-wrap").Style(
 						s.Height(topNavItemHeight), s.Padding(0, 10, 0, 5), s.Align(s.Center), s.Overflow(s.Clip),
-						s.Width(func() s.Length { return s.Px(max(float32(0), labelWrapMaxW*clamp01(expand.Get()))) }),
+						s.Width(func() s.Length {
+							return s.Px(max(float32(0), topNavLabelWrapWidth(liveItem().Title)*clamp01(expand.Get())))
+						}),
 						ui.LiveOpacity(func() float32 { return clamp01((clamp01(expand.Get()) - 0.22) / 0.78) }),
 						ui.LivePose(func() s.Transform {
 							ev := clamp01(expand.Get())
@@ -250,7 +260,7 @@ func (a *view) buildTopNavCapsuleItem(
 							return s.Transform{X: -4 * (1 - ev)}
 						}),
 					).Children(func() {
-						ui.Text(item.Title).Style(
+						ui.Text(func() string { return liveItem().Title }).Style(
 							s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(textFgAnim.Get),
 							s.SingleLine(true), s.MinWidth(0),
 						)
@@ -260,72 +270,70 @@ func (a *view) buildTopNavCapsuleItem(
 		})
 		btn.OnClick(func() {
 			if !consumeGesture() {
-				a.activateNavItem(item.ID)
+				a.activateNavItem(itemID)
 			}
 		})
 
-		if item.BadgeCount > 0 {
-			dotColor := p.Danger
-			if !item.BadgeDanger {
-				dotColor = p.Accent
-			}
+		ui.Show(func() bool { return liveItem().BadgeCount > 0 }, func() {
 			ui.Box().Key(itemKey+"-dot").Style(
-				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Width(6), s.Height(6), s.Radius(3),
-				s.Background(dotColor), s.BorderWidth(1), s.BorderColor(p.WindowBg),
+				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Width(6), s.Height(6), s.Radius(3), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					dotColor := cur.Danger
+					if !liveItem().BadgeDanger {
+						dotColor = cur.Accent
+					}
+					return s.Of(s.Background(dotColor), s.BorderColor(cur.WindowBg))
+				}),
 			).IgnoreInput(true)
-		}
+		})
 	})
 
 	ui.Show(func() bool {
 		return canDragFn() && isDragging() && st.TopNavDrag.To == idx && st.TopNavDrag.From < idx
-	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-after-"+item.ID, p.Accent) })
+	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-after-"+itemID, r) })
 }
 
-func (a *view) buildTopNavMoreButton(p theme.Palette, keyPrefix string, snapMemo *ui.Memo[*topNavSnap], reduced bool) {
+func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix string, snapMemo *ui.Memo[*topNavSnap], reduced bool) {
 	st := &a.SessionList.Shortcuts
 	btnKey, radius := keyPrefix+"topnav-more", topNavItemHeight/2
-	activeBg := p.Ink.Alpha(theme.Lerp(0.075, 0.12, p.DarkMix))
 
 	moreState := func() (activeTitle string, badgeSum int, active bool) {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		activeTitle, badgeSum = overflowHasActiveAndBadge(snapMemo.Get().overflow, a.isTopNavItemActive)
 		return activeTitle, badgeSum, activeTitle != "" || st.TopMoreOpen
 	}
-	initTitle := ui.Untrack(func() string {
-		t, _ := overflowHasActiveAndBadge(snapMemo.Peek().overflow, a.isTopNavItemActive)
-		return t
-	})
-	tip := "更多导航入口"
-	if initTitle != "" {
-		tip = "更多导航入口 · 当前：" + initTitle
+	tipFn := func() string {
+		if activeTitle, _, _ := moreState(); activeTitle != "" {
+			return "更多导航入口 · 当前：" + activeTitle
+		}
+		return "更多导航入口"
 	}
 
 	var shell ui.Element
 	shell = ui.Box().Key(btnKey).Style(
 		s.Width(topNavIconWidth), s.Height(topNavItemHeight), s.Radius(radius), s.NoShrink(true),
-		s.Background(func() s.Color {
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			bg := s.Transparent
 			if _, _, act := moreState(); act {
-				return activeBg
+				bg = cur.Ink.Alpha(theme.Lerp(0.075, 0.12, cur.DarkMix))
 			}
-			return s.Transparent
+			return s.Of(s.Background(bg), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
 		}),
-		s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
-		theme.HoverAttr(p.Animating),
 	).Ref(&st.TopMoreHandle)
 
 	shell.Children(func() {
 		btn := ui.ButtonBase().Key(btnKey+"-btn").Group().Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Cursor(s.CursorPointer),
 			s.Justify(s.Center), s.Align(s.Center),
-			s.TextColor(func() s.Color {
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				fg := cur.Icon
 				if _, _, act := moreState(); act {
-					return p.Ink
+					fg = cur.Ink
 				}
-				return p.Icon
+				return s.Of(s.TextColor(fg), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
 			}),
-			s.Hover(s.TextColor(p.Ink)), s.Pressed(s.TextColor(p.Ink)),
 		).Label("更多顶部导航")
-		theme.AttachTooltip(btn, tip, theme.TooltipBottom)
+		theme.AttachTooltip(btn, tipFn, theme.TooltipBottom)
 		theme.ApplyPressMotion(btn, reduced)
 		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}, reduced) })
 		btn.OnPointer(func(ev ui.PointerEvent) {
@@ -340,14 +348,14 @@ func (a *view) buildTopNavMoreButton(p theme.Palette, keyPrefix string, snapMemo
 			return badgeSum > 0 || activeTitle != ""
 		}, func() {
 			ui.Box().Key(btnKey+"-dot").Style(
-				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Width(6), s.Height(6), s.Radius(3),
-				s.Background(func() s.Color {
+				s.Position(s.Absolute), s.Right(5), s.Top(4), s.Width(6), s.Height(6), s.Radius(3), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					col := cur.Accent
 					if _, badgeSum, _ := moreState(); badgeSum > 0 {
-						return p.Danger
+						col = cur.Danger
 					}
-					return p.Accent
+					return s.Of(s.Background(col), s.BorderColor(cur.WindowBg))
 				}),
-				s.BorderWidth(1), s.BorderColor(p.WindowBg),
 			).IgnoreInput(true)
 		})
 	})
@@ -358,7 +366,7 @@ func topNavItemsEqual(a, b []sidebarShortcutItem) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Title != b[i].Title || a[i].BadgeCount != b[i].BadgeCount || a[i].BadgeDanger != b[i].BadgeDanger || a[i].Locked != b[i].Locked {
+		if a[i].ID != b[i].ID || a[i].Title != b[i].Title || a[i].Tooltip != b[i].Tooltip || a[i].BadgeCount != b[i].BadgeCount || a[i].BadgeDanger != b[i].BadgeDanger || a[i].Locked != b[i].Locked {
 			return false
 		}
 	}

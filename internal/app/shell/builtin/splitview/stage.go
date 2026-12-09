@@ -114,7 +114,6 @@ func (p *Plugin) reactiveWindowWidth(fallback float32) float32 {
 
 // BuildStageBody 接管主聊天舞台布局：渲染稳定键控左右双屏、1px 竖线 + 9px 拖拽热区与非焦点纯色压淡蒙层。
 func (p *Plugin) BuildStageBody(
-	pal theme.Palette,
 	width, height float32,
 	renderPane func(req stateplugins.PaneRenderReq),
 ) bool {
@@ -124,9 +123,18 @@ func (p *Plugin) BuildStageBody(
 	p.setRecordedStageW(width)
 	p.syncPanesFromController()
 
+	r := theme.Reader()
+	palRed := theme.ReducedOf(r)
+	reducedFn := func() bool {
+		return palRed() || (p.app != nil && p.app.ReduceMotion())
+	}
+	readMsgs := p.messagesReader()
+	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
+	lineFloatCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
+
 	rev := p.ensureRev()
 	stageBox := ui.Box().Key("split-stage").Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.Background(pal.Shell),
+		s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.Background(shellCol),
 	)
 	stageSize := stageBox.Size()
 	layMemo := ui.NewMemoFunc(func() splitdomain.Layout {
@@ -139,9 +147,6 @@ func (p *Plugin) BuildStageBody(
 		p.setRecordedStageW(w)
 		return p.ctrl.ComputeLayout(p.app.CurrentID, ww, w)
 	}, layoutEqual)
-
-	m := p.messages()
-	reduced := p.app.ReduceMotion()
 
 	showLeft := ui.NewMemo(func() bool {
 		_, ok := slotForSide(layMemo.Get(), splitdomain.SideLeft)
@@ -160,36 +165,36 @@ func (p *Plugin) BuildStageBody(
 			s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch),
 		).Children(func() {
 			ui.Show(showLeft, func() {
-				p.buildSplitPane(pal, m, splitdomain.SideLeft, layMemo, height, reduced, renderPane)
+				p.buildSplitPane(r, readMsgs, splitdomain.SideLeft, layMemo, height, reducedFn, renderPane)
 			})
 			ui.Show(showSplit, func() {
 				ui.Box().Key("split-divider-line").Style(
-					s.Width(splitdomain.DividerWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(pal.LineFloat),
+					s.Width(splitdomain.DividerWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(lineFloatCol),
 				)
 			})
 			ui.Show(showRight, func() {
-				p.buildSplitPane(pal, m, splitdomain.SideRight, layMemo, height, reduced, renderPane)
+				p.buildSplitPane(r, readMsgs, splitdomain.SideRight, layMemo, height, reducedFn, renderPane)
 			})
 		})
 		ui.Show(showSplit, func() {
-			p.buildDividerHitZone(pal, m, layMemo, func() float32 {
+			p.buildDividerHitZone(r, readMsgs, layMemo, func() float32 {
 				if w := ui.Untrack(stageSize.Get).Width; w > 0 {
 					return w
 				}
 				return width
-			}, reduced)
+			}, reducedFn)
 		})
 	})
 	return true
 }
 
 func (p *Plugin) buildSplitPane(
-	pal theme.Palette,
-	m locales.Messages,
+	r ui.Reader[theme.Palette],
+	readMsgs func() locales.Messages,
 	side splitdomain.Side,
 	layMemo *ui.Memo[splitdomain.Layout],
 	totalH float32,
-	reduced bool,
+	reducedFn func() bool,
 	renderPane func(req stateplugins.PaneRenderReq),
 ) {
 	slotMemo := ui.NewMemo(func() splitdomain.PaneSlot {
@@ -209,7 +214,11 @@ func (p *Plugin) buildSplitPane(
 	paneID := sideToPaneID(side)
 
 	var paneAttrs []s.Attr
-	paneAttrs = append(paneAttrs, s.Height(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip))
+	paneAttrs = append(paneAttrs,
+		s.Height(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Overflow(s.Clip),
+	)
 	if side == splitdomain.SideLeft {
 		paneAttrs = append(paneAttrs,
 			s.Width(func() s.Length {
@@ -241,7 +250,7 @@ func (p *Plugin) buildSplitPane(
 	}, ui.Animation{
 		Duration: anim.PlumeDurationBase,
 		Ease:     anim.EasePlumeOut,
-	}, func() bool { return reduced })
+	}, reducedFn)
 
 	inCardHeaderH := float32(0)
 	if runtime.GOOS != "darwin" {
@@ -273,7 +282,7 @@ func (p *Plugin) buildSplitPane(
 				Height:    bodyH,
 				HeaderSlot: stateplugins.StageHeaderSlot{
 					ShowClose: initLay.SplitRendered,
-					CloseTip:  m.SplitClosePane(),
+					CloseTip:  ui.Untrack(readMsgs).SplitClosePane(),
 					OnClose: func() {
 						p.CloseScreen(ui.Untrack(slotMemo.Get).SessionID)
 					},
@@ -291,7 +300,7 @@ func (p *Plugin) buildSplitPane(
 					if a <= 0.002 {
 						return s.Transparent
 					}
-					return pal.Shell.Alpha(a)
+					return r.Get().Shell.Alpha(a)
 				}),
 			).IgnoreInput(true).AccessHidden(true)
 		})

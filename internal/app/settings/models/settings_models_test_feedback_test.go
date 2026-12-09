@@ -122,8 +122,8 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, p, m)
-		BuildSettingsModelsOverlays(a, host, p)
+		BuildModelsPage(a, host, m)
+		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -265,8 +265,8 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, p, m)
-		BuildSettingsModelsOverlays(a, host, p)
+		BuildModelsPage(a, host, m)
+		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
 

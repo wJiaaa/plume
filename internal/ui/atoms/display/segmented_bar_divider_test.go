@@ -21,7 +21,7 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12), style.Gap(10)).Children(func() {
-			SegmentedBar(p, SegmentedBarSpec{
+			SegmentedBar(SegmentedBarSpec{
 				Key:   "ctx-seg",
 				Total: 100,
 				Segments: []BarSegment{
@@ -30,7 +30,7 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 					{Key: "msg", Value: 25, Color: p.Chart3},
 				},
 			})
-			DividerRow(p, DividerRowSpec{
+			DividerRow(DividerRowSpec{
 				Key:    "div-cmp",
 				Text:   "上下文已压缩：20 条整理为 6 条",
 				Detail: "自动压缩完成",
@@ -70,7 +70,7 @@ func TestSegmentedBarClampedTinySegmentsNeverOverflow100Pct(t *testing.T) {
 	}
 	tester := ui.NewTester(func() {
 		ui.Box().Style(style.Width(200), style.Height(20)).Children(func() {
-			SegmentedBar(p, SegmentedBarSpec{
+			SegmentedBar(SegmentedBarSpec{
 				Key:      "ctx-overflow-guard",
 				Height:   6,
 				Gap:      1.5,

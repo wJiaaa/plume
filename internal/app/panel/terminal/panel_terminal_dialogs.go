@@ -16,32 +16,38 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[uint64], p theme.Palette) {
+func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[uint64]) {
 	if tab == nil || tab.Term == nil {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
+	c := ui.Current()
+	pal := theme.Reader()
+	m := locales.In(c.Locale())
 	querySig := ui.NewSignal(tab.SearchQuery)
 	tab.SearchFocusPending = false
 
+	watchFirst := true
 	ui.Watch(panelRev.Get, func(_, _ uint64) {
+		if watchFirst {
+			watchFirst = false
+			return
+		}
 		if tab.SearchQuery != querySig.Peek() {
 			querySig.Set(tab.SearchQuery)
 		}
 		if tab.SearchFocusPending {
 			tab.SearchFocusPending = false
-			if tab.SearchHandle.Valid() {
-				tab.SearchHandle.Focus()
-			}
+			a.focusElementDeferred(&tab.SearchHandle)
 		}
 	})
 
 	ui.Row().Key(fmt.Sprintf("term-search-%d", tab.Id)).Style(
 		s.NoShrink(true), s.Width(s.Fill),
-		s.Padding(6, 10), s.Gap(6), s.Align(s.Center),
-		s.Background(p.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+		s.Padding(6, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		box, _ := form.TextField(p, form.TextFieldSpec{
+		box, _ := form.TextField(form.TextFieldSpec{
 			InputKey:    fmt.Sprintf("term-search-inp-%d", tab.Id),
 			Value:       querySig,
 			Ref:         &tab.SearchHandle,
@@ -86,52 +92,55 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 				_ = panelRev.Get()
 				st := tab.SearchStatus
 				return fmt.Sprintf("%d / %d", st.Selected, st.Total)
-			}).Style(s.FontSize(11.5), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+			}).Style(
+				s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			)
 		})
 
-		kit.IconButton(p, kit.IconButtonSpec{
+		kit.IconButton(kit.IconButtonSpec{
 			Key:      fmt.Sprintf("term-search-prev-%d", tab.Id),
 			Icon:     icons.ChevronUp,
 			Label:    m.PanelTerminalSearchPrev(),
 			Tooltip:  m.PanelTerminalSearchPrev(),
 			Size:     24,
 			IconSize: 13,
-			Radius:   p.RSM,
+			Radius:   pal.Peek().RSM,
 			OnClick: func() {
 				if tab.Term != nil {
 					tab.Term.SearchPrevious()
 				}
 			},
 		})
-		kit.IconButton(p, kit.IconButtonSpec{
+		kit.IconButton(kit.IconButtonSpec{
 			Key:      fmt.Sprintf("term-search-next-%d", tab.Id),
 			Icon:     icons.ChevronDown,
 			Label:    m.PanelTerminalSearchNext(),
 			Tooltip:  m.PanelTerminalSearchNext(),
 			Size:     24,
 			IconSize: 13,
-			Radius:   p.RSM,
+			Radius:   pal.Peek().RSM,
 			OnClick: func() {
 				if tab.Term != nil {
 					tab.Term.SearchNext()
 				}
 			},
 		})
-		kit.IconButton(p, kit.IconButtonSpec{
+		kit.IconButton(kit.IconButtonSpec{
 			Key:      fmt.Sprintf("term-search-close-%d", tab.Id),
 			Icon:     icons.Close,
 			Label:    m.PanelTerminalSearchClose(),
 			Tooltip:  m.PanelTerminalSearchClose(),
 			Size:     24,
 			IconSize: 13,
-			Radius:   p.RSM,
+			Radius:   pal.Peek().RSM,
 			OnClick:  func() { a.closeTerminalSearch(tab) },
 		})
 	})
 }
 
-func (a *view) buildTerminalCloseConfirmDialog(p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildTerminalCloseConfirmDialog() {
+	c := ui.Current()
 	overlayRev := a.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
@@ -142,7 +151,8 @@ func (a *view) buildTerminalCloseConfirmDialog(p theme.Palette) {
 		if st == nil {
 			return
 		}
-		kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+		m := locales.In(c.Locale())
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "term-close-backdrop",
 			DialogKey:    "term-close-dialog",
 			Width:        400,
@@ -222,8 +232,9 @@ func (a *view) commitTerminalRename() {
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
 }
 
-func (a *view) buildTerminalRenameDialog(p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildTerminalRenameDialog() {
+	c := ui.Current()
+	pal := theme.Reader()
 	overlayRev := a.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
@@ -234,6 +245,7 @@ func (a *view) buildTerminalRenameDialog(p theme.Palette) {
 		if st == nil {
 			return
 		}
+		m := locales.In(c.Locale())
 		draftSig := ui.NewSignal(st.Draft)
 		st.FocusPending = false
 
@@ -242,7 +254,7 @@ func (a *view) buildTerminalRenameDialog(p theme.Palette) {
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 
-		kit.ModalDialog(p, kit.ModalDialogSpec{
+		kit.ModalDialog(kit.ModalDialogSpec{
 			BackdropKey: "term-ren-backdrop",
 			DialogKey:   "term-ren-dialog",
 			Label:       m.TerminalRenameTitle(),
@@ -251,8 +263,13 @@ func (a *view) buildTerminalRenameDialog(p theme.Palette) {
 			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
-					ui.Text(m.TerminalRenameTitle()).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-					box, _ := form.TextField(p, form.TextFieldSpec{
+					ui.Text(func() string {
+						return locales.In(c.Locale()).TerminalRenameTitle()
+					}).Style(
+						s.FontSize(14), s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					box, _ := form.TextField(form.TextFieldSpec{
 						BoxKey:      "term-ren-box",
 						InputKey:    "term-ren-input",
 						Value:       draftSig,
@@ -278,8 +295,8 @@ func (a *view) buildTerminalRenameDialog(p theme.Palette) {
 					})
 					box.Style(s.Width(s.Fill))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-						kit.DialogActionButton("term-ren-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, closeDialog)
-						kit.DialogActionButton("term-ren-save", m.ProjectEditSave(), kit.DialogTonePrimary, false, p, a.commitTerminalRename)
+						kit.DialogActionButton("term-ren-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, closeDialog)
+						kit.DialogActionButton("term-ren-save", m.ProjectEditSave(), kit.DialogTonePrimary, false, a.commitTerminalRename)
 					})
 				})
 			},

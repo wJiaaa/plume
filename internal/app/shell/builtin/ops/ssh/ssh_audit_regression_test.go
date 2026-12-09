@@ -276,7 +276,7 @@ func TestSFTPRenameTraversalGuardCancelChainAndTofuNoOverwrite(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		plug.buildTofuModal(pal, locales.In("zh-Hans"))
+		plug.buildTofuModal(locales.In("zh-Hans"))
 	}, 900, 600)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -450,7 +450,7 @@ func TestConnectHostAsyncClosesSessionWhenDeactivatedBeforeUIApply(t *testing.T)
 		t.Fatal(err)
 	}
 
-	plug.connectHostAsync(pub.ID, theme.Compute(false, theme.AccentBlue, 0.6))
+	plug.connectHostAsync(pub.ID)
 	<-enteredUI
 	// 模拟连接刚刚建立准备上屏瞬间插件被停用。
 	if err := plug.Deactivate(context.Background()); err != nil {
@@ -545,7 +545,7 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		plug.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+		plug.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
 	}, 1280, 760)
 	tester.Frame()
 	assertCleanSSHSignals(t, tester)

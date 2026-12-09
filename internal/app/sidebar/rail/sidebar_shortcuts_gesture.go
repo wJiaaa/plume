@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -39,13 +40,19 @@ func (a *view) toggleDebouncedOverlay(open *bool, closedAt *time.Time, onOpen fu
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
+func resetShortcutDrag(sd *state.SidebarShortcutDragState) {
+	dragY := sd.DragY
+	*sd = state.SidebarShortcutDragState{DragY: dragY}
+}
+
 // openUnifiedNavCustomizer 打开统一「自定义侧栏导航」管理浮层，关闭浮层即自动保存，绝不进入挤走图标或闪现 × 的残余编辑态。
 func (a *view) openUnifiedNavCustomizer(anchorTop bool) {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
 	st := &a.SessionList.Shortcuts
 	st.EditMode, st.TopNavEditMode = false, false
-	st.Drag, st.TopNavDrag = state.SidebarShortcutDragState{}, state.SidebarShortcutDragState{}
+	resetShortcutDrag(&st.Drag)
+	resetShortcutDrag(&st.TopNavDrag)
 	st.TopNavPickerOpen = anchorTop
 	st.PickerOpen = !anchorTop
 	st.TopNavPickerClosedAt, st.PickerClosedAt = time.Time{}, time.Time{}
@@ -107,18 +114,14 @@ func (a *view) moveNavItemToOtherSlot(id string, fromTop bool) {
 }
 
 func (a *view) toggleTopNavMore() {
-	st := &a.SessionList.Shortcuts
-	a.toggleDebouncedOverlay(&st.TopMoreOpen, &st.TopMoreClosedAt, nil)
+	a.toggleDebouncedOverlay(&a.SessionList.Shortcuts.TopMoreOpen, &a.SessionList.Shortcuts.TopMoreClosedAt, nil)
 }
-
 func (a *view) toggleListMore() {
-	st := &a.SessionList.Shortcuts
-	a.toggleDebouncedOverlay(&st.ListMoreOpen, &st.ListMoreClosedAt, nil)
+	a.toggleDebouncedOverlay(&a.SessionList.Shortcuts.ListMoreOpen, &a.SessionList.Shortcuts.ListMoreClosedAt, nil)
 }
 
 func (a *view) openTopNavContextMenu(slotEl ui.Element, itemID, itemTitle string) {
 	b := slotEl.Bounds()
-	// 紧贴顶部导航图标正下方底边展开，绝不压住图标本身。
 	a.openNavContextMenuAt(state.SidebarNavSlotTopBar, ui.Point{X: b.X, Y: b.Y + b.H + 4}, itemID, itemTitle)
 }
 
@@ -129,10 +132,27 @@ func (a *view) openShortcutContextMenuAt(pt ui.Point, itemID, itemTitle string) 
 func (a *view) openNavContextMenuAt(slot string, pt ui.Point, itemID, itemTitle string) {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
-	a.SessionList.Shortcuts.ContextMenu = &state.SidebarShortcutMenuState{
-		ItemID: itemID, ItemTitle: itemTitle, Slot: slot, Point: pt,
-	}
+	a.SessionList.Shortcuts.ContextMenu = &state.SidebarShortcutMenuState{ItemID: itemID, ItemTitle: itemTitle, Slot: slot, Point: pt}
 	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func computeHorizontalDropFromEls(ids []string, els map[string]ui.Element, fallback map[string]ui.Rect, from int, pointerX float32) int {
+	if len(ids) == 0 {
+		return from
+	}
+	rects := make(map[string]ui.Rect, len(ids))
+	for _, id := range ids {
+		if el, ok := els[id]; ok && el.Valid() {
+			if b := el.Bounds(); b.W > 0 {
+				rects[id] = b
+				continue
+			}
+		}
+		if r, ok := fallback[id]; ok && r.W > 0 {
+			rects[id] = r
+		}
+	}
+	return kit.ComputeHorizontalDropTargetIndex(ids, rects, "", from, pointerX)
 }
 
 type navGestureSpec struct {
@@ -151,8 +171,7 @@ type navGestureSpec struct {
 }
 
 // bindNavItemGesture 在 MyGo 1.0 OnPointer 事件流上统一仲裁三态手势：
-// 短按切页、按住移动拖拽排序（不销毁节点、零指针捕获丢失）、按住不动 420ms 蓄力进编辑态，
-// 并在松手、取消与组件卸载全路径清态，0px 原地单击绝不误抑点击。
+// 依托 TopNavEls / ItemEls 活体元素 Bounds 计算排序落点并经 DragY 信号跟踪，零 Draw 缓存写入。
 func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeSuppressed func() bool) {
 	c := ui.Current()
 	st := &a.SessionList.Shortcuts
@@ -161,18 +180,6 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 			return &st.TopNavDrag
 		}
 		return &st.Drag
-	}
-	rectsMap := func() map[string]ui.Rect {
-		if spec.Horizontal {
-			if st.TopNavRects == nil {
-				st.TopNavRects = map[string]ui.Rect{}
-			}
-			return st.TopNavRects
-		}
-		if st.ItemRects == nil {
-			st.ItemRects = map[string]ui.Rect{}
-		}
-		return st.ItemRects
 	}
 
 	var (
@@ -213,25 +220,22 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 		}
 	}
 	clearDragState := func(notify bool) {
-		sd := dragPtr()
-		if sd.Active && sd.ItemID == spec.ItemID {
+		if sd := dragPtr(); sd.Active && sd.ItemID == spec.ItemID {
 			wasStarted := sd.Started
-			*sd = state.SidebarShortcutDragState{}
+			resetShortcutDrag(sd)
 			if notify && wasStarted {
 				a.Signals.Notify(kit.DomainOverlays)
 			}
 		}
 	}
 	isHoldingSame := func(since time.Time) bool {
-		return pressing && st.LongPressID == spec.ItemID && st.LongPressSlot == spec.Slot &&
-			st.LongPressSince.Equal(since) && !st.LongPressFired
+		return pressing && st.LongPressID == spec.ItemID && st.LongPressSlot == spec.Slot && st.LongPressSince.Equal(since) && !st.LongPressFired
 	}
 	setCharge := func(elapsed time.Duration) {
 		if spec.Charge == nil || elapsed < shortcutLongPressVisualAt {
 			return
 		}
-		prog := min(float32(1), float32(elapsed-shortcutLongPressVisualAt)/float32(shortcutLongPressDuration-shortcutLongPressVisualAt))
-		spec.Charge.Set(max(float32(0), prog))
+		spec.Charge.Set(max(float32(0), min(float32(1), float32(elapsed-shortcutLongPressVisualAt)/float32(shortcutLongPressDuration-shortcutLongPressVisualAt))))
 		repaintHost()
 	}
 	fireLongPress := func(since time.Time) {
@@ -240,7 +244,7 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 		}
 		stopLongPressTimers()
 		st.LongPressFired, suppressClick = true, true
-		*dragPtr() = state.SidebarShortcutDragState{}
+		resetShortcutDrag(dragPtr())
 		if spec.OnLongPress != nil {
 			spec.OnLongPress()
 		}
@@ -295,11 +299,6 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 			})
 
 			if spec.CanDrag != nil && spec.CanDrag() {
-				if spec.Host != nil {
-					if h := spec.Host(); h != (ui.Element{}) {
-						rectsMap()[spec.ItemID] = h.Bounds()
-					}
-				}
 				idx, ids := 0, []string(nil)
 				if spec.Index != nil {
 					idx = spec.Index()
@@ -307,9 +306,11 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 				if spec.IDs != nil {
 					ids = spec.IDs()
 				}
-				*dragPtr() = state.SidebarShortcutDragState{
+				sd := dragPtr()
+				dragY := sidebarsess.EnsureDragY(&sd.DragY, ev.Window.Y)
+				*sd = state.SidebarShortcutDragState{
 					Active: true, ItemID: spec.ItemID, Title: spec.Title, From: idx, To: idx,
-					StartX: ev.Window.X, StartY: ev.Window.Y, PointerX: ev.Window.X, PointerY: ev.Window.Y, IDs: ids,
+					StartX: ev.Window.X, StartY: ev.Window.Y, PointerX: ev.Window.X, PointerY: ev.Window.Y, IDs: ids, DragY: dragY,
 				}
 			}
 
@@ -321,19 +322,24 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 			sd := dragPtr()
 			if sd.Active && sd.ItemID == spec.ItemID {
 				sd.DeltaX, sd.DeltaY, sd.PointerX, sd.PointerY = dx, dy, ev.Window.X, ev.Window.Y
+				dragY := sidebarsess.EnsureDragY(&sd.DragY, ev.Window.Y)
 				axisDelta := dy
 				if spec.Horizontal {
 					axisDelta = dx
 				}
 				if !sd.Started && float32(math.Abs(float64(axisDelta))) >= state.SidebarDragThreshold {
 					sd.Started = true
+					dragY.Set(ev.Window.Y)
 					clearLongPressState()
 					a.Signals.Notify(kit.DomainOverlays)
 				}
 				if sd.Started {
-					to := kit.ComputeDropTargetIndex(sd.IDs, rectsMap(), "", sd.From, sd.PointerY)
+					dragY.Set(ev.Window.Y)
+					var to int
 					if spec.Horizontal {
-						to = kit.ComputeHorizontalDropTargetIndex(sd.IDs, rectsMap(), "", sd.From, sd.PointerX)
+						to = computeHorizontalDropFromEls(sd.IDs, st.TopNavEls, st.TopNavRects, sd.From, sd.PointerX)
+					} else {
+						to = sidebarsess.ComputeDropTargetFromEls(sd.IDs, st.ItemEls, st.ItemRects, "", sd.From, sd.PointerY)
 					}
 					if spec.ClampDropTo != nil {
 						to = spec.ClampDropTo(sd.IDs, to)
@@ -361,7 +367,7 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 			sd := dragPtr()
 			if sd.Active && sd.ItemID == spec.ItemID {
 				snap := *sd
-				*sd = state.SidebarShortcutDragState{}
+				resetShortcutDrag(sd)
 				if snap.Started {
 					suppressClick = true
 					if snap.From != snap.To && spec.OnReorder != nil {

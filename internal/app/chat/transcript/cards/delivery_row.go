@@ -13,8 +13,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -42,7 +40,7 @@ type DeliveryRowSpec struct {
 
 // TryBuildPluginToolCard 查询已启用 ChatCardContributor 是否声明接管目标工具调用卡片；
 // 命中时交由插件自绘并返回 true，未命中返回 false 由宿主回落默认工具组渲染。
-func TryBuildPluginToolCard(a *state.App, p theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) bool {
+func TryBuildPluginToolCard(a *state.App, m locales.Messages, req stateplugins.ToolCardReq) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return false
 	}
@@ -50,13 +48,13 @@ func TryBuildPluginToolCard(a *state.App, p theme.Palette, m locales.Messages, r
 	if cc == nil {
 		return false
 	}
-	cc.BuildToolCard(p, m, req)
+	cc.BuildToolCard(m, req)
 	return true
 }
 
 // BuildDeliveryRow 渲染关联会话投递/汇报行：优先委托匹配的 ChatCardContributor 自绘，
 // 未命中插件时回落为对齐 Electron DefaultDelivery 的无框过程行与右侧跳转按钮。
-func BuildDeliveryRow(a *state.App, h *Host, p theme.Palette, m locales.Messages, spec DeliveryRowSpec) {
+func BuildDeliveryRow(a *state.App, h *Host, m locales.Messages, spec DeliveryRowSpec) {
 	summary := strings.TrimSpace(spec.Summary)
 	if summary == "" {
 		summary = strings.TrimSpace(spec.Title)
@@ -78,17 +76,14 @@ func BuildDeliveryRow(a *state.App, h *Host, p theme.Palette, m locales.Messages
 	render := func() {
 		if a != nil && a.RT != nil && a.RT.Plugins != nil {
 			if cc := a.RT.Plugins.FindDeliveryRowContributor(req); cc != nil {
-				cc.BuildDeliveryRow(p, m, req)
+				cc.BuildDeliveryRow(m, req)
 				return
 			}
 		}
-		buildFallbackDeliveryRow(a, h.orEmpty(), p, spec)
+		buildFallbackDeliveryRow(a, h.orEmpty(), spec)
 	}
 	if a != nil {
-		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainPlugins)
-			render()
-		})
+		ui.DynamicOn(func() uint64 { return a.Signals.Watch(kit.DomainPlugins) }, func(uint64) { render() })
 		return
 	}
 	render()
@@ -128,11 +123,21 @@ func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
 	return targetID
 }
 
-func buildFallbackDeliveryRow(a *state.App, h *Host, p theme.Palette, spec DeliveryRowSpec) {
-	en := isEnglishUI()
-	title, fromPrefix, openTip := resolveDeliveryTitle(a, spec), "来自关联会话", "打开关联会话"
-	if en {
-		fromPrefix, openTip = "From linked session", "Open linked session"
+func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
+	c, pal := ui.Current(), theme.Reader()
+	readRed := reducedReader(a, pal, spec.Reduced)
+	title := resolveDeliveryTitle(a, spec)
+	fromPrefixFn := func() string {
+		if isEnglishCtx(c) {
+			return "From linked session"
+		}
+		return "来自关联会话"
+	}
+	openTipFn := func() string {
+		if isEnglishCtx(c) {
+			return "Open linked session"
+		}
+		return "打开关联会话"
 	}
 	targetID := strings.TrimSpace(spec.SourceSession)
 	if targetID == "" {
@@ -149,26 +154,28 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, p theme.Palette, spec Deliv
 		rowKey = "delivery-row-" + spec.SessionID + "-" + targetID + "-" + spec.ToolCallID
 	}
 	bodyText := strings.TrimSpace(spec.Body)
-	hasBody, reduced := bodyText != "", spec.Reduced || p.Reduced
-	outcomeText, failed := deliveryOutcomeLabel(spec.Status, en)
-	ariaLabel := title
-	if targetID != "" {
-		ariaLabel = fromPrefix
-		if title != "" {
-			ariaLabel = fromPrefix + " " + title
+	hasBody := bodyText != ""
+	_, failed := deliveryOutcomeLabel(spec.Status, false)
+	outcomeTextFn := func() string { lbl, _ := deliveryOutcomeLabel(spec.Status, isEnglishCtx(c)); return lbl }
+	ariaLabelFn := func() string {
+		if targetID != "" {
+			pf := fromPrefixFn()
+			if title != "" {
+				return pf + " " + title
+			}
+			return pf
 		}
+		return title
 	}
 
-	openSig := ui.NewSignal(spec.DefaultOpen)
-	hotSig := ui.NewSignal(false)
-	palSig := ui.NewSignal(p)
-	fgAnim := anim.ChevronHoverColor(palSig, hotSig, func(pal theme.Palette) s.Color { return pal.InkFaint }, func(pal theme.Palette) s.Color { return pal.InkMuted })
+	openSig, hotSig := ui.NewSignal(spec.DefaultOpen), ui.NewSignal(false)
+	fgAnim := anim.ChevronHoverColor(pal, hotSig, func(cur theme.Palette) s.Color { return cur.InkFaint }, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	chevDeg := anim.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 90
 		}
 		return 0
-	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut}, func() bool { return reduced })
+	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut}, readRed)
 
 	leadIcon := icons.Inbox
 	if failed {
@@ -182,14 +189,14 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, p theme.Palette, spec Deliv
 			s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Align(s.Center), s.Gap(4),
 		).Children(func() {
 			attrs := []s.Attr{
-				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24),
-				s.Padding(0), s.Radius(p.RSM), s.Align(s.Center), theme.HoverAttr(p.Animating),
+				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Padding(0), s.Align(s.Center),
+				theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
 			}
 			if hasBody {
 				attrs = append(attrs, s.Cursor(s.CursorPointer))
 			}
 			toggle := ui.ButtonBase().Key(rowKey + "-toggle").Style(attrs...).
-				Label(ariaLabel).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
+				Label(ariaLabelFn).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
 			if hasBody {
 				var hovered, focused bool
 				syncHot := func() { hotSig.Set(hovered || focused) }
@@ -202,19 +209,20 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, p theme.Palette, spec Deliv
 				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MaxWidth(s.Percent(100))).Children(func() {
 					leadColAttr := s.TextColor(fgAnim.Get)
 					if failed {
-						leadColAttr = s.TextColor(p.Danger)
+						leadColAttr = s.TextColor(palDanger(pal))
 					}
 					ui.Icon(leadIcon).Style(s.Width(13), s.Height(13), leadColAttr, s.Shrink(0))
 					if targetID != "" {
 						ui.RichText(func() {
 							ui.Spans(func() []ui.Span {
-								prefixCol := p.InkMuted
+								cur := pal.Get()
+								prefixCol := cur.InkMuted
 								if openSig.Get() {
-									prefixCol = p.Ink
+									prefixCol = cur.Ink
 								}
-								spans := []ui.Span{{Text: fromPrefix, Style: s.Of(s.FontSize(13), s.TextColor(prefixCol))}}
+								spans := []ui.Span{{Text: fromPrefixFn(), Style: s.Of(s.FontSize(13), s.TextColor(prefixCol))}}
 								if title != "" {
-									spans = append(spans, ui.Span{Text: " " + title, Style: s.Of(s.FontSize(13), s.TextColor(p.Ink))})
+									spans = append(spans, ui.Span{Text: " " + title, Style: s.Of(s.FontSize(13), s.TextColor(cur.Ink))})
 								}
 								return spans
 							})
@@ -224,12 +232,12 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, p theme.Palette, spec Deliv
 							s.FontSize(13), s.TextColor(fgAnim.Get), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 						)
 					}
-					if outcomeText != "" {
+					if outcomeTextFn() != "" {
 						outColAttr := s.TextColor(fgAnim.Get)
 						if failed {
-							outColAttr = s.TextColor(p.Danger)
+							outColAttr = s.TextColor(palDanger(pal))
 						}
-						ui.Text(outcomeText).Style(
+						ui.Text(outcomeTextFn).Style(
 							s.FontSize(13), outColAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.Shrink(0),
 						)
 					}
@@ -244,35 +252,29 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, p theme.Palette, spec Deliv
 			})
 
 			if onJump != nil {
-				action.IconButton(p, action.IconSpec{
-					Key:        rowKey + "-jump",
-					Icon:       icons.ArrowUpRight,
-					Label:      openTip,
-					Tooltip:    openTip,
-					Size:       20,
-					IconSize:   12,
-					Radius:     p.RSM,
-					ShrinkZero: true,
-					OnClick:    onJump,
+				curP := pal.Peek()
+				kit.IconButton(kit.IconButtonSpec{
+					Key: rowKey + "-jump", Icon: icons.ArrowUpRight, LabelFunc: openTipFn, TooltipFunc: openTipFn,
+					Size: 20, IconSize: 12, Radius: curP.RSM, OnClick: onJump,
 				})
 			}
 		})
 
 		if hasBody {
-			display.Collapse(rowKey+"-body", openSig, reduced, func() {
+			anim.PlumeCollapseDynamic(rowKey+"-body", openSig, readRed, func() {
 				ui.Box().Key(rowKey+"-body-inner").Style(
 					s.Width(s.Fill), s.Margin(6, 0, 0, 0),
-					s.BorderWidth(0, 0, 0, 2), s.BorderColor(p.Line), s.Padding(0, 0, 0, 12),
+					s.BorderWidth(0, 0, 0, 2), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })), s.Padding(0, 0, 0, 12),
 				).Children(func() {
 					if h.BuildMarkdown != nil {
 						docDir := ""
 						if a != nil {
 							docDir = a.SessionCWD(spec.SessionID)
 						}
-						h.BuildMarkdown(rowKey+"-md", bodyText, docDir, p)
+						h.BuildMarkdown(rowKey+"-md", bodyText, docDir)
 						return
 					}
-					ui.Text(bodyText).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(p.InkMuted)).Selectable()
+					ui.Text(bodyText).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(palMuted(pal))).Selectable()
 				})
 			})
 		}

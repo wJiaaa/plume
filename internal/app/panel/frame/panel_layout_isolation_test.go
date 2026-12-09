@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestGitPanelCatalogShortcutAlignedToR(t *testing.T) {
@@ -154,7 +155,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(640), s.Height(680)).Children(func() {
-				BuildSingleStackedLayout(a, h, p, 680, 1, false, func() {
+				BuildSingleStackedLayout(a, h, 680, 1, false, func() {
 					chatBox = ui.Box().Key("test-chat-body").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 						ui.Text("CHAT-TOP-BODY").Style(s.FontSize(14), s.TextColor(p.Ink))
 					})
@@ -168,7 +169,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	tester.Frame()
 
 	chatRect := chatBox.Bounds()
-	panelRect := a.Panels.PanelRect
+	panelRect := a.Panels.PanelHandle.Bounds()
 	if !tester.HasText("CHAT-TOP-BODY") {
 		t.Fatal("上下排上半部应渲染对话区内容")
 	}
@@ -225,7 +226,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(640), s.Height(680)).Children(func() {
-				BuildMainStageLayout(a, h, p, MainStageLayout{
+				BuildMainStageLayout(a, h, MainStageLayout{
 					StageH:        func() float32 { return 680 },
 					PanelProgress: progressSig.Get,
 					MaxProgress:   func() float32 { return 0 },
@@ -294,9 +295,10 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	if a.Panels.PanelLastBodyW != 0 {
 		t.Fatalf("进入上下排模式后应清零历史横排 PanelLastBodyW，实际=%v", a.Panels.PanelLastBodyW)
 	}
-	openH := a.Panels.PanelRect.H
+	openRect := a.Panels.PanelHandle.Bounds()
+	openH := openRect.H
 	if openH < 200 {
-		t.Fatalf("展开后底部面板应具正常高度：panel=%+v", a.Panels.PanelRect)
+		t.Fatalf("展开后底部面板应具正常高度：panel=%+v", openRect)
 	}
 
 	// 关闭动画中段（PanelOpen=false, progress=0.5）：仍在底部渲染且高度约减半，输入框焦点保持。
@@ -308,16 +310,17 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	if !isElementFocused(inputH) {
 		t.Fatal("关闭底部面板途中输入框不应丢失焦点")
 	}
-	if a.Panels.PanelRect.H <= 10 || a.Panels.PanelRect.H >= openH-20 {
-		t.Fatalf("关闭中段面板高度应在 0 与展开高度之间平滑缩小：mid=%v open=%v", a.Panels.PanelRect.H, openH)
+	midRect := a.Panels.PanelHandle.Bounds()
+	if midRect.H <= 10 || midRect.H >= openH-20 {
+		t.Fatalf("关闭中段面板高度应在 0 与展开高度之间平滑缩小：mid=%v open=%v", midRect.H, openH)
 	}
 
-	// 关闭落位（progress=0）：清空 PanelRect，首帧不重挂载。
+	// 关闭落位（progress=0）：底部面板卸载（句柄失效或高度归零），首帧不重挂载。
 	progressSig.Set(0)
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	tester.Frame()
-	if a.Panels.PanelRect.H != 0 || a.Panels.PanelRect.W != 0 {
-		t.Fatalf("关闭落位后应清空 PanelRect，实际=%+v", a.Panels.PanelRect)
+	if a.Panels.PanelHandle.Valid() && a.Panels.PanelHandle.Bounds().H > 0 {
+		t.Fatalf("关闭落位后底部面板应已卸载或高度归零，实际=%+v", a.Panels.PanelHandle.Bounds())
 	}
 	if !isElementFocused(inputH) || chipPixelDiff() < 40 {
 		t.Fatalf("关闭落位后对话区不应重挂载：focused=%v chipDiff=%d", isElementFocused(inputH), chipPixelDiff())
@@ -407,9 +410,10 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 
 		localeReady := ui.NewSignal(false)
 		tester := ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
 			ui.Show(localeReady, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-					BuildPanel(a, h, p, 360, 1, 0, true, false, 10)
+					BuildPanel(a, h, 360, 1, 0, true, false, 10)
 				})
 			})
 		}, 360, 620)

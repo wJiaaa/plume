@@ -121,8 +121,9 @@ func computeStackedStageSnap(a *state.App, cfg MainStageLayout) stackedStageSnap
 
 // BuildMainStageLayout 在主卡片内维护稳定的「对话舞台 + 可选底部堆叠面板」槽位树：
 // 无论横排与上下排切换、面板开合还是窄窗竖向全屏展开/折叠，chatContent 始终留在同一父节点路径下，避免重挂载导致入场动效重播或输入框丢焦。
-func BuildMainStageLayout(a *state.App, h *Host, p theme.Palette, cfg MainStageLayout, chatContent func()) {
+func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatContent func()) {
 	v := &view{App: a, host: h.orEmpty()}
+	pal := theme.Reader()
 	snapMemo := ui.NewMemo(func() stackedStageSnap {
 		return computeStackedStageSnap(a, cfg)
 	})
@@ -132,9 +133,6 @@ func BuildMainStageLayout(a *state.App, h *Host, p theme.Palette, cfg MainStageL
 		if snap.stacked {
 			v.pruneDisabledPluginTabs(false)
 			a.Panels.PanelLastBodyW = 0
-			if !snap.showPanel && !snap.panelOpen {
-				a.Panels.PanelRect = ui.Rect{}
-			}
 		}
 		if snap.stacked || snap.chatStageH > 0 {
 			a.ChatSplit.StageH = snap.chatStageH
@@ -179,9 +177,24 @@ func BuildMainStageLayout(a *state.App, h *Host, p theme.Palette, cfg MainStageL
 				chatInner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 					snap := snapMemo.Peek()
 					if snap.stacked && snap.maxProgress > 0 && snap.baseChatH > 0 {
-						painter.Fill(r, p.Shell.Alpha(min(float32(1), snap.maxProgress)), 0)
+						painter.Fill(r, pal.Peek().Shell.Alpha(min(float32(1), snap.maxProgress)), 0)
 					}
 				})
+				firstChatVeil := true
+				ui.Watch(func() float32 {
+					snap := snapMemo.Get()
+					if snap.stacked && snap.baseChatH > 0 {
+						return snap.maxProgress
+					}
+					return 0
+				}, func(_, _ float32) {
+					if firstChatVeil {
+						firstChatVeil = false
+						return
+					}
+					chatInner.Repaint()
+				})
+				theme.RepaintOn(chatInner, pal)
 				initSnap := snapMemo.Peek()
 				prevStageH := a.ChatSplit.StageH
 				if initSnap.stacked || initSnap.chatStageH > 0 {
@@ -192,7 +205,7 @@ func BuildMainStageLayout(a *state.App, h *Host, p theme.Palette, cfg MainStageL
 			})
 
 			ui.Show(func() bool { return snapMemo.Get().showPanel }, func() {
-				v.buildStackedBottomPanel(p, snapMemo)
+				v.buildStackedBottomPanel(snapMemo)
 			})
 		})
 
@@ -202,59 +215,64 @@ func BuildMainStageLayout(a *state.App, h *Host, p theme.Palette, cfg MainStageL
 	})
 }
 
-func (a *view) buildStackedBottomPanel(p theme.Palette, snapMemo *ui.Memo[stackedStageSnap]) {
+func (a *view) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]) {
+	pal := theme.Reader()
+	shellBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
+	lineFloat := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	shell := ui.Column().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(
 		s.Height(func() s.Length { return s.Px(snapMemo.Get().shownH) }),
-		s.NoShrink(true), s.Width(s.Fill), s.Background(p.Shell),
+		s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
 		s.BorderWidth(1, 0, 0, 0),
 		s.BorderColor(func() s.Color {
-			return p.LineFloat.Alpha(max(float32(0), 1-snapMemo.Get().maxProgress))
+			return pal.Get().LineFloat.Alpha(max(float32(0), 1-snapMemo.Get().maxProgress))
 		}),
 		s.Overflow(s.Clip),
 	).IgnoreInput(func() bool { return !snapMemo.Get().panelOpen })
-
-	shellSize := shell.Size()
-	ui.Effect(func() {
-		_ = shellSize.Get()
-		_ = snapMemo.Get()
-		if shell.Valid() {
-			a.Panels.PanelRect = shell.Bounds()
-		}
-	})
-	ui.OnCleanup(func() {
-		a.Panels.PanelRect = ui.Rect{}
-	})
 
 	shell.Children(func() {
 		// 内部保持目标定高并由外层按 shownH 裁切，避免开合滑行期间开始页居中抖动或终端逐帧触发 SIGWINCH。
 		body := ui.Column().Key("panel-body").Style(
 			s.Height(func() s.Length { return s.Px(snapMemo.Get().bodyH) }),
-			s.NoShrink(true), s.Width(s.Fill), s.Background(p.Shell),
+			s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
 		).IgnoreInput(func() bool { return !snapMemo.Get().panelOpen })
 		body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if prog := snapMemo.Peek().panelProgress; prog < 0.999 {
-				painter.Fill(r, p.Shell.Alpha(1-prog), 0)
+				painter.Fill(r, pal.Peek().Shell.Alpha(1-prog), 0)
 			}
 		})
+		firstBodyVeil := true
+		ui.Watch(func() float32 { return snapMemo.Get().panelProgress }, func(_, _ float32) {
+			if firstBodyVeil {
+				firstBodyVeil = false
+				return
+			}
+			body.Repaint()
+		})
+		theme.RepaintOn(body, pal)
 		body.Children(func() {
 			ui.Row().Key("panel-stacked-header").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat),
 			).Children(func() {
-				initSnap := snapMemo.Peek()
-				a.buildPanelHeaderControls(p, initSnap.compact, true, func() bool { return initSnap.maxProgress > 0 })
+				a.buildPanelHeaderControlsLive(func() bool { return snapMemo.Get().compact }, true, func() bool { return snapMemo.Get().maxProgress > 0 })
 			})
-			a.buildPanelPane(p, nil, nil)
+			a.buildPanelPane(nil, nil)
 		})
 	})
 }
 
 func (a *view) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]) {
-	st := a.ensureSessionPanelWidthSlot(a.CurrentID)
-	m := locales.In(currentLocale())
+	c := currentUIContext()
+	labelFn := func() string {
+		if c != nil {
+			return locales.In(c.Locale()).PanelResizeLabel()
+		}
+		return locales.In("").PanelResizeLabel()
+	}
 	var dragStartWinY float32
-	hit := ui.Box().Key("single-panel-vert-resizer").Role(ui.RoleSplitter).Label(m.PanelResizeLabel()).Style(
+	var dragSt *state.SessionPanelState
+	hit := ui.Box().Key("single-panel-vert-resizer").Role(ui.RoleSplitter).Label(labelFn).Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0),
 		s.Top(func() s.Length { return s.Px(max(float32(0), snapMemo.Get().chatH-2)) }),
 		s.Height(paneSplitterHit), s.ZIndex(20), s.Cursor(s.CursorResizeRow),
@@ -265,18 +283,22 @@ func (a *view) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]) {
 			if ev.Button != 0 {
 				return
 			}
+			st := a.ensureSessionPanelWidthSlot(a.CurrentID)
 			if ev.Clicks == 2 {
 				st.VertDragActive, st.VertDragDeltaY = false, 0
 				st.VerticalShare = paneDefaultShare
+				dragSt = nil
 				a.Signals.Notify(kit.DomainLayout)
 				return
 			}
+			dragSt = st
 			st.VertDragActive = true
 			st.VertDragStartH = snapMemo.Peek().panelH
 			st.VertDragDeltaY = 0
 			dragStartWinY = ev.Window.Y
 		case ui.PointerMove:
-			if !st.VertDragActive {
+			st := dragSt
+			if st == nil || !st.VertDragActive {
 				return
 			}
 			st.VertDragDeltaY = ev.Window.Y - dragStartWinY
@@ -288,73 +310,29 @@ func (a *view) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]) {
 				a.Signals.Notify(kit.DomainLayout)
 			}
 		case ui.PointerRelease, ui.PointerCancel:
-			if st.VertDragActive {
-				st.VertDragActive, st.VertDragDeltaY = false, 0
+			if dragSt != nil && dragSt.VertDragActive {
+				dragSt.VertDragActive, dragSt.VertDragDeltaY = false, 0
 			}
+			dragSt = nil
 		}
 	})
 	ui.OnCleanup(func() {
-		st.VertDragActive, st.VertDragDeltaY = false, 0
+		if dragSt != nil {
+			dragSt.VertDragActive, dragSt.VertDragDeltaY = false, 0
+			dragSt = nil
+		}
 	})
 }
 
 // BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
-func BuildSingleStackedLayout(a *state.App, h *Host, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
-	BuildMainStageLayout(a, h, p, MainStageLayout{
+func BuildSingleStackedLayout(a *state.App, h *Host, stageH, panelProgress float32, compact bool, chatContent func()) {
+	BuildMainStageLayout(a, h, MainStageLayout{
 		StageH:        func() float32 { return stageH },
 		PanelProgress: func() float32 { return panelProgress },
 		MaxProgress:   func() float32 { return 0 },
 		Stacked:       func() bool { return true },
 		Compact:       func() bool { return compact },
 	}, chatContent)
-}
-
-// SplitProgressSnapEps 定义侧栏/面板弹簧滑行尾帧的吸附阈值，消除亚像素抖动导致的重排。
-const SplitProgressSnapEps float32 = 0.002
-
-// SnapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，返回吸附后的进度及是否仍在运动。
-func SnapSplitProgress(raw float32, open bool) (float32, bool) {
-	p := min(float32(1), max(float32(0), raw))
-	if open && p >= 1-SplitProgressSnapEps {
-		return 1, false
-	}
-	if !open && p <= SplitProgressSnapEps {
-		return 0, false
-	}
-	return p, true
-}
-
-// PanelSlideLayout 汇总当前帧右侧面板的开关、全屏与上下排滑行状态。
-type PanelSlideLayout struct {
-	Open, WantMax, MaxMoving, FullyMaximized, SingleStacked bool
-	PanelProgress, MaxProgress                              float32
-}
-
-// PanelHorizontalGeometry 描述横排右侧面板在当前滑行帧的目标内宽与对话剩余宽度。
-type PanelHorizontalGeometry struct {
-	RegularInnerW, FullInnerW, TargetInnerW, CurPanelW, BasePanelW, ChatRemainingW float32
-}
-
-// HorizontalGeometry 计算横排右侧面板在当前帧的几何尺寸。
-func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, curSidebarW, panelW float32) PanelHorizontalGeometry {
-	if sl.SingleStacked {
-		return PanelHorizontalGeometry{}
-	}
-	regularInnerW := max(float32(0), panelW-1)
-	fullInnerW := regularInnerW
-	if frameInnerW > 0 {
-		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
-	}
-	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.MaxProgress)
-	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
-		targetInnerW = float32(math.Round(float64(targetInnerW)))
-	}
-	curPanelW := kit.SplitShellWidth(targetInnerW, sl.PanelProgress)
-	return PanelHorizontalGeometry{
-		RegularInnerW: regularInnerW, FullInnerW: fullInnerW, TargetInnerW: targetInnerW,
-		CurPanelW: curPanelW, BasePanelW: kit.SplitShellWidth(regularInnerW, sl.PanelProgress),
-		ChatRemainingW: max(float32(0), fullInnerW-curPanelW),
-	}
 }
 
 // BuildFrozenStageSlot 为主舞台或 macOS 顶行包一层稳定键控槽位：全屏展开/折叠途中定宽裁剪并柔和淡隐，全程零重挂 content。
@@ -376,13 +354,35 @@ func BuildFrozenStageSlot(clipKey, innerKey string, baseW func() float32, freeze
 			}),
 		)
 		inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			if col, ok := veilColor(); ok {
-				if mp := maxProgress(); mp > 0 {
-					painter.Fill(r, col.Alpha(min(float32(1), mp)), 0)
+			var (
+				col s.Color
+				ok  bool
+				mp  float32
+			)
+			ui.Untrack(func() int {
+				if veilColor != nil {
+					col, ok = veilColor()
 				}
+				if maxProgress != nil {
+					mp = maxProgress()
+				}
+				return 0
+			})
+			if ok && mp > 0 {
+				painter.Fill(r, col.Alpha(min(float32(1), mp)), 0)
 			}
 		})
-		ui.Watch(maxProgress, func(_, _ float32) { inner.Repaint() })
+		if maxProgress != nil {
+			firstMP := true
+			ui.Watch(maxProgress, func(_, _ float32) {
+				if firstMP {
+					firstMP = false
+					return
+				}
+				inner.Repaint()
+			})
+		}
+		theme.RepaintOnTheme(inner)
 		inner.Children(content)
 	})
 }

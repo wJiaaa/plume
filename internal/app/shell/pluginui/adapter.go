@@ -106,31 +106,33 @@ func (a *ExternalUIAdapter) InvalidateCatalogCache() {
 }
 
 // BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；按槽位分层判断遮挡（设置页不受自身弹窗遮挡）。
-func (a *ExternalUIAdapter) BuildHTMLSurface(p theme.Palette, desc SurfaceDescriptor, width, height float32) {
-	a.BuildHTMLSurfaceWithFallback(p, desc, width, height, nil)
+func (a *ExternalUIAdapter) BuildHTMLSurface(desc SurfaceDescriptor, width, height float32) {
+	a.BuildHTMLSurfaceWithFallback(desc, width, height, nil)
 }
 
 // BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态遮挡切换，挂载失败时回退至 fallback 或空态占位。
-func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(p theme.Palette, desc SurfaceDescriptor, width, height float32, fallback func()) bool {
-	return a.buildHTMLSurface(p, desc, width, height, 0, false, fallback)
+func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(desc SurfaceDescriptor, width, height float32, fallback func()) bool {
+	return a.buildHTMLSurface(desc, width, height, 0, false, fallback)
 }
 
-func (a *ExternalUIAdapter) buildHTMLSurface(p theme.Palette, desc SurfaceDescriptor, width, fixedH, fallbackH float32, dynamicH bool, fallback func()) bool {
+func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixedH, fallbackH float32, dynamicH bool, fallback func()) bool {
 	if a == nil || a.cfg.Manager == nil {
 		if fallback != nil {
 			fallback()
 		}
 		return false
 	}
-	mgr := a.cfg.Manager
-	mgr.SyncTheme(p)
-	title := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID)
-	ver := ui.NewSignal(mgr.UIVersion())
+	mgr, r := a.cfg.Manager, theme.Reader()
+	mgr.SyncTheme()
+	if theme.IsBound() {
+		ui.Watch(r.Get, func(next, _ theme.Palette) { mgr.SyncTheme() })
+	}
+	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
 	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
 	initialOK, firstRun := false, true
 	ui.DynamicOn(func() bool { _ = ver.Get(); return !desc.Popout && mgr.IsOccludedFor(desc.Slot) }, func(occluded bool) {
-		ok := a.renderHTMLSurfaceBranch(p, mgr, desc, title, width, heightAttr, occluded, fallback)
+		ok := a.renderHTMLSurfaceBranch(r, mgr, desc, title, width, heightAttr, occluded, fallback)
 		if firstRun {
 			firstRun, initialOK = false, ok
 		}
@@ -139,15 +141,17 @@ func (a *ExternalUIAdapter) buildHTMLSurface(p theme.Palette, desc SurfaceDescri
 }
 
 func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
-	p theme.Palette, mgr *Manager, desc SurfaceDescriptor, title string,
+	r ui.Reader[theme.Palette], mgr *Manager, desc SurfaceDescriptor, title string,
 	width float32, heightAttr s.Attr, occluded bool, fallback func(),
 ) bool {
 	if occluded {
-		p.CacheLayer(ui.Column().Key("ext-wv-occ-"+desc.SurfaceID).Style(
-			s.Width(s.Fill), heightAttr, s.Background(p.Sidebar), s.BorderWidth(1), s.BorderColor(p.LineSoft),
-			s.Radius(p.RCard), s.Align(s.Center), s.Justify(s.Center),
-		)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted.Alpha(theme.Lerp(0.75, 0.85, p.DarkMix))))
+		ui.Column().Key("ext-wv-occ-"+desc.SurfaceID).Style(
+			s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
+			}),
+		).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(theme.Lerp(0.75, 0.85, cur.DarkMix)) })))
 		})
 		return true
 	}
@@ -173,9 +177,12 @@ func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
 		sub = err.Error()
 	}
 	ui.Column().Key("ext-wv-fb-"+desc.SurfaceID).Style(
-		s.Width(s.Fill), heightAttr, s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Radius(p.RCard), s.Overflow(s.Clip),
+		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
+		}),
 	).Children(func() {
-		feedback.EmptyState(p, feedback.EmptySpec{Key: "ext-wv-empty-" + desc.SurfaceID, Icon: resolveSlotIcon(desc.Icon), Title: title, Subtitle: sub})
+		feedback.EmptyState(feedback.EmptySpec{Key: "ext-wv-empty-" + desc.SurfaceID, Icon: resolveSlotIcon(desc.Icon), Title: title, Subtitle: sub})
 	})
 	return false
 }
@@ -198,9 +205,9 @@ func (a *ExternalUIAdapter) RailPages(_ locales.Messages) (out []stateplugins.Ra
 }
 
 // BuildRailPage 渲染目标外部插件独立主舞台 HTML 页面。
-func (a *ExternalUIAdapter) BuildRailPage(p theme.Palette, _ locales.Messages, pageID string, width, height float32) {
+func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
-		a.mountPane(p, "ext-rail-page-"+pageID, descriptorFromEntry(e, pageID, uischema.SlotPage, ""), width, height)
+		a.mountPane("ext-rail-page-"+pageID, descriptorFromEntry(e, pageID, uischema.SlotPage, ""), width, height)
 	}
 }
 
@@ -221,12 +228,12 @@ func (a *ExternalUIAdapter) PanelSpecs(_ locales.Messages) (out []stateplugins.P
 }
 
 // BuildPanelBody 渲染右侧面板或独立副窗中的外部插件 HTML 标签页内容，尊重 req.Popout 与 req.NewWebView 工厂。
-func (a *ExternalUIAdapter) BuildPanelBody(p theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
 		desc := descriptorFromEntry(e, sid, uischema.SlotPanel, firstNonEmptyStr(req.SessionID, req.OwnerSessionID))
 		desc.Popout, desc.WindowID, desc.NewWebView = req.Popout, strings.TrimSpace(req.WindowID), req.NewWebView
-		a.mountPane(p, "ext-panel-body-"+sid, desc, 0, req.PanelH)
+		a.mountPane("ext-panel-body-"+sid, desc, 0, req.PanelH)
 	}
 }
 
@@ -253,21 +260,22 @@ func (a *ExternalUIAdapter) PanelConsumesEscape(tabID int, kind string) bool {
 	return cur != nil && cur.tabID == tabID && cur.kind == kind
 }
 
-func (a *ExternalUIAdapter) mountPane(p theme.Palette, key string, desc SurfaceDescriptor, w, h float32) {
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Background(p.Shell), s.Overflow(s.Clip)).Children(func() {
-		a.BuildHTMLSurface(p, desc, w, h)
+func (a *ExternalUIAdapter) mountPane(key string, desc SurfaceDescriptor, w, h float32) {
+	r := theme.Reader()
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell }))).Children(func() {
+		a.BuildHTMLSurface(desc, w, h)
 	})
 }
 
 func (a *ExternalUIAdapter) mountExtraHTML(
-	p theme.Palette, e ExternalSlotEntry, sid string, slot uischema.SlotKind,
+	e ExternalSlotEntry, sid string, slot uischema.SlotKind,
 	sessionID, docPath string, popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView,
 	initCtx json.RawMessage, width, height, fallbackH float32, fallback func(),
 ) bool {
 	desc := descriptorFromEntry(e, sid, slot, sessionID)
 	desc.DocumentPath, desc.Popout, desc.WindowID = docPath, popout, strings.TrimSpace(windowID)
 	desc.NewWebView, desc.InitialContext = newWV, initCtx
-	return a.buildHTMLSurface(p, desc, width, height, fallbackH, height <= 0, fallback)
+	return a.buildHTMLSurface(desc, width, height, fallbackH, height <= 0, fallback)
 }
 
 func (a *ExternalUIAdapter) catalogSnapshot() *slotCatalogCache {
@@ -376,25 +384,4 @@ func (a *ExternalUIAdapter) nativeSurfacesBySlot(slot uischema.SlotKind, pluginI
 
 func resolveSlotIcon(name string) *ui.SVG {
 	return cmp.Or(slotIconMap[strings.ToLower(strings.TrimSpace(name))], icons.Puzzle)
-}
-
-func buildExternalSidebarRowDecoration(doc uischema.Document, p theme.Palette) stateplugins.SidebarRowDecoration {
-	col := p.Accent
-	if len(doc.Nodes) > 0 {
-		col = map[uischema.Tone]s.Color{uischema.ToneSuccess: p.Ok, uischema.ToneWarning: p.Warning, uischema.ToneDanger: p.Danger}[doc.Nodes[0].EffectiveTone()]
-		if col == (s.Color{}) {
-			col = p.Accent
-		}
-	}
-	var pill *stateplugins.SidebarRowPill
-	if lbl := firstNonEmptyStr(doc.Badge, doc.Title); lbl != "" {
-		pill = &stateplugins.SidebarRowPill{
-			Text: lbl, Tooltip: doc.Tooltip, Icon: resolveSlotIcon(doc.Icon), TextColor: col,
-			BgColor: col.Alpha(theme.Lerp(0.10, 0.16, p.DarkMix)), BorderColor: col.Alpha(theme.Lerp(0.36, 0.48, p.DarkMix)), Mono: true,
-		}
-	}
-	return stateplugins.SidebarRowDecoration{
-		Active: true, HasBackground: true, Background: col.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix)),
-		BorderColor: col.Alpha(theme.Lerp(0.30, 0.42, p.DarkMix)), BorderWidth: 1, Radius: p.RBtn, HideLeadingStatus: true, HideUpdatedAt: true, Pill: pill,
-	}
 }

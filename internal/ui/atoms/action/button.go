@@ -39,6 +39,7 @@ const (
 type ButtonSpec struct {
 	Key          string
 	Label        string
+	LabelFunc    func() string // 可选响应式按钮文案，非空时优先于 Label
 	Tooltip      string
 	Icon         *ui.SVG
 	TrailingIcon *ui.SVG
@@ -50,6 +51,7 @@ type ButtonSpec struct {
 	Keycaps      []string
 	Pill         bool // 为真时采用全局 RPill 全胶囊圆角（对齐审批/对话框主次胶囊按钮规范）
 	Disabled     bool
+	DisabledFunc func() bool // 可选响应式禁用态读取器，避免调用方用 ui.DynamicOn 包裹整枚按钮
 	OnClick      func()
 }
 
@@ -190,28 +192,22 @@ func buttonMetrics(p theme.Palette, spec ButtonSpec) (h, padX, fontSize, radius,
 	return
 }
 
-// Button 渲染统一尺寸节奏、悬停/按下反馈与禁用态的扁平动作按钮。
-func Button(p theme.Palette, spec ButtonSpec) ui.Element {
-	h, padX, fontSize, radius, gap, iconSize, weight := buttonMetrics(p, spec)
+func buttonThemeAttr(p theme.Palette, spec ButtonSpec, reduced, hasDynamicDisabled bool) s.Attr {
+	_, _, _, radius, _, _, _ := buttonMetrics(p, spec)
 	col := resolveButtonColors(p, spec)
 
-	attrs := make([]s.Attr, 0, 16)
+	attrs := make([]s.Attr, 0, 10)
 	attrs = append(attrs,
-		s.Height(h),
-		s.Padding(0, padX),
 		s.Radius(radius),
-		s.Align(s.Center),
-		s.Justify(s.Center),
 		s.Background(col.bg),
 		s.TextColor(col.fg),
 	)
 	if col.hasBorder {
 		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(col.border))
 	}
-	if spec.MaxWidth > 0 {
-		attrs = append(attrs, s.MaxWidth(spec.MaxWidth), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip))
-	}
-	if !spec.Disabled {
+
+	interactive := !spec.Disabled || hasDynamicDisabled
+	if interactive {
 		attrs = append(attrs, s.Cursor(s.CursorPointer))
 		hoverAttrs := make([]s.Attr, 0, 3)
 		if col.hoverBg.IsSet() {
@@ -237,28 +233,72 @@ func Button(p theme.Palette, spec ButtonSpec) ui.Element {
 		if col.pressBorder.IsSet() {
 			pressAttrs = append(pressAttrs, s.BorderColor(col.pressBorder))
 		}
-		if !p.Reduced {
+		if !reduced {
 			pressAttrs = append(pressAttrs, s.Scale(theme.PressScaleDown))
 		}
 		if len(pressAttrs) > 0 {
 			attrs = append(attrs, s.Pressed(pressAttrs...))
 		}
 
-		if p.Reduced {
+		if reduced {
 			attrs = append(attrs, theme.HoverAttr(p.Animating))
 		} else {
 			attrs = append(attrs, theme.HoverWithAttr(motion.ButtonTransitionSpec(), p.Animating))
 		}
-	} else {
-		disAttrs := []s.Attr{s.Opacity(0.42)}
+	}
+
+	if spec.Disabled || hasDynamicDisabled {
+		disAttrs := []s.Attr{s.Opacity(0.42), s.Cursor(s.CursorDefault)}
 		if col.disabledFg.IsSet() {
 			disAttrs = append(disAttrs, s.TextColor(col.disabledFg))
 		}
-		attrs = append(attrs, s.Disabled(disAttrs...), theme.HoverAttr(p.Animating))
+		attrs = append(attrs, s.Disabled(disAttrs...))
+		if !interactive {
+			attrs = append(attrs, theme.HoverAttr(p.Animating))
+		}
+	}
+	return s.Of(attrs...)
+}
+
+// Button 渲染统一尺寸节奏、悬停/按下反馈与禁用态的扁平动作按钮。
+func Button(spec ButtonSpec) ui.Element {
+	r := theme.Reader()
+	initP := r.Peek()
+	h, padX, fontSize, _, gap, iconSize, weight := buttonMetrics(initP, spec)
+	hasDynDisabled := spec.DisabledFunc != nil
+	isDisabled := func() bool {
+		if spec.Disabled {
+			return true
+		}
+		return spec.DisabledFunc != nil && spec.DisabledFunc()
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Label(spec.Label).Disabled(spec.Disabled)
-	if !spec.Disabled {
+	attrs := make([]s.Attr, 0, 8)
+	attrs = append(attrs,
+		s.Height(h),
+		s.Padding(0, padX),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return buttonThemeAttr(cur, spec, cur.Reduced, hasDynDisabled)
+		}),
+	)
+	if spec.MaxWidth > 0 {
+		attrs = append(attrs, s.MaxWidth(spec.MaxWidth), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip))
+	}
+
+	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...)
+	if spec.LabelFunc != nil {
+		btn.Label(spec.LabelFunc)
+	} else {
+		btn.Label(spec.Label)
+	}
+	if hasDynDisabled {
+		btn.Disabled(isDisabled)
+	} else {
+		btn.Disabled(spec.Disabled)
+	}
+	if !spec.Disabled || hasDynDisabled {
 		btn.Group()
 	}
 	if spec.Tooltip != "" {
@@ -268,6 +308,13 @@ func Button(p theme.Palette, spec ButtonSpec) ui.Element {
 	lblAttrs := []s.Attr{s.FontSize(fontSize), s.FontWeight(weight), s.SingleLine(true)}
 	if spec.MaxWidth > 0 {
 		lblAttrs = append(lblAttrs, s.Shrink(1), s.MinWidth(0))
+	}
+	renderLabel := func() {
+		if spec.LabelFunc != nil {
+			ui.Text(spec.LabelFunc).Style(lblAttrs...)
+			return
+		}
+		ui.Text(spec.Label).Style(lblAttrs...)
 	}
 
 	btn.Children(func() {
@@ -282,20 +329,22 @@ func Button(p theme.Palette, spec ButtonSpec) ui.Element {
 					if iconKey == "" {
 						iconKey = spec.Label
 					}
-					AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{}, p.Reduced || spec.Disabled)
+					AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{}, initP.Reduced || spec.Disabled)
 				}
-				ui.Text(spec.Label).Style(lblAttrs...)
+				renderLabel()
 				if spec.TrailingIcon != nil {
 					trailSize := max(float32(11), iconSize-1)
 					ui.Icon(spec.TrailingIcon).Style(s.Width(trailSize), s.Height(trailSize), s.Opacity(0.84), s.NoShrink(true))
 				}
 				if len(spec.Keycaps) > 0 {
-					keycapBorder := col.fg.Alpha(0.30)
 					ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Margin(0, 0, 0, 2), s.NoShrink(true)).Children(func() {
 						for _, k := range spec.Keycaps {
 							ui.Box().Style(
 								s.Height(18), s.MinWidth(18), s.Padding(0, 4),
-								s.Radius(p.RSM), s.BorderWidth(1), s.BorderColor(keycapBorder),
+								s.BorderWidth(1),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									return s.Of(s.Radius(cur.RSM), s.BorderColor(resolveButtonColors(cur, spec).fg.Alpha(0.30)))
+								}),
 								s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 							).Children(func() {
 								ui.Text(k).Style(s.FontSize(theme.FontLabel), s.Opacity(0.70), s.SingleLine(true))
@@ -306,10 +355,15 @@ func Button(p theme.Palette, spec ButtonSpec) ui.Element {
 			})
 			return
 		}
-		ui.Text(spec.Label).Style(lblAttrs...)
+		renderLabel()
 	})
-	if !spec.Disabled && spec.OnClick != nil {
-		btn.OnClick(spec.OnClick)
+	if spec.OnClick != nil && (!spec.Disabled || hasDynDisabled) {
+		btn.OnClick(func() {
+			if hasDynDisabled && ui.Untrack(isDisabled) {
+				return
+			}
+			spec.OnClick()
+		})
 	}
 	return btn
 }

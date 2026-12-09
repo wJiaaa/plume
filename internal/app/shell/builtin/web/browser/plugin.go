@@ -74,22 +74,21 @@ type Plugin struct {
 	uiNotif browserUINotifier
 
 	// 以下均为 UI 主线程独占状态（零锁）。
-	inBuild          bool
-	panelRev         *ui.Signal[uint64]
-	settingsRev      *ui.Signal[uint64]
-	addrDrafts       map[string]string // sessionID -> 地址栏输入草稿
-	addrDraftSigs    map[string]*ui.Signal[string]
-	addrFocused      map[string]bool
-	pendingNewTab    map[string]bool // sessionID -> ⌘T/+ 新建标签待回车以 newTab=true 打开
-	addrEls          map[string]*ui.Element
-	emptyAddrEls     map[string]*ui.Element
-	popoutState      map[int]bool // tabID -> 上一帧是否独立窗（变化时卸载该会话句柄按新工厂重建）
-	viewportMenuOpen bool
-	viewportAnchor   ui.Element
-	inspectActive    bool
-	inspectCard      *InspectCapture
-	inspectSession   string
-	settingsUI       browserSettingsUIState
+	inBuild                                                              bool
+	panelRev, settingsRev, bookmarkRev, inspectRev, overlayRev, focusRev *ui.Signal[uint64]
+	addrDrafts                                                           map[string]string // sessionID -> 地址栏输入草稿
+	addrDraftSigs                                                        map[string]*ui.Signal[string]
+	addrFocused                                                          map[string]bool
+	pendingNewTab                                                        map[string]bool // sessionID -> ⌘T/+ 新建标签待回车以 newTab=true 打开
+	addrEls                                                              map[string]*ui.Element
+	emptyAddrEls                                                         map[string]*ui.Element
+	popoutState                                                          map[int]bool // tabID -> 上一帧是否独立窗（变化时卸载该会话句柄按新工厂重建）
+	viewportMenuOpen                                                     bool
+	viewportAnchor                                                       ui.Element
+	inspectActive                                                        bool
+	inspectCard                                                          *InspectCapture
+	inspectSession                                                       string
+	settingsUI                                                           browserSettingsUIState
 }
 
 // New 构造绑定指定共享应用内核的 plume.browser 插件实例。
@@ -106,6 +105,10 @@ func New(a *state.App, h *Host) *Plugin {
 		settings:      st,
 		panelRev:      ui.NewSignal[uint64](0),
 		settingsRev:   ui.NewSignal[uint64](0),
+		bookmarkRev:   ui.NewSignal[uint64](0),
+		inspectRev:    ui.NewSignal[uint64](0),
+		overlayRev:    ui.NewSignal[uint64](0),
+		focusRev:      ui.NewSignal[uint64](0),
 		addrDrafts:    map[string]string{},
 		addrDraftSigs: map[string]*ui.Signal[string]{},
 		addrFocused:   map[string]bool{},

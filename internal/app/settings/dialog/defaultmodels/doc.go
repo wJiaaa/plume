@@ -41,6 +41,16 @@ type Host struct {
 
 	Reduced bool
 
+	// 可选 MyGo 1.0 响应式读取器：设置时优先于上述静态字段，保证模型增删、开关与减弱动效热更新。
+	ChatModelsFunc         func() []modelpicker.Option
+	ImageModelsFunc        func() []modelpicker.Option
+	EffectiveImageHintFunc func() string
+	AutoTitleEnabledFunc   func() bool
+	MemoryAvailableFunc    func() bool
+	MemoryAutoEnabledFunc  func() bool
+	SideChatEnabledFunc    func() bool
+	ReducedFunc            func() bool
+
 	OnSelectChatModel     func(modelID string)
 	OnSelectImageModel    func(modelID string)
 	OnSelectTitleModel    func(modelID string)
@@ -63,13 +73,22 @@ type State struct {
 	ActionError       string
 
 	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
-	activeViews      int
-	actionErrSig     *ui.Signal[string]
-	chatModelSig     *ui.Signal[string]
-	imageModelSig    *ui.Signal[string]
-	titleModelSig    *ui.Signal[string]
-	memoryModelSig   *ui.Signal[string]
-	sideChatModelSig *ui.Signal[string]
+	activeViews        int
+	actionErrSig       *ui.Signal[string]
+	chatModelSig       *ui.Signal[string]
+	imageModelSig      *ui.Signal[string]
+	titleModelSig      *ui.Signal[string]
+	memoryModelSig     *ui.Signal[string]
+	sideChatModelSig   *ui.Signal[string]
+	hostRev            *ui.Signal[uint64]
+	chatModels         []modelpicker.Option
+	imageModels        []modelpicker.Option
+	effectiveImageHint string
+	autoTitleEnabled   bool
+	memoryAvailable    bool
+	memoryAutoEnabled  bool
+	sideChatEnabled    bool
+	reduced            bool
 }
 
 // StateFor 惰性初始化并从 *any 槽位取回强类型 *State。
@@ -83,40 +102,6 @@ func StateFor(slot *any) *State {
 	st := &State{}
 	*slot = st
 	return st
-}
-
-func (s *State) ensureSignals(host Host) {
-	if s == nil {
-		return
-	}
-	if s.actionErrSig == nil {
-		s.actionErrSig = ui.NewSignal(s.ActionError)
-	}
-	if s.chatModelSig == nil {
-		s.chatModelSig = ui.NewSignal(strings.TrimSpace(host.DefaultChatModel))
-		s.imageModelSig = ui.NewSignal(strings.TrimSpace(host.DefaultImageModel))
-		s.titleModelSig = ui.NewSignal(strings.TrimSpace(host.TitleModel))
-		s.memoryModelSig = ui.NewSignal(strings.TrimSpace(host.MemoryModel))
-		s.sideChatModelSig = ui.NewSignal(strings.TrimSpace(host.SideChatModel))
-	}
-}
-
-func (s *State) mount(host Host) {
-	s.ensureSignals(host)
-	s.activeViews++
-	ui.OnCleanup(func() {
-		if s.activeViews > 0 {
-			s.activeViews--
-		}
-		if s.activeViews == 0 {
-			s.actionErrSig = nil
-			s.chatModelSig = nil
-			s.imageModelSig = nil
-			s.titleModelSig = nil
-			s.memoryModelSig = nil
-			s.sideChatModelSig = nil
-		}
-	})
 }
 
 func setSignalIfChanged(sig *ui.Signal[string], value string) {
@@ -171,7 +156,7 @@ func (s *State) setSideChatModel(modelID string) {
 	setSignalIfChanged(s.sideChatModelSig, strings.TrimSpace(modelID))
 }
 
-// SyncHost 将宿主最新的 5 项默认模型配置同步到当前已挂载视图的 1.0 信号（请在事件回调中调用）。
+// SyncHost 将宿主最新的 5 项默认模型配置与可选列表同步到当前已挂载视图的 1.0 信号（请在事件回调中调用）。
 func (s *State) SyncHost(host Host) {
 	if s == nil {
 		return
@@ -181,6 +166,9 @@ func (s *State) SyncHost(host Host) {
 	s.setTitleModel(host.TitleModel)
 	s.setMemoryModel(host.MemoryModel)
 	s.setSideChatModel(host.SideChatModel)
+	if s.snapshotHostMeta(host) && s.hostRev != nil {
+		s.hostRev.Set(s.hostRev.Peek() + 1)
+	}
 }
 
 // Notify 将导出字段的最新变更同步到内部 1.0 信号，兼容直接修改 State 或子 modelpicker.State 字段的场景。

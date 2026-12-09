@@ -2,6 +2,7 @@
 package meters
 
 import (
+	"plume/internal/ui/tokens/theme"
 	"testing"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubContributor struct {
@@ -36,12 +36,12 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 				Subtitle:  "Online",
 				Order:     10,
 				OnRefresh: func() {},
-				RenderPopover: func(p theme.Palette) {
+				RenderPopover: func() {
 					ui.Column().Key("custom-body").Style(s.Width(s.Fill), s.Padding(8, 12, 10, 12), s.Gap(6)).Children(func() {
-						ui.Text("延迟 12ms").Style(s.FontSize(12), s.TextColor(p.Ink))
+						ui.Text("延迟 12ms").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 						btn := ui.ButtonBase().Key("custom-btn").Style(s.Height(26), s.Padding(0, 8)).Label("重启隧道")
 						btn.Children(func() {
-							ui.Text("重启隧道").Style(s.FontSize(12), s.TextColor(p.Ink))
+							ui.Text("重启隧道").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 						})
 						btn.OnClick(func() { actionCount++ })
 					})
@@ -58,8 +58,8 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(a, h, p, 40, 16, 900, false)
-		BuildPopover(a, h, p)
+		BuildTopRight(a, h, 40, 16, 900, false)
+		BuildPopover(a, h)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -117,8 +117,8 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(a, h, p, 40, 16, 640, false)
-		BuildPopover(a, h, p)
+		BuildTopRight(a, h, 40, 16, 640, false)
+		BuildPopover(a, h)
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -173,8 +173,8 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(a, h, p, 40, 16, 640, false)
-		BuildPopover(a, h, p)
+		BuildTopRight(a, h, 40, 16, 640, false)
+		BuildPopover(a, h)
 	}, 640, 560)
 	tester.SetLocale("en")
 	t.Cleanup(func() { tester.SetLocale("") })

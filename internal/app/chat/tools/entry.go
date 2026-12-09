@@ -26,7 +26,7 @@ import (
 type Host struct {
 	Markdown *chatmd.Host
 
-	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette)
+	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool)
 	EffectivePermission     func() (mode agent.PermissionMode, tightened bool, warnings []string)
 	EffectivePermissionFor  func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
@@ -56,60 +56,62 @@ type view struct {
 	host *Host
 }
 
-func BuildApprovalBanner(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(p, a.ActivePane())
+func BuildApprovalBanner(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(a.ActivePane())
 }
 
 // BuildApprovalBannerFor 为指定 ChatPane 渲染会话隔离的审批/问答横幅与非可见会话提示条。
-func BuildApprovalBannerFor(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(p, cp)
+func BuildApprovalBannerFor(a *state.App, h *Host, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(cp)
 }
-func BuildPlanApprovalCard(a *state.App, h *Host, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	BuildPlanApprovalCardFor(a, h, a.ActivePane(), pa, extraCount, p)
+func BuildPlanApprovalCard(a *state.App, h *Host, pa *state.PendingApproval, extraCount int) {
+	BuildPlanApprovalCardFor(a, h, a.ActivePane(), pa, extraCount)
 }
 
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
-func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int) {
 	v, readExtra := &view{App: a, host: h.orEmpty()}, func() int { return extraCount }
-	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra, p) {
+	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra) {
 		return
 	}
-	v.buildPlanApprovalCardFor(cp, pa, readExtra, p)
+	v.buildPlanApprovalCardFor(cp, pa, readExtra)
 }
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
 	return (&view{App: a}).pendingPlanApprovalForSession(sessionID)
 }
-func BuildFullAccessConfirmDialog(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildFullAccessConfirmDialog(p)
+func BuildFullAccessConfirmDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildFullAccessConfirmDialog()
 }
-func BuildPermissionMenu(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPermissionMenu(p)
+func BuildPermissionMenu(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildPermissionMenu()
 }
-func BuildPermissionTrigger(a *state.App, h *Host, p theme.Palette, iconOnly bool) {
-	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(p, iconOnly, a.ActivePane())
+func BuildPermissionTrigger(a *state.App, h *Host, iconOnly bool) {
+	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(iconOnly, a.ActivePane())
 }
 
 // BuildPermissionTriggerFor 为指定 ChatPane 渲染按会话工作区生效的权限模式切换触发器。
-func BuildPermissionTriggerFor(a *state.App, h *Host, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(p, iconOnly, cp)
+func BuildPermissionTriggerFor(a *state.App, h *Host, iconOnly bool, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(iconOnly, cp)
 }
-func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(sv, a.ActivePane(), groupKey, members, tailLive, p)
+func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool) {
+	BuildToolGroupFor(a, h, sv, a.ActivePane(), groupKey, members, tailLive)
 }
 
 // BuildToolGroupFor 为指定 ChatPane 与会话视图渲染工具调用聚合分组。
-func BuildToolGroupFor(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(sv, cp, groupKey, members, tailLive, p)
+func BuildToolGroupFor(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool) {
+	if len(members) > 0 {
+		(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, func() []state.ToolGroupMember { return members }, func() bool { return tailLive })
+	}
 }
 
 // BuildToolGroupLive 为流式追加成员的工具组挂载 Retained 响应式分组视图，保持入场、换句与行露出动画连续。
-func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, a.ActivePane(), groupKey, readMembers, readTailLive, p)
+func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool) {
+	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, a.ActivePane(), groupKey, readMembers, readTailLive)
 }
 
 // BuildToolGroupForLive 为指定 ChatPane 挂载 Retained 响应式工具聚合分组视图。
-func BuildToolGroupForLive(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, readMembers, readTailLive, p)
+func BuildToolGroupForLive(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool) {
+	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, readMembers, readTailLive)
 }
 func CancelApproval(a *state.App, id string) { (&view{App: a}).cancelApproval(id) }
 func EnqueueApproval(a *state.App, req agent.ApprovalRequest, respCh chan agent.ApprovalDecision, expiresAt time.Time) {
@@ -204,15 +206,19 @@ type detailKVRow struct {
 	kind  string
 }
 
-func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow, p theme.Palette) {
+func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow) {
+	pal := theme.Reader()
 	ui.Column().Key(itemKey+"-meta").Style(
-		s.Width(s.Fill), s.Padding(7, 10), s.Gap(4), s.Radius(p.RBtn),
-		s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Width(s.Fill), s.Padding(7, 10), s.Gap(4), s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
+		faintCol, inkCol := palFaint(pal), palInk(pal)
 		for _, r := range rows {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
-				ui.Text(r.label).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.Width(68), s.NoShrink(true))
-				attrs := []s.Attr{s.FontSize(12), s.LineHeight(1.45), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)}
+				ui.Text(r.label).Style(s.FontSize(12), s.TextColor(faintCol), s.Width(68), s.NoShrink(true))
+				attrs := []s.Attr{s.FontSize(12), s.LineHeight(1.45), s.TextColor(inkCol), s.Grow(1), s.MinWidth(0)}
 				if r.kind == "code" || r.kind == "path" {
 					attrs = append(attrs, s.Font(a.ResolvedCodeFont()))
 				}
@@ -276,7 +282,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	return a.RT.Plugins.FindRequestCardContributor(a.baseRequestCardReq(cp, pa)) != nil
 }
 
-func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, p theme.Palette) bool {
+func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
 		return false
 	}
@@ -311,12 +317,13 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 	wrap := ui.Column().Key(paneScopedKey(cp, "plugin-reqcard-"+pa.Req.ID)).Style(wrapAttrs...)
 	wrap.Children(func() {
 		if srcLabel != "" {
-			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
+			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
 		}
-		rendered = rc.BuildRequestCard(p, req)
+		rendered = rc.BuildRequestCard(req)
 	})
 	if rendered {
-		p.Motion(wrap, anim.FloatCardTransition(a.ReduceMotion() || p.Reduced))
+		pal := theme.Reader()
+		theme.ApplyMotion(wrap, anim.FloatCardTransition(a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))))
 	} else if srcLabel != "" {
 		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}

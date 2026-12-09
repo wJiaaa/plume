@@ -32,7 +32,7 @@ func (scriptsProvider) Title(ctx ProviderContext) string {
 // Attention 始终返回空字符串：项目脚本（含运行中 dev server）不点亮顶栏 attention。
 func (scriptsProvider) Attention(ProviderContext) string { return "" }
 
-func (scriptsProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+func (scriptsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:    SectionScripts,
@@ -46,8 +46,8 @@ func (scriptsProvider) Build(p theme.Palette, ctx ProviderContext) environment.S
 	snap.HasContent = true
 	snap.Running = ctx.RunningScript != nil
 	snap.ItemCount = len(ctx.Scripts)
-	snap.Render = func(p theme.Palette) {
-		renderScriptsEntry(p, ctx)
+	snap.Render = func() {
+		renderScriptsEntry(ctx)
 	}
 	return snap
 }
@@ -67,7 +67,7 @@ func resolvePrimaryScript(ctx ProviderContext) (scripts.ProjectScript, bool) {
 	return scripts.ProjectScript{}, false
 }
 
-func renderScriptsEntry(p theme.Palette, ctx ProviderContext) {
+func renderScriptsEntry(ctx ProviderContext) {
 	lbl := ctx.labels()
 	ic := ctx.icons()
 	rt := ctx.Runtime
@@ -116,13 +116,13 @@ func renderScriptsEntry(p theme.Palette, ctx ProviderContext) {
 		if ctx.OnStopScript != nil {
 			onStop = func() { ctx.OnStopScript(run) }
 		}
-		table.EnvironmentRow(p, table.EnvironmentRowSpec{
+		table.EnvironmentRow(table.EnvironmentRowSpec{
 			Key:            "env-scripts-running",
 			Icon:           ic.Terminal,
 			Title:          run.Name,
 			Fact:           fact,
 			Running:        true,
-			RingColor:      environment.CardSurfaceColor(p),
+			RingColor:      environment.CardSurfaceColor(theme.Peek()),
 			Tip:            tip,
 			OnClick:        onClick,
 			ActionLabel:    lbl.StopAction,
@@ -135,7 +135,7 @@ func renderScriptsEntry(p theme.Palette, ctx ProviderContext) {
 	// 态 2：已配置（停止态）——左半一键运行主脚本，右半下拉菜单列出全部脚本/编辑/待导入/添加。
 	if primary, ok := resolvePrimaryScript(ctx); ok {
 		prim := primary
-		table.EnvironmentSplitRow(p, table.EnvironmentSplitRowSpec{
+		table.EnvironmentSplitRow(table.EnvironmentSplitRowSpec{
 			Key:       "env-scripts-split",
 			Icon:      ic.ScriptIcon(prim.Icon),
 			Title:     prim.Name,
@@ -161,7 +161,7 @@ func renderScriptsEntry(p theme.Palette, ctx ProviderContext) {
 
 	// 态 3a：未配置但仓库 .plume/scripts.json 有可导入项——整行下拉按钮。
 	if len(ctx.ImportableScripts) > 0 {
-		table.EnvironmentSplitRow(p, table.EnvironmentSplitRowSpec{
+		table.EnvironmentSplitRow(table.EnvironmentSplitRowSpec{
 			Key:         "env-scripts-import-entry",
 			Icon:        ic.Configure,
 			Title:       lbl.SectionScripts,
@@ -176,7 +176,7 @@ func renderScriptsEntry(p theme.Palette, ctx ProviderContext) {
 	}
 
 	// 态 3b：未配置且无可导入项——整行「添加项目脚本」入口。
-	table.EnvironmentRow(p, table.EnvironmentRowSpec{
+	table.EnvironmentRow(table.EnvironmentRowSpec{
 		Key:   "env-scripts-empty-add",
 		Icon:  ic.Add,
 		Title: lbl.AddProjectScript,
@@ -188,29 +188,24 @@ func renderScriptsEntry(p theme.Palette, ctx ProviderContext) {
 	})
 }
 
-func buildScriptsMenuPopover(p theme.Palette, ctx ProviderContext) {
+func buildScriptsMenuPopover(ctx ProviderContext) {
 	rt := ctx.Runtime
 	if rt == nil {
 		return
 	}
 	lbl := ctx.labels()
 	ic := ctx.icons()
-	menuW := overlay.PopoverWidthDefault
-	if rt.ScriptsAnchor.Valid() {
-		if r := rt.ScriptsAnchor.Bounds(); r.W > 0 {
-			menuW = r.W
-		}
-	}
-	overlay.Popover(p, overlay.PopoverSpec{
-		Key:       "env-scripts-popover",
-		Anchor:    rt.ScriptsAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
-		Width:     menuW,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     lbl.ScriptActions,
+	overlay.Popover(overlay.PopoverSpec{
+		Key:              "env-scripts-popover",
+		Anchor:           rt.ScriptsAnchor,
+		Placement:        overlay.PlacementBottom,
+		Align:            overlay.AlignStart,
+		Width:            overlay.PopoverWidthDefault,
+		MatchAnchorWidth: true,
+		MaxHeight:        overlay.PopoverMaxHeight,
+		Surface:          overlay.SurfaceMenu,
+		Role:             ui.RoleMenu,
+		Label:            lbl.ScriptActions,
 		OnClose: func() {
 			rt.ScriptsMenuOpen = false
 			rt.Touch()
@@ -218,16 +213,16 @@ func buildScriptsMenuPopover(p theme.Palette, ctx ProviderContext) {
 		Body: func(ui.Element) {
 			for i, raw := range ctx.Scripts {
 				sc := raw
-				renderScriptMenuRow(p, fmt.Sprintf("env-script-item-%d-%s", i, sc.ID), sc, ctx)
+				renderScriptMenuRow(fmt.Sprintf("env-script-item-%d-%s", i, sc.ID), sc, ctx)
 			}
 			if len(ctx.ImportableScripts) > 0 {
 				if len(ctx.Scripts) > 0 {
-					overlay.MenuSeparator(p)
+					overlay.MenuSeparator()
 				}
-				overlay.MenuSection(p, "env-scripts-repo-head", lbl.FromRepoFile, theme.Space4)
+				overlay.MenuSection("env-scripts-repo-head", lbl.FromRepoFile, theme.Space4)
 				for i, raw := range ctx.ImportableScripts {
 					cand := raw
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:          fmt.Sprintf("env-script-import-%d", i),
 						Title:        cand.Name,
 						Icon:         ic.ScriptIcon(cand.Icon),
@@ -245,9 +240,9 @@ func buildScriptsMenuPopover(p theme.Palette, ctx ProviderContext) {
 				}
 			}
 			if len(ctx.Scripts) > 0 || len(ctx.ImportableScripts) > 0 {
-				overlay.MenuSeparator(p)
+				overlay.MenuSeparator()
 			}
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      "env-script-add",
 				Title:    lbl.AddScript,
 				Icon:     ic.Add,
@@ -264,7 +259,8 @@ func buildScriptsMenuPopover(p theme.Palette, ctx ProviderContext) {
 	})
 }
 
-func renderScriptMenuRow(p theme.Palette, key string, sc scripts.ProjectScript, ctx ProviderContext) {
+func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderContext) {
+	r := theme.Reader()
 	lbl := ctx.labels()
 	ic := ctx.icons()
 	rt := ctx.Runtime
@@ -272,11 +268,11 @@ func renderScriptMenuRow(p theme.Palette, key string, sc scripts.ProjectScript, 
 		s.Width(s.Fill),
 		s.Height(overlay.PopoverMenuRowH),
 		s.Align(s.Center),
-		s.Radius(overlay.PopoverRowRadius(p)),
 		s.Padding(0, theme.Space4, 0, 0),
 		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(overlay.PopoverRowRadius(cur)), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+		}),
 	)
 	row.Children(func() {
 		runBtn := ui.ButtonBase().Key(key+"-run").Style(
@@ -298,19 +294,19 @@ func renderScriptMenuRow(p theme.Palette, key string, sc scripts.ProjectScript, 
 		})
 		runBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				ui.Icon(ic.ScriptIcon(sc.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-				ui.Text(sc.Name).Style(s.FontSize(theme.FontTitle), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Icon(ic.ScriptIcon(sc.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+				ui.Text(sc.Name).Style(s.FontSize(theme.FontTitle), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			})
 		})
 		if ctx.OnEditScript != nil {
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      key + "-edit",
 				Icon:     ic.Edit,
 				Label:    lbl.EditScriptLabel(sc.Name),
 				Tooltip:  lbl.EditScriptLabel(sc.Name),
 				Size:     22,
 				IconSize: 12,
-				Radius:   p.RSM,
+				Radius:   r.Peek().RSM,
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
 					if rt != nil {

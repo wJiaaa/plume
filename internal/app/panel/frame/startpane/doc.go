@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 // DefaultPreviewLimit 是每个动态分区未展开时的默认最大展示条数（超出后展示「查看全部」）。
@@ -91,17 +92,18 @@ const (
 
 // SectionItem 描述动态分区中的单条可点击记录。
 type SectionItem struct {
-	Key        string
-	Title      string
-	Subtitle   string // 紧随主标题后的淡色路径/域/上下文短语（如 client / github.com）
-	Trailing   string // 右侧元信息（如 :5192 / M / #42）
-	Tooltip    string
-	SearchText string // 额外供实时搜索匹配的完整路径/URL/关键词
-	Icon       *ui.SVG
-	IconColor  s.Color // 零值时沿用默认中性图标色
-	Tone       ItemTone
-	Running    bool
-	OnClick    func()
+	Key         string
+	Title       string
+	Subtitle    string // 紧随主标题后的淡色路径/域/上下文短语（如 client / github.com）
+	Trailing    string // 右侧元信息（如 :5192 / M / #42）
+	Tooltip     string
+	SearchText  string // 额外供实时搜索匹配的完整路径/URL/关键词
+	Icon        *ui.SVG
+	IconColor   s.Color                     // 零值时沿用默认中性图标色（静态色，优先使用 IconColorFn）
+	IconColorFn func(theme.Palette) s.Color // 可选响应式图标色回调，非空时优先于 IconColor 随主题原地更新
+	Tone        ItemTone
+	Running     bool
+	OnClick     func()
 }
 
 // SectionSnapshot 汇总单个动态分区在本帧的渲染数据。

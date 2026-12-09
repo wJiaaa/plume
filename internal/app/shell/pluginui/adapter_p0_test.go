@@ -329,7 +329,7 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 	pal := theme.Compute(false, s.Color{}, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		adapter.BuildToolCard(pal, locales.Messages{}, req)
+		adapter.BuildToolCard(locales.Messages{}, req)
 	}, 480, 320)
 	tt.Frame()
 	if !fallbackHit {
@@ -433,19 +433,18 @@ func TestExternalUIAdapterDecorateSidebarRowBySessionMark(t *testing.T) {
 		Manager:  mgr,
 		Surfaces: surfState,
 	})
-	pal := theme.Compute(true, s.Hex("#339cff"), 0.5)
 	m := locales.Messages{}
 
 	// 1. 匹配目标会话 ID 时返回绿色描边卡片与 02:27 胶囊，且不重复出现在 SessionBadges。
-	dec := adapter.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{SessionID: "sess-done"}, pal, m)
+	dec := adapter.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{SessionID: "sess-done"}, m)
 	if !dec.Active || !dec.HasBackground || dec.BorderWidth != 1 || dec.Pill == nil || dec.Pill.Text != "02:27" {
 		t.Fatalf("expected external row decoration for sess-done, got %+v", dec)
 	}
-	if badges := adapter.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "sess-done"}, pal, m); len(badges) != 0 {
+	if badges := adapter.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "sess-done"}, m); len(badges) != 0 {
 		t.Fatalf("row:-prefixed session_mark must not duplicate in SessionBadges, got %+v", badges)
 	}
 	// 2. 不匹配其他会话 ID。
-	if other := adapter.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{SessionID: "sess-other"}, pal, m); other.Active {
+	if other := adapter.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{SessionID: "sess-other"}, m); other.Active {
 		t.Fatalf("unrelated session must not be decorated, got %+v", other)
 	}
 }
@@ -561,20 +560,20 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildHTMLSurfaceWithFallback(pal, SurfaceDescriptor{
+			adapter.BuildHTMLSurfaceWithFallback(SurfaceDescriptor{
 				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: panelKind,
 				Slot: uischema.SlotPanel, Title: "Panel Surface", Entry: "ui/panel.html",
 			}, 0, 200, func() {
 				ui.Text("panel-fallback")
 			})
-			adapter.BuildHTMLSurfaceWithFallback(pal, SurfaceDescriptor{
+			adapter.BuildHTMLSurfaceWithFallback(SurfaceDescriptor{
 				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: "ext:com.demo.ext:settings",
 				Slot: uischema.SlotSettings, Title: "Settings Surface", Entry: "ui/settings.html",
 			}, 0, 200, func() {
 				ui.Text("settings-fallback")
 			})
 		})
-		adapter.BuildPanelTabOverlay(pal, locales.In("zh-Hans"))
+		adapter.BuildPanelTabOverlay(locales.In("zh-Hans"))
 	}, 640, 560)
 	tt.Frame()
 

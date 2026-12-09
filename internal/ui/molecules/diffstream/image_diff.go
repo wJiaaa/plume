@@ -41,12 +41,13 @@ type ImageDiffSpec struct {
 }
 
 // ImageDiff 渲染图片视觉 Diff：按 Mode 决定单侧或并排卡片，若无有效位图则回落为二进制大小提示。
-func ImageDiff(p theme.Palette, spec ImageDiffSpec) {
+func ImageDiff(spec ImageDiffSpec) {
+	r := theme.Reader()
 	hasOld := spec.OldBmp != nil
 	hasNew := spec.NewBmp != nil
 	if !hasOld && !hasNew {
 		ui.Box().Key(spec.Key+"-bin-fallback").Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(spec.BinaryFallbackText).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
+			ui.Text(spec.BinaryFallbackText).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
 		return
 	}
@@ -63,42 +64,61 @@ func ImageDiff(p theme.Palette, spec ImageDiffSpec) {
 	if emptyLbl == "" {
 		emptyLbl = "—"
 	}
+	okAccent := func(cur theme.Palette) s.Color { return cur.Ok }
+	dangerAccent := func(cur theme.Palette) s.Color { return cur.Danger }
 
-	ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Padding(12), s.Background(p.CodeBg)).Children(func() {
+	ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Padding(12), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.CodeBg }))).Children(func() {
 		switch spec.Mode {
 		case ImageDiffAfterOnly:
-			buildImageDiffCard(p, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, p.Ok)
+			buildImageDiffCard(r, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, okAccent)
 		case ImageDiffBeforeOnly:
-			buildImageDiffCard(p, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, p.Danger)
+			buildImageDiffCard(r, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, dangerAccent)
 		default:
 			ui.Row().Key(spec.Key+"-pair").Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Stretch)).Children(func() {
 				ui.Column().Key(spec.Key+"-col-old").Style(s.Grow(1), s.Basis(180), s.MinWidth(140)).Children(func() {
-					buildImageDiffCard(p, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, p.Danger)
+					buildImageDiffCard(r, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, dangerAccent)
 				})
 				ui.Column().Key(spec.Key+"-col-new").Style(s.Grow(1), s.Basis(180), s.MinWidth(140)).Children(func() {
-					buildImageDiffCard(p, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, p.Ok)
+					buildImageDiffCard(r, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, okAccent)
 				})
 			})
 		}
 	})
 }
 
-func buildImageDiffCard(p theme.Palette, key, title string, bmp *ui.Bitmap, w, h int, sizeBytes int64, emptyLabel string, accent s.Color) {
-	frameBg := p.Shell.MixOklab(p.Card, 0.55)
-	borderCol := accent.Alpha(theme.Lerp(0.32, 0.42, p.DarkMix))
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Radius(p.RBtn), s.Background(frameBg), s.BorderWidth(1), s.BorderColor(borderCol), s.Overflow(s.Clip)).Children(func() {
-		ui.Row().Key(key+"-hd").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(6), s.Align(s.Center), s.Background(accent.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix))), s.BorderColor(p.LineSoft), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(accent), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true))
+func buildImageDiffCard(r ui.Reader[theme.Palette], key, title string, bmp *ui.Bitmap, w, h int, sizeBytes int64, emptyLabel string, accentOf func(theme.Palette) s.Color) {
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			accent := accentOf(cur)
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Background(cur.Shell.MixOklab(cur.Card, 0.55)),
+				s.BorderColor(accent.Alpha(theme.Lerp(0.32, 0.42, cur.DarkMix))),
+			)
+		}),
+	).Children(func() {
+		ui.Row().Key(key+"-hd").Style(
+			s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Background(accentOf(cur).Alpha(theme.Lerp(0.06, 0.10, cur.DarkMix))),
+					s.BorderColor(cur.LineSoft),
+				)
+			}),
+		).Children(func() {
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, accentOf)), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
 			ui.Spacer().Style(s.MinWidth(4))
 			if meta := formatImageDiffMeta(w, h, sizeBytes); meta != "" {
-				ui.Text(meta).Style(s.Font("monospace"), s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(meta).Style(s.Font("monospace"), s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			}
 		})
 
 		ui.Box().Key(key+"-stage").Style(s.Width(s.Fill), s.MinHeight(96), s.Padding(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if bmp == nil {
-				ui.Text(emptyLabel).Style(s.FontSize(12), s.TextColor(p.InkFaint))
+				ui.Text(emptyLabel).Style(s.FontSize(12), s.TextColor(inkFaint))
 				return
 			}
 			ui.Image(bmp).Fit(ui.Contain).Style(s.MaxWidth(s.Percent(100)), s.MaxHeight(240))

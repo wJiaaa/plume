@@ -3,6 +3,7 @@ package rail
 
 import (
 	"image/color"
+	"plume/internal/ui/tokens/theme"
 	"testing"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubRailMeterContributor struct {
@@ -39,8 +39,8 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 		}
 		tester := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildRail(a, h, p, 0)
-			BuildRailMeterPopover(a, h, p)
+			BuildRail(a, h, 0)
+			BuildRailMeterPopover(a, h)
 		}, 360, 560)
 		tester.SetLocale("zh-Hans")
 		t.Cleanup(func() { tester.SetLocale("") })
@@ -115,10 +115,10 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildRail(a, h, p, 0)
+			BuildRail(a, h, 0)
 			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
 		})
-		BuildRailMeterPopover(a, h, p)
+		BuildRailMeterPopover(a, h)
 	}, 480, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -211,7 +211,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildRail(a, h, p, 0)
+		BuildRail(a, h, 0)
 	}, 120, 640)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -262,11 +262,11 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	t2 := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebar(a2, h2, p, 256, 1, 40)
+			BuildSidebar(a2, h2, 256, 1, 40)
 			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
 		})
-		BuildTopRightMeters(a2, h2, p, 40, 46, 1000, true)
-		BuildRailMeterPopover(a2, h2, p)
+		BuildTopRightMeters(a2, h2, 40, 46, 1000, true)
+		BuildRailMeterPopover(a2, h2)
 	}, 1000, 560)
 	t2.SetLocale("zh-Hans")
 	t.Cleanup(func() { t2.SetLocale("") })
@@ -322,8 +322,8 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	t4 := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRightMeters(a4, h4, p, 40, 46, 640, true)
-		BuildRailMeterPopover(a4, h4, p)
+		BuildTopRightMeters(a4, h4, 40, 46, 640, true)
+		BuildRailMeterPopover(a4, h4)
 	}, 640, 560)
 	t4.SetLocale("zh-Hans")
 	t.Cleanup(func() { t4.SetLocale("") })
@@ -385,12 +385,12 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 					Subtitle:  "Online",
 					Order:     10,
 					OnRefresh: func() {},
-					RenderPopover: func(p theme.Palette) {
+					RenderPopover: func() {
 						ui.Column().Key("custom-plugin-body").Style(s.Width(s.Fill), s.Padding(8, 12, 10, 12), s.Gap(6)).Children(func() {
-							ui.Text("延迟 12ms").Style(s.FontSize(12), s.TextColor(p.Ink))
+							ui.Text("延迟 12ms").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 							btn := ui.ButtonBase().Key("custom-restart-btn").Style(s.Height(26), s.Padding(0, 8)).Label("重启隧道")
 							btn.Children(func() {
-								ui.Text("重启隧道").Style(s.FontSize(12), s.TextColor(p.Ink))
+								ui.Text("重启隧道").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 							})
 							btn.OnClick(func() { customClicked++ })
 						})
@@ -412,8 +412,8 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRightMeters(a, h, p, 40, 16, 900, false)
-		BuildRailMeterPopover(a, h, p)
+		BuildTopRightMeters(a, h, 40, 16, 900, false)
+		BuildRailMeterPopover(a, h)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

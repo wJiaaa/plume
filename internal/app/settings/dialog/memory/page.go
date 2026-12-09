@@ -17,15 +17,18 @@ import (
 )
 
 // BuildMemoryPage 渲染「设置 › 个性化 › 记忆」管理页主体内容（弹窗与浮层由 BuildMemoryOverlays 挂载）。
-func BuildMemoryPage(p theme.Palette, st *State, host Host) {
+func BuildMemoryPage(st *State, host Host) {
 	if st == nil {
 		return
 	}
-	loadInitial(st, host)
-	st.ensureSignals()
+	st.mount(host)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
-	reduced := host.Reduced || p.Reduced
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return host.Reduced || themeReduced() }
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Watch(st.focusSig.Get, func(next, _ string) {
 		st.FocusField = next
@@ -35,12 +38,12 @@ func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 		ui.Row().Key("memory-header").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					ui.Icon(ic.Brain).Style(s.Width(17), s.Height(17), s.TextColor(p.InkMuted), s.NoShrink(true))
-					ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+					ui.Icon(ic.Brain).Style(s.Width(17), s.Height(17), s.TextColor(inkMuted), s.NoShrink(true))
+					ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 				})
-				ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "memory-refresh-btn",
 				Icon:     ic.Refresh,
 				Label:    lbl.Refresh,
@@ -55,10 +58,10 @@ func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 			})
 		})
 
-		buildSwitchesCard(p, st, host, lbl, reduced)
+		buildSwitchesCard(r, st, host, lbl, ui.Untrack(reducedFn))
 
 		ui.Show(func() bool { return !st.projectEnabledSig.Get() }, func() {
-			feedback.Banner(p, feedback.BannerSpec{
+			feedback.Banner(feedback.BannerSpec{
 				Key:    "memory-project-disabled-banner",
 				Tone:   feedback.BannerWarning,
 				Icon:   ic.Alert,
@@ -70,7 +73,7 @@ func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 		ui.Dynamic(func() {
 			_ = st.pageRev.Get()
 			if st.LoadError != "" {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-load-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
@@ -78,7 +81,7 @@ func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 				})
 			}
 			if st.ActionError != "" {
-				feedback.Banner(p, feedback.BannerSpec{
+				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-action-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
@@ -87,28 +90,30 @@ func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 			}
 		})
 
-		buildUserMemorySection(p, st, host, lbl, ic)
-		buildProjectMemorySection(p, st, host, lbl, ic, reduced)
+		buildUserMemorySection(r, st, host, lbl, ic)
+		buildProjectMemorySection(r, st, host, lbl, ic, reducedFn)
 	})
 }
 
-func buildSwitchesCard(p theme.Palette, st *State, host Host, lbl Labels, reduced bool) {
+func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, reduced bool) {
 	autoSumDisabledReason := strings.TrimSpace(host.AutoSummarizeDisabledReason)
 	ui.Column().Key("memory-switches-card").Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
-		buildSwitchRow(p, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, "", st.userEnabledSig, reduced, false, func(on bool) {
+		buildSwitchRow(r, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, "", st.userEnabledSig, reduced, false, func(on bool) {
 			next := st.Settings
 			next.UserEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(p, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, "", st.projectEnabledSig, reduced, true, func(on bool) {
+		buildSwitchRow(r, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, "", st.projectEnabledSig, reduced, true, func(on bool) {
 			next := st.Settings
 			next.ProjectEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(p, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, reduced, true, func(on bool) {
+		buildSwitchRow(r, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, reduced, true, func(on bool) {
 			if autoSumDisabledReason != "" {
 				return
 			}
@@ -119,53 +124,59 @@ func buildSwitchesCard(p theme.Palette, st *State, host Host, lbl Labels, reduce
 	})
 }
 
-func buildSwitchRow(p theme.Palette, key, title, detail, disabledReason string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail, disabledReason string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
 	disabled := strings.TrimSpace(disabledReason) != ""
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
-		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
+		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
 	}
-	titleCol := p.Ink
+	titleCol := ink
 	if disabled {
-		titleCol = p.InkMuted
+		titleCol = inkMuted
 	}
 	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(titleCol))
-			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted))
 			if disabled {
 				ui.Text(disabledReason).Key(key+"-disabled-reason").Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Warning),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(warning),
 				)
 			}
 		})
-		sw := form.SwitchDisabled(p, key, "开关："+title, checked, disabled, reduced, onChange)
+		sw := form.SwitchDisabled(key, "开关："+title, checked, disabled, reduced, onChange)
 		if disabled {
 			sw.Tooltip(disabledReason)
 		}
 	})
 }
 
-func buildUserMemorySection(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, ic Icons) {
 	userPath := ""
 	if host.Store != nil {
 		userPath = host.Store.UserMemoryFilePath()
 	}
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	ui.Column().Key("memory-user-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(lbl.UserSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(lbl.UserSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 		})
 
 		ui.Column().Key("memory-user-card").Style(
-			s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
-			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
-			buildAddUserMemoryBar(p, st, host, lbl, ic)
+			buildAddUserMemoryBar(r, st, host, lbl, ic)
 			ui.Dynamic(func() {
 				_ = st.pageRev.Get()
 				userPrompted := userLatestPromptedAt(st.UserEntries)
-				buildMemoryFileRow(p, memoryRowSpec{
+				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-user",
 					Icon:           ic.Book,
 					Title:          lbl.UserFileTitle,
@@ -200,15 +211,21 @@ func buildUserMemorySection(p theme.Palette, st *State, host Host, lbl Labels, i
 	})
 }
 
-func buildAddUserMemoryBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, ic Icons) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("memory-add-user-bar").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Key("memory-add-user-box").Style(
 			s.Grow(1), s.MinWidth(0), s.Height(theme.HeightForm), s.Padding(0, theme.Space10),
-			s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
-			s.BorderWidth(1), s.BorderColor(p.Line),
-			s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-			s.FocusWithin(s.BorderColor(p.Accent.Alpha(0.55))),
-			theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+			s.Align(s.Center), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+					s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
+					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				)
+			}),
 		).Children(func() {
 			ti := ui.TextInputBase(st.newUserDraftSig).
 				Placeholder(lbl.AddUserPlaceholder).
@@ -235,13 +252,13 @@ func buildAddUserMemoryBar(p theme.Palette, st *State, host Host, lbl Labels, ic
 				Ref(&st.NewUserHandle).
 				FocusBind(st.focusSig, "new-user-memory").
 				Label(lbl.AddUserAction).
-				Style(s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+				Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		})
 
 		emptyDraft := ui.NewMemo(func() bool { return strings.TrimSpace(st.newUserDraftSig.Get()) == "" })
 		ui.DynamicOn(emptyDraft.Get, func(isEmpty bool) {
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key:      "memory-add-user-btn",
 				Label:    lbl.AddUserAction,
 				Icon:     ic.Plus,

@@ -19,12 +19,12 @@ func newGitSectionTester(st *State, host *Host, hostRev *ui.Signal[int], width, 
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.DynamicOn(hostRev.Get, func(int) {
 			cur := *host
-			sections := BuildSections(p, m, st, cur)
+			sections := BuildSections(m, st, cur)
 			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildCard(p, m, st, cur, width, sections)
+				BuildCard(m, st, cur, width, sections)
 			})
 			ui.Overlay(func() {})
-			BuildOverlays(p, m, st, cur, sections)
+			BuildOverlays(m, st, cur, sections)
 		})
 	}, width, height)
 }
@@ -348,12 +348,12 @@ func TestGitSectionsRightClickHideAndRestore(t *testing.T) {
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		sections := BuildSections(p, m, st, host)
+		sections := BuildSections(m, st, host)
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCard(p, m, st, host, 760, sections)
+			BuildCard(m, st, host, 760, sections)
 		})
 		ui.Overlay(func() {})
-		BuildOverlays(p, m, st, host, sections)
+		BuildOverlays(m, st, host, sections)
 	}, 760, 520)
 	tester.Frame()
 

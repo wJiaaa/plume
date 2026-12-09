@@ -29,7 +29,8 @@ type SearchBoxSpec struct {
 }
 
 // SearchBox 渲染带左侧放大镜图标与条件清除按钮的卡片式搜索输入框。
-func SearchBox(p theme.Palette, spec SearchBoxSpec) ui.Element {
+func SearchBox(spec SearchBoxSpec) ui.Element {
+	r := theme.Reader()
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightMD
@@ -58,34 +59,42 @@ func SearchBox(p theme.Palette, spec SearchBoxSpec) ui.Element {
 	field := ui.Row().Key(spec.BoxKey).Style(
 		s.Grow(1), s.MinWidth(0), s.Height(h),
 		s.Padding(0, padX), s.Gap(theme.Space6),
-		s.Radius(p.RBtn), s.Background(p.Card),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft),
-		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-		s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
-		s.Align(s.Center),
+		s.BorderWidth(1), s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			focusBorder := cur.InkFaint.Alpha(0.55)
+			return s.Of(
+				s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft),
+				s.Hover(s.BorderColor(focusBorder)),
+				s.FocusWithin(s.BorderColor(focusBorder)),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			)
+		}),
 	)
 	field.Children(func() {
-		ui.Icon(icons.Search).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ui.Icon(icons.Search).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		ti := ui.TextInputBase(query).Placeholder(spec.Placeholder)
 		if spec.OnChange != nil {
 			ti.OnChange(func() { spec.OnChange(query.Peek()) })
 		}
 		in := ti.Key(spec.InputKey).
 			Label(spec.Label).
-			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(fontSize), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			Style(
+				s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+				}),
+			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.Ref != nil {
 			in.Ref(spec.Ref)
 		}
 		ui.Show(func() bool { return query.Get() != "" }, func() {
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      spec.ClearKey,
 				Icon:     icons.Close,
 				Label:    clearLabel,
 				Size:     18,
 				IconSize: 11,
-				Radius:   p.RSM,
 				OnClick: func() {
 					query.Set("")
 					if spec.OnChange != nil {
@@ -119,7 +128,8 @@ type PopoverSearchSpec struct {
 }
 
 // PopoverSearchBar 渲染浮层头部 34px 无内框搜索条，内置 Esc 先清空后关闭交互。
-func PopoverSearchBar(p theme.Palette, spec PopoverSearchSpec) {
+func PopoverSearchBar(spec PopoverSearchSpec) {
+	r := theme.Reader()
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = theme.FontBody
@@ -136,7 +146,7 @@ func PopoverSearchBar(p theme.Palette, spec PopoverSearchSpec) {
 		s.Width(s.Fill), s.Height(theme.HeightLG), s.NoShrink(true),
 		s.Padding(0, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center),
 	).Children(func() {
-		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		ti := ui.TextInputBase(query).Placeholder(spec.Placeholder)
 		if spec.OnChange != nil {
 			ti.OnChange(func() { spec.OnChange(query.Peek()) })
@@ -166,7 +176,12 @@ func PopoverSearchBar(p theme.Palette, spec PopoverSearchSpec) {
 		})
 		in := ti.Key(spec.InputKey).
 			Label(spec.Placeholder).
-			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(fontSize), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			Style(
+				s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+				}),
+			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		if spec.Ref != nil {
 			in.Ref(spec.Ref)
@@ -175,13 +190,12 @@ func PopoverSearchBar(p theme.Palette, spec PopoverSearchSpec) {
 			in.AutoFocus()
 		}
 		ui.Show(func() bool { return query.Get() != "" }, func() {
-			action.IconButton(p, action.IconSpec{
+			action.IconButton(action.IconSpec{
 				Key:      spec.ClearKey,
 				Icon:     icons.Close,
 				Label:    clearLabel,
 				Size:     18,
 				IconSize: 11,
-				Radius:   p.RSM,
 				OnClick: func() {
 					query.Set("")
 					if spec.OnChange != nil {

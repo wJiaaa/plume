@@ -60,18 +60,18 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 		st.texts = append(st.texts, textRow{r, j})
 	}
 	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
-	imgRev := st.o.imageRevision.Load()
+	imgRev := st.o.ImageRevision()
 	iconRev := st.o.readLinkIconRev()
 	resRev, resScope, resTracked := st.o.readResolveMeta()
 	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.o.resolvers() == r.para.Resolvers
-	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base &&
+	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == st.themeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
 		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
 		r.para.Strip == st.o.StripEmoji && !r.para.Fading && !fading && !b.Healed() &&
 		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r)) {
 		return false
 	}
-	r.rev, r.end, r.imageRev, r.linkIconRev = b.Revision(), b.End, imgRev, iconRev
+	r.rev, r.end, r.imageRev, r.linkIconRev, r.themeRev = b.Revision(), b.End, imgRev, iconRev, st.themeRev
 	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
 	sb := &st.sb
 	sb.Doc, sb.Theme, sb.Block = d, &st.th, j
@@ -267,7 +267,7 @@ func (st *viewState) piece(r *blockRow, row *pieceRow) {
 	if row.kind&pieceObject == 0 {
 		el := ui.Spans(row.spans)
 		if row.kind&piecePending != 0 {
-			el.Style(style.TextColor(st.th.Link))
+			el.Style(style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Link })))
 			return
 		}
 		if row.kind&pieceLink != 0 {
@@ -308,16 +308,24 @@ func (st *viewState) piece(r *blockRow, row *pieceRow) {
 
 func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject bool) {
 	if !isObject {
-		linkCol := st.th.Link
-		if row.link.color.IsSet() {
-			linkCol = row.link.color
-		}
-		attrs := []style.Attr{style.TextColor(linkCol)}
+		colFn := st.themeColor(func(t *Theme) style.Color {
+			if row.link.color.IsSet() {
+				return row.link.color
+			}
+			return t.Link
+		})
+		attrs := []style.Attr{style.TextColor(colFn)}
 		if st.th.LinkUnderline > 0 {
 			attrs = append(attrs,
-				style.Underline(true), style.DecorationColor(linkCol.Alpha(st.th.LinkUnderline)),
+				style.Underline(true),
 				style.DecorationThickness(1), style.UnderlineOffset(3),
-				style.Hover(style.DecorationColor(linkCol)),
+				style.Dynamic(func() style.Attr {
+					linkCol := colFn()
+					return style.Of(
+						style.DecorationColor(linkCol.Alpha(st.th.LinkUnderline)),
+						style.Hover(style.DecorationColor(linkCol)),
+					)
+				}),
 			)
 			if st.o.LinkTransition != nil {
 				attrs = append(attrs, ui.Animate(st.o.LinkTransition))
@@ -353,6 +361,10 @@ func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject 
 	if row.kind&pieceFileBar != 0 && row.link.file != nil && st.o.FileActionBar != nil {
 		row.bar = st.o.FileActionBar(el, row.link.file.Actions, row.link.start, row.link.lineH)
 	}
+	if r != nil && row.link.lineH > 0 && r.linkLineH == 0 {
+		r.linkLineH = row.link.lineH
+	}
+	st.ensureWrappedLinkPointerTrack(r)
 	st.bindLinkTooltip(el, r, row)
 }
 
@@ -375,14 +387,12 @@ func (st *viewState) follow(l *paraLink) {
 
 func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 	el := ui.RichText(func() {
-		ui.Dynamic(func() {
-			for _, row := range r.pieces.Get() {
-				st.piece(r, row)
-			}
+		ui.For(r.pieces, func(row *pieceRow) *pieceRow { return row }, func(row *pieceRow) {
+			st.piece(r, row)
 		})
 	}).Style(s)
 	r.textEl = el
-	el.OnPointerMove(func(x, y float32) { r.ptrX, r.ptrY, r.hasPtr = x, y, true })
+	st.ensureWrappedLinkPointerTrack(r)
 	st.note(el, r, nil, -1)
 	return el
 }

@@ -115,20 +115,21 @@ func clampByte(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-func buildWelcomeBrandMark(p theme.Palette, cp *state.ChatPane, size func() s.Length) {
+func buildWelcomeBrandMark(pal ui.Reader[theme.Palette], cp *state.ChatPane, size func() s.Length) {
 	lightBmp, darkBmp := welcomeLogoBitmaps()
-	d := p.DarkMix
 	ui.Box().Key(paneScopedKey(cp, "welcome-brand-logo")).Style(
 		s.Width(size), s.Height(size), s.NoShrink(true),
 	).Label("Plume Logo").Children(func() {
-		if lightBmp != nil && d < 0.999 {
+		if lightBmp != nil {
 			ui.Image(lightBmp).Fit(ui.Contain).Key(paneScopedKey(cp, "welcome-logo-light")).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(1-d),
+				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
+				ui.LiveOpacity(func() float32 { return 1 - pal.Get().DarkMix }),
 			)
 		}
-		if darkBmp != nil && d > 0.001 {
+		if darkBmp != nil {
 			ui.Image(darkBmp).Fit(ui.Contain).Key(paneScopedKey(cp, "welcome-logo-dark")).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(d),
+				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
+				ui.LiveOpacity(func() float32 { return pal.Get().DarkMix }),
 			)
 		}
 	})

@@ -393,8 +393,10 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		!strings.Contains(darkCSS, "--plume-success:") || !strings.Contains(darkCSS, "--plume-radius-card:") {
 		t.Fatalf("BuildPaletteCSS missing required tokens")
 	}
-	mgr.SyncTheme(dark)
-	mgr.SyncTheme(dark)
+	theme.With(dark, func() {
+		mgr.SyncTheme()
+		mgr.SyncTheme()
+	})
 	if (*created)[0].evalCount() != 1 || (*created)[1].evalCount() != 1 {
 		t.Fatalf("expected deduplicated single theme eval, got %d/%d", (*created)[0].evalCount(), (*created)[1].evalCount())
 	}
@@ -613,11 +615,11 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 		Manager: mgr, Surfaces: surfState, CatalogFn: func() []ExternalSlotEntry { return slots },
 	})
-	m, pal := locales.Messages{}, theme.Compute(false, s.Color{}, 0.5)
+	m := locales.Messages{}
 
 	if len(adapter.RailPages(m)) != 0 || len(adapter.PanelSpecs(m)) != 0 ||
 		len(adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{}, m)) != 0 ||
-		len(adapter.SessionBadges(stateplugins.SidebarSessionReq{}, pal, m)) != 0 ||
+		len(adapter.SessionBadges(stateplugins.SidebarSessionReq{}, m)) != 0 ||
 		len(adapter.SessionMenuItems(stateplugins.SidebarSessionReq{}, m)) != 0 ||
 		adapter.MatchToolCard(stateplugins.ToolCardReq{ToolName: "x"}) {
 		t.Fatal("adapter with no external slots must produce zero output")
@@ -653,7 +655,9 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 func TestCreateIsolatedWebViewOmitsAboutBlankAndLocksNavigation(t *testing.T) {
 	mgr, _, created := newTestHarness(t)
 	darkPal := theme.Compute(true, s.Color{}, 0.5)
-	mgr.SyncTheme(darkPal)
+	theme.With(darkPal, func() {
+		mgr.SyncTheme()
+	})
 
 	_, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 		PluginID: "com.plumeai.codex", SurfaceID: "ext:com.plumeai.codex:codex-settings",

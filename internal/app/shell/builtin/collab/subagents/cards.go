@@ -27,22 +27,20 @@ func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.enabled.Load() && nativeview.MatchesTaskCardTool(req.ToolName)
 }
 
-// BuildToolCard 在对话流内渲染单行紧凑 TaskCard（18px 头像 + 描述 + @agent + 静默数字状态 + 外跳图标，无内部 ID 与停止按钮）。
-func (p *Plugin) BuildToolCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	if !p.enabled.Load() {
-		return
-	}
-	ui.DynamicOn(p.mountUISignal().Get, func(uint64) {
-		if p.enabled.Load() {
-			p.buildToolCardContent(pal, m, req)
-		}
-	})
+type toolCardSnap struct {
+	mode                        uint8 // 0=hidden, 1=fallback, 2=card
+	taskID, sessID, agent, desc string
+	state                       domain.TaskState
+	hasLive, waiting            bool
 }
 
-func (p *Plugin) buildToolCardContent(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	msg, meta := bundleFor(m), parseCardMeta(req)
+func (p *Plugin) sampleToolCard(req stateplugins.ToolCardReq) (toolCardSnap, domain.TaskRecord) {
+	if !p.enabled.Load() {
+		return toolCardSnap{}, domain.TaskRecord{}
+	}
+	meta, isNative := parseCardMeta(req), nativeview.IsNativeSubagentTool(req.ToolName)
 	lookupID := meta.TaskID
-	if lookupID == "" && nativeview.IsNativeSubagentTool(req.ToolName) && (req.CallID != "" || meta.NativeID != "") {
+	if lookupID == "" && isNative && (req.CallID != "" || meta.NativeID != "") {
 		lookupID = subnative.TaskID(req.SessionID, req.CallID, meta.NativeID)
 	}
 	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, lookupID)
@@ -50,155 +48,177 @@ func (p *Plugin) buildToolCardContent(pal theme.Palette, m locales.Messages, req
 		meta.TaskID, meta.SessionID, meta.Agent = liveTask.ID, liveTask.SessionID, liveTask.Agent
 		meta.Description, meta.State = liveTask.Description, string(liveTask.State)
 	}
-	// 非真正派发出的错误调用（如参数非法/角色禁用）回退标准工具行，不画 @general 空壳卡。
-	if req.IsError && !hasLive && meta.TaskID == "" && !nativeview.IsNativeSubagentTool(req.ToolName) && req.BuildFallback != nil {
-		req.BuildFallback()
+	if req.IsError && !hasLive && meta.TaskID == "" && !isNative && req.BuildFallback != nil {
+		return toolCardSnap{mode: 1}, domain.TaskRecord{}
+	}
+	st := domain.TaskState(meta.State)
+	if st == "" {
+		st = domain.TaskDone
+		if req.IsError {
+			st = domain.TaskFailed
+		} else if req.Pending || !req.Done {
+			st = domain.TaskRunning
+		}
+	}
+	return toolCardSnap{
+		mode: 2, taskID: meta.TaskID, sessID: meta.SessionID,
+		agent: chooseStr(meta.Agent != "", meta.Agent, chooseStr(isNative, "subagent", "general")),
+		desc:  chooseStr(meta.Description != "", meta.Description, strings.TrimSpace(req.Summary)),
+		state: st, hasLive: hasLive, waiting: meta.SessionID != "" && p.hasPendingApproval(meta.SessionID),
+	}, liveTask
+}
+
+// BuildToolCard 在对话流内渲染单行紧凑 TaskCard（18px 头像 + 描述 + @agent + 静默数字状态 + 外跳图标，无内部 ID 与停止按钮）。
+func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq) {
+	if !p.enabled.Load() {
 		return
 	}
-	meta.Agent = chooseStr(meta.Agent != "", meta.Agent, chooseStr(nativeview.IsNativeSubagentTool(req.ToolName), "subagent", "general"))
-	meta.Description = chooseStr(meta.Description != "", meta.Description, chooseStr(strings.TrimSpace(req.Summary) != "", strings.TrimSpace(req.Summary), msg.DefaultTaskTitle))
-	av, st := p.taskAvatar(req.SessionID, meta.TaskID, meta.Agent, p.avatarMapFor(p.sessionCWD(req.SessionID))), domain.TaskState(meta.State)
-	if st == "" {
-		st = chooseTaskState(req.IsError, req.Pending || !req.Done)
-	}
-	waiting, tickSig := meta.SessionID != "" && p.hasPendingApproval(meta.SessionID), mountSecondTicker(hasLive && st == domain.TaskRunning)
-	cardKey := "subagents-toolcard-" + strings.TrimSpace(req.PaneID) + "-" + chooseStr(req.CallID != "", req.CallID, meta.TaskID)
-	bg, borderCol, statusCol := pal.Card, pal.Line, chooseColor(waiting, pal.Accent, pal.InkFaint)
-	if st == domain.TaskFailed {
-		bg, borderCol, statusCol = pal.Danger.Alpha(0.10), pal.Danger.Alpha(0.40), pal.Danger
-	}
-	cardHover := ui.NewSignal(false)
-	card := ui.Row().Key(cardKey).Style(s.Width(s.Fill), s.Radius(pal.RCard), s.Align(s.Center), s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8))
+	r, readMsg, revSig := theme.Reader(), readBundleForUI(currentUIContext(), m), p.mountUISignal()
+	snapMemo := ui.NewMemo(func() toolCardSnap { _ = revSig.Get(); sn, _ := p.sampleToolCard(req); return sn })
+	ui.DynamicOn(func() uint8 { return snapMemo.Get().mode }, func(mode uint8) {
+		if mode == 1 && req.BuildFallback != nil {
+			req.BuildFallback()
+		} else if mode == 2 {
+			p.buildToolCardContent(r, readMsg, req, revSig, snapMemo)
+		}
+	})
+}
+
+func (p *Plugin) buildToolCardContent(
+	r ui.Reader[theme.Palette], readMsg func() msgBundle,
+	req stateplugins.ToolCardReq, revSig *ui.Signal[uint64], snapMemo *ui.Memo[toolCardSnap],
+) {
+	cardKey := "subagents-toolcard-" + strings.TrimSpace(req.PaneID) + "-" + chooseStr(req.CallID != "", req.CallID, snapMemo.Peek().taskID)
+	tickSig, cardHover := mountSecondTicker(true), ui.NewSignal(false)
+	card := ui.Row().Key(cardKey).Style(
+		s.Width(s.Fill), s.Align(s.Center), s.BorderWidth(1), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if snapMemo.Get().state == domain.TaskFailed {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.10)), s.BorderColor(cur.Danger.Alpha(0.40)))
+			}
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
+		}),
+	)
 	card.OnHover(cardHover.Set)
 	card.Children(func() {
-		display.AgentAvatarAnimated(cardKey+"-av", av, 18, taskAvatarMood(st, waiting), pal, cardHover)
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(meta.Description).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			ui.Text("@"+meta.Agent).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true), s.NoShrink(true))
+		ui.DynamicOn(func() string { sn := snapMemo.Get(); return sn.taskID + "|" + sn.agent }, func(string) {
+			sn := snapMemo.Peek()
+			av := p.taskAvatar(req.SessionID, sn.taskID, sn.agent, p.avatarMapFor(p.sessionCWD(req.SessionID)))
+			display.AgentAvatarAnimated(cardKey+"-av", av, 18, func() display.AvatarMood { cur := snapMemo.Get(); return taskAvatarMood(cur.state, cur.waiting) }, cardHover)
 		})
-		if hasLive || st == domain.TaskFailed {
-			stStyle := []s.Attr{s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(statusCol), s.SingleLine(true), s.NoShrink(true)}
-			if hasLive && st == domain.TaskRunning {
-				ui.Text(func() string {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			ui.Text(func() string {
+				sn := snapMemo.Get()
+				return chooseStr(sn.desc != "", sn.desc, readMsg().DefaultTaskTitle)
+			}).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(func() string { return "@" + snapMemo.Get().agent }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.SingleLine(true), s.NoShrink(true))
+		})
+		ui.Show(func() bool { sn := snapMemo.Get(); return sn.hasLive || sn.state == domain.TaskFailed }, func() {
+			ui.Text(func() string {
+				sn := snapMemo.Get()
+				if sn.hasLive && sn.state == domain.TaskRunning {
 					_ = tickSig.Get()
-					return msg.taskCardStatus(st, waiting, true, p.taskMetrics(liveTask, uiNow()))
-				}).Style(stStyle...)
-			} else {
+				}
+				_ = revSig.Get()
 				var metrics domain.TaskMetrics
-				if hasLive {
+				if _, liveTask := p.sampleToolCard(req); sn.hasLive {
 					metrics = p.taskMetrics(liveTask, uiNow())
 				}
-				if statusText := msg.taskCardStatus(st, waiting, hasLive, metrics); statusText != "" {
-					ui.Text(statusText).Style(stStyle...)
-				}
-			}
-		}
-		action.IconButton(pal, action.IconSpec{
-			Key: cardKey + "-open", Icon: icons.SquareArrowOutUpRight, Label: msg.OpenPanelTip, Tooltip: fmt.Sprintf("%s (@%s)", msg.OpenPanelTip, meta.Agent),
-			Size: theme.HeightXS, IconSize: 12, ShrinkZero: true, OnClick: func() { p.OpenPanelForTask(req.SessionID, meta.TaskID) },
+				return readMsg().taskCardStatus(sn.state, sn.waiting, sn.hasLive, metrics)
+			}).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(func() s.Color {
+					cur, sn := r.Get(), snapMemo.Get()
+					return chooseColor(sn.state == domain.TaskFailed, cur.Danger, chooseColor(sn.waiting, cur.Accent, cur.InkFaint))
+				}))
+		})
+		action.IconButton(action.IconSpec{
+			Key: cardKey + "-open", Icon: icons.SquareArrowOutUpRight, Size: theme.HeightXS, IconSize: 12, ShrinkZero: true,
+			LabelFunc:   func() string { return readMsg().OpenPanelTip },
+			TooltipFunc: func() string { return fmt.Sprintf("%s (@%s)", readMsg().OpenPanelTip, snapMemo.Get().agent) },
+			OnClick:     func() { p.OpenPanelForTask(req.SessionID, snapMemo.Peek().taskID) },
 		})
 	})
 }
 
-func chooseTaskState(isErr, pending bool) domain.TaskState {
-	if isErr {
-		return domain.TaskFailed
-	}
-	if pending {
-		return domain.TaskRunning
-	}
-	return domain.TaskDone
-}
-
 // MatchDeliveryRow 声明接管来自 plume.subagents 的后台回报投递行渲染。
 func (p *Plugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
-	if !p.enabled.Load() {
-		return false
-	}
 	kind := strings.ToLower(strings.TrimSpace(req.DeliveryKind))
-	return kind == domain.PluginID || kind == "subagent" || strings.HasPrefix(kind, "plume.subagents")
-}
-
-func deliveryEntryMoodAndOutcome(e domain.SubagentDeliveryEntry, msg msgBundle) (display.AvatarMood, string, bool) {
-	st, sr := domain.TaskState(strings.TrimSpace(e.Status)), domain.StopReason(strings.TrimSpace(e.StopReason))
-	switch {
-	case st == domain.TaskFailed:
-		return display.AvatarMoodFailed, msg.DeliveryFailedOne, true
-	case st == domain.TaskStopped || (sr != domain.StopNone && sr != domain.StopDone):
-		return display.AvatarMoodStopped, msg.DeliveryIncomplete, false
-	default:
-		return display.AvatarMoodDone, "", false
-	}
+	return p.enabled.Load() && (kind == domain.PluginID || kind == "subagent" || strings.HasPrefix(kind, "plume.subagents"))
 }
 
 // BuildDeliveryRow 渲染对齐 Electron FlowRow 的 24px 无框紧凑送回行（单条 14px 头像或同批 14px 叠堆，左对齐思考/工具行）。
-func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *Plugin) BuildDeliveryRow(m locales.Messages, req stateplugins.DeliveryRowReq) {
 	if !p.enabled.Load() {
 		return
 	}
-	msg, entries := bundleFor(m), p.resolveDeliveryEntries(req)
+	r, readMsg, entries := theme.Reader(), readBundleForUI(currentUIContext(), m), p.resolveDeliveryEntries(req)
 	if len(entries) == 0 {
 		return
 	}
-	avatars, first, failedCount, tipLines := p.avatarMapFor(p.sessionCWD(req.SessionID)), entries[0], 0, make([]string, 0, len(entries))
+	avatars, first, failedCount := p.avatarMapFor(p.sessionCWD(req.SessionID)), entries[0], 0
 	for _, e := range entries {
-		_, outcome, isFail := deliveryEntryMoodAndOutcome(e, msg)
-		if isFail {
+		if _, _, isFail := deliveryEntryMoodAndOutcome(e, msgBundle{}); isFail {
 			failedCount++
 		}
-		tipLines = append(tipLines, msg.deliveryTooltipLine(e, outcome))
 	}
-	tooltip := strings.Join(tipLines, "\n")
+	tooltipFn := func() string {
+		msg, lines := readMsg(), make([]string, 0, len(entries))
+		for _, e := range entries {
+			_, outcome, _ := deliveryEntryMoodAndOutcome(e, msg)
+			lines = append(lines, msg.deliveryTooltipLine(e, outcome))
+		}
+		return strings.Join(lines, "\n")
+	}
 
 	rowKey := fmt.Sprintf("subagents-deliv-%s-%s-%d-%s", strings.TrimSpace(req.PaneID), req.SessionID, req.MessageSeq, first.TaskID)
 	btn := ui.ButtonBase().Key(rowKey).Group().Style(
-		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24),
-		s.Padding(0), s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
-	).Label(tooltip)
-	pal.Hover(btn)
+		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Padding(0), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }), theme.HoverOf(r),
+	).Label(tooltipFn)
 
 	var btnHover *ui.Signal[bool]
 	if len(entries) > 1 {
 		btnHover = ui.NewSignal(false)
-		theme.AttachTooltipWithHover(btn, tooltip, theme.TooltipTop, func(in bool) { btnHover.Set(in) })
+		theme.AttachTooltipWithHover(btn, tooltipFn, theme.TooltipTop, btnHover.Set)
 	} else {
-		btn.Tooltip(tooltip)
+		btn.Tooltip(tooltipFn)
 	}
 	flowDot := func() {
-		ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(pal.InkFaint.Alpha(0.45)), s.NoShrink(true))
+		ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.45) })), s.NoShrink(true))
 	}
+	labelAttr := []s.Attr{s.FontSize(theme.FontCaption), s.SingleLine(true), s.NoShrink(true), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)))
+	})}
+	failAttr := []s.Attr{s.FontSize(theme.FontLabel), s.TextColor(palDanger(r)), s.SingleLine(true), s.NoShrink(true)}
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
 			if len(entries) == 1 {
-				mood, outcome, isFail := deliveryEntryMoodAndOutcome(first, msg)
+				mood, _, isFail := deliveryEntryMoodAndOutcome(first, msgBundle{})
 				display.AgentAvatar(p.taskAvatar(req.SessionID, first.TaskID, first.Agent, avatars), 14, mood)
-				ui.Text(fmt.Sprintf(msg.DeliveryFromOne, first.Agent)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.GroupHover(s.TextColor(pal.Ink)), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(func() string { return fmt.Sprintf(readMsg().DeliveryFromOne, first.Agent) }).Style(labelAttr...)
 				if first.Description != "" {
 					flowDot()
-					ui.Text(first.Description).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					ui.Text(first.Description).Style(s.FontSize(theme.FontCaption), s.TextColor(palFaint(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				}
-				if isFail && outcome != "" {
-					ui.Text(outcome).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.Danger), s.SingleLine(true), s.NoShrink(true))
+				if isFail {
+					ui.Text(func() string { _, out, _ := deliveryEntryMoodAndOutcome(first, readMsg()); return out }).Style(failAttr...)
 				}
 			} else {
 				pileItems, names := make([]display.AvatarPileItem, 0, len(entries)), make([]string, 0, len(entries))
 				for _, e := range entries {
-					mood, _, _ := deliveryEntryMoodAndOutcome(e, msg)
+					mood, _, _ := deliveryEntryMoodAndOutcome(e, msgBundle{})
 					pileItems = append(pileItems, display.AvatarPileItem{ID: e.TaskID + ":" + e.Agent, Avatar: p.taskAvatar(req.SessionID, e.TaskID, e.Agent, avatars), Mood: mood})
 					names = append(names, "@"+e.Agent)
 				}
-				display.AvatarPile(pal, display.AvatarPileOptions{
-					Key: rowKey + "-pile", Items: pileItems, Size: 14, Max: 4,
-					Surface: pal.Shell, ExpandedFunc: btnHover.Get, Reduced: pal.Reduced,
-				})
-				ui.Text(fmt.Sprintf(msg.DeliveryFromMany, len(entries))).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.GroupHover(s.TextColor(pal.Ink)), s.SingleLine(true), s.NoShrink(true))
+				display.AvatarPile(display.AvatarPileOptions{Key: rowKey + "-pile", Items: pileItems, Size: 14, Max: 4, ExpandedFunc: btnHover.Get, Reduced: p.appReducedStatic()})
+				ui.Text(func() string { return fmt.Sprintf(readMsg().DeliveryFromMany, len(entries)) }).Style(labelAttr...)
 				flowDot()
-				ui.Text(strings.Join(names, " · ")).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(strings.Join(names, " · ")).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				if failedCount > 0 {
-					ui.Text(fmt.Sprintf(msg.DeliveryFailedMany, failedCount)).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.Danger), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(func() string { return fmt.Sprintf(readMsg().DeliveryFailedMany, failedCount) }).Style(failAttr...)
 				}
 			}
-			ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true))
+			ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.TextColor(palFaint(r)), s.NoShrink(true))
 		})
 	})
 	btn.OnClick(func() {
@@ -214,16 +234,13 @@ func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req sta
 
 // BuildComposerAbove 在父会话主输入框上方渲染 AgentsBar：锚点外框与名单 Popover 常驻于高频 revSig 之外，
 // 运行期间每秒进度刷新零拆建、零闪白抖动；单任务直跳、多任务向上弹出名单并保留退场快照。
-func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
+func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.ComposerAboveReq) {
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
-	revSig := p.mountUISignal()
+	r, readMsg, revSig := theme.Reader(), readBundleForUI(currentUIContext(), m), p.mountUISignal()
 	barKey := "subagents-agents-bar-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
-	menuOpenSig := menuSigFor(p.ui.barMenuSigs, p.ui.barMenuOpen, barKey)
-	frameHover := ui.NewSignal(false)
-	anchor := anchorElemFor(p.ui.barAnchors, barKey)
-	msg := bundleFor(m)
+	menuOpenSig, frameHover, anchor := menuSigFor(p.ui.barMenuSigs, p.ui.barMenuOpen, barKey), ui.NewSignal(false), anchorElemFor(p.ui.barAnchors, barKey)
 
 	listActive := func() []domain.TaskRecord {
 		if !p.enabled.Load() {
@@ -237,7 +254,8 @@ func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req s
 		}
 		return orderRosterTasks(active)
 	}
-	syncBarMeta := func(active []domain.TaskRecord) {
+	syncBarMeta := func() {
+		active := listActive()
 		p.maybeAutoOpenPanel(req.SessionID, active)
 		if len(active) > 0 {
 			p.ui.lastBarTasks[req.SessionID] = append([]domain.TaskRecord(nil), active...)
@@ -246,30 +264,35 @@ func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req s
 			p.ui.setBarMenuOpen(barKey, false)
 		}
 	}
-	syncBarMeta(listActive())
-	ui.Watch(revSig.Get, func(_, _ uint64) { syncBarMeta(listActive()) })
+	syncBarMeta()
+	ui.Watch(revSig.Get, func(_, _ uint64) { syncBarMeta() })
 
-	shownMemo := ui.NewMemo(func() bool {
+	ui.Show(ui.NewMemo(func() bool {
 		_ = revSig.Get()
 		return len(listActive()) > 0 || len(p.ui.lastBarTasks[req.SessionID]) > 0
-	})
-	openMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listActive()) > 0 || menuOpenSig.Get() })
-	hasMultiMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listActive()) > 1 })
-
-	ui.Show(shownMemo.Get, func() {
-		display.Collapse(barKey+"-collapse", openMemo.Get, pal.Reduced, func() {
-			p.buildAgentsBarInner(pal, msg, req, barKey, revSig, menuOpenSig, frameHover, anchor, listActive)
+	}).Get, func() {
+		display.CollapseDynamic(barKey+"-collapse", ui.NewMemo(func() bool { _ = revSig.Get(); return len(listActive()) > 0 || menuOpenSig.Get() }).Get, p.reducedReader(r), func() {
+			p.buildAgentsBarInner(r, readMsg, req, barKey, revSig, menuOpenSig, frameHover, anchor, listActive)
 		})
 	})
+	hasMultiMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listActive()) > 1 })
 	ui.Show(func() bool { return menuOpenSig.Get() && hasMultiMemo.Get() }, func() {
-		p.buildRosterPopoverLive(pal, msg, barKey+"-popover", *anchor, overlay.PlacementTop, 348, req.SessionID, revSig, listActive, func() string { return p.selectedTask[req.SessionID] }, req.CWD, func() { p.ui.setBarMenuOpen(barKey, false) })
+		p.buildRosterPopoverLive(r, readMsg, barKey+"-popover", *anchor, overlay.PlacementTop, 348, req.SessionID, revSig, listActive, func() string { return p.selectedTask[req.SessionID] }, req.CWD, func() { p.ui.setBarMenuOpen(barKey, false) })
 	})
 }
 
-func (p *Plugin) summarizeAgentsBar(active []domain.TaskRecord, now time.Time) (running, queued int, anyWaiting bool, lead domain.TaskRecord, elapsed string) {
+type barSummarySnap struct {
+	count, running, queued            int
+	anyWait                           bool
+	leadTS                            int64
+	desc, headline, sub, liveActivity string
+}
+
+func (p *Plugin) summarizeBar(active []domain.TaskRecord, msg msgBundle) barSummarySnap {
 	if len(active) == 0 {
-		return 0, 0, false, domain.TaskRecord{}, ""
+		return barSummarySnap{}
 	}
+	running, queued, anyWait, lead := 0, 0, false, domain.TaskRecord{}
 	for _, t := range active {
 		if t.State == domain.TaskRunning {
 			if running == 0 {
@@ -279,35 +302,21 @@ func (p *Plugin) summarizeAgentsBar(active []domain.TaskRecord, now time.Time) (
 		} else {
 			queued++
 		}
-		anyWaiting = anyWaiting || p.hasPendingApproval(t.SessionID)
+		anyWait = anyWait || p.hasPendingApproval(t.SessionID)
 	}
 	if lead.ID == "" {
 		lead = active[0]
 	}
-	if ts := lead.StartedAt; running > 0 {
-		if ts <= 0 {
-			ts = lead.CreatedAt
-		}
-		if ts > 0 {
-			elapsed = domain.FormatElapsed(now.Sub(time.UnixMilli(ts)))
-		}
+	ts := lead.StartedAt
+	if ts <= 0 {
+		ts = lead.CreatedAt
 	}
-	return running, queued, anyWaiting, lead, elapsed
-}
-
-func (p *Plugin) barContentSignature(active []domain.TaskRecord, msg msgBundle) string {
-	var sb strings.Builder
-	for i, t := range active {
-		fmt.Fprintf(&sb, "%d|%s|%s|%s|%v", i, t.ID, t.Agent, t.State, p.hasPendingApproval(t.SessionID))
-		if len(active) == 1 {
-			fmt.Fprintf(&sb, "|%s|%s", t.Description, p.liveTaskActivity(t, msg))
-		}
-	}
-	return sb.String()
+	head, sub := msg.barHeadline(running, queued, lead.Description)
+	return barSummarySnap{len(active), running, queued, anyWait, ts, lead.Description, head, sub, chooseStr(len(active) == 1, p.liveTaskActivity(lead, msg), "")}
 }
 
 func (p *Plugin) buildAgentsBarInner(
-	pal theme.Palette, msg msgBundle, req stateplugins.ComposerAboveReq, barKey string,
+	r ui.Reader[theme.Palette], readMsg func() msgBundle, req stateplugins.ComposerAboveReq, barKey string,
 	revSig *ui.Signal[uint64], menuOpenSig, frameHover *ui.Signal[bool], anchor *ui.Element, listActive func() []domain.TaskRecord,
 ) {
 	shownTasks := func() []domain.TaskRecord {
@@ -316,76 +325,67 @@ func (p *Plugin) buildAgentsBarInner(
 		}
 		return p.ui.lastBarTasks[req.SessionID]
 	}
-	tickSig, pileSurface := mountSecondTicker(true), pal.Shell.Mix(pal.Card, 0.60)
+	barMemo := ui.NewMemo(func() barSummarySnap { _ = revSig.Get(); return p.summarizeBar(shownTasks(), readMsg()) })
+	tickSig := mountSecondTicker(true)
 	frame := ui.Row().Key(barKey+"-frame").Style(
-		s.Width(s.Fill), s.Height(36), s.Radius(pal.RBtn), s.BorderWidth(1),
+		s.Width(s.Fill), s.Height(36), s.BorderWidth(1), s.Align(s.Center), theme.HoverOf(r),
 		s.BorderColor(func() s.Color {
-			_ = revSig.Get()
-			_, _, anyWait, _, _ := p.summarizeAgentsBar(shownTasks(), uiNow())
-			return chooseColor(anyWait, pal.Accent.Alpha(0.45), pal.LineSoft)
+			cur := r.Get()
+			return chooseColor(barMemo.Get().anyWait, cur.Accent.Alpha(0.45), cur.LineSoft)
 		}),
-		s.Align(s.Center), s.Background(pal.Card.Alpha(0.60)), s.Hover(s.Background(pal.Card)), s.When(menuOpenSig, s.Background(pal.Card)),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card.Alpha(0.60)), s.Hover(s.Background(cur.Card)), s.When(menuOpenSig, s.Background(cur.Card)))
+		}),
 	).Ref(anchor)
-	pal.Hover(frame)
 	frame.OnHover(frameHover.Set)
 	frame.Children(func() {
-		btn := ui.ButtonBase().Key(barKey).Group().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, theme.Space10), s.Align(s.Center), s.Cursor(s.CursorPointer)).Label(func() string {
-			_ = revSig.Get()
-			active := shownTasks()
-			running, queued, _, lead, _ := p.summarizeAgentsBar(active, uiNow())
-			if len(active) > 1 {
-				h, _ := msg.barHeadline(running, queued, lead.Description)
-				return h
-			}
-			return lead.Description
-		})
-		pal.Hover(btn)
-		headStyle := []s.Attr{s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.GroupHover(s.TextColor(pal.Ink)), s.When(menuOpenSig, s.TextColor(pal.Ink)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)}
+		btn := ui.ButtonBase().Key(barKey).Group().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, theme.Space10), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverOf(r)).
+			Label(func() string { sn := barMemo.Get(); return chooseStr(sn.count > 1, sn.headline, sn.desc) })
+		headStyle := []s.Attr{s.FontSize(theme.FontCaption), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)), s.When(menuOpenSig, s.TextColor(cur.Ink)))
+			})}
+		metaStyle := []s.Attr{s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)), s.SingleLine(true), s.NoShrink(true)}
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.DynamicOn(func() string { _ = revSig.Get(); return p.barContentSignature(shownTasks(), msg) }, func(string) {
+				ui.DynamicOn(func() string {
+					_ = revSig.Get()
+					var sb strings.Builder
+					for i, t := range shownTasks() {
+						fmt.Fprintf(&sb, "%d|%s|%s|%s|%v", i, t.ID, t.Agent, t.State, p.hasPendingApproval(t.SessionID))
+					}
+					return sb.String()
+				}, func(string) {
 					active := shownTasks()
 					if len(active) == 0 {
 						return
 					}
 					avatars := p.avatarMapFor(req.CWD)
-					running, queued, _, lead, _ := p.summarizeAgentsBar(active, uiNow())
-					headline, sub := msg.barHeadline(running, queued, lead.Description)
 					if len(active) == 1 {
-						waiting := p.hasPendingApproval(lead.SessionID)
-						display.AgentAvatarAnimated(barKey+"-av", p.taskAvatar(req.SessionID, lead.ID, lead.Agent, avatars), 18, taskAvatarMood(lead.State, waiting), pal, frameHover)
-						ui.Text(lead.Description).Style(headStyle...)
-						if act := p.liveTaskActivity(lead, msg); act != "" {
-							ui.Text(act).Style(s.FontSize(theme.FontLabel), s.TextColor(chooseColor(waiting, pal.Accent, pal.InkFaint)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-						}
+						lead, waiting := active[0], p.hasPendingApproval(active[0].SessionID)
+						display.AgentAvatarAnimated(barKey+"-av", p.taskAvatar(req.SessionID, lead.ID, lead.Agent, avatars), 18, taskAvatarMood(lead.State, waiting), frameHover)
+						ui.Text(func() string { return barMemo.Get().desc }).Style(headStyle...)
+						ui.Show(func() bool { return barMemo.Get().liveActivity != "" }, func() {
+							ui.Text(func() string { return barMemo.Get().liveActivity }).Style(s.FontSize(theme.FontLabel), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return chooseColor(waiting, cur.Accent, cur.InkFaint) })))
+						})
 						return
 					}
-					pileItems := make([]display.AvatarPileItem, 0, len(active))
-					for _, t := range active {
-						pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
-					}
-					display.AvatarPile(pal, display.AvatarPileOptions{
-						Key: barKey + "-pile", Items: pileItems, Size: 22, Max: 4, Surface: pileSurface,
-						ExpandedFunc: func() bool { return frameHover.Get() || menuOpenSig.Get() }, Reduced: pal.Reduced,
-					})
-					ui.Text(headline).Style(headStyle...)
-					if sub != "" {
-						ui.Text(sub).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
-					}
+					display.AvatarPile(display.AvatarPileOptions{Key: barKey + "-pile", Items: p.makeAvatarPileItems(req.SessionID, active, avatars), Size: 22, Max: 4, ExpandedFunc: func() bool { return frameHover.Get() || menuOpenSig.Get() }, Reduced: p.appReducedStatic()})
+					ui.Text(func() string { return barMemo.Get().headline }).Style(headStyle...)
+					ui.Show(func() bool { return barMemo.Get().queued > 0 }, func() { ui.Text(func() string { return barMemo.Get().sub }).Style(metaStyle...) })
 				})
 				ui.Box().Style(s.Grow(1))
-				ui.Show(func() bool {
-					_ = revSig.Get()
-					r, _, _, _, _ := p.summarizeAgentsBar(shownTasks(), uiNow())
-					return r > 0
-				}, func() {
+				ui.Show(func() bool { return barMemo.Get().running > 0 }, func() {
 					ui.Text(func() string {
-						_, _ = revSig.Get(), tickSig.Get()
-						_, _, _, _, el := p.summarizeAgentsBar(shownTasks(), uiNow())
-						return el
-					}).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+						_ = tickSig.Get()
+						if ts := barMemo.Get().leadTS; ts > 0 {
+							return domain.FormatElapsed(uiNow().Sub(time.UnixMilli(ts)))
+						}
+						return ""
+					}).Style(append([]s.Attr{s.FontFeatures("tnum")}, metaStyle...)...)
 				})
-				ui.Show(func() bool { _ = revSig.Get(); return len(shownTasks()) > 1 }, func() { buildRotateChevron(barKey+"-caret", menuOpenSig, pal) })
+				ui.Show(func() bool { return barMemo.Get().count > 1 }, func() { buildRotateChevron(barKey+"-caret", menuOpenSig, r) })
 			})
 		})
 		btn.OnClick(func() {

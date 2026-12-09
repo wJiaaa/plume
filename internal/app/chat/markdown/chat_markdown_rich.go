@@ -6,15 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -23,71 +20,21 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const inlineMathCacheCap = 400
-
-type inlineMathSVGEntry struct {
-	svg  *ui.SVG
-	tick atomic.Int64
-}
-
-type inlineMathCache struct {
-	items sync.Map
-	count atomic.Int32
-	clock atomic.Int64
-}
-
-var coloredInlineMathCache = &inlineMathCache{}
-
-func (c *inlineMathCache) get(key string) (*ui.SVG, bool) {
-	if raw, ok := c.items.Load(key); ok {
-		entry := raw.(*inlineMathSVGEntry)
-		entry.tick.Store(c.clock.Add(1))
-		return entry.svg, true
-	}
-	return nil, false
-}
-
-func (c *inlineMathCache) put(key string, svg *ui.SVG) {
-	if svg == nil {
-		return
-	}
-	entry := &inlineMathSVGEntry{svg: svg}
-	entry.tick.Store(c.clock.Add(1))
-	if _, loaded := c.items.LoadOrStore(key, entry); !loaded {
-		if c.count.Add(1) > inlineMathCacheCap {
-			cutoff := c.clock.Load() - inlineMathCacheCap/2
-			c.items.Range(func(k, v any) bool {
-				if v.(*inlineMathSVGEntry).tick.Load() <= cutoff {
-					if _, removed := c.items.LoadAndDelete(k); removed {
-						c.count.Add(-1)
-					}
-				}
-				return true
-			})
-		}
-		return
-	}
-	c.items.Store(key, entry)
-}
-
-func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col s.Color) *ui.SVG {
-	if rawSVG == "" || !strings.Contains(rawSVG, "currentColor") {
-		return fallback
-	}
-	key := fmt.Sprintf("%s|%.1f|%02x%02x%02x%02x", tex, size, col.R, col.G, col.B, col.A)
-	if cached, ok := coloredInlineMathCache.get(key); ok {
-		return cached
-	}
-	parsed, err := ui.ParseSVG([]byte(strings.ReplaceAll(rawSVG, "currentColor", cssRGBA(col))))
-	if err != nil || parsed == nil {
-		return fallback
-	}
-	coloredInlineMathCache.put(key, parsed)
-	return parsed
-}
-
 // bindRichMarkdownOptions 启用 ExtDollarMath 并注册行内/块级公式、Mermaid 图表与 ```ui 原生界面块渲染回调。
-func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOptionBinding, kind OptionKind, allowNativeUI bool) {
+// 全部按值捕获上下文参数，杜绝同窗格多条消息共享可变绑定导致的串号。
+func (a *view) bindRichMarkdownOptions(
+	opts *markdown.Options,
+	pal ui.Reader[theme.Palette],
+	cwd, sessionID, paneID string,
+	childMode bool,
+	msgID int,
+	kind OptionKind,
+	allowNativeUI bool,
+) {
+	_ = cwd
+	if pal == nil {
+		pal = theme.Reader()
+	}
 	opts.Extensions = parser.Default | parser.ExtDollarMath
 	opts.InlineMath = func(tex string, size float32) (markdown.InlineObject, bool) {
 		res, err := diagram.RenderMath(tex, false, size)
@@ -95,7 +42,7 @@ func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOption
 			return markdown.InlineObject{}, false
 		}
 		rawSVG, fallbackSVG := res.RawSVG, res.SVG
-		_ = coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(b.P, kind))
+		_ = coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(pal.Peek(), kind))
 		return markdown.InlineObject{
 			Width:  res.Width,
 			Height: res.Ascent,
@@ -104,210 +51,259 @@ func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOption
 				// 必须走 Painter.Image（drawSVG 管线）而非 Painter.Icon：
 				// MyGo 的 drawIcon 经 text.System.Mask 持锁后再调 svgFonts.Shape 会死锁含 <text> 的 SVG；
 				// 绘制前按当前 Palette（含 DarkMix 插值）替换 currentColor 并走量化 LRU 缓存，确保深色与过渡态可读。
-				svg := coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(b.P, kind))
+				svg := coloredInlineMathSVG(tex, rawSVG, fallbackSVG, size, inlineMathTargetColor(pal.Peek(), kind))
 				painter.Image(svg, r, ui.Contain)
 			},
 		}, true
 	}
-	opts.Math = func(tex string) { a.buildDisplayMathBlock(tex, b.P, kind) }
+	opts.Math = func(tex string) { a.buildDisplayMathBlock(tex, pal, kind) }
 	if opts.Code == nil {
 		opts.Code = map[string]func(cb *markdown.CodeBlockView){}
 	}
 	opts.Code["mermaid"] = func(cb *markdown.CodeBlockView) {
-		a.buildMermaidBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
+		a.buildMermaidBlock(cb, pal, msgID, sessionID, paneID)
 	}
 	if allowNativeUI {
-		opts.Code["ui"] = func(cb *markdown.CodeBlockView) { a.buildNativeUIBlock(cb, b, kind) }
+		opts.Code["ui"] = func(cb *markdown.CodeBlockView) {
+			a.buildNativeUIBlock(cb, pal, msgID, sessionID, paneID, childMode, kind)
+		}
 	} else {
 		delete(opts.Code, "ui")
 	}
 }
 
-func buildCenteredHScroll(key string, reduced bool, marginV, padV, padH float32, child func()) {
-	sc := ui.ScrollView()
-	if key != "" {
-		sc.Key(key)
-	}
-	attrs := []s.Attr{s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Padding(padV, padH)}
-	if marginV > 0 {
-		attrs = append(attrs, s.Margin(marginV, 0))
-	}
-	sc.Style(attrs...)
-	overX := anim.AttachNativeHorizontalPhysics(sc, nil, anim.NativeScrollHorizontalOptions{Reduced: reduced})
-	sc.Children(func() {
-		ui.Row().Style(
-			s.MinWidth(s.Percent(100)), s.Justify(s.Center), s.Align(s.Center),
-			ui.LivePose(func() s.Transform {
-				if ox := overX.Get(); ox != 0 {
-					return s.Transform{X: -ox}
-				}
-				return s.Transform{}
-			}),
-		).Children(child)
-	})
+type mermaidBlockKey struct {
+	code      string
+	pluginRev uint64
+	darkMixQ  uint8
+	card      s.Color
+	ink       s.Color
+	accent    s.Color
+	line      s.Color
 }
 
-func (a *view) buildDisplayMathBlock(tex string, p theme.Palette, kind OptionKind) {
-	fontSize := a.Prefs.FontSizeValue()
-	if fontSize <= 0 {
-		fontSize = theme.FontTitle
+func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme.Palette], msgID int, sessionID, paneID string) {
+	if pal == nil {
+		pal = theme.Reader()
 	}
-	res, err := diagram.RenderMath(tex, true, fontSize*1.08)
-	if err != nil || res.SVG == nil {
-		// 解析或 trust:false 失败时安静退回等宽源码文本，宽公式允许横向滚动。
-		buildCenteredHScroll("", p.Reduced, 0, theme.Space6, theme.Space8, func() {
-			ui.Text(tex).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted), s.NoWrap(true)).Selectable()
-		})
-		return
-	}
-	col := p.Ink
-	if kind == KindThinking {
-		col = p.InkFaint
-	}
-	buildCenteredHScroll("", p.Reduced, theme.Space6, theme.Space6, theme.Space4, func() {
-		// 必须走 ui.Image（drawSVG 管线）配合 TextColor 传递 currentColor，避免 drawIcon 对含 <text> SVG 死锁。
-		ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.TextColor(col), s.NoShrink(true))
-	})
-}
-
-func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
 	srcLine := cb.SourceLine()
-	ui.Dynamic(func() {
-		open := cb.Open()
-		code := cb.Code()
-		_ = a.Signals.Watch(kit.DomainPlugins)
+	ui.DynamicOn(cb.Open, func(open bool) {
 		if open {
-			// 流式未闭合时保持普通代码块，杜绝残缺语法渲染抖动。
-			a.renderPlainCodeBlock(cb, p, msgID, sessionID, paneID)
+			// 流式未闭合时保持普通代码块，不读 cb.Code() 避免每 token 销毁重建。
+			a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
 			return
 		}
-		if a.renderPluginCodeBlock(cb, p, msgID, sessionID, paneID, strings.TrimSuffix(code, "\n")) {
-			return
-		}
-		res, err := diagram.RenderMermaid(code, p)
-		if err != nil || res.SVG == nil {
-			a.renderPlainCodeBlock(cb, p, msgID, sessionID, paneID)
-			return
-		}
-		boxKey := fmt.Sprintf("mermaid-%s-%d-%d", paneID, msgID, srcLine)
-		ui.Column().Key(boxKey).Style(
-			s.Width(s.Fill), s.Margin(theme.Space6, 0), s.Radius(p.RCard),
-			s.Background(p.Card.Alpha(theme.Lerp(0.35, 0.28, p.DarkMix))),
-			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
-		).Children(func() {
-			buildCenteredHScroll(boxKey+"-sc", p.Reduced, 0, theme.Space12, theme.Space12, func() {
-				ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true))
+		keyMemo := ui.NewMemo(func() mermaidBlockKey {
+			cur := pal.Get()
+			return mermaidBlockKey{
+				code:      cb.Code(),
+				pluginRev: a.Signals.Watch(kit.DomainPlugins),
+				darkMixQ:  uint8(cur.DarkMix*4 + 0.5),
+				card:      cur.Card,
+				ink:       cur.Ink,
+				accent:    cur.Accent,
+				line:      cur.Line,
+			}
+		})
+		ui.DynamicOn(keyMemo.Get, func(mk mermaidBlockKey) {
+			curP := pal.Peek()
+			if a.renderPluginCodeBlock(cb, msgID, sessionID, paneID, strings.TrimSuffix(mk.code, "\n")) {
+				return
+			}
+			res, err := diagram.RenderMermaid(mk.code, curP)
+			if err != nil || res.SVG == nil {
+				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
+				return
+			}
+			boxKey := fmt.Sprintf("mermaid-%s-%d-%d", paneID, msgID, srcLine)
+			ui.Column().Key(boxKey).Style(
+				s.Width(s.Fill), s.Margin(theme.Space6, 0), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Radius(cur.RCard),
+						s.Background(cur.Card.Alpha(theme.Lerp(0.35, 0.28, cur.DarkMix))),
+						s.BorderColor(cur.LineSoft),
+					)
+				}),
+			).Children(func() {
+				buildCenteredHScroll(boxKey+"-sc", a.ReduceMotion() || curP.Reduced, 0, theme.Space12, theme.Space12, func() {
+					ui.Image(res.SVG).Fit(ui.Contain).Style(s.Width(res.Width), s.Height(res.Height), s.NoShrink(true))
+				})
 			})
 		})
 	})
 }
 
-func (a *view) buildNativeUIBlock(cb *markdown.CodeBlockView, b *state.MdOptionBinding, kind OptionKind) {
+type nativeUIBlockKey struct {
+	enabled, interactive, loaded bool
+	persistKey, code, locale     string
+}
+
+func (a *view) buildNativeUIBlock(
+	cb *markdown.CodeBlockView,
+	pal ui.Reader[theme.Palette],
+	msgID int,
+	sessionID, paneID string,
+	childMode bool,
+	kind OptionKind,
+) {
+	if pal == nil {
+		pal = theme.Reader()
+	}
 	srcLine := cb.SourceLine()
 	c := ui.Current()
-	ui.Dynamic(func() {
-		open := cb.Open()
-		code := cb.Code()
-		_ = a.Signals.Watch(kit.DomainPlugins)
-		_ = a.Signals.Watch(kit.DomainChat)
-
-		// 插件热停用或思考过程块：立即整块退回源码展示。
-		if !a.IsNativeUIPluginEnabled() || kind == KindThinking {
-			a.renderPlainCodeBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
-			return
+	readLocale := func() string {
+		if cur := activeUICtx(c); cur != nil {
+			return cur.Locale()
 		}
-		sv := a.resolveSessionView(b.SessionID)
-		resolvedSID := strings.TrimSpace(b.SessionID)
-		if sv != nil && sv.Id != "" {
-			resolvedSID = sv.Id
+		return ""
+	}
+	resolveSubsession := func(resolvedSID string) bool {
+		if childMode {
+			return true
 		}
-		ownerMsg := findOwnerMessage(sv, b.MsgID)
-		isSubsession := b.ChildMode
-		if !isSubsession && resolvedSID != "" {
+		if resolvedSID != "" {
 			if sum, ok := a.FindSession(resolvedSID); ok && (sum.IsSubsession() || sum.IsChild()) {
-				isSubsession = true
+				return true
 			}
 		}
+		return false
+	}
 
-		streaming := open || (ownerMsg != nil && !ownerMsg.Done)
-		locale := ""
-		if cur := activeUICtx(c); cur != nil {
-			locale = cur.Locale()
-		}
-		labels := nativeUILabelsFor(locales.In(locale))
-		renderKey := fmt.Sprintf("nui-%s-%d-%d", b.PaneID, b.MsgID, srcLine)
-		if sv != nil {
-			renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", b.PaneID, sv.UiKey(), b.MsgID, srcLine)
-		}
-
-		// 流式尚未闭合围栏：展示平滑占位动画指示，闭合后自动展开。
+	ui.DynamicOn(cb.Open, func(open bool) {
 		if open {
-			if kind == KindReply && !isSubsession {
-				nativeui.RenderStreamingPlaceholder(b.P, renderKey, labels, a.ReduceMotion())
+			openMemo := ui.NewMemo(func() struct {
+				enabled bool
+				locale  string
+			} {
+				_ = a.Signals.Watch(kit.DomainPlugins)
+				return struct {
+					enabled bool
+					locale  string
+				}{enabled: a.IsNativeUIPluginEnabled() && kind != KindThinking, locale: readLocale()}
+			})
+			ui.DynamicOn(openMemo.Get, func(okState struct {
+				enabled bool
+				locale  string
+			}) {
+				sv := a.resolveSessionView(sessionID)
+				resolvedSID := strings.TrimSpace(sessionID)
+				if sv != nil && sv.Id != "" {
+					resolvedSID = sv.Id
+				}
+				if okState.enabled && kind == KindReply && !resolveSubsession(resolvedSID) {
+					renderKey := fmt.Sprintf("nui-%s-%d-%d", paneID, msgID, srcLine)
+					if sv != nil {
+						renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", paneID, sv.UiKey(), msgID, srcLine)
+					}
+					nativeui.RenderStreamingPlaceholder(renderKey, nativeUILabelsFor(locales.In(okState.locale)), a.ReduceMotion())
+					return
+				}
+				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
+			})
+			return
+		}
+
+		// 已闭合块：一旦消息完成、落库序号就绪且会话持久化状态已加载，即停止订阅全局 DomainChat，
+		// 彻底杜绝后续新消息流式输出销毁重建旧消息的交互表单与下拉框。
+		keyMemo := ui.NewMemo(func() nativeUIBlockKey {
+			_ = a.Signals.Watch(kit.DomainPlugins)
+			enabled := a.IsNativeUIPluginEnabled() && kind != KindThinking
+			if !enabled {
+				return nativeUIBlockKey{enabled: false}
+			}
+			sv := a.resolveSessionView(sessionID)
+			ownerMsg := findOwnerMessage(sv, msgID)
+			needStoreLoad := sv != nil && !sv.NativeUI.Loaded && a.RT != nil && a.RT.Store != nil
+			if ownerMsg == nil || !ownerMsg.Done || (ownerMsg.Seq < 0 && msgID > 0) || needStoreLoad {
+				_ = a.Signals.Watch(kit.DomainChat)
+				sv = a.resolveSessionView(sessionID)
+				ownerMsg = findOwnerMessage(sv, msgID)
+			}
+			resolvedSID := strings.TrimSpace(sessionID)
+			if sv != nil && sv.Id != "" {
+				resolvedSID = sv.Id
+			}
+			isSubsession := resolveSubsession(resolvedSID)
+			persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
+			if ownerMsg != nil && ownerMsg.Seq >= 0 {
+				persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
+			}
+			interactive := kind == KindReply && !isSubsession &&
+				ownerMsg != nil && !ownerMsg.Mine && ownerMsg.Done && !ownerMsg.Stopped && ownerMsg.Failed == ""
+			loaded := sv != nil && sv.NativeUI.Loaded
+			return nativeUIBlockKey{
+				enabled:     true,
+				interactive: interactive,
+				persistKey:  persistKey,
+				loaded:      loaded,
+				code:        cb.Code(),
+				locale:      readLocale(),
+			}
+		})
+
+		ui.DynamicOn(keyMemo.Get, func(nk nativeUIBlockKey) {
+			if !nk.enabled {
+				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
 				return
 			}
-			a.renderPlainCodeBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
-			return
-		}
+			sv := a.resolveSessionView(sessionID)
+			resolvedSID := strings.TrimSpace(sessionID)
+			if sv != nil && sv.Id != "" {
+				resolvedSID = sv.Id
+			}
+			isSubsession := resolveSubsession(resolvedSID)
+			a.ensureSessionNativeUIStatesLoaded(sv, resolvedSID)
 
-		// 异步加载该会话已持久化的原生界面块状态（最多 200 块）。
-		a.ensureSessionNativeUIStatesLoaded(sv, resolvedSID)
-
-		msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", b.MsgID, srcLine)
-		persistKey := msgPersistKey
-		if ownerMsg != nil && ownerMsg.Seq >= 0 {
-			persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
-			if sv != nil && sv.NativeUI.Live != nil && b.MsgID > 0 {
+			msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
+			if nk.persistKey != msgPersistKey && sv != nil && sv.NativeUI.Live != nil && msgID > 0 {
 				if prev, ok := sv.NativeUI.Live[msgPersistKey]; ok {
-					if _, exists := sv.NativeUI.Live[persistKey]; !exists {
-						sv.NativeUI.Live[persistKey] = prev
+					if _, exists := sv.NativeUI.Live[nk.persistKey]; !exists {
+						sv.NativeUI.Live[nk.persistKey] = prev
 					}
 					delete(sv.NativeUI.Live, msgPersistKey)
 				}
 			}
-		}
-		diagKey := persistKey
-		if b.MsgID > 0 {
-			diagKey = msgPersistKey
-		}
-		blockState := resolveBlockState(sv, persistKey)
-		paneKey := a.resolveNativeUIPaneKey(b.PaneID)
-
-		// 仅顶层助手完整回复允许交互；用户气泡、子会话、流式未完与中断/失败后一律禁用。
-		interactive := kind == KindReply && !isSubsession && !streaming &&
-			ownerMsg != nil && !ownerMsg.Mine && ownerMsg.Done && !ownerMsg.Stopped && ownerMsg.Failed == ""
-
-		opts := nativeui.RenderOptions{
-			Key:           renderKey,
-			PaneKey:       paneKey,
-			Interactive:   interactive,
-			ReducedMotion: a.ReduceMotion(),
-			Labels:        labels,
-			OnStateChange: func(raw json.RawMessage) {
-				if sv != nil {
-					if sv.NativeUI.Raw == nil {
-						sv.NativeUI.Raw = map[string]json.RawMessage{}
-					}
-					sv.NativeUI.Raw[persistKey] = append(json.RawMessage(nil), raw...)
-				}
-				if resolvedSID != "" && a.host.SaveNativeUIState != nil {
-					a.host.SaveNativeUIState(resolvedSID, persistKey, raw)
-				}
-			},
-			OnSend: func(displayText, modelText string) bool {
-				if !interactive || a.host.SendNativeUIMessage == nil {
-					return false
-				}
-				return a.host.SendNativeUIMessage(resolvedSID, persistKey, displayText, modelText)
-			},
-		}
-
-		if diag, err := nativeui.Render(b.P, code, blockState, opts); err != nil {
-			if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.host.RecordNativeUIDiagnostic != nil {
-				a.host.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
+			diagKey := nk.persistKey
+			if msgID > 0 {
+				diagKey = msgPersistKey
 			}
-			a.renderPlainCodeBlock(cb, b.P, b.MsgID, b.SessionID, b.PaneID)
-		}
+			renderKey := fmt.Sprintf("nui-%s-%d-%d", paneID, msgID, srcLine)
+			if sv != nil {
+				renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", paneID, sv.UiKey(), msgID, srcLine)
+			}
+			blockState := resolveBlockState(sv, nk.persistKey)
+			opts := nativeui.RenderOptions{
+				Key:           renderKey,
+				PaneKey:       a.resolveNativeUIPaneKey(paneID),
+				Interactive:   nk.interactive,
+				ReducedMotion: a.ReduceMotion(),
+				Labels:        nativeUILabelsFor(locales.In(nk.locale)),
+				OnStateChange: func(raw json.RawMessage) {
+					if sv != nil {
+						if sv.NativeUI.Raw == nil {
+							sv.NativeUI.Raw = map[string]json.RawMessage{}
+						}
+						sv.NativeUI.Raw[nk.persistKey] = append(json.RawMessage(nil), raw...)
+					}
+					if resolvedSID != "" && a.host.SaveNativeUIState != nil {
+						a.host.SaveNativeUIState(resolvedSID, nk.persistKey, raw)
+					}
+				},
+				OnSend: func(displayText, modelText string) bool {
+					if !nk.interactive || a.host.SendNativeUIMessage == nil {
+						return false
+					}
+					return a.host.SendNativeUIMessage(resolvedSID, nk.persistKey, displayText, modelText)
+				},
+			}
+			if diag, err := nativeui.Render(nk.code, blockState, opts); err != nil {
+				if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.host.RecordNativeUIDiagnostic != nil {
+					a.host.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
+				}
+				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
+			}
+		})
 	})
 }
 

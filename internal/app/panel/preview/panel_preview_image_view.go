@@ -75,11 +75,12 @@ type imageViewSnapshot struct {
 	canPan   bool
 }
 
-func (a *view) buildImagePreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+func (a *view) buildImagePreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
 	iv := &st.ImgView
 	if st.Bitmap == nil && iv.SVG == nil {
 		return
 	}
+	pal := theme.Reader()
 	imgRev := ui.NewSignal(0)
 	bump := func() { imgRev.Set(imgRev.Peek() + 1) }
 
@@ -133,7 +134,7 @@ func (a *view) buildImagePreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 		glideAnim := ui.Animation{Duration: imageGlideDuration, Ease: ui.Linear}
 		shouldJump := func() bool {
 			snap := viewSnap.Get()
-			return !snap.gliding || snap.dragging || a.ReduceMotion()
+			return !snap.gliding || snap.dragging || a.ReduceMotion() || pal.Get().Reduced
 		}
 		scaleAnim := theme.AnimateToOrJump(func() float32 { return viewSnap.Get().scale }, glideAnim, shouldJump)
 		offXAnim := theme.AnimateToOrJump(func() float32 { return viewSnap.Get().offX }, glideAnim, shouldJump)
@@ -152,13 +153,24 @@ func (a *view) buildImagePreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 			_ = viewSnap.Get()
 			viewport.Repaint()
 		})
+		panelRev := a.Signals.Signal(kit.DomainPanel)
+		firstPanelWatch := true
+		ui.Watch(panelRev.Get, func(_, _ uint64) {
+			if firstPanelWatch {
+				firstPanelWatch = false
+				return
+			}
+			if viewport.Valid() {
+				viewport.Repaint()
+			}
+		})
+		theme.RepaintOn(viewport, pal)
 
-		checkerTint := p.Ink.Alpha(0.06)
 		svgSrc := iv.SVG
 		imgW, imgH := st.ImgW, st.ImgH
 
 		viewport.Draw(func(painter *ui.Painter, r ui.Rect) {
-			drawImageCheckerboard(painter, r, checkerTint)
+			drawImageCheckerboard(painter, r, pal.Peek().Ink.Alpha(0.06))
 			snap := viewSnap.Peek()
 			drawScale := scaleAnim.Peek()
 			drawOffX, drawOffY := offXAnim.Peek(), offYAnim.Peek()
@@ -215,7 +227,7 @@ func (a *view) buildImagePreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 			}
 		})
 
-		a.buildImageControlBar(tab, st, viewSnap, bump, p)
+		a.buildImageControlBar(tab, st, viewSnap, bump)
 	})
 }
 
@@ -224,61 +236,67 @@ func (a *view) buildImageControlBar(
 	st *state.PreviewPanelState,
 	viewSnap *ui.Memo[imageViewSnapshot],
 	bump func(),
-	p theme.Palette,
 ) {
-	m := locales.In(ui.Current().Locale())
+	c := ui.Current()
+	pal := theme.Reader()
 	iv := &st.ImgView
 
 	ui.Row().Key(fmt.Sprintf("prev-img-bar-%d", tab.Id)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 8), s.Gap(4),
-		s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+		s.Align(s.Center), s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		ctrlBtn := func(suffix string, ic *ui.SVG, label string, onClick func()) {
-			kit.IconButton(p, kit.IconButtonSpec{
-				Key:        fmt.Sprintf("prev-img-%s-%d", suffix, tab.Id),
-				Icon:       ic,
-				Label:      label,
-				Tooltip:    label,
-				Size:       20,
-				IconSize:   12,
-				Radius:     p.RSM,
-				ShrinkZero: true,
-				OnClick:    onClick,
+		ctrlBtn := func(suffix string, ic *ui.SVG, labelFn func() string, onClick func()) {
+			kit.IconButton(kit.IconButtonSpec{
+				Key:         fmt.Sprintf("prev-img-%s-%d", suffix, tab.Id),
+				Icon:        ic,
+				LabelFunc:   labelFn,
+				TooltipFunc: labelFn,
+				Size:        20,
+				IconSize:    12,
+				Radius:      pal.Peek().RSM,
+				ShrinkZero:  true,
+				OnClick:     onClick,
 			})
 		}
 
-		ctrlBtn("zoom-out", icons.Minus, m.LightboxZoomOutLabel(), func() {
+		ctrlBtn("zoom-out", icons.Minus, func() string { return locales.In(c.Locale()).LightboxZoomOutLabel() }, func() {
 			zoomImageAt(iv, 1.0/imageZoomStep, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
 			bump()
 		})
-		ctrlBtn("zoom-in", icons.Plus, m.LightboxZoomInLabel(), func() {
+		ctrlBtn("zoom-in", icons.Plus, func() string { return locales.In(c.Locale()).LightboxZoomInLabel() }, func() {
 			zoomImageAt(iv, imageZoomStep, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
 			bump()
 		})
-		ctrlBtn("actual", icons.Maximize2, m.PreviewImageActualSize(), func() {
+		ctrlBtn("actual", icons.Maximize2, func() string { return locales.In(c.Locale()).PreviewImageActualSize() }, func() {
 			from := effectiveImageScale(iv)
 			zoomImageAt(iv, 1.0/from, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
 			bump()
 		})
-		ctrlBtn("fit", icons.RotateCcw, m.LightboxZoomFitLabel(), func() {
+		ctrlBtn("fit", icons.RotateCcw, func() string { return locales.In(c.Locale()).LightboxZoomFitLabel() }, func() {
 			resetImageFit(iv)
 			bump()
 		})
 
 		ui.Text(func() string {
 			return fmt.Sprintf("%d%%", int(math.Round(float64(viewSnap.Get().scale)*100)))
-		}).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.Padding(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true))
+		}).Style(
+			s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			s.FontFeatures("tnum"), s.Padding(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
+		)
 		ui.Spacer().Style(s.MinWidth(8))
 
 		if st.ImgW > 0 && st.ImgH > 0 {
-			dimText := fmt.Sprintf("%d × %d", st.ImgW, st.ImgH)
-			if st.ImgScaled {
-				dimText = m.PreviewImageScaledMeta(st.ImgW, st.ImgH)
+			dimFn := func() string {
+				if st.ImgScaled {
+					return locales.In(c.Locale()).PreviewImageScaledMeta(st.ImgW, st.ImgH)
+				}
+				return fmt.Sprintf("%d × %d", st.ImgW, st.ImgH)
 			}
-			ui.Text(dimText).Style(
-				s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"),
-				s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-			).Tooltip(dimText)
+			ui.Text(dimFn).Style(
+				s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			).Tooltip(dimFn)
 		}
 	})
 }

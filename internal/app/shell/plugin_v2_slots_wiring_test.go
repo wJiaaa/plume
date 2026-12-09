@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"plume/internal/ui/tokens/theme"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubV2ShellSlots struct {
@@ -53,9 +53,9 @@ func (s *stubV2ShellSlots) MatchCodeBlock(req stateplugins.CodeBlockReq) bool {
 	return strings.EqualFold(req.Language, "mermaid")
 }
 
-func (s *stubV2ShellSlots) BuildCodeBlock(p theme.Palette, req stateplugins.CodeBlockReq) bool {
+func (s *stubV2ShellSlots) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 	s.codeBlocks = append(s.codeBlocks, req)
-	ui.Text("PLUGIN_CODE_BLOCK:"+req.Language).Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_CODE_BLOCK:"+req.Language).Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
@@ -63,9 +63,9 @@ func (s *stubV2ShellSlots) MatchDocumentViewer(req stateplugins.DocumentViewerRe
 	return strings.HasSuffix(strings.ToLower(req.FilePath), ".csv")
 }
 
-func (s *stubV2ShellSlots) BuildDocumentViewer(p theme.Palette, req stateplugins.DocumentViewerReq) bool {
+func (s *stubV2ShellSlots) BuildDocumentViewer(req stateplugins.DocumentViewerReq) bool {
 	s.docViewers = append(s.docViewers, req)
-	ui.Text("PLUGIN_DOC_VIEWER:"+filepath.Base(req.FilePath)).Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_DOC_VIEWER:"+filepath.Base(req.FilePath)).Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
@@ -75,9 +75,9 @@ func (s *stubV2ShellSlots) CleanupDocumentViewer(viewerID string) {
 
 func (s *stubV2ShellSlots) MatchRequestCard(_ stateplugins.RequestCardReq) bool { return true }
 
-func (s *stubV2ShellSlots) BuildRequestCard(p theme.Palette, req stateplugins.RequestCardReq) bool {
+func (s *stubV2ShellSlots) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	s.requestCards = append(s.requestCards, req)
-	ui.Text("PLUGIN_REQ_CARD:"+req.RequestID).Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_REQ_CARD:"+req.RequestID).Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
@@ -87,37 +87,37 @@ func (s *stubV2ShellSlots) CleanupRequestCard(requestID string) {
 
 func (s *stubV2ShellSlots) HasConversationCards(string) bool { return true }
 
-func (s *stubV2ShellSlots) BuildConversationCards(p theme.Palette, _ stateplugins.ConversationCardReq) bool {
+func (s *stubV2ShellSlots) BuildConversationCards(_ stateplugins.ConversationCardReq) bool {
 	s.convCards++
-	ui.Text("PLUGIN_CONV_CARD").Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_CONV_CARD").Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
 func (s *stubV2ShellSlots) HasComposerHint(_ string) bool { return true }
 
-func (s *stubV2ShellSlots) BuildComposerItems(p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildComposerItems(_ string) bool {
 	s.composerItems++
-	ui.Text("PLUGIN_COMP_ITEM").Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_COMP_ITEM").Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
-func (s *stubV2ShellSlots) BuildComposerHint(p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildComposerHint(_ string) bool {
 	s.composerHints++
-	ui.Text("PLUGIN_COMP_HINT").Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_COMP_HINT").Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
 func (s *stubV2ShellSlots) HasTurnFooter(_ string) bool { return true }
 
-func (s *stubV2ShellSlots) BuildTurnFooter(p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildTurnFooter(_ string) bool {
 	s.turnFooters++
-	ui.Text("PLUGIN_TURN_FOOTER").Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_TURN_FOOTER").Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 
-func (s *stubV2ShellSlots) BuildReplyActions(p theme.Palette, _ string) bool {
+func (s *stubV2ShellSlots) BuildReplyActions(_ string) bool {
 	s.replyActions++
-	ui.Text("PLUGIN_REPLY_ACTION").Style(style.FontSize(12), style.TextColor(p.Ink))
+	ui.Text("PLUGIN_REPLY_ACTION").Style(style.FontSize(12), style.TextColor(theme.Peek().Ink))
 	return true
 }
 

@@ -29,15 +29,15 @@ const (
 )
 
 // BuildSections 汇总当前环境卡片的全部内建分区快照，作为 BuildToggle、BuildCard 与 BuildOverlays 共享的单一事实源。
-func BuildSections(p theme.Palette, m locales.Messages, st *State, host Host) []SectionSnapshot {
+func BuildSections(m locales.Messages, st *State, host Host) []SectionSnapshot {
 	sections := []SectionSnapshot{
-		BuildOpenInSection(p, m, st, host),
-		BuildGitBranchSection(p, m, st, host),
-		BuildGitActionsSection(p, m, st, host),
-		BuildReferencesSection(p, m, st, host),
+		BuildOpenInSection(m, st, host),
+		BuildGitBranchSection(m, st, host),
+		BuildGitActionsSection(m, st, host),
+		BuildReferencesSection(m, st, host),
 	}
 	if len(host.ApprovedPlans) > 0 {
-		sections = append(sections, BuildPlansSection(p, m, st, host))
+		sections = append(sections, BuildPlansSection(m, st, host))
 	}
 	return sections
 }
@@ -46,13 +46,15 @@ func BuildSections(p theme.Palette, m locales.Messages, st *State, host Host) []
 // 宽屏并排态（DockedActive）直接以流式子元素落位在右侧独立槽位中，不遮挡消息流；
 // 窄屏悬浮态（ModeOverlay）与兼容悬浮态（ModeFloating）以右上角浮层渲染（空处点击穿透），
 // 并在悬浮开合期间挂载 150ms/120ms 离屏缩放淡变，稳态零离屏纹理开销。
-func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageWidth float32, sections []SectionSnapshot) {
+func BuildCard(m locales.Messages, st *State, host Host, stageWidth float32, sections []SectionSnapshot) {
 	if st == nil {
 		return
 	}
 	st.ResetForSession(host.SessionID, host.CWD)
 	c := ui.Current()
-	reduced := host.Reduced || p.Reduced
+	r := theme.Reader()
+	readReduced := func() bool { return host.Reduced || r.Get().Reduced }
+	peekReduced := func() bool { return host.Reduced || r.Peek().Reduced }
 	dockedFlow := st.DockedActive
 
 	wantOpenFn := func() bool {
@@ -71,34 +73,26 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 		}
 	}
 	ui.OnCleanup(stopMotionTimer)
-
 	if dockedFlow {
 		initMounted, st.OverlayVisible = true, false
 	} else {
-		progress, moving, remaining := st.Motion.SyncWithDuration(
-			c.Now(), initWantOpen, reduced, theme.CardEnterDuration, theme.CardExitDuration,
-		)
+		progress, moving, remaining := st.Motion.SyncWithDuration(c.Now(), initWantOpen, peekReduced(), theme.CardEnterDuration, theme.CardExitDuration)
 		initMounted = initWantOpen || moving || progress > cardUnmountEpsilon
 		initAnimating = initMounted && (moving || progress < cardSettledEpsilon)
-		initMoving, initRemaining = moving, remaining
-		st.OverlayVisible = initWantOpen
+		initMoving, initRemaining, st.OverlayVisible = moving, remaining, initWantOpen
 		if !initMounted {
 			st.LastCardHeight = 0
 		}
 	}
 
-	mountedSig := ui.NewSignal(initMounted)
-	animatingSig := ui.NewSignal(initAnimating)
-	wantOpenSig := ui.NewSignal(initWantOpen)
-
+	mountedSig, animatingSig, wantOpenSig := ui.NewSignal(initMounted), ui.NewSignal(initAnimating), ui.NewSignal(initWantOpen)
 	var scheduleMotionTimer func(remaining time.Duration)
 	scheduleMotionTimer = func(remaining time.Duration) {
 		stopMotionTimer()
-		wait := remaining
-		if wait <= 0 {
-			wait = 16 * time.Millisecond
+		if remaining <= 0 {
+			remaining = 16 * time.Millisecond
 		}
-		cancelMotion = c.After(wait, func() {
+		cancelMotion = c.After(remaining, func() {
 			cancelMotion = nil
 			curOpen := wantOpenSig.Peek()
 			prog, stillMoving, rem := st.Motion.Sample(c.Now())
@@ -113,7 +107,6 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 			}
 		})
 	}
-
 	scheduleMotionSettle := func(open bool) {
 		stopMotionTimer()
 		if dockedFlow {
@@ -122,9 +115,7 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 			st.OverlayVisible = false
 			return
 		}
-		progress, moving, remaining := st.Motion.SyncWithDuration(
-			c.Now(), open, reduced, theme.CardEnterDuration, theme.CardExitDuration,
-		)
+		progress, moving, remaining := st.Motion.SyncWithDuration(c.Now(), open, peekReduced(), theme.CardEnterDuration, theme.CardExitDuration)
 		st.OverlayVisible = open
 		if !open && !moving && progress <= cardUnmountEpsilon {
 			st.LastCardHeight = 0
@@ -150,9 +141,13 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 	renderCard := func() {
 		attrs := []s.Attr{
 			s.Width(s.Fill), s.MaxHeight(s.Percent(100)),
-			s.Radius(p.RCard), s.BorderWidth(1), s.BorderColor(p.LineFloat),
-			s.Background(CardSurfaceColor(p)), s.Overflow(s.Clip),
-			theme.PopoverShadowAttr(p.DarkMix),
+			s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RCard), s.BorderColor(cur.LineFloat),
+					s.Background(CardSurfaceColor(cur)), theme.PopoverShadowAttr(cur.DarkMix),
+				)
+			}),
 		}
 		if dockedFlow {
 			attrs = append(attrs, s.Shrink(1), s.MinHeight(0))
@@ -174,7 +169,7 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 
 		if host.Mode == ModeOverlay {
 			closeOverlay := func() {
-				if !wantOpenSig.Peek() || st.HasOpenOverlay() || host.HasOpenSubMenu || st.TogglePressedInside {
+				if !wantOpenSig.Peek() || st.HasOpenOverlay() || ui.Untrack(host.hasOpenSubMenu) || st.TogglePressedInside {
 					return
 				}
 				st.OverlayOpen = false
@@ -185,7 +180,12 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 				st.Touch()
 			}
 			card.OnPressOutside(closeOverlay)
-			ui.Show(wantOpenSig, func() {
+			// 仅当卡片展开且无子菜单/确认弹窗打开时挂载 Esc，避免早退吞掉子菜单或全局 Esc。
+			canCloseOnEsc := ui.NewMemo(func() bool {
+				_ = st.Version()
+				return wantOpenSig.Get() && !st.HasOpenOverlay() && !host.hasOpenSubMenu()
+			})
+			ui.Show(canCloseOnEsc, func() {
 				ui.Shortcut(0, ui.KeyEscape, closeOverlay)
 			})
 		}
@@ -235,23 +235,23 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 
 				hasBefore := false
 				if len(headSections) > 0 {
-					buildCardBand(p, "env-card-head", headSections, false)
+					buildCardBand(r, "env-card-head", headSections, false)
 					hasBefore = true
 				}
 				if len(vcsSections) > 0 {
-					buildCardBand(p, "env-card-vcs", vcsSections, hasBefore)
+					buildCardBand(r, "env-card-vcs", vcsSections, hasBefore)
 					hasBefore = true
 				}
 				if len(bodySections) > 0 {
-					buildCardBody(p, st, host, bodySections, hasBefore, reduced)
+					buildCardBody(r, st, host, bodySections, hasBefore, readReduced)
 					hasBefore = true
 				}
 				if !hasAny {
-					buildEmptySectionsPrompt(p, m, st)
+					buildEmptySectionsPrompt(m, st)
 					hasBefore = true
 				}
 				if len(footSections) > 0 {
-					buildCardBand(p, "env-card-foot", footSections, hasBefore)
+					buildCardBand(r, "env-card-foot", footSections, hasBefore)
 				}
 			})
 		})
@@ -274,10 +274,10 @@ func BuildCard(p theme.Palette, m locales.Messages, st *State, host Host, stageW
 	})
 }
 
-func buildCardBand(p theme.Palette, key string, sections []SectionSnapshot, withTopBorder bool) {
+func buildCardBand(r ui.Reader[theme.Palette], key string, sections []SectionSnapshot, withTopBorder bool) {
 	attrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space6)}
 	if withTopBorder {
-		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineFloat))
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
 	ui.Column().Key(key).Style(attrs...).Children(func() {
 		for _, sec := range sections {
@@ -286,35 +286,35 @@ func buildCardBand(p theme.Palette, key string, sections []SectionSnapshot, with
 			}
 			render := sec.Render
 			ui.Column().Key("env-sec-" + string(sec.ID)).Style(s.Width(s.Fill)).Children(func() {
-				render(p)
+				render()
 			})
 		}
 	})
 }
 
-func buildCardBody(p theme.Palette, st *State, host Host, sections []SectionSnapshot, withTopBorder, reduced bool) {
+func buildCardBody(r ui.Reader[theme.Palette], st *State, host Host, sections []SectionSnapshot, withTopBorder bool, readReduced func() bool) {
 	attrs := []s.Attr{s.Width(s.Fill), s.Shrink(1), s.MinHeight(0)}
 	if withTopBorder {
-		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineFloat))
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
 	ui.Column().Key("env-card-body-wrap").Style(attrs...).Children(func() {
-		layout.NativeScroll(p, "env-card-body", st.EnsureBodyScroll(), layout.NativeScrollOptions{
+		layout.NativeScroll("env-card-body", st.EnsureBodyScroll(), layout.NativeScrollOptions{
 			FitContent:  true,
 			GuardNested: true,
-			Reduced:     reduced,
+			ReducedFn:   readReduced,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
 			ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill)).Children(func() {
 				for i, sec := range sections {
-					buildGroup(p, host, sec, i > 0, reduced)
+					buildGroup(r, host, sec, i > 0, readReduced)
 				}
 			})
 		})
 	})
 }
 
-func buildGroup(p theme.Palette, host Host, sec SectionSnapshot, withTopBorder, reduced bool) {
+func buildGroup(r ui.Reader[theme.Palette], host Host, sec SectionSnapshot, withTopBorder bool, readReduced func() bool) {
 	secID := sec.ID
 	isCollapsed := ui.NewMemo(func() bool {
 		return host.currentPrefs().IsCollapsed(secID)
@@ -323,16 +323,15 @@ func buildGroup(p theme.Palette, host Host, sec SectionSnapshot, withTopBorder, 
 
 	groupAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space6)}
 	if withTopBorder {
-		groupAttrs = append(groupAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineFloat))
+		groupAttrs = append(groupAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
-	hoverAnim := theme.HoverAttr(p.Animating)
 
 	ui.Column().Key("env-group-" + string(secID)).Style(groupAttrs...).Children(func() {
 		ui.Box().Key("env-group-head-"+string(secID)).Style(s.Width(s.Fill), s.Padding(0, theme.Space4)).Children(func() {
 			hoveredSig := ui.NewSignal(false)
 			btn := ui.ButtonBase().Key("env-group-toggle-"+string(secID)).Group().Style(
-				s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6), s.Radius(p.RSM),
-				s.Cursor(s.CursorPointer),
+				s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6),
+				s.Radius(func() float32 { return r.Get().RSM }), s.Cursor(s.CursorPointer),
 			).Label(sec.Label).Expanded(isOpen)
 			btn.OnHover(func(in bool) { hoveredSig.Set(in) })
 			btn.OnClick(func() {
@@ -347,18 +346,19 @@ func buildGroup(p theme.Palette, host Host, sec SectionSnapshot, withTopBorder, 
 					return 90
 				}
 				return 0
-			}, ui.Animation{Duration: groupCaretAnimDur, Ease: theme.EasePlumeOut}, func() bool { return reduced })
+			}, ui.Animation{Duration: groupCaretAnimDur, Ease: theme.EasePlumeOut}, readReduced)
 			alphaAnim := theme.AnimateToOrJump(func() float32 {
 				if hotFn() || isCollapsed.Get() {
 					return 1
 				}
 				return 0
-			}, ui.Animation{Duration: groupCaretAnimDur, Ease: theme.EasePlumeOut, NonMotion: true}, func() bool { return reduced })
+			}, ui.Animation{Duration: groupCaretAnimDur, Ease: theme.EasePlumeOut, NonMotion: true}, readReduced)
 
 			textAttr := s.Of(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.Ink)), s.GroupFocusWithin(s.TextColor(p.Ink)),
-				hoverAnim,
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.Ink)), s.GroupFocusWithin(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+				}),
 			)
 			btn.Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
@@ -369,13 +369,14 @@ func buildGroup(p theme.Palette, host Host, sec SectionSnapshot, withTopBorder, 
 					ui.Show(func() bool { return isCollapsed.Get() && sec.Running }, func() {
 						ui.Box().Key("env-group-running-"+string(secID)).Style(
 							s.Width(groupRunningDotSize), s.Height(groupRunningDotSize),
-							s.Radius(groupRunningDotSize/2), s.Background(p.Ok), s.NoShrink(true),
+							s.Radius(groupRunningDotSize/2), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })), s.NoShrink(true),
 						).IgnoreInput(true)
 					})
 					ui.Icon(icons.Chevron).Key("env-group-caret-"+string(secID)).Style(
 						s.Width(groupCaretSize), s.Height(groupCaretSize), s.NoShrink(true),
-						s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)), s.GroupFocusWithin(s.TextColor(p.InkMuted)),
-						hoverAnim,
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.InkMuted)), s.GroupFocusWithin(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+						}),
 						ui.LivePose(ui.AnimatedPose{Rotate: rotAnim}),
 						ui.LiveOpacity(alphaAnim),
 					)
@@ -384,9 +385,9 @@ func buildGroup(p theme.Palette, host Host, sec SectionSnapshot, withTopBorder, 
 		})
 		if sec.Render != nil {
 			render := sec.Render
-			display.Collapse("env-sec-collapse-"+string(secID), isOpen, reduced, func() {
+			display.CollapseDynamic("env-sec-collapse-"+string(secID), isOpen, readReduced, func() {
 				ui.Column().Key("env-sec-"+string(secID)).Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space2, 0)).Children(func() {
-					render(p)
+					render()
 				})
 			})
 		}

@@ -2,11 +2,14 @@
 package windows
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -47,13 +50,80 @@ func (a *view) dispatchPanelWindowShortcuts(pw *state.PanelPopoutWindow) {
 	a.RT.Plugins.HandleGlobalShortcut(sid)
 }
 
+// popoutHeaderButton 渲染独立弹出窗顶栏单态纯图标按钮（文案、Tooltip 与色板全响应式零重建）。
+func (a *view) popoutHeaderButton(key string, tipFn func() string, icon *ui.SVG, palReader ui.Reader[theme.Palette], onClick func()) {
+	kit.IconButton(kit.IconButtonSpec{
+		Key:         key,
+		Icon:        icon,
+		LabelFunc:   tipFn,
+		TooltipFunc: tipFn,
+		Size:        26,
+		IconSize:    13.5,
+		Tone:        kit.IconToneActiveAccent,
+		OnClick:     onClick,
+	})
+}
+
+// popoutPinButton 渲染独立弹出窗置顶切换按钮：保持单一稳定节点与 Tooltip nodeID 不重建，内部用 ui.Show 切换 Pin/PinOff 图标。
+func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader ui.Reader[theme.Palette], onClick func()) {
+	c := ui.Current()
+	tipFn := func() string {
+		m := locales.In(c.Locale())
+		if pinnedSig.Get() {
+			return m.WindowUnpin()
+		}
+		return m.WindowPin()
+	}
+	btn := ui.ButtonBase().Key(key).Label(tipFn).Style(
+		s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
+			pinned := pinnedSig.Get()
+			bg, hoverBg, pressBg := s.Transparent, cur.CardHover, cur.Elevated
+			fg, hoverFg, pressFg := cur.Icon, cur.Ink, cur.Ink
+			if pinned {
+				bg, hoverBg, pressBg = cur.AccentDim, cur.AccentDim, cur.AccentDim
+				fg, hoverFg, pressFg = cur.Accent, cur.Accent, cur.Accent
+			}
+			attrs := []s.Attr{
+				s.Radius(cur.RSM),
+				s.Background(bg), s.TextColor(fg),
+				s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+			}
+			if !cur.Reduced {
+				attrs = append(attrs,
+					s.Pressed(s.Background(pressBg), s.TextColor(pressFg), s.Scale(theme.PressScaleDown)),
+					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
+				)
+			} else {
+				attrs = append(attrs,
+					s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
+					theme.HoverAttr(cur.Animating),
+				)
+			}
+			return s.Of(attrs...)
+		}),
+	)
+	btn.Group()
+	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
+	btn.Children(func() {
+		ui.Show(pinnedSig.Get, func() {
+			kit.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{}, false)
+		}, func() {
+			kit.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{}, false)
+		})
+	})
+	if onClick != nil {
+		btn.OnClick(onClick)
+	}
+}
+
 // buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层。
-func (a *view) buildPanelWindowExtras(pw *state.PanelPopoutWindow, p theme.Palette, m locales.Messages) {
+func (a *view) buildPanelWindowExtras(pw *state.PanelPopoutWindow, m locales.Messages) {
 	if a == nil || a.App == nil || pw == nil {
 		return
 	}
 	if a.RT != nil && a.RT.Plugins != nil {
-		a.RT.Plugins.BuildPanelTabOverlays(p, m)
+		a.RT.Plugins.BuildPanelTabOverlays(m)
 	}
 }
 

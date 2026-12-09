@@ -270,17 +270,18 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 				a.Signals.Notify(kit.DomainPanel)
 				return
 			}
-			// 合并当前已存在子目录的最新折叠态，防止用户在异步刷新期间手动折叠的目录回弹展开。
+			// 按路径复用已有节点指针并保留目录折叠/已加载态，防止后台刷新重建正在重命名或拖拽的列表行。
 			if len(node.Children) > 0 {
-				prevClosed := make(map[string]bool, len(node.Children))
+				prevByPath := make(map[string]*state.FileTreeNode, len(node.Children))
 				for _, prev := range node.Children {
-					if prev != nil && prev.IsDir && !prev.Open {
-						prevClosed[prev.Path] = true
+					if prev != nil {
+						prevByPath[prev.Path] = prev
 					}
 				}
-				for _, child := range kids {
-					if child.IsDir && prevClosed[child.Path] {
-						child.Open = false
+				for i, child := range kids {
+					if old, ok := prevByPath[child.Path]; ok && old.IsDir == child.IsDir {
+						old.Name = child.Name
+						kids[i] = old
 					}
 				}
 			}

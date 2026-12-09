@@ -27,33 +27,23 @@ import (
 )
 
 func (a *view) loadGitBranches(st *state.GitPanelState, force bool) {
-	if st == nil || !st.Status.IsRepo || st.Status.Root == "" {
+	if st == nil || !st.Status.IsRepo || st.Status.Root == "" || (!force && (st.BranchesLoaded || st.BranchesLoading)) {
 		return
 	}
-	if !force && (st.BranchesLoaded || st.BranchesLoading) {
-		return
-	}
-	st.BranchesLoading = true
-	st.BranchesGen++
-	gen := st.BranchesGen
-	root := st.Status.Root
-	update := a.RT.Dispatch
+	st.BranchesLoading, st.BranchesGen = true, st.BranchesGen+1
+	gen, root, update := st.BranchesGen, st.Status.Root, a.RT.Dispatch
 	go func() {
 		list, err := gitutil.ListBranches(context.Background(), root)
 		update(func() {
 			if st.BranchesGen != gen {
 				return
 			}
-			st.BranchesLoading = false
-			st.BranchesLoaded = true
+			st.BranchesLoading, st.BranchesLoaded, st.Branches = false, true, list
 			if err != nil {
 				st.Branches = gitutil.BranchList{}
-				a.Signals.Notify(kit.DomainPanel)
-				return
 			}
-			st.Branches = list
 			a.Signals.Notify(kit.DomainPanel)
-			if a.host.NotifyPopoutWindows != nil {
+			if err == nil && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
 		})
@@ -65,31 +55,22 @@ func (a *view) startGitBranchCompare(st *state.GitPanelState, base, head string)
 		return
 	}
 	st.EnsureMaps()
-	st.CompareBase = base
-	st.CompareHead = head
-	st.CompareLoading = true
-	st.CompareFiles = nil
-	st.CompareOpenFiles = map[string]bool{}
-	st.CompareGen++
+	st.CompareBase, st.CompareHead, st.CompareLoading, st.CompareFiles = base, head, true, nil
+	st.CompareOpenFiles, st.CompareGen = map[string]bool{}, st.CompareGen+1
 	a.Signals.Notify(kit.DomainPanel)
-	gen := st.CompareGen
-	root := st.Status.Root
-	update := a.RT.Dispatch
+	gen, root, update := st.CompareGen, st.Status.Root, a.RT.Dispatch
 	go func() {
 		files, err := gitutil.RefDiffFiles(context.Background(), root, base, head)
 		update(func() {
 			if st.CompareGen != gen || st.CompareBase != base || st.CompareHead != head {
 				return
 			}
-			st.CompareLoading = false
+			st.CompareLoading, st.CompareFiles = false, files
 			if err != nil {
 				st.CompareFiles = nil
-				a.Signals.Notify(kit.DomainPanel)
-				return
 			}
-			st.CompareFiles = files
 			a.Signals.Notify(kit.DomainPanel)
-			if a.host.NotifyPopoutWindows != nil {
+			if err == nil && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
 		})
@@ -129,144 +110,174 @@ func (a *view) submitGitNewBranch(st *state.GitPanelState) {
 	})
 }
 
-func (a *view) buildGitBranchesView(tab *state.PanelTab, st *state.GitPanelState, p theme.Palette) {
-	c := ui.Current()
-	m := locales.In(c.Locale())
+type (
+	gitBrViewKey struct {
+		loading          bool
+		cmpBase, cmpHead string
+	}
+	gitBrCmpKey struct {
+		loading    bool
+		gen, count int
+		loc        string
+	}
+	gitBrWTKey struct {
+		n, rev int
+		loc    string
+	}
+	gitBrListKey struct {
+		gen, rev     int
+		cur, up, loc string
+	}
+)
+
+func (a *view) buildGitBranchesView(tab *state.PanelTab, st *state.GitPanelState) {
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
 	if !st.BranchesLoaded && !st.BranchesLoading {
 		c.Post(func() { a.loadGitBranches(st, false) })
 	}
-	if st.BranchesLoading && len(st.Branches.Local) == 0 && len(st.Branches.Remote) == 0 {
-		ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(m.CommonLoading()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
-		})
-		return
-	}
-
 	sc := kit.EnsureScroll(&st.BranchesScroll)
 	host := ui.Box().Key(fmt.Sprintf("git-br-wrap-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	hostSize := host.Size()
+	canSplitMemo := ui.NewMemo(func() bool { return a.gitCanSplitWidth(hostSize.Get().Width) })
 
 	host.Children(func() {
-		layout.NativeScroll(p, fmt.Sprintf("git-br-scroll-%d", tab.Id), sc, layout.NativeScrollOptions{
-			Reduced: a.ReduceMotion() || p.Reduced, TopInset: 4, BottomInset: 4,
-		}, func() {
-			ui.DynamicOn(func() bool {
-				return a.gitCanSplitWidth(hostSize.Get().Width)
-			}, func(canSplit bool) {
+		ui.DynamicOn(func() gitBrViewKey {
+			_ = panelRev.Get()
+			return gitBrViewKey{loading: st.BranchesLoading && len(st.Branches.Local) == 0 && len(st.Branches.Remote) == 0, cmpBase: st.CompareBase, cmpHead: st.CompareHead}
+		}, func(bk gitBrViewKey) {
+			if bk.loading {
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(func() string { return locales.In(c.Locale()).CommonLoading() }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+				})
+				return
+			}
+			layout.NativeScroll(fmt.Sprintf("git-br-scroll-%d", tab.Id), sc, layout.NativeScrollOptions{
+				ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, TopInset: 4, BottomInset: 4,
+			}, func() {
 				ui.Column().Key(fmt.Sprintf("git-br-list-%d", tab.Id)).Style(s.Width(s.Fill), s.Padding(4, 6, 10, 6)).Children(func() {
-					if st.CompareBase != "" && st.CompareHead != "" {
-						a.buildGitBranchCompareView(tab.Id, st, canSplit, p, m)
+					if bk.cmpBase != "" && bk.cmpHead != "" {
+						a.buildGitBranchCompareView(tab.Id, st, canSplitMemo.Get)
 						return
 					}
-					a.buildGitBranchListView(tab.Id, st, p, m)
+					a.buildGitBranchListView(tab.Id, st)
 				})
-			})
-		}).Style(s.Width(s.Fill), s.Height(s.Fill))
-		buildGitScrollFades(fmt.Sprintf("git-br-fade-%d", tab.Id), sc, hostSize, p.Shell, len(st.CompareOpenFiles) == 0)
+			}).Style(s.Width(s.Fill), s.Height(s.Fill))
+			buildGitScrollFades(fmt.Sprintf("git-br-fade-%d", tab.Id), sc, hostSize, pal, func() bool { _ = panelRev.Get(); return len(st.CompareOpenFiles) == 0 })
+		})
 	})
 }
 
-func (a *view) buildGitBranchCompareView(tabID int, st *state.GitPanelState, canSplit bool, p theme.Palette, m locales.Messages) {
-	var totalAdd, totalRem int
-	for _, f := range st.CompareFiles {
-		totalAdd += f.Added
-		totalRem += f.Removed
-	}
-	ui.Row().Key(fmt.Sprintf("git-cmp-head-%d", tabID)).Style(
-		s.Width(s.Fill), s.Padding(6, 4, 8, 4), s.Gap(6), s.Margin(0, 0, 4, 0),
-		s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
-	).Children(func() {
-		kit.IconButton(p, kit.IconButtonSpec{
-			Key: fmt.Sprintf("git-cmp-back-%d", tabID), Icon: icons.ArrowLeft,
-			Label: m.GitBranchesBack(), Tooltip: m.GitBranchesBack(),
-			Size: 22, IconSize: 13, Radius: p.RBtn, ShrinkZero: true,
-			OnClick: func() {
-				st.CompareBase = ""
-				st.CompareHead = ""
-				st.CompareFiles = nil
-				a.Signals.Notify(kit.DomainPanel)
-			},
-		})
-		ui.Text(st.CompareBase).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-		ui.Text("→").Style(s.FontSize(12.5), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-		ui.Text(st.CompareHead).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-		ui.Spacer().Style(s.MinWidth(4))
-		if !st.CompareLoading {
-			gitDiffStatRow(p, totalAdd, totalRem, false)
-		}
-	})
-
-	switch {
-	case st.CompareLoading:
-		ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(m.GitBranchesComparing()).Style(s.FontSize(13), s.TextColor(p.InkFaint))
-		})
-	case len(st.CompareFiles) == 0:
-		ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(m.GitBranchesIdentical()).Style(s.FontSize(13), s.TextColor(p.InkFaint))
-		})
-	default:
+func (a *view) buildGitBranchCompareView(tabID int, st *state.GitPanelState, canSplitFn func() bool) {
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
+	ui.DynamicOn(func() gitBrCmpKey {
+		_ = panelRev.Get()
+		return gitBrCmpKey{loading: st.CompareLoading, gen: st.CompareGen, count: len(st.CompareFiles), loc: c.Locale()}
+	}, func(ck gitBrCmpKey) {
+		m := locales.In(ck.loc)
+		var totalAdd, totalRem int
 		for _, f := range st.CompareFiles {
-			fc := f
-			item := gitutil.DiffItem{
-				Key:  "r:" + st.CompareBase + ".." + st.CompareHead + ":" + fc.Path,
-				Path: fc.Path, OldPath: fc.OldPath, Status: fc.Status,
-				Added: fc.Added, Removed: fc.Removed, Binary: fc.Binary,
-			}
-			a.buildGitDiffFileItem(tabID, st, item, st.CompareOpenFiles[fc.Path], 10, true, canSplit, false, func() {
-				a.toggleGitCompareFile(st, st.CompareBase, st.CompareHead, fc)
-			}, nil, p)
+			totalAdd += f.Added
+			totalRem += f.Removed
 		}
-	}
+		ui.Row().Key(fmt.Sprintf("git-cmp-head-%d", tabID)).Style(
+			s.Width(s.Fill), s.Padding(6, 4, 8, 4), s.Gap(6), s.Margin(0, 0, 4, 0), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		).Children(func() {
+			kit.IconButton(kit.IconButtonSpec{
+				Key: fmt.Sprintf("git-cmp-back-%d", tabID), Icon: icons.ArrowLeft, Label: m.GitBranchesBack(), Tooltip: m.GitBranchesBack(),
+				Size: 22, IconSize: 13, Radius: pal.Peek().RBtn, ShrinkZero: true,
+				OnClick: func() {
+					st.CompareBase, st.CompareHead, st.CompareFiles = "", "", nil
+					a.Signals.Notify(kit.DomainPanel)
+				},
+			})
+			inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+			ui.Text(st.CompareBase).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text("→").Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(st.CompareHead).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Spacer().Style(s.MinWidth(4))
+			if !ck.loading {
+				gitDiffStatRow(totalAdd, totalRem, false)
+			}
+		})
+		switch {
+		case ck.loading:
+			ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(m.GitBranchesComparing()).Style(s.FontSize(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+			})
+		case ck.count == 0:
+			ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(m.GitBranchesIdentical()).Style(s.FontSize(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+			})
+		default:
+			for _, f := range st.CompareFiles {
+				fc := f
+				item := gitutil.DiffItem{Key: "r:" + st.CompareBase + ".." + st.CompareHead + ":" + fc.Path, Path: fc.Path, OldPath: fc.OldPath, Status: fc.Status, Added: fc.Added, Removed: fc.Removed, Binary: fc.Binary}
+				a.buildGitDiffFileItem(tabID, st, item, func() bool { _ = panelRev.Get(); return st.CompareOpenFiles[fc.Path] }, 10, true, canSplitFn, false, func() { a.toggleGitCompareFile(st, st.CompareBase, st.CompareHead, fc) }, nil)
+			}
+		}
+	})
 }
 
-func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
-	current := st.Branches.Current
-	if current == "" {
-		current = st.Status.Branch
-	}
+func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
+	creatingMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.CreatingBranch })
+	busyFn := func() bool { _ = panelRev.Get(); return st.Busy }
 
-	if len(st.Worktrees) > 1 {
-		buildGitPlainGroupHeader(m.GitBranchesWorkspace(), len(st.Worktrees), p, nil)
-		for i, wt := range st.Worktrees {
-			a.buildGitCheckoutRow(fmt.Sprintf("git-chk-%d-%d", tabID, i), st, wt, p, m)
-		}
-	}
-
-	buildGitPlainGroupHeader(m.GitBranchesLocal(), len(st.Branches.Local), p, func() {
-		ic, tip := icons.GitBranchPlus, m.GitBranchesNew()
-		if st.CreatingBranch {
-			ic, tip = icons.Close, m.GitBranchesCancelNew()
-		}
-		kit.IconButton(p, kit.IconButtonSpec{
-			Key: fmt.Sprintf("git-br-new-toggle-%d", tabID), Icon: ic, Label: tip, Tooltip: tip,
-			Size: 22, IconSize: 13, Radius: p.RBtn, Disabled: st.Busy, ShrinkZero: true,
-			OnClick: func() {
-				st.CreatingBranch = !st.CreatingBranch
-				st.NewBranchName = ""
-				a.Signals.Notify(kit.DomainPanel)
-				if st.CreatingBranch {
-					ui.Current().Post(func() {
-						if st.NewBranchInput.Valid() {
-							st.NewBranchInput.Focus()
-						}
-					})
-				}
-			},
+	ui.Show(func() bool { _ = panelRev.Get(); return len(st.Worktrees) > 1 }, func() {
+		ui.DynamicOn(func() gitBrWTKey {
+			_ = panelRev.Get()
+			return gitBrWTKey{n: len(st.Worktrees), rev: st.StatusRev, loc: c.Locale()}
+		}, func(k gitBrWTKey) {
+			m := locales.In(k.loc)
+			buildGitPlainGroupHeader(m.GitBranchesWorkspace(), len(st.Worktrees), nil)
+			for i, wt := range st.Worktrees {
+				a.buildGitCheckoutRow(fmt.Sprintf("git-chk-%d-%d", tabID, i), st, wt, m)
+			}
 		})
 	})
 
-	if st.CreatingBranch {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 6, 4, 6), s.Gap(6), s.Align(s.Center)).Children(func() {
+		faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
+		ui.Text(func() string { return locales.In(c.Locale()).GitBranchesLocal() }).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(func() string { _ = panelRev.Get(); return fmt.Sprintf("%d", len(st.Branches.Local)) }).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
+		ui.Spacer().Style(s.MinWidth(4))
+		newTipFn := func() string {
+			m := locales.In(c.Locale())
+			if creatingMemo.Get() {
+				return m.GitBranchesCancelNew()
+			}
+			return m.GitBranchesNew()
+		}
+		btn := ui.ButtonBase().Key(fmt.Sprintf("git-br-new-toggle-%d", tabID)).Style(
+			s.Width(22), s.Height(22), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(s.Transparent), s.TextColor(cur.Icon), s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+			}),
+		).Label(newTipFn).Tooltip(newTipFn).Disabled(busyFn)
+		btn.Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if creatingMemo.Get() {
+					return icons.Close
+				}
+				return icons.GitBranchPlus
+			}).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+		})
+		btn.OnClick(func() {
+			st.CreatingBranch, st.NewBranchName = !st.CreatingBranch, ""
+			a.Signals.Notify(kit.DomainPanel)
+		})
+	})
+
+	ui.Show(creatingMemo.Get, func() {
 		nameSig := ui.NewSignal(st.NewBranchName)
-		ui.Row().Key(fmt.Sprintf("git-br-new-form-%d", tabID)).Style(
-			s.Width(s.Fill), s.Padding(0, 4, 6, 4), s.Gap(6), s.Align(s.Center),
-		).Children(func() {
+		blankMemo := ui.NewMemo(func() bool { return strings.TrimSpace(nameSig.Get()) == "" })
+		ui.Row().Key(fmt.Sprintf("git-br-new-form-%d", tabID)).Style(s.Width(s.Fill), s.Padding(0, 4, 6, 4), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Row().Style(
-				s.Grow(1), s.MinWidth(0), s.Height(26), s.Padding(0, 10), s.Radius(p.RBtn),
-				s.Background(p.Card), s.Align(s.Center),
+				s.Grow(1), s.MinWidth(0), s.Height(26), s.Padding(0, 10), s.Align(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) }),
 			).Children(func() {
-				in := ui.TextInputBase(nameSig).
-					Placeholder(m.GitBranchesNamePlaceholder()).
+				in := ui.TextInputBase(nameSig).Placeholder(locales.In(c.Locale()).GitBranchesNamePlaceholder()).
 					OnChange(func() { st.NewBranchName = nameSig.Peek() }).
 					OnTextKey(func(k ui.TextKey) bool {
 						if k.Mods == 0 && k.Key == ui.KeyEnter && strings.TrimSpace(k.Text()) != "" {
@@ -275,57 +286,45 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState, p them
 							return true
 						}
 						if k.Mods == 0 && k.Key == ui.KeyEscape {
-							st.CreatingBranch = false
-							st.NewBranchName = ""
+							st.CreatingBranch, st.NewBranchName = false, ""
 							a.Signals.Notify(kit.DomainPanel)
 							return true
 						}
 						return false
 					})
-				in.Key(fmt.Sprintf("git-br-new-in-%d", tabID)).Style(
-					s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint),
-				).Label(m.GitBranchesNew()).Ref(&st.NewBranchInput)
+				in.Key(fmt.Sprintf("git-br-new-in-%d", tabID)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
+				).Label(func() string { return locales.In(c.Locale()).GitBranchesNew() }).AutoFocus().Ref(&st.NewBranchInput)
 			})
-			ui.DynamicOn(func() bool {
-				return st.Busy || strings.TrimSpace(nameSig.Get()) == ""
-			}, func(disabled bool) {
-				kit.ActionButton(p, kit.ActionButtonSpec{
-					Key: fmt.Sprintf("git-br-new-ok-%d", tabID), Label: m.GitBranchesCreateAndSwitch(),
-					Tooltip: m.GitBranchesCreateAndSwitch(), Icon: icons.GitBranchPlus, IconSize: 13.5,
-					Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM, Disabled: disabled,
-					OnClick: func() {
-						st.NewBranchName = nameSig.Peek()
-						a.submitGitNewBranch(st)
-					},
-				})
+			kit.ActionButton(kit.ActionButtonSpec{
+				Key: fmt.Sprintf("git-br-new-ok-%d", tabID), LabelFunc: func() string { return locales.In(c.Locale()).GitBranchesCreateAndSwitch() },
+				Tooltip: locales.In(c.Locale()).GitBranchesCreateAndSwitch(), Icon: icons.GitBranchPlus, IconSize: 13.5,
+				Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM,
+				DisabledFunc: func() bool { return busyFn() || blankMemo.Get() },
+				OnClick:      func() { st.NewBranchName = nameSig.Peek(); a.submitGitNewBranch(st) },
 			})
 		})
-	}
+	})
 
-	for _, br := range st.Branches.Local {
-		a.buildGitBranchRow(tabID, st, br, br == current, false, current, p, m)
-	}
-
-	// 将上游分支补回远端比较列表，便于直接对比本地与上游差异（对齐 BranchesView.tsx）。
-	remotes := st.Branches.Remote
-	if up := st.Status.Upstream; up != "" {
-		found := false
-		for _, r := range remotes {
-			if r == up {
-				found = true
-				break
+	ui.DynamicOn(func() gitBrListKey {
+		_ = panelRev.Get()
+		return gitBrListKey{gen: st.BranchesGen, rev: st.StatusRev, cur: cmp.Or(st.Branches.Current, st.Status.Branch), up: st.Status.Upstream, loc: c.Locale()}
+	}, func(lk gitBrListKey) {
+		m, current := locales.In(lk.loc), lk.cur
+		for _, br := range st.Branches.Local {
+			a.buildGitBranchRow(tabID, st, br, br == current, false, current, m)
+		}
+		remotes := st.Branches.Remote
+		if lk.up != "" && !strings.Contains("\x00"+strings.Join(remotes, "\x00")+"\x00", "\x00"+lk.up+"\x00") {
+			remotes = append([]string{lk.up}, remotes...)
+		}
+		if len(remotes) > 0 {
+			buildGitPlainGroupHeader(m.GitBranchesRemote(), len(remotes), nil)
+			for _, br := range remotes {
+				a.buildGitBranchRow(tabID, st, br, false, true, current, m)
 			}
 		}
-		if !found {
-			remotes = append([]string{up}, remotes...)
-		}
-	}
-	if len(remotes) > 0 {
-		buildGitPlainGroupHeader(m.GitBranchesRemote(), len(remotes), p, nil)
-		for _, br := range remotes {
-			a.buildGitBranchRow(tabID, st, br, false, true, current, p, m)
-		}
-	}
+	})
 }
 
 func generateCommitMessageThreeTier(

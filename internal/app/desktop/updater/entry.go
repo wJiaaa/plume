@@ -91,6 +91,6 @@ func IsUpdateDialogOpen(a *state.App) bool {
 }
 
 // BuildUpdateDialog 渲染独立更新对话框，允许注入主题解析回退宿主。
-func BuildUpdateDialog(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildUpdateDialog(p)
+func BuildUpdateDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildUpdateDialog()
 }

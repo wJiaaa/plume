@@ -1228,6 +1228,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/runtime/mcp/store",
         "plume/internal/core/commands/market",
         "plume/internal/core/commands/skills",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",

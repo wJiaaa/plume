@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) requestPurgeSessionsOlderThan(days int) {
@@ -85,69 +84,80 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 	}()
 }
 
-func (a *view) buildStorageAndArchiveConfirmDialogs(p theme.Palette) {
-	ui.Dynamic(func() {
+func (a *view) buildStorageAndArchiveConfirmDialogs() {
+	c := ui.Current()
+	ui.DynamicOn(func() *state.StoragePurgeConfirmState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		m := locales.In(ui.Current().Locale())
-		if pc := a.Overlays.StoragePurgeConfirm; pc != nil {
-			detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
-			if pc.Days > 0 {
-				detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
-			}
-			kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
-				BackdropKey:  "storage-purge-backdrop",
-				DialogKey:    "storage-purge-confirm",
-				Width:        400,
-				EstHeight:    176,
-				Title:        m.SettingsStoragePurgeConfirmTitle(),
-				Detail:       detail,
-				CancelKey:    "storage-purge-cancel",
-				ConfirmKey:   "storage-purge-ok",
-				ConfirmLabel: m.SettingsStoragePurgeConfirmAction(),
-				ConfirmTone:  kit.DialogToneDanger,
-				OnCancel: func() {
-					a.Overlays.StoragePurgeConfirm = nil
-					a.Signals.Notify(kit.DomainOverlays)
-				},
-				OnConfirm: func() {
-					req := a.Overlays.StoragePurgeConfirm
-					a.Overlays.StoragePurgeConfirm = nil
-					a.Signals.Notify(kit.DomainOverlays)
-					if req == nil {
-						return
-					}
-					if req.Days > 0 {
-						a.purgeSessionsOlderThan(req.Days)
-					} else {
-						a.purgeSessionsInDateRange()
-					}
-				},
-			})
+		return a.Overlays.StoragePurgeConfirm
+	}, func(pc *state.StoragePurgeConfirmState) {
+		if pc == nil {
+			return
 		}
-		if len(a.Overlays.ArchivedBatchDeleteIDs) > 0 {
-			ids := a.Overlays.ArchivedBatchDeleteIDs
-			kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
-				BackdropKey:  "arch-bdel-backdrop",
-				DialogKey:    "arch-bdel-confirm",
-				Width:        400,
-				EstHeight:    176,
-				Title:        m.SettingsArchivedBatchDeleteConfirmTitle(),
-				Detail:       m.SettingsArchivedBatchDeleteConfirmDetail(len(ids)),
-				CancelKey:    "arch-bdel-cancel",
-				ConfirmKey:   "arch-bdel-ok",
-				ConfirmLabel: m.CommonDelete(),
-				ConfirmTone:  kit.DialogToneDanger,
-				OnCancel: func() {
-					a.Overlays.ArchivedBatchDeleteIDs = nil
-					a.Signals.Notify(kit.DomainOverlays)
-				},
-				OnConfirm: func() {
-					pending := a.Overlays.ArchivedBatchDeleteIDs
-					a.Overlays.ArchivedBatchDeleteIDs = nil
-					a.Signals.Notify(kit.DomainOverlays)
-					a.confirmBatchDeleteArchivedSessions(pending)
-				},
-			})
+		m := locales.In(c.Locale())
+		detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
+		if pc.Days > 0 {
+			detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
 		}
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey:  "storage-purge-backdrop",
+			DialogKey:    "storage-purge-confirm",
+			Width:        400,
+			EstHeight:    176,
+			Title:        m.SettingsStoragePurgeConfirmTitle(),
+			Detail:       detail,
+			CancelKey:    "storage-purge-cancel",
+			ConfirmKey:   "storage-purge-ok",
+			ConfirmLabel: m.SettingsStoragePurgeConfirmAction(),
+			ConfirmTone:  kit.DialogToneDanger,
+			OnCancel: func() {
+				a.Overlays.StoragePurgeConfirm = nil
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() {
+				req := a.Overlays.StoragePurgeConfirm
+				a.Overlays.StoragePurgeConfirm = nil
+				a.Signals.Notify(kit.DomainOverlays)
+				if req == nil {
+					return
+				}
+				if req.Days > 0 {
+					a.purgeSessionsOlderThan(req.Days)
+				} else {
+					a.purgeSessionsInDateRange()
+				}
+			},
+		})
+	})
+
+	ui.DynamicOn(func() int {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return len(a.Overlays.ArchivedBatchDeleteIDs)
+	}, func(count int) {
+		if count == 0 {
+			return
+		}
+		m := locales.In(c.Locale())
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey:  "arch-bdel-backdrop",
+			DialogKey:    "arch-bdel-confirm",
+			Width:        400,
+			EstHeight:    176,
+			Title:        m.SettingsArchivedBatchDeleteConfirmTitle(),
+			Detail:       m.SettingsArchivedBatchDeleteConfirmDetail(count),
+			CancelKey:    "arch-bdel-cancel",
+			ConfirmKey:   "arch-bdel-ok",
+			ConfirmLabel: m.CommonDelete(),
+			ConfirmTone:  kit.DialogToneDanger,
+			OnCancel: func() {
+				a.Overlays.ArchivedBatchDeleteIDs = nil
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() {
+				pending := a.Overlays.ArchivedBatchDeleteIDs
+				a.Overlays.ArchivedBatchDeleteIDs = nil
+				a.Signals.Notify(kit.DomainOverlays)
+				a.confirmBatchDeleteArchivedSessions(pending)
+			},
+		})
 	})
 }

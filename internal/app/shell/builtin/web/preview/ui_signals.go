@@ -8,12 +8,27 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/preview"
+	"plume/internal/ui/tokens/theme"
 )
+
+func locFn(c *ui.Context, fn func(locales.Messages) string) func() string {
+	return func() string { return fn(locales.In(c.Locale())) }
+}
+
+func locNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+
+func cardChromeAttr(r ui.Reader[theme.Palette]) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+	})
+}
 
 type previewUIWatcher struct {
 	id  uint64

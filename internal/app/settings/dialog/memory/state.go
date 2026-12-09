@@ -34,7 +34,8 @@ type State struct {
 	Preview     *PreviewFile
 	ClearTarget *ClearTarget
 
-	// 内部 MyGo 1.0 细粒度响应式信号（惰性初始化）。
+	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
+	activeViews       int
 	pageRev           *ui.Signal[uint64]
 	userEnabledSig    *ui.Signal[bool]
 	projectEnabledSig *ui.Signal[bool]
@@ -59,6 +60,33 @@ func StateFor(slot *any) *State {
 	st := &State{Settings: corememory.DefaultSettings()}
 	*slot = st
 	return st
+}
+
+func (s *State) mount(host Host) {
+	if s == nil {
+		return
+	}
+	loadInitial(s, host)
+	s.ensureSignals()
+	s.activeViews++
+	ui.OnCleanup(func() {
+		if s.activeViews > 0 {
+			s.activeViews--
+		}
+		if s.activeViews == 0 {
+			s.pageRev = nil
+			s.userEnabledSig = nil
+			s.projectEnabledSig = nil
+			s.autoSumEnabledSig = nil
+			s.newUserDraftSig = nil
+			s.focusSig = nil
+			s.projectMenuSig = nil
+			s.previewOpenSig = nil
+			s.previewRev = nil
+			s.clearOpenSig = nil
+			s.clearRev = nil
+		}
+	})
 }
 
 func (s *State) ensureSignals() {
@@ -191,7 +219,7 @@ func (s *State) HasChildOverlay() bool {
 	return s.ProjectMenuOpen || s.Preview != nil || s.ClearTarget != nil
 }
 
-// ResetOverlays 清理全部子浮层与输入框焦点。
+// ResetOverlays 清理全部子浮层、输入框焦点、未提交草稿与缓存键，确保二次打开重新加载持久化数据。
 func (s *State) ResetOverlays() {
 	if s == nil {
 		return
@@ -200,11 +228,17 @@ func (s *State) ResetOverlays() {
 	s.Preview = nil
 	s.ClearTarget = nil
 	s.FocusField = ""
+	s.NewUserDraft = ""
+	s.ActionError = ""
+	s.LoadedKey = ""
 	if s.pageRev != nil {
 		s.projectMenuSig.Set(false)
 		s.previewOpenSig.Set(false)
 		s.clearOpenSig.Set(false)
 		s.focusSig.Set("")
+		if s.newUserDraftSig.Peek() != "" {
+			s.newUserDraftSig.Set("")
+		}
 	}
 }
 

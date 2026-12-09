@@ -71,7 +71,7 @@ func TestResponsiveCardGridGeometryAndTintMark(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-			BuildCatalogView(p, &hub, stateext.TabSkills, 3, entries, "", "其他", CatalogCallbacks{
+			BuildCatalogView(&hub, stateext.TabSkills, 3, entries, "", "其他", CatalogCallbacks{
 				OnOpenDetail: func(e coremarket.Entry) { openedID = e.ID },
 				OnInstall:    func(e coremarket.Entry) { installedID = e.ID },
 			})
@@ -130,8 +130,8 @@ func TestFilterBarAndDetailViewFlow(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			BuildFilterBar(p, &hub, stateext.TabSkills, []string{"效率", "设计", "工程", "文档"}, "已安装", "全部分类", "更多", "其他", 2)
-			BuildDetailView(p, &hub, entry, "# 详细介绍\n\n这是 Markdown 正文。", false, "", "其他", DetailCallbacks{
+			BuildFilterBar(&hub, stateext.TabSkills, []string{"效率", "设计", "工程", "文档"}, "已安装", "全部分类", "更多", "其他", 2)
+			BuildDetailView(&hub, entry, "# 详细介绍\n\n这是 Markdown 正文。", false, "", "其他", DetailCallbacks{
 				OnUninstall: func(coremarket.Entry) { uninstalled = true },
 				OnTryPrompt: func(pr string) { triedPrompt = pr },
 			})
@@ -186,7 +186,7 @@ func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-			BuildCatalogView(p, &hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
+			BuildCatalogView(&hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
 		})
 	}, 960, 420)
 	tester.Frame()
@@ -220,7 +220,7 @@ func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Style(s.Gap(8), s.Padding(12)).Children(func() {
 			for _, n := range names {
-				BuildEntryIcon(p, n, nil, 40, p.RBtn, false)
+				BuildEntryIcon(n, nil, 40, p.RBtn, false)
 			}
 		})
 	}, 720, 120)
@@ -258,7 +258,7 @@ func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) 
 		sig, _ := AcquireHubSignals(&hub)
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			layout.NativeScroll(p, "win-grid-test", hub.HubScrollState(), layout.NativeScrollOptions{
+			layout.NativeScroll("win-grid-test", hub.HubScrollState(), layout.NativeScrollOptions{
 				OnScrollElement: func(sc ui.Element) {
 					scSize := sc.Size()
 					ui.Watch(scSize.Get, func(sz, _ ui.Size) {
@@ -293,7 +293,7 @@ func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) 
 						Render: func(idx int) {
 							mounted[idx] = true
 							ui.OnCleanup(func() { delete(mounted, idx) })
-							BuildCatalogCard(p, entries[idx], hub.Market.Catalog, nil, "", "其他", CatalogCallbacks{})
+							BuildCatalogCard(entries[idx], hub.Market.Catalog, nil, "", "其他", CatalogCallbacks{})
 						},
 					})
 				})
@@ -346,7 +346,7 @@ func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
 		sig, _ := AcquireHubSignals(&hub)
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			layout.NativeScroll(p, "win-drag-test", hub.HubScrollState(), layout.NativeScrollOptions{
+			layout.NativeScroll("win-drag-test", hub.HubScrollState(), layout.NativeScrollOptions{
 				OnScrollElement: func(sc ui.Element) {
 					scSize := sc.Size()
 					ui.Watch(scSize.Get, func(sz, _ ui.Size) {
@@ -370,7 +370,7 @@ func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
 				})
 				center.Children(func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(120))
-					BuildCatalogView(p, &hub, stateext.TabConnectors, 3, nil, "", "其他", CatalogCallbacks{
+					BuildCatalogView(&hub, stateext.TabConnectors, 3, nil, "", "其他", CatalogCallbacks{
 						EntriesFunc: entriesSig.Get,
 					})
 				})
@@ -446,7 +446,7 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 24)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040)).Children(func() {
-				BuildKindHeader(p, &hub, KindHeaderSpec{
+				BuildKindHeader(&hub, KindHeaderSpec{
 					TabPluginsLabel:    "插件",
 					TabSkillsLabel:     "技能",
 					TabConnectorsLabel: "连接器",
@@ -458,7 +458,7 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 					RefreshLabel:       "刷新",
 					OnRefresh:          func() {},
 				})
-				BuildFilterBar(p, &hub, stateext.TabSkills, shelves, "已安装", "全部分类", "更多", "其他", 5)
+				BuildFilterBar(&hub, stateext.TabSkills, shelves, "已安装", "全部分类", "更多", "其他", 5)
 			})
 		})
 	}, 1088, 220)
@@ -534,7 +534,7 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 	var confirmCalls int
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildLocalUploadReviewDialog(p, &hub, func(approval LocalUploadApproval) error {
+		BuildLocalUploadReviewDialog(&hub, func(approval LocalUploadApproval) error {
 			confirmCalls++
 			gotApproval = approval
 			return nil
@@ -662,29 +662,31 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		return nil
 	}
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-			BuildDetailView(p, &hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
-				PluginDir:         pluginDir,
-				Runtime:           coremarket.RuntimeNode,
-				ObserveScope:      "all",
-				ManageScope:       "sessions",
-				StewardActiveFunc: activeSteward.Get,
-				HasSettings:       true,
-				OnClaimSteward:    claimSteward,
-				OnStopSteward: func() {
-					stoppedCount++
-					activeSteward.Set("")
-				},
-				OnOpenPluginSettings: func(id string) { openedSettingsID = id },
-				BuildInlineSettings: func(pal theme.Palette) bool {
-					ui.Text("内联插件配置表单内容").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
-					return true
-				},
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+				BuildDetailView(&hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
+					PluginDir:         pluginDir,
+					Runtime:           coremarket.RuntimeNode,
+					ObserveScope:      "all",
+					ManageScope:       "sessions",
+					StewardActiveFunc: activeSteward.Get,
+					HasSettings:       true,
+					OnClaimSteward:    claimSteward,
+					OnStopSteward: func() {
+						stoppedCount++
+						activeSteward.Set("")
+					},
+					OnOpenPluginSettings: func(id string) { openedSettingsID = id },
+					BuildInlineSettings: func() bool {
+						ui.Text("内联插件配置表单内容").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
+						return true
+					},
+				})
 			})
-		})
-		ui.Show(renderStewardOverlay, func() {
-			BuildStewardConfirmDialog(p, &hub, claimSteward)
+			ui.Show(renderStewardOverlay, func() {
+				BuildStewardConfirmDialog(&hub, claimSteward)
+			})
 		})
 	}, 960, 960)
 	tester.Frame()
@@ -795,7 +797,7 @@ func TestPluginSourceCardOnOpenDetailAndUninstallCallbacks(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			for _, src := range sources {
-				BuildPluginSourceCard(p, &hub, src, PluginSourceCardCallbacks{
+				BuildPluginSourceCard(&hub, src, PluginSourceCardCallbacks{
 					OnOpenDetail: func(id string) { openedIDs = append(openedIDs, id) },
 					OnUninstallLocal: func(id string) error {
 						uninstalledIDs = append(uninstalledIDs, id)

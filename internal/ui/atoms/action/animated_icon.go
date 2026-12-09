@@ -8,6 +8,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 func animSVG(body string) *ui.SVG {
@@ -105,6 +107,27 @@ func optionalTextColor(fg s.Color) s.Attr {
 	return s.TextColor(fg)
 }
 
+func animatedIconMotionAttr(r ui.Reader[theme.Palette], reducedFn func() bool, makeHover func(s.Transform) s.Attr, pose s.Transform, anim ui.Animation) s.Attr {
+	hoverAttr := s.Of(
+		makeHover(pose),
+		ui.Animate(&ui.Transition{Animation: anim, Pose: true}),
+	)
+	if r != nil {
+		return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if cur.Reduced {
+				return s.Attr{}
+			}
+			return hoverAttr
+		})
+	}
+	return s.Dynamic(func() s.Attr {
+		if reducedFn() {
+			return s.Attr{}
+		}
+		return hoverAttr
+	})
+}
+
 func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, reduced bool, makeHover func(s.Transform) s.Attr) {
 	if icon == nil {
 		return
@@ -113,6 +136,11 @@ func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, redu
 	if reduced {
 		ui.Icon(icon).Key(key+"-static").Style(s.Width(size), s.Height(size), fgAttr, s.NoShrink(true))
 		return
+	}
+	r, _ := theme.BoundReader()
+	var reducedFn func() bool
+	if r == nil {
+		reducedFn = theme.Reduced()
 	}
 	stage := ui.Box().Key(key+"-stage").Style(
 		s.Width(size), s.Height(size),
@@ -126,15 +154,14 @@ func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, redu
 		stage.Children(func() {
 			ui.Icon(icon).Key(key+"-glyph").Style(
 				s.Width(size), s.Height(size),
-				makeHover(hoverPose),
-				ui.Animate(&ui.Transition{Animation: iconSpringSnappy, Pose: true}),
+				animatedIconMotionAttr(r, reducedFn, makeHover, hoverPose, iconSpringSnappy),
 			)
 		})
 		return
 	}
 	stage.Children(func() {
 		for _, layer := range layers {
-			attrs := make([]s.Attr, 0, 8)
+			attrs := make([]s.Attr, 0, 7)
 			attrs = append(attrs,
 				s.Position(s.Absolute),
 				s.Left(0),
@@ -152,11 +179,7 @@ func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, redu
 					pose.OriginX = s.Frac(layer.originX)
 					pose.OriginY = s.Frac(layer.originY)
 				}
-				anim := layer.anim
-				attrs = append(attrs,
-					makeHover(pose),
-					ui.Animate(&ui.Transition{Animation: anim, Pose: true}),
-				)
+				attrs = append(attrs, animatedIconMotionAttr(r, reducedFn, makeHover, pose, layer.anim))
 			}
 			ui.Icon(layer.svg).Key(key + "-" + layer.suffix).Style(attrs...)
 		}

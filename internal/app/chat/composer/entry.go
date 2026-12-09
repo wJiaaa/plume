@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
@@ -14,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,9 +25,7 @@ type view struct {
 	host *Host
 }
 
-func newView(a *state.App, h *Host) *view {
-	return &view{App: a, host: h.orEmpty()}
-}
+func newView(a *state.App, h *Host) *view { return &view{App: a, host: h.orEmpty()} }
 
 // paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与元素引用视图。
 type paneComposer struct {
@@ -47,28 +47,24 @@ func (pc paneComposer) sid() string {
 	}
 	return ""
 }
-
 func (pc paneComposer) cwd() string {
 	if pc.app == nil {
 		return ""
 	}
 	return pc.app.SessionCWD(pc.sid())
 }
-
 func (pc paneComposer) scoped(name string) string {
 	if pc.cp != nil {
 		return pc.cp.ScopedKey(name)
 	}
 	return name
 }
-
 func composerLivePlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane, cardW float32) string {
 	if running && (cp == nil || !cp.Child.SteerMode) && cardW > 0 && cardW < 460 {
 		return "正在生成…（Enter 插话 · Esc 停止）"
 	}
 	return composerPlaceholderFor(m, running, cp)
 }
-
 func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	if cp == nil {
 		cp = a.ActivePane()
@@ -102,7 +98,6 @@ func (a *view) syncDraftCrossWindow(pc paneComposer) {
 		}
 	}
 }
-
 func (a *view) openAttachmentsDialogFor(pc paneComposer) {
 	if a.host.AddAttachmentsFromDialogFor != nil {
 		a.host.AddAttachmentsFromDialogFor(pc.cp)
@@ -110,7 +105,6 @@ func (a *view) openAttachmentsDialogFor(pc paneComposer) {
 		a.host.AddAttachmentsFromDialog()
 	}
 }
-
 func (a *view) tryPasteClipboardImageFor(pc paneComposer) bool {
 	if a.host.TryPasteClipboardImageFor != nil {
 		return a.host.TryPasteClipboardImageFor(pc.cp)
@@ -137,9 +131,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	}
 	if pc.cp.IsPopout() {
 		if a.host.SubmitPopoutComposer != nil {
-			a.host.SubmitPopoutComposer(sid, pc.draft.Input, later, func(s string) {
-				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
-			})
+			a.host.SubmitPopoutComposer(sid, pc.draft.Input, later, func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
 		}
 		return
 	}
@@ -152,17 +144,12 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 			if pc.draft.ComposerLastCentered && (strings.TrimSpace(pc.draft.Input) != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) {
 				pc.draft.ComposerFlightPending = true
 			}
-			a.host.SubmitComposer(pc.draft.Input, later, func(s string) {
-				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
-			})
+			a.host.SubmitComposer(pc.draft.Input, later, func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
 		}
 		return
 	}
-	if pc.cp.Child.ComposerDisabled {
-		return
-	}
 	raw := pc.draft.Input
-	if (strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0) || pc.draft.HasLoadingAttachments() {
+	if pc.cp.Child.ComposerDisabled || (strings.TrimSpace(raw) == "" && len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0) || pc.draft.HasLoadingAttachments() {
 		return
 	}
 	clearDraft := func() {
@@ -174,10 +161,8 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		*pc.histCursor, pc.draft.InputHistoryBackup = -1, ""
 		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}
-	// 仅在命中并成功执行已注册插件斜杠或 $ 命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Plugins != nil {
-		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(sid, inv.Name, inv.Rest)) ||
-			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, sid, inv.Name, inv.Rest)) {
+		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(sid, inv.Name, inv.Rest)) || (inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, sid, inv.Name, inv.Rest)) {
 			clearDraft()
 			return
 		}
@@ -192,15 +177,13 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	if !hasModel || (pc.cp.Child.SteerMode && targetView.Cancel == nil) {
 		return
 	}
-	atts := append([]state.PendingAttachment(nil), pc.draft.Attachments...)
-	qs := append([]state.DraftQuote(nil), pc.draft.Quotes...)
+	atts, qs := append([]state.PendingAttachment(nil), pc.draft.Attachments...), append([]state.DraftQuote(nil), pc.draft.Quotes...)
 	clearDraft()
 	if a.host.SendMessageToViewWithDelivery != nil {
 		deliver := commands.Delivery("")
 		if pc.cp.Child.SteerMode {
 			deliver, later = commands.DeliverySteer, false
 		}
-		// 子会话绝不允许退化为新建顶层草稿会话（allowCreateDraft=false）。
 		a.host.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, deliver, later)
 	}
 }
@@ -214,34 +197,29 @@ func ApplyScannedLocalExtensions(a *state.App, extKey string, cmds []commands.Di
 func ApplySessionProjectForClear(a *state.App, sessionID string) {
 	newView(a, nil).applySessionProjectForClear(sessionID)
 }
-
 func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
 	v := newView(a, h)
 	return v.buildAutocompleteItemsFor(v.composerBinding(a.ActivePane()), m, trig, now)
 }
-
-func BuildComposer(a *state.App, h *Host, p theme.Palette, centered bool) {
-	newView(a, h).buildComposerFor(p, centered, a.ActivePane())
+func BuildComposer(a *state.App, h *Host, centered bool) {
+	newView(a, h).buildComposerFor(centered, a.ActivePane())
 }
 
 // BuildComposerFor 为指定 ChatPane 渲染会话与键隔离的底部输入框卡片（含插件扩展槽与子窗格精简）。
-func BuildComposerFor(a *state.App, h *Host, p theme.Palette, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(p, false, cp)
+func BuildComposerFor(a *state.App, h *Host, cp *pane.ChatPane) {
+	newView(a, h).buildComposerFor(false, cp)
 }
 
 // BuildComposerCenteredFor 为指定 ChatPane 渲染居中欢迎页或底部停靠形态的输入框卡片。
-func BuildComposerCenteredFor(a *state.App, h *Host, p theme.Palette, centered bool, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(p, centered, cp)
+func BuildComposerCenteredFor(a *state.App, h *Host, centered bool, cp *pane.ChatPane) {
+	newView(a, h).buildComposerFor(centered, cp)
 }
-
-func BuildComposerAutocompletePopover(a *state.App, h *Host, p theme.Palette) {
-	newView(a, h).buildComposerAutocompletePopover(p)
+func BuildComposerAutocompletePopover(a *state.App, h *Host) {
+	newView(a, h).buildComposerAutocompletePopover()
 }
-
 func CaptureComposerExpandSnapshot(a *state.App, raw string) (ComposerExpandSnapshot, bool) {
 	return newView(a, nil).captureComposerExpandSnapshotForSession(a.CurrentID, raw)
 }
-
 func ClearComposerDraft(a *state.App, h *Host, setText func(string)) {
 	newView(a, h).clearComposerDraft(setText)
 }
@@ -250,7 +228,6 @@ func ClearComposerDraft(a *state.App, h *Host, setText func(string)) {
 func ClearComposerTextOnly(a *state.App, h *Host, setText func(string)) {
 	newView(a, h).clearComposerTextOnly(setText)
 }
-
 func CurrentContextUsage(a *state.App, h *Host) (state.ContextUsageInfo, bool) {
 	return newView(a, h).currentContextUsage()
 }
@@ -259,14 +236,8 @@ func CurrentContextUsage(a *state.App, h *Host) (state.ContextUsageInfo, bool) {
 func ContextUsageForSession(a *state.App, h *Host, sessionID string) (state.ContextUsageInfo, bool) {
 	return newView(a, h).contextUsageForSession(sessionID)
 }
-
-func EnsureLocalExtensionsLoaded(a *state.App, h *Host) {
-	newView(a, h).ensureLocalExtensionsLoaded()
-}
-
-func EnsureWorkspaceFilesLoaded(a *state.App, h *Host) {
-	newView(a, h).ensureWorkspaceFilesLoaded()
-}
+func EnsureLocalExtensionsLoaded(a *state.App, h *Host) { newView(a, h).ensureLocalExtensionsLoaded() }
+func EnsureWorkspaceFilesLoaded(a *state.App, h *Host)  { newView(a, h).ensureWorkspaceFilesLoaded() }
 
 // ExecuteBuiltinClear 处理内置 /clear 命令（新建空白会话并继承当前项目）。
 func ExecuteBuiltinClear(a *state.App, h *Host, rest string, setText func(string)) bool {
@@ -282,7 +253,6 @@ func ExecuteBuiltinManage(a *state.App, h *Host, rest string, setText func(strin
 func ExpandComposerForSessionAsync(a *state.App, sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
 	return newView(a, nil).expandComposerForSessionAsync(sessionID, raw, onDone)
 }
-
 func ExpandComposerText(a *state.App, h *Host, raw string) (expanded string, handled bool) {
 	return newView(a, h).expandComposerText(raw)
 }
@@ -308,7 +278,6 @@ func ActiveCommandArgHint(a *state.App, h *Host, m locales.Messages) (string, st
 	v := newView(a, h)
 	return v.activeCommandArgHintFor(m, v.composerBinding(a.ActivePane()))
 }
-
 func InvalidateAutocompleteCaches(a *state.App) {
 	newView(a, nil).invalidateAutocompleteCaches()
 }
@@ -347,6 +316,39 @@ func OpenSentAttachmentTargetFor(a *state.App, h *Host, sessionID string, target
 func BuildSentAttachmentContextMenu(a *state.App, h *Host, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
 	newView(a, h).buildSentAttachmentContextMenu(target, onPreviewImage, nil, menu)
 }
+func palInk(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
+}
+func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
+}
+func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
+}
+func palIcon(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Icon })
+}
+func palIconMuted(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.IconMuted })
+}
+func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
+}
+func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {
+	pr := theme.ReducedOf(r)
+	return func() bool { return a.ReduceMotion() || pr() }
+}
+func (a *view) composerSessionRole(pc paneComposer) (isSubsession, isSidechat bool) {
+	if sid := pc.sid(); sid != "" {
+		if sum, ok := a.FindSession(sid); ok {
+			return sum.SessionKind() != session.SessionKindTop || (pc.cp != nil && pc.cp.IsChild()), strings.TrimSpace(sum.Owner) == "plume.side-chat"
+		}
+	}
+	if pc.cp != nil && pc.cp.IsChild() {
+		return true, strings.HasPrefix(strings.ToLower(pc.cp.ID), "sidechat")
+	}
+	return false, false
+}
 
 func (a *view) isPathInWorkspaceFor(sid, target string) bool {
 	if target == "" {
@@ -364,7 +366,6 @@ func (a *view) isPathInWorkspaceFor(sid, target string) bool {
 	}
 	return false
 }
-
 func composerDraftMatches(d *pane.ComposerDraftState, wantText string, wantAtts []state.PendingAttachment, wantQuotes []state.DraftQuote) bool {
 	curText := d.Input
 	if d.PendingDraftSet {
@@ -380,7 +381,6 @@ func composerDraftMatches(d *pane.ComposerDraftState, wantText string, wantAtts 
 	}
 	return true
 }
-
 func pathWithinDir(target, dir string) bool {
 	absDir, err1 := filepath.Abs(dir)
 	absTarget, err2 := filepath.Abs(target)

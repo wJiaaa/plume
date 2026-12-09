@@ -53,8 +53,8 @@ func TestScriptsSettingsImportDedupeInvalidRedBannerAndResetConfirm(t *testing.T
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildPage(p, st, host)
-		BuildOverlays(p, st, host)
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 840, 760)
 
 	// 1. 初始在全局默认作用域；切换至项目作用域「Plume App」，初始应显示继承提示条。
@@ -166,9 +166,9 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildSetupStatusBar(p, bar, DefaultLabels(), Icons{}, t0.Add(12*time.Second))
-		BuildPage(p, st, host)
-		BuildOverlays(p, st, host)
+		BuildSetupStatusBar(bar, DefaultLabels(), Icons{}, t0.Add(12*time.Second))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 840, 760)
 
 	// 1. 验证工作树等待条显示运行中脚本名、12s 耗时与「查看终端」回调，推进 1 秒后走到 13s。

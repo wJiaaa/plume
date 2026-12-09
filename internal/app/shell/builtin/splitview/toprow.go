@@ -16,7 +16,6 @@ import (
 // BuildStageTopRow 在 macOS 窗口顶行绘制左右双屏标题栏与居中 20px 竖向分隔线；
 // 窄屏退化单屏时返回 false，由宿主回落到标准单屏顶行（避免出现双层标题栏）。
 func (p *Plugin) BuildStageTopRow(
-	pal theme.Palette,
 	width, stageH, leftPad, rightPad float32,
 	renderTitle func(req stateplugins.StagePaneTopRowReq),
 ) bool {
@@ -31,6 +30,9 @@ func (p *Plugin) BuildStageTopRow(
 	if !initLay.SplitRendered || len(initLay.Panes) < 2 {
 		return false
 	}
+	r := theme.Reader()
+	readMsgs := p.messagesReader()
+	lineFloatCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	rev := p.ensureRev()
 	layMemo := ui.NewMemoFunc(func() splitdomain.Layout {
 		rev.Get()
@@ -41,29 +43,28 @@ func (p *Plugin) BuildStageTopRow(
 		}
 		return p.ctrl.ComputeLayout(p.app.CurrentID, ww, w)
 	}, layoutEqual)
-	m := p.messages()
 	ui.Show(func() bool {
 		return p.enabled.Load() && p.ctrl.Active() && layMemo.Get().SplitRendered
 	}, func() {
 		ui.Row().Key("split-top-row").Style(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
 		).Children(func() {
-			p.buildTopRowPane(pal, m, splitdomain.SideLeft, layMemo, stageH, leftPad, 10, renderTitle)
+			p.buildTopRowPane(r, readMsgs, splitdomain.SideLeft, layMemo, stageH, leftPad, 10, renderTitle)
 			ui.Box().Key("split-top-divider").Style(
 				s.Width(splitdomain.DividerWidth), s.NoShrink(true), s.Height(s.Fill),
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Box().Style(s.Width(splitdomain.DividerWidth), s.Height(splitTopDividerHeight), s.Background(pal.LineFloat))
+				ui.Box().Style(s.Width(splitdomain.DividerWidth), s.Height(splitTopDividerHeight), s.Background(lineFloatCol))
 			})
-			p.buildTopRowPane(pal, m, splitdomain.SideRight, layMemo, stageH, 10, rightPad, renderTitle)
+			p.buildTopRowPane(r, readMsgs, splitdomain.SideRight, layMemo, stageH, 10, rightPad, renderTitle)
 		})
 	})
 	return true
 }
 
 func (p *Plugin) buildTopRowPane(
-	pal theme.Palette,
-	m locales.Messages,
+	r ui.Reader[theme.Palette],
+	readMsgs func() locales.Messages,
 	side splitdomain.Side,
 	layMemo *ui.Memo[splitdomain.Layout],
 	stageH, padLeft, padRight float32,
@@ -127,7 +128,7 @@ func (p *Plugin) buildTopRowPane(
 				Height:    stageH,
 				PadLeft:   padLeft,
 				PadRight:  padRight,
-				CloseTip:  m.SplitClosePane(),
+				CloseTip:  ui.Untrack(readMsgs).SplitClosePane(),
 				OnClose: func() {
 					p.CloseScreen(sid)
 				},
@@ -137,34 +138,41 @@ func (p *Plugin) buildTopRowPane(
 				renderTitle(req)
 				return
 			}
-			p.buildFallbackTopTitle(pal, m, sl, req)
+			p.buildFallbackTopTitle(r, readMsgs, sl, req)
 		})
 	})
 }
 
 func (p *Plugin) buildFallbackTopTitle(
-	pal theme.Palette,
-	m locales.Messages,
+	r ui.Reader[theme.Palette],
+	readMsgs func() locales.Messages,
 	slot splitdomain.PaneSlot,
 	req stateplugins.StagePaneTopRowReq,
 ) {
 	if slot.SessionID != "" {
-		ui.Icon(icons.Folder).Style(s.Width(15), s.Height(15), s.TextColor(pal.Icon), s.NoShrink(true))
+		ui.Icon(icons.Folder).Style(
+			s.Width(15), s.Height(15),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })),
+			s.NoShrink(true),
+		)
 	}
-	ui.Text(p.resolveSessionTitle(slot.SessionID, m)).Style(
+	ui.Text(func() string {
+		return p.resolveSessionTitle(slot.SessionID, readMsgs())
+	}).Style(
 		s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-		s.TextColor(pal.Ink), s.MaxLines(1), s.Shrink(1), s.MinWidth(0),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		s.MaxLines(1), s.Shrink(1), s.MinWidth(0),
 	)
 	ui.Spacer().Style(s.MinWidth(4))
-	kit.IconButton(pal, kit.IconButtonSpec{
-		Key:        "split-close-" + slot.PaneID,
-		Icon:       icons.Close,
-		Label:      req.CloseTip,
-		Tooltip:    req.CloseTip,
-		Size:       28,
-		IconSize:   13,
-		Radius:     pal.RBtn,
-		ShrinkZero: true,
+	closeTipFn := func() string { return readMsgs().SplitClosePane() }
+	kit.IconButton(kit.IconButtonSpec{
+		Key:         "split-close-" + slot.PaneID,
+		Icon:        icons.Close,
+		LabelFunc:   closeTipFn,
+		TooltipFunc: closeTipFn,
+		Size:        28,
+		IconSize:    13,
+		ShrinkZero:  true,
 		OnClick: func() {
 			if req.OnClose != nil {
 				req.OnClose()

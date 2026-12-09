@@ -8,7 +8,6 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // State 维护「设置 › 插件」页当前打开的插件二级详情标识、最近一次切换错误提示及内部 1.0 细粒度响应式信号。
@@ -30,7 +29,7 @@ type Host struct {
 	Reduced           bool
 	Catalog           func(m locales.Messages) []stateplugins.PluginOverview
 	SetEnabled        func(pluginID string, enabled bool) error
-	BuildSettingsBody func(pluginID string, p theme.Palette, m locales.Messages) bool
+	BuildSettingsBody func(pluginID string, m locales.Messages) bool
 	OnOpenDetail      func(pluginID string)
 	OnCloseDetail     func()
 }

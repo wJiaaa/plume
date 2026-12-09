@@ -13,7 +13,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/spawnsession"
-	"plume/internal/ui/tokens/theme"
 )
 
 func formatOfferExpiry(now time.Time, m locales.Messages, expiresAtMs int64) (string, time.Duration) {
@@ -32,37 +31,40 @@ func formatOfferExpiry(now time.Time, m locales.Messages, expiresAtMs int64) (st
 	return m.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60)), wait
 }
 
-func mountOfferExpirySignal(m locales.Messages, expiresAtMs int64) *ui.Signal[string] {
+func mountOfferExpirySignal(readM func() locales.Messages, expiresAtMs int64) *ui.Memo[string] {
 	if expiresAtMs <= 0 {
 		return nil
 	}
-	c := ui.Current()
+	c := currentUIContext()
 	if c == nil {
 		return nil
 	}
-	text, wait := formatOfferExpiry(c.Now(), m, expiresAtMs)
-	sig := ui.NewSignal(text)
-	if wait <= 0 {
-		return sig
-	}
-	var cancel func()
-	var schedule func(time.Duration)
-	schedule = func(d time.Duration) {
-		cancel = c.After(d, func() {
-			nextText, nextWait := formatOfferExpiry(c.Now(), m, expiresAtMs)
-			sig.Set(nextText)
-			if nextWait > 0 {
-				schedule(nextWait)
+	tickSig := ui.NewSignal[uint64](0)
+	_, wait := formatOfferExpiry(c.Now(), ui.Untrack(readM), expiresAtMs)
+	if wait > 0 {
+		var cancel func()
+		var schedule func(time.Duration)
+		schedule = func(d time.Duration) {
+			cancel = c.After(d, func() {
+				tickSig.Update(func(v uint64) uint64 { return v + 1 })
+				_, nextWait := formatOfferExpiry(c.Now(), ui.Untrack(readM), expiresAtMs)
+				if nextWait > 0 {
+					schedule(nextWait)
+				}
+			})
+		}
+		schedule(wait)
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
 			}
 		})
 	}
-	schedule(wait)
-	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
-		}
+	return ui.NewMemo(func() string {
+		_ = tickSig.Get()
+		text, _ := formatOfferExpiry(c.Now(), readM(), expiresAtMs)
+		return text
 	})
-	return sig
 }
 
 type uiMount struct {
@@ -115,20 +117,26 @@ func (p *Plugin) notifyUIMounts() {
 
 // BuildComposerAbove 仅在未接入宿主审批队列（app == nil）时兜底渲染 OfferCard；
 // 正常运行时 OfferCard 由宿主统一审批队列（Overlays.Approvals + RequestCardContributor）调度，避免与审批卡叠层。
-func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
+func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.ComposerAboveReq) {
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
 	revSig := p.mountUISignal()
-	ui.DynamicOn(revSig.Get, func(uint64) {
+	ui.DynamicOn(func() string {
+		_ = revSig.Get()
 		if !p.enabled.Load() {
+			return ""
+		}
+		if offer, ok := p.svc.PendingOfferFor(req.SessionID); ok && !p.hasOfferInApprovals(offer.ID) {
+			return offer.ID
+		}
+		return ""
+	}, func(offerID string) {
+		if offerID == "" || !p.enabled.Load() {
 			return
 		}
-		if offer, ok := p.svc.PendingOfferFor(req.SessionID); ok {
-			if p.hasOfferInApprovals(offer.ID) {
-				return
-			}
-			p.buildOfferCard(pal, m, req.PaneID, offer, nil)
+		if offer, ok := p.svc.PendingOfferByID(offerID); ok {
+			p.buildOfferCard(m, req.PaneID, offer, nil)
 		}
 	})
 }

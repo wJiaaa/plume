@@ -51,19 +51,6 @@ func (a *view) toggleModelStar(id string) {
 	a.Signals.Notify(kit.DomainOverlays)
 }
 
-func normalizeModelSearch(str string) string {
-	str = strings.ToLower(strings.TrimSpace(str))
-	var b strings.Builder
-	b.Grow(len(str))
-	for _, r := range str {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 // filterModelGroups 对齐 Plume model-grouping.ts filterGroups：
 // 不分大小写、忽略空格/下划线/连字符；供应商名命中保留整组，否则匹配模型显示名或 modelID。
 func (a *view) filterModelGroups(groups []state.ModelGroup, query string) []state.ModelGroup {
@@ -198,9 +185,11 @@ type triggerModelSnap struct {
 }
 
 // buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点元素引用。
-func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.ChatPane) {
+func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	pal := theme.Reader()
+	palRed := theme.ReducedOf(pal)
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 
 	scopeMemo := ui.NewMemo(func() string {
 		_ = a.Signals.Watch(kit.DomainComposer)
@@ -219,7 +208,7 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 		_ = a.Signals.Watch(kit.DomainComposer)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		model, _ := a.composerModelTriggerLabelFor(cp)
-		return modelTriggerTooltip(m, model)
+		return modelTriggerTooltip(readMsgs(), model)
 	})
 	openHereMemo := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -228,7 +217,7 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 	isReduced := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainComposer)
-		return a.ReduceMotion() || p.Reduced
+		return a.ReduceMotion() || palRed()
 	}
 
 	hovered := ui.NewSignal(false)
@@ -241,12 +230,17 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 
 	btn := ui.ButtonBase().Key(paneScopedKey(cp, "composer-model-btn")).Style(
 		s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(260), s.Overflow(s.Clip),
-		s.Radius(p.RBtn), s.Padding(padEdges), s.Gap(outerGap),
+		s.Padding(padEdges), s.Gap(outerGap),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
 		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-		s.When(openHereMemo, s.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Hover(s.Background(cur.CardHover)),
+				s.When(openHereMemo, s.Background(cur.CardHover)),
+			)
+		}),
 	).Tooltip(tipMemo)
 	btn.OnHover(hovered.Set)
 	if cp != nil {
@@ -270,6 +264,8 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 	if cp != nil && cp.ID != "" {
 		chevKey = cp.ID + ":" + chevKey
 	}
+	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
 
 	btn.Children(func() {
 		ui.DynamicOn(scopeMemo.Get, func(scope string) {
@@ -292,9 +288,9 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 						}),
 					)
 					row.Children(func() {
-						kit.BuildModelBrandIcon(ms.brand, 14, p)
+						kit.BuildModelBrandIcon(ms.brand, 14)
 						ui.Text(ms.label).Style(
-							s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink),
+							s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
 							s.Dynamic(func() s.Attr {
 								movingW := !isReduced() && math.Abs(float64(animW.Get()-targetSlotWMemo.Get())) > 0.5
 								if movingW {
@@ -307,9 +303,11 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 				})
 			})
 		})
-		kit.AnimatedIcon(chevKey, icons.ChevronDown, 12, p.IconMuted, func() bool {
-			return openHereMemo.Get() || hovered.Get()
-		}, p.Reduced)
+		ui.Box().Style(s.TextColor(iconMutedCol), s.NoShrink(true)).Children(func() {
+			kit.AnimatedIcon(chevKey, icons.ChevronDown, 12, s.Color{}, func() bool {
+				return openHereMemo.Get() || hovered.Get()
+			}, ui.Untrack(isReduced))
+		})
 	})
 
 	btn.OnClick(func() {
@@ -330,11 +328,16 @@ type readOnlyBadgeSnap struct {
 }
 
 // buildReadOnlyModelBadgeFor 渲染子智能体插话输入框右下角的只读模型徽章（对齐 Electron ChildComposer ModelBadge）。
-func (a *view) buildReadOnlyModelBadgeFor(p theme.Palette, cp *state.ChatPane, tip string) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
+	c := ui.Current()
+	pal := theme.Reader()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	badgeMemo := ui.NewMemo(func() readOnlyBadgeSnap {
 		_ = a.Signals.Watch(kit.DomainComposer)
 		_ = a.Signals.Watch(kit.DomainOverlays)
+		m := readMsgs()
 		model, label := a.composerModelTriggerLabelFor(cp)
 		if strings.TrimSpace(label) == "" {
 			return readOnlyBadgeSnap{}
@@ -368,21 +371,21 @@ func (a *view) buildReadOnlyModelBadgeFor(p theme.Palette, cp *state.ChatPane, t
 			s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(240),
 			s.Padding(0, 8), s.Gap(5), s.Align(s.Center), s.Overflow(s.Clip),
 		}
-		labelCol := p.InkMuted
+		labelCol := inkMutedCol
 		if snap.disabled {
 			attrs = append(attrs, s.Opacity(0.65))
-			labelCol = p.InkFaint
+			labelCol = inkFaintCol
 		}
 		ui.Row().Key(paneScopedKey(cp, "composer-model-readonly")).Style(attrs...).Tooltip(snap.tip).Children(func() {
 			if snap.disabled {
-				kit.BuildModelBrandIconMuted(snap.brand, 13, p)
+				kit.BuildModelBrandIconMuted(snap.brand, 13)
 			} else {
-				kit.BuildModelBrandIcon(snap.brand, 13, p)
+				kit.BuildModelBrandIcon(snap.brand, 13)
 			}
 			ui.Text(snap.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(labelCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if snap.thinkLabel != "" {
-				ui.Text("·").Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text("·").Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
 			}
 		})
 	})

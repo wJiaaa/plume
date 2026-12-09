@@ -20,13 +20,13 @@ func TestContextMenuRendersAndTriggersItem(t *testing.T) {
 			c.Root().Style(s.Background(p.Shell))
 			ui.Box().Key("bg").Style(s.Width(s.Fill), s.Height(s.Fill))
 			ui.Show(open, func() {
-				ContextMenu(p, ContextMenuSpec{
+				ContextMenu(ContextMenuSpec{
 					Key:     "ctx-menu",
 					Point:   ui.Point{X: 40, Y: 40},
 					Label:   "右键菜单",
 					OnClose: func() { open.Set(false) },
 					Body: func() {
-						MenuItem(p, MenuItemSpec{
+						MenuItem(MenuItemSpec{
 							Key:   "ctx-copy",
 							Title: "复制路径",
 							Icon:  icons.Copy,

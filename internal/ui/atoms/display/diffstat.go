@@ -40,7 +40,7 @@ func FormatGroupedInt(n int) string {
 }
 
 // DiffStat 渲染统一风格的绿 +N / 红 −M 改动行数统计（等宽数字 tnum + Unicode 负号 −）。
-func DiffStat(p theme.Palette, added, removed int, fontSize, gap float32, grouped, showZero bool) {
+func DiffStat(added, removed int, fontSize, gap float32, grouped, showZero bool) {
 	if !showZero && added <= 0 && removed <= 0 {
 		return
 	}
@@ -56,17 +56,18 @@ func DiffStat(p theme.Palette, added, removed int, fontSize, gap float32, groupe
 		}
 		return fmt.Sprintf("%d", n)
 	}
+	r := theme.Reader()
 	ui.Row().Style(s.Gap(gap), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		if showZero || added > 0 {
 			ui.Text("+"+fmtNum(added)).Style(
 				s.Font("monospace"), s.FontSize(fontSize),
-				s.TextColor(p.Ok), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })), s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		}
 		if showZero || removed > 0 {
 			ui.Text("−"+fmtNum(removed)).Style(
 				s.Font("monospace"), s.FontSize(fontSize),
-				s.TextColor(p.Danger), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })), s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		}
 	})

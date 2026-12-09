@@ -96,7 +96,7 @@ func TestExternalUIAdapterTerminalOpenerAndRunnerRPC(t *testing.T) {
 	pal := theme.Compute(false, s.Color{}, 0.5)
 	pal.Reduced = true
 	ttConv := ui.NewTester(func() {
-		rendered = adapter.BuildConversationCards(pal, stateplugins.ConversationCardReq{SessionID: "s1", BuildFallback: func() { fbCalled = true }})
+		rendered = adapter.BuildConversationCards(stateplugins.ConversationCardReq{SessionID: "s1", BuildFallback: func() { fbCalled = true }})
 	}, 480, 320)
 	ttConv.Frame()
 	if rendered {
@@ -305,7 +305,7 @@ func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
 	pal.Reduced = true
 	testerEmpty := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildRailPageSidebar(pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
+			adapter.BuildRailPageSidebar(locales.In("zh-Hans"), stateplugins.PageSidebarReq{
 				PageID: pageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
 			})
 		})
@@ -441,7 +441,7 @@ func TestExternalUIAdapterRailMeterPopoverRendersArbitraryPluginNodes(t *testing
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(280)).Children(func() {
-			items[0].RenderPopover(pal)
+			items[0].RenderPopover()
 		})
 	}, 300, 320)
 	tester.SetLocale("zh-Hans")

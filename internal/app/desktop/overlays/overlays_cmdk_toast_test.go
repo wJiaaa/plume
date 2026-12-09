@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -22,7 +21,6 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubCmdKRailPlugin struct{}
@@ -42,7 +40,7 @@ func (p *stubCmdKRailPlugin) RailPages(locales.Messages) []stateplugins.RailPage
 		{ID: "scheduled", Title: "定时任务", Tooltip: "自动周期任务", Icon: icons.Clock, Order: 10},
 	}
 }
-func (p *stubCmdKRailPlugin) BuildRailPage(theme.Palette, locales.Messages, string, float32, float32) {
+func (p *stubCmdKRailPlugin) BuildRailPage(locales.Messages, string, float32, float32) {
 }
 
 func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
@@ -120,6 +118,7 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	var openedSID string
 	a := &state.App{
 		CurrentID: "s-cur",
+		Prefs:     state.Preferences{ReduceMotion: "on"},
 		Projects:  []project.Project{{ID: "proj-1", Name: "当前项目", Path: "/tmp/proj1"}},
 		Sessions:  []session.Summary{{ID: "s-cur", Title: "会话", ProjectID: "proj-1", CWD: "/tmp/proj1"}},
 		Drafts:    map[string]state.SessionDraft{},
@@ -131,13 +130,10 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 		},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	p.Reduced = true
-
 	var ctx *ui.Context
 	tester := ui.NewTester(func() {
 		ctx = ui.Current()
-		BuildToastViewportAt(a, p, 20)
+		BuildToastViewportAt(a, 20)
 	}, 640, 320)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -283,9 +279,8 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 			gotFromBubble = fromBubble
 		},
 	}
-	p := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 	tester := ui.NewTester(func() {
-		(&view{App: a, host: h}).buildImageLightbox(p)
+		(&view{App: a, host: h}).buildImageLightbox()
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 

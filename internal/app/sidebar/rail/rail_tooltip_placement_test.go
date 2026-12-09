@@ -57,9 +57,9 @@ func TestSidebarAndTopToolbarTooltipPlacement(t *testing.T) {
 		tester := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.WindowBg))
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-				BuildSidebar(a, h, p, 248, 1, topBarH)
+				BuildSidebar(a, h, 248, 1, topBarH)
 			})
-			BuildTopToolbarForPage(a, h, p, 86, topBarH, true, nil)
+			BuildTopToolbarForPage(a, h, 86, topBarH, true, nil)
 		}, 640, 520)
 		tester.SetDark(dark)
 		tester.SetLocale("zh-Hans")

@@ -35,12 +35,16 @@ func seriesColorAt(pal theme.Palette, idx int) s.Color {
 	return cols[idx%len(cols)]
 }
 
-func (p *Plugin) buildKPIGrid(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildKPIGrid(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
 	k := p.report.KPI
 	costVal := formatCost(k.TotalCost, k.HasUnpriced)
-	costSub := fmt.Sprintf("avg %s / req", formatCost(k.AvgCostPerReq, false))
-	if k.HasUnpriced {
-		costSub = m.UsageKpiUnpricedHint()
+	costSubFn := func() string {
+		if k.HasUnpriced {
+			return liveMessages(c, m).UsageKpiUnpricedHint()
+		}
+		return fmt.Sprintf("avg %s / req", formatCost(k.AvgCostPerReq, false))
 	}
 	hitVal := "—"
 	if k.CacheHitValid {
@@ -57,55 +61,75 @@ func (p *Plugin) buildKPIGrid(pal theme.Palette, m locales.Messages) {
 		ttftSub = fmt.Sprintf("TTFT %s", formatDurationMS(int64(math.Round(k.AvgFirstTokenMS))))
 	}
 
+	inkOf := func(cur theme.Palette) s.Color { return cur.Ink }
+	okOf := func(cur theme.Palette) s.Color { return cur.Ok }
+	accOf := func(cur theme.Palette) s.Color { return cur.Accent }
 	cards := []struct {
-		key, title, value, sub string
-		accent                 s.Color
+		key     string
+		titleFn func() string
+		value   string
+		subFn   func() string
+		accent  func(theme.Palette) s.Color
 	}{
-		{"tokens", m.UsageKpiTokens(), formatCompactInt(k.TotalTokens), m.UsageKpiTokensSub(), pal.Ink},
-		{"reqs", m.UsageKpiRequests(), fmt.Sprintf("%d", k.RequestCount), fmt.Sprintf("avg %s / req", formatCompactFloat(k.AvgTokensPerReq)), pal.Ink},
-		{"cost", m.UsageKpiCost(), costVal, costSub, pal.Ink},
-		{"hit", m.UsageKpiCacheHit(), hitVal, hitSub, pal.Ok},
-		{"speed", m.UsageKpiSpeed(), speedVal, ttftSub, pal.Accent},
+		{"tokens", func() string { return liveMessages(c, m).UsageKpiTokens() }, formatCompactInt(k.TotalTokens), func() string { return liveMessages(c, m).UsageKpiTokensSub() }, inkOf},
+		{"reqs", func() string { return liveMessages(c, m).UsageKpiRequests() }, fmt.Sprintf("%d", k.RequestCount), func() string { return fmt.Sprintf("avg %s / req", formatCompactFloat(k.AvgTokensPerReq)) }, inkOf},
+		{"cost", func() string { return liveMessages(c, m).UsageKpiCost() }, costVal, costSubFn, inkOf},
+		{"hit", func() string { return liveMessages(c, m).UsageKpiCacheHit() }, hitVal, func() string { return hitSub }, okOf},
+		{"speed", func() string { return liveMessages(c, m).UsageKpiSpeed() }, speedVal, func() string { return ttftSub }, accOf},
 	}
 
 	ui.Row().Key("usage-kpi-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {
 		for _, item := range cards {
-			ui.Column().Key("usage-kpi-"+item.key).Style(
+			card := item
+			ui.Column().Key("usage-kpi-"+card.key).Style(
 				s.Grow(1), s.Basis(126), s.MinWidth(120),
-				s.Padding(theme.Space12), s.Gap(theme.Space4), s.Radius(pal.RCard),
-				s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+				s.Padding(theme.Space12), s.Gap(theme.Space4), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}),
 			).Children(func() {
-				ui.Text(item.title).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
-				ui.Text(item.value).Style(
-					s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(item.accent), s.SingleLine(true),
+				ui.Text(card.titleFn).Style(
+					s.FontSize(theme.FontLabel), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 				)
-				ui.Text(item.sub).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint), s.SingleLine(true))
+				ui.Text(card.value).Style(
+					s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
+					s.TextColor(theme.ColorOf(r, card.accent)), s.SingleLine(true),
+				)
+				ui.Text(card.subFn).Style(
+					s.FontSize(theme.FontMicro), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 			})
 		}
 	})
 }
 
-func (p *Plugin) buildCacheMissCard(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildCacheMissCard(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
 	cm := p.report.CacheMiss
 	ui.Column().Key("usage-miss-card").Style(
-		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
-		s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		ui.Row().Key("usage-miss-hdr").Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true),
 		).Children(func() {
-			ui.Text(m.UsageMissTitle()).Style(
+			ui.Text(func() string { return liveMessages(c, m).UsageMissTitle() }).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.Grow(1), s.MinWidth(0),
 			)
 			if cm.MissCount > 0 {
-				display.Badge(pal, display.BadgeSpec{
+				display.Badge(display.BadgeSpec{
 					Key:  "usage-miss-tokens-badge",
 					Text: fmt.Sprintf("%s (%.1f%%)", formatCompactInt(cm.TotalMissTokens), cm.MissRate*100),
 					Tone: display.BadgeWarning,
 				})
-				display.Badge(pal, display.BadgeSpec{
+				display.Badge(display.BadgeSpec{
 					Key:  "usage-miss-cost-badge",
 					Text: fmt.Sprintf("+%s", formatCost(cm.TotalMissCost, false)),
 					Tone: display.BadgeDanger,
@@ -114,7 +138,10 @@ func (p *Plugin) buildCacheMissCard(pal theme.Palette, m locales.Messages) {
 		})
 
 		if cm.MissCount == 0 {
-			ui.Text(m.UsageMissEmpty()).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted))
+			ui.Text(func() string { return liveMessages(c, m).UsageMissEmpty() }).Style(
+				s.FontSize(theme.FontSmall),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
 			return
 		}
 
@@ -123,26 +150,31 @@ func (p *Plugin) buildCacheMissCard(pal theme.Palette, m locales.Messages) {
 				if st.Count == 0 {
 					continue
 				}
-				label := missCauseLabel(m, st.Cause)
+				cause := st.Cause
 				barFill := max(float32(0.02), float32(st.Share))
 				ui.Column().Key(fmt.Sprintf("usage-miss-row-%d", i)).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Text(label).Style(
-							s.FontSize(theme.FontSmall), s.TextColor(pal.Ink),
+						ui.Text(func() string { return missCauseLabel(liveMessages(c, m), cause) }).Style(
+							s.FontSize(theme.FontSmall),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 							s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 						)
 						ui.Text(fmt.Sprintf("%dx · %s (%.1f%%) · +%s",
 							st.Count, formatCompactInt(st.MissTokens), st.Share*100, formatCost(st.MissCost, false),
 						)).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted),
+							s.FontSize(theme.FontCaption),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 							s.NoWrap(true), s.NoShrink(true),
 						)
 					})
 					ui.Box().Style(
-						s.Width(s.Fill), s.Height(6), s.Radius(3),
-						s.Background(pal.Ink.Alpha(0.08)), s.Overflow(s.Clip),
+						s.Width(s.Fill), s.Height(6), s.Radius(3), s.Overflow(s.Clip),
+						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(0.08) })),
 					).Children(func() {
-						ui.Box().Style(s.Height(s.Fill), s.Width(s.Percent(barFill*100)), s.Radius(3), s.Background(pal.Warning))
+						ui.Box().Style(
+							s.Height(s.Fill), s.Width(s.Percent(barFill*100)), s.Radius(3),
+							s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+						)
 					})
 				})
 			}

@@ -90,7 +90,7 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			NumberField(p, NumberFieldSpec{
+			NumberField(NumberFieldSpec{
 				Key:   "nf-size",
 				Label: "UI 字号",
 				Value: fontSize,
@@ -102,7 +102,7 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 					lastSize = v
 				},
 			})
-			ColorField(p, ColorFieldSpec{
+			ColorField(ColorFieldSpec{
 				Key:   "cf-accent",
 				Label: "强调色",
 				Value: accent,

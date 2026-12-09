@@ -11,13 +11,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	eng "plume/internal/ui/engines/annotate"
-	"plume/internal/ui/tokens/theme"
 )
 
 func writeSamplePNGFile(t *testing.T, path string) {
@@ -52,9 +50,8 @@ func TestBubbleImageAnnotateInsertsIntoComposer(t *testing.T) {
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
 
 	// 验证真渲染不 panic
-	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func() {
-		BuildOverlay(app, h, p)
+		BuildOverlay(app, h)
 	}, 900, 640)
 	tester.Frame()
 	if u := tester.Untracked(); len(u) > 0 {
@@ -191,9 +188,8 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 	added := sess.Doc.AddItem(eng.Item{Kind: eng.ToolText, Text: "标注文字", TextWidth: 120, Start: eng.Point{X: 10, Y: 10}})
 	sess.Doc.SelectedID = added.ID
 
-	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func() {
-		BuildOverlay(app, h, p)
+		BuildOverlay(app, h)
 	}, 900, 640)
 	tester.Frame()
 
@@ -256,9 +252,8 @@ func TestOpenWithCallbackDeliversPNGWithoutTouchingComposer(t *testing.T) {
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
 
 	m := locales.In("zh-Hans")
-	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func() {
-		BuildOverlay(app, h, p)
+		BuildOverlay(app, h)
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

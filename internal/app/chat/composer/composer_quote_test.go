@@ -50,7 +50,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	tt := ui.NewTester(func() {
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(p, false, cp)
+			v.buildComposerFor(false, cp)
 		})
 	}, 760, 260)
 	settle := func() {
@@ -124,7 +124,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	lightTT := ui.NewTester(func() {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(p, false, cp)
+			v.buildComposerFor(false, cp)
 		})
 	}, 760, 260)
 	for range 3 {
@@ -177,7 +177,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	narrow := ui.NewTester(func() {
 		p := kit.PlumePalette(true, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(p, false, cp)
+			v.buildComposerFor(false, cp)
 		})
 	}, 360, 220)
 	for range 3 {

@@ -178,7 +178,7 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 }
 
 // buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并响应式挂载操作栏。
-func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, rowKey string, readSnap func() transcriptSnap, turnHovered func() bool, p theme.Palette) {
+func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, rowKey string, readSnap func() transcriptSnap, turnHovered func() bool) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
@@ -186,13 +186,13 @@ func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatP
 	col.Children(func() {
 		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
 		if !suppressed {
-			chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
-			markdown.ViewChunk(doc, chunkIdx, mdOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)))
+			msgOpts := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
+			markdown.ViewChunk(doc, chunkIdx, msgOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)))
 			if strings.TrimSpace(m.Text) != "" {
 				ui.DynamicOn(func() replyActionSig { return replyActionSigOf(snapReplyMeta(readSnap(), rowKey)) }, func(sig replyActionSig) {
 					if sig.show {
 						rm := ui.Untrack(func() replyRowMeta { return snapReplyMeta(readSnap(), rowKey) })
-						a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, turnHovered, rm.stats, rm.running, p)
+						a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, turnHovered, rm.stats, rm.running)
 					}
 				})
 			}

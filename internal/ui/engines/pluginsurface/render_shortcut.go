@@ -55,7 +55,8 @@ func isHiddenInlineSurface(surf Surface) bool {
 	return surf.Document.Slot == uischema.SlotComposerItem && surf.Document.Disabled && isIconOnlySurface(surf.Document)
 }
 
-func (st *State) renderIconOnlyComposerButton(p Palette, keyPrefix string, surf Surface) {
+func (st *State) renderIconOnlyComposerButton(keyPrefix string, surf Surface) {
+	r := theme.Reader()
 	doc := surf.Document
 	icon := resolveSurfaceIcon(doc.Icon)
 	tip := inlineTooltip(surf)
@@ -63,11 +64,17 @@ func (st *State) renderIconOnlyComposerButton(p Palette, keyPrefix string, surf 
 	if lbl == "" {
 		lbl = doc.ID
 	}
-	attrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent), s.TextColor(p.InkMuted), theme.HoverAttr(p.Animating)}
+	attrs := []s.Attr{
+		s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14),
+		s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent),
+		s.TextColor(theme.ColorOf(r, colorInkMuted)), theme.HoverOf(r),
+	}
 	if doc.Disabled {
 		attrs = append(attrs, s.Opacity(0.45))
 	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Of(s.Background(p.CardHover), s.TextColor(p.Ink))))
+		attrs = append(attrs, s.Cursor(s.CursorPointer), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Hover(s.Of(s.Background(cur.CardHover), s.TextColor(cur.Ink)))
+		}))
 	}
 	btn := ui.ButtonBase().Key(keyPrefix + "-icon-btn").Style(attrs...).Label(lbl).Disabled(doc.Disabled)
 	if tip != "" {
@@ -82,53 +89,56 @@ func (st *State) renderIconOnlyComposerButton(p Palette, keyPrefix string, surf 
 	})
 }
 
-func (st *State) renderShortcutNode(p Palette, key string, surf Surface, n uischema.Node, draft *draftState) {
+func (st *State) renderShortcutNode(key string, surf Surface, n uischema.Node, draft *draftState) {
 	errSig := draft.errorSignal(n.ID)
 	var errFn func() string
 	if errSig != nil {
 		errFn = errSig.Get
 	}
 	stableKey := fmt.Sprintf("ps-hk-%s-%s-%s", surf.Owner, surf.Document.ID, n.ID)
-	form.Field(p, form.FieldSpec{
+	form.Field(form.FieldSpec{
 		Key:       key + "-fld-" + n.ID,
 		Label:     n.Label,
 		Required:  n.Required,
 		Hint:      n.Tooltip,
 		ErrorFunc: errFn,
 	}, func() {
-		st.renderShortcutControl(p, key, stableKey, surf, n, draft)
+		st.renderShortcutControl(key, stableKey, surf, n, draft)
 	})
 }
 
 func (st *State) renderSettingsShortcutRow(
-	p Palette, key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
+	key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
 ) {
+	r := theme.Reader()
 	disabled := surf.Document.Disabled || n.Disabled
 	errSig := draft.errorSignal(n.ID)
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(13, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)}
 	if disabled {
 		rowAttrs = append(rowAttrs, s.Opacity(0.50))
 	}
+	tone := n.Tone
 	ui.Row().Key(key + "-hk-row-" + n.ID).Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 				if n.Required {
-					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(p.Danger))
+					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, colorDanger)))
 				}
 			})
 			if tip := strings.TrimSpace(n.Tooltip); tip != "" {
-				ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(nodeTextColor(p, n.Tone, true)))
+				ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, tone, true) })))
 			}
-			renderInlineFieldError(p, errSig)
+			renderInlineFieldError(errSig)
 		})
-		st.renderShortcutControl(p, key, stableKey+"-hk-"+n.ID, surf, n, draft)
+		st.renderShortcutControl(key, stableKey+"-hk-"+n.ID, surf, n, draft)
 	})
 }
 
 func (st *State) renderShortcutControl(
-	p Palette, key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
+	key, stableKey string, surf Surface, n uischema.Node, draft *draftState,
 ) {
+	r := theme.Reader()
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.textSignal(n)
 	recording := ui.NewSignal(false)
@@ -153,16 +163,20 @@ func (st *State) renderShortcutControl(
 
 	ui.Row().Key(stableKey+"-wrap").Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 		btnAttrs := []s.Attr{
-			s.MinWidth(148), s.Height(30), s.Padding(0, 12), s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), theme.HoverAttr(p.Animating),
+			s.MinWidth(148), s.Height(30), s.Padding(0, 12), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), theme.HoverOf(r),
 			s.Dynamic(func() s.Attr {
+				cur := r.Get()
 				if recording.Get() {
-					return s.Of(s.Background(p.AccentDim), s.BorderColor(p.Accent))
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
 				}
-				return s.Of(s.Background(p.Input), s.BorderColor(p.Line))
+				if disabled {
+					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line))
+				}
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
 			}),
 		}
 		if !disabled {
-			btnAttrs = append(btnAttrs, s.Cursor(s.CursorPointer), s.When(func() bool { return !recording.Get() }, s.Hover(s.Background(p.CardHover))))
+			btnAttrs = append(btnAttrs, s.Cursor(s.CursorPointer))
 		}
 
 		btn := ui.ButtonBase().Key(stableKey+"-btn").Style(btnAttrs...).
@@ -201,14 +215,15 @@ func (st *State) renderShortcutControl(
 			}).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 				s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.Dynamic(func() s.Attr {
+				s.TextColor(func() s.Color {
+					cur := r.Get()
 					if recording.Get() {
-						return s.TextColor(p.Accent)
+						return cur.Accent
 					}
 					if strings.TrimSpace(valSig.Get()) != "" {
-						return s.TextColor(p.Ink)
+						return cur.Ink
 					}
-					return s.TextColor(p.InkMuted)
+					return cur.InkMuted
 				}),
 			)
 		})
@@ -222,13 +237,14 @@ func (st *State) renderShortcutControl(
 				clearTip = "Clear shortcut"
 			}
 			ui.Show(func() bool { return strings.TrimSpace(valSig.Get()) != "" }, func() {
-				action.Button(p, action.ButtonSpec{Key: key + "-hk-clr-" + n.ID, Icon: icons.Eraser, Tooltip: clearTip, Tone: action.ToneOutline, Size: action.SizeXS, OnClick: func() { recording.Set(false); applyNext("") }})
+				action.Button(action.ButtonSpec{Key: key + "-hk-clr-" + n.ID, Icon: icons.Eraser, Tooltip: clearTip, Tone: action.ToneOutline, Size: action.SizeXS, OnClick: func() { recording.Set(false); applyNext("") }})
 			})
 		}
 	})
 }
 
-func (st *State) renderSettingsActionRow(p Palette, key string, surf Surface, n uischema.Node) {
+func (st *State) renderSettingsActionRow(key string, surf Surface, n uischema.Node) {
+	r := theme.Reader()
 	ui.Row().Key(key+"-act-row").Style(s.Width(s.Fill), s.Padding(13, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space12)).Children(func() {
 		if len(n.Children) == 0 {
 			return
@@ -240,9 +256,10 @@ func (st *State) renderSettingsActionRow(p Palette, key string, surf Surface, n 
 					chKey := fmt.Sprintf("%s-l%d", key, i)
 					if ch.Kind == uischema.NodeText {
 						if i == 0 && !ch.Muted && ch.Tone == "" {
-							ui.Text(ch.Text).Key(chKey).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+							ui.Text(ch.Text).Key(chKey).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 						} else {
-							attrs := []s.Attr{s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(nodeTextColor(p, ch.Tone, true))}
+							chTone := ch.Tone
+							attrs := []s.Attr{s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, chTone, true) }))}
 							if ch.Mono {
 								attrs = append(attrs, s.Font("monospace"))
 							}
@@ -250,38 +267,38 @@ func (st *State) renderSettingsActionRow(p Palette, key string, surf Surface, n 
 						}
 						continue
 					}
-					st.buildNodes(p, chKey, surf, []uischema.Node{ch}, false)
+					st.buildNodes(chKey, surf, []uischema.Node{ch}, false)
 				}
 			})
 		} else {
 			ui.Box().Key(key+"-act-l").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				st.buildNodes(p, key+"-l", surf, []uischema.Node{left}, false)
+				st.buildNodes(key+"-l", surf, []uischema.Node{left}, false)
 			})
 		}
 		if len(n.Children) > 1 {
 			ui.Row().Key(key+"-act-r").Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				for i, ch := range n.Children[1:] {
-					st.renderSettingsRowTrailing(p, fmt.Sprintf("%s-r%d", key, i), surf, ch)
+					st.renderSettingsRowTrailing(fmt.Sprintf("%s-r%d", key, i), surf, ch)
 				}
 			})
 		}
 	})
 }
 
-func (st *State) renderSettingsRowTrailing(p Palette, key string, surf Surface, n uischema.Node) {
+func (st *State) renderSettingsRowTrailing(key string, surf Surface, n uischema.Node) {
 	switch n.Kind {
 	case uischema.NodeButton:
-		st.renderSettingsToolbarButton(p, key, surf, n)
+		st.renderSettingsToolbarButton(key, surf, n)
 	case uischema.NodeBadge:
-		display.Badge(p, display.BadgeSpec{Key: key, Text: n.Text, Tone: mapBadgeTone(n.EffectiveTone()), Dot: true})
+		display.Badge(display.BadgeSpec{Key: key, Text: n.Text, Tone: mapBadgeTone(n.EffectiveTone()), Dot: true})
 	case uischema.NodeRow:
 		ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 			for i, ch := range n.Children {
-				st.renderSettingsRowTrailing(p, fmt.Sprintf("%s-%d", key, i), surf, ch)
+				st.renderSettingsRowTrailing(fmt.Sprintf("%s-%d", key, i), surf, ch)
 			}
 		})
 	default:
-		st.buildNodes(p, key, surf, []uischema.Node{n}, true)
+		st.buildNodes(key, surf, []uischema.Node{n}, true)
 	}
 }
 

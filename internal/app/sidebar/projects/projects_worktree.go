@@ -38,7 +38,7 @@ func (a *view) shouldHideBranchChipForWorktree(sid string, gitSt *gitutil.Status
 	return false
 }
 
-func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, sid string, curProj *project.Project, gitSt *gitutil.Status, p theme.Palette, m locales.Messages) {
+func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, sid string, curProj *project.Project, gitSt *gitutil.Status, m locales.Messages) {
 	if a.host.BuildWorktreeComposerBar == nil || !a.isWorktreePluginEnabled() {
 		return
 	}
@@ -48,6 +48,7 @@ func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, sid string, cur
 		if curProj == nil || gitSt == nil || !gitSt.IsRepo {
 			return
 		}
+		r := theme.Reader()
 		enabled := false
 		if a.host.WorktreePickForProject != nil {
 			enabled = a.host.WorktreePickForProject(curProj.ID)
@@ -58,23 +59,25 @@ func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, sid string, cur
 		}
 		uiSize := max(float32(12), a.Prefs.FontSizeValue()-1)
 
-		bg, fgCol := s.Transparent, p.InkFaint
-		hoverBg, hoverFg := p.CardHover, p.Ink
-		pressBg, pressFg := p.Elevated, p.Ink
-		if enabled {
-			bg, fgCol = p.AccentDim, p.Accent
-			hoverBg, hoverFg = p.Accent.Alpha(theme.Lerp(0.15, 0.22, p.DarkMix)), p.Accent
-			pressBg, pressFg = hoverBg, p.Accent
-		}
-
-		// 开关两态保持同一左右 5px 内边距（关态 5+14+5=24px 正方块），点击切换时图标不横向跳动。
 		btn := ui.ButtonBase().Key(paneScopedKey(cp, "workspace-wt-toggle")).Style(
-			s.Height(24), s.MinWidth(24), s.Padding(0, 5), s.Radius(p.RBtn),
+			s.Height(24), s.MinWidth(24), s.Padding(0, 5),
 			s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
-			s.Background(bg), s.TextColor(fgCol),
-			s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-			s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
-			theme.HoverAttr(p.Animating),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				bg, fgCol := s.Transparent, cur.InkFaint
+				hoverBg, hoverFg := cur.CardHover, cur.Ink
+				pressBg, pressFg := cur.Elevated, cur.Ink
+				if enabled {
+					bg, fgCol = cur.AccentDim, cur.Accent
+					hoverBg, hoverFg = cur.Accent.Alpha(theme.Lerp(0.15, 0.22, cur.DarkMix)), cur.Accent
+					pressBg, pressFg = hoverBg, cur.Accent
+				}
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fgCol),
+					s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+					s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
 		).Label(tip).Tooltip(tip)
 		btn.Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
@@ -91,11 +94,11 @@ func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, sid string, cur
 			if a.host.SetWorktreePickForProject != nil {
 				a.host.SetWorktreePickForProject(projID, !enabled)
 			}
-			a.Signals.Notify(kit.DomainComposer)
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 		})
 		return
 	}
 
 	// 已有会话：委托内置插件渲染工作树签菜单或建树失败常驻提醒。
-	a.host.BuildWorktreeComposerBar(p, sid)
+	a.host.BuildWorktreeComposerBar(sid)
 }

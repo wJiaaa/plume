@@ -43,7 +43,7 @@ func (p *stubOverlayPlugin) ActiveSessionID() string {
 	return ""
 }
 func (p *stubOverlayPlugin) VisibleSessionIDs() []string { return append([]string(nil), p.stageVis...) }
-func (p *stubOverlayPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubOverlayPlugin) BuildStageBody(float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
 func (p *stubOverlayPlugin) CmdKEntries(sessionID string, _ locales.Messages) []stateplugins.PluginCmdKEntry {
@@ -78,11 +78,9 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	}
 	h := &Host{ProjectNameForSession: func(session.Summary) string { return "" }}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			(&view{App: a, host: h}).buildCmdKOverlay(p)
+			(&view{App: a, host: h}).buildCmdKOverlay()
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
@@ -157,13 +155,12 @@ func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
 	}
 
 	m := locales.In("zh-Hans")
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 
 	// 双分屏中左右两屏均可见，未读结果仅统计后台会话 s-bg。
 	if got := UnreadNotificationCount(a, h); got != 1 {
 		t.Fatalf("双分屏可见会话不应计入未读结果数，want=1 got=%d", got)
 	}
-	entries := NotificationEntries(a, h, m, p)
+	entries := NotificationEntries(a, h, m)
 	if len(entries) != 1 || entries[0].SessionID != "s-bg" {
 		t.Fatalf("通知菜单应仅展示不可见的后台完成会话，实际 %+v", entries)
 	}
@@ -197,7 +194,7 @@ func (p *stubEnvAndNotifyPlugin) EnvironmentSections(req stateplugins.Environmen
 	p.envReqs = append(p.envReqs, req)
 	return p.envSections
 }
-func (p *stubEnvAndNotifyPlugin) NotificationItems(_ theme.Palette, _ locales.Messages) []stateplugins.NotificationItem {
+func (p *stubEnvAndNotifyPlugin) NotificationItems(_ locales.Messages) []stateplugins.NotificationItem {
 	return p.notifyItems
 }
 
@@ -211,8 +208,8 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 				Order:      90,
 				Label:      "靠后协作分区",
 				HasContent: true,
-				Render: func(pal theme.Palette) {
-					ui.Text("靠后分区内容").Style(s.FontSize(12), s.TextColor(pal.Ink))
+				Render: func() {
+					ui.Text("靠后分区内容").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 				},
 			},
 			{
@@ -222,8 +219,8 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 				Label:      "靠前协作分区",
 				HasContent: true,
 				Attention:  "2 个子会话在跑",
-				Render: func(pal theme.Palette) {
-					ui.Text("靠前分区内容").Style(s.FontSize(12), s.TextColor(pal.Ink))
+				Render: func() {
+					ui.Text("靠前分区内容").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 				},
 			},
 		},
@@ -250,14 +247,13 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	h := &Host{OpenSession: func(string) {}}
 	a.Overlays.EnvCard.SectionsMenu = false
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Show(openSig.Get, func() {
-				BuildEnvironmentCard(a, h, a.Views["sess-1"], 1040, p)
-				BuildEnvironmentOverlays(a, h, p)
+				BuildEnvironmentCard(a, h, a.Views["sess-1"], 1040)
+				BuildEnvironmentOverlays(a, h)
 			}, func() {
-				BuildEnvironmentToggle(a, h, p)
+				BuildEnvironmentToggle(a, h)
 			})
 		})
 	}, 1040, 640)
@@ -367,14 +363,13 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	}
 
 	m := locales.In("zh-Hans")
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 
 	// 未读角标计数 = 1（归并到 parent-top 的 sub-child 审批） + 1（插件未读 cron-alert）= 2。
 	if got := UnreadNotificationCount(a, h); got != 2 {
 		t.Fatalf("未读角标应合并子会话归并与插件未读项，want=2 got=%d", got)
 	}
 
-	entries := NotificationEntries(a, h, m, p)
+	entries := NotificationEntries(a, h, m)
 	if len(entries) != 3 {
 		t.Fatalf("通知条目数不符，want=3 got=%+v", entries)
 	}
@@ -392,7 +387,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("notify-btn").Style(s.Width(28), s.Height(28)).Ref(&a.Overlays.NotifyBtnHandle)
-			(&view{App: a, host: h}).buildNotifyMenu(p)
+			(&view{App: a, host: h}).buildNotifyMenu()
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")

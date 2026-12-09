@@ -1,9 +1,11 @@
-// panel_skin_studio_popover.go 渲染左侧栏「换肤工坊」按钮悬停触发的快捷切换浮层：
-// 支持 120ms 移入延迟、200ms 移出跨隙保活、系统外观三态快切、全皮肤双色预览卡网格与一键打开完整弹窗。
+// panel_skin_studio_popover.go 渲染左侧栏「换肤工坊」按钮悬停触发的快捷切换浮层（纯 MyGo 1.0 Retained Mode）：
+// 支持 120ms 移入延迟、200ms 移出跨隙保活、系统外观三态快切、全皮肤双色预览卡网格与一键打开完整弹窗，
+// 通过 theme.Reader() 原地响应式更新样式，切换皮肤与明暗期间零销毁重建。
 package skinstudio
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -11,7 +13,6 @@ import (
 
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -21,6 +22,20 @@ const (
 	skinStudioPopoverOpenDelay  = 120 * time.Millisecond
 	skinStudioPopoverCloseDelay = 200 * time.Millisecond
 )
+
+type quickSelectionSnap struct {
+	ready        bool
+	hasActive    bool
+	activeSkinID string
+	prefTheme    string
+}
+
+type quickGridKey struct {
+	loc     string
+	ready   bool
+	errText string
+	skinSig string
+}
 
 func (a *view) hasQuickPopoverBlocker() bool {
 	if a.SkinStudio.DialogOpen || a.hasSkinStudioChildDialog() {
@@ -39,28 +54,38 @@ func (a *view) hasQuickPopoverBlocker() bool {
 		a.Overlays.ThinkingMenuOpen || a.Overlays.ContextMenuOpen || a.Panels.PanelAddMenuOpen
 }
 
+func (a *view) ensureRailHoverSig() *ui.Signal[bool] {
+	if a.SkinStudio.RailHoverSig == nil {
+		a.SkinStudio.RailHoverSig = ui.NewSignal(a.SkinStudio.RailHovered)
+	}
+	return a.SkinStudio.RailHoverSig
+}
+
 func (a *view) bindQuickPopoverTrigger(btn ui.Element) {
+	hoverSig := a.ensureRailHoverSig()
 	btn.Ref(&a.SkinStudio.RailBtnHandle)
 	btn.OnHover(func(in bool) {
 		a.SkinStudio.RailHovered = in
 		if !in {
 			a.SkinStudio.QuickSuppressed = false
 		}
-		a.Signals.Notify(kit.DomainOverlays)
+		hoverSig.Set(in)
 	})
 	btn.OnPress(func(down bool) {
 		if down {
 			a.SkinStudio.RailHovered = false
-			a.Signals.Notify(kit.DomainOverlays)
+			hoverSig.Set(false)
 		}
 	})
 }
 
-func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
+func (a *view) buildSkinStudioQuickPopover() {
 	c := ui.Current()
+	pal := theme.Reader()
 	st := &a.SkinStudio
 	openSig := ui.NewSignal(st.QuickPopoverOpen && !a.hasQuickPopoverBlocker() && st.RailBtnHandle.Valid())
 
+	disposed := false
 	var openCancel, closeCancel func()
 	stopOpen := func() {
 		if openCancel != nil {
@@ -75,15 +100,30 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 		}
 	}
 	ui.OnCleanup(func() {
+		disposed = true
 		stopOpen()
 		stopClose()
 	})
 
+	var lastAnchorRect ui.Rect
+	hasAnchor := func() bool {
+		if st.RailBtnHandle.Valid() {
+			if b := st.RailBtnHandle.Bounds(); b.W > 0 && b.H > 0 {
+				lastAnchorRect = b
+			}
+			return true
+		}
+		return st.QuickPopoverOpen && pal.Peek().Animating && lastAnchorRect.W > 0 && lastAnchorRect.H > 0
+	}
+
 	reconcile := func() {
+		if disposed {
+			return
+		}
 		if !st.RailHovered {
 			st.QuickSuppressed = false
 		}
-		if a.hasQuickPopoverBlocker() || !st.RailBtnHandle.Valid() {
+		if a.hasQuickPopoverBlocker() || !hasAnchor() {
 			stopOpen()
 			stopClose()
 			a.host.quickCardHovered = false
@@ -115,10 +155,10 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 			} else {
 				rem = skinStudioPopoverCloseDelay - elapsed
 			}
+			expectedLeave := st.QuickLeaveSince
 			closeCancel = c.After(rem, func() {
 				closeCancel = nil
-				if st.RailHovered || a.host.quickCardHovered {
-					st.QuickLeaveSince = time.Time{}
+				if disposed || !st.QuickPopoverOpen || st.RailHovered || a.host.quickCardHovered || !st.QuickLeaveSince.Equal(expectedLeave) {
 					return
 				}
 				a.host.quickCardHovered = false
@@ -153,9 +193,10 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 			openSig.Set(true)
 			return
 		}
+		expectedHover := st.QuickHoverSince
 		openCancel = c.After(rem, func() {
 			openCancel = nil
-			if !st.RailHovered || st.QuickSuppressed || a.hasQuickPopoverBlocker() || !st.RailBtnHandle.Valid() {
+			if disposed || !st.RailHovered || st.QuickSuppressed || !st.QuickHoverSince.Equal(expectedHover) || a.hasQuickPopoverBlocker() || !hasAnchor() {
 				return
 			}
 			a.CloseTransientPopovers()
@@ -166,25 +207,48 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 		})
 	}
 
-	ui.Watch(func() uint64 {
-		return a.Signals.Watch(kit.DomainOverlays)
-	}, func(_, _ uint64) {
+	hoverSig := a.ensureRailHoverSig()
+	type quickWatchKey struct {
+		ovRev uint64
+		hover bool
+	}
+	firstWatch := true
+	ui.Watch(func() quickWatchKey {
+		return quickWatchKey{ovRev: a.Signals.Watch(kit.DomainOverlays), hover: hoverSig.Get()}
+	}, func(_, _ quickWatchKey) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
 		reconcile()
 	})
-	// 若外层因主题变化重建了组件但状态已处于打开/悬停中，投递到帧后续接计时器而不产生 OwnedWrites。
 	if st.QuickPopoverOpen || (st.RailHovered && !st.QuickSuppressed) {
 		c.Post(reconcile)
 	}
 
 	winSize := c.Size()
+	readAnchorRect := func() ui.Rect {
+		_ = winSize.Get()
+		_ = a.Signals.Watch(kit.DomainLayout)
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = pal.Get()
+		if st.RailBtnHandle.Valid() {
+			if b := st.RailBtnHandle.Bounds(); b.W > 0 && b.H > 0 {
+				lastAnchorRect = b
+				return b
+			}
+		}
+		return lastAnchorRect
+	}
+
 	ui.Show(openSig, func() {
-		m := locales.In(c.Locale())
 		winH := winSize.Peek().Height
 		scrollMaxH := float32(268)
 		if winH > 0 {
 			scrollMaxH = min(scrollMaxH, max(float32(120), winH-180))
 		}
-
+		initM := locales.In(ui.Untrack(c.Locale))
 		dismiss := func() {
 			stopOpen()
 			stopClose()
@@ -197,20 +261,23 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 
-		kit.Popover(p, kit.PopoverSpec{
-			Key:       "skin-studio-quick-popover",
-			Anchor:    st.RailBtnHandle,
-			Placement: kit.PopoverRight,
-			Align:     kit.PopoverAlignEnd,
-			Width:     kit.PopoverWidthPanel,
-			MaxHeight: 420,
-			Surface:   kit.PopoverSurfacePanel,
-			NoScroll:  true,
-			Role:      ui.RoleDialog,
-			Label:     m.SkinStudioTitle(),
-			OnClose:   dismiss,
+		kit.Popover(kit.PopoverSpec{
+			Key:          "skin-studio-quick-popover",
+			AnchorRectFn: readAnchorRect,
+			Placement:    kit.PopoverRight,
+			Align:        kit.PopoverAlignEnd,
+			Width:        kit.PopoverWidthPanel,
+			MaxHeight:    420,
+			Surface:      kit.PopoverSurfacePanel,
+			NoScroll:     true,
+			Role:         ui.RoleDialog,
+			Label:        initM.SkinStudioTitle(),
+			OnClose:      dismiss,
 			OnCard: func(card ui.Element) {
 				card.OnHover(func(in bool) {
+					if disposed {
+						return
+					}
 					a.host.quickCardHovered = in
 					reconcile()
 				})
@@ -219,53 +286,77 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 				ui.Row().Key("skin-quick-header").Style(
 					s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Align(s.Center), s.Gap(6),
 				).Children(func() {
-					ui.Icon(icons.Palette).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
-					ui.Text(m.SkinStudioTitle()).Style(
+					ui.Icon(icons.Palette).Style(
+						s.Width(14), s.Height(14),
+						s.TextColor(func() s.Color { return pal.Get().InkMuted }), s.NoShrink(true),
+					)
+					ui.Text(func() string { return locales.In(c.Locale()).SkinStudioTitle() }).Style(
 						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						s.TextColor(func() s.Color { return pal.Get().Ink }),
+						s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
 					moreBtn := ui.ButtonBase().Key("skin-quick-open-modal").Group().Style(
-						s.Height(24), s.Padding(0, 6), s.Radius(p.RSM),
+						s.Height(24), s.Padding(0, 6), s.Radius(func() float32 { return pal.Get().RSM }),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 						s.Background(s.Transparent),
-						s.Hover(s.Background(p.CardHover)),
-						s.Pressed(s.Background(p.Elevated)),
-						theme.HoverAttr(p.Animating),
-					).Label(m.SkinStudioOpenPanel())
+						s.Dynamic(func() s.Attr {
+							cur := pal.Get()
+							return s.Of(s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+						}),
+					).Label(initM.SkinStudioOpenPanel())
 					moreBtn.Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
-							fgAttrs := []s.Attr{s.TextColor(p.InkMuted), s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink))}
-							ui.Text(m.CommonMore()).Style(append([]s.Attr{s.FontSize(theme.FontCaption), s.SingleLine(true)}, fgAttrs...)...)
-							ui.Icon(icons.Chevron).Style(append([]s.Attr{s.Width(12), s.Height(12), s.NoShrink(true)}, fgAttrs...)...)
+							fgDyn := s.Dynamic(func() s.Attr {
+								cur := pal.Get()
+								return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
+							})
+							ui.Text(func() string { return locales.In(c.Locale()).CommonMore() }).Style(s.FontSize(theme.FontCaption), s.SingleLine(true), fgDyn)
+							ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.NoShrink(true), fgDyn)
 						})
 					})
-					moreBtn.OnClick(func() {
-						a.openSkinStudio()
-					})
+					moreBtn.OnClick(func() { a.openSkinStudio() })
 				})
 			},
 			Body: func(_ ui.Element) {
-				ui.Dynamic(func() {
+				selMemo := ui.NewMemo(func() quickSelectionSnap {
 					_ = a.Signals.Watch(kit.DomainTheme)
 					_ = a.Signals.Watch(kit.DomainOverlays)
 					activeSkin, hasActive := a.activeStudioSkin()
-					ready := st.LoadErr == nil
+					return quickSelectionSnap{
+						ready: st.LoadErr == nil, hasActive: hasActive,
+						activeSkinID: activeSkin.ID, prefTheme: a.Prefs.Theme,
+					}
+				})
+				gridKeyMemo := ui.NewMemo(func() quickGridKey {
+					_ = a.Signals.Watch(kit.DomainTheme)
+					_ = a.Signals.Watch(kit.DomainOverlays)
+					loc := c.Locale()
+					errText := ""
+					if st.LoadErr != nil {
+						errText = skinStudioErrorText(locales.In(loc), st.LoadErr)
+					}
+					var sig strings.Builder
+					for _, sk := range st.View.Skins {
+						sig.WriteString(sk.ID)
+						sig.WriteByte('|')
+						sig.WriteString(sk.Name)
+						sig.WriteByte('\n')
+					}
+					return quickGridKey{loc: loc, ready: st.LoadErr == nil, errText: errText, skinSig: sig.String()}
+				})
 
+				ui.DynamicOn(gridKeyMemo.Get, func(gk quickGridKey) {
+					m := locales.In(gk.loc)
 					ui.Column().Key("skin-quick-body").Style(s.Width(s.Fill), s.Padding(10), s.Gap(10)).Children(func() {
-						a.buildQuickSystemThemeSeg(p, m, ready, hasActive)
-
-						if !ready {
-							ui.Text(skinStudioErrorText(m, st.LoadErr)).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
+						a.buildQuickSystemThemeSeg(pal, m, gk.ready, selMemo)
+						if !gk.ready {
+							ui.Text(gk.errText).Style(s.FontSize(theme.FontCaption), s.TextColor(func() s.Color { return pal.Get().Danger }))
 							return
 						}
-
-						anim.NativeScroll(p, "skin-quick-scroll", kit.EnsureScroll(&st.QuickScroll), anim.NativeScrollOptions{
-							MaxHeight:     scrollMaxH,
-							Shrink:        true,
-							DisableBounce: true,
-							Reduced:       a.ReduceMotion() || p.Reduced,
-							TopInset:      2,
-							BottomInset:   2,
+						anim.NativeScroll("skin-quick-scroll", kit.EnsureScroll(&st.QuickScroll), anim.NativeScrollOptions{
+							MaxHeight: scrollMaxH, Shrink: true, DisableBounce: true,
+							ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced },
+							TopInset:  2, BottomInset: 2,
 						}, func() {
 							skins := st.View.Skins
 							ui.Column().Key("skin-quick-grid").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
@@ -274,11 +365,8 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 										s.Width(s.Fill), s.Gap(6), s.Align(s.Stretch),
 									).Children(func() {
 										for col := 0; col < 2; col++ {
-											idx := start + col
-											if idx < len(skins) {
-												sk := skins[idx]
-												selected := hasActive && sk.ID == activeSkin.ID
-												a.buildQuickSkinChip(p, m, sk, selected)
+											if idx := start + col; idx < len(skins) {
+												a.buildQuickSkinChip(pal, m, skins[idx], selMemo)
 											} else {
 												ui.Box().Style(s.Grow(1), s.MinWidth(0))
 											}
@@ -291,92 +379,5 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 				})
 			},
 		})
-	})
-}
-
-func (a *view) buildQuickSystemThemeSeg(p theme.Palette, m locales.Messages, ready, hasActive bool) {
-	themeLabels := kit.ThemeOptionLabels(m)
-	ui.Row().Key("skin-quick-sys-seg").Style(
-		s.Width(s.Fill), s.Align(s.Center),
-		s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.Line), s.Overflow(s.Clip),
-	).Children(func() {
-		for i, source := range kit.ThemeSources {
-			src := source
-			label := themeLabels[i]
-			selected := !hasActive && string(src) == a.Prefs.Theme
-			attrs := []s.Attr{
-				s.Grow(1), s.MinWidth(0), s.Height(theme.HeightMD),
-				s.Padding(0, 6), s.Align(s.Center), s.Justify(s.Center),
-				theme.HoverAttr(p.Animating),
-			}
-			if i > 0 {
-				attrs = append(attrs, s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.Line))
-			}
-			fg := p.InkMuted
-			weight := theme.WeightRegular
-			switch {
-			case !ready:
-				attrs = append(attrs, s.Background(s.Transparent), s.Opacity(0.45))
-			case selected:
-				fg = p.Accent
-				weight = theme.WeightSemibold
-				attrs = append(attrs, s.Background(p.AccentDim), s.Cursor(s.CursorPointer))
-			default:
-				attrs = append(attrs,
-					s.Background(s.Transparent), s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(p.CardHover)),
-					s.Pressed(s.Background(p.Elevated)),
-				)
-			}
-			btn := ui.ButtonBase().Key("skin-quick-sys-" + string(src)).Group().Style(attrs...).Label(label).Disabled(!ready)
-			btn.Children(func() {
-				textAttrs := []s.Attr{s.FontSize(theme.FontCaption), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true)}
-				if ready && !selected {
-					textAttrs = append(textAttrs, s.GroupHover(s.TextColor(p.Ink)), s.GroupPressed(s.TextColor(p.Ink)))
-				}
-				ui.Text(label).Style(textAttrs...)
-			})
-			if ready {
-				btn.OnClick(func() { a.chooseSkinStudioSystemTheme(src) })
-			}
-		}
-	})
-}
-
-func (a *view) buildQuickSkinChip(p theme.Palette, m locales.Messages, skin skinstudio.StudioSkin, selected bool) {
-	name := SkinStudioDisplayName(m, skin)
-	attrs := []s.Attr{
-		s.Grow(1), s.MinWidth(0), s.Height(34),
-		s.Padding(0, 7, 0, 7), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
-		s.BorderWidth(1), theme.HoverAttr(p.Animating),
-	}
-	fg := p.Ink
-	weight := theme.WeightRegular
-	if selected {
-		fg = p.Accent
-		weight = theme.WeightMedium
-		attrs = append(attrs, s.Background(p.AccentDim), s.BorderColor(p.Accent))
-	} else {
-		attrs = append(attrs,
-			s.Background(s.Transparent), s.BorderColor(s.Transparent),
-			s.Hover(s.Background(p.CardHover), s.BorderColor(p.LineSoft)),
-			s.Pressed(s.Background(p.Elevated), s.BorderColor(p.LineSoft)),
-		)
-	}
-	btn := ui.ButtonBase().Key("skin-quick-item-" + skin.ID).Style(attrs...).Label(m.SkinStudioApply(name))
-	btn.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7), s.MinWidth(0)).Children(func() {
-			buildQuickSkinSwatch("skin-quick-sw-"+skin.ID, skin.ToSkin(), p.Line)
-			ui.Text(name).Style(s.FontSize(theme.FontCaption), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			if selected {
-				ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.TextColor(p.Accent), s.NoShrink(true))
-			}
-		})
-	})
-	btn.OnClick(func() {
-		if !selected {
-			id := skin.ID
-			a.applySkinStudioID(&id)
-		}
 	})
 }

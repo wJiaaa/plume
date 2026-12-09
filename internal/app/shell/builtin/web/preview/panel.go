@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -20,6 +21,20 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+type previewPanelSnap struct {
+	ok, blurred, tweakOpen, hasTweaks bool
+	snap                              domain.Snapshot
+	liveWV                            *mygo.WebView
+	posterBmp                         *ui.Bitmap
+}
+
+type previewPanelStageKey struct {
+	snapID         string
+	shown, blurred bool
+	liveWV         *mygo.WebView
+	posterBmp      *ui.Bitmap
+}
 
 // PanelSpecs 声明右侧「交互预览」面板入口（有会话时可用）。
 func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
@@ -81,12 +96,15 @@ func (p *Plugin) CleanupPanelTab(_ int, kind string) {
 func (*Plugin) PanelConsumesEscape(_ int, _ string) bool { return false }
 
 // BuildPanelBody 渲染右侧面板中承载的交互网页实时视图与参数旋钮栏。
-func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	if !p.enabled.Load() {
 		return
 	}
 	p.ensureSignals()
 	p.RefreshSessionStatesOnMain()
+	c := ui.Current()
+	r := theme.Reader()
+
 	sid := strings.TrimSpace(req.SessionID)
 	if sid == "" {
 		sid = strings.TrimSpace(req.OwnerSessionID)
@@ -100,142 +118,177 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 	for _, sn := range sessionSnaps {
 		snapIDs = append(snapIDs, sn.ID)
 	}
-	factoryChanged := p.hostMgr.SyncPanelFactory(sid, req.Popout, req.WindowID, req.NewWebView, snapIDs)
-	pendingFactoryRebuild := factoryChanged
+	pendingFactoryRebuild := p.hostMgr.SyncPanelFactory(sid, req.Popout, req.WindowID, req.NewWebView, snapIDs)
 
 	notifVer := ui.NewSignal(p.uiNotif.Version())
-	ui.OnCleanup(p.uiNotif.Watch(ui.Current(), func() { notifVer.Set(p.uiNotif.Version()) }))
+	ui.OnCleanup(p.uiNotif.Watch(c, func() { notifVer.Set(p.uiNotif.Version()) }))
+	revFn := func() [2]uint64 { return [2]uint64{p.uiRev.Get(), notifVer.Get()} }
 
-	ui.Column().Key(fmt.Sprintf("preview-panel-%d-%s", req.TabID, sid)).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip),
-	).Children(func() {
-		ui.DynamicOn(func() [2]uint64 {
-			return [2]uint64{p.uiRev.Get(), notifVer.Get()}
-		}, func([2]uint64) {
-			p.inBuild = true
-			defer func() { p.inBuild = false }()
+	panelMemo := ui.NewMemo(func() *previewPanelSnap {
+		_ = revFn()
+		p.inBuild = true
+		defer func() { p.inBuild = false }()
 
-			curSnaps := p.store.ListForSession(sid)
-			snapID := p.panelSnapFor(sid)
-			snap, ok := p.store.Get(snapID)
-			if !ok {
-				for i := len(curSnaps) - 1; i >= 0; i-- {
-					if curSnaps[i].Published {
-						snap = curSnaps[i]
-						ok = true
-						break
-					}
+		curSnaps := p.store.ListForSession(sid)
+		snapID := p.panelSnapFor(sid)
+		snap, ok := p.store.Get(snapID)
+		if !ok {
+			for i := len(curSnaps) - 1; i >= 0; i-- {
+				if curSnaps[i].Published {
+					snap = curSnaps[i]
+					ok = true
+					break
 				}
 			}
+		}
+		if !ok {
+			return &previewPanelSnap{}
+		}
 
-			if !ok {
-				feedback.EmptyState(pal, feedback.EmptySpec{
-					Key:      fmt.Sprintf("preview-panel-empty-%d", req.TabID),
-					Icon:     icons.LayoutGrid,
-					Title:    m.PreviewWebPanelTitle(),
-					Subtitle: m.PreviewWebPanelDesc(),
-				})
-				return
-			}
+		// 面板宽度拖动 0.14s 防抖。
+		now := time.Now()
+		if c != nil {
+			now = c.Now()
+		}
+		_, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, true, req.PanelW, now)
+		if debouncing && c != nil {
+			ui.OnCleanup(c.After(domain.ResizeDebounce, func() { p.bumpUI() }))
+		}
 
-			// 面板宽度拖动 0.14s 防抖。
-			now := time.Now()
-			if cur := ui.Current(); cur != nil {
-				now = cur.Now()
-			}
-			_, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, true, req.PanelW, now)
-			if debouncing {
-				if cur := ui.Current(); cur != nil {
-					ui.OnCleanup(cur.After(domain.ResizeDebounce, func() { p.bumpUI() }))
-				}
-			}
-
-			blurred := p.hostMgr.IsAppBlurred()
-			rt := p.hostMgr.cardSnapshot(snap.ID)
-			panelWV := rt.panelWV
-			needRebuild := req.Shown && !blurred && (pendingFactoryRebuild || (rt.movedToPanel && (panelWV == nil || panelWV.IsDestroyed())))
-			pendingFactoryRebuild = false
-			if needRebuild {
-				p.hostMgr.MoveToPanelForSession(sid, snap.ID)
-			}
-
+		blurred := p.hostMgr.IsAppBlurred()
+		rt := p.hostMgr.cardSnapshot(snap.ID)
+		panelWV := rt.panelWV
+		needRebuild := req.Shown && !blurred && (pendingFactoryRebuild || (rt.movedToPanel && (panelWV == nil || panelWV.IsDestroyed())))
+		pendingFactoryRebuild = false
+		if needRebuild {
+			p.hostMgr.MoveToPanelForSession(sid, snap.ID)
 			rt = p.hostMgr.cardSnapshot(snap.ID)
 			panelWV = rt.panelWV
-			posterBmp := rt.posterBmp
-			tweakOpen := rt.tweakOpen
-			hasTweaks := snap.Tweak != nil && len(snap.Tweak.Groups) > 0
+		}
 
-			// 面板顶栏。
-			ui.Row().Key("preview-panel-hdr-"+snap.ID).Style(
+		var liveWV *mygo.WebView
+		if req.Shown && !blurred && panelWV != nil && !panelWV.IsDestroyed() {
+			liveWV = panelWV.WebView()
+		}
+		return &previewPanelSnap{
+			ok: true, snap: snap, blurred: blurred, liveWV: liveWV,
+			posterBmp: rt.posterBmp, tweakOpen: rt.tweakOpen,
+			hasTweaks: snap.Tweak != nil && len(snap.Tweak.Groups) > 0,
+		}
+	})
+
+	stageMemo := ui.NewMemo(func() previewPanelStageKey {
+		st := panelMemo.Get()
+		return previewPanelStageKey{
+			snapID: st.snap.ID, shown: req.Shown, blurred: st.blurred, liveWV: st.liveWV, posterBmp: st.posterBmp,
+		}
+	})
+
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
+
+	ui.Column().Key(fmt.Sprintf("preview-panel-%d-%s", req.TabID, sid)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Show(func() bool { return !panelMemo.Get().ok }, func() {
+			curM := locNow(c)
+			feedback.EmptyState(feedback.EmptySpec{
+				Key: fmt.Sprintf("preview-panel-empty-%d", req.TabID), Icon: icons.LayoutGrid,
+				Title: curM.PreviewWebPanelTitle(), Subtitle: curM.PreviewWebPanelDesc(),
+			})
+		})
+
+		ui.Show(func() bool { return panelMemo.Get().ok }, func() {
+			// 面板顶栏（常驻挂载，不因旋钮开关或值变化重建）。
+			ui.Row().Key(fmt.Sprintf("preview-panel-hdr-%d-%s", req.TabID, sid)).Style(
 				s.Width(s.Fill), s.Height(38), s.NoShrink(true),
 				s.Padding(0, theme.Space10), s.Gap(theme.Space6), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineSoft),
 			).Children(func() {
-				ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.TextColor(pal.Accent), s.NoShrink(true))
-				ui.Text(snap.Title).Style(
+				ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.TextColor(accent), s.NoShrink(true))
+				ui.Text(func() string { return panelMemo.Get().snap.Title }).Style(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-					s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+					s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
-				if hasTweaks {
-					action.Button(pal, action.ButtonSpec{
-						Key: "preview-panel-tweak-" + snap.ID, Label: m.PreviewWebTweakToggle(),
+				ui.Show(func() bool { return panelMemo.Get().hasTweaks }, func() {
+					action.Button(action.ButtonSpec{
+						Key: fmt.Sprintf("preview-panel-tweak-%d", req.TabID), LabelFunc: locFn(c, locales.Messages.PreviewWebTweakToggle),
 						Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
 						OnClick: func() {
-							p.hostMgr.setTweakOpen(snap.ID, !tweakOpen)
+							st := panelMemo.Peek()
+							p.hostMgr.setTweakOpen(st.snap.ID, !st.tweakOpen)
 							p.bumpUI()
 						},
 					})
-				}
-				action.IconButton(pal, action.IconSpec{
-					Key: "preview-panel-copy-" + snap.ID, Icon: icons.Copy,
-					Label: m.PreviewWebCopyFullPage(), Tooltip: m.PreviewWebCopyFullPage(),
-					Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
-					OnClick: func() { p.copyFullPageAsync(snap.ID, m) },
 				})
-				action.Button(pal, action.ButtonSpec{
-					Key: "preview-panel-return-" + snap.ID, Label: m.PreviewWebReturnToChat(),
+				action.IconButton(action.IconSpec{
+					Key: fmt.Sprintf("preview-panel-copy-%d", req.TabID), Icon: icons.Copy,
+					LabelFunc: locFn(c, locales.Messages.PreviewWebCopyFullPage), TooltipFunc: locFn(c, locales.Messages.PreviewWebCopyFullPage),
+					Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
+					OnClick: func() { p.copyFullPageAsync(panelMemo.Peek().snap.ID, locNow(c)) },
+				})
+				action.Button(action.ButtonSpec{
+					Key: fmt.Sprintf("preview-panel-return-%d", req.TabID), LabelFunc: locFn(c, locales.Messages.PreviewWebReturnToChat),
 					Tone: action.ToneOutline, Size: action.SizeXS,
 					OnClick: func() {
-						p.hostMgr.ReturnFromPanel(snap.ID)
+						st := panelMemo.Peek()
+						p.hostMgr.ReturnFromPanel(st.snap.ID)
 						p.panelSnapMap.Delete(sid)
 						p.bumpUI()
 					},
 				})
 			})
 
-			if req.Shown && !blurred && panelWV != nil && !panelWV.IsDestroyed() && panelWV.WebView() != nil {
-				markGesture := func(ev ui.InputEvent) {
-					if isRealGestureEvent(ev) {
-						p.hostMgr.MarkUserGesture(snap.ID)
+			ui.DynamicOn(stageMemo.Get, func(sk previewPanelStageKey) {
+				if sk.liveWV != nil {
+					markGesture := func(ev ui.InputEvent) {
+						if isRealGestureEvent(ev) {
+							p.hostMgr.MarkUserGesture(sk.snapID)
+						}
 					}
+					ui.Column().Key("preview-panel-wv-wrap-"+sk.snapID).
+						Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).
+						ObserveInput(markGesture).
+						Children(func() {
+							ui.WebView(sk.liveWV).Key("preview-panel-wv-"+sk.snapID).
+								Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).
+								ObserveInput(markGesture)
+						})
+					return
 				}
-				ui.Column().Key("preview-panel-wv-wrap-"+snap.ID).
-					Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).
-					ObserveInput(markGesture).
-					Children(func() {
-						ui.WebView(panelWV.WebView()).Key("preview-panel-wv-"+snap.ID).
-							Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).
-							ObserveInput(markGesture)
-					})
-			} else {
-				ui.Column().Key("preview-panel-fb-"+snap.ID).Style(
+				ui.Column().Key("preview-panel-fb-"+sk.snapID).Style(
 					s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 					s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space20),
 				).Children(func() {
-					if posterBmp != nil {
-						ui.Image(posterBmp).Style(s.MaxWidth(max(req.PanelW-32, 240)))
+					if sk.posterBmp != nil {
+						ui.Image(sk.posterBmp).Style(s.MaxWidth(max(req.PanelW-32, 240)))
 					}
-					sub := m.PreviewWebUnavailable()
-					if blurred {
-						sub = m.PreviewWebPausedBlur()
-					}
-					ui.Text(sub).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted))
+					ui.Text(func() string {
+						curM := locales.In(c.Locale())
+						if sk.blurred {
+							return curM.PreviewWebPausedBlur()
+						}
+						return curM.PreviewWebUnavailable()
+					}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
 				})
-			}
+			})
 
-			if hasTweaks && tweakOpen {
-				p.buildTweakBar(pal, m, "preview-panel-"+snap.ID, snap)
-			}
+			ui.DynamicOn(func() string {
+				st := panelMemo.Get()
+				if st.hasTweaks && st.tweakOpen {
+					return st.snap.ID
+				}
+				return ""
+			}, func(tweakSnapID string) {
+				if tweakSnapID == "" {
+					return
+				}
+				p.buildTweakBar(r, c, "preview-panel-"+tweakSnapID, panelMemo.Peek().snap, revFn)
+			})
 		})
 	})
 }

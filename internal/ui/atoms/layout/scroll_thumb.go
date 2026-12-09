@@ -39,6 +39,7 @@ type OverlayScrollbarSpec struct {
 	EdgeHovered     bool           // 静态右缘热区悬停（当 EdgeHoveredFunc 为 nil 时使用）
 	EdgeHoveredFunc func() bool    // 可选响应式右缘热区悬停状态
 	Reduced         bool
+	ReducedFn       func() bool // 可选实时减弱动态效果读取器
 	TopInset        float32
 	BottomInset     float32
 	RightInset      float32
@@ -109,7 +110,7 @@ func fallbackGetter[T any](fn func() T, v T) func() T {
 
 // OverlayScrollbar 在滚动容器外层绘制独立的跨端统一 Overlay 滚动条与滚动块组件。
 // 遵循 macOS AppKit NSScrollerStyleOverlay 交互：隐身及非右缘悬停时 100% PassThrough/IgnoreInput，绝不吞右侧按钮点击或打断悬停。
-func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
+func OverlayScrollbar(spec OverlayScrollbarSpec) {
 	st := spec.State
 	if st == nil {
 		return
@@ -125,7 +126,11 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 	if barKey == "" {
 		barKey = "plume-overlay-scrollbar"
 	}
-	reduced := spec.Reduced || p.Reduced
+	palReader := theme.Reader()
+	themeReduced := theme.ReducedOf(palReader)
+	reducedFn := func() bool {
+		return spec.Reduced || (spec.ReducedFn != nil && spec.ReducedFn()) || themeReduced()
+	}
 
 	readViewH := fallbackGetter(spec.ViewHeightFunc, spec.ViewHeight)
 	readOverscroll := fallbackGetter(spec.OverscrollFunc, spec.Overscroll)
@@ -183,15 +188,16 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 		})
 
 		targetOpacityFn := func() float32 {
+			dm := palReader.Get().DarkMix
 			switch {
 			case draggingSig.Get():
-				return theme.Lerp(0.74, 0.82, p.DarkMix)
+				return theme.Lerp(0.74, 0.82, dm)
 			case readEdgeHot() || zoneHoveredSig.Get():
-				return theme.Lerp(0.60, 0.68, p.DarkMix)
+				return theme.Lerp(0.60, 0.68, dm)
 			case activeSig.Get() || spec.AlwaysShow:
-				return theme.Lerp(0.36, 0.44, p.DarkMix)
+				return theme.Lerp(0.36, 0.44, dm)
 			case spec.ShowOnHover && readHostHov():
-				return theme.Lerp(0.28, 0.36, p.DarkMix)
+				return theme.Lerp(0.28, 0.36, dm)
 			default:
 				return 0
 			}
@@ -204,26 +210,27 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 			if target == 0 {
 				dur = 280 * time.Millisecond
 			}
-			theme.JumpOrAnimate(opacityAnim, target, ui.Animation{Duration: dur, Ease: easeOut, NonMotion: true}, reduced)
+			theme.JumpOrAnimate(opacityAnim, target, ui.Animation{Duration: dur, Ease: easeOut, NonMotion: true}, ui.Untrack(reducedFn))
 		})
 
 		trackAlphaAnim := theme.AnimateToOrJump(func() float32 {
+			dm := palReader.Get().DarkMix
 			switch {
 			case draggingSig.Get():
-				return theme.Lerp(0.05, 0.08, p.DarkMix)
+				return theme.Lerp(0.05, 0.08, dm)
 			case readEdgeHot() || zoneHoveredSig.Get():
-				return theme.Lerp(0.04, 0.06, p.DarkMix)
+				return theme.Lerp(0.04, 0.06, dm)
 			default:
 				return 0
 			}
-		}, ui.Animation{Duration: 150 * time.Millisecond, Ease: easeOut, NonMotion: true}, func() bool { return reduced })
+		}, ui.Animation{Duration: 150 * time.Millisecond, Ease: easeOut, NonMotion: true}, reducedFn)
 
 		widthAnim := theme.AnimateToOrJump(func() float32 {
 			if draggingSig.Get() || readEdgeHot() || zoneHoveredSig.Get() {
 				return overlayBarHoverWidth
 			}
 			return overlayBarRestWidth
-		}, ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, func() bool { return reduced })
+		}, ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, reducedFn)
 
 		// 仅当滑块已真正淡入可见（>12%）且指针位于右缘（或常驻/拖拽中）时才挂载交互热区，
 		// 隐藏期 100% PassThrough 杜绝吞右侧按钮点击。
@@ -250,7 +257,7 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 			if spec.OnUserDrag != nil {
 				spec.OnUserDrag()
 			}
-			if reduced {
+			if ui.Untrack(reducedFn) {
 				jumpScrollY(target)
 			} else {
 				st.ScrollTo(curX, target, ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut})
@@ -354,7 +361,7 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 					s.Width(slotW),
 					s.Height(func() s.Length { return s.Px(max(float32(0), metrics.Get().trackH-4)) }),
 					s.Radius(slotW/2),
-					s.Background(func() s.Color { return p.Ink.Alpha(trackAlphaAnim.Get()) }),
+					s.Background(func() s.Color { return palReader.Get().Ink.Alpha(trackAlphaAnim.Get()) }),
 					s.ZIndex(0),
 				).IgnoreInput(true)
 			})
@@ -375,9 +382,10 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 					}),
 					s.Radius(func() float32 { return widthAnim.Get() / 2 }),
 					s.Background(func() s.Color {
-						col := p.InkMuted
+						cur := palReader.Get()
+						col := cur.InkMuted
 						if draggingSig.Get() {
-							col = p.Ink
+							col = cur.Ink
 						}
 						return col.Alpha(opacityAnim.Get())
 					}),

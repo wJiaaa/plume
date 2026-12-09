@@ -55,6 +55,27 @@ func (st *viewState) linkLineHeight(list []ui.Span) float32 {
 	return size * lh
 }
 
+func (st *viewState) ensureWrappedLinkPointerTrack(r *blockRow) {
+	if r == nil || r.moveHooked || r.linkLineH <= 0 || !r.textEl.Valid() {
+		return
+	}
+	r.moveHooked = true
+	textSize, lineH, attached := r.textEl.Size(), r.linkLineH, false
+	ui.Watch(func() float32 { return textSize.Get().Height }, func(h, _ float32) {
+		want := h > lineH*1.45
+		if want == attached || !r.textEl.Valid() {
+			return
+		}
+		attached = want
+		if want {
+			r.textEl.OnPointerMove(func(x, y float32) { r.ptrX, r.ptrY, r.hasPtr = x, y, true })
+			return
+		}
+		r.textEl.OnPointerMove(nil)
+		r.hasPtr = false
+	})
+}
+
 // bindLinkTooltip 为链接挂载悬停提示或自定义 Preview；默认使用 Plume 底部气泡并在跨行或存在文件签出口条时精确对齐避让。
 func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) {
 	ui.TooltipBase(el, row.tip, func(tip ui.Element) {
@@ -73,37 +94,43 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 			bar = bar.Resolve()
 		}
 		t := ui.Untrack(st.c.Theme)
-		gap := t.Space(1.5)
-		bounds := el.Bounds()
-		anchor := resolveLinkTipAnchor(bounds, r, row.link.lineH, bar)
-		win := st.c.Size().Peek()
-		padY, padX := t.Space(1.25), t.Space(2)
-		maxW := t.Space(80)
-		fontSize := t.FontSize - 1
-		lay := st.c.ShapeText(text, style.FontSize(fontSize), maxW-2*padX)
-		tipW := min(maxW, lay.Width+2*padX+1)
-		tipH := lay.Height + 2*padY
-		left, top := computeLinkTipPos(bounds, win, tipW, tipH, gap, bar, anchor)
-		// 将 TooltipBase 默认浮层置零占位，由全窗口 Overlay 精确承接底部/跨行/避让定位。
+		gap, padY, padX, maxW, fontSize := t.Space(1.5), t.Space(1.25), t.Space(2), t.Space(80), t.FontSize-1
+		anchor := resolveLinkTipAnchor(el.Bounds(), r, row.link.lineH, bar)
+		winSize, elSize := st.c.Size(), el.Size()
+		tipStyle := style.Of(
+			style.MaxWidth(maxW), style.Padding(padY, padX), style.Radius(t.Space(1.25)),
+			style.Background(func() style.Color { fill, _ := tooltipInverseColors(st.c.Theme()); return fill }),
+			style.TextColor(func() style.Color { _, fg := tooltipInverseColors(st.c.Theme()); return fg }),
+			style.FontSize(fontSize),
+			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
+		)
+		// 将 TooltipBase 默认浮层置零占位；标准单行无避让链接直接用 ui.AttachTo 自动跟随滚动/缩放，
+		// 跨行或存在文件签出口条时响应式重算精确定位。
 		tip.Style(style.Width(0), style.Height(0)).AccessHidden(true)
 		ui.Box()
+		if !anchor.wrapped && bar.Clearance <= 0 {
+			ui.AttachTo(el, ui.Placement{Side: ui.SideBottom, Align: style.Center, Offset: gap, EdgeMargin: 4}, func(card ui.Element) {
+				card.Style(tipStyle).PassThrough(true).Role(ui.RoleTooltip).Children(func() { ui.Text(text) })
+			})
+			return
+		}
+		lay := st.c.ShapeText(text, style.FontSize(fontSize), maxW-2*padX)
+		tipW, tipH := min(maxW, lay.Width+2*padX+1), lay.Height+2*padY
 		ui.Overlay(func() {
 			ui.Box().Style(
-				style.Position(style.Absolute), style.Left(left), style.Top(top),
-				style.MaxWidth(maxW), style.Padding(padY, padX), style.Radius(t.Space(1.25)),
-				style.Background(func() style.Color {
-					fill, _ := tooltipInverseColors(st.c.Theme())
-					return fill
+				style.Position(style.Absolute),
+				style.Dynamic(func() style.Attr {
+					win := winSize.Get()
+					_ = elSize.Get()
+					curBounds, curBar := el.Bounds(), row.bar
+					if curBar.Resolve != nil {
+						curBar = curBar.Resolve()
+					}
+					left, top := computeLinkTipPos(curBounds, win, tipW, tipH, gap, curBar, resolveLinkTipAnchor(curBounds, r, row.link.lineH, curBar))
+					return style.Of(style.Left(left), style.Top(top))
 				}),
-				style.TextColor(func() style.Color {
-					_, fg := tooltipInverseColors(st.c.Theme())
-					return fg
-				}),
-				style.FontSize(fontSize),
-				style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
-			).PassThrough(true).Role(ui.RoleTooltip).Children(func() {
-				ui.Text(text)
-			})
+				tipStyle,
+			).PassThrough(true).Role(ui.RoleTooltip).Children(func() { ui.Text(text) })
 		})
 	})
 }
@@ -248,7 +275,7 @@ func (o *Options) readLinkIconRev() uint64 {
 func (st *viewState) snapshotResolvers() {
 	rev, scope, _ := st.o.readResolveMeta()
 	st.lastResolveRev, st.lastResolveScope, st.lastResolvers = rev, scope, st.o.resolvers()
-	st.lastLinkIconRev, st.lastImageRev = st.o.readLinkIconRev(), st.o.imageRevision.Load()
+	st.lastLinkIconRev, st.lastImageRev = st.o.readLinkIconRev(), st.o.ImageRevision()
 }
 
 // followResolvers 订阅 Resolve/CodeLink/LinkColor/LinkIconRevision 读取到的信号，变更时仅唤醒本视图增量重算。

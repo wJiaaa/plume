@@ -6,6 +6,8 @@
 package market
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +52,49 @@ func BuildCardGrid(key string, cols, count int, render func(idx int)) {
 		for start := 0; start < count; start += cols {
 			buildCardGridRow(key, cols, count, start/cols, render)
 		}
+	})
+}
+
+type idGridRow struct {
+	key  string
+	cols int
+	ids  string
+}
+
+// BuildIDGrid 以 1.0 ui.MemoFunc + ui.For 渲染按 ID 稳定的响应式多列等宽网格（末行自动补齐占位），
+// 仅在列数或条目 ID 序列变化时增量更新，不因无关状态变更重建已有卡片。
+func BuildIDGrid(key string, colsFn func() int, idsFn func() []string, render func(id string)) {
+	if idsFn == nil || render == nil {
+		return
+	}
+	rowsMemo := ui.NewMemoFunc(func() []idGridRow {
+		cols := 1
+		if colsFn != nil {
+			cols = max(1, colsFn())
+		}
+		ids := idsFn()
+		var out []idGridRow
+		for i := 0; i < len(ids); i += cols {
+			end := min(len(ids), i+cols)
+			joined := strings.Join(ids[i:end], "\x00")
+			out = append(out, idGridRow{key: fmt.Sprintf("%s:%d:%s", key, cols, joined), cols: cols, ids: joined})
+		}
+		return out
+	}, slices.Equal)
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+		ui.For(rowsMemo, func(row idGridRow) string { return row.key }, func(row idGridRow) {
+			parts := strings.Split(row.ids, "\x00")
+			ui.Row().Key(key+"-r-"+row.key).Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Stretch)).Children(func() {
+				for col := 0; col < row.cols; col++ {
+					if col < len(parts) {
+						id := parts[col]
+						ui.Box().Key(key+"-c-"+id).Style(s.Grow(1), s.MinWidth(0)).Children(func() { render(id) })
+					} else {
+						ui.Box().Key(fmt.Sprintf("%s-p-%s-%d", key, row.key, col)).Style(s.Grow(1), s.MinWidth(0))
+					}
+				}
+			})
+		})
 	})
 }
 
@@ -209,57 +254,80 @@ func OfficialPluginBitmapFor(name string) *ui.Bitmap {
 }
 
 // BuildEntryIcon 优先渲染远端/本地真实 PNG Logo；无图时无缝回退至内嵌的 23 枚 Plume 官方 192×192 设计师 PNG。
-func BuildEntryIcon(p theme.Palette, name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
+func BuildEntryIcon(name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
+	BuildEntryIconDynamic(name, bmp, size, radius, func() bool { return dimmed })
+}
+
+// BuildEntryIconDynamic 渲染支持响应式淡化态与响应式主题边框的条目图标。
+func BuildEntryIconDynamic(name string, bmp *ui.Bitmap, size, radius float32, dimmedFn func() bool) {
 	if bmp == nil {
 		bmp = OfficialPluginBitmapFor(name)
 	}
+	r := theme.Reader()
 	if bmp != nil {
 		attrs := []s.Attr{
 			s.Width(size), s.Height(size),
 			s.Radius(radius),
-			s.BorderWidth(1), s.BorderColor(p.LineSoft.Alpha(theme.Lerp(0.45, 0.65, p.DarkMix))),
+			s.BorderWidth(1),
+			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				return cur.LineSoft.Alpha(theme.Lerp(0.45, 0.65, cur.DarkMix))
+			})),
 			s.Overflow(s.Clip), s.NoShrink(true),
 		}
-		if dimmed {
-			attrs = append(attrs, s.Opacity(0.48))
+		if dimmedFn != nil {
+			attrs = append(attrs, s.When(dimmedFn, s.Opacity(0.48)))
 		}
 		ui.Box().Style(attrs...).Children(func() {
 			ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 		return
 	}
-	BuildTintMark(p, name, size, radius, dimmed)
+	dimmed := dimmedFn != nil && ui.Untrack(dimmedFn)
+	BuildTintMark(name, size, radius, dimmed)
 }
 
 // BuildTintMark 优先渲染官方 192×192 设计师高清 PNG；仅极端解码异常时退回中性单色矢量图标槽。
-func BuildTintMark(p theme.Palette, name string, size, radius float32, dimmed bool) {
+func BuildTintMark(name string, size, radius float32, dimmed bool) {
 	if bmp := OfficialPluginBitmapFor(name); bmp != nil {
-		BuildEntryIcon(p, name, bmp, size, radius, dimmed)
+		BuildEntryIcon(name, bmp, size, radius, dimmed)
 		return
 	}
+	r := theme.Reader()
 	iconSize := max(float32(14), size*0.46)
-	fg := p.InkMuted
-	if dimmed {
-		fg = p.InkFaint.Alpha(0.50)
-	}
 	ui.Box().Style(
 		s.Width(size), s.Height(size), s.Radius(radius),
-		s.Background(p.CardHover.Alpha(theme.Lerp(0.65, 0.72, p.DarkMix))),
-		s.BorderWidth(1), s.BorderColor(p.LineSoft.Alpha(0.85)),
+		s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Background(cur.CardHover.Alpha(theme.Lerp(0.65, 0.72, cur.DarkMix))),
+				s.BorderColor(cur.LineSoft.Alpha(0.85)),
+			)
+		}),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	).Children(func() {
-		ui.Icon(SemanticGlyphFor(name)).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(fg))
+		ui.Icon(SemanticGlyphFor(name)).Style(
+			s.Width(iconSize), s.Height(iconSize),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				if dimmed {
+					return cur.InkFaint.Alpha(0.50)
+				}
+				return cur.InkMuted
+			})),
+		)
 	})
 }
 
 // BuildShelfHeader 绘制 Electron 风格无外框分组头（语义标题 + 淡色数字 + 可选截断路径/说明 + 右侧轻动作）。
-func BuildShelfHeader(p theme.Palette, key, title string, count int, meta string, monoMeta bool, actions func()) {
+func BuildShelfHeader(key, title string, count int, meta string, monoMeta bool, actions func()) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(0, 0, theme.Space12, 0)).Children(func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(title).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true))
-			ui.Textf("%d", count).Style(s.FontSize(marketFontDetail), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+			ui.Textf("%d", count).Style(s.FontSize(marketFontDetail), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			if m := strings.TrimSpace(meta); m != "" {
-				metaAttrs := []s.Attr{s.FontSize(marketFontDetail), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0)}
+				metaAttrs := []s.Attr{s.FontSize(marketFontDetail), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0)}
 				if monoMeta {
 					metaAttrs = append(metaAttrs, s.Font("monospace"))
 				}
@@ -286,15 +354,24 @@ func CardSurfaceColors(p theme.Palette, hovered, selected bool) (bg, border s.Co
 	return bg, border
 }
 
-// CardInteractiveStyle 返回 1.0 声明式卡片表面与悬停样式属性（零 Hovered() 轮询、自动遵循主题过渡）。
-func CardInteractiveStyle(p theme.Palette, selected bool) s.Attr {
-	bg, border := CardSurfaceColors(p, false, selected)
-	hbg, hborder := CardSurfaceColors(p, true, selected)
-	return s.Of(
-		s.Background(bg),
-		s.BorderWidth(1),
-		s.BorderColor(border),
-		s.Hover(s.Background(hbg), s.BorderColor(hborder)),
-		theme.HoverAttr(p.Animating),
-	)
+// CardInteractiveStyle 返回 1.0 声明式响应式卡片表面与悬停样式属性（零 Hovered() 轮询、自动遵循主题过渡）。
+func CardInteractiveStyle(selected bool) s.Attr {
+	return CardInteractiveStyleFunc(func() bool { return selected })
+}
+
+// CardInteractiveStyleFunc 返回支持响应式选中态与响应式主题的卡片表面样式属性。
+func CardInteractiveStyleFunc(selectedFn func() bool) s.Attr {
+	r := theme.Reader()
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		selected := selectedFn != nil && selectedFn()
+		bg, border := CardSurfaceColors(cur, false, selected)
+		hbg, hborder := CardSurfaceColors(cur, true, selected)
+		return s.Of(
+			s.Background(bg),
+			s.BorderWidth(1),
+			s.BorderColor(border),
+			s.Hover(s.Background(hbg), s.BorderColor(hborder)),
+			theme.HoverAttr(cur.Animating),
+		)
+	})
 }

@@ -68,7 +68,6 @@ func TestComputeLightboxDisplaySizeNaturalAndClamp(t *testing.T) {
 func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T) {
 	a := &state.App{CurrentID: "s1"}
 	h := &Host{}
-	p := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 	underlyingClicks := 0
 
 	tester := ui.NewTester(func() {
@@ -77,7 +76,7 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 			btn.Children(func() { ui.Text("底层按钮") })
 			btn.OnClick(func() { underlyingClicks++ })
 		})
-		(&view{App: a, host: h}).buildImageLightbox(p)
+		(&view{App: a, host: h}).buildImageLightbox()
 	}, 1200, 800)
 	tester.SetLocale("zh-Hans")
 

@@ -139,11 +139,27 @@ func (a *view) ensureProjectLayersLoaded() {
 	})
 }
 
-func (a *view) buildProjectLayerCardsSection(p theme.Palette, m locales.Messages) {
-	ui.Dynamic(func() {
+type projectLayersKey struct {
+	loaded bool
+	sig    uint64
+	gen    int
+	count  int
+}
+
+func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	ui.DynamicOn(func() projectLayersKey {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		a.ensureProjectLayersLoaded()
-		if len(a.Settings.ProjectLayers.Items) == 0 {
+		st := &a.Settings.ProjectLayers
+		return projectLayersKey{loaded: st.Loaded, sig: st.Sig, gen: st.Gen, count: len(st.Items)}
+	}, func(k projectLayersKey) {
+		if k.count == 0 {
 			return
 		}
 		ui.Column().Key("set-project-layers").Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
@@ -151,46 +167,48 @@ func (a *view) buildProjectLayerCardsSection(p theme.Palette, m locales.Messages
 				card := item
 				cfg := card.Cfg
 				ui.Column().Key(fmt.Sprintf("set-proj-layer-%d", idx)).Style(
-					s.Width(s.Fill), s.Padding(14, 16), s.Gap(6),
-					s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+					s.Width(s.Fill), s.Padding(14, 16), s.Gap(6), s.BorderWidth(1),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+					}),
 				).Children(func() {
-					ui.Text(m.SettingsProjectConfigTitle(card.Name)).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.Ink))
-					ui.Text(cfg.Path).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(p.InkFaint)).Selectable()
+					ui.Text(m.SettingsProjectConfigTitle(card.Name)).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(ink))
+					ui.Text(cfg.Path).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkFaint)).Selectable()
 
 					if cfg.Error != "" {
-						ui.Text(cfg.Error).Style(s.FontSize(12), s.TextColor(p.Danger)).Selectable()
+						ui.Text(cfg.Error).Style(s.FontSize(12), s.TextColor(danger)).Selectable()
 					}
 					if cfg.Error == "" && len(cfg.Overrides) == 0 && len(cfg.Loosened) == 0 && len(cfg.Refused) == 0 {
-						ui.Text(m.SettingsProjectConfigNoOverrides()).Style(s.FontSize(12), s.TextColor(p.InkMuted))
+						ui.Text(m.SettingsProjectConfigNoOverrides()).Style(s.FontSize(12), s.TextColor(inkMuted))
 					}
 					for _, ov := range cfg.Overrides {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0)).Children(func() {
-							ui.Text(ov.Key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.Ink))
+							ui.Text(ov.Key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
 							ui.Row().Style(s.Padding(0, 0, 0, 12), s.Gap(4), s.Wrap(true)).Children(func() {
-								ui.Text(m.SettingsProjectConfigProjectVal()).Style(s.FontSize(12), s.TextColor(p.InkMuted))
-								ui.Text(ov.ProjectValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.Ink))
+								ui.Text(m.SettingsProjectConfigProjectVal()).Style(s.FontSize(12), s.TextColor(inkMuted))
+								ui.Text(ov.ProjectValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
 							})
 							ui.Row().Style(s.Padding(0, 0, 0, 12), s.Gap(4), s.Wrap(true)).Children(func() {
-								ui.Text(m.SettingsProjectConfigGlobalVal()).Style(s.FontSize(12), s.TextColor(p.InkMuted))
-								ui.Text(ov.GlobalValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkMuted))
+								ui.Text(m.SettingsProjectConfigGlobalVal()).Style(s.FontSize(12), s.TextColor(inkMuted))
+								ui.Text(ov.GlobalValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(inkMuted))
 								modeLabel := m.SettingsProjectConfigCovered()
 								if ov.Kind == "array" {
 									modeLabel = m.SettingsProjectConfigReplaced()
 								}
-								ui.Text(m.SettingsProjectConfigOverrodeMode(modeLabel)).Style(s.FontSize(12), s.TextColor(p.Accent))
+								ui.Text(m.SettingsProjectConfigOverrodeMode(modeLabel)).Style(s.FontSize(12), s.TextColor(accent))
 							})
 						})
 					}
 					for _, key := range cfg.Loosened {
 						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.Ink))
-							ui.Text(m.SettingsProjectConfigLoosened()).Style(s.FontSize(12), s.TextColor(p.InkMuted))
+							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
+							ui.Text(m.SettingsProjectConfigLoosened()).Style(s.FontSize(12), s.TextColor(inkMuted))
 						})
 					}
 					for _, key := range cfg.Refused {
 						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.Ink))
-							ui.Text(m.SettingsProjectConfigRefused()).Style(s.FontSize(12), s.TextColor(p.InkMuted))
+							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
+							ui.Text(m.SettingsProjectConfigRefused()).Style(s.FontSize(12), s.TextColor(inkMuted))
 						})
 					}
 				})
@@ -200,20 +218,23 @@ func (a *view) buildProjectLayerCardsSection(p theme.Palette, m locales.Messages
 }
 
 // buildChatWorkspaceRootRow 渲染通用设置页的「聊天临时工作区目录」行，支持原生目录选择、安全校验内联提示与一键恢复默认。
-func (a *view) buildChatWorkspaceRootRow(p theme.Palette, m locales.Messages) {
+func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	errSig := ui.NewSignal("")
-	ui.Dynamic(func() {
+	danger := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Danger })
+	ui.DynamicOn(func() string {
 		_ = a.Signals.Watch(kit.DomainSettings)
+		return a.ChatWorkspaceRoot() + "\x00" + strings.TrimSpace(a.Prefs.ChatWorkspaceRoot)
+	}, func(string) {
 		curRoot := a.ChatWorkspaceRoot()
 		hasCustom := strings.TrimSpace(a.Prefs.ChatWorkspaceRoot) != ""
 		detail := "无项目聊天写脚本或运行命令时使用的默认沙箱目录：" + curRoot
-		kit.SettingsRow("聊天临时工作区", detail, p, func() {
+		kit.SettingsRow("聊天临时工作区", detail, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), p, func() {
+				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), func() {
 					mygo.Shell.ShowItemInFolder(curRoot)
 				})
 				if hasCustom {
-					kit.SettingsButton("set-chat-ws-reset", "恢复默认", p, func() {
+					kit.SettingsButton("set-chat-ws-reset", "恢复默认", func() {
 						a.Prefs.ChatWorkspaceRoot = ""
 						errSig.Set("")
 						a.SavePreferences()
@@ -221,7 +242,7 @@ func (a *view) buildChatWorkspaceRootRow(p theme.Palette, m locales.Messages) {
 						a.Signals.Notify(kit.DomainSettings)
 					})
 				}
-				kit.SettingsButton("set-chat-ws-pick", "更改目录", p, func() {
+				kit.SettingsButton("set-chat-ws-pick", "更改目录", func() {
 					dlg := a.Host.OpenDirDialog
 					if dlg == nil || a.RT == nil || !a.RT.HasDispatch() {
 						return
@@ -257,7 +278,7 @@ func (a *view) buildChatWorkspaceRootRow(p theme.Palette, m locales.Messages) {
 	})
 	ui.Show(func() bool { return errSig.Get() != "" }, func() {
 		ui.Row().Key("set-chat-ws-err-row").Style(s.Width(s.Fill), s.Padding(0, 14, 10, 14)).Children(func() {
-			ui.Text(errSig).Style(s.FontSize(12), s.TextColor(p.Danger))
+			ui.Text(errSig).Style(s.FontSize(12), s.TextColor(danger))
 		})
 	})
 }
@@ -286,9 +307,26 @@ func formatAlwaysAllowOwner(m locales.Messages, plugin string) string {
 	}
 }
 
-func (a *view) buildAlwaysAllowRow(p theme.Palette, m locales.Messages) {
-	ui.Dynamic(func() {
+func alwaysAllowSignature(grants []agent.AlwaysAllowGrant) uint64 {
+	h := uint64(14695981039346656037)
+	h = kit.FnvMixUint64(h, uint64(len(grants)))
+	for _, g := range grants {
+		h = kit.FnvMixString(kit.FnvMixString(h, g.Subject), g.Plugin)
+	}
+	return h
+}
+
+func (a *view) buildAlwaysAllowRow(m locales.Messages) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ui.DynamicOn(func() uint64 {
 		_ = a.Signals.Watch(kit.DomainSettings)
+		if a.RT != nil && a.RT.AlwaysAllow != nil {
+			return alwaysAllowSignature(a.RT.AlwaysAllow.List())
+		}
+		return alwaysAllowSignature(nil)
+	}, func(uint64) {
 		var grants []agent.AlwaysAllowGrant
 		if a.RT != nil && a.RT.AlwaysAllow != nil {
 			grants = a.RT.AlwaysAllow.List()
@@ -300,11 +338,11 @@ func (a *view) buildAlwaysAllowRow(p theme.Palette, m locales.Messages) {
 		ui.Column().Key("set-always-allow").Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(10)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
-					ui.Text(m.SettingsAlwaysAllowTitle()).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(p.Ink))
-					ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(p.InkFaint)).Selectable()
+					ui.Text(m.SettingsAlwaysAllowTitle()).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(ink))
+					ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(inkFaint)).Selectable()
 				})
 				if len(grants) > 0 {
-					action.Button(p, action.ButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key: "set-always-allow-clear", Label: m.SettingsAlwaysAllowClear(), Tone: action.ToneGhost, Size: action.SizeSM,
 						OnClick: func() {
 							if err := a.RT.AlwaysAllow.Clear(); err != nil {
@@ -316,17 +354,17 @@ func (a *view) buildAlwaysAllowRow(p theme.Palette, m locales.Messages) {
 				}
 			})
 			if len(grants) > 0 {
-				ui.Column().Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: p.LineSoft}).Children(func() {
+				ui.Column().Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
 					for idx, item := range grants {
 						grant := item
 						ui.Row().Key(fmt.Sprintf("set-aa-item-%d", idx)).Style(
 							s.Width(s.Fill), s.Wrap(true), s.Padding(8, 0), s.GapX(12), s.GapY(6), s.Align(s.Center),
 						).Children(func() {
 							ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(2)).Children(func() {
-								ui.Text(formatAlwaysAllowSubject(m, grant)).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.Ink)).Selectable()
-								ui.Text(formatAlwaysAllowOwner(m, grant.Plugin)).Style(s.FontSize(11), s.TextColor(p.InkFaint))
+								ui.Text(formatAlwaysAllowSubject(m, grant)).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink)).Selectable()
+								ui.Text(formatAlwaysAllowOwner(m, grant.Plugin)).Style(s.FontSize(11), s.TextColor(inkFaint))
 							})
-							action.Button(p, action.ButtonSpec{
+							action.Button(action.ButtonSpec{
 								Key: fmt.Sprintf("set-aa-revoke-%d", idx), Label: m.SettingsAlwaysAllowRevoke(), Tone: action.ToneGhost, Size: action.SizeSM,
 								OnClick: func() {
 									if err := a.RT.AlwaysAllow.Revoke(grant); err != nil {

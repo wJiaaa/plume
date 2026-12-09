@@ -66,7 +66,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("test-app-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAppearancePage(a, host, p, m)
+				BuildAppearancePage(a, host, m)
 			})
 		})
 	}, 960, 2200)

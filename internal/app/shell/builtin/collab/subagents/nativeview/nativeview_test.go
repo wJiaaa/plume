@@ -96,7 +96,7 @@ func TestMetaFromComposerModelsAndBuildActivityCardRender(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		BuildActivityCardWithMeta(pal, "card-1", rec, false, meta)
+		BuildActivityCardWithMeta("card-1", rec, false, meta)
 	}, 420, 240)
 	tt.Frame()
 	if !tt.HasText("Nova Engine · nova-1 · 2 条记录") || !tt.HasText("→ inspect workspace") {

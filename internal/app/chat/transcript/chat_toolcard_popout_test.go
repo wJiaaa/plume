@@ -51,12 +51,12 @@ func (p *stubToolCardPlugin) Deactivate(context.Context) error        { return n
 func (p *stubToolCardPlugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return req.ToolName == "web_preview"
 }
-func (p *stubToolCardPlugin) BuildToolCard(_ theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *stubToolCardPlugin) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
 	p.reqs = append(p.reqs, req)
 	ui.Box().Key("stub-card-"+req.CallID).Style(s.Height(24), s.Width(s.Fill))
 }
 func (p *stubToolCardPlugin) MatchDeliveryRow(stateplugins.DeliveryRowReq) bool { return false }
-func (p *stubToolCardPlugin) BuildDeliveryRow(theme.Palette, locales.Messages, stateplugins.DeliveryRowReq) {
+func (p *stubToolCardPlugin) BuildDeliveryRow(locales.Messages, stateplugins.DeliveryRowReq) {
 }
 
 func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
@@ -92,7 +92,9 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	// 1. 主窗渲染：Popout=false, WindowID="main", NewWebView 转发主窗工厂。
 	a.Overlays.RenderPane = nil
 	ttMain := ui.NewTester(func() {
-		newView(a, nil).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480, pal)
+		theme.With(pal, func() {
+			newView(a, nil).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480)
+		})
 	}, 600, 300)
 	ttMain.Frame()
 	assertCleanReactive(t, ttMain)
@@ -117,7 +119,9 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	a.Overlays.RenderPane = popPane
 	plug.reqs = nil
 	ttPop := ui.NewTester(func() {
-		newView(a, nil).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480, pal)
+		theme.With(pal, func() {
+			newView(a, nil).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480)
+		})
 	}, 600, 300)
 	ttPop.Frame()
 	assertCleanReactive(t, ttPop)

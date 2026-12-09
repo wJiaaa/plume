@@ -8,6 +8,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 // NativeScrollHorizontalOptions 配置横向原生滚动物理挂载行为。
@@ -30,7 +32,10 @@ func AttachNativeHorizontalPhysics(
 		sc.TrackScroll(st)
 	}
 	drv := mountScrollPhysics("hscroll", sc, st, true, opts.Reduced)
-	drv.reducedFn = opts.ReducedFn
+	themeReduced := theme.Reduced()
+	drv.reducedFn = func() bool {
+		return (opts.ReducedFn != nil && opts.ReducedFn()) || ui.Untrack(themeReduced)
+	}
 	claim := sharedScrollClaim(ui.Current())
 
 	sc.OnScroll(func(ev ui.ScrollEvent) bool {

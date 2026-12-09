@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 // hasExactText 报告画面上有没有哪段字正好是 str（Tester.HasText 按子串匹配）。
@@ -83,16 +84,16 @@ func TestSwapSameKeyOnlyEasesWidth(t *testing.T) {
 // TestRunningReadoutOpensAndClosesSmoothly 对齐旧 Readout：读数开合时宽度和透明度一起走 300ms，
 // 后面的读数被推过去而不是跳过去，收完卸掉。
 func TestRunningReadoutOpensAndClosesSmoothly(t *testing.T) {
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	_ = kit.PlumePalette(false, s.Hex("#339cff"), 0)
 	openSig := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
-		sep := anim.PlumeReadoutSeparator(p)
+		sep := anim.PlumeReadoutSeparator()
 		ui.Row().Style(s.Width(420), s.Height(24), s.Align(s.Center)).Children(func() {
 			ui.Text("HEAD").Style(s.FontSize(13), s.NoShrink(true))
-			anim.PlumeReadout(p, "rate", openSig, true, sep, false, func() {
+			anim.PlumeReadout("rate", openSig, true, sep, false, func() {
 				ui.Text("12.3 tok/s").Style(s.FontSize(13), s.NoShrink(true))
 			})
-			anim.PlumeReadout(p, "tail", true, true, sep, false, func() {
+			anim.PlumeReadout("tail", true, true, sep, false, func() {
 				ui.Text("TAIL").Style(s.FontSize(13), s.NoShrink(true))
 			})
 		})
@@ -130,8 +131,10 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 	sv := &state.SessionView{GroupExpanded: map[string]bool{"grp": true}}
 	members := []state.ToolGroupMember{{Call: waiting}, {Call: started}}
 	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-			chattools.BuildToolGroup(a, &chattools.Host{}, sv, "grp", members, true, p)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+				chattools.BuildToolGroup(a, &chattools.Host{}, sv, "grp", members, true)
+			})
 		})
 	}, 520, 240)
 	tt.Advance(400 * time.Millisecond)
@@ -206,8 +209,10 @@ func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		anim.ApplyPlumeThemeContextWithFont(p, "")
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
-			chattools.BuildToolGroup(a, &chattools.Host{}, view, "write-stream", members, true, p)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
+				chattools.BuildToolGroup(a, &chattools.Host{}, view, "write-stream", members, true)
+			})
 		})
 	}, 420, 60)
 	tt.SetScale(2)

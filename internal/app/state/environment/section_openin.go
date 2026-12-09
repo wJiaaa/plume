@@ -9,7 +9,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 const openTargetRevealID = "reveal"
@@ -17,8 +16,8 @@ const openTargetRevealID = "reveal"
 // BuildOpenInSection 构建「打开方式」分区快照：
 // 无论当前工作目录或目标列表是否为空，均保留分区元数据供右键「显示哪些内容」目录展示；
 // 当存在有效工作目录与打开目标时渲染分体行，左击立即打开目录，右击下拉箭头切换默认目标菜单。
-func BuildOpenInSection(p theme.Palette, m locales.Messages, st *State, host Host) SectionSnapshot {
-	_ = p
+func BuildOpenInSection(m locales.Messages, st *State, host Host) SectionSnapshot {
+
 	snap := SectionSnapshot{
 		ID:    SectionOpenIn,
 		Place: PlaceHead,
@@ -36,8 +35,8 @@ func BuildOpenInSection(p theme.Palette, m locales.Messages, st *State, host Hos
 	targetID := cur.ID
 
 	snap.HasContent = true
-	snap.Render = func(p theme.Palette) {
-		table.EnvironmentSplitRow(p, table.EnvironmentSplitRowSpec{
+	snap.Render = func() {
+		table.EnvironmentSplitRow(table.EnvironmentSplitRowSpec{
 			Key:        "env-open-in",
 			Icon:       iconSVG,
 			IconBitmap: iconBmp,

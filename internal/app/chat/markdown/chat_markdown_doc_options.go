@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/chat/filelink"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -20,6 +19,11 @@ import (
 // 但刻意不注册 CodeLink / LinkIcon / FileLink（避免把对话行内代码文件签画进普通 Markdown 文件里）。
 func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.Palette, docDir, docText string) {
 	c := ui.Current()
+	pal := theme.Reader()
+	curP := p
+	if theme.IsBound() {
+		curP = pal.Peek()
+	}
 	locale := ""
 	if c != nil {
 		locale = c.Locale()
@@ -31,11 +35,11 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	opts.CodeLink = nil
 	opts.LinkIcon = nil
 	opts.Preview = nil
-	opts.LinkTransition = linkHoverTransitionFor(p)
+	opts.LinkTransition = linkHoverTransitionFor(curP)
 	opts.CodeBlock = func(b *markdown.CodeBlockView) {
-		a.buildCodeBlock(b, p, 0, "", "")
+		a.buildCodeBlock(b, 0, "", "")
 	}
-	a.bindRichMarkdownOptions(opts, &state.MdOptionBinding{P: p, Ctx: c, Msgs: msgs, Opts: opts}, KindReply, false)
+	a.bindRichMarkdownOptions(opts, pal, docDir, "", "", false, 0, KindReply, false)
 	opts.OnLink = func(dest string) {
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.Overlays.ShiftHeld &&
@@ -109,10 +113,10 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	opts.Block = func(d *parser.Document, i int) bool {
 		switch d.Block(i).Kind {
 		case parser.Table:
-			a.buildMarkdownTable(d, i, opts, p, 0, docDir, "", "", opts.ImageRevision())
+			a.buildMarkdownTable(d, i, opts, 0, docDir, "", "", opts.ImageRevision())
 			return true
 		case parser.HTMLBlock:
-			if a.buildMarkdownDetails(d, i, opts, p, 0, "", "") {
+			if a.buildMarkdownDetails(d, i, opts, 0, "", "") {
 				return true
 			}
 			return a.buildMarkdownHTMLContainer(d, i, opts)

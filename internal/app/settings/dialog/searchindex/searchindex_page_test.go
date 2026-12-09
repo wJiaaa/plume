@@ -44,8 +44,8 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildWebSearchPage(p, st, host)
-		BuildWebSearchOverlays(p, st, host)
+		BuildWebSearchPage(st, host)
+		BuildWebSearchOverlays(st, host)
 	}, 900, 1100)
 
 	tester.Frame()
@@ -260,8 +260,8 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildIndexPage(p, st, host)
-		BuildIndexOverlays(p, st, host)
+		BuildIndexPage(st, host)
+		BuildIndexOverlays(st, host)
 	}, 920, 1180)
 
 	tester.Frame()
@@ -455,7 +455,7 @@ func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildIndexPage(p, st, host)
+		BuildIndexPage(st, host)
 	}, 920, 1080)
 
 	// 1. 首帧异步触发 LSP 探测，绝不阻塞 UI 主线程。

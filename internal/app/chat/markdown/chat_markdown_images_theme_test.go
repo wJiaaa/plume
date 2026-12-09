@@ -65,7 +65,7 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	// 1. 对话回复选项禁止远程图自动拉取，文档预览选项开启远程 HTTPS 拉取。
 	var replyOpts, docOpts uimd.Options
 	tt := ui.NewTester(func() {
-		v.configureMarkdownOptionsForSession(&replyOpts, p, t.TempDir(), "s1", 1, KindReply)
+		v.configureMarkdownOptionsForSession(&replyOpts, t.TempDir(), "s1", 1, KindReply)
 		v.configureDocumentMarkdownOptions(&docOpts, p, t.TempDir(), "")
 	}, 400, 200)
 	tt.Frame()

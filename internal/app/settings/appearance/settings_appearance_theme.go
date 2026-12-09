@@ -1,4 +1,4 @@
-// settings_appearance_theme.go 渲染外观页主题缩略图卡片、配色预设、自定义三色（强调色/背景/前景）、安全取色浮层与皮肤只读态。
+// settings_appearance_theme.go 渲染外观页独立浅/深色配色预设、自定义三色（强调色/背景/前景）、安全取色浮层与皮肤只读态。
 package appearance
 
 import (
@@ -6,7 +6,6 @@ import (
 	"math"
 	"runtime"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -46,12 +45,9 @@ type themeSectionGroupKey struct {
 	skinName string
 }
 
-func (a *view) buildThemeAndColorsSections(p theme.Palette, m locales.Messages) {
-	// 1. 主题缩略图卡片组（跟随系统 / 浅色 / 深色）。
-	ui.Dynamic(func() {
-		_ = a.appearanceRevision()
-		a.buildThemeSourceCards(p, m)
-	})
+func (a *view) buildThemeAndColorsSections(m locales.Messages) {
+	// 1. 主题缩略图卡片组（跟随系统 / 浅色 / 深色）：零重建，局部样式与画布响应主题/取色变化。
+	a.buildThemeSourceCards(m)
 
 	// 2. 当前浅色/深色主题独立配色卡片：仅在浅/深模式或皮肤切换时重建结构，
 	// 常规调色、拖滑块、输入字体均走局部信号，不打断焦点或拖拽态。
@@ -64,79 +60,14 @@ func (a *view) buildThemeAndColorsSections(p theme.Palette, m locales.Messages) 
 			skinName: skinName,
 		}
 	}, func(k themeSectionGroupKey) {
-		a.buildModeColorSection(p, m, k.darkMode, k.hasSkin, k.skinName)
+		a.buildModeColorSection(m, k.darkMode, k.hasSkin, k.skinName)
 	})
 }
 
-func (a *view) buildThemeSourceCards(p theme.Palette, m locales.Messages) {
-	_, skinBase, hasSkin := a.activeStudioSkinInfo(m)
-	darkMode := a.effectiveDarkMode()
-
-	selectedTheme := mygo.ThemeSource(a.Prefs.Theme)
-	if selectedTheme != mygo.ThemeLight && selectedTheme != mygo.ThemeDark {
-		selectedTheme = mygo.ThemeSystem
-	}
+func (a *view) readModeColors(r ui.Reader[theme.Palette], darkMode, hasSkin bool) (accentHex, bgHex, fgHex string) {
 	if hasSkin {
-		selectedTheme = mygo.ThemeLight
-		if skinBase == "dark" {
-			selectedTheme = mygo.ThemeDark
-		}
-	}
-
-	previewAccent := a.Prefs.ResolvedAccentColorFor(darkMode)
-	if hasSkin {
-		previewAccent = p.Accent
-	}
-
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(m.SettingsThemeTitle()).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.Padding(0, 2))
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-			themeLabels := kit.ThemeOptionLabels(m)
-			for i, src := range kit.ThemeSources {
-				source := src
-				label := themeLabels[i]
-				selected := selectedTheme == source
-				borderCol := p.Line
-				if selected {
-					borderCol = p.Ink
-				}
-				attrs := []s.Attr{
-					s.Grow(1), s.MinWidth(0),
-					s.Padding(6, 6, 8, 6), s.Radius(p.RCard), s.Background(p.Card),
-					s.BorderWidth(1), s.BorderColor(borderCol),
-				}
-				if hasSkin {
-					attrs = append(attrs, s.Opacity(0.75))
-				} else {
-					attrs = append(attrs, s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating))
-					if !selected {
-						attrs = append(attrs, s.Hover(s.BorderColor(p.InkFaint)))
-					}
-				}
-				card := ui.ButtonBase().Key("set-theme-card-" + string(source)).Style(attrs...).Disabled(hasSkin).Label(label)
-				card.Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
-						canvas := ui.Box().Style(s.Width(s.Fill), s.Height(74), s.Radius(p.RSM), s.Overflow(s.Clip))
-						canvas.Draw(func(painter *ui.Painter, r ui.Rect) {
-							drawThemePreviewMini(painter, r, source, previewAccent)
-						})
-						ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
-					})
-				})
-				if !hasSkin {
-					card.OnClick(func() {
-						a.setThemeSource(source)
-						a.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
-					})
-				}
-			}
-		})
-	})
-}
-
-func (a *view) readModeColors(p theme.Palette, darkMode, hasSkin bool) (accentHex, bgHex, fgHex string) {
-	if hasSkin {
-		return form.ColorToHex(p.Accent), form.ColorToHex(p.Shell), form.ColorToHex(p.Ink)
+		cur := r.Peek()
+		return form.ColorToHex(cur.Accent), form.ColorToHex(cur.Shell), form.ColorToHex(cur.Ink)
 	}
 	accentHex = a.Prefs.AccentHexFor(darkMode)
 	if darkMode {
@@ -145,7 +76,10 @@ func (a *view) readModeColors(p theme.Palette, darkMode, hasSkin bool) (accentHe
 	return accentHex, a.Prefs.LightBgHex(), a.Prefs.LightFgHex()
 }
 
-func (a *view) buildModeColorSection(p theme.Palette, m locales.Messages, darkMode, hasSkin bool, skinName string) {
+func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool, skinName string) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	groupTitle := m.SettingsAppearanceLightThemeGroup()
 	presets := lightAppearancePresets
 	if darkMode {
@@ -154,77 +88,78 @@ func (a *view) buildModeColorSection(p theme.Palette, m locales.Messages, darkMo
 	}
 	reduced := a.ReduceMotion()
 
-	kit.SettingsSectionBlock(groupTitle, p, func() {
+	kit.SettingsSectionBlock(groupTitle, func() {
 		presetTitle := m.SettingsAppearancePresetLabel()
 		if hasSkin {
 			presetTitle = m.SettingsAppearanceCurrentSkin()
 		}
-		kit.SettingsRow(presetTitle, "", p, func() {
+		kit.SettingsRow(presetTitle, "", func() {
 			if hasSkin {
-				ui.Text(skinName).Style(s.FontSize(12.5), s.TextColor(p.Ink))
+				ui.Text(skinName).Style(s.FontSize(12.5), s.TextColor(ink))
 				return
 			}
-			ui.Dynamic(func() {
-				_ = a.appearanceRevision()
-				accentHex, bgHex, fgHex := a.readModeColors(p, darkMode, false)
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					for _, preset := range presets {
-						pr := preset
-						active := accentHex == pr.accent && bgHex == pr.bg && fgHex == pr.fg
-						attrs := []s.Attr{
-							s.Width(24), s.Height(24), s.Radius(p.RSM),
-							s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-						}
-						if active {
-							attrs = append(attrs, s.BorderWidth(2), s.BorderColor(p.Ink))
-						}
-						dot := ui.ButtonBase().Key("color-preset-" + pr.id).Style(attrs...).Label(pr.label).Tooltip(pr.label)
-						dot.Children(func() {
-							ui.Box().Style(
-								s.Width(16), s.Height(16), s.Radius(p.RXS),
-								s.Background(pr.preview), s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(0.15)),
-							)
-						})
-						dot.OnClick(func() {
-							if darkMode {
-								a.Prefs.DarkAccentColor = pr.accent
-								a.Prefs.DarkBackground = pr.bg
-								a.Prefs.DarkForeground = pr.fg
-							} else {
-								a.Prefs.LightAccentColor = pr.accent
-								a.Prefs.LightBackground = pr.bg
-								a.Prefs.LightForeground = pr.fg
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				for _, preset := range presets {
+					pr := preset
+					dot := ui.ButtonBase().Key("color-preset-"+pr.id).Style(
+						s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
+						s.Dynamic(func() s.Attr {
+							_ = a.appearanceRevision()
+							cur := r.Get()
+							accentHex, bgHex, fgHex := a.readModeColors(r, darkMode, false)
+							if accentHex == pr.accent && bgHex == pr.bg && fgHex == pr.fg {
+								return s.Of(s.Radius(cur.RSM), s.BorderWidth(2), s.BorderColor(cur.Ink))
 							}
-							a.saveAndNotify()
-						})
-					}
-				})
+							return s.Of(s.Radius(cur.RSM), s.BorderWidth(0))
+						}),
+					).Label(pr.label).Tooltip(pr.label)
+					dot.Children(func() {
+						ui.Box().Style(
+							s.Width(16), s.Height(16), s.Background(pr.preview), s.BorderWidth(1),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Ink.Alpha(0.15)))
+							}),
+						)
+					})
+					dot.OnClick(func() {
+						if darkMode {
+							a.Prefs.DarkAccentColor = pr.accent
+							a.Prefs.DarkBackground = pr.bg
+							a.Prefs.DarkForeground = pr.fg
+						} else {
+							a.Prefs.LightAccentColor = pr.accent
+							a.Prefs.LightBackground = pr.bg
+							a.Prefs.LightForeground = pr.fg
+						}
+						a.saveAndNotify()
+					})
+				}
 			})
 		})
 
-		kit.SettingsRow(m.SettingsAccentTitle(), "", p, func() {
-			a.buildColorFieldWithPicker(p, "set-color-accent", m.SettingsAccentTitle(),
-				func() string { v, _, _ := a.readModeColors(p, darkMode, hasSkin); return v }, hasSkin,
+		kit.SettingsRow(m.SettingsAccentTitle(), "", func() {
+			a.buildColorFieldWithPicker("set-color-accent", m.SettingsAccentTitle(),
+				func() string { v, _, _ := a.readModeColors(r, darkMode, hasSkin); return v }, hasSkin,
 				func(hex string) { a.setModeColor(darkMode, 0, hex) })
 		})
-		kit.SettingsRow(m.SettingsAppearanceBackground(), "", p, func() {
-			a.buildColorFieldWithPicker(p, "set-color-bg", m.SettingsAppearanceBackground(),
-				func() string { _, v, _ := a.readModeColors(p, darkMode, hasSkin); return v }, hasSkin,
+		kit.SettingsRow(m.SettingsAppearanceBackground(), "", func() {
+			a.buildColorFieldWithPicker("set-color-bg", m.SettingsAppearanceBackground(),
+				func() string { _, v, _ := a.readModeColors(r, darkMode, hasSkin); return v }, hasSkin,
 				func(hex string) { a.setModeColor(darkMode, 1, hex) })
 		})
-		kit.SettingsRow(m.SettingsAppearanceForeground(), "", p, func() {
-			a.buildColorFieldWithPicker(p, "set-color-fg", m.SettingsAppearanceForeground(),
-				func() string { _, _, v := a.readModeColors(p, darkMode, hasSkin); return v }, hasSkin,
+		kit.SettingsRow(m.SettingsAppearanceForeground(), "", func() {
+			a.buildColorFieldWithPicker("set-color-fg", m.SettingsAppearanceForeground(),
+				func() string { _, _, v := a.readModeColors(r, darkMode, hasSkin); return v }, hasSkin,
 				func(hex string) { a.setModeColor(darkMode, 2, hex) })
 		})
 
-		a.buildUIFontRow(p, m, darkMode)
+		a.buildUIFontRow(m, darkMode)
 
-		kit.SettingsRow(m.SettingsContrastTitle(), m.SettingsContrastDetail(), p, func() {
+		kit.SettingsRow(m.SettingsContrastTitle(), m.SettingsContrastDetail(), func() {
 			contrastSig := watchAppearanceSignal(a, func() float64 { return a.Prefs.ContrastValueFor(darkMode) })
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 				if !hasSkin {
-					form.Slider(p, form.SliderSpec{
+					form.Slider(form.SliderSpec{
 						Key:   "set-contrast",
 						Label: m.SettingsContrastTitle(),
 						Value: contrastSig,
@@ -243,14 +178,14 @@ func (a *view) buildModeColorSection(p theme.Palette, m locales.Messages, darkMo
 				}
 				ui.Text(func() string {
 					return fmt.Sprintf("%d%%", int(math.Round(contrastSig.Get()*100)))
-				}).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.Width(34))
+				}).Style(s.FontSize(12), s.TextColor(inkMuted), s.FontFeatures("tnum"), s.Width(34))
 			})
 		})
 
 		if runtime.GOOS == "darwin" {
-			kit.SettingsRow(m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), p, func() {
+			kit.SettingsRow(m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), func() {
 				vibSig := watchAppearanceSignal(a, func() bool { return a.Prefs.VibrancyEnabled() })
-				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), vibSig, reduced, p, func(on bool) {
+				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), vibSig, reduced, func(on bool) {
 					if a.host.SetWindowVibrancy != nil {
 						a.host.SetWindowVibrancy(on)
 					}
@@ -291,10 +226,10 @@ func (a *view) colorPickerAnchorFor(key string) *ui.Element {
 	return h
 }
 
-func (a *view) buildColorFieldWithPicker(p theme.Palette, key, label string, readHex func() string, readOnly bool, onChange func(string)) {
+func (a *view) buildColorFieldWithPicker(key, label string, readHex func() string, readOnly bool, onChange func(string)) {
 	anchor := a.colorPickerAnchorFor(key)
 	hexSig := watchAppearanceSignal(a, readHex)
-	_, trigger := form.ColorField(p, form.ColorFieldSpec{
+	_, trigger := form.ColorField(form.ColorFieldSpec{
 		Key:      key,
 		Label:    label,
 		Value:    hexSig,
@@ -314,10 +249,10 @@ func (a *view) buildColorFieldWithPicker(p theme.Palette, key, label string, rea
 		return
 	}
 	openSig := watchAppearanceSignal(a, func() bool { return a.Settings.ColorPickerKey == key })
-	ui.Show(openSig, func() { a.renderColorPickerPopover(p, *anchor, key, label, hexSig, onChange) })
+	ui.Show(openSig, func() { a.renderColorPickerPopover(*anchor, key, label, hexSig, onChange) })
 }
 
-func (a *view) renderColorPickerPopover(p theme.Palette, anchor ui.Element, key, label string, hexSig *ui.Signal[string], onChange func(string)) {
+func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, hexSig *ui.Signal[string], onChange func(string)) {
 	parseColor := func(raw string) s.Color {
 		if norm, ok := form.CanonicalHex(raw); ok {
 			return s.Hex(norm)
@@ -325,12 +260,17 @@ func (a *view) renderColorPickerPopover(p theme.Palette, anchor ui.Element, key,
 		return s.Hex("#339CFF")
 	}
 	colSig := ui.NewSignal(parseColor(hexSig.Peek()))
+	firstSync := true
 	ui.Watch(hexSig.Get, func(nextHex, _ string) {
+		if firstSync {
+			firstSync = false
+			return
+		}
 		if nextCol := parseColor(nextHex); colSig.Peek() != nextCol {
 			colSig.Set(nextCol)
 		}
 	})
-	overlay.Popover(p, overlay.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key: "popover-" + key, Anchor: anchor,
 		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 		Width: 248, Surface: overlay.SurfacePanel, Role: ui.RoleDialog, Label: label,
@@ -353,44 +293,4 @@ func (a *view) renderColorPickerPopover(p theme.Palette, anchor ui.Element, key,
 			})
 		},
 	})
-}
-
-func drawThemePreviewMini(painter *ui.Painter, r ui.Rect, source mygo.ThemeSource, accent s.Color) {
-	type miniScheme struct {
-		shell, card, bar, line s.Color
-	}
-	light := miniScheme{shell: s.Hex("#f5f5f5"), card: s.Hex("#ffffff"), bar: s.Hex("#e2e2e2"), line: s.Hex("#d6d6d6")}
-	dark := miniScheme{shell: s.Hex("#2b2b2b"), card: s.Hex("#1d1d1d"), bar: s.Hex("#3a3a3a"), line: s.Hex("#454545")}
-
-	drawHalf := func(sc miniScheme) {
-		w, h := r.W, r.H
-		painter.Fill(r, sc.shell, 0)
-		painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: w * 0.33, H: h}, sc.bar, 0)
-		painter.Fill(ui.Rect{X: r.X + w*0.38, Y: r.Y + h*0.13, W: w * 0.54, H: h * 0.06}, sc.line, 2)
-		painter.Fill(ui.Rect{X: r.X + w*0.38, Y: r.Y + h*0.28, W: w * 0.54, H: h * 0.60}, sc.card, 4)
-		for _, bar := range [3]struct {
-			y, bw float32
-			c     s.Color
-		}{{0.38, 0.28, sc.line}, {0.50, 0.38, sc.line}, {0.63, 0.24, accent.Alpha(0.88)}} {
-			painter.Fill(ui.Rect{X: r.X + w*0.43, Y: r.Y + h*bar.y, W: w * bar.bw, H: h * 0.05}, bar.c, 2)
-		}
-	}
-
-	switch source {
-	case mygo.ThemeLight:
-		drawHalf(light)
-	case mygo.ThemeDark:
-		drawHalf(dark)
-	default:
-		drawHalf(dark)
-		var diag ui.Path
-		diag.MoveTo(r.X, r.Y)
-		diag.LineTo(r.X+r.W, r.Y)
-		diag.LineTo(r.X, r.Y+r.H)
-		diag.Close()
-		painter.ClipPath(&diag, func() {
-			drawHalf(light)
-		})
-		painter.Line(r.X+r.W, r.Y, r.X, r.Y+r.H, 0.75, light.line.Alpha(0.55))
-	}
 }

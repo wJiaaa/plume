@@ -79,7 +79,7 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(600), s.Height(60)).Children(func() {
-			BuildComposerWorkspaceBar(a, h, p)
+			BuildComposerWorkspaceBar(a, h)
 		})
 	}, 640, 80)
 	tester.SetLocale("zh-Hans")
@@ -114,11 +114,11 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 			_ = a.Signals.Watch(kit.DomainSidebar)
 			ui.Column().Style(s.Width(240)).Children(func() {
 				for idx, proj := range a.Projects {
-					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, p, ProjectStickyHooks{})
+					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, ProjectStickyHooks{})
 				}
 			})
 		})
-		BuildSidebarCarriedPill(a, p)
+		BuildSidebarCarriedPill(a)
 	}, 320, 200)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

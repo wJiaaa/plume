@@ -142,13 +142,13 @@ func TestPRVisualRenderParity(t *testing.T) {
 				if cfg.showSidebar {
 					sideW = 248
 					ui.Column().Style(s.Width(sideW), s.NoShrink(true), s.Height(s.Fill), s.Background(pal.WindowBg)).Children(func() {
-						p.BuildRailPageSidebar(pal, msg, stateplugins.PageSidebarReq{
+						p.BuildRailPageSidebar(msg, stateplugins.PageSidebarReq{
 							PageID: domain.RailPageID, Width: sideW, StickyBg: pal.WindowBg,
 						})
 					})
 				}
 				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
-					p.BuildRailPage(pal, msg, domain.RailPageID, cfg.w-sideW, cfg.h)
+					p.BuildRailPage(msg, domain.RailPageID, cfg.w-sideW, cfg.h)
 				})
 			})
 		})

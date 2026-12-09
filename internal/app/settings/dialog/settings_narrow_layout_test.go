@@ -117,7 +117,9 @@ func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSect
 	host := newNarrowSettingsHost()
 	tester := ui.NewTesterWith(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildSettingsOverlay(app, host, p)
+		theme.With(p, func() {
+			BuildSettingsOverlay(app, host)
+		})
 	}, float32(w), float32(h), ui.TesterOptions{Now: time.Now()})
 	tester.SetLocale(locale)
 	tester.Frame()

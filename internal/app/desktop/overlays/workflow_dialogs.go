@@ -19,7 +19,8 @@ import (
 )
 
 // buildRevertWithFilesDialog 渲染「撤回消息 / 编辑重发」时的文件变更预演与双按钮确认弹窗。
-func (a *view) buildRevertWithFilesDialog(p theme.Palette) {
+func (a *view) buildRevertWithFilesDialog() {
+	r := theme.Reader()
 	type revertKey struct {
 		open, checking, submitting, isEdit, allSafe, unrecorded bool
 		files, warns                                            int
@@ -36,16 +37,17 @@ func (a *view) buildRevertWithFilesDialog(p theme.Palette) {
 		if !rk.open || a.AgentRuntime.Workflow.RevertModal == nil {
 			return
 		}
-		a.renderRevertWithFilesDialog(p)
+		a.renderRevertWithFilesDialog(r)
 	})
 }
 
-func (a *view) renderRevertWithFilesDialog(p theme.Palette) {
+func (a *view) renderRevertWithFilesDialog(r ui.Reader[theme.Palette]) {
 	st := a.AgentRuntime.Workflow.RevertModal
 	if st == nil {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
+	initP := r.Peek()
+	m := locales.In(ui.Untrack(ui.Current().Locale))
 	title := m.RevertFilesTitle()
 	onlyChatLabel := m.RevertOnlyChatButton()
 	withFilesLabel := m.RevertWithFilesButton()
@@ -71,7 +73,7 @@ func (a *view) renderRevertWithFilesDialog(p theme.Palette) {
 		BlockClose:     st.Submitting,
 		Icon:           icons.TriangleAlert,
 		IconSize:       18,
-		IconColor:      p.Warning,
+		IconColor:      initP.Warning,
 		Title:          title,
 		Detail:         detail,
 		CancelKey:      "revert-files-cancel",
@@ -85,7 +87,7 @@ func (a *view) renderRevertWithFilesDialog(p theme.Palette) {
 			}
 		},
 		Body: func() {
-			buildRevertPlanBody(st.Checking, st.Plan, p, m)
+			buildRevertPlanBody(st.Checking, st.Plan, r)
 		},
 	}
 
@@ -126,43 +128,61 @@ func (a *view) renderRevertWithFilesDialog(p theme.Palette) {
 		}
 	}
 
-	kit.ConfirmDialog(p, spec)
+	kit.ConfirmDialog(spec)
 }
 
-func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, p theme.Palette, m locales.Messages) {
+func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader[theme.Palette]) {
 	if checking {
 		return
 	}
+	c := ui.Current()
 	if len(plan.Files) > 0 {
-		layout.NativeScroll(p, "revert-files-list", nil, layout.NativeScrollOptions{
+		layout.NativeScroll("revert-files-list", nil, layout.NativeScrollOptions{
+			ReducedFn:   theme.ReducedOf(r),
 			MaxHeight:   200,
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0)).Children(func() {
 				for idx, f := range plan.Files {
-					buildRevertPlanFileRow(idx, f, p)
+					buildRevertPlanFileRow(idx, f, r)
 				}
 			})
-		}).Style(s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft))
+		}).Style(
+			s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		)
 	}
 	if plan.Unrecorded || len(plan.Warnings) > 0 {
-		msg := m.RevertFilesUnrecordedHint()
-		if len(plan.Warnings) > 0 {
-			msg = strings.Join(plan.Warnings, "；")
-		}
 		ui.Row().Style(
-			s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Align(s.Center),
-			s.Radius(p.RBtn), s.Background(p.Warning.Alpha(0.10)),
-			s.BorderWidth(1), s.BorderColor(p.Warning.Alpha(0.30)),
+			s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(cur.Warning.Alpha(0.10)),
+					s.BorderColor(cur.Warning.Alpha(0.30)),
+				)
+			}),
 		).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(p.Warning), s.NoShrink(true))
-			ui.Text(msg).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
+			ui.Icon(icons.TriangleAlert).Style(
+				s.Width(13), s.Height(13), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+			)
+			ui.Text(func() string {
+				if len(plan.Warnings) > 0 {
+					return strings.Join(plan.Warnings, "；")
+				}
+				return locales.In(c.Locale()).RevertFilesUnrecordedHint()
+			}).Style(
+				s.FontSize(12), s.Grow(1), s.MinWidth(0),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
 		})
 	}
 }
 
-func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, p theme.Palette) {
+func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, r ui.Reader[theme.Palette]) {
 	slash := filepath.ToSlash(f.DisplayPath)
 	dir, name := "", slash
 	if cut := strings.LastIndex(slash, "/"); cut >= 0 {
@@ -173,40 +193,46 @@ func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, p theme.Palette) 
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(name).Style(
-				s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink),
+				s.FontSize(12.5), s.FontWeight(500),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				s.SingleLine(true), s.NoShrink(true),
 			)
 			if dir != "" {
 				ui.Text(dir).Style(
-					s.FontSize(11.5), s.TextColor(p.InkFaint),
+					s.FontSize(11.5),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 			} else {
 				ui.Spacer().Style(s.MinWidth(4))
 			}
-			diffstream.StatRow(p, f.Added, f.Removed, false)
+			diffstream.StatRow(f.Added, f.Removed, false)
 		})
 		if f.Problem != filechanges.ProblemNone && f.Reason != "" {
-			ui.Text(f.Reason).Style(s.FontSize(11.5), s.TextColor(p.Danger), s.LineHeight(1.35))
+			ui.Text(f.Reason).Style(
+				s.FontSize(11.5), s.LineHeight(1.35),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+			)
 		}
 	})
 }
 
 // buildDeliveryUndoConfirmDialog 渲染交付卡单文件或整轮原子撤销的二次确认弹窗。
-func (a *view) buildDeliveryUndoConfirmDialog(p theme.Palette) {
+func (a *view) buildDeliveryUndoConfirmDialog() {
 	req := a.AgentRuntime.Workflow.UndoConfirm
 	if req == nil {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
-	kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+	initP := theme.Reader().Peek()
+	m := locales.In(ui.Untrack(ui.Current().Locale))
+	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey:  "delivery-undo-backdrop",
 		DialogKey:    "delivery-undo-dialog",
 		Width:        420,
 		EstHeight:    180,
 		Icon:         icons.Undo,
 		IconSize:     18,
-		IconColor:    p.Danger,
+		IconColor:    initP.Danger,
 		Title:        req.Title,
 		Detail:       req.Detail,
 		CancelKey:    "delivery-undo-cancel",
@@ -224,6 +250,74 @@ func (a *view) buildDeliveryUndoConfirmDialog(p theme.Palette) {
 			a.Signals.Notify(kit.DomainOverlays)
 			if a.host.ExecuteDeliveryUndo != nil {
 				a.host.ExecuteDeliveryUndo()
+			}
+		},
+	})
+}
+
+func (a *view) buildRevertConfirmDialog() {
+	if a.Overlays.RevertConfirm == nil {
+		return
+	}
+	m := locales.In(ui.Untrack(ui.Current().Locale))
+	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
+		Title: m.RevertConfirmTitle(), Detail: m.RevertConfirmDetail(),
+		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: m.RevertConfirmButton(), ConfirmTone: kit.DialogToneDanger,
+		OnCancel: func() { a.Overlays.RevertConfirm = nil; a.ClearConfirmTarget(); a.Signals.Notify(kit.DomainOverlays) },
+		OnConfirm: func() {
+			a.ClearConfirmTarget()
+			a.Signals.Notify(kit.DomainOverlays)
+			if a.host.ConfirmRevertMessage != nil {
+				a.host.ConfirmRevertMessage()
+			}
+		},
+	})
+}
+
+// buildRetryConfirmDialog 对齐旧 Plume ResumeRow.tsx 的「重新生成这次回答？」确认框，避免误丢长回合工作。
+func (a *view) buildRetryConfirmDialog() {
+	if !a.Overlays.RetryConfirm {
+		return
+	}
+	m := locales.In(ui.Untrack(ui.Current().Locale))
+	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
+		Title: m.RetryConfirmTitle(), Detail: m.RetryConfirmDetail(),
+		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: m.RetryConfirmButton(), ConfirmTone: kit.DialogToneDanger,
+		OnCancel: func() { a.Overlays.RetryConfirm = false; a.ClearConfirmTarget(); a.Signals.Notify(kit.DomainOverlays) },
+		OnConfirm: func() {
+			targetSID := a.Overlays.TargetSessionID
+			a.Overlays.RetryConfirm = false
+			a.ClearConfirmTarget()
+			a.Signals.Notify(kit.DomainOverlays)
+			if targetSID != "" && a.host.RetryLastTurnFor != nil {
+				a.host.RetryLastTurnFor(targetSID)
+			} else if a.host.RetryLastTurn != nil {
+				a.host.RetryLastTurn()
+			}
+		},
+	})
+}
+
+func (a *view) buildArchivedClearDialog() {
+	if !a.Settings.ArchivedClearConfirm {
+		return
+	}
+	m := locales.In(ui.Untrack(ui.Current().Locale))
+	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		BackdropKey: "arch-clear-backdrop", DialogKey: "arch-clear-dialog", Width: 400, EstHeight: 168,
+		Title: m.ArchivedClearConfirmTitle(), Detail: m.ArchivedClearConfirmDetail(),
+		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: m.ArchivedClearConfirmButton(), ConfirmTone: kit.DialogToneDanger,
+		OnCancel: func() {
+			a.Settings.ArchivedClearConfirm = false
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+		},
+		OnConfirm: func() {
+			a.Settings.ArchivedClearConfirm = false
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+			if a.host.DeleteAllArchivedSessions != nil {
+				a.host.DeleteAllArchivedSessions()
 			}
 		},
 	})

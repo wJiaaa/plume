@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // PanelTabContributors 返回所有已启用的 PanelTabContributor（含内置与外部）。
@@ -101,8 +100,8 @@ func (r *Registry) InterceptClosePanelTab(tabID int, kind string, confirmClose f
 }
 
 // BuildPanelTabOverlays 渲染所有已启用 PanelTabCloseGuard 挂起的全局确认浮层（含内置与外部插件的后台标签关闭确认框）。
-func (r *Registry) BuildPanelTabOverlays(p theme.Palette, m locales.Messages) {
+func (r *Registry) BuildPanelTabOverlays(m locales.Messages) {
 	for _, guard := range collectMergedContributors[PanelTabCloseGuard](r, false) {
-		guard.BuildPanelTabOverlay(p, m)
+		guard.BuildPanelTabOverlay(m)
 	}
 }

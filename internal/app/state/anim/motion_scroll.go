@@ -64,8 +64,8 @@ func SetScrollGestureResolver(fn ScrollGestureResolver) func() {
 type OverlayScrollbarSpec = layout.OverlayScrollbarSpec
 
 // NativeScroll 构建带 macOS 原生滚动物理与独立统一 Overlay 滚动条的竖向滚动容器。
-func NativeScroll(p theme.Palette, key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
-	return layout.NativeScroll(p, key, st, opts, children)
+func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
+	return layout.NativeScroll(key, st, opts, children)
 }
 
 // AttachNativeHorizontalPhysics 为横向滚动容器挂载「触控板橡皮筋回弹 + 鼠标滚轮零回弹」物理，返回水平越界位移 Reader。
@@ -79,8 +79,8 @@ func NativeScrollHorizontal(key string, st *ui.ScrollState, opts NativeScrollHor
 }
 
 // AttachNativeListPhysics 为虚拟列表（ui.List）挂载纯 GPU 橡皮筋弹性回弹、平滑滚轮与独立 Overlay 滚动条。
-func AttachNativeListPhysics(p theme.Palette, key string, wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions) ui.Reader[float32] {
-	return layout.AttachNativeListPhysics(p, key, wrap, listEl, st, opts)
+func AttachNativeListPhysics(key string, wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions) ui.Reader[float32] {
+	return layout.AttachNativeListPhysics(key, wrap, listEl, st, opts)
 }
 
 // ProtectInnerScroll 为嵌在原生滚动容器内的可滚控件（如 TextAreaBase）声明滚动优先权。
@@ -89,13 +89,13 @@ func ProtectInnerScroll(el ui.Element) {
 }
 
 // OverlayScrollbar 独立绘制全端统一 Overlay 滚动条与滚动块。
-func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
-	layout.OverlayScrollbar(p, spec)
+func OverlayScrollbar(spec OverlayScrollbarSpec) {
+	layout.OverlayScrollbar(spec)
 }
 
 // PlumeScrollThumb 委托绘制统一竖向 Overlay 滚动滑块。
-func PlumeScrollThumb[V layout.Float32Value, H ui.BoolValue](p theme.Palette, key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
-	layout.VerticalScrollThumb(p, key, st, viewH, hostHovered, reduced)
+func PlumeScrollThumb[V layout.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
+	layout.VerticalScrollThumb(key, st, viewH, hostHovered, reduced)
 }
 
 // PlumeEdgeFadeGradient 透传 layout.EdgeFadeGradient。
@@ -123,14 +123,19 @@ func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) S
 
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
 func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
-	layout.VerticalEdgeFade(key, bg, fadeH, showTop, showBottom, reduced)
+	layout.VerticalEdgeFadeDynamic(key, func() s.Color { return bg }, fadeH, showTop, showBottom, reducedReader(reduced))
+}
+
+// PaintVerticalEdgeFadeDynamic 在可滚动容器上下边界绘制响应主题色与减弱动效的纯 GPU 渐隐条。
+func PaintVerticalEdgeFadeDynamic[T, B ui.BoolValue](key string, bg func() s.Color, fadeH float32, showTop T, showBottom B, reducedFn func() bool) {
+	layout.VerticalEdgeFadeDynamic(key, bg, fadeH, showTop, showBottom, reducedFn)
 }
 
 // PlumeHeldKey 对齐旧 Plume useHeldKey：短语变化后至少保持 hold（650ms）再切，避免连续快工具引起运行行/组标题频闪。
 // 返回响应式 Reader[string]，在组件卸载时自动取消挂起定时器。
 func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool) ui.Reader[string] {
 	readCurrent, staticCurrent, isStatic := stringValueReader(current)
-	if isStatic || hold <= 0 || reduced {
+	if isStatic || hold <= 0 {
 		if isStatic {
 			return ui.NewSignal(staticCurrent)
 		}
@@ -153,7 +158,7 @@ func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool)
 	ui.Watch(readCurrent, func(next, _ string) {
 		now := c.Now()
 		cur := shown.Peek()
-		if cur == "" || next == "" {
+		if reduced || theme.Peek().Reduced || cur == "" || next == "" {
 			stopTimer()
 			pending = ""
 			since = now
@@ -188,7 +193,7 @@ func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool)
 // PlumeCountUp 对齐旧 Plume useCountUp：驱动 token 数单调缓走（520ms）与 tok/s 双向缓走（240ms）。
 func PlumeCountUp[V layout.Float32Value](target V, dur time.Duration, bidirectional, reduced bool) ui.Reader[float32] {
 	readTarget, staticTarget, isStatic := float32ValueReader(target)
-	if isStatic || reduced || dur <= 0 {
+	if isStatic || dur <= 0 {
 		if isStatic {
 			return ui.NewSignal(staticTarget)
 		}
@@ -204,5 +209,5 @@ func PlumeCountUp[V layout.Float32Value](target V, dur time.Duration, bidirectio
 			high = v
 		}
 		return v
-	}, ui.Animation{Duration: dur, Ease: EasePlumeOut, NonMotion: true}, func() bool { return false })
+	}, ui.Animation{Duration: dur, Ease: EasePlumeOut, NonMotion: true}, reducedReader(reduced))
 }

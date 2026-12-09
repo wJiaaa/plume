@@ -79,15 +79,17 @@ type view struct {
 }
 
 // BuildRail 渲染兼容竖条活动栏配额指示与检索槽位（供独立测试与插件槽位验证使用）。
-func BuildRail(a *state.App, h *Host, p theme.Palette, topSpacerH float32) {
-	(&view{App: a, host: h.orEmpty()}).buildRail(p, topSpacerH)
+func BuildRail(a *state.App, h *Host, topSpacerH float32) {
+	(&view{App: a, host: h.orEmpty()}).buildRail(topSpacerH)
 }
 
 // buildRail 渲染轻量兼容竖条容器（底部挂接配额环与搜索入口，供独立槽位验证测试使用）。
-func (a *view) buildRail(p theme.Palette, topSpacerH float32) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildRail(topSpacerH float32) {
+	c := ui.Current()
+	r := theme.Reader()
 	ui.Column().Key("app-rail").Style(
-		s.Width(48), s.Height(s.Fill), s.NoShrink(true), s.Background(p.WindowBg),
+		s.Width(48), s.Height(s.Fill), s.NoShrink(true),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.WindowBg })),
 	).Children(func() {
 		if topSpacerH > 0 {
 			ui.Box().Style(s.Height(topSpacerH), s.NoShrink(true))
@@ -96,27 +98,25 @@ func (a *view) buildRail(p theme.Palette, topSpacerH float32) {
 		ui.Column().Key("rail-bottom").Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Padding(6, 0, 8, 0), s.Gap(6),
 		).Children(func() {
-			railmeters.BuildRailMeters(a.App, a.host.metersHost(), p)
-			ui.Dynamic(func() {
-				_ = a.Signals.Watch(kit.DomainOverlays)
-				kit.IconButton(p, kit.IconButtonSpec{
-					Key: "rail-search", Icon: icons.Search, Label: m.RailSearch(),
-					Size: 32, IconSize: 17, Radius: p.RBtn, Tone: kit.IconToneMuted,
-					Active: a.Overlays.CmdKOpen,
-					OnClick: func() {
-						if a.host.ToggleCmdK != nil {
-							a.host.ToggleCmdK()
-						}
-					},
-				})
+			railmeters.BuildRailMeters(a.App, a.host.metersHost())
+			kit.IconButton(kit.IconButtonSpec{
+				Key: "rail-search", Icon: icons.Search,
+				LabelFunc: func() string { return locales.In(c.Locale()).RailSearch() },
+				Size:      32, IconSize: 17, Radius: r.Peek().RBtn, Tone: kit.IconToneMuted,
+				ActiveFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.CmdKOpen },
+				OnClick: func() {
+					if a.host.ToggleCmdK != nil {
+						a.host.ToggleCmdK()
+					}
+				},
 			})
 		})
 	})
 }
 
 // BuildRailMeterPopover 渲染环形配额指示器的悬停详情浮层（顶栏模式向下右对齐，兼容竖条模式向右弹出）。
-func BuildRailMeterPopover(a *state.App, h *Host, p theme.Palette) {
-	railmeters.BuildPopover(a, h.metersHost(), p)
+func BuildRailMeterPopover(a *state.App, h *Host) {
+	railmeters.BuildPopover(a, h.metersHost())
 }
 
 // TopRightMetersReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
@@ -125,18 +125,18 @@ func TopRightMetersReservedWidth(a *state.App, winW float32, withSeparator bool)
 }
 
 // BuildTopRightMeters 在 macOS 顶栏右上角（右侧面板切换钮左侧）浮动渲染紧凑用量环组与溢出 `···` 按钮。
-func BuildTopRightMeters(a *state.App, h *Host, p theme.Palette, topBarH, right, winW float32, withSeparator bool) {
-	railmeters.BuildTopRight(a, h.metersHost(), p, topBarH, right, winW, withSeparator)
+func BuildTopRightMeters(a *state.App, h *Host, topBarH, right, winW float32, withSeparator bool) {
+	railmeters.BuildTopRight(a, h.metersHost(), topBarH, right, winW, withSeparator)
 }
 
 // BuildTopRightMetersInline 在 Windows/Linux 顶带右侧内联渲染紧凑用量环组。
-func BuildTopRightMetersInline(a *state.App, h *Host, p theme.Palette, winW float32, withSeparator bool) {
-	railmeters.BuildTopRightInline(a, h.metersHost(), p, winW, withSeparator)
+func BuildTopRightMetersInline(a *state.App, h *Host, winW float32, withSeparator bool) {
+	railmeters.BuildTopRightInline(a, h.metersHost(), winW, withSeparator)
 }
 
 // BuildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
-func BuildSessionTreeNodes(a *state.App, h *Host, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionTreeNodes(keyPrefix, projectID, nodes, rootIDs, draggable, now, p)
+func BuildSessionTreeNodes(a *state.App, h *Host, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionTreeNodes(keyPrefix, projectID, nodes, rootIDs, draggable, now)
 }
 
 // SidebarLiveLayout 描述左侧常驻侧栏的响应式几何源，拖拽调宽与开合滑行期间零重建更新样式。
@@ -147,8 +147,8 @@ type SidebarLiveLayout struct {
 }
 
 // BuildSidebar 渲染外置于主舞台左方的无框极简常驻侧栏。
-func BuildSidebar(a *state.App, h *Host, p theme.Palette, sidebarW, openProgress, topSpacerH float32) {
-	BuildSidebarLive(a, h, p, SidebarLiveLayout{
+func BuildSidebar(a *state.App, h *Host, sidebarW, openProgress, topSpacerH float32) {
+	BuildSidebarLive(a, h, SidebarLiveLayout{
 		SidebarW:     func() float32 { return sidebarW },
 		OpenProgress: func() float32 { return openProgress },
 		TopSpacerH:   topSpacerH,
@@ -156,18 +156,18 @@ func BuildSidebar(a *state.App, h *Host, p theme.Palette, sidebarW, openProgress
 }
 
 // BuildSidebarLive 按响应式几何源渲染左侧常驻侧栏，消除拖拽改宽与开关滑行中的整树重建。
-func BuildSidebarLive(a *state.App, h *Host, p theme.Palette, live SidebarLiveLayout) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarLive(p, live)
+func BuildSidebarLive(a *state.App, h *Host, live SidebarLiveLayout) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarLive(live)
 }
 
 // BuildSidebarDrawer 在窄窗口下把侧栏渲染为覆盖正文的浮层抽屉。
-func BuildSidebarDrawer(a *state.App, h *Host, p theme.Palette, topInset float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarDrawer(p, topInset)
+func BuildSidebarDrawer(a *state.App, h *Host, topInset float32) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarDrawer(topInset)
 }
 
 // BuildSidebarShortcutsPicker 渲染紧贴侧栏右缘滑出的「自定义侧栏」快捷功能管理浮层与更多菜单。
-func BuildSidebarShortcutsPicker(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarShortcutsPicker(p)
+func BuildSidebarShortcutsPicker(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarShortcutsPicker()
 }
 
 // BuildSidebarResizer 渲染侧栏右缘拖拽调宽热区，通过可选信号回写当前宽度与拖动状态。
@@ -176,23 +176,23 @@ func BuildSidebarResizer(a *state.App, winW, sidebarW, maxSidebarW, openProgress
 }
 
 // BuildTopToolbar 渲染 macOS 红绿灯右侧浮动顶栏导航控制区。
-func BuildTopToolbar(a *state.App, h *Host, p theme.Palette, left, topBarH float32) {
-	(&view{App: a, host: h.orEmpty()}).buildTopToolbar(p, left, topBarH)
+func BuildTopToolbar(a *state.App, h *Host, left, topBarH float32) {
+	(&view{App: a, host: h.orEmpty()}).buildTopToolbar(left, topBarH)
 }
 
 // BuildTopToolbarForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的 macOS 浮动顶栏导航控制区。
-func BuildTopToolbarForPage(a *state.App, h *Host, p theme.Palette, left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
-	(&view{App: a, host: h.orEmpty()}).buildTopToolbarForPage(p, left, topBarH, showSidebarToggle, pageToolbar)
+func BuildTopToolbarForPage(a *state.App, h *Host, left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
+	(&view{App: a, host: h.orEmpty()}).buildTopToolbarForPage(left, topBarH, showSidebarToggle, pageToolbar)
 }
 
 // BuildTopToolbarControls 渲染跨平台顶带左端并排的侧栏/历史/搜索导航控制区。
-func BuildTopToolbarControls(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildTopToolbarControls(p)
+func BuildTopToolbarControls(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildTopToolbarControls()
 }
 
 // BuildTopToolbarControlsForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的顶栏导航控制区。
-func BuildTopToolbarControlsForPage(a *state.App, h *Host, p theme.Palette, showSidebarToggle bool, pageToolbar func()) {
-	(&view{App: a, host: h.orEmpty()}).buildTopToolbarControlsForPage(p, showSidebarToggle, pageToolbar)
+func BuildTopToolbarControlsForPage(a *state.App, h *Host, showSidebarToggle bool, pageToolbar func()) {
+	(&view{App: a, host: h.orEmpty()}).buildTopToolbarControlsForPage(showSidebarToggle, pageToolbar)
 }
 
 // SidebarWidthFor 给出当前窗口宽度下侧栏实际显示的宽度与拖拽上限。
@@ -211,19 +211,15 @@ func (a *view) sidebarWidthFor(windowWidth float32) (width, maxWidth float32) {
 
 func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
 	c := ui.Current()
-	m := locales.In(c.Locale())
 	liveWinW := func() float32 {
 		if w := c.Size().Get().Width; w > 0 {
 			return w
 		}
 		return winW
 	}
-	commit := func() {
-		a.SavePreferences()
-		a.Signals.Notify(kit.DomainLayout)
-	}
+	commit := func() { a.SavePreferences(); a.Signals.Notify(kit.DomainLayout) }
 	return kit.BuildEdgeResizer(&a.SidebarResizer, kit.EdgeResizerSpec{
-		Key: "sidebar-resizer", Label: m.SidebarResizeLabel(),
+		Key:     "sidebar-resizer",
 		Enabled: a.SidebarOpen && openProgress >= 0.99, TopInset: topInset,
 		CurWidth: sidebarW, MinWidth: kit.SidebarMinWidth, MaxWidth: maxSidebarW, DefaultWidth: kit.SidebarDefaultWidth,
 		Width: widthSig, PrefWidth: &a.Prefs.SidebarWidth, Active: activeSig,
@@ -235,7 +231,7 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		LeftX:     func(w float32) float32 { return w - 3 },
 		Recompute: func() float32 { w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW)); return w },
 		OnReset:   commit, OnCommit: commit,
-	})
+	}).Label(func() string { return locales.In(c.Locale()).SidebarResizeLabel() })
 }
 
 // activePageSidebar 返回当前激活独立页对应的自定义左侧栏贡献者（扩展中心或默认对话态返回 nil）。
@@ -250,23 +246,23 @@ func (a *view) activePageSidebar(m locales.Messages) (state.RailPageSidebarContr
 	return nil, ""
 }
 
-func (a *view) buildTopToolbar(p theme.Palette, left, topBarH float32) {
-	a.buildTopToolbarForPage(p, left, topBarH, true, nil)
+func (a *view) buildTopToolbar(left, topBarH float32) {
+	a.buildTopToolbarForPage(left, topBarH, true, nil)
 }
 
-func (a *view) buildTopToolbarForPage(p theme.Palette, left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
+func (a *view) buildTopToolbarForPage(left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
 	ui.Row().Key("top-toolbar").Style(
-		s.Position(s.Absolute), s.Left(left), s.Top((topBarH-28)/2), s.Height(28), s.ZIndex(30),
-		s.Align(s.Center), s.Gap(2),
-	).Children(func() { a.buildTopToolbarControlsForPage(p, showSidebarToggle, pageToolbar) })
+		s.Position(s.Absolute), s.Left(left), s.Top((topBarH-28)/2), s.Height(28), s.ZIndex(30), s.Align(s.Center), s.Gap(2),
+	).Children(func() { a.buildTopToolbarControlsForPage(showSidebarToggle, pageToolbar) })
 }
 
-func (a *view) buildTopToolbarControls(p theme.Palette) {
-	a.buildTopToolbarControlsForPage(p, true, nil)
+func (a *view) buildTopToolbarControls() {
+	a.buildTopToolbarControlsForPage(true, nil)
 }
 
-func (a *view) buildTopToolbarControlsForPage(p theme.Palette, showSidebarToggle bool, pageToolbar func()) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolbar func()) {
+	c := ui.Current()
+	r := theme.Reader()
 	stepNav := func(delta int) {
 		a.LeavePluginRailPage()
 		a.AgentRuntime.LeaveExtensions()
@@ -277,33 +273,45 @@ func (a *view) buildTopToolbarControlsForPage(p theme.Palette, showSidebarToggle
 		a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
 	}
 	if showSidebarToggle {
-		a.buildSidebarToggleButton(p)
+		a.buildSidebarToggleButton(r)
 	}
-	ui.DynamicOn(func() [2]bool {
-		_ = a.Signals.Watch(kit.DomainSidebar)
-		_ = a.Signals.Watch(kit.DomainLayout)
-		return [2]bool{sidebarsess.CanStepHistory(a.App, -1), sidebarsess.CanStepHistory(a.App, 1)}
-	}, func(can [2]bool) {
-		a.toolbarIconButton("nav-back", m.ToolbarBack(), m.ToolbarBack(), icons.ArrowLeft, !can[0], false, p, func() { stepNav(-1) })
-		a.toolbarIconButton("nav-forward", m.ToolbarForward(), m.ToolbarForward(), icons.ArrowRight, !can[1], false, p, func() { stepNav(1) })
+	canStep := func(delta int) func() bool {
+		return func() bool {
+			_ = a.Signals.Watch(kit.DomainSidebar)
+			_ = a.Signals.Watch(kit.DomainLayout)
+			return !sidebarsess.CanStepHistory(a.App, delta)
+		}
+	}
+	kit.IconButton(kit.IconButtonSpec{
+		Key: "nav-back", Icon: icons.ArrowLeft,
+		LabelFunc: func() string { return locales.In(c.Locale()).ToolbarBack() }, TooltipFunc: func() string { return locales.In(c.Locale()).ToolbarBack() },
+		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
+		DisabledFunc: canStep(-1), OnClick: func() { stepNav(-1) },
 	})
-	ui.DynamicOn(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.CmdKOpen
-	}, func(open bool) {
-		a.toolbarIconButton("top-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, false, open, p, func() {
+	kit.IconButton(kit.IconButtonSpec{
+		Key: "nav-forward", Icon: icons.ArrowRight,
+		LabelFunc: func() string { return locales.In(c.Locale()).ToolbarForward() }, TooltipFunc: func() string { return locales.In(c.Locale()).ToolbarForward() },
+		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
+		DisabledFunc: canStep(1), OnClick: func() { stepNav(1) },
+	})
+	kit.IconButton(kit.IconButtonSpec{
+		Key: "top-search", Icon: icons.Search,
+		LabelFunc: func() string { return locales.In(c.Locale()).RailSearch() }, TooltipFunc: func() string { return locales.In(c.Locale()).RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
+		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
+		ActiveFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.CmdKOpen },
+		OnClick: func() {
 			if a.host.ToggleCmdK != nil {
 				a.host.ToggleCmdK()
 			}
-		})
+		},
 	})
 	if pageToolbar != nil {
 		ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Padding(0, 0, 0, 4), s.Align(s.Center), s.Gap(4)).Children(pageToolbar)
 	}
 }
 
-func (a *view) buildSidebarToggleButton(p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
+func (a *view) buildSidebarToggleButton(r ui.Reader[theme.Palette]) {
+	c := ui.Current()
 	openFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainLayout)
@@ -311,21 +319,14 @@ func (a *view) buildSidebarToggleButton(p theme.Palette) {
 	}
 	labelFn := func() string {
 		if openFn() {
-			return m.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
+			return locales.In(c.Locale()).ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
 		}
-		return m.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
+		return locales.In(c.Locale()).ToolbarExpandSidebar(kit.ShortcutLabel("B"))
 	}
-	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, a.ReduceMotion() || p.Reduced, p, func() {
+	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, a.ReduceMotion() || r.Peek().Reduced, func() {
 		if a.host.ToggleSidebarClean != nil {
 			a.host.ToggleSidebarClean()
 		}
-	})
-}
-
-func (a *view) toolbarIconButton(key, label, tip string, icon *ui.SVG, disabled, active bool, p theme.Palette, onClick func()) {
-	kit.IconButton(p, kit.IconButtonSpec{
-		Key: key, Icon: icon, Label: label, Tooltip: tip, TooltipPlacement: kit.TooltipBottom,
-		Size: 28, IconSize: 15, Radius: p.RBtn, Disabled: disabled, Active: active, OnClick: onClick,
 	})
 }
 

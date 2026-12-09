@@ -69,10 +69,15 @@ var (
 
 // DrawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
 // + 核心微胀（0.58→0.62）+ accent ↔ violet 色相流动。
-func DrawPlumeBreathe(size float32, accent, violet s.Color, reduced bool) {
-	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) {
+func DrawPlumeBreathe[AC, VC ColorValue](size float32, accentVal AC, violetVal VC, reduced bool) {
+	readAccent, _, _ := colorValueReader(accentVal)
+	readViolet, _, _ := colorValueReader(violetVal)
+	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
+	theme.RepaintOnTheme(box)
+	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		if reduced {
+		accent, violet := ui.Untrack(readAccent), ui.Untrack(readViolet)
+		if reduced || theme.Peek().Reduced {
 			coreR := size * 0.29
 			painter.Fill(ui.Rect{X: cx - coreR, Y: cy - coreR, W: coreR * 2, H: coreR * 2}, accent, coreR)
 			return
@@ -141,11 +146,9 @@ func plumeGlideBandParams(spanW, h, phase float32) (tile, half, center float32, 
 }
 
 // PlumeGlideText 画扫光文字（见 PlumeGlideShader），支持静态或响应式文本、缩窄裁切并与相邻 ui.Text 垂直居中对齐。
-func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol s.Color, reduced bool) {
-	if reduced {
-		ui.Text(text).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(baseCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-		return
-	}
+func PlumeGlideText[T ui.StringValue, BC, LC ColorValue](text T, fontSize float32, baseColVal BC, litColVal LC, reduced bool) {
+	readBase, _, _ := colorValueReader(baseColVal)
+	readLit, _, _ := colorValueReader(litColVal)
 	readText, staticText, isStatic := stringValueReader(text)
 	textStyle := s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
 	c := ui.Current()
@@ -171,6 +174,7 @@ func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol 
 	}
 
 	box := ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Role(ui.RoleText).Label(text)
+	theme.RepaintOnTheme(box)
 	if isStatic {
 		box.Style(s.Width(boxWFor(initW)), s.Height(initH))
 	} else {
@@ -189,7 +193,7 @@ func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol 
 
 	gc := &textGlyphRunCache{}
 	values := PlumeGlideShader.NewValues()
-	var cachedLayout = c.ShapeText(initStr, textStyle, 0)
+	cachedLayout := c.ShapeText(initStr, textStyle, 0)
 	cachedStr := initStr
 	cachedFont := ""
 	if th := ui.Untrack(c.Theme); th != nil {
@@ -201,6 +205,7 @@ func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol 
 		if str == "" || r.W <= 0 {
 			return
 		}
+		baseCol, litCol := ui.Untrack(readBase), ui.Untrack(readLit)
 		font := ""
 		if th := painter.Theme(); th != nil {
 			font = th.Font
@@ -210,9 +215,13 @@ func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol 
 			cachedStr, cachedFont = str, font
 		}
 		textW, textH := cachedLayout.Width, cachedLayout.Height
+		drawY := r.Y + (r.H-textH)/2
+		if reduced || theme.Peek().Reduced {
+			painter.Text(cachedLayout, r.X, drawY, baseCol)
+			return
+		}
 		painter.AnimationFrameRate(DecorativeFrameRate)
 		phase := plumeGlidePhase(painter.Now())
-		drawY := r.Y + (r.H-textH)/2
 		spanW := max(float32(1), min(r.W, textW))
 		tile, half, center, hits := plumeGlideBandParams(spanW, max(textH, 1), phase)
 		if !hits {
@@ -252,8 +261,10 @@ func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol 
 }
 
 // DrawThinkingOrbForMood 使用完整移植的 thinking-orbs@0.3.2 引擎画 9 种 Mood 的纯单色思考球。
-func DrawThinkingOrbForMood(size float32, mood string, p theme.Palette, reduced bool) {
+func DrawThinkingOrbForMood(size float32, mood string, reduced bool) {
+	pal := theme.Reader()
 	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
+	theme.RepaintOn(box, pal)
 	origin := ui.Current().Now()
 	scratch := &thinking.RenderScratch{}
 	resolved := thinking.ResolvePreset(mood, float64(size))
@@ -262,14 +273,15 @@ func DrawThinkingOrbForMood(size float32, mood string, p theme.Palette, reduced 
 		if orbSize <= 0 {
 			return
 		}
+		cur := pal.Peek()
 		t := thinking.StaticSeconds
-		if !reduced {
+		if !reduced && !cur.Reduced {
 			painter.AnimationFrameRate(thinking.FrameRate)
 			elapsed := max(0.0, painter.Now().Sub(origin).Seconds())
 			t = elapsed * resolved.Speed()
 		}
 		frame := thinking.BuildFrameInto(&resolved, orbSize, t, scratch)
-		thinking.PaintFrameWithScratch(painter, r, frame, p.DarkMix, scratch)
+		thinking.PaintFrameWithScratch(painter, r, frame, cur.DarkMix, scratch)
 	})
 }
 
@@ -310,18 +322,18 @@ func paintActionSpinner(painter *ui.Painter, r ui.Rect, col s.Color, reduced boo
 
 // DrawStatusSpinner 对齐原版 Plume StatusSpinner：6 段等分圆头等亮度虚线环，1100ms 匀速旋转；
 // reduced 时切为 0.5 透明度实线圆。GPU 走纯 SDF 着色器，软件后端走原生矢量描边。
-func DrawStatusSpinner(size float32, col s.Color, reduced bool) {
+func DrawStatusSpinner[C ColorValue](size float32, colVal C, reduced bool) {
+	readCol, _, _ := colorValueReader(colVal)
 	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
-	var values *shader.Values
-	if !reduced {
-		values = spinnerRingShader.NewValues()
-	}
+	theme.RepaintOnTheme(box)
+	values := spinnerRingShader.NewValues()
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
+		col := ui.Untrack(readCol)
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		boxSize := min(r.W, r.H)
 		strokeW := max(float32(1.2), boxSize*(2.0/24.0))
 		rad := max(float32(1), boxSize*(10.0/24.0))
-		if reduced {
+		if reduced || theme.Peek().Reduced {
 			trackRect := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
 			painter.Border(trackRect, col.Alpha(0.5), strokeW, rad)
 			return

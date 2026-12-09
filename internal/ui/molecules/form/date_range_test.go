@@ -28,10 +28,9 @@ func TestParseDateRangeAndPickerPresets(t *testing.T) {
 		startVal := ui.NewSignal("")
 		endVal := ui.NewSignal("")
 		onChangeCount := 0
-		p := theme.Compute(dark, theme.AccentBlue, 0.6)
 		tester := ui.NewTesterWith(func() {
 			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12)).Children(func() {
-				DateRangePicker(p, DateRangeSpec{
+				DateRangePicker(DateRangeSpec{
 					Key:        "dr-test",
 					Start:      startVal,
 					End:        endVal,
@@ -77,7 +76,7 @@ func TestDateRangePickerCalendarSelectionAndEscape(t *testing.T) {
 
 	tester := ui.NewTesterWith(func() {
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
-			DateRangePicker(p, DateRangeSpec{
+			DateRangePicker(DateRangeSpec{
 				Key:        "dr-cal",
 				Start:      startVal,
 				End:        endVal,

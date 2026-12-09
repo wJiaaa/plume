@@ -19,14 +19,29 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], p theme.Palette, m locales.Messages) {
+// fileListItem 是无指针的文件树列表值项：仅携带稳定路径键与展示元信息，
+// 防止后台目录刷新替换 *state.FileTreeNode 指针时触发 ui.List 重建正在重命名或拖拽的行。
+type fileListItem struct {
+	Key    string
+	Kind   flatFileRowKind
+	Depth  int
+	IsRoot bool
+	Path   string
+	Name   string
+	IsDir  bool
+	Text   string
+}
+
+func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], m locales.Messages) {
 	c := ui.Current()
-	reduced := a.ReduceMotion()
+	pal := theme.Reader()
+	reducedFn := func() bool { return a.ReduceMotion() || pal.Get().Reduced }
 	rowEls := map[string]ui.Element{}
 
-	rowsMemo := ui.NewMemoFunc(func() []FlatFileRow {
+	itemsMemo := ui.NewMemoFunc(func() []fileListItem {
 		_ = panelRev.Get()
-		rows, needLoad := collectFlatTreeRows(st, m, false)
+		curM := locales.In(c.Locale())
+		rows, needLoad := collectFlatTreeRows(st, curM, false)
 		if len(needLoad) > 0 {
 			c.Post(func() {
 				for _, dir := range needLoad {
@@ -36,60 +51,89 @@ func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState
 				}
 			})
 		}
-		return rows
+		items := make([]fileListItem, 0, len(rows))
+		for _, r := range rows {
+			item := fileListItem{
+				Key:    r.Key,
+				Kind:   r.Kind,
+				Depth:  r.Depth,
+				IsRoot: r.IsRoot,
+				Text:   r.Text,
+			}
+			if r.Node != nil {
+				item.Path = r.Node.Path
+				item.Name = r.Node.Name
+				item.IsDir = r.Node.IsDir
+			}
+			items = append(items, item)
+		}
+		return items
 	}, slices.Equal)
-	rowsPeek := func() []FlatFileRow { return rowsMemo.Peek() }
+	rowsLive := func() []FlatFileRow {
+		rows, _ := collectFlatTreeRows(st, locales.In(c.Locale()), false)
+		return rows
+	}
 
 	scrollSt := kit.EnsureScroll(&st.TreeScroll)
 	treeWrap := ui.Box().Key(fmt.Sprintf("files-tree-wrap-%d", tab.Id)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
 	)
 	treeWrap.Children(func() {
-		listEl := ui.List(rowsMemo, func(r FlatFileRow) string { return r.Key }, func(r FlatFileRow, _ ui.ListRow) {
+		listEl := ui.List(itemsMemo, func(r fileListItem) string { return r.Key }, func(r fileListItem, _ ui.ListRow) {
 			switch r.Kind {
 			case flatFileLoading:
-				ui.Text(r.Text).Style(s.FontSize(11.5), s.TextColor(p.InkFaint), s.Padding(2, 8, 2, 26+14*float32(r.Depth)))
+				ui.Text(r.Text).Style(
+					s.FontSize(11.5), s.Padding(2, 8, 2, 26+14*float32(r.Depth)),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 				return
 			case flatFileErr:
-				ui.Text(r.Text).Style(s.FontSize(11.5), s.TextColor(p.Danger), s.Padding(2, 8, 2, 26+14*float32(r.Depth)))
+				ui.Text(r.Text).Style(
+					s.FontSize(11.5), s.Padding(2, 8, 2, 26+14*float32(r.Depth)),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+				)
 				return
 			}
-			nodePath := r.Node.Path
+			nodePath := r.Path
 			ui.DynamicOn(func() bool {
 				_ = panelRev.Get()
 				return st.RenamingPath == nodePath
 			}, func(renaming bool) {
 				if renaming {
-					a.buildFileTreeInlineRenameRow(st, r, p)
+					a.buildFileTreeInlineRenameRow(st, r)
 					return
 				}
-				a.buildFileTreeNodeRow(st, rowsPeek, rowEls, r, panelRev, reduced, p)
+				a.buildFileTreeNodeRow(st, rowsLive, rowEls, r, panelRev, pal)
 			})
 		})
 		listEl.Key(fmt.Sprintf("files-tree-list-%d", tab.Id))
 		listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 6, 12, 6), s.Gap(1))
 		listEl.TrackScroll(scrollSt).Scrollbars(false).Role(ui.RoleTree)
 		st.TreeScrollTo = func(i int) { listEl.ScrollTo(i, s.Center) }
-		ui.OnCleanup(func() { st.TreeScrollTo = nil })
-		anim.AttachNativeListPhysics(p, fmt.Sprintf("files-tree-list-%d", tab.Id), treeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
-			Reduced:     reduced,
+		ui.OnCleanup(func() {
+			st.TreeScrollTo = nil
+			cancelDragHoverTimer(st)
+		})
+		anim.AttachNativeListPhysics(fmt.Sprintf("files-tree-list-%d", tab.Id), treeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+			ReducedFn:   reducedFn,
 			TopInset:    4,
 			BottomInset: 4,
 		})
 	})
 }
 
-func (a *view) buildFileTreeInlineRenameRow(st *state.FilesPanelState, r FlatFileRow, p theme.Palette) {
+func (a *view) buildFileTreeInlineRenameRow(st *state.FilesPanelState, r fileListItem) {
+	c := ui.Current()
 	draftSig := ui.NewSignal(st.RenameDraft)
 	st.RenameFocusPending = false
-	ui.Row().Key("ftree-rename-"+r.Node.Path).Style(
+	ui.Row().Key("ftree-rename-"+r.Path).Style(
 		s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 8+14*float32(r.Depth)), s.Align(s.Center),
 	).Children(func() {
-		box, _ := form.TextField(p, form.TextFieldSpec{
+		box, _ := form.TextField(form.TextFieldSpec{
 			InputKey:  "ftree-rename-in",
 			Value:     draftSig,
 			Ref:       &st.RenameInput,
-			Label:     locales.In(ui.Current().Locale()).FilesRenameLabel(),
+			Label:     locales.In(c.Locale()).FilesRenameLabel(),
 			Height:    24,
 			FontSize:  12.5,
 			AutoFocus: true,
@@ -117,14 +161,12 @@ func (a *view) buildFileTreeNodeRow(
 	st *state.FilesPanelState,
 	rowsFn func() []FlatFileRow,
 	rowEls map[string]ui.Element,
-	r FlatFileRow,
+	r fileListItem,
 	panelRev *ui.Signal[uint64],
-	reduced bool,
-	p theme.Palette,
+	pal ui.Reader[theme.Palette],
 ) {
 	c := ui.Current()
-	m := locales.In(c.Locale())
-	n := r.Node
+	nodePath := r.Path
 	multiRoot := len(st.Roots) > 1
 	h := float32(26)
 	if multiRoot && r.IsRoot {
@@ -133,103 +175,134 @@ func (a *view) buildFileTreeNodeRow(
 	hoveredSig := ui.NewSignal(false)
 	var dragSuppressed bool
 
-	row := ui.ButtonBase().Key("ftree-"+n.Path).Group().
-		Role(ui.RoleTreeItem).Label(n.Name).
+	row := ui.ButtonBase().Key("ftree-"+nodePath).Group().
+		Role(ui.RoleTreeItem).Label(r.Name).
 		Style(
 			s.Width(s.Fill), s.Height(h),
-			s.Padding(0, 6, 0, 8+14*float32(r.Depth)), s.Radius(p.RSM),
+			s.Padding(0, 6, 0, 8+14*float32(r.Depth)),
 			s.Align(s.Center), s.Cursor(s.CursorPointer),
 			s.Dynamic(func() s.Attr {
 				_ = panelRev.Get()
+				cur := pal.Get()
 				hov := hoveredSig.Get()
-				selected := st.SelectedPath == n.Path || (st.SelectedPaths != nil && st.SelectedPaths[n.Path])
-				dropTarget := len(st.DragSourcePaths) > 0 && st.DragHoverDir == n.Path
+				selected := st.SelectedPath == nodePath || (st.SelectedPaths != nil && st.SelectedPaths[nodePath])
+				dropTarget := len(st.DragSourcePaths) > 0 && st.DragHoverDir == nodePath
 				bg := s.Transparent
 				if dropTarget {
-					bg = p.Accent.Alpha(0.14)
+					bg = cur.Accent.Alpha(0.14)
 				} else if selected {
-					bg = p.CardHover
+					bg = cur.CardHover
 				} else if multiRoot && r.IsRoot {
-					bg = p.Card.Alpha(0.75)
+					bg = cur.Card.Alpha(0.75)
 				} else if hov {
-					bg = p.CardHover.Alpha(0.65)
+					bg = cur.CardHover.Alpha(0.65)
 				}
-				return s.Background(bg)
+				return s.Of(
+					s.Radius(cur.RSM),
+					s.Background(bg),
+					s.FocusVisible(s.Background(cur.CardHover.Alpha(0.65))),
+					theme.HoverAttr(cur.Animating),
+				)
 			}),
-			s.FocusVisible(s.Background(p.CardHover.Alpha(0.65))),
-			theme.HoverAttr(p.Animating),
 		)
 
-	rowEls[n.Path] = row
+	rowEls[nodePath] = row
 	ui.OnCleanup(func() {
-		if cur, ok := rowEls[n.Path]; ok && cur == row {
-			delete(rowEls, n.Path)
+		if cur, ok := rowEls[nodePath]; ok && cur == row {
+			delete(rowEls, nodePath)
 		}
 	})
 
 	focusIfPending := func() {
-		if st.PendingFocusPath == n.Path {
+		if st.PendingFocusPath == nodePath {
 			st.PendingFocusPath = ""
 			st.FocusHandle = row
-			row.Focus()
+			if row.Valid() {
+				row.Focus()
+			}
 		}
 	}
-	if st.PendingFocusPath == n.Path {
+	if st.PendingFocusPath == nodePath {
 		c.Post(focusIfPending)
 	}
-	ui.Watch(panelRev.Get, func(_, _ uint64) { focusIfPending() })
+	focusWatchFirst := true
+	ui.Watch(panelRev.Get, func(_, _ uint64) {
+		if focusWatchFirst {
+			focusWatchFirst = false
+			return
+		}
+		if st.PendingFocusPath == nodePath {
+			c.Post(focusIfPending)
+		}
+	})
 
-	isOpen := func() bool { _ = panelRev.Get(); return n.Open }
-	if n.IsDir {
+	isOpen := func() bool {
+		_ = panelRev.Get()
+		cur := findFileTreeNode(st.Roots, nodePath)
+		return cur != nil && cur.Open
+	}
+	if r.IsDir {
 		row.Expanded(isOpen)
 	}
 	row.OnHover(func(in bool) { hoveredSig.Set(in) })
-	a.bindFileTreeShortcuts(st, rowsFn, n, row)
-	a.attachFileTreeContextMenu(st, n, r.IsRoot, row)
-	a.bindFileTreeRowDrag(st, rowsFn, rowEls, n, r.IsRoot, row, &dragSuppressed)
+	a.bindFileTreeShortcuts(st, rowsFn, nodePath, r.IsDir, row)
+	a.attachFileTreeContextMenu(st, nodePath, r.IsDir, r.IsRoot, row)
+	a.bindFileTreeRowDrag(st, rowsFn, rowEls, nodePath, r.IsRoot, row, &dragSuppressed)
 
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
-			if n.IsDir {
-				anim.RotatingChevron(isOpen, 11, p.InkFaint, 0, reduced).Style(
-					s.GroupHover(s.TextColor(p.InkMuted)), theme.HoverAttr(p.Animating),
+			if r.IsDir {
+				anim.RotatingChevron(isOpen, 11, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint }), 0, false).Style(
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+					}),
 				)
 				ui.Icon(func() *ui.SVG {
-					_ = panelRev.Get()
-					return icons.FileLookFor(n.Name, true, n.Open).Icon
+					return icons.FileLookFor(r.Name, true, isOpen()).Icon
 				}).Style(
 					s.Width(13.5), s.Height(13.5), s.NoShrink(true),
-					s.TextColor(icons.FileLookFor(n.Name, true, n.Open).Color(p.DarkMix)),
+					s.TextColor(func() s.Color {
+						return icons.FileLookFor(r.Name, true, isOpen()).Color(pal.Get().DarkMix)
+					}),
 				)
 			} else {
 				ui.Box().Style(s.Width(11), s.NoShrink(true))
-				look := icons.FileLookFor(n.Name, false, false)
-				ui.Icon(look.Icon).Style(s.Width(13.5), s.Height(13.5), s.TextColor(look.Color(p.DarkMix)), s.NoShrink(true))
+				look := icons.FileLookFor(r.Name, false, false)
+				ui.Icon(look.Icon).Style(
+					s.Width(13.5), s.Height(13.5), s.NoShrink(true),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return look.Color(cur.DarkMix) })),
+				)
 			}
-			nameCol := p.Ink
-			if strings.HasPrefix(n.Name, ".") {
-				nameCol = p.InkMuted
+			isDot := strings.HasPrefix(r.Name, ".")
+			nameAttrs := []s.Attr{
+				s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+					if isDot {
+						return cur.InkMuted
+					}
+					return cur.Ink
+				})),
 			}
-			nameAttrs := []s.Attr{s.FontSize(12.5), s.TextColor(nameCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0)}
 			if multiRoot && r.IsRoot {
 				nameAttrs = append(nameAttrs, s.FontWeight(theme.WeightSemibold))
 			}
-			ui.Text(n.Name).Style(nameAttrs...)
+			ui.Text(r.Name).Style(nameAttrs...)
 
 			if multiRoot && r.IsRoot {
 				ui.Show(func() bool { return !hoveredSig.Get() }, func() {
-					ui.Text(kit.ShortenHomePath(n.Path)).Style(
-						s.FontSize(10.5), s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(1),
+					ui.Text(kit.ShortenHomePath(nodePath)).Style(
+						s.FontSize(10.5), s.SingleLine(true), s.Shrink(1),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
 				})
 			}
 			ui.Show(hoveredSig, func() {
-				nodePath := n.Path
-				kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, m.SettingsModelsCopyPath(), p, func() {
+				curM := locales.In(c.Locale())
+				kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, curM.SettingsModelsCopyPath(), func() {
 					c.WriteClipboard(nodePath)
-					a.PushToast(ui.Toast{Title: m.SettingsModelsCopiedPathToast(), Type: "success"})
+					a.PushToast(ui.Toast{Title: locales.In(c.Locale()).SettingsModelsCopiedPathToast(), Type: "success"})
 				})
-				kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, m.SettingsRevealInFinder(), p, func() {
+				kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, curM.SettingsRevealInFinder(), func() {
 					mygo.Shell.ShowItemInFolder(nodePath)
 				})
 			})
@@ -242,20 +315,21 @@ func (a *view) buildFileTreeNodeRow(
 			return
 		}
 		rows := rowsFn()
-		idx := findFlatRowIndex(rows, n.Path)
+		idx := findFlatRowIndex(rows, nodePath)
 		if idx < 0 {
 			return
 		}
 		mods := c.Modifiers()
 		a.selectFileTreeNode(st, rows, idx, mods)
 		if mods&(ui.Cmd|ui.Ctrl|ui.Shift) == 0 {
-			if n.IsDir {
-				n.Open = !n.Open
-				if n.Open && !n.Loaded && !n.Loading {
-					a.loadFileTreeDir(st, n, nil)
+			curNode := findFileTreeNode(st.Roots, nodePath)
+			if r.IsDir && curNode != nil {
+				curNode.Open = !curNode.Open
+				if curNode.Open && !curNode.Loaded && !curNode.Loading {
+					a.loadFileTreeDir(st, curNode, nil)
 				}
-			} else if a.host.OpenFilePreview != nil {
-				a.host.OpenFilePreview(n.Path)
+			} else if !r.IsDir && a.host.OpenFilePreview != nil {
+				a.host.OpenFilePreview(nodePath)
 			}
 		}
 		a.Signals.Notify(kit.DomainPanel)

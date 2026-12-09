@@ -175,10 +175,11 @@ func ResolveCommandArgHint(m locales.Messages, raw string, cmds []commands.DiskC
 }
 
 // BuildCommandArgHintRow 渲染输入框上方轻提示行（/命令 + argument-hint）。
-func BuildCommandArgHintRow(p theme.Palette, key string, padX float32, name, hint string) {
+func BuildCommandArgHintRow(key string, padX float32, name, hint string) {
+	inkFaint := theme.Color(func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Padding(0, padX, 6, padX), s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Icon(icons.SquareTerminal).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
-		ui.Text("/"+name+" "+hint).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Icon(icons.SquareTerminal).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
+		ui.Text("/"+name+" "+hint).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 	})
 }
 

@@ -152,7 +152,7 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 
 // reconcileAttachmentsFromEditorFor 仅在用户主动编辑目标窗格输入框时触发：
 // 撤销带回已卸芯片从暂存池捞回；已落位芯片消失则卸载并重编剩余同门类序号。
-func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer, cardW float32, p theme.Palette) {
+func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer, cardW float32) {
 	draft := pc.draft
 	if len(draft.Attachments) == 0 && len(draft.AttachmentChips.Detached) == 0 {
 		return
@@ -223,7 +223,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, theme.Peek())
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 	a.Signals.Notify(kit.DomainComposer)
@@ -237,7 +237,7 @@ func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.Pendin
 }
 
 // detachAttachmentFor 从顶部图片条 × 或芯片右键「移除」卸下指定附件，同步删除正文芯片并重编剩余序号。
-func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32, p theme.Palette, id string) {
+func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32, id string) {
 	if id == "" {
 		return
 	}
@@ -261,7 +261,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, theme.Peek())
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
@@ -269,7 +269,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
-func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, cardW float32, p theme.Palette) {
+func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, cardW float32) {
 	draft := pc.draft
 	if loc == "" || loc == draft.AttachmentChips.LastLocale {
 		return
@@ -283,7 +283,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, card
 	relabelPendingAttachments(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, theme.Peek())
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
@@ -378,9 +378,9 @@ func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAtta
 		a.OpenImageLightboxFor(paneID, lb, idx)
 	}
 }
-func (a *view) buildDisabledComposerInput(p theme.Palette, pc paneComposer, placeholder string, fontSize, lineH float32) {
+func (a *view) buildDisabledComposerInput(pc paneComposer, placeholder string, fontSize, lineH float32) {
 	ui.Box().Key(pc.scoped("composer-input-disabled")).Style(s.Width(s.Fill), s.MinHeight(max(float32(56), lineH*2+24)), s.Padding(12, 16), s.Opacity(0.55)).Children(func() {
-		ui.Text(placeholder).Style(s.FontSize(fontSize), s.LineHeight(lineH/max(1, fontSize)), s.TextColor(p.InkFaint))
+		ui.Text(placeholder).Style(s.FontSize(fontSize), s.LineHeight(lineH/max(1, fontSize)), s.TextColor(palFaint(theme.Reader())))
 	})
 }
 func fallbackComposerCardW(outerW, maxW float32, centered, narrowPad bool, compEl *ui.Element) float32 {

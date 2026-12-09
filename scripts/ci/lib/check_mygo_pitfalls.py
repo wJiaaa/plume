@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验 MyGo v1.0.0-beta.8 十一类已实证高频 API 误用与真机回归陷阱，机械阻断复发。"""
+"""校验 MyGo v1.0.0-beta.8 十七类已实证高频 API 误用与真机回归陷阱，机械阻断复发。"""
 
 import os
 import re
@@ -114,6 +114,12 @@ def main() -> int:
     re_neg_inset_px = re.compile(r"\b(?:s|style)\.(?:Left|Top|Right|Bottom)\(\s*(?:s|style)\.Px\(\s*-")
     re_ctx_set_theme = re.compile(r"\b(?:c|ctx)\.SetTheme\(")
     re_el_size_get = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.Size\(\)\.Get\(\)")
+    re_dynamic_palette = re.compile(r"\btheme\.(?:DynamicPalette|ResolveReader)\b|\bui\.DynamicOn\(\s*(?:pal|palRes|palette)\w*\.Get\b")
+    re_on_shortcut_esc = re.compile(r"\.OnShortcut\(\s*0\s*,\s*ui\.KeyEscape\b")
+    re_signals_notify = re.compile(r"\.Signals\.Notify\(")
+    re_draw_rects = re.compile(r"(?:ProjRects|SessRects|TopNavRects|ItemRects)\s*\[")
+    re_win_invalidate = re.compile(r"\b(?:win|inv|a\.w)\.Invalidate\(\)")
+    re_static_reduced = re.compile(r"(?:^|[^A-Za-z0-9_.])(?:p|pal|palette)\.Reduced\b")
 
     toast_files = {"internal/app/desktop/overlays/overlays_toast.go", "internal/ui/atoms/feedback/toast_card.go"}
 
@@ -125,8 +131,11 @@ def main() -> int:
         stripped_lines = stripped.splitlines()
 
         ui_scope = is_ui_file(rel)
+        in_theme_pkg = rel == "internal/ui/tokens/theme" or rel.startswith("internal/ui/tokens/theme/")
         last_drag_call_line = -999
         last_backdrop_line = -999
+        last_draw_line = -999
+        last_effect_line = -999
 
         for lineno, line in enumerate(stripped_lines, start=1):
             raw_line = raw_lines[lineno - 1].strip() if lineno - 1 < len(raw_lines) else ""
@@ -199,6 +208,48 @@ def main() -> int:
                         violations.append(
                             f"{rel}:{lineno}: 禁止直接连调 {m.group(1)}.Size().Get()（重复分配测量信号），请在构建期绑定 sz := {m.group(1)}.Size() 再读 sz.Get() | {raw_line}"
                         )
+
+            # 规则 12（MyGo 1.0 零重建主题）：严禁在生产 UI 中重新引入 theme.DynamicPalette / theme.ResolveReader 或以 palRes.Get 驱动 ui.DynamicOn 全树重建
+            if ui_scope and not in_theme_pkg and re_dynamic_palette.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止使用 theme.DynamicPalette / theme.ResolveReader 或以 palRes.Get 驱动 ui.DynamicOn 重建子树，请用 theme.Bind + theme.Reader() + theme.ColorOf/StyleOf/s.Palette.* | {raw_line}"
+                )
+
+            # 规则 13（MyGo 1.0 三层快捷键）：生产 UI 严禁使用 .OnShortcut(0, ui.KeyEscape, ...)（依赖子树焦点易漏判），请改用 OverlayShortcut 或 ui.Show 门控的 ui.Shortcut
+            if ui_scope and re_on_shortcut_esc.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止使用 .OnShortcut(0, ui.KeyEscape, ...)，浮层请改用 .OverlayShortcut(0, ui.KeyEscape, ...) 或 ui.Show 门控的 ui.Shortcut | {raw_line}"
+                )
+
+            # 规则 14（MyGo 1.0 禁止 Effect 内直接写通知信号）：严禁在 ui.Effect 同步体内直接调 Signals.Notify(...)，请改用 ui.Watch 回调或 c.Post
+            if ui_scope and "ui.Effect(" in line:
+                last_effect_line = lineno
+            if ui_scope and (lineno - last_effect_line) <= 6 and re_signals_notify.search(line):
+                window_ctx = "\n".join(stripped_lines[max(0, lineno - 7):lineno])
+                if "Post(" not in window_ctx:
+                    violations.append(
+                        f"{rel}:{lineno}: 禁止在 ui.Effect 同步体内直接调用 Signals.Notify(...)（触发 OwnedWrites），请改用 ui.Watch 回调或 c.Post | {raw_line}"
+                    )
+
+            # 规则 15（MyGo 1.0 渲染期零副作用）：严禁在 .Draw/.DrawOver 回调中写回 *Rects[...] 命中缓存，请改用 Element.Bounds()
+            if ui_scope and (".Draw(" in line or ".DrawOver(" in line):
+                last_draw_line = lineno
+            if ui_scope and (lineno - last_draw_line) <= 12 and re_draw_rects.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止在 .Draw/.DrawOver 渲染回调中写回 *Rects[...] 缓存，请改用稳定句柄与 Element.Bounds() | {raw_line}"
+                )
+
+            # 规则 16（MyGo 1.0 细粒度重绘）：生产 UI 严禁调全窗 win.Invalidate()，请改用响应式信号或目标元素 el.Repaint()
+            if ui_scope and re_win_invalidate.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止调用全窗 Invalidate() 强刷整窗，请改用响应式信号或目标元素 el.Repaint() | {raw_line}"
+                )
+
+            # 规则 17（MyGo 1.0 动态减弱动效）：生产 UI 严禁读取静态 p.Reduced / pal.Reduced，请改用 theme.Reduced() / theme.ReducedOf(r) / a.ReduceMotion()
+            if ui_scope and not in_theme_pkg and re_static_reduced.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止读取静态 p.Reduced，请改用响应式的 theme.Reduced() / theme.ReducedOf(r) / a.ReduceMotion() | {raw_line}"
+                )
 
         # 规则 6（文件级）：带 Menu 的托盘不得注册 Tray.OnClick（MyGo 契约仅无 Menu 时生效且破坏 Linux AppIndicator）
         if re_tray_cfg.search(stripped) and re_tray_menu.search(stripped) and re_tray_onclick.search(stripped):

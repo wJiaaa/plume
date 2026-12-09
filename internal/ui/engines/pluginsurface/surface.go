@@ -33,6 +33,7 @@ type Palette = theme.Palette
 // 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
 	rev               *ui.Signal[uint64]
+	scopeRevs         map[string]*scopeWatch
 	surfaces          []Surface
 	bySlot            map[uischema.SlotKind][]Surface
 	drafts            map[string]*draftState
@@ -144,6 +145,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 		st.drafts = nil
 		st.settingsUI = nil
 		st.bumpRev()
+		st.syncScopeRevs()
 		return
 	}
 	next := make([]Surface, len(surfaces))
@@ -176,6 +178,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 	st.surfaces = next
 	st.bySlot = bySlot
 	st.bumpRev()
+	st.syncScopeRevs()
 }
 
 func (st *State) settingsUIState(key string) *nativeSettingsUIState {

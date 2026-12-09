@@ -2,6 +2,7 @@
 package git
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -155,23 +156,23 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 	rt.Spawn(func() { run(true) })
 }
 
-func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState, staged, unstaged []gitutil.FileChange, plan GitSyncPlan, p theme.Palette) {
-	ui.Show(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		_ = a.Signals.Watch(kit.DomainPanel)
-		return st.CommitDialogOpen
-	}, func() {
-		a.buildGitCommitDialogBody(tabID, st, staged, unstaged, plan, p)
-	})
+type commitDialogSnap struct {
+	branch, pushLabel                    string
+	stagedCount, unstagedCount, unpushed int
+	unstagedAdded, unstagedRemoved       int
+	canPush, publish                     bool
 }
 
-func (a *view) buildGitCommitDialogBody(tabID int, st *state.GitPanelState, staged, unstaged []gitutil.FileChange, plan GitSyncPlan, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
-	msgSig := ui.NewSignal(st.CommitMsg)
-	newBrSig := ui.NewSignal(st.CommitNewBranch)
-	ui.Watch(func() uint64 {
-		return a.Signals.Watch(kit.DomainOverlays) + a.Signals.Watch(kit.DomainPanel)
-	}, func(_, _ uint64) {
+func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
+	c, pal := ui.Current(), theme.Reader()
+	msgSig, newBrSig := ui.NewSignal(st.CommitMsg), ui.NewSignal(st.CommitNewBranch)
+	overlayRev, panelRev := a.Signals.Signal(kit.DomainOverlays), a.Signals.Signal(kit.DomainPanel)
+	firstSync := true
+	ui.Watch(func() uint64 { return overlayRev.Get() + panelRev.Get() }, func(_, _ uint64) {
+		if firstSync {
+			firstSync = false
+			return
+		}
 		if msgSig.Peek() != st.CommitMsg {
 			msgSig.Set(st.CommitMsg)
 		}
@@ -180,114 +181,115 @@ func (a *view) buildGitCommitDialogBody(tabID int, st *state.GitPanelState, stag
 		}
 	})
 
+	snapMemo := ui.NewMemo(func() commitDialogSnap {
+		_, _ = overlayRev.Get(), panelRev.Get()
+		m := locales.In(c.Locale())
+		staged, unstaged := splitGitChanges(st.Status.Changes)
+		plan := ComputeGitSyncPlan(st.Status, m)
+		unpushed, publish, pushLabel := 0, plan.NeverPublished && !plan.Push.Disabled, m.GitPush()
+		if plan.Push.HasCount {
+			unpushed = plan.Push.Count
+		}
+		if publish {
+			pushLabel = m.GitPublishBranch()
+		} else if unpushed > 0 {
+			pushLabel = m.GitPushCount(unpushed)
+		}
+		var uAdd, uRem int
+		for _, ch := range unstaged {
+			uAdd, uRem = uAdd+ch.UnstagedAdded, uRem+ch.UnstagedRemoved
+		}
+		return commitDialogSnap{
+			branch: cmp.Or(st.Status.Branch, plan.Branch), stagedCount: len(staged), unstagedCount: len(unstaged),
+			unstagedAdded: uAdd, unstagedRemoved: uRem, canPush: plan.CanPush, unpushed: unpushed, publish: publish, pushLabel: pushLabel,
+		}
+	})
+
 	isDisabled := func() bool { return st.Busy || st.SyncKind != "" || st.CommitAction != "" }
-	hasChangesFn := func() bool { return len(staged) > 0 || (st.CommitIncludeUnstaged && len(unstaged) > 0) }
-	unpushed := 0
-	if plan.Push.HasCount {
-		unpushed = plan.Push.Count
+	disabledMemo := ui.NewMemo(func() bool { _, _ = overlayRev.Get(), panelRev.Get(); return isDisabled() })
+	hasChangesMemo := ui.NewMemo(func() bool {
+		snap := snapMemo.Get()
+		return snap.stagedCount > 0 || (st.CommitIncludeUnstaged && snap.unstagedCount > 0)
+	})
+	msgBlankMemo := ui.NewMemo(func() bool { return strings.TrimSpace(msgSig.Get()) == "" })
+	generatingMemo := ui.NewMemo(func() bool { _, _ = overlayRev.Get(), panelRev.Get(); return st.CommitAction == "generating" })
+	branchReader, initSnap := func() string { return snapMemo.Get().branch }, snapMemo.Peek()
+	initTitle := initSnap.pushLabel
+	if hasChangesMemo.Peek() {
+		initTitle = locales.In(c.Locale()).GitOpenCommitDialog()
 	}
-	publish := plan.NeverPublished && !plan.Push.Disabled
-	pushLabel := m.GitPush()
-	if publish {
-		pushLabel = m.GitPublishBranch()
-	} else if unpushed > 0 {
-		pushLabel = m.GitPushCount(unpushed)
-	}
-	var unstagedAdded, unstagedRemoved int
-	for _, ch := range unstaged {
-		unstagedAdded += ch.UnstagedAdded
-		unstagedRemoved += ch.UnstagedRemoved
-	}
-	branch := st.Status.Branch
-	if branch == "" {
-		branch = plan.Branch
-	}
-	initTitle := pushLabel
-	if hasChangesFn() {
-		initTitle = m.GitOpenCommitDialog()
+	closeDialog := func() {
+		st.CommitBranchMenuOpen, st.CommitLangMenuOpen, st.CommitDialogOpen = false, false, false
+		a.Signals.Notify(kit.DomainOverlays)
 	}
 
-	overlay.ModalDialog(p, overlay.ModalDialogSpec{
-		DialogKey:      fmt.Sprintf("git-commit-dlg-%d", tabID),
-		Label:          fmt.Sprintf("%s (%s)", initTitle, branch),
-		Width:          480,
+	overlay.ModalDialog(overlay.ModalDialogSpec{
+		DialogKey: fmt.Sprintf("git-commit-dlg-%d", tabID), Label: fmt.Sprintf("%s (%s)", initTitle, initSnap.branch), Width: 480,
+		ReducedFn: func() bool { return a.ReduceMotion() || pal.Get().Reduced }, OnClose: closeDialog,
 		BlockCloseFunc: func() bool { return isDisabled() || st.CommitBranchMenuOpen || st.CommitLangMenuOpen },
-		OnClose: func() {
-			st.CommitBranchMenuOpen, st.CommitLangMenuOpen, st.CommitDialogOpen = false, false, false
-			a.Signals.Notify(kit.DomainOverlays)
-		},
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20), s.Gap(10)).Children(func() {
-				watchDialog := func() { _ = a.Signals.Watch(kit.DomainOverlays); _ = a.Signals.Watch(kit.DomainPanel) }
-				disabledReader := func() bool { watchDialog(); return isDisabled() }
-				hasChangesReader := func() bool { watchDialog(); return hasChangesFn() }
-				langOpenReader := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.CommitLangMenuOpen }
+				langOpenReader := func() bool { _ = overlayRev.Get(); return st.CommitLangMenuOpen }
 				langLabelReader := func() string {
-					_ = a.Signals.Watch(kit.DomainOverlays)
-					return commitLangLabel(commitLangChoice(st.CommitLang), m)
+					_ = overlayRev.Get()
+					return commitLangLabel(commitLangChoice(st.CommitLang), locales.In(c.Locale()))
 				}
+				genDisabledMemo := ui.NewMemo(func() bool { return disabledMemo.Get() || !a.resolveCommitGenPlan(false).canGenerate() })
 
-				// 标题行 + AI 生成语言选择器（按钮常驻稳定挂载，避免展开子菜单时锚点失位）
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Icon(icons.GitCommit).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
+					ui.Icon(icons.GitCommit).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
 					ui.Text(func() string {
-						if hasChangesReader() {
-							return m.GitOpenCommitDialog()
+						if hasChangesMemo.Get() {
+							return locales.In(c.Locale()).GitOpenCommitDialog()
 						}
-						return pushLabel
-					}).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-					ui.Show(hasChangesReader, func() {
+						return snapMemo.Get().pushLabel
+					}).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					ui.Show(hasChangesMemo.Get, func() {
 						initGenCap := a.resolveCommitGenPlan(false)
-						genDisabled := func() bool { watchDialog(); return isDisabled() || !a.resolveCommitGenPlan(false).canGenerate() }
-						a.buildGitCommitGenButton(tabID, st, initGenCap, genDisabled, p)
+						a.buildGitCommitGenButton(tabID, st, initGenCap, genDisabledMemo.Get)
 						langBtn := ui.ButtonBase().Key(fmt.Sprintf("git-cm-lang-%d", tabID)).Style(
-							s.Height(24), s.Padding(0, 8), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
-							s.Background(func() s.Color {
-								if genDisabled() {
-									return p.Shell
+							s.Height(24), s.Padding(0, 8), s.BorderWidth(1), s.Cursor(s.CursorPointer),
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								bg := cur.Card
+								if genDisabledMemo.Get() {
+									bg = cur.Shell
+								} else if langOpenReader() {
+									bg = cur.CardHover
 								}
-								if langOpenReader() {
-									return p.CardHover
-								}
-								return p.Card
+								return s.Of(s.Radius(cur.RSM), s.Background(bg), s.BorderColor(cur.LineSoft), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 							}),
-							s.BorderWidth(1), s.BorderColor(p.LineSoft),
-							s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-						).Disabled(genDisabled).Label(langLabelReader).Expanded(langOpenReader).Ref(&st.CommitLangAnchor)
+						).Disabled(genDisabledMemo.Get).Label(langLabelReader).Expanded(langOpenReader).Ref(&st.CommitLangAnchor)
 						if !initGenCap.canGenerate() {
 							langBtn.Tooltip(initGenCap.reason)
 						}
 						langBtn.Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-								ui.Text(langLabelReader).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
-									if genDisabled() {
-										return p.InkFaint
+								ui.Text(langLabelReader).Style(s.FontSize(11.5), s.SingleLine(true), s.TextColor(func() s.Color {
+									cur := pal.Get()
+									if genDisabledMemo.Get() {
+										return cur.InkFaint
 									}
-									return p.InkMuted
-								}), s.SingleLine(true))
-								ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint), s.NoShrink(true))
+									return cur.InkMuted
+								}))
+								ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 							})
 						})
-						langBtn.OnClick(func() {
-							st.CommitLangMenuOpen = !st.CommitLangMenuOpen
-							a.Signals.Notify(kit.DomainOverlays)
-						})
+						langBtn.OnClick(func() { st.CommitLangMenuOpen = !st.CommitLangMenuOpen; a.Signals.Notify(kit.DomainOverlays) })
 					})
 				})
 
-				// 「提交到」目标分支行（仅随 CommitTargetNew 切换分支按钮与新建输入框，保持锚点稳定）
-				a.buildGitCommitTargetBranchRow(tabID, st, newBrSig, branch, disabledReader, p, m)
+				a.buildGitCommitTargetBranchRow(tabID, st, newBrSig, branchReader, disabledMemo.Get)
 
-				// 多行提交说明输入框（保持稳定挂载不随下拉菜单重建失焦；Cmd+Enter 提交）
 				ui.Column().Key(fmt.Sprintf("git-commit-msg-shell-%d", tabID)).Style(
-					s.Width(s.Fill), s.MinHeight(86), s.Padding(8, 10), s.Radius(p.RBtn),
-					s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Background(p.Input),
+					s.Width(s.Fill), s.MinHeight(86), s.Padding(8, 10), s.BorderWidth(1),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineFloat), s.Background(cur.Input))
+					}),
 				).Children(func() {
-					ta := ui.TextAreaBase(msgSig).Lines(3, 6).
-						Placeholder(m.GitCommitMessagePlaceholder()).
+					ta := ui.TextAreaBase(msgSig).Lines(3, 6).Placeholder(locales.In(c.Locale()).GitCommitMessagePlaceholder()).
 						OnChange(func() { st.CommitMsg = msgSig.Peek() }).
 						OnTextKey(func(k ui.TextKey) bool {
-							if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl) && hasChangesFn() && !isDisabled() {
+							if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl) && hasChangesMemo.Peek() && !isDisabled() {
 								st.CommitMsg = k.Text()
 								msgSig.Set(st.CommitMsg)
 								if strings.TrimSpace(st.CommitMsg) == "" && !a.resolveCommitGenPlan(false).canGenerate() {
@@ -299,93 +301,93 @@ func (a *view) buildGitCommitDialogBody(tabID int, st *state.GitPanelState, stag
 							return false
 						})
 					ta.Key(fmt.Sprintf("git-commit-msg-in-%d", tabID)).Style(
-						s.Grow(1), s.Width(s.Fill), s.MinHeight(68),
-						s.FontSize(13), s.LineHeight(1.5), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint),
-					).Label(m.GitCommitMsgLabel()).Disabled(func() bool {
-						_ = a.Signals.Watch(kit.DomainOverlays)
-						_ = a.Signals.Watch(kit.DomainPanel)
-						return isDisabled()
-					}).Ref(&st.CommitInput)
+						s.Grow(1), s.Width(s.Fill), s.MinHeight(68), s.FontSize(13), s.LineHeight(1.5),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
+					).Label(func() string { return locales.In(c.Locale()).GitCommitMsgLabel() }).Disabled(disabledMemo.Get).Ref(&st.CommitInput)
 				})
 
-				ui.Dynamic(func() {
-					_ = a.Signals.Watch(kit.DomainOverlays)
-					_ = a.Signals.Watch(kit.DomainPanel)
-					disabled := isDisabled()
-					genCap := a.resolveCommitGenPlan(false)
-					if st.CommitAction == "generating" {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-							ui.Icon(icons.Sparkles).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.Accent), s.NoShrink(true))
-							ui.Text(m.GitP8CommitGenerating()).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true))
+				ui.Show(generatingMemo.Get, func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Icon(icons.Sparkles).Style(s.Width(12.5), s.Height(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
+						ui.Text(func() string { return locales.In(c.Locale()).GitP8CommitGenerating() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
+					})
+				})
+				ui.Show(func() bool {
+					return !generatingMemo.Get() && hasChangesMemo.Get() && msgBlankMemo.Get() && !a.resolveCommitGenPlan(false).canGenerate()
+				}, func() {
+					ui.Text(func() string { return a.resolveCommitGenPlan(false).reason }).Style(s.Width(s.Fill), s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+				})
+				ui.Show(func() bool { return snapMemo.Get().unstagedCount > 0 }, func() {
+					incChecked := ui.NewMemo(func() bool { _ = overlayRev.Get(); return st.CommitIncludeUnstaged })
+					incRow := ui.ButtonBase().Key(fmt.Sprintf("git-inc-unstaged-%d", tabID)).Style(
+						s.Width(s.Fill), s.Padding(6, 6), s.Cursor(s.CursorPointer),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RSM), s.Background(s.Transparent), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+						}),
+					).Disabled(disabledMemo.Get).Label(func() string { return locales.In(c.Locale()).GitCommitIncludeUnstaged() })
+					incRow.Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Icon(func() *ui.SVG {
+								if incChecked.Get() {
+									return icons.CheckSquare
+								}
+								return icons.Square
+							}).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color {
+								if incChecked.Get() {
+									return pal.Get().Accent
+								}
+								return pal.Get().InkFaint
+							}))
+							ui.Text(func() string { return locales.In(c.Locale()).GitCommitIncludeUnstaged() }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							ui.DynamicOn(func() [2]int { s := snapMemo.Get(); return [2]int{s.unstagedAdded, s.unstagedRemoved} }, func(d [2]int) { gitDiffStatRow(d[0], d[1], false) })
 						})
-					} else if hasChangesFn() && !genCap.canGenerate() && strings.TrimSpace(msgSig.Get()) == "" {
-						ui.Text(genCap.reason).Style(s.Width(s.Fill), s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(p.InkMuted))
-					}
-					if len(unstaged) > 0 {
-						incRow := ui.ButtonBase().Key(fmt.Sprintf("git-inc-unstaged-%d", tabID)).Style(
-							s.Width(s.Fill), s.Padding(6, 6), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
-							s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-						).Disabled(disabled).Label(m.GitCommitIncludeUnstaged())
-						checkIcon, checkCol := icons.Square, p.InkFaint
-						if st.CommitIncludeUnstaged {
-							checkIcon, checkCol = icons.CheckSquare, p.Accent
-						}
-						incRow.Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-								ui.Icon(checkIcon).Style(s.Width(14), s.Height(14), s.TextColor(checkCol), s.NoShrink(true))
-								ui.Text(m.GitCommitIncludeUnstaged()).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-								gitDiffStatRow(p, unstagedAdded, unstagedRemoved, false)
-							})
-						})
-						incRow.OnClick(func() {
-							st.CommitIncludeUnstaged = !st.CommitIncludeUnstaged
-							a.Signals.Notify(kit.DomainOverlays)
-						})
-					}
+					})
+					incRow.OnClick(func() { st.CommitIncludeUnstaged = !st.CommitIncludeUnstaged; a.Signals.Notify(kit.DomainOverlays) })
 				})
 			})
 
-			// 右对齐底部操作按钮栏
-			ui.Dynamic(func() {
-				_ = a.Signals.Watch(kit.DomainOverlays)
-				_ = a.Signals.Watch(kit.DomainPanel)
-				disabled := isDisabled()
-				hasChanges := hasChangesFn()
-				generating := st.CommitAction == "generating"
-				commitDisabled := disabled || (hasChanges && !a.resolveCommitGenPlan(false).canGenerate() && strings.TrimSpace(msgSig.Get()) == "")
-				ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Spacer()
-					overlay.DialogActionButton(p, fmt.Sprintf("git-cm-cancel-%d", tabID), m.CommonCancel(), overlay.DialogToneSecondary, disabled, func() {
-						st.CommitBranchMenuOpen = false
-						st.CommitLangMenuOpen = false
-						st.CommitDialogOpen = false
-						a.Signals.Notify(kit.DomainOverlays)
-					})
-					if hasChanges {
-						commitLabel := m.GitCommit()
-						if generating {
-							commitLabel = m.GitP8CommitGeneratingShort()
-						}
-						if plan.CanPush {
-							overlay.DialogActionButton(p, fmt.Sprintf("git-cm-push-%d", tabID), m.GitCommitAndPush(), overlay.DialogToneSecondary, commitDisabled, func() {
-								a.submitGitCommitDialog(st, true)
-							})
-						}
-						overlay.DialogActionButton(p, fmt.Sprintf("git-cm-ok-%d", tabID), commitLabel, overlay.DialogTonePrimary, commitDisabled, func() {
-							a.submitGitCommitDialog(st, false)
+			commitDisabledMemo := ui.NewMemo(func() bool {
+				return disabledMemo.Get() || (hasChangesMemo.Get() && msgBlankMemo.Get() && !a.resolveCommitGenPlan(false).canGenerate())
+			})
+			pushOnlyDisabledMemo := ui.NewMemo(func() bool { snap := snapMemo.Get(); return disabledMemo.Get() || !(snap.unpushed > 0 || snap.publish) })
+			ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Spacer()
+				kit.ActionButton(kit.ActionButtonSpec{
+					Key: fmt.Sprintf("git-cm-cancel-%d", tabID), LabelFunc: func() string { return locales.In(c.Locale()).CommonCancel() },
+					Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, DisabledFunc: disabledMemo.Get, OnClick: closeDialog,
+				})
+				ui.Show(hasChangesMemo.Get, func() {
+					ui.Show(func() bool { return snapMemo.Get().canPush }, func() {
+						kit.ActionButton(kit.ActionButtonSpec{
+							Key: fmt.Sprintf("git-cm-push-%d", tabID), LabelFunc: func() string { return locales.In(c.Locale()).GitCommitAndPush() },
+							Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, DisabledFunc: commitDisabledMemo.Get, OnClick: func() { a.submitGitCommitDialog(st, true) },
 						})
-					} else {
-						canPushNow := !disabled && (unpushed > 0 || publish)
-						overlay.DialogActionButton(p, fmt.Sprintf("git-push-only-%d", tabID), pushLabel, overlay.DialogTonePrimary, !canPushNow, func() {
+					})
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key: fmt.Sprintf("git-cm-ok-%d", tabID), Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: commitDisabledMemo.Get,
+						LabelFunc: func() string {
+							m := locales.In(c.Locale())
+							if generatingMemo.Get() {
+								return m.GitP8CommitGeneratingShort()
+							}
+							return m.GitCommit()
+						},
+						OnClick: func() { a.submitGitCommitDialog(st, false) },
+					})
+				})
+				ui.Show(func() bool { return !hasChangesMemo.Get() }, func() {
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key: fmt.Sprintf("git-push-only-%d", tabID), LabelFunc: func() string { return snapMemo.Get().pushLabel },
+						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: pushOnlyDisabledMemo.Get,
+						OnClick: func() {
 							st.CommitDialogOpen = false
 							a.Signals.Notify(kit.DomainOverlays)
-							a.runGitRemoteSync(st, "push", m.GitPush(), gitutil.Push)
-						})
-					}
+							a.runGitRemoteSync(st, "push", locales.In(c.Locale()).GitPush(), gitutil.Push)
+						},
+					})
 				})
 			})
 		},
 	})
-
-	a.buildGitCommitDialogPopovers(tabID, st, branch, p, m)
+	a.buildGitCommitDialogPopovers(tabID, st, branchReader)
 }

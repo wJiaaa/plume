@@ -20,26 +20,26 @@ import (
 )
 
 // BuildOverlays 挂载命令设置页的全部响应式浮层（范围菜单、新建命令弹窗、删除确认弹窗）。
-func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
+func BuildOverlays(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		return
 	}
 	st.ensureSignals()
 
 	ui.Show(st.scopeMenuSig, func() {
-		buildScopePopover(p, m, st, DeduplicateProjects(host.currentProjects()), host)
+		buildScopePopover(m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.creatingSig, func() {
-		buildCreateDialog(p, m, st, DeduplicateProjects(host.currentProjects()), host)
+		buildCreateDialog(m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.deleteOpenSig, func() {
 		ui.DynamicOn(st.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(p, m, st, DeduplicateProjects(host.currentProjects()), host)
+			buildDeleteConfirmDialog(m, st, DeduplicateProjects(host.currentProjects()), host)
 		})
 	})
 }
 
-func buildScopePopover(p theme.Palette, m locales.Messages, st *State, choices []ProjectChoice, host Host) {
+func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, host Host) {
 	activeProj := st.ActiveProject(choices)
 	choose := func(nextPath string) {
 		prev := st.ShownProject
@@ -58,7 +58,7 @@ func buildScopePopover(p theme.Palette, m locales.Messages, st *State, choices [
 		}
 	}
 
-	overlay.Popover(p, overlay.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "cmd-scope-popover",
 		Anchor:    st.ScopeBtn,
 		Placement: overlay.PlacementBottom,
@@ -72,7 +72,7 @@ func buildScopePopover(p theme.Palette, m locales.Messages, st *State, choices [
 			st.setScopeMenuOpen(false)
 		},
 		Body: func(_ ui.Element) {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      "cmd-scope-personal",
 				Title:    m.CmdSourcePersonal(),
 				Icon:     icons.Monitor,
@@ -81,12 +81,12 @@ func buildScopePopover(p theme.Palette, m locales.Messages, st *State, choices [
 				OnClick:  func() { choose("") },
 			})
 			if len(choices) > 0 {
-				overlay.MenuSeparator(p)
-				overlay.MenuSection(p, "cmd-scope-proj-sec", m.CmdSourceProject(), theme.Space4)
+				overlay.MenuSeparator()
+				overlay.MenuSection("cmd-scope-proj-sec", m.CmdSourceProject(), theme.Space4)
 				for idx, item := range choices {
 					choice := item
 					selected := activeProj != nil && activeProj.Path == choice.Path
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      fmt.Sprintf("cmd-scope-proj-%d", idx),
 						Title:    choice.Name,
 						Icon:     icons.Folder,
@@ -160,13 +160,18 @@ func evalCreateForm(st *State, activeProj *ProjectChoice, name string, scope com
 	}
 }
 
-func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices []ProjectChoice, host Host) {
+func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, host Host) {
 	activeProj := st.ActiveProject(choices)
 	activeCWD := ""
 	if activeProj != nil {
 		activeCWD = activeProj.Path
 	}
-	reduced := host.Reduced || p.Reduced
+	r := theme.Reader()
+	themeReduced := theme.ReducedOf(r)
+	reducedFn := func() bool { return host.Reduced || themeReduced() }
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	closeModal := func() {
 		if !st.CreateBusy {
@@ -196,22 +201,23 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 		}
 	}
 
-	overlay.ModalDialog(p, overlay.ModalDialogSpec{
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey:    "cmd-create-backdrop",
 		DialogKey:      "cmd-create-dialog",
 		Label:          m.CmdNewCommand(),
 		Width:          480,
 		BlockCloseFunc: func() bool { return st.CreateBusy },
+		ReducedFn:      reducedFn,
 		OnClose:        closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					ui.Icon(icons.SquareTerminal).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
-					ui.Text(m.CmdNewCommand()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+					ui.Icon(icons.SquareTerminal).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
+					ui.Text(m.CmdNewCommand()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 				})
 
 				ui.Column().Key("cmd-create-form").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(m.CmdNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+					ui.Text(m.CmdNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 
 					hasErr := func() bool {
 						ev := evalMemo.Get()
@@ -222,16 +228,19 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 					fieldBox := ui.Row().Key("cmd-create-name-box").Style(
 						s.Width(s.Fill), s.Height(theme.HeightForm),
 						s.Padding(0, theme.Space10), s.Gap(theme.Space4),
-						s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
-						s.BorderWidth(1), s.BorderColor(p.Line),
-						s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-						s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
-						s.When(hasErr, s.BorderColor(p.Danger)),
-						s.When(isBusy, s.Opacity(0.50)),
-						theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+						s.Align(s.Center), s.BorderWidth(1), s.When(isBusy, s.Opacity(0.50)),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+								s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+								s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+								s.When(hasErr, s.BorderColor(cur.Danger)),
+								theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+							)
+						}),
 					)
 					fieldBox.Children(func() {
-						ui.Text("/").Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(p.InkFaint), s.NoShrink(true))
+						ui.Text("/").Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.NoShrink(true))
 						ti := ui.TextInputBase(st.createNameSig).
 							OnChange(func() {
 								st.CreateName = st.createNameSig.Peek()
@@ -243,7 +252,7 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 							OnSubmit(submit)
 						in := ti.Key("cmd-create-name-in").
 							Label(m.CmdNameLabel()).
-							Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+							Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 							Disabled(isBusy).
 							Ref(&st.CreateInput).
 							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
@@ -270,11 +279,12 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 					}).Style(
 						s.FontSize(theme.FontCaption), s.LineHeight(1.45),
 						s.TextColor(func() s.Color {
+							cur := r.Get()
 							ev := evalMemo.Get()
 							if ev.problem != "" || ev.createError != "" {
-								return p.Danger
+								return cur.Danger
 							}
-							return p.InkFaint
+							return cur.InkFaint
 						}),
 					)
 
@@ -287,7 +297,7 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 								m.CmdScopeProjectNamed(activeProj.Name),
 								m.CmdSourcePersonal(),
 							}
-							form.Segmented(p, "cmd-create-scope", st.createScopeSegSig, labels, false, reduced, func(segIdx int) {
+							form.Segmented("cmd-create-scope", st.createScopeSegSig, labels, false, ui.Untrack(reducedFn), func(segIdx int) {
 								if segIdx == 0 {
 									st.CreateScope = commands.ScopeWorkspace
 								} else {
@@ -301,12 +311,12 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 									return m.CmdScopePersonalDetail()
 								}
 								return m.CmdScopeProjectDetail()
-							}).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+							}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 						})
 					}
 
 					ui.RichText(func() {
-						ui.Text(m.CmdWhereLabel()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+						ui.Text(m.CmdWhereLabel()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 						ui.Text(func() string {
 							ev := evalMemo.Get()
 							displayName := ev.trimmed
@@ -317,7 +327,7 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 								return filepath.Join(ev.targetDir, displayName+".md")
 							}
 							return displayName + ".md"
-						}).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+						}).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 					}).Key("cmd-create-path").Style(s.LineHeight(1.45))
 				})
 
@@ -332,8 +342,8 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
 					ui.DynamicOn(btnMemo.Get, func(bs btnState) {
-						overlay.DialogActionButton(p, "cmd-create-cancel", m.CommonCancel(), overlay.DialogToneSecondary, bs.busy, closeModal)
-						overlay.DialogActionButton(p, "cmd-create-submit", m.CmdCreateAndEdit(), overlay.DialogTonePrimary, !bs.ready, submit)
+						overlay.DialogActionButton("cmd-create-cancel", m.CommonCancel(), overlay.DialogToneSecondary, bs.busy, closeModal)
+						overlay.DialogActionButton("cmd-create-submit", m.CmdCreateAndEdit(), overlay.DialogTonePrimary, !bs.ready, submit)
 					})
 				})
 			})
@@ -341,13 +351,13 @@ func buildCreateDialog(p theme.Palette, m locales.Messages, st *State, choices [
 	})
 }
 
-func buildDeleteConfirmDialog(p theme.Palette, m locales.Messages, st *State, choices []ProjectChoice, host Host) {
+func buildDeleteConfirmDialog(m locales.Messages, st *State, choices []ProjectChoice, host Host) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
 	}
 	activeCWD := st.ActiveCWD(choices)
-	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "cmd-delete-backdrop",
 		DialogKey:    "cmd-delete-confirm",
 		Title:        m.CmdDeleteConfirm(target.Name),

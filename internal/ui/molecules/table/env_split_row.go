@@ -36,39 +36,47 @@ type EnvironmentSplitRowSpec struct {
 
 // EnvironmentSplitRow 渲染分体操作行或整行下拉按钮：
 // 当 OnClick == nil 且 OnMenuClick != nil 时渲染整行下拉按钮；其余情况渲染左半主按钮 + 悬停/展开竖线 + 右半 32px 下拉箭头。
-func EnvironmentSplitRow(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Element {
+func EnvironmentSplitRow(spec EnvironmentSplitRowSpec) ui.Element {
+	r := theme.Reader()
 	if spec.OnClick == nil && spec.OnMenuClick != nil {
-		return renderEnvSelectRow(p, spec)
+		return renderEnvSelectRow(r, spec)
 	}
-	return renderEnvSplitButtons(p, spec)
+	return renderEnvSplitButtons(r, spec)
 }
 
-func renderEnvSelectRow(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Element {
+func renderEnvSelectRow(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec) ui.Element {
 	disabled := spec.Disabled || spec.MenuDisabled
 	label := envFirstNonEmpty(spec.AriaLabel, spec.Title)
-	hoverAnim := theme.HoverAttr(p.Animating)
 
-	baseBg := s.Transparent
-	if spec.Open || spec.Working {
-		baseBg = p.CardHover
-	}
-	attrs := make([]s.Attr, 0, 10)
-	attrs = append(attrs, envRowBaseStyle, s.Radius(p.RBtn), s.Background(baseBg), hoverAnim)
+	attrs := make([]s.Attr, 0, 5)
+	attrs = append(attrs,
+		envRowBaseStyle,
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			baseBg := s.Transparent
+			if spec.Open || spec.Working {
+				baseBg = cur.CardHover
+			}
+			a := []s.Attr{s.Radius(cur.RBtn), s.Background(baseBg), theme.HoverAttr(cur.Animating)}
+			if !disabled {
+				a = append(a,
+					s.Hover(s.Background(cur.CardHover)),
+					s.FocusWithin(s.Background(cur.CardHover)),
+					s.Pressed(s.Background(cur.Elevated)),
+				)
+			}
+			if spec.OpenFunc != nil {
+				a = append(a, s.When(spec.OpenFunc, s.Background(cur.CardHover)))
+			}
+			return s.Of(a...)
+		}),
+	)
 	if disabled {
 		attrs = append(attrs, envDisabledStyle)
 	} else {
-		attrs = append(attrs,
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(p.CardHover)),
-			s.FocusWithin(s.Background(p.CardHover)),
-			s.Pressed(s.Background(p.Elevated)),
-		)
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
 		if spec.Busy {
 			attrs = append(attrs, envBusyStyle)
 		}
-	}
-	if spec.OpenFunc != nil {
-		attrs = append(attrs, s.When(spec.OpenFunc, s.Background(p.CardHover)))
 	}
 
 	btn := applyKey(ui.ButtonBase(), spec.Key).Style(attrs...).Label(label).Disabled(disabled).DimDisabled(false)
@@ -90,16 +98,20 @@ func renderEnvSelectRow(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Elemen
 	attachEnvHoverEnter(btn, spec.OnHover)
 
 	lit := spec.Open || spec.Working
-	iconAttr := envSplitColorAttr(p.InkFaint, p.Ink, lit, !disabled, true, spec.OpenFunc)
-	titleAttr := envSplitColorAttr(p.Ink.Alpha(0.85), p.Ink, lit, !disabled, true, spec.OpenFunc)
+	iconAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return envSplitColorAttr(cur.InkFaint, cur.Ink, lit, !disabled, true, spec.OpenFunc)
+	})
+	titleAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return envSplitColorAttr(cur.Ink.Alpha(0.85), cur.Ink, lit, !disabled, true, spec.OpenFunc)
+	})
 
 	btn.Children(func() {
 		ui.Row().Style(envInnerRowStyle).Children(func() {
 			ui.Row().Style(envSelectMainRowStyle).Children(func() {
-				renderEnvIconTitle(p, spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
+				renderEnvIconTitle(spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
 			})
 			if !spec.HideMenu {
-				renderEnvSplitSep(p, spec.Open, spec.OpenFunc, !disabled)
+				renderEnvSplitSep(r, spec.Open, spec.OpenFunc, !disabled)
 				ui.Box().Style(envSplitMenuBaseStyle).Children(func() {
 					ui.Icon(icons.ChevronDown).Style(envIconSVGStyle, iconAttr)
 				})
@@ -109,21 +121,26 @@ func renderEnvSelectRow(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Elemen
 	return btn
 }
 
-func renderEnvSplitButtons(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Element {
-	hoverAnim := theme.HoverAttr(p.Animating)
+func renderEnvSplitButtons(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec) ui.Element {
 	mainLocked := spec.Working || spec.Feedback
 	mainDisabled := mainLocked || spec.Disabled
 	showMenu := !spec.HideMenu && spec.OnMenuClick != nil
 
-	rowBg := envSelectColor(spec.Open || spec.Working, p.CardHover, s.Transparent)
-	rowAttrs := []s.Attr{
-		envSplitRowBaseStyle, s.Radius(p.RBtn), s.Background(rowBg),
-		s.Hover(s.Background(p.CardHover)), s.FocusWithin(s.Background(p.CardHover)), hoverAnim,
-	}
-	if spec.OpenFunc != nil {
-		rowAttrs = append(rowAttrs, s.When(spec.OpenFunc, s.Background(p.CardHover)))
-	}
-	row := applyKey(ui.Row(), spec.Key).Group().Style(rowAttrs...)
+	row := applyKey(ui.Row(), spec.Key).Group().Style(
+		envSplitRowBaseStyle,
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			rowBg := envSelectColor(spec.Open || spec.Working, cur.CardHover, s.Transparent)
+			a := []s.Attr{
+				s.Radius(cur.RBtn), s.Background(rowBg),
+				s.Hover(s.Background(cur.CardHover)), s.FocusWithin(s.Background(cur.CardHover)),
+				theme.HoverAttr(cur.Animating),
+			}
+			if spec.OpenFunc != nil {
+				a = append(a, s.When(spec.OpenFunc, s.Background(cur.CardHover)))
+			}
+			return s.Of(a...)
+		}),
+	)
 	if spec.Anchor != nil {
 		row.Ref(spec.Anchor)
 	}
@@ -133,13 +150,19 @@ func renderEnvSplitButtons(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Ele
 	attachEnvHoverEnter(row, spec.OnHover)
 
 	row.Children(func() {
-		mainAttrs := make([]s.Attr, 0, 8)
-		mainAttrs = append(mainAttrs, envSplitMainBaseStyle, s.Background(s.Transparent), hoverAnim)
-		if !mainDisabled {
-			mainAttrs = append(mainAttrs, s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)))
-			if spec.OnClick != nil {
-				mainAttrs = append(mainAttrs, s.Cursor(s.CursorPointer))
-			}
+		mainAttrs := make([]s.Attr, 0, 5)
+		mainAttrs = append(mainAttrs,
+			envSplitMainBaseStyle,
+			s.Background(s.Transparent),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				if mainDisabled {
+					return theme.HoverAttr(cur.Animating)
+				}
+				return s.Of(s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+			}),
+		)
+		if !mainDisabled && spec.OnClick != nil {
+			mainAttrs = append(mainAttrs, s.Cursor(s.CursorPointer))
 		}
 		if !mainLocked && spec.Disabled {
 			mainAttrs = append(mainAttrs, envDisabledStyle)
@@ -157,38 +180,49 @@ func renderEnvSplitButtons(p theme.Palette, spec EnvironmentSplitRowSpec) ui.Ele
 			mainBtn.Tooltip(spec.Tip)
 		}
 
-		iconAttr := envInteractiveTextAttr(envSelectColor(mainLocked, p.Ink, p.InkFaint), p.Ink, !mainDisabled && !mainLocked, false)
-		titleAttr := envInteractiveTextAttr(envSelectColor(mainLocked, p.Ink, p.Ink.Alpha(0.85)), p.Ink, !mainDisabled && !mainLocked, false)
+		iconAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return envInteractiveTextAttr(envSelectColor(mainLocked, cur.Ink, cur.InkFaint), cur.Ink, !mainDisabled && !mainLocked, false)
+		})
+		titleAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return envInteractiveTextAttr(envSelectColor(mainLocked, cur.Ink, cur.Ink.Alpha(0.85)), cur.Ink, !mainDisabled && !mainLocked, false)
+		})
 		mainBtn.Children(func() {
 			ui.Row().Style(envSplitMainInStyle).Children(func() {
-				renderEnvIconTitle(p, spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
+				renderEnvIconTitle(spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
 			})
 		})
 		if showMenu {
-			renderEnvSplitSep(p, spec.Open, spec.OpenFunc, true)
-			renderEnvSplitMenuButton(p, spec)
+			renderEnvSplitSep(r, spec.Open, spec.OpenFunc, true)
+			renderEnvSplitMenuButton(r, spec)
 		}
 	})
 	return row
 }
 
-func renderEnvSplitMenuButton(p theme.Palette, spec EnvironmentSplitRowSpec) {
-	hoverAnim := theme.HoverAttr(p.Animating)
-	baseBg := envSelectColor(spec.Open, p.CardHover, s.Transparent)
-	baseFg := envSelectColor(spec.Open, p.Ink, p.InkFaint)
-	attrs := make([]s.Attr, 0, 9)
-	attrs = append(attrs, envSplitMenuBaseStyle, s.Background(baseBg), s.TextColor(baseFg), hoverAnim)
+func renderEnvSplitMenuButton(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec) {
+	attrs := make([]s.Attr, 0, 4)
+	attrs = append(attrs,
+		envSplitMenuBaseStyle,
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			baseBg := envSelectColor(spec.Open, cur.CardHover, s.Transparent)
+			baseFg := envSelectColor(spec.Open, cur.Ink, cur.InkFaint)
+			a := []s.Attr{s.Background(baseBg), s.TextColor(baseFg), theme.HoverAttr(cur.Animating)}
+			if !spec.MenuDisabled {
+				a = append(a,
+					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+				)
+			}
+			if spec.OpenFunc != nil {
+				a = append(a, s.When(spec.OpenFunc, s.Background(cur.CardHover), s.TextColor(cur.Ink)))
+			}
+			return s.Of(a...)
+		}),
+	)
 	if spec.MenuDisabled {
 		attrs = append(attrs, envDisabledStyle)
 	} else {
-		attrs = append(attrs,
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-		)
-	}
-	if spec.OpenFunc != nil {
-		attrs = append(attrs, s.When(spec.OpenFunc, s.Background(p.CardHover), s.TextColor(p.Ink)))
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
 	}
 
 	menuBtn := ui.ButtonBase().Key("menu").Style(attrs...).Disabled(spec.MenuDisabled).DimDisabled(false)
@@ -211,16 +245,20 @@ func renderEnvSplitMenuButton(p theme.Palette, spec EnvironmentSplitRowSpec) {
 	})
 }
 
-func renderEnvSplitSep(p theme.Palette, open bool, openFunc func() bool, followGroup bool) {
-	attrs := make([]s.Attr, 0, 6)
-	attrs = append(attrs, envSplitSepBaseStyle, s.Background(envSelectColor(open, p.LineFloat, s.Transparent)), theme.HoverAttr(p.Animating))
-	if followGroup {
-		attrs = append(attrs, s.GroupHover(s.Background(p.LineFloat)), s.GroupFocusWithin(s.Background(p.LineFloat)))
-	}
-	if openFunc != nil {
-		attrs = append(attrs, s.When(openFunc, s.Background(p.LineFloat)))
-	}
-	ui.Box().Style(attrs...)
+func renderEnvSplitSep(r ui.Reader[theme.Palette], open bool, openFunc func() bool, followGroup bool) {
+	ui.Box().Style(
+		envSplitSepBaseStyle,
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			a := []s.Attr{s.Background(envSelectColor(open, cur.LineFloat, s.Transparent)), theme.HoverAttr(cur.Animating)}
+			if followGroup {
+				a = append(a, s.GroupHover(s.Background(cur.LineFloat)), s.GroupFocusWithin(s.Background(cur.LineFloat)))
+			}
+			if openFunc != nil {
+				a = append(a, s.When(openFunc, s.Background(cur.LineFloat)))
+			}
+			return s.Of(a...)
+		}),
+	)
 }
 
 func attachEnvHoverEnter(el ui.Element, onHover func()) {

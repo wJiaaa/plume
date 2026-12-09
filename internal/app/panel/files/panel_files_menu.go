@@ -35,6 +35,26 @@ func currentUIContext() (c *ui.Context) {
 	return ui.Current()
 }
 
+func (a *view) focusElementDeferred(ref *ui.Element) {
+	if ref == nil {
+		return
+	}
+	focus := func() {
+		if ref.Valid() {
+			ref.Focus()
+		}
+	}
+	if c := currentUIContext(); c != nil {
+		c.Post(focus)
+		return
+	}
+	if a.RT != nil && a.RT.HasDispatch() {
+		a.RT.Dispatch(focus)
+		return
+	}
+	focus()
+}
+
 func findFlatRowIndex(rows []FlatFileRow, path string) int {
 	for i, r := range rows {
 		if r.Node != nil && r.Node.Path == path {
@@ -95,8 +115,7 @@ func (a *view) selectFileTreeNode(st *state.FilesPanelState, rows []FlatFileRow,
 	st.AnchorPath = target
 }
 
-func (a *view) bindFileTreeShortcuts(st *state.FilesPanelState, rowsFn func() []FlatFileRow, n *state.FileTreeNode, row ui.Element) {
-	nodePath := n.Path
+func (a *view) bindFileTreeShortcuts(st *state.FilesPanelState, rowsFn func() []FlatFileRow, nodePath string, nodeIsDir bool, row ui.Element) {
 	moveSelection := func(step int) {
 		if st.RenamingPath != "" {
 			return
@@ -122,7 +141,11 @@ func (a *view) bindFileTreeShortcuts(st *state.FilesPanelState, rowsFn func() []
 	row.OnShortcut(0, ui.KeyDown, func() { moveSelection(1) })
 	row.OnShortcut(0, ui.KeyUp, func() { moveSelection(-1) })
 	row.OnShortcut(0, ui.KeyRight, func() {
-		if st.RenamingPath != "" || !n.IsDir {
+		if st.RenamingPath != "" || !nodeIsDir {
+			return
+		}
+		n := findFileTreeNode(st.Roots, nodePath)
+		if n == nil {
 			return
 		}
 		if !n.Open {
@@ -145,10 +168,12 @@ func (a *view) bindFileTreeShortcuts(st *state.FilesPanelState, rowsFn func() []
 		if st.RenamingPath != "" {
 			return
 		}
-		if n.IsDir && n.Open {
-			n.Open = false
-			a.Signals.Notify(kit.DomainPanel)
-			return
+		if nodeIsDir {
+			if n := findFileTreeNode(st.Roots, nodePath); n != nil && n.Open {
+				n.Open = false
+				a.Signals.Notify(kit.DomainPanel)
+				return
+			}
 		}
 		rows := rowsFn()
 		idx := findFlatRowIndex(rows, nodePath)
@@ -167,63 +192,65 @@ func (a *view) bindFileTreeShortcuts(st *state.FilesPanelState, rowsFn func() []
 		if st.RenamingPath != "" {
 			return
 		}
-		if n.IsDir {
+		if nodeIsDir {
+			n := findFileTreeNode(st.Roots, nodePath)
+			if n == nil {
+				return
+			}
 			n.Open = !n.Open
 			if n.Open && !n.Loaded && !n.Loading {
 				a.loadFileTreeDir(st, n, nil)
 			}
 			a.Signals.Notify(kit.DomainPanel)
 		} else if a.host.OpenFilePreview != nil {
-			a.host.OpenFilePreview(n.Path)
+			a.host.OpenFilePreview(nodePath)
 		}
 	})
 	row.OnShortcut(0, ui.KeyF2, func() {
 		if st.RenamingPath == "" {
-			a.startFilesRename(st, n.Path)
+			a.startFilesRename(st, nodePath)
 		}
 	})
 	row.OnShortcut(ui.Cmd, ui.KeyC, func() {
 		if st.RenamingPath == "" {
-			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, n.Path), false)
+			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), false)
 		}
 	})
 	row.OnShortcut(ui.Cmd, ui.KeyX, func() {
 		if st.RenamingPath == "" {
-			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, n.Path), true)
+			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), true)
 		}
 	})
 	row.OnShortcut(ui.Cmd, ui.KeyV, func() {
 		if st.RenamingPath != "" || len(st.Clipboard.Paths) == 0 {
 			return
 		}
-		dstDir := n.Path
-		if !n.IsDir {
-			dstDir = filepath.Dir(n.Path)
+		dstDir := nodePath
+		if !nodeIsDir {
+			dstDir = filepath.Dir(nodePath)
 		}
 		a.moveOrCopyFilePaths(st, st.Clipboard.Paths, dstDir, st.Clipboard.Cut, false)
 	})
 	trashFn := func() {
 		if st.RenamingPath == "" {
-			a.trashFilePaths(st, a.filesEffectiveSelection(st, n.Path))
+			a.trashFilePaths(st, a.filesEffectiveSelection(st, nodePath))
 		}
 	}
 	row.OnShortcut(ui.Cmd, ui.KeyBackspace, trashFn)
 	row.OnShortcut(0, ui.KeyDelete, trashFn)
 }
 
-func (a *view) attachFileTreeContextMenu(st *state.FilesPanelState, n *state.FileTreeNode, rowIsRoot bool, row ui.Element) {
+func (a *view) attachFileTreeContextMenu(st *state.FilesPanelState, nodePath string, nodeIsDir, rowIsRoot bool, row ui.Element) {
 	c := ui.Current()
-	m := locales.In(c.Locale())
-	targetDir := n.Path
-	if !n.IsDir {
-		targetDir = filepath.Dir(n.Path)
+	targetDir := nodePath
+	if !nodeIsDir {
+		targetDir = filepath.Dir(nodePath)
 	}
-	nodePath := n.Path
-	nodeIsDir := n.IsDir
 
 	// 将 workspace.IsProtectedRoot（内含 EvalSymlinks 磁盘系统调用）延后到实际右键展开菜单时执行，
 	// 避免渲染帧对每个可见行发起同步磁盘 IO。
 	row.ContextMenu(func(menu *ui.Menu) {
+		m := locales.In(c.Locale())
 		isRoot := rowIsRoot || workspace.IsProtectedRoot(a.allowedFilesRoots(st), nodePath)
 		menu.Item(m.FilesNewFileLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, false) })
 		menu.Item(m.FilesNewFolderLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, true) })

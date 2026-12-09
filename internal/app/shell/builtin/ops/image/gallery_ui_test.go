@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -22,7 +21,6 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/ui/tokens/theme"
 )
 
 func writeTestMediaPNG(t *testing.T, dataDir, filename string, w, h int, col color.NRGBA) (*ui.Bitmap, []byte) {
@@ -77,13 +75,12 @@ func TestGalleryAlbumDayHeadingsJustifiedRowsChipAndSearch(t *testing.T) {
 		MediaThumbBitmapState: func(path string, _ int) (*ui.Bitmap, bool) { return bmps[path], false },
 		MediaBitmapState:      func(path string) (*ui.Bitmap, bool) { return bmps[path], false },
 	})
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 
 	var testerNow time.Time
 	tester := ui.NewTester(func() {
 		testerNow = ui.Current().Now()
-		plg.BuildRailPage(pal, m, galleryRailPageID, 1040, 720)
+		plg.BuildRailPage(m, galleryRailPageID, 1040, 720)
 	}, 1040, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -229,10 +226,9 @@ func TestGalleryDetailOverlayKeyboardNavigationAndSessionDelete(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	tester := ui.NewTester(func() {
-		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
+		plg.BuildRailPage(m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -285,7 +281,7 @@ func TestGalleryDetailOverlayKeyboardNavigationAndSessionDelete(t *testing.T) {
 	if !plg.HasRailPageOverlay() {
 		t.Fatal("expected Escape ignored while Lightbox is above detail")
 	}
-	app.Overlays.Lightbox = nil
+	app.CloseImageLightbox()
 	annotateOpen = true
 	tester.Key(0, ui.KeyLeft)
 	tester.Frame()
@@ -348,8 +344,7 @@ func TestGalleryDetailResponsiveAndPanelResizerPersistence(t *testing.T) {
 	m := locales.In("zh-Hans")
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			pal := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0.6)
-			plg.BuildRailPage(pal, m, galleryRailPageID, winW, winH)
+			plg.BuildRailPage(m, galleryRailPageID, winW, winH)
 		})
 	}, winW, winH)
 	tester.SetLocale("zh-Hans")
@@ -434,10 +429,9 @@ func TestGalleryLineageTreeBranchesAndNodeSwitch(t *testing.T) {
 	}
 
 	plg.openGalleryMedia("d3.png")
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	tester := ui.NewTester(func() {
-		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
+		plg.BuildRailPage(m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -514,10 +508,9 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 	}
 	plg.openGalleryMedia("orig.png")
 
-	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	tester := ui.NewTester(func() {
-		plg.BuildRailPage(pal, m, galleryRailPageID, 1100, 720)
+		plg.BuildRailPage(m, galleryRailPageID, 1100, 720)
 	}, 1100, 720)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

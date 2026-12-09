@@ -19,7 +19,6 @@ import (
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -234,11 +233,11 @@ func (p *Plugin) SessionDeleteNote(sessionID string) (stateplugins.SessionDelete
 }
 
 // BuildComposerChips 实现 stateplugins.ComposerChipContributor，在输入框工具区渲染工作树状态签。
-func (p *Plugin) BuildComposerChips(pal theme.Palette, sessionID string) {
+func (p *Plugin) BuildComposerChips(sessionID string) {
 	if p == nil {
 		return
 	}
-	p.BuildWorktreeComposerBar(pal, sessionID)
+	p.BuildWorktreeComposerBar(sessionID)
 }
 
 // Activate 激活插件：加载配置与会话映射、启动后台孤儿清理与按需自动清理。

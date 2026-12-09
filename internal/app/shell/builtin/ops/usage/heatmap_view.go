@@ -29,22 +29,29 @@ type shapedMonthLabel struct {
 	draw func(pt *ui.Painter, x, y float32, col s.Color)
 }
 
-func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildHeatmapCard(m locales.Messages) {
+	c := ui.Current()
+	r := theme.Reader()
 	hm := p.report.Heatmap
-	lvlCols := heatmapLevelColors(pal)
 
 	ui.Column().Key("usage-heatmap-card").Style(
-		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10),
-		s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		ui.Row().Key("usage-heatmap-hdr").Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(m.UsageHeatmapTitle()).Style(
-					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink),
+				ui.Text(func() string { return liveMessages(c, m).UsageHeatmapTitle() }).Style(
+					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
-				ui.Text(m.UsageHeatmapNote()).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint))
+				ui.Text(func() string { return liveMessages(c, m).UsageHeatmapNote() }).Style(
+					s.FontSize(theme.FontMicro),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 			})
 			// 悬停单日明细读数条
 			ui.DynamicOn(p.hoveredHeatSig.Get, func(idx int) {
@@ -59,7 +66,8 @@ func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
 					cell.Date, formatCompactInt(cell.Tokens), formatCost(cell.Cost, false), cell.Requests,
 				)).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-					s.TextColor(pal.Ink), s.NoWrap(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.NoWrap(true),
 				)
 			})
 		})
@@ -86,15 +94,13 @@ func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
 		ui.Watch(p.hoveredHeatSig.Get, func(_, _ int) {
 			canvas.Repaint()
 		})
+		theme.RepaintOn(canvas, r)
 
 		hiddenLevels := map[int]bool{}
 		for lvl, h := range p.hiddenHeatLvl {
 			hiddenLevels[lvl] = h
 		}
-		monthInk := pal.InkFaint
-		hoverRing := pal.Ink
 
-		c := ui.Current()
 		monthLayouts := make([]shapedMonthLabel, 0, len(hm.MonthLabels))
 		if c != nil {
 			labelStyle := s.FontSize(theme.FontMicro)
@@ -109,25 +115,30 @@ func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
 			}
 		}
 
-		canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
-			if hm.Weeks <= 0 || len(hm.Cells) == 0 || r.W <= 0 || r.H <= 0 {
+		canvas.Draw(func(pt *ui.Painter, rect ui.Rect) {
+			if hm.Weeks <= 0 || len(hm.Cells) == 0 || rect.W <= 0 || rect.H <= 0 {
 				return
 			}
+			cur := r.Peek()
+			lvlCols := heatmapLevelColors(cur)
+			monthInk := cur.InkFaint
+			hoverRing := cur.Ink
+
 			const topMonthH = float32(16)
 			const gap = float32(2)
-			gridH := max(float32(14), r.H-topMonthH)
-			cellW := max(float32(3), (r.W-float32(hm.Weeks-1)*gap)/float32(hm.Weeks))
+			gridH := max(float32(14), rect.H-topMonthH)
+			cellW := max(float32(3), (rect.W-float32(hm.Weeks-1)*gap)/float32(hm.Weeks))
 			cellH := max(float32(3), (gridH-6*gap)/7)
 			cellSize := min(cellW, cellH)
-			stepX := (r.W - cellSize) / max(float32(1), float32(hm.Weeks-1))
+			stepX := (rect.W - cellSize) / max(float32(1), float32(hm.Weeks-1))
 			if cellW <= cellH {
 				stepX = cellW + gap
 			}
 			stepY := cellSize + gap
 
 			for _, ml := range monthLayouts {
-				mx := r.X + float32(ml.week)*stepX
-				ml.draw(pt, mx, r.Y+1, monthInk)
+				mx := rect.X + float32(ml.week)*stepX
+				ml.draw(pt, mx, rect.Y+1, monthInk)
 			}
 
 			hoveredIdx := p.hoveredHeatSig.Peek()
@@ -135,8 +146,8 @@ func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
 				if cell.InFuture {
 					continue
 				}
-				cx := r.X + float32(cell.Week)*stepX
-				cy := r.Y + topMonthH + float32(cell.Weekday)*stepY
+				cx := rect.X + float32(cell.Week)*stepX
+				cy := rect.Y + topMonthH + float32(cell.Weekday)*stepY
 				cr := ui.Rect{X: cx, Y: cy, W: cellSize, H: cellSize}
 				col := lvlCols[0]
 				if cell.Level >= 0 && cell.Level < len(lvlCols) && !hiddenLevels[cell.Level] {
@@ -153,21 +164,36 @@ func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
 		ui.Row().Key("usage-heatmap-legend").Style(
 			s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space6),
 		).Children(func() {
-			for lvl := 0; lvl < len(lvlCols); lvl++ {
+			for lvl := 0; lvl < 5; lvl++ {
 				level := lvl
 				hidden := p.hiddenHeatLvl[level]
 				attrs := []s.Attr{
 					s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Gap(theme.Space4),
-					s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
+					s.Align(s.Center), s.Cursor(s.CursorPointer),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RSM),
+							s.Background(s.Transparent),
+							s.Hover(s.Background(cur.CardHover)),
+						)
+					}),
+					theme.HoverOf(r),
 				}
 				if hidden {
 					attrs = append(attrs, s.Opacity(0.35))
 				}
 				btn := ui.ButtonBase().Key(fmt.Sprintf("usage-heat-lvl-%d", level)).Style(attrs...).Label(fmt.Sprintf("L%d", level))
-				pal.Hover(btn).Children(func() {
-					ui.Box().Style(s.Width(10), s.Height(10), s.Radius(2), s.Background(lvlCols[level]))
-					ui.Text(fmt.Sprintf("L%d", level)).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint))
+				btn.Children(func() {
+					ui.Box().Style(
+						s.Width(10), s.Height(10), s.Radius(2),
+						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+							return heatmapLevelColors(cur)[level]
+						})),
+					)
+					ui.Text(fmt.Sprintf("L%d", level)).Style(
+						s.FontSize(theme.FontMicro),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					)
 				})
 				btn.OnClick(func() {
 					p.hiddenHeatLvl[level] = !p.hiddenHeatLvl[level]

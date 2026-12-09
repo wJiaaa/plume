@@ -14,10 +14,11 @@ import (
 )
 
 func (a *view) buildModelMenuSearch(
-	p theme.Palette, m locales.Messages, querySig *ui.Signal[string],
+	pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, querySig *ui.Signal[string],
 	resetList func(), moveActive func(int), commitActive func(),
 ) {
-	kit.BuildPopoverSearchBarEx(p, kit.PopoverSearchBarSpec{
+	m := ui.Untrack(readMsgs)
+	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
 		BarKey:      "model-menu-search-bar",
 		InputKey:    "model-menu-search-input",
 		ClearKey:    "model-search-clear",
@@ -65,9 +66,9 @@ func (a *view) buildModelMenuSearch(
 }
 
 func (a *view) buildModelRail(
-	p theme.Palette, m locales.Messages, housesMemo *ui.Memo[[]kit.ModelBrand],
+	pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, housesMemo *ui.Memo[[]kit.ModelBrand],
 	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick],
-	pickSig *ui.Signal[state.ModelRailPick], resetList func(), reduced bool,
+	pickSig *ui.Signal[state.ModelRailPick], resetList func(), readRed func() bool,
 ) {
 	selectPick := func(next state.ModelRailPick) {
 		a.Overlays.ModelMenuPick = next
@@ -77,40 +78,45 @@ func (a *view) buildModelRail(
 			a.Overlays.ModelSearchHandle.Focus()
 		}
 	}
+	railIconStyle := func(active func() bool) s.Attr {
+		return theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.TextColor(cur.InkFaint),
+				s.GroupHover(s.TextColor(cur.Ink)),
+				s.When(active, s.TextColor(cur.Ink)),
+			)
+		})
+	}
 	ui.Box().Key("model-rail-aside").Style(
 		s.Width(39), s.NoShrink(true), s.Height(s.Fill),
-		s.BorderWidth(0, 1, 0, 0), s.BorderColor(p.LineFloat),
+		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
 	).Children(func() {
-		anim.NativeScroll(p, "model-rail-scroll", nil, anim.NativeScrollOptions{
-			HideScrollbar: true, Reduced: reduced,
+		anim.NativeScroll("model-rail-scroll", nil, anim.NativeScrollOptions{
+			HideScrollbar: true, ReducedFn: readRed,
 		}, func() {
 			ui.Column().Style(s.Padding(6), s.Gap(2), s.Align(s.Center)).Children(func() {
 				allAct := func() bool { return pickSel.Is(state.RailPickAll) }
-				buildModelRailButton(p, "rail-all", m.ModelMenuAll(), allAct, func() {
+				buildModelRailButton(pal, "rail-all", func() string { return readMsgs().ModelMenuAll() }, allAct, func() {
 					ui.Icon(icons.Grid2x2).Style(
-						s.Width(15), s.Height(15), s.TextColor(p.InkFaint),
-						s.GroupHover(s.TextColor(p.Ink)), s.When(allAct, s.TextColor(p.Ink)),
-						theme.HoverAttr(p.Animating),
+						s.Width(15), s.Height(15), railIconStyle(allAct), theme.HoverOf(pal),
 					)
 				}, func() { selectPick(state.RailPickAll) })
 
 				ui.Show(hasStarredMemo, func() {
 					favAct := func() bool { return pickSel.Is(state.RailPickFavourites) }
-					buildModelRailButton(p, "rail-fav", m.ModelMenuFavorites(), favAct, func() {
+					buildModelRailButton(pal, "rail-fav", func() string { return readMsgs().ModelMenuFavorites() }, favAct, func() {
 						ui.Icon(icons.Star).Style(
-							s.Width(15), s.Height(15), s.TextColor(p.InkFaint),
-							s.GroupHover(s.TextColor(p.Ink)), s.When(favAct, s.TextColor(p.Ink)),
-							theme.HoverAttr(p.Animating),
+							s.Width(15), s.Height(15), railIconStyle(favAct), theme.HoverOf(pal),
 						)
 					}, func() { selectPick(state.RailPickFavourites) })
 				})
 
-				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(p.LineFloat))
+				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
 					pick := state.ModelRailPick(h)
 					act := func() bool { return pickSel.Is(pick) }
-					buildModelRailButton(p, "rail-"+string(h), kit.BrandDisplayName(m, h), act, func() {
-						kit.BuildModelBrandIcon(h, 16, p)
+					buildModelRailButton(pal, "rail-"+string(h), func() string { return kit.BrandDisplayName(readMsgs(), h) }, act, func() {
+						kit.BuildModelBrandIcon(h, 16)
 					}, func() { selectPick(pick) })
 				})
 			})
@@ -118,12 +124,18 @@ func (a *view) buildModelRail(
 	})
 }
 
-func buildModelRailButton(p theme.Palette, key, label string, active func() bool, icon func(), onPress func()) {
+func buildModelRailButton(pal ui.Reader[theme.Palette], key string, label func() string, active func() bool, icon func(), onPress func()) {
 	btn := ui.ButtonBase().Key(key).Group().Style(
-		s.Width(26), s.Height(26), s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center),
+		s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)), s.When(active, s.Background(p.CardHover)),
-		theme.HoverAttr(p.Animating),
+		theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Hover(s.Background(cur.CardHover)),
+				s.When(active, s.Background(cur.CardHover)),
+			)
+		}),
 	).Label(label).Tooltip(label)
 	btn.Children(icon)
 	btn.OnClick(onPress)

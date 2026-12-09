@@ -95,7 +95,7 @@ func TestBuildToggleAttentionDotAndClickToggle(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Row().Key("bar").Style(s.Padding(12)).Children(func() {
-			BuildToggle(p, m, st, host, extra)
+			BuildToggle(m, st, host, extra)
 		})
 	}, 400, 120)
 	tester.Frame()
@@ -195,12 +195,12 @@ func TestOpenInSplitRowAndMenuPersistence(t *testing.T) {
 		ui.DynamicOn(selectedSig.Get, func(selID string) {
 			host := hostBase
 			host.SelectedOpenID = selID
-			sections := BuildSections(p, m, st, host)
+			sections := BuildSections(m, st, host)
 			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildCard(p, m, st, host, 800, sections)
+				BuildCard(m, st, host, 800, sections)
 			})
 			ui.Overlay(func() {})
-			BuildOverlays(p, m, st, host, sections)
+			BuildOverlays(m, st, host, sections)
 		})
 	}, 800, 560)
 	tester.Frame()
@@ -266,12 +266,12 @@ func TestCardRightClickSectionsMenuAndEmptyRecovery(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		sections := BuildSections(p, m, st, host)
+		sections := BuildSections(m, st, host)
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCard(p, m, st, host, 800, sections)
+			BuildCard(m, st, host, 800, sections)
 		})
 		ui.Overlay(func() {})
-		BuildOverlays(p, m, st, host, sections)
+		BuildOverlays(m, st, host, sections)
 	}, 800, 560)
 	tester.Frame()
 
@@ -353,7 +353,7 @@ func TestCardGroupCollapseRunningDotAndExitMotion(t *testing.T) {
 			ItemCount:  3,
 			HasContent: true,
 			Running:    true,
-			Render: func(p theme.Palette) {
+			Render: func() {
 				ui.Text("任务项 A").Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink))
 			},
 		},
@@ -365,7 +365,7 @@ func TestCardGroupCollapseRunningDotAndExitMotion(t *testing.T) {
 			ShowCount:  true,
 			ItemCount:  2,
 			HasContent: true,
-			Render: func(p theme.Palette) {
+			Render: func() {
 				ui.Text("README.md").Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink))
 			},
 		},
@@ -374,7 +374,7 @@ func TestCardGroupCollapseRunningDotAndExitMotion(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCard(p, m, st, host, 800, customSections)
+			BuildCard(m, st, host, 800, customSections)
 		})
 	}, 800, 560)
 
@@ -467,7 +467,7 @@ func TestOpenInEmptyCWDCatalogAndBodyScrollOverflow(t *testing.T) {
 	var snap SectionSnapshot
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		snap = BuildOpenInSection(p, m, st, emptyHost)
+		snap = BuildOpenInSection(m, st, emptyHost)
 		tallSections := []SectionSnapshot{
 			snap,
 			{
@@ -478,7 +478,7 @@ func TestOpenInEmptyCWDCatalogAndBodyScrollOverflow(t *testing.T) {
 				ShowCount:  true,
 				ItemCount:  20,
 				HasContent: true,
-				Render: func(p theme.Palette) {
+				Render: func() {
 					for i := 0; i < 20; i++ {
 						ui.Box().Style(s.Width(s.Fill), s.Height(28)).Children(func() {
 							ui.Text("长条目").Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink))
@@ -488,7 +488,7 @@ func TestOpenInEmptyCWDCatalogAndBodyScrollOverflow(t *testing.T) {
 			},
 		}
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCard(p, m, st, emptyHost, 600, tallSections)
+			BuildCard(m, st, emptyHost, 600, tallSections)
 		})
 	}, 600, 260)
 	tester.Frame()
@@ -528,7 +528,7 @@ func TestResponsiveCardModeOverlayDismissAndSyncStageWidth(t *testing.T) {
 			Order:      90,
 			Label:      "引用",
 			HasContent: true,
-			Render: func(p theme.Palette) {
+			Render: func() {
 				ui.Text("card-item").Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink))
 			},
 		},
@@ -540,10 +540,10 @@ func TestResponsiveCardModeOverlayDismissAndSyncStageWidth(t *testing.T) {
 			ui.Row().Key("bar").Style(s.Height(40), s.Width(s.Fill), s.Padding(6, 12)).Children(func() {
 				ui.Box().Key("outside-area").Style(s.Width(120), s.Height(28))
 				ui.Spacer()
-				BuildToggle(p, m, st, host, sections)
+				BuildToggle(m, st, host, sections)
 			})
 			ui.Box().Key("stage").Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-				BuildCard(p, m, st, host, 800, sections)
+				BuildCard(m, st, host, 800, sections)
 			})
 		})
 	}, 800, 400)

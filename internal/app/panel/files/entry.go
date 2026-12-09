@@ -6,7 +6,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/workspace"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义文件树面板所需的最小跨大域回调契约。
@@ -35,20 +34,20 @@ type view struct {
 	host *Host
 }
 
-func BuildFilesConfirmDialogs(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildFilesConfirmDialogs(p)
+func BuildFilesConfirmDialogs(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildFilesConfirmDialogs()
 }
 
-func BuildFilesPane(a *state.App, h *Host, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildFilesPane(tab, p)
+func BuildFilesPane(a *state.App, h *Host, tab *state.PanelTab) {
+	(&view{App: a, host: h.orEmpty()}).buildFilesPane(tab)
 }
 
 func PreparePreviewFileTree(a *state.App, h *Host, st *state.FilesPanelState, cwd string, extra []string, openPath string) {
 	(&view{App: a, host: h.orEmpty()}).preparePreviewFileTree(st, cwd, extra, openPath)
 }
 
-func BuildPreviewFileTree(a *state.App, h *Host, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPreviewFileTree(keyPrefix, st, openPath, onPick, p)
+func BuildPreviewFileTree(a *state.App, h *Host, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string)) {
+	(&view{App: a, host: h.orEmpty()}).buildPreviewFileTree(keyPrefix, st, openPath, onPick)
 }
 
 func ClosePreviewTabsUnder(a *state.App, h *Host, removed []string) {

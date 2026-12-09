@@ -179,7 +179,7 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 				p := testPalette(dark)
 				c.Root().Style(s.Background(p.Shell))
 				ui.Column().Key("dash-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space16)).Children(func() {
-					st.BuildNativeSettings(p, "com.plume.codex")
+					st.BuildNativeSettings("com.plume.codex")
 				})
 			}, 960, 1400)
 			tester.SetDark(dark)
@@ -364,7 +364,7 @@ func TestSimpleNativeSettingsCompat(t *testing.T) {
 		p := testPalette(false)
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("simple-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(theme.Space12, theme.Space16)).Children(func() {
-			st.BuildNativeSettings(p, "com.demo.simple")
+			st.BuildNativeSettings("com.demo.simple")
 		})
 	}, 840, 640)
 	tester.Frame()
@@ -415,7 +415,7 @@ func TestNativeSettingsVisualSnapshots(t *testing.T) {
 			c.Root().Style(s.Background(p.Shell))
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-					st.BuildNativeSettings(p, surf.Owner)
+					st.BuildNativeSettings(surf.Owner)
 				})
 			})
 		}, 780, 860)

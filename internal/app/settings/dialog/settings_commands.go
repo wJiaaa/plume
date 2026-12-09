@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) commandsState() *commandsview.State {
@@ -108,11 +107,11 @@ func (a *view) commandsSettingsHost(m locales.Messages) commandsview.Host {
 	}
 }
 
-func (a *view) buildCommandsSettingsPage(p theme.Palette, m locales.Messages) {
+func (a *view) buildCommandsSettingsPage(m locales.Messages) {
 	st := a.commandsState()
 	host := a.commandsSettingsHost(m)
 	if !a.Settings.SettingsOpen {
-		commandsview.BuildPage(p, m, st, host)
+		commandsview.BuildPage(m, st, host)
 		return
 	}
 	if a.Settings.SettingsSection == state.SecCommands {
@@ -123,19 +122,22 @@ func (a *view) buildCommandsSettingsPage(p theme.Palette, m locales.Messages) {
 			a.refreshSettingsCommands(true)
 		}
 	}
-	commandsview.BuildPage(p, m, st, host)
-	a.buildCommandDiagnosticsExtras(p, st, host)
+	commandsview.BuildPage(m, st, host)
+	a.buildCommandDiagnosticsExtras(st, host)
 }
 
-func (a *view) buildCommandDiagnosticsExtras(p theme.Palette, st *commandsview.State, host commandsview.Host) {
+func (a *view) buildCommandDiagnosticsExtras(st *commandsview.State, _ commandsview.Host) {
 	if a.RT == nil || a.RT.ExtBundle == nil || a.RT.ExtBundle.Commands == nil {
 		return
 	}
-	cwd := commands.IsAbsoluteProject(st.ActiveCWD(host.Projects))
-	memset.BuildCommandDiagnosticsSection(p, memset.CommandDiagnosticsHost{
-		Manager:      a.RT.ExtBundle.Commands,
-		AppDataDir:   a.DataDir,
-		WorkspaceDir: strings.TrimSpace(cwd),
+	memset.BuildCommandDiagnosticsSection(memset.CommandDiagnosticsHost{
+		Manager:    a.RT.ExtBundle.Commands,
+		AppDataDir: a.DataDir,
+		WorkspaceDirFunc: func() string {
+			_ = st.WatchRev()
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return strings.TrimSpace(a.commandsSettingsActiveCWD())
+		},
 		OnOpenDir: func(dir string) {
 			if err := mygo.Shell.OpenPath(dir); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -144,7 +146,7 @@ func (a *view) buildCommandDiagnosticsExtras(p theme.Palette, st *commandsview.S
 	})
 }
 
-func (a *view) buildCommandsSettingsOverlays(p theme.Palette) {
+func (a *view) buildCommandsSettingsOverlays() {
 	c := ui.Current()
 	active := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
@@ -156,7 +158,7 @@ func (a *view) buildCommandsSettingsOverlays(p theme.Palette) {
 			return
 		}
 		m := locales.In(c.Locale())
-		commandsview.BuildOverlays(p, m, a.commandsState(), a.commandsSettingsHost(m))
+		commandsview.BuildOverlays(m, a.commandsState(), a.commandsSettingsHost(m))
 	})
 }
 

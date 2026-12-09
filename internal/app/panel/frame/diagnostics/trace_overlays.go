@@ -14,7 +14,7 @@ import (
 )
 
 // BuildTraceOverlays 挂载调用轨迹面板当前打开的筛选浮层与导出菜单浮层。
-func BuildTraceOverlays(p theme.Palette, st *statediag.TracePanelState, host TraceHost) {
+func BuildTraceOverlays(st *statediag.TracePanelState, host TraceHost) {
 	if st == nil {
 		return
 	}
@@ -23,7 +23,7 @@ func BuildTraceOverlays(p theme.Palette, st *statediag.TracePanelState, host Tra
 	watchExternalRevision(host.Revision, bridge.syncFromState)
 
 	resolveEntries := func() []corediag.Entry {
-		all := st.SessionCache(host.SessionID).Entries
+		all := st.SessionCache(host.currentSessionID()).Entries
 		if len(all) == 0 {
 			all = host.currentEntries(st)
 		}
@@ -31,21 +31,20 @@ func BuildTraceOverlays(p theme.Palette, st *statediag.TracePanelState, host Tra
 	}
 
 	ui.Show(bridge.filterMenuOpen, func() {
-		buildTraceFilterPopover(p, st, bridge, resolveEntries, lbl)
+		buildTraceFilterPopover(st, bridge, resolveEntries, lbl)
 	})
 	ui.Show(bridge.exportMenuOpen, func() {
-		buildTraceExportPopover(p, st, host, bridge, resolveEntries, lbl)
+		buildTraceExportPopover(st, host, bridge, resolveEntries, lbl)
 	})
 }
 
 func buildTraceFilterPopover(
-	p theme.Palette,
 	st *statediag.TracePanelState,
 	bridge *traceBridge,
 	resolveEntries func() []corediag.Entry,
 	lbl Labels,
 ) {
-	overlay.Popover(p, overlay.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "diag-trace-filter-popover",
 		Anchor:    st.FilterMenuAnchor,
 		Placement: overlay.PlacementBottom,
@@ -63,7 +62,7 @@ func buildTraceFilterPopover(
 			ui.Dynamic(func() {
 				_ = bridge.rev.Get()
 				counts := statediag.SourceCounts(resolveEntries())
-				overlay.MenuItem(p, overlay.MenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "diag-filter-src-all",
 					Title:    lbl.FilterAll,
 					Selected: len(st.SelectedSources) == 0,
@@ -79,7 +78,7 @@ func buildTraceFilterPopover(
 					if cnt > 0 {
 						trailing = strconv.Itoa(cnt)
 					}
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:          "diag-filter-src-" + string(src),
 						Title:        lbl.SourceText(src),
 						Label:        lbl.Filter + " · " + lbl.SourceText(src),
@@ -92,9 +91,9 @@ func buildTraceFilterPopover(
 					})
 				}
 
-				overlay.MenuSeparator(p)
-				overlay.MenuSection(p, "diag-filter-status-head", lbl.StatusLabel, theme.Space4)
-				overlay.MenuItem(p, overlay.MenuItemSpec{
+				overlay.MenuSeparator()
+				overlay.MenuSection("diag-filter-status-head", lbl.StatusLabel, theme.Space4)
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "diag-filter-st-all",
 					Title:    lbl.FilterAll,
 					Label:    lbl.StatusLabel + " · " + lbl.FilterAll,
@@ -106,7 +105,7 @@ func buildTraceFilterPopover(
 				})
 				for _, rawSt := range statediag.AllStatuses {
 					status := rawSt
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      "diag-filter-st-" + string(status),
 						Title:    lbl.StatusText(status),
 						Label:    lbl.StatusLabel + " · " + lbl.StatusText(status),
@@ -123,14 +122,13 @@ func buildTraceFilterPopover(
 }
 
 func buildTraceExportPopover(
-	p theme.Palette,
 	st *statediag.TracePanelState,
 	host TraceHost,
 	bridge *traceBridge,
 	resolveEntries func() []corediag.Entry,
 	lbl Labels,
 ) {
-	overlay.Popover(p, overlay.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "diag-trace-export-popover",
 		Anchor:    st.Export.MenuAnchor,
 		Placement: overlay.PlacementBottom,
@@ -145,7 +143,7 @@ func buildTraceExportPopover(
 			bridge.exportMenuOpen.Set(false)
 		},
 		Body: func(ui.Element) {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   "diag-export-json",
 				Title: lbl.ExportJSON,
 				OnClick: func() {
@@ -155,7 +153,7 @@ func buildTraceExportPopover(
 					bridge.bump()
 				},
 			})
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   "diag-export-md",
 				Title: lbl.ExportMD,
 				OnClick: func() {
@@ -177,7 +175,7 @@ func runTraceExport(st *statediag.TracePanelState, host TraceHost, entries []cor
 		err      error
 	)
 	if format == "md" {
-		md := corediag.ExportMarkdown(host.SessionTitle, entries)
+		md := corediag.ExportMarkdown(host.currentSessionTitle(), entries)
 		data = []byte(md)
 		filename = "trajectory.md"
 	} else {

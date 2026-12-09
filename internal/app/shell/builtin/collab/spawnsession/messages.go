@@ -65,12 +65,34 @@ type uiStrings struct {
 	modelDefault       string
 }
 
-func currentUILocale() (loc string) {
+func currentUIContext() (c *ui.Context) {
 	defer func() { _ = recover() }()
-	if c := ui.Current(); c != nil {
-		return strings.TrimSpace(c.Locale())
+	return ui.Current()
+}
+
+func currentUILocale() string {
+	if c := currentUIContext(); c != nil {
+		return strings.TrimSpace(ui.Untrack(c.Locale))
 	}
 	return ""
+}
+
+func readLocalesForUI(c *ui.Context, m locales.Messages) func() locales.Messages {
+	return func() locales.Messages {
+		if c != nil {
+			if loc := strings.TrimSpace(c.Locale()); loc != "" {
+				return locales.In(loc)
+			}
+		}
+		return m
+	}
+}
+
+func readStringsForUI(c *ui.Context, m locales.Messages) func() uiStrings {
+	readM := readLocalesForUI(c, m)
+	return func() uiStrings {
+		return stringsForMessages(readM())
+	}
 }
 
 func isEnglishContext(m locales.Messages) bool {

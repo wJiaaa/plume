@@ -118,7 +118,7 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ImageDiff(p, ImageDiffSpec{
+			ImageDiff(ImageDiffSpec{
 				Key:          "img-side",
 				Mode:         ImageDiffSideBySide,
 				OldBmp:       bmpA,
@@ -132,12 +132,12 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 				BeforeLabel:  "改动前",
 				AfterLabel:   "改动后",
 			})
-			ImageDiff(p, ImageDiffSpec{
+			ImageDiff(ImageDiffSpec{
 				Key:                "img-bin",
 				Mode:               ImageDiffSideBySide,
 				BinaryFallbackText: "二进制文件 (2.0 KB)",
 			})
-			CommentComposer(p, CommentComposerSpec{
+			CommentComposer(CommentComposerSpec{
 				Key:         "cc-1",
 				RangeLabel:  "L10-12",
 				Draft:       draft,
@@ -146,7 +146,7 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 				SaveLabel:   "保存评论",
 				OnSave:      func() { saved = true },
 			})
-			CommentsBar(p, CommentsBarSpec{
+			CommentsBar(CommentsBarSpec{
 				Key:        "cbar",
 				Count:      2,
 				CountLabel: "2 条评论",

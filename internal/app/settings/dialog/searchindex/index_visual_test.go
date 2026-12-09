@@ -92,10 +92,10 @@ func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 				c.Root().Style(s.Background(p.Shell))
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-						BuildIndexPage(p, st, host)
+						BuildIndexPage(st, host)
 					})
 				})
-				BuildIndexOverlays(p, st, host)
+				BuildIndexOverlays(st, host)
 			}, float32(tc.w), float32(tc.h))
 			tester.SetDark(tc.dark)
 			tester.Frame()
@@ -144,10 +144,10 @@ func TestIndexVisualSnapshots(t *testing.T) {
 			c.Root().Style(s.Background(p.Shell))
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-					BuildIndexPage(p, st, host)
+					BuildIndexPage(st, host)
 				})
 			})
-			BuildIndexOverlays(p, st, host)
+			BuildIndexOverlays(st, host)
 		}, float32(w), float32(h))
 		tester.SetDark(dark)
 		tester.Frame()

@@ -43,42 +43,55 @@ type BannerSpec struct {
 	Actions func()
 }
 
-// Banner 渲染带语义浅底与细描边的内联提示横幅。
-func Banner(p theme.Palette, spec BannerSpec) ui.Element {
-	var accent s.Color
-	switch spec.Tone {
+func bannerAccent(p theme.Palette, tone BannerTone) s.Color {
+	switch tone {
 	case BannerSuccess:
-		accent = p.Ok
+		return p.Ok
 	case BannerWarning:
-		accent = p.Warning
+		return p.Warning
 	case BannerDanger:
-		accent = p.Danger
+		return p.Danger
 	default:
-		accent = p.Accent
+		return p.Accent
 	}
-	bg := accent.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix))
-	border := accent.Alpha(theme.Lerp(0.24, 0.34, p.DarkMix))
+}
 
+// Banner 渲染带语义浅底与细描边的内联提示横幅。
+func Banner(spec BannerSpec) ui.Element {
+	r := theme.Reader()
 	box := ui.Row().Key(spec.Key).Style(
 		s.Width(s.Fill),
 		s.Padding(theme.Space8, theme.Space12),
 		s.Gap(theme.Space8),
-		s.Radius(p.RBtn),
-		s.Background(bg),
 		s.BorderWidth(1),
-		s.BorderColor(border),
 		s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			accent := bannerAccent(cur, spec.Tone)
+			bg := accent.Alpha(theme.Lerp(0.08, 0.14, cur.DarkMix))
+			border := accent.Alpha(theme.Lerp(0.24, 0.34, cur.DarkMix))
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
+		}),
 	)
 	box.Children(func() {
 		if spec.Icon != nil {
-			ui.Icon(spec.Icon).Style(s.Width(15), s.Height(15), s.TextColor(accent), s.NoShrink(true))
+			ui.Icon(spec.Icon).Style(
+				s.Width(15), s.Height(15),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return bannerAccent(cur, spec.Tone) })),
+				s.NoShrink(true),
+			)
 		}
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			if spec.Title != "" {
-				ui.Text(spec.Title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Text(spec.Title).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
 			}
 			if spec.Detail != "" {
-				ui.Text(spec.Detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
+				ui.Text(spec.Detail).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
 			}
 		})
 		if spec.Actions != nil {

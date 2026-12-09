@@ -77,6 +77,17 @@ func (h *harness) notifyAll() {
 	h.app.Signals.Notify()
 }
 
+func (h *harness) panelRect() ui.Rect {
+	if h == nil || h.app == nil || !h.app.Panels.PanelHandle.Valid() {
+		return ui.Rect{}
+	}
+	r := h.app.Panels.PanelHandle.Bounds()
+	if r.W <= 0 || r.H <= 0 {
+		return ui.Rect{}
+	}
+	return r
+}
+
 var testGateway = magpie.Gateway{
 	Connected:    true,
 	BaseURL:      "http://127.0.0.1:1",

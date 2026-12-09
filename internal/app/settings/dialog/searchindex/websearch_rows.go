@@ -1,4 +1,4 @@
-// websearch_rows.go 渲染网页搜索源单选行、右侧状态与展开控制，以及内联渐进展开的 Vault 密钥编辑抽屉。
+// websearch_rows.go 渲染网页搜索源单选行与内联渐进展开的 Vault 密钥编辑抽屉。
 package searchindex
 
 import (
@@ -12,7 +12,6 @@ import (
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -27,14 +26,18 @@ type providerRowState struct {
 }
 
 func buildProviderRow(
-	p theme.Palette,
 	st *WebSearchState,
 	host WebSearchHost,
 	spec providerMeta,
-	en, reduced bool,
+	en bool,
+	reducedFn func() bool,
 	lbl Labels,
 	ic Icons,
 ) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	name := spec.displayName(en)
 	rowHovered := ui.NewSignal(false)
 
@@ -53,31 +56,25 @@ func buildProviderRow(
 		}
 	})
 
-	selectedHoverBg := p.AccentDim.Alpha(theme.Lerp(0.24, 0.30, p.DarkMix))
-	selectedBg := p.AccentDim.Alpha(theme.Lerp(0.14, 0.20, p.DarkMix))
-	hoverBg := p.CardHover.Alpha(theme.Lerp(0.60, 0.48, p.DarkMix))
-
 	ui.Column().Key("websearch-item-" + spec.ID).Style(s.Width(s.Fill)).Children(func() {
 		row := ui.Row().Key("websearch-row-"+spec.ID).Style(
 			s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
 			s.GapX(theme.Space12), s.GapY(theme.Space8), s.Align(s.Center),
-			s.Background(func() s.Color {
+			s.Dynamic(func() s.Attr {
+				cur := r.Get()
 				sel, hov := rowState.Get().selected, rowHovered.Get()
+				bg := s.Transparent
 				switch {
 				case sel && hov:
-					return selectedHoverBg
+					bg = cur.AccentDim.Alpha(theme.Lerp(0.24, 0.30, cur.DarkMix))
 				case sel:
-					return selectedBg
+					bg = cur.AccentDim.Alpha(theme.Lerp(0.14, 0.20, cur.DarkMix))
 				case hov:
-					return hoverBg
-				default:
-					return s.Transparent
+					bg = cur.CardHover.Alpha(theme.Lerp(0.60, 0.48, cur.DarkMix))
 				}
+				return s.Of(s.Background(bg), theme.HoverAttr(cur.Animating))
 			}),
-			theme.HoverAttr(p.Animating),
-		).OnHover(func(in bool) {
-			rowHovered.Set(in)
-		})
+		).OnHover(func(in bool) { rowHovered.Set(in) })
 
 		row.Children(func() {
 			pick := ui.ButtonBase().Key("websearch-select-"+spec.ID).Style(
@@ -103,139 +100,43 @@ func buildProviderRow(
 						rs := rowState.Get()
 						return radioKey{selected: rs.selected, autoActive: rs.autoActive}
 					}, func(rk radioKey) {
-						buildRadioCircle(p, rk.selected, rk.autoActive, rowHovered, ic)
+						buildRadioCircle(rk.selected, rk.autoActive, rowHovered, ic)
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(2), s.Wrap(true)).Children(func() {
-							ui.Text(name).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
-							ui.Text(spec.costText(en)).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint))
+							ui.Text(name).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
+							ui.Text(spec.costText(en)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 						})
-						ui.Text(spec.descText(en)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+						ui.Text(spec.descText(en)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 					})
 				})
 			})
 
 			if spec.NeedsKey {
 				ui.DynamicOn(rowState.Get, func(rs providerRowState) {
-					buildKeyRowActions(p, st, spec, name, rs, lbl, ic)
+					buildKeyRowActions(st, spec, name, rs, lbl, ic)
 				})
 			} else if spec.KeylessMode == websearch.KeylessDefault {
 				ui.Show(func() bool { return rowState.Get().autoActive }, func() {
-					ui.Text(lbl.KeylessAutoHint).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(lbl.KeylessAutoHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 				})
 			}
 		})
 
 		if spec.NeedsKey {
-			expandedMemo := ui.NewMemo(func() bool {
-				return st.expandedSig.Get() == spec.KeyID
-			})
-			display.Collapse("websearch-key-collapse-"+spec.ID, expandedMemo, reduced, func() {
-				buildKeyDrawer(p, st, host, spec, name, lbl, ic)
+			expandedMemo := ui.NewMemo(func() bool { return st.expandedSig.Get() == spec.KeyID })
+			display.CollapseDynamic("websearch-key-collapse-"+spec.ID, expandedMemo, reducedFn, func() {
+				buildKeyDrawer(st, host, spec, name, lbl, ic)
 			})
 		}
 	})
 }
 
-func buildRadioCircle(p theme.Palette, selected, autoActive bool, hovered *ui.Signal[bool], ic Icons) {
-	switch {
-	case selected:
-		ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(p.Accent)).Children(func() {
-			ui.Icon(ic.CheckBold).Style(s.Width(10), s.Height(10), s.TextColor(p.OnAccent))
-		})
-	case autoActive:
-		ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1.5), s.BorderColor(p.Accent.Alpha(0.65))).Children(func() {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(p.Accent))
-		})
-	default:
-		ui.Box().Style(
-			s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			s.BorderWidth(1.5),
-			s.BorderColor(func() s.Color {
-				if hovered.Get() {
-					return p.InkFaint
-				}
-				return p.Line
-			}),
-		)
-	}
-}
-
-func buildKeyRowActions(
-	p theme.Palette,
-	st *WebSearchState,
-	spec providerMeta,
-	name string,
-	rs providerRowState,
-	lbl Labels,
-	ic Icons,
-) {
-	ui.Row().Key("websearch-acts-"+spec.ID).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
-		switch {
-		case rs.showSaved:
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				feedback.StatusDot(6, p.Ok, false)
-				ui.Text(lbl.KeySavedStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ok), s.SingleLine(true))
-			})
-		case rs.hasKey:
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				feedback.StatusDot(6, p.Ok, false)
-				ui.Text(lbl.KeyConfiguredStatus).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted), s.SingleLine(true))
-			})
-		case rs.selected:
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				feedback.StatusDot(6, p.Warning, false)
-				ui.Text(lbl.KeyMissingStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Warning), s.SingleLine(true))
-			})
-		}
-
-		btnLabel := lbl.ConfigureKeyAction
-		accessLabel := lbl.ConfigureKeyNamed(name)
-		tone := action.ToneOutline
-		icon := ic.ChevronDown
-		if rs.hasKey {
-			btnLabel = lbl.ManageKeyAction
-			accessLabel = lbl.ManageKeyNamed(name)
-			tone = action.ToneGhost
-		}
-		if rs.expanded {
-			btnLabel = lbl.CollapseKeyAction
-			tone = action.ToneSecondary
-			icon = ic.ChevronUp
-		}
-		keyID := spec.KeyID
-		action.Button(p, action.ButtonSpec{
-			Key:      "websearch-key-toggle-" + spec.ID,
-			Label:    btnLabel,
-			Icon:     icon,
-			IconSize: 11,
-			Tone:     tone,
-			Size:     action.SizeSM,
-			OnClick: func() {
-				if st.ExpandedKey == keyID {
-					st.setExpanded("")
-					if st.FocusField == "key-"+string(keyID) {
-						st.setFocus("")
-					}
-				} else {
-					st.setExpanded(keyID)
-					st.setFocus("key-" + string(keyID))
-				}
-			},
-		}).Label(accessLabel).Expanded(rs.expanded)
-	})
-}
-
-func buildKeyDrawer(
-	p theme.Palette,
-	st *WebSearchState,
-	host WebSearchHost,
-	spec providerMeta,
-	name string,
-	lbl Labels,
-	ic Icons,
-) {
+func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, name string, lbl Labels, ic Icons) {
 	c := ui.Current()
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	keyID := spec.KeyID
 	focusVal := "key-" + string(keyID)
 	handle := st.KeyHandles[keyID]
@@ -251,7 +152,6 @@ func buildKeyDrawer(
 		w := winSize.Get().Width
 		return w > 0 && w < 560
 	}
-	drawerBg := p.Elevated.Alpha(theme.Lerp(0.36, 0.32, p.DarkMix))
 
 	saveKey := func() {
 		st.DraftKeys[keyID] = draftSig.Peek()
@@ -267,22 +167,25 @@ func buildKeyDrawer(
 		s.Width(s.Fill),
 		s.Padding(theme.Space12, theme.Space16, theme.Space12, 46),
 		s.When(narrow, s.Padding(theme.Space12, theme.Space16, theme.Space12, theme.Space16)),
-		s.Gap(theme.Space8), s.Background(drawerBg),
-		s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+		s.Gap(theme.Space8), s.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Elevated.Alpha(theme.Lerp(0.36, 0.32, cur.DarkMix))), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			box := ui.Row().Key("websearch-keybox-"+spec.ID).Style(
 				s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
 				s.Height(theme.HeightDefault), s.Padding(0, theme.Space10), s.Gap(theme.Space6),
-				s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
-				s.BorderWidth(1),
-				s.BorderColor(func() s.Color {
-					return fieldBorder(p, inputFocused.Get(), boxHovered.Get())
+				s.Align(s.Center), s.BorderWidth(1),
+				s.Dynamic(func() s.Attr {
+					cur := r.Get()
+					return s.Of(
+						s.Radius(cur.RBtn), s.Background(cur.Input),
+						s.BorderColor(fieldBorder(cur, inputFocused.Get(), boxHovered.Get())),
+						theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+					)
 				}),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
-			).OnHover(func(in bool) {
-				boxHovered.Set(in)
-			})
+			).OnHover(func(in bool) { boxHovered.Set(in) })
 			box.Children(func() {
 				in := ui.TextInputBase(draftSig).
 					Placeholder(func() string {
@@ -310,61 +213,39 @@ func buildKeyDrawer(
 						}
 						return false
 					})
-				in.Key("websearch-keyin-"+spec.ID).
-					Ref(handle).
-					FocusBind(st.focusSig, focusVal).
-					OnFocus(func(on bool) { inputFocused.Set(on) }).
-					Label(name+" API Key").
-					Style(s.PlaceholderColor(p.InkFaint), s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+				in.Key("websearch-keyin-"+spec.ID).Ref(handle).FocusBind(st.focusSig, focusVal).
+					OnFocus(func(on bool) { inputFocused.Set(on) }).Label(name+" API Key").
+					Style(s.PlaceholderColor(inkFaint), s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 
 				ui.Show(func() bool { return draftSig.Get() != "" }, func() {
 					ui.DynamicOn(showPlainSig.Get, func(plain bool) {
-						eyeIcon := ic.Eye
-						eyeLabel := lbl.ShowKeyLabel(name)
+						eyeIcon, eyeLabel := ic.Eye, lbl.ShowKeyLabel(name)
 						if plain {
-							eyeIcon = ic.EyeOff
-							eyeLabel = lbl.HideKeyLabel(name)
+							eyeIcon, eyeLabel = ic.EyeOff, lbl.HideKeyLabel(name)
 						}
-						action.IconButton(p, action.IconSpec{
-							Key:      "websearch-eye-" + spec.ID,
-							Icon:     eyeIcon,
-							Label:    eyeLabel,
-							Size:     22,
-							IconSize: 13,
-							Tone:     action.IconToneActiveAccent,
-							Active:   plain,
-							OnClick: func() {
-								st.setShowPlain(keyID, !plain)
-							},
+						action.IconButton(action.IconSpec{
+							Key: "websearch-eye-" + spec.ID, Icon: eyeIcon, Label: eyeLabel,
+							Size: 22, IconSize: 13, Tone: action.IconToneActiveAccent, Active: plain,
+							OnClick: func() { st.setShowPlain(keyID, !plain) },
 						})
 					})
 				})
 			})
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-				ui.DynamicOn(func() bool {
-					return strings.TrimSpace(draftSig.Get()) == ""
-				}, func(disabled bool) {
-					action.Button(p, action.ButtonSpec{
-						Key:      "websearch-save-" + spec.ID,
-						Label:    lbl.SaveKeyAction,
-						Tone:     action.TonePrimary,
-						Size:     action.SizeLG,
-						Disabled: disabled,
-						OnClick:  saveKey,
+				ui.DynamicOn(func() bool { return strings.TrimSpace(draftSig.Get()) == "" }, func(disabled bool) {
+					action.Button(action.ButtonSpec{
+						Key: "websearch-save-" + spec.ID, Label: lbl.SaveKeyAction,
+						Tone: action.TonePrimary, Size: action.SizeLG, Disabled: disabled, OnClick: saveKey,
 					}).Label(lbl.SaveKeyNamed(name))
 				})
 
 				ui.Show(hasKeyMemo, func() {
-					action.Button(p, action.ButtonSpec{
-						Key:   "websearch-clear-" + spec.ID,
-						Label: lbl.ClearKeyAction,
-						Tone:  action.ToneDangerOutline,
-						Size:  action.SizeLG,
-						OnClick: func() {
-							st.setConfirmClear(keyID)
-						},
+					action.Button(action.ButtonSpec{
+						Key: "websearch-clear-" + spec.ID, Label: lbl.ClearKeyAction,
+						Tone: action.ToneDangerOutline, Size: action.SizeLG,
+						OnClick: func() { st.setConfirmClear(keyID) },
 					}).Label(lbl.ClearKeyNamed(name))
 				})
 			})
@@ -372,24 +253,19 @@ func buildKeyDrawer(
 
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Icon(ic.Lock).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
+				ui.Icon(ic.Lock).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
 				ui.Text(func() string {
 					if hasKeyMemo.Get() {
 						return lbl.VaultSavedHint
 					}
 					return lbl.VaultHint
-				}).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.Grow(1), s.MinWidth(0))
+				}).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.Grow(1), s.MinWidth(0))
 			})
 			if signup := websearch.SignupURLs[keyID]; signup != "" && host.OnOpenURL != nil {
-				action.Button(p, action.ButtonSpec{
-					Key:   "websearch-signup-" + spec.ID,
-					Label: lbl.GetKeyAction,
-					Icon:  ic.ExternalLink,
-					Tone:  action.ToneGhost,
-					Size:  action.SizeXS,
-					OnClick: func() {
-						host.OnOpenURL(signup)
-					},
+				action.Button(action.ButtonSpec{
+					Key: "websearch-signup-" + spec.ID, Label: lbl.GetKeyAction, Icon: ic.ExternalLink,
+					Tone: action.ToneGhost, Size: action.SizeXS,
+					OnClick: func() { host.OnOpenURL(signup) },
 				})
 			}
 		})

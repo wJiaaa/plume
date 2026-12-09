@@ -51,12 +51,12 @@ func (p *stubSessionToolbarPlugin) Manifest() stateplugins.BuiltinManifest {
 }
 func (p *stubSessionToolbarPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (p *stubSessionToolbarPlugin) Deactivate(context.Context) error        { return nil }
-func (p *stubSessionToolbarPlugin) BuildSessionToolbar(pal theme.Palette, _ locales.Messages, sessionID string) {
+func (p *stubSessionToolbarPlugin) BuildSessionToolbar(_ locales.Messages, sessionID string) {
 	btn := ui.ButtonBase().Key("stub-toolbar-"+sessionID).Style(
 		s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center),
 	).Label("插件工具按钮")
 	btn.Children(func() {
-		ui.Icon(icons.Sparkles).Style(s.Width(13), s.Height(13), s.TextColor(pal.Ink))
+		ui.Icon(icons.Sparkles).Style(s.Width(13), s.Height(13), s.TextColor(theme.Color(func(cur theme.Palette) s.Color { return cur.Ink })))
 	})
 	btn.OnClick(func() { p.clickedSID = sessionID })
 }
@@ -230,7 +230,7 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "README.md" },
 		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
 		CleanupPanelTab:      func(*state.PanelTab) {},
-		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ theme.Palette, _ float32) {
+		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
 			btn := ui.ButtonBase().Key("preview-md-img").Style(s.Width(80), s.Height(40)).Label("预览图")
 			btn.OnClick(func() {
 				overlays.OpenSingleMarkdownImageLightbox(a, docDir, imgPath, "预览图")

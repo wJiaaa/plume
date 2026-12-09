@@ -22,19 +22,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionRun, p theme.Palette) {
+func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionRun) {
 	if run == nil {
 		return
 	}
-	cards.BuildCompactionRow(p, locales.In(ui.Current().Locale()), paneScopedKey(cp, "cmp-div-"+run.ID), run, a.ReduceMotion() || p.Reduced)
+	cards.BuildCompactionRow(locales.In(ui.Current().Locale()), paneScopedKey(cp, "cmp-div-"+run.ID), run, ui.Untrack(a.reducedReader(theme.Reader())))
 }
 
-func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string, p theme.Palette) {
+func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string) {
 	m := locales.In(ui.Current().Locale())
-	display.DividerRow(p, display.DividerRowSpec{Key: paneScopedKey(cp, "msw-div-"+key), Icon: icons.RefreshCw, Text: m.ModelSwitchDivider(fromModel, toModel), Color: p.InkFaint})
+	display.DividerRow(display.DividerRowSpec{Key: paneScopedKey(cp, "msw-div-"+key), Icon: icons.RefreshCw, Text: m.ModelSwitchDivider(fromModel, toModel)})
 }
 
-func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage, p theme.Palette) {
+func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage) {
 	if msg == nil || msg.Peer == nil {
 		return
 	}
@@ -42,14 +42,14 @@ func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessa
 	if body == "" {
 		body = strings.TrimSpace(msg.Text)
 	}
-	cards.BuildPeerLetterRow(p, msgs, cards.PeerLetterSpec{
+	cards.BuildPeerLetterRow(msgs, cards.PeerLetterSpec{
 		Key: paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)), FromSessionID: msg.Peer.FromSessionID,
 		FromLabel: msg.Peer.FromLabel, Body: body, SentAt: msg.CreatedAt,
-		Reduced: a.ReduceMotion() || p.Reduced, OnOpenSource: a.host.OpenSession,
+		Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
 	})
 }
 
-func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, p theme.Palette) {
+func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32) {
 	if msg == nil {
 		return
 	}
@@ -74,7 +74,7 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 		MessageSeq:   msg.Seq,
 		Body:         body,
 		Width:        width,
-		Reduced:      a.ReduceMotion() || p.Reduced,
+		Reduced:      ui.Untrack(a.reducedReader(theme.Reader())),
 		OnOpenSource: a.host.OpenSession,
 	}
 	if msg.Delivery != nil {
@@ -112,12 +112,12 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 	if len(specs) > 1 {
 		ui.Column().Key(spec.Key+"-multi").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			for _, sp := range specs {
-				cards.BuildDeliveryRow(a.App, a.host.Cards, p, msgs, sp)
+				cards.BuildDeliveryRow(a.App, a.host.Cards, msgs, sp)
 			}
 		})
 		return
 	}
-	cards.BuildDeliveryRow(a.App, a.host.Cards, p, msgs, specs[0])
+	cards.BuildDeliveryRow(a.App, a.host.Cards, msgs, specs[0])
 }
 
 func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
@@ -149,13 +149,12 @@ func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members
 }
 
 // buildToolGroupOrPluginCardsFor 以静态快照渲染工具组或插件工具卡（供非虚拟列表测试或局部复用）。
-func (a *view) buildToolGroupOrPluginCardsFor(view *state.SessionView, cp *pane.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, width float32, p theme.Palette) {
+func (a *view) buildToolGroupOrPluginCardsFor(view *state.SessionView, cp *pane.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, width float32) {
 	a.buildToolGroupOrPluginCardsLiveFor(
 		view, cp, groupKey,
 		func() []state.ToolGroupMember { return members },
 		func() bool { return tailLive },
 		func() float32 { return width },
-		p,
 	)
 }
 
@@ -168,7 +167,6 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 	readMembers func() []state.ToolGroupMember,
 	readTailLive func() bool,
 	readWidth func() float32,
-	p theme.Palette,
 ) {
 	sid := paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
@@ -178,14 +176,14 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 	})
 	ui.DynamicOn(specialMemo.Get, func(isSpecial bool) {
 		if !isSpecial {
-			chattools.BuildToolGroupForLive(a.App, a.host.Tools, view, cp, groupKey, readMembers, readTailLive, p)
+			chattools.BuildToolGroupForLive(a.App, a.host.Tools, view, cp, groupKey, readMembers, readTailLive)
 			mediaSig := ui.NewMemo(func() string {
 				a.watchDomains(kit.DomainChat)
 				return cards.ToolMediaStripSignature(view, readMembers(), nil)
 			})
 			ui.DynamicOn(mediaSig.Get, func(sig string) {
 				if sig != "" {
-					cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, ui.Untrack(readMembers), p)
+					cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, ui.Untrack(readMembers))
 				}
 			})
 			return
@@ -211,10 +209,10 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 						subKey = fmt.Sprintf("%s-seg-%d", groupKey, segIdx)
 					}
 					segIdx++
-					chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, subKey, pending, isTail, p)
+					chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, subKey, pending, isTail)
 					for _, pmb := range pending {
 						if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
-							cards.BuildAnsweredBy(p, msgs, pmb.Call.AnsweredBy)
+							cards.BuildAnsweredBy(msgs, pmb.Call.AnsweredBy)
 						}
 					}
 					pending = nil
@@ -228,13 +226,13 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 							singleMember := []state.ToolGroupMember{mb}
 							fbKey := fmt.Sprintf("%s-fb-%d", groupKey, idx)
 							req.BuildFallback = func() {
-								chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, fbKey, singleMember, false, p)
+								chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, fbKey, singleMember, false)
 							}
 							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
 							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill)).Children(func() {
-								cards.TryBuildPluginToolCard(a.App, p, msgs, req)
+								cards.TryBuildPluginToolCard(a.App, msgs, req)
 								if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
-									cards.BuildAnsweredBy(p, msgs, mb.Call.AnsweredBy)
+									cards.BuildAnsweredBy(msgs, mb.Call.AnsweredBy)
 								}
 							})
 							continue
@@ -245,7 +243,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 				}
 				flushPending(tailLive)
 				if len(nonPluginMembers) > 0 {
-					cards.BuildToolMediaStripForGroupExcluding(a.App, a.host.Cards, view, cp, sid, groupKey, nonPluginMembers, pluginMembers, p)
+					cards.BuildToolMediaStripForGroupExcluding(a.App, a.host.Cards, view, cp, sid, groupKey, nonPluginMembers, pluginMembers)
 				}
 			})
 		})
@@ -281,7 +279,7 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 }
 
 // buildTranscriptWindowButtonFor 渲染消息流顶部「显示更早」与底部「显示后面」窗口翻页按钮。
-func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, readSnap func() transcriptSnap, bumpWindow func(), p theme.Palette) {
+func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, readSnap func() transcriptSnap, bumpWindow func()) {
 	if vp == nil || it.WindowHiddenCount <= 0 {
 		return
 	}
@@ -297,7 +295,7 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 			label = msgs.ChatShowEarlier(step, it.WindowHiddenCount)
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 0, 4, 0)).Children(func() {
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key: paneScopedKey(cp, "transcript-show-earlier"), Label: label,
 				Icon: icons.ChevronUp, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
 				OnClick: func() {
@@ -326,7 +324,7 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 	case state.ItemShowLater:
 		step = min(step, it.WindowHiddenCount)
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(4, 0, 4, 0)).Children(func() {
-			action.Button(p, action.ButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key: paneScopedKey(cp, "transcript-show-later"), Label: msgs.ChatShowLater(step),
 				Icon: icons.ChevronDown, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
 				OnClick: func() {
@@ -348,16 +346,16 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 		})
 	}
 }
-func (a *view) buildExternalTurnFooterFor(cp *pane.ChatPane, sid string, msgID int, p theme.Palette) {
+func (a *view) buildExternalTurnFooterFor(cp *pane.ChatPane, sid string, msgID int) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasTurnFooter(sid) {
 		return
 	}
-	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() { a.RT.Plugins.BuildTurnFooter(p, sid) })
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() { a.RT.Plugins.BuildTurnFooter(sid) })
 }
 
-func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
+func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatPane, width float32) {
 	if cp != nil && cp.IsChild() && cp.Child.RenderTurnFooter != nil {
-		cp.Child.RenderTurnFooter(p, width)
+		cp.Child.RenderTurnFooter(width)
 		return
 	}
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
@@ -370,7 +368,7 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 		cardID = view.UiKey()
 	}
 	ui.Column().Key(paneScopedKey(cp, "plugin-conv-cards-"+cardID)).Style(s.Width(s.Fill), s.Padding(8, 0, 6, 0)).Children(func() {
-		a.RT.Plugins.BuildConversationCards(p, stateplugins.ConversationCardReq{SessionID: sid, CardID: cardID, Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView, BuildFallback: func() {}})
+		a.RT.Plugins.BuildConversationCards(stateplugins.ConversationCardReq{SessionID: sid, CardID: cardID, Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView, BuildFallback: func() {}})
 	})
 }
 

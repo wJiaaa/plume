@@ -13,7 +13,6 @@ import (
 	"plume/internal/core/commands/symbols"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/theme"
 )
 
 func activeWorkspace(st *IndexState, host IndexHost) (root, displayName string) {
@@ -269,7 +268,7 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 }
 
 // BuildIndexOverlays 挂载索引库设置页的工作区选择 Popover。
-func BuildIndexOverlays(p theme.Palette, st *IndexState, host IndexHost) {
+func BuildIndexOverlays(st *IndexState, host IndexHost) {
 	if st == nil || len(host.Projects) == 0 {
 		return
 	}
@@ -279,7 +278,7 @@ func BuildIndexOverlays(p theme.Palette, st *IndexState, host IndexHost) {
 
 	ui.Show(st.projectMenuSig, func() {
 		wsRoot, _ := activeWorkspace(st, host)
-		overlay.Popover(p, overlay.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       "index-ws-popover",
 			Anchor:    st.ProjectAnchor,
 			Placement: overlay.PlacementBottom,
@@ -295,7 +294,7 @@ func BuildIndexOverlays(p theme.Palette, st *IndexState, host IndexHost) {
 			Body: func(ui.Element) {
 				for _, raw := range host.Projects {
 					pr := raw
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      "index-ws-opt-" + pr.ID,
 						Title:    pr.Name,
 						Label:    lbl.WorkspaceLabel + " · " + pr.Name,

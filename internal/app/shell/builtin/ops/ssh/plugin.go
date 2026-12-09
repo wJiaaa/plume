@@ -6,6 +6,7 @@ package ssh
 
 import (
 	"context"
+	"plume/internal/ui/tokens/theme"
 	"strings"
 	"sync/atomic"
 
@@ -20,7 +21,6 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 声明 plume.ssh 与桌面壳层的最小显式回调契约。
@@ -294,7 +294,7 @@ func (p *Plugin) HasRailPageOverlay() bool { return p.HasAnyModal() }
 // --- NotificationContributor ---
 
 // NotificationItems 在用户离开 SSH 页且存在待批 ssh_run 命令时向通知菜单贡献未读高优先级条目。
-func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stateplugins.NotificationItem {
+func (p *Plugin) NotificationItems(m locales.Messages) []stateplugins.NotificationItem {
 	if !p.enabled.Load() {
 		return nil
 	}
@@ -315,7 +315,7 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 			SessionID: r.SessionID,
 			Title:     r.HostName + ": " + clipRunes(r.Command, 48),
 			Status:    m.SshNotifyPendingStatus(),
-			Color:     pal.Danger,
+			Color:     theme.Peek().Danger,
 			Unread:    !onSSHPage,
 			Priority:  1,
 			OnClick: func() {

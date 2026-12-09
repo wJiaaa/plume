@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -20,8 +21,7 @@ import (
 )
 
 func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages, p theme.Palette) []richinput.InlineChip {
-	attChips := a.buildInlineAttachmentChipsFor(draft, m, p)
-	quoteChips := draft.InlineQuoteChips(icons.QuoteOpen)
+	attChips, quoteChips := a.buildInlineAttachmentChipsFor(draft, m, p), draft.InlineQuoteChips(icons.QuoteOpen)
 	if len(quoteChips) == 0 {
 		return attChips
 	}
@@ -30,7 +30,6 @@ func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m loc
 	}
 	return append(append(make([]richinput.InlineChip, 0, len(attChips)+len(quoteChips)), attChips...), quoteChips...)
 }
-
 func (a *view) materializePendingQuotesFor(pc paneComposer, cardW float32) bool {
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	if !pc.draft.MaterializePendingQuotes(icons.QuoteOpen, availW, fontSize, lineH) {
@@ -75,7 +74,7 @@ func (a *view) toggleQuotePreviewFor(pc paneComposer, quoteID string, rect ui.Re
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
-func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32, p theme.Palette, quoteID string) {
+func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32, quoteID string) {
 	if quoteID == "" {
 		return
 	}
@@ -92,101 +91,122 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 		a.ClearAnchorPane()
 	}
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, locales.In(locale), p), true, availW, fontSize, lineH, &draft.Input)
+	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, locales.In(locale), theme.Peek()), true, availW, fontSize, lineH, &draft.Input)
 	draft.SyncInsertedChips()
 	draft.QuoteChips.Version++
 	a.syncDraftCrossWindow(pc)
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
-func (a *view) buildQuoteChipContextMenuFor(pc paneComposer, cardW float32, p theme.Palette, q state.DraftQuote, menu *ui.Menu) {
+func (a *view) buildQuoteChipContextMenuFor(pc paneComposer, cardW float32, q state.DraftQuote, menu *ui.Menu) {
 	c := ui.Current()
 	loc := ui.Untrack(c.Locale)
 	m := locales.In(loc)
-	menu.Item(m.QuotePopoverLabel()).OnClick(func() {
-		a.toggleQuotePreviewFor(pc, q.Id, pc.draft.ComposerField.ChipRect(pane.QuoteChipID(q.Id)))
-	})
-	menu.Item(m.CommonCopy()).OnClick(func() {
-		c.WriteClipboard(q.Text)
-		a.PushToast(ui.Toast{Title: m.GalleryCopied(), Type: "success"})
-	})
+	menu.Item(m.QuotePopoverLabel()).OnClick(func() { a.toggleQuotePreviewFor(pc, q.Id, pc.draft.ComposerField.ChipRect(pane.QuoteChipID(q.Id))) })
+	menu.Item(m.CommonCopy()).OnClick(func() { c.WriteClipboard(q.Text); a.PushToast(ui.Toast{Title: m.GalleryCopied(), Type: "success"}) })
 	menu.Separator()
-	menu.Item(m.ChatRemoveQuote()).Danger().OnClick(func() {
-		a.removeQuoteChipFor(loc, pc, cardW, p, q.Id)
-	})
+	menu.Item(m.ChatRemoveQuote()).Danger().OnClick(func() { a.removeQuoteChipFor(loc, pc, cardW, q.Id) })
 }
 
-func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32, p theme.Palette) {
-	c, reduced := ui.Current(), a.ReduceMotion() || p.Reduced
-	anim.NativeScrollHorizontal(pc.scoped("composer-attachments-scroll"), pc.draft.AttachmentChips.EnsureStripScroll(), anim.NativeScrollHorizontalOptions{Reduced: p.Reduced}, func(sc ui.Element) { sc.Style(s.Width(s.Fill)) }, func() {
+func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
+	c, pal := ui.Current(), theme.Reader()
+	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
+	inkFaintCol, inkMutedCol := palFaint(pal), palMuted(pal)
+	// 按 AttachmentChips.Version + ui.For 按 att.Id 挂载，打字与流式吐 token 期间零重建、不重播弹出动画。
+	imgIDsMemo := ui.NewMemoFunc(func() []string {
+		a.watchDomains(kit.DomainComposer)
+		_ = pc.draft.AttachmentChips.Version
+		var ids []string
+		for _, item := range pc.draft.Attachments {
+			if item.IsImage {
+				ids = append(ids, item.Id)
+			}
+		}
+		return ids
+	}, slices.Equal)
+	type attThumbSnap struct {
+		name, mediaPath string
+		loading         bool
+	}
+	type thumbKey struct {
+		loading, imgLoad bool
+		bmp              *ui.Bitmap
+	}
+	anim.NativeScrollHorizontal(pc.scoped("composer-attachments-scroll"), pc.draft.AttachmentChips.EnsureStripScroll(), anim.NativeScrollHorizontalOptions{ReducedFn: readRed}, func(sc ui.Element) { sc.Style(s.Width(s.Fill)) }, func() {
 		ui.Row().Key(pc.scoped("composer-attachments")).Style(s.Padding(10, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Dynamic(func() {
-				a.watchDomains(kit.DomainComposer, kit.DomainChat)
-				loc := c.Locale()
-				m := locales.In(loc)
-				var lbImages []state.LightboxImage
-				var imageAtts []state.PendingAttachment
-				for _, item := range pc.draft.Attachments {
-					if item.IsImage {
-						imageAtts = append(imageAtts, item)
-						lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
+			ui.For(imgIDsMemo, func(id string) string { return id }, func(attID string) {
+				attMemo := ui.NewMemo(func() attThumbSnap {
+					a.watchDomains(kit.DomainComposer)
+					if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok {
+						return attThumbSnap{att.Name, att.MediaPath, att.Loading}
 					}
-				}
-				for idx, item := range imageAtts {
-					att, imgIdx, wrapHovered := item, idx, ui.NewSignal(false)
-					wrap := ui.Box().Key(pc.scoped("att-wrap-"+att.Id)).Style(s.NoShrink(true), theme.MotionAttr(motion.TagPopSpec())).OnHover(wrapHovered.Set)
-					wrap.Children(func() {
-						tip := att.Name + "\n" + kit.AttachmentKindLabel(m, kit.AttachmentKindImage)
-						tile := ui.ButtonBase().Key(pc.scoped("att-tile-"+att.Id)).Style(
-							s.Width(56), s.Height(56), s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.Line), s.Background(p.Card),
-							s.Overflow(s.Clip), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
-							s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)), theme.HoverAttr(p.Animating),
-						).Label(m.ChatPreviewImageLabel(att.Name)).Tooltip(tip).
-							ContextMenu(func(menu *ui.Menu) { a.buildAttachmentContextMenuFor(pc, cardW(), p, att, menu) }).
-							OnClick(func() {
-								if !att.Loading && att.MediaPath != "" {
-									a.OpenImageLightboxFor(pc.cp.ID, lbImages, imgIdx)
-								}
-							})
-						tile.Children(func() {
-							ui.Dynamic(func() {
-								_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
-								if att.Loading {
-									anim.DrawStatusSpinner(15, p.InkFaint, reduced)
-									return
-								}
-								var bmp *ui.Bitmap
-								var imgLoading bool
-								if a.host.MediaThumbBitmapState != nil {
-									bmp, imgLoading = a.host.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
-								}
-								if bmp != nil {
-									ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-								} else if imgLoading {
-									ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(p.InkFaint))
-								} else {
-									ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted))
-								}
-							})
+					return attThumbSnap{}
+				})
+				wrapHovered, rmHovered := ui.NewSignal(false), ui.NewSignal(false)
+				ui.Box().Key(pc.scoped("att-wrap-"+attID)).Style(s.NoShrink(true), theme.MotionAttr(motion.TagPopSpec())).OnHover(wrapHovered.Set).Children(func() {
+					ui.ButtonBase().Key(pc.scoped("att-tile-"+attID)).Style(
+						s.Width(56), s.Height(56), s.BorderWidth(1), s.Overflow(s.Clip), s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center), theme.HoverOf(pal),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line), s.Background(cur.Card), s.Hover(s.BorderColor(cur.LineFloat), s.Opacity(0.92)))
+						}),
+					).Label(func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) }).
+						Tooltip(func() string {
+							return attMemo.Get().name + "\n" + kit.AttachmentKindLabel(readMsgs(), kit.AttachmentKindImage)
+						}).
+						ContextMenu(func(menu *ui.Menu) {
+							if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok {
+								a.buildAttachmentContextMenuFor(pc, cardW(), att, menu)
+							}
+						}).OnClick(func() {
+						if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok && !att.Loading && att.MediaPath != "" {
+							a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
+						}
+					}).Children(func() {
+						thumbMemo := ui.NewMemo(func() thumbKey {
+							_ = a.Composer.MediaBitmaps.EnsureVersion().Get()
+							sn := attMemo.Get()
+							if sn.loading {
+								return thumbKey{loading: true}
+							}
+							var bmp *ui.Bitmap
+							var imgLoad bool
+							if a.host.MediaThumbBitmapState != nil && sn.mediaPath != "" {
+								bmp, imgLoad = a.host.MediaThumbBitmapState(sn.mediaPath, state.MediaThumbSmallMax)
+							}
+							return thumbKey{imgLoad: imgLoad, bmp: bmp}
 						})
-						rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), func() bool { return reduced })
-						rmHovered := ui.NewSignal(false)
-						rm := ui.ButtonBase().Key(pc.scoped("att-rm-"+att.Id)).Style(
-							s.Position(s.Absolute), s.Top(s.Offset(-6)), s.Right(s.Offset(-6)), s.Width(18), s.Height(18), s.Radius(9),
-							s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Line), s.Align(s.Center), s.Justify(s.Center),
-							s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)), ui.LiveOpacity(rmAlpha),
-						).Label(m.ChatRemoveAttachmentLabel(att.Name)).Tooltip(m.ChatRemoveAttachmentTooltip(att.Name)).
-							OnHover(rmHovered.Set).OnClick(func() { a.detachAttachmentFor(loc, pc, cardW(), p, att.Id) })
-						rm.Children(func() {
-							ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(func() s.Color {
-								if rmHovered.Get() {
-									return p.Ink
-								}
-								return p.InkMuted
-							}))
+						ui.DynamicOn(thumbMemo.Get, func(tk thumbKey) {
+							switch {
+							case tk.loading:
+								anim.DrawStatusSpinner(15, inkFaintCol, ui.Untrack(readRed))
+							case tk.bmp != nil:
+								ui.Image(tk.bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+							case tk.imgLoad:
+								ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(inkFaintCol))
+							default:
+								ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(inkMutedCol))
+							}
 						})
 					})
-				}
+					rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), readRed)
+					ui.ButtonBase().Key(pc.scoped("att-rm-"+attID)).Style(
+						s.Position(s.Absolute), s.Top(s.Offset(-6)), s.Right(s.Offset(-6)), s.Width(18), s.Height(18), s.Radius(9),
+						s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), ui.LiveOpacity(rmAlpha),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Background(cur.Float), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
+						}),
+					).Label(func() string { return readMsgs().ChatRemoveAttachmentLabel(attMemo.Get().name) }).
+						Tooltip(func() string { return readMsgs().ChatRemoveAttachmentTooltip(attMemo.Get().name) }).
+						OnHover(rmHovered.Set).OnClick(func() { a.detachAttachmentFor(ui.Untrack(c.Locale), pc, cardW(), attID) }).Children(func() {
+						ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(func() s.Color {
+							cur := pal.Get()
+							if rmHovered.Get() {
+								return cur.Ink
+							}
+							return cur.InkMuted
+						}))
+					})
+				})
 			})
 		})
 	})
@@ -200,15 +220,9 @@ func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
 	}
 }
 
-// openAttachmentTargetFor 复刻 Electron attachmentActions.openOrPreview（待发附件委托给统一实现）。
 func (a *view) openAttachmentTargetFor(pc paneComposer, att state.PendingAttachment) {
-	a.openSentAttachmentTargetFor(pc.sid(), pendingAsSentAttachment(att), func() {
-		a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
-	})
+	a.openSentAttachmentTargetFor(pc.sid(), pendingAsSentAttachment(att), func() { a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att) })
 }
-
-// openSentAttachmentTargetFor 复刻 Electron attachmentActions.openOrPreview：
-// 文件夹直接打开，图片进看图器，目标会话工作区内文件进文件预览面板（Cmd/Ctrl+单击访达显示），其余有路径的在访达中显示。
 func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment, onPreviewImage func()) {
 	c := ui.Current()
 	m := locales.In(ui.Untrack(c.Locale))
@@ -230,37 +244,25 @@ func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment
 	if target.Path == "" || !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return
 	}
-	if c.Modifiers()&(ui.Cmd|ui.Ctrl) != 0 {
-		mygo.Shell.ShowItemInFolder(target.Path)
-		return
-	}
-	if a.isPathInWorkspaceFor(sid, target.Path) && a.host.OpenFilePreview != nil {
+	if c.Modifiers()&(ui.Cmd|ui.Ctrl) == 0 && a.isPathInWorkspaceFor(sid, target.Path) && a.host.OpenFilePreview != nil {
 		a.host.OpenFilePreview(target.Path)
 		return
 	}
 	mygo.Shell.ShowItemInFolder(target.Path)
 }
-
-// buildAttachmentContextMenuFor 构建输入框附件右键菜单（正文芯片与顶部缩略图共用）。
-func (a *view) buildAttachmentContextMenuFor(pc paneComposer, cardW float32, p theme.Palette, att state.PendingAttachment, menu *ui.Menu) {
+func (a *view) buildAttachmentContextMenuFor(pc paneComposer, cardW float32, att state.PendingAttachment, menu *ui.Menu) {
 	loc := ui.Untrack(ui.Current().Locale)
-	a.buildSentAttachmentContextMenu(pendingAsSentAttachment(att), func() {
-		a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
-	}, func() {
-		a.detachAttachmentFor(loc, pc, cardW, p, att.Id)
-	}, menu)
+	a.buildSentAttachmentContextMenu(pendingAsSentAttachment(att), func() { a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att) }, func() { a.detachAttachmentFor(loc, pc, cardW, att.Id) }, menu)
 }
-
-// buildSentAttachmentContextMenu 构建对齐 Electron AttachmentMenu.tsx 的附件右键菜单：
-// 已发消息气泡传入 onRemove == nil，自动隐藏「剪切」与「移除」。
 func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPreviewImage, onRemove func(), menu *ui.Menu) {
 	c := ui.Current()
 	m := locales.In(ui.Untrack(c.Locale))
-	onDisk := strings.TrimSpace(target.Path) != ""
-	canCopyImg := target.IsImage && strings.TrimSpace(target.MediaPath) != ""
-	canPreview := target.IsImage && onPreviewImage != nil
-	canCopy := canCopyImg || onDisk
-
+	onDisk, canCopyImg := strings.TrimSpace(target.Path) != "", target.IsImage && strings.TrimSpace(target.MediaPath) != ""
+	canPreview, canCopy := target.IsImage && onPreviewImage != nil, canCopyImg || onDisk
+	copyPath := func() {
+		c.WriteClipboard(target.Path)
+		a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
+	}
 	copyPrimary := func() {
 		if canCopyImg {
 			if a.host.CopyImageToClipboard != nil {
@@ -273,11 +275,9 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 			return
 		}
 		if onDisk {
-			c.WriteClipboard(target.Path)
-			a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
+			copyPath()
 		}
 	}
-
 	hasTop := false
 	if canPreview {
 		hasTop = true
@@ -302,10 +302,7 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 		}
 		menu.Item(copyLabel).OnClick(copyPrimary)
 		if canCopyImg && onDisk {
-			menu.Item(m.SettingsModelsCopyPath()).OnClick(func() {
-				c.WriteClipboard(target.Path)
-				a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
-			})
+			menu.Item(m.SettingsModelsCopyPath()).OnClick(copyPath)
 		}
 	}
 	if onRemove != nil {
@@ -318,19 +315,20 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 		menu.Item(m.CommonRemove()).Danger().OnClick(onRemove)
 	}
 }
-
-func (a *view) buildConnectMagpieButtonFor(pc paneComposer, p theme.Palette) {
-	m, hovered := locales.In(ui.Current().Locale()), ui.NewSignal(false)
+func (a *view) buildConnectMagpieButtonFor(pc paneComposer) {
+	c, pal, hovered := ui.Current(), theme.Reader(), ui.NewSignal(false)
+	readLabel := func() string { return locales.In(c.Locale()).ChatConnectMagpie() }
 	fgFn := func() s.Color {
+		cur := pal.Get()
 		if hovered.Get() {
-			return p.Ink
+			return cur.Ink
 		}
-		return p.InkMuted
+		return cur.InkMuted
 	}
-	btn := ui.ButtonBase().Key(pc.scoped("connect-magpie")).Style(
-		s.Height(28), s.Shrink(1), s.MinWidth(0), s.Padding(0, 8), s.Radius(p.RBtn), s.Gap(5),
-		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
-	).Label(m.ChatConnectMagpie()).OnHover(hovered.Set).OnClick(func() {
+	ui.ButtonBase().Key(pc.scoped("connect-magpie")).Style(
+		s.Height(28), s.Shrink(1), s.MinWidth(0), s.Padding(0, 8), s.Gap(5), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), theme.HoverOf(pal),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover))) }),
+	).Label(readLabel).OnHover(hovered.Set).OnClick(func() {
 		if a.Gateway.Connected && a.host.SelectSettingsProvider != nil {
 			a.host.SelectSettingsProvider(state.MagpieVirtualProviderID)
 		}
@@ -344,13 +342,12 @@ func (a *view) buildConnectMagpieButtonFor(pc paneComposer, p theme.Palette) {
 				a.Host.FocusMainWindow()
 			}
 		}
-	})
-	btn.Children(func() {
+	}).Children(func() {
 		ui.Icon(icons.Layers).Style(s.Width(13), s.Height(13), s.TextColor(fgFn), s.NoShrink(true))
-		ui.Text(m.ChatConnectMagpie()).Style(s.FontSize(theme.FontControl), s.TextColor(fgFn), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		ui.Text(readLabel).Style(s.FontSize(theme.FontControl), s.TextColor(fgFn), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 	})
 }
-func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW float32, p theme.Palette, isPopout, userTyped bool, chips []richinput.InlineChip) {
+func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW float32, isPopout, userTyped bool, chips []richinput.InlineChip) {
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	if pc.draft.PendingDraft != "" || pc.draft.PendingDraftSet {
 		appliedDraft, fromPeer := pc.draft.PendingDraft, pc.draft.PendingDraftFromPopout
@@ -370,7 +367,7 @@ func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW flo
 	} else if userTyped {
 		a.syncDraftCrossWindow(pc)
 	}
-	_ = a.materializePendingQuotesFor(pc, cardW) || (!userTyped && a.pruneRemovedQuoteChipsFor(pc, cardW, locales.In(loc), p))
+	_ = a.materializePendingQuotesFor(pc, cardW) || (!userTyped && a.pruneRemovedQuoteChipsFor(pc, cardW, locales.In(loc), theme.Peek()))
 	if pc.ac.PendingCursor >= 0 {
 		pc.draft.ComposerField.SetCaret(pc.ac.PendingCursor)
 		pc.ac.PendingCursor = -1

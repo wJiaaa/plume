@@ -108,7 +108,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
 			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Background(p.Shell)).Children(func() {
-				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-demo", members, false, p)
+				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-demo", members, false)
 			})
 		})
 	}, 900, 760)
@@ -240,7 +240,7 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
 			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28), s.Gap(10), s.Background(p.Shell)).Children(func() {
-				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-long", members, false, p)
+				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-long", members, false)
 				ui.Text("BELOW_REPLY_SENTINEL: 助手正文应清晰可见且不被 24 条工具顶出视口。").Style(s.FontSize(14), s.TextColor(p.Ink))
 			})
 		})

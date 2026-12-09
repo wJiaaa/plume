@@ -47,7 +47,7 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			for _, sess := range a.Sessions {
-				v.sessionRow("row-", sess, now, p, sessionRowOpts{})
+				v.sessionRow("row-", sess, now, sessionRowOpts{})
 			}
 		})
 	}, 260, 200)

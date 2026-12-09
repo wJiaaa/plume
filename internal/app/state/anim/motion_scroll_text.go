@@ -50,32 +50,32 @@ var (
 
 // PlumeScrollText 画一行可能装不下的名字：装不下时右缘 22px 柔化渐隐（不画省略号）；
 // active（所在行悬停）时停 300ms，再以 46px/s 向左滚两遍（间隔 44px），滚动期间左边补 13px 渐隐。
-func PlumeScrollText[T ui.StringValue, A ui.BoolValue](key string, text T, fontSize float32, weight s.Weight, col s.Color, active A, reduced bool) ui.Element {
+func PlumeScrollText[T ui.StringValue, C ColorValue, A ui.BoolValue](key string, text T, fontSize float32, weight s.Weight, col C, active A, reduced bool) ui.Element {
 	return plumeScrollTextCore(key, text, fontSize, weight, col, active, active, 0, reduced, false, s.Color{})
 }
 
 // PlumeScrollTextStyled 在 PlumeScrollText 基础上支持可选删除线及独立删除线颜色（供已完成待办条目等复用）。
-func PlumeScrollTextStyled[T ui.StringValue, A ui.BoolValue](key string, text T, fontSize float32, weight s.Weight, col s.Color, active A, reduced, strike bool, strikeCol s.Color) ui.Element {
+func PlumeScrollTextStyled[T ui.StringValue, C ColorValue, A ui.BoolValue, SC ColorValue](key string, text T, fontSize float32, weight s.Weight, col C, active A, reduced, strike bool, strikeCol SC) ui.Element {
 	return plumeScrollTextCore(key, text, fontSize, weight, col, active, active, 0, reduced, strike, strikeCol)
 }
 
 // PlumeScrollTextWithClear 在 PlumeScrollText 基础上支持悬停控件让位：
 // reveal 为真时把右端 hoverClear 像素整段清空再向左 22px 柔化渐隐，使按钮下方不透出残字。
-func PlumeScrollTextWithClear[T ui.StringValue, A, R ui.BoolValue](key string, text T, fontSize float32, weight s.Weight, col s.Color, active A, reveal R, hoverClear float32, reduced bool) ui.Element {
+func PlumeScrollTextWithClear[T ui.StringValue, C ColorValue, A, R ui.BoolValue](key string, text T, fontSize float32, weight s.Weight, col C, active A, reveal R, hoverClear float32, reduced bool) ui.Element {
 	return plumeScrollTextCore(key, text, fontSize, weight, col, active, reveal, hoverClear, reduced, false, s.Color{})
 }
 
-func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
+func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC ColorValue](
 	key string,
 	text T,
 	fontSize float32,
 	weight s.Weight,
-	col s.Color,
+	colVal C,
 	active A,
 	reveal R,
 	hoverClear float32,
 	reduced, strike bool,
-	strikeCol s.Color,
+	strikeColVal SC,
 ) ui.Element {
 	const gap float32 = 44
 	const speed = 46.0
@@ -83,20 +83,24 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 	const leftFadeDur = 150 * time.Millisecond
 
 	readText, _, textStatic := stringValueReader(text)
+	readCol, _, _ := colorValueReader(colVal)
+	readStrikeCol, _, _ := colorValueReader(strikeColVal)
 	readActive, _, _ := boolValueReader(active)
 	readReveal, _, _ := boolValueReader(reveal)
+	readRed := reducedReader(reduced)
 
 	c := ui.Current()
 	wrap := ui.Box().Key(key).Style(
 		s.Grow(1), s.MinWidth(0), s.Height(fontSize*1.45), s.Justify(s.Center), s.Overflow(s.Clip),
 	).Role(ui.RoleText).Label(text)
 	wrapSize := wrap.Size()
+	theme.RepaintOnTheme(wrap)
 
+	initCol, initStrikeCol := ui.Untrack(readCol), ui.Untrack(readStrikeCol)
 	textStyle := s.Of(s.FontSize(fontSize), s.FontWeight(weight))
-	if strike && !(strikeCol.A > 0 && strikeCol != col) {
+	if strike && !(initStrikeCol.A > 0 && initStrikeCol != initCol) {
 		textStyle = s.Of(textStyle, s.Strikethrough(true))
 	}
-	separateStrike := strike && strikeCol.A > 0 && strikeCol != col
 	clearPx := max(float32(0), hoverClear)
 
 	curText := ui.Untrack(readText)
@@ -128,11 +132,11 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 		return 0
 	}, HoverFadeAnimation(), func() bool {
 		// 退出悬停时行尾时间标签已瞬间回归占宽，清空区必须当帧立即归零，避免与时间标签叠加出大片空洞。
-		return reduced || !readReveal()
+		return readRed() || !readReveal()
 	})
 
 	scrollingMemo := ui.NewMemo(func() bool {
-		if reduced || !readActive() {
+		if readRed() || !readActive() {
 			return false
 		}
 		boxW := wrapSize.Get().Width
@@ -166,6 +170,8 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 		if str == "" || r.W <= 0 {
 			return
 		}
+		col, strikeCol := ui.Untrack(readCol), ui.Untrack(readStrikeCol)
+		separateStrike := strike && strikeCol.A > 0 && strikeCol != col
 		font := ""
 		if th := painter.Theme(); th != nil {
 			font = th.Font

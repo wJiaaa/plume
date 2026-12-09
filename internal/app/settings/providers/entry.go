@@ -10,7 +10,6 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义供应商管理包所需的最小跨大域回调契约。
@@ -62,30 +61,30 @@ func BootstrapProvidersAndGateway(a *state.App, h *Host) error {
 	return (&view{App: a, host: h.orEmpty()}).bootstrapProvidersAndGateway()
 }
 
-func BuildLegacyPlumeImportDialog(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildLegacyPlumeImportDialog(p, m)
+func BuildLegacyPlumeImportDialog(a *state.App, h *Host, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildLegacyPlumeImportDialog(m)
 }
 
 // BuildProviderTestButton 渲染供应商连通性测试按钮，并透传 Host 以便 ChatGPT 失效重建后通知独立窗刷新。
-func BuildProviderTestButton(a *state.App, h *Host, providerID string, testing, hasRes bool, res llm.ProviderTestResult, p theme.Palette, m locales.Messages, beforeTest func()) {
-	(&view{App: a, host: h.orEmpty()}).buildProviderTestButton(providerID, testing, hasRes, res, p, m, beforeTest)
+func BuildProviderTestButton(a *state.App, h *Host, providerID string, testing, hasRes bool, res llm.ProviderTestResult, m locales.Messages, beforeTest func()) {
+	(&view{App: a, host: h.orEmpty()}).buildProviderTestButton(providerID, testing, hasRes, res, m, beforeTest)
 }
 
-func BuildProviderTestFeedback(a *state.App, providerID string, testing, hasRes bool, res llm.ProviderTestResult, p theme.Palette, m locales.Messages) {
-	(&view{App: a}).buildProviderTestFeedback(providerID, testing, hasRes, res, p, m)
+func BuildProviderTestFeedback(a *state.App, providerID string, testing, hasRes bool, res llm.ProviderTestResult, m locales.Messages) {
+	(&view{App: a}).buildProviderTestFeedback(providerID, testing, hasRes, res, m)
 }
 
-func BuildFetchModelsButton(a *state.App, key string, fetching, disabled bool, p theme.Palette, m locales.Messages, onClick func()) {
-	(&view{App: a}).buildFetchModelsButton(key, fetching, disabled, p, m, onClick)
+func BuildFetchModelsButton(a *state.App, key string, fetching, disabled bool, m locales.Messages, onClick func()) {
+	(&view{App: a}).buildFetchModelsButton(key, fetching, disabled, m, onClick)
 }
 
 // BuildModelTestButton 渲染单模型测速按钮，并透传 Host 以便令牌失效重建模型后通知独立窗刷新。
-func BuildModelTestButton(a *state.App, h *Host, key, providerID, modelID string, isImage, testing bool, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildModelTestButton(key, providerID, modelID, isImage, testing, p, m)
+func BuildModelTestButton(a *state.App, h *Host, key, providerID, modelID string, isImage, testing bool, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildModelTestButton(key, providerID, modelID, isImage, testing, m)
 }
 
-func BuildReadOnlyProviderConnectionCard(a *state.App, h *Host, prov llm.ProviderConfig, testing, hasTestRes bool, testRes llm.ProviderTestResult, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildReadOnlyProviderConnectionCard(prov, testing, hasTestRes, testRes, p, m)
+func BuildReadOnlyProviderConnectionCard(a *state.App, h *Host, prov llm.ProviderConfig, testing, hasTestRes bool, testRes llm.ProviderTestResult, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildReadOnlyProviderConnectionCard(prov, testing, hasTestRes, testRes, m)
 }
 
 func CancelProviderTest(a *state.App, providerID, targetModelID string) {

@@ -98,14 +98,18 @@ func (a *view) confirmLegacyPlumeImport() {
 	}()
 }
 
-func (a *view) buildLegacyPlumeImportDialog(p theme.Palette, m locales.Messages) {
-	ui.Dynamic(func() {
+func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
+	ui.DynamicOn(func() *state.LegacyImportModalState {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		d := a.Settings.SettingsModels.LegacyImportModal
+		return a.Settings.SettingsModels.LegacyImportModal
+	}, func(d *state.LegacyImportModalState) {
 		if d == nil {
 			return
 		}
+		r := theme.Reader()
+		ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+		inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		closeModal := func() {
 			if !d.Importing {
 				a.Settings.SettingsModels.LegacyImportModal = nil
@@ -115,45 +119,57 @@ func (a *view) buildLegacyPlumeImportDialog(p theme.Palette, m locales.Messages)
 		overwriteSig := ui.NewSignal(d.OverwriteExisting)
 		reduced := a.ReduceMotion()
 
-		overlay.ModalDialog(p, overlay.ModalDialogSpec{
-			DialogKey:  "legacy-import-dialog",
-			Label:      m.ProviderLegacyImportTitle(),
-			Width:      480,
-			EstHeight:  300,
-			BlockClose: d.Importing,
-			OnClose:    closeModal,
+		overlay.ModalDialog(overlay.ModalDialogSpec{
+			DialogKey:      "legacy-import-dialog",
+			Label:          m.ProviderLegacyImportTitle(),
+			Width:          480,
+			EstHeight:      300,
+			BlockCloseFunc: func() bool { return d.Importing },
+			ReducedFn:      a.ReduceMotion,
+			OnClose:        closeModal,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
-					ui.Text(m.ProviderLegacyImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+					ui.Text(m.ProviderLegacyImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 					ui.Text(m.ProviderLegacyImportSummary(d.Scan.Dir, d.Scan.ProviderCount, d.Scan.EncryptedKeyCount)).Style(
-						s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(p.InkMuted),
+						s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(inkMuted),
 					)
 					if d.Scan.IgnoredPlainKeyCount > 0 {
-						feedback.Banner(p, feedback.BannerSpec{
+						feedback.Banner(feedback.BannerSpec{
 							Key:    "legacy-import-plain-warn",
 							Tone:   feedback.BannerWarning,
 							Icon:   icons.CircleAlert,
 							Detail: m.ProviderLegacyImportPlainWarning(d.Scan.IgnoredPlainKeyCount),
 						})
 					}
-					if d.ErrText != "" {
-						feedback.Banner(p, feedback.BannerSpec{
+					ui.DynamicOn(func() string {
+						_ = a.Signals.Watch(kit.DomainSettings)
+						return d.ErrText
+					}, func(errText string) {
+						if errText == "" {
+							return
+						}
+						feedback.Banner(feedback.BannerSpec{
 							Key:    "legacy-import-err",
 							Tone:   feedback.BannerDanger,
 							Icon:   icons.CircleAlert,
-							Detail: d.ErrText,
+							Detail: errText,
 						})
-					}
+					})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
-						ui.Text(m.ProviderLegacyImportOverwrite()).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
-						kit.SettingsSwitch("legacy-import-overwrite", m.ProviderLegacyImportOverwrite(), overwriteSig, reduced, p, func(on bool) {
+						ui.Text(m.ProviderLegacyImportOverwrite()).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
+						kit.SettingsSwitch("legacy-import-overwrite", m.ProviderLegacyImportOverwrite(), overwriteSig, reduced, func(on bool) {
 							d.OverwriteExisting = on
 						})
 					})
-					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-						ui.Spacer()
-						overlay.DialogActionButton(p, "legacy-import-cancel", m.CommonCancel(), overlay.DialogToneSecondary, d.Importing, closeModal)
-						overlay.DialogActionButton(p, "legacy-import-confirm", m.ProviderLegacyImportAction(), overlay.DialogTonePrimary, d.Importing, a.confirmLegacyPlumeImport)
+					ui.DynamicOn(func() bool {
+						_ = a.Signals.Watch(kit.DomainSettings)
+						return d.Importing
+					}, func(importing bool) {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+							ui.Spacer()
+							overlay.DialogActionButton("legacy-import-cancel", m.CommonCancel(), overlay.DialogToneSecondary, importing, closeModal)
+							overlay.DialogActionButton("legacy-import-confirm", m.ProviderLegacyImportAction(), overlay.DialogTonePrimary, importing, a.confirmLegacyPlumeImport)
+						})
 					})
 				})
 			},

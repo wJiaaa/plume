@@ -77,7 +77,7 @@ func TestCommandMenuDesktopSingleLineVsCompactTwoLine(t *testing.T) {
 			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
 		ui.Dynamic(func() {
-			CommandMenu(p, CommandMenuSpec{
+			CommandMenu(CommandMenuSpec{
 				Key:         "test-cmd-menu",
 				Anchor:      anchor,
 				Width:       menuWidth.Get(),
@@ -173,7 +173,7 @@ func TestCommandMenuGroupsFilteringAndInteraction(t *testing.T) {
 		})
 		ui.Dynamic(func() {
 			_ = itemsRev.Get()
-			CommandMenu(p, CommandMenuSpec{
+			CommandMenu(CommandMenuSpec{
 				Key:         "test-cmd-interact",
 				Anchor:      anchor,
 				Width:       CommandMenuDefaultWidth,
@@ -311,7 +311,7 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 					ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 				})
 				ui.Show(open, func() {
-					CommandMenu(p, CommandMenuSpec{
+					CommandMenu(CommandMenuSpec{
 						Key:         "sanity-cmd-menu",
 						Anchor:      anchor,
 						Width:       CommandMenuDefaultWidth,

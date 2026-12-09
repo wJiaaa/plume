@@ -4,7 +4,6 @@ package registry
 import (
 	"plume/internal/app/state/environment"
 	"plume/internal/ui/molecules/table"
-	"plume/internal/ui/tokens/theme"
 )
 
 type compactionsProvider struct{}
@@ -22,7 +21,7 @@ func (compactionsProvider) Title(ctx ProviderContext) string {
 // Attention 始终返回空字符串：历史压缩记录不点亮顶栏 attention。
 func (compactionsProvider) Attention(ProviderContext) string { return "" }
 
-func (compactionsProvider) Build(p theme.Palette, ctx ProviderContext) environment.SectionSnapshot {
+func (compactionsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:        SectionCompactions,
@@ -35,13 +34,13 @@ func (compactionsProvider) Build(p theme.Palette, ctx ProviderContext) environme
 		return snap
 	}
 	snap.HasContent = true
-	snap.Render = func(p theme.Palette) {
+	snap.Render = func() {
 		var onClick func()
 		if ctx.OnOpenTrace != nil {
 			sid := ctx.Host.SessionID
 			onClick = func() { ctx.OnOpenTrace(sid) }
 		}
-		table.EnvironmentRow(p, table.EnvironmentRowSpec{
+		table.EnvironmentRow(table.EnvironmentRowSpec{
 			Key:     "env-compactions-row",
 			Icon:    ctx.icons().Compactions,
 			Title:   lbl.CompactionCount(ctx.CompactionCount),

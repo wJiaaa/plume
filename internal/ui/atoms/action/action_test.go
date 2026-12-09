@@ -41,7 +41,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
 			ui.Column().Style(s.Padding(16), s.Gap(10)).Children(func() {
-				IconButton(p, IconSpec{
+				IconButton(IconSpec{
 					Key:          "ic-ok",
 					Icon:         icons.Settings,
 					Label:        "设置图标",
@@ -52,7 +52,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					OnClick:      func() { iconClicks++ },
 					OnRightClick: func(ui.Element) { rightClicks++ },
 				})
-				IconButton(p, IconSpec{
+				IconButton(IconSpec{
 					Key:     "ic-accent",
 					Icon:    icons.Paintbrush,
 					Label:   "强调圆钮",
@@ -61,7 +61,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Radius:  p.RCard,
 					OnClick: func() { iconClicks++ },
 				})
-				IconButton(p, IconSpec{
+				IconButton(IconSpec{
 					Key:      "ic-subtle",
 					Icon:     icons.Copy,
 					Label:    "浅底迷你钮",
@@ -71,14 +71,14 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Radius:   10,
 					OnClick:  func() { iconClicks++ },
 				})
-				IconButton(p, IconSpec{
+				IconButton(IconSpec{
 					Key:      "ic-dis",
 					Icon:     icons.Trash2,
 					Label:    "禁用图标",
 					Disabled: true,
 					OnClick:  func() { disabledClicks++ },
 				})
-				Button(p, ButtonSpec{
+				Button(ButtonSpec{
 					Key:     "btn-primary",
 					Label:   "保存改动",
 					Icon:    icons.Check,
@@ -86,13 +86,13 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Size:    SizeMD,
 					OnClick: func() { primaryClicks++ },
 				})
-				_, copiedSig = CopyButton(p, CopySpec{
+				_, copiedSig = CopyButton(CopySpec{
 					Key:     "btn-copy",
 					Label:   "复制文本",
 					Text:    "hello plume",
 					OnWrite: func(text string) { written = text },
 				})
-				_, pillCopiedSig = CopyPillButton(p, CopyPillSpec{
+				_, pillCopiedSig = CopyPillButton(CopyPillSpec{
 					Key:        "btn-pill-copy",
 					Label:      "复制代码",
 					CopyText:   "Copy",
@@ -100,7 +100,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 					Text:       "code snippet",
 					OnWrite:    func(text string) { pillWritten = text },
 				})
-				Chip(p, ChipSpec{
+				Chip(ChipSpec{
 					Key:          "chip-a",
 					Label:        "Tokyo Night",
 					SelectedFunc: chipSelected.Get,
@@ -171,7 +171,7 @@ func TestIconButtonTooltipBelow(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(60, 40)).Children(func() {
-			IconButton(p, IconSpec{
+			IconButton(IconSpec{
 				Key:          "ic-below",
 				Icon:         icons.ExternalLink,
 				Label:        "外部打开",
@@ -226,7 +226,7 @@ func TestIconButtonTooltipPlacements(t *testing.T) {
 				c := ui.Current()
 				c.Root().Style(s.Background(p.Shell))
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					IconButton(p, IconSpec{
+					IconButton(IconSpec{
 						Key:              "ic-" + tc.name,
 						Icon:             icons.Settings,
 						Label:            "方向按钮",
@@ -264,7 +264,7 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
 			ui.Row().Style(s.Padding(16), s.Gap(8)).Children(func() {
-				Button(p, ButtonSpec{
+				Button(ButtonSpec{
 					Key:        "btn-soft",
 					Label:      "修改…",
 					Tone:       ToneSoft,
@@ -273,7 +273,7 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 					Keycaps:    []string{"Esc"},
 					OnClick:    func() { softClicks++ },
 				})
-				Button(p, ButtonSpec{
+				Button(ButtonSpec{
 					Key:     "btn-pri-key",
 					Label:   "接受",
 					Tone:    TonePrimary,

@@ -25,12 +25,8 @@ func (p *Plugin) openAccountEditor(existing *domain.AccountView) {
 		enabled:  true,
 	}
 	if existing != nil {
-		ed.isEdit = true
-		ed.accountID = existing.ID
-		ed.platform = existing.Platform
-		ed.baseURL = existing.BaseURL
-		ed.label = existing.Label
-		ed.enabled = existing.Enabled
+		ed.isEdit, ed.accountID, ed.platform = true, existing.ID, existing.Platform
+		ed.baseURL, ed.label, ed.enabled = existing.BaseURL, existing.Label, existing.Enabled
 		// 严禁把明文令牌回显到表单：编辑时 token 输入框始终留空，仅在重填时更新。
 		ed.token = ""
 	}
@@ -62,83 +58,82 @@ func (p *Plugin) ResetSettingsOverlays() {
 }
 
 // BuildSettingsOverlays 渲染代码托管设置页的顶层模态窗与确认弹窗。
-func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 	p.ensureSignals()
-	ui.DynamicOn(p.settingsRev.Get, func(uint64) {
-		p.inBuild = true
-		defer func() { p.inBuild = false }()
+	c, r := ui.Current(), theme.Reader()
 
-		ed := p.accountEditor
-		del := p.deleteTarget
+	ui.DynamicOn(func() *accountEditorState {
+		_ = p.settingsRev.Get()
+		return p.accountEditor
+	}, func(ed *accountEditorState) {
+		if ed == nil {
+			return
+		}
+		p.buildAccountEditorModal(r, c, ed)
+		ui.Show(func() bool { _ = p.settingsRev.Get(); return ed.platOpen }, func() {
+			p.buildPlatformPickerPopover(c, ed)
+		})
+	})
 
-		if ed != nil {
-			p.buildAccountEditorModal(pal, m, ed)
-			if ed.platOpen {
-				p.buildPlatformPickerPopover(pal, m, ed)
-			}
+	ui.DynamicOn(func() string {
+		_ = p.settingsRev.Get()
+		if p.deleteTarget == nil {
+			return ""
 		}
-		if del != nil {
-			p.buildAccountDeleteConfirm(pal, m, *del)
+		return p.deleteTarget.ID
+	}, func(delID string) {
+		if delID == "" || p.deleteTarget == nil {
+			return
 		}
+		p.buildAccountDeleteConfirm(c, *p.deleteTarget)
 	})
 }
 
-func (p *Plugin) buildAccountEditorModal(pal theme.Palette, m locales.Messages, ed *accountEditorState) {
-	title := m.PrSettingsAddAccount()
-	if ed.isEdit {
-		title = m.PrSettingsEditAccount()
-	}
-	meta := forge.MetaFor(ed.platform)
-	scopes := meta.ScopesZH
-	if strings.HasPrefix(strings.ToLower(ui.Current().Locale()), "en") {
-		scopes = meta.ScopesEN
+func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Context, ed *accountEditorState) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	verifyingFn := func() bool { _ = p.settingsRev.Get(); return ed.verifying }
+	initM := prLocNow(c)
+	titleFn := func() string {
+		curM := locales.In(c.Locale())
+		if ed.isEdit {
+			return curM.PrSettingsEditAccount()
+		}
+		return curM.PrSettingsAddAccount()
 	}
 
-	overlay.ModalDialog(pal, overlay.ModalDialogSpec{
-		BackdropKey: "pr-acct-ed-backdrop",
-		DialogKey:   "pr-acct-ed-dialog",
-		Label:       title,
-		Width:       520,
-		EstHeight:   470,
-		BlockClose:  ed.verifying,
-		BlockEscape: ed.platOpen || ed.verifying,
-		OnClose:     p.ResetSettingsOverlays,
+	overlay.ModalDialog(overlay.ModalDialogSpec{
+		BackdropKey:     "pr-acct-ed-backdrop",
+		DialogKey:       "pr-acct-ed-dialog",
+		Label:           ui.Untrack(titleFn),
+		Width:           520,
+		EstHeight:       470,
+		BlockCloseFunc:  verifyingFn,
+		BlockEscapeFunc: func() bool { _ = p.settingsRev.Get(); return ed.platOpen || ed.verifying },
+		ReducedFn:       p.prReducedFn(r, false),
+		OnClose:         p.ResetSettingsOverlays,
 		Body: func() {
 			ui.Column().Key("pr-acct-ed-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				// 弹窗标题栏
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-					ui.Text(title).Style(
-						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
-					)
-					action.IconButton(pal, action.IconSpec{
-						Key:        "pr-acct-ed-close",
-						Icon:       icons.Close,
-						Label:      m.PrConfirmCancel(),
-						Size:       26,
-						IconSize:   14,
-						Radius:     pal.RBtn,
-						Disabled:   ed.verifying,
-						ShrinkZero: true,
-						OnClick:    p.ResetSettingsOverlays,
+					ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
+					action.IconButton(action.IconSpec{
+						Key: "pr-acct-ed-close", Icon: icons.Close, LabelFunc: prLocFn(c, locales.Messages.PrConfirmCancel),
+						Size: 26, IconSize: 14, DisabledFunc: verifyingFn, ShrinkZero: true, OnClick: p.ResetSettingsOverlays,
 					})
 				})
 
 				// 1. 平台选择
-				form.Field(pal, form.FieldSpec{
-					Key:      "pr-ed-fld-plat",
-					Label:    m.PrSettingsPlatform(),
-					Required: true,
-				}, func() {
-					form.Select(pal, form.SelectSpec{
-						Key:       "pr-ed-plat-sel",
-						Label:     m.PrSettingsPlatform(),
-						Value:     meta.DisplayName,
-						FillWidth: true,
-						Open:      ed.platOpenSig,
-						Disabled:  ed.verifying || ed.isEdit,
-						Ref:       &ed.platAnchor,
+				form.Field(form.FieldSpec{Key: "pr-ed-fld-plat", Label: initM.PrSettingsPlatform(), Required: true}, func() {
+					form.Select(form.SelectSpec{
+						Key: "pr-ed-plat-sel", Label: initM.PrSettingsPlatform(),
+						ValueFunc: func() string { _ = p.settingsRev.Get(); return forge.MetaFor(ed.platform).DisplayName },
+						FillWidth: true, Open: ed.platOpenSig, Disabled: ed.isEdit, Ref: &ed.platAnchor,
 						OnClick: func() {
+							if ed.verifying {
+								return
+							}
 							ed.platOpen = !ed.platOpen
 							if ed.platOpenSig != nil {
 								ed.platOpenSig.Set(ed.platOpen)
@@ -149,87 +144,79 @@ func (p *Plugin) buildAccountEditorModal(pal theme.Palette, m locales.Messages, 
 				})
 
 				// 2. 实例地址
-				form.Field(pal, form.FieldSpec{
-					Key:      "pr-ed-fld-url",
-					Label:    m.PrSettingsBaseURL(),
-					Required: true,
-				}, func() {
-					form.TextField(pal, form.TextFieldSpec{
-						BoxKey:      "pr-ed-url-box",
-						InputKey:    "pr-ed-url-in",
-						Value:       ed.baseURLSig,
-						Label:       m.PrSettingsBaseURL(),
-						Placeholder: meta.DefaultBaseURL,
-						Disabled:    ed.verifying,
-						Ref:         &ed.urlEl,
-						OnChange:    func(v string) { ed.baseURL = v },
+				form.Field(form.FieldSpec{Key: "pr-ed-fld-url", Label: initM.PrSettingsBaseURL(), Required: true}, func() {
+					form.TextField(form.TextFieldSpec{
+						BoxKey: "pr-ed-url-box", InputKey: "pr-ed-url-in", Value: ed.baseURLSig,
+						Label: initM.PrSettingsBaseURL(), Placeholder: forge.MetaFor(ed.platform).DefaultBaseURL,
+						Ref: &ed.urlEl, OnChange: func(v string) { ed.baseURL = v },
 					})
 				})
 
 				// 3. 个人访问令牌（密码掩码、零回显）
-				form.Field(pal, form.FieldSpec{
-					Key:      "pr-ed-fld-tok",
-					Label:    m.PrSettingsToken(),
-					Hint:     m.PrSettingsTokenHint(),
-					Required: !ed.isEdit,
+				form.Field(form.FieldSpec{
+					Key: "pr-ed-fld-tok", Label: initM.PrSettingsToken(), Hint: initM.PrSettingsTokenHint(), Required: !ed.isEdit,
 				}, func() {
-					buildPRPasswordField(pal, ed, m.PrSettingsToken())
+					buildPRPasswordField(r, c, ed, verifyingFn)
 				})
 
 				// 4. 所需权限与创建令牌链接
 				ui.Column().Key("pr-ed-scopes-box").Style(
-					s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12),
-					s.Gap(theme.Space6), s.Radius(pal.RSM), s.Background(pal.Card),
-					s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+					s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+					}),
 				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-						ui.Text(m.PrSettingsScopesLabel()).Style(
-							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-							s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+						ui.Text(prLocFn(c, locales.Messages.PrSettingsScopesLabel)).Style(
+							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 						)
-						action.Button(pal, action.ButtonSpec{
-							Key:   "pr-ed-create-tok-link",
-							Label: m.PrSettingsCreateTokenLink(),
-							Icon:  icons.ExternalLink,
-							Tone:  action.ToneGhost,
-							Size:  action.SizeXS,
-							OnClick: func() {
-								p.openURL(forge.TokenCreateURL(ed.platform, ed.baseURL))
-							},
+						action.Button(action.ButtonSpec{
+							Key: "pr-ed-create-tok-link", LabelFunc: prLocFn(c, locales.Messages.PrSettingsCreateTokenLink),
+							Icon: icons.ExternalLink, Tone: action.ToneGhost, Size: action.SizeXS,
+							OnClick: func() { p.openURL(forge.TokenCreateURL(ed.platform, ed.baseURL)) },
 						})
 					})
-					ui.Text(scopes).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
+					ui.Text(func() string {
+						_ = p.settingsRev.Get()
+						meta := forge.MetaFor(ed.platform)
+						if strings.HasPrefix(strings.ToLower(c.Locale()), "en") {
+							return meta.ScopesEN
+						}
+						return meta.ScopesZH
+					}).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(inkMuted))
 				})
 
-				// 5. 账号标签（可选）
-				form.Field(pal, form.FieldSpec{
-					Key:   "pr-ed-fld-lbl",
-					Label: m.PrSettingsLabel(),
-					Error: ed.errText,
-				}, func() {
-					form.TextField(pal, form.TextFieldSpec{
-						BoxKey:      "pr-ed-lbl-box",
-						InputKey:    "pr-ed-lbl-in",
-						Value:       ed.labelSig,
-						Label:       m.PrSettingsLabel(),
-						Placeholder: meta.DisplayName,
-						Disabled:    ed.verifying,
-						Ref:         &ed.labelEl,
-						OnChange:    func(v string) { ed.label = v },
+				// 5. 账号标签（可选）+ 内联错误提示
+				form.Field(form.FieldSpec{Key: "pr-ed-fld-lbl", Label: initM.PrSettingsLabel()}, func() {
+					form.TextField(form.TextFieldSpec{
+						BoxKey: "pr-ed-lbl-box", InputKey: "pr-ed-lbl-in", Value: ed.labelSig,
+						Label: initM.PrSettingsLabel(), Placeholder: forge.MetaFor(ed.platform).DisplayName,
+						Ref: &ed.labelEl, OnChange: func(v string) { ed.label = v },
 					})
+				})
+				ui.DynamicOn(func() string { _ = p.settingsRev.Get(); return ed.errText }, func(errText string) {
+					if errText != "" {
+						ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+					}
 				})
 
 				// 底部按钮：取消 + 验证并保存（主按钮居右下角最右侧）
-				ui.Row().Style(
-					s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8), s.Padding(theme.Space4, 0, 0, 0),
-				).Children(func() {
-					overlay.DialogActionButton(pal, "pr-ed-cancel", m.PrConfirmCancel(), overlay.DialogToneSecondary, ed.verifying, p.ResetSettingsOverlays)
-					saveLabel := m.PrSettingsVerifyAndSave()
-					if ed.verifying {
-						saveLabel = m.PrSettingsVerifying()
-					}
-					overlay.DialogActionButton(pal, "pr-ed-save", saveLabel, overlay.DialogTonePrimary, ed.verifying, func() {
-						p.submitAccountEditor(m, ed)
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
+					action.Button(action.ButtonSpec{
+						Key: "pr-ed-cancel", LabelFunc: prLocFn(c, locales.Messages.PrConfirmCancel),
+						Tone: action.ToneSecondary, Size: action.SizeXL, DisabledFunc: verifyingFn, OnClick: p.ResetSettingsOverlays,
+					})
+					action.Button(action.ButtonSpec{
+						Key: "pr-ed-save",
+						LabelFunc: func() string {
+							curM := locales.In(c.Locale())
+							if verifyingFn() {
+								return curM.PrSettingsVerifying()
+							}
+							return curM.PrSettingsVerifyAndSave()
+						},
+						Tone: action.TonePrimary, Size: action.SizeXL, DisabledFunc: verifyingFn,
+						OnClick: func() { p.submitAccountEditor(prLocNow(c), ed) },
 					})
 				})
 			})
@@ -237,13 +224,17 @@ func (p *Plugin) buildAccountEditorModal(pal theme.Palette, m locales.Messages, 
 	})
 }
 
-func buildPRPasswordField(pal theme.Palette, ed *accountEditorState, label string) {
+func buildPRPasswordField(r ui.Reader[theme.Palette], c *ui.Context, ed *accountEditorState, verifyingFn func() bool) {
 	box := ui.Row().Key("pr-ed-tok-box").Style(
 		s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8),
-		s.Gap(theme.Space6), s.Radius(pal.RBtn), s.Background(pal.Input),
-		s.BorderWidth(1), s.BorderColor(pal.Line), s.Align(s.Center),
-		s.Hover(s.BorderColor(pal.InkFaint)), s.FocusWithin(s.BorderColor(pal.Accent)),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), pal.Animating),
+		s.Gap(theme.Space6), s.BorderWidth(1), s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+				s.Hover(s.BorderColor(cur.InkFaint)), s.FocusWithin(s.BorderColor(cur.Accent)),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			)
+		}),
 	)
 	box.Children(func() {
 		tokIn := ui.TextInputBase(ed.tokenSig).
@@ -251,27 +242,23 @@ func buildPRPasswordField(pal theme.Palette, ed *accountEditorState, label strin
 			Password(true).
 			OnChange(func() { ed.token = ed.tokenSig.Peek() })
 		tokIn.Key("pr-ed-tok-in").
-			Label(label).
-			Disabled(ed.verifying).
+			Label(prLocFn(c, locales.Messages.PrSettingsToken)).
+			Disabled(verifyingFn).
 			Ref(&ed.tokenEl).
 			Style(
 				s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontControl),
-				s.TextColor(pal.Ink), s.CaretColor(pal.Ink), s.PlaceholderColor(pal.InkFaint),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.TextColor(cur.Ink), s.CaretColor(cur.Ink), s.PlaceholderColor(cur.InkFaint))
+				}),
 			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 	})
 }
 
-func (p *Plugin) buildPlatformPickerPopover(pal theme.Palette, m locales.Messages, ed *accountEditorState) {
-	overlay.Popover(pal, overlay.PopoverSpec{
-		Key:       "pr-ed-plat-pop",
-		Anchor:    ed.platAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
-		Width:     240,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     m.PrSettingsPlatform(),
+func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, ed *accountEditorState) {
+	overlay.Popover(overlay.PopoverSpec{
+		Key: "pr-ed-plat-pop", Anchor: ed.platAnchor, Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
+		Width: 240, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: prLocNow(c).PrSettingsPlatform(),
 		OnClose: func() {
 			ed.platOpen = false
 			if ed.platOpenSig != nil {
@@ -283,11 +270,8 @@ func (p *Plugin) buildPlatformPickerPopover(pal theme.Palette, m locales.Message
 			for _, plat := range forge.AllPlatforms {
 				pl := plat
 				pm := forge.MetaFor(pl)
-				overlay.MenuItem(pal, overlay.MenuItemSpec{
-					Key:      "pr-ed-plat-opt-" + string(pl),
-					Title:    pm.DisplayName,
-					Subtitle: pm.DefaultBaseURL,
-					Selected: ed.platform == pl,
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key: "pr-ed-plat-opt-" + string(pl), Title: pm.DisplayName, Subtitle: pm.DefaultBaseURL, Selected: ed.platform == pl,
 					OnClick: func() {
 						prevDefault := forge.MetaFor(ed.platform).DefaultBaseURL
 						ed.platform = pl
@@ -297,11 +281,10 @@ func (p *Plugin) buildPlatformPickerPopover(pal theme.Palette, m locales.Message
 								ed.baseURLSig.Set(ed.baseURL)
 							}
 						}
-						ed.platOpen = false
+						ed.platOpen, ed.errText = false, ""
 						if ed.platOpenSig != nil {
 							ed.platOpenSig.Set(false)
 						}
-						ed.errText = ""
 						p.bumpSettings()
 					},
 				})
@@ -316,15 +299,10 @@ func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState)
 		return
 	}
 	draft := domain.AccountDraft{
-		ID:       ed.accountID,
-		Platform: ed.platform,
-		BaseURL:  strings.TrimSpace(ed.baseURL),
-		Token:    strings.TrimSpace(ed.token),
-		Label:    strings.TrimSpace(ed.label),
-		Enabled:  ed.enabled,
+		ID: ed.accountID, Platform: ed.platform, BaseURL: strings.TrimSpace(ed.baseURL),
+		Token: strings.TrimSpace(ed.token), Label: strings.TrimSpace(ed.label), Enabled: ed.enabled,
 	}
-	ed.verifying = true
-	ed.errText = ""
+	ed.verifying, ed.errText = true, ""
 	p.bumpSettings()
 
 	run := func() {
@@ -333,8 +311,7 @@ func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState)
 			cur := p.accountEditor
 			if err != nil {
 				if cur == ed {
-					cur.verifying = false
-					cur.errText = err.Error()
+					cur.verifying, cur.errText = false, err.Error()
 				}
 				p.requestRepaint()
 				return
@@ -347,7 +324,6 @@ func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState)
 				}
 				p.accountEditor = nil
 			}
-
 			p.notifyToast(m.PrSettingsVerifiedSaved(acct.DisplayTitle()), false)
 			p.triggerRefreshAsync(true)
 			p.requestRepaint()
@@ -361,22 +337,15 @@ func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState)
 	run()
 }
 
-func (p *Plugin) buildAccountDeleteConfirm(pal theme.Palette, m locales.Messages, acct domain.AccountView) {
-	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
-		BackdropKey:  "pr-acct-del-backdrop",
-		DialogKey:    "pr-acct-del-dialog",
-		Label:        m.PrSettingsDeleteTitle(),
-		Title:        m.PrSettingsDeleteTitle(),
-		Detail:       m.PrSettingsDeleteDetail(acct.DisplayTitle()),
-		CancelKey:    "pr-acct-del-cancel",
-		CancelLabel:  m.PrConfirmCancel(),
-		ConfirmKey:   "pr-acct-del-ok",
-		ConfirmLabel: m.PrSettingsDeleteBtn(),
-		ConfirmTone:  overlay.DialogToneDanger,
-		OnCancel: func() {
-			p.deleteTarget = nil
-			p.bumpSettings()
-		},
+func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, acct domain.AccountView) {
+	curM := prLocNow(c)
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
+		BackdropKey: "pr-acct-del-backdrop", DialogKey: "pr-acct-del-dialog",
+		Label: curM.PrSettingsDeleteTitle(), Title: curM.PrSettingsDeleteTitle(),
+		Detail:    curM.PrSettingsDeleteDetail(acct.DisplayTitle()),
+		CancelKey: "pr-acct-del-cancel", CancelLabel: curM.PrConfirmCancel(),
+		ConfirmKey: "pr-acct-del-ok", ConfirmLabel: curM.PrSettingsDeleteBtn(), ConfirmTone: overlay.DialogToneDanger,
+		OnCancel: func() { p.deleteTarget = nil; p.bumpSettings() },
 		OnConfirm: func() {
 			svc := p.Service()
 			p.deleteTarget = nil

@@ -64,9 +64,9 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildTerminalPane(a, h, tab, p, 0)
-		BuildTerminalRenameDialog(a, h, p)
-		BuildTerminalCloseConfirmDialog(a, h, p)
+		BuildTerminalPane(a, h, tab, 0)
+		BuildTerminalRenameDialog(a, h)
+		BuildTerminalCloseConfirmDialog(a, h)
 	}, 640, 480)
 	tt.Frame()
 

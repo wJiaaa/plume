@@ -16,7 +16,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type stubShortcutPlugin struct {
@@ -32,7 +31,7 @@ func (p *stubShortcutPlugin) Deactivate(context.Context) error        { return n
 func (p *stubShortcutPlugin) RailPages(locales.Messages) []stateplugins.RailPageSpec {
 	return p.specs
 }
-func (p *stubShortcutPlugin) BuildRailPage(theme.Palette, locales.Messages, string, float32, float32) {
+func (p *stubShortcutPlugin) BuildRailPage(locales.Messages, string, float32, float32) {
 }
 
 func newShortcutTestRegistry(t *testing.T) *stateplugins.Registry {
@@ -72,9 +71,9 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
-		BuildSidebarShortcutsPicker(a, h, p)
+		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -285,7 +284,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
@@ -343,7 +342,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebarDrawer(a, h, p, 40)
+		BuildSidebarDrawer(a, h, 40)
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -378,7 +377,7 @@ func TestSidebarFooterToolsNotifySkinAndUpdate(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, p, 248, 1, 40)
+			BuildSidebar(a, h, 248, 1, 40)
 		})
 	}, 360, 560)
 	tester.SetLocale("zh-Hans")
@@ -444,9 +443,9 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 		tester := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.WindowBg))
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-				BuildSidebar(a, h, p, 248, 1, 40)
+				BuildSidebar(a, h, 248, 1, 40)
 			})
-			BuildSidebarShortcutsPicker(a, h, p)
+			BuildSidebarShortcutsPicker(a, h)
 		}, 920, 560)
 		tester.SetLocale("zh-Hans")
 		t.Cleanup(func() { tester.SetLocale("") })

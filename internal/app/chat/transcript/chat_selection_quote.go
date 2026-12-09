@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -65,199 +66,213 @@ func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
 }
 
 func (a *view) observeSelectionQuotePopoutInput(sw *state.SessionPopoutWindow, ev ui.InputEvent) {
-	if sw == nil {
-		return
-	}
-	if observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.Prefs.FontSizeValue()*1.6) {
+	if sw != nil && observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.Prefs.FontSizeValue()*1.6) {
 		sw.Viewport.SelQuote.Bump()
 	}
 }
 
-// buildSelectionQuotePopoverFor 根据选区与锚点状态渲染「引用到输入框」及插件扩展动作浮条。
-func (a *view) buildSelectionQuotePopoverFor(
-	view *state.SessionView,
-	cp *pane.ChatPane,
-	listEl ui.Element,
-	listRect, focusedRowRect ui.Rect,
-	selectedQuote, selectedFrom string,
-	now time.Time,
-	p theme.Palette,
-) {
+type selQuoteGeom struct {
+	visible               bool
+	readyAt               time.Time
+	side                  ui.Side
+	placement             kit.PopoverPlacement
+	anchorWinX, top, h    float32
+	quote, from, pluginID string
+}
+
+// buildSelectionQuotePopoverFor 保留静态快照入口以兼容测试直接调用。
+func (a *view) buildSelectionQuotePopoverFor(view *state.SessionView, cp *pane.ChatPane, listEl ui.Element, listRect, focusedRowRect ui.Rect, selectedQuote, selectedFrom string, _ time.Time) {
+	a.buildSelectionQuoteHostCore(view, cp, listEl, func() ui.Rect { return listRect }, func() ui.Rect { return focusedRowRect }, func() string { return selectedQuote }, func() string { return selectedFrom }, func() float32 { return kit.ScrollY(a.TranscriptViewportFor(cp, view).ScrollState) }, nil, theme.Reader())
+}
+
+// buildSelectionQuoteHostFor 常驻挂载选区浮条宿主：仅在可见性/上下翻转/插件项变更时重挂，滚动期间 s.Left/s.Top 响应式跟随零重建。
+func (a *view) buildSelectionQuoteHostFor(view *state.SessionView, cp *pane.ChatPane, selectHost ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, focusedRowRect *ui.Signal[ui.Rect], focusedFrom *ui.Signal[string], quoteTick *ui.Signal[uint64], chipCopyMap map[ui.Element]map[int]string, pal ui.Reader[theme.Palette]) {
+	a.buildSelectionQuoteHostCore(view, cp, selectHost, listEl.Bounds, focusedRowRect.Get, func() string { return display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap) }, focusedFrom.Get, scrollSt.Y, quoteTick, pal)
+}
+
+func (a *view) buildSelectionQuoteHostCore(view *state.SessionView, cp *pane.ChatPane, selectHost ui.Element, readListRect, readRowRect func() ui.Rect, readQuote, readFrom func() string, readScrollY func() float32, quoteTick *ui.Signal[uint64], pal ui.Reader[theme.Palette]) {
 	vp := a.TranscriptViewportFor(cp, view)
 	if vp == nil {
 		return
 	}
-	c := ui.Current()
-	q := &vp.SelQuote
-	if q.Pressing {
-		// 左键按下或拖选尚未松手时选区可能暂时为空，不能在这里 reset 清掉按压起点。
-		return
+	c, q, winSize := ui.Current(), &vp.SelQuote, ui.Current().Size()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	geomMemo := ui.NewMemo(func() selQuoteGeom {
+		if quoteTick != nil {
+			_ = quoteTick.Get()
+		}
+		_, scrollY := q.EnsureTick().Get(), readScrollY()
+		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
+		if selectHost.Selecting() || q.Pressing {
+			return selQuoteGeom{}
+		}
+		selQuote := readQuote()
+		if selQuote == "" {
+			q.Reset()
+			return selQuoteGeom{}
+		}
+		if (cp != nil && cp.IsPopout() && (a.HasPopoutModalOpen(cp.ID) || a.Overlays.AnchorPaneID == cp.ID)) || ((cp == nil || !cp.IsPopout()) && a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()) {
+			return selQuoteGeom{}
+		}
+		if !selectHost.FocusWithin() {
+			if q.LastQuote != "" {
+				q.HasAnchor, q.ReadyAt, q.Dismissed, q.LastQuote = false, time.Time{}, true, selQuote
+			}
+			return selQuoteGeom{}
+		}
+		listRect, rowRect := readListRect(), readRowRect()
+		if !q.HasAnchor && q.KeyboardPending {
+			q.KeyboardPending = false
+			if rowRect.W > 0 && rowRect.H > 0 && listRect.W > 0 && (!q.Dismissed || selQuote != q.LastQuote) {
+				lineH := a.Prefs.FontSizeValue() * 1.6
+				q.AnchorLocalX = min(max(rowRect.X+rowRect.W/2-listRect.X, 0), listRect.W)
+				q.AnchorTopDocY, q.AnchorSpanH = max(float32(0), rowRect.Y-listRect.Y+scrollY), min(rowRect.H, lineH*1.1)
+				q.HasAnchor, q.Dismissed, q.ReadyAt = true, false, time.Time{}
+			}
+		}
+		if !q.HasAnchor || q.Dismissed || listRect.W <= 0 || listRect.H <= 0 {
+			return selQuoteGeom{}
+		}
+		if !q.ReadyAt.IsZero() && c.Now().Before(q.ReadyAt) {
+			return selQuoteGeom{readyAt: q.ReadyAt}
+		}
+		viewTop, viewBot := listRect.Y+q.AnchorTopDocY-scrollY, listRect.Y+q.AnchorTopDocY-scrollY+q.AnchorSpanH
+		if viewBot <= listRect.Y+2 || viewTop >= listRect.Y+listRect.H-2 {
+			return selQuoteGeom{}
+		}
+		visTop := max(viewTop, listRect.Y)
+		visBot := max(visTop+1, min(viewBot, listRect.Y+listRect.H))
+		placement, side := kit.PopoverTop, ui.SideTop
+		if visTop-selectionQuoteGap-30 < listRect.Y && visBot+selectionQuoteGap+30 <= listRect.Y+listRect.H {
+			placement, side = kit.PopoverBottom, ui.SideBottom
+		}
+		anchorWinX, halfW := listRect.X+q.AnchorLocalX, q.CardWidth/2
+		if halfW <= 0 {
+			halfW = 58
+		}
+		var col ui.Rect
+		if cp != nil {
+			if col = cp.PaneRect; col.W <= 0 && cp.PaneHandle.Valid() {
+				col = cp.PaneHandle.Bounds()
+			}
+		}
+		if col.W <= 0 && a.IsLegacyPrimaryPane(cp) && a.ChatPaneHandle.Valid() {
+			col = a.ChatPaneHandle.Bounds()
+		}
+		minX, maxX := kit.PopoverEdgeMargin+halfW, winSize.Get().Width-kit.PopoverEdgeMargin-halfW
+		if col.W > 0 {
+			minX, maxX = max(minX, col.X+8+halfW), min(maxX, col.X+col.W-8-halfW)
+		}
+		if maxX >= minX {
+			anchorWinX = min(max(anchorWinX, minX), maxX)
+		}
+		from, pSig := readFrom(), ""
+		if a.RT != nil && a.RT.Plugins != nil {
+			for _, it := range a.RT.Plugins.SelectionActions(stateplugins.SelectionActionReq{PaneID: paneID(cp), SessionID: paneSessionID(cp, view), SelectedText: selQuote, FromLabel: from, IsChild: cp != nil && cp.IsChild()}, readMsgs()) {
+				pSig += "|" + it.Key + ":" + it.Label
+			}
+		}
+		q.LastQuote = selQuote
+		return selQuoteGeom{true, time.Time{}, side, placement, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
+	})
+	var readyCancel func()
+	stopReady := func() {
+		if readyCancel != nil {
+			readyCancel()
+			readyCancel = nil
+		}
 	}
-	if selectedQuote == "" {
-		q.Reset()
-		return
+	ui.OnCleanup(stopReady)
+	ui.Watch(func() int64 { return geomMemo.Get().readyAt.UnixNano() }, func(ns, _ int64) {
+		stopReady()
+		if ns > 0 {
+			if wait := time.Unix(0, ns).Sub(c.Now()); wait > 0 {
+				readyCancel = c.After(max(time.Millisecond, wait), func() { readyCancel = nil; q.Bump() })
+			}
+		}
+	})
+	type barMountKey struct {
+		visible   bool
+		side      ui.Side
+		placement kit.PopoverPlacement
+		pluginSig string
 	}
-	if cp != nil && cp.IsPopout() {
-		if a.HasPopoutModalOpen(cp.ID) || a.Overlays.AnchorPaneID == cp.ID {
+	mountMemo := ui.NewMemo(func() barMountKey {
+		g := geomMemo.Get()
+		return barMountKey{g.visible, g.side, g.placement, g.pluginID}
+	})
+	ui.DynamicOn(mountMemo.Get, func(mk barMountKey) {
+		if !mk.visible {
 			return
 		}
-	} else if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
-		return
-	}
-	if !listEl.FocusWithin() {
-		// 仅在浮条已为当前选区展示过后再失焦时收起并记住选区；首次挂载等待 AutoFocus 落定时不擦除锚点。
-		if q.LastQuote != "" {
-			q.HasAnchor = false
-			q.ReadyAt = time.Time{}
-			q.Dismissed = true
-			q.LastQuote = selectedQuote
+		dismiss := func() { q.Dismiss(); q.Bump() }
+		var pluginActions []stateplugins.SelectionActionItem
+		if a.RT != nil && a.RT.Plugins != nil {
+			g := ui.Untrack(geomMemo.Get)
+			pluginActions = a.RT.Plugins.SelectionActions(stateplugins.SelectionActionReq{PaneID: paneID(cp), SessionID: paneSessionID(cp, view), SelectedText: g.quote, FromLabel: g.from, IsChild: cp != nil && cp.IsChild()}, ui.Untrack(readMsgs))
 		}
-		return
-	}
-	scrollY := kit.ScrollY(vp.ScrollState)
-	// 纯键盘选区（如 Shift+方向键 / Cmd+A）没有指针坐标时，回退锚定到当前聚焦行上沿。
-	if !q.HasAnchor && q.KeyboardPending {
-		q.KeyboardPending = false
-		if focusedRowRect.W > 0 && focusedRowRect.H > 0 && listRect.W > 0 && (!q.Dismissed || selectedQuote != q.LastQuote) {
-			lineH := a.Prefs.FontSizeValue() * 1.6
-			q.AnchorLocalX = min(max(focusedRowRect.X+focusedRowRect.W/2-listRect.X, 0), listRect.W)
-			q.AnchorTopDocY = max(float32(0), focusedRowRect.Y-listRect.Y+scrollY)
-			q.AnchorSpanH = min(focusedRowRect.H, lineH*1.1)
-			q.HasAnchor = true
-			q.Dismissed = false
-			q.ReadyAt = time.Time{}
-		}
-	}
-	if !q.HasAnchor || q.Dismissed {
-		return
-	}
-	if !q.ReadyAt.IsZero() && now.Before(q.ReadyAt) {
-		cancel := c.After(max(time.Millisecond, q.ReadyAt.Sub(now)), func() {
-			q.Bump()
-		})
-		ui.OnCleanup(cancel)
-		return
-	}
-	if listRect.W <= 0 || listRect.H <= 0 {
-		return
-	}
-	viewTop := listRect.Y + q.AnchorTopDocY - scrollY
-	viewBot := viewTop + q.AnchorSpanH
-	if viewBot <= listRect.Y+2 || viewTop >= listRect.Y+listRect.H-2 {
-		return
-	}
-	visTop := max(viewTop, listRect.Y)
-	visBot := max(visTop+1, min(viewBot, listRect.Y+listRect.H))
-
-	// 消息流顶部空间放不下浮条时主动翻到选区下方，避免压进顶部标题栏。
-	const barEstH float32 = 30
-	placement := kit.PopoverTop
-	side := ui.SideTop
-	if visTop-selectionQuoteGap-barEstH < listRect.Y && visBot+selectionQuoteGap+barEstH <= listRect.Y+listRect.H {
-		placement = kit.PopoverBottom
-		side = ui.SideBottom
-	}
-
-	winW := c.Size().Get().Width
-	anchorWinX := listRect.X + q.AnchorLocalX
-	halfW := q.CardWidth / 2
-	if halfW <= 0 {
-		halfW = 58
-	}
-	var col ui.Rect
-	if cp != nil {
-		col = cp.PaneRect
-		if col.W <= 0 && cp.PaneHandle.Valid() {
-			col = cp.PaneHandle.Bounds()
-		}
-	}
-	if col.W <= 0 && a.IsLegacyPrimaryPane(cp) && a.ChatPaneHandle.Valid() {
-		col = a.ChatPaneHandle.Bounds()
-	}
-	minX := kit.PopoverEdgeMargin + halfW
-	maxX := winW - kit.PopoverEdgeMargin - halfW
-	if col.W > 0 {
-		minX = max(minX, col.X+8+halfW)
-		maxX = min(maxX, col.X+col.W-8-halfW)
-	}
-	if maxX >= minX {
-		anchorWinX = min(max(anchorWinX, minX), maxX)
-	}
-
-	m := locales.In(c.Locale())
-	var pluginActions []stateplugins.SelectionActionItem
-	if a.RT != nil && a.RT.Plugins != nil {
-		pluginActions = a.RT.Plugins.SelectionActions(stateplugins.SelectionActionReq{
-			PaneID: paneID(cp), SessionID: paneSessionID(cp, view),
-			SelectedText: selectedQuote, FromLabel: selectedFrom, IsChild: cp != nil && cp.IsChild(),
-		}, m)
-	}
-
-	q.LastQuote = selectedQuote
-	dismiss := func() {
-		vp.SelQuote.Dismiss()
-		vp.SelQuote.Bump()
-	}
-	ui.Overlay(func() {
-		target := ui.Box().Key(paneScopedKey(cp, "selection-quote-anchor")).Style(
-			s.Position(s.Absolute), s.Left(anchorWinX), s.Top(visTop), s.Width(1), s.Height(visBot-visTop),
-		).IgnoreInput(true)
-		ui.AttachTo(target, ui.Placement{
-			Side: side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: kit.PopoverEdgeMargin,
-		}, func(panel ui.Element) {
-			card := ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
-				s.Align(s.Center), s.Radius(p.RBtn), s.Background(p.Float),
-				s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
-				theme.MotionAttr(kit.PopoverMotion(placement)),
-			).KeepFocus().Role(ui.RoleMenu).Label(m.ChatQuoteSelectionLabel())
-			kit.ApplyPopoverShadow(card, p)
-			card.ObserveInput(func(ev ui.InputEvent) { vp.SelQuote.ObserveCardInput(ev) })
-			card.OverlayShortcut(0, ui.KeyEscape, dismiss)
-			card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-				if r.W > 0 {
-					q.CardWidth = r.W
-				}
-			})
-			card.Children(func() {
-				a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, m.ChatQuoteToComposer(), "", p, func() {
-					a.addQuoteForPane(cp, selectedQuote, selectedFrom)
-					dismiss()
+		ui.Overlay(func() {
+			target := ui.Box().Key(paneScopedKey(cp, "selection-quote-anchor")).Style(
+				s.Position(s.Absolute), s.Width(1),
+				s.Left(func() s.Length { return s.Px(geomMemo.Get().anchorWinX) }),
+				s.Top(func() s.Length { return s.Px(geomMemo.Get().top) }),
+				s.Height(func() s.Length { return s.Px(max(float32(1), geomMemo.Get().h)) }),
+			).IgnoreInput(true)
+			ui.AttachTo(target, ui.Placement{Side: mk.side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: kit.PopoverEdgeMargin}, func(panel ui.Element) {
+				card := pal.Peek().Motion(ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
+					s.Align(s.Center), s.BorderWidth(1), s.Overflow(s.Clip),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
+					}),
+				), kit.PopoverMotion(mk.placement)).KeepFocus().Role(ui.RoleMenu).Label(func() string { return readMsgs().ChatQuoteSelectionLabel() })
+				card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
+				card.OverlayShortcut(0, ui.KeyEscape, dismiss)
+				card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+					if r.W > 0 {
+						q.CardWidth = r.W
+					}
 				})
-				for _, item := range pluginActions {
-					act := item
-					ui.Box().Style(s.Width(1), s.Height(16), s.Background(p.Line))
-					a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, act.Label, act.Tooltip, p, func() {
-						if act.OnClick != nil {
-							act.OnClick()
-						}
+				card.Children(func() {
+					a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, func() string { return readMsgs().ChatQuoteToComposer() }, "", pal, func() {
+						g := geomMemo.Peek()
+						a.addQuoteForPane(cp, g.quote, g.from)
 						dismiss()
 					})
-				}
+					for _, item := range pluginActions {
+						act := item
+						ui.Box().Style(s.Width(1), s.Height(16), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })))
+						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, pal, func() {
+							if act.OnClick != nil {
+								act.OnClick()
+							}
+							dismiss()
+						})
+					}
+				})
 			})
 		})
 	})
 }
 
-func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, label, tip string, p theme.Palette, onClick func()) {
+func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, labelFn func() string, tip string, pal ui.Reader[theme.Palette], onClick func()) {
 	hovered := ui.NewSignal(false)
 	btn := ui.ButtonBase().Key(key).Style(
-		s.Height(28), s.Padding(0, 10), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		theme.HoverAttr(p.Animating),
-		s.Dynamic(func() s.Attr {
+		s.Height(28), s.Padding(0, 10), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverOf(pal),
+		s.Background(func() s.Color {
 			if hovered.Get() {
-				return s.Background(p.CardHover)
+				return pal.Get().CardHover
 			}
-			return s.Background(s.Transparent)
+			return s.Transparent
 		}),
-	).KeepFocus().Role(ui.RoleMenuItem).Label(label).OnHover(hovered.Set).OnClick(onClick)
+	).KeepFocus().Role(ui.RoleMenuItem).Label(labelFn).OnHover(hovered.Set).OnClick(onClick)
 	if tip != "" {
 		btn.Tooltip(tip)
 	}
 	btn.Children(func() {
 		if icon != nil {
-			ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.InkMuted))
+			ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(palMuted(pal)))
 		}
-		ui.Text(label).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true))
+		ui.Text(labelFn).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)), s.SingleLine(true))
 	})
 }
 
@@ -265,8 +280,7 @@ func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessa
 	if view == nil || m == nil {
 		return nil
 	}
-	msgPrefix := fmt.Sprintf("msg:%d:idx:", m.Id)
-	seqPrefix := ""
+	msgPrefix, seqPrefix := fmt.Sprintf("msg:%d:idx:", m.Id), ""
 	if m.Seq >= 0 {
 		seqPrefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
 	}
@@ -277,9 +291,7 @@ func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessa
 			}
 		}
 		if m.Id > 0 {
-			if idx, ok := parseNativeUIKeyIndex(k, msgPrefix); ok {
-				return idx, true
-			}
+			return parseNativeUIKeyIndex(k, msgPrefix)
 		}
 		return 0, false
 	}
@@ -301,27 +313,23 @@ func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessa
 	}
 	return states
 }
-
 func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
 	if !strings.HasPrefix(key, prefix) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(key, prefix))
-	if err != nil {
-		return 0, false
-	}
-	return n, true
+	return n, err == nil
 }
 
 // buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、赞、踩）。
-func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, sid string, userSeq int, isLastRound, sessionRunning bool, metaTip string, copiedSig *ui.Signal[bool], feedbackSig *ui.Signal[int], p theme.Palette) {
-	msgs := locales.In(ui.Current().Locale())
-	reduced := a.ReduceMotion() || p.Reduced
+func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, sid string, userSeq int, isLastRound, sessionRunning bool, metaTipFn func() string, copiedSig *ui.Signal[bool], feedbackSig *ui.Signal[int]) {
+	c, pal := ui.Current(), theme.Reader()
+	readMsgs, readRed, curP := func() locales.Messages { return locales.In(c.Locale()) }, a.reducedReader(pal), pal.Peek()
 	if active, total := view.TurnVersionInfo(userSeq); total >= 2 {
-		verBtn := func(key string, icon *ui.SVG, label string, disabled bool, delta int) {
-			kit.IconButton(p, kit.IconButtonSpec{
-				Key: key, Icon: icon, Label: label, Tooltip: label,
-				Size: 26, IconSize: 13.5, Radius: p.RSM, Disabled: disabled,
+		verBtn := func(key string, icon *ui.SVG, labelFn func() string, disabled bool, delta int) {
+			kit.IconButton(kit.IconButtonSpec{
+				Key: key, Icon: icon, LabelFunc: labelFn, TooltipFunc: labelFn,
+				Size: 26, IconSize: 13.5, Radius: curP.RSM, Disabled: disabled,
 				OnClick: func() {
 					if view.SwitchTurnVersion(userSeq, delta) {
 						a.Signals.Notify(kit.DomainChat)
@@ -331,44 +339,40 @@ func (a *view) buildArcReplyCoreControlsFor(view *state.SessionView, cp *pane.Ch
 		}
 		ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("versions-%d-%d", userSeq, m.Id))).Style(
 			s.Height(30), s.Gap(2), s.Align(s.Center),
-		).Label(msgs.ChatVersionStatus(active+1, total)).Children(func() {
-			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, msgs.ChatVersionPrev(), sessionRunning || active <= 0, -1)
-			ui.Text(fmt.Sprintf("%d / %d", active+1, total)).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true)).Unselectable()
-			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, msgs.ChatVersionNext(), sessionRunning || active >= total-1, +1)
+		).Label(func() string { return readMsgs().ChatVersionStatus(active+1, total) }).Children(func() {
+			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, func() string { return readMsgs().ChatVersionPrev() }, sessionRunning || active <= 0, -1)
+			ui.Text(fmt.Sprintf("%d / %d", active+1, total)).Style(s.FontSize(12), s.TextColor(palMuted(pal)), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true)).Unselectable()
+			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, func() string { return readMsgs().ChatVersionNext() }, sessionRunning || active >= total-1, +1)
 		})
 	}
-	a.copyMiniButtonWithTipFor(view, cp, m, metaTip, copiedSig, p)
+	a.copyMiniButtonWithTipFor(view, cp, m, metaTipFn, copiedSig)
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
 	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
-		kit.IconButton(p, kit.IconButtonSpec{Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw, Label: msgs.RetryConfirmButton(), Tooltip: msgs.ChatRegenerateTooltip(), Size: 30, IconSize: 15, Radius: p.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) }})
+		kit.IconButton(kit.IconButtonSpec{Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw, LabelFunc: func() string { return readMsgs().RetryConfirmButton() }, TooltipFunc: func() string { return readMsgs().ChatRegenerateTooltip() }, Size: 30, IconSize: 15, Radius: curP.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) }})
 	}
-	feedbackBtn := func(suffix string, offIcon, onIcon *ui.SVG, label string, val int) {
+	feedbackBtn := func(suffix string, offIcon, onIcon *ui.SVG, labelFn func() string, val int) {
 		isActive := ui.NewMemo(func() bool { return feedbackSig.Get() == val })
 		ui.DynamicOn(isActive.Get, func(active bool) {
 			ic := offIcon
 			if active {
 				ic = onIcon
 			}
-			btn := kit.IconButton(p, kit.IconButtonSpec{
-				Key: paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)), Icon: ic,
-				Label: label, Tooltip: label, Size: 30, IconSize: 15, Radius: p.RBtn, Emphasis: active,
-				OnClick: func() {
-					if m.Feedback == val {
-						m.Feedback = 0
-					} else {
-						m.Feedback = val
-					}
-					feedbackSig.Set(m.Feedback)
-				},
-			})
-			if active && !reduced {
+			btn := kit.IconButton(kit.IconButtonSpec{Key: paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)), Icon: ic, LabelFunc: labelFn, TooltipFunc: labelFn, Size: 30, IconSize: 15, Radius: pal.Peek().RBtn, Emphasis: active, OnClick: func() {
+				if m.Feedback == val {
+					m.Feedback = 0
+				} else {
+					m.Feedback = val
+				}
+				feedbackSig.Set(m.Feedback)
+			}})
+			if active && !ui.Untrack(readRed) {
 				anim.AnimateFrom(btn, s.Transform{Scale: 1.22, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}, s.Transform{Scale: 1, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}, 1, 1, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut})
 			}
 		})
 	}
-	feedbackBtn("up", icons.ThumbsUp, icons.ThumbsUpFilled, msgs.ChatGoodResponse(), 1)
-	feedbackBtn("down", icons.ThumbsDown, icons.ThumbsDownFilled, msgs.ChatBadResponse(), -1)
+	feedbackBtn("up", icons.ThumbsUp, icons.ThumbsUpFilled, func() string { return readMsgs().ChatGoodResponse() }, 1)
+	feedbackBtn("down", icons.ThumbsDown, icons.ThumbsDownFilled, func() string { return readMsgs().ChatBadResponse() }, -1)
 }
 
 func formatTurnStatsBadge(stats *state.TurnFooterStats) (string, string) {
@@ -380,7 +384,6 @@ func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (
 func hoverColor(hovered *ui.Signal[bool], idle, hover s.Color) func() s.Color {
 	return cards.HoverColor(hovered, idle, hover)
 }
-
 func resolveTranscriptStageH(wrapSize ui.Reader[ui.Size], cp *pane.ChatPane, isLegacy bool, legacyPane ui.Element) float32 {
 	if h := wrapSize.Get().Height; h > 0 {
 		return h

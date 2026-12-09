@@ -45,7 +45,7 @@ func TestThinkingTriggerSessionSwitchUpdatesInstantlyWithoutRoll(t *testing.T) {
 		p.Reduced = a.ReduceMotion()
 		theme.ApplyContextWithFont(p, "")
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Align(s.Center)).Children(func() {
-			chatrun.BuildThinkingTriggerFor(a, &chatrun.Host{}, p, false, a.Composer.Panes.Primary)
+			chatrun.BuildThinkingTriggerFor(a, &chatrun.Host{}, false, a.Composer.Panes.Primary)
 		})
 	}, 320, 100)
 

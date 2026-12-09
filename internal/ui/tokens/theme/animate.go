@@ -266,13 +266,15 @@ func NewResolver(target func() Target) *Resolver {
 	})
 
 	syncer := &contextThemeSyncer{}
-	ui.Effect(func() {
+	type themeSyncSample struct {
+		p    Palette
+		font string
+	}
+	ui.Watch(func() themeSyncSample {
 		p := palMemo.Get()
-		font := curTarget.uiFont
-		ui.Untrack(func() struct{} {
-			syncer.apply(c, p, font)
-			return struct{}{}
-		})
+		return themeSyncSample{p: p, font: curTarget.uiFont}
+	}, func(cur, _ themeSyncSample) {
+		syncer.apply(c, cur.p, cur.font)
 	})
 
 	return &Resolver{palette: palMemo, epoch: epochSig, syncer: syncer}

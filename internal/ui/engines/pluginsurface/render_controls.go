@@ -14,7 +14,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (st *State) renderButtonNode(p Palette, key string, surf Surface, n uischema.Node, compact bool) {
+func (st *State) renderButtonNode(key string, surf Surface, n uischema.Node, compact bool) {
 	disabled := surf.Document.Disabled || n.Disabled
 	size := action.SizeMD
 	if compact {
@@ -26,7 +26,7 @@ func (st *State) renderButtonNode(p Palette, key string, surf Surface, n uischem
 	}
 	owner, gen, docID, rev, actID := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID
 	reqGesture := n.RequiresGesture
-	action.Button(p, action.ButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:      key + "-btn-" + n.ID,
 		Label:    n.Label,
 		Tooltip:  tip,
@@ -39,16 +39,21 @@ func (st *State) renderButtonNode(p Palette, key string, surf Surface, n uischem
 	})
 }
 
-func (st *State) renderToggleNode(p Palette, key string, surf Surface, n uischema.Node, draft *draftState, compact bool) {
+func (st *State) renderToggleNode(key string, surf Surface, n uischema.Node, draft *draftState, compact bool) {
+	r := theme.Reader()
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.boolSignal(n)
 	btnKey := key + "-tgl-" + n.ID
 
 	attrs := []s.Attr{
 		s.Padding(0, theme.Space8),
-		s.Radius(p.RBtn),
 		s.Background(s.Transparent),
-		theme.HoverAttr(p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if disabled {
+				return s.Of(s.Radius(cur.RBtn), theme.HoverAttr(cur.Animating))
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+		}),
 	}
 	if compact {
 		attrs = append(attrs, s.Height(theme.HeightSM))
@@ -58,7 +63,7 @@ func (st *State) renderToggleNode(p Palette, key string, surf Surface, n uischem
 	if disabled {
 		attrs = append(attrs, s.Opacity(0.45))
 	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(p.CardHover)))
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
 	}
 
 	row := ui.ButtonBase().Key(btnKey).Style(attrs...).Label(n.Label).Disabled(disabled)
@@ -71,19 +76,19 @@ func (st *State) renderToggleNode(p Palette, key string, surf Surface, n uischem
 			innerAttrs = append(innerAttrs, s.Width(s.Fill))
 		}
 		ui.Row().Style(innerAttrs...).Children(func() {
-			lblCol := p.Ink
+			lblColFn := colorInk
 			if disabled {
-				lblCol = p.InkFaint
+				lblColFn = colorInkFaint
 			}
-			lblAttrs := []s.Attr{s.FontSize(theme.FontControl), s.TextColor(lblCol)}
+			lblAttrs := []s.Attr{s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, lblColFn))}
 			if !compact {
 				lblAttrs = append(lblAttrs, s.Grow(1), s.MinWidth(0))
 			}
 			ui.Text(n.Label).Style(lblAttrs...)
 			ui.Show(valSig, func() {
-				display.Badge(p, display.BadgeSpec{Text: "开", Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: "开", Tone: display.BadgeInfo})
 			}, func() {
-				display.Badge(p, display.BadgeSpec{Text: "关", Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: "关", Tone: display.BadgeNeutral})
 			})
 		})
 	})
@@ -99,7 +104,8 @@ func (st *State) renderToggleNode(p Palette, key string, surf Surface, n uischem
 	}
 }
 
-func renderInputNode(p Palette, key string, surf Surface, n uischema.Node, draft *draftState) {
+func renderInputNode(key string, surf Surface, n uischema.Node, draft *draftState) {
+	r := theme.Reader()
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.textSignal(n)
 	errSig := draft.errorSignal(n.ID)
@@ -117,7 +123,7 @@ func renderInputNode(p Palette, key string, surf Surface, n uischema.Node, draft
 	}
 
 	inPrefix := key + "-in-" + n.ID
-	form.Field(p, form.FieldSpec{
+	form.Field(form.FieldSpec{
 		Key:       key + "-fld-" + n.ID,
 		Label:     n.Label,
 		Required:  n.Required,
@@ -125,41 +131,14 @@ func renderInputNode(p Palette, key string, surf Surface, n uischema.Node, draft
 		ErrorFunc: errFn,
 	}, func() {
 		if n.Multiline && !n.Secret {
-			boxAttrs := []s.Attr{
-				s.Width(s.Fill),
-				s.Padding(theme.Space6, theme.Space8),
-				s.Radius(p.RBtn),
-				s.Background(p.Input),
-				s.BorderWidth(1),
-				s.BorderColor(p.Line),
-			}
-			if disabled {
-				boxAttrs = append(boxAttrs, s.Opacity(0.50))
-			}
-			if hasErr != nil {
-				boxAttrs = append(boxAttrs, s.When(hasErr, s.BorderColor(p.Danger)))
-			}
-			ui.Box().Key(inPrefix + "-box").Style(boxAttrs...).Children(func() {
-				ta := ui.TextAreaBase(valSig).Placeholder(n.Placeholder).
-					Key(inPrefix+"-ta").
-					Label(n.Label).
-					Disabled(disabled).
-					Style(
-						s.Width(s.Fill), s.MinHeight(64), s.MaxHeight(140),
-						s.FontSize(theme.FontControl), s.LineHeight(1.45),
-						s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint),
-					).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				ta.OnChange(clearErr)
-				layout.ProtectInnerScroll(ta)
-			})
+			renderMultilineInput(inPrefix, n, valSig, hasErr, disabled, clearErr)
 			return
 		}
 		if n.Secret {
-			renderSecretInput(p, inPrefix, n, valSig, hasErr, disabled, clearErr)
+			renderSecretInput(inPrefix, n, valSig, hasErr, disabled, clearErr)
 			return
 		}
-		box, _ := form.TextField(p, form.TextFieldSpec{
+		box, _ := form.TextField(form.TextFieldSpec{
 			BoxKey:      inPrefix + "-box",
 			InputKey:    inPrefix + "-ed",
 			Value:       valSig,
@@ -170,33 +149,75 @@ func renderInputNode(p Palette, key string, surf Surface, n uischema.Node, draft
 			OnChange:    func(string) { clearErr() },
 		})
 		if hasErr != nil {
-			box.Style(s.When(hasErr, s.BorderColor(p.Danger)))
+			box.Style(theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.When(hasErr, s.BorderColor(cur.Danger))
+			}))
 		}
 	})
 }
 
-func renderSecretInput(p Palette, inPrefix string, n uischema.Node, valSig *ui.Signal[string], hasErr func() bool, disabled bool, onChange func()) {
+func renderMultilineInput(inPrefix string, n uischema.Node, valSig *ui.Signal[string], hasErr func() bool, disabled bool, onChange func()) {
+	r := theme.Reader()
+	boxAttrs := []s.Attr{
+		s.Width(s.Fill),
+		s.Padding(theme.Space6, theme.Space8),
+		s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			base := []s.Attr{s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line)}
+			if hasErr != nil {
+				base = append(base, s.When(hasErr, s.BorderColor(cur.Danger)))
+			}
+			return s.Of(base...)
+		}),
+	}
+	if disabled {
+		boxAttrs = append(boxAttrs, s.Opacity(0.50))
+	}
+	ui.Box().Key(inPrefix + "-box").Style(boxAttrs...).Children(func() {
+		ta := ui.TextAreaBase(valSig).Placeholder(n.Placeholder).
+			Key(inPrefix+"-ta").
+			Label(n.Label).
+			Disabled(disabled).
+			Style(
+				s.Width(s.Fill), s.MinHeight(64), s.MaxHeight(140),
+				s.FontSize(theme.FontControl), s.LineHeight(1.45),
+				s.TextColor(theme.ColorOf(r, colorInk)), s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
+			).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		ta.OnChange(onChange)
+		layout.ProtectInnerScroll(ta)
+	})
+}
+
+func renderSecretInput(inPrefix string, n uischema.Node, valSig *ui.Signal[string], hasErr func() bool, disabled bool, onChange func()) {
+	r := theme.Reader()
 	boxAttrs := []s.Attr{
 		s.Width(s.Fill),
 		s.Height(theme.HeightDefault),
 		s.Padding(0, theme.Space8),
-		s.Radius(p.RBtn),
-		s.Background(p.Input),
 		s.BorderWidth(1),
-		s.BorderColor(p.Line),
 		s.Align(s.Center),
-		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			base := []s.Attr{
+				s.Radius(cur.RBtn),
+				s.Background(cur.Input),
+				s.BorderColor(cur.Line),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			}
+			if !disabled {
+				base = append(base,
+					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+					s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+				)
+			}
+			if hasErr != nil {
+				base = append(base, s.When(hasErr, s.BorderColor(cur.Danger)))
+			}
+			return s.Of(base...)
+		}),
 	}
 	if disabled {
 		boxAttrs = append(boxAttrs, s.Opacity(0.50))
-	} else {
-		boxAttrs = append(boxAttrs,
-			s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
-			s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
-		)
-	}
-	if hasErr != nil {
-		boxAttrs = append(boxAttrs, s.When(hasErr, s.BorderColor(p.Danger)))
 	}
 	ui.Row().Key(inPrefix + "-box").Style(boxAttrs...).Children(func() {
 		ti := ui.TextInputBase(valSig).Placeholder(n.Placeholder).Password(true)
@@ -204,12 +225,17 @@ func renderSecretInput(p Palette, inPrefix string, n uischema.Node, valSig *ui.S
 		ti.Key(inPrefix+"-ed").
 			Label(n.Label).
 			Disabled(disabled).
-			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			Style(
+				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
+				s.FontSize(theme.FontControl),
+				s.TextColor(theme.ColorOf(r, colorInk)),
+				s.Grow(1), s.MinWidth(0),
+			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 	})
 }
 
-func (st *State) renderSelectNode(p Palette, key string, surf Surface, n uischema.Node, draft *draftState) {
+func (st *State) renderSelectNode(key string, surf Surface, n uischema.Node, draft *draftState) {
 	disabled := surf.Document.Disabled || n.Disabled
 	valSig := draft.selectSignal(n)
 	errSig := draft.errorSignal(n.ID)
@@ -218,7 +244,7 @@ func (st *State) renderSelectNode(p Palette, key string, surf Surface, n uischem
 		errFn = errSig.Get
 	}
 
-	form.Field(p, form.FieldSpec{
+	form.Field(form.FieldSpec{
 		Key:       key + "-fld-" + n.ID,
 		Label:     n.Label,
 		Required:  n.Required,
@@ -239,7 +265,7 @@ func (st *State) renderSelectNode(p Palette, key string, surf Surface, n uischem
 						}
 					}
 				}
-				action.Chip(p, action.ChipSpec{
+				action.Chip(action.ChipSpec{
 					Key:          key + "-opt-" + n.ID + "-" + opt.ID,
 					Label:        opt.Label,
 					SelectedFunc: func() bool { return valSig.Get() == optID },
@@ -263,4 +289,51 @@ func mapActionTone(st uischema.ActionStyle) action.ButtonTone {
 	default:
 		return action.ToneSecondary
 	}
+}
+
+func colorInk(cur theme.Palette) s.Color      { return cur.Ink }
+func colorInkMuted(cur theme.Palette) s.Color { return cur.InkMuted }
+func colorInkFaint(cur theme.Palette) s.Color { return cur.InkFaint }
+func colorDanger(cur theme.Palette) s.Color   { return cur.Danger }
+func colorAccent(cur theme.Palette) s.Color   { return cur.Accent }
+func colorCard(cur theme.Palette) s.Color     { return cur.Card }
+func colorLine(cur theme.Palette) s.Color     { return cur.Line }
+func colorLineSoft(cur theme.Palette) s.Color { return cur.LineSoft }
+
+func settingsCardStyle(r ui.Reader[theme.Palette]) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+	})
+}
+
+func settingsDivider(r ui.Reader[theme.Palette]) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, colorLineSoft)))
+}
+
+func calloutBoxStyle(r ui.Reader[theme.Palette], tone uischema.Tone, cardRadius bool) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		_, bg, border := calloutColors(cur, tone)
+		rad := cur.RBtn
+		if cardRadius {
+			rad = cur.RCard
+		}
+		return s.Of(s.Radius(rad), s.Background(bg), s.BorderColor(border))
+	})
+}
+
+func calloutAccentOf(r ui.Reader[theme.Palette], tone uischema.Tone) func() s.Color {
+	return theme.ColorOf(r, func(cur theme.Palette) s.Color {
+		accent, _, _ := calloutColors(cur, tone)
+		return accent
+	})
+}
+
+func progressBarColorOf(r ui.Reader[theme.Palette], tone uischema.Tone, indet bool) func() s.Color {
+	return theme.ColorOf(r, func(cur theme.Palette) s.Color {
+		fc := progressToneColor(cur, tone)
+		if indet {
+			return fc.Alpha(theme.Lerp(0.55, 0.70, cur.DarkMix))
+		}
+		return fc
+	})
 }

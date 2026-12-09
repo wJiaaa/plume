@@ -31,24 +31,27 @@ type tableGrowState struct {
 // - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动并绘制底边悬停细横滚滑块；
 // - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留完整行内格式、可点击链接、文件芯片、悬停预览、右键菜单与流式逐字淡入，数值用 tabular-nums；
 // - 流式阶段列宽只增不缩并按 200ms easePlumeOut 平滑过渡，外栏 resize 直接落位，静态历史表格直接按计算宽排版不播动画。
-func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdown.Options, p theme.Palette, msgID int, cwd, sessionID, paneID string, imageRev uint64) {
+func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdown.Options, msgID int, cwd, sessionID, paneID string, imageRev uint64) {
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
 	if cols == 0 {
 		return
 	}
 	c := ui.Current()
-	th := a.replyMarkdownTheme(p)
+	pal := theme.Reader()
+	curP := pal.Peek()
+	th := a.replyMarkdownTheme(curP)
 	tableKey := formatTableKey(paneID, sessionID, msgID, b.Start)
 	initWrapped := a.Composer.MdTableWrap[tableKey]
-	reduced := a.ReduceMotion() || p.Reduced
+	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }
+	reduced := ui.Untrack(readRed)
 	streaming := markdown.StreamingActive()
 
 	padX := th.FontSize * th.TableCellPadding[0]
 	padY := th.FontSize * th.TableCellPadding[1]
 	minCellW := 2*padX + 2
 
-	rt := lookupTableRuntime(opts, b.Start)
+	rt := lookupTableRuntime(tableKey, msgID, opts)
 	mc := a.measureMarkdownTableFor(&rt.measure, d, tableIdx, th, padX, minCellW, cwd, sessionID, imageRev)
 	colWidths := mc.ColWidths
 	rows := mc.rows
@@ -61,8 +64,10 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 	actionsHoveredSig := ui.NewSignal(false)
 
 	wrapBox := ui.Box().Key("mdtbl-wrap-"+tableKey).Style(
-		s.Width(s.Fill), s.Margin(2, 0),
-		s.Radius(p.RSM), s.BorderWidth(1), s.BorderColor(p.Line), s.Overflow(s.Clip),
+		s.Width(s.Fill), s.Margin(2, 0), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RSM), s.BorderColor(cur.Line))
+		}),
 	).OnHover(hoveredSig.Set)
 
 	wrapSize := wrapBox.Size()
@@ -201,7 +206,9 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 						}),
 					}
 					if rd.header {
-						rowAttrs = append(rowAttrs, s.Background(p.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.Line))
+						rowAttrs = append(rowAttrs, s.BorderWidth(0, 0, 1, 0), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Background(cur.Card), s.BorderColor(cur.Line))
+						}))
 					}
 					rowEl := ui.Row().Role(ui.RoleRow).Style(rowAttrs...)
 					if rd.header && rowIdx == 0 {
@@ -250,7 +257,7 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 							cellIdx := mc.cellsFlat[rd.cellsStart+colIdx]
 							cellEl.Children(func() {
 								if cellIdx >= 0 {
-									if txtEl := markdown.RenderCell(cellIdx, rd.header, align, true); txtEl != (ui.Element{}) {
+									if txtEl := ui.Untrack(func() ui.Element { return markdown.RenderCell(cellIdx, rd.header, align, true) }); txtEl != (ui.Element{}) {
 										txtEl.Style(s.Dynamic(func() s.Attr {
 											return s.NoWrap(!wrappedSig.Get())
 										}))
@@ -267,26 +274,22 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 		ui.Show(func() bool {
 			return overflowMemo.Get() && hscroll.X() < naturalWMemo.Get()-availWMemo.Get()-2
 		}, func() {
-			ui.Box().Key("mdtbl-rfade-"+tableKey).Style(
+			rfade := ui.Box().Key("mdtbl-rfade-"+tableKey).Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Width(20),
-			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+			).IgnoreInput(true)
+			theme.RepaintOn(rfade, pal)
+			rfade.Draw(func(painter *ui.Painter, r ui.Rect) {
+				sh := pal.Peek().Shell
 				painter.FillGradient(r, ui.LinearGradient{
-					From:  p.Shell.Alpha(0),
-					To:    p.Shell.Alpha(0.92),
-					Angle: 90,
+					From: sh.Alpha(0), To: sh.Alpha(0.92), Angle: 90,
 				}, 0)
 			})
 		})
 
-		table.HorizontalScrollThumb(p, "mdtbl-hthumb-"+tableKey, hscroll, availWMemo, naturalWMemo, hoveredSig, reduced)
+		table.HorizontalScrollThumb("mdtbl-hthumb-"+tableKey, hscroll, availWMemo, naturalWMemo, hoveredSig, reduced)
 
 		// 溢出时在表格外框右上角保留渐变遮罩，按钮随 hover 淡入；换行态常驻。
 		ui.Show(showActionsMemo, func() {
-			locale := ""
-			if cur := activeUICtx(c); cur != nil {
-				locale = cur.Locale()
-			}
-			m := locales.In(locale)
 			defaultH := th.FontSize*th.LineHeight + 2*padY
 			actions := ui.Row().Key("mdtbl-act-"+tableKey).Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Width(44),
@@ -299,13 +302,12 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 					return s.Px(defaultH)
 				}),
 				s.Justify(s.End), s.Align(s.Center), s.Padding(0, 6, 0, 0),
-			).OnHover(actionsHoveredSig.Set).Draw(func(painter *ui.Painter, r ui.Rect) {
-				bg := p.Card
+			).OnHover(actionsHoveredSig.Set)
+			theme.RepaintOn(actions, pal)
+			actions.Draw(func(painter *ui.Painter, r ui.Rect) {
+				bg := pal.Peek().Card
 				painter.FillGradient(r, ui.LinearGradient{
-					From:  bg.Alpha(0),
-					To:    bg,
-					Angle: 90,
-					End:   16.0 / 44.0,
+					From: bg.Alpha(0), To: bg, Angle: 90, End: 16.0 / 44.0,
 				}, 0)
 			})
 			actionOpacity := theme.AnimateToOrJump(func() float32 {
@@ -313,25 +315,33 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 					return 1
 				}
 				return 0
-			}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return reduced })
+			}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, readRed)
 			actions.Style(ui.LiveOpacity(actionOpacity))
 			actions.Children(func() {
 				ui.DynamicOn(wrappedSig.Get, func(wrapped bool) {
 					ic := icons.WrapText
-					tip := m.PreviewWrapTooltip()
+					tipFn := func() string {
+						loc := ""
+						if cur := activeUICtx(c); cur != nil {
+							loc = cur.Locale()
+						}
+						m := locales.In(loc)
+						if wrapped {
+							return m.MdTableScrollX()
+						}
+						return m.PreviewWrapTooltip()
+					}
 					if wrapped {
 						ic = icons.MoveHorizontal
-						tip = m.MdTableScrollX()
 					}
-					kit.IconButton(p, kit.IconButtonSpec{
-						Key:      "mdtbl-wrapbtn-" + tableKey,
-						Icon:     ic,
-						Label:    tip,
-						Size:     24,
-						IconSize: 13,
-						Radius:   p.RSM,
-						Tone:     kit.IconToneMuted,
-						Active:   wrapped,
+					kit.IconButton(kit.IconButtonSpec{
+						Key:       "mdtbl-wrapbtn-" + tableKey,
+						Icon:      ic,
+						LabelFunc: tipFn,
+						Size:      24,
+						IconSize:  13,
+						Tone:      kit.IconToneMuted,
+						Active:    wrapped,
 						OnClick: func() {
 							next := !wrappedSig.Peek()
 							if a.Composer.MdTableWrap == nil {

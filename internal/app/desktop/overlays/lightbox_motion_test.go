@@ -15,7 +15,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 func lightboxColorBounds(img *image.RGBA, match func(color.RGBA) bool) (ui.Rect, int) {
@@ -86,10 +85,8 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	tester := ui.NewTester(func() {
-		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = a.ReduceMotion()
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
-			BuildGlobalOverlays(a, nil, p, 0)
+			BuildGlobalOverlays(a, nil, 0)
 		})
 	}, 1000, 700)
 	tester.SetLocale("zh-Hans")
@@ -226,12 +223,10 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 
 	bgClicks := 0
 	tester := ui.NewTester(func() {
-		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = a.ReduceMotion()
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			bgBtn := ui.ButtonBase().Key("bg-action").Style(s.Width(120), s.Height(32)).Label("背景按钮")
 			bgBtn.OnClick(func() { bgClicks++ })
-			BuildGlobalOverlays(a, nil, p, 0)
+			BuildGlobalOverlays(a, nil, 0)
 		})
 	}, 1000, 700)
 	tester.SetLocale("zh-Hans")
@@ -373,8 +368,6 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 
 	a := &state.App{DataDir: t.TempDir()}
 	a.Prefs.ReduceMotion = "on"
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	p.Reduced = true
 
 	opened := false
 	tester := ui.NewTester(func() {
@@ -384,7 +377,7 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 			OpenDocumentMarkdownImageLightbox(a, docDir, docMd, "second.png", "图二")
 		}
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildPanelWindowLightbox(a, nil, p, "popout:panel:9")
+			BuildPanelWindowLightbox(a, nil, "popout:panel:9")
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")

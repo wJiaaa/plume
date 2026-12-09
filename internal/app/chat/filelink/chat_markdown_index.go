@@ -53,13 +53,18 @@ type workspaceQueryEntry struct {
 	waiters  map[*ui.Context]struct{}
 }
 
+type revSigEntry struct {
+	sig  *ui.Signal[uint64]
+	refs int
+}
+
 type WorkspaceIndexStore struct {
 	Revision  atomic.Uint64
 	Mu        sync.Mutex
 	Roots     map[string]*WorkspaceIndexEntry
 	Queries   map[string]*workspaceQueryEntry
 	ScanSlots chan struct{}
-	revSigs   map[*ui.Context]*ui.Signal[uint64]
+	revSigs   map[*ui.Context]*revSigEntry
 }
 
 const WorkspaceScanConcurrency = 4

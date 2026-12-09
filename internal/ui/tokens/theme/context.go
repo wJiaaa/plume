@@ -1,4 +1,5 @@
-// context.go 提供当前窗口原生 ui.Theme 语义色、滚动条样式与全局 UI 字体的增量缓存同步。
+// context.go 提供当前窗口原生 ui.Theme 语义色、滚动条样式与全局 UI 字体的双缓冲增量同步。
+// 通过交替传递不同 *ui.Theme 指针确保 MyGo 1.0 e.setTheme 准确标脏 dirtyPaint，驱动全站 s.Palette.* 零重建重绘。
 package theme
 
 import (
@@ -11,111 +12,115 @@ var (
 	nativeDarkTheme  = ui.DarkTheme()
 )
 
+// BuildUITheme 将 Plume 语义色板完整映射为 MyGo 原生 ui.Theme（覆盖全部 20 个 s.Palette 令牌），
+// 并由调用方显式指定 dark 标记（窗口级 SetThemes 保持 lt.Dark=false / dt.Dark=true 以保留系统外观检测）。
+func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
+	var th ui.Theme
+	if dark {
+		th = *nativeDarkTheme
+	} else {
+		th = *nativeLightTheme
+	}
+	th.Dark = dark
+	th.ScrollbarStyle.TrackWidth = 8
+	th.ScrollbarStyle.ThumbWidth = 4
+	th.Font = uiFont
+
+	th.Background = p.Shell
+	th.Surface = p.Card
+	th.SurfaceHover = p.CardHover
+	th.SurfacePressed = p.Elevated
+	th.Border = p.Line
+	th.BorderStrong = p.LineFloat
+	th.Text = p.Ink
+	th.TextMuted = p.InkMuted
+	th.Accent = p.Accent
+	th.AccentHover = p.Accent.MixOklab(p.Ink, 0.12)
+	th.AccentPressed = p.Accent.MixOklab(p.Ink, 0.22)
+	th.AccentText = p.OnAccent
+	th.Danger = p.Danger
+	th.Warning = p.Warning
+	th.Success = p.Ok
+	th.Selection = p.Accent.Alpha(Lerp(0.22, 0.34, p.DarkMix))
+	th.Focus = p.Accent.Alpha(Lerp(0.50, 0.62, p.DarkMix))
+	th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
+	th.Inverse = p.Ink
+	th.InverseText = p.Shell
+	return th
+}
+
+type themeSyncKey struct {
+	uiFont    string
+	darkMix   float32
+	shell     s.Color
+	card      s.Color
+	cardHover s.Color
+	elevated  s.Color
+	line      s.Color
+	lineFloat s.Color
+	ink       s.Color
+	inkMuted  s.Color
+	accent    s.Color
+	onAccent  s.Color
+	danger    s.Color
+	warning   s.Color
+	ok        s.Color
+}
+
+func makeThemeSyncKey(p Palette, uiFont string) themeSyncKey {
+	return themeSyncKey{
+		uiFont:    uiFont,
+		darkMix:   p.DarkMix,
+		shell:     p.Shell,
+		card:      p.Card,
+		cardHover: p.CardHover,
+		elevated:  p.Elevated,
+		line:      p.Line,
+		lineFloat: p.LineFloat,
+		ink:       p.Ink,
+		inkMuted:  p.InkMuted,
+		accent:    p.Accent,
+		onAccent:  p.OnAccent,
+		danger:    p.Danger,
+		warning:   p.Warning,
+		ok:        p.Ok,
+	}
+}
+
 type contextThemeSyncer struct {
-	valid      bool
-	base       ui.Theme
-	uiFont     string
-	custom     bool
-	qMix       float32
-	shell      s.Color
-	card       s.Color
-	cardHover  s.Color
-	elevated   s.Color
-	line       s.Color
-	ink        s.Color
-	inkMuted   s.Color
-	accent     s.Color
-	onAccent   s.Color
-	lightTheme ui.Theme
-	darkTheme  ui.Theme
+	valid    bool
+	lastKey  themeSyncKey
+	slot     int
+	lightBuf [2]ui.Theme
+	darkBuf  [2]ui.Theme
 }
 
 func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) {
 	if c == nil {
 		return
 	}
-	cur := *ui.Untrack(c.Theme)
-	custom := p.HasSkin || p.HasCustomColors
-	qMix := QuantizedDarkMix(p.DarkMix)
-	sameInputs := cache.valid &&
-		cache.uiFont == uiFont &&
-		cache.custom == custom &&
-		cache.qMix == qMix &&
-		(!custom || (cache.shell == p.Shell &&
-			cache.card == p.Card &&
-			cache.cardHover == p.CardHover &&
-			cache.elevated == p.Elevated &&
-			cache.line == p.Line &&
-			cache.ink == p.Ink &&
-			cache.inkMuted == p.InkMuted &&
-			cache.accent == p.Accent &&
-			cache.onAccent == p.OnAccent))
-	if sameInputs && (cur == cache.lightTheme || cur == cache.darkTheme) {
+	key := makeThemeSyncKey(p, uiFont)
+	cur := ui.Untrack(c.Theme)
+	if cache.valid && key == cache.lastKey {
+		if cur == &cache.lightBuf[cache.slot] || cur == &cache.darkBuf[cache.slot] {
+			return
+		}
+		if p.Animating {
+			c.DisableAnimations()
+		}
+		c.SetThemes(&cache.lightBuf[cache.slot], &cache.darkBuf[cache.slot])
 		return
 	}
-	if sameInputs && cur == cache.base {
-		c.SetThemes(&cache.lightTheme, &cache.darkTheme)
-		return
-	}
-	applyChrome := func(base ui.Theme) ui.Theme {
-		base.ScrollbarStyle.TrackWidth = 8
-		base.ScrollbarStyle.ThumbWidth = 4
-		base.Font = uiFont
-		return base
-	}
-	lt, dt := applyChrome(*nativeLightTheme), applyChrome(*nativeDarkTheme)
-	if custom {
-		applyCustom := func(th ui.Theme) ui.Theme {
-			th.Background = p.Shell
-			th.Surface = p.Card
-			th.SurfaceHover = p.CardHover
-			th.SurfacePressed = p.Elevated
-			th.Border = p.Line
-			th.Text = p.Ink
-			th.TextMuted = p.InkMuted
-			th.Accent = p.Accent
-			th.AccentText = p.OnAccent
-			th.Inverse = p.Ink
-			th.InverseText = p.Shell
-			th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
-			return th
-		}
-		lt, dt = applyCustom(lt), applyCustom(dt)
-	} else if qMix > 0 && qMix < 1 {
-		mixTheme := func(th ui.Theme) ui.Theme {
-			th.Background = lt.Background.MixOklab(dt.Background, qMix)
-			th.Surface = lt.Surface.MixOklab(dt.Surface, qMix)
-			th.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, qMix)
-			th.SurfacePressed = lt.SurfacePressed.MixOklab(dt.SurfacePressed, qMix)
-			th.Border = lt.Border.MixOklab(dt.Border, qMix)
-			th.Text = lt.Text.MixOklab(dt.Text, qMix)
-			th.TextMuted = lt.TextMuted.MixOklab(dt.TextMuted, qMix)
-			th.Inverse = lt.Inverse.MixOklab(dt.Inverse, qMix)
-			th.InverseText = lt.InverseText.MixOklab(dt.InverseText, qMix)
-			th.Scrollbar = lt.Scrollbar.MixOklab(dt.Scrollbar, qMix)
-			return th
-		}
-		lt, dt = mixTheme(lt), mixTheme(dt)
-	}
-	lt.Dark = false
-	dt.Dark = true
+	nextSlot := 1 - cache.slot
+	cache.lightBuf[nextSlot] = BuildUITheme(p, false, uiFont)
+	cache.darkBuf[nextSlot] = BuildUITheme(p, true, uiFont)
+	cache.slot = nextSlot
+	cache.lastKey = key
 	cache.valid = true
-	cache.base = cur
-	cache.uiFont = uiFont
-	cache.custom = custom
-	cache.qMix = qMix
-	cache.shell = p.Shell
-	cache.card = p.Card
-	cache.cardHover = p.CardHover
-	cache.elevated = p.Elevated
-	cache.line = p.Line
-	cache.ink = p.Ink
-	cache.inkMuted = p.InkMuted
-	cache.accent = p.Accent
-	cache.onAccent = p.OnAccent
-	cache.lightTheme = lt
-	cache.darkTheme = dt
-	c.SetThemes(&cache.lightTheme, &cache.darkTheme)
+	if p.Animating {
+		c.DisableAnimations()
+	}
+	c.SetThemes(&cache.lightBuf[nextSlot], &cache.darkBuf[nextSlot])
 }
 
 // ApplyContext 在当前窗口同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。

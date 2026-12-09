@@ -22,48 +22,47 @@ var panelPopoutByCtx sync.Map
 
 // OverlayBuilders 汇总所有由顶层壳层注入的跨业务域浮层与模态弹窗渲染器，取代原 state.Bus 上的 36 个 Build* 插槽。
 type OverlayBuilders struct {
-	BuildSidebarDrawer                   func(p theme.Palette, topInset float32)
-	BuildSidebarShortcutsPicker          func(p theme.Palette)
-	BuildSessionMenu                     func(p theme.Palette)
-	BuildProjectMenu                     func(p theme.Palette)
-	BuildProjectSortMenu                 func(p theme.Palette)
-	BuildProjectPickerPopover            func(p theme.Palette)
-	BuildBranchMenuPopover               func(p theme.Palette)
-	BuildPermissionMenu                  func(p theme.Palette)
-	BuildComposerAutocompletePopover     func(p theme.Palette)
-	BuildThinkingMenu                    func(p theme.Palette)
-	BuildPanelAddMenu                    func(p theme.Palette)
-	BuildStartPaneOverlays               func(p theme.Palette)
-	BuildModelMenu                       func(p theme.Palette)
-	BuildDiagnosticsOverlays             func(p theme.Palette)
-	BuildEnvCommitDialogOverlay          func(p theme.Palette)
-	BuildSettingsOverlay                 func(p theme.Palette)
-	BuildSettingsModelsOverlays          func(p theme.Palette)
-	BuildCommandsSettingsOverlays        func(p theme.Palette)
-	BuildPersonalizationSettingsOverlays func(p theme.Palette)
-	BuildScriptsSettingsOverlays         func(p theme.Palette)
-	BuildSettingsExtOverlays             func(p theme.Palette)
-	BuildExtensionsOverlays              func(p theme.Palette)
+	BuildSidebarDrawer                   func(topInset float32)
+	BuildSidebarShortcutsPicker          func()
+	BuildSessionMenu                     func()
+	BuildProjectMenu                     func()
+	BuildProjectSortMenu                 func()
+	BuildProjectPickerPopover            func()
+	BuildBranchMenuPopover               func()
+	BuildPermissionMenu                  func()
+	BuildComposerAutocompletePopover     func()
+	BuildThinkingMenu                    func()
+	BuildPanelAddMenu                    func()
+	BuildStartPaneOverlays               func()
+	BuildModelMenu                       func()
+	BuildDiagnosticsOverlays             func()
+	BuildEnvCommitDialogOverlay          func()
+	BuildSettingsOverlay                 func()
+	BuildSettingsModelsOverlays          func()
+	BuildCommandsSettingsOverlays        func()
+	BuildPersonalizationSettingsOverlays func()
+	BuildScriptsSettingsOverlays         func()
+	BuildSettingsExtOverlays             func()
+	BuildExtensionsOverlays              func()
 	IsUpdateDialogOpen                   func() bool
-	BuildUpdateDialog                    func(p theme.Palette)
-	BuildSessionRenameDialog             func(p theme.Palette)
-	BuildSessionDeleteDialog             func(p theme.Palette)
-	BuildProjectFoldersDialog            func(p theme.Palette)
-	BuildProjectRemoveDialog             func(p theme.Palette)
-	BuildProjectCreateDialog             func(p theme.Palette)
-	BuildFullAccessConfirmDialog         func(p theme.Palette)
-	BuildStorageAndArchiveConfirmDialogs func(p theme.Palette)
-	BuildTerminalCloseConfirmDialog      func(p theme.Palette)
-	BuildTerminalRenameDialog            func(p theme.Palette)
-	BuildFilesConfirmDialogs             func(p theme.Palette)
-	BuildFileCandidatesPopover           func(p theme.Palette)
-	BuildModelSwitchConfirmDialog        func(p theme.Palette)
-	BuildSkinStudioQuickPopover          func(p theme.Palette)
-	BuildRailMeterPopover                func(p theme.Palette)
-	BuildSkinStudioOverlay               func(p theme.Palette)
-	BuildSkinStudioDialogs               func(p theme.Palette)
-	BuildSidebarHoverCard                func(p theme.Palette, topInset float32)
-	BuildSidebarCarriedPill              func(p theme.Palette)
+	BuildUpdateDialog                    func()
+	BuildSessionRenameDialog             func()
+	BuildSessionDeleteDialog             func()
+	BuildProjectFoldersDialog            func()
+	BuildProjectRemoveDialog             func()
+	BuildProjectCreateDialog             func()
+	BuildFullAccessConfirmDialog         func()
+	BuildStorageAndArchiveConfirmDialogs func()
+	BuildTerminalCloseConfirmDialog      func()
+	BuildTerminalRenameDialog            func()
+	BuildFilesConfirmDialogs             func()
+	BuildFileCandidatesPopover           func()
+	BuildModelSwitchConfirmDialog        func()
+	BuildRailMeterPopover                func()
+	BuildSkinStudioOverlay               func()
+	BuildSkinStudioDialogs               func()
+	BuildSidebarHoverCard                func(topInset float32)
+	BuildSidebarCarriedPill              func()
 }
 
 // Host 定义全局浮层、命令面板、通知中心与环境卡片所需的最小跨大域回调契约。
@@ -126,43 +125,43 @@ type view struct {
 }
 
 // BuildEnvironmentCard 渲染当前会话右上角的环境卡片浮层。
-func BuildEnvironmentCard(a *state.App, h *Host, sv *state.SessionView, width float32, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildEnvironmentCard(sv, width, p)
+func BuildEnvironmentCard(a *state.App, h *Host, sv *state.SessionView, width float32) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvironmentCard(sv, width)
 }
 
 // BuildEnvironmentOverlays 渲染环境卡片关联的确认框与弹出浮层。
-func BuildEnvironmentOverlays(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildEnvironmentOverlays(p)
+func BuildEnvironmentOverlays(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvironmentOverlays()
 }
 
 // BuildEnvironmentToggle 渲染会话顶栏右侧的环境卡片开关按钮。
-func BuildEnvironmentToggle(a *state.App, h *Host, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildEnvironmentToggle(p)
+func BuildEnvironmentToggle(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvironmentToggle()
 }
 
 // BuildEnvironmentToggleFor 为指定分屏会话渲染带窗格键隔离的环境卡片开关按钮。
-func BuildEnvironmentToggleFor(a *state.App, h *Host, p theme.Palette, sessionID, keyPrefix string, focused bool) {
-	(&view{App: a, host: h.orEmpty()}).buildEnvironmentToggleFor(p, sessionID, keyPrefix, focused)
+func BuildEnvironmentToggleFor(a *state.App, h *Host, sessionID, keyPrefix string, focused bool) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvironmentToggleFor(sessionID, keyPrefix, focused)
 }
 
 // BuildEnvironmentToggleForPane 为独立会话窗或指定窗格渲染使用独立 EnvCard 状态的环境卡片开关按钮。
-func BuildEnvironmentToggleForPane(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildEnvironmentToggleForPane(p, cp)
+func BuildEnvironmentToggleForPane(a *state.App, h *Host, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvironmentToggleForPane(cp)
 }
 
 // BuildGlobalOverlays 统一挂载主窗口常驻浮层、菜单、弹窗与灯箱。
-func BuildGlobalOverlays(a *state.App, h *Host, p theme.Palette, drawerTop float32) {
-	(&view{App: a, host: h.orEmpty()}).buildGlobalOverlays(p, drawerTop)
+func BuildGlobalOverlays(a *state.App, h *Host, drawerTop float32) {
+	(&view{App: a, host: h.orEmpty()}).buildGlobalOverlays(drawerTop)
 }
 
 // BuildSessionWindowOverlays 为独立会话弹出窗口挂载归属该窗格的输入弹层、确认框与看图灯箱。
-func BuildSessionWindowOverlays(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionWindowOverlays(p, cp)
+func BuildSessionWindowOverlays(a *state.App, h *Host, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionWindowOverlays(cp)
 }
 
 // BuildToastViewportAt 在指定顶部内边距处挂载顶部居中 Toast 通知视口。
-func BuildToastViewportAt(a *state.App, p theme.Palette, topPad float32) {
-	(&view{App: a}).buildToastViewportAt(p, topPad)
+func BuildToastViewportAt(a *state.App, topPad float32) {
+	(&view{App: a}).buildToastViewportAt(topPad)
 }
 
 // CmdKEntries 按查询词过滤并生成当前 Cmd+K 命令面板的动作条目列表。
@@ -171,8 +170,8 @@ func CmdKEntries(a *state.App, h *Host, m locales.Messages, query string) []CmdK
 }
 
 // NotificationEntries 汇总当前会话、子会话归并与插件贡献的活动栏通知条目。
-func NotificationEntries(a *state.App, h *Host, m locales.Messages, p theme.Palette) []NotificationEntry {
-	return (&view{App: a, host: h.orEmpty()}).notificationEntries(m, p)
+func NotificationEntries(a *state.App, h *Host, m locales.Messages) []NotificationEntry {
+	return (&view{App: a, host: h.orEmpty()}).notificationEntries(m)
 }
 
 // OpenSingleMarkdownImageLightbox 打开单张工作区/文档图片灯箱，自动识别当前窗口的独立窗格归属。
@@ -231,12 +230,12 @@ func WindowOverlayPaneID(a *state.App) string {
 }
 
 // BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
-func BuildPanelWindowLightbox(a *state.App, h *Host, p theme.Palette, paneID string) {
+func BuildPanelWindowLightbox(a *state.App, h *Host, paneID string) {
 	ui.Overlay(func() {})
 	if a == nil || paneID == "" {
 		return
 	}
-	(&view{App: a, host: h.orEmpty()}).buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+	(&view{App: a, host: h.orEmpty()}).buildImageLightboxFor(func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == paneID
 	})
 }

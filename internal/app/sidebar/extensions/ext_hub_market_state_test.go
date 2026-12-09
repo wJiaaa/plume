@@ -82,7 +82,7 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, 1160, 820)
 	tester.Frame()
 	tester.Frame()
@@ -193,7 +193,7 @@ func TestMarketCatalogReflectsPluginRuntimeStatesDisabledPendingAndFailed(t *tes
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, 1160, 820)
 	tester.Frame()
 	tester.Frame()

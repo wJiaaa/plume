@@ -6,9 +6,12 @@ import (
 	"strings"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/ui/tokens/theme"
 )
 
 // HubSignals 维护与单个 *stateext.HubState 对应的全部 1.0 响应式信号（主线程读写）。
@@ -257,12 +260,84 @@ func SyncHubState(st *stateext.HubState) {
 	}
 }
 
-// WatchExternalRevision 监听外部修订号信号变更并触发 syncFn（仅变更时执行，避免首帧重复写入）。
+// WatchExternalRevision 监听外部修订号信号变更并触发 syncFn（跳过挂载期首次同步触发，避免构建期产生 OwnedWrites）。
 func WatchExternalRevision(rev *ui.Signal[uint64], syncFn func()) {
 	if rev == nil || syncFn == nil {
 		return
 	}
-	ui.Watch(rev.Get, func(_, _ uint64) {
-		syncFn()
+	WatchAfterInit(rev.Get, func(uint64) { syncFn() })
+}
+
+// WatchAfterInit 监听响应式读源，仅在首次初始化后的真实变更时执行 fn，免疫 MyGo 1.0 挂载期首次同步触发。
+func WatchAfterInit[T comparable](read func() T, fn func(cur T)) {
+	if read == nil || fn == nil {
+		return
+	}
+	first := true
+	ui.Watch(read, func(cur, _ T) {
+		if first {
+			first = false
+			return
+		}
+		fn(cur)
+	})
+}
+
+// SyncSignalOnRev 在修订号信号变更后（跳过首帧）从 read 同步更新目标信号，消除重复 Watch 样板。
+func SyncSignalOnRev[T comparable](rev *ui.Signal[uint64], dst *ui.Signal[T], read func() T) {
+	if rev == nil || dst == nil || read == nil {
+		return
+	}
+	WatchAfterInit(rev.Get, func(uint64) { dst.Set(read()) })
+}
+
+// LiveColors 聚合扩展中心与市场通用的响应式主题色闭包与表面样式，避免在每个组件内重复定义 ColorOf/StyleOf。
+type LiveColors struct {
+	R        ui.Reader[theme.Palette]
+	Ink      func() s.Color
+	InkMuted func() s.Color
+	InkFaint func() s.Color
+	Accent   func() s.Color
+	Danger   func() s.Color
+	Warning  func() s.Color
+}
+
+// NewLiveColors 基于 p 构造跟随窗口响应式主题绑定的常用色闭包集合。
+func NewLiveColors() LiveColors {
+	r := theme.Reader()
+	return LiveColors{
+		R:        r,
+		Ink:      theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }),
+		InkMuted: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }),
+		InkFaint: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }),
+		Accent:   theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }),
+		Danger:   theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }),
+		Warning:  theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }),
+	}
+}
+
+// CardBox 返回标准 Card 底 + LineSoft 边框 + RBtn 圆角的响应式样式。
+func (c LiveColors) CardBox() s.Attr {
+	return theme.StyleOf(c.R, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+	})
+}
+
+// InputPanel 返回标准 Input 浅底 + LineSoft 上分隔线的响应式面板样式。
+func (c LiveColors) InputPanel() s.Attr {
+	return theme.StyleOf(c.R, func(cur theme.Palette) s.Attr {
+		return s.Of(s.Background(cur.Input), s.BorderColor(cur.LineSoft))
+	})
+}
+
+// FieldBox 返回标准输入框外壳（Input 底、悬停 Line、聚焦 Accent 描边与 FieldFocusSpec 过渡）响应式样式。
+func (c LiveColors) FieldBox() s.Attr {
+	return theme.StyleOf(c.R, func(cur theme.Palette) s.Attr {
+		return s.Of(
+			s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+			s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
+			s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
+			theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+		)
 	})
 }

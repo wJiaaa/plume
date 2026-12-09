@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -28,14 +29,15 @@ func (a *view) watchDomains(ds ...kit.UIDomain) {
 
 // buildComposerFor 为目标 ChatPane 渲染 Retained 响应式输入框卡片、队列条、审批横幅、插件扩展槽与底部工具栏。
 // 保证输入文字、切换模型/权限/思考档位、增删附件/引用芯片、排队条拖拽排序期间 richinput 零重建、零失焦。
-func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPane) {
+func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	c, pc := ui.Current(), a.composerBinding(cp)
 	isChild, isPopout := pc.cp.Mode == pane.ModeChild, pc.cp.IsPopout()
 	if isChild || isPopout {
 		centered = false
 	}
 	initLoc, maxW := ui.Untrack(c.Locale), a.ChatMaxWidth()
-	initM, palSig := locales.In(initLoc), ui.NewSignal(p)
+	pal := theme.Reader()
+	initM := locales.In(initLoc)
 	if centered {
 		maxW = kit.WelcomeMaxWidth
 	}
@@ -45,49 +47,43 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 		paneSize = pc.paneEl.Size()
 	}
 	resolveOuterW := func() float32 {
-		switch {
-		case pc.cp.StageW > 0:
-			return pc.cp.StageW
-		case pc.isLegacy && a.ChatSplit.StageW > 0:
-			return a.ChatSplit.StageW
-		case outerSize != nil && outerSize.Get().Width > 0:
-			return outerSize.Get().Width
-		case paneSize != nil && paneSize.Get().Width > 0:
-			return paneSize.Get().Width
-		case pc.cp.PaneRect.W > 0:
-			return pc.cp.PaneRect.W
-		case pc.paneEl != nil && pc.paneEl.Valid():
-			return pc.paneEl.Bounds().W
-		default:
-			return 0
+		var legacyW, outW, paneW, bW float32
+		if pc.isLegacy {
+			legacyW = a.ChatSplit.StageW
 		}
+		if outerSize != nil {
+			outW = outerSize.Get().Width
+		}
+		if paneSize != nil {
+			paneW = paneSize.Get().Width
+		}
+		if pc.paneEl != nil && pc.paneEl.Valid() {
+			bW = pc.paneEl.Bounds().W
+		}
+		return cmp.Or(pc.cp.StageW, legacyW, outW, paneW, pc.cp.PaneRect.W, bW)
 	}
 	resolveCardW := func() float32 {
-		if cardSize != nil {
-			if w := cardSize.Get().Width; w > 0 {
-				return w
-			}
+		if cardSize != nil && cardSize.Get().Width > 0 {
+			return cardSize.Get().Width
 		}
 		return fallbackComposerCardW(resolveOuterW(), maxW, centered, isChild || isPopout, pc.compEl)
 	}
 	peekCardW := func() float32 { return ui.Untrack(resolveCardW) }
-
 	// 首帧同步初始化（全在 Untrack 中执行，零 Untracked 读取）。
 	ui.Untrack(func() struct{} {
 		cw := resolveCardW()
-		a.syncAttachmentLocaleOnChangeFor(initLoc, pc, cw, p)
+		a.syncAttachmentLocaleOnChangeFor(initLoc, pc, cw)
 		availW, fs, lh := a.composerChipMetrics(cw)
-		chips := a.buildComposerInlineChipsFor(pc.draft, initM, p)
-		prevSynced := pc.draft.ComposerField.LastSyncedMD
+		chips, prevSynced := a.buildComposerInlineChipsFor(pc.draft, initM, pal.Peek()), pc.draft.ComposerField.LastSyncedMD
 		edited := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fs, lh)
 		if edited {
-			a.reconcileAttachmentsFromEditorFor(initLoc, pc, cw, p)
+			a.reconcileAttachmentsFromEditorFor(initLoc, pc, cw)
 			a.reconcileQuotesFromEditorFor(pc)
-			chips = a.buildComposerInlineChipsFor(pc.draft, initM, p)
+			chips = a.buildComposerInlineChipsFor(pc.draft, initM, pal.Peek())
 		} else if pc.draft.ComposerField.LastSyncedMD != prevSynced {
 			syncInsertedChipSetFor(pc.draft)
 		}
-		a.applyPendingDraftAndQuotes(initLoc, pc, cw, p, isPopout, edited, chips)
+		a.applyPendingDraftAndQuotes(initLoc, pc, cw, isPopout, edited, chips)
 		return struct{}{}
 	})
 
@@ -107,9 +103,13 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 	outer = ui.Row().Key(pc.scoped("composer-dock")).PassThrough(true)
 	outerSize = outer.Size()
 	pc.cp.EnsureComposerDockH()
-	if !centered {
-		ui.Watch(outerSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerDockH(sz.Height) })
-	}
+	ui.Watch(outerSize.Get, func(sz, _ ui.Size) {
+		if !centered {
+			pc.cp.SetComposerDockH(sz.Height)
+		} else if sz.Height > 0 && pc.cp.EnsureComposerDockH().Peek() <= 0 {
+			pc.cp.SetComposerDockH(sz.Height + 19)
+		}
+	})
 	outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
 		a.watchDomains(kit.DomainLayout)
 		switch {
@@ -125,7 +125,6 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 		}
 	}))
 	a.applyComposerDockFlight(outer, pc, centered, isChild || isPopout)
-
 	currentView := func() *state.SessionView { return a.ViewForPane(pc.cp) }
 	hasModelFn := func() bool { a.watchDomains(kit.DomainComposer, kit.DomainSettings); return a.hasModelForPane(pc) }
 	runningFn := func() bool { a.watchDomains(kit.DomainChat); sv := currentView(); return sv != nil && sv.Cancel != nil }
@@ -137,75 +136,80 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 		return !pc.cp.Child.ComposerDisabled && !pc.draft.HasLoadingAttachments() && (kit.IsOfflineExecutableCommand(trimmed) || ((sv == nil || !sv.Loading) && popoutReady && hasModelFn() && a.RT != nil && a.RT.Agent != nil && hasPayload))
 	}
 	inputFocusedSig, cardHoveredSig := ui.NewSignal(false), ui.NewSignal(false)
-
 	outer.Children(func() {
 		ui.Column().Key(pc.scoped("composer-stack")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW), s.Gap(8)).Children(func() {
 			if !centered {
 				colWFn, suppressTodo := pc.cp.MainColWidthReader(resolveOuterW), func() bool { return chattools.HasVisibleApprovalBannerFor(a.App, pc.cp) }
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainChat, kit.DomainPlugins)
-					if sv := currentView(); sv != nil {
+				type viewSlotKey struct {
+					sv  *state.SessionView
+					sid string
+				}
+				ui.DynamicOn(ui.NewMemo(func() viewSlotKey {
+					a.watchDomains(kit.DomainChat, kit.DomainLayout)
+					return viewSlotKey{currentView(), pc.sid()}
+				}).Get, func(k viewSlotKey) {
+					if k.sv != nil {
 						if !isChild {
-							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, p, locales.In(c.Locale()), pc.cp.ID, pc.sid())
+							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, locales.In(ui.Untrack(c.Locale)), pc.cp.ID, k.sid)
 						}
-						cards.BuildInlineTodoCardLive(a.App, a.host.Cards, sv, colWFn, suppressTodo, p)
+						cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo)
 					}
 				})
 			}
 			if !isChild && !isPopout {
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainPlugins)
-					if a.IsActivePane(pc.cp) {
-						if a.host.BuildSetupStatusBar != nil {
-							a.host.BuildSetupStatusBar(p)
-						}
-						if a.host.BuildComposerExtWidgets != nil {
-							a.host.BuildComposerExtWidgets(p)
-						}
+				ui.Show(ui.NewMemo(func() bool {
+					a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainLayout, kit.DomainOverlays)
+					return a.IsActivePane(pc.cp)
+				}), func() {
+					if a.host.BuildSetupStatusBar != nil {
+						a.host.BuildSetupStatusBar()
+					}
+					if a.host.BuildComposerExtWidgets != nil {
+						a.host.BuildComposerExtWidgets()
 					}
 				})
 			}
 			if a.RT != nil && a.RT.Plugins != nil {
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainChat, kit.DomainPlugins, kit.DomainLayout)
-					a.RT.Plugins.BuildComposerAbove(p, locales.In(c.Locale()), stateplugins.ComposerAboveReq{
-						PaneID: pc.cp.ID, SessionID: pc.sid(), CWD: pc.cwd(), Width: resolveCardW(),
-						Focused: a.IsActivePane(pc.cp) || inputFocusedSig.Get(), IsChild: isChild,
-					})
+				type aboveSlotKey struct {
+					sid, cwd, loc string
+					rev           uint64
+				}
+				ui.DynamicOn(ui.NewMemo(func() aboveSlotKey {
+					a.watchDomains(kit.DomainChat, kit.DomainComposer)
+					return aboveSlotKey{pc.sid(), pc.cwd(), c.Locale(), a.Signals.Watch(kit.DomainPlugins)}
+				}).Get, func(k aboveSlotKey) {
+					a.RT.Plugins.BuildComposerAbove(locales.In(k.loc), stateplugins.ComposerAboveReq{PaneID: pc.cp.ID, SessionID: k.sid, CWD: k.cwd, Width: peekCardW(), Focused: a.IsActivePane(pc.cp), IsChild: isChild})
 				})
 			}
 			if !pc.cp.FloatingApprovalHost {
-				chattools.BuildApprovalBannerFor(a.App, a.host.Tools, p, pc.cp)
+				chattools.BuildApprovalBannerFor(a.App, a.host.Tools, pc.cp)
 			}
-			ui.Show(func() bool {
+			ui.DynamicOn(ui.NewMemo(func() *state.SessionView {
 				a.watchDomains(kit.DomainChat, kit.DomainComposer)
-				sv := currentView()
-				return sv != nil && len(sv.Queue) > 0
-			}, func() {
-				if sv := currentView(); sv != nil {
-					a.buildQueueStripFor(sv, pc, p)
+				if sv := currentView(); sv != nil && len(sv.Queue) > 0 {
+					return sv
+				}
+				return nil
+			}).Get, func(sv *state.SessionView) {
+				if sv != nil {
+					a.buildQueueStripFor(sv, pc)
 				}
 			})
-			d := p.DarkMix
 			card = ui.Column().Key(pc.scoped("composer-card")).Ref(pc.compEl)
 			cardSize = card.Size()
-			card.Style(
-				s.Width(s.Fill), s.Radius(p.RDialog), s.Background(p.Float), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverAttr(p.Animating),
-				s.Dynamic(func() s.Attr {
-					if pc.cp.Child.ComposerDisabled {
-						return s.Of(s.Background(p.Card), s.BorderColor(p.LineSoft))
-					}
-					focused := inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
-					borderCol := p.Ink.Alpha(theme.Lerp(0.13, 0.16, d))
-					ca, aa, ab, ay := theme.Lerp(0.08, 0.34, d), theme.Lerp(0.11, 0.48, d), float32(28), float32(10)
-					if focused {
-						borderCol, ca, aa, ab, ay = p.Ink.Alpha(theme.Lerp(0.26, 0.36, d)), theme.Lerp(0.11, 0.42, d), theme.Lerp(0.15, 0.56, d), 32, 12
-					} else if cardHoveredSig.Get() {
-						borderCol, ca, aa = p.Ink.Alpha(theme.Lerp(0.18, 0.24, d)), theme.Lerp(0.095, 0.38, d), theme.Lerp(0.13, 0.52, d)
-					}
-					return s.Of(s.BorderColor(borderCol), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, ca)}, s.BoxShadow{Y: ay, Blur: ab, Spread: -6, Color: s.RGBA(0, 0, 0, aa)}))
-				}),
-			).OnHover(cardHoveredSig.Set)
+			card.Style(s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				if pc.cp.Child.ComposerDisabled {
+					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}
+				d, focused := cur.DarkMix, inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
+				borderCol, ca, aa, ab, ay := cur.Ink.Alpha(theme.Lerp(0.13, 0.16, d)), theme.Lerp(0.08, 0.34, d), theme.Lerp(0.11, 0.48, d), float32(28), float32(10)
+				if focused {
+					borderCol, ca, aa, ab, ay = cur.Ink.Alpha(theme.Lerp(0.26, 0.36, d)), theme.Lerp(0.11, 0.42, d), theme.Lerp(0.15, 0.56, d), 32, 12
+				} else if cardHoveredSig.Get() {
+					borderCol, ca, aa = cur.Ink.Alpha(theme.Lerp(0.18, 0.24, d)), theme.Lerp(0.095, 0.38, d), theme.Lerp(0.13, 0.52, d)
+				}
+				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(borderCol), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, ca)}, s.BoxShadow{Y: ay, Blur: ab, Spread: -6, Color: s.RGBA(0, 0, 0, aa)}))
+			})).OnHover(cardHoveredSig.Set)
 			if pc.isLegacy && pc.cp != nil && pc.compEl != &pc.cp.Composer.ComposerHandle {
 				pc.cp.Composer.ComposerHandle = card
 			}
@@ -222,46 +226,46 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 								return ""
 							}
 							return locales.In(c.Locale()).ChatHistoryPosition(min(max(*pc.histCursor, 0), len(hist)-1)+1, len(hist))
-						}).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"))
+						}).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
 					})
 				})
-				ui.Show(func() bool { a.watchDomains(kit.DomainComposer); return hasImageAttachments(pc.draft.Attachments) }, func() {
-					a.buildAttachmentStripFor(pc, peekCardW, p)
-				})
+				ui.Show(func() bool { a.watchDomains(kit.DomainComposer); return hasImageAttachments(pc.draft.Attachments) }, func() { a.buildAttachmentStripFor(pc, peekCardW) })
 				_, fontSize, lineH := a.composerChipMetrics(0)
 				if pc.cp.Child.ComposerDisabled {
-					a.buildDisabledComposerInput(p, pc, composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp), fontSize, lineH)
+					a.buildDisabledComposerInput(pc, composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp), fontSize, lineH)
 				} else {
-					a.buildComposerRichInput(c, p, initM, pc, centered, isChild, fontSize, lineH, palSig, inputSig, chipsRevSig, inputFocusedSig, currentView, runningFn, resolveCardW, peekCardW, syncInputSig)
-					ui.Dynamic(func() {
+					a.buildComposerRichInput(c, pal, initM, pc, centered, isChild, fontSize, lineH, inputSig, chipsRevSig, inputFocusedSig, currentView, runningFn, resolveCardW, peekCardW, syncInputSig)
+					ui.DynamicOn(ui.NewMemo(func() [3]string {
 						a.watchDomains(kit.DomainComposer)
 						_ = inputSig.Get()
-						if hintName, argHint, ok := a.activeCommandArgHintFor(locales.In(c.Locale()), pc); ok {
-							kit.BuildCommandArgHintRow(p, pc.scoped("composer-arg-hint"), 18, hintName, argHint)
+						if name, hint, ok := a.activeCommandArgHintFor(locales.In(c.Locale()), pc); ok {
+							return [3]string{"1", name, hint}
+						}
+						return [3]string{}
+					}).Get, func(h [3]string) {
+						if h[0] != "" {
+							kit.BuildCommandArgHintRow(pc.scoped("composer-arg-hint"), 18, h[1], h[2])
 						}
 					})
-					a.buildExternalComposerHintFor(p, pc)
+					a.buildExternalComposerHintFor(pc)
 				}
-				a.buildComposerToolbarFor(p, pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() {
-					a.submitComposerForPane(pc, currentView(), false)
-					syncInputSig()
-				})
+				a.buildComposerToolbarFor(pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() { a.submitComposerForPane(pc, currentView(), false); syncInputSig() })
 			})
 		})
 	})
 
-	a.watchComposerSync(c, p, pc, isPopout, inputSig, inputFocusedSig, peekCardW, bumpChipsRev)
+	a.watchComposerSync(c, pal, pc, isPopout, inputSig, inputFocusedSig, peekCardW, bumpChipsRev)
 }
 
-func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM locales.Messages, pc paneComposer, centered, isChild bool, fontSize, lineH float32, palSig *ui.Signal[theme.Palette], inputSig *ui.Signal[string], chipsRevSig *ui.Signal[int], inputFocusedSig *ui.Signal[bool], currentView func() *state.SessionView, runningFn func() bool, resolveCardW, peekCardW func() float32, syncInputSig func()) {
+func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette], initM locales.Messages, pc paneComposer, centered, isChild bool, fontSize, lineH float32, inputSig *ui.Signal[string], chipsRevSig *ui.Signal[int], inputFocusedSig *ui.Signal[bool], currentView func() *state.SessionView, runningFn func() bool, resolveCardW, peekCardW func() float32, syncInputSig func()) {
 	pendingFocus := pc.draft.PendingFocus
 	if pendingFocus {
 		c.Post(func() { pc.draft.PendingFocus = false })
 	}
 	sid := pc.sid()
 	hasHumanCard := sid != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
-	input := richinput.View(&pc.draft.ComposerField, inputSig, palSig, richinput.Options{
-		Key: pc.scoped("composer-input"), Label: initM.ChatComposerLabel(),
+	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
+		Key: pc.scoped("composer-input"), LabelFunc: func() string { return locales.In(c.Locale()).ChatComposerLabel() },
 		Placeholder: composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp),
 		PlaceholderFunc: func() string {
 			return composerLivePlaceholderFor(locales.In(c.Locale()), runningFn(), pc.cp, resolveCardW())
@@ -273,7 +277,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM loca
 			}
 			return a.activeFollowupSuggestionFor(currentView(), &pc, runningFn())
 		},
-		GhostHint: initM.FollowupTabHint(), FontSize: fontSize, LineHeight: lineH,
+		GhostHintFunc: func() string { return locales.In(c.Locale()).FollowupTabHint() }, FontSize: fontSize, LineHeight: lineH,
 		CodeFont: a.ResolvedCodeFont(), CodeFontSize: a.Prefs.CodeFontSizeValue(), MinLines: 1, MaxLines: 8,
 		MaxHeightFunc: func() float32 { return c.Size().Get().Height / 3 },
 		PadTop:        14, PadRight: 18, PadBottom: 8, PadLeft: 18, AutoFocus: (centered && !hasHumanCard) || pendingFocus, Ref: pc.inputEl,
@@ -282,7 +286,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM loca
 			return (pc.ac.ExtCacheGen << 20) ^ (len(pc.ac.Commands) << 10) ^ len(pc.ac.Skills)
 		},
 		Chips: func() []richinput.InlineChip {
-			return a.buildComposerInlineChipsFor(pc.draft, locales.In(ui.Untrack(c.Locale)), p)
+			return a.buildComposerInlineChipsFor(pc.draft, locales.In(ui.Untrack(c.Locale)), pal.Peek())
 		},
 		ChipsVersion: chipsRevSig.Get,
 		OnChipClick: func(id string, rect ui.Rect) {
@@ -295,10 +299,10 @@ func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM loca
 		OnChipContextMenu: func(id string, menu *ui.Menu) {
 			if qid, ok := pane.ParseQuoteChipID(id); ok {
 				if q, found := pc.draft.FindQuoteByID(qid); found {
-					a.buildQuoteChipContextMenuFor(pc, peekCardW(), p, q, menu)
+					a.buildQuoteChipContextMenuFor(pc, peekCardW(), q, menu)
 				}
 			} else if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
-				a.buildAttachmentContextMenuFor(pc, peekCardW(), p, att, menu)
+				a.buildAttachmentContextMenuFor(pc, peekCardW(), att, menu)
 			}
 		},
 		TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
@@ -337,15 +341,14 @@ func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM loca
 		}
 	})
 }
-
-func (a *view) watchComposerSync(c *ui.Context, p theme.Palette, pc paneComposer, isPopout bool, inputSig *ui.Signal[string], inputFocusedSig *ui.Signal[bool], peekCardW func() float32, bumpChipsRev func()) {
+func (a *view) watchComposerSync(c *ui.Context, pal ui.Reader[theme.Palette], pc paneComposer, isPopout bool, inputSig *ui.Signal[string], inputFocusedSig *ui.Signal[bool], peekCardW func() float32, bumpChipsRev func()) {
 	ui.Watch(inputSig.Get, func(next, _ string) {
 		if next == pc.draft.Input {
 			return
 		}
 		pc.draft.Input = next
 		cw, loc := peekCardW(), ui.Untrack(c.Locale)
-		a.reconcileAttachmentsFromEditorFor(loc, pc, cw, p)
+		a.reconcileAttachmentsFromEditorFor(loc, pc, cw)
 		a.reconcileQuotesFromEditorFor(pc)
 		if pc.draft.Input != next {
 			inputSig.Set(pc.draft.Input)
@@ -354,16 +357,14 @@ func (a *view) watchComposerSync(c *ui.Context, p theme.Palette, pc paneComposer
 		a.syncDraftCrossWindow(pc)
 		a.Signals.Notify(kit.DomainComposer)
 	})
-	type extKey struct {
-		rev uint64
-		loc string
-	}
-	ui.Watch(func() extKey { return extKey{a.Signals.Watch(kit.DomainComposer), c.Locale()} }, func(cur, _ extKey) {
-		cw := peekCardW()
-		a.syncAttachmentLocaleOnChangeFor(cur.loc, pc, cw, p)
+	ui.Watch(func() [2]uint64 {
+		return [2]uint64{a.Signals.Watch(kit.DomainComposer), kit.FnvMixString(1, c.Locale())}
+	}, func(_, _ [2]uint64) {
+		cw, p, loc := peekCardW(), pal.Peek(), ui.Untrack(c.Locale)
+		a.syncAttachmentLocaleOnChangeFor(loc, pc, cw)
 		availW, fs, lh := a.composerChipMetrics(cw)
-		chips := a.buildComposerInlineChipsFor(pc.draft, locales.In(cur.loc), p)
-		a.applyPendingDraftAndQuotes(cur.loc, pc, cw, p, isPopout, false, chips)
+		chips := a.buildComposerInlineChipsFor(pc.draft, locales.In(loc), p)
+		a.applyPendingDraftAndQuotes(loc, pc, cw, isPopout, false, chips)
 		if pc.draft.Input != pc.draft.ComposerField.LastSyncedMD {
 			pc.draft.ComposerField.SetMarkdownWithChips(pc.draft.Input, &pc.draft.Input, chips, availW, fs, lh)
 			syncInsertedChipSetFor(pc.draft)
@@ -381,16 +382,15 @@ func (a *view) watchComposerSync(c *ui.Context, p theme.Palette, pc paneComposer
 		}
 		bumpChipsRev()
 	})
-	if pc.cp.Child.ComposerDisabled {
-		return
+	if !pc.cp.Child.ComposerDisabled {
+		doc := pc.draft.ComposerField.EnsureDoc()
+		ui.Watch(func() [5]uint64 {
+			anc, car := doc.Selection()
+			return [5]uint64{doc.Version(), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainChat), uint64(anc)<<32 | uint64(uint32(car)), kit.FnvMixBool(kit.FnvMixString(0, c.Locale()), inputFocusedSig.Get())}
+		}, func(_, _ [5]uint64) {
+			if a.syncComposerAutocompleteFor(pc) {
+				a.Signals.Notify(kit.DomainOverlays)
+			}
+		})
 	}
-	doc := pc.draft.ComposerField.EnsureDoc()
-	ui.Watch(func() [5]uint64 {
-		anc, car := doc.Selection()
-		return [5]uint64{doc.Version(), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainChat), uint64(anc)<<32 | uint64(uint32(car)), kit.FnvMixBool(kit.FnvMixString(0, c.Locale()), inputFocusedSig.Get())}
-	}, func(_, _ [5]uint64) {
-		if a.syncComposerAutocompleteFor(pc) {
-			a.Signals.Notify(kit.DomainOverlays)
-		}
-	})
 }

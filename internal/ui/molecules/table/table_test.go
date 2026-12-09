@@ -31,12 +31,12 @@ func TestTableAndSectionComponents(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			SectionBlock(p, "外观分组", func() {
-				SettingRow(p, "紧凑密度", "压缩列表行高", func() {
+			SectionBlock("外观分组", func() {
+				SettingRow("紧凑密度", "压缩列表行高", func() {
 					ui.Text("开启").Style(s.FontSize(12), s.TextColor(p.InkMuted))
 				})
 			})
-			Table(p, TableSpec{
+			Table(TableSpec{
 				Key:      "demo-table",
 				Label:    "模块统计表",
 				RowCount: len(rows),
@@ -79,7 +79,7 @@ func TestTableReactiveRowsAndHorizontalScrollThumb(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			wrapEl = Table(p, TableSpec{
+			wrapEl = Table(TableSpec{
 				Key:          "reactive-table",
 				Label:        "响应式宽表",
 				RowCountFunc: func() int { return len(rowsSig.Get()) },
@@ -147,8 +147,8 @@ func TestSettingRowWrapsOnNarrowWidthAndStaysSingleLineWide(t *testing.T) {
 	build := func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			SectionBlock(p, "清理旧会话", func() {
-				SettingRow(p, "按最后更新时间清理", "永久删除早于所选时间段的会话及其消息，操作不可撤销", func() {
+			SectionBlock("清理旧会话", func() {
+				SettingRow("按最后更新时间清理", "永久删除早于所选时间段的会话及其消息，操作不可撤销", func() {
 					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 						for _, label := range []string{"清理 90 天前", "清理 30 天前", "清理 7 天前"} {
 							ui.ButtonBase().Style(s.Height(28), s.Padding(0, 10)).Label(label).Children(func() {

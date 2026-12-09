@@ -41,7 +41,7 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("打开菜单").Ref(&anchor)
 		})
 		ui.Show(popOpen, func() {
-			Popover(p, PopoverSpec{
+			Popover(PopoverSpec{
 				Key:       "test-pop",
 				Anchor:    anchor,
 				Placement: PlacementBottom,
@@ -50,8 +50,8 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 				Label:     "测试浮层",
 				OnClose:   func() { popOpen.Set(false) },
 				Body: func(_ ui.Element) {
-					MenuSection(p, "sec-1", "操作", 4)
-					MenuItem(p, MenuItemSpec{
+					MenuSection("sec-1", "操作", 4)
+					MenuItem(MenuItemSpec{
 						Key:   "mi-rename",
 						Title: "重命名",
 						Icon:  icons.Pencil,
@@ -61,8 +61,8 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 							dialogOpen.Set(true)
 						},
 					})
-					MenuSeparator(p)
-					MenuItem(p, MenuItemSpec{
+					MenuSeparator()
+					MenuItem(MenuItemSpec{
 						Key:      "mi-disabled",
 						Title:    "不可用项",
 						Disabled: true,
@@ -71,7 +71,7 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 			})
 		})
 		ui.Show(dialogOpen, func() {
-			ConfirmDialog(p, ConfirmDialogSpec{
+			ConfirmDialog(ConfirmDialogSpec{
 				DialogKey:    "test-confirm",
 				Title:        "确认执行？",
 				Detail:       "该操作仅用于组件单测验证。",
@@ -122,7 +122,7 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("打开长菜单").Ref(&anchor)
 		})
-		Popover(p, PopoverSpec{
+		Popover(PopoverSpec{
 			Key:         "overflow-pop",
 			Anchor:      anchor,
 			Placement:   PlacementBottom,
@@ -135,7 +135,7 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 			Body: func(_ ui.Element) {
 				for i := range 24 {
 					name := fmt.Sprintf("菜单条目 %02d", i)
-					MenuItem(p, MenuItemSpec{
+					MenuItem(MenuItemSpec{
 						Key:   fmt.Sprintf("mi-%d", i),
 						Title: name,
 						OnClick: func() {
@@ -199,16 +199,18 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 		ui.Show(open, func() {
 			p := basePal
 			p.Reduced = reduced.Peek()
-			ModalDialog(p, ModalDialogSpec{
-				DialogKey: "demo-modal",
-				Label:     "演示弹窗",
-				Width:     320,
-				OnClose:   func() { open.Set(false) },
-				Body: func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(140), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text("弹窗正文").Style(s.FontSize(14), s.TextColor(p.Ink))
-					})
-				},
+			theme.With(p, func() {
+				ModalDialog(ModalDialogSpec{
+					DialogKey: "demo-modal",
+					Label:     "演示弹窗",
+					Width:     320,
+					OnClose:   func() { open.Set(false) },
+					Body: func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(140), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text("弹窗正文").Style(s.FontSize(14), s.TextColor(p.Ink))
+						})
+					},
+				})
 			})
 		})
 	}, 640, 480)
@@ -291,7 +293,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("打开浮层").Ref(&anchor)
 		})
 		ui.Show(popOpen, func() {
-			Popover(p, PopoverSpec{
+			Popover(PopoverSpec{
 				Key:             "clean-pop",
 				Anchor:          anchor,
 				Placement:       PlacementTop,
@@ -308,7 +310,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 					})
 				},
 				Body: func(_ ui.Element) {
-					MenuItem(p, MenuItemSpec{
+					MenuItem(MenuItemSpec{
 						Key:   "clean-item-1",
 						Title: "第一项",
 						OnClick: func() {

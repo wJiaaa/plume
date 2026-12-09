@@ -82,26 +82,27 @@ type chatPaneStageKey struct {
 }
 
 func (a *view) paneInitialWidth(cp *pane.ChatPane, isLegacy bool, fallback float32) float32 {
-	switch {
-	case cp.StageW > 0:
+	if cp.StageW > 0 {
 		return cp.StageW
-	case isLegacy && a.ChatSplit.StageW > 0:
-		return a.ChatSplit.StageW
-	case cp.PaneRect.W > 0:
-		return cp.PaneRect.W
-	default:
-		return fallback
 	}
+	if isLegacy && a.ChatSplit.StageW > 0 {
+		return a.ChatSplit.StageW
+	}
+	if cp.PaneRect.W > 0 {
+		return cp.PaneRect.W
+	}
+	return fallback
 }
 
 // buildChatPaneFor 为目标 ChatPane 渲染对话卡片：单/双屏空态进欢迎页，子会话模式跳过欢迎大卡直接进对话与输入框。
-func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
+func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 	if cp == nil {
 		if cp = a.ActivePane(); cp == nil {
 			cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		}
 	}
-	c, m := ui.Current(), locales.In(ui.Current().Locale())
+	c, pal := ui.Current(), theme.Reader()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	isLegacy, isChild, isPopout := a.IsLegacyPrimaryPane(cp), cp.Mode == pane.ModeChild, cp.IsPopout()
 	isModalOpen := func() bool {
 		if isPopout {
@@ -110,7 +111,7 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 		return a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
 	}
 	paneW, paneH, dragOver := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, 0)), ui.NewSignal(cp.PaneRect.H), ui.NewSignal(false)
-	paneEl := ui.Column().Key(paneScopedKey(cp, "chat-pane")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.Shell))
+	paneEl := ui.Column().Key(paneScopedKey(cp, "chat-pane")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })))
 	cp.PaneHandle = paneEl
 	if isLegacy {
 		a.ChatPaneHandle = paneEl
@@ -124,8 +125,7 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 			c.Post(func() { paneH.Set(r.H) })
 		}
 	}).OnFileDragOver(func(over bool) { dragOver.Set(over && !isModalOpen()) }).OnFileDrop(func(files []string) {
-		dragOver.Set(false)
-		if isModalOpen() || len(files) == 0 {
+		if dragOver.Set(false); isModalOpen() || len(files) == 0 {
 			return
 		}
 		if !isChild && !isPopout && a.Composer.Panes.PaneByID(cp.ID) != nil {
@@ -137,7 +137,6 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 			a.host.AttachFilePaths(files)
 		}
 	})
-
 	stageMemo := ui.NewMemo(func() chatPaneStageKey {
 		a.watchDomains(kit.DomainChat, kit.DomainLayout)
 		if a.IsLegacyPrimaryPane(cp) {
@@ -159,91 +158,95 @@ func (a *view) buildChatPaneFor(p theme.Palette, cp *pane.ChatPane) {
 
 	paneEl.Children(func() {
 		if !isChild && a.host.BuildBackdropLayer != nil {
-			type backdropKey struct {
-				scope   string
-				p, s, t uint64
-			}
-			ui.DynamicOn(func() backdropKey {
-				sc := "new_chat"
+			ui.DynamicOn(func() [4]uint64 {
+				sc := uint64(0)
 				if stageMemo.Get().mode == 2 {
-					sc = "in_chat"
+					sc = 1
 				}
-				return backdropKey{sc, a.Signals.Watch(kit.DomainPlugins), a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainTheme)}
-			}, func(bk backdropKey) {
-				ui.Box().Key(paneScopedKey(cp, "backdrop-host-"+bk.scope)).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() { a.host.BuildBackdropLayer(p, bk.scope) })
+				return [4]uint64{sc, a.Signals.Watch(kit.DomainPlugins), a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainTheme)}
+			}, func(bk [4]uint64) {
+				scope := "new_chat"
+				if bk[0] == 1 {
+					scope = "in_chat"
+				}
+				ui.Box().Key(paneScopedKey(cp, "backdrop-host-"+scope)).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() { a.host.BuildBackdropLayer(scope) })
 			})
 		}
 		if !isChild {
-			a.buildChatPaneBanners(cp, m, p)
+			a.buildChatPaneBanners(cp, readMsgs, pal)
 		}
 		ui.DynamicOn(stageMemo.Get, func(sk chatPaneStageKey) {
 			sv := a.ViewForPane(cp)
 			switch sk.mode {
 			case 0:
-				a.buildEmptyPanePlaceholder(cp, isPopout, m.WindowLoadingSession(), p)
-				composer.BuildComposerFor(a.App, a.host.Composer, p, cp)
+				a.buildEmptyPanePlaceholder(cp, isPopout, func() string { return readMsgs().WindowLoadingSession() }, pal)
+				composer.BuildComposerFor(a.App, a.host.Composer, cp)
 			case 1:
 				if isChild || isPopout {
-					a.buildEmptyPanePlaceholder(cp, isPopout, m.WindowNoMessages(), p)
-					composer.BuildComposerFor(a.App, a.host.Composer, p, cp)
+					a.buildEmptyPanePlaceholder(cp, isPopout, func() string { return readMsgs().WindowNoMessages() }, pal)
+					composer.BuildComposerFor(a.App, a.host.Composer, cp)
 				} else {
-					chatrun.BuildWelcomeFor(a.App, a.host.Running, p, cp, func() {
-						composer.BuildComposerCenteredFor(a.App, a.host.Composer, p, true, cp)
-					})
+					chatrun.BuildWelcomeFor(a.App, a.host.Running, cp, func() { composer.BuildComposerCenteredFor(a.App, a.host.Composer, true, cp) })
 				}
 			default:
-				a.buildChatStageWithDock(sv, cp, isLegacy, isChild, isPopout, paneW, paneH, p)
+				a.buildChatStageWithDock(sv, cp, isLegacy, isChild, isPopout, paneW, paneH, pal)
 			}
 		})
-		ui.Show(dragOver, func() { BuildFileDropOverlay(paneScopedKey(cp, "chat-drop-overlay"), p) })
+		ui.Show(dragOver, func() { BuildFileDropOverlay(paneScopedKey(cp, "chat-drop-overlay")) })
 	})
 }
-
-func (a *view) buildEmptyPanePlaceholder(cp *pane.ChatPane, isPopout bool, text string, p theme.Palette) {
+func (a *view) buildEmptyPanePlaceholder(cp *pane.ChatPane, isPopout bool, textFn func() string, pal ui.Reader[theme.Palette]) {
 	ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		if isPopout {
-			ui.Box().Style(s.Padding(16, 20)).Children(func() { ui.Text(text).Style(s.FontSize(13), s.TextColor(p.InkFaint)) })
+			ui.Box().Style(s.Padding(16, 20)).Children(func() { ui.Text(textFn).Style(s.FontSize(13), s.TextColor(palFaint(pal))) })
 		}
 	})
 }
 
-func (a *view) buildChatPaneBanners(cp *pane.ChatPane, m locales.Messages, p theme.Palette) {
+func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
 	errMemo := ui.NewMemo(func() string { a.watchDomains(kit.DomainChat, kit.DomainOverlays); return a.ErrorText })
 	ui.Show(func() bool { return errMemo.Get() != "" }, func() {
-		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(p.Danger.Alpha(0.10)), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
-			ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(p.Danger), s.Grow(1), s.MinWidth(0)).Selectable()
-			ui.ButtonBase().Key(paneScopedKey(cp, "error-dismiss")).Style(s.Width(22), s.Height(22), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(m.CommonDismissToast()).OnClick(func() { a.ErrorText = ""; a.Signals.Notify(kit.DomainChat, kit.DomainOverlays) }).
-				Children(func() { ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(p.Danger)) })
+		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
+			ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
+			ui.ButtonBase().Key(paneScopedKey(cp, "error-dismiss")).Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) })).Label(func() string { return readMsgs().CommonDismissToast() }).OnClick(func() { a.ErrorText = ""; a.Signals.Notify(kit.DomainChat, kit.DomainOverlays) }).
+				Children(func() { ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal))) })
 		})
 	})
-
 	stewardMemo := ui.NewMemo(func() string {
 		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
 		if st := a.AgentRuntime.Steward; !st.Active {
 			return ""
 		} else if st.RelayNotice != "" {
 			return st.RelayNotice
-		} else {
-			return "当前会话由插件「" + st.DisplayName + "」代管/代答（已禁用「以后不再问」）"
 		}
+		return "当前会话由插件「" + a.AgentRuntime.Steward.DisplayName + "」代管/代答（已禁用「以后不再问」）"
 	})
 	ui.Show(func() bool { return stewardMemo.Get() != "" }, func() {
 		stopHovered := ui.NewSignal(false)
-		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(p.Accent.Alpha(0.11)), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.Accent.Alpha(0.28)), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
-			ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.NoShrink(true))
-			ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
-			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(s.Height(24), s.Padding(0, 10), s.Radius(p.RSM), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(p.Line), theme.HoverAttr(p.Animating), s.Background(hoverColor(stopHovered, p.Card, p.CardHover))).Label("停止代管").OnHover(stopHovered.Set).OnClick(func() {
+		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Accent.Alpha(0.11)), s.BorderColor(cur.Accent.Alpha(0.28)))
+		}), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
+			ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.NoShrink(true))
+			ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0))
+			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(s.Height(24), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				bg := cur.Card
+				if stopHovered.Get() {
+					bg = cur.CardHover
+				}
+				return s.Of(s.Radius(cur.RSM), s.BorderColor(cur.Line), s.Background(bg))
+			})).Label("停止代管").OnHover(stopHovered.Set).OnClick(func() {
 				if a.host.StopSteward != nil {
 					a.host.StopSteward()
 				}
 			}).Children(func() {
-				ui.Text("停止代管").Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				ui.Text("停止代管").Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
 			})
 		})
 	})
 }
 
-func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, isLegacy, isChild, isPopout bool, paneW, paneH *ui.Signal[float32], p theme.Palette) {
+func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, isLegacy, isChild, isPopout bool, paneW, paneH *ui.Signal[float32], pal ui.Reader[theme.Palette]) {
+	readRed := a.reducedReader(pal)
 	readRawW := func() float32 {
 		if w := paneW.Get(); cp.StageW <= 0 && (!isLegacy || a.ChatSplit.StageW <= 0) && w > 0 {
 			return w
@@ -256,16 +259,19 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		ap := a.ActivePane()
 		return !isChild && envState != nil && (isPopout || !a.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
 	})
-	canDockMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && envState.SyncStageWidth(readRawW()) })
+	canDockMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && envState.CanDockWidth(readRawW()) })
+	ui.Watch(readRawW, func(w, _ float32) {
+		if ui.Untrack(ownsEnvMemo.Get) {
+			envState.SyncStageWidth(w)
+		}
+	})
 	dockWantMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainSettings, kit.DomainOverlays, kit.DomainLayout)
 		return canDockMemo.Get() && a.Prefs.EnvironmentCardPrefs().Open
 	})
-	dockProgress := anim.AnimateToOrJump(func() float32 { return boolFloat(dockWantMemo.Get()) },
-		ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}},
-		func() bool {
-			return a.ReduceMotion() || p.Reduced || !ownsEnvMemo.Get() || (envState != nil && !canDockMemo.Get() && envState.OverlayOpen)
-		})
+	dockProgress := anim.AnimateToOrJump(func() float32 { return boolFloat(dockWantMemo.Get()) }, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}, func() bool {
+		return readRed() || !ownsEnvMemo.Get() || (envState != nil && !canDockMemo.Get() && envState.OverlayOpen)
+	})
 	curDockWMemo := ui.NewMemo(func() float32 {
 		if !ownsEnvMemo.Get() || envState == nil {
 			return 0
@@ -279,14 +285,11 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		return kit.SplitShellWidth(envState.DockLaneWidth(), prog)
 	})
 	dockShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && (dockWantMemo.Get() || curDockWMemo.Get() >= 0.5) })
-	syncDocked := func(shown bool) {
+	ui.Watch(dockShownMemo.Get, func(shown, _ bool) {
 		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
 			envState.DockedActive = shown
 		}
-	}
-	syncDocked(ui.Untrack(dockShownMemo.Get))
-	ui.Watch(dockShownMemo.Get, func(shown, _ bool) { syncDocked(shown) })
-	// 全宽全高叠层舞台：底层 transcript 占满 100% 宽×高（滚动条恒贴最右缘且全画布可滚），右侧槽与底部输入区以 PassThrough 叠层避让排布。
+	})
 	stage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 	stageSize := stage.Size()
 	cp.FloatingApprovalHost = true
@@ -299,7 +302,7 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		}
 	})
 	stage.Children(func() {
-		a.buildTranscriptForWithDock(sv, cp, p, curDockWMemo.Get, true)
+		a.buildTranscriptForWithDock(sv, cp, curDockWMemo.Get, true)
 		ui.Show(dockShownMemo.Get, func() {
 			ui.Row().Key(paneScopedKey(cp, "env-dock-shell")).Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.ZIndex(25),
@@ -315,37 +318,36 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 					s.Width(envState.DockLaneWidth()), s.NoShrink(true), s.Height(s.Fill), s.Padding(12, 14, 12, 0), s.Gap(12),
 				).PassThrough(true).IgnoreInput(func() bool { return !dockWantMemo.Get() }).Children(func() {
 					if a.host.BuildEnvironmentCard != nil {
-						ui.Dynamic(func() {
-							prev := a.Overlays.RenderPane
-							a.Overlays.RenderPane = cp
-							a.host.BuildEnvironmentCard(sv, readRawW(), p)
-							a.Overlays.RenderPane = prev
-						})
+						prev := a.Overlays.RenderPane
+						a.Overlays.RenderPane = cp
+						a.host.BuildEnvironmentCard(sv, ui.Untrack(readRawW))
+						a.Overlays.RenderPane = prev
 					}
-					cards.BuildDockedTodoCard(a.App, a.host.Cards, sv, max(paneH.Peek(), cp.PaneRect.H), p)
+					cards.BuildDockedTodoCard(a.App, a.host.Cards, sv, max(paneH.Peek(), cp.PaneRect.H))
 					ui.Show(func() bool { return dockProgress.Get() < 0.999 }, func() {
-						ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(p.Shell), ui.LiveOpacity(func() float32 { return max(float32(0), 1-dockProgress.Get()) })).IgnoreInput(true)
+						ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })), ui.LiveOpacity(func() float32 { return max(float32(0), 1-dockProgress.Get()) })).IgnoreInput(true)
 					})
 				})
 			})
 		})
 		ui.Box().Key(paneScopedKey(cp, "composer-float-host")).Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.ZIndex(28), s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) })).PassThrough(true).Children(func() {
-			composer.BuildComposerFor(a.App, a.host.Composer, p, cp)
+			composer.BuildComposerFor(a.App, a.host.Composer, cp)
 		})
-		a.buildFloatingApprovalOverlay(cp, p, curDockWMemo.Get)
+		a.buildFloatingApprovalOverlay(cp, curDockWMemo.Get)
 	})
 }
 
 // BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
-func BuildFileDropOverlay(key string, p theme.Palette) {
-	m := locales.In(ui.Current().Locale())
-	ui.Box().Key(key).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(50), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)), theme.MotionAttr(motion.BackdropFadeSpec())).IgnoreInput(true).Children(func() {
-		ui.Box().Style(s.Padding(7, 16), s.Radius(p.RBtn), s.Background(p.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.60)), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)})).Children(func() {
-			ui.Text(m.ChatDropToAttach()).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
+func BuildFileDropOverlay(key string) {
+	c, pal := ui.Current(), theme.Reader()
+	ui.Box().Key(key).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(50), s.Align(s.Center), s.Justify(s.Center), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, 0.36).Mix(cur.Accent.Alpha(0.28), 0.22) })), theme.MotionAttr(motion.BackdropFadeSpec())).IgnoreInput(true).Children(func() {
+		ui.Box().Style(s.Padding(7, 16), s.BorderWidth(1), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderColor(cur.Accent.Alpha(0.60)))
+		})).Children(func() {
+			ui.Text(func() string { return locales.In(c.Locale()).ChatDropToAttach() }).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
 		})
 	})
 }
-
 func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduced bool) {
 	if vp == nil {
 		return
@@ -362,7 +364,6 @@ func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduc
 	vp.Returning, vp.ReturnEndAt, vp.ReturnGoal = true, now.Add(anim.ReturnGlideDuration), scrollSt.MaxY()
 	scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: anim.EaseOutCubic})
 }
-
 func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
 	if vp == nil || !vp.Returning {
 		return

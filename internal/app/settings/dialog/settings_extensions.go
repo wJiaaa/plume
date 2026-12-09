@@ -32,17 +32,6 @@ func (a *view) deactivateExtSettings() {
 	a.memorySettingsState().ResetOverlays()
 }
 
-func isPluginSettingsSection(sec state.SettingsSectionID) bool {
-	if strings.HasPrefix(string(sec), externalSettingsSectionPrefix) {
-		return true
-	}
-	switch sec {
-	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage:
-		return true
-	}
-	return false
-}
-
 func (a *view) hasExtSettingsChildOverlay() bool {
 	switch a.Settings.SettingsSection {
 	case state.SecDefaultModels:
@@ -60,26 +49,13 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 	}
 }
 
-func (a *view) hasPluginSettingsChildOverlay() bool {
-	if a.RT == nil || a.RT.Plugins == nil {
-		return false
-	}
-	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
-		if soc.HasSettingsOverlay() {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *view) hooksSettingsHost() hooksset.Host {
 	projects := make([]hooksset.ProjectChoice, 0, len(a.Projects))
 	for _, pr := range a.Projects {
 		projects = append(projects, hooksset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
 	h := hooksset.Host{
-		Projects: projects,
-		Reduced:  a.ReduceMotion(),
+		Projects: projects, Reduced: a.ReduceMotion(),
 		OnViewRecords: func() {
 			if a.host.OpenHookRunsModal != nil {
 				// 设置页为全局运行记录入口，传空 sessionID 展示全部会话记录。
@@ -124,9 +100,7 @@ func (a *view) indexSettingsHost() searchset.IndexHost {
 		projects = append(projects, searchset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
 	h := searchset.IndexHost{
-		WorkspaceRoot: a.CurrentSessionCWD(),
-		Projects:      projects,
-		Reduced:       a.ReduceMotion(),
+		WorkspaceRoot: a.CurrentSessionCWD(), Projects: projects, Reduced: a.ReduceMotion(),
 		OnOpenFileAtLine: func(filePath string, line int) {
 			a.Settings.SettingsOpen = false
 			a.AgentRuntime.LeaveExtensions()
@@ -185,28 +159,28 @@ func (a *view) memorySettingsHost() memset.Host {
 	return h
 }
 
-func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, p theme.Palette, m locales.Messages) {
+func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, m locales.Messages) {
 	switch sec {
 	case state.SecHooks:
-		hooksset.BuildPage(p, hooksset.StateFor(&a.AgentRuntime.SettingsHooks), a.hooksSettingsHost())
+		hooksset.BuildPage(hooksset.StateFor(&a.AgentRuntime.SettingsHooks), a.hooksSettingsHost())
 	case state.SecWebSearch:
-		searchset.BuildWebSearchPage(p, searchset.WebSearchStateFor(&a.AgentRuntime.SettingsWebSearch), a.webSearchSettingsHost())
+		searchset.BuildWebSearchPage(searchset.WebSearchStateFor(&a.AgentRuntime.SettingsWebSearch), a.webSearchSettingsHost())
 	case state.SecIndex:
-		searchset.BuildIndexPage(p, searchset.IndexStateFor(&a.AgentRuntime.SettingsIndex), a.indexSettingsHost())
+		searchset.BuildIndexPage(searchset.IndexStateFor(&a.AgentRuntime.SettingsIndex), a.indexSettingsHost())
 	case state.SecMemory:
-		memset.BuildMemoryPage(p, a.memorySettingsState(), a.memorySettingsHost())
+		memset.BuildMemoryPage(a.memorySettingsState(), a.memorySettingsHost())
 	case state.SecPlugins:
-		a.buildPluginsSettingsPage(p, m)
+		a.buildPluginsSettingsPage(m)
 	case state.SecAgents:
-		a.buildPluginDrivenSettingsPage(p, m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot, true)
+		a.buildPluginDrivenSettingsPage(m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot, true)
 	case state.SecWorktree:
-		a.buildPluginDrivenSettingsPage(p, m, "plume.worktree", m.SettingsNavWorktree(), m.SettingsWorktreeIntro(), m.SettingsPluginDisabledGeneric(), icons.GitFork, true)
+		a.buildPluginDrivenSettingsPage(m, "plume.worktree", m.SettingsNavWorktree(), m.SettingsWorktreeIntro(), m.SettingsPluginDisabledGeneric(), icons.GitFork, true)
 	case state.SecHosting:
-		a.buildPluginDrivenSettingsPage(p, m, "plume.pull-requests", m.SettingsNavHosting(), m.SettingsHostingIntro(), m.SettingsPluginDisabledGeneric(), icons.GitPullRequestArrow, true)
+		a.buildPluginDrivenSettingsPage(m, "plume.pull-requests", m.SettingsNavHosting(), m.SettingsHostingIntro(), m.SettingsPluginDisabledGeneric(), icons.GitPullRequestArrow, true)
 	case state.SecBrowser:
-		a.buildPluginDrivenSettingsPage(p, m, "plume.browser", m.SettingsNavBrowser(), m.SettingsBrowserIntro(), m.SettingsPluginDisabledGeneric(), icons.Compass, true)
+		a.buildPluginDrivenSettingsPage(m, "plume.browser", m.SettingsNavBrowser(), m.SettingsBrowserIntro(), m.SettingsPluginDisabledGeneric(), icons.Compass, true)
 	case state.SecUsage:
-		a.buildPluginDrivenSettingsPage(p, m, "plume.usage", m.SettingsNavUsage(), m.SettingsUsageIntro(), m.SettingsPluginDisabledGeneric(), icons.BarChart3, true)
+		a.buildPluginDrivenSettingsPage(m, "plume.usage", m.SettingsNavUsage(), m.SettingsUsageIntro(), m.SettingsPluginDisabledGeneric(), icons.BarChart3, true)
 	default:
 		if pluginID, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix); ok && pluginID != "" {
 			title, intro, icon := pluginID, "", icons.Puzzle
@@ -216,21 +190,22 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, p th
 					icon = entry.Icon
 				}
 			}
-			a.buildPluginDrivenSettingsPage(p, m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon, false)
+			a.buildPluginDrivenSettingsPage(m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon, false)
 		}
 	}
 }
 
-func (a *view) buildExtSettingsOverlays(p theme.Palette) {
+func (a *view) buildExtSettingsOverlays() {
 	c := ui.Current()
 	type overlayKey struct {
 		open bool
 		sec  state.SettingsSectionID
+		loc  string
 	}
 	keyMemo := ui.NewMemo(func() overlayKey {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return overlayKey{open: a.Settings.SettingsOpen, sec: a.Settings.SettingsSection}
+		return overlayKey{open: a.Settings.SettingsOpen, sec: a.Settings.SettingsSection, loc: c.Locale()}
 	})
 	ui.DynamicOn(keyMemo.Get, func(k overlayKey) {
 		if !k.open {
@@ -238,15 +213,15 @@ func (a *view) buildExtSettingsOverlays(p theme.Palette) {
 		}
 		switch k.sec {
 		case state.SecDefaultModels:
-			a.buildDefaultModelsSettingsOverlays(p)
+			a.buildDefaultModelsSettingsOverlays()
 		case state.SecHooks:
-			hooksset.BuildOverlays(p, hooksset.StateFor(&a.AgentRuntime.SettingsHooks), a.hooksSettingsHost())
+			hooksset.BuildOverlays(hooksset.StateFor(&a.AgentRuntime.SettingsHooks), a.hooksSettingsHost())
 		case state.SecWebSearch:
-			searchset.BuildWebSearchOverlays(p, searchset.WebSearchStateFor(&a.AgentRuntime.SettingsWebSearch), a.webSearchSettingsHost())
+			searchset.BuildWebSearchOverlays(searchset.WebSearchStateFor(&a.AgentRuntime.SettingsWebSearch), a.webSearchSettingsHost())
 		case state.SecIndex:
-			searchset.BuildIndexOverlays(p, searchset.IndexStateFor(&a.AgentRuntime.SettingsIndex), a.indexSettingsHost())
+			searchset.BuildIndexOverlays(searchset.IndexStateFor(&a.AgentRuntime.SettingsIndex), a.indexSettingsHost())
 		case state.SecMemory:
-			memset.BuildMemoryOverlays(p, a.memorySettingsState(), a.memorySettingsHost())
+			memset.BuildMemoryOverlays(a.memorySettingsState(), a.memorySettingsHost())
 		default:
 			if isPluginSettingsSection(k.sec) && a.RT != nil && a.RT.Plugins != nil {
 				ui.Dynamic(func() {
@@ -255,7 +230,7 @@ func (a *view) buildExtSettingsOverlays(p theme.Palette) {
 					m := locales.In(c.Locale())
 					for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
 						if soc.HasSettingsOverlay() {
-							soc.BuildSettingsOverlays(p, m)
+							soc.BuildSettingsOverlays(m)
 						}
 					}
 				})
@@ -269,8 +244,7 @@ func (a *view) pluginsState() *pluginsview.State {
 }
 
 func (a *view) openPluginSettings(pluginID string) {
-	a.Settings.SettingsOpen = true
-	a.Settings.SettingsSection = state.SecPlugins
+	a.Settings.SettingsOpen, a.Settings.SettingsSection = true, state.SecPlugins
 	kit.EnsureScroll(&a.Settings.SettingsScroll).ScrollTo(0, 0)
 	a.AgentRuntime.SettingsPluginsActive = true
 	st := a.pluginsState()
@@ -283,34 +257,11 @@ func (a *view) openPluginSettings(pluginID string) {
 	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
-func (a *view) resetPluginSettingsOverlays() {
-	if a.RT == nil || a.RT.Plugins == nil {
-		return
-	}
-	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
-		soc.ResetSettingsOverlays()
-	}
-}
-
 func (a *view) closePluginDetail() {
 	a.pluginsState().CloseDetail()
 	kit.EnsureScroll(&a.Settings.SettingsScroll).ScrollTo(0, 0)
 	a.resetPluginSettingsOverlays()
 	a.Signals.Notify(kit.DomainSettings)
-}
-
-func (a *view) activePluginDetailName(m locales.Messages) string {
-	if a.Settings.SettingsSection != state.SecPlugins || a.RT == nil || a.RT.Plugins == nil {
-		return ""
-	}
-	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {
-		for _, item := range a.RT.Plugins.Catalog(m) {
-			if item.ID == selectedID && item.HasSettings {
-				return item.Name
-			}
-		}
-	}
-	return ""
 }
 
 func (a *view) deactivatePluginsSettings() {
@@ -343,12 +294,12 @@ func (a *view) pluginsHost() pluginsview.Host {
 			a.Signals.Notify(kit.DomainSettings)
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, p theme.Palette, m locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string, m locales.Messages) bool {
 			if a.RT == nil || a.RT.Plugins == nil {
 				return false
 			}
 			if sc := a.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
-				sc.BuildSettingsBody(p, m)
+				sc.BuildSettingsBody(m)
 				return true
 			}
 			return false
@@ -362,37 +313,48 @@ func (a *view) pluginsHost() pluginsview.Host {
 	}
 }
 
-func (a *view) buildPluginsSettingsPage(p theme.Palette, m locales.Messages) {
+func (a *view) buildPluginsSettingsPage(m locales.Messages) {
 	st := a.pluginsState()
 	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPlugins && !a.AgentRuntime.SettingsPluginsActive {
 		a.AgentRuntime.SettingsPluginsActive = true
 		st.ResetTransient()
 	}
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainPlugins) }, func(_, _ uint64) { st.Notify() })
-	pluginsview.BuildPage(p, m, st, a.pluginsHost())
+	firstSync := true
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainPlugins) }, func(_, _ uint64) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		st.Notify()
+	})
+	pluginsview.BuildPage(m, st, a.pluginsHost())
 }
 
-func (a *view) buildPluginDrivenSettingsPage(p theme.Palette, m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG, requireEnabled bool) {
+func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG, requireEnabled bool) {
+	r := theme.Reader()
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key("plugin-settings-page-"+pluginID).Style(s.Width(s.Fill), s.Gap(theme.Space24)).Children(func() {
 		ui.Column().Key("plugin-settings-header-"+pluginID).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 			if intro != "" {
-				ui.Text(intro).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Text(intro).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			}
 		})
 		if a.RT != nil && a.RT.Plugins != nil && (!requireEnabled || a.RT.Plugins.IsEnabled(pluginID)) {
 			if sc := a.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
-				sc.BuildSettingsBody(p, m)
+				sc.BuildSettingsBody(m)
 				return
 			}
 		}
 		ui.Row().Key("plugin-settings-disabled-"+pluginID).Style(
-			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
-			s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1), s.Align(s.Center),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
 		).Children(func() {
-			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(p.InkFaint), s.NoShrink(true))
-			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
-			action.Button(p, action.ButtonSpec{Key: "plugin-open-plugins-" + pluginID, Label: m.SettingsAgentsOpenPlugins(), Tone: action.ToneOutline, Size: action.SizeSM, OnClick: func() { a.switchSettingsSection(state.SecPlugins) }})
+			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
+			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+			action.Button(action.ButtonSpec{Key: "plugin-open-plugins-" + pluginID, Label: m.SettingsAgentsOpenPlugins(), Tone: action.ToneOutline, Size: action.SizeSM, OnClick: func() { a.switchSettingsSection(state.SecPlugins) }})
 		})
 	})
 }

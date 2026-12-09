@@ -91,8 +91,8 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildMemoryPage(p, st, host)
-		BuildMemoryOverlays(p, st, host)
+		BuildMemoryPage(st, host)
+		BuildMemoryOverlays(st, host)
 	}, 920, 1080)
 
 	tester.Frame()
@@ -277,9 +277,11 @@ func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T)
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildCommandDiagnosticsSection(p, CommandDiagnosticsHost{
-			Manager:      mgr,
-			WorkspaceDir: ws,
+		theme.With(p, func() {
+			BuildCommandDiagnosticsSection(CommandDiagnosticsHost{
+				Manager:      mgr,
+				WorkspaceDir: ws,
+			})
 		})
 	}, 900, 1080)
 
@@ -316,7 +318,7 @@ func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T)
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildCommandDiagnosticsSection(p, CommandDiagnosticsHost{
+		BuildCommandDiagnosticsSection(CommandDiagnosticsHost{
 			Manager:          mgr,
 			WorkspaceDirFunc: wsSig.Get,
 			CacheTTL:         2 * time.Second,
@@ -378,8 +380,8 @@ func TestMemoryPageOmitsSummarizeModelSelectorAndPreservesSavedModel(t *testing.
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildMemoryPage(p, st, host)
-		BuildMemoryOverlays(p, st, host)
+		BuildMemoryPage(st, host)
+		BuildMemoryOverlays(st, host)
 	}, 920, 960)
 	tester.Frame()
 
@@ -436,12 +438,14 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-				BuildMemoryPage(p, st, host)
+		theme.With(p, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+					BuildMemoryPage(st, host)
+				})
 			})
+			BuildMemoryOverlays(st, host)
 		})
-		BuildMemoryOverlays(p, st, host)
 	}, 800, 1080)
 	tester.Frame()
 
@@ -511,10 +515,10 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 		c.Root().Style(s.Background(lightP.Shell))
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-				BuildMemoryPage(lightP, st, host)
+				BuildMemoryPage(st, host)
 			})
 		})
-		BuildMemoryOverlays(lightP, st, host)
+		BuildMemoryOverlays(st, host)
 	}, 800, 1080)
 	lightTester.Frame()
 	assertNoReactiveIssues(t, lightTester)
@@ -542,7 +546,7 @@ func TestBuildMemoryPageDisablesAutoSummarizeWhenUnavailable(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
-		BuildMemoryPage(p, st, host)
+		BuildMemoryPage(st, host)
 	}, 720, 900)
 	tester.Frame()
 

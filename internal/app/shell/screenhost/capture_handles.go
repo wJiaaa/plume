@@ -16,7 +16,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (s *Service) buildSelectionEdgeAndHandles(pal theme.Palette, sess *captureSession, resolveSel func() (ui.Rect, ui.Rect), imgB image.Rectangle) {
+func (s *Service) buildSelectionEdgeAndHandles(palReader ui.Reader[theme.Palette], sess *captureSession, resolveSel func() (ui.Rect, ui.Rect), imgB image.Rectangle) {
 	half := edgeGrabPx / 2
 	edgeSpecs := [4]struct {
 		key  string
@@ -71,13 +71,14 @@ func (s *Service) buildSelectionEdgeAndHandles(pal theme.Palette, sess *captureS
 	}
 
 	// 四边手柄先放、四角手柄后放，确保小选区角手柄叠在上层优先命中。
+	accentCol := theme.ColorOf(palReader, func(cur theme.Palette) st.Color { return cur.Accent })
 	order := []SelHandle{HandleN, HandleE, HandleS, HandleW, HandleNW, HandleNE, HandleSE, HandleSW}
 	for _, h := range order {
 		hnd := h
 		var lastWin ui.Point
 		el := ui.Box().Key("shot-h-"+string(hnd)).Style(
 			st.Position(st.Absolute), st.Width(10), st.Height(10), st.Radius(5),
-			st.Background(pal.Accent), st.BorderWidth(2), st.BorderColor(st.RGB(255, 255, 255)),
+			st.Background(accentCol), st.BorderWidth(2), st.BorderColor(st.RGB(255, 255, 255)),
 			st.Shadow(st.BoxShadow{Y: 1, Blur: 3, Color: st.RGBA(0, 0, 0, 0.35)}),
 			st.Cursor(selHandleCursor(hnd)),
 			st.Dynamic(func() st.Attr {

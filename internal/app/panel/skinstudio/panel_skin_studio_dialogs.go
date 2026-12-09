@@ -22,35 +22,44 @@ func (a *view) hasSkinStudioDialog() bool {
 	return a.SkinStudio.DialogOpen || a.hasSkinStudioChildDialog()
 }
 
-func (a *view) buildSkinStudioDialogs(p theme.Palette) {
+func (a *view) buildSkinStudioDialogs() {
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.SaveDialogOpen
 	}, func() {
-		a.buildSkinStudioSaveDialog(p)
+		a.buildSkinStudioSaveDialog()
 	})
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.ImportDialogOpen
 	}, func() {
-		a.buildSkinStudioImportDialog(p)
+		a.buildSkinStudioImportDialog()
 	})
 	ui.Show(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.RemoveConfirm != nil
 	}, func() {
-		a.buildSkinStudioRemoveDialog(p)
+		a.buildSkinStudioRemoveDialog()
 	})
 }
 
-func (a *view) buildSkinStudioSaveDialog(p theme.Palette) {
+func (a *view) buildSkinStudioSaveDialog() {
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	pal := theme.Reader()
+	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
+	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	nameSig := ui.NewSignal(a.SkinStudio.SaveName)
+	firstName := true
 	ui.Watch(func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.SaveName
 	}, func(v, _ string) {
+		if firstName {
+			firstName = false
+			return
+		}
 		if nameSig.Peek() != v {
 			nameSig.Set(v)
 		}
@@ -60,6 +69,10 @@ func (a *view) buildSkinStudioSaveDialog(p theme.Palette) {
 		trimmed := strings.TrimSpace(raw)
 		return trimmed != "" && utf8.RuneCountInString(trimmed) <= 80 && a.SkinStudio.LoadErr == nil
 	}
+	saveDisabled := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return !isValid(nameSig.Get())
+	})
 	closeDialog := func() {
 		a.SkinStudio.SaveDialogOpen = false
 		a.SkinStudio.ActionErr = nil
@@ -73,58 +86,60 @@ func (a *view) buildSkinStudioSaveDialog(p theme.Palette) {
 		}
 	}
 
-	kit.ModalDialog(p, kit.ModalDialogSpec{
+	kit.ModalDialog(kit.ModalDialogSpec{
 		BackdropKey: "skin-save-backdrop",
 		DialogKey:   "skin-save-dialog",
-		Label:       m.SkinStudioSaveTitle(),
+		Label:       msgsFn().SkinStudioSaveTitle(),
 		Width:       420,
 		MinWidth:    320,
 		EstHeight:   250,
 		OnClose:     closeDialog,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
-				ui.Text(m.SkinStudioSaveTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-				ui.Text(m.SkinStudioSaveDetail()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkMuted))
+				ui.Text(func() string { return msgsFn().SkinStudioSaveTitle() }).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(func() string { return msgsFn().SkinStudioSaveDetail() }).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted))
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text(m.SkinStudioNameLabel()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+					ui.Text(func() string { return msgsFn().SkinStudioNameLabel() }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 					inp := ui.TextInputBase(nameSig).
-						Placeholder(m.SkinStudioNamePlaceholder()).
-						OnChange(func() {
-							a.SkinStudio.SaveName = nameSig.Peek()
-						}).
+						Placeholder(msgsFn().SkinStudioNamePlaceholder()).
+						OnChange(func() { a.SkinStudio.SaveName = nameSig.Peek() }).
 						OnSubmit(submit)
 					inp.Key("skin-save-name-input").
 						Style(
-							s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, 10), s.Radius(p.RBtn),
-							s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.Line),
-							s.Focused(s.BorderColor(p.Accent)),
-							s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.CaretColor(p.Ink),
-							s.PlaceholderColor(p.InkFaint),
+							s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, 10), s.BorderWidth(1),
+							s.FontSize(theme.FontControl), s.TextColor(ink), s.CaretColor(ink), s.PlaceholderColor(inkFaint),
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Focused(s.BorderColor(cur.Accent)))
+							}),
 						).
-						Label(m.SkinStudioNameLabel()).Ref(&a.SkinStudio.SaveInputHandle)
+						Label(func() string { return msgsFn().SkinStudioNameLabel() }).
+						Ref(&a.SkinStudio.SaveInputHandle)
 					if a.SkinStudio.SaveFocusPending {
 						a.SkinStudio.SaveFocusPending = false
-						c.Post(func() {
-							if a.SkinStudio.SaveInputHandle.Valid() {
-								a.SkinStudio.SaveInputHandle.Focus()
-							}
-						})
+						inp.AutoFocus()
 					}
-					ui.Text(m.SkinStudioNameHint()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+					ui.Text(func() string { return msgsFn().SkinStudioNameHint() }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
 
-				ui.Dynamic(func() {
+				ui.Show(func() bool {
 					_ = a.Signals.Watch(kit.DomainOverlays)
-					if a.SkinStudio.ActionErr != nil {
-						ui.Text(skinStudioErrorText(m, a.SkinStudio.ActionErr)).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(p.Danger),
-						)
-					}
-					valid := isValid(nameSig.Get())
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-						kit.DialogActionButton("skin-save-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, closeDialog)
-						kit.DialogActionButton("skin-save-submit", m.SkinStudioSaveButton(), kit.DialogTonePrimary, !valid, p, submit)
+					return a.SkinStudio.ActionErr != nil
+				}, func() {
+					ui.Text(func() string {
+						_ = a.Signals.Watch(kit.DomainOverlays)
+						return skinStudioErrorText(msgsFn(), a.SkinStudio.ActionErr)
+					}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+				})
+
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key: "skin-save-cancel", LabelFunc: func() string { return msgsFn().CommonCancel() },
+						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
+					})
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key: "skin-save-submit", LabelFunc: func() string { return msgsFn().SkinStudioSaveButton() },
+						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: saveDisabled.Get, OnClick: submit,
 					})
 				})
 			})
@@ -132,18 +147,46 @@ func (a *view) buildSkinStudioSaveDialog(p theme.Palette) {
 	})
 }
 
-func (a *view) buildSkinStudioImportDialog(p theme.Palette) {
+func (a *view) buildSkinStudioImportDialog() {
 	c := ui.Current()
-	m := locales.In(c.Locale())
+	pal := theme.Reader()
+	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
+	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	srcSig := ui.NewSignal(a.SkinStudio.ImportSource)
+	firstSrc := true
 	ui.Watch(func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.ImportSource
 	}, func(v, _ string) {
+		if firstSrc {
+			firstSrc = false
+			return
+		}
 		if srcSig.Peek() != v {
 			srcSig.Set(v)
 		}
 	})
+
+	type importParseSnap struct {
+		skin     *skinstudio.Skin
+		parseErr string
+		canApply bool
+	}
+	parseMemo := ui.NewMemo(func() importParseSnap {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		src := strings.TrimSpace(srcSig.Get())
+		if src == "" {
+			return importParseSnap{}
+		}
+		sk, err := parseSkinStudioJSON(src)
+		if err != nil {
+			return importParseSnap{parseErr: skinStudioErrorText(msgsFn(), err)}
+		}
+		return importParseSnap{skin: &sk, canApply: a.SkinStudio.LoadErr == nil}
+	})
+	importDisabled := ui.NewMemo(func() bool { return !parseMemo.Get().canApply })
 
 	closeDialog := func() {
 		a.SkinStudio.ImportDialogOpen = false
@@ -162,93 +205,92 @@ func (a *view) buildSkinStudioImportDialog(p theme.Palette) {
 		}
 	}
 
-	kit.ModalDialog(p, kit.ModalDialogSpec{
+	kit.ModalDialog(kit.ModalDialogSpec{
 		BackdropKey: "skin-import-backdrop",
 		DialogKey:   "skin-import-dialog",
-		Label:       m.SkinStudioImportTitle(),
+		Label:       msgsFn().SkinStudioImportTitle(),
 		Width:       520,
 		MinWidth:    340,
 		EstHeight:   460,
 		OnClose:     closeDialog,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
-				ui.Text(m.SkinStudioImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-				ui.Text(m.SkinStudioImportDetail()).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Text(func() string { return msgsFn().SkinStudioImportTitle() }).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(func() string { return msgsFn().SkinStudioImportDetail() }).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(inkMuted))
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text(m.SkinStudioJsonLabel()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+					ui.Text(func() string { return msgsFn().SkinStudioJsonLabel() }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 					area := ui.TextAreaBase(srcSig).
 						Lines(5, 8).
-						Placeholder(m.SkinStudioJsonPlaceholder()).
-						OnChange(func() {
-							a.SkinStudio.ImportSource = srcSig.Peek()
-						})
+						Placeholder(msgsFn().SkinStudioJsonPlaceholder()).
+						OnChange(func() { a.SkinStudio.ImportSource = srcSig.Peek() })
 					area.Key("skin-import-json-input").
 						Style(
-							s.Width(s.Fill), s.Padding(10, 12), s.Radius(p.RBtn),
-							s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.Line),
-							s.Focused(s.BorderColor(p.Accent)),
-							s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.Ink), s.CaretColor(p.Ink),
-							s.PlaceholderColor(p.InkFaint),
+							s.Width(s.Fill), s.Padding(10, 12), s.BorderWidth(1),
+							s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(ink), s.CaretColor(ink), s.PlaceholderColor(inkFaint),
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Focused(s.BorderColor(cur.Accent)))
+							}),
 						).
-						Label(m.SkinStudioJsonLabel()).Ref(&a.SkinStudio.ImportInputHandle)
+						Label(func() string { return msgsFn().SkinStudioJsonLabel() }).
+						Ref(&a.SkinStudio.ImportInputHandle)
 					if a.SkinStudio.ImportFocusPend {
 						a.SkinStudio.ImportFocusPend = false
-						c.Post(func() {
-							if a.SkinStudio.ImportInputHandle.Valid() {
-								a.SkinStudio.ImportInputHandle.Focus()
-							}
-						})
+						area.AutoFocus()
 					}
-					ui.Text(m.SkinStudioJsonHint()).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+					ui.Text(func() string { return msgsFn().SkinStudioJsonHint() }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
 
-				ui.Dynamic(func() {
-					_ = a.Signals.Watch(kit.DomainOverlays)
-					src := strings.TrimSpace(srcSig.Get())
-					var (
-						parsedSkin *skinstudio.Skin
-						parseErr   string
+				ui.Show(func() bool { return parseMemo.Get().parseErr != "" }, func() {
+					ui.Text(func() string { return parseMemo.Get().parseErr }).Style(
+						s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
 					)
-					if src != "" {
-						sk, err := parseSkinStudioJSON(src)
-						if err != nil {
-							parseErr = skinStudioErrorText(m, err)
-						} else {
-							parsedSkin = &sk
-						}
+				})
+				ui.Dynamic(func() {
+					parsedSkin := parseMemo.Get().skin
+					if parsedSkin == nil {
+						return
 					}
-					canImport := parsedSkin != nil && a.SkinStudio.LoadErr == nil
-
-					if parseErr != "" {
-						ui.Text(parseErr).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
-					}
-					if parsedSkin != nil {
-						modeLabel := m.SettingsThemeLight()
+					modeLabel := func() string {
 						if parsedSkin.Base == "dark" {
-							modeLabel = m.SettingsThemeDark()
+							return msgsFn().SettingsThemeDark()
 						}
-						ui.Column().Key("skin-import-preview").Style(
-							s.Width(200), s.Radius(p.RCard), s.BorderWidth(1), s.BorderColor(p.Line),
-							s.Background(p.Card), s.Overflow(s.Clip),
+						return msgsFn().SettingsThemeLight()
+					}
+					ui.Column().Key("skin-import-preview").Style(
+						s.Width(200), s.BorderWidth(1), s.Overflow(s.Clip),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.Line), s.Background(cur.Card))
+						}),
+					).Children(func() {
+						buildSkinThumb("skin-import-thumb", *parsedSkin, skinStudioThumbHeight)
+						ui.Row().Style(
+							s.Width(s.Fill), s.MinHeight(skinStudioNameHeight), s.Padding(6, 10),
+							s.Align(s.Center), s.Gap(6),
 						).Children(func() {
-							buildSkinThumb("skin-import-thumb", *parsedSkin, skinStudioThumbHeight)
-							ui.Row().Style(
-								s.Width(s.Fill), s.MinHeight(skinStudioNameHeight), s.Padding(6, 10),
-								s.Align(s.Center), s.Gap(6),
-							).Children(func() {
-								ui.Text(parsedSkin.Name).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-								ui.Text(modeLabel).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
-							})
+							ui.Text(parsedSkin.Name).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							ui.Text(modeLabel).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 						})
-					}
-					if a.SkinStudio.ActionErr != nil {
-						ui.Text(skinStudioErrorText(m, a.SkinStudio.ActionErr)).Style(s.FontSize(theme.FontCaption), s.TextColor(p.Danger))
-					}
+					})
+				})
+				ui.Show(func() bool {
+					_ = a.Signals.Watch(kit.DomainOverlays)
+					return a.SkinStudio.ActionErr != nil
+				}, func() {
+					ui.Text(func() string {
+						_ = a.Signals.Watch(kit.DomainOverlays)
+						return skinStudioErrorText(msgsFn(), a.SkinStudio.ActionErr)
+					}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+				})
 
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-						kit.DialogActionButton("skin-import-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, closeDialog)
-						kit.DialogActionButton("skin-import-submit", m.SkinStudioImportApply(), kit.DialogTonePrimary, !canImport, p, submit)
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key: "skin-import-cancel", LabelFunc: func() string { return msgsFn().CommonCancel() },
+						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
+					})
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key: "skin-import-submit", LabelFunc: func() string { return msgsFn().SkinStudioImportApply() },
+						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: importDisabled.Get, OnClick: submit,
 					})
 				})
 			})
@@ -256,7 +298,7 @@ func (a *view) buildSkinStudioImportDialog(p theme.Palette) {
 	})
 }
 
-func (a *view) buildSkinStudioRemoveDialog(p theme.Palette) {
+func (a *view) buildSkinStudioRemoveDialog() {
 	target := a.SkinStudio.RemoveConfirm
 	if target == nil {
 		return
@@ -268,7 +310,7 @@ func (a *view) buildSkinStudioRemoveDialog(p theme.Palette) {
 		detail = m.SkinStudioRemoveActiveDetail()
 	}
 	id := target.ID
-	kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey:  "skin-remove-backdrop",
 		DialogKey:    "skin-remove-dialog",
 		Label:        m.SkinStudioRemoveTitle(name),

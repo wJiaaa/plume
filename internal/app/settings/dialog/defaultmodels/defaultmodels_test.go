@@ -73,9 +73,9 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			BuildPage(p, m, st, host)
+			BuildPage(m, st, host)
 		})
-		BuildOverlays(p, m, st, host)
+		BuildOverlays(m, st, host)
 	}, 760, 760)
 	tester.Frame()
 
@@ -209,8 +209,10 @@ func TestDefaultModelsEmptyStatesAndEnglishLocale(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			BuildPage(p, m, st, host)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+				BuildPage(m, st, host)
+			})
 		})
 	}, 760, 720)
 	tester.SetLocale("en")
@@ -256,9 +258,9 @@ func TestDefaultModelsUnmountRemountAndSyncHost(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Show(mounted.Get, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-				BuildPage(p, m, st, curHost)
+				BuildPage(m, st, curHost)
 			})
-			BuildOverlays(p, m, st, curHost)
+			BuildOverlays(m, st, curHost)
 		})
 	}, 760, 760)
 	tester.Frame()

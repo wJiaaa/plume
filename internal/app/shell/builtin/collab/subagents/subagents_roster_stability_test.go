@@ -46,8 +46,9 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 
 	// 1. 验证主输入框上方 AgentsBar 名单浮层在 20 次高频 revSig 刷新下零重建、零跳动
 	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(20)).Children(func() {
-			h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+			h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir,
 			})
 		})
@@ -97,8 +98,9 @@ func TestUI02RosterPopoversStayStableUnderHighFreqUpdatesAndNoTruncate(t *testin
 	// 2. 验证右侧子 Agent 面板顶部下拉名单在 20 次高频 revSig 刷新下同样零重建、零跳动
 	hdrKey := "subagents-hdr-7-parent-1"
 	ttPanel := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			h.plugin.BuildPanelBody(pal, m, stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(m, stateplugins.PanelBodyReq{
 				TabID: 7, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600, Shown: true,
 			})
 		})
@@ -164,7 +166,7 @@ func TestUI05AndUI07NarrowHeaderSubtitleNoOverlapAndActiveOnlyPileCount(t *testi
 	m := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			h.plugin.BuildPanelBody(pal, m, stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(m, stateplugins.PanelBodyReq{
 				TabID: 9, Kind: domain.PanelKind, SessionID: "parent-ui07", CWD: h.wsDir, PanelW: 320, PanelH: 520, Shown: true,
 			})
 		})
@@ -254,7 +256,7 @@ func TestUI08TaskBriefTrueAlphaFadeAndMultiGeneralDistinctAvatars(t *testing.T) 
 	msg := bundleFor(m)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(320), s.Padding(8), s.Background(pal.Shell)).Children(func() {
-			h.plugin.buildTaskBrief(pal, msg, "ui08-brief", longBody)
+			h.plugin.buildTaskBrief(msg, "ui08-brief", longBody)
 		})
 	}, 360, 420)
 	tt.SetLocale("zh-Hans")

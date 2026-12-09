@@ -82,7 +82,7 @@ func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) 
 		c = ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildTranscript(a, &Host{}, sv, p)
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 420)
 	tt.SetLocale("zh-Hans")
@@ -185,7 +185,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 		c = ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildTranscript(a, &Host{}, sv, p)
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 360)
 	tt.SetLocale("zh-Hans")
@@ -291,7 +291,7 @@ func TestStreamReplyRemountWithPendingPaceNeverFlashesZero(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-			BuildTranscriptFor(a, &Host{}, sv, cp, p)
+			BuildTranscriptFor(a, &Host{}, sv, cp)
 		})
 	}, 640, 220)
 	tt.Frame()

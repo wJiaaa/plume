@@ -179,14 +179,13 @@ var (
 
 // DrawActionSpinner 对齐原版 Plume ActionSpinner：0.18 淡圆轨 + 110° 亮弧 1100ms 匀速旋转；
 // reduced 时隐藏亮弧并把轨道提亮到 0.5。GPU 走纯 SDF 着色器，软件后端走原生矢量描边。
-func DrawActionSpinner(size float32, col s.Color, reduced bool) {
+func DrawActionSpinner[C ColorValue](size float32, colVal C, reduced bool) {
+	readCol, _, _ := colorValueReader(colVal)
 	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
-	var values *shader.Values
-	if !reduced {
-		values = spinnerRingShader.NewValues()
-	}
+	theme.RepaintOnTheme(box)
+	values := spinnerRingShader.NewValues()
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		paintActionSpinner(painter, r, col, reduced, values)
+		paintActionSpinner(painter, r, ui.Untrack(readCol), reduced || theme.Peek().Reduced, values)
 	})
 }
 
@@ -342,7 +341,7 @@ func ApplyUserBubbleArrive(tracker *UserBubbleArriveTracker, row ui.Element, msg
 			}
 		}
 	}
-	if reduced || freshMount || time.Since(sentAt) >= userBubbleSentWindow {
+	if reduced || theme.Peek().Reduced || freshMount || time.Since(sentAt) >= userBubbleSentWindow {
 		tracker.items[msgID] = &userBubbleArriveState{sentAt: sentAt, done: true}
 		return
 	}
@@ -372,7 +371,7 @@ func ApplyUserBubbleArrive(tracker *UserBubbleArriveTracker, row ui.Element, msg
 
 // AnimateArrivalFade 让新出现在实时消息流里的元素按 dur 轻柔淡入；减少动态效果时直接到位。
 func AnimateArrivalFade(el ui.Element, dur time.Duration, ease ui.Easing, reduced bool) {
-	if reduced {
+	if reduced || theme.Peek().Reduced {
 		return
 	}
 	if dur <= 0 {

@@ -84,7 +84,7 @@ func TestPluginConnectorToggleVarsAndMagpieRemainsLocked(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, 980, 900)
 	tester.Frame()
 
@@ -207,7 +207,7 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubPage(p, hub, host)
+		BuildHubPage(hub, host)
 	}, 980, 960)
 	tester.Frame()
 

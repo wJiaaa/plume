@@ -44,6 +44,38 @@ type CmdKEntry struct {
 	Run      func()
 }
 
+type cmdKViewSnap struct {
+	entries []CmdKEntry
+	keys    []string
+	byKey   map[string]int
+}
+
+func (s cmdKViewSnap) lookup(key string) (CmdKEntry, int, bool) {
+	idx, ok := s.byKey[key]
+	if !ok || idx < 0 || idx >= len(s.entries) {
+		return CmdKEntry{}, -1, false
+	}
+	return s.entries[idx], idx, true
+}
+
+func (a *view) buildCmdKSnap(m locales.Messages, query string) cmdKViewSnap {
+	entries := a.cmdKEntries(m, query)
+	keys := make([]string, len(entries))
+	byKey := make(map[string]int, len(entries))
+	for i, e := range entries {
+		k := e.ID
+		if k == "" {
+			k = fmt.Sprintf("idx-%d", i)
+		}
+		if _, dup := byKey[k]; dup {
+			k = fmt.Sprintf("%s#%d", k, i)
+		}
+		keys[i] = k
+		byKey[k] = i
+	}
+	return cmdKViewSnap{entries: entries, keys: keys, byKey: byKey}
+}
+
 func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	q := strings.ToLower(strings.TrimSpace(query))
 	match := func(parts ...string) bool {

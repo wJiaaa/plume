@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"plume/internal/ui/tokens/theme"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -20,7 +21,6 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
@@ -59,12 +59,12 @@ func (p *stubAvailabilityPlugin) Deactivate(context.Context) error        { retu
 func (p *stubAvailabilityPlugin) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return p.specs
 }
-func (p *stubAvailabilityPlugin) BuildPanelBody(pal theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *stubAvailabilityPlugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	ui.Column().Key(fmt.Sprintf("avail-body-%d", req.TabID)).Style(
 		s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
 		ui.Text(fmt.Sprintf("body:%s:%d:shown=%v", req.Kind, req.TabID, req.Shown)).Style(
-			s.FontSize(13), s.TextColor(pal.Ink),
+			s.FontSize(13), s.TextColor(theme.Peek().Ink),
 		)
 	})
 }
@@ -82,10 +82,10 @@ func (p *stubAvailabilityPlugin) InterceptClosePanelTab(tabID int, _ string, con
 	p.confirmFn = confirmClose
 	return true
 }
-func (p *stubAvailabilityPlugin) BuildPanelTabOverlay(pal theme.Palette, _ locales.Messages) {
+func (p *stubAvailabilityPlugin) BuildPanelTabOverlay(_ locales.Messages) {
 	if p.interceptedTabID != 0 {
 		p.overlayRendered++
-		ui.Text("confirm-overlay-visible").Style(s.FontSize(12), s.TextColor(pal.Ink))
+		ui.Text("confirm-overlay-visible").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
 	}
 }
 
@@ -147,11 +147,12 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 1.0)
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(a, h, p, 420, 1, 0, true, false, 10)
+				BuildPanel(a, h, 420, 1, 0, true, false, 10)
 			})
-			BuildDiagnosticsOverlays(a, h, p)
+			BuildDiagnosticsOverlays(a, h)
 		})
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")

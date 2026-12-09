@@ -11,12 +11,14 @@ import (
 
 // SplitPaneToggle 绘制 28×28 分栏开关图标按钮：
 // rightSide=false 时填充左侧格（侧边栏），rightSide=true 时填充右侧格（右侧面板）。
-func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](p theme.Palette, key string, label, tip L, open V, rightSide, reduced bool, onClick func()) ui.Element {
+func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide, reduced bool, onClick func()) ui.Element {
 	if sTip, ok := any(tip).(string); ok && sTip == "" {
 		tip = label
 	}
+	palReader := theme.Reader()
+	themeReduced := theme.ReducedOf(palReader)
+	reducedFn := func() bool { return reduced || themeReduced() }
 	isOpen, staticOpen, isStatic := boolValueReader(open)
-	effReduced := reduced || p.Reduced
 
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
@@ -36,7 +38,7 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](p theme.Palette, key stri
 		}, ui.Animation{
 			Duration: motion.DurationSmall,
 			Ease:     motion.EaseInOut,
-		}, func() bool { return effReduced })
+		}, reducedFn)
 	}
 
 	dividerShift := theme.AnimateToOrJump(func() float32 {
@@ -54,26 +56,29 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](p theme.Palette, key stri
 	}, ui.Animation{
 		Duration: motion.DurationSmall,
 		Ease:     motion.EaseOut,
-	}, func() bool { return effReduced })
+	}, reducedFn)
 
 	attrs := []s.Attr{
 		s.Width(theme.HeightMD), s.Height(theme.HeightMD),
-		s.Radius(p.RBtn),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
 		s.Background(s.Transparent),
-		s.Hover(s.Background(p.CardHover)),
-	}
-	if effReduced {
-		attrs = append(attrs,
-			s.Pressed(s.Background(p.Elevated)),
-			theme.HoverAttr(p.Animating),
-		)
-	} else {
-		attrs = append(attrs,
-			s.Pressed(s.Background(p.Elevated), s.Scale(theme.PressScaleDown)),
-			theme.HoverWithAttr(motion.ButtonTransitionSpec(), p.Animating),
-		)
+		theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
+			parts := make([]s.Attr, 0, 4)
+			parts = append(parts, s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)))
+			if reduced || cur.Reduced {
+				parts = append(parts,
+					s.Pressed(s.Background(cur.Elevated)),
+					theme.HoverAttr(cur.Animating),
+				)
+			} else {
+				parts = append(parts,
+					s.Pressed(s.Background(cur.Elevated), s.Scale(theme.PressScaleDown)),
+					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
+				)
+			}
+			return s.Of(parts...)
+		}),
 	}
 
 	toggle := ui.ButtonBase().Key(key).Style(attrs...).Label(label).Expanded(open)
@@ -89,11 +94,13 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](p theme.Palette, key stri
 		}
 		toggle.Repaint()
 	})
+	theme.RepaintOn(toggle, palReader)
 
-	toggle.Draw(func(painter *ui.Painter, r ui.Rect) {
-		iconColor := p.Icon
+	toggle.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		cur := palReader.Peek()
+		iconColor := cur.Icon
 		if pressed.Peek() || hovered.Peek() {
-			iconColor = p.Ink
+			iconColor = cur.Ink
 		}
 		fa := staticFillAlpha
 		if fillAlpha != nil {
@@ -102,8 +109,8 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](p theme.Palette, key stri
 		shift := dividerShift.Peek()
 
 		iconWidth, iconHeight := float32(15), float32(12.5)
-		iconX := r.X + (r.W-iconWidth)/2
-		iconY := r.Y + (r.H-iconHeight)/2
+		iconX := rect.X + (rect.W-iconWidth)/2
+		iconY := rect.Y + (rect.H-iconHeight)/2
 		if rightSide {
 			splitX := iconX + iconWidth - 5.4 + shift
 			fillW := iconX + iconWidth - splitX - 0.8

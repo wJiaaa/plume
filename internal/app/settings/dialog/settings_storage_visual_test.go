@@ -123,7 +123,7 @@ func TestStorageSettingsVisualSnapshots(t *testing.T) {
 		host := newNarrowSettingsHost()
 		tester := ui.NewTesterWith(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildSettingsOverlay(app, host, p)
+			BuildSettingsOverlay(app, host)
 		}, float32(w), float32(h), ui.TesterOptions{Now: now})
 		tester.SetDark(dark)
 		tester.SetLocale("zh-Hans")

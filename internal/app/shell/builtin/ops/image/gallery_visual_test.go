@@ -18,7 +18,6 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/ui/tokens/theme"
 )
 
 func makeGradientPNG(t *testing.T, w, h int, c1, c2 color.NRGBA) ([]byte, *ui.Bitmap) {
@@ -156,8 +155,7 @@ func TestGalleryVisualRenderParity(t *testing.T) {
 	winW, winH := float32(1100), float32(720)
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
-			plg.BuildRailPage(pal, m, galleryRailPageID, winW, winH)
+			plg.BuildRailPage(m, galleryRailPageID, winW, winH)
 		})
 	}, winW, winH)
 

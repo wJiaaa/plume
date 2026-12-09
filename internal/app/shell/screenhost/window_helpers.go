@@ -21,7 +21,6 @@ func (a mygoWindowAdapter) Close()                    { a.w.Close() }
 func (a mygoWindowAdapter) Focus()                    { a.w.Focus() }
 func (a mygoWindowAdapter) Show()                     { a.w.Show() }
 func (a mygoWindowAdapter) ShowInactive()             { a.w.ShowInactive() }
-func (a mygoWindowAdapter) Invalidate()               { a.w.Invalidate() }
 func (a mygoWindowAdapter) Bounds() mygo.Rectangle    { return a.w.Bounds() }
 func (a mygoWindowAdapter) OnClosed(fn func()) func() { return a.w.OnClosed(fn) }
 func (a mygoWindowAdapter) OnReadyToShow(fn func()) func() {

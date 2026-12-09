@@ -10,7 +10,7 @@ import (
 )
 
 // BuildOverlays 挂载项目脚本设置页的全部响应式下拉浮层与模态确认弹窗。
-func BuildOverlays(p theme.Palette, st *statediag.ScriptsSettingsState, host Host) {
+func BuildOverlays(st *statediag.ScriptsSettingsState, host Host) {
 	if st == nil {
 		return
 	}
@@ -19,25 +19,25 @@ func BuildOverlays(p theme.Palette, st *statediag.ScriptsSettingsState, host Hos
 	ic := host.Icons.Resolve()
 
 	ui.Show(sig.scopeMenuSig, func() {
-		buildScopePopover(p, st, host, lbl, ic)
+		buildScopePopover(st, host, lbl, ic)
 	})
 	ui.Show(sig.editorOpenSig, func() {
 		ui.DynamicOn(sig.editorRev.Get, func(uint64) {
-			buildScriptEditorDialog(p, st, sig, host, lbl, ic)
+			buildScriptEditorDialog(st, sig, host, lbl, ic)
 		})
 	})
 	ui.Show(sig.resetOpenSig, func() {
-		buildResetConfirmDialog(p, st, host, lbl, ic)
+		buildResetConfirmDialog(st, host, lbl, ic)
 	})
 	ui.Show(sig.deleteOpenSig, func() {
 		ui.DynamicOn(sig.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(p, st, host, lbl, ic)
+			buildDeleteConfirmDialog(st, host, lbl, ic)
 		})
 	})
 }
 
-func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
-	overlay.Popover(p, overlay.PopoverSpec{
+func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "scripts-scope-popover",
 		Anchor:    st.ScopeAnchor,
 		Placement: overlay.PlacementBottom,
@@ -51,7 +51,7 @@ func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host
 			setScopeMenuOpen(st, false)
 		},
 		Body: func(ui.Element) {
-			overlay.MenuItem(p, overlay.MenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      "scripts-scope-global",
 				Title:    lbl.GlobalDefaults,
 				Label:    lbl.ScopeLabel + " · " + lbl.GlobalDefaults,
@@ -64,11 +64,11 @@ func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host
 				},
 			})
 			if len(host.Projects) > 0 {
-				overlay.MenuSeparator(p)
-				overlay.MenuSection(p, "scripts-scope-projects-head", lbl.ProjectsGroup, theme.Space4)
+				overlay.MenuSeparator()
+				overlay.MenuSection("scripts-scope-projects-head", lbl.ProjectsGroup, theme.Space4)
 				for _, raw := range host.Projects {
 					pr := raw
-					overlay.MenuItem(p, overlay.MenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      "scripts-scope-proj-" + pr.ID,
 						Title:    pr.Name,
 						Label:    lbl.ScopeLabel + " · " + pr.Name,
@@ -86,16 +86,17 @@ func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host
 	})
 }
 
-func buildResetConfirmDialog(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
 	proj := selectedProject(st, host.Projects)
 	if proj == nil {
 		return
 	}
-	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+	r := theme.Reader()
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "scripts-reset-backdrop",
 		DialogKey:    "scripts-reset-confirm",
 		Icon:         ic.Reset,
-		IconColor:    p.Warning,
+		IconColor:    r.Peek().Warning,
 		Title:        lbl.ResetConfirmTitle(proj.Name),
 		Detail:       lbl.ResetConfirmDetail,
 		CancelKey:    "scripts-reset-cancel",
@@ -112,16 +113,17 @@ func buildResetConfirmDialog(p theme.Palette, st *statediag.ScriptsSettingsState
 	})
 }
 
-func buildDeleteConfirmDialog(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildDeleteConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
 	}
-	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+	r := theme.Reader()
+	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "scripts-del-backdrop",
 		DialogKey:    "scripts-del-confirm",
 		Icon:         ic.Delete,
-		IconColor:    p.Danger,
+		IconColor:    r.Peek().Danger,
 		Title:        lbl.DeleteConfirmTitle(target.Name),
 		Detail:       lbl.DeleteConfirmDetail,
 		CancelKey:    "scripts-del-cancel",

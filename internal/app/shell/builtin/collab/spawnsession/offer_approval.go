@@ -13,7 +13,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/spawnsession"
-	"plume/internal/ui/tokens/theme"
 )
 
 // OnOfferPending 将挂起的另开会话询问推入宿主统一审批队列，并触发后台桌面通知。
@@ -132,7 +131,7 @@ func (p *Plugin) MatchRequestCard(req stateplugins.RequestCardReq) bool {
 }
 
 // BuildRequestCard 在宿主统一审批队列位置渲染磨砂 OfferCard，携带 +N 排队计数与倒计时。
-func (p *Plugin) BuildRequestCard(pal theme.Palette, req stateplugins.RequestCardReq) bool {
+func (p *Plugin) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	if !p.enabled.Load() {
 		return false
 	}
@@ -148,7 +147,7 @@ func (p *Plugin) BuildRequestCard(pal theme.Palette, req stateplugins.RequestCar
 		extra := req.ExtraCount
 		readExtra = func() int { return extra }
 	}
-	p.buildOfferCard(pal, locales.In(currentUILocale()), req.PaneID, offer, readExtra)
+	p.buildOfferCard(locales.Messages{}, req.PaneID, offer, readExtra)
 	return true
 }
 

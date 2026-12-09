@@ -81,7 +81,7 @@ func computeBubbleMetrics(doc *Document, cfg ToolbarConfig) bubbleMetrics {
 	}
 }
 
-func buildPropertiesBubble(key string, doc *Document, p theme.Palette, cfg ToolbarConfig) {
+func buildPropertiesBubble(key string, doc *Document, pal ui.Reader[theme.Palette], cfg ToolbarConfig) {
 	metrics := ui.NewMemo(func() bubbleMetrics {
 		return computeBubbleMetrics(doc, cfg)
 	})
@@ -159,7 +159,7 @@ func buildPropertiesBubble(key string, doc *Document, p theme.Palette, cfg Toolb
 					Label(sizeNames[i]).Tooltip(sizeNames[i]).
 					Style(
 						bubbleWeightBaseStyle,
-						theme.HoverAttr(p.Animating),
+						theme.HoverOf(pal),
 						s.Dynamic(func() s.Attr {
 							if isSelected() {
 								return bubbleWeightActiveStyle

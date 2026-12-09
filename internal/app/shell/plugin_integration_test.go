@@ -205,8 +205,8 @@ type shellStubPlugin struct {
 func (p *shellStubPlugin) Manifest() stateplugins.BuiltinManifest  { return p.manifest }
 func (p *shellStubPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (p *shellStubPlugin) Deactivate(context.Context) error        { return nil }
-func (p *shellStubPlugin) BuildSettingsBody(pal theme.Palette, _ locales.Messages) {
-	ui.Text("壳层插件专属配置内容").Key("shell-stub-plugin-cfg").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
+func (p *shellStubPlugin) BuildSettingsBody(_ locales.Messages) {
+	ui.Text("壳层插件专属配置内容").Key("shell-stub-plugin-cfg").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 }
 func (p *shellStubPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	p.mu.Lock()

@@ -28,7 +28,7 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c = ui.Current()
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
 		})
 	}, 720, 300)
 	const label = "搜索 4 次，查看 8 个文件"
