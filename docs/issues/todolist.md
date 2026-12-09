@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-09 20:10`  
-> **最新基线**：`HEAD=f3c9e434` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 17 项缺陷与 5 项产品需求均已完成修复、逐帧动效审计与全量门禁终验）  
+> **最后更新时间**：`2026-12-10 00:15`  
+> **最新基线**：`HEAD=3f04e5fb` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 18 项缺陷与 5 项产品需求均已完成修复、验收与全量门禁终验）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **17 项已核实任务**（`P0 × 10` / `P1 × 5` / `P2 × 2`）—— **17 项已全部修复并验收通过**（`#001`–`#017`，批次 6 收口 `#015` 内置浏览器双 AB-BA 主线程死锁、`#016` 子智能体灵动岛迁入对话流尾区原地共享头弹簧展开及四大家族联动、`#017` 全站 3 处常驻模态窗关闭退场毛玻璃唤醒与平滑曲线）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **18 项已核实任务**（`P0 × 11` / `P1 × 5` / `P2 × 2`）—— **18 项已全部修复并验收通过**（`#001`–`#018`，批次 7 收口 `#018` Windows 10 高并发 `PanelTrace` `O(N^2)` 卡顿、隐藏态 WebView2 截图死锁与 `grep`/`glob` 子进程风暴）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -28,6 +28,7 @@
 | `#015` | `2026-12-09 17:04` | **P0** | `[x] 已修复` | `c9d22b97` | 内置浏览器 `browser_open` 建页与右侧面板重绘触发 macOS 主线程 AB-BA 死锁致整应用永久卡死 | 已核实并验收 PASS（解锁再读 + 原子 `IsLoading` + 异步懒重载，5 轮 `-race` 与真机 5 标签并发 0 死锁） | [015-20261209-1704-browser-open-main-thread-deadlock-hang.md](2026-12-09/015-20261209-1704-browser-open-main-thread-deadlock-hang.md) |
 | `#016` | `2026-12-09 16:55` | **P0** | `[x] 已修复` | `9c642177` / `f3c9e434` | 子智能体运行胶囊落点错误、数据刷新 0 帧瞬移左上角与展开/取消惨白空壳硬切 | 已核实并验收 PASS（迁入对话流尾区 `ItemAgentStatus` + 文档流原地单容器弹簧，22 帧展开/收起 Header 0.000px 位移、0 空壳 0 瞬移 + 四大家族联动） | [016-20261209-1655-agent-status-island-placement-teleport-and-morph.md](2026-12-09/016-20261209-1655-agent-status-island-placement-teleport-and-morph.md) |
 | `#017` | `2026-12-09 16:56` | **P1** | `[x] 已修复` | `b5e0ef24` | 主设置弹窗及全站 3 处常驻模态窗关闭退场毛玻璃/遮罩死锁与末帧断崖硬切 | 已核实并验收 PASS（`BindDialogBackdropRepaint` 接入 3 处常驻模态窗 + 退场曲线对齐，16ms×18 帧平滑退场末帧 0.7–1.1%、收敛 0 残雾） | [017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md](2026-12-09/017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md) |
+| `#018` | `2026-12-10 00:12` | **P0** | `[x] 已修复` | `3f04e5fb` | Windows 10 十会话高并发切会话卡顿、`PanelTrace` `O(N^2)` 冻屏与隐藏态 WebView2 截图死锁 | 已核实并验收 PASS（5 期治理：按会话版本 + `ui.Memo` 索引 + 截图超时门控 + 纯 Go `.gitignore` + 去 60FPS `guardLoop`；10/10 完结、切会话 `p50 -55%` / `max -69%`、单帧分配 -99.7%） | [018-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md](2026-12-10/018-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md) |
 
 ---
 
@@ -189,6 +190,14 @@
   - [x] 在 `internal/ui/tokens/theme/dialog_backdrop.go` 与 `scale_fade.go` 封装 `BindDialogBackdropRepaint` 并一次性接入 `Settings` / `Cmd+K` / `SkinStudio` 全部 3 处常驻模态窗，同时补齐退场首帧起点对齐与柔和收敛曲线。
   - [x] 补齐 3 处模态窗先红后绿回归测试；2x 逐帧审计（16ms×18 帧，浅/深双主题）实测设置遮罩 `1.000→0.797→0.608→0.437→0.301→0.197→0.125→0.064→0.027→0.008→0`、卡片同步 `1.000→0.896→...→0.010→0`，`Cmd+K` 与皮肤工坊同曲线平滑衰减，0 连续多帧死锁、末帧 0.7–1.1%（远低于 15%）、真机收敛后 0 残雾。
 
+### `#018` Windows 10 十会话高并发切会话卡顿、`PanelTrace` `O(N^2)` 冻屏与隐藏态 WebView2 截图死锁（`2026-12-10 00:12`｜P0｜`[x] 已修复`）
+- **详情文档**：[018-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md](2026-12-10/018-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md)
+- **核心现象**：Windows 10 4C/4T 真机 10 会话 + 9 子智能体 + 7 WebView2 标签并发压测下切会话延迟 `p50 614.7ms / max 3,301.8ms`，1 个浏览器会话末次截图永久挂起（60s 排空超时并锁死 7 渲染器 LRU 回收），峰值并发子进程 32 个；受控 A/B 隔离实证 0 浏览器仅开 `trace` 面板单帧即达 `5,836.7ms`（`337.6MB / 2.4M` 分配 / `10` 次 GC / 滚轮 `11.6s` 冻屏），而 4 浏览器无 `trace` 切会话仅 `p50 22.1ms`，隐藏/`0×0` 页截图挂起 `14.9–24.9s`。
+- **关键定位**：① `internal/app/panel/frame/panel_diagnostics.go` + `diagnostics/{signals,trace_host,trace_timeline,trace_detail}.go` + `internal/core/agent/runtime/diagnostics/store.go`（跨会话全局诊断版本号扇出 + 无 `ui.Memo` 索引的 `O(N^2)` 渲染与重复脱敏反序列化）；② `internal/app/shell/builtin/web/{browser,preview}/*`（WebView2 隐藏/`0×0` 态调用 `CapturePreview` 无可见性门控与超时看门狗）；③ `internal/core/agent/tools/{runtime/grep_helper,tool_grep,tool_glob}.go`（逐目录派生 `git check-ignore` 子进程风暴）+ `internal/app/sidebar/sessions/sidebar_session_card.go`（悬停卡 60 FPS `guardLoop`）。
+- **修复与验收（`3f04e5fb`）**：
+  - [x] 完成全部 5 期修复：`diagnostics.Store` 按会话版本号 + WAL 只读句柄与脱敏去重缓存、`PanelTrace` `ui.Memo` 索引快照与 `O(1)` 邻接定位、共享 `web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 匹配消除 `grep`/`glob` 子进程风暴、移除侧栏悬停卡 60 FPS `guardLoop`。
+  - [x] 改动子包 `-race -count=3`、`make check-fast`、`make check-sdk` 与全量 `make test` 全绿；Windows 10 4C/4T 真机同口径复测实现 `10/10 + 9/9` 全部干净完结（`drain 60s→7s`）、切会话 `p50 614.7→275.8ms (-55%)` / `max 3,301.8→1,015.9ms (-69%)`、`trace` 最差单帧 `5,836.7→275.5ms`（分配 `337.6→1.1MB`、`0` GC）、隐藏/`0×0` 截图 `14.9–24.9s → 2.01s` 可操作快失败、峰值子进程 `32→13 (-59%)`、冷却期 LRU 正常释放且整套内存 `-56MB`。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -213,3 +222,4 @@
 | **批次 4（P2 专项打磨）** | **`#007`** | `056ae4cd` | 补齐 `RowStyle`/`Box` `s.Width(s.Fill)` 与 `style.Basis(0)` 短路 75% 冗余 CoreText 扫描，调优 `>=48KB` 文档 `Overscan(3)` 与 `WrapCode=false`，真机 150KB 冷启动 180 帧超帧 `3→0`、`max -48.2%`、ICU 样本 `-61.5%` |
 | **批次 5（全部已完成并验收 PASS：交互动效收敛、流式滚动根治、多智能体升级与毛玻璃边缘虚化恢复）** | **`#009`–`#014`**（协同需求 `#001`–`#003`） | `6a726eb9` / `f53a950c` / `db1db716` / `117f7997` / `daa22a1d` / `9c922a5f` / `8ed9022f` / `ac407d5a` | `#009`–`#014` 与需求 `#001`–`#003` 全部合入 `8ed9022f` 并 100% 通过全量 `make check`（56s）、`make check-sdk`（38s）、改动包 `-race`、严格 120FPS 基准（`avg 0.15ms / 0.14ms / 0.93ms`）、真机默认毛玻璃并发 4 路 Metal `sample`（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）及浅/深双主题 × 毛玻璃开/关 4 组合实机 E2E 终验 |
 | **批次 6（已完成并验收 PASS：死锁根治、弹窗退场恢复与 Arc 精细复刻打磨）** | **`#015` + `#016` + `#017`**（协同需求 `#004` + `#005`） | `b5e0ef24` / `96280f34` / `d275553c` / `9c642177` / `c9d22b97` / `f3c9e434` | 全部 5 路 commit + `#005↔#016` 四大家族 `Variant` 联动合入 `f3c9e434`：`make check`、`make check-sdk`、浏览器 `-race -count=5` 与批次 6 全部 24 包 `-race` 全绿；严格 120FPS 基准 `avg 0.14ms / 0.16ms / 0.86ms`（`previewDrift=0.0px`）；高帧率 16ms 逐帧动效审计与真机后台 Metal `sample`（`waitLast=0` / `syncAtlas=0`）全部 **PASS** |
+| **批次 7（已完成并验收 PASS：Windows 10 高并发卡顿与隐藏态截图死锁全量治理）** | **`#018`** | `3f04e5fb` | 5 期治理一次性落地：`PanelTrace` 按会话版本与 `ui.Memo` 索引快照、`diagnostics.Store` 脱敏缓存与只读 WAL、`web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 零子进程遍历与去 60 FPS `guardLoop`；改动包 `-race -count=3`、`make check-fast`、`make check-sdk`、`make test` 全绿，Windows 10 4C/4T 十会话全量与 A/B 真机前后对照 **PASS** |
