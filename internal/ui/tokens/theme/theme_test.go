@@ -381,26 +381,27 @@ func TestDialogMotionTrackDefersStartPastSlowOpenFrame(t *testing.T) {
 	tr.Sync(t0, false, false)
 
 	if p, moving, _ := tr.Sync(t0, true, false); p != 0 || !moving {
-		t.Fatalf("打开帧应停在 0 并处于入场中: p=%v moving=%v", p, moving)
+		t.Fatalf("打开瞬态应停在 0 并处于入场中: p=%v moving=%v", p, moving)
 	}
-	if p, moving, _ := tr.Sample(t0); p != 0 || !moving {
-		t.Fatalf("打开帧内的绘制采样应仍为 0: p=%v moving=%v", p, moving)
+	if p, moving, _, pending := tr.Status(t0); p != 0 || !moving || !pending {
+		t.Fatalf("首帧绘制前 Status 应保持 pending 且不修改起点: p=%v moving=%v pending=%v", p, moving, pending)
 	}
 	firstVisible := t0.Add(40 * time.Millisecond)
-	if p, moving, rem := tr.Sample(firstVisible); p != 0 || !moving || rem != DialogEnterDuration {
-		t.Fatalf("耗时 40ms 的打开帧之后，首个可见帧应从 0 起步并剩余完整入场时长: p=%v moving=%v rem=%v", p, moving, rem)
+	pFirst, moving, rem := tr.Sample(firstVisible)
+	if pFirst <= 0.04 || pFirst >= 0.18 || !moving || rem != DialogEnterDuration-dialogEnterFirstFrameLead {
+		t.Fatalf("耗时 40ms 的打开帧之后，首个可见帧应柔和起步并保留完整剩余入场时长: p=%v moving=%v rem=%v", pFirst, moving, rem)
 	}
-	if p, _, _ := tr.Sample(firstVisible.Add(16 * time.Millisecond)); p <= 0 || p >= 0.4 {
-		t.Fatalf("起步后 16ms 应处于入场前段: p=%v", p)
+	if pNext, _, _ := tr.Sample(firstVisible.Add(16 * time.Millisecond)); pNext <= pFirst || pNext >= 0.45 {
+		t.Fatalf("起步后 16ms 应平滑推进至入场前段: first=%v next=%v", pFirst, pNext)
 	}
-	if p, moving, _ := tr.Sample(firstVisible.Add(DialogEnterDuration)); p != 1 || moving {
-		t.Fatalf("从首个可见帧起 200ms 后应落定为 1: p=%v moving=%v", p, moving)
+	if p, moving, _ := tr.Sample(firstVisible.Add(DialogEnterDuration - dialogEnterFirstFrameLead)); p != 1 || moving {
+		t.Fatalf("从首个可见帧起走完剩余入场时长后应落定为 1: p=%v moving=%v", p, moving)
 	}
 
 	var initial DialogMotionTrack
 	initial.Sync(t0, true, false)
-	if p, _, _ := initial.Sample(firstVisible); p != 0 {
-		t.Fatalf("初始化即打开时首个可见帧应从 0 起步: p=%v", p)
+	if p, moving, _ := initial.Sample(firstVisible); p <= 0.04 || p >= 0.18 || !moving {
+		t.Fatalf("初始化即打开时首个可见帧应柔和起步告别 0 白顿: p=%v moving=%v", p, moving)
 	}
 
 	closeAt := t0.Add(time.Second)
@@ -423,7 +424,7 @@ func TestDialogMotionTrackDefersStartPastSlowOpenFrame(t *testing.T) {
 	}
 }
 
-func TestDialogExitCurveConvergenceAndBackdropBlur(t *testing.T) {
+func TestDialogExitCurveConvergence(t *testing.T) {
 	var tr DialogMotionTrack
 	t0 := time.Unix(4000, 0)
 	tr.Sync(t0, true, true)
@@ -431,23 +432,13 @@ func TestDialogExitCurveConvergenceAndBackdropBlur(t *testing.T) {
 	start := t0.Add(16 * time.Millisecond)
 	tr.Sample(start)
 
-	// 60Hz（16.67ms/帧）退场倒数第 2 帧应柔和收敛至 < 5%，彻底消除原 EasePlumeIn ~28.5% 末帧断崖。
+	// 60Hz（16.67ms/帧）退场倒数第 2 帧应柔和收敛至 < 2%，彻底消除原 EasePlumeIn ~28.5% 末帧断崖。
 	penultimate, moving, _ := tr.Sample(start.Add(DialogExitDuration - 16*time.Millisecond))
-	if !moving || penultimate >= 0.05 || penultimate <= 0 {
-		t.Fatalf("退场倒数第 2 帧残余应收敛在 (0, 0.05)，got=%v moving=%v", penultimate, moving)
+	if !moving || penultimate >= 0.02 || penultimate <= 0 {
+		t.Fatalf("退场倒数第 2 帧残余应收敛在 (0, 0.02)，got=%v moving=%v", penultimate, moving)
 	}
 	if end, moving, rem := tr.Sample(start.Add(DialogExitDuration)); end != 0 || moving || rem != 0 {
 		t.Fatalf("退场结束后应归零停稳: end=%v moving=%v rem=%v", end, moving, rem)
-	}
-
-	if got := DialogBackdropBlur(4, 0); got != 0 {
-		t.Fatalf("progress=0 时模糊半径应为 0，got=%v", got)
-	}
-	if got := DialogBackdropBlur(4, 0.5); got != 2 {
-		t.Fatalf("progress=0.5 时模糊半径应同步减半为 2，got=%v", got)
-	}
-	if got := DialogBackdropBlur(4, 1); got != 4 {
-		t.Fatalf("progress=1 时模糊半径应恢复满值 4，got=%v", got)
 	}
 }
 
@@ -601,10 +592,11 @@ func TestDialogMotionTrackCustomDurationAndReduced(t *testing.T) {
 	start := t0.Add(16 * time.Millisecond)
 	tr.Sample(start)
 	pMid, moving, remMid := tr.Sample(start.Add(75 * time.Millisecond))
-	if !moving || pMid <= 0.4 || pMid >= 1 || remMid != 75*time.Millisecond {
-		t.Fatalf("自定义入场中段异常: p=%v moving=%v rem=%v", pMid, moving, remMid)
+	wantRem := CardEnterDuration - 75*time.Millisecond - dialogEnterFirstFrameLead
+	if !moving || pMid <= 0.4 || pMid >= 1 || remMid != wantRem {
+		t.Fatalf("自定义入场中段异常: p=%v moving=%v rem=%v wantRem=%v", pMid, moving, remMid, wantRem)
 	}
-	if pEnd, moving, remEnd := tr.Sample(start.Add(CardEnterDuration)); pEnd != 1 || moving || remEnd != 0 {
+	if pEnd, moving, remEnd := tr.Sample(start.Add(CardEnterDuration - dialogEnterFirstFrameLead)); pEnd != 1 || moving || remEnd != 0 {
 		t.Fatalf("入场 150ms 后应收敛到 1: p=%v moving=%v rem=%v", pEnd, moving, remEnd)
 	}
 

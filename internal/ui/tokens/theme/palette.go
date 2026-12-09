@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-// CornerRadius 是全站主控件圆角基准（10px，推导 6/8/10/16/22 + 全胶囊 999 统一圆角令牌阶梯）。
+// CornerRadius 是全站主控件圆角基准（10px，推导克制和谐的 6/8/10/14/18 + 全胶囊 999 分层圆角阶梯）。
 const CornerRadius float32 = 10
 
 // Palette 汇总 Plume 全站语义色板、圆角梯度与当前明暗过渡态。
@@ -60,22 +60,24 @@ type Palette struct {
 	HasSkin         bool
 	HasCustomColors bool
 
-	RXS     float32 // 6
-	RSM     float32 // 8
-	RBtn    float32 // 10
-	RCard   float32 // 16
-	RDialog float32 // 22
-	RBubble float32 // 20（用户气泡）
-	RPill   float32 // 999（全胶囊：工具胶囊、审批主次胶囊按钮）
+	// 全站克制和谐圆角阶梯（宁克制不臃肿，半径随容器高度严格分层匹配）：
+	RXS     float32 // 6px：微标签、状态徽章、小角标、行内短条（禁用于卡片外框）
+	RSM     float32 // 8px：小图标钮、紧凑列表行、卡片内小操作按钮（禁用于大弹窗）
+	RBtn    float32 // 10px：标准按钮、下拉菜单项、单行输入框、紧凑控制条
+	RCard   float32 // 14px：内嵌业务卡片（Agent Plan 计划卡、展开态灵动岛、浮动审批/提问卡、侧边面板卡、菜单浮层）
+	RDialog float32 // 18px：全屏大模态弹窗（设置、Cmd+K、换肤工坊、确认弹窗）与底部多行主输入框外框（禁用于矮卡片）
+	RBubble float32 // 18px：用户消息气泡（与 RDialog 齐平，避免气泡比大窗更圆）
+	RPill   float32 // 999px：全胶囊（仅限高度 <= 28px 的极矮药丸标签、工具胶囊与主次胶囊按钮）
 }
 
-// ComputeRadii 根据统一圆角令牌基准推导五档圆角梯度（6 / 8 / 10 / 16 / 22）。
+// ComputeRadii 根据全站克制圆角规范推导五档阶梯（6 / 8 / 10 / 14 / 18），
+// 实现同心嵌套（18px 大窗 → 14px 卡片 → 10px 按钮/菜单项 → 8px 紧凑行 → 6px 微徽章）。
 func ComputeRadii() (rXS, rSM, rBtn, rCard, rDialog float32) {
 	rXS = 6
 	rSM = 8
 	rBtn = CornerRadius
-	rCard = 16
-	rDialog = 22
+	rCard = 14
+	rDialog = 18
 	return
 }
 
@@ -160,7 +162,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 			RBtn:           rBtn,
 			RCard:          rCard,
 			RDialog:        rDialog,
-			RBubble:        20,
+			RBubble:        rDialog,
 			RPill:          999,
 		}
 	}
@@ -214,7 +216,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		RBtn:           rBtn,
 		RCard:          rCard,
 		RDialog:        rDialog,
-		RBubble:        20,
+		RBubble:        rDialog,
 		RPill:          999,
 	}
 }

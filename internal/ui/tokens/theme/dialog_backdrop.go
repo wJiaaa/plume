@@ -1,21 +1,84 @@
-// dialog_backdrop.go 提供常驻模态窗遮罩的模糊半径同步、退场/折返重绘唤醒与非阻塞模态门控原语。
+// dialog_backdrop.go 提供常驻模态窗的开关动效生命周期绑定、遮罩重绘唤醒与非阻塞模态门控原语。
+// 注意：Metal 模糊通道会将模糊半径截断为整数像素 int32(radius)，毛玻璃遮罩过渡必须保持恒定模糊半径
+// 配合 DrawFrostedSurfaceOpacity 的连续整层 Opacity(cur) 淡入淡出，严禁随进度缩放模糊半径造成离散跳档。
 package theme
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// DialogBackdropBlur 按弹窗开关进度 [0, 1] 同步缩放毛玻璃模糊半径，
-// 让退场尾帧的模糊度与不透明度一致柔和收敛，避免低透明残雾在末帧卸载时产生锐度突跳。
-func DialogBackdropBlur(maxBlur, progress float32) float32 {
-	if maxBlur <= 0 || progress <= dialogEffectEpsilon {
-		return 0
+// BindDialogMotion 将常驻模态浮层的持久化 DialogMotionTrack 绑定到当前作用域，
+// 每次开关边沿实时读取 reduced，并在主题重挂载时延续原轨迹进度避免已开弹窗闪隐；
+// 定时器仅做非破坏性 Status 查询，首帧绘制锚定起点后自动顺延，绝不提前腰斩 animating。
+func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (mounted ui.Reader[bool], animating ui.Reader[bool]) {
+	if track == nil {
+		track = &DialogMotionTrack{}
 	}
-	if progress >= 1-dialogEffectEpsilon {
-		return maxBlur
+	c := ui.Current()
+	readReduced := func() bool { return reduced != nil && reduced() }
+	initOpen := ui.Untrack(open)
+	prog, moving, rem := track.Sync(c.Now(), initOpen, ui.Untrack(readReduced))
+	initMounted := initOpen || moving || prog > dialogEffectEpsilon
+	mountedSig := ui.NewSignal(initMounted)
+	animatingSig := ui.NewSignal(initMounted && (moving || prog < 1-dialogEffectEpsilon))
+	curOpen := initOpen
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
 	}
-	return maxBlur * progress
+	ui.OnCleanup(stopTimer)
+	var scheduleTimer func(d time.Duration)
+	scheduleTimer = func(d time.Duration) {
+		stopTimer()
+		if d <= 0 {
+			d = 16 * time.Millisecond
+		}
+		cancel = c.After(d, func() {
+			cancel = nil
+			now := c.Now()
+			pNow, stillMoving, nextRem, pending := track.Status(now)
+			if pending {
+				if track.pendingAge(now) < dialogMaxPendingDefer {
+					scheduleTimer(32 * time.Millisecond)
+					return
+				}
+				pNow, stillMoving, nextRem = track.Sample(now)
+			}
+			if stillMoving {
+				scheduleTimer(nextRem)
+				return
+			}
+			animatingSig.Set(curOpen && pNow < 1-dialogEffectEpsilon)
+			if !curOpen && pNow <= dialogEffectEpsilon {
+				mountedSig.Set(false)
+			}
+		})
+	}
+	if moving {
+		scheduleTimer(rem)
+	}
+	ui.Watch(open, func(nextOpen, _ bool) {
+		curOpen = nextOpen
+		stopTimer()
+		pNow, isMoving, nextRem := track.Sync(c.Now(), nextOpen, ui.Untrack(readReduced))
+		if !nextOpen && !isMoving && pNow <= dialogEffectEpsilon {
+			mountedSig.Set(false)
+			animatingSig.Set(false)
+			return
+		}
+		mountedSig.Set(true)
+		animatingSig.Set(isMoving || pNow < 1-dialogEffectEpsilon)
+		if isMoving {
+			scheduleTimer(nextRem)
+		}
+	})
+	return mountedSig, animatingSig
 }
 
 // BindDialogBackdropRepaint 监听常驻模态遮罩的开关与动画态变化，

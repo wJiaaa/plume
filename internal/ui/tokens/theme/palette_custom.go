@@ -98,7 +98,7 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 			RBtn:            rBtn,
 			RCard:           rCard,
 			RDialog:         rDialog,
-			RBubble:         20,
+			RBubble:         rDialog,
 			RPill:           999,
 		}
 	}
@@ -154,7 +154,7 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		RBtn:            rBtn,
 		RCard:           rCard,
 		RDialog:         rDialog,
-		RBubble:         20,
+		RBubble:         rDialog,
 		RPill:           999,
 	}
 }
