@@ -1,4 +1,4 @@
-// status_ring.go 绘制灵动岛 5 态纯 GPU 活体状态环（working 旋转细弧、paused 定格、
+// status_ring.go 绘制灵动岛 5 态纯 GPU 活体状态指示器（working 3×2 六点呼吸脉冲点阵、paused 定格、
 // needs-input 强调点单次轻柔 ping 后停钟、done 闭合圆盘+220ms 对勾描边、failed 红盘叉号）。
 package status
 
@@ -13,14 +13,14 @@ import (
 )
 
 const (
-	liveRingSize     float32 = 16
-	liveRingFPS      float32 = 30
-	liveRingPeriodMs         = 1100.0
-	liveRingCheckDur         = 220 * time.Millisecond
-	liveRingPingDur          = 900 * time.Millisecond
+	liveRingSize      float32 = 16
+	liveRingFPS       float32 = 30
+	livePulsePeriodMs         = 1200.0
+	liveRingCheckDur          = 220 * time.Millisecond
+	liveRingPingDur           = 900 * time.Millisecond
 )
 
-// buildLiveRing 渲染 16×16 纯 GPU 活体状态环，严格遵循停稳/暂停/减弱动效零帧率停钟不变量。
+// buildLiveRing 渲染 16×16 纯 GPU 活体状态指示器，严格遵循停稳/暂停/减弱动效零帧率停钟不变量。
 func buildLiveRing(
 	key string,
 	pal ui.Reader[theme.Palette],
@@ -54,6 +54,7 @@ func buildLiveRing(
 		state   State
 		reduced bool
 	}
+	firstWatch := true
 	ui.Watch(func() ringSample {
 		return ringSample{
 			state:   stateFn(),
@@ -61,6 +62,10 @@ func buildLiveRing(
 		}
 	}, func(next, prev ringSample) {
 		curState, curReduced = next.state, next.reduced
+		if firstWatch {
+			firstWatch = false
+			return
+		}
 		switch {
 		case next.state == StateDone && prev.state != StateDone:
 			if next.reduced {
@@ -94,7 +99,7 @@ func buildLiveRing(
 		effectiveReduced := curReduced || painter.ReduceMotion()
 		switch curState {
 		case StateWorking:
-			paintWorkingRing(painter, cx, cy, cur.Accent, cur.Ink, !effectiveReduced && !paused)
+			paintWorkingPulseMatrix(painter, cx, cy, cur.Ink, !effectiveReduced && !paused)
 		case StatePaused:
 			paintPausedRing(painter, cx, cy, cur.InkMuted)
 		case StateNeedsInput:
@@ -122,27 +127,39 @@ func buildLiveRing(
 	return box
 }
 
-func paintWorkingRing(painter *ui.Painter, cx, cy float32, accent, ink s.Color, animate bool) {
-	const rad float32 = 6.2
-	const strokeW float32 = 1.65
-	// 底环与亮弧共用完全同心的居中圆轨（外径 rad+strokeW/2），杜绝 Border 内描边与 StrokePath 错轨及上下偏心。
-	track := (&ui.Path{}).Circle(cx, cy, rad)
-	painter.StrokePath(track, strokeW, ink.Alpha(0.16))
-	circum := float32(2 * math.Pi * float64(rad))
-	arcLen := circum * 0.36
-	start := float32(0.62)
-	arcCol := accent.Alpha(0.70)
-	if animate {
-		painter.AnimationFrameRate(liveRingFPS)
-		ms := math.Mod(float64(painter.Now().UnixMilli()), liveRingPeriodMs)
-		if ms < 0 {
-			ms += liveRingPeriodMs
-		}
-		start = float32(ms / liveRingPeriodMs)
-		arcCol = accent
+// paintWorkingPulseMatrix 绘制与全站去转圈规范对齐的 3×2 横向六点顺时针波浪呼吸脉冲点阵：
+// 上排左中右 → 下排右中左顺时针波浪流转，中性墨色响应明暗主题，ReduceMotion / 暂停时零帧率停钟绘清晰静帧。
+func paintWorkingPulseMatrix(painter *ui.Painter, cx, cy float32, col s.Color, animate bool) {
+	const (
+		dx        float32 = 4.2
+		dy        float32 = 4.2
+		staticA   float32 = 0.88
+		staticRad float32 = 1.38
+	)
+	pts := [6][2]float32{
+		{-dx, -dy / 2}, {0, -dy / 2}, {dx, -dy / 2},
+		{dx, dy / 2}, {0, dy / 2}, {-dx, dy / 2},
 	}
-	arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Dash(-start*circum, arcLen, circum-arcLen)
-	painter.StrokePath(arc, strokeW, arcCol)
+	live := animate && !painter.ReduceMotion()
+	var phase float64
+	if live {
+		painter.AnimationFrameRate(liveRingFPS)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), livePulsePeriodMs)
+		if ms < 0 {
+			ms += livePulsePeriodMs
+		}
+		phase = ms / livePulsePeriodMs * 2 * math.Pi
+	}
+	for i, pt := range pts {
+		alpha, rad := staticA, staticRad
+		if live {
+			wave := 0.5 + 0.5*math.Sin(phase-float64(i)*math.Pi/3)
+			alpha = float32(0.42 + 0.58*wave)
+			rad = float32(1.25 + 0.30*wave)
+		}
+		dotRect := ui.Rect{X: cx + pt[0] - rad, Y: cy + pt[1] - rad, W: rad * 2, H: rad * 2}
+		painter.Fill(dotRect, col.Alpha(alpha), rad)
+	}
 }
 
 func paintPausedRing(painter *ui.Painter, cx, cy float32, col s.Color) {

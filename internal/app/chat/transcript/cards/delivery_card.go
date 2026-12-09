@@ -434,7 +434,7 @@ func buildDeliveryExpandFooter(
 	})
 }
 
-// SpliceAgentStatusGroups 将按回合归属的状态胶囊插入各回合正文/运行行之后、操作栏/交付卡/计划卡之前。
+// SpliceAgentStatusGroups 将按回合归属的状态胶囊插入各回合正文/工具之后、思考/运行状态行与操作栏/交付卡/计划卡之前。
 func SpliceAgentStatusGroups(
 	items []state.TranscriptItem,
 	sessionKey string,
@@ -445,7 +445,7 @@ func SpliceAgentStatusGroups(
 	return stateplugins.SpliceTranscriptStatusRows(items, sessionKey, startRound, endRound, hasLater, groups,
 		func(it state.TranscriptItem) int { return it.RoundIdx },
 		func(it state.TranscriptItem) bool {
-			return it.Kind == state.ItemFooter || it.Kind == state.ItemDelivery ||
+			return it.Kind == state.ItemTail || it.Kind == state.ItemFooter || it.Kind == state.ItemDelivery ||
 				it.Kind == state.ItemTodoCard || it.Kind == state.ItemConversationCard ||
 				it.Kind == state.ItemSlack
 		},

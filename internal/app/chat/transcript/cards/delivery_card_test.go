@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -209,4 +210,51 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		t.Fatalf("零净文件变更但带警告时不应渲染交付卡，texts=%q", ttWarn.Texts())
 	}
 	assertCleanReactive(t, ttWarn)
+}
+
+func TestSpliceAgentStatusGroupsPlacesCapsuleBeforeItemTailAndFooter(t *testing.T) {
+	t.Run("running_round_status_before_standalone_tail", func(t *testing.T) {
+		items := []state.TranscriptItem{
+			{Kind: state.ItemUser, Key: "u0", RoundIdx: 0},
+			{Kind: state.ItemToolGroup, Key: "tgrp-0", RoundIdx: 0},
+			{Kind: state.ItemTail, Key: "transcript-tail", RoundIdx: -1},
+		}
+		groups := []stateplugins.TranscriptStatusGroup{
+			{RoundIdx: 0, GroupKey: "r0", TaskIDs: []string{"sa-1"}},
+		}
+		got, _ := SpliceAgentStatusGroups(items, "sess-1", 0, 1, false, groups)
+		if len(got) != 4 || got[2].Kind != state.ItemAgentStatus || got[3].Kind != state.ItemTail {
+			t.Fatalf("运行态状态胶囊必须位于 ItemTail 之前，got=%+v", got)
+		}
+	})
+
+	t.Run("ungrouped_status_before_standalone_tail", func(t *testing.T) {
+		items := []state.TranscriptItem{
+			{Kind: state.ItemUser, Key: "u0", RoundIdx: 0},
+			{Kind: state.ItemTail, Key: "transcript-tail", RoundIdx: -1},
+		}
+		groups := []stateplugins.TranscriptStatusGroup{
+			{RoundIdx: -1, GroupKey: "", TaskIDs: []string{"sa-1"}},
+		}
+		got, _ := SpliceAgentStatusGroups(items, "sess-1", 0, 1, false, groups)
+		if len(got) != 3 || got[1].Kind != state.ItemAgentStatus || got[2].Kind != state.ItemTail {
+			t.Fatalf("未分组状态胶囊必须位于 ItemTail 之前，got=%+v", got)
+		}
+	})
+
+	t.Run("idle_round_status_before_footer_and_delivery", func(t *testing.T) {
+		items := []state.TranscriptItem{
+			{Kind: state.ItemUser, Key: "u0", RoundIdx: 0},
+			{Kind: state.ItemReply, Key: "reply-1", RoundIdx: 0},
+			{Kind: state.ItemFooter, Key: "footer-1", RoundIdx: 0},
+			{Kind: state.ItemDelivery, Key: "delivery-t1-1", RoundIdx: 0},
+		}
+		groups := []stateplugins.TranscriptStatusGroup{
+			{RoundIdx: 0, GroupKey: "r0", TaskIDs: []string{"sa-1"}},
+		}
+		got, _ := SpliceAgentStatusGroups(items, "sess-1", 0, 1, false, groups)
+		if len(got) != 5 || got[2].Kind != state.ItemAgentStatus || got[3].Kind != state.ItemFooter || got[4].Kind != state.ItemDelivery {
+			t.Fatalf("非 busy 态状态胶囊必须位于 ItemFooter 与 ItemDelivery 之前，got=%+v", got)
+		}
+	})
 }

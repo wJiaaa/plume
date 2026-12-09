@@ -334,7 +334,7 @@ func BuildTranscriptRoundRefs(n int, msgAt func(i int) (regularUser bool, startM
 	return refs
 }
 
-// SpliceTranscriptStatusRows 泛型将按回合归属的状态胶囊行插入各回合正文/运行行之下、操作栏/交付卡/计划卡等尾项之前，返回 rowKey -> TaskIDs 映射。
+// SpliceTranscriptStatusRows 泛型将按回合归属的状态胶囊行插入各回合正文/工具之下、运行/思考状态行与操作栏/交付卡/计划卡等尾项之前，返回 rowKey -> TaskIDs 映射。
 func SpliceTranscriptStatusRows[T any](
 	items []T,
 	sessionKey string,

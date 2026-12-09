@@ -37,7 +37,7 @@ const (
 type State uint8
 
 const (
-	StateWorking    State = iota // 运行中：活体环旋转细弧 + 滚词柔和扫光
+	StateWorking    State = iota // 运行中：3×2 六点呼吸脉冲点阵 + 滚词柔和扫光
 	StatePaused                  // 已暂停/排队停滞：活体环定格双竖杠 + 零空转停钟
 	StateNeedsInput              // 等待输入/审批：强调色实心点 + 单次轻柔 ping 波纹后停钟
 	StateDone                    // 已完成：翠绿圆盘闭合 + 220ms 绘制对勾后停钟

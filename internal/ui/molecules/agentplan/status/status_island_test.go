@@ -206,7 +206,7 @@ func TestStatusIslandFiveLiveRingStatesClockStopAndDualThemeVisuals(t *testing.T
 			tt.Frame()
 			work1 := samplePixels(tt.Image(), ringRect)
 			if meanPixelDiff(work0, work1) < 0.8 {
-				t.Fatalf("[%s] StateWorking 活体环应持续旋转，diff=%.2f", tc.name, meanPixelDiff(work0, work1))
+				t.Fatalf("[%s] StateWorking 3×2 六点呼吸脉冲应持续律动，diff=%.2f", tc.name, meanPixelDiff(work0, work1))
 			}
 
 			stateSig.Set(StatePaused)

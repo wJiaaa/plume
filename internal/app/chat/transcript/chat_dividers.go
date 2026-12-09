@@ -262,23 +262,50 @@ func thinkingStillWriting(m *state.ChatMessage) bool {
 	return !m.Done && strings.TrimSpace(m.Text) == "" && len(m.ToolCalls) == 0
 }
 
-// ensureFooterAfterAgentStatus 若状态胶囊紧前的回复行内嵌了 ShowActions，拆为紧跟胶囊下方的独立 ItemFooter。
+// ensureFooterAfterAgentStatus 若状态胶囊紧前的回复/工具/思考行内嵌了 ShowActions 或 HasTail，
+// 分别拆为紧跟胶囊下方的独立 ItemFooter 与 ItemTail，保证胶囊位于运行/思考状态行与操作栏正上方。
 func ensureFooterAfterAgentStatus(items []state.TranscriptItem) []state.TranscriptItem {
-	out := make([]state.TranscriptItem, 0, len(items)+1)
-	for _, it := range items {
-		if it.Kind == state.ItemAgentStatus && len(out) > 0 {
-			if prev := &out[len(out)-1]; prev.Kind == state.ItemReply && prev.ShowActions && prev.Msg != nil {
-				footer := state.TranscriptItem{
-					Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", prev.Msg.Id), TopGap: 6,
-					Turn: prev.Turn, RoundIdx: prev.RoundIdx, UserSeq: prev.UserSeq,
-					IsLastRound: prev.IsLastRound, Msg: prev.Msg, TurnStats: prev.TurnStats,
+	out := make([]state.TranscriptItem, 0, len(items)+2)
+	for i := 0; i < len(items); {
+		if items[i].Kind == state.ItemAgentStatus && len(out) > 0 {
+			prev := &out[len(out)-1]
+			var footer, tail state.TranscriptItem
+			hasFooter := false
+			hasTail := false
+			if prev.Kind == state.ItemReply && prev.ShowActions && prev.Msg != nil {
+				footer = state.TranscriptItem{
+					Kind:        state.ItemFooter,
+					Key:         fmt.Sprintf("footer-%d", prev.Msg.Id),
+					TopGap:      6,
+					Turn:        prev.Turn,
+					RoundIdx:    prev.RoundIdx,
+					UserSeq:     prev.UserSeq,
+					IsLastRound: prev.IsLastRound,
+					Msg:         prev.Msg,
+					TurnStats:   prev.TurnStats,
 				}
-				prev.ShowActions, prev.TurnStats = false, nil
-				out = append(out, it, footer)
-				continue
+				prev.ShowActions = false
+				prev.TurnStats = nil
+				hasFooter = true
 			}
+			if detached, ok := detachEmbeddedTail(prev); ok {
+				tail = detached
+				hasTail = true
+			}
+			for i < len(items) && items[i].Kind == state.ItemAgentStatus {
+				out = append(out, items[i])
+				i++
+			}
+			if hasFooter {
+				out = append(out, footer)
+			}
+			if hasTail {
+				out = append(out, tail)
+			}
+			continue
 		}
-		out = append(out, it)
+		out = append(out, items[i])
+		i++
 	}
 	return out
 }
@@ -294,12 +321,7 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 			out[len(out)-1] = card
 			return append(out, tail)
 		}
-		if last.HasTail {
-			tail := state.TranscriptItem{
-				Kind: state.ItemTail, Key: "transcript-tail", TopGap: 6, RoundIdx: -1,
-				TurnMessages: last.TurnMessages, LastReplyMsg: last.LastReplyMsg, SessionActive: last.SessionActive,
-			}
-			last.HasTail = false
+		if tail, ok := detachEmbeddedTail(last); ok {
 			return append(out, card, tail)
 		}
 	}

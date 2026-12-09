@@ -395,6 +395,31 @@ func appendTranscriptTailIfNeeded(items []state.TranscriptItem, messages []*stat
 	return appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
 }
 
+func newTranscriptTailItem(lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) state.TranscriptItem {
+	return state.TranscriptItem{
+		Kind:          state.ItemTail,
+		Key:           "transcript-tail",
+		TopGap:        6,
+		RoundIdx:      -1,
+		TurnMessages:  lastTurn,
+		LastReplyMsg:  lastReply,
+		SessionActive: running,
+	}
+}
+
+// detachEmbeddedTail 将宿主行上内嵌的运行/续写尾槽拆出为独立 ItemTail，
+// 同时清空宿主行的 TurnMessages/LastReplyMsg 防触发 ui.List 误判重建，保留 SessionActive 供工具组读取 tailLive。
+func detachEmbeddedTail(item *state.TranscriptItem) (state.TranscriptItem, bool) {
+	if item == nil || !item.HasTail {
+		return state.TranscriptItem{}, false
+	}
+	tail := newTranscriptTailItem(item.TurnMessages, item.LastReplyMsg, item.SessionActive)
+	item.HasTail = false
+	item.TurnMessages = nil
+	item.LastReplyMsg = nil
+	return tail, true
+}
+
 func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {
 	if len(items) > 0 {
 		switch items[len(items)-1].Kind {
@@ -407,10 +432,7 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 			return items
 		}
 	}
-	return append(items, state.TranscriptItem{
-		Kind: state.ItemTail, Key: "transcript-tail", TopGap: 6, RoundIdx: -1,
-		TurnMessages: lastTurn, LastReplyMsg: lastReply, SessionActive: running,
-	})
+	return append(items, newTranscriptTailItem(lastTurn, lastReply, running))
 }
 
 func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *state.SessionView, out *VisiblePluginCards) {
