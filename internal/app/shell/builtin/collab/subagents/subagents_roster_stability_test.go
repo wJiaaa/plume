@@ -49,7 +49,7 @@ func TestUI02StatusIslandAndPureDetailHeaderStayStableUnderHighFreqUpdates(t *te
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(20)).Children(func() {
-			h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
+			h.plugin.BuildTranscriptStatus(m, stateplugins.TranscriptStatusReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 600,
 			})
 		})

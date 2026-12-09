@@ -33,25 +33,19 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking, block
 	}
 	h = kit.FnvMixUint64(h, uint64(len(v.CompactionRuns)))
 	for _, r := range v.CompactionRuns {
-		for _, sv := range []string{r.ID, r.Status, r.Via, r.Note, r.Error} {
-			h = kit.FnvMixString(h, sv)
-		}
-		h = kit.FnvMixBool(h, r.Manual)
-		for _, nv := range []int{r.Retries, r.BeforeMsgs, r.AfterMsgs, r.AfterSeq} {
-			h = kit.FnvMixUint64(h, uint64(nv))
-		}
+		h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, r.ID), r.Status), r.Via), r.Note), r.Error), r.Manual)
+		h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(r.Retries)), uint64(r.BeforeMsgs)), uint64(r.AfterMsgs)), uint64(r.AfterSeq))
 	}
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
 		h = kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(m.Id)), uint64(m.Seq)), m.ModelID)
-		for _, bv := range []bool{m.Mine, m.Steered, m.Delivery != nil, m.Done, m.ReplyChunkReady(), m.Stopped, m.Failed != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m)} {
+		for _, bv := range [10]bool{m.Mine, m.Steered, m.Delivery != nil, m.Done, m.ReplyChunkReady(), m.Stopped, m.Failed != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m)} {
 			h = kit.FnvMixBool(h, bv)
 		}
-		// 流式未完成消息由 msg.EnsureStream() 细粒度信号驱动，不因逐 token 字节增长使整表缓存失效。
 		if m.Done || m.Mine {
 			h = kit.FnvMixUint64(h, uint64(len(m.Text)))
 		}
-		for _, nv := range []int64{int64(len(m.DisplayText)), int64(len(m.FileRefs)), int64(len(m.Images)), int64(len(m.ToolImages)), m.CreatedAt.UnixNano(), m.StartedAt.UnixNano(), m.FirstWordAt.UnixNano(), m.FinishedAt.UnixNano(), int64(m.OutputTokens)} {
+		for _, nv := range [9]int64{int64(len(m.DisplayText)), int64(len(m.FileRefs)), int64(len(m.Images)), int64(len(m.ToolImages)), m.CreatedAt.UnixNano(), m.StartedAt.UnixNano(), m.FirstWordAt.UnixNano(), m.FinishedAt.UnixNano(), int64(m.OutputTokens)} {
 			h = kit.FnvMixUint64(h, uint64(nv))
 		}
 		if m.FileChanges != nil {
@@ -59,8 +53,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking, block
 		}
 		h = kit.FnvMixUint64(h, uint64(len(m.ToolCalls)))
 		for _, tc := range m.ToolCalls {
-			h = kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, tc.Id), tc.Name), chattools.ToolCategory(tc))
-			h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), chattools.IsUnclassifiedPendingTool(tc))
+			h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, tc.Id), tc.Name), chattools.ToolCategory(tc)), tc.Pending), tc.Done), chattools.IsUnclassifiedPendingTool(tc))
 			if tc.Changes != nil {
 				h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs))), tc.Changes.Warning)
 			}
@@ -164,8 +157,7 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 			items = append(items, state.TranscriptItem{
 				Kind: state.ItemReply, Key: fmt.Sprintf("reply-%d-c%d", m.Id, idx), TopGap: rowGap,
 				Turn: opts.Turn, UserSeq: opts.UserSeq, IsLastRound: opts.IsLastRound, Msg: m,
-				ReplyDoc: doc, ReplyChunkIdx: idx, ShowActions: isLast && opts.ShowActions,
-				IsTurnTail: isLast && opts.IsTurnTail, TurnStats: rowStats,
+				ReplyDoc: doc, ReplyChunkIdx: idx, ShowActions: isLast && opts.ShowActions, IsTurnTail: isLast && opts.IsTurnTail, TurnStats: rowStats,
 			})
 		}
 		return items
@@ -367,6 +359,9 @@ func (a *view) computeTranscriptSnap(view *state.SessionView, cp *pane.ChatPane,
 		}
 		if (!isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid)) || (isChild && cp.Child.RenderTurnFooter != nil) {
 			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
+		}
+		if !isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasTranscriptStatus(sid, false) {
+			items = append(items, state.TranscriptItem{Kind: state.ItemAgentStatus, Key: "agent-status-" + sessionKey, TopGap: 8, Turn: -1, RoundIdx: -1})
 		}
 	}
 	holding := now.Before(vp.HoldUntil)

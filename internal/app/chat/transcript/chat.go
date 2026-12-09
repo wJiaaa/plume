@@ -22,24 +22,23 @@ import (
 )
 
 const (
-	backToLatestThreshold         float32 = 160 // 距底超过 160px 才显回到底部按钮
-	transcriptBottomInset         float32 = 60  // 32px 按钮 + 16px 底距 + 12px 呼吸净空，避免压住最末交付行
-	transcriptAgentsBarExtraInset float32 = 12  // 挂出 AgentsBar 时叠加额外底部留白
-	timeSeparatorPause                    = 30 * time.Minute
-	questionNavLimit                      = 15
-	bubbleFoldAt                          = 14
-	bubbleFoldTo                          = 10
-	SelectionDoubleClickWait              = 320 * time.Millisecond
-	selectionQuoteGap             float32 = 6
-	TranscriptHoldDuration                = 900 * time.Millisecond
-	followFlowTauMs                       = 800.0
-	followChaseLag                        = 36.0
-	followChaseMax                        = 200.0
-	followTauMinMs                        = 12.0
-	followTauMaxMs                        = 60.0
-	followBoost                           = 1400.0
-	FollowDurMin                          = 120 * time.Millisecond
-	FollowDurMax                          = 440 * time.Millisecond
+	backToLatestThreshold    float32 = 160 // 距底超过 160px 才显回到底部按钮
+	transcriptBottomInset    float32 = 60  // 32px 按钮 + 16px 底距 + 12px 呼吸净空，避免压住最末交付行
+	timeSeparatorPause               = 30 * time.Minute
+	questionNavLimit                 = 15
+	bubbleFoldAt                     = 14
+	bubbleFoldTo                     = 10
+	SelectionDoubleClickWait         = 320 * time.Millisecond
+	selectionQuoteGap        float32 = 6
+	TranscriptHoldDuration           = 900 * time.Millisecond
+	followFlowTauMs                  = 800.0
+	followChaseLag                   = 36.0
+	followChaseMax                   = 200.0
+	followTauMinMs                   = 12.0
+	followTauMaxMs                   = 60.0
+	followBoost                      = 1400.0
+	FollowDurMin                     = 120 * time.Millisecond
+	FollowDurMax                     = 440 * time.Millisecond
 )
 
 func updateSessionFollowAnimation(vp *state.TranscriptViewport, now time.Time) *ui.Animation {

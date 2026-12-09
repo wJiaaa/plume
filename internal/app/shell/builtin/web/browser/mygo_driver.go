@@ -5,7 +5,10 @@ package browser
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +29,36 @@ type InspectCapture struct {
 	Text      string            `json:"text"`
 	OuterHTML string            `json:"outerHTML"`
 	Styles    map[string]string `json:"styles"`
+}
+
+// FormatInspectPrompt 把元素检查捕获结果格式化为清晰紧凑的 Markdown 上下文块。
+func FormatInspectPrompt(cap *InspectCapture) string {
+	if cap == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("请参考我在内置浏览器中选中的页面元素：\n")
+	if cap.URL != "" {
+		fmt.Fprintf(&b, "- 页面地址：%s\n", cap.URL)
+	}
+	if cap.Selector != "" {
+		fmt.Fprintf(&b, "- CSS 选择器：`%s`\n", cap.Selector)
+	}
+	if len(cap.Styles) > 0 {
+		var pairs []string
+		for _, k := range slices.Sorted(maps.Keys(cap.Styles)) {
+			if v := strings.TrimSpace(cap.Styles[k]); v != "" {
+				pairs = append(pairs, fmt.Sprintf("%s: %s", k, v))
+			}
+		}
+		if len(pairs) > 0 {
+			fmt.Fprintf(&b, "- 计算样式：`%s`\n", strings.Join(pairs, "; "))
+		}
+	}
+	if html := strings.TrimSpace(cap.OuterHTML); html != "" {
+		fmt.Fprintf(&b, "\n```html\n%s\n```\n", html)
+	}
+	return b.String()
 }
 
 const pendingPopupTTL = 10 * time.Second
@@ -319,7 +352,12 @@ func (d *MyGoDriver) policyOptionsFor(sessionID string, extraRoots []string) dom
 }
 
 // NewPage 创建一个绑定到当前窗口与独立分区的浏览器页面句柄；无 WebView 环境自动降级为只读占位句柄。
-func (d *MyGoDriver) NewPage(_ context.Context, sessionID, tabID string, target domain.ResolvedTarget) (domain.PageHandle, error) {
+func (d *MyGoDriver) NewPage(ctx context.Context, sessionID, tabID string, target domain.ResolvedTarget) (domain.PageHandle, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	factory := d.resolveFactory(sessionID)
 	if factory == nil || !mygo.WebViewAvailable() {
 		return newFallbackPage(target.URL, target.DisplayLabel), nil

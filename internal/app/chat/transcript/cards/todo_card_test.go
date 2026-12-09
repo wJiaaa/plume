@@ -86,17 +86,17 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		t.Fatalf("浮卡位置/尺寸应为 x=624 y=12 w=320，实际=%+v", cardBtn.Bounds)
 	}
 
-	// 验证头部暂停动作钮在计数右侧、折叠箭头左侧，且点击触发停止但不误触收起列表。
+	// 验证 Header 彻底清爽无重复暂停按钮，仅 Footer 右侧保留单一精致描边「暂停」按钮，点击触发停止且不误收起列表。
 	countRect, ok := tt.Find("1/3")
 	if !ok {
 		t.Fatalf("未找到进度计数 1/3")
 	}
 	actAcc, ok := tt.AccessByRole(ui.RoleButton, "暂停")
 	if !ok {
-		t.Fatalf("运行态应显示「暂停」动作按钮，画面=%q", tt.Texts())
+		t.Fatalf("运行态 Footer 应显示单一「暂停」动作按钮，画面=%q", tt.Texts())
 	}
-	if actAcc.Bounds.X <= countRect.X+countRect.W-1 {
-		t.Fatalf("动作按钮应在计数右侧：count=%+v act=%+v", countRect, actAcc.Bounds)
+	if actAcc.Bounds.Y <= countRect.Y+countRect.H+40 {
+		t.Fatalf("暂停按钮应位于 Footer 而非 Header：count=%+v act=%+v", countRect, actAcc.Bounds)
 	}
 
 	// 紧凑浮卡（320px < 420px）下超长条目应单行省略不折行（高度 ≤ 28px）。
@@ -108,14 +108,14 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		t.Fatalf("紧凑浮卡长条目应单行不折行（期望高度 ≤ 28px），实际=%+v", longRowRect)
 	}
 
-	// 点击头部「暂停」触发 StopSession，且不误收起列表。
+	// 点击 Footer「暂停」触发 StopSession，且不误收起列表。
 	tt.ClickAt(ui.Point{X: actAcc.Bounds.X + actAcc.Bounds.W/2, Y: actAcc.Bounds.Y + actAcc.Bounds.H/2})
 	tt.Frame()
 	if stoppedID != "s-run" {
-		t.Fatalf("点击头部暂停钮应调用 StopSession(s-run)，实际=%q", stoppedID)
+		t.Fatalf("点击 Footer 暂停钮应调用 StopSession(s-run)，实际=%q", stoppedID)
 	}
 	if open, ok := a.AgentRuntime.Workflow.TodoOpen[view.UiKey()]; ok && !open {
-		t.Fatalf("点击头部动作钮不应误收起清单")
+		t.Fatalf("点击 Footer 暂停钮不应误收起清单")
 	}
 
 	// 点击标题栏左侧区域切换收起。
@@ -134,7 +134,7 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 		{ID: "2", Content: "执行迁移脚本", ActiveForm: "正在执行迁移", Status: workflow.TodoInProgress},
 	}
 
-	// 1. 人为暂停（aborted）-> Footer「已暂停于第 2 步」，行内悬停 1s 零跳动切换动作钮并发送暂停续跑话术。
+	// 1. 人为暂停（aborted）-> Footer「已暂停于第 2 步」+ 单一精致「继续」按钮，步骤行悬停零跳动且无冗余暂停按钮。
 	aPaused := &state.App{CurrentID: "s-pause"}
 	var gotSID, gotPrompt string
 	hostPaused := &Host{
@@ -165,9 +165,11 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 		t.Fatalf("悬停后未找到进行中条目文本")
 	}
 	if math.Abs(float64(txtBefore.X-txtAfter.X)) > 0.5 || math.Abs(float64(txtBefore.Y-txtAfter.Y)) > 0.5 {
-		t.Fatalf("悬停 1s 切换动作图标时文本位置应零跳动：before=%+v after=%+v", txtBefore, txtAfter)
+		t.Fatalf("悬停步骤行时文本位置应零跳动：before=%+v after=%+v", txtBefore, txtAfter)
 	}
-	ttPaused.ClickAt(ui.Point{X: txtAfter.X - 18, Y: txtAfter.Y + txtAfter.H/2})
+	if err := ttPaused.Click("继续"); err != nil {
+		t.Fatalf("点击 Footer 继续按钮失败: %v", err)
+	}
 	ttPaused.Frame()
 	if gotSID != "s-pause" || gotPrompt != todoCarryOnPausedPrompt {
 		t.Fatalf("暂停态点击继续应发 %q，实际 sid=%q prompt=%q", todoCarryOnPausedPrompt, gotSID, gotPrompt)
@@ -300,7 +302,7 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 		t.Fatalf("首轮已有步骤 1 不应标记 AddedByAgent")
 	}
 	subs := tl1.StepMeta["2"].Substeps
-	if len(subs) != 2 || subs[0].Kind != "create" || subs[0].Target != "rate_limit_test.go" || subs[1].Kind != "run" {
+	if len(subs) != 2 || subs[0].Kind != "create" || subs[0].Target != "rate_limit_test.go" || subs[1].Kind != "test" {
 		t.Fatalf("当前步应自动推导最近工具子活动痕迹，实际=%+v", subs)
 	}
 	if !strings.Contains(tl1.StepMeta["2"].Error, "2 of 12 tests failed") {

@@ -66,11 +66,8 @@ func (a *view) buildSettingsOverlay() {
 	// 保持主设置浮层直接位于外层最浅 depth，确保与同帧触发的子弹窗（经 Memo 派发）相比永远先 pushLayer 垫底。
 	// 空闲预热帧与真实打开态分离挂载，避免预热期触发 Modal 截断底层 Hover/无障碍树或漏挂透明离屏效果导致闪屏。
 	realMounted := func() bool { return openReader() || mounted.Get() }
-	reopenGen := theme.DialogReopenGen(openReader, mounted)
 	ui.Show(realMounted, func() {
-		ui.DynamicOn(reopenGen.Get, func(_ int) {
-			a.buildSettingsOverlayBody(track, openReader, animating, false)
-		})
+		a.buildSettingsOverlayBody(track, openReader, animating, false)
 	})
 	ui.Show(func() bool { return !realMounted() && prewarm.Get() }, func() {
 		a.buildSettingsOverlayBody(track, openReader, animating, true)
@@ -109,8 +106,6 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	}
 
-	releaseModal := theme.MountModalGuardLayer("settings-modal-guard", !prewarmOnly && ui.Untrack(openReader))
-
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("settings-backdrop").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
@@ -142,14 +137,18 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 			}
 			curP := r.Peek()
 			tint := curP.Shell.Alpha(kit.LerpFloat32(0.60, 0.64, curP.DarkMix))
-			kit.DrawFrostedSurfaceOpacity(painter, rect, 4, tint, tint, 0, cur)
+			kit.DrawFrostedSurfaceOpacity(painter, rect, theme.DialogBackdropBlur(4, cur), tint, tint, 0, cur)
 		})
 		theme.RepaintOn(backdrop, r)
+		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
 
 		host := ui.Box().Key("settings-host").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
 		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+		if !prewarmOnly {
+			theme.BindDialogModalGate(leavingReader, backdrop, host)
+		}
 
 		host.Children(func() {
 			card := ui.Row().Key("settings-card").Style(
@@ -171,11 +170,6 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 				return locales.In(c.Locale()).SettingsTitle()
 			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 			if !prewarmOnly {
-				ui.Watch(openReader, func(open, _ bool) {
-					if !open {
-						releaseModal()
-					}
-				})
 				ui.Effect(func() {
 					if animating.Get() || !openReader() {
 						card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))

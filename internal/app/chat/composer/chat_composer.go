@@ -169,15 +169,16 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 				})
 			}
 			if a.RT != nil && a.RT.Plugins != nil {
-				type aboveSlotKey struct {
-					sid, cwd, loc string
-					rev           uint64
+				type aboveKeyT struct {
+					p, s, c, l string
+					sig        uint64
 				}
-				ui.DynamicOn(ui.NewMemo(func() aboveSlotKey {
-					a.watchDomains(kit.DomainChat, kit.DomainComposer)
-					return aboveSlotKey{pc.sid(), pc.cwd(), c.Locale(), a.Signals.Watch(kit.DomainPlugins)}
-				}).Get, func(k aboveSlotKey) {
-					a.RT.Plugins.BuildComposerAbove(locales.In(k.loc), stateplugins.ComposerAboveReq{PaneID: pc.cp.ID, SessionID: k.sid, CWD: k.cwd, Width: peekCardW(), Focused: a.IsActivePane(pc.cp), IsChild: isChild})
+				aboveKey := ui.NewMemo(func() aboveKeyT {
+					a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+					return aboveKeyT{pc.cp.ID, pc.sid(), pc.cwd(), c.Locale(), a.RT.Plugins.ComposerAboveSignature()}
+				})
+				ui.DynamicOn(aboveKey.Get, func(ak aboveKeyT) {
+					a.RT.Plugins.BuildComposerAbove(locales.In(ak.l), stateplugins.ComposerAboveReq{PaneID: ak.p, SessionID: ak.s, CWD: ak.c, Width: peekCardW(), Focused: a.IsActivePane(pc.cp), IsChild: isChild})
 				})
 			}
 			if !pc.cp.FloatingApprovalHost {

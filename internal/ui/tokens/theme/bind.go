@@ -92,6 +92,14 @@ func Scoped() (Palette, bool) {
 	return Palette{}, false
 }
 
+// CaptureScope 捕获挂载期的 theme.With 局部静态作用域；若存在则返回一个在延迟构建回调（如 ui.List / ui.Show）中自动重入该作用域的执行器。
+func CaptureScope() func(func()) {
+	if p, ok := Scoped(); ok {
+		return func(fn func()) { With(p, fn) }
+	}
+	return func(fn func()) { fn() }
+}
+
 // ThemedBox 创建一个以静态 Palette p 渲染的局部主题容器，同时同步 MyGo 原生 ui.Themed（让 s.Palette.* 与 theme.Color 均取自 p）。
 func ThemedBox(p Palette, fn func()) ui.Element {
 	uiTheme := BuildUITheme(p, p.Dark, "")
@@ -318,11 +326,8 @@ func RepaintOn(el ui.Element, r ui.Reader[Palette]) {
 	if !el.Valid() || r == nil {
 		return
 	}
-	if _, isStatic := r.(staticPaletteReader); isStatic {
-		return
-	}
 	first := true
-	ui.Watch(r.Get, func(_, _ Palette) {
+	WatchOn(r, func(_, _ Palette) {
 		if first {
 			first = false
 			return
@@ -331,6 +336,17 @@ func RepaintOn(el ui.Element, r ui.Reader[Palette]) {
 			el.Repaint()
 		}
 	})
+}
+
+// WatchOn 监听指定读取器的主题变化并执行回调；静态 theme.With 读取器下不注册无效 Watch（零 StaticEffects）。
+func WatchOn(r ui.Reader[Palette], fn func(next, prev Palette)) {
+	if r == nil || fn == nil {
+		return
+	}
+	if _, isStatic := r.(staticPaletteReader); isStatic {
+		return
+	}
+	ui.Watch(r.Get, fn)
 }
 
 // RepaintOnTheme 监听当前窗口主题变化并自动触发自定义绘制元素的重绘（Draw/DrawOver 应通过 Peek 读色）。

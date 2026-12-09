@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
@@ -155,38 +156,11 @@ func defErrorText(err error, en bool) string {
 	return err.Error()
 }
 
-var avatarShapeNamesZH = map[display.AvatarShape]string{
-	"circle": "圆形", "drop": "水滴", "squircle": "圆角方块", "blob": "团子",
-	"cloud": "云朵", "pill": "胶囊", "triangle": "三角", "flower": "花朵",
-	"hexagon": "六边形", "ghost": "小幽灵", "star": "星星", "bean": "豆子",
-	"arch": "拱门", "diamond": "菱形", "heart": "爱心", "burst": "饼干",
-}
-
-var avatarShapeNamesEN = map[display.AvatarShape]string{
-	"circle": "Circle", "drop": "Drop", "squircle": "Rounded square", "blob": "Blob",
-	"cloud": "Cloud", "pill": "Pill", "triangle": "Triangle", "flower": "Flower",
-	"hexagon": "Hexagon", "ghost": "Ghost", "star": "Star", "bean": "Bean",
-	"arch": "Arch", "diamond": "Diamond", "heart": "Heart", "burst": "Cookie",
-}
-
 var avatarColorNamesZH = map[display.AvatarColor]string{
 	"blue": "蓝", "green": "绿", "pink": "粉", "teal": "青",
 	"violet": "紫", "brown": "棕", "orange": "橙", "red": "红",
 	"yellow": "黄", "indigo": "靛蓝", "lime": "青柠", "sky": "天蓝",
 	"rose": "玫红", "mint": "薄荷", "coral": "珊瑚", "plum": "梅紫",
-}
-
-func shapeDisplayName(sh display.AvatarShape, en bool) string {
-	if en {
-		if v, ok := avatarShapeNamesEN[sh]; ok {
-			return v
-		}
-		return string(sh)
-	}
-	if v, ok := avatarShapeNamesZH[sh]; ok {
-		return v
-	}
-	return string(sh)
 }
 
 func colorDisplayName(col display.AvatarColor, en bool) string {
@@ -197,6 +171,27 @@ func colorDisplayName(col display.AvatarColor, en bool) string {
 		return v
 	}
 	return string(col)
+}
+
+func rowHoverMascotMood(name string, hovered bool) display.AvatarMood {
+	if !hovered {
+		return display.AvatarMoodIdle
+	}
+	switch name {
+	case "explore", "plan", "reason":
+		return display.AvatarMoodThinking
+	case "review", "verify":
+		return display.AvatarMoodListening
+	default:
+		return display.AvatarMoodWriting
+	}
+}
+
+func chooseColor(cond bool, yes, no s.Color) s.Color {
+	if cond {
+		return yes
+	}
+	return no
 }
 
 func toolCountText(def domain.RoleSpec, sm settingsMsg) string {

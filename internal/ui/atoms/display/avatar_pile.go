@@ -1,9 +1,11 @@
-// avatar_pile.go 提供多子智能体头像叠堆（AvatarPile）与活体 AI Mascot 桥接组件（AgentAvatarAnimated/AgentMascot）。
+// avatar_pile.go 提供多子智能体头像叠堆（AvatarPile）与活体 Arc Mascot 桥接组件（AgentAvatarAnimated/AgentMascot/AgentMascotStatic）。
 package display
 
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -83,15 +85,16 @@ func OrderAvatarPile(items []AvatarPileItem, focusID string, maxCount int) (show
 }
 
 func whenNotReduced(r ui.Reader[theme.Palette], attr s.Attr) s.Attr {
-	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		if cur.Reduced {
+	reduced := theme.ReducedOf(r)
+	return s.Dynamic(func() s.Attr {
+		if reduced() {
 			return s.Attr{}
 		}
 		return attr
 	})
 }
 
-// AvatarPile 渲染一组重叠圆形底盘的 AI Mascot 头像叠堆；支持 FocusID 置顶、超额 +N 币与悬停微扇开。
+// AvatarPile 渲染一组零外圈纯本体的 Arc Mascot 头像微叠堆；支持 FocusID 置顶、超额 +N 角标与悬停微扇开。
 func AvatarPile(opts AvatarPileOptions) ui.Element {
 	if len(opts.Items) == 0 {
 		return ui.Element{}
@@ -105,11 +108,11 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 		maxCount = 3
 	}
 	shown, overflow := OrderAvatarPile(opts.Items, opts.FocusID, maxCount)
-	coinCount := len(shown)
+	slotCount := len(shown)
 	if overflow > 0 {
-		coinCount++
+		slotCount++
 	}
-	if coinCount == 0 {
+	if slotCount == 0 {
 		return ui.Element{}
 	}
 
@@ -117,43 +120,44 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 	if key == "" {
 		key = "avatar-pile"
 	}
-	faceSize := max(float32(12), float32(math.Round(float64(size)*0.82)))
-	step := max(float32(8), float32(math.Round(float64(size)*0.68)))
-	ring := max(float32(1.5), float32(math.Round(float64(size)*0.08)))
+	// 无灰白圆币外框：直接按清爽紧凑步距错位排布纯本体 Mascot，零外圈描边、零套娃脏圈、零公转点穿模。
+	step := max(float32(10), float32(math.Round(float64(size)*0.78)))
 	r := theme.Reader()
-	coinThemeAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		surface := opts.Surface
-		if !surface.IsSet() || surface.A == 0 {
-			surface = cur.Card
-		} else if surface.A < 255 {
-			// 半透明边框会透出底下叠放的头像，合成到实底后再描边确保挖空视觉干净。
-			surface = cur.Shell.Mix(surface.Alpha(1), float32(surface.A)/255.0)
+	overflowBadgeAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		badgeBg := cur.Elevated
+		if badgeBg == cur.Card {
+			badgeBg = cur.CardHover
 		}
-		coinBg := cur.Elevated
-		if coinBg == surface {
-			coinBg = cur.CardHover
-		}
-		return s.Of(s.Background(coinBg), s.BorderColor(surface))
+		return s.Of(s.Background(badgeBg), s.BorderColor(cur.LineSoft))
 	})
 
-	// 始终按展开态预留固定宽度（size + (n-1)*(step + fan)），确保悬停扇开时右侧标题纹丝不动。
-	const fanStep float32 = 2
+	// 始终按展开态预留固定宽度，确保悬停扇开时右侧标题纹丝不动。
+	const fanStep float32 = 2.5
 	reservedW := size
-	if coinCount > 1 {
-		reservedW = size + float32(coinCount-1)*(step+fanStep)
+	if slotCount > 1 {
+		reservedW = size + float32(slotCount-1)*(step+fanStep)
 	}
 	host := ui.Box().Key(key).Group().Style(s.Width(reservedW), s.Height(size), s.NoShrink(true))
 	spreadAttr := whenNotReduced(r, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut}, Pose: true}))
 
-	coinAttrs := func(idx int) []s.Attr {
-		attrs := make([]s.Attr, 0, 12)
+	slotAttrs := func(idx int, isOverflow bool) []s.Attr {
+		baseX := float32(idx) * step
+		attrs := make([]s.Attr, 0, 14)
 		attrs = append(attrs,
-			s.Position(s.Absolute), s.Left(float32(idx)*step), s.Top(0),
-			s.Width(size), s.Height(size), s.Radius(size/2),
+			s.Position(s.Absolute),
+			s.Left(baseX), s.Top(0),
+			s.Width(size), s.Height(size),
 			s.Align(s.Center), s.Justify(s.Center),
-			s.BorderWidth(ring), coinThemeAttr, s.ZIndex(idx+1),
+			s.ZIndex(idx+1),
 		)
-		if coinCount > 1 && idx > 0 {
+		if isOverflow {
+			attrs = append(attrs,
+				s.Radius(size/2),
+				s.BorderWidth(1),
+				overflowBadgeAttr,
+			)
+		}
+		if slotCount > 1 && idx > 0 {
 			dx := float32(idx) * fanStep
 			attrs = append(attrs, s.GroupHover(s.X(dx)))
 			if opts.ExpandedFunc != nil {
@@ -168,13 +172,14 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 
 	host.Children(func() {
 		for idx, it := range shown {
-			coinKey := fmt.Sprintf("%s-coin-%d-%s", key, idx, it.ID)
+			slotKey := fmt.Sprintf("%s-coin-%d-%s", key, idx, it.ID)
 			shape, color, _ := normalizeAvatar(it.Avatar, it.Mood)
 			st := MascotStateForMood(it.Mood)
-			ui.Box().Key(coinKey).Style(coinAttrs(idx)...).Children(func() {
+			ui.Box().Key(slotKey).Style(slotAttrs(idx, false)...).Children(func() {
 				mascot.View(st, mascot.Options{
-					Key:          coinKey + "-av",
-					Size:         faceSize,
+					Key:          slotKey + "-av",
+					Variant:      MascotVariantForShape(shape),
+					Size:         size,
 					ColorName:    string(color),
 					Static:       isStaticMascotState(st),
 					DisableHover: true,
@@ -184,9 +189,9 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 		}
 		if overflow > 0 {
 			idx := len(shown)
-			coinKey := fmt.Sprintf("%s-overflow", key)
+			slotKey := fmt.Sprintf("%s-overflow", key)
 			fontSize := max(float32(9), float32(math.Round(float64(size)*0.40)))
-			ui.Box().Key(coinKey).Style(coinAttrs(idx)...).Children(func() {
+			ui.Box().Key(slotKey).Style(slotAttrs(idx, true)...).Children(func() {
 				ui.Textf("+%d", overflow).Style(
 					s.Font("monospace"), s.FontFeatures("tnum"),
 					s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold),
@@ -244,14 +249,112 @@ func resolveHostHoverReader[H ui.BoolValue](v H) (staticVal bool, dynamic func()
 	return false, nil
 }
 
-// AgentAvatarAnimated 渲染全状态活体 AI Mascot 头像，无缝桥接 6 态连续运动学、420ms 状态融合与悬停视线追踪，
-// 零外部 Scale/LivePose、零 clipMasker，实时遵守主题减弱动效与终态自动停钟。
-func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H) ui.Element {
-	return AgentMascot(key, avatar, size, mood, hostHovered, "")
+// MascotVariantForShape 将规范家族名或历史 16 种持久化 AvatarShape 确定性无损映射为四大 Arc Mascot 家族。
+func MascotVariantForShape(shape AvatarShape) mascot.Variant {
+	switch AvatarShape(strings.ToLower(strings.TrimSpace(string(shape)))) {
+	case "ghost", "drop", "triangle", "flower":
+		return mascot.VariantGhost
+	case "cube", "cloud", "hexagon", "diamond", "arch":
+		return mascot.VariantCube
+	case "pixel", "squircle", "pill", "star", "burst":
+		return mascot.VariantPixel
+	default:
+		return mascot.VariantPebble
+	}
 }
 
-// AgentMascot 是 AgentAvatarAnimated 的带无障碍语义标签版本，便于灵动岛胶囊、展开面板与右侧详情头直用。
+// CanonicalShapeForVariant 返回指定四大 Mascot 家族对应的规范 AvatarShape 字符串。
+func CanonicalShapeForVariant(v mascot.Variant) AvatarShape {
+	switch mascot.NormalizeVariant(v) {
+	case mascot.VariantGhost:
+		return "ghost"
+	case mascot.VariantCube:
+		return "cube"
+	case mascot.VariantPixel:
+		return "pixel"
+	default:
+		return "pebble"
+	}
+}
+
+// MascotVariantForAvatar 返回 Avatar 对应的四大 Mascot 家族枚举（供外部调用方一键透传）。
+func MascotVariantForAvatar(av Avatar) mascot.Variant {
+	return MascotVariantForShape(av.Shape)
+}
+
+// FreshMascotAvatar 从 4 大家族 × 16 精致色中随机挑选不与 taken 撞色/撞家族的新形象。
+func FreshMascotAvatar(taken []Avatar) Avatar {
+	return FreshMascotAvatarRand(taken, rand.IntN)
+}
+
+// FreshMascotAvatarRand 使用可注入随机数函数在 4 大家族 × 16 色中按防冲突优先级挑新形象。
+func FreshMascotAvatarRand(taken []Avatar, nextInt func(int) int) Avatar {
+	if nextInt == nil {
+		nextInt = rand.IntN
+	}
+	type pair struct {
+		v mascot.Variant
+		c AvatarColor
+	}
+	usedPairs := make(map[pair]bool, len(taken))
+	usedColors := make(map[AvatarColor]bool, len(taken))
+	variantCount := make(map[mascot.Variant]int, len(MascotShapes))
+	for _, face := range taken {
+		v := MascotVariantForShape(face.Shape)
+		usedPairs[pair{v: v, c: face.Color}] = true
+		usedColors[face.Color] = true
+		variantCount[v]++
+	}
+	minCount := int(^uint(0) >> 1)
+	for _, sh := range MascotShapes {
+		if cnt := variantCount[MascotVariantForShape(sh)]; cnt < minCount {
+			minCount = cnt
+		}
+	}
+	var tierBalanced, tierColor, tierPair, all []Avatar
+	for _, sh := range MascotShapes {
+		v := MascotVariantForShape(sh)
+		for _, col := range AvatarColors {
+			face := Avatar{Shape: sh, Color: col}
+			all = append(all, face)
+			if usedPairs[pair{v: v, c: col}] {
+				continue
+			}
+			tierPair = append(tierPair, face)
+			if !usedColors[col] {
+				tierColor = append(tierColor, face)
+				if variantCount[v] == minCount {
+					tierBalanced = append(tierBalanced, face)
+				}
+			}
+		}
+	}
+	pool := all
+	for _, tier := range [][]Avatar{tierBalanced, tierColor, tierPair} {
+		if len(tier) > 0 {
+			pool = tier
+			break
+		}
+	}
+	return pool[max(0, min(len(pool)-1, nextInt(len(pool))))]
+}
+
+// AgentAvatarAnimated 渲染全状态活体 Arc Mascot 头像，无缝桥接 4 大家族、6 态连续运动学与悬停视线追踪。
+func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H) ui.Element {
+	return buildAgentMascot(key, avatar, size, mood, hostHovered, "", false)
+}
+
+// AgentMascot 是 AgentAvatarAnimated 的带无障碍语义标签版本，自动按 avatar.Shape 透传四大 Arc Mascot 家族。
 func AgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H, label string) ui.Element {
+	return buildAgentMascot(key, avatar, size, mood, hostHovered, label, false)
+}
+
+// AgentMascotStatic 在静息态零空转停钟的前提下支持悬停视线追踪与动态微表情切换（供设置列表与选择器节能展示）。
+func AgentMascotStatic[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H, label string) ui.Element {
+	return buildAgentMascot(key, avatar, size, mood, hostHovered, label, true)
+}
+
+func buildAgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H, label string, staticIdle bool) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
@@ -262,13 +365,9 @@ func AgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, s
 	readMood, staticMood := avatarMoodReader(mood)
 	staticHover, hostHoverFn := resolveHostHoverReader(hostHovered)
 	opts := mascot.Options{
-		Key:         key,
-		Size:        size,
-		ColorName:   string(color),
-		Hovered:     staticHover,
-		HostHovered: hostHoverFn,
-		Label:       label,
-		Seed:        avatarSeedFor(Avatar{Shape: shape, Color: color}),
+		Key: key, Variant: MascotVariantForShape(shape), Size: size, ColorName: string(color),
+		Static: staticIdle, Hovered: staticHover, HostHovered: hostHoverFn, Label: label,
+		Seed: avatarSeedFor(Avatar{Shape: shape, Color: color}),
 	}
 	if staticMood {
 		return mascot.View(MascotStateForMood(readMood()), opts)

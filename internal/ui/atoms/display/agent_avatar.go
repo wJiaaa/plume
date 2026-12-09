@@ -35,10 +35,15 @@ const (
 	AvatarMoodStopped   AvatarMood = "stopped"
 )
 
-// AvatarShapes 按固定顺序枚举全部 16 种可用形状（顺序参与确定性哈希索引）。
+// AvatarShapes 按固定顺序枚举全部 16 种历史兼容形状（顺序参与确定性哈希索引）。
 var AvatarShapes = []AvatarShape{
 	"circle", "drop", "squircle", "blob", "cloud", "pill", "triangle", "flower",
 	"hexagon", "ghost", "star", "bean", "arch", "diamond", "heart", "burst",
+}
+
+// MascotShapes 按固定顺序枚举 Arc 四大 Mascot 家族的规范持久化形状名。
+var MascotShapes = []AvatarShape{
+	"pebble", "ghost", "cube", "pixel",
 }
 
 // AvatarColors 按固定顺序枚举全部 16 种可用颜色（顺序参与确定性哈希索引）。
@@ -71,8 +76,11 @@ var (
 )
 
 func makeAvatarShapeSet() map[AvatarShape]struct{} {
-	set := make(map[AvatarShape]struct{}, len(AvatarShapes))
+	set := make(map[AvatarShape]struct{}, len(AvatarShapes)+len(MascotShapes))
 	for _, s := range AvatarShapes {
+		set[s] = struct{}{}
+	}
+	for _, s := range MascotShapes {
 		set[s] = struct{}{}
 	}
 	return set
@@ -296,7 +304,7 @@ func normalizeAvatar(avatar Avatar, mood AvatarMood) (AvatarShape, AvatarColor, 
 	return shape, color, mood
 }
 
-// MascotStateForMood 将 Plume 子智能体 AvatarMood 映射为 AI Mascot 的 6 态 + stopped 状态。
+// MascotStateForMood 将 Plume 子智能体 AvatarMood 映射为 Mascot 的 6 态 + stopped 状态。
 func MascotStateForMood(mood AvatarMood) mascot.State {
 	switch mood {
 	case AvatarMoodWaiting, AvatarMoodListening:
@@ -365,8 +373,8 @@ func AgentAvatarSVG(avatar Avatar, mood AvatarMood) *ui.SVG {
 	return agentAvatarSVGTier(avatar, mood, 0)
 }
 
-// AgentAvatar 使用 AI Mascot 矢量引擎渲染指定尺寸与状态的子智能体形象；
-// 静息/终态自动停钟零空转，活动态保持流畅表情动画，并在全尺寸下支持双主题对比与悬停视线追踪。
+// AgentAvatar 使用四大 Arc Mascot 矢量引擎渲染指定尺寸与状态的子智能体形象；
+// 自动从 avatar.Shape 映射家族造型，静息/终态严格停钟，零外圈描边且全尺寸支持明暗双主题白眼对比。
 func AgentAvatar(avatar Avatar, size float32, mood AvatarMood) ui.Element {
 	if size <= 0 {
 		size = 20
@@ -375,6 +383,7 @@ func AgentAvatar(avatar Avatar, size float32, mood AvatarMood) ui.Element {
 	st := MascotStateForMood(mood)
 	return mascot.View(st, mascot.Options{
 		Key:       "agent-mascot-" + FormatAvatar(Avatar{Shape: shape, Color: color}),
+		Variant:   MascotVariantForShape(shape),
 		Size:      size,
 		ColorName: string(color),
 		Static:    isStaticMascotState(st),

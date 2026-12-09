@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-09 16:35`  
-> **最新基线**：`HEAD=8ed9022f` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 14 项缺陷与 3 项产品需求均已合入 `main` 并完成全量门禁 + 120FPS 严检 + 真机 Metal 采样 + 浅/深双主题 E2E 验收）  
+> **最后更新时间**：`2026-12-09 20:10`  
+> **最新基线**：`HEAD=f3c9e434` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 17 项缺陷与 5 项产品需求均已完成修复、逐帧动效审计与全量门禁终验）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **14 项已核实任务**（`P0 × 8` / `P1 × 4` / `P2 × 2`）—— **14 项全部已修复并验收通过**（`#001`–`#014`，全量 `make check` + `make check-sdk` + 改动包 `-race` + 严格 120FPS 基准 + 真机 Metal 采样 `clipMasker=0 / waitLast=0 / syncAtlas=0` + 浅/深双主题 × 毛玻璃开/关 4 组合 E2E 像素与交互审计 100% PASS）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **17 项已核实任务**（`P0 × 10` / `P1 × 5` / `P2 × 2`）—— **17 项已全部修复并验收通过**（`#001`–`#017`，批次 6 收口 `#015` 内置浏览器双 AB-BA 主线程死锁、`#016` 子智能体灵动岛迁入对话流尾区原地共享头弹簧展开及四大家族联动、`#017` 全站 3 处常驻模态窗关闭退场毛玻璃唤醒与平滑曲线）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -25,6 +25,9 @@
 | `#012` | `2026-12-09 13:38` | **P0** | `[x] 已修复` | `daa22a1d` / `9c922a5f` | Agent 流式输出期间滚动滚动条/滚轮卡顿、反拉抖动与交互不自然 | 已核实并验收 PASS（5 重根因 + `v.hs.clear()` 根治 + 集成修复回底按钮刷新，4 交互全绿） | [012-20261209-1338-streaming-scroll-jank-and-fight.md](2026-12-09/012-20261209-1338-streaming-scroll-jank-and-fight.md) |
 | `#013` | `2026-12-09 14:46` | **P0** | `[x] 已修复` | `8ed9022f` | 流式刚结束长会话向上滚动爆发高频回砸抖动、206px 假底端留白与滑块反跳 | 已核实并验收 PASS（清除 `v.want` + 僵尸 `ItemSlack` 清零 + `scrollbarStabilizer` 0 反跳，120 条会话实机 20 步 0 回砸） | [013-20261209-1446-post-stream-bottom-snapback-jitter.md](2026-12-09/013-20261209-1446-post-stream-bottom-snapback-jitter.md) |
 | `#014` | `2026-12-09 15:25` | **P1** | `[x] 已修复` | `ac407d5a` | 默认毛玻璃态下左侧边栏上下边缘与右侧顶栏横向标签左右边缘虚化全部丢失 | 已核实并验收 PASS（L2 `atoms/edgefade` 纯 GPU `ColorEffect` 真 Alpha 柔化，4/4 组合穿透全过，真机 `clipMasker=0 / waitLast=0`） | [014-20261209-1525-vibrancy-edge-fades-missing.md](2026-12-09/014-20261209-1525-vibrancy-edge-fades-missing.md) |
+| `#015` | `2026-12-09 17:04` | **P0** | `[x] 已修复` | `c9d22b97` | 内置浏览器 `browser_open` 建页与右侧面板重绘触发 macOS 主线程 AB-BA 死锁致整应用永久卡死 | 已核实并验收 PASS（解锁再读 + 原子 `IsLoading` + 异步懒重载，5 轮 `-race` 与真机 5 标签并发 0 死锁） | [015-20261209-1704-browser-open-main-thread-deadlock-hang.md](2026-12-09/015-20261209-1704-browser-open-main-thread-deadlock-hang.md) |
+| `#016` | `2026-12-09 16:55` | **P0** | `[x] 已修复` | `9c642177` / `f3c9e434` | 子智能体运行胶囊落点错误、数据刷新 0 帧瞬移左上角与展开/取消惨白空壳硬切 | 已核实并验收 PASS（迁入对话流尾区 `ItemAgentStatus` + 文档流原地单容器弹簧，22 帧展开/收起 Header 0.000px 位移、0 空壳 0 瞬移 + 四大家族联动） | [016-20261209-1655-agent-status-island-placement-teleport-and-morph.md](2026-12-09/016-20261209-1655-agent-status-island-placement-teleport-and-morph.md) |
+| `#017` | `2026-12-09 16:56` | **P1** | `[x] 已修复` | `b5e0ef24` | 主设置弹窗及全站 3 处常驻模态窗关闭退场毛玻璃/遮罩死锁与末帧断崖硬切 | 已核实并验收 PASS（`BindDialogBackdropRepaint` 接入 3 处常驻模态窗 + 退场曲线对齐，16ms×18 帧平滑退场末帧 0.7–1.1%、收敛 0 残雾） | [017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md](2026-12-09/017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md) |
 
 ---
 
@@ -162,6 +165,30 @@
   - [x] 新增 L2 原子包 `internal/ui/atoms/edgefade`（纯 GPU `ui.ElementEffect` + `ColorEffect` 真 Alpha 边缘柔化着色器，零 `Element.Mask` / 零 `clipMasker` / 零 `waitLast()`），一次性恢复左侧边栏上下 + L1/L2 吸顶槽、右侧顶栏横向标签左右边缘及 3 处毛玻璃插件侧栏（`ssh` / `pullrequests` / `pluginsurface`）真 Alpha 平滑柔化。
   - [x] 通过 `TestNoProductionMaskLinearGradient`、`TestSidebarToggleVibrancyNoWhiteClipAndSmoothSlide` 4/4、`TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes` 4/4、明暗 × 毛玻璃开/关 4 组合实机 Retina 截图与点击穿透实测，以及真机默认毛玻璃并发 4 路驱动 Metal `sample` 2 轮并集验证（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）。
 
+### `#015` 内置浏览器 `browser_open` 建页与右侧面板重绘触发 macOS 主线程 AB-BA 死锁致整应用永久卡死（`2026-12-09 17:04`｜P0｜`[x] 已修复`）
+- **详情文档**：[015-20261209-1704-browser-open-main-thread-deadlock-hang.md](2026-12-09/015-20261209-1704-browser-open-main-thread-deadlock-hang.md)
+- **核心现象**：Agent 调用 `browser_open` 打开本地开发页且右侧已展示内置浏览器面板时，右侧顶部出现标签页但视口纯白，整个桌面应用 CPU 降至 `0.2%` 永久冻死无响应；实时 `sample` 抓证 `com.apple.main-thread` 1556/1556 样本 100% 阻塞于 Go `_pthread_cond_wait`。
+- **关键定位**：**双 AB-BA 主线程死锁**——① **直接元凶**：`internal/plugin/builtin/web/browser/manager_ops.go:13-42, 85-111`（`ListTabs`/`TabInfoByID`/`SwitchTab` 全部 3 处持 `m.mu.Lock()` 调 `tabToInfo` → `handle.IsLoading()` → `mygo_page.go:223` → `mygo/loop.go:96-109` `onMain()` 同步等主线程，而主线程重绘 `panel.go:50, 138, 155` 或 `OnWillNavigate` 调 `IsOriginApproved` 抢 `m.mu.Lock()` 直接睡死）；② **同包潜伏第 2 死锁**：`manager.go:193, 303-328` 后台 `OpenTab` 置 `tab.creating=true` 调 `NewPage` 等主线程，同时 `panel.go:156-161` 主线程同步调 `ResolveHandle(lifeCtx)` 死等 `<-tab.createDone`（附带主线程帧内 `pg.Eval` 重入风险）。
+- **修复与验收（`c9d22b97`）**：
+  - [x] 彻底禁止 `Manager` 持 `m.mu` 调任何 `PageHandle`/`BrowserDriver` 方法（先解锁再读）并把 `mygoPage.IsLoading()` 改为无锁原子快照读（零 `mygo.onMain` 往返）；为 `TabInfo` 暴露 `Creating`，严禁 `panel.go` 等主线程视图构建体同步调 `ResolveHandle`/等 `<-waitCh` 及帧内同步 `pg.Eval`，LRU 卸载标签切回改为去重后台异步重载。
+  - [x] 补齐模拟主线程队列并发双死锁回归测试（`manager_deadlock_test.go` + `browser_deadlock_test.go`），`go test -race -count=5` 双包全绿，真机后台连续开启 5 标签并发加载 + 20 次切换/刷新 + 20 次无障碍树读取单次最慢 17.5ms、零死锁零卡顿。
+
+### `#016` 子智能体运行胶囊落点错误、数据刷新 0 帧瞬移左上角与展开/取消惨白空壳硬切（`2026-12-09 16:55`｜P0｜`[x] 已修复`）
+- **详情文档**：[016-20261209-1655-agent-status-island-placement-teleport-and-morph.md](2026-12-09/016-20261209-1655-agent-status-island-placement-teleport-and-morph.md)
+- **核心现象**：胶囊错误挂在底部悬浮输入框上方而非对话流上下文尾部（流式运行状态行位置）；60fps 录屏实证 4/6 轮展开期间只要子智能体工具状态一刷新，整张展开卡片 0 帧瞬移至窗口左上角 `(24, 26)` 压盖交通灯与侧边栏，点击取消再 0 帧闪回原位；展开/收起过程存在 67–100ms 惨白空壳、首尾帧文案硬切与末行被底栏劈半截。
+- **关键定位**：`internal/app/shell/builtin/collab/subagents/plugin.go:35` & `cards.go:219-292`（挂在 `BuildComposerAbove`）+ `internal/app/chat/composer/chat_composer.go:172-178`（外层 `ui.Dynamic` 订阅 `DomainChat`/`DomainPlugins`/`inputFocusedSig` 致点击与刷新整树销毁重建）+ `internal/ui/molecules/agentplan/status/status_morph.go:40, 60-65, 109, 124`（重建首帧 `anchorEl.Bounds()` 为零回退 `(12, 12)` 瞬移左上角 + `innerSize` 首帧漏订阅 + 异构 Header 与隐身 `pill` 切换硬切）。
+- **修复与验收（`9c642177` / `f3c9e434`）**：
+  - [x] 将子智能体状态胶囊迁入主会话对话流上下文尾部独立稳定行 `ItemAgentStatus`（与流式运行状态行同尾区，身份仅绑 `sessionKey` 零重建），收敛 `chat_composer.go` 过度订阅，并在 `f3c9e434` 完整接通 `#005` 四大家族 `Variant`（胶囊簇 + 展开列表 + 右侧单智能体详情头）。
+  - [x] 改为文档流原地单一容器临界阻尼弹簧舒展（恒定圆角 + 共享 Header 行 + 错拍淡入 + 完整 5 行/可滚 6 行零硬裁），2x 逐帧审计（展开 22 帧 + 刷新 6 帧 + 收起 22 帧，双主题）实测卡片锚定 `(24.00, 50.30)`、Header 位移严格 `0.000px`、高度 `36→326.6px` 非线性收敛、0 惨白空壳、0 文案硬切、0 左上角瞬移、0 圆币脏圈。
+
+### `#017` 主设置弹窗及全站 3 处常驻模态窗关闭退场毛玻璃/遮罩死锁与末帧断崖硬切（`2026-12-09 16:56`｜P1｜`[x] 已修复`）
+- **详情文档**：[017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md](2026-12-09/017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md)
+- **核心现象**：主设置弹窗关闭退场期间（8 轮全复现），前 5–6 帧全屏毛玻璃背景 100% 死锁在满浓度纹丝不动（`0%` 淡出），倒数第 2 帧卡片残 `28.5%` 叠在死白磨砂上，末帧 `16.7ms` 单帧断崖蒸发、底层锐度暴增 `9.2×`。
+- **关键定位**：MyGo 1.0 Retained Mode 迁移后，`internal/app/settings/dialog/settings.go:139-170`、`internal/app/desktop/overlays/overlays_cmdk.go:101-118`、`internal/app/panel/skinstudio/panel_skin_studio.go:115-141` 3 处常驻模态遮罩缺少退场期 `backdrop.Repaint()` 唤醒（`IgnoreInput`/`AccessHidden` 仅标 `dirtyAccess` 不标 `dirtyRedraw`），叠加 `internal/ui/tokens/theme/scale_fade.go:178` 退场未做 `startPending` 首帧对齐与末帧陡峭断崖。
+- **修复与验收（`b5e0ef24`）**：
+  - [x] 在 `internal/ui/tokens/theme/dialog_backdrop.go` 与 `scale_fade.go` 封装 `BindDialogBackdropRepaint` 并一次性接入 `Settings` / `Cmd+K` / `SkinStudio` 全部 3 处常驻模态窗，同时补齐退场首帧起点对齐与柔和收敛曲线。
+  - [x] 补齐 3 处模态窗先红后绿回归测试；2x 逐帧审计（16ms×18 帧，浅/深双主题）实测设置遮罩 `1.000→0.797→0.608→0.437→0.301→0.197→0.125→0.064→0.027→0.008→0`、卡片同步 `1.000→0.896→...→0.010→0`，`Cmd+K` 与皮肤工坊同曲线平滑衰减，0 连续多帧死锁、末帧 0.7–1.1%（远低于 15%）、真机收敛后 0 残雾。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -185,3 +212,4 @@
 | **批次 3（浮动卡微动效收口）** | **`#003`** | `8ee91684` | 浮动交互卡改常驻宿主 + 专属底部轻浮入退场微动效，从 `approvalBannerKey` 剥离易变字段实现稳态 0 重建，平滑联动对话流底部留白与毛玻璃折叠底边 |
 | **批次 4（P2 专项打磨）** | **`#007`** | `056ae4cd` | 补齐 `RowStyle`/`Box` `s.Width(s.Fill)` 与 `style.Basis(0)` 短路 75% 冗余 CoreText 扫描，调优 `>=48KB` 文档 `Overscan(3)` 与 `WrapCode=false`，真机 150KB 冷启动 180 帧超帧 `3→0`、`max -48.2%`、ICU 样本 `-61.5%` |
 | **批次 5（全部已完成并验收 PASS：交互动效收敛、流式滚动根治、多智能体升级与毛玻璃边缘虚化恢复）** | **`#009`–`#014`**（协同需求 `#001`–`#003`） | `6a726eb9` / `f53a950c` / `db1db716` / `117f7997` / `daa22a1d` / `9c922a5f` / `8ed9022f` / `ac407d5a` | `#009`–`#014` 与需求 `#001`–`#003` 全部合入 `8ed9022f` 并 100% 通过全量 `make check`（56s）、`make check-sdk`（38s）、改动包 `-race`、严格 120FPS 基准（`avg 0.15ms / 0.14ms / 0.93ms`）、真机默认毛玻璃并发 4 路 Metal `sample`（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）及浅/深双主题 × 毛玻璃开/关 4 组合实机 E2E 终验 |
+| **批次 6（已完成并验收 PASS：死锁根治、弹窗退场恢复与 Arc 精细复刻打磨）** | **`#015` + `#016` + `#017`**（协同需求 `#004` + `#005`） | `b5e0ef24` / `96280f34` / `d275553c` / `9c642177` / `c9d22b97` / `f3c9e434` | 全部 5 路 commit + `#005↔#016` 四大家族 `Variant` 联动合入 `f3c9e434`：`make check`、`make check-sdk`、浏览器 `-race -count=5` 与批次 6 全部 24 包 `-race` 全绿；严格 120FPS 基准 `avg 0.14ms / 0.16ms / 0.86ms`（`previewDrift=0.0px`）；高帧率 16ms 逐帧动效审计与真机后台 Metal `sample`（`waitLast=0` / `syncAtlas=0`）全部 **PASS** |

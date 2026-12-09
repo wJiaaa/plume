@@ -259,3 +259,18 @@ type SidebarRowDecoration struct {
 type SidebarRowStyleContributor interface {
 	DecorateSidebarRow(req SidebarRowStyleReq, m locales.Messages) SidebarRowDecoration
 }
+
+// TranscriptStatusReq 描述主会话对话流上下文尾部渲染原生状态胶囊（如子智能体状态卡）时的纯值上下文。
+type TranscriptStatusReq struct {
+	PaneID    string
+	SessionID string
+	CWD       string
+	Width     float32
+	IsChild   bool
+}
+
+// TranscriptStatusContributor 允许插件向主会话对话流上下文尾部（ItemAgentStatus 独立稳定行）贡献状态胶囊。
+type TranscriptStatusContributor interface {
+	HasTranscriptStatus(sessionID string, isChild bool) bool
+	BuildTranscriptStatus(m locales.Messages, req TranscriptStatusReq)
+}

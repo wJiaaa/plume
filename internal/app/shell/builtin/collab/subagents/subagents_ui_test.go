@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -212,19 +211,19 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 
 	darkSig := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
 			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			c := ui.Current()
-			sz := c.Size().Get()
-			h.plugin.BuildPanelBody(locales.In(c.Locale()), stateplugins.PanelBodyReq{
-				TabID:     1,
-				Kind:      domain.PanelKind,
-				SessionID: "parent-1",
-				CWD:       h.wsDir,
-				PanelW:    sz.Width,
-				PanelH:    sz.Height,
-			})
+			return pal
+		})
+		theme.Bind(palMemo)
+		h.plugin.BuildPanelBody(locales.In("zh-Hans"), stateplugins.PanelBodyReq{
+			TabID:     1,
+			Kind:      domain.PanelKind,
+			SessionID: "parent-1",
+			CWD:       h.wsDir,
+			PanelW:    380,
+			PanelH:    720,
 		})
 	}, 380, 720)
 	tester.SetLocale("zh-Hans")
@@ -324,32 +323,30 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 
 	darkSig := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
 			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			m := locales.In(ui.Current().Locale())
-			ui.Column().Key("all-slots").Style(
-				s.Width(s.Fill), s.Padding(8), s.Gap(8), s.Background(pal.Shell),
-			).Children(func() {
-				h.plugin.BuildToolCard(m, stateplugins.ToolCardReq{
-					SessionID: "parent-1", CallID: runningTask.ToolCallID, ToolName: "task", Details: taskDetails, Done: true,
-				})
-				h.plugin.BuildDeliveryRow(m, stateplugins.DeliveryRowReq{
-					SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
-				})
-				h.plugin.BuildComposerAbove(m, stateplugins.ComposerAboveReq{
-					SessionID: "parent-1", CWD: h.wsDir, Width: 600,
-				})
-				envSecs[0].Render()
-				h.plugin.BuildSettingsBody(m)
-			})
-			ui.Dynamic(func() {
-				_ = h.app.Signals.Watch(kit.DomainOverlays)
-				if h.plugin.HasSettingsOverlay() {
-					h.plugin.BuildSettingsOverlays(m)
-				}
-			})
+			return pal
 		})
+		theme.Bind(palMemo)
+		r := theme.Reader()
+		m := locales.In("zh-Hans")
+		ui.Column().Key("all-slots").Style(
+			s.Width(s.Fill), s.Padding(8), s.Gap(8), s.Background(palShell(r)),
+		).Children(func() {
+			h.plugin.BuildToolCard(m, stateplugins.ToolCardReq{
+				SessionID: "parent-1", CallID: runningTask.ToolCallID, ToolName: "task", Details: taskDetails, Done: true,
+			})
+			h.plugin.BuildDeliveryRow(m, stateplugins.DeliveryRowReq{
+				SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
+			})
+			h.plugin.BuildTranscriptStatus(m, stateplugins.TranscriptStatusReq{
+				SessionID: "parent-1", CWD: h.wsDir, Width: 600,
+			})
+			envSecs[0].Render()
+			h.plugin.BuildSettingsBody(m)
+		})
+		h.plugin.BuildSettingsOverlays(m)
 	}, 920, 1200)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -437,12 +434,14 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 	// 1. 空态面板在亮暗双主题下正常渲染（含英文文案验证）。
 	darkSig := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
 			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			h.plugin.BuildPanelBody(locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
-				TabID: 2, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600,
-			})
+			return pal
+		})
+		theme.Bind(palMemo)
+		h.plugin.BuildPanelBody(mEN, stateplugins.PanelBodyReq{
+			TabID: 2, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600,
 		})
 	}, 360, 600)
 	tester.SetLocale("en")
@@ -554,6 +553,7 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
+		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Key("metrics-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 			h.plugin.BuildToolCard(mZH, stateplugins.ToolCardReq{
 				SessionID: parent.ID, CallID: runningTask.ToolCallID, ToolName: "task", Done: false, Pending: true,

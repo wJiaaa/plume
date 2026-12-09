@@ -162,6 +162,7 @@ func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() set
 func (p *Plugin) buildEditorAvatarBox(r ui.Reader[theme.Palette], readSM func() settingsMsg, ed *agentEditorState) {
 	pickTip, shuffleTip := func() string { return readSM().pickAvatar }, func() string { return readSM().shuffleAvatar }
 	ui.Row().Key("subagents-ed-avatar-wrap").Style(s.Align(s.End), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
+		avHover := ui.NewSignal(false)
 		btn := ui.ButtonBase().Key("subagents-ed-avatar-btn").Style(
 			s.Width(44), s.Height(44), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), theme.HoverOf(r),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -169,14 +170,22 @@ func (p *Plugin) buildEditorAvatarBox(r ui.Reader[theme.Palette], readSM func() 
 					s.When(ed.avatarPickerOpenSig, s.Background(cur.CardHover), s.BorderColor(cur.Accent.Alpha(0.55))))
 			}),
 		).Label(pickTip).Tooltip(pickTip).Expanded(ed.avatarPickerOpenSig).Ref(&ed.avatarBtn)
+		btn.OnHover(avHover.Set)
 		btn.Children(func() {
-			ui.DynamicOn(ed.avatarSig.Get, func(string) { display.AgentAvatar(editorFace(ed), 36, display.AvatarMoodIdle) })
+			ui.DynamicOn(ed.avatarSig.Get, func(string) {
+				display.AgentMascotStatic("subagents-ed-av-face", editorFace(ed), 36, func() display.AvatarMood {
+					if avHover.Get() || ed.avatarPickerOpenSig.Get() {
+						return display.AvatarMoodListening
+					}
+					return display.AvatarMoodIdle
+				}, avHover, ui.Untrack(readSM).pickAvatar)
+			})
 		})
 		btn.OnClick(func() { ed.setAvatarPickerOpen(!ed.avatarPickerOpenSig.Peek()); ed.setScopeOpen(false) })
 		action.IconButton(action.IconSpec{
 			Key: "subagents-ed-avatar-shuffle", Icon: icons.Shuffle, LabelFunc: shuffleTip, TooltipFunc: shuffleTip, Size: 22, IconSize: 12, Tone: action.IconToneMuted,
 			OnClick: func() {
-				ed.setAvatar(display.FormatAvatar(display.FreshAvatar(append(slices.Clone(ed.taken), editorFace(ed)))))
+				ed.setAvatar(display.FormatAvatar(display.FreshMascotAvatar(append(slices.Clone(ed.taken), editorFace(ed)))))
 				ed.setLeaving(false)
 			},
 		})
@@ -336,7 +345,7 @@ func editorFace(ed *agentEditorState) display.Avatar {
 	if face, ok := display.ParseAvatar(ed.initialDraft.Avatar); ok {
 		return face
 	}
-	return display.FreshAvatar(ed.taken)
+	return display.FreshMascotAvatar(ed.taken)
 }
 
 func hasAdvancedDefinition(def domain.RoleSpec) bool {
@@ -355,12 +364,6 @@ func formatAdvancedJSON(def domain.RoleSpec) string {
 	return string(b)
 }
 
-func chooseColor(cond bool, yes, no s.Color) s.Color {
-	if cond {
-		return yes
-	}
-	return no
-}
 func (p *Plugin) appReducedStatic() bool {
 	return !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 }

@@ -1,5 +1,5 @@
 // cards.go 实现 plume.subagents 的 ChatCardContributor（单行紧凑 TaskCard 与 24px 无框 FlowRow 投递行）
-// 以及 ComposerAboveContributor（主会话 Agent status 纯正灵动岛胶囊与 0→>0 自动展开策略）。
+// 以及 TranscriptStatusContributor（对话流上下文尾部原地单容器 Agent status 状态胶囊与 0→>0 自动展开策略）。
 package subagents
 
 import (
@@ -48,8 +48,7 @@ func (p *Plugin) sampleToolCard(req stateplugins.ToolCardReq) (toolCardSnap, dom
 	}
 	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, lookupID)
 	if hasLive {
-		meta.TaskID, meta.SessionID, meta.Agent = liveTask.ID, liveTask.SessionID, liveTask.Agent
-		meta.Description, meta.State = liveTask.Description, string(liveTask.State)
+		meta.TaskID, meta.SessionID, meta.Agent, meta.Description, meta.State = liveTask.ID, liveTask.SessionID, liveTask.Agent, liveTask.Description, string(liveTask.State)
 	}
 	if req.IsError && !hasLive && meta.TaskID == "" && !isNative && req.BuildFallback != nil {
 		return toolCardSnap{mode: 1}, domain.TaskRecord{}
@@ -87,10 +86,7 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 	})
 }
 
-func (p *Plugin) buildToolCardContent(
-	r ui.Reader[theme.Palette], readMsg func() msgBundle,
-	req stateplugins.ToolCardReq, revSig *ui.Signal[uint64], snapMemo *ui.Memo[toolCardSnap],
-) {
+func (p *Plugin) buildToolCardContent(r ui.Reader[theme.Palette], readMsg func() msgBundle, req stateplugins.ToolCardReq, revSig *ui.Signal[uint64], snapMemo *ui.Memo[toolCardSnap]) {
 	cardKey := "subagents-toolcard-" + strings.TrimSpace(req.PaneID) + "-" + chooseStr(req.CallID != "", req.CallID, snapMemo.Peek().taskID)
 	tickSig, cardHover := mountDynamicSecondTicker(func() bool { sn := snapMemo.Get(); return sn.hasLive && sn.state == domain.TaskRunning }), ui.NewSignal(false)
 	card := ui.Row().Key(cardKey).Style(
@@ -101,8 +97,7 @@ func (p *Plugin) buildToolCardContent(
 			}
 			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
 		}),
-	)
-	card.OnHover(cardHover.Set)
+	).OnHover(cardHover.Set)
 	card.Children(func() {
 		ui.DynamicOn(func() string { sn := snapMemo.Get(); return sn.taskID + "|" + sn.agent }, func(string) {
 			sn := snapMemo.Peek()
@@ -178,7 +173,6 @@ func (p *Plugin) BuildDeliveryRow(m locales.Messages, req stateplugins.DeliveryR
 		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Padding(0), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }), theme.HoverOf(r),
 	).Label(tooltipFn)
-
 	var btnHover *ui.Signal[bool]
 	if len(entries) > 1 {
 		btnHover = ui.NewSignal(false)
@@ -235,10 +229,18 @@ func (p *Plugin) BuildDeliveryRow(m locales.Messages, req stateplugins.DeliveryR
 	})
 }
 
-// BuildComposerAbove 在主会话底部输入框上方渲染纯正 Agent status 灵动岛胶囊：
-// 全周期可见（运行中实时活体展示、完成后停留收尾摘要供随时回顾），点击原地弹簧变形展开 384px+ 详情卡片，
-// 彻底取代旧版全宽 AgentsBar 与下拉 RosterPopover，点击单只智能体直达右侧边栏聚焦详情。
-func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.ComposerAboveReq) {
+// HasTranscriptStatus 报告顶层会话是否需要在对话流尾部挂载独立稳定的子智能体状态行，并无副作用记录首次观测基线。
+func (p *Plugin) HasTranscriptStatus(sessionID string, isChild bool) bool {
+	if !p.enabled.Load() || isChild || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	tasks := p.Registry().Store().ListTasks(sessionID)
+	p.observeSessionBaseline(sessionID, tasks)
+	return len(tasks) > 0
+}
+
+// BuildTranscriptStatus 在主会话对话流上下文尾部（ItemAgentStatus 独立稳定行）渲染原地单容器 Agent status 状态胶囊。
+func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.TranscriptStatusReq) {
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
@@ -298,7 +300,7 @@ func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.Compose
 	})
 }
 
-func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, req stateplugins.ComposerAboveReq, tasks []domain.TaskRecord, now time.Time) agentstatus.Snapshot {
+func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, req stateplugins.TranscriptStatusReq, tasks []domain.TaskRecord, now time.Time) agentstatus.Snapshot {
 	if len(tasks) == 0 {
 		return agentstatus.Snapshot{MaxWidth: req.Width}
 	}
@@ -357,9 +359,9 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 		if !t.State.IsActive() {
 			delete(p.ui.stoppingTasks, t.ID)
 		}
-		st := taskIslandState(t.State, waiting)
+		st, av := taskIslandState(t.State, waiting), p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars)
 		items = append(items, agentstatus.AgentItem{
-			ID: t.ID, Title: desc, Role: t.Agent, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars),
+			ID: t.ID, Title: desc, Role: t.Agent, Variant: string(display.MascotVariantForAvatar(av)), Avatar: av,
 			MascotState: p.mascotStateForTask(t, waiting, act), State: st,
 			Activity: rowAct, ActivityKind: agentstatus.InferActivityKind(st, act), StatusBadge: badge,
 			Elapsed: elapsed, CallsText: callsText, CanStop: t.State.IsActive() && !t.IsProviderNative(),
@@ -382,13 +384,11 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 	} else if running == 0 && queued == 0 && failed == 0 && done > 0 {
 		prog = 1
 	}
-	var quickAct, footerAct *agentstatus.QuickAction
-	footerText := m.AgentStatusFooterHint()
+	var quickAct *agentstatus.QuickAction
+	footerText, footerAct := m.AgentStatusFooterHint(), &agentstatus.QuickAction{ID: "open", Label: m.AgentStatusActionOpenPanel(), Icon: icons.SquareArrowOutUpRight, Tone: agentstatus.QuickToneNeutral}
 	if waitingCnt > 0 {
-		qa := &agentstatus.QuickAction{ID: "approve", Label: m.AgentStatusActionApprove(), Tooltip: m.AgentStatusNeedsApproval(waitingCnt), Icon: icons.ShieldAlert, Tone: agentstatus.QuickToneAccent}
-		quickAct, footerAct, footerText = qa, qa, m.AgentStatusNeedsApproval(waitingCnt)
-	} else {
-		footerAct = &agentstatus.QuickAction{ID: "open", Label: m.AgentStatusActionOpenPanel(), Icon: icons.SquareArrowOutUpRight, Tone: agentstatus.QuickToneNeutral}
+		quickAct = &agentstatus.QuickAction{ID: "approve", Label: m.AgentStatusActionApprove(), Tooltip: m.AgentStatusNeedsApproval(waitingCnt), Icon: icons.ShieldAlert, Tone: agentstatus.QuickToneAccent}
+		footerAct, footerText = quickAct, m.AgentStatusNeedsApproval(waitingCnt)
 	}
 	return agentstatus.Snapshot{
 		State: aggState, Headline: headline, Activity: activity, Elapsed: aggElapsed, Progress: prog,

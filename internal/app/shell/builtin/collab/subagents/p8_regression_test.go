@@ -134,7 +134,7 @@ func TestP8ThemeSwitchZeroRebuildAndCleanReactive(t *testing.T) {
 				h.plugin.BuildDeliveryRow(initM, stateplugins.DeliveryRowReq{
 					PaneID: "main", SessionID: "parent-1", MessageSeq: 1, DeliveryKind: domain.PluginID, SourceSession: "child-run", Details: delivPayload,
 				})
-				h.plugin.BuildComposerAbove(initM, stateplugins.ComposerAboveReq{
+				h.plugin.BuildTranscriptStatus(initM, stateplugins.TranscriptStatusReq{
 					PaneID: "main", SessionID: "parent-1", CWD: h.wsDir,
 				})
 				h.plugin.BuildSettingsBody(initM)

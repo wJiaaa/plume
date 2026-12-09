@@ -3,6 +3,7 @@
 package subagents
 
 import (
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -20,24 +20,22 @@ import (
 func newSettingsTester(t *testing.T, h *uiTestHarness, darkSig *ui.Signal[bool]) *ui.Tester {
 	t.Helper()
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
 			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
 			pal.Reduced = true
-			m := locales.In(ui.Current().Locale())
-			ui.ScrollView().Key("settings-test-scroll").Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
-			).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-					h.plugin.BuildSettingsBody(m)
-				})
-			})
-			ui.Dynamic(func() {
-				_ = h.app.Signals.Watch(kit.DomainOverlays)
-				if h.plugin.HasSettingsOverlay() {
-					h.plugin.BuildSettingsOverlays(m)
-				}
+			return pal
+		})
+		theme.Bind(palMemo)
+		r := theme.Reader()
+		m := locales.In("zh-Hans")
+		ui.ScrollView().Key("settings-test-scroll").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Background(palShell(r)),
+		).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+				h.plugin.BuildSettingsBody(m)
 			})
 		})
+		h.plugin.BuildSettingsOverlays(m)
 	}, 960, 760)
 	tester.SetLocale("zh-Hans")
 	return tester
@@ -204,8 +202,25 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 		t.Fatalf("open avatar picker failed: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("形状") || !tester.HasText("颜色") {
-		t.Fatalf("expected avatar picker shapes & colors; texts=%q", tester.Texts())
+	for _, want := range []string{"形状", "颜色", "多态表情预览", "AI 卵石", "小幽灵", "3D 方块", "像素机器人", "思考"} {
+		if !tester.HasText(want) {
+			t.Fatalf("expected 4-family avatar picker text %q; texts=%q", want, tester.Texts())
+		}
+	}
+	// 点击切换预览态为「思考」并切换家族为「3D 方块」，验证即时响应且未误关编辑器。
+	if err := tester.Click("思考"); err != nil {
+		t.Fatalf("click preview state thinking failed: %v", err)
+	}
+	tester.Frame()
+	if ed.previewStateSig.Peek() != "thinking" {
+		t.Fatalf("expected preview state thinking, got %q", ed.previewStateSig.Peek())
+	}
+	if err := tester.Click("3D 方块"); err != nil {
+		t.Fatalf("click cube family failed: %v", err)
+	}
+	tester.Frame()
+	if !strings.HasPrefix(ed.draft.Avatar, "cube-") {
+		t.Fatalf("expected draft avatar switched to cube family, got %q", ed.draft.Avatar)
 	}
 	// 关闭形象选择器（点击形象按钮收起），测试 BlockClose 未误关编辑器。
 	if err := tester.Click("换个形象"); err != nil {
@@ -329,4 +344,52 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 	assertCleanReactive(t, tester)
+}
+
+func TestSettingsAgentsAndPickerVisualSnapshot(t *testing.T) {
+	outDir := os.Getenv("PLUME_MASCOT_GALLERY_DIR")
+	if outDir == "" {
+		return
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	save := func(name string, tt *ui.Tester) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(outDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+
+	for _, dark := range []bool{false, true} {
+		suffix := "light"
+		if dark {
+			suffix = "dark"
+		}
+		h := newUITestHarness(t)
+		darkSig := ui.NewSignal(dark)
+		tt := newSettingsTester(t, h, darkSig)
+		tt.SetScale(2)
+		tt.Frame()
+		tt.Frame()
+		save("settings_list_"+suffix+".png", tt)
+
+		if err := tt.Click("编辑 plan"); err != nil {
+			t.Fatalf("open plan editor: %v", err)
+		}
+		tt.Frame()
+		if err := tt.Click("换个形象"); err != nil {
+			t.Fatalf("open avatar picker: %v", err)
+		}
+		tt.Frame()
+		_ = tt.Click("思考")
+		tt.Frame()
+		save("settings_picker_"+suffix+".png", tt)
+	}
 }

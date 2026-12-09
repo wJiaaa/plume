@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -72,10 +73,8 @@ func (p *Plugin) buildToolbar(
 			LabelFunc: locFn(c, locales.Messages.BrowserBack), TooltipFunc: locFn(c, locales.Messages.BrowserBack),
 			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, DisabledFunc: func() bool { return !stateMemo.Get().canBack },
 			OnClick: func() {
-				if h := stateMemo.Peek().handle; h != nil {
-					_, _ = h.Act(p.lifeCtx(), domain.ActRequest{Action: "back"})
-					p.bumpPanel()
-				}
+				p.runToolbarNavAction(stateMemo.Peek().handle, "back")
+				p.bumpPanel()
 			},
 		})
 		action.IconButton(action.IconSpec{
@@ -83,20 +82,16 @@ func (p *Plugin) buildToolbar(
 			LabelFunc: locFn(c, locales.Messages.BrowserForward), TooltipFunc: locFn(c, locales.Messages.BrowserForward),
 			Size: theme.HeightSM, IconSize: 13.5, ShrinkZero: true, DisabledFunc: func() bool { return !stateMemo.Get().canFwd },
 			OnClick: func() {
-				if h := stateMemo.Peek().handle; h != nil {
-					_, _ = h.Act(p.lifeCtx(), domain.ActRequest{Action: "forward"})
-					p.bumpPanel()
-				}
+				p.runToolbarNavAction(stateMemo.Peek().handle, "forward")
+				p.bumpPanel()
 			},
 		})
 		buildReactiveToggleIconBtn(
 			r, "browser-reload-"+sessionID, locFn(c, locales.Messages.BrowserReload),
 			loadingMemo.Get, func() bool { return false }, noTabFn, icons.RefreshCw, icons.Close,
 			func() {
-				if h := stateMemo.Peek().handle; h != nil {
-					_, _ = h.Act(p.lifeCtx(), domain.ActRequest{Action: "reload"})
-					p.bumpPanel()
-				}
+				p.runToolbarNavAction(stateMemo.Peek().handle, "reload")
+				p.bumpPanel()
 			},
 		)
 
@@ -292,7 +287,7 @@ func (p *Plugin) buildViewportPopover(
 						Key: "browser-vp-" + string(pr), Title: item.label, Selected: curVP.Preset == pr,
 						OnClick: func() {
 							if st := stateMemo.Peek(); st.activeTab != nil {
-								_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, st.activeTab.ID, domain.ViewportSpec{Preset: pr, Zoom: curVP.Zoom}, false)
+								p.applyViewportFromUI(sessionID, st.activeTab.ID, domain.ViewportSpec{Preset: pr, Zoom: curVP.Zoom})
 							}
 							p.viewportMenuOpen = false
 							p.bumpOverlay()
@@ -305,9 +300,9 @@ func (p *Plugin) buildViewportPopover(
 					ui.Text(locFn(c, locales.Messages.BrowserZoomLabel)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
 					updateZoom := func(delta float64) {
 						if st := stateMemo.Peek(); st.activeTab != nil {
-							_, _ = p.mgr.UpdateViewport(p.lifeCtx(), sessionID, st.activeTab.ID, domain.ViewportSpec{
+							p.applyViewportFromUI(sessionID, st.activeTab.ID, domain.ViewportSpec{
 								Preset: curVP.Preset, Width: curVP.Width, Height: curVP.Height, Zoom: curVP.Zoom + delta,
-							}, false)
+							})
 							p.bumpPanel()
 						}
 					}
@@ -326,6 +321,41 @@ func (p *Plugin) consumePendingNewTab(sessionID string) bool {
 	return openNew
 }
 
+func (p *Plugin) runToolbarNavAction(handle domain.PageHandle, actionName string) {
+	if handle == nil {
+		return
+	}
+	if mp, ok := handle.(*mygoPage); ok {
+		switch actionName {
+		case "back":
+			mp.GoBackNonBlocking()
+		case "forward":
+			mp.GoForwardNonBlocking()
+		case "reload":
+			mp.ReloadNonBlocking()
+		}
+		return
+	}
+	p.runAsyncIfEnabled(func(runCtx context.Context) {
+		ctx, cancel := context.WithTimeout(runCtx, browserAsyncOpTimeout)
+		defer cancel()
+		_, _ = handle.Act(ctx, domain.ActRequest{Action: actionName})
+	})
+}
+
+func (p *Plugin) applyViewportFromUI(sessionID, tabID string, vp domain.ViewportSpec) {
+	info, h, ok := p.mgr.UpdateViewportNonBlocking(sessionID, tabID, vp)
+	if !ok || h == nil {
+		return
+	}
+	norm := info.Viewport
+	p.runAsyncIfEnabled(func(runCtx context.Context) {
+		ctx, cancel := context.WithTimeout(runCtx, browserAsyncOpTimeout)
+		defer cancel()
+		_ = h.SetViewport(ctx, norm)
+	})
+}
+
 func (p *Plugin) navigateFromOmnibox(m locales.Messages, sessionID, cwd, raw string, newTab bool) {
 	dataDir := ""
 	if p.app != nil {
@@ -341,13 +371,9 @@ func (p *Plugin) navigateFromOmnibox(m locales.Messages, sessionID, cwd, raw str
 		p.notifyToast(err.Error(), true)
 		return
 	}
-	info, _, err := p.mgr.OpenTab(p.lifeCtx(), sessionID, target, newTab, false)
-	if err != nil {
+	if _, err := p.openTargetFromUI(sessionID, target, newTab, false); err != nil {
 		p.notifyToast(err.Error(), true)
-		return
 	}
-	p.setAddrDraft(sessionID, info.URL)
-	p.bumpPanel()
 }
 
 func (p *Plugin) toggleInspectMode(sessionID string, handle domain.PageHandle) {
@@ -355,9 +381,13 @@ func (p *Plugin) toggleInspectMode(sessionID string, handle domain.PageHandle) {
 	p.inspectActive, p.inspectSession = next, sessionID
 	if !next {
 		p.inspectCard = nil
+		p.stopInspectPoller()
 	}
 	if mp, ok := handle.(*mygoPage); ok {
 		mp.SetInspectMode(next)
+		if next {
+			p.startInspectPoller(sessionID, mp)
+		}
 	}
 	p.bumpInspect()
 }

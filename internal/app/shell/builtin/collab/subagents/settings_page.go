@@ -274,8 +274,8 @@ func (p *Plugin) buildAgentRow(r ui.Reader[theme.Palette], readSM func() setting
 		p.openAgentEditor(sn.pctx.cwd, projName, &fresh, copyMode, sn.pctx.records, sn.pctx.avatars, sn.pctx.tools)
 		p.bumpOverlay()
 	}
-
 	avatarMemo, editHovered := ui.NewMemo(func() display.Avatar { return avatarFor(snapMemo.Get().pctx.avatars, name) }), ui.NewSignal(false)
+	hoverMood := func() display.AvatarMood { return rowHoverMascotMood(name, editHovered.Get()) }
 	metaAttr := []s.Attr{s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)), s.SingleLine(true), s.NoShrink(true)}
 	row := ui.Row().Key("subagents-row-"+name).Style(
 		s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), theme.HoverOf(r),
@@ -293,7 +293,9 @@ func (p *Plugin) buildAgentRow(r ui.Reader[theme.Palette], readSM func() setting
 		editBtn.OnHover(editHovered.Set)
 		editBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.MinWidth(0)).Children(func() {
-				ui.DynamicOn(avatarMemo.Get, func(av display.Avatar) { display.AgentAvatar(av, 34, display.AvatarMoodIdle) })
+				ui.DynamicOn(avatarMemo.Get, func(av display.Avatar) {
+					display.AgentMascotStatic("subagents-row-av-"+name, av, 34, hoverMood, editHovered, name)
+				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 						ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))

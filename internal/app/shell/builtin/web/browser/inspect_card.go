@@ -3,14 +3,15 @@
 package browser
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -42,7 +43,7 @@ func locFn(c *ui.Context, fn func(locales.Messages) string) func() string {
 
 func locNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
 
-func (p *Plugin) samplePanelSnap(c *ui.Context, sid string, shown bool) *browserPanelSnap {
+func (p *Plugin) samplePanelSnap(sid string, shown bool) *browserPanelSnap {
 	tabs := p.mgr.ListTabs(sid)
 	var activeTab *domain.TabInfo
 	for i := range tabs {
@@ -56,19 +57,17 @@ func (p *Plugin) samplePanelSnap(c *ui.Context, sid string, shown bool) *browser
 		t := tabs[0]
 		activeTab = &t
 	}
+	// 主线程视图构建体严禁同步调 ResolveHandle / 等待 <-tab.createDone（防 macOS onMain AB-BA 死锁）：
+	// 已就绪直接渲染，创建中展示加载占位，休眠卸载态派发去重后台协程异步重载。
 	var handle domain.PageHandle
 	if activeTab != nil {
-		if activeTab.Loaded {
-			handle = p.mgr.HandleByID(sid, activeTab.ID)
-		} else if shown {
-			if updated, h, err := p.mgr.ResolveHandle(p.lifeCtx(), sid, activeTab.ID, false); err == nil {
-				activeTab = &updated
-				handle = h
+		if info, h, needsReload, ok := p.mgr.TryResolveHandle(sid, activeTab.ID); ok {
+			activeTab = &info
+			handle = h
+			if needsReload && shown {
+				p.scheduleTabReload(sid, info.ID)
 			}
 		}
-	}
-	if handle != nil {
-		p.pollInspectCaptureDeferred(c, sid, handle)
 	}
 	snap := &browserPanelSnap{tabs: tabs, activeTab: activeTab, handle: handle}
 	if activeTab != nil {
@@ -86,43 +85,14 @@ func (p *Plugin) samplePanelSnap(c *ui.Context, sid string, shown bool) *browser
 	return snap
 }
 
-// FormatInspectPrompt 把元素检查捕获结果格式化为清晰紧凑的 Markdown 上下文块。
-func FormatInspectPrompt(cap *InspectCapture) string {
-	if cap == nil {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("请参考我在内置浏览器中选中的页面元素：\n")
-	if cap.URL != "" {
-		fmt.Fprintf(&b, "- 页面地址：%s\n", cap.URL)
-	}
-	if cap.Selector != "" {
-		fmt.Fprintf(&b, "- CSS 选择器：`%s`\n", cap.Selector)
-	}
-	if len(cap.Styles) > 0 {
-		keys := make([]string, 0, len(cap.Styles))
-		for k := range cap.Styles {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		var pairs []string
-		for _, k := range keys {
-			if v := strings.TrimSpace(cap.Styles[k]); v != "" {
-				pairs = append(pairs, fmt.Sprintf("%s: %s", k, v))
-			}
-		}
-		if len(pairs) > 0 {
-			fmt.Fprintf(&b, "- 计算样式：`%s`\n", strings.Join(pairs, "; "))
-		}
-	}
-	if strings.TrimSpace(cap.OuterHTML) != "" {
-		fmt.Fprintf(&b, "\n```html\n%s\n```\n", strings.TrimSpace(cap.OuterHTML))
-	}
-	return b.String()
+type pendingInspectHit struct {
+	sessionID string
+	capture   *InspectCapture
 }
 
 // SetInspectCapture 注入一次捕获结果（供元素检查回调与无头 UI 回归单测共用）。
 func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
+	p.stopInspectPoller()
 	p.inspectSession = sessionID
 	p.inspectCard = cap
 	p.inspectActive = false
@@ -130,30 +100,64 @@ func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
 	p.requestRepaint()
 }
 
-func (p *Plugin) pollInspectCaptureDeferred(c *ui.Context, sessionID string, handle domain.PageHandle) {
-	active := p.inspectActive && (p.inspectSession == "" || p.inspectSession == sessionID)
-	if !active {
+func (p *Plugin) stopInspectPoller() {
+	if p == nil {
 		return
 	}
-	mp, ok := handle.(*mygoPage)
-	if !ok {
-		return
+	if prev := p.inspectCancel.Swap(nil); prev != nil && *prev != nil {
+		(*prev)()
 	}
-	if capData, found := mp.PopInspectCapture(p.lifeCtx()); found && capData != nil {
-		if c != nil {
-			c.Post(func() { p.SetInspectCapture(sessionID, capData) })
-		} else {
-			p.SetInspectCapture(sessionID, capData)
+}
+
+func (p *Plugin) drainPendingInspect() {
+	if p != nil {
+		if hit := p.inspectResult.Swap(nil); hit != nil && hit.capture != nil {
+			p.SetInspectCapture(hit.sessionID, hit.capture)
 		}
 	}
 }
 
+// startInspectPoller 在后台协程轮询页面捕获结果（零视图构建期同步 pg.Eval 重入），捕获或退出即回收协程。
+func (p *Plugin) startInspectPoller(sessionID string, mp *mygoPage) {
+	if p == nil || mp == nil || !p.enabled.Load() {
+		return
+	}
+	p.stopInspectPoller()
+	ctx, cancel := context.WithCancel(p.lifeCtx())
+	p.inspectCancel.Store(&cancel)
+	go func() {
+		defer cancel()
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !p.enabled.Load() || ctx.Err() != nil {
+					return
+				}
+				stepCtx, stepCancel := context.WithTimeout(ctx, time.Second)
+				capData, found := mp.PopInspectCapture(stepCtx)
+				stepCancel()
+				if !found || capData == nil {
+					continue
+				}
+				if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+					p.app.RT.PostUI(func() { p.SetInspectCapture(sessionID, capData) })
+				} else {
+					p.inspectResult.Store(&pendingInspectHit{sessionID: sessionID, capture: capData})
+					p.requestRepaint()
+				}
+				return
+			}
+		}
+	}()
+}
+
 func (p *Plugin) buildInspectBar(
-	r ui.Reader[theme.Palette],
-	c *ui.Context,
-	sessionID string,
-	stateMemo *ui.Memo[*browserPanelSnap],
-	notifVer *ui.Signal[uint64],
+	r ui.Reader[theme.Palette], c *ui.Context, sessionID string,
+	stateMemo *ui.Memo[*browserPanelSnap], notifVer *ui.Signal[uint64],
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -165,24 +169,19 @@ func (p *Plugin) buildInspectBar(
 	ui.DynamicOn(func() [2]uint64 {
 		return [2]uint64{p.inspectRev.Get(), notifVer.Get()}
 	}, func([2]uint64) {
-		active := p.inspectActive
-		card := p.inspectCard
-
+		active, card := p.inspectActive, p.inspectCard
 		if active {
 			ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
-				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center),
-				barStyle,
+				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center), barStyle,
 			).Children(func() {
 				ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(accent), s.NoShrink(true))
-				ui.Text(func() string { return locales.In(c.Locale()).BrowserInspectActive() }).Style(
+				ui.Text(locFn(c, locales.Messages.BrowserInspectActive)).Style(
 					s.FontSize(theme.FontCaption), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 				)
 				action.Button(action.ButtonSpec{
-					Key:       "browser-inspect-cancel",
-					LabelFunc: func() string { return locales.In(c.Locale()).BrowserInspectCancel() },
-					Tone:      action.ToneGhost,
-					Size:      action.SizeXS,
-					OnClick:   func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
+					Key: "browser-inspect-cancel", LabelFunc: locFn(c, locales.Messages.BrowserInspectCancel),
+					Tone: action.ToneGhost, Size: action.SizeXS,
+					OnClick: func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
 				})
 			})
 			return
@@ -191,38 +190,27 @@ func (p *Plugin) buildInspectBar(
 			return
 		}
 		ui.Column().Key("browser-inspect-card-"+sessionID).Style(
-			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
-			barStyle,
+			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6), barStyle,
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				display.Badge(display.BadgeSpec{
-					Key: "browser-inspect-tag", Text: locales.In(ui.Untrack(c.Locale)).BrowserInspectTitle(), Tone: display.BadgeInfo,
+					Key: "browser-inspect-tag", Text: locNow(c).BrowserInspectTitle(), Tone: display.BadgeInfo,
 				})
 				ui.Text(card.Selector).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
 					s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
 				action.Button(action.ButtonSpec{
-					Key:       "browser-inspect-send",
-					LabelFunc: func() string { return locales.In(c.Locale()).BrowserInspectSendToAgent() },
-					Icon:      icons.Send,
-					Tone:      action.TonePrimary,
-					Size:      action.SizeXS,
+					Key: "browser-inspect-send", LabelFunc: locFn(c, locales.Messages.BrowserInspectSendToAgent),
+					Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
 					OnClick: func() {
-						toast := locales.In(ui.Untrack(c.Locale)).BrowserInspectSentToast()
-						p.SendInspectToDraft(sessionID, card, stateMemo.Peek().handle, toast)
+						p.sendInspectFromUI(sessionID, card, stateMemo.Peek().handle, locNow(c).BrowserInspectSentToast())
 					},
 				})
 				action.IconButton(action.IconSpec{
-					Key:       "browser-inspect-dismiss",
-					Icon:      icons.Close,
-					LabelFunc: func() string { return locales.In(c.Locale()).BrowserInspectCancel() },
-					Size:      theme.HeightXS,
-					IconSize:  12,
-					OnClick: func() {
-						p.inspectCard = nil
-						p.bumpInspect()
-					},
+					Key: "browser-inspect-dismiss", Icon: icons.Close, LabelFunc: locFn(c, locales.Messages.BrowserInspectCancel),
+					Size: theme.HeightXS, IconSize: 12,
+					OnClick: func() { p.inspectCard = nil; p.bumpInspect() },
 				})
 			})
 			if snippet := strings.TrimSpace(card.OuterHTML); snippet != "" {
@@ -235,8 +223,46 @@ func (p *Plugin) buildInspectBar(
 	})
 }
 
+// sendInspectFromUI 在主线程按钮点击时安全回填元素上下文；真实 *mygoPage 截图移入后台防 await 重入。
+func (p *Plugin) sendInspectFromUI(sessionID string, cap *InspectCapture, handle domain.PageHandle, toast string) {
+	if mp, ok := handle.(*mygoPage); ok && p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+		baseCtx := p.lifeCtx()
+		go func() {
+			if !p.enabled.Load() || baseCtx.Err() != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+			defer cancel()
+			var pngBytes []byte
+			if shot, err := mp.Screenshot(ctx); err == nil && len(shot.PNG) > 0 {
+				pngBytes = shot.PNG
+			}
+			p.app.RT.PostUI(func() {
+				p.applyInspectDraft(sessionID, cap, pngBytes, toast)
+			})
+		}()
+		return
+	}
+	p.SendInspectToDraft(sessionID, cap, handle, toast)
+}
+
 // SendInspectToDraft 将元素地址+选择器+样式+HTML 以及可选页面截图填入当前会话输入框草稿（绝不自动发送）。
 func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handle domain.PageHandle, toast string) {
+	if p == nil || p.app == nil || cap == nil {
+		return
+	}
+	var pngBytes []byte
+	if handle != nil {
+		ctx, cancel := context.WithTimeout(p.lifeCtx(), 5*time.Second)
+		defer cancel()
+		if shot, err := handle.Screenshot(ctx); err == nil && len(shot.PNG) > 0 {
+			pngBytes = shot.PNG
+		}
+	}
+	p.applyInspectDraft(sessionID, cap, pngBytes, toast)
+}
+
+func (p *Plugin) applyInspectDraft(sessionID string, cap *InspectCapture, pngBytes []byte, toast string) {
 	if p == nil || p.app == nil || cap == nil {
 		return
 	}
@@ -247,14 +273,11 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 	}
 	promptText := FormatInspectPrompt(cap)
 	var att *state.PendingAttachment
-	if handle != nil {
-		if shot, err := handle.Screenshot(p.lifeCtx()); err == nil && len(shot.PNG) > 0 {
-			if saved, sErr := saveInspectScreenshot(a.DataDir, shot.PNG); sErr == nil {
-				att = &saved
-			}
+	if len(pngBytes) > 0 {
+		if saved, sErr := saveInspectScreenshot(a.DataDir, pngBytes); sErr == nil {
+			att = &saved
 		}
 	}
-
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
@@ -268,27 +291,19 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 		d.Attachments = append(d.Attachments, *att)
 	}
 	a.Drafts[sid] = d
-	entry := a.SessionUIEntryFor(sid)
-	entry.Draft = d
-
+	a.SessionUIEntryFor(sid).Draft = d
 	if mgr := a.EnsurePanes(); mgr != nil {
 		if pane := mgr.PaneForSession(sid); pane != nil {
-			pane.Composer.Input = d.Text
-			pane.Composer.PendingDraft = d.Text
-			pane.Composer.PendingDraftSet = true
-			pane.Composer.PendingFocus = true
-			pane.Composer.PendingFocusEnd = true
+			pane.Composer.Input, pane.Composer.PendingDraft, pane.Composer.PendingDraftSet = d.Text, d.Text, true
+			pane.Composer.PendingFocus, pane.Composer.PendingFocusEnd = true, true
 			if att != nil {
 				pane.Composer.Attachments = append(pane.Composer.Attachments, *att)
 			}
 		}
 	}
 	if a.CurrentID == sid || sid == "" {
-		a.Composer.Input = d.Text
-		a.Composer.PendingDraft = d.Text
-		a.Composer.PendingDraftSet = true
-		a.Composer.PendingFocus = true
-		a.Composer.PendingFocusEnd = true
+		a.Composer.Input, a.Composer.PendingDraft, a.Composer.PendingDraftSet = d.Text, d.Text, true
+		a.Composer.PendingFocus, a.Composer.PendingFocusEnd = true, true
 		if att != nil {
 			a.Composer.Attachments = append(a.Composer.Attachments, *att)
 		}
@@ -296,18 +311,16 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 	if p.shellHost.PushDraftToSessionWindow != nil && sid != "" {
 		p.shellHost.PushDraftToSessionWindow(sid, d.Text)
 	}
-
 	p.inspectCard = nil
 	p.inspectActive = false
 	a.Signals.Notify(kit.DomainComposer, kit.DomainPanel, kit.DomainOverlays)
 	p.bumpInspect()
-
 	if toast != "" {
 		p.notifyToast(toast, false)
 	}
 }
 
-// OpenOmniboxInPanel 将开始页搜索/网址输入解析为 URL 或搜索引擎查询，并在右侧内置浏览器面板打开。
+// OpenOmniboxInPanel 将开始页搜索/网址输入解析为 URL 或搜索引擎查询，并在右侧内置浏览器面板打开（主线程零阻塞）。
 func (p *Plugin) OpenOmniboxInPanel(sessionID, cwd, raw string) error {
 	if p == nil || !p.enabled.Load() {
 		return errors.New("browser: plugin disabled")
@@ -327,15 +340,8 @@ func (p *Plugin) OpenOmniboxInPanel(sessionID, cwd, raw string) error {
 	if err != nil {
 		return err
 	}
-	info, _, err := p.mgr.OpenTab(p.lifeCtx(), sid, target, true, false)
-	if err != nil {
-		return err
-	}
-	p.setAddrDraft(sid, info.URL)
-	p.ensurePanelOpen(sid)
-	p.bumpPanel()
-	p.requestRepaint()
-	return nil
+	_, err = p.openTargetFromUI(sid, target, true, true)
+	return err
 }
 
 // SessionTabLinks 返回当前会话在内置浏览器中已打开的网页链接列表，供开始页「链接」分区聚合。

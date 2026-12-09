@@ -17,6 +17,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/mascot"
 )
 
 type projectChoice struct{ Path, Name string }
@@ -27,24 +28,24 @@ type stashedAgentDraft struct {
 }
 
 type agentEditorState struct {
-	record                                  *domain.AgentRecord
-	copy, leaving, advancedOpen             bool
-	avatarPickerOpen, scopeOpen, focusName  bool
-	project, projectName, draftKey, errText string
-	initialDraft, draft                     domain.AgentDraft
-	initialScope, scope                     domain.AgentScope
-	avatarBtn, scopeBtn                     ui.Element
-	nameHandle, descHandle                  ui.Element
-	scroll                                  *ui.ScrollState
-	owners                                  map[string]string
-	taken                                   []display.Avatar
-	rev                                     *ui.Signal[uint64]
-	nameSig, descSig, promptSig             *ui.Signal[string]
-	avatarSig, errSig                       *ui.Signal[string]
-	scopeSig                                *ui.Signal[domain.AgentScope]
-	toolsSegSig                             *ui.Signal[int]
-	leavingSig, advancedOpenSig             *ui.Signal[bool]
-	avatarPickerOpenSig, scopeOpenSig       *ui.Signal[bool]
+	record                                                         *domain.AgentRecord
+	copy, leaving, advancedOpen                                    bool
+	avatarPickerOpen, scopeOpen, focusName                         bool
+	project, projectName, draftKey, errText                        string
+	initialDraft, draft                                            domain.AgentDraft
+	initialScope, scope                                            domain.AgentScope
+	avatarBtn, scopeBtn                                            ui.Element
+	nameHandle, descHandle                                         ui.Element
+	scroll                                                         *ui.ScrollState
+	owners                                                         map[string]string
+	taken                                                          []display.Avatar
+	rev                                                            *ui.Signal[uint64]
+	nameSig, descSig, promptSig                                    *ui.Signal[string]
+	avatarSig, errSig                                              *ui.Signal[string]
+	scopeSig                                                       *ui.Signal[domain.AgentScope]
+	toolsSegSig                                                    *ui.Signal[int]
+	leavingSig, advancedOpenSig, avatarPickerOpenSig, scopeOpenSig *ui.Signal[bool]
+	previewStateSig                                                *ui.Signal[mascot.State]
 }
 
 func (ed *agentEditorState) ensureScroll() *ui.ScrollState {
@@ -53,13 +54,11 @@ func (ed *agentEditorState) ensureScroll() *ui.ScrollState {
 	}
 	return ed.scroll
 }
-
 func (ed *agentEditorState) bump() {
 	if ed != nil && ed.rev != nil {
 		ed.rev.Update(func(v uint64) uint64 { return v + 1 })
 	}
 }
-
 func (ed *agentEditorState) setErr(text string)            { ed.errText = text; ed.errSig.Set(text) }
 func (ed *agentEditorState) setLeaving(on bool)            { ed.leaving = on; ed.leavingSig.Set(on) }
 func (ed *agentEditorState) clearErrAndLeaving()           { ed.setErr(""); ed.setLeaving(false) }
@@ -287,7 +286,7 @@ func (p *Plugin) openAgentEditor(
 		av := avatarFor(avatars, r.Definition.Name)
 		taken, owners[display.FormatAvatar(av)] = append(taken, av), r.Definition.Name
 	}
-	initFace := display.FreshAvatar(taken)
+	initFace := display.FreshMascotAvatar(taken)
 	if editing {
 		initFace = avatarFor(avatars, rec.Definition.Name)
 	}
@@ -333,7 +332,7 @@ func (p *Plugin) openAgentEditor(
 		nameSig: ui.NewSignal(curDraft.Name), descSig: ui.NewSignal(curDraft.Description),
 		promptSig: ui.NewSignal(curDraft.Prompt), avatarSig: ui.NewSignal(curDraft.Avatar),
 		scopeSig: ui.NewSignal(curScope), toolsSegSig: ui.NewSignal(segIdx),
-		errSig: ui.NewSignal(""), leavingSig: ui.NewSignal(false),
+		errSig: ui.NewSignal(""), leavingSig: ui.NewSignal(false), previewStateSig: ui.NewSignal(mascot.StateIdle),
 		advancedOpenSig: ui.NewSignal(false), avatarPickerOpenSig: ui.NewSignal(false), scopeOpenSig: ui.NewSignal(false),
 	}
 }

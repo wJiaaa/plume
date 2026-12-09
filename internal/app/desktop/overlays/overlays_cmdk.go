@@ -24,11 +24,8 @@ func (a *view) buildCmdKOverlay() {
 	}
 	track := &a.host.cmdKTrack
 	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
-	reopenGen := theme.DialogReopenGen(openReader, mounted)
 	ui.Show(mounted.Get, func() {
-		ui.DynamicOn(reopenGen.Get, func(_ int) {
-			a.buildCmdKOverlayBody(r, track, openReader, animating)
-		})
+		a.buildCmdKOverlayBody(r, track, openReader, animating)
 	})
 }
 
@@ -120,8 +117,6 @@ func (a *view) buildCmdKOverlayBody(
 		})
 	})
 
-	releaseModal := theme.MountModalGuardLayer("cmdk-modal-guard", ui.Untrack(openReader))
-
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("cmdk-backdrop").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
@@ -143,11 +138,13 @@ func (a *view) buildCmdKOverlayBody(
 			painter.Fill(rect, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
 		})
 		theme.RepaintOn(backdrop, r)
+		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
 
 		host := ui.Box().Key("cmdk-host").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
 		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+		theme.BindDialogModalGate(leavingReader, backdrop, host)
 
 		host.Children(func() {
 			card := ui.Column().Key("cmdk-card").Style(
@@ -161,11 +158,6 @@ func (a *view) buildCmdKOverlayBody(
 			).Role(ui.RoleDialog).Label(func() string {
 				return locales.In(c.Locale()).MenuCommandPalette()
 			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-			ui.Watch(openReader, func(open, _ bool) {
-				if !open {
-					releaseModal()
-				}
-			})
 
 			ui.Effect(func() {
 				if animating.Get() || !openReader() {
@@ -353,7 +345,7 @@ func (a *view) buildCmdKRow(
 		row.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				kit.AnimatedIcon("cmdk-ic-"+rowKey, initEntry.Icon, 15, s.Color{}, func() bool {
-					return !leavingReader() && (isSelected() || hoveredSig.Get())
+					return isSelected() || hoveredSig.Get()
 				})
 				ui.Text(func() string { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Title }).Style(
 					s.FontSize(13.5), s.TextColor(inkCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0),

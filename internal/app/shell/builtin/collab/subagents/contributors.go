@@ -17,6 +17,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
+	agentstatus "plume/internal/ui/molecules/agentplan/status"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -30,15 +31,12 @@ func (p *Plugin) MentionItems(req stateplugins.MentionQuery, m locales.Messages)
 	out := make([]stateplugins.MentionItem, 0, len(roles))
 	for i, role := range roles {
 		desc := msg.roleDesc(role)
-		if q != "" && !strings.Contains(strings.ToLower(role.Name), q) &&
-			!strings.Contains(strings.ToLower(role.Label), q) &&
-			!strings.Contains(strings.ToLower(desc), q) {
+		if q != "" && !strings.Contains(strings.ToLower(role.Name), q) && !strings.Contains(strings.ToLower(role.Label), q) && !strings.Contains(strings.ToLower(desc), q) {
 			continue
 		}
 		out = append(out, stateplugins.MentionItem{
-			ID: "subagent-" + role.Name, InsertText: "@" + role.Name + " ",
-			Title: "@" + role.Name, Subtitle: desc,
-			Category: msg.MentionCategory, Icon: roleIcon(role.Name), Priority: 10 + i,
+			ID: "subagent-" + role.Name, InsertText: "@" + role.Name + " ", Title: "@" + role.Name,
+			Subtitle: desc, Category: msg.MentionCategory, Icon: roleIcon(role.Name), Priority: 10 + i,
 		})
 	}
 	return out
@@ -345,33 +343,18 @@ func newPanelUIState() *panelUIState {
 	}
 }
 
-func (st *panelUIState) islandOpenSigFor(key string) *ui.Signal[bool] {
-	if sig := st.islandOpenSigs[key]; sig != nil {
-		return sig
+// observeSessionBaseline 在首次询问某会话是否存在尾部状态胶囊时无副作用记下活跃基线，不触发 UI 信号写。
+func (p *Plugin) observeSessionBaseline(parentID string, tasks []domain.TaskRecord) {
+	if p == nil || p.ui == nil || parentID == "" || p.ui.observedParent[parentID] {
+		return
 	}
-	st.islandOpenSigs[key] = ui.NewSignal(st.islandOpen[key])
-	return st.islandOpenSigs[key]
-}
-
-func (st *panelUIState) setIslandOpen(key string, open bool) {
-	st.islandOpen[key] = open
-	if sig := st.islandOpenSigs[key]; sig != nil && sig.Peek() != open {
-		sig.Set(open)
+	active := 0
+	for _, t := range tasks {
+		if t.State.IsActive() {
+			active++
+		}
 	}
-}
-func (st *panelUIState) islandScrollFor(key string) *ui.ScrollState {
-	if sc := st.islandScrolls[key]; sc != nil {
-		return sc
-	}
-	st.islandScrolls[key] = ui.NewScrollState()
-	return st.islandScrolls[key]
-}
-func (st *panelUIState) emptyScrollFor(key string) *ui.ScrollState {
-	if sc := st.emptyScrolls[key]; sc != nil {
-		return sc
-	}
-	st.emptyScrolls[key] = ui.NewScrollState()
-	return st.emptyScrolls[key]
+	p.ui.observedParent[parentID], p.ui.lastActiveCount[parentID] = true, active
 }
 
 // maybeAutoOpenPanel 严格对齐 Electron ui.tsx observed：仅停留在当前会话期间活跃数由 0 → >0 才自动展开一次，
@@ -394,4 +377,16 @@ func (p *Plugin) maybeAutoOpenPanel(parentID string, active []domain.TaskRecord)
 	if prev == 0 && cur > 0 && !p.manualClosed[parentID] && p.app != nil && p.app.ActiveSessionID() == parentID {
 		p.openPanelForTask(parentID, active[0].ID, true)
 	}
+}
+
+var islandStateByTask = map[domain.TaskState]agentstatus.State{domain.TaskRunning: agentstatus.StateWorking, domain.TaskDone: agentstatus.StateDone, domain.TaskFailed: agentstatus.StateFailed}
+
+func taskIslandState(st domain.TaskState, waiting bool) agentstatus.State {
+	if waiting {
+		return agentstatus.StateNeedsInput
+	}
+	if mapped, ok := islandStateByTask[st]; ok {
+		return mapped
+	}
+	return agentstatus.StatePaused
 }

@@ -4,8 +4,10 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -103,23 +105,12 @@ func (p *Plugin) ensureSignals() {
 	if p == nil {
 		return
 	}
-	if p.panelRev == nil {
-		p.panelRev = ui.NewSignal[uint64](0)
-	}
-	if p.settingsRev == nil {
-		p.settingsRev = ui.NewSignal[uint64](0)
-	}
-	if p.bookmarkRev == nil {
-		p.bookmarkRev = ui.NewSignal[uint64](0)
-	}
-	if p.inspectRev == nil {
-		p.inspectRev = ui.NewSignal[uint64](0)
-	}
-	if p.overlayRev == nil {
-		p.overlayRev = ui.NewSignal[uint64](0)
-	}
-	if p.focusRev == nil {
-		p.focusRev = ui.NewSignal[uint64](0)
+	for _, dst := range []**ui.Signal[uint64]{
+		&p.panelRev, &p.settingsRev, &p.bookmarkRev, &p.inspectRev, &p.overlayRev, &p.focusRev,
+	} {
+		if *dst == nil {
+			*dst = ui.NewSignal[uint64](0)
+		}
 	}
 }
 
@@ -130,38 +121,23 @@ func (p *Plugin) bumpSignal(sig *ui.Signal[uint64]) {
 	sig.Set(sig.Peek() + 1)
 }
 
-func (p *Plugin) bumpPanel() {
+func (p *Plugin) bumpAndNotify(sig *ui.Signal[uint64], domains ...kit.UIDomain) {
 	if p == nil || p.inBuild {
 		return
 	}
-	p.bumpSignal(p.panelRev)
-	if p.app != nil {
-		p.app.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+	p.bumpSignal(sig)
+	if p.app != nil && len(domains) > 0 {
+		p.app.Signals.Notify(domains...)
 	}
 }
 
-func (p *Plugin) bumpBookmark() {
-	if p == nil || p.inBuild {
-		return
-	}
-	p.bumpSignal(p.bookmarkRev)
-	if p.app != nil {
-		p.app.Signals.Notify(kit.DomainSettings)
-	}
-}
-
-func (p *Plugin) bumpInspect() { p.bumpSignal(p.inspectRev) }
-func (p *Plugin) bumpOverlay() { p.bumpSignal(p.overlayRev) }
-func (p *Plugin) bumpFocus()   { p.bumpSignal(p.focusRev) }
-
+func (p *Plugin) bumpPanel()    { p.bumpAndNotify(p.panelRev, kit.DomainPanel, kit.DomainPlugins) }
+func (p *Plugin) bumpBookmark() { p.bumpAndNotify(p.bookmarkRev, kit.DomainSettings) }
+func (p *Plugin) bumpInspect()  { p.bumpSignal(p.inspectRev) }
+func (p *Plugin) bumpOverlay()  { p.bumpSignal(p.overlayRev) }
+func (p *Plugin) bumpFocus()    { p.bumpSignal(p.focusRev) }
 func (p *Plugin) bumpSettings() {
-	if p == nil || p.inBuild {
-		return
-	}
-	p.bumpSignal(p.settingsRev)
-	if p.app != nil {
-		p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-	}
+	p.bumpAndNotify(p.settingsRev, kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (p *Plugin) addrDraftSig(sessionID, fallback string) *ui.Signal[string] {
@@ -196,42 +172,23 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 	}
 	return []stateplugins.PluginCmdKEntry{
 		{
-			ID:       "browser.open",
-			Group:    m.BrowserPanelTitle(),
-			Title:    m.BrowserCmdOpen(),
-			Keywords: []string{"browser", "web", "url", "浏览器"},
-			Icon:     icons.Compass,
-			Run: func() {
-				p.ensurePanelOpen(sid)
-				p.bumpPanel()
-			},
+			ID: "browser.open", Group: m.BrowserPanelTitle(), Title: m.BrowserCmdOpen(),
+			Keywords: []string{"browser", "web", "url", "浏览器"}, Icon: icons.Compass,
+			Run: func() { p.ensurePanelOpen(sid); p.bumpPanel() },
 		},
 		{
-			ID:       "browser.new-tab",
-			Group:    m.BrowserPanelTitle(),
-			Title:    m.BrowserCmdNewTab(),
-			Keywords: []string{"browser", "tab", "new tab", "标签页"},
-			Icon:     icons.Plus,
-			Run: func() {
-				p.startNewBlankTab(sid)
-			},
+			ID: "browser.new-tab", Group: m.BrowserPanelTitle(), Title: m.BrowserCmdNewTab(),
+			Keywords: []string{"browser", "tab", "new tab", "标签页"}, Icon: icons.Plus,
+			Run: func() { p.startNewBlankTab(sid) },
 		},
 		{
-			ID:       "browser.devtools",
-			Group:    m.BrowserPanelTitle(),
-			Title:    m.BrowserCmdToggleDevTools(),
-			Keywords: []string{"devtools", "inspector", "开发者工具"},
-			Icon:     icons.Code2,
-			Run: func() {
-				p.toggleActiveDevTools(sid)
-			},
+			ID: "browser.devtools", Group: m.BrowserPanelTitle(), Title: m.BrowserCmdToggleDevTools(),
+			Keywords: []string{"devtools", "inspector", "开发者工具"}, Icon: icons.Code2,
+			Run: func() { p.toggleActiveDevTools(sid) },
 		},
 		{
-			ID:       "browser.settings",
-			Group:    m.BrowserPanelTitle(),
-			Title:    m.BrowserCmdOpenSettings(),
-			Keywords: []string{"browser", "settings", "bookmarks", "cookies", "浏览器设置"},
-			Icon:     icons.Settings,
+			ID: "browser.settings", Group: m.BrowserPanelTitle(), Title: m.BrowserCmdOpenSettings(),
+			Keywords: []string{"browser", "settings", "bookmarks", "cookies", "浏览器设置"}, Icon: icons.Settings,
 			Run: func() {
 				if p.app != nil {
 					p.app.Settings.SettingsSection = state.SecBrowser
@@ -249,6 +206,18 @@ func (*Plugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
 // HandleGlobalShortcut 在 MyGo 1.0 下由 BuildPanelBody 挂载的窗口级 ui.Shortcut(⌘T / Ctrl+T) 声明式接管，此处返回 false。
 func (p *Plugin) HandleGlobalShortcut(_ string) bool { return false }
 
+func focusedBrowserPopout(a *state.App) *state.PanelPopoutWindow {
+	if a == nil {
+		return nil
+	}
+	for _, pw := range a.Panels.PanelWindows {
+		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
+			return pw
+		}
+	}
+	return nil
+}
+
 func (p *Plugin) isBrowserPanelFocusedOrActive() bool {
 	if p.app == nil {
 		return false
@@ -258,22 +227,12 @@ func (p *Plugin) isBrowserPanelFocusedOrActive() bool {
 			return true
 		}
 	}
-	for _, pw := range p.app.Panels.PanelWindows {
-		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
-			return true
-		}
-	}
-	return false
+	return focusedBrowserPopout(p.app) != nil
 }
 
 func (p *Plugin) focusedBrowserPopoutSession() string {
-	if p.app == nil {
-		return ""
-	}
-	for _, pw := range p.app.Panels.PanelWindows {
-		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
-			return strings.TrimSpace(pw.OwnerSessionID)
-		}
+	if pw := focusedBrowserPopout(p.app); pw != nil {
+		return strings.TrimSpace(pw.OwnerSessionID)
 	}
 	return ""
 }
@@ -352,24 +311,71 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 		a.DropActiveStartTab()
 		a.Panels.PanelOpen = true
 		a.Panels.ActivePanelTabID = existing.Id
-		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
-			p.shellHost.SyncCurrentSessionPanelPersistence()
-		}
-		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
-		return
+	} else {
+		a.Panels.NextPanelTabID++
+		a.Panels.PanelOpen = true
+		a.InsertPanelTab(&state.PanelTab{
+			Id: a.Panels.NextPanelTabID, Kind: kind, Title: locales.In("").BrowserPanelTitle(),
+		})
 	}
-	a.Panels.NextPanelTabID++
-	tab := &state.PanelTab{
-		Id:    a.Panels.NextPanelTabID,
-		Kind:  kind,
-		Title: locales.In("").BrowserPanelTitle(),
-	}
-	a.Panels.PanelOpen = true
-	a.InsertPanelTab(tab)
 	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+}
+
+const browserAsyncOpTimeout = 30 * time.Second
+
+func (p *Plugin) runTabAsyncOp(onDone func(), fn func(ctx context.Context) error) {
+	baseCtx := p.lifeCtx()
+	go func() {
+		if onDone != nil {
+			defer onDone()
+		}
+		if !p.enabled.Load() || baseCtx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, browserAsyncOpTimeout)
+		defer cancel()
+		if err := fn(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, domain.ErrTabNotFound) && p.enabled.Load() && baseCtx.Err() == nil {
+			p.notifyToast(err.Error(), true)
+		}
+		if p.enabled.Load() && baseCtx.Err() == nil {
+			p.requestRepaint()
+		}
+	}()
+}
+
+func (p *Plugin) openTargetFromUI(sessionID string, target domain.ResolvedTarget, newTab bool, openPanel bool) (domain.TabInfo, error) {
+	prep, err := p.mgr.PrepareOpenTab(sessionID, target, newTab, false)
+	if err != nil {
+		return domain.TabInfo{}, err
+	}
+	p.setAddrDraft(sessionID, prep.Info.URL)
+	if openPanel {
+		p.ensurePanelOpen(sessionID)
+	}
+	p.bumpPanel()
+	p.requestRepaint()
+	p.runTabAsyncOp(nil, func(ctx context.Context) error {
+		_, _, cErr := p.mgr.CompleteOpenTab(ctx, prep)
+		return cErr
+	})
+	return prep.Info, nil
+}
+
+func (p *Plugin) scheduleTabReload(sessionID, tabID string) {
+	if p == nil || !p.enabled.Load() || strings.TrimSpace(tabID) == "" {
+		return
+	}
+	key := sessionID + "\x00" + tabID
+	if _, loaded := p.reloadingTabs.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	p.runTabAsyncOp(func() { p.reloadingTabs.Delete(key) }, func(ctx context.Context) error {
+		_, _, err := p.mgr.ResolveHandle(ctx, sessionID, tabID, false)
+		return err
+	})
 }
 
 func (p *Plugin) runAsyncIfEnabled(fn func(context.Context)) {
@@ -381,16 +387,4 @@ func (p *Plugin) runAsyncIfEnabled(fn func(context.Context)) {
 		fn(runCtx)
 		p.requestRepaint()
 	}()
-}
-
-func searchEngineLabel(id string) string {
-	for _, e := range domain.BuiltinSearchEngines() {
-		if e.ID == id {
-			return e.Name
-		}
-	}
-	if strings.EqualFold(id, "custom") {
-		return "Custom URL"
-	}
-	return "Bing"
 }

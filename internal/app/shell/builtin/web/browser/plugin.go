@@ -6,6 +6,7 @@ package browser
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -69,9 +70,12 @@ type Plugin struct {
 	hooks        []agent.Hook
 	batchSC      *domain.BatchShortCircuit
 
-	life    atomic.Pointer[browserLifecycle]
-	enabled atomic.Bool
-	uiNotif browserUINotifier
+	life          atomic.Pointer[browserLifecycle]
+	enabled       atomic.Bool
+	uiNotif       browserUINotifier
+	reloadingTabs sync.Map                           // "sid\x00tabID" -> struct{}，去重后台 LRU 懒重载
+	inspectCancel atomic.Pointer[context.CancelFunc] // 后台元素检查轮询取消句柄
+	inspectResult atomic.Pointer[pendingInspectHit]  // 后台捕获到的元素结果（供主线程消费）
 
 	// 以下均为 UI 主线程独占状态（零锁）。
 	inBuild                                                              bool
@@ -229,6 +233,8 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	if old != nil && old.runCancel != nil {
 		old.runCancel()
 	}
+	p.stopInspectPoller()
+	p.inspectResult.Store(nil)
 	p.searchRunner.Close()
 	p.syncer.Stop()
 	p.mgr.CloseAll()
@@ -277,7 +283,7 @@ func (p *Plugin) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 	return p.OpenURLInPanel(sid, rawURL, true)
 }
 
-// OpenURLInPanel 在指定会话的内置浏览器标签页中打开 URL 或本地 .html，并展开右侧浏览器面板。
+// OpenURLInPanel 在指定会话的内置浏览器标签页中打开 URL 或本地 .html，并展开右侧浏览器面板（主线程零阻塞）。
 func (p *Plugin) OpenURLInPanel(sessionID, rawURL string, newTab bool) error {
 	cwd, dataDir := "", ""
 	if p.app != nil {
@@ -288,13 +294,8 @@ func (p *Plugin) OpenURLInPanel(sessionID, rawURL string, newTab bool) error {
 	if err != nil {
 		return err
 	}
-	_, _, err = p.mgr.OpenTab(p.lifeCtx(), sessionID, target, newTab, false)
-	if err != nil {
-		return err
-	}
-	p.ensurePanelOpen(sessionID)
-	p.requestRepaint()
-	return nil
+	_, err = p.openTargetFromUI(sessionID, target, newTab, true)
+	return err
 }
 
 // openBackgroundTab 处理无尺寸 window.open / target=_blank：仅放行 http/https（严禁本地 HTML），
@@ -307,7 +308,9 @@ func (p *Plugin) openBackgroundTab(sessionID, rawURL string) {
 	if err != nil || target.Kind != domain.TargetHTTP {
 		return
 	}
-	_, _, _ = p.mgr.OpenTab(p.lifeCtx(), sessionID, target, true, false)
+	ctx, cancel := context.WithTimeout(p.lifeCtx(), browserAsyncOpTimeout)
+	defer cancel()
+	_, _, _ = p.mgr.OpenTab(ctx, sessionID, target, true, false)
 	p.requestRepaint()
 }
 
@@ -382,7 +385,7 @@ func (p *Plugin) notifyToast(text string, isErr bool) {
 		st.host.NotifyToast(text, isErr)
 		return
 	}
-	if p.app != nil {
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
 		tp := ""
 		if isErr {
 			tp = "error"

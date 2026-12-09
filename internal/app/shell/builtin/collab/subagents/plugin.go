@@ -32,7 +32,7 @@ var (
 	_ stateplugins.PanelTabContributor           = (*Plugin)(nil)
 	_ stateplugins.PanelTabMetaProvider          = (*Plugin)(nil)
 	_ stateplugins.ChatCardContributor           = (*Plugin)(nil)
-	_ stateplugins.ComposerAboveContributor      = (*Plugin)(nil)
+	_ stateplugins.TranscriptStatusContributor   = (*Plugin)(nil)
 	_ stateplugins.MentionContributor            = (*Plugin)(nil)
 	_ stateplugins.EnvironmentSectionContributor = (*Plugin)(nil)
 	_ stateplugins.CommandContributor            = (*Plugin)(nil)
@@ -122,7 +122,7 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 		DefaultEnabled: true, CanDisable: true,
 		Capabilities: []string{
 			"agent.tools", "agent.hooks", "panel.tab", "chat.cards",
-			"composer.above", "composer.mentions", "environment.section", "commands", "settings",
+			"transcript.status", "composer.mentions", "environment.section", "commands", "settings",
 		},
 	}
 }

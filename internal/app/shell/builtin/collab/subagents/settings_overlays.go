@@ -16,7 +16,7 @@ import (
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	agentstatus "plume/internal/ui/molecules/agentplan/status"
+	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -56,7 +56,7 @@ func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 		}
 		p.buildAgentEditorDialog(r, readSM, ed)
 		ui.Show(ed.scopeOpenSig.Get, func() { p.buildEditorScopePopover(ui.Untrack(readSM), ed) })
-		ui.Show(ed.avatarPickerOpenSig.Get, func() { p.buildAvatarPickerPopover(r, readSM, ed) })
+		ui.Show(ed.avatarPickerOpenSig.Get, func() { p.buildAvatarPickerPopover(readM, readSM, ed) })
 	})
 	ui.DynamicOn(ui.NewMemo(func() *domain.AgentRecord { _ = ovSig.Get(); return st.deleteTarget }).Get, func(target *domain.AgentRecord) {
 		if target != nil {
@@ -203,77 +203,62 @@ func (p *Plugin) buildEditorScopePopover(sm settingsMsg, ed *agentEditorState) {
 	})
 }
 
-func (p *Plugin) buildAvatarPickerPopover(r ui.Reader[theme.Palette], readSM func() settingsMsg, ed *agentEditorState) {
+func (p *Plugin) buildAvatarPickerPopover(readM func() locales.Messages, readSM func() settingsMsg, ed *agentEditorState) {
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "subagents-avatar-picker", Anchor: ed.avatarBtn, Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-		Width: 316, Surface: overlay.SurfacePanel, NoScroll: true, Role: ui.RoleDialog, Label: ui.Untrack(readSM).pickAvatar, OnClose: func() { ed.setAvatarPickerOpen(false) },
+		Key: "subagents-avatar-picker", Anchor: ed.avatarBtn,
+		Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
+		Width: 344, Surface: overlay.SurfacePanel, NoScroll: true, Role: ui.RoleDialog, Label: ui.Untrack(readSM).pickAvatar,
+		OnClose: func() { ed.setAvatarPickerOpen(false) },
 		Body: func(_ ui.Element) {
-			faceMemo := ui.NewMemo(func() display.Avatar { _ = ed.avatarSig.Get(); return editorFace(ed) })
-			colorMemo := ui.NewMemo(func() display.AvatarColor { return faceMemo.Get().Color })
-			buildCell := func(key string, labelFn func() string, candFn func() display.Avatar, selFn func() bool, body func()) {
-				takenMemo := ui.NewMemo(func() bool { _, owned := ed.owners[display.FormatAvatar(candFn())]; return owned && !selFn() })
-				tipFn := func() string {
-					if owner, ok := ed.owners[display.FormatAvatar(candFn())]; ok {
-						return fmt.Sprintf(readSM().avatarTaken, owner)
-					}
-					return labelFn()
-				}
-				btn := ui.ButtonBase().Key(key).Style(
-					s.Width(33), s.Height(33), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), theme.HoverOf(r),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						sel, taken := selFn(), takenMemo.Get()
-						bg, border := chooseColor(sel, cur.CardHover, s.Transparent), chooseColor(sel, cur.Accent.Alpha(0.6), s.Transparent)
-						attrs := []s.Attr{s.Radius(cur.RSM), s.Background(bg), s.BorderColor(border)}
-						if taken {
-							return s.Of(append(attrs, s.Opacity(0.32))...)
-						}
-						attrs = append(attrs, s.Cursor(s.CursorPointer))
-						if !sel {
-							attrs = append(attrs, s.Hover(s.Background(cur.CardHover)))
-						}
-						return s.Of(attrs...)
-					}),
-				).Label(labelFn).Tooltip(tipFn)
-				btn.Children(body)
-				btn.OnClick(func() {
-					if !takenMemo.Peek() {
-						ed.setAvatar(display.FormatAvatar(ui.Untrack(candFn)))
+			ui.DynamicOn(func() [2]string { return [2]string{ed.avatarSig.Get(), readM().MascotPreviewLabel()} }, func([2]string) {
+				m, sm := ui.Untrack(readM), ui.Untrack(readSM)
+				display.MascotPicker(display.MascotPickerSpec{
+					Key:        "subagents-av",
+					Current:    editorFace(ed),
+					PreviewSig: ed.previewStateSig,
+					CheckIcon:  icons.Check,
+					Owners:     ed.owners,
+					Labels: display.MascotPickerLabels{
+						ShapesTitle:  sm.avatarShapes,
+						ColorsTitle:  sm.avatarColors,
+						PreviewTitle: m.MascotPreviewLabel(),
+						TakenFmt:     sm.avatarTaken,
+						FamilyName: func(v mascot.Variant) string {
+							switch v {
+							case mascot.VariantGhost:
+								return m.MascotFamilyGhost()
+							case mascot.VariantCube:
+								return m.MascotFamilyCube()
+							case mascot.VariantPixel:
+								return m.MascotFamilyPixel()
+							default:
+								return m.MascotFamilyPebble()
+							}
+						},
+						ColorName: func(c display.AvatarColor) string { return colorDisplayName(c, sm.en) },
+						StateName: func(st mascot.State) string {
+							switch st {
+							case mascot.StateListening:
+								return m.MascotStateListening()
+							case mascot.StateThinking:
+								return m.MascotStateThinking()
+							case mascot.StateWriting:
+								return m.MascotStateWriting()
+							case mascot.StateDone:
+								return m.MascotStateDone()
+							case mascot.StateError:
+								return m.MascotStateError()
+							case mascot.StateStopped:
+								return m.MascotStateStopped()
+							default:
+								return m.MascotStateIdle()
+							}
+						},
+					},
+					OnSelect: func(cand display.Avatar) {
+						ed.setAvatar(display.FormatAvatar(cand))
 						ed.setLeaving(false)
-					}
-				})
-			}
-			grid := func(renderCell func(idx int)) {
-				for row := 0; row < 2; row++ {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-						for col := 0; col < 8; col++ {
-							renderCell(row*8 + col)
-						}
-					})
-				}
-			}
-			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(func() string { return readSM().avatarShapes }).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palFaint(r)))
-				grid(func(idx int) {
-					sh := display.AvatarShapes[idx]
-					buildCell("subagents-av-shape-"+string(sh), func() string { return shapeDisplayName(sh, readSM().en) },
-						func() display.Avatar { return display.Avatar{Shape: sh, Color: faceMemo.Get().Color} }, func() bool { return faceMemo.Get().Shape == sh },
-						func() {
-							ui.DynamicOn(colorMemo.Get, func(col display.AvatarColor) {
-								display.AgentAvatar(display.Avatar{Shape: sh, Color: col}, 24, display.AvatarMoodIdle)
-							})
-						})
-				})
-				ui.Text(func() string { return readSM().avatarColors }).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palFaint(r)), s.Margin(theme.Space4, 0, 0, 0))
-				grid(func(idx int) {
-					colName := display.AvatarColors[idx]
-					selFn := func() bool { return faceMemo.Get().Color == colName }
-					buildCell("subagents-av-color-"+string(colName), func() string { return colorDisplayName(colName, readSM().en) },
-						func() display.Avatar { return display.Avatar{Shape: faceMemo.Get().Shape, Color: colName} }, selFn,
-						func() {
-							ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(display.AvatarColorUI(colName)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								ui.Show(selFn, func() { ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.TextColor(s.RGB(255, 255, 255))) })
-							})
-						})
+					},
 				})
 			})
 		},
@@ -368,16 +353,32 @@ func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord)
 	return orderRosterTasks(tasks)[0]
 }
 
-var islandStateByTask = map[domain.TaskState]agentstatus.State{domain.TaskRunning: agentstatus.StateWorking, domain.TaskDone: agentstatus.StateDone, domain.TaskFailed: agentstatus.StateFailed}
-
-func taskIslandState(st domain.TaskState, waiting bool) agentstatus.State {
-	if waiting {
-		return agentstatus.StateNeedsInput
+func (st *panelUIState) islandOpenSigFor(key string) *ui.Signal[bool] {
+	if sig := st.islandOpenSigs[key]; sig != nil {
+		return sig
 	}
-	if mapped, ok := islandStateByTask[st]; ok {
-		return mapped
+	st.islandOpenSigs[key] = ui.NewSignal(st.islandOpen[key])
+	return st.islandOpenSigs[key]
+}
+func (st *panelUIState) setIslandOpen(key string, open bool) {
+	st.islandOpen[key] = open
+	if sig := st.islandOpenSigs[key]; sig != nil && sig.Peek() != open {
+		sig.Set(open)
 	}
-	return agentstatus.StatePaused
+}
+func (st *panelUIState) islandScrollFor(key string) *ui.ScrollState {
+	if sc := st.islandScrolls[key]; sc != nil {
+		return sc
+	}
+	st.islandScrolls[key] = ui.NewScrollState()
+	return st.islandScrolls[key]
+}
+func (st *panelUIState) emptyScrollFor(key string) *ui.ScrollState {
+	if sc := st.emptyScrolls[key]; sc != nil {
+		return sc
+	}
+	st.emptyScrolls[key] = ui.NewScrollState()
+	return st.emptyScrolls[key]
 }
 
 // avatarMapFor 仅读取角色名称与头像并按 cwd + 定义版本号 + 2s TTL 缓存，彻底避免渲染热路径生成全仓工具 Schema。

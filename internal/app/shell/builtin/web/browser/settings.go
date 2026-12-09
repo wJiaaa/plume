@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
 	s "github.com/egoist/mygo/style"
@@ -367,13 +368,28 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			OnCancel:    func() { p.settingsUI.clearConfirmOpen = false; p.bumpSettings() },
 			OnConfirm: func() {
 				p.settingsUI.clearConfirmOpen = false
-				if err := p.driver.ClearSiteData(); err != nil {
-					p.notifyToast(err.Error(), true)
-				} else {
-					p.notifyToast(locNow(c).BrowserSettingsClearDataDone(), false)
-				}
+				doneText := locNow(c).BrowserSettingsClearDataDone()
+				p.runAsyncIfEnabled(func(context.Context) {
+					if err := p.driver.ClearSiteData(); err != nil {
+						p.notifyToast(err.Error(), true)
+					} else {
+						p.notifyToast(doneText, false)
+					}
+				})
 				p.bumpSettings()
 			},
 		})
 	})
+}
+
+func searchEngineLabel(id string) string {
+	for _, e := range domain.BuiltinSearchEngines() {
+		if e.ID == id {
+			return e.Name
+		}
+	}
+	if strings.EqualFold(id, "custom") {
+		return "Custom URL"
+	}
+	return "Bing"
 }

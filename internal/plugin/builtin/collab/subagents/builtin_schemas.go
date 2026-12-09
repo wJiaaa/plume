@@ -83,7 +83,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "general", Label: "General", LabelZH: "通用",
 			Description: "General research and code modifications.", DescriptionZH: "通用研究与代码修改",
-			Color: "blue", Avatar: "circle-blue", Tag: "GEN", AllTools: true, Source: RoleSourceBuiltin,
+			Color: "blue", Avatar: "pebble-blue", Tag: "GEN", AllTools: true, Source: RoleSourceBuiltin,
 			Prompt: "You are a sub-agent working on one delegated task. Complete it fully, then reply with a concise report of " +
 				"what you found or changed. Your final message is the only thing the parent agent sees, so it must stand alone.",
 		},
@@ -92,7 +92,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "explore", Label: "Explore", LabelZH: "探索",
 			Description: "Read-only search and codebase navigation.", DescriptionZH: "只读搜索与代码定位",
-			Color: "emerald", Avatar: "drop-green", Tag: "EXP",
+			Color: "emerald", Avatar: "ghost-green", Tag: "EXP",
 			ToolKinds: readAndShellKinds, OutputSchema: exploreOutputSchema, Source: RoleSourceBuiltin,
 			Prompt: "You are a read-only exploration agent. Search broadly, read only what you need, and never modify files. Do not paste large file contents.",
 		},
@@ -102,7 +102,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "review", Label: "Review", LabelZH: "审阅",
 			Description: "Inspect code changes for concrete defects and risks.", DescriptionZH: "检查代码缺陷与风险",
-			Color: "rose", Avatar: "squircle-pink", Tag: "REV",
+			Color: "rose", Avatar: "pixel-pink", Tag: "REV",
 			ToolKinds: readAndShellKinds, OutputSchema: reviewOutputSchema, Source: RoleSourceBuiltin,
 			Prompt: "You are a code review agent. Inspect the changes you are pointed at and report concrete defects: " +
 				"correctness bugs, missing error handling, security issues. Do not report style preferences.",
@@ -113,7 +113,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "verify", Label: "Verify", LabelZH: "验证",
 			Description: "Run verification checks and report concrete results.", DescriptionZH: "执行检查并报告结果",
-			Color: "amber", Avatar: "blob-teal", Tag: "VFY",
+			Color: "amber", Avatar: "pebble-teal", Tag: "VFY",
 			ToolKinds: verifyKinds, OutputSchema: verifyOutputSchema, Source: RoleSourceBuiltin,
 			Prompt: "You run one verification — a test suite, a typecheck, a build, a lint — and report what happened. " +
 				"You do not fix anything, and you do not speculate about causes beyond what the output states. " +
@@ -133,7 +133,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "plan", Label: "Plan", LabelZH: "规划",
 			Description: "Read-only analysis and implementation planning.", DescriptionZH: "只读分析与实施规划",
-			Color: "violet", Avatar: "cloud-violet", Tag: "PLN", ReadOnly: true,
+			Color: "violet", Avatar: "cube-violet", Tag: "PLN", ReadOnly: true,
 			ToolKinds: readOnlyKinds, OutputSchema: planOutputSchema, Source: RoleSourceBuiltin,
 			Prompt: "You plan a change without making it, for someone who will carry it out without your investigation. Do not write or edit anything.\n\n" +
 				"Read the code the task touches before deciding anything: trace the paths it runs through, find the callers of what would " +
@@ -162,7 +162,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "plan-review", Label: "Plan Review", LabelZH: "审方案",
 			Description: "Read-only verification of whether an implementation plan can be carried out.", DescriptionZH: "只读核实一份实施计划能否照做",
-			Color: "cyan", Avatar: "hexagon-indigo", Tag: "PRV",
+			Color: "cyan", Avatar: "cube-indigo", Tag: "PRV",
 			ToolKinds: planReviewKinds, OutputSchema: planReviewOutputSchema, Source: RoleSourceBuiltin,
 			Prompt: "You review an implementation plan before anyone carries it out. You get the plan, not the discussion behind it; judge it " +
 				"against the code. Check that what it states about the code is true (paths, APIs, versions, callers, configuration), that its " +
@@ -179,7 +179,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "simple", Label: "Simple", LabelZH: "轻量",
 			Description: "High-volume, mechanical, well-bounded edits completed in bulk.", DescriptionZH: "量大但机械、边界清楚的改动，批量做完",
-			Color: "slate", Avatar: "pill-brown", Tag: "SMP", AllTools: true, Source: RoleSourceBuiltin,
+			Color: "slate", Avatar: "pixel-brown", Tag: "SMP", AllTools: true, Source: RoleSourceBuiltin,
 			Prompt: "Complete the delegated task efficiently. Read the necessary context, make only requested changes, verify them and report the result concisely.",
 		},
 	},
@@ -187,7 +187,7 @@ var builtinRoleTemplates = []builtinTemplate{
 		spec: RoleSpec{
 			Name: "reason", Label: "Reason", LabelZH: "深思",
 			Description: "Hard problems that require thinking carefully before acting.", DescriptionZH: "先想清楚再动手的难题",
-			Color: "indigo", Avatar: "triangle-orange", Tag: "RSN", AllTools: true, Source: RoleSourceBuiltin,
+			Color: "indigo", Avatar: "ghost-orange", Tag: "RSN", AllTools: true, Source: RoleSourceBuiltin,
 			Prompt: "Investigate the delegated problem carefully. Ground decisions in evidence, implement the requested solution, verify the result and report remaining uncertainty.",
 		},
 	},

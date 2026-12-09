@@ -1,6 +1,6 @@
-// Package mascot 实现复刻 Arc AI Mascot 的多状态柔润鹅卵石小精灵原生矢量组件。
-// 本文件包含公开状态枚举、组件入口 View 以及主线程状态机控制器（首帧静位 420ms 缓入、
-// 任意状态切变 420ms 无缝融合、临界阻尼悬停视线弹簧与终态/离屏/减弱动效严格停钟）。
+// Package mascot 1:1 复刻 Arc 四大 Mascot 家族（AI 软卵石 / Ghost 小幽灵 / Cube 3D 立方体 / Pixel 24×24 像素机器人）。
+// 本文件包含公开 Variant/State 枚举、组件入口 View 以及主线程状态机控制器（零外圈描边、零 Element.Mask/ClipPath、
+// 420ms 态间平滑融合、临界阻尼悬停视线弹簧、Pixel 40ms 步进时钟与终态/静态/减弱动效严格停钟）。
 package mascot
 
 import (
@@ -14,23 +14,78 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// State 表示 AI Mascot 当前所处的连续表情动画状态。
+// Variant 表示 Arc 四大 Mascot 家族造型。
+type Variant string
+
+const (
+	// VariantPebble Arc AI mascot：饱满柔润软卵石 + 双层错位暗面 + 伴生圆点/双星。
+	VariantPebble Variant = "pebble"
+	// VariantGhost Arc Ghost mascot：圆顶幽灵 + Hermite 三次曲线 3 波裙摆 + 灵体漩涡与悬浮钢笔。
+	VariantGhost Variant = "ghost"
+	// VariantCube Arc Cube mascot：真 3D 等距投影圆角凸包立方体 + Oklab 三面受光 + 2D 仿射贴脸。
+	VariantCube Variant = "cube"
+	// VariantPixel Arc Pixel mascot：严格 24×24 整数像素复古 CRT 小机器人 + 40ms 步进时钟。
+	VariantPixel Variant = "pixel"
+)
+
+var variantOrder = []Variant{
+	VariantPebble, VariantGhost, VariantCube, VariantPixel,
+}
+
+// Variants 返回四大 Mascot 家族按固定展示顺序排列的副本。
+func Variants() []Variant {
+	out := make([]Variant, len(variantOrder))
+	copy(out, variantOrder)
+	return out
+}
+
+// NormalizeVariant 将空或未知家族名称安全规范化为 VariantPebble。
+func NormalizeVariant(v Variant) Variant {
+	switch Variant(strings.ToLower(strings.TrimSpace(string(v)))) {
+	case VariantGhost:
+		return VariantGhost
+	case VariantCube:
+		return VariantCube
+	case VariantPixel:
+		return VariantPixel
+	default:
+		return VariantPebble
+	}
+}
+
+// ParseVariant 将字符串解析为合法的四大 Mascot 家族枚举；不识别时返回 (VariantPebble, false)。
+func ParseVariant(raw string) (Variant, bool) {
+	switch Variant(strings.ToLower(strings.TrimSpace(raw))) {
+	case VariantPebble, "ai":
+		return VariantPebble, true
+	case VariantGhost:
+		return VariantGhost, true
+	case VariantCube:
+		return VariantCube, true
+	case VariantPixel:
+		return VariantPixel, true
+	default:
+		return VariantPebble, false
+	}
+}
+
+// State 表示 Mascot 当前所处的连续表情动画状态。
 type State string
 
 const (
-	// StateIdle 待命态：柔和呼吸、2.4s-5.2s 自然眨眼（偶发 160ms 双眨）与轻瞥、悬停眼部弹簧追指针。
+	// StateIdle 待命态：柔和呼吸、自然眨眼与轻瞥、悬停眼部弹簧追指针。
 	StateIdle State = "idle"
-	// StateListening 等待输入/审批态：身体轻微前倾、双眼睁大圆润注视，伴生光点声波节律脉动。
+	// StateListening 等待输入/审批态：前倾放大专注注视、伴生脉动或天线提示。
 	StateListening State = "listening"
-	// StateThinking 思考态：头部微倾仰望，伴生光点沿三维椭圆轨道绕头顶前后景穿梭公转。
+	// StateThinking 思考态：Pebble 3D 椭圆公转 / Ghost 灵体漩涡 / Cube 90°步进自转 / Pixel 思考云跑马灯。
 	StateThinking State = "thinking"
-	// StateWriting 执行/输出态：低头专注沿书写线扫读，伴生光点化作笔尖往复书写并轻抬回返。
+	// StateWriting 执行/输出态：Pebble 追笔虚线 / Ghost 悬浮钢笔手写 / Cube 打印滑出线段 / Pixel 敲击像素键盘。
 	StateWriting State = "writing"
-	// StateDone 已完成态：双眼经闭合线弯成开心月牙笑眼，光点收束变形为右上角四角星芒后定格停钟。
+	// StateDone 已完成态：开心月牙/像素笑眼 + 右上双四角星芒（或 Pixel 腮红跳跃）后定格停钟。
 	StateDone State = "done"
-	// StateError 出错/失败态：触发 0.7s 阻尼水平轻摇停稳，露出担忧八字眉与沮丧眼态后定格停钟。
+	// StateError 出错/失败态：阻尼轻摇停稳 + 担忧/泪滴/撇嘴/玫红叉眼后定格停钟。
 	StateError State = "error"
-	// StateStopped 手动停止态（Plume 兼容扩展）：柔和去饱和降对比、温和闭目静息并停钟零耗电。
+	// StateStopped 手动停止态：柔和去饱和降对比、温和闭目静息并停钟零耗电。
 	StateStopped State = "stopped"
 )
 
@@ -40,10 +95,12 @@ const (
 	// CompactThreshold 是切入小尺寸紧凑大眼高辨识绘制的像素阈值（< 56px 启用紧凑构图并去地线）。
 	CompactThreshold float32 = 56
 
-	activeFrameRate     float32 = 60
-	idleBreathFrameRate float32 = 24
-	doneSettleDuration          = 860 * time.Millisecond
-	errorShakeDuration          = 720 * time.Millisecond
+	activeFrameRate          float32 = 60
+	idleBreathFrameRate      float32 = 24
+	pixelFrameRate           float32 = 25 // 严格 40ms 步进时钟
+	doneSettleDuration               = 860 * time.Millisecond
+	errorShakeDuration               = 720 * time.Millisecond
+	ghostErrorSettleDuration         = 1200 * time.Millisecond
 )
 
 // StateValue 约束可传入 View 的静态或响应式状态源。
@@ -51,13 +108,14 @@ type StateValue interface {
 	State | func() State | *ui.Signal[State] | *ui.Memo[State]
 }
 
-// Options 配置 AI Mascot 的尺寸、配色、交互追踪、节能停钟与无障碍标签。
+// Options 配置四大 Arc Mascot 家族的造型、尺寸、配色、交互追踪、节能停钟与无障碍标签。
 // 主题明暗（DarkMix）、强调色与减弱动效（Reduced）均由 View 内部经 theme.Reader() 自动实时响应。
 type Options struct {
 	Key          string        // 元素稳定标识键
-	Size         float32       // 画布边长（DIP，默认 24；<56 切紧凑大眼去地线，>=56 带接地柔影与书写基线）
+	Variant      Variant       // 家族造型（空值回退 VariantPebble）
+	Size         float32       // 画布边长（DIP，默认 24；<56 切紧凑清晰模式，>=56 完整底影与书写线）
 	Color        s.Color       // 可选自定义本体基准色（已设置时优先于 ColorName）
-	ColorName    string        // 16 色不撞脸调色板名称（如 "blue", "violet"；缺省回退 "blue"）
+	ColorName    string        // 16 色不撞脸调色板名称（及 "sheet"/"ink"；缺省回退 "blue"）
 	Accent       s.Color       // 可选强调色覆写（零值时自动取当前主题 Accent）
 	Static       bool          // 静态节能模式：idle/done/error/stopped 呈现静态代表态并零空转停钟
 	Paused       bool          // 强制暂停逐帧调度并停钟
@@ -66,34 +124,7 @@ type Options struct {
 	HostHovered  func() bool   // 可选响应式外部宿主悬停读取器（非空时才订阅）
 	Label        string        // 无障碍静态可读标签（元素默认带 ui.RoleImage）
 	LabelFn      func() string // 可选无障碍响应式标签读取器（优先于 Label）
-	Seed         uint32        // 个体相位种子，用于多实例错峰呼吸与眨眼（0 时由 Key/ColorName 自动派生）
-}
-
-var paletteOrder = []string{
-	"blue", "green", "pink", "teal", "violet", "brown", "orange", "red",
-	"yellow", "indigo", "lime", "sky", "rose", "mint", "coral", "plum",
-}
-
-var paletteHex = map[string]string{
-	"blue": "#2f7cf6", "green": "#1fa35c", "pink": "#e3398f", "teal": "#12aaa0",
-	"violet": "#8b5cf6", "brown": "#8f5d36", "orange": "#ff9a1f", "red": "#ee4d4d",
-	"yellow": "#f2b61b", "indigo": "#5d63f0", "lime": "#7cbb2c", "sky": "#36b3f0",
-	"rose": "#fb6f8e", "mint": "#2fcf8f", "coral": "#ff7b56", "plum": "#b34fc8",
-}
-
-// PaletteNames 返回内置 16 色不撞脸调色板名称列表的副本。
-func PaletteNames() []string {
-	out := make([]string, len(paletteOrder))
-	copy(out, paletteOrder)
-	return out
-}
-
-// ColorByName 根据名称返回内置 16 色调色板的 style.Color；未知名称回退为 blue。
-func ColorByName(name string) s.Color {
-	if hex, ok := paletteHex[strings.ToLower(strings.TrimSpace(name))]; ok {
-		return s.Hex(hex)
-	}
-	return s.Hex(paletteHex["blue"])
+	Seed         uint32        // 个体相位种子，用于多实例错峰呼吸与眨眼（0 时由 Key/Variant/ColorName 自动派生）
 }
 
 // NormalizeState 将未知状态值安全规范化为 StateIdle。
@@ -106,7 +137,7 @@ func NormalizeState(st State) State {
 	}
 }
 
-// View 渲染多状态柔润鹅卵石 AI Mascot；全矢量在自身小画布 Draw 内绘制，零 el.Mask 与零 clipMasker，
+// View 渲染四大 Arc 家族 Mascot；全矢量在自身小画布 Draw 内绘制，零外圈描边、零 el.Mask 与零 ClipPath，
 // 内部经 theme.Reader() 自动实时响应明暗主题、强调色与减弱动效偏好。
 func View[S StateValue](state S, opts Options) ui.Element {
 	c := ui.Current()
@@ -115,23 +146,24 @@ func View[S StateValue](state S, opts Options) ui.Element {
 	if size <= 0 {
 		size = 24
 	}
+	variant := NormalizeVariant(opts.Variant)
 	key := opts.Key
 	if key == "" {
-		key = "ai-mascot"
+		key = "mascot-" + string(variant)
 	}
 
 	readState, staticState := resolveStateReader(state)
 	initState := NormalizeState(ui.Untrack(readState))
 	initSeed := opts.Seed
 	if initSeed == 0 {
-		initSeed = deriveMascotSeed(key, opts.ColorName)
+		initSeed = deriveMascotSeed(key, string(variant)+":"+opts.ColorName)
 	}
 	baseColor := opts.Color
 	if !baseColor.IsSet() || baseColor.A == 0 {
 		baseColor = ColorByName(opts.ColorName)
 	}
 
-	ctrl := newMascotController(initState, initSeed, opts.Static, opts.Paused, palReader.Peek().Reduced, opts.Hovered, c.Now())
+	ctrl := newMascotController(variant, initState, initSeed, opts.Static, opts.Paused, palReader.Peek().Reduced, opts.Hovered, c.Now())
 	if opts.HostHovered != nil {
 		ctrl.hostHovered = ui.Untrack(opts.HostHovered)
 	}
@@ -173,7 +205,7 @@ func View[S StateValue](state S, opts Options) ui.Element {
 		now := painter.Now()
 		cur := palReader.Peek()
 		reduced := cur.Reduced || painter.ReduceMotion()
-		ctrl.reducedOverride = reduced
+		ctrl.reduced = reduced
 
 		darkMix := cur.DarkMix
 		accent := opts.Accent
@@ -190,7 +222,7 @@ func View[S StateValue](state S, opts Options) ui.Element {
 
 		pose, wantFPS := ctrl.sample(now, reduced)
 		colors := ResolveColors(baseColor, darkMix, accent, pose.Desaturate)
-		drawMascot(painter, &reusablePath, r, pose, colors, darkMix)
+		drawMascotVariant(painter, &reusablePath, r, variant, pose, colors)
 
 		if wantFPS > 0 && !reduced && !opts.Paused {
 			painter.AnimationFrameRate(wantFPS)
@@ -199,136 +231,17 @@ func View[S StateValue](state S, opts Options) ui.Element {
 	return el
 }
 
-type mascotController struct {
-	state           State
-	stateSince      time.Time
-	originTime      time.Time
-	seed            uint32
-	staticMode      bool
-	paused          bool
-	reducedInit     bool
-	reducedOverride bool
-
-	pendingIntro bool
-	blending     bool
-	blendStart   time.Time
-	fromPose     Pose
-	lastPose     Pose
-	hasLast      bool
-
-	pointerHover, hostHovered, hasPointer bool
-	targetLookX, targetLookY              float32
-	lookX, lookY, velX, velY              float32
-	lastSpringAt                          time.Time
-	lastW, lastH                          float32
-}
-
-func newMascotController(initState State, seed uint32, staticMode, paused, reduced, hovered bool, now time.Time) *mascotController {
-	if now.IsZero() {
-		now = time.Unix(0, 0)
+func drawMascotVariant(painter *ui.Painter, path *ui.Path, r ui.Rect, variant Variant, pose Pose, col ResolvedColors) {
+	switch variant {
+	case VariantGhost:
+		drawGhostMascot(painter, path, r, pose, col)
+	case VariantCube:
+		drawCubeMascot(painter, path, r, pose, col)
+	case VariantPixel:
+		drawPixelMascot(painter, path, r, pose, col)
+	default:
+		drawPebbleMascot(painter, path, r, pose, col)
 	}
-	ctrl := &mascotController{
-		state: initState, stateSince: now, originTime: now, seed: seed,
-		staticMode: staticMode, paused: paused, reducedInit: reduced,
-		hostHovered: hovered, lastSpringAt: now,
-	}
-	isTerminal := initState == StateDone || initState == StateError || initState == StateStopped
-	if staticMode || reduced || isTerminal {
-		ctrl.stateSince = now.Add(-2 * time.Second)
-	} else {
-		// 活体活动态首帧精准落位在 StaticPose，经 420ms ease-in-out 平滑缓入不跳帧。
-		ctrl.pendingIntro = true
-		ctrl.fromPose = StaticPose(initState)
-	}
-	return ctrl
-}
-
-func (m *mascotController) setState(next State, now time.Time) {
-	next = NormalizeState(next)
-	if next == m.state {
-		return
-	}
-	if now.IsZero() {
-		now = m.originTime
-	}
-	snap := m.snapshot(now, m.reducedInit || m.reducedOverride)
-	m.pendingIntro, m.fromPose, m.hasLast = false, snap, true
-	m.blending, m.blendStart, m.state, m.stateSince = true, now, next, now
-}
-
-func (m *mascotController) setHover(ptr, host, hasPtr bool, now time.Time) {
-	m.pointerHover, m.hostHovered, m.hasPointer = ptr, host, hasPtr
-	if !ptr && !host {
-		m.targetLookX, m.targetLookY = 0, 0
-	} else if !hasPtr && host {
-		m.targetLookX, m.targetLookY = 0.25, -0.20
-	}
-	m.lastSpringAt = now
-}
-
-func (m *mascotController) setPointerLocal(x, y float32, now time.Time) {
-	w, h := max(m.lastW, 24), max(m.lastH, 24)
-	m.pointerHover, m.hasPointer = true, true
-	m.targetLookX = max(-1, min(1, (x/w)*2-1))
-	m.targetLookY = max(-1, min(1, (y/h)*2-1))
-	if m.lastSpringAt.IsZero() {
-		m.lastSpringAt = now
-	}
-}
-
-func (m *mascotController) snapshot(now time.Time, reduced bool) Pose {
-	if reduced {
-		return StaticPose(m.state)
-	}
-	if m.pendingIntro {
-		return m.fromPose
-	}
-	if m.hasLast && !m.blending {
-		return m.lastPose
-	}
-	target := EvaluatePose(m.state, now.Sub(m.originTime), now.Sub(m.stateSince), m.seed, m.staticMode, false)
-	applyHoverLook(&target, m.state, m.lookX, m.lookY)
-	if m.blending {
-		if bt := float32(now.Sub(m.blendStart)) / float32(BlendDuration); bt < 1 {
-			return BlendPose(m.fromPose, target, easeInOutCubic(clamp01(bt)))
-		}
-	}
-	return target
-}
-
-func (m *mascotController) sample(now time.Time, reduced bool) (Pose, float32) {
-	if reduced {
-		m.pendingIntro, m.blending = false, false
-		m.lookX, m.lookY, m.velX, m.velY = 0, 0, 0, 0
-		p := StaticPose(m.state)
-		m.lastPose, m.hasLast = p, true
-		return p, 0
-	}
-	if m.pendingIntro {
-		m.pendingIntro, m.blending = false, true
-		m.blendStart, m.originTime, m.stateSince, m.lastSpringAt = now, now, now, now
-	}
-	springMoving := m.stepSpring(now)
-	elapsed, since := now.Sub(m.originTime), now.Sub(m.stateSince)
-	target := EvaluatePose(m.state, elapsed, since, m.seed, m.staticMode, false)
-	applyHoverLook(&target, m.state, m.lookX, m.lookY)
-
-	out, blendingNow := target, false
-	if m.blending {
-		if bt := float32(now.Sub(m.blendStart)) / float32(BlendDuration); bt < 1 {
-			out, blendingNow = BlendPose(m.fromPose, target, easeInOutCubic(clamp01(bt))), true
-		} else {
-			m.blending = false
-		}
-	}
-	m.lastPose, m.hasLast = out, true
-	if m.paused {
-		return out, 0
-	}
-	if blendingNow || springMoving {
-		return out, activeFrameRate
-	}
-	return out, m.desiredFPS(since, elapsed)
 }
 
 func resolveStateReader[S StateValue](v S) (func() State, bool) {
@@ -351,11 +264,11 @@ func resolveStateReader[S StateValue](v S) (func() State, bool) {
 	return func() State { return StateIdle }, true
 }
 
-func deriveMascotSeed(key, colorName string) uint32 {
+func deriveMascotSeed(key, salt string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
 	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(colorName))
+	_, _ = h.Write([]byte(salt))
 	if sum := h.Sum32(); sum != 0 {
 		return sum
 	}

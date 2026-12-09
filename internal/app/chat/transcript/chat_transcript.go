@@ -31,11 +31,10 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		}
 	}
-	c, pal, isLegacy, isChild := ui.Current(), theme.Reader(), a.IsLegacyPrimaryPane(cp), cp.Mode == pane.ModeChild
+	c, pal, inScope, isLegacy, isChild := ui.Current(), theme.Reader(), theme.CaptureScope(), a.IsLegacyPrimaryPane(cp), cp.Mode == pane.ModeChild
 	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
-	sid, cwd, sessionKey := paneSessionID(cp, view), a.paneCWD(cp, view), view.UiKey()
+	sid, cwd, sessionKey, initRed := paneSessionID(cp, view), a.paneCWD(cp, view), view.UiKey(), ui.Untrack(readRed)
 	maxWMemo := ui.NewMemo(func() float32 { a.watchDomains(kit.DomainSettings, kit.DomainLayout); return a.ChatMaxWidth() })
-	initRed := ui.Untrack(readRed)
 	mdOpts, revealFade := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, pal.Peek(), cwd, 0, chatmd.KindReply), anim.PaceFade
 	if initRed {
 		revealFade = -1
@@ -105,7 +104,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					bindTranscriptRowFocusHover(rowEl, it, hoveredTurn, focusedFrom, focusedRowRect)
 					rowEl.Children(func() {
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
-							a.renderTranscriptRow(view, cp, vp, mdOpts, it, topGap, enterToolGroup, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, followMemo.Get, lastReplyRevealed, it.Msg != nil && initialMsgIDs[it.Msg.Id], arriveTracker, chipCopyMap, bumpWindow)
+							inScope(func() {
+								a.renderTranscriptRow(view, cp, vp, mdOpts, it, topGap, enterToolGroup, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, followMemo.Get, lastReplyRevealed, it.Msg != nil && initialMsgIDs[it.Msg.Id], arriveTracker, chipCopyMap, bumpWindow)
+							})
 						})
 					})
 				}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
@@ -114,7 +115,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						kit.SetSignalIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, effDockH.Get(), transcriptBottomInset, 34, transcriptAgentsBarExtraInset), dockHSig.Get(), wrapSize.Get().Height), 0)
+					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, effDockH.Get(), transcriptBottomInset, 34, 0), dockHSig.Get(), wrapSize.Get().Height), 0)
 				}))
 			})
 			listEl.HoldRow(func() (int, float32, bool) {
@@ -340,6 +341,8 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		a.buildConversationCardsFor(view, cp, ui.Untrack(readBubbleW))
 	case state.ItemTail:
 		buildTail()
+	case state.ItemAgentStatus:
+		a.buildTranscriptAgentStatusFor(view, cp)
 	}
 	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
 		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)

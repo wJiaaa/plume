@@ -201,8 +201,10 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 
 	// 1. 空页无头渲染（含书签快捷入口），零 panic。
 	tester := ui.NewTester(func() {
-		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
-			TabID: 1, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
+		theme.With(palLight, func() {
+			p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
+				TabID: 1, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
+			})
 		})
 	}, 640, 720)
 	tester.SetLocale("zh-Hans")
@@ -226,8 +228,10 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	p.SetInspectCapture("sess-ui-1", capItem)
 
 	tester2 := ui.NewTester(func() {
-		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
-			TabID: 1, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: true,
+		theme.With(palDark, func() {
+			p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
+				TabID: 1, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: true,
+			})
 		})
 	}, 640, 720)
 	tester2.SetLocale("zh-Hans")
@@ -248,8 +252,10 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 
 	// 3. 设置页 + Overlay 无头渲染零 panic。
 	settingsTester := ui.NewTester(func() {
-		p.BuildSettingsBody(mZH)
-		p.BuildSettingsOverlays(mZH)
+		theme.With(palLight, func() {
+			p.BuildSettingsBody(mZH)
+			p.BuildSettingsOverlays(mZH)
+		})
 	}, 720, 800)
 	settingsTester.SetLocale("zh-Hans")
 	settingsTester.Frame()

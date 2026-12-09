@@ -402,12 +402,149 @@ func TestDialogMotionTrackDefersStartPastSlowOpenFrame(t *testing.T) {
 		t.Fatalf("初始化即打开时首个可见帧应从 0 起步: p=%v", p)
 	}
 
-	tr.Sync(t0.Add(time.Second), false, false)
-	midExit := t0.Add(time.Second + 40*time.Millisecond)
-	pExit, _, _ := tr.Sample(midExit)
+	closeAt := t0.Add(time.Second)
+	if p, moving, rem := tr.Sync(closeAt, false, false); p != 1 || !moving || rem != DialogExitDuration {
+		t.Fatalf("稳态全开触发退场应从 1 起步并保留完整退场时长: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+	// 退场同样享有首帧起点对齐：关闭触发后若遭遇 40ms 慢帧（离屏抓图 + VSync），首个绘制帧应从 1 起步而非直接跳步。
+	firstExitFrame := closeAt.Add(40 * time.Millisecond)
+	if p, moving, rem := tr.Sample(firstExitFrame); p != 1 || !moving || rem != DialogExitDuration {
+		t.Fatalf("耗时 40ms 的关闭帧之后，首个退场帧应从 1 起步并保留完整退场时长: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+	midExit := firstExitFrame.Add(40 * time.Millisecond)
+	pExit, moving, _ := tr.Sample(midExit)
+	if !moving || pExit <= 0.1 || pExit >= 0.9 {
+		t.Fatalf("退场对齐后 40ms 进度应在中间段: p=%v moving=%v", pExit, moving)
+	}
 	tr.Sync(midExit, true, false)
 	if p, _, _ := tr.Sample(midExit.Add(16 * time.Millisecond)); p <= pExit {
 		t.Fatalf("退场途中折返应立即回升: exit=%v after=%v", pExit, p)
+	}
+}
+
+func TestDialogExitCurveConvergenceAndBackdropBlur(t *testing.T) {
+	var tr DialogMotionTrack
+	t0 := time.Unix(4000, 0)
+	tr.Sync(t0, true, true)
+	tr.Sync(t0, false, false)
+	start := t0.Add(16 * time.Millisecond)
+	tr.Sample(start)
+
+	// 60Hz（16.67ms/帧）退场倒数第 2 帧应柔和收敛至 < 5%，彻底消除原 EasePlumeIn ~28.5% 末帧断崖。
+	penultimate, moving, _ := tr.Sample(start.Add(DialogExitDuration - 16*time.Millisecond))
+	if !moving || penultimate >= 0.05 || penultimate <= 0 {
+		t.Fatalf("退场倒数第 2 帧残余应收敛在 (0, 0.05)，got=%v moving=%v", penultimate, moving)
+	}
+	if end, moving, rem := tr.Sample(start.Add(DialogExitDuration)); end != 0 || moving || rem != 0 {
+		t.Fatalf("退场结束后应归零停稳: end=%v moving=%v rem=%v", end, moving, rem)
+	}
+
+	if got := DialogBackdropBlur(4, 0); got != 0 {
+		t.Fatalf("progress=0 时模糊半径应为 0，got=%v", got)
+	}
+	if got := DialogBackdropBlur(4, 0.5); got != 2 {
+		t.Fatalf("progress=0.5 时模糊半径应同步减半为 2，got=%v", got)
+	}
+	if got := DialogBackdropBlur(4, 1); got != 4 {
+		t.Fatalf("progress=1 时模糊半径应恢复满值 4，got=%v", got)
+	}
+}
+
+func TestBindDialogBackdropRepaintLifecycle(t *testing.T) {
+	var track DialogMotionTrack
+	openSig := ui.NewSignal(false)
+	unrelatedSig := ui.NewSignal(0)
+	reducedSig := ui.NewSignal(false)
+	drawCount := 0
+	var lastCur float32
+
+	tt := ui.NewTesterWith(func() {
+		openReader := func() bool {
+			_ = unrelatedSig.Get()
+			return openSig.Get()
+		}
+		mounted, animating := BindDialogMotion(&track, openReader, reducedSig.Peek)
+		ui.Show(mounted.Get, func() {
+			backdrop := ui.Box().Key("test-backdrop").Style(s.Width(64), s.Height(64))
+			backdrop.Draw(func(p *ui.Painter, r ui.Rect) {
+				drawCount++
+				cur, moving, _ := track.Sample(p.Now())
+				lastCur = cur
+				if moving {
+					p.RepaintNext()
+				}
+				if cur > dialogEffectEpsilon {
+					p.Fill(r, s.RGBA(0, 0, 0, 0.5*cur), 0)
+				}
+			})
+			BindDialogBackdropRepaint(backdrop, openReader, animating)
+		})
+	}, 64, 64, ui.TesterOptions{Now: time.Unix(5000, 0)})
+
+	tt.Frame()
+	if drawCount != 0 {
+		t.Fatalf("关闭初始态不应绘制遮罩，got=%d", drawCount)
+	}
+
+	// 1. 打开并落定稳态：之后无关信号更新不得唤醒 backdrop 重绘（稳态零开销）。
+	openSig.Set(true)
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	if lastCur != 1 || tt.FrameRequested() {
+		t.Fatalf("入场落定后应为 1 且停稳：lastCur=%v frameReq=%v", lastCur, tt.FrameRequested())
+	}
+	steadyDraws := drawCount
+	unrelatedSig.Set(1)
+	tt.Frame()
+	unrelatedSig.Set(2)
+	tt.Frame()
+	if drawCount != steadyDraws {
+		t.Fatalf("稳态打开期间无关信号变化不应触发 backdrop 重绘：before=%d after=%d", steadyDraws, drawCount)
+	}
+
+	// 2. 触发关闭：立刻唤醒 backdrop 逐帧淡出直至卸载，且停稳零空转。
+	openSig.Set(false)
+	tt.Frame()
+	if drawCount <= steadyDraws {
+		t.Fatalf("关闭退场应立即唤醒 backdrop 重绘：before=%d after=%d", steadyDraws, drawCount)
+	}
+	tt.Frame()
+	tt.Frame()
+	if lastCur >= 0.90 || lastCur <= 0.05 {
+		t.Fatalf("关闭退场第 3 帧应处于平滑中段衰减，got=%.3f", lastCur)
+	}
+
+	// 3. 半途折返重新打开：立即唤醒并从当前进度回升至 1。
+	midCur := lastCur
+	openSig.Set(true)
+	tt.Frame()
+	tt.Frame()
+	if lastCur <= midCur {
+		t.Fatalf("半途折返后遮罩进度应回升：mid=%.3f after=%.3f", midCur, lastCur)
+	}
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	if lastCur != 1 || tt.FrameRequested() {
+		t.Fatalf("折返落定后应回到 1 且零空转：lastCur=%v frameReq=%v", lastCur, tt.FrameRequested())
+	}
+
+	// 4. ReduceMotion=true 单帧瞬切卸载，零空转。
+	reducedSig.Set(true)
+	openSig.Set(false)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatalf("ReduceMotion=true 关闭后不应继续请求帧")
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects=%v", se)
 	}
 }
 

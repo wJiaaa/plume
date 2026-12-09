@@ -9,36 +9,78 @@ import (
 	"time"
 )
 
-// ListTabs 返回指定会话的所有标签页快照。
+// ListTabs 返回指定会话的所有标签页快照（锁内零 PageHandle 调用，解锁后再采样 Loading 状态）。
 func (m *Manager) ListTabs(sessionID string) []TabInfo {
 	sid := normalizeSessionID(sessionID)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	pool := m.sessions[sid]
-	if pool == nil {
+	if pool == nil || len(pool.tabs) == 0 {
+		m.mu.Unlock()
 		return nil
 	}
-	out := make([]TabInfo, 0, len(pool.tabs))
-	for _, t := range pool.tabs {
-		out = append(out, tabToInfo(pool, t))
+	out := make([]TabInfo, len(pool.tabs))
+	handles := make([]PageHandle, len(pool.tabs))
+	for i, t := range pool.tabs {
+		out[i], handles[i] = tabToInfoLocked(pool, t)
+	}
+	m.mu.Unlock()
+	for i, h := range handles {
+		if h != nil {
+			out[i].Loading = h.IsLoading()
+		}
 	}
 	return out
 }
 
-// TabInfoByID 返回单个标签页只读快照。
+// TabInfoByID 返回单个标签页只读快照（锁内零 PageHandle 调用，解锁后再采样 Loading 状态）。
 func (m *Manager) TabInfoByID(sessionID, tabID string) (TabInfo, bool) {
 	sid := normalizeSessionID(sessionID)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	pool := m.sessions[sid]
 	if pool == nil {
+		m.mu.Unlock()
 		return TabInfo{}, false
 	}
 	t := findTabLocked(pool, tabID)
 	if t == nil {
+		m.mu.Unlock()
 		return TabInfo{}, false
 	}
-	return tabToInfo(pool, t), true
+	info, h := tabToInfoLocked(pool, t)
+	m.mu.Unlock()
+	if h != nil {
+		info.Loading = h.IsLoading()
+	}
+	return info, true
+}
+
+// TryResolveHandle 非阻塞解析指定会话与标签页的当前句柄与状态快照（专供 UI 主线程视图构建体使用）：
+//   - 已加载：返回 (info, handle, false, true)；
+//   - 后台建页/重载中（Creating==true）：返回 (info, nil, false, true)，绝不等待 <-createDone；
+//   - 已休眠卸载（!Loaded && !Creating）：返回 (info, nil, true, true)，由调用方派发去重后台协程异步重载。
+func (m *Manager) TryResolveHandle(sessionID, tabID string) (info TabInfo, handle PageHandle, needsReload bool, ok bool) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	if pool == nil || len(pool.tabs) == 0 {
+		m.mu.Unlock()
+		return TabInfo{}, nil, false, false
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		targetID = pool.userActiveID
+	}
+	t := findTabLocked(pool, targetID)
+	if t == nil {
+		t = pool.tabs[len(pool.tabs)-1]
+	}
+	info, handle = tabToInfoLocked(pool, t)
+	needsReload = handle == nil && !t.creating
+	m.mu.Unlock()
+	if handle != nil {
+		info.Loading = handle.IsLoading()
+	}
+	return info, handle, needsReload, true
 }
 
 // HandleByID 返回指定标签页当前已加载的底层 PageHandle（不触发自动重载，供 UI 帧安全读取）。
@@ -72,6 +114,7 @@ func (m *Manager) ReloadTabHandle(ctx context.Context, sessionID, tabID string) 
 		return TabInfo{}, nil, ErrTabNotFound
 	}
 	old := t.handle
+	t.gen++
 	t.handle = nil
 	t.loaded = false
 	m.mu.Unlock()
@@ -101,9 +144,12 @@ func (m *Manager) SwitchTab(sessionID, tabID string, forAgent bool) (TabInfo, er
 	} else {
 		pool.userActiveID = t.id
 	}
-	info := tabToInfo(pool, t)
+	info, h := tabToInfoLocked(pool, t)
 	cb := m.onChange
 	m.mu.Unlock()
+	if h != nil {
+		info.Loading = h.IsLoading()
+	}
 	if cb != nil {
 		cb()
 	}
@@ -154,6 +200,39 @@ func (m *Manager) CloseTab(sessionID, tabID string) error {
 		cb()
 	}
 	return nil
+}
+
+// UpdateViewportNonBlocking 在 UI 主线程安全记录标签页视口与缩放配置（绝不阻塞等待建页）：
+// 立即写入内存目标视口（建页中/休眠中的标签在建页完成时自动应用），若已有活句柄则一并返回供异步应用。
+func (m *Manager) UpdateViewportNonBlocking(sessionID, tabID string, vp ViewportSpec) (TabInfo, PageHandle, bool) {
+	norm := NormalizeViewport(vp)
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	pool := m.sessions[sid]
+	if pool == nil {
+		m.mu.Unlock()
+		return TabInfo{}, nil, false
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		targetID = pool.userActiveID
+	}
+	t := findTabLocked(pool, targetID)
+	if t == nil {
+		m.mu.Unlock()
+		return TabInfo{}, nil, false
+	}
+	t.viewport = norm
+	info, h := tabToInfoLocked(pool, t)
+	cb := m.onChange
+	m.mu.Unlock()
+	if h != nil {
+		info.Loading = h.IsLoading()
+	}
+	if cb != nil {
+		cb()
+	}
+	return info, h, true
 }
 
 // UpdateViewport 记录并应用标签页视口与缩放配置。
@@ -275,103 +354,6 @@ func (m *Manager) SetRevokeCallbacks(onTab func(sessionID, tabID string), onSess
 	m.onSessionRevoke = onSession
 	m.onAllRevoke = onAll
 	m.mu.Unlock()
-}
-
-// ApproveOrigin 将已通过用户审批的 http/https 站点 origin 记入指定会话的获批白名单。
-func (m *Manager) ApproveOrigin(sessionID, rawURL string) {
-	_, origin, _, ok := NormalizeOrigin(rawURL)
-	if !ok {
-		return
-	}
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	set := m.approvedOrigins[sid]
-	if set == nil {
-		set = map[string]struct{}{}
-		m.approvedOrigins[sid] = set
-	}
-	set[origin] = struct{}{}
-	m.mu.Unlock()
-}
-
-// IsOriginApproved 判断给定 URL 或 origin 是否已位于指定会话的已获批站点集合中（兼容官方规范镜像站点）。
-func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
-	_, origin, _, ok := NormalizeOrigin(rawURL)
-	if !ok {
-		return false
-	}
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	set := m.approvedOrigins[sid]
-	if set == nil {
-		return false
-	}
-	if _, allowed := set[origin]; allowed {
-		return true
-	}
-	for approvedOrigin := range set {
-		if isCanonicalMirrorOrigin(approvedOrigin, origin) {
-			return true
-		}
-	}
-	return false
-}
-
-// ApproveFile 将已通过用户审批的本地单 .html 规范绝对路径记入指定会话的获批文件白名单。
-func (m *Manager) ApproveFile(sessionID, localPath string) {
-	canon := canonicalizePath(localPath)
-	if canon == "" {
-		return
-	}
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	set := m.approvedFiles[sid]
-	if set == nil {
-		set = map[string]struct{}{}
-		m.approvedFiles[sid] = set
-	}
-	set[canon] = struct{}{}
-	m.mu.Unlock()
-}
-
-// IsFileApproved 判断给定本地文件路径是否已位于指定会话的已获批文件集合中。
-func (m *Manager) IsFileApproved(sessionID, localPath string) bool {
-	canon := canonicalizePath(localPath)
-	if canon == "" {
-		return false
-	}
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	set := m.approvedFiles[sid]
-	if set == nil {
-		return false
-	}
-	_, allowed := set[canon]
-	return allowed
-}
-
-// checkPageApproved 统一复核当前页面（http/https origin 或本地 .html 规范路径）是否处于会话已获批集合，
-// 并返回用于审批与 TOCTOU 严格比对的规范页面标识（origin 或规范本地路径）。
-func (m *Manager) checkPageApproved(sessionID, curURL, infoLocalPath string) (string, bool) {
-	trimmed := strings.TrimSpace(curURL)
-	if _, origin, _, isHTTP := NormalizeOrigin(trimmed); isHTTP {
-		return origin, m.IsOriginApproved(sessionID, origin)
-	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "file://") {
-		if extracted, ok := extractFileURLPath(trimmed); ok {
-			canon := canonicalizePath(extracted)
-			return canon, canon != "" && m.IsFileApproved(sessionID, canon)
-		}
-		return trimmed, false
-	}
-	if strings.TrimSpace(infoLocalPath) != "" && (trimmed == "" || strings.HasPrefix(lower, LocalScheme+"://")) {
-		canon := canonicalizePath(infoLocalPath)
-		return canon, canon != "" && m.IsFileApproved(sessionID, canon)
-	}
-	return trimmed, false
 }
 
 // IsTurnActive 返回指定会话当前是否被标记为 Agent 轮次保活状态（供防泄漏回归测试核验）。

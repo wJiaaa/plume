@@ -23,11 +23,11 @@ import (
 )
 
 type browserViewportKey struct {
-	hasTab, crashed, shown            bool
-	tabID, fallbackTitle, fallbackURL string
-	wv                                *mygo.WebView
-	vpPreset                          domain.ViewportPreset
-	vpW, vpH                          int
+	hasTab, crashed, loadingStage, shown bool
+	tabID, fallbackTitle, fallbackURL    string
+	wv                                   *mygo.WebView
+	vpPreset                             domain.ViewportPreset
+	vpW, vpH                             int
 }
 
 // PanelSpecs 声明右侧多标签面板中的内置浏览器入口（无会话也可使用）。
@@ -65,7 +65,10 @@ func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
 	}
 	delete(p.popoutState, tabID)
 	p.viewportMenuOpen = false
+	p.inspectActive = false
+	p.stopInspectPoller()
 	p.bumpOverlay()
+	p.bumpInspect()
 	p.bumpPanel()
 }
 
@@ -80,6 +83,7 @@ func (p *Plugin) PanelConsumesEscape(_ int, kind string) bool {
 		p.bumpOverlay()
 	}
 	if inspWas {
+		p.stopInspectPoller()
 		p.bumpInspect()
 	}
 	return vpWas || inspWas
@@ -93,10 +97,7 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 	p.ensureSignals()
 	c, r := ui.Current(), theme.Reader()
 
-	sid := strings.TrimSpace(req.SessionID)
-	if sid == "" {
-		sid = strings.TrimSpace(req.OwnerSessionID)
-	}
+	sid := firstNonEmptyString(req.SessionID, req.OwnerSessionID)
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
 	}
@@ -127,20 +128,25 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 	}
 
 	notifVer := ui.NewSignal(p.uiNotif.Version())
-	ui.OnCleanup(p.uiNotif.Watch(c, func() { notifVer.Set(p.uiNotif.Version()) }))
+	ui.OnCleanup(p.uiNotif.Watch(c, func() {
+		p.drainPendingInspect()
+		notifVer.Set(p.uiNotif.Version())
+	}))
 
 	stateMemo := ui.NewMemo(func() *browserPanelSnap {
 		_ = p.panelRev.Get()
 		_ = notifVer.Get()
-		return p.samplePanelSnap(c, sid, req.Shown)
+		return p.samplePanelSnap(sid, req.Shown)
 	})
 	vpMemo := ui.NewMemo(func() browserViewportKey {
 		st := stateMemo.Get()
 		if st.activeTab == nil {
 			return browserViewportKey{}
 		}
+		loadingStage := st.handle == nil && (st.activeTab.Creating || (!st.activeTab.Loaded && req.Shown))
 		vk := browserViewportKey{
-			hasTab: true, tabID: st.activeTab.ID, crashed: st.crashed, wv: st.wv, shown: req.Shown,
+			hasTab: true, tabID: st.activeTab.ID, crashed: st.crashed, loadingStage: loadingStage,
+			wv: st.wv, shown: req.Shown,
 			vpPreset: st.activeTab.Viewport.Preset, vpW: st.activeTab.Viewport.Width, vpH: st.activeTab.Viewport.Height,
 		}
 		if st.wv == nil || !req.Shown {
@@ -155,7 +161,11 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 	).Children(func() {
 		p.buildInnerTabStrip(r, c, sid, stateMemo)
 		p.buildToolbar(r, c, sid, req.CWD, stateMemo)
-		ui.Show(func() bool { st := stateMemo.Get(); return st.activeTab != nil && st.activeTab.Loading }, func() {
+		// 跳转/建页/懒重载中展示顶部细进度提示条。
+		ui.Show(func() bool {
+			st := stateMemo.Get()
+			return st.activeTab != nil && (st.loading || st.activeTab.Creating || (!st.activeTab.Loaded && req.Shown))
+		}, func() {
 			ui.Row().Key("browser-loading-"+sid).Style(
 				s.Width(s.Fill), s.Height(2), s.NoShrink(true),
 				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent.Alpha(0.75) })),
@@ -367,13 +377,19 @@ func (p *Plugin) buildWebViewViewport(
 		})
 		return
 	}
-	// 无原生 WebView 环境或隐藏时的优雅降级占位（零 panic）。
-	ui.Column().Key("browser-fallback-"+vk.tabID).Style(
+	// 后台建页中或休眠懒重载中展示加载占位，无原生 WebView 或隐藏时优雅降级占位（零 panic）。
+	colKey, spec := "browser-fallback-"+vk.tabID, feedback.EmptySpec{
+		Key: "browser-fallback-empty-" + sessionID, Icon: icons.Compass,
+		Title: vk.fallbackTitle, Subtitle: vk.fallbackURL + "\n" + locNow(c).BrowserWebViewUnavailable(),
+	}
+	if vk.loadingStage {
+		colKey = "browser-loading-stage-" + vk.tabID
+		spec = feedback.EmptySpec{
+			Key: "browser-loading-empty-" + vk.tabID, Icon: icons.Compass,
+			Title: firstNonEmptyString(vk.fallbackTitle, vk.fallbackURL), Subtitle: locNow(c).CommonLoading(),
+		}
+	}
+	ui.Column().Key(colKey).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24),
-	).Children(func() {
-		feedback.EmptyState(feedback.EmptySpec{
-			Key: "browser-fallback-empty-" + sessionID, Icon: icons.Compass,
-			Title: vk.fallbackTitle, Subtitle: vk.fallbackURL + "\n" + locNow(c).BrowserWebViewUnavailable(),
-		})
-	})
+	).Children(func() { feedback.EmptyState(spec) })
 }

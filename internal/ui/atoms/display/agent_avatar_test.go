@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -238,12 +239,14 @@ func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
 		tester := ui.NewTester(func() {
 			c := ui.Current()
 			c.Root().Style(s.Background(p.Shell))
-			ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
-				for i, mood := range moods {
-					av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
-					size := float32(16 + i*4)
-					AgentAvatar(av, size, mood)
-				}
+			theme.With(p, func() {
+				ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
+					for i, mood := range moods {
+						av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
+						size := float32(16 + i*4)
+						AgentAvatar(av, size, mood)
+					}
+				})
 			})
 		}, 480, 120)
 		tester.Frame()
@@ -267,4 +270,88 @@ func TestUI08DistinctAvatarVariantAvoidsColorCollision(t *testing.T) {
 		}
 		seenColors[got.Color] = true
 	}
+}
+
+func TestMascotVariantMappingLegacyCompatAndPickerInteraction(t *testing.T) {
+	// 1. 校验 4 大家族规范持久化格式可无损解析。
+	for _, sh := range MascotShapes {
+		raw := string(sh) + "-violet"
+		av, ok := ParseAvatar(raw)
+		if !ok || av.Shape != sh || av.Color != "violet" {
+			t.Fatalf("ParseAvatar(%q) = (%+v, %v), want valid", raw, av, ok)
+		}
+		if gotShape := CanonicalShapeForVariant(MascotVariantForShape(sh)); gotShape != sh {
+			t.Fatalf("CanonicalShapeForVariant(MascotVariantForShape(%q)) = %q", sh, gotShape)
+		}
+	}
+
+	// 2. 校验 8 个历史内置旧形状均确定性无损映射到规格书设计的 4 大家族。
+	legacyExpect := map[AvatarShape]mascot.Variant{
+		"circle":   mascot.VariantPebble,
+		"blob":     mascot.VariantPebble,
+		"drop":     mascot.VariantGhost,
+		"triangle": mascot.VariantGhost,
+		"cloud":    mascot.VariantCube,
+		"hexagon":  mascot.VariantCube,
+		"squircle": mascot.VariantPixel,
+		"pill":     mascot.VariantPixel,
+	}
+	for sh, want := range legacyExpect {
+		if got := MascotVariantForShape(sh); got != want {
+			t.Fatalf("legacy shape %q -> %q, want %q", sh, got, want)
+		}
+	}
+
+	// 3. 校验 FreshMascotAvatarRand 返回 4 大家族规范形状且均衡避开已用色。
+	taken := []Avatar{
+		{Shape: "pebble", Color: "blue"},
+		{Shape: "ghost", Color: "green"},
+		{Shape: "cube", Color: "violet"},
+	}
+	picked := FreshMascotAvatarRand(taken, func(int) int { return 0 })
+	if MascotVariantForShape(picked.Shape) != mascot.VariantPixel {
+		t.Fatalf("当其余 3 家族已占 1 个时应优先均衡挑选 pixel 家族，got=%+v", picked)
+	}
+	if picked.Color == "blue" || picked.Color == "green" || picked.Color == "violet" {
+		t.Fatalf("FreshMascotAvatarRand 不应复用已占颜色，got=%+v", picked)
+	}
+
+	// 4. 校验 MascotPicker 渲染 4 大家族、16 色与 7 态预览并响应点击切换。
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+	previewSig := ui.NewSignal(mascot.StateIdle)
+	var selected Avatar
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			MascotPicker(MascotPickerSpec{
+				Key:        "test-picker",
+				Current:    Avatar{Shape: "pebble", Color: "blue"},
+				PreviewSig: previewSig,
+				Labels: MascotPickerLabels{
+					ShapesTitle: "形状", ColorsTitle: "颜色", PreviewTitle: "多态表情预览",
+					FamilyName: func(v mascot.Variant) string { return string(v) },
+					ColorName:  func(c AvatarColor) string { return string(c) },
+					StateName:  func(st mascot.State) string { return string(st) },
+				},
+				OnSelect: func(av Avatar) { selected = av },
+			})
+		})
+	}, 360, 420)
+	tt.Frame()
+	if err := tt.Click("thinking"); err != nil {
+		t.Fatalf("点击预览态 thinking 失败: %v", err)
+	}
+	tt.Frame()
+	if previewSig.Peek() != mascot.StateThinking {
+		t.Fatalf("预览态应切换为 thinking，got=%q", previewSig.Peek())
+	}
+	if err := tt.Click("cube"); err != nil {
+		t.Fatalf("点击家族 cube 失败: %v", err)
+	}
+	tt.Frame()
+	if selected != (Avatar{Shape: "cube", Color: "blue"}) {
+		t.Fatalf("点击 cube 家族应回调 cube-blue，got=%+v", selected)
+	}
+	assertCleanReactive(t, tt)
 }

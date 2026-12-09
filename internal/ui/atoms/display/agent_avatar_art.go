@@ -25,24 +25,24 @@ type avatarShapeArt struct {
 	face      avatarFaceSpec
 }
 
-// 16 种智能体颜料色值（中等明度，亮暗主题共用；非界面主题 token）。
+// 16 种精调智能体颜料色值（与 mascot 16 色盘单一事实源对齐，去荧光感且浅/深双主题通透耐看）。
 var avatarColorHexMap = map[AvatarColor]string{
-	"blue":   "#2f7cf6",
-	"green":  "#1fa35c",
-	"pink":   "#e3398f",
-	"teal":   "#12aaa0",
-	"violet": "#8b5cf6",
-	"brown":  "#8f5d36",
-	"orange": "#ff9a1f",
-	"red":    "#ee4d4d",
-	"yellow": "#f2b61b",
-	"indigo": "#5d63f0",
-	"lime":   "#7cbb2c",
-	"sky":    "#36b3f0",
-	"rose":   "#fb6f8e",
-	"mint":   "#2fcf8f",
-	"coral":  "#ff7b56",
-	"plum":   "#b34fc8",
+	"blue":   "#2d6ff7",
+	"green":  "#19975a",
+	"pink":   "#d93884",
+	"teal":   "#0f948e",
+	"violet": "#7c52ec",
+	"brown":  "#7a5338",
+	"orange": "#e5781c",
+	"red":    "#dc4444",
+	"yellow": "#cf8f14",
+	"indigo": "#4e56e5",
+	"lime":   "#5c9c24",
+	"sky":    "#1b8fd8",
+	"rose":   "#e05176",
+	"mint":   "#1ca374",
+	"coral":  "#e65f40",
+	"plum":   "#9c43b8",
 }
 
 // AvatarColorHex 返回指定形象颜色的十六进制颜料色值；未知色值回退为 blue。
@@ -273,7 +273,12 @@ func desaturateHex(hex string, sat float64) string {
 func buildAgentAvatarSVGBytes(shape AvatarShape, color AvatarColor, mood AvatarMood, boost float64) []byte {
 	art, ok := avatarShapeArtTable[shape]
 	if !ok {
-		art = avatarShapeArtTable["circle"]
+		switch shape {
+		case "cube", "pixel":
+			art = avatarShapeArtTable["squircle"]
+		default:
+			art = avatarShapeArtTable["circle"]
+		}
 	}
 	fill := AvatarColorHex(color)
 	if mood == AvatarMoodStopped {

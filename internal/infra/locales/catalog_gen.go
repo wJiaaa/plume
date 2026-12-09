@@ -23759,6 +23759,112 @@ func (msgs Messages) TodoSubstepRun(target string) string {
 	return Catalog.Format(msgs.locale, "todoSubstepRun", map[string]any{"target": target})
 }
 
+// TodoSubstepTest says "测试 {target}"
+// in the language the app shows.
+//
+// Substep trace line for running tests.
+func TodoSubstepTest(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepTest(target) })
+}
+
+// TodoSubstepTest says "测试 {target}"
+// in the language of msgs.
+//
+// Substep trace line for running tests.
+func (msgs Messages) TodoSubstepTest(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepTest", map[string]any{"target": target})
+}
+
+// TodoSubstepAgent says "派发 {target}"
+// in the language the app shows.
+//
+// Substep trace line for delegating work to a subagent.
+func TodoSubstepAgent(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepAgent(target) })
+}
+
+// TodoSubstepAgent says "派发 {target}"
+// in the language of msgs.
+//
+// Substep trace line for delegating work to a subagent.
+func (msgs Messages) TodoSubstepAgent(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepAgent", map[string]any{"target": target})
+}
+
+// TodoSubstepAgentDefault says "派发子智能体"
+// in the language the app shows.
+func TodoSubstepAgentDefault() string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepAgentDefault() })
+}
+
+// TodoSubstepAgentDefault says "派发子智能体"
+// in the language of msgs.
+func (msgs Messages) TodoSubstepAgentDefault() string {
+	return Catalog.Format(msgs.locale, "todoSubstepAgentDefault", nil)
+}
+
+// TodoSubstepWeb says "浏览 {target}"
+// in the language the app shows.
+//
+// Substep trace line for browsing or fetching a web resource.
+func TodoSubstepWeb(target string) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepWeb(target) })
+}
+
+// TodoSubstepWeb says "浏览 {target}"
+// in the language of msgs.
+//
+// Substep trace line for browsing or fetching a web resource.
+func (msgs Messages) TodoSubstepWeb(target string) string {
+	return Catalog.Format(msgs.locale, "todoSubstepWeb", map[string]any{"target": target})
+}
+
+// TodoSubstepCount says "{count} 条"
+// in the language the app shows.
+//
+// Compact historical substep trace count on a completed plan step.
+func TodoSubstepCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepCount(count) })
+}
+
+// TodoSubstepCount says "{count} 条"
+// in the language of msgs.
+//
+// Compact historical substep trace count on a completed plan step.
+func (msgs Messages) TodoSubstepCount(count int) string {
+	return Catalog.Format(msgs.locale, "todoSubstepCount", map[string]any{"count": count})
+}
+
+// TodoSubstepShowAll says "展开全部 {count} 条执行记录"
+// in the language the app shows.
+//
+// Button label to expand all substep records when a step has many
+// activities.
+func TodoSubstepShowAll(count int) string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepShowAll(count) })
+}
+
+// TodoSubstepShowAll says "展开全部 {count} 条执行记录"
+// in the language of msgs.
+//
+// Button label to expand all substep records when a step has many
+// activities.
+func (msgs Messages) TodoSubstepShowAll(count int) string {
+	return Catalog.Format(msgs.locale, "todoSubstepShowAll", map[string]any{"count": count})
+}
+
+// TodoSubstepShowLess says "收起较早记录"
+// in the language the app shows.
+func TodoSubstepShowLess() string {
+	return i18n.Say(func(l string) string { return In(l).TodoSubstepShowLess() })
+}
+
+// TodoSubstepShowLess says "收起较早记录"
+// in the language of msgs.
+func (msgs Messages) TodoSubstepShowLess() string {
+	return Catalog.Format(msgs.locale, "todoSubstepShowLess", nil)
+}
+
 // SettingsTodoPositionTitle says "待办清单位置"
 // in the language the app shows.
 func SettingsTodoPositionTitle() string {
@@ -32221,4 +32327,148 @@ func AgentStatusFooterHint() string {
 // in the language of msgs.
 func (msgs Messages) AgentStatusFooterHint() string {
 	return Catalog.Format(msgs.locale, "agentStatusFooterHint", nil)
+}
+
+// MascotFamilyPebble says "AI 卵石"
+// in the language the app shows.
+func MascotFamilyPebble() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyPebble() })
+}
+
+// MascotFamilyPebble says "AI 卵石"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyPebble() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyPebble", nil)
+}
+
+// MascotFamilyGhost says "小幽灵"
+// in the language the app shows.
+func MascotFamilyGhost() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyGhost() })
+}
+
+// MascotFamilyGhost says "小幽灵"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyGhost() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyGhost", nil)
+}
+
+// MascotFamilyCube says "3D 方块"
+// in the language the app shows.
+func MascotFamilyCube() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyCube() })
+}
+
+// MascotFamilyCube says "3D 方块"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyCube() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyCube", nil)
+}
+
+// MascotFamilyPixel says "像素机器人"
+// in the language the app shows.
+func MascotFamilyPixel() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyPixel() })
+}
+
+// MascotFamilyPixel says "像素机器人"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyPixel() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyPixel", nil)
+}
+
+// MascotPreviewLabel says "多态表情预览"
+// in the language the app shows.
+func MascotPreviewLabel() string {
+	return i18n.Say(func(l string) string { return In(l).MascotPreviewLabel() })
+}
+
+// MascotPreviewLabel says "多态表情预览"
+// in the language of msgs.
+func (msgs Messages) MascotPreviewLabel() string {
+	return Catalog.Format(msgs.locale, "mascotPreviewLabel", nil)
+}
+
+// MascotStateIdle says "待命"
+// in the language the app shows.
+func MascotStateIdle() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateIdle() })
+}
+
+// MascotStateIdle says "待命"
+// in the language of msgs.
+func (msgs Messages) MascotStateIdle() string {
+	return Catalog.Format(msgs.locale, "mascotStateIdle", nil)
+}
+
+// MascotStateListening says "聆听"
+// in the language the app shows.
+func MascotStateListening() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateListening() })
+}
+
+// MascotStateListening says "聆听"
+// in the language of msgs.
+func (msgs Messages) MascotStateListening() string {
+	return Catalog.Format(msgs.locale, "mascotStateListening", nil)
+}
+
+// MascotStateThinking says "思考"
+// in the language the app shows.
+func MascotStateThinking() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateThinking() })
+}
+
+// MascotStateThinking says "思考"
+// in the language of msgs.
+func (msgs Messages) MascotStateThinking() string {
+	return Catalog.Format(msgs.locale, "mascotStateThinking", nil)
+}
+
+// MascotStateWriting says "书写"
+// in the language the app shows.
+func MascotStateWriting() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateWriting() })
+}
+
+// MascotStateWriting says "书写"
+// in the language of msgs.
+func (msgs Messages) MascotStateWriting() string {
+	return Catalog.Format(msgs.locale, "mascotStateWriting", nil)
+}
+
+// MascotStateDone says "完成"
+// in the language the app shows.
+func MascotStateDone() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateDone() })
+}
+
+// MascotStateDone says "完成"
+// in the language of msgs.
+func (msgs Messages) MascotStateDone() string {
+	return Catalog.Format(msgs.locale, "mascotStateDone", nil)
+}
+
+// MascotStateError says "出错"
+// in the language the app shows.
+func MascotStateError() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateError() })
+}
+
+// MascotStateError says "出错"
+// in the language of msgs.
+func (msgs Messages) MascotStateError() string {
+	return Catalog.Format(msgs.locale, "mascotStateError", nil)
+}
+
+// MascotStateStopped says "休眠"
+// in the language the app shows.
+func MascotStateStopped() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateStopped() })
+}
+
+// MascotStateStopped says "休眠"
+// in the language of msgs.
+func (msgs Messages) MascotStateStopped() string {
+	return Catalog.Format(msgs.locale, "mascotStateStopped", nil)
 }

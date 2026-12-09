@@ -1,135 +1,309 @@
-// status_morph.go 实现灵动岛原地弹簧变形展开浮层（ui.Overlay）：
-// 从文档流胶囊精确 footprint 宽高圆角同步临界阻尼弹簧舒展为 384px+ 详情卡片，
-// 空间自适应（底部紧贴输入框向上舒展零遮挡 / 上部向下舒展 Header 零位移），
-// 展开延迟淡入列表、关闭快速淡出内容并反向弹回胶囊，支持点击外部与 Esc 键盘关闭。
+// status_morph.go 提供文档流原地单容器展开/收起曲线（错拍渐显与同步快收，根治惨白空壳）
+// 以及展开区顶部的聚合摘要与分段 3px 等分细进度条（对齐 Arc UI agent-status 视觉范式）。
 package status
 
 import (
+	"fmt"
+	"math"
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildMorphingOverlayCard(
+const (
+	islandProgressSpringDur = 260 * time.Millisecond
+	segmentedBarMaxItems    = 12
+	segmentedBarHeight      = float32(3)
+	segmentedBarGap         = float32(3)
+	segmentedPulseFPS       = float32(30)
+	segmentedPulsePeriodMs  = 1600.0
+)
+
+type morphCurves struct {
+	progAlpha  float32
+	bodyAlpha  float32
+	bodyShiftY float32
+}
+
+// computeMorphCurves 根据弹簧进度 m ∈ [0,1] 与当前方向（展开/收起）计算分段进度条与列表内容透明度及微位移：
+//   - 展开期：进度条先手微错拍显现（m 0.04→0.34），列表紧跟显现（m 0.10→0.58），杜绝前段 67ms 惨白空壳；
+//   - 收起期：随临界阻尼弹簧实际缩高同步平滑收淡（m^0.78），杜绝中段 83–100ms 纯白空盒。
+func computeMorphCurves(m float32, opening bool) morphCurves {
+	m = clamp01(m)
+	if opening {
+		progA := clamp01((m - 0.04) / 0.30)
+		bodyA := clamp01((m - 0.10) / 0.48)
+		return morphCurves{
+			progAlpha:  progA,
+			bodyAlpha:  bodyA,
+			bodyShiftY: (1 - bodyA) * 3,
+		}
+	}
+	progA := clamp01(m / 0.72)
+	bodyA := float32(math.Pow(float64(m), 0.78))
+	return morphCurves{
+		progAlpha:  progA,
+		bodyAlpha:  bodyA,
+		bodyShiftY: (1 - bodyA) * 2,
+	}
+}
+
+func clamp01(v float32) float32 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v
+}
+
+// buildSegmentedProgressSection 渲染共享 Header 下方的 1px 轻分割线、可选紧凑汇总行与 3px 分段等分细进度条。
+func buildSegmentedProgressSection(
 	key string,
 	pal ui.Reader[theme.Palette],
-	anchorEl ui.Element,
-	winSize ui.Reader[ui.Size],
-	availWMemo *ui.Memo[float32],
-	pillWidthAnim, morphAnim *ui.Animated,
 	snapMemo *ui.Memo[Snapshot],
-	openSig *ui.Signal[bool],
-	scrollSt *ui.ScrollState,
+	progAlpha *ui.Memo[float32],
 	readReduced func() bool,
 	paused bool,
-	labels Labels,
-	cb Callbacks,
-	onClose func(),
 ) {
-	// 目标展开宽：默认 ≥384px（384~448px 随主列宽舒展），极窄窗口下安全夹紧至窗口边界内。
-	targetCardWMemo := ui.NewMemo(func() float32 {
-		ww := max(float32(220), winSize.Get().Width-islandEdgeMargin*2)
-		avail := min(availWMemo.Get(), ww)
-		if avail >= DefaultExpandedMinWidth {
-			return min(DefaultExpandedMaxWidth, avail)
+	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: islandProgressSpringDur, Bounce: 0}, NonMotion: true}
+	progAnim := theme.AnimateToOrJump(func() float32 {
+		sn := snapMemo.Get()
+		if sn.State == StateDone {
+			return 1
 		}
-		return max(min(ww, DefaultExpandedMinWidth), avail)
-	})
+		return clamp01(sn.Progress)
+	}, springSpec, readReduced)
 
-	var innerSize ui.Reader[ui.Size]
-
-	// 展开期下方内容区延迟淡入（morph 0.28→0.92），关闭期先快速淡出（morph 1.0→0.54）。
-	bodyOpacity := ui.NewMemo(func() float32 {
-		m := morphAnim.Get()
-		if openSig.Get() {
-			return min(float32(1), max(float32(0), (m-0.28)/0.64))
-		}
-		return min(float32(1), max(float32(0), (m-0.54)/0.46))
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.NoShrink(true),
+		ui.LiveOpacity(progAlpha),
+	).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(7, 12, 6, 12), s.Gap(6)).Children(func() {
+			ui.Show(func() bool { return snapMemo.Get().HeaderSummary != "" }, func() {
+				ui.Row().Key(key+"-meta").Style(s.Width(s.Fill), s.Height(15), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(func() string { return snapMemo.Get().HeaderSummary }).Style(
+						s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+					)
+					ui.Show(func() bool { return len(snapMemo.Get().Items) > 0 }, func() {
+						ui.Text(func() string {
+							items := snapMemo.Get().Items
+							doneCnt := 0
+							for _, it := range items {
+								if it.State == StateDone {
+									doneCnt++
+								}
+							}
+							return fmt.Sprintf("%d/%d", doneCnt, len(items))
+						}).Style(
+							s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
+							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+							s.SingleLine(true), s.NoShrink(true),
+						)
+					})
+				})
+			})
+			buildSegmentedProgressBarCanvas(key+"-bar", pal, snapMemo, progAnim, readReduced, paused)
+		})
 	})
-	bodyShiftY := ui.NewMemo(func() float32 {
-		return (1 - bodyOpacity.Get()) * 4
-	})
+}
 
-	type cardGeom struct {
-		left, top, width, height, radius float32
+func buildSegmentedProgressBarCanvas(
+	key string,
+	pal ui.Reader[theme.Palette],
+	snapMemo *ui.Memo[Snapshot],
+	progAnim *ui.Animated,
+	readReduced func() bool,
+	paused bool,
+) {
+	curSnap := ui.Untrack(snapMemo.Get)
+	curReduced := paused || (readReduced != nil && ui.Untrack(readReduced))
+
+	bar := ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(segmentedBarHeight), s.NoShrink(true))
+	ui.Watch(progAnim.Get, func(_, _ float32) { bar.Repaint() })
+	type barSample struct {
+		snap    Snapshot
+		reduced bool
 	}
-	geomMemo := ui.NewMemo(func() cardGeom {
-		ws := winSize.Get()
-		winW, winH := max(float32(240), ws.Width), max(float32(180), ws.Height)
-		ar := ui.Rect{X: islandEdgeMargin, Y: islandEdgeMargin, W: pillWidthAnim.Get(), H: PillHeight}
-		if anchorEl.Valid() {
-			if b := anchorEl.Bounds(); b.W > 0 && b.H > 0 {
-				ar = b
+	ui.WatchFunc(func() barSample {
+		return barSample{
+			snap:    snapMemo.Get(),
+			reduced: paused || (readReduced != nil && readReduced()),
+		}
+	}, func(next, _ barSample) {
+		curSnap, curReduced = next.snap, next.reduced
+		bar.Repaint()
+	}, func(a, b barSample) bool {
+		return a.reduced == b.reduced && snapshotEqual(a.snap, b.snap)
+	})
+	theme.RepaintOn(bar, pal)
+
+	bar.Draw(func(painter *ui.Painter, r ui.Rect) {
+		if r.W <= 1 || r.H <= 0 {
+			return
+		}
+		cur := pal.Peek()
+		rad := r.H * 0.5
+		items := curSnap.Items
+		effectiveReduced := curReduced || paused || painter.ReduceMotion()
+
+		// 条目数 1..12：按子智能体数量等分绘制 3px 语义分段进度条，一眼掌握整体进度构成。
+		if n := len(items); n >= 1 && n <= segmentedBarMaxItems {
+			totalGap := float32(n-1) * segmentedBarGap
+			segW := (r.W - totalGap) / float32(n)
+			if segW < 4 {
+				paintContinuousProgressBar(painter, r, rad, curSnap.State, progAnim.Peek(), cur)
+				return
+			}
+			hasWorking := false
+			var pulse float32
+			for _, it := range items {
+				if it.State == StateWorking {
+					hasWorking = true
+					break
+				}
+			}
+			if hasWorking && !effectiveReduced {
+				painter.AnimationFrameRate(segmentedPulseFPS)
+				ms := math.Mod(float64(painter.Now().UnixMilli()), segmentedPulsePeriodMs)
+				if ms < 0 {
+					ms += segmentedPulsePeriodMs
+				}
+				pulse = 0.5 - 0.5*float32(math.Cos(2*math.Pi*ms/segmentedPulsePeriodMs))
+			}
+			for i, it := range items {
+				x := r.X + float32(i)*(segW+segmentedBarGap)
+				segRect := ui.Rect{X: x, Y: r.Y, W: segW, H: r.H}
+				switch it.State {
+				case StateDone:
+					painter.Fill(segRect, cur.Ok, rad)
+				case StateFailed:
+					painter.Fill(segRect, cur.Danger, rad)
+				case StateNeedsInput:
+					painter.Fill(segRect, cur.Accent, rad)
+				case StateWorking:
+					painter.Fill(segRect, cur.Accent.Alpha(0.22), rad)
+					alpha := float32(0.76)
+					if !effectiveReduced {
+						alpha = theme.Lerp(0.56, 0.96, pulse)
+					}
+					painter.Fill(segRect, cur.Accent.Alpha(alpha), rad)
+				default:
+					painter.Fill(segRect, cur.LineSoft, rad)
+				}
+			}
+			return
+		}
+		paintContinuousProgressBar(painter, r, rad, curSnap.State, progAnim.Peek(), cur)
+	})
+}
+
+func paintContinuousProgressBar(painter *ui.Painter, r ui.Rect, rad float32, st State, frac float32, p theme.Palette) {
+	painter.Fill(r, p.LineSoft, rad)
+	frac = clamp01(frac)
+	if frac <= 0.001 {
+		return
+	}
+	fillCol := p.Accent
+	switch st {
+	case StateDone:
+		fillCol = p.Ok
+	case StateFailed:
+		fillCol = p.Danger
+	case StatePaused:
+		fillCol = p.InkMuted
+	}
+	painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*frac), H: r.H}, fillCol, rad)
+}
+
+func buildQuickActionChip(
+	key string,
+	pal ui.Reader[theme.Palette],
+	readAction func() *QuickAction,
+	iconOnlyFn func() bool,
+	onClick func(actionID string),
+) {
+	isIconOnly := func() bool { return iconOnlyFn != nil && iconOnlyFn() }
+	toneColors := func() (fg, bg, bgHover s.Color) {
+		cur := pal.Get()
+		fg, bg, bgHover = cur.InkMuted, cur.CardHover, cur.Elevated
+		if a := readAction(); a != nil {
+			switch a.Tone {
+			case QuickToneAccent:
+				return cur.Accent, cur.Accent.Alpha(0.14), cur.Accent.Alpha(0.22)
+			case QuickToneDanger:
+				return cur.Danger, cur.Danger.Alpha(0.12), cur.Danger.Alpha(0.20)
 			}
 		}
-
-		pillW := max(float32(100), pillWidthAnim.Get())
-		pillH := PillHeight
-		cardW := targetCardWMemo.Get()
-		maxCardH := max(PillHeight+80, min(float32(430), winH-islandEdgeMargin*2))
-		estH := estimateExpandedHeight(snapMemo.Get(), maxCardH)
-		cardH := estH
-		if innerSize != nil {
-			if measured := innerSize.Get().Height; measured > PillHeight {
-				cardH = min(maxCardH, measured+2)
-			}
-		}
-
-		m := min(float32(1), max(float32(0), morphAnim.Get()))
-		curW := theme.Lerp(pillW, cardW, m)
-		curH := theme.Lerp(pillH, cardH, m)
-		curR := theme.Lerp(pillH*0.5, pal.Get().RCard, m)
-
-		// 展开方向自适应：锚点下方空间充裕时原地向下舒展（Header 物理坐标 0px 纹丝不动）；
-		// 位于主会话底部紧邻输入框时以胶囊底边为锚向上舒展（绝不遮盖下方输入框）。
-		spaceBelow := winH - ar.Y - islandEdgeMargin
-		var top float32
-		if spaceBelow >= cardH {
-			top = ar.Y
-		} else {
-			top = ar.Y + ar.H - curH
-		}
-		top = max(islandEdgeMargin, min(top, max(islandEdgeMargin, winH-islandEdgeMargin-curH)))
-		left := max(islandEdgeMargin, min(ar.X, max(islandEdgeMargin, winW-islandEdgeMargin-curW)))
-
-		return cardGeom{left: left, top: top, width: curW, height: curH, radius: curR}
-	})
-
-	card := ui.Box().Key(key).Role(ui.RoleDialog).Label(labels.HeaderTitle).Style(
-		s.Position(s.Absolute),
-		s.Left(func() s.Length { return s.Px(geomMemo.Get().left) }),
-		s.Top(func() s.Length { return s.Px(geomMemo.Get().top) }),
-		s.Width(func() s.Length { return s.Px(geomMemo.Get().width) }),
-		s.Height(func() s.Length { return s.Px(geomMemo.Get().height) }),
-		s.Radius(func() float32 { return geomMemo.Get().radius }),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
-		s.BorderWidth(1),
-		s.BorderColor(func() s.Color { return islandBorderColor(snapMemo.Get().State, true, pal.Get()) }),
-		s.Overflow(s.Clip),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return theme.PopoverShadowAttr(cur.DarkMix) }),
-	).IgnoreInput(func() bool { return !openSig.Get() })
-
-	closeOnce := func() {
-		if openSig.Peek() && onClose != nil {
-			onClose()
-		}
+		return fg, bg, bgHover
 	}
-	card.OnPressOutside(closeOnce)
-	card.OverlayShortcut(0, ui.KeyEscape, closeOnce)
+	labelFn := func() string {
+		if a := readAction(); a != nil {
+			return a.Label
+		}
+		return ""
+	}
+	tipFn := func() string {
+		if a := readAction(); a != nil {
+			if a.Tooltip != "" {
+				return a.Tooltip
+			}
+			return a.Label
+		}
+		return ""
+	}
+	iconFn := func() *ui.SVG {
+		if a := readAction(); a != nil && a.Icon != nil {
+			return a.Icon
+		}
+		return icons.ArrowUpRight
+	}
 
-	card.Children(func() {
-		// 内部按目标展开宽度布局，确保变形中段绝不发生文本折行抖动，且首帧即可测得真实目标高度。
-		inner := ui.Column().Key(key+"-inner").Style(
-			s.Width(func() s.Length { return s.Px(targetCardWMemo.Get() - 2) }),
-			s.NoShrink(true),
+	chipHover := ui.NewSignal(false)
+	btn := ui.ButtonBase().Key(key).Style(
+		s.Height(22), s.Radius(11), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			_, bg, bh := toneColors()
+			if chipHover.Get() {
+				return bh
+			}
+			return bg
+		}),
+		s.TextColor(func() s.Color { fg, _, _ := toneColors(); return fg }),
+		s.Dynamic(func() s.Attr {
+			if isIconOnly() {
+				return s.Of(s.Width(22), s.Padding(0))
+			}
+			return s.Of(s.Padding(0, 8), s.Gap(4))
+		}),
+		theme.HoverOf(pal),
+	).Label(labelFn).Tooltip(tipFn)
+	btn.OnHover(chipHover.Set)
+	btn.Children(func() {
+		ui.Icon(iconFn).Style(
+			s.Width(11.5), s.Height(11.5), s.NoShrink(true),
+			s.TextColor(func() s.Color { fg, _, _ := toneColors(); return fg }),
 		)
-		innerSize = inner.Size()
-		inner.Children(func() {
-			buildExpandedCardBody(
-				key, pal, snapMemo, openSig, scrollSt, bodyOpacity, bodyShiftY,
-				readReduced, paused, labels, cb, closeOnce,
+		ui.Show(func() bool { return !isIconOnly() }, func() {
+			ui.Text(labelFn).Style(
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+				s.TextColor(func() s.Color { fg, _, _ := toneColors(); return fg }),
+				s.SingleLine(true),
 			)
 		})
+	})
+	btn.OnClick(func() {
+		if a := ui.Untrack(readAction); a != nil && onClick != nil {
+			onClick(a.ID)
+		}
 	})
 }

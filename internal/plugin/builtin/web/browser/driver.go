@@ -198,7 +198,22 @@ type TabInfo struct {
 	ActiveForBot  bool         `json:"activeForAgent"`
 	Loaded        bool         `json:"loaded"`
 	Loading       bool         `json:"loading"`
+	Creating      bool         `json:"creating,omitempty"`
 	Viewport      ViewportSpec `json:"viewport"`
+}
+
+// PreparedOpenTab 保存 PrepareOpenTab 同步预留的标签页槽位状态，供 UI 主线程零阻塞建槽并交由后台协程完成建页。
+type PreparedOpenTab struct {
+	Info            TabInfo
+	sessionID       string
+	tabID           string
+	target          ResolvedTarget
+	fromAgent       bool
+	hadHandle       bool
+	createdNewTab   bool
+	prevUserActive  string
+	prevAgentActive string
+	toEvict         []PageHandle
 }
 
 var (
@@ -221,6 +236,7 @@ type managedTab struct {
 	loaded     bool
 	creating   bool
 	createDone chan struct{}
+	gen        uint64
 }
 
 func (m *Manager) ensurePoolLocked(sid string) *sessionPool {
@@ -334,11 +350,9 @@ func findTabLocked(pool *sessionPool, tabID string) *managedTab {
 	return nil
 }
 
-func tabToInfo(pool *sessionPool, t *managedTab) TabInfo {
-	loading := false
-	if t.handle != nil {
-		loading = t.handle.IsLoading()
-	}
+// tabToInfoLocked 在持有 m.mu 期间仅拷贝纯内存元数据并返回句柄引用，
+// 严禁在锁内调用任何 PageHandle 方法（防止后台持 m.mu 调 mygo.onMain 与主线程抢锁发生 AB-BA 死锁）。
+func tabToInfoLocked(pool *sessionPool, t *managedTab) (TabInfo, PageHandle) {
 	return TabInfo{
 		ID:            t.id,
 		SessionID:     t.sessionID,
@@ -348,9 +362,9 @@ func tabToInfo(pool *sessionPool, t *managedTab) TabInfo {
 		ActiveForUser: pool.userActiveID == t.id,
 		ActiveForBot:  pool.agentActiveID == t.id,
 		Loaded:        t.loaded && t.handle != nil,
-		Loading:       loading,
+		Creating:      t.creating,
 		Viewport:      t.viewport,
-	}
+	}, t.handle
 }
 
 func fallbackTabID(tabs []*managedTab, removedIdx int) string {

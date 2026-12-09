@@ -54,7 +54,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
 		theme.Bind(ui.NewSignal(pal))
-		h.plugin.BuildComposerAbove(locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
+		h.plugin.BuildTranscriptStatus(locales.In(ui.Current().Locale()), stateplugins.TranscriptStatusReq{
 			PaneID: "primary", SessionID: "parent-pre", CWD: h.wsDir, Width: 560,
 		})
 	}, 640, 200)
@@ -72,7 +72,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 		ui.Column().Key("bar-stage").Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(16),
 		).Children(func() {
-			h.plugin.BuildComposerAbove(locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
+			h.plugin.BuildTranscriptStatus(locales.In(ui.Current().Locale()), stateplugins.TranscriptStatusReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 560,
 			})
 		})
@@ -459,9 +459,9 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
 		theme.Bind(ui.NewSignal(pal))
-		ui.Dynamic(func() {
-			h.plugin.BuildPanelBody(locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
-				TabID: 6, Kind: domain.PanelKind, SessionID: curSession.Get(), CWD: h.wsDir, PanelW: 420, PanelH: 900,
+		ui.DynamicOn(curSession.Get, func(sid string) {
+			h.plugin.BuildPanelBody(locales.In("zh-Hans"), stateplugins.PanelBodyReq{
+				TabID: 6, Kind: domain.PanelKind, SessionID: sid, CWD: h.wsDir, PanelW: 420, PanelH: 900,
 			})
 		})
 	}, 420, 900)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -226,9 +227,17 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 	if err := p.OpenURLInPanel("sess-ui-1", "https://tab2.example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	tabs := p.mgr.ListTabs("sess-ui-1")
-	if len(tabs) != 2 || !tabs[0].Loaded || !tabs[1].Loaded {
-		t.Fatalf("expected both tabs initially loaded, got %+v", tabs)
+	deadline := time.Now().Add(2 * time.Second)
+	var tabs []domain.TabInfo
+	for {
+		tabs = p.mgr.ListTabs("sess-ui-1")
+		if len(tabs) == 2 && tabs[0].Loaded && tabs[1].Loaded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected both tabs initially loaded, got %+v", tabs)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	mZH := locales.In("zh-Hans")
@@ -237,8 +246,10 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 
 	// 首帧主窗绑定。
 	t1 := ui.NewTester(func() {
-		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
-			TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: false,
+		theme.With(pal, func() {
+			p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
+				TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true, Popout: false,
+			})
 		})
 	}, 640, 720)
 	t1.Frame()
@@ -247,8 +258,10 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 	// 弹出到独立窗并传入新窗工厂：该会话除当前展示重建的活跃页外，其余标签旧句柄必须全部卸载。
 	popoutFactory := func(mygo.WebViewOptions) *mygo.WebView { return nil }
 	t2 := ui.NewTester(func() {
-		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
-			TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: false, Popout: true, NewWebView: popoutFactory,
+		theme.With(pal, func() {
+			p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
+				TabID: 10, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: false, Popout: true, NewWebView: popoutFactory,
+			})
 		})
 	}, 640, 720)
 	t2.Frame()
@@ -279,8 +292,10 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
-			TabID: 11, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
+		theme.With(pal, func() {
+			p.BuildPanelBody(mZH, stateplugins.PanelBodyReq{
+				TabID: 11, Kind: domain.PanelKind, SessionID: "sess-ui-1", PanelW: 640, PanelH: 720, Shown: true,
+			})
 		})
 	}, 640, 720)
 	tester.Frame()

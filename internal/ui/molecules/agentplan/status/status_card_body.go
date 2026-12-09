@@ -1,42 +1,37 @@
-// status_card_body.go 渲染灵动岛展开态多智能体详情卡片内部结构：
-// 顶部聚合 Header（与收起态无缝一体）、Header 底边 2px 临界阻尼弹簧进度条、
-// 常驻增量更新的多智能体活体列表（22px AI Mascot 实时表情 + 动词小图标 + tnum 计时 + 快捷停止）与紧凑底栏。
+// status_card_body.go 渲染灵动岛原地展开后的多智能体详情内容区：
+// 分段 3px 细进度条 + 整行对齐防裁切的常驻增量多智能体活体列表（22px 无外圈 AI Mascot + 动词小图标 + tnum 计时 + 快捷停止）
+// + 纯 GPU 底部滚动柔和渐隐 + 紧凑操作尾栏。
 package status
 
 import (
 	"slices"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-const islandProgressSpringDur = 260 * time.Millisecond
-
 func buildExpandedCardBody(
 	key string,
 	pal ui.Reader[theme.Palette],
 	snapMemo *ui.Memo[Snapshot],
-	openSig *ui.Signal[bool],
 	scrollSt *ui.ScrollState,
-	bodyOpacity, bodyShiftY *ui.Memo[float32],
+	progAlpha, bodyAlpha, bodyShiftY *ui.Memo[float32],
 	readReduced func() bool,
 	paused bool,
 	labels Labels,
 	cb Callbacks,
-	onClose func(),
 ) {
-	buildExpandedHeader(key+"-hd", pal, snapMemo, openSig, readReduced, paused, labels, onClose)
+	buildSegmentedProgressSection(key+"-prog", pal, snapMemo, progAlpha, readReduced, paused)
 
 	ui.Column().Key(key+"-content").Style(
 		s.Width(s.Fill), s.Shrink(0),
-		ui.LiveOpacity(bodyOpacity),
+		ui.LiveOpacity(bodyAlpha),
 		ui.LivePose(func() s.Transform {
 			dy := bodyShiftY.Get()
 			if dy > -0.1 && dy < 0.1 {
@@ -45,97 +40,20 @@ func buildExpandedCardBody(
 			return s.Transform{Y: dy}
 		}),
 	).Children(func() {
-		buildIslandProgressBar(key+"-prog", pal, snapMemo, readReduced)
 		buildExpandedAgentList(key+"-list", pal, snapMemo, scrollSt, paused, labels, cb)
 		buildExpandedFooter(key+"-ft", pal, snapMemo, cb)
 	})
 }
 
-func buildExpandedHeader(key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot], openSig *ui.Signal[bool], readReduced func() bool, paused bool, labels Labels, onClose func()) {
-	hdHover := ui.NewSignal(false)
-	titleFn := func() string {
-		sn := snapMemo.Get()
-		if sn.HeaderSummary != "" {
-			return sn.HeaderSummary
-		}
-		if sn.Headline != "" {
-			return sn.Headline
-		}
-		return labels.HeaderTitle
-	}
-	btn := ui.ButtonBase().Key(key).Style(
-		s.Width(s.Fill), s.Height(38), s.Padding(0, 12), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Hover(s.Background(cur.CardHover.Alpha(0.65))), theme.HoverAttr(cur.Animating))
-		}),
-	).Label(labels.CollapseTip).Tooltip(labels.CollapseTip).Expanded(openSig)
-	btn.OnHover(hdHover.Set)
-	btn.OnClick(func() {
-		if onClose != nil {
-			onClose()
-		}
-	})
-	btn.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			buildLiveRing(key+"-ring", pal, func() State { return snapMemo.Get().State }, readReduced, paused)
-			buildPillMascotCluster(key+"-mascots", pal, snapMemo, hdHover, paused)
-			ui.Text(titleFn).Key(key+"-title").Style(
-				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
-				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-			)
-			ui.Show(func() bool { return snapMemo.Get().Elapsed != "" }, func() {
-				ui.Text(func() string { return snapMemo.Get().Elapsed }).Key(key+"-elapsed").Style(
-					s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					s.SingleLine(true), s.NoShrink(true),
-				)
-			})
-			action.DropdownChevron(key+"-chev", openSig, 13, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted }))
-		})
-	})
-}
-
-func buildIslandProgressBar(key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot], readReduced func() bool) {
-	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: islandProgressSpringDur, Bounce: 0}, NonMotion: true}
-	progAnim := theme.AnimateToOrJump(func() float32 {
-		sn := snapMemo.Get()
-		if sn.State == StateDone {
-			return 1
-		}
-		return min(float32(1), max(float32(0), sn.Progress))
-	}, springSpec, readReduced)
-
-	curState := ui.Untrack(func() State { return snapMemo.Get().State })
-	bar := ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(2), s.NoShrink(true))
-	ui.Watch(progAnim.Get, func(_, _ float32) { bar.Repaint() })
-	ui.Watch(func() State { return snapMemo.Get().State }, func(st, _ State) {
-		curState = st
-		bar.Repaint()
-	})
-	theme.RepaintOn(bar, pal)
-	bar.Draw(func(painter *ui.Painter, r ui.Rect) {
-		cur := pal.Peek()
-		painter.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, cur.LineSoft, 0)
-		frac := min(float32(1), max(float32(0), progAnim.Peek()))
-		if frac <= 0.001 || r.W <= 0 {
-			return
-		}
-		fillCol := cur.Accent
-		switch curState {
-		case StateDone:
-			fillCol = cur.Ok
-		case StateFailed:
-			fillCol = cur.Danger
-		case StatePaused:
-			fillCol = cur.InkMuted
-		}
-		painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(float32(2), r.W*frac), H: r.H}, fillCol, 1)
-	})
-}
-
-func buildExpandedAgentList(key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot], scrollSt *ui.ScrollState, paused bool, labels Labels, cb Callbacks) {
+func buildExpandedAgentList(
+	key string,
+	pal ui.Reader[theme.Palette],
+	snapMemo *ui.Memo[Snapshot],
+	scrollSt *ui.ScrollState,
+	paused bool,
+	labels Labels,
+	cb Callbacks,
+) {
 	itemIDsMemo := ui.NewMemoFunc(func() []string {
 		items := snapMemo.Get().Items
 		ids := make([]string, len(items))
@@ -159,34 +77,69 @@ func buildExpandedAgentList(key string, pal ui.Reader[theme.Palette], snapMemo *
 		}
 		return false
 	})
-	wrap := layout.NativeScroll(key+"-scroll", scrollSt, layout.NativeScrollOptions{
-		FitContent: true, GuardNested: true, TopInset: 2, BottomInset: 2,
-		OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
-	}, func() {
-		ui.Column().Key(key+"-items").Style(s.Width(s.Fill), s.Padding(6, 6), s.Gap(3)).Children(func() {
-			ui.For(itemIDsMemo, func(id string) string { return id }, func(itemID string) {
-				itemMemo := ui.NewMemoFunc(func() AgentItem {
-					for _, it := range snapMemo.Get().Items {
-						if it.ID == itemID {
-							return it
+	scopedPal, hasScoped := theme.Scoped()
+	showBottomFade := ui.NewMemo(func() bool {
+		maxY := scrollSt.MaxY()
+		return maxY > 2 && maxY-scrollSt.Y() > 2
+	})
+
+	ui.Box().Key(key+"-box").Style(s.Width(s.Fill), s.Dynamic(maxHAttr)).Children(func() {
+		wrap := layout.NativeScroll(key+"-scroll", scrollSt, layout.NativeScrollOptions{
+			FitContent: true, GuardNested: true, TopInset: 2, BottomInset: 2,
+			OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
+		}, func() {
+			ui.Column().Key(key+"-items").Style(s.Width(s.Fill), s.Padding(4, 6, 6, 6), s.Gap(agentRowGap)).Children(func() {
+				ui.For(itemIDsMemo, func(id string) string { return id }, func(itemID string) {
+					itemMemo := ui.NewMemoFunc(func() AgentItem {
+						for _, it := range snapMemo.Get().Items {
+							if it.ID == itemID {
+								return it
+							}
 						}
+						return AgentItem{ID: itemID}
+					}, agentItemEqual)
+					renderRow := func() {
+						buildAgentListRow(key+"-row-"+itemID, itemID, pal, itemMemo, anyCanStopMemo, paused, labels, cb)
 					}
-					return AgentItem{ID: itemID}
-				}, agentItemEqual)
-				buildAgentListRow(key+"-row-"+itemID, itemID, pal, itemMemo, anyCanStopMemo, paused, labels, cb)
+					if hasScoped {
+						theme.With(scopedPal, renderRow)
+						return
+					}
+					renderRow()
+				})
 			})
 		})
+		wrap.Style(s.Dynamic(maxHAttr))
+
+		// 超出视口上限可滚且未触底时，底部叠加 20px 纯 GPU 柔和渐隐提示可滚，绝不生硬劈半头像（零 Element.Mask）。
+		ui.Show(showBottomFade, func() {
+			fadeBox := ui.Box().Key(key+"-fade-bot").Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(20), s.ZIndex(8),
+			).IgnoreInput(true)
+			fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+				painter.FillGradient(r, layout.EdgeFadeGradient(pal.Peek().Float, 0), 0)
+			})
+			theme.RepaintOn(fadeBox, pal)
+		})
 	})
-	wrap.Style(s.Dynamic(maxHAttr))
 }
 
-func buildAgentListRow(rowKey, itemID string, pal ui.Reader[theme.Palette], itemMemo *ui.Memo[AgentItem], anyCanStopMemo *ui.Memo[bool], paused bool, labels Labels, cb Callbacks) {
-	rowHover, initItem := ui.NewSignal(false), ui.Untrack(itemMemo.Get)
-	rowR := func() float32 { return max(float32(6), pal.Get().RCard-4) }
+func buildAgentListRow(
+	rowKey, itemID string,
+	pal ui.Reader[theme.Palette],
+	itemMemo *ui.Memo[AgentItem],
+	anyCanStopMemo *ui.Memo[bool],
+	paused bool,
+	labels Labels,
+	cb Callbacks,
+) {
+	scopedPal, hasScoped := theme.Scoped()
+	rowHover := ui.NewSignal(false)
+	rowR := func() float32 { return max(float32(8), pal.Get().RCard-2) }
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	wrap := ui.Row().Key(rowKey+"-wrap").Style(
-		s.Width(s.Fill), s.Radius(rowR), s.Align(s.Center), s.Gap(4), s.Padding(0, 4, 0, 0),
+		s.Width(s.Fill), s.Height(agentRowHeight), s.Radius(rowR), s.Align(s.Center), s.Gap(4), s.Padding(0, 4, 0, 0), s.NoShrink(true),
 		s.Background(func() s.Color {
 			if itemMemo.Get().Selected || rowHover.Get() {
 				return pal.Get().CardHover
@@ -198,7 +151,7 @@ func buildAgentListRow(rowKey, itemID string, pal ui.Reader[theme.Palette], item
 	wrap.OnHover(rowHover.Set)
 	wrap.Children(func() {
 		ui.Box().Key(rowKey+"-selbar").Style(
-			s.Width(2.5), s.Height(26), s.Radius(1.5), s.NoShrink(true),
+			s.Width(2.5), s.Height(24), s.Radius(1.5), s.NoShrink(true),
 			s.Background(func() s.Color {
 				if itemMemo.Get().Selected {
 					return pal.Get().Accent
@@ -208,7 +161,7 @@ func buildAgentListRow(rowKey, itemID string, pal ui.Reader[theme.Palette], item
 			theme.HoverOf(pal),
 		)
 		mainBtn := ui.ButtonBase().Key(rowKey).Style(
-			s.Grow(1), s.MinWidth(0), s.Padding(7, 6, 7, 4), s.Radius(rowR),
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 6, 0, 4), s.Radius(rowR),
 			s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 		).Label(func() string {
 			it := itemMemo.Get()
@@ -224,9 +177,25 @@ func buildAgentListRow(rowKey, itemID string, pal ui.Reader[theme.Palette], item
 		})
 		mainBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(9)).Children(func() {
-				buildAvatarMascotRow(rowKey+"-mascot", initItem.Avatar, func() mascot.State {
-					return mascot.NormalizeState(itemMemo.Get().MascotState)
-				}, rowHover, paused)
+				ui.DynamicOn(func() [2]string {
+					it := itemMemo.Get()
+					col := string(it.Avatar.Color)
+					if col == "" {
+						col = "blue"
+					}
+					return [2]string{col, string(resolveMascotVariant(it.Variant, it.Avatar))}
+				}, func(mk [2]string) {
+					render := func() {
+						buildAvatarMascotRow(rowKey+"-mascot-"+mk[1]+"-"+mk[0], display.Avatar{Color: display.AvatarColor(mk[0])}, mk[1], func() mascot.State {
+							return mascot.NormalizeState(itemMemo.Get().MascotState)
+						}, rowHover, paused)
+					}
+					if hasScoped {
+						theme.With(scopedPal, render)
+						return
+					}
+					render()
+				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Text(func() string { return itemMemo.Get().Title }).Style(

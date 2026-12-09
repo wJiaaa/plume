@@ -1,9 +1,8 @@
-// todo_card_mark.go 负责待办清单的步骤状态判定、合成续跑与跳过提示词、四落位几何计算及 agentplan 数据/钩子装配。
+// todo_card_mark.go 负责待办清单的步骤状态判定、合成续跑与跳过提示词、标题/模型解析及 agentplan 数据与钩子装配。
 package cards
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -149,6 +148,9 @@ func buildAgentPlanLabels(readMsgs func() locales.Messages) agentplan.Labels {
 		CompletedSummary: func(dur string) string { return readMsgs().TodoCompletedWithDuration(dur) },
 		CompletedPlain:   m.TodoCompletedPlain(),
 		PendingCount:     func(n int) string { return readMsgs().TodoPendingCount(n) },
+		SubstepCount:     func(n int) string { return readMsgs().TodoSubstepCount(n) },
+		SubstepShowAll:   func(n int) string { return readMsgs().TodoSubstepShowAll(n) },
+		SubstepShowLess:  m.TodoSubstepShowLess(),
 	}
 }
 
@@ -186,53 +188,36 @@ func buildAgentPlanHooks(sid string, readModel func() (string, string), readRedu
 	}
 }
 
-func buildAgentPlanSnapshot(
-	a *state.App,
-	view *state.SessionView,
-	tl statewf.TodoTimelineSnap,
-	st todoStepState,
-	listMaxH float32,
-	compactHint bool,
-	m locales.Messages,
-) agentplan.Snapshot {
+func buildAgentPlanSnapshot(a *state.App, view *state.SessionView, tl statewf.TodoTimelineSnap, st todoStepState, listMaxH float32, compactHint bool, m locales.Messages) agentplan.Snapshot {
 	steps := make([]agentplan.Step, 0, len(tl.Items))
-	hasActive := false
-	activeStepNum := 0
-	allSettled := len(tl.Items) > 0
+	hasActive, activeStepNum, allSettled := false, 0, len(tl.Items) > 0
 	canActGlobal := !st.Blocked && (st.Running || st.Failed || !HasBlockingBackgroundWork(a, view.Id))
 
 	for i, it := range tl.Items {
 		meta := tl.StepMeta[it.ID]
-		stepState := agentplan.StepPending
-		switch it.Status {
-		case workflow.TodoCompleted:
-			stepState = agentplan.StepDone
-		case workflow.TodoSkipped:
-			stepState = agentplan.StepSkipped
-		case workflow.TodoInProgress:
-			allSettled = false
-			hasActive = true
+		stepState := mapTodoItemState(it.Status, st)
+		if it.Status == workflow.TodoInProgress {
+			allSettled, hasActive = false, true
 			if activeStepNum == 0 {
 				activeStepNum = i + 1
 			}
-			switch {
-			case st.Failed:
-				stepState = agentplan.StepFailed
-			case st.Running:
-				stepState = agentplan.StepActive
-			default:
-				stepState = agentplan.StepPaused
-			}
-		default:
+		} else if it.Status == workflow.TodoPending {
 			allSettled = false
 		}
 		var subs []agentplan.Substep
 		if len(meta.Substeps) > 0 {
 			subs = make([]agentplan.Substep, 0, len(meta.Substeps))
 			for _, sub := range meta.Substeps {
+				subMeta := ""
+				if sub.State != statewf.TodoSubstepRunning && sub.DurationSec > 0 {
+					subMeta = agentplan.FormatDuration(sub.DurationSec)
+				}
 				subs = append(subs, agentplan.Substep{
-					Kind: mapSubstepKind(sub.Kind),
-					Text: localizeSubstepText(sub, m),
+					ID:    sub.ID,
+					Kind:  mapSubstepKind(sub.Kind),
+					Text:  localizeSubstepText(sub, m),
+					State: mapSubstepState(sub.State),
+					Meta:  subMeta,
 				})
 			}
 		}
@@ -241,16 +226,10 @@ func buildAgentPlanSnapshot(
 			errTxt = meta.Error
 		}
 		steps = append(steps, agentplan.Step{
-			ID:           it.ID,
-			Title:        it.Content,
-			ActiveTitle:  it.ActiveForm,
-			State:        stepState,
-			DurationSec:  meta.DurationSec,
-			AddedByAgent: meta.AddedByAgent,
-			Note:         meta.Note,
-			Substeps:     subs,
-			Error:        errTxt,
-			CanAct:       it.Status == workflow.TodoInProgress && canActGlobal,
+			ID: it.ID, Title: it.Content, ActiveTitle: it.ActiveForm,
+			State: stepState, DurationSec: meta.DurationSec, AddedByAgent: meta.AddedByAgent,
+			Note: meta.Note, Substeps: subs, Error: errTxt,
+			CanAct: it.Status == workflow.TodoInProgress && canActGlobal,
 		})
 	}
 
@@ -264,36 +243,55 @@ func buildAgentPlanSnapshot(
 		planStatus = agentplan.StatusRunning
 	case hasActive && st.Paused:
 		planStatus = agentplan.StatusPaused
-	default:
-		planStatus = agentplan.StatusIdle
 	}
-
 	return agentplan.Snapshot{
-		Goal:          tl.PlanTitle,
-		Status:        planStatus,
-		Steps:         steps,
-		TotalDoneSec:  tl.TotalDoneSec,
-		HasHeadAction: hasActive && canActGlobal,
-		ActiveStepNum: activeStepNum,
-		ListMaxHeight: listMaxH,
-		CompactHint:   compactHint,
+		Goal: tl.PlanTitle, Status: planStatus, Steps: steps,
+		TotalDoneSec: tl.TotalDoneSec, HasHeadAction: hasActive && canActGlobal,
+		ActiveStepNum: activeStepNum, ListMaxHeight: listMaxH, CompactHint: compactHint,
 	}
 }
 
-func mapSubstepKind(kind string) agentplan.SubstepKind {
-	switch kind {
-	case "read":
-		return agentplan.SubstepRead
-	case "create":
-		return agentplan.SubstepCreate
-	case "edit":
-		return agentplan.SubstepEdit
-	case "search":
-		return agentplan.SubstepSearch
-	case "run":
-		return agentplan.SubstepRun
+func mapTodoItemState(status workflow.TodoStatus, st todoStepState) agentplan.StepState {
+	switch status {
+	case workflow.TodoCompleted:
+		return agentplan.StepDone
+	case workflow.TodoSkipped:
+		return agentplan.StepSkipped
+	case workflow.TodoInProgress:
+		switch {
+		case st.Failed:
+			return agentplan.StepFailed
+		case st.Running:
+			return agentplan.StepActive
+		default:
+			return agentplan.StepPaused
+		}
 	default:
-		return agentplan.SubstepOther
+		return agentplan.StepPending
+	}
+}
+
+var substepKindTable = map[string]agentplan.SubstepKind{
+	"read": agentplan.SubstepRead, "create": agentplan.SubstepCreate, "edit": agentplan.SubstepEdit,
+	"search": agentplan.SubstepSearch, "run": agentplan.SubstepRun, "test": agentplan.SubstepTest,
+	"agent": agentplan.SubstepAgent, "web": agentplan.SubstepWeb,
+}
+
+func mapSubstepKind(kind string) agentplan.SubstepKind {
+	if k, ok := substepKindTable[kind]; ok {
+		return k
+	}
+	return agentplan.SubstepOther
+}
+
+func mapSubstepState(st statewf.TodoSubstepState) agentplan.SubstepState {
+	switch st {
+	case statewf.TodoSubstepRunning:
+		return agentplan.SubstepRunning
+	case statewf.TodoSubstepFailed:
+		return agentplan.SubstepFailed
+	default:
+		return agentplan.SubstepDone
 	}
 }
 
@@ -301,98 +299,98 @@ func localizeSubstepText(sub statewf.TodoSubstepMeta, m locales.Messages) string
 	if sub.Literal != "" {
 		return sub.Literal
 	}
+	tgt := strings.TrimSpace(sub.Target)
+	if statewf.HasSubstepVerbPrefix(sub.Kind, tgt) {
+		return tgt
+	}
 	switch sub.Kind {
+	case "agent":
+		if tgt == "" {
+			return m.TodoSubstepAgentDefault()
+		}
+		return m.TodoSubstepAgent(tgt)
+	case "test":
+		return m.TodoSubstepTest(tgt)
+	case "web":
+		return m.TodoSubstepWeb(tgt)
 	case "read":
-		return m.TodoSubstepRead(sub.Target)
+		return m.TodoSubstepRead(tgt)
 	case "create":
-		return m.TodoSubstepCreate(sub.Target)
+		return m.TodoSubstepCreate(tgt)
 	case "edit":
-		return m.TodoSubstepEdit(sub.Target)
+		return m.TodoSubstepEdit(tgt)
 	case "search":
-		return m.TodoSubstepSearch(sub.Target)
+		return m.TodoSubstepSearch(tgt)
 	case "run":
-		return m.TodoSubstepRun(sub.Target)
+		return m.TodoSubstepRun(tgt)
 	default:
-		return sub.Target
+		return tgt
 	}
 }
 
-func buildSubstepFromToolCall(tc *state.ToolCallEntry) (statewf.TodoSubstepMeta, bool) {
+func buildSubstepFromToolCall(tc *state.ToolCallEntry, fallbackID string) (statewf.TodoSubstepMeta, bool) {
+	if tc == nil {
+		return statewf.TodoSubstepMeta{}, false
+	}
 	pa := tc.EnsureParsedArgs()
-	baseTarget := func(p string) string {
-		if p = strings.TrimSpace(p); p == "" {
-			return ""
-		}
-		return trimTodoLine(filepath.Base(p), todoMaxTargetRunes)
+	id := strings.TrimSpace(tc.Id)
+	if id == "" {
+		id = fallbackID
 	}
-	switch tc.Name {
-	case "read":
-		if tgt := baseTarget(pa.Path); tgt != "" {
-			return statewf.TodoSubstepMeta{Kind: "read", Target: tgt}, true
-		}
-	case "write":
-		if tgt := baseTarget(pa.Path); tgt != "" {
-			return statewf.TodoSubstepMeta{Kind: "create", Target: tgt}, true
-		}
-	case "edit":
-		if tgt := baseTarget(pa.Path); tgt != "" {
-			return statewf.TodoSubstepMeta{Kind: "edit", Target: tgt}, true
-		}
-	case "glob", "grep", "web_search", "recall", "symbol", "ls":
-		if tgt := firstNonBlank(pa.Pattern, pa.Query, baseTarget(pa.Path)); tgt != "" {
-			return statewf.TodoSubstepMeta{Kind: "search", Target: trimTodoLine(tgt, todoMaxTargetRunes)}, true
-		}
-	case "bash":
-		if tgt := firstNonBlank(pa.Description, pa.BashSummary, todoFirstNonEmptyLine(pa.Command)); tgt != "" {
-			return statewf.TodoSubstepMeta{Kind: "run", Target: trimTodoLine(tgt, todoMaxTargetRunes)}, true
-		}
+	durSec := 0
+	if tc.DurationMs >= 1000 {
+		durSec = int(tc.DurationMs / 1000)
+	} else if !tc.StartedAt.IsZero() && !tc.FinishedAt.IsZero() && tc.FinishedAt.After(tc.StartedAt) {
+		durSec = int(tc.FinishedAt.Sub(tc.StartedAt).Seconds())
 	}
-	if sum := strings.TrimSpace(tc.Summary); sum != "" {
-		return statewf.TodoSubstepMeta{Kind: inferSubstepKindFromText(sum), Literal: trimTodoLine(sum, todoMaxTargetRunes)}, true
-	}
-	return statewf.TodoSubstepMeta{}, false
+	return statewf.BuildSubstepFromToolInput(statewf.TodoToolInputSnapshot{
+		ID: id, Name: tc.Name, Summary: tc.Summary, Description: pa.Description,
+		Path: pa.Path, StreamedPath: tc.StreamedPath, Command: pa.Command, BashSummary: pa.BashSummary,
+		Pattern: pa.Pattern, Query: pa.Query, URL: pa.URL, Input: pa.Effective,
+		PartialInput: tc.PartialInput, Done: tc.Done, Failed: tc.IsRealFailure(), DurationSec: durSec,
+	})
 }
 
-func inferSubstepKindFromText(text string) string {
-	low := strings.ToLower(text)
-	switch {
-	case strings.Contains(low, "create") || strings.Contains(text, "创建") || strings.Contains(text, "新建"):
-		return "create"
-	case strings.Contains(low, "edit") || strings.Contains(low, "update") || strings.Contains(text, "编辑") || strings.Contains(text, "修改"):
-		return "edit"
-	case strings.Contains(low, "read") || strings.Contains(text, "读取"):
-		return "read"
-	case strings.Contains(low, "search") || strings.Contains(low, "grep") || strings.Contains(low, "find") || strings.Contains(text, "搜索") || strings.Contains(text, "查找"):
-		return "search"
-	case strings.Contains(low, "ran") || strings.Contains(low, "run") || strings.Contains(low, "test") || strings.Contains(text, "运行") || strings.Contains(text, "测试"):
-		return "run"
-	default:
-		return "other"
+func resolveTodoPlanTitle(a *state.App, view *state.SessionView, approvedTitle string, firstTodoMsgIdx int) string {
+	if approvedTitle != "" {
+		return statewf.TrimTodoLine(approvedTitle, todoMaxGoalRunes)
 	}
-}
-
-func firstNonBlank(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
+	limit := len(view.Messages)
+	if firstTodoMsgIdx >= 0 && firstTodoMsgIdx < limit {
+		limit = firstTodoMsgIdx
+	}
+	for i := limit - 1; i >= 0; i-- {
+		if m := view.Messages[i]; m != nil && m.Mine && !m.Steered {
+			if txt := statewf.TodoFirstNonEmptyLine(m.Text); txt != "" {
+				return statewf.TrimTodoLine(txt, todoMaxGoalRunes)
+			}
+		}
+	}
+	if a != nil && view.Id != "" {
+		for _, sess := range a.Sessions {
+			if sess.ID == view.Id {
+				return statewf.TrimTodoLine(sess.Title, todoMaxGoalRunes)
+			}
 		}
 	}
 	return ""
 }
 
-func todoFirstNonEmptyLine(text string) string {
-	for _, line := range strings.Split(text, "\n") {
-		if t := strings.TrimSpace(line); t != "" {
-			return t
+func resolveTodoModelBrand(a *state.App, msgModelID string) (string, string) {
+	modelID := strings.TrimSpace(msgModelID)
+	if a == nil {
+		return modelID, ""
+	}
+	if modelID != "" {
+		for _, m := range a.Models {
+			if m.ModelID == modelID || m.Id == modelID {
+				return modelID, m.Name
+			}
 		}
+		return modelID, ""
 	}
-	return ""
-}
-
-func trimTodoLine(text string, maxRunes int) string {
-	r := []rune(strings.TrimSpace(text))
-	if maxRunes > 0 && len(r) > maxRunes {
-		return string(r[:maxRunes]) + "…"
+	if a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
+		return a.Models[a.ModelIdx].ModelID, a.Models[a.ModelIdx].Name
 	}
-	return string(r)
+	return "", ""
 }

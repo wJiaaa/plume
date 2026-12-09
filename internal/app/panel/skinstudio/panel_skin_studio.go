@@ -122,126 +122,119 @@ func (a *view) buildSkinStudioOverlay() {
 		}
 	})
 
-	reopenGen := theme.DialogReopenGen(openReader, mounted)
 	ui.Show(mounted.Get, func() {
-		ui.DynamicOn(reopenGen.Get, func(_ int) {
-			leavingReader := func() bool { return !openReader() }
-			releaseModal := theme.MountModalGuardLayer("skin-studio-modal-guard", ui.Untrack(openReader))
+		leavingReader := func() bool { return !openReader() }
 
-			ui.Overlay(func() {
-				backdrop := ui.Box().Key("skin-studio-backdrop").Style(
-					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-				).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-				backdrop.OnPress(func(down bool) {
-					if !down {
-						a.SkinStudio.SuppressBackdropPress = false
-						return
-					}
-					if !a.SkinStudio.DialogOpen || a.hasSkinStudioChildDialog() {
-						a.SkinStudio.SuppressBackdropPress = true
-						return
-					}
-					if !a.SkinStudio.SuppressBackdropPress {
+		ui.Overlay(func() {
+			backdrop := ui.Box().Key("skin-studio-backdrop").Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			backdrop.OnPress(func(down bool) {
+				if !down {
+					a.SkinStudio.SuppressBackdropPress = false
+					return
+				}
+				if !a.SkinStudio.DialogOpen || a.hasSkinStudioChildDialog() {
+					a.SkinStudio.SuppressBackdropPress = true
+					return
+				}
+				if !a.SkinStudio.SuppressBackdropPress {
+					a.SkinStudio.DialogOpen = false
+					a.Signals.Notify(kit.DomainOverlays)
+				}
+			})
+			backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
+				cur, moving, _ := track.Sample(painter.Now())
+				if moving {
+					painter.RepaintNext()
+				}
+				if cur <= kit.DialogOverlayEpsilon {
+					return
+				}
+				scrimAlpha := kit.LerpFloat32(0.40, 0.50, pal.Peek().DarkMix)
+				painter.Fill(r, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
+			})
+			theme.RepaintOn(backdrop, pal)
+			theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
+
+			card := ui.Column().Key("skin-studio-dialog").Style(
+				s.Position(s.Absolute),
+				s.Left(func() s.Length {
+					sz := winSize.Get()
+					w, _ := skinStudioModalSize(sz.Width, sz.Height)
+					return s.Px(float32(math.Round(float64((sz.Width - w) / 2))))
+				}),
+				s.Top(func() s.Length {
+					sz := winSize.Get()
+					_, h := skinStudioModalSize(sz.Width, sz.Height)
+					return s.Px(float32(math.Round(float64((sz.Height - h) / 2))))
+				}),
+				s.Width(func() s.Length {
+					sz := winSize.Get()
+					w, _ := skinStudioModalSize(sz.Width, sz.Height)
+					return s.Px(w)
+				}),
+				s.Height(func() s.Length {
+					sz := winSize.Get()
+					_, h := skinStudioModalSize(sz.Width, sz.Height)
+					return s.Px(h)
+				}),
+				s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
+				}),
+			).Role(ui.RoleDialog).Label(func() string { return msgsFn().SkinStudioTitle() }).
+				IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			theme.BindDialogModalGate(leavingReader, backdrop, card)
+
+			ui.Effect(func() {
+				if animating.Get() || !openReader() {
+					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
+				} else {
+					card.Effect(nil)
+				}
+			})
+
+			// backdrop 覆盖整屏拦截卡片外点击；不用 card.OnPressOutside，避免点击浮在更上层的 Toast 时误关弹窗。
+			ui.Show(openReader, func() {
+				card.OverlayShortcut(0, ui.KeyEscape, func() {
+					if a.SkinStudio.DialogOpen && !a.hasSkinStudioChildDialog() {
 						a.SkinStudio.DialogOpen = false
 						a.Signals.Notify(kit.DomainOverlays)
 					}
 				})
-				backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
-					cur, moving, _ := track.Sample(painter.Now())
-					if moving {
-						painter.RepaintNext()
-					}
-					if cur <= kit.DialogOverlayEpsilon {
-						return
-					}
-					scrimAlpha := kit.LerpFloat32(0.40, 0.50, pal.Peek().DarkMix)
-					painter.Fill(r, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
-				})
-				theme.RepaintOn(backdrop, pal)
+			})
 
-				card := ui.Column().Key("skin-studio-dialog").Style(
-					s.Position(s.Absolute),
-					s.Left(func() s.Length {
-						sz := winSize.Get()
-						w, _ := skinStudioModalSize(sz.Width, sz.Height)
-						return s.Px(float32(math.Round(float64((sz.Width - w) / 2))))
-					}),
-					s.Top(func() s.Length {
-						sz := winSize.Get()
-						_, h := skinStudioModalSize(sz.Width, sz.Height)
-						return s.Px(float32(math.Round(float64((sz.Height - h) / 2))))
-					}),
-					s.Width(func() s.Length {
-						sz := winSize.Get()
-						w, _ := skinStudioModalSize(sz.Width, sz.Height)
-						return s.Px(w)
-					}),
-					s.Height(func() s.Length {
-						sz := winSize.Get()
-						_, h := skinStudioModalSize(sz.Width, sz.Height)
-						return s.Px(h)
-					}),
-					s.BorderWidth(1), s.Overflow(s.Clip),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
-					}),
-				).Role(ui.RoleDialog).Label(func() string { return msgsFn().SkinStudioTitle() }).
-					IgnoreInput(leavingReader).AccessHidden(leavingReader)
-				ui.Watch(openReader, func(open, _ bool) {
-					if !open {
-						releaseModal()
-					}
-				})
-
-				ui.Effect(func() {
-					if animating.Get() || !openReader() {
-						card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
-					} else {
-						card.Effect(nil)
-					}
-				})
-
-				// backdrop 覆盖整屏拦截卡片外点击；不用 card.OnPressOutside，避免点击浮在更上层的 Toast 时误关弹窗。
-				ui.Show(openReader, func() {
-					card.OverlayShortcut(0, ui.KeyEscape, func() {
-						if a.SkinStudio.DialogOpen && !a.hasSkinStudioChildDialog() {
+			card.Children(func() {
+				header := ui.Row().Key("skin-studio-modal-header").Style(
+					s.Height(skinStudioModalHeaderH), s.NoShrink(true), s.Width(s.Fill),
+					s.Align(s.Center), s.Padding(0, 10, 0, 16), s.Gap(8),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
+				)
+				if runtime.GOOS == "darwin" {
+					header.DragWindow()
+				}
+				header.Children(func() {
+					ui.Icon(icons.Palette).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+					ui.Text(func() string { return msgsFn().SkinStudioTitle() }).Style(
+						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					)
+					ui.Spacer()
+					closeTipFn := func() string { return msgsFn().SettingsCloseTooltip() }
+					kit.IconButton(kit.IconButtonSpec{
+						Key: "skin-studio-close", Icon: icons.Close, LabelFunc: closeTipFn, TooltipFunc: closeTipFn,
+						Size: 30, IconSize: 15, Tone: kit.IconToneMuted,
+						OnClick: func() {
+							if !a.SkinStudio.DialogOpen {
+								return
+							}
 							a.SkinStudio.DialogOpen = false
 							a.Signals.Notify(kit.DomainOverlays)
-						}
+						},
 					})
 				})
-
-				card.Children(func() {
-					header := ui.Row().Key("skin-studio-modal-header").Style(
-						s.Height(skinStudioModalHeaderH), s.NoShrink(true), s.Width(s.Fill),
-						s.Align(s.Center), s.Padding(0, 10, 0, 16), s.Gap(8),
-						s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
-					)
-					if runtime.GOOS == "darwin" {
-						header.DragWindow()
-					}
-					header.Children(func() {
-						ui.Icon(icons.Palette).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
-						ui.Text(func() string { return msgsFn().SkinStudioTitle() }).Style(
-							s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-						)
-						ui.Spacer()
-						closeTipFn := func() string { return msgsFn().SettingsCloseTooltip() }
-						kit.IconButton(kit.IconButtonSpec{
-							Key: "skin-studio-close", Icon: icons.Close, LabelFunc: closeTipFn, TooltipFunc: closeTipFn,
-							Size: 30, IconSize: 15, Tone: kit.IconToneMuted,
-							OnClick: func() {
-								if !a.SkinStudio.DialogOpen {
-									return
-								}
-								a.SkinStudio.DialogOpen = false
-								a.Signals.Notify(kit.DomainOverlays)
-							},
-						})
-					})
-					a.buildSkinStudioBody(winSize)
-				})
+				a.buildSkinStudioBody(winSize)
 			})
 		})
 	})

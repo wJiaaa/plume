@@ -12,8 +12,8 @@ import (
 const (
 	// DialogEnterDuration 对齐旧 Plume theme.css 的 --plume-t-base（200ms）。
 	DialogEnterDuration = 200 * time.Millisecond
-	// DialogExitDuration 对齐旧 Plume theme.css 的 --plume-t-leave（120ms）。
-	DialogExitDuration = 120 * time.Millisecond
+	// DialogExitDuration 在 150ms 内配合柔和减速曲线完成自然消散收尾，避免倒数第 2 帧残余过高。
+	DialogExitDuration = 150 * time.Millisecond
 	// CardEnterDuration 对齐环境卡片等紧凑浮层的快速入场时长（150ms）。
 	CardEnterDuration = 150 * time.Millisecond
 	// CardExitDuration 对齐环境卡片等紧凑浮层的快速退场时长（120ms）。
@@ -29,6 +29,8 @@ var (
 	EasePlumeOut = ui.CubicBezier(0.165, 0.84, 0.44, 1)
 	// EasePlumeIn 对齐旧 Plume theme.css 的 --plume-e-in（浮层/弹窗退场镜像曲线）。
 	EasePlumeIn = ui.CubicBezier(0.55, 0, 1, 0.45)
+	// EaseDialogExit 用于弹窗关闭退场的柔和减速收敛曲线：首帧迅速响应，尾帧平滑归零无断崖硬切。
+	EaseDialogExit = ui.CubicBezier(0.25, 0.46, 0.45, 0.94)
 	// DialogEffectMargin 为弹窗离屏缩放留足双层投影（offsetY=8, blur=22 → 1.5*blur+offsetY≈42）外扩边距，
 	// 避免动画期间投影边缘被裁切，且与稳态 Cache 的 ink 边距一致不触发纹理重分配。
 	DialogEffectMargin = ui.Point{X: 44, Y: 44}
@@ -38,7 +40,7 @@ var (
 			Animation:    ui.Animation{Duration: DialogEnterDuration, Ease: EasePlumeOut},
 			Opacity:      true,
 			ExitDuration: DialogExitDuration,
-			ExitEase:     EasePlumeIn,
+			ExitEase:     EaseDialogExit,
 		}),
 		s.Enter(s.Opacity(0)),
 		s.Exit(s.Opacity(0)),
@@ -52,27 +54,15 @@ type scaleFadeEffect struct {
 	margin  ui.Point
 }
 
-// ScaleFadeEffect 返回用于弹窗原地微缩放淡入/淡出的离屏效果。
-// 当 opacity >= 0.999 时不施加额外 Tint，直接透传宿主 Painter 透明度；
-// margin 应覆盖元素外投影范围（如 DialogEffectMargin），避免动画期间投影边缘被裁切。
+// ScaleFadeEffect 返回用于弹窗原地微缩放淡入/淡出的离屏效果；margin 应覆盖外投影范围（如 DialogEffectMargin）。
 func ScaleFadeEffect(scale, opacity float32, margin ui.Point) ui.ElementEffect {
-	return scaleFadeEffect{
-		scale:   scale,
-		opacity: opacity,
-		margin:  margin,
-	}
+	return scaleFadeEffect{scale: scale, opacity: opacity, margin: margin}
 }
 
-func (e scaleFadeEffect) EffectMargin() ui.Point {
-	return e.margin
-}
+func (e scaleFadeEffect) EffectMargin() ui.Point { return e.margin }
 
 func (e scaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
-	paintScaleFade(p, box, content, inset, e.scale, e.opacity)
-}
-
-func paintScaleFade(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity float32) {
-	paintScaleFadeAt(p, box, content, inset, scale, opacity, 0.5, 0.5)
+	paintScaleFadeAt(p, box, content, inset, e.scale, e.opacity, 0.5, 0.5)
 }
 
 func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity, originX, originY float32) {
@@ -115,22 +105,18 @@ func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.P
 	p.ImageRegion(content, ui.Rect{}, dst, opts)
 }
 
-// DialogMotionTrack 追踪常驻弹窗（如设置、Cmd+K）的开关动画轨迹，
-// 让 200ms 入场与 120ms 退场的中间帧在 Painter 阶段按实时时钟采样，仅走纯重绘，
-// 同时支持半途平滑折返与三态 ReduceMotion。
+// DialogMotionTrack 追踪常驻弹窗（如设置、Cmd+K、换肤工坊）的开关动画轨迹，
+// 让 200ms 入场与 150ms 退场的中间帧在 Painter 阶段按实时时钟采样，仅走纯重绘，
+// 同时支持首帧对齐、半途平滑折返与三态 ReduceMotion。
 type DialogMotionTrack struct {
-	initialized  bool
-	open         bool
-	from         float32
-	to           float32
-	startAt      time.Time
-	startPending bool
-	duration     time.Duration
-	ease         ui.Easing
+	initialized, open, startPending bool
+	from, to                        float32
+	startAt                         time.Time
+	duration                        time.Duration
+	ease                            ui.Easing
 }
 
-// Sync 同步弹窗开关目标（使用默认 200ms 入场 / 120ms 退场时长），
-// 返回当前进度、是否处于过渡中以及距离落定的剩余时长。
+// Sync 同步弹窗开关目标（默认 200ms 入场 / 150ms 退场），返回当前进度、过渡态与剩余时长。
 func (t *DialogMotionTrack) Sync(now time.Time, open, reduced bool) (progress float32, moving bool, remaining time.Duration) {
 	return t.SyncWithDuration(now, open, reduced, DialogEnterDuration, DialogExitDuration)
 }
@@ -175,7 +161,7 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 		t.from = cur
 		t.to = target
 		t.startAt = now
-		t.startPending = open && cur <= dialogEffectEpsilon
+		t.startPending = (open && cur <= dialogEffectEpsilon) || (!open && cur >= 1-dialogEffectEpsilon)
 		if cur == target {
 			t.duration, t.ease = 0, nil
 			return target, false, 0
@@ -185,7 +171,7 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 			t.ease = EasePlumeOut
 		} else {
 			t.duration = exitDur
-			t.ease = EasePlumeIn
+			t.ease = EaseDialogExit
 		}
 		return cur, true, t.duration
 	}
@@ -193,7 +179,7 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 }
 
 // Sample 按给定时间戳计算当前开关进度 [0, 1]、是否仍在过渡及剩余时长；
-// 入场起点待定时，首个晚于打开帧的采样会把起点定在该时刻。
+// 入/退场起点待定时，首个晚于触发帧且未超时的绘制采样会把起点定在该时刻，避免首帧丢步。
 func (t *DialogMotionTrack) Sample(now time.Time) (progress float32, moving bool, remaining time.Duration) {
 	if t == nil {
 		return 1, false, 0
@@ -202,7 +188,9 @@ func (t *DialogMotionTrack) Sample(now time.Time) (progress float32, moving bool
 		return t.to, false, 0
 	}
 	if t.startPending && now.After(t.startAt) {
-		t.startAt = now
+		if now.Sub(t.startAt) < t.duration {
+			t.startAt = now
+		}
 		t.startPending = false
 	}
 	elapsed := now.Sub(t.startAt)
@@ -235,17 +223,10 @@ func DialogScaleFadeEffect(track *DialogMotionTrack, margin ui.Point) ui.Element
 
 // DialogScaleFadeEffectAt 返回由 DialogMotionTrack 驱动、围绕自定义比例锚点 (originX, originY) 缩放的纯重绘淡变效果。
 func DialogScaleFadeEffectAt(track *DialogMotionTrack, originX, originY float32, margin ui.Point) ui.ElementEffect {
-	return dialogTrackScaleFadeEffect{
-		track:   track,
-		originX: originX,
-		originY: originY,
-		margin:  margin,
-	}
+	return dialogTrackScaleFadeEffect{track: track, originX: originX, originY: originY, margin: margin}
 }
 
-func (e dialogTrackScaleFadeEffect) EffectMargin() ui.Point {
-	return e.margin
-}
+func (e dialogTrackScaleFadeEffect) EffectMargin() ui.Point { return e.margin }
 
 func (e dialogTrackScaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
 	cur, moving, _ := e.track.Sample(p.Now())
@@ -264,9 +245,7 @@ type dialogEnterScaleEffect struct {
 	margin ui.Point
 }
 
-func (e dialogEnterScaleEffect) EffectMargin() ui.Point {
-	return e.margin
-}
+func (e dialogEnterScaleEffect) EffectMargin() ui.Point { return e.margin }
 
 func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
 	elapsed := p.Now().Sub(e.bornAt)
@@ -277,7 +256,7 @@ func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content 
 		scale = DialogStartScale + (1-DialogStartScale)*k
 		p.RepaintNext()
 	}
-	paintScaleFade(p, box, content, inset, scale, 1)
+	paintScaleFadeAt(p, box, content, inset, scale, 1, 0.5, 0.5)
 }
 
 // ApplyDialogBackdrop 为模态遮罩/容器施加实时响应 ReduceMotion 的标准淡入淡出。
@@ -291,14 +270,12 @@ func AttachDialogEnterScale(card ui.Element) ui.Element {
 		return card
 	}
 	c := ui.Current()
-	bornAt := c.Now()
-	card.Effect(dialogEnterScaleEffect{bornAt: bornAt, margin: DialogEffectMargin})
-	cancel := c.After(DialogEnterDuration, func() {
+	card.Effect(dialogEnterScaleEffect{bornAt: c.Now(), margin: DialogEffectMargin})
+	ui.OnCleanup(c.After(DialogEnterDuration, func() {
 		if card.Valid() {
 			card.Effect(nil)
 		}
-	})
-	ui.OnCleanup(cancel)
+	}))
 	return card
 }
 
@@ -309,16 +286,12 @@ func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (moun
 		track = &DialogMotionTrack{}
 	}
 	c := ui.Current()
-	readReduced := func() bool {
-		return reduced != nil && reduced()
-	}
+	readReduced := func() bool { return reduced != nil && reduced() }
 	initOpen := ui.Untrack(open)
 	prog, moving, rem := track.Sync(c.Now(), initOpen, ui.Untrack(readReduced))
 	initMounted := initOpen || moving || prog > dialogEffectEpsilon
-	initAnimating := initMounted && (moving || prog < 1-dialogEffectEpsilon)
-
 	mountedSig := ui.NewSignal(initMounted)
-	animatingSig := ui.NewSignal(initAnimating)
+	animatingSig := ui.NewSignal(initMounted && (moving || prog < 1-dialogEffectEpsilon))
 	curOpen := initOpen
 	var cancel func()
 	stopTimer := func() {
@@ -328,7 +301,6 @@ func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (moun
 		}
 	}
 	ui.OnCleanup(stopTimer)
-
 	var scheduleTimer func(d time.Duration)
 	scheduleTimer = func(d time.Duration) {
 		stopTimer()
@@ -351,7 +323,6 @@ func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (moun
 	if moving {
 		scheduleTimer(rem)
 	}
-
 	ui.Watch(open, func(nextOpen, _ bool) {
 		curOpen = nextOpen
 		stopTimer()

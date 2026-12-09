@@ -343,7 +343,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 	})
 
 	// 响应式监听主题、外部字符串、文档版本、芯片清单与容器尺寸变化。
-	ui.Watch(pal.Get, func(next, _ theme.Palette) {
+	theme.WatchOn(pal, func(next, _ theme.Palette) {
 		st.renderPalette = next
 		themeRev.Set(themeRev.Peek() + 1)
 	})
