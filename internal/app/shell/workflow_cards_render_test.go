@@ -54,7 +54,36 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 
-	// 同时推入一条 30 分钟 ask_user 问答卡片。
+	h.app.Signals.Notify()
+	h.settle()
+
+	if !h.tester.HasText("计划") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") || !h.tester.HasText("停在第 2 步") {
+		t.Fatalf("应渲染 Arc Agent Plan 待办清单顶栏、进度计数、进行中条目与状态底栏，画面=%q", h.tester.Texts())
+	}
+	dockHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
+	if !ok {
+		t.Fatalf("默认底部停靠模式应找到待办停靠卡标题按钮")
+	}
+	if dockHead.Bounds.Y < 300 {
+		t.Fatalf("默认模式待办卡片应停靠在底部输入框正上方而非右上角（Y>=300），实际=%+v", dockHead.Bounds)
+	}
+
+	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（位于回复下方，随对话流向上滚动区定位）。
+	h.app.Prefs.TodoPosition = "transcript"
+	h.app.Signals.Notify()
+	h.settle()
+	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
+	if !ok {
+		t.Fatalf("会话末尾模式应将待办清单嵌进消息流末尾，画面=%q", h.tester.Texts())
+	}
+	if embHead.Bounds.Y >= dockHead.Bounds.Y-40 {
+		t.Fatalf("会话末尾模式待办卡片应嵌入消息流正文下方而非停留在底部输入框停靠槽：dock=%+v embedded=%+v", dockHead.Bounds, embHead.Bounds)
+	}
+	h.app.Prefs.TodoPosition = ""
+	h.app.Signals.Notify()
+	h.settle()
+
+	// 随后推入一条 30 分钟 ask_user 问答卡片：问答卡与决策选择卡清晰呈现，且底部停靠待办卡自动避让不与问答卡叠罗汉。
 	respCh := make(chan workflow.HumanResponse, 1)
 	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
@@ -76,29 +105,6 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.Signals.Notify()
-	h.settle()
-
-	if !h.tester.HasText("计划") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") || !h.tester.HasText("停在第 2 步") {
-		t.Fatalf("应渲染 Arc Agent Plan 待办清单顶栏、进度计数、进行中条目与状态底栏，画面=%q", h.tester.Texts())
-	}
-	floatHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
-	if !ok {
-		t.Fatalf("默认右上角模式应找到待办浮卡标题按钮")
-	}
-
-	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（随正文列宽拉宽、位于回复下方，不再浮于右上角 320px）。
-	h.app.Prefs.TodoPosition = "transcript"
-	h.app.Signals.Notify()
-	h.settle()
-	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
-	if !ok {
-		t.Fatalf("会话末尾模式应将待办清单嵌进消息流末尾，画面=%q", h.tester.Texts())
-	}
-	if embHead.Bounds.W <= floatHead.Bounds.W+40 || embHead.Bounds.Y <= floatHead.Bounds.Y+40 {
-		t.Fatalf("会话末尾模式待办卡片应按正文列宽嵌于消息流下方，float=%+v embedded=%+v", floatHead.Bounds, embHead.Bounds)
-	}
-	h.app.Prefs.TodoPosition = ""
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") {

@@ -378,7 +378,7 @@ func (a *App) ChatWorkspaceRoot() string {
 	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot, a.DataDir)
 }
 func (a *App) IsChatWorkspacePath(path string) bool {
-	return workspace.IsChatWorkspacePath(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
+	return workspace.IsChatWorkspacePathFast(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
 }
 func (d SessionDraft) HasContent() bool {
 	return strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0

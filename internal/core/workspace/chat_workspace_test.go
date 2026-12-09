@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -189,5 +190,95 @@ func TestEmptyCWDRelativePathNeverResolvesToFilesystemRoot(t *testing.T) {
 		if dec.Verdict == VerdictAllow || !dec.MustAskHuman {
 			t.Fatalf("空 CWD 在根目录写相对路径应被拦截：%+v", dec)
 		}
+	}
+}
+
+func TestChatWorkspaceCacheAndFastPathZeroDiskStatUnderConcurrency(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspaces")
+	dataDir := filepath.Join(base, "data")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "chat-sess-fast-01")
+	nonTarget := filepath.Join(base, "other-project", "chat-sess-fast-01")
+	notChatDir := filepath.Join(root, "plain-dir")
+
+	// 1. 冷缓存下高频调用 IsChatWorkspacePathFast：必须 100% 命中纯词法路径，严格 0 次磁盘解析/Canonical 未命中。
+	InvalidateChatWorkspaceCache()
+	resetChatWorkspaceCacheStats()
+	for i := 0; i < 1000; i++ {
+		if !IsChatWorkspacePathFast(root, dataDir, target) {
+			t.Fatalf("IsChatWorkspacePathFast 应识别自定义根下散聊目录：%q", target)
+		}
+		if IsChatWorkspacePathFast(root, dataDir, nonTarget) {
+			t.Fatalf("IsChatWorkspacePathFast 不应误判其他目录下的 chat-*：%q", nonTarget)
+		}
+		if IsChatWorkspacePathFast(root, dataDir, notChatDir) {
+			t.Fatalf("IsChatWorkspacePathFast 不应误判非 chat- 前缀目录：%q", notChatDir)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		// 验证 macOS /var <-> /private/var 词法等价（0 lstat）。
+		varTarget := target
+		if strings.HasPrefix(varTarget, "/private/var/") {
+			varTarget = "/var/" + varTarget[len("/private/var/"):]
+		} else if strings.HasPrefix(varTarget, "/var/") {
+			varTarget = "/private/var/" + varTarget[len("/var/"):]
+		}
+		if !IsChatWorkspacePathFast(root, dataDir, varTarget) {
+			t.Fatalf("macOS /var <-> /private/var 词法等价应命中：%q vs root=%q", varTarget, root)
+		}
+	}
+	rootMisses, parentMisses := chatWorkspaceCacheMissCounts()
+	if rootMisses != 0 || parentMisses != 0 {
+		t.Fatalf("UI 热路径 IsChatWorkspacePathFast 必须 0 磁盘 lstat/解析未命中：rootMisses=%d parentMisses=%d", rootMisses, parentMisses)
+	}
+
+	// 2. 8 协程并发 × 500 轮高频调用 ResolveChatWorkspaceRoot 与 IsChatWorkspacePath：命中 TTL 有界缓存且零竞态。
+	InvalidateChatWorkspaceCache()
+	resetChatWorkspaceCacheStats()
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 500; i++ {
+				if resolved := ResolveChatWorkspaceRoot(root, dataDir); resolved == "" {
+					t.Errorf("ResolveChatWorkspaceRoot 返回空")
+					return
+				}
+				if !IsChatWorkspacePath(root, dataDir, target) {
+					t.Errorf("IsChatWorkspacePath 并发判定失败：%q", target)
+					return
+				}
+				if IsChatWorkspacePath(root, dataDir, nonTarget) {
+					t.Errorf("IsChatWorkspacePath 并发误判非工作区：%q", nonTarget)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	// 并发冷启动允许少量首批竞争填表，但绝不应随 4000 次调用线性爆炸。
+	rootMisses, parentMisses = chatWorkspaceCacheMissCounts()
+	if rootMisses > 16 || parentMisses > 16 {
+		t.Fatalf("并发 4000 次调用应命中缓存而非反复 lstat：rootMisses=%d parentMisses=%d", rootMisses, parentMisses)
+	}
+
+	// 稳态再调用 500 次必须严格 0 新增未命中。
+	resetChatWorkspaceCacheStats()
+	for i := 0; i < 500; i++ {
+		_ = ResolveChatWorkspaceRoot(root, dataDir)
+		if !IsChatWorkspacePath(root, dataDir, target) {
+			t.Fatalf("稳态缓存命中判定失败")
+		}
+		if IsChatWorkspacePath(root, dataDir, nonTarget) {
+			t.Fatalf("稳态缓存误判非工作区")
+		}
+	}
+	rootMisses, parentMisses = chatWorkspaceCacheMissCounts()
+	if rootMisses != 0 || parentMisses != 0 {
+		t.Fatalf("稳态高频调用必须 0 缓存未命中：rootMisses=%d parentMisses=%d", rootMisses, parentMisses)
 	}
 }

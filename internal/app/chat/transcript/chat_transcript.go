@@ -260,9 +260,6 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						if st[0] && a.host.BuildEnvironmentCard != nil {
 							a.host.BuildEnvironmentCard(view, listW.Peek())
 						}
-						cards.BuildFloatingTodoCardLive(a.App, a.host.Cards, view, cp.MainColWidthReader(listW.Get), func() float32 {
-							return cards.FloatingStageHeight(cards.ResolveTranscriptStageH(wrapSize, cp, isLegacy, a.ChatPaneHandle), floatingComposer, dockHSig)
-						})
 						a.Overlays.RenderPane = prev
 					})
 				})

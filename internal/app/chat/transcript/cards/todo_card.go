@@ -96,6 +96,11 @@ func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid stri
 	return a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
+// HasVisiblePlanCard 报告会话是否已在对话流或输入框正上方专属停靠区展示统一计划卡片（用于隐藏重复未完成提示行）。
+func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool {
+	return ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid)
+}
+
 func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn, colHeightFn func() float32) {
 	if a == nil {
 		return

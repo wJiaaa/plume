@@ -4,6 +4,7 @@ package cards
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -64,13 +65,30 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	}
 	view := makeTodoSessionView("s-run", items, true, "", "")
 
-	tt := ui.NewTester(func() {
+	// 宽屏 1280px 与 960px 下纯 todo_write 会话亦统一落位于 TodoPlacementInline（输入框正上方停靠区），绝不漂浮右上角。
+	if got := ResolveTodoPlacement(a, false, 1280); got != TodoPlacementInline {
+		t.Fatalf("宽屏单栏历史 todo_write 应统一落位 TodoPlacementInline，实际=%v", got)
+	}
+	ttFloat := ui.NewTester(func() {
 		theme.With(p, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 				BuildFloatingTodoCard(a, host, view, 960, 640)
 			})
 		})
 	}, 960, 640)
+	ttFloat.Frame()
+	if ttFloat.HasText("1/3") {
+		t.Fatalf("宽屏单栏不应再渲染右上角漂浮 todo 卡片，画面=%q", ttFloat.Texts())
+	}
+
+	// 停靠在输入框正上方窄/宽列时均完整渲染，且 320px 紧凑宽度下超长条目单行不折行。
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(320), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				BuildInlineTodoCard(a, host, view, 960)
+			})
+		})
+	}, 320, 640)
 	tt.Frame()
 	tt.Frame()
 
@@ -80,13 +98,9 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		}
 	}
 
-	// 验证浮卡几何位置：top=12, right=16, width=320（960-16-320=624）。
 	cardBtn, ok := tt.AccessByRole(ui.RoleButton, "计划 · 3 步 1/3")
 	if !ok {
 		t.Fatalf("未找到顶栏折叠按钮，画面=%q", tt.Texts())
-	}
-	if math.Abs(float64(cardBtn.Bounds.Y-12)) > 2 || math.Abs(float64(cardBtn.Bounds.W-320)) > 2 || math.Abs(float64(cardBtn.Bounds.X-624)) > 2 {
-		t.Fatalf("浮卡位置/尺寸应为 x=624 y=12 w=320，实际=%+v", cardBtn.Bounds)
 	}
 
 	// 验证 Header 彻底清爽无重复暂停按钮，仅 Footer 右侧保留单一精致描边「暂停」按钮，点击触发停止且不误收起列表。
@@ -102,16 +116,13 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		t.Fatalf("暂停按钮应位于 Footer 而非 Header：count=%+v act=%+v", countRect, actAcc.Bounds)
 	}
 
-	// 紧凑浮卡（320px < 420px）下超长条目文本本身应单行省略不折行（文本高度 ≤ 24px，含行内上下 5px padding 的单行按钮热区 ≤ 32px）。
+	// 紧凑列（320px）下超长条目文本本身应单行省略不折行（文本高度 ≤ 24px，宽不超 320px）。
 	longTextAcc, ok := tt.AccessByRole(ui.RoleText, items[1].Content)
 	if !ok {
 		t.Fatalf("未找到进行中长条目文本节点，画面=%q", tt.Texts())
 	}
 	if longTextAcc.Bounds.H > 24 || longTextAcc.Bounds.W > 320 {
-		t.Fatalf("紧凑浮卡长条目文本应单行不折行（期望高度 ≤ 24px 且 W ≤ 320），实际=%+v", longTextAcc.Bounds)
-	}
-	if longRowRect, ok := tt.Find(items[1].Content); !ok || longRowRect.H > 32 || longRowRect.W > 320 {
-		t.Fatalf("紧凑浮卡长条目整行按钮热区应保持单行高度（期望 H ≤ 32px 且 W ≤ 320），ok=%v rect=%+v", ok, longRowRect)
+		t.Fatalf("紧凑停靠卡长条目文本应单行不折行（期望高度 ≤ 24px 且 W ≤ 320），实际=%+v", longTextAcc.Bounds)
 	}
 
 	// 点击 Footer「暂停」触发 StopSession，且不误收起列表。
@@ -388,68 +399,91 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 
 func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	p := theme.Compute(true, s.Hex("#e06c4d"), 0)
-	a := &state.App{CurrentID: "s-anim"}
+	a := &state.App{CurrentID: "s-wide-history"}
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.AgentRuntime.Workflow.TodoOpen["s-anim"] = true
 	view := &state.SessionView{
-		Id: "s-anim",
+		Id: "s-wide-history",
 		Messages: []*state.ChatMessage{
-			{Id: 1, Seq: 0, Mine: true, Text: "开始", Done: true},
+			{Id: 1, Seq: 0, Mine: true, Text: "排查 8 智能体内存问题并补全 19 项核验", Done: true},
 			{Id: 2, Seq: 1, Done: false},
 		},
 	}
 
+	// 宽屏单栏（1280px）同时挂载旧浮卡槽与输入框正上方停靠槽：
+	// 1. 无待办时均不渲染；
+	// 2. 注入历史 todo_write（HasActiveUnifiedPlan == false，含 19 条子项）后仅在停靠槽默认收起呈现，右上角浮卡槽 0 渲染；
+	// 3. 点击顶栏展开计划卡、再点击含 19 条子项的步骤并点「展开全部 19 条执行记录」，全部子项正常渲染不被裁切隐形。
 	tt := ui.NewTester(func() {
 		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildFloatingTodoCard(a, nil, view, 960, 640)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Background(p.Shell), s.Padding(16)).Children(func() {
+				BuildFloatingTodoCard(a, nil, view, 1280, 760)
+				ui.Box().Style(s.Width(760)).Children(func() {
+					BuildInlineTodoCard(a, nil, view, 1280)
+				})
 			})
 		})
-	}, 960, 640)
+	}, 1280, 760)
 
 	tt.Frame()
 	if tt.HasText("0/2") {
 		t.Fatalf("无待办时不应渲染卡片")
 	}
 
+	substeps := make([]string, 0, 19)
+	for i := 1; i <= 19; i++ {
+		substeps = append(substeps, fmt.Sprintf("检查子项 #%02d 内存分配与边界", i))
+	}
 	det, _ := json.Marshal(workflow.TodoDetails{
+		Goal: "历史 8 智能体排查清单",
 		Todos: []workflow.TodoItem{
-			{ID: "1", Content: "写代码", Status: workflow.TodoInProgress},
-			{ID: "2", Content: "跑单测", Status: workflow.TodoPending},
+			{ID: "1", Content: "收集全量 19 项运行指标", Status: workflow.TodoInProgress, Substeps: substeps},
+			{ID: "2", Content: "输出最终复核结论", Status: workflow.TodoPending},
 		},
 	})
 	view.Messages[1].ToolCalls = []*state.ToolCallEntry{{Id: "tc-1", Name: "todo_write", Done: true, Details: det}}
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
-	tt.Advance(200 * time.Millisecond)
+	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
 
-	head0, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 0/2")
-	if !ok {
-		t.Fatalf("首次弹出后应显示待办浮卡，画面=%q", tt.Texts())
+	if HasActiveUnifiedPlan(a, view, "") {
+		t.Fatal("历史纯 todo_write 测试夹具应保持 HasActiveUnifiedPlan == false")
 	}
-	if math.Abs(float64(head0.Bounds.Y-12)) > 2 || math.Abs(float64(head0.Bounds.W-320)) > 2 {
-		t.Fatalf("无悬浮环境卡时浮卡应在 y=12 w=320，实际=%+v", head0.Bounds)
+	head, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 0/2 · 1 项待处理")
+	if !ok {
+		t.Fatalf("宽屏单栏历史 todo_write 应落位于底部停靠槽，画面=%q", tt.Texts())
+	}
+	if head.Bounds.Y < 400 {
+		t.Fatalf("历史 todo_write 卡片应停靠在底部输入框上方而非右上角（期望 Y >= 400），实际=%+v", head.Bounds)
+	}
+	if tt.HasText("收集全量 19 项运行指标") {
+		t.Fatalf("历史 todo_write 停靠卡默认应保持收起，画面=%q", tt.Texts())
 	}
 
-	a.Overlays.EnvCard.OverlayVisible = true
-	a.Overlays.EnvCard.LastCardHeight = 200
-	a.Signals.Notify(kit.DomainOverlays)
-	tt.Advance(40 * time.Millisecond)
-	mid, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 0/2")
-	if !ok {
-		t.Fatalf("过渡中途应保持渲染")
+	// 展开外层卡片 -> 仍保持步骤子项默认收起 -> 点击步骤展开 -> 点击「展开全部 19 条执行记录」。
+	tt.ClickAt(ui.Point{X: head.Bounds.X + 40, Y: head.Bounds.Y + head.Bounds.H/2})
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("19 条") || tt.HasText("检查子项 #19 内存分配与边界") {
+		t.Fatalf("展开卡片后应显示 19 条计数且子项默认收起，画面=%q", tt.Texts())
 	}
-	if mid.Bounds.Y <= 14 || mid.Bounds.Y >= 222 {
-		t.Fatalf("过渡中途应处于平滑让位态 (14 < y < 222)，实际 y=%v", mid.Bounds.Y)
+	if err := tt.Click("收集全量 19 项运行指标 · 19 条"); err != nil {
+		t.Fatalf("点击步骤展开 19 条子项失败：%v", err)
 	}
-	tt.Advance(150 * time.Millisecond)
-	settled, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 0/2")
-	if !ok {
-		t.Fatalf("过渡结束后应保持渲染")
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("检查子项 #19 内存分配与边界") || !tt.HasText("展开全部 19 条执行记录") {
+		t.Fatalf("点击步骤后应呈现最新 3 条与展开全部按钮，画面=%q", tt.Texts())
 	}
-	if math.Abs(float64(settled.Bounds.Y-224)) > 2 || math.Abs(float64(settled.Bounds.W-280)) > 2 {
-		t.Fatalf("环境卡展开收敛后浮卡应在 y=224 w=280，实际=%+v", settled.Bounds)
+	if err := tt.Click("展开全部 19 条执行记录"); err != nil {
+		t.Fatalf("点击展开全部 19 条执行记录失败：%v", err)
+	}
+	tt.Advance(240 * time.Millisecond)
+	tt.Frame()
+	firstRect, ok1 := tt.Find("检查子项 #01 内存分配与边界")
+	lastRect, ok2 := tt.Find("检查子项 #19 内存分配与边界")
+	if !ok1 || !ok2 || firstRect.H <= 0 || lastRect.H <= 0 {
+		t.Fatalf("展开全部 19 条后首尾子项均应具备可见绘制几何（零裁切隐形）：ok1=%v r1=%+v ok2=%v r2=%+v", ok1, firstRect, ok2, lastRect)
 	}
 	assertCleanReactive(t, tt)
 }

@@ -59,7 +59,12 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 
-	// 顶栏应出现「临时工作区」按钮；点击后打开右侧文件面板，显示操作条与 fibonacci.py。
+	// 顶栏应出现「临时工作区」按钮；高频重复求值 topTitleKey 稳定命中零磁盘路径判定；点击后打开右侧文件面板，显示操作条与 fibonacci.py。
+	for range 100 {
+		if !h.app.IsChatWorkspacePath(chatDir) {
+			t.Fatalf("高频 IsChatWorkspacePath 应稳定识别散聊工作区：%q", chatDir)
+		}
+	}
 	if _, ok := h.tester.Find("临时工作区"); !ok {
 		t.Fatalf("已有文件的散聊顶栏应显示「临时工作区」按钮，texts=%q", h.tester.Texts())
 	}

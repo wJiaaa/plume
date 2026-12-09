@@ -383,6 +383,7 @@ const (
 )
 
 // ResolveTodoPlacement 按偏好设置、环境停靠态与实时主列宽唯一判定待办卡归属位。
+// 非会话末尾且非右侧环境并排停靠时，宽屏与窄屏统一收口至底部输入框正上方停靠区（不再漂浮右上角压盖正文）。
 func ResolveTodoPlacement(a *state.App, envDocked bool, colWidth float32) TodoPlacement {
 	switch {
 	case a == nil:
@@ -391,8 +392,6 @@ func ResolveTodoPlacement(a *state.App, envDocked bool, colWidth float32) TodoPl
 		return TodoPlacementTranscript
 	case envDocked:
 		return TodoPlacementDocked
-	case colWidth >= TodoFloatMinColumnWidth:
-		return TodoPlacementFloating
 	case colWidth > 0:
 		return TodoPlacementInline
 	}

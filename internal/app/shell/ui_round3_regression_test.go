@@ -98,9 +98,9 @@ func countVisibleTextsContaining(tester *ui.Tester, needle string) []ui.Rect {
 	return out
 }
 
-// TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize 验证 UI-14：
-// 同一会话在宽列（>=772px 悬浮右上角）、窄列（<772px 内联输入区上方）与回扩宽列之间动态缩放时，
-// 任何时刻屏幕上至多出现 1 个任务弹窗，绝不出现双待办弹窗并存。
+// TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize 验证 UI-14（含 #008/#021 单一底部停靠规范）：
+// 同一会话在宽列（1280px）、窄列（700px）与回扩宽列之间动态缩放时，
+// 任何时刻屏幕上至多出现 1 个任务卡片且统一停靠在底部输入框正上方，绝不漂浮右上角压盖正文，也绝不双弹窗并存。
 func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1280, 820)
@@ -111,16 +111,16 @@ func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	}
 	setupRound3TodoSession(t, h, "sess-ui14", true, todos)
 
-	// 宽列：右上角悬浮 1 张，屏幕中心偏右（X > 500, Y < 260）；用非进行中条目计数，1 张卡严格只渲染 1 个列表文本节点。
+	// 宽列 1280px：统一停靠在底部输入框正上方 1 张（Y >= 320），绝不漂浮右上角压盖正文；用非进行中条目计数。
 	wideHits := countVisibleTextsContaining(h.tester, "汇总财务测算与风险评估")
 	if len(wideHits) != 1 {
-		t.Fatalf("宽列 1280px 下待办清单应严格仅有 1 个实例（右上角悬浮），实际=%d rects=%+v", len(wideHits), wideHits)
+		t.Fatalf("宽列 1280px 下待办清单应严格仅有 1 个实例（底部停靠），实际=%d rects=%+v", len(wideHits), wideHits)
 	}
-	if wideHits[0].Y > 300 {
-		t.Fatalf("宽列 1280px 下待办应悬浮在右上角（Y<=300），实际 rect=%+v", wideHits[0])
+	if wideHits[0].Y < 320 {
+		t.Fatalf("宽列 1280px 下待办应停靠在底部输入框正上方而非右上角（Y>=320），实际 rect=%+v", wideHits[0])
 	}
 
-	// 缩窄到 < 772px：应切换为底部内联 1 张，且依然严格仅有 1 个实例（宽列悬浮卡完全卸除）。
+	// 缩窄到 700px：依然严格仅有 1 个底部停靠实例。
 	h.tester.Resize(700, 820)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -128,13 +128,13 @@ func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	}
 	narrowHits := countVisibleTextsContaining(h.tester, "汇总财务测算与风险评估")
 	if len(narrowHits) != 1 {
-		t.Fatalf("窄列 700px 下待办清单应严格仅有 1 个实例（底部内联），实际=%d rects=%+v", len(narrowHits), narrowHits)
+		t.Fatalf("窄列 700px 下待办清单应严格仅有 1 个实例（底部停靠），实际=%d rects=%+v", len(narrowHits), narrowHits)
 	}
 	if narrowHits[0].Y < 320 {
-		t.Fatalf("窄列 700px 下待办应落在底部内联区域（Y>=320），实际 rect=%+v", narrowHits[0])
+		t.Fatalf("窄列 700px 下待办应落在底部停靠区域（Y>=320），实际 rect=%+v", narrowHits[0])
 	}
 
-	// 再扩回宽列 1280px：应无缝切回右上角悬浮 1 张。
+	// 再扩回宽列 1280px：依然稳居底部停靠 1 张且绝不出现双实例。
 	h.tester.Resize(1280, 820)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -144,8 +144,8 @@ func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	if len(reWideHits) != 1 {
 		t.Fatalf("回扩宽列 1280px 后待办清单应严格仅有 1 个实例，实际=%d rects=%+v", len(reWideHits), reWideHits)
 	}
-	if reWideHits[0].Y > 300 {
-		t.Fatalf("回扩宽列 1280px 后待办应回切右上角（Y<=300），实际 rect=%+v", reWideHits[0])
+	if reWideHits[0].Y < 320 {
+		t.Fatalf("回扩宽列 1280px 后待办应稳居底部停靠区域而非右上角（Y>=320），实际 rect=%+v", reWideHits[0])
 	}
 }
 
@@ -254,20 +254,20 @@ func TestUI18NarrowColumnTodoEllipsisAndSingleLinePlaceholder(t *testing.T) {
 	}
 	setupRound3TodoSession(t, h, "sess-ui18", true, todos)
 
-	// (1) 右上角 320px Arc Agent Plan 任务浮层内，超长条目文本本身应保持单行省略高度（<=24px）且宽度不撑出浮层外；
-	// 整行可点击热区含行内上下 5px padding 亦应严格保持单行高度（<=32px）。
+	// (1) 宽屏单栏（1280px）下历史 todo_write 计划卡统一停靠在底部输入框正上方（绝不漂浮右上角压盖正文），
+	// 超长条目文本本身应保持单行省略高度（<=24px）且宽度不撑破 760px 主对话列。
 	todoTextAcc, ok := h.tester.AccessByRole(ui.RoleText, longTodo)
 	if !ok {
 		t.Fatalf("未找到待办长条目文本节点，texts=%q", h.tester.Texts())
 	}
+	if todoTextAcc.Bounds.Y < 200 {
+		t.Fatalf("宽屏单栏待办卡应停靠在底部输入框正上方而非右上角（期望 Y>=200），实际 rect=%+v", todoTextAcc.Bounds)
+	}
 	if todoTextAcc.Bounds.H > 24 {
 		t.Fatalf("待办长条目文本应走单行省略（H<=24），实际 H=%.1f rect=%+v", todoTextAcc.Bounds.H, todoTextAcc.Bounds)
 	}
-	if todoTextAcc.Bounds.W > 320 {
-		t.Fatalf("待办长条目文本宽度不应撑破 320px 浮卡，实际 W=%.1f rect=%+v", todoTextAcc.Bounds.W, todoTextAcc.Bounds)
-	}
-	if todoRowRect, ok := h.tester.Find(longTodo); !ok || todoRowRect.H > 32 || todoRowRect.W > 320 {
-		t.Fatalf("待办长条目单行热区不应折行或撑破 320px 浮卡（H<=32, W<=320），ok=%v rect=%+v", ok, todoRowRect)
+	if todoTextAcc.Bounds.W > kit.ContentMaxWidth {
+		t.Fatalf("待办长条目文本宽度不应撑破主对话列（W<=%.0f），实际 W=%.1f rect=%+v", kit.ContentMaxWidth, todoTextAcc.Bounds.W, todoTextAcc.Bounds)
 	}
 	dumpRound3PNGIfRequested(t, "08_light_wide_todo_ellipsis.png", h.tester)
 

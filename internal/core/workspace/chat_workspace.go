@@ -104,21 +104,10 @@ func ValidateChatWorkspaceRoot(rawRoot, dataDir string) (string, error) {
 }
 
 // ResolveChatWorkspaceRoot 按用户偏好解析安全有效的聊天工作区根目录；未配置或配置非法时回落默认目录。
+// 结果经线程安全有界 TTL 缓存，避免高频读取重复触发磁盘 EvalSymlinks/lstat。
 func ResolveChatWorkspaceRoot(configuredRoot, dataDir string) string {
-	if strings.TrimSpace(configuredRoot) != "" {
-		if valid, err := ValidateChatWorkspaceRoot(configuredRoot, dataDir); err == nil {
-			return valid
-		}
-	}
-	def := DefaultChatWorkspaceRoot()
-	if valid, err := ValidateChatWorkspaceRoot(def, dataDir); err == nil {
-		return valid
-	}
-	fallback := filepath.Clean(filepath.Join(os.TempDir(), "plume-workspaces"))
-	if valid, err := ValidateChatWorkspaceRoot(fallback, dataDir); err == nil {
-		return valid
-	}
-	return fallback
+	root, _ := cachedResolveChatWorkspaceRoot(configuredRoot, dataDir)
+	return root
 }
 
 // ChatWorkspaceSlug 根据 sessionID 生成稳定且防碰撞的目录名（不随会话标题变化）。
@@ -160,10 +149,10 @@ func EnsureChatWorkspacePath(dir, configuredRoot, dataDir string) error {
 	if cleanDir == "" || !filepath.IsAbs(cleanDir) {
 		return ErrChatWorkspaceInvalidRoot
 	}
-	if !IsChatWorkspacePath(configuredRoot, dataDir, cleanDir) {
+	root := matchingChatWorkspaceRootStrict(configuredRoot, dataDir, cleanDir)
+	if root == "" {
 		return ErrChatWorkspaceSymlinkEscape
 	}
-	root := matchingChatWorkspaceRoot(configuredRoot, dataDir, cleanDir)
 	if err := ensureNotEscapingSymlinkPath(root); err != nil {
 		return err
 	}
@@ -191,31 +180,6 @@ func EnsureScopeWorkspace(scope Scope) error {
 // IsChatWorkspacePath 判断 target 是否为某个散聊会话的独立工作区目录（匹配当前配置根目录或默认根目录下的直接子目录）。
 func IsChatWorkspacePath(configuredRoot, dataDir, target string) bool {
 	return matchingChatWorkspaceRoot(configuredRoot, dataDir, target) != ""
-}
-
-func matchingChatWorkspaceRoot(configuredRoot, dataDir, target string) string {
-	cleanTarget := filepath.Clean(strings.TrimSpace(target))
-	if cleanTarget == "" || !filepath.IsAbs(cleanTarget) {
-		return ""
-	}
-	base := filepath.Base(cleanTarget)
-	if !strings.HasPrefix(base, ChatWorkspaceSessionPrefix) || base == ChatWorkspaceSessionPrefix {
-		return ""
-	}
-	parentCanon := Canonical(filepath.Dir(cleanTarget))
-	candidates := []string{ResolveChatWorkspaceRoot(configuredRoot, dataDir)}
-	if def := ResolveChatWorkspaceRoot("", dataDir); def != "" && !SameFilePath(def, candidates[0]) {
-		candidates = append(candidates, def)
-	}
-	for _, root := range candidates {
-		if root == "" {
-			continue
-		}
-		if SameFilePath(Canonical(root), parentCanon) {
-			return root
-		}
-	}
-	return ""
 }
 
 // InspectChatWorkspace 检查指定聊天工作区是否存在及其包含的用户文件数量与体积（扫描上限 2000 项防超大目录卡顿）。
@@ -267,7 +231,7 @@ func RemoveChatWorkspace(configuredRoot, dataDir, dir string) error {
 	if clean == "" {
 		return nil
 	}
-	if !IsChatWorkspacePath(configuredRoot, dataDir, clean) {
+	if matchingChatWorkspaceRootStrict(configuredRoot, dataDir, clean) == "" {
 		return ErrChatWorkspaceSymlinkEscape
 	}
 	info, err := os.Lstat(clean)
