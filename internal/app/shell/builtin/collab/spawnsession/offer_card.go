@@ -21,7 +21,8 @@ import (
 )
 
 // buildOfferCard 渲染输入框上方毛玻璃阴影询问卡（可折叠顶栏、倒计时、+N 排队计数、左侧「以后不再问」、右侧同款模型/档位 + 32px「开新会话」）。
-func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID string, offer domain.PendingOffer, readExtra func() int) {
+// 当 hostManagedMotion 为 true（由宿主 FloatCardPresence 统一托管入退场生命周期）时，避免内部抢先卸载触发 flagExiting 导致父槽坍塌下坠。
+func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID string, offer domain.PendingOffer, readExtra func() int, hostManagedMotion bool) {
 	txt := stringsFor(m)
 	draft := p.ensureOfferDraft(offer)
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
@@ -35,14 +36,7 @@ func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID st
 	collapsedSig := ui.NewSignal(p.collapsedOfferID == offer.ID)
 	expirySig := mountOfferExpirySignal(m, offer.ExpiresAt)
 
-	ui.Show(func() bool {
-		_ = revSig.Get()
-		if !p.enabled.Load() {
-			return false
-		}
-		_, ok := p.svc.PendingOfferByID(offer.ID)
-		return ok
-	}, func() {
+	renderCard := func() {
 		d := pal.DarkMix
 		card := ui.Column().Key(barKey).Style(
 			s.Width(s.Fill), s.Radius(pal.RCard),
@@ -52,7 +46,9 @@ func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID st
 				s.BoxShadow{Y: 1, Blur: 6, Spread: -2, Color: s.RGBA(0, 0, 0, kit.LerpFloat32(0.08, 0.38, d))},
 			),
 		).Role(ui.RoleDialog).Label(txt.offerHeadline)
-		pal.Motion(card, anim.FloatCardTransition(reduced))
+		if !hostManagedMotion {
+			pal.Motion(card, anim.FloatCardTransition(reduced))
+		}
 		glassTint := pal.Float.Alpha(0.92)
 		card.Draw(func(painter *ui.Painter, r ui.Rect) {
 			kit.DrawFrostedSurface(painter, r, 12, glassTint, pal.Float.Alpha(0.96), pal.RCard)
@@ -165,7 +161,19 @@ func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID st
 				})
 			})
 		})
-	})
+	}
+	if hostManagedMotion {
+		renderCard()
+		return
+	}
+	ui.Show(func() bool {
+		_ = revSig.Get()
+		if !p.enabled.Load() {
+			return false
+		}
+		_, ok := p.svc.PendingOfferByID(offer.ID)
+		return ok
+	}, renderCard)
 }
 
 // buildCompactModelControls 渲染对齐 Electron ui.ModelControls（ModelTrigger + EffortTrigger）的模型与思考档位触发控件：

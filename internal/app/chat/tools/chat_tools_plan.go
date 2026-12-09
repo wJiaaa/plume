@@ -60,21 +60,20 @@ func (st *planCardState) notify(a *view) {
 	a.Signals.Notify(kit.DomainOverlays)
 }
 
-func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, p theme.Palette) {
+func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool, p theme.Palette) {
 	pp := pa.PlanPayload
 	if pp == nil {
 		return
 	}
-	m, reqID := locales.In(ui.Current().Locale()), pa.Req.ID
+	m, reqID, sid := locales.In(ui.Current().Locale()), pa.Req.ID, pa.Req.SessionID
+	if sid == "" {
+		sid = paneSessionID(a.App, cp)
+	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	rev := a.AgentRuntime.Workflow.PlanReviews[reqID]
 	if rev == nil {
 		rev = &statewf.PlanReviewState{SessionID: pa.Req.SessionID, RequestID: reqID}
 		a.AgentRuntime.Workflow.PlanReviews[reqID] = rev
-	}
-	sid := pa.Req.SessionID
-	if sid == "" {
-		sid = paneSessionID(a.App, cp)
 	}
 	effMode, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(sid))
 	st := &planCardState{
@@ -107,7 +106,9 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	})
 	// 对齐 Electron .plume-plan-card：非浮层内联卡（无毛玻璃、无投影），左对齐于消息正文列，最宽 600px。
 	card := ui.Column().Key(paneScopedKey(cp, "plan-card-"+reqID)).Style(s.Width(s.Fill), s.MaxWidth(planCardMaxWidth), s.MaxHeight(func() s.Length { return s.Px(vpMemo.Get().maxCardH) }), s.AlignSelf(s.Start), s.Radius(p.RDialog), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Background(p.Float), s.Overflow(s.Clip)).Unselectable().Role(ui.RoleDialog).Label(m.PlanApprovalHeading())
-	p.Motion(card, anim.FloatCardTransition(st.reduced))
+	if withMotion {
+		p.Motion(card, anim.FloatCardTransition(st.reduced))
+	}
 	cardSize := card.Size()
 	st.metricsMemo = ui.NewMemo(func() planMetrics {
 		aw, sk := planCardActionMetrics(a.App, winSize.Get().Width, cardSize.Get().Width, vpMemo.Get().stageW)

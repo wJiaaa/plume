@@ -64,7 +64,7 @@ func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	st.focusTarget.Set("custom")
 }
 
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool, p theme.Palette) {
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, p theme.Palette) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
@@ -99,7 +99,8 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		headline = m.AskUserCardTitle()
 	}
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
-	styleComposerFloatCard(card, p, m.AskUserCardTitle(), reduced, withMotion)
+	styleComposerFloatCard(card, p, m.AskUserCardTitle())
+	anim.TrackCardCollapseExpandFloor(collapsedSig, card, reduced, cp.SetApprovalExpandFloor)
 	openReader := func() bool { return !collapsedSig.Get() }
 	shortcutsOpen := func() bool {
 		_ = a.Signals.Watch(kit.DomainLayout)

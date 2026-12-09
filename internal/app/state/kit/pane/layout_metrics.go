@@ -97,3 +97,53 @@ func (p *ChatPane) SetApprovalFloatH(h float32) {
 		setMeasuredDim(p.EnsureApprovalFloatH(), h, true)
 	}
 }
+
+// EnsureApprovalExiting 返回浮动审批/问答卡是否正处于受控退场窗口的响应式信号，
+// 供浮动宿主冻结 Bottom 基准值，并供内联待办/Agent Plan 卡片延迟承接防同帧抢位叠印。
+func (p *ChatPane) EnsureApprovalExiting() *ui.Signal[bool] {
+	if p == nil {
+		return nil
+	}
+	if p.ApprovalExitingSig == nil {
+		p.ApprovalExitingSig = ui.NewSignal(false)
+	}
+	return p.ApprovalExitingSig
+}
+
+// SetApprovalExiting 更新当前窗格审批卡受控退场状态（仅在状态变化时写入）。
+func (p *ChatPane) SetApprovalExiting(exiting bool) {
+	if p == nil {
+		return
+	}
+	sig := p.EnsureApprovalExiting()
+	if sig.Peek() != exiting {
+		sig.Set(exiting)
+	}
+}
+
+// IsApprovalExiting 以响应式方式报告当前窗格审批卡是否正处于受控退场窗口。
+func (p *ChatPane) IsApprovalExiting() bool {
+	if p == nil {
+		return false
+	}
+	return p.EnsureApprovalExiting().Get()
+}
+
+// EnsureApprovalExpandFloor 返回浮动审批/提问卡从折叠态重新展开时的同帧同步预测高度底线信号，
+// 消除卡片展开首帧先长高、colSize 滞后 1 帧回写导致的对话流短暂压盖。
+func (p *ChatPane) EnsureApprovalExpandFloor() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.ApprovalExpandFloorSig == nil {
+		p.ApprovalExpandFloorSig = ui.NewSignal(float32(0))
+	}
+	return p.ApprovalExpandFloorSig
+}
+
+// SetApprovalExpandFloor 更新浮动审批/提问卡展开期同帧高度底线（0 表示未处于展开预推期）。
+func (p *ChatPane) SetApprovalExpandFloor(h float32) {
+	if p != nil {
+		setMeasuredDim(p.EnsureApprovalExpandFloor(), h, true)
+	}
+}

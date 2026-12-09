@@ -4,6 +4,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,28 +90,13 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 }
 
 func (a *view) hasPendingApprovalForSession(sessionID string) bool {
-	for _, pa := range a.Overlays.Approvals {
-		if sessionID != "" && pa.Req.SessionID == sessionID {
-			return true
-		}
-	}
-	return false
+	return sessionID != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.SessionID == sessionID })
 }
 func (a *view) hasPendingApprovalForCall(callID string) bool {
-	for _, pa := range a.Overlays.Approvals {
-		if callID != "" && pa.Req.CallID == callID {
-			return true
-		}
-	}
-	return false
+	return callID != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.CallID == callID })
 }
 func (a *view) hasPendingApprovalForCurrent() bool {
-	for _, pa := range a.Overlays.Approvals {
-		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID })
 }
 func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingApproval, int) {
 	if a == nil || len(a.Overlays.Approvals) == 0 {
@@ -157,9 +143,19 @@ type approvalBannerKey struct {
 	hasPluginCard bool
 }
 
-// HasVisibleApprovalBannerFor 报告指定窗格当前是否正在展示审批/问答/他话待审卡（供内联待办卡自动避让防堆叠）。
+// HasVisibleApprovalBannerFor 报告指定窗格当前是否存在活跃待展示的审批/问答/他话待审卡。
 func HasVisibleApprovalBannerFor(a *state.App, cp *state.ChatPane) bool {
 	return a != nil && len(a.Overlays.Approvals) > 0 && (&view{App: a}).computeApprovalBannerKey(cp, false).mode != 0
+}
+
+// ApprovalBannerSuppressesInlineCard 报告指定窗格审批卡是否正在展示或处于受控退场交接期，
+// 供内联待办/Agent Plan 卡片与回底按钮统一订阅，实现审批轻落退场后再平滑承接，杜绝同帧抢位叠印。
+func ApprovalBannerSuppressesInlineCard(a *state.App, cp *state.ChatPane) bool {
+	if a != nil {
+		_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
+	}
+	exiting := cp != nil && cp.EnsureApprovalExiting().Get()
+	return exiting || HasVisibleApprovalBannerFor(a, cp)
 }
 
 func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) approvalBannerKey {
@@ -184,7 +180,7 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 	return approvalBannerKey{mode: 2, reqID: pa.Req.ID, kind: pa.Kind, srcLabel: approvalSourceLabel(a.App, sid, pa.Req.SessionID), hasPluginCard: hasPlugin}
 }
 
-// buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并排除全部可见窗格会话防双屏误报「其他会话待审批」。
+// buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并以受控入退场容器替代 flagExiting 防父槽坍塌下坠。
 func (a *view) buildApprovalBannerFor(p theme.Palette, cp *state.ChatPane) {
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
@@ -194,57 +190,56 @@ func (a *view) buildApprovalBannerFor(p theme.Palette, cp *state.ChatPane) {
 		_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
 		return a.paneApprovalExtraCount(cp)
 	})
-	ui.DynamicOn(targetMemo.Get, func(key approvalBannerKey) {
-		if key.mode == 0 {
-			return
-		}
-		m, reduced := locales.In(ui.Current().Locale()), a.ReduceMotion() || p.Reduced
-		sid, isActive := paneSessionID(a.App, cp), a.IsActivePane(cp)
-		current, other := collectPaneApprovals(a.App, cp, sid, isActive)
-		if key.mode == 1 && other != nil {
-			jumpSID, title := approvalJumpTarget(a.App, other.Req.SessionID), ""
-			if a.host.SessionTitleByID != nil {
-				title = a.host.SessionTitleByID(jumpSID)
-			}
-			banner := ui.Row().Key(paneScopedKey(cp, "approval-other-banner")).Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Radius(p.RCard), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Line), s.Align(s.Center))
-			p.Motion(banner, anim.FloatCardTransition(reduced))
-			banner.Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(p.Accent), s.NoShrink(true))
-				ui.Text(m.ApprovalOtherSessionBanner(title, other.Req.Title)).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				kit.SmallPillButton(paneScopedKey(cp, "approval-jump"), m.ApprovalJumpButton(), p, false, func() {
-					if a.host.OpenSession != nil {
-						a.host.OpenSession(jumpSID)
-					}
+	instantExit := func(prev approvalBannerKey) bool {
+		return prev.reqID != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.ID == prev.reqID })
+	}
+	anim.FloatCardPresence(
+		paneScopedKey(cp, "approval-presence"), targetMemo, func(k approvalBannerKey) bool { return k.mode != 0 },
+		func() bool { return a.ReduceMotion() || p.Reduced }, instantExit, func(exiting bool) { cp.SetApprovalExiting(exiting) },
+		func(key approvalBannerKey) {
+			m, sid, isActive := locales.In(ui.Current().Locale()), paneSessionID(a.App, cp), a.IsActivePane(cp)
+			current, other := collectPaneApprovals(a.App, cp, sid, isActive)
+			if key.mode == 1 && other != nil {
+				jumpSID, title := approvalJumpTarget(a.App, other.Req.SessionID), ""
+				if a.host.SessionTitleByID != nil {
+					title = a.host.SessionTitleByID(jumpSID)
+				}
+				ui.Row().Key(paneScopedKey(cp, "approval-other-banner")).Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Radius(p.RCard), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.Line), s.Align(s.Center)).Children(func() {
+					ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(p.Accent), s.NoShrink(true))
+					ui.Text(m.ApprovalOtherSessionBanner(title, other.Req.Title)).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					kit.SmallPillButton(paneScopedKey(cp, "approval-jump"), m.ApprovalJumpButton(), p, false, func() {
+						if a.host.OpenSession != nil {
+							a.host.OpenSession(jumpSID)
+						}
+					})
 				})
-			})
-			return
-		}
-		if len(current) > 0 {
-			a.renderApprovalHeadCard(cp, current[0], key.srcLabel, extraMemo.Get, sid, m, p)
-		}
-	})
+				return
+			}
+			if len(current) > 0 {
+				a.renderApprovalHeadCard(cp, current[0], key.srcLabel, extraMemo.Get, sid, m, p)
+			}
+		},
+	)
 }
 
 func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, sid string, m locales.Messages, p theme.Palette) {
-	if a.tryBuildPluginRequestCard(cp, pa, srcLabel, readExtra, p) {
+	if a.tryBuildPluginRequestCard(cp, pa, srcLabel, readExtra, true, p) {
 		return
 	}
 	reduced := a.ReduceMotion() || p.Reduced
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
 		if srcLabel == "" {
-			a.buildAskUserCardFor(cp, pa, readExtra, true, p)
+			a.buildAskUserCardFor(cp, pa, readExtra, p)
 			return
 		}
-		wrap := ui.Column().Key(paneScopedKey(cp, "approval-ask-bubbled-"+pa.Req.ID)).Style(s.Width(s.Fill), s.Gap(4))
-		p.Motion(wrap, anim.FloatCardTransition(reduced))
-		wrap.Children(func() {
+		ui.Column().Key(paneScopedKey(cp, "approval-ask-bubbled-"+pa.Req.ID)).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
-			a.buildAskUserCardFor(cp, pa, readExtra, false, p)
+			a.buildAskUserCardFor(cp, pa, readExtra, p)
 		})
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
-		a.buildPlanApprovalCardFor(cp, pa, readExtra, p)
+		a.buildPlanApprovalCardFor(cp, pa, readExtra, false, p)
 		return
 	}
 	req, collapsedPtr := pa.Req, paneCollapsedApprovalPtr(a.App, cp)
@@ -253,7 +248,8 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 	openReader := func() bool { return !collapsedSig.Get() }
 	metaStyle := s.Of(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 	card := ui.Column().Key(paneScopedKey(cp, "approval-card-"+req.ID))
-	styleComposerFloatCard(card, p, m.ApprovalDialogLabel(req.Title), reduced, true)
+	styleComposerFloatCard(card, p, m.ApprovalDialogLabel(req.Title))
+	anim.TrackCardCollapseExpandFloor(collapsedSig, card, reduced, cp.SetApprovalExpandFloor)
 	card.Children(func() {
 		hdrHovered := ui.NewSignal(false)
 		caretCol := anim.ChevronHoverColor(nil, hdrHovered, func(theme.Palette) s.Color { return p.InkFaint }, func(theme.Palette) s.Color { return p.Ink })
@@ -365,16 +361,14 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 	})
 }
 
-// styleComposerFloatCard 统一输入框上方悬浮审批/问答卡的圆角、柔和描边、轻投影、毛玻璃材质与底部轻浮出入场动效。
-func styleComposerFloatCard(card ui.Element, p theme.Palette, label string, reduced, withMotion bool) {
+// styleComposerFloatCard 统一输入框上方悬浮审批/问答卡的圆角、柔和描边、轻投影与毛玻璃材质（出入场动效由外层 FloatCardPresence 托管）。
+func styleComposerFloatCard(card ui.Element, p theme.Palette, label string) {
 	d := p.DarkMix
+	// 仅在审批卡仍挂在审批队列且未被其他逻辑移除时保留卡片外观；退场动效由外层 FloatCardPresence 托管。
 	card.Style(s.Width(s.Fill), s.Radius(p.RDialog), s.BorderWidth(1), s.BorderColor(p.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Overflow(s.Clip), s.Shadow(
 		s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, d))},
 		s.BoxShadow{Y: 8, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, theme.Lerp(0.09, 0.40, d))},
 	)).Role(ui.RoleDialog).Label(label)
-	if withMotion {
-		p.Motion(card, anim.FloatCardTransition(reduced))
-	}
 	glassTint := p.Float.Alpha(0.96)
 	card.Draw(func(painter *ui.Painter, r ui.Rect) {
 		kit.DrawFrostedSurface(painter, r, 14, glassTint, p.Float, p.RDialog)

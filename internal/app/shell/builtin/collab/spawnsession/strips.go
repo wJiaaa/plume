@@ -128,7 +128,7 @@ func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req s
 			if p.hasOfferInApprovals(offer.ID) {
 				return
 			}
-			p.buildOfferCard(pal, m, req.PaneID, offer, nil)
+			p.buildOfferCard(pal, m, req.PaneID, offer, nil, false)
 		}
 	})
 }

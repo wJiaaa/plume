@@ -319,16 +319,18 @@ func startIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func()
 	})
 }
 
-type replyRowMeta struct {
-	showActions, isLastRound, isTurnTail, running bool
-	userSeq                                       int
-	stats                                         *state.TurnFooterStats
-}
-type replyActionSig struct {
-	show, last, run, hasStats bool
-	userSeq                   int
-	stats                     state.TurnFooterStats
-}
+type (
+	replyRowMeta struct {
+		showActions, isLastRound, isTurnTail, running bool
+		userSeq                                       int
+		stats                                         *state.TurnFooterStats
+	}
+	replyActionSig struct {
+		show, last, run, hasStats bool
+		userSeq                   int
+		stats                     state.TurnFooterStats
+	}
+)
 
 func replyActionSigOf(rm replyRowMeta) replyActionSig {
 	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
@@ -368,18 +370,17 @@ func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
 	return true
 }
 
-// buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主（满足父节点 laid==true 契约），实时回写高度联动留白并平滑跟移 Bottom。
+// buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主，退场期冻结 Bottom 与槽高防下坠和反向拽飞。
 func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, readDockW func() float32) {
-	dockHSig, colWFn, maxW, isCompactPad, toolsHost := cp.EnsureComposerDockH(), cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout(), a.host.Tools
+	dockHSig, floatHSig, exitingSig, toolsHost := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH(), cp.EnsureApprovalExiting(), a.host.Tools
+	colWFn, maxW, isCompactPad := cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout()
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
-	cp.EnsureApprovalFloatH()
-	bottomReader := cards.SmoothFloatingDockBottom(dockHSig, 8, func() bool { return a.ReduceMotion() || p.Reduced })
+	bottomReader := cards.SmoothFloatingDockBottomWithFreeze(dockHSig, floatHSig, exitingSig, 8, func() bool { return a.ReduceMotion() || p.Reduced })
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
-		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
-		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
+		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }), s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
 		s.Dynamic(func() s.Attr {
 			a.watchDomains(kit.DomainLayout)
 			if isCompactPad {
@@ -391,8 +392,9 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, 
 	).PassThrough(true).Children(func() {
 		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).PassThrough(true)
 		colSize := cardCol.Size()
-		cardCol.Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, p, cp) })
+		minH := cards.FrozenFloatMinHeight(exitingSig, colSize, floatHSig)
+		cardCol.Style(s.MinHeight(func() s.Length { return s.Px(minH.Get()) })).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, p, cp) })
 		ui.Watch(colSize.Get, func(sz, _ ui.Size) { cp.SetApprovalFloatH(sz.Height) })
-		ui.OnCleanup(func() { cp.SetApprovalFloatH(0) })
+		ui.OnCleanup(func() { cp.SetApprovalFloatH(0); cp.SetApprovalExiting(false) })
 	})
 }

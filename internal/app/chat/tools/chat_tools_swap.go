@@ -338,7 +338,7 @@ func (a *view) isHumanCardPaneActive(cp *state.ChatPane) bool {
 	return a.IsActivePane(cp)
 }
 func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
-	return a.isHumanCardPaneActive(cp) && !a.hasAnyBlockingModalForAsk() &&
+	return a.isHumanCardPaneActive(cp) && (cp == nil || !cp.EnsureApprovalExiting().Peek()) && !a.hasAnyBlockingModalForAsk() &&
 		(a.host.HasAnyOverlayOpen == nil || !a.host.HasAnyOverlayOpen()) &&
 		(a.Composer.InputHandle == (ui.Element{}) || !a.Composer.InputHandle.Focused()) &&
 		(cp == nil || cp.Composer.InputHandle == (ui.Element{}) || !cp.Composer.InputHandle.Focused()) &&

@@ -12,6 +12,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -63,15 +64,12 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 		}
 	}
 	resolveCardW := func() float32 {
-		if cardSize != nil {
-			if w := cardSize.Get().Width; w > 0 {
-				return w
-			}
+		if cardSize != nil && cardSize.Get().Width > 0 {
+			return cardSize.Get().Width
 		}
 		return fallbackComposerCardW(resolveOuterW(), maxW, centered, isChild || isPopout, pc.compEl)
 	}
 	peekCardW := func() float32 { return ui.Untrack(resolveCardW) }
-
 	// 首帧同步初始化（全在 Untrack 中执行，零 Untracked 读取）。
 	ui.Untrack(func() struct{} {
 		cw := resolveCardW()
@@ -90,7 +88,6 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 		a.applyPendingDraftAndQuotes(initLoc, pc, cw, p, isPopout, edited, chips)
 		return struct{}{}
 	})
-
 	inputSig, chipsRevSig := ui.NewSignal(pc.draft.Input), ui.NewSignal(pc.draft.AttachmentChips.Version^(pc.draft.QuoteChips.Version<<10))
 	bumpChipsRev := func() {
 		next := pc.draft.AttachmentChips.Version ^ (pc.draft.QuoteChips.Version << 10)
@@ -141,14 +138,20 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 	outer.Children(func() {
 		ui.Column().Key(pc.scoped("composer-stack")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW), s.Gap(8)).Children(func() {
 			if !centered {
-				colWFn, suppressTodo := pc.cp.MainColWidthReader(resolveOuterW), func() bool { return chattools.HasVisibleApprovalBannerFor(a.App, pc.cp) }
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+				colWFn, suppressTodo := pc.cp.MainColWidthReader(resolveOuterW), func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.App, pc.cp) }
+				stripKey := ui.NewMemo(func() [3]string {
+					a.watchDomains(kit.DomainChat, kit.DomainLayout)
+					if sv := currentView(); sv != nil {
+						return [3]string{pc.sid(), sv.UiKey(), c.Locale()}
+					}
+					return [3]string{}
+				})
+				ui.DynamicOn(stripKey.Get, func(sk [3]string) {
 					if sv := currentView(); sv != nil {
 						if !isChild {
-							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, p, locales.In(c.Locale()), pc.cp.ID, pc.sid())
+							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, p, locales.In(sk[2]), pc.cp.ID, sk[0])
 						}
-						cards.BuildInlineTodoCardLive(a.App, a.host.Cards, sv, colWFn, suppressTodo, p)
+						anim.InlineRelayFade(pc.scoped("todo-inline-relay"), suppressTodo, func() bool { return cards.HasOpenSessionTodos(a.App, sv) }, func() bool { return a.ReduceMotion() || p.Reduced }, func() { cards.BuildInlineTodoCardLive(a.App, a.host.Cards, sv, colWFn, suppressTodo, p) })
 					}
 				})
 			}

@@ -28,6 +28,7 @@ type RequestCardReq struct {
 	WindowID                                                     string
 	NewWebView                                                   func(mygo.WebViewOptions) *mygo.WebView
 	BuildFallback                                                func()
+	HostManagedMotion                                            bool
 }
 
 // CodeBlockReq 描述插件接管围栏代码块（code_block）HTML 渲染时的纯值上下文。
