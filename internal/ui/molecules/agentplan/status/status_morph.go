@@ -29,14 +29,29 @@ type morphCurves struct {
 	bodyShiftY float32
 }
 
+// islandRadii 返回与全局圆角规范对齐的收起态克制胶囊圆角（10–12px）与展开态卡片圆角（p.RCard）。
+func islandRadii(p theme.Palette) (pillR, expandedR float32) {
+	expandedR = p.RCard
+	if expandedR <= 0 {
+		expandedR = 14
+	}
+	expandedR = min(PillHeight*0.5, expandedR)
+	pillBase := p.RBtn + 1
+	if pillBase < 10 {
+		pillBase = 11
+	}
+	pillR = min(expandedR, min(float32(12), pillBase))
+	return pillR, expandedR
+}
+
 // computeMorphCurves 根据弹簧进度 m ∈ [0,1] 与当前方向（展开/收起）计算分段进度条与列表内容透明度及微位移：
 //   - 展开期：进度条先手微错拍显现（m 0.04→0.34），列表紧跟显现（m 0.10→0.58），杜绝前段 67ms 惨白空壳；
 //   - 收起期：随临界阻尼弹簧实际缩高同步平滑收淡（m^0.78），杜绝中段 83–100ms 纯白空盒。
 func computeMorphCurves(m float32, opening bool) morphCurves {
 	m = clamp01(m)
 	if opening {
-		progA := clamp01((m - 0.04) / 0.30)
-		bodyA := clamp01((m - 0.10) / 0.48)
+		progA := theme.EasePlumeOut(clamp01((m - 0.04) / 0.30))
+		bodyA := theme.EasePlumeOut(clamp01((m - 0.10) / 0.48))
 		return morphCurves{
 			progAlpha:  progA,
 			bodyAlpha:  bodyA,
@@ -268,8 +283,15 @@ func buildQuickActionChip(
 	}
 
 	chipHover := ui.NewSignal(false)
+	chipR := func() float32 {
+		r := min(pal.Get().RSM, float32(7))
+		if r <= 0 {
+			return 7
+		}
+		return r
+	}
 	btn := ui.ButtonBase().Key(key).Style(
-		s.Height(22), s.Radius(11), s.NoShrink(true),
+		s.Height(22), s.Radius(chipR), s.NoShrink(true),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 		s.Background(func() s.Color {
 			_, bg, bh := toneColors()
@@ -285,6 +307,7 @@ func buildQuickActionChip(
 			}
 			return s.Of(s.Padding(0, 8), s.Gap(4))
 		}),
+		theme.LivePressMotionState(),
 		theme.HoverOf(pal),
 	).Label(labelFn).Tooltip(tipFn)
 	btn.OnHover(chipHover.Set)

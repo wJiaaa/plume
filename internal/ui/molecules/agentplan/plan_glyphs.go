@@ -1,4 +1,4 @@
-// plan_glyphs.go 提供 6 态 16×16 纯 GPU 矢量状态图形绘制（含 220ms 完成对勾描边与旋转弧）、
+// plan_glyphs.go 提供 6 态 16×16 纯 GPU 矢量状态图形绘制（含 220ms 完成对勾描边与 3×2 六点呼吸脉冲点阵）、
 // 默认可插拔居中旋转折叠箭头、品牌微标兜底、2px 二合一微推进弹簧进度条与 260ms 临界阻尼弹簧折叠容器。
 package agentplan
 
@@ -18,31 +18,29 @@ const (
 	planGlyphSize         float32 = 16
 	planCheckDrawDur              = 220 * time.Millisecond
 	planProgressSpringDur         = 260 * time.Millisecond
-	planSpinnerPeriodMs           = 1100.0
+	planMorphCrossDur             = 220 * time.Millisecond
+	planPulsePeriodMs             = 1200.0
 	planDecorativeFPS             = 30
+	planChevronRotateDur          = 150 * time.Millisecond
 )
 
 // buildStepGlyph 在固定 16×16 槽位绘制六态专属矢量图形（不依赖单一颜色编码）：
-// Done 实心绿盘白勾（完成瞬间 220ms 淡入+描边）、Active 旋转进度弧、Paused 双竖杠、
+// Done 实心绿盘白勾（完成瞬间 220ms 淡入+描边）、Active 3×2 横向六点顺时针呼吸脉冲点阵、Paused 双竖杠、
 // Failed 实心红盘白感叹号、Skipped 虚线圆环、Pending 细描边空心圆环。
 func buildStepGlyph(
 	key string, pal ui.Reader[theme.Palette], stateFn func() StepState,
 	openFn, reducedFn func() bool, labels Labels,
 ) ui.Element {
-	initState := ui.Untrack(stateFn)
-	initOpen := true
+	initState, curOpen := ui.Untrack(stateFn), true
 	if openFn != nil {
-		initOpen = ui.Untrack(openFn)
+		curOpen = ui.Untrack(openFn)
 	}
 	initProg := float32(0)
 	if initState == StepDone {
 		initProg = 1
 	}
 	checkAnim := ui.NewAnimated(initProg, ui.Animation{Duration: planCheckDrawDur, Ease: theme.EasePlumeOut})
-
-	curState := initState
-	curOpen := initOpen
-	curReduced := reducedFn != nil && ui.Untrack(reducedFn)
+	curState, curReduced := initState, reducedFn != nil && ui.Untrack(reducedFn)
 
 	box := ui.Box().Key(key).Style(
 		s.Width(planGlyphSize), s.Height(planGlyphSize), s.Shrink(0),
@@ -86,9 +84,7 @@ func buildStepGlyph(
 		}
 		box.Repaint()
 	})
-	ui.Watch(checkAnim.Get, func(_, _ float32) {
-		box.Repaint()
-	})
+	ui.Watch(checkAnim.Get, func(_, _ float32) { box.Repaint() })
 	theme.RepaintOn(box, pal)
 
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -99,7 +95,7 @@ func buildStepGlyph(
 			doneDiscCol := cur.Ok.MixOklab(s.RGB(0, 0, 0), theme.Lerp(0.34, 0.22, cur.DarkMix))
 			paintDoneGlyph(painter, cx, cy, doneDiscCol, cur.OnAccent, checkAnim.Peek())
 		case StepActive:
-			paintActiveSpinnerGlyph(painter, cx, cy, cur.Ink, !curReduced && curOpen)
+			paintActivePulseMatrixGlyph(painter, cx, cy, cur.Ink, !curReduced && curOpen)
 		case StepPaused:
 			paintPausedGlyph(painter, cx, cy, cur.InkMuted)
 		case StepFailed:
@@ -140,34 +136,46 @@ func paintDoneGlyph(painter *ui.Painter, cx, cy float32, discCol, checkCol s.Col
 	painter.StrokePath(path, 1.75, checkCol)
 }
 
-func paintActiveSpinnerGlyph(painter *ui.Painter, cx, cy float32, col s.Color, animate bool) {
-	const rad float32 = 6.1
-	const strokeW float32 = 1.65
-	painter.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, col.Alpha(0.16), strokeW, rad)
-	circum := float32(2 * math.Pi * float64(rad))
-	arcLen := circum * 0.34
-	start := float32(0.15)
-	arcCol := col.Alpha(0.55)
-	if animate {
-		painter.AnimationFrameRate(planDecorativeFPS)
-		ms := math.Mod(float64(painter.Now().UnixMilli()), planSpinnerPeriodMs)
-		if ms < 0 {
-			ms += planSpinnerPeriodMs
-		}
-		start = float32(ms / planSpinnerPeriodMs)
-		arcCol = col
+// paintActivePulseMatrixGlyph 复原旧版 TodoList 经典的 3×2 横向六点顺时针波浪呼吸脉冲点阵：
+// 上排左中右 → 下排右中左顺时针波浪流转，与 Draft 态竖排 2×3 拖拽手柄清晰区分；
+// 纯 GPU painter.Fill 绘制，ReduceMotion / 收起 / 静态时零帧率停钟绘清晰静帧。
+func paintActivePulseMatrixGlyph(painter *ui.Painter, cx, cy float32, col s.Color, animate bool) {
+	const (
+		dx        float32 = 4.2
+		dy        float32 = 4.2
+		staticA   float32 = 0.88
+		staticRad float32 = 1.38
+	)
+	pts := [6][2]float32{
+		{-dx, -dy / 2}, {0, -dy / 2}, {dx, -dy / 2},
+		{dx, dy / 2}, {0, dy / 2}, {-dx, dy / 2},
 	}
-	arc := (&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Dash(-start*circum, arcLen, circum-arcLen)
-	painter.StrokePath(arc, strokeW, arcCol)
+	live := animate && !painter.ReduceMotion()
+	var phase float64
+	if live {
+		painter.AnimationFrameRate(planDecorativeFPS)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), planPulsePeriodMs)
+		if ms < 0 {
+			ms += planPulsePeriodMs
+		}
+		phase = ms / planPulsePeriodMs * 2 * math.Pi
+	}
+	for i, pt := range pts {
+		alpha, rad := staticA, staticRad
+		if live {
+			wave := 0.5 + 0.5*math.Sin(phase-float64(i)*math.Pi/3)
+			alpha = float32(0.42 + 0.58*wave)
+			rad = float32(1.25 + 0.30*wave)
+		}
+		painter.Fill(ui.Rect{X: cx + pt[0] - rad, Y: cy + pt[1] - rad, W: rad * 2, H: rad * 2}, col.Alpha(alpha), rad)
+	}
 }
 
 func paintPausedGlyph(painter *ui.Painter, cx, cy float32, col s.Color) {
 	const barW, barH, gap float32 = 2.4, 8.8, 2.6
-	leftX := cx - gap*0.5 - barW
-	rightX := cx + gap*0.5
 	topY := cy - barH*0.5
-	painter.Fill(ui.Rect{X: leftX, Y: topY, W: barW, H: barH}, col, 1.1)
-	painter.Fill(ui.Rect{X: rightX, Y: topY, W: barW, H: barH}, col, 1.1)
+	painter.Fill(ui.Rect{X: cx - gap*0.5 - barW, Y: topY, W: barW, H: barH}, col, 1.1)
+	painter.Fill(ui.Rect{X: cx + gap*0.5, Y: topY, W: barW, H: barH}, col, 1.1)
 }
 
 func paintFailedGlyph(painter *ui.Painter, cx, cy float32, discCol, markCol s.Color) {
@@ -204,11 +212,11 @@ func defaultBrandMark(size float32, pal ui.Reader[theme.Palette]) {
 }
 
 // computePlanProgressFraction 计算顶部 2px 二合一进度条目标比例：
-// 1. 全部完成固定 1.0；
-// 2. 首步开始执行即给出清晰的微推进（≥ 8%），不再死呆在 0px 像卡死；
-// 3. 当前步骤随着子活动增加与完成，在本步份额内平滑推进至至多 78%，由临界阻尼弹簧丝滑过渡。
+// 1. Draft 态固定 0（仅保留柔和 1px 底线，切入 Running 时从左非线性柔滑展开）；
+// 2. 全部完成固定 1.0；
+// 3. 首步开始执行即给出清晰的微推进（≥ 8%），随当前步骤子活动推进平滑递增。
 func computePlanProgressFraction(st PlanStatus, m planMetrics) float32 {
-	if m.total <= 0 {
+	if m.total <= 0 || st == StatusDraft {
 		return 0
 	}
 	if st == StatusCompleted {
@@ -228,31 +236,39 @@ func computePlanProgressFraction(st PlanStatus, m planMetrics) float32 {
 	return min(float32(1), max(float32(0), base))
 }
 
-// buildHeaderProgressBar 将 Header 底分隔线升级为二合一 2px 临界阻尼弹簧进度条（260ms, Bounce: 0）。
+// buildHeaderProgressBar 将 Header 底分隔线升级为二合一 2px 临界阻尼弹簧进度条（260ms, Bounce: 0）；
+// 收起态时自动内缩至卡片平直底边段并淡出多余灰底线，杜绝底部圆角硬弯裁切与双线重影。
 func buildHeaderProgressBar(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
-	metricsMemo *ui.Memo[planMetrics], readReduced func() bool,
+	metricsMemo *ui.Memo[planMetrics], isDraftMemo *ui.Memo[bool],
+	openSig *ui.Signal[bool], readReduced func() bool,
 ) {
-	progSpring := ui.Animation{
-		Spring:    ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0},
-		NonMotion: true,
-	}
-	progTarget := func() float32 {
+	progSpring := ui.Animation{Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0}, NonMotion: true}
+	progAnim := theme.AnimateToOrJump(func() float32 {
+		if isDraftMemo != nil && isDraftMemo.Get() {
+			return 0
+		}
 		return computePlanProgressFraction(snapMemo.Get().Status, metricsMemo.Get())
-	}
-	progAnim := theme.AnimateToOrJump(progTarget, progSpring, readReduced)
+	}, progSpring, readReduced)
+	openAnim := theme.AnimateToOrJump(func() float32 {
+		if openSig == nil || openSig.Get() {
+			return 1
+		}
+		return 0
+	}, progSpring, readReduced)
 
 	curStatus := ui.Untrack(func() PlanStatus { return snapMemo.Get().Status })
 	bar := ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(2), s.Shrink(0))
 	ui.Watch(progAnim.Get, func(_, _ float32) { bar.Repaint() })
-	ui.Watch(func() PlanStatus { return snapMemo.Get().Status }, func(st, _ PlanStatus) {
-		curStatus = st
-		bar.Repaint()
-	})
+	ui.Watch(openAnim.Get, func(_, _ float32) { bar.Repaint() })
+	ui.Watch(func() PlanStatus { return snapMemo.Get().Status }, func(st, _ PlanStatus) { curStatus = st; bar.Repaint() })
 	theme.RepaintOn(bar, pal)
 	bar.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cur := pal.Peek()
-		painter.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, cur.LineSoft, 0)
+		openP := min(float32(1), max(float32(0), openAnim.Peek()))
+		if openP > 0.01 {
+			painter.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, cur.LineSoft.Alpha(openP), 0)
+		}
 		frac := min(float32(1), max(float32(0), progAnim.Peek()))
 		if frac <= 0.001 || r.W <= 0 {
 			return
@@ -266,15 +282,17 @@ func buildHeaderProgressBar(
 		case StatusPaused:
 			fillCol = cur.InkMuted
 		}
-		fillW := max(float32(4), r.W*frac)
-		painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillCol, 1)
+		inset := theme.Lerp(min(r.W*0.18, max(float32(0), cur.RCard)), 0, openP)
+		if trackW := r.W - inset*2; trackW > 0 {
+			painter.Fill(ui.Rect{X: r.X + inset, Y: r.Y, W: max(min(float32(4), trackW), trackW*frac), H: r.H}, fillCol, 1)
+		}
 	})
 }
 
 func buildInlinePlanActionBtn(key string, pal ui.Reader[theme.Palette], icon *ui.SVG, label, tip string, primary bool, onClick func()) {
 	btn := ui.ButtonBase().Key(key).Style(
-		s.Height(28), s.Padding(0, 12),
-		s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
+		s.Height(28), s.Padding(0, 12), s.Gap(6),
+		s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
 		theme.LivePressMotionState(),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			if primary {
@@ -321,11 +339,8 @@ func springCollapseFadeGrad(base s.Color) ui.LinearGradient {
 
 // springCollapse 使用统一 260ms 临界阻尼弹簧（Bounce: 0）平滑展开/收起列表体、子活动行、历史轨迹、失败详情与 Footer，
 // 收起途中阻断输入并叠加同底色柔化渐隐防文字腰斩，ReduceMotion 时单帧瞬切。
-func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedFn func() bool, fn func()) {
-	springSpec := ui.Animation{
-		Spring:    ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0},
-		NonMotion: true,
-	}
+func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedFn func() bool, surfaceBgFn func(theme.Palette) s.Color, fn func()) {
+	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0}, NonMotion: true}
 	grow := theme.AnimateToOrJump(func() float32 {
 		if readOpen() {
 			return 1
@@ -333,7 +348,7 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 		return 0
 	}, springSpec, reducedFn)
 
-	scopedPal, hasScoped := theme.Scoped()
+	withScope := theme.CaptureScope()
 	mounted := ui.NewMemo(func() bool { return readOpen() || grow.Get() > 0.005 })
 	ui.Show(mounted, func() {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
@@ -347,13 +362,7 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 			).IgnoreInput(func() bool { return !readOpen() })
 			bodySize = body.Size()
 			if fn != nil {
-				body.Children(func() {
-					if hasScoped {
-						theme.With(scopedPal, fn)
-						return
-					}
-					fn()
-				})
+				body.Children(func() { withScope(fn) })
 			}
 			ui.Show(func() bool {
 				g := grow.Get()
@@ -364,7 +373,12 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 					s.Height(func() s.Length { return s.Px(min(float32(20), grow.Get()*bodySize.Get().Height*0.42)) }),
 				).IgnoreInput(true)
 				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
-					if bg := pal.Peek().Float; bg.A > 0 {
+					cur := pal.Peek()
+					bg := cur.Float
+					if surfaceBgFn != nil {
+						bg = surfaceBgFn(cur)
+					}
+					if bg.A > 0 {
 						painter.FillGradient(r, springCollapseFadeGrad(bg), 0)
 					}
 				})

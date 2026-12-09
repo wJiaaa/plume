@@ -1,6 +1,6 @@
 // status_island.go 实现纯正 L2 StatusIsland 文档流原地单一容器弹簧舒展组件（对齐 Arc UI agent-status 范式）：
-// 彻底抛弃 ui.Overlay 弹出层，单一物理容器从收起态胶囊原地宽高同步临界阻尼弹簧舒展至展开态多智能体卡片；
-// 收起态与展开态完全共用同一固定 36px Header 行（0.0px 位移、零文案硬切、圆角 18↔16 和谐过渡、箭头对称旋转），
+// 彻底抛弃 ui.Overlay 弹出层，单一物理容器从收起态克制圆角胶囊原地宽高同步临界阻尼弹簧舒展至 p.RCard 展开卡片；
+// 收起态与展开态完全共用同一精确净高 34px Header 行（0.0px 位移、零边框溢出下沉、全元素光学垂直居中、箭头对称旋转），
 // 全程无坐标瞬移、无惨白空壳、支持随时点击折返、点击外部空白与 Esc 收拢、ReduceMotion 单帧瞬切。
 package status
 
@@ -15,12 +15,14 @@ import (
 )
 
 const (
-	islandMorphDur       = 260 * time.Millisecond
-	islandWidthSpringDur = 260 * time.Millisecond
-	islandEdgeMargin     = float32(12)
-	islandMinPillWidth   = float32(148)
-	islandMaxPillWidth   = float32(520)
-	islandExpandedRadius = float32(16)
+	islandMorphDur        = 260 * time.Millisecond
+	islandWidthSpringDur  = 260 * time.Millisecond
+	islandEdgeMargin      = float32(12)
+	islandMinPillWidth    = float32(148)
+	islandMaxPillWidth    = float32(520)
+	islandBorderWidth     = float32(1)
+	islandHeaderHeight    = PillHeight - islandBorderWidth*2 // 外框 36px 扣除上下 1px 边框后的精确 34px 内容净高
+	islandElapsedOpticalY = float32(-0.5)                    // 等宽计时数字光学垂直微调（2x Retina 实测校准，偏差 ≤ 0.5px）
 )
 
 // StatusIsland 渲染文档流原地单容器 Agent status 胶囊与共享头弹簧展开卡片（常驻零重建、零 ui.Overlay）。
@@ -168,8 +170,6 @@ func StatusIsland(opts Options) ui.Element {
 	bodyAlpha := ui.NewMemo(func() float32 { return curvesMemo.Get().bodyAlpha })
 	bodyShiftY := ui.NewMemo(func() float32 { return curvesMemo.Get().bodyShiftY })
 
-	pillR := PillHeight * 0.5
-
 	type boxGeom struct {
 		width, height, radius float32
 	}
@@ -182,7 +182,7 @@ func StatusIsland(opts Options) ui.Element {
 		if bodyMounted.Get() {
 			curH = PillHeight + theme.Lerp(0, targetBodyHMemo.Get(), m)
 		}
-		expandedR := min(pillR, max(pal.Get().RCard, islandExpandedRadius))
+		pillR, expandedR := islandRadii(pal.Get())
 		curR := theme.Lerp(pillR, expandedR, m)
 		return boxGeom{width: curW, height: curH, radius: curR}
 	})
@@ -195,7 +195,7 @@ func StatusIsland(opts Options) ui.Element {
 			s.Width(func() s.Length { return s.Px(geomMemo.Get().width) }),
 			s.Height(func() s.Length { return s.Px(geomMemo.Get().height) }),
 			s.Radius(func() float32 { return geomMemo.Get().radius }),
-			s.BorderWidth(1),
+			s.BorderWidth(islandBorderWidth),
 			s.BorderColor(func() s.Color {
 				return islandBorderColor(snapMemo.Get().State, openSig.Get() || headerHover.Get(), pal.Get())
 			}),
@@ -270,7 +270,7 @@ func buildSharedIslandHeader(
 	onToggle func(),
 ) {
 	headerRow := ui.Row().Key(key+"-header").Style(
-		s.Width(s.Fill), s.Height(PillHeight), s.Align(s.Center), s.NoShrink(true),
+		s.Width(s.Fill), s.Height(islandHeaderHeight), s.Align(s.Center), s.NoShrink(true),
 		s.Background(func() s.Color {
 			if openSig.Get() && headerHover.Get() {
 				return pal.Get().CardHover.Alpha(0.55)
@@ -285,6 +285,10 @@ func buildSharedIslandHeader(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 			s.Padding(0, 10, 0, 10), s.Align(s.Center), s.Cursor(s.CursorPointer),
 			s.Background(s.Transparent),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Pressed(s.Background(cur.Elevated.Alpha(0.45)))
+			}),
+			theme.HoverOf(pal),
 		).Label(func() string {
 			sn := snapMemo.Get()
 			if ph := composePillPhrase(sn.Headline, sn.Activity); ph != "" {
@@ -303,7 +307,7 @@ func buildSharedIslandHeader(
 		trigger.OnClick(onToggle)
 
 		trigger.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
 				buildLiveRing(key+"-ring", pal, func() State { return snapMemo.Get().State }, readReduced, paused)
 				buildPillMascotCluster(key+"-mascots", pal, snapMemo, headerHover, paused)
 
@@ -344,6 +348,7 @@ func buildSharedIslandHeader(
 						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 						s.SingleLine(true), s.NoShrink(true),
+						s.Y(islandElapsedOpticalY),
 					)
 				})
 

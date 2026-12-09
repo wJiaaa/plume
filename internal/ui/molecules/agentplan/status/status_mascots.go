@@ -106,6 +106,19 @@ func pillMascotsSignature(slots []pillMascotSlot) string {
 	return sig
 }
 
+// pillMascotOpticalY 补偿各 Mascot 家族在 18px 紧凑画布内的固有本体重心偏置，
+// 确保单只与多只小精灵在 2x Retina 胶囊中轴偏差均 ≤ 1px（≤ 0.5 DIP）。
+func pillMascotOpticalY(v mascot.Variant) float32 {
+	switch mascot.NormalizeVariant(v) {
+	case mascot.VariantPebble:
+		return -0.10
+	case mascot.VariantGhost:
+		return 0.15
+	default:
+		return 0
+	}
+}
+
 // buildPillMascotCluster 在共享 Header 左侧渲染单只 18px 活体 AI Mascot，或多只（至多 3 只）无外圈紧凑排列 AI Mascot；
 // 小精灵状态响应式跟随快照更新，无需销毁重建即可 420ms 无缝融合表情，零灰白圆币脏框且公转光点不穿模。
 func buildPillMascotCluster(
@@ -125,9 +138,8 @@ func buildPillMascotCluster(
 		}
 		render := func() {
 			slots := selectPillMascots(ui.Untrack(snapMemo.Get).Items)
-			if len(slots) == 1 {
-				sl := slots[0]
-				mascot.View(func() mascot.State {
+			renderOne := func(mKey string, sl pillMascotSlot) {
+				el := mascot.View(func() mascot.State {
 					for _, it := range snapMemo.Get().Items {
 						if it.ID == sl.id {
 							return mascot.NormalizeState(it.MascotState)
@@ -135,7 +147,7 @@ func buildPillMascotCluster(
 					}
 					return sl.state
 				}, mascot.Options{
-					Key:          key + "-m0-" + sl.id + "-" + string(sl.variant),
+					Key:          mKey,
 					Variant:      sl.variant,
 					Size:         pillMascotSize,
 					ColorName:    sl.colorName,
@@ -143,10 +155,23 @@ func buildPillMascotCluster(
 					DisableHover: true,
 					HostHovered:  hostHover.Get,
 				})
+				if oy := pillMascotOpticalY(sl.variant); oy != 0 {
+					el.Style(s.Y(oy))
+				}
+			}
+
+			if len(slots) == 1 {
+				sl := slots[0]
+				ui.Box().Key(key+"-single").Style(
+					s.Width(pillMascotSize), s.Height(pillMascotSize),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				).Children(func() {
+					renderOne(key+"-m0-"+sl.id+"-"+string(sl.variant), sl)
+				})
 				return
 			}
 
-			// 多只纯净无边框队列：直接渲染透明底活体小精灵，17px 安全步长避免公转光点穿模遮眼，悬停轻盈微展且预留固定宽零抖动。
+			// 多只纯净无边框队列：外槽负责水平排布与悬停轻展，内层小精灵独立承载光学垂直居中偏移，互不覆盖。
 			reservedW := pillMascotSize + float32(len(slots)-1)*(pillMascotStep+pillMascotFanStep)
 			spreadAnim := ui.Animate(&ui.Transition{
 				Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut},
@@ -154,13 +179,15 @@ func buildPillMascotCluster(
 			})
 			readReduced := theme.ReducedOf(pal)
 
-			ui.Box().Key(key+"-stack").Style(s.Width(reservedW), s.Height(pillMascotSize), s.NoShrink(true)).Children(func() {
+			ui.Box().Key(key+"-stack").Style(
+				s.Width(reservedW), s.Height(pillMascotSize),
+				s.Align(s.Center), s.NoShrink(true),
+			).Children(func() {
 				for idx, slot := range slots {
 					sl, i := slot, idx
 					attrs := []s.Attr{
-						s.Position(s.Absolute), s.Left(float32(i) * pillMascotStep), s.Top(0),
-						s.Width(pillMascotSize), s.Height(pillMascotSize),
-						s.Align(s.Center), s.Justify(s.Center),
+						s.Position(s.Absolute), s.Left(float32(i) * pillMascotStep), s.Top(0), s.Bottom(0),
+						s.Width(pillMascotSize), s.Align(s.Center), s.Justify(s.Center),
 						s.ZIndex(i + 1),
 					}
 					if i > 0 {
@@ -180,22 +207,7 @@ func buildPillMascotCluster(
 						}
 					}
 					ui.Box().Key(fmt.Sprintf("%s-c%d-%s", key, i, sl.id)).Style(attrs...).Children(func() {
-						mascot.View(func() mascot.State {
-							for _, it := range snapMemo.Get().Items {
-								if it.ID == sl.id {
-									return mascot.NormalizeState(it.MascotState)
-								}
-							}
-							return sl.state
-						}, mascot.Options{
-							Key:          fmt.Sprintf("%s-mc%d-%s-%s", key, i, sl.id, sl.variant),
-							Variant:      sl.variant,
-							Size:         pillMascotSize,
-							ColorName:    sl.colorName,
-							Paused:       paused,
-							DisableHover: true,
-							HostHovered:  hostHover.Get,
-						})
+						renderOne(fmt.Sprintf("%s-mc%d-%s-%s", key, i, sl.id, sl.variant), sl)
 					})
 				}
 			})
