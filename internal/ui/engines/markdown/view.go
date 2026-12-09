@@ -338,7 +338,7 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 		ext = parser.Default
 	}
 	st := &viewState{
-		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(o.Theme, DefaultTheme(c.Theme())),
+		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(o.Theme, DefaultTheme(ui.Untrack(c.Theme))),
 		root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
 		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.imageRevision.Load()),
 	}

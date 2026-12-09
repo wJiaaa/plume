@@ -339,7 +339,7 @@ func (b *CodeBlockView) BodyWithFontSize(fontSize float32) ui.Element {
 }
 
 func (b *CodeBlockView) body(fontSize, padding float32) ui.Element {
-	st, th, c := b.st, &b.st.th, ui.Current()
+	st, th := b.st, &b.st.th
 	base := style.Of(
 		style.AlignSelf(style.Stretch), style.Font(th.CodeFont), style.FontSize(fontSize),
 		style.LineHeight(th.CodeLineHeight), style.LetterSpacing(0), style.TabSize(4),
@@ -352,7 +352,7 @@ func (b *CodeBlockView) body(fontSize, padding float32) ui.Element {
 		})
 	}
 	sc := ui.ScrollView().Direction(ui.LeftToRight).Style(style.Of(base, style.Direction(style.Horizontal), style.Overflow(style.ScrollX)))
-	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{Reduced: c.Preferences().ReduceMotion})
+	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	return sc.Children(func() {
 		ui.Column().Style(
 			style.Padding(fontSize*0.25, padding, padding, padding), style.NoShrink(true), style.Align(style.Start),

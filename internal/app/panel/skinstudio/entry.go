@@ -97,11 +97,19 @@ func OpenSkinStudio(a *state.App, h *Host) {
 
 // ThemeTarget 计算当前生效的 MyGo 1.0 主题目标（供 theme.NewResolver 驱动 Oklab 平滑渐变）。
 func ThemeTarget(a *state.App, h *Host) theme.Target {
+	return themeTarget(a, h, true)
+}
+
+func themeTarget(a *state.App, h *Host, watchPrefs bool) theme.Target {
 	v := &view{App: a, host: h.orEmpty()}
 	dark := v.resolvedDarkTarget()
 	uiFont := ""
 	if raw := a.Prefs.UiFontStackFor(v.effectiveDarkTarget()); raw != "" {
 		uiFont = state.WithHanFallback(raw)
+	}
+	reduced := a.ReduceMotion()
+	if watchPrefs {
+		reduced = a.WatchReduceMotion()
 	}
 	return theme.Target{
 		Dark:     dark,
@@ -109,7 +117,7 @@ func ThemeTarget(a *state.App, h *Host) theme.Target {
 		Contrast: a.Prefs.ContrastValueFor(dark),
 		Base:     a.Prefs.CustomBaseColors(),
 		Skin:     v.activeSkinOverride(),
-		Reduced:  a.ReduceMotion(),
+		Reduced:  reduced,
 		UIFont:   uiFont,
 	}
 }
@@ -124,7 +132,7 @@ func NewThemeResolver(a *state.App, h *Host) *theme.Resolver {
 
 // ResolvedThemePalette 计算当前稳态主题调色板快照（适用于无过渡场景与静态渲染）。
 func ResolvedThemePalette(a *state.App, h *Host) theme.Palette {
-	t := ThemeTarget(a, h)
+	t := themeTarget(a, h, false)
 	var p theme.Palette
 	if t.Skin != nil {
 		skin := *t.Skin

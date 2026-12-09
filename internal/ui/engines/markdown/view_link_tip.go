@@ -46,7 +46,7 @@ func (st *viewState) linkLineHeight(list []ui.Span) float32 {
 		}
 	}
 	if size <= 0 {
-		size = st.c.Theme().FontSize
+		size = ui.Untrack(st.c.Theme).FontSize
 	}
 	lh := st.th.LineHeight
 	if lh <= 0 {
@@ -72,9 +72,8 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 		if bar.Resolve != nil {
 			bar = bar.Resolve()
 		}
-		t := st.c.Theme()
+		t := ui.Untrack(st.c.Theme)
 		gap := t.Space(1.5)
-		fill, fg := tooltipInverseColors(t)
 		bounds := el.Bounds()
 		anchor := resolveLinkTipAnchor(bounds, r, row.link.lineH, bar)
 		win := st.c.Size().Peek()
@@ -92,7 +91,15 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 			ui.Box().Style(
 				style.Position(style.Absolute), style.Left(left), style.Top(top),
 				style.MaxWidth(maxW), style.Padding(padY, padX), style.Radius(t.Space(1.25)),
-				style.Background(fill), style.TextColor(fg), style.FontSize(fontSize),
+				style.Background(func() style.Color {
+					fill, _ := tooltipInverseColors(st.c.Theme())
+					return fill
+				}),
+				style.TextColor(func() style.Color {
+					_, fg := tooltipInverseColors(st.c.Theme())
+					return fg
+				}),
+				style.FontSize(fontSize),
 				style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
 			).PassThrough(true).Role(ui.RoleTooltip).Children(func() {
 				ui.Text(text)

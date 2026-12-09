@@ -9,7 +9,7 @@ Check the app's pinned MyGo version and existing conventions before changing API
 
 The native UI rules below apply where the app uses package `ui`; preserve a web app's frontend and typed Go/TypeScript bindings.
 
-## UI lifetime, identity, and reactivity (MyGo v1.0.0-beta.4 Retained Mode)
+## UI lifetime, identity, and reactivity (MyGo v1.0.0-beta.8 Retained Mode)
 
 - Views mount once in Retained Mode and react via signals (`ui.Signal`, `ui.Memo`, `ui.Watch`, `ui.Effect`, `ui.Show`, `ui.DynamicOn`, `ui.Each`). Access the active window context via `ui.Current()` during build; never store `*ui.Context` in long-lived workers—capture `c.Services()` or `Window.Update` instead.
 - Elements returned by constructors stay live across frames until their owning reactive scope unmounts. Capture handles with `.Ref(&el)` and read geometry/focus through `el.Bounds()`, `el.Size()`, `el.Focused()`, `el.FocusWithin()`. Bind `sz := el.Size()` once at mount time; never call `el.Size().Get()` repeatedly inside closures.
@@ -18,7 +18,7 @@ The native UI rules below apply where the app uses package `ui`; preserve a web 
 - `ui.OnFrame` stops the loop whenever the callback returns `false` even if `loop.Start()` was called inside it—create the loop once at mount and return a `needNextFrame` boolean to continue driving frames.
 - Avoid destroying/rebuilding interactive controls via `ui.Dynamic` on click when they have native `.Tooltip(...)` (stable `nodeID` preserves `Tooltip.dismissed` so `KeyEscape` isn't swallowed by a re-opened tooltip).
 
-## Plume MyGo v1.0.0-beta.4 Verified Pitfalls (CI-Enforced)
+## Plume MyGo v1.0.0-beta.8 Verified Pitfalls (CI-Enforced)
 
 When editing Plume UI, overlays, terminals, drag lists, or desktop shell code, obey these verified MyGo 1.0 runtime contracts (enforced by `scripts/ci/check-mygo-pitfalls.sh`, `scripts/ci/check-theme-transitions.sh`, and `go tool mygo vet .`):
 

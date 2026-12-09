@@ -221,8 +221,7 @@ func (s *Service) buildPickPhase(pal theme.Palette, m locales.Messages, sess *ca
 			painter.ImageRegion(sess.fullBmp, ui.Rect{}, r, ui.ImageOptions{})
 		}
 	})
-	reduced := s.reduceMotion()
 	root.Children(func() {
-		buildPickOverlayLayer(sess, imgB, pal, m, reduced)
+		buildPickOverlayLayer(sess, imgB, pal, m, s.reduceMotion)
 	})
 }

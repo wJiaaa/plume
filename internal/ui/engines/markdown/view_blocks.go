@@ -367,7 +367,7 @@ func (st *viewState) mathBlock(c *ui.Context, r *blockRow) {
 		return
 	}
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.AlignSelf(style.Stretch))
-	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{Reduced: c.Preferences().ReduceMotion})
+	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		st.note(ui.Text(r.text).Style(
 			style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(th.Muted), style.LetterSpacing(0), style.NoWrap(true),

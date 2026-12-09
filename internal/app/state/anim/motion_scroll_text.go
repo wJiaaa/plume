@@ -103,7 +103,7 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 	cachedLayout := c.ShapeText(curText, textStyle, 0)
 	cachedStr := curText
 	cachedFont := ""
-	if th := c.Theme(); th != nil {
+	if th := ui.Untrack(c.Theme); th != nil {
 		cachedFont = th.Font
 	}
 	textWSig := ui.NewSignal(cachedLayout.Width)

@@ -34,7 +34,7 @@ func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) 
 	if c == nil {
 		return
 	}
-	cur := *c.Theme()
+	cur := *ui.Untrack(c.Theme)
 	custom := p.HasSkin || p.HasCustomColors
 	qMix := QuantizedDarkMix(p.DarkMix)
 	sameInputs := cache.valid &&

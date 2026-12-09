@@ -13,6 +13,7 @@ import (
 type NativeScrollHorizontalOptions struct {
 	DisableBounce bool                         // 显式禁用横向越界橡皮筋回弹
 	Reduced       bool                         // 减弱动态效果（关闭一切横向弹性回弹）
+	ReducedFn     func() bool                  // 可选实时减弱动态效果读取器（热切换偏好不重建视图树时即时生效）
 	OnScroll      func(ev ui.ScrollEvent) bool // 可选前置滚轮钩子（如标签条将普通滚轮转为横滚）
 }
 
@@ -28,12 +29,14 @@ func AttachNativeHorizontalPhysics(
 		sc.TrackScroll(st)
 	}
 	drv := mountScrollPhysics("hscroll", sc, st, true, opts.Reduced)
+	drv.reducedFn = opts.ReducedFn
 	claim := sharedScrollClaim(ui.Current())
 
 	sc.OnScroll(func(ev ui.ScrollEvent) bool {
 		now := drv.c.Now()
+		reduced := drv.isReduced()
 		if ev.DX == 0 && ev.DY == 0 {
-			if drv.ph.handleTouchEnded(now, drv.axis.pos(), resolveScrollGesture(ev), !opts.Reduced && !opts.DisableBounce) {
+			if drv.ph.handleTouchEnded(now, drv.axis.pos(), resolveScrollGesture(ev), !reduced && !opts.DisableBounce) {
 				drv.afterScroll(now)
 				return true
 			}
@@ -45,7 +48,7 @@ func AttachNativeHorizontalPhysics(
 			}
 			return true
 		}
-		took := drv.ph.handleHorizontalScroll(now, ev, drv.axis, sc.Bounds().W, opts.Reduced, opts.DisableBounce, claim)
+		took := drv.ph.handleHorizontalScroll(now, ev, drv.axis, sc.Bounds().W, reduced, opts.DisableBounce, claim)
 		if took {
 			drv.afterScroll(now)
 		}

@@ -187,14 +187,14 @@ func copyColorHintText(m locales.Messages, copied bool) string {
 
 // buildPickOverlayLayer 渲染独立于底图的压暗、窗口蓝框/尺寸胶囊与 17×17 放大镜层，
 // 对齐旧版 .shot-layer：隐身首帧保持 0 透明度，上屏后按 150ms ease-out 平滑淡入（减少动效时瞬切）。
-func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme.Palette, m locales.Messages, reduced bool) {
+func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme.Palette, m locales.Messages, reducedFn func() bool) {
 	attrs := []s.Attr{
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 	}
 	var enterAlpha *ui.Animated
-	if sess.animateEnter && !reduced {
+	if sess.animateEnter {
 		enterAlpha = theme.AnimateToOrJump(func() float32 {
-			if sess.revealedSig.Get() {
+			if sess.revealedSig.Get() || (reducedFn != nil && reducedFn()) {
 				return 1
 			}
 			return 0
@@ -202,7 +202,7 @@ func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, pal theme
 			Duration:  150 * time.Millisecond,
 			Ease:      theme.EasePlumeOut,
 			NonMotion: true,
-		}, func() bool { return false })
+		}, reducedFn)
 		attrs = append(attrs, ui.LiveOpacity(enterAlpha))
 	}
 

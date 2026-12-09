@@ -8,9 +8,7 @@ import "github.com/egoist/mygo/ui"
 type ResizeScrollAnchor struct {
 	rows       map[ui.Element]func() int
 	heldEl     ui.Element
-	heldFixed  bool
 	heldFixedY float32
-	heldRatio  float32
 	heldValid  bool
 	locked     bool
 	lastW      float32
@@ -54,10 +52,7 @@ func (a *ResizeScrollAnchor) ClearLock() {
 }
 
 func (a *ResizeScrollAnchor) heldOffset(h float32) float32 {
-	if a.heldFixed {
-		return min(max(float32(0), a.heldFixedY), max(float32(0), h-1))
-	}
-	return a.heldRatio * h
+	return min(max(float32(0), a.heldFixedY), max(float32(0), h-1))
 }
 
 // Resolve 供 ui.List.HoldRow 调用：宽度变更期间持续返回同一锚点的最新行内纵坐标；常规滚屏帧重新采样视口顶部锚点。
@@ -97,34 +92,42 @@ func (a *ResizeScrollAnchor) Resolve(listBounds func() ui.Rect, visible func() (
 			nextEl = el
 		}
 	}
-	// 1. 若首可见行顶部仅微露出视口上方（如块顶距 topPad 或首行，且剩余可见高度 > 28px），
-	//    使用定距偏移（at = +4px >= 0，满足 MyGo noteHeld 要求）钉死该行顶部，标题与首行 0.0px 漂移。
+	// 1. 若首可见行顶边在视口内（above <= 0）或仅微露出顶部（above <= 56 且剩余可见高度 > 28px），
+	//    使用定距偏移（at = +4px >= 0，满足 MyGo noteHeld 要求）钉死该行，标题与首行 0.0px 漂移。
+	var firstVisBelow float32
 	if firstEl.Valid() {
 		if r := firstEl.Bounds(); r.H > 0 {
-			visBelow := r.Y + r.H - lr.Y
+			firstVisBelow = r.Y + r.H - lr.Y
 			above := lr.Y - r.Y
 			if above <= 0 {
-				a.heldEl, a.heldFixed, a.heldFixedY, a.heldValid = firstEl, true, 0, true
+				a.heldEl, a.heldFixedY, a.heldValid = firstEl, 0, true
 				return first, 0, true
 			}
-			if visBelow > 28 {
-				if above <= 56 {
-					y := min(above+4, max(float32(0), r.H-1))
-					a.heldEl, a.heldFixed, a.heldFixedY, a.heldValid = firstEl, true, y, true
-					return first, y, true
-				}
-				probeY := lr.Y + min(float32(20), lr.H*0.20)
-				ratio := min(float32(0.95), max(float32(0), (probeY-r.Y)/r.H))
-				a.heldEl, a.heldFixed, a.heldRatio, a.heldValid = firstEl, false, ratio, true
-				return first, ratio * r.H, true
+			if firstVisBelow > 28 && above <= 56 {
+				y := min(above+4, max(float32(0), r.H-1))
+				a.heldEl, a.heldFixedY, a.heldValid = firstEl, y, true
+				return first, y, true
 			}
 		}
 	}
-	// 2. 若首行底部只剩不足 28px 即将滑出，则直接锁定紧随其后的首个完整进入视口的块顶边（0.0px 漂移）。
+	// 2. 若首行已滚过顶边超过 56px 或即将滑出，且紧随其后的首个完整可见块位于视口上半区（或首行仅剩 <=28px），
+	//    直接锁定 nextEl 顶边（y=0），避免上方部分可见图片/气泡重排高度变化及 beta.8 heightAt 未回写 Bounds().H 导致漂移。
 	if nextEl.Valid() && first+1 < last {
 		if r := nextEl.Bounds(); r.H > 0 && r.Y >= lr.Y-2 {
-			a.heldEl, a.heldFixed, a.heldFixedY, a.heldValid = nextEl, true, 0, true
-			return first + 1, 0, true
+			if !firstEl.Valid() || firstVisBelow <= 28 || r.Y < lr.Y+lr.H*0.5 {
+				a.heldEl, a.heldFixedY, a.heldValid = nextEl, 0, true
+				return first + 1, 0, true
+			}
+		}
+	}
+	// 3. 单条超高块占满视口上半区（无 nextEl 进入上半区）：锁定视口顶下定距偏移，
+	//    保证 keepHeld 与 noteHeld 读取一致的固定 y，避免比例偏移滞后一帧产生单向累积漂移。
+	if firstEl.Valid() {
+		if r := firstEl.Bounds(); r.H > 0 && firstVisBelow > 28 {
+			above := lr.Y - r.Y
+			y := min(max(float32(0), above+4), max(float32(0), r.H-1))
+			a.heldEl, a.heldFixedY, a.heldValid = firstEl, y, true
+			return first, y, true
 		}
 	}
 	return 0, 0, false

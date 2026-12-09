@@ -58,7 +58,7 @@
    - **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `theme.MotionAttr(sp)` / `p.Motion(el, tr)` / `theme.ApplyMotion(el, tr)`，禁止裸调 `Transition(...)`。
    - **离屏 GPU 缓存**：使用 `p.CacheLayer(el)`，禁止裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）。
    - **局部前景/图标色动画与明暗插值**：使用 `theme.AnimateColorTo` / `p.AnimateColor` 以及连续 `p.DarkMix` + `theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.Dark` 布尔硬切。
-3. **MyGo v1.0.0-beta.4 Retained Mode API 契约与防回归红线（`scripts/ci/check-mygo-pitfalls.sh` 与 `go tool mygo vet .` 自动检查）**
+3. **MyGo v1.0.0-beta.8 Retained Mode API 契约与防回归红线（`scripts/ci/check-mygo-pitfalls.sh` 与 `go tool mygo vet .` 自动检查）**
    所有 UI 与桌面壳层生产代码必须遵守以下已实证的 MyGo 1.0 底层契约，杜绝隐式退化与真机破损：
    - **构建与测试参数**：所有 Go 命令显式设置 `GOWORK=off`，所有 `go test` 显式携带 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份定位与无头测试稳定）。
    - **响应式信号与 `mygo vet` 红线**：严禁在视图构建体或 `ui.Effect` 中调用 `Signal.Set`（改用 `ui.NewMemo` 或 `ui.Watch` 回调写信号）；严禁在 `Draw`/`DrawOver` 回调内调用 `Signal.Get()`（改用 `Peek()` + `ui.Effect`/`ui.Watch` 调 `el.Repaint()`）；元素 `.Size()` 必须在构建期绑定 `sz := el.Size()`，严禁在闭包内直接连调 `el.Size().Get()` 反复分配测量信号。

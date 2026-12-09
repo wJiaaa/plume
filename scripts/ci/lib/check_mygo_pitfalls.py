@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验 MyGo v1.0.0-beta.4 十一类已实证高频 API 误用与真机回归陷阱，机械阻断复发。"""
+"""校验 MyGo v1.0.0-beta.8 十一类已实证高频 API 误用与真机回归陷阱，机械阻断复发。"""
 
 import os
 import re

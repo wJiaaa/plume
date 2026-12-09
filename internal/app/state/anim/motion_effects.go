@@ -192,7 +192,7 @@ func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol 
 	var cachedLayout = c.ShapeText(initStr, textStyle, 0)
 	cachedStr := initStr
 	cachedFont := ""
-	if th := c.Theme(); th != nil {
+	if th := ui.Untrack(c.Theme); th != nil {
 		cachedFont = th.Font
 	}
 

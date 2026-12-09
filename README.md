@@ -82,7 +82,7 @@ plume/
 
 ### 环境要求
 
-- **Go**：`1.27.4`（与 `go.mod` 及 `mygo v1.0.0-beta.4` 工具链对齐；独立契约子模块 `pkg/` 兼容 Go `1.22.0+`）
+- **Go**：`1.27.4`（与 `go.mod` 及 `mygo v1.0.0-beta.8` 工具链对齐；独立契约子模块 `pkg/` 兼容 Go `1.22.0+`）
 - **操作系统**：macOS `13.0+`（主力开发与打包平台；CI 同时在 Linux 跑全量无头单测并校验 Windows 交叉编译，发布工作流支持 macOS arm64/x64 与 Windows amd64/arm64）
 - **模型网关与服务商**：启动后可在「设置 › 模型」中连接 Magpie 网关或配置 Anthropic / OpenAI / Gemini / ChatGPT OAuth / 自定义端点（本地数据目录独立存放于 `~/.plume-mygo`，可通过 `PLUME_MYGO_HOME` 覆盖）。
 

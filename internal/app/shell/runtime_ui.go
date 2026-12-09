@@ -373,7 +373,7 @@ func (a *app) openURL(rawURL, sessionID string, forceExternal bool) error {
 func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
 	a.screenHost = screenhost.New(screenhost.Config{
-		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, ReduceMotion: a.ReduceMotion,
+		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, ReduceMotion: a.WatchReduceMotion,
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
 			return mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, mime, data)
 		},

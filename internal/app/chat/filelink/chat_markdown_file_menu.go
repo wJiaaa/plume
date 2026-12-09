@@ -41,7 +41,7 @@ func FileKindSVGAndColor(ext string, p theme.Palette) (*ui.SVG, s.Color) {
 // applyTooltipLook 给 markdown Preview 浮层套上 Satin 实体卡片外观（p.Float + 1px 边框 + 浮层轻影），
 // 确保浅/深色下文字对比清晰且不与反色 Tooltip 底色冲突。
 func applyTooltipLook(tip ui.Element, p theme.Palette) {
-	t := ui.Current().Theme()
+	t := ui.Untrack(ui.Current().Theme)
 	tip.Style(
 		s.MaxWidth(t.Space(80)), s.Padding(6, 10), s.Radius(p.RBtn),
 		s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat),

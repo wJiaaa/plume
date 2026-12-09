@@ -118,9 +118,7 @@ func (st *viewState) table(c *ui.Context, r *blockRow) {
 	padX, padY := th.Em(th.TableCellPadding[0]), th.Em(th.TableCellPadding[1])
 	border := th.TableBorder
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Align(style.Start), style.AlignSelf(style.Stretch))
-	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{
-		Reduced: c.Preferences().ReduceMotion,
-	})
+	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		grid := ui.Column().Style(
 			style.BorderWidth(1), style.BorderColor(border),

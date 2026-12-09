@@ -40,7 +40,7 @@ func AboutBrandLogoBitmap() *ui.Bitmap {
 
 func resolvedMyGoVersion() string {
 	mygoVersionOnce.Do(func() {
-		mygoVersionLabel = "v1.0.0-beta.4"
+		mygoVersionLabel = "v1.0.0-beta.8"
 		if info, ok := debug.ReadBuildInfo(); ok {
 			for _, dep := range info.Deps {
 				if dep.Path == "github.com/egoist/mygo" && dep.Version != "" {

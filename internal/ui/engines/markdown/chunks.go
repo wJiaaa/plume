@@ -222,7 +222,7 @@ func (p *PreparedDocument) ChunkTopGap(idx int, th *Theme) float32 {
 		return 0
 	}
 	ch := p.chunks[idx]
-	resolved := resolve(th, DefaultTheme(ui.Current().Theme()))
+	resolved := resolve(th, DefaultTheme(ui.Untrack(ui.Current().Theme)))
 	top := resolved.Em(resolved.BlockSpacing)
 	if ch.PrevHeadingLevel > 0 && ch.PrevHeadingLevel <= 6 {
 		top = resolved.Em(resolved.Headings[ch.PrevHeadingLevel-1].Bottom)
@@ -254,7 +254,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		o:          o,
 		doc:        prep.doc,
 		ext:        prep.ext,
-		th:         resolve(o.Theme, DefaultTheme(c.Theme())),
+		th:         resolve(o.Theme, DefaultTheme(ui.Untrack(c.Theme))),
 		docVersion: 1,
 		lastRaw:    prep.src,
 		notes:      prep.notes,

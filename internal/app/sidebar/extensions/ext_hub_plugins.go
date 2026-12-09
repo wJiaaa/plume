@@ -228,10 +228,15 @@ func buildConnectorInlineEditorPanel(
 		}
 	}
 
-	// 同步焦点变化并在「曾获焦 → 全失焦且有未保存改动」时自动提交保存（兼容真实交互与单测同步）。
-	ui.Watch(focusSig.Get, func(cur, _ string) {
-		d.FocusField = cur
-		anyFocused := cur != "" && cur != "dialog"
+	panel := ui.Column().Key("ext-conn-inline-"+cfg.ID).Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.Background(p.Input), s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0))
+	// 同步焦点变化并在「曾获焦 → 离开整个编辑区且有未保存改动」时自动保存，避免按下区内「保存/取消」按钮时抢先重建吞掉点击。
+	type focusSnap struct {
+		field  string
+		within bool
+	}
+	ui.Watch(func() focusSnap { return focusSnap{field: focusSig.Get(), within: panel.FocusWithin()} }, func(cur, _ focusSnap) {
+		d.FocusField = cur.field
+		anyFocused := cur.within || (cur.field != "" && cur.field != "dialog")
 		if d.WasFocused && !anyFocused && d.Dirty {
 			commitInline(false)
 			sig.SyncFromState()
@@ -243,7 +248,7 @@ func buildConnectorInlineEditorPanel(
 		d.WasFocused = false
 	}
 
-	ui.Column().Key("ext-conn-inline-"+cfg.ID).Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.Background(p.Input), s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	panel.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text("卡片内编辑").Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink))
 			ui.Spacer()

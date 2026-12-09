@@ -22,7 +22,7 @@ type sessionToolbarContributor interface {
 	BuildSessionToolbar(p theme.Palette, m locales.Messages, sessionID string)
 }
 
-func (a *view) resolvedWindowThemeTarget() kit.ThemeTarget {
+func (a *view) resolvedWindowThemeTarget(watchPrefs bool) kit.ThemeTarget {
 	dark := a.Prefs.Theme == string(mygo.ThemeDark)
 	if a.host.ResolvedDarkTarget != nil {
 		dark = a.host.ResolvedDarkTarget()
@@ -35,13 +35,17 @@ func (a *view) resolvedWindowThemeTarget() kit.ThemeTarget {
 	if a.host.EffectiveDarkTarget != nil {
 		fontDark = a.host.EffectiveDarkTarget()
 	}
+	reduced := a.ReduceMotion()
+	if watchPrefs {
+		reduced = a.WatchReduceMotion()
+	}
 	return kit.ThemeTarget{
 		Dark:     dark,
 		Accent:   a.Prefs.ResolvedAccentColorFor(dark),
 		Contrast: a.Prefs.ContrastValueFor(dark),
 		Base:     a.Prefs.CustomBaseColors(),
 		Skin:     skinOv,
-		Reduced:  a.ReduceMotion(),
+		Reduced:  reduced,
 		UIFont:   a.Prefs.UiFontStackFor(fontDark),
 	}
 }
@@ -49,7 +53,7 @@ func (a *view) resolvedWindowThemeTarget() kit.ThemeTarget {
 // resolvedWindowPaletteAndFont 消费浅/深独立外观访问器（强调色、对比度与 UI 字体栈），同时兼容仅注入 ResolvedThemePalette 的单测。
 func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 	if a.host.ResolvedDarkTarget != nil {
-		t := a.resolvedWindowThemeTarget()
+		t := a.resolvedWindowThemeTarget(false)
 		var p theme.Palette
 		if t.Skin != nil {
 			acc := t.Skin.Accent
@@ -67,7 +71,7 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 		p := a.host.ResolvedThemePalette()
 		return p, a.Prefs.UiFontStackFor(p.DarkMix >= 0.5)
 	}
-	t := a.resolvedWindowThemeTarget()
+	t := a.resolvedWindowThemeTarget(false)
 	p := kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
 	p.Reduced = t.Reduced
 	return p, t.UIFont
@@ -88,7 +92,7 @@ func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
 	}
 	return kit.NewThemeResolver(func() kit.ThemeTarget {
 		a.Signals.Watch(kit.DomainTheme)
-		return a.resolvedWindowThemeTarget()
+		return a.resolvedWindowThemeTarget(true)
 	})
 }
 
