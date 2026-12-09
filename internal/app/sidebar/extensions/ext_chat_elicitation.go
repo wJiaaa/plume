@@ -135,7 +135,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 		ui.Column().Key("ext-elicit-card").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, cur.DarkMix))))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, cur.DarkMix))))
 			}),
 		).Children(func() {
 			ui.Row().Key("ext-elicit-head").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 14, 4, 14), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {

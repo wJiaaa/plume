@@ -1,10 +1,8 @@
-// composer_autocomplete_ui.go 处理补全键盘/鼠标确认应用并渲染补全候选浮层。
+// composer_autocomplete_ui.go 处理补全键盘/鼠标确认应用、IME 虚拟筛选文本合成并渲染极简常驻零重建补全浮层。
 package composer
 
 import (
-	"cmp"
-	"slices"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -16,13 +14,39 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
+// effectiveAutocompleteInput 在 IME 组合输入期间将预编辑串虚拟拼入光标处以实时驱动命令筛选。
+// 光标处于 `/` 命令前缀且预编辑串为纯 ASCII 拼音（含 macOS 分词撇号 '）时剥除撇号；汉字则原样拼接以自然收起菜单。
+func effectiveAutocompleteInput(plain string, cursor int, preedit string) (string, int) {
+	if preedit == "" {
+		return plain, cursor
+	}
+	eff := preedit
+	if isASCIIPinyinWithApostrophe(preedit) && ParseComposerTrigger(plain, cursor).Kind == state.TriggerSlash {
+		eff = strings.ReplaceAll(preedit, "'", "")
+	}
+	runes, pr := []rune(plain), []rune(eff)
+	c := min(max(cursor, 0), len(runes))
+	return string(runes[:c]) + eff + string(runes[c:]), c + len(pr)
+}
+
+func isASCIIPinyinWithApostrophe(str string) bool {
+	has := false
+	for _, r := range str {
+		if r != '\'' && !isCommandTokenRune(r) {
+			return false
+		}
+		has = has || r != '\''
+	}
+	return has
+}
+
 func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Modifiers) bool {
 	ac := pc.ac
-	if !ac.Open || mods != 0 {
+	// IME 组合态期间 100% 礼让所有按键给系统输入法，杜绝误确认 `/clear` 或误切项。
+	if !ac.Open || mods != 0 || pc.draft.ComposerField.Composing() {
 		return false
 	}
 	switch key {
@@ -48,6 +72,7 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 	}
 	return false
 }
+
 func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.ComposerTrigger, item state.AcItem) {
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	plain := pc.draft.ComposerField.PlainText()
@@ -68,6 +93,7 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	}
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
+
 func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTrigger) {
 	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
 	n := utf8.RuneCountInString(pc.draft.ComposerField.PlainText())
@@ -76,6 +102,7 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	a.syncDraftCrossWindow(pc)
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
+
 func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
 	ac, trig := pc.ac, pc.ac.Trigger
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
@@ -103,6 +130,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	}
 	a.applyAutocompleteInsertRichFor(pc, trig, item)
 }
+
 func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem) {
 	ac, trig := pc.ac, pc.ac.Trigger
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
@@ -119,282 +147,182 @@ func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem)
 	}
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
+
 func (a *view) dismissAc(ac *state.ComposerAutocompleteState) {
 	ac.Dismissed, ac.Open, ac.SlashWasActive = ac.Trigger, false, false
 	a.ClearAnchorPane()
 	a.Signals.Notify(kit.DomainOverlays)
 }
+
 func (a *view) resolveAcPopoverPane() paneComposer {
 	if pc := a.composerBinding(state.AnchorPane(a.App)); pc.ac.Open || !a.Composer.Ac.Open {
 		return pc
 	}
 	return a.composerBinding(a.ActivePane())
 }
+
+func (a *view) resolveAcAnchorEl(pc paneComposer) ui.Element {
+	if pc.compEl != nil && pc.compEl.Valid() {
+		return *pc.compEl
+	}
+	return a.Composer.ComposerHandle
+}
+
+func (a *view) bindAcCardEscape(pc paneComposer, ac *state.ComposerAutocompleteState) func(ui.Element) {
+	return func(card ui.Element) {
+		ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
+			card.OverlayShortcut(0, ui.KeyEscape, func() { a.dismissAc(ac) })
+		})
+	}
+}
+
 func (a *view) buildComposerAutocompletePopover() {
 	kit.PopoverHostKeyed(func() string {
 		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
-		if ac := a.resolveAcPopoverPane().ac; ac.Open {
-			return strconv.Itoa(int(ac.Trigger.Kind))
+		pc := a.resolveAcPopoverPane()
+		if !pc.ac.Open {
+			return ""
 		}
-		return ""
+		paneID := ""
+		if pc.cp != nil {
+			paneID = pc.cp.ID
+		}
+		if pc.ac.Trigger.Kind == state.TriggerSlash {
+			return paneID + ":slash"
+		}
+		if pc.ac.Trigger.Kind == state.TriggerDollar {
+			return paneID + ":dollar"
+		}
+		return paneID + ":at"
 	}, kit.PopoverHostOptions{MotionPreset: kit.PopoverMotionCrisp}, func(kindKey string) {
-		k, _ := strconv.Atoi(kindKey)
-		a.buildComposerAutocompletePopoverOpen(state.ComposerTriggerKind(k))
+		kind := state.TriggerAt
+		if strings.HasSuffix(kindKey, ":slash") {
+			kind = state.TriggerSlash
+		} else if strings.HasSuffix(kindKey, ":dollar") {
+			kind = state.TriggerDollar
+		}
+		a.buildAutocompleteMenuPopover(kind)
 	})
 }
 
-type acPopoverRow struct {
-	idx                  int
-	item                 state.AcItem
-	groupLabel, groupKey string
-	groupTopPad          float32
-	groupDivider         bool
-}
-type acPopoverSnap struct {
-	ids              []string
-	byID             map[string]acPopoverRow
-	emptyText, query string
-	slashCmdColW     float32
+func syncAcPointerGate(gate *kit.PointerHoverGate, ac *state.ComposerAutocompleteState, lastTrig *state.ComposerTrigger, trigInit *bool) {
+	if !*trigInit || *lastTrig != ac.Trigger {
+		*trigInit, *lastTrig = true, ac.Trigger
+		gate.LockKeyboard()
+	}
+	gate.SyncExternalActive(ac.Active)
 }
 
-func (a *view) buildComposerAutocompletePopoverOpen(kind state.ComposerTriggerKind) {
-	c, pal, pc := ui.Current(), theme.Reader(), a.resolveAcPopoverPane()
-	readMsgs, inkFaintCol, inkMutedCol := func() locales.Messages { return locales.In(c.Locale()) }, palFaint(pal), palMuted(pal)
-	ac, anchorEl, pointerGate := pc.ac, a.Composer.ComposerHandle, kit.NewPointerHoverGate()
-	if pc.compEl != nil && pc.compEl.Valid() {
-		anchorEl = *pc.compEl
+func acMenuMeta(m locales.Messages, ac *state.ComposerAutocompleteState, kind state.ComposerTriggerKind) (label, empty string) {
+	if kind == state.TriggerSlash {
+		return m.AcGroupCommands(), m.AcEmptyCommands()
 	}
-	isSlash, trigInit, lastTrig := kind == state.TriggerSlash, false, state.ComposerTrigger{}
-	activeMemo := ui.NewMemo(func() int { a.watchDomains(kit.DomainOverlays, kit.DomainComposer); return ac.Active })
-	activeSel := ui.NewSelector(activeMemo)
-	ui.Watch(activeMemo.Get, func(act, _ int) { pointerGate.SyncExternalActive(act) })
-	initM := ui.Untrack(readMsgs)
-	headerTitle, popWidth, maxH := initM.AcHeaderRefs(), float32(340), float32(280)
-	if isSlash {
-		headerTitle, popWidth, maxH = initM.AcGroupCommands(), kit.CommandMenuDefaultWidth, kit.CommandMenuMaxHeight
-		if anchorEl.Valid() && anchorEl.Bounds().W > 0 {
-			popWidth = min(anchorEl.Bounds().W, kit.CommandMenuMaxWidth)
+	if kind == state.TriggerDollar {
+		return m.AcGroupSkills(), m.AcEmptySkills()
+	}
+	if ac != nil && ac.FileCacheLoading {
+		return m.AcHeaderRefs(), m.AcScanningWorkspace()
+	}
+	return m.AcHeaderRefs(), m.AcEmptyRefs()
+}
+
+func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, ac *state.ComposerAutocompleteState, kind state.ComposerTriggerKind) []kit.CommandMenuItem {
+	if kind == state.TriggerSlash {
+		return ac.SlashCommandMenuItems(func(id string) string { return pc.scoped("ac-item-" + id) })
+	}
+	out := make([]kit.CommandMenuItem, len(ac.Items))
+	for i, it := range ac.Items {
+		prefix, name := "", it.Title
+		if kind == state.TriggerDollar && strings.HasPrefix(it.Title, "$") {
+			prefix, name = "$", strings.TrimPrefix(it.Title, "$")
+		} else if kind == state.TriggerAt && strings.HasPrefix(it.Title, "@") {
+			prefix, name = "@", strings.TrimPrefix(it.Title, "@")
 		}
-	} else if kind == state.TriggerDollar {
-		headerTitle, maxH = initM.AcGroupSkills(), 340
-		if anchorEl.Valid() && anchorEl.Bounds().W > 0 {
-			popWidth = anchorEl.Bounds().W
+		var iconColFn func() s.Color
+		switch {
+		case kind == state.TriggerDollar || it.Kind == state.AcKindSkill:
+			iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
+		case it.Kind == state.AcKindDir:
+			iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FolderIconColor(cur.DarkMix) })
+		case it.Kind == state.AcKindFile:
+			if ext := strings.ToLower(filepath.Ext(it.Title)); ext != "" {
+				extCopy := ext
+				iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FileExtColor(extCopy, cur) })
+			}
+		}
+		out[i] = kit.CommandMenuItem{
+			Key: pc.scoped("ac-item-" + it.Id), GroupKey: it.GroupKey, Group: it.Group,
+			Prefix: prefix, Name: name, Title: it.Title, Description: it.Subtitle,
+			Source: it.Badge, Icon: it.Icon, IconColorFunc: iconColFn,
 		}
 	}
-	winSize := c.Size()
-	widthMemo := ui.NewMemo(func() float32 { return min(popWidth, max(float32(160), winSize.Get().Width-kit.PopoverEdgeMargin*2)) })
-	compactMemo := ui.NewMemo(func() bool { return isSlash && widthMemo.Get() < kit.CommandMenuCompactBreakpoint })
-	var lastSnap acPopoverSnap
-	itemsSnapMemo := ui.NewMemoFunc(func() acPopoverSnap {
-		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
-		if !ac.Open && len(lastSnap.ids) > 0 {
-			return lastSnap
-		}
-		m, curW := readMsgs(), widthMemo.Get()
-		if isSlash {
-			ac.MenuWidth, ac.MenuViewH = curW, kit.CommandMenuMaxHeight-82
-		}
-		if !trigInit || lastTrig != ac.Trigger {
-			trigInit, lastTrig = true, ac.Trigger
-			pointerGate.LockKeyboard()
-		}
-		if len(ac.Items) == 0 {
-			lastSnap = acPopoverSnap{emptyText: acEmptyText(m, kind, ac.FileCacheLoading), query: ac.Trigger.Query}
-			return lastSnap
-		}
-		ids, byID, lastGrp, showGroups := make([]string, 0, len(ac.Items)), make(map[string]acPopoverRow, len(ac.Items)), "", !isSlash || ac.Trigger.Query == ""
-		hdrCmd, widest := m.AcGroupCommands(), float32(0)
-		cmdStyle, argStyle := s.Of(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium)), s.Of(s.Font("monospace"), s.FontSize(theme.FontLabel))
-		for i, it := range ac.Items {
-			row := acPopoverRow{idx: i, item: it}
-			if showGroups && it.Group != "" {
-				if gk := cmp.Or(it.GroupKey, it.Group); gk != lastGrp {
-					lastGrp = gk
-					if !(isSlash && i == 0 && it.Group == hdrCmd) {
-						row.groupLabel, row.groupKey, row.groupTopPad, row.groupDivider = it.Group, gk, 4, isSlash && i > 0
-						if !isSlash && i > 0 {
-							row.groupTopPad = 8
-						}
-					}
-				}
-			}
-			if isSlash {
-				w := c.ShapeText("/"+strings.TrimPrefix(it.Title, "/"), cmdStyle, 0).Width
-				if it.ArgHint != "" {
-					w += c.ShapeText(" "+it.ArgHint, argStyle, 0).Width
-				}
-				widest = max(widest, w)
-			}
-			ids, byID[it.Id] = append(ids, it.Id), row
-		}
-		cmdColW := min(max(widest+8, float32(104)), max(float32(104), min(float32(280), curW*0.58)))
-		lastSnap = acPopoverSnap{ids: ids, byID: byID, query: ac.Trigger.Query, slashCmdColW: cmdColW}
-		return lastSnap
-	}, func(x, y acPopoverSnap) bool {
-		if x.emptyText != y.emptyText || x.query != y.query || x.slashCmdColW != y.slashCmdColW || !slices.Equal(x.ids, y.ids) {
+	return out
+}
+
+func commandMenuItemsEqual(a, b []kit.CommandMenuItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Key != b[i].Key || a[i].Prefix != b[i].Prefix || a[i].Name != b[i].Name ||
+			a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].Source != b[i].Source {
 			return false
 		}
-		for _, id := range x.ids {
-			if x.byID[id] != y.byID[id] {
-				return false
-			}
-		}
-		return true
-	})
-	idsMemo := ui.NewMemoFunc(func() []string { return itemsSnapMemo.Get().ids }, slices.Equal)
-	spec := kit.PopoverSpec{
-		Key: pc.scoped("composer-autocomplete"), Anchor: anchorEl, Column: state.AnchorPaneHandle(a.App),
-		Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: popWidth, MaxHeight: maxH,
-		MotionPreset: kit.PopoverMotionCrisp, Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: true, OnClose: func() { a.dismissAc(ac) },
-		OnCard: func(card ui.Element) {
-			card.OnPointerMove(func(px, py float32) { pointerGate.ObserveMove(card, px, py) })
-			ui.Show(func() bool { return !(pc.inputEl != nil && pc.inputEl.Valid() && pc.inputEl.Focused()) }, func() {
-				card.OverlayShortcut(0, ui.KeyEscape, func() { a.dismissAc(ac) })
-			})
-		},
-		Header: func() {
-			if isSlash {
-				ui.Row().Key(pc.scoped("ac-header")).Style(s.Width(s.Fill), s.Padding(7, 14), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(func() string { return readMsgs().AcGroupCommands() }).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.SingleLine(true))
-					ui.Show(func() bool { return itemsSnapMemo.Get().query != "" }, func() {
-						ui.Box().Style(s.Padding(1, 6), s.NoShrink(true), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RXS), s.Background(cur.AccentDim)) })).Children(func() {
-							ui.Text(func() string { return "/" + itemsSnapMemo.Get().query }).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.TextColor(palAccent(pal)), s.SingleLine(true))
-						})
-					})
-					ui.Spacer()
-					ui.Show(func() bool { return len(idsMemo.Get()) > 0 }, func() {
-						ui.Text(func() string { return strconv.Itoa(len(idsMemo.Get())) }).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
-					})
-				})
-				return
-			}
-			ui.Row().Key(pc.scoped("ac-header")).Style(s.Width(s.Fill), s.Padding(8, 10, 6, 10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft }))).Children(func() {
-				ui.Text(func() string {
-					if kind == state.TriggerDollar {
-						return readMsgs().AcGroupSkills()
-					}
-					return readMsgs().AcHeaderRefs()
-				}).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(inkFaintCol), s.SingleLine(true))
-				ui.Spacer()
-				ui.Text(func() string { return readMsgs().AcFooterHints() }).Style(s.FontSize(11), s.TextColor(inkFaintCol), s.SingleLine(true))
-			})
-		},
-		Body: func(ui.Element) {
-			ui.Show(func() bool { return len(idsMemo.Get()) == 0 }, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12, 10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(func() string { return itemsSnapMemo.Get().emptyText }).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaintCol), s.TextAlign(s.Center))
-				})
-			}, func() {
-				ui.For(idsMemo, func(id string) string { return id }, func(itemID string) {
-					a.buildAcPopoverItemRow(pc, ac, itemID, isSlash, compactMemo, itemsSnapMemo, activeSel, pointerGate, pal)
-				})
-			})
-		},
 	}
-	if isSlash {
-		spec.Surface, spec.ScrollEdgeFade = kit.PopoverSurfaceMenu, true
-		spec.Footer = func() {
-			ui.Row().Key(pc.scoped("ac-footer")).Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 14), s.Align(s.Center), s.Gap(12), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(theme.Lerp(0.02, 0.03, cur.DarkMix)) }))).Children(func() {
-				ui.Text(func() string { return readMsgs().AcFooterHints() }).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaintCol), s.SingleLine(true))
-			})
-		}
-	}
-	kit.Popover(spec)
+	return true
 }
-func (a *view) buildAcPopoverItemRow(pc paneComposer, ac *state.ComposerAutocompleteState, itemID string, isSlash bool, compactMemo *ui.Memo[bool], snapMemo *ui.Memo[acPopoverSnap], activeSel *ui.Selector[int], pointerGate *kit.PointerHoverGate, pal ui.Reader[theme.Palette]) {
-	rowMemo := ui.NewMemo(func() acPopoverRow { return snapMemo.Get().byID[itemID] })
-	initRow, isActive := ui.Untrack(rowMemo.Get), func() bool { return activeSel.Is(rowMemo.Get().idx) }
-	inkCol, inkMutedCol, inkFaintCol := palInk(pal), palMuted(pal), palFaint(pal)
-	selectThis := func() {
-		if idx := rowMemo.Peek().idx; ac.Active != idx {
-			pointerGate.MarkPointerSelect(idx)
-			ac.Active = idx
-			a.Signals.Notify(kit.DomainOverlays)
+
+// buildAutocompleteMenuPopover 常驻挂载单个极简 CommandMenu（Popover + NativeScroll 零重建），
+// 统一服务 `/`、`@`、`$` 三类补全；Hover 与 ↑/↓ 仅原地更新 activeSig，彻底杜绝滚轮弹顶与闪烁。
+func (a *view) buildAutocompleteMenuPopover(kind state.ComposerTriggerKind) {
+	c, r, pc := ui.Current(), theme.Reader(), a.resolveAcPopoverPane()
+	ac, pointerGate, trigInit := pc.ac, kit.NewPointerHoverGate(), false
+	var lastTrig state.ComposerTrigger
+	syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
+
+	menuLabel, initEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), ac, kind)
+	itemsSig := ui.NewSignalFunc(projectAutocompleteMenuItems(r, pc, ac, kind), commandMenuItemsEqual)
+	querySig, activeSig, emptySig := ui.NewSignal(ac.Trigger.Query), ui.NewSignal(ac.Active), ui.NewSignal(initEmpty)
+	ac.MenuViewH = kit.CommandMenuMaxHeight - kit.CommandMenuPadY*2
+
+	firstWatch := true
+	ui.Watch(func() [3]uint64 {
+		return [3]uint64{a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainComposer), kit.FnvMixString(0, c.Locale())}
+	}, func(_, _ [3]uint64) {
+		if firstWatch {
+			firstWatch = false
+			return
 		}
-	}
-	ui.Show(func() bool { return rowMemo.Get().groupDivider }, func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(5, 8, 3, 8), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })))
+		curPC := a.resolveAcPopoverPane()
+		curAC := curPC.ac
+		if !curAC.Open || curAC.Trigger.Kind != kind {
+			return
+		}
+		syncAcPointerGate(pointerGate, curAC, &lastTrig, &trigInit)
+		activeSig.Set(curAC.Active)
+		querySig.Set(curAC.Trigger.Query)
+		_, nextEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), curAC, kind)
+		emptySig.Set(nextEmpty)
+		itemsSig.Set(projectAutocompleteMenuItems(r, curPC, curAC, kind))
 	})
-	ui.Show(func() bool { return rowMemo.Get().groupLabel != "" }, func() {
-		ui.Box().Key(pc.scoped("ac-grp-"+initRow.groupKey)).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.Padding(rowMemo.Get().groupTopPad, 8, 2, 8) })).Children(func() {
-			ui.Text(func() string { return rowMemo.Get().groupLabel }).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(inkFaintCol), s.SingleLine(true))
-		})
-	})
-	rowBg := func() s.Color {
-		if isActive() {
-			return pal.Get().CardHover
-		}
-		return s.Transparent
-	}
-	rowAttrs := []s.Attr{s.Width(s.Fill), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Radius(kit.PopoverRowRadius()), s.Background(rowBg), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Pressed(s.Background(cur.Elevated)) })}
-	if isSlash {
-		rowAttrs = append(rowAttrs, s.Padding(0, 10), s.Gap(10), s.Height(func() s.Length {
-			if compactMemo.Get() {
-				return s.Px(48)
+
+	kit.CommandMenu(kit.CommandMenuSpec{
+		Key: pc.scoped("composer-autocomplete"), Anchor: a.resolveAcAnchorEl(pc), Column: state.AnchorPaneHandle(a.App),
+		WidthMode: kit.PopoverWidthMatchAnchor, MaxHeight: kit.CommandMenuMaxHeight, Label: menuLabel,
+		ItemsFn: itemsSig.Get, QueryFn: querySig.Get, ActiveFn: activeSig.Get, EmptyTextFn: emptySig.Get,
+		ScrollState: ac.EnsureScroll(), PointerGate: pointerGate, HandleEscape: true,
+		OnClose: func() { a.dismissAc(ac) }, OnCard: a.bindAcCardEscape(pc, ac),
+		OnHover: func(idx int) {
+			if curAC := a.resolveAcPopoverPane().ac; idx >= 0 && idx < len(curAC.Items) && curAC.Active != idx {
+				pointerGate.MarkPointerSelect(idx)
+				curAC.Active = idx
+				activeSig.Set(idx)
 			}
-			return s.Px(34)
-		}))
-	} else {
-		rowAttrs = append(rowAttrs, s.Padding(5, 8), s.Gap(8))
-	}
-	btn := ui.ButtonBase().Key(pc.scoped("ac-item-" + itemID)).Role(ui.RoleMenuItem).Style(rowAttrs...).Label(func() string { return rowMemo.Get().item.Title })
-	btn.OnHover(func(in bool) {
-		if in && pointerGate.CanHoverSelect() {
-			selectThis()
-		}
-	}).OnPointerMove(func(lx, ly float32) {
-		if pointerGate.OnPointerMove(btn, lx, ly) {
-			selectThis()
-		}
-	}).OnClick(func() { a.applyAutocompleteFromClickFor(pc, rowMemo.Peek().item) }).Children(func() {
-		ic := initRow.item.Icon
-		if isSlash && ic == nil {
-			ic = icons.Terminal
-		}
-		if ic != nil {
-			ui.Icon(ic).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color {
-				if isActive() {
-					return pal.Get().Accent
-				}
-				return pal.Get().IconMuted
-			}))
-		}
-		subText := func() string { return rowMemo.Get().item.Subtitle }
-		if isSlash {
-			cmdText := func() string {
-				it := rowMemo.Get().item
-				if it.ArgHint != "" {
-					return "/" + strings.TrimPrefix(it.Title, "/") + " " + it.ArgHint
-				}
-				return "/" + strings.TrimPrefix(it.Title, "/")
+		},
+		OnSelect: func(idx int) {
+			if curPC := a.resolveAcPopoverPane(); idx >= 0 && idx < len(curPC.ac.Items) {
+				a.applyAutocompleteFromClickFor(curPC, curPC.ac.Items[idx])
 			}
-			descCol := func() s.Color {
-				if isActive() {
-					return inkMutedCol()
-				}
-				return inkFaintCol()
-			}
-			ui.Show(compactMemo, func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-					ui.Text(cmdText).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol), s.SingleLine(true))
-					ui.Show(func() bool { return subText() != "" }, func() { ui.Text(subText).Style(s.FontSize(theme.FontLabel), s.TextColor(descCol), s.SingleLine(true)) })
-				})
-			}, func() {
-				ui.Box().Style(s.Width(func() s.Length { return s.Px(snapMemo.Get().slashCmdColW) }), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
-					ui.Text(cmdText).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol), s.SingleLine(true))
-				})
-				ui.Text(subText).Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontLabel), s.TextColor(descCol), s.SingleLine(true))
-			})
-		} else {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-				ui.Text(func() string { return rowMemo.Get().item.Title }).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(inkCol), s.SingleLine(true))
-				ui.Show(func() bool { return subText() != "" }, func() { ui.Text(subText).Style(s.FontSize(11.5), s.TextColor(inkFaintCol), s.SingleLine(true)) })
-			})
-		}
-		ui.Show(func() bool { return rowMemo.Get().item.Badge != "" }, func() {
-			ui.Box().Style(s.NoShrink(true), s.Padding(1, 5), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RXS), s.Background(cur.CardHover)) })).Children(func() {
-				ui.Text(func() string { return rowMemo.Get().item.Badge }).Style(s.FontSize(10.5), s.TextColor(inkFaintCol), s.SingleLine(true))
-			})
-		})
+		},
 	})
 }

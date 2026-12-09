@@ -72,6 +72,38 @@ func assertSkinSmoothExit(t *testing.T, label string, ratios []float64) {
 	}
 }
 
+func assertSkinSmoothOpen(t *testing.T, label string, ratios []float64) {
+	t.Helper()
+	if len(ratios) < 14 {
+		t.Fatalf("%s 打开采样帧数不足: %d", label, len(ratios))
+	}
+	if ratios[0] <= 0.04 || ratios[0] >= 0.28 {
+		t.Fatalf("%s 打开首帧应轻柔起步于 (0.04, 0.28) 告别 cur=0 白顿：first=%.3f (%s)", label, ratios[0], formatSkinRatios(ratios))
+	}
+	midDistinct := 0
+	prevMid := -1.0
+	for i, r := range ratios {
+		if i > 0 {
+			if r < ratios[i-1]-0.015 {
+				t.Fatalf("%s 打开第 %d 帧反向回退：prev=%.3f cur=%.3f (%s)", label, i, ratios[i-1], r, formatSkinRatios(ratios))
+			}
+			if step := r - ratios[i-1]; step > 0.28 {
+				t.Fatalf("%s 打开第 %d 帧单步硬跳过大（%.3f > 0.28）：%s", label, i, step, formatSkinRatios(ratios))
+			}
+		}
+		if r > 0.05 && r < 0.97 && r-prevMid >= 0.03 {
+			midDistinct++
+			prevMid = r
+		}
+	}
+	if midDistinct < 6 {
+		t.Fatalf("%s 打开缺少平滑中间帧（仅 %d 帧）：%s", label, midDistinct, formatSkinRatios(ratios))
+	}
+	if final := ratios[len(ratios)-1]; final < 0.99 {
+		t.Fatalf("%s 打开 14 帧后未平稳落定：final=%.3f (%s)", label, final, formatSkinRatios(ratios))
+	}
+}
+
 func TestSkinStudioBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -103,11 +135,14 @@ func TestSkinStudioBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			const backdropX, backdropY = 12, 12
 			baseBackdrop := tt.Image().RGBAAt(backdropX, backdropY)
 
-			// 1. 打开换肤工坊至稳态。
+			// 1. 打开换肤工坊并逐帧采样打开 14 帧暗幕平滑曲线（无首帧 0 白顿、无硬跳、停稳零空转）。
 			app.SkinStudio.DialogOpen = true
 			app.Signals.Notify(kit.DomainOverlays)
-			tt.Frame()
-			tt.Advance(300 * time.Millisecond)
+			var openRaw []float64
+			for range 14 {
+				tt.Frame()
+				openRaw = append(openRaw, skinPixelDiffL1(baseBackdrop, tt.Image().RGBAAt(backdropX, backdropY)))
+			}
 			tt.Frame()
 
 			fullBackdrop := tt.Image().RGBAAt(backdropX, backdropY)
@@ -115,17 +150,26 @@ func TestSkinStudioBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			if fullDiff < 150 {
 				t.Fatalf("[%s] 稳态全开换肤工坊暗幕对比度不足：base=%v full=%v diff=%.1f", tc.name, baseBackdrop, fullBackdrop, fullDiff)
 			}
+			openRatios := make([]float64, len(openRaw))
+			for i, v := range openRaw {
+				openRatios[i] = v / fullDiff
+			}
+			t.Logf("[%s] skinstudio open 14f backdrop ratios: %s", tc.name, formatSkinRatios(openRatios))
+			assertSkinSmoothOpen(t, tc.name+" skinstudio backdrop", openRatios)
+			if tt.FrameRequested() {
+				t.Fatalf("[%s] 换肤工坊打开停稳后不应继续请求帧", tc.name)
+			}
 
-			// 2. 触发关闭并逐帧采样纯遮罩区像素衰减。
+			// 2. 触发关闭并逐帧采样纯遮罩区像素衰减 14 帧。
 			app.SkinStudio.DialogOpen = false
 			app.Signals.Notify(kit.DomainOverlays)
 
 			var ratios []float64
-			for range 18 {
+			for range 14 {
 				tt.Frame()
 				ratios = append(ratios, skinPixelDiffL1(baseBackdrop, tt.Image().RGBAAt(backdropX, backdropY))/fullDiff)
 			}
-			t.Logf("[%s] skinstudio exit backdrop ratios: %s", tc.name, formatSkinRatios(ratios))
+			t.Logf("[%s] skinstudio exit 14f backdrop ratios: %s", tc.name, formatSkinRatios(ratios))
 			assertSkinSmoothExit(t, tc.name+" skinstudio backdrop", ratios)
 			if tt.FrameRequested() {
 				t.Fatalf("[%s] 换肤工坊退场停稳后不应继续请求帧", tc.name)

@@ -3,6 +3,7 @@
 package richinput
 
 import (
+	"cmp"
 	"math"
 	"strings"
 
@@ -48,6 +49,7 @@ type Options struct {
 	OnChipClick       func(id string, rect ui.Rect)
 	OnChipContextMenu func(id string, m *ui.Menu)
 	OnKey             func(key ui.Key, mods ui.Modifiers) bool
+	OnComposeChange   func(preedit string) // 可选 IME 预编辑文本变更回调（空串表示退出组合态）
 	OnPasteImage      func() bool
 	OnSubmit          func(later bool)
 	Menu              func(m *ui.Menu)
@@ -137,18 +139,13 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		st.LastHeight = initH
 	}
 	heightSig := ui.NewSignal(initH)
-	composingSig := ui.NewSignal(false)
+	composingSig := st.composingSig
+	st.onComposeChange = opts.OnComposeChange
 	hoverChipRev := ui.NewSignal(0)
 	themeRev := ui.NewSignal(0)
 
-	key := opts.Key
-	if key == "" {
-		key = "richinput"
-	}
-	resolvedCodeFont := opts.CodeFont
-	if resolvedCodeFont == "" {
-		resolvedCodeFont = "monospace"
-	}
+	key := cmp.Or(opts.Key, "richinput")
+	resolvedCodeFont := cmp.Or(opts.CodeFont, "monospace")
 
 	var wrap, ed ui.Element
 	var modsDown, modsUp ui.Modifiers
@@ -204,7 +201,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		wrapPad = s.Padding(opts.PadTop, opts.PadRight-padX, opts.PadBottom, opts.PadLeft-padX)
 	}
 	wrap = ui.Box().Key(key+"-wrap").Ref(&wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad)
-	wireWrapInteractions(st, wrap, &ed, composingSig, hoverChipRev, &modsDown, &modsUp)
+	wireWrapInteractions(st, wrap, &ed, hoverChipRev, &modsDown, &modsUp)
 	wrap.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
 		ch, ok := doc.ContentHeight()
 		if !ok {
@@ -284,7 +281,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 		},
 		Spans: func(paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
-			return styleEditorSpans(c, doc, composingSig, initPal, pal.Peek(), resolvedCodeFont, opts.TokenMatcher, paraIndex, pStyle, spans)
+			return styleEditorSpans(c, doc, st, initPal, pal.Peek(), resolvedCodeFont, opts.TokenMatcher, paraIndex, pStyle, spans)
 		},
 		SpansVersion: func() int {
 			cur := spansVerKey{opts.tokensVersion(), opts.chipsVersion(), st.chipsVersion(), hoverChipRev.Get(), themeRev.Get()}
@@ -322,8 +319,8 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 			// 严禁覆写 ed.OnFocus：MyGo 1.0 Element.OnFocus 为单槽覆盖，会冲掉 richtext.Editor 内置的焦点与光标闪烁回调。
 			ui.Watch(ed.Focused, func(in, _ bool) {
-				if !in && composingSig.Peek() {
-					composingSig.Set(false)
+				if !in && (composingSig.Peek() || st.PreeditText() != "") {
+					st.setIMEPreedit("")
 				}
 			})
 		})
@@ -392,9 +389,6 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 		})
 	}
-	ui.OnCleanup(func() {
-		st.wrapEl = ui.Element{}
-		st.editorEl = ui.Element{}
-	})
+	ui.OnCleanup(st.detachView)
 	return ed
 }

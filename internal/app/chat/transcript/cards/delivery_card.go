@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
@@ -376,4 +377,14 @@ func buildDeliveryExpandFooter(a *state.App, view *state.SessionView, ctrl *deli
 		entry.Expanded = next
 		expandedSig.Set(next)
 	})
+}
+
+// SpliceAgentStatusGroups 将按回合归属的状态胶囊精确插入各自回合末尾紧下方。
+func SpliceAgentStatusGroups(items []state.TranscriptItem, sessionKey string, startRound, endRound int, hasLater bool, groups []stateplugins.TranscriptStatusGroup) ([]state.TranscriptItem, map[string][]string) {
+	return stateplugins.SpliceTranscriptStatusRows(items, sessionKey, startRound, endRound, hasLater, groups,
+		func(it state.TranscriptItem) int { return it.RoundIdx },
+		func(it state.TranscriptItem) bool { return it.Kind == state.ItemSlack },
+		func(rowKey, groupKey string, roundIdx int) state.TranscriptItem {
+			return state.TranscriptItem{Kind: state.ItemAgentStatus, Key: rowKey, GroupKey: groupKey, TopGap: 8, Turn: -1, RoundIdx: roundIdx}
+		})
 }

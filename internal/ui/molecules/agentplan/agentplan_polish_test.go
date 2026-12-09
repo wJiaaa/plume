@@ -114,18 +114,32 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 			if got := countButtonsNamed(tt, "Pause"); got != 1 {
 				t.Fatalf("[%s] 卡片运行态应仅有 1 个 Footer Pause 按钮，实际=%d", tc.name, got)
 			}
-			// 全部 9 条子活动直接可见，无截断。
+			// 按 #018 默认克制展示最新 3 条子活动并提供「Show all 9 actions」展开全部 9 条。
 			for _, want := range []string{
-				"Delegated @router · sliding window middleware",
 				"Delegated @audit · race & lock boundary review",
 				"Tested internal/api/limiter (12/12 passed)",
 				"Browsed uiarc.dev/components/agent-plan",
+				"Show all 9 actions",
 				"3 actions",
 			} {
 				if !tt.HasText(want) {
-					t.Fatalf("[%s] 缺少预期全量子活动文案 %q，画面=%q", tc.name, want, tt.Texts())
+					t.Fatalf("[%s] 缺少预期默认克制子活动文案 %q，画面=%q", tc.name, want, tt.Texts())
 				}
 			}
+			if tt.HasText("Delegated @router · sliding window middleware") {
+				t.Fatalf("[%s] 默认克制态不应直接展开超出最新 3 条的早期子活动", tc.name)
+			}
+			if err := tt.Click("Show all 9 actions"); err != nil {
+				t.Fatalf("[%s] 点击 Show all 9 actions 失败: %v", tc.name, err)
+			}
+			tt.Frame()
+			if !tt.HasText("Delegated @router · sliding window middleware") {
+				t.Fatalf("[%s] 展开全部后应显示全部 9 条子活动，画面=%q", tc.name, tt.Texts())
+			}
+			if err := tt.Click("Show recent"); err != nil {
+				t.Fatalf("[%s] 点击 Show recent 收起失败: %v", tc.name, err)
+			}
+			tt.Frame()
 
 			// 点击已完成步骤 1 展开历史 Substeps。
 			histBtn, ok := tt.AccessByRole(ui.RoleButton, "Map public routes under api/v1 · 3 actions")

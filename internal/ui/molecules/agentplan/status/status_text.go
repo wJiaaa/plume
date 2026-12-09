@@ -22,6 +22,7 @@ const (
 	shimmerFPS        = float32(30)
 	shimmerPeriodMs   = 1800.0
 	rightEdgeFadeMaxW = float32(24)
+	phraseOpticalY    = float32(-1.0) // 单行混排短语光学基线垂直微调（2x Retina 实测校准，偏差 ≤ 0.5px）
 )
 
 // statusShimmerShader 提供纯 GPU 文字柔和扫光，仅在 working 态运行，绝不触发 CPU ClipMask。
@@ -231,7 +232,7 @@ func buildRollingPhrase(opts rollingPhraseOpts) ui.Element {
 			return
 		}
 
-		drawY := r.Y + (r.H-lay.Height)*0.5 + offsetY
+		drawY := r.Y + (r.H-lay.Height)*0.5 + phraseOpticalY + offsetY
 		baseCol := ui.Untrack(opts.baseColFn)
 		litCol := ui.Untrack(opts.litColFn)
 		if alpha < 0.999 {

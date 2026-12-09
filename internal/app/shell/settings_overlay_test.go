@@ -40,30 +40,34 @@ func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
 	beforeCard := regionPix(h.tester.Image(), cardRect)
 	beforeBackdropPx := h.tester.Image().RGBAAt(12, 380)
 
-	// 1. 按 Cmd+, 打开设置：首帧 0ms 从 opacity=0 起步，无 0.15 硬跳。
+	// 1. 按 Cmd+, 打开设置：首帧轻柔起步（告别 cur=0 白顿一帧，同时严格克制 < 25% 稳态差，无硬弹）。
 	h.tester.Key(ui.Cmd, ui.KeyComma)
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("按 Cmd+, 应打开设置弹窗")
 	}
-	if !bytes.Equal(beforeCard, regionPix(h.tester.Image(), cardRect)) {
-		t.Fatal("设置弹窗 0ms 首帧应从 opacity=0 起步，不得出现 0.15 初始硬跳")
-	}
-	if got := h.tester.Image().RGBAAt(12, 380); got != beforeBackdropPx {
-		t.Fatalf("磨砂遮罩 0ms 首帧应从 opacity=0 起步：got=%v want=%v", got, beforeBackdropPx)
-	}
+	firstCard := regionPix(h.tester.Image(), cardRect)
+	firstBackdropPx := h.tester.Image().RGBAAt(12, 380)
 
-	// 推进 40ms（200ms easePlumeOut 入场中段）：画面应已显现，但尚未到达 200ms 稳态。
+	// 推进 40ms（200ms 入场中段）：画面应继续平滑推进，且尚未到达 200ms 稳态。
 	h.tester.Advance(40 * time.Millisecond)
 	h.tester.Frame()
 	midCard := regionPix(h.tester.Image(), cardRect)
-	if bytes.Equal(beforeCard, midCard) {
-		t.Fatal("打开 40ms 时设置弹窗应已开始显现")
-	}
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
 	settledCard := regionPix(h.tester.Image(), cardRect)
-	if bytes.Equal(midCard, settledCard) {
-		t.Fatal("打开 40ms 时不应提前落定（应按 200ms 完成入场）")
+	settledBackdropPx := h.tester.Image().RGBAAt(12, 380)
+
+	firstDiff := imageDiffSum(beforeCard, firstCard)
+	midDiff := imageDiffSum(beforeCard, midCard)
+	settledDiff := imageDiffSum(beforeCard, settledCard)
+	if firstDiff == 0 || firstDiff*4 >= settledDiff {
+		t.Fatalf("设置弹窗首帧应轻柔起步于 (0, 25%%) 告别白顿与硬弹：first=%d settled=%d", firstDiff, settledDiff)
+	}
+	if firstBackdropPx == settledBackdropPx {
+		t.Fatalf("磨砂遮罩首帧不应硬跳至稳态：before=%v first=%v settled=%v", beforeBackdropPx, firstBackdropPx, settledBackdropPx)
+	}
+	if midDiff <= firstDiff || midDiff >= settledDiff {
+		t.Fatalf("打开 40ms 应位于首帧与稳态之间的平滑中段：first=%d mid=%d settled=%d", firstDiff, midDiff, settledDiff)
 	}
 
 	// 2. 稳态后按 Escape 退场：按 120ms easePlumeIn 缩隐淡出，50ms 仍在途中，150ms 后彻底卸载。
@@ -141,13 +145,17 @@ func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
 	beforeOffCard := regionPix(h.tester.Image(), cardRect)
 
 	h.tester.Key(ui.Cmd, ui.KeyComma)
-	if !bytes.Equal(beforeOffCard, regionPix(h.tester.Image(), cardRect)) {
-		t.Fatal("ReduceMotion=off 时应忽略系统减少动态，首帧仍从 opacity=0 起步播入场动画")
-	}
+	firstOffCard := regionPix(h.tester.Image(), cardRect)
 	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
-	if bytes.Equal(beforeOffCard, regionPix(h.tester.Image(), cardRect)) {
+	settledOffCard := regionPix(h.tester.Image(), cardRect)
+	firstOffDiff := imageDiffSum(beforeOffCard, firstOffCard)
+	settledOffDiff := imageDiffSum(beforeOffCard, settledOffCard)
+	if settledOffDiff == 0 {
 		t.Fatal("ReduceMotion=off 时 240ms 后应完整显示设置弹窗")
+	}
+	if firstOffDiff == 0 || firstOffDiff*3 >= settledOffDiff {
+		t.Fatalf("ReduceMotion=off 时应忽略系统减少动态并播放 200ms 柔和入场：first=%d settled=%d", firstOffDiff, settledOffDiff)
 	}
 }
 
@@ -330,24 +338,26 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	cmdKTopRect := image.Rect(340, 140, 900, 320)
 	beforeCmdK := regionPix(h.tester.Image(), cmdKTopRect)
 
-	// 1. 按 Cmd+K 打开：0ms 从 opacity=0 起步，40ms 处于 200ms 入场中段，240ms 落定并聚焦搜索框。
+	// 1. 按 Cmd+K 打开：首帧轻柔起步，40ms 处于 200ms 入场中段，240ms 落定并聚焦搜索框。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	if !h.app.Overlays.CmdKOpen {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
-	if !bytes.Equal(beforeCmdK, regionPix(h.tester.Image(), cmdKTopRect)) {
-		t.Fatal("Cmd+K 0ms 首帧应从 opacity=0 起步")
-	}
+	firstCmdK := regionPix(h.tester.Image(), cmdKTopRect)
 	h.tester.Advance(40 * time.Millisecond)
 	h.tester.Frame()
 	midCmdK := regionPix(h.tester.Image(), cmdKTopRect)
-	if bytes.Equal(beforeCmdK, midCmdK) {
-		t.Fatal("Cmd+K 打开 40ms 时应已开始显现")
-	}
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
-	if bytes.Equal(midCmdK, regionPix(h.tester.Image(), cmdKTopRect)) {
-		t.Fatal("Cmd+K 打开 40ms 时不应已落定（应按 200ms 完成入场）")
+	settledCmdK := regionPix(h.tester.Image(), cmdKTopRect)
+	firstCmdKDiff := imageDiffSum(beforeCmdK, firstCmdK)
+	midCmdKDiff := imageDiffSum(beforeCmdK, midCmdK)
+	settledCmdKDiff := imageDiffSum(beforeCmdK, settledCmdK)
+	if firstCmdKDiff == 0 || firstCmdKDiff*4 >= settledCmdKDiff {
+		t.Fatalf("Cmd+K 首帧应轻柔起步于 (0, 25%%) 告别白顿与硬弹：first=%d settled=%d", firstCmdKDiff, settledCmdKDiff)
+	}
+	if midCmdKDiff <= firstCmdKDiff || midCmdKDiff >= settledCmdKDiff {
+		t.Fatalf("Cmd+K 打开 40ms 应位于首帧与稳态之间的平滑中段：first=%d mid=%d settled=%d", firstCmdKDiff, midCmdKDiff, settledCmdKDiff)
 	}
 	if !h.tester.Focused("搜索会话或命令") {
 		t.Fatal("打开 Cmd+K 后焦点应落在命令搜索框")

@@ -427,6 +427,8 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 		},
 	}
 	a := &state.App{CurrentID: "s1", DataDir: tmp, Views: map[string]*state.SessionView{"s1": sv}}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
 	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"

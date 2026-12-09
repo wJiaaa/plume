@@ -30,6 +30,8 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	sw.EnvCard.DockedActive = false // 独立窗未停靠，应展示内联待办卡
 
 	a := &state.App{CurrentID: "sess-pane-cap"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen["sess-pane-cap"] = true
 	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-pane-cap": sw}
 	// 主窗口全局 EnvCard 处于停靠态：若异步 Memo 读空 RenderPane 回落到主窗口，卡片会被误隐藏！
 	a.Overlays.EnvCard.DockedActive = true

@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/state"
@@ -368,33 +367,6 @@ func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []stat
 }
 func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 	scroll := ac.EnsureScroll()
-	if ac.Trigger.Kind == state.TriggerSlash {
-		viewH := cmp.Or(ac.MenuViewH, float32(290))
-		compact := ac.MenuWidth > 0 && ac.MenuWidth < kit.CommandMenuCompactBreakpoint
-		scroll.ScrollTo(0, kit.CommandMenuActiveScrollY(ac.SlashCommandMenuItems(nil), ac.Active, ac.Trigger.Query == "", compact, locales.In(i18n.Locale()).AcGroupCommands(), viewH, scroll.Y()))
-		return
-	}
-	const estRowH float32 = 34
-	viewH := float32(224)
-	if ac.Trigger.Kind == state.TriggerDollar {
-		viewH = 270
-	}
-	if y, top := scroll.Y(), float32(ac.Active)*estRowH; top < y {
-		scroll.ScrollTo(0, top)
-	} else if bot := top + estRowH; bot > y+viewH {
-		scroll.ScrollTo(0, max(float32(0), bot-viewH))
-	}
-}
-func acEmptyText(m locales.Messages, kind state.ComposerTriggerKind, loading bool) string {
-	switch kind {
-	case state.TriggerSlash:
-		return m.AcEmptyCommands()
-	case state.TriggerDollar:
-		return m.AcEmptySkills()
-	case state.TriggerAt:
-		if loading {
-			return m.AcScanningWorkspace()
-		}
-	}
-	return m.AcEmptyRefs()
+	viewH := cmp.Or(ac.MenuViewH, kit.CommandMenuMaxHeight-kit.CommandMenuPadY*2)
+	scroll.ScrollTo(0, kit.CommandMenuActiveScrollY(ac.SlashCommandMenuItems(nil), ac.Active, false, false, "", viewH, scroll.Y()))
 }

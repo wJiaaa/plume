@@ -14,34 +14,67 @@ import (
 	"plume/internal/core/session"
 )
 
-// PlanInput 是 submit_plan 工具的入参。
+// PlanInput 是 submit_plan 工具的入参，优先支持结构化 goal+steps，同时向后兼容旧 title+plan。
 type PlanInput struct {
-	Title string `json:"title"`
-	Plan  string `json:"plan"`
+	PlanID string     `json:"planId,omitempty"`
+	Title  string     `json:"title,omitempty"`
+	Goal   string     `json:"goal,omitempty"`
+	Plan   string     `json:"plan,omitempty"`
+	Steps  []PlanStep `json:"steps,omitempty"`
 }
 
-// PlanReply 表示用户在计划审批卡上的决策结果。
+// PlanReply 表示用户在计划审批卡上的决策结果（支持批准锁定、Keep planning AI Review、修订与拒绝）。
 type PlanReply struct {
-	Accept       bool   `json:"accept"`
-	EnableAuto   bool   `json:"enableAuto,omitempty"`
-	Handoff      bool   `json:"handoff,omitempty"`
-	HandoffModel string `json:"handoffModel,omitempty"`
-	Note         string `json:"note,omitempty"`
-	Feedback     string `json:"feedback,omitempty"`
-	Declined     bool   `json:"declined,omitempty"`
-	Expired      bool   `json:"expired,omitempty"`
+	Accept       bool               `json:"accept"`
+	Action       PlanDecisionAction `json:"action,omitempty"`
+	EnableAuto   bool               `json:"enableAuto,omitempty"`
+	Handoff      bool               `json:"handoff,omitempty"`
+	HandoffModel string             `json:"handoffModel,omitempty"`
+	Note         string             `json:"note,omitempty"`
+	Feedback     string             `json:"feedback,omitempty"`
+	Declined     bool               `json:"declined,omitempty"`
+	Expired      bool               `json:"expired,omitempty"`
+	RevisedPlan  *UnifiedPlan       `json:"revisedPlan,omitempty"`
+	RevisionDiff *PlanRevisionDiff  `json:"revisionDiff,omitempty"`
+}
+
+// ResolvedAction 统一解析新版 Action 与旧版 Accept/Declined 布尔字段。
+func (r PlanReply) ResolvedAction() PlanDecisionAction {
+	if r.Declined {
+		return PlanDecisionDecline
+	}
+	switch PlanDecisionAction(strings.ToLower(strings.TrimSpace(string(r.Action)))) {
+	case PlanDecisionApprove:
+		return PlanDecisionApprove
+	case PlanDecisionKeepPlanning:
+		return PlanDecisionKeepPlanning
+	case PlanDecisionRevise:
+		return PlanDecisionRevise
+	case PlanDecisionDecline:
+		return PlanDecisionDecline
+	}
+	if r.Accept {
+		return PlanDecisionApprove
+	}
+	return PlanDecisionRevise
 }
 
 // PlanDetails 序列化落入 submit_plan 的 tool_result.details，供刷新/压缩/环境卡片/计划面板恢复。
 type PlanDetails struct {
-	Title        string `json:"title"`
-	Plan         string `json:"plan"`
-	File         string `json:"file"`
-	Status       string `json:"status"` // "approved" | "revise" | "declined" | "expired"
-	Notes        string `json:"notes,omitempty"`
-	Feedback     string `json:"feedback,omitempty"`
-	Handoff      bool   `json:"handoff,omitempty"`
-	HandoffModel string `json:"handoffModel,omitempty"`
+	PlanID       string            `json:"planId,omitempty"`
+	Title        string            `json:"title"`
+	Goal         string            `json:"goal,omitempty"`
+	Plan         string            `json:"plan"`
+	File         string            `json:"file"`
+	Status       string            `json:"status"` // "approved" | "keep_planning" | "revise" | "declined" | "expired"
+	Phase        PlanPhase         `json:"phase,omitempty"`
+	Steps        []PlanStep        `json:"steps,omitempty"`
+	RevisionDiff *PlanRevisionDiff `json:"revisionDiff,omitempty"`
+	Report       *PlanReport       `json:"report,omitempty"`
+	Notes        string            `json:"notes,omitempty"`
+	Feedback     string            `json:"feedback,omitempty"`
+	Handoff      bool              `json:"handoff,omitempty"`
+	HandoffModel string            `json:"handoffModel,omitempty"`
 }
 
 // PlanHandoffRequest 描述用户选择「在新会话中执行」时宿主需要创建并启动的新会话参数。
@@ -59,11 +92,12 @@ type PlanHandoffRequest struct {
 // PlanSessionLauncher 由宿主实现：按计划内容新建独立会话并投递交接提示词；失败时绝不在原会话续跑。
 type PlanSessionLauncher func(ctx context.Context, req PlanHandoffRequest) (newSessionID string, err error)
 
-// PlanSectionPrompt 返回计划模式专属系统提示词段（4 阶段工作流 + 5 节必含计划结构）。
+// PlanSectionPrompt 返回计划模式专属系统提示词段（4 阶段工作流 + 结构化 goal/steps 协议与 Keep planning 复核规范）。
 func PlanSectionPrompt(plansDir string) string {
 	dirLine := ""
 	if strings.TrimSpace(plansDir) != "" {
-		dirLine = fmt.Sprintf("\nSubmitted plans are saved under `%s`.", filepath.ToSlash(plansDir))
+		dir := strings.ReplaceAll(filepath.ToSlash(strings.TrimSpace(plansDir)), "\\", "/")
+		dirLine = fmt.Sprintf("\nSubmitted plans are saved under `%s`.", dir)
 	}
 	return `Plan Mode (Read-Only):
 You are currently in Plan Mode. Creating or modifying files is blocked, and commands are restricted to read-only inspection.
@@ -71,13 +105,17 @@ You are currently in Plan Mode. Creating or modifying files is blocked, and comm
 Follow this 4-phase workflow:
 1. Explore: Inspect the codebase with read-only tools (` + "`read`, `ls`, `glob`, `grep`" + `, read-only ` + "`bash`" + `) to gather verified facts.
 2. Clarify: If key requirements or trade-offs are ambiguous, call ` + "`ask_user`" + ` with concrete options before finalizing.
-3. Draft: Synthesize a concrete, implementation-ready Markdown plan containing these 5 sections:
-   - ## Goal
-   - ## Approach
-   - ## Files
-   - ## Verification
-   - ## Risks
-4. Submit: Call ` + "`submit_plan`" + ` with a concise ` + "`title`" + ` and the full Markdown ` + "`plan`" + `, then wait for the user's approval. Do not ask the user to approve a plan in plain text without calling ` + "`submit_plan`" + `.` + dirLine
+3. Draft: Synthesize a structured, implementation-ready plan with:
+   - ` + "`goal`" + `: one crisp sentence summarizing the objective.
+   - ` + "`steps`" + `: an ordered array of concrete steps, each with:
+     * ` + "`id`" + `: short stable identifier (e.g. ` + "`step-1`" + `, ` + "`step-2`" + `).
+     * ` + "`title`" + `: concise action title shown in the inline plan card.
+     * ` + "`detail_markdown`" + `: thorough Markdown design details, edge cases, risks, and acceptance checks for the step detail pane.
+     * ` + "`files`" + `: expected workspace file paths touched by this step.
+   - Optional ` + "`plan`" + ` Markdown summary (if omitted, Plume renders it automatically from ` + "`goal`" + ` and ` + "`steps`" + `).
+4. Submit & Iterate: Call ` + "`submit_plan`" + ` with ` + "`goal`" + ` and ` + "`steps`" + ` (plus concise ` + "`title`" + `), then wait for the user's decision. Do not ask for approval in plain text without calling ` + "`submit_plan`" + `.
+   - On a ` + "`Keep planning`" + ` review turn, inspect the user's step edits, reorders, deletions, and node-level comments; preserve user edits and existing step IDs, mark any newly proposed steps with ` + "`suggested: true`" + `, and call ` + "`submit_plan`" + ` again.
+   - Once approved, Plan Mode turns off and the locked steps become your active execution plan: follow them in order, update progress via ` + "`todo_write`" + ` using the exact locked step IDs, and provide a concise ` + "`report`" + ` summary upon completion.` + dirLine
 }
 
 // EffectiveReadOnly 计算会话是否处于有效只读态：自身开启计划模式，

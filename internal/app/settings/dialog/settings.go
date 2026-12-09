@@ -137,7 +137,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 			}
 			curP := r.Peek()
 			tint := curP.Shell.Alpha(kit.LerpFloat32(0.60, 0.64, curP.DarkMix))
-			kit.DrawFrostedSurfaceOpacity(painter, rect, theme.DialogBackdropBlur(4, cur), tint, tint, 0, cur)
+			kit.DrawFrostedSurfaceOpacity(painter, rect, 4, tint, tint, 0, cur) // 恒定模糊半径 4 + 连续 Opacity(cur)，零 Metal 整数阶跃
 		})
 		theme.RepaintOn(backdrop, r)
 		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)

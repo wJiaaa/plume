@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/ui/tokens/theme"
 )
@@ -25,10 +26,12 @@ type Host struct {
 	MediaThumbBitmapState       func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
 	MediaInlineThumbBitmapState func(relOrAbsPath, dataB64, mediaType string, maxSide int) (ui.ImageSource, bool)
 	OpenFilePreview             func(filePath string)
+	OpenPlanPanel               func(sessionID, reqID, title, filePath, md string)
 	OpenReviewPanel             func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
 	OpenSession                 func(sessionID string)
 	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme
 	RequestDeliveryUndo         func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
+	ResolvePlanApproval         func(id string, reply statewf.PlanReply)
 	RetryTurnFromTodo           func()
 	StopCurrent                 func()
 	StopSession                 func(sessionID string)

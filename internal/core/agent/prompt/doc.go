@@ -5,6 +5,8 @@ package prompt
 
 import (
 	_ "embed"
+	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -25,6 +27,9 @@ var rawFixedGuidelines string
 
 //go:embed templates/boundaries.md
 var rawBoundaries string
+
+//go:embed templates/plan_mode.md
+var rawPlanMode string
 
 // Persona 表示一套助手身份与做事准则（不含固定追加的边界与权限条目）。
 type Persona struct {
@@ -61,6 +66,16 @@ func fixedGuidelineLines() []string {
 
 func boundaryLines() []string {
 	return nonEmptyLines(rawBoundaries)
+}
+
+// PlanModePrompt 返回内嵌的计划模式系统提示词模板（若传入 plansDir 则附带计划文件落盘目录说明）。
+func PlanModePrompt(plansDir string) string {
+	base := strings.TrimSpace(rawPlanMode)
+	if dir := strings.TrimSpace(plansDir); dir != "" {
+		dir = strings.ReplaceAll(filepath.ToSlash(dir), "\\", "/")
+		return base + fmt.Sprintf("\nSubmitted plans are saved under `%s`.", dir)
+	}
+	return base
 }
 
 func nonEmptyLines(raw string) []string {

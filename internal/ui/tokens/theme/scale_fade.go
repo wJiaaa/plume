@@ -22,6 +22,11 @@ const (
 	DialogStartScale float32 = 0.98
 	// dialogEffectEpsilon 用于判定弹窗淡入/淡出透明度是否已收敛到不可见或满不透明。
 	dialogEffectEpsilon float32 = 0.001
+	// dialogEnterFirstFrameLead 为入场首帧预置半帧（8ms）轻柔起步，
+	// 消除点击后首帧仍停在 cur=0 白顿一帧的延迟感，同时将首帧浓度克制在 ~0.11（<0.15 无硬弹）。
+	dialogEnterFirstFrameLead = 8 * time.Millisecond
+	// dialogMaxPendingDefer 允许冷启动/重负载首帧构建最多顺延 1 秒起点，杜绝慢首帧吞掉整段打开动效。
+	dialogMaxPendingDefer = time.Second
 )
 
 var (
@@ -29,6 +34,9 @@ var (
 	EasePlumeOut = ui.CubicBezier(0.165, 0.84, 0.44, 1)
 	// EasePlumeIn 对齐旧 Plume theme.css 的 --plume-e-in（浮层/弹窗退场镜像曲线）。
 	EasePlumeIn = ui.CubicBezier(0.55, 0, 1, 0.45)
+	// EaseDialogEnter 用于常驻弹窗入场的柔和非线性缓出曲线（CSS easeOutQuad，与 EaseDialogExit 双向同源）：
+	// 首帧轻盈跟手起步（backdrop ~0.08 / 复合 card ~0.12），中段平滑推进（最大单帧步幅 <=0.21），尾帧柔和落定 100%。
+	EaseDialogEnter = ui.CubicBezier(0.25, 0.46, 0.45, 0.94)
 	// EaseDialogExit 用于弹窗关闭退场的柔和减速收敛曲线：首帧迅速响应，尾帧平滑归零无断崖硬切。
 	EaseDialogExit = ui.CubicBezier(0.25, 0.46, 0.45, 0.94)
 	// DialogEffectMargin 为弹窗离屏缩放留足双层投影（offsetY=8, blur=22 → 1.5*blur+offsetY≈42）外扩边距，
@@ -37,7 +45,7 @@ var (
 
 	dialogBackdropFadeAttr = s.Of(
 		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: DialogEnterDuration, Ease: EasePlumeOut},
+			Animation:    ui.Animation{Duration: DialogEnterDuration, Ease: EaseDialogEnter},
 			Opacity:      true,
 			ExitDuration: DialogExitDuration,
 			ExitEase:     EaseDialogExit,
@@ -111,7 +119,7 @@ func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.P
 type DialogMotionTrack struct {
 	initialized, open, startPending bool
 	from, to                        float32
-	startAt                         time.Time
+	openAt, startAt                 time.Time
 	duration                        time.Duration
 	ease                            ui.Easing
 }
@@ -139,14 +147,16 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 		t.open = open
 		if !open || reduced {
 			t.from, t.to, t.duration, t.ease = target, target, 0, nil
+			t.startPending = false
 			return target, false, 0
 		}
 		t.from = 0
 		t.to = 1
+		t.openAt = now
 		t.startAt = now
 		t.startPending = true
 		t.duration = enterDur
-		t.ease = EasePlumeOut
+		t.ease = EaseDialogEnter
 		return 0, true, enterDur
 	}
 	if reduced {
@@ -156,30 +166,49 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 		return target, false, 0
 	}
 	if open != t.open {
-		cur, _, _ := t.Sample(now)
+		cur, _, _, _ := t.Status(now)
 		t.open = open
 		t.from = cur
 		t.to = target
+		t.openAt = now
 		t.startAt = now
 		t.startPending = (open && cur <= dialogEffectEpsilon) || (!open && cur >= 1-dialogEffectEpsilon)
 		if cur == target {
 			t.duration, t.ease = 0, nil
+			t.startPending = false
 			return target, false, 0
 		}
 		if open {
 			t.duration = enterDur
-			t.ease = EasePlumeOut
+			t.ease = EaseDialogEnter
 		} else {
 			t.duration = exitDur
 			t.ease = EaseDialogExit
 		}
 		return cur, true, t.duration
 	}
-	return t.Sample(now)
+	p, moving, rem, _ := t.Status(now)
+	return p, moving, rem
 }
 
-// Sample 按给定时间戳计算当前开关进度 [0, 1]、是否仍在过渡及剩余时长；
-// 入/退场起点待定时，首个晚于触发帧且未超时的绘制采样会把起点定在该时刻，避免首帧丢步。
+// Status 非破坏性查询给定时刻的动画进度、过渡态、剩余时长与是否仍在等待首帧绘制；
+// 供定时器与生命周期门控检查，绝不提前消费 startPending 误吞或腰斩动画。
+func (t *DialogMotionTrack) Status(now time.Time) (progress float32, moving bool, remaining time.Duration, pending bool) {
+	if t == nil {
+		return 1, false, 0, false
+	}
+	if t.duration <= 0 || t.from == t.to {
+		return t.to, false, 0, false
+	}
+	if t.startPending {
+		return t.from, true, t.duration, true
+	}
+	p, moving, rem := t.evalAt(now)
+	return p, moving, rem, false
+}
+
+// Sample 在真正进入绘制帧时采样开关进度 [0, 1]、是否仍在过渡及剩余时长；
+// 入场首帧锁定实际起点并预置轻柔半帧起步消除白顿，退场首帧锚定起点保持 1.0 连贯衔接。
 func (t *DialogMotionTrack) Sample(now time.Time) (progress float32, moving bool, remaining time.Duration) {
 	if t == nil {
 		return 1, false, 0
@@ -187,12 +216,39 @@ func (t *DialogMotionTrack) Sample(now time.Time) (progress float32, moving bool
 	if t.duration <= 0 || t.from == t.to {
 		return t.to, false, 0
 	}
-	if t.startPending && now.After(t.startAt) {
-		if now.Sub(t.startAt) < t.duration {
+	if t.startPending {
+		t.anchorStart(now)
+	}
+	return t.evalAt(now)
+}
+
+func (t *DialogMotionTrack) anchorStart(now time.Time) {
+	if t.to > t.from {
+		lead := min(dialogEnterFirstFrameLead, t.duration/4)
+		if !now.Before(t.openAt) && now.Sub(t.openAt) < dialogMaxPendingDefer {
+			t.startAt = now.Add(-lead)
+		} else if now.Before(t.openAt) {
+			t.startAt = t.openAt.Add(-lead)
+		}
+		t.startPending = false
+		return
+	}
+	if now.After(t.openAt) {
+		if now.Sub(t.openAt) < t.duration {
 			t.startAt = now
 		}
 		t.startPending = false
 	}
+}
+
+func (t *DialogMotionTrack) pendingAge(now time.Time) time.Duration {
+	if t == nil || !t.startPending || !now.After(t.openAt) {
+		return 0
+	}
+	return now.Sub(t.openAt)
+}
+
+func (t *DialogMotionTrack) evalAt(now time.Time) (progress float32, moving bool, remaining time.Duration) {
 	elapsed := now.Sub(t.startAt)
 	if elapsed <= 0 {
 		return t.from, true, t.duration
@@ -252,7 +308,7 @@ func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content 
 	scale := float32(1)
 	if elapsed < DialogEnterDuration {
 		t := float32(max(0.0, elapsed.Seconds()/DialogEnterDuration.Seconds()))
-		k := min(float32(1), max(float32(0), EasePlumeOut(t)))
+		k := min(float32(1), max(float32(0), EaseDialogEnter(t)))
 		scale = DialogStartScale + (1-DialogStartScale)*k
 		p.RepaintNext()
 	}
@@ -277,66 +333,4 @@ func AttachDialogEnterScale(card ui.Element) ui.Element {
 		}
 	}))
 	return card
-}
-
-// BindDialogMotion 将常驻模态浮层的持久化 DialogMotionTrack 绑定到当前作用域，
-// 每次开关边沿实时读取 reduced，并在主题重挂载时延续原轨迹进度避免已开弹窗闪隐。
-func BindDialogMotion(track *DialogMotionTrack, open, reduced func() bool) (mounted ui.Reader[bool], animating ui.Reader[bool]) {
-	if track == nil {
-		track = &DialogMotionTrack{}
-	}
-	c := ui.Current()
-	readReduced := func() bool { return reduced != nil && reduced() }
-	initOpen := ui.Untrack(open)
-	prog, moving, rem := track.Sync(c.Now(), initOpen, ui.Untrack(readReduced))
-	initMounted := initOpen || moving || prog > dialogEffectEpsilon
-	mountedSig := ui.NewSignal(initMounted)
-	animatingSig := ui.NewSignal(initMounted && (moving || prog < 1-dialogEffectEpsilon))
-	curOpen := initOpen
-	var cancel func()
-	stopTimer := func() {
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-	}
-	ui.OnCleanup(stopTimer)
-	var scheduleTimer func(d time.Duration)
-	scheduleTimer = func(d time.Duration) {
-		stopTimer()
-		if d <= 0 {
-			d = 16 * time.Millisecond
-		}
-		cancel = c.After(d, func() {
-			cancel = nil
-			pNow, stillMoving, nextRem := track.Sample(c.Now())
-			if stillMoving {
-				scheduleTimer(nextRem)
-				return
-			}
-			animatingSig.Set(curOpen && pNow < 1-dialogEffectEpsilon)
-			if !curOpen && pNow <= dialogEffectEpsilon {
-				mountedSig.Set(false)
-			}
-		})
-	}
-	if moving {
-		scheduleTimer(rem)
-	}
-	ui.Watch(open, func(nextOpen, _ bool) {
-		curOpen = nextOpen
-		stopTimer()
-		pNow, isMoving, nextRem := track.Sync(c.Now(), nextOpen, ui.Untrack(readReduced))
-		if !nextOpen && !isMoving && pNow <= dialogEffectEpsilon {
-			mountedSig.Set(false)
-			animatingSig.Set(false)
-			return
-		}
-		mountedSig.Set(true)
-		animatingSig.Set(isMoving || pNow < 1-dialogEffectEpsilon)
-		if isMoving {
-			scheduleTimer(nextRem)
-		}
-	})
-	return mountedSig, animatingSig
 }

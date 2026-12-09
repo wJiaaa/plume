@@ -130,14 +130,14 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	}
 	if skin.HasRadiusCard {
 		out.RCard = skin.RadiusCard
-		out.RDialog = max(skin.RadiusCard*1.35, skin.RadiusCard+6)
-		out.RBubble = max(skin.RadiusCard+4, 18)
+		out.RDialog = max(skin.RadiusCard*1.28, skin.RadiusCard+4)
+		out.RBubble = min(out.RDialog, max(skin.RadiusCard+4, 16))
 	}
 	if out.RPill <= 0 {
 		out.RPill = 999
 	}
 	if out.RBubble <= 0 {
-		out.RBubble = 20
+		out.RBubble = out.RDialog
 	}
 	return out
 }

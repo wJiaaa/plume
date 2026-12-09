@@ -30,15 +30,61 @@ type State struct {
 	chipAttachments map[string]*richtext.Attachment
 	chipsLayoutGen  int
 	chipsRev        *ui.Signal[int]
+	composingSig    *ui.Signal[bool]
+	preeditSig      *ui.Signal[string]
+	onComposeChange func(string)
 	lastAvailW      float32
 	lastFontSize    float32
 	lastLineHeight  float32
 }
 
 func (s *State) ensureSignals() {
-	if s != nil && s.chipsRev == nil {
+	if s == nil {
+		return
+	}
+	if s.chipsRev == nil {
 		s.chipsRev = ui.NewSignal(s.chipsLayoutGen)
 	}
+	if s.composingSig == nil {
+		s.composingSig = ui.NewSignal(false)
+	}
+	if s.preeditSig == nil {
+		s.preeditSig = ui.NewSignal("")
+	}
+}
+
+// Composing 报告输入框当前是否处于中文/日文等 IME 组合输入态（非响应式读取）。
+func (s *State) Composing() bool {
+	if s == nil || s.composingSig == nil {
+		return false
+	}
+	return s.composingSig.Peek()
+}
+
+// PreeditText 返回当前 IME 组合态的预编辑文本（非响应式读取；非组合态为空串）。
+func (s *State) PreeditText() string {
+	if s == nil || s.preeditSig == nil {
+		return ""
+	}
+	return s.preeditSig.Peek()
+}
+
+// WatchComposing 响应式读取当前 IME 组合输入态，供上层 ui.Watch/ui.Memo 订阅。
+func (s *State) WatchComposing() bool {
+	if s == nil {
+		return false
+	}
+	s.ensureSignals()
+	return s.composingSig.Get()
+}
+
+// WatchPreedit 响应式读取当前 IME 预编辑文本，供上层自动补全在组合输入期间实时筛选。
+func (s *State) WatchPreedit() string {
+	if s == nil {
+		return ""
+	}
+	s.ensureSignals()
+	return s.preeditSig.Get()
 }
 
 func (s *State) bumpChips() {

@@ -373,7 +373,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 		t.Fatalf("TruncateFrom(0) 清空全部消息后仍须保留 PlanMode=true，实际=%+v err=%v", ctxRec, err)
 	}
 
-	// 3. 计划审批卡存在评审评论但 Revising==false 时，按 ⌘↵ 必须提交修订而非误批准计划。
+	// 3. 计划草案存在评审评论时，点击「继续规划」必须回传 KeepPlanning（含评审评论）且绝不误置 Accept=true。
 	reqID := "plan-rev-guard-1"
 	planRespCh := make(chan workflow.HumanResponse, 1)
 	h.app.AgentRuntime.Workflow.EnsureInit()
@@ -394,17 +394,19 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	})
 	h.app.Signals.Notify()
 	h.settle()
-	h.tester.Key(ui.Cmd, ui.KeyEnter)
+	if err := h.tester.Click("继续规划"); err != nil {
+		t.Fatalf("点击「继续规划」失败: %v", err)
+	}
 	h.settle()
 	select {
 	case resp := <-planRespCh:
 		var pr statewf.PlanReply
 		_ = json.Unmarshal(resp.Payload, &pr)
-		if pr.Accept {
-			t.Fatalf("已有评审评论时按 ⌘↵ 严禁误批准计划，实际=%+v", pr)
+		if pr.Accept || !strings.Contains(pr.Feedback, "补充测试") {
+			t.Fatalf("已有评审评论时点击「继续规划」严禁误批准并须回传评审评论，实际=%+v", pr)
 		}
 	default:
-		t.Fatalf("已有评审评论时按 ⌘↵ 应提交修订反馈")
+		t.Fatalf("已有评审评论时点击「继续规划」应提交修订反馈")
 	}
 
 	// 4. 非模态 Popover（如 ModelMenuOpen）打开时 ask_user 卡片不得抢吞 1/Enter。

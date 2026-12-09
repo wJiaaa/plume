@@ -379,3 +379,18 @@ func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() 
 	pr := theme.ReducedOf(r)
 	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
 }
+
+func todoMsgStartMs(m *state.ChatMessage) int64 {
+	if !m.CreatedAt.IsZero() {
+		return m.CreatedAt.UnixMilli()
+	}
+	if !m.StartedAt.IsZero() {
+		return m.StartedAt.UnixMilli()
+	}
+	for _, tc := range m.ToolCalls {
+		if tc != nil && !tc.StartedAt.IsZero() {
+			return tc.StartedAt.UnixMilli()
+		}
+	}
+	return 0
+}

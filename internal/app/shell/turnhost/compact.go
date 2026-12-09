@@ -346,3 +346,54 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	d.Agent.DeliveryBus().OnIdleOrDefer(sid, startIdle, deferred)
 	return true
 }
+
+func notifyDomains(a *state.App, domains ...kit.UIDomain) {
+	if a != nil {
+		a.Signals.Notify(domains...)
+	}
+}
+
+const (
+	streamFallbackNotifyInterval = 150 * time.Millisecond
+	toolDeltaNotifyInterval      = 120 * time.Millisecond
+)
+
+// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏或独立会话窗。
+func isTurnSessionVisible(a *state.App, sid string) bool {
+	if a == nil || sid == "" || a.CurrentID == sid {
+		return true
+	}
+	if p := a.Composer.Panes.Primary; p != nil && p.SessionID == sid {
+		return true
+	}
+	if p := a.Composer.Panes.Secondary; p != nil && p.SessionID == sid {
+		return true
+	}
+	return a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil
+}
+
+func notifyStreamDelta(a *state.App, sid string, cur *state.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
+	should := force
+	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
+		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
+	}
+	if !should {
+		return
+	}
+	*lastNotify = now
+	notifyDomains(a, kit.DomainChat)
+	if a != nil && sid != "" && a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil {
+		deskwin.NotifyPopoutWindows(a)
+	}
+}
+
+func notifyToolDelta(a *state.App, sid string, force bool, now time.Time, lastNotify *time.Time) {
+	if !force && (!isTurnSessionVisible(a, sid) || (!lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval)) {
+		return
+	}
+	*lastNotify = now
+	notifyDomains(a, kit.DomainChat)
+	if a != nil && sid != "" && a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil {
+		deskwin.NotifyPopoutWindows(a)
+	}
+}

@@ -1,0 +1,236 @@
+// unified_plan_store_test.go 全面验证 state/workflow 统一计划管理器的 Draft 编辑、双栏联动、Keep planning 合并、Approve 原地锁定、运行期同步与精准通知。
+package workflow
+
+import (
+	"testing"
+	"time"
+
+	corewf "plume/internal/core/agent/workflow"
+)
+
+func TestUnifiedPlanManagerDraftEditSelectionAndPreciseNotify(t *testing.T) {
+	mgr := NewUnifiedPlanManager()
+	var events []PlanChangeEvent
+	mgr.SetOnChange(func(ev PlanChangeEvent) { events = append(events, ev) })
+
+	sigA := mgr.SessionSignal("sess-a")
+	sigB := mgr.SessionSignal("sess-b")
+
+	draft := &corewf.UnifiedPlan{
+		PlanID:    "plan-1",
+		Goal:      "构建统一计划卡",
+		ModelName: "Claude Sonnet",
+		Steps: []corewf.PlanStep{
+			{ID: "step-1", Title: "梳理数据模型", DetailMarkdown: "初版详案", Files: []string{"a.go"}},
+			{ID: "step-2", Title: "更新工具协议"},
+			{ID: "step-3", Title: "补充单元测试"},
+		},
+	}
+	st := mgr.LoadDraft("sess-a", "req-1", draft)
+	if st == nil || st.SelectedStepID != "step-1" || st.DetailTab != DetailTabNode {
+		t.Fatalf("LoadDraft 初始态异常: %+v", st)
+	}
+	if sigA.Peek() != 1 || sigB.Peek() != 0 {
+		t.Fatalf("精准通知隔离失败: sigA=%d sigB=%d", sigA.Peek(), sigB.Peek())
+	}
+
+	// 无实质变化的操作不得触发多余通知。
+	if mgr.RenameStep("sess-a", "step-1", "梳理数据模型") {
+		t.Fatal("同标题改名不应返回 true")
+	}
+	if mgr.ReorderStep("sess-a", 1, 1) || mgr.ReorderStep("sess-a", -1, 2) {
+		t.Fatal("无效重排不应返回 true")
+	}
+	if mgr.SelectStep("sess-a", "step-1") {
+		t.Fatal("重复选中当前节点且已在 DetailTabNode 不应触发多余变更")
+	}
+	if sigA.Peek() != 1 {
+		t.Fatalf("无变化操作不应递增信号代数，实际=%d", sigA.Peek())
+	}
+
+	// 1. 原地改名。
+	if !mgr.RenameStep("sess-a", "step-2", "升级 submit_plan 与 todo_write") {
+		t.Fatal("RenameStep 应成功")
+	}
+	if got := mgr.ActivePlan("sess-a").Steps[1]; got.Title != "升级 submit_plan 与 todo_write" || !got.UserEdited {
+		t.Fatalf("RenameStep 结果异常: %+v", got)
+	}
+
+	// 2. 选中 step-2 后将其拖拽到首位，SelectedStepID 应稳定跟踪 step-2。
+	if !mgr.SelectStep("sess-a", "step-2") {
+		t.Fatal("SelectStep 应成功")
+	}
+	if !mgr.ReorderStep("sess-a", 1, 0) {
+		t.Fatal("ReorderStep 应成功")
+	}
+	sel, idx, ok := mgr.SelectedStep("sess-a")
+	if !ok || sel.ID != "step-2" || idx != 0 {
+		t.Fatalf("拖拽重排后 SelectedStep 应跟踪至 idx=0 step-2: ok=%v idx=%d sel=%+v", ok, idx, sel)
+	}
+
+	// 3. 右侧边栏编辑节点详情、文件与批注，实时双向同步回草案并标 UserEdited=true。
+	if !mgr.UpdateStepDetail("sess-a", "step-2", "## 新协议\n支持 goal+steps", []string{"tool.go", "tool.go", "plan.go"}, "必须向后兼容旧会话") {
+		t.Fatal("UpdateStepDetail 应成功")
+	}
+	sel, _, _ = mgr.SelectedStep("sess-a")
+	if sel.DetailMarkdown != "## 新协议\n支持 goal+steps" || len(sel.Files) != 2 || len(sel.Comments) != 1 || sel.Comments[0] != "必须向后兼容旧会话" || !sel.UserEdited {
+		t.Fatalf("右侧详情编辑同步异常: %+v", sel)
+	}
+
+	// 4. 尾部追加新步骤与删除当前选中项自动平滑移焦。
+	added, ok := mgr.AddStep("sess-a", "验证双主题渲染")
+	if !ok || added.ID == "" || !added.UserEdited {
+		t.Fatalf("AddStep 异常: ok=%v added=%+v", ok, added)
+	}
+	nextSel, ok := mgr.DeleteStep("sess-a", "step-2")
+	if !ok || nextSel != "step-1" {
+		t.Fatalf("删除首位选中节点后应平滑移焦至新首位 step-1，实际 nextSel=%q ok=%v", nextSel, ok)
+	}
+
+	// 5. 切换报告视图与展开态。
+	if !mgr.OpenReportView("sess-a") || mgr.Get("sess-a").DetailTab != DetailTabReport {
+		t.Fatal("OpenReportView 应切至 DetailTabReport")
+	}
+	if !mgr.SelectStep("sess-a", "step-1") || mgr.Get("sess-a").DetailTab != DetailTabNode {
+		t.Fatal("再次点击步骤应自动切回 DetailTabNode")
+	}
+	if !mgr.SetStepExpanded("sess-a", "step-1", true) || !mgr.IsStepExpanded("sess-a", "step-1") {
+		t.Fatal("SetStepExpanded 异常")
+	}
+
+	// 确认另一会话信号全程零污染。
+	if sigB.Peek() != 0 {
+		t.Fatalf("sess-b 不应受到 sess-a 任何编辑广播影响，实际 sigB=%d", sigB.Peek())
+	}
+	if len(events) == 0 || events[len(events)-1].SessionID != "sess-a" {
+		t.Fatalf("精准事件记录异常: %+v", events)
+	}
+}
+
+func TestUnifiedPlanManagerKeepPlanningAndApproveInPlace(t *testing.T) {
+	mgr := NewUnifiedPlanManager()
+	fixedNow := time.Date(2026, 12, 9, 19, 30, 0, 0, time.UTC)
+	mgr.SetClock(func() time.Time { return fixedNow })
+
+	st := mgr.LoadDraft("sess-1", "req-1", &corewf.UnifiedPlan{
+		PlanID: "plan-fixed-id",
+		Goal:   "上线统一计划模式",
+		Steps: []corewf.PlanStep{
+			{ID: "step-1", Title: "实现核心底座"},
+			{ID: "step-2", Title: "升级工具协议"},
+		},
+	})
+	origPtr := st
+
+	// 用户改名并添加一条待清理的空标题行。
+	mgr.RenameStep("sess-1", "step-1", "实现 L1 统一核心底座")
+	mgr.AddStep("sess-1", "   ")
+
+	// 1. Keep planning：进入 Reviewing 态并产出修订 diff，随后合并 AI Review 建议步骤（标 Suggested=true + 时间戳）。
+	replyKeep, ok := mgr.BuildPlanReplyForKeepPlanning("sess-1", "检查是否有遗漏验证步")
+	if !ok || replyKeep.Action != corewf.PlanDecisionKeepPlanning || mgr.Get("sess-1").Plan.Phase != corewf.PhaseReviewing {
+		t.Fatalf("BuildPlanReplyForKeepPlanning 状态异常: ok=%v reply=%+v", ok, replyKeep)
+	}
+	if replyKeep.RevisionDiff == nil || len(replyKeep.RevisionDiff.RenamedSteps) != 1 {
+		t.Fatalf("Keep planning 应携带精确改名 diff: %+v", replyKeep.RevisionDiff)
+	}
+
+	suggested, ok := mgr.ApplyKeepPlanningResponse("sess-1", []corewf.PlanStep{
+		{ID: "step-1", Title: "AI 尝试覆盖但应保留用户标题", DetailMarkdown: "AI 补充详案"},
+		{ID: "step-2", Title: "升级工具协议", DetailMarkdown: "完整协议细节"},
+		{ID: "step-ai-1", Title: "补充并发竞态单测", DetailMarkdown: "运行 go test -race", Files: []string{"unified_plan_store_test.go"}, Suggested: true},
+	})
+	if !ok || mgr.Get("sess-1").Plan.Phase != corewf.PhaseDraft {
+		t.Fatalf("ApplyKeepPlanningResponse 应切回 PhaseDraft: ok=%v phase=%v", ok, mgr.Get("sess-1").Plan.Phase)
+	}
+	if len(suggested) != 1 || suggested[0].ID != "step-ai-1" || !suggested[0].Suggested || suggested[0].SuggestedAtMs != fixedNow.UnixMilli() {
+		t.Fatalf("新建议步应标记 Suggested=true 并附时间戳: %+v", suggested)
+	}
+	// 用户手动改名的 step-1 标题必须被保护，而原空 DetailMarkdown 可由 AI 补全。
+	curSteps := mgr.ActivePlan("sess-1").Steps
+	if curSteps[0].Title != "实现 L1 统一核心底座" || curSteps[0].DetailMarkdown != "AI 补充详案" {
+		t.Fatalf("合并复核步骤时未正确保留用户编辑: %+v", curSteps[0])
+	}
+
+	// 再追加一条空行测试 ApprovePlan 清理。
+	mgr.AddStep("sess-1", " ")
+
+	// 2. ApprovePlan：清理空标题行、原地切换 PhaseRunning、绝不重置 PlanID 或实例指针。
+	replyApp, appRes, ok := mgr.BuildPlanReplyForApprove("sess-1", true, false, "", "开始执行")
+	if !ok || !replyApp.Accept || replyApp.Action != corewf.PlanDecisionApprove {
+		t.Fatalf("BuildPlanReplyForApprove 失败: ok=%v reply=%+v", ok, replyApp)
+	}
+	if mgr.Get("sess-1") != origPtr {
+		t.Fatal("ApprovePlan 必须原地切换，绝不可替换 SessionPlanState 实例")
+	}
+	if appRes.Plan.PlanID != "plan-fixed-id" || appRes.Plan.Phase != corewf.PhaseRunning {
+		t.Fatalf("ApprovePlan 必须保留同一 PlanID 并切入 PhaseRunning: %+v", appRes.Plan)
+	}
+	if appRes.RemovedEmpty == 0 {
+		t.Fatalf("ApprovePlan 应清理空标题草稿行，RemovedEmpty=%d", appRes.RemovedEmpty)
+	}
+	for _, s := range appRes.Plan.Steps {
+		if s.Title == "" {
+			t.Fatalf("锁定后步骤列表不应残留空标题行: %+v", appRes.Plan.Steps)
+		}
+	}
+	if !appRes.Diff.HasChanges() || appRes.Prompt == "" {
+		t.Fatalf("ApprovePlan 应返回结构化 Diff 与执行提示词: %+v", appRes)
+	}
+
+	// 3. 暂停/恢复、节点失败重试/跳过、完成报告更新。
+	if !mgr.SetPhase("sess-1", corewf.PhasePaused) || mgr.Get("sess-1").Plan.Phase != corewf.PhasePaused {
+		t.Fatal("SetPhase(PhasePaused) 失败")
+	}
+	if !mgr.SetPhase("sess-1", corewf.PhaseRunning) || mgr.Get("sess-1").Plan.Phase != corewf.PhaseRunning {
+		t.Fatal("SetPhase(PhaseRunning) 失败")
+	}
+	if !mgr.UpdateStepState("sess-1", "step-1", corewf.TodoFailed, "boom") {
+		t.Fatal("UpdateStepState(failed) 失败")
+	}
+	if !mgr.UpdateStepState("sess-1", "step-1", corewf.TodoCompleted, "") {
+		t.Fatal("UpdateStepState(completed) 失败")
+	}
+	if !mgr.UpdateExecutionReport("sess-1", corewf.PlanReport{
+		Summary:      "核心底座全部交付并验证通过",
+		Verification: "go test -race 全绿",
+	}) {
+		t.Fatal("UpdateExecutionReport 失败")
+	}
+	donePlan := mgr.ActivePlan("sess-1")
+	if donePlan.Phase != corewf.PhaseDone || donePlan.Report == nil || donePlan.Report.Summary != "核心底座全部交付并验证通过" || donePlan.Report.GeneratedAt != fixedNow.UnixMilli() {
+		t.Fatalf("完成态报告异常: %+v", donePlan)
+	}
+}
+
+func TestUnifiedPlanManagerAutoModeTodosAndRuntimeCleanup(t *testing.T) {
+	var rt Runtime
+	rt.EnsureInit()
+	if rt.Plans == nil {
+		t.Fatal("Runtime.EnsureInit 必须自动初始化 Plans")
+	}
+
+	// 普通自动模式：todo_write 直接进入 PhaseRunning，后续更新全部完成自动切入 PhaseDone。
+	st := rt.Plans.SyncTodos("sess-auto", "快速修复 Bug", []corewf.TodoItem{
+		{ID: "1", Content: "定位根因", Status: corewf.TodoCompleted, DurationSec: 8, Files: []string{"bug.go"}},
+		{ID: "2", Content: "提交修复", Status: corewf.TodoInProgress},
+	}, nil)
+	if st == nil || st.Plan.Phase != corewf.PhaseRunning || st.Plan.Goal != "快速修复 Bug" {
+		t.Fatalf("普通模式 SyncTodos 应直接进入 PhaseRunning: %+v", st)
+	}
+	planID := st.Plan.PlanID
+
+	rt.Plans.SyncTodos("sess-auto", "快速修复 Bug", []corewf.TodoItem{
+		{ID: "1", Content: "定位根因", Status: corewf.TodoCompleted, DurationSec: 8},
+		{ID: "2", Content: "提交修复", Status: corewf.TodoCompleted, DurationSec: 12, Files: []string{"bug_test.go"}},
+	}, nil)
+	done := rt.Plans.ActivePlan("sess-auto")
+	if done == nil || done.PlanID != planID || done.Phase != corewf.PhaseDone || done.Report == nil || done.Report.CompletedCount != 2 || len(done.Report.FilesChanged) != 2 {
+		t.Fatalf("执行同步收口异常（应保留 PlanID、前步文件并自动汇总报告）: %+v", done)
+	}
+
+	rt.CleanupSession("sess-auto", "sess-auto")
+	if rt.Plans.Get("sess-auto") != nil {
+		t.Fatal("Runtime.CleanupSession 应彻底清理会话统一计划状态")
+	}
+}

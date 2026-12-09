@@ -9,26 +9,43 @@ import (
 	"plume/internal/core/llm"
 )
 
-// TodoStatus 表示待办项的合法状态（pending / in_progress / completed / skipped）。
+// TodoStatus 表示待办项的合法状态（pending / in_progress / completed / failed / skipped）。
 type TodoStatus string
 
 const (
 	TodoPending    TodoStatus = "pending"
 	TodoInProgress TodoStatus = "in_progress"
 	TodoCompleted  TodoStatus = "completed"
+	TodoFailed     TodoStatus = "failed"
 	TodoSkipped    TodoStatus = "skipped"
 )
 
 // TodoItem 表示任务清单中的单条任务（新增元数据字段均为可选 omitempty，完全向后兼容历史会话）。
 type TodoItem struct {
-	ID          string     `json:"id"`
-	Content     string     `json:"content"`
-	Status      TodoStatus `json:"status"`
-	ActiveForm  string     `json:"activeForm,omitempty"`
-	Note        string     `json:"note,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	DurationSec int        `json:"durationSec,omitempty"`
-	Substeps    []string   `json:"substeps,omitempty"`
+	ID             string     `json:"id"`
+	Content        string     `json:"content"`
+	Status         TodoStatus `json:"status"`
+	ActiveForm     string     `json:"activeForm,omitempty"`
+	Note           string     `json:"note,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	DurationSec    int        `json:"durationSec,omitempty"`
+	Substeps       []string   `json:"substeps,omitempty"`
+	DetailMarkdown string     `json:"detailMarkdown,omitempty"`
+	Files          []string   `json:"files,omitempty"`
+	Suggested      bool       `json:"suggested,omitempty"`
+	AddedByAgent   bool       `json:"addedByAgent,omitempty"`
+	UserEdited     bool       `json:"userEdited,omitempty"`
+	Comments       []string   `json:"comments,omitempty"`
+}
+
+// UnmarshalJSON 兼容历史与新版蛇形/驼峰字段名（content/title、status/state、detailMarkdown/detail_markdown）。
+func (it *TodoItem) UnmarshalJSON(data []byte) error {
+	var st PlanStep
+	if err := json.Unmarshal(data, &st); err != nil {
+		return err
+	}
+	*it = st.ToTodoItem()
+	return nil
 }
 
 // TodoStats 汇总清单各状态数量。
@@ -37,13 +54,18 @@ type TodoStats struct {
 	Pending    int `json:"pending"`
 	InProgress int `json:"inProgress"`
 	Completed  int `json:"completed"`
+	Failed     int `json:"failed,omitempty"`
 	Skipped    int `json:"skipped,omitempty"`
 }
 
-// TodoDetails 序列化存入 tool_result.details，供前端待办浮卡与历史回放零歧义读取。
+// TodoDetails 序列化存入 tool_result.details，供前端待办浮卡、统一计划卡片与历史回放零歧义读取。
 type TodoDetails struct {
-	Todos []TodoItem `json:"todos"`
-	Stats TodoStats  `json:"stats"`
+	PlanID string      `json:"planId,omitempty"`
+	Goal   string      `json:"goal,omitempty"`
+	Phase  PlanPhase   `json:"phase,omitempty"`
+	Todos  []TodoItem  `json:"todos"`
+	Stats  TodoStats   `json:"stats"`
+	Report *PlanReport `json:"report,omitempty"`
 }
 
 // SoloTodoNote 在模型本步只调用了 todo_write 且有其他工具可用时附加到工具结果中，提醒其紧接着推进实质工作。
@@ -74,28 +96,28 @@ func ValidateTodos(raw []TodoItem) ([]TodoItem, TodoStats, error) {
 			stats.InProgress++
 		case TodoCompleted:
 			stats.Completed++
+		case TodoFailed:
+			stats.Failed++
 		case TodoSkipped:
 			stats.Skipped++
 		default:
-			return nil, stats, fmt.Errorf("todo %q has invalid status %q (must be pending, in_progress, completed, or skipped)", id, it.Status)
-		}
-		var substeps []string
-		if len(it.Substeps) > 0 {
-			for _, sub := range it.Substeps {
-				if trimmed := strings.TrimSpace(sub); trimmed != "" {
-					substeps = append(substeps, trimmed)
-				}
-			}
+			return nil, stats, fmt.Errorf("todo %q has invalid status %q (must be pending, in_progress, completed, failed, or skipped)", id, it.Status)
 		}
 		clean = append(clean, TodoItem{
-			ID:          id,
-			Content:     content,
-			Status:      it.Status,
-			ActiveForm:  strings.TrimSpace(it.ActiveForm),
-			Note:        strings.TrimSpace(it.Note),
-			Error:       strings.TrimSpace(it.Error),
-			DurationSec: max(0, it.DurationSec),
-			Substeps:    substeps,
+			ID:             id,
+			Content:        content,
+			Status:         it.Status,
+			ActiveForm:     strings.TrimSpace(it.ActiveForm),
+			Note:           strings.TrimSpace(it.Note),
+			Error:          strings.TrimSpace(it.Error),
+			DurationSec:    max(0, it.DurationSec),
+			Substeps:       cleanStringSlice(it.Substeps, false),
+			DetailMarkdown: strings.TrimSpace(it.DetailMarkdown),
+			Files:          cleanStringSlice(it.Files, true),
+			Suggested:      it.Suggested,
+			AddedByAgent:   it.AddedByAgent,
+			UserEdited:     it.UserEdited,
+			Comments:       cleanStringSlice(it.Comments, false),
 		})
 	}
 	if stats.InProgress > 1 {
@@ -245,6 +267,8 @@ func FormatTodoBlock(items []TodoItem) string {
 			mark = "[~]"
 		case TodoCompleted:
 			mark = "[x]"
+		case TodoFailed:
+			mark = "[!]"
 		case TodoSkipped:
 			mark = "[-]"
 		}

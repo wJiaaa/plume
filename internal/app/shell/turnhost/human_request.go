@@ -53,9 +53,9 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			if len(req.Payload) > 0 && json.Unmarshal(req.Payload, &pp) == nil {
 				planPayload = &pp
 			}
-		} else {
+		} else if len(req.Payload) > 0 {
 			var ap statewf.AskUserPayload
-			if len(req.Payload) > 0 && json.Unmarshal(req.Payload, &ap) == nil {
+			if json.Unmarshal(req.Payload, &ap) == nil {
 				sanitizeAskUserAction(&ap)
 				askPayload = &ap
 			}
@@ -64,29 +64,21 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 		a.RT.Dispatch(func() {
 			a.AgentRuntime.Workflow.EnsureInit()
 			pa := &state.PendingApproval{
-				Kind: kind,
-				Req: agent.ApprovalRequest{
-					ID:        reqCopy.ID,
-					CallID:    reqCopy.CallID,
-					SessionID: reqCopy.SessionID,
-					Title:     reqCopy.Title,
-					ToolName:  string(reqCopy.Kind),
-				},
-				HumanReq:    &reqCopy,
-				HumanRespCh: respCh,
-				AskPayload:  askPayload,
-				PlanPayload: planPayload,
-				ExpiresAt:   expiresAt,
+				Kind: kind, HumanReq: &reqCopy, HumanRespCh: respCh,
+				AskPayload: askPayload, PlanPayload: planPayload, ExpiresAt: expiresAt,
+				Req: agent.ApprovalRequest{ID: reqCopy.ID, CallID: reqCopy.CallID, SessionID: reqCopy.SessionID, Title: reqCopy.Title, ToolName: string(reqCopy.Kind)},
 			}
 			a.Overlays.Approvals = append(a.Overlays.Approvals, pa)
 			if kind == statewf.RequestKindPlan && planPayload != nil {
-				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{
-					SessionID: reqCopy.SessionID,
-					RequestID: reqCopy.ID,
+				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{SessionID: reqCopy.SessionID, RequestID: reqCopy.ID}
+				mName, pID := "", ""
+				if mdl, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, reqCopy.SessionID); ok {
+					mName, pID = mdl.Name, mdl.ProviderID
+				} else if mdl, ok := a.ActiveModel(); ok {
+					mName, pID = mdl.Name, mdl.ProviderID
 				}
-				// 宽窗口下提交计划等批时自动展开/刷新右侧「计划面板」方便阅读与划线留评；
-				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板；
-				// 可见性统一走 deskwin.IsSessionVisible，兼容双会话分屏与独立会话窗。
+				a.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(reqCopy.SessionID, reqCopy.ID, mName, pID, planPayload)
+				// 宽窗口下提交计划等批时自动展开/刷新右侧计划面板；窄窗口（< 760px）不自动开板避免覆盖主列。
 				if h != nil && h.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
 					h.OpenPlanPanel(reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
@@ -124,21 +116,25 @@ func removePendingHumanRequest(a *state.App, id string) {
 		return
 	}
 	a.RT.Dispatch(func() {
+		reqSID := ""
 		for i, pa := range a.Overlays.Approvals {
-			if pa.Req.ID == id {
-				pa.SettleOnce.Do(func() { pa.Answering = true })
-				a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
-				if a.Overlays.CollapsedApprovalID == id {
-					a.Overlays.CollapsedApprovalID = ""
-				}
-				if a.RT != nil && a.RT.Plugins != nil {
-					a.RT.Plugins.CleanupRequestCard(id)
-				}
-				break
+			if pa.Req.ID != id {
+				continue
 			}
+			reqSID = pa.Req.SessionID
+			pa.SettleOnce.Do(func() { pa.Answering = true })
+			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
+			if a.Overlays.CollapsedApprovalID == id {
+				a.Overlays.CollapsedApprovalID = ""
+			}
+			if a.RT != nil && a.RT.Plugins != nil {
+				a.RT.Plugins.CleanupRequestCard(id)
+			}
+			break
 		}
-		if a.AgentRuntime.Workflow.PlanReviews != nil {
-			delete(a.AgentRuntime.Workflow.PlanReviews, id)
+		delete(a.AgentRuntime.Workflow.PlanReviews, id)
+		if reqSID != "" {
+			a.AgentRuntime.Workflow.Plans.ClearRequestID(reqSID, id)
 		}
 		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 		deskwin.NotifyPopoutWindows(a)
@@ -162,6 +158,14 @@ func ResolvePlanApproval(a *state.App, id string, reply statewf.PlanReply) {
 	}
 	if a != nil && a.AgentRuntime.Workflow.PlanReviews != nil {
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
+	}
+	if a != nil && a.AgentRuntime.Workflow.Plans != nil && (reply.Accept || reply.Action == workflow.PlanDecisionApprove) {
+		for _, pa := range a.Overlays.Approvals {
+			if pa != nil && pa.Req.ID == id && pa.Req.SessionID != "" {
+				a.AgentRuntime.Workflow.Plans.ApproveIfDraft(pa.Req.SessionID)
+				break
+			}
+		}
 	}
 	raw, _ := json.Marshal(reply)
 	settleHumanRequest(a, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
@@ -224,10 +228,9 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 
 // SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
 func SendChoiceCardMessage(a *state.App, h *Host, cardKey, text string) {
-	if a == nil {
-		return
+	if a != nil {
+		SendChoiceCardMessageFor(a, h, a.CurrentID, cardKey, text)
 	}
-	SendChoiceCardMessageFor(a, h, a.CurrentID, cardKey, text)
 }
 
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：

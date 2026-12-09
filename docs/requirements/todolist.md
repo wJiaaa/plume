@@ -1,9 +1,9 @@
 # Plume 产品需求与体验升级总清单（TodoList）
 
-> **最后更新时间**：`2026-12-09 20:10`  
-> **最新基线**：`HEAD=f3c9e434` / `github.com/egoist/mygo@v1.0.0-beta.8` / `satin-mygo@v0.2.1`  
+> **最后更新时间**：`2026-12-09 23:30`  
+> **最新基线**：`HEAD=f49f400d` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`）  
 > **目录与命名规范**：与 `docs/issues/` 保持完全一致的日期分目录归档规范，独立需求规格书统一存放于 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **需求统计**：共 **6 项产品需求**（`P1 × 6`）—— **5 项已实现并验收通过**（`#001`–`#005`，批次 6 已交付 `#004` Agent Plan 多行执行细节流与 Arc 精修、`#005` 去外圈边框 + Arc 四大 Mascot 家族及全仓四家族联动），**1 项待实现**（批次 7：`#006` 重写并统一计划模式与 TodoList —— 1:1 复刻 Arc Agent Plan Draft/Running/Done 全生命周期、右侧节点详情联动编辑与对话尾区完成报告）。
+> **需求统计**：共 **7 项产品需求**（`P1 × 7`）—— **7 项全部已实现并验收通过（`#001`–`#007`），待实现清零**。
 
 ---
 
@@ -16,7 +16,8 @@
 | `#003` | `2026-12-09 13:35` | **P1** | `[x] 已实现` | `92054557` | 多智能体交互重构：主会话 Agent Status 纯正灵动岛胶囊 + 移除右侧下拉筛选菜单 | 已实现并验收 PASS（L2 `agentplan/status/` 原地弹簧变形 + 右侧筛选下拉彻底移除 `legacy_roster_dropdown_keys=[]`；位置迁移与动效精修转 `#016`） | [003-20261209-1335-main-chat-agent-status-dynamic-island.md](2026-12-09/003-20261209-1335-main-chat-agent-status-dynamic-island.md) |
 | `#004` | `2026-12-09 16:55` | **P1** | `[x] 已实现` | `d275553c` | Agent Plan 卡片精细复刻升级（全量多行执行细节轨迹流 + Arc 原版交互视觉打磨） | 已实现并验收 PASS（全量多步 Substeps 轨迹 + 历史步可折叠展开 + 精简 Header + Footer 唯一 1px 描边 Pause/Resume，双主题 2x 逐帧全过） | [004-20261209-1655-agent-plan-full-substeps-and-arc-polish.md](2026-12-09/004-20261209-1655-agent-plan-full-substeps-and-arc-polish.md) |
 | `#005` | `2026-12-09 16:55` | **P1** | `[x] 已实现` | `96280f34` / `f3c9e434` | 多智能体形象精细重构（彻底去外圈丑边框 + 完整复刻 Arc AI / Ghost / Cube / Pixel 四大 Mascot 家族） | 已实现并验收 PASS（4 大家族 × 7 态无边框纯 GPU 绘制 + 8 内置角色与 4 家族选择器焕新 + 全仓/灵动岛/详情头 Variant 联动，24 帧双主题全过） | [005-20261209-1655-arc-mascot-family-and-borderless-redesign.md](2026-12-09/005-20261209-1655-arc-mascot-family-and-borderless-redesign.md) |
-| `#006` | `2026-12-09 17:23` | **P1** | `[ ] 待实现` | — | 重写并统一计划模式与 TodoList（1:1 复刻 Arc Agent Plan Draft/Running/Done + 右侧节点详情联动编辑 + 对话尾区完成报告） | 已与用户完整对齐（Draft 拖拽/改名/`+ Add step`/`Keep planning`/`Approve plan` + 自动执行双轨 + 右侧双向编辑节点细节 + 非线性动效逐帧审计） | [006-20261209-1723-unified-plan-mode-arc-draft-and-node-detail.md](2026-12-09/006-20261209-1723-unified-plan-mode-arc-draft-and-node-detail.md) |
+| `#006` | `2026-12-09 17:23` | **P1** | `[x] 已实现` | `fc3f50d4` / `d86b6ee8` / `4ed6cd45` / `f49f400d` | 重写并统一计划模式与 TodoList（1:1 复刻 Arc Agent Plan Draft/Running/Done + 右侧节点详情联动编辑 + 对话尾区完成报告） | 已实现并验收 PASS（纯 MyGo 1.0 响应式统一模型 + Draft/Running/Done 原地 0.0px 无缝变形 + 右侧双向编辑与执行档案 + 16ms 逐帧全过） | [006-20261209-1723-unified-plan-mode-arc-draft-and-node-detail.md](2026-12-09/006-20261209-1723-unified-plan-mode-arc-draft-and-node-detail.md) |
+| `#007` | `2026-12-09 21:16` | **P1** | `[x] 已实现` | `727aa119` | 斜杠命令上拉菜单极简美学重构（精雕边框/单行密度/关键词高亮）与移除输入框冗余提示行 | 已实现并验收 PASS（零头尾 `34px` 单行浮层 + 与输入框齐平 `RCard=14` + 蓝字关键词高亮 + 移除 `BuildCommandArgHintRow` + `@`/`$` 视觉统一） | [007-20261209-2116-slash-command-popover-redesign-and-clean-composer.md](2026-12-09/007-20261209-2116-slash-command-popover-redesign-and-clean-composer.md) |
 
 ---
 
@@ -61,12 +62,19 @@
   - [x] 实现 4 大家族 × 7 态纯 GPU 绘制（`mascot_draw_{pebble,ghost,cube,pixel}.go`）与无损兼容全部 16 种历史 `AvatarShape` 映射，补全独立单测与静态停钟/防撞色测试。
   - [x] 全仓调用点（含 `f3c9e434` 灵动岛胶囊簇、展开列表与右侧单智能体详情头）完整透传 `Variant` + `Palette` 并去除外圈边框与公转穿模，通过浅/深双主题 24 帧动态序列审计及真机「设置 → 智能体」8 角色 4 家族与选择器核验 PASS。
 
-### `#006` 重写并统一计划模式与 TodoList（1:1 复刻 Arc Agent Plan Draft/Running/Done + 右侧节点详情联动编辑 + 对话尾区完成报告）（`2026-12-09 17:23`｜P1｜`[ ] 待实现`）
+### `#006` 重写并统一计划模式与 TodoList（1:1 复刻 Arc Agent Plan Draft/Running/Done + 右侧节点详情联动编辑 + 对话尾区完成报告）（`2026-12-09 17:23`｜P1｜`[x] 已实现`）
 - **详情文档**：[006-20261209-1723-unified-plan-mode-arc-draft-and-node-detail.md](2026-12-09/006-20261209-1723-unified-plan-mode-arc-draft-and-node-detail.md)
-- **核心升级**：彻底打通旧计划模式（`submit_plan`/`panel/plan`）与 `todo_write` 为单一结构化 Agent Plan 生命周期，统一支撑「计划模式（Draft 审核编辑 → `Keep planning` AI Review → `Approve plan` 原地转执行）」与「普通自动模式（AI 自主规划立即执行）」双轨；卡片内嵌于对话结束正下方上下文区，点击任意计划节点在右侧边栏平滑打开/切换该节点详情（Draft 态支持右侧继续编辑细节并双向同步，执行/完成态展示完整工具轨迹与产物）；计划完成后于对话结尾上下文区自然呈现计划完成报告并支持右侧深度联动；所有非线性微动效执行高帧率序列逐帧真机验收。
-- **待执行验收**：
-  - [ ] 统一核心层 `Plan/Todo/Report` 数据模型、工具协议与提示词（100% 兼容历史会话），落地 Arc 原生 Draft 态全部交互（拖拽/`Alt+↑↓`/原地编辑/`+ Add step`/`Suggested`/`Keep planning`/`Approve plan`）及原地变形执行态与完成报告。
-  - [ ] 演进右侧边栏 `panel/plan` 为节点详情与双向编辑器（草案可编辑、执行/完成可查全轨迹、支持节点快速上下切换与完成报告联动），并通过高帧率连续序列逐帧真机审计（等效 60fps 录屏逐帧检查非线性弹簧流畅度、零白壳/零硬切/零瞬移）与 `clipMasker == 0` 性能门禁。
+- **核心升级**：彻底打通旧计划模式（`submit_plan`/`panel/plan`）与 `todo_write` 为单一结构化 Agent Plan 生命周期，统一支撑「计划模式（Draft 审核编辑 → `Keep planning` AI Review → `Approve plan` 原地转执行）」与「普通自动模式（AI 自主规划立即执行）」双轨；卡片内嵌于对话结束正下方上下文区，点击任意计划节点在右侧边栏平滑打开/切换该节点详情（Draft 态支持右侧继续编辑细节并双向同步，执行/完成态展示完整工具轨迹与产物）；计划完成后于对话结尾上下文区自然呈现计划完成报告并支持右侧深度联动；所有非线性微动效完成高帧率序列逐帧真机验收。
+- **交付与验收（`fc3f50d4` / `d86b6ee8` / `4ed6cd45` / `f49f400d`）**：
+  - [x] 统一核心层 `Plan/Todo/Report` 数据模型、工具协议与提示词（100% 兼容历史会话），完整落地 Arc 原生 Draft 态交互（拖拽/`Alt+↑↓`/原地编辑/`+ Add step` 260ms 临界阻尼滑入/`Suggested` 34ms 流现与 1.8s 浅光洗入/`Keep planning`/`Approve plan` 16ms×12 帧原地无缝变形 `X=371.0` `0.0px` 漂移、0 重建，`ApprovalFloatH==0` 绝不压盖输入框）及对话尾区完成报告与普通自动模式双轨。
+  - [x] 演进右侧边栏 `panel/plan` 为节点详情与双向编辑器（Draft 双向编辑、Running 执行档案、Done 完整报告联动、节点 `4px ease-out` 柔和淡切、0 蓝竖条），全量门禁、23 核心包 `-race`、严格 120FPS 预算、双轨 16ms 2× Retina 逐帧审计与真机 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）全部 PASS。
+
+### `#007` 斜杠命令上拉菜单极简美学重构（精雕边框/单行密度/关键词高亮）与移除输入框冗余提示行（`2026-12-09 21:16`｜P1｜`[x] 已实现`）
+- **详情文档**：[007-20261209-2116-slash-command-popover-redesign-and-clean-composer.md](2026-12-09/007-20261209-2116-slash-command-popover-redesign-and-clean-composer.md)
+- **核心升级**：彻底砍掉 `command_menu.go` 冗余顶栏、底部快捷键条、分组硬横线与 `48px` 双行大块；精雕与输入框等宽齐平的 `1px` 细腻边框 + 克制微阴影 + `RCard=14` 圆角浮层；统一清爽 `34px` 单行排布（`16×16` 图标 + 加粗命令名 + 单行浅灰描述 + 可选右对齐来源标签）、搜索关键词在命令名与描述中的精准主题蓝高亮、四边 `5px` 同心柔滑灰选中态与纤细滚动条；彻底移除 `chat_composer.go` 输入框内冗余 `BuildCommandArgHintRow` 提示行；同步统一 `@`/`$` 上拉补全菜单外观。
+- **交付与验收（`727aa119`）**：
+  - [x] 重构 `internal/ui/molecules/overlay/command_menu.go` 与 `composer_autocomplete_ui.go` 实现极简无头尾 `34px` 单行高密度菜单与命令名/描述双主题蓝字关键词高亮，协同 `#020` 实现常驻 Popover 零重建（20 次 Hover 挂载 `==1`）与丝滑微动效。
+  - [x] 移除 `chat_composer.go` 输入框内冗余提示行并统一 `@`/`$` 补全视觉语言，浅/深双主题 2× 真机截图核验与全量门禁全部 PASS。
 
 ---
 
@@ -77,4 +85,4 @@
 | **联合 Swarm 批次 1（已验收 PASS）** | **需求 `#001` (`d8839e6d`)** + **需求 `#002` (`d8d7c81d`)** + **缺陷 `#009` (`6a726eb9`) / `#010` (`f53a950c`) / `#011` (`db1db716`)** + 联调 `117f7997` | 全部按文件所有权边界零冲突并行落盘并经联调集成 `117f7997` 收口，`#011` 无叠字 `PlumeSwapText` 与 `#010` 统一 `DropdownChevron` 完整复用于 `#001` 与 `#003` |
 | **联合 Swarm 批次 2 & 3（已验收 PASS）** | **需求 `#003` (`92054557`)** + **缺陷 `#012` (`daa22a1d` / `9c922a5f`) / `#013` (`8ed9022f`) / `#014` (`ac407d5a`)** | `#003` 在 `internal/ui/molecules/agentplan/status/` 落地纯正灵动岛并彻底移除右侧筛选下拉菜单；全仓严守单文件 ≤ 400 行、单包 ≤ 12、目录扇出 ≤ 7、零 `el.Mask` 与真机 Metal `clipMasker=0 / waitLast=0 / syncAtlas=0` 性能红线 |
 | **联合 Swarm 批次 6（已验收 PASS）** | **需求 `#004` (`d275553c`) + `#005` (`96280f34` / `f3c9e434`)** + **缺陷 `#015` (`c9d22b97`) / `#016` (`9c642177` / `f3c9e434`) / `#017` (`b5e0ef24`)** | 全部 5 路功能 + `#005↔#016` 四大家族 `Variant` 联动合入 `f3c9e434`，通过 `make check`、`make check-sdk`、24 包 `-race`、120FPS 严格预算门禁、高帧率逐帧动效审计与真机 Metal `sample`（`waitLast=0`/`syncAtlas=0`） |
-| **联合 Swarm 批次 7（紧接排期）** | **需求 `#006`** | 承接批次 6 落盘的 `agentplan` 与对话流尾区底座，统一重写计划模式（Draft 拖拽/编辑/`Keep planning`/`Approve plan`）与 `todo_write` 为单一生命周期，实现点击计划节点右侧边栏查看与双向编辑细节 + 对话尾区完成报告，并按高帧率序列逐帧审计全部非线性微动效 |
+| **联合 Swarm 批次 7（已验收 PASS）** | **需求 `#006` (`fc3f50d4` / `d86b6ee8` / `4ed6cd45` / `f49f400d`) + `#007` (`727aa119`)**（协同缺陷 `#018` / `#019` / `#020`） | 全部 6 个纯 MyGo 1.0 响应式移植提交落地 `f49f400d`（零过渡期 `p theme.Palette` 参数、零 `satin-mygo` 残留），通过 `make check`、`make check-sdk`、23 包 `-race`、120FPS 严格预算 4/4、双轨 16ms 2× Retina 逐帧审计及真机后台 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）终验 PASS |

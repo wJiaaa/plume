@@ -265,9 +265,9 @@ func LiveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) 
 	}
 }
 
-func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Signal[bool], initPal, p theme.Palette, codeFont string, matcher TokenMatcher, paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+func styleEditorSpans(c *ui.Context, doc *richtext.Document, st *State, initPal, p theme.Palette, codeFont string, matcher TokenMatcher, paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
 	if len(spans) == 0 {
-		syncIMEComposingFromEmptyDoc(c, composingSig, paraIndex, doc, "")
+		syncIMEComposingFromParagraph(c, st, paraIndex, doc, "")
 		return spans
 	}
 	spans = normalizeChipObjectSpans(spans)
@@ -312,7 +312,7 @@ func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Si
 		sb.WriteString(sp.Text)
 	}
 	text := sb.String()
-	syncIMEComposingFromEmptyDoc(c, composingSig, paraIndex, doc, text)
+	compStart, compEnd, hasCompose := syncIMEComposingFromParagraph(c, st, paraIndex, doc, text)
 	if text == "" {
 		return spans
 	}
@@ -323,6 +323,18 @@ func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Si
 	tokens = append(tokens, FindMentionByteRanges(text)...)
 	tokens = append(tokens, FindURLByteRanges(text)...)
 	tokens = append(tokens, FindMarkdownSyntaxByteRanges(text)...)
+	if hasCompose && len(tokens) > 0 {
+		// IME 组合期间不对与预编辑区间相交或紧邻的命令/引用词元施加胶囊拆分与 Padding，
+		// 彻底避免 `/ plan` 等假空格裂隙；待用户上屏定稿后再自动着色完整胶囊。
+		filtered := tokens[:0]
+		for _, tok := range tokens {
+			if (tok.Kind == TokenCommand || tok.Kind == TokenMention) && tok.EndByte >= compStart && tok.StartByte <= compEnd {
+				continue
+			}
+			filtered = append(filtered, tok)
+		}
+		tokens = filtered
+	}
 	if len(tokens) == 0 {
 		return spans
 	}

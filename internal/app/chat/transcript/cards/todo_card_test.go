@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -55,6 +56,8 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	p := theme.Compute(true, s.Hex("#e06c4d"), 0)
 
 	a := &state.App{CurrentID: "s-run"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen["s-run"] = true
 	var stoppedID string
 	host := &Host{
 		StopSession: func(id string) { stoppedID = id },
@@ -136,6 +139,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 
 	// 1. 人为暂停（aborted）-> Footer「已暂停于第 2 步」+ 单一精致「继续」按钮，步骤行悬停零跳动且无冗余暂停按钮。
 	aPaused := &state.App{CurrentID: "s-pause"}
+	aPaused.AgentRuntime.Workflow.EnsureInit()
+	aPaused.AgentRuntime.Workflow.TodoOpen["s-pause"] = true
 	var gotSID, gotPrompt string
 	hostPaused := &Host{
 		CarryOnSession: func(id, prompt string) { gotSID, gotPrompt = id, prompt },
@@ -171,13 +176,15 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 		t.Fatalf("点击 Footer 继续按钮失败: %v", err)
 	}
 	ttPaused.Frame()
-	if gotSID != "s-pause" || gotPrompt != todoCarryOnPausedPrompt {
-		t.Fatalf("暂停态点击继续应发 %q，实际 sid=%q prompt=%q", todoCarryOnPausedPrompt, gotSID, gotPrompt)
+	if want := statewf.TodoCarryOnPrompt(false, string(session.StopReasonAborted), 1); gotSID != "s-pause" || gotPrompt != want {
+		t.Fatalf("暂停态点击继续应发 %q，实际 sid=%q prompt=%q", want, gotSID, gotPrompt)
 	}
 	assertCleanReactive(t, ttPaused)
 
 	// 2. 失败态 -> Footer「第 2 步失败」、失败摘要 + 内联「重试」与「跳过」按钮。
 	aFail := &state.App{CurrentID: "s-fail"}
+	aFail.AgentRuntime.Workflow.EnsureInit()
+	aFail.AgentRuntime.Workflow.TodoOpen["s-fail"] = true
 	gotSID, gotPrompt = "", ""
 	hostFail := &Host{
 		CarryOnSession: func(id, prompt string) { gotSID, gotPrompt = id, prompt },
@@ -199,8 +206,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	if err := ttFail.Click("重试"); err != nil {
 		t.Fatalf("点击内联重试失败: %v", err)
 	}
-	if gotSID != "s-fail" || gotPrompt != todoRetryStepPrompt {
-		t.Fatalf("失败态点击重试应发 %q，实际 sid=%q prompt=%q", todoRetryStepPrompt, gotSID, gotPrompt)
+	if want := statewf.TodoCarryOnPrompt(true, "", 1); gotSID != "s-fail" || gotPrompt != want {
+		t.Fatalf("失败态点击重试应发 %q，实际 sid=%q prompt=%q", want, gotSID, gotPrompt)
 	}
 
 	gotSID, gotPrompt = "", ""
@@ -218,6 +225,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 		{ID: "2", Content: "第二步", Status: workflow.TodoPending},
 	}
 	aNotStart := &state.App{CurrentID: "s-ns"}
+	aNotStart.AgentRuntime.Workflow.EnsureInit()
+	aNotStart.AgentRuntime.Workflow.TodoOpen["s-ns"] = true
 	vNotStart := makeTodoSessionView("s-ns", notStartedItems, false, "", "")
 	ttNS := ui.NewTester(func() {
 		theme.With(p, func() {
@@ -233,11 +242,11 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	}
 	assertCleanReactive(t, ttNS)
 
-	if got := resolveTodoCarryOnPrompt(todoStepState{Idle: true}, 1); got != todoCarryOnFinishPrompt {
-		t.Fatalf("干净收尾未完成项应返回 %q，实际=%q", todoCarryOnFinishPrompt, got)
+	if want := statewf.TodoCarryOnPrompt(false, "", 1); resolveTodoCarryOnPrompt(todoStepState{Idle: true}, 1) != want {
+		t.Fatalf("干净收尾未完成项应返回 %q", want)
 	}
-	if got := resolveTodoCarryOnPrompt(todoStepState{Idle: true, StopReason: session.StopReasonInterrupted}, 1); got != todoCarryOnStoppedPrompt {
-		t.Fatalf("中断态应返回 %q，实际=%q", todoCarryOnStoppedPrompt, got)
+	if want := statewf.TodoCarryOnPrompt(false, string(session.StopReasonInterrupted), 1); resolveTodoCarryOnPrompt(todoStepState{Idle: true, StopReason: session.StopReasonInterrupted}, 1) != want {
+		t.Fatalf("中断态应返回 %q", want)
 	}
 }
 
@@ -317,6 +326,8 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 
 	// 验证在运行期刷新 todo_write 不销毁重建整张卡片（用户手动收起后刷新数据仍保持收起态）。
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 	view.Cancel = func() {}
 	tt := ui.NewTester(func() {
 		theme.With(p, func() {
@@ -364,6 +375,8 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	p := theme.Compute(true, s.Hex("#e06c4d"), 0)
 	a := &state.App{CurrentID: "s-anim"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen["s-anim"] = true
 	view := &state.SessionView{
 		Id: "s-anim",
 		Messages: []*state.ChatMessage{
@@ -436,6 +449,8 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	view := makeTodoSessionView("s-pos", items, false, "", "")
 
 	a := &state.App{CurrentID: "s-pos"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 	a.Prefs.TodoPosition = "transcript"
 	ttCornerSkipped := ui.NewTester(func() {
 		theme.With(p, func() {
@@ -480,6 +495,8 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	a := &state.App{CurrentID: "s-hooks"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen["s-hooks"] = true
 	step1Items := []workflow.TodoItem{
 		{ID: "1", Content: "收集依赖", ActiveForm: "正在收集依赖", Status: workflow.TodoInProgress},
 		{ID: "2", Content: "运行门禁", ActiveForm: "正在运行门禁", Status: workflow.TodoPending},
@@ -605,6 +622,8 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	pRed := theme.Compute(true, theme.AccentBlue, 0.5)
 	pRed.Reduced = true
 	aRed := &state.App{CurrentID: "s-hooks-red"}
+	aRed.AgentRuntime.Workflow.EnsureInit()
+	aRed.AgentRuntime.Workflow.TodoOpen["s-hooks-red"] = true
 	aRed.Prefs.ReduceMotion = "on"
 	vRed := makeTodoSessionView("s-hooks-red", step1Items, true, "", "")
 	ttRed := ui.NewTester(func() {

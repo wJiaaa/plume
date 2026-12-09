@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	// defaultVisibleSubsteps 保障常见并行 7+ 路子智能体与混排工具全量直接可见，超长轨迹再按需展开。
-	defaultVisibleSubsteps = 12
+	// defaultVisibleSubsteps 克制展示单步骤最新 3 条执行记录，超出时通过轻量按钮按需展开或于右侧详情查看，防止撑爆滚区裁切步骤标题。
+	defaultVisibleSubsteps = 3
 	substepEnterOffsetY    = float32(6)
 	substepPulsePeriodMs   = 1500.0
 )
@@ -116,10 +116,9 @@ func buildSubstepsBlock(
 			}
 			btn := ui.ButtonBase().Key(rowKey+"-subs-more").Style(
 				s.Align(s.Center), s.Gap(4), s.Padding(2, 4), s.Cursor(s.CursorPointer),
-				s.Background(s.Transparent),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Of(
-						s.Radius(cur.RXS), s.TextColor(cur.InkFaint),
+						s.Radius(cur.RXS), s.Background(s.Transparent), s.TextColor(cur.InkFaint),
 						s.Hover(s.Background(cur.CardHover), s.TextColor(cur.InkMuted)),
 						s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
 						theme.HoverAttr(cur.Animating),
@@ -194,6 +193,7 @@ func buildSubstepRowContent(
 	subMemo *ui.Memo[Substep],
 	readReduced func() bool,
 ) ui.Element {
+	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	row := ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.MinWidth(0),
 	)
@@ -245,8 +245,7 @@ func buildSubstepRowContent(
 		}, func() {
 			ui.Text(func() string { return subMemo.Get().Meta }).Style(
 				s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				s.SingleLine(true), s.Shrink(0),
+				s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
 			)
 		})
 	})
@@ -272,7 +271,7 @@ func buildSubstepLiveDot(key string, pal ui.Reader[theme.Palette], subMemo *ui.M
 	theme.RepaintOn(dot, pal)
 	dot.Draw(func(painter *ui.Painter, r ui.Rect) {
 		alpha := float32(0.75)
-		if !curReduced && !painter.ReduceMotion() {
+		if !curReduced {
 			painter.AnimationFrameRate(planDecorativeFPS)
 			ms := math.Mod(float64(painter.Now().UnixMilli()), substepPulsePeriodMs)
 			if ms < 0 {

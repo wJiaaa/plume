@@ -59,11 +59,7 @@ func ExtractSessionTodoTimelineCached(a *state.App, view *state.SessionView) sta
 	}
 	snap := buildTodoTimelineSnap(a, view, sig)
 	if a != nil {
-		a.AgentRuntime.Workflow.TodoCache[sid] = statewf.TodoCacheEntry{
-			Signature: sig,
-			Items:     snap.Items,
-			Timeline:  snap,
-		}
+		a.AgentRuntime.Workflow.TodoCache[sid] = statewf.TodoCacheEntry{Signature: sig, Items: snap.Items, Timeline: snap}
 	}
 	return snap
 }
@@ -109,7 +105,7 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 				continue
 			}
 			toolCount++
-			flags := int64(0)
+			var flags int64
 			if tc.Done {
 				doneCount++
 				flags |= 1
@@ -122,26 +118,20 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 				flags |= 4
 			}
 			pa := tc.EnsureParsedArgs()
-			h.WriteInt(3)
-			h.WriteInt(int64(mi))
-			h.WriteInt(int64(ci))
-			h.WriteInt(flags)
-			h.WriteStr(tc.Id)
-			h.WriteStr(tc.Name)
-			h.WriteStr(tc.Status)
-			h.WriteStr(tc.Summary)
-			h.WriteStr(tc.StreamedPath)
-			h.WriteStr(pa.Description)
+			for _, n := range [5]int64{3, int64(mi), int64(ci), flags, int64(pa.PartialLen)} {
+				h.WriteInt(n)
+			}
+			for _, str := range [7]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.StreamedPath, pa.Description, tc.PartialInput} {
+				h.WriteStr(str)
+			}
 			h.WriteBytes(tc.Input)
-			h.WriteInt(int64(pa.PartialLen))
-			h.WriteStr(tc.PartialInput)
 			h.WriteInt(int64(len(tc.Result)))
 			if tc.IsError && len(tc.Result) > 0 {
 				h.WriteStr(statewf.TrimTodoLine(statewf.TodoFirstNonEmptyLine(tc.Result), todoMaxErrRunes))
 			}
-			h.WriteInt(tc.DurationMs)
-			h.WriteInt(tc.StartedAt.Unix())
-			h.WriteInt(tc.FinishedAt.Unix())
+			for _, n := range [3]int64{tc.DurationMs, tc.StartedAt.Unix(), tc.FinishedAt.Unix()} {
+				h.WriteInt(n)
+			}
 		}
 	}
 	if latestTodo == nil {
@@ -162,13 +152,11 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) statewf.TodoTimelineSnap {
 	snap := statewf.TodoTimelineSnap{Signature: sig}
 	var initialIDs map[string]bool
-	addedByAgent := map[string]bool{}
-	startAt, doneAt := map[string]time.Time{}, map[string]time.Time{}
+	addedByAgent, startAt, doneAt := map[string]bool{}, map[string]time.Time{}, map[string]time.Time{}
 	tracker := statewf.NewStepSpanTracker()
 	var latestItems []workflow.TodoItem
-	firstTodoMsgIdx := -1
-	approvedPlanTitle, lastModelID := "", ""
-
+	var latestReport *workflow.PlanReport
+	firstTodoMsgIdx, approvedPlanTitle, todoGoal, lastModelID := -1, "", "", ""
 	for mi, m := range view.Messages {
 		if m == nil || m.Mine {
 			continue
@@ -189,9 +177,16 @@ func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) st
 			if tc.Name != "todo_write" || tc.IsError || !tc.Done {
 				continue
 			}
-			items := statewf.DecodeTodoItems(tc.Details, tc.Input)
-			if items == nil {
+			det, ok := statewf.DecodeTodoDetails(tc.Details, tc.Input)
+			if !ok || det.Todos == nil {
 				continue
+			}
+			items := det.Todos
+			if g := strings.TrimSpace(det.Goal); g != "" {
+				todoGoal = g
+			}
+			if det.Report != nil {
+				latestReport = det.Report.Clone()
 			}
 			if firstTodoMsgIdx < 0 {
 				firstTodoMsgIdx = mi
@@ -224,22 +219,18 @@ func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) st
 			latestItems = items
 		}
 	}
-
-	snap.Items = latestItems
+	snap.Items, snap.Report = latestItems, latestReport
 	if len(latestItems) == 0 {
 		return snap
 	}
+	if approvedPlanTitle == "" {
+		approvedPlanTitle = todoGoal
+	}
 	snap.PlanTitle = resolveTodoPlanTitle(a, view, approvedPlanTitle, firstTodoMsgIdx)
 	snap.ModelID, snap.ModelName = resolveTodoModelBrand(a, lastModelID)
-
 	stepMeta := make(map[string]statewf.TodoStepMeta, len(latestItems))
 	for _, it := range latestItems {
-		meta := statewf.TodoStepMeta{
-			AddedByAgent: addedByAgent[it.ID],
-			Note:         strings.TrimSpace(it.Note),
-			Error:        strings.TrimSpace(it.Error),
-			DurationSec:  it.DurationSec,
-		}
+		meta := statewf.TodoStepMeta{AddedByAgent: addedByAgent[it.ID], Note: strings.TrimSpace(it.Note), Error: strings.TrimSpace(it.Error), DurationSec: it.DurationSec}
 		if meta.DurationSec <= 0 {
 			if t0, t1 := startAt[it.ID], doneAt[it.ID]; !t0.IsZero() && !t1.IsZero() && t1.After(t0) {
 				meta.DurationSec = int(t1.Sub(t0).Seconds())
@@ -248,27 +239,18 @@ func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) st
 		if it.Status == workflow.TodoCompleted && meta.DurationSec > 0 {
 			snap.TotalDoneSec += meta.DurationSec
 		}
-
 		traceSubs, traceErr := collectStepSpansTrace(view, tracker.Spans[it.ID])
 		if len(it.Substeps) > 0 {
 			for idx, raw := range it.Substeps {
 				if txt := strings.TrimSpace(raw); txt != "" {
-					meta.Substeps = append(meta.Substeps, statewf.TodoSubstepMeta{
-						ID:      fmt.Sprintf("lit-%s-%d", it.ID, idx),
-						Kind:    statewf.InferSubstepKindFromText(txt),
-						Literal: txt,
-						State:   statewf.TodoSubstepDone,
-					})
+					meta.Substeps = append(meta.Substeps, statewf.TodoSubstepMeta{ID: fmt.Sprintf("lit-%s-%d", it.ID, idx), Kind: statewf.InferSubstepKindFromText(txt), Literal: txt, State: statewf.TodoSubstepDone})
 				}
 			}
 		} else if len(traceSubs) > 0 {
 			meta.Substeps = traceSubs
 		}
-
 		if it.Status == workflow.TodoInProgress && meta.Error == "" {
-			if failSummary := resolveTodoFailureSummary(view, traceErr); failSummary != "" {
-				meta.Error = failSummary
-			}
+			meta.Error = resolveTodoFailureSummary(view, traceErr)
 		}
 		stepMeta[it.ID] = meta
 	}
@@ -327,20 +309,22 @@ func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan
 }
 
 func todoEventTime(tc *state.ToolCallEntry, m *state.ChatMessage) time.Time {
-	switch {
-	case tc != nil && !tc.FinishedAt.IsZero():
-		return tc.FinishedAt
-	case tc != nil && !tc.StartedAt.IsZero():
-		return tc.StartedAt
-	case m != nil && !m.FinishedAt.IsZero():
-		return m.FinishedAt
-	case m != nil && !m.StartedAt.IsZero():
-		return m.StartedAt
-	case m != nil && !m.CreatedAt.IsZero():
-		return m.CreatedAt
-	default:
-		return time.Time{}
+	if tc != nil {
+		if !tc.FinishedAt.IsZero() {
+			return tc.FinishedAt
+		}
+		if !tc.StartedAt.IsZero() {
+			return tc.StartedAt
+		}
 	}
+	if m != nil {
+		for _, ts := range [3]time.Time{m.FinishedAt, m.StartedAt, m.CreatedAt} {
+			if !ts.IsZero() {
+				return ts
+			}
+		}
+	}
+	return time.Time{}
 }
 
 func resolveTodoFailureSummary(view *state.SessionView, toolErr string) string {
@@ -355,4 +339,53 @@ func resolveTodoFailureSummary(view *state.SessionView, toolErr string) string {
 		break
 	}
 	return toolErr
+}
+
+// planSessionKey 解析当前视图对应的统一计划键（优先显式 sid，次选 view.Id，再回退 view.UiKey）。
+func planSessionKey(view *state.SessionView, sid string) string {
+	if s := strings.TrimSpace(sid); s != "" {
+		return s
+	}
+	if view == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(view.Id); s != "" {
+		return s
+	}
+	return view.UiKey()
+}
+
+// FindPendingPlanForSession 返回指定会话队列中首个挂起的 submit_plan 请求（纯只读）。
+func FindPendingPlanForSession(a *state.App, sid string) *state.PendingApproval {
+	if a == nil {
+		return nil
+	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil && (pa.Req.SessionID == "" || pa.Req.SessionID == sid) {
+			return pa
+		}
+	}
+	return nil
+}
+
+// HasActiveUnifiedPlan 报告指定会话是否已由统一计划（Draft/Reviewing/Running/Paused/Done）接管对话流展示。
+func HasActiveUnifiedPlan(a *state.App, view *state.SessionView, sid string) bool {
+	if a == nil {
+		return false
+	}
+	key := planSessionKey(view, sid)
+	if FindPendingPlanForSession(a, key) != nil {
+		return true
+	}
+	plans := a.AgentRuntime.Workflow.Plans
+	if plans == nil || key == "" {
+		return false
+	}
+	st := plans.Get(key)
+	return st != nil && st.Plan != nil && len(st.Plan.Steps) > 0
+}
+
+// ShouldEmbedPlanInTranscript 判定是否应在对话流上下文正下方挂载唯一稳定计划卡片（覆盖全生命周期与会话末尾模式）。
+func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid string) bool {
+	return a != nil && view != nil && (HasActiveUnifiedPlan(a, view, sid) || (a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))))
 }

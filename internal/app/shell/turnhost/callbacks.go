@@ -106,12 +106,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnStepSaved = func(_ int, replySeq int) {
-		d.UpdateAndNotify(func() {
-			if replySeq >= 0 {
-				(*d.CurReply).Seq = replySeq
-				notifyDomains(d.App, kit.DomainChat)
-			}
-		})
+		if replySeq >= 0 {
+			d.UpdateAndNotify(func() { (*d.CurReply).Seq = replySeq; notifyDomains(d.App, kit.DomainChat) })
+		}
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
 		if d.App != nil {
@@ -325,6 +322,10 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if tr.Changes != nil {
 		d.App.AgentRuntime.Workflow.EnsureInit()
 		d.App.AgentRuntime.Workflow.Delivery.Bump()
+	}
+	if !tr.IsError && d.App != nil && (call.Name == "todo_write" || call.Name == "submit_plan") {
+		d.App.AgentRuntime.Workflow.EnsureInit()
+		d.App.AgentRuntime.Workflow.Plans.SyncFromToolDone(d.SessionID, d.ModelID, call.Name, tr.Details, call.Input)
 	}
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
 		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)

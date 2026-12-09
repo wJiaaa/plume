@@ -32,6 +32,8 @@ const (
 	CommandMenuDefaultWidth      = overlay.CommandMenuDefaultWidth
 	CommandMenuMaxHeight         = overlay.CommandMenuMaxHeight
 	CommandMenuCompactBreakpoint = overlay.CommandMenuCompactBreakpoint
+	CommandMenuSingleRowH        = overlay.CommandMenuSingleRowH
+	CommandMenuPadY              = overlay.CommandMenuPadY
 
 	DialogOverlayEpsilon float32 = 0.001
 )

@@ -103,6 +103,8 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	asst.Seq = 2
 	v.Messages = []*state.ChatMessage{v.Messages[0], step1, asst}
 	v.TranscriptCacheValid = false
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.TodoOpen[v.UiKey()] = true
 	h.notifyAll()
 	h.settle()
 
@@ -336,8 +338,8 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		t.Fatalf("全局默认图标色 p.Icon 应明显深于/清晰于 p.InkFaint：lightIcon=%+v lightFaint=%+v darkIcon=%+v darkFaint=%+v",
 			lightPal.Icon, lightPal.InkFaint, darkPal.Icon, darkPal.InkFaint)
 	}
-	if lightPal.RDialog < 20 || lightPal.RCard < 16 || lightPal.RPill < 900 {
-		t.Fatalf("全局圆角 Token 应遵循大圆角与全胶囊阶梯：RCard=%v RDialog=%v RPill=%v", lightPal.RCard, lightPal.RDialog, lightPal.RPill)
+	if lightPal.RDialog < 18 || lightPal.RDialog > 20 || lightPal.RCard < 12 || lightPal.RCard > 14 || lightPal.RPill < 900 {
+		t.Fatalf("全局圆角 Token 应遵循克制分层与全胶囊阶梯：RCard=%v RDialog=%v RPill=%v", lightPal.RCard, lightPal.RDialog, lightPal.RPill)
 	}
 
 	// 2. 验证运行中按发生顺序排布：已完成的前置工具胶囊位于上方，OpenAI 动态模型 Logo + 实时运行行固定在底部且严格左对齐。
@@ -434,6 +436,8 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		{ID: "q-3", Text: "测试123", Preview: "测试123"},
 	}
 	v.TranscriptCacheValid = false
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.TodoOpen[v.UiKey()] = true
 	h.notifyAll()
 	h.settle()
 

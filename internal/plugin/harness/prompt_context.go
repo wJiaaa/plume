@@ -236,7 +236,7 @@ func (h *DefaultHarness) prepareStepContext(
 		if strings.TrimSpace(req.Prompt.ScratchDir) != "" {
 			plansDir = req.Prompt.ScratchDir + "/plans"
 		}
-		freshSections = append(freshSections, prompt.Section{ID: "planMode", Text: workflow.PlanSectionPrompt(plansDir)})
+		freshSections = append(freshSections, prompt.Section{ID: "planMode", Text: prompt.PlanModePrompt(plansDir)})
 	}
 	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, true)
 

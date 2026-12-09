@@ -125,10 +125,12 @@ func buildLiveRing(
 func paintWorkingRing(painter *ui.Painter, cx, cy float32, accent, ink s.Color, animate bool) {
 	const rad float32 = 6.2
 	const strokeW float32 = 1.65
-	painter.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, ink.Alpha(0.14), strokeW, rad)
+	// 底环与亮弧共用完全同心的居中圆轨（外径 rad+strokeW/2），杜绝 Border 内描边与 StrokePath 错轨及上下偏心。
+	track := (&ui.Path{}).Circle(cx, cy, rad)
+	painter.StrokePath(track, strokeW, ink.Alpha(0.16))
 	circum := float32(2 * math.Pi * float64(rad))
 	arcLen := circum * 0.36
-	start := float32(0.18)
+	start := float32(0.62)
 	arcCol := accent.Alpha(0.70)
 	if animate {
 		painter.AnimationFrameRate(liveRingFPS)

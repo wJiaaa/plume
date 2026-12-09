@@ -61,13 +61,18 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseBackdrop := tester.Image().RGBAAt(backdropX, backdropY)
 			baseCard := tester.Image().RGBAAt(cardX, cardY)
 
-			// 1. 打开设置并推进至稳态全开。
+			// 1. 触发打开并逐帧（16ms）采样磨砂遮罩与设置卡片打开 14 帧曲线（消除首帧 0 白顿与中途硬跳）。
 			app.Settings.SettingsOpen = true
 			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-			tester.Frame()
-			tester.Advance(300 * time.Millisecond)
-			tester.Frame()
 
+			var openBgRaw, openCardRaw []float64
+			for range 14 {
+				tester.Frame()
+				img := tester.Image()
+				openBgRaw = append(openBgRaw, rgbaDiffL1(baseBackdrop, img.RGBAAt(backdropX, backdropY)))
+				openCardRaw = append(openCardRaw, rgbaDiffL1(baseCard, img.RGBAAt(cardX, cardY)))
+			}
+			tester.Frame()
 			fullBackdrop := tester.Image().RGBAAt(backdropX, backdropY)
 			fullCard := tester.Image().RGBAAt(cardX, cardY)
 			fullBackdropDiff := rgbaDiffL1(baseBackdrop, fullBackdrop)
@@ -78,20 +83,33 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			if fullCardDiff < 80 {
 				t.Fatalf("稳态全开设置卡片对比度不足：base=%v full=%v diff=%.1f", baseCard, fullCard, fullCardDiff)
 			}
+			openBgRatios := make([]float64, len(openBgRaw))
+			openCardRatios := make([]float64, len(openCardRaw))
+			for i := range openBgRaw {
+				openBgRatios[i] = openBgRaw[i] / fullBackdropDiff
+				openCardRatios[i] = openCardRaw[i] / fullCardDiff
+			}
+			t.Logf("[%s] settings open 14f backdrop ratios: %s", tc.name, formatRatios(openBgRatios))
+			t.Logf("[%s] settings open 14f card     ratios: %s", tc.name, formatRatios(openCardRatios))
+			assertSmoothDialogOpen(t, tc.name+" settings backdrop", openBgRatios)
+			assertSmoothDialogOpen(t, tc.name+" settings card", openCardRatios)
+			if tester.FrameRequested() {
+				t.Fatalf("[%s] 打开停稳后不应继续请求帧 FrameRequested()=true", tc.name)
+			}
 
-			// 2. 触发关闭并逐帧（16ms）采样磨砂遮罩与卡片退场曲线。
+			// 2. 触发关闭并逐帧（16ms）采样磨砂遮罩与卡片退场 14 帧曲线。
 			app.Settings.SettingsOpen = false
 			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 
 			var bgRatios, cardRatios []float64
-			for range 18 {
+			for range 14 {
 				tester.Frame()
 				img := tester.Image()
 				bgRatios = append(bgRatios, rgbaDiffL1(baseBackdrop, img.RGBAAt(backdropX, backdropY))/fullBackdropDiff)
 				cardRatios = append(cardRatios, rgbaDiffL1(baseCard, img.RGBAAt(cardX, cardY))/fullCardDiff)
 			}
-			t.Logf("[%s] settings exit backdrop ratios: %s", tc.name, formatRatios(bgRatios))
-			t.Logf("[%s] settings exit card     ratios: %s", tc.name, formatRatios(cardRatios))
+			t.Logf("[%s] settings exit 14f backdrop ratios: %s", tc.name, formatRatios(bgRatios))
+			t.Logf("[%s] settings exit 14f card     ratios: %s", tc.name, formatRatios(cardRatios))
 
 			assertSmoothBackdropExit(t, tc.name+" settings backdrop", bgRatios)
 			assertSmoothBackdropExit(t, tc.name+" settings card", cardRatios)
@@ -208,5 +226,37 @@ func assertSmoothBackdropExit(t *testing.T, label string, ratios []float64) {
 	}
 	if final := ratios[len(ratios)-1]; final > 0.005 {
 		t.Fatalf("%s 退场结束后未归零：final=%.3f (%s)", label, final, formatRatios(ratios))
+	}
+}
+
+func assertSmoothDialogOpen(t *testing.T, label string, ratios []float64) {
+	t.Helper()
+	if len(ratios) < 14 {
+		t.Fatalf("%s 打开采样帧数不足: %d", label, len(ratios))
+	}
+	if ratios[0] <= 0.04 || ratios[0] >= 0.28 {
+		t.Fatalf("%s 打开首帧应轻柔起步于 (0.04, 0.28) 告别 cur=0 白顿与初始硬弹：first=%.3f (%s)", label, ratios[0], formatRatios(ratios))
+	}
+	midDistinct := 0
+	prevMid := -1.0
+	for i, r := range ratios {
+		if i > 0 {
+			if r < ratios[i-1]-0.015 {
+				t.Fatalf("%s 打开第 %d 帧出现反向回退：prev=%.3f cur=%.3f (%s)", label, i, ratios[i-1], r, formatRatios(ratios))
+			}
+			if step := r - ratios[i-1]; step > 0.28 {
+				t.Fatalf("%s 打开第 %d 帧出现硬跳（单步 %.3f > 0.28）：%s", label, i, step, formatRatios(ratios))
+			}
+		}
+		if r > 0.05 && r < 0.97 && r-prevMid >= 0.03 {
+			midDistinct++
+			prevMid = r
+		}
+	}
+	if midDistinct < 6 {
+		t.Fatalf("%s 打开缺少平滑中间过渡帧（仅 %d 个递增中间帧）：%s", label, midDistinct, formatRatios(ratios))
+	}
+	if final := ratios[len(ratios)-1]; final < 0.99 {
+		t.Fatalf("%s 打开 14 帧后未平稳落定：final=%.3f (%s)", label, final, formatRatios(ratios))
 	}
 }

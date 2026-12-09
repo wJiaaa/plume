@@ -150,18 +150,8 @@ func buildAgentListRow(
 	)
 	wrap.OnHover(rowHover.Set)
 	wrap.Children(func() {
-		ui.Box().Key(rowKey+"-selbar").Style(
-			s.Width(2.5), s.Height(24), s.Radius(1.5), s.NoShrink(true),
-			s.Background(func() s.Color {
-				if itemMemo.Get().Selected {
-					return pal.Get().Accent
-				}
-				return s.Transparent
-			}),
-			theme.HoverOf(pal),
-		)
 		mainBtn := ui.ButtonBase().Key(rowKey).Style(
-			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 6, 0, 4), s.Radius(rowR),
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, 6, 0, 8), s.Radius(rowR),
 			s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 		).Label(func() string {
 			it := itemMemo.Get()

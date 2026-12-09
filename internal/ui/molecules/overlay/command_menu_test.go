@@ -3,6 +3,7 @@ package overlay
 import (
 	"bytes"
 	"fmt"
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -60,27 +61,40 @@ func sampleCommandMenuItems() []CommandMenuItem {
 			Source:      "github",
 			Icon:        icons.Plug,
 		},
+		{
+			Key:         "cmd-plan",
+			GroupKey:    "builtin",
+			Group:       "命令",
+			Prefix:      "/",
+			Name:        "plan",
+			Title:       "/plan",
+			ArgHint:     "[要规划的任务]",
+			Description: "先规划 plan 方案再执行",
+			Icon:        icons.ListChecks,
+		},
 	}
 }
 
-func TestCommandMenuDesktopSingleLineVsCompactTwoLine(t *testing.T) {
+func TestCommandMenuMinimalSingleLineAndMatchAnchor(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	items := sampleCommandMenuItems()
 	var anchor ui.Element
-	menuWidth := ui.NewSignal(CommandMenuDefaultWidth)
+	anchorW := ui.NewSignal(float32(620))
 
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ui.Spacer()
-			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
+			ui.ButtonBase().Key("composer-anchor").Style(
+				s.Width(func() s.Length { return s.Px(anchorW.Get()) }), s.Height(48),
+			).Label("输入框").Ref(&anchor)
 		})
-		ui.Dynamic(func() {
+		theme.With(p, func() {
 			CommandMenu(CommandMenuSpec{
 				Key:         "test-cmd-menu",
 				Anchor:      anchor,
-				Width:       menuWidth.Get(),
+				WidthMode:   WidthMatchAnchor,
 				HeaderTitle: "命令",
 				FooterHints: "↑↓ 选择 · Tab/Enter 确认",
 				ShowGroups:  true,
@@ -94,74 +108,86 @@ func TestCommandMenuDesktopSingleLineVsCompactTwoLine(t *testing.T) {
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
 
-	// 1. 桌面宽度（540px）：单行高度 34px，命令与说明同行，跨行说明左边界对齐，底栏渲染按键胶囊含 Esc。
+	// 1. 宽度严格齐平锚点（620px），零冗余顶栏/底栏/分组标题/方括号参数占位。
 	menuInfo, ok := tester.AccessByRole(ui.RoleMenu, "命令")
 	if !ok {
 		t.Fatalf("找不到命令菜单 RoleMenu，texts=%q", tester.Texts())
 	}
-	if math.Abs(float64(menuInfo.Bounds.W-CommandMenuDefaultWidth)) > 1.5 {
-		t.Fatalf("桌面命令菜单宽度应为 %.0f，got=%.1f", CommandMenuDefaultWidth, menuInfo.Bounds.W)
+	if math.Abs(float64(menuInfo.Bounds.W-620)) > 1.5 {
+		t.Fatalf("WidthMatchAnchor 菜单宽度应与输入框 620px 齐平，got=%.1f", menuInfo.Bounds.W)
 	}
-	rowClear, ok := tester.AccessByRole(ui.RoleMenuItem, "/clear")
-	if !ok || math.Abs(float64(rowClear.Bounds.H-CommandMenuSingleRowH)) > 1.5 {
-		t.Fatalf("桌面单行高度应为 %.0f，ok=%v bounds=%+v", CommandMenuSingleRowH, ok, rowClear.Bounds)
+	for _, forbidden := range []string{"↑↓", "选择", "Tab", "↵", "Esc", "自定义命令", "MCP", "[关注重点]", "[要规划的任务]", "[scope]"} {
+		if tester.HasText(forbidden) {
+			t.Fatalf("极简命令菜单不应再渲染冗余元素 %q，texts=%q", forbidden, tester.Texts())
+		}
 	}
-	desc1, ok1 := tester.Find("开始新对话")
-	desc2, ok2 := tester.Find("压缩当前上下文")
-	cmd2, okCmd := tester.Find("/compact [关注重点]")
-	if !ok1 || !ok2 || !okCmd {
-		t.Fatalf("找不到命令或说明节点：ok1=%v ok2=%v okCmd=%v texts=%q", ok1, ok2, okCmd, tester.Texts())
-	}
-	cmd2MidY := cmd2.Y + cmd2.H/2
-	desc2MidY := desc2.Y + desc2.H/2
-	if math.Abs(float64(desc2MidY-cmd2MidY)) > 3 || desc2.X <= cmd2.X {
-		t.Fatalf("桌面单行模式下说明应与命令同行且在其右侧：cmd=%+v desc=%+v", cmd2, desc2)
-	}
-	if math.Abs(float64(desc1.X-desc2.X)) > 1.5 {
-		t.Fatalf("桌面单行模式下多行说明列应对齐：desc1.X=%.1f desc2.X=%.1f", desc1.X, desc2.X)
-	}
-	for _, want := range []string{"↑↓", "选择", "Tab", "↵", "确认", "Esc"} {
-		if !tester.HasText(want) {
-			t.Fatalf("底栏应渲染按键提示 %q，texts=%q", want, tester.Texts())
+	// 无障碍标签保留在 RoleMenu 上，但正文不再渲染「命令」顶栏文本节点。
+	for _, node := range tester.AccessAll() {
+		if node.Role == ui.RoleText && node.Name == "命令" {
+			t.Fatalf("极简命令菜单不应再渲染顶栏「命令」文本节点，texts=%q", tester.Texts())
 		}
 	}
 
-	// 2. 窄窗格（380px < 460px）：切换双行紧凑模式（48px 行高），说明位于命令下方且与 `/` 左缘对齐。
-	menuWidth.Set(380)
+	// 2. 统一 34px 单行密度，自然紧凑排布（短命令紧随描述，无超宽固定列空洞），来源标签右对齐可见。
+	rowClear, ok := tester.AccessByRole(ui.RoleMenuItem, "/clear")
+	if !ok || math.Abs(float64(rowClear.Bounds.H-CommandMenuSingleRowH)) > 1.5 {
+		t.Fatalf("单行高度应固定为 %.0f，ok=%v bounds=%+v", CommandMenuSingleRowH, ok, rowClear.Bounds)
+	}
+	cmd1, okC1 := tester.Find("/clear")
+	desc1, okD1 := tester.Find("开始新对话")
+	_, okC4 := tester.Find("/mcp:github:pr")
+	desc4, okD4 := tester.Find("总结拉取请求变更")
+	if !okC1 || !okD1 || !okC4 || !okD4 {
+		t.Fatalf("找不到命令或说明节点：okC1=%v okD1=%v okC4=%v okD4=%v texts=%q", okC1, okD1, okC4, okD4, tester.Texts())
+	}
+	if math.Abs(float64((desc1.Y+desc1.H/2)-(cmd1.Y+cmd1.H/2))) > 3 || desc1.X <= cmd1.X {
+		t.Fatalf("说明应与命令同行且在其右侧：cmd=%+v desc=%+v", cmd1, desc1)
+	}
+	if gap := desc1.X - (cmd1.X + cmd1.W); gap > 24 {
+		t.Fatalf("短命令名后应自然紧凑排布（间距<=24px），实际 gap=%.1f (cmd=%+v desc=%+v)", gap, cmd1, desc1)
+	}
+	if desc1.X >= desc4.X {
+		t.Fatalf("自然紧凑流式排布下短命令描述起点(%.1f)应早于长命令描述起点(%.1f)", desc1.X, desc4.X)
+	}
+	if !tester.HasText("项目") || !tester.HasText("github") {
+		t.Fatalf("自定义与 MCP 命令应保留右对齐来源标签，texts=%q", tester.Texts())
+	}
+
+	// 3. 窄窗格（380px < 460px）同样保持 34px 清爽单行，不再退化为 48px 双行大块。
+	anchorW.Set(380)
 	tester.Resize(440, 520)
 	tester.Frame()
 	tester.Frame()
-	rowCompact, ok := tester.AccessByRole(ui.RoleMenuItem, "/clear")
-	if !ok || math.Abs(float64(rowCompact.Bounds.H-CommandMenuTwoLineRowH)) > 1.5 {
-		t.Fatalf("窄窗格双行高度应为 %.0f，ok=%v bounds=%+v", CommandMenuTwoLineRowH, ok, rowCompact.Bounds)
+	rowNarrow, ok := tester.AccessByRole(ui.RoleMenuItem, "/clear")
+	if !ok || math.Abs(float64(rowNarrow.Bounds.H-CommandMenuSingleRowH)) > 1.5 {
+		t.Fatalf("窄窗格仍应保持 %.0f 单行高度，ok=%v bounds=%+v", CommandMenuSingleRowH, ok, rowNarrow.Bounds)
 	}
-	cmdNarrow, okCmdN := tester.Find("/compact [关注重点]")
-	descNarrow, okDescN := tester.Find("压缩当前上下文")
-	if !okCmdN || !okDescN || descNarrow.Y <= cmdNarrow.Y {
-		t.Fatalf("窄窗格双行模式下说明应位于命令下方：cmd=%+v desc=%+v", cmdNarrow, descNarrow)
-	}
-	if math.Abs(float64(descNarrow.X-cmdNarrow.X)) > 2 {
-		t.Fatalf("窄窗格双行模式下说明应与 `/` 左缘对齐：cmd.X=%.1f desc.X=%.1f", cmdNarrow.X, descNarrow.X)
-	}
-
-	// 3. 超窄宽度（320px < 360px）：隐藏右侧 Esc 键帽以防底栏拥挤。
-	menuWidth.Set(320)
-	tester.Frame()
-	if tester.HasText("Esc") {
-		t.Fatalf("宽度 < 360px 时底栏应隐藏 Esc 键帽，texts=%q", tester.Texts())
+	cmdN, okCN := tester.Find("/compact")
+	descN, okDN := tester.Find("压缩当前上下文")
+	if !okCN || !okDN || math.Abs(float64((descN.Y+descN.H/2)-(cmdN.Y+cmdN.H/2))) > 3 {
+		t.Fatalf("窄窗格仍应保持单行同行排布：cmd=%+v desc=%+v", cmdN, descN)
 	}
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestCommandMenuGroupsFilteringAndInteraction(t *testing.T) {
+func TestCommandMenuKeywordHighlightAndInteraction(t *testing.T) {
+	// 1. 纯算法校验大小写不敏感、多处命中与 UTF-8 中英混排安全切分。
+	segs, matched := matchHighlightSegments("先规划 Plan 与 plan 步骤", "plan")
+	if !matched || len(segs) != 5 {
+		t.Fatalf("应命中 2 处 plan 并切分为 5 段，got matched=%v segs=%+v", matched, segs)
+	}
+	if segs[1].text != "Plan" || !segs[1].matched || segs[3].text != "plan" || !segs[3].matched {
+		t.Fatalf("高亮段内容不符：%+v", segs)
+	}
+
+	// 2. 真实渲染验证：Query="plan" 时命令名与描述区域均出现主题蓝像素，点击触发 OnSelect。
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-	allItems := sampleCommandMenuItems()
-	curItems := allItems
-	itemsRev := ui.NewSignal(0)
-	showGroups := ui.NewSignal(true)
-	query := ui.NewSignal("")
+	p.Reduced = true
+	planItem := sampleCommandMenuItems()[4]
+	itemsSig := ui.NewSignalFunc([]CommandMenuItem{planItem}, func(a, b []CommandMenuItem) bool { return false })
+	querySig := ui.NewSignal("plan")
+	activeSig := ui.NewSignal(0)
 	selected := -1
-	closed := false
 	var anchor ui.Element
 
 	tester := ui.NewTester(func() {
@@ -171,123 +197,181 @@ func TestCommandMenuGroupsFilteringAndInteraction(t *testing.T) {
 			ui.Spacer()
 			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
-		ui.Dynamic(func() {
-			_ = itemsRev.Get()
+		theme.With(p, func() {
 			CommandMenu(CommandMenuSpec{
-				Key:         "test-cmd-interact",
-				Anchor:      anchor,
-				Width:       CommandMenuDefaultWidth,
-				HeaderTitle: "命令",
-				Query:       query.Get(),
-				FooterHints: "↑↓ Select · Tab/Enter Confirm",
-				ShowGroups:  showGroups.Get(),
-				Items:       curItems,
-				Active:      0,
-				OnClose:     func() { closed = true },
-				OnSelect:    func(idx int) { selected = idx },
+				Key:       "test-cmd-hl",
+				Anchor:    anchor,
+				WidthMode: WidthMatchAnchor,
+				Label:     "命令",
+				ItemsFn:   itemsSig.Get,
+				QueryFn:   querySig.Get,
+				ActiveFn:  activeSig.Get,
+				OnSelect:  func(idx int) { selected = idx },
 			})
 		})
-	}, 760, 520)
+	}, 720, 420)
 
 	tester.Frame()
-	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
 
-	// 1. 首个与 HeaderTitle 同名的「命令」分组标题被去重（RoleText 仅 1 个），后续「自定义命令」「MCP」分组正常展示。
-	cmdHeaderCount := 0
-	for _, node := range tester.AccessAll() {
-		if node.Role == ui.RoleText && node.Name == "命令" {
-			cmdHeaderCount++
+	rowPlan, ok := tester.AccessByRole(ui.RoleMenuItem, "/plan")
+	if !ok {
+		t.Fatalf("找不到 /plan 菜单项，texts=%q", tester.Texts())
+	}
+	img := tester.Image()
+	bluePixels := 0
+	for y := max(img.Bounds().Min.Y, int(rowPlan.Bounds.Y)); y < min(img.Bounds().Max.Y, int(rowPlan.Bounds.Y+rowPlan.Bounds.H)); y++ {
+		for x := max(img.Bounds().Min.X, int(rowPlan.Bounds.X)); x < min(img.Bounds().Max.X, int(rowPlan.Bounds.X+rowPlan.Bounds.W)); x++ {
+			px := img.RGBAAt(x, y)
+			if int(px.B)-int(px.R) > 60 && px.B > 170 {
+				bluePixels++
+			}
 		}
 	}
-	if cmdHeaderCount != 1 {
-		t.Fatalf("与顶栏同名的首个「命令」分组标题应被抑制（RoleText 总数=1），实际=%d texts=%q", cmdHeaderCount, tester.Texts())
-	}
-	if !tester.HasText("自定义命令") || !tester.HasText("MCP") {
-		t.Fatalf("后续分组标题应正常渲染，texts=%q", tester.Texts())
-	}
-	if !tester.HasText("4") {
-		t.Fatalf("顶栏右侧应显示总条数 4，texts=%q", tester.Texts())
+	if bluePixels < 12 {
+		t.Fatalf("Query=\"plan\" 应在命令名与描述中渲染主题蓝高亮像素（>=12），实际=%d", bluePixels)
 	}
 
-	// 2. 点击顶栏「命令」不触发条目选中也不关闭浮层。
-	if err := tester.Click("命令"); err != nil {
-		t.Fatalf("点击顶栏标题失败：%v", err)
-	}
-	tester.Frame()
-	if selected != -1 || closed {
-		t.Fatalf("点击顶栏标题不应触发选中或关闭：selected=%d closed=%v", selected, closed)
-	}
-
-	// 3. 点击具体命令项触发 OnSelect(0)。
-	if err := tester.Click("/clear"); err != nil {
-		t.Fatalf("点击 /clear 失败：%v", err)
+	if err := tester.Click("/plan"); err != nil {
+		t.Fatalf("点击 /plan 失败：%v", err)
 	}
 	tester.Frame()
 	if selected != 0 {
-		t.Fatalf("点击 /clear 应触发 OnSelect(0)，实际 selected=%d", selected)
-	}
-
-	// 4. 筛选态（ShowGroups=false, Query="git"）：显示 /git 查询徽标，隐藏分组标题。
-	showGroups.Set(false)
-	query.Set("git")
-	curItems = []CommandMenuItem{allItems[2]}
-	itemsRev.Set(1)
-	tester.Frame()
-	if !tester.HasText("/git") {
-		t.Fatalf("筛选态顶栏应显示 /git 查询徽标，texts=%q", tester.Texts())
-	}
-	if tester.HasText("自定义命令") || tester.HasText("MCP") {
-		t.Fatalf("筛选态不应显示分组标题，texts=%q", tester.Texts())
+		t.Fatalf("点击 /plan 应触发 OnSelect(0)，实际=%d", selected)
 	}
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestCommandMenuActiveScrollYAcrossGroups(t *testing.T) {
-	var items []CommandMenuItem
-	for i := range 4 {
-		items = append(items, CommandMenuItem{
-			GroupKey: "builtin", Group: "命令", Prefix: "/", Name: fmt.Sprintf("b%d", i),
-		})
+func TestCommandMenuScrollAndHoverNoRemount(t *testing.T) {
+	// P0 Bug #020A 核心防回归：长列表滚到中段后连续 20 次 Hover 与键盘切项，
+	// Popover/NativeScroll 挂载实例数严格 == 1、滚动偏移 0 弹顶、Active 精准切换。
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+	items := make([]CommandMenuItem, 16)
+	for i := range items {
+		items[i] = CommandMenuItem{
+			Key:         fmt.Sprintf("cmd-%02d", i),
+			Prefix:      "/",
+			Name:        fmt.Sprintf("cmd%02d", i),
+			Title:       fmt.Sprintf("/cmd%02d", i),
+			Description: fmt.Sprintf("命令描述 %02d", i),
+			Icon:        icons.Terminal,
+		}
 	}
-	for i := range 4 {
-		items = append(items, CommandMenuItem{
-			GroupKey: "custom", Group: "自定义命令", Prefix: "/", Name: fmt.Sprintf("c%d", i),
+	itemsSig := ui.NewSignalFunc(items, func(a, b []CommandMenuItem) bool { return len(a) == len(b) })
+	querySig := ui.NewSignal("")
+	activeSig := ui.NewSignal(0)
+	scrollState := ui.NewScrollState()
+	popoverMounts := 0
+	var anchor ui.Element
+
+	tt := ui.NewTester(func() {
+		gate := NewPointerHoverGate()
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			ui.Spacer()
+			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
-	}
-	for i := range 4 {
-		items = append(items, CommandMenuItem{
-			GroupKey: "mcp", Group: "MCP", Prefix: "/", Name: fmt.Sprintf("m%d", i),
+		theme.With(p, func() {
+			CommandMenu(CommandMenuSpec{
+				Key:         "test-cmd-scroll-stable",
+				Anchor:      anchor,
+				WidthMode:   WidthMatchAnchor,
+				Label:       "命令",
+				ItemsFn:     itemsSig.Get,
+				QueryFn:     querySig.Get,
+				ActiveFn:    activeSig.Get,
+				ScrollState: scrollState,
+				PointerGate: gate,
+				OnCard:      func(ui.Element) { popoverMounts++ },
+				OnHover: func(idx int) {
+					gate.MarkPointerSelect(idx)
+					activeSig.Set(idx)
+				},
+			})
 		})
+	}, 720, 520)
+
+	tt.Frame()
+	tt.Frame()
+	if popoverMounts != 1 {
+		t.Fatalf("打开命令菜单后 Popover 挂载实例数应为 1，got=%d", popoverMounts)
 	}
 
-	// 单行模式（34px），视口 140px，首组「命令」抑制（无额外高度），第二/三组各占 9+22=31px。
-	viewH := float32(140)
-	// 第 0..3 项底边 = 4*34 = 136 <= 140，保持 Y=0。
-	if got := CommandMenuActiveScrollY(items, 3, true, false, "命令", viewH, 0); got != 0 {
+	// 向下滚动到中段（露出 /cmd04../cmd10），校验滚动偏移稳定生效。
+	scrollState.ScrollTo(0, 140)
+	tt.Frame()
+	tt.Frame()
+	wantScrollY := scrollState.Y()
+	if wantScrollY < 100 {
+		t.Fatalf("长列表应允许向下滚动至中段（>=100），实际 ScrollY=%.1f MaxY=%.1f", wantScrollY, scrollState.MaxY())
+	}
+
+	// 在可视区域内的行之间连续触发 20 次鼠标移动 Hover 切换。
+	targets := []int{5, 6, 7, 8, 9}
+	rects := make(map[int]ui.Rect, len(targets))
+	for _, idx := range targets {
+		info, ok := tt.AccessByRole(ui.RoleMenuItem, fmt.Sprintf("/cmd%02d", idx))
+		if !ok {
+			t.Fatalf("滚动后找不到可见项 /cmd%02d", idx)
+		}
+		rects[idx] = info.Bounds
+	}
+	for step := range 20 {
+		idx := targets[step%len(targets)]
+		pt := rects[idx].Center()
+		pt.X += float32((step % 3) * 5) // 每次保证真实位移 >= 2px
+		tt.MoveTo(pt)
+		tt.Frame()
+		if activeSig.Peek() != idx {
+			t.Fatalf("第 %d 次 Hover 后 Active 应为 %d，got=%d", step, idx, activeSig.Peek())
+		}
+		if math.Abs(float64(scrollState.Y()-wantScrollY)) > 0.5 {
+			t.Fatalf("第 %d 次 Hover 后 ScrollY 发生弹顶漂移：want=%.1f got=%.1f", step, wantScrollY, scrollState.Y())
+		}
+		if popoverMounts != 1 {
+			t.Fatalf("第 %d 次 Hover 导致 Popover 被重建！popoverMounts=%d", step, popoverMounts)
+		}
+	}
+
+	// 验证高亮条颜色准确落在当前选中行且非选中行透明无双亮。
+	img := tt.Image()
+	lastIdx := targets[19%len(targets)]
+	otherIdx := targets[0]
+	bgActive := sampleCmdMenuStripe(img, rects[lastIdx])
+	bgIdle := sampleCmdMenuStripe(img, rects[otherIdx])
+	if cmdMenuColorDiff(bgActive, bgIdle) < 8 {
+		t.Fatalf("选中行 %d (%v) 应明显区别于未选中行 %d (%v)", lastIdx, bgActive, otherIdx, bgIdle)
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestCommandMenuActiveScrollY(t *testing.T) {
+	items := make([]CommandMenuItem, 12)
+	for i := range items {
+		items[i] = CommandMenuItem{Prefix: "/", Name: fmt.Sprintf("cmd%d", i)}
+	}
+	viewH := float32(140) // 约可完整容纳 4 行（4 * 34 = 136）
+	if got := CommandMenuActiveScrollY(items, 3, false, false, "", viewH, 0); got != 0 {
 		t.Fatalf("item 3 仍在视口内应保持 Y=0，got=%.1f", got)
 	}
-	// 第 4 项是第二组首项：top = 136 + 31 = 167, bot = 201 -> scrollY = 201 - 140 = 61。
-	y4 := CommandMenuActiveScrollY(items, 4, true, false, "命令", viewH, 0)
-	if y4 != 61 {
-		t.Fatalf("item 4 跨分组向下滚动目标应为 61，got=%.1f", y4)
+	// item 4: bot = 5 * 34 = 170 -> scrollY = 170 - 140 = 30
+	y4 := CommandMenuActiveScrollY(items, 4, false, false, "", viewH, 0)
+	if y4 != 30 {
+		t.Fatalf("item 4 向下滚动目标应为 30，got=%.1f", y4)
 	}
-	// 第 8 项是第三组首项：top = 167 + 4*34 + 31 = 334, bot = 368 -> scrollY = 368 - 140 = 228。
-	y8 := CommandMenuActiveScrollY(items, 8, true, false, "命令", viewH, y4)
-	if y8 != 228 {
-		t.Fatalf("item 8 跨两组向下滚动目标应为 228，got=%.1f", y8)
+	// item 8: bot = 9 * 34 = 306 -> scrollY = 306 - 140 = 166
+	y8 := CommandMenuActiveScrollY(items, 8, false, false, "", viewH, y4)
+	if y8 != 166 {
+		t.Fatalf("item 8 向下滚动目标应为 166，got=%.1f", y8)
 	}
-	// 从 y8=228 向上回到第 4 项（第二组首项）：应滚到该组顶部 groupTop=136，使分组标题一同露出。
-	if got := CommandMenuActiveScrollY(items, 4, true, false, "命令", viewH, y8); got != 136 {
-		t.Fatalf("向上回到分组首项 item 4 应露出分组头至 Y=136，got=%.1f", got)
+	// 从 y8=166 向上回到 item 4: top = 4 * 34 = 136 < 166 -> scrollY = 136
+	if got := CommandMenuActiveScrollY(items, 4, false, false, "", viewH, y8); got != 136 {
+		t.Fatalf("向上回到 item 4 应滚到 136，got=%.1f", got)
 	}
-	// 回到 item 0 应归零。
-	if got := CommandMenuActiveScrollY(items, 0, true, false, "命令", viewH, 136); got != 0 {
+	// 回到 item 0 归零
+	if got := CommandMenuActiveScrollY(items, 0, false, false, "", viewH, 136); got != 0 {
 		t.Fatalf("回到 item 0 应滚回 0，got=%.1f", got)
-	}
-	// 筛选态（showGroups=false）双行模式（48px）：item 4 bot = 5*48 = 240 -> 240 - 140 = 100。
-	if got := CommandMenuActiveScrollY(items, 4, false, true, "命令", viewH, 0); got != 100 {
-		t.Fatalf("筛选态双行模式 item 4 滚动目标应为 100，got=%.1f", got)
 	}
 }
 
@@ -311,16 +395,16 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 					ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 				})
 				ui.Show(open, func() {
-					CommandMenu(CommandMenuSpec{
-						Key:         "sanity-cmd-menu",
-						Anchor:      anchor,
-						Width:       CommandMenuDefaultWidth,
-						HeaderTitle: "命令",
-						FooterHints: "↑↓ 选择 · Tab/Enter 确认",
-						ShowGroups:  true,
-						Items:       items,
-						Active:      1,
-						OnClose:     func() { open.Set(false) },
+					theme.With(p, func() {
+						CommandMenu(CommandMenuSpec{
+							Key:       "sanity-cmd-menu",
+							Anchor:    anchor,
+							WidthMode: WidthMatchAnchor,
+							Label:     "命令",
+							Items:     items,
+							Active:    1,
+							OnClose:   func() { open.Set(false) },
+						})
 					})
 				})
 			}, 760, 520)
@@ -338,9 +422,8 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 				t.Fatalf("mode=%s 未渲染命令菜单", name)
 			}
 			img := tester.Image()
-			// 采样菜单卡片内中上空白区域确认明暗底色正确。
-			x0, y0 := int(menu.Bounds.X)+20, int(menu.Bounds.Y)+10
-			x1, y1 := min(img.Bounds().Max.X, x0+120), min(img.Bounds().Max.Y, y0+14)
+			x0, y0 := int(menu.Bounds.X)+20, int(menu.Bounds.Y)+2
+			x1, y1 := min(img.Bounds().Max.X, x0+120), min(img.Bounds().Max.Y, y0+4)
 			var sum float64
 			var cnt int
 			for y := y0; y < y1; y++ {
@@ -352,13 +435,14 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 			}
 			luma := sum / float64(max(cnt, 1))
 			if dark && luma > 85 {
-				t.Fatalf("暗黑模式命令菜单顶栏亮度应较低（<=85），实际=%.1f", luma)
+				t.Fatalf("暗黑模式命令菜单底色亮度应较低（<=85），实际=%.1f", luma)
 			}
 			if !dark && luma < 200 {
-				t.Fatalf("浅色模式命令菜单顶栏亮度应较高（>=200），实际=%.1f", luma)
+				t.Fatalf("浅色模式命令菜单底色亮度应较高（>=200），实际=%.1f", luma)
 			}
 
-			// CommandMenu 采用 MotionCrisp（75ms 完整内容退场）：关闭当帧立刻从无障碍树隐藏，退场 75ms 结束后彻底还原底图零残影。
+			// 校验边框柔和清晰，退场后完整内容淡出零残影。
+			_ = color.RGBA{}
 			open.Set(false)
 			tester.Frame()
 			if _, stillOpen := tester.AccessByRole(ui.RoleMenu, "命令"); stillOpen {

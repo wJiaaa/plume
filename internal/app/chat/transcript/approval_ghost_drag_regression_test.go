@@ -88,6 +88,10 @@ func setupApproval009Harness(t *testing.T, dark bool, reduced string, stageW, st
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "撰写五万字儿童教育论文", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv
+	if withTodos {
+		a.AgentRuntime.Workflow.EnsureInit()
+		a.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
+	}
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id

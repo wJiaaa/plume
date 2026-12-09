@@ -14,6 +14,8 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
+	panelplan "plume/internal/app/panel/plan"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
@@ -365,20 +367,34 @@ func (a *app) makeSyncOpenPanelsWithBarrier() func(bool) {
 	}
 }
 
-func (a *app) executeDeliveryUndoWithBarrier() {
-	turnhost.ExecuteDeliveryUndo(&a.App, &a.turnHost)
-}
-
+func (a *app) executeDeliveryUndoWithBarrier() { turnhost.ExecuteDeliveryUndo(&a.App, &a.turnHost) }
 func (a *app) executeRevertWithFilesWithBarrier(undoFiles bool) {
 	turnhost.ExecuteRevertWithFiles(&a.App, &a.turnHost, undoFiles, a.turns.StartTurn)
 }
-
 func (a *app) notifyWorkspaceMutated(cwd string, paths ...string) {
 	if a != nil && a.turns != nil && strings.TrimSpace(cwd) != "" {
 		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
 	}
 }
-
-func (a *app) notifyBranchWorkspaceMutated(cwd string) {
-	a.notifyWorkspaceMutated(cwd, ".git/HEAD")
+func (a *app) notifyBranchWorkspaceMutated(cwd string) { a.notifyWorkspaceMutated(cwd, ".git/HEAD") }
+func (a *app) ensureUnifiedPlanPanel(sid, reqID, title, filePath, md string) {
+	a.AgentRuntime.Workflow.EnsureInit()
+	if a.AgentRuntime.Workflow.Plans.ActivePlan(sid) != nil {
+		panelplan.EnsureUnifiedPlanPanel(&a.App, &a.panels.plan, sid)
+		return
+	}
+	a.openPlanPanel(sid, reqID, title, filePath, md)
+}
+func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)) {
+	s, carryOn := &a.App, func(sid, p string) {
+		if a.turns != nil {
+			a.turns.CarryOnSession(sid, p)
+		}
+	}
+	h.OnOpenFile = func(path string) { openPreview(panelplan.ResolveFilePath(s, path)) }
+	h.OnRetryStep = func(id string) { turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s), id, false, carryOn) }
+	h.OnSkipStep = func(id string) { turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s), id, true, carryOn) }
+	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, panelplan.ResolveSessionID(s), false) }
+	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, panelplan.ResolveSessionID(s), true) }
+	h.OnOpenSubagent = func(id string) { shellbuiltin.OpenSubagentTask(s, panelplan.ResolveSessionID(s), id) }
 }

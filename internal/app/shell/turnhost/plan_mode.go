@@ -9,7 +9,6 @@ import (
 	"log"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,6 +18,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/enginecaps"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -340,54 +340,61 @@ func pushEngineWarningToast(a *state.App, sessionID, raw string) {
 	a.PushToast(ui.Toast{ID: fmt.Sprintf("engine-warn:%s:%08x", sessionID, h.Sum32()), Title: text, Type: "warning"})
 }
 
-func notifyDomains(a *state.App, domains ...kit.UIDomain) {
-	if a != nil {
-		a.Signals.Notify(domains...)
+func resolvePlanRequestID(a *state.App, sid string) string {
+	if st := a.AgentRuntime.Workflow.Plans.Get(sid); st != nil && strings.TrimSpace(st.RequestID) != "" {
+		return strings.TrimSpace(st.RequestID)
 	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == sid || pa.Req.SessionID == "") {
+			return pa.Req.ID
+		}
+	}
+	return ""
 }
 
-const (
-	streamFallbackNotifyInterval = 150 * time.Millisecond
-	toolDeltaNotifyInterval      = 120 * time.Millisecond
-)
-
-// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏或独立会话窗。
-// 后台并行子代理会话未在任何可见窗格渲染时，中间流式碎片仅写内存与局部信号，禁止逐 token 广播全局 DomainChat。
-func isTurnSessionVisible(a *state.App, sid string) bool {
-	if a == nil || sid == "" || a.CurrentID == sid {
-		return true
-	}
-	if p := a.Composer.Panes.Primary; p != nil && p.SessionID == sid {
-		return true
-	}
-	if p := a.Composer.Panes.Secondary; p != nil && p.SessionID == sid {
-		return true
-	}
-	return a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil
-}
-
-func notifyStreamDelta(a *state.App, sid string, cur *state.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
-	should := force
-	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
-		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
-	}
-	if !should {
+// TriggerPlanDecision 从右侧计划面板触发与中栏一致的审批回传（approve=false 为 Keep planning，true 为 Approve plan）。
+func TriggerPlanDecision(a *state.App, sid string, approve bool) {
+	if a == nil || strings.TrimSpace(sid) == "" {
 		return
 	}
-	*lastNotify = now
-	notifyDomains(a, kit.DomainChat)
-	if a != nil && sid != "" && a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil {
-		deskwin.NotifyPopoutWindows(a)
+	a.AgentRuntime.Workflow.EnsureInit()
+	reqID := resolvePlanRequestID(a, sid)
+	if reqID == "" {
+		return
+	}
+	rev := a.AgentRuntime.Workflow.PlanReviews[reqID]
+	var reply statewf.PlanReply
+	var ok bool
+	if approve {
+		note := ""
+		if rev != nil {
+			note = rev.CommentNotes()
+		}
+		reply, _, ok = a.AgentRuntime.Workflow.Plans.BuildPlanReplyForApprove(sid, false, false, "", note)
+	} else {
+		feedback := ""
+		if rev != nil {
+			feedback = rev.CombineNotes()
+		}
+		reply, ok = a.AgentRuntime.Workflow.Plans.BuildPlanReplyForKeepPlanning(sid, feedback)
+	}
+	if ok {
+		ResolvePlanApproval(a, reqID, reply)
 	}
 }
 
-func notifyToolDelta(a *state.App, sid string, force bool, now time.Time, lastNotify *time.Time) {
-	if !force && (!isTurnSessionVisible(a, sid) || (!lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval)) {
+// TriggerPlanStepAction 从右侧计划面板触发与中栏一致的节点动作（skip=false 重试，true 跳过）。
+func TriggerPlanStepAction(a *state.App, sid, stepID string, skip bool, carryOn func(sessionID, prompt string)) {
+	if a == nil || strings.TrimSpace(sid) == "" {
 		return
 	}
-	*lastNotify = now
-	notifyDomains(a, kit.DomainChat)
-	if a != nil && sid != "" && a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sid] != nil {
-		deskwin.NotifyPopoutWindows(a)
+	a.AgentRuntime.Workflow.EnsureInit()
+	stopReason := ""
+	if v := a.Views[sid]; v != nil && v.LastStop != nil {
+		stopReason = string(v.LastStop.Reason)
+	}
+	prompt := statewf.PreparePlanStepAction(a.AgentRuntime.Workflow.Plans, sid, stepID, skip, stopReason)
+	if carryOn != nil {
+		carryOn(sid, prompt)
 	}
 }
