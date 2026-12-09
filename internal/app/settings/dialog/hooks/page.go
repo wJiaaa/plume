@@ -220,7 +220,12 @@ func buildEmptyCard(st *State, lbl Labels, ic Icons) {
 		}),
 	).Children(func() {
 		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
-		ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.TextAlign(s.Center))
+		ui.Text(detail).Style(
+			s.FontSize(theme.FontCaption),
+			s.LineHeight(1.45),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			s.TextAlign(s.Center),
+		)
 		action.Button(action.ButtonSpec{
 			Key:   "hooks-empty-add-btn",
 			Label: lbl.AddHook,

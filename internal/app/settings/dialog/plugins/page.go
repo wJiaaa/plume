@@ -194,6 +194,11 @@ func buildEmptyPluginRow(key string, icon *ui.SVG, text string) {
 		).Children(func() {
 			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
-		ui.Text(text).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
+		ui.Text(text).Style(
+			s.FontSize(theme.FontCaption),
+			s.LineHeight(1.5),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.Grow(1), s.MinWidth(0),
+		)
 	})
 }

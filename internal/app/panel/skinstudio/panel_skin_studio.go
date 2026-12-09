@@ -353,8 +353,11 @@ func (a *view) buildSkinStudioHead(msgsFn func() locales.Messages, selMemo *ui.M
 			kit.IconButton(kit.IconButtonSpec{
 				Key: "skin-act-restore", Icon: icons.RotateCcw, LabelFunc: restTip, TooltipFunc: restTip,
 				Size: theme.HeightMD, IconSize: 15, Tone: kit.IconToneAccent,
-				DisabledFunc: func() bool { sel := selMemo.Get(); return !sel.ready || !sel.hasActive },
-				OnClick:      func() { a.applySkinStudioID(nil) },
+				DisabledFunc: func() bool {
+					sel := selMemo.Get()
+					return !sel.ready || !sel.hasActive
+				},
+				OnClick: func() { a.applySkinStudioID(nil) },
 			}).Style(cardRadius)
 		})
 	})

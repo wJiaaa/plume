@@ -59,7 +59,10 @@ func (a *view) buildPanelLive(live PanelLiveLayout) {
 	}
 	metricsMemo := ui.NewMemo(func() panelLiveMetrics {
 		_ = a.Signals.Watch(kit.DomainPanel)
-		innerW, pp, mp, trp := readF(live.InnerPanelW), readF(live.PanelProgress), readF(live.MaxProgress), readF(live.ToggleRightPad)
+		innerW := readF(live.InnerPanelW)
+		pp := readF(live.PanelProgress)
+		mp := readF(live.MaxProgress)
+		trp := readF(live.ToggleRightPad)
 		fullInnerW := kit.SplitShellWidth(innerW, 1)
 		width := kit.SplitShellWidth(innerW, pp)
 		fullyMax := mp >= 1 && pp >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized

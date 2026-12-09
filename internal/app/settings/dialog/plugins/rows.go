@@ -256,7 +256,11 @@ func buildExternalDiagnosticLine(m locales.Messages, item stateplugins.PluginOve
 			})
 		}
 		if explanation != "" {
-			ui.Text(explanation).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })))
+			ui.Text(explanation).Style(
+				s.FontSize(theme.FontCaption),
+				s.LineHeight(1.4),
+				s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
 		}
 	})
 }

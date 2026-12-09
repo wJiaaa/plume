@@ -136,10 +136,22 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 		runSubs, endSubs = partitionSubagents(host.currentSubagents(), st.Filter)
 		return runJobs, endJobs, runSubs, endSubs
 	}
-	runningJobIDs := ui.NewMemoFunc(func() []string { rj, _, _, _ := partitioned(); return jobIDsOf(rj) }, slices.Equal)
-	endedJobIDs := ui.NewMemoFunc(func() []string { _, ej, _, _ := partitioned(); return jobIDsOf(ej) }, slices.Equal)
-	runningSubIDs := ui.NewMemoFunc(func() []string { _, _, rs, _ := partitioned(); return subagentIDsOf(rs) }, slices.Equal)
-	endedSubIDs := ui.NewMemoFunc(func() []string { _, _, _, es := partitioned(); return subagentIDsOf(es) }, slices.Equal)
+	runningJobIDs := ui.NewMemoFunc(func() []string {
+		rj, _, _, _ := partitioned()
+		return jobIDsOf(rj)
+	}, slices.Equal)
+	endedJobIDs := ui.NewMemoFunc(func() []string {
+		_, ej, _, _ := partitioned()
+		return jobIDsOf(ej)
+	}, slices.Equal)
+	runningSubIDs := ui.NewMemoFunc(func() []string {
+		_, _, rs, _ := partitioned()
+		return subagentIDsOf(rs)
+	}, slices.Equal)
+	endedSubIDs := ui.NewMemoFunc(func() []string {
+		_, _, _, es := partitioned()
+		return subagentIDsOf(es)
+	}, slices.Equal)
 
 	lookupJob := func(id string) (bgjobs.JobSnapshot, bool) {
 		_ = bridge.rev.Get()
@@ -160,10 +172,10 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 
 		buildReactiveBanner("diag-tasks-load-err", feedback.BannerDanger, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
-			func() string { _ = bridge.rev.Get(); return host.currentLoadError() })
+			watchRev(bridge.rev, host.currentLoadError))
 		buildReactiveBanner("diag-tasks-act-err", feedback.BannerDanger, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
-			func() string { _ = bridge.rev.Get(); return strings.TrimSpace(st.ActionError) })
+			watchRev(bridge.rev, func() string { return strings.TrimSpace(st.ActionError) }))
 		buildReactiveBanner("diag-tasks-locate-miss", feedback.BannerInfo, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
 			func() string {

@@ -201,7 +201,12 @@ func buildEmptyScriptsCard(st *statediag.ScriptsSettingsState, isProject bool, l
 		}),
 	).Children(func() {
 		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
-		ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.TextAlign(s.Center))
+		ui.Text(detail).Style(
+			s.FontSize(theme.FontCaption),
+			s.LineHeight(1.45),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			s.TextAlign(s.Center),
+		)
 		action.Button(action.ButtonSpec{
 			Key:   "scripts-empty-add-btn",
 			Label: lbl.AddScript,
@@ -230,7 +235,16 @@ func buildScriptsListCard(st *statediag.ScriptsSettingsState, sig *stateSignals,
 	})
 }
 
-func buildScriptRow(r ui.Reader[theme.Palette], st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, sc corescripts.ProjectScript, idx, total int, lbl Labels, ic Icons) {
+func buildScriptRow(
+	r ui.Reader[theme.Palette],
+	st *statediag.ScriptsSettingsState,
+	sig *stateSignals,
+	host Host,
+	sc corescripts.ProjectScript,
+	idx, total int,
+	lbl Labels,
+	ic Icons,
+) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	rowAttrs := []s.Attr{

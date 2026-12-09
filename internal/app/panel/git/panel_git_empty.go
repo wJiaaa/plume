@@ -36,7 +36,7 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *state.GitPanelState) {
 						MaxHeight: 144, DisableBounce: true, TopInset: 4, BottomInset: 4,
 					}, func() {
 						ui.Box().Style(s.Width(s.Fill), s.Padding(10)).Children(func() {
-							ui.Text(func() string { _ = panelRev.Get(); return st.ErrText }).Style(
+							ui.Text(watchRev(panelRev, func() string { return st.ErrText })).Style(
 								s.Font("monospace"), s.FontSize(12), s.LineHeight(1.5),
 								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 							).Selectable()
@@ -47,7 +47,7 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *state.GitPanelState) {
 					kit.ActionButton(kit.ActionButtonSpec{
 						Key: fmt.Sprintf("git-diagnose-%d", tabID), LabelFunc: locales.GitDiagnose,
 						Icon: icons.Sparkles, IconSize: 13, Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM,
-						DisabledFunc: func() bool { _ = panelRev.Get(); return st.Busy },
+						DisabledFunc: a.gitBusyReader(st),
 						OnClick:      func() { a.draftGitPrompt(locales.GitBrokenRepoPrompt(st.ErrText)) },
 					})
 				})
@@ -57,8 +57,8 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *state.GitPanelState) {
 }
 
 func (a *view) buildGitNoRepoEmpty(tabID int, st *state.GitPanelState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
-	busyFn := func() bool { _ = panelRev.Get(); return st.Busy }
+	c, pal := ui.Current(), theme.Reader()
+	busyFn := a.gitBusyReader(st)
 	ui.DynamicOn(c.Locale, func(loc string) {
 		m := locales.In(loc)
 		subTitle := ""
@@ -87,7 +87,11 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *state.GitPanelState) {
 								btn.Children(func() {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 										ui.Icon(icons.GitBranch).Style(s.Width(12.5), s.Height(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
-										ui.Text(rel).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle()
+										ui.Text(rel).Style(
+											s.FontSize(12),
+											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+											s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+										).TruncateMiddle()
 									})
 								})
 								btn.OnClick(func() { a.switchGitPanelCWD(st, targetDir) })
@@ -171,7 +175,7 @@ func (a *view) buildGitRepoPickerPopover(tabID int, st *state.GitPanelState) {
 			Key: fmt.Sprintf("git-repo-menu-%d", tabID), Anchor: st.RepoMenuAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
 			Width: overlay.PopoverWidthWide, MaxHeight: overlay.PopoverMaxHeight, LabelFunc: locales.GitRepoSwitch,
-			OnClose: func() { st.RepoMenuOpen = false; a.Signals.Notify(kit.DomainOverlays) },
+			OnClose: a.onOverlayAction(func() { st.RepoMenuOpen = false }),
 			Body: func(ui.Element) {
 				ui.DynamicOn(c.Locale, func(loc string) {
 					for i, ent := range entries {
@@ -205,7 +209,7 @@ func (a *view) buildGitRepoPickerPopover(tabID int, st *state.GitPanelState) {
 
 func (a *view) buildGitDiscardConfirmDialog(tabID int, st *state.GitPanelState) {
 	c, pal := ui.Current(), theme.Reader()
-	ui.Show(func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.DiscardConfirm != nil }, func() {
+	ui.Show(a.watchOverlayBool(func() bool { return st.DiscardConfirm != nil }), func() {
 		if st.DiscardConfirm == nil {
 			return
 		}
@@ -218,7 +222,7 @@ func (a *view) buildGitDiscardConfirmDialog(tabID int, st *state.GitPanelState) 
 				Icon: icons.TriangleAlert, IconColor: pal.Peek().Danger,
 				CancelKey: fmt.Sprintf("git-dc-cancel-%d", tabID), CancelLabel: m.CommonCancel(),
 				ConfirmKey: fmt.Sprintf("git-dc-ok-%d", tabID), ConfirmLabel: m.GitDiscardChange(), ConfirmTone: overlay.DialogToneDanger,
-				OnCancel: func() { st.DiscardConfirm = nil; a.Signals.Notify(kit.DomainOverlays) },
+				OnCancel: a.onOverlayAction(func() { st.DiscardConfirm = nil }),
 				OnConfirm: func() {
 					st.DiscardConfirm = nil
 					a.Signals.Notify(kit.DomainOverlays)
@@ -233,7 +237,7 @@ func (a *view) buildGitDiscardConfirmDialog(tabID int, st *state.GitPanelState) 
 
 func (a *view) buildGitDeleteBranchConfirmDialog(tabID int, st *state.GitPanelState) {
 	c, pal := ui.Current(), theme.Reader()
-	ui.Show(func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.DeleteBranchConfirm != "" }, func() {
+	ui.Show(a.watchOverlayBool(func() bool { return st.DeleteBranchConfirm != "" }), func() {
 		branch := st.DeleteBranchConfirm
 		if branch == "" {
 			return
@@ -246,7 +250,7 @@ func (a *view) buildGitDeleteBranchConfirmDialog(tabID int, st *state.GitPanelSt
 				Icon: icons.TriangleAlert, IconColor: pal.Peek().Danger,
 				CancelKey: fmt.Sprintf("git-db-cancel-%d", tabID), CancelLabel: m.CommonCancel(),
 				ConfirmKey: fmt.Sprintf("git-db-ok-%d", tabID), ConfirmLabel: m.CommonDelete(), ConfirmTone: overlay.DialogToneDanger,
-				OnCancel: func() { st.DeleteBranchConfirm = ""; a.Signals.Notify(kit.DomainOverlays) },
+				OnCancel: a.onOverlayAction(func() { st.DeleteBranchConfirm = "" }),
 				OnConfirm: func() {
 					st.DeleteBranchConfirm = ""
 					a.Signals.Notify(kit.DomainOverlays)

@@ -55,7 +55,10 @@ func (a *view) startGitBranchCompare(st *state.GitPanelState, base, head string)
 		return
 	}
 	st.EnsureMaps()
-	st.CompareBase, st.CompareHead, st.CompareLoading, st.CompareFiles = base, head, true, nil
+	st.CompareBase = base
+	st.CompareHead = head
+	st.CompareLoading = true
+	st.CompareFiles = nil
 	st.CompareOpenFiles, st.CompareGen = map[string]bool{}, st.CompareGen+1
 	a.Signals.Notify(kit.DomainPanel)
 	gen, root, update := st.CompareGen, st.Status.Root, a.RT.Dispatch
@@ -162,7 +165,10 @@ func (a *view) buildGitBranchesView(tab *state.PanelTab, st *state.GitPanelState
 					a.buildGitBranchListView(tab.Id, st)
 				})
 			}).Style(s.Width(s.Fill), s.Height(s.Fill))
-			buildGitScrollFades(fmt.Sprintf("git-br-fade-%d", tab.Id), sc, hostSize, pal, func() bool { _ = panelRev.Get(); return len(st.CompareOpenFiles) == 0 })
+			buildGitScrollFades(
+				fmt.Sprintf("git-br-fade-%d", tab.Id), sc, hostSize, pal,
+				watchRev(panelRev, func() bool { return len(st.CompareOpenFiles) == 0 }),
+			)
 		})
 	})
 }
@@ -210,10 +216,21 @@ func (a *view) buildGitBranchCompareView(tabID int, st *state.GitPanelState, can
 				ui.Text(m.GitBranchesIdentical()).Style(s.FontSize(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 			})
 		default:
+			keyPrefix := "r:" + st.CompareBase + ".." + st.CompareHead + ":"
 			for _, f := range st.CompareFiles {
 				fc := f
-				item := gitutil.DiffItem{Key: "r:" + st.CompareBase + ".." + st.CompareHead + ":" + fc.Path, Path: fc.Path, OldPath: fc.OldPath, Status: fc.Status, Added: fc.Added, Removed: fc.Removed, Binary: fc.Binary}
-				a.buildGitDiffFileItem(tabID, st, item, func() bool { _ = panelRev.Get(); return st.CompareOpenFiles[fc.Path] }, 10, true, canSplitFn, false, func() { a.toggleGitCompareFile(st, st.CompareBase, st.CompareHead, fc) }, nil)
+				a.buildGitDiffFileItem(gitDiffFileItemSpec{
+					tabID:      tabID,
+					st:         st,
+					item:       refFileDiffItem(keyPrefix, fc),
+					openFn:     watchRev(panelRev, func() bool { return st.CompareOpenFiles[fc.Path] }),
+					indent:     10,
+					showDir:    true,
+					canSplitFn: canSplitFn,
+					onToggle: func() {
+						a.toggleGitCompareFile(st, st.CompareBase, st.CompareHead, fc)
+					},
+				})
 			}
 		}
 	})
@@ -221,10 +238,10 @@ func (a *view) buildGitBranchCompareView(tabID int, st *state.GitPanelState, can
 
 func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
-	creatingMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.CreatingBranch })
-	busyFn := func() bool { _ = panelRev.Get(); return st.Busy }
+	creatingMemo := ui.NewMemo(watchRev(panelRev, func() bool { return st.CreatingBranch }))
+	busyFn := a.gitBusyReader(st)
 
-	ui.Show(func() bool { _ = panelRev.Get(); return len(st.Worktrees) > 1 }, func() {
+	ui.Show(watchRev(panelRev, func() bool { return len(st.Worktrees) > 1 }), func() {
 		ui.DynamicOn(func() gitBrWTKey {
 			_ = panelRev.Get()
 			return gitBrWTKey{n: len(st.Worktrees), rev: st.StatusRev, loc: c.Locale()}
@@ -240,7 +257,11 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 6, 4, 6), s.Gap(6), s.Align(s.Center)).Children(func() {
 		faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 		ui.Text(locales.GitBranchesLocal).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
-		ui.Text(func() string { _ = panelRev.Get(); return fmt.Sprintf("%d", len(st.Branches.Local)) }).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(watchRev(panelRev, func() string {
+			return fmt.Sprintf("%d", len(st.Branches.Local))
+		})).Style(
+			s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true),
+		)
 		ui.Spacer().Style(s.MinWidth(4))
 		newTipFn := func() string {
 			if creatingMemo.Get() {
@@ -300,7 +321,10 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 				Tooltip: locales.GitBranchesCreateAndSwitch(), Icon: icons.GitBranchPlus, IconSize: 13.5,
 				Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM,
 				DisabledFunc: func() bool { return busyFn() || blankMemo.Get() },
-				OnClick:      func() { st.NewBranchName = nameSig.Peek(); a.submitGitNewBranch(st) },
+				OnClick: func() {
+					st.NewBranchName = nameSig.Peek()
+					a.submitGitNewBranch(st)
+				},
 			})
 		})
 	})

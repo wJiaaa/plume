@@ -172,7 +172,10 @@ func (a *view) buildMagpieHeading(m locales.Messages) {
 							}),
 						).Label(m.ProviderRename()).Tooltip(m.ProviderRename())
 						nameBtn.Children(func() {
-							ui.Text(func() string { _ = a.Signals.Watch(kit.DomainSettings); return curName() }).Style(
+							ui.Text(func() string {
+								_ = a.Signals.Watch(kit.DomainSettings)
+								return curName()
+							}).Style(
 								s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 							)
 						})
@@ -184,7 +187,10 @@ func (a *view) buildMagpieHeading(m locales.Messages) {
 					})
 				})
 			} else {
-				ui.Text(func() string { _ = a.Signals.Watch(kit.DomainSettings); return curName() }).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(func() string {
+					_ = a.Signals.Watch(kit.DomainSettings)
+					return curName()
+				}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			}
 			ui.Text(func() string {
 				_ = a.Signals.Watch(kit.DomainSettings)

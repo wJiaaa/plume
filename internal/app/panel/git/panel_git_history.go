@@ -176,7 +176,7 @@ func (a *view) buildGitHistoryView(tab *state.PanelTab, st *state.GitPanelState)
 func (a *view) buildGitCommitRow(tabID int, st *state.GitPanelState, row gitutil.GraphRow, graphW float32, canSplitFn func() bool, now time.Time, m locales.Messages) {
 	pal, panelRev := theme.Reader(), a.Signals.Signal(kit.DomainPanel)
 	commit := row.Commit
-	expandedMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.ExpandedCommit == commit.SHA })
+	expandedMemo := ui.NewMemo(watchRev(panelRev, func() bool { return st.ExpandedCommit == commit.SHA }))
 	ui.Column().Key(fmt.Sprintf("git-cm-wrap-%d-%s", tabID, commit.SHA)).Style(s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
 			gBox := ui.Box().Style(s.Width(graphW), s.Height(gitCommitRowHeight), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -250,10 +250,21 @@ func (a *view) buildGitCommitRow(tabID int, st *state.GitPanelState, row gitutil
 								ui.Text(locales.GitHistoryNoFiles).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 							})
 						default:
+							keyPrefix := "c:" + commit.SHA + ":"
 							for _, f := range st.CommitFiles {
 								fc := f
-								item := gitutil.DiffItem{Key: "c:" + commit.SHA + ":" + fc.Path, Path: fc.Path, OldPath: fc.OldPath, Status: fc.Status, Added: fc.Added, Removed: fc.Removed, Binary: fc.Binary}
-								a.buildGitDiffFileItem(tabID, st, item, func() bool { _ = panelRev.Get(); return st.CommitOpenFiles[fc.Path] }, 10, true, canSplitFn, false, func() { a.toggleGitCommitFile(st, commit.SHA, fc) }, nil)
+								a.buildGitDiffFileItem(gitDiffFileItemSpec{
+									tabID:      tabID,
+									st:         st,
+									item:       refFileDiffItem(keyPrefix, fc),
+									openFn:     watchRev(panelRev, func() bool { return st.CommitOpenFiles[fc.Path] }),
+									indent:     10,
+									showDir:    true,
+									canSplitFn: canSplitFn,
+									onToggle: func() {
+										a.toggleGitCommitFile(st, commit.SHA, fc)
+									},
+								})
 							}
 						}
 					})
@@ -381,7 +392,15 @@ func commitGenUnavailableReason(locale, kind, engineName string) string {
 	}
 }
 
-func recordCommitOneshotSpend(ctx context.Context, ag *agent.Kernel, sessionID string, cfg state.ComposerModel, pricing *llm.ModelPricing, usage pluginapi.EngineTurnUsage, startedAt int64) {
+func recordCommitOneshotSpend(
+	ctx context.Context,
+	ag *agent.Kernel,
+	sessionID string,
+	cfg state.ComposerModel,
+	pricing *llm.ModelPricing,
+	usage pluginapi.EngineTurnUsage,
+	startedAt int64,
+) {
 	if ag == nil || strings.TrimSpace(sessionID) == "" || usage.InputTokens+usage.OutputTokens+usage.CacheReadTokens+usage.CacheWriteTokens <= 0 {
 		return
 	}

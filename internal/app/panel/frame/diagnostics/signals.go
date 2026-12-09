@@ -284,6 +284,14 @@ func ensureRequestPayloadLoaded(
 	st.LoadedRequestJSON = string(raw)
 }
 
+// watchRev 构造先订阅修订信号再读取派生值的响应式闭包，消除诊断面板各视图重复的修订订阅样板。
+func watchRev[T any](sig ui.Reader[uint64], read func() T) func() T {
+	return func() T {
+		_ = sig.Get()
+		return read()
+	}
+}
+
 func watchExternalRevision(rev *ui.Signal[uint64], syncFn func()) {
 	if rev == nil || syncFn == nil {
 		return

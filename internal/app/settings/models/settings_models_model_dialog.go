@@ -157,7 +157,12 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 					}, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space16), s.Padding(0, theme.Space2)).Children(func() {
 							buildModelEditorIdentity(d, ms, submit, m)
-							setcatalog.BuildModelCatalogFill(a.App, a.host.catalogHost(), d, func() string { return strings.TrimSpace(ms.id.Get()) }, func() { ms.syncFrom(d) }, m)
+							setcatalog.BuildModelCatalogFill(
+								a.App, a.host.catalogHost(), d,
+								func() string { return strings.TrimSpace(ms.id.Get()) },
+								func() { ms.syncFrom(d) },
+								m,
+							)
 							ui.Show(func() bool { return !ms.imageOut.Get() }, func() {
 								buildModelEditorLimits(d, ms, valMemo, m)
 							})

@@ -149,7 +149,10 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 		}
 		return winSize.Get().Width
 	}
-	narrowMemo := ui.NewMemo(func() bool { w := panelWFn(); return w > 0 && w < statediag.TraceSplitThreshold })
+	narrowMemo := ui.NewMemo(func() bool {
+		w := panelWFn()
+		return w > 0 && w < statediag.TraceSplitThreshold
+	})
 
 	// 未聚焦搜索框时按 Escape 关闭详情抽屉；未消费时返回 false 放行冒泡避免截断外层浮层。
 	root.OnKey(func(ev ui.KeyEvent) bool {
@@ -170,9 +173,9 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 
 		errPad := s.Padding(0, theme.Space10, theme.Space6, theme.Space10)
 		buildReactiveBanner("diag-trace-err", feedback.BannerDanger, ic.Alert, errPad,
-			func() string { _ = bridge.rev.Get(); return host.currentLoadError(st) })
+			watchRev(bridge.rev, func() string { return host.currentLoadError(st) }))
 		buildReactiveBanner("diag-trace-export-err", feedback.BannerDanger, ic.Alert, errPad,
-			func() string { _ = bridge.rev.Get(); return st.Export.LastError })
+			watchRev(bridge.rev, func() string { return st.Export.LastError }))
 
 		// 主体四态：0=列表与抽屉，1=空加载态，2=无记录，3=无筛选匹配。
 		bodyMode := ui.NewMemo(func() int {
@@ -266,7 +269,7 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			st.ToggleCollapseAll(host.currentEntries(st))
 			bridge.bump()
 		}
-		ui.Show(func() bool { _ = bridge.rev.Get(); return len(st.CollapsedTurns) > 0 }, func() {
+		ui.Show(watchRev(bridge.rev, func() bool { return len(st.CollapsedTurns) > 0 }), func() {
 			action.IconButton(action.IconSpec{
 				Key: "diag-trace-collapse-btn", Icon: ic.ExpandAll, Label: lbl.ExpandAll, Tooltip: lbl.ExpandAll,
 				Size: theme.HeightMD, IconSize: 14, OnClick: toggleCollapse,
@@ -365,7 +368,9 @@ func buildTraceTotalsBar(
 			return fmt.Sprintf("%d/%d", len(filteredMemo.Get().entries), len(allMemo.Get().entries))
 		}).Style(metaText)
 
-		ui.Show(func() bool { _ = bridge.rev.Get(); return st.Export.LastFormat != "" && st.Export.LastError == "" }, func() {
+		ui.Show(watchRev(bridge.rev, func() bool {
+			return st.Export.LastFormat != "" && st.Export.LastError == ""
+		}), func() {
 			ui.Text(func() string {
 				_ = bridge.rev.Get()
 				return lbl.ExportedOK(strings.ToUpper(st.Export.LastFormat), st.Export.LastCount)

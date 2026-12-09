@@ -91,10 +91,34 @@ func BuildIndexPage(st *IndexState, host IndexHost) {
 	})
 }
 
+func buildSectionTitle(r ui.Reader[theme.Palette], title string) {
+	ui.Text(title).Style(
+		s.FontSize(theme.FontSmall),
+		s.FontWeight(s.Weight(theme.WeightMedium)),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.Padding(0, theme.Space2),
+	)
+}
+
+func buildStatusDot(size float32, bg func() s.Color) {
+	ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(size/2),
+		s.Background(bg), s.NoShrink(true),
+	)
+}
+
+func buildStatBigNumber(text string, ink func() s.Color) {
+	ui.Text(text).Style(
+		s.Font("monospace"), s.FontFeatures("tnum"),
+		s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)),
+		s.TextColor(ink), s.SingleLine(true),
+	)
+}
+
 func buildWorkspaceIndexSection(st *IndexState, host IndexHost, wsRoot, wsName string, lbl Labels, ic Icons) {
 	r := theme.Reader()
 	ui.Column().Key("index-ws-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Text(lbl.IndexSectionTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Padding(0, theme.Space2))
+		buildSectionTitle(r, lbl.IndexSectionTitle)
 		ui.Column().Key("index-stats-card").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -113,7 +137,10 @@ func buildWorkspaceIndexSection(st *IndexState, host IndexHost, wsRoot, wsName s
 
 func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName string, lbl Labels, ic Icons) {
 	r := theme.Reader()
-	ui.Row().Key("index-ws-toolbar").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Wrap(true)).Children(func() {
+	ui.Row().Key("index-ws-toolbar").Style(
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
+		s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Wrap(true),
+	).Children(func() {
 		if len(host.Projects) > 1 {
 			form.Select(form.SelectSpec{
 				Key: "index-ws-select", Label: lbl.WorkspaceLabel, Value: wsName, Width: 240,
@@ -124,8 +151,18 @@ func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName stri
 		} else {
 			ui.Row().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				ui.Icon(ic.Folder).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
-				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
-				ui.Text(wsRoot).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				ui.Text(wsName).Style(
+					s.FontSize(theme.FontControl),
+					s.FontWeight(s.Weight(theme.WeightMedium)),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.SingleLine(true), s.NoShrink(true),
+				)
+				ui.Text(wsRoot).Style(
+					s.Font("monospace"),
+					s.FontSize(theme.FontLabel),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+				)
 			})
 		}
 
@@ -166,17 +203,22 @@ func buildStatsStrip(st *IndexState, lbl Labels) {
 		pct = min(100, int(math.Round(float64(st.Stats.SymbolCount)*100/float64(symbols.MaxSymbols))))
 	}
 
-	ui.Row().Key("index-stats-strip").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.GapX(theme.Space16), s.GapY(theme.Space10), s.Wrap(true), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Key("index-stats-strip").Style(
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
+		s.GapX(theme.Space16), s.GapY(theme.Space10), s.Wrap(true),
+		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		s.BorderWidth(1, 0, 0, 0),
+	).Children(func() {
 		ui.Column().Key("index-stat-files").Style(s.Grow(1), s.Basis(130), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(lbl.StatFilesLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
-			ui.Text(formatGroupedInt(st.Stats.FileCount)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink), s.SingleLine(true))
+			buildStatBigNumber(formatGroupedInt(st.Stats.FileCount), ink)
 			ui.Text(lbl.SkippedSummary(st.Stats.SkippedLarge, st.Stats.SkippedBinary)).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
 		ui.Column().Key("index-stat-symbols").Style(s.Grow(1), s.Basis(150), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(lbl.StatSymbolsLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 			ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(formatGroupedInt(st.Stats.SymbolCount)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(17), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink), s.SingleLine(true))
+				buildStatBigNumber(formatGroupedInt(st.Stats.SymbolCount), ink)
 				ui.Text("/ "+formatGroupedInt(symbols.MaxSymbols)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 			})
 			ui.Text(lbl.CapacitySummary(pct)).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
@@ -185,7 +227,7 @@ func buildStatsStrip(st *IndexState, lbl Labels) {
 		ui.Column().Key("index-stat-cache").Style(s.Grow(1), s.Basis(120), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(lbl.StatCacheLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 			ui.Row().Style(s.Height(22), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(cacheDotFn), s.NoShrink(true))
+				buildStatusDot(6, cacheDotFn)
 				ui.Text(cacheText).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink), s.SingleLine(true))
 			})
 			ui.Text(cacheSub).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
@@ -239,9 +281,12 @@ func buildLanguageCoverage(st *IndexState, lbl Labels) {
 				langKey := item.Lang
 				pct := float64(item.Count) * 100 / float64(total)
 				ui.Row().Key("index-lang-"+langKey).Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return indexLanguageColor(langKey, cur) })), s.NoShrink(true))
+					buildStatusDot(6, theme.ColorOf(r, func(cur theme.Palette) s.Color { return indexLanguageColor(langKey, cur) }))
 					ui.Text(indexLanguageLabel(langKey)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
-					ui.Textf("%s (%.1f%%)", formatGroupedInt(item.Count), pct).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
+					ui.Textf("%s (%.1f%%)", formatGroupedInt(item.Count), pct).Style(
+						s.Font("monospace"), s.FontFeatures("tnum"),
+						s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true),
+					)
 				})
 			}
 		})
@@ -267,7 +312,12 @@ func buildEmbeddedSearchFooter(st *IndexState, host IndexHost, wsRoot string, lb
 			s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.Gap(theme.Space6), s.Align(s.Center), s.BorderWidth(1),
 			s.Dynamic(func() s.Attr {
 				cur := r.Get()
-				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(fieldBorder(cur, inputFocused.Get(), boxHovered.Get())), theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating))
+				return s.Of(
+					s.Radius(cur.RBtn),
+					s.Background(cur.Input),
+					s.BorderColor(fieldBorder(cur, inputFocused.Get(), boxHovered.Get())),
+					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				)
 			}),
 		).OnHover(func(in bool) { boxHovered.Set(in) })
 		box.Children(func() {
@@ -298,7 +348,10 @@ func buildEmbeddedSearchFooter(st *IndexState, host IndexHost, wsRoot string, lb
 			ui.Show(func() bool { return st.querySig.Get() != "" }, func() {
 				action.IconButton(action.IconSpec{
 					Key: "index-search-clear", Icon: ic.Close, Label: "清空试搜词", Size: 18, IconSize: 11,
-					OnClick: func() { st.setQuery(""); _ = RunInteractiveSearch(st, host, wsRoot) },
+					OnClick: func() {
+						st.setQuery("")
+						_ = RunInteractiveSearch(st, host, wsRoot)
+					},
 				})
 			})
 			ui.Show(func() bool {
@@ -368,9 +421,17 @@ func buildSearchResultsList(res symbols.SearchResult, host IndexHost, wsRoot str
 				row.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						display.Badge(display.BadgeSpec{Text: string(sym.Kind), Tone: kindBadgeTone(sym.Kind)})
-						ui.Text(symTitle).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(40))
+						ui.Text(symTitle).Style(
+							s.Font("monospace"), s.FontSize(theme.FontSmall),
+							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink),
+							s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(40),
+						)
 						ui.Spacer()
-						ui.Text(loc).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+						ui.Text(loc).Style(
+							s.Font("monospace"), s.FontFeatures("tnum"),
+							s.FontSize(theme.FontLabel), s.TextColor(inkMuted),
+							s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+						)
 					})
 				})
 			}

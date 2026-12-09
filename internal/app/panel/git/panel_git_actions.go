@@ -158,8 +158,14 @@ func (a *view) loadGitDiffCacheEntry(st *state.GitPanelState, key, displayPath s
 			}
 			entry.Binary, entry.SizeBytes, entry.IsDir = detail.Binary, detail.SizeBytes, detail.IsDir
 			entry.IsImage, entry.ImageTooLarge = detail.IsImage, imgTooLarge
-			entry.OldImage, entry.OldImgW, entry.OldImgH, entry.OldSizeBytes = oldBmp, oldW, oldH, oldSz
-			entry.NewImage, entry.NewImgW, entry.NewImgH, entry.NewSizeBytes = newBmp, newW, newH, newSz
+			entry.OldImage = oldBmp
+			entry.OldImgW = oldW
+			entry.OldImgH = oldH
+			entry.OldSizeBytes = oldSz
+			entry.NewImage = newBmp
+			entry.NewImgW = newW
+			entry.NewImgH = newH
+			entry.NewSizeBytes = newSz
 			entry.OldText, entry.NewText = detail.OldText, detail.NewText
 			entry.OldEmpty, entry.NewEmpty = detail.OldText == "", detail.NewText == ""
 			entry.DiffState, entry.Fit = ds, fit

@@ -335,8 +335,15 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 								ui.Row().Key(fmt.Sprintf("%s-cm-%d", keyPrefix, cIdx)).Style(
 									s.Width(s.Fill), s.Padding(7, 4), s.Gap(7), s.Align(s.Start),
 								).Children(func() {
-									ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Margin(1, 0, 0, 0), s.Background(rc.accentDim), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-										ui.Text(fmt.Sprintf("%d", cIdx+1)).Style(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(rc.accent), s.SingleLine(true))
+									ui.Box().Style(
+										s.Width(18), s.Height(18), s.Radius(9),
+										s.Margin(1, 0, 0, 0), s.Background(rc.accentDim),
+										s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+									).Children(func() {
+										ui.Text(fmt.Sprintf("%d", cIdx+1)).Style(
+											s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold),
+											s.FontFeatures("tnum"), s.TextColor(rc.accent), s.SingleLine(true),
+										)
 									})
 									ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.ink), s.Grow(1), s.MinWidth(0))
 									if !sn.reviewing {

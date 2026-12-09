@@ -253,7 +253,10 @@ func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderMode
 				).Children(func() {
 					kit.BuildModelBrandIcon(brand, 13)
 				})
-				ui.Text(mod.ModelID).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(mod.ModelID).Style(
+					s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
+					s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				)
 				if alias != "" {
 					ui.Text(alias).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				}

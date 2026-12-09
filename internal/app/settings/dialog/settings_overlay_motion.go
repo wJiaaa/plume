@@ -313,7 +313,12 @@ func archivedSessionsSignature(sessions []session.Summary, projects []project.Pr
 		if !sess.Archived {
 			continue
 		}
-		h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, sess.ID), sess.Title), sess.ProjectID), sess.Pinned), uint64(sess.MessageCount)), uint64(sess.UpdatedAt))
+		h = kit.FnvMixString(h, sess.ID)
+		h = kit.FnvMixString(h, sess.Title)
+		h = kit.FnvMixString(h, sess.ProjectID)
+		h = kit.FnvMixBool(h, sess.Pinned)
+		h = kit.FnvMixUint64(h, uint64(sess.MessageCount))
+		h = kit.FnvMixUint64(h, uint64(sess.UpdatedAt))
 	}
 	return h
 }

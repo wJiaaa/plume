@@ -366,7 +366,10 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 	op := gitutil.Push
 	switch action {
 	case envview.GitActionPull:
-		progress, doneLabel, opLabel, op = locales.EnvGitPulling(), locales.EnvGitPulled(), locales.GitPull(), gitutil.Pull
+		progress = locales.EnvGitPulling()
+		doneLabel = locales.EnvGitPulled()
+		opLabel = locales.GitPull()
+		op = gitutil.Pull
 	case envview.GitActionPublish:
 		progress, doneLabel, opLabel = locales.EnvGitPublishing(), locales.EnvGitPublished(), locales.GitPublishBranch()
 	}

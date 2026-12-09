@@ -245,7 +245,10 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 								)
 							}),
 						)
-					isOpen := func() bool { _ = panelRev.Get(); return n.Open }
+					isOpen := func() bool {
+						_ = panelRev.Get()
+						return n.Open
+					}
 					if n.IsDir {
 						row.Expanded(isOpen)
 					}

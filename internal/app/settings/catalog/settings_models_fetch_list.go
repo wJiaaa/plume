@@ -30,7 +30,12 @@ func buildFetchAddRow(name string, onAdd func(), m locales.Messages) {
 	).Label(m.FetchModelsAddTyped() + " " + name)
 	row.Children(func() {
 		ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-		ui.Text(name).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.MinWidth(0))
+		ui.Text(name).Style(
+			s.Font("monospace"),
+			s.FontSize(theme.FontControl),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.SingleLine(true), s.MinWidth(0),
+		)
 		ui.Spacer()
 		ui.Text(m.FetchModelsAddTyped()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 		ui.Box().Style(s.Padding(0, theme.Space4), s.BorderWidth(1), s.NoShrink(true), theme.StyleOf(r, func(cur theme.Palette) s.Attr {

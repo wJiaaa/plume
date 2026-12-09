@@ -228,13 +228,17 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 		// 4. 预览地址输入（FocusBind）
 		ui.Column().Key("scripts-ed-preview-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(lbl.PreviewURLLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			buildFocusBindInput(r, fieldBoxAttr, "scripts-ed-preview", es.preview, &ed.PreviewURL, &ed.PreviewHandle, es.focus, "preview", lbl.PreviewURLLabel, lbl.PreviewURLHolder, true, ed, func() {
-				clearErr()
-				if strings.TrimSpace(es.preview.Peek()) == "" {
-					ed.AutoOpenPreview = false
-					es.autoOpen.Set(false)
-				}
-			})
+			buildFocusBindInput(
+				r, fieldBoxAttr, "scripts-ed-preview", es.preview,
+				&ed.PreviewURL, &ed.PreviewHandle, es.focus, "preview",
+				lbl.PreviewURLLabel, lbl.PreviewURLHolder, true, ed, func() {
+					clearErr()
+					if strings.TrimSpace(es.preview.Peek()) == "" {
+						ed.AutoOpenPreview = false
+						es.autoOpen.Set(false)
+					}
+				},
+			)
 			ui.Text(lbl.PreviewURLHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 		})
 

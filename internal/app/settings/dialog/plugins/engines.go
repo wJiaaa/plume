@@ -27,7 +27,13 @@ type engineEntrySnap struct {
 	hasRefresh   bool
 }
 
-func findPluginEngine(host Host, m locales.Messages, pluginID, agentID string, fallbackItem stateplugins.PluginOverview, fallbackEng stateplugins.PluginEngineOverview) (stateplugins.PluginOverview, stateplugins.PluginEngineOverview) {
+func findPluginEngine(
+	host Host,
+	m locales.Messages,
+	pluginID, agentID string,
+	fallbackItem stateplugins.PluginOverview,
+	fallbackEng stateplugins.PluginEngineOverview,
+) (stateplugins.PluginOverview, stateplugins.PluginEngineOverview) {
 	if cur, ok := findPluginByID(catalogOf(host, m), pluginID); ok {
 		for _, e := range cur.Engines {
 			if e.AgentID == agentID {

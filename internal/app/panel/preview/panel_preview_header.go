@@ -180,7 +180,10 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 			)
 		})
 
-		ui.Show(func() bool { snap := hdrMemo.Get(); return snap.mode == state.PreviewMarkdown || snap.hasPluginDoc }, func() {
+		ui.Show(func() bool {
+			snap := hdrMemo.Get()
+			return snap.mode == state.PreviewMarkdown || snap.hasPluginDoc
+		}, func() {
 			mdTip := func() string {
 				if hdrMemo.Get().showSource {
 					return locales.PreviewMarkdownToggleTooltip(locales.PreviewMarkdownRendered())
@@ -200,7 +203,14 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 					if hdrMemo.Get().showSource {
 						bg, fg = cur.CardHover, cur.Ink
 					}
-					return s.Of(s.Radius(cur.RSM), s.Background(bg), s.TextColor(fg), s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)), s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+					return s.Of(
+						s.Radius(cur.RSM),
+						s.Background(bg),
+						s.TextColor(fg),
+						s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+						s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+						theme.HoverAttr(cur.Animating),
+					)
 				}),
 			).Label(mdLabel).Tooltip(mdTip)
 			btn.Children(func() {
@@ -340,7 +350,10 @@ func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.Previe
 				ClearKey: fmt.Sprintf("prev-tree-sclr-%d", tab.Id), Query: querySig, Ref: &treeSt.SearchInputHandle,
 				PlaceholderFunc: locales.FilesFilterPlaceholder, ClearLabelFunc: locales.FilesFilterClear,
 				FontSize: 12.5, AutoFocus: true, OnEscape: closeTree,
-				OnChange: func(v string) { treeSt.Query = v; a.Signals.Notify(kit.DomainPanel) },
+				OnChange: func(v string) {
+					treeSt.Query = v
+					a.Signals.Notify(kit.DomainPanel)
+				},
 				OnClear: func() {
 					treeSt.Query = ""
 					kit.EnsureScroll(&treeSt.SearchScroll).ScrollTo(0, 0)

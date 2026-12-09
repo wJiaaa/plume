@@ -197,13 +197,19 @@ func (a *view) buildBackdropFitAndStrength(pal ui.Reader[theme.Palette], msgsFn 
 			for i, val := range background.StrengthPresets {
 				idx, preset := i, val
 				label := fmt.Sprintf("%d%%", int(preset*100+0.5))
-				a.buildBackdropOptionPill(fmt.Sprintf("skin-bg-str-%d", idx), func() string { return label }, func() bool { return snapMemo.Get().strengthIdx == idx }, pal, func() {
-					cfg := a.ensureGlobalBackgroundPrefs()
-					cfg.Strength = preset
-					a.SavePreferences()
-					a.notifyPopout()
-					a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
-				})
+				a.buildBackdropOptionPill(
+					fmt.Sprintf("skin-bg-str-%d", idx),
+					func() string { return label },
+					func() bool { return snapMemo.Get().strengthIdx == idx },
+					pal,
+					func() {
+						cfg := a.ensureGlobalBackgroundPrefs()
+						cfg.Strength = preset
+						a.SavePreferences()
+						a.notifyPopout()
+						a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
+					},
+				)
 			}
 		})
 	})
@@ -217,13 +223,19 @@ func (a *view) buildBackdropEffectChips(pal ui.Reader[theme.Palette], msgsFn fun
 		ui.Row().Key("skin-bg-effect-pills").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 			for _, eff := range background.AllEffects {
 				target := eff
-				a.buildBackdropOptionPill("skin-bg-eff-"+string(target), func() string { return backdropEffectLabel(msgsFn(), target) }, func() bool { return snapMemo.Get().effect == target }, pal, func() {
-					cfg := a.ensureGlobalBackgroundPrefs()
-					cfg.Effect = string(target)
-					a.SavePreferences()
-					a.notifyPopout()
-					a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
-				})
+				a.buildBackdropOptionPill(
+					"skin-bg-eff-"+string(target),
+					func() string { return backdropEffectLabel(msgsFn(), target) },
+					func() bool { return snapMemo.Get().effect == target },
+					pal,
+					func() {
+						cfg := a.ensureGlobalBackgroundPrefs()
+						cfg.Effect = string(target)
+						a.SavePreferences()
+						a.notifyPopout()
+						a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays)
+					},
+				)
 			}
 		})
 	})

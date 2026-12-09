@@ -243,7 +243,11 @@ func buildBrowserFallbackRow(
 			).Children(func() {
 				action.AnimatedIconGroup(keyPrefix+"panel-start-fallback-ic", icon, 15, s.Color{})
 			})
-			ui.Text(text).Style(s.FontSize(theme.FontBody), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(text).Style(
+				s.FontSize(theme.FontBody),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			)
 			ui.Icon(icons.ExternalLink).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		})
 	})

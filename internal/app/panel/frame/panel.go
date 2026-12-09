@@ -260,7 +260,11 @@ func (a *view) finishPanelDrag() {
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
-func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
+func (a *view) buildPanelResizer(
+	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32,
+	widthSig *ui.Signal[float32],
+	activeSig *ui.Signal[bool],
+) ui.Element {
 	c := currentUIContext()
 	liveWinW := func() float32 {
 		if c != nil {

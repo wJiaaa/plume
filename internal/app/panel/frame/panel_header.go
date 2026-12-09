@@ -53,7 +53,11 @@ func (a *view) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 	}
 	metricsMemo := ui.NewMemo(func() panelTopRowMetrics {
 		_ = a.Signals.Watch(kit.DomainPanel)
-		pw, pp, mp, lp, rp := readF(live.PanelW), readF(live.PanelProgress), readF(live.MaxProgress), readF(live.LeftPad), readF(live.RightPad)
+		pw := readF(live.PanelW)
+		pp := readF(live.PanelProgress)
+		mp := readF(live.MaxProgress)
+		lp := readF(live.LeftPad)
+		rp := readF(live.RightPad)
 		fullyMax := mp >= 1 && pp >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
 		fullInnerW := kit.SplitShellWidth(max(float32(0), pw-1), 1)
 		innerW := kit.SplitShellWidth(max(float32(0), pw-1), pp)
@@ -93,7 +97,10 @@ func (a *view) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 			).Children(func() {
 				ui.Row().Key("panel-top-inner").Style(
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
-					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
+					s.Padding(func() s.Edges {
+						m := metricsMemo.Get()
+						return s.Pad(0, m.rightPad, 0, m.leftPad)
+					}),
 				).Children(func() {
 					a.buildPanelHeaderControls(mode.compact, false, func() bool { return false })
 				})

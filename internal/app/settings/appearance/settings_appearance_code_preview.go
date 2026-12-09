@@ -83,8 +83,15 @@ func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, dark
 
 		// 浅色与深色双卡代码语法 + 增删底色预览；窄宽容器下自动上下堆叠。
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10), s.Align(s.Stretch)).Children(func() {
-			buildCodePreviewCard("preview-light", m.SettingsCodePreviewLight(), codetheme.Label(m, lightSpec), m.SettingsCodePreviewComment(), lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx)
-			buildCodePreviewCard("preview-dark", m.SettingsCodePreviewDark(), codetheme.Label(m, darkSpec), m.SettingsCodePreviewComment(), darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx)
+			commentLine := m.SettingsCodePreviewComment()
+			buildCodePreviewCard(
+				"preview-light", m.SettingsCodePreviewLight(), codetheme.Label(m, lightSpec),
+				commentLine, lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx,
+			)
+			buildCodePreviewCard(
+				"preview-dark", m.SettingsCodePreviewDark(), codetheme.Label(m, darkSpec),
+				commentLine, darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx,
+			)
 		})
 	})
 }

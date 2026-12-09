@@ -274,7 +274,12 @@ func extractPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOption
 	return nil
 }
 
-func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, ownerSessionID string, popout bool, windowID string, newWebView func(mygo.WebViewOptions) *mygo.WebView) {
+func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (
+	sessionID, ownerSessionID string,
+	popout bool,
+	windowID string,
+	newWebView func(mygo.WebViewOptions) *mygo.WebView,
+) {
 	var matchedPW *state.PanelPopoutWindow
 	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab == tab {

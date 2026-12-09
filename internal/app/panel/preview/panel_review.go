@@ -77,7 +77,10 @@ func (a *view) buildReviewPane(tab *state.PanelTab) {
 	c, pal := ui.Current(), theme.Reader()
 	host := ui.Column().Key(fmt.Sprintf("review-host-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	hostSize := host.Size()
-	canSplitMemo := ui.NewMemo(func() bool { w := hostSize.Get().Width; return w == 0 || w >= diffstream.SplitMinWidth })
+	canSplitMemo := ui.NewMemo(func() bool {
+		w := hostSize.Get().Width
+		return w == 0 || w >= diffstream.SplitMinWidth
+	})
 	ctxMenu, panelRev := ui.NewSignal[*reviewCtxMenuState](nil), a.Signals.Signal(kit.DomainPanel)
 
 	structKeyMemo := ui.NewMemo(func() reviewStructKey {
@@ -165,7 +168,11 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 				}
 				a.Signals.Notify(kit.DomainPanel)
 			},
-			OnSplitChange: func(split bool) { a.Prefs.DiffSplit = split; a.SavePreferences(); a.Signals.Notify(kit.DomainPanel) },
+			OnSplitChange: func(split bool) {
+				a.Prefs.DiffSplit = split
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainPanel)
+			},
 			OnWrapToggle: func() {
 				a.Prefs.DiffWrap = state.BoolPtr(!a.Prefs.DiffWrapEnabled())
 				a.SavePreferences()
@@ -192,18 +199,28 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 			}),
 		).Children(func() {
 			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
-			ui.Text(strings.Join(st.Summary.Warnings, "；")).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
+			ui.Text(strings.Join(st.Summary.Warnings, "；")).Style(
+				s.FontSize(12),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.Grow(1), s.MinWidth(0),
+			)
 		})
 	}
 
-	undoingMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.Undoing })
+	undoingMemo := ui.NewMemo(func() bool {
+		_ = panelRev.Get()
+		return st.Undoing
+	})
 	layout.NativeScroll(fmt.Sprintf("review-scroll-%d", tabID), st.ScrollState(), layout.NativeScrollOptions{
 		TopInset: 4, BottomInset: 4,
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 16, 0)).Children(func() {
 			for idx, item := range files {
 				f, rowKey := item, fmt.Sprintf("review-file-%d-%d", tabID, idx)
-				openMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.OpenFiles[f.Path] })
+				openMemo := ui.NewMemo(func() bool {
+					_ = panelRev.Get()
+					return st.OpenFiles[f.Path]
+				})
 				ui.Column().Key(rowKey + "-sec").Style(s.Width(s.Fill)).Children(func() {
 					ui.Box().Key(rowKey+"-stick").Style(
 						s.Width(s.Fill), s.NoShrink(true), s.When(openMemo.Get, s.Position(s.Sticky), s.Top(0), s.ZIndex(10)),
@@ -215,8 +232,11 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 								Key: rowKey, Path: f.DisplayPath, Icon: icons.FileCode, IconColor: curP.InkMuted,
 								Added: f.Added, Removed: f.Removed, StatusBadge: badge, StatusColor: badgeCol,
 								Deleted: f.IsDeleted, Open: hk.open, ShowDir: true, CopyTip: m.GitDiffCopyPath(), CopiedTip: m.GitDiffCopiedPath(),
-								OnToggle: func() { st.OpenFiles[f.Path] = !st.OpenFiles[f.Path]; a.Signals.Notify(kit.DomainPanel) },
-								OnCopy:   func(rel string) { ui.Current().WriteClipboard(rel) },
+								OnToggle: func() {
+									st.OpenFiles[f.Path] = !st.OpenFiles[f.Path]
+									a.Signals.Notify(kit.DomainPanel)
+								},
+								OnCopy: func(rel string) { ui.Current().WriteClipboard(rel) },
 								OnRightClick: func(x, y float32) {
 									ctxMenu.Set(&reviewCtxMenuState{
 										Point: ui.Point{X: x, Y: y}, Path: f.Path, DisplayPath: f.DisplayPath,
@@ -268,31 +288,42 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(ui.Current().Locale, func(loc string) {
 				m := locales.In(loc)
+				addItem := func(key string, icon *ui.SVG, title string, run func()) {
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+						Key:   key,
+						Icon:  icon,
+						Title: title,
+						OnClick: func() {
+							closeMenu()
+							run()
+						},
+					})
+				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					if !menu.IsDeleted {
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-open", Icon: icons.ExternalLink, Title: m.MdContextOpenInFiles(), OnClick: func() { closeMenu(); a.openFilePreview(menu.Path) }})
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-							Key: "rctx-default", Icon: icons.FileCode, Title: m.PreviewOpenDefault(),
-							OnClick: func() {
-								closeMenu()
-								if err := mygo.Shell.OpenPath(menu.Path); err != nil {
-									a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-								}
-							},
+						addItem("rctx-open", icons.ExternalLink, m.MdContextOpenInFiles(), func() {
+							a.openFilePreview(menu.Path)
 						})
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-reveal", Icon: icons.FolderOpen, Title: m.SettingsRevealInFinder(), OnClick: func() { closeMenu(); mygo.Shell.ShowItemInFolder(menu.Path) }})
+						addItem("rctx-default", icons.FileCode, m.PreviewOpenDefault(), func() {
+							if err := mygo.Shell.OpenPath(menu.Path); err != nil {
+								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+							}
+						})
+						addItem("rctx-reveal", icons.FolderOpen, m.SettingsRevealInFinder(), func() {
+							mygo.Shell.ShowItemInFolder(menu.Path)
+						})
 						kit.PopoverMenuSeparator()
 					}
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-copy-rel", Icon: icons.Copy, Title: m.MdContextCopyRelPath(), OnClick: func() { closeMenu(); ui.Current().WriteClipboard(menu.DisplayPath) }})
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{Key: "rctx-copy-abs", Icon: icons.Copy, Title: m.MdContextCopyAbsPath(), OnClick: func() { closeMenu(); ui.Current().WriteClipboard(menu.Path) }})
+					addItem("rctx-copy-rel", icons.Copy, m.MdContextCopyRelPath(), func() {
+						ui.Current().WriteClipboard(menu.DisplayPath)
+					})
+					addItem("rctx-copy-abs", icons.Copy, m.MdContextCopyAbsPath(), func() {
+						ui.Current().WriteClipboard(menu.Path)
+					})
 					if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
 						kit.PopoverMenuSeparator()
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-							Key: "rctx-undo", Icon: icons.Undo, Title: m.DeliveryUndoButton(),
-							OnClick: func() {
-								closeMenu()
-								a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
-							},
+						addItem("rctx-undo", icons.Undo, m.DeliveryUndoButton(), func() {
+							a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
 						})
 					}
 				})
@@ -362,7 +393,11 @@ func (a *view) buildReviewDiffBody(tabID int, st *statewf.ReviewPanelState, f fi
 	applyDS(pal.Peek(), canSplitMemo.Peek())
 	mountedDS := kit.AcquireDiffState(fmt.Sprintf("win-%p-review-%d-%s", c, tabID, f.Path), ds)
 	panelRev, settingsRev, firstSync := a.Signals.Signal(kit.DomainPanel), a.Signals.Signal(kit.DomainSettings), true
-	ui.Watch(func() uint64 { _ = pal.Get(); _ = canSplitMemo.Get(); return panelRev.Get() ^ (settingsRev.Get() << 1) }, func(_, _ uint64) {
+	ui.Watch(func() uint64 {
+		_ = pal.Get()
+		_ = canSplitMemo.Get()
+		return panelRev.Get() ^ (settingsRev.Get() << 1)
+	}, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return

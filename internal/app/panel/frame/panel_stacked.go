@@ -336,7 +336,14 @@ func BuildSingleStackedLayout(a *state.App, h *Host, stageH, panelProgress float
 }
 
 // BuildFrozenStageSlot 为主舞台或 macOS 顶行包一层稳定键控槽位：全屏展开/折叠途中定宽裁剪并柔和淡隐，全程零重挂 content。
-func BuildFrozenStageSlot(clipKey, innerKey string, baseW func() float32, freeze, clipCond func() bool, maxProgress func() float32, veilColor func() (s.Color, bool), content func()) {
+func BuildFrozenStageSlot(
+	clipKey, innerKey string,
+	baseW func() float32,
+	freeze, clipCond func() bool,
+	maxProgress func() float32,
+	veilColor func() (s.Color, bool),
+	content func(),
+) {
 	clip := ui.Row().Key(clipKey).Style(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
 		s.When(clipCond, s.Overflow(s.Clip)),

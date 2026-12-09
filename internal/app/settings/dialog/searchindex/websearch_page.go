@@ -94,7 +94,7 @@ func BuildWebSearchPage(st *WebSearchState, host WebSearchHost) {
 func buildWebSearchSection(key, title string, rows func()) {
 	r := theme.Reader()
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Padding(0, theme.Space2))
+		buildSectionTitle(r, title)
 		ui.Column().Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -136,7 +136,10 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 			ui.Show(func() bool { return st.expandedSig.Get() != keyID }, func() {
 				action.Button(action.ButtonSpec{
 					Key: "websearch-fill-missing-key", Label: lbl.FillKeyAction, Tone: action.TonePrimary, Size: action.SizeSM,
-					OnClick: func() { st.setExpanded(keyID); st.setFocus("key-" + string(keyID)) },
+					OnClick: func() {
+						st.setExpanded(keyID)
+						st.setFocus("key-" + string(keyID))
+					},
 				})
 			})
 			action.Button(action.ButtonSpec{
@@ -164,9 +167,18 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Wrap(true), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space4)).Children(func() {
-			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })), s.NoShrink(true))
-			ui.Text(lbl.ActiveProviderLabel).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
-			ui.Text(activeName).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true))
+			buildStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
+			ui.Text(lbl.ActiveProviderLabel).Style(
+				s.FontSize(theme.FontCaption),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.SingleLine(true),
+			)
+			ui.Text(activeName).Style(
+				s.FontSize(theme.FontBody),
+				s.FontWeight(s.Weight(theme.WeightMedium)),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.SingleLine(true),
+			)
 			display.Badge(display.BadgeSpec{Text: modeTag, Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
 		})
 		if !routing.isAuto {
@@ -191,7 +203,11 @@ func buildWarningNotice(key string, icon *ui.SVG, title, detail string, actions 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space8)).Children(func() {
 			ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.Margin(2, 0, 0, 0), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Text(title).Style(
+					s.FontSize(theme.FontSmall),
+					s.FontWeight(s.Weight(theme.WeightMedium)),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
 				if detail != "" {
 					ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				}
@@ -206,18 +222,26 @@ func buildWarningNotice(key string, icon *ui.SVG, title, detail string, actions 
 func buildRadioCircle(selected, autoActive bool, hovered *ui.Signal[bool], ic Icons) {
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	radioBase := s.Of(
+		s.Width(18), s.Height(18), s.Radius(9),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	)
 	switch {
 	case selected:
-		ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(accent)).Children(func() {
+		ui.Box().Style(radioBase, s.Background(accent)).Children(func() {
 			ui.Icon(ic.CheckBold).Style(s.Width(10), s.Height(10), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.OnAccent })))
 		})
 	case autoActive:
-		ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1.5), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent.Alpha(0.65) }))).Children(func() {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(accent))
+		ui.Box().Style(
+			radioBase,
+			s.BorderWidth(1.5),
+			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent.Alpha(0.65) })),
+		).Children(func() {
+			buildStatusDot(6, accent)
 		})
 	default:
 		ui.Box().Style(
-			s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1.5),
+			radioBase, s.BorderWidth(1.5),
 			s.BorderColor(func() s.Color {
 				cur := r.Get()
 				if hovered.Get() {
@@ -253,7 +277,10 @@ func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs p
 			})
 		}
 
-		btnLabel, accessLabel, tone, icon := lbl.ConfigureKeyAction, lbl.ConfigureKeyNamed(name), action.ToneOutline, ic.ChevronDown
+		btnLabel := lbl.ConfigureKeyAction
+		accessLabel := lbl.ConfigureKeyNamed(name)
+		tone := action.ToneOutline
+		icon := ic.ChevronDown
 		if rs.hasKey {
 			btnLabel, accessLabel, tone = lbl.ManageKeyAction, lbl.ManageKeyNamed(name), action.ToneGhost
 		}

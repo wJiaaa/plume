@@ -288,7 +288,10 @@ func buildPluginsRow(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	pluginsOpen := ui.NewMemo(func() bool { _ = rev.Get(); return st.PluginsMenuOpen })
+	pluginsOpen := ui.NewMemo(func() bool {
+		_ = rev.Get()
+		return st.PluginsMenuOpen
+	})
 	entryLabelFn := func() string { return lblFn().PluginsEntry }
 
 	row := ui.ButtonBase().Key(keyPrefix+"panel-start-plugins-btn").Group().

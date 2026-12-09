@@ -40,7 +40,11 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 		)
 		a.buildThinkingEffortRow(thinkingLabels, m)
 		a.buildBoolSettingRow("set-show-thinking", m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(),
-			func() bool { return a.Prefs.ShowThinking }, func(on bool) { a.Prefs.ShowThinking = on; a.SavePreferences(); a.Signals.Notify(kit.DomainSettings) },
+			func() bool { return a.Prefs.ShowThinking }, func(on bool) {
+				a.Prefs.ShowThinking = on
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainSettings)
+			},
 		)
 		kit.SettingsRow(m.SettingsDefaultPermissionTitle(), m.SettingsDefaultPermissionDetail(), func() {
 			ui.Text(m.SettingsDefaultPermissionAlwaysOn()).Style(s.FontSize(12.5), s.TextColor(inkFaint))

@@ -144,7 +144,12 @@ func buildDetailCodeBlock(key, title, text string, host TraceHost, lbl Labels, _
 				return s.Of(s.Radius(cur.RSM), s.Background(cur.CodeBg), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			ui.Text(text).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.CodeFg })))
+			ui.Text(text).Style(
+				s.Font("monospace"),
+				s.FontSize(theme.FontLabel),
+				s.LineHeight(1.45),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.CodeFg })),
+			)
 		})
 	})
 }

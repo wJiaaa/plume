@@ -110,7 +110,13 @@ func BuildPanelAddMenu(a *state.App, h *Host) {
 }
 
 // BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区。
-func BuildPanelResizer(a *state.App, h *Host, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
+func BuildPanelResizer(
+	a *state.App,
+	h *Host,
+	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32,
+	widthSig *ui.Signal[float32],
+	activeSig *ui.Signal[bool],
+) ui.Element {
 	return (&view{App: a, host: h.orEmpty()}).buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset, widthSig, activeSig)
 }
 

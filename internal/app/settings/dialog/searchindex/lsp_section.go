@@ -215,7 +215,11 @@ func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn 
 						return style.Of(style.Radius(cur.RSM), style.Background(chipBg))
 					}),
 				).Children(func() {
-					ui.Text(meta.Abbr).Style(style.Font("monospace"), style.FontSize(theme.FontMicro), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(langColFn), style.SingleLine(true))
+					ui.Text(meta.Abbr).Style(
+						style.Font("monospace"), style.FontSize(theme.FontMicro),
+						style.FontWeight(style.Weight(theme.WeightSemibold)),
+						style.TextColor(langColFn), style.SingleLine(true),
+					)
 				})
 
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space2)).Children(func() {
@@ -232,7 +236,10 @@ func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn 
 							})
 						}
 						if item.Found && item.RunningPID > 0 {
-							ui.Text(lbl.LSPRunningBadge(item.RunningPID)).Style(style.Font("monospace"), style.FontFeatures("tnum"), style.FontSize(theme.FontMicro), style.TextColor(inkFaint), style.SingleLine(true))
+							ui.Text(lbl.LSPRunningBadge(item.RunningPID)).Style(
+								style.Font("monospace"), style.FontFeatures("tnum"),
+								style.FontSize(theme.FontMicro), style.TextColor(inkFaint), style.SingleLine(true),
+							)
 						}
 					})
 
@@ -359,7 +366,11 @@ func buildLSPCommandLine(st *IndexState, host IndexHost, lang corelsp.Language, 
 				ui.Text(cmd.Tag).Style(style.FontSize(theme.FontMicro), style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })), style.SingleLine(true))
 			})
 		}
-		ui.Text(cmd.Command).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0)).Tooltip(cmd.Command)
+		ui.Text(cmd.Command).Style(
+			style.Font("monospace"), style.FontSize(theme.FontLabel),
+			style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })),
+			style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
+		).Tooltip(cmd.Command)
 		ui.DynamicOn(copiedMemo.Get, func(copied bool) {
 			btnLabel, btnIcon := lbl.CopyAction, ic.Copy
 			if copied {

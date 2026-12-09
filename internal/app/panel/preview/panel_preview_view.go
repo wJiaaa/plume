@@ -360,7 +360,11 @@ func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelS
 				return locales.PreviewLargeTextTailNote(totalStr, shownStr)
 			}
 			return locales.PreviewLargeTextHeadNote(totalStr, shownStr)
-		}).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		}).Style(
+			s.FontSize(11.5),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		)
 		kit.ActionButton(kit.ActionButtonSpec{
 			Key: fmt.Sprintf("prev-large-slice-%d", tab.Id), Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
 			LabelFunc: func() string {

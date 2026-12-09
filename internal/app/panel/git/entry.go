@@ -26,15 +26,19 @@ import (
 
 // Host 定义 Git 面板与环境卡片提交弹窗所需的最小跨大域回调契约。
 type Host struct {
-	CreateAndSwitchGitBranch           func(cwd, target string)
-	CreateTurnModel                    func(model state.ComposerModel) agent.Model
-	LoadBranchesFor                    func(cwd string)
-	NotifyPopoutWindows                func()
-	OpenFilePreview                    func(filePath string)
-	PlumeEditorTheme                   func(p theme.Palette, bg s.Color) *editor.Theme
-	RefreshGitStatusFor                func(cwd string, force bool)
-	ResolveComposerModelPricing        func(model state.ComposerModel) *llm.ModelPricing
-	RunOneshotText                     func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
+	CreateAndSwitchGitBranch    func(cwd, target string)
+	CreateTurnModel             func(model state.ComposerModel) agent.Model
+	LoadBranchesFor             func(cwd string)
+	NotifyPopoutWindows         func()
+	OpenFilePreview             func(filePath string)
+	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme
+	RefreshGitStatusFor         func(cwd string, force bool)
+	ResolveComposerModelPricing func(model state.ComposerModel) *llm.ModelPricing
+	RunOneshotText              func(
+		ctx context.Context,
+		model state.ComposerModel,
+		sessionID, cwd, systemPrompt, userPrompt string,
+	) (string, pluginapi.EngineTurnUsage, error)
 	SendDiffCommentsToAgent            func(sessionID, prompt string, fromPopout bool)
 	SwitchGitBranch                    func(cwd, target string)
 	SyncCurrentSessionPanelPersistence func()
@@ -52,6 +56,34 @@ func (h *Host) orEmpty() *Host {
 type view struct {
 	*state.App
 	host *Host
+}
+
+// watchRev 构造先订阅修订信号再读取派生值的响应式闭包，消除面板各视图重复的修订订阅样板。
+func watchRev[T any](sig ui.Reader[uint64], read func() T) func() T {
+	return func() T {
+		_ = sig.Get()
+		return read()
+	}
+}
+
+func (a *view) gitBusyReader(st *state.GitPanelState) func() bool {
+	return watchRev(a.Signals.Signal(kit.DomainPanel), func() bool {
+		return st.Busy
+	})
+}
+
+func (a *view) watchOverlayBool(read func() bool) func() bool {
+	return func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return read()
+	}
+}
+
+func (a *view) onOverlayAction(mutate func()) func() {
+	return func() {
+		mutate()
+		a.Signals.Notify(kit.DomainOverlays)
+	}
 }
 
 // BuildEnvCommitDialogOverlay 渲染环境卡片触发的 Git 提交说明弹窗浮层。

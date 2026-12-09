@@ -120,7 +120,10 @@ func (a *view) buildArchivedToolbar(
 			BoxKey: "arch-search-box", InputKey: "arch-search-input", ClearKey: "arch-search-clear",
 			Query: querySig, Label: m.SettingsArchivedSearchLabel(), Placeholder: m.SettingsArchivedSearchPlaceholder(),
 			ClearLabel: m.SettingsArchivedSearchClear(), Height: 32, FontSize: 13, IconSize: 13.5, PadX: 10,
-			OnChange: func(v string) { a.Settings.ArchivedQuery = v; a.Signals.Notify(kit.DomainSettings) },
+			OnChange: func(v string) {
+				a.Settings.ArchivedQuery = v
+				a.Signals.Notify(kit.DomainSettings)
+			},
 		}).Style(s.Basis(180), s.MaxWidth(s.Percent(100)))
 
 		filterSel := form.Select(form.SelectSpec{
@@ -138,13 +141,18 @@ func (a *view) buildArchivedToolbar(
 				return m.SettingsArchivedFilterAll()
 			},
 		})
-		filterSel.Menu(func(menu *ui.Menu) {
-			menu.Item(m.SettingsArchivedFilterAll()).OnClick(func() { a.Settings.ArchivedProjectFilter = ""; a.Signals.Notify(kit.DomainSettings) })
-			for _, pr := range a.Projects {
-				pid := pr.ID
-				menu.Item(pr.Name).OnClick(func() { a.Settings.ArchivedProjectFilter = pid; a.Signals.Notify(kit.DomainSettings) })
+		setProjectFilter := func(val string) func() {
+			return func() {
+				a.Settings.ArchivedProjectFilter = val
+				a.Signals.Notify(kit.DomainSettings)
 			}
-			menu.Item(m.SettingsArchivedLooseGroup()).OnClick(func() { a.Settings.ArchivedProjectFilter = archivedLooseGroupKey; a.Signals.Notify(kit.DomainSettings) })
+		}
+		filterSel.Menu(func(menu *ui.Menu) {
+			menu.Item(m.SettingsArchivedFilterAll()).OnClick(setProjectFilter(""))
+			for _, pr := range a.Projects {
+				menu.Item(pr.Name).OnClick(setProjectFilter(pr.ID))
+			}
+			menu.Item(m.SettingsArchivedLooseGroup()).OnClick(setProjectFilter(archivedLooseGroupKey))
 		})
 
 		ui.Show(func() bool {
@@ -301,16 +309,22 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 	if title == "" {
 		title = m.TrayNewSessionFallback()
 	}
+	watchSettingsBool := func(read func() bool) func() bool {
+		return func() bool {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			return read()
+		}
+	}
 	ui.Row().Key("arch-"+sess.ID).Style(
 		s.Width(s.Fill), s.Padding(10, 16, 10, 32), s.Gap(12), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(ap.lineSoft),
 	).Children(func() {
-		ui.Show(func() bool { _ = a.Signals.Watch(kit.DomainSettings); return a.Settings.ArchivedSelectMode }, func() {
+		ui.Show(watchSettingsBool(func() bool { return a.Settings.ArchivedSelectMode }), func() {
 			cb := ui.ButtonBase().Key("arch-cb-"+sess.ID).Style(
 				s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 				theme.StyleOf(ap.r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
 			).Label(m.SettingsArchivedSelectItemLabel(title))
 			cb.Children(func() {
-				ui.DynamicOn(func() bool { _ = a.Signals.Watch(kit.DomainSettings); return a.Settings.ArchivedSelected[sess.ID] }, func(checked bool) {
+				ui.DynamicOn(watchSettingsBool(func() bool { return a.Settings.ArchivedSelected[sess.ID] }), func(checked bool) {
 					ic, col := icons.Square, ap.inkFaint
 					if checked {
 						ic, col = icons.CheckSquare, ap.accent
@@ -351,7 +365,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 				a.host.OpenSession(sess.ID)
 			}
 		})
-		ui.Show(func() bool { _ = a.Signals.Watch(kit.DomainSettings); return !a.Settings.ArchivedSelectMode }, func() {
+		ui.Show(watchSettingsBool(func() bool { return !a.Settings.ArchivedSelectMode }), func() {
 			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 				kit.SettingsButton("arch-restore-"+sess.ID, m.SettingsArchivedRestore(), func() {
 					if a.host.SetSessionArchived != nil {

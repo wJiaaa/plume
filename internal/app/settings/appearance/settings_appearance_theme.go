@@ -136,20 +136,36 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 			})
 		})
 
+		colorReader := func(slot int) func() string {
+			return func() string {
+				accent, bg, fg := a.readModeColors(r, darkMode, hasSkin)
+				switch slot {
+				case 0:
+					return accent
+				case 1:
+					return bg
+				default:
+					return fg
+				}
+			}
+		}
 		kit.SettingsRow(m.SettingsAccentTitle(), "", func() {
-			a.buildColorFieldWithPicker("set-color-accent", m.SettingsAccentTitle(),
-				func() string { v, _, _ := a.readModeColors(r, darkMode, hasSkin); return v }, hasSkin,
-				func(hex string) { a.setModeColor(darkMode, 0, hex) })
+			a.buildColorFieldWithPicker(
+				"set-color-accent", m.SettingsAccentTitle(), colorReader(0), hasSkin,
+				func(hex string) { a.setModeColor(darkMode, 0, hex) },
+			)
 		})
 		kit.SettingsRow(m.SettingsAppearanceBackground(), "", func() {
-			a.buildColorFieldWithPicker("set-color-bg", m.SettingsAppearanceBackground(),
-				func() string { _, v, _ := a.readModeColors(r, darkMode, hasSkin); return v }, hasSkin,
-				func(hex string) { a.setModeColor(darkMode, 1, hex) })
+			a.buildColorFieldWithPicker(
+				"set-color-bg", m.SettingsAppearanceBackground(), colorReader(1), hasSkin,
+				func(hex string) { a.setModeColor(darkMode, 1, hex) },
+			)
 		})
 		kit.SettingsRow(m.SettingsAppearanceForeground(), "", func() {
-			a.buildColorFieldWithPicker("set-color-fg", m.SettingsAppearanceForeground(),
-				func() string { _, _, v := a.readModeColors(r, darkMode, hasSkin); return v }, hasSkin,
-				func(hex string) { a.setModeColor(darkMode, 2, hex) })
+			a.buildColorFieldWithPicker(
+				"set-color-fg", m.SettingsAppearanceForeground(), colorReader(2), hasSkin,
+				func(hex string) { a.setModeColor(darkMode, 2, hex) },
+			)
 		})
 
 		a.buildUIFontRow(m, darkMode)

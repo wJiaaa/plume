@@ -283,7 +283,10 @@ func buildCommandErrorsCard(r ui.Reader[theme.Palette], diags []commands.Diagnos
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 					display.Badge(display.BadgeSpec{Text: diagnosticKindLabel(d.Problem), Tone: diagnosticTone(d.Problem)})
-					ui.Text(d.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)))
+					ui.Text(d.Path).Style(
+						s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(ink),
+						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
+					)
 				})
 				if strings.TrimSpace(d.Detail) != "" {
 					ui.Text(d.Detail).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))

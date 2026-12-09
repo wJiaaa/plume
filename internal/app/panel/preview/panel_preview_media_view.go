@@ -156,12 +156,12 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 			)
 		})
 		a.buildMediaControlBar(fmt.Sprintf("actrl-%d", tab.Id), mediaControlSpec{
-			playing: func() bool { _ = tick.Get(); return ap.Playing() },
-			pos:     func() time.Duration { _ = tick.Get(); return ap.Position() },
-			dur:     func() time.Duration { _ = tick.Get(); return ap.Duration() },
-			muted:   func() bool { _ = tick.Get(); return ap.Volume() <= 0.001 },
-			loop:    func() bool { _ = tick.Get(); return ap.Loop() },
-			rate:    func() float64 { _ = tick.Get(); return ap.Speed() },
+			playing: watchMediaTick(tick, ap.Playing),
+			pos:     watchMediaTick(tick, ap.Position),
+			dur:     watchMediaTick(tick, ap.Duration),
+			muted:   watchMediaTick(tick, func() bool { return ap.Volume() <= 0.001 }),
+			loop:    watchMediaTick(tick, ap.Loop),
+			rate:    watchMediaTick(tick, ap.Speed),
 			onToggle: func() {
 				if ap.Playing() {
 					ap.Pause()
@@ -173,7 +173,10 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 				}
 				bump()
 			},
-			onSeek: func(d time.Duration) { ap.Seek(d); bump() },
+			onSeek: func(d time.Duration) {
+				ap.Seek(d)
+				bump()
+			},
 			onMute: func() {
 				if ap.Volume() <= 0.001 {
 					ap.SetVolume(1.0)
@@ -182,10 +185,23 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 				}
 				bump()
 			},
-			onLoop: func() { ap.SetLoop(!ap.Loop()); bump() },
-			onRate: func(r float64) { ap.SetSpeed(r); bump() },
+			onLoop: func() {
+				ap.SetLoop(!ap.Loop())
+				bump()
+			},
+			onRate: func(r float64) {
+				ap.SetSpeed(r)
+				bump()
+			},
 		})
 	})
+}
+
+func watchMediaTick[T any](tick ui.Reader[int], read func() T) func() T {
+	return func() T {
+		_ = tick.Get()
+		return read()
+	}
 }
 
 func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
@@ -369,7 +385,12 @@ func (a *view) buildPDFPreviewPane(tab *state.PanelTab, st *state.PreviewPanelSt
 			} else {
 				ui.Icon(icons.FileText).Style(s.Width(32), s.Height(32), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
 				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.Ink })))
-				ui.Text(func() string { return locales.PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes)) }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
+				ui.Text(func() string {
+					return locales.PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes))
+				}).Style(
+					s.FontSize(12.5),
+					s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })),
+				)
 			}
 			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-pdf-%d", tab.Id), st.Path, false, nil)
 		})

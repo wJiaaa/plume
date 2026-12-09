@@ -76,8 +76,9 @@ func (a *view) buildGitCheckoutRow(key string, st *state.GitPanelState, entry gi
 }
 
 func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string, current, remote bool, headBranch string, m locales.Messages) {
-	pal, panelRev := theme.Reader(), a.Signals.Signal(kit.DomainPanel)
-	busyFn, scope := func() bool { _ = panelRev.Get(); return st.Busy }, "l"
+	pal := theme.Reader()
+	busyFn := a.gitBusyReader(st)
+	scope := "l"
 	if remote {
 		scope = "r"
 	}
@@ -104,7 +105,11 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 		}))
 
 		if current {
-			ui.Text(m.GitBranchesCurrent()).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(m.GitBranchesCurrent()).Style(
+				s.FontSize(12),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				s.SingleLine(true), s.NoShrink(true),
+			)
 			return
 		}
 		ui.Show(hovered, func() {
@@ -120,7 +125,7 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 					kit.IconButton(kit.IconButtonSpec{
 						Key: rowKey + "-del", Icon: icons.Trash2, Label: m.GitBranchesDelete(), Tooltip: m.GitBranchesDelete(),
 						Size: 22, IconSize: 12, Radius: pal.Peek().RBtn, Tone: kit.IconToneDangerHover, DisabledFunc: busyFn, ShrinkZero: true,
-						OnClick: func() { st.DeleteBranchConfirm = name; a.Signals.Notify(kit.DomainOverlays) },
+						OnClick: a.onOverlayAction(func() { st.DeleteBranchConfirm = name }),
 					})
 				}
 				swIcon, swTip := icons.ArrowRightLeft, m.GitBranchesSwitchTo()
@@ -175,12 +180,15 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 					kit.IconButton(kit.IconButtonSpec{
 						Key: fmt.Sprintf("git-new-br-cancel-%d", tabID), Icon: icons.Close,
 						LabelFunc: locales.CommonCancel, Size: 20, IconSize: 12, Radius: pal.Peek().RSM,
-						OnClick: func() { st.CommitTargetNew, st.CommitNewBranch = false, ""; a.Signals.Notify(kit.DomainOverlays) },
+						OnClick: a.onOverlayAction(func() {
+							st.CommitTargetNew = false
+							st.CommitNewBranch = ""
+						}),
 					})
 				})
 				return
 			}
-			menuOpen := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.CommitBranchMenuOpen }
+			menuOpen := a.watchOverlayBool(func() bool { return st.CommitBranchMenuOpen })
 			brBtn := ui.ButtonBase().Key(fmt.Sprintf("git-target-br-%d", tabID)).Style(
 				s.Height(26), s.Padding(0, 8), s.Cursor(s.CursorPointer),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -194,11 +202,15 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 			brBtn.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
 					ui.Icon(icons.GitBranch).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
-					ui.Text(branchReader).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.MaxWidth(260))
+					ui.Text(branchReader).Style(
+						s.FontSize(13), s.FontWeight(500),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.SingleLine(true), s.MaxWidth(260),
+					)
 					kit.DropdownChevron(fmt.Sprintf("git-cm-br-chev-%d", tabID), menuOpen, 12, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 				})
 			})
-			brBtn.OnClick(func() { st.CommitBranchMenuOpen = !st.CommitBranchMenuOpen; a.Signals.Notify(kit.DomainOverlays) })
+			brBtn.OnClick(a.onOverlayAction(func() { st.CommitBranchMenuOpen = !st.CommitBranchMenuOpen }))
 		})
 	})
 }
@@ -218,7 +230,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 			Key: fmt.Sprintf("git-cm-br-menu-%d", tabID), Anchor: st.CommitBranchAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
 			Width: overlay.PopoverWidthDefault, MaxHeight: 260, LabelFunc: locales.GitCommitTo,
-			OnClose: func() { st.CommitBranchMenuOpen = false; a.Signals.Notify(kit.DomainOverlays) },
+			OnClose: a.onOverlayAction(func() { st.CommitBranchMenuOpen = false }),
 			Body: func(ui.Element) {
 				// 菜单项文案经 overlay 组件转进子体，无法被认领：以语言为键只重建菜单内容，不重播浮层动效。
 				ui.DynamicOn(c.Locale, func(loc string) {
@@ -260,7 +272,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 		overlay.Popover(overlay.PopoverSpec{
 			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), Anchor: st.CommitLangAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180, LabelFunc: locales.GitP8CommitLangTitle,
-			OnClose: func() { st.CommitLangMenuOpen = false; a.Signals.Notify(kit.DomainOverlays) },
+			OnClose: a.onOverlayAction(func() { st.CommitLangMenuOpen = false }),
 			Body: func(ui.Element) {
 				ui.DynamicOn(c.Locale, func(loc string) {
 					for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
@@ -393,7 +405,16 @@ func buildGitScrollFades(key string, sc *ui.ScrollState, wrapSize ui.Reader[ui.S
 			theme.RepaintOn(el, pal)
 		})
 	}
-	fade("-top", s.Top(0), func() bool { return topFadeFn() && wrapSize.Get().Height > 24 && sc.MaxY() > 1 && sc.Y() > 1 }, func() float32 { return min(min(float32(20), wrapSize.Get().Height/6), sc.Y()) }, 180)
+	fade(
+		"-top", s.Top(0),
+		func() bool {
+			return topFadeFn() && wrapSize.Get().Height > 24 && sc.MaxY() > 1 && sc.Y() > 1
+		},
+		func() float32 {
+			return min(min(float32(20), wrapSize.Get().Height/6), sc.Y())
+		},
+		180,
+	)
 	fade("-bot", s.Bottom(0), func() bool { return wrapSize.Get().Height > 24 && sc.MaxY() > 1 && sc.MaxY()-sc.Y() > 1 }, func() float32 {
 		return min(min(float32(24), wrapSize.Get().Height/6), max(float32(0), sc.MaxY()-sc.Y()))
 	}, 0)
