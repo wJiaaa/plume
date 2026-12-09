@@ -6,6 +6,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -329,4 +332,51 @@ func IsolatedDiffState(src *editor.DiffState) *editor.DiffState {
 		dst.SetScrollY(sy)
 	}
 	return dst
+}
+
+// ShouldUpdateFollowAnim 判断跟底弹簧动画参数是否发生显著变化，避免同参重复覆盖重置虚拟列表动画。
+func ShouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
+	if !followSet {
+		return true
+	}
+	if prev.Spring == next.Spring && prev.Duration == next.Duration {
+		return false
+	}
+	if prev.Spring.Duration > 0 && next.Spring.Duration > 0 {
+		return prev.Spring.Duration-next.Spring.Duration >= 15*time.Millisecond || next.Spring.Duration-prev.Spring.Duration >= 15*time.Millisecond
+	}
+	if prev.Spring.Stiffness > 0 && next.Spring.Stiffness > 0 {
+		r := next.Spring.Stiffness / prev.Spring.Stiffness
+		return r > 1.06 || r < 0.94
+	}
+	return true
+}
+
+// AttachFollowListPhysics 为带自动跟底语义的虚拟列表统一挂载原生滚轮物理、Overlay 滚动条与拖拽脱离回调，
+// 保证向上滚动与滑块按压第 0 帧立刻通知脱离跟底，并将拖拽态实时写入 userDragging 信号。
+func AttachFollowListPhysics(
+	p theme.Palette, key string, wrap, listEl ui.Element, st *ui.ScrollState,
+	userDragging *ui.Signal[bool], reduced bool, reducedFn func() bool, topInset, bottomInset float32,
+	onScrollAny, onReleaseFollow func(),
+) {
+	layout.AttachNativeListPhysics(p, key, wrap, listEl, st, layout.NativeScrollOptions{
+		Reduced: reduced, ReducedFn: reducedFn, TopInset: topInset, BottomInset: bottomInset,
+		OnScrollEvent: func(ev ui.ScrollEvent) {
+			if onScrollAny != nil {
+				onScrollAny()
+			}
+			if ev.DY < 0 && onReleaseFollow != nil {
+				onReleaseFollow()
+			}
+		},
+		OnUserDrag: onReleaseFollow,
+		OnDragState: func(on bool) {
+			if userDragging != nil {
+				userDragging.Set(on)
+			}
+			if on && onReleaseFollow != nil {
+				onReleaseFollow()
+			}
+		},
+	})
 }

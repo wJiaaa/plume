@@ -286,3 +286,30 @@ func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress boo
 		st.Progress.Set(st.Progress.Peek() + 1)
 	}
 }
+
+// SetSignalIfChanged 仅在新值与当前信号值不同时写入，避免无意义触发下游响应式更新。
+func SetSignalIfChanged[T comparable](sig *ui.Signal[T], v T) {
+	if sig.Peek() != v {
+		sig.Set(v)
+	}
+}
+
+// StartIntervalTicker 在当前响应式作用域内按固定间隔触发回调，卸载时自动取消定时器。
+func StartIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func() bool, onTick func(time.Time)) {
+	var cancel, arm func()
+	arm = func() {
+		cancel = c.After(interval, func() {
+			cancel = nil
+			onTick(c.Now())
+			if keepGoing == nil || keepGoing() {
+				arm()
+			}
+		})
+	}
+	arm()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+}

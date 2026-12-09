@@ -20,6 +20,7 @@ func verticalScrollAxis(sc ui.Element, st *ui.ScrollState) scrollAxis {
 			curX := ui.Untrack(st.X)
 			if sc.Valid() {
 				sc.ScrollTo(curX, v)
+				return
 			}
 			st.ScrollTo(curX, v)
 		},
@@ -35,6 +36,7 @@ func horizontalScrollAxis(sc ui.Element, st *ui.ScrollState) scrollAxis {
 			curY := ui.Untrack(st.Y)
 			if sc.Valid() {
 				sc.ScrollTo(v, curY)
+				return
 			}
 			st.ScrollTo(v, curY)
 		},
@@ -124,9 +126,22 @@ func (d *scrollPhysicsDriver) syncFromState(pos, maxPos float32, scrolling bool)
 		d.ph.lastY, d.ph.hasLastY = pos, true
 		return
 	}
+	if d.wheelActive {
+		// 仅外部显式启动程序化 ScrollTo 动画（scrolling==true）时中止滚轮滑行；
+		// 流式输出增长或虚拟列表跨未测量行重测引发的 pos/maxPos 变动绝不可误杀 150ms 滑行。
+		if scrolling {
+			d.stopWheelGlide()
+			d.ph.stopBounce()
+			d.clearIdleTimer()
+			d.stopLoop()
+			d.overSig.Set(0)
+			d.ph.momentumBouncedDir = 0
+		}
+		d.ph.lastY = pos
+		return
+	}
 	moved := abs32(pos-d.ph.lastY) > 1
 	if scrolling || moved {
-		d.stopWheelGlide()
 		d.ph.stopBounce()
 		d.clearIdleTimer()
 		d.stopLoop()
@@ -243,6 +258,19 @@ func (d *scrollPhysicsDriver) stepWheelGlide(now time.Time) bool {
 	if !d.wheelActive || d.axis.pos == nil || d.axis.maxPos == nil || d.axis.setPos == nil {
 		return false
 	}
+	if d.isReduced() {
+		rem := d.wheelRem
+		d.stopWheelGlide()
+		if rem != 0 {
+			maxY := d.axis.maxPos()
+			nextY := min(maxY, max(float32(0), d.axis.pos()+rem))
+			d.applyingWheel = true
+			d.axis.setPos(nextY)
+			d.applyingWheel = false
+			d.ph.lastY = nextY
+		}
+		return false
+	}
 	elapsed := now.Sub(d.wheelStart)
 	t := float32(elapsed) / float32(listWheelGlideDuration)
 	if t < 0 {
@@ -258,11 +286,17 @@ func (d *scrollPhysicsDriver) stepWheelGlide(now time.Time) bool {
 	if delta != 0 {
 		maxY := d.axis.maxPos()
 		nextY := min(maxY, max(float32(0), d.axis.pos()+delta))
+		hitBoundary := false
+		if nextY <= 0.5 && d.wheelTotal < 0 {
+			nextY, hitBoundary = 0, true
+		} else if nextY >= maxY-0.5 && d.wheelTotal > 0 {
+			nextY, hitBoundary = maxY, true
+		}
 		d.applyingWheel = true
 		d.axis.setPos(nextY)
 		d.applyingWheel = false
 		d.ph.lastY = nextY
-		if (nextY <= 0.5 && d.wheelTotal < 0) || (nextY >= maxY-0.5 && d.wheelTotal > 0) {
+		if hitBoundary {
 			d.stopWheelGlide()
 			return false
 		}

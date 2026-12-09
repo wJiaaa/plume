@@ -40,7 +40,7 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 }
 
 // buildReplySegmentFor 渲染一段回复正文与操作栏：历史已完成回复直走静态 markdown.View；流式回复消费 msg.EnsureStream() 走 markdown.Stream + 释放层追高。
-func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, readSnap func() transcriptSnap, onReveal func(bool), p theme.Palette) {
+func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, readSnap func() transcriptSnap, readFollow func() bool, onReveal func(bool), p theme.Palette) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
@@ -149,15 +149,15 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	advancePace = func(now time.Time) {
 		stopWake()
 		txt, done, live, sup, wake := evalPace(now)
-		setIfChanged(suppressedSig, sup)
+		kit.SetSignalIfChanged(suppressedSig, sup)
 		if !sup {
 			if len(txt) > m.RevealedPrefix {
 				m.RevealedPrefix = len(txt)
 			}
-			setIfChanged(renderedSig, txt)
+			kit.SetSignalIfChanged(renderedSig, txt)
 		}
-		setIfChanged(streamDoneSig, done)
-		setIfChanged(liveGrowthSig, live)
+		kit.SetSignalIfChanged(streamDoneSig, done)
+		kit.SetSignalIfChanged(liveGrowthSig, live)
 		scheduleWake(now, wake)
 	}
 	scheduleWake(c.Now(), initWake)
@@ -173,7 +173,7 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	var caughtUp ui.Reader[bool]
 	col.Children(func() {
 		chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
-		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, func() ui.Element {
+		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
 			mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, mdOpts)
 			mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 			return mdEl.Element
@@ -242,7 +242,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 	liveMemo := ui.NewMemo(func() bool { return readLive != nil && readLive() })
 	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
 	if ui.Untrack(liveMemo.Get) && !m.ThinkingStartedAt.IsZero() {
-		startIntervalTicker(c, 250*time.Millisecond, func() bool { return liveMemo.Peek() && !m.Done }, nowSig.Set)
+		kit.StartIntervalTicker(c, 250*time.Millisecond, func() bool { return liveMemo.Peek() && !m.Done }, nowSig.Set)
 	}
 	summaryMemo := ui.NewMemo(func() [2]string {
 		if !liveMemo.Get() {

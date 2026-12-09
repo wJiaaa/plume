@@ -4,7 +4,6 @@
 package layout
 
 import (
-	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -45,66 +44,7 @@ type OverlayScrollbarSpec struct {
 	AlwaysShow      bool
 	ShowOnHover     bool
 	OnUserDrag      func()
-}
-
-type overlayBarMetrics struct {
-	viewH    float32
-	trackH   float32
-	thumbTop float32
-	thumbH   float32
-	travel   float32
-	grabTop  float32
-	grabH    float32
-	downTop  float32
-	downH    float32
-	hasUp    bool
-	hasDown  bool
-}
-
-func computeOverlayBarMetrics(viewH, topInset, bottomInset, scrollY, maxY, overscroll float32) overlayBarMetrics {
-	trackH := max(float32(0), viewH-topInset-bottomInset)
-	if trackH <= overlayBarMinSquish+4 || maxY <= 1 {
-		return overlayBarMetrics{viewH: viewH, trackH: trackH}
-	}
-	baseThumbH := max(overlayBarMinThumb, trackH*(viewH/(maxY+viewH)))
-	if baseThumbH > trackH {
-		baseThumbH = trackH
-	}
-	thumbH := baseThumbH
-	overAbs := abs32(overscroll)
-	if overAbs > 0.5 {
-		shrink := float32(1) / (1 + (overAbs-0.5)/(max(viewH, 120)*0.45))
-		thumbH = max(overlayBarMinSquish, baseThumbH*shrink)
-	}
-	travel := max(float32(0), trackH-thumbH)
-	var thumbTop float32
-	switch {
-	case overscroll <= -0.5:
-		thumbTop = 0
-	case overscroll >= 0.5:
-		thumbTop = travel
-	case maxY > 0:
-		thumbTop = travel * min(float32(1), max(float32(0), scrollY/maxY))
-	}
-	thumbTop = float32(math.Round(float64(thumbTop)*2) / 2)
-	thumbH = float32(math.Round(float64(thumbH)*2) / 2)
-
-	grabTop := max(float32(0), thumbTop-4)
-	grabH := min(trackH-grabTop, thumbH+8)
-	downTop := grabTop + grabH
-	downH := trackH - downTop
-	return overlayBarMetrics{
-		viewH: viewH, trackH: trackH, thumbTop: thumbTop, thumbH: thumbH, travel: travel,
-		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
-		hasUp: grabTop >= 8, hasDown: downH >= 8,
-	}
-}
-
-func fallbackGetter[T any](fn func() T, v T) func() T {
-	if fn != nil {
-		return fn
-	}
-	return func() T { return v }
+	OnDragState     func(dragging bool)
 }
 
 // OverlayScrollbar 在滚动容器外层绘制独立的跨端统一 Overlay 滚动条与滚动块组件。
@@ -141,6 +81,19 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 		activeSig := ui.NewSignal(false)
 		draggingSig := ui.NewSignal(false)
 		zoneHoveredSig := ui.NewSignal(false)
+		dragThumbTopSig := ui.NewSignal(float32(0))
+		var dragStartWinY, dragStartThumbTop, dragStartThumbH, dragStartTravel, dragScale float32
+		var dragLastObsStY, dragTargetY float32
+
+		setDragging := func(on bool) {
+			if draggingSig.Peek() == on {
+				return
+			}
+			draggingSig.Set(on)
+			if spec.OnDragState != nil {
+				spec.OnDragState(on)
+			}
+		}
 
 		var cancelHold func()
 		stopHold := func() {
@@ -149,7 +102,10 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 				cancelHold = nil
 			}
 		}
-		ui.OnCleanup(stopHold)
+		ui.OnCleanup(func() {
+			stopHold()
+			setDragging(false)
+		})
 		bumpActive := func() {
 			activeSig.Set(true)
 			stopHold()
@@ -179,6 +135,10 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 		})
 
 		metrics := ui.NewMemo(func() overlayBarMetrics {
+			// 拖拽期间由指尖 1:1 位置直接驱动滑块几何，彻底隔离流式 MaxY 暴涨与虚拟列表估算漂移引起的重排跳动。
+			if draggingSig.Get() && dragStartTravel > 0 {
+				return computeDraggedBarMetrics(readViewH(), topInset, bottomInset, dragThumbTopSig.Get(), dragStartThumbH, dragStartTravel)
+			}
 			return computeOverlayBarMetrics(readViewH(), topInset, bottomInset, st.Y(), st.MaxY(), readOverscroll())
 		})
 
@@ -225,18 +185,19 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 			return overlayBarRestWidth
 		}, ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, func() bool { return reduced })
 
-		// 仅当滑块已真正淡入可见（>12%）且指针位于右缘（或常驻/拖拽中）时才挂载交互热区，
-		// 隐藏期 100% PassThrough 杜绝吞右侧按钮点击。
+		// 指针进入右缘即刻挂载交互热区（不再等待 opacityAnim > 0.12），杜绝快手抓空误选字；
+		// 指针不在右缘且非拖拽/常驻时 100% PassThrough，绝不吞右侧按钮点击。
 		interactive := ui.NewMemo(func() bool {
-			return draggingSig.Get() || (opacityAnim.Get() > 0.12 && (readEdgeHot() || spec.AlwaysShow))
+			return draggingSig.Get() || readEdgeHot() || spec.AlwaysShow
 		})
 
 		jumpScrollY := func(target float32) {
 			curX := ui.Untrack(st.X)
 			if spec.ScrollElement.Valid() {
 				spec.ScrollElement.ScrollTo(curX, target)
+			} else {
+				st.ScrollTo(curX, target)
 			}
-			st.ScrollTo(curX, target)
 			lastY = target
 		}
 
@@ -252,6 +213,8 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 			}
 			if reduced {
 				jumpScrollY(target)
+			} else if spec.ScrollElement.Valid() {
+				spec.ScrollElement.ScrollTo(curX, target, ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut})
 			} else {
 				st.ScrollTo(curX, target, ui.Animation{Duration: 220 * time.Millisecond, Ease: easeOut})
 			}
@@ -305,7 +268,6 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 					})
 				})
 
-				var dragStartWinY, dragStartY, dragStartTravel float32
 				ui.Box().Key(barKey+"-grab").Style(
 					s.Position(s.Absolute),
 					s.Top(func() s.Length { return s.Px(metrics.Get().grabTop) }), s.Right(0), s.Width(overlayBarHitWidth),
@@ -319,18 +281,53 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 						if ev.Button != 0 {
 							return
 						}
-						draggingSig.Set(true)
+						if spec.OnUserDrag != nil {
+							spec.OnUserDrag()
+						}
 						dragStartWinY = ev.Window.Y
-						dragStartY = ui.Untrack(st.Y)
-						dragStartTravel = metrics.Peek().travel
+						curY := ui.Untrack(st.Y)
+						curMaxY := ui.Untrack(st.MaxY)
+						dragLastObsStY, dragTargetY = curY, curY
+						m0 := computeOverlayBarMetrics(ui.Untrack(readViewH), topInset, bottomInset, curY, curMaxY, 0)
+						dragStartThumbTop, dragStartThumbH, dragStartTravel = m0.thumbTop, m0.thumbH, m0.travel
+						if dragStartTravel > 0 && curMaxY > 0 {
+							dragScale = curMaxY / dragStartTravel
+						} else {
+							dragScale = 0
+						}
+						dragThumbTopSig.Set(dragStartThumbTop)
+						setDragging(true)
+						if ui.Untrack(st.Scrolling) {
+							jumpScrollY(curY)
+						}
 						bumpActive()
 					case ui.PointerMove:
-						if !draggingSig.Peek() || dragStartTravel <= 0 {
+						if !draggingSig.Peek() || dragStartTravel <= 0 || dragScale <= 0 {
 							return
 						}
-						dy := ev.Window.Y - dragStartWinY
-						maxY := ui.Untrack(st.MaxY)
-						nextY := min(maxY, max(float32(0), dragStartY+dy*maxY/dragStartTravel))
+						prevTop := dragThumbTopSig.Peek()
+						nextTop := min(dragStartTravel, max(float32(0), dragStartThumbTop+ev.Window.Y-dragStartWinY))
+						stepDY := nextTop - prevTop
+						if stepDY == 0 {
+							return
+						}
+						dragThumbTopSig.Set(nextTop)
+						stY := ui.Untrack(st.Y)
+						curMaxY := ui.Untrack(st.MaxY)
+						baseY := dragTargetY
+						if stY != dragLastObsStY {
+							baseY, dragLastObsStY = stY, stY
+						}
+						var nextY float32
+						switch {
+						case nextTop <= 0.5 && stepDY < 0:
+							nextY = 0
+						case nextTop >= dragStartTravel-0.5 && stepDY > 0:
+							nextY = curMaxY
+						default:
+							nextY = min(curMaxY, max(float32(0), baseY+stepDY*dragScale))
+						}
+						dragTargetY = nextY
 						jumpScrollY(nextY)
 						if spec.OnUserDrag != nil {
 							spec.OnUserDrag()
@@ -338,7 +335,7 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 						bumpActive()
 					case ui.PointerRelease, ui.PointerCancel:
 						if draggingSig.Peek() {
-							draggingSig.Set(false)
+							setDragging(false)
 							bumpActive()
 						}
 					}

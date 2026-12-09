@@ -2,6 +2,7 @@
 package layout
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -203,4 +204,79 @@ func HorizontalEdgeFade[L, R Float32Value](key string, bg s.Color, leftW L, righ
 	}
 	paintSide(key+"-fade-left", 90, true, readL, staticL, lStatic)
 	paintSide(key+"-fade-right", 270, false, readR, staticR, rStatic)
+}
+
+type overlayBarMetrics struct {
+	viewH    float32
+	trackH   float32
+	thumbTop float32
+	thumbH   float32
+	travel   float32
+	grabTop  float32
+	grabH    float32
+	downTop  float32
+	downH    float32
+	hasUp    bool
+	hasDown  bool
+}
+
+func computeOverlayBarMetrics(viewH, topInset, bottomInset, scrollY, maxY, overscroll float32) overlayBarMetrics {
+	trackH := max(float32(0), viewH-topInset-bottomInset)
+	if trackH <= overlayBarMinSquish+4 || maxY <= 1 {
+		return overlayBarMetrics{viewH: viewH, trackH: trackH}
+	}
+	baseThumbH := max(overlayBarMinThumb, trackH*(viewH/(maxY+viewH)))
+	if baseThumbH > trackH {
+		baseThumbH = trackH
+	}
+	thumbH := baseThumbH
+	overAbs := abs32(overscroll)
+	if overAbs > 0.5 {
+		shrink := float32(1) / (1 + (overAbs-0.5)/(max(viewH, 120)*0.45))
+		thumbH = max(overlayBarMinSquish, baseThumbH*shrink)
+	}
+	travel := max(float32(0), trackH-thumbH)
+	var thumbTop float32
+	switch {
+	case overscroll <= -0.5:
+		thumbTop = 0
+	case overscroll >= 0.5:
+		thumbTop = travel
+	case maxY > 0:
+		thumbTop = travel * min(float32(1), max(float32(0), scrollY/maxY))
+	}
+	thumbTop = float32(math.Round(float64(thumbTop)*2) / 2)
+	thumbH = float32(math.Round(float64(thumbH)*2) / 2)
+
+	grabTop := max(float32(0), thumbTop-4)
+	grabH := min(trackH-grabTop, thumbH+8)
+	downTop := grabTop + grabH
+	downH := trackH - downTop
+	return overlayBarMetrics{
+		viewH: viewH, trackH: trackH, thumbTop: thumbTop, thumbH: thumbH, travel: travel,
+		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
+		hasUp: grabTop >= 8, hasDown: downH >= 8,
+	}
+}
+
+func computeDraggedBarMetrics(viewH, topInset, bottomInset, thumbTop, thumbH, travel float32) overlayBarMetrics {
+	trackH := max(float32(0), viewH-topInset-bottomInset)
+	top := float32(math.Round(float64(min(travel, max(float32(0), thumbTop)))*2) / 2)
+	h := float32(math.Round(float64(min(trackH, max(float32(0), thumbH)))*2) / 2)
+	grabTop := max(float32(0), top-4)
+	grabH := min(trackH-grabTop, h+8)
+	downTop := grabTop + grabH
+	downH := trackH - downTop
+	return overlayBarMetrics{
+		viewH: viewH, trackH: trackH, thumbTop: top, thumbH: h, travel: travel,
+		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
+		hasUp: grabTop >= 8, hasDown: downH >= 8,
+	}
+}
+
+func fallbackGetter[T any](fn func() T, v T) func() T {
+	if fn != nil {
+		return fn
+	}
+	return func() T { return v }
 }

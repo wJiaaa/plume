@@ -43,6 +43,10 @@ type NativeScrollOptions struct {
 	OnScrollElement func(sc ui.Element)
 	// OnScrollEvent 可选只读回调，在每次滚轮输入到达时通知业务层（如取消自动跟随）。
 	OnScrollEvent func(ev ui.ScrollEvent)
+	// OnUserDrag 可选回调，在用户按下滚动条滑块或点击轨道翻页的第 0 帧触发（如立即解除自动跟底）。
+	OnUserDrag func()
+	// OnDragState 可选回调，在用户开始或结束拖拽滚动条滑块时同步拖拽态。
+	OnDragState func(dragging bool)
 	// OnOverflow 可选只读回调，在竖向溢出状态（st.MaxY() > 1）变化时通知调用方。
 	OnOverflow func(overflow bool)
 	// listWheelGlide 仅供 AttachNativeListPhysics 内部启用虚拟列表外接鼠标滚轮 150ms 平滑滑行。
@@ -120,6 +124,10 @@ func attachVerticalScrollChrome(
 				return true
 			}
 		}
+		// 触控板或反向非列表滑行接管竖向滚动时立即中止旧鼠标滚轮滑行，避免双源争抢。
+		if drv.wheelActive && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
+			drv.stopWheelGlide()
+		}
 		_, viewH := viewDims()
 		now := drv.c.Now()
 		took := drv.ph.handleScroll(now, ev, drv.axis, viewH, curOpts, claim)
@@ -144,7 +152,13 @@ func attachVerticalScrollChrome(
 			RightInset:      opts.RightInset,
 			AlwaysShow:      opts.AlwaysShowBar,
 			ShowOnHover:     opts.ShowBarOnHover,
-			OnUserDrag:      drv.cancel,
+			OnUserDrag: func() {
+				drv.cancel()
+				if opts.OnUserDrag != nil {
+					opts.OnUserDrag()
+				}
+			},
+			OnDragState: opts.OnDragState,
 		})
 	}
 	return drv, viewHeightFn, reduced

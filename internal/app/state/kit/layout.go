@@ -383,3 +383,14 @@ func (w *TranscriptWindow) Reveal(roundIdx, total int) bool {
 	}
 	return true
 }
+
+// ComputeTranscriptColumnMetrics 计算对话流左右内边距与气泡最大宽度（扣除右侧浮坞宽度）。
+func ComputeTranscriptColumnMetrics(listW, dockW, maxW float32, isChild bool) (padLeft, padRight, bubbleMaxW float32) {
+	minColW := float32(240)
+	if isChild {
+		minColW = 200
+	}
+	availW := max(float32(0), listW-dockW)
+	pl, pr := ChatColumnInsets(availW, maxW)
+	return pl, pr + dockW, max(minColW, min(maxW, max(minColW, availW-pl-pr)))
+}
