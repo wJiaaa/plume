@@ -100,6 +100,12 @@ func Collapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Re
 
 // CollapseDynamic 与 Collapse 行为一致，但通过 reducedFn 实时感知「减弱动态效果」热切换而不重建子树。
 func CollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
+	return CollapseDynamicWithFadeBg(key, open, reducedFn, s.Color{}, fn)
+}
+
+// CollapseDynamicWithFadeBg 与 CollapseDynamic 行为一致，并在 surfaceBg 非透明时用其作为裁切底边柔化渐隐色，
+// 避免毛玻璃/抬升浮卡（p.Float）折叠途中误叠全局背景色（p.Shell）产生暗边色差。
+func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn func() bool, surfaceBg s.Color, fn func()) ui.Reader[float32] {
 	if reducedFn == nil {
 		reducedFn = func() bool { return false }
 	}
@@ -159,7 +165,10 @@ func CollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, 
 						return s.Px(min(float32(22), grow.Get()*bodySize.Get().Height*0.42))
 					}),
 				).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-					fadeBg := painter.Theme().Resolve(s.Palette.Background)
+					fadeBg := surfaceBg
+					if fadeBg.A == 0 {
+						fadeBg = painter.Theme().Resolve(s.Palette.Background)
+					}
 					if fadeBg.A > 0 {
 						painter.FillGradient(r, collapseBottomFade(fadeBg), 0)
 					}

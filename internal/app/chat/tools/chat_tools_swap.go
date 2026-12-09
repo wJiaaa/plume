@@ -296,6 +296,15 @@ func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive
 	return current, other
 }
 
+func (a *view) paneApprovalExtraCount(cp *state.ChatPane) int {
+	if a == nil || len(a.Overlays.Approvals) <= 1 {
+		return 0
+	}
+	sid, isActive := paneSessionID(a.App, cp), a.IsActivePane(cp)
+	current, _ := collectPaneApprovals(a.App, cp, sid, isActive)
+	return max(0, len(current)-1)
+}
+
 func approvalExpirySignal(m locales.Messages, expiresAt time.Time) ui.Reader[string] {
 	if expiresAt.IsZero() {
 		return ui.NewSignal("")

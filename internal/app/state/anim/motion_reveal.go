@@ -83,9 +83,42 @@ func PlumeCollapseTransition() motion.Spec {
 	return display.CollapseTransition()
 }
 
+// FloatCardTransition 返回输入框上方浮动交互卡（审批/提问/插件询问/计划卡）专属的底部轻浮上入与轻落退场过渡规格；
+// reduced 为 true 时以负时长跳过出入场动画实现瞬切，避免 MyGo 零时长退化为 500ms 默认弹簧。
+func FloatCardTransition(reduced bool) motion.Spec {
+	if reduced {
+		return motion.Spec{
+			Transition: ui.Transition{
+				Animation:    ui.Animation{Duration: -1},
+				Opacity:      true,
+				Pose:         true,
+				ExitDuration: -1,
+			},
+		}
+	}
+	return motion.Spec{
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut},
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: 150 * time.Millisecond,
+			ExitEase:     motion.EaseIn,
+		},
+		Enter:    s.Of(s.Y(10), s.Opacity(0)),
+		Exit:     s.Of(s.Y(8), s.Opacity(0)),
+		HasEnter: true,
+		HasExit:  true,
+	}
+}
+
 // PlumeCollapsibleBlock 透传 display.CollapsibleBlock。
 func PlumeCollapsibleBlock[V ui.BoolValue](key string, open V, reduced bool, body func()) {
 	display.CollapsibleBlock(key, open, reduced, body)
+}
+
+// PlumeCollapsibleBlockOnSurface 在指定底色表面（如毛玻璃浮卡 p.Float）上平滑折叠/展开内容，避免裁切渐隐边出现色差。
+func PlumeCollapsibleBlockOnSurface[V ui.BoolValue](key string, open V, reduced bool, surfaceBg s.Color, body func()) {
+	display.CollapseDynamicWithFadeBg(key, open, func() bool { return reduced }, surfaceBg, body)
 }
 
 // PlumeCollapse 透传 display.Collapse，返回响应式当前露出高度 Reader。

@@ -21,6 +21,7 @@ type RequestCardReq struct {
 	SessionID, RequestID, CallID, Kind, ToolName, Title, Summary string
 	Payload                                                      json.RawMessage
 	ExtraCount                                                   int
+	ExtraCountReader                                             func() int
 	ExpiresAt                                                    time.Time
 	Width, Height                                                float32
 	Popout                                                       bool

@@ -64,7 +64,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		return a.computeTranscriptSnap(view, cp, vp, scrollSt, sid, sessionKey, isChild, c.Now(), slackMeasured)
 	}, nil)
 	watchStreamBootstrap(a, view, bumpWindow)
-	listW, dockHSig := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, c.Size().Peek().Width)), cp.EnsureComposerDockH()
+	listW, dockHSig, floatHReader := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, c.Size().Peek().Width)), cp.EnsureComposerDockH(), cards.SmoothFloatingCardHeight(floatingComposer, cp.EnsureApprovalFloatH(), func() bool { return a.ReduceMotion() || p.Reduced })
 	colMetrics := ui.NewMemo(func() transcriptColMetrics {
 		dw, maxW, minColW := cards.SafeDockWidth(readDockW), maxWMemo.Get(), float32(240)
 		availW := max(float32(0), listW.Get()-dw)
@@ -138,7 +138,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						setIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-					return s.Pad(20, 0, cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, dockHSig.Get(), transcriptBottomInset, 34, transcriptAgentsBarExtraInset), 0)
+					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, cards.EffectiveFloatingDockHeight(dockHSig.Get(), floatHReader.Get()), transcriptBottomInset, 34, transcriptAgentsBarExtraInset), dockHSig.Get(), wrapSize.Get().Height), 0)
 				}))
 			})
 			listEl.HoldRow(func() (int, float32, bool) {

@@ -143,7 +143,12 @@ func (p *Plugin) BuildRequestCard(pal theme.Palette, req stateplugins.RequestCar
 	if !ok {
 		return false
 	}
-	p.buildOfferCard(pal, locales.In(currentUILocale()), req.PaneID, offer, req.ExtraCount)
+	readExtra := req.ExtraCountReader
+	if readExtra == nil {
+		extra := req.ExtraCount
+		readExtra = func() int { return extra }
+	}
+	p.buildOfferCard(pal, locales.In(currentUILocale()), req.PaneID, offer, readExtra)
 	return true
 }
 

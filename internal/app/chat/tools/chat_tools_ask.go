@@ -64,7 +64,7 @@ func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	st.focusTarget.Set("custom")
 }
 
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool, p theme.Palette) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
@@ -99,7 +99,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		headline = m.AskUserCardTitle()
 	}
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
-	styleComposerFloatCard(card, p, m.AskUserCardTitle())
+	styleComposerFloatCard(card, p, m.AskUserCardTitle(), reduced, withMotion)
 	openReader := func() bool { return !collapsedSig.Get() }
 	shortcutsOpen := func() bool {
 		_ = a.Signals.Watch(kit.DomainLayout)
@@ -108,8 +108,8 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	}
 	card.Children(func() {
 		ui.Show(shortcutsOpen, func() { a.registerAskCardShortcuts(cp, reqID, ap, st, isMulti, submitAnswer) })
-		a.buildAskHeader(cp, reqID, headline, isMulti, extraCount, expiryReader, collapsedSig, collapsedPtr, pa.Answering, reduced, m, p)
-		anim.PlumeCollapsibleBlock(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, reduced, func() {
+		a.buildAskHeader(cp, reqID, headline, isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, reduced, m, p)
+		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, reduced, p.Float, func() {
 			if strings.TrimSpace(ap.ActionURL) != "" {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa, p) })
 			}
@@ -130,7 +130,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	})
 }
 
-func (a *view) buildAskHeader(cp *state.ChatPane, reqID, headline string, isMulti bool, extraCount int, expiryReader ui.Reader[string], collapsedSig *ui.Signal[bool], collapsedPtr *string, disabled, reduced bool, m locales.Messages, p theme.Palette) {
+func (a *view) buildAskHeader(cp *state.ChatPane, reqID, headline string, isMulti bool, readExtra func() int, expiryReader ui.Reader[string], collapsedSig *ui.Signal[bool], collapsedPtr *string, disabled, reduced bool, m locales.Messages, p theme.Palette) {
 	toggleCollapse := func() {
 		next := !collapsedSig.Peek()
 		if next {
@@ -179,9 +179,9 @@ func (a *view) buildAskHeader(cp *state.ChatPane, reqID, headline string, isMult
 					ui.Text(multiLabel).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
 				})
 			}
-			if extraCount > 0 {
-				ui.Text(fmt.Sprintf("1/%d", extraCount+1)).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
-			}
+			ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() {
+				ui.Text(func() string { return fmt.Sprintf("1/%d", readExtra()+1) }).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+			})
 			ui.Show(func() bool { return expiryReader.Get() != "" }, func() {
 				ui.Text(expiryReader.Get).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 			})

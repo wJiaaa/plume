@@ -370,30 +370,31 @@ func shouldUpdateFollowAnim(followSet bool, prev, next ui.Animation) bool {
 	return true
 }
 
-// buildFloatingApprovalOverlay 将审批/问答卡提升至主对话列底部绝对定位浮动覆盖层（悬于输入区正上方，0px 挤压消息流视口）。
+// buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主（满足父节点 laid==true 契约），实时回写高度联动留白并平滑跟移 Bottom。
 func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, readDockW func() float32) {
 	dockHSig, colWFn, maxW, isCompactPad, toolsHost := cp.EnsureComposerDockH(), cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout(), a.host.Tools
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
-	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
-		return tools.HasVisibleApprovalBannerFor(a.App, cp)
-	}, func() {
-		ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
-			s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
-			s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
-			s.Bottom(func() s.Length { return s.Px(dockHSig.Get() + 8) }),
-			s.Dynamic(func() s.Attr {
-				a.watchDomains(kit.DomainLayout)
-				if isCompactPad {
-					return s.Padding(0, 16)
-				}
-				pl, pr := kit.ChatColumnInsets(colWFn(), maxW)
-				return s.Padding(0, pr, 0, pl)
-			}),
-		).PassThrough(true).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, p, cp) })
-		})
+	cp.EnsureApprovalFloatH()
+	bottomReader := cards.SmoothFloatingDockBottom(dockHSig, 8, func() bool { return a.ReduceMotion() || p.Reduced })
+	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
+		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
+		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
+		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
+		s.Dynamic(func() s.Attr {
+			a.watchDomains(kit.DomainLayout)
+			if isCompactPad {
+				return s.Padding(0, 16)
+			}
+			pl, pr := kit.ChatColumnInsets(colWFn(), maxW)
+			return s.Padding(0, pr, 0, pl)
+		}),
+	).PassThrough(true).Children(func() {
+		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).PassThrough(true)
+		colSize := cardCol.Size()
+		cardCol.Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, p, cp) })
+		ui.Watch(colSize.Get, func(sz, _ ui.Size) { cp.SetApprovalFloatH(sz.Height) })
+		ui.OnCleanup(func() { cp.SetApprovalFloatH(0) })
 	})
 }

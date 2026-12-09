@@ -291,7 +291,7 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 	stageSize := stage.Size()
 	cp.FloatingApprovalHost = true
 	cp.EnsureMainColWidth()
-	cp.EnsureComposerDockH()
+	_, _ = cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
 	ui.OnCleanup(func() { cp.FloatingApprovalHost = false })
 	ui.Watch(func() [2]float32 { return [2]float32{stageSize.Get().Width, curDockWMemo.Get()} }, func(cur, _ [2]float32) {
 		if cur[0] > 0 {

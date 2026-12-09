@@ -12,7 +12,9 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
@@ -62,37 +64,27 @@ func BuildApprovalBanner(a *state.App, h *Host, p theme.Palette) {
 func BuildApprovalBannerFor(a *state.App, h *Host, p theme.Palette, cp *state.ChatPane) {
 	(&view{App: a, host: h.orEmpty()}).buildApprovalBannerFor(p, cp)
 }
-
 func BuildPlanApprovalCard(a *state.App, h *Host, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	v := &view{App: a, host: h.orEmpty()}
-	cp := a.ActivePane()
-	if v.tryBuildPluginRequestCard(cp, pa, "", extraCount, p) {
-		return
-	}
-	v.buildPlanApprovalCardFor(cp, pa, extraCount, p)
+	BuildPlanApprovalCardFor(a, h, a.ActivePane(), pa, extraCount, p)
 }
 
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	v := &view{App: a, host: h.orEmpty()}
-	if v.tryBuildPluginRequestCard(cp, pa, "", extraCount, p) {
+	v, readExtra := &view{App: a, host: h.orEmpty()}, func() int { return extraCount }
+	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra, p) {
 		return
 	}
-	v.buildPlanApprovalCardFor(cp, pa, extraCount, p)
+	v.buildPlanApprovalCardFor(cp, pa, readExtra, p)
 }
-
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
 	return (&view{App: a}).pendingPlanApprovalForSession(sessionID)
 }
-
 func BuildFullAccessConfirmDialog(a *state.App, h *Host, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildFullAccessConfirmDialog(p)
 }
-
 func BuildPermissionMenu(a *state.App, h *Host, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildPermissionMenu(p)
 }
-
 func BuildPermissionTrigger(a *state.App, h *Host, p theme.Palette, iconOnly bool) {
 	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(p, iconOnly, a.ActivePane())
 }
@@ -101,7 +93,6 @@ func BuildPermissionTrigger(a *state.App, h *Host, p theme.Palette, iconOnly boo
 func BuildPermissionTriggerFor(a *state.App, h *Host, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
 	(&view{App: a, host: h.orEmpty()}).buildPermissionTriggerFor(p, iconOnly, cp)
 }
-
 func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildToolGroupFor(sv, a.ActivePane(), groupKey, members, tailLive, p)
 }
@@ -120,31 +111,22 @@ func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey s
 func BuildToolGroupForLive(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, readMembers, readTailLive, p)
 }
-
-func CancelApproval(a *state.App, id string) {
-	(&view{App: a}).cancelApproval(id)
-}
-
+func CancelApproval(a *state.App, id string) { (&view{App: a}).cancelApproval(id) }
 func EnqueueApproval(a *state.App, req agent.ApprovalRequest, respCh chan agent.ApprovalDecision, expiresAt time.Time) {
 	(&view{App: a}).enqueueApproval(req, respCh, expiresAt)
 }
-
 func HasPendingApprovalForCall(a *state.App, callID string) bool {
 	return (&view{App: a}).hasPendingApprovalForCall(callID)
 }
-
 func HasPendingApprovalForCurrent(a *state.App) bool {
 	return (&view{App: a}).hasPendingApprovalForCurrent()
 }
-
 func HasPendingApprovalForSession(a *state.App, sessionID string) bool {
 	return (&view{App: a}).hasPendingApprovalForSession(sessionID)
 }
-
 func RequestPermissionModeChange(a *state.App, h *Host, mode agent.PermissionMode) {
 	(&view{App: a, host: h.orEmpty()}).requestPermissionModeChange(mode)
 }
-
 func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	(&view{App: a}).resolveApproval(id, dec)
 }
@@ -264,56 +246,65 @@ func isProtectedRequestCard(a *state.App, pa *state.PendingApproval) bool {
 	return isEsc || isDataDir
 }
 
-func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, extraCount int, p theme.Palette) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
-		return false
-	}
-	sid := pa.Req.SessionID
+func (a *view) baseRequestCardReq(cp *state.ChatPane, pa *state.PendingApproval) stateplugins.RequestCardReq {
+	sid, paneID, kind := pa.Req.SessionID, "", "approval"
 	if sid == "" {
 		sid = paneSessionID(a.App, cp)
 	}
-	paneID := ""
 	if cp != nil {
 		paneID = cp.ID
 	}
-	kind := "approval"
-	var payload json.RawMessage
 	switch {
 	case pa.Kind == statewf.RequestKindOffer:
 		kind = string(statewf.RequestKindOffer)
-		payload, _ = json.Marshal(map[string]any{"title": pa.Req.Title})
 	case pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil:
 		kind = "ask_user"
-		payload, _ = json.Marshal(pa.AskPayload)
 	case pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil:
 		kind = "plan_approval"
-		payload, _ = json.Marshal(pa.PlanPayload)
+	}
+	return stateplugins.RequestCardReq{
+		PaneID: paneID, SessionID: sid, RequestID: pa.Req.ID, CallID: pa.Req.CallID,
+		Kind: kind, ToolName: pa.Req.ToolName, Title: pa.Req.Title, Summary: pa.Req.Summary,
+	}
+}
+
+func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingApproval) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
+		return false
+	}
+	_ = a.Signals.Watch(kit.DomainPlugins)
+	return a.RT.Plugins.FindRequestCardContributor(a.baseRequestCardReq(cp, pa)) != nil
+}
+
+func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, p theme.Palette) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
+		return false
+	}
+	req := a.baseRequestCardReq(cp, pa)
+	switch req.Kind {
+	case string(statewf.RequestKindOffer):
+		req.Payload, _ = json.Marshal(map[string]any{"title": pa.Req.Title})
+	case "ask_user":
+		req.Payload, _ = json.Marshal(pa.AskPayload)
+	case "plan_approval":
+		req.Payload, _ = json.Marshal(pa.PlanPayload)
 	default:
-		obj := map[string]any{
-			"reason":      pa.Req.Reason,
-			"detail":      pa.Req.Detail,
-			"diffPath":    pa.Req.DiffPath,
-			"subject":     pa.Req.Subject,
-			"allowAlways": pa.Req.AllowAlways && !a.IsStewardActiveNow(),
-		}
+		obj := map[string]any{"reason": pa.Req.Reason, "detail": pa.Req.Detail, "diffPath": pa.Req.DiffPath, "subject": pa.Req.Subject, "allowAlways": pa.Req.AllowAlways && !a.IsStewardActiveNow()}
 		if len(pa.Req.ToolInput) > 0 && json.Valid(pa.Req.ToolInput) {
 			obj["toolInput"] = pa.Req.ToolInput
 		}
-		payload, _ = json.Marshal(obj)
+		req.Payload, _ = json.Marshal(obj)
 	}
-	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, cp)
-	req := stateplugins.RequestCardReq{
-		PaneID: paneID, SessionID: sid, RequestID: pa.Req.ID, CallID: pa.Req.CallID,
-		Kind: kind, ToolName: pa.Req.ToolName, Title: pa.Req.Title, Summary: pa.Req.Summary,
-		Payload: payload, ExtraCount: extraCount, ExpiresAt: pa.ExpiresAt,
-		Popout: popout, WindowID: windowID, NewWebView: newWV, BuildFallback: func() {},
+	if readExtra != nil {
+		req.ExtraCount = ui.Untrack(readExtra)
 	}
+	req.ExtraCountReader, req.ExpiresAt, req.BuildFallback = readExtra, pa.ExpiresAt, func() {}
+	req.Popout, req.WindowID, req.NewWebView = state.ResolveSessionWebViewTarget(a.App, cp)
 	rc := a.RT.Plugins.FindRequestCardContributor(req)
 	if rc == nil {
 		return false
 	}
-	rendered := false
-	wrapAttrs := []s.Attr{s.Width(s.Fill)}
+	rendered, wrapAttrs := false, []s.Attr{s.Width(s.Fill)}
 	if srcLabel != "" {
 		wrapAttrs = append(wrapAttrs, s.Gap(4))
 	}
@@ -324,7 +315,9 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		}
 		rendered = rc.BuildRequestCard(p, req)
 	})
-	if !rendered && srcLabel != "" {
+	if rendered {
+		p.Motion(wrap, anim.FloatCardTransition(a.ReduceMotion() || p.Reduced))
+	} else if srcLabel != "" {
 		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}
 	return rendered

@@ -165,6 +165,55 @@ func TranscriptBottomInsetWithDock(a *state.App, isChild bool, sessionID string,
 	return TranscriptBottomInset(a, isChild, sessionID, base, agentsBarExtra)
 }
 
+// EffectiveFloatingDockHeight 合成底部悬浮输入区与浮动审批/提问卡的联合占高，
+// 确保浮动卡弹出时对话流底部留白同步抬高，不压盖最末消息与工具胶囊。
+func EffectiveFloatingDockHeight(dockH, floatCardH float32) float32 {
+	base := max(float32(0), dockH)
+	if floatCardH > 0.5 {
+		return base + floatCardH + 8
+	}
+	return base
+}
+
+// ClampTranscriptBottomInset 在极端矮视口下保留至少 72px 内容露出高度，防止浮动卡占满整屏时列表高度归零。
+func ClampTranscriptBottomInset(inset, minSafe, viewH float32) float32 {
+	if viewH > 0 && inset > viewH-72 {
+		return max(minSafe, viewH-72)
+	}
+	return inset
+}
+
+// SmoothFloatingCardHeight 将浮动交互卡实时渲染高度平滑过渡（200ms EasePlumeOut），
+// 与卡片入退场微动效同频抬升或回落对话流底部安全留白；减弱动效时瞬切。
+func SmoothFloatingCardHeight(floating bool, sig *ui.Signal[float32], reduced func() bool) ui.Reader[float32] {
+	if !floating || sig == nil {
+		return ui.NewSignal(float32(0))
+	}
+	return anim.AnimateToOrJump(func() float32 {
+		return max(float32(0), sig.Get())
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, reduced)
+}
+
+// SmoothFloatingDockBottom 平滑跟随底部悬浮输入区高度变化：
+// 首帧从未测量 0 到实测高度瞬切避免穿越输入框上滑，后续高度变动走 200ms EasePlumeOut 平滑跟移。
+func SmoothFloatingDockBottom(sig *ui.Signal[float32], extra float32, reduced func() bool) ui.Reader[float32] {
+	if sig == nil {
+		return ui.NewSignal(extra)
+	}
+	initH := max(float32(0), ui.Untrack(sig.Get))
+	smooth := ui.NewAnimated(initH, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true})
+	measured := initH > 0
+	ui.Watch(sig.Get, func(next, _ float32) {
+		target := max(float32(0), next)
+		instant := !measured || target <= 0 || (reduced != nil && reduced())
+		if target > 0 {
+			measured = true
+		}
+		anim.JumpOrAnimate(smooth, target, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, instant)
+	})
+	return ui.NewMemo(func() float32 { return max(float32(0), smooth.Get()) + extra })
+}
+
 // TranscriptBottomInset 计算对话流底部安全留白：主会话挂有活跃子任务 AgentsBar 时自动追加缓冲，避免回底按钮或底栏压住末行。
 func TranscriptBottomInset(a *state.App, isChild bool, sessionID string, base, agentsBarExtra float32) float32 {
 	if !isChild && a != nil && a.RT != nil && a.RT.ChildTasks != nil && sessionID != "" {

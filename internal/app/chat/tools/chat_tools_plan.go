@@ -43,7 +43,7 @@ type planCardState struct {
 	pa                      *state.PendingApproval
 	rev                     *statewf.PlanReviewState
 	reqID, subject          string
-	extraCount              int
+	readExtra               func() int
 	showAutoAccept, reduced bool
 	m                       locales.Messages
 	revTick                 *ui.Signal[uint64]
@@ -60,7 +60,7 @@ func (st *planCardState) notify(a *view) {
 	a.Signals.Notify(kit.DomainOverlays)
 }
 
-func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, p theme.Palette) {
 	pp := pa.PlanPayload
 	if pp == nil {
 		return
@@ -78,8 +78,8 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	}
 	effMode, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(sid))
 	st := &planCardState{
-		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), extraCount: extraCount,
-		reduced: a.ReduceMotion() || p.Reduced, m: m, showAutoAccept: !tightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow(),
+		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), readExtra: readExtra,
+		reduced: a.ReduceMotion() || p.Reduced, m: m, showAutoAccept: !tightened && effMode == agent.PermissionAsk,
 		revTick: ui.NewSignal(uint64(0)), fbSig: ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus),
 		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(m, pa.ExpiresAt),
 	}
@@ -107,7 +107,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	})
 	// 对齐 Electron .plume-plan-card：非浮层内联卡（无毛玻璃、无投影），左对齐于消息正文列，最宽 600px。
 	card := ui.Column().Key(paneScopedKey(cp, "plan-card-"+reqID)).Style(s.Width(s.Fill), s.MaxWidth(planCardMaxWidth), s.MaxHeight(func() s.Length { return s.Px(vpMemo.Get().maxCardH) }), s.AlignSelf(s.Start), s.Radius(p.RDialog), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Background(p.Float), s.Overflow(s.Clip)).Unselectable().Role(ui.RoleDialog).Label(m.PlanApprovalHeading())
-	p.Motion(card, anim.PlumeCollapseTransition())
+	p.Motion(card, anim.FloatCardTransition(st.reduced))
 	cardSize := card.Size()
 	st.metricsMemo = ui.NewMemo(func() planMetrics {
 		aw, sk := planCardActionMetrics(a.App, winSize.Get().Width, cardSize.Get().Width, vpMemo.Get().stageW)
@@ -163,7 +163,7 @@ func (a *view) registerPlanCardShortcuts(st *planCardState) {
 		}
 	})
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() {
-		if can() && !inRev() && st.showAutoAccept {
+		if can() && !inRev() && st.showAutoAccept && !a.IsStewardActiveNow() {
 			a.acceptPlanApproval(st, true, false)
 		}
 	})
@@ -221,9 +221,9 @@ func (a *view) buildPlanCardHeader(st *planCardState, p theme.Palette) {
 			}
 		})
 		ui.Show(func() bool { return st.expiryReader.Get() != "" }, func() { ui.Text(st.expiryReader.Get).Style(meta) })
-		if st.extraCount > 0 {
-			ui.Text(fmt.Sprintf("+%d", st.extraCount)).Style(meta)
-		}
+		ui.Show(func() bool { return st.readExtra != nil && st.readExtra() > 0 }, func() {
+			ui.Text(func() string { return fmt.Sprintf("+%d", st.readExtra()) }).Style(meta)
+		})
 		if a.host.OpenPlanPanel != nil {
 			ui.ButtonBase().Key(paneScopedKey(st.cp, "plan-open-panel-"+st.reqID)).Style(s.NoShrink(true), s.Padding(2, 4), s.Radius(p.RSM), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(p.AccentDim)), theme.HoverAttr(p.Animating)).Label(st.m.PlanOpenPanelButton()).OnClick(func() {
 				a.host.OpenPlanPanel(st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan)
@@ -311,11 +311,11 @@ func (a *view) buildPlanActions(st *planCardState, p theme.Palette) {
 		handoffModel string
 		commentCount int
 		answering    bool
+		autoAllowed  bool
 	}
 	actionsMemo := ui.NewMemo(func() planActionsKey {
-		_ = st.revTick.Get()
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return planActionsKey{st.revMemo.Get(), st.metricsMemo.Get(), st.rev.HandoffModel, len(st.rev.Comments), st.pa.Answering}
+		_, _, _ = st.revTick.Get(), a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainPlugins)
+		return planActionsKey{st.revMemo.Get(), st.metricsMemo.Get(), st.rev.HandoffModel, len(st.rev.Comments), st.pa.Answering, st.showAutoAccept && !a.IsStewardActiveNow()}
 	})
 	ui.Row().Key(paneScopedKey(st.cp, "plan-actions-"+st.reqID)).Style(s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 		ui.DynamicOn(actionsMemo.Get, func(ak planActionsKey) {
@@ -342,7 +342,7 @@ func (a *view) buildPlanActions(st *planCardState, p theme.Palette) {
 					planBtn("plan-send-revision-"+st.reqID, st.m.PlanSendRevisionButton(), "", true, st.pa.Answering || !rs.hasFeedback, "cmd-enter", 0, met.showKeys, func() { a.submitPlanRevision(st) })
 					return
 				}
-				if st.showAutoAccept {
+				if ak.autoAllowed {
 					planBtn("plan-accept-auto-"+st.reqID, st.m.PlanAcceptAutoButton(), "", false, st.pa.Answering, "shift-cmd-enter", 0, met.showKeys, func() { a.acceptPlanApproval(st, true, false) })
 				}
 				planBtn("plan-accept-"+st.reqID, st.m.PlanAcceptButton(), "", true, st.pa.Answering, "cmd-enter", 0, met.showKeys, func() { a.acceptPlanApproval(st, false, false) })

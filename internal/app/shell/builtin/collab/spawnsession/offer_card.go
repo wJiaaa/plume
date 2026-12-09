@@ -21,7 +21,7 @@ import (
 )
 
 // buildOfferCard 渲染输入框上方毛玻璃阴影询问卡（可折叠顶栏、倒计时、+N 排队计数、左侧「以后不再问」、右侧同款模型/档位 + 32px「开新会话」）。
-func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID string, offer domain.PendingOffer, extraCount int) {
+func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID string, offer domain.PendingOffer, readExtra func() int) {
 	txt := stringsFor(m)
 	draft := p.ensureOfferDraft(offer)
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
@@ -52,7 +52,7 @@ func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID st
 				s.BoxShadow{Y: 1, Blur: 6, Spread: -2, Color: s.RGBA(0, 0, 0, kit.LerpFloat32(0.08, 0.38, d))},
 			),
 		).Role(ui.RoleDialog).Label(txt.offerHeadline)
-		pal.Motion(card, anim.PlumeCollapseTransition())
+		pal.Motion(card, anim.FloatCardTransition(reduced))
 		glassTint := pal.Float.Alpha(0.92)
 		card.Draw(func(painter *ui.Painter, r ui.Rect) {
 			kit.DrawFrostedSurface(painter, r, 12, glassTint, pal.Float.Alpha(0.96), pal.RCard)
@@ -84,12 +84,12 @@ func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID st
 							s.SingleLine(true), s.NoShrink(true),
 						)
 					})
-					if extraCount > 0 {
-						ui.Text(fmt.Sprintf("+%d", extraCount)).Style(
+					ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() {
+						ui.Text(func() string { return fmt.Sprintf("+%d", readExtra()) }).Style(
 							s.FontSize(12), s.TextColor(pal.InkFaint), s.FontFeatures("tnum"),
 							s.SingleLine(true), s.NoShrink(true),
 						)
-					}
+					})
 					ui.Box().Style(
 						s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 					).Children(func() {
@@ -111,7 +111,7 @@ func (p *Plugin) buildOfferCard(pal theme.Palette, m locales.Messages, paneID st
 				}
 			})
 
-			anim.PlumeCollapsibleBlock(barKey+"-collapse", func() bool { return !collapsedSig.Get() }, reduced, func() {
+			anim.PlumeCollapsibleBlockOnSurface(barKey+"-collapse", func() bool { return !collapsedSig.Get() }, reduced, pal.Float, func() {
 				if t := strings.TrimSpace(offer.Title); t != "" {
 					ui.Box().Style(s.Width(s.Fill), s.Padding(8, 16)).Children(func() {
 						ui.Text(t).Style(s.FontSize(14), s.LineHeight(1.5), s.TextColor(pal.Ink))
