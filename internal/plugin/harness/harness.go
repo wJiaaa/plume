@@ -98,7 +98,14 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		if req.Text != "" || len(content) == 0 {
 			content = append(content, llm.Content{Type: "text", Text: req.Text})
 		}
-		user := llm.Message{Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText, Synthetic: req.Delivery != nil, Timestamp: time.Now().UnixMilli(), Attachments: append([]llm.FileAttachment(nil), req.FileRefs...)}
+		user := llm.Message{
+			Role:        llm.RoleUser,
+			Content:     content,
+			DisplayText: req.DisplayText,
+			Synthetic:   req.Delivery != nil,
+			Timestamp:   time.Now().UnixMilli(),
+			Attachments: append([]llm.FileAttachment(nil), req.FileRefs...),
+		}
 		seq, err := store.AppendRecord(ctx, req.SessionID, session.Record{Message: user, Delivery: req.Delivery})
 		if err != nil {
 			return result, err
@@ -122,7 +129,10 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	recovery := guard.NewRecoveryTracker()
 	awaitWatch := guard.NewAwaitWatch()
 	var nextSyntheticNote string
-	pendingContinue, steeredInTurn, retryingStep, stepEndContinues := req.Continue, false, false, 0
+	pendingContinue := req.Continue
+	steeredInTurn := false
+	retryingStep := false
+	stepEndContinues := 0
 	var overflow compaction.OverflowState
 	var lastReqAt time.Time
 
@@ -134,7 +144,12 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		}
 		history, ctxRec := h.projectRequestMessages(ctx, req.SessionID, rawHistory)
 		budget := compaction.ComputeBudgetWithTiers(req.WindowTokens, compaction.PricingTiers(req.Pricing))
-		usageSnap := compaction.ComputeContextUsageAfter(estimatedSystemTokens(ctxRec), compaction.EstimateToolsTokens(toolDefs), history, max(latestCompactedAt(ctxRec), ctxRec.ViewsAt))
+		usageSnap := compaction.ComputeContextUsageAfter(
+			estimatedSystemTokens(ctxRec),
+			compaction.EstimateToolsTokens(toolDefs),
+			history,
+			max(latestCompactedAt(ctxRec), ctxRec.ViewsAt),
+		)
 		if overflow.Stage == 0 && compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
 			if cRes, cErr := h.compactTurnSession(ctx, model, req, cb, lastReqAt, "auto"); cErr == nil && cRes.Compacted {
 				if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
@@ -189,7 +204,10 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			lastReqAt = time.Now()
 			overflow.Reset()
 		}
-		pendingContinue, nextSyntheticNote, steeredInTurn, promptAppendCtx = false, "", false, ""
+		pendingContinue = false
+		nextSyntheticNote = ""
+		steeredInTurn = false
+		promptAppendCtx = ""
 		h.coerceReplyToolCalls(&reply)
 		if modelErr == nil && ctx.Err() == nil {
 			h.saveStepContextEstimate(ctx, req.SessionID, prepared, prepared.Tools, reply, cb)

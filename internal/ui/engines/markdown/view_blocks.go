@@ -292,7 +292,10 @@ func (st *viewState) blockHook(c *ui.Context, r *blockRow) {
 		r.ver.Get()
 		st.making(r, func() {
 			made := false
-			ui.Untrack(func() struct{} { made = st.o.Block(st.doc, r.i); return struct{}{} })
+			ui.Untrack(func() struct{} {
+				made = st.o.Block(st.doc, r.i)
+				return struct{}{}
+			})
 			if !made {
 				st.content(c, r)
 			}
@@ -320,7 +323,15 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 			ui.Dynamic(func() { st.making(r, func() { st.o.HTML(r.text.Get()) }) })
 			return
 		}
-		st.note(ui.Text(r.text).Style(style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.LetterSpacing(0)), r, nil, 0)
+		st.note(
+			ui.Text(r.text).Style(
+				style.Font(th.CodeFont),
+				style.FontSize(th.Em(th.CodeSize)),
+				style.TextColor(st.mutedColor()),
+				style.LetterSpacing(0),
+			),
+			r, nil, 0,
+		)
 	case parser.MathBlock:
 		st.mathBlock(c, r)
 	case parser.Quote:
@@ -330,7 +341,12 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 		}
 		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
 			ui.Box().Style(style.Width(th.QuoteBarWidth), style.Background(st.themeColor(func(t *Theme) style.Color { return t.QuoteBar })), style.NoShrink(true))
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 0, th.Em(0.85)), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.QuoteText }))).Children(func() { st.blocks(c, r) })
+			ui.Column().Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Padding(0, 0, 0, th.Em(0.85)),
+				style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.QuoteText })),
+			).Children(func() { st.blocks(c, r) })
 		})
 	case parser.List:
 		st.list(c, r)
@@ -370,10 +386,18 @@ func (st *viewState) mathBlock(c *ui.Context, r *blockRow) {
 	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		st.note(ui.Text(r.text).Style(
-			style.Font(th.CodeFont), style.FontSize(th.Em(th.CodeSize)), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.LetterSpacing(0), style.NoWrap(true),
+			style.Font(th.CodeFont),
+			style.FontSize(th.Em(th.CodeSize)),
+			style.TextColor(st.mutedColor()),
+			style.LetterSpacing(0),
+			style.NoWrap(true),
 			ui.LivePose(func() style.Transform { return style.Transform{X: -overX.Get()} }),
 		), r, nil, 0)
 	})
+}
+
+func (st *viewState) mutedColor() func() style.Color {
+	return st.themeColor(func(t *Theme) style.Color { return t.Muted })
 }
 
 func (st *viewState) alert(c *ui.Context, r *blockRow) {

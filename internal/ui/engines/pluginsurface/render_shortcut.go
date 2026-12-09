@@ -152,13 +152,10 @@ func (st *State) renderShortcutControl(
 		recordingHint = "Press shortcut..."
 	}
 
-	owner, gen, docID, rev, fldID, submitOnChange := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
+	commitField := st.fieldChangeCommitter(surf, n, draft)
 	applyNext := func(next string) {
 		valSig.Set(next)
-		draft.clearFieldError(fldID)
-		if submitOnChange {
-			_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
-		}
+		commitField()
 	}
 
 	ui.Row().Key(stableKey+"-wrap").Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
@@ -237,7 +234,17 @@ func (st *State) renderShortcutControl(
 				clearTip = "Clear shortcut"
 			}
 			ui.Show(func() bool { return strings.TrimSpace(valSig.Get()) != "" }, func() {
-				action.Button(action.ButtonSpec{Key: key + "-hk-clr-" + n.ID, Icon: icons.Eraser, Tooltip: clearTip, Tone: action.ToneOutline, Size: action.SizeXS, OnClick: func() { recording.Set(false); applyNext("") }})
+				action.Button(action.ButtonSpec{
+					Key:     key + "-hk-clr-" + n.ID,
+					Icon:    icons.Eraser,
+					Tooltip: clearTip,
+					Tone:    action.ToneOutline,
+					Size:    action.SizeXS,
+					OnClick: func() {
+						recording.Set(false)
+						applyNext("")
+					},
+				})
 			})
 		}
 	})
@@ -259,7 +266,11 @@ func (st *State) renderSettingsActionRow(key string, surf Surface, n uischema.No
 							ui.Text(ch.Text).Key(chKey).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 						} else {
 							chTone := ch.Tone
-							attrs := []s.Attr{s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, chTone, true) }))}
+							attrs := []s.Attr{
+								s.FontSize(theme.FontCaption),
+								s.LineHeight(1.4),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, chTone, true) })),
+							}
 							if ch.Mono {
 								attrs = append(attrs, s.Font("monospace"))
 							}

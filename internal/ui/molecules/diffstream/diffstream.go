@@ -96,12 +96,22 @@ func StatRow(added, removed int, alignEnd bool) {
 	}
 	ui.Row().Style(attrs...).Children(func() {
 		if added > 0 {
-			ui.Text("+"+FormatStatCount(added)).Style(s.Font("monospace"), s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })), s.SingleLine(true))
+			renderDiffStatDelta(r, "+"+FormatStatCount(added), func(cur theme.Palette) s.Color { return cur.Ok })
 		}
 		if removed > 0 {
-			ui.Text("−"+FormatStatCount(removed)).Style(s.Font("monospace"), s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })), s.SingleLine(true))
+			renderDiffStatDelta(r, "−"+FormatStatCount(removed), func(cur theme.Palette) s.Color { return cur.Danger })
 		}
 	})
+}
+
+func renderDiffStatDelta(r ui.Reader[theme.Palette], label string, colorFn func(theme.Palette) s.Color) {
+	ui.Text(label).Style(
+		s.Font("monospace"),
+		s.FontSize(12),
+		s.FontFeatures("tnum"),
+		s.TextColor(theme.ColorOf(r, colorFn)),
+		s.SingleLine(true),
+	)
 }
 
 // Toolbar 渲染 34px 固定工具栏：文件数、总增删统计、全展/全折、统一/分栏切换（<540px 自动隐藏）、自动换行与尾部扩展槽。
@@ -114,7 +124,13 @@ func Toolbar(spec ToolbarSpec) {
 		s.BorderWidth(0, 0, 1, 0),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.LineSoft)) }),
 	).Children(func() {
-		ui.Text(spec.FileCountText).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true))
+		ui.Text(spec.FileCountText).Style(
+			s.FontSize(12),
+			s.FontFeatures("tnum"),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.SingleLine(true),
+			s.NoShrink(true),
+		)
 		StatRow(spec.TotalAdded, spec.TotalRemoved, false)
 
 		ui.Spacer().Style(s.MinWidth(4))
@@ -216,7 +232,14 @@ func FileItem(spec FileItemSpec) {
 		}
 		pinAttrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Background(theme.ColorOf(r, baseBgOf))}
 		if spec.Open {
-			pinAttrs = append(pinAttrs, s.Position(s.Sticky), s.Top(0), s.ZIndex(10), s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
+			pinAttrs = append(
+				pinAttrs,
+				s.Position(s.Sticky),
+				s.Top(0),
+				s.ZIndex(10),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+			)
 		}
 		pin := ui.Box().Key(spec.Key + "-pin").Style(pinAttrs...)
 		pin.Children(func() {

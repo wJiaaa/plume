@@ -317,7 +317,12 @@ func (st *viewState) images(c *ui.Context, r *blockRow) {
 				if label == "" {
 					label = ref.dest
 				}
-				btn := ui.ButtonBase().Style(style.Padding(th.Em(0.35), th.Em(0.65)), style.Radius(th.Em(0.3)), style.Background(th.CodeBackground), style.Cursor(style.CursorPointer)).Label(label).Tooltip(ref.dest)
+				btn := ui.ButtonBase().Style(
+					style.Padding(th.Em(0.35), th.Em(0.65)),
+					style.Radius(th.Em(0.3)),
+					style.Background(th.CodeBackground),
+					style.Cursor(style.CursorPointer),
+				).Label(label).Tooltip(ref.dest)
 				if st.o.OnLink != nil {
 					btn.OnClick(func() { st.o.OnLink(ref.dest) })
 				}

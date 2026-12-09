@@ -249,8 +249,12 @@ func commandMenuContentHash(items []CommandMenuItem, query, emptyText string) ui
 		writeStr(it.Source)
 		writeStr(fmt.Sprintf("%p", it.Icon))
 		if it.IconColor.IsSet() {
-			var cb [4]byte
-			cb[0], cb[1], cb[2], cb[3] = byte(it.IconColor.R*255), byte(it.IconColor.G*255), byte(it.IconColor.B*255), byte(it.IconColor.A*255)
+			cb := [4]byte{
+				byte(it.IconColor.R * 255),
+				byte(it.IconColor.G * 255),
+				byte(it.IconColor.B * 255),
+				byte(it.IconColor.A * 255),
+			}
 			_, _ = h.Write(cb[:])
 		} else {
 			_, _ = h.Write([]byte{0})
@@ -259,7 +263,15 @@ func commandMenuContentHash(items []CommandMenuItem, query, emptyText string) ui
 	return h.Sum64()
 }
 
-func renderCommandMenuList(r ui.Reader[theme.Palette], scope func(func()), spec CommandMenuSpec, items []CommandMenuItem, query, emptyText string, gate *PointerHoverGate, overflowing *ui.Memo[bool]) {
+func renderCommandMenuList(
+	r ui.Reader[theme.Palette],
+	scope func(func()),
+	spec CommandMenuSpec,
+	items []CommandMenuItem,
+	query, emptyText string,
+	gate *PointerHoverGate,
+	overflowing *ui.Memo[bool],
+) {
 	if len(items) == 0 {
 		scope(func() { MenuEmpty(emptyText) })
 		return
@@ -282,7 +294,17 @@ func renderCommandMenuList(r ui.Reader[theme.Palette], scope func(func()), spec 
 	}
 }
 
-func renderCommandMenuRow(r ui.Reader[theme.Palette], spec CommandMenuSpec, activeFn func() int, idx int, item CommandMenuItem, query string, gate *PointerHoverGate, overflowing *ui.Memo[bool], notifyHover func(int)) {
+func renderCommandMenuRow(
+	r ui.Reader[theme.Palette],
+	spec CommandMenuSpec,
+	activeFn func() int,
+	idx int,
+	item CommandMenuItem,
+	query string,
+	gate *PointerHoverGate,
+	overflowing *ui.Memo[bool],
+	notifyHover func(int),
+) {
 	rowKey := cmp.Or(item.Key, spec.Key+"-item-"+strconv.Itoa(idx))
 	label := cmp.Or(item.Title, item.Prefix+item.Name)
 

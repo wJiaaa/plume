@@ -225,12 +225,20 @@ func createStdioPipes() (pipes [6]*os.File, err error) {
 	return pipes, nil
 }
 
-func launchAppContainerProcess(ctx context.Context, exePath, cmdLine, workDir string, env []string, secCaps *securityCapabilities, job *safeJobHandle) (*windowsAppContainerChild, error) {
+func launchAppContainerProcess(
+	ctx context.Context,
+	exePath, cmdLine, workDir string,
+	env []string,
+	secCaps *securityCapabilities,
+	job *safeJobHandle,
+) (*windowsAppContainerChild, error) {
 	p, err := createStdioPipes()
 	if err != nil {
 		return nil, fmt.Errorf("create stdio pipes: %w", err)
 	}
-	stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW := p[0], p[1], p[2], p[3], p[4], p[5]
+	stdinR, stdinW := p[0], p[1]
+	stdoutR, stdoutW := p[2], p[3]
+	stderrR, stderrW := p[4], p[5]
 	childClosed, succeeded := false, false
 	closeChildEnds := func() {
 		if !childClosed {

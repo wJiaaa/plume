@@ -178,7 +178,11 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 		if raw, _ := rows.Values[0][0].(string); raw != "" {
 			var prev storedRecordBody
 			if json.Unmarshal([]byte(raw), &prev) == nil {
-				rec.Origin, rec.FromPlugin, rec.AnsweredBy, rec.Delivery, rec.Peer = prev.Origin, prev.FromPlugin, prev.AnsweredBy, prev.Delivery, prev.Peer
+				rec.Origin = prev.Origin
+				rec.FromPlugin = prev.FromPlugin
+				rec.AnsweredBy = prev.AnsweredBy
+				rec.Delivery = prev.Delivery
+				rec.Peer = prev.Peer
 			}
 		}
 	}

@@ -113,7 +113,13 @@ func readBundlePricing(raw json.RawMessage) *llm.ModelPricing {
 		tin, ok2 := jsonRate(t["input"])
 		tout, ok3 := jsonRate(t["output"])
 		if ok1 && ok2 && ok3 {
-			pricing.Tiers = append(pricing.Tiers, llm.PricingTier{AboveTokens: above, Input: tin, Output: tout, CacheRead: jsonRatePtr(t["cacheRead"]), CacheWrite: jsonRatePtr(t["cacheWrite"])})
+			pricing.Tiers = append(pricing.Tiers, llm.PricingTier{
+				AboveTokens: above,
+				Input:       tin,
+				Output:      tout,
+				CacheRead:   jsonRatePtr(t["cacheRead"]),
+				CacheWrite:  jsonRatePtr(t["cacheWrite"]),
+			})
 		}
 	}
 	// 手填的价格是人敲的，优先于目录；其余的是一次目录查询，可以再查。

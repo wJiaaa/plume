@@ -71,7 +71,11 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r)) {
 		return false
 	}
-	r.rev, r.end, r.imageRev, r.linkIconRev, r.themeRev = b.Revision(), b.End, imgRev, iconRev, st.themeRev
+	r.rev = b.Revision()
+	r.end = b.End
+	r.imageRev = imgRev
+	r.linkIconRev = iconRev
+	r.themeRev = st.themeRev
 	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
 	sb := &st.sb
 	sb.Doc, sb.Theme, sb.Block = d, &st.th, j

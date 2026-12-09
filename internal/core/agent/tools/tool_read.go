@@ -146,7 +146,11 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	// 3. 图片多模态回传：校验真实 magic bytes 与像素上限，优先无损落盘 session-media/ 避免数 MB base64 落库。
 	if mt := supportedVisionImageMIME(ext); mt != "" {
 		if info.Size() > readMaxImageBytes {
-			return agent.ToolOutput{Content: fmt.Sprintf("图片 %s 大小 %.2f MB，超过 20 MB 读取上限。", shown, float64(info.Size())/(1024*1024)), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+			return agent.ToolOutput{
+				Content: fmt.Sprintf("图片 %s 大小 %.2f MB，超过 20 MB 读取上限。", shown, float64(info.Size())/(1024*1024)),
+				IsError: true,
+				Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
+			}
 		}
 		raw, err := os.ReadFile(abs)
 		if err != nil {
@@ -173,7 +177,11 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 				imgBlock.Data = base64.StdEncoding.EncodeToString(raw)
 			}
 		}
-		return agent.ToolOutput{Content: fmt.Sprintf("[%s] 图片文件（%s，%d 字节）已作为多模态图片返回。", shown, imgBlock.MediaType, len(raw)), Images: []llm.Content{imgBlock}, Summary: locales.ToolSummaryReadPathLines(shown, 1)}
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("[%s] 图片文件（%s，%d 字节）已作为多模态图片返回。", shown, imgBlock.MediaType, len(raw)),
+			Images:  []llm.Content{imgBlock},
+			Summary: locales.ToolSummaryReadPathLines(shown, 1),
+		}
 	}
 
 	// 4. 文档文字层抽字（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP_LIKE）。

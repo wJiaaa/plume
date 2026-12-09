@@ -274,7 +274,9 @@ func parseBIFF8Sheet(ctx context.Context, name string, stream []byte, sst []stri
 			}
 		case biffRecLabelSST:
 			if len(p) >= 10 {
-				r, c, idx := int(binary.LittleEndian.Uint16(p[0:2])), int(binary.LittleEndian.Uint16(p[2:4])), int(binary.LittleEndian.Uint32(p[6:10]))
+				r := int(binary.LittleEndian.Uint16(p[0:2]))
+				c := int(binary.LittleEndian.Uint16(p[2:4]))
+				idx := int(binary.LittleEndian.Uint32(p[6:10]))
 				if idx >= 0 && idx < len(sst) {
 					if err := setCell(r, c, Cell{Text: sst[idx]}); err != nil {
 						return GridTable{}, bytesUsed, err

@@ -189,16 +189,22 @@ func (h *Host) NotifyProviderFailed(ctx context.Context, pluginID string, req pl
 
 // ListResources 在界面与事件通道枚举指定插件暴露的只读自定义资源（resource.list）。
 func (h *Host) ListResources(ctx context.Context, pluginID string, req pluginapi.ResourceListRequest) (pluginapi.ResourceListResponse, error) {
-	return dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, defaultResourceTimeoutMs, "resl", func(c context.Context, inst *runningInstance) (pluginapi.ResourceListResponse, error) {
-		return inst.transport.ListResources(c, req)
-	})
+	return dispatchChannelRPC(
+		h, ctx, pluginID, slotUIEvent, defaultResourceTimeoutMs, "resl",
+		func(c context.Context, inst *runningInstance) (pluginapi.ResourceListResponse, error) {
+			return inst.transport.ListResources(c, req)
+		},
+	)
 }
 
 // ReadResource 在界面与事件通道读取指定插件提供的只读自定义资源内容（resource.read）。
 func (h *Host) ReadResource(ctx context.Context, pluginID string, req pluginapi.ResourceReadRequest) (pluginapi.ResourceReadResponse, error) {
-	return dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, defaultResourceTimeoutMs, "resr", func(c context.Context, inst *runningInstance) (pluginapi.ResourceReadResponse, error) {
-		return inst.transport.ReadResource(c, req)
-	})
+	return dispatchChannelRPC(
+		h, ctx, pluginID, slotUIEvent, defaultResourceTimeoutMs, "resr",
+		func(c context.Context, inst *runningInstance) (pluginapi.ResourceReadResponse, error) {
+			return inst.transport.ReadResource(c, req)
+		},
+	)
 }
 
 // CallService 在界面与事件通道调用指定插件暴露的命名服务（service.call）。

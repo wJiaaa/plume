@@ -169,7 +169,13 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 		}),
 	)
 	box.Children(func() {
-		ui.Icon(ic).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+		ui.Icon(ic).Style(
+			s.Width(15),
+			s.Height(15),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })),
+			s.Margin(2, 0, 0, 0),
+			s.NoShrink(true),
+		)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			if title != "" {
 				ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })))
@@ -205,7 +211,13 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol),
 			)
 		})
-		ui.Box().Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })), s.Overflow(s.Clip)).Children(func() {
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Height(6),
+			s.Radius(3),
+			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
+			s.Overflow(s.Clip),
+		).Children(func() {
 			ui.Box().Style(s.Height(6), s.Width(s.Percent(ratio*100)), s.Radius(3), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })))
 		})
 	})

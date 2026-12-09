@@ -172,7 +172,12 @@ func (rt *Runtime) ResolveEngineProvider(agentID string) (pluginID, engineID str
 }
 
 // RunEngineTurn 直接使用 pkg/pluginapi 值类型发起外部执行引擎流式回合，零中间镜像拷贝。
-func (rt *Runtime) RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+func (rt *Runtime) RunEngineTurn(
+	ctx context.Context,
+	pluginID string,
+	req pluginapi.EngineTurnRequest,
+	onEvent func(pluginapi.EngineTurnEvent),
+) (pluginapi.EngineTurnResult, error) {
 	if rt == nil || rt.agentReg == nil {
 		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
 	}

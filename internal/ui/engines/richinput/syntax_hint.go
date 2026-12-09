@@ -265,7 +265,17 @@ func LiveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) 
 	}
 }
 
-func styleEditorSpans(c *ui.Context, doc *richtext.Document, st *State, initPal, p theme.Palette, codeFont string, matcher TokenMatcher, paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+func styleEditorSpans(
+	c *ui.Context,
+	doc *richtext.Document,
+	st *State,
+	initPal, p theme.Palette,
+	codeFont string,
+	matcher TokenMatcher,
+	paraIndex int,
+	pStyle richtext.ParagraphStyle,
+	spans []ui.Span,
+) []ui.Span {
 	if len(spans) == 0 {
 		syncIMEComposingFromParagraph(c, st, paraIndex, doc, "")
 		return spans

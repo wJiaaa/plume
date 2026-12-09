@@ -251,7 +251,14 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 }
 
 // FormatBashResult 将前台命令的有界缓冲输出与退出码语义（含 POSIX 退码 1 非错误及 126/127/信号名）组装为 ToolOutput。
-func FormatBashResult(command, desc, label string, policy sandbox.Policy, outBuf *bgjobs.OutputBuffer, logPath string, runErr, ctxErr error, changeRef *llm.FileChangeRef) agent.ToolOutput {
+func FormatBashResult(
+	command, desc, label string,
+	policy sandbox.Policy,
+	outBuf *bgjobs.OutputBuffer,
+	logPath string,
+	runErr, ctxErr error,
+	changeRef *llm.FileChangeRef,
+) agent.ToolOutput {
 	output := formatBufferWithHint(outBuf, logPath, "（没有输出）")
 	detMap := map[string]any{"kind": "bash", "command": command}
 	if logPath != "" {

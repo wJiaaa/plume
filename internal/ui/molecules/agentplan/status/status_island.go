@@ -146,7 +146,10 @@ func StatusIsland(opts Options) ui.Element {
 		).Style(
 			s.Width(func() s.Length { return s.Px(max(float32(100), pillWidthAnim.Get())) }),
 			s.Height(PillHeight),
-			s.Radius(func() float32 { pillR, _ := islandRadii(pal.Get()); return pillR }),
+			s.Radius(func() float32 {
+				pillR, _ := islandRadii(pal.Get())
+				return pillR
+			}),
 			s.BorderWidth(islandBorderWidth),
 			s.BorderColor(func() s.Color {
 				return islandBorderColor(snapMemo.Get().State, openSig.Get() || headerHover.Get(), pal.Get())

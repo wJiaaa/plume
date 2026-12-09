@@ -51,8 +51,14 @@ func drawAffinePill(painter *ui.Painter, path *ui.Path, af faceAffine, cu, cv, w
 	hw, hh := max(float32(0.03), w/2), max(float32(0.03), h/2)
 	r := min(hw, hh)
 	kr := r * 0.55228475
-	mv := func(u, v float32) { x, y := af.pt(u, v); path.MoveTo(x, y) }
-	ln := func(u, v float32) { x, y := af.pt(u, v); path.LineTo(x, y) }
+	mv := func(u, v float32) {
+		x, y := af.pt(u, v)
+		path.MoveTo(x, y)
+	}
+	ln := func(u, v float32) {
+		x, y := af.pt(u, v)
+		path.LineTo(x, y)
+	}
 	cb := func(u1, v1, u2, v2, u3, v3 float32) {
 		x1, y1 := af.pt(u1, v1)
 		x2, y2 := af.pt(u2, v2)

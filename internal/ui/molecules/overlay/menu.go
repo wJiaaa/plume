@@ -384,7 +384,12 @@ func MenuSection(key, title string, topPad float32) {
 		box = box.Key(key)
 	}
 	box.Style(s.Width(s.Fill), s.Padding(topPad, theme.Space8, theme.Space2, theme.Space8)).Children(func() {
-		ui.Text(title).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true))
+		ui.Text(title).Style(
+			s.FontSize(theme.FontLabel),
+			s.FontWeight(theme.WeightMedium),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			s.SingleLine(true),
+		)
 	})
 }
 

@@ -329,7 +329,14 @@ func (s *SlideState) Step(now time.Time, travel float64, reduced bool) (animatin
 	}
 
 	// 各物理弹簧目标（避免短路求值，确保全部弹簧同步步进）。
-	pressTarget, collapseTarget, spinTarget, dissolveTarget, morphTarget, memTarget := 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+	var (
+		pressTarget    float64
+		collapseTarget float64
+		spinTarget     float64
+		dissolveTarget float64
+		morphTarget    float64
+		memTarget      float64
+	)
 	if s.Dragging || s.AutoSliding || s.Phase != SlideIdle {
 		pressTarget = 1.0
 	}

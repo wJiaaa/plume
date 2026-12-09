@@ -312,7 +312,14 @@ func findShortestCycle(start string, depEdges map[string][]string, inComp map[st
 	return []string{start, start}
 }
 
-func resolveReadyAndWaiting(enabledIDs []string, specByID map[string]normalizedSpec, providers map[string]serviceBinding, depEdges map[string][]string, hasMissing map[string]bool, cycleErrors map[string]string) ([]string, map[string][]string) {
+func resolveReadyAndWaiting(
+	enabledIDs []string,
+	specByID map[string]normalizedSpec,
+	providers map[string]serviceBinding,
+	depEdges map[string][]string,
+	hasMissing map[string]bool,
+	cycleErrors map[string]string,
+) ([]string, map[string][]string) {
 	inDeg := make(map[string]int, len(enabledIDs))
 	allConsumers := make(map[string][]string)
 	var queue []string

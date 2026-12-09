@@ -190,11 +190,17 @@ func BuildFloatingToolbar(key string, doc *Document, cfg ToolbarConfig) {
 			bindToolbarDrag(bar, cfg.OnBarDrag)
 		}
 		bar.Children(func() {
+			docFlag := func(fn func() bool) func() bool {
+				return func() bool {
+					_ = doc.Rev()
+					return fn()
+				}
+			}
 			for _, tool := range AllTools {
 				t := tool
 				lbl := cfg.Labels.toolLabel(t)
 				buildGlassIconBtn(pal, key+"-tool-"+string(t), toolIcon(t), 18, lbl,
-					func() bool { _ = doc.Rev(); return doc.ActiveTool == t },
+					docFlag(func() bool { return doc.ActiveTool == t }),
 					nil, cfg.grabbing,
 					func() {
 						doc.SetActiveTool(t)
@@ -208,7 +214,7 @@ func BuildFloatingToolbar(key string, doc *Document, cfg ToolbarConfig) {
 			buildBarDivider()
 
 			buildGlassIconBtn(pal, key+"-undo", icons.Undo2, 18, nonEmpty(cfg.Labels.Undo, "Undo"),
-				nil, func() bool { _ = doc.Rev(); return !doc.CanUndo() }, cfg.grabbing,
+				nil, docFlag(func() bool { return !doc.CanUndo() }), cfg.grabbing,
 				func() {
 					if doc.Undo() && cfg.OnSelectMutated != nil {
 						cfg.OnSelectMutated()
@@ -216,14 +222,14 @@ func BuildFloatingToolbar(key string, doc *Document, cfg ToolbarConfig) {
 				},
 			)
 			buildGlassIconBtn(pal, key+"-redo", icons.Redo2, 18, nonEmpty(cfg.Labels.Redo, "Redo"),
-				nil, func() bool { _ = doc.Rev(); return !doc.CanRedo() }, cfg.grabbing,
+				nil, docFlag(func() bool { return !doc.CanRedo() }), cfg.grabbing,
 				func() {
 					if doc.Redo() && cfg.OnSelectMutated != nil {
 						cfg.OnSelectMutated()
 					}
 				},
 			)
-			ui.Show(func() bool { _ = doc.Rev(); return doc.SelectedID != 0 }, func() {
+			ui.Show(docFlag(func() bool { return doc.SelectedID != 0 }), func() {
 				buildGlassIconBtn(pal, key+"-del", icons.Delete, 18, nonEmpty(cfg.Labels.DeleteSelected, "Delete"),
 					nil, nil, cfg.grabbing,
 					func() {
@@ -234,7 +240,7 @@ func BuildFloatingToolbar(key string, doc *Document, cfg ToolbarConfig) {
 				)
 			})
 			buildGlassIconBtn(pal, key+"-clear", icons.Trash2, 18, nonEmpty(cfg.Labels.Clear, "Clear"),
-				nil, func() bool { _ = doc.Rev(); return !doc.Dirty() }, cfg.grabbing,
+				nil, docFlag(func() bool { return !doc.Dirty() }), cfg.grabbing,
 				func() {
 					doc.Clear()
 					if cfg.OnSelectMutated != nil {

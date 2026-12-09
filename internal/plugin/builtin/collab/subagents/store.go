@@ -88,8 +88,18 @@ func (t TaskRecord) Clone() TaskRecord {
 		v := *t.Reported
 		cp.Reported = &v
 	}
-	cp.Yielded, cp.YieldWarnings, cp.ActivityLog = slices.Clone(t.Yielded), slices.Clone(t.YieldWarnings), slices.Clone(t.ActivityLog)
+	cp.Yielded = slices.Clone(t.Yielded)
+	cp.YieldWarnings = slices.Clone(t.YieldWarnings)
+	cp.ActivityLog = slices.Clone(t.ActivityLog)
 	return cp
+}
+
+// markStopped 将任务标记为已停止并统一刷新停机原因、结束时间与更新时间。
+func (t *TaskRecord) markStopped(reason StopReason, now int64) {
+	t.State = TaskStopped
+	t.StopReason = reason
+	t.FinishedAt = now
+	t.UpdatedAt = now
 }
 
 // AgentChoice 记录用户为指定角色覆盖保存的模型与思考档位偏好。

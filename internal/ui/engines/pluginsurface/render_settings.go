@@ -130,7 +130,14 @@ func (st *State) buildDashboardSettingsSurface(
 			tabLabels[i] = tab.label
 		}
 
-		ui.Row().Key(stableKey+"-tabbar").Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.GapX(theme.Space12), s.GapY(theme.Space8)).Children(func() {
+		ui.Row().Key(stableKey+"-tabbar").Style(
+			s.Width(s.Fill),
+			s.Wrap(true),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.GapX(theme.Space12),
+			s.GapY(theme.Space8),
+		).Children(func() {
 			form.Segmented(stableKey+"-tabs", uiSt.activeTab, tabLabels, false)
 			if len(vm.headerActions) > 0 {
 				ui.Row().Key(keyPrefix+"-hdr-acts").Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
@@ -201,7 +208,15 @@ func renderSettingsKPIStrip(key string, kpis []uischema.Node) {
 			}
 			cell.Children(func() {
 				ui.Text(kpi.Key).Style(s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.SingleLine(true), s.Ellipsis("…"))
-				ui.Text(val).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, tone, false) })), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(val).Style(
+					s.Font("monospace"),
+					s.FontFeatures("tnum"),
+					s.FontSize(theme.FontH2),
+					s.FontWeight(theme.WeightSemibold),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, tone, false) })),
+					s.SingleLine(true),
+					s.Ellipsis("…"),
+				)
 				if tip != "" {
 					ui.Text(tip).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.SingleLine(true), s.Ellipsis("…"))
 				}
@@ -238,7 +253,14 @@ func (st *State) renderSettingsCallout(key string, surf Surface, n uischema.Node
 }
 
 func (st *State) renderSettingsGroupHeader(gKey string, surf Surface, row uischema.Node) {
-	ui.Row().Key(gKey+"-hd").Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+	ui.Row().Key(gKey+"-hd").Style(
+		s.Width(s.Fill),
+		s.Padding(theme.Space10, theme.Space16),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Gap(theme.Space8),
+		s.Wrap(true),
+	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.Grow(1), s.MinWidth(0), s.Wrap(true)).Children(func() {
 			for i, ch := range row.Children {
 				if ch.Kind == uischema.NodeButton {
@@ -375,8 +397,24 @@ func renderSettingsProgressGrid(key string, items []uischema.Node) {
 			barColFn := progressBarColorOf(r, tone, indet)
 			ui.Column().Key(pKey).Style(s.Basis(240), s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
-					ui.Text(n.Label).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-					ui.Text(pctText).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(n.Label).Style(
+						s.FontSize(theme.FontSmall),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(r, colorInk)),
+						s.SingleLine(true),
+						s.Ellipsis("…"),
+						s.Grow(1),
+						s.MinWidth(0),
+					)
+					ui.Text(pctText).Style(
+						s.Font("monospace"),
+						s.FontFeatures("tnum"),
+						s.FontSize(theme.FontSmall),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(r, colorInkMuted)),
+						s.SingleLine(true),
+						s.NoShrink(true),
+					)
 				})
 				ui.Box().Key(pKey+"-track").Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorLine)), s.Overflow(s.Clip)).Children(func() {
 					ui.Box().Key(pKey+"-fill").Style(s.Height(6), s.Width(s.Percent(widthPct)), s.Radius(3), s.Background(barColFn))

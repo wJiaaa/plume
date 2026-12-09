@@ -237,12 +237,27 @@ func DeriveProposalStates(current session.Summary, records []session.Record, all
 }
 
 // ResolveProposalState 针对单张卡片的入参/结果详情与当前会话上下文推导建议卡状态（供 UI 卡片直接复用）。
-func ResolveProposalState(current session.Summary, callID string, input, detailsRaw json.RawMessage, allSessions []session.Summary, dismissed *DismissedStore, now time.Time) Proposal {
+func ResolveProposalState(
+	current session.Summary,
+	callID string,
+	input, detailsRaw json.RawMessage,
+	allSessions []session.Summary,
+	dismissed *DismissedStore,
+	now time.Time,
+) Proposal {
 	return ResolveProposalStateWithWithdrawn(current, callID, input, detailsRaw, allSessions, nil, dismissed, now)
 }
 
 // ResolveProposalStateWithWithdrawn 在 ResolveProposalState 基础上区分模型调用 dismiss_task 的撤回态与用户本地收起态。
-func ResolveProposalStateWithWithdrawn(current session.Summary, callID string, input, detailsRaw json.RawMessage, allSessions []session.Summary, withdrawn map[string]bool, dismissed *DismissedStore, now time.Time) Proposal {
+func ResolveProposalStateWithWithdrawn(
+	current session.Summary,
+	callID string,
+	input, detailsRaw json.RawMessage,
+	allSessions []session.Summary,
+	withdrawn map[string]bool,
+	dismissed *DismissedStore,
+	now time.Time,
+) Proposal {
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -284,7 +299,16 @@ func collectDismissedInRecords(records []session.Record, results map[string]llm.
 	return out
 }
 
-func buildProposalFromParts(current session.Summary, msgTS int64, usePart, resPart llm.Content, hasRes bool, startedByCall map[string]string, dismissedRec map[string]bool, dismissed *DismissedStore, now time.Time) Proposal {
+func buildProposalFromParts(
+	current session.Summary,
+	msgTS int64,
+	usePart, resPart llm.Content,
+	hasRes bool,
+	startedByCall map[string]string,
+	dismissedRec map[string]bool,
+	dismissed *DismissedStore,
+	now time.Time,
+) Proposal {
 	var in spawnSessionInput
 	_ = json.Unmarshal(usePart.Input, &in)
 	var det SpawnToolDetails

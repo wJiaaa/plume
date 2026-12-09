@@ -106,12 +106,23 @@ func (st *viewState) marker(list, item *blockRow, ordered bool, marker byte, dep
 			case task:
 				st.checkBox(item)
 			case ordered:
+				mutedCol := st.mutedColor()
 				ui.Text(func() string { return orderedMarker(item.number.Get(), depth, marker) }).Style(style.Dynamic(func() style.Attr {
-					return style.Of(style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })()), style.Width(list.width.Get()-th.Em(0.4)), style.TextAlign(style.End), style.FontFeatures("tnum"))
+					return style.Of(
+						style.TextColor(mutedCol()),
+						style.Width(list.width.Get()-th.Em(0.4)),
+						style.TextAlign(style.End),
+						style.FontFeatures("tnum"),
+					)
 				}))
 			default:
 				bullets := [...]string{"•", "◦", "▪"}
-				ui.Text(bullets[min(depth, 2)]).Style(style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.Width(th.Em(th.ListIndent)-th.Em(0.5)), style.TextAlign(style.Center), style.FontFeatures("tnum"))
+				ui.Text(bullets[min(depth, 2)]).Style(
+					style.TextColor(st.mutedColor()),
+					style.Width(th.Em(th.ListIndent)-th.Em(0.5)),
+					style.TextAlign(style.Center),
+					style.FontFeatures("tnum"),
+				)
 			}
 		})
 	})
@@ -269,8 +280,19 @@ func (st *viewState) syncFootnotes() {
 func (st *viewState) footnote(c *ui.Context, r *blockRow) {
 	th := &st.th
 	r.el = ui.Row().Style(style.Align(style.Start), style.Padding(th.Em(0.25), 0, 0, 0)).Children(func() {
-		ui.Textf("%d.", r.number).Style(style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.FontSize(th.Em(0.875)), style.Width(th.Em(1.6)), style.NoShrink(true)).Unselectable()
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Muted })), style.FontSize(th.Em(0.875))).Children(func() {
+		mutedCol := st.mutedColor()
+		ui.Textf("%d.", r.number).Style(
+			style.TextColor(mutedCol),
+			style.FontSize(th.Em(0.875)),
+			style.Width(th.Em(1.6)),
+			style.NoShrink(true),
+		).Unselectable()
+		ui.Column().Style(
+			style.Grow(1),
+			style.MinWidth(0),
+			style.TextColor(mutedCol),
+			style.FontSize(th.Em(0.875)),
+		).Children(func() {
 			st.blocks(c, r)
 		})
 	})

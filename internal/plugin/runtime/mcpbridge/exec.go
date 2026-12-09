@@ -62,7 +62,15 @@ func deriveTurnExecContext(reqCtx, turnCtx context.Context) (context.Context, co
 	}
 }
 
-func executeDirectWithHooks(ctx context.Context, reg *agent.Registry, tool agent.Tool, tc *agent.ToolContext, name string, argsRaw json.RawMessage, planSubmitAllowed bool) agent.ToolOutput {
+func executeDirectWithHooks(
+	ctx context.Context,
+	reg *agent.Registry,
+	tool agent.Tool,
+	tc *agent.ToolContext,
+	name string,
+	argsRaw json.RawMessage,
+	planSubmitAllowed bool,
+) agent.ToolOutput {
 	if ctx.Err() != nil {
 		return agent.ToolOutput{Content: "tool execution cancelled", IsError: true, Status: "stopped"}
 	}

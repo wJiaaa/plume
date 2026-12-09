@@ -274,7 +274,11 @@ func layoutMathSqrt(n *mathNode, size float64, display bool) *mathBox {
 	}
 	topY, botY := -(body.asc + padTop), body.desc*0.85
 	midY := (topY + botY) * 0.45
-	x0, x1, x2, x3, xEnd := idxOffset, idxOffset+hookW*0.22, idxOffset+hookW*0.52, idxOffset+hookW, idxOffset+hookW+body.w+size*0.12
+	x0 := idxOffset
+	x1 := idxOffset + hookW*0.22
+	x2 := idxOffset + hookW*0.52
+	x3 := idxOffset + hookW
+	xEnd := idxOffset + hookW + body.w + size*0.12
 	pathD := fmt.Sprintf("M %s %s L %s %s L %s %s L %s %s L %s %s",
 		fmtF(x0), fmtF(midY), fmtF(x1), fmtF(midY-size*0.04), fmtF(x2), fmtF(botY), fmtF(x3), fmtF(topY), fmtF(xEnd), fmtF(topY))
 	out := &mathBox{

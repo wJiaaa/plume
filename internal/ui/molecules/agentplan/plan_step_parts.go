@@ -374,16 +374,34 @@ func buildFailedDetailBlock(
 		})
 
 		ui.Row().Key(rowKey+"-fail-actions").Style(s.Align(s.Center), s.Gap(8), s.Padding(2, 0, 0, 0)).Children(func() {
-			buildInlinePlanActionBtn(rowKey+"-retry", pal, icons.RotateCw, labels, func(l Labels) string { return l.Retry }, func(l Labels) string { return l.RetryTip }, true, func() {
-				if cb.OnRetryStep != nil {
-					cb.OnRetryStep(stepID)
-				}
-			})
-			buildInlinePlanActionBtn(rowKey+"-skip", pal, icons.SkipForward, labels, func(l Labels) string { return l.Skip }, nil, false, func() {
-				if cb.OnSkipStep != nil {
-					cb.OnSkipStep(stepID)
-				}
-			})
+			buildInlinePlanActionBtn(
+				rowKey+"-retry",
+				pal,
+				icons.RotateCw,
+				labels,
+				func(l Labels) string { return l.Retry },
+				func(l Labels) string { return l.RetryTip },
+				true,
+				func() {
+					if cb.OnRetryStep != nil {
+						cb.OnRetryStep(stepID)
+					}
+				},
+			)
+			buildInlinePlanActionBtn(
+				rowKey+"-skip",
+				pal,
+				icons.SkipForward,
+				labels,
+				func(l Labels) string { return l.Skip },
+				nil,
+				false,
+				func() {
+					if cb.OnSkipStep != nil {
+						cb.OnSkipStep(stepID)
+					}
+				},
+			)
 		})
 	})
 }

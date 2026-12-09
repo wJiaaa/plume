@@ -154,7 +154,9 @@ func (t cronCreateTool) Execute(_ context.Context, tc *agent.ToolContext, input 
 
 	freqEN := formatCronFrequency(ent.CronExpr, false)
 	freqZH := formatCronFrequency(ent.CronExpr, true)
-	kindLabel, tail, summaryPrefix := "recurring poll", fmt.Sprintf("Repeats (%s) until %s when it expires; overlapping firings are skipped.", freqEN, formatLocalClock(ent.ExpiresAt)), "已创建周期轮询"
+	kindLabel := "recurring poll"
+	tail := fmt.Sprintf("Repeats (%s) until %s when it expires; overlapping firings are skipped.", freqEN, formatLocalClock(ent.ExpiresAt))
+	summaryPrefix := "已创建周期轮询"
 	if !ent.Recurring {
 		kindLabel = "one-time schedule"
 		tail = fmt.Sprintf("Fires once (%s), then is deleted automatically.", freqEN)

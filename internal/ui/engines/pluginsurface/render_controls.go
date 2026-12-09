@@ -24,8 +24,6 @@ func (st *State) renderButtonNode(key string, surf Surface, n uischema.Node, com
 	if tip == "" && n.Href != "" {
 		tip = n.Href
 	}
-	owner, gen, docID, rev, actID := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID
-	reqGesture := n.RequiresGesture
 	action.Button(action.ButtonSpec{
 		Key:      key + "-btn-" + n.ID,
 		Label:    n.Label,
@@ -33,10 +31,35 @@ func (st *State) renderButtonNode(key string, surf Surface, n uischema.Node, com
 		Tone:     mapActionTone(n.EffectiveStyle()),
 		Size:     size,
 		Disabled: disabled,
-		OnClick: func() {
-			_ = st.submitUIAction(owner, gen, docID, rev, actID, reqGesture)
-		},
+		OnClick:  st.actionSubmitter(surf, n),
 	})
+}
+
+func (st *State) actionSubmitter(surf Surface, n uischema.Node) func() {
+	owner := surf.Owner
+	gen := surf.Generation
+	docID := surf.Document.ID
+	rev := surf.Revision
+	actID := n.ID
+	reqGesture := n.RequiresGesture
+	return func() {
+		_ = st.submitUIAction(owner, gen, docID, rev, actID, reqGesture)
+	}
+}
+
+func (st *State) fieldChangeCommitter(surf Surface, n uischema.Node, draft *draftState) func() {
+	owner := surf.Owner
+	gen := surf.Generation
+	docID := surf.Document.ID
+	rev := surf.Revision
+	fldID := n.ID
+	submit := n.SubmitOnChange
+	return func() {
+		draft.clearFieldError(fldID)
+		if submit {
+			_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
+		}
+	}
 }
 
 func (st *State) renderToggleNode(key string, surf Surface, n uischema.Node, draft *draftState, compact bool) {
@@ -93,13 +116,10 @@ func (st *State) renderToggleNode(key string, surf Surface, n uischema.Node, dra
 		})
 	})
 	if !disabled && draft != nil {
-		owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
+		commitField := st.fieldChangeCommitter(surf, n, draft)
 		row.OnClick(func() {
 			valSig.Set(!valSig.Peek())
-			draft.clearFieldError(fldID)
-			if submit {
-				_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
-			}
+			commitField()
 		})
 	}
 }
@@ -252,17 +272,14 @@ func (st *State) renderSelectNode(key string, surf Surface, n uischema.Node, dra
 		ErrorFunc: errFn,
 	}, func() {
 		ui.Row().Key(key+"-opts-"+n.ID).Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
-			owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
+			commitField := st.fieldChangeCommitter(surf, n, draft)
 			for _, opt := range n.Options {
 				optID := opt.ID
 				var onClick func()
 				if !disabled && draft != nil {
 					onClick = func() {
 						valSig.Set(optID)
-						draft.clearFieldError(fldID)
-						if submit {
-							_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
-						}
+						commitField()
 					}
 				}
 				action.Chip(action.ChipSpec{

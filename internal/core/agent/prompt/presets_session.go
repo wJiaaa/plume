@@ -45,10 +45,16 @@ func (s *PresetStore) resolveForRequestLocked(sessionID, parentID string, persis
 	inherited := false
 	if parentID != "" {
 		if h, ok := s.held[parentID]; ok {
-			chosen, presetID, custom, inherited = h.persona, cmp.Or(h.presetID, "inherited"), h.custom, true
+			chosen = h.persona
+			presetID = cmp.Or(h.presetID, "inherited")
+			custom = h.custom
+			inherited = true
 		} else if IsSafePresetID(parentID) {
 			if h, ok := s.readSessionPersonaLocked(parentID); ok {
-				chosen, presetID, custom, inherited = h.persona, cmp.Or(h.presetID, "inherited"), h.custom, true
+				chosen = h.persona
+				presetID = cmp.Or(h.presetID, "inherited")
+				custom = h.custom
+				inherited = true
 			}
 		}
 	}

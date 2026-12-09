@@ -115,7 +115,9 @@ func evalIdlePose(p Pose, t, phaseOff float64, seed uint32) Pose {
 	blink, gx, gy := idleBlinkAndGlance(t, seed)
 	p.EyeScaleY, p.EyeOffsetX, p.EyeOffsetY = 1-0.90*blink, gx, gy
 	dotFloat := math.Sin(t*1.65+phaseOff-0.55)*0.8 + math.Sin(t*0.83+phaseOff)*0.2
-	p.DotX, p.DotY, p.DotRadius = 83+float32(1.0*math.Cos(t*0.85+phaseOff)), 22+float32(-2.4*dotFloat), 5.0+float32(0.25*dotFloat)
+	p.DotX = 83 + float32(1.0*math.Cos(t*0.85+phaseOff))
+	p.DotY = 22 + float32(-2.4*dotFloat)
+	p.DotRadius = 5.0 + float32(0.25*dotFloat)
 	return p
 }
 
@@ -181,8 +183,15 @@ func evalWritingPose(p Pose, t, phaseOff float64) Pose {
 	lookNorm := float32((penX - 50) / 24)
 	p.BodyTilt, p.BodyY, p.BodyX = 5.4+lookNorm*1.4, -1.6+float32(0.55*math.Sin(t*3.8+phaseOff)), lookNorm*1.2
 	p.EyeOffsetX, p.EyeOffsetY = lookNorm*4.6, 5.0+float32((penY-baseY)*0.10)
-	p.DotX, p.DotY, p.DotRadius, p.DotForeground, p.DotInkMix = float32(penX), float32(penY), float32(penR), 1, 0.45
-	p.DotTrailAlpha, p.DotTrailStart, p.DotTrailEnd, p.WritingBaseline = float32(trailAlpha), float32(startX), float32(trailEnd), 1
+	p.DotX = float32(penX)
+	p.DotY = float32(penY)
+	p.DotRadius = float32(penR)
+	p.DotForeground = 1
+	p.DotInkMix = 0.45
+	p.DotTrailAlpha = float32(trailAlpha)
+	p.DotTrailStart = float32(startX)
+	p.DotTrailEnd = float32(trailEnd)
+	p.WritingBaseline = 1
 	return p
 }
 

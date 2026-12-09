@@ -81,7 +81,9 @@ func startManagedProc(prep *preparedSpawn, procID, pluginID string, onEvent func
 		prep.cleanup()
 		return nil, nil, nil, pluginapi.NewError(pluginapi.CodeHandlerError, "create stdio pipes failed: "+err.Error())
 	}
-	inR, inW, outR, outW, errR, errW := pipes[0], pipes[1], pipes[2], pipes[3], pipes[4], pipes[5]
+	inR, inW := pipes[0], pipes[1]
+	outR, outW := pipes[2], pipes[3]
+	errR, errW := pipes[4], pipes[5]
 	prep.cmd.Stdin = inR
 	prep.cmd.Stdout = outW
 	prep.cmd.Stderr = errW

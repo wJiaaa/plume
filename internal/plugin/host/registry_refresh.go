@@ -199,7 +199,7 @@ func (h *Host) reconcileExistingPluginLocked(
 	if len(existing.retired) > 0 {
 		keptRetired := existing.retired[:0]
 		for _, ri := range existing.retired {
-			if !isIdentityStillTrusted(policy, ri.origin, existing.id, ri.originDir, ri.manifestSHA256, ri.artifactSHA256, ri.uiAssetsDigest, ri.signerKeyID, ri.devUnsigned, ri.localTrusted) {
+			if !isInstanceStillTrusted(policy, existing.id, ri) {
 				existing.clearTurnsForInstanceLocked(ri)
 				*toForceKill = append(*toForceKill, ri)
 			} else {
@@ -208,11 +208,11 @@ func (h *Host) reconcileExistingPluginLocked(
 		}
 		existing.retired = keptRetired
 	}
-	if existing.startCancel != nil && !isIdentityStillTrusted(policy, existing.startingOrigin, existing.id, existing.startingDirPath, existing.startingManifestSHA, existing.startingArtifactSHA, existing.startingUIDigest, existing.startingKeyID, existing.startingUnsigned, existing.startingLocalTrust) {
+	if existing.startCancel != nil && !existing.isStartingStillTrustedLocked(policy) {
 		*toCancels = append(*toCancels, existing.startCancel)
 		existing.clearStartingLocked()
 	}
-	if existing.activeInst != nil && !isIdentityStillTrusted(policy, existing.activeInst.origin, existing.id, existing.activeInst.originDir, existing.activeInst.manifestSHA256, existing.activeInst.artifactSHA256, existing.activeInst.uiAssetsDigest, existing.activeInst.signerKeyID, existing.activeInst.devUnsigned, existing.activeInst.localTrusted) {
+	if existing.activeInst != nil && !isInstanceStillTrusted(policy, existing.id, existing.activeInst) {
 		existing.clearTurnsForInstanceLocked(existing.activeInst)
 		*toForceKill = append(*toForceKill, existing.activeInst)
 		existing.activeInst = nil
@@ -222,7 +222,7 @@ func (h *Host) reconcileExistingPluginLocked(
 	}
 
 	oldCand := existing.current
-	oldTrustOK := oldCand != nil && !oldCand.Disabled() && isIdentityStillTrusted(policy, oldCand.Origin, oldCand.ID, oldCand.DirPath, oldCand.ManifestSHA256, oldCand.ArtifactSHA256, oldCand.UIAssetsDigest, oldCand.KeyID, oldCand.Unsigned, oldCand.LocalTrusted)
+	oldTrustOK := oldCand != nil && !oldCand.Disabled() && isCandidateStillTrusted(policy, oldCand)
 	if !oldTrustOK {
 		existing.stagedImage = nil
 	}
@@ -230,7 +230,7 @@ func (h *Host) reconcileExistingPluginLocked(
 		existing.startCancel != nil &&
 		existing.startingImage != nil &&
 		existing.startingImage.Generation == oldCand.Generation &&
-		isIdentityStillTrusted(policy, existing.startingOrigin, existing.id, existing.startingDirPath, existing.startingManifestSHA, existing.startingArtifactSHA, existing.startingUIDigest, existing.startingKeyID, existing.startingUnsigned, existing.startingLocalTrust)
+		existing.isStartingStillTrustedLocked(policy)
 	oldUsable := oldTrustOK && (existing.activeInst != nil || oldStagedValid[cand.ID] || inFlightVerified)
 
 	// 2. 独立评估磁盘新候选 cand：本地信任内容被改或签名被篡改验签失败时立即隔离并强杀全代际实例。

@@ -330,7 +330,12 @@ func (r *AgentRegistry) RefreshAll() []string {
 }
 
 // RunTurn 将外部引擎流式回合请求转发至执行后端。
-func (r *AgentRegistry) RunTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+func (r *AgentRegistry) RunTurn(
+	ctx context.Context,
+	pluginID string,
+	req pluginapi.EngineTurnRequest,
+	onEvent func(pluginapi.EngineTurnEvent),
+) (pluginapi.EngineTurnResult, error) {
 	callCtx, pid, err := r.prepareCall(ctx, pluginID)
 	if err != nil {
 		return pluginapi.EngineTurnResult{}, err

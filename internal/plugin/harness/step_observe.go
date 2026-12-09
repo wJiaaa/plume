@@ -106,7 +106,15 @@ func (h *DefaultHarness) observeCompaction(ev compaction.ProgressEvent) {
 	)
 }
 
-func (h *DefaultHarness) observeModelStep(turn *turnTraceState, step int, startedAt int64, req agent.TurnRequest, prepared preparedStepContext, reply llm.Message, modelErr, ctxErr error) {
+func (h *DefaultHarness) observeModelStep(
+	turn *turnTraceState,
+	step int,
+	startedAt int64,
+	req agent.TurnRequest,
+	prepared preparedStepContext,
+	reply llm.Message,
+	modelErr, ctxErr error,
+) {
 	obs := h.kernel.Observer()
 	if obs == nil || turn == nil || strings.TrimSpace(turn.sessionID) == "" {
 		return

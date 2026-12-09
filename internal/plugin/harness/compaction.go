@@ -113,7 +113,14 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 	return res, nil
 }
 
-func (h *DefaultHarness) compactTurnSession(ctx context.Context, model agent.Model, req agent.TurnRequest, cb agent.TurnCallbacks, lastReqAt time.Time, reason string) (compaction.CompactResult, error) {
+func (h *DefaultHarness) compactTurnSession(
+	ctx context.Context,
+	model agent.Model,
+	req agent.TurnRequest,
+	cb agent.TurnCallbacks,
+	lastReqAt time.Time,
+	reason string,
+) (compaction.CompactResult, error) {
 	return h.Compact(ctx, model, CompactOptions{
 		SessionID: req.SessionID, WindowTokens: req.WindowTokens, Reason: reason, LastReqAt: lastReqAt,
 		ProviderID: req.ProviderID, ModelID: req.ModelID, Pricing: req.Pricing,
@@ -121,7 +128,12 @@ func (h *DefaultHarness) compactTurnSession(ctx context.Context, model agent.Mod
 	})
 }
 
-func (h *DefaultHarness) buildCompactionSummarizers(model agent.Model, opt CompactOptions, rawHistory []llm.Message, rec session.ContextRecord) (compaction.Summarizer, compaction.ForkSummarizer) {
+func (h *DefaultHarness) buildCompactionSummarizers(
+	model agent.Model,
+	opt CompactOptions,
+	rawHistory []llm.Message,
+	rec session.ContextRecord,
+) (compaction.Summarizer, compaction.ForkSummarizer) {
 	if model == nil {
 		return nil, nil
 	}
@@ -146,7 +158,15 @@ func (h *DefaultHarness) buildCompactionSummarizers(model agent.Model, opt Compa
 	return sumFn, forkFn
 }
 
-func (h *DefaultHarness) callCompactionModel(ctx context.Context, model agent.Model, opt CompactOptions, system string, tools []llm.ToolDefinition, msgs []llm.Message, maxTok int) (string, error) {
+func (h *DefaultHarness) callCompactionModel(
+	ctx context.Context,
+	model agent.Model,
+	opt CompactOptions,
+	system string,
+	tools []llm.ToolDefinition,
+	msgs []llm.Message,
+	maxTok int,
+) (string, error) {
 	var (
 		out llm.Message
 		err error
@@ -168,7 +188,14 @@ func (h *DefaultHarness) callCompactionModel(ctx context.Context, model agent.Mo
 	return compaction.ValidateSummaryReply(out)
 }
 
-func (h *DefaultHarness) persistCompactionResult(ctx context.Context, sessionID string, history []llm.Message, baseCompactions int, baseLastAt int64, res *compaction.CompactResult) error {
+func (h *DefaultHarness) persistCompactionResult(
+	ctx context.Context,
+	sessionID string,
+	history []llm.Message,
+	baseCompactions int,
+	baseLastAt int64,
+	res *compaction.CompactResult,
+) error {
 	store := h.kernel.Store()
 	est := compaction.FinalizeEstimate(history, res.Record, time.Now())
 	res.Record.Estimate = &est
@@ -194,7 +221,18 @@ func (h *DefaultHarness) persistCompactionResult(ctx context.Context, sessionID 
 
 // tryRecoverContextOverflow 在遇到上下文超长错误时执行两级恢复：
 // 第 1 级先强制压缩再重发（保留最新工具结果）；第 2 级仍超长时收起同一模型上次成功之后的新大工具结果（换模型则整段），重发仍失败则撤销收起。
-func (h *DefaultHarness) tryRecoverContextOverflow(ctx context.Context, model agent.Model, req agent.TurnRequest, cb agent.TurnCallbacks, turn turnTraceState, step int, history []llm.Message, ctxRec *session.ContextRecord, modelErr error, overflow *compaction.OverflowState) bool {
+func (h *DefaultHarness) tryRecoverContextOverflow(
+	ctx context.Context,
+	model agent.Model,
+	req agent.TurnRequest,
+	cb agent.TurnCallbacks,
+	turn turnTraceState,
+	step int,
+	history []llm.Message,
+	ctxRec *session.ContextRecord,
+	modelErr error,
+	overflow *compaction.OverflowState,
+) bool {
 	store := h.kernel.Store()
 	if (modelErr != nil || ctx.Err() != nil) && len(overflow.AddedWithheld) > 0 && overflow.Stage >= 2 {
 		undo := overflow.AddedWithheld
@@ -255,7 +293,14 @@ func activeCompactionBaseline(raw []llm.Message, rec session.ContextRecord) (int
 	return latest.KeptFrom, len(latest.Head)
 }
 
-func (h *DefaultHarness) tryHookCompaction(ctx context.Context, opt CompactOptions, history []llm.Message, recordSeqs []int, rec session.ContextRecord, hooks []agent.Hook) (compaction.CompactResult, bool) {
+func (h *DefaultHarness) tryHookCompaction(
+	ctx context.Context,
+	opt CompactOptions,
+	history []llm.Message,
+	recordSeqs []int,
+	rec session.ContextRecord,
+	hooks []agent.Hook,
+) (compaction.CompactResult, bool) {
 	if len(hooks) == 0 || len(history) == 0 {
 		return compaction.CompactResult{}, false
 	}
@@ -281,7 +326,15 @@ func (h *DefaultHarness) tryHookCompaction(ctx context.Context, opt CompactOptio
 	return compaction.CompactResult{}, false
 }
 
-func buildHookCompactResult(opt CompactOptions, history []llm.Message, recordSeqs []int, effective []llm.Message, rec session.ContextRecord, prevHeadLen int, sug agent.CompactSuggestion) (compaction.CompactResult, bool) {
+func buildHookCompactResult(
+	opt CompactOptions,
+	history []llm.Message,
+	recordSeqs []int,
+	effective []llm.Message,
+	rec session.ContextRecord,
+	prevHeadLen int,
+	sug agent.CompactSuggestion,
+) (compaction.CompactResult, bool) {
 	now := time.Now()
 	keep := sug.Keep
 	files := compaction.ExtractTouchedFiles(history[:keep])

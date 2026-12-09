@@ -371,14 +371,27 @@ func (m *Manager) dispatchReadyOp(
 	}
 }
 
+func degradedWorkspaceSymbolError(msg, summary string) ToolResult {
+	return ToolResult{
+		Output:     msg,
+		IsError:    true,
+		Summary:    summary,
+		Permission: PermissionRead,
+		Details: ResultDetails{
+			Operation:  OpWorkspaceSymbol,
+			Confidence: "degraded",
+		},
+	}
+}
+
 func (m *Manager) execWorkspaceSymbol(ctx context.Context, req ToolRequest, opts ExecuteOptions, summary string) ToolResult {
 	query := firstNonEmpty(req.Query, req.Symbol)
 	if query == "" {
-		return ToolResult{Output: "workspaceSymbol 缺少 query 参数。", IsError: true, Summary: summary, Permission: PermissionRead, Details: ResultDetails{Operation: OpWorkspaceSymbol, Confidence: "degraded"}}
+		return degradedWorkspaceSymbolError("workspaceSymbol 缺少 query 参数。", summary)
 	}
 	lang, ok := inferWorkspaceLanguage(req, opts.WorkspaceRoot)
 	if !ok {
-		return ToolResult{Output: "无法推断工作区语言，请提供 path 或 language 参数。", IsError: true, Summary: summary, Permission: PermissionRead, Details: ResultDetails{Operation: OpWorkspaceSymbol, Confidence: "degraded"}}
+		return degradedWorkspaceSymbolError("无法推断工作区语言，请提供 path 或 language 参数。", summary)
 	}
 	allowLocal := m.opts.AllowProjectBinaries && !isReadOnlyAuthorizer(opts.Authorizer)
 	cli, err := m.acquireWithPolicy(ctx, opts.WorkspaceRoot, lang, allowLocal)

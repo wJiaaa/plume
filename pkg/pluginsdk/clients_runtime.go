@@ -1,4 +1,4 @@
-// clients_extra.go 定义会话、模型推理/生图/花销统计、媒体存储与受控子进程 stdio 能力的类型化客户端。
+// clients_runtime.go 定义会话、模型推理/生图/花销统计、媒体存储与受控子进程 stdio 能力的类型化客户端。
 package pluginsdk
 
 import (

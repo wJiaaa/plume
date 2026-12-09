@@ -194,7 +194,16 @@ func grepCharBudget(tc *agent.ToolContext) int {
 	return grepMaxOutputChars
 }
 
-func runRipgrepSearch(ctx context.Context, rgBin string, tc *agent.ToolContext, root string, args grepArgs, noIgnore bool, displayFn func(string) string, deniedFiles *[]string) ([]string, bool, bool) {
+func runRipgrepSearch(
+	ctx context.Context,
+	rgBin string,
+	tc *agent.ToolContext,
+	root string,
+	args grepArgs,
+	noIgnore bool,
+	displayFn func(string) string,
+	deniedFiles *[]string,
+) ([]string, bool, bool) {
 	hits, ok, badRegex := execRipgrepOnce(ctx, rgBin, tc, root, args, false, noIgnore, displayFn, deniedFiles)
 	if ok {
 		return hits, false, true
@@ -208,7 +217,16 @@ func runRipgrepSearch(ctx context.Context, rgBin string, tc *agent.ToolContext, 
 	return nil, false, false
 }
 
-func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, root string, args grepArgs, fixedStrings, noIgnore bool, displayFn func(string) string, deniedFiles *[]string) ([]string, bool, bool) {
+func execRipgrepOnce(
+	ctx context.Context,
+	rgBin string,
+	tc *agent.ToolContext,
+	root string,
+	args grepArgs,
+	fixedStrings, noIgnore bool,
+	displayFn func(string) string,
+	deniedFiles *[]string,
+) ([]string, bool, bool) {
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -267,7 +285,16 @@ func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, r
 	return hits, true, false
 }
 
-func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, info os.FileInfo, args grepArgs, explicitIgnored, usedResource bool, displayFn func(string) string, deniedFiles *[]string) ([]string, bool) {
+func runGoGrepSearch(
+	ctx context.Context,
+	tc *agent.ToolContext,
+	root string,
+	info os.FileInfo,
+	args grepArgs,
+	explicitIgnored, usedResource bool,
+	displayFn func(string) string,
+	deniedFiles *[]string,
+) ([]string, bool) {
 	re, usedLiteral := toolsruntime.CompileGrepRegexp(args.Pattern, args.CaseInsensitive)
 	var fileRe *regexp.Regexp
 	if strings.TrimSpace(args.Glob) != "" {
@@ -372,7 +399,7 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && (d.Name() == ".git" || (!explicitIgnored && defaultSkipDirs[d.Name()]) || workspace.IsSecretPath(p) || (tc.Scope.DataDir != "" && workspace.IsDataDirPath(tc.Scope.DataDir, p) && !workspace.IsScratchPath(tc.Scope.ScratchDirs, p))) {
+			if shouldSkipGrepDir(tc, root, p, d.Name(), explicitIgnored) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -391,4 +418,16 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 		return nil
 	})
 	return hits, usedLiteral
+}
+
+func shouldSkipGrepDir(tc *agent.ToolContext, root, path, name string, explicitIgnored bool) bool {
+	if path == root {
+		return false
+	}
+	if name == ".git" || (!explicitIgnored && defaultSkipDirs[name]) || workspace.IsSecretPath(path) {
+		return true
+	}
+	return tc.Scope.DataDir != "" &&
+		workspace.IsDataDirPath(tc.Scope.DataDir, path) &&
+		!workspace.IsScratchPath(tc.Scope.ScratchDirs, path)
 }

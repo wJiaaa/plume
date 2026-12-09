@@ -78,13 +78,10 @@ func (st *State) renderSettingsToggleRow(key string, surf Surface, n uischema.No
 		})
 		var onChange func(bool)
 		if !disabled && draft != nil {
-			owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
+			commitField := st.fieldChangeCommitter(surf, n, draft)
 			commit := func(on bool) {
 				valSig.Set(on)
-				draft.clearFieldError(fldID)
-				if submit {
-					_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
-				}
+				commitField()
 			}
 			lblBtn.OnClick(func() { commit(!valSig.Peek()) })
 			onChange = commit
@@ -115,17 +112,14 @@ func (st *State) renderSettingsSelectRow(
 	ui.Column().Key(key + "-sel-col-" + n.ID).Style(colAttrs...).Children(func() {
 		renderSettingsFieldHeader(n.Label, n.Tooltip, n.Required)
 		ui.Row().Key(key+"-sel-chips-"+n.ID).Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
-			owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
+			commitField := st.fieldChangeCommitter(surf, n, draft)
 			for _, opt := range n.Options {
 				optID := opt.ID
 				var onClick func()
 				if !disabled && draft != nil {
 					onClick = func() {
 						valSig.Set(optID)
-						draft.clearFieldError(fldID)
-						if submit {
-							_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
-						}
+						commitField()
 					}
 				}
 				action.Chip(action.ChipSpec{
@@ -192,7 +186,7 @@ func (st *State) renderSettingsSegmentedSelect(
 			renderInlineFieldError(errSig)
 		})
 
-		owner, gen, docID, rev, fldID, submit := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.SubmitOnChange
+		commitField := st.fieldChangeCommitter(surf, n, draft)
 		form.Segmented(stableKey+"-seg-"+n.ID, segSig, labels, false, func(next int) {
 			if disabled || draft == nil || next < 0 || next >= len(n.Options) {
 				if prev := findIdx(valSig.Peek()); segSig.Peek() != prev {
@@ -201,10 +195,7 @@ func (st *State) renderSettingsSegmentedSelect(
 				return
 			}
 			valSig.Set(n.Options[next].ID)
-			draft.clearFieldError(fldID)
-			if submit {
-				_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
-			}
+			commitField()
 		})
 	})
 }
@@ -309,7 +300,14 @@ func renderSettingsKVRow(key string, n uischema.Node) {
 	row.Children(func() {
 		ui.Text(n.Key).Style(s.Width(132), s.NoShrink(true), s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-			valAttrs := []s.Attr{s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, tone, false) })), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0)}
+			valAttrs := []s.Attr{
+				s.FontSize(theme.FontCaption),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, tone, false) })),
+				s.SingleLine(true),
+				s.Ellipsis("…"),
+				s.Shrink(1),
+				s.MinWidth(0),
+			}
 			if n.Mono {
 				valAttrs = append(valAttrs, s.Font("monospace"))
 			}
@@ -333,24 +331,30 @@ func (st *State) renderSettingsToolbarButton(key string, surf Surface, n uischem
 	case uischema.StylePrimary:
 		tone = action.ToneAccent
 	}
-	owner, gen, docID, rev, actID, reqGesture := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, n.ID, n.RequiresGesture
 	action.Button(action.ButtonSpec{
-		Key: key + "-tbtn-" + n.ID, Label: n.Label, Tooltip: tip,
-		Tone: tone, Size: action.SizeSM, Disabled: disabled,
-		OnClick: func() { _ = st.submitUIAction(owner, gen, docID, rev, actID, reqGesture) },
+		Key:      key + "-tbtn-" + n.ID,
+		Label:    n.Label,
+		Tooltip:  tip,
+		Tone:     tone,
+		Size:     action.SizeSM,
+		Disabled: disabled,
+		OnClick:  st.actionSubmitter(surf, n),
 	})
 }
 
 func (st *State) buildSettingsSaveBar(key string, surf Surface, btn uischema.Node, draft *draftState) {
-	owner, gen, docID, rev, actID, reqGesture := surf.Owner, surf.Generation, surf.Document.ID, surf.Revision, btn.ID, btn.RequiresGesture
 	tip := btn.Tooltip
 	if tip == "" && btn.Href != "" {
 		tip = btn.Href
 	}
 	submitSpec := action.ButtonSpec{
-		Key: key + "-submit-" + btn.ID, Label: btn.Label, Tooltip: tip,
-		Tone: action.ToneAccent, Size: action.SizeMD, Disabled: surf.Document.Disabled || btn.Disabled,
-		OnClick: func() { _ = st.submitUIAction(owner, gen, docID, rev, actID, reqGesture) },
+		Key:      key + "-submit-" + btn.ID,
+		Label:    btn.Label,
+		Tooltip:  tip,
+		Tone:     action.ToneAccent,
+		Size:     action.SizeMD,
+		Disabled: surf.Document.Disabled || btn.Disabled,
+		OnClick:  st.actionSubmitter(surf, btn),
 	}
 	docNodes := surf.Document.Nodes
 	docDisabled := surf.Document.Disabled
@@ -369,7 +373,14 @@ func (st *State) buildSettingsSaveBar(key string, surf Surface, btn uischema.Nod
 				ui.Text("有未保存的更改").Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
-				action.Button(action.ButtonSpec{Key: key + "-revert", Label: "还原", Tone: action.ToneGhost, Size: action.SizeMD, Disabled: docDisabled, OnClick: func() { resetDraftToDoc(docNodes, draft) }})
+				action.Button(action.ButtonSpec{
+					Key:      key + "-revert",
+					Label:    "还原",
+					Tone:     action.ToneGhost,
+					Size:     action.SizeMD,
+					Disabled: docDisabled,
+					OnClick:  func() { resetDraftToDoc(docNodes, draft) },
+				})
 				action.Button(submitSpec)
 			})
 		})

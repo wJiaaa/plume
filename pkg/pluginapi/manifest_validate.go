@@ -51,7 +51,14 @@ func (m Manifest) validateInner() error {
 		}
 	}
 	for _, s := range m.UISlots {
-		v.UISlot(string(s.Kind), ValidUISlotKind(s.Kind), s.ID, s.Title, s.Icon, s.Entry, s.Extensions, s.Languages, s.Tools, s.Order, string(s.NavPlacement), string(s.DefaultNavSlot), string(s.SettingsNavGroup), s.ToolLine, s.Skin, s.ReplyTransform)
+		v.UISlot(
+			string(s.Kind), ValidUISlotKind(s.Kind),
+			s.ID, s.Title, s.Icon, s.Entry,
+			s.Extensions, s.Languages, s.Tools,
+			s.Order,
+			string(s.NavPlacement), string(s.DefaultNavSlot), string(s.SettingsNavGroup),
+			s.ToolLine, s.Skin, s.ReplyTransform,
+		)
 	}
 	for _, s := range m.UISlots {
 		v.UISlotPageSidebar(string(s.Kind), s.ID, s.PageID, s.Entry)

@@ -192,7 +192,12 @@ func decodeEngineMCPServerNode(n *strictjson.Node) (EngineMCPServer, error) {
 	r := strictjson.FieldReader{Node: n}
 	srv := EngineMCPServer{Name: r.ReqStr("name"), URL: r.ReqStr("url")}
 	u, uerr := url.Parse(srv.URL)
-	if r.Err != nil || !manifestcheck.IsValidTagName(srv.Name) || !manifestcheck.IsValidDisplayText(srv.URL, 8, 2048) || uerr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+	if r.Err != nil ||
+		!manifestcheck.IsValidTagName(srv.Name) ||
+		!manifestcheck.IsValidDisplayText(srv.URL, 8, 2048) ||
+		uerr != nil ||
+		(u.Scheme != "http" && u.Scheme != "https") ||
+		u.Hostname() == "" {
 		return EngineMCPServer{}, fmt.Errorf("invalid mcp server name or url")
 	}
 	if hn := n.Get("headers"); hn != nil {

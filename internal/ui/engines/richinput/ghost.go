@@ -201,7 +201,11 @@ func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text strin
 		return "", 0, 0, false
 	}
 	t := ui.Untrack(doc.Text)
-	anchor, caret := ui.Untrack(func() int { a, _ := doc.Selection(); return a }), ui.Untrack(func() int { _, c := doc.Selection(); return c })
+	sel := ui.Untrack(func() [2]int {
+		a, c := doc.Selection()
+		return [2]int{a, c}
+	})
+	anchor, caret := sel[0], sel[1]
 	anchor = max(0, min(anchor, t.Len()))
 	caret = max(0, min(caret, t.Len()))
 	selLo, selHi := min(anchor, caret), max(anchor, caret)

@@ -61,7 +61,14 @@ func buildRedirectPolicy(allowLoopback bool, next func(*http.Request, []*http.Re
 	}
 }
 
-func downloadAndExtract(ctx context.Context, customClient *http.Client, allowLoopback bool, runtimesDir string, artifact PlatformArtifact, onProgress func(int64, int64)) (stagedBinary, error) {
+func downloadAndExtract(
+	ctx context.Context,
+	customClient *http.Client,
+	allowLoopback bool,
+	runtimesDir string,
+	artifact PlatformArtifact,
+	onProgress func(int64, int64),
+) (stagedBinary, error) {
 	var client *http.Client
 	effectiveLoopback := allowLoopback
 	if customClient != nil {

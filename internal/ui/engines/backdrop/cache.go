@@ -192,7 +192,16 @@ func BuildBackdropOverlay(key string, src ui.ImageSource, bmp *ui.Bitmap, spec L
 	if hasImage && spec.Fit != FitTile && src != nil {
 		// Cover 模式下优先使用 ui.Image 节点：既支持动图 GIF 逐帧驱动，又支持 GPU 平滑裁剪。
 		layer.Children(func() {
-			ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Key(key+"-img").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(strength)).IgnoreInput(true)
+			ui.Image(func() ui.ImageSource { return src }).
+				Fit(ui.Cover).
+				Key(key+"-img").
+				Style(
+					s.Position(s.Absolute),
+					s.Width(s.Fill),
+					s.Height(s.Fill),
+					s.Opacity(strength),
+				).
+				IgnoreInput(true)
 		})
 	}
 	layer.DrawOver(func(painter *ui.Painter, r ui.Rect) {

@@ -150,26 +150,55 @@ func resolveButtonColors(p theme.Palette, spec ButtonSpec) buttonColors {
 	}
 }
 
-func buttonMetrics(p theme.Palette, spec ButtonSpec) (h, padX, fontSize, radius, gap, iconSize float32, weight s.Weight) {
-	defaultWeight := theme.WeightRegular
+type buttonSizeMetrics struct {
+	h, padX, fontSize, radius, gap, iconSize float32
+	weight                                   s.Weight
+}
+
+func resolveButtonSizeMetrics(p theme.Palette, spec ButtonSpec) buttonSizeMetrics {
 	switch spec.Size {
 	case SizeXS:
-		h, padX, fontSize, radius, gap, iconSize = theme.HeightXS, theme.Space8, theme.FontLabel, p.RSM, theme.Space4, 12
-	case SizeSM:
-		h, padX, fontSize, radius, gap, iconSize = theme.HeightSM, theme.Space8, theme.FontLabel, p.RSM, theme.Space4, 12
-	case SizeLG:
-		h, padX, fontSize, radius, gap, iconSize = theme.HeightDefault, theme.Space12, theme.FontControl, p.RBtn, 5, 14
-		defaultWeight = theme.WeightMedium
-	case SizeXL:
-		h, padX, fontSize, radius, gap, iconSize = theme.HeightLG, theme.Space16, theme.FontTitle, p.RBtn, theme.Space6, 14
-		defaultWeight = theme.WeightMedium
-	default: // SizeMD
-		h, padX, fontSize, radius, gap, iconSize = theme.HeightMD, theme.Space10, theme.FontSmall, p.RBtn, theme.Space6, 13.5
-		if spec.Tone == ToneCard {
-			padX = theme.Space12
-			defaultWeight = theme.WeightMedium
+		return buttonSizeMetrics{
+			h: theme.HeightXS, padX: theme.Space8, fontSize: theme.FontLabel,
+			radius: p.RSM, gap: theme.Space4, iconSize: 12, weight: theme.WeightRegular,
 		}
+	case SizeSM:
+		return buttonSizeMetrics{
+			h: theme.HeightSM, padX: theme.Space8, fontSize: theme.FontLabel,
+			radius: p.RSM, gap: theme.Space4, iconSize: 12, weight: theme.WeightRegular,
+		}
+	case SizeLG:
+		return buttonSizeMetrics{
+			h: theme.HeightDefault, padX: theme.Space12, fontSize: theme.FontControl,
+			radius: p.RBtn, gap: 5, iconSize: 14, weight: theme.WeightMedium,
+		}
+	case SizeXL:
+		return buttonSizeMetrics{
+			h: theme.HeightLG, padX: theme.Space16, fontSize: theme.FontTitle,
+			radius: p.RBtn, gap: theme.Space6, iconSize: 14, weight: theme.WeightMedium,
+		}
+	default: // SizeMD
+		m := buttonSizeMetrics{
+			h: theme.HeightMD, padX: theme.Space10, fontSize: theme.FontSmall,
+			radius: p.RBtn, gap: theme.Space6, iconSize: 13.5, weight: theme.WeightRegular,
+		}
+		if spec.Tone == ToneCard {
+			m.padX = theme.Space12
+			m.weight = theme.WeightMedium
+		}
+		return m
 	}
+}
+
+func buttonMetrics(p theme.Palette, spec ButtonSpec) (h, padX, fontSize, radius, gap, iconSize float32, weight s.Weight) {
+	m := resolveButtonSizeMetrics(p, spec)
+	h = m.h
+	padX = m.padX
+	fontSize = m.fontSize
+	radius = m.radius
+	gap = m.gap
+	iconSize = m.iconSize
+	defaultWeight := m.weight
 	if spec.IconSize > 0 {
 		iconSize = spec.IconSize
 	}

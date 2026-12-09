@@ -100,7 +100,7 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 			cmdSpans := TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, initP)
 			previewCmd, cmdLines, cmdClipped := ClipSpansForPreview(cmdSpans, previewCommandLines, previewCommandChars, initP.InkFaint)
 			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12, 9, 12), s.Gap(7), s.Align(s.Start)).Children(func() {
-				ui.Text("$").Style(s.Font(spec.FontFamily), s.FontSize(size), s.LineHeight(1.48), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true)).Unselectable()
+				renderShellPromptMarker(r, spec.FontFamily, size, 1.48)
 				renderLiveSpans(r, initP, cmdSpans, previewCmd, cmdClipped, cmdExpanded, 1.48, true, func(cur theme.Palette) ([]ui.Span, []ui.Span) {
 					full := TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, cur)
 					prev, _, _ := ClipSpansForPreview(full, previewCommandLines, previewCommandChars, cur.InkFaint)
@@ -247,7 +247,7 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 	renderCodeBody := func(padTop, padRight, padBottom, padLeft, gap, lh float32) {
 		if spec.IsShell {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(padTop, padRight, padBottom, padLeft), s.Gap(gap), s.Align(s.Start)).Children(func() {
-				ui.Text("$").Style(s.Font(spec.FontFamily), s.FontSize(size), s.LineHeight(lh), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true)).Unselectable()
+				renderShellPromptMarker(r, spec.FontFamily, size, lh)
 				renderLiveSpans(r, initP, spans, previewSpans, clipped, expanded, lh, true, rebuildSpans)
 			})
 			return
@@ -296,6 +296,16 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 		renderToggle()
 	})
 	return card
+}
+
+func renderShellPromptMarker(r ui.Reader[theme.Palette], fontFamily string, size, lh float32) {
+	ui.Text("$").Style(
+		s.Font(fontFamily),
+		s.FontSize(size),
+		s.LineHeight(lh),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		s.NoShrink(true),
+	).Unselectable()
 }
 
 func renderExpandableSpans(

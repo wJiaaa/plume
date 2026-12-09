@@ -123,7 +123,10 @@ func (reg *extResourceRegistry) register(pluginID, scheme, desc string) error {
 		if slot.active && slot.ownerPlugin != pluginID {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("resource scheme %q is owned by another plugin", scheme))
 		}
-		slot.active, slot.ownerPlugin, slot.description, slot.bridge = true, pluginID, desc, reg.bridge
+		slot.active = true
+		slot.ownerPlugin = pluginID
+		slot.description = desc
+		slot.bridge = reg.bridge
 		return nil
 	}
 	slot := &extPluginSchemeSlot{scheme: scheme, active: true, ownerPlugin: pluginID, description: desc, bridge: reg.bridge}

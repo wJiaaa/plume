@@ -204,7 +204,14 @@ func (submitPlanTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	return settlePlanReply(ctx, tc, norm, baseline, planFile, reply)
 }
 
-func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.PlanInput, baseline *workflow.UnifiedPlan, planFile string, reply workflow.PlanReply) agent.ToolOutput {
+func settlePlanReply(
+	ctx context.Context,
+	tc *agent.ToolContext,
+	in workflow.PlanInput,
+	baseline *workflow.UnifiedPlan,
+	planFile string,
+	reply workflow.PlanReply,
+) agent.ToolOutput {
 	settled := workflow.SettlePlanDecision(in, baseline, planFile, reply, time.Now())
 	if settled.Expired || settled.Declined || settled.Action != workflow.PlanDecisionApprove {
 		return agent.ToolOutput{

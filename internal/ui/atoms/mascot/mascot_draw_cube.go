@@ -133,7 +133,10 @@ func drawCubeMascot(painter *ui.Painter, path *ui.Path, r ui.Rect, pose Pose, co
 		if faceAlpha <= 0.03 {
 			continue
 		}
-		p0, p1, p2, p3 := projV[vf.def.verts[0]], projV[vf.def.verts[1]], projV[vf.def.verts[2]], projV[vf.def.verts[3]]
+		p0 := projV[vf.def.verts[0]]
+		p1 := projV[vf.def.verts[1]]
+		p2 := projV[vf.def.verts[2]]
+		p3 := projV[vf.def.verts[3]]
 		af := faceAffine{
 			o:    vec2{(p0.x + p1.x + p2.x + p3.x) * 0.25, (p0.y + p1.y + p2.y + p3.y) * 0.25},
 			u:    vec2{((p1.x - p0.x) + (p2.x - p3.x)) * 0.25, ((p1.y - p0.y) + (p2.y - p3.y)) * 0.25},

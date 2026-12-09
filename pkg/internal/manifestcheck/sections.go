@@ -193,7 +193,16 @@ func CheckResourceScheme(scheme, description string, seen map[string]struct{}) e
 }
 
 // CheckUISlot 校验单个 UI 槽位的基础元数据、HTML 入口白名单、匹配器、扩展 JSON 对象与导航归属。
-func CheckUISlot(kind string, validKind bool, id, title, icon, entry string, extensions, languages, tools []string, order int, navPlacement, defaultNavSlot, settingsNavGroup string, toolLine, skin, replyTransform json.RawMessage, uiAssets, seen map[string]struct{}) error {
+func CheckUISlot(
+	kind string,
+	validKind bool,
+	id, title, icon, entry string,
+	extensions, languages, tools []string,
+	order int,
+	navPlacement, defaultNavSlot, settingsNavGroup string,
+	toolLine, skin, replyTransform json.RawMessage,
+	uiAssets, seen map[string]struct{},
+) error {
 	if !validKind || !IsValidTagName(id) {
 		return fmt.Errorf("invalid uiSlot kind %q or id %q", kind, id)
 	}

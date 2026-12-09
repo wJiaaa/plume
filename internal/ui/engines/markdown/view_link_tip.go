@@ -94,13 +94,23 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 			bar = bar.Resolve()
 		}
 		t := ui.Untrack(st.c.Theme)
-		gap, padY, padX, maxW, fontSize := t.Space(1.5), t.Space(1.25), t.Space(2), t.Space(80), t.FontSize-1
+		gap := t.Space(1.5)
+		padY := t.Space(1.25)
+		padX := t.Space(2)
+		maxW := t.Space(80)
+		fontSize := t.FontSize - 1
 		anchor := resolveLinkTipAnchor(el.Bounds(), r, row.link.lineH, bar)
 		winSize, elSize := st.c.Size(), el.Size()
 		tipStyle := style.Of(
 			style.MaxWidth(maxW), style.Padding(padY, padX), style.Radius(t.Space(1.25)),
-			style.Background(func() style.Color { fill, _ := tooltipInverseColors(st.c.Theme()); return fill }),
-			style.TextColor(func() style.Color { _, fg := tooltipInverseColors(st.c.Theme()); return fg }),
+			style.Background(func() style.Color {
+				fill, _ := tooltipInverseColors(st.c.Theme())
+				return fill
+			}),
+			style.TextColor(func() style.Color {
+				_, fg := tooltipInverseColors(st.c.Theme())
+				return fg
+			}),
 			style.FontSize(fontSize),
 			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
 		)

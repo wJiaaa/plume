@@ -12,11 +12,15 @@ type nodeDecodeState struct {
 }
 
 var nodeAllowedFields = map[NodeKind]map[string]bool{
-	NodeText:     {"kind": true, "text": true, "tone": true, "muted": true, "mono": true, "href": true, "tooltip": true},
-	NodeBadge:    {"kind": true, "text": true, "tone": true, "icon": true, "tooltip": true},
-	NodeButton:   {"kind": true, "id": true, "label": true, "style": true, "icon": true, "tooltip": true, "disabled": true, "href": true, "requiresGesture": true},
-	NodeToggle:   {"kind": true, "id": true, "label": true, "value": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true},
-	NodeInput:    {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "required": true, "disabled": true, "multiline": true, "secret": true, "tooltip": true},
+	NodeText:   {"kind": true, "text": true, "tone": true, "muted": true, "mono": true, "href": true, "tooltip": true},
+	NodeBadge:  {"kind": true, "text": true, "tone": true, "icon": true, "tooltip": true},
+	NodeButton: {"kind": true, "id": true, "label": true, "style": true, "icon": true, "tooltip": true, "disabled": true, "href": true, "requiresGesture": true},
+	NodeToggle: {"kind": true, "id": true, "label": true, "value": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true},
+	NodeInput: {
+		"kind": true, "id": true, "label": true, "value": true,
+		"placeholder": true, "required": true, "disabled": true,
+		"multiline": true, "secret": true, "tooltip": true,
+	},
 	NodeSelect:   {"kind": true, "id": true, "label": true, "value": true, "options": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true},
 	NodeShortcut: {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "tone": true, "disabled": true, "tooltip": true, "submitOnChange": true},
 	NodeRow:      {"kind": true, "gap": true, "align": true, "wrap": true, "children": true},

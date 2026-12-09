@@ -36,7 +36,15 @@ func CommentsBar(spec CommentsBarSpec) {
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.Line)) }),
 	).Children(func() {
 		ui.Icon(icons.MessageSquare).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-		ui.Text(spec.CountLabel).Style(s.FontSize(12.5), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		ui.Text(spec.CountLabel).Style(
+			s.FontSize(12.5),
+			s.FontWeight(500),
+			s.FontFeatures("tnum"),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.SingleLine(true),
+			s.Shrink(1),
+			s.MinWidth(0),
+		)
 		ui.Spacer().Style(s.MinWidth(4))
 		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-clear",
@@ -57,6 +65,21 @@ func CommentsBar(spec CommentsBarSpec) {
 			OnClick:  spec.OnSend,
 		})
 	})
+}
+
+func renderCommentRangeLabel(r ui.Reader[theme.Palette], label string, noShrink bool) {
+	attrs := []s.Attr{
+		s.Font("monospace"),
+		s.FontSize(11),
+		s.FontWeight(500),
+		s.FontFeatures("tnum"),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.SingleLine(true),
+	}
+	if noShrink {
+		attrs = append(attrs, s.NoShrink(true))
+	}
+	ui.Text(label).Style(attrs...)
 }
 
 // CommentCardSpec 描述嵌入 DiffView 注解槽中的单条已保存评论卡片。
@@ -86,7 +109,7 @@ func CommentCard(spec CommentCardSpec) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 				if spec.RangeLabel != "" {
-					ui.Text(spec.RangeLabel).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true))
+					renderCommentRangeLabel(r, spec.RangeLabel, true)
 				}
 				if spec.Stale && spec.StaleLabel != "" {
 					ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.SingleLine(true), s.NoShrink(true))
@@ -155,7 +178,7 @@ func CommentComposer(spec CommentComposerSpec) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 				if spec.RangeLabel != "" {
-					ui.Text(spec.RangeLabel).Style(s.Font("monospace"), s.FontSize(11), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
+					renderCommentRangeLabel(r, spec.RangeLabel, false)
 				}
 			})
 			ui.Box().Style(

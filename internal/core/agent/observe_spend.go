@@ -164,7 +164,19 @@ func (k *Kernel) ObserveToolDone(tc *ToolContext, call, res llm.Content, start t
 	if tc == nil {
 		return
 	}
-	diagnostics.RecordToolResult(k.Observer(), tc.SessionID, call.Name, call.ID, res.Status, res.IsError, res.Summary, string(call.Input), res.Result, start.UnixMilli(), res.DurationMs)
+	diagnostics.RecordToolResult(
+		k.Observer(),
+		tc.SessionID,
+		call.Name,
+		call.ID,
+		res.Status,
+		res.IsError,
+		res.Summary,
+		string(call.Input),
+		res.Result,
+		start.UnixMilli(),
+		res.DurationMs,
+	)
 }
 
 func observeApproval(tc *ToolContext, req ApprovalRequest, granted bool, err error) {
@@ -350,8 +362,7 @@ func (k *Kernel) RecordSpend(ctx context.Context, entry SpendRecord) error {
 	}
 	if !entry.HasParts {
 		if promptTotal > 0 {
-			rec.Parts.System, rec.Parts.Instructions, rec.Parts.Skills, rec.Parts.ToolDefs = floatPtr(0), floatPtr(0), floatPtr(0), floatPtr(0)
-			rec.Parts.User, rec.Parts.Injected, rec.Parts.Assistant, rec.Parts.ToolResults = floatPtr(float64(promptTotal)), floatPtr(0), floatPtr(0), floatPtr(0)
+			fillFallbackPromptParts(&rec.Parts, float64(promptTotal))
 		}
 		if outTok > 0 {
 			rec.Parts.OutputThinking, rec.Parts.OutputReply = floatPtr(0), floatPtr(float64(outTok))
@@ -359,6 +370,17 @@ func (k *Kernel) RecordSpend(ctx context.Context, entry SpendRecord) error {
 	}
 	_, err := k.store.RecordSpend(context.WithoutCancel(ctx), rec)
 	return err
+}
+
+func fillFallbackPromptParts(parts *session.SpendParts, promptTotal float64) {
+	parts.System = floatPtr(0)
+	parts.Instructions = floatPtr(0)
+	parts.Skills = floatPtr(0)
+	parts.ToolDefs = floatPtr(0)
+	parts.User = floatPtr(promptTotal)
+	parts.Injected = floatPtr(0)
+	parts.Assistant = floatPtr(0)
+	parts.ToolResults = floatPtr(0)
 }
 
 func floatPtr(v float64) *float64 { return &v }

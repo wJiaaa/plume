@@ -271,7 +271,15 @@ func parseContextRecord(raw string) ContextRecord {
 }
 
 // AppendCompactionAtomic 在单锁内校验历史消息边界与压缩基线未被并发撤回或覆盖后，原子追加压缩条目与运行记录。
-func (s *Store) AppendCompactionAtomic(ctx context.Context, sessionID string, baseCount int, baseLastAt int64, entry CompactionEntry, run CompactionRun, est *ContextEstimate) (bool, error) {
+func (s *Store) AppendCompactionAtomic(
+	ctx context.Context,
+	sessionID string,
+	baseCount int,
+	baseLastAt int64,
+	entry CompactionEntry,
+	run CompactionRun,
+	est *ContextEstimate,
+) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	recs, err := s.recordsLocked(ctx, sessionID)

@@ -306,7 +306,11 @@ func (r *Registry) dispatchResume(parentID string, req DispatchRequest) (TaskRec
 	if req.ToolCallID != "" {
 		rec.ToolCallID = strings.TrimSpace(req.ToolCallID)
 	}
-	rec.State, rec.StopReason, rec.Error, rec.FinishedAt, rec.PinModel = TaskQueued, StopNone, "", 0, true
+	rec.State = TaskQueued
+	rec.StopReason = StopNone
+	rec.Error = ""
+	rec.FinishedAt = 0
+	rec.PinModel = true
 	rec.ResumedCount++
 	if err := r.store.SaveTask(rec); err != nil {
 		releasePlaceholder()
@@ -326,7 +330,7 @@ func (r *Registry) enqueueAndPump(rec TaskRecord, role RoleSpec, epoch uint64, p
 		r.mu.Unlock()
 		if ok && cur.State == TaskQueued {
 			now := r.clock().UnixMilli()
-			cur.State, cur.StopReason, cur.FinishedAt, cur.UpdatedAt = TaskStopped, StopAborted, now, now
+			cur.markStopped(StopAborted, now)
 			_ = r.store.SaveTask(cur)
 		}
 		if latest, exists := r.store.GetTask(rec.ID); exists {

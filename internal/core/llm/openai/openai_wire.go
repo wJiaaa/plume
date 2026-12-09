@@ -17,7 +17,14 @@ func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir str
 	return encodeOpenAIChatMessagesCompat(system, history, mediaDir, supportsImages, llm.ReasoningReplayAll, false)
 }
 
-func encodeOpenAIChatMessagesCompat(system string, history []llm.Message, mediaDir string, supportsImages bool, replay llm.ReasoningReplay, padMissing bool) ([]map[string]any, error) {
+func encodeOpenAIChatMessagesCompat(
+	system string,
+	history []llm.Message,
+	mediaDir string,
+	supportsImages bool,
+	replay llm.ReasoningReplay,
+	padMissing bool,
+) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(history)+1)
 	if strings.TrimSpace(system) != "" {
 		out = append(out, map[string]any{"role": "system", "content": system})
@@ -137,7 +144,15 @@ func encodeOpenAIResponsesInput(history []llm.Message, mediaDir string, supports
 	return encodeOpenAIResponsesInputCompat(history, mediaDir, supportsImages, imageMode, toolNamespace, "", llm.ReasoningReplayAll)
 }
 
-func encodeOpenAIResponsesInputCompat(history []llm.Message, mediaDir string, supportsImages bool, imageMode string, toolNamespace string, curProvider string, replay llm.ReasoningReplay) ([]map[string]any, error) {
+func encodeOpenAIResponsesInputCompat(
+	history []llm.Message,
+	mediaDir string,
+	supportsImages bool,
+	imageMode string,
+	toolNamespace string,
+	curProvider string,
+	replay llm.ReasoningReplay,
+) ([]map[string]any, error) {
 	lifted := strings.EqualFold(strings.TrimSpace(imageMode), "lifted")
 	var out []map[string]any
 	for _, msg := range llm.SanitizeHistory(history) {

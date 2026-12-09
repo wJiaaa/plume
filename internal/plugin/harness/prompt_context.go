@@ -41,7 +41,14 @@ func (h *DefaultHarness) projectRequestMessages(ctx context.Context, sessionID s
 	return eff, rec
 }
 
-func (h *DefaultHarness) saveStepContextEstimate(ctx context.Context, sessionID string, prepared preparedStepContext, toolDefs []llm.ToolDefinition, reply llm.Message, cb agent.TurnCallbacks) {
+func (h *DefaultHarness) saveStepContextEstimate(
+	ctx context.Context,
+	sessionID string,
+	prepared preparedStepContext,
+	toolDefs []llm.ToolDefinition,
+	reply llm.Message,
+	cb agent.TurnCallbacks,
+) {
 	store := h.kernel.Store()
 	if store == nil || sessionID == "" {
 		return

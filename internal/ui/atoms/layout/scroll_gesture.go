@@ -156,7 +156,13 @@ func (s *scrollbarStabilizer) activeDir(now time.Time, scrollY, maxY float32, ex
 	return 0
 }
 
-func (s *scrollbarStabilizer) resolve(now time.Time, viewH, topInset, bottomInset, scrollY, maxY, overscroll float32, reduced bool, extDir int, extAt time.Time) overlayBarMetrics {
+func (s *scrollbarStabilizer) resolve(
+	now time.Time,
+	viewH, topInset, bottomInset, scrollY, maxY, overscroll float32,
+	reduced bool,
+	extDir int,
+	extAt time.Time,
+) overlayBarMetrics {
 	raw := computeOverlayBarMetrics(viewH, topInset, bottomInset, scrollY, maxY, overscroll)
 	if raw.trackH <= overlayBarMinSquish+4 || maxY <= 1 {
 		s.initialized = false
@@ -167,7 +173,10 @@ func (s *scrollbarStabilizer) resolve(now time.Time, viewH, topInset, bottomInse
 		return raw
 	}
 	if !s.initialized || abs32(raw.trackH-s.trackH) > 1 {
-		s.initialized, s.trackH, s.dispTop, s.dispH = true, raw.trackH, raw.thumbTop, raw.thumbH
+		s.initialized = true
+		s.trackH = raw.trackH
+		s.dispTop = raw.thumbTop
+		s.dispH = raw.thumbH
 		s.lastY, s.lastMaxY = scrollY, maxY
 		return raw
 	}

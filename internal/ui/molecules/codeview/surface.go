@@ -186,7 +186,14 @@ func buildSectionBar(
 			})), s.SingleLine(true), s.NoShrink(true)).Unselectable()
 		}
 		if meta != "" {
-			ui.Text(meta).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.82) })), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Unselectable()
+			ui.Text(meta).Style(
+				s.FontSize(11),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.82) })),
+				s.FontFeatures("tnum"),
+				s.SingleLine(true),
+				s.Shrink(1),
+				s.MinWidth(0),
+			).Unselectable()
 		}
 		ui.Spacer()
 		if copyText != "" {

@@ -227,7 +227,8 @@ func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
 	if r.Err != nil {
 		return StateSyncBody{}, NewError(CodeInvalidArgument, "state.sync: "+r.Err.Error())
 	}
-	if (out.Scope != "settings" && out.Scope != "store" && out.Scope != "sessionStore" && out.Scope != StateScopeLocale && out.Scope != StateScopeShortcut) || (out.SessionID != "" && !manifestcheck.IsValidOpaqueRef(out.SessionID)) {
+	if !isValidStateSyncScope(out.Scope) ||
+		(out.SessionID != "" && !manifestcheck.IsValidOpaqueRef(out.SessionID)) {
 		return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync scope or sessionId")
 	}
 	if rn := root.Get("revision"); rn != nil {
@@ -238,6 +239,15 @@ func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
 		out.Revision = rev
 	}
 	return out, nil
+}
+
+func isValidStateSyncScope(scope string) bool {
+	switch scope {
+	case "settings", "store", "sessionStore", StateScopeLocale, StateScopeShortcut:
+		return true
+	default:
+		return false
+	}
 }
 
 // EngineModelMode 表示外部引擎所使用的模型目录来源模式。

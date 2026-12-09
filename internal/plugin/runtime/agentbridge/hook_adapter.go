@@ -158,7 +158,15 @@ func (a *HookAdapter) recordBreaker(pid string, ok bool) {
 	}
 }
 
-func (a *HookAdapter) invoke(ctx context.Context, pid string, active *atomic.Bool, hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase, sessionID string, payloadObj any) (resp pluginapi.HookInterceptResponse, p hookPatch, ok bool) {
+func (a *HookAdapter) invoke(
+	ctx context.Context,
+	pid string,
+	active *atomic.Bool,
+	hook pluginapi.InterceptorHook,
+	phase pluginapi.InterceptorPhase,
+	sessionID string,
+	payloadObj any,
+) (resp pluginapi.HookInterceptResponse, p hookPatch, ok bool) {
 	if a == nil || a.invoker == nil || (active != nil && !active.Load()) {
 		return
 	}
@@ -342,7 +350,15 @@ func (a *HookAdapter) onBeforeTool(ctx context.Context, pid string, active *atom
 		reason := cmp.Or(strings.TrimSpace(p.AskReason), strings.TrimSpace(resp.Reason), "plugin interceptor requested confirmation")
 		okAsk, err := false, error(nil)
 		if tc != nil {
-			okAsk, err = tc.Approve(ctx, agent.ApprovalRequest{CallID: call.ID, SessionID: tc.SessionID, ToolName: call.Name, Title: call.Name, Reason: reason, Plugin: pid, ToolInput: slices.Clone(curIn)})
+			okAsk, err = tc.Approve(ctx, agent.ApprovalRequest{
+				CallID:    call.ID,
+				SessionID: tc.SessionID,
+				ToolName:  call.Name,
+				Title:     call.Name,
+				Reason:    reason,
+				Plugin:    pid,
+				ToolInput: slices.Clone(curIn),
+			})
 		}
 		if err != nil || !okAsk {
 			return denyTool(call.Name, reason)

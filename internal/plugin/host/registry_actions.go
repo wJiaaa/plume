@@ -326,14 +326,22 @@ func (h *Host) ListEngineModels(ctx context.Context, pluginID string, req plugin
 	if _, err := h.resolveTurnInst(pluginID, "", req.EngineID, true, false); err != nil {
 		return pluginapi.EngineModelsResponse{}, err
 	}
-	return dispatchChannelRPC(h, ctx, pluginID, slotHook, defaultEngineModelsTimeoutMs, "engm", func(c context.Context, inst *runningInstance) (pluginapi.EngineModelsResponse, error) {
-		return inst.transport.ListEngineModels(c, req)
-	})
+	return dispatchChannelRPC(
+		h, ctx, pluginID, slotHook, defaultEngineModelsTimeoutMs, "engm",
+		func(c context.Context, inst *runningInstance) (pluginapi.EngineModelsResponse, error) {
+			return inst.transport.ListEngineModels(c, req)
+		},
+	)
 }
 
 // StartEngineTurn 在工具通道按需拉起插件并发起外部引擎流式回合执行（engine.turn_start），
 // 期间将 turnID 绑定到执行实例以支持热重载后经 ep.retired 精准排空路由。
-func (h *Host) StartEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+func (h *Host) StartEngineTurn(
+	ctx context.Context,
+	pluginID string,
+	req pluginapi.EngineTurnRequest,
+	onEvent func(pluginapi.EngineTurnEvent),
+) (pluginapi.EngineTurnResult, error) {
 	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" {
 		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId and engineId are required")
 	}

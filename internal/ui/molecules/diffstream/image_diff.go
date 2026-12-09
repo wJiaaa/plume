@@ -109,7 +109,13 @@ func buildImageDiffCard(r ui.Reader[theme.Palette], key, title string, bmp *ui.B
 			}),
 		).Children(func() {
 			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, accentOf)), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(title).Style(
+				s.FontSize(11.5),
+				s.FontWeight(500),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.SingleLine(true),
+				s.NoShrink(true),
+			)
 			ui.Spacer().Style(s.MinWidth(4))
 			if meta := formatImageDiffMeta(w, h, sizeBytes); meta != "" {
 				ui.Text(meta).Style(s.Font("monospace"), s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))

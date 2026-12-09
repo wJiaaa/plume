@@ -75,6 +75,10 @@ func buildQuickActionChip(
 		}
 		return r
 	}
+	toneFg := func() s.Color {
+		fg, _, _ := toneColors()
+		return fg
+	}
 	btn := ui.ButtonBase().Key(key).Style(
 		s.Height(22), s.Radius(chipR), s.NoShrink(true),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
@@ -85,7 +89,7 @@ func buildQuickActionChip(
 			}
 			return bg
 		}),
-		s.TextColor(func() s.Color { fg, _, _ := toneColors(); return fg }),
+		s.TextColor(toneFg),
 		s.Dynamic(func() s.Attr {
 			if isIconOnly() {
 				return s.Of(s.Width(22), s.Padding(0))
@@ -99,12 +103,12 @@ func buildQuickActionChip(
 	btn.Children(func() {
 		ui.Icon(iconFn).Style(
 			s.Width(11.5), s.Height(11.5), s.NoShrink(true),
-			s.TextColor(func() s.Color { fg, _, _ := toneColors(); return fg }),
+			s.TextColor(toneFg),
 		)
 		ui.Show(func() bool { return !isIconOnly() }, func() {
 			ui.Text(labelFn).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(func() s.Color { fg, _, _ := toneColors(); return fg }),
+				s.TextColor(toneFg),
 				s.SingleLine(true),
 			)
 		})

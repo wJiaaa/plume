@@ -249,6 +249,36 @@ func isIdentityStillTrusted(
 	return trust.IsPolicyTrustingManifest(policy, keyID, pluginID, unsigned)
 }
 
+func isCandidateStillTrusted(policy TrustPolicy, cand *trust.DiscoveredPlugin) bool {
+	if cand == nil {
+		return false
+	}
+	return isIdentityStillTrusted(
+		policy, cand.Origin, cand.ID, cand.DirPath,
+		cand.ManifestSHA256, cand.ArtifactSHA256, cand.UIAssetsDigest,
+		cand.KeyID, cand.Unsigned, cand.LocalTrusted,
+	)
+}
+
+func isInstanceStillTrusted(policy TrustPolicy, pluginID string, inst *runningInstance) bool {
+	if inst == nil {
+		return false
+	}
+	return isIdentityStillTrusted(
+		policy, inst.origin, pluginID, inst.originDir,
+		inst.manifestSHA256, inst.artifactSHA256, inst.uiAssetsDigest,
+		inst.signerKeyID, inst.devUnsigned, inst.localTrusted,
+	)
+}
+
+func (ep *externalPlugin) isStartingStillTrustedLocked(policy TrustPolicy) bool {
+	return isIdentityStillTrusted(
+		policy, ep.startingOrigin, ep.id, ep.startingDirPath,
+		ep.startingManifestSHA, ep.startingArtifactSHA, ep.startingUIDigest,
+		ep.startingKeyID, ep.startingUnsigned, ep.startingLocalTrust,
+	)
+}
+
 func splitQualifiedTool(qualified string) (pluginID, localName string, ok bool) {
 	idx := strings.IndexByte(qualified, '/')
 	if idx <= 0 || idx >= len(qualified)-1 || strings.IndexByte(qualified[idx+1:], '/') >= 0 {

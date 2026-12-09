@@ -145,11 +145,27 @@ func (v *Validator) SearchHint(root, subpath, glob, targetOS string) {
 }
 
 // UISlot 校验单个 UI 槽位并登记 page 槽位 ID 供 page_sidebar 绑定检查。
-func (v *Validator) UISlot(kind string, validKind bool, id, title, icon, entry string, extensions, languages, tools []string, order int, navPlacement, defaultNavSlot, settingsNavGroup string, toolLine, skin, replyTransform json.RawMessage) {
+func (v *Validator) UISlot(
+	kind string,
+	validKind bool,
+	id, title, icon, entry string,
+	extensions, languages, tools []string,
+	order int,
+	navPlacement, defaultNavSlot, settingsNavGroup string,
+	toolLine, skin, replyTransform json.RawMessage,
+) {
 	if v.err != nil {
 		return
 	}
-	v.check(CheckUISlot(kind, validKind, id, title, icon, entry, extensions, languages, tools, order, navPlacement, defaultNavSlot, settingsNavGroup, toolLine, skin, replyTransform, v.uiAssets, v.slots))
+	v.check(CheckUISlot(
+		kind, validKind,
+		id, title, icon, entry,
+		extensions, languages, tools,
+		order,
+		navPlacement, defaultNavSlot, settingsNavGroup,
+		toolLine, skin, replyTransform,
+		v.uiAssets, v.slots,
+	))
 	if v.err == nil && kind == "page" {
 		v.pages[id] = struct{}{}
 	}

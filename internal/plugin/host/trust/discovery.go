@@ -91,7 +91,14 @@ func DiscoverPluginRoots(roots []PluginRoot, verifier Verifier, policy TrustPoli
 	return out, nil
 }
 
-func scanPluginRootDir(pluginsRoot string, origin PluginOrigin, verifier Verifier, policy TrustPolicy, hostAPI pluginapi.VersionRange, target string) ([]*DiscoveredPlugin, error) {
+func scanPluginRootDir(
+	pluginsRoot string,
+	origin PluginOrigin,
+	verifier Verifier,
+	policy TrustPolicy,
+	hostAPI pluginapi.VersionRange,
+	target string,
+) ([]*DiscoveredPlugin, error) {
 	entries, err := os.ReadDir(pluginsRoot)
 	if err != nil {
 		return nil, err
@@ -150,7 +157,15 @@ func isMissingManifest(dirPath string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-func inspectPluginDir(dirName, dirPath string, origin PluginOrigin, allowDirNameMismatch bool, verifier Verifier, policy TrustPolicy, hostAPI pluginapi.VersionRange, target string) *DiscoveredPlugin {
+func inspectPluginDir(
+	dirName, dirPath string,
+	origin PluginOrigin,
+	allowDirNameMismatch bool,
+	verifier Verifier,
+	policy TrustPolicy,
+	hostAPI pluginapi.VersionRange,
+	target string,
+) *DiscoveredPlugin {
 	cand := &DiscoveredPlugin{
 		DirName: dirName,
 		DirPath: dirPath,

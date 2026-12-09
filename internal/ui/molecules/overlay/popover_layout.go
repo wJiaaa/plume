@@ -57,7 +57,13 @@ func alignFraction(align PopoverAlign) float32 {
 	}
 }
 
-func makePopoverWidthSolver(spec PopoverSpec, hasRectAnchor bool, readAnchorRect func() ui.Rect, target ui.Element, targetSize ui.Reader[ui.Size]) (func(availW float32) (float32, bool), bool) {
+func makePopoverWidthSolver(
+	spec PopoverSpec,
+	hasRectAnchor bool,
+	readAnchorRect func() ui.Rect,
+	target ui.Element,
+	targetSize ui.Reader[ui.Size],
+) (func(availW float32) (float32, bool), bool) {
 	useFixed := spec.WidthMode == WidthMatchAnchor ||
 		spec.WidthMode == WidthFixed ||
 		(spec.WidthMode == WidthAuto && (spec.Width > 0 || spec.Role == 0 || spec.Role == ui.RoleMenu || spec.Role == ui.RoleList))
@@ -111,7 +117,14 @@ func makePopoverWidthSolver(spec PopoverSpec, hasRectAnchor bool, readAnchorRect
 	return solve, useFixed
 }
 
-func popoverColumnClampAttr(spec PopoverSpec, winSize ui.Reader[ui.Size], target ui.Element, hasRectAnchor bool, readAnchorRect func() ui.Rect, calcWantWidth func(float32) (float32, bool)) style.Attr {
+func popoverColumnClampAttr(
+	spec PopoverSpec,
+	winSize ui.Reader[ui.Size],
+	target ui.Element,
+	hasRectAnchor bool,
+	readAnchorRect func() ui.Rect,
+	calcWantWidth func(float32) (float32, bool),
+) style.Attr {
 	colSize := spec.Column.Size()
 	var targetSize ui.Reader[ui.Size]
 	if target.Valid() {

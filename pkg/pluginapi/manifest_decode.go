@@ -283,7 +283,13 @@ func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
 
 func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	req := []string{"kind", "id"}
-	opt := []string{"title", "entry", "icon", "pageId", "extensions", "languages", "tools", "order", "multiInstance", "toolbar", "navPlacement", "defaultNavSlot", "settingsNavGroup", "toolLine", "skin", "replyTransform"}
+	opt := []string{
+		"title", "entry", "icon", "pageId",
+		"extensions", "languages", "tools",
+		"order", "multiInstance", "toolbar",
+		"navPlacement", "defaultNavSlot", "settingsNavGroup",
+		"toolLine", "skin", "replyTransform",
+	}
 	if err := n.CheckObjectFields(req, opt); err != nil {
 		return UISlotDecl{}, err
 	}

@@ -56,7 +56,7 @@ func (r *Registry) StopTask(parentID, taskID string) (TaskRecord, error) {
 		runner.StopChildSession(rec.SessionID)
 	}
 	now := r.clock().UnixMilli()
-	rec.State, rec.StopReason, rec.FinishedAt, rec.UpdatedAt = TaskStopped, StopAborted, now, now
+	rec.markStopped(StopAborted, now)
 	_ = r.store.SaveTask(rec)
 	if r.childTasks != nil {
 		r.childTasks.Cancel(rec.ID, "user")
@@ -91,7 +91,11 @@ func (r *Registry) OnChildTurnFinished(sessionID, outcome, errMsg string) {
 		r.mu.Unlock()
 		return
 	}
-	runner, taskID, parentID, epoch, yielded := r.runner, run.taskID, run.parentID, run.epoch, run.yielded
+	runner := r.runner
+	taskID := run.taskID
+	parentID := run.parentID
+	epoch := run.epoch
+	yielded := run.yielded
 	r.mu.Unlock()
 
 	var replyText string
@@ -341,7 +345,7 @@ func (r *Registry) cancelParentTasks(parentID string, deleteRecords bool) {
 	} else {
 		for _, rec := range r.store.ListTasks(parentID) {
 			if rec.State.IsActive() {
-				rec.State, rec.StopReason, rec.FinishedAt, rec.UpdatedAt = TaskStopped, StopAborted, now, now
+				rec.markStopped(StopAborted, now)
 				_ = r.store.SaveTask(rec)
 			}
 		}

@@ -197,7 +197,10 @@ func (h *DefaultHarness) recordStepSpend(
 		return
 	}
 	u := *reply.Usage
-	u.Input, u.Output, u.CacheRead, u.CacheWrite = max(0, u.Input), max(0, u.Output), max(0, u.CacheRead), max(0, u.CacheWrite)
+	u.Input = max(0, u.Input)
+	u.Output = max(0, u.Output)
+	u.CacheRead = max(0, u.CacheRead)
+	u.CacheWrite = max(0, u.CacheWrite)
 	if u.Input+u.Output+u.CacheRead+u.CacheWrite == 0 {
 		return
 	}

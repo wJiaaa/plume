@@ -42,8 +42,13 @@ func (monitorTool) Definition() llm.ToolDefinition {
 					"description": fmt.Sprintf("Auto-stop after this many cleaned lines (%d..%d, default %d).", bgjobs.MonitorMinMaxEvents, bgjobs.MonitorMaxMaxEvents, bgjobs.MonitorDefaultMaxEvents),
 				},
 				"idle_timeout": map[string]any{
-					"type":        "integer",
-					"description": fmt.Sprintf("Auto-stop after this many milliseconds without output (%d..%d, default %d).", bgjobs.MonitorMinIdleTimeout/time.Millisecond, bgjobs.MonitorMaxIdleTimeout/time.Millisecond, bgjobs.MonitorDefaultIdleTimeout/time.Millisecond),
+					"type": "integer",
+					"description": fmt.Sprintf(
+						"Auto-stop after this many milliseconds without output (%d..%d, default %d).",
+						bgjobs.MonitorMinIdleTimeout/time.Millisecond,
+						bgjobs.MonitorMaxIdleTimeout/time.Millisecond,
+						bgjobs.MonitorDefaultIdleTimeout/time.Millisecond,
+					),
 				},
 				"idle_timeout_sec": map[string]any{
 					"type":        "integer",

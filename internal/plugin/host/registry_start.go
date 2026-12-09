@@ -169,7 +169,7 @@ func (p *externalPlugin) runSingleflightStart(
 		!p.waitingDeps &&
 		p.current.Generation == snap.Generation &&
 		p.startCancel != nil &&
-		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.Origin, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
+		isCandidateStillTrusted(h.cfg.TrustPolicy, &snap)
 	if stillCurrentAndTrusted {
 		imgCopy := img
 		p.stagedImage = &imgCopy
@@ -351,7 +351,7 @@ func (p *externalPlugin) runSingleflightStart(
 		!p.userDisabled &&
 		!p.waitingDeps &&
 		p.current.Generation == snap.Generation &&
-		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.Origin, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
+		isCandidateStillTrusted(h.cfg.TrustPolicy, &snap)
 	if validToPublish {
 		if p.restarts > 0 {
 			h.totalRestarts.Add(1)

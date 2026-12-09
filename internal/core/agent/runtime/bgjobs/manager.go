@@ -266,7 +266,16 @@ func (m *Manager) Launch(req LaunchRequest) (JobSnapshot, error) {
 }
 
 // Adopt 将运行满 120s 仍未结束的前台命令无缝接管为后台任务（继续写原日志与共享缓冲）。
-func (m *Manager) Adopt(req LaunchRequest, proc *sandbox.RunningProc, cancel context.CancelFunc, logPath string, logFile *os.File, seen *OutputBuffer, pr *io.PipeReader, pw *io.PipeWriter) JobSnapshot {
+func (m *Manager) Adopt(
+	req LaunchRequest,
+	proc *sandbox.RunningProc,
+	cancel context.CancelFunc,
+	logPath string,
+	logFile *os.File,
+	seen *OutputBuffer,
+	pr *io.PipeReader,
+	pw *io.PipeWriter,
+) JobSnapshot {
 	if seen == nil {
 		seen = NewOutputBuffer(1)
 	}

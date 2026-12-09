@@ -305,7 +305,9 @@ func mergeRoleOverride(base, ov RoleSpec) RoleSpec {
 	merged.Prompt = firstNonEmpty(merged.Prompt, base.Prompt)
 	// 未显式声明安全字段时继承基线权限，防止省略字段意外提权内置/用户只读角色。
 	if !ov.hasToolsField {
-		merged.AllTools, merged.Tools, merged.ToolKinds = base.AllTools, slices.Clone(base.Tools), slices.Clone(base.ToolKinds)
+		merged.AllTools = base.AllTools
+		merged.Tools = slices.Clone(base.Tools)
+		merged.ToolKinds = slices.Clone(base.ToolKinds)
 	}
 	if !ov.hasReadOnlyField {
 		merged.ReadOnly = base.ReadOnly

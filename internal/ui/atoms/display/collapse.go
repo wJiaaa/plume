@@ -258,7 +258,11 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 	}
 	viewSig := ui.NewSignal(revealFrameState{})
 	inner := mountRevealClip(key, viewSig, fn)
-	seenRows, pendingRows, pendingFrames, lastTotalH, active := ui.Untrack(readCount), 0, 0, 0.0, false
+	seenRows := ui.Untrack(readCount)
+	pendingRows := 0
+	pendingFrames := 0
+	lastTotalH := 0.0
+	active := false
 	var ramp, shown Spring
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		innerH := float64(inner.Bounds().H)
@@ -271,7 +275,11 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 		if pendingRows > 0 {
 			if innerH > lastTotalH+0.5 {
 				added := innerH - lastTotalH
-				ramp.At, shown.At, lastTotalH, pendingRows, pendingFrames = ramp.At+added, shown.At+added, innerH, 0, 0
+				ramp.At += added
+				shown.At += added
+				lastTotalH = innerH
+				pendingRows = 0
+				pendingFrames = 0
 			} else if pendingFrames++; pendingFrames >= 2 {
 				lastTotalH, pendingRows, pendingFrames = innerH, 0, 0
 			}

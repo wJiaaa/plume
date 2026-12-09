@@ -346,8 +346,15 @@ func drawFlowNodeSVG(sb *strings.Builder, n *flowNode, accent string, pal Mermai
 		fmt.Fprintf(sb, `<rect x="%s" y="%s" width="%s" height="%s" rx="8" fill="%s" stroke="%s" stroke-width="1.4"/><line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="1"/>`,
 			fmtF(n.x), fmtF(n.y), fmtF(n.w), fmtF(n.h), pal.Card, accent, fmtF(n.x+4), fmtF(n.y+8), fmtF(n.x+n.w-4), fmtF(n.y+8), accent)
 	case shapeSubroutine:
-		fmt.Fprintf(sb, `<rect x="%s" y="%s" width="%s" height="%s" rx="5" fill="%s" stroke="%s" stroke-width="1.4"/><line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="1.2"/><line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="1.2"/>`,
-			fmtF(n.x), fmtF(n.y), fmtF(n.w), fmtF(n.h), pal.Card, accent, fmtF(n.x+7), fmtF(n.y), fmtF(n.x+7), fmtF(n.y+n.h), accent, fmtF(n.x+n.w-7), fmtF(n.y), fmtF(n.x+n.w-7), fmtF(n.y+n.h), accent)
+		fmt.Fprintf(
+			sb,
+			`<rect x="%s" y="%s" width="%s" height="%s" rx="5" fill="%s" stroke="%s" stroke-width="1.4"/>`+
+				`<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="1.2"/>`+
+				`<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="1.2"/>`,
+			fmtF(n.x), fmtF(n.y), fmtF(n.w), fmtF(n.h), pal.Card, accent,
+			fmtF(n.x+7), fmtF(n.y), fmtF(n.x+7), fmtF(n.y+n.h), accent,
+			fmtF(n.x+n.w-7), fmtF(n.y), fmtF(n.x+n.w-7), fmtF(n.y+n.h), accent,
+		)
 	case shapeRound:
 		fmt.Fprintf(sb, `<rect x="%s" y="%s" width="%s" height="%s" rx="10" fill="%s" stroke="%s" stroke-width="1.4"/>`,
 			fmtF(n.x), fmtF(n.y), fmtF(n.w), fmtF(n.h), pal.Card, accent)

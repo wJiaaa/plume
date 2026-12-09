@@ -266,17 +266,26 @@ func InferActivityKind(st State, activity string) ActivityKind {
 	}
 	low := strings.ToLower(strings.TrimSpace(activity))
 	switch {
-	case strings.Contains(low, "read") || strings.Contains(low, "读取") || strings.Contains(low, "查看"):
+	case containsAnyKeyword(low, "read", "读取", "查看"):
 		return ActivityRead
-	case strings.Contains(low, "edit") || strings.Contains(low, "write") || strings.Contains(low, "编辑") || strings.Contains(low, "写入") || strings.Contains(low, "修改"):
+	case containsAnyKeyword(low, "edit", "write", "编辑", "写入", "修改"):
 		return ActivityEdit
-	case strings.Contains(low, "grep") || strings.Contains(low, "glob") || strings.Contains(low, "search") || strings.Contains(low, "扫描") || strings.Contains(low, "搜索") || strings.Contains(low, "查找"):
+	case containsAnyKeyword(low, "grep", "glob", "search", "扫描", "搜索", "查找"):
 		return ActivitySearch
-	case strings.Contains(low, "bash") || strings.Contains(low, "test") || strings.Contains(low, "run") || strings.Contains(low, "执行") || strings.Contains(low, "单测") || strings.Contains(low, "构建"):
+	case containsAnyKeyword(low, "bash", "test", "run", "执行", "单测", "构建"):
 		return ActivityRun
 	default:
 		return ActivityOther
 	}
+}
+
+func containsAnyKeyword(text string, keywords ...string) bool {
+	for _, kw := range keywords {
+		if strings.Contains(text, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // composePillPhrase 将主标签与实时活动词拼合为收起态单行摘要。

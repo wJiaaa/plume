@@ -178,7 +178,9 @@ func (g *extGateway) handleUsageScan(ctx context.Context, req capgate.Request) (
 	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
-	in.SessionID, in.SinceRFC, in.UntilRFC = strings.TrimSpace(in.SessionID), strings.TrimSpace(in.SinceRFC), strings.TrimSpace(in.UntilRFC)
+	in.SessionID = strings.TrimSpace(in.SessionID)
+	in.SinceRFC = strings.TrimSpace(in.SinceRFC)
+	in.UntilRFC = strings.TrimSpace(in.UntilRFC)
 	if in.SessionID != "" && !IsSafeID(in.SessionID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid usage.scan sessionId")
 	}

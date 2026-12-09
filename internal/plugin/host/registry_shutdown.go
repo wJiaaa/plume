@@ -322,7 +322,7 @@ func (h *Host) StagedUIAssets(pluginID string) (dir string, generation string, a
 		!ep.userDisabled &&
 		!ep.waitingDeps &&
 		ep.current.Generation == snap.Generation &&
-		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.Origin, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
+		isCandidateStillTrusted(h.cfg.TrustPolicy, &snap)
 	if stillValid {
 		cp := img
 		ep.stagedImage = &cp

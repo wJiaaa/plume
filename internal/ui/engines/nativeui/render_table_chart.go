@@ -280,7 +280,15 @@ func extractCellRaw(row any, key string, colIdx int) any {
 	return nil
 }
 
-func renderCartesianChartNative(pal ui.Reader[theme.Palette], key, kind string, xLabels, yKeys []string, seriesVals [][]float64, minVal, maxVal float64, unit string, height float32) {
+func renderCartesianChartNative(
+	pal ui.Reader[theme.Palette],
+	key, kind string,
+	xLabels, yKeys []string,
+	seriesVals [][]float64,
+	minVal, maxVal float64,
+	unit string,
+	height float32,
+) {
 	xScale := chart.NewBand(xLabels...).Padding(0.25, 0.1)
 	yScale := chart.NewLinear(min(minVal, 0), maxVal).Nice(4)
 	if unit != "" {

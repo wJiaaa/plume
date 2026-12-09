@@ -78,7 +78,7 @@ func (s *Store) Reconcile(liveIDs map[string]bool) (ReconcileReport, error) {
 			continue
 		}
 		if t.State.IsActive() {
-			t.State, t.StopReason, t.FinishedAt, t.UpdatedAt = TaskStopped, StopInterrupted, now, now
+			t.markStopped(StopInterrupted, now)
 			report.InterruptedRecovered++
 			changed = true
 		}

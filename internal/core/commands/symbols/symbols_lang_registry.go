@@ -1,4 +1,4 @@
-// symbols_lang_extra.go 定义其余 9 种语言的正则符号规则（Swift、Ruby、PHP、Scala、Dart、Lua、
+// symbols_lang_registry.go 定义其余 9 种语言的正则符号规则（Swift、Ruby、PHP、Scala、Dart、Lua、
 // Shell/Bash、SQL、Vue/Svelte）及全局扩展名映射与语言名规范化查询函数。
 package symbols
 

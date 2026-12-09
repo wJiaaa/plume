@@ -149,12 +149,18 @@ func (rc *calendarRenderCtx) buildSlotTabs() {
 						return v
 					}
 					return rc.copy().placeholder
-				}).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					if strings.TrimSpace(valSig.Get()) == "" {
-						return cur.InkFaint
-					}
-					return cur.Ink
-				})))
+				}).Style(
+					s.FontSize(theme.FontCaption),
+					s.FontWeight(theme.WeightMedium),
+					s.FontFeatures("tnum"),
+					s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+						if strings.TrimSpace(valSig.Get()) == "" {
+							return cur.InkFaint
+						}
+						return cur.Ink
+					})),
+				)
 			})
 		})
 	}
@@ -191,8 +197,25 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 			return monthStr(rc.copy())
 		}
 	}
+	renderNavBtn := func(btnKey string, icon *ui.SVG, delta int, monthStr, yearStr func(calendarCopy) string) {
+		action.IconButton(action.IconSpec{
+			Key:       btnKey,
+			Icon:      icon,
+			Size:      26,
+			IconSize:  14,
+			Radius:    r.Peek().RSM,
+			LabelFunc: navLabel(monthStr, yearStr),
+			OnClick:   func() { step(delta) },
+		})
+	}
 	ui.Row().Key(key+"-cal-nav").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-		action.IconButton(action.IconSpec{Key: key + "-cal-prev", Icon: icons.ChevronLeft, Size: 26, IconSize: 14, Radius: r.Peek().RSM, LabelFunc: navLabel(func(c calendarCopy) string { return c.prevMonth }, func(c calendarCopy) string { return c.prevYear }), OnClick: func() { step(-1) }})
+		renderNavBtn(
+			key+"-cal-prev",
+			icons.ChevronLeft,
+			-1,
+			func(c calendarCopy) string { return c.prevMonth },
+			func(c calendarCopy) string { return c.prevYear },
+		)
 		ui.Spacer()
 		ui.ButtonBase().Key(key+"-cal-title").Style(
 			s.Height(26), s.Padding(0, theme.Space8), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
@@ -201,7 +224,13 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 			}),
 		).Label(titleFn).OnClick(func() { st.monthGrid.Set(!st.monthGrid.Peek()) }).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true))
+				ui.Text(titleFn).Style(
+					s.FontSize(theme.FontControl),
+					s.FontWeight(theme.WeightSemibold),
+					s.FontFeatures("tnum"),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.SingleLine(true),
+				)
 				iconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })
 				ui.Show(st.monthGrid, func() {
 					ui.Icon(icons.ChevronUp).Style(s.Width(12), s.Height(12), s.TextColor(iconCol), s.NoShrink(true))
@@ -211,7 +240,13 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 			})
 		})
 		ui.Spacer()
-		action.IconButton(action.IconSpec{Key: key + "-cal-next", Icon: icons.Chevron, Size: 26, IconSize: 14, Radius: r.Peek().RSM, LabelFunc: navLabel(func(c calendarCopy) string { return c.nextMonth }, func(c calendarCopy) string { return c.nextYear }), OnClick: func() { step(1) }})
+		renderNavBtn(
+			key+"-cal-next",
+			icons.Chevron,
+			1,
+			func(c calendarCopy) string { return c.nextMonth },
+			func(c calendarCopy) string { return c.nextYear },
+		)
 	})
 }
 

@@ -89,7 +89,11 @@ func (rs *RevealState) Step(src string, streaming bool, r *Reveal) (int, bool) {
 	pending := rs.revealing && (rs.shown < len(src) || (r.CompleteTail && rs.visibleShown < len(src))) && !edited
 	rs.src = src
 	if !streaming && !pending || r.Unit == AtOnce || edited {
-		rs.shown, rs.visibleShown, rs.heldBack, rs.Last, rs.revealing = len(src), len(src), false, now, streaming
+		rs.shown = len(src)
+		rs.visibleShown = len(src)
+		rs.heldBack = false
+		rs.Last = now
+		rs.revealing = streaming
 		if edited {
 			rs.Marks = rs.Marks[:0]
 		}
@@ -377,7 +381,11 @@ func (rs *RevealState) Active() bool { return rs.revealing || len(rs.Marks) > 0 
 
 // SnapTo resets reveal state to fully visible for a static prepared document.
 func (rs *RevealState) SnapTo(src string) {
-	rs.src, rs.shown, rs.visibleShown, rs.revealing, rs.Marks = src, len(src), len(src), false, rs.Marks[:0]
+	rs.src = src
+	rs.shown = len(src)
+	rs.visibleShown = len(src)
+	rs.revealing = false
+	rs.Marks = rs.Marks[:0]
 }
 
 // Revealed reports whether all of the source shows, done fading in.

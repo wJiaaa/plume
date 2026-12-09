@@ -65,7 +65,10 @@ func ComputeSpendCost(u llm.Usage, pricing *llm.ModelPricing) (float64, bool) {
 	if pricing == nil {
 		return 0, false
 	}
-	inTok, outTok, crTok, cwTok := max(0, u.Input), max(0, u.Output), max(0, u.CacheRead), max(0, u.CacheWrite)
+	inTok := max(0, u.Input)
+	outTok := max(0, u.Output)
+	crTok := max(0, u.CacheRead)
+	cwTok := max(0, u.CacheWrite)
 	inRate, outRate, crRate, cwRate := resolveSpendRates(inTok+crTok+cwTok, pricing)
 	cost := (float64(inTok)*inRate + float64(outTok)*outRate + float64(crTok)*crRate + float64(cwTok)*cwRate) / 1_000_000.0
 	return cost, true
@@ -133,8 +136,7 @@ func estimateSpendParts(step *SpendStepContext, reply llm.Message, promptTotal, 
 	var parts session.SpendParts
 	if promptTotal > 0 {
 		s := scaleFloatParts(raw[:], float64(promptTotal), 4)
-		parts.System, parts.Instructions, parts.Skills, parts.ToolDefs = fptr(s[0]), fptr(s[1]), fptr(s[2]), fptr(s[3])
-		parts.User, parts.Injected, parts.Assistant, parts.ToolResults = fptr(s[4]), fptr(s[5]), fptr(s[6]), fptr(s[7])
+		setPromptSpendParts(&parts, s)
 	}
 	applyOutputParts(&parts, reply, outputTotal)
 	return parts
@@ -143,11 +145,22 @@ func estimateSpendParts(step *SpendStepContext, reply llm.Message, promptTotal, 
 func estimateAuxParts(reply llm.Message, promptTotal, outputTotal int) session.SpendParts {
 	var parts session.SpendParts
 	if promptTotal > 0 {
-		parts.System, parts.Instructions, parts.Skills, parts.ToolDefs = fptr(0), fptr(0), fptr(0), fptr(0)
-		parts.User, parts.Injected, parts.Assistant, parts.ToolResults = fptr(float64(promptTotal)), fptr(0), fptr(0), fptr(0)
+		vals := []float64{0, 0, 0, 0, float64(promptTotal), 0, 0, 0}
+		setPromptSpendParts(&parts, vals)
 	}
 	applyOutputParts(&parts, reply, outputTotal)
 	return parts
+}
+
+func setPromptSpendParts(parts *session.SpendParts, vals []float64) {
+	parts.System = fptr(vals[0])
+	parts.Instructions = fptr(vals[1])
+	parts.Skills = fptr(vals[2])
+	parts.ToolDefs = fptr(vals[3])
+	parts.User = fptr(vals[4])
+	parts.Injected = fptr(vals[5])
+	parts.Assistant = fptr(vals[6])
+	parts.ToolResults = fptr(vals[7])
 }
 
 func applyOutputParts(parts *session.SpendParts, reply llm.Message, outputTotal int) {

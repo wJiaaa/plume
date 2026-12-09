@@ -83,7 +83,11 @@ func (st *viewState) syncCode(r *blockRow, j int) {
 			r.code = cs
 		}
 		cs.lang, cs.tok, cs.docVersion = lang, nil, 0
-		cs.lines, cs.offs, cs.pads, cs.ends, cs.toks = cs.lines[:0], cs.offs[:0], cs.pads[:0], cs.ends[:0], cs.toks[:0]
+		cs.lines = cs.lines[:0]
+		cs.offs = cs.offs[:0]
+		cs.pads = cs.pads[:0]
+		cs.ends = cs.ends[:0]
+		cs.toks = cs.toks[:0]
 		for _, ch := range cs.chunks {
 			ch.ok = false
 		}

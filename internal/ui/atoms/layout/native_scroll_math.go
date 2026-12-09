@@ -50,7 +50,11 @@ func sharedScrollClaim(c *ui.Context) *innerScrollClaim {
 }
 
 func (cl *innerScrollClaim) mark(now time.Time, ev ui.ScrollEvent) {
-	cl.at, cl.dx, cl.dy, cl.precise, cl.momentum = now, ev.DX, ev.DY, ev.Precise, ev.Momentum
+	cl.at = now
+	cl.dx = ev.DX
+	cl.dy = ev.DY
+	cl.precise = ev.Precise
+	cl.momentum = ev.Momentum
 }
 
 func (cl *innerScrollClaim) matched(now time.Time, ev ui.ScrollEvent) bool {
