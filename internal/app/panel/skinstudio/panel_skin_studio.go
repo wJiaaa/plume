@@ -139,6 +139,7 @@ func (a *view) buildSkinStudioOverlay(p theme.Palette) {
 				}
 				painter.Fill(r, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
 			})
+			theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
 
 			card := ui.Column().Key("skin-studio-dialog").Style(
 				s.Position(s.Absolute),
@@ -167,8 +168,9 @@ func (a *view) buildSkinStudioOverlay(p theme.Palette) {
 				s.BorderWidth(1), s.BorderColor(p.LineSoft),
 				s.Overflow(s.Clip),
 				theme.DialogShadowAttr(p.DarkMix),
-			).Modal().Role(ui.RoleDialog).Label(m.SkinStudioTitle()).
+			).Role(ui.RoleDialog).Label(m.SkinStudioTitle()).
 				IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			theme.BindDialogModalGate(leavingReader, backdrop, card)
 
 			ui.Effect(func() {
 				if animating.Get() || !openReader() {

@@ -116,11 +116,13 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 			}
 			painter.Fill(r, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
 		})
+		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
 
 		host := ui.Box().Key("cmdk-host").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
 		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+		theme.BindDialogModalGate(leavingReader, backdrop, host)
 
 		host.Children(func() {
 			card := ui.Column().Key("cmdk-card").Style(
@@ -128,7 +130,7 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 				s.Radius(p.RDialog), s.Background(p.Float),
 				s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
 				theme.DialogShadowAttr(p.DarkMix),
-			).Modal().Role(ui.RoleDialog).Label(m.MenuCommandPalette()).
+			).Role(ui.RoleDialog).Label(m.MenuCommandPalette()).
 				IgnoreInput(leavingReader).AccessHidden(leavingReader)
 
 			ui.Effect(func() {

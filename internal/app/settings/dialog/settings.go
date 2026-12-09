@@ -165,13 +165,17 @@ func (a *view) buildSettingsOverlayBody(
 				return
 			}
 			tint := p.Shell.Alpha(tintAlpha)
-			kit.DrawFrostedSurfaceOpacity(painter, r, 4, tint, tint, 0, cur)
+			kit.DrawFrostedSurfaceOpacity(painter, r, theme.DialogBackdropBlur(4, cur), tint, tint, 0, cur)
 		})
+		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
 
 		host := ui.Box().Key("settings-host").Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
 		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+		if !prewarmOnly {
+			theme.BindDialogModalGate(leavingReader, backdrop, host)
+		}
 
 		host.Children(func() {
 			card := ui.Row().Key("settings-card").Style(
@@ -190,9 +194,6 @@ func (a *view) buildSettingsOverlayBody(
 			).Role(ui.RoleDialog).Label(func() string {
 				return locales.In(c.Locale()).SettingsTitle()
 			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-			if !prewarmOnly {
-				card.Modal()
-			}
 
 			ui.Effect(func() {
 				if prewarmOnly || animating.Get() || !openReader() {
