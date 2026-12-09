@@ -75,6 +75,7 @@ func (a *view) buildModelMenuOpen(p theme.Palette) {
 	activeSig := ui.NewSignal(a.Overlays.ModelMenuActive)
 	keyedSig := ui.NewSignal(a.Overlays.ModelMenuKeyed)
 	collapseRev := ui.NewSignal(0)
+	pointerGate := kit.NewPointerHoverGate()
 	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
 		if querySig.Peek() != a.Overlays.ModelMenuQuery {
 			querySig.Set(a.Overlays.ModelMenuQuery)
@@ -122,7 +123,7 @@ func (a *view) buildModelMenuOpen(p theme.Palette) {
 	})
 
 	ui.DynamicOn(modeMemo.Get, func(mode modelMenuOpenMode) {
-		a.buildModelMenuCard(p, m, mode, targetPane, scroll, querySig, pickSig, activeSig, keyedSig, collapseRev, func() (modelMenuScope, *state.ModelMenuCache, []string) {
+		a.buildModelMenuCard(p, m, mode, targetPane, scroll, querySig, pickSig, activeSig, keyedSig, collapseRev, pointerGate, func() (modelMenuScope, *state.ModelMenuCache, []string) {
 			b := bundleMemo.Get()
 			return b.scope, b.cache, b.starred
 		})
@@ -140,6 +141,7 @@ func (a *view) buildModelMenuCard(
 	activeSig *ui.Signal[int],
 	keyedSig *ui.Signal[bool],
 	collapseRev *ui.Signal[int],
+	pointerGate *kit.PointerHoverGate,
 	readBundle func() (modelMenuScope, *state.ModelMenuCache, []string),
 ) {
 	reduced := a.ReduceMotion() || p.Reduced
@@ -219,10 +221,10 @@ func (a *view) buildModelMenuCard(
 	}
 	resetList := func() {
 		a.Overlays.ModelMenuPrevQuery = a.Overlays.ModelMenuQuery
+		pointerGate.LockKeyboard()
 		setActive(0, false)
 		scroll.ScrollTo(0, 0)
 	}
-	ptrMoved := false
 	moveActive := func(delta int) {
 		snap := snapMemo.Peek()
 		n := len(snap.layout.reachable)
@@ -231,7 +233,7 @@ func (a *view) buildModelMenuCard(
 		}
 		cur := clampModelMenuActive(activeSig.Peek(), n)
 		next := (cur + delta + n) % n
-		ptrMoved = false
+		pointerGate.LockKeyboard()
 		setActive(next, true)
 		a.scrollModelMenuActiveIntoView(snap.layout, currentViewH())
 	}
@@ -256,7 +258,7 @@ func (a *view) buildModelMenuCard(
 		rowRadius: kit.PopoverRowRadius(p), searchable: mode.searchable, reduced: reduced,
 		querySig: querySig, keyedSig: keyedSig, collapseRev: collapseRev,
 		snapMemo: snapMemo, activeSel: activeSel,
-		pointerMoved: func() bool { return ptrMoved },
+		pointerGate: pointerGate,
 		onRowHover: func(flatIdx int) {
 			if activeSig.Peek() != flatIdx || keyedSig.Peek() {
 				setActive(flatIdx, false)
@@ -300,15 +302,7 @@ func (a *view) buildModelMenuCard(
 	spec.OnCard = func(card ui.Element) {
 		cardEl = card
 		card.OnPointerMove(func(px, py float32) {
-			if !a.Overlays.ModelMenuPtrInit {
-				a.Overlays.ModelMenuLastPtr = ui.Point{X: px, Y: py}
-				a.Overlays.ModelMenuPtrInit = true
-				return
-			}
-			if px != a.Overlays.ModelMenuLastPtr.X || py != a.Overlays.ModelMenuLastPtr.Y {
-				a.Overlays.ModelMenuLastPtr = ui.Point{X: px, Y: py}
-				ptrMoved = true
-			}
+			pointerGate.ObserveMove(card, px, py)
 		})
 		card.OverlayShortcut(0, ui.KeyEscape, func() {
 			if querySig.Peek() != "" {

@@ -53,12 +53,14 @@ func buildPopoverOpen(p theme.Palette, st *State, spec Spec) {
 	catalogMemo := ui.NewMemoFunc(func() pickerCatalog {
 		return buildCatalog(readOptions(), selectedMemo.Get())
 	}, nil)
+	pointerGate := kit.NewPointerHoverGate()
 
 	// 外部直接修改 QuerySignal 时自动同步字段并重置列表游标与滚动位置。
 	ui.Watch(st.querySig.Get, func(next, _ string) {
 		if st.Query != next || st.PrevQuery != next {
 			st.Query = next
 			st.PrevQuery = next
+			pointerGate.LockKeyboard()
 			st.SetActive(0, false)
 			st.EnsureScroll().ScrollTo(0, 0)
 		}
@@ -68,7 +70,7 @@ func buildPopoverOpen(p theme.Palette, st *State, spec Spec) {
 		cat := ui.Untrack(catalogMemo.Get)
 		searchable := len(cat.options) >= pickerSearchFrom
 		railed := searchable && len(cat.houses) >= 2
-		buildPopoverCard(p, st, spec, popoverMode{searchable: searchable, railed: railed}, selectedMemo, catalogMemo, readFollowHint)
+		buildPopoverCard(p, st, spec, popoverMode{searchable: searchable, railed: railed}, selectedMemo, catalogMemo, pointerGate, readFollowHint)
 		return
 	}
 
@@ -77,7 +79,7 @@ func buildPopoverOpen(p theme.Palette, st *State, spec Spec) {
 		searchable := len(cat.options) >= pickerSearchFrom
 		return popoverMode{searchable: searchable, railed: searchable && len(cat.houses) >= 2}
 	}, func(mode popoverMode) {
-		buildPopoverCard(p, st, spec, mode, selectedMemo, catalogMemo, readFollowHint)
+		buildPopoverCard(p, st, spec, mode, selectedMemo, catalogMemo, pointerGate, readFollowHint)
 	})
 }
 
@@ -88,6 +90,7 @@ func buildPopoverCard(
 	mode popoverMode,
 	selectedMemo *ui.Memo[string],
 	catalogMemo *ui.Memo[pickerCatalog],
+	pointerGate *kit.PointerHoverGate,
 	readFollowHint func() string,
 ) {
 	m := locales.In(ui.Current().Locale())
@@ -177,7 +180,6 @@ func buildPopoverCard(
 		return viewportHeightFromCard(0, mode.searchable)
 	}
 
-	ptrMoved := false
 	moveActive := func(delta int) {
 		snap := layoutMemo.Peek()
 		n := len(snap.layout.reachable)
@@ -186,7 +188,7 @@ func buildPopoverCard(
 		}
 		cur := clampActive(st.Active, n)
 		next := (cur + delta + n) % n
-		ptrMoved = false
+		pointerGate.LockKeyboard()
 		st.SetActive(next, true)
 		scrollActiveIntoView(st, snap.layout, currentViewH())
 	}
@@ -239,7 +241,7 @@ func buildPopoverCard(
 		moveActive:    moveActive,
 		commitActive:  commitActive,
 		closeMenu:     closeMenu,
-		pointerMoved:  func() bool { return ptrMoved },
+		pointerGate:   pointerGate,
 		onRowHover: func(flatIdx int) {
 			if st.Active != flatIdx || st.Keyed {
 				st.SetActive(flatIdx, false)
@@ -278,15 +280,7 @@ func buildPopoverCard(
 	popSpec.OnCard = func(card ui.Element) {
 		cardEl = card
 		card.OnPointerMove(func(x, y float32) {
-			if !st.PtrInit {
-				st.LastPtr = ui.Point{X: x, Y: y}
-				st.PtrInit = true
-				return
-			}
-			if x != st.LastPtr.X || y != st.LastPtr.Y {
-				st.LastPtr = ui.Point{X: x, Y: y}
-				ptrMoved = true
-			}
+			pointerGate.ObserveMove(card, x, y)
 		})
 		card.OverlayShortcut(0, ui.KeyEscape, func() {
 			if st.querySig.Peek() != "" {

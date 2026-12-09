@@ -31,7 +31,7 @@ type pickerRenderCtx struct {
 	moveActive    func(delta int)
 	commitActive  func()
 	closeMenu     func()
-	pointerMoved  func() bool
+	pointerGate   *kit.PointerHoverGate
 	onRowHover    func(flatIdx int)
 }
 
@@ -40,6 +40,7 @@ func buildSearchBar(rc *pickerRenderCtx) {
 	querySig := st.QuerySignal()
 	resetList := func() {
 		st.PrevQuery = ""
+		rc.pointerGate.LockKeyboard()
 		st.SetActive(0, false)
 		st.EnsureScroll().ScrollTo(0, 0)
 	}
@@ -57,6 +58,7 @@ func buildSearchBar(rc *pickerRenderCtx) {
 			if st.Query != q || st.PrevQuery != q {
 				st.Query = q
 				st.PrevQuery = q
+				rc.pointerGate.LockKeyboard()
 				st.SetActive(0, false)
 				st.EnsureScroll().ScrollTo(0, 0)
 			}
@@ -242,12 +244,12 @@ func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
 	btn := ui.ButtonBase().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(accessLabel)
 	btn.OnHover(func(in bool) {
 		hovered.Set(in)
-		if in && rc.pointerMoved() {
+		if in && rc.pointerGate.CanHoverSelect() {
 			rc.onRowHover(row.flatIdx)
 		}
 	})
-	btn.OnPointerMove(func(float32, float32) {
-		if rc.pointerMoved() {
+	btn.OnPointerMove(func(lx, ly float32) {
+		if rc.pointerGate.OnPointerMove(btn, lx, ly) {
 			rc.onRowHover(row.flatIdx)
 		}
 	})
@@ -296,12 +298,12 @@ func buildModelRow(rc *pickerRenderCtx, row visibleRow) {
 	btn := ui.ButtonBase().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(accessLabel)
 	btn.OnHover(func(in bool) {
 		hovered.Set(in)
-		if in && rc.pointerMoved() {
+		if in && rc.pointerGate.CanHoverSelect() {
 			rc.onRowHover(row.flatIdx)
 		}
 	})
-	btn.OnPointerMove(func(float32, float32) {
-		if rc.pointerMoved() {
+	btn.OnPointerMove(func(lx, ly float32) {
+		if rc.pointerGate.OnPointerMove(btn, lx, ly) {
 			rc.onRowHover(row.flatIdx)
 		}
 	})

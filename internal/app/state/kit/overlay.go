@@ -39,6 +39,7 @@ type (
 	PopoverSpec          = overlay.PopoverSpec
 	PopoverSearchBarSpec = form.PopoverSearchSpec
 	PopoverMenuItemSpec  = overlay.MenuItemSpec
+	PointerHoverGate     = overlay.PointerHoverGate
 	CommandMenuItem      = overlay.CommandMenuItem
 	CommandMenuSpec      = overlay.CommandMenuSpec
 	DialogActionTone     = overlay.DialogActionTone
@@ -95,6 +96,11 @@ func BuildPopoverSearchBarEx(p theme.Palette, spec PopoverSearchBarSpec) {
 		spec.ClearLabel = locales.In(ui.Current().Locale()).CommonClearSearch()
 	}
 	form.PopoverSearchBar(p, spec)
+}
+
+// NewPointerHoverGate 创建绑定当前窗口上下文的菜单键鼠悬停防抢焦门控。
+func NewPointerHoverGate() *PointerHoverGate {
+	return overlay.NewPointerHoverGate()
 }
 
 // PopoverMenuItem 渲染弹出菜单中的单行条目。

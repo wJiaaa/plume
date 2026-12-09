@@ -90,9 +90,12 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 		}
 	}
 
-	ptrInit := false
-	ptrMoved := false
-	var lastPtr ui.Point
+	pointerGate := kit.NewPointerHoverGate()
+	ui.Watch(openReader, func(nextOpen, _ bool) {
+		if nextOpen {
+			pointerGate.Reset()
+		}
+	})
 
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("cmdk-backdrop").Style(
@@ -144,15 +147,7 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 				if !a.Overlays.CmdKOpen || animating.Peek() {
 					return
 				}
-				if !ptrInit {
-					lastPtr = ui.Point{X: px, Y: py}
-					ptrInit = true
-					return
-				}
-				if dx, dy := px-lastPtr.X, py-lastPtr.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
-					lastPtr = ui.Point{X: px, Y: py}
-					ptrMoved = true
-				}
+				pointerGate.ObserveMove(card, px, py)
 			})
 
 			card.Children(func() {
@@ -174,6 +169,7 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 							a.Overlays.CmdKPrevQuery = q
 							a.Overlays.CmdKActive = 0
 							activeSig.Set(0)
+							pointerGate.LockKeyboard()
 							scrollSt.ScrollTo(0, 0)
 						}
 					})
@@ -188,7 +184,7 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 								next := (activeSig.Peek() + 1) % len(entries)
 								a.Overlays.CmdKActive = next
 								activeSig.Set(next)
-								ptrMoved = false
+								pointerGate.LockKeyboard()
 								scrollActiveIntoView(next)
 							}
 							return true
@@ -197,7 +193,7 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 								next := (activeSig.Peek() - 1 + len(entries)) % len(entries)
 								a.Overlays.CmdKActive = next
 								activeSig.Set(next)
-								ptrMoved = false
+								pointerGate.LockKeyboard()
 								scrollActiveIntoView(next)
 							}
 							return true
@@ -289,7 +285,16 @@ func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTr
 									).Label(entry.Title)
 									row.OnHover(func(in bool) {
 										hoveredSig.Set(in)
-										if in && a.Overlays.CmdKOpen && ptrMoved && activeSig.Peek() != idx {
+										if in && a.Overlays.CmdKOpen && !animating.Peek() && pointerGate.CanHoverSelect() && activeSig.Peek() != idx {
+											a.Overlays.CmdKActive = idx
+											activeSig.Set(idx)
+										}
+									})
+									row.OnPointerMove(func(lx, ly float32) {
+										if !a.Overlays.CmdKOpen || animating.Peek() {
+											return
+										}
+										if pointerGate.OnPointerMove(row, lx, ly) && activeSig.Peek() != idx {
 											a.Overlays.CmdKActive = idx
 											activeSig.Set(idx)
 										}

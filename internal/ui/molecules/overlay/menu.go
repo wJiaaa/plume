@@ -36,7 +36,8 @@ type MenuItemSpec struct {
 	TrailingColor         s.Color
 	TrailingText          string
 	Badge                 string
-	Ref                   *ui.Element // 可选元素引用捕获（替代 0.x 的 Anchor *ui.Handle）
+	Ref                   *ui.Element       // 可选元素引用捕获（替代 0.x 的 Anchor *ui.Handle）
+	PointerGate           *PointerHoverGate // 可选键鼠防抢焦门控（启用后由行自身 OnPointerMove 判定真实位移，零冒泡依赖）
 	OnHover               func()
 	OnClick               func()
 }
@@ -134,7 +135,20 @@ func MenuItem(p theme.Palette, spec MenuItemSpec) ui.Element {
 		if spec.Tooltip != "" {
 			btn.Tooltip(spec.Tooltip)
 		}
-		if spec.OnHover != nil {
+		if spec.PointerGate != nil {
+			gate := spec.PointerGate
+			onHover := spec.OnHover
+			btn.OnHover(func(in bool) {
+				if in && gate.CanHoverSelect() && onHover != nil {
+					onHover()
+				}
+			})
+			btn.OnPointerMove(func(lx, ly float32) {
+				if gate.OnPointerMove(btn, lx, ly) && onHover != nil {
+					onHover()
+				}
+			})
+		} else if spec.OnHover != nil {
 			btn.OnHover(func(in bool) {
 				if in {
 					spec.OnHover()

@@ -60,21 +60,21 @@ type menuSnapshot struct {
 }
 
 type menuRenderCtx struct {
-	a            *view
-	p            theme.Palette
-	m            locales.Messages
-	targetPane   *state.ChatPane
-	rowRadius    float32
-	searchable   bool
-	reduced      bool
-	querySig     *ui.Signal[string]
-	keyedSig     *ui.Signal[bool]
-	collapseRev  *ui.Signal[int]
-	snapMemo     *ui.Memo[menuSnapshot]
-	activeSel    *ui.Selector[int]
-	pointerMoved func() bool
-	onRowHover   func(flatIdx int)
-	chooseModel  func(modelIndex int)
+	a           *view
+	p           theme.Palette
+	m           locales.Messages
+	targetPane  *state.ChatPane
+	rowRadius   float32
+	searchable  bool
+	reduced     bool
+	querySig    *ui.Signal[string]
+	keyedSig    *ui.Signal[bool]
+	collapseRev *ui.Signal[int]
+	snapMemo    *ui.Memo[menuSnapshot]
+	activeSel   *ui.Selector[int]
+	pointerGate *kit.PointerHoverGate
+	onRowHover  func(flatIdx int)
+	chooseModel func(modelIndex int)
 }
 
 func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY, viewH float32) visibleMenuWindow {
@@ -234,12 +234,12 @@ func buildModelMenuRow(rc *menuRenderCtx, row visibleMenuRow) {
 	rowEl := ui.Row().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(row.displayLabel)
 	rowEl.OnHover(func(in bool) {
 		hovered.Set(in)
-		if in && rc.pointerMoved() {
+		if in && rc.pointerGate.CanHoverSelect() {
 			rc.onRowHover(row.flatIdx)
 		}
 	})
-	rowEl.OnPointerMove(func(float32, float32) {
-		if rc.pointerMoved() {
+	rowEl.OnPointerMove(func(lx, ly float32) {
+		if rc.pointerGate.OnPointerMove(rowEl, lx, ly) {
 			rc.onRowHover(row.flatIdx)
 		}
 	})

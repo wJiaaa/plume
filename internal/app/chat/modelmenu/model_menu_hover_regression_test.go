@@ -1,0 +1,209 @@
+// model_menu_hover_regression_test.go 回归测试聊天输入框模型选择菜单（搜索态 >=8 模型）的鼠标悬停高亮跟随与键盘防抢焦。
+package modelmenu
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/ui/tokens/theme"
+)
+
+func sampleRowTopStripeColor(img *image.RGBA, r ui.Rect) color.RGBA {
+	y := int(r.Y) + 3
+	if y < img.Bounds().Min.Y {
+		y = img.Bounds().Min.Y
+	}
+	if y >= img.Bounds().Max.Y {
+		y = img.Bounds().Max.Y - 1
+	}
+	x0 := max(img.Bounds().Min.X, int(r.X)+14)
+	x1 := min(img.Bounds().Max.X-1, int(r.X+r.W)-14)
+	counts := map[color.RGBA]int{}
+	var best color.RGBA
+	bestN := 0
+	for x := x0; x <= x1; x++ {
+		c := img.RGBAAt(x, y)
+		counts[c]++
+		if counts[c] > bestN {
+			bestN = counts[c]
+			best = c
+		}
+	}
+	return best
+}
+
+func colorDiffRGBA(a, b color.RGBA) int {
+	abs := func(v int) int {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+}
+
+func assertModelMenuReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
+	models := make([]state.ComposerModel, 0, 10)
+	for i := range 10 {
+		prov := "OpenAI"
+		provID := "openai"
+		if i >= 5 {
+			prov = "Anthropic"
+			provID = "anthropic"
+		}
+		models = append(models, state.ComposerModel{
+			Id:            fmt.Sprintf("%s/model-%02d", provID, i),
+			ProviderID:    provID,
+			Provider:      prov,
+			ModelID:       fmt.Sprintf("model-%02d", i),
+			Name:          fmt.Sprintf("model-%02d", i),
+			Window:        "256K",
+			ContextTokens: 256_000,
+		})
+	}
+	a := &state.App{
+		Models:    models,
+		CurrentID: "s-hover-menu",
+		ModelIdx:  9, // 当前选中模型放在末尾，确保前 3 行均为未选中普通行以便精确核验悬停背景色。
+	}
+	a.Prefs.ReduceMotion = "on"
+	a.EnsurePanes()
+	a.Composer.Panes.Primary.SessionID = "s-hover-menu"
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
+			BuildModelTriggerFor(a, nil, p, false, a.Composer.Panes.Primary)
+		})
+		BuildModelMenu(a, nil, p)
+	}, 640, 560)
+
+	tt.Frame()
+	if err := tt.Click("model-09"); err != nil {
+		t.Fatalf("点击模型触发器失败：%v", err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if !a.Overlays.ModelMenuOpen {
+		t.Fatal("模型菜单应已打开")
+	}
+
+	rowRect := func(name string) ui.Rect {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleMenuItem, name)
+		if !ok {
+			t.Fatalf("找不到模型菜单行 %q，texts=%q", name, tt.Texts())
+		}
+		return info.Bounds
+	}
+	r0 := rowRect("model-00")
+	r1 := rowRect("model-01")
+	r2 := rowRect("model-02")
+
+	// 初始状态：第 0 行激活高亮，第 1/2 行无高亮背景。
+	img0 := tt.Image()
+	bgActiveRef := sampleRowTopStripeColor(img0, r0)
+	bgIdleRef := sampleRowTopStripeColor(img0, r1)
+	if colorDiffRGBA(bgActiveRef, bgIdleRef) < 8 {
+		t.Fatalf("初始第 0 行高亮色(%v)应明显区别于非高亮第 1 行(%v)", bgActiveRef, bgIdleRef)
+	}
+
+	// 1. 指针依次滑过第 1、2、0 行：active 与真实行背景色 100% 实时跟手切换。
+	for _, tc := range []struct {
+		wantIdx int
+		rect    ui.Rect
+		other   ui.Rect
+	}{
+		{1, r1, r0},
+		{2, r2, r1},
+		{0, r0, r2},
+	} {
+		tt.MoveTo(tc.rect.Center())
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+		if a.Overlays.ModelMenuActive != tc.wantIdx {
+			t.Fatalf("鼠标移至第 %d 行后 ModelMenuActive 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, a.Overlays.ModelMenuActive)
+		}
+		img := tt.Image()
+		gotCur := sampleRowTopStripeColor(img, tc.rect)
+		gotOther := sampleRowTopStripeColor(img, tc.other)
+		if colorDiffRGBA(gotCur, bgActiveRef) > 4 {
+			t.Fatalf("第 %d 行悬停后背景色应匹配高亮态 %v，got=%v", tc.wantIdx, bgActiveRef, gotCur)
+		}
+		if colorDiffRGBA(gotOther, bgIdleRef) > 4 {
+			t.Fatalf("离开原行后背景色应恢复透明底色 %v，got=%v", bgIdleRef, gotOther)
+		}
+	}
+
+	// 2. 鼠标停在第 1 行后按键盘 ↓ 切到第 2 行：静止鼠标（含重绘、1px 微抖与修饰键变化）不得抢回焦点。
+	pt1 := r1.Center()
+	tt.MoveTo(pt1)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if a.Overlays.ModelMenuActive != 1 {
+		t.Fatalf("移至第 1 行后 active 应为 1，got=%d", a.Overlays.ModelMenuActive)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if a.Overlays.ModelMenuActive != 2 {
+		t.Fatalf("按 ↓ 后 active 应为 2，got=%d", a.Overlays.ModelMenuActive)
+	}
+	// 重绘、按修饰键、原地滚屏引发 rehover 以及 1px 微抖动均不得抢焦。
+	a.Overlays.ModelMenuScroll.ScrollTo(0, 28)
+	tt.Frame()
+	a.Overlays.ModelMenuScroll.ScrollTo(0, 0)
+	tt.Frame()
+	tt.HoldModifiers(ui.Shift)
+	tt.HoldModifiers(0)
+	tt.MoveTo(ui.Point{X: pt1.X + 1, Y: pt1.Y})
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if a.Overlays.ModelMenuActive != 2 {
+		t.Fatalf("键盘锁定时静止/微抖鼠标不应抢焦，active 应保持 2，got=%d", a.Overlays.ModelMenuActive)
+	}
+	imgLocked := tt.Image()
+	if colorDiffRGBA(sampleRowTopStripeColor(imgLocked, r2), bgActiveRef) > 4 {
+		t.Fatalf("键盘锁定期间第 2 行应保持高亮背景 %v，got=%v", bgActiveRef, sampleRowTopStripeColor(imgLocked, r2))
+	}
+	if colorDiffRGBA(sampleRowTopStripeColor(imgLocked, r1), bgIdleRef) > 4 {
+		t.Fatalf("键盘锁定期间静止鼠标所在第 1 行不应双亮，应为 %v，got=%v", bgIdleRef, sampleRowTopStripeColor(imgLocked, r1))
+	}
+
+	// 3. 鼠标真实移动 >= 2px（仍在第 1 行内或移至第 0 行）：立刻解锁并切回鼠标跟随。
+	tt.MoveTo(ui.Point{X: pt1.X + 4, Y: pt1.Y})
+	tt.Frame()
+	if a.Overlays.ModelMenuActive != 1 {
+		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", a.Overlays.ModelMenuActive)
+	}
+	tt.MoveTo(r0.Center())
+	tt.Frame()
+	if a.Overlays.ModelMenuActive != 0 {
+		t.Fatalf("解锁后移至第 0 行应实时跟随，got=%d", a.Overlays.ModelMenuActive)
+	}
+
+	assertModelMenuReactiveClean(t, tt)
+}

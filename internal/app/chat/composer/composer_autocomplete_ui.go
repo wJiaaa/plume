@@ -233,9 +233,18 @@ func (a *view) buildComposerAutocompletePopover(p theme.Palette) {
 	})
 }
 
+func syncAcPointerGate(gate *kit.PointerHoverGate, ac *state.ComposerAutocompleteState, lastTrig *state.ComposerTrigger, trigInit *bool) {
+	if !*trigInit || *lastTrig != ac.Trigger {
+		*trigInit, *lastTrig = true, ac.Trigger
+		gate.LockKeyboard()
+	}
+	gate.SyncExternalActive(ac.Active)
+}
+
 func (a *view) buildSlashCommandMenuPopover(p theme.Palette) {
-	c := ui.Current()
-	winSize := c.Size()
+	c, winSize, pointerGate := ui.Current(), ui.Current().Size(), kit.NewPointerHoverGate()
+	var lastTrig state.ComposerTrigger
+	trigInit := false
 	ui.Dynamic(func() {
 		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
 		pc := a.resolveAcPopoverPane()
@@ -243,6 +252,7 @@ func (a *view) buildSlashCommandMenuPopover(p theme.Palette) {
 		if !ac.Open || ac.Trigger.Kind != state.TriggerSlash {
 			return
 		}
+		syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
 		m, anchorEl, popWidth := locales.In(c.Locale()), a.resolveAcAnchorEl(pc), kit.CommandMenuDefaultWidth
 		if anchorEl.Valid() && anchorEl.Bounds().W > 0 {
 			popWidth = min(anchorEl.Bounds().W, kit.CommandMenuMaxWidth)
@@ -254,12 +264,14 @@ func (a *view) buildSlashCommandMenuPopover(p theme.Palette) {
 			Width: popWidth, MaxHeight: kit.CommandMenuMaxHeight,
 			Label: m.AcGroupCommands(), HeaderTitle: m.AcGroupCommands(),
 			Query: ac.Trigger.Query, EmptyText: m.AcEmptyCommands(), FooterHints: m.AcFooterHints(),
-			ShowGroups: ac.Trigger.Query == "", Active: ac.Active, ScrollState: ac.EnsureScroll(), HandleEscape: true,
+			ShowGroups: ac.Trigger.Query == "", Active: ac.Active, ScrollState: ac.EnsureScroll(),
+			PointerGate: pointerGate, HandleEscape: true,
 			Items:   ac.SlashCommandMenuItems(func(id string) string { return pc.scoped("ac-item-" + id) }),
 			OnClose: func() { a.dismissAc(ac) },
 			OnCard:  a.bindAcCardEscape(pc, ac),
 			OnHover: func(idx int) {
 				if idx >= 0 && idx < len(ac.Items) && ac.Active != idx {
+					pointerGate.MarkPointerSelect(idx)
 					ac.Active = idx
 					a.Signals.Notify(kit.DomainOverlays)
 				}
@@ -275,7 +287,9 @@ func (a *view) buildSlashCommandMenuPopover(p theme.Palette) {
 
 func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 	pc := a.resolveAcPopoverPane()
-	ac, m, anchorEl := pc.ac, locales.In(ui.Current().Locale()), a.resolveAcAnchorEl(pc)
+	ac, m, anchorEl, pointerGate := pc.ac, locales.In(ui.Current().Locale()), a.resolveAcAnchorEl(pc), kit.NewPointerHoverGate()
+	var lastTrig state.ComposerTrigger
+	trigInit := false
 	headerTitle, popWidth, maxH := m.AcHeaderRefs(), float32(340), float32(280)
 	if ac.Trigger.Kind == state.TriggerDollar {
 		headerTitle, maxH = m.AcGroupSkills(), 340
@@ -288,7 +302,10 @@ func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 		Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: popWidth, MaxHeight: maxH,
 		Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: true,
 		OnClose: func() { a.dismissAc(ac) },
-		OnCard:  a.bindAcCardEscape(pc, ac),
+		OnCard: func(card ui.Element) {
+			card.OnPointerMove(func(px, py float32) { pointerGate.ObserveMove(card, px, py) })
+			a.bindAcCardEscape(pc, ac)(card)
+		},
 		Header: func() {
 			ui.Row().Key(pc.scoped("ac-header")).Style(
 				s.Width(s.Fill), s.Padding(8, 10, 6, 10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
@@ -304,27 +321,10 @@ func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 				ui.Text(m.AcFooterHints()).Style(s.FontSize(11), s.TextColor(p.InkFaint), s.SingleLine(true))
 			})
 		},
-		Body: func(card ui.Element) {
-			var ptrInit, pointerMoved bool
-			var lastTrig state.ComposerTrigger
-			var lastPt ui.Point
-			card.OnPointerMove(func(px, py float32) {
-				if lastTrig != ac.Trigger {
-					ptrInit, lastTrig = false, ac.Trigger
-				}
-				if !ptrInit {
-					lastPt, ptrInit = ui.Point{X: px, Y: py}, true
-					return
-				}
-				if dx, dy := px-lastPt.X, py-lastPt.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
-					lastPt, pointerMoved = ui.Point{X: px, Y: py}, true
-				}
-			})
+		Body: func(ui.Element) {
 			ui.Dynamic(func() {
 				a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
-				if lastTrig != ac.Trigger {
-					ptrInit, pointerMoved, lastTrig = false, false, ac.Trigger
-				}
+				syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
 				if len(ac.Items) == 0 {
 					emptyText := m.AcEmptyRefs()
 					if ac.Trigger.Kind == state.TriggerDollar {
@@ -349,9 +349,10 @@ func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
 					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 						Key: pc.scoped("ac-item-" + it.Id), Icon: it.Icon, IconSize: 14, IconSlotWidth: -1,
 						Title: it.Title, Subtitle: it.Subtitle, TitleSize: 13, TitleWeight: 500, Badge: it.Badge,
-						Active: idx == ac.Active, DisableHoverHighlight: true, AccentIconActive: true,
+						Active: idx == ac.Active, DisableHoverHighlight: true, AccentIconActive: true, PointerGate: pointerGate,
 						OnHover: func() {
-							if pointerMoved && ac.Active != idx {
+							if ac.Active != idx {
+								pointerGate.MarkPointerSelect(idx)
 								ac.Active = idx
 								a.Signals.Notify(kit.DomainOverlays)
 							}

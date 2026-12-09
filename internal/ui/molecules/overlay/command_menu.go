@@ -60,6 +60,7 @@ type CommandMenuSpec struct {
 	Items        []CommandMenuItem
 	Active       int
 	ScrollState  *ui.ScrollState
+	PointerGate  *PointerHoverGate // 可选持久键鼠防抢焦门控；未传时由组件挂载作用域自动创建
 	HandleEscape bool
 	OnClose      func()
 	OnCard       func(ui.Element)
@@ -126,6 +127,10 @@ func CommandMenuActiveScrollY(items []CommandMenuItem, active int, showGroups, c
 // CommandMenu 渲染锚定于输入框上方的原生命令补全菜单。
 func CommandMenu(p theme.Palette, spec CommandMenuSpec) {
 	winSize := ui.Current().Size()
+	gate := spec.PointerGate
+	if gate == nil {
+		gate = NewPointerHoverGate()
+	}
 	ui.Dynamic(func() {
 		winW := winSize.Get().Width
 		availW := max(float32(160), winW-PopoverEdgeMargin*2)
@@ -154,10 +159,15 @@ func CommandMenu(p theme.Palette, spec CommandMenuSpec) {
 			NoExit:         true,
 			HandleEscape:   spec.HandleEscape,
 			OnClose:        spec.OnClose,
-			OnCard:         spec.OnCard,
-			Header:         func() { renderCommandMenuHeader(p, spec) },
-			Footer:         footerFn,
-			Body:           func(card ui.Element) { renderCommandMenuBody(p, card, spec, width, compactTwoLine) },
+			OnCard: func(card ui.Element) {
+				card.OnPointerMove(func(lx, ly float32) { gate.ObserveMove(card, lx, ly) })
+				if spec.OnCard != nil {
+					spec.OnCard(card)
+				}
+			},
+			Header: func() { renderCommandMenuHeader(p, spec) },
+			Footer: footerFn,
+			Body:   func(ui.Element) { renderCommandMenuBody(p, spec, gate, width, compactTwoLine) },
 		})
 	})
 }
@@ -242,26 +252,22 @@ func renderCommandMenuKeycap(p theme.Palette, label string) {
 	})
 }
 
-func renderCommandMenuBody(p theme.Palette, card ui.Element, spec CommandMenuSpec, width float32, compactTwoLine bool) {
+func renderCommandMenuBody(p theme.Palette, spec CommandMenuSpec, gate *PointerHoverGate, width float32, compactTwoLine bool) {
 	if len(spec.Items) == 0 {
 		MenuEmpty(p, spec.EmptyText)
 		return
 	}
-	var ptrInit, ptrMoved bool
-	var lastPtr ui.Point
-	card.OnPointerMove(func(x, y float32) {
-		if !ptrInit {
-			lastPtr, ptrInit = ui.Point{X: x, Y: y}, true
-			return
-		}
-		if dx, dy := x-lastPtr.X, y-lastPtr.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
-			lastPtr, ptrMoved = ui.Point{X: x, Y: y}, true
-		}
-	})
-
 	var cmdColW float32
 	if !compactTwoLine {
 		cmdColW = measureCommandMenuColW(spec.Items, width)
+	}
+	lastNotified := spec.Active
+	notifyHover := func(hoverIdx int) {
+		if spec.OnHover == nil || hoverIdx == lastNotified {
+			return
+		}
+		lastNotified = hoverIdx
+		spec.OnHover(hoverIdx)
 	}
 	lastGroupKey := ""
 	for i, item := range spec.Items {
@@ -275,7 +281,7 @@ func renderCommandMenuBody(p theme.Palette, card ui.Element, spec CommandMenuSpe
 				ui.Text(item.Group).Style(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkFaint), s.SingleLine(true))
 			})
 		}
-		renderCommandMenuRow(p, spec, i, item, cmdColW, compactTwoLine, func() bool { return ptrMoved })
+		renderCommandMenuRow(p, spec, i, item, cmdColW, compactTwoLine, gate, notifyHover)
 	}
 }
 func measureCommandMenuColW(items []CommandMenuItem, width float32) float32 {
@@ -316,7 +322,7 @@ func renderCommandMenuSpans(p theme.Palette, item CommandMenuItem, active bool, 
 		}
 	}).Style(append([]s.Attr{s.SingleLine(true), s.Ellipsis("…")}, extra...)...)
 }
-func renderCommandMenuRow(p theme.Palette, spec CommandMenuSpec, idx int, item CommandMenuItem, cmdColW float32, compactTwoLine bool, hasMoved func() bool) {
+func renderCommandMenuRow(p theme.Palette, spec CommandMenuSpec, idx int, item CommandMenuItem, cmdColW float32, compactTwoLine bool, gate *PointerHoverGate, notifyHover func(int)) {
 	rowKey, label := cmp.Or(item.Key, spec.Key+"-item-"+strconv.Itoa(idx)), cmp.Or(item.Title, item.Prefix+item.Name)
 	rowH, active, bg := CommandMenuSingleRowH, idx == spec.Active, s.Transparent
 	if compactTwoLine {
@@ -330,19 +336,18 @@ func renderCommandMenuRow(p theme.Palette, spec CommandMenuSpec, idx int, item C
 		s.Width(s.Fill), s.Height(rowH), s.Padding(0, 10), s.Radius(PopoverRowRadius(p)),
 		s.Cursor(s.CursorPointer), s.Background(bg), s.Pressed(s.Background(p.Elevated)),
 	).Role(ui.RoleMenuItem).Label(label)
-	if spec.OnHover != nil && !active {
+	if spec.OnHover != nil {
 		hoverIdx := idx
-		triggerHover := func() {
-			if hasMoved() {
-				spec.OnHover(hoverIdx)
-			}
-		}
 		row.OnHover(func(in bool) {
-			if in {
-				triggerHover()
+			if in && gate.CanHoverSelect() {
+				notifyHover(hoverIdx)
 			}
 		})
-		row.OnPointerMove(func(_, _ float32) { triggerHover() })
+		row.OnPointerMove(func(lx, ly float32) {
+			if gate.OnPointerMove(row, lx, ly) {
+				notifyHover(hoverIdx)
+			}
+		})
 	}
 	ic, iconCol, descCol := cmp.Or(item.Icon, icons.Terminal), p.IconMuted, p.InkFaint
 	if active {
