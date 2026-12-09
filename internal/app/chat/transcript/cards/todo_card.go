@@ -278,7 +278,7 @@ func buildTodoCardShell(
 		ScrollState: scrollSt,
 		Reduced:     a.ReduceMotion,
 		Labels:      buildAgentPlanLabels(m),
-		Hooks:       buildAgentPlanHooks(sid, readModel),
+		Hooks:       buildAgentPlanHooks(sid, readModel, func() bool { return p.Reduced || a.ReduceMotion() }),
 		Snapshot: func() agentplan.Snapshot {
 			_ = a.Signals.Watch(kit.DomainChat)
 			_ = a.Signals.Watch(kit.DomainOverlays)

@@ -340,10 +340,10 @@ func FrozenFloatMinHeight(exitingSig *ui.Signal[bool], colSize ui.Reader[ui.Size
 	return minHSig
 }
 
-// WatchTranscriptDockGrowth 在底部联合占高增大（如审批卡折叠→展开）且列表已贴底时即时贴齐底部，消除跟底弹簧滞后压盖末行。
-func WatchTranscriptDockGrowth(effDockH ui.Reader[float32], listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, blocked func() bool) {
+// WatchTranscriptDockGrowth 在底部联合占高增大且列表处于跟底态时即时贴齐底部，跳过首帧 0→dockH 测量并尊重 HoldPlace。
+func WatchTranscriptDockGrowth(effDockH ui.Reader[float32], listEl *ui.ListElement[state.TranscriptItem, string], _ *ui.ScrollState, blocked func() bool) {
 	ui.Watch(effDockH.Get, func(next, prev float32) {
-		if next > prev+0.5 && (blocked == nil || !blocked()) && (listEl.AtEnd() || scrollSt.MaxY()-scrollSt.Y() <= 12) {
+		if prev > 0.5 && next > prev+0.5 && (blocked == nil || !blocked()) && listEl.AtEnd() {
 			listEl.ScrollToEnd()
 		}
 	})

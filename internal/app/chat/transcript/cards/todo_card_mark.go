@@ -152,7 +152,7 @@ func buildAgentPlanLabels(m locales.Messages) agentplan.Labels {
 	}
 }
 
-func buildAgentPlanHooks(sid string, readModel func() (string, string)) agentplan.Hooks {
+func buildAgentPlanHooks(sid string, readModel func() (string, string), readReduced func() bool) agentplan.Hooks {
 	return agentplan.Hooks{
 		BrandMark: func(size float32, active func() bool, hovered *ui.Signal[bool], p theme.Palette, reduced bool) {
 			mid, mname := readModel()
@@ -163,11 +163,20 @@ func buildAgentPlanHooks(sid string, readModel func() (string, string)) agentpla
 			hovFn := func() bool { return hovered != nil && hovered.Get() }
 			kit.DrawModelBrandMark(fmt.Sprintf("todo-brand-%s-%.0f", sid, size), mid, mname, size, actFn, hovFn, p, reduced)
 		},
+		Chevron: func(open *ui.Signal[bool], size float32, col s.Color, reduced bool) {
+			kit.DropdownChevronDynamic("todo-chevron-"+sid, open, size, col, func() bool {
+				return reduced || (readReduced != nil && readReduced())
+			})
+		},
+		StatusText: func(key string, text func() string, fontSize float32, col s.Color, reduced bool) {
+			if text == nil {
+				return
+			}
+			anim.PlumeSwapText(key, text, text, fontSize, col, col, false, reduced)
+		},
 		ActiveTitle: func(text func() string, fontSize float32, baseCol, litCol s.Color, reduced bool) {
 			anim.PlumeGlideText(text, fontSize, baseCol, litCol, reduced)
 		},
-		// Chevron 与 StatusText 留空采用 agentplan 内置 0°↔180° 居中旋转箭头与零叠字稳定短语，
-		// 集成阶段可直接一行挂上 #010 统一 DropdownChevron 与 #011 新版 PlumeSwapText。
 	}
 }
 
