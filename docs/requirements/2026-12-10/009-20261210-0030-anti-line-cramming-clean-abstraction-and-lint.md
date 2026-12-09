@@ -2,8 +2,8 @@
 
 - **创建时间**：`2026-12-10 00:30`
 - **优先级**：**P0**（架构健康度与全仓长期可维护性生命线）
-- **状态**：`[ ] 待实现`（批次 8 阶段 A 零新增压行把关已达标；上游 `#024` 已同步将单文件硬红线放宽至 `650` 行，本需求紧接在批次 9 由 Swarm 分域落地规范升级、CI 可读性门禁与全仓历史压行重灾区清零）
-- **核验基线**：`HEAD=289aeaf9`
+- **状态**：`[x] 已实现`（`2026-12-10 03:42` 批次 9 协同 `#024` 完成全仓清零与零豁免硬门禁收口；关联提交 `20282907` / `901e2262` / `7d8cb2ff` / `2b556005` / `ffe876a6` / `c5a73380` / `8d072aa7` / `76152c4b` / `683961f4`）
+- **核验基线**：初始扫描 `HEAD=289aeaf9` → 终验闭环 `HEAD=683961f4`
 
 ---
 
@@ -54,7 +54,39 @@
 
 ## 三、验收标准
 
-1. `AGENTS.md` 第 2 节明确载入「禁止为卡 400 行恶意压行与无语义碎拆，强制优先统一封装与语义解耦」规范；
-2. `scripts/ci/check-code-readability.sh` 接入 `scripts/ci/check.sh` 与 `check-fast.sh` 并配有反例自测（故意写入超长压缩赋值行或 `*_part2.go` 必须准确报红拦截）；
-3. 批次 8 全部新增/改动文件 0 新增压行违规；
-4. 批次 9 全仓 78 个高压行重灾区全部完成统一封装/语义解耦与正常排版，可读性门禁基线清零，全量 `GOWORK=off make check`、`make race-changed`、`make check-sdk` 100% 绿灯，且所有行为与 UI 零回归。
+1. [x] `AGENTS.md` 第 2 节明确载入单文件 ≤ 650 行与 5 条 AST 反恶意压行红线（优先统一封装降重、再语义拆解，基线清零零豁免）；
+2. [x] `scripts/ci/check-code-readability.sh`（Go AST 实现 `scripts/ci/lib/code_readability_check.go`）接入 `scripts/ci/check.sh` 与 `check-fast.sh` 并配有 36 项反例/正例/基线自测（`--self-test` 36/36 全绿）；
+3. [x] 批次 8 全部新增/改动文件 0 新增压行违规；
+4. [x] 批次 9 全仓历史压行债（347 文件 / 1,487 处，覆盖原 78 个核心高压行重灾区及全仓所有 R1–R5 违规点）全部完成统一封装/语义解耦与自然排版，`scripts/ci/code-readability-baseline.txt` 清零至 0 条记录启用全仓零豁免硬门禁，全量 `GOWORK=off make check`、`make check-sdk`、`make race-changed`、`TestPerf120FPSBudgetsGate` 与真渲染/语言切换回归 100% 绿灯。
+
+---
+
+## 四、批次 9 落地实现与全量验收记录（`2026-12-10 03:42`）
+
+### 1. 阶段 1：规范升级与 Go AST 五规则反压行门禁（`20282907`）
+- **单文件与可读性规范升级**：在 `AGENTS.md` 第 2 节落地「单文件 ≤ 650 行（零豁免）+ 反恶意压行 5 条 AST 硬红线（R1 超长压缩逻辑行 `eff>=180`、R2 无关多变量挤单行赋值、R3 复杂/超长内联闭包压单行、R4 同行显式分号拼语句、R5 无语义机械碎拆命名）」，确立「第一优先统一封装降重、第二优先语义化拆解」的工程准则。
+- **零误报 Go AST 门禁**：落地 `scripts/ci/check-code-readability.sh` + `scripts/ci/lib/code_readability_check.go`，接入 `scripts/ci/check.sh` 与 `scripts/ci/check-fast.sh` 阶段 1 并行门禁，并内置 36 项 `--self-test`（3 正例 + 5 参数校验 + 1 安全缓存回退 + 1 防空扫描守卫 + 16 独立单责反例 + 9 棘轮基线用例）。
+- **全仓存量基线盘点**：阶段 1 扫描锁定全仓历史债共 **347 个生产文件 / 1,487 处违规**（`R1=582 / R2=191 / R3=699 / R4=13 / R5=2`）。
+
+### 2. 阶段 2：7 路垂直域并行公共封装降重与全仓清零
+| 垂直域 | 交付提交 | 清零规模（基线文件 / 违规） | 关键封装降重与治理亮点 |
+|---|---|---|---|
+| `chat/transcript` | `901e2262` | 22 文件 / 185 处 | 提炼对话流与卡片包内共享辅助，展开重灾区多变量并行赋值与单行长闭包 |
+| `chat`（非 transcript） | `7d8cb2ff` | 28 文件 / 190 处 | 清理 `composer`/`tools`/`running`/`modelmenu`/`markdown`/`filelink` 全部 R1–R4 |
+| `sidebar` | `2b556005` | 34 文件 / 231 处 | 提炼侧栏与扩展中心公共组件/回调辅助，清零 `ext_hub_*` 高压行重灾区 |
+| `shell/builtin` | `ffe876a6` | 50 文件 / 221 处 | 清理内置插件 UI（`subagents`/`ssh`/`pullrequests`/`web`/`scheduled` 等）全部违规并抽提包内 helper |
+| `shell` 核心 / `state` / `desktop` | `c5a73380` | 70 文件 / 200 处 | 展开 `shell`/`state`/`desktop` 视图与信号初始化压行并提炼复用辅助 |
+| `panel` / `settings` | `8d072aa7` | 51 文件 / 249 处 | 清理右侧 7 面板与设置页全部 R1–R4 违规并抽提设置项/面板通用封装 |
+| `ui` / `core` / `plugin` / `pkg` | `76152c4b` | 92 文件 / 211 处 | 清零 L0–L2 与 SDK 全量违规，并完成 2 处 R5 语义重命名（`symbols_lang_extra.go` → `symbols_lang_registry.go`、`clients_extra.go` → `clients_runtime.go`） |
+
+### 3. 阶段 3：基线归零启用零豁免硬约束与全量验收实测（`683961f4`）
+- **基线彻底清零**：执行 `--update-baseline` 将 `scripts/ci/code-readability-baseline.txt` 清零至 **0 条记录**，同步更新 `AGENTS.md` 第 2 节为全仓零豁免硬门禁（`683961f4`）。
+- **全量门禁与回归实测（全部 100% PASS）**：
+  - `check-code-readability.sh --no-baseline`：扫描 **1,707 个手写生产 Go 文件**（跳过 1 个生成文件），**0 文件 / 0 违规 PASS**；
+  - `check-code-readability.sh --self-test`：**36/36 项**精确通过；
+  - `audit_mygo10_leftovers.py`（982 文件）：4 项禁止反模式全 0（`on_shortcut_escape=0 / draw_rects_write=0 / win_invalidate=0 / static_p_Reduced=0`）；
+  - `GOWORK=off make check`：`gofmt`、`mygo vet .`、`i18n`、`pkg vet`、7 项静态红线（含 `check-file-size` 1,707 文件 ≤ 650 行 0 豁免、`check-package-layout` 218 原子包最大 12/12 与扇出 7/7、`check-imports` 219 双模块包、`check-app-concurrency` 1,213 文件 + 51/51 自测、`check-theme-transitions` 972 文件、`check-mygo-pitfalls` 1,660 文件）、`pkg` 全量单测 + 非 `shell` 212 包 + `shell` 416 单测（5 分片）+ Windows 双模块交叉编译全绿；
+  - `GOWORK=off make check-sdk`：离线 `file://` proxy 冷构建与 **12/12** 仓库外依赖反例门禁全绿；
+  - `GOWORK=off PLUME_FAST_BASE=origin/main make race-changed`：**109 个改动子包**（`pkg` 4 包 + `root` 105 包）并发 `-race` 100% PASS；
+  - `PLUME_PERF_STRICT=1 TestPerf120FPSBudgetsGate`：**4/4 PASS**（`SuperLongContextScroll120FPS avg=0.16ms p95=0.36ms max=1.33ms`、`HeavyHighResImagesScroll120FPS avg=0.19ms p95=0.39ms max=1.98ms`、`HeavyContextAndImagesDragResize120FPS avg=0.87ms p95=4.23ms max=10.59ms previewDrift=0.0px`、`ThemeTransition190msZeroRebuild avg=1.07ms p95=4.41ms max=4.84ms`）；
+  - 真渲染冒烟与零重建语言切换：`TestRegressionLocaleSwitchKeepsWindowView` **9/9 PASS**、`TestRegressionSmoke*` **8/8 PASS**。

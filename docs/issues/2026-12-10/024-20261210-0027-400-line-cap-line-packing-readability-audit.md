@@ -5,10 +5,11 @@
 | 编号 | `#024` |
 | 创建时间 | `2026-12-10 00:27` |
 | 核验时间 | `2026-12-10 00:27` |
-| 代码基线 | `HEAD=311f2439`（单文件硬上限已由 `400` 放宽至 `650`，`scripts/ci/lib/check_file_size.py`） |
+| 代码基线 | 初始扫描 `HEAD=311f2439`（单文件硬上限放宽至 `650`）→ 修复闭环 `HEAD=683961f4` |
 | 优先级 | **P2（历史技术债，不阻塞运行，但显著损伤代码可读性、评审效率与后续改动安全边界）** |
-| 核验状态 | 已核实（全仓 1,679 个手写生产 `.go` 文件量化扫描 + 源码逐行抽检） |
-| 修复状态 | `[ ] 待排查治理`（当前仅放宽门禁上限，暂不批量改动存量文件，待后续专项按域展开清理） |
+| 核验状态 | 已核实并全仓清零验收 PASS（Go AST 5 规则扫描锁定 347 文件 / 1,487 处违规，已全量治理至 0 违规） |
+| 修复状态 | `[x] 已修复`（`2026-12-10 03:42` 批次 9 协同需求 `#009` 全仓清零并启用零豁免硬门禁） |
+| 修复提交 | `20282907` / `901e2262` / `7d8cb2ff` / `2b556005` / `ffe876a6` / `c5a73380` / `8d072aa7` / `76152c4b` / `683961f4` |
 | 来源 | 单文件上限从 `400` 调整为 `650` 时的可读性复盘 |
 
 ---
@@ -94,6 +95,36 @@
 
 ## 五、验收标准
 
-- [ ] 完成全仓 `380–400` 行历史压线文件的分批排查，重点消除互不相关多变量并行 `:=`、单行塞多语句闭包及 200+ 字符非数据型超长代码行。
-- [ ] 展开后全部手写生产 `.go` 文件仍严格满足 `bash scripts/ci/check-file-size.sh`（≤ 650 行，基线保持 0 豁免）。
-- [ ] 每批清理均通过 `make check-fast`（跨大域或收官时补 `make test`），确认零行为变化、零新增 `mygo vet` 或静态门禁告警。
+- [x] 完成全仓历史压线与压行文件的分域排查治理，彻底消除互不相关多变量并行 `:=`（R2）、单行塞多语句/超长闭包（R3）、超长非数据型压缩逻辑行（R1）、同行分号拼语句（R4）与无语义机械碎拆名（R5）。
+- [x] 展开与公共封装后全部 1,707 个手写生产 `.go` 文件仍严格满足 `bash scripts/ci/check-file-size.sh`（≤ 650 行，基线保持 0 豁免），且 `bash scripts/ci/check-code-readability.sh --no-baseline` 达到 0 文件 / 0 违规并清零基线。
+- [x] 全量通过 `make check`、`make check-sdk`、109 改动子包 `-race`、`TestPerf120FPSBudgetsGate` 与真渲染/零重建语言切换回归，确认零行为变化、零新增 `mygo vet` 或静态门禁告警。
+
+---
+
+## 六、批次 9 全仓治理总结与验收实证（`2026-12-10 03:42`）
+
+### 1. 门禁先行与全仓精确定位（`20282907`）
+- 协同需求 `#009` 落地 Go AST 五规则静态门禁 `scripts/ci/check-code-readability.sh`（核心分析器 `scripts/ci/lib/code_readability_check.go`，自带 36 项 `--self-test` 全绿），精确排除注释/URL、长字面量/SVG/提示词与合理多返回值调用，锁定全仓历史压行债共 **347 个生产文件 / 1,487 处违规**（`R1=582 / R2=191 / R3=699 / R4=13 / R5=2`）。
+
+### 2. 七路垂直域零冲突治理与公共封装降重
+- `901e2262`（`chat/transcript`）：清零 **22 文件 / 185 处**，提炼包内共享 helper 并还原 `chat_transcript.go`、`chat_selection_quote.go`、`chat.go` 等重灾区清晰排版。
+- `7d8cb2ff`（`chat` 非 transcript）：清零 **28 文件 / 190 处**，彻底还原 `composer_queue_strip.go`、`chat_composer.go`、`chat_tools_*` 等可读性。
+- `2b556005`（`sidebar`）：清零 **34 文件 / 231 处**，提炼扩展中心公共封装并清零 `ext_hub_skills.go`、`ext_hub_plugins.go` 等压行点。
+- `ffe876a6`（`shell/builtin`）：清零 **50 文件 / 221 处**，提炼内置插件面板与交互共享 helper 并展开全部压行闭包。
+- `c5a73380`（`shell` 核心 / `state` / `desktop`）：清零 **70 文件 / 200 处**，拆开 `shell/view.go` 等信号并排初始化并抽提公共辅助。
+- `8d072aa7`（`panel` / `settings`）：清零 **51 文件 / 249 处**，还原右侧面板与设置页组件自然换行并统一包内重复样板。
+- `76152c4b`（`ui` / `core` / `plugin` / `pkg`）：清零 **92 文件 / 211 处**，并完成全仓 **2 处 R5 无语义机械碎拆命名**的语义重命名：
+  - `internal/core/commands/symbols/symbols_lang_extra.go` → `internal/core/commands/symbols/symbols_lang_registry.go`
+  - `pkg/pluginsdk/clients_extra.go` → `pkg/pluginsdk/clients_runtime.go`
+
+### 3. 基线清零零豁免与全量回归实测（`683961f4`）
+- **基线归零**：`scripts/ci/code-readability-baseline.txt` 已清零至 0 条记录并同步更新 `AGENTS.md`，与 `file-size-baseline.txt` 共同形成全仓零豁免硬门禁。
+- **全量实测结果**：
+  - `bash scripts/ci/check-code-readability.sh --no-baseline`：**1,707 个手写生产 Go 文件**（跳过 1 个生成文件）全部 **0 违规 PASS**；
+  - `bash scripts/ci/check-code-readability.sh --self-test`：**36/36** 全部通过；
+  - `python3 scripts/ci/lib/audit_mygo10_leftovers.py`：4 项禁止反模式全 **0**；
+  - `GOWORK=off make check`：格式、双模块 `vet`、`i18n`、全部 7 项静态红线（含 `check-file-size` 1,707 文件 ≤ 650 行 0 豁免、`check-package-layout` 218 原子包最大 12/12 与扇出 7/7、`check-imports` 219 双模块包、`check-app-concurrency` 51/51 自测）、`pkg` 全量单测 + 非 `shell` 212 包 + `shell` 416 单测 + Windows 双模块交叉编译 100% PASS；
+  - `GOWORK=off make check-sdk`：离线代理冷构建与 **12/12** 反例门禁 PASS；
+  - `GOWORK=off PLUME_FAST_BASE=origin/main make race-changed`：**109 个改动子包**（`pkg` 4 包 + `root` 105 包）并发 `-race` 100% PASS；
+  - `PLUME_PERF_STRICT=1 TestPerf120FPSBudgetsGate`：**4/4 PASS**（`0.16ms / 0.19ms / 0.87ms / 1.07ms`，`previewDrift=0.0px`）；
+  - `TestRegressionLocaleSwitchKeepsWindowView`（**9/9 PASS**）与 `TestRegressionSmoke*`（**8/8 PASS**）全绿零回归。

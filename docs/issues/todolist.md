@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 02:10`  
-> **最新基线**：`HEAD=f25649ac` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；已修复 22 项缺陷并完成 8 项产品需求纯 MyGo 1.0 响应式落地、无损融合上游零重建语言热切换与 Windows 并发治理并完成全量门禁与 2× 真机终验 PASS）  
+> **最后更新时间**：`2026-12-10 03:42`  
+> **最新基线**：`HEAD=683961f4` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；Plume 仓库侧全部 23 项可修复缺陷与 9 项产品需求已 100% 闭环，全仓反恶意压行门禁基线已彻底归零启用零豁免硬约束）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **25 项已核实任务**（`P0 × 13` / `P1 × 7` / `P2 × 5`）—— **22 项已修复并验收通过（`#001`–`#021`、`#025`）**，**2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建），**1 项待分批排查治理**（`#024` 原 400 行硬限时期遗留压行代码可读性恢复，协同需求 `#009` 在批次 9 治理）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **25 项已核实任务**（`P0 × 13` / `P1 × 7` / `P2 × 5`）—— **Plume 仓库侧全部 23 项可修复缺陷已修复并验收通过（`#001`–`#021`、`#024`、`#025`，本仓待办 0 遗留）**，其余 **2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建，25/25 项均已明确归档收口）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -34,7 +34,7 @@
 | `#021` | `2026-12-10 00:12` | **P0** | `[x] 已修复` | `3f04e5fb` | Windows 10 十会话高并发切会话卡顿、`PanelTrace` `O(N^2)` 冻屏与隐藏态 WebView2 截图死锁 | 已核实并验收 PASS（5 期治理：按会话版本 + `ui.Memo` 索引 + 截图超时门控 + 纯 Go `.gitignore` + 去 60FPS `guardLoop`；10/10 完结、切会话 `p50 -55%` / `max -69%`、单帧分配 -99.7%） | [021-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md](2026-12-10/021-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md) |
 | `#022` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo `editor.View` / `editor.DiffView` 挂载时在构建体内读语言，切换语言整窗视图重建（上游） | 已核实（插桩 `langInBody` 置位栈 + 源码：`ui/editor/mount.go:66`、`diffmount.go:42`、`diffparts.go:60/146/160`），Plume 侧无无副作用绕法 | [022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md](2026-12-10/022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md) |
 | `#023` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo 全局语言读取计数不分 goroutine，后台读取被记到主线程构建体，切换语言概率性整窗重建（上游） | 已核实（插桩按 goroutine 分栈抓到跨 goroutine 误记 + 源码：`internal/reactive/owner.go:352/362`、`outside.go:35`） | [023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md](2026-12-10/023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md) |
-| `#024` | `2026-12-10 00:27` | **P2** | `[ ] 待排查治理` | — | 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复 | 已核实（全仓 1,679 生产文件扫描：402 个 380–400 行压线文件贡献 52.4% 超长行，单文件门禁已放宽至 650 行，待按域分批展开） | [024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md) |
+| `#024` | `2026-12-10 00:27` | **P2** | `[x] 已修复` | `20282907` / `901e2262`–`76152c4b` / `683961f4` | 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复 | 已核实并验收 PASS（协同需求 `#009` 落地 Go AST 5 规则门禁与 36/36 自测，7 路垂直域公共封装降重清零全部 347 文件 / 1,487 处违规与 2 处 R5 语义重命名，基线清零实现全仓 1,707 生产文件 ≤650 行且 0 压行零豁免硬约束，全量门禁/109 包 `-race`/120FPS 4/4/真渲染回归全绿） | [024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md) |
 | `#025` | `2026-12-09 23:36` | **P0** | `[x] 已修复` | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 多智能体并发 7.3GB 内存/365% CPU 崩溃、计划卡与胶囊倒置压盖、过度设计蓝框违背 Arc 原版、步骤明细未默认收起及胶囊撞字 | 已核实并验收 PASS（8 并发压测 `TotalAlloc -95.3%` 至 `28.11MB`、`repeatHit=99.8%`、`ListTasks=0B`；3 组真机 Metal `sample` `waitLast=0/syncAtlas=0/clipMasker=0/main_thread_lstat=0`；双主题 2× 实机全 7 项硬指标 PASS） | [025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md](2026-12-09/025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md) |
 
 ---
@@ -246,11 +246,12 @@
   - [ ] 上游让构建体只统计图所在 goroutine 的语言读取。
   - [ ] 上游修复后补「后台循环调用 `locales.X()` 同时切换语言」压力回归场景。
 
-### `#024` 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复（`2026-12-10 00:27`｜P2｜`[ ] 待排查治理`）
+### `#024` 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复（`2026-12-10 00:27`｜P2｜`[x] 已修复`）
 - **详情文档**：[024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md)
-- **核心现象**：原 400 行单文件上限时期大量压线文件强行把多变量并行 `:=`、结构体字面量与多语句闭包压成 160–310+ 字符单行；单文件硬上限现已放宽至 650 行，待按域分批展开恢复可读性。
-- **待办**：
-  - [ ] 分批清理 `internal/app/{chat,shell,sidebar,panel,desktop,state}` 及底座引擎/插件中的历史压行代码，保持 ≤ 650 行与零行为变更。
+- **核心现象**：原 400 行单文件上限时期大量压线文件强行把多变量并行 `:=`、结构体字面量与多语句闭包压成 160–310+ 字符单行；单文件硬上限放宽至 650 行后，协同需求 `#009` 在批次 9 完成门禁先行与全仓分域系统治理。
+- **修复与验收（`20282907` / `901e2262` / `7d8cb2ff` / `2b556005` / `ffe876a6` / `c5a73380` / `8d072aa7` / `76152c4b` / `683961f4`）**：
+  - [x] 落地 Go AST 5 规则静态门禁（`scripts/ci/check-code-readability.sh` + 36/36 自测）并经 7 路垂直域公共封装降重与自然排版，彻底清零全仓 **347 文件 / 1,487 处**历史违规（`R1=582 / R2=191 / R3=699 / R4=13 / R5=2`）及 2 处 R5 语义重命名（`symbols_lang_extra.go` → `symbols_lang_registry.go`、`clients_extra.go` → `clients_runtime.go`）。
+  - [x] 清零 `scripts/ci/code-readability-baseline.txt` 启用全仓零豁免硬约束（1,707 个手写生产 Go 文件均满足 ≤ 650 行且 0 压行违规），通过全量 `make check`、`make check-sdk`（12/12 反例）、109 改动子包 `-race`、`TestPerf120FPSBudgetsGate`（4/4）与真渲染/零重建语言切换回归（9+8 项）PASS。
 
 ### `#025` 多智能体并发 7.3GB 内存/365% CPU 崩溃、计划卡与胶囊倒置压盖、过度设计蓝框违背 Arc 原版、步骤明细未默认收起及胶囊撞字（`2026-12-09 23:36`｜P0｜`[x] 已修复`）
 - **详情文档**：[025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md](2026-12-09/025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md)
@@ -286,3 +287,4 @@
 | **批次 7（已完成并验收 PASS：纯 MyGo 1.0 响应式移植 + 统一计划模式与 TodoList + 回合锚定/对齐/圆角/弹窗双向丝滑/脉冲加载 + 极简命令浮层与滚动/IME 根治）** | **`#018` + `#019` + `#020`**（协同需求 `#006` + `#007`） | `fc3f50d4` / `b765393b` / `d86b6ee8` / `4ed6cd45` / `727aa119` / `f49f400d` | 全部 6 个纯 MyGo 1.0 响应式移植提交落地 `f49f400d`：`make check`（1699 文件 ≤400 行 / 217 包 ≤12 / 405 `shell` 单测 + Windows 交叉编译）、`make check-sdk`、23 核心包 `-race`、严格 120FPS 基准 4/4 达标（`0.35ms / 0.17ms / 1.20ms / 1.59ms`）、双轨 16ms 2× Retina 逐帧审计与真机后台 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）全部 **PASS** |
 | **批次 8（已完成并验收 PASS：Windows 10 高并发卡顿与隐藏态截图死锁全量治理）** | **`#021`** | `3f04e5fb` | 5 期治理一次性落地：`PanelTrace` 按会话版本与 `ui.Memo` 索引快照、`diagnostics.Store` 脱敏缓存与只读 WAL、`web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 零子进程遍历与去 60 FPS `guardLoop`；改动包 `-race -count=3`、`make check-fast`、`make check-sdk`、`make test` 全绿，Windows 10 4C/4T 十会话全量与 A/B 真机前后对照 **PASS** |
 | **批次 8B（已完成并验收 PASS：8 并发内存/CPU 根治、极致极简去过度设计、主线程零 `lstat` 与上游零重建 i18n 无损融合）** | **`#025`**（协同需求 `#008` + 需求 `#009` 阶段 A 零新增压行把关） | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 8 并发内存压测 `TotalAlloc=28.11MB (-95.3%) / HeapAlloc=+2.12MB / repeatHit=99.8% / ListTasks=0B`；3 组真机 Metal `sample` 全部 `waitLast=0 / syncAtlas=0 / clipMasker=0 / main_thread_lstat=0`；双主题 2× 真机逐项亲审全 7 项硬指标 **VERDICT: PASS**；无损融合上游 `2964a156` 零重建语言热切换与 Windows 并发治理，全量 `make check`、`make check-sdk`、严格 120FPS 4/4（`0.16ms / 0.17ms / 0.88ms / 1.02ms`）、重点包 `-race` 与 `make merge-parity` 全部 **PASS** |
+| **批次 9（已完成并验收 PASS：Go AST 反恶意压行门禁落地、7 路垂直域公共封装降重清零 347 文件 / 1,487 处与全仓零豁免硬约束）** | **`#024`**（协同需求 `#009` + 650 行单文件规范升级） | `20282907` / `901e2262` / `7d8cb2ff` / `2b556005` / `ffe876a6` / `c5a73380` / `8d072aa7` / `76152c4b` / `683961f4` | 落地 Go AST 5 规则可读性门禁（36/36 自测全绿）并接入 `check.sh`/`check-fast.sh`；7 路垂直域零冲突清零全部 **347 文件 / 1,487 处**历史压行违规（含 2 处 R5 语义重命名）并清零基线启用全仓 1,707 生产文件 0 违规零豁免硬约束；全量 `make check`（212 非 `shell` + `pkg` + 416 `shell` 单测 + Windows 双模块交叉编译）、`make check-sdk`（12/12 反例）、109 改动子包 `-race`、`audit_mygo10_leftovers`（4 项全 0）、严格 120FPS 4/4（`0.16ms / 0.19ms / 0.87ms / 1.07ms`，`previewDrift=0.0px`）与真渲染/零重建语言切换回归（9+8 项）全部 **PASS** |
