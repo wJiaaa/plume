@@ -306,3 +306,89 @@ func findEntryByID(list []corediag.Entry, id string) (corediag.Entry, bool) {
 	}
 	return corediag.Entry{}, false
 }
+
+type traceEntriesSnapshot struct {
+	entries []corediag.Entry
+	index   map[string]int
+}
+
+func buildTraceEntriesSnapshot(entries []corediag.Entry) *traceEntriesSnapshot {
+	idx := make(map[string]int, len(entries))
+	for i := range entries {
+		idx[entries[i].ID] = i
+	}
+	return &traceEntriesSnapshot{entries: entries, index: idx}
+}
+
+func (s *traceEntriesSnapshot) lookup(id string) (corediag.Entry, bool) {
+	if s == nil {
+		return corediag.Entry{}, false
+	}
+	if i, ok := s.index[id]; ok && i >= 0 && i < len(s.entries) {
+		return s.entries[i], true
+	}
+	return corediag.Entry{}, false
+}
+
+func (s *traceEntriesSnapshot) neighbor(id string, step int) *corediag.Entry {
+	if s == nil {
+		return nil
+	}
+	i, ok := s.index[id]
+	if !ok {
+		return nil
+	}
+	j := i + step
+	if j < 0 || j >= len(s.entries) {
+		return nil
+	}
+	v := s.entries[j]
+	return &v
+}
+
+type traceTimelineSnapshot struct {
+	calls  []corediag.Entry
+	byID   map[string]corediag.Entry
+	fromMs int64
+	toMs   int64
+}
+
+func buildTraceTimelineSnapshot(all []corediag.Entry) *traceTimelineSnapshot {
+	snap := &traceTimelineSnapshot{byID: make(map[string]corediag.Entry)}
+	for _, e := range all {
+		if e.Source != corediag.SourceRequest && e.Source != corediag.SourceToolCall {
+			continue
+		}
+		snap.calls = append(snap.calls, e)
+		snap.byID[e.ID] = e
+		start, end := entryStartMs(e), entryEndMs(e)
+		if snap.fromMs == 0 || start < snap.fromMs {
+			snap.fromMs = start
+		}
+		if end > snap.toMs {
+			snap.toMs = end
+		}
+	}
+	if snap.toMs <= snap.fromMs {
+		snap.toMs = snap.fromMs + 1
+	}
+	return snap
+}
+
+func newTraceMemos(
+	st *statediag.TracePanelState, host TraceHost, bridge *traceBridge,
+) (allMemo *ui.Memo[*traceEntriesSnapshot], timelineMemo *ui.Memo[*traceTimelineSnapshot], filteredMemo *ui.Memo[*traceEntriesSnapshot]) {
+	allMemo = ui.NewMemo(func() *traceEntriesSnapshot {
+		_ = bridge.rev.Get()
+		return buildTraceEntriesSnapshot(host.currentEntries(st))
+	})
+	timelineMemo = ui.NewMemo(func() *traceTimelineSnapshot {
+		return buildTraceTimelineSnapshot(allMemo.Get().entries)
+	})
+	filteredMemo = ui.NewMemo(func() *traceEntriesSnapshot {
+		_ = bridge.rev.Get()
+		_ = bridge.query.Get()
+		return buildTraceEntriesSnapshot(st.FilterEntries(allMemo.Get().entries))
+	})
+	return allMemo, timelineMemo, filteredMemo
+}

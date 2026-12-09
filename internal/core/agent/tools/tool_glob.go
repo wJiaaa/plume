@@ -8,17 +8,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
-	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 )
@@ -153,9 +152,9 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		scratchDirs = append(append([]string(nil), scratchDirs...), resTarget.LocalPath)
 	}
 
-	// 若未显式点名被忽略的目录，优先使用隔离 git ls-files（遵循 .gitignore 且覆盖已跟踪隐藏文件）。
+	// 若未显式点名被忽略的目录，优先使用纯 Go .gitignore 仓库遍历（零 git 子进程且覆盖未忽略隐藏文件）。
 	if !usedResource && !(explicitSubdir && defaultSkipDirs[filepath.Base(root)]) {
-		if gitFiles, ok := listGitFilesIsolated(ctx, root); ok {
+		if gitFiles, ok := toolsruntime.ListGitSearchFiles(ctx, root, nil); ok {
 			usedGit = true
 			if len(gitFiles) > 0 {
 				absCandidates = gitFiles
@@ -273,27 +272,6 @@ func patternTargetsHidden(pat string) bool {
 	return false
 }
 
-func listGitFilesIsolated(ctx context.Context, root string) ([]string, bool) {
-	gctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := gitutil.RunSafeReadLimited(gctx, root, 16*1024*1024,
-		"-c", "core.fsmonitor=false",
-		"-c", "core.untrackedCache=false",
-		"ls-files", "--cached", "--others", "--exclude-standard", "-z",
-	)
-	if err != nil {
-		return nil, false
-	}
-	var files []string
-	for _, raw := range strings.Split(out, "\x00") {
-		if raw == "" {
-			continue
-		}
-		files = append(files, filepath.Join(root, filepath.FromSlash(raw)))
-	}
-	return files, true
-}
-
 func walkFilesFallback(ctx context.Context, root, dataDir string, scratchDirs []string, wantHidden, explicitSubdir bool) []string {
 	var files []string
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -333,7 +311,8 @@ func walkFilesFallback(ctx context.Context, root, dataDir string, scratchDirs []
 func statMtimesConcurrent(paths []string) map[string]int64 {
 	res := make(map[string]int64, len(paths))
 	var mu sync.Mutex
-	sem := make(chan struct{}, 64)
+	workers := min(16, max(4, runtime.NumCPU()*2))
+	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for _, p := range paths {
 		wg.Add(1)

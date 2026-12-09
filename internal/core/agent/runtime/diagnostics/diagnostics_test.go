@@ -1,9 +1,11 @@
 package diagnostics
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -144,4 +146,94 @@ func TestEventHelpersRecordFiveSourcesWithRedaction(t *testing.T) {
 			t.Fatalf("事件 %s 未脱敏：%s", want, joined)
 		}
 	}
+}
+
+func TestSessionVersionIsolation(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "diag-ver.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	vA0 := st.SessionVersion("sess-a")
+	vB0 := st.SessionVersion("sess-b")
+	st.RecordObservation(Observation{SessionID: "sess-a", At: 1000, Source: SourceUser, Status: StatusDone, Summary: "a1"})
+	if st.SessionVersion("sess-a") == vA0 {
+		t.Fatal("sess-a 写入后 SessionVersion 应递增")
+	}
+	if st.SessionVersion("sess-b") != vB0 {
+		t.Fatalf("sess-a 写入不应改变 sess-b 的 SessionVersion：before=%q after=%q", vB0, st.SessionVersion("sess-b"))
+	}
+	vA1 := st.SessionVersion("sess-a")
+	st.RecordRequest(Observation{SessionID: "sess-b", At: 2000, RequestID: "r-b", Status: StatusDone, Summary: "b1"}, "sys", nil, nil)
+	if st.SessionVersion("sess-a") != vA1 {
+		t.Fatalf("sess-b 写入不应改变 sess-a 的 SessionVersion：before=%q after=%q", vA1, st.SessionVersion("sess-a"))
+	}
+	if st.SessionVersion("sess-b") == vB0 {
+		t.Fatal("sess-b 写入后 SessionVersion 应递增")
+	}
+}
+
+func TestDiagnosticsStoreCacheReinsertAfterTruncateAndConcurrentWALReads(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "diag-wal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if st.rdb == nil || st.rdb == st.db {
+		t.Fatal("文件型 diagnostics.db 应启用独立只读 WAL 连接")
+	}
+
+	sysPrompt := "System prompt sk-proj-999999999999999999999999999"
+	tools := []any{map[string]any{"name": "grep"}}
+	var msgs []any
+	for i := 0; i < 30; i++ {
+		msgs = append(msgs, map[string]any{"role": "user", "content": fmt.Sprintf("turn %d msg Bearer ghp_tok%024d", i, i)})
+		st.RecordRequest(Observation{
+			SessionID: "s-cache", At: int64(1000 + i*100), RequestID: fmt.Sprintf("req-%d", i),
+			Provider: "openai", Model: "gpt-5", Status: StatusDone, Summary: fmt.Sprintf("req %d", i),
+		}, sysPrompt, tools, msgs)
+	}
+	// 30 条消息 + sysPrompt + tools = 32 个去重 parts。
+	if got := st.CountParts("s-cache"); got != 32 {
+		t.Fatalf("去重 parts 应为 32，实际=%d", got)
+	}
+
+	// 截断最后 10 轮后，再次写入相同消息体：sessionParts 已失效，不能跳过重写，必须重新落库可回读。
+	if err := st.TruncateAfter("s-cache", 3000); err != nil {
+		t.Fatalf("TruncateAfter 失败：%v", err)
+	}
+	st.RecordRequest(Observation{
+		SessionID: "s-cache", At: 9000, RequestID: "req-reinsert",
+		Provider: "openai", Model: "gpt-5", Status: StatusDone, Summary: "reinsert",
+	}, sysPrompt, tools, msgs)
+	reRead, err := st.ReadRequest("s-cache", "req-reinsert")
+	if err != nil || reRead == nil || len(reRead.Messages) != 30 {
+		t.Fatalf("截断后重新写入相同 part 应完整回读 30 条消息：err=%v req=%+v", err, reRead)
+	}
+	if strings.Contains(string(reRead.SystemPrompt), "sk-proj-") || strings.Contains(string(reRead.Messages[0]), "ghp_tok") {
+		t.Fatalf("缓存回写结果仍须完整脱敏：%s", string(reRead.SystemPrompt))
+	}
+
+	// 多会话并发写 + 并发 List/ReadRequest（-race 验证 WAL 读写并发零竞态）。
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			sid := fmt.Sprintf("s-conc-%d", id)
+			for step := 0; step < 15; step++ {
+				st.RecordRequest(Observation{
+					SessionID: sid, At: int64(10000 + step), RequestID: fmt.Sprintf("r-%d-%d", id, step),
+					Status: StatusDone, Summary: "conc",
+				}, sysPrompt, tools, msgs[:step+1])
+				if obs, lerr := st.List(sid); lerr != nil || len(obs) == 0 {
+					t.Errorf("并发 List 失败：sid=%s err=%v len=%d", sid, lerr, len(obs))
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
 }

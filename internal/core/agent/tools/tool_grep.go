@@ -19,7 +19,6 @@ import (
 	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
-	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 )
@@ -138,7 +137,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	explicitPath := strings.TrimSpace(args.Path) != "" && workspace.Canonical(root) != workspace.Canonical(tc.Scope.CWD)
-	explicitIgnored := !usedResource && explicitPath && (defaultSkipDirs[filepath.Base(root)] || toolsruntime.IsGitIgnoredPath(ctx, root, safeGrepGitRun))
+	explicitIgnored := !usedResource && explicitPath && (defaultSkipDirs[filepath.Base(root)] || toolsruntime.IsGitIgnoredPath(ctx, root, nil))
 	displayFn := func(abs string) string {
 		if usedResource {
 			return resTarget.FormatLocalURI(abs)
@@ -186,10 +185,6 @@ func finalizeGrepOutput(ctx context.Context, tc *agent.ToolContext, pattern stri
 		Content: out,
 		Summary: locales.ToolSummaryGrepMatches(pattern, len(hits)),
 	}
-}
-
-func safeGrepGitRun(ctx context.Context, dir string, args ...string) (string, error) {
-	return gitutil.RunSafeReadLimited(ctx, dir, 16*1024*1024, args...)
 }
 
 func grepCharBudget(tc *agent.ToolContext) int {
@@ -350,9 +345,9 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 		searchFile(root)
 		return hits, usedLiteral
 	}
-	// 常规 Git 仓库搜索优先按 git ls-files -co --exclude-standard 清单遍历；显式点名被忽略目录时跳过清单直接遍历。
+	// 常规 Git 仓库搜索优先按纯 Go .gitignore 清单遍历；显式点名被忽略目录时跳过清单直接遍历。
 	if !usedResource && !explicitIgnored {
-		if gitFiles, ok := toolsruntime.ListGitSearchFiles(ctx, root, safeGrepGitRun); ok {
+		if gitFiles, ok := toolsruntime.ListGitSearchFiles(ctx, root, nil); ok {
 			for _, p := range gitFiles {
 				if ctx.Err() != nil {
 					break

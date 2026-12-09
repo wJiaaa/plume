@@ -34,24 +34,8 @@ type traceRowKey struct {
 	entryID string
 }
 
-func timelineBounds(all []corediag.Entry) (calls []corediag.Entry, fromMs, toMs int64) {
-	for _, e := range all {
-		if e.Source != corediag.SourceRequest && e.Source != corediag.SourceToolCall {
-			continue
-		}
-		calls = append(calls, e)
-		start, end := entryStartMs(e), entryEndMs(e)
-		if fromMs == 0 || start < fromMs {
-			fromMs = start
-		}
-		if end > toMs {
-			toMs = end
-		}
-	}
-	if toMs <= fromMs {
-		toMs = fromMs + 1
-	}
-	return calls, fromMs, toMs
+type timelineBarGeom struct {
+	left, width, top float32
 }
 
 func entryStartMs(e corediag.Entry) int64 {
@@ -74,13 +58,13 @@ func entryEndMs(e corediag.Entry) int64 {
 
 // buildTraceTimeline 渲染 40px 两行可框选时间线：上行 request、下行 tool-call，支持水平框选时间范围与单条点击定位。
 func buildTraceTimeline(
-	st *statediag.TracePanelState, bridge *traceBridge, allEntries func() []corediag.Entry, lbl Labels,
+	st *statediag.TracePanelState, bridge *traceBridge, timelineMemo *ui.Memo[*traceTimelineSnapshot], lbl Labels,
 ) {
 	pal := theme.Reader()
-	hasCalls := ui.NewMemo(func() bool { calls, _, _ := timelineBounds(allEntries()); return len(calls) > 0 })
+	hasCalls := ui.NewMemo(func() bool { return len(timelineMemo.Get().calls) > 0 })
 	ui.Show(hasCalls, func() {
 		callIDs := ui.NewMemoFunc(func() []string {
-			calls, _, _ := timelineBounds(allEntries())
+			calls := timelineMemo.Get().calls
 			out := make([]string, len(calls))
 			for i, e := range calls {
 				out[i] = e.ID
@@ -97,20 +81,20 @@ func buildTraceTimeline(
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.Overflow(s.Clip),
 			).Label(lbl.TimelineLabel)
 			trackSize := track.Size()
-			bindTimelinePointer(track, st, bridge)
+			bindTimelinePointer(track, st, bridge, timelineMemo)
 
 			track.Children(func() {
 				ui.Show(func() bool { return trackSize.Get().Width > 0 }, func() {
 					ui.For(callIDs, func(id string) string { return id }, func(entID string) {
-						buildTimelineBar(bridge, entID, trackSize, allEntries)
+						buildTimelineBar(bridge, entID, trackSize, timelineMemo)
 					})
-					buildTimelineRangeOverlay(st, bridge, trackSize, allEntries)
+					buildTimelineRangeOverlay(st, bridge, trackSize, timelineMemo)
 				})
 			})
 
 			footMeta := s.Of(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true))
 			ui.Row().Key("diag-trace-tl-foot").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(func() string { _, fromMs, _ := timelineBounds(allEntries()); return FormatMillisClock(fromMs) }).Style(footMeta)
+				ui.Text(func() string { return FormatMillisClock(timelineMemo.Get().fromMs) }).Style(footMeta)
 				ui.Spacer()
 				ui.Show(func() bool { _ = bridge.rev.Get(); return st.TimeRange != nil }, func() {
 					action.Button(action.ButtonSpec{
@@ -119,15 +103,19 @@ func buildTraceTimeline(
 					})
 					ui.Spacer()
 				})
-				ui.Text(func() string { _, fromMs, toMs := timelineBounds(allEntries()); return FormatDurationMs(toMs - fromMs) }).Style(footMeta)
+				ui.Text(func() string {
+					snap := timelineMemo.Get()
+					return FormatDurationMs(snap.toMs - snap.fromMs)
+				}).Style(footMeta)
 			})
 		})
 	})
 }
 
-func bindTimelinePointer(track ui.Element, st *statediag.TracePanelState, bridge *traceBridge) {
+func bindTimelinePointer(track ui.Element, st *statediag.TracePanelState, bridge *traceBridge, timelineMemo *ui.Memo[*traceTimelineSnapshot]) {
 	posToMs := func(x float32) int64 {
-		_, fromMs, toMs := timelineBounds(bridge.entriesFn())
+		snap := timelineMemo.Peek()
+		fromMs, toMs := snap.fromMs, snap.toMs
 		trackW := track.Bounds().W
 		if trackW <= 0 {
 			return fromMs
@@ -163,42 +151,38 @@ func bindTimelinePointer(track ui.Element, st *statediag.TracePanelState, bridge
 	})
 }
 
-func buildTimelineBar(bridge *traceBridge, entID string, trackSize ui.Reader[ui.Size], allEntries func() []corediag.Entry) {
-	lookupCall := func() (corediag.Entry, int64, int64, bool) {
-		calls, fromMs, toMs := timelineBounds(allEntries())
-		ent, ok := findEntryByID(calls, entID)
-		return ent, fromMs, toMs, ok
-	}
-	calcGeom := func() (left, width, top float32) {
-		ent, fromMs, toMs, ok := lookupCall()
+func buildTimelineBar(bridge *traceBridge, entID string, trackSize ui.Reader[ui.Size], timelineMemo *ui.Memo[*traceTimelineSnapshot]) {
+	geomMemo := ui.NewMemo(func() timelineBarGeom {
+		snap := timelineMemo.Get()
+		ent, ok := snap.byID[entID]
 		trackW := trackSize.Get().Width
 		if !ok || trackW <= 0 {
-			return 0, timelineMinBarPx, timelineReqTop
+			return timelineBarGeom{width: timelineMinBarPx, top: timelineReqTop}
 		}
-		span := float64(max(int64(1), toMs-fromMs))
-		left = max(float32(0), float32(float64(entryStartMs(ent)-fromMs)/span)*trackW)
-		width = max(timelineMinBarPx, float32(float64(max(int64(1), entryEndMs(ent)-entryStartMs(ent)))/span)*trackW)
+		span := float64(max(int64(1), snap.toMs-snap.fromMs))
+		left := max(float32(0), float32(float64(entryStartMs(ent)-snap.fromMs)/span)*trackW)
+		width := max(timelineMinBarPx, float32(float64(max(int64(1), entryEndMs(ent)-entryStartMs(ent)))/span)*trackW)
 		if left+width > trackW {
 			width = max(timelineMinBarPx, trackW-left)
 		}
-		top = timelineReqTop
+		top := timelineReqTop
 		if ent.Source == corediag.SourceToolCall {
 			top = timelineToolTop
 		}
-		return left, width, top
-	}
+		return timelineBarGeom{left: left, width: width, top: top}
+	})
 
 	pal := theme.Reader()
-	initEnt, _ := findEntryByID(bridge.entriesFn(), entID)
+	initEnt := ui.Untrack(timelineMemo.Get).byID[entID]
 	ui.ButtonBase().Key("diag-tl-bar-"+entID).Style(
 		s.Position(s.Absolute),
-		s.Left(func() s.Length { l, _, _ := calcGeom(); return s.Px(l) }),
-		s.Top(func() s.Length { _, _, t := calcGeom(); return s.Px(t) }),
-		s.Width(func() s.Length { _, w, _ := calcGeom(); return s.Px(w) }),
+		s.Left(func() s.Length { return s.Px(geomMemo.Get().left) }),
+		s.Top(func() s.Length { return s.Px(geomMemo.Get().top) }),
+		s.Width(func() s.Length { return s.Px(geomMemo.Get().width) }),
 		s.Height(timelineBarHeight), s.Cursor(s.CursorPointer),
 		s.Background(func() s.Color {
 			cur := pal.Get()
-			ent, _, _, _ := lookupCall()
+			ent := timelineMemo.Get().byID[entID]
 			if ent.Status == corediag.StatusError {
 				return cur.Danger
 			}
@@ -216,16 +200,16 @@ func buildTimelineBar(bridge *traceBridge, entID string, trackSize ui.Reader[ui.
 			}
 			return s.Of(attrs...)
 		}),
-	).Label(func() string { ent, _, _, _ := lookupCall(); return ent.Summary }).
+	).Label(func() string { return timelineMemo.Get().byID[entID].Summary }).
 		Tooltip(timelineTip(initEnt)).
 		OnClick(func() {
-			if ent, ok := findEntryByID(bridge.entriesFn(), entID); ok {
+			if ent, ok := timelineMemo.Peek().byID[entID]; ok {
 				bridge.selectEntry(ent)
 			}
 		})
 }
 
-func buildTimelineRangeOverlay(st *statediag.TracePanelState, bridge *traceBridge, trackSize ui.Reader[ui.Size], allEntries func() []corediag.Entry) {
+func buildTimelineRangeOverlay(st *statediag.TracePanelState, bridge *traceBridge, trackSize ui.Reader[ui.Size], timelineMemo *ui.Memo[*traceTimelineSnapshot]) {
 	pal := theme.Reader()
 	ui.Show(func() bool { _ = bridge.rev.Get(); return st.TimeRange != nil }, func() {
 		rangeGeom := func() (lPx, width float32) {
@@ -234,10 +218,10 @@ func buildTimelineRangeOverlay(st *statediag.TracePanelState, bridge *traceBridg
 			if tr == nil || trackW <= 0 {
 				return 0, 0
 			}
-			_, fromMs, toMs := timelineBounds(allEntries())
-			span := float64(max(int64(1), toMs-fromMs))
-			lPx = max(float32(0), min(trackW, float32(float64(tr.From-fromMs)/span)*trackW))
-			rPx := max(lPx+2, min(trackW, float32(float64(tr.To-fromMs)/span)*trackW))
+			snap := timelineMemo.Get()
+			span := float64(max(int64(1), snap.toMs-snap.fromMs))
+			lPx = max(float32(0), min(trackW, float32(float64(tr.From-snap.fromMs)/span)*trackW))
+			rPx := max(lPx+2, min(trackW, float32(float64(tr.To-snap.fromMs)/span)*trackW))
 			return lPx, rPx - lPx
 		}
 		ui.Box().Key("diag-tl-range").Style(
@@ -251,7 +235,7 @@ func buildTimelineRangeOverlay(st *statediag.TracePanelState, bridge *traceBridg
 }
 
 func buildTraceList(
-	st *statediag.TracePanelState, bridge *traceBridge, filteredEntries func() []corediag.Entry, lbl Labels, ic Icons,
+	st *statediag.TracePanelState, bridge *traceBridge, filteredMemo *ui.Memo[*traceEntriesSnapshot], lbl Labels, ic Icons,
 ) {
 	listScroll := st.ListScrollState()
 	type followSnap struct {
@@ -268,7 +252,7 @@ func buildTraceList(
 	})
 
 	rowKeys := ui.NewMemoFunc(func() []traceRowKey {
-		rows := st.BuildTraceRows(filteredEntries())
+		rows := st.BuildTraceRows(filteredMemo.Get().entries)
 		out := make([]traceRowKey, 0, len(rows))
 		for idx, r := range rows {
 			if r.Entry == nil {
@@ -297,7 +281,7 @@ func buildTraceList(
 					buildTurnHeaderRow(st, bridge, k.turn, k.turnIdx, lbl, ic)
 					return
 				}
-				buildTraceEntryRow(st, bridge, k.entryID, filteredEntries, lbl)
+				buildTraceEntryRow(st, bridge, k.entryID, filteredMemo, lbl)
 			})
 		})
 	}).Style(s.MinWidth(0), s.Height(s.Fill))
@@ -330,10 +314,10 @@ func buildTurnHeaderRow(st *statediag.TracePanelState, bridge *traceBridge, turn
 	})
 }
 
-func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entID string, filteredEntries func() []corediag.Entry, lbl Labels) {
+func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entID string, filteredMemo *ui.Memo[*traceEntriesSnapshot], lbl Labels) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	lookup := func() (corediag.Entry, bool) { return findEntryByID(filteredEntries(), entID) }
+	lookup := func() (corediag.Entry, bool) { return filteredMemo.Get().lookup(entID) }
 	entrySummary := func(ent corediag.Entry) string {
 		if ent.Summary != "" {
 			return ent.Summary
@@ -366,7 +350,7 @@ func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entI
 		}
 	})
 	row.OnClick(func() {
-		if ent, ok := findEntryByID(bridge.entriesFn(), entID); ok {
+		if ent, ok := filteredMemo.Peek().lookup(entID); ok {
 			bridge.selectEntry(ent)
 		}
 	})

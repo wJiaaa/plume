@@ -66,6 +66,25 @@ func (p *mygoPage) updateState(fn func(*mygoPageState)) mygoPageState {
 	}
 }
 
+const (
+	visibleScreenshotTimeout   = 8 * time.Second
+	hiddenWinScreenshotTimeout = 2 * time.Second
+)
+
+// SetMounted 记录该页 WebView 当前是否挂载于可见原生视口，供 Windows 隐藏态截图快速超时判定。
+func (p *mygoPage) SetMounted(v bool) {
+	if p != nil {
+		p.mounted.Store(v)
+	}
+}
+
+func (p *mygoPage) screenshotTimeout(goos string) (time.Duration, bool) {
+	if goos == "windows" && !p.mounted.Load() {
+		return hiddenWinScreenshotTimeout, true
+	}
+	return visibleScreenshotTimeout, false
+}
+
 // syncNavFlagsFromPage 在主线程事件回调或初始化阶段刷新导航标志位到无锁原子快照。
 func (p *mygoPage) syncNavFlagsFromPage(pg *mygo.Page, loading *bool) {
 	if pg == nil {

@@ -16,18 +16,22 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/shell/builtin/web/capture"
 	domain "plume/internal/plugin/builtin/web/browser"
 )
 
 const crashAutoReloadWindow = 15 * time.Second
 
 type mygoPage struct {
-	driver    *MyGoDriver
-	sessionID string
-	tabID     string
-	wv        *mygo.WebView
-	st        atomic.Pointer[mygoPageState]
-	offs      []func()
+	driver      *MyGoDriver
+	sessionID   string
+	tabID       string
+	wv          *mygo.WebView
+	st          atomic.Pointer[mygoPageState]
+	mounted     atomic.Bool
+	captureGate capture.Gate
+	captureFn   func() ([]byte, error)
+	offs        []func()
 }
 
 func (p *mygoPage) wireEvents() {
@@ -347,12 +351,20 @@ func (p *mygoPage) SetViewport(_ context.Context, vp domain.ViewportSpec) error 
 	return nil
 }
 
-func (p *mygoPage) Screenshot(_ context.Context) (domain.ScreenshotResult, error) {
-	if p.wv == nil || p.wv.IsDestroyed() {
-		return domain.ScreenshotResult{}, errors.New("browser: webview destroyed")
+func (p *mygoPage) Screenshot(ctx context.Context) (domain.ScreenshotResult, error) {
+	captureFn := p.captureFn
+	if captureFn == nil {
+		if p.wv == nil || p.wv.IsDestroyed() {
+			return domain.ScreenshotResult{}, errors.New("browser: webview destroyed")
+		}
+		captureFn = p.wv.CapturePage
 	}
-	raw, err := p.wv.CapturePage()
+	timeout, hiddenWin := p.screenshotTimeout(runtime.GOOS)
+	raw, err := p.captureGate.Run(ctx, timeout, captureFn)
 	if err != nil {
+		if hiddenWin && (errors.Is(err, capture.ErrCaptureTimeout) || errors.Is(err, capture.ErrCaptureBusy)) {
+			return domain.ScreenshotResult{}, errors.New("browser screenshot timed out: tab is currently hidden or unmounted on Windows; switch to this tab or use browser_read to inspect page text")
+		}
 		return domain.ScreenshotResult{}, err
 	}
 	w, h := 0, 0

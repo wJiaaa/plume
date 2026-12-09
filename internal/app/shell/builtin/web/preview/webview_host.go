@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -13,8 +14,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/builtin/web/capture"
 	"plume/internal/app/state"
 	domain "plume/internal/plugin/builtin/web/preview"
+)
+
+const (
+	previewCheckCaptureTimeout    = 3 * time.Second
+	previewCheckWinCaptureTimeout = 2 * time.Second
 )
 
 // wvHandle 封装 *mygo.WebView 的最小操作集合，便于无头并发单测确定性验证单飞与防泄漏逻辑。
@@ -333,7 +340,12 @@ func (h *WebViewHost) Check(ctx context.Context, snap domain.Snapshot) (domain.C
 			}
 		}
 	}
-	if shot, cErr := wv.CapturePage(); cErr == nil && len(shot) > 0 {
+	capTimeout := previewCheckCaptureTimeout
+	if runtime.GOOS == "windows" {
+		capTimeout = previewCheckWinCaptureTimeout
+	}
+	var capGate capture.Gate
+	if shot, cErr := capGate.Run(ctx, capTimeout, wv.CapturePage); cErr == nil && len(shot) > 0 {
 		res.ScreenshotPNG = shot
 		h.StorePoster(snap.ID, shot)
 	}

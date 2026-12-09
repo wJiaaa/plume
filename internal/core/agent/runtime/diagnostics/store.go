@@ -5,8 +5,6 @@ package diagnostics
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -29,16 +27,23 @@ const (
 )
 
 // Store 封装 diagnostics.db 的线程安全读写与生命周期清理，实现 Observer 接口。
+// 写路径经 writeMu + db 串行提交，读路径经 WAL 独立只读句柄 rdb 并发查询，互不阻塞。
 type Store struct {
-	mu       sync.Mutex
-	db       *sqlite.DB
-	path     string
-	bootID   string
-	verCount atomic.Uint64
-	closed   bool
+	lifeMu       sync.RWMutex
+	writeMu      sync.Mutex
+	db           *sqlite.DB
+	rdb          *sqlite.DB
+	path         string
+	bootID       string
+	verCount     atomic.Uint64
+	sessVer      sync.Map // sessionID -> *atomic.Uint64
+	cacheMu      sync.RWMutex
+	partCache    map[[32]byte]cachedPart
+	sessionParts map[string]map[string]struct{}
+	closed       bool
 }
 
-// Open 打开或初始化指定路径的 diagnostics.db（权限 0o600，WAL 模式）。
+// Open 打开或初始化指定路径的 diagnostics.db（权限 0o600，WAL 模式 + 独立只读连接）。
 func Open(dbPath string) (*Store, error) {
 	clean := filepath.Clean(dbPath)
 	if err := os.MkdirAll(filepath.Dir(clean), 0o700); err != nil {
@@ -56,10 +61,17 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	rdb := db
+	if clean != ":memory:" && !strings.HasPrefix(clean, "file::memory:") {
+		if ro, roErr := sqlite.Open(ctx, clean, sqlite.OpenOptions{ReadOnly: true, BusyTimeout: 5 * time.Second}); roErr == nil {
+			rdb = ro
+		}
+	}
 	var raw [8]byte
 	_, _ = rand.Read(raw[:])
 	return &Store{
 		db:     db,
+		rdb:    rdb,
 		path:   clean,
 		bootID: hex.EncodeToString(raw[:]),
 	}, nil
@@ -93,21 +105,32 @@ func initSchema(ctx context.Context, db *sqlite.DB) error {
 	return nil
 }
 
-// Close 关闭底层 SQLite 句柄。
+// Close 关闭底层 SQLite 读写句柄。
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
 	if s.closed {
 		return nil
 	}
 	s.closed = true
-	if s.db != nil {
-		return s.db.Close()
+	s.clearCaches()
+	var firstErr error
+	if s.rdb != nil && s.rdb != s.db {
+		if err := s.rdb.Close(); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	s.rdb = nil
+	if s.db != nil {
+		if err := s.db.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		s.db = nil
+	}
+	return firstErr
 }
 
 // Version 返回用于面板轻量轮询短路的版本戳（<bootID>:<count>）。
@@ -131,8 +154,10 @@ func (s *Store) RecordObservation(obs Observation) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if s.closed || s.db == nil {
 		return
 	}
@@ -141,7 +166,7 @@ func (s *Store) RecordObservation(obs Observation) {
 		`INSERT INTO observations(session, at, payload) VALUES (?, ?, ?)`,
 		obs.SessionID, obs.At, string(raw),
 	); err == nil {
-		s.verCount.Add(1)
+		s.bumpSessionVersion(obs.SessionID)
 	}
 }
 
@@ -162,18 +187,26 @@ func (s *Store) RecordRequest(obs Observation, systemPrompt any, tools any, mess
 		MessageCount: len(messages),
 	}
 	var stmts []sqlite.Statement
+	var newHashes []string
+	batchSeen := make(map[string]struct{}, len(messages)+2)
 	addPart := func(v any) string {
 		if v == nil {
 			return ""
 		}
-		h, body, ok := hashAndSanitizePart(v)
+		h, body, alreadyInDB, ok := s.sanitizePartCached(obs.SessionID, v)
 		if !ok {
 			return ""
 		}
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  `INSERT OR IGNORE INTO parts(session, hash, body) VALUES (?, ?, ?)`,
-			Args: []any{obs.SessionID, h, body},
-		})
+		if !alreadyInDB {
+			if _, dup := batchSeen[h]; !dup {
+				batchSeen[h] = struct{}{}
+				newHashes = append(newHashes, h)
+				stmts = append(stmts, sqlite.Statement{
+					SQL:  `INSERT OR IGNORE INTO parts(session, hash, body) VALUES (?, ?, ?)`,
+					Args: []any{obs.SessionID, h, body},
+				})
+			}
+		}
 		return h
 	}
 	ref.SystemPromptHash = addPart(systemPrompt)
@@ -196,13 +229,16 @@ func (s *Store) RecordRequest(obs Observation, systemPrompt any, tools any, mess
 		Args: []any{obs.SessionID, obs.At, string(rawObs)},
 	})
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if s.closed || s.db == nil {
 		return
 	}
 	if _, err := s.db.Transaction(context.Background(), stmts); err == nil {
-		s.verCount.Add(1)
+		s.markSessionPartsWritten(obs.SessionID, newHashes)
+		s.bumpSessionVersion(obs.SessionID)
 	}
 }
 
@@ -227,21 +263,22 @@ func (s *Store) RecordHookTrace(sessionID, callID, requestID string, trace HookT
 	})
 }
 
-// List 读取指定会话的全部轻量诊断事件（按 seq 升序，绝不加载 parts 表的原始请求体与工具表）。
+// List 读取指定会话的全部轻量诊断事件（按 seq 升序，走 WAL 独立只读句柄并在锁外解码 JSON）。
 func (s *Store) List(sessionID string) ([]Observation, error) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	s.lifeMu.RLock()
+	if s.closed || s.rdb == nil {
+		s.lifeMu.RUnlock()
 		return nil, nil
 	}
-	rows, err := s.db.Query(
+	rows, err := s.rdb.Query(
 		context.Background(),
 		`SELECT seq, at, payload FROM observations WHERE session = ? ORDER BY seq ASC`,
 		sessionID,
 	)
+	s.lifeMu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
@@ -284,9 +321,9 @@ func (s *Store) ReadRequest(sessionID, requestID string) (*RequestPayload, error
 		return nil, nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	if s.closed || s.rdb == nil {
 		return nil, nil
 	}
 	ctx := context.Background()
@@ -294,7 +331,7 @@ func (s *Store) ReadRequest(sessionID, requestID string) (*RequestPayload, error
 		if hash == "" {
 			return nil
 		}
-		rows, err := s.db.Query(ctx, `SELECT body FROM parts WHERE session = ? AND hash = ?`, sessionID, hash)
+		rows, err := s.rdb.Query(ctx, `SELECT body FROM parts WHERE session = ? AND hash = ?`, sessionID, hash)
 		if err != nil || len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
 			return nil
 		}
@@ -322,34 +359,6 @@ func sanitizeObservation(obs Observation) Observation {
 	obs.Input = redact.Text(obs.Input)
 	obs.Output = redact.Text(obs.Output)
 	return obs
-}
-
-func hashAndSanitizePart(v any) (hash string, body string, ok bool) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return "", "", false
-	}
-	var generic any
-	if err := json.Unmarshal(raw, &generic); err != nil {
-		clean := redact.Text(string(raw))
-		return shortHash(clean), clean, true
-	}
-	sanitized := redact.SanitizeDiagnosticMap(generic)
-	cleanBytes, err := json.Marshal(sanitized)
-	if err != nil {
-		return "", "", false
-	}
-	cleanStr := string(cleanBytes)
-	return shortHash(cleanStr), cleanStr, true
-}
-
-func shortHash(body string) string {
-	sum := sha256.Sum256([]byte(body))
-	enc := base64.RawURLEncoding.EncodeToString(sum[:])
-	if len(enc) > partHashChars {
-		return enc[:partHashChars]
-	}
-	return enc
 }
 
 func asInt64(v any) int64 {

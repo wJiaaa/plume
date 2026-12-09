@@ -19,8 +19,8 @@ func buildTraceDetailDrawer(
 	st *statediag.TracePanelState,
 	host TraceHost,
 	bridge *traceBridge,
-	allEntries func() []corediag.Entry,
-	filteredEntries func() []corediag.Entry,
+	allMemo *ui.Memo[*traceEntriesSnapshot],
+	filteredMemo *ui.Memo[*traceEntriesSnapshot],
 	narrowMemo *ui.Memo[bool],
 	panelWFn func() float32,
 	lbl Labels,
@@ -32,7 +32,7 @@ func buildTraceDetailDrawer(
 		if selID == "" {
 			return corediag.Entry{}, false
 		}
-		return findEntryByID(allEntries(), selID)
+		return allMemo.Get().lookup(selID)
 	}
 
 	// 宽面板下左侧渲染 8px 可拖拽分栏缝（同步支持键盘左右方向键微调宽度 360–720px）。
@@ -61,7 +61,7 @@ func buildTraceDetailDrawer(
 	).Label(lbl.Details)
 
 	drawer.Children(func() {
-		buildTraceDetailHead(st, bridge, lookupSelected, filteredEntries, lbl, ic)
+		buildTraceDetailHead(st, bridge, lookupSelected, filteredMemo, lbl, ic)
 		buildTraceDetailTabs(st, bridge, lbl)
 
 		layout.NativeScroll("diag-trace-detail-scroll", st.DetailScrollState(), layout.NativeScrollOptions{
@@ -69,20 +69,33 @@ func buildTraceDetailDrawer(
 			BottomInset: 4,
 		}, func() {
 			ui.Column().Key("diag-trace-detail-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space10)).Children(func() {
-				ui.Dynamic(func() {
-					_ = bridge.rev.Get()
-					tab := statediag.TraceDetailTab(bridge.detailTab.Get())
-					entry, ok := lookupSelected()
+				type traceDetailKey struct {
+					rev   uint64
+					tab   statediag.TraceDetailTab
+					selID string
+				}
+				ui.DynamicOn(func() traceDetailKey {
+					return traceDetailKey{
+						rev:   bridge.rev.Get(),
+						tab:   statediag.TraceDetailTab(bridge.detailTab.Get()),
+						selID: bridge.selectedID.Get(),
+					}
+				}, func(k traceDetailKey) {
+					if k.selID == "" {
+						return
+					}
+					allSnap := ui.Untrack(allMemo.Get)
+					entry, ok := allSnap.lookup(k.selID)
 					if !ok {
 						return
 					}
-					switch tab {
+					switch k.tab {
 					case statediag.TraceTabInfo:
 						buildDetailInfoTab(entry, host, lbl, ic)
 					case statediag.TraceTabRaw:
 						buildDetailRawTab(entry, host, lbl, ic)
 					default:
-						buildDetailContentTab(st, bridge, entry, allEntries(), host, lbl, ic)
+						buildDetailContentTab(st, bridge, entry, allSnap.entries, host, lbl, ic)
 					}
 				})
 			})
@@ -164,33 +177,18 @@ func buildTraceDetailHead(
 	st *statediag.TracePanelState,
 	bridge *traceBridge,
 	lookupSelected func() (corediag.Entry, bool),
-	filteredEntries func() []corediag.Entry,
+	filteredMemo *ui.Memo[*traceEntriesSnapshot],
 	lbl Labels,
 	ic Icons,
 ) {
-	neighbors := func() (prevEnt, nextEnt *corediag.Entry) {
+	hasPrev := ui.NewMemo(func() bool {
 		selID := bridge.selectedID.Get()
-		if selID == "" {
-			return nil, nil
-		}
-		filtered := filteredEntries()
-		for i := range filtered {
-			if filtered[i].ID == selID {
-				if i > 0 {
-					v := filtered[i-1]
-					prevEnt = &v
-				}
-				if i+1 < len(filtered) {
-					v := filtered[i+1]
-					nextEnt = &v
-				}
-				return prevEnt, nextEnt
-			}
-		}
-		return nil, nil
-	}
-	hasPrev := ui.NewMemo(func() bool { prev, _ := neighbors(); return prev != nil })
-	hasNext := ui.NewMemo(func() bool { _, next := neighbors(); return next != nil })
+		return selID != "" && filteredMemo.Get().neighbor(selID, -1) != nil
+	})
+	hasNext := ui.NewMemo(func() bool {
+		selID := bridge.selectedID.Get()
+		return selID != "" && filteredMemo.Get().neighbor(selID, 1) != nil
+	})
 
 	ui.Row().Key("diag-trace-detail-head").Style(
 		s.Width(s.Fill), s.Height(36), s.NoShrink(true),
@@ -225,8 +223,7 @@ func buildTraceDetailHead(
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				OnClick: func() {
-					filtered := st.FilterEntries(bridge.entriesFn())
-					if target := neighborEntry(filtered, bridge.selectedID.Peek(), -1); target != nil {
+					if target := filteredMemo.Peek().neighbor(bridge.selectedID.Peek(), -1); target != nil {
 						bridge.selectEntry(*target)
 					}
 				},
@@ -252,8 +249,7 @@ func buildTraceDetailHead(
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				OnClick: func() {
-					filtered := st.FilterEntries(bridge.entriesFn())
-					if target := neighborEntry(filtered, bridge.selectedID.Peek(), 1); target != nil {
+					if target := filteredMemo.Peek().neighbor(bridge.selectedID.Peek(), 1); target != nil {
 						bridge.selectEntry(*target)
 					}
 				},
@@ -270,20 +266,6 @@ func buildTraceDetailHead(
 			})
 		})
 	})
-}
-
-func neighborEntry(filtered []corediag.Entry, selID string, step int) *corediag.Entry {
-	for i := range filtered {
-		if filtered[i].ID == selID {
-			idx := i + step
-			if idx >= 0 && idx < len(filtered) {
-				v := filtered[idx]
-				return &v
-			}
-			return nil
-		}
-	}
-	return nil
 }
 
 func buildTraceDetailTabs(st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {

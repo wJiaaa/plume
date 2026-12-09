@@ -361,6 +361,10 @@ func (p *Plugin) buildWebViewViewport(
 		return
 	}
 	if vk.wv != nil && !vk.wv.IsDestroyed() && vk.shown {
+		if mp, ok := stateMemo.Peek().handle.(*mygoPage); ok && mp.WebView() == vk.wv {
+			mp.SetMounted(true)
+			ui.OnCleanup(func() { mp.SetMounted(false) })
+		}
 		ui.Column().Key("browser-wv-stage-"+vk.tabID).Style(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center),
 			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Sidebar })),

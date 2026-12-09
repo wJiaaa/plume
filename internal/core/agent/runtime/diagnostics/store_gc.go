@@ -14,8 +14,10 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if s.closed || s.db == nil {
 		return nil
 	}
@@ -26,7 +28,8 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 	if err := s.pruneOrphanPartsLocked(ctx, sessionID); err != nil {
 		return err
 	}
-	s.verCount.Add(1)
+	s.invalidateSessionParts(sessionID)
+	s.bumpSessionVersion(sessionID)
 	return nil
 }
 
@@ -35,8 +38,10 @@ func (s *Store) DeleteSession(sessionID string) error {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if s.closed || s.db == nil {
 		return nil
 	}
@@ -47,7 +52,8 @@ func (s *Store) DeleteSession(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	s.verCount.Add(1)
+	s.invalidateSessionParts(sessionID)
+	s.bumpSessionVersion(sessionID)
 	return nil
 }
 
@@ -56,8 +62,10 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if s.closed || s.db == nil {
 		return nil
 	}
@@ -67,12 +75,14 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 		return err
 	}
 	var stmts []sqlite.Statement
+	var removedSessions []string
 	for _, r := range rows.Values {
 		if len(r) == 0 {
 			continue
 		}
 		sid := asString(r[0])
 		if sid != "" && !liveSessionIDs[sid] {
+			removedSessions = append(removedSessions, sid)
 			stmts = append(stmts,
 				sqlite.Statement{SQL: `DELETE FROM observations WHERE session = ?`, Args: []any{sid}},
 				sqlite.Statement{SQL: `DELETE FROM parts WHERE session = ?`, Args: []any{sid}},
@@ -86,6 +96,10 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 		return err
 	}
 	s.verCount.Add(1)
+	for _, sid := range removedSessions {
+		s.invalidateSessionParts(sid)
+		s.sessionVerCounter(sid).Add(1)
+	}
 	return nil
 }
 
@@ -94,12 +108,12 @@ func (s *Store) CountParts(sessionID string) int {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.db == nil {
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	if s.closed || s.rdb == nil {
 		return 0
 	}
-	rows, err := s.db.Query(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
+	rows, err := s.rdb.Query(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
 	if err != nil || len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
 		return 0
 	}
