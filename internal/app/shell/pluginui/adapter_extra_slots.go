@@ -247,29 +247,34 @@ func (a *ExternalUIAdapter) BuildConversationCard(p theme.Palette, req stateplug
 		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
 }
 
-// BuildNativeSlot 按原生轻槽位类型零 WebView 渲染已投影快照；无活跃快照时零输出返回 false。
+// BuildNativeSlot 按原生轻槽位类型零 WebView 渲染已投影全局快照；无活跃快照时零输出返回 false。
 func (a *ExternalUIAdapter) BuildNativeSlot(p theme.Palette, slot uischema.SlotKind) bool {
 	return a != nil && a.cfg.Surfaces != nil && slot.IsNativeSlot() && a.cfg.Surfaces.BuildSlot(p, slot)
 }
 
+// BuildNativeSlotForSession 按原生轻槽位类型与会话作用域渲染全局及当前会话私有快照。
+func (a *ExternalUIAdapter) BuildNativeSlotForSession(p theme.Palette, slot uischema.SlotKind, sessionID string) bool {
+	return a != nil && a.cfg.Surfaces != nil && slot.IsNativeSlot() && a.cfg.Surfaces.BuildSlotForSession(p, slot, sessionID)
+}
+
 // BuildComposerChips 渲染 composer_chip 原生状态小签（实现 ComposerChipContributor）。
-func (a *ExternalUIAdapter) BuildComposerChips(p theme.Palette, _ string) {
-	a.BuildNativeSlot(p, uischema.SlotComposerChip)
+func (a *ExternalUIAdapter) BuildComposerChips(p theme.Palette, sessionID string) {
+	a.BuildNativeSlotForSession(p, uischema.SlotComposerChip, sessionID)
 }
 
 // BuildComposerAbove 渲染 composer_above 原生轻状态条（实现 ComposerAboveContributor）。
-func (a *ExternalUIAdapter) BuildComposerAbove(p theme.Palette, _ locales.Messages, _ stateplugins.ComposerAboveReq) {
-	a.BuildNativeSlot(p, uischema.SlotComposerAbove)
+func (a *ExternalUIAdapter) BuildComposerAbove(p theme.Palette, _ locales.Messages, req stateplugins.ComposerAboveReq) {
+	a.BuildNativeSlotForSession(p, uischema.SlotComposerAbove, req.SessionID)
 }
 
 // BuildComposerItems 渲染 composer_item 原生轻槽位。
-func (a *ExternalUIAdapter) BuildComposerItems(p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(p, uischema.SlotComposerItem)
+func (a *ExternalUIAdapter) BuildComposerItems(p theme.Palette, sessionID string) bool {
+	return a.BuildNativeSlotForSession(p, uischema.SlotComposerItem, sessionID)
 }
 
 // BuildSessionToolbar 渲染 session_toolbar 原生轻槽位。
-func (a *ExternalUIAdapter) BuildSessionToolbar(p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(p, uischema.SlotSessionToolbar)
+func (a *ExternalUIAdapter) BuildSessionToolbar(p theme.Palette, sessionID string) bool {
+	return a.BuildNativeSlotForSession(p, uischema.SlotSessionToolbar, sessionID)
 }
 
 // BuildTurnFooter 渲染 turn_footer 原生轻槽位。
@@ -288,8 +293,8 @@ func (a *ExternalUIAdapter) BuildWelcomeLine(p theme.Palette) bool {
 }
 
 // BuildComposerHint 渲染 composer_hint 原生轻槽位。
-func (a *ExternalUIAdapter) BuildComposerHint(p theme.Palette, _ string) bool {
-	return a.BuildNativeSlot(p, uischema.SlotComposerHint)
+func (a *ExternalUIAdapter) BuildComposerHint(p theme.Palette, sessionID string) bool {
+	return a.BuildNativeSlotForSession(p, uischema.SlotComposerHint, sessionID)
 }
 
 // BuildDeleteNote 渲染 delete_note 原生轻槽位。

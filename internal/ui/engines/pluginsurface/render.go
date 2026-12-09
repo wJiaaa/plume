@@ -14,13 +14,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildSlot 按原生轻槽位类型挂载响应式 Retained 渲染器，并在 SetSurfaces 更新时自动增量重绘；
+// BuildSlot 按原生轻槽位类型挂载全局作用域响应式 Retained 渲染器，并在 SetSurfaces 更新时自动增量重绘；
 // 返回挂载时刻该槽位是否已有活跃快照，空槽位时不产出任何可见元素。
 func (st *State) BuildSlot(p Palette, slot uischema.SlotKind) bool {
+	return st.BuildSlotForSession(p, slot, "")
+}
+
+// BuildSlotForSession 按原生轻槽位类型与可选会话作用域挂载响应式 Retained 渲染器，
+// 全局文档（SessionID == ""）与匹配 sessionID 的会话私有文档同时可见。
+func (st *State) BuildSlotForSession(p Palette, slot uischema.SlotKind, sessionID string) bool {
 	if st == nil || !slot.IsNativeSlot() {
 		return false
 	}
-	items := st.slotSurfaces(slot)
+	items := st.slotSurfacesForSession(slot, sessionID)
 	has := len(items) > 0
 	switch slot {
 	case uischema.SlotComposerChip,
@@ -31,7 +37,7 @@ func (st *State) BuildSlot(p Palette, slot uischema.SlotKind) bool {
 		has = len(visibleInlineSurfaces(items)) > 0
 	}
 	ui.DynamicOn(st.Rev, func(_ uint64) {
-		cur := st.slotSurfaces(slot)
+		cur := st.slotSurfacesForSession(slot, sessionID)
 		if len(cur) == 0 {
 			return
 		}
@@ -342,6 +348,9 @@ func (st *State) buildValidationSummary(p Palette, surf Surface) {
 }
 
 func surfaceKeyPrefix(surf Surface) string {
+	if surf.SessionID != "" {
+		return fmt.Sprintf("psurf-%s-%s-%s-%s-r%d", surf.Owner, surf.Generation, surf.SessionID, surf.Document.ID, surf.Revision)
+	}
 	return fmt.Sprintf("psurf-%s-%s-%s-r%d", surf.Owner, surf.Generation, surf.Document.ID, surf.Revision)
 }
 

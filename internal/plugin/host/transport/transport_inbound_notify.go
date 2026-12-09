@@ -6,6 +6,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
+	"plume/internal/plugin/host/uibatch"
 )
 
 func (t *HostTransport) handlePluginNotify(env pluginapi.Envelope) error {
@@ -106,7 +107,8 @@ func (t *HostTransport) handleUIPublish(raw json.RawMessage) {
 			t.notifyUIDrop()
 		} else {
 			doc, derr := uischema.DecodeDocument(pub.Document)
-			if derr != nil || !t.cb.UIBatch.Publish(t.cb.PluginID, t.cb.DisplayName, t.cb.Generation, pub.Revision, doc, len(pub.Document)) {
+			sid := uibatch.ParseSessionScopeFromSurfaceID(pub.SurfaceID)
+			if derr != nil || !t.cb.UIBatch.PublishForSession(t.cb.PluginID, t.cb.DisplayName, t.cb.Generation, sid, pub.Revision, doc, len(pub.Document)) {
 				t.notifyUIDrop()
 			}
 		}

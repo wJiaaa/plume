@@ -18,6 +18,7 @@ type Surface struct {
 	Owner      string
 	OwnerName  string
 	Generation string
+	SessionID  string
 	Revision   uint64
 	Document   uischema.Document
 }
@@ -90,6 +91,7 @@ func cloneSurface(s Surface) Surface {
 		Owner:      s.Owner,
 		OwnerName:  s.OwnerName,
 		Generation: s.Generation,
+		SessionID:  s.SessionID,
 		Revision:   s.Revision,
 		Document:   s.Document.Clone(),
 	}
@@ -113,7 +115,10 @@ func compareSurfaces(a, b Surface) int {
 	if c := cmp.Compare(a.Owner, b.Owner); c != 0 {
 		return c
 	}
-	return cmp.Compare(a.Document.ID, b.Document.ID)
+	if c := cmp.Compare(a.Document.ID, b.Document.ID); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.SessionID, b.SessionID)
 }
 
 // HasSurfaces 返回当前是否存在已投影的原生轻槽位文档。
@@ -253,11 +258,34 @@ func (st *State) PageSidebarSurface(owner, docID string) (Surface, bool) {
 	return Surface{}, false
 }
 
-func (st *State) slotSurfaces(slot uischema.SlotKind) []Surface {
+// SurfacesForSlotForSession 返回指定原生轻槽位在 sessionID 作用域下可见的快照副本：
+// 全局快照（SessionID == ""）始终可见，会话私有快照仅在匹配 sessionID 时返回。
+func (st *State) SurfacesForSlotForSession(slot uischema.SlotKind, sessionID string) []Surface {
 	if st == nil {
 		return nil
 	}
-	return st.bySlot[slot]
+	return cloneSurfaces(st.slotSurfacesForSession(slot, sessionID))
+}
+
+func (st *State) slotSurfaces(slot uischema.SlotKind) []Surface {
+	return st.slotSurfacesForSession(slot, "")
+}
+
+func (st *State) slotSurfacesForSession(slot uischema.SlotKind, sessionID string) []Surface {
+	if st == nil {
+		return nil
+	}
+	src := st.bySlot[slot]
+	if len(src) == 0 {
+		return nil
+	}
+	var out []Surface
+	for _, s := range src {
+		if s.SessionID == "" || (sessionID != "" && s.SessionID == sessionID) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (st *State) envSectionSurfaces(pos uischema.EnvPosition) []Surface {

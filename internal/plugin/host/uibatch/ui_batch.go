@@ -22,6 +22,7 @@ type PublishedDocument struct {
 	PluginID    string
 	DisplayName string
 	Generation  string
+	SessionID   string
 	Revision    uint64
 	Document    uischema.Document
 }
@@ -45,6 +46,7 @@ type UIBatchConfig struct {
 type docKey struct {
 	pluginID   string
 	generation string
+	sessionID  string
 	docID      string
 }
 
@@ -100,85 +102,11 @@ func NewUIBatch(cfg UIBatchConfig) *UIBatch {
 	}
 }
 
-// Publish 合并或插入一条经验证的 UI 文档。
+// Publish 合并或插入一条全局作用域的经验证 UI 文档。
 // 遵循 (pluginID, generation, docID) 严格递增 revision、每插件 <=8 文档、总字节 <=1 MiB 约束；
 // 满载时优先允许更新已有同键，新键超限直接丢弃计数且绝不阻塞。
 func (b *UIBatch) Publish(pluginID, displayName, generation string, revision uint64, doc uischema.Document, rawBytes int) bool {
-	if pluginID == "" || generation == "" || revision < 1 || revision > uischema.MaxRevision || rawBytes <= 0 || rawBytes > uischema.MaxDocumentBytes {
-		b.recordDrop()
-		return false
-	}
-	if err := doc.Validate(); err != nil {
-		b.recordDrop()
-		return false
-	}
-
-	b.mu.Lock()
-	if b.closed {
-		b.dropped++
-		b.mu.Unlock()
-		return false
-	}
-	if gens := b.revokedGen[pluginID]; gens != nil {
-		if _, dead := gens[generation]; dead {
-			b.dropped++
-			b.mu.Unlock()
-			return false
-		}
-	}
-
-	k := docKey{pluginID: pluginID, generation: generation, docID: doc.ID}
-	if prev, exists := b.docs[k]; exists {
-		if revision <= prev.pub.Revision {
-			b.dropped++
-			b.mu.Unlock()
-			return false
-		}
-		nextTotal := b.totalBytes - prev.size + rawBytes
-		if nextTotal > MaxTotalPendingUIBytes {
-			b.dropped++
-			b.mu.Unlock()
-			return false
-		}
-		b.docs[k] = storedDoc{
-			pub: PublishedDocument{
-				PluginID:    pluginID,
-				DisplayName: displayName,
-				Generation:  generation,
-				Revision:    revision,
-				Document:    doc.Clone(),
-			},
-			size: rawBytes,
-		}
-		b.totalBytes = nextTotal
-	} else {
-		if b.perPluginCount[pluginID] >= MaxDocsPerPlugin || b.totalBytes+rawBytes > MaxTotalPendingUIBytes {
-			b.dropped++
-			b.mu.Unlock()
-			return false
-		}
-		b.docs[k] = storedDoc{
-			pub: PublishedDocument{
-				PluginID:    pluginID,
-				DisplayName: displayName,
-				Generation:  generation,
-				Revision:    revision,
-				Document:    doc.Clone(),
-			},
-			size: rawBytes,
-		}
-		b.perPluginCount[pluginID]++
-		b.totalBytes += rawBytes
-	}
-
-	b.dirty = true
-	dispatchNow := b.scheduleLocked()
-	b.mu.Unlock()
-
-	if dispatchNow {
-		b.deliver(b.flush)
-	}
-	return true
+	return b.PublishForSession(pluginID, displayName, generation, "", revision, doc, rawBytes)
 }
 
 // InvalidatePlugin 立即作废指定插件（或特定代际）的快照，阻止旧代迟到包复活界面。
@@ -249,13 +177,28 @@ func (b *UIBatch) Lookup(pluginID, generation, docID string) (PublishedDocument,
 	if b.closed {
 		return PublishedDocument{}, false
 	}
-	v, ok := b.docs[docKey{pluginID: pluginID, generation: generation, docID: docID}]
-	if !ok {
+	if v, ok := b.docs[docKey{pluginID: pluginID, generation: generation, docID: docID}]; ok {
+		out := v.pub
+		out.Document = out.Document.Clone()
+		return out, true
+	}
+	var (
+		best  PublishedDocument
+		found bool
+	)
+	for k, v := range b.docs {
+		if k.pluginID == pluginID && k.generation == generation && k.docID == docID {
+			if !found || v.pub.Revision > best.Revision {
+				best = v.pub
+				found = true
+			}
+		}
+	}
+	if !found {
 		return PublishedDocument{}, false
 	}
-	out := v.pub
-	out.Document = out.Document.Clone()
-	return out, true
+	best.Document = best.Document.Clone()
+	return best, true
 }
 
 // LookupCurrent 返回指定插件与文档 ID 当前已生效的最新快照副本，供 DispatchAction 验证 revision 与字段。
@@ -386,6 +329,9 @@ func (b *UIBatch) buildSnapshotLocked() []PublishedDocument {
 		}
 		if out[i].Document.ID != out[j].Document.ID {
 			return out[i].Document.ID < out[j].Document.ID
+		}
+		if out[i].SessionID != out[j].SessionID {
+			return out[i].SessionID < out[j].SessionID
 		}
 		return out[i].Revision < out[j].Revision
 	})
