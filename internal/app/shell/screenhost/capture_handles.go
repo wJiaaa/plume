@@ -44,7 +44,7 @@ func (s *Service) buildSelectionEdgeAndHandles(palReader ui.Reader[theme.Palette
 			}),
 		)
 		el.OnPointer(func(ev ui.PointerEvent) {
-			selR, bounds := ui.Untrack(func() ui.Rect { r, _ := resolveSel(); return r }), ui.Untrack(func() ui.Rect { _, b := resolveSel(); return b })
+			selR, bounds := untrackSelPair(resolveSel)
 			switch ev.Kind {
 			case ui.PointerPress:
 				if ev.Button != 0 {
@@ -89,7 +89,7 @@ func (s *Service) buildSelectionEdgeAndHandles(palReader ui.Reader[theme.Palette
 			}),
 		)
 		el.OnPointer(func(ev ui.PointerEvent) {
-			selR, bounds := ui.Untrack(func() ui.Rect { r, _ := resolveSel(); return r }), ui.Untrack(func() ui.Rect { _, b := resolveSel(); return b })
+			selR, bounds := untrackSelPair(resolveSel)
 			switch ev.Kind {
 			case ui.PointerPress:
 				if ev.Button != 0 {
@@ -116,15 +116,38 @@ func (s *Service) buildSelectionEdgeAndHandles(palReader ui.Reader[theme.Palette
 	}
 }
 
+func untrackSelPair(resolveSel func() (ui.Rect, ui.Rect)) (ui.Rect, ui.Rect) {
+	pair := ui.Untrack(func() [2]ui.Rect {
+		r, b := resolveSel()
+		return [2]ui.Rect{r, b}
+	})
+	return pair[0], pair[1]
+}
+
+func (sess *captureSession) resetSelDrag() {
+	sess.dragKind = selDragNone
+	sess.dragHandle = HandleNone
+	sess.dragAccumX = 0
+	sess.dragAccumY = 0
+}
+
+func (sess *captureSession) beginSelDrag(kind selDragKind, h SelHandle, orig ui.Rect) {
+	sess.dragKind = kind
+	sess.dragHandle = h
+	sess.dragOrig = orig
+	sess.dragAccumX = 0
+	sess.dragAccumY = 0
+}
+
 func applySelMoveDrag(sess *captureSession, dx, dy float32, held, canceled bool, curSel, bounds ui.Rect, imgB image.Rectangle) {
 	if canceled && sess.dragKind == selDragMove {
 		sess.selection = overlayRectToImg(sess.dragOrig, bounds, imgB)
-		sess.dragKind, sess.dragAccumX, sess.dragAccumY = selDragNone, 0, 0
+		sess.resetSelDrag()
 		return
 	}
 	if held {
 		if sess.dragKind != selDragMove {
-			sess.dragKind, sess.dragOrig, sess.dragAccumX, sess.dragAccumY = selDragMove, curSel, 0, 0
+			sess.beginSelDrag(selDragMove, HandleNone, curSel)
 		} else {
 			sess.dragAccumX += dx
 			sess.dragAccumY += dy
@@ -134,19 +157,19 @@ func applySelMoveDrag(sess *captureSession, dx, dy float32, held, canceled bool,
 		return
 	}
 	if sess.dragKind == selDragMove {
-		sess.dragKind, sess.dragAccumX, sess.dragAccumY = selDragNone, 0, 0
+		sess.resetSelDrag()
 	}
 }
 
 func applySelResizeDrag(sess *captureSession, h SelHandle, dx, dy float32, held, canceled bool, curSel, bounds ui.Rect, imgB image.Rectangle) {
 	if canceled && sess.dragKind == selDragResize && sess.dragHandle == h {
 		sess.selection = overlayRectToImg(sess.dragOrig, bounds, imgB)
-		sess.dragKind, sess.dragHandle, sess.dragAccumX, sess.dragAccumY = selDragNone, HandleNone, 0, 0
+		sess.resetSelDrag()
 		return
 	}
 	if held {
 		if sess.dragKind != selDragResize || sess.dragHandle != h {
-			sess.dragKind, sess.dragHandle, sess.dragOrig, sess.dragAccumX, sess.dragAccumY = selDragResize, h, curSel, 0, 0
+			sess.beginSelDrag(selDragResize, h, curSel)
 		} else {
 			sess.dragAccumX += dx
 			sess.dragAccumY += dy
@@ -159,7 +182,7 @@ func applySelResizeDrag(sess *captureSession, h SelHandle, dx, dy float32, held,
 		return
 	}
 	if sess.dragKind == selDragResize && sess.dragHandle == h {
-		sess.dragKind, sess.dragHandle, sess.dragAccumX, sess.dragAccumY = selDragNone, HandleNone, 0, 0
+		sess.resetSelDrag()
 	}
 }
 

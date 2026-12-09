@@ -88,7 +88,15 @@ func (o *FileObserver) Close() {
 		o.releasePrompt()
 		o.releasePrompt = nil
 	}
-	o.pendingPreSnaps, o.pendingFileWrites, o.recordedToolPaths, o.pendingPreCount, o.pendingPreBytes = nil, nil, nil, 0, 0
+	o.clearPendingState()
+}
+
+func (o *FileObserver) clearPendingState() {
+	o.pendingPreSnaps = nil
+	o.pendingFileWrites = nil
+	o.recordedToolPaths = nil
+	o.pendingPreCount = 0
+	o.pendingPreBytes = 0
 }
 
 func (o *FileObserver) claimToolPath(toolCallID, statKey string) bool {
@@ -393,7 +401,7 @@ func (o *FileObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 			refs = append(refs, promoted)
 		}
 	}
-	o.pendingPreSnaps, o.pendingFileWrites, o.recordedToolPaths, o.pendingPreCount, o.pendingPreBytes = nil, nil, nil, 0, 0
+	o.clearPendingState()
 	refs = append(refs, o.nonGitRefs...)
 	return mergeFileChangeRefs(refs...)
 }

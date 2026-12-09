@@ -85,7 +85,9 @@ func BuildCard(m locales.Messages, st *State, host Host, stageWidth float32, sec
 		}
 	}
 
-	mountedSig, animatingSig, wantOpenSig := ui.NewSignal(initMounted), ui.NewSignal(initAnimating), ui.NewSignal(initWantOpen)
+	mountedSig := ui.NewSignal(initMounted)
+	animatingSig := ui.NewSignal(initAnimating)
+	wantOpenSig := ui.NewSignal(initWantOpen)
 	var scheduleMotionTimer func(remaining time.Duration)
 	scheduleMotionTimer = func(remaining time.Duration) {
 		stopMotionTimer()

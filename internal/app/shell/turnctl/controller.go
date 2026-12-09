@@ -258,7 +258,14 @@ func (t *Controller) createTurnModelIfNeeded(model state.ComposerModel) agent.Mo
 	return setproviders.CreateTurnModel(t.App, model)
 }
 
-func generateAutoTitle(ctx context.Context, fallbackStore *session.Store, k *agent.Kernel, model agent.Model, sid, firstText, providerID, modelID string, pricing *llm.ModelPricing) (session.Summary, bool, error) {
+func generateAutoTitle(
+	ctx context.Context,
+	fallbackStore *session.Store,
+	k *agent.Kernel,
+	model agent.Model,
+	sid, firstText, providerID, modelID string,
+	pricing *llm.ModelPricing,
+) (session.Summary, bool, error) {
 	store := fallbackStore
 	var recordSpend workflow.TitleSpendRecorder
 	if k != nil {

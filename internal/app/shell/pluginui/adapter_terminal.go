@@ -157,7 +157,11 @@ func (a *ExternalUIAdapter) buildRailMeterItem(surf pluginsurface.Surface) (stat
 	}
 	var onRefresh func()
 	if refreshActionID != "" && !doc.Disabled && a.cfg.Surfaces != nil {
-		owner, gen, docID, rev, actID := surf.Owner, surf.Generation, doc.ID, surf.Revision, refreshActionID
+		owner := surf.Owner
+		gen := surf.Generation
+		docID := doc.ID
+		rev := surf.Revision
+		actID := refreshActionID
 		surfaces := a.cfg.Surfaces
 		onRefresh = func() {
 			// 旧修订点击由 SubmitActionForRevision 静默拦截，正常提交失败由 runtime.OnAction 诊断通道上报。

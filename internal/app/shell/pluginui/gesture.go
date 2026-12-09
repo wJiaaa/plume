@@ -211,7 +211,13 @@ func (m *Manager) InvokeUIRPCSync(ctx context.Context, pluginID string, req plug
 }
 
 // InvokeStaticSlotSync 以标准 ui.rpc 方法 "slot.invoke" 同步触发静态 manifest 槽位动作，失败时通过 OnErrorToast 暴露错误。
-func (m *Manager) InvokeStaticSlotSync(ctx context.Context, pluginID, displayName, slotID string, slotKind pluginapi.UISlotKind, actionID, sessionID string, payload map[string]any) (json.RawMessage, error) {
+func (m *Manager) InvokeStaticSlotSync(
+	ctx context.Context,
+	pluginID, displayName, slotID string,
+	slotKind pluginapi.UISlotKind,
+	actionID, sessionID string,
+	payload map[string]any,
+) (json.RawMessage, error) {
 	label := firstNonEmptyStr(displayName, pluginID)
 	if m == nil || m.cfg.Runtime == nil {
 		err := pluginapi.NewError(pluginapi.CodeUnsupported, "plugin runtime unavailable")

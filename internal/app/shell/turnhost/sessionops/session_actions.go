@@ -262,9 +262,19 @@ func CancelInlineEdit(msg *state.ChatMessage) {
 }
 
 // SubmitInlineEditFor 提交指定会话的用户气泡原地编辑，使用目标会话模型截断重发或弹出连文件撤回确认。
-func SubmitInlineEditFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID string, msg *state.ChatMessage, requestEditResend RequestEditResendFn, truncateAndRun TruncateAndRunFn) {
+func SubmitInlineEditFor(
+	a *state.App,
+	modelMenu *chatmodelmenu.Host,
+	sessionID string,
+	msg *state.ChatMessage,
+	requestEditResend RequestEditResendFn,
+	truncateAndRun TruncateAndRunFn,
+) {
 	view := ResolveViewForMessage(a, sessionID, msg)
-	if a == nil || a.RT.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if a == nil || a.RT.Agent == nil ||
+		view == nil || view.Disposed || view.Id == "" ||
+		view.Cancel != nil || view.Truncating || view.Compacting ||
+		msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	if _, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id); !ok {

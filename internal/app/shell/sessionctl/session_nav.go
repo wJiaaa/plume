@@ -260,7 +260,15 @@ func (s *Controller) ShowSession(sessionID string) {
 	})
 }
 
-func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionView, startPlanRev uint64, records []session.Record, queue []session.QueueItem, ctxRec session.ContextRecord, err error) {
+func (s *Controller) applyLoadedSession(
+	sessionID string,
+	view *state.SessionView,
+	startPlanRev uint64,
+	records []session.Record,
+	queue []session.QueueItem,
+	ctxRec session.ContextRecord,
+	err error,
+) {
 	a := s.App
 	view.Loading = false
 	if view.Disposed || a.Views[sessionID] != view {
@@ -313,9 +321,16 @@ func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionVie
 			}
 			for _, tc := range m.ToolCalls {
 				if rb, ok := resByID[tc.Id]; ok {
-					tc.Summary, tc.Result, tc.IsError, tc.Status = rb.Summary, rb.Result, rb.IsError, rb.Status
-					tc.DurationMs, tc.DiffPath, tc.DiffOld, tc.DiffNew = rb.DurationMs, rb.DiffPath, rb.DiffOld, rb.DiffNew
-					tc.Changes, tc.Details = rb.Changes, rb.Details
+					tc.Summary = rb.Summary
+					tc.Result = rb.Result
+					tc.IsError = rb.IsError
+					tc.Status = rb.Status
+					tc.DurationMs = rb.DurationMs
+					tc.DiffPath = rb.DiffPath
+					tc.DiffOld = rb.DiffOld
+					tc.DiffNew = rb.DiffNew
+					tc.Changes = rb.Changes
+					tc.Details = rb.Details
 					if records[i+1].AnsweredBy != "" {
 						tc.AnsweredBy = records[i+1].AnsweredBy
 					}

@@ -57,9 +57,14 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 		}
 	}
 	return a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil ||
-		a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() || a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen || a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
-		a.Overlays.NotifyMenuOpen || a.SkinStudio.QuickPopoverOpen || a.Overlays.ContextMenuOpen || a.Overlays.ThinkingMenuOpen || a.Panels.PanelAddMenuOpen ||
-		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open || a.Overlays.EnvCard.HasOpenMenu() || a.Overlays.EnvCard.OverlayOpen || a.AgentRuntime.Workflow.HasOpenPopover() ||
+		a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
+		a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen ||
+		a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
+		a.Overlays.NotifyMenuOpen || a.SkinStudio.QuickPopoverOpen ||
+		a.Overlays.ContextMenuOpen || a.Overlays.ThinkingMenuOpen || a.Panels.PanelAddMenuOpen ||
+		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open ||
+		a.Overlays.EnvCard.HasOpenMenu() || a.Overlays.EnvCard.OverlayOpen ||
+		a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
 		panelframe.HasDiagnosticsPopoverOpen(&a.App) ||
 		panelframe.HasDiagnosticsModalOpen(&a.App)

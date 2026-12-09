@@ -279,6 +279,10 @@ func (a *view) buildCmdKRow(
 ) {
 	initEntry, _, _ := snapMemo.Peek().lookup(rowKey)
 	hoveredSig := ui.NewSignal(false)
+	curEntry := func() CmdKEntry {
+		e, _, _ := snapMemo.Get().lookup(rowKey)
+		return e
+	}
 	isSelected := func() bool {
 		snap := snapMemo.Get()
 		_, idx, ok := snap.lookup(rowKey)
@@ -294,7 +298,7 @@ func (a *view) buildCmdKRow(
 			e, idx, ok := snap.lookup(rowKey)
 			return ok && e.Group != "" && (idx == 0 || snap.entries[idx-1].Group != e.Group)
 		}, func() {
-			ui.Text(func() string { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Group }).Style(
+			ui.Text(func() string { return curEntry().Group }).Style(
 				s.FontSize(11.5), s.FontWeight(500), s.TextColor(inkFaintCol),
 				s.Dynamic(func() s.Attr {
 					_, idx, _ := snapMemo.Get().lookup(rowKey)
@@ -317,7 +321,7 @@ func (a *view) buildCmdKRow(
 				}
 				return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg), theme.HoverAttr(cur.Animating))
 			}),
-		).Label(func() string { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Title })
+		).Label(func() string { return curEntry().Title })
 
 		row.OnHover(func(in bool) {
 			hoveredSig.Set(in)
@@ -345,11 +349,11 @@ func (a *view) buildCmdKRow(
 				kit.AnimatedIcon("cmdk-ic-"+rowKey, initEntry.Icon, 15, s.Color{}, func() bool {
 					return isSelected() || hoveredSig.Get()
 				})
-				ui.Text(func() string { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Title }).Style(
+				ui.Text(func() string { return curEntry().Title }).Style(
 					s.FontSize(13.5), s.TextColor(inkCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
-				ui.Show(func() bool { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Subtitle != "" }, func() {
-					ui.Text(func() string { e, _, _ := snapMemo.Get().lookup(rowKey); return e.Subtitle }).Style(
+				ui.Show(func() bool { return curEntry().Subtitle != "" }, func() {
+					ui.Text(func() string { return curEntry().Subtitle }).Style(
 						s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true),
 					)
 				})

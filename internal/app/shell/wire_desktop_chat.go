@@ -130,9 +130,12 @@ func (a *app) wireChatHosts() {
 			turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
 		},
 		ResolvePlanApproval: func(id string, reply statewf.PlanReply) { turnhost.ResolvePlanApproval(s, id, reply) },
-		RetryTurnFromTodo:   func() { a.Overlays.RetryConfirm = true; a.Signals.Notify(kit.DomainOverlays) },
-		StopCurrent:         a.turns.StopCurrent,
-		StopSession:         a.turns.StopSession,
+		RetryTurnFromTodo: func() {
+			a.Overlays.RetryConfirm = true
+			a.Signals.Notify(kit.DomainOverlays)
+		},
+		StopCurrent: a.turns.StopCurrent,
+		StopSession: a.turns.StopSession,
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown,

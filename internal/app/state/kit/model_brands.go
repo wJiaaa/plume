@@ -167,15 +167,30 @@ func encodePlumeBrandMarkBitmap(src image.Image, dark bool) *ui.Bitmap {
 		minY, maxY = b.Min.Y, b.Max.Y-1
 	}
 	spanY := float64(max(1, maxY-minY))
-	topR, topG, topB, botR, botG, botB, lumaWeight := 52.0, 56.0, 64.0, 112.0, 118.0, 128.0, 28.0
+	type shadeSpec struct {
+		topR, topG, topB float64
+		botR, botG, botB float64
+		lumaWeight       float64
+	}
+	spec := shadeSpec{
+		topR: 52.0, topG: 56.0, topB: 64.0,
+		botR: 112.0, botG: 118.0, botB: 128.0,
+		lumaWeight: 28.0,
+	}
 	if dark {
-		topR, topG, topB, botR, botG, botB, lumaWeight = 244.0, 245.0, 248.0, 184.0, 190.0, 200.0, 26.0
+		spec = shadeSpec{
+			topR: 244.0, topG: 245.0, topB: 248.0,
+			botR: 184.0, botG: 190.0, botB: 200.0,
+			lumaWeight: 26.0,
+		}
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	clamp := func(v float64) uint8 { return uint8(math.Round(min(255, max(0, v)))) }
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		ty := math.Min(1, math.Max(0, float64(y-minY)/spanY))
-		baseR, baseG, baseB := topR+(botR-topR)*ty, topG+(botG-topG)*ty, topB+(botB-topB)*ty
+		baseR := spec.topR + (spec.botR-spec.topR)*ty
+		baseG := spec.topG + (spec.botG-spec.topG)*ty
+		baseB := spec.topB + (spec.botB-spec.topB)*ty
 		alphaMul := 0.98 - 0.18*ty
 		for x := b.Min.X; x < b.Max.X; x++ {
 			r16, g16, b16, a16 := src.At(x, y).RGBA()
@@ -184,7 +199,7 @@ func encodePlumeBrandMarkBitmap(src image.Image, dark bool) *ui.Bitmap {
 			}
 			fa := float64(a16)
 			luma := 0.299*(float64(r16)/fa) + 0.587*(float64(g16)/fa) + 0.114*(float64(b16)/fa)
-			shade := (luma - 0.52) * lumaWeight
+			shade := (luma - 0.52) * spec.lumaWeight
 			if outA := clamp((fa / 65535.0) * alphaMul * 255.0); outA > 0 {
 				dst.SetNRGBA(x-b.Min.X, y-b.Min.Y, color.NRGBA{
 					R: clamp(baseR + shade), G: clamp(baseG + shade), B: clamp(baseB + shade), A: outA,

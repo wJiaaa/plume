@@ -179,12 +179,18 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 						tbPos, _, _ := resolveToolbarPos()
 						return tbPos.X
 					},
-					OnPin:           onPin,
-					OnDownload:      onDownload,
-					OnCancel:        func() { s.closeCaptureWindow(captureOutcome{action: "cancel"}) },
-					OnConfirm:       func() { s.completeCaptureAction(sess, "copy") },
-					GrabbingFunc:    func() bool { _ = sess.watchUI(); return sess.toolbar.dragging },
-					OnSelectMutated: func() { sess.canvas.SyncTextSelection(sess.doc); sess.bump() },
+					OnPin:      onPin,
+					OnDownload: onDownload,
+					OnCancel:   func() { s.closeCaptureWindow(captureOutcome{action: "cancel"}) },
+					OnConfirm:  func() { s.completeCaptureAction(sess, "copy") },
+					GrabbingFunc: func() bool {
+						_ = sess.watchUI()
+						return sess.toolbar.dragging
+					},
+					OnSelectMutated: func() {
+						sess.canvas.SyncTextSelection(sess.doc)
+						sess.bump()
+					},
 					OnBarDrag: func(dx, dy float32, held, canceled bool) {
 						bounds := root.Bounds()
 						estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, sess.allowPin, sess.allowSave, true)

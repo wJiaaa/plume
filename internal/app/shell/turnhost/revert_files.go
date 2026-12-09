@@ -131,7 +131,10 @@ func RequestEditResendWithFilesFor(
 	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) {
 	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
-	if a == nil || a.RT.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if a == nil || a.RT.Agent == nil ||
+		view == nil || view.Disposed || view.Id == "" ||
+		view.Cancel != nil || view.Truncating || view.Compacting ||
+		msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	model, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id)
@@ -220,7 +223,10 @@ func ExecuteRevertWithFiles(
 	runningCWDs := RunningCWDs(a, st.SessionID)
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	rt := a.RT
-	store, presets, lifeCtx, onTruncated := rt.Store, rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
+	store := rt.Store
+	presets := rt.PromptPresets
+	lifeCtx := rt.LifeCtx
+	onTruncated := rt.OnSessionTruncated
 	sid, cwd, seq := st.SessionID, st.CWD, st.Seq
 	isEdit := st.IsEditResend
 	editedText := st.EditedText

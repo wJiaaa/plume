@@ -234,7 +234,10 @@ func ClassifyFailureHint(msg string) string {
 		strings.Contains(lower, "authentication") || strings.Contains(lower, "disconnected") ||
 		strings.Contains(lower, "密钥") || strings.Contains(lower, "鉴权") || strings.Contains(lower, "未连接"):
 		return "check-key"
-	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") || strings.Contains(lower, "invalid") || strings.Contains(lower, "不支持") || strings.Contains(lower, "不存在")):
+	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "invalid") ||
+		strings.Contains(lower, "不支持") ||
+		strings.Contains(lower, "不存在")):
 		return "check-model"
 	default:
 		return ""

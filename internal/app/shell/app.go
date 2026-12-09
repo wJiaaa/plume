@@ -384,9 +384,18 @@ func installScrollGestureBridge() func() {
 	stopMon := platform.InstallMacScrollPhaseMonitor()
 	restore := anim.SetScrollGestureResolver(func(ev ui.ScrollEvent) anim.ScrollGestureInfo {
 		if m, ok := platform.LookupMacScrollWheelMeta(time.Now(), ev.DX, ev.DY, ev.Precise, ev.Momentum); ok {
-			return anim.ScrollGestureInfo{Known: true, Precise: m.Precise, Phase: anim.ScrollPhase(m.Phase), MomentumPhase: anim.ScrollPhase(m.MomentumPhase), RealTouchGesture: m.RealTouchGesture}
+			return anim.ScrollGestureInfo{
+				Known:            true,
+				Precise:          m.Precise,
+				Phase:            anim.ScrollPhase(m.Phase),
+				MomentumPhase:    anim.ScrollPhase(m.MomentumPhase),
+				RealTouchGesture: m.RealTouchGesture,
+			}
 		}
 		return anim.ScrollGestureInfo{Precise: ev.Precise}
 	})
-	return func() { restore(); stopMon() }
+	return func() {
+		restore()
+		stopMon()
+	}
 }

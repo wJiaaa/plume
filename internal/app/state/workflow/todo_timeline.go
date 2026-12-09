@@ -259,7 +259,11 @@ func ProjectUnifiedPlan(up *workflow.UnifiedPlan, planSt *SessionPlanState, tl T
 		return ProjectedPlan{Goal: goal, ModelName: modelName, SelectedStepID: selectedID, Status: ProjectedPlanDraft, Steps: steps, Reviewing: up.Phase == workflow.PhaseReviewing}
 	}
 	steps := make([]ProjectedStep, 0, len(up.Steps))
-	hasActive, hasFailed, activeStepNum, allSettled, totalDoneSec := false, false, 0, len(up.Steps) > 0, tl.TotalDoneSec
+	hasActive := false
+	hasFailed := false
+	activeStepNum := 0
+	allSettled := len(up.Steps) > 0
+	totalDoneSec := tl.TotalDoneSec
 	for i, sp := range up.Steps {
 		meta := tl.StepMeta[sp.ID]
 		stepState := projectUnifiedStepState(sp.State, up.Phase, running, paused, failed)
@@ -368,7 +372,16 @@ func ProjectLegacyTodos(tl TodoTimelineSnap, running, paused, failed, canActGlob
 	if status == ProjectedPlanCompleted {
 		rep = tl.Report
 	}
-	return ProjectedPlan{Goal: tl.PlanTitle, ModelName: tl.ModelName, Status: status, Steps: steps, TotalDoneSec: tl.TotalDoneSec, ActiveStepNum: activeStepNum, HasHeadAction: hasActive && canActGlobal, Report: rep}
+	return ProjectedPlan{
+		Goal:          tl.PlanTitle,
+		ModelName:     tl.ModelName,
+		Status:        status,
+		Steps:         steps,
+		TotalDoneSec:  tl.TotalDoneSec,
+		ActiveStepNum: activeStepNum,
+		HasHeadAction: hasActive && canActGlobal,
+		Report:        rep,
+	}
 }
 
 func projectUnifiedStepState(status workflow.TodoStatus, phase workflow.PlanPhase, running, paused, failed bool) ProjectedStepState {

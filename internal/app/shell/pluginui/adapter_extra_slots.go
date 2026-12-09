@@ -148,7 +148,8 @@ func (a *ExternalUIAdapter) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 		}
 		return false
 	}
-	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), sanitizeSurfaceSegment(firstNonEmptyStr(req.BlockID, strings.ToLower(strings.TrimSpace(req.Language)), "code")))
+	seg := sanitizeSurfaceSegment(firstNonEmptyStr(req.BlockID, strings.ToLower(strings.TrimSpace(req.Language)), "code"))
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), seg)
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "blockId": req.BlockID, "language": req.Language, "code": req.Code,
 	})

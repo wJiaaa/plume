@@ -235,7 +235,11 @@ func BuildPlanSessionLauncher(
 					a.Sessions[0].Model = created.Model
 					a.Sessions[0].HarnessID = created.HarnessID
 				}
-				store, sid, mid, hid, eff := a.RT.Store, created.ID, created.Model, created.HarnessID, src.ThinkingEffort
+				store := a.RT.Store
+				sid := created.ID
+				mid := created.Model
+				hid := created.HarnessID
+				eff := src.ThinkingEffort
 				doneTurn := a.RT.TrackTurn()
 				go func() {
 					defer doneTurn()

@@ -340,7 +340,15 @@ func appendEngineUserMessage(ctx context.Context, store *session.Store, req agen
 }
 
 // BuildToolContext 为外部执行引擎回合构造工具执行上下文。
-func BuildToolContext(ctx context.Context, turnID string, store *session.Store, turnAgent *agent.Kernel, rt *state.Runtime, req agent.TurnRequest, effReadOnly bool) *agent.ToolContext {
+func BuildToolContext(
+	ctx context.Context,
+	turnID string,
+	store *session.Store,
+	turnAgent *agent.Kernel,
+	rt *state.Runtime,
+	req agent.TurnRequest,
+	effReadOnly bool,
+) *agent.ToolContext {
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
 	req.TurnID = turnID
 	if turnAgent != nil {

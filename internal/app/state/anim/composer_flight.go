@@ -73,7 +73,15 @@ func ComposerDockFlightTransform(elapsed time.Duration, deltaY float32) (y, scal
 // 入场播放 200ms 纯 GPU Y:+10→0 + Opacity:0→1；退场期间保持子树占高不坍塌、施加 IgnoreInput+AccessHidden
 // 并经 onExiting(true) 冻结父槽 Bottom 与抑制内联待办/Plan 卡片，待 120ms 轻落淡出完毕后再卸载并回调 onExiting(false)；
 // 若 instantExit(prevKey) 返回 true（如减弱动效、或审批被子窗格认领迁移/切会话而非真正关闭），则立即瞬切卸载防双卡同屏。
-func FloatCardPresence[K comparable](key string, target ui.Reader[K], isVisible func(K) bool, reducedFn func() bool, instantExit func(K) bool, onExiting func(bool), render func(K)) {
+func FloatCardPresence[K comparable](
+	key string,
+	target ui.Reader[K],
+	isVisible func(K) bool,
+	reducedFn func() bool,
+	instantExit func(K) bool,
+	onExiting func(bool),
+	render func(K),
+) {
 	c, initKey, initAlpha := ui.Current(), ui.Untrack(target.Get), float32(0)
 	if isVisible(initKey) {
 		initAlpha = 1
@@ -84,7 +92,10 @@ func FloatCardPresence[K comparable](key string, target ui.Reader[K], isVisible 
 	alphaAnim, offsetYAnim := ui.NewAnimated(initAlpha, enterAnim), ui.NewAnimated(float32(0), enterAnim)
 	var exitCancel func()
 	var exitGen uint64
-	jumpPose := func(a, y float32) { alphaAnim.Jump(a); offsetYAnim.Jump(y) }
+	jumpPose := func(a, y float32) {
+		alphaAnim.Jump(a)
+		offsetYAnim.Jump(y)
+	}
 	setExiting := func(v bool) {
 		if exitingSig.Peek() != v {
 			exitingSig.Set(v)
@@ -229,5 +240,8 @@ func TrackCardCollapseExpandFloor(collapsedSig *ui.Signal[bool], card ui.Element
 			setFloor(0)
 		}
 	})
-	ui.OnCleanup(func() { tracking = false; setFloor(0) })
+	ui.OnCleanup(func() {
+		tracking = false
+		setFloor(0)
+	})
 }

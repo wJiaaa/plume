@@ -310,17 +310,20 @@ func (a *app) wireDesktopHosts() {
 		TogglePanelKindShortcut:      bind1H(s, &a.panels.frame, panelframe.TogglePanelKindShortcut),
 	}
 	a.desktop.overlays = deskoverlays.Host{
-		Annotate:                     &a.desktop.annotate,
-		Builders:                     &a.overlayBuilders,
-		AddProjectFromDialog:         func() { sidebarproj.AddProjectFromDialog(s, &a.sidebar.projects) },
-		ChooseSkinStudioSystemTheme:  func(src mygo.ThemeSource) { panelskinstudio.ChooseSkinStudioSystemTheme(s, &a.panels.skinstudio, src) },
-		ConfirmRevertMessage:         func() { sessionops.ConfirmRevertMessage(s) },
-		ContextUsageForSession:       bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
-		CurrentContextUsage:          func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
-		DeleteAllArchivedSessions:    func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },
-		ExecuteDeliveryUndo:          a.executeDeliveryUndoWithBarrier,
-		ExecuteRevertWithFiles:       a.executeRevertWithFilesWithBarrier,
-		HasActiveStudioSkin:          func() bool { _, ok := panelskinstudio.ActiveStudioSkin(s); return ok },
+		Annotate:                    &a.desktop.annotate,
+		Builders:                    &a.overlayBuilders,
+		AddProjectFromDialog:        func() { sidebarproj.AddProjectFromDialog(s, &a.sidebar.projects) },
+		ChooseSkinStudioSystemTheme: func(src mygo.ThemeSource) { panelskinstudio.ChooseSkinStudioSystemTheme(s, &a.panels.skinstudio, src) },
+		ConfirmRevertMessage:        func() { sessionops.ConfirmRevertMessage(s) },
+		ContextUsageForSession:      bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
+		CurrentContextUsage:         func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
+		DeleteAllArchivedSessions:   func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },
+		ExecuteDeliveryUndo:         a.executeDeliveryUndoWithBarrier,
+		ExecuteRevertWithFiles:      a.executeRevertWithFilesWithBarrier,
+		HasActiveStudioSkin: func() bool {
+			_, ok := panelskinstudio.ActiveStudioSkin(s)
+			return ok
+		},
 		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
 		IsSessionVisible:             bind1R(s, deskwin.IsSessionVisible),
 		NewChatInProject:             func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },

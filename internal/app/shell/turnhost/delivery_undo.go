@@ -72,7 +72,10 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 	notifyDomains(a, kit.DomainChat, kit.DomainPanel)
 	runningCWDs := RunningCWDs(a, req.SessionID)
 	rt := a.RT
-	sid, cwd, turnKey, ids := req.SessionID, req.CWD, req.TurnKey, append([]string(nil), req.ChangeIDs...)
+	sid := req.SessionID
+	cwd := req.CWD
+	turnKey := req.TurnKey
+	ids := append([]string(nil), req.ChangeIDs...)
 	run := func(async bool) {
 		restored, err := mgr.UndoFiles(sid, cwd, ids, runningCWDs)
 		apply := func() {
@@ -370,7 +373,11 @@ func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string
 	if !ok || s.ProjectID != "" || s.CWD != "" || a.RT == nil || a.RT.Store == nil {
 		return
 	}
-	store, hasDispatch, update, sid, cwd := a.RT.Store, a.RT.HasDispatch(), a.RT.Dispatch, sessionID, scopeCWD
+	store := a.RT.Store
+	hasDispatch := a.RT.HasDispatch()
+	update := a.RT.Dispatch
+	sid := sessionID
+	cwd := scopeCWD
 	a.RT.Spawn(func() {
 		entries, err := os.ReadDir(cwd)
 		if err != nil || len(entries) == 0 {

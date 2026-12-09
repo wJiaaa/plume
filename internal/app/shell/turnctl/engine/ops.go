@@ -340,7 +340,8 @@ func (b *SessionSyncBarrier) collectResetTargetPluginIDs(runner Runner, cont Ret
 	for _, pid := range cont.ExternalPlugins {
 		add(pid)
 	}
-	for _, candidate := range []string{strings.TrimSpace(sum.HarnessID), func() string { p, _, _ := strings.Cut(sum.Model, "/"); return p }()} {
+	modelPrefix, _, _ := strings.Cut(sum.Model, "/")
+	for _, candidate := range []string{strings.TrimSpace(sum.HarnessID), modelPrefix} {
 		if candidate != "" && candidate != extproviders.DefaultHarnessID {
 			if pid, _, ok := runner.ResolveEngine(candidate); ok {
 				add(pid)

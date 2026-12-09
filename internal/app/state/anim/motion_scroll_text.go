@@ -55,13 +55,32 @@ func PlumeScrollText[T ui.StringValue, C ColorValue, A ui.BoolValue](key string,
 }
 
 // PlumeScrollTextStyled 在 PlumeScrollText 基础上支持可选删除线及独立删除线颜色（供已完成待办条目等复用）。
-func PlumeScrollTextStyled[T ui.StringValue, C ColorValue, A ui.BoolValue, SC ColorValue](key string, text T, fontSize float32, weight s.Weight, col C, active A, reduced, strike bool, strikeCol SC) ui.Element {
+func PlumeScrollTextStyled[T ui.StringValue, C ColorValue, A ui.BoolValue, SC ColorValue](
+	key string,
+	text T,
+	fontSize float32,
+	weight s.Weight,
+	col C,
+	active A,
+	reduced, strike bool,
+	strikeCol SC,
+) ui.Element {
 	return plumeScrollTextCore(key, text, fontSize, weight, col, active, active, 0, reduced, strike, strikeCol)
 }
 
 // PlumeScrollTextWithClear 在 PlumeScrollText 基础上支持悬停控件让位：
 // reveal 为真时把右端 hoverClear 像素整段清空再向左 22px 柔化渐隐，使按钮下方不透出残字。
-func PlumeScrollTextWithClear[T ui.StringValue, C ColorValue, A, R ui.BoolValue](key string, text T, fontSize float32, weight s.Weight, col C, active A, reveal R, hoverClear float32, reduced bool) ui.Element {
+func PlumeScrollTextWithClear[T ui.StringValue, C ColorValue, A, R ui.BoolValue](
+	key string,
+	text T,
+	fontSize float32,
+	weight s.Weight,
+	col C,
+	active A,
+	reveal R,
+	hoverClear float32,
+	reduced bool,
+) ui.Element {
 	return plumeScrollTextCore(key, text, fontSize, weight, col, active, reveal, hoverClear, reduced, false, s.Color{})
 }
 

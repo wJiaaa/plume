@@ -13,51 +13,31 @@ type ThinkingOption struct {
 	Detail func(locales.Messages) string
 }
 
+func newThinkingOption(
+	value llm.ThinkingEffort,
+	label func(locales.Messages) string,
+	detail func(locales.Messages) string,
+) ThinkingOption {
+	return ThinkingOption{Value: value, Label: label, Detail: detail}
+}
+
 // ThinkingOptions 保持默认四档顺序，避免既有偏好与菜单位置失配。
 var ThinkingOptions = []ThinkingOption{
-	{Value: llm.ThinkingOff, Label: func(m locales.Messages) string { return m.SettingsThinkingOff() }, Detail: func(m locales.Messages) string { return m.EffortOffDetail() }},
-	{Value: llm.ThinkingLow, Label: func(m locales.Messages) string { return m.SettingsThinkingLow() }, Detail: func(m locales.Messages) string { return m.EffortLowDetail() }},
-	{Value: llm.ThinkingMedium, Label: func(m locales.Messages) string { return m.SettingsThinkingMedium() }, Detail: func(m locales.Messages) string { return m.EffortMediumDetail() }},
-	{Value: llm.ThinkingHigh, Label: func(m locales.Messages) string { return m.SettingsThinkingHigh() }, Detail: func(m locales.Messages) string { return m.EffortHighDetail() }},
+	newThinkingOption(llm.ThinkingOff, locales.Messages.SettingsThinkingOff, locales.Messages.EffortOffDetail),
+	newThinkingOption(llm.ThinkingLow, locales.Messages.SettingsThinkingLow, locales.Messages.EffortLowDetail),
+	newThinkingOption(llm.ThinkingMedium, locales.Messages.SettingsThinkingMedium, locales.Messages.EffortMediumDetail),
+	newThinkingOption(llm.ThinkingHigh, locales.Messages.SettingsThinkingHigh, locales.Messages.EffortHighDetail),
 }
 
 var standardThinkingOptions = []ThinkingOption{
 	ThinkingOptions[0],
-	{Value: llm.ThinkingMinimal, Label: func(m locales.Messages) string { return thinkingStandardLabel(llm.ThinkingMinimal, m) }, Detail: func(m locales.Messages) string { return thinkingStandardDetail(llm.ThinkingMinimal, m) }},
-	ThinkingOptions[1], ThinkingOptions[2], ThinkingOptions[3],
-	{Value: llm.ThinkingXHigh, Label: func(m locales.Messages) string { return thinkingStandardLabel(llm.ThinkingXHigh, m) }, Detail: func(m locales.Messages) string { return thinkingStandardDetail(llm.ThinkingXHigh, m) }},
-	{Value: llm.ThinkingMax, Label: func(m locales.Messages) string { return thinkingStandardLabel(llm.ThinkingMax, m) }, Detail: func(m locales.Messages) string { return thinkingStandardDetail(llm.ThinkingMax, m) }},
-	{Value: llm.ThinkingUltra, Label: func(m locales.Messages) string { return thinkingStandardLabel(llm.ThinkingUltra, m) }, Detail: func(m locales.Messages) string { return thinkingStandardDetail(llm.ThinkingUltra, m) }},
-}
-
-func thinkingStandardLabel(level llm.ThinkingEffort, m locales.Messages) string {
-	switch level {
-	case llm.ThinkingMinimal:
-		return m.SettingsThinkingMinimal()
-	case llm.ThinkingXHigh:
-		return m.SettingsThinkingXHigh()
-	case llm.ThinkingMax:
-		return m.SettingsThinkingMax()
-	case llm.ThinkingUltra:
-		return m.SettingsThinkingUltra()
-	default:
-		return string(level)
-	}
-}
-
-func thinkingStandardDetail(level llm.ThinkingEffort, m locales.Messages) string {
-	switch level {
-	case llm.ThinkingMinimal:
-		return m.EffortMinimalDetail()
-	case llm.ThinkingXHigh:
-		return m.EffortXHighDetail()
-	case llm.ThinkingMax:
-		return m.EffortMaxDetail()
-	case llm.ThinkingUltra:
-		return m.EffortUltraDetail()
-	default:
-		return string(level)
-	}
+	newThinkingOption(llm.ThinkingMinimal, locales.Messages.SettingsThinkingMinimal, locales.Messages.EffortMinimalDetail),
+	ThinkingOptions[1],
+	ThinkingOptions[2],
+	ThinkingOptions[3],
+	newThinkingOption(llm.ThinkingXHigh, locales.Messages.SettingsThinkingXHigh, locales.Messages.EffortXHighDetail),
+	newThinkingOption(llm.ThinkingMax, locales.Messages.SettingsThinkingMax, locales.Messages.EffortMaxDetail),
+	newThinkingOption(llm.ThinkingUltra, locales.Messages.SettingsThinkingUltra, locales.Messages.EffortUltraDetail),
 }
 
 // ThinkingEffortIndex 返回推理强度在默认四档中的下标。

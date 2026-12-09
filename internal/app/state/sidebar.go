@@ -189,7 +189,11 @@ func (s SidebarShortcutsUIState) HasAnyEditMode() bool { return s.EditMode || s.
 
 // CloseTransient 统一关闭两套自定义导航入口的全部临时浮层与溢出菜单（不退出编辑态）。
 func (s *SidebarShortcutsUIState) CloseTransient() {
-	s.PickerOpen, s.TopNavPickerOpen, s.TopMoreOpen, s.ListMoreOpen, s.ContextMenu = false, false, false, false, nil
+	s.PickerOpen = false
+	s.TopNavPickerOpen = false
+	s.TopMoreOpen = false
+	s.ListMoreOpen = false
+	s.ContextMenu = nil
 }
 
 // ExitAllEditModes 退出两套自定义导航的编辑态并清空拖拽状态。
@@ -258,8 +262,16 @@ func (hc *SidebarHoverCardState) CancelLoad() {
 // DismissSidebarHoverCard 清空侧栏会话/项目悬停预览卡状态。
 func (a *App) DismissSidebarHoverCard() {
 	hc := &a.SessionList.HoverCard
-	hc.HoverKind, hc.HoverID, hc.HoverRect, hc.HoverSince = HoverCardNone, "", ui.Rect{}, time.Time{}
-	hc.ShownKind, hc.ShownID, hc.ShownRect, hc.Leaving, hc.LeaveSince, hc.MeasuredH = HoverCardNone, "", ui.Rect{}, false, time.Time{}, 0
+	hc.HoverKind = HoverCardNone
+	hc.HoverID = ""
+	hc.HoverRect = ui.Rect{}
+	hc.HoverSince = time.Time{}
+	hc.ShownKind = HoverCardNone
+	hc.ShownID = ""
+	hc.ShownRect = ui.Rect{}
+	hc.Leaving = false
+	hc.LeaveSince = time.Time{}
+	hc.MeasuredH = 0
 	if hc.MeasuredHSig != nil {
 		hc.MeasuredHSig.Set(0)
 	}

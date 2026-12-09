@@ -24,7 +24,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func currentUIContextSafe() (c *ui.Context) { defer func() { _ = recover() }(); return ui.Current() }
+func currentUIContextSafe() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
 func currentLocaleSafe() string {
 	if c := currentUIContextSafe(); c != nil {
 		return c.Locale()
@@ -257,7 +260,10 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 		})
 	})
 
-	ui.Show(func() bool { lb := ctrl.curLB(); return lb != nil && len(lb.Images) > 1 }, func() {
+	ui.Show(func() bool {
+		lb := ctrl.curLB()
+		return lb != nil && len(lb.Images) > 1
+	}, func() {
 		a.buildLightboxPager(ctrl, chromeMotionAttr)
 	})
 }
@@ -378,11 +384,18 @@ func (ctrl *lightboxModalCtrl) stepIndex(delta int) {
 	}
 }
 
+func (ctrl *lightboxModalCtrl) scheduleCopiedReset(d time.Duration) {
+	cancelTimer(&ctrl.cancelCopied)
+	ctrl.cancelCopied = ctrl.c.After(d, func() {
+		ctrl.cancelCopied = nil
+		ctrl.copiedSig.Set(false)
+	})
+}
+
 func (ctrl *lightboxModalCtrl) markCopied() {
 	if lb := ui.Untrack(ctrl.curLB); lb != nil {
 		lb.CopiedUntil = ctrl.c.Now().Add(1500 * time.Millisecond)
 	}
 	ctrl.copiedSig.Set(true)
-	cancelTimer(&ctrl.cancelCopied)
-	ctrl.cancelCopied = ctrl.c.After(1500*time.Millisecond, func() { ctrl.cancelCopied = nil; ctrl.copiedSig.Set(false) })
+	ctrl.scheduleCopiedReset(1500 * time.Millisecond)
 }

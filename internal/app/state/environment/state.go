@@ -298,13 +298,22 @@ func (s *State) HasOpenOverlay() bool {
 	return s != nil && (s.HasOpenMenu() || s.GitWork.ConfirmDefault != nil)
 }
 
+func (s *State) clearCWDMenus() {
+	s.OpenInMenu = false
+	s.BranchMenu = false
+	s.BranchFocus = false
+	s.GitActionsMenu = false
+}
+
 // CloseMenus 关闭环境卡片内所有已展开的子浮层菜单。
 func (s *State) CloseMenus() {
 	if s == nil {
 		return
 	}
 	changed := s.SectionsMenu || s.UsePointAnchor || s.OpenInMenu || s.BranchMenu || s.BranchFocus || s.GitActionsMenu
-	s.SectionsMenu, s.UsePointAnchor, s.OpenInMenu, s.BranchMenu, s.BranchFocus, s.GitActionsMenu = false, false, false, false, false, false
+	s.SectionsMenu = false
+	s.UsePointAnchor = false
+	s.clearCWDMenus()
 	if changed && s.rev != nil {
 		s.Touch()
 	}
@@ -317,7 +326,11 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	}
 	if s.ActiveSessionID != sessionID {
 		s.CloseMenus()
-		s.OverlayOpen, s.DockedActive, s.OverlayVisible, s.AllReferences, s.LastCardHeight = false, false, false, false, 0
+		s.OverlayOpen = false
+		s.DockedActive = false
+		s.OverlayVisible = false
+		s.AllReferences = false
+		s.LastCardHeight = 0
 		if s.BodyScroll != nil {
 			s.BodyScroll.ScrollTo(0, 0)
 		}
@@ -327,14 +340,15 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		}
 	}
 	if s.ActiveCWD != cwd {
-		s.OpenInMenu, s.BranchMenu, s.BranchFocus, s.GitActionsMenu = false, false, false, false
+		s.clearCWDMenus()
 		s.SetBranchQuery("")
 		if s.BranchScroll != nil {
 			s.BranchScroll.ScrollTo(0, 0)
 		}
 		s.GitWork.ResetForCWD()
 	}
-	s.ActiveSessionID, s.ActiveCWD = sessionID, cwd
+	s.ActiveSessionID = sessionID
+	s.ActiveCWD = cwd
 }
 
 // Host 向环境卡片视图注入当前会话快照、持久化偏好与宿主动作回调，避免视图层反向依赖 internal/app。

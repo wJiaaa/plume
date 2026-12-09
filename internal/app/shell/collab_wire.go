@@ -181,7 +181,12 @@ func (h *capextHost) ScanUsage(ctx context.Context, req capext.UsageScanRequest)
 	var cost float64
 	for _, r := range recs {
 		if req.SessionID == "" || r.SessionID == req.SessionID {
-			n, in, out, cr, cw, cost = n+1, in+r.Input, out+r.Output, cr+r.CacheRead, cw+r.CacheWrite, cost+r.Cost
+			n++
+			in += r.Input
+			out += r.Output
+			cr += r.CacheRead
+			cw += r.CacheWrite
+			cost += r.Cost
 		}
 	}
 	return marshalHostActionJSON(map[string]any{"entries": n, "totalCost": cost, "inputTokens": in, "outputTokens": out, "cacheReadTokens": cr, "cacheWriteTokens": cw})

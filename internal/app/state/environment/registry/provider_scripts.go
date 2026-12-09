@@ -296,7 +296,13 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 		runBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Icon(ic.ScriptIcon(sc.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
-				ui.Text(sc.Name).Style(s.FontSize(theme.FontTitle), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(sc.Name).Style(
+					s.FontSize(theme.FontTitle),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.SingleLine(true),
+					s.Grow(1),
+					s.MinWidth(0),
+				)
 			})
 		})
 		if ctx.OnEditScript != nil {

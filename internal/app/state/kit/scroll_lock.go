@@ -382,8 +382,14 @@ func SyncDiffClones(src *editor.DiffState) {
 		return
 	}
 	for _, dst := range diffMounts.clonesOf(src) {
-		dst.Layout, dst.Theme, dst.Font, dst.LineHeight, dst.Wrap = src.Layout, src.Theme, src.Font, src.LineHeight, src.Wrap
-		dst.Annotations, dst.OnLineSelection, dst.OnGutterButton = src.Annotations, src.OnLineSelection, src.OnGutterButton
+		dst.Layout = src.Layout
+		dst.Theme = src.Theme
+		dst.Font = src.Font
+		dst.LineHeight = src.LineHeight
+		dst.Wrap = src.Wrap
+		dst.Annotations = src.Annotations
+		dst.OnLineSelection = src.OnLineSelection
+		dst.OnGutterButton = src.OnGutterButton
 		dst.Refresh()
 	}
 }

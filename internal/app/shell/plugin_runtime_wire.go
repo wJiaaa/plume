@@ -166,7 +166,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		})
 	}
 	a.bindPluginExtendedCapabilities(pluginRT, store)
-	return func() { unregUI(); unregCmd(); unsubObs(); chattools.SetToolLineEvaluator(nil) }
+	return func() {
+		unregUI()
+		unregCmd()
+		unsubObs()
+		chattools.SetToolLineEvaluator(nil)
+	}
 }
 
 func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
@@ -209,7 +214,15 @@ func dispatchExternalSlotAction(pluginRT *pluginruntime.Runtime, pluginID, slotI
 		}
 	}
 	slotKind := cmp.Or(map[string]uischema.SlotKind{"quote": uischema.SlotReplyAction, "queue": uischema.SlotComposerItem}[actionID], uischema.SlotSessionToolbar)
-	if err := pluginRT.OnAction(pluginID, gen, uischema.ActionEvent{DocumentID: slotID, Slot: slotKind, Revision: 1, ActionID: actionID, Values: vals, GestureToken: fmt.Sprintf("slot-%d", time.Now().UnixNano())}); err != nil {
+	ev := uischema.ActionEvent{
+		DocumentID:   slotID,
+		Slot:         slotKind,
+		Revision:     1,
+		ActionID:     actionID,
+		Values:       vals,
+		GestureToken: fmt.Sprintf("slot-%d", time.Now().UnixNano()),
+	}
+	if err := pluginRT.OnAction(pluginID, gen, ev); err != nil {
 		log.Printf("plugin slot action %s/%s failed: %v", pluginID, actionID, err)
 	}
 }
@@ -336,12 +349,24 @@ func (a *app) sendToSessionOnUI(sessionID, text string, deliver commands.Deliver
 	}
 	return fmt.Sprintf("turn-%s-%d", sid, time.Now().UnixNano()), nil
 }
+
+var hostPanelKindByName = map[string]state.PanelTabKind{
+	"files":    state.PanelFiles,
+	"git":      state.PanelGit,
+	"terminal": state.PanelTerminal,
+	"tasks":    state.PanelTasks,
+	"trace":    state.PanelTrace,
+}
+
 func (a *app) resolveHostPanelKind(pluginID, target string) state.PanelTabKind {
-	if k, ok := map[string]state.PanelTabKind{"files": state.PanelFiles, "git": state.PanelGit, "terminal": state.PanelTerminal, "tasks": state.PanelTasks, "trace": state.PanelTrace}[strings.ToLower(strings.TrimSpace(target))]; ok {
+	if k, ok := hostPanelKindByName[strings.ToLower(strings.TrimSpace(target))]; ok {
 		return k
 	}
-	if ext := "ext:" + pluginID + ":" + target; !strings.HasPrefix(target, "ext:") && pluginID != "" && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(ext, locales.Messages{}) != nil {
-		return state.PanelTabKind(ext)
+	if !strings.HasPrefix(target, "ext:") && pluginID != "" && a.RT != nil && a.RT.Plugins != nil {
+		ext := "ext:" + pluginID + ":" + target
+		if a.RT.Plugins.PanelTabContributorFor(ext, locales.Messages{}) != nil {
+			return state.PanelTabKind(ext)
+		}
 	}
 	return state.PanelTabKind(target)
 }
@@ -366,7 +391,12 @@ func (b *externalCommandMentionBridge) MentionItems(req stateplugins.MentionQuer
 	}
 	if issued := b.mentionIssued.Load(); b.rt != nil && (issued == nil || issued.key != key || time.Since(issued.at) >= 2*time.Second) {
 		b.mentionIssued.Store(&extMentionReq{key: key, at: time.Now()})
-		seq, hub, rt, q, sid, cwd := b.mentionSeq.Add(1), b.pluginRT.MentionHub(), b.rt, req.Query, req.SessionID, req.CWD
+		seq := b.mentionSeq.Add(1)
+		hub := b.pluginRT.MentionHub()
+		rt := b.rt
+		q := req.Query
+		sid := req.SessionID
+		cwd := req.CWD
 		rt.Spawn(func() {
 			timer, parent := time.NewTimer(60*time.Millisecond), cmp.Or(rt.LifeCtx, context.Background())
 			defer timer.Stop()
@@ -386,7 +416,15 @@ func (b *externalCommandMentionBridge) MentionItems(req stateplugins.MentionQuer
 			}
 			items := make([]stateplugins.MentionItem, 0, len(raw))
 			for _, r := range raw {
-				items = append(items, stateplugins.MentionItem{ID: "ext:" + r.PluginID + ":" + cmp.Or(r.ID, r.Label), InsertText: cmp.Or(r.InsertText, "@"+r.Label), Title: r.Label, Subtitle: cmp.Or(r.Description, r.PluginID), Category: cmp.Or(r.Kind, r.PluginID), Icon: icons.Puzzle, Priority: 100})
+				items = append(items, stateplugins.MentionItem{
+					ID:         "ext:" + r.PluginID + ":" + cmp.Or(r.ID, r.Label),
+					InsertText: cmp.Or(r.InsertText, "@"+r.Label),
+					Title:      r.Label,
+					Subtitle:   cmp.Or(r.Description, r.PluginID),
+					Category:   cmp.Or(r.Kind, r.PluginID),
+					Icon:       icons.Puzzle,
+					Priority:   100,
+				})
 			}
 			b.mentionCache.Store(&extMentionSnapshot{key: key, at: time.Now(), items: items})
 			rt.Dispatch(func() { b.app.Signals.Notify(kit.DomainComposer) })

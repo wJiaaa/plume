@@ -196,9 +196,20 @@ func buildBitmapMenuItem(key, title string, bmp *ui.Bitmap, selected bool, onCli
 			ui.Box().Style(s.Width(openInMenuIconSlotW), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Image(bmp).Fit(ui.Contain).Style(s.Width(openInMenuBitmapSize), s.Height(openInMenuBitmapSize))
 			})
-			ui.Text(title).Style(s.FontSize(theme.FontTitle), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(title).Style(
+				s.FontSize(theme.FontTitle),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.SingleLine(true),
+				s.Grow(1),
+				s.MinWidth(0),
+			)
 			if selected {
-				ui.Icon(icons.Check).Style(s.Width(openInMenuCheckSize), s.Height(openInMenuCheckSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
+				ui.Icon(icons.Check).Style(
+					s.Width(openInMenuCheckSize),
+					s.Height(openInMenuCheckSize),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+					s.NoShrink(true),
+				)
 			}
 		})
 	})

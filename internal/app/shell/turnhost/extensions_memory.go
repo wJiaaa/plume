@@ -38,9 +38,18 @@ type InstalledPluginMeta = stateext.InstalledPluginMeta
 
 // Host 声明 turnhost 包对跨业务域（面板、导航、轮次与模型）的显式回调依赖，取代隐式 state.Bus 访问。
 type Host struct {
-	FileLink                      *chatfilelink.Host
-	ModelMenu                     *chatmodelmenu.Host
-	ApplyCompactionProgress       func(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun)
+	FileLink                *chatfilelink.Host
+	ModelMenu               *chatmodelmenu.Host
+	ApplyCompactionProgress func(
+		sv *state.SessionView,
+		stage string,
+		manual bool,
+		via, reason string,
+		attempt int,
+		errText string,
+		beforeMsgs, afterMsgs int,
+		run *session.CompactionRun,
+	)
 	CreateTurnModel               func(m state.ComposerModel) agent.Model
 	RunOneshotText                func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
 	ResolveComposerModelPricing   func(m state.ComposerModel) *llm.ModelPricing
@@ -51,20 +60,28 @@ type Host struct {
 	RebindFilesPanel              func(st *state.FilesPanelState, cwd string, extra []string, force bool)
 	RefreshGitPanel               func(st *state.GitPanelState)
 	RefreshPreviewIfChanged       func(st *state.PreviewPanelState)
-	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
-	SyncOpenPanelsWorkspace       func(force bool)
-	ApproveLocalTrust             func(ctx context.Context, pluginID string, devMode bool) error
-	RevokeLocalTrust              func(ctx context.Context, pluginID string) error
-	RefreshPlugins                func(ctx context.Context) error
-	InspectLocalDir               func(dir string) (marketops.LocalInspectInfo, error)
-	PluginDetailMeta              func(pluginID string) (sidebarext.PluginDetailInfo, bool)
-	InstalledPluginMeta           func() map[string]stateext.InstalledPluginMeta
-	OnPluginUninstalled           func(pluginID string)
-	OnAssistantDelta              func(sessionID, delta string)
-	ClaimSteward                  func(pluginID string) error
-	StopSteward                   func()
-	OpenPluginSettings            func(pluginID string)
-	OnWorkspaceMutated            func(cwd string, paths ...string)
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView,
+		allowCreate bool,
+		raw string,
+		atts []state.PendingAttachment,
+		qs []state.DraftQuote,
+		deliver commands.Delivery,
+		later bool,
+	)
+	SyncOpenPanelsWorkspace func(force bool)
+	ApproveLocalTrust       func(ctx context.Context, pluginID string, devMode bool) error
+	RevokeLocalTrust        func(ctx context.Context, pluginID string) error
+	RefreshPlugins          func(ctx context.Context) error
+	InspectLocalDir         func(dir string) (marketops.LocalInspectInfo, error)
+	PluginDetailMeta        func(pluginID string) (sidebarext.PluginDetailInfo, bool)
+	InstalledPluginMeta     func() map[string]stateext.InstalledPluginMeta
+	OnPluginUninstalled     func(pluginID string)
+	OnAssistantDelta        func(sessionID, delta string)
+	ClaimSteward            func(pluginID string) error
+	StopSteward             func()
+	OpenPluginSettings      func(pluginID string)
+	OnWorkspaceMutated      func(cwd string, paths ...string)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -186,7 +203,14 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 	)
 	if rich, ok := target.directModel.(agent.RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
-		reply, err = rich.StreamWithOptions(reqCtx, history, llm.StreamOptions{System: sysPrompt, Thinking: llm.ThinkingOff, MaxTokens: 2048, Retry: &noRetry, SessionID: spendSID}, llm.StreamCallbacks{})
+		opts := llm.StreamOptions{
+			System:    sysPrompt,
+			Thinking:  llm.ThinkingOff,
+			MaxTokens: 2048,
+			Retry:     &noRetry,
+			SessionID: spendSID,
+		}
+		reply, err = rich.StreamWithOptions(reqCtx, history, opts, llm.StreamCallbacks{})
 	} else {
 		history[0].Content[0].Text = sysPrompt + "\n\n" + userPrompt
 		reply, err = target.directModel.Stream(reqCtx, history, func(string) {})
@@ -205,7 +229,12 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 	}, nil
 }
 
-func (sum *appMemorySummarizer) summarizeViaOneshot(ctx context.Context, ag *agent.Kernel, target memorySummarizeTarget, spendSID, cwd, sysPrompt, userPrompt string) (memory.SummarizeResult, error) {
+func (sum *appMemorySummarizer) summarizeViaOneshot(
+	ctx context.Context,
+	ag *agent.Kernel,
+	target memorySummarizeTarget,
+	spendSID, cwd, sysPrompt, userPrompt string,
+) (memory.SummarizeResult, error) {
 	runOneshot := sum.h.orEmpty().RunOneshotText
 	if runOneshot == nil || !enginecaps.SupportsOneshotText(target.cfg) {
 		return memory.SummarizeResult{Incomplete: true}, nil
@@ -229,7 +258,15 @@ func (sum *appMemorySummarizer) summarizeViaOneshot(ctx context.Context, ag *age
 	return memory.SummarizeResult{Incomplete: true}, nil
 }
 
-func recordOneshotSpend(ctx context.Context, ag *agent.Kernel, sessionID string, cfg state.ComposerModel, pricing *llm.ModelPricing, usage pluginapi.EngineTurnUsage, startedAt int64) {
+func recordOneshotSpend(
+	ctx context.Context,
+	ag *agent.Kernel,
+	sessionID string,
+	cfg state.ComposerModel,
+	pricing *llm.ModelPricing,
+	usage pluginapi.EngineTurnUsage,
+	startedAt int64,
+) {
 	if ag == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}

@@ -353,7 +353,11 @@ func ResolveSessionWebViewTarget(a *App, cp *ChatPane) (popout bool, windowID st
 }
 
 // ResolvePanelWebViewTarget 解析右侧面板或独立弹出面板窗所属窗口、归属会话与 WebView 构造工厂。
-func ResolvePanelWebViewTarget(a *App, tab *PanelTab, override func(mygo.WebViewOptions) (*mygo.WebView, error)) (popout bool, windowID, sessionID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
+func ResolvePanelWebViewTarget(
+	a *App,
+	tab *PanelTab,
+	override func(mygo.WebViewOptions) (*mygo.WebView, error),
+) (popout bool, windowID, sessionID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
 	windowID = "main"
 	if a != nil {
 		sessionID = a.CurrentID

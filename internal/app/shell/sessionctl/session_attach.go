@@ -32,7 +32,17 @@ func (s *Controller) AddAttachmentsFromDialogFor(cp *state.ChatPane) {
 			Multiple: true,
 			Filters: []mygo.FileFilter{
 				{Name: locales.AppFileFilterAllFiles(), Extensions: []string{"*"}},
-				{Name: locales.AppFileFilterMediaAndText(), Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "pdf", "docx", "odt", "pptx", "odp", "xlsx", "xlsm", "xlsb", "ods", "zip", "txt", "md", "go", "ts", "tsx", "js", "json", "yaml", "yml", "py", "rs", "sh", "css", "html", "sql", "csv"}},
+				{
+					Name: locales.AppFileFilterMediaAndText(),
+					Extensions: []string{
+						"png", "jpg", "jpeg", "gif", "webp",
+						"pdf", "docx", "odt", "pptx", "odp",
+						"xlsx", "xlsm", "xlsb", "ods", "zip",
+						"txt", "md", "go", "ts", "tsx", "js",
+						"json", "yaml", "yml", "py", "rs", "sh",
+						"css", "html", "sql", "csv",
+					},
+				},
 			},
 		})
 		if err != nil || len(paths) == 0 {

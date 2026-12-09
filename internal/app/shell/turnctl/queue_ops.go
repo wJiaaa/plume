@@ -42,7 +42,13 @@ func (t *Controller) EnqueueToView(view *state.SessionView, text string, images 
 	t.enqueueToViewWithDelivery(view, text, images, nil, fileRefs...)
 }
 
-func (t *Controller) enqueueToViewWithDelivery(view *state.SessionView, text string, images []llm.Content, deliveryMeta *session.RecordDeliveryMeta, fileRefs ...llm.FileAttachment) {
+func (t *Controller) enqueueToViewWithDelivery(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	deliveryMeta *session.RecordDeliveryMeta,
+	fileRefs ...llm.FileAttachment,
+) {
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
 	if deliveryMeta != nil {
 		cp := *deliveryMeta

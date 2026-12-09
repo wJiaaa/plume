@@ -309,8 +309,14 @@ func buildSlotCatalogCache(raw []ExternalSlotEntry, hasVer bool, ver, fp uint64)
 func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 	h := fnv.New64a()
 	var buf [8]byte
-	putU64 := func(v uint64) { binary.LittleEndian.PutUint64(buf[:], v); _, _ = h.Write(buf[:]) }
-	putStr := func(s string) { putU64(uint64(len(s))); _, _ = h.Write([]byte(s)) }
+	putU64 := func(v uint64) {
+		binary.LittleEndian.PutUint64(buf[:], v)
+		_, _ = h.Write(buf[:])
+	}
+	putStr := func(s string) {
+		putU64(uint64(len(s)))
+		_, _ = h.Write([]byte(s))
+	}
 	putSlice := func(xs []string) {
 		putU64(uint64(len(xs)))
 		for _, s := range xs {

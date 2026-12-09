@@ -111,7 +111,14 @@ func (t *Controller) executeTurn(
 	return eng.RunTurn(ctx, turnAgent, req, cb)
 }
 
-func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, req agent.TurnRequest, model state.ComposerModel, cb agent.TurnCallbacks) (agent.TurnResult, error) {
+func (t *Controller) runPluginEngineTurn(
+	ctx context.Context,
+	store *session.Store,
+	turnAgent *agent.Kernel,
+	req agent.TurnRequest,
+	model state.ComposerModel,
+	cb agent.TurnCallbacks,
+) (agent.TurnResult, error) {
 	eng := t.TurnEngineFor(model, store, turnAgent, nil, req.Pricing, nil)
 	return eng.RunTurn(ctx, turnAgent, req, cb)
 }
@@ -197,7 +204,12 @@ func (t *Controller) ExecuteEngineCompact(ctx context.Context, sessionID string,
 	return t.executeEngineCompact(ctx, sessionID, "", model, note)
 }
 
-func (t *Controller) executeEngineCompact(ctx context.Context, sessionID, cwd string, model state.ComposerModel, note string) (session.CompactionRun, *session.ContextEstimate, error) {
+func (t *Controller) executeEngineCompact(
+	ctx context.Context,
+	sessionID, cwd string,
+	model state.ComposerModel,
+	note string,
+) (session.CompactionRun, *session.ContextEstimate, error) {
 	if t == nil || t.EngineRunner == nil {
 		return session.CompactionRun{}, nil, errors.New("plugin engine runner unavailable")
 	}
@@ -302,7 +314,13 @@ func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, fir
 }
 
 // ApplyEngineSessionTitle 清洗外部引擎返回的原始标题，通过 store.SetAutoTitle 原子落盘（严格尊重 TitleEdited）并通知主线程更新侧边栏摘要。
-func (t *Controller) ApplyEngineSessionTitle(ctx context.Context, store *session.Store, view *state.SessionView, sid, rawTitle string, updateAndNotify func(func())) (session.Summary, bool, error) {
+func (t *Controller) ApplyEngineSessionTitle(
+	ctx context.Context,
+	store *session.Store,
+	view *state.SessionView,
+	sid, rawTitle string,
+	updateAndNotify func(func()),
+) (session.Summary, bool, error) {
 	sid, cleaned := strings.TrimSpace(sid), turnengine.CleanSessionTitle(rawTitle)
 	if store == nil || sid == "" || cleaned == "" {
 		return session.Summary{}, false, nil

@@ -148,7 +148,12 @@ func renderReferenceFilesRow(files []ReferenceFile, onOpenFile func(string)) {
 				}
 			})
 			chip.Children(func() {
-				ui.Icon(icons.File).Style(s.Width(refChipIconSize), s.Height(refChipIconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
+				ui.Icon(icons.File).Style(
+					s.Width(refChipIconSize),
+					s.Height(refChipIconSize),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					s.NoShrink(true),
+				)
 				ui.Text(f.Name).Style(
 					s.FontSize(theme.FontCaption),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -250,8 +255,19 @@ func BuildPlansSection(m locales.Messages, _ *State, host Host) SectionSnapshot 
 				).Label(lbl).Tooltip(pl.FilePath)
 				btn.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Icon(icons.FileText).Style(s.Width(refChipIconSize), s.Height(refChipIconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-						ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Icon(icons.FileText).Style(
+							s.Width(refChipIconSize),
+							s.Height(refChipIconSize),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+							s.NoShrink(true),
+						)
+						ui.Text(lbl).Style(
+							s.FontSize(theme.FontCaption),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.SingleLine(true),
+							s.Grow(1),
+							s.MinWidth(0),
+						)
 					})
 				})
 				btn.OnClick(func() {

@@ -225,7 +225,8 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 	case "tool_output_delta":
 		if chunk := cmp.Or(ev.ToolOutput, ev.Text); chunk != "" {
 			tc.liveOutput.WriteString(chunk)
-			return combinePostFns(engineSubagentPostFn(acc.rt, acc.sessionID, acc.turnID, ev.Kind, id, tc.name, ev.ToolInput, chunk, false), func() { callIf2(acc.cb.OnToolOutputDelta, id, chunk) })
+			subPost := engineSubagentPostFn(acc.rt, acc.sessionID, acc.turnID, ev.Kind, id, tc.name, ev.ToolInput, chunk, false)
+			return combinePostFns(subPost, func() { callIf2(acc.cb.OnToolOutputDelta, id, chunk) })
 		}
 	default: // "tool_done"
 		out := cmp.Or(ev.ToolOutput, tc.liveOutput.String())
@@ -322,7 +323,10 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	}
 	if lastEst != nil && acc.store != nil && acc.sessionID != "" {
 		// 上下文估算落盘为辅助遥测，失败不覆盖本轮主结果。
-		_ = acc.store.UpdateContext(context.WithoutCancel(ctx), acc.sessionID, func(cur *session.ContextRecord) { cp := *lastEst; cur.Estimate = &cp })
+		_ = acc.store.UpdateContext(context.WithoutCancel(ctx), acc.sessionID, func(cur *session.ContextRecord) {
+			cp := *lastEst
+			cur.Estimate = &cp
+		})
 	}
 	// 外部引擎仅在轮末按真实 Usage 记账一次，严禁使用 lastEstimate 伪造 InputTokens。
 	if acc.kernel != nil && usage != nil && acc.sessionID != "" {

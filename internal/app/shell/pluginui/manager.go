@@ -89,7 +89,10 @@ func NewManager(cfg ManagerConfig) *Manager {
 }
 
 // BindProtocol 注册 plume-plugin-ui 自定义协议并将当前管理器绑定为活跃桥接接收者。
-func (m *Manager) BindProtocol() { RegisterProtocol(); SetBridgeReceiver(m) }
+func (m *Manager) BindProtocol() {
+	RegisterProtocol()
+	SetBridgeReceiver(m)
+}
 
 // HasRuntime 报告管理器是否已注入外部插件运行时门面。
 func (m *Manager) HasRuntime() bool { return m != nil && m.cfg.Runtime != nil }

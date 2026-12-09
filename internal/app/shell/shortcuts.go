@@ -72,14 +72,30 @@ func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW fl
 			btn := ui.ButtonBase().Key("chat-ws-top-btn").Style(
 				s.Height(24), s.Padding(0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
 				theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))), s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+					return s.Of(
+						s.Radius(cur.RBtn),
+						s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))),
+						s.Hover(s.Background(cur.CardHover)),
+						s.Pressed(s.Background(cur.Elevated)),
+						theme.HoverAttr(cur.Animating),
+					)
 				}),
 			).Label("临时工作区").OnClick(func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) })
 			theme.AttachTooltip(btn, "临时工作区："+chatCWD+" · 点击查看文件", theme.TooltipBottom)
 			btn.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Icon(icons.FolderOpen).Style(s.Width(12.5), s.Height(12.5), s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true))
-					ui.Text("临时工作区").Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
+					ui.Icon(icons.FolderOpen).Style(
+						s.Width(12.5),
+						s.Height(12.5),
+						s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })),
+						s.NoShrink(true),
+					)
+					ui.Text("临时工作区").Style(
+						s.FontSize(11.5),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.SingleLine(true),
+					)
 				})
 			})
 		}
@@ -373,7 +389,15 @@ func (b *externalCommandMentionBridge) DollarCommands(_ locales.Messages) []comm
 func (b *externalCommandMentionBridge) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
 	for _, e := range b.listCommands() {
 		item := e
-		out = append(out, stateplugins.PluginCmdKEntry{ID: "ext-cmd:" + item.PluginID + ":" + item.FullName(), Group: item.PluginID, Title: cmp.Or(item.Title, item.FullName()), Subtitle: cmp.Or(item.Description, item.Usage, item.PluginID), Keywords: []string{item.Name, item.FullName(), item.PluginID}, Icon: icons.Terminal, Run: func() { b.executeExternalCommand(sessionID, item.FullName(), "") }})
+		out = append(out, stateplugins.PluginCmdKEntry{
+			ID:       "ext-cmd:" + item.PluginID + ":" + item.FullName(),
+			Group:    item.PluginID,
+			Title:    cmp.Or(item.Title, item.FullName()),
+			Subtitle: cmp.Or(item.Description, item.Usage, item.PluginID),
+			Keywords: []string{item.Name, item.FullName(), item.PluginID},
+			Icon:     icons.Terminal,
+			Run:      func() { b.executeExternalCommand(sessionID, item.FullName(), "") },
+		})
 	}
 	return out
 }

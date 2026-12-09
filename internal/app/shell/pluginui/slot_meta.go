@@ -107,7 +107,10 @@ func (m *Manager) SetOcclusionState(mainModalOpen, settingsModalOpen, secondaryA
 			next.secondaryAboveSettings == secondaryAboveSettings && next.modalOccluded == anyOpen {
 			return false
 		}
-		next.mainModalOpen, next.settingsModalOpen, next.secondaryAboveSettings, next.modalOccluded = mainModalOpen, settingsModalOpen, secondaryAboveSettings, anyOpen
+		next.mainModalOpen = mainModalOpen
+		next.settingsModalOpen = settingsModalOpen
+		next.secondaryAboveSettings = secondaryAboveSettings
+		next.modalOccluded = anyOpen
 		changed = true
 		return true
 	})

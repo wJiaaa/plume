@@ -260,9 +260,23 @@ func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
 			ui.Box().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Icon(icons.Sparkles).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 			})
-			ui.Text(row.title).Style(s.FontSize(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Text(row.title).Style(
+				s.FontSize(14),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.SingleLine(true),
+				s.Ellipsis("…"),
+				s.Grow(1),
+				s.MinWidth(0),
+			)
 			if h := strings.TrimSpace(row.hint); h != "" {
-				ui.Text(h).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(130), s.Shrink(1))
+				ui.Text(h).Style(
+					s.FontSize(12),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					s.SingleLine(true),
+					s.Ellipsis("…"),
+					s.MaxWidth(130),
+					s.Shrink(1),
+				)
 			}
 			ui.Show(isSelected, func() {
 				ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))

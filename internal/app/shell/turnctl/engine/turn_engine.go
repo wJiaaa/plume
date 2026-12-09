@@ -296,7 +296,13 @@ type RuntimeBackend interface {
 	RunEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
 	SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (bool, string, error)
 	CancelEngineTurn(pluginID, turnID, sessionID, reason string) error
-	BindTurnMCPBridge(sessionID, turnID, pluginID string, instanceGen uint64, isTopLevel, readOnly, planMode bool, nativeTools []string, tc *agent.ToolContext) (pluginapi.EngineMCPServer, bool, error)
+	BindTurnMCPBridge(
+		sessionID, turnID, pluginID string,
+		instanceGen uint64,
+		isTopLevel, readOnly, planMode bool,
+		nativeTools []string,
+		tc *agent.ToolContext,
+	) (pluginapi.EngineMCPServer, bool, error)
 	UnbindTurnMCPBridge(sessionID, turnID string)
 	DeleteSessionMCPBridge(sessionID string)
 	ClearPluginSessionStore(ctx context.Context, sessionID string) error

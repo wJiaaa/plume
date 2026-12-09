@@ -263,7 +263,12 @@ func (t *ImageFlightTrack) GalleryChromeState(now time.Time) (alpha, offsetY flo
 func LerpFlightRect(a, b ImageFlightRect, k float32) ImageFlightRect {
 	k = clamp01(k)
 	return ImageFlightRect{
-		Rect:   ui.Rect{X: a.Rect.X + (b.Rect.X-a.Rect.X)*k, Y: a.Rect.Y + (b.Rect.Y-a.Rect.Y)*k, W: max(float32(0), a.Rect.W+(b.Rect.W-a.Rect.W)*k), H: max(float32(0), a.Rect.H+(b.Rect.H-a.Rect.H)*k)},
+		Rect: ui.Rect{
+			X: a.Rect.X + (b.Rect.X-a.Rect.X)*k,
+			Y: a.Rect.Y + (b.Rect.Y-a.Rect.Y)*k,
+			W: max(float32(0), a.Rect.W+(b.Rect.W-a.Rect.W)*k),
+			H: max(float32(0), a.Rect.H+(b.Rect.H-a.Rect.H)*k),
+		},
 		Radius: max(float32(0), a.Radius+(b.Radius-a.Radius)*k),
 	}
 }

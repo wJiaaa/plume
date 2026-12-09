@@ -257,7 +257,14 @@ func (a *view) cachedApprovedPlansForEnv(sv *state.SessionView) []statewf.Approv
 	return out
 }
 
-func (a *view) environmentHostFor(m locales.Messages, sessionID string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envview.Host {
+func (a *view) environmentHostFor(
+	m locales.Messages,
+	sessionID string,
+	sv *state.SessionView,
+	envState *envview.State,
+	envRt *envreg.RuntimeState,
+	includeDetails bool,
+) envview.Host {
 	if envState == nil {
 		envState = &a.Overlays.EnvCard
 	}
@@ -378,7 +385,14 @@ func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView,
 		st = &cached
 	}
 	if st != nil {
-		h = kit.FnvMixBool(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(kit.FnvMixBool(kit.FnvMixBool(h, true), st.IsRepo), st.Branch), st.ErrReason), uint64(len(st.Changes))), uint64(st.Ahead)), uint64(st.Behind)), st.Upstream != "")
+		h = kit.FnvMixBool(h, true)
+		h = kit.FnvMixBool(h, st.IsRepo)
+		h = kit.FnvMixString(h, st.Branch)
+		h = kit.FnvMixString(h, st.ErrReason)
+		h = kit.FnvMixUint64(h, uint64(len(st.Changes)))
+		h = kit.FnvMixUint64(h, uint64(st.Ahead))
+		h = kit.FnvMixUint64(h, uint64(st.Behind))
+		h = kit.FnvMixBool(h, st.Upstream != "")
 	} else {
 		h = kit.FnvMixBool(h, false)
 	}

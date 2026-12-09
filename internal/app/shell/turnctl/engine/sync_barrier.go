@@ -107,7 +107,10 @@ func (b *SessionSyncBarrier) ForgetSessionOnUI(sessionID string) {
 	if b.deps.App != nil && b.deps.App.AgentRuntime.Workflow.WorkspaceDirty != nil {
 		b.deps.App.AgentRuntime.Workflow.WorkspaceDirty.ForgetSession(sid)
 	}
-	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) { m.ForgetSession(sid); delete(b.ackedSessions, sid) })
+	b.withDirtyMirror(func(m *statewf.WorkspaceDirtyTracker) {
+		m.ForgetSession(sid)
+		delete(b.ackedSessions, sid)
+	})
 }
 
 // OnSessionDeleted 在会话删除时清理全部插件 session_store（并推送 state.sync）、清除消费水位并销毁会话 MCP 桥。
@@ -125,7 +128,10 @@ func (b *SessionSyncBarrier) OnSessionDeleted(ctx context.Context, sessionID str
 		delete(b.ackedSessions, sid)
 	})
 	if hadAck || b.runtime() == nil || !b.runtime().HasDispatch() {
-		b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool { t.ForgetSession(sid); return false })
+		b.syncAppDirty(func(t *statewf.WorkspaceDirtyTracker) bool {
+			t.ForgetSession(sid)
+			return false
+		})
 	}
 	runner := b.runner()
 	if runner == nil {

@@ -38,8 +38,14 @@ type PersonalizationPrefs = prefs.PersonalizationPrefs
 type RailNavSlot = stateplugins.RailNavSlot
 type RailNavPlacement = stateplugins.RailNavPlacement
 
-const RailNavSlotTopBar, RailNavSlotShortcutList = stateplugins.RailNavSlotTopBar, stateplugins.RailNavSlotShortcutList
-const RailNavPlacementAny, RailNavPlacementTopBar, RailNavPlacementShortcutList = stateplugins.RailNavPlacementAny, stateplugins.RailNavPlacementTopBar, stateplugins.RailNavPlacementShortcutList
+const (
+	RailNavSlotTopBar       = stateplugins.RailNavSlotTopBar
+	RailNavSlotShortcutList = stateplugins.RailNavSlotShortcutList
+
+	RailNavPlacementAny          = stateplugins.RailNavPlacementAny
+	RailNavPlacementTopBar       = stateplugins.RailNavPlacementTopBar
+	RailNavPlacementShortcutList = stateplugins.RailNavPlacementShortcutList
+)
 
 var NormalizedRailNavPlacement, EffectiveRailNavDefaultSlot = stateplugins.NormalizedRailNavPlacement, stateplugins.EffectiveRailNavDefaultSlot
 

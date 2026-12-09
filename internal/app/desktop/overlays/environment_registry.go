@@ -313,7 +313,13 @@ func (a *view) buildEnvironmentToggleWithState(sessionID, keyPrefix string, focu
 	ordered := reg.Providers()
 	snaps := make([]envview.SectionSnapshot, 0, len(ordered)+len(extra))
 	for _, prov := range ordered {
-		snaps = append(snaps, envview.SectionSnapshot{ID: prov.ID(), Place: prov.Place(), Order: prov.Order(), Label: prov.Title(ctx), Attention: strings.TrimSpace(prov.Attention(ctx))})
+		snaps = append(snaps, envview.SectionSnapshot{
+			ID:        prov.ID(),
+			Place:     prov.Place(),
+			Order:     prov.Order(),
+			Label:     prov.Title(ctx),
+			Attention: strings.TrimSpace(prov.Attention(ctx)),
+		})
 	}
 	envview.BuildToggleScoped(m, envState, host, mergeEnvironmentSections(snaps, extra), keyPrefix, focused)
 }

@@ -79,12 +79,12 @@ func (a *view) buildNotifyMenu() {
 					})
 				})
 				ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
-					lookup := func() (NotificationEntry, bool) {
+					lookup := func() NotificationEntry {
 						snap := snapMemo.Get()
 						if idx, ok := snap.byKey[rowKey]; ok && idx < len(snap.entries) {
-							return snap.entries[idx], true
+							return snap.entries[idx]
 						}
-						return NotificationEntry{}, false
+						return NotificationEntry{}
 					}
 					row := ui.ButtonBase().Key(rowKey).Style(
 						s.Width(s.Fill), s.Padding(8, 8), s.Cursor(s.CursorPointer),
@@ -92,18 +92,21 @@ func (a *view) buildNotifyMenu() {
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 							return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 						}),
-					).Role(ui.RoleMenuItem).Label(func() string { e, _ := lookup(); return e.Title + " · " + e.Status })
+					).Role(ui.RoleMenuItem).Label(func() string {
+						e := lookup()
+						return e.Title + " · " + e.Status
+					})
 					row.Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 							ui.Box().Style(
 								s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true),
-								s.Background(func() s.Color { e, _ := lookup(); return e.Color }),
+								s.Background(func() s.Color { return lookup().Color }),
 							)
 							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-								ui.Text(func() string { e, _ := lookup(); return e.Title }).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true))
-								ui.Text(func() string { e, _ := lookup(); return e.Status }).Style(
+								ui.Text(func() string { return lookup().Title }).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true))
+								ui.Text(func() string { return lookup().Status }).Style(
 									s.FontSize(11.5), s.SingleLine(true),
-									s.TextColor(func() s.Color { e, _ := lookup(); return e.Color }),
+									s.TextColor(func() s.Color { return lookup().Color }),
 								)
 							})
 							ui.Icon(icons.ArrowUpRight).Style(s.Width(13), s.Height(13), s.TextColor(inkFaintCol), s.NoShrink(true))

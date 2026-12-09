@@ -242,12 +242,15 @@ func (a *app) wirePanelHosts() {
 		Files: &a.panels.files, Git: &a.panels.git, Plan: &a.panels.plan, Preview: &a.panels.preview, Terminal: &a.panels.terminal,
 		ClosePanelWindow: closePanelWin, PopoutPanelTab: func(id int) { deskwin.PopoutPanelTab(s, &a.desktop.windows, id) },
 		SessionTitleByID: a.sessions.SessionTitleByID, StopSession: a.turns.StopSession, SyncCurrentSessionPanelPersistence: syncPanelPersist,
-		OpenBrowserOmnibox:      func(sid, cwd, raw string) { shellbuiltin.OpenBrowserOmnibox(s, sid, cwd, raw) },
-		OpenURL:                 a.openURL,
-		OpenFilePreview:         openPreview,
-		OpenPlanPanel:           a.openPlanPanel,
-		OpenImagesLightbox:      func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
-		OpenPluginMarket:        func() { s.OpenPluginMarket(); s.Signals.Notify(kit.DomainLayout, kit.DomainSidebar) },
+		OpenBrowserOmnibox: func(sid, cwd, raw string) { shellbuiltin.OpenBrowserOmnibox(s, sid, cwd, raw) },
+		OpenURL:            a.openURL,
+		OpenFilePreview:    openPreview,
+		OpenPlanPanel:      a.openPlanPanel,
+		OpenImagesLightbox: func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
+		OpenPluginMarket: func() {
+			s.OpenPluginMarket()
+			s.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		},
 		OpenRailPage:            func(pageID string) { shellbuiltin.OpenRailPage(s, pageID) },
 		CollectStartPanePlugins: bind3R(s, shellbuiltin.CollectStartPanePlugins),
 		OpenPullRequest:         func(prKey string) { shellbuiltin.OpenPullRequest(s, prKey) },
@@ -323,7 +326,9 @@ func (a *app) wireSidebarHosts() {
 		UnreadNotificationCount:       func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
 		UpdateProgressRatio:           bind0R(s, deskupdater.UpdateProgressRatio),
 	}
-	a.sessions.SidebarProj, a.sessions.SidebarSess, a.turns.SidebarSess = &a.sidebar.projects, &a.sidebar.sessions, &a.sidebar.sessions
+	a.sessions.SidebarProj = &a.sidebar.projects
+	a.sessions.SidebarSess = &a.sidebar.sessions
+	a.turns.SidebarSess = &a.sidebar.sessions
 	a.wireSessionSyncBarrier()
 }
 

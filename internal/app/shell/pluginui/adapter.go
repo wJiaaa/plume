@@ -131,7 +131,10 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
 	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
 	initialOK, firstRun := false, true
-	ui.DynamicOn(func() bool { _ = ver.Get(); return !desc.Popout && mgr.IsOccludedFor(desc.Slot) }, func(occluded bool) {
+	ui.DynamicOn(func() bool {
+		_ = ver.Get()
+		return !desc.Popout && mgr.IsOccludedFor(desc.Slot)
+	}, func(occluded bool) {
 		ok := a.renderHTMLSurfaceBranch(r, mgr, desc, title, width, heightAttr, occluded, fallback)
 		if firstRun {
 			firstRun, initialOK = false, ok
@@ -151,7 +154,12 @@ func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
 				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
 			}),
 		).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(theme.Lerp(0.75, 0.85, cur.DarkMix)) })))
+			ui.Text(title).Style(
+				s.FontSize(theme.FontCaption),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					return cur.InkMuted.Alpha(theme.Lerp(0.75, 0.85, cur.DarkMix))
+				})),
+			)
 		})
 		return true
 	}
@@ -197,8 +205,14 @@ func (a *ExternalUIAdapter) RailPages(_ locales.Messages) (out []stateplugins.Ra
 	for _, e := range entries {
 		t := firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID)
 		out = append(out, stateplugins.RailPageSpec{
-			ID: externalSlotKey(e.PluginID, e.Slot.ID), Title: t, Tooltip: t, Icon: resolveSlotIcon(e.Slot.Icon),
-			BadgeCount: e.BadgeCount, Order: e.Slot.Order, NavPlacement: stateplugins.RailNavPlacement(e.Slot.NavPlacement), DefaultNavSlot: stateplugins.RailNavSlot(e.Slot.DefaultNavSlot),
+			ID:             externalSlotKey(e.PluginID, e.Slot.ID),
+			Title:          t,
+			Tooltip:        t,
+			Icon:           resolveSlotIcon(e.Slot.Icon),
+			BadgeCount:     e.BadgeCount,
+			Order:          e.Slot.Order,
+			NavPlacement:   stateplugins.RailNavPlacement(e.Slot.NavPlacement),
+			DefaultNavSlot: stateplugins.RailNavSlot(e.Slot.DefaultNavSlot),
 		})
 	}
 	return out
@@ -262,7 +276,13 @@ func (a *ExternalUIAdapter) PanelConsumesEscape(tabID int, kind string) bool {
 
 func (a *ExternalUIAdapter) mountPane(key string, desc SurfaceDescriptor, w, h float32) {
 	r := theme.Reader()
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell }))).Children(func() {
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill),
+		s.Grow(1),
+		s.MinHeight(0),
+		s.Overflow(s.Clip),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+	).Children(func() {
 		a.BuildHTMLSurface(desc, w, h)
 	})
 }

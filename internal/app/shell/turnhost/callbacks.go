@@ -107,7 +107,10 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	}
 	cb.OnStepSaved = func(_ int, replySeq int) {
 		if replySeq >= 0 {
-			d.UpdateAndNotify(func() { (*d.CurReply).Seq = replySeq; notifyDomains(d.App, kit.DomainChat) })
+			d.UpdateAndNotify(func() {
+				(*d.CurReply).Seq = replySeq
+				notifyDomains(d.App, kit.DomainChat)
+			})
 		}
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
@@ -316,9 +319,19 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if call.Name != "" {
 		target.Name = call.Name
 	}
-	target.Pending, target.Done, target.FinishedAt = false, true, time.Now()
-	target.Summary, target.Result, target.IsError, target.Status, target.DurationMs = tr.Summary, tr.Result, tr.IsError, tr.Status, tr.DurationMs
-	target.DiffPath, target.DiffOld, target.DiffNew, target.Changes, target.Details = tr.DiffPath, tr.DiffOld, tr.DiffNew, tr.Changes, tr.Details
+	target.Pending = false
+	target.Done = true
+	target.FinishedAt = time.Now()
+	target.Summary = tr.Summary
+	target.Result = tr.Result
+	target.IsError = tr.IsError
+	target.Status = tr.Status
+	target.DurationMs = tr.DurationMs
+	target.DiffPath = tr.DiffPath
+	target.DiffOld = tr.DiffOld
+	target.DiffNew = tr.DiffNew
+	target.Changes = tr.Changes
+	target.Details = tr.Details
 	if tr.Changes != nil {
 		d.App.AgentRuntime.Workflow.EnsureInit()
 		d.App.AgentRuntime.Workflow.Delivery.Bump()
@@ -333,7 +346,9 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if len(tr.Images) > 0 && owner != nil {
 		owner.ToolImages = append(owner.ToolImages, tr.Images...)
 	}
-	d.View.LastToolName, d.View.LastToolSummary, d.View.LastToolFinishedAt = call.Name, chattools.SummarizeToolInput(call.Name, call.Input), target.FinishedAt
+	d.View.LastToolName = call.Name
+	d.View.LastToolSummary = chattools.SummarizeToolInput(call.Name, call.Input)
+	d.View.LastToolFinishedAt = target.FinishedAt
 	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
 	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0)) {
 		touchedPath := tr.DiffPath

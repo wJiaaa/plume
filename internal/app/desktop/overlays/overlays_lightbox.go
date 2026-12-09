@@ -187,7 +187,7 @@ func (a *view) buildLightboxOpenModal(
 	}
 	ui.OnCleanup(func() { cancelTimer(&ctrl.cancelCopied) })
 	if ctrl.copiedSig.Peek() {
-		ctrl.cancelCopied = c.After(lb0.CopiedUntil.Sub(c.Now()), func() { ctrl.cancelCopied = nil; ctrl.copiedSig.Set(false) })
+		ctrl.scheduleCopiedReset(lb0.CopiedUntil.Sub(c.Now()))
 	}
 	ui.Watch(curLB, func(next, prev *state.ImageLightboxState) {
 		if next != nil && next != prev && len(next.Images) > 0 {

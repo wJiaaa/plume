@@ -328,19 +328,20 @@ func (st *lightboxMotionState) syncFromApp(
 		}
 		cur := lb.Images[lb.Index]
 		if !st.wasOpen || st.openedPtr != lb {
-			st.wasOpen, st.openedPtr, st.originIdx = true, lb, lb.Index
+			st.wasOpen = true
+			st.openedPtr = lb
+			st.setOrigin(lb.Index, cur)
 			st.lastRest = ui.Rect{}
-			st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
-			st.sourcePath = cur.Path
 			st.slide.Reset()
 			st.track.StartOpen(now, st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackEnterDuration, reduced)
 		} else if lb.Index != st.originIdx {
-			st.originIdx = lb.Index
-			st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
-			st.sourcePath = cur.Path
+			st.setOrigin(lb.Index, cur)
 			st.track.Settle()
 		}
-		st.lastImage, st.lastScale, st.lastOffX, st.lastOffY = cur, lb.Scale, lb.OffsetX, lb.OffsetY
+		st.lastImage = cur
+		st.lastScale = lb.Scale
+		st.lastOffX = lb.OffsetX
+		st.lastOffY = lb.OffsetY
 		if src, _ := resolve(cur); src != nil {
 			st.lastSource = src
 		}
@@ -389,11 +390,17 @@ func (st *lightboxMotionState) startSlideStep(
 	st.slide.Start(now, delta, max(partingRect.W, ws.Width*0.5)+anim.LightboxSlideGap, partingSrc, partingRect, rCard, reduced)
 	lb.Index = (lb.Index + delta + len(lb.Images)) % len(lb.Images)
 	cur := lb.Images[lb.Index]
-	st.originIdx, st.origin, st.sourcePath = lb.Index, anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}, cur.Path
+	st.setOrigin(lb.Index, cur)
 	st.track.Settle()
 	st.lastImage = cur
 	if src, _ := resolve(cur); src != nil {
 		st.lastSource = src
 	}
 	st.syncOwnedSource(c, true)
+}
+
+func (st *lightboxMotionState) setOrigin(idx int, cur state.LightboxImage) {
+	st.originIdx = idx
+	st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
+	st.sourcePath = cur.Path
 }

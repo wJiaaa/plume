@@ -205,7 +205,14 @@ func isSkillTokenRightBoundary(r rune) bool {
 
 // MatchComposerCommandTokens 扫描段落内的已注册行首 /命令与 $技能高亮区间（按 UTF-8 字节偏移）。
 // 代码块直接跳过；行内代码 span 的跳过由 richinput.ApplyTokenSpans 统一负责。
-func MatchComposerCommandTokens(m locales.Messages, cmds []commands.DiskCommand, skillNames []string, paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
+func MatchComposerCommandTokens(
+	m locales.Messages,
+	cmds []commands.DiskCommand,
+	skillNames []string,
+	paraIndex int,
+	style richtext.ParagraphStyle,
+	text string,
+) []richinput.TokenSpan {
 	if style.CodeBlock || text == "" {
 		return nil
 	}

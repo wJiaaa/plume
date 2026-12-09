@@ -35,7 +35,15 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 	t.startTurnCore(view, text, images, isContinue, model, nil, fileRefs...)
 }
 
-func (t *Controller) startTurnCore(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, deliveryMeta *session.RecordDeliveryMeta, fileRefs ...llm.FileAttachment) {
+func (t *Controller) startTurnCore(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	isContinue bool,
+	model state.ComposerModel,
+	deliveryMeta *session.RecordDeliveryMeta,
+	fileRefs ...llm.FileAttachment,
+) {
 	a := t.App
 	if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Lock.IsUndoing() {
 		reason := "正在退回文件变更，请稍候完成后再试"
@@ -238,7 +246,15 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 		if isSubsessionSnap {
 			promptParentID = parentIDSnap
 		}
-		effPerm, projTightened, promptCfg, retrySrc := ResolveTurnProjectConfigWithTightened(rt, sessionID, promptParentID, scopeSnap.CWD, modelSnap.Name, globalProjectSnap, basePermSnap)
+		effPerm, projTightened, promptCfg, retrySrc := ResolveTurnProjectConfigWithTightened(
+			rt,
+			sessionID,
+			promptParentID,
+			scopeSnap.CWD,
+			modelSnap.Name,
+			globalProjectSnap,
+			basePermSnap,
+		)
 		if effPerm == "" {
 			effPerm = defaultPermSnap
 		}

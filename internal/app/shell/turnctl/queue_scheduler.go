@@ -207,11 +207,29 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 }
 
 // SendMessageToViewWithDelivery 按指定投递语义与排队模式向会话发送人类消息。
-func (t *Controller) SendMessageToViewWithDelivery(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool) {
+func (t *Controller) SendMessageToViewWithDelivery(
+	view *state.SessionView,
+	allowCreateDraft bool,
+	rawText string,
+	atts []state.PendingAttachment,
+	quotes []state.DraftQuote,
+	deliver commands.Delivery,
+	later bool,
+) {
 	t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true, nil)
 }
 
-func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool, isHuman bool, deliveryMeta *session.RecordDeliveryMeta) {
+func (t *Controller) sendMessageToViewWithDeliveryCore(
+	view *state.SessionView,
+	allowCreateDraft bool,
+	rawText string,
+	atts []state.PendingAttachment,
+	quotes []state.DraftQuote,
+	deliver commands.Delivery,
+	later bool,
+	isHuman bool,
+	deliveryMeta *session.RecordDeliveryMeta,
+) {
 	a := t.App
 	outText, images := deskmedia.ComposeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {

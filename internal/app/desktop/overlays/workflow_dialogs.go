@@ -259,7 +259,11 @@ func (a *view) buildRevertConfirmDialog() {
 		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
 		Title: ui.Untrack(locales.RevertConfirmTitle), Detail: ui.Untrack(locales.RevertConfirmDetail),
 		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: ui.Untrack(locales.RevertConfirmButton), ConfirmTone: kit.DialogToneDanger,
-		OnCancel: func() { a.Overlays.RevertConfirm = nil; a.ClearConfirmTarget(); a.Signals.Notify(kit.DomainOverlays) },
+		OnCancel: func() {
+			a.Overlays.RevertConfirm = nil
+			a.ClearConfirmTarget()
+			a.Signals.Notify(kit.DomainOverlays)
+		},
 		OnConfirm: func() {
 			a.ClearConfirmTarget()
 			a.Signals.Notify(kit.DomainOverlays)
@@ -279,7 +283,11 @@ func (a *view) buildRetryConfirmDialog() {
 		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
 		Title: ui.Untrack(locales.RetryConfirmTitle), Detail: ui.Untrack(locales.RetryConfirmDetail),
 		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: ui.Untrack(locales.RetryConfirmButton), ConfirmTone: kit.DialogToneDanger,
-		OnCancel: func() { a.Overlays.RetryConfirm = false; a.ClearConfirmTarget(); a.Signals.Notify(kit.DomainOverlays) },
+		OnCancel: func() {
+			a.Overlays.RetryConfirm = false
+			a.ClearConfirmTarget()
+			a.Signals.Notify(kit.DomainOverlays)
+		},
 		OnConfirm: func() {
 			targetSID := a.Overlays.TargetSessionID
 			a.Overlays.RetryConfirm = false

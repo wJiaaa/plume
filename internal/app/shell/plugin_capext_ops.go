@@ -91,7 +91,10 @@ func (h *capextHost) ui(ctx context.Context, fn func() error) (err error) {
 	return err
 }
 func (h *capextHost) runUI(ctx context.Context, fn func()) error {
-	return h.ui(ctx, func() error { fn(); return nil })
+	return h.ui(ctx, func() error {
+		fn()
+		return nil
+	})
 }
 func formatOptionalUTC(t time.Time) string {
 	if t.IsZero() {
@@ -140,13 +143,32 @@ func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupSchedule
 		if err != nil {
 			return capext.WakeupInfo{}, err
 		}
-		return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), CronExpr: e.CronExpr, Recurring: e.Recurring, Prompt: e.Prompt, Reason: e.Reason, NextAt: formatOptionalUTC(e.NextAt), ExpiresAt: formatOptionalUTC(e.ExpiresAt)}, nil
+		return capext.WakeupInfo{
+			ID:        e.ID,
+			SessionID: e.SessionID,
+			Kind:      string(e.Kind),
+			CronExpr:  e.CronExpr,
+			Recurring: e.Recurring,
+			Prompt:    e.Prompt,
+			Reason:    e.Reason,
+			NextAt:    formatOptionalUTC(e.NextAt),
+			ExpiresAt: formatOptionalUTC(e.ExpiresAt),
+		}, nil
 	}
 	e, clamped, err := h.rt.Wakeups.ScheduleWakeup(req.SessionID, req.CallID, req.DelaySeconds, req.Prompt, reason)
 	if err != nil {
 		return capext.WakeupInfo{}, err
 	}
-	return capext.WakeupInfo{ID: e.ID, SessionID: e.SessionID, Kind: string(e.Kind), Prompt: e.Prompt, Reason: e.Reason, NextAt: formatOptionalUTC(e.NextAt), ExpiresAt: formatOptionalUTC(e.ExpiresAt), Clamped: clamped}, nil
+	return capext.WakeupInfo{
+		ID:        e.ID,
+		SessionID: e.SessionID,
+		Kind:      string(e.Kind),
+		Prompt:    e.Prompt,
+		Reason:    e.Reason,
+		NextAt:    formatOptionalUTC(e.NextAt),
+		ExpiresAt: formatOptionalUTC(e.ExpiresAt),
+		Clamped:   clamped,
+	}, nil
 }
 func (h *capextHost) CancelWakeup(_ context.Context, sid, wid string) error {
 	if h.rt.Wakeups == nil {
@@ -158,13 +180,19 @@ func (h *capextHost) CancelWakeup(_ context.Context, sid, wid string) error {
 	return nil
 }
 func (h *capextHost) SteerSession(ctx context.Context, sid, text string) error {
-	return h.ui(ctx, func() error { _, err := h.app.sendToSessionOnUI(sid, text, commands.DeliverySteer); return err })
+	return h.ui(ctx, func() error {
+		_, err := h.app.sendToSessionOnUI(sid, text, commands.DeliverySteer)
+		return err
+	})
 }
 func (h *capextHost) DraftSession(ctx context.Context, sid, text string) error {
 	return h.runUI(ctx, func() { h.app.applyComposerDraft(sid, text, false, nil) })
 }
 func (h *capextHost) SendSession(ctx context.Context, sid, text string) (turnID string, err error) {
-	return turnID, h.ui(ctx, func() error { turnID, err = h.app.sendToSessionOnUI(sid, text, commands.DeliveryFollowUp); return err })
+	return turnID, h.ui(ctx, func() error {
+		turnID, err = h.app.sendToSessionOnUI(sid, text, commands.DeliveryFollowUp)
+		return err
+	})
 }
 func (h *capextHost) StopSession(ctx context.Context, sid string) error {
 	return h.runUI(ctx, func() { h.app.turns.StopSession(sid) })
@@ -187,7 +215,11 @@ func (h *capextHost) LaunchSession(ctx context.Context, params json.RawMessage) 
 	if len(params) > 0 && json.Unmarshal(params, &in) != nil {
 		return nil, errors.New("invalid launch session params")
 	}
-	in.Title, in.TitleEdited, in.Steward, in.AllowReportWithoutToolCall = strings.TrimSpace(in.Title), strings.TrimSpace(in.Title) != "", "", false
+	title := strings.TrimSpace(in.Title)
+	in.Title = title
+	in.TitleEdited = title != ""
+	in.Steward = ""
+	in.AllowReportWithoutToolCall = false
 	sum, err := h.store.CreateWithOptions(ctx, in.CreateOptions)
 	if err != nil {
 		return nil, err
@@ -255,7 +287,16 @@ func (h *capextHost) PendingApproval(ctx context.Context, sid string) (any, erro
 	return out, h.runUI(ctx, func() {
 		for _, pa := range h.app.Overlays.Approvals {
 			if pa != nil && (sid == "" || pa.Req.SessionID == sid) {
-				out = append(out, map[string]any{"id": pa.Req.ID, "callId": pa.Req.CallID, "sessionId": pa.Req.SessionID, "kind": string(pa.Kind), "toolName": pa.Req.ToolName, "title": pa.Req.Title, "summary": pa.Req.Summary, "expiresAt": pa.ExpiresAt.UTC().Format(time.RFC3339)})
+				out = append(out, map[string]any{
+					"id":        pa.Req.ID,
+					"callId":    pa.Req.CallID,
+					"sessionId": pa.Req.SessionID,
+					"kind":      string(pa.Kind),
+					"toolName":  pa.Req.ToolName,
+					"title":     pa.Req.Title,
+					"summary":   pa.Req.Summary,
+					"expiresAt": pa.ExpiresAt.UTC().Format(time.RFC3339),
+				})
 			}
 		}
 	})
@@ -272,7 +313,15 @@ func (h *capextHost) GenerateImage(ctx context.Context, req capext.ModelImageReq
 	client, cfg := (*images.Client)(nil), images.Request{}
 	if err := h.runUI(ctx, func() {
 		if baseURL, apiKey, modelID := setproviders.ResolveImageModelEndpoint(&h.app.App, &h.app.settings.providers, req.Model); baseURL != "" && modelID != "" {
-			client, cfg = images.NewClient(h.app.ProviderHTTPClient), images.Request{BaseURL: baseURL, APIKey: apiKey, ModelID: modelID, Prompt: req.Prompt, Count: 1, AspectRatio: req.Size}
+			client = images.NewClient(h.app.ProviderHTTPClient)
+			cfg = images.Request{
+				BaseURL:     baseURL,
+				APIKey:      apiKey,
+				ModelID:     modelID,
+				Prompt:      req.Prompt,
+				Count:       1,
+				AspectRatio: req.Size,
+			}
 		}
 	}); err != nil || client == nil {
 		return capext.ModelImageResponse{}, cmp.Or(err, errors.New("no image generation model configured"))
@@ -298,8 +347,16 @@ func (s capextStewardOps) PostMessage(ctx context.Context, pid, sid, text, notic
 	turnID, err := s.SendSession(ctx, sid, text)
 	return map[string]any{"posted": err == nil, "sessionId": sid, "pluginId": pid, "turnId": turnID}, err
 }
+
+var stewardApprovalDecisions = map[string]agent.ApprovalDecision{
+	"once":       agent.DecisionAllowOnce,
+	"allow_once": agent.DecisionAllowOnce,
+	"reject":     agent.DecisionDeny,
+	"deny":       agent.DecisionDeny,
+}
+
 func (s capextStewardOps) RespondApproval(ctx context.Context, _, sid, approvalID, decision string) error {
-	dec, ok := map[string]agent.ApprovalDecision{"once": agent.DecisionAllowOnce, "allow_once": agent.DecisionAllowOnce, "reject": agent.DecisionDeny, "deny": agent.DecisionDeny}[strings.ToLower(strings.TrimSpace(decision))]
+	dec, ok := stewardApprovalDecisions[strings.ToLower(strings.TrimSpace(decision))]
 	if !ok {
 		return fmt.Errorf("steward approval only allows allow_once/deny, got %q: %w", decision, os.ErrPermission)
 	}

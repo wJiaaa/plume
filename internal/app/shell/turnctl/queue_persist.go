@@ -130,7 +130,13 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 	return true
 }
 
-func (t *Controller) applyAcceptedEngineCollabDelivery(parentCtx context.Context, view *state.SessionView, run turnengine.ActiveRun, text string, meta *session.RecordDeliveryMeta) {
+func (t *Controller) applyAcceptedEngineCollabDelivery(
+	parentCtx context.Context,
+	view *state.SessionView,
+	run turnengine.ActiveRun,
+	text string,
+	meta *session.RecordDeliveryMeta,
+) {
 	rt := t.App.RT
 	if run.Acc != nil {
 		if handled, seq, postFn := run.Acc.AcceptMidTurnDelivery(parentCtx, rt.Store, run.SessionID, text, meta); handled {

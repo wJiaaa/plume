@@ -237,11 +237,16 @@ func (s *SettingsModelsState) SyncEditorDraft(p *llm.ProviderConfig) {
 	if s.RowMenuHandles != nil {
 		clear(s.RowMenuHandles)
 	}
-	if p == nil {
-		s.DraftForID, s.DraftName, s.DraftBaseURL, s.DraftAPIKey, s.ShowAPIKey = "", "", "", "", false
-		return
+	s.DraftForID = ""
+	s.DraftName = ""
+	s.DraftBaseURL = ""
+	s.DraftAPIKey = ""
+	s.ShowAPIKey = false
+	if p != nil {
+		s.DraftForID = p.ID
+		s.DraftName = p.Name
+		s.DraftBaseURL = p.BaseURL
 	}
-	s.DraftForID, s.DraftName, s.DraftBaseURL, s.DraftAPIKey, s.ShowAPIKey = p.ID, p.Name, p.BaseURL, "", false
 }
 func (s *SettingsModelsState) EnsureTestElapsedTick() *ui.Signal[uint64] {
 	if s.TestElapsedTick == nil {

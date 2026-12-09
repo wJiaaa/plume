@@ -282,7 +282,11 @@ func (s *SelectionQuoteState) Bump() {
 }
 
 func (s *SelectionQuoteState) Dismiss() {
-	s.Pressing, s.ClickingCard, s.HasAnchor, s.KeyboardPending, s.Dismissed = false, false, false, false, true
+	s.Pressing = false
+	s.ClickingCard = false
+	s.HasAnchor = false
+	s.KeyboardPending = false
+	s.Dismissed = true
 	s.ReadyAt = time.Time{}
 }
 
@@ -351,8 +355,15 @@ func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button == 0 && !s.ClickingCard {
-			s.Pressing, s.Dismissed, s.KeyboardPending, s.HasAnchor = true, false, false, false
-			s.Clicks, s.DownMods, s.DownLocalX, s.DownDocY, s.ReadyAt = ev.Clicks, ev.Mods, ev.X, ev.Y+scrollY, time.Time{}
+			s.Pressing = true
+			s.Dismissed = false
+			s.KeyboardPending = false
+			s.HasAnchor = false
+			s.Clicks = ev.Clicks
+			s.DownMods = ev.Mods
+			s.DownLocalX = ev.X
+			s.DownDocY = ev.Y + scrollY
+			s.ReadyAt = time.Time{}
 			return true
 		}
 	case ui.InputKeyDown:
@@ -370,8 +381,13 @@ func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32
 }
 func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-		s.HasAnchor, s.AnchorLocalX, s.AnchorTopDocY, s.AnchorSpanH = s.PrevSnapshot.HasAnchor, s.PrevSnapshot.AnchorLocalX, s.PrevSnapshot.AnchorTopDocY, s.PrevSnapshot.AnchorSpanH
-		s.ReadyAt, s.Dismissed, s.ClickingCard = s.PrevSnapshot.ReadyAt, s.PrevSnapshot.Dismissed, true
+		s.HasAnchor = s.PrevSnapshot.HasAnchor
+		s.AnchorLocalX = s.PrevSnapshot.AnchorLocalX
+		s.AnchorTopDocY = s.PrevSnapshot.AnchorTopDocY
+		s.AnchorSpanH = s.PrevSnapshot.AnchorSpanH
+		s.ReadyAt = s.PrevSnapshot.ReadyAt
+		s.Dismissed = s.PrevSnapshot.Dismissed
+		s.ClickingCard = true
 	}
 }
 func (a *App) ChatWorkspaceRoot() string {
