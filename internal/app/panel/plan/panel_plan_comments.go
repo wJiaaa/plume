@@ -26,7 +26,6 @@ func (a *view) buildPlanReviewCommentBar(
 	revTick func() uint64,
 	selectedQuote, quoteInput, noteInput *ui.Signal[string],
 	bump func(),
-	_ locales.Messages,
 ) {
 	c := ui.Current()
 	pal := theme.Reader()
@@ -180,7 +179,7 @@ func (a *view) buildPlanReviewCommentBar(
 			).Children(func() {
 				ph := func() string { return msgsFn().PlanAddCommentPlaceholder() }
 				ti := ui.TextInputBase(noteInput).
-					Placeholder(ph()).
+					Placeholder(ph).
 					OnTextKey(func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter && k.Mods == 0 {
 							addComment()

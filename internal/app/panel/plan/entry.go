@@ -1,28 +1,36 @@
-// Package plan 实现右侧隐藏「计划面板」（listed: false），支持多计划切换、文档/源码视图切换与等批态划线评论。
+// Package plan 实现右侧「计划面板」，支持统一计划双栏联动（草案节点详情实时双向编辑、
+// 执行态节点工具调用时间线与子智能体档案、完整结构化完成报告与计划总览）并完整向下兼容
+// 历史只读 Markdown 计划文件浏览与等批态划线评论。
 package plan
 
 import (
-	"log"
-	"os"
+	"path/filepath"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义计划面板所需的最小跨大域回调契约。
+// 所有统一计划右侧详情联动回调均为可选字段（nil 安全），确保调用方无需同步改造即可平滑接入。
 type Host struct {
 	ConfigureDocumentMarkdownOptions   func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	NotifyPopoutWindows                func()
 	PlumeEditorTheme                   func(p theme.Palette, bg s.Color) *editor.Theme
 	ReplyMarkdownTheme                 func(p theme.Palette) *markdown.Theme
 	SyncCurrentSessionPanelPersistence func()
+
+	// 统一计划右侧详情联动可选回调（nil 时对应交互优雅降级或隐藏）。
+	OnOpenFile     func(path string)   // 点击目标文件或改动文件时打开/预览该文件
+	OnRetryStep    func(stepID string) // 失败节点内联 Retry 回调
+	OnSkipStep     func(stepID string) // 失败节点内联 Skip 回调
+	OnKeepPlanning func()              // 草案态快捷触发 Keep planning AI Review
+	OnApprovePlan  func()              // 草案态快捷触发 Approve plan 批准执行
+	OnOpenSubagent func(id string)     // 点击关联子智能体记录跳转查看对应子智能体
 }
 
 func (h *Host) orEmpty() *Host {
@@ -42,95 +50,60 @@ func OpenPlanPanel(a *state.App, h *Host, sessionID, reqID, title, filePath, md 
 	(&view{App: a, host: h.orEmpty()}).openPlanPanel(sessionID, reqID, title, filePath, md)
 }
 
-// BuildPlanPane 渲染右侧「计划面板」顶栏、文档/源码正文及等批态序号评论区。
+// EnsureUnifiedPlanPanel 打开或聚焦指定会话的右侧「计划面板」以展示统一计划节点详情或完成报告，
+// 尽量复用已有面板实例与历史 Markdown 原文上下文，避免整面板销毁闪烁。
+func EnsureUnifiedPlanPanel(a *state.App, h *Host, sessionID string) {
+	(&view{App: a, host: h.orEmpty()}).ensureUnifiedPlanPanel(sessionID)
+}
+
+// BuildPlanPane 渲染右侧「计划面板」：存在结构化统一计划时展示常驻导航顶栏与节点/总览/报告
+// 柔和微位移联动视图；否则无缝兼容历史 Markdown 文档/源码与等批态划线评论区。
 func BuildPlanPane(a *state.App, h *Host, tab *state.PanelTab) {
 	(&view{App: a, host: h.orEmpty()}).buildPlanPane(tab)
 }
 
-func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
-	a.ClosePanelAddMenu()
-	plans := collectApprovedPlansCached(a.App, a.Views[sessionID])
-	st := &statewf.PlanPanelState{
-		SessionID: sessionID,
-		RequestID: reqID,
-		Title:     title,
-		FilePath:  filePath,
-		Markdown:  md,
-		Plans:     plans,
+// ResolveSessionID 返回当前右侧计划面板（含独立弹出窗）归属的会话 ID，缺省回落至活跃会话。
+func ResolveSessionID(a *state.App) string {
+	if a == nil {
+		return ""
 	}
-	a.loadPlanContentIfNeeded(st)
-	// 仅复用归属同一会话的已弹出独立计划窗，防止跨会话覆写 OwnerSessionID 导致收回错切或误删关窗。
+	if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelPlan && tab.Plan != nil && strings.TrimSpace(tab.Plan.SessionID) != "" {
+		return strings.TrimSpace(tab.Plan.SessionID)
+	}
+	if tab := a.FindPanelTabByKind(state.PanelPlan); tab != nil && tab.Plan != nil && strings.TrimSpace(tab.Plan.SessionID) != "" {
+		return strings.TrimSpace(tab.Plan.SessionID)
+	}
 	for _, pw := range a.Panels.PanelWindows {
-		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPlan && pw.OwnerSessionID == sessionID {
-			pw.Tab.Plan = st
-			if pw.Win != nil {
-				pw.Win.Update(func() {})
-				pw.Win.Focus()
-			}
-			a.Signals.Notify(kit.DomainPanel)
-			return
+		if pw == nil || pw.Tab == nil || pw.Tab.Kind != state.PanelPlan {
+			continue
+		}
+		if pw.Tab.Plan != nil && strings.TrimSpace(pw.Tab.Plan.SessionID) != "" {
+			return strings.TrimSpace(pw.Tab.Plan.SessionID)
+		}
+		if sid := strings.TrimSpace(pw.OwnerSessionID); sid != "" {
+			return sid
 		}
 	}
-	a.Panels.PanelOpen = true
-	if existing := a.FindPanelTabByKind(state.PanelPlan); existing != nil {
-		a.DropActiveStartTab()
-		existing.Plan = st
-		a.Panels.ActivePanelTabID = existing.Id
-		if a.host.SyncCurrentSessionPanelPersistence != nil {
-			a.host.SyncCurrentSessionPanelPersistence()
-		}
-		a.Signals.Notify(kit.DomainPanel)
-		return
-	}
-	a.Panels.NextPanelTabID++
-	tab := &state.PanelTab{
-		Id:   a.Panels.NextPanelTabID,
-		Kind: state.PanelPlan,
-		Plan: st,
-	}
-	a.InsertPanelTab(tab)
-	if a.host.SyncCurrentSessionPanelPersistence != nil {
-		a.host.SyncCurrentSessionPanelPersistence()
-	}
-	a.Signals.Notify(kit.DomainPanel)
+	return strings.TrimSpace(a.ActiveSessionID())
 }
 
-func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
-	if st == nil || st.Markdown != "" || st.FilePath == "" {
-		return
+// ResolveFilePath 将计划节点/完成报告中的工作区相对路径解析为可供预览面板打开的绝对路径。
+func ResolveFilePath(a *state.App, rawPath string) string {
+	clean := strings.TrimSpace(rawPath)
+	if clean == "" || filepath.IsAbs(clean) || a == nil {
+		return clean
 	}
-	path := st.FilePath
-	if a.RT == nil || !a.RT.HasDispatch() {
-		if raw, err := os.ReadFile(path); err == nil {
-			st.Markdown = string(raw)
-		} else {
-			log.Printf("plume: read plan file %q failed: %v", path, err)
+	cwd := ""
+	if sid := ResolveSessionID(a); sid != "" {
+		if sum, ok := a.FindSession(sid); ok {
+			cwd = strings.TrimSpace(sum.CWD)
 		}
-		return
 	}
-	st.Loading = true
-	rt := a.RT
-	rt.Spawn(func() {
-		raw, err := os.ReadFile(path)
-		rt.Dispatch(func() {
-			if st.FilePath != path {
-				return
-			}
-			st.Loading = false
-			if err != nil {
-				log.Printf("plume: async read plan file %q failed: %v", path, err)
-				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.Signals.Notify(kit.DomainPanel)
-				if a.host.NotifyPopoutWindows != nil {
-					a.host.NotifyPopoutWindows()
-				}
-				return
-			}
-			st.Markdown = string(raw)
-			a.Signals.Notify(kit.DomainPanel)
-			if a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
-		})
-	})
+	if cwd == "" {
+		cwd = strings.TrimSpace(a.CurrentSessionCWD())
+	}
+	if cwd == "" {
+		return clean
+	}
+	return filepath.Join(cwd, clean)
 }

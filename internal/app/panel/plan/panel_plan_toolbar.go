@@ -24,7 +24,7 @@ func (a *view) buildPlanToolbar(
 	extMenuOpen *ui.Signal[bool],
 	extMenuEl *ui.Element,
 	bump func(),
-	_ locales.Messages,
+	onBackUnified func(),
 ) {
 	c := ui.Current()
 	pal := theme.Reader()
@@ -79,6 +79,18 @@ func (a *view) buildPlanToolbar(
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().hasPlan }, func() {
+			if onBackUnified != nil {
+				action.Button(action.ButtonSpec{
+					Key:       fmt.Sprintf("plan-back-unified-%d", tabID),
+					Icon:      icons.ArrowLeft,
+					LabelFunc: func() string { return msgsFn().PlanDetailBackToUnified() },
+					Tone:      action.ToneGhost,
+					Size:      action.SizeSM,
+					IconSize:  12,
+					OnClick:   onBackUnified,
+				})
+			}
+
 			ui.Icon(icons.FileText).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
