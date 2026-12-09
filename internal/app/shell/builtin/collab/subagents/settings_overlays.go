@@ -15,6 +15,7 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -53,7 +54,7 @@ func (p *Plugin) buildSettingsOverlaysContent(pal theme.Palette, m locales.Messa
 	if ed := st.editor; ed != nil {
 		p.buildAgentEditorDialog(pal, m, sm)
 		ui.Show(ed.scopeOpenSig.Get, func() { p.buildEditorScopePopover(pal, sm, ed) })
-		ui.Show(ed.avatarPickerOpenSig.Get, func() { p.buildAvatarPickerPopover(pal, sm, ed) })
+		ui.Show(ed.avatarPickerOpenSig.Get, func() { p.buildAvatarPickerPopover(pal, m, sm, ed) })
 	}
 	if st.deleteTarget != nil {
 		p.buildDeleteConfirmDialog(pal, sm, cwd)
@@ -257,82 +258,61 @@ func (p *Plugin) buildEditorScopePopover(pal theme.Palette, sm settingsMsg, ed *
 	})
 }
 
-func (p *Plugin) buildAvatarPickerPopover(pal theme.Palette, sm settingsMsg, ed *agentEditorState) {
+func (p *Plugin) buildAvatarPickerPopover(pal theme.Palette, m locales.Messages, sm settingsMsg, ed *agentEditorState) {
 	overlay.Popover(pal, overlay.PopoverSpec{
 		Key: "subagents-avatar-picker", Anchor: ed.avatarBtn,
 		Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-		Width: 316, Surface: overlay.SurfacePanel, NoScroll: true, Role: ui.RoleDialog, Label: sm.pickAvatar,
+		Width: 344, Surface: overlay.SurfacePanel, NoScroll: true, Role: ui.RoleDialog, Label: sm.pickAvatar,
 		OnClose: func() { ed.setAvatarPickerOpen(false) },
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(ed.avatarSig.Get, func(string) {
-				face := editorFace(ed)
-				buildCell := func(key, label string, cand display.Avatar, selected bool, body func()) {
-					_, owned := ed.owners[display.FormatAvatar(cand)]
-					taken := owned && !selected
-					tip := label
-					if owner, ok := ed.owners[display.FormatAvatar(cand)]; ok {
-						tip = fmt.Sprintf(sm.avatarTaken, owner)
-					}
-					bg, border := s.Transparent, s.Transparent
-					if selected {
-						bg, border = pal.CardHover, pal.Accent.Alpha(0.6)
-					}
-					attrs := []s.Attr{
-						s.Width(33), s.Height(33), s.Radius(pal.RSM), s.Align(s.Center), s.Justify(s.Center),
-						s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
-					}
-					if taken {
-						attrs = append(attrs, s.Opacity(0.32))
-					} else {
-						attrs = append(attrs, s.Cursor(s.CursorPointer))
-						if !selected {
-							attrs = append(attrs, s.Hover(s.Background(pal.CardHover)))
-						}
-					}
-					btn := ui.ButtonBase().Key(key).Style(attrs...).Label(label).Tooltip(tip)
-					pal.Hover(btn)
-					btn.Children(body)
-					if !taken {
-						btn.OnClick(func() {
-							ed.setAvatar(display.FormatAvatar(cand))
-							ed.setLeaving(false)
-						})
-					}
-				}
-
-				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
-					ui.Text(sm.avatarShapes).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkFaint))
-					for row := 0; row < 2; row++ {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-							for col := 0; col < 8; col++ {
-								sh := display.AvatarShapes[row*8+col]
-								cand := display.Avatar{Shape: sh, Color: face.Color}
-								buildCell("subagents-av-shape-"+string(sh), shapeDisplayName(sh, sm.en), cand, sh == face.Shape, func() {
-									display.AgentAvatar(cand, 24, display.AvatarMoodIdle)
-								})
+				display.MascotPicker(pal, display.MascotPickerSpec{
+					Key:        "subagents-av",
+					Current:    editorFace(ed),
+					PreviewSig: ed.previewStateSig,
+					CheckIcon:  icons.Check,
+					Owners:     ed.owners,
+					Labels: display.MascotPickerLabels{
+						ShapesTitle:  sm.avatarShapes,
+						ColorsTitle:  sm.avatarColors,
+						PreviewTitle: m.MascotPreviewLabel(),
+						TakenFmt:     sm.avatarTaken,
+						FamilyName: func(v mascot.Variant) string {
+							switch v {
+							case mascot.VariantGhost:
+								return m.MascotFamilyGhost()
+							case mascot.VariantCube:
+								return m.MascotFamilyCube()
+							case mascot.VariantPixel:
+								return m.MascotFamilyPixel()
+							default:
+								return m.MascotFamilyPebble()
 							}
-						})
-					}
-					ui.Text(sm.avatarColors).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkFaint), s.Margin(theme.Space4, 0, 0, 0))
-					for row := 0; row < 2; row++ {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-							for col := 0; col < 8; col++ {
-								colName := display.AvatarColors[row*8+col]
-								cand := display.Avatar{Shape: face.Shape, Color: colName}
-								selected := colName == face.Color
-								buildCell("subagents-av-color-"+string(colName), colorDisplayName(colName, sm.en), cand, selected, func() {
-									ui.Box().Style(
-										s.Width(22), s.Height(22), s.Radius(11),
-										s.Background(display.AvatarColorUI(colName)), s.Align(s.Center), s.Justify(s.Center),
-									).Children(func() {
-										if selected {
-											ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.TextColor(s.RGB(255, 255, 255)))
-										}
-									})
-								})
+						},
+						ColorName: func(c display.AvatarColor) string { return colorDisplayName(c, sm.en) },
+						StateName: func(st mascot.State) string {
+							switch st {
+							case mascot.StateListening:
+								return m.MascotStateListening()
+							case mascot.StateThinking:
+								return m.MascotStateThinking()
+							case mascot.StateWriting:
+								return m.MascotStateWriting()
+							case mascot.StateDone:
+								return m.MascotStateDone()
+							case mascot.StateError:
+								return m.MascotStateError()
+							case mascot.StateStopped:
+								return m.MascotStateStopped()
+							default:
+								return m.MascotStateIdle()
 							}
-						})
-					}
+						},
+					},
+					OnSelect: func(cand display.Avatar) {
+						ed.setAvatar(display.FormatAvatar(cand))
+						ed.setLeaving(false)
+					},
 				})
 			})
 		},
@@ -371,6 +351,20 @@ func (p *Plugin) buildDeleteConfirmDialog(pal theme.Palette, sm settingsMsg, cwd
 			p.bumpUI(kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 		},
 	})
+}
+
+func rowHoverMascotMood(name string, hovered bool) display.AvatarMood {
+	if !hovered {
+		return display.AvatarMoodIdle
+	}
+	switch name {
+	case "explore", "plan", "reason":
+		return display.AvatarMoodThinking
+	case "review", "verify":
+		return display.AvatarMoodListening
+	default:
+		return display.AvatarMoodWriting
+	}
 }
 
 // avatarMapFor 仅读取角色名称与头像并按 cwd + 定义版本号 + 2s TTL 缓存，彻底避免渲染热路径生成全仓工具 Schema。

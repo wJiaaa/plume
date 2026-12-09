@@ -49,14 +49,14 @@ func assertJSONEqual(t *testing.T, gotRaw, wantRaw json.RawMessage) {
 func TestBuiltinRolesAlignmentAndDynamicToolKinds(t *testing.T) {
 	defaults := BuiltinRoles()
 	wantAvatars := map[string]string{
-		"general":     "circle-blue",
-		"explore":     "drop-green",
-		"review":      "squircle-pink",
-		"verify":      "blob-teal",
-		"plan":        "cloud-violet",
-		"plan-review": "hexagon-indigo",
-		"simple":      "pill-brown",
-		"reason":      "triangle-orange",
+		"general":     "pebble-blue",
+		"explore":     "ghost-green",
+		"review":      "pixel-pink",
+		"verify":      "pebble-teal",
+		"plan":        "cube-violet",
+		"plan-review": "cube-indigo",
+		"simple":      "pixel-brown",
+		"reason":      "ghost-orange",
 	}
 	wantDescZH := map[string]string{
 		"general":     "通用研究与代码修改",

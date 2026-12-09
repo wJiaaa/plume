@@ -32162,3 +32162,147 @@ func AgentStatusFooterHint() string {
 func (msgs Messages) AgentStatusFooterHint() string {
 	return Catalog.Format(msgs.locale, "agentStatusFooterHint", nil)
 }
+
+// MascotFamilyPebble says "AI 卵石"
+// in the language the app shows.
+func MascotFamilyPebble() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyPebble() })
+}
+
+// MascotFamilyPebble says "AI 卵石"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyPebble() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyPebble", nil)
+}
+
+// MascotFamilyGhost says "小幽灵"
+// in the language the app shows.
+func MascotFamilyGhost() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyGhost() })
+}
+
+// MascotFamilyGhost says "小幽灵"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyGhost() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyGhost", nil)
+}
+
+// MascotFamilyCube says "3D 方块"
+// in the language the app shows.
+func MascotFamilyCube() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyCube() })
+}
+
+// MascotFamilyCube says "3D 方块"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyCube() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyCube", nil)
+}
+
+// MascotFamilyPixel says "像素机器人"
+// in the language the app shows.
+func MascotFamilyPixel() string {
+	return i18n.Say(func(l string) string { return In(l).MascotFamilyPixel() })
+}
+
+// MascotFamilyPixel says "像素机器人"
+// in the language of msgs.
+func (msgs Messages) MascotFamilyPixel() string {
+	return Catalog.Format(msgs.locale, "mascotFamilyPixel", nil)
+}
+
+// MascotPreviewLabel says "多态表情预览"
+// in the language the app shows.
+func MascotPreviewLabel() string {
+	return i18n.Say(func(l string) string { return In(l).MascotPreviewLabel() })
+}
+
+// MascotPreviewLabel says "多态表情预览"
+// in the language of msgs.
+func (msgs Messages) MascotPreviewLabel() string {
+	return Catalog.Format(msgs.locale, "mascotPreviewLabel", nil)
+}
+
+// MascotStateIdle says "待命"
+// in the language the app shows.
+func MascotStateIdle() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateIdle() })
+}
+
+// MascotStateIdle says "待命"
+// in the language of msgs.
+func (msgs Messages) MascotStateIdle() string {
+	return Catalog.Format(msgs.locale, "mascotStateIdle", nil)
+}
+
+// MascotStateListening says "聆听"
+// in the language the app shows.
+func MascotStateListening() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateListening() })
+}
+
+// MascotStateListening says "聆听"
+// in the language of msgs.
+func (msgs Messages) MascotStateListening() string {
+	return Catalog.Format(msgs.locale, "mascotStateListening", nil)
+}
+
+// MascotStateThinking says "思考"
+// in the language the app shows.
+func MascotStateThinking() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateThinking() })
+}
+
+// MascotStateThinking says "思考"
+// in the language of msgs.
+func (msgs Messages) MascotStateThinking() string {
+	return Catalog.Format(msgs.locale, "mascotStateThinking", nil)
+}
+
+// MascotStateWriting says "书写"
+// in the language the app shows.
+func MascotStateWriting() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateWriting() })
+}
+
+// MascotStateWriting says "书写"
+// in the language of msgs.
+func (msgs Messages) MascotStateWriting() string {
+	return Catalog.Format(msgs.locale, "mascotStateWriting", nil)
+}
+
+// MascotStateDone says "完成"
+// in the language the app shows.
+func MascotStateDone() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateDone() })
+}
+
+// MascotStateDone says "完成"
+// in the language of msgs.
+func (msgs Messages) MascotStateDone() string {
+	return Catalog.Format(msgs.locale, "mascotStateDone", nil)
+}
+
+// MascotStateError says "出错"
+// in the language the app shows.
+func MascotStateError() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateError() })
+}
+
+// MascotStateError says "出错"
+// in the language of msgs.
+func (msgs Messages) MascotStateError() string {
+	return Catalog.Format(msgs.locale, "mascotStateError", nil)
+}
+
+// MascotStateStopped says "休眠"
+// in the language the app shows.
+func MascotStateStopped() string {
+	return i18n.Say(func(l string) string { return In(l).MascotStateStopped() })
+}
+
+// MascotStateStopped says "休眠"
+// in the language of msgs.
+func (msgs Messages) MascotStateStopped() string {
+	return Catalog.Format(msgs.locale, "mascotStateStopped", nil)
+}

@@ -6950,5 +6950,17 @@
   },
   "agentStatusActionApprove": "处理审批",
   "agentStatusActionOpenPanel": "右侧查看",
-  "agentStatusFooterHint": "点击任意智能体在右侧查看完整过程"
+  "agentStatusFooterHint": "点击任意智能体在右侧查看完整过程",
+  "mascotFamilyPebble": "AI 卵石",
+  "mascotFamilyGhost": "小幽灵",
+  "mascotFamilyCube": "3D 方块",
+  "mascotFamilyPixel": "像素机器人",
+  "mascotPreviewLabel": "多态表情预览",
+  "mascotStateIdle": "待命",
+  "mascotStateListening": "聆听",
+  "mascotStateThinking": "思考",
+  "mascotStateWriting": "书写",
+  "mascotStateDone": "完成",
+  "mascotStateError": "出错",
+  "mascotStateStopped": "休眠"
 }

@@ -239,12 +239,10 @@ func (p *Plugin) buildSettingsGroup(pal theme.Palette, pctx settingsPageCtx, gro
 }
 
 func (p *Plugin) buildAgentRow(pal theme.Palette, pctx settingsPageCtx, rec domain.AgentRecord) {
-	st, store := p.settings, p.Registry().Store()
-	def, name := rec.Definition, rec.Definition.Name
+	st, store, def, name := p.settings, p.Registry().Store(), rec.Definition, rec.Definition.Name
 	av, disabled := avatarFor(pctx.avatars, name), store.IsDisabled(name)
 	ch, _ := store.Choice(name)
 	mt := resolveModelAndThinking(p.app, def, ch, pctx.m, pctx.sm)
-
 	openFresh := func(copyMode bool) {
 		fresh, err := p.Registry().Definitions().Read(pctx.cwd, rec.ID, pctx.tools)
 		if err != nil {
@@ -260,7 +258,6 @@ func (p *Plugin) buildAgentRow(pal theme.Palette, pctx settingsPageCtx, rec doma
 		p.openAgentEditor(pctx.cwd, projName, &fresh, copyMode, pctx.records, pctx.avatars, pctx.tools)
 		p.bumpOverlay()
 	}
-
 	rowBg := s.Transparent
 	if st.highlightName == name {
 		rowBg = pal.Accent.Alpha(theme.Lerp(0.08, 0.14, pal.DarkMix))
@@ -268,6 +265,7 @@ func (p *Plugin) buildAgentRow(pal theme.Palette, pctx settingsPageCtx, rec doma
 	editHovered := ui.NewSignal(false)
 	row := ui.Row().Key("subagents-row-"+name).Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Background(rowBg), s.When(editHovered, s.Background(pal.CardHover)))
 	pal.Hover(row)
+	hoverMood := func() display.AvatarMood { return rowHoverMascotMood(name, editHovered.Get()) }
 	row.Children(func() {
 		editBtn := ui.ButtonBase().Key("subagents-edit-"+name).Style(
 			s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Overflow(s.Clip),
@@ -276,7 +274,7 @@ func (p *Plugin) buildAgentRow(pal theme.Palette, pctx settingsPageCtx, rec doma
 		editBtn.OnHover(func(in bool) { editHovered.Set(in) })
 		editBtn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.MinWidth(0)).Children(func() {
-				display.AgentAvatar(av, 34, display.AvatarMoodIdle)
+				display.AgentMascotStatic("subagents-row-av-"+name, av, 34, hoverMood, pal, editHovered, name)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 						ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
@@ -356,7 +354,6 @@ func (p *Plugin) buildAgentRowControls(
 		p.buildRowRemoveButton(pal, pctx, rec)
 	})
 }
-
 func (p *Plugin) buildRowRemoveButton(pal theme.Palette, pctx settingsPageCtx, rec domain.AgentRecord) {
 	if rec.Scope == domain.AgentScopeBuiltin {
 		return

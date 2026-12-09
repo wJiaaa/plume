@@ -2642,5 +2642,17 @@
   "agentStatusSummaryFailed": "{count} failed",
   "agentStatusActionApprove": "Review",
   "agentStatusActionOpenPanel": "Open panel",
-  "agentStatusFooterHint": "Click any agent to inspect in the side panel"
+  "agentStatusFooterHint": "Click any agent to inspect in the side panel",
+  "mascotFamilyPebble": "Pebble",
+  "mascotFamilyGhost": "Ghost",
+  "mascotFamilyCube": "Cube",
+  "mascotFamilyPixel": "Pixel",
+  "mascotPreviewLabel": "Live expressions",
+  "mascotStateIdle": "Idle",
+  "mascotStateListening": "Listen",
+  "mascotStateThinking": "Think",
+  "mascotStateWriting": "Write",
+  "mascotStateDone": "Done",
+  "mascotStateError": "Error",
+  "mascotStateStopped": "Sleep"
 }
