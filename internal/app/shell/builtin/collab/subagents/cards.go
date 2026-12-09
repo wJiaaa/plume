@@ -1,5 +1,5 @@
 // cards.go 实现 plume.subagents 的 ChatCardContributor（单行紧凑 TaskCard 与 24px 无框 FlowRow 投递行）
-// 以及 ComposerAboveContributor（主输入框上方 AgentsBar、向上 RosterMenu 浮层与 0→>0 首次自动展开）。
+// 以及 ComposerAboveContributor（主会话 Agent status 纯正灵动岛胶囊与 0→>0 自动展开策略）。
 package subagents
 
 import (
@@ -12,12 +12,13 @@ import (
 
 	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	subnative "plume/internal/plugin/builtin/collab/subagents/native"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/molecules/overlay"
+	agentstatus "plume/internal/ui/molecules/agentplan/status"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -212,188 +213,187 @@ func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req sta
 	})
 }
 
-// BuildComposerAbove 在父会话主输入框上方渲染 AgentsBar：锚点外框与名单 Popover 常驻于高频 revSig 之外，
-// 运行期间每秒进度刷新零拆建、零闪白抖动；单任务直跳、多任务向上弹出名单并保留退场快照。
+// BuildComposerAbove 在主会话底部输入框上方渲染纯正 Agent status 灵动岛胶囊：
+// 全周期可见（运行中实时活体展示、完成后停留收尾摘要供随时回顾），点击原地弹簧变形展开 384px+ 详情卡片，
+// 彻底取代旧版全宽 AgentsBar 与下拉 RosterPopover，点击单只智能体直达右侧边栏聚焦详情。
 func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
-	revSig := p.mountUISignal()
-	barKey := "subagents-agents-bar-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
-	menuOpenSig := menuSigFor(p.ui.barMenuSigs, p.ui.barMenuOpen, barKey)
-	frameHover := ui.NewSignal(false)
-	anchor := anchorElemFor(p.ui.barAnchors, barKey)
-	msg := bundleFor(m)
-
-	listActive := func() []domain.TaskRecord {
+	revSig, msg := p.mountUISignal(), bundleFor(m)
+	islandKey := "subagents-status-island-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
+	openSig := p.ui.islandOpenSigFor(islandKey)
+	listAll := func() []domain.TaskRecord {
 		if !p.enabled.Load() {
 			return nil
 		}
+		return orderRosterTasks(p.Registry().Store().ListTasks(req.SessionID))
+	}
+	syncMeta := func() {
+		all := listAll()
 		var active []domain.TaskRecord
-		for _, t := range p.Registry().Store().ListTasks(req.SessionID) {
+		for _, t := range all {
 			if t.State.IsActive() {
 				active = append(active, t)
 			}
 		}
-		return orderRosterTasks(active)
-	}
-	syncBarMeta := func(active []domain.TaskRecord) {
 		p.maybeAutoOpenPanel(req.SessionID, active)
-		if len(active) > 0 {
-			p.ui.lastBarTasks[req.SessionID] = append([]domain.TaskRecord(nil), active...)
-		}
-		if len(active) <= 1 && (p.ui.barMenuOpen[barKey] || menuOpenSig.Peek()) {
-			p.ui.setBarMenuOpen(barKey, false)
+		if len(all) == 0 && (p.ui.islandOpen[islandKey] || openSig.Peek()) {
+			p.ui.setIslandOpen(islandKey, false)
 		}
 	}
-	syncBarMeta(listActive())
-	ui.Watch(revSig.Get, func(_, _ uint64) { syncBarMeta(listActive()) })
-
-	shownMemo := ui.NewMemo(func() bool {
+	syncMeta()
+	ui.Watch(revSig.Get, func(_, _ uint64) { syncMeta() })
+	hasTasksMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listAll()) > 0 })
+	hasRunningMemo := ui.NewMemo(func() bool {
 		_ = revSig.Get()
-		return len(listActive()) > 0 || len(p.ui.lastBarTasks[req.SessionID]) > 0
+		for _, t := range listAll() {
+			if t.State == domain.TaskRunning {
+				return true
+			}
+		}
+		return false
 	})
-	openMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listActive()) > 0 || menuOpenSig.Get() })
-	hasMultiMemo := ui.NewMemo(func() bool { _ = revSig.Get(); return len(listActive()) > 1 })
-
-	ui.Show(shownMemo.Get, func() {
-		display.Collapse(barKey+"-collapse", openMemo.Get, pal.Reduced, func() {
-			p.buildAgentsBarInner(pal, msg, req, barKey, revSig, menuOpenSig, frameHover, anchor, listActive)
+	tickSig := mountDynamicSecondTicker(hasRunningMemo.Get)
+	var reducedFn func() bool
+	if p.app != nil {
+		reducedFn = func() bool {
+			_ = p.app.Signals.Watch(kit.DomainSettings)
+			return pal.Reduced || p.app.WatchReduceMotion()
+		}
+	}
+	onAction := func(aid string) { p.handleStatusIslandAction(req.SessionID, islandKey, aid, listAll()) }
+	ui.Show(hasTasksMemo, func() {
+		agentstatus.StatusIsland(pal, agentstatus.Options{
+			Key: islandKey, Open: openSig, ScrollState: p.ui.islandScrollFor(islandKey), Reduced: reducedFn,
+			Labels: agentstatus.Labels{HeaderTitle: m.AgentStatusHeaderTitle(), ExpandTip: m.AgentStatusExpandTip(), CollapseTip: m.AgentStatusCollapseTip(), StopTip: msg.StopBtn, InspectTip: m.AgentStatusInspectTip()},
+			Snapshot: func() agentstatus.Snapshot {
+				_ = revSig.Get()
+				if hasRunningMemo.Get() {
+					_ = tickSig.Get()
+				}
+				if p.app != nil {
+					_, _ = p.app.Signals.Watch(kit.DomainPanel), p.app.Signals.Watch(kit.DomainOverlays)
+				}
+				return p.buildStatusIslandSnapshot(m, msg, req, listAll(), uiNow())
+			},
+			Callbacks: agentstatus.Callbacks{
+				OnToggleOpen:  func(open bool) { p.ui.setIslandOpen(islandKey, open) },
+				OnSelectAgent: func(tid string) { p.ui.setIslandOpen(islandKey, false); p.OpenPanelForTask(req.SessionID, tid) },
+				OnStopAgent: func(tid string) {
+					p.ui.stoppingTasks[tid] = true
+					_, _ = p.Registry().StopTask("", tid)
+					p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
+				},
+				OnQuickAction: onAction, OnFooterAction: onAction,
+			},
 		})
-	})
-	ui.Show(func() bool { return menuOpenSig.Get() && hasMultiMemo.Get() }, func() {
-		p.buildRosterPopoverLive(pal, msg, barKey+"-popover", *anchor, overlay.PlacementTop, 348, req.SessionID, revSig, listActive, func() string { return p.selectedTask[req.SessionID] }, req.CWD, func() { p.ui.setBarMenuOpen(barKey, false) })
 	})
 }
 
-func (p *Plugin) summarizeAgentsBar(active []domain.TaskRecord, now time.Time) (running, queued int, anyWaiting bool, lead domain.TaskRecord, elapsed string) {
-	if len(active) == 0 {
-		return 0, 0, false, domain.TaskRecord{}, ""
+func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, req stateplugins.ComposerAboveReq, tasks []domain.TaskRecord, now time.Time) agentstatus.Snapshot {
+	if len(tasks) == 0 {
+		return agentstatus.Snapshot{MaxWidth: req.Width}
 	}
-	for _, t := range active {
-		if t.State == domain.TaskRunning {
+	avatars, selectedID := p.avatarMapFor(req.CWD), ""
+	if p.app != nil && p.app.Panels.PanelOpen {
+		selectedID = p.resolveSelectedTask(req.SessionID, tasks).ID
+	}
+	var running, queued, done, failed, stopped, waitingCnt int
+	var leadRun, leadWait, leadFail domain.TaskRecord
+	var minStartMs, maxEndMs int64
+	items := make([]agentstatus.AgentItem, 0, len(tasks))
+
+	for _, t := range tasks {
+		waiting, metrics, act := t.State.IsActive() && p.hasPendingApproval(t.SessionID), p.taskMetrics(t, now), p.liveTaskActivity(t, msg)
+		desc, startMs := chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle), t.StartedAt
+		if startMs <= 0 {
+			startMs = t.CreatedAt
+		}
+		if startMs > 0 && (minStartMs == 0 || startMs < minStartMs) {
+			minStartMs = startMs
+		}
+		if t.FinishedAt > maxEndMs {
+			maxEndMs = t.FinishedAt
+		}
+		switch t.State {
+		case domain.TaskRunning:
 			if running == 0 {
-				lead = t
+				leadRun = t
 			}
 			running++
-		} else {
+		case domain.TaskQueued:
 			queued++
-		}
-		anyWaiting = anyWaiting || p.hasPendingApproval(t.SessionID)
-	}
-	if lead.ID == "" {
-		lead = active[0]
-	}
-	if ts := lead.StartedAt; running > 0 {
-		if ts <= 0 {
-			ts = lead.CreatedAt
-		}
-		if ts > 0 {
-			elapsed = domain.FormatElapsed(now.Sub(time.UnixMilli(ts)))
-		}
-	}
-	return running, queued, anyWaiting, lead, elapsed
-}
-
-func (p *Plugin) barContentSignature(active []domain.TaskRecord, msg msgBundle) string {
-	var sb strings.Builder
-	for i, t := range active {
-		fmt.Fprintf(&sb, "%d|%s|%s|%s|%v", i, t.ID, t.Agent, t.State, p.hasPendingApproval(t.SessionID))
-		if len(active) == 1 {
-			fmt.Fprintf(&sb, "|%s|%s", t.Description, p.liveTaskActivity(t, msg))
-		}
-	}
-	return sb.String()
-}
-
-func (p *Plugin) buildAgentsBarInner(
-	pal theme.Palette, msg msgBundle, req stateplugins.ComposerAboveReq, barKey string,
-	revSig *ui.Signal[uint64], menuOpenSig, frameHover *ui.Signal[bool], anchor *ui.Element, listActive func() []domain.TaskRecord,
-) {
-	shownTasks := func() []domain.TaskRecord {
-		if active := listActive(); len(active) > 0 {
-			return active
-		}
-		return p.ui.lastBarTasks[req.SessionID]
-	}
-	tickSig, pileSurface := mountSecondTicker(true), pal.Shell.Mix(pal.Card, 0.60)
-	frame := ui.Row().Key(barKey+"-frame").Style(
-		s.Width(s.Fill), s.Height(36), s.Radius(pal.RBtn), s.BorderWidth(1),
-		s.BorderColor(func() s.Color {
-			_ = revSig.Get()
-			_, _, anyWait, _, _ := p.summarizeAgentsBar(shownTasks(), uiNow())
-			return chooseColor(anyWait, pal.Accent.Alpha(0.45), pal.LineSoft)
-		}),
-		s.Align(s.Center), s.Background(pal.Card.Alpha(0.60)), s.Hover(s.Background(pal.Card)), s.When(menuOpenSig, s.Background(pal.Card)),
-	).Ref(anchor)
-	pal.Hover(frame)
-	frame.OnHover(frameHover.Set)
-	frame.Children(func() {
-		btn := ui.ButtonBase().Key(barKey).Group().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, theme.Space10), s.Align(s.Center), s.Cursor(s.CursorPointer)).Label(func() string {
-			_ = revSig.Get()
-			active := shownTasks()
-			running, queued, _, lead, _ := p.summarizeAgentsBar(active, uiNow())
-			if len(active) > 1 {
-				h, _ := msg.barHeadline(running, queued, lead.Description)
-				return h
+		case domain.TaskDone:
+			done++
+		case domain.TaskFailed:
+			if failed == 0 {
+				leadFail = t
 			}
-			return lead.Description
-		})
-		pal.Hover(btn)
-		headStyle := []s.Attr{s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.GroupHover(s.TextColor(pal.Ink)), s.When(menuOpenSig, s.TextColor(pal.Ink)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)}
-		btn.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.DynamicOn(func() string { _ = revSig.Get(); return p.barContentSignature(shownTasks(), msg) }, func(string) {
-					active := shownTasks()
-					if len(active) == 0 {
-						return
-					}
-					avatars := p.avatarMapFor(req.CWD)
-					running, queued, _, lead, _ := p.summarizeAgentsBar(active, uiNow())
-					headline, sub := msg.barHeadline(running, queued, lead.Description)
-					if len(active) == 1 {
-						waiting := p.hasPendingApproval(lead.SessionID)
-						display.AgentAvatarAnimated(barKey+"-av", p.taskAvatar(req.SessionID, lead.ID, lead.Agent, avatars), 18, taskAvatarMood(lead.State, waiting), pal, frameHover)
-						ui.Text(lead.Description).Style(headStyle...)
-						if act := p.liveTaskActivity(lead, msg); act != "" {
-							ui.Text(act).Style(s.FontSize(theme.FontLabel), s.TextColor(chooseColor(waiting, pal.Accent, pal.InkFaint)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-						}
-						return
-					}
-					pileItems := make([]display.AvatarPileItem, 0, len(active))
-					for _, t := range active {
-						pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
-					}
-					display.AvatarPile(pal, display.AvatarPileOptions{
-						Key: barKey + "-pile", Items: pileItems, Size: 22, Max: 4, Surface: pileSurface,
-						ExpandedFunc: func() bool { return frameHover.Get() || menuOpenSig.Get() }, Reduced: pal.Reduced,
-					})
-					ui.Text(headline).Style(headStyle...)
-					if sub != "" {
-						ui.Text(sub).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
-					}
-				})
-				ui.Box().Style(s.Grow(1))
-				ui.Show(func() bool {
-					_ = revSig.Get()
-					r, _, _, _, _ := p.summarizeAgentsBar(shownTasks(), uiNow())
-					return r > 0
-				}, func() {
-					ui.Text(func() string {
-						_, _ = revSig.Get(), tickSig.Get()
-						_, _, _, _, el := p.summarizeAgentsBar(shownTasks(), uiNow())
-						return el
-					}).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
-				})
-				ui.Show(func() bool { _ = revSig.Get(); return len(shownTasks()) > 1 }, func() { buildRotateChevron(barKey+"-caret", menuOpenSig, pal) })
-			})
-		})
-		btn.OnClick(func() {
-			if active := listActive(); len(active) == 1 {
-				p.OpenPanelForTask(req.SessionID, active[0].ID)
-			} else if len(active) > 1 {
-				p.ui.setBarMenuOpen(barKey, !menuOpenSig.Peek())
+			failed++
+		default:
+			stopped++
+		}
+		if waiting {
+			if waitingCnt == 0 {
+				leadWait = t
 			}
+			waitingCnt++
+		}
+		badge, elapsed, callsText := chooseStr(waiting, msg.StatusWaitingApproval, chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(t.State))), "", ""
+		if t.State != domain.TaskQueued {
+			elapsed = domain.FormatElapsed(metrics.Elapsed)
+			if metrics.ToolCalls > 0 || !t.State.IsActive() {
+				callsText = chooseStr(msg.en && metrics.ToolCalls == 1, "1 call", msg.countPhrase(metrics.ToolCalls, "calls", "次调用"))
+			}
+		}
+		rowAct := chooseStr(act != "", act, badge)
+		if act == "" && t.State == domain.TaskFailed && strings.TrimSpace(t.Error) != "" {
+			rowAct = strings.TrimSpace(t.Error)
+		} else if act == "" && (t.State == domain.TaskDone || t.State == domain.TaskStopped) && callsText != "" {
+			rowAct = badge + " · " + callsText
+		}
+		if !t.State.IsActive() {
+			delete(p.ui.stoppingTasks, t.ID)
+		}
+		st := taskIslandState(t.State, waiting)
+		items = append(items, agentstatus.AgentItem{
+			ID: t.ID, Title: desc, Role: t.Agent, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars),
+			MascotState: p.mascotStateForTask(t, waiting, act), State: st,
+			Activity: rowAct, ActivityKind: agentstatus.InferActivityKind(st, act), StatusBadge: badge,
+			Elapsed: elapsed, CallsText: callsText, CanStop: t.State.IsActive() && !t.IsProviderNative(),
+			Stopping: p.ui.stoppingTasks[t.ID], Selected: selectedID != "" && selectedID == t.ID, NeedsInput: waiting,
 		})
-	})
+	}
+
+	aggState, headline, activity := p.summarizeIslandHeadline(m, msg, tasks, running, queued, done, failed, stopped, waitingCnt, leadRun, leadWait, leadFail)
+	aggElapsed, total := "", len(tasks)
+	if minStartMs > 0 {
+		end := now
+		if running == 0 && maxEndMs >= minStartMs {
+			end = time.UnixMilli(maxEndMs)
+		}
+		if running > 0 || maxEndMs >= minStartMs {
+			aggElapsed = domain.FormatElapsed(end.Sub(time.UnixMilli(minStartMs)))
+		}
+	}
+	prog := float32(done+stopped) / float32(total)
+	if running > 0 && prog < 0.94 {
+		prog = min(float32(0.94), prog+0.35*float32(running)/float32(total))
+	} else if running == 0 && queued == 0 && failed == 0 && done > 0 {
+		prog = 1
+	}
+	var quickAct, footerAct *agentstatus.QuickAction
+	footerText := m.AgentStatusFooterHint()
+	if waitingCnt > 0 {
+		qa := &agentstatus.QuickAction{ID: "approve", Label: m.AgentStatusActionApprove(), Tooltip: m.AgentStatusNeedsApproval(waitingCnt), Icon: icons.ShieldAlert, Tone: agentstatus.QuickToneAccent}
+		quickAct, footerAct, footerText = qa, qa, m.AgentStatusNeedsApproval(waitingCnt)
+	} else {
+		footerAct = &agentstatus.QuickAction{ID: "open", Label: m.AgentStatusActionOpenPanel(), Icon: icons.SquareArrowOutUpRight, Tone: agentstatus.QuickToneNeutral}
+	}
+	return agentstatus.Snapshot{
+		State: aggState, Headline: headline, Activity: activity, Elapsed: aggElapsed, Progress: prog,
+		HeaderSummary: buildIslandHeaderSummary(m, total, running, queued, done, failed),
+		FooterText:    footerText, QuickAction: quickAct, FooterAction: footerAct, Items: items, MaxWidth: req.Width,
+	}
 }

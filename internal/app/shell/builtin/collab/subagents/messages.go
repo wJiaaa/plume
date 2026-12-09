@@ -37,10 +37,7 @@ type msgBundle struct {
 	CopyReportLabel, CopiedLabel, PassedTrue, PassedFalse, BoolYes, BoolNo   string
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
+func currentUIContext() (c *ui.Context) { defer func() { _ = recover() }(); return ui.Current() }
 
 func uiNow() time.Time {
 	if c := currentUIContext(); c != nil {
@@ -49,19 +46,52 @@ func uiNow() time.Time {
 	return time.Now()
 }
 
+func mountDynamicSecondTicker(activeFn func() bool) *ui.Signal[uint64] {
+	tickSig, c := ui.NewSignal[uint64](0), currentUIContext()
+	if c == nil || activeFn == nil {
+		return tickSig
+	}
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	var schedule func()
+	schedule = func() {
+		stop()
+		cancel = c.After(time.Second, func() {
+			if !ui.Untrack(activeFn) {
+				stop()
+				return
+			}
+			tickSig.Update(func(v uint64) uint64 { return v + 1 })
+			schedule()
+		})
+	}
+	if ui.Untrack(activeFn) {
+		schedule()
+	}
+	ui.Watch(activeFn, func(active, _ bool) {
+		if active && cancel == nil {
+			schedule()
+		} else if !active {
+			stop()
+		}
+	})
+	ui.OnCleanup(stop)
+	return tickSig
+}
 func mountSecondTicker(active bool) *ui.Signal[uint64] {
-	tickSig := ui.NewSignal[uint64](0)
-	c := currentUIContext()
+	tickSig, c := ui.NewSignal[uint64](0), currentUIContext()
 	if !active || c == nil {
 		return tickSig
 	}
 	var cancel func()
 	var schedule func()
 	schedule = func() {
-		cancel = c.After(time.Second, func() {
-			tickSig.Update(func(v uint64) uint64 { return v + 1 })
-			schedule()
-		})
+		cancel = c.After(time.Second, func() { tickSig.Update(func(v uint64) uint64 { return v + 1 }); schedule() })
 	}
 	schedule()
 	ui.OnCleanup(func() {
@@ -156,34 +186,11 @@ func (b msgBundle) statusLabel(st domain.TaskState) string {
 }
 
 func (b msgBundle) warningsSummary(n int) string {
-	if b.en {
-		return fmt.Sprintf("This result has %d schema mismatch(es)", n)
-	}
-	return fmt.Sprintf("这份结果有 %d 处不符合约定的格式", n)
+	return chooseStr(b.en, fmt.Sprintf("This result has %d schema mismatch(es)", n), fmt.Sprintf("这份结果有 %d 处不符合约定的格式", n))
 }
-
 func (b msgBundle) countPhrase(n int, enWord, zhWord string) string {
-	if b.en {
-		return fmt.Sprintf("%d %s", n, enWord)
-	}
-	return fmt.Sprintf("%d %s", n, zhWord)
+	return fmt.Sprintf("%d %s", n, chooseStr(b.en, enWord, zhWord))
 }
-
-func (b msgBundle) barHeadline(running, queued int, leadDesc string) (headline, sub string) {
-	switch {
-	case running == 1 && strings.TrimSpace(leadDesc) != "":
-		headline = strings.TrimSpace(leadDesc)
-	case running > 0:
-		headline = b.countPhrase(running, "running", "个运行中")
-	default:
-		headline = b.StatusStarting
-	}
-	if queued > 0 {
-		sub = b.countPhrase(queued, "queued", "个排队中")
-	}
-	return headline, sub
-}
-
 func (b msgBundle) envAttention(running, queued int) string {
 	var parts []string
 	if running > 0 {
@@ -194,32 +201,23 @@ func (b msgBundle) envAttention(running, queued int) string {
 	}
 	return strings.Join(parts, " · ")
 }
-
-func (b msgBundle) taskCardStatus(st domain.TaskState, waiting, showCalls bool, metrics domain.TaskMetrics) string {
+func (b msgBundle) headerMetaLine(st domain.TaskState, metrics domain.TaskMetrics) string {
 	var parts []string
-	switch {
-	case waiting:
-		parts = append(parts, b.StatusWaitingApproval)
-	case metrics.Reconnecting:
-		parts = append(parts, b.ReconnectingLabel)
-	default:
-		parts = append(parts, b.statusLabel(st))
-	}
 	if dur := domain.FormatElapsed(metrics.Elapsed); dur != "" && st != domain.TaskQueued {
-		if b.en {
-			parts = append(parts, dur)
-		} else if st.IsActive() {
-			parts = append(parts, "已运行 "+dur)
-		} else {
-			parts = append(parts, "运行了 "+dur)
-		}
+		parts = append(parts, chooseStr(b.en, dur, chooseStr(st.IsActive(), "已运行 "+dur, "运行了 "+dur)))
+	}
+	if st != domain.TaskQueued {
+		parts = append(parts, chooseStr(b.en && metrics.ToolCalls == 1, "1 call", b.countPhrase(metrics.ToolCalls, "calls", "次调用")))
+	}
+	return strings.Join(parts, " · ")
+}
+func (b msgBundle) taskCardStatus(st domain.TaskState, waiting, showCalls bool, metrics domain.TaskMetrics) string {
+	parts := []string{chooseStr(waiting, b.StatusWaitingApproval, chooseStr(metrics.Reconnecting, b.ReconnectingLabel, b.statusLabel(st)))}
+	if dur := domain.FormatElapsed(metrics.Elapsed); dur != "" && st != domain.TaskQueued {
+		parts = append(parts, chooseStr(b.en, dur, chooseStr(st.IsActive(), "已运行 "+dur, "运行了 "+dur)))
 	}
 	if showCalls && st != domain.TaskQueued {
-		if b.en && metrics.ToolCalls == 1 {
-			parts = append(parts, "1 call")
-		} else {
-			parts = append(parts, b.countPhrase(metrics.ToolCalls, "calls", "次调用"))
-		}
+		parts = append(parts, chooseStr(b.en && metrics.ToolCalls == 1, "1 call", b.countPhrase(metrics.ToolCalls, "calls", "次调用")))
 	}
 	return strings.Join(parts, " · ")
 }

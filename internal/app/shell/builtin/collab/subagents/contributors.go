@@ -310,14 +310,13 @@ func (p *Plugin) taskMetrics(t domain.TaskRecord, now time.Time) domain.TaskMetr
 }
 
 type panelUIState struct {
-	headerMenuOpen, barMenuOpen   map[string]bool
-	headerMenuSigs, barMenuSigs   map[string]*ui.Signal[bool]
+	islandOpen                    map[string]bool
+	islandOpenSigs                map[string]*ui.Signal[bool]
+	islandScrolls                 map[string]*ui.ScrollState
 	briefExpanded, wayBackDrafted map[string]bool
 	stoppingTasks, observedParent map[string]bool
 	copiedUntil                   map[string]time.Time
 	lastActiveCount               map[string]int
-	lastBarTasks                  map[string][]domain.TaskRecord
-	headerAnchors, barAnchors     map[string]*ui.Element
 	emptyScrolls                  map[string]*ui.ScrollState
 	avatarCacheCWD                string
 	avatarCacheVer                uint64
@@ -327,39 +326,32 @@ type panelUIState struct {
 
 func newPanelUIState() *panelUIState {
 	return &panelUIState{
-		headerMenuOpen: map[string]bool{}, barMenuOpen: map[string]bool{}, headerMenuSigs: map[string]*ui.Signal[bool]{}, barMenuSigs: map[string]*ui.Signal[bool]{},
+		islandOpen: map[string]bool{}, islandOpenSigs: map[string]*ui.Signal[bool]{}, islandScrolls: map[string]*ui.ScrollState{},
 		briefExpanded: map[string]bool{}, wayBackDrafted: map[string]bool{}, stoppingTasks: map[string]bool{}, copiedUntil: map[string]time.Time{},
-		observedParent: map[string]bool{}, lastActiveCount: map[string]int{}, lastBarTasks: map[string][]domain.TaskRecord{},
-		headerAnchors: map[string]*ui.Element{}, barAnchors: map[string]*ui.Element{}, emptyScrolls: map[string]*ui.ScrollState{},
+		observedParent: map[string]bool{}, lastActiveCount: map[string]int{}, emptyScrolls: map[string]*ui.ScrollState{},
 	}
 }
 
-func menuSigFor(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string) *ui.Signal[bool] {
-	if sig := sigs[key]; sig != nil {
+func (st *panelUIState) islandOpenSigFor(key string) *ui.Signal[bool] {
+	if sig := st.islandOpenSigs[key]; sig != nil {
 		return sig
 	}
-	sigs[key] = ui.NewSignal(flags[key])
-	return sigs[key]
+	st.islandOpenSigs[key] = ui.NewSignal(st.islandOpen[key])
+	return st.islandOpenSigs[key]
 }
-func (st *panelUIState) setMenuOpen(sigs map[string]*ui.Signal[bool], flags map[string]bool, key string, open bool) {
-	flags[key] = open
-	if sig := sigs[key]; sig != nil && sig.Peek() != open {
+
+func (st *panelUIState) setIslandOpen(key string, open bool) {
+	st.islandOpen[key] = open
+	if sig := st.islandOpenSigs[key]; sig != nil && sig.Peek() != open {
 		sig.Set(open)
 	}
 }
-func (st *panelUIState) setBarMenuOpen(key string, open bool) {
-	st.setMenuOpen(st.barMenuSigs, st.barMenuOpen, key, open)
-}
-func (st *panelUIState) setHeaderMenuOpen(key string, open bool) {
-	st.setMenuOpen(st.headerMenuSigs, st.headerMenuOpen, key, open)
-}
-
-func anchorElemFor(m map[string]*ui.Element, key string) *ui.Element {
-	if el := m[key]; el != nil {
-		return el
+func (st *panelUIState) islandScrollFor(key string) *ui.ScrollState {
+	if sc := st.islandScrolls[key]; sc != nil {
+		return sc
 	}
-	m[key] = &ui.Element{}
-	return m[key]
+	st.islandScrolls[key] = ui.NewScrollState()
+	return st.islandScrolls[key]
 }
 func (st *panelUIState) emptyScrollFor(key string) *ui.ScrollState {
 	if sc := st.emptyScrolls[key]; sc != nil {
@@ -388,5 +380,20 @@ func (p *Plugin) maybeAutoOpenPanel(parentID string, active []domain.TaskRecord)
 	}
 	if prev == 0 && cur > 0 && !p.manualClosed[parentID] && p.app != nil && p.app.ActiveSessionID() == parentID {
 		p.openPanelForTask(parentID, active[0].ID, true)
+	}
+}
+
+func (p *Plugin) handleStatusIslandAction(sessionID, islandKey, actionID string, tasks []domain.TaskRecord) {
+	p.ui.setIslandOpen(islandKey, false)
+	if actionID == "approve" {
+		for _, t := range tasks {
+			if t.State.IsActive() && p.hasPendingApproval(t.SessionID) {
+				p.OpenPanelForTask(sessionID, t.ID)
+				return
+			}
+		}
+	}
+	if len(tasks) > 0 {
+		p.OpenPanelForTask(sessionID, p.resolveSelectedTask(sessionID, tasks).ID)
 	}
 }

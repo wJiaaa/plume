@@ -1,10 +1,12 @@
 // panel.go 实现 plume.subagents 的 PanelTabContributor（右侧「子 Agent / Subagents」面板，快捷键 ⌥⌘U）：
-// 单行紧凑顶栏（单任务头像/多任务 AvatarPile + 向下名单 Popover + 停止）、内嵌 SteerMode ChildPane 与流内简报/报告尾。
+// 彻底移除顶部筛选下拉菜单，重塑为搭载 #002 AI Mascot 的纯净单智能体详情头（常驻零重建）+
+// 内嵌 SteerMode ChildPane 与流内简报/报告尾。
 package subagents
 
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -16,10 +18,9 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/atoms/mascot"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -69,7 +70,7 @@ type panelBodyKey struct {
 	activityLen                              int
 }
 
-// BuildPanelBody 渲染右侧子 Agent 面板：顶栏锚点与名单 Popover 常驻于高频 revSig 之外，
+// BuildPanelBody 渲染右侧子 Agent 显微镜面板：顶部为纯净单智能体 AI Mascot 详情头（无筛选下拉菜单），
 // 正文 ChildPane 仅随选中任务或结构状态变化重建，杜绝每秒闪白抖动与无效重挂载。
 func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req stateplugins.PanelBodyReq) {
 	if !p.enabled.Load() {
@@ -77,8 +78,6 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 	}
 	revSig, msg := p.mountUISignal(), bundleFor(m)
 	hdrKey := fmt.Sprintf("subagents-hdr-%d-%s", req.TabID, req.SessionID)
-	menuOpenSig := menuSigFor(p.ui.headerMenuSigs, p.ui.headerMenuOpen, hdrKey)
-	anchor := anchorElemFor(p.ui.headerAnchors, hdrKey)
 
 	watchRev := func() [3]uint64 {
 		var pRev, plRev uint64
@@ -93,22 +92,13 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 		}
 		return p.Registry().Store().ListTasks(req.SessionID)
 	}
-	syncHeaderMenu := func() {
-		if len(listTasks()) <= 1 && (p.ui.headerMenuOpen[hdrKey] || menuOpenSig.Peek()) {
-			p.ui.setHeaderMenuOpen(hdrKey, false)
-		}
-	}
-	syncHeaderMenu()
-	ui.Watch(watchRev, func(_, _ [3]uint64) { syncHeaderMenu() })
-
 	hasTasksMemo := ui.NewMemo(func() bool { _ = watchRev(); return len(listTasks()) > 0 })
-	hasMultiMemo := ui.NewMemo(func() bool { _ = watchRev(); return len(listTasks()) > 1 })
 
 	ui.Column().Key(fmt.Sprintf("subagents-panel-%d-%s", req.TabID, req.SessionID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip),
 	).Children(func() {
-		ui.Show(hasTasksMemo.Get, func() {
-			p.buildCompactPanelHeaderLive(pal, msg, req, hdrKey, watchRev, listTasks, menuOpenSig, anchor)
+		ui.Show(hasTasksMemo, func() {
+			p.buildSingleAgentDetailHeader(pal, msg, req, hdrKey, watchRev, listTasks)
 		})
 		ui.DynamicOn(func() panelBodyKey {
 			_ = watchRev()
@@ -131,19 +121,6 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 				p.buildPanelBodyFlow(pal, msg, req, bk)
 			}
 		})
-	})
-
-	ui.Show(func() bool { return menuOpenSig.Get() && hasMultiMemo.Get() }, func() {
-		popW := float32(300)
-		if req.PanelW > 0 {
-			popW = min(float32(348), max(float32(240), req.PanelW-20))
-		}
-		p.buildRosterPopoverLive(pal, msg, hdrKey+"-popover", *anchor, overlay.PlacementBottom, popW, req.SessionID, revSig, func() []domain.TaskRecord { return orderRosterTasks(listTasks()) }, func() string {
-			if tasks := listTasks(); len(tasks) > 0 {
-				return p.resolveSelectedTask(req.SessionID, tasks).ID
-			}
-			return ""
-		}, req.CWD, func() { p.ui.setHeaderMenuOpen(hdrKey, false) })
 	})
 }
 
@@ -210,145 +187,179 @@ func (p *Plugin) buildPanelBodyFlow(pal theme.Palette, msg msgBundle, req statep
 			})
 		})
 	}
-	if p.app != nil && p.childPane != nil && (selected.SessionID != "" || isNative) {
-		p.childPane.Build(p.app, pal, childchat.Options{
-			PaneID: panelPaneID(req.TabID), SessionID: selected.SessionID, Width: req.PanelW, Popout: req.Popout,
-			SteerMode: true, ComposerDisabled: !canSteer, ReadOnlyModelBadge: !isNative, ModelBadgeTip: msg.ModelBadgeTip,
-			Placeholder: placeholder, EmptySlot: emptySlot, RenderFirstUserMsg: renderBrief, RenderTurnFooter: renderFooter,
-			FilterReplyText: func(_ int, isLastReply bool, text string) string {
-				return chooseStr(isLastReply && domain.ReportMatchesProse(selected, text), "", text)
-			},
-		})
-	} else {
-		emptySlot(pal)
-	}
-}
 
-func (p *Plugin) buildHeaderSubtitle(pal theme.Palette, msg msgBundle, selected domain.TaskRecord, waiting bool, metrics domain.TaskMetrics) {
-	statusCol := chooseColor(selected.State == domain.TaskFailed, pal.Danger, chooseColor(waiting, pal.Accent, pal.InkFaint))
-	tickSig, liveAct := mountSecondTicker(selected.State == domain.TaskRunning), ""
-	if selected.State == domain.TaskRunning && !waiting && !metrics.Reconnecting {
-		liveAct = p.liveTaskActivity(selected, msg)
+	// 与顶栏 AI Mascot 420ms 融合节奏统一：切换智能体时正文以 140ms 轻柔淡入（ReduceMotion 瞬切），零硬切割裂感。
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
+	flowWrap := ui.Column().Key(fmt.Sprintf("subagents-body-%d-%s", req.TabID, selected.ID)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+	)
+	if !reduced {
+		fadeSpec := ui.Animation{Duration: 140 * time.Millisecond, Ease: theme.EasePlumeOut}
+		op := ui.NewAnimated(0, fadeSpec)
+		op.Animate(1, fadeSpec)
+		flowWrap.Style(ui.LiveOpacity(op))
 	}
-	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Overflow(s.Clip)).Children(func() {
-		ui.Text("@"+selected.Agent).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
-		stStyle := []s.Attr{s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(statusCol), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0)}
-		if selected.State == domain.TaskRunning {
-			ui.Text(func() string {
-				_ = tickSig.Get()
-				return msg.taskCardStatus(selected.State, waiting, true, p.taskMetrics(selected, uiNow()))
-			}).Style(stStyle...)
+	flowWrap.Children(func() {
+		if p.app != nil && p.childPane != nil && (selected.SessionID != "" || isNative) {
+			p.childPane.Build(p.app, pal, childchat.Options{
+				PaneID: panelPaneID(req.TabID), SessionID: selected.SessionID, Width: req.PanelW, Popout: req.Popout,
+				SteerMode: true, ComposerDisabled: !canSteer, ReadOnlyModelBadge: !isNative, ModelBadgeTip: msg.ModelBadgeTip,
+				Placeholder: placeholder, EmptySlot: emptySlot, RenderFirstUserMsg: renderBrief, RenderTurnFooter: renderFooter,
+				FilterReplyText: func(_ int, isLastReply bool, text string) string {
+					return chooseStr(isLastReply && domain.ReportMatchesProse(selected, text), "", text)
+				},
+			})
 		} else {
-			ui.Text(msg.taskCardStatus(selected.State, waiting, true, metrics)).Style(stStyle...)
-		}
-		if liveAct != "" {
-			ui.Text(liveAct).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(2), s.MinWidth(0))
+			emptySlot(pal)
 		}
 	})
 }
 
-func (p *Plugin) buildCompactPanelHeaderLive(
+type detailHeaderSnap struct {
+	id, agent, desc, badge, statusText, liveAct, colorName string
+	state                                                  domain.TaskState
+	mascotSt                                               mascot.State
+	waiting, canStop                                       bool
+}
+
+// buildSingleAgentDetailHeader 渲染右侧边栏纯净「单智能体详情头」：
+// 26px 高辨识活体 #002 AI Mascot + 角色标题与语义状态徽标 + tnum 耗时/调用数 + 停止钮；
+// 彻底移除筛选/切换下拉菜单与多任务叠堆触发器，顶栏常驻局部响应式刷新零整块重建。
+func (p *Plugin) buildSingleAgentDetailHeader(
 	pal theme.Palette, msg msgBundle, req stateplugins.PanelBodyReq, hdrKey string,
-	watchRev func() [3]uint64, listTasks func() []domain.TaskRecord, menuOpenSig *ui.Signal[bool], anchor *ui.Element,
+	watchRev func() [3]uint64, listTasks func() []domain.TaskRecord,
 ) {
-	triggerHover := ui.NewSignal(false)
-	ui.Row().Key(hdrKey).Style(
-		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10, theme.Space6, theme.Space6),
-		s.Gap(theme.Space6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.Line),
-	).Children(func() {
-		ui.Box().Key(hdrKey+"-anchor").Style(s.Grow(1), s.MinWidth(0)).Ref(anchor).Children(func() {
-			ui.DynamicOn(func() string {
-				_ = watchRev()
-				tasks := listTasks()
-				if len(tasks) == 0 {
-					return ""
-				}
-				sel := p.resolveSelectedTask(req.SessionID, tasks)
-				var sb strings.Builder
-				fmt.Fprintf(&sb, "%d|%s|%s|%s|%v|%s", len(tasks), sel.ID, sel.State, sel.Description, p.hasPendingApproval(sel.SessionID), p.liveTaskActivity(sel, msg))
-				for _, t := range orderRosterTasks(tasks) {
-					fmt.Fprintf(&sb, ";%s:%s:%v", t.ID, t.State, p.hasPendingApproval(t.SessionID))
-				}
-				return sb.String()
-			}, func(sig string) {
-				if sig == "" {
-					return
-				}
-				tasks := listTasks()
-				if len(tasks) == 0 {
-					return
-				}
-				selected, avatars := p.resolveSelectedTask(req.SessionID, tasks), p.avatarMapFor(req.CWD)
-				waiting, metrics := p.hasPendingApproval(selected.SessionID), p.taskMetrics(selected, uiNow())
-				desc := chooseStr(strings.TrimSpace(selected.Description) != "", strings.TrimSpace(selected.Description), msg.DefaultTaskTitle)
-				if len(tasks) == 1 {
-					singleRow := ui.Row().Key(hdrKey+"-single").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space2, theme.Space4), s.Align(s.Center), s.Gap(theme.Space8))
-					singleRow.OnHover(func(in bool) { triggerHover.Set(in) })
-					singleRow.Children(func() {
-						display.AgentAvatarAnimated(hdrKey+"-av", p.taskAvatar(req.SessionID, selected.ID, selected.Agent, avatars), 22, taskAvatarMood(selected.State, waiting), pal, triggerHover)
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-							ui.Text(desc).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"))
-							p.buildHeaderSubtitle(pal, msg, selected, waiting, metrics)
-						})
-					})
-					return
-				}
-				ordered := orderRosterTasks(tasks)
-				// 头部头像叠堆与主区 AgentsBar 统计口径统一：存在活跃任务时仅计活跃任务，并缩小叠堆省出标题宽度。
-				pileTasks := make([]domain.TaskRecord, 0, len(ordered))
-				for _, t := range ordered {
-					if t.State.IsActive() {
-						pileTasks = append(pileTasks, t)
-					}
-				}
-				if len(pileTasks) == 0 {
-					pileTasks = ordered
-				} else if !selected.State.IsActive() {
-					pileTasks = append([]domain.TaskRecord{selected}, pileTasks...)
-				}
-				pileItems := make([]display.AvatarPileItem, 0, len(pileTasks))
-				for _, t := range pileTasks {
-					pileItems = append(pileItems, display.AvatarPileItem{ID: t.ID, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars), Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID))})
-				}
-				trigger := ui.ButtonBase().Key(hdrKey+"-trigger").Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space4, theme.Space6), s.Radius(pal.RBtn), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)), s.When(menuOpenSig, s.Background(pal.CardHover))).Label(fmt.Sprintf("@%s %s", selected.Agent, desc)).Expanded(menuOpenSig)
-				pal.Hover(trigger)
-				trigger.OnHover(triggerHover.Set)
-				trigger.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						display.AvatarPile(pal, display.AvatarPileOptions{
-							Key: hdrKey + "-pile", Items: pileItems, FocusID: selected.ID, Size: 22, Max: 2, Surface: pal.Shell,
-							ExpandedFunc: func() bool { return triggerHover.Get() || menuOpenSig.Get() }, Reduced: pal.Reduced,
-						})
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-								ui.Text(desc).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
-								buildRotateChevron(hdrKey+"-caret", menuOpenSig, pal)
-							})
-							p.buildHeaderSubtitle(pal, msg, selected, waiting, metrics)
-						})
-					})
-				})
-				trigger.OnClick(func() { p.ui.setHeaderMenuOpen(hdrKey, !menuOpenSig.Peek()) })
+	hdrHover := ui.NewSignal(false)
+	var mascotReducedFn func() bool
+	if p.app != nil {
+		mascotReducedFn = func() bool {
+			_ = p.app.Signals.Watch(kit.DomainSettings)
+			return pal.Reduced || p.app.WatchReduceMotion()
+		}
+	}
+
+	runningMemo := ui.NewMemo(func() bool {
+		_ = watchRev()
+		tasks := listTasks()
+		if len(tasks) == 0 {
+			return false
+		}
+		return p.resolveSelectedTask(req.SessionID, tasks).State == domain.TaskRunning
+	})
+	tickSig := mountDynamicSecondTicker(runningMemo.Get)
+
+	snapMemo := ui.NewMemo(func() detailHeaderSnap {
+		_ = watchRev()
+		if runningMemo.Get() {
+			_ = tickSig.Get()
+		}
+		tasks := listTasks()
+		if len(tasks) == 0 {
+			return detailHeaderSnap{}
+		}
+		sel := p.resolveSelectedTask(req.SessionID, tasks)
+		waiting := sel.State.IsActive() && p.hasPendingApproval(sel.SessionID)
+		metrics := p.taskMetrics(sel, uiNow())
+		act := ""
+		if sel.State == domain.TaskRunning && !waiting && !metrics.Reconnecting {
+			act = p.liveTaskActivity(sel, msg)
+		}
+		av := p.taskAvatar(req.SessionID, sel.ID, sel.Agent, p.avatarMapFor(req.CWD))
+		colName := string(av.Color)
+		if colName == "" {
+			colName = "blue"
+		}
+		desc := chooseStr(strings.TrimSpace(sel.Description) != "", strings.TrimSpace(sel.Description), msg.DefaultTaskTitle)
+		badge := chooseStr(waiting, msg.StatusWaitingApproval, chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(sel.State)))
+		return detailHeaderSnap{
+			id: sel.ID, agent: sel.Agent, desc: desc, badge: badge,
+			statusText: msg.headerMetaLine(sel.State, metrics),
+			liveAct:    act, colorName: colName, state: sel.State,
+			mascotSt: p.mascotStateForTask(sel, waiting, act),
+			waiting:  waiting, canStop: sel.State.IsActive() && !sel.IsProviderNative(),
+		}
+	})
+
+	row := ui.Row().Key(hdrKey).Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space10), s.Align(s.Center),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.Line),
+	)
+	row.OnHover(hdrHover.Set)
+	row.Children(func() {
+		ui.DynamicOn(func() string { return snapMemo.Get().colorName }, func(colorName string) {
+			if colorName == "" {
+				return
+			}
+			mascot.WithPalette(pal, func() mascot.State { return snapMemo.Get().mascotSt }, mascot.Options{
+				Key: hdrKey + "-mascot-" + colorName, Size: 26, ColorName: colorName,
+				ReducedFn: mascotReducedFn, HostHovered: hdrHover.Get,
+				LabelFn: func() string { sn := snapMemo.Get(); return "@" + sn.agent + " " + sn.desc },
 			})
 		})
-		ui.DynamicOn(func() string {
-			_ = watchRev()
-			if tasks := listTasks(); len(tasks) > 0 {
-				if sel := p.resolveSelectedTask(req.SessionID, tasks); sel.State.IsActive() && !sel.IsProviderNative() {
-					return sel.ID
-				}
-			}
-			return ""
-		}, func(stopTID string) {
-			if stopTID != "" {
-				action.IconButton(pal, action.IconSpec{
-					Key: "subagents-stop-" + stopTID, Icon: icons.CircleStop, Label: msg.StopBtn, Tooltip: msg.StopTaskTip,
-					Size: theme.HeightSM, IconSize: 15, Tone: action.IconToneDangerHover, ShrinkZero: true,
-					OnClick: func() { _, _ = p.Registry().StopTask("", stopTID); p.bumpUI(kit.DomainPanel, kit.DomainPlugins) },
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Text(func() string { return snapMemo.Get().desc }).Key(hdrKey+"-title").Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold),
+					s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+				)
+				ui.Box().Key(hdrKey+"-badge").Style(
+					s.NoShrink(true), s.Padding(1, theme.Space6), s.Radius(pal.RSM),
+					s.Background(func() s.Color { bg, _ := headerBadgeColors(snapMemo.Get(), pal); return bg }),
+				).Children(func() {
+					ui.Text(func() string { return snapMemo.Get().badge }).Style(
+						s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+						s.TextColor(func() s.Color { _, fg := headerBadgeColors(snapMemo.Get(), pal); return fg }),
+					)
 				})
-			}
+			})
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Overflow(s.Clip)).Children(func() {
+				ui.Text(func() string { return "@" + snapMemo.Get().agent }).Style(
+					s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true),
+				)
+				ui.Show(func() bool { return snapMemo.Get().statusText != "" }, func() {
+					ui.Text(func() string { return snapMemo.Get().statusText }).Style(
+						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(func() s.Color {
+							sn := snapMemo.Get()
+							return chooseColor(sn.state == domain.TaskFailed, pal.Danger, chooseColor(sn.waiting, pal.Accent, pal.InkFaint))
+						}),
+					)
+				})
+				ui.Show(func() bool { return snapMemo.Get().liveAct != "" }, func() {
+					ui.Text(func() string { return snapMemo.Get().liveAct }).Style(
+						s.FontSize(theme.FontLabel), s.TextColor(pal.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(2), s.MinWidth(0),
+					)
+				})
+			})
+		})
+		ui.Show(func() bool { return snapMemo.Get().canStop }, func() {
+			action.IconButton(pal, action.IconSpec{
+				Key: hdrKey + "-stop", Icon: icons.CircleStop, Label: msg.StopBtn, Tooltip: msg.StopTaskTip,
+				Size: theme.HeightSM, IconSize: 15, Tone: action.IconToneDangerHover, ShrinkZero: true,
+				OnClick: func() {
+					if tid := snapMemo.Peek().id; tid != "" {
+						_, _ = p.Registry().StopTask("", tid)
+						p.bumpUI(kit.DomainPanel, kit.DomainPlugins)
+					}
+				},
+			})
 		})
 	})
+}
+
+func headerBadgeColors(sn detailHeaderSnap, pal theme.Palette) (bg, fg s.Color) {
+	switch {
+	case sn.state == domain.TaskFailed:
+		return pal.Danger.Alpha(0.14), pal.Danger
+	case sn.waiting:
+		return pal.Accent.Alpha(0.14), pal.Accent
+	case sn.state == domain.TaskDone:
+		return pal.Ok.Alpha(0.14), pal.Ok
+	case sn.state == domain.TaskRunning:
+		return pal.Ink.Alpha(0.08), pal.InkMuted
+	default:
+		return pal.Ink.Alpha(0.06), pal.InkFaint
+	}
 }
 
 func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord) domain.TaskRecord {
@@ -359,19 +370,6 @@ func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord)
 		}
 	}
 	return orderRosterTasks(tasks)[0]
-}
-
-func (p *Plugin) rosterRowMeta(t domain.TaskRecord, msg msgBundle, pal theme.Palette) (desc, elapsed, statusLine, callsText string, statusCol s.Color) {
-	desc = chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
-	waiting, metrics := p.hasPendingApproval(t.SessionID), p.taskMetrics(t, uiNow())
-	stText := chooseStr(waiting, msg.StatusWaitingApproval, chooseStr(metrics.Reconnecting, msg.ReconnectingLabel, msg.statusLabel(t.State)))
-	statusLine = "@" + t.Agent + " · " + stText
-	statusCol = chooseColor(t.State == domain.TaskFailed, pal.Danger, chooseColor(waiting, pal.Accent, pal.InkFaint))
-	if t.State != domain.TaskQueued {
-		elapsed = domain.FormatElapsed(metrics.Elapsed)
-		callsText = chooseStr(msg.en && metrics.ToolCalls == 1, "1 call", msg.countPhrase(metrics.ToolCalls, "calls", "次调用"))
-	}
-	return desc, elapsed, statusLine, callsText, statusCol
 }
 
 func (p *Plugin) buildWayBackRow(pal theme.Palette, msg msgBundle, key, parentID string, t domain.TaskRecord) {

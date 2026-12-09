@@ -6842,5 +6842,113 @@
   "railMeterRefreshItem": "刷新 %s",
   "railMeterOpenSettings": "打开插件设置",
   "railMeterClickOpenSettings": "点击打开插件设置",
-  "railMeterMetricFallback": "指标"
+  "railMeterMetricFallback": "指标",
+  "agentStatusHeaderTitle": "子智能体状态",
+  "agentStatusExpandTip": "展开子智能体详情",
+  "agentStatusCollapseTip": "收起子智能体详情",
+  "agentStatusInspectTip": "在右侧边栏查看详情",
+  "agentStatusWorkingMany": "{count} 个子智能体运行中",
+  "@agentStatusWorkingMany": {
+    "description": "Dynamic island pill headline when multiple sub-agents are running.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusDoneMany": "已完成 {count} 个子智能体",
+  "@agentStatusDoneMany": {
+    "description": "Dynamic island pill headline when multiple sub-agents finished.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusDoneOne": "已完成 1 个子智能体",
+  "agentStatusFailedMany": "{count} 个子智能体出错",
+  "@agentStatusFailedMany": {
+    "description": "Dynamic island pill headline when multiple sub-agents failed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusFailedOne": "1 个子智能体出错",
+  "agentStatusNeedsApproval": "{count} 项等待你的审批",
+  "@agentStatusNeedsApproval": {
+    "description": "Dynamic island summary when one or more sub-agents await user approval.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusPausedMany": "{count} 个子智能体排队中",
+  "@agentStatusPausedMany": {
+    "description": "Dynamic island pill headline when sub-agents are queued or paused.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusStoppedMany": "{count} 个子智能体已停止",
+  "@agentStatusStoppedMany": {
+    "description": "Dynamic island pill headline when sub-agents were stopped.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryTotal": "{count} 个子智能体",
+  "@agentStatusSummaryTotal": {
+    "description": "Expanded dynamic island header total agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryRunning": "{count} 运行中",
+  "@agentStatusSummaryRunning": {
+    "description": "Expanded dynamic island header running agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryQueued": "{count} 排队中",
+  "@agentStatusSummaryQueued": {
+    "description": "Expanded dynamic island header queued agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryDone": "{count} 已完成",
+  "@agentStatusSummaryDone": {
+    "description": "Expanded dynamic island header completed agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusSummaryFailed": "{count} 出错",
+  "@agentStatusSummaryFailed": {
+    "description": "Expanded dynamic island header failed agent count.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentStatusActionApprove": "处理审批",
+  "agentStatusActionOpenPanel": "右侧查看",
+  "agentStatusFooterHint": "点击任意智能体在右侧查看完整过程"
 }

@@ -105,10 +105,8 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	if !h.app.Panels.PanelOpen {
 		t.Fatal("0 -> >0 active subagent transition should auto-open panel once")
 	}
-	for _, want := range []string{"2 个运行中", "1 个排队中"} {
-		if !tester.HasText(want) {
-			t.Fatalf("multi-task AgentsBar missing %q; texts=%q", want, tester.Texts())
-		}
+	if !tester.HasText("2 个子智能体运行中 · 1 排队中") {
+		t.Fatalf("multi-task StatusIsland missing expected pill headline; texts=%q", tester.Texts())
 	}
 
 	// 3. 手动关闭面板后，后续渲染不得再次抢占打开。
@@ -120,41 +118,40 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 		t.Fatal("manually closed panel must not be re-opened while tasks keep running")
 	}
 
-	// 4. 点击多任务 AgentsBar（标签为 headline）向上弹出 RosterMenu 名单，再点击条目打开并定位目标任务。
-	if err := tester.Click("2 个运行中"); err != nil {
-		t.Fatalf("click multi-task AgentsBar failed: %v", err)
+	// 4. 点击主会话灵动岛胶囊原地弹簧展开详情卡片，点击单只智能体直达右侧边栏聚焦目标任务并收拢灵动岛。
+	if err := tester.Click("2 个子智能体运行中 · 1 排队中"); err != nil {
+		t.Fatalf("click multi-task StatusIsland pill failed: %v", err)
 	}
 	tester.Frame()
 	if !tester.HasText("跑门禁检查") || !tester.HasText("排队审阅") {
-		t.Fatalf("upward RosterMenu popover should list active tasks; texts=%q", tester.Texts())
+		t.Fatalf("expanded StatusIsland card should list all sub-agents; texts=%q", tester.Texts())
 	}
 	if err := tester.Click("@verify 跑门禁检查"); err != nil {
-		t.Fatalf("click roster item in AgentsBar popover failed: %v", err)
+		t.Fatalf("click agent row in StatusIsland card failed: %v", err)
 	}
 	tester.Frame()
 	if !h.app.Panels.PanelOpen || h.plugin.selectedTask["parent-1"] != "sa-r2" {
 		t.Fatalf("expected panel open on sa-r2, open=%v selected=%q", h.app.Panels.PanelOpen, h.plugin.selectedTask["parent-1"])
 	}
-
-	// 5. 2→1→2 活跃任务数变化应清空 barMenuOpen；全部归零后应重置 manualClosed，使下一波 0→>0 再次自动展开。
-	if err := tester.Click("2 个运行中"); err != nil {
-		t.Fatalf("re-open multi-task AgentsBar failed: %v", err)
+	islandKey := "subagents-status-island-primary-parent-1"
+	if h.plugin.ui.islandOpen[islandKey] {
+		t.Fatal("selecting an agent row should smoothly collapse StatusIsland")
 	}
-	tester.Frame()
-	t2.State = domain.TaskDone
-	t3.State = domain.TaskDone
+
+	// 5. 全部任务完成后，灵动岛优雅停留完成态收尾摘要（不消失，仍可点击展开回顾）；
+	// 活跃数归零同时重置 manualClosed，使下一波 0→>0 再次自动展开右侧面板。
+	t1.State, t1.FinishedAt = domain.TaskDone, now
+	t2.State, t2.FinishedAt = domain.TaskDone, now
+	t3.State, t3.FinishedAt = domain.TaskDone, now
+	_ = st.SaveTask(t1)
 	_ = st.SaveTask(t2)
 	_ = st.SaveTask(t3)
-	h.plugin.requestRepaint()
-	tester.Frame()
-	if h.plugin.ui.barMenuOpen["subagents-agents-bar-primary-parent-1"] {
-		t.Fatal("barMenuOpen must reset when active tasks drop below 2")
-	}
-	t1.State = domain.TaskDone
-	_ = st.SaveTask(t1)
 	h.app.Panels.PanelOpen = false
 	h.plugin.requestRepaint()
-	tester.Frame() // 活跃数归零，重置 manualClosed
+	tester.Frame()
+	if !tester.HasText("已完成 3 个子智能体") {
+		t.Fatalf("after all tasks finish, StatusIsland should stay visible with completion summary; texts=%q", tester.Texts())
+	}
 	_ = st.SaveTask(domain.TaskRecord{
 		ID: "sa-r4", ParentID: "parent-1", SessionID: "child-run",
 		Agent: "explore", Description: "第二波任务", State: domain.TaskRunning, StartedAt: now, CreatedAt: now,
