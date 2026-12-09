@@ -150,8 +150,12 @@ func TestRegressionLocaleSwitchKeepsWindowView(t *testing.T) {
 				en.PlanDraftAddStep(),
 				en.PlanDraftKeepPlanning(),
 				en.PlanDraftApprove(),
-				en.PlanNodeFilesCount(2),
-				en.PlanNodeNotesCount(1),
+				// #008 移除右侧「总览」Tab 监控后台后统一展示极简节点详情页，校验其全部响应式标题与计数原地切英文。
+				en.PlanDetailStepCounter(1, 1),
+				en.PlanNodeTitleLabel(),
+				en.PlanNodeDesignHeading(),
+				en.PlanNodeFilesHeading(),
+				en.PlanNodeCommentsHeading(),
 			},
 		},
 		{
