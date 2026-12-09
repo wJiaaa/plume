@@ -1,0 +1,977 @@
+// code_readability_ast.go.tmpl 是 Plume 全仓基于 Go AST 的代码可读性与反恶意压行门禁工具源码。
+// 由 scripts/ci/check-code-readability.sh 在用户私有 0700 缓存目录或 mktemp -d 进程私有目录编译执行。
+//
+// 5 条零误报精确规则（仅扫描手写生产 .go 文件，自动跳过 *_test.go、testdata/、vendor/、.git/、build/ 与标准生成文件）：
+//
+//	R1 超长压缩逻辑代码行：剔除注释并把 >32 字符的字符串字面量折算为 16 字符后，有效逻辑宽度 >= 180 字符；
+//	R2 无关多变量并排单行赋值：单行 AssignStmt 且 len(Lhs)>=3 && len(Rhs)>=3，满足 (len(Rhs)>=4 && eff>=90) 或 (len(Rhs)==3 && eff>=120)；
+//	R3 单行复杂/超长内联闭包：单行 FuncLit 含 >=2 条语句，或所在行 eff>=180，或所在行 eff>=150 且（同行 >=2 个单行闭包 或 闭包自身有效长度 >=90）；
+//	R4 同行显式分号强拼多条语句：BlockStmt/CaseClause/CommClause 中相邻语句起止同行（单行 FuncLit 自身函数体已归口 R3 避免双计）；
+//	R5 无语义机械碎拆文件名：剥离合法构建平台/架构后缀后，拦截 *_part[0-9]*.go、*_extra.go、*_more.go（豁免 UI 交互 *_show/load/nav/view/see/read_more.go）、*_[0-9]+.go。
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/scanner"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+const (
+	ruleR1 = "R1"
+	ruleR2 = "R2"
+	ruleR3 = "R3"
+	ruleR4 = "R4"
+	ruleR5 = "R5"
+
+	r1EffLimit          = 180
+	r2FourVarEffLimit   = 90
+	r2ThreeVarEffLimit  = 120
+	r3LineEffHardLimit  = 180
+	r3LineEffSoftLimit  = 150
+	r3ClosureEffLimit   = 90
+	stringCollapseAfter = 32
+	stringCollapseWidth = 16
+)
+
+var skipDirs = map[string]bool{
+	".git":         true,
+	".mygo":        true,
+	"build":        true,
+	"node_modules": true,
+	"vendor":       true,
+	".agents":      true,
+	"testdata":     true,
+}
+
+var (
+	reGenerated         = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+	rePlatformSuffix    = regexp.MustCompile(`_(darwin|linux|windows|unix|other|stub|e2e|cgo|nocgo|amd64|arm64|386|arm|wasm|ppc64|ppc64le|riscv64|s390x|loong64|mips|mips64|mipsle|mips64le)$`)
+	reBadPartSuffix     = regexp.MustCompile(`_part(_?[0-9]+)?$`)
+	reBadNumericSuffix  = regexp.MustCompile(`_[0-9]+$`)
+	reAllowedMorePhrase = regexp.MustCompile(`_(show|load|nav|view|see|read)_more$`)
+)
+
+type violation struct {
+	file    string
+	line    int
+	rule    string
+	message string
+	snippet string
+}
+
+type ruleCounts struct {
+	r1, r2, r3, r4, r5 int
+}
+
+func (c ruleCounts) total() int {
+	return c.r1 + c.r2 + c.r3 + c.r4 + c.r5
+}
+
+func (c *ruleCounts) add(rule string) {
+	switch rule {
+	case ruleR1:
+		c.r1++
+	case ruleR2:
+		c.r2++
+	case ruleR3:
+		c.r3++
+	case ruleR4:
+		c.r4++
+	case ruleR5:
+		c.r5++
+	}
+}
+
+type baselineEntry struct {
+	total       int
+	hasPerRule  bool
+	perRuleCaps ruleCounts
+}
+
+type lineSpan struct {
+	start int
+	end   int
+	kind  int // 0=comment(移除), 1=长字符串折算16, 2=跨行字符串续行体(折算0)
+}
+
+type lineInfo struct {
+	effLen  int
+	rawText string
+	spans   []lineSpan
+	lineOff int // 本行在文件字节切片中的起始偏移
+}
+
+func isGeneratedGo(src []byte) bool {
+	for _, line := range bytes.Split(src, []byte("\n")) {
+		trimmed := bytes.TrimRight(line, "\r")
+		if reGenerated.Match(trimmed) {
+			return true
+		}
+		if bytes.HasPrefix(trimmed, []byte("package ")) {
+			return false
+		}
+	}
+	return false
+}
+
+// computeLines 利用 Go 官方 scanner 精确剥离注释，并将 >32 字符的字符串字面量（含跨行 raw string）
+// 折算为固定 16 字符宽度，避免 SVG、提示词、SQL 与长 URL 注释产生误报。
+func computeLines(tf *token.File, src []byte) []lineInfo {
+	rawLines := bytes.Split(src, []byte("\n"))
+	n := len(rawLines)
+	starts := make([]int, n)
+	off := 0
+	for i, l := range rawLines {
+		starts[i] = off
+		off += len(l) + 1
+	}
+
+	lineSpans := make([][]lineSpan, n)
+	var s scanner.Scanner
+	s.Init(tf, src, nil, scanner.ScanComments)
+	for {
+		pos, tok, lit := s.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok != token.COMMENT && tok != token.STRING {
+			continue
+		}
+		if len(lit) == 0 {
+			continue
+		}
+		so := tf.Offset(pos)
+		eo := so + len(lit)
+		sl := tf.Position(pos).Line - 1
+		el := tf.Position(pos+token.Pos(len(lit)-1)).Line - 1
+		if sl < 0 || el >= n || sl > el {
+			continue
+		}
+		if tok == token.COMMENT {
+			for ln := sl; ln <= el; ln++ {
+				a := max(so, starts[ln]) - starts[ln]
+				b := min(eo, starts[ln]+len(rawLines[ln])) - starts[ln]
+				if a < b {
+					lineSpans[ln] = append(lineSpans[ln], lineSpan{start: a, end: b, kind: 0})
+				}
+			}
+			continue
+		}
+		// token.STRING
+		runeLen := utf8.RuneCountInString(lit)
+		if sl == el {
+			if runeLen > stringCollapseAfter {
+				a := so - starts[sl]
+				b := eo - starts[sl]
+				if a >= 0 && b <= len(rawLines[sl]) && a < b {
+					lineSpans[sl] = append(lineSpans[sl], lineSpan{start: a, end: b, kind: 1})
+				}
+			}
+			continue
+		}
+		// 跨行 raw string：首行按 16 计（若总长 >32），后续各行字符串体按 0 计。
+		for ln := sl; ln <= el; ln++ {
+			a := max(so, starts[ln]) - starts[ln]
+			b := min(eo, starts[ln]+len(rawLines[ln])) - starts[ln]
+			if a >= b {
+				continue
+			}
+			if ln == sl {
+				if runeLen > stringCollapseAfter {
+					lineSpans[ln] = append(lineSpans[ln], lineSpan{start: a, end: b, kind: 1})
+				}
+			} else {
+				lineSpans[ln] = append(lineSpans[ln], lineSpan{start: a, end: b, kind: 2})
+			}
+		}
+	}
+
+	out := make([]lineInfo, n)
+	for i, raw := range rawLines {
+		clean := bytes.TrimRight(raw, "\r")
+		sp := lineSpans[i]
+		if len(sp) == 0 {
+			out[i] = lineInfo{
+				effLen:  utf8.RuneCount(bytes.TrimRight(clean, " \t")),
+				rawText: string(clean),
+				lineOff: starts[i],
+			}
+			continue
+		}
+		sort.Slice(sp, func(a, b int) bool { return sp[a].start < sp[b].start })
+		out[i] = lineInfo{
+			effLen:  calcEffectiveSegmentLen(clean, sp, 0, len(clean), true),
+			rawText: string(clean),
+			spans:   sp,
+			lineOff: starts[i],
+		}
+	}
+	return out
+}
+
+// calcEffectiveSegmentLen 计算单行切片 [segStart, segEnd) 在应用注释剥离与长字符串折算后的有效 rune 宽度。
+func calcEffectiveSegmentLen(clean []byte, spans []lineSpan, segStart, segEnd int, trimRightSpace bool) int {
+	if segStart < 0 {
+		segStart = 0
+	}
+	if segEnd > len(clean) {
+		segEnd = len(clean)
+	}
+	if segStart >= segEnd {
+		return 0
+	}
+	var buf bytes.Buffer
+	cur := segStart
+	extra := 0
+	for _, sp := range spans {
+		if sp.end <= segStart || sp.start >= segEnd {
+			continue
+		}
+		s := max(sp.start, segStart)
+		e := min(sp.end, segEnd)
+		if s > cur {
+			buf.Write(clean[cur:s])
+		}
+		if sp.kind == 1 {
+			extra += stringCollapseWidth
+		}
+		if e > cur {
+			cur = e
+		}
+	}
+	if cur < segEnd {
+		buf.Write(clean[cur:segEnd])
+	}
+	b := buf.Bytes()
+	if trimRightSpace {
+		b = bytes.TrimRight(b, " \t")
+	}
+	return utf8.RuneCount(b) + extra
+}
+
+// checkBadFilename 实现 R5：校验生产 .go basename 是否为无语义机械碎拆命名。
+func checkBadFilename(rel string) (string, bool) {
+	base := filepath.Base(rel)
+	if !strings.HasSuffix(base, ".go") {
+		return "", false
+	}
+	stem := strings.TrimSuffix(base, ".go")
+	// 反复剥离末尾合法 OS / ARCH / 构建桩后缀，以防 foo_part2_darwin.go 绕过，同时放行 foo_386.go。
+	for {
+		next := rePlatformSuffix.ReplaceAllString(stem, "")
+		if next == stem || next == "" {
+			break
+		}
+		stem = next
+	}
+	switch {
+	case reBadPartSuffix.MatchString(stem):
+		return "无语义分片后缀 (*_part*.go)，请优先抽提公共封装或按业务子职责语义命名", true
+	case strings.HasSuffix(stem, "_extra"):
+		return "无语义后缀 (*_extra.go)，请优先抽提公共封装或按业务子职责语义命名", true
+	case strings.HasSuffix(stem, "_more") && !reAllowedMorePhrase.MatchString(stem):
+		return "无语义后缀 (*_more.go)，请优先抽提公共封装或按业务子职责语义命名", true
+	case reBadNumericSuffix.MatchString(stem):
+		return "无语义纯数字序号后缀 (*_[0-9]+.go)，请按业务子职责语义命名", true
+	default:
+		return "", false
+	}
+}
+
+func truncateSnippet(s string, maxRunes int) string {
+	t := strings.TrimSpace(s)
+	if utf8.RuneCountInString(t) <= maxRunes {
+		return t
+	}
+	r := []rune(t)
+	return string(r[:maxRunes]) + "..."
+}
+
+func scanFile(root, fullPath string) (rel string, skippedGen bool, violations []violation, parseErr error) {
+	src, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", false, nil, err
+	}
+	r, err := filepath.Rel(root, fullPath)
+	if err != nil {
+		return "", false, nil, err
+	}
+	rel = filepath.ToSlash(r)
+	if isGeneratedGo(src) {
+		return rel, true, nil, nil
+	}
+
+	// R5：文件名规范检查
+	if reason, bad := checkBadFilename(rel); bad {
+		violations = append(violations, violation{
+			file:    rel,
+			line:    1,
+			rule:    ruleR5,
+			message: reason,
+			snippet: filepath.Base(rel),
+		})
+	}
+
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+	if err != nil {
+		return rel, false, violations, fmt.Errorf("解析 Go 源码失败 %s: %w", rel, err)
+	}
+	tf := fset.File(af.Pos())
+	lines := computeLines(tf, src)
+
+	// R1：超长压缩逻辑代码行（effective_len >= 180）
+	for i, info := range lines {
+		if info.effLen >= r1EffLimit {
+			violations = append(violations, violation{
+				file:    rel,
+				line:    i + 1,
+				rule:    ruleR1,
+				message: fmt.Sprintf("有效逻辑行宽 %d 字符（上限 <%d），禁止为卡行数恶意压行，请拆行或抽提辅助函数", info.effLen, r1EffLimit),
+				snippet: truncateSnippet(info.rawText, 120),
+			})
+		}
+	}
+
+	// 一次遍历收集 R2（多变量单行并排赋值）与 R3（单行内联闭包）
+	r2Seen := make(map[int]bool)
+	type funcLitItem struct {
+		stmts  int
+		effLen int
+	}
+	funcLitsByLine := make(map[int][]funcLitItem)
+	singleLineFuncBodies := make(map[*ast.BlockStmt]bool)
+
+	ast.Inspect(af, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if x.Tok != token.ASSIGN && x.Tok != token.DEFINE {
+				return true
+			}
+			sLn := fset.Position(x.Pos()).Line
+			eLn := fset.Position(x.End()).Line
+			if sLn != eLn || sLn < 1 || sLn > len(lines) {
+				return true
+			}
+			if len(x.Lhs) < 3 || len(x.Rhs) < 3 || r2Seen[sLn] {
+				return true
+			}
+			eff := lines[sLn-1].effLen
+			if len(x.Rhs) >= 4 && eff >= r2FourVarEffLimit {
+				r2Seen[sLn] = true
+				violations = append(violations, violation{
+					file:    rel,
+					line:    sLn,
+					rule:    ruleR2,
+					message: fmt.Sprintf("单行并排赋值 %d 个独立项且有效行宽 %d 字符（≥4 项且 ≥%d），请分行声明/赋值", len(x.Rhs), eff, r2FourVarEffLimit),
+					snippet: truncateSnippet(lines[sLn-1].rawText, 120),
+				})
+			} else if len(x.Rhs) == 3 && eff >= r2ThreeVarEffLimit {
+				r2Seen[sLn] = true
+				violations = append(violations, violation{
+					file:    rel,
+					line:    sLn,
+					rule:    ruleR2,
+					message: fmt.Sprintf("单行并排赋值 3 个独立项且有效行宽 %d 字符（≥%d），请分行声明/赋值", eff, r2ThreeVarEffLimit),
+					snippet: truncateSnippet(lines[sLn-1].rawText, 120),
+				})
+			}
+		case *ast.FuncLit:
+			sLn := fset.Position(x.Pos()).Line
+			eLn := fset.Position(x.End()).Line
+			if sLn != eLn || sLn < 1 || sLn > len(lines) {
+				return true
+			}
+			if x.Body != nil {
+				singleLineFuncBodies[x.Body] = true
+			}
+			stmts := 0
+			if x.Body != nil {
+				stmts = len(x.Body.List)
+			}
+			li := lines[sLn-1]
+			segStart := tf.Offset(x.Pos()) - li.lineOff
+			segEnd := tf.Offset(x.End()) - li.lineOff
+			litEff := calcEffectiveSegmentLen([]byte(li.rawText), li.spans, segStart, segEnd, false)
+			funcLitsByLine[sLn] = append(funcLitsByLine[sLn], funcLitItem{
+				stmts:  stmts,
+				effLen: litEff,
+			})
+		}
+		return true
+	})
+
+	// 汇总 R3（按行去重，确定性升序）
+	funcLines := make([]int, 0, len(funcLitsByLine))
+	for ln := range funcLitsByLine {
+		funcLines = append(funcLines, ln)
+	}
+	sort.Ints(funcLines)
+	for _, ln := range funcLines {
+		items := funcLitsByLine[ln]
+		maxStmts := 0
+		maxLitEff := 0
+		for _, it := range items {
+			if it.stmts > maxStmts {
+				maxStmts = it.stmts
+			}
+			if it.effLen > maxLitEff {
+				maxLitEff = it.effLen
+			}
+		}
+		eff := lines[ln-1].effLen
+		var reason string
+		switch {
+		case maxStmts >= 2:
+			reason = fmt.Sprintf("单行内联 func 闭包塞入 %d 条语句，请展开为多行闭包或提取命名辅助函数", maxStmts)
+		case eff >= r3LineEffHardLimit:
+			reason = fmt.Sprintf("单行内联 func 闭包所在行有效宽度 %d 字符（≥%d），请展开换行", eff, r3LineEffHardLimit)
+		case eff >= r3LineEffSoftLimit && len(items) >= 2:
+			reason = fmt.Sprintf("单行堆叠 %d 个内联 func 闭包且有效行宽 %d 字符（≥%d），请展开换行", len(items), eff, r3LineEffSoftLimit)
+		case eff >= r3LineEffSoftLimit && maxLitEff >= r3ClosureEffLimit:
+			reason = fmt.Sprintf("单行超长内联 func 闭包（闭包宽 %d，整行宽 %d ≥%d），请展开换行或提取 helper", maxLitEff, eff, r3LineEffSoftLimit)
+		}
+		if reason != "" {
+			violations = append(violations, violation{
+				file:    rel,
+				line:    ln,
+				rule:    ruleR3,
+				message: reason,
+				snippet: truncateSnippet(lines[ln-1].rawText, 120),
+			})
+		}
+	}
+
+	// R4：同一语句块内显式 `;` 同行强拼多条独立语句（单行 FuncLit 直接函数体已归口 R3，避免重复计数）
+	r4Seen := make(map[int]bool)
+	checkStmtList := func(stmts []ast.Stmt) {
+		for i := 0; i+1 < len(stmts); i++ {
+			eLn := fset.Position(stmts[i].End()).Line
+			sLn := fset.Position(stmts[i+1].Pos()).Line
+			if eLn == sLn && sLn >= 1 && sLn <= len(lines) && !r4Seen[sLn] {
+				r4Seen[sLn] = true
+				violations = append(violations, violation{
+					file:    rel,
+					line:    sLn,
+					rule:    ruleR4,
+					message: "同一代码块内用显式 ';' 在单行强拼多条独立语句，请拆分换行",
+					snippet: truncateSnippet(lines[sLn-1].rawText, 120),
+				})
+			}
+		}
+	}
+	ast.Inspect(af, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BlockStmt:
+			if !singleLineFuncBodies[x] {
+				checkStmtList(x.List)
+			}
+		case *ast.CaseClause:
+			checkStmtList(x.Body)
+		case *ast.CommClause:
+			checkStmtList(x.Body)
+		}
+		return true
+	})
+
+	sort.Slice(violations, func(i, j int) bool {
+		if violations[i].line != violations[j].line {
+			return violations[i].line < violations[j].line
+		}
+		return violations[i].rule < violations[j].rule
+	})
+	return rel, false, violations, nil
+}
+
+func loadBaseline(path string) (map[string]baselineEntry, error) {
+	entries := make(map[string]baselineEntry)
+	if path == "" {
+		return entries, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return entries, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 && len(fields) != 7 {
+			return nil, fmt.Errorf("基线文件格式错误 %s:%d: %q", path, lineNo, line)
+		}
+		rel := filepath.ToSlash(fields[0])
+		tot, err := strconv.Atoi(fields[1])
+		if err != nil || tot <= 0 {
+			return nil, fmt.Errorf("基线文件计数无效 %s:%d: %q", path, lineNo, line)
+		}
+		be := baselineEntry{total: tot}
+		if len(fields) == 7 {
+			be.hasPerRule = true
+			for _, tok := range fields[2:] {
+				k, vStr, ok := strings.Cut(tok, "=")
+				if !ok {
+					return nil, fmt.Errorf("基线分规则格式错误 %s:%d: %q", path, lineNo, tok)
+				}
+				v, err := strconv.Atoi(vStr)
+				if err != nil || v < 0 {
+					return nil, fmt.Errorf("基线分规则计数无效 %s:%d: %q", path, lineNo, tok)
+				}
+				switch k {
+				case ruleR1:
+					be.perRuleCaps.r1 = v
+				case ruleR2:
+					be.perRuleCaps.r2 = v
+				case ruleR3:
+					be.perRuleCaps.r3 = v
+				case ruleR4:
+					be.perRuleCaps.r4 = v
+				case ruleR5:
+					be.perRuleCaps.r5 = v
+				default:
+					return nil, fmt.Errorf("基线未知规则 %s:%d: %q", path, lineNo, k)
+				}
+			}
+			if be.perRuleCaps.total() != tot {
+				return nil, fmt.Errorf("基线总数与分规则之和不一致 %s:%d: total=%d sum=%d", path, lineNo, tot, be.perRuleCaps.total())
+			}
+		}
+		if _, dup := entries[rel]; dup {
+			return nil, fmt.Errorf("基线文件存在重复路径 %s:%d: %s", path, lineNo, rel)
+		}
+		entries[rel] = be
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func writeBaseline(path string, fileCounts map[string]ruleCounts) error {
+	keys := make([]string, 0, len(fileCounts))
+	for rel, rc := range fileCounts {
+		if rc.total() > 0 {
+			keys = append(keys, rel)
+		}
+	}
+	sort.Strings(keys)
+
+	var buf bytes.Buffer
+	buf.WriteString("# Plume 代码可读性与反恶意压行门禁棘轮基线（由 scripts/ci/check-code-readability.sh --update-baseline 自动生成）\n")
+	buf.WriteString("# 规则：R1=超长逻辑行(eff>=180) R2=多变量挤单行赋值 R3=单行复杂/超长闭包 R4=同行分号拼语句 R5=无语义机械碎拆名\n")
+	buf.WriteString("# 约束：严禁新增违规文件或超过基线计数（含分规则计数）；文件清零/删除后须同步移除基线，阶段 2 目标全仓归零。\n")
+	buf.WriteString("# 格式：<relpath> <total> R1=<n> R2=<n> R3=<n> R4=<n> R5=<n>\n")
+	for _, rel := range keys {
+		rc := fileCounts[rel]
+		fmt.Fprintf(&buf, "%s %d R1=%d R2=%d R3=%d R4=%d R5=%d\n",
+			rel, rc.total(), rc.r1, rc.r2, rc.r3, rc.r4, rc.r5)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+func domainOf(rel string) string {
+	parts := strings.Split(rel, "/")
+	if len(parts) == 1 {
+		return "(root)"
+	}
+	switch parts[0] {
+	case "pkg":
+		return "pkg"
+	case "internal":
+		if len(parts) < 2 {
+			return "internal"
+		}
+		switch parts[1] {
+		case "app":
+			if len(parts) >= 4 && parts[2] == "shell" && parts[3] == "builtin" {
+				return "internal/app/shell/builtin"
+			}
+			if len(parts) >= 3 {
+				return "internal/app/" + parts[2]
+			}
+			return "internal/app"
+		case "ui":
+			if len(parts) >= 3 {
+				return "internal/ui/" + parts[2]
+			}
+			return "internal/ui"
+		case "plugin":
+			if len(parts) >= 3 {
+				return "internal/plugin/" + parts[2]
+			}
+			return "internal/plugin"
+		default:
+			return "internal/" + parts[1]
+		}
+	default:
+		return parts[0]
+	}
+}
+
+func printDomainReport(out *os.File, scanned int, genSkipped int, allViolations []violation, fileCounts map[string]ruleCounts, topN int) {
+	type domStat struct {
+		name  string
+		files int
+		rc    ruleCounts
+	}
+	byDom := make(map[string]*domStat)
+	var grand ruleCounts
+	for rel, rc := range fileCounts {
+		if rc.total() == 0 {
+			continue
+		}
+		d := domainOf(rel)
+		ds := byDom[d]
+		if ds == nil {
+			ds = &domStat{name: d}
+			byDom[d] = ds
+		}
+		ds.files++
+		ds.rc.r1 += rc.r1
+		ds.rc.r2 += rc.r2
+		ds.rc.r3 += rc.r3
+		ds.rc.r4 += rc.r4
+		ds.rc.r5 += rc.r5
+		grand.r1 += rc.r1
+		grand.r2 += rc.r2
+		grand.r3 += rc.r3
+		grand.r4 += rc.r4
+		grand.r5 += rc.r5
+	}
+
+	doms := make([]*domStat, 0, len(byDom))
+	for _, ds := range byDom {
+		doms = append(doms, ds)
+	}
+	sort.Slice(doms, func(i, j int) bool {
+		ti, tj := doms[i].rc.total(), doms[j].rc.total()
+		if ti != tj {
+			return ti > tj
+		}
+		return doms[i].name < doms[j].name
+	})
+
+	fmt.Fprintf(out, "\n=== 全仓可读性与反压行扫描汇总（生产文件 %d，跳过生成文件 %d）===\n", scanned, genSkipped)
+	fmt.Fprintf(out, "违规文件总计: %d | 违规条数总计: %d (R1=%d, R2=%d, R3=%d, R4=%d, R5=%d)\n\n",
+		len(fileCounts), grand.total(), grand.r1, grand.r2, grand.r3, grand.r4, grand.r5)
+	fmt.Fprintf(out, "%-30s %6s %6s %5s %5s %5s %5s %5s\n", "垂直域", "文件", "总计", "R1", "R2", "R3", "R4", "R5")
+	fmt.Fprintf(out, "%s\n", strings.Repeat("-", 74))
+	for _, ds := range doms {
+		fmt.Fprintf(out, "%-30s %6d %6d %5d %5d %5d %5d %5d\n",
+			ds.name, ds.files, ds.rc.total(), ds.rc.r1, ds.rc.r2, ds.rc.r3, ds.rc.r4, ds.rc.r5)
+	}
+
+	if topN > 0 && len(fileCounts) > 0 {
+		type fileItem struct {
+			rel string
+			rc  ruleCounts
+		}
+		items := make([]fileItem, 0, len(fileCounts))
+		for rel, rc := range fileCounts {
+			items = append(items, fileItem{rel: rel, rc: rc})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			ti, tj := items[i].rc.total(), items[j].rc.total()
+			if ti != tj {
+				return ti > tj
+			}
+			return items[i].rel < items[j].rel
+		})
+		limit := min(topN, len(items))
+		fmt.Fprintf(out, "\n=== Top %d 重灾文件 ===\n", limit)
+		for i := 0; i < limit; i++ {
+			it := items[i]
+			fmt.Fprintf(out, "%2d. %-62s %3d (R1=%d R2=%d R3=%d R4=%d R5=%d)\n",
+				i+1, it.rel, it.rc.total(), it.rc.r1, it.rc.r2, it.rc.r3, it.rc.r4, it.rc.r5)
+		}
+	}
+	_ = allViolations
+}
+
+func main() {
+	rootFlag := flag.String("root", ".", "待检查仓库根目录")
+	baselineFlag := flag.String("baseline", "", "棘轮基线文件路径")
+	noBaselineFlag := flag.Bool("no-baseline", false, "忽略基线，全量报红所有违规")
+	reportFlag := flag.Bool("report", false, "忽略基线，输出全仓违规明细与分域统计（退出码 0）")
+	summaryOnlyFlag := flag.Bool("summary-only", false, "配合 --report 仅输出分域汇总与 Top 重灾文件")
+	updateBaselineFlag := flag.Bool("update-baseline", false, "按当前扫描结果重写棘轮基线文件")
+	flag.Parse()
+
+	root, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 解析检查根目录失败: %v\n", err)
+		os.Exit(2)
+	}
+
+	var goFiles []string
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if p != root && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		goFiles = append(goFiles, p)
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 遍历目录失败: %v\n", err)
+		os.Exit(1)
+	}
+	sort.Strings(goFiles)
+
+	type fileScanRes struct {
+		rel        string
+		skippedGen bool
+		violations []violation
+		err        error
+	}
+
+	results := make([]fileScanRes, len(goFiles))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 2 {
+		workers = 2
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if len(goFiles) < workers {
+		workers = max(1, len(goFiles))
+	}
+
+	jobs := make(chan int, len(goFiles))
+	for i := range goFiles {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				rel, skippedGen, vs, err := scanFile(root, goFiles[idx])
+				results[idx] = fileScanRes{
+					rel:        rel,
+					skippedGen: skippedGen,
+					violations: vs,
+					err:        err,
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	scannedFiles := make(map[string]bool, len(results))
+	fileViolations := make(map[string][]violation)
+	fileCounts := make(map[string]ruleCounts)
+	var allViolations []violation
+	genSkipped := 0
+
+	for _, res := range results {
+		if res.err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: %v\n", res.err)
+			os.Exit(1)
+		}
+		if res.skippedGen {
+			genSkipped++
+			continue
+		}
+		scannedFiles[res.rel] = true
+		if len(res.violations) > 0 {
+			fileViolations[res.rel] = res.violations
+			var rc ruleCounts
+			for _, v := range res.violations {
+				rc.add(v.rule)
+				allViolations = append(allViolations, v)
+			}
+			fileCounts[res.rel] = rc
+		}
+	}
+
+	// 空扫描防误绿守卫
+	if len(scannedFiles) == 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: 未在 %s 下发现任何手写生产 Go 文件（拒绝空扫描误绿）\n", root)
+		os.Exit(1)
+	}
+
+	if *updateBaselineFlag {
+		if *baselineFlag == "" {
+			fmt.Fprintf(os.Stderr, "FAIL: --update-baseline 需要提供 -baseline 路径\n")
+			os.Exit(2)
+		}
+		if err := writeBaseline(*baselineFlag, fileCounts); err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: 写入基线失败: %v\n", err)
+			os.Exit(1)
+		}
+		totalV := 0
+		for _, rc := range fileCounts {
+			totalV += rc.total()
+		}
+		fmt.Printf("OK  check-code-readability: 已更新基线 %s（扫描 %d 个生产文件，跳过 %d 个生成文件；基线收录 %d 个文件、共 %d 处违规）。\n",
+			*baselineFlag, len(scannedFiles), genSkipped, len(fileCounts), totalV)
+		return
+	}
+
+	if *reportFlag {
+		if !*summaryOnlyFlag {
+			for _, v := range allViolations {
+				fmt.Printf("%s:%d [%s] %s | %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+			}
+		}
+		printDomainReport(os.Stdout, len(scannedFiles), genSkipped, allViolations, fileCounts, 25)
+		return
+	}
+
+	if *noBaselineFlag {
+		for _, v := range allViolations {
+			fmt.Fprintf(os.Stderr, "FAIL: %s:%d [%s] %s\n      %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+		}
+		if len(allViolations) > 0 {
+			printDomainReport(os.Stderr, len(scannedFiles), genSkipped, allViolations, fileCounts, 20)
+			fmt.Fprintf(os.Stderr, "\ncheck-code-readability (--no-baseline): 共发现 %d 个文件、%d 处代码可读性/压行违规。\n",
+				len(fileCounts), len(allViolations))
+			os.Exit(1)
+		}
+		fmt.Printf("OK  check-code-readability (--no-baseline): 已检查 %d 个手写生产 Go 文件（跳过 %d 个生成文件），全部 0 违规。\n",
+			len(scannedFiles), genSkipped)
+		return
+	}
+
+	// 默认模式：按棘轮基线校验
+	baseline, err := loadBaseline(*baselineFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 读取基线失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	var newOrGrownFiles []string
+	var staleErrors []string
+	tightenHints := 0
+	remViolations := 0
+
+	allRels := make([]string, 0, len(scannedFiles))
+	for rel := range scannedFiles {
+		allRels = append(allRels, rel)
+	}
+	sort.Strings(allRels)
+
+	for _, rel := range allRels {
+		rc, hasV := fileCounts[rel]
+		be, inBase := baseline[rel]
+		if !hasV {
+			if inBase {
+				staleErrors = append(staleErrors,
+					fmt.Sprintf("%s 已清零全部可读性违规（原基线 %d 处），请从基线移除或运行 --update-baseline", rel, be.total))
+			}
+			continue
+		}
+		remViolations += rc.total()
+		if !inBase {
+			newOrGrownFiles = append(newOrGrownFiles, rel)
+			fmt.Fprintf(os.Stderr, "FAIL: %s 新增 %d 处可读性/压行违规（禁止任何文件新增压行违规，请按 AGENTS.md 第 2 节统一封装或正常拆行）：\n",
+				rel, rc.total())
+			for _, v := range fileViolations[rel] {
+				fmt.Fprintf(os.Stderr, "  - %s:%d [%s] %s\n    %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+			}
+			continue
+		}
+		exceeded := false
+		var exceedReasons []string
+		if rc.total() > be.total {
+			exceeded = true
+			exceedReasons = append(exceedReasons, fmt.Sprintf("总计 %d > 基线 %d", rc.total(), be.total))
+		}
+		if be.hasPerRule {
+			checkRule := func(name string, cur, capVal int) {
+				if cur > capVal {
+					exceeded = true
+					exceedReasons = append(exceedReasons, fmt.Sprintf("%s %d > 基线 %d", name, cur, capVal))
+				}
+			}
+			checkRule(ruleR1, rc.r1, be.perRuleCaps.r1)
+			checkRule(ruleR2, rc.r2, be.perRuleCaps.r2)
+			checkRule(ruleR3, rc.r3, be.perRuleCaps.r3)
+			checkRule(ruleR4, rc.r4, be.perRuleCaps.r4)
+			checkRule(ruleR5, rc.r5, be.perRuleCaps.r5)
+		}
+		if exceeded {
+			newOrGrownFiles = append(newOrGrownFiles, rel)
+			fmt.Fprintf(os.Stderr, "FAIL: %s 违反可读性棘轮基线（%s，存量文件只允许缩减、禁止膨胀或切换为新规则压行）：\n",
+				rel, strings.Join(exceedReasons, "；"))
+			for _, v := range fileViolations[rel] {
+				fmt.Fprintf(os.Stderr, "  - %s:%d [%s] %s\n    %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+			}
+		} else if rc.total() < be.total {
+			tightenHints++
+		}
+	}
+
+	baseKeys := make([]string, 0, len(baseline))
+	for rel := range baseline {
+		baseKeys = append(baseKeys, rel)
+	}
+	sort.Strings(baseKeys)
+	for _, rel := range baseKeys {
+		if !scannedFiles[rel] {
+			staleErrors = append(staleErrors,
+				fmt.Sprintf("%s 已不存在或非手写生产文件，请从基线清理（运行 --update-baseline）", rel))
+		}
+	}
+
+	for _, s := range staleErrors {
+		fmt.Fprintf(os.Stderr, "FAIL: %s\n", s)
+	}
+
+	if len(newOrGrownFiles) > 0 || len(staleErrors) > 0 {
+		fmt.Fprintf(os.Stderr, "check-code-readability: 未通过（新增/超限文件 %d 个，过期/已清零基线项 %d 条；请修复违规或运行 bash scripts/ci/check-code-readability.sh --update-baseline 同步清零项）。\n",
+			len(newOrGrownFiles), len(staleErrors))
+		os.Exit(1)
+	}
+
+	genNote := ""
+	if genSkipped > 0 {
+		genNote = fmt.Sprintf("，跳过 %d 个标准生成文件", genSkipped)
+	}
+	tightenNote := ""
+	if tightenHints > 0 {
+		tightenNote = fmt.Sprintf("；另有 %d 个文件违规已下降，可运行 --update-baseline 收紧棘轮", tightenHints)
+	}
+	fmt.Printf("OK  check-code-readability: 已检查 %d 个手写生产 Go 文件%s（5 条 AST 可读性规则，基线剩余 %d 文件 / %d 处，零新增/零膨胀%s）。\n",
+		len(scannedFiles), genNote, len(fileCounts), remViolations, tightenNote)
+}
