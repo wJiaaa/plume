@@ -235,18 +235,6 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 					a.buildDisabledComposerInput(pc, composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp), fontSize, lineH)
 				} else {
 					a.buildComposerRichInput(c, pal, initM, pc, centered, isChild, fontSize, lineH, inputSig, chipsRevSig, inputFocusedSig, currentView, runningFn, resolveCardW, peekCardW, syncInputSig)
-					ui.DynamicOn(ui.NewMemo(func() [3]string {
-						a.watchDomains(kit.DomainComposer)
-						_ = inputSig.Get()
-						if name, hint, ok := a.activeCommandArgHintFor(locales.In(c.Locale()), pc); ok {
-							return [3]string{"1", name, hint}
-						}
-						return [3]string{}
-					}).Get, func(h [3]string) {
-						if h[0] != "" {
-							kit.BuildCommandArgHintRow(pc.scoped("composer-arg-hint"), 18, h[1], h[2])
-						}
-					})
 					a.buildExternalComposerHintFor(pc)
 				}
 				a.buildComposerToolbarFor(pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() { a.submitComposerForPane(pc, currentView(), false); syncInputSig() })
@@ -372,6 +360,9 @@ func (a *view) watchComposerSync(c *ui.Context, pal ui.Reader[theme.Palette], pc
 		if inputSig.Peek() != pc.draft.Input {
 			inputSig.Set(pc.draft.Input)
 		}
+		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") {
+			a.ensureLocalExtensionsLoadedFor(pc)
+		}
 		if pc.draft.PendingFocus {
 			c.Post(func() {
 				if pc.draft.PendingFocus && pc.inputEl != nil && pc.inputEl.Valid() {
@@ -386,7 +377,8 @@ func (a *view) watchComposerSync(c *ui.Context, pal ui.Reader[theme.Palette], pc
 		doc := pc.draft.ComposerField.EnsureDoc()
 		ui.Watch(func() [5]uint64 {
 			anc, car := doc.Selection()
-			return [5]uint64{doc.Version(), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainChat), uint64(anc)<<32 | uint64(uint32(car)), kit.FnvMixBool(kit.FnvMixString(0, c.Locale()), inputFocusedSig.Get())}
+			meta := kit.FnvMixString(kit.FnvMixString(0, c.Locale()), pc.draft.ComposerField.WatchPreedit())
+			return [5]uint64{doc.Version(), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainChat), uint64(anc)<<32 | uint64(uint32(car)), kit.FnvMixBool(meta, inputFocusedSig.Get())}
 		}, func(_, _ [5]uint64) {
 			if a.syncComposerAutocompleteFor(pc) {
 				a.Signals.Notify(kit.DomainOverlays)

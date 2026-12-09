@@ -54,14 +54,15 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	if cursor < 0 || cursor > totalRunes {
 		cursor = totalRunes
 	}
+	effPlain, effCursor := effectiveAutocompleteInput(plain, cursor, pc.draft.ComposerField.PreeditText())
 	var trig state.ComposerTrigger
-	if ac.CachedTrigValid && ac.CachedTrigInput == plain && ac.CachedTrigCursor == cursor {
+	if ac.CachedTrigValid && ac.CachedTrigInput == effPlain && ac.CachedTrigCursor == effCursor {
 		trig = ac.CachedTrig
 	} else {
-		trig = ParseComposerTrigger(plain, cursor)
+		trig = ParseComposerTrigger(effPlain, effCursor)
 		ac.CachedTrigValid = true
-		ac.CachedTrigInput = plain
-		ac.CachedTrigCursor = cursor
+		ac.CachedTrigInput = effPlain
+		ac.CachedTrigCursor = effCursor
 		ac.CachedTrig = trig
 	}
 	if trig.Kind == state.TriggerSlash && !pc.draft.ComposerField.CaretInPlainFirstPara() {

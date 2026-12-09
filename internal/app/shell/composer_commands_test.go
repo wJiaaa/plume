@@ -101,10 +101,13 @@ func TestComposerCommandTriggerBoundariesAndMenuRanking(t *testing.T) {
 	if !h.app.Composer.Ac.Open {
 		t.Fatalf("输入 / 应弹出命令菜单")
 	}
-	for _, want := range []string{"/clear", "/commands", m.CmdSourceProject(), m.CmdSourcePersonal(), m.CmdSourceClaudeProject(), m.CmdSourceClaudePersonal(), m.CmdGroupCustom()} {
+	for _, want := range []string{"/clear", "/commands", m.CmdSourceProject(), m.CmdSourcePersonal(), m.CmdSourceClaudeProject(), m.CmdSourceClaudePersonal()} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("命令菜单应展示 %q，画面上是 %q", want, h.tester.Texts())
 		}
+	}
+	if h.tester.HasText(m.CmdGroupCustom()) {
+		t.Fatalf("极简命令菜单不应再渲染冗余分组标题 %q", m.CmdGroupCustom())
 	}
 
 	// 验证 5 档相关性排序：rev (0) > review (1) > git:revise (2) > myrev (3) > audit (4)。
@@ -181,7 +184,7 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 		t.Fatal("按 Escape 应关闭补全菜单")
 	}
 
-	// 重新输入 /rev 按 Tab 补全成 "/review "，并展示参数提示 "<file>"。
+	// 重新输入 /rev 按 Tab 补全成 "/review "，且输入框内不再渲染多余灰色参数提示行（需求 #007）。
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
@@ -194,15 +197,18 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 	if h.app.Composer.Input != "/review " {
 		t.Fatalf("Tab 应补全为 \"/review \"，实际 %q", h.app.Composer.Input)
 	}
-	if !h.tester.HasText("/review <file>") {
-		t.Fatalf("输入无参数 /review 应显示参数提示 /review <file>，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("/review <file>") {
+		t.Fatalf("需求 #007 移除输入框内冗余参数提示行后，不应再渲染 /review <file>，画面上是 %q", h.tester.Texts())
+	}
+	if name, hint, ok := chatcomposer.ActiveCommandArgHint(&h.app.App, &h.app.chat.composer, locales.In("zh")); !ok || name != "review" || hint != "<file>" {
+		t.Fatalf("纯逻辑 ActiveCommandArgHint 应仍可解析 /review <file>：ok=%v name=%q hint=%q", ok, name, hint)
 	}
 
-	// 输入参数后，参数提示立即消失。
+	// 输入参数后，ActiveCommandArgHint 立即清空。
 	h.tester.Type("main.go")
 	h.tester.Frame()
-	if h.tester.HasText("/review <file>") {
-		t.Fatalf("输入参数后参数提示应消失，画面上是 %q", h.tester.Texts())
+	if _, _, ok := chatcomposer.ActiveCommandArgHint(&h.app.App, &h.app.chat.composer, locales.In("zh")); ok {
+		t.Fatalf("输入参数后 ActiveCommandArgHint 应清空")
 	}
 
 	// 2. 未打全（/rev）按 Enter 仅补全为 "/review " 不发送。
@@ -659,12 +665,15 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 		t.Fatal("应打开 /rev 补全弹层")
 	}
 	m := locales.In("zh")
-	if err := h.tester.Click(m.AcGroupCommands()); err != nil {
-		t.Fatalf("点击补全弹层标题失焦失败：%v", err)
+	menu, ok := h.tester.AccessByRole(ui.RoleMenu, m.AcGroupCommands())
+	if !ok {
+		t.Fatalf("找不到命令菜单 RoleMenu，texts=%q", h.tester.Texts())
 	}
+	// 点击极简菜单卡片顶部 5px 呼吸留白区（非条目区）使输入框失焦但弹层保持打开。
+	h.tester.ClickAt(ui.Point{X: menu.Bounds.X + 12, Y: menu.Bounds.Y + 2})
 	h.tester.Frame()
 	if h.tester.Focused("消息") || !h.app.Composer.Ac.Open {
-		t.Fatalf("点击弹层标题后输入框应失焦且弹层仍保持打开：focused=%v open=%v", h.tester.Focused("消息"), h.app.Composer.Ac.Open)
+		t.Fatalf("点击弹层留白区后输入框应失焦且弹层仍保持打开：focused=%v open=%v", h.tester.Focused("消息"), h.app.Composer.Ac.Open)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
@@ -725,7 +734,7 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 	}
 	h.app.Composer.Ac.ExtCacheLoading = false
 
-	// 3. Finding #13：未触发 / 菜单时直接粘贴/回溯 "/review "，自动拉取命令清单并在拉完后展示 argument-hint。
+	// 3. Finding #13：未触发 / 菜单时直接粘贴/回溯 "/review "，自动拉取命令清单（需求 #007 不再在输入框内渲染多余参数提示行）。
 	chatcomposer.InvalidateAutocompleteCaches(&h.app.App)
 	h.app.Composer.PendingDraft = "/review "
 	h.app.Composer.PendingDraftSet = true
@@ -737,8 +746,11 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 		return !h.app.Composer.Ac.ExtCacheLoading && !h.app.Composer.Ac.ExtCacheAt.IsZero()
 	})
 	h.tester.Frame()
-	if !h.tester.HasText("/review <file>") {
-		t.Fatalf("直接粘贴 /review 后应显示参数提示 /review <file>，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("/review <file>") {
+		t.Fatalf("需求 #007 移除输入框内多余提示行后不应渲染 /review <file>，画面上是 %q", h.tester.Texts())
+	}
+	if name, hint, ok := chatcomposer.ActiveCommandArgHint(&h.app.App, &h.app.chat.composer, locales.In("zh")); !ok || name != "review" || hint != "<file>" {
+		t.Fatalf("粘贴 /review 后应已自动加载扩展清单并可解析参数提示：ok=%v name=%q hint=%q", ok, name, hint)
 	}
 }
 
@@ -1064,16 +1076,26 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 		t.Fatalf("独立窗 /clear 应清输入、继承 sB 项目归属并聚焦主窗开新对话：cur=%q selected=%q cwd=%q input=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.CurrentSessionCWD(), swDraft.Input)
 	}
 
-	// 2. 独立窗按 sB 工作区加载命令缓存并展示 /review <file> 参数提示。
+	// 2. 独立窗按 sB 工作区自动加载命令缓存，且输入框内不渲染多余灰色参数提示行。
 	swDraft.PendingDraft = "/review "
 	swDraft.PendingDraftSet = true
 	swTester.Frame()
-	h.applyUntil("独立窗加载 sB 命令参数提示", func() bool {
+	h.applyUntil("独立窗加载 sB 命令缓存", func() bool {
 		return !swDraft.Ac.ExtCacheLoading && !swDraft.Ac.ExtCacheAt.IsZero()
 	})
 	swTester.Frame()
-	if !swTester.HasText("/review <file>") {
-		t.Fatalf("独立窗输入 /review 应显示参数提示 /review <file>，画面上是 %q", swTester.Texts())
+	if swTester.HasText("/review <file>") {
+		t.Fatalf("独立窗输入框内不应渲染多余灰色参数提示 /review <file>，画面上是 %q", swTester.Texts())
+	}
+	hasReview := false
+	for _, c := range swDraft.Ac.Commands {
+		if c.Name == "review" {
+			hasReview = true
+			break
+		}
+	}
+	if !hasReview {
+		t.Fatalf("独立窗应已加载 sB 工作区 review 命令，got=%+v", swDraft.Ac.Commands)
 	}
 
 	// 3. 接上网关后：不可读命令失败保原稿；自定义命令展开发送；忙时支持 steer 与 ⌘+Enter 排队。

@@ -1,7 +1,8 @@
-// slash_menu_visual_test.go 端到端回归验证 `/` 斜杠命令浮层的 Satin 视觉契约、明暗渲染与窄窗布局。
+// slash_menu_visual_test.go 端到端回归验证 `/` 斜杠命令浮层的极简美学契约（#007）、明暗渲染、干净输入框与窄窗布局。
 package shell
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,26 +56,24 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 				t.Fatalf("输入 / 应弹出命令菜单")
 			}
 
-			// 1. 宽窗（1240px）下浮层宽度封顶（<= CommandMenuMaxWidth），左对齐输入框卡片而非全宽拉满。
+			// 1. 浮层宽度严格齐平输入框卡片（WidthMatchAnchor），紧贴输入框上方。
 			menu, ok := h.tester.AccessByRole(ui.RoleMenu, m.AcGroupCommands())
 			if !ok {
 				t.Fatalf("找不到命令菜单 RoleMenu，texts=%q", h.tester.Texts())
 			}
-			if menu.Bounds.W > kit.CommandMenuMaxWidth+1.5 || menu.Bounds.W < 360 {
-				t.Fatalf("宽窗下命令浮层宽度应封顶在 [360, %.0f]，实际=%.1f", kit.CommandMenuMaxWidth, menu.Bounds.W)
-			}
-			msgRect, okMsg := h.tester.Find("消息")
-			if !okMsg {
-				t.Fatalf("找不到输入框「消息」")
-			}
-			// 浮层与输入框卡片左缘对齐（输入文本区相对卡片内缩约 12-20px）。
-			if deltaX := msgRect.X - menu.Bounds.X; deltaX < -2 || deltaX > 36 {
-				t.Fatalf("命令浮层应左对齐输入框卡片：menu.X=%.1f msg.X=%.1f delta=%.1f", menu.Bounds.X, msgRect.X, deltaX)
+			cardBounds := h.app.Composer.ComposerHandle.Bounds()
+			if cardBounds.W > 0 {
+				if math.Abs(float64(menu.Bounds.W-cardBounds.W)) > 1.5 {
+					t.Fatalf("命令浮层宽度应与输入框卡片严丝合缝齐平：menu.W=%.1f card.W=%.1f", menu.Bounds.W, cardBounds.W)
+				}
+				if math.Abs(float64(menu.Bounds.X-cardBounds.X)) > 1.5 {
+					t.Fatalf("命令浮层左缘应与输入框卡片对齐：menu.X=%.1f card.X=%.1f", menu.Bounds.X, cardBounds.X)
+				}
 			}
 
 			// 校验明暗两态浮层底面像素亮度符合预期。
 			img := h.tester.Image()
-			luma := regionMeanLuma(img, int(menu.Bounds.X)+20, int(menu.Bounds.Y)+8, int(menu.Bounds.X)+140, int(menu.Bounds.Y)+22)
+			luma := regionMeanLuma(img, int(menu.Bounds.X)+20, int(menu.Bounds.Y)+2, int(menu.Bounds.X)+140, int(menu.Bounds.Y)+5)
 			if dark && luma > 90 {
 				t.Fatalf("暗黑模式下命令浮层底色应偏暗（<=90），实际=%.1f", luma)
 			}
@@ -82,41 +81,47 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 				t.Fatalf("浅色模式下命令浮层底色应偏亮（>=200），实际=%.1f", luma)
 			}
 
-			// 2. 顶栏与首组不重复堆叠「命令」标题（RoleText 恰好 1 个），且不再渲染重复的「内置」徽标。
-			cmdTitleCount := 0
+			// 2. 极简美学契约（#007）：零顶栏、零底栏快捷键条、零冗余分组标题、零重复「内置」徽标、零方括号参数占位。
 			for _, node := range h.tester.AccessAll() {
 				if node.Role == ui.RoleText && node.Name == m.AcGroupCommands() {
-					cmdTitleCount++
+					t.Fatalf("极简斜杠菜单不应再渲染顶栏「%s」文本节点，texts=%q", m.AcGroupCommands(), h.tester.Texts())
 				}
-			}
-			if cmdTitleCount != 1 {
-				t.Fatalf("「%s」文本节点应恰好渲染 1 次（无重复首组标题），实际=%d texts=%q", m.AcGroupCommands(), cmdTitleCount, h.tester.Texts())
 			}
 			texts := h.tester.Texts()
-			for _, txt := range texts {
-				if strings.Contains(txt, "[scope] · ") || strings.Contains(txt, "<tag> · ") {
-					t.Fatalf("参数提示不应再以 \" · \" 拼接进说明文本，发现 %q", txt)
+			for _, forbidden := range []string{m.AcBadgeBuiltin(), m.CmdGroupCustom(), "[scope]", "<tag>", m.PlanArgHint(), "Esc"} {
+				if forbidden != "" && h.tester.HasText(forbidden) {
+					t.Fatalf("极简命令菜单不应再渲染冗余文本 %q，texts=%q", forbidden, texts)
 				}
 			}
-			if h.tester.HasText(m.AcBadgeBuiltin()) {
-				t.Fatalf("内置命令行不应再重复显示 %q 徽标，texts=%q", m.AcBadgeBuiltin(), texts)
+			for _, txt := range texts {
+				if strings.Contains(txt, "[scope] · ") || strings.Contains(txt, "<tag> · ") {
+					t.Fatalf("参数提示不应拼接进说明文本，发现 %q", txt)
+				}
 			}
 
-			// 3. 参数提示内联展示在命令签名后，说明文本保持纯净。
-			for _, want := range []string{
-				"/compact " + m.CompactArgHint(),
-				"/plan " + m.PlanArgHint(),
-				"/audit [scope]",
-				"执行全量安全审计",
-				"/release <tag>",
-				"发布新版本",
-			} {
+			// 3. 统一 34px 单行清晰展示命令名与描述。
+			for _, want := range []string{"/compact", "/plan", "/audit", "执行全量安全审计", "/release", "发布新版本"} {
 				if !h.tester.HasText(want) {
 					t.Fatalf("命令菜单应展示 %q，texts=%q", want, texts)
 				}
 			}
+			rowPlan, okPlan := h.tester.AccessByRole(ui.RoleMenuItem, "/plan")
+			if !okPlan || math.Abs(float64(rowPlan.Bounds.H-kit.CommandMenuSingleRowH)) > 1.5 {
+				t.Fatalf("斜杠命令行高应统一为 %.0f，ok=%v bounds=%+v", kit.CommandMenuSingleRowH, okPlan, rowPlan.Bounds)
+			}
 
-			// 4. 窄窗（680×720）下不溢出窗口边界，且键盘导航保持可用。
+			// 4. 输入 /plan 后输入框内绝无多余灰色参数提示行，且命中命令保留单行高亮。
+			h.tester.Type("plan")
+			h.settle()
+			if h.tester.HasText(m.PlanArgHint()) {
+				t.Fatalf("输入 /plan 后输入框正文下方不应再出现多余灰色参数提示 %q，texts=%q", m.PlanArgHint(), h.tester.Texts())
+			}
+
+			// 5. 回到 `/` 测试窄窗（680×720）不溢出且保持 34px 单行与键盘导航。
+			for range 4 {
+				h.tester.Key(0, ui.KeyBackspace)
+			}
+			h.settle()
 			h.tester.Resize(680, 720)
 			h.settle()
 			narrowMenu, ok := h.tester.AccessByRole(ui.RoleMenu, m.AcGroupCommands())

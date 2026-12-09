@@ -206,6 +206,12 @@ func ApplyTokenSpans(spans []ui.Span, tokens []TokenSpan, codeFont string, p the
 	if len(normalized) == 0 {
 		return spans
 	}
+	// 若命令/引用词元跨越多个 span（例如 `/` 后紧贴带 Underline 的 IME 预编辑 span），
+	// 避免对半截词元施加胶囊 Padding(0, 2) 撑出 `/ plan` 假空格裂隙。
+	normalized = filterSplitPillTokens(spans, normalized, codeFont)
+	if len(normalized) == 0 {
+		return spans
+	}
 
 	out := make([]ui.Span, 0, len(spans)+len(normalized)*2)
 	pos := 0
@@ -307,6 +313,47 @@ func normalizeTokenSpans(tokens []TokenSpan, totalBytes int) []TokenSpan {
 		lastEnd = tok.EndByte
 	}
 	return dedup
+}
+
+func filterSplitPillTokens(spans []ui.Span, tokens []TokenSpan, codeFont string) []TokenSpan {
+	if len(spans) <= 1 {
+		return tokens
+	}
+	type spanRange struct {
+		start, end int
+		skippable  bool
+	}
+	ranges := make([]spanRange, len(spans))
+	pos := 0
+	for i, sp := range spans {
+		rs := s.Resolve(sp.Style)
+		isCode := codeFont != "" && rs.Font() != "" && rs.Font() == codeFont
+		isObject := sp.ObjectWidth > 0 || sp.Text == string(richtext.ObjectReplacement)
+		ranges[i] = spanRange{
+			start:     pos,
+			end:       pos + len(sp.Text),
+			skippable: len(sp.Text) == 0 || isCode || rs.Underline() || isObject,
+		}
+		pos += len(sp.Text)
+	}
+	out := tokens[:0]
+	for _, tok := range tokens {
+		if tok.Kind != TokenCommand && tok.Kind != TokenMention {
+			out = append(out, tok)
+			continue
+		}
+		contained := false
+		for _, r := range ranges {
+			if !r.skippable && r.start <= tok.StartByte && tok.EndByte <= r.end {
+				contained = true
+				break
+			}
+		}
+		if contained {
+			out = append(out, tok)
+		}
+	}
+	return out
 }
 
 func isUTF8Boundary(s string, idx int) bool {

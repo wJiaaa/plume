@@ -3,6 +3,7 @@ package richinput
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -134,32 +135,126 @@ func acceptGhostSuggestion(st *State, value *ui.Signal[string], opts Options, av
 	return true
 }
 
-func updateIMEComposingFromEvent(composingSig *ui.Signal[bool], ev ui.InputEvent) {
+func (s *State) setIMEPreedit(preedit string) {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	composing := preedit != ""
+	changed := false
+	if s.preeditSig.Peek() != preedit {
+		s.preeditSig.Set(preedit)
+		changed = true
+	}
+	if s.composingSig.Peek() != composing {
+		s.composingSig.Set(composing)
+		changed = true
+	}
+	if changed && s.onComposeChange != nil {
+		s.onComposeChange(preedit)
+	}
+}
+
+func (s *State) detachView() {
+	s.wrapEl = ui.Element{}
+	s.editorEl = ui.Element{}
+	s.onComposeChange = nil
+	s.setIMEPreedit("")
+}
+
+func updateIMEComposingFromEvent(st *State, ev ui.InputEvent) {
 	switch ev.Kind {
 	case ui.InputCompose:
-		next := ev.Text != ""
-		if composingSig.Peek() != next {
-			composingSig.Set(next)
-		}
+		st.setIMEPreedit(ev.Text)
 	case ui.InputText:
-		if composingSig.Peek() {
-			composingSig.Set(false)
+		if st.Composing() || st.PreeditText() != "" {
+			st.setIMEPreedit("")
 		}
 	}
 }
 
-func syncIMEComposingFromEmptyDoc(c *ui.Context, composingSig *ui.Signal[bool], paraIndex int, doc *richtext.Document, text string) {
-	if paraIndex != 0 || ui.Untrack(func() int { return doc.Text().Len() }) != 0 {
-		return
+func runeByteOffset(str string, runeIdx int) int {
+	if runeIdx <= 0 {
+		return 0
 	}
-	next := text != ""
-	if composingSig.Peek() != next {
+	for i := range str {
+		if runeIdx == 0 {
+			return i
+		}
+		runeIdx--
+	}
+	return len(str)
+}
+
+// detectParagraphIMECompose 对比光标所在段已上屏文档文本与展示文本，精准识别任意非空文档中的 IME 预编辑区间。
+func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text string) (preedit string, compStart, compEnd int, inCaretPara bool) {
+	if doc == nil {
+		return "", 0, 0, false
+	}
+	t := ui.Untrack(doc.Text)
+	caret := ui.Untrack(func() int { _, c := doc.Selection(); return c })
+	caret = max(0, min(caret, t.Len()))
+	ps, pe := t.ParagraphRange(caret)
+	caretPara := 0
+	if ps > 0 {
+		caretPara = strings.Count(t.Slice(0, ps).String(), "\n")
+	}
+	if paraIndex != caretPara {
+		return "", 0, 0, false
+	}
+	docLine := t.Slice(ps, pe).String()
+	if text == docLine {
+		return "", 0, 0, true
+	}
+	if len(text) > len(docLine) {
+		ins := runeByteOffset(docLine, caret-ps)
+		if strings.HasPrefix(text, docLine[:ins]) && strings.HasSuffix(text, docLine[ins:]) {
+			end := len(text) - (len(docLine) - ins)
+			if end > ins {
+				return text[ins:end], ins, end, true
+			}
+		}
+		pLen, sLen := 0, 0
+		for pLen < len(docLine) && pLen < len(text) {
+			r1, s1 := utf8.DecodeRuneInString(docLine[pLen:])
+			r2, s2 := utf8.DecodeRuneInString(text[pLen:])
+			if r1 != r2 || s1 != s2 {
+				break
+			}
+			pLen += s1
+		}
+		for sLen < len(docLine)-pLen && sLen < len(text)-pLen {
+			r1, s1 := utf8.DecodeLastRuneInString(docLine[:len(docLine)-sLen])
+			r2, s2 := utf8.DecodeLastRuneInString(text[:len(text)-sLen])
+			if r1 != r2 || s1 != s2 {
+				break
+			}
+			sLen += s1
+		}
+		if end := len(text) - sLen; end > pLen {
+			return text[pLen:end], pLen, end, true
+		}
+	}
+	return "", 0, 0, true
+}
+
+func syncIMEComposingFromParagraph(c *ui.Context, st *State, paraIndex int, doc *richtext.Document, text string) (compStart, compEnd int, hasCompose bool) {
+	if st == nil {
+		return 0, 0, false
+	}
+	preedit, start, end, inCaretPara := detectParagraphIMECompose(doc, paraIndex, text)
+	if !inCaretPara {
+		return 0, 0, false
+	}
+	if c != nil && st.PreeditText() != preedit {
+		want := preedit
 		c.Post(func() {
-			if composingSig.Peek() != next {
-				composingSig.Set(next)
+			if st.PreeditText() != want {
+				st.setIMEPreedit(want)
 			}
 		})
 	}
+	return start, end, end > start
 }
 
 func (o Options) tokensVersion() int {
@@ -201,7 +296,7 @@ func (o Options) maxHeight(minH, lineMaxH float32) float32 {
 	return lineMaxH
 }
 
-func wireWrapInteractions(st *State, wrap ui.Element, ed *ui.Element, composingSig *ui.Signal[bool], hoverChipRev *ui.Signal[int], modsDown, modsUp *ui.Modifiers) {
+func wireWrapInteractions(st *State, wrap ui.Element, ed *ui.Element, hoverChipRev *ui.Signal[int], modsDown, modsUp *ui.Modifiers) {
 	wrap.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
@@ -217,7 +312,7 @@ func wireWrapInteractions(st *State, wrap ui.Element, ed *ui.Element, composingS
 		case ui.InputPointerUp:
 			*modsUp = ev.Mods
 		case ui.InputCompose, ui.InputText:
-			updateIMEComposingFromEvent(composingSig, ev)
+			updateIMEComposingFromEvent(st, ev)
 		}
 	})
 	wrap.OnPointerMove(func(x, y float32) {
@@ -257,6 +352,15 @@ func handleEditorKey(
 	k ui.Key,
 	mods ui.Modifiers,
 ) bool {
+	// IME 组合输入期间 100% 礼让 Enter/Tab/↑/↓/Esc 给系统输入法：
+	// 既绝不触发补全确认/发送回调，也避免落入底层编辑器导致强行换行或焦点切走。
+	if composingSig.Peek() {
+		switch k {
+		case ui.KeyEnter, ui.KeyTab, ui.KeyUp, ui.KeyDown, ui.KeyEscape:
+			return true
+		}
+		return false
+	}
 	if opts.OnKey != nil && opts.OnKey(k, mods) {
 		return true
 	}

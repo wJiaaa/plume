@@ -2,8 +2,10 @@
 package composer
 
 import (
+	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -192,4 +195,238 @@ func TestComposerAtAndDollarAutocompleteHoverFollowAndKeyboardLock(t *testing.T)
 		}
 		runAutocompleteHoverScenario(t, state.TriggerDollar, items, [3]string{"$review", "$perf", "$release"})
 	})
+}
+
+func TestComposerAutocompleteScrollStableAndMatchWidth(t *testing.T) {
+	// P0 Bug #020A & 需求 #007：/、@、$ 三类补全菜单在滚动到中段后连续 20 次 Hover 切换，
+	// 滚动偏移 0 弹顶、菜单宽度与输入框齐平、统一 34px 单行。
+	for _, tc := range []struct {
+		name   string
+		kind   state.ComposerTriggerKind
+		prefix string
+		itemFn func(i int) state.AcItem
+	}{
+		{
+			name:   "Slash",
+			kind:   state.TriggerSlash,
+			prefix: "/",
+			itemFn: func(i int) state.AcItem {
+				return state.AcItem{
+					Id: fmt.Sprintf("cmd-%02d", i), Kind: state.AcKindCommand,
+					Title: fmt.Sprintf("/cmd%02d", i), Subtitle: fmt.Sprintf("斜杠命令 %02d", i), Icon: icons.Terminal,
+				}
+			},
+		},
+		{
+			name:   "At",
+			kind:   state.TriggerAt,
+			prefix: "@",
+			itemFn: func(i int) state.AcItem {
+				return state.AcItem{
+					Id: fmt.Sprintf("f-%02d", i), Kind: state.AcKindFile,
+					Title: fmt.Sprintf("file_%02d.go", i), Subtitle: fmt.Sprintf("internal/pkg%02d", i), Icon: icons.FileText,
+				}
+			},
+		},
+		{
+			name:   "Dollar",
+			kind:   state.TriggerDollar,
+			prefix: "$",
+			itemFn: func(i int) state.AcItem {
+				return state.AcItem{
+					Id: fmt.Sprintf("sk-%02d", i), Kind: state.AcKindSkill,
+					Title: fmt.Sprintf("$skill%02d", i), Subtitle: fmt.Sprintf("技能描述 %02d", i), Icon: icons.Sparkles,
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &state.App{CurrentID: "s-ac-scroll"}
+			a.EnsurePanes()
+			cp := a.Composer.Panes.Primary
+			cp.SessionID = "s-ac-scroll"
+			items := make([]state.AcItem, 16)
+			for i := range items {
+				items[i] = tc.itemFn(i)
+			}
+			a.Composer.Ac.Open = true
+			a.Composer.Ac.Trigger = state.ComposerTrigger{Kind: tc.kind, StartRune: 0, EndRune: 1}
+			a.Composer.Ac.Items = items
+			a.Composer.Ac.Active = 0
+
+			v := newView(a, nil)
+			p := theme.Compute(false, theme.AccentBlue, 0.5)
+			p.Reduced = true
+
+			tt := ui.NewTester(func() {
+				ui.Current().Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Justify(s.End)).Children(func() {
+					ui.Box().Key("mock-composer").Style(s.Width(s.Fill), s.Height(48), s.Background(p.Float)).Ref(&a.Composer.ComposerHandle)
+				})
+				theme.With(p, func() {
+					v.buildComposerAutocompletePopover()
+				})
+			}, 720, 520)
+
+			tt.Frame()
+			tt.Frame()
+
+			// 校验宽度与输入框锚点严丝合缝对齐（720 - 48 = 672px）。
+			anchorW := a.Composer.ComposerHandle.Bounds().W
+			var menuBounds ui.Rect
+			for _, node := range tt.AccessAll() {
+				if node.Role == ui.RoleMenu {
+					menuBounds = node.Bounds
+					break
+				}
+			}
+			if math.Abs(float64(menuBounds.W-anchorW)) > 1.5 {
+				t.Fatalf("%s 补全菜单宽度(%.1f)应严格齐平输入框宽度(%.1f)", tc.name, menuBounds.W, anchorW)
+			}
+
+			// 滚到中段并在 5 个可见行间连续触发 20 次 Hover：ScrollY 严禁弹回顶部！
+			scroll := a.Composer.Ac.EnsureScroll()
+			scroll.ScrollTo(0, 140)
+			tt.Frame()
+			tt.Frame()
+			wantY := scroll.Y()
+			if wantY < 100 {
+				t.Fatalf("%s 菜单应滚动到中段（>=100），实际 ScrollY=%.1f", tc.name, wantY)
+			}
+
+			targets := []int{5, 6, 7, 8, 9}
+			rects := make(map[int]ui.Rect, len(targets))
+			for _, idx := range targets {
+				info, ok := tt.AccessByRole(ui.RoleMenuItem, items[idx].Title)
+				if !ok {
+					t.Fatalf("%s 滚动后找不到项 %q", tc.name, items[idx].Title)
+				}
+				if math.Abs(float64(info.Bounds.H-kit.CommandMenuSingleRowH)) > 1.5 {
+					t.Fatalf("%s 补全菜单项高度应统一为 %.0f，got=%.1f", tc.name, kit.CommandMenuSingleRowH, info.Bounds.H)
+				}
+				rects[idx] = info.Bounds
+			}
+			for step := range 20 {
+				idx := targets[step%len(targets)]
+				pt := rects[idx].Center()
+				pt.X += float32((step % 3) * 5)
+				tt.MoveTo(pt)
+				tt.Frame()
+				if a.Composer.Ac.Active != idx {
+					t.Fatalf("%s 第 %d 次 Hover 后 Active=%d，want=%d", tc.name, step, a.Composer.Ac.Active, idx)
+				}
+				if math.Abs(float64(scroll.Y()-wantY)) > 0.5 {
+					t.Fatalf("%s 第 %d 次 Hover 后滚动弹顶！want=%.1f got=%.1f", tc.name, step, wantY, scroll.Y())
+				}
+			}
+			assertComposerReactiveClean(t, tt)
+		})
+	}
+}
+
+func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
+	// P0 Bug #020B + 需求 #007 全链路回归：
+	// 1) 输入 `/` 弹出斜杠命令菜单；
+	// 2) 进入中文 IME 组合态 `tt.Compose("plan", 4)`：实时按 `/plan` 过滤、不误发不误执行 `/clear`；
+	// 3) 组合态按 Enter / Tab / ↑ / ↓ / Esc 100% 礼让；
+	// 4) 上屏英文 `"plan"` 无缝保留 `/plan` 且输入框内绝无多余灰色参数提示行；
+	// 5) 上屏中文 `"破烂"` 自然收起菜单；支持 macOS 拼音分词撇号 `com'pact` 实时匹配 `/compact`。
+	a := &state.App{CurrentID: "s-ime"}
+	a.EnsurePanes()
+	cp := a.Composer.Panes.Primary
+	cp.SessionID = "s-ime"
+	a.Composer.Ac.ExtCacheKey = "\x00"
+	a.Composer.Ac.ExtCacheAt = time.Now()
+
+	sendCalls := 0
+	host := &Host{
+		OpenSession: func(string) { sendCalls++ },
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			sendCalls++
+		},
+	}
+	v := newView(a, host)
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
+				v.buildComposerFor(false, cp)
+			})
+			v.buildComposerAutocompletePopover()
+		})
+	}, 760, 540)
+
+	tt.Frame()
+	if err := tt.Focus("消息"); err != nil {
+		t.Fatalf("聚焦输入框失败：%v", err)
+	}
+	tt.Frame()
+
+	// 1. 输入 `/` 弹出完整斜杠命令菜单（默认第 0 项为 /clear）。
+	tt.Type("/")
+	tt.Frame()
+	tt.Frame()
+	if !a.Composer.Ac.Open || a.Composer.Ac.Trigger.Kind != state.TriggerSlash || len(a.Composer.Ac.Items) < 3 {
+		t.Fatalf("输入 `/` 应打开完整命令菜单：open=%v trig=%+v items=%d", a.Composer.Ac.Open, a.Composer.Ac.Trigger, len(a.Composer.Ac.Items))
+	}
+
+	// 2. 进入中文 IME 组合态 `"plan"`：实时过滤出 `/plan` 且输入框不出现假空格裂隙。
+	tt.Compose("plan", 4)
+	tt.Frame()
+	tt.Frame()
+	if !a.Composer.ComposerField.Composing() || a.Composer.ComposerField.PreeditText() != "plan" {
+		t.Fatalf("组合态状态缺失：composing=%v preedit=%q", a.Composer.ComposerField.Composing(), a.Composer.ComposerField.PreeditText())
+	}
+	if !a.Composer.Ac.Open || a.Composer.Ac.Trigger.Query != "plan" || len(a.Composer.Ac.Items) != 1 || a.Composer.Ac.Items[0].CommandName != "plan" {
+		t.Fatalf("IME 组合 \"plan\" 应实时筛选出唯一 /plan：open=%v trig=%+v items=%+v", a.Composer.Ac.Open, a.Composer.Ac.Trigger, a.Composer.Ac.Items)
+	}
+
+	// 3. 组合态下按 Enter/Tab/↑/↓/Esc 全部礼让 IME：0 误发送、0 误触发 /clear、菜单仍开。
+	for _, k := range []ui.Key{ui.KeyEnter, ui.KeyTab, ui.KeyUp, ui.KeyDown, ui.KeyEscape} {
+		tt.Key(0, k)
+		tt.Frame()
+	}
+	if sendCalls != 0 || a.Composer.ComposerField.PlainText() != "/" || !a.Composer.Ac.Open {
+		t.Fatalf("组合态按键必须 100%% 礼让 IME：sendCalls=%d text=%q open=%v", sendCalls, a.Composer.ComposerField.PlainText(), a.Composer.Ac.Open)
+	}
+
+	// 4. 上屏英文 `"plan"`：输入框变为 `"/plan"`，命令菜单无缝衔接，且输入框内无多余灰色参数提示行。
+	tt.Compose("", 0)
+	tt.Type("plan")
+	tt.Frame()
+	tt.Frame()
+	if got := a.Composer.ComposerField.PlainText(); got != "/plan" {
+		t.Fatalf("上屏英文 plan 后文本应为 \"/plan\"，got=%q", got)
+	}
+	if !a.Composer.Ac.Open || a.Composer.Ac.Trigger.Query != "plan" || len(a.Composer.Ac.Items) != 1 {
+		t.Fatalf("上屏英文 plan 后命令菜单应无缝保留 /plan：open=%v trig=%+v items=%d", a.Composer.Ac.Open, a.Composer.Ac.Trigger, len(a.Composer.Ac.Items))
+	}
+	for _, txt := range tt.Texts() {
+		if txt == "[要规划的任务]" || txt == "[goal]" {
+			t.Fatalf("输入框正文下方不应再渲染多余的参数提示行，texts=%q", tt.Texts())
+		}
+	}
+
+	// 5. 清空重测：输入 `/` + macOS 带分词撇号拼音 `"com'pact"` -> 实时筛出 `/compact`。
+	a.Composer.ComposerField.SetMarkdown("/", &a.Composer.Input)
+	tt.Frame()
+	tt.Compose("com'pact", 8)
+	tt.Frame()
+	tt.Frame()
+	if !a.Composer.Ac.Open || a.Composer.Ac.Trigger.Query != "compact" || len(a.Composer.Ac.Items) != 1 || a.Composer.Ac.Items[0].CommandName != "compact" {
+		t.Fatalf("macOS 拼音分词 \"com'pact\" 应实时筛出 /compact：open=%v trig=%+v items=%+v", a.Composer.Ac.Open, a.Composer.Ac.Trigger, a.Composer.Ac.Items)
+	}
+
+	// 6. 上屏中文 `"破烂"`：命令菜单自然收起。
+	tt.Compose("", 0)
+	tt.Type("破烂")
+	tt.Frame()
+	tt.Frame()
+	if a.Composer.Ac.Open {
+		t.Fatalf("上屏中文汉字后斜杠命令菜单应自然收起，trig=%+v", a.Composer.Ac.Trigger)
+	}
+	assertComposerReactiveClean(t, tt)
 }

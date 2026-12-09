@@ -133,6 +133,28 @@ func TestApplyTokenSpansPreservesBytesAndSkipsCodeAndLinks(t *testing.T) {
 	}
 }
 
+func TestApplyTokenSpansSkipsSplitPillAdjacentToIMEUnderline(t *testing.T) {
+	// P0 Bug #020B: `/` 紧贴带 Underline 的 IME 预编辑 span `"plan"` 时，
+	// 严禁对 `/` 施加 Padding(0, 2) 撑出 `/ plan` 假空格裂隙。
+	p := theme.Compute(false, style.Hex("#339cff"), 0.5)
+	spans := []ui.Span{
+		{Text: "/"},
+		{Text: "plan", Style: style.Underline(true)},
+	}
+	tokens := []TokenSpan{{StartByte: 0, EndByte: len("/plan"), Kind: TokenCommand}}
+	out := ApplyTokenSpans(spans, tokens, "monospace", p)
+	if len(out) != 2 || out[0].Text != "/" || out[1].Text != "plan" {
+		t.Fatalf("unexpected output spans: %+v", out)
+	}
+	slashStyle := style.Resolve(out[0].Style)
+	if pad := slashStyle.Padding(); pad.Left > 0 || pad.Right > 0 {
+		t.Fatalf("IME 组合期间相邻 `/` 不应被施加水平 Padding 撑出假空格，got pad=%+v", pad)
+	}
+	if slashStyle.Background().A != 0 {
+		t.Fatalf("IME 组合期间未定稿 `/` 不应被拆成独立胶囊背景，got bg=%+v", slashStyle.Background())
+	}
+}
+
 func TestTryConvertInlineLink(t *testing.T) {
 	// 正常转换与单步撤销。
 	doc := richtext.NewDocument(richtext.NewText("see [Plume文档](https://example.com/a_(b))"))

@@ -3,7 +3,9 @@ package richinput
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -127,6 +129,140 @@ func TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("后续建议内容") {
 		t.Fatalf("ghost suggestion should reappear after IME composition ends, got %q", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap(t *testing.T) {
+	// P0 Bug #020B 核心防回归：非空文档输入 `/` 后进入 IME 组合态 `tt.Compose("plan", 4)`：
+	// 1) st.Composing()==true 且 st.PreeditText()=="plan" 且触发 OnComposeChange；
+	// 2) `/` 与 `plan` 之间不被施加胶囊 Padding 拆分（无 `/ plan` 假空格裂隙）；
+	// 3) 组合态下按 Enter/Tab/↑/↓/Esc 100% 礼让 IME（0 次触发 OnKey/OnSubmit，不破坏文档）；
+	// 4) 上屏定稿 `"plan"` 后恢复非组合态、文档为 `"/plan"` 且无裂隙渲染命令胶囊。
+	pal := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+	st := &State{}
+	val := ui.NewSignal("")
+	var ed ui.Element
+	onKeyCalls, onSubmitCalls := 0, 0
+	var composeEvents []string
+
+	tt := ui.NewTester(func() {
+		View(st, val, pal, Options{
+			Key:         "ime-slash-test",
+			Placeholder: "消息",
+			Ref:         &ed,
+			AutoFocus:   true,
+			PadTop:      12,
+			PadLeft:     16,
+			PadRight:    16,
+			PadBottom:   12,
+			TokenMatcher: func(paraIndex int, _ richtext.ParagraphStyle, text string) []TokenSpan {
+				if paraIndex == 0 && len(text) > 1 && text[0] == '/' {
+					return []TokenSpan{{StartByte: 0, EndByte: len(text), Kind: TokenCommand}}
+				}
+				return nil
+			},
+			OnComposeChange: func(preedit string) {
+				composeEvents = append(composeEvents, preedit)
+			},
+			OnKey: func(ui.Key, ui.Modifiers) bool {
+				onKeyCalls++
+				return true
+			},
+			OnSubmit: func(bool) {
+				onSubmitCalls++
+			},
+		})
+	}, 600, 200)
+	tt.Frame()
+
+	// 先在文档中输入 `/`（非空文档 len=1），再进入中文 IME 拼音组合态 `"plan"`。
+	tt.Type("/")
+	tt.Frame()
+	if got := st.PlainText(); got != "/" {
+		t.Fatalf("expected plain text \"/\", got %q", got)
+	}
+
+	tt.Compose("plan", 4)
+	tt.Frame()
+	if !st.Composing() || st.PreeditText() != "plan" {
+		t.Fatalf("非空文档 IME 组合态应实时感知：composing=%v preedit=%q", st.Composing(), st.PreeditText())
+	}
+	if len(composeEvents) == 0 || composeEvents[len(composeEvents)-1] != "plan" {
+		t.Fatalf("OnComposeChange 应收到 \"plan\"，got %v", composeEvents)
+	}
+
+	// 验证 styleEditorSpans 在组合态下不会给 `/` 施加 Padding(0, 2) 撑出假空格。
+	styled := styleEditorSpans(
+		nil,
+		st.EnsureDoc(),
+		st,
+		pal.Peek(),
+		pal.Peek(),
+		"monospace",
+		func(paraIndex int, _ richtext.ParagraphStyle, text string) []TokenSpan {
+			if paraIndex == 0 && text == "/plan" {
+				return []TokenSpan{{StartByte: 0, EndByte: 5, Kind: TokenCommand}}
+			}
+			return nil
+		},
+		0,
+		richtext.ParagraphStyle{},
+		[]ui.Span{{Text: "/"}, {Text: "plan"}},
+	)
+	for _, sp := range styled {
+		rs := style.Resolve(sp.Style)
+		if pad := rs.Padding(); pad.Left > 0 || pad.Right > 0 {
+			t.Fatalf("非空文档 IME 组合态 span %q 不应带水平 Padding，got pad=%+v", sp.Text, pad)
+		}
+		if rs.Background().A != 0 {
+			t.Fatalf("非空文档 IME 组合态 span %q 不应拆成胶囊背景，got bg=%+v", sp.Text, rs.Background())
+		}
+	}
+
+	// 组合态下按 Enter / Tab / ↑ / ↓ / Esc 必须 100% 礼让，0 误触发 OnKey 或 OnSubmit。
+	for _, k := range []ui.Key{ui.KeyEnter, ui.KeyTab, ui.KeyUp, ui.KeyDown, ui.KeyEscape} {
+		tt.Key(0, k)
+		tt.Frame()
+	}
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	if onKeyCalls != 0 || onSubmitCalls != 0 {
+		t.Fatalf("IME 组合态按导航/确认键不得触发 OnKey(%d) 或 OnSubmit(%d)", onKeyCalls, onSubmitCalls)
+	}
+	if got := st.PlainText(); got != "/" {
+		t.Fatalf("IME 组合态按键不应污染或换行文档，got %q", got)
+	}
+
+	// 上屏定稿 `"plan"`：恢复非组合态，文档为 `"/plan"`，且定稿后命令胶囊正常高亮。
+	tt.Compose("", 0)
+	tt.Type("plan")
+	tt.Frame()
+	if st.Composing() || st.PreeditText() != "" {
+		t.Fatalf("上屏后应退出 IME 组合态：composing=%v preedit=%q", st.Composing(), st.PreeditText())
+	}
+	if got := st.PlainText(); got != "/plan" {
+		t.Fatalf("上屏后文本应为 \"/plan\"，got %q", got)
+	}
+	committedSpans := styleEditorSpans(
+		nil,
+		st.EnsureDoc(),
+		st,
+		pal.Peek(),
+		pal.Peek(),
+		"monospace",
+		func(paraIndex int, _ richtext.ParagraphStyle, text string) []TokenSpan {
+			if paraIndex == 0 && text == "/plan" {
+				return []TokenSpan{{StartByte: 0, EndByte: 5, Kind: TokenCommand}}
+			}
+			return nil
+		},
+		0,
+		richtext.ParagraphStyle{},
+		[]ui.Span{{Text: "/plan"}},
+	)
+	if len(committedSpans) != 1 || style.Resolve(committedSpans[0].Style).TextColor() != pal.Peek().Accent {
+		t.Fatalf("上屏定稿后的 /plan 应正常渲染主题色胶囊，got %+v", committedSpans)
 	}
 	assertCleanReactive(t, tt)
 }
