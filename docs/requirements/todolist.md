@@ -1,9 +1,9 @@
 # Plume 产品需求与体验升级总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 03:42`  
-> **最新基线**：`HEAD=683961f4` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，已融合上游零重建语言热切换与 650 行单文件规范，全仓反恶意压行门禁基线已彻底归零启用零豁免硬约束）  
+> **最后更新时间**：`2026-12-10 07:22`  
+> **最新基线**：`HEAD=dba311ee` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，已融合上游零重建语言热切换与 650 行单文件规范，全仓反恶意压行门禁保持 0 违规零豁免硬约束）  
 > **目录与命名规范**：与 `docs/issues/` 保持完全一致的日期分目录归档规范，独立需求规格书统一存放于 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **需求统计**：共 **9 项产品需求**（`P0 × 2` / `P1 × 7`）—— **9 项全部已实现并验收通过（`#001`–`#009`，9/9 闭环）**。
+> **需求统计**：共 **10 项产品需求**（`P0 × 3` / `P1 × 7`）—— **10 项全部已实现并验收通过（`#001`–`#010`，10/10 闭环）**。
 
 ---
 
@@ -20,6 +20,7 @@
 | `#007` | `2026-12-09 21:16` | **P1** | `[x] 已实现` | `727aa119` | 斜杠命令上拉菜单极简美学重构（精雕边框/单行密度/关键词高亮）与移除输入框冗余提示行 | 已实现并验收 PASS（零头尾 `34px` 单行浮层 + 与输入框齐平 `RCard=14` + 蓝字关键词高亮 + 移除 `BuildCommandArgHintRow` + `@`/`$` 视觉统一） | [007-20261209-2116-slash-command-popover-redesign-and-clean-composer.md](2026-12-09/007-20261209-2116-slash-command-popover-redesign-and-clean-composer.md) |
 | `#008` | `2026-12-09 23:53` | **P0** | `[x] 已实现` | `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 对话尾区、子智能体灵动岛、计划卡片、右侧计划面板与斜杠菜单「极致极简去过度设计」精简重构 | 已实现并验收 PASS（协同 `#025` 全 7 项硬指标双主题 2× 真机终验 PASS：胶囊正上方极简 Popover `0.0px` 不顶飞、正文无边框轻量单行、宽屏 `760px/960px` 收紧、计划卡底部居中齐平停靠+三删+双重默认收起+19 子项展开零裁切、右侧 `panel/plan` 去监控流水账与转圈、通栏柔边斜杠菜单与 `/plan` 纯蓝字） | [008-20261209-2353-minimalist-de-overdesign-pass.md](2026-12-09/008-20261209-2353-minimalist-de-overdesign-pass.md) |
 | `#009` | `2026-12-10 00:30` | **P0** | `[x] 已实现` | `20282907` / `901e2262`–`76152c4b` / `683961f4` | 根治「为卡 400 行恶意压行/机械碎拆」反模式——强制统一封装解耦、升级工程规范与新增 CI 可读性门禁 | 已实现并验收 PASS（协同 `#024` 落地 650 行规范升级 + Go AST 5 规则门禁与 36/36 自测 + 7 路垂直域公共封装降重清零全部 347 文件 / 1,487 处违规与 2 处 R5 重命名 + 基线归零启用全仓 1,707 文件 0 违规零豁免硬约束，全量门禁/109 包 `-race`/120FPS 4/4/真渲染回归全绿） | [009-20261210-0030-anti-line-cramming-clean-abstraction-and-lint.md](2026-12-10/009-20261210-0030-anti-line-cramming-clean-abstraction-and-lint.md) |
+| `#010` | `2026-12-10 06:26` | **P0** | `[x] 已实现` | `4d14db51` / `c76f1b22` / `dba311ee` | 侧边栏悬停卡片与计划卡片「极致极简再减法」（2–3 行悬停摘要、去计划总报告并完结自动消失、去执行底栏与去右侧栏自动联动） | 已实现并验收 PASS（协同 `#026`/`#027` 净删 3 份死代码文件与 `cards.Host.OpenPlanPanel` 死字段：侧栏悬停 2–3 行屏蔽临时工作区与冗余报表、计划卡去总报告并完成平滑归零 `0.0px` 占位、去执行/暂停态底栏仅留 Draft 态、取消点击步骤及草案自动弹右侧计划栏；实机 Metal 2× 与整窗 2× 双主题审图及全量门禁/`-race`/120FPS 全绿） | [010-20261210-0626-minimalist-sidebar-hover-and-plan-card-stripping.md](2026-12-10/010-20261210-0626-minimalist-sidebar-hover-and-plan-card-stripping.md) |
 
 ---
 
@@ -91,6 +92,13 @@
   - [x] 升级 `AGENTS.md` 第 2 节并落地 `check-code-readability.sh`（Go AST 5 规则 + 36/36 自测全绿，接入 `check.sh`/`check-fast.sh`）。
   - [x] 批次 9 经 7 路垂直域完成全仓 347 文件 / 1,487 处违规的统一封装降重与自然排版，基线彻底归零（`1,707` 手写生产文件 `0` 违规），全量 `make check`（212 非 `shell` + `pkg` + 416 `shell` 单测 + Windows 交叉编译）、`make check-sdk`（12/12 反例）、109 改动子包 `-race`、`TestPerf120FPSBudgetsGate`（4/4）与真渲染/零重建语言切换回归（9+8 项）100% 绿灯 PASS。
 
+### `#010` 侧边栏悬停卡片与计划卡片「极致极简再减法」（2–3 行悬停摘要、去计划总报告并完结自动消失、去执行底栏与去右侧栏自动联动）（`2026-12-10 06:26`｜P0｜`[x] 已实现`）
+- **详情文档**：[010-20261210-0626-minimalist-sidebar-hover-and-plan-card-stripping.md](2026-12-10/010-20261210-0626-minimalist-sidebar-hover-and-plan-card-stripping.md)
+- **核心减法**：① `#010-A` 侧边栏会话悬停卡片删除子插件统计网格（`-181` 行）、`未定价`、`主会话缓存命中`、`读缓存`、`输入/输出拆分`与 `chat-<uuid>` 临时工作区目录，仅留 2–3 行清爽摘要；② `#010-B` 彻底删除计划总报告（删除 `plan_report.go` 与 `panel_plan_detail_report.go` 及关联死代码），`PhaseDone` 与纯 `todo_write` 全部完成后自动平滑消失且 `dockH` 精准归回纯输入框高度（`0.0px` 多余占位）；③ `#010-C` 彻底取消执行/暂停态底栏，仅保留 `Draft` 草案审核三操作栏并在批准后折叠归零；④ `#010-D` 彻底取消点击步骤及草案/执行自动弹出右侧计划栏并移除 `cards.Host.OpenPlanPanel` 死字段。
+- **交付与验收（`4d14db51` / `c76f1b22` / `dba311ee`）**：
+  - [x] 协同 P0 `#026` / `#027` 在批次 10 完成全部 4 项极简减法与 3 份死代码文件净删，补齐并更新全套先红后绿回归单测（`minimal_strip_010_test.go`、`todo_card_010_regression_test.go`、`sidebar_hover_card_regression_test.go`、`unified_plan_006_e2e_test.go`、`approval_ghost_drag_regression_test.go`）。
+  - [x] 零干扰后台 `-tags=e2e` 实机 Metal 2× 双主题 + 完整 `shell` 2× 双主题逐项审图与全量 `make check`（1,704 文件 0 压行违规 + 416 `shell` 单测 + Windows 交叉编译）、11 改动子包 `-race`、严格 120FPS 4/4（`0.17ms / 0.13ms / 1.06ms / 1.14ms`，`previewDrift=0.0px`）与真渲染/语言热切换回归（8+9 项）100% PASS。
+
 ---
 
 ## 协同排期与架构红线说明
@@ -103,3 +111,4 @@
 | **联合 Swarm 批次 7（已验收 PASS）** | **需求 `#006` (`fc3f50d4` / `d86b6ee8` / `4ed6cd45` / `f49f400d`) + `#007` (`727aa119`)**（协同缺陷 `#018` / `#019` / `#020`） | 全部 6 个纯 MyGo 1.0 响应式移植提交落地 `f49f400d`（零过渡期 `p theme.Palette` 参数、零 `satin-mygo` 残留），通过 `make check`、`make check-sdk`、23 包 `-race`、120FPS 严格预算 4/4、双轨 16ms 2× Retina 逐帧审计及真机后台 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）终验 PASS |
 | **联合 Swarm 批次 8（已验收 PASS）** | **需求 `#008`**（协同 P0 缺陷 `#025` + 需求 `#009` 阶段 A 零新增把关 + 无损融合上游 `2964a156`） | 根治 8 并发子智能体 7.3GB 内存/365% CPU 崩溃与主线程 `lstat`（`#025`），按定稿极简规范彻底去过度设计（`#008`），批次 8 全部新增/修改行 `0` 新增压行违规，双主题 2× 真机全 7 项硬指标与 3 组 Metal `sample` 全零终验 PASS |
 | **联合 Swarm 批次 9（已验收 PASS）** | **需求 `#009`**（协同缺陷 `#024` 与 650 行单文件新规：`20282907` / `901e2262`–`76152c4b` / `683961f4`） | 升级 `AGENTS.md` + 落地 `scripts/ci/check-code-readability.sh`（Go AST 5 规则 + 36/36 自测）+ 7 路垂直域并行公共封装降重清零全部 **347 文件 / 1,487 处**违规与 2 处 R5 重命名 + 基线归零启用全仓 1,707 文件零豁免硬约束，全量 `make check` / `make check-sdk` / 109 包 `-race` / 120FPS 4/4 / 真渲染与语言切换回归 100% PASS |
+| **联合 Swarm 批次 10（已验收 PASS）** | **需求 `#010`**（协同 P0 缺陷 `#026` / `#027`：`4d0351e8` / `4d14db51` / `c76f1b22` / `dba311ee`） | 3 路零冲突落地运行态胶囊排序与 3×2 六点呼吸脉冲点阵、侧边栏悬停三层状态机根治与极简 2–3 行、计划卡去总报告并完成自动平滑消失/去执行底栏/去右侧栏联动并净删 3 份死代码文件与 `cards.Host.OpenPlanPanel` 死字段；双主题 2× 实机 Metal 与整窗审图、全量 `make check`（1,704 文件 0 违规 + 416 `shell` 单测 + Windows 交叉编译）、11 改动包 `-race`、严格 120FPS 4/4 与 8+9 回归 100% PASS |

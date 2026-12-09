@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 03:42`  
-> **最新基线**：`HEAD=683961f4` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；Plume 仓库侧全部 23 项可修复缺陷与 9 项产品需求已 100% 闭环，全仓反恶意压行门禁基线已彻底归零启用零豁免硬约束）  
+> **最后更新时间**：`2026-12-10 07:22`  
+> **最新基线**：`HEAD=dba311ee` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；Plume 仓库侧全部 25 项可修复缺陷与 10 项产品需求已 100% 闭环，全仓反恶意压行门禁保持 0 违规零豁免硬约束）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **25 项已核实任务**（`P0 × 13` / `P1 × 7` / `P2 × 5`）—— **Plume 仓库侧全部 23 项可修复缺陷已修复并验收通过（`#001`–`#021`、`#024`、`#025`，本仓待办 0 遗留）**，其余 **2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建，25/25 项均已明确归档收口）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **27 项已核实任务**（`P0 × 15` / `P1 × 7` / `P2 × 5`）—— **Plume 仓库侧全部 25 项可修复缺陷已修复并验收通过（`#001`–`#021`、`#024`–`#027`，本仓待办 0 遗留）**，其余 **2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建，27/27 项均已明确归档收口）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -36,6 +36,8 @@
 | `#023` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo 全局语言读取计数不分 goroutine，后台读取被记到主线程构建体，切换语言概率性整窗重建（上游） | 已核实（插桩按 goroutine 分栈抓到跨 goroutine 误记 + 源码：`internal/reactive/owner.go:352/362`、`outside.go:35`） | [023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md](2026-12-10/023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md) |
 | `#024` | `2026-12-10 00:27` | **P2** | `[x] 已修复` | `20282907` / `901e2262`–`76152c4b` / `683961f4` | 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复 | 已核实并验收 PASS（协同需求 `#009` 落地 Go AST 5 规则门禁与 36/36 自测，7 路垂直域公共封装降重清零全部 347 文件 / 1,487 处违规与 2 处 R5 语义重命名，基线清零实现全仓 1,707 生产文件 ≤650 行且 0 压行零豁免硬约束，全量门禁/109 包 `-race`/120FPS 4/4/真渲染回归全绿） | [024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md) |
 | `#025` | `2026-12-09 23:36` | **P0** | `[x] 已修复` | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 多智能体并发 7.3GB 内存/365% CPU 崩溃、计划卡与胶囊倒置压盖、过度设计蓝框违背 Arc 原版、步骤明细未默认收起及胶囊撞字 | 已核实并验收 PASS（8 并发压测 `TotalAlloc -95.3%` 至 `28.11MB`、`repeatHit=99.8%`、`ListTasks=0B`；3 组真机 Metal `sample` `waitLast=0/syncAtlas=0/clipMasker=0/main_thread_lstat=0`；双主题 2× 实机全 7 项硬指标 PASS） | [025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md](2026-12-09/025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md) |
+| `#026` | `2026-12-10 06:26` | **P0** | `[x] 已修复` | `4d0351e8` | 运行态多智能体状态胶囊落位于思考行下方倒置与 `StateWorking` 残留蓝色转圈环 | 已核实并验收 PASS（拆离 `HasTail → ItemTail` 固化运行态 `ItemAgentStatus < ItemTail` 与空闲态 `ItemAgentStatus < ItemFooter`；3×2 六点呼吸脉冲点阵 0 蓝像素替代转圈环；5 项先红后绿回归与双主题 2× 实渲染全绿） | [026-20261210-0626-running-agent-capsule-order-and-spinner-removal.md](2026-12-10/026-20261210-0626-running-agent-capsule-order-and-spinner-removal.md) |
+| `#027` | `2026-12-10 06:26` | **P0** | `[x] 已修复` | `4d14db51` | 侧边栏悬停卡片点击瞬间左上角闪屏复活、160ms 退场误杀隔壁行与点击后原行无响应 | 已核实并验收 PASS（三层状态机隔离 + `PressSidebarHoverCard` 保锚点无损退场 + 60ms 跨行接力 + 150ms 点击保护窗微移唤醒 + 估算高度消除假高度 224 跳动仅 `0.2px`；6 项先红后绿单测与整窗 2× 双主题 6 步实测 PASS） | [027-20261210-0626-sidebar-hover-card-flash-and-flaky-state-machine.md](2026-12-10/027-20261210-0626-sidebar-hover-card-flash-and-flaky-state-machine.md) |
 
 ---
 
@@ -260,6 +262,22 @@
   - [x] `diagnostics` 两级 LRU 去重缓存 + 异步批量落盘队列（融合只读 WAL 与会话版本号）、`subagents.Store` 不可变快照零分配、`filelink` 异步探测与 `workspace` 有界缓存+零磁盘 `lstat` 热路径；8 并发×25 轮压测 `elapsed=134.65ms`、`TotalAlloc=28.11MB (-95.3%)`、`HeapAlloc(afterGC)=2.83MB (+2.12MB)`、`repeatHit=99.8%`、`dropped=0`，3 组真机 Metal `sample` 全部 `waitLast=0 / syncAtlas=0 / clipMasker=0 / main_thread_lstat=0`。
   - [x] 修正尾区顺序 `正文 → 胶囊 → 操作栏`，计划卡（含宽屏历史纯 `todo_write`）统一收口底部输入框正上方停靠区（居中齐平 `760px/960px`、`0px` 压盖、19 子项展开零裁切）；胶囊改正上方极简锚定 Popover（`0.0px` 不顶飞、`leaked=0` 防撞字）；计划卡三删 + 双重默认收起；右侧 `panel/plan` 砍掉监控后台与转圈 spinner 换 3×2 六点脉冲；正文子智能体改 24px 无边框轻量单行；跨轮重置 + 消空帧，协同需求 `#008` 通过双主题 2× 真机终验 PASS。
 
+### `#026` 运行态多智能体状态胶囊落位于思考行下方倒置与 `StateWorking` 残留蓝色转圈环（`2026-12-10 06:26`｜P0｜`[x] 已修复`）
+- **详情文档**：[026-20261210-0626-running-agent-capsule-order-and-spinner-removal.md](2026-12-10/026-20261210-0626-running-agent-capsule-order-and-spinner-removal.md)
+- **核心现象**：运行思考态（`busy`）下多智能体状态胶囊落位于思考/运行状态行（`Kicking it off...`）下方导致层次倒置，且 `StateWorking` 左侧仍残留旧版蓝色转圈细弧动画。
+- **关键定位**：`internal/app/chat/transcript/{entry.go,chat_dividers.go}`、`internal/app/chat/transcript/cards/delivery_card.go`、`internal/app/state/extensions/plugins/contracts_v2_slots.go`（未拆离 `HasTail → ItemTail` 且 `isAfterStatus` 漏判 `ItemTail`）；`internal/ui/molecules/agentplan/status/{status_ring.go,status_types.go}`（`paintWorkingRing` 蓝色转圈环）。
+- **修复与验收（`4d0351e8`）**：
+  - [x] 提炼 `detachEmbeddedTail` 将胶囊紧前行 `HasTail` 拆为胶囊之后的独立 `ItemTail`（`isAfterStatus` 补入 `ItemTail`），严格固化运行态 `ItemAgentStatus < ItemTail` 与空闲态 `ItemAgentStatus < ItemFooter`，无胶囊会话零回归。
+  - [x] 将 `status_ring.go` 蓝色转圈替换为中性墨色 3×2 六点顺时针呼吸脉冲点阵（纯 GPU、`ReduceMotion`/`Paused` 严格停钟、光学中轴偏差 `0.00px`），通过 5 项先红后绿回归、`-race` 与双主题 2× 实渲染审图（`reply.Y=140.1 < status.Y=210.3 < tail.Y=258.6`，0 蓝色旋转像素）PASS。
+
+### `#027` 侧边栏悬停卡片点击瞬间左上角闪屏复活、160ms 退场误杀隔壁行与点击后原行无响应（`2026-12-10 06:26`｜P0｜`[x] 已修复`）
+- **详情文档**：[027-20261210-0626-sidebar-hover-card-flash-and-flaky-state-machine.md](2026-12-10/027-20261210-0626-sidebar-hover-card-flash-and-flaky-state-machine.md)
+- **核心现象**：MouseDown 瞬间卡片瞬移左上角 `(9, 72)` 闪屏并令刚淡出旧卡死灰复燃；160ms 退场回调到期误杀隔壁新行悬停；点击后光标留在原行永久无响应；底部行首帧因硬编码假高度 `224` 出现垂直大跳动。
+- **关键定位**：`internal/app/state/sidebar.go`（`DismissSidebarHoverCard` 清零 `ShownRect`/`MeasuredHSig` 并反转 `LeavingSig=false`）、`internal/app/sidebar/rail/sidebar_rows.go`（MouseDown 漏通 `DomainOverlays`）、`internal/app/sidebar/sessions/sidebar_session_card.go`（160ms 退场到期无条件清 `HoverKind`/`HoverID` + 硬编码假高度 `224`）。
+- **修复与验收（`4d14db51`）**：
+  - [x] 落地三层状态机隔离（悬停意图层 / 光标驻留与 150ms 点击保护层 / 展示与退场层），`PressSidebarHoverCard` 保持锚点原地平滑淡出且不反转 `Leaving=true`，`finishHoverCardLeave` 零误杀新行并引入 60ms 跨行原地接力、点击保护窗后微移（`≥3px`）恢复弹卡与 `estimateSessionCardHeight` 消除假高度跳动。
+  - [x] 协同需求 `#010-A` 通过 6 项先红后绿回归单测、`-race` 与完整 `shell` 1240×760 整窗 2× 双主题 6 步全交互实测审图（0 左上角闪屏、0 幽灵复活、跨行顺滑接力、底部边界行首帧跳动仅 `0.2px`）PASS。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -288,3 +306,4 @@
 | **批次 8（已完成并验收 PASS：Windows 10 高并发卡顿与隐藏态截图死锁全量治理）** | **`#021`** | `3f04e5fb` | 5 期治理一次性落地：`PanelTrace` 按会话版本与 `ui.Memo` 索引快照、`diagnostics.Store` 脱敏缓存与只读 WAL、`web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 零子进程遍历与去 60 FPS `guardLoop`；改动包 `-race -count=3`、`make check-fast`、`make check-sdk`、`make test` 全绿，Windows 10 4C/4T 十会话全量与 A/B 真机前后对照 **PASS** |
 | **批次 8B（已完成并验收 PASS：8 并发内存/CPU 根治、极致极简去过度设计、主线程零 `lstat` 与上游零重建 i18n 无损融合）** | **`#025`**（协同需求 `#008` + 需求 `#009` 阶段 A 零新增压行把关） | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 8 并发内存压测 `TotalAlloc=28.11MB (-95.3%) / HeapAlloc=+2.12MB / repeatHit=99.8% / ListTasks=0B`；3 组真机 Metal `sample` 全部 `waitLast=0 / syncAtlas=0 / clipMasker=0 / main_thread_lstat=0`；双主题 2× 真机逐项亲审全 7 项硬指标 **VERDICT: PASS**；无损融合上游 `2964a156` 零重建语言热切换与 Windows 并发治理，全量 `make check`、`make check-sdk`、严格 120FPS 4/4（`0.16ms / 0.17ms / 0.88ms / 1.02ms`）、重点包 `-race` 与 `make merge-parity` 全部 **PASS** |
 | **批次 9（已完成并验收 PASS：Go AST 反恶意压行门禁落地、7 路垂直域公共封装降重清零 347 文件 / 1,487 处与全仓零豁免硬约束）** | **`#024`**（协同需求 `#009` + 650 行单文件规范升级） | `20282907` / `901e2262` / `7d8cb2ff` / `2b556005` / `ffe876a6` / `c5a73380` / `8d072aa7` / `76152c4b` / `683961f4` | 落地 Go AST 5 规则可读性门禁（36/36 自测全绿）并接入 `check.sh`/`check-fast.sh`；7 路垂直域零冲突清零全部 **347 文件 / 1,487 处**历史压行违规（含 2 处 R5 语义重命名）并清零基线启用全仓 1,707 生产文件 0 违规零豁免硬约束；全量 `make check`（212 非 `shell` + `pkg` + 416 `shell` 单测 + Windows 双模块交叉编译）、`make check-sdk`（12/12 反例）、109 改动子包 `-race`、`audit_mygo10_leftovers`（4 项全 0）、严格 120FPS 4/4（`0.16ms / 0.19ms / 0.87ms / 1.07ms`，`previewDrift=0.0px`）与真渲染/零重建语言切换回归（9+8 项）全部 **PASS** |
+| **批次 10（已完成并验收 PASS：运行态胶囊排序与六点呼吸点阵、侧边栏悬停状态机根治与极简 2–3 行、计划卡去总报告/去执行底栏/去右侧栏联动）** | **`#026` + `#027`**（协同需求 `#010`） | `4d0351e8` / `4d14db51` / `c76f1b22` / `dba311ee` | 3 路零冲突落地并清理 2 处死字段/旧测收口：运行态胶囊固化于 `ItemTail` 上方且改用 0 蓝像素 3×2 六点呼吸脉冲点阵；侧边栏悬停三层状态机根治左上角闪屏/幽灵复活/跨行扼杀/点击无响应并精简至 2–3 行；计划卡净删 3 份死代码文件、完成自动平滑消失（`dockH` 0.0px 归零）、去执行态底栏且彻底取消点击步骤及草案自动弹右侧计划栏；全量 `make check`（1,704 文件 0 压行违规 + 416 `shell` 单测 + Windows 双模块交叉编译）、11 改动子包 `-race`、`audit_mygo10_leftovers`（4 项全 0）、严格 120FPS 4/4（`0.17ms / 0.13ms / 1.06ms / 1.14ms`，`previewDrift=0.0px`）、真渲染/零重建语言切换回归（8+9 项）与双主题 2× 实机 Metal/整窗审图全部 **PASS** |
