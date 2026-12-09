@@ -79,10 +79,10 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	h.app.Signals.Notify()
 	h.settle()
 
-	if !h.tester.HasText("停在 · 实现核心逻辑") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") {
-		t.Fatalf("应渲染对齐 Electron 的待办清单动态标题、进度计数与进行中条目，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("计划") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") || !h.tester.HasText("停在第 2 步") {
+		t.Fatalf("应渲染 Arc Agent Plan 待办清单顶栏、进度计数、进行中条目与状态底栏，画面=%q", h.tester.Texts())
 	}
-	floatHead, ok := h.tester.AccessByRole(ui.RoleButton, "停在 · 实现核心逻辑 1/2")
+	floatHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
 	if !ok {
 		t.Fatalf("默认右上角模式应找到待办浮卡标题按钮")
 	}
@@ -91,7 +91,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	h.app.Prefs.TodoPosition = "transcript"
 	h.app.Signals.Notify()
 	h.settle()
-	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "停在 · 实现核心逻辑 1/2")
+	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
 	if !ok {
 		t.Fatalf("会话末尾模式应将待办清单嵌进消息流末尾，画面=%q", h.tester.Texts())
 	}

@@ -8,10 +8,38 @@ import (
 	"plume/internal/core/workspace/filechanges"
 )
 
-// TodoCacheEntry 缓存会话待办清单的提取结果，避免每帧重复 json.Unmarshal。
+// TodoSubstepMeta 记录由消息流推导或工具显式提供的单条子活动留痕。
+type TodoSubstepMeta struct {
+	Kind    string // "read" | "create" | "edit" | "search" | "run" | "other"
+	Target  string // 工具操作目标（文件名、搜索词或命令摘要），配合 Kind 动态本地化
+	Literal string // 显式文本（非空时原样展示）
+}
+
+// TodoStepMeta 保存单条待办项从会话消息流自动推导出的增强元数据。
+type TodoStepMeta struct {
+	DurationSec  int
+	AddedByAgent bool
+	Note         string
+	Error        string
+	Substeps     []TodoSubstepMeta
+}
+
+// TodoTimelineSnap 汇总会话待办清单及其从消息流自动推导的时间线元数据（带签名缓存避免热路径重复扫描）。
+type TodoTimelineSnap struct {
+	Signature    string
+	Items        []workflow.TodoItem
+	StepMeta     map[string]TodoStepMeta
+	PlanTitle    string
+	ModelID      string
+	ModelName    string
+	TotalDoneSec int
+}
+
+// TodoCacheEntry 缓存会话待办清单与时间线元数据的提取结果，避免每帧重复 json.Unmarshal 与全量扫描。
 type TodoCacheEntry struct {
 	Signature string
 	Items     []workflow.TodoItem
+	Timeline  TodoTimelineSnap
 }
 
 // ApprovedPlansCacheEntry 缓存会话已批准计划列表的提取结果，避免每帧重复解析。

@@ -5366,6 +5366,123 @@
       }
     }
   },
+  "todoPlanTitle": "计划",
+  "todoStepCount": "{count} 步",
+  "@todoStepCount": {
+    "description": "Total number of steps in the agent plan header.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "todoProgressOf": "{done}/{total}",
+  "@todoProgressOf": {
+    "description": "Progress count shown on the right of the agent plan header.",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "todoAddedByAgent": "由 Agent 新增",
+  "todoSkipped": "已跳过",
+  "todoRetry": "重试",
+  "todoSkip": "跳过",
+  "todoRunningStep": "正在执行第 {step} 步",
+  "@todoRunningStep": {
+    "description": "Footer status text when a plan step is running.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoPausedStep": "已暂停于第 {step} 步",
+  "@todoPausedStep": {
+    "description": "Footer status text when a plan step is paused.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoFailedStep": "第 {step} 步失败",
+  "@todoFailedStep": {
+    "description": "Footer status text when a plan step failed.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoStalledStep": "停在第 {step} 步",
+  "@todoStalledStep": {
+    "description": "Footer status text when an active step is idle or interrupted.",
+    "placeholders": {
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "todoCompletedPlain": "已完成",
+  "todoCompletedWithDuration": "已完成 · 总耗时 {duration}",
+  "@todoCompletedWithDuration": {
+    "description": "Footer status text when all plan steps finished with known duration.",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepRead": "读取 {target}",
+  "@todoSubstepRead": {
+    "description": "Substep trace line for reading a file.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepCreate": "创建 {target}",
+  "@todoSubstepCreate": {
+    "description": "Substep trace line for creating a file.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepEdit": "编辑 {target}",
+  "@todoSubstepEdit": {
+    "description": "Substep trace line for editing a file.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepSearch": "搜索 {target}",
+  "@todoSubstepSearch": {
+    "description": "Substep trace line for searching code or web.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepRun": "运行 {target}",
+  "@todoSubstepRun": {
+    "description": "Substep trace line for running a command or tests.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
   "settingsTodoPositionTitle": "待办清单位置",
   "settingsTodoPositionDetail": "右上角模式宽屏浮于右上角、窄屏自动回落到输入框上方；会话末尾模式直接嵌在消息流最下方。",
   "settingsTodoPositionCorner": "右上角",

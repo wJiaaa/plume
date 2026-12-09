@@ -182,6 +182,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/layout",
+        "plume/internal/ui/molecules/agentplan",
         "plume/internal/ui/molecules/diffstream",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
@@ -2013,6 +2014,12 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/thinking": set(),
+    "plume/internal/ui/molecules/agentplan": {
+        "plume/internal/ui/atoms/display",
+        "plume/internal/ui/atoms/layout",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/theme",
+    },
     "plume/internal/ui/molecules/codeview": {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/layout",
