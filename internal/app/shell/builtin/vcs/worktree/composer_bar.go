@@ -57,29 +57,28 @@ func (p *Plugin) BuildWorktreeComposerBar(pal theme.Palette, sessionID string) {
 		p.buildWorktreeChip(pal, m, slotKey, sid, snap, detached, conflicted, reduced)
 	})
 
-	// 2. 浮层菜单与失败说明 Popover：独立订阅菜单/快照信号。
-	ui.Dynamic(func() {
+	// 2. 浮层菜单与失败说明 Popover：独立受控宿主，打开期间内部响应式刷新快照，关闭时完整内容退场消除空壳。
+	overlay.PopoverHost(pal, func() bool {
 		_ = p.watchComposerMenu()
 		_ = p.watchComposer()
-		if !p.enabled.Load() {
-			return
+		if !p.enabled.Load() || !p.composer.failOpen || p.composer.failSessionID != sid || p.composer.failSlotKey != slotKey {
+			return false
 		}
 		snap, ok := p.snapshotOf(sid)
-		if !ok {
-			return
+		return ok && strings.TrimSpace(snap.Record.Error) != ""
+	}, overlay.PopoverHostOptions{}, func() {
+		p.buildCreateFailedPopover(pal, m, slotKey, sid)
+	})
+	overlay.PopoverHost(pal, func() bool {
+		_ = p.watchComposerMenu()
+		_ = p.watchComposer()
+		if !p.enabled.Load() || !p.composer.menuOpen || p.composer.menuSessionID != sid || p.composer.menuSlotKey != slotKey {
+			return false
 		}
-		rec := snap.Record
-		if strings.TrimSpace(rec.Error) != "" {
-			p.buildCreateFailedPopover(pal, m, slotKey, sid, rec.Error)
-			return
-		}
-		if !rec.HasActiveWorktree() {
-			return
-		}
-		detached := rec.Detached || (!snap.ProbedAt.IsZero() && !snap.Probe.Exists)
-		conflicted := !detached && snap.Probe.Conflicted
-		running := p.isSessionRunning(sid)
-		p.buildWorktreeMenuPopover(pal, m, slotKey, sid, snap, detached, conflicted, running)
+		snap, ok := p.snapshotOf(sid)
+		return ok && snap.Record.HasActiveWorktree()
+	}, overlay.PopoverHostOptions{}, func() {
+		p.buildWorktreeMenuPopover(pal, m, slotKey, sid)
 	})
 }
 
@@ -234,7 +233,7 @@ func (p *Plugin) buildCreateFailedChip(pal theme.Palette, m locales.Messages, sl
 	})
 }
 
-func (p *Plugin) buildCreateFailedPopover(pal theme.Palette, m locales.Messages, slotKey, sid, errText string) {
+func (p *Plugin) buildCreateFailedPopover(pal theme.Palette, m locales.Messages, slotKey, sid string) {
 	if !p.composer.failOpen || p.composer.failSessionID != sid || p.composer.failSlotKey != slotKey {
 		return
 	}
@@ -258,14 +257,21 @@ func (p *Plugin) buildCreateFailedPopover(pal theme.Palette, m locales.Messages,
 		Label:     m.WtFailedTitle(),
 		OnClose:   closeFail,
 		Body: func(ui.Element) {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(pal.Warning), s.NoShrink(true))
-					ui.Text(m.WtFailedTitle()).Style(s.FontSize(uiSize), s.TextColor(pal.Ink), s.SingleLine(true))
-				})
-				ui.Text(m.WtFailedDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(pal.InkMuted))
-				ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
-					ui.Text(errText).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(pal.InkFaint))
+			ui.Dynamic(func() {
+				_ = p.watchComposer()
+				snap, ok := p.snapshotOf(sid)
+				if !ok || strings.TrimSpace(snap.Record.Error) == "" {
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(pal.Warning), s.NoShrink(true))
+						ui.Text(m.WtFailedTitle()).Style(s.FontSize(uiSize), s.TextColor(pal.Ink), s.SingleLine(true))
+					})
+					ui.Text(m.WtFailedDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(pal.InkMuted))
+					ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
+						ui.Text(snap.Record.Error).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(pal.InkFaint))
+					})
 				})
 			})
 		},
@@ -322,7 +328,7 @@ func (p *Plugin) buildWorktreeChip(pal theme.Palette, m locales.Messages, slotKe
 					}
 				})
 			}
-			ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true))
+			action.DropdownChevron("wt-chip-chev-"+slotKey, openMemo, 12, pal.InkFaint, reduced)
 		})
 	})
 	btn.OnClick(func() {

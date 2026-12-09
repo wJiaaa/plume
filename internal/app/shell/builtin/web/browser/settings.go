@@ -317,45 +317,44 @@ func (p *Plugin) ResetSettingsOverlays() {
 
 func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
 	p.ensureSignals()
+	overlay.PopoverHost(pal, func() bool {
+		_ = p.settingsRev.Get()
+		return p.settingsUI.engineMenuOpen
+	}, overlay.PopoverHostOptions{}, func() {
+		curEngine := p.settings.Get().SearchEngine
+		overlay.Popover(pal, overlay.PopoverSpec{
+			Key: "browser-engine-popover", Anchor: p.settingsUI.engineAnchor,
+			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 180, HandleEscape: true,
+			Label: m.BrowserSettingsSearchEngineTitle(),
+			OnClose: func() {
+				p.setEngineMenuOpen(false)
+				p.bumpSettings()
+			},
+			Body: func(_ ui.Element) {
+				pickEngine := func(id string) {
+					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.SearchEngine = id })
+					p.setEngineMenuOpen(false)
+					p.bumpSettings()
+				}
+				for _, eng := range domain.BuiltinSearchEngines() {
+					id := eng.ID
+					overlay.MenuItem(pal, overlay.MenuItemSpec{
+						Key: "browser-eng-" + id, Title: eng.Name, Selected: curEngine == id, ReserveCheckSlot: true,
+						OnClick: func() { pickEngine(id) },
+					})
+				}
+				overlay.MenuItem(pal, overlay.MenuItemSpec{
+					Key: "browser-eng-custom", Title: "Custom URL", Selected: curEngine == "custom", ReserveCheckSlot: true,
+					OnClick: func() { pickEngine("custom") },
+				})
+			},
+		})
+	})
 	ui.DynamicOn(p.settingsRev.Get, func(uint64) {
 		p.inBuild = true
 		defer func() { p.inBuild = false }()
 
-		engOpen := p.settingsUI.engineMenuOpen
-		clearOpen := p.settingsUI.clearConfirmOpen
-		curEngine := p.settings.Get().SearchEngine
-
-		if engOpen {
-			overlay.Popover(pal, overlay.PopoverSpec{
-				Key: "browser-engine-popover", Anchor: p.settingsUI.engineAnchor,
-				Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 180, HandleEscape: true,
-				Label: m.BrowserSettingsSearchEngineTitle(),
-				OnClose: func() {
-					p.setEngineMenuOpen(false)
-					p.bumpSettings()
-				},
-				Body: func(_ ui.Element) {
-					pickEngine := func(id string) {
-						_, _ = p.settings.Update(func(ds *domain.Settings) { ds.SearchEngine = id })
-						p.setEngineMenuOpen(false)
-						p.bumpSettings()
-					}
-					for _, eng := range domain.BuiltinSearchEngines() {
-						id := eng.ID
-						overlay.MenuItem(pal, overlay.MenuItemSpec{
-							Key: "browser-eng-" + id, Title: eng.Name, Selected: curEngine == id,
-							OnClick: func() { pickEngine(id) },
-						})
-					}
-					overlay.MenuItem(pal, overlay.MenuItemSpec{
-						Key: "browser-eng-custom", Title: "Custom URL", Selected: curEngine == "custom",
-						OnClick: func() { pickEngine("custom") },
-					})
-				},
-			})
-		}
-
-		if clearOpen {
+		if p.settingsUI.clearConfirmOpen {
 			overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
 				BackdropKey: "browser-clear-backdrop", DialogKey: "browser-clear-dialog",
 				Title: m.BrowserSettingsClearDataConfirmTitle(), Detail: m.BrowserSettingsClearDataConfirmBody(),

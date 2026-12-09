@@ -314,7 +314,9 @@ func (a *view) buildColorFieldWithPicker(p theme.Palette, key, label string, rea
 		return
 	}
 	openSig := watchAppearanceSignal(a, func() bool { return a.Settings.ColorPickerKey == key })
-	ui.Show(openSig, func() { a.renderColorPickerPopover(p, *anchor, key, label, hexSig, onChange) })
+	overlay.PopoverHost(p, openSig.Get, overlay.PopoverHostOptions{}, func() {
+		a.renderColorPickerPopover(p, *anchor, key, label, hexSig, onChange)
+	})
 }
 
 func (a *view) renderColorPickerPopover(p theme.Palette, anchor ui.Element, key, label string, hexSig *ui.Signal[string], onChange func(string)) {
@@ -333,7 +335,7 @@ func (a *view) renderColorPickerPopover(p theme.Palette, anchor ui.Element, key,
 	overlay.Popover(p, overlay.PopoverSpec{
 		Key: "popover-" + key, Anchor: anchor,
 		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-		Width: 248, Surface: overlay.SurfacePanel, Role: ui.RoleDialog, Label: label,
+		Width: 248, Surface: overlay.SurfacePanel, ClosePolicy: overlay.KeepOpen, Role: ui.RoleDialog, Label: label,
 		OnClose: func() {
 			if a.Settings.ColorPickerKey == key {
 				a.Settings.ColorPickerKey = ""

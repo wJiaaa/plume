@@ -197,7 +197,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
 					ui.Icon(icons.GitBranch).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
 					ui.Text(branch).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.MaxWidth(260))
-					ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(p.InkMuted), s.NoShrink(true))
+					kit.DropdownChevron(fmt.Sprintf("git-cm-br-chev-%d", tabID), menuOpen, 12, p.InkMuted, p.Reduced)
 				})
 			})
 			brBtn.OnClick(func() {
@@ -209,10 +209,10 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 }
 
 func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, branch string, p theme.Palette, m locales.Messages) {
-	ui.Show(func() bool {
+	overlay.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.CommitBranchMenuOpen
-	}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		locals := st.Branches.Local
 		if len(locals) == 0 && branch != "" {
 			locals = []string{branch}
@@ -265,10 +265,10 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 		})
 	})
 
-	ui.Show(func() bool {
+	overlay.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.CommitLangMenuOpen
-	}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(p, overlay.PopoverSpec{
 			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), Anchor: st.CommitLangAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180,

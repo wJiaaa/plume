@@ -19,7 +19,7 @@ func BuildPopover(p theme.Palette, st *State, spec Spec) {
 		return
 	}
 	st.ensureSignals()
-	ui.Show(st.openSig.Get, func() {
+	kit.PopoverHost(p, st.openSig.Get, kit.PopoverHostOptions{}, func() {
 		buildPopoverOpen(p, st, spec)
 	})
 }

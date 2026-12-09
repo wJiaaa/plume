@@ -354,29 +354,27 @@ func (a *view) buildQueueRowActions(view *state.SessionView, pc paneComposer, q 
 		}
 	})
 	if len(pluginActs) > 0 {
-		ui.Show(moreOpen, func() {
-			kit.Popover(p, kit.PopoverSpec{
-				Key: pc.scoped("qmore-pop-" + q.ID), Anchor: moreEl, Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd,
-				Width: 180, Role: ui.RoleMenu, Label: "更多操作", OnClose: func() { moreOpen.Set(false) },
-				Body: func(_ ui.Element) {
+		kit.Popover(p, kit.PopoverSpec{
+			Key: pc.scoped("qmore-pop-" + q.ID), Open: moreOpen.Get, Anchor: moreEl, Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd,
+			Width: 180, Role: ui.RoleMenu, Label: "更多操作", OnClose: func() { moreOpen.Set(false) },
+			Body: func(_ ui.Element) {
+				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+					Key: pc.scoped("qmore-edit-" + q.ID), Icon: icons.Pencil, Label: m.ChatEditMessageLabel(),
+					OnClick: func() { moreOpen.Set(false); runItem(a.host.EditQueueItem)() },
+				})
+				for _, item := range pluginActs {
+					act := item
 					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-						Key: pc.scoped("qmore-edit-" + q.ID), Icon: icons.Pencil, Label: m.ChatEditMessageLabel(),
-						OnClick: func() { moreOpen.Set(false); runItem(a.host.EditQueueItem)() },
+						Key: pc.scoped("qplug-" + q.ID + "-" + act.Key), Icon: act.Icon, Label: act.Label, Disabled: act.Disabled,
+						OnClick: func() {
+							moreOpen.Set(false)
+							if act.OnClick != nil {
+								act.OnClick()
+							}
+						},
 					})
-					for _, item := range pluginActs {
-						act := item
-						kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
-							Key: pc.scoped("qplug-" + q.ID + "-" + act.Key), Icon: act.Icon, Label: act.Label, Disabled: act.Disabled,
-							OnClick: func() {
-								moreOpen.Set(false)
-								if act.OnClick != nil {
-									act.OnClick()
-								}
-							},
-						})
-					}
-				},
-			})
+				}
+			},
 		})
 	}
 }

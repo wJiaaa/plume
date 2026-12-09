@@ -68,17 +68,19 @@ func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
 		p.inBuild = true
 		defer func() { p.inBuild = false }()
 
-		ed := p.accountEditor
-		del := p.deleteTarget
-
-		if ed != nil {
+		if ed := p.accountEditor; ed != nil {
 			p.buildAccountEditorModal(pal, m, ed)
-			if ed.platOpen {
-				p.buildPlatformPickerPopover(pal, m, ed)
-			}
 		}
-		if del != nil {
+		if del := p.deleteTarget; del != nil {
 			p.buildAccountDeleteConfirm(pal, m, *del)
+		}
+	})
+	overlay.PopoverHost(pal, func() bool {
+		_ = p.settingsRev.Get()
+		return p.accountEditor != nil && p.accountEditor.platOpen
+	}, overlay.PopoverHostOptions{}, func() {
+		if ed := p.accountEditor; ed != nil {
+			p.buildPlatformPickerPopover(pal, m, ed)
 		}
 	})
 }
@@ -284,10 +286,11 @@ func (p *Plugin) buildPlatformPickerPopover(pal theme.Palette, m locales.Message
 				pl := plat
 				pm := forge.MetaFor(pl)
 				overlay.MenuItem(pal, overlay.MenuItemSpec{
-					Key:      "pr-ed-plat-opt-" + string(pl),
-					Title:    pm.DisplayName,
-					Subtitle: pm.DefaultBaseURL,
-					Selected: ed.platform == pl,
+					Key:              "pr-ed-plat-opt-" + string(pl),
+					Title:            pm.DisplayName,
+					Subtitle:         pm.DefaultBaseURL,
+					Selected:         ed.platform == pl,
+					ReserveCheckSlot: true,
 					OnClick: func() {
 						prevDefault := forge.MetaFor(ed.platform).DefaultBaseURL
 						ed.platform = pl

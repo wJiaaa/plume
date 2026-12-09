@@ -18,10 +18,10 @@ func (a *view) buildSidebarShortcutsPicker(p theme.Palette) {
 	a.buildSidebarShortcutContextMenu(p)
 
 	st := &a.SessionList.Shortcuts
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.TopNavPickerOpen || st.PickerOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		anchor := st.TopAnchorHandle
 		fallback := ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
 		if st.TopNavPickerOpen || !anchor.Valid() {
@@ -39,17 +39,17 @@ func (a *view) buildUnifiedNavCustomizerPopover(p theme.Palette, anchor ui.Eleme
 	rowRadius := kit.PopoverRowRadius(p)
 
 	spec := kit.PopoverSpec{
-		Key:       "sidebar-nav-customizer",
-		Anchor:    anchor,
-		Placement: kit.PopoverRight,
-		Align:     kit.PopoverAlignStart,
-		Width:     280,
-		MaxHeight: 460,
-		Surface:   kit.PopoverSurfaceMenu,
-		Role:      ui.RoleDialog,
-		Label:     "自定义侧栏导航",
-		NoExit:    true,
-		OnClose:   a.closeUnifiedNavCustomizer,
+		Key:         "sidebar-nav-customizer",
+		Anchor:      anchor,
+		Placement:   kit.PopoverRight,
+		Align:       kit.PopoverAlignStart,
+		Width:       280,
+		MaxHeight:   460,
+		Surface:     kit.PopoverSurfaceMenu,
+		ClosePolicy: kit.PopoverKeepOpen,
+		Role:        ui.RoleDialog,
+		Label:       "自定义侧栏导航",
+		OnClose:     a.closeUnifiedNavCustomizer,
 	}
 	if !anchor.Valid() {
 		spec.Anchor = ui.Element{}
@@ -292,10 +292,17 @@ func (a *view) buildNavPillAction(p theme.Palette, key, text, label string, dang
 }
 
 func (a *view) buildSidebarShortcutContextMenu(p theme.Palette) {
-	ui.DynamicOn(func() *state.SidebarShortcutMenuState {
+	var lastMenu *state.SidebarShortcutMenuState
+	kit.PopoverHostKeyed(p, func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.SessionList.Shortcuts.ContextMenu
-	}, func(menu *state.SidebarShortcutMenuState) {
+		menu := a.SessionList.Shortcuts.ContextMenu
+		if menu == nil {
+			return ""
+		}
+		lastMenu = menu
+		return menu.ItemID + "@" + string(menu.Slot)
+	}, kit.PopoverHostOptions{}, func(string) {
+		menu := lastMenu
 		if menu == nil {
 			return
 		}

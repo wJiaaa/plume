@@ -116,8 +116,7 @@ func (a *view) buildPermissionTriggerFor(p theme.Palette, iconOnly bool, cp *sta
 			icon := icons.Shield
 			if sn.eff == agent.PermissionFull {
 				icon = icons.ShieldAlert
-			}
-			if sn.tightened {
+			} else if sn.tightened {
 				icon = icons.FolderLock
 			}
 			iconFg, fg := p.Icon, p.InkMuted
@@ -130,13 +129,18 @@ func (a *view) buildPermissionTriggerFor(p theme.Palette, iconOnly bool, cp *sta
 			kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, iconFg, activeHover, reduced)
 			if !iconOnly {
 				ui.Text(PermissionModeLabelFor(m, sn.eff)).Style(s.FontSize(theme.FontControl), s.TextColor(fg), s.SingleLine(true))
-				chevronCol := p.IconMuted
-				if sn.eff == agent.PermissionFull {
-					chevronCol = p.Danger
-				}
-				kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-chev"), icons.ChevronDown, 12, chevronCol, activeHover, reduced)
 			}
 		})
+		if !iconOnly {
+			ui.Box().Style(s.NoShrink(true), s.TextColor(func() s.Color {
+				if snapMemo.Get().eff == agent.PermissionFull {
+					return p.Danger
+				}
+				return p.IconMuted
+			})).Children(func() {
+				kit.DropdownChevron(paneScopedKey(cp, "composer-perm-chev"), func() bool { return snapMemo.Get().menuOpen }, 12, s.Color{}, reduced)
+			})
+		}
 	})
 	btn.OnClick(func() {
 		open := !snapMemo.Peek().menuOpen
@@ -153,10 +157,7 @@ func (a *view) buildPermissionTriggerFor(p theme.Palette, iconOnly bool, cp *sta
 
 // buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单，按来源窗格锚定列宽与按钮句柄。
 func (a *view) buildPermissionMenu(p theme.Palette) {
-	ui.Show(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.PermMenuOpen
-	}, func() {
+	kit.PopoverHost(p, func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.PermMenuOpen }, kit.PopoverHostOptions{}, func() {
 		m := locales.In(ui.Current().Locale())
 		sid := state.AnchorSessionID(a.App)
 		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
@@ -188,7 +189,7 @@ func (a *view) buildPermissionMenu(p theme.Palette) {
 						kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 							Key: "perm-opt-" + string(mode), Icon: permissionMenuIcon(mode), IconSize: 14, IconSlotWidth: -1,
 							Title: PermissionModeLabelFor(m, mode), Subtitle: permissionModeDescFor(m, mode), MultilineSubtitle: true,
-							TitleSize: 13.5, Selected: mode == globalMode, Danger: mode == agent.PermissionFull,
+							TitleSize: 13.5, Selected: mode == globalMode, ReserveCheckSlot: true, Danger: mode == agent.PermissionFull,
 							OnClick: func() {
 								a.Overlays.PermMenuOpen = false
 								a.ClearAnchorPane()

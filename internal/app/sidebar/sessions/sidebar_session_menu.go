@@ -290,10 +290,10 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	}
 	kit.Popover(p, spec)
 
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SessionList.Menu == menu && menu.Mode == "" && menu.OpenInSubmenu
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildSessionOpenInSubmenu(menu, summary, openInPluginItems, func(in bool) {
 			submenuHovered = in
 			if in {

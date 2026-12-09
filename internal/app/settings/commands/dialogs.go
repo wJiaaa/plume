@@ -26,7 +26,7 @@ func BuildOverlays(p theme.Palette, m locales.Messages, st *State, host Host) {
 	}
 	st.ensureSignals()
 
-	ui.Show(st.scopeMenuSig, func() {
+	overlay.PopoverHost(p, st.scopeMenuSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildScopePopover(p, m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.creatingSig, func() {
@@ -73,12 +73,13 @@ func buildScopePopover(p theme.Palette, m locales.Messages, st *State, choices [
 		},
 		Body: func(_ ui.Element) {
 			overlay.MenuItem(p, overlay.MenuItemSpec{
-				Key:      "cmd-scope-personal",
-				Title:    m.CmdSourcePersonal(),
-				Icon:     icons.Monitor,
-				IconSize: 14,
-				Selected: activeProj == nil,
-				OnClick:  func() { choose("") },
+				Key:              "cmd-scope-personal",
+				Title:            m.CmdSourcePersonal(),
+				Icon:             icons.Monitor,
+				IconSize:         14,
+				Selected:         activeProj == nil,
+				ReserveCheckSlot: true,
+				OnClick:          func() { choose("") },
 			})
 			if len(choices) > 0 {
 				overlay.MenuSeparator(p)

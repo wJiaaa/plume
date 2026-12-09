@@ -105,21 +105,17 @@ func (a *view) scheduleRailMeterClose() {
 }
 
 func (a *view) buildRailMeterPopover(p theme.Palette) {
-	type meterPopKey struct {
-		shownID string
-		ver     uint64
-	}
-	keyMemo := ui.NewMemo(func() meterPopKey {
+	kit.PopoverHostKeyed(p, func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		ver := a.Signals.Watch(kit.DomainPlugins)
 		rm := &a.SessionList.RailMeter
 		if a.hasRailMeterPopoverBlocker() || rm.ShownID == "" {
-			return meterPopKey{}
+			return ""
 		}
-		return meterPopKey{shownID: rm.ShownID, ver: ver}
-	})
-	ui.DynamicOn(keyMemo.Get, func(k meterPopKey) {
-		if k.shownID == "" {
+		return fmt.Sprintf("%s#%d", rm.ShownID, ver)
+	}, kit.PopoverHostOptions{}, func(activeKey string) {
+		shownID, _, _ := strings.Cut(activeKey, "#")
+		if shownID == "" {
 			return
 		}
 		rm := &a.SessionList.RailMeter
@@ -131,7 +127,7 @@ func (a *view) buildRailMeterPopover(p theme.Palette) {
 		if rm.TopRight {
 			placement, align = kit.PopoverBottom, kit.PopoverAlignEnd
 		}
-		if k.shownID == OverflowID {
+		if shownID == OverflowID {
 			a.buildRailMeterOverflowPopover(p, items, placement, align)
 			return
 		}
@@ -139,7 +135,7 @@ func (a *view) buildRailMeterPopover(p theme.Palette) {
 		var active state.RailMeterItem
 		found := false
 		for _, it := range items {
-			if it.ID == k.shownID {
+			if it.ID == shownID {
 				active, found = it, true
 				break
 			}

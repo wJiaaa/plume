@@ -177,7 +177,7 @@ func (a *view) buildSkinStudioQuickPopover(p theme.Palette) {
 	}
 
 	winSize := c.Size()
-	ui.Show(openSig, func() {
+	kit.PopoverHost(p, openSig.Get, kit.PopoverHostOptions{}, func() {
 		m := locales.In(c.Locale())
 		winH := winSize.Peek().Height
 		scrollMaxH := float32(268)

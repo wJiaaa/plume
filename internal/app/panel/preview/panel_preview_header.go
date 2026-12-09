@@ -133,7 +133,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 					return m.MenuProjectFiles()
 				}).OnHover(treeHovered.Set).Ref(&st.TreeAnchorHandle)
 				treeBtn.Children(func() {
-					action.AnimatedIcon(fmt.Sprintf("prev-tree-ic-%d", tab.Id), icons.ChevronDown, 11, p.InkMuted, treeHovered, p.Reduced)
+					action.DropdownChevron(fmt.Sprintf("prev-tree-ic-%d", tab.Id), treeOpenReader, 11, p.InkMuted, p.Reduced)
 				})
 				treeBtn.OnClick(func() { a.togglePreviewFileTree(tab, st) })
 			}
@@ -214,10 +214,10 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 	})
 
 	if canPickTree {
-		ui.Show(func() bool {
+		kit.PopoverHost(p, func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
 			return st.TreePopoverOpen && st.TreeState != nil
-		}, func() {
+		}, kit.PopoverHostOptions{}, func() {
 			a.buildPreviewFileTreePopover(tab, st, p)
 		})
 	}

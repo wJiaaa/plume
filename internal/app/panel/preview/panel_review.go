@@ -104,7 +104,7 @@ func (a *view) buildReviewPane(tab *state.PanelTab, p theme.Palette) {
 		})
 	})
 
-	ui.Show(func() bool { return ctxMenu.Get() != nil }, func() {
+	kit.PopoverHost(p, func() bool { return ctxMenu.Get() != nil }, kit.PopoverHostOptions{}, func() {
 		if st := tab.Review; st != nil {
 			a.buildReviewContextMenu(tab.Id, st, ctxMenu, p, locales.In(ui.Current().Locale()))
 		}

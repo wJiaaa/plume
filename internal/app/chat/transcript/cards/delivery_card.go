@@ -170,11 +170,16 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		buildDeliveryDiffPopover(a, host, ctrl, entry, target, &diffCacheKey, detailSize, captionSize, p, m)
 	})
 
-	ui.DynamicOn(ctrl.ctxMenuSig.Get, func(st deliveryCtxMenuState) {
+	var lastCtxMenu deliveryCtxMenuState
+	kit.PopoverHostKeyed(p, func() string {
+		st := ctrl.ctxMenuSig.Get()
 		if !st.Open {
-			return
+			return ""
 		}
-		buildDeliveryContextMenu(host, ctrl, cacheKey, st, p, m)
+		lastCtxMenu = st
+		return fmt.Sprintf("%s@%.0f,%.0f", st.Path, st.Point.X, st.Point.Y)
+	}, kit.PopoverHostOptions{}, func(string) {
+		buildDeliveryContextMenu(host, ctrl, cacheKey, lastCtxMenu, p, m)
 	})
 }
 

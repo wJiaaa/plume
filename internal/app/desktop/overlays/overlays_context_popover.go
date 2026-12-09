@@ -93,14 +93,18 @@ func (a *view) buildContextPopover(p theme.Palette) {
 			a.Signals.Notify(kit.DomainOverlays)
 		},
 		Body: func(_ ui.Element) {
+			var lastInfo state.ContextUsageInfo
+			hasLast := false
 			ui.Dynamic(func() {
-				_ = a.Signals.Watch(kit.DomainChat)
-				_ = a.Signals.Watch(kit.DomainComposer)
-				_ = a.Signals.Watch(kit.DomainSettings)
-				_ = a.Signals.Watch(kit.DomainOverlays)
+				_, _, _, _ = a.Signals.Watch(kit.DomainChat), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainOverlays)
 				info, ok := resolveUsage()
 				if !ok {
-					return
+					if !hasLast || !kit.PopoverExiting() {
+						return
+					}
+					info = lastInfo
+				} else {
+					lastInfo, hasLast = info, true
 				}
 				v := &ctxPopoverView{
 					p: p, m: locales.In(ui.Current().Locale()), info: info, reduced: reduced,

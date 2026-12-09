@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -307,9 +306,7 @@ func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.Cha
 				})
 			})
 		})
-		kit.AnimatedIcon(chevKey, icons.ChevronDown, 12, p.IconMuted, func() bool {
-			return openHereMemo.Get() || hovered.Get()
-		}, p.Reduced)
+		kit.DropdownChevronDynamic(chevKey, openHereMemo, 12, p.IconMuted, isReduced)
 	})
 
 	btn.OnClick(func() {

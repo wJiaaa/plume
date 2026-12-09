@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -42,12 +43,12 @@ func buildProjectScopeButton(p theme.Palette, st *stateext.HubState, sig *HubSig
 				}
 				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
 				ui.Text(label).Style(s.FontSize(marketFontLabel), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
 			})
+			action.DropdownChevron("market-project-chev", menuOpenFn, 13, p.InkFaint, p.Reduced)
 		})
 	})
 
-	ui.Show(menuOpenFn, func() {
+	overlay.PopoverHost(p, menuOpenFn, overlay.PopoverHostOptions{}, func() {
 		list := projects()
 		chosen := st.Market.ResolveProject(list)
 		overlay.Popover(p, overlay.PopoverSpec{
@@ -56,37 +57,39 @@ func buildProjectScopeButton(p theme.Palette, st *stateext.HubState, sig *HubSig
 			Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight,
 			HandleEscape: true, OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
 			Body: func(_ ui.Element) {
-				overlay.MenuItem(p, overlay.MenuItemSpec{
-					Key: "market-proj-personal", Title: spec.PersonalLabel, Icon: icons.Monitor,
-					Selected: chosen == nil,
-					OnClick: func() {
-						st.Market.SelectedProjectPath = ""
-						st.Market.CloseMenu()
-						sig.SyncFromState()
-						if spec.OnSelectProject != nil {
-							spec.OnSelectProject("")
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key: "market-proj-personal", Title: spec.PersonalLabel, Icon: icons.Monitor,
+						Selected: chosen == nil, ReserveCheckSlot: true,
+						OnClick: func() {
+							st.Market.SelectedProjectPath = ""
+							st.Market.CloseMenu()
+							sig.SyncFromState()
+							if spec.OnSelectProject != nil {
+								spec.OnSelectProject("")
+							}
+						},
+					})
+					if len(list) > 0 {
+						overlay.MenuSeparator(p)
+						overlay.MenuSection(p, "market-proj-sec", spec.ProjectsLabel, 4)
+						for _, proj := range list {
+							pr := proj
+							overlay.MenuItem(p, overlay.MenuItemSpec{
+								Key: "market-proj-" + pr.ID, Title: pr.Name, Icon: icons.Folder,
+								Selected: chosen != nil && chosen.Path == pr.Path, ReserveCheckSlot: true,
+								OnClick: func() {
+									st.Market.SelectedProjectPath = pr.Path
+									st.Market.CloseMenu()
+									sig.SyncFromState()
+									if spec.OnSelectProject != nil {
+										spec.OnSelectProject(pr.Path)
+									}
+								},
+							})
 						}
-					},
-				})
-				if len(list) > 0 {
-					overlay.MenuSeparator(p)
-					overlay.MenuSection(p, "market-proj-sec", spec.ProjectsLabel, 4)
-					for _, proj := range list {
-						pr := proj
-						overlay.MenuItem(p, overlay.MenuItemSpec{
-							Key: "market-proj-" + pr.ID, Title: pr.Name, Icon: icons.Folder,
-							Selected: chosen != nil && chosen.Path == pr.Path,
-							OnClick: func() {
-								st.Market.SelectedProjectPath = pr.Path
-								st.Market.CloseMenu()
-								sig.SyncFromState()
-								if spec.OnSelectProject != nil {
-									spec.OnSelectProject(pr.Path)
-								}
-							},
-						})
 					}
-				}
+				})
 			},
 		})
 	})
@@ -110,18 +113,16 @@ func buildDarkMenuButton(
 			ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(p.Shell), s.NoShrink(true))
 			ui.Text(label).Style(s.FontSize(marketFontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Shell), s.SingleLine(true))
 			if showChevron {
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.TextColor(p.Shell.Alpha(0.75)), s.NoShrink(true))
+				action.DropdownChevron(key+"-chev", func() bool { return sig.OpenMenu.Get() == menuID }, 13, p.Shell.Alpha(0.75), p.Reduced)
 			}
 		})
 	})
-	ui.Show(func() bool { return sig.OpenMenu.Get() == menuID }, func() {
-		overlay.Popover(p, overlay.PopoverSpec{
-			Key: key + "-popover", Anchor: *anchorRef,
-			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-			Width: overlay.PopoverWidthWide, HandleEscape: true,
-			OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
-			Body:    body,
-		})
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key: key + "-popover", Open: func() bool { return sig.OpenMenu.Get() == menuID }, Anchor: *anchorRef,
+		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
+		Width: overlay.PopoverWidthWide, HandleEscape: true,
+		OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
+		Body:    body,
 	})
 }
 

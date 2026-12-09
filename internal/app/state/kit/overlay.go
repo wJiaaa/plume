@@ -4,10 +4,12 @@ package kit
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -23,6 +25,7 @@ const (
 	PopoverWidthDefault = overlay.PopoverWidthDefault
 	PopoverWidthWide    = overlay.PopoverWidthWide
 	PopoverWidthPanel   = overlay.PopoverWidthPanel
+	MenuCheckSlotWidth  = overlay.MenuCheckSlotWidth
 
 	CommandMenuMaxWidth          = overlay.CommandMenuMaxWidth
 	CommandMenuDefaultWidth      = overlay.CommandMenuDefaultWidth
@@ -36,9 +39,18 @@ type (
 	PopoverPlacement     = overlay.PopoverPlacement
 	PopoverAlign         = overlay.PopoverAlign
 	PopoverSurface       = overlay.PopoverSurface
+	PopoverMotionPreset  = overlay.MotionPreset
+	DropdownMotionConfig = overlay.DropdownMotionConfig
+	PopoverClosePolicy   = overlay.ClosePolicy
+	PopoverWidthMode     = overlay.WidthMode
+	PopoverHostOptions   = overlay.PopoverHostOptions
 	PopoverSpec          = overlay.PopoverSpec
 	PopoverSearchBarSpec = form.PopoverSearchSpec
 	PopoverMenuItemSpec  = overlay.MenuItemSpec
+	MenuItemShellSpec    = overlay.MenuItemShellSpec
+	DropdownItem         = overlay.DropdownItem
+	DropdownRowState     = overlay.DropdownRowState
+	DropdownSpec         = overlay.DropdownSpec
 	PointerHoverGate     = overlay.PointerHoverGate
 	CommandMenuItem      = overlay.CommandMenuItem
 	CommandMenuSpec      = overlay.CommandMenuSpec
@@ -57,6 +69,19 @@ const (
 	PopoverSurfaceMenu  = overlay.SurfaceMenu
 	PopoverSurfacePanel = overlay.SurfacePanel
 
+	PopoverMotionStandard = overlay.MotionStandard
+	PopoverMotionCrisp    = overlay.MotionCrisp
+	PopoverMotionInstant  = overlay.MotionInstant
+
+	PopoverCloseOnSelect = overlay.CloseOnSelect
+	PopoverKeepOpen      = overlay.KeepOpen
+	PopoverOutsideOnly   = overlay.OutsideOnly
+
+	PopoverWidthAuto        = overlay.WidthAuto
+	PopoverWidthMatchAnchor = overlay.WidthMatchAnchor
+	PopoverWidthFixed       = overlay.WidthFixed
+	PopoverWidthClamp       = overlay.WidthClamp
+
 	DialogToneSecondary = overlay.DialogToneSecondary
 	DialogTonePrimary   = overlay.DialogTonePrimary
 	DialogToneDanger    = overlay.DialogToneDanger
@@ -72,6 +97,39 @@ func PopoverMotion(placement PopoverPlacement) motion.Spec {
 // Popover 渲染锚点或坐标定位的浮层卡片。
 func Popover(p theme.Palette, spec PopoverSpec) {
 	overlay.Popover(p, spec)
+}
+
+// PopoverHost 托管布尔受控浮层的完整内容入退场生命周期，消除关闭惨白空壳。
+func PopoverHost(p theme.Palette, open func() bool, opts PopoverHostOptions, build func()) {
+	overlay.PopoverHost(p, open, opts, build)
+}
+
+// PopoverHostKeyed 托管按键区分身份的受控浮层完整内容入退场生命周期。
+func PopoverHostKeyed(p theme.Palette, keyFn func() string, opts PopoverHostOptions, build func(activeKey string)) {
+	overlay.PopoverHostKeyed(p, keyFn, opts, build)
+}
+
+// PopoverExiting 报告当前 PopoverHost 是否处于退场期。
+func PopoverExiting() bool { return overlay.PopoverExiting() }
+
+// Dropdown 渲染遵循全站统一视觉与动效基线的受控下拉菜单。
+func Dropdown(p theme.Palette, spec DropdownSpec) {
+	overlay.Dropdown(p, spec)
+}
+
+// MenuItemShell 渲染带统一五态底板、防抢焦与可选固定右勾占位槽的自定义菜单行。
+func MenuItemShell(p theme.Palette, spec MenuItemShellSpec, body func()) ui.Element {
+	return overlay.MenuItemShell(p, spec, body)
+}
+
+// DropdownChevron 渲染全站统一的 0°↔180° 对称平滑旋转下拉箭头（透传 action.DropdownChevron）。
+func DropdownChevron[V ui.BoolValue](key string, open V, size float32, fg s.Color, reduced bool) ui.Element {
+	return action.DropdownChevron(key, open, size, fg, reduced)
+}
+
+// DropdownChevronDynamic 渲染支持动态读取减弱动效偏好的 0°↔180° 对称平滑旋转下拉箭头。
+func DropdownChevronDynamic[V ui.BoolValue](key string, open V, size float32, fg s.Color, reduced func() bool) ui.Element {
+	return action.DropdownChevronDynamic(key, open, size, fg, reduced)
 }
 
 // BuildPopoverSearchBar 渲染带自动聚焦与 Escape 关闭的弹层内置搜索栏。

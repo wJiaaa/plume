@@ -65,7 +65,7 @@ func (a *view) buildPlanToolbar(
 				btn.Children(func() {
 					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 						ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true))
-						ui.Icon(icons.ChevronDown).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint))
+						action.DropdownChevron(fmt.Sprintf("plan-picker-chev-%d", tabID), st.PickerOpen, 11, p.InkFaint, p.Reduced)
 					})
 				})
 				btn.OnClick(func() {

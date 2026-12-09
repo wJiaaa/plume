@@ -170,10 +170,10 @@ func (a *view) unreadNotificationCount() int {
 }
 
 func (a *view) buildNotifyMenu(p theme.Palette) {
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.NotifyMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		c := ui.Current()
 		m := locales.In(c.Locale())
 		entries := a.notificationEntries(m, p)
@@ -295,7 +295,7 @@ func (a *view) buildRetryConfirmDialog(p theme.Palette) {
 
 // buildQuotePreviewPopover 点开行内引文芯片后在其正上方弹出 6 行完整引文及右上角移除图标按钮。
 func (a *view) buildQuotePreviewPopover(p theme.Palette) {
-	ui.DynamicOn(func() string {
+	kit.PopoverHostKeyed(p, func() string {
 		a.Signals.Watch(kit.DomainOverlays)
 		a.Signals.Watch(kit.DomainComposer)
 		cp := state.AnchorPane(a.App)
@@ -303,10 +303,7 @@ func (a *view) buildQuotePreviewPopover(p theme.Palette) {
 			return cp.Composer.QuotePreviewID
 		}
 		return a.Composer.QuotePreviewID
-	}, func(quoteID string) {
-		if quoteID == "" {
-			return
-		}
+	}, kit.PopoverHostOptions{}, func(quoteID string) {
 		cp := state.AnchorPane(a.App)
 		draft := &a.Composer.ComposerDraftState
 		if cp != nil && !a.IsLegacyPrimaryPane(cp) && cp.Composer.QuotePreviewID != "" {

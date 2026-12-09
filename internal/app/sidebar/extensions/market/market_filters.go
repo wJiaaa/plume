@@ -191,7 +191,7 @@ func buildOverflowShelvesButton(
 					style.TextColor(p.InkMuted), style.GroupHover(style.TextColor(p.Ink)),
 					style.When(active, style.TextColor(p.Ink)), style.SingleLine(true),
 				)
-				action.AnimatedIcon("market-f-more-chev-"+string(tab), icons.ChevronDown, 13, p.IconMuted, moreHovFn, p.Reduced)
+				action.DropdownChevron("market-f-more-chev-"+string(tab), func() bool { return sig.OpenMenu.Get() == "more-shelves" }, 13, p.IconMuted, p.Reduced)
 			})
 		})
 	})
@@ -199,7 +199,7 @@ func buildOverflowShelvesButton(
 	if !interactive {
 		return
 	}
-	ui.Show(func() bool { return sig.OpenMenu.Get() == "more-shelves" }, func() {
+	overlay.PopoverHost(p, func() bool { return sig.OpenMenu.Get() == "more-shelves" }, overlay.PopoverHostOptions{}, func() {
 		cur := filterSig.Peek()
 		overlay.Popover(p, overlay.PopoverSpec{
 			Key: "market-more-shelves-pop", Anchor: st.Market.MoreShelvesAnchor,
@@ -207,13 +207,16 @@ func buildOverflowShelvesButton(
 			Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
 			HandleEscape: true, OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
 			Body: func(_ ui.Element) {
-				for _, cat := range overflow {
-					shelf := cat
-					overlay.MenuItem(p, overlay.MenuItemSpec{
-						Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf), Selected: cur == shelf,
-						OnClick: func() { st.Market.ToggleFilter(tab, shelf); sig.SyncFromState() },
-					})
-				}
+				ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+					for _, cat := range overflow {
+						shelf := cat
+						overlay.MenuItem(p, overlay.MenuItemSpec{
+							Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf),
+							Selected: cur == shelf, ReserveCheckSlot: true,
+							OnClick: func() { st.Market.ToggleFilter(tab, shelf); sig.SyncFromState() },
+						})
+					}
+				})
 			},
 		})
 	})

@@ -30,10 +30,10 @@ func BuildTraceOverlays(p theme.Palette, st *statediag.TracePanelState, host Tra
 		return all
 	}
 
-	ui.Show(bridge.filterMenuOpen, func() {
+	overlay.PopoverHost(p, bridge.filterMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
 		buildTraceFilterPopover(p, st, bridge, resolveEntries, lbl)
 	})
-	ui.Show(bridge.exportMenuOpen, func() {
+	overlay.PopoverHost(p, bridge.exportMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
 		buildTraceExportPopover(p, st, host, bridge, resolveEntries, lbl)
 	})
 }

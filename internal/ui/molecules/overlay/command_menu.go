@@ -47,6 +47,7 @@ type CommandMenuItem struct {
 // CommandMenuSpec 描述命令菜单浮层的定位、展示选项与交互回调。
 type CommandMenuSpec struct {
 	Key          string
+	Open         func() bool
 	Anchor       ui.Element
 	Column       ui.Element
 	Width        float32
@@ -124,50 +125,47 @@ func CommandMenuActiveScrollY(items []CommandMenuItem, active int, showGroups, c
 	return curY
 }
 
-// CommandMenu 渲染锚定于输入框上方的原生命令补全菜单。
+// CommandMenu 渲染锚定于输入框上方的原生命令补全菜单（采用 MotionCrisp 极速动效预设）。
 func CommandMenu(p theme.Palette, spec CommandMenuSpec) {
-	winSize := ui.Current().Size()
-	gate := spec.PointerGate
+	if spec.Open != nil {
+		openFn := spec.Open
+		spec.Open = nil
+		PopoverHost(p, openFn, PopoverHostOptions{MotionPreset: MotionCrisp}, func() { renderCommandMenu(p, spec) })
+		return
+	}
+	renderCommandMenu(p, spec)
+}
+
+func renderCommandMenu(p theme.Palette, spec CommandMenuSpec) {
+	winSize, host, gate := ui.Current().Size(), currentPopoverHost(), spec.PointerGate
 	if gate == nil {
 		gate = NewPointerHoverGate()
 	}
 	ui.Dynamic(func() {
-		winW := winSize.Get().Width
-		availW := max(float32(160), winW-PopoverEdgeMargin*2)
+		availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
 		width := min(cmp.Or(spec.Width, CommandMenuDefaultWidth), availW)
-		maxH := cmp.Or(spec.MaxHeight, CommandMenuMaxHeight)
-		label := cmp.Or(spec.Label, spec.HeaderTitle)
-		compactTwoLine := width < CommandMenuCompactBreakpoint
-
+		maxH, label, compactTwoLine := cmp.Or(spec.MaxHeight, CommandMenuMaxHeight), cmp.Or(spec.Label, spec.HeaderTitle), width < CommandMenuCompactBreakpoint
 		var footerFn func()
 		if spec.FooterHints != "" {
 			footerFn = func() { renderCommandMenuFooter(p, spec.Key, spec.FooterHints, width) }
 		}
-		Popover(p, PopoverSpec{
-			Key:            spec.Key,
-			Anchor:         spec.Anchor,
-			Column:         spec.Column,
-			Placement:      PlacementTop,
-			Align:          AlignStart,
-			Surface:        SurfaceMenu,
-			Width:          width,
-			MaxHeight:      maxH,
-			Role:           ui.RoleMenu,
-			Label:          label,
-			ScrollState:    spec.ScrollState,
-			ScrollEdgeFade: true,
-			NoExit:         true,
-			HandleEscape:   spec.HandleEscape,
-			OnClose:        spec.OnClose,
-			OnCard: func(card ui.Element) {
-				card.OnPointerMove(func(lx, ly float32) { gate.ObserveMove(card, lx, ly) })
-				if spec.OnCard != nil {
-					spec.OnCard(card)
-				}
-			},
-			Header: func() { renderCommandMenuHeader(p, spec) },
-			Footer: footerFn,
-			Body:   func(ui.Element) { renderCommandMenuBody(p, spec, gate, width, compactTwoLine) },
+		withPopoverHost(host, func() {
+			Popover(p, PopoverSpec{
+				Key: spec.Key, Anchor: spec.Anchor, Column: spec.Column,
+				Placement: PlacementTop, Align: AlignStart, Surface: SurfaceMenu,
+				Width: width, MaxHeight: maxH, Role: ui.RoleMenu, Label: label,
+				MotionPreset: MotionCrisp, ScrollState: spec.ScrollState, ScrollEdgeFade: true,
+				HandleEscape: spec.HandleEscape, OnClose: spec.OnClose,
+				OnCard: func(card ui.Element) {
+					card.OnPointerMove(func(lx, ly float32) { gate.ObserveMove(card, lx, ly) })
+					if spec.OnCard != nil {
+						spec.OnCard(card)
+					}
+				},
+				Header: func() { renderCommandMenuHeader(p, spec) },
+				Footer: footerFn,
+				Body:   func(ui.Element) { renderCommandMenuBody(p, spec, gate, width, compactTwoLine) },
+			})
 		})
 	})
 }

@@ -25,7 +25,7 @@ func (a *view) buildModelMenu(p theme.Palette) {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.ModelMenuOpen
 	})
-	ui.Show(openMemo, func() {
+	kit.PopoverHost(p, openMemo.Get, kit.PopoverHostOptions{}, func() {
 		a.buildModelMenuOpen(p)
 	})
 }
@@ -278,9 +278,11 @@ func (a *view) buildModelMenuCard(
 		Role:         ui.RoleMenu,
 		Label:        m.ModelMenuTitle(),
 		ScrollState:  scroll,
-		NoExit:       true,
 		HandleEscape: true,
 		OnClose:      a.closeModelMenu,
+	}
+	if reduced {
+		spec.MotionPreset = kit.PopoverMotionInstant
 	}
 	if mode.searchable {
 		spec.Height = modelMenuMaxHeight

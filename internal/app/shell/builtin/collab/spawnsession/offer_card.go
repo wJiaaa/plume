@@ -326,10 +326,10 @@ func (p *Plugin) buildCompactModelControls(pal theme.Palette, m locales.Messages
 		},
 	})
 
-	ui.Show(func() bool {
+	overlay.PopoverHost(pal, func() bool {
 		_ = draftRev.Get()
 		return draft.effortPicker
-	}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		_, _, shownEffort, _, _, thinkOpts := resolveSelection()
 		overlay.Popover(pal, overlay.PopoverSpec{
 			Key:       keyPrefix + "-effort-pop",
@@ -345,9 +345,10 @@ func (p *Plugin) buildCompactModelControls(pal theme.Palette, m locales.Messages
 				for _, opt := range thinkOpts {
 					eVal := string(opt.Value)
 					overlay.MenuItem(pal, overlay.MenuItemSpec{
-						Key:      keyPrefix + "-e-" + eVal,
-						Title:    txt.effortLabel(eVal),
-						Selected: strings.EqualFold(shownEffort, eVal),
+						Key:              keyPrefix + "-e-" + eVal,
+						Title:            txt.effortLabel(eVal),
+						Selected:         strings.EqualFold(shownEffort, eVal),
+						ReserveCheckSlot: true,
 						OnClick: func() {
 							draft.thinkingEffort = eVal
 							draft.effortPicker = false

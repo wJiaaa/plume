@@ -1,4 +1,5 @@
-// select.go 提供扁平克制的标准下拉选择触发器（Select），与 overlay.Popover 组合承载选项菜单。
+// select.go 提供扁平克制的标准下拉选择触发器（Select），采用全站统一 DropdownChevron（0°↔180° 对称旋转），
+// 与 overlay.Popover / overlay.Dropdown 组合承载选项菜单。
 package form
 
 import (
@@ -6,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -23,8 +23,9 @@ type SelectSpec struct {
 	FillWidth        bool
 	Height           float32          // 0 时默认 HeightDefault (30)
 	Open             *ui.Signal[bool] // 可选响应式弹层展开信号
+	OpenFunc         func() bool      // 可选响应式弹层展开判定，非空时优先于 Open
 	Disabled         bool
-	Ref              *ui.Element // 可选触发按钮元素引用捕获（替代 0.x 的 Anchor *ui.Handle）
+	Ref              *ui.Element // 可选触发按钮元素引用捕获
 	OnClick          func()
 }
 
@@ -43,7 +44,7 @@ func hasValidImage(src ui.ImageSource) bool {
 	}
 }
 
-// Select 渲染标准单行下拉选择触发器，遵循 Satin 扁平实面、聚焦/展开描边与主题平滑过渡规范。
+// Select 渲染标准单行下拉选择触发器，遵循 Satin 扁平实面、悬停/按下/展开态反馈与统一 DropdownChevron 0°↔180° 旋转规范。
 func Select(p theme.Palette, spec SelectSpec) ui.Element {
 	h := spec.Height
 	if h <= 0 {
@@ -62,6 +63,13 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 	label := spec.Label
 	if label == "" {
 		label = initDisplay
+	}
+
+	var readOpen func() bool
+	if spec.OpenFunc != nil {
+		readOpen = spec.OpenFunc
+	} else if spec.Open != nil {
+		readOpen = spec.Open.Get
 	}
 
 	openBorder := p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
@@ -86,10 +94,11 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 		attrs = append(attrs,
 			style.Cursor(style.CursorPointer),
 			style.Hover(style.Background(p.CardHover)),
+			style.Pressed(style.Background(p.Elevated)),
 		)
 	}
-	if spec.Open != nil {
-		attrs = append(attrs, style.When(spec.Open,
+	if readOpen != nil {
+		attrs = append(attrs, style.When(readOpen,
 			style.Background(p.CardHover),
 			style.BorderColor(openBorder),
 		))
@@ -99,16 +108,11 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 	if !spec.Disabled {
 		btn.Group()
 	}
-	if spec.Open != nil {
-		btn.Expanded(spec.Open)
+	if readOpen != nil {
+		btn.Expanded(readOpen)
 	}
 	if spec.Ref != nil {
 		btn.Ref(spec.Ref)
-	}
-
-	hovered := ui.NewSignal(false)
-	if !spec.Disabled && spec.Open != nil {
-		btn.OnHover(hovered.Set)
 	}
 
 	btn.Children(func() {
@@ -148,12 +152,10 @@ func Select(p theme.Palette, spec SelectSpec) ui.Element {
 			if chevKey == "" {
 				chevKey = spec.Label
 			}
-			if spec.Open != nil && !spec.Disabled {
-				action.AnimatedIcon(chevKey+"-chev", icons.ChevronDown, 14, p.IconMuted, func() bool {
-					return spec.Open.Get() || hovered.Get()
-				}, p.Reduced)
+			if !spec.Disabled && readOpen != nil {
+				action.DropdownChevron(chevKey+"-chev", readOpen, 14, p.IconMuted, p.Reduced)
 			} else {
-				action.AnimatedIconGroup(chevKey+"-chev", icons.ChevronDown, 14, p.IconMuted, p.Reduced || spec.Disabled)
+				action.DropdownChevron(chevKey+"-chev", false, 14, p.IconMuted, true)
 			}
 		})
 	})

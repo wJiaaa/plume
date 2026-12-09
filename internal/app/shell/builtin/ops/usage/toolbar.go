@@ -54,9 +54,9 @@ func (p *Plugin) setProviderMenuOpen(open bool) {
 func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
 	p.syncPageVisible()
 	p.ensureSignals()
-	ui.Show(func() bool {
+	overlay.PopoverHost(pal, func() bool {
 		return p.providerMenuOpenSig.Get() || p.providerMenuOpen
-	}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(pal, overlay.PopoverSpec{
 			Key:          "usage-provider-popover",
 			Anchor:       p.providerBtnHandle,
@@ -189,7 +189,7 @@ func (p *Plugin) buildToolbar(pal theme.Palette, m locales.Messages) {
 			pal.Hover(provBtn).Children(func() {
 				ui.Icon(icons.ListFilter).Style(s.Width(12.5), s.Height(12.5), s.TextColor(pal.InkMuted), s.NoShrink(true))
 				ui.Text(provLabelFn).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.NoWrap(true))
-				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true))
+				action.DropdownChevron("usage-provider-chev", func() bool { return p.providerMenuOpenSig.Get() || p.providerMenuOpen }, 12, pal.InkFaint, pal.Reduced)
 			})
 			provBtn.OnClick(func() {
 				p.setProviderMenuOpen(!p.providerMenuOpen)

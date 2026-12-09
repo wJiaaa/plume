@@ -17,7 +17,7 @@ func BuildOverlays(p theme.Palette, st *State, host Host) {
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
-	ui.Show(st.projectMenuSig, func() {
+	overlay.PopoverHost(p, st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildProjectPopover(p, st, host, lbl, ic)
 	})
 	ui.Show(st.editorOpenSig, func() {
@@ -50,12 +50,13 @@ func buildProjectPopover(p theme.Palette, st *State, host Host, lbl Labels, ic I
 			for _, raw := range host.Projects {
 				pr := raw
 				overlay.MenuItem(p, overlay.MenuItemSpec{
-					Key:      "hooks-project-opt-" + pr.ID,
-					Title:    pr.Name,
-					Label:    lbl.ProjectsGroup + " · " + pr.Name,
-					Icon:     ic.Project,
-					IconSize: 14,
-					Selected: st.SelectedProjectID == pr.ID,
+					Key:              "hooks-project-opt-" + pr.ID,
+					Title:            pr.Name,
+					Label:            lbl.ProjectsGroup + " · " + pr.Name,
+					Icon:             ic.Project,
+					IconSize:         14,
+					Selected:         st.SelectedProjectID == pr.ID,
+					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.SelectProject(pr.ID)
 						Reload(st, host)

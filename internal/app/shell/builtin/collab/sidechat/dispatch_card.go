@@ -150,10 +150,10 @@ func (p *Plugin) buildPendingDispatchCard(
 		st.bump()
 	})
 
-	ui.Show(func() bool {
+	kit.PopoverHost(pal, func() bool {
 		_ = stRev.Get()
 		return st.EffortMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		p.buildEffortPickerPopover(pal, m, cardKey+"-effort-pop", st.effortAnchor, st.ThinkingEffort, tr.DispatchEffortInherit(), func(eff string) {
 			st.ThinkingEffort = eff
 			st.EffortMenuOpen = false

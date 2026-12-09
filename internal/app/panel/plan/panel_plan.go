@@ -368,7 +368,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 		})
 	})
 
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = revTick()
 		st := tab.Plan
 		if st == nil || !st.PickerOpen {
@@ -376,14 +376,14 @@ func (a *view) buildPlanPane(tab *state.PanelTab, p theme.Palette) {
 		}
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildPlanPickerPopover(tab, revTick, bump, p, m)
 	})
 
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = revTick()
 		return extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen, p, m)
 	})
 }

@@ -171,7 +171,7 @@ func (a *view) buildWorkspaceProjectChip(
 					s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(200), s.SingleLine(true), s.MinWidth(0),
 				)
 				ui.Show(func() bool { return !showClear() }, func() {
-					kit.AnimatedIcon(paneScopedKey(cp, "ws-proj-chev"), icons.ChevronDown, 12, p.IconMuted, projHover, reduced)
+					kit.DropdownChevron(paneScopedKey(cp, "ws-proj-chev"), pickerOpenHere, 12, p.IconMuted, reduced)
 				})
 				ui.Show(showClear, func() {
 					ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true))
@@ -302,7 +302,7 @@ func (a *view) buildWorkspaceGitChip(
 						}
 					})
 				}
-				kit.AnimatedIcon(paneScopedKey(cp, "ws-git-chev"), icons.ChevronDown, 12, p.IconMuted, gHover, reduced)
+				kit.DropdownChevron(paneScopedKey(cp, "ws-git-chev"), branchOpenHere, 12, p.IconMuted, reduced)
 			})
 		})
 		targetCWD := cwd

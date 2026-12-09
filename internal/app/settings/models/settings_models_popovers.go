@@ -16,12 +16,11 @@ import (
 func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) {
 	st := &a.Settings.SettingsModels
 
-	ui.Dynamic(func() {
+	kit.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		if !st.TransferMenuOpen {
-			return
-		}
+		return st.TransferMenuOpen
+	}, kit.PopoverHostOptions{}, func() {
 		closeTransfer := func() {
 			st.TransferMenuOpen = false
 			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -87,12 +86,14 @@ func (a *view) buildSettingsModelsPopovers(p theme.Palette, m locales.Messages) 
 		})
 	})
 
-	ui.Dynamic(func() {
+	kit.PopoverHostKeyed(p, func() string {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		if st.RowMenuModelID == "" || st.RowMenuProviderID == "" {
-			return
+			return ""
 		}
+		return st.RowMenuProviderID + "/" + st.RowMenuModelID
+	}, kit.PopoverHostOptions{}, func(string) {
 		prov := setproviders.FindDisplayProvider(a.App, st.RowMenuProviderID)
 		var mod *llm.ProviderModel
 		if prov != nil {

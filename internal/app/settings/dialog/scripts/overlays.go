@@ -18,7 +18,7 @@ func BuildOverlays(p theme.Palette, st *statediag.ScriptsSettingsState, host Hos
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
-	ui.Show(sig.scopeMenuSig, func() {
+	overlay.PopoverHost(p, sig.scopeMenuSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildScopePopover(p, st, host, lbl, ic)
 	})
 	ui.Show(sig.editorOpenSig, func() {
@@ -52,12 +52,13 @@ func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host
 		},
 		Body: func(ui.Element) {
 			overlay.MenuItem(p, overlay.MenuItemSpec{
-				Key:      "scripts-scope-global",
-				Title:    lbl.GlobalDefaults,
-				Label:    lbl.ScopeLabel + " · " + lbl.GlobalDefaults,
-				Icon:     ic.Global,
-				IconSize: 14,
-				Selected: st.Scope == statediag.ScopeGlobal,
+				Key:              "scripts-scope-global",
+				Title:            lbl.GlobalDefaults,
+				Label:            lbl.ScopeLabel + " · " + lbl.GlobalDefaults,
+				Icon:             ic.Global,
+				IconSize:         14,
+				Selected:         st.Scope == statediag.ScopeGlobal,
+				ReserveCheckSlot: true,
 				OnClick: func() {
 					st.SelectGlobal()
 					Notify(st)
@@ -69,12 +70,13 @@ func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host
 				for _, raw := range host.Projects {
 					pr := raw
 					overlay.MenuItem(p, overlay.MenuItemSpec{
-						Key:      "scripts-scope-proj-" + pr.ID,
-						Title:    pr.Name,
-						Label:    lbl.ScopeLabel + " · " + pr.Name,
-						Icon:     ic.Project,
-						IconSize: 14,
-						Selected: st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID,
+						Key:              "scripts-scope-proj-" + pr.ID,
+						Title:            pr.Name,
+						Label:            lbl.ScopeLabel + " · " + pr.Name,
+						Icon:             ic.Project,
+						IconSize:         14,
+						Selected:         st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID,
+						ReserveCheckSlot: true,
 						OnClick: func() {
 							st.SelectProject(pr.ID)
 							Notify(st)

@@ -144,7 +144,7 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 						})
 					})
 				})
-				kit.AnimatedIcon(paneScopedKey(cp, "effort-chev"), icons.ChevronDown, 12, p.IconMuted, activeHover, reduced)
+				kit.DropdownChevron(paneScopedKey(cp, "effort-chev"), func() bool { return snapMemo.Get().menuOpen }, 12, p.IconMuted, reduced)
 			}
 		})
 		btn.OnClick(func() {
@@ -167,11 +167,11 @@ func (a *view) buildThinkingTriggerFor(p theme.Palette, iconOnly bool, cp *state
 
 // buildThinkingMenu 画点开推理强度按钮后的点阵滑杆弹层。
 func (a *view) buildThinkingMenu(p theme.Palette) {
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSettings)
 		return a.Overlays.ThinkingMenuOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		if len(a.Models) == 0 {
 			a.Overlays.ThinkingMenuOpen = false
 			return
@@ -215,7 +215,7 @@ func (a *view) buildThinkingMenu(p theme.Palette) {
 		kit.Popover(p, kit.PopoverSpec{
 			Key: "thinking-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
 			Placement: kit.PopoverTop, Align: kit.PopoverAlignCenter, Width: kit.PopoverWidthDefault,
-			Surface: kit.PopoverSurfacePanel, Role: ui.RoleGroup, Label: m.EffortTitle(),
+			Surface: kit.PopoverSurfacePanel, ClosePolicy: kit.PopoverKeepOpen, Role: ui.RoleGroup, Label: m.EffortTitle(),
 			OnClose: func() {
 				a.Overlays.ThinkingMenuOpen = false
 				a.Overlays.ThinkingHelpOpen = false

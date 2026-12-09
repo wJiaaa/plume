@@ -150,11 +150,18 @@ func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID str
 		})
 	})
 
-	// 4. 页内浮层：时间选择下拉弹层与删除确认弹窗（均受 HasRailPageOverlay 保护，Escape 先关浮层不离页）。
+	// 4. 页内浮层：时间选择下拉弹层（受控完整退场）与删除确认弹窗（均受 HasRailPageOverlay 保护，Escape 先关浮层不离页）。
+	overlay.PopoverHostKeyed(pal, func() string {
+		_ = p.watchOverlay()
+		if p.openTimeMenu == nil {
+			return ""
+		}
+		return p.openTimeMenu.taskID + ":" + string(rune('0'+p.openTimeMenu.part))
+	}, overlay.PopoverHostOptions{}, func(string) {
+		p.buildTimeFieldPopover(pal, t, st.List())
+	})
 	ui.Dynamic(func() {
 		_ = p.watchOverlay()
-		tasks := st.List()
-		p.buildTimeFieldPopover(pal, t, tasks)
 		p.buildDeleteConfirmDialog(pal, t)
 	})
 }

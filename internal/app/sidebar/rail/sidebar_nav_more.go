@@ -17,11 +17,11 @@ import (
 )
 
 func (a *view) buildTopNavMorePopover(p theme.Palette) {
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.Shortcuts.TopMoreOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		st := &a.SessionList.Shortcuts
 		m := locales.In(ui.Current().Locale())
 		topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
@@ -43,11 +43,11 @@ func (a *view) buildTopNavMorePopover(p theme.Palette) {
 }
 
 func (a *view) buildShortcutListMorePopover(p theme.Palette) {
-	ui.Show(func() bool {
+	kit.PopoverHost(p, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.Shortcuts.ListMoreOpen
-	}, func() {
+	}, kit.PopoverHostOptions{}, func() {
 		st := &a.SessionList.Shortcuts
 		m := locales.In(ui.Current().Locale())
 		_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))

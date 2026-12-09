@@ -10,6 +10,7 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -270,7 +271,7 @@ func DateRangePicker(p theme.Palette, spec DateRangeSpec) {
 		})
 	})
 
-	ui.Show(st.open, func() {
+	overlay.PopoverHost(p, st.open.Get, overlay.PopoverHostOptions{}, func() {
 		renderDateRangeCalendarPopover(p, spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
 	})
 }
