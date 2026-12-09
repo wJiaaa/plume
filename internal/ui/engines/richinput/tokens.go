@@ -362,8 +362,12 @@ func isUTF8Boundary(s string, idx int) bool {
 
 func applyTokenStyle(sp *ui.Span, kind TokenKind, p theme.Palette) {
 	switch kind {
-	case TokenCommand, TokenMention:
-		// 显式预留水平内边距，让排版为词元胶囊留出空间，避免相邻词元背景在空格处重叠黏连。
+	case TokenCommand:
+		// 斜杠命令与技能词元仅保留纯净主题蓝文字，去除底色块、圆角与水平 Padding，
+		// 兼顾极简清爽观感与杜绝任何 IME 组合态假空格裂隙。
+		sp.Style = s.Of(sp.Style, s.TextColor(p.Accent))
+	case TokenMention:
+		// 显式预留水平内边距，让排版为引用词元胶囊留出空间，避免相邻词元背景在空格处重叠黏连。
 		sp.Style = s.Of(sp.Style,
 			s.TextColor(p.Accent),
 			s.Background(p.Accent.Alpha(0.09)),

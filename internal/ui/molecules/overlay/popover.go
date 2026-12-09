@@ -80,6 +80,7 @@ type PopoverSpec struct {
 	Footer          func()
 	NoExit          bool // 兼容字段：为 true 时关闭当帧立刻卸载（0ms 退场）
 	HandleEscape    bool
+	CustomChrome    bool // 为 true 时跳过默认浮层描边与阴影，由 OnCard 声明定制极简外框，避免双重响应式绑定
 	OnClose         func()
 	OnCard          func(card ui.Element)
 }
@@ -204,10 +205,14 @@ func renderPopover(spec PopoverSpec) {
 			style.MinHeight(0),
 			style.Radius(func() float32 { return pal.Get().RCard }),
 			style.Background(func() style.Color { return pal.Get().Float }),
-			style.BorderWidth(1),
-			style.BorderColor(func() style.Color { return pal.Get().LineFloat }),
 			style.Overflow(style.Clip),
-			style.Dynamic(func() style.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+		}
+		if !spec.CustomChrome {
+			attrs = append(attrs,
+				style.BorderWidth(1),
+				style.BorderColor(func() style.Color { return pal.Get().LineFloat }),
+				style.Dynamic(func() style.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+			)
 		}
 		if useFixedWidth {
 			attrs = append(attrs, style.Width(func() style.Length {

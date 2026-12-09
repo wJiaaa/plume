@@ -102,8 +102,10 @@ func TestApplyTokenSpansPreservesBytesAndSkipsCodeAndLinks(t *testing.T) {
 
 	cmdSpan, ok := findSpan("/review")
 	cmdStyle := style.Resolve(cmdSpan.Style)
-	if !ok || cmdStyle.TextColor() != p.Accent || cmdStyle.Background() != p.Accent.Alpha(0.09) || cmdStyle.Radius() != p.RXS {
-		t.Fatalf("command span styled wrongly: ok=%v span=%+v", ok, cmdSpan)
+	cmdPad := cmdStyle.Padding()
+	if !ok || cmdStyle.TextColor() != p.Accent || cmdStyle.Background().A != 0 || cmdStyle.Radius() != 0 || cmdPad.Left != 0 || cmdPad.Right != 0 {
+		t.Fatalf("command span must be plain accent text without pill bg/radius/padding: ok=%v span=%+v bg=%+v radius=%.1f pad=%+v",
+			ok, cmdSpan, cmdStyle.Background(), cmdStyle.Radius(), cmdPad)
 	}
 	mentionSpan, ok := findSpan("@a.go")
 	mentionStyle := style.Resolve(mentionSpan.Style)

@@ -109,12 +109,50 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 			if !okPlan || math.Abs(float64(rowPlan.Bounds.H-kit.CommandMenuSingleRowH)) > 1.5 {
 				t.Fatalf("斜杠命令行高应统一为 %.0f，ok=%v bounds=%+v", kit.CommandMenuSingleRowH, okPlan, rowPlan.Bounds)
 			}
+			// 3b. 通栏满宽轻选中条（#008）：严禁左右缩进与圆角盒套盒。
+			if leftInset := rowPlan.Bounds.X - menu.Bounds.X; leftInset > 1.5 {
+				t.Fatalf("通栏菜单行不应存在左缩进盒套盒：leftInset=%.1f (menu=%+v row=%+v)", leftInset, menu.Bounds, rowPlan.Bounds)
+			}
+			if rightInset := (menu.Bounds.X + menu.Bounds.W) - (rowPlan.Bounds.X + rowPlan.Bounds.W); rightInset > 1.5 {
+				t.Fatalf("通栏菜单行不应存在右缩进盒套盒：rightInset=%.1f (menu=%+v row=%+v)", rightInset, menu.Bounds, rowPlan.Bounds)
+			}
 
-			// 4. 输入 /plan 后输入框内绝无多余灰色参数提示行，且命中命令保留单行高亮。
+			// 4. 输入 /plan 后输入框内绝无多余灰色参数提示行，且 /plan 仅为纯主题蓝文字、零浅蓝底色块。
 			h.tester.Type("plan")
 			h.settle()
 			if h.tester.HasText(m.PlanArgHint()) {
 				t.Fatalf("输入 /plan 后输入框正文下方不应再出现多余灰色参数提示 %q，texts=%q", m.PlanArgHint(), h.tester.Texts())
+			}
+			// 像素级校验输入框内 /plan 存在纯主题蓝文字像素，但文本行紧贴空白背景带绝无浅蓝胶囊底色块。
+			imgPlan := h.tester.Image()
+			inputRect, okInput := h.tester.Find("消息")
+			if !okInput {
+				t.Fatalf("找不到消息输入框区域")
+			}
+			inX0 := max(imgPlan.Bounds().Min.X, int(inputRect.X)+6)
+			inX1 := min(imgPlan.Bounds().Max.X, int(inputRect.X)+120)
+			inY0 := max(imgPlan.Bounds().Min.Y, int(inputRect.Y)+4)
+			inY1 := min(imgPlan.Bounds().Max.Y, int(inputRect.Y+inputRect.H)-4)
+			accentTextPx, paleBlueBgPx := 0, 0
+			for y := inY0; y < inY1; y++ {
+				for x := inX0; x < inX1; x++ {
+					px := imgPlan.RGBAAt(x, y)
+					bMinusR := int(px.B) - int(px.R)
+					if bMinusR > 55 && px.B > 170 {
+						accentTextPx++
+					} else if bMinusR >= 10 && bMinusR <= 32 {
+						// 浅蓝色底色块（Accent.Alpha(0.09) 在浅底约 (237,246,255) / 深底约 (38,48,58)）的特征区间。
+						if (!dark && px.R >= 225 && px.B >= 245) || (dark && px.R <= 55 && px.B <= 80 && px.B >= 40) {
+							paleBlueBgPx++
+						}
+					}
+				}
+			}
+			if accentTextPx < 10 {
+				t.Fatalf("输入框 /plan 应保留纯净主题蓝文字像素（>=10），实际=%d", accentTextPx)
+			}
+			if paleBlueBgPx > 45 {
+				t.Fatalf("输入框 /plan 不应再渲染浅蓝色底色块（淡蓝背景像素过高=%d），应仅保留纯主题蓝文字", paleBlueBgPx)
 			}
 
 			// 5. 回到 `/` 测试窄窗（680×720）不溢出且保持 34px 单行与键盘导航。

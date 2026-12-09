@@ -128,10 +128,25 @@ func TestCommandMenuMinimalSingleLineAndMatchAnchor(t *testing.T) {
 		}
 	}
 
-	// 2. 统一 34px 单行密度，自然紧凑排布（短命令紧随描述，无超宽固定列空洞），来源标签右对齐可见。
+	// 2. 统一 34px 单行密度与满宽通栏选中条（零左右缩进盒套盒），自然紧凑排布，来源标签右对齐可见。
 	rowClear, ok := tester.AccessByRole(ui.RoleMenuItem, "/clear")
 	if !ok || math.Abs(float64(rowClear.Bounds.H-CommandMenuSingleRowH)) > 1.5 {
 		t.Fatalf("单行高度应固定为 %.0f，ok=%v bounds=%+v", CommandMenuSingleRowH, ok, rowClear.Bounds)
+	}
+	if leftInset := rowClear.Bounds.X - menuInfo.Bounds.X; leftInset > 1.5 {
+		t.Fatalf("通栏菜单行不应存在左缩进盒套盒（<=1.5px 边框宽），got leftInset=%.1f (menu=%+v row=%+v)", leftInset, menuInfo.Bounds, rowClear.Bounds)
+	}
+	if rightInset := (menuInfo.Bounds.X + menuInfo.Bounds.W) - (rowClear.Bounds.X + rowClear.Bounds.W); rightInset > 1.5 {
+		t.Fatalf("通栏菜单行不应存在右缩进盒套盒（<=1.5px 边框宽），got rightInset=%.1f (menu=%+v row=%+v)", rightInset, menuInfo.Bounds, rowClear.Bounds)
+	}
+	// 选中行左右内边缘像素应与行内浅灰高亮底色一致（无圆角内盒或两侧白边缝）。
+	imgFull := tester.Image()
+	midY := int(rowClear.Bounds.Y + rowClear.Bounds.H/2)
+	activeCenter := sampleCmdMenuStripe(imgFull, rowClear.Bounds)
+	leftEdgePx := imgFull.RGBAAt(int(rowClear.Bounds.X)+1, midY)
+	rightEdgePx := imgFull.RGBAAt(int(rowClear.Bounds.X+rowClear.Bounds.W)-2, midY)
+	if cmdMenuColorDiff(leftEdgePx, activeCenter) > 4 || cmdMenuColorDiff(rightEdgePx, activeCenter) > 4 {
+		t.Fatalf("通栏选中条左右边缘应贴边满宽无圆角留白：center=%v leftEdge=%v rightEdge=%v", activeCenter, leftEdgePx, rightEdgePx)
 	}
 	cmd1, okC1 := tester.Find("/clear")
 	desc1, okD1 := tester.Find("开始新对话")

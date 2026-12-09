@@ -15,19 +15,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// 命令菜单布局常量：统一 34px 极简单行密度，上下 5px 呼吸内边距，最多展示约 8 条后平滑滚动。
+// 命令菜单布局常量：统一 34px 极简单行密度，上下 4px 轻盈边距与左右通栏贴边，最多展示约 8 条后平滑滚动。
 const (
 	CommandMenuMaxWidth          float32 = 580
 	CommandMenuDefaultWidth      float32 = 540
-	CommandMenuMaxHeight         float32 = 282 // 8 * 34 + 2 * 5
+	CommandMenuMaxHeight         float32 = 280 // 8 * 34 + 2 * 4
 	CommandMenuCompactBreakpoint float32 = 460 // 保留兼容常量；当前全宽度统一 34px 单行
 	CommandMenuSingleRowH        float32 = 34
 	CommandMenuTwoLineRowH       float32 = 34 // 统一单行密度，不再退化为 48px 双行块
-	CommandMenuPadY              float32 = 5  // 列表顶部与底部呼吸内边距
+	CommandMenuPadY              float32 = 4  // 列表顶部与底部轻盈呼吸边距
 
-	commandMenuPadX           float32 = 5 // 极微水平留白，与上下 5px 等距同心
-	commandMenuRowPadX        float32 = 10
-	commandMenuRowScrollPadR  float32 = 18
+	commandMenuRowPadX        float32 = 14 // 通栏行水平内边距（左右 0 缩进、无圆角套盒）
+	commandMenuRowScrollPadR  float32 = 20
 	commandMenuRowGap         float32 = 9
 	commandMenuIconSlot       float32 = 16
 	commandMenuIconSize       float32 = 15
@@ -145,12 +144,14 @@ func renderCommandMenu(spec CommandMenuSpec) {
 	maxH := cmp.Or(spec.MaxHeight, CommandMenuMaxHeight)
 	label := cmp.Or(spec.Label, spec.HeaderTitle)
 	cardChromeAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		borderCol := cur.LineSoft.MixOklab(cur.Ink.Alpha(0.11), cur.DarkMix)
+		// 极细低对比度单层柔和外边框 + 极轻微阴影，去除厚重卡片感与盒套盒层次。
+		borderCol := cur.Ink.Alpha(theme.Lerp(0.065, 0.085, cur.DarkMix))
 		return s.Of(
+			s.BorderWidth(1),
 			s.BorderColor(borderCol),
 			s.Shadow(
-				s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, cur.DarkMix))},
-				s.BoxShadow{Y: 8, Blur: 22, Spread: -6, Color: s.RGBA(0, 0, 0, theme.Lerp(0.08, 0.40, cur.DarkMix))},
+				s.BoxShadow{Y: 2, Blur: 10, Spread: -3, Color: s.RGBA(0, 0, 0, theme.Lerp(0.045, 0.22, cur.DarkMix))},
+				s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, theme.Lerp(0.025, 0.10, cur.DarkMix))},
 			),
 		)
 	})
@@ -172,6 +173,7 @@ func renderCommandMenu(spec CommandMenuSpec) {
 		MotionPreset: MotionCrisp,
 		ScrollState:  scrollState,
 		HandleEscape: spec.HandleEscape,
+		CustomChrome: true,
 		OnClose:      spec.OnClose,
 		OnCard: func(card ui.Element) {
 			card.Style(cardChromeAttr)
@@ -208,7 +210,7 @@ func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], scope func(func()), s
 	}
 	dynamicContent := spec.ItemsFn != nil || spec.QueryFn != nil || spec.EmptyTextFn != nil
 
-	ui.Column().Key(spec.Key+"-list").Style(s.Width(s.Fill), s.Padding(CommandMenuPadY, commandMenuPadX)).Children(func() {
+	ui.Column().Key(spec.Key+"-list").Style(s.Width(s.Fill), s.Padding(CommandMenuPadY, 0)).Children(func() {
 		if !dynamicContent {
 			renderCommandMenuList(r, scope, spec, spec.Items, spec.Query, spec.EmptyText, gate, overflowing)
 			return
@@ -279,10 +281,8 @@ func renderCommandMenuRow(r ui.Reader[theme.Palette], spec CommandMenuSpec, acti
 		s.When(overflowing, s.Padding(0, commandMenuRowScrollPadR, 0, commandMenuRowPadX)),
 		s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(max(float32(6), cur.RCard-commandMenuPadX)),
-				s.Pressed(s.Background(cur.Ink.Alpha(theme.Lerp(0.08, 0.12, cur.DarkMix)))),
-			)
+			// 通栏满宽轻选中条（零圆角套盒），按压态微幅加深。
+			return s.Pressed(s.Background(cur.Ink.Alpha(theme.Lerp(0.075, 0.11, cur.DarkMix))))
 		}),
 	}
 	var activeMemo *ui.Memo[bool]
