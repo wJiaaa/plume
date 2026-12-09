@@ -179,7 +179,6 @@ func (a *view) buildToastViewport() {
 }
 
 func (a *view) buildToastViewportAt(topPad float32) {
-	c := ui.Current()
 	r := theme.Reader()
 	reducedOf := theme.ReducedOf(r)
 	ui.ToastViewportBase(func(viewport ui.Element) {
@@ -229,7 +228,7 @@ func (a *view) buildToastViewportAt(topPad float32) {
 			Tone:         tone,
 			Icon:         icon,
 			CloseIcon:    icons.Close,
-			CloseLabel:   locales.In(ui.Untrack(c.Locale)).CommonDismissToast(),
+			CloseLabel:   ui.Untrack(locales.CommonDismissToast),
 			Title:        t.Title,
 			Detail:       t.Description,
 			Count:        count,

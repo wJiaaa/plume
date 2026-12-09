@@ -21,6 +21,7 @@ type pendingPartMark struct {
 }
 
 type writeItem struct {
+	sessionID  string
 	stmts      []sqlite.Statement
 	partMarks  []pendingPartMark
 	approxByte int64
@@ -91,7 +92,7 @@ func (s *Store) enqueueWrite(item writeItem) bool {
 		for _, mk := range item.partMarks {
 			s.parts.putSessionHash(mk.sessionID, mk.rawKey, mk.cleanHash)
 		}
-		s.verCount.Add(1)
+		s.bumpSessionVersion(item.sessionID)
 		s.writeMu.RUnlock()
 		return true
 	default:

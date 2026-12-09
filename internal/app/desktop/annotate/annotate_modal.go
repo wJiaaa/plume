@@ -203,9 +203,7 @@ func buildOverlay(a *state.App, h *Host) {
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 				s.Background(s.RGBA(12, 12, 14, 0.86)),
 				theme.LiveDialogBackdrop(),
-			).Modal().Role(ui.RoleDialog).Label(func() string {
-				return locales.In(c.Locale()).AnnotateTitle()
-			})
+			).Modal().Role(ui.RoleDialog).Label(locales.AnnotateTitle)
 
 			var canvasEl ui.Element
 			ui.Column().Key("annotate-shell").Style(
@@ -216,14 +214,12 @@ func buildOverlay(a *state.App, h *Host) {
 				ui.Row().Key("annotate-header").Style(
 					s.Width(s.Fill), s.Align(s.Center), s.Gap(12),
 				).Children(func() {
-					ui.Text(func() string {
-						return locales.In(c.Locale()).AnnotateTitle()
-					}).Style(
+					ui.Text(locales.AnnotateTitle).Style(
 						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
 						s.TextColor(s.RGB(255, 255, 255)), s.MaxLines(1), s.NoShrink(true),
 					)
 					ui.Spacer()
-					cancelTip := func() string { return locales.In(c.Locale()).AnnotateCancel() }
+					cancelTip := locales.AnnotateCancel
 					closeBtn := ui.ButtonBase().Key("annotate-close").Style(
 						s.Width(30), s.Height(30), s.Radius(15),
 						s.Align(s.Center), s.Justify(s.Center),
@@ -245,7 +241,7 @@ func buildOverlay(a *state.App, h *Host) {
 					s.Background(s.RGBA(20, 20, 24, 0.9)),
 					s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.10)), s.Overflow(s.Clip),
 				).Children(func() {
-					canvasEl = eng.BuildCanvasWithOptions("annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, initM.AnnotateTextPlaceholder(), eng.CanvasOptions{
+					canvasEl = eng.BuildCanvasWithOptions("annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, ui.Untrack(locales.AnnotateTextPlaceholder), eng.CanvasOptions{
 						SrcImg:     sess.SrcNRGBA,
 						ShowMosaic: true,
 					})
@@ -266,7 +262,7 @@ func buildOverlay(a *state.App, h *Host) {
 					ui.Spacer()
 					action.Button(action.ButtonSpec{
 						Key:       "annotate-btn-cancel",
-						LabelFunc: func() string { return locales.In(c.Locale()).AnnotateCancel() },
+						LabelFunc: locales.AnnotateCancel,
 						Tone:      action.ToneOutline,
 						Size:      action.SizeSM,
 						OnClick:   func() { Close(h) },
@@ -274,7 +270,7 @@ func buildOverlay(a *state.App, h *Host) {
 					if sess.FromBubble || sess.OnAttach != nil {
 						action.Button(action.ButtonSpec{
 							Key:       "annotate-btn-insert",
-							LabelFunc: func() string { return locales.In(c.Locale()).AnnotateDoneInsert() },
+							LabelFunc: locales.AnnotateDoneInsert,
 							Tone:      action.ToneAccent,
 							Size:      action.SizeSM,
 							OnClick: func() {
@@ -286,7 +282,7 @@ func buildOverlay(a *state.App, h *Host) {
 						if filepath.IsAbs(sess.SrcPath) {
 							action.Button(action.ButtonSpec{
 								Key:       "annotate-btn-save-orig",
-								LabelFunc: func() string { return locales.In(c.Locale()).AnnotateSaveOriginal() },
+								LabelFunc: locales.AnnotateSaveOriginal,
 								Tone:      action.ToneOutline,
 								Size:      action.SizeSM,
 								OnClick: func() {
@@ -297,7 +293,7 @@ func buildOverlay(a *state.App, h *Host) {
 						}
 						action.Button(action.ButtonSpec{
 							Key:       "annotate-btn-save-as",
-							LabelFunc: func() string { return locales.In(c.Locale()).AnnotateSaveAs() },
+							LabelFunc: locales.AnnotateSaveAs,
 							Tone:      action.ToneAccent,
 							Size:      action.SizeSM,
 							OnClick: func() {

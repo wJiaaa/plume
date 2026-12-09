@@ -239,10 +239,9 @@ func (a *view) openPreviewExternally(st *state.PreviewPanelState) {
 }
 
 func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, useExternalHelper bool, st *state.PreviewPanelState) {
-	c := ui.Current()
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		kit.ActionButton(kit.ActionButtonSpec{
-			Key: keyPrefix + "-open", LabelFunc: func() string { return locales.In(c.Locale()).PreviewOpenDefault() },
+			Key: keyPrefix + "-open", LabelFunc: locales.PreviewOpenDefault,
 			Tone: kit.ActionToneCard, Size: kit.ActionSizeMD,
 			OnClick: func() {
 				if useExternalHelper && st != nil {
@@ -255,7 +254,7 @@ func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, 
 			},
 		})
 		kit.ActionButton(kit.ActionButtonSpec{
-			Key: keyPrefix + "-show", LabelFunc: func() string { return locales.In(c.Locale()).SettingsRevealInFinder() },
+			Key: keyPrefix + "-show", LabelFunc: locales.SettingsRevealInFinder,
 			Tone: kit.ActionToneCard, Size: kit.ActionSizeMD,
 			OnClick: func() { mygo.Shell.ShowItemInFolder(filePath) },
 		})

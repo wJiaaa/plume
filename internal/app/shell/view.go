@@ -253,8 +253,13 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 	outerBackdrop := func() {
 		if a.buildBackdropLayer != nil {
 			ui.Box().Key("backdrop-host-outer").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() {
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainPlugins, kit.DomainSettings, kit.DomainTheme)
+				ui.DynamicOn(func() [3]uint64 {
+					return [3]uint64{
+						a.Signals.Watch(kit.DomainPlugins),
+						a.Signals.Watch(kit.DomainSettings),
+						a.Signals.Watch(kit.DomainTheme),
+					}
+				}, func([3]uint64) {
 					a.buildBackdropLayer("outer")
 				})
 			})

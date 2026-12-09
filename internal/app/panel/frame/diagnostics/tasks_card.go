@@ -3,6 +3,7 @@ package diagnostics
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -73,19 +74,15 @@ func buildJobCard(
 	card.Children(func() {
 		buildJobCardHeader(st, host, bridge, jobID, lookupJob, isExpanded, lbl, ic)
 
-		ui.Show(func() bool {
+		epsMemo := ui.NewMemoFunc(func() []bgjobs.ServiceEndpoint {
 			job, ok := lookupJob(jobID)
-			return ok && job.FinishedAt == nil && len(st.EndpointsFor(job)) > 0
-		}, func() {
-			ui.Dynamic(func() {
-				job, ok := lookupJob(jobID)
-				if !ok || job.FinishedAt != nil {
-					return
-				}
-				if eps := st.EndpointsFor(job); len(eps) > 0 {
-					buildJobEndpoints(host, jobID, eps, lbl, ic)
-				}
-			})
+			if !ok || job.FinishedAt != nil {
+				return nil
+			}
+			return st.EndpointsFor(job)
+		}, slices.Equal)
+		ui.Show(func() bool { return len(epsMemo.Get()) > 0 }, func() {
+			buildJobEndpoints(host, jobID, epsMemo, lbl, ic)
 		})
 
 		ui.Show(func() bool {
@@ -300,17 +297,31 @@ func buildJobCardHeader(
 func buildJobEndpoints(
 	host TasksHost,
 	jobID string,
-	eps []bgjobs.ServiceEndpoint,
+	epsReader ui.Reader[[]bgjobs.ServiceEndpoint],
 	lbl Labels,
 	ic Icons,
 ) {
 	pal := theme.Reader()
 	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	type epEntry struct {
+		idx int
+		ep  bgjobs.ServiceEndpoint
+	}
+	entries := ui.NewMemoFunc(func() []epEntry {
+		eps := epsReader.Get()
+		out := make([]epEntry, len(eps))
+		for i, raw := range eps {
+			out[i] = epEntry{idx: i, ep: raw}
+		}
+		return out
+	}, slices.Equal)
 	ui.Column().Key("diag-job-eps-"+jobID).Style(
 		s.Width(s.Fill), s.Padding(0, theme.Space10, theme.Space6, 32), s.Gap(theme.Space4),
 	).Children(func() {
-		for idx, raw := range eps {
-			ep := raw
+		ui.For(entries.Get, func(ent epEntry) string {
+			return fmt.Sprintf("%d|%s:%d|%s", ent.idx, ent.ep.Host, ent.ep.Port, ent.ep.URL)
+		}, func(ent epEntry) {
+			idx, ep := ent.idx, ent.ep
 			addr := fmt.Sprintf("%s:%d", ep.Host, ep.Port)
 			if ep.Host == "" {
 				addr = fmt.Sprintf("127.0.0.1:%d", ep.Port)
@@ -370,6 +381,6 @@ func buildJobEndpoints(
 					Size: theme.HeightXS, IconSize: 12, OnWrite: host.OnCopyText,
 				})
 			})
-		}
+		})
 	})
 }

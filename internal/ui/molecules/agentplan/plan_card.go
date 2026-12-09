@@ -24,7 +24,7 @@ func Card(opts Options) ui.Element {
 	if key == "" {
 		key = "agent-plan"
 	}
-	labels := opts.Labels.withDefaults()
+	labels := newLabelSource(opts)
 	openSig := opts.Open
 	if openSig == nil {
 		openSig = ui.NewSignal(true)
@@ -150,6 +150,7 @@ func Card(opts Options) ui.Element {
 						})
 						initStep := ui.Untrack(stepMemo.Get)
 						isFresh := !initialIDs[stepID]
+						initialIDs[stepID] = true
 						withScope(func() {
 							buildPlanStepRow(stepRowArgs{
 								cardKey:         key,
@@ -188,7 +189,7 @@ func Card(opts Options) ui.Element {
 func buildPlanHeader(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], isDraftMemo *ui.Memo[bool], morphAnim *ui.Animated,
-	openSig *ui.Signal[bool], compactMemo *ui.Memo[bool], labels Labels, hooks Hooks, cb Callbacks,
+	openSig *ui.Signal[bool], compactMemo *ui.Memo[bool], labels labelSource, hooks Hooks, cb Callbacks,
 ) {
 	headHovered := ui.NewSignal(false)
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -196,23 +197,23 @@ func buildPlanHeader(
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	toggleLabelFn := func() string {
-		sn, open := snapMemo.Get(), openSig.Get()
-		if labels.ToggleLabel != nil {
-			if custom := labels.ToggleLabel(sn, open); custom != "" {
+		sn, open, l := snapMemo.Get(), openSig.Get(), labels.read()
+		if l.ToggleLabel != nil {
+			if custom := l.ToggleLabel(sn, open); custom != "" {
 				return custom
 			}
 		}
 		m := metricsMemo.Get()
 		if isDraftMemo.Get() {
-			base := fmt.Sprintf("%s · %s", labels.PlanTitle, labels.StepCount(m.total))
+			base := fmt.Sprintf("%s · %s", l.PlanTitle, l.StepCount(m.total))
 			if sn.ModelName != "" {
 				base += " · " + sn.ModelName
 			}
 			return base
 		}
-		base := fmt.Sprintf("%s · %s %s", labels.PlanTitle, labels.StepCount(m.total), labels.ProgressCount(m.done, m.total))
+		base := fmt.Sprintf("%s · %s %s", l.PlanTitle, l.StepCount(m.total), l.ProgressCount(m.done, m.total))
 		if !open && m.pending > 0 {
-			base += " · " + labels.PendingCount(m.pending)
+			base += " · " + l.PendingCount(m.pending)
 		}
 		return base
 	}
@@ -262,7 +263,7 @@ func buildPlanHeader(
 				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
-						ui.Text(labels.PlanTitle).Key(key+"-hd-title").Style(
+						labels.text(func(l Labels) string { return l.PlanTitle }).Key(key+"-hd-title").Style(
 							s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
 							s.TextColor(inkCol), s.SingleLine(true), s.Shrink(0),
 						)
@@ -270,7 +271,7 @@ func buildPlanHeader(
 							s.FontSize(theme.FontCaption), s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
 						)
 						ui.Text(func() string {
-							return labels.StepCount(metricsMemo.Get().total)
+							return labels.read().StepCount(metricsMemo.Get().total)
 						}).Key(key+"-hd-steps").Style(
 							s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
 							s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
@@ -294,7 +295,7 @@ func buildPlanHeader(
 func buildPlanHeaderTrailing(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], isDraftMemo *ui.Memo[bool], morphAnim *ui.Animated,
-	openSig *ui.Signal[bool], labels Labels, hooks Hooks,
+	openSig *ui.Signal[bool], labels labelSource, hooks Hooks,
 ) {
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
@@ -327,7 +328,7 @@ func buildPlanHeaderTrailing(
 			ui.Show(showCount, func() {
 				ui.Text(func() string {
 					m := metricsMemo.Get()
-					return labels.ProgressCount(m.done, m.total)
+					return labels.read().ProgressCount(m.done, m.total)
 				}).Key(key+"-hd-count").Style(
 					s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
 					s.TextColor(mutedCol), s.SingleLine(true), s.Shrink(0),

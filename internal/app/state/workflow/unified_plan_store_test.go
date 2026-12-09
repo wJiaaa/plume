@@ -234,3 +234,76 @@ func TestUnifiedPlanManagerAutoModeTodosAndRuntimeCleanup(t *testing.T) {
 		t.Fatal("Runtime.CleanupSession 应彻底清理会话统一计划状态")
 	}
 }
+
+func TestUnifiedPlanKeepPlanningIDCollisionAndNewExecutionClearsStaleReport(t *testing.T) {
+	mgr := NewUnifiedPlanManager()
+	mgr.LoadDraft("sess-fix", "req-1", &corewf.UnifiedPlan{
+		PlanID: "plan-a",
+		Goal:   "原始目标",
+		Steps: []corewf.PlanStep{
+			{ID: "step-1", Title: "第一步"},
+			{ID: "step-2", Title: "第二步"},
+		},
+	})
+	mgr.UpdateGoal("sess-fix", "用户改过的目标")
+	mgr.RenameStep("sess-fix", "step-2", "用户手改第二步")
+	added, _ := mgr.AddStep("sess-fix", "用户新增第三步")
+	mgr.BeginKeepPlanning("sess-fix", "请补充验证")
+
+	// AI 回传带空 ID 新步骤且遗漏用户编辑的 step-2 / added.ID，且尝试覆盖 Goal。
+	mgr.LoadDraft("sess-fix", "req-2", &corewf.UnifiedPlan{
+		PlanID: "plan-a",
+		Goal:   "AI 覆写目标",
+		Steps: []corewf.PlanStep{
+			{ID: "step-1", Title: "第一步"},
+			{ID: "", Title: "AI 无 ID 建议步"},
+		},
+	})
+	cur := mgr.ActivePlan("sess-fix")
+	if cur.Goal != "用户改过的目标" {
+		t.Fatalf("PhaseReviewing 回传不应覆盖用户手改的 Goal: got=%q", cur.Goal)
+	}
+	foundUser2, foundUser3, foundAI := false, false, false
+	for _, s := range cur.Steps {
+		if s.ID == "step-2" && s.Title == "用户手改第二步" {
+			foundUser2 = true
+		}
+		if s.ID == added.ID && s.Title == "用户新增第三步" {
+			foundUser3 = true
+		}
+		if s.Title == "AI 无 ID 建议步" && s.Suggested && s.ID != "step-2" && s.ID != added.ID {
+			foundAI = true
+		}
+	}
+	if !foundUser2 || !foundUser3 || !foundAI {
+		t.Fatalf("Keep planning 合并发生 ID 碰撞或丢步: %+v", cur.Steps)
+	}
+
+	// 验证 Decline 清理僵尸草案。
+	mgr.DismissDraft("sess-fix", "req-2")
+	if mgr.Get("sess-fix") != nil {
+		t.Fatalf("DismissDraft 应清理被拒绝草案，got=%+v", mgr.Get("sess-fix"))
+	}
+
+	// 验证同会话完成后启动新任务时清除旧 Report，不跨计划污染。
+	mgr.SyncTodos("sess-fix", "任务一", []corewf.TodoItem{
+		{ID: "step-1", Content: "完成任务一", Status: corewf.TodoCompleted},
+	}, &corewf.PlanReport{Summary: "任务一旧报告", CompletedCount: 1})
+	if st := mgr.ActivePlan("sess-fix"); st == nil || st.Phase != corewf.PhaseDone || st.Report == nil {
+		t.Fatalf("任务一应为 PhaseDone 且带报告: %+v", st)
+	}
+	mgr.SyncTodos("sess-fix", "任务二", []corewf.TodoItem{
+		{ID: "step-1", Content: "执行任务二", Status: corewf.TodoInProgress},
+	}, nil)
+	if st := mgr.ActivePlan("sess-fix"); st == nil || st.Phase != corewf.PhaseRunning || st.Report != nil {
+		t.Fatalf("任务二开始后应切回 PhaseRunning 并清空任务一旧报告: %+v", st)
+	}
+
+	// 验证 ProjectLegacyTodos 对 TodoFailed 输出 ProjectedPlanFailed 且可操作。
+	proj := ProjectLegacyTodos(TodoTimelineSnap{
+		Items: []corewf.TodoItem{{ID: "1", Content: "执行单测", Status: corewf.TodoFailed}},
+	}, false, false, false, true)
+	if proj.Status != ProjectedPlanFailed || !proj.Steps[0].CanAct {
+		t.Fatalf("ProjectLegacyTodos 应将 TodoFailed 映射为 ProjectedPlanFailed 且 CanAct=true: %+v", proj)
+	}
+}

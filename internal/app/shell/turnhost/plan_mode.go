@@ -342,7 +342,12 @@ func pushEngineWarningToast(a *state.App, sessionID, raw string) {
 
 func resolvePlanRequestID(a *state.App, sid string) string {
 	if st := a.AgentRuntime.Workflow.Plans.Get(sid); st != nil && strings.TrimSpace(st.RequestID) != "" {
-		return strings.TrimSpace(st.RequestID)
+		want := strings.TrimSpace(st.RequestID)
+		for _, pa := range a.Overlays.Approvals {
+			if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.Req.ID == want {
+				return want
+			}
+		}
 	}
 	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == sid || pa.Req.SessionID == "") {
@@ -350,6 +355,24 @@ func resolvePlanRequestID(a *state.App, sid string) string {
 		}
 	}
 	return ""
+}
+
+// RecoverReviewingOnTurnEnd 在一轮对话结束或中止后检查是否仍滞留 PhaseReviewing 且无挂起计划审批；
+// 若 AI 未再次调用 submit_plan 即结束，回落 PhaseDraft 防止计划卡与右侧详情页永久锁死在复核中。
+func RecoverReviewingOnTurnEnd(a *state.App, sid string) {
+	if a == nil || strings.TrimSpace(sid) == "" || a.AgentRuntime.Workflow.Plans == nil {
+		return
+	}
+	pst := a.AgentRuntime.Workflow.Plans.Get(sid)
+	if pst == nil || pst.Plan == nil || pst.Plan.Phase != workflow.PhaseReviewing {
+		return
+	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == sid || pa.Req.SessionID == "") {
+			return
+		}
+	}
+	a.AgentRuntime.Workflow.Plans.ClearRequestID(sid, "")
 }
 
 // TriggerPlanDecision 从右侧计划面板触发与中栏一致的审批回传（approve=false 为 Keep planning，true 为 Approve plan）。

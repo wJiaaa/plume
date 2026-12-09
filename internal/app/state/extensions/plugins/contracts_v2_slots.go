@@ -371,7 +371,6 @@ func SpliceTranscriptStatusRows[T any](
 			continue
 		}
 		rowKey, lastIdx := "agent-status-"+sessionKey+"-"+g.GroupKey, -1
-		taskMap[rowKey] = g.TaskIDs
 		for i := range out {
 			if roundOf(out[i]) == g.RoundIdx {
 				lastIdx = i
@@ -380,6 +379,7 @@ func SpliceTranscriptStatusRows[T any](
 		if lastIdx < 0 {
 			continue
 		}
+		taskMap[rowKey] = g.TaskIDs
 		insertAt := lastIdx + 1
 		for insertAt > 0 && roundOf(out[insertAt-1]) == g.RoundIdx && isAfterStatus(out[insertAt-1]) {
 			insertAt--

@@ -184,20 +184,26 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 
 // CopyPillSpec 描述带文字标签的固定宽度复制按钮参数，用于代码块与工具卡片顶栏。
 type CopyPillSpec struct {
-	Key        string
-	Label      string
-	Tooltip    string
-	CopyText   string
-	CopiedText string
-	Text       string
-	TextFunc   func() string
-	Copied     *ui.Signal[bool]
-	Height     float32
-	FontSize   float32
-	IconSize   float32
-	Radius     float32
-	Ink        s.Color
-	OnWrite    func(text string)
+	Key         string
+	Label       string
+	LabelFunc   func() string // 可选响应式无障碍标签（非空时优先于 Label）
+	Tooltip     string
+	TooltipFunc func() string // 可选响应式提示文案（非空时优先于 Tooltip/Label）
+	CopyText    string
+	CopiedText  string
+	// CopyTextFunc / CopiedTextFunc 为可选响应式文案（非空时优先于 CopyText / CopiedText），
+	// 语言切换时按钮文案、无障碍标签与锁定宽度原地跟随，无需重建所在视图。
+	CopyTextFunc   func() string
+	CopiedTextFunc func() string
+	Text           string
+	TextFunc       func() string
+	Copied         *ui.Signal[bool]
+	Height         float32
+	FontSize       float32
+	IconSize       float32
+	Radius         float32
+	Ink            s.Color
+	OnWrite        func(text string)
 }
 
 // CopyPillButton 渲染锁定固定宽度、零横向跳动与零白色遮罩的图标+文字复制按钮（支持 Lucide Animated 与对勾弹性弹出）。
@@ -211,6 +217,18 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	copiedText := spec.CopiedText
 	if copiedText == "" {
 		copiedText = "Copied"
+	}
+	copyTextFn := func() string {
+		if spec.CopyTextFunc != nil {
+			return spec.CopyTextFunc()
+		}
+		return copyText
+	}
+	copiedTextFn := func() string {
+		if spec.CopiedTextFunc != nil {
+			return spec.CopiedTextFunc()
+		}
+		return copiedText
 	}
 	label := spec.Label
 	if label == "" {
@@ -233,15 +251,18 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 		iconSize = 13.5
 	}
 
-	wCopy := ui.ShapeText(copyText, s.FontSize(fontSize), 0).Width
-	wCopied := ui.ShapeText(copiedText, s.FontSize(fontSize), 0).Width
 	padX := float32(8)
 	gap := float32(5)
 	if height <= 22 {
 		padX = 6
 		gap = 4
 	}
-	stableW := float32(math.Ceil(float64(max(wCopy, wCopied)))) + iconSize + gap + padX*2 + 6
+	// 按两种状态文案中较宽者锁定宽度，避免复制前后横向跳动；放在绑定里以便语言切换时重新量宽。
+	stableW := func() s.Length {
+		wCopy := ui.ShapeText(copyTextFn(), s.FontSize(fontSize), 0).Width
+		wCopied := ui.ShapeText(copiedTextFn(), s.FontSize(fontSize), 0).Width
+		return s.Px(float32(math.Ceil(float64(max(wCopy, wCopied)))) + iconSize + gap + padX*2 + 6)
+	}
 
 	copied, onCopy := bindCopyFeedback(c, spec.Copied, spec.Text, spec.TextFunc, spec.OnWrite)
 
@@ -287,7 +308,23 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 		}),
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Group().Style(attrs...).Label(label).Tooltip(tip).OnClick(onCopy)
+	btn := ui.ButtonBase().Key(spec.Key).Group().Style(attrs...).OnClick(onCopy)
+	if spec.LabelFunc != nil {
+		btn.Label(spec.LabelFunc)
+	} else if spec.Label == "" && spec.CopyTextFunc != nil {
+		btn.Label(copyTextFn)
+	} else {
+		btn.Label(label)
+	}
+	if spec.TooltipFunc != nil {
+		btn.Tooltip(spec.TooltipFunc)
+	} else if spec.Tooltip == "" && spec.LabelFunc != nil {
+		btn.Tooltip(spec.LabelFunc)
+	} else if spec.Tooltip == "" && spec.Label == "" && spec.CopyTextFunc != nil {
+		btn.Tooltip(copyTextFn)
+	} else {
+		btn.Tooltip(tip)
+	}
 	btn.Children(func() {
 		ui.Row().Style(s.Gap(gap), s.Align(s.Center)).Children(func() {
 			ui.Show(copied, func() {
@@ -307,9 +344,9 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 			})
 			ui.Text(func() string {
 				if copied.Get() {
-					return copiedText
+					return copiedTextFn()
 				}
-				return copyText
+				return copyTextFn()
 			}).Key(spec.Key+"-txt").Style(s.FontSize(fontSize), s.SingleLine(true)).Unselectable()
 		})
 	})

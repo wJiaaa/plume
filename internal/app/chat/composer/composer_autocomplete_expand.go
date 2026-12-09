@@ -296,14 +296,13 @@ func (a *view) applySessionProjectForClear(sessionID string) {
 }
 
 func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
-	m := locales.In(i18n.Locale())
 	pc := a.composerBinding(a.ActivePane())
 	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
-		a.PushToast(ui.Toast{Title: m.CmdNoFiles(), Type: "warning"})
+		a.PushToast(ui.Toast{Title: locales.CmdNoFiles(), Type: "warning"})
 		return false
 	}
 	if strings.TrimSpace(rest) != "" {
-		a.PushToast(ui.Toast{Title: m.CmdNoArgs(), Type: "warning"})
+		a.PushToast(ui.Toast{Title: locales.CmdNoArgs(), Type: "warning"})
 		return false
 	}
 	a.applySessionProjectForClear(a.CurrentID)
@@ -328,9 +327,8 @@ func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
 }
 
 func (a *view) executeBuiltinManage(rest string, setText func(string)) bool {
-	m := locales.In(i18n.Locale())
 	if strings.TrimSpace(rest) != "" {
-		a.PushToast(ui.Toast{Title: m.CmdNoArgs(), Type: "error"})
+		a.PushToast(ui.Toast{Title: locales.CmdNoArgs(), Type: "error"})
 		return false
 	}
 	a.clearComposerTextOnly(setText)

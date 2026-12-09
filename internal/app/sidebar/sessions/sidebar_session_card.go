@@ -250,20 +250,6 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 		if k.kind == state.HoverCardNone {
 			return
 		}
-		// 仅在悬停卡实际挂载期间检测宿主窗口失焦回调，空闲零帧开销；卸载时自动由 MyGo OnCleanup 停止。
-		guardLoop := ui.OnFrame(func(_ ui.Frame) bool {
-			if a.SessionList.HoverCard.ShownKind == state.HoverCardNone {
-				return false
-			}
-			if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
-				a.host.cancelHoverTimers()
-				a.DismissSidebarHoverCard()
-				a.Signals.Notify(kit.DomainOverlays)
-				return false
-			}
-			return true
-		})
-		ui.OnCleanup(guardLoop.Stop)
 		switch k.kind {
 		case state.HoverCardSession:
 			summary, ok := a.FindSession(k.id)
@@ -360,12 +346,12 @@ func (a *view) buildSessionHoverCard(
 					cacheRead: stats.CacheRead, cacheWrite: stats.CacheWrite, spendEnt: spend.Entries, spendCost: spend.TotalCost,
 					pluginSig: pSig, pluginCount: len(parts),
 				}
-			}, func(_ sessionCardContentKey) {
+			}, func(k sessionCardContentKey) {
 				summary, ok := a.FindSession(sessionID)
 				if !ok {
 					return
 				}
-				a.renderSessionHoverCardBody(summary, c.Now(), locales.In(c.Locale()), ink, inkMuted, inkFaint)
+				a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), ink, inkMuted, inkFaint)
 			})
 		})
 	})

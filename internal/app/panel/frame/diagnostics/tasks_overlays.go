@@ -173,16 +173,14 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 					_ = bridge.rev.Get()
 					return st.FullLogError != ""
 				}, func() {
-					ui.Dynamic(func() {
-						_ = bridge.rev.Get()
-						if st.FullLogError != "" {
-							feedback.Banner(feedback.BannerSpec{
-								Key:    "diag-fulllog-err-banner",
-								Tone:   feedback.BannerDanger,
-								Icon:   ic.Alert,
-								Detail: st.FullLogError,
-							})
-						}
+					feedback.Banner(feedback.BannerSpec{
+						Key:  "diag-fulllog-err-banner",
+						Tone: feedback.BannerDanger,
+						Icon: ic.Alert,
+						DetailFunc: func() string {
+							_ = bridge.rev.Get()
+							return st.FullLogError
+						},
 					})
 				})
 

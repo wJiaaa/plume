@@ -320,7 +320,6 @@ func (a *view) buildEmbeddedFileSearchResults(
 	isSameOpenPath func(string) bool,
 	onPick func(path string),
 ) {
-	c := ui.Current()
 	pal := theme.Reader()
 	modeFn := func() searchViewMode {
 		_ = panelRev.Get()
@@ -337,11 +336,11 @@ func (a *view) buildEmbeddedFileSearchResults(
 		switch mode {
 		case searchModeSearching:
 			ui.Box().Key(keyPrefix+"-searching").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(8)).Children(func() {
-				ui.Text(func() string { return locales.In(c.Locale()).FilesSearching() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
+				ui.Text(locales.FilesSearching).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
 			})
 		case searchModeEmpty:
 			ui.Box().Key(keyPrefix+"-nomatch").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(8)).Children(func() {
-				ui.Text(func() string { return locales.In(c.Locale()).FilesNoMatch() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
+				ui.Text(locales.FilesNoMatch).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
 			})
 		case searchModeHits:
 			hitsMemo := ui.NewMemoFunc(func() []state.FileSearchHit {

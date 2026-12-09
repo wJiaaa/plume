@@ -238,7 +238,6 @@ const (
 )
 
 func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64]) {
-	c := ui.Current()
 	pal := theme.Reader()
 	modeFn := func() searchViewMode {
 		_ = panelRev.Get()
@@ -257,9 +256,7 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 			ui.Box().Key(fmt.Sprintf("files-searching-%d", tab.Id)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
 			).Children(func() {
-				ui.Text(func() string {
-					return locales.In(c.Locale()).FilesSearching()
-				}).Style(
+				ui.Text(locales.FilesSearching).Style(
 					s.FontSize(12.5), s.Padding(12, 8),
 					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				)
@@ -268,9 +265,7 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 			ui.Box().Key(fmt.Sprintf("files-nomatch-%d", tab.Id)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
 			).Children(func() {
-				ui.Text(func() string {
-					return locales.In(c.Locale()).FilesNoMatch()
-				}).Style(
+				ui.Text(locales.FilesNoMatch).Style(
 					s.FontSize(12.5), s.Padding(12, 8),
 					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				)

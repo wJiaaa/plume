@@ -273,7 +273,6 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, frozenW func() float32) {
 	if tab == nil {
 		return
 	}
-	c := ui.Current()
 	pal := theme.Reader()
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 	layoutRev := a.Signals.Signal(kit.DomainLayout)
@@ -314,16 +313,15 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, frozenW func() float32) {
 	}
 
 	ui.DynamicOn(modeKey, func(mode termPaneMode) {
-		m := locales.In(c.Locale())
 		if mode.initErr != "" {
 			kit.PanelPlaceholder(kit.PlaceholderSpec{
 				Key:       fmt.Sprintf("panel-err-%d", tab.Id),
 				Icon:      icons.SquareTerminal,
-				Title:     m.PanelTerminalStartFailed(),
+				Title:     locales.PanelTerminalStartFailed(),
 				Subtitle:  mode.initErr,
 				PadBottom: 20,
 				Actions: func() {
-					kit.PanelActionButton(fmt.Sprintf("panel-retry-%d", tab.Id), m.CommonRetry(), func() {
+					kit.PanelActionButton(fmt.Sprintf("panel-retry-%d", tab.Id), locales.CommonRetry(), func() {
 						a.restartTerminalTab(tab)
 					})
 				},
@@ -379,12 +377,12 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, frozenW func() float32) {
 				).Children(func() {
 					ui.Text(func() string {
 						_ = panelRev.Get()
-						return locales.In(c.Locale()).PanelTerminalExited(tab.ExitCode)
+						return locales.PanelTerminalExited(tab.ExitCode)
 					}).Style(
 						s.FontSize(12.5), s.Grow(1), s.MinWidth(0),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
-					kit.PanelActionButton(fmt.Sprintf("panel-restart-%d", tab.Id), locales.In(c.Locale()).PanelTerminalNew(), func() {
+					kit.PanelActionButton(fmt.Sprintf("panel-restart-%d", tab.Id), locales.PanelTerminalNew(), func() {
 						a.restartTerminalTab(tab)
 					})
 				})

@@ -142,9 +142,9 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 }
 
 func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState, newBrSig *ui.Signal[string], branchReader func() string, disabled func() bool) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text(func() string { return locales.In(c.Locale()).GitCommitTo() }).Style(
+		ui.Text(locales.GitCommitTo).Style(
 			s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.DynamicOn(func() bool {
@@ -158,7 +158,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 				).Children(func() {
 					ui.Icon(icons.GitBranch).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 					in := ui.TextInputBase(newBrSig).
-						Placeholder(locales.In(c.Locale()).GitCommitNewBranchPlaceholder()).
+						Placeholder(locales.GitCommitNewBranchPlaceholder).
 						OnChange(func() { st.CommitNewBranch = newBrSig.Peek() }).
 						OnTextKey(func(k ui.TextKey) bool {
 							if k.Mods == 0 && k.Key == ui.KeyEscape {
@@ -171,10 +171,10 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 					in.Key(fmt.Sprintf("git-new-br-in-%d", tabID)).Style(
 						s.Grow(1), s.MinWidth(0), s.FontSize(13),
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
-					).Label(func() string { return locales.In(c.Locale()).GitCommitNewBranch() }).Disabled(disabled).AutoFocus().Ref(&st.CommitNewBranchInput)
+					).Label(locales.GitCommitNewBranch).Disabled(disabled).AutoFocus().Ref(&st.CommitNewBranchInput)
 					kit.IconButton(kit.IconButtonSpec{
 						Key: fmt.Sprintf("git-new-br-cancel-%d", tabID), Icon: icons.Close,
-						LabelFunc: func() string { return locales.In(c.Locale()).CommonCancel() }, Size: 20, IconSize: 12, Radius: pal.Peek().RSM,
+						LabelFunc: locales.CommonCancel, Size: 20, IconSize: 12, Radius: pal.Peek().RSM,
 						OnClick: func() { st.CommitTargetNew, st.CommitNewBranch = false, ""; a.Signals.Notify(kit.DomainOverlays) },
 					})
 				})
@@ -209,7 +209,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.CommitBranchMenuOpen
 	}, overlay.PopoverHostOptions{}, func() {
-		m, branch := locales.In(c.Locale()), ui.Untrack(branchReader)
+		branch := ui.Untrack(branchReader)
 		locals := st.Branches.Local
 		if len(locals) == 0 && branch != "" {
 			locals = []string{branch}
@@ -217,34 +217,37 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 		overlay.Popover(overlay.PopoverSpec{
 			Key: fmt.Sprintf("git-cm-br-menu-%d", tabID), Anchor: st.CommitBranchAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-			Width: overlay.PopoverWidthDefault, MaxHeight: 260, Label: m.GitCommitTo(),
+			Width: overlay.PopoverWidthDefault, MaxHeight: 260, LabelFunc: locales.GitCommitTo,
 			OnClose: func() { st.CommitBranchMenuOpen = false; a.Signals.Notify(kit.DomainOverlays) },
 			Body: func(ui.Element) {
-				overlay.MenuSection("", m.GitCommitTo(), 4)
-				for _, name := range locals {
-					bName := name
+				// 菜单项文案经 overlay 组件转进子体，无法被认领：以语言为键只重建菜单内容，不重播浮层动效。
+				ui.DynamicOn(c.Locale, func(loc string) {
+					overlay.MenuSection("", locales.In(loc).GitCommitTo(), 4)
+					for _, name := range locals {
+						bName := name
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key: fmt.Sprintf("git-cm-br-%d-%s", tabID, bName), Title: bName,
+							Icon: icons.GitBranch, IconSize: 12, Selected: bName == branch,
+							OnClick: func() {
+								st.CommitBranchMenuOpen, st.CommitTargetNew = false, false
+								a.Signals.Notify(kit.DomainOverlays)
+								if bName == branch {
+									return
+								}
+								a.runGitMutation(st, locales.GitBranchesSwitchTo(), func(ctx context.Context, root string) error {
+									return gitutil.SwitchBranch(ctx, root, bName)
+								}, nil)
+							},
+						})
+					}
+					overlay.MenuSeparator()
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: fmt.Sprintf("git-cm-br-%d-%s", tabID, bName), Title: bName,
-						Icon: icons.GitBranch, IconSize: 12, Selected: bName == branch,
+						Key: fmt.Sprintf("git-cm-br-new-%d", tabID), Title: locales.In(loc).GitCommitNewBranch(), Icon: icons.Plus, IconSize: 12,
 						OnClick: func() {
-							st.CommitBranchMenuOpen, st.CommitTargetNew = false, false
+							st.CommitBranchMenuOpen, st.CommitTargetNew, st.CommitNewBranch = false, true, ""
 							a.Signals.Notify(kit.DomainOverlays)
-							if bName == branch {
-								return
-							}
-							a.runGitMutation(st, m.GitBranchesSwitchTo(), func(ctx context.Context, root string) error {
-								return gitutil.SwitchBranch(ctx, root, bName)
-							}, nil)
 						},
 					})
-				}
-				overlay.MenuSeparator()
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: fmt.Sprintf("git-cm-br-new-%d", tabID), Title: m.GitCommitNewBranch(), Icon: icons.Plus, IconSize: 12,
-					OnClick: func() {
-						st.CommitBranchMenuOpen, st.CommitTargetNew, st.CommitNewBranch = false, true, ""
-						a.Signals.Notify(kit.DomainOverlays)
-					},
 				})
 			},
 		})
@@ -254,24 +257,24 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *state.GitPanelState, 
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.CommitLangMenuOpen
 	}, overlay.PopoverHostOptions{}, func() {
-		m := locales.In(c.Locale())
 		overlay.Popover(overlay.PopoverSpec{
 			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), Anchor: st.CommitLangAnchor,
-			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180,
-			Label:   m.GitP8CommitLangTitle(),
+			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180, LabelFunc: locales.GitP8CommitLangTitle,
 			OnClose: func() { st.CommitLangMenuOpen = false; a.Signals.Notify(kit.DomainOverlays) },
 			Body: func(ui.Element) {
-				for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
-					ch := choice
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)), Title: commitLangLabel(ch, m),
-						Selected: commitLangChoice(st.CommitLang) == ch,
-						OnClick: func() {
-							st.CommitLang, st.CommitLangMenuOpen = string(ch), false
-							a.Signals.Notify(kit.DomainOverlays)
-						},
-					})
-				}
+				ui.DynamicOn(c.Locale, func(loc string) {
+					for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
+						ch := choice
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key: fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)), Title: commitLangLabel(ch, locales.In(loc)),
+							Selected: commitLangChoice(st.CommitLang) == ch,
+							OnClick: func() {
+								st.CommitLang, st.CommitLangMenuOpen = string(ch), false
+								a.Signals.Notify(kit.DomainOverlays)
+							},
+						})
+					}
+				})
 			},
 		})
 	})
@@ -345,7 +348,7 @@ func (a *view) triggerSilentGitFetch(st *state.GitPanelState, root string) {
 	})
 }
 
-func (a *view) buildGitCommitGenButton(tabID int, st *state.GitPanelState, initGenCap commitGenPlan, genDisabled func() bool) {
+func (a *view) buildGitCommitGenButton(tabID int, st *state.GitPanelState, unavailableTip func() string, genDisabled func() bool) {
 	c, pal := ui.Current(), theme.Reader()
 	genLabelFn := func() string {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en") {
@@ -363,9 +366,7 @@ func (a *view) buildGitCommitGenButton(tabID int, st *state.GitPanelState, initG
 			return s.Of(s.Radius(cur.RSM), s.Background(bg), s.BorderColor(cur.LineSoft), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 		}),
 	).Disabled(genDisabled).Label(genLabelFn)
-	if !initGenCap.canGenerate() {
-		genBtn.Tooltip(initGenCap.reason)
-	}
+	genBtn.Tooltip(unavailableTip)
 	genBtn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Icon(icons.Sparkles).Style(s.Width(11.5), s.Height(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))

@@ -85,7 +85,6 @@ func BuildRail(a *state.App, h *Host, topSpacerH float32) {
 
 // buildRail 渲染轻量兼容竖条容器（底部挂接配额环与搜索入口，供独立槽位验证测试使用）。
 func (a *view) buildRail(topSpacerH float32) {
-	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("app-rail").Style(
 		s.Width(48), s.Height(s.Fill), s.NoShrink(true),
@@ -101,7 +100,7 @@ func (a *view) buildRail(topSpacerH float32) {
 			railmeters.BuildRailMeters(a.App, a.host.metersHost())
 			kit.IconButton(kit.IconButtonSpec{
 				Key: "rail-search", Icon: icons.Search,
-				LabelFunc: func() string { return locales.In(c.Locale()).RailSearch() },
+				LabelFunc: locales.RailSearch,
 				Size:      32, IconSize: 17, Radius: r.Peek().RBtn, Tone: kit.IconToneMuted,
 				ActiveFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.CmdKOpen },
 				OnClick: func() {
@@ -231,7 +230,7 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		LeftX:     func(w float32) float32 { return w - 3 },
 		Recompute: func() float32 { w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW)); return w },
 		OnReset:   commit, OnCommit: commit,
-	}).Label(func() string { return locales.In(c.Locale()).SidebarResizeLabel() })
+	}).Label(locales.SidebarResizeLabel)
 }
 
 // activePageSidebar 返回当前激活独立页对应的自定义左侧栏贡献者（扩展中心或默认对话态返回 nil）。
@@ -261,7 +260,6 @@ func (a *view) buildTopToolbarControls() {
 }
 
 func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolbar func()) {
-	c := ui.Current()
 	r := theme.Reader()
 	stepNav := func(delta int) {
 		a.LeavePluginRailPage()
@@ -284,19 +282,19 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 	}
 	kit.IconButton(kit.IconButtonSpec{
 		Key: "nav-back", Icon: icons.ArrowLeft,
-		LabelFunc: func() string { return locales.In(c.Locale()).ToolbarBack() }, TooltipFunc: func() string { return locales.In(c.Locale()).ToolbarBack() },
+		LabelFunc: locales.ToolbarBack, TooltipFunc: locales.ToolbarBack,
 		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
 		DisabledFunc: canStep(-1), OnClick: func() { stepNav(-1) },
 	})
 	kit.IconButton(kit.IconButtonSpec{
 		Key: "nav-forward", Icon: icons.ArrowRight,
-		LabelFunc: func() string { return locales.In(c.Locale()).ToolbarForward() }, TooltipFunc: func() string { return locales.In(c.Locale()).ToolbarForward() },
+		LabelFunc: locales.ToolbarForward, TooltipFunc: locales.ToolbarForward,
 		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
 		DisabledFunc: canStep(1), OnClick: func() { stepNav(1) },
 	})
 	kit.IconButton(kit.IconButtonSpec{
 		Key: "top-search", Icon: icons.Search,
-		LabelFunc: func() string { return locales.In(c.Locale()).RailSearch() }, TooltipFunc: func() string { return locales.In(c.Locale()).RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
+		LabelFunc: locales.RailSearch, TooltipFunc: func() string { return locales.RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
 		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
 		ActiveFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.CmdKOpen },
 		OnClick: func() {
@@ -311,7 +309,6 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 }
 
 func (a *view) buildSidebarToggleButton() {
-	c := ui.Current()
 	openFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainLayout)
@@ -319,9 +316,9 @@ func (a *view) buildSidebarToggleButton() {
 	}
 	labelFn := func() string {
 		if openFn() {
-			return locales.In(c.Locale()).ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
+			return locales.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
 		}
-		return locales.In(c.Locale()).ToolbarExpandSidebar(kit.ShortcutLabel("B"))
+		return locales.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
 	}
 	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, func() {
 		if a.host.ToggleSidebarClean != nil {

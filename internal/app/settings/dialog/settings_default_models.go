@@ -226,6 +226,8 @@ func (a *view) buildDefaultModelsSettingsOverlays() {
 		}
 		st := a.defaultModelsState()
 		a.watchDefaultModelsHostSync(st)
-		defaultmodels.BuildOverlays(locales.In(ui.Current().Locale()), st, a.defaultModelsHost(st))
+		// 浮层文案经 reactiveMessages 响应式取语言，m 仅在窗口语言为空时兜底，与 locales.In("") 等价；
+		// 构建体内不读语言，避免切语言整窗重建或重挂浮层。
+		defaultmodels.BuildOverlays(locales.In(""), st, a.defaultModelsHost(st))
 	})
 }

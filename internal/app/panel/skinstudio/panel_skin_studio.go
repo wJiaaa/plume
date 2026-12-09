@@ -88,7 +88,6 @@ func (a *view) buildSkinStudioOverlay() {
 	reducedOfPal := theme.ReducedOf(pal)
 	winSize := c.Size()
 	reducedFn := func() bool { return a.ReduceMotion() || reducedOfPal() }
-	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	openReader := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SkinStudio.DialogOpen
@@ -183,7 +182,7 @@ func (a *view) buildSkinStudioOverlay() {
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
 				}),
-			).Role(ui.RoleDialog).Label(func() string { return msgsFn().SkinStudioTitle() }).
+			).Role(ui.RoleDialog).Label(locales.SkinStudioTitle).
 				IgnoreInput(leavingReader).AccessHidden(leavingReader)
 			theme.BindDialogModalGate(leavingReader, backdrop, card)
 
@@ -216,12 +215,12 @@ func (a *view) buildSkinStudioOverlay() {
 				}
 				header.Children(func() {
 					ui.Icon(icons.Palette).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
-					ui.Text(func() string { return msgsFn().SkinStudioTitle() }).Style(
+					ui.Text(locales.SkinStudioTitle).Style(
 						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 					ui.Spacer()
-					closeTipFn := func() string { return msgsFn().SettingsCloseTooltip() }
+					closeTipFn := locales.SettingsCloseTooltip
 					kit.IconButton(kit.IconButtonSpec{
 						Key: "skin-studio-close", Icon: icons.Close, LabelFunc: closeTipFn, TooltipFunc: closeTipFn,
 						Size: 30, IconSize: 15, Tone: kit.IconToneMuted,
@@ -293,7 +292,7 @@ func (a *view) buildSkinStudioBody(winSize ui.Reader[ui.Size]) {
 		ui.Column().Key("skin-studio-content").Style(
 			s.Width(s.Fill), s.Padding(14, skinStudioContentPadX, 24, skinStudioContentPadX), s.Gap(14),
 		).Children(func() {
-			a.buildSkinStudioBackdropCard(msgsFn())
+			a.buildSkinStudioBackdropCard()
 			ui.Column().Key("skin-studio-skins").Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				a.buildSkinStudioHead(msgsFn, selMemo)
 				a.buildSkinStudioSystemThemeRow(msgsFn, selMemo)

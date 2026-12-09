@@ -69,7 +69,7 @@ func (p *Plugin) buildPRDiffSection(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space6, theme.Space16),
 			s.Gap(theme.Space8), s.Align(s.Center),
 		).Children(func() {
-			ui.Text(func() string { return locales.In(c.Locale()).PrMetaFiles(fileCount) }).Style(
+			ui.Text(func() string { return locales.PrMetaFiles(fileCount) }).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 				s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 			)
@@ -92,10 +92,9 @@ func (p *Plugin) buildPRDiffSection(
 						splitSig.Set(want)
 					}
 				})
-				initM := prLocNow(c)
 				opts := []form.SegmentedOption{
-					{Label: initM.GitDiffUnified(), Tooltip: initM.GitDiffUnified(), Icon: icons.Rows3, IconSize: 12, IconOnly: true},
-					{Label: initM.GitDiffSplit(), Tooltip: initM.GitDiffSplit(), Icon: icons.Columns, IconSize: 12, IconOnly: true},
+					{LabelFunc: locales.GitDiffUnified, TooltipFunc: locales.GitDiffUnified, Icon: icons.Rows3, IconSize: 12, IconOnly: true},
+					{LabelFunc: locales.GitDiffSplit, TooltipFunc: locales.GitDiffSplit, Icon: icons.Columns, IconSize: 12, IconOnly: true},
 				}
 				form.SegmentedOptions("pr-diff-layout-"+prKey, splitSig, opts, true, func(next int) {
 					p.diffSplit = next == 1
@@ -119,11 +118,10 @@ func (p *Plugin) buildPRDiffSection(
 			action.Button(action.ButtonSpec{
 				Key: "pr-diff-toggle-all-" + prKey,
 				LabelFunc: func() string {
-					curM := locales.In(c.Locale())
 					if anyExpandedFn() {
-						return curM.GitDiffCollapseAll()
+						return locales.GitDiffCollapseAll()
 					}
-					return curM.GitDiffExpandAll()
+					return locales.GitDiffExpandAll()
 				},
 				Tone: action.ToneGhost,
 				Size: action.SizeXS,
@@ -148,10 +146,10 @@ func (p *Plugin) buildPRDiffSection(
 		if diff.TruncatedFiles {
 			ui.Box().Style(s.NoShrink(true), s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space8, theme.Space16)).Children(func() {
 				feedback.Banner(feedback.BannerSpec{
-					Key:   "pr-diff-trunc-files-" + prKey,
-					Tone:  feedback.BannerWarning,
-					Icon:  icons.TriangleAlert,
-					Title: prLocNow(c).PrDiffTruncatedFiles(len(diff.Files), diff.TotalFiles),
+					Key:       "pr-diff-trunc-files-" + prKey,
+					Tone:      feedback.BannerWarning,
+					Icon:      icons.TriangleAlert,
+					TitleFunc: func() string { return locales.PrDiffTruncatedFiles(len(diff.Files), diff.TotalFiles) },
 				})
 			})
 		}

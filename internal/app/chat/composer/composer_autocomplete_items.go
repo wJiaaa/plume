@@ -20,12 +20,26 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
+func acItemsContentEqual(a, b []state.AcItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Id != b[i].Id || a[i].Kind != b[i].Kind || a[i].Title != b[i].Title ||
+			a[i].Subtitle != b[i].Subtitle || a[i].Badge != b[i].Badge || a[i].Icon != b[i].Icon {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	c := ui.Current()
 	ac := pc.ac
-	prevOpen, prevTrig, prevCount, prevActive := ac.Open, ac.Trigger, len(ac.Items), ac.Active
+	prevOpen, prevTrig, prevActive := ac.Open, ac.Trigger, ac.Active
+	prevItems := ac.Items
 	changed := func() bool {
-		return ac.Open != prevOpen || ac.Trigger != prevTrig || len(ac.Items) != prevCount || ac.Active != prevActive
+		return ac.Open != prevOpen || ac.Trigger != prevTrig || ac.Active != prevActive || !acItemsContentEqual(prevItems, ac.Items)
 	}
 	focused := pc.inputEl != nil && pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused)
 	if !focused {
@@ -385,15 +399,16 @@ func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) b
 
 // appendAtCompactItem 向 @ 自动补全候选追加 @compact 快捷压缩项。
 func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+	sub := m.AcCompactSubtitle()
 	lq := strings.ToLower(strings.TrimSpace(q))
 	if lq != "" {
-		if _, ok := acMatchScore(lq, "compact"); !ok && !strings.Contains("压缩上下文compact", lq) {
+		if _, ok := acMatchScore(lq, "compact"); !ok && !strings.Contains(strings.ToLower(sub), lq) && !strings.Contains("压缩上下文compact", lq) {
 			return out
 		}
 	}
 	return append(out, state.AcItem{
 		Id: "at-compact", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindCommand,
-		Title: "@compact", Subtitle: "压缩当前会话上下文", Badge: m.AcBadgeBuiltin(),
+		Title: "@compact", Subtitle: sub, Badge: m.AcBadgeBuiltin(),
 		Insert: "@compact", CommandName: "compact", Icon: icons.Minimize2,
 	})
 }

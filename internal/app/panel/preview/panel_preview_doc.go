@@ -280,41 +280,46 @@ func (a *view) loadMemoryDocumentPreview(st *state.PreviewPanelState, sessionID 
 }
 
 func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
-	pal := theme.Reader()
-	m := locales.In(ui.Current().Locale())
+	c, pal := ui.Current(), theme.Reader()
 	rt, ok := st.DocState.(*docPreviewRuntimeState)
 	if !ok || rt == nil || rt.Preview == nil {
-		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("prev-doc-empty-%d", tab.Id),
-			Icon:      icons.FileText,
-			IconSize:  24,
-			IconColor: pal.Peek().InkFaint,
-			Title:     m.PreviewOpenFailedTitle(),
-			Subtitle:  st.ErrText,
+		// 文档预览各占位/表格的文案经组件转进子体，无法被认领：以语言为键只重建对应这块。
+		ui.DynamicOn(c.Locale, func(loc string) {
+			kit.PanelPlaceholder(kit.PlaceholderSpec{
+				Key:       fmt.Sprintf("prev-doc-empty-%d", tab.Id),
+				Icon:      icons.FileText,
+				IconSize:  24,
+				IconColor: pal.Peek().InkFaint,
+				Title:     locales.In(loc).PreviewOpenFailedTitle(),
+				Subtitle:  st.ErrText,
+			})
 		})
 		return
 	}
 
 	if rt.Preview.Kind == documents.KindGrid {
-		badge := m.DocPrevReadOnlyBadge()
-		if st.DocMemoryID != "" {
-			badge = m.DocPrevMemoryBadge()
-		}
-		docgrid.Build(&rt.GridState, docgrid.Spec{
-			Key:             fmt.Sprintf("prev-doc-grid-%d-%d", tab.Id, st.ContentGen),
-			Tables:          rt.GridData,
-			TotalTables:     rt.Preview.TotalTables,
-			TruncatedTables: rt.Preview.TruncatedTables,
-			Reduced:         a.ReduceMotion(),
-			Labels: docgrid.Labels{
-				EmptyNoTables:  m.DocPrevNoTables(),
-				EmptyTable:     m.DocPrevEmptyTable(),
-				RowCountText:   m.DocPrevRowCount,
-				RowPartialText: m.DocPrevRowCountPartial,
-				ColTruncText:   m.DocPrevColTruncated,
-				TableTruncText: m.DocPrevTableTruncated,
-				ReadOnlyBadge:  badge,
-			},
+		ui.DynamicOn(c.Locale, func(loc string) {
+			m := locales.In(loc)
+			badge := m.DocPrevReadOnlyBadge()
+			if st.DocMemoryID != "" {
+				badge = m.DocPrevMemoryBadge()
+			}
+			docgrid.Build(&rt.GridState, docgrid.Spec{
+				Key:             fmt.Sprintf("prev-doc-grid-%d-%d", tab.Id, st.ContentGen),
+				Tables:          rt.GridData,
+				TotalTables:     rt.Preview.TotalTables,
+				TruncatedTables: rt.Preview.TruncatedTables,
+				Reduced:         a.ReduceMotion(),
+				Labels: docgrid.Labels{
+					EmptyNoTables:  m.DocPrevNoTables(),
+					EmptyTable:     m.DocPrevEmptyTable(),
+					RowCountText:   m.DocPrevRowCount,
+					RowPartialText: m.DocPrevRowCountPartial,
+					ColTruncText:   m.DocPrevColTruncated,
+					TableTruncText: m.DocPrevTableTruncated,
+					ReadOnlyBadge:  badge,
+				},
+			})
 		})
 		return
 	}
@@ -327,24 +332,27 @@ func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPa
 		return
 	}
 
-	fallbackSub := m.DocPrevWebViewFallback()
-	if st.Path == "" {
-		fallbackSub = m.DocPrevMemoryFallback()
-	}
-	title := st.RelPath
-	if st.Path != "" {
-		title = filepath.Base(st.Path)
-	}
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
-		Key:      fmt.Sprintf("prev-doc-fb-%d", tab.Id),
-		Icon:     icons.FileText,
-		Title:    title,
-		Subtitle: fallbackSub,
-		Actions: func() {
-			if st.Path == "" {
-				return
-			}
-			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-doc-%d", tab.Id), st.Path, true, st)
-		},
+	ui.DynamicOn(c.Locale, func(loc string) {
+		m := locales.In(loc)
+		fallbackSub := m.DocPrevWebViewFallback()
+		if st.Path == "" {
+			fallbackSub = m.DocPrevMemoryFallback()
+		}
+		title := st.RelPath
+		if st.Path != "" {
+			title = filepath.Base(st.Path)
+		}
+		kit.PanelPlaceholder(kit.PlaceholderSpec{
+			Key:      fmt.Sprintf("prev-doc-fb-%d", tab.Id),
+			Icon:     icons.FileText,
+			Title:    title,
+			Subtitle: fallbackSub,
+			Actions: func() {
+				if st.Path == "" {
+					return
+				}
+				a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-doc-%d", tab.Id), st.Path, true, st)
+			},
+		})
 	})
 }

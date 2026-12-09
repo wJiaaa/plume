@@ -38,25 +38,27 @@ type PaneRenderReq struct {
 
 // StageHeaderSlot 描述单个窗格标题栏中由布局插件注入的右侧操作区（如关闭当前分屏按钮）。
 type StageHeaderSlot struct {
-	ShowClose bool
-	CloseTip  string
-	OnClose   func()
+	ShowClose    bool
+	CloseTip     string
+	CloseTipFunc func() string
+	OnClose      func()
 }
 
 // StagePaneTopRowReq 描述分屏窗格在窗口顶行（macOS）或卡片首行（Windows/Linux）的标题栏渲染上下文。
 type StagePaneTopRowReq struct {
-	PaneID    string
-	SessionID string
-	Focused   bool
-	Split     bool
-	Side      string
-	Width     float32
-	Height    float32
-	PadLeft   float32
-	PadRight  float32
-	CloseTip  string
-	OnClose   func()
-	OnFocus   func()
+	PaneID       string
+	SessionID    string
+	Focused      bool
+	Split        bool
+	Side         string
+	Width        float32
+	Height       float32
+	PadLeft      float32
+	PadRight     float32
+	CloseTip     string
+	CloseTipFunc func() string
+	OnClose      func()
+	OnFocus      func()
 }
 
 // StageTopRowContributor 由 StageLayoutContributor 可选实现，在 macOS 窗口顶行绘制双屏标题栏与 20px 居中竖线，

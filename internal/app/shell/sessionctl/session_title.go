@@ -118,7 +118,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return isMenuOpen()
 	}
-	actionsLabelFn := func() string { return readMsgs().SidebarSessionActions() }
+	actionsLabelFn := locales.SidebarSessionActions
 	kit.IconButton(kit.IconButtonSpec{
 		Key: btnKey, Icon: icons.MoreHorizontal,
 		LabelFunc: actionsLabelFn,

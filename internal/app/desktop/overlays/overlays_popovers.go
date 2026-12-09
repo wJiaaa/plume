@@ -51,7 +51,7 @@ func (a *view) buildNotifyMenu() {
 			Key: "notify-menu", Anchor: a.Overlays.NotifyBtnHandle,
 			Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
 			Width: kit.PopoverWidthPanel, MaxHeight: kit.PopoverMaxHeight,
-			Role: ui.RoleMenu, Label: locales.In(ui.Untrack(c.Locale)).RailNotifications(),
+			Role: ui.RoleMenu, Label: ui.Untrack(locales.RailNotifications),
 			OnClose: func() {
 				a.Overlays.NotifyMenuOpen = false
 				a.Overlays.NotifyClosedAt = c.Now()
@@ -67,15 +67,15 @@ func (a *view) buildNotifyMenu() {
 		spec.Body = func(_ ui.Element) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8, 6, 8), s.Align(s.Center)).Children(func() {
-					ui.Text(func() string { return locales.In(c.Locale()).RailNotifications() }).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(inkMutedCol))
+					ui.Text(locales.RailNotifications).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(inkMutedCol))
 					ui.Spacer()
 					ui.Show(func() bool { return len(keysMemo.Get()) > 0 }, func() {
-						ui.Text(func() string { return locales.In(c.Locale()).NotifyItemCount(len(keysMemo.Get())) }).Style(s.FontSize(11.5), s.TextColor(inkFaintCol))
+						ui.Text(func() string { return locales.NotifyItemCount(len(keysMemo.Get())) }).Style(s.FontSize(11.5), s.TextColor(inkFaintCol))
 					})
 				})
 				ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
 					ui.Box().Style(s.Width(s.Fill), s.Padding(16, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text(func() string { return locales.In(c.Locale()).NotifyEmpty() }).Style(s.FontSize(12.5), s.TextColor(inkFaintCol))
+						ui.Text(locales.NotifyEmpty).Style(s.FontSize(12.5), s.TextColor(inkFaintCol))
 					})
 				})
 				ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
@@ -157,13 +157,12 @@ func (a *view) buildQuotePreviewPopover() {
 			a.ClearAnchorPane()
 			return
 		}
-		c := ui.Current()
 		anchorRect := draft.QuoteChipRect(current.Id)
 		kit.Popover(kit.PopoverSpec{
 			Key: "quote-preview-popover", Anchor: current.Handle, AnchorRect: anchorRect,
 			Column: state.AnchorPaneHandle(a.App), Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
 			Width: kit.PopoverWidthPanel, MaxHeight: 360, Surface: kit.PopoverSurfacePanel,
-			Role: ui.RoleDialog, Label: locales.In(ui.Untrack(c.Locale)).QuotePopoverLabel(),
+			Role: ui.RoleDialog, Label: ui.Untrack(locales.QuotePopoverLabel),
 			OnClose: func() {
 				draft.QuotePreviewID = ""
 				draft.QuoteChips.AnchorRect = ui.Rect{}
@@ -180,7 +179,7 @@ func (a *view) buildQuotePreviewPopover() {
 							s.MaxLines(6),
 						).Selectable()
 					})
-					rmTip := func() string { return locales.In(c.Locale()).ChatRemoveQuote() }
+					rmTip := locales.ChatRemoveQuote
 					rm := ui.ButtonBase().Key("quote-preview-rm").Style(
 						s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 						s.Cursor(s.CursorPointer),

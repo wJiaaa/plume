@@ -82,7 +82,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		reduced: a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal)), pal: pal, readMsgs: readMsgs,
 		showAutoAccept: !tightened && effMode == agent.PermissionAsk, revTick: ui.NewSignal(uint64(0)),
 		fbSig: ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus), fbFocusedSig: ui.NewSignal(false),
-		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(ui.Untrack(readMsgs), pa.ExpiresAt),
+		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(pa.ExpiresAt),
 	}
 	if rev.ModelMenuOpen {
 		st.mp.Toggle()

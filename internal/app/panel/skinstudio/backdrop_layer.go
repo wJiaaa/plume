@@ -82,48 +82,83 @@ func (a *view) activeSkinBackground() (skinKey string, skinBG *background.SkinBa
 }
 
 // buildBackdropLayer 根据 scope（"outer" | "new_chat" | "in_chat"）挂载底层背景图与无偏色磨砂层。
-// 磨砂层（Grain）与背景图完全解耦；外圈只叠磨砂，对话/新对话按皮肤优先决策叠绘背景与磨砂。
+// 磨砂层（Grain）与背景图完全解耦；仅在图片/滤镜/磨砂配置变化时切换结构，主题 190ms 渐变期通过 RepaintOn 零重建重绘。
 func (a *view) buildBackdropLayer(scope string) {
 	pal := theme.Reader()
-	ui.Dynamic(func() {
+	peekDarkMix := func() float32 { return pal.Peek().DarkMix }
+	type backdropKey struct {
+		grain    bool
+		hasBG    bool
+		cacheKey string
+		fit      backdrop.Fit
+		strength float32
+		effect   backdrop.Effect
+		ready    bool
+	}
+	snapMemo := ui.NewMemo(func() backdropKey {
 		_ = a.Signals.Watch(kit.DomainTheme)
-		darkMix := pal.Get().DarkMix
 		grain := a.Prefs.GrainEnabled()
 		if scope == "outer" {
-			if !grain {
-				return
-			}
-			backdrop.BuildBackdropOverlay("plume-backdrop-outer", nil, nil, backdrop.LayerSpec{Grain: true}, darkMix)
-			return
+			return backdropKey{grain: grain}
 		}
-
 		bgScope := background.ScopeInChat
 		if scope == string(background.ScopeNewChat) {
 			bgScope = background.ScopeNewChat
 		}
-
 		skinKey, skinBG := a.activeSkinBackground()
 		eff, hasBG := background.ResolveEffective(a.DataDir, skinKey, skinBG, a.resolveGlobalBackgroundConfig(), bgScope)
 		if !hasBG {
-			if grain {
-				backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, nil, nil, backdrop.LayerSpec{Grain: true}, darkMix)
-			}
-			return
+			return backdropKey{grain: grain}
 		}
-
 		rt := a.host.ensureBackdropRuntime()
 		engineEff := backdrop.Effect(eff.Effect)
 		src, bmp, _, _, ok := rt.cache.Lookup(eff.CacheKey, engineEff)
 		if !ok {
 			src, bmp = a.loadBackdropResource(rt, eff, engineEff)
 		}
-		backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, src, bmp, backdrop.LayerSpec{
-			Key:      eff.CacheKey,
-			Fit:      backdrop.Fit(eff.Fit),
-			Strength: float32(eff.Strength),
-			Effect:   engineEff,
-			Grain:    grain,
-		}, darkMix)
+		return backdropKey{
+			grain:    grain,
+			hasBG:    true,
+			cacheKey: eff.CacheKey,
+			fit:      backdrop.Fit(eff.Fit),
+			strength: float32(eff.Strength),
+			effect:   engineEff,
+			ready:    src != nil || bmp != nil,
+		}
+	})
+
+	ui.DynamicOn(snapMemo.Get, func(k backdropKey) {
+		if scope == "outer" {
+			if !k.grain {
+				return
+			}
+			layer := backdrop.BuildBackdropOverlay("plume-backdrop-outer", nil, nil, backdrop.LayerSpec{Grain: true}, peekDarkMix)
+			theme.RepaintOn(layer, pal)
+			return
+		}
+		if !k.hasBG {
+			if k.grain {
+				layer := backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, nil, nil, backdrop.LayerSpec{Grain: true}, peekDarkMix)
+				theme.RepaintOn(layer, pal)
+			}
+			return
+		}
+		var (
+			src ui.ImageSource
+			bmp *ui.Bitmap
+		)
+		if k.ready {
+			rt := a.host.ensureBackdropRuntime()
+			src, bmp, _, _, _ = rt.cache.Lookup(k.cacheKey, k.effect)
+		}
+		layer := backdrop.BuildBackdropOverlay("plume-backdrop-"+scope, src, bmp, backdrop.LayerSpec{
+			Key:      k.cacheKey,
+			Fit:      k.fit,
+			Strength: k.strength,
+			Effect:   k.effect,
+			Grain:    k.grain,
+		}, peekDarkMix)
+		theme.RepaintOn(layer, pal)
 	})
 }
 

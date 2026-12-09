@@ -34,7 +34,6 @@ type mediaControlSpec struct {
 }
 
 func (a *view) buildVideoPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
-	c := ui.Current()
 	vp := st.VideoPlayer
 	if vp == nil {
 		a.buildMediaFallbackPane(tab, st, icons.Film)
@@ -53,7 +52,7 @@ func (a *view) buildVideoPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 					s.Align(s.Center), s.Justify(s.Center),
 				).IgnoreInput(true).Children(func() {
-					ui.Text(func() string { return locales.In(c.Locale()).PreviewVideoLoading() }).Style(s.FontSize(12.5), s.TextColor(s.RGB(210, 210, 214)))
+					ui.Text(locales.PreviewVideoLoading).Style(s.FontSize(12.5), s.TextColor(s.RGB(210, 210, 214)))
 				})
 			})
 		})
@@ -150,7 +149,7 @@ func (a *view) buildAudioPreviewPane(tab *state.PanelTab, st *state.PreviewPanel
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 			ui.Text(func() string {
-				return fmt.Sprintf("%s · %s", locales.In(c.Locale()).PreviewAudioTitle(), kit.FormatByteSize(st.SizeBytes))
+				return fmt.Sprintf("%s · %s", locales.PreviewAudioTitle(), kit.FormatByteSize(st.SizeBytes))
 			}).Style(
 				s.FontSize(12), s.FontFeatures("tnum"),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
@@ -246,11 +245,10 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 		}),
 	).Children(func() {
 		mediaToggleBtn(key+"-play", func() string {
-			m := locales.In(cur.Locale())
 			if playingMemo.Get() {
-				return m.PreviewMediaPause()
+				return locales.PreviewMediaPause()
 			}
-			return m.PreviewMediaPlay()
+			return locales.PreviewMediaPlay()
 		}, func() *ui.SVG {
 			if playingMemo.Get() {
 				return icons.Pause
@@ -266,7 +264,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 			ui.DynamicOn(durSecMemo.Get, func(maxSec float64) {
 				form.Slider(form.SliderSpec{
 					Key:   key + "-seek",
-					Label: locales.In(cur.Locale()).MediaSeekSliderLabel(),
+					Label: locales.MediaSeekSliderLabel(),
 					Value: seekSig,
 					Min:   0,
 					Max:   maxSec,
@@ -284,11 +282,10 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 		)
 
 		mediaToggleBtn(key+"-mute", func() string {
-			m := locales.In(cur.Locale())
 			if mutedMemo.Get() {
-				return m.PreviewMediaUnmute()
+				return locales.PreviewMediaUnmute()
 			}
-			return m.PreviewMediaMute()
+			return locales.PreviewMediaMute()
 		}, func() *ui.SVG {
 			if mutedMemo.Get() {
 				return icons.VolumeX
@@ -296,7 +293,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 			return icons.Volume2
 		}, ms.onMute)
 
-		speedTipFn := func() string { return locales.In(cur.Locale()).PreviewMediaSpeed() }
+		speedTipFn := locales.PreviewMediaSpeed
 		rateBtn := ui.ButtonBase().Key(key+"-rate").Style(
 			s.Height(24), s.Padding(0, 6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 			theme.StyleOf(pal, func(cp theme.Palette) s.Attr {
@@ -324,7 +321,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 			ms.onRate(next)
 		})
 
-		loopLabelFn := func() string { return locales.In(cur.Locale()).PreviewMediaLoop() }
+		loopLabelFn := locales.PreviewMediaLoop
 		kit.IconButton(kit.IconButtonSpec{
 			Key:         key + "-loop",
 			Icon:        icons.Repeat,
@@ -340,15 +337,16 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 }
 
 func (a *view) buildMediaFallbackPane(tab *state.PanelTab, st *state.PreviewPanelState, ic *ui.SVG) {
-	m := locales.In(ui.Current().Locale())
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
-		Key: fmt.Sprintf("prev-media-fb-%d", tab.Id), Icon: ic, Title: filepath.Base(st.Path), Subtitle: m.PreviewMediaUnsupported(),
-		Actions: func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tab.Id), st.Path, false, nil) },
+	ui.DynamicOn(ui.Current().Locale, func(loc string) {
+		kit.PanelPlaceholder(kit.PlaceholderSpec{
+			Key: fmt.Sprintf("prev-media-fb-%d", tab.Id), Icon: ic, Title: filepath.Base(st.Path), Subtitle: locales.In(loc).PreviewMediaUnsupported(),
+			Actions: func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tab.Id), st.Path, false, nil) },
+		})
 	})
 }
 
 func (a *view) buildPDFPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	a.ensurePDFWebView(st)
 	if st.PdfWebView != nil && !st.PdfWebView.IsDestroyed() {
 		ui.WebView(st.PdfWebView).Key(fmt.Sprintf("prev-pdf-wv-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
@@ -367,11 +365,11 @@ func (a *view) buildPDFPreviewPane(tab *state.PanelTab, st *state.PreviewPanelSt
 				).Children(func() {
 					ui.Image(st.Bitmap).Fit(ui.Contain).Style(s.MaxWidth(s.Percent(100)))
 				})
-				ui.Text(func() string { return locales.In(c.Locale()).PreviewPdfFirstPageNote() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
+				ui.Text(locales.PreviewPdfFirstPageNote).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
 			} else {
 				ui.Icon(icons.FileText).Style(s.Width(32), s.Height(32), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
 				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.Ink })))
-				ui.Text(func() string { return locales.In(c.Locale()).PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes)) }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
+				ui.Text(func() string { return locales.PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes)) }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
 			}
 			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-pdf-%d", tab.Id), st.Path, false, nil)
 		})

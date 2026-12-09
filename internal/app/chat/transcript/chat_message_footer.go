@@ -159,21 +159,21 @@ func (a *view) buildTranscriptTailLiveFor(view *state.SessionView, cp *pane.Chat
 					if tk.hint == "check-key" || tk.hint == "check-model" {
 						tipFn := func() string {
 							if tk.hint == "check-model" {
-								return readMsgs().ChatOpenSettingsCheckModel()
+								return locales.ChatOpenSettingsCheckModel()
 							}
-							return readMsgs().ChatOpenSettingsCheckKey()
+							return locales.ChatOpenSettingsCheckKey()
 						}
-						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", tk.msgID)), icons.Settings, func() string { return readMsgs().ChatGoToSettings() }, tipFn, func() {
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", tk.msgID)), icons.Settings, locales.ChatGoToSettings, tipFn, func() {
 							a.Settings.SettingsSection, a.Settings.SettingsOpen = state.SecModels, true
 							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 							a.focusMainIfPopout(cp)
 						})
 					}
 					if continueAction != nil {
-						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", tk.msgID)), icons.Play, func() string { return readMsgs().ChatContinue() }, func() string { return readMsgs().ChatContinueTooltip() }, continueAction)
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", tk.msgID)), icons.Play, locales.ChatContinue, locales.ChatContinueTooltip, continueAction)
 					}
 					if retryAction != nil {
-						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-retry-%d", tk.msgID)), icons.RotateCcw, func() string { return readMsgs().RetryConfirmButton() }, func() string { return readMsgs().ChatRegenerateTooltip() }, retryAction)
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-retry-%d", tk.msgID)), icons.RotateCcw, locales.RetryConfirmButton, locales.ChatRegenerateTooltip, retryAction)
 					}
 				})
 			})
@@ -282,38 +282,60 @@ func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.Chat
 				return [2]bool{readLastUser != nil && readLastUser(), readRunning != nil && readRunning()}
 			}, func(st [2]bool) {
 				isLastUser, sessionRunning := st[0], st[1]
-				msgs := ui.Untrack(readMsgs)
-				undoTip, editTip := msgs.ChatRevertEditLabel(), msgs.ChatEditResendLabel()
-				if sessionRunning {
-					undoTip, editTip = msgs.ChatRevertDisabledRunning(), msgs.ChatEditDisabledRunning()
-				} else if !isLastUser {
-					editTip = msgs.ChatEditDisabledNotLast()
+				undoTipFn := func() string {
+					if sessionRunning {
+						return locales.ChatRevertDisabledRunning()
+					}
+					return locales.ChatRevertEditLabel()
 				}
-				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), icons.Undo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, func() {
-					a.SetConfirmTarget(paneID(cp), sid)
-					if sid != "" && a.host.RequestRevertMessageFor != nil {
-						a.host.RequestRevertMessageFor(sid, m, isLastUser)
-					} else if a.host.RequestRevertMessage != nil {
-						a.host.RequestRevertMessage(m, isLastUser)
+				editTipFn := func() string {
+					if sessionRunning {
+						return locales.ChatEditDisabledRunning()
 					}
+					if !isLastUser {
+						return locales.ChatEditDisabledNotLast()
+					}
+					return locales.ChatEditResendLabel()
+				}
+				kit.IconButton(kit.IconButtonSpec{
+					Key: paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), Icon: icons.Undo,
+					LabelFunc: locales.ChatRevertEditLabel, TooltipFunc: undoTipFn,
+					Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn, Disabled: sessionRunning,
+					OnClick: func() {
+						a.SetConfirmTarget(paneID(cp), sid)
+						if sid != "" && a.host.RequestRevertMessageFor != nil {
+							a.host.RequestRevertMessageFor(sid, m, isLastUser)
+						} else if a.host.RequestRevertMessage != nil {
+							a.host.RequestRevertMessage(m, isLastUser)
+						}
+					},
 				})
-				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), icons.Pencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, func() {
-					if sid != "" && a.host.BeginInlineEditFor != nil {
-						a.host.BeginInlineEditFor(sid, m)
-					} else if a.host.BeginInlineEdit != nil {
-						a.host.BeginInlineEdit(m)
-					}
-					a.Signals.Notify(kit.DomainChat)
+				kit.IconButton(kit.IconButtonSpec{
+					Key: paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), Icon: icons.Pencil,
+					LabelFunc: locales.ChatEditResendLabel, TooltipFunc: editTipFn,
+					Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn, Disabled: sessionRunning || !isLastUser,
+					OnClick: func() {
+						if sid != "" && a.host.BeginInlineEditFor != nil {
+							a.host.BeginInlineEditFor(sid, m)
+						} else if a.host.BeginInlineEdit != nil {
+							a.host.BeginInlineEdit(m)
+						}
+						a.Signals.Notify(kit.DomainChat)
+					},
 				})
 			})
 			if cp == nil || !cp.IsChild() {
-				msgs := ui.Untrack(readMsgs)
-				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, func() {
-					if sid != "" && a.host.ForkAtMessageFor != nil {
-						a.host.ForkAtMessageFor(sid, m)
-					} else if a.host.ForkAtMessage != nil {
-						a.host.ForkAtMessage(m)
-					}
+				kit.IconButton(kit.IconButtonSpec{
+					Key: paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), Icon: icons.Split,
+					LabelFunc: locales.ChatForkHere, TooltipFunc: locales.ChatForkHere,
+					Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn, Rotate90: true,
+					OnClick: func() {
+						if sid != "" && a.host.ForkAtMessageFor != nil {
+							a.host.ForkAtMessageFor(sid, m)
+						} else if a.host.ForkAtMessage != nil {
+							a.host.ForkAtMessage(m)
+						}
+					},
 				})
 			}
 		}
@@ -371,10 +393,14 @@ func (a *view) buildReplyActionsFor(view *state.SessionView, cp *pane.ChatPane, 
 		}
 		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.ExtBundle != nil && a.RT.ExtBundle.Hooks != nil &&
 			a.RT.ExtBundle.Hooks.Records() != nil && len(a.RT.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
-			msgs := ui.Untrack(readMsgs)
-			kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, func() {
-				a.host.OpenHookRunsModal(hookSID)
-				a.focusMainIfPopout(cp)
+			kit.IconButton(kit.IconButtonSpec{
+				Key: paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), Icon: icons.Webhook,
+				LabelFunc: locales.SettingsNavHooks, TooltipFunc: locales.SettingsNavHooks,
+				Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn,
+				OnClick: func() {
+					a.host.OpenHookRunsModal(hookSID)
+					a.focusMainIfPopout(cp)
+				},
 			})
 		}
 		if a.RT != nil && a.RT.Plugins != nil {
@@ -388,12 +414,12 @@ func (a *view) copyMiniButtonWithTipFor(view *state.SessionView, cp *pane.ChatPa
 	c := ui.Current()
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	if tipFn == nil {
-		tipFn = func() string { return readMsgs().ChatCopyMessageTooltip() }
+		tipFn = locales.ChatCopyMessageTooltip
 	}
 	btn, _ := kit.CopyIconButton(kit.CopyButtonSpec{
 		Key: paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)), Label: ui.Untrack(readMsgs).CommonCopy(), Tooltip: ui.Untrack(tipFn),
 		TextFunc: func() string { return a.formatMessageForCopy(view, cp, m) },
 		Copied:   copiedSig, Size: 30, IconSize: 15, Radius: theme.Peek().RBtn,
 	})
-	btn.Label(func() string { return readMsgs().CommonCopy() }).Tooltip(tipFn)
+	btn.Label(locales.CommonCopy).Tooltip(tipFn)
 }

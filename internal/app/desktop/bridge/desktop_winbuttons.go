@@ -111,7 +111,6 @@ func (a *view) buildWindowsCaptionButtonsContentLive(
 	h float32, keyPrefix string, dimmedFn func() bool,
 	onMin, onMax, onClose func(),
 ) {
-	c := ui.Current()
 	r := theme.Reader()
 	heightAttr := s.Height(s.Fill)
 	if h > 0 {
@@ -128,17 +127,17 @@ func (a *view) buildWindowsCaptionButtonsContentLive(
 			}),
 		).
 		Children(func() {
-			a.winCaptionBtn(keyPrefix+"-btn-min", func() string { return locales.In(c.Locale()).WindowMinimizeLabel() }, icons.Minus, false, false, r, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-min", locales.WindowMinimizeLabel, icons.Minus, false, false, r, func() {
 				if onMin != nil {
 					onMin()
 				}
 			})
-			a.winCaptionBtn(keyPrefix+"-btn-max", func() string { return locales.In(c.Locale()).WindowMaximizeLabel() }, icons.Maximize2, false, true, r, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-max", locales.WindowMaximizeLabel, icons.Maximize2, false, true, r, func() {
 				if onMax != nil {
 					onMax()
 				}
 			})
-			a.winCaptionBtn(keyPrefix+"-btn-close", func() string { return locales.In(c.Locale()).WindowCloseLabel() }, icons.Close, true, false, r, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-close", locales.WindowCloseLabel, icons.Close, true, false, r, func() {
 				if onClose != nil {
 					onClose()
 				}

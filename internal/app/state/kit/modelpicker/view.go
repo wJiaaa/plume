@@ -317,7 +317,7 @@ func buildPopoverCard(
 		ui.Show(func() bool {
 			return len(layoutMemo.Get().layout.items) == 0
 		}, func() {
-			kit.PopoverMenuEmpty(locales.In(c.Locale()).ModelMenuEmpty())
+			kit.PopoverMenuEmpty(locales.ModelMenuEmpty())
 		}, func() {
 			ui.Box().Key(popKey+"-vspacer-top").Style(
 				s.Width(s.Fill),

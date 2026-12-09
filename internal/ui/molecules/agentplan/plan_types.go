@@ -211,8 +211,61 @@ type Options struct {
 	ScrollState  *ui.ScrollState  // 外部受控滚动态；nil 时内部新建
 	Snapshot     func() Snapshot  // 响应式快照读取器
 	Labels       Labels
+	LabelsFunc   func() Labels // 可选响应式本地化文案源（非空时优先于 Labels，语言切换原地刷新零重建）
 	Hooks        Hooks
 	Callbacks    Callbacks
 	DraftMode    bool // 兼容标记：StatusIdle 且 DraftMode=true 时按草案态处理
 	CompactWidth float32
+}
+
+// labelSource 统一静态 Labels（零 StaticEffects）与响应式 LabelsFunc（语言切换原地更新）两套文案读取路径。
+type labelSource struct {
+	static  Labels
+	dynamic func() Labels
+}
+
+func newLabelSource(opts Options) labelSource {
+	if opts.LabelsFunc != nil {
+		fn := opts.LabelsFunc
+		return labelSource{dynamic: func() Labels { return fn().withDefaults() }}
+	}
+	return labelSource{static: opts.Labels.withDefaults()}
+}
+
+func (ls labelSource) read() Labels {
+	if ls.dynamic != nil {
+		return ls.dynamic()
+	}
+	return ls.static
+}
+
+func (ls labelSource) text(pick func(Labels) string) ui.Element {
+	if ls.dynamic != nil {
+		return ui.Text(func() string { return pick(ls.dynamic()) })
+	}
+	return ui.Text(pick(ls.static))
+}
+
+func (ls labelSource) setLabel(el ui.Element, pick func(Labels) string) ui.Element {
+	if ls.dynamic != nil {
+		return el.Label(func() string { return pick(ls.dynamic()) })
+	}
+	return el.Label(pick(ls.static))
+}
+
+func (ls labelSource) setTooltip(el ui.Element, pick func(Labels) string) ui.Element {
+	if ls.dynamic != nil {
+		return el.Tooltip(func() string { return pick(ls.dynamic()) })
+	}
+	if tip := pick(ls.static); tip != "" {
+		return el.Tooltip(tip)
+	}
+	return el
+}
+
+func (ls labelSource) setPlaceholder(el *ui.TextInputElement, pick func(Labels) string) *ui.TextInputElement {
+	if ls.dynamic != nil {
+		return el.Placeholder(func() string { return pick(ls.dynamic()) })
+	}
+	return el.Placeholder(pick(ls.static))
 }

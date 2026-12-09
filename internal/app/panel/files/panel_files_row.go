@@ -32,7 +32,7 @@ type fileListItem struct {
 	Text   string
 }
 
-func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64], m locales.Messages) {
+func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState, panelRev *ui.Signal[uint64]) {
 	c := ui.Current()
 	pal := theme.Reader()
 	rowEls := map[string]ui.Element{}
@@ -121,7 +121,6 @@ func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState
 }
 
 func (a *view) buildFileTreeInlineRenameRow(st *state.FilesPanelState, r fileListItem) {
-	c := ui.Current()
 	draftSig := ui.NewSignal(st.RenameDraft)
 	st.RenameFocusPending = false
 	ui.Row().Key("ftree-rename-"+r.Path).Style(
@@ -131,7 +130,7 @@ func (a *view) buildFileTreeInlineRenameRow(st *state.FilesPanelState, r fileLis
 			InputKey:  "ftree-rename-in",
 			Value:     draftSig,
 			Ref:       &st.RenameInput,
-			Label:     locales.In(c.Locale()).FilesRenameLabel(),
+			Label:     locales.FilesRenameLabel(),
 			Height:    24,
 			FontSize:  12.5,
 			AutoFocus: true,
@@ -295,12 +294,11 @@ func (a *view) buildFileTreeNodeRow(
 				})
 			}
 			ui.Show(hoveredSig, func() {
-				curM := locales.In(c.Locale())
-				kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, curM.SettingsModelsCopyPath(), func() {
+				kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, locales.SettingsModelsCopyPath(), func() {
 					c.WriteClipboard(nodePath)
-					a.PushToast(ui.Toast{Title: locales.In(c.Locale()).SettingsModelsCopiedPathToast(), Type: "success"})
+					a.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
 				})
-				kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, curM.SettingsRevealInFinder(), func() {
+				kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, locales.SettingsRevealInFinder(), func() {
 					mygo.Shell.ShowItemInFolder(nodePath)
 				})
 			})

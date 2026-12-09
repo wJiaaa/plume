@@ -71,8 +71,8 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 				b.WriteString(it.ID + "=" + it.Title + ",")
 			}
 			return b.String()
-		}, func(_ string) {
-			m := locales.In(c.Locale())
+		}, func(key string) {
+			m := locales.In(strings.SplitN(key, ":", 2)[0]) // 键以语言开头，body 用键里的语言
 			catalog := a.buildShortcutCatalog(m)
 			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
 
@@ -319,6 +319,7 @@ func (a *view) buildNavPillAction(r ui.Reader[theme.Palette], key, text, label s
 }
 
 func (a *view) buildSidebarShortcutContextMenu() {
+	c := ui.Current()
 	var lastMenu *state.SidebarShortcutMenuState
 	kit.PopoverHostKeyed(func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -327,8 +328,8 @@ func (a *view) buildSidebarShortcutContextMenu() {
 			return ""
 		}
 		lastMenu = menu
-		return menu.ItemID + "@" + string(menu.Slot)
-	}, kit.PopoverHostOptions{}, func(string) {
+		return menu.ItemID + "@" + string(menu.Slot) + "@" + c.Locale()
+	}, kit.PopoverHostOptions{}, func(activeKey string) {
 		menu := lastMenu
 		if menu == nil {
 			return
@@ -338,7 +339,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 		isTopSlot := menu.Slot == state.SidebarNavSlotTopBar
-		m := locales.In(ui.Current().Locale())
+		m := locales.In(activeKey[strings.LastIndex(activeKey, "@")+1:])
 		var targetItem *sidebarShortcutItem
 		if menu.ItemID != "" {
 			for _, it := range a.buildShortcutCatalog(m) {

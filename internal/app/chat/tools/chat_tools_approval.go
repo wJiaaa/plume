@@ -114,18 +114,18 @@ func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingAp
 	return head, max(0, count-1)
 }
 
-func approvalKindLabelFor(m locales.Messages, toolName string) string {
+func approvalKindLabelFn(toolName string) func() string {
 	switch toolName {
 	case "bash":
-		return m.ApprovalKindCommand()
+		return locales.ApprovalKindCommand
 	case "write":
-		return m.ApprovalKindWrite()
+		return locales.ApprovalKindWrite
 	case "edit":
-		return m.ApprovalKindEdit()
+		return locales.ApprovalKindEdit
 	case "read", "ls", "glob", "grep":
-		return m.ApprovalKindRead()
+		return locales.ApprovalKindRead
 	default:
-		return ""
+		return nil
 	}
 }
 
@@ -184,40 +184,49 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	}
 	anim.FloatCardPresence(paneScopedKey(cp, "approval-presence"), targetMemo, func(k approvalBannerKey) bool { return k.mode != 0 },
 		readRed, instantExit, func(exiting bool) { cp.SetApprovalExiting(exiting) }, func(key approvalBannerKey) {
-			c := ui.Current()
-			m, sid, isActive := locales.In(ui.Untrack(c.Locale)), paneSessionID(a.App, cp), a.IsActivePane(cp)
+			sid, isActive := paneSessionID(a.App, cp), a.IsActivePane(cp)
 			current, other := collectPaneApprovals(a.App, cp, sid, isActive)
 			if key.mode == 1 && other != nil {
-				jumpSID, title := approvalJumpTarget(a.App, other.Req.SessionID), ""
-				if a.host.SessionTitleByID != nil {
-					title = a.host.SessionTitleByID(jumpSID)
-				}
+				jumpSID := approvalJumpTarget(a.App, other.Req.SessionID)
 				ui.Row().Key(paneScopedKey(cp, "approval-other-banner")).Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.BorderWidth(1), s.Align(s.Center),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.Line))
 					})).Children(func() {
 					ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(palAccent(pal)), s.NoShrink(true))
-					ui.Text(func() string { return locales.In(c.Locale()).ApprovalOtherSessionBanner(title, other.Req.Title) }).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-					kit.SmallPillButton(paneScopedKey(cp, "approval-jump"), m.ApprovalJumpButton(), false, func() {
-						if a.host.OpenSession != nil {
-							a.host.OpenSession(jumpSID)
+					ui.Text(func() string {
+						// 会话标题缺省回落为本地化占位文案，须在绑定内取，避免构建体读语言触发整窗重建。
+						title := ""
+						if a.host.SessionTitleByID != nil {
+							title = a.host.SessionTitleByID(jumpSID)
 						}
+						return locales.ApprovalOtherSessionBanner(title, other.Req.Title)
+					}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key:       paneScopedKey(cp, "approval-jump"),
+						LabelFunc: locales.ApprovalJumpButton,
+						Tone:      kit.ActionToneCard,
+						Size:      kit.ActionSizeXS,
+						OnClick: func() {
+							if a.host.OpenSession != nil {
+								a.host.OpenSession(jumpSID)
+							}
+						},
 					})
 				})
 				return
 			}
 			if len(current) > 0 {
-				a.renderApprovalHeadCard(cp, current[0], key.srcLabel, extraMemo.Get, sid, m, pal)
+				a.renderApprovalHeadCard(cp, current[0], key.srcLabel, extraMemo.Get, sid, pal)
 			}
 		},
 	)
 }
 
-func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, sid string, m locales.Messages, pal ui.Reader[theme.Palette]) {
+func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
 	if a.tryBuildPluginRequestCard(cp, pa, srcLabel, readExtra, true) {
 		return
 	}
-	c, reduced := ui.Current(), a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
+	reduced := a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
 		if srcLabel == "" {
 			a.buildAskUserCardFor(cp, pa, readExtra)
@@ -234,11 +243,11 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 		return
 	}
 	req, collapsedPtr := pa.Req, paneCollapsedApprovalPtr(a.App, cp)
-	collapsedSig, kindLabel, expiryReader := ui.NewSignal(*collapsedPtr == req.ID), approvalKindLabelFor(m, req.ToolName), approvalExpirySignal(m, pa.ExpiresAt)
+	collapsedSig, kindLabelFn, expiryReader := ui.NewSignal(*collapsedPtr == req.ID), approvalKindLabelFn(req.ToolName), approvalExpirySignal(pa.ExpiresAt)
 	openReader := func() bool { return !collapsedSig.Get() }
 	metaStyle := s.Of(s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 	card := ui.Column().Key(paneScopedKey(cp, "approval-card-"+req.ID))
-	styleComposerFloatCard(card, func() string { return locales.In(c.Locale()).ApprovalDialogLabel(req.Title) })
+	styleComposerFloatCard(card, func() string { return locales.ApprovalDialogLabel(req.Title) })
 	anim.TrackCardCollapseExpandFloor(collapsedSig, card, reduced, cp.SetApprovalExpandFloor)
 	card.Children(func() {
 		hdrHovered := ui.NewSignal(false)
@@ -249,11 +258,10 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			}
 			return s.Padding(10, 14, 4, 16)
 		})).Label(func() string {
-			curM := locales.In(c.Locale())
 			if collapsedSig.Get() {
-				return curM.ApprovalExpandCard()
+				return locales.ApprovalExpandCard()
 			}
-			return curM.ApprovalCollapseCard()
+			return locales.ApprovalCollapseCard()
 		}).Tooltip(req.Title).Expanded(openReader).OnHover(hdrHovered.Set)
 
 		hdr.Children(func() {
@@ -267,8 +275,8 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 				if srcLabel != "" {
 					buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+req.ID), srcLabel)
 				}
-				if kindLabel != "" {
-					ui.Text(kindLabel).Style(metaStyle)
+				if kindLabelFn != nil {
+					ui.Text(kindLabelFn).Style(metaStyle)
 				}
 				ui.Show(func() bool { return expiryReader.Get() != "" }, func() { ui.Text(expiryReader.Get).Style(metaStyle) })
 				ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() { ui.Text(func() string { return fmt.Sprintf("+%d", readExtra()) }).Style(metaStyle) })
@@ -285,11 +293,11 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			collapsedSig.Set(next)
 			a.Signals.Notify(kit.DomainOverlays)
 		})
-		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "approval-collapse-"+req.ID), openReader, a.ReduceMotion(), pal.Peek().Float, func() { a.buildApprovalCardBody(cp, pa, sid, m, pal) })
+		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "approval-collapse-"+req.ID), openReader, a.ReduceMotion(), pal.Peek().Float, func() { a.buildApprovalCardBody(cp, pa, sid, pal) })
 	})
 }
 
-func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApproval, sid string, m locales.Messages, pal ui.Reader[theme.Palette]) {
+func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApproval, sid string, pal ui.Reader[theme.Palette]) {
 	req, reqID, mutedCol := pa.Req, pa.Req.ID, palMuted(pal)
 	anim.NativeScroll(paneScopedKey(cp, "approval-body-scroll-"+req.ID), nil, anim.NativeScrollOptions{MaxHeight: 220, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 16, 6, 16), s.Gap(6)).Children(func() {
@@ -341,21 +349,22 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 		}
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 16, 10, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
-		a.approvalButton(paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, nil, m.ApprovalDeny(), "", kit.ActionToneSoft, pa.Answering, func() { decide(agent.DecisionDeny) })
+		a.approvalButton(paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, nil, locales.ApprovalDeny, nil, kit.ActionToneSoft, pa.Answering, func() { decide(agent.DecisionDeny) })
 		ui.Spacer()
 		if req.AllowAlways {
-			alwaysTip := m.ApprovalAllowAlwaysTooltip()
+			alwaysTipFn := locales.ApprovalAllowAlwaysTooltip
 			if req.Subject != "" {
-				alwaysTip = m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)
+				subject := req.Subject
+				alwaysTipFn = func() string { return locales.ApprovalAllowAlwaysSubjectTooltip(subject) }
 			}
 			ui.Show(func() bool {
 				_, _ = a.Signals.Watch(kit.DomainPlugins), a.Signals.Watch(kit.DomainChat)
 				return !a.IsStewardActiveNow()
 			}, func() {
-				a.approvalButton(paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, nil, m.ApprovalAllowAlways(), alwaysTip, kit.ActionToneOutline, pa.Answering, func() { decide(agent.DecisionAlwaysAllow) })
+				a.approvalButton(paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, nil, locales.ApprovalAllowAlways, alwaysTipFn, kit.ActionToneOutline, pa.Answering, func() { decide(agent.DecisionAlwaysAllow) })
 			})
 		}
-		a.approvalButton(paneScopedKey(cp, "approve-once-"+reqID), icons.Check, nil, m.ApprovalAllowOnce(), "", kit.ActionTonePrimary, pa.Answering, func() { decide(agent.DecisionAllowOnce) })
+		a.approvalButton(paneScopedKey(cp, "approve-once-"+reqID), icons.Check, nil, locales.ApprovalAllowOnce, nil, kit.ActionTonePrimary, pa.Answering, func() { decide(agent.DecisionAllowOnce) })
 	})
 }
 
@@ -388,8 +397,8 @@ func approvalLeadingBadge(req agent.ApprovalRequest) *icons.BrandBadge {
 	}
 	return nil
 }
-func (a *view) approvalButton(key string, icon, trailing *ui.SVG, label, tip string, tone kit.ActionButtonTone, disabled bool, onClick func()) {
-	kit.ActionButton(kit.ActionButtonSpec{Key: key, Label: label, Tooltip: tip, Icon: icon, TrailingIcon: trailing, IconSize: 12.5, Tone: tone, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: disabled, OnClick: onClick})
+func (a *view) approvalButton(key string, icon, trailing *ui.SVG, label, tip func() string, tone kit.ActionButtonTone, disabled bool, onClick func()) {
+	kit.ActionButton(kit.ActionButtonSpec{Key: key, LabelFunc: label, TooltipFunc: tip, Icon: icon, TrailingIcon: trailing, IconSize: 12.5, Tone: tone, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: disabled, OnClick: onClick})
 }
 
 func isSubagentDispatchTool(name string) bool {

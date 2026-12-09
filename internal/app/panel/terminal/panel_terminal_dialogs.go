@@ -20,9 +20,7 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 	if tab == nil || tab.Term == nil {
 		return
 	}
-	c := ui.Current()
 	pal := theme.Reader()
-	m := locales.In(c.Locale())
 	querySig := ui.NewSignal(tab.SearchQuery)
 	tab.SearchFocusPending = false
 
@@ -47,12 +45,14 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
+		// 同一条消息只说一次再两处原样传入，MyGo 才能把这次语言读取认领为绑定。
+		searchLabel := locales.PanelTerminalSearchPlaceholder()
 		box, _ := form.TextField(form.TextFieldSpec{
 			InputKey:    fmt.Sprintf("term-search-inp-%d", tab.Id),
 			Value:       querySig,
 			Ref:         &tab.SearchHandle,
-			Label:       m.PanelTerminalSearchPlaceholder(),
-			Placeholder: m.PanelTerminalSearchPlaceholder(),
+			Label:       searchLabel,
+			Placeholder: searchLabel,
 			Height:      26,
 			FontSize:    12.5,
 			AutoFocus:   true,
@@ -99,13 +99,12 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 		})
 
 		kit.IconButton(kit.IconButtonSpec{
-			Key:      fmt.Sprintf("term-search-prev-%d", tab.Id),
-			Icon:     icons.ChevronUp,
-			Label:    m.PanelTerminalSearchPrev(),
-			Tooltip:  m.PanelTerminalSearchPrev(),
-			Size:     24,
-			IconSize: 13,
-			Radius:   pal.Peek().RSM,
+			Key:       fmt.Sprintf("term-search-prev-%d", tab.Id),
+			Icon:      icons.ChevronUp,
+			LabelFunc: locales.PanelTerminalSearchPrev,
+			Size:      24,
+			IconSize:  13,
+			Radius:    pal.Peek().RSM,
 			OnClick: func() {
 				if tab.Term != nil {
 					tab.Term.SearchPrevious()
@@ -113,13 +112,12 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 			},
 		})
 		kit.IconButton(kit.IconButtonSpec{
-			Key:      fmt.Sprintf("term-search-next-%d", tab.Id),
-			Icon:     icons.ChevronDown,
-			Label:    m.PanelTerminalSearchNext(),
-			Tooltip:  m.PanelTerminalSearchNext(),
-			Size:     24,
-			IconSize: 13,
-			Radius:   pal.Peek().RSM,
+			Key:       fmt.Sprintf("term-search-next-%d", tab.Id),
+			Icon:      icons.ChevronDown,
+			LabelFunc: locales.PanelTerminalSearchNext,
+			Size:      24,
+			IconSize:  13,
+			Radius:    pal.Peek().RSM,
 			OnClick: func() {
 				if tab.Term != nil {
 					tab.Term.SearchNext()
@@ -127,14 +125,13 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 			},
 		})
 		kit.IconButton(kit.IconButtonSpec{
-			Key:      fmt.Sprintf("term-search-close-%d", tab.Id),
-			Icon:     icons.Close,
-			Label:    m.PanelTerminalSearchClose(),
-			Tooltip:  m.PanelTerminalSearchClose(),
-			Size:     24,
-			IconSize: 13,
-			Radius:   pal.Peek().RSM,
-			OnClick:  func() { a.closeTerminalSearch(tab) },
+			Key:       fmt.Sprintf("term-search-close-%d", tab.Id),
+			Icon:      icons.Close,
+			LabelFunc: locales.PanelTerminalSearchClose,
+			Size:      24,
+			IconSize:  13,
+			Radius:    pal.Peek().RSM,
+			OnClick:   func() { a.closeTerminalSearch(tab) },
 		})
 	})
 }
@@ -151,39 +148,42 @@ func (a *view) buildTerminalCloseConfirmDialog() {
 		if st == nil {
 			return
 		}
-		m := locales.In(c.Locale())
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
-			BackdropKey:  "term-close-backdrop",
-			DialogKey:    "term-close-dialog",
-			Width:        400,
-			EstHeight:    172,
-			Title:        m.PanelTerminalCloseConfirmTitle(),
-			Detail:       m.PanelTerminalCloseConfirmDetail(st.Title),
-			CancelKey:    "term-close-cancel",
-			ConfirmKey:   "term-close-ok",
-			ConfirmLabel: m.PanelTerminalCloseConfirmButton(),
-			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel: func() {
-				a.Overlays.TerminalCloseConfirm = nil
-				a.Signals.Notify(kit.DomainOverlays)
-			},
-			OnConfirm: func() {
-				target := a.Overlays.TerminalCloseConfirm
-				a.Overlays.TerminalCloseConfirm = nil
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
-				if target == nil {
-					return
-				}
-				if target.Popout != nil {
-					if a.host.ClosePanelWindow != nil {
-						a.host.ClosePanelWindow(target.Popout, true)
+		// ConfirmDialog 的标题/说明/按钮文案在浮层 body 内才使用、只收 string，语言作为 DynamicOn 键传入。
+		ui.DynamicOn(c.Locale, func(locale string) {
+			m := locales.In(locale)
+			kit.ConfirmDialog(kit.ConfirmDialogSpec{
+				BackdropKey:  "term-close-backdrop",
+				DialogKey:    "term-close-dialog",
+				Width:        400,
+				EstHeight:    172,
+				Title:        m.PanelTerminalCloseConfirmTitle(),
+				Detail:       m.PanelTerminalCloseConfirmDetail(st.Title),
+				CancelKey:    "term-close-cancel",
+				ConfirmKey:   "term-close-ok",
+				ConfirmLabel: m.PanelTerminalCloseConfirmButton(),
+				ConfirmTone:  kit.DialogToneDanger,
+				OnCancel: func() {
+					a.Overlays.TerminalCloseConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+				OnConfirm: func() {
+					target := a.Overlays.TerminalCloseConfirm
+					a.Overlays.TerminalCloseConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+					if target == nil {
+						return
 					}
-				} else if target.TabID != 0 {
-					if a.host.ForceClosePanelTab != nil {
-						a.host.ForceClosePanelTab(target.TabID)
+					if target.Popout != nil {
+						if a.host.ClosePanelWindow != nil {
+							a.host.ClosePanelWindow(target.Popout, true)
+						}
+					} else if target.TabID != 0 {
+						if a.host.ForceClosePanelTab != nil {
+							a.host.ForceClosePanelTab(target.TabID)
+						}
 					}
-				}
-			},
+				},
+			})
 		})
 	})
 }
@@ -233,7 +233,6 @@ func (a *view) commitTerminalRename() {
 }
 
 func (a *view) buildTerminalRenameDialog() {
-	c := ui.Current()
 	pal := theme.Reader()
 	overlayRev := a.Signals.Signal(kit.DomainOverlays)
 
@@ -245,7 +244,6 @@ func (a *view) buildTerminalRenameDialog() {
 		if st == nil {
 			return
 		}
-		m := locales.In(c.Locale())
 		draftSig := ui.NewSignal(st.Draft)
 		st.FocusPending = false
 
@@ -257,15 +255,13 @@ func (a *view) buildTerminalRenameDialog() {
 		kit.ModalDialog(kit.ModalDialogSpec{
 			BackdropKey: "term-ren-backdrop",
 			DialogKey:   "term-ren-dialog",
-			Label:       m.TerminalRenameTitle(),
+			LabelFunc:   locales.TerminalRenameTitle,
 			Width:       380,
 			EstHeight:   164,
 			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
-					ui.Text(func() string {
-						return locales.In(c.Locale()).TerminalRenameTitle()
-					}).Style(
+					ui.Text(locales.TerminalRenameTitle).Style(
 						s.FontSize(14), s.FontWeight(theme.WeightMedium),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
@@ -274,8 +270,8 @@ func (a *view) buildTerminalRenameDialog() {
 						InputKey:    "term-ren-input",
 						Value:       draftSig,
 						Ref:         &st.InputHandle,
-						Label:       m.TerminalRenameTitle(),
-						Placeholder: m.TerminalRenamePlaceholder(),
+						Label:       locales.TerminalRenameTitle(),
+						Placeholder: locales.TerminalRenamePlaceholder(),
 						Height:      32,
 						FontSize:    13,
 						AutoFocus:   true,
@@ -295,8 +291,8 @@ func (a *view) buildTerminalRenameDialog() {
 					})
 					box.Style(s.Width(s.Fill))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-						kit.DialogActionButton("term-ren-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, closeDialog)
-						kit.DialogActionButton("term-ren-save", m.ProjectEditSave(), kit.DialogTonePrimary, false, a.commitTerminalRename)
+						kit.DialogActionButton("term-ren-cancel", locales.CommonCancel(), kit.DialogToneSecondary, false, closeDialog)
+						kit.DialogActionButton("term-ren-save", locales.ProjectEditSave(), kit.DialogTonePrimary, false, a.commitTerminalRename)
 					})
 				})
 			},

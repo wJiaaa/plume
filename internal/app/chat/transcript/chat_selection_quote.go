@@ -223,7 +223,7 @@ func (a *view) buildSelectionQuoteHostCore(view *state.SessionView, cp *pane.Cha
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
 					}),
-				), kit.PopoverMotion(mk.placement)).KeepFocus().Role(ui.RoleMenu).Label(func() string { return readMsgs().ChatQuoteSelectionLabel() })
+				), kit.PopoverMotion(mk.placement)).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
 				card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
 				card.OverlayShortcut(0, ui.KeyEscape, dismiss)
 				card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
@@ -232,7 +232,7 @@ func (a *view) buildSelectionQuoteHostCore(view *state.SessionView, cp *pane.Cha
 					}
 				})
 				card.Children(func() {
-					a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, func() string { return readMsgs().ChatQuoteToComposer() }, "", pal, func() {
+					a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", pal, func() {
 						g := geomMemo.Peek()
 						a.addQuoteForPane(cp, g.quote, g.from)
 						dismiss()

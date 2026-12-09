@@ -250,3 +250,51 @@ func TestSynthesizePlanReportAndLatestUnifiedPlanMerge(t *testing.T) {
 		t.Fatalf("融合后应保留结构化完成报告: %+v", merged.Report)
 	}
 }
+
+func TestLatestUnifiedPlanIgnoresOlderTodoAndHandoff(t *testing.T) {
+	oldTodoDet, _ := json.Marshal(TodoDetails{
+		PlanID: "plan-old",
+		Phase:  PhaseDone,
+		Todos:  []TodoItem{{ID: "step-1", Content: "旧任务", Status: TodoCompleted}},
+		Report: &PlanReport{Summary: "旧任务完成报告", CompletedCount: 1},
+	})
+	newPlanDet, _ := json.Marshal(PlanDetails{
+		PlanID: "plan-new",
+		Title:  "新批准计划",
+		Goal:   "新批准计划",
+		Status: "approved",
+		Phase:  PhaseRunning,
+		Steps:  []PlanStep{{ID: "step-1", Title: "执行新步骤", State: TodoPending}},
+	})
+	handoffPlanDet, _ := json.Marshal(PlanDetails{
+		PlanID:  "plan-handoff",
+		Title:   "交接计划",
+		Goal:    "交接计划",
+		Status:  "approved",
+		Handoff: true,
+		Steps:   []PlanStep{{ID: "step-1", Title: "新会话执行", State: TodoPending}},
+	})
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "todo_write", Details: oldTodoDet}}},
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", Details: newPlanDet}}},
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", Details: handoffPlanDet}}},
+	}
+	got := LatestUnifiedPlan(msgs)
+	if got == nil || got.PlanID != "plan-new" || got.Phase != PhaseRunning || got.Report != nil {
+		t.Fatalf("新批准计划不应被更早历史 todo_write 覆写或受 handoff 污染: %+v", got)
+	}
+}
+
+func TestParseMarkdownPlanStepsCodeFenceAndSymbolFilter(t *testing.T) {
+	md := "## Goal\n测试代码围栏与符号过滤\n\n## Steps\n\n### 1. 实现核心 (`custom-id-1`)\n调用 `ui.NewMemo` 与 `plan.Steps` 读取 `internal/app/view.go` 及 `config.json`（版本 `v1.0`）。\n```go\n## 围栏内假标题\n1. 围栏内假步骤\n```\n"
+	goal, steps := ParseMarkdownPlanSteps(md)
+	if goal != "测试代码围栏与符号过滤" {
+		t.Fatalf("goal=%q", goal)
+	}
+	if len(steps) != 1 || steps[0].ID != "custom-id-1" {
+		t.Fatalf("代码围栏内标题/列表不应拆成假步骤且应保留自定义 step ID: %+v", steps)
+	}
+	if len(steps[0].Files) != 2 || steps[0].Files[0] != "internal/app/view.go" || steps[0].Files[1] != "config.json" {
+		t.Fatalf("应过滤 ui.NewMemo/plan.Steps/v1.0 等非文件代码符号，实际 files=%v", steps[0].Files)
+	}
+}

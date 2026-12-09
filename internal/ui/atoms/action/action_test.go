@@ -304,3 +304,62 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 		assertCleanReactive(t, tt)
 	}
 }
+
+func TestActionReactiveLabelAndTooltipFuncs(t *testing.T) {
+	lang := ui.NewSignal("zh")
+	runs := 0
+	tt := ui.NewTester(func() {
+		runs++
+		ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
+			Button(ButtonSpec{
+				Key: "btn-dyn-tip",
+				LabelFunc: func() string {
+					if lang.Get() == "en" {
+						return "Allow"
+					}
+					return "允许"
+				},
+				TooltipFunc: func() string {
+					if lang.Get() == "en" {
+						return "Always allow"
+					}
+					return "始终允许"
+				},
+				Tone: ToneOutline,
+			})
+			CopyPillButton(CopyPillSpec{
+				Key: "pill-dyn-lbl",
+				LabelFunc: func() string {
+					if lang.Get() == "en" {
+						return "Copy output"
+					}
+					return "复制输出"
+				},
+				CopyTextFunc: func() string {
+					if lang.Get() == "en" {
+						return "Copy"
+					}
+					return "复制"
+				},
+				Text: "hello",
+			})
+		})
+	}, 420, 120)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "复制输出"); !ok {
+		t.Fatalf("初始 CopyPillButton 无障碍标签未生效")
+	}
+	before := runs
+	lang.Set("en")
+	tt.Frame()
+	if runs != before {
+		t.Fatalf("响应式标签切换不应重建视图：%d -> %d", before, runs)
+	}
+	if !tt.HasText("Allow") || !tt.HasText("Copy") {
+		t.Fatalf("切换后按钮文字未原地更新：%q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Copy output"); !ok {
+		t.Fatalf("切换后 CopyPillButton 无障碍标签未原地更新")
+	}
+	assertCleanReactive(t, tt)
+}

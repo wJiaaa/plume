@@ -266,3 +266,24 @@ func TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestDetectParagraphIMEComposeWithSelectionAndStalePostGuard(t *testing.T) {
+	st := &State{}
+	val := "hello long selected text"
+	st.SetMarkdown(val, &val)
+	doc := st.EnsureDoc()
+	// 选中 "long selected text" 后启动 IME 输入短预编辑 "ni"：展示串短于原段，仍应精准检出 preedit="ni"。
+	doc.SetSelection(6, len(val))
+	preedit, start, end, inPara := detectParagraphIMECompose(doc, 0, "hello ni")
+	if !inPara || preedit != "ni" || start != 6 || end != 8 {
+		t.Fatalf("带选区起拼应检出 preedit=\"ni\" [6,8)，got inPara=%v preedit=%q [%d,%d)", inPara, preedit, start, end)
+	}
+
+	// 验证 imeGen 单调守卫：同步 InputCompose 更新后，旧 gen 不得倒退覆盖新预编辑态。
+	st.setIMEPreedit("")
+	oldGen := st.imeGen
+	st.setIMEPreedit("zhong")
+	if st.imeGen == oldGen || !st.Composing() || st.PreeditText() != "zhong" {
+		t.Fatalf("setIMEPreedit 应递增 imeGen 并置位组合态: gen=%d composing=%v preedit=%q", st.imeGen, st.Composing(), st.PreeditText())
+	}
+}

@@ -141,16 +141,25 @@ func newSuggestedRevealer(titleMemo *ui.Memo[string], active bool, readReduced f
 // 非编辑态点标题即同步选中并原地进入编辑；编辑态支持 Enter 保存不失焦、Esc 撤销、空行 Backspace 删步移焦与 Alt+↑/↓ 调序。
 func buildDraftTitleArea(
 	rowKey, stepID string, pal ui.Reader[theme.Palette], titleMemo *ui.Memo[string],
-	revealer suggestedRevealer, ctrl *draftController, compactFn func() bool, labels Labels,
+	revealer suggestedRevealer, ctrl *draftController, compactFn func() bool, labels labelSource,
 ) {
 	isEditingMemo := ui.NewMemo(func() bool {
 		return ctrl != nil && ctrl.editingID.Get() == stepID
+	})
+	firstEditWatch := true
+	ui.Watch(isEditingMemo.Get, func(editing, _ bool) {
+		if firstEditWatch {
+			firstEditWatch = false
+			return
+		}
+		if editing {
+			revealer.finishNow()
+		}
 	})
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Show(isEditingMemo, func() {
-		revealer.finishNow()
 		initVal := ui.Untrack(titleMemo.Get)
 		draftSig := ui.NewSignal(initVal)
 		committedTitle, canceled := initVal, false
@@ -194,7 +203,7 @@ func buildDraftTitleArea(
 			})),
 		)
 		inputWrap.Children(func() {
-			inp := ui.TextInputBase(draftSig).Placeholder(labels.AddStepPlaceholder).OnTextKey(func(k ui.TextKey) bool {
+			inp := labels.setPlaceholder(ui.TextInputBase(draftSig), func(l Labels) string { return l.AddStepPlaceholder }).OnTextKey(func(k ui.TextKey) bool {
 				switch {
 				case k.Key == ui.KeyEnter && k.Mods == 0:
 					if trimmed := strings.TrimSpace(k.Text()); trimmed != "" {
@@ -231,7 +240,7 @@ func buildDraftTitleArea(
 					return false
 				}
 			})
-			inp.Key(rowKey+"-edit-in").Label(labels.StepTitleLabel).AutoFocus().Style(
+			labels.setLabel(inp.Key(rowKey+"-edit-in"), func(l Labels) string { return l.StepTitleLabel }).AutoFocus().Style(
 				s.Width(s.Fill), s.FontSize(theme.FontControl), s.TextColor(inkCol), s.PlaceholderColor(faintCol),
 			).OnFocus(func(focused bool) {
 				if focused {
@@ -284,7 +293,7 @@ func buildDraftTitleArea(
 // buildDraftAddStepSection 构建 Draft 态列表尾部常驻 "+ Add step" 入口与 260ms 临界阻尼弹簧滑入输入框。
 func buildDraftAddStepSection(
 	cardKey string, pal ui.Reader[theme.Palette], isDraftMemo *ui.Memo[bool],
-	ctrl *draftController, readReduced func() bool, labels Labels, cb Callbacks,
+	ctrl *draftController, readReduced func() bool, labels labelSource, cb Callbacks,
 ) {
 	if ctrl == nil {
 		return
@@ -297,7 +306,7 @@ func buildDraftAddStepSection(
 		ui.Column().Key(cardKey+"-add-step-wrap").Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
 			// 默认常驻 "+ Add step" 按钮（严格左对齐与步骤图标列同轴）。
 			ui.Show(func() bool { return !ctrl.addingStep.Get() }, func() {
-				addBtn := ui.ButtonBase().Key(cardKey+"-add-step-btn").Style(
+				addBtn := labels.setLabel(ui.ButtonBase().Key(cardKey+"-add-step-btn").Style(
 					s.Width(s.Fill), s.Height(30), s.Padding(0, 6),
 					s.Align(s.Center), s.Justify(s.Start), s.Gap(10), s.Cursor(s.CursorPointer),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -308,12 +317,12 @@ func buildDraftAddStepSection(
 							theme.HoverAttr(cur.Animating),
 						)
 					}),
-				).Label(labels.AddStep)
+				), func(l Labels) string { return l.AddStep })
 				addBtn.Children(func() {
 					ui.Box().Style(s.Width(planGlyphSize), s.Height(planGlyphSize), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
 						ui.Icon(icons.Plus).Style(s.Width(13), s.Height(13), s.Shrink(0))
 					})
-					ui.Text(labels.AddStep).Style(
+					labels.text(func(l Labels) string { return l.AddStep }).Style(
 						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 					)
 				})
@@ -353,7 +362,7 @@ func buildDraftAddStepSection(
 					})),
 				).Children(func() {
 					ui.Icon(icons.Plus).Style(s.Width(13), s.Height(13), s.TextColor(faintCol), s.Shrink(0))
-					inp := ui.TextInputBase(ctrl.addDraft).Placeholder(labels.AddStepPlaceholder).OnTextKey(func(k ui.TextKey) bool {
+					inp := labels.setPlaceholder(ui.TextInputBase(ctrl.addDraft), func(l Labels) string { return l.AddStepPlaceholder }).OnTextKey(func(k ui.TextKey) bool {
 						switch {
 						case k.Key == ui.KeyEnter && k.Mods == 0:
 							txt := k.Text()
@@ -373,7 +382,7 @@ func buildDraftAddStepSection(
 						s.TextColor(inkCol), s.PlaceholderColor(faintCol),
 					)
 
-					cancelBtn := ui.ButtonBase().Key(cardKey+"-add-cancel").Style(
+					cancelBtn := labels.setLabel(ui.ButtonBase().Key(cardKey+"-add-cancel").Style(
 						s.Width(22), s.Height(22), s.Shrink(0),
 						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -384,7 +393,7 @@ func buildDraftAddStepSection(
 								theme.HoverAttr(cur.Animating),
 							)
 						}),
-					).Label(labels.CancelAddStep)
+					), func(l Labels) string { return l.CancelAddStep })
 					cancelBtn.Children(func() {
 						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.Shrink(0))
 					})

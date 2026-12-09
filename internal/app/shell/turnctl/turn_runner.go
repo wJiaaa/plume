@@ -333,6 +333,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 			}
 			applyPersistedChatWorkspaceOnUI(a, sessionID, persistedChatCWD)
 			t.FinishReply(view, curReply, res, err)
+			turnhost.RecoverReviewingOnTurnEnd(a, sessionID)
 			setproviders.HandleTurnProviderFailure(a, modelSnap.ProviderID, err)
 			t.Sessions.ReloadSessions()
 		})

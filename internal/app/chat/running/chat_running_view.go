@@ -83,11 +83,11 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		if reqKind, customWait := chattools.ActiveHumanRequestWaitingForSession(a.App, sid); reqKind != "" {
 			waitText := customWait
 			if waitText == "" {
-				waitText = msgs.ChatWaitingApproval()
+				waitText = locales.ChatWaitingApproval()
 				if reqKind == statewf.RequestKindQuestion {
-					waitText = msgs.ChatWaitingAnswer()
+					waitText = locales.ChatWaitingAnswer()
 				} else if reqKind == statewf.RequestKindPlan {
-					waitText = msgs.ChatWaitingPlan()
+					waitText = locales.ChatWaitingPlan()
 				}
 			}
 			return runningViewSnap{mode: 0, turnKey: turnKey, waitText: waitText}

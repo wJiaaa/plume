@@ -283,7 +283,8 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 }
 
 func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, hostManagedMotion bool) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
+	// 核心审批判定会顺带按应用语言组装风险说明，但结果与语言无关：Untrack 求值，避免构建体内读语言触发整窗重建。
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || ui.Untrack(func() bool { return isProtectedRequestCard(a.App, pa) }) {
 		return false
 	}
 	req := a.baseRequestCardReq(cp, pa)
@@ -331,48 +332,41 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 }
 
 // formatSubagentToolLabel 格式化子任务与协作会话工具（stop_subagent / yield / spawn_session / hand_off_to_session / dismiss_task / archive_session）标签。
-func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCallLabel, bool) {
+func formatSubagentToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool) (ToolCallLabel, bool) {
 	if tc == nil {
 		return ToolCallLabel{}, false
 	}
 	raw := tc.EffectiveInput()
 	switch tc.Name {
 	case "spawn_session":
-		return ToolCallLabel{Verb: pickBiLabel(zh, "建议新会话", "Suggesting a chat"), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		return ToolCallLabel{Verb: m.ToolVerbSpawnSession(), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
 	case "hand_off_to_session":
-		return ToolCallLabel{Verb: pickBiLabel(zh, "移交给新会话", "Handed off to a new chat"), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		return ToolCallLabel{Verb: m.ToolVerbHandOffSession(), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
 	case "dismiss_task":
-		return ToolCallLabel{Verb: pickBiLabel(zh, "撤回建议", "Withdrew a suggestion")}, true
+		return ToolCallLabel{Verb: m.ToolVerbDismissTask()}, true
 	case "archive_session":
-		return ToolCallLabel{Verb: pickBiLabel(zh, "归档会话", "Archived the chat")}, true
+		return ToolCallLabel{Verb: m.ToolVerbArchiveSession()}, true
 	case "stop_subagent":
+		verb := m.ToolVerbStopSubagent()
+		if running {
+			verb = m.ToolVerbStoppingSubagent()
+		}
 		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "description"))
 		if subj == "" {
 			if ag := strings.TrimSpace(ExtractToolJSONString(tc.Details, "agent")); ag != "" {
 				subj = "@" + ag
 			}
 		}
-		verb := pickBiLabel(zh,
-			pickBiLabel(running, "正在停止子任务", "停止子任务"),
-			pickBiLabel(running, "Stopping a subtask", "Stopped a subtask"),
-		)
 		return ToolCallLabel{Verb: verb, Subject: subj}, true
 	case "yield":
-		verb := pickBiLabel(zh,
-			pickBiLabel(running, "正在提交结果", "提交结果"),
-			pickBiLabel(running, "Submitting result", "Submitted result"),
-		)
+		verb := m.ToolVerbYield()
+		if running {
+			verb = m.ToolVerbYielding()
+		}
 		return ToolCallLabel{Verb: verb}, true
 	default:
 		return ToolCallLabel{}, false
 	}
-}
-
-func pickBiLabel(zh bool, zhText, enText string) string {
-	if zh {
-		return zhText
-	}
-	return enText
 }
 
 type askCardDraft struct {

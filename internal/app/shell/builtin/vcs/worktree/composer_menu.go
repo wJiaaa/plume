@@ -185,20 +185,19 @@ func buildWorktreeStatusHeader(r ui.Reader[theme.Palette], c *ui.Context, branch
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
 		)
 		ui.Text(func() string {
-			m := locales.In(c.Locale())
-			facts := []string{m.WtStatusCutFrom(base)}
+			facts := []string{locales.WtStatusCutFrom(base)}
 			if detached {
-				facts = append(facts, m.WtStatusTakenBack())
+				facts = append(facts, locales.WtStatusTakenBack())
 			}
 			if snap.Probe.UnmergedCount > 0 {
-				facts = append(facts, m.WtStatusAhead(snap.Probe.UnmergedCount))
+				facts = append(facts, locales.WtStatusAhead(snap.Probe.UnmergedCount))
 			}
 			if snap.Probe.BehindCount > 0 {
-				facts = append(facts, m.WtStatusBehind(snap.Probe.BehindCount))
+				facts = append(facts, locales.WtStatusBehind(snap.Probe.BehindCount))
 			}
 			// 同步冲突期间修改的文件即冲突文件，由下方冲突区块点名列出，此处不重复计数。
 			if !detached && !conflicted && len(snap.Probe.Uncommitted) > 0 {
-				facts = append(facts, m.WtStatusUncommitted(len(snap.Probe.Uncommitted)))
+				facts = append(facts, locales.WtStatusUncommitted(len(snap.Probe.Uncommitted)))
 			}
 			return strings.Join(facts, " · ")
 		}).Style(
@@ -215,7 +214,7 @@ func (p *Plugin) buildWorktreeConflictSection(
 	curM := wtLocNow(c)
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 12, 2, 12), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
-		ui.Text(func() string { return locales.In(c.Locale()).WtMenuConflicts(baseLabel) }).Style(
+		ui.Text(func() string { return locales.WtMenuConflicts(baseLabel) }).Style(
 			s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
 		)
 	})
@@ -282,17 +281,17 @@ func (p *Plugin) describeMergeOutcome(ctx context.Context, sessionID, base strin
 	m := locales.In(i18n.Locale())
 	if err == nil {
 		if res.AlreadyUpToDate {
-			return &composerMenuNote{tone: "ok", text: m.WtWhyNothing()}
+			return &composerMenuNote{tone: "ok", text: locales.WtWhyNothing()}
 		}
 		commits := max(res.Commits, 1)
 		archived := p.isSessionArchivedAsync(ctx, sessionID)
-		return &composerMenuNote{tone: "ok", text: m.WtNoteMerged(commits, base), archive: !archived}
+		return &composerMenuNote{tone: "ok", text: locales.WtNoteMerged(commits, base), archive: !archived}
 	}
 	if errors.Is(err, wt.ErrWorktreeDirty) {
-		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(max(res.UncommittedCount, 1))}
+		return &composerMenuNote{tone: "warn", text: locales.WtWhyUncommitted(max(res.UncommittedCount, 1))}
 	}
 	if errors.Is(err, wt.ErrMergeConflict) && len(res.ConflictFiles) > 0 {
-		return &composerMenuNote{tone: "warn", text: m.WtNoteMergeConflict(formatNamedFiles(res.ConflictFiles, m), base)}
+		return &composerMenuNote{tone: "warn", text: locales.WtNoteMergeConflict(formatNamedFiles(res.ConflictFiles, m), base)}
 	}
 	return &composerMenuNote{tone: "warn", text: describeWorktreeRefusal(m, err, base, res.ElsewherePath)}
 }
@@ -304,12 +303,12 @@ func describeSyncOutcome(base string, res wt.SyncResult, err error) *composerMen
 			return nil
 		}
 		if res.AlreadyUpToDate {
-			return &composerMenuNote{tone: "ok", text: m.WtWhyUpToDate()}
+			return &composerMenuNote{tone: "ok", text: locales.WtWhyUpToDate()}
 		}
-		return &composerMenuNote{tone: "ok", text: m.WtNoteSynced(max(res.Commits, 1), base)}
+		return &composerMenuNote{tone: "ok", text: locales.WtNoteSynced(max(res.Commits, 1), base)}
 	}
 	if errors.Is(err, wt.ErrWorktreeDirty) {
-		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(max(res.UncommittedCount, 1))}
+		return &composerMenuNote{tone: "warn", text: locales.WtWhyUncommitted(max(res.UncommittedCount, 1))}
 	}
 	return &composerMenuNote{tone: "warn", text: describeWorktreeRefusal(m, err, base, "")}
 }

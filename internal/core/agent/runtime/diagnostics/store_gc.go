@@ -20,6 +20,8 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 		return nil
 	}
 	s.Flush()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dbClosed || s.db == nil {
@@ -35,7 +37,7 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 	if s.parts != nil {
 		s.parts.deleteSession(sessionID)
 	}
-	s.verCount.Add(1)
+	s.bumpSessionVersion(sessionID)
 	return nil
 }
 
@@ -45,6 +47,8 @@ func (s *Store) DeleteSession(sessionID string) error {
 		return nil
 	}
 	s.Flush()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dbClosed || s.db == nil {
@@ -60,7 +64,7 @@ func (s *Store) DeleteSession(sessionID string) error {
 	if s.parts != nil {
 		s.parts.deleteSession(sessionID)
 	}
-	s.verCount.Add(1)
+	s.bumpSessionVersion(sessionID)
 	return nil
 }
 
@@ -70,6 +74,8 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 		return nil
 	}
 	s.Flush()
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dbClosed || s.db == nil {
@@ -81,12 +87,14 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 		return err
 	}
 	var stmts []sqlite.Statement
+	var removedSessions []string
 	for _, r := range rows.Values {
 		if len(r) == 0 {
 			continue
 		}
 		sid := asString(r[0])
 		if sid != "" && !liveSessionIDs[sid] {
+			removedSessions = append(removedSessions, sid)
 			stmts = append(stmts,
 				sqlite.Statement{SQL: `DELETE FROM observations WHERE session = ?`, Args: []any{sid}},
 				sqlite.Statement{SQL: `DELETE FROM parts WHERE session = ?`, Args: []any{sid}},
@@ -103,6 +111,9 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 		s.parts.keepOnlySessions(liveSessionIDs)
 	}
 	s.verCount.Add(1)
+	for _, sid := range removedSessions {
+		s.sessionVerCounter(sid).Add(1)
+	}
 	return nil
 }
 
@@ -112,12 +123,12 @@ func (s *Store) CountParts(sessionID string) int {
 		return 0
 	}
 	s.Flush()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dbClosed || s.db == nil {
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	if s.dbClosed || s.rdb == nil {
 		return 0
 	}
-	rows, err := s.db.Query(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
+	rows, err := s.rdb.Query(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
 	if err != nil || len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
 		return 0
 	}

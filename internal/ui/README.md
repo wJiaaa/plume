@@ -6,7 +6,7 @@
 
 ## 一、四级原子目录铁律（严格单向递增，CI 强制）
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 **24** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 400 行）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **24** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 650 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
@@ -66,4 +66,4 @@ Tier 3 · engines   : thinking (0) | backdrop (0) | annotate (-> action, form, i
 4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics` / `anim.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌多行 `TextAreaBase` 统一加 `ProtectInnerScroll` 防止外层抢跑与滚透。
 5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`theme.LivePopoverShadow` / `kit.ApplyPopoverShadow`）与模态弹窗（`theme.LiveDialogShadow` / `kit.ApplyDialogShadow`）。
 6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
-7. **新增组件准入清单**：放对四级目录、单文件 ≤ 400 行、单包 ≤ 12 文件、附独立无头单测，跑通 `make check && make race` 后合入。
+7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 12 文件、附独立无头单测，跑通 `make check && make race` 后合入。

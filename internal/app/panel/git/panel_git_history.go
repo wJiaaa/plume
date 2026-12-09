@@ -174,7 +174,7 @@ func (a *view) buildGitHistoryView(tab *state.PanelTab, st *state.GitPanelState)
 }
 
 func (a *view) buildGitCommitRow(tabID int, st *state.GitPanelState, row gitutil.GraphRow, graphW float32, canSplitFn func() bool, now time.Time, m locales.Messages) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.Signals.Signal(kit.DomainPanel)
 	commit := row.Commit
 	expandedMemo := ui.NewMemo(func() bool { _ = panelRev.Get(); return st.ExpandedCommit == commit.SHA })
 	ui.Column().Key(fmt.Sprintf("git-cm-wrap-%d-%s", tabID, commit.SHA)).Style(s.Width(s.Fill)).Children(func() {
@@ -243,11 +243,11 @@ func (a *view) buildGitCommitRow(tabID int, st *state.GitPanelState, row gitutil
 						switch {
 						case cfk.loading:
 							ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								ui.Text(func() string { return locales.In(c.Locale()).CommonLoading() }).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+								ui.Text(locales.CommonLoading).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 							})
 						case cfk.count == 0:
 							ui.Box().Style(s.Width(s.Fill), s.Padding(16, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								ui.Text(func() string { return locales.In(c.Locale()).GitHistoryNoFiles() }).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+								ui.Text(locales.GitHistoryNoFiles).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 							})
 						default:
 							for _, f := range st.CommitFiles {

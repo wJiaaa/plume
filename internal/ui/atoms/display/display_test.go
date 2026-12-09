@@ -66,6 +66,50 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
+func TestDisplayReactiveBadgeAndDividerTextFunc(t *testing.T) {
+	lang := ui.NewSignal("zh")
+	runs := 0
+	tester := ui.NewTester(func() {
+		runs++
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			Badge(BadgeSpec{
+				Key: "b-dyn",
+				TextFunc: func() string {
+					if lang.Get() == "en" {
+						return "Passed"
+					}
+					return "已通过"
+				},
+				Tone: BadgeSuccess,
+				Dot:  true,
+			})
+			DividerRow(DividerRowSpec{
+				Key: "d-dyn",
+				TextFunc: func() string {
+					if lang.Get() == "en" {
+						return "Compacted"
+					}
+					return "已压缩"
+				},
+			})
+		})
+	}, 420, 200)
+	tester.Frame()
+	if !tester.HasText("已通过") || !tester.HasText("已压缩") {
+		t.Fatalf("初始中文文案缺失：%q", tester.Texts())
+	}
+	before := runs
+	lang.Set("en")
+	tester.Frame()
+	if runs != before {
+		t.Fatalf("响应式文案切换不应重建视图：%d -> %d", before, runs)
+	}
+	if !tester.HasText("Passed") || !tester.HasText("Compacted") {
+		t.Fatalf("切换后文案未原地更新：%q", tester.Texts())
+	}
+	assertCleanReactive(t, tester)
+}
+
 func TestCollapsibleBlockSmoothHeightInterruptAndInertOnClose(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	open := ui.NewSignal(false)

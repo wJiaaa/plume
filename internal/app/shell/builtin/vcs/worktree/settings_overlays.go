@@ -60,7 +60,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 						ui.Text(wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle)).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(ink))
 					})
 					ui.Text(func() string {
-						return locales.In(c.Locale()).WtSettingsDeleteConfirmDetail(item.Record.Root, item.Record.Branch)
+						return locales.WtSettingsDeleteConfirmDetail(item.Record.Root, item.Record.Branch)
 					}).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkMuted))
 					isDirty := item.Probe.Dirty || item.Probe.Conflicted || len(item.Probe.Uncommitted) > 0
 					if isDirty {
@@ -69,7 +69,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 							cnt = len(item.Probe.ConflictFiles)
 						}
 						ui.Text(func() string {
-							if strings.HasPrefix(strings.ToLower(locales.In(c.Locale()).CommonCancel()), "cancel") {
+							if strings.HasPrefix(strings.ToLower(locales.CommonCancel()), "cancel") {
 								return fmt.Sprintf("%d uncommitted changes or conflicts found; safe delete will refuse until committed or cleaned.", cnt)
 							}
 							return fmt.Sprintf("存在 %d 处未提交改动或冲突，安全删除会拒绝执行；请先提交或清理后再删。", cnt)
@@ -77,7 +77,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 					}
 					if !isDirty && item.Probe.UnmergedCount > 0 {
 						ui.Text(func() string {
-							if strings.HasPrefix(strings.ToLower(locales.In(c.Locale()).CommonCancel()), "cancel") {
+							if strings.HasPrefix(strings.ToLower(locales.CommonCancel()), "cancel") {
 								return fmt.Sprintf("Branch %s has %d unmerged commits; only the worktree directory will be removed and the branch will be kept.", item.Record.Branch, item.Probe.UnmergedCount)
 							}
 							return fmt.Sprintf("分支 %s 还有 %d 个未合并提交；本次仅移除工作树目录，分支将保留。", item.Record.Branch, item.Probe.UnmergedCount)

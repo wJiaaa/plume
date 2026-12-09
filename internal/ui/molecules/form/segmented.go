@@ -14,11 +14,13 @@ import (
 
 // SegmentedOption 描述分段选择器中的单个选项（支持纯文字、图标+文字或纯图标紧凑模式）。
 type SegmentedOption struct {
-	Label    string
-	Tooltip  string
-	Icon     *ui.SVG
-	IconSize float32
-	IconOnly bool
+	Label       string
+	LabelFunc   func() string // 可选响应式选项文案，非空时优先于 Label 原地更新
+	Tooltip     string
+	TooltipFunc func() string // 可选响应式提示文案，非空时优先于 Tooltip/Label
+	Icon        *ui.SVG
+	IconSize    float32
+	IconOnly    bool
 }
 
 // Segmented 渲染无外描边、2px 同心内衬的纯文字分段选择器（compact=true 为 24px 紧凑档，false 为 30px 常规档）。
@@ -107,15 +109,31 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 						theme.HoverAttr(cur.Animating),
 					)
 				}),
-			).Label(opt.Label)
-			if tip := opt.Tooltip; tip != "" {
+			)
+			if opt.LabelFunc != nil {
+				seg.Label(opt.LabelFunc)
+			} else {
+				seg.Label(opt.Label)
+			}
+			if opt.TooltipFunc != nil {
+				seg.Tooltip(opt.TooltipFunc)
+			} else if tip := opt.Tooltip; tip != "" {
 				seg.Tooltip(tip)
+			} else if opt.IconOnly && opt.LabelFunc != nil {
+				seg.Tooltip(opt.LabelFunc)
 			} else if opt.IconOnly && opt.Label != "" {
 				seg.Tooltip(opt.Label)
 			}
 			icSize := opt.IconSize
 			if icSize <= 0 {
 				icSize = defaultIconSize
+			}
+			renderLabel := func() {
+				if opt.LabelFunc != nil {
+					ui.Text(opt.LabelFunc).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+					return
+				}
+				ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			}
 			seg.Children(func() {
 				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, idx)
@@ -125,10 +143,10 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 				case opt.Icon != nil:
 					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 						action.AnimatedIconGroup(icoKey, opt.Icon, icSize, s.Color{})
-						ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+						renderLabel()
 					})
 				default:
-					ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+					renderLabel()
 				}
 			})
 			segs[idx] = seg

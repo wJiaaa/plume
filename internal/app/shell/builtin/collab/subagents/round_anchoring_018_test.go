@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/tokens/theme"
@@ -206,4 +207,56 @@ func TestIssue018AgentStatusRoundAnchoringAndIndependentElapsed(t *testing.T) {
 	if snap2.Elapsed != "15s" {
 		t.Fatalf("第 3 轮新胶囊耗时应从本轮独立计时为 15s（绝不跨轮混算成 4h！），实际=%q", snap2.Elapsed)
 	}
+}
+
+func TestIssue018MultiRoundAutoOpenRespectsManualCloseAndEmptyFilterReturnsNil(t *testing.T) {
+	h := newUITestHarness(t)
+	sid := "sess-018-multi-round-manual-close"
+	h.app.CurrentID = sid
+	now := time.Now().UnixMilli()
+	_ = h.plugin.Registry().Store().SaveTask(domain.TaskRecord{
+		ID: "t-done-r0", ParentID: sid, SessionID: "c-r0", Agent: "explore",
+		Description: "历史已完成任务", State: domain.TaskDone,
+		CreatedAt: now - 60000, StartedAt: now - 60000, FinishedAt: now - 30000, UpdatedAt: now - 30000,
+	})
+	_ = h.plugin.Registry().Store().SaveTask(domain.TaskRecord{
+		ID: "t-run-r1", ParentID: sid, SessionID: "c-r1", Agent: "coder",
+		Description: "本轮运行中任务", State: domain.TaskRunning,
+		CreatedAt: now - 2000, StartedAt: now - 2000, UpdatedAt: now,
+	})
+	// 模拟用户已手动关闭右侧面板。
+	h.plugin.ui.observedParent[sid] = true
+	h.plugin.ui.lastActiveCount[sid] = 1
+	h.plugin.manualClosed[sid] = true
+	h.app.Panels.PanelOpen = false
+
+	p := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
+	p.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				h.plugin.BuildTranscriptStatus(locales.In("zh-Hans"), stateplugins.TranscriptStatusReq{
+					PaneID: "primary", SessionID: sid, CWD: h.wsDir, Width: 560,
+					RoundIdx: 0, GroupKey: "r0", ReadTaskIDs: func() []string { return []string{"t-done-r0"} },
+				})
+				h.plugin.BuildTranscriptStatus(locales.In("zh-Hans"), stateplugins.TranscriptStatusReq{
+					PaneID: "primary", SessionID: sid, CWD: h.wsDir, Width: 560,
+					RoundIdx: 1, GroupKey: "r1", ReadTaskIDs: func() []string { return []string{"t-run-r1"} },
+				})
+				// 回合胶囊 ReadTaskIDs 为空时不得退化返回全会话任务。
+				h.plugin.BuildTranscriptStatus(locales.In("zh-Hans"), stateplugins.TranscriptStatusReq{
+					PaneID: "primary", SessionID: sid, CWD: h.wsDir, Width: 560,
+					RoundIdx: 2, GroupKey: "r2", ReadTaskIDs: func() []string { return nil },
+				})
+			})
+		})
+	}, 620, 400)
+	tt.Frame()
+	h.plugin.bumpUI(kit.DomainPlugins)
+	tt.Frame()
+
+	if h.app.Panels.PanelOpen || !h.plugin.manualClosed[sid] {
+		t.Fatalf("存在历史完成回合 r0 时刷新不得清空 manualClosed 或抢弹重开面板: open=%v manualClosed=%v", h.app.Panels.PanelOpen, h.plugin.manualClosed[sid])
+	}
+	assertCleanReactive(t, tt)
 }

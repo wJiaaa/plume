@@ -2,6 +2,8 @@
 package storage
 
 import (
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 )
@@ -46,7 +48,9 @@ type view struct {
 
 // BuildAboutPage 渲染「设置 › 关于」页面。
 func BuildAboutPage(a *state.App, h *Host, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildAboutPage(m)
+	v := &view{App: a, host: h.orEmpty()}
+	// 关于页按语言挑选更新日志并走中英分支，语言作为显式键，避免构建体读语言触发整窗重建。
+	ui.DynamicOn(ui.Current().Locale, func(locale string) { v.buildAboutPage(m, locale) })
 }
 
 // BuildStorageAndArchiveConfirmDialogs 渲染存储清理与已归档批量删除的二次确认弹窗。

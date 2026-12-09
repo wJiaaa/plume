@@ -38,7 +38,7 @@ func StatusIsland(opts Options) ui.Element {
 	if key == "" {
 		key = "agent-status-island"
 	}
-	labels := opts.Labels.withDefaults()
+	labels := newLabelSource(opts)
 	openSig := opts.Open
 	if openSig == nil {
 		openSig = ui.NewSignal(false)
@@ -140,7 +140,10 @@ func StatusIsland(opts Options) ui.Element {
 	var pillEl ui.Element
 
 	slot.Children(func() {
-		pill := ui.Row().Key(key+"-card").Ref(&pillEl).Role(ui.RoleRegion).Label(labels.HeaderTitle).Style(
+		pill := labels.setLabel(
+			ui.Row().Key(key+"-card").Ref(&pillEl).Role(ui.RoleRegion),
+			func(l Labels) string { return l.HeaderTitle },
+		).Style(
 			s.Width(func() s.Length { return s.Px(max(float32(100), pillWidthAnim.Get())) }),
 			s.Height(PillHeight),
 			s.Radius(func() float32 { pillR, _ := islandRadii(pal.Get()); return pillR }),
@@ -192,7 +195,10 @@ func StatusIsland(opts Options) ui.Element {
 				panel.Key(key+"-pop-layer").Style(
 					s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
 				)
-				popCard := ui.Column().Key(key+"-popover").Role(ui.RoleMenu).Label(labels.HeaderTitle).Style(
+				popCard := labels.setLabel(
+					ui.Column().Key(key+"-popover").Role(ui.RoleMenu),
+					func(l Labels) string { return l.HeaderTitle },
+				).Style(
 					s.MinWidth(func() s.Length {
 						return s.Px(min(islandPopoverMinWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
 					}),
@@ -252,7 +258,7 @@ func buildSharedIslandHeader(
 	headerHover *ui.Signal[bool],
 	readReduced func() bool,
 	paused bool,
-	labels Labels,
+	labels labelSource,
 	cb Callbacks,
 	onToggle func(),
 ) {
@@ -275,15 +281,17 @@ func buildSharedIslandHeader(
 			if ph := composePillPhrase(sn.Headline, sn.Activity); ph != "" {
 				return ph
 			}
+			l := labels.read()
 			if openSig.Get() {
-				return labels.CollapseTip
+				return l.CollapseTip
 			}
-			return labels.ExpandTip
+			return l.ExpandTip
 		}).Tooltip(func() string {
+			l := labels.read()
 			if openSig.Get() {
-				return labels.CollapseTip
+				return l.CollapseTip
 			}
-			return labels.ExpandTip
+			return l.ExpandTip
 		}).Expanded(openSig)
 		trigger.OnClick(onToggle)
 

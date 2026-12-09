@@ -211,7 +211,6 @@ func (a *view) buildProjectHeaderShell(
 	rowKey, secKey string, projIdx int, proj project.Project, sessions []session.Summary,
 	open func() bool, canDragProj bool, onAfterToggle func(),
 ) {
-	c := ui.Current()
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	reduced := a.ReduceMotion() || r.Peek().Reduced
@@ -264,7 +263,7 @@ func (a *view) buildProjectHeaderShell(
 		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
 			s.Width(s.Fill), s.Height(32), s.Padding(0, 8, 0, 10),
 			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
-		).Label(func() string { return locales.In(c.Locale()).SidebarProjectLabel(proj.Name) })
+		).Label(func() string { return locales.SidebarProjectLabel(proj.Name) })
 		btn.OnPress(func(down bool) {
 			if down {
 				kbModeSig.Set(false)
@@ -310,18 +309,17 @@ func (a *view) buildProjectHeaderShell(
 		})
 
 		ui.Show(revealMemo, func() {
-			m := locales.In(c.Locale())
 			theme.ApplyMotion(
 				ui.Row().Key(rowKey+"-actions").Style(
 					s.Position(s.Absolute), s.Right(6), s.Top(5), s.Height(22), s.Gap(2), s.Align(s.Center),
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				newBtn := kit.SidebarSmallIconButton(rowKey+"-new", m.SidebarProjectNewSessionLabel(proj.Name), m.SidebarProjectNewSession(), icons.SquarePen, false, func() {
+				newBtn := kit.SidebarSmallIconButton(rowKey+"-new", locales.SidebarProjectNewSessionLabel(proj.Name), locales.SidebarProjectNewSession(), icons.SquarePen, false, func() {
 					a.newChatInProject(pid)
 				}, openMenuFromEl)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", m.SidebarProjectActionsLabel(proj.Name), m.SidebarProjectActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
+				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", locales.SidebarProjectActionsLabel(proj.Name), locales.SidebarProjectActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
 					if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
 						a.Workspace.ProjectMenu = nil
 						a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)

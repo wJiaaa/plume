@@ -84,36 +84,42 @@ func triggerTodoSkipStep(a *state.App, h *Host, sessionID, stepID string) {
 	triggerTodoCarryOn(a, h, sessionID, todoStepState{}, 1, statewf.TodoSkipStepPrompt(stepID))
 }
 
-func buildAgentPlanLabels(readMsgs func() locales.Messages) agentplan.Labels {
-	m := ui.Untrack(readMsgs)
+func buildAgentPlanLabels(m locales.Messages) agentplan.Labels {
 	return agentplan.Labels{
-		PlanTitle: m.TodoPlanTitle(), StepCount: func(n int) string { return readMsgs().TodoStepCount(n) },
-		ProgressCount: func(done, total int) string { return readMsgs().TodoProgressOf(done, total) },
+		PlanTitle: m.TodoPlanTitle(), StepCount: m.TodoStepCount,
+		ProgressCount: m.TodoProgressOf,
 		AddedByAgent:  m.TodoAddedByAgent(), FailedBadge: m.TodoFailed(), SkippedBadge: m.TodoSkipped(),
 		Retry: m.TodoRetry(), RetryTip: m.TodoRetryStep(), Skip: m.TodoSkip(), Pause: m.TodoPause(), Resume: m.TodoResume(),
-		RunningStep: func(step int) string { return readMsgs().TodoRunningStep(step) }, PausedAtStep: func(step int) string { return readMsgs().TodoPausedStep(step) },
-		FailedAtStep: func(step int) string { return readMsgs().TodoFailedStep(step) }, StalledAtStep: func(step int) string { return readMsgs().TodoStalledStep(step) },
-		NotStarted: m.TodoNotStarted(), CompletedSummary: func(dur string) string { return readMsgs().TodoCompletedWithDuration(dur) },
-		CompletedPlain: m.TodoCompletedPlain(), PendingCount: func(n int) string { return readMsgs().TodoPendingCount(n) },
-		SubstepCount: func(n int) string { return readMsgs().TodoSubstepCount(n) }, SubstepShowAll: func(n int) string { return readMsgs().TodoSubstepShowAll(n) },
-		SubstepShowLess: m.TodoSubstepShowLess(), AddStep: m.PlanDraftAddStep(), AddStepPlaceholder: m.PlanDraftAddStepPlaceholder(),
-		CancelAddStep: m.PlanDraftCancelAddStep(), KeepPlanning: m.PlanDraftKeepPlanning(), ReviewingPlan: m.PlanDraftReviewing(),
-		ApprovePlan: m.PlanDraftApprove(), SuggestedBadge: m.PlanDraftSuggested(), DragToReorder: m.PlanDraftDragToReorder(),
-		DeleteStep: m.PlanDraftDeleteStep(), StepTitleLabel: m.PlanDraftStepTitleLabel(), InspectStep: m.PlanDraftInspectStep(),
-		DoneIn: func(dur string) string { return readMsgs().PlanReportDoneIn(dur) }, ReportSummaryTitle: m.PlanReportTitle(),
-		ReportHighlights: m.PlanReportHighlights(), ReportFiles: m.PlanReportFiles(), ReportVerification: m.PlanReportVerification(),
+		RunningStep:      m.TodoRunningStep,
+		PausedAtStep:     m.TodoPausedStep,
+		FailedAtStep:     m.TodoFailedStep,
+		StalledAtStep:    m.TodoStalledStep,
+		NotStarted:       m.TodoNotStarted(),
+		CompletedSummary: m.TodoCompletedWithDuration,
+		CompletedPlain:   m.TodoCompletedPlain(),
+		PendingCount:     m.TodoPendingCount,
+		SubstepCount:     m.TodoSubstepCount,
+		SubstepShowAll:   m.TodoSubstepShowAll,
+		SubstepShowLess:  m.TodoSubstepShowLess(),
+		AddStep:          m.PlanDraftAddStep(), AddStepPlaceholder: m.PlanDraftAddStepPlaceholder(),
+		CancelAddStep: m.PlanDraftCancelAddStep(), KeepPlanning: m.PlanDraftKeepPlanning(),
+		ReviewingPlan: m.PlanDraftReviewing(), ApprovePlan: m.PlanDraftApprove(),
+		SuggestedBadge: m.PlanDraftSuggested(), DragToReorder: m.PlanDraftDragToReorder(),
+		DeleteStep: m.PlanDraftDeleteStep(), StepTitleLabel: m.PlanDraftStepTitleLabel(),
+		InspectStep: m.PlanDraftInspectStep(), DoneIn: m.PlanReportDoneIn,
+		ReportSummaryTitle: m.PlanReportTitle(), ReportHighlights: m.PlanReportHighlights(),
+		ReportFiles: m.PlanReportFiles(), ReportVerification: m.PlanReportVerification(),
 		ReportExpand: m.PlanReportExpand(), ReportCollapse: m.PlanReportCollapse(), OpenFullReport: m.PlanReportOpenFull(),
 		ReportCounts: func(done, skipped, failed int) string {
-			cur := readMsgs()
 			var parts []string
 			if done > 0 {
-				parts = append(parts, cur.PlanReportDoneCount(done))
+				parts = append(parts, m.PlanReportDoneCount(done))
 			}
 			if skipped > 0 {
-				parts = append(parts, cur.PlanReportSkippedCount(skipped))
+				parts = append(parts, m.PlanReportSkippedCount(skipped))
 			}
 			if failed > 0 {
-				parts = append(parts, cur.PlanReportFailedCount(failed))
+				parts = append(parts, m.PlanReportFailedCount(failed))
 			}
 			return strings.Join(parts, " · ")
 		},

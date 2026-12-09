@@ -38,14 +38,18 @@ func (a *view) buildPanelStartPaneScoped(
 	onLaunch func(state.PanelTabKind),
 ) {
 	a.Panels.StartPane.SyncSession(sid)
-	data, host := a.prepareStartPaneView(tab, sid, keyPrefix, onLaunch)
-	startpane.Build(&a.Panels.StartPane, data, host)
+	// 开始页条目标题与插件页标题由 locales.Messages 拼成纯字符串，语言作为 DynamicOn 键，避免构建体直接读语言。
+	ui.DynamicOn(locales.ActiveLocale, func(locale string) {
+		data, host := a.prepareStartPaneView(tab, sid, keyPrefix, onLaunch, locales.In(locale))
+		startpane.Build(&a.Panels.StartPane, data, host)
+	})
 }
 
 type startOverlayKey struct {
 	open           bool
 	customizeBtnID uint64
 	pluginsBtnID   uint64
+	locale         string
 }
 
 func (a *view) buildStartPaneOverlays() {
@@ -68,6 +72,7 @@ func (a *view) buildStartPaneOverlays() {
 			open:           true,
 			customizeBtnID: custID,
 			pluginsBtnID:   plugID,
+			locale:         locales.ActiveLocale(),
 		}
 	}, func(k startOverlayKey) {
 		if !k.open {
@@ -75,7 +80,7 @@ func (a *view) buildStartPaneOverlays() {
 		}
 		tab := a.ActivePanelTab()
 		sid := a.currentPanelSessionID()
-		data, host := a.prepareStartPaneView(tab, sid, "", nil)
+		data, host := a.prepareStartPaneView(tab, sid, "", nil, locales.In(k.locale))
 		startpane.BuildOverlays(&a.Panels.StartPane, data, host)
 	})
 }
@@ -84,8 +89,8 @@ func (a *view) prepareStartPaneView(
 	tab *state.PanelTab,
 	sid, keyPrefix string,
 	onLaunch func(state.PanelTabKind),
+	m locales.Messages,
 ) (startpane.ViewData, startpane.Host) {
-	m := locales.In(currentLocale())
 	cwd := strings.TrimSpace(a.SessionCWD(sid))
 	var pluginSnap state.StartPanePluginSnapshot
 	if a.host.CollectStartPanePlugins != nil {

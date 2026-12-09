@@ -232,7 +232,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 							if len(hist) == 0 {
 								return ""
 							}
-							return locales.In(c.Locale()).ChatHistoryPosition(min(max(*pc.histCursor, 0), len(hist)-1)+1, len(hist))
+							return locales.ChatHistoryPosition(min(max(*pc.histCursor, 0), len(hist)-1)+1, len(hist))
 						}).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
 					})
 				})
@@ -260,7 +260,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette
 	sid, winSize := pc.sid(), c.Size()
 	hasHumanCard := sid != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
-		Key: pc.scoped("composer-input"), LabelFunc: func() string { return locales.In(c.Locale()).ChatComposerLabel() },
+		Key: pc.scoped("composer-input"), LabelFunc: locales.ChatComposerLabel,
 		Placeholder: composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp),
 		PlaceholderFunc: func() string {
 			return composerLivePlaceholderFor(locales.In(c.Locale()), runningFn(), pc.cp, resolveCardW())
@@ -272,7 +272,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette
 			}
 			return a.activeFollowupSuggestionFor(currentView(), &pc, runningFn())
 		},
-		GhostHintFunc: func() string { return locales.In(c.Locale()).FollowupTabHint() }, FontSize: fontSize, LineHeight: lineH,
+		GhostHintFunc: locales.FollowupTabHint, FontSize: fontSize, LineHeight: lineH,
 		CodeFont: a.ResolvedCodeFont(), CodeFontSize: a.Prefs.CodeFontSizeValue(), MinLines: 1, MaxLines: 8,
 		MaxHeightFunc: func() float32 { return winSize.Get().Height / 3 },
 		PadTop:        14, PadRight: 18, PadBottom: 8, PadLeft: 18, AutoFocus: (centered && !hasHumanCard) || pendingFocus, Ref: pc.inputEl,
@@ -382,11 +382,19 @@ func (a *view) watchComposerSync(c *ui.Context, pal ui.Reader[theme.Palette], pc
 	})
 	if !pc.cp.Child.ComposerDisabled {
 		doc := pc.draft.ComposerField.EnsureDoc()
+		firstAcSync := true
 		ui.Watch(func() [5]uint64 {
 			anc, car := doc.Selection()
 			meta := kit.FnvMixString(kit.FnvMixString(0, c.Locale()), pc.draft.ComposerField.WatchPreedit())
 			return [5]uint64{doc.Version(), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainChat), uint64(anc)<<32 | uint64(uint32(car)), kit.FnvMixBool(meta, inputFocusedSig.Get())}
 		}, func(_, _ [5]uint64) {
+			if firstAcSync {
+				firstAcSync = false
+				if a.syncComposerAutocompleteFor(pc) {
+					c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+				}
+				return
+			}
 			if a.syncComposerAutocompleteFor(pc) {
 				a.Signals.Notify(kit.DomainOverlays)
 			}

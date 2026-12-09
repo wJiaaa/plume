@@ -309,7 +309,6 @@ func (a *view) isSessionHighlighted(sid string) bool {
 }
 
 func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix string) {
-	c := ui.Current()
 	readUpd := func() (state.UpdateStatus, string, int) {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -331,17 +330,16 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 		}
 	}
 	tipFn := func() string {
-		curM := locales.In(c.Locale())
 		st, ver, pct := readUpd()
 		switch st {
 		case state.UpdateDownloading:
-			return curM.SettingsAboutStatusDownloading(ver, pct)
+			return locales.SettingsAboutStatusDownloading(ver, pct)
 		case state.UpdatePaused:
 			return fmt.Sprintf("更新 v%s 已暂停（%d%%）", ver, pct)
 		case state.UpdateReady:
-			return curM.RailUpdateReadyTooltip(ver)
+			return locales.RailUpdateReadyTooltip(ver)
 		default:
-			return curM.SettingsAboutStatusAvailable(ver)
+			return locales.SettingsAboutStatusAvailable(ver)
 		}
 	}
 	btn := ui.ButtonBase().Key(keyPrefix+"footer-update").Group().Style(
@@ -355,7 +353,7 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 				s.Hover(s.Background(col.Alpha(0.24))), theme.HoverAttr(cur.Animating),
 			)
 		}),
-	).Label(func() string { return locales.In(c.Locale()).RailUpdateLabel() })
+	).Label(locales.RailUpdateLabel)
 	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
 	theme.ApplyPressMotion(btn)
 	btn.Children(func() {
@@ -375,13 +373,23 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 	})
 }
 
-func (a *view) buildProjectSortAction(keyPrefix string, m locales.Messages) {
-	sortBtn := kit.SidebarSmallIconButton(keyPrefix+"sec-projects-sort", m.SidebarProjectListSettings(), m.SidebarProjectListSettings(), icons.ListFilter, a.SessionList.ProjectSortMenuOpen, func() {
-		next := !a.SessionList.ProjectSortMenuOpen
-		a.CloseTransientPopovers()
-		a.SessionList.ProjectSortMenuOpen = next
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-	}, nil)
+func (a *view) buildProjectSortAction(keyPrefix string) {
+	sortBtn := kit.IconButton(kit.IconButtonSpec{
+		Key:         keyPrefix + "sec-projects-sort",
+		Icon:        icons.ListFilter,
+		LabelFunc:   locales.SidebarProjectListSettings,
+		TooltipFunc: locales.SidebarProjectListSettings,
+		Size:        22,
+		IconSize:    13,
+		Radius:      theme.Peek().RBtn,
+		Active:      a.SessionList.ProjectSortMenuOpen,
+		OnClick: func() {
+			next := !a.SessionList.ProjectSortMenuOpen
+			a.CloseTransientPopovers()
+			a.SessionList.ProjectSortMenuOpen = next
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		},
+	})
 	if prev := a.SessionList.ProjectSortBtnHandle; prev != sortBtn {
 		a.SessionList.ProjectSortBtnHandle = sortBtn
 		if a.SessionList.ProjectSortMenuOpen {

@@ -25,6 +25,7 @@ const (
 type BadgeSpec struct {
 	Key      string
 	Text     string
+	TextFunc func() string // 可选响应式徽标文案，非空时优先于 Text 原地更新
 	Tone     BadgeTone
 	Dot      bool // true：Satin 克制风格（中性底 + 6px 语义彩点）；false：柔和低饱和语义浅底
 	Outlined bool
@@ -65,7 +66,7 @@ func Badge(spec BadgeSpec) ui.Element {
 				})),
 			)
 		}
-		ui.Text(spec.Text).Style(
+		txtAttrs := []s.Attr{
 			s.FontSize(fontSize),
 			s.FontWeight(theme.WeightMedium),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
@@ -73,7 +74,12 @@ func Badge(spec BadgeSpec) ui.Element {
 				return fg
 			})),
 			s.SingleLine(true),
-		)
+		}
+		if spec.TextFunc != nil {
+			ui.Text(spec.TextFunc).Style(txtAttrs...)
+		} else {
+			ui.Text(spec.Text).Style(txtAttrs...)
+		}
 	})
 	return el
 }

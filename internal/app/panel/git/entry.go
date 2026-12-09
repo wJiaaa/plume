@@ -321,8 +321,7 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 		})
 	}
 	ds.Annotations = anns
-	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
-		m := locales.In(ui.Current().Locale())
+	renderAnnotation := func(ann editor.DiffAnnotation, m locales.Messages) {
 		keyStr, _ := ann.Key.(string)
 		if strings.HasPrefix(keyStr, "draft:") && hasDraft {
 			sig := draft.ensureTextSig("")
@@ -390,5 +389,9 @@ func (a *view) wireGitDiffComments(tabID int, st *state.GitPanelState, item gitu
 				},
 			})
 		}
+	}
+	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
+		// 批注文案经 diffstream 组件转进子体，无法被认领为绑定：以语言为键只重建这一条批注。
+		ui.DynamicOn(ui.Current().Locale, func(loc string) { renderAnnotation(ann, locales.In(loc)) })
 	}
 }

@@ -27,9 +27,7 @@ func calendarStrings(locale string) calendarCopy {
 	return calendarCopy{"Select", "Previous month", "Next month", "Previous year", "Next year", "Today", "Clear", ""}
 }
 
-func calendarLocaleFormat() (i18n.Region, string) {
-	c := ui.Current()
-	lang := c.Locale()
+func calendarLocaleFormat(c *ui.Context, lang string) (i18n.Region, string) {
 	if lang == "" {
 		lang = "en"
 	}
@@ -94,9 +92,8 @@ func (rc *calendarRenderCtx) copy() calendarCopy {
 }
 
 func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, startLabel, endLabel string, now time.Time, setOpen func(bool)) {
-	reg, fmtLocale := calendarLocaleFormat()
 	rc := &calendarRenderCtx{
-		r: theme.Reader(), c: ui.Current(), spec: spec, st: st, reg: reg, fmtLocale: fmtLocale,
+		r: theme.Reader(), c: ui.Current(), spec: spec, st: st,
 		startLabel: startLabel, endLbl: endLabel, now: now, setOpen: setOpen,
 	}
 	overlay.Popover(overlay.PopoverSpec{
@@ -106,11 +103,15 @@ func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, star
 		Role: ui.RoleDialog, Label: startLabel + " – " + endLabel,
 		OnClose: func() { setOpen(false) },
 		Body: func(_ ui.Element) {
-			ui.Column().Key(spec.Key+"-cal-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
-				rc.buildSlotTabs()
-				rc.buildNavHeader()
-				ui.Show(st.monthGrid, rc.buildMonthGrid, rc.buildDayGrid)
-				rc.buildFooter()
+			// 星期与月份名按语言格式化后直接成文：以语言为键只重建日历内容，避免构建体读语言触发整窗视图重建。
+			ui.DynamicOn(rc.c.Locale, func(lang string) {
+				rc.reg, rc.fmtLocale = calendarLocaleFormat(rc.c, lang)
+				ui.Column().Key(spec.Key+"-cal-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
+					rc.buildSlotTabs()
+					rc.buildNavHeader()
+					ui.Show(st.monthGrid, rc.buildMonthGrid, rc.buildDayGrid)
+					rc.buildFooter()
+				})
 			})
 		},
 	})

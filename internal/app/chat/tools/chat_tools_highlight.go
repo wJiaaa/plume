@@ -304,7 +304,7 @@ func (a *view) emptyResultStatusText(sessionID string, m locales.Messages, tc *s
 	case "denied":
 		return m.ToolStatusCanceled()
 	case "unanswered":
-		return "没人回答"
+		return m.ToolStatusNoAnswer()
 	default:
 		return m.ToolNoOutput()
 	}

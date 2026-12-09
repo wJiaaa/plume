@@ -44,7 +44,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		ui.Show(func() bool { _ = p.settingsRev.Get(); return svc.Store().VaultUnreadable() }, func() {
 			feedback.Banner(feedback.BannerSpec{
 				Key: "pr-settings-vault-warn", Tone: feedback.BannerWarning, Icon: icons.ShieldAlert,
-				Title: prLocNow(c).PrSettingsVaultWarning(),
+				TitleFunc: locales.PrSettingsVaultWarning,
 			})
 		})
 		ui.DynamicOn(func() string { _ = p.settingsRev.Get(); return p.settingsErr }, func(errMsg string) {

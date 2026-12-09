@@ -91,13 +91,33 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 			})
 		},
 		Body: func(ui.Element) {
-			ui.Dynamic(func() {
+			type branchMenuKey struct {
+				query    string
+				ver      uint64
+				list     *gitutil.BranchList
+				localN   int
+				remoteN  int
+				firstLoc string
+			}
+			ui.DynamicOn(func() branchMenuKey {
 				rawQuery := querySig.Get()
-				_ = st.Version()
+				ver := st.Version()
 				list := host.GitBranches
 				if host.GitBranchesFunc != nil {
 					list = host.GitBranchesFunc()
 				}
+				var localN, remoteN int
+				var firstLoc string
+				if list != nil {
+					localN, remoteN = len(list.Local), len(list.Remote)
+					if localN > 0 {
+						firstLoc = list.Local[0]
+					}
+				}
+				return branchMenuKey{query: rawQuery, ver: ver, list: list, localN: localN, remoteN: remoteN, firstLoc: firstLoc}
+			}, func(k branchMenuKey) {
+				rawQuery := k.query
+				list := k.list
 				needle := strings.ToLower(strings.TrimSpace(rawQuery))
 				match := func(name string) bool {
 					return needle == "" || strings.Contains(strings.ToLower(name), needle)

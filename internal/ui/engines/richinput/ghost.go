@@ -140,6 +140,7 @@ func (s *State) setIMEPreedit(preedit string) {
 		return
 	}
 	s.ensureSignals()
+	s.imeGen++
 	composing := preedit != ""
 	changed := false
 	if s.preeditSig.Peek() != preedit {
@@ -155,11 +156,19 @@ func (s *State) setIMEPreedit(preedit string) {
 	}
 }
 
-func (s *State) detachView() {
+func (s *State) detachView(c *ui.Context) {
 	s.wrapEl = ui.Element{}
 	s.editorEl = ui.Element{}
 	s.onComposeChange = nil
-	s.setIMEPreedit("")
+	s.imeGen++
+	if c != nil && (s.Composing() || s.PreeditText() != "") {
+		gen := s.imeGen
+		c.Post(func() {
+			if s.imeGen == gen {
+				s.setIMEPreedit("")
+			}
+		})
+	}
 }
 
 func updateIMEComposingFromEvent(st *State, ev ui.InputEvent) {
@@ -186,15 +195,17 @@ func runeByteOffset(str string, runeIdx int) int {
 	return len(str)
 }
 
-// detectParagraphIMECompose 对比光标所在段已上屏文档文本与展示文本，精准识别任意非空文档中的 IME 预编辑区间。
+// detectParagraphIMECompose 对比光标所在段已上屏文档文本与展示文本，精准识别任意非空文档（含带选区起拼）中的 IME 预编辑区间。
 func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text string) (preedit string, compStart, compEnd int, inCaretPara bool) {
 	if doc == nil {
 		return "", 0, 0, false
 	}
 	t := ui.Untrack(doc.Text)
-	caret := ui.Untrack(func() int { _, c := doc.Selection(); return c })
+	anchor, caret := ui.Untrack(func() int { a, _ := doc.Selection(); return a }), ui.Untrack(func() int { _, c := doc.Selection(); return c })
+	anchor = max(0, min(anchor, t.Len()))
 	caret = max(0, min(caret, t.Len()))
-	ps, pe := t.ParagraphRange(caret)
+	selLo, selHi := min(anchor, caret), max(anchor, caret)
+	ps, pe := t.ParagraphRange(selLo)
 	caretPara := 0
 	if ps > 0 {
 		caretPara = strings.Count(t.Slice(0, ps).String(), "\n")
@@ -206,25 +217,34 @@ func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text strin
 	if text == docLine {
 		return "", 0, 0, true
 	}
-	if len(text) > len(docLine) {
-		ins := runeByteOffset(docLine, caret-ps)
-		if strings.HasPrefix(text, docLine[:ins]) && strings.HasSuffix(text, docLine[ins:]) {
-			end := len(text) - (len(docLine) - ins)
+	// 带选区起拼时，预编辑串会替换段内 [selLo, min(selHi, pe)) 选区，基准行可能比原 docLine 更短。
+	baseLine := docLine
+	insRune := caret - ps
+	if selHi > selLo {
+		loOff := runeByteOffset(docLine, selLo-ps)
+		hiOff := runeByteOffset(docLine, min(selHi, pe)-ps)
+		baseLine = docLine[:loOff] + docLine[hiOff:]
+		insRune = selLo - ps
+	}
+	if len(text) > len(baseLine) {
+		ins := runeByteOffset(baseLine, insRune)
+		if strings.HasPrefix(text, baseLine[:ins]) && strings.HasSuffix(text, baseLine[ins:]) {
+			end := len(text) - (len(baseLine) - ins)
 			if end > ins {
 				return text[ins:end], ins, end, true
 			}
 		}
 		pLen, sLen := 0, 0
-		for pLen < len(docLine) && pLen < len(text) {
-			r1, s1 := utf8.DecodeRuneInString(docLine[pLen:])
+		for pLen < len(baseLine) && pLen < len(text) {
+			r1, s1 := utf8.DecodeRuneInString(baseLine[pLen:])
 			r2, s2 := utf8.DecodeRuneInString(text[pLen:])
 			if r1 != r2 || s1 != s2 {
 				break
 			}
 			pLen += s1
 		}
-		for sLen < len(docLine)-pLen && sLen < len(text)-pLen {
-			r1, s1 := utf8.DecodeLastRuneInString(docLine[:len(docLine)-sLen])
+		for sLen < len(baseLine)-pLen && sLen < len(text)-pLen {
+			r1, s1 := utf8.DecodeLastRuneInString(baseLine[:len(baseLine)-sLen])
 			r2, s2 := utf8.DecodeLastRuneInString(text[:len(text)-sLen])
 			if r1 != r2 || s1 != s2 {
 				break
@@ -247,9 +267,10 @@ func syncIMEComposingFromParagraph(c *ui.Context, st *State, paraIndex int, doc 
 		return 0, 0, false
 	}
 	if c != nil && st.PreeditText() != preedit {
-		want := preedit
+		want, gen := preedit, st.imeGen
 		c.Post(func() {
-			if st.PreeditText() != want {
+			// 若期间已收到新的同步 InputCompose/InputText 事件，放弃过期的异步回写防止乱序清空组合态。
+			if st.imeGen == gen && st.PreeditText() != want {
 				st.setIMEPreedit(want)
 			}
 		})

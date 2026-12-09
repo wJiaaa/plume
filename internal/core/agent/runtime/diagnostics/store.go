@@ -1,5 +1,5 @@
-// store.go 实现基于纯 Go mygo/plugins/sqlite（0o600 + WAL）的脱敏诊断库 diagnostics.db：
-// 负责建表初始化、两级 LRU 内容哈希去重异步落盘与按需回读完整请求体。
+// store.go 实现基于纯 Go mygo/plugins/sqlite（0o600 + WAL + 独立只读句柄）的脱敏诊断库 diagnostics.db：
+// 负责建表初始化、两级 LRU 内容哈希去重异步落盘、按会话版本号隔离与按需回读完整请求体。
 package diagnostics
 
 import (
@@ -24,14 +24,17 @@ const (
 	maxObsFieldBytes         = 64 * 1024
 )
 
-// Store 封装 diagnostics.db 的线程安全读写、两级 parts LRU 缓存与异步批量落盘队列，实现 Observer 接口。
+// Store 封装 diagnostics.db 的线程安全读写、两级 parts LRU 缓存、异步批量落盘队列与独立只读 WAL 查询句柄。
 type Store struct {
+	lifeMu   sync.RWMutex
 	mu       sync.Mutex
 	db       *sqlite.DB
+	rdb      *sqlite.DB
 	dbClosed bool
 	path     string
 	bootID   string
 	verCount atomic.Uint64
+	sessVer  sync.Map // sessionID -> *atomic.Uint64
 
 	parts         *partCache
 	writeMu       sync.RWMutex
@@ -44,7 +47,7 @@ type Store struct {
 	droppedWrites atomic.Uint64
 }
 
-// Open 打开或初始化指定路径的 diagnostics.db（权限 0o600，WAL 模式），并启动后台批量落盘协程。
+// Open 打开或初始化指定路径的 diagnostics.db（权限 0o600，WAL 模式 + 独立只读句柄），并启动后台批量落盘协程。
 func Open(dbPath string) (*Store, error) {
 	clean := filepath.Clean(dbPath)
 	if err := os.MkdirAll(filepath.Dir(clean), 0o700); err != nil {
@@ -62,10 +65,17 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	rdb := db
+	if clean != ":memory:" && !strings.HasPrefix(clean, "file::memory:") {
+		if ro, roErr := sqlite.Open(ctx, clean, sqlite.OpenOptions{ReadOnly: true, BusyTimeout: 5 * time.Second}); roErr == nil {
+			rdb = ro
+		}
+	}
 	var raw [8]byte
 	_, _ = rand.Read(raw[:])
 	st := &Store{
 		db:         db,
+		rdb:        rdb,
 		path:       clean,
 		bootID:     hex.EncodeToString(raw[:]),
 		parts:      newPartCache(),
@@ -106,7 +116,7 @@ func initSchema(ctx context.Context, db *sqlite.DB) error {
 	return nil
 }
 
-// Close 排空异步落盘队列、回收后台协程并关闭底层 SQLite 句柄。
+// Close 排空异步落盘队列、回收后台协程并安全关闭底层 SQLite 读写句柄。
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
@@ -131,16 +141,28 @@ func (s *Store) Close() error {
 		<-done
 	}
 
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dbClosed {
 		return nil
 	}
 	s.dbClosed = true
-	if s.db != nil {
-		return s.db.Close()
+	var firstErr error
+	if s.rdb != nil && s.rdb != s.db {
+		if err := s.rdb.Close(); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	s.rdb = nil
+	if s.db != nil {
+		if err := s.db.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		s.db = nil
+	}
+	return firstErr
 }
 
 // Version 返回用于面板轻量轮询短路的版本戳（<bootID>:<count>）。
@@ -166,6 +188,7 @@ func (s *Store) RecordObservation(obs Observation) {
 	}
 	payload := string(raw)
 	s.enqueueWrite(writeItem{
+		sessionID: obs.SessionID,
 		stmts: []sqlite.Statement{{
 			SQL:  `INSERT INTO observations(session, at, payload) VALUES (?, ?, ?)`,
 			Args: []any{obs.SessionID, obs.At, payload},
@@ -247,6 +270,7 @@ func (s *Store) RecordRequest(obs Observation, systemPrompt any, tools any, mess
 	approxByte += int64(len(obsPayload) + len(obs.SessionID) + 64)
 
 	s.enqueueWrite(writeItem{
+		sessionID:  obs.SessionID,
 		stmts:      stmts,
 		partMarks:  marks,
 		approxByte: approxByte,
@@ -274,22 +298,23 @@ func (s *Store) RecordHookTrace(sessionID, callID, requestID string, trace HookT
 	})
 }
 
-// List 读取指定会话的全部轻量诊断事件（按 seq 升序，绝不加载 parts 表的原始请求体与工具表）。
+// List 读取指定会话的全部轻量诊断事件（按 seq 升序，排空异步队列后经 WAL 只读句柄查询并在锁外解码 JSON）。
 func (s *Store) List(sessionID string) ([]Observation, error) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
 	s.Flush()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dbClosed || s.db == nil {
+	s.lifeMu.RLock()
+	if s.dbClosed || s.rdb == nil {
+		s.lifeMu.RUnlock()
 		return nil, nil
 	}
-	rows, err := s.db.Query(
+	rows, err := s.rdb.Query(
 		context.Background(),
 		`SELECT seq, at, payload FROM observations WHERE session = ? ORDER BY seq ASC`,
 		sessionID,
 	)
+	s.lifeMu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
@@ -332,9 +357,9 @@ func (s *Store) ReadRequest(sessionID, requestID string) (*RequestPayload, error
 		return nil, nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dbClosed || s.db == nil {
+	s.lifeMu.RLock()
+	defer s.lifeMu.RUnlock()
+	if s.dbClosed || s.rdb == nil {
 		return nil, nil
 	}
 	ctx := context.Background()
@@ -342,7 +367,7 @@ func (s *Store) ReadRequest(sessionID, requestID string) (*RequestPayload, error
 		if hash == "" {
 			return nil
 		}
-		rows, err := s.db.Query(ctx, `SELECT body FROM parts WHERE session = ? AND hash = ?`, sessionID, hash)
+		rows, err := s.rdb.Query(ctx, `SELECT body FROM parts WHERE session = ? AND hash = ?`, sessionID, hash)
 		if err != nil || len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
 			return nil
 		}

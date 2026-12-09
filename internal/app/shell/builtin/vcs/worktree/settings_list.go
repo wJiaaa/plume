@@ -136,7 +136,7 @@ func (p *Plugin) buildManagedWorktreeRow(
 				}).Style(s.FontSize(11), s.TextColor(statusColFn), s.SingleLine(true), s.NoShrink(true))
 				ui.Show(func() bool { return readItem().Probe.UnmergedCount > 0 }, func() {
 					ui.Text(func() string {
-						return locales.In(c.Locale()).WtSettingsStatusUnmerged(readItem().Probe.UnmergedCount)
+						return locales.WtSettingsStatusUnmerged(readItem().Probe.UnmergedCount)
 					}).Style(s.FontSize(11), s.TextColor(warn), s.SingleLine(true), s.NoShrink(true))
 				})
 			})

@@ -17,52 +17,59 @@ import (
 )
 
 func (a *view) buildTopNavMorePopover() {
+	c := ui.Current()
 	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.Shortcuts.TopMoreOpen
 	}, kit.PopoverHostOptions{}, func() {
-		st := &a.SessionList.Shortcuts
-		m := locales.In(ui.Current().Locale())
-		topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
-		availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
-		_, overflow := partitionTopNavItems(topNav, a.activeTopNavID(), availW, state.SidebarTopNavMaxVisible, st.TopNavEditMode || st.TopNavPickerOpen)
-		if len(overflow) == 0 {
-			st.TopMoreOpen = false
-			return
-		}
-		a.buildNavOverflowMenu(navOverflowSpec{
-			Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义侧栏导航",
-			Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: kit.PopoverBottom, Items: overflow,
-			OnClose: func() {
-				st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
-				a.Signals.Notify(kit.DomainOverlays)
-			},
+		// 溢出项标题来自按语言构建的目录，语言作键随切换重建菜单，body 不再直接读语言。
+		ui.DynamicOn(c.Locale, func(loc string) {
+			st := &a.SessionList.Shortcuts
+			m := locales.In(loc)
+			topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+			availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
+			_, overflow := partitionTopNavItems(topNav, a.activeTopNavID(), availW, state.SidebarTopNavMaxVisible, st.TopNavEditMode || st.TopNavPickerOpen)
+			if len(overflow) == 0 {
+				st.TopMoreOpen = false
+				return
+			}
+			a.buildNavOverflowMenu(navOverflowSpec{
+				Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义侧栏导航",
+				Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: kit.PopoverBottom, Items: overflow,
+				OnClose: func() {
+					st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+			})
 		})
 	})
 }
 
 func (a *view) buildShortcutListMorePopover() {
+	c := ui.Current()
 	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.Shortcuts.ListMoreOpen
 	}, kit.PopoverHostOptions{}, func() {
-		st := &a.SessionList.Shortcuts
-		m := locales.In(ui.Current().Locale())
-		_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
-		_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
-		if len(overflow) == 0 {
-			st.ListMoreOpen = false
-			return
-		}
-		a.buildNavOverflowMenu(navOverflowSpec{
-			Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义侧栏导航",
-			Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: kit.PopoverRight, Items: overflow,
-			OnClose: func() {
-				st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
-				a.Signals.Notify(kit.DomainOverlays)
-			},
+		ui.DynamicOn(c.Locale, func(loc string) {
+			st := &a.SessionList.Shortcuts
+			m := locales.In(loc)
+			_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
+			if len(overflow) == 0 {
+				st.ListMoreOpen = false
+				return
+			}
+			a.buildNavOverflowMenu(navOverflowSpec{
+				Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义侧栏导航",
+				Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: kit.PopoverRight, Items: overflow,
+				OnClose: func() {
+					st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+			})
 		})
 	})
 }

@@ -283,7 +283,6 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 		})
 	})
 
-	initPlaceholder := locNow(c).BrowserAddressPlaceholder()
 	ui.Column().Key("browser-empty-"+sessionID).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 		s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24), s.Gap(theme.Space16),
@@ -298,7 +297,7 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 		ui.Row().Key("browser-empty-search-"+sessionID).Style(s.Width(360), s.MaxWidth(420)).Children(func() {
 			_, _ = form.TextField(form.TextFieldSpec{
 				BoxKey: "browser-empty-box-" + sessionID, InputKey: "browser-empty-in-" + sessionID, Value: draftSig,
-				Label: initPlaceholder, Placeholder: initPlaceholder, PrefixIcon: icons.Search,
+				LabelFunc: locales.BrowserAddressPlaceholder, PlaceholderFunc: locales.BrowserAddressPlaceholder, PrefixIcon: icons.Search,
 				Height: theme.HeightLG, CardBg: true, AutoFocus: autoFocus, Ref: emptyEl,
 				OnChange: func(v string) { p.addrDrafts[sessionID] = v },
 				OnTextKey: func(k ui.TextKey) bool {
@@ -361,6 +360,10 @@ func (p *Plugin) buildWebViewViewport(
 		return
 	}
 	if vk.wv != nil && !vk.wv.IsDestroyed() && vk.shown {
+		if mp, ok := stateMemo.Peek().handle.(*mygoPage); ok && mp.WebView() == vk.wv {
+			mp.SetMounted(true)
+			ui.OnCleanup(func() { mp.SetMounted(false) })
+		}
 		ui.Column().Key("browser-wv-stage-"+vk.tabID).Style(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center),
 			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Sidebar })),
@@ -380,13 +383,13 @@ func (p *Plugin) buildWebViewViewport(
 	// 后台建页中或休眠懒重载中展示加载占位，无原生 WebView 或隐藏时优雅降级占位（零 panic）。
 	colKey, spec := "browser-fallback-"+vk.tabID, feedback.EmptySpec{
 		Key: "browser-fallback-empty-" + sessionID, Icon: icons.Compass,
-		Title: vk.fallbackTitle, Subtitle: vk.fallbackURL + "\n" + locNow(c).BrowserWebViewUnavailable(),
+		Title: vk.fallbackTitle, SubtitleFunc: func() string { return vk.fallbackURL + "\n" + locales.BrowserWebViewUnavailable() },
 	}
 	if vk.loadingStage {
 		colKey = "browser-loading-stage-" + vk.tabID
 		spec = feedback.EmptySpec{
 			Key: "browser-loading-empty-" + vk.tabID, Icon: icons.Compass,
-			Title: firstNonEmptyString(vk.fallbackTitle, vk.fallbackURL), Subtitle: locNow(c).CommonLoading(),
+			Title: firstNonEmptyString(vk.fallbackTitle, vk.fallbackURL), SubtitleFunc: locales.CommonLoading,
 		}
 	}
 	ui.Column().Key(colKey).Style(

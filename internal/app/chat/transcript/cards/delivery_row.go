@@ -92,18 +92,22 @@ func BuildDeliveryRow(a *state.App, h *Host, m locales.Messages, spec DeliveryRo
 	render()
 }
 
-func deliveryOutcomeLabel(status string, en bool) (label string, failed bool) {
+func deliveryHasOutcome(status string) (hasOutcome, failed bool) {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "failed", "error":
-		if en {
-			return "Failed", true
-		}
-		return "失败", true
+		return true, true
 	case "aborted", "stopped", "cancelled", "canceled", "incomplete":
-		if en {
-			return "Incomplete", false
-		}
-		return "未完成", false
+		return true, false
+	}
+	return false, false
+}
+
+func deliveryOutcomeLabel(status string, m locales.Messages) (label string, failed bool) {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "failed", "error":
+		return m.ToolStatusFailed(), true
+	case "aborted", "stopped", "cancelled", "canceled", "incomplete":
+		return m.DeliveryOutcomeIncomplete(), false
 	}
 	return "", false
 }
@@ -128,20 +132,11 @@ func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
 
 func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	c, pal := ui.Current(), theme.Reader()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	readRed := reducedReader(a, pal, spec.Reduced)
 	title := resolveDeliveryTitle(a, spec)
-	fromPrefixFn := func() string {
-		if isEnglishCtx(c) {
-			return "From linked session"
-		}
-		return "来自关联会话"
-	}
-	openTipFn := func() string {
-		if isEnglishCtx(c) {
-			return "Open linked session"
-		}
-		return "打开关联会话"
-	}
+	fromPrefixFn := func() string { return readMsgs().DeliveryFromLinkedSession() }
+	openTipFn := func() string { return readMsgs().DeliveryOpenLinkedSession() }
 	targetID := strings.TrimSpace(spec.SourceSession)
 	if targetID == "" {
 		targetID = strings.TrimSpace(spec.TargetSession)
@@ -158,8 +153,9 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	}
 	bodyText := strings.TrimSpace(spec.Body)
 	hasBody := bodyText != ""
-	_, failed := deliveryOutcomeLabel(spec.Status, false)
-	outcomeTextFn := func() string { lbl, _ := deliveryOutcomeLabel(spec.Status, isEnglishCtx(c)); return lbl }
+	// 结果标签是否为空只取决于状态，构建体内用语言无关的结果判断，避免读语言触发整窗重建。
+	hasOutcome, failed := deliveryHasOutcome(spec.Status)
+	outcomeTextFn := func() string { lbl, _ := deliveryOutcomeLabel(spec.Status, readMsgs()); return lbl }
 	ariaLabelFn := func() string {
 		if targetID != "" {
 			pf := fromPrefixFn()
@@ -235,7 +231,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 							s.FontSize(13), s.TextColor(fgAnim.Get), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 						)
 					}
-					if outcomeTextFn() != "" {
+					if hasOutcome {
 						outColAttr := s.TextColor(fgAnim.Get)
 						if failed {
 							outColAttr = s.TextColor(palDanger(pal))

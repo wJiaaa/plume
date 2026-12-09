@@ -240,7 +240,6 @@ type liveSizePanelContributor interface {
 }
 
 func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, bodyW func() float32) {
-	m := locales.In(currentLocale())
 	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
 
@@ -290,37 +289,40 @@ func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, bodyW func() floa
 		}
 		return sz
 	})
-	initSize := liveSize.Peek()
-
-	contrib, spec, ok := a.findPluginPanel(string(tab.Kind), m)
 	host.Children(func() {
-		if !ok || contrib == nil {
-			ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", tab.Id)).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-			)
-			return
-		}
-		if title := strings.TrimSpace(spec.Title); title != "" {
-			tab.Title = title
-		}
-		req := stateplugins.PanelBodyReq{
-			TabID:          tab.Id,
-			Kind:           string(tab.Kind),
-			SessionID:      sessionID,
-			OwnerSessionID: ownerSessionID,
-			CWD:            cwd,
-			PanelW:         initSize.Width,
-			PanelH:         initSize.Height,
-			Popout:         popout,
-			Shown:          popout || a.Panels.PanelOpen || a.Overlays.RenderPane != nil,
-			WindowID:       windowID,
-			NewWebView:     newWebView,
-		}
-		if live, ok := contrib.(liveSizePanelContributor); ok {
-			live.BuildPanelBodyWithSize(m, req, liveSize)
-			return
-		}
-		contrib.BuildPanelBody(m, req)
+		// 插件面板体接口接收 locales.Messages，语言作为 DynamicOn 键传入，避免构建体直接读语言。
+		ui.DynamicOn(locales.ActiveLocale, func(locale string) {
+			m := locales.In(locale)
+			contrib, spec, ok := a.findPluginPanel(string(tab.Kind), m)
+			initSize := liveSize.Peek()
+			if !ok || contrib == nil {
+				ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", tab.Id)).Style(
+					s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+				)
+				return
+			}
+			if title := strings.TrimSpace(spec.Title); title != "" {
+				tab.Title = title
+			}
+			req := stateplugins.PanelBodyReq{
+				TabID:          tab.Id,
+				Kind:           string(tab.Kind),
+				SessionID:      sessionID,
+				OwnerSessionID: ownerSessionID,
+				CWD:            cwd,
+				PanelW:         initSize.Width,
+				PanelH:         initSize.Height,
+				Popout:         popout,
+				Shown:          popout || a.Panels.PanelOpen || a.Overlays.RenderPane != nil,
+				WindowID:       windowID,
+				NewWebView:     newWebView,
+			}
+			if live, ok := contrib.(liveSizePanelContributor); ok {
+				live.BuildPanelBodyWithSize(m, req, liveSize)
+				return
+			}
+			contrib.BuildPanelBody(m, req)
+		})
 	})
 }
 

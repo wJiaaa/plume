@@ -73,6 +73,27 @@ type PlanReply struct {
 	RevisionDiff *corewf.PlanRevisionDiff  `json:"revisionDiff,omitempty"`
 }
 
+// ResolvedAction 统一解析新版 Action 与旧版 Accept/Declined 布尔字段（与 core/agent/workflow.PlanReply 保持一致）。
+func (r PlanReply) ResolvedAction() corewf.PlanDecisionAction {
+	if r.Declined {
+		return corewf.PlanDecisionDecline
+	}
+	switch corewf.PlanDecisionAction(strings.ToLower(strings.TrimSpace(string(r.Action)))) {
+	case corewf.PlanDecisionApprove:
+		return corewf.PlanDecisionApprove
+	case corewf.PlanDecisionKeepPlanning:
+		return corewf.PlanDecisionKeepPlanning
+	case corewf.PlanDecisionRevise:
+		return corewf.PlanDecisionRevise
+	case corewf.PlanDecisionDecline:
+		return corewf.PlanDecisionDecline
+	}
+	if r.Accept {
+		return corewf.PlanDecisionApprove
+	}
+	return corewf.PlanDecisionRevise
+}
+
 // PlanPayload 携带 submit_plan 审批卡、统一计划草案与右侧计划面板的展示信息（100% 兼容旧三字段载荷）。
 type PlanPayload struct {
 	Title  string              `json:"title"`
@@ -363,7 +384,15 @@ func PreparePlanStepAction(plans *UnifiedPlanManager, sid, stepID string, skip b
 		return TodoSkipStepPrompt(stepID)
 	}
 	unfinished := 0
+	failed := false
 	if plans != nil && plans.Get(sid) != nil {
+		if up := plans.ActivePlan(sid); up != nil {
+			for _, sp := range up.Steps {
+				if (stepTrim != "" && sp.ID == stepTrim && sp.State == corewf.TodoFailed) || (stepTrim == "" && sp.State == corewf.TodoFailed) {
+					failed = true
+				}
+			}
+		}
 		if stepTrim != "" {
 			plans.UpdateStepState(sid, stepTrim, corewf.TodoInProgress, "")
 		}
@@ -375,5 +404,5 @@ func PreparePlanStepAction(plans *UnifiedPlanManager, sid, stepID string, skip b
 			}
 		}
 	}
-	return TodoCarryOnPrompt(true, stopReason, unfinished)
+	return TodoCarryOnPrompt(failed, stopReason, unfinished)
 }

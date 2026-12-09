@@ -61,7 +61,7 @@ func buildSubstepsBlock(
 	subsMemo *ui.Memo[[]Substep],
 	stepStateMemo *ui.Memo[StepState],
 	readReduced func() bool,
-	labels Labels,
+	labels labelSource,
 ) {
 	showAllSig := ui.NewSignal(false)
 
@@ -109,10 +109,11 @@ func buildSubstepsBlock(
 
 		ui.Show(hasOverflowMemo, func() {
 			toggleTextFn := func() string {
+				l := labels.read()
 				if showAllSig.Get() {
-					return labels.SubstepShowLess
+					return l.SubstepShowLess
 				}
-				return labels.SubstepShowAll(len(subsMemo.Get()))
+				return l.SubstepShowAll(len(subsMemo.Get()))
 			}
 			btn := ui.ButtonBase().Key(rowKey+"-subs-more").Style(
 				s.Align(s.Center), s.Gap(4), s.Padding(2, 4), s.Cursor(s.CursorPointer),

@@ -102,11 +102,10 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 	verifyingFn := func() bool { _ = p.settingsRev.Get(); return ed.verifying }
 	initM := prLocNow(c)
 	titleFn := func() string {
-		curM := locales.In(c.Locale())
 		if ed.isEdit {
-			return curM.PrSettingsEditAccount()
+			return locales.PrSettingsEditAccount()
 		}
-		return curM.PrSettingsAddAccount()
+		return locales.PrSettingsAddAccount()
 	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
@@ -214,11 +213,10 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 					action.Button(action.ButtonSpec{
 						Key: "pr-ed-save",
 						LabelFunc: func() string {
-							curM := locales.In(c.Locale())
 							if verifyingFn() {
-								return curM.PrSettingsVerifying()
+								return locales.PrSettingsVerifying()
 							}
-							return curM.PrSettingsVerifyAndSave()
+							return locales.PrSettingsVerifyAndSave()
 						},
 						Tone: action.TonePrimary, Size: action.SizeXL, DisabledFunc: verifyingFn,
 						OnClick: func() { p.submitAccountEditor(prLocNow(c), ed) },

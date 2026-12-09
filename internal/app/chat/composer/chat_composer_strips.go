@@ -261,7 +261,7 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 	canPreview, canCopy := target.IsImage && onPreviewImage != nil, canCopyImg || onDisk
 	copyPath := func() {
 		c.WriteClipboard(target.Path)
-		a.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
+		a.PushToast(ui.Toast{Title: ui.Untrack(locales.MdContextCopiedPathToast), Type: "success"})
 	}
 	copyPrimary := func() {
 		if canCopyImg {
@@ -270,7 +270,7 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 					return
 				}
-				a.PushToast(ui.Toast{Title: m.ChatAttachmentImageCopiedToast(), Type: "success"})
+				a.PushToast(ui.Toast{Title: ui.Untrack(locales.ChatAttachmentImageCopiedToast), Type: "success"})
 			}
 			return
 		}
@@ -281,11 +281,11 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 	hasTop := false
 	if canPreview {
 		hasTop = true
-		menu.Item(m.ChatAttachmentMenuPreview()).OnClick(onPreviewImage)
+		menu.Item(ui.Untrack(locales.ChatAttachmentMenuPreview)).OnClick(onPreviewImage)
 	}
 	if onDisk {
 		hasTop = true
-		menu.Item(m.ChatAttachmentMenuOpen()).OnClick(func() { a.openSentAttachmentExternal(m, target) })
+		menu.Item(ui.Untrack(locales.ChatAttachmentMenuOpen)).OnClick(func() { a.openSentAttachmentExternal(m, target) })
 		menu.Item(kit.PreferredEditorRevealLabel(m)).OnClick(func() {
 			if a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 				mygo.Shell.ShowItemInFolder(target.Path)
@@ -296,13 +296,13 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 		if hasTop {
 			menu.Separator()
 		}
-		copyLabel := m.SettingsModelsCopyPath()
+		copyLabel := ui.Untrack(locales.SettingsModelsCopyPath)
 		if canCopyImg {
-			copyLabel = m.ChatAttachmentMenuCopyImage()
+			copyLabel = ui.Untrack(locales.ChatAttachmentMenuCopyImage)
 		}
 		menu.Item(copyLabel).OnClick(copyPrimary)
 		if canCopyImg && onDisk {
-			menu.Item(m.SettingsModelsCopyPath()).OnClick(copyPath)
+			menu.Item(ui.Untrack(locales.SettingsModelsCopyPath)).OnClick(copyPath)
 		}
 	}
 	if onRemove != nil {
@@ -310,14 +310,14 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 			menu.Separator()
 		}
 		if canCopy {
-			menu.Item(m.ChatAttachmentMenuCut()).OnClick(func() { copyPrimary(); onRemove() })
+			menu.Item(ui.Untrack(locales.ChatAttachmentMenuCut)).OnClick(func() { copyPrimary(); onRemove() })
 		}
-		menu.Item(m.CommonRemove()).Danger().OnClick(onRemove)
+		menu.Item(ui.Untrack(locales.CommonRemove)).Danger().OnClick(onRemove)
 	}
 }
 func (a *view) buildConnectMagpieButtonFor(pc paneComposer) {
-	c, pal, hovered := ui.Current(), theme.Reader(), ui.NewSignal(false)
-	readLabel := func() string { return locales.In(c.Locale()).ChatConnectMagpie() }
+	pal, hovered := theme.Reader(), ui.NewSignal(false)
+	readLabel := locales.ChatConnectMagpie
 	fgFn := func() s.Color {
 		cur := pal.Get()
 		if hovered.Get() {

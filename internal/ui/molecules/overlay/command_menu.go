@@ -5,6 +5,7 @@ package overlay
 
 import (
 	"cmp"
+	"fmt"
 	"hash/fnv"
 	"strconv"
 
@@ -63,7 +64,8 @@ type CommandMenuSpec struct {
 	MaxWidth     float32
 	MaxHeight    float32
 	Label        string
-	HeaderTitle  string // 兼容无障碍标签回退；极简模式不渲染顶栏
+	LabelFunc    func() string // 可选响应式无障碍标签（非空时优先于 Label，切语言原地零重建更新）
+	HeaderTitle  string        // 兼容无障碍标签回退；极简模式不渲染顶栏
 	Query        string
 	QueryFn      func() string
 	EmptyText    string
@@ -170,6 +172,7 @@ func renderCommandMenu(spec CommandMenuSpec) {
 		MaxHeight:    maxH,
 		Role:         ui.RoleMenu,
 		Label:        label,
+		LabelFunc:    spec.LabelFunc,
 		MotionPreset: MotionCrisp,
 		ScrollState:  scrollState,
 		HandleEscape: spec.HandleEscape,
@@ -244,6 +247,14 @@ func commandMenuContentHash(items []CommandMenuItem, query, emptyText string) ui
 		writeStr(it.Title)
 		writeStr(it.Description)
 		writeStr(it.Source)
+		writeStr(fmt.Sprintf("%p", it.Icon))
+		if it.IconColor.IsSet() {
+			var cb [4]byte
+			cb[0], cb[1], cb[2], cb[3] = byte(it.IconColor.R*255), byte(it.IconColor.G*255), byte(it.IconColor.B*255), byte(it.IconColor.A*255)
+			_, _ = h.Write(cb[:])
+		} else {
+			_, _ = h.Write([]byte{0})
+		}
 	}
 	return h.Sum64()
 }

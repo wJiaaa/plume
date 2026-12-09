@@ -13,6 +13,7 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -316,14 +317,24 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 		t.Fatalf("项目悬停卡应显示会话数与全部源目录，画面上是 %q", h.tester.Texts())
 	}
 
-	// 窗口失焦立即收起悬停卡。
+	// 等悬停卡入场弹簧过渡完全收敛（1s）后，再推进 1 秒时钟不应存在 60 FPS 持续空转帧循环（旧 guardLoop 会飙出 ~63 帧）。
+	h.tester.Advance(time.Second)
+	beforeFrames := h.tester.Stats().Frames
+	h.tester.Advance(time.Second)
+	if delta := h.tester.Stats().Frames - beforeFrames; delta > 4 {
+		t.Fatalf("侧栏悬停卡静态展示期不应维持 60 FPS 空转：1s 内帧数=%d", delta)
+	}
+
+	// 窗口失焦（与 desktop.go win.OnBlur 一致触发 DomainOverlays 通知）立即收起悬停卡。
 	focused := false
 	h.app.Host.IsWindowFocused = func() bool { return focused }
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.tester.Frame()
 	if h.tester.HasText("1 个聊天") {
 		t.Fatal("窗口失焦时悬停卡应立即收起")
 	}
 	focused = true
+	h.app.Signals.Notify(kit.DomainOverlays)
 
 	// 2. 聚焦会话行按 Shift+F10 打开会话菜单。
 	sessRow := findSidebarSessionRow(t, h, "键盘菜单会话")

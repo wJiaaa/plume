@@ -139,32 +139,43 @@ func effectiveStepStatus(phase corewf.PlanPhase, st corewf.TodoStatus) corewf.To
 func planStatusGlyph(key string, stateFn func() corewf.TodoStatus, reducedFn func() bool) ui.Element {
 	pal := theme.Reader()
 	palReduced := theme.ReducedOf(pal)
-	readReduced := func() bool { return (reducedFn != nil && reducedFn()) || palReduced() }
+	readRed := func() bool {
+		return palReduced() || (reducedFn != nil && reducedFn())
+	}
 	curState := ui.Untrack(stateFn)
+	curReduced := ui.Untrack(readRed)
 	box := ui.Box().Key(key).Style(s.Width(16), s.Height(16), s.Shrink(0))
 	theme.RepaintOn(box, pal)
+	type glyphKey struct {
+		st  corewf.TodoStatus
+		red bool
+	}
 	first := true
-	ui.Watch(stateFn, func(next, _ corewf.TodoStatus) {
+	ui.Watch(func() glyphKey {
+		return glyphKey{st: stateFn(), red: readRed()}
+	}, func(next, _ glyphKey) {
+		curState, curReduced = next.st, next.red
 		if !first {
-			curState = next
 			box.Repaint()
 		}
 		first = false
 	})
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		paintPlanStatusGlyph(painter, r, curState, ui.Untrack(readReduced), pal.Peek())
+		curP := pal.Peek()
+		paintPlanStatusGlyph(painter, r, curState, curReduced || painter.ReduceMotion(), curP)
 	})
 	return box
 }
 
 func planStatusGlyphStatic(key string, st corewf.TodoStatus, reducedFn func() bool) ui.Element {
 	pal := theme.Reader()
-	palReduced := theme.ReducedOf(pal)
-	readReduced := func() bool { return (reducedFn != nil && reducedFn()) || palReduced() }
+	readRed := theme.ReducedOf(pal)
 	box := ui.Box().Key(key).Style(s.Width(16), s.Height(16), s.Shrink(0))
 	theme.RepaintOn(box, pal)
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		paintPlanStatusGlyph(painter, r, st, ui.Untrack(readReduced), pal.Peek())
+		curP := pal.Peek()
+		red := ui.Untrack(readRed) || painter.ReduceMotion() || (reducedFn != nil && ui.Untrack(reducedFn))
+		paintPlanStatusGlyph(painter, r, st, red, curP)
 	})
 	return box
 }

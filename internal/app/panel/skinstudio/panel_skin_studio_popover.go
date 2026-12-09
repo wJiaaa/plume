@@ -248,7 +248,6 @@ func (a *view) buildSkinStudioQuickPopover() {
 		if winH > 0 {
 			scrollMaxH = min(scrollMaxH, max(float32(120), winH-180))
 		}
-		initM := locales.In(ui.Untrack(c.Locale))
 		dismiss := func() {
 			stopOpen()
 			stopClose()
@@ -271,7 +270,7 @@ func (a *view) buildSkinStudioQuickPopover() {
 			Surface:      kit.PopoverSurfacePanel,
 			NoScroll:     true,
 			Role:         ui.RoleDialog,
-			Label:        initM.SkinStudioTitle(),
+			Label:        ui.Untrack(locales.SkinStudioTitle),
 			OnClose:      dismiss,
 			OnCard: func(card ui.Element) {
 				card.OnHover(func(in bool) {
@@ -290,7 +289,7 @@ func (a *view) buildSkinStudioQuickPopover() {
 						s.Width(14), s.Height(14),
 						s.TextColor(func() s.Color { return pal.Get().InkMuted }), s.NoShrink(true),
 					)
-					ui.Text(func() string { return locales.In(c.Locale()).SkinStudioTitle() }).Style(
+					ui.Text(locales.SkinStudioTitle).Style(
 						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
 						s.TextColor(func() s.Color { return pal.Get().Ink }),
 						s.SingleLine(true), s.Grow(1), s.MinWidth(0),
@@ -303,14 +302,14 @@ func (a *view) buildSkinStudioQuickPopover() {
 							cur := pal.Get()
 							return s.Of(s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
 						}),
-					).Label(initM.SkinStudioOpenPanel())
+					).Label(ui.Untrack(locales.SkinStudioOpenPanel))
 					moreBtn.Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(2)).Children(func() {
 							fgDyn := s.Dynamic(func() s.Attr {
 								cur := pal.Get()
 								return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 							})
-							ui.Text(func() string { return locales.In(c.Locale()).CommonMore() }).Style(s.FontSize(theme.FontCaption), s.SingleLine(true), fgDyn)
+							ui.Text(locales.CommonMore).Style(s.FontSize(theme.FontCaption), s.SingleLine(true), fgDyn)
 							ui.Icon(icons.Chevron).Style(s.Width(12), s.Height(12), s.NoShrink(true), fgDyn)
 						})
 					})

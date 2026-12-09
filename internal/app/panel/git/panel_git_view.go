@@ -32,7 +32,7 @@ func (a *view) buildGitPane(tab *state.PanelTab) {
 	if tab == nil || tab.Git == nil {
 		return
 	}
-	c, pal, st := ui.Current(), theme.Reader(), tab.Git
+	pal, st := theme.Reader(), tab.Git
 	st.EnsureMaps()
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 
@@ -69,11 +69,10 @@ func (a *view) buildGitPane(tab *state.PanelTab) {
 					ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warnCol), s.NoShrink(true))
 					ui.Text(func() string {
 						_ = panelRev.Get()
-						m := locales.In(c.Locale())
 						if st.RiskyRepoKind == gitutil.RiskyRepoDotfiles {
-							return m.GitP8RiskyDotfilesRepo()
+							return locales.GitP8RiskyDotfilesRepo()
 						}
-						return m.GitP8RiskyHomeRepo()
+						return locales.GitP8RiskyHomeRepo()
 					}).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(warnCol), s.Grow(1), s.MinWidth(0))
 				})
 			})
@@ -130,7 +129,7 @@ func (a *view) buildGitHeader(tabID int, st *state.GitPanelState) {
 				m := locales.In(c.Locale())
 				branchText := ComputeGitSyncPlan(st.Status, m).Branch
 				if st.Loading && branchText == "—" {
-					return m.CommonLoading()
+					return locales.CommonLoading()
 				}
 				return branchText
 			}).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
@@ -349,7 +348,7 @@ func (a *view) buildGitSyncControl(key string, icon *ui.SVG, word string, state 
 }
 
 func (a *view) buildGitRepoPickerBar(tabID int, st *state.GitPanelState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.Signals.Signal(kit.DomainPanel)
 	type pickerSnap struct {
 		label      string
 		count      int
@@ -380,7 +379,7 @@ func (a *view) buildGitRepoPickerBar(tabID int, st *state.GitPanelState) {
 			}
 			return s.Of(s.BorderColor(cur.LineSoft), s.Background(bg), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 		}),
-	).Label(func() string { return locales.In(c.Locale()).GitRepoSwitch() }).Expanded(openReader).Ref(&st.RepoMenuAnchor)
+	).Label(locales.GitRepoSwitch).Expanded(openReader).Ref(&st.RepoMenuAnchor)
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	bar.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {

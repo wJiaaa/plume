@@ -89,20 +89,20 @@ func (a *view) buildSkinStudioSaveDialog() {
 	kit.ModalDialog(kit.ModalDialogSpec{
 		BackdropKey: "skin-save-backdrop",
 		DialogKey:   "skin-save-dialog",
-		Label:       msgsFn().SkinStudioSaveTitle(),
+		LabelFunc:   locales.SkinStudioSaveTitle,
 		Width:       420,
 		MinWidth:    320,
 		EstHeight:   250,
 		OnClose:     closeDialog,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
-				ui.Text(func() string { return msgsFn().SkinStudioSaveTitle() }).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
-				ui.Text(func() string { return msgsFn().SkinStudioSaveDetail() }).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted))
+				ui.Text(locales.SkinStudioSaveTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(locales.SkinStudioSaveDetail).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted))
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text(func() string { return msgsFn().SkinStudioNameLabel() }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(locales.SkinStudioNameLabel).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 					inp := ui.TextInputBase(nameSig).
-						Placeholder(msgsFn().SkinStudioNamePlaceholder()).
+						Placeholder(locales.SkinStudioNamePlaceholder).
 						OnChange(func() { a.SkinStudio.SaveName = nameSig.Peek() }).
 						OnSubmit(submit)
 					inp.Key("skin-save-name-input").
@@ -113,13 +113,13 @@ func (a *view) buildSkinStudioSaveDialog() {
 								return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Focused(s.BorderColor(cur.Accent)))
 							}),
 						).
-						Label(func() string { return msgsFn().SkinStudioNameLabel() }).
+						Label(locales.SkinStudioNameLabel).
 						Ref(&a.SkinStudio.SaveInputHandle)
 					if a.SkinStudio.SaveFocusPending {
 						a.SkinStudio.SaveFocusPending = false
 						inp.AutoFocus()
 					}
-					ui.Text(func() string { return msgsFn().SkinStudioNameHint() }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+					ui.Text(locales.SkinStudioNameHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
 
 				ui.Show(func() bool {
@@ -134,11 +134,11 @@ func (a *view) buildSkinStudioSaveDialog() {
 
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-save-cancel", LabelFunc: func() string { return msgsFn().CommonCancel() },
+						Key: "skin-save-cancel", LabelFunc: locales.CommonCancel,
 						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-save-submit", LabelFunc: func() string { return msgsFn().SkinStudioSaveButton() },
+						Key: "skin-save-submit", LabelFunc: locales.SkinStudioSaveButton,
 						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: saveDisabled.Get, OnClick: submit,
 					})
 				})
@@ -208,21 +208,21 @@ func (a *view) buildSkinStudioImportDialog() {
 	kit.ModalDialog(kit.ModalDialogSpec{
 		BackdropKey: "skin-import-backdrop",
 		DialogKey:   "skin-import-dialog",
-		Label:       msgsFn().SkinStudioImportTitle(),
+		LabelFunc:   locales.SkinStudioImportTitle,
 		Width:       520,
 		MinWidth:    340,
 		EstHeight:   460,
 		OnClose:     closeDialog,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
-				ui.Text(func() string { return msgsFn().SkinStudioImportTitle() }).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
-				ui.Text(func() string { return msgsFn().SkinStudioImportDetail() }).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(inkMuted))
+				ui.Text(locales.SkinStudioImportTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(locales.SkinStudioImportDetail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(inkMuted))
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					ui.Text(func() string { return msgsFn().SkinStudioJsonLabel() }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(locales.SkinStudioJsonLabel).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 					area := ui.TextAreaBase(srcSig).
 						Lines(5, 8).
-						Placeholder(msgsFn().SkinStudioJsonPlaceholder()).
+						Placeholder(locales.SkinStudioJsonPlaceholder).
 						OnChange(func() { a.SkinStudio.ImportSource = srcSig.Peek() })
 					area.Key("skin-import-json-input").
 						Style(
@@ -232,13 +232,13 @@ func (a *view) buildSkinStudioImportDialog() {
 								return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Focused(s.BorderColor(cur.Accent)))
 							}),
 						).
-						Label(func() string { return msgsFn().SkinStudioJsonLabel() }).
+						Label(locales.SkinStudioJsonLabel).
 						Ref(&a.SkinStudio.ImportInputHandle)
 					if a.SkinStudio.ImportFocusPend {
 						a.SkinStudio.ImportFocusPend = false
 						area.AutoFocus()
 					}
-					ui.Text(func() string { return msgsFn().SkinStudioJsonHint() }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+					ui.Text(locales.SkinStudioJsonHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
 
 				ui.Show(func() bool { return parseMemo.Get().parseErr != "" }, func() {
@@ -246,16 +246,17 @@ func (a *view) buildSkinStudioImportDialog() {
 						s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
 					)
 				})
-				ui.Dynamic(func() {
-					parsedSkin := parseMemo.Get().skin
+				ui.DynamicOn(func() *skinstudio.Skin {
+					return parseMemo.Get().skin
+				}, func(parsedSkin *skinstudio.Skin) {
 					if parsedSkin == nil {
 						return
 					}
 					modeLabel := func() string {
 						if parsedSkin.Base == "dark" {
-							return msgsFn().SettingsThemeDark()
+							return locales.SettingsThemeDark()
 						}
-						return msgsFn().SettingsThemeLight()
+						return locales.SettingsThemeLight()
 					}
 					ui.Column().Key("skin-import-preview").Style(
 						s.Width(200), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -285,11 +286,11 @@ func (a *view) buildSkinStudioImportDialog() {
 
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-import-cancel", LabelFunc: func() string { return msgsFn().CommonCancel() },
+						Key: "skin-import-cancel", LabelFunc: locales.CommonCancel,
 						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-import-submit", LabelFunc: func() string { return msgsFn().SkinStudioImportApply() },
+						Key: "skin-import-submit", LabelFunc: locales.SkinStudioImportApply,
 						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: importDisabled.Get, OnClick: submit,
 					})
 				})
@@ -303,30 +304,34 @@ func (a *view) buildSkinStudioRemoveDialog() {
 	if target == nil {
 		return
 	}
-	m := locales.In(ui.Current().Locale())
-	name := SkinStudioDisplayName(m, *target)
-	detail := m.SkinStudioRemoveDetail()
-	if cur, ok := a.activeStudioSkin(); ok && cur.ID == target.ID {
-		detail = m.SkinStudioRemoveActiveDetail()
-	}
 	id := target.ID
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
-		BackdropKey:  "skin-remove-backdrop",
-		DialogKey:    "skin-remove-dialog",
-		Label:        m.SkinStudioRemoveTitle(name),
-		Width:        380,
-		MinWidth:     300,
-		EstHeight:    190,
-		Title:        m.SkinStudioRemoveTitle(name),
-		Detail:       detail,
-		CancelKey:    "skin-remove-cancel",
-		ConfirmKey:   "skin-remove-confirm",
-		ConfirmLabel: m.SkinStudioRemove(),
-		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel: func() {
-			a.SkinStudio.RemoveConfirm = nil
-			a.Signals.Notify(kit.DomainOverlays)
-		},
-		OnConfirm: func() { a.removeSkinStudioID(id) },
+	// ConfirmDialog 的标题/说明/按钮文案在浮层 body 内才使用、只收 string，语言作为 DynamicOn 键传入。
+	ui.DynamicOn(ui.Current().Locale, func(locale string) {
+		m := locales.In(locale)
+		name := SkinStudioDisplayName(m, *target)
+		detail := m.SkinStudioRemoveDetail()
+		if cur, ok := a.activeStudioSkin(); ok && cur.ID == target.ID {
+			detail = m.SkinStudioRemoveActiveDetail()
+		}
+		title := m.SkinStudioRemoveTitle(name)
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey:  "skin-remove-backdrop",
+			DialogKey:    "skin-remove-dialog",
+			Label:        title,
+			Width:        380,
+			MinWidth:     300,
+			EstHeight:    190,
+			Title:        title,
+			Detail:       detail,
+			CancelKey:    "skin-remove-cancel",
+			ConfirmKey:   "skin-remove-confirm",
+			ConfirmLabel: m.SkinStudioRemove(),
+			ConfirmTone:  kit.DialogToneDanger,
+			OnCancel: func() {
+				a.SkinStudio.RemoveConfirm = nil
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() { a.removeSkinStudioID(id) },
+		})
 	})
 }

@@ -84,7 +84,8 @@ func ActionButton(spec ActionButtonSpec) ui.Element {
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
 func CopyIconButton(spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
 	if spec.Label == "" {
-		spec.Label = locales.In(ui.Current().Locale()).CommonCopy()
+		// 包级函数走 i18n.Say，原样交给按钮 Label/Tooltip 时由 MyGo 认领为绑定，切语言原地更新、不重建视图。
+		spec.Label = locales.CommonCopy()
 	}
 	return action.CopyButton(spec)
 }
@@ -94,15 +95,11 @@ type CopyPillSpec = action.CopyPillSpec
 
 // CopyPillButton 渲染固定宽度、零抖动的图标+文字复制按钮（自动填充默认本地化文案），返回元素与反馈态信号。
 func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
-	m := locales.In(ui.Current().Locale())
-	if spec.CopyText == "" {
-		spec.CopyText = m.CommonCopy()
+	if spec.CopyText == "" && spec.CopyTextFunc == nil {
+		spec.CopyTextFunc = locales.CommonCopy
 	}
-	if spec.CopiedText == "" {
-		spec.CopiedText = m.CommonCopied()
-	}
-	if spec.Label == "" {
-		spec.Label = spec.CopyText
+	if spec.CopiedText == "" && spec.CopiedTextFunc == nil {
+		spec.CopiedTextFunc = locales.CommonCopied
 	}
 	return action.CopyPillButton(spec)
 }
@@ -133,8 +130,7 @@ func DrawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix fl
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
 func SearchInputBox(spec SearchInputSpec) ui.Element {
 	if spec.ClearLabel == "" && spec.ClearLabelFunc == nil {
-		c := ui.Current()
-		spec.ClearLabelFunc = func() string { return locales.In(c.Locale()).CommonClearSearch() }
+		spec.ClearLabelFunc = locales.CommonClearSearch
 	}
 	return form.SearchBox(spec)
 }

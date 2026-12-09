@@ -168,11 +168,11 @@ func (a *view) buildPermissionMenu() {
 		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle }, a.Overlays.PermBtnHandle)
 		kit.Popover(kit.PopoverSpec{
 			Key: "permission-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
-			Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, Role: ui.RoleMenu, Label: m.PermMenuLabel(),
+			Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, Role: ui.RoleMenu, Label: ui.Untrack(locales.PermMenuLabel),
 			OnClose: func() { a.Overlays.PermMenuOpen = false; a.ClearAnchorPane(); a.Signals.Notify(kit.DomainOverlays) },
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					kit.PopoverMenuSectionLabel("", m.PermSectionTitle(), 4)
+					kit.PopoverMenuSectionLabel("", ui.Untrack(locales.PermSectionTitle), 4)
 					if tightened {
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
@@ -181,7 +181,7 @@ func (a *view) buildPermissionMenu() {
 						).Children(func() {
 							muted := palMuted(pal)
 							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(muted), s.NoShrink(true))
-							ui.Text(m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
+							ui.Text(ui.Untrack(func() string { return locales.PermProjectConstraintNote(PermissionModeLabelFor(m, eff)) })).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
 						})
 					}
 					for _, opt := range opts {

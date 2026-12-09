@@ -93,10 +93,9 @@ func bindSessionRowKbFocus(el ui.Element, kbModeSig *ui.Signal[bool]) {
 func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Time, opts sessionRowOpts) {
 	c := ui.Current()
 	r := theme.Reader()
-	m := locales.In(ui.Untrack(c.Locale))
 	title := summary.Title
 	if title == "" {
-		title = m.TrayNewSessionFallback()
+		title = ui.Untrack(locales.TrayNewSessionFallback)
 	}
 	rowKey, sessionID := keyPrefix+summary.ID, summary.ID
 	hasChildren := len(opts.children) > 0
@@ -335,25 +334,27 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		})
 
 		ui.Show(revealMemo, func() {
-			curM := locales.In(c.Locale())
 			theme.ApplyMotion(
 				ui.Row().Key(rowKey+"-actions").Style(
 					s.Position(s.Absolute), s.Right(6), s.Top(5), s.Height(22), s.Gap(2), s.Align(s.Center),
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				pinIcon, pinTip, pinLabel := icons.Pin, curM.SidebarPinSession(), curM.SidebarPinSessionLabel(title)
+				// 只说出最终选用的文案，被覆盖掉的那组无法被认领，会触发整窗重建。
+				pinIcon, pinTip, pinLabel := icons.Pin, "", ""
 				if summary.Pinned {
-					pinIcon, pinTip, pinLabel = icons.PinOff, curM.SessionMenuUnpin(), curM.SidebarUnpinSessionLabel(title)
+					pinIcon, pinTip, pinLabel = icons.PinOff, locales.SessionMenuUnpin(), locales.SidebarUnpinSessionLabel(title)
+				} else {
+					pinTip, pinLabel = locales.SidebarPinSession(), locales.SidebarPinSessionLabel(title)
 				}
 				pinBtn := kit.SidebarSmallIconButton(rowKey+"-pin", pinLabel, pinTip, pinIcon, false, func() {
 					sidebarsess.SetSessionPinned(a.App, a.host.Sessions, sessionID, !summary.Pinned)
 				}, openContextMenuFromEl)
-				archiveBtn := kit.SidebarSmallIconButton(rowKey+"-archive", curM.SidebarArchiveSessionLabel(title), curM.SidebarArchiveSession(), icons.Archive, false, func() {
+				archiveBtn := kit.SidebarSmallIconButton(rowKey+"-archive", locales.SidebarArchiveSessionLabel(title), locales.SidebarArchiveSession(), icons.Archive, false, func() {
 					sidebarsess.SetSessionArchived(a.App, a.host.Sessions, sessionID, true)
 				}, openContextMenuFromEl)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", curM.SidebarSessionActionsLabel(title), curM.SidebarSessionActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
+				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", locales.SidebarSessionActionsLabel(title), locales.SidebarSessionActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
 					mn := a.SessionList.Menu
 					if mn != nil && mn.SessionID == sessionID && mn.AnchorKey == rowKey && !mn.BelowAnchor && !mn.FromPoint {
 						a.CloseSessionMenu()

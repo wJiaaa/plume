@@ -220,7 +220,7 @@ func buildPinWindowView(bmp *ui.Bitmap, onClose func()) {
 				st.Shadow(st.BoxShadow{Y: 4, Blur: 12, Color: st.RGBA(0, 0, 0, 0.35)}),
 				st.Cursor(st.CursorPointer),
 				theme.HoverOf(palReader),
-			).Label(func() string { return locales.In(c.Locale()).ShotPinnedClose() })
+			).Label(locales.ShotPinnedClose)
 			closeBtn.Children(func() {
 				ui.Icon(icons.Close).Style(st.Width(13), st.Height(13), st.TextColor(st.RGB(255, 255, 255)))
 			})

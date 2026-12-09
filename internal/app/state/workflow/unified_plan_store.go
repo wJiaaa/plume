@@ -68,6 +68,7 @@ type SessionPlanState struct {
 	RequestID      string
 	Baseline       *corewf.UnifiedPlan
 	Plan           *corewf.UnifiedPlan
+	GoalUserEdited bool
 	SelectedStepID string
 	DetailTab      PlanDetailTab
 	ExpandedSteps  map[string]bool
@@ -221,10 +222,10 @@ func (m *UnifiedPlanManager) LoadDraft(sid, requestID string, draft *corewf.Unif
 
 	if existing := m.sessions[sid]; existing != nil && existing.Plan != nil && existing.Plan.Phase == corewf.PhaseReviewing {
 		existing.RequestID = strings.TrimSpace(requestID)
-		if incoming.Goal != "" {
+		if incoming.Goal != "" && !existing.GoalUserEdited {
 			existing.Plan.Goal = incoming.Goal
 		}
-		if incoming.Title != "" {
+		if incoming.Title != "" && !existing.GoalUserEdited {
 			existing.Plan.Title = incoming.Title
 		}
 		if incoming.PlanFile != "" {
@@ -236,7 +237,8 @@ func (m *UnifiedPlanManager) LoadDraft(sid, requestID string, draft *corewf.Unif
 		if incoming.ProviderID != "" {
 			existing.Plan.ProviderID = incoming.ProviderID
 		}
-		m.ApplyKeepPlanningResponse(sid, incoming.Steps)
+		// 传入保留原始空 ID 的克隆步骤，防止未带 ID 的 AI 建议步在匹配前被顺编撞上用户编辑步。
+		m.ApplyKeepPlanningResponse(sid, corewf.ClonePlanSteps(draft.Steps))
 		return existing
 	}
 
@@ -271,7 +273,14 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 	m.ensureInit()
 
 	existing := m.sessions[sid]
-	if existing == nil || existing.Plan == nil {
+	startFresh := existing == nil || existing.Plan == nil
+	if !startFresh && existing.Plan.Phase == corewf.PhaseDone {
+		planIDChanged := strings.TrimSpace(exec.PlanID) != "" && existing.Plan.PlanID != "" && strings.TrimSpace(exec.PlanID) != existing.Plan.PlanID
+		if planIDChanged || !corewf.AllCompleted(corewf.PlanStepsToTodos(exec.Steps)) {
+			startFresh = true
+		}
+	}
+	if startFresh {
 		cp := exec.Clone()
 		cp.SessionID = sid
 		cp.Steps = corewf.NormalizePlanSteps(cp.Steps, false)
@@ -288,12 +297,17 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 		if cp.Phase == corewf.PhaseDone && cp.Report == nil && len(cp.Steps) > 0 {
 			rep := corewf.SynthesizePlanReport(cp, "", m.now())
 			cp.Report = &rep
+		} else if cp.Phase != corewf.PhaseDone {
+			cp.Report = nil
 		}
 		st := &SessionPlanState{
 			SessionID:     sid,
 			Plan:          cp,
 			DetailTab:     DetailTabNode,
 			ExpandedSteps: map[string]bool{},
+		}
+		if existing != nil {
+			st.Revision = existing.Revision
 		}
 		if len(cp.Steps) > 0 {
 			st.SelectedStepID = cp.Steps[0].ID
@@ -315,6 +329,8 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 			rep := corewf.SynthesizePlanReport(merged, "", m.now())
 			merged.Report = &rep
 		}
+	} else {
+		merged.Report = nil
 	}
 	existing.Plan = merged
 	existing.RequestID = ""

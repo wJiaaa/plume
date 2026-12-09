@@ -131,13 +131,7 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 
 	// FocusBind 写入焦点信号时同步写回 st.FocusField，保持普通状态字段一致。
 	ui.Watch(bridge.focusField.Get, func(cur, _ string) { st.FocusField = cur })
-
-	allEntries := func() []corediag.Entry { _ = bridge.rev.Get(); return host.currentEntries(st) }
-	filteredEntries := func() []corediag.Entry {
-		_ = bridge.rev.Get()
-		_ = bridge.query.Get()
-		return st.FilterEntries(host.currentEntries(st))
-	}
+	allMemo, timelineMemo, filteredMemo := newTraceMemos(st, host, bridge)
 
 	root := ui.Column().Key("diag-trace-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0))
 	rootSize, winSize := root.Size(), c.Size()
@@ -171,8 +165,8 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 
 	root.Children(func() {
 		buildTraceToolbar(st, host, bridge, lbl, ic)
-		buildTraceTimeline(st, bridge, allEntries, lbl)
-		buildTraceTotalsBar(st, bridge, allEntries, filteredEntries, lbl, ic)
+		buildTraceTimeline(st, bridge, timelineMemo, lbl)
+		buildTraceTotalsBar(st, bridge, allMemo, filteredMemo, lbl, ic)
 
 		errPad := s.Padding(0, theme.Space10, theme.Space6, theme.Space10)
 		buildReactiveBanner("diag-trace-err", feedback.BannerDanger, ic.Alert, errPad,
@@ -182,11 +176,11 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 
 		// 主体四态：0=列表与抽屉，1=空加载态，2=无记录，3=无筛选匹配。
 		bodyMode := ui.NewMemo(func() int {
-			all := allEntries()
+			all := allMemo.Get().entries
 			if host.currentLoading(st) && len(all) == 0 {
 				return 1
 			}
-			if len(filteredEntries()) == 0 {
+			if len(filteredMemo.Get().entries) == 0 {
 				if len(all) > 0 {
 					return 3
 				}
@@ -216,10 +210,10 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 					s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Align(s.Stretch),
 				).Children(func() {
 					ui.Show(func() bool { return !(narrowMemo.Get() && bridge.selectedID.Get() != "") }, func() {
-						buildTraceList(st, bridge, filteredEntries, lbl, ic)
+						buildTraceList(st, bridge, filteredMemo, lbl, ic)
 					})
 					ui.Show(func() bool { return bridge.selectedID.Get() != "" }, func() {
-						buildTraceDetailDrawer(st, host, bridge, allEntries, filteredEntries, narrowMemo, panelWFn, lbl, ic)
+						buildTraceDetailDrawer(st, host, bridge, allMemo, filteredMemo, narrowMemo, panelWFn, lbl, ic)
 					})
 				})
 			}
@@ -356,18 +350,20 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, l
 
 func buildTraceTotalsBar(
 	st *statediag.TracePanelState, bridge *traceBridge,
-	allEntries, filteredEntries func() []corediag.Entry, lbl Labels, ic Icons,
+	allMemo, filteredMemo *ui.Memo[*traceEntriesSnapshot], lbl Labels, ic Icons,
 ) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	totalsMemo := ui.NewMemo(func() statediag.TraceTotals { return statediag.SummarizeTotals(allEntries()) })
+	totalsMemo := ui.NewMemo(func() statediag.TraceTotals { return statediag.SummarizeTotals(allMemo.Get().entries) })
 	metaText := s.Of(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true))
 	ui.Row().Key("diag-trace-totals").Style(
 		s.Width(s.Fill), s.NoShrink(true),
 		s.Padding(theme.Space4, theme.Space12, theme.Space6, theme.Space12),
 		s.Gap(theme.Space8), s.Align(s.Center),
 	).Children(func() {
-		ui.Text(func() string { return fmt.Sprintf("%d/%d", len(filteredEntries()), len(allEntries())) }).Style(metaText)
+		ui.Text(func() string {
+			return fmt.Sprintf("%d/%d", len(filteredMemo.Get().entries), len(allMemo.Get().entries))
+		}).Style(metaText)
 
 		ui.Show(func() bool { _ = bridge.rev.Get(); return st.Export.LastFormat != "" && st.Export.LastError == "" }, func() {
 			ui.Text(func() string {

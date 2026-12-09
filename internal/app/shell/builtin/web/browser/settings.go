@@ -123,7 +123,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 				}
 				form.TextField(form.TextFieldSpec{
 					BoxKey: "browser-set-custom-url-box", InputKey: "browser-set-custom-url-in", Value: p.settingsUI.customDraftSig,
-					Label: initM.BrowserSettingsSearchEngineTitle(), Placeholder: initM.BrowserSettingsCustomSearchPlaceholder(),
+					LabelFunc: locales.BrowserSettingsSearchEngineTitle, PlaceholderFunc: locales.BrowserSettingsCustomSearchPlaceholder,
 					OnChange: saveCustom,
 					OnTextKey: func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter {

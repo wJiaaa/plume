@@ -50,7 +50,7 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 			ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 10), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string { return codeviewLabelsForLocale(c.Locale()).Output }).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(palFaint(pal)))
 				ui.Spacer()
-				kit.CopyPillButton(kit.CopyPillSpec{Key: key + "-copy", Label: locales.In(ui.Untrack(c.Locale)).ToolCopyOutput(), TextFunc: func() string { return tc.LiveOutput }, Height: 22, FontSize: 11.5, IconSize: 12})
+				kit.CopyPillButton(kit.CopyPillSpec{Key: key + "-copy", LabelFunc: locales.ToolCopyOutput, TextFunc: func() string { return tc.LiveOutput }, Height: 22, FontSize: 11.5, IconSize: 12})
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
 			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 12)).Children(func() {
@@ -138,7 +138,7 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 				})
 				return
 			}
-			ui.Text(a.emptyResultStatusText(sessionID, m, tc)).Style(s.FontSize(12), s.TextColor(palFaint(pal)))
+			ui.Text(func() string { return a.emptyResultStatusText(sessionID, locales.In(c.Locale()), tc) }).Style(s.FontSize(12), s.TextColor(palFaint(pal)))
 		})
 	})
 }
@@ -171,7 +171,7 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 		})
 	})
 	if tc.DiffTruncated > 0 {
-		ui.Text(m.ToolDiffTruncatedNotice(tc.DiffTruncated)).Style(s.FontSize(11.5), s.TextColor(palFaint(pal)))
+		ui.Text(func() string { return locales.ToolDiffTruncatedNotice(tc.DiffTruncated) }).Style(s.FontSize(11.5), s.TextColor(palFaint(pal)))
 	}
 }
 

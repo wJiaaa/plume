@@ -222,7 +222,7 @@ func (a *view) buildThinkingMenu() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12)).Children(func() {
 					// 标题行：推理强度 + 当前档位（普通蓝 / 最高档紫）+ 右侧「?」帮助按钮。
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text(func() string { return readMsgs().EffortTitle() }).Style(s.FontSize(14), s.TextColor(inkMutedCol), s.SingleLine(true))
+						ui.Text(locales.EffortTitle).Style(s.FontSize(14), s.TextColor(inkMutedCol), s.SingleLine(true))
 						ui.DynamicOn(curIdxMemo.Get, func(idx int) {
 							opt, atMax := options[idx], len(options) > 1 && idx == maxIdx
 							valCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
@@ -242,7 +242,7 @@ func (a *view) buildThinkingMenu() {
 						ui.Spacer()
 						kit.IconButton(kit.IconButtonSpec{
 							Key: "effort-help-btn", Icon: icons.CircleHelp,
-							LabelFunc: func() string { return readMsgs().EffortHelpButton() },
+							LabelFunc: locales.EffortHelpButton,
 							Size:      22, IconSize: 13, Radius: pal.Peek().RBtn, ActiveFunc: helpOpenMemo.Get,
 							OnClick: func() {
 								a.Overlays.ThinkingHelpOpen = !a.Overlays.ThinkingHelpOpen
@@ -253,8 +253,8 @@ func (a *view) buildThinkingMenu() {
 
 					// 方向标注：更快 ↔ 更聪明。
 					ui.Row().Style(s.Width(s.Fill), s.Margin(8, 0, 6, 0), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-						ui.Text(func() string { return readMsgs().EffortFaster() }).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.SingleLine(true))
-						ui.Text(func() string { return readMsgs().EffortSmarter() }).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.SingleLine(true))
+						ui.Text(locales.EffortFaster).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.SingleLine(true))
+						ui.Text(locales.EffortSmarter).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.SingleLine(true))
 					})
 
 					// 点阵分档滑杆（19 列 × 3 行，支持点击、拖拽与方向键切档）。
@@ -296,7 +296,7 @@ func (a *view) buildThinkingMenu() {
 									ui.Text(func() string { return eOpt.Detail(readMsgs()) }).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(inkFaintCol))
 								})
 							}
-							ui.Text(func() string { return readMsgs().EffortProviderNote() }).Style(s.Padding(4, 0, 0, 0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(inkFaintCol))
+							ui.Text(locales.EffortProviderNote).Style(s.Padding(4, 0, 0, 0), s.FontSize(12), s.LineHeight(1.5), s.TextColor(inkFaintCol))
 						})
 					})
 				})

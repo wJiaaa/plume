@@ -194,7 +194,7 @@ func (p *Plugin) buildInspectBar(
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				display.Badge(display.BadgeSpec{
-					Key: "browser-inspect-tag", Text: locNow(c).BrowserInspectTitle(), Tone: display.BadgeInfo,
+					Key: "browser-inspect-tag", TextFunc: locales.BrowserInspectTitle, Tone: display.BadgeInfo,
 				})
 				ui.Text(card.Selector).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),

@@ -17,6 +17,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 type planPaneMode uint8
@@ -186,11 +187,9 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 	if tab == nil {
 		return
 	}
-	c := ui.Current()
-	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
+	pal := theme.Reader()
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
-
 	panelRev := a.Signals.Signal(kit.DomainPanel)
 	localRev := ui.NewSignal[uint64](0)
 	bump := func() {
@@ -332,7 +331,8 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 					Key:       fmt.Sprintf("plan-empty-%d", tab.Id),
 					Icon:      icons.FileText,
 					IconSize:  28,
-					Title:     msgsFn().PlanPanelEmpty(),
+					IconColor: pal.Peek().InkFaint,
+					Title:     locales.PlanPanelEmpty(),
 					PadBottom: 20,
 				})
 			}
@@ -348,13 +348,13 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
 	}, kit.PopoverHostOptions{}, func() {
-		a.buildPlanPickerPopover(tab, revTick, bump, msgsFn())
+		a.buildPlanPickerPopover(tab, revTick, bump)
 	})
 
 	kit.PopoverHost(func() bool {
 		_ = revTick()
 		return modeMemo.Get() == planPaneLegacy && extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
 	}, kit.PopoverHostOptions{}, func() {
-		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen, msgsFn())
+		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen)
 	})
 }

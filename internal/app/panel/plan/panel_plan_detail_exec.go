@@ -72,7 +72,7 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 	if !initSnap.found {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
 			Key: fmt.Sprintf("plan-exec-empty-%d", tabID), Icon: icons.ListChecks,
-			IconSize: 26, Title: locales.In(ui.Untrack(c.Locale)).PlanDetailNoStepSelected(), PadBottom: 20,
+			IconSize: 26, TitleFunc: locales.PlanDetailNoStepSelected, PadBottom: 20,
 		})
 		return
 	}

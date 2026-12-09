@@ -320,7 +320,7 @@ func (p *Plugin) buildWorktreeChip(r ui.Reader[theme.Palette], c *ui.Context, sl
 			)
 		}),
 	).Label(branch).Expanded(openMemo).Ref(anchorPtr)
-	theme.AttachTooltip(btn, func() string { return locales.In(c.Locale()).WtChipTip(branch) }, theme.TooltipTop)
+	theme.AttachTooltip(btn, func() string { return locales.WtChipTip(branch) }, theme.TooltipTop)
 
 	btn.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {

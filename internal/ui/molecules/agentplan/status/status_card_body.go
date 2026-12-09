@@ -26,7 +26,7 @@ func buildMinimalPopoverBody(
 	snapMemo *ui.Memo[Snapshot],
 	scrollSt *ui.ScrollState,
 	paused bool,
-	labels Labels,
+	labels labelSource,
 	onSelect func(id string),
 ) {
 	itemIDsMemo := ui.NewMemoFunc(func() []string {
@@ -52,12 +52,17 @@ func buildMinimalPopoverBody(
 	})
 
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(6, 5, 5, 5), s.Gap(2)).Children(func() {
-		if labels.HeaderTitle != "" {
-			ui.Text(labels.HeaderTitle).Key(key+"-title").Style(
-				s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				s.Padding(2, 8, 3, 8), s.SingleLine(true),
-			)
+		titleStyle := s.Of(
+			s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			s.Padding(2, 8, 3, 8), s.SingleLine(true),
+		)
+		if labels.dynamic != nil {
+			ui.Show(func() bool { return labels.read().HeaderTitle != "" }, func() {
+				ui.Text(func() string { return labels.read().HeaderTitle }).Key(key + "-title").Style(titleStyle)
+			})
+		} else if labels.static.HeaderTitle != "" {
+			ui.Text(labels.static.HeaderTitle).Key(key + "-title").Style(titleStyle)
 		}
 
 		ui.Box().Key(key+"-box").Style(s.Width(s.Fill), s.Dynamic(maxHAttr)).Children(func() {

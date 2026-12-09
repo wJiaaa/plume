@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-09 23:30`  
-> **最新基线**：`HEAD=f49f400d` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 20 项缺陷与 7 项产品需求均已完成纯 MyGo 1.0 响应式移植、16ms 逐帧动效审计、真机后台 Metal 采样与全量门禁终验 PASS）  
+> **最后更新时间**：`2026-12-10 00:30`  
+> **最新基线**：`HEAD=4b830190` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；已修复 21 项缺陷并完成 7 项产品需求纯 MyGo 1.0 响应式移植、验收与全量门禁终验 PASS）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **20 项已核实任务**（`P0 × 11` / `P1 × 7` / `P2 × 2`）—— **20 项全部已修复并验收通过（`#001`–`#020`），待修复清零**；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **24 项已核实任务**（`P0 × 12` / `P1 × 7` / `P2 × 5`）—— **21 项已修复并验收通过（`#001`–`#021`）**，**2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建），**1 项待分批排查治理**（`#024` 原 400 行硬限时期遗留压行代码可读性恢复）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -31,6 +31,10 @@
 | `#018` | `2026-12-09 20:54` | **P1** | `[x] 已修复` | `d86b6ee8` / `f49f400d` | 子智能体胶囊跨回合漂移与左侧蓝色激活竖条冗余、运行态计划卡片未默认收起且展开裁切标题 | 已核实并验收 PASS（0 蓝竖条 + 按 `RoundIdx` 独立锚定与独立计时 + 非 Draft 默认收起 + 3 条 Substeps 防标题裁切） | [018-20261209-2054-status-round-anchoring-selbar-and-plan-default-collapsed.md](2026-12-09/018-20261209-2054-status-round-anchoring-selbar-and-plan-default-collapsed.md) |
 | `#019` | `2026-12-09 20:57` | **P1** | `[x] 已修复` | `b765393b` / `d86b6ee8` | 计划卡头与子智能体胶囊垂直居中对齐缺陷、全局圆角规范治理、主设置弹窗打开动效回归及计划进行态恢复 3×2 点阵脉冲加载动画 | 已核实并验收 PASS（2× 垂直居中偏差 `≤0.5px` + 全局克制圆角 + 3 模态窗双向 16ms 零阶跃零腰斩 + 3×2 六点脉冲点阵） | [019-20261209-2057-alignment-radius-scale-dialog-open-and-todo-pulse-loading.md](2026-12-09/019-20261209-2057-alignment-radius-scale-dialog-open-and-todo-pulse-loading.md) |
 | `#020` | `2026-12-09 21:16` | **P0** | `[x] 已修复` | `727aa119` | 斜杠命令上拉菜单滚动失控反复弹顶闪崩与中文 IME 组合输入裂隙/漏筛/抢键严重缺陷 | 已核实并验收 PASS（常驻 Popover 20 次 Hover 挂载 `==1` 0 弹顶 + 非空 `/` IME 0 假空格裂隙/实时筛选/全 5 键 100% 礼让） | [020-20261209-2116-command-menu-scroll-reset-and-ime-composition-clash.md](2026-12-09/020-20261209-2116-command-menu-scroll-reset-and-ime-composition-clash.md) |
+| `#021` | `2026-12-10 00:12` | **P0** | `[x] 已修复` | `3f04e5fb` | Windows 10 十会话高并发切会话卡顿、`PanelTrace` `O(N^2)` 冻屏与隐藏态 WebView2 截图死锁 | 已核实并验收 PASS（5 期治理：按会话版本 + `ui.Memo` 索引 + 截图超时门控 + 纯 Go `.gitignore` + 去 60FPS `guardLoop`；10/10 完结、切会话 `p50 -55%` / `max -69%`、单帧分配 -99.7%） | [021-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md](2026-12-10/021-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md) |
+| `#022` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo `editor.View` / `editor.DiffView` 挂载时在构建体内读语言，切换语言整窗视图重建（上游） | 已核实（插桩 `langInBody` 置位栈 + 源码：`ui/editor/mount.go:66`、`diffmount.go:42`、`diffparts.go:60/146/160`），Plume 侧无无副作用绕法 | [022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md](2026-12-10/022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md) |
+| `#023` | `2026-12-10 00:16` | **P2** | `[ ] 待上游修复` | — | MyGo 全局语言读取计数不分 goroutine，后台读取被记到主线程构建体，切换语言概率性整窗重建（上游） | 已核实（插桩按 goroutine 分栈抓到跨 goroutine 误记 + 源码：`internal/reactive/owner.go:352/362`、`outside.go:35`） | [023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md](2026-12-10/023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md) |
+| `#024` | `2026-12-10 00:27` | **P2** | `[ ] 待排查治理` | — | 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复 | 已核实（全仓 1,679 生产文件扫描：402 个 380–400 行压线文件贡献 52.4% 超长行，单文件门禁已放宽至 650 行，待按域分批展开） | [024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md) |
 
 ---
 
@@ -217,6 +221,36 @@
   - [x] 协同需求 `#007` 将 `Popover` + `NativeScroll` 固定为常驻挂载，行选中态改为独立响应式信号原地零重建秒切，实测滚轮 + 20 次 Hover 挂载实例 `== 1`、0 弹顶、0 闪烁、0 惯性中断。
   - [x] 修复 `richinput` 非空文档 IME 组合态与预编辑串感知（含带撇号拼音 `com'pact`），彻底消除 `/ plan` 假空格裂隙，实现 `/` 后组合拼音实时筛选高亮与 `Enter`/`Tab`/`↑`/`↓`/`Esc` 全 5 键 100% 礼让 IME，先红后绿回归单测与双主题 E2E 全部 PASS。
 
+### `#021` Windows 10 十会话高并发切会话卡顿、`PanelTrace` `O(N^2)` 冻屏与隐藏态 WebView2 截图死锁（`2026-12-10 00:12`｜P0｜`[x] 已修复`）
+- **详情文档**：[021-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md](2026-12-10/021-20261210-0012-windows-concurrency-stall-and-hidden-screenshot-deadlock.md)
+- **核心现象**：Windows 10 4C/4T 真机 10 会话 + 9 子智能体 + 7 WebView2 标签并发压测下切会话延迟 `p50 614.7ms / max 3,301.8ms`，1 个浏览器会话末次截图永久挂起（60s 排空超时并锁死 7 渲染器 LRU 回收），峰值并发子进程 32 个；受控 A/B 隔离实证 0 浏览器仅开 `trace` 面板单帧即达 `5,836.7ms`（`337.6MB / 2.4M` 分配 / `10` 次 GC / 滚轮 `11.6s` 冻屏），而 4 浏览器无 `trace` 切会话仅 `p50 22.1ms`，隐藏/`0×0` 页截图挂起 `14.9–24.9s`。
+- **关键定位**：① `internal/app/panel/frame/panel_diagnostics.go` + `diagnostics/{signals,trace_host,trace_timeline,trace_detail}.go` + `internal/core/agent/runtime/diagnostics/store.go`（跨会话全局诊断版本号扇出 + 无 `ui.Memo` 索引的 `O(N^2)` 渲染与重复脱敏反序列化）；② `internal/app/shell/builtin/web/{browser,preview}/*`（WebView2 隐藏/`0×0` 态调用 `CapturePreview` 无可见性门控与超时看门狗）；③ `internal/core/agent/tools/{runtime/grep_helper,tool_grep,tool_glob}.go`（逐目录派生 `git check-ignore` 子进程风暴）+ `internal/app/sidebar/sessions/sidebar_session_card.go`（悬停卡 60 FPS `guardLoop`）。
+- **修复与验收（`3f04e5fb`）**：
+  - [x] 完成全部 5 期修复：`diagnostics.Store` 按会话版本号 + WAL 只读句柄与脱敏去重缓存、`PanelTrace` `ui.Memo` 索引快照与 `O(1)` 邻接定位、共享 `web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 匹配消除 `grep`/`glob` 子进程风暴、移除侧栏悬停卡 60 FPS `guardLoop`。
+  - [x] 改动子包 `-race -count=3`、`make check-fast`、`make check-sdk` 与全量 `make test` 全绿；Windows 10 4C/4T 真机同口径复测实现 `10/10 + 9/9` 全部干净完结（`drain 60s→7s`）、切会话 `p50 614.7→275.8ms (-55%)` / `max 3,301.8→1,015.9ms (-69%)`、`trace` 最差单帧 `5,836.7→275.5ms`（分配 `337.6→1.1MB`、`0` GC）、隐藏/`0×0` 截图 `14.9–24.9s → 2.01s` 可操作快失败、峰值子进程 `32→13 (-59%)`、冷却期 LRU 正常释放且整套内存 `-56MB`。
+
+### `#022` MyGo `editor.View` / `editor.DiffView` 挂载时在构建体内读语言，切换语言整窗视图重建（上游）（`2026-12-10 00:16`｜P2｜`[ ] 待上游修复`）
+- **详情文档**：[022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md](2026-12-10/022-20261210-0016-mygo-editor-mount-locale-read-window-rebuild.md)
+- **核心现象**：窗口里挂着任一代码编辑器或 diff 视图（源码预览、Git diff、聊天工具 diff/读文件、审批卡 diff、交付弹层、PR diff、计划源码）时，切换界面语言整窗根视图重建，展开的菜单、弹窗与构建体内状态丢失。
+- **关键定位**：MyGo `ui/editor/mount.go:66`、`ui/editor/diffmount.go:42`、`ui/editor/diffparts.go:60/146/160` 挂载时直接 `l10n.In(c.Locale())`，经 `ui/services.go:28-33` 置位 `langInBody`，`ui/engine.go:774-802` 在语言变化时整窗重跑 `view`。
+- **待办**：
+  - [ ] 上游把编辑器内置文案改为绑定/回调里读取语言。
+  - [ ] 上游修复后在 `internal/app/shell/regression_locale_rebuild_test.go` 补「预览源码文件」「展开 Git diff」两个场景。
+
+### `#023` MyGo 全局语言读取计数不分 goroutine，后台读取被记到主线程构建体，切换语言概率性整窗重建（上游）（`2026-12-10 00:16`｜P2｜`[ ] 待上游修复`）
+- **详情文档**：[023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md](2026-12-10/023-20261210-0016-mygo-cross-goroutine-locale-read-misattributed.md)
+- **核心现象**：主线程运行构建体期间，后台 goroutine 恰好调用包级 `locales.X()`（提示词预设名、项目配置警告、模型失败摘要），这次读取被算到该构建体头上，窗口被标记 `langInBody`，之后切换语言偶发整窗重建。
+- **关键定位**：MyGo `internal/i18nlink/i18nlink.go:19-23` 进程级 `LocaleReads` 原子计数；`internal/reactive/owner.go:352/362` 与 `outside.go:35-40` 用计数差判定构建体读语言，不区分 goroutine。Plume 侧后台源头：`internal/core/agent/prompt/presets_session.go:176/178`、`internal/core/workspace/project/config_merge.go:77/83`、`internal/core/llm/failure_classify.go:51/134-170`。
+- **待办**：
+  - [ ] 上游让构建体只统计图所在 goroutine 的语言读取。
+  - [ ] 上游修复后补「后台循环调用 `locales.X()` 同时切换语言」压力回归场景。
+
+### `#024` 原 400 行硬限时期遗留的代码压行问题排查与可读性恢复（`2026-12-10 00:27`｜P2｜`[ ] 待排查治理`）
+- **详情文档**：[024-20261210-0027-400-line-cap-line-packing-readability-audit.md](2026-12-10/024-20261210-0027-400-line-cap-line-packing-readability-audit.md)
+- **核心现象**：原 400 行单文件上限时期大量压线文件强行把多变量并行 `:=`、结构体字面量与多语句闭包压成 160–310+ 字符单行；单文件硬上限现已放宽至 650 行，待按域分批展开恢复可读性。
+- **待办**：
+  - [ ] 分批清理 `internal/app/{chat,shell,sidebar,panel,desktop,state}` 及底座引擎/插件中的历史压行代码，保持 ≤ 650 行与零行为变更。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -242,3 +276,4 @@
 | **批次 5（全部已完成并验收 PASS：交互动效收敛、流式滚动根治、多智能体升级与毛玻璃边缘虚化恢复）** | **`#009`–`#014`**（协同需求 `#001`–`#003`） | `6a726eb9` / `f53a950c` / `db1db716` / `117f7997` / `daa22a1d` / `9c922a5f` / `8ed9022f` / `ac407d5a` | `#009`–`#014` 与需求 `#001`–`#003` 全部合入 `8ed9022f` 并 100% 通过全量 `make check`（56s）、`make check-sdk`（38s）、改动包 `-race`、严格 120FPS 基准（`avg 0.15ms / 0.14ms / 0.93ms`）、真机默认毛玻璃并发 4 路 Metal `sample`（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）及浅/深双主题 × 毛玻璃开/关 4 组合实机 E2E 终验 |
 | **批次 6（已完成并验收 PASS：死锁根治、弹窗退场恢复与 Arc 精细复刻打磨）** | **`#015` + `#016` + `#017`**（协同需求 `#004` + `#005`） | `b5e0ef24` / `96280f34` / `d275553c` / `9c642177` / `c9d22b97` / `f3c9e434` | 全部 5 路 commit + `#005↔#016` 四大家族 `Variant` 联动合入 `f3c9e434`：`make check`、`make check-sdk`、浏览器 `-race -count=5` 与批次 6 全部 24 包 `-race` 全绿；严格 120FPS 基准 `avg 0.14ms / 0.16ms / 0.86ms`（`previewDrift=0.0px`）；高帧率 16ms 逐帧动效审计与真机后台 Metal `sample`（`waitLast=0` / `syncAtlas=0`）全部 **PASS** |
 | **批次 7（已完成并验收 PASS：纯 MyGo 1.0 响应式移植 + 统一计划模式与 TodoList + 回合锚定/对齐/圆角/弹窗双向丝滑/脉冲加载 + 极简命令浮层与滚动/IME 根治）** | **`#018` + `#019` + `#020`**（协同需求 `#006` + `#007`） | `fc3f50d4` / `b765393b` / `d86b6ee8` / `4ed6cd45` / `727aa119` / `f49f400d` | 全部 6 个纯 MyGo 1.0 响应式移植提交落地 `f49f400d`：`make check`（1699 文件 ≤400 行 / 217 包 ≤12 / 405 `shell` 单测 + Windows 交叉编译）、`make check-sdk`、23 核心包 `-race`、严格 120FPS 基准 4/4 达标（`0.35ms / 0.17ms / 1.20ms / 1.59ms`）、双轨 16ms 2× Retina 逐帧审计与真机后台 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）全部 **PASS** |
+| **批次 8（已完成并验收 PASS：Windows 10 高并发卡顿与隐藏态截图死锁全量治理）** | **`#021`** | `3f04e5fb` | 5 期治理一次性落地：`PanelTrace` 按会话版本与 `ui.Memo` 索引快照、`diagnostics.Store` 脱敏缓存与只读 WAL、`web/capture` 挂载门控与 `2s`/`10s` 超时看门狗、纯 Go `.gitignore` 零子进程遍历与去 60 FPS `guardLoop`；改动包 `-race -count=3`、`make check-fast`、`make check-sdk`、`make test` 全绿，Windows 10 4C/4T 十会话全量与 A/B 真机前后对照 **PASS** |

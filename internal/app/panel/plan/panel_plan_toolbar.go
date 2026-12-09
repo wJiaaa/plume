@@ -54,7 +54,7 @@ func (a *view) buildPlanToolbar(
 			label = filepath.Base(st.FilePath)
 		}
 		if label == "" {
-			label = msgsFn().PlanPanelTab()
+			label = locales.PlanPanelTab()
 		}
 		return toolbarSnap{
 			hasPlan:     true,
@@ -161,14 +161,14 @@ func (a *view) buildPlanToolbar(
 						OnClick:     func() { a.openPlanFileExternal(snapMemo.Peek().filePath) },
 					}).Style(btnRadius)
 					kit.IconButton(kit.IconButtonSpec{
-						Key:   fmt.Sprintf("plan-ext-menu-%d", tabID),
-						Icon:  icons.ChevronDown,
-						Label: "切换外部应用",
+						Key:       fmt.Sprintf("plan-ext-menu-%d", tabID),
+						Icon:      icons.ChevronDown,
+						LabelFunc: func() string { return msgsFn().PlanSwitchExternalAppTip() },
 						TooltipFunc: func() string {
 							if extMenuOpen.Get() {
 								return ""
 							}
-							return "切换外部应用"
+							return msgsFn().PlanSwitchExternalAppTip()
 						},
 						Size:         20,
 						IconSize:     11,
@@ -212,26 +212,34 @@ func (a *view) buildPlanPickerPopover(
 	tab *state.PanelTab,
 	revTick func() uint64,
 	bump func(),
-	m locales.Messages,
 ) {
 	st := tab.Plan
 	if st == nil {
 		return
 	}
+	c := ui.Current()
 	tabID := tab.Id
+	// 待审计划无标题时回落的文案参与条件拼装，语言并进条目重建键，避免浮层构建体直接读语言。
+	type pickerKey struct {
+		rev    uint64
+		locale string
+	}
 	kit.Popover(kit.PopoverSpec{
 		Key:       fmt.Sprintf("plan-picker-%d", tabID),
 		Anchor:    st.PickerBtnHandle,
 		Placement: kit.PopoverBottom,
 		Align:     kit.PopoverAlignStart,
 		Width:     kit.PopoverWidthWide,
-		Label:     m.PlanPanelTab(),
+		LabelFunc: locales.PlanPanelTab,
 		OnClose: func() {
 			st.PickerOpen = false
 			bump()
 		},
 		Body: func(_ ui.Element) {
-			ui.DynamicOn(revTick, func(_ uint64) {
+			ui.DynamicOn(func() pickerKey {
+				return pickerKey{rev: revTick(), locale: c.Locale()}
+			}, func(k pickerKey) {
+				m := locales.In(k.locale)
 				pending, _, _ := a.syncPlanMetadata(st)
 				if pending != nil && pending.PlanPayload != nil {
 					pp := pending.PlanPayload
@@ -306,8 +314,8 @@ func (a *view) buildPlanExternalAppMenu(
 	filePath string,
 	anchor *ui.Element,
 	open *ui.Signal[bool],
-	m locales.Messages,
 ) {
+	c := ui.Current()
 	editors := kit.DetectInstalledEditors()
 	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
 	var anchorEl ui.Element
@@ -321,46 +329,50 @@ func (a *view) buildPlanExternalAppMenu(
 		Align:     kit.PopoverAlignEnd,
 		Width:     200,
 		Role:      ui.RoleMenu,
-		Label:     "切换外部应用",
+		LabelFunc: locales.PlanSwitchExternalAppTip,
 		OnClose:   func() { open.Set(false) },
 		Body: func(_ ui.Element) {
-			for _, item := range editors {
-				ed := item
+			// 系统默认/访达菜单项标题由 m 生成纯字符串，语言作为 DynamicOn 键，只重建菜单项、不重放浮层出场动效。
+			ui.DynamicOn(c.Locale, func(locale string) {
+				m := locales.In(locale)
+				for _, item := range editors {
+					ed := item
+					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+						Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
+						Icon:     icons.ExternalLink,
+						Title:    ed.Name,
+						Selected: pref == ed.ID,
+						OnClick: func() {
+							open.Set(false)
+							a.Prefs.PreferredEditor = ed.ID
+							a.SavePreferences()
+							if err := kit.OpenPathInEditor(ed, filePath, 0); err != nil {
+								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+							}
+						},
+					})
+				}
 				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-					Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
-					Icon:     icons.ExternalLink,
-					Title:    ed.Name,
-					Selected: pref == ed.ID,
+					Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
+					Icon:     icons.FileText,
+					Title:    m.PreviewOpenDefault(),
+					Selected: pref == "",
 					OnClick: func() {
 						open.Set(false)
-						a.Prefs.PreferredEditor = ed.ID
-						a.SavePreferences()
-						if err := kit.OpenPathInEditor(ed, filePath, 0); err != nil {
+						if err := mygo.Shell.OpenPath(filePath); err != nil {
 							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 						}
 					},
 				})
-			}
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-				Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
-				Icon:     icons.FileText,
-				Title:    m.PreviewOpenDefault(),
-				Selected: pref == "",
-				OnClick: func() {
-					open.Set(false)
-					if err := mygo.Shell.OpenPath(filePath); err != nil {
-						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-					}
-				},
-			})
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-				Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
-				Icon:  icons.FolderOpen,
-				Title: kit.PreferredEditorRevealLabel(m),
-				OnClick: func() {
-					open.Set(false)
-					mygo.Shell.ShowItemInFolder(filePath)
-				},
+				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+					Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
+					Icon:  icons.FolderOpen,
+					Title: kit.PreferredEditorRevealLabel(m),
+					OnClick: func() {
+						open.Set(false)
+						mygo.Shell.ShowItemInFolder(filePath)
+					},
+				})
 			})
 		},
 	})

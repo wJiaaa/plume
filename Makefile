@@ -24,7 +24,7 @@ lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
 		echo "提示: 未检测到 golangci-lint，跳过（可执行 brew install golangci-lint 安装）"; \
 	fi
 
-check-size: ## 检查生产 Go 文件 400 行红线与棘轮基线
+check-size: ## 检查生产 Go 文件 650 行红线与棘轮基线
 	bash scripts/ci/check-file-size.sh
 
 check-layout: ## 检查薄根入口、目录扇出 ≤ 7 与全仓单包 ≤ 12 生产文件红线（ADR-0005）

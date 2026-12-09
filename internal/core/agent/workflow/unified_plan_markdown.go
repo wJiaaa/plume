@@ -142,8 +142,29 @@ func ParseMarkdownPlanSteps(markdown string) (string, []PlanStep) {
 		}
 	}
 
+	inFence := false
+	fenceChar := byte(0)
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if fence := markdownFencePrefix(trimmed); fence != 0 {
+			if !inFence {
+				inFence = true
+				fenceChar = fence
+			} else if fence == fenceChar {
+				inFence = false
+				fenceChar = 0
+			}
+			if cur != nil {
+				cur.detail = append(cur.detail, line)
+			}
+			continue
+		}
+		if inFence {
+			if cur != nil {
+				cur.detail = append(cur.detail, line)
+			}
+			continue
+		}
 		if strings.HasPrefix(trimmed, "## ") {
 			flushCur()
 			section = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")))
@@ -207,11 +228,20 @@ func ParseMarkdownPlanSteps(markdown string) (string, []PlanStep) {
 		}
 	}
 	steps := make([]PlanStep, 0, len(parsed))
+	usedIDs := make(map[string]bool, len(parsed))
 	for i, p := range parsed {
-		title := stripTrailingStepIDTag(p.title)
+		title, parsedID := stripTrailingStepIDTag(p.title)
+		id := parsedID
+		if id == "" || usedIDs[id] {
+			id = fmt.Sprintf("step-%d", i+1)
+			for seq := i + 1; usedIDs[id]; seq++ {
+				id = fmt.Sprintf("step-%d", seq)
+			}
+		}
+		usedIDs[id] = true
 		detail := strings.TrimSpace(strings.Join(p.detail, "\n"))
 		steps = append(steps, PlanStep{
-			ID:             fmt.Sprintf("step-%d", i+1),
+			ID:             id,
 			Title:          title,
 			DetailMarkdown: detail,
 			Files:          extractBacktickFiles(title + "\n" + detail),
@@ -266,12 +296,23 @@ func parseCheckboxState(mark string) TodoStatus {
 	}
 }
 
-func stripTrailingStepIDTag(title string) string {
+func markdownFencePrefix(trimmed string) byte {
+	if strings.HasPrefix(trimmed, "```") {
+		return '`'
+	}
+	if strings.HasPrefix(trimmed, "~~~") {
+		return '~'
+	}
+	return 0
+}
+
+func stripTrailingStepIDTag(title string) (string, string) {
 	t := strings.TrimSpace(title)
 	if idx := strings.LastIndex(t, " (`"); idx > 0 && strings.HasSuffix(t, "`)") {
-		return strings.TrimSpace(t[:idx])
+		id := strings.TrimSpace(t[idx+3 : len(t)-2])
+		return strings.TrimSpace(t[:idx]), id
 	}
-	return t
+	return t, ""
 }
 
 func extractMarkdownFileLine(trimmed string) string {
@@ -279,11 +320,14 @@ func extractMarkdownFileLine(trimmed string) string {
 		return ""
 	}
 	rest := strings.TrimSpace(trimmed[2:])
-	if m := reBacktickPath.FindStringSubmatch(rest); len(m) == 2 {
+	if m := reBacktickPath.FindStringSubmatch(rest); len(m) == 2 && looksLikeFilePath(m[1]) {
 		return strings.TrimSpace(m[1])
 	}
-	if fields := strings.Fields(rest); len(fields) > 0 && (strings.Contains(fields[0], "/") || strings.Contains(fields[0], ".")) {
-		return strings.Trim(fields[0], "`*,:")
+	if fields := strings.Fields(rest); len(fields) > 0 {
+		cand := strings.Trim(fields[0], "`*,:")
+		if looksLikeFilePath(cand) {
+			return cand
+		}
 	}
 	return ""
 }
@@ -295,11 +339,38 @@ func extractBacktickFiles(text string) []string {
 	}
 	raw := make([]string, 0, len(matches))
 	for _, m := range matches {
-		if len(m) == 2 && !strings.HasPrefix(m[1], "http://") && !strings.HasPrefix(m[1], "https://") {
+		if len(m) == 2 && looksLikeFilePath(m[1]) {
 			raw = append(raw, m[1])
 		}
 	}
 	return cleanStringSlice(raw, true)
+}
+
+var knownFileExtensions = map[string]bool{
+	"go": true, "mod": true, "sum": true, "md": true, "txt": true,
+	"json": true, "yaml": true, "yml": true, "toml": true, "xml": true, "ini": true, "env": true,
+	"ts": true, "tsx": true, "js": true, "jsx": true, "mjs": true, "cjs": true,
+	"py": true, "rs": true, "sh": true, "bash": true, "zsh": true, "sql": true,
+	"css": true, "scss": true, "less": true, "html": true, "htm": true, "svg": true,
+	"c": true, "h": true, "cc": true, "cpp": true, "hpp": true, "swift": true, "kt": true, "kts": true, "java": true, "zig": true,
+	"proto": true, "graphql": true, "lock": true, "cfg": true, "conf": true, "plist": true, "gradle": true,
+}
+
+// looksLikeFilePath 过滤普通代码符号引用（如 ui.NewMemo、plan.Steps、v1.0），仅保留真实路径或已知文件后缀。
+func looksLikeFilePath(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
+		return false
+	}
+	if strings.Contains(s, "/") {
+		return !strings.HasPrefix(s, "//") && !strings.HasSuffix(s, "/")
+	}
+	dot := strings.LastIndexByte(s, '.')
+	if dot <= 0 || dot >= len(s)-1 {
+		return false
+	}
+	ext := s[dot+1:]
+	return knownFileExtensions[ext]
 }
 
 func collectPlanFiles(steps []PlanStep) []string {

@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -289,7 +290,7 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 	// 全员为尚未流出路径的 pending read/write/edit 时按调用兜底计数，杜绝工具胶囊出现无字空白帧。
 	if len(order) == 0 && len(calls) > 0 && thoughts == 0 {
 		for idx, tc := range calls {
-			add(tc.Name, pickBiLabel(tc.Id != "", tc.Id, fmt.Sprintf("#%d", idx)), tc.IsRealFailure())
+			add(tc.Name, cmp.Or(tc.Id, fmt.Sprintf("#%d", idx)), tc.IsRealFailure())
 		}
 	}
 	zh := strings.HasPrefix(toolLangFromMessages(m), "zh")
@@ -299,7 +300,7 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 		var phrase string
 		switch kind {
 		case "subagent":
-			phrase = pickBiLabel(zh, fmt.Sprintf("派发 %d 个子智能体", b.count), pickBiLabel(b.count == 1, "Dispatched 1 subagent", fmt.Sprintf("Dispatched %d subagents", b.count)))
+			phrase = formatSubagentGroupPhrase(zh, b.count, false)
 		case "web":
 			phrase = m.ToolVerbWebSearch()
 		case "read":
@@ -382,9 +383,7 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		kind  string
 		label func(int) string
 	}{
-		{"subagent", func(n int) string {
-			return pickBiLabel(zh, fmt.Sprintf("派发 %d 个子智能体", n), pickBiLabel(n == 1, "dispatching 1 subagent", fmt.Sprintf("dispatching %d subagents", n)))
-		}},
+		{"subagent", func(n int) string { return formatSubagentGroupPhrase(zh, n, true) }},
 		{"read", m.ToolGroupReadFiles}, {"ls", m.ToolGroupListDirs}, {"glob", m.ToolGroupFindFiles},
 		{"grep", m.ToolGroupSearch}, {"write", m.ToolGroupCreateFiles}, {"edit", m.ToolGroupEditFiles},
 		{"bash", m.ToolGroupRunCommands}, {"bash_output", m.ToolGroupBashOutput}, {"recall", m.ToolGroupRecall},
@@ -397,4 +396,20 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		}
 	}
 	return m.ToolGroupActivePrefix(strings.Join(parts, m.ToolGroupListSep()))
+}
+
+func formatSubagentGroupPhrase(zh bool, count int, running bool) string {
+	if zh {
+		return fmt.Sprintf("派发 %d 个子智能体", count)
+	}
+	if running {
+		if count == 1 {
+			return "dispatching 1 subagent"
+		}
+		return fmt.Sprintf("dispatching %d subagents", count)
+	}
+	if count == 1 {
+		return "Dispatched 1 subagent"
+	}
+	return fmt.Sprintf("Dispatched %d subagents", count)
 }

@@ -145,8 +145,7 @@ func BuildPopoverSearchBar(key string, query *ui.Signal[string], ref *ui.Element
 // BuildPopoverSearchBarEx 渲染可完全定制的弹层搜索栏（自动补默认响应式清除文案）。
 func BuildPopoverSearchBarEx(spec PopoverSearchBarSpec) {
 	if spec.ClearLabel == "" && spec.ClearLabelFunc == nil {
-		c := ui.Current()
-		spec.ClearLabelFunc = func() string { return locales.In(c.Locale()).CommonClearSearch() }
+		spec.ClearLabelFunc = locales.CommonClearSearch
 	}
 	form.PopoverSearchBar(spec)
 }
@@ -258,8 +257,7 @@ func ModalDialog(spec ModalDialogSpec) {
 // ConfirmDialog 渲染带默认本地化取消文案的二次确认弹窗。
 func ConfirmDialog(spec ConfirmDialogSpec) {
 	if spec.CancelLabel == "" && spec.CancelLabelFunc == nil {
-		c := ui.Current()
-		spec.CancelLabelFunc = func() string { return locales.In(c.Locale()).CommonCancel() }
+		spec.CancelLabelFunc = locales.CommonCancel
 	}
 	overlay.ConfirmDialog(spec)
 }

@@ -74,7 +74,7 @@ func (p *Plugin) buildTweakBar(
 		).Children(func() {
 			action.Button(action.ButtonSpec{
 				Key:       keyPrefix + "-tweak-reset",
-				LabelFunc: func() string { return locales.In(c.Locale()).PreviewWebTweakReset() },
+				LabelFunc: locales.PreviewWebTweakReset,
 				Icon:      icons.RotateCcw, Tone: action.ToneGhost, Size: action.SizeXS,
 				DisabledFunc: func() bool {
 					_ = revFn()
@@ -87,7 +87,7 @@ func (p *Plugin) buildTweakBar(
 			})
 			action.Button(action.ButtonSpec{
 				Key:       keyPrefix + "-tweak-send",
-				LabelFunc: func() string { return locales.In(c.Locale()).PreviewWebTweakSend() },
+				LabelFunc: locales.PreviewWebTweakSend,
 				Icon:      icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
 				DisabledFunc: func() bool {
 					_ = revFn()

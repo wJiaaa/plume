@@ -119,16 +119,16 @@ func (p *Plugin) buildTopRowPane(
 			sl := ui.Untrack(slotMemo.Get)
 			sid := sl.SessionID
 			req := stateplugins.StagePaneTopRowReq{
-				PaneID:    sideToPaneID(side),
-				SessionID: sid,
-				Focused:   sl.Focused,
-				Split:     true,
-				Side:      side.String(),
-				Width:     sl.Width,
-				Height:    stageH,
-				PadLeft:   padLeft,
-				PadRight:  padRight,
-				CloseTip:  ui.Untrack(readMsgs).SplitClosePane(),
+				PaneID:       sideToPaneID(side),
+				SessionID:    sid,
+				Focused:      sl.Focused,
+				Split:        true,
+				Side:         side.String(),
+				Width:        sl.Width,
+				Height:       stageH,
+				PadLeft:      padLeft,
+				PadRight:     padRight,
+				CloseTipFunc: locales.SplitClosePane,
 				OnClose: func() {
 					p.CloseScreen(sid)
 				},

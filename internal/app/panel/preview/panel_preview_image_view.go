@@ -237,7 +237,6 @@ func (a *view) buildImageControlBar(
 	viewSnap *ui.Memo[imageViewSnapshot],
 	bump func(),
 ) {
-	c := ui.Current()
 	pal := theme.Reader()
 	iv := &st.ImgView
 
@@ -260,20 +259,20 @@ func (a *view) buildImageControlBar(
 			})
 		}
 
-		ctrlBtn("zoom-out", icons.Minus, func() string { return locales.In(c.Locale()).LightboxZoomOutLabel() }, func() {
+		ctrlBtn("zoom-out", icons.Minus, locales.LightboxZoomOutLabel, func() {
 			zoomImageAt(iv, 1.0/imageZoomStep, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
 			bump()
 		})
-		ctrlBtn("zoom-in", icons.Plus, func() string { return locales.In(c.Locale()).LightboxZoomInLabel() }, func() {
+		ctrlBtn("zoom-in", icons.Plus, locales.LightboxZoomInLabel, func() {
 			zoomImageAt(iv, imageZoomStep, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
 			bump()
 		})
-		ctrlBtn("actual", icons.Maximize2, func() string { return locales.In(c.Locale()).PreviewImageActualSize() }, func() {
+		ctrlBtn("actual", icons.Maximize2, locales.PreviewImageActualSize, func() {
 			from := effectiveImageScale(iv)
 			zoomImageAt(iv, 1.0/from, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
 			bump()
 		})
-		ctrlBtn("fit", icons.RotateCcw, func() string { return locales.In(c.Locale()).LightboxZoomFitLabel() }, func() {
+		ctrlBtn("fit", icons.RotateCcw, locales.LightboxZoomFitLabel, func() {
 			resetImageFit(iv)
 			bump()
 		})
@@ -289,7 +288,7 @@ func (a *view) buildImageControlBar(
 		if st.ImgW > 0 && st.ImgH > 0 {
 			dimFn := func() string {
 				if st.ImgScaled {
-					return locales.In(c.Locale()).PreviewImageScaledMeta(st.ImgW, st.ImgH)
+					return locales.PreviewImageScaledMeta(st.ImgW, st.ImgH)
 				}
 				return fmt.Sprintf("%d × %d", st.ImgW, st.ImgH)
 			}

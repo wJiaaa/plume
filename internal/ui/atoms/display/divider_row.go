@@ -10,11 +10,12 @@ import (
 
 // DividerRowSpec 描述居中图标分隔行的文案、可选副标题与色彩语义。
 type DividerRowSpec struct {
-	Key    string
-	Icon   *ui.SVG
-	Text   string
-	Detail string
-	Color  s.Color
+	Key      string
+	Icon     *ui.SVG
+	Text     string
+	TextFunc func() string // 可选响应式标签文案，非空时优先于 Text 原地更新
+	Detail   string
+	Color    s.Color
 }
 
 // DividerRow 渲染一行左右 1px 浅细线夹居中图标和简短标签的静音分隔条。
@@ -32,13 +33,22 @@ func DividerRow(spec DividerRowSpec) ui.Element {
 			if spec.Icon != nil {
 				ui.Icon(spec.Icon).Style(s.Width(12), s.Height(12), fgAttr, s.NoShrink(true))
 			}
-			tip := spec.Detail
-			if tip == "" {
-				tip = spec.Text
-			}
-			t := ui.Text(spec.Text).Style(s.FontSize(11.5), fgAttr, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			if tip != "" {
-				t.Tooltip(tip)
+			if spec.TextFunc != nil {
+				t := ui.Text(spec.TextFunc).Style(s.FontSize(11.5), fgAttr, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				if spec.Detail != "" {
+					t.Tooltip(spec.Detail)
+				} else {
+					t.Tooltip(spec.TextFunc)
+				}
+			} else {
+				tip := spec.Detail
+				if tip == "" {
+					tip = spec.Text
+				}
+				t := ui.Text(spec.Text).Style(s.FontSize(11.5), fgAttr, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				if tip != "" {
+					t.Tooltip(tip)
+				}
 			}
 		})
 		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(lineCol))

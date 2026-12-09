@@ -128,14 +128,14 @@ func TestCachePrepareGIFAndRenderOverlay(t *testing.T) {
 				Strength: 0.24,
 				Effect:   EffectScanlines,
 				Grain:    true,
-			}, 0.5)
+			}, func() float32 { return 0.5 })
 			BuildBackdropOverlay("bd-tile", srcScan, bmpScan, LayerSpec{
 				Key:      "anim-1",
 				Fit:      FitTile,
 				Strength: 0.38,
 				Effect:   EffectGrid,
 				Grain:    true,
-			}, 1.0)
+			}, func() float32 { return 1.0 })
 		})
 	}, 320, 200)
 	tester.Frame()
@@ -174,7 +174,7 @@ func TestTinyBitmapTileGuardPreventsMillionDraws(t *testing.T) {
 				Fit:      FitTile,
 				Strength: 0.3,
 				Effect:   EffectNone,
-			}, 0)
+			}, func() float32 { return 0 })
 		})
 	}, 1280, 720)
 	tester.Frame()

@@ -1046,6 +1046,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/web/browser": {
+        "plume/internal/app/shell/builtin/web/capture",
         "plume/internal/app/state",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",
@@ -1063,7 +1064,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/app/shell/builtin/web/capture": set(),
     "plume/internal/app/shell/builtin/web/preview": {
+        "plume/internal/app/shell/builtin/web/capture",
         "plume/internal/app/state",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",

@@ -86,7 +86,7 @@ func (a *view) buildContextPopover() {
 		Key: "context-popover", Column: state.AnchorPaneHandle(a.App),
 		Anchor:    state.AnchorButtonHandle(a.App, func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }, a.Overlays.ContextBtnHandle),
 		Placement: kit.PopoverTop, Align: kit.PopoverAlignCenter, Width: kit.PopoverWidthPanel, MaxHeight: 520,
-		Surface: kit.PopoverSurfacePanel, Role: ui.RoleDialog, Label: locales.In(ui.Untrack(c.Locale)).ContextMenuLabel(),
+		Surface: kit.PopoverSurfacePanel, Role: ui.RoleDialog, Label: ui.Untrack(locales.ContextMenuLabel),
 		OnClose: func() {
 			a.Overlays.ContextMenuOpen = false
 			a.ClearAnchorPane()
@@ -146,7 +146,7 @@ func (v *ctxPopoverView) render() {
 				s.BorderWidth(1, 0, 0, 0),
 				s.BorderColor(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 			).Children(func() {
-				ui.Text(func() string { return locales.In(v.c.Locale()).ContextNearLimit() }).Style(
+				ui.Text(locales.ContextNearLimit).Style(
 					s.FontSize(theme.FontCaption),
 					s.TextColor(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Warning })),
 				)
@@ -160,7 +160,7 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Style(s.Width(s.Fill), s.Padding(0, 8), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string { return locales.In(v.c.Locale()).ContextWindowTitle() }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true))
+			ui.Text(locales.ContextWindowTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true))
 			ui.Spacer()
 			ui.Show(func() bool { return v.usage.Get().info.CompactionCount > 0 }, func() {
 				ui.Box().Key("ctx-compact-badge").Style(
@@ -168,7 +168,7 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 					s.Background(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(theme.Lerp(0.06, 0.08, cur.DarkMix)) })),
 				).Children(func() {
 					ui.Text(func() string {
-						return locales.In(v.c.Locale()).ContextCompactedCount(v.usage.Get().info.CompactionCount)
+						return locales.ContextCompactedCount(v.usage.Get().info.CompactionCount)
 					}).Style(
 						s.FontSize(theme.FontMicro), s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true),
 					)
@@ -178,7 +178,7 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Baseline), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(func() string {
 				pctText := fmt.Sprintf("%.1f", min(max(v.usage.Get().info.Ratio, 0), 1)*100)
-				return locales.In(v.c.Locale()).ContextUsedPercentDecimal(pctText)
+				return locales.ContextUsedPercentDecimal(pctText)
 			}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(inkCol), s.FontFeatures("tnum"), s.SingleLine(true))
 			ui.Spacer()
 			ui.Text(func() string {

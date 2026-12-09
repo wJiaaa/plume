@@ -321,9 +321,7 @@ func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
 				}
 			})
 
-			a.popoutHeaderButton(fmt.Sprintf("pw-dock-%d", pw.Id), func() string {
-				return locales.In(c.Locale()).WindowDockToMain()
-			}, icons.CornerDownLeft, palReader, func() {
+			a.popoutHeaderButton(fmt.Sprintf("pw-dock-%d", pw.Id), locales.WindowDockToMain, icons.CornerDownLeft, palReader, func() {
 				a.dockPanelWindow(pw)
 			})
 			if runtime.GOOS == "windows" {

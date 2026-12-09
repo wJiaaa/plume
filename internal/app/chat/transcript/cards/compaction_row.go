@@ -180,14 +180,21 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Mess
 		})
 	case "cancelled", "canceled":
 		cur := pal.Peek()
-		display.DividerRow(display.DividerRowSpec{Key: key, Icon: icons.Minimize2, Text: ui.Untrack(readMsgs).CompactCancelled(), Detail: detail, Color: cur.InkFaint})
+		display.DividerRow(display.DividerRowSpec{
+			Key: key, Icon: icons.Minimize2,
+			TextFunc: func() string { return readMsgs().CompactCancelled() },
+			Detail:   detail, Color: cur.InkFaint,
+		})
 	default:
-		cur, curM := pal.Peek(), ui.Untrack(readMsgs)
-		text := curM.CompactDoneSummary(run.BeforeMsgs, run.AfterMsgs)
-		if run.Via == "fallback" || run.Via == "dropped" {
-			text = curM.CompactDoneLocal(run.BeforeMsgs, run.AfterMsgs)
+		cur := pal.Peek()
+		textFn := func() string {
+			curM := readMsgs()
+			if run.Via == "fallback" || run.Via == "dropped" {
+				return curM.CompactDoneLocal(run.BeforeMsgs, run.AfterMsgs)
+			}
+			return curM.CompactDoneSummary(run.BeforeMsgs, run.AfterMsgs)
 		}
-		display.DividerRow(display.DividerRowSpec{Key: key, Icon: icons.Minimize2, Text: text, Detail: detail, Color: cur.InkFaint})
+		display.DividerRow(display.DividerRowSpec{Key: key, Icon: icons.Minimize2, TextFunc: textFn, Detail: detail, Color: cur.InkFaint})
 	}
 }
 

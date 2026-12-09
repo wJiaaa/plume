@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -41,7 +42,7 @@ func (a *view) buildGroupBadgesAndSources(sid, cwd string, pal ui.Reader[theme.P
 		}
 		if sig.ws > 0 {
 			ui.Text(func() string {
-				return fmt.Sprintf(pickBiLabel(!strings.HasPrefix(strings.ToLower(c.Locale()), "en"), "%d 个来源", "%d sources"), sig.ws)
+				return locales.In(c.Locale()).ToolWebSourcesCount(sig.ws)
 			}).
 				Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 		}
@@ -101,7 +102,7 @@ func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGrou
 		glide = !cur.Done || (sn.single && sn.singleBgLive)
 		lbl = FormatToolCallLabelFor(m, cur, glide, cwd)
 		if strings.TrimSpace(lbl.plainText()) == "" {
-			lbl = ToolCallLabel{Verb: pickBiLabel(toolDisplayNameFor(m, cur.Name) != "", toolDisplayNameFor(m, cur.Name), m.ToolGroupOtherCalls(1))}
+			lbl = ToolCallLabel{Verb: cmp.Or(toolDisplayNameFor(m, cur.Name), m.ToolGroupOtherCalls(1))}
 		}
 		headline, swKey = lbl.plainText(), toolSwapKey(cur.Id, glide, lbl)
 		if glide {
@@ -113,7 +114,7 @@ func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGrou
 	headline = ToolGroupHeadlineWithThoughtsFor(m, sn.calls, sn.completedThoughts, len(sn.members) > 0 && sn.members[0].ThinkingMsg != nil)
 	if strings.TrimSpace(headline) == "" {
 		fb := FormatToolCallLabelFor(m, sn.calls[len(sn.calls)-1], glide, cwd).plainText()
-		headline = pickBiLabel(strings.TrimSpace(fb) != "", fb, m.ToolGroupOtherCalls(len(sn.calls)))
+		headline = cmp.Or(strings.TrimSpace(fb), m.ToolGroupOtherCalls(len(sn.calls)))
 	}
 	if sn.stoppedCount > 0 && sn.stoppedCount == len(sn.calls) {
 		marks.status = "stopped"

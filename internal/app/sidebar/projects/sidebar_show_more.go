@@ -54,11 +54,10 @@ func (a *view) buildProjectShowMore(
 	if hidden <= 0 && !canCollapse {
 		return
 	}
-	c := ui.Current()
 	r := theme.Reader()
-	moreText := func() string { return locales.In(c.Locale()).ShowMoreExpand(hidden) }
+	moreText := func() string { return locales.ShowMoreExpand(hidden) }
 	rollKey := fmt.Sprintf("%d", hidden)
-	collapseText := func() string { return locales.In(c.Locale()).CommonCollapse() }
+	collapseText := locales.CommonCollapse
 	linkStyle := func(smallRadius bool) s.Attr {
 		return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			rad := cur.RBtn

@@ -11,9 +11,12 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/shell/builtin/web/capture"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/preview"
 )
+
+const previewSliceCaptureTimeout = 5 * time.Second
 
 // CaptureFullPagePNG 对目标交互网页执行分段滚屏截屏并拼合为整页 PNG；临时 WebView 先等待 OnDidFinishLoad 再测高截屏。
 func (p *Plugin) CaptureFullPagePNG(ctx context.Context, snapID string) ([]byte, error) {
@@ -113,6 +116,7 @@ func captureWebViewFullPage(ctx context.Context, wv wvHandle) ([]byte, error) {
 		return nil, err
 	}
 
+	var capGate capture.Gate
 	slices := make([]domain.ScrollSlice, 0, len(offsets))
 	for _, y := range offsets {
 		if ctx.Err() != nil {
@@ -126,7 +130,7 @@ func captureWebViewFullPage(ctx context.Context, wv wvHandle) ([]byte, error) {
 			return nil, ctx.Err()
 		case <-t.C:
 		}
-		shot, cErr := wv.CapturePage()
+		shot, cErr := capGate.Run(ctx, previewSliceCaptureTimeout, wv.CapturePage)
 		if cErr != nil {
 			return nil, cErr
 		}

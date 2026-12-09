@@ -248,6 +248,13 @@ func (t *DialogMotionTrack) pendingAge(now time.Time) time.Duration {
 	return now.Sub(t.openAt)
 }
 
+func (t *DialogMotionTrack) maxPendingDefer() time.Duration {
+	if t != nil && t.to <= t.from && t.duration > 0 {
+		return t.duration
+	}
+	return dialogMaxPendingDefer
+}
+
 func (t *DialogMotionTrack) evalAt(now time.Time) (progress float32, moving bool, remaining time.Duration) {
 	elapsed := now.Sub(t.startAt)
 	if elapsed <= 0 {

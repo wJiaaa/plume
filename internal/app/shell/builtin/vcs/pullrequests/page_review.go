@@ -146,7 +146,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 		)
 		box.Children(func() {
 			ta := ui.TextAreaBase(d.ensureBodySig()).
-				Placeholder(prLocNow(c).PrReviewPlaceholder()).
+				Placeholder(locales.PrReviewPlaceholder).
 				ReadOnly(submittingFn).
 				OnChange(func() { d.body = d.bodySig.Peek() }).
 				OnTextKey(func(key ui.TextKey) bool {
@@ -178,7 +178,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 			})
 			action.Button(action.ButtonSpec{
 				Key: "pr-btn-reqchanges-" + prKey, LabelFunc: prLocFn(c, locales.Messages.PrActionRequestChanges),
-				Tooltip: prLocNow(c).PrRequestChangesTip(), Icon: icons.Close, IconSize: 13,
+				TooltipFunc: locales.PrRequestChangesTip, Icon: icons.Close, IconSize: 13,
 				Tone: action.ToneGhost, Size: action.SizeSM, DisabledFunc: submittingFn,
 				OnClick: func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionRequestChanges) },
 			})

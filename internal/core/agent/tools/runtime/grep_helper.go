@@ -1,81 +1,27 @@
-// grep_helper.go 提供 grep 工具复用的 Git 忽略探测、git ls-files 候选清单、正则回退编译与 ripgrep 参数/JSON 解析辅助。
+// grep_helper.go 提供 grep/glob 工具复用的纯 Go Git 忽略探测与仓库清单遍历、正则回退编译与 ripgrep 参数/JSON 解析辅助。
 package runtime
 
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
-// GitRunFunc 抽象隔离只读 Git 命令执行器（生产路径由 tools 包注入 gitutil.RunSafeReadLimited）。
+// GitRunFunc 保留只读 Git 命令执行器签名（当前忽略探测与文件清单遍历默认走纯 Go，零外部进程）。
 type GitRunFunc func(ctx context.Context, dir string, args ...string) (string, error)
 
-// IsGitIgnoredPath 使用 git check-ignore -q 判定显式指定的目录或文件是否命中仓库 .gitignore 规则。
-func IsGitIgnoredPath(ctx context.Context, target string, runGit GitRunFunc) bool {
-	trimmed := strings.TrimSpace(target)
-	if trimmed == "" {
-		return false
-	}
-	info, err := os.Stat(trimmed)
-	if err != nil {
-		return false
-	}
-	gctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-
-	execFn := runGit
-	if execFn == nil {
-		execFn = runGitReadFallback
-	}
-	parent := filepath.Dir(trimmed)
-	base := filepath.Base(trimmed)
-	if parent != "" && parent != trimmed && base != "" && base != "." {
-		if _, err := execFn(gctx, parent, "check-ignore", "-q", "--", base); err == nil {
-			return true
-		}
-	}
-	if info.IsDir() {
-		if _, err := execFn(gctx, trimmed, "check-ignore", "-q", "--", "."); err == nil {
-			return true
-		}
-	}
-	return false
+// IsGitIgnoredPath 纯 Go 判定显式指定的目录或文件是否命中仓库 .gitignore / .git/info/exclude 规则。
+func IsGitIgnoredPath(_ context.Context, target string, _ GitRunFunc) bool {
+	ignored, inRepo := MatchGitIgnorePath(target)
+	return inRepo && ignored
 }
 
-// ListGitSearchFiles 在 Git 仓库目录内按 git ls-files -co --exclude-standard 列出所有应检索的绝对文件路径。
-func ListGitSearchFiles(ctx context.Context, root string, runGit GitRunFunc) ([]string, bool) {
-	if strings.TrimSpace(root) == "" {
-		return nil, false
-	}
-	gctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	execFn := runGit
-	if execFn == nil {
-		execFn = runGitReadFallback
-	}
-	out, err := execFn(gctx, root,
-		"-c", "core.fsmonitor=false",
-		"-c", "core.untrackedCache=false",
-		"ls-files", "-co", "--exclude-standard", "-z",
-	)
-	if err != nil {
-		return nil, false
-	}
-	var files []string
-	for _, raw := range strings.Split(out, "\x00") {
-		if raw == "" {
-			continue
-		}
-		files = append(files, filepath.Join(root, filepath.FromSlash(raw)))
-	}
-	return files, true
+// ListGitSearchFiles 在 Git 仓库目录内以纯 Go 遍历列出遵循 .gitignore 的绝对文件路径（零 git 子进程）。
+func ListGitSearchFiles(ctx context.Context, root string, _ GitRunFunc) ([]string, bool) {
+	return WalkGitSearchFiles(ctx, root)
 }
 
 // CompileGrepRegexp 编译 grep 正则表达式；语法非法时自动降级为 QuoteMeta 原文匹配并标记 usedLiteral=true。
@@ -148,24 +94,6 @@ func ParseRipgrepJSONMatch(raw, root string) (absPath string, lineNo int, lineTe
 		spans = append(spans, [2]int{sm.Start, sm.End})
 	}
 	return abs, ev.Data.LineNumber, lineText, spans, true
-}
-
-func runGitReadFallback(ctx context.Context, dir string, args ...string) (string, error) {
-	fullArgs := append([]string{
-		"--no-pager",
-		"-c", "core.quotepath=false",
-		"-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "protocol.ext.allow=never",
-	}, args...)
-	cmd := exec.CommandContext(ctx, "git", fullArgs...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
 }
 
 // GlobToRegexp 将通配模式（支持 *、?、**、{a,b}、[abc]、[!x]）编译为正则表达式。

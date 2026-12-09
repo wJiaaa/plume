@@ -445,3 +445,196 @@ func stitchHorizontal(frames []*image.RGBA, gap int) *image.RGBA {
 	}
 	return out
 }
+
+func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
+	langSig := ui.NewSignal("zh-Hans")
+	snapSig := ui.NewSignal(&Snapshot{
+		Goal:      "Refactor i18n labels",
+		ModelName: "Claude Sonnet 4.6",
+		Status:    StatusDraft,
+		Steps: []Step{
+			{ID: "s1", Title: "Audit static labels", State: StepPending, Suggested: true, HasDetail: true},
+		},
+	})
+	openSig := ui.NewSignal(true)
+	reportOpenSig := ui.NewSignal(true)
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	viewRuns := 0
+
+	labelsFor := func(lang string) Labels {
+		if lang == "en" {
+			return Labels{
+				PlanTitle:          "Plan",
+				StepCount:          func(n int) string { return fmt.Sprintf("%d steps", n) },
+				ProgressCount:      func(done, total int) string { return fmt.Sprintf("%d of %d", done, total) },
+				AddStep:            "Add step",
+				KeepPlanning:       "Keep planning",
+				ApprovePlan:        "Approve plan",
+				SuggestedBadge:     "Suggested",
+				DraftFooterHint:    "Draft hint EN",
+				FailedBadge:        "Failed",
+				SkippedBadge:       "Skipped",
+				Retry:              "Retry",
+				RetryTip:           "Retry step",
+				Skip:               "Skip",
+				Pause:              "Pause",
+				Resume:             "Resume",
+				PausedAtStep:       func(step int) string { return fmt.Sprintf("Paused at step %d", step) },
+				FailedAtStep:       func(step int) string { return fmt.Sprintf("Step %d failed", step) },
+				DoneIn:             func(dur string) string { return "Done in " + dur },
+				ReportHighlights:   "Highlights",
+				ReportFiles:        "Files changed",
+				ReportVerification: "Verification",
+				ReportCollapse:     "Hide details",
+				OpenFullReport:     "Full report",
+				ReportCounts:       func(done, skipped, failed int) string { return fmt.Sprintf("%d done", done) },
+			}
+		}
+		return Labels{
+			PlanTitle:          "执行计划",
+			StepCount:          func(n int) string { return fmt.Sprintf("%d 步", n) },
+			ProgressCount:      func(done, total int) string { return fmt.Sprintf("%d/%d", done, total) },
+			AddStep:            "添加步骤",
+			KeepPlanning:       "继续规划",
+			ApprovePlan:        "批准并执行",
+			SuggestedBadge:     "AI 建议",
+			DraftFooterHint:    "草案提示 ZH",
+			FailedBadge:        "失败",
+			SkippedBadge:       "已跳过",
+			Retry:              "重试",
+			RetryTip:           "重试该步骤",
+			Skip:               "跳过",
+			Pause:              "暂停",
+			Resume:             "继续",
+			PausedAtStep:       func(step int) string { return fmt.Sprintf("已暂停在第 %d 步", step) },
+			FailedAtStep:       func(step int) string { return fmt.Sprintf("第 %d 步失败", step) },
+			DoneIn:             func(dur string) string { return "总耗时 " + dur },
+			ReportHighlights:   "核心产出",
+			ReportFiles:        "改动文件",
+			ReportVerification: "验证结论",
+			ReportCollapse:     "收起详情",
+			OpenFullReport:     "完整报告",
+			ReportCounts:       func(done, skipped, failed int) string { return fmt.Sprintf("已完成 %d", done) },
+		}
+	}
+
+	tt := ui.NewTester(func() {
+		viewRuns++
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				Card(Options{
+					Key:        "plan-reactive-labels",
+					Open:       openSig,
+					ReportOpen: reportOpenSig,
+					Snapshot:   func() Snapshot { return *snapSig.Get() },
+					LabelsFunc: func() Labels { return labelsFor(langSig.Get()) },
+					Callbacks: Callbacks{
+						OnAddStep:      func(string) {},
+						OnKeepPlanning: func() {},
+						OnApprove:      func() {},
+						OnRetryStep:    func(string) {},
+						OnSkipStep:     func(string) {},
+						OnOpenReport:   func() {},
+					},
+				})
+			})
+		})
+	}, 520, 640)
+	tt.Frame()
+	tt.Frame()
+
+	for _, want := range []string{"执行计划", "添加步骤", "继续规划", "批准并执行", "AI 建议", "草案提示 ZH"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Draft 中文态缺少 %q，texts=%q", want, tt.Texts())
+		}
+	}
+
+	langSig.Set("en")
+	tt.Frame()
+	if viewRuns != 1 {
+		t.Fatalf("切换语言不应重建外层视图：viewRuns=%d", viewRuns)
+	}
+	for _, want := range []string{"Plan", "Add step", "Keep planning", "Approve plan", "Suggested", "Draft hint EN"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Draft 切换英文后应原地更新为 %q，texts=%q", want, tt.Texts())
+		}
+	}
+
+	// 切换至失败+跳过执行态，再切回中文，验证徽标与内联操作按钮原地更新。
+	snapSig.Set(&Snapshot{
+		Goal:          "Refactor i18n labels",
+		Status:        StatusFailed,
+		HasHeadAction: true,
+		Steps: []Step{
+			{ID: "s1", Title: "Audit static labels", State: StepFailed, Error: "boom"},
+			{ID: "s2", Title: "Optional cleanup", State: StepSkipped},
+		},
+	})
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	langSig.Set("zh-Hans")
+	tt.Frame()
+	if viewRuns != 1 {
+		t.Fatalf("失败态切换语言不应重建外层视图：viewRuns=%d", viewRuns)
+	}
+	for _, want := range []string{"执行计划", "失败", "已跳过", "重试", "跳过", "第 1 步失败"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Exec 切回中文后应原地更新为 %q，texts=%q", want, tt.Texts())
+		}
+	}
+
+	// 切换至暂停态，验证底栏 Resume 按钮与状态文案原地切回英文。
+	snapSig.Set(&Snapshot{
+		Goal:          "Refactor i18n labels",
+		Status:        StatusPaused,
+		HasHeadAction: true,
+		Steps: []Step{
+			{ID: "s1", Title: "Audit static labels", State: StepPaused},
+		},
+	})
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("继续") || !tt.HasText("已暂停在第 1 步") {
+		t.Fatalf("Paused 中文态缺少继续按钮或状态文案，texts=%q", tt.Texts())
+	}
+	langSig.Set("en")
+	tt.Frame()
+	if viewRuns != 1 {
+		t.Fatalf("暂停态切换语言不应重建外层视图：viewRuns=%d", viewRuns)
+	}
+	if !tt.HasText("Resume") || !tt.HasText("Paused at step 1") {
+		t.Fatalf("Paused 切换英文后应原地更新 Resume 与状态文案，texts=%q", tt.Texts())
+	}
+
+	// 切换至 Done 完成报告态，再切英文，验证报告区所有静态/动态文案原地更新。
+	snapSig.Set(&Snapshot{
+		Goal:         "Refactor i18n labels",
+		Status:       StatusCompleted,
+		TotalDoneSec: 65,
+		Steps: []Step{
+			{ID: "s1", Title: "Audit static labels", State: StepDone, DurationSec: 65},
+		},
+		Report: &ReportData{
+			Summary:        "All reactive labels wired.",
+			Highlights:     []string{"Zero rebuild on locale switch"},
+			FilesChanged:   []string{"plan_card.go"},
+			Verification:   "go test green",
+			TotalDuration:  "1m 05s",
+			CompletedCount: 1,
+		},
+	})
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	langSig.Set("en")
+	tt.Frame()
+	if viewRuns != 1 {
+		t.Fatalf("完成报告态切换语言不应重建外层视图：viewRuns=%d", viewRuns)
+	}
+	for _, want := range []string{"Done in 1m 05s", "1 done", "Highlights", "Files changed", "Verification", "Hide details", "Full report"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Done 切换英文后应原地更新为 %q，texts=%q", want, tt.Texts())
+		}
+	}
+
+	assertCleanReactive(t, tt)
+}

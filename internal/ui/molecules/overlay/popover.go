@@ -67,6 +67,7 @@ type PopoverSpec struct {
 	NoScroll        bool
 	Role            ui.AccessRole
 	Label           string
+	LabelFunc       func() string // 可选响应式无障碍标签（非空时优先于 Label），供拼接后的文案随语言原地更新
 	MotionPreset    MotionPreset
 	CustomMotion    *DropdownMotionConfig
 	ClosePolicy     ClosePolicy
@@ -247,7 +248,12 @@ func renderPopover(spec PopoverSpec) {
 			}))
 		}
 
-		card := ui.Box().Key(spec.Key).Style(attrs...).Role(role).Label(spec.Label)
+		card := ui.Box().Key(spec.Key).Style(attrs...).Role(role)
+		if spec.LabelFunc != nil {
+			card.Label(spec.LabelFunc)
+		} else {
+			card.Label(spec.Label)
+		}
 		_, isStaticScope := theme.Scoped()
 		needMotion := (!isStaticScope && theme.IsBound()) || (!initCfg.Instant && (initCfg.EnterDuration > 0 || initCfg.ExitDuration > 0))
 		if needMotion && spec.MotionPreset != MotionInstant && (spec.CustomMotion == nil || !spec.CustomMotion.Instant) {

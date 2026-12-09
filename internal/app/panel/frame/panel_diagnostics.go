@@ -217,7 +217,7 @@ func (a *view) traceSessionID() string {
 func (a *view) traceCacheVersion(sessionID string) string {
 	diagVer := "history"
 	if a.RT != nil && a.RT.Diagnostics != nil {
-		diagVer = a.RT.Diagnostics.Version()
+		diagVer = a.RT.Diagnostics.SessionVersion(sessionID)
 	}
 	if s, ok := a.FindSession(sessionID); ok {
 		return fmt.Sprintf("%s|m:%d:%d", diagVer, s.MessageCount, s.UpdatedAt)
@@ -307,7 +307,12 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 		}
 		a.dispatchDiagUI(func() {
 			a.AgentRuntime.TracePanel.SetSessionEntries(sessionID, ver, entries, errText)
-			a.Signals.Notify(kit.DomainPanel)
+			if a.traceSessionID() == sessionID {
+				a.Signals.Notify(kit.DomainPanel)
+				if a.traceCacheVersion(sessionID) != ver {
+					a.refreshTraceEntriesAsync(sessionID)
+				}
+			}
 		})
 	}()
 }

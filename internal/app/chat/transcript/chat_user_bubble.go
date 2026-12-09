@@ -315,7 +315,7 @@ func (a *view) buildUserBubbleBodyFor(view *state.SessionView, cp *pane.ChatPane
 
 // buildInlineMessageEditorFor 在用户气泡原地展开编辑框，提交时优先调用会话级 SubmitInlineEditFor。
 func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
-	sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
+	sid := paneSessionID(cp, view)
 	draftSig := ui.NewSignal(m.InlineEditDraft)
 	ui.Watch(draftSig.Get, func(val, _ string) { m.InlineEditDraft = val })
 
@@ -376,14 +376,14 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6), s.Align(s.Center)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)), Label: msgs.CommonCancel(),
-				Tooltip: msgs.ChatCancelShortcut(), Icon: icons.Close, IconSize: 13,
+				Key: paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)), LabelFunc: locales.CommonCancel,
+				TooltipFunc: locales.ChatCancelShortcut, Icon: icons.Close, IconSize: 13,
 				Tone: action.ToneGhost, Size: action.SizeMD, FontWeight: theme.WeightMedium, OnClick: cancelEdit,
 			})
 			ui.DynamicOn(canSubmitMemo.Get, func(canSubmit bool) {
 				action.Button(action.ButtonSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)), Label: ui.Untrack(readMsgs).CommonSend(),
-					Tooltip: ui.Untrack(readMsgs).ChatSendShortcut(), Icon: icons.Check, IconSize: 13,
+					Key: paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)), LabelFunc: locales.CommonSend,
+					TooltipFunc: locales.ChatSendShortcut, Icon: icons.Check, IconSize: 13,
 					Tone: action.TonePrimary, Size: action.SizeMD, FontWeight: theme.WeightMedium,
 					Disabled: !canSubmit, OnClick: submitEdit,
 				})

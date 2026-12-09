@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -14,9 +13,8 @@ import (
 )
 
 func (a *view) executeSessionWindowClear(sw *state.SessionPopoutWindow, rest string, setText func(string)) bool {
-	m := locales.In(i18n.Locale())
 	if strings.TrimSpace(rest) != "" {
-		a.pushSessionWindowToast(sw, ui.Toast{Title: m.CmdNoArgs(), Type: "warning"})
+		a.pushSessionWindowToast(sw, ui.Toast{Title: locales.CmdNoArgs(), Type: "warning"})
 		return false
 	}
 	a.clearSessionWindowInput(sw, setText)
@@ -45,9 +43,8 @@ func (a *view) executeSessionWindowClear(sw *state.SessionPopoutWindow, rest str
 }
 
 func (a *view) executeSessionWindowManage(sw *state.SessionPopoutWindow, rest string, setText func(string)) bool {
-	m := locales.In(i18n.Locale())
 	if strings.TrimSpace(rest) != "" {
-		a.pushSessionWindowToast(sw, ui.Toast{Title: m.CmdNoArgs(), Type: "error"})
+		a.pushSessionWindowToast(sw, ui.Toast{Title: locales.CmdNoArgs(), Type: "error"})
 		return false
 	}
 	a.clearSessionWindowInput(sw, setText)

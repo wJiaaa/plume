@@ -266,7 +266,7 @@ func (a *view) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]) {
 	c := currentUIContext()
 	labelFn := func() string {
 		if c != nil {
-			return locales.In(c.Locale()).PanelResizeLabel()
+			return locales.PanelResizeLabel()
 		}
 		return locales.In("").PanelResizeLabel()
 	}

@@ -194,11 +194,10 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 				}
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(func() string {
-						curM := locales.In(c.Locale())
 						if bk.loading {
-							return curM.PrRefreshing()
+							return locales.PrRefreshing()
 						}
-						return curM.PrNoDiff()
+						return locales.PrNoDiff()
 					}).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
 				})
 				return
@@ -322,7 +321,7 @@ func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, pr
 								if preview := firstBodyLine(e.body); preview != "" {
 									return preview
 								}
-								return locales.In(c.Locale()).PrActivityNoText()
+								return locales.PrActivityNoText()
 							}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						})
 						ui.Show(openMemo.Get, func() { ui.Spacer() })
