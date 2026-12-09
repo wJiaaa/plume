@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-09 20:10`  
-> **最新基线**：`HEAD=f3c9e434` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 17 项缺陷与 5 项产品需求均已完成修复、逐帧动效审计与全量门禁终验）  
+> **最后更新时间**：`2026-12-09 23:30`  
+> **最新基线**：`HEAD=f49f400d` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；全部 20 项缺陷与 7 项产品需求均已完成纯 MyGo 1.0 响应式移植、16ms 逐帧动效审计、真机后台 Metal 采样与全量门禁终验 PASS）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **17 项已核实任务**（`P0 × 10` / `P1 × 5` / `P2 × 2`）—— **17 项已全部修复并验收通过**（`#001`–`#017`，批次 6 收口 `#015` 内置浏览器双 AB-BA 主线程死锁、`#016` 子智能体灵动岛迁入对话流尾区原地共享头弹簧展开及四大家族联动、`#017` 全站 3 处常驻模态窗关闭退场毛玻璃唤醒与平滑曲线）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **20 项已核实任务**（`P0 × 11` / `P1 × 7` / `P2 × 2`）—— **20 项全部已修复并验收通过（`#001`–`#020`），待修复清零**；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -28,6 +28,9 @@
 | `#015` | `2026-12-09 17:04` | **P0** | `[x] 已修复` | `c9d22b97` | 内置浏览器 `browser_open` 建页与右侧面板重绘触发 macOS 主线程 AB-BA 死锁致整应用永久卡死 | 已核实并验收 PASS（解锁再读 + 原子 `IsLoading` + 异步懒重载，5 轮 `-race` 与真机 5 标签并发 0 死锁） | [015-20261209-1704-browser-open-main-thread-deadlock-hang.md](2026-12-09/015-20261209-1704-browser-open-main-thread-deadlock-hang.md) |
 | `#016` | `2026-12-09 16:55` | **P0** | `[x] 已修复` | `9c642177` / `f3c9e434` | 子智能体运行胶囊落点错误、数据刷新 0 帧瞬移左上角与展开/取消惨白空壳硬切 | 已核实并验收 PASS（迁入对话流尾区 `ItemAgentStatus` + 文档流原地单容器弹簧，22 帧展开/收起 Header 0.000px 位移、0 空壳 0 瞬移 + 四大家族联动） | [016-20261209-1655-agent-status-island-placement-teleport-and-morph.md](2026-12-09/016-20261209-1655-agent-status-island-placement-teleport-and-morph.md) |
 | `#017` | `2026-12-09 16:56` | **P1** | `[x] 已修复` | `b5e0ef24` | 主设置弹窗及全站 3 处常驻模态窗关闭退场毛玻璃/遮罩死锁与末帧断崖硬切 | 已核实并验收 PASS（`BindDialogBackdropRepaint` 接入 3 处常驻模态窗 + 退场曲线对齐，16ms×18 帧平滑退场末帧 0.7–1.1%、收敛 0 残雾） | [017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md](2026-12-09/017-20261209-1656-modal-dialog-backdrop-exit-freeze-snap.md) |
+| `#018` | `2026-12-09 20:54` | **P1** | `[x] 已修复` | `d86b6ee8` / `f49f400d` | 子智能体胶囊跨回合漂移与左侧蓝色激活竖条冗余、运行态计划卡片未默认收起且展开裁切标题 | 已核实并验收 PASS（0 蓝竖条 + 按 `RoundIdx` 独立锚定与独立计时 + 非 Draft 默认收起 + 3 条 Substeps 防标题裁切） | [018-20261209-2054-status-round-anchoring-selbar-and-plan-default-collapsed.md](2026-12-09/018-20261209-2054-status-round-anchoring-selbar-and-plan-default-collapsed.md) |
+| `#019` | `2026-12-09 20:57` | **P1** | `[x] 已修复` | `b765393b` / `d86b6ee8` | 计划卡头与子智能体胶囊垂直居中对齐缺陷、全局圆角规范治理、主设置弹窗打开动效回归及计划进行态恢复 3×2 点阵脉冲加载动画 | 已核实并验收 PASS（2× 垂直居中偏差 `≤0.5px` + 全局克制圆角 + 3 模态窗双向 16ms 零阶跃零腰斩 + 3×2 六点脉冲点阵） | [019-20261209-2057-alignment-radius-scale-dialog-open-and-todo-pulse-loading.md](2026-12-09/019-20261209-2057-alignment-radius-scale-dialog-open-and-todo-pulse-loading.md) |
+| `#020` | `2026-12-09 21:16` | **P0** | `[x] 已修复` | `727aa119` | 斜杠命令上拉菜单滚动失控反复弹顶闪崩与中文 IME 组合输入裂隙/漏筛/抢键严重缺陷 | 已核实并验收 PASS（常驻 Popover 20 次 Hover 挂载 `==1` 0 弹顶 + 非空 `/` IME 0 假空格裂隙/实时筛选/全 5 键 100% 礼让） | [020-20261209-2116-command-menu-scroll-reset-and-ime-composition-clash.md](2026-12-09/020-20261209-2116-command-menu-scroll-reset-and-ime-composition-clash.md) |
 
 ---
 
@@ -189,6 +192,31 @@
   - [x] 在 `internal/ui/tokens/theme/dialog_backdrop.go` 与 `scale_fade.go` 封装 `BindDialogBackdropRepaint` 并一次性接入 `Settings` / `Cmd+K` / `SkinStudio` 全部 3 处常驻模态窗，同时补齐退场首帧起点对齐与柔和收敛曲线。
   - [x] 补齐 3 处模态窗先红后绿回归测试；2x 逐帧审计（16ms×18 帧，浅/深双主题）实测设置遮罩 `1.000→0.797→0.608→0.437→0.301→0.197→0.125→0.064→0.027→0.008→0`、卡片同步 `1.000→0.896→...→0.010→0`，`Cmd+K` 与皮肤工坊同曲线平滑衰减，0 连续多帧死锁、末帧 0.7–1.1%（远低于 15%）、真机收敛后 0 残雾。
 
+### `#018` 子智能体胶囊跨回合漂移与左侧蓝色激活竖条冗余、运行态计划卡片未默认收起且展开裁切标题（`2026-12-09 20:54`｜P1｜`[x] 已修复`）
+- **详情文档**：[018-20261209-2054-status-round-anchoring-selbar-and-plan-default-collapsed.md](2026-12-09/018-20261209-2054-status-round-anchoring-selbar-and-plan-default-collapsed.md)
+- **核心现象**：① 灵动岛展开列表选中行左侧存在多余的蓝色竖条破坏对齐美感；② 第 1 轮已完成的 8 个子智能体胶囊在后续新回合（第 2/3 轮 `Thinking...`）中一路漂移到最新对话下面，且新回合开子智能体后跨轮混算总耗时成数小时；③ 自动执行/运行态计划卡片默认整张展开占据屏幕，且 9 条 Substeps 铺开把当前步骤标题上半截顶出裁切边界。
+- **关键定位**：`internal/ui/molecules/agentplan/status/status_card_body.go:143-152`（`rowKey+"-selbar"`）+ `internal/app/chat/transcript/chat_reply_chunks.go:363-365` & `internal/app/shell/builtin/collab/subagents/cards.go:223-228`（全局单一 `ItemAgentStatus(RoundIdx=-1)` 与未按回合过滤）+ `internal/app/chat/transcript/cards/todo_card.go:249-252`（`initialOpen = true`）& `internal/ui/molecules/agentplan/plan_step_row.go:98-110`。
+- **修复与验收（`d86b6ee8` / `f49f400d`）**：
+  - [x] 删除 `status_card_body.go` 左侧蓝色激活竖条（2× Retina 蓝竖条像素扫描 `== 0`）；扩展 `TranscriptStatusContributor` 按 `ToolCallID`/`CreatedAt` 精确归属各对话回合 `RoundIdx` 独立锚定与独立计时（实测第 1 轮 8 项 `4m31s` 稳留第 1 轮下方，第 2 轮无胶囊，第 3 轮零旧胶囊漂移且新任务从 `0s` 计时）。
+  - [x] 非 Draft 态（`Running`/`Paused`/`Done`）计划卡片默认收起（仅 `StatusDraft` 草案审批默认展开）；展开态单步默认最新 3 条 Substeps 并支持展开全部，当前步骤标题 100% 完整零裁切，双主题 2× 逐帧审计与全量门禁 PASS。
+
+### `#019` 计划卡头与子智能体胶囊垂直居中对齐缺陷、全局圆角规范治理、主设置弹窗打开动效回归及计划进行态恢复 3×2 点阵脉冲加载动画（`2026-12-09 20:57`｜P1｜`[x] 已修复`）
+- **详情文档**：[019-20261209-2057-alignment-radius-scale-dialog-open-and-todo-pulse-loading.md](2026-12-09/019-20261209-2057-alignment-radius-scale-dialog-open-and-todo-pulse-loading.md)
+- **核心现象**：① 计划卡片头右侧 `1/4 ⌄` 顶在最上方未垂直居中，且内嵌卡片套用 `22px` 大弹窗圆角显得过于臃肿不和谐；② 子智能体运行胶囊整行视觉重心下沉、5 个子元素水平中轴不齐，胶囊/卡片圆角同样偏大；③ `#017` 修复关闭后，主设置弹窗「打开」反而变得生硬不自然；④ 计划进行中步骤左侧的转圈 spinner 观感不适，需换回旧版 TodoList 的 3×2 六点呼吸脉冲点阵加载动画。
+- **关键定位**：`internal/ui/molecules/agentplan/plan_card.go:86, 245`（`s.Radius(p.RDialog)` + `s.Align(s.Start)`）+ `internal/ui/tokens/theme/palette.go:63-79`（全站圆角分层治理）+ `internal/ui/molecules/agentplan/status/status_island.go:198-214, 269, 302` & `status_mascots.go:160` & `status_text.go:92, 232`（`headerRow` `Height(36)` 溢出 `1px` 上下边框净高 `34px` 致整行下沉 `1px` + 5 元素中轴未对齐）+ `internal/app/settings/dialog/settings.go:168, 198-204` & `internal/ui/tokens/theme/dialog_backdrop.go:11-19` & `scale_fade.go:164, 190-195`（`DialogBackdropBlur` 引发 Metal `int32(radius)` 4 级离散阶跃硬跳 + `startPending` 延迟首帧后旧 `c.After(200ms)` 提前腰斩卸载 `card.Effect(nil)`）+ `internal/ui/molecules/agentplan/plan_glyphs.go:108`（复原 `d8839e6d^:todo_card_mark.go:605-632` 的 `drawTodoPulseMatrix`）。
+- **修复与验收（`b765393b` / `d86b6ee8`）**：
+  - [x] 建立并落地全站克制圆角规范（`RXS=6 / RSM=8 / RBtn=10 / RCard=14 / RDialog=18 / RBubble=18 / RPill=999`），内嵌计划卡改用 `RCard` 且底部 `2px` 进度条左起点 `29px >= RCard*2` 零弯角裁切；计划卡头改为 `s.Align(s.Center)`，修复子智能体胶囊去边框净高溢出并校准 5 元素中轴（2× Retina 偏差全部 `[-0.50px, +0.50px]`）。
+  - [x] 主设置弹窗恢复恒定模糊半径 `4` + 连续 `Opacity(cur)` 并修复 `startPending` 定时器腰斩（80ms 重首帧 `open backdrop 0.071→1.000` / `card 0.118→1.000` 零腰斩）；Settings/Cmd+K/SkinStudio 打开首帧 `0.070–0.077`、关闭末非零帧 `0.7%–1.1%`、末帧 `0.000` 双向 16ms 逐帧审计 PASS。
+  - [x] 将 `agentplan/plan_glyphs.go` 的 `StepActive` 替换为 3×2 横向六点顺时针波浪脉冲点阵（10 相位轮动流畅、暂停与 `ReduceMotion` 自动停钟零空转、真机 `clipMasker == 0`）。
+
+### `#020` 斜杠命令上拉菜单滚动失控反复弹顶闪崩与中文 IME 组合输入裂隙/漏筛/抢键严重缺陷（`2026-12-09 21:16`｜P0｜`[x] 已修复`）
+- **详情文档**：[020-20261209-2116-command-menu-scroll-reset-and-ime-composition-clash.md](2026-12-09/020-20261209-2116-command-menu-scroll-reset-and-ime-composition-clash.md)
+- **核心现象**：① 斜杠命令菜单向下滚动浏览下方命令时，一旦鼠标经过任意行便瞬间弹回顶部 `/clear`、高频闪烁重播入场、滚轮惯性被腰斩几乎无法点选底部命令；② 输入 `/` 后用中文拼音输入法敲 `plan` 时，输入框劈出假空格裂隙 `/ plan`、上方命令菜单死守全量 6 条完全不筛选，且 IME 组合态下 `Enter`/`↑`/`↓`/`Tab`/`Esc` 存在与补全/发送抢键冲突。
+- **关键定位**：`internal/app/chat/composer/composer_autocomplete_ui.go:240-283`（`buildSlashCommandMenuPopover` 外层 `ui.DynamicOn` 监听 `DomainOverlays`，每次 `OnHover` 改 `ac.Active` 通知 `DomainOverlays` 即爆破销毁重建整棵 `CommandMenu + Popover + NativeScroll`）+ `internal/ui/engines/richinput/tokens.go:221, 324`（对 `/` 套 `Padding(0,2)` 跳过带下划线 IME 预编辑 span 撑出裂隙）+ `internal/ui/engines/richinput/ghost.go:138-140, 247, 261`（`doc.Text().Len()!=0` 时 `composingSig` 永久盲瞎且 `handleEditorKey` 未礼让 IME 按键）+ `internal/app/chat/composer/composer_autocomplete_items.go:51`（仅读已上屏 `PlainText()` 漏筛预编辑串）。
+- **修复与验收（`727aa119`）**：
+  - [x] 协同需求 `#007` 将 `Popover` + `NativeScroll` 固定为常驻挂载，行选中态改为独立响应式信号原地零重建秒切，实测滚轮 + 20 次 Hover 挂载实例 `== 1`、0 弹顶、0 闪烁、0 惯性中断。
+  - [x] 修复 `richinput` 非空文档 IME 组合态与预编辑串感知（含带撇号拼音 `com'pact`），彻底消除 `/ plan` 假空格裂隙，实现 `/` 后组合拼音实时筛选高亮与 `Enter`/`Tab`/`↑`/`↓`/`Esc` 全 5 键 100% 礼让 IME，先红后绿回归单测与双主题 E2E 全部 PASS。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -213,3 +241,4 @@
 | **批次 4（P2 专项打磨）** | **`#007`** | `056ae4cd` | 补齐 `RowStyle`/`Box` `s.Width(s.Fill)` 与 `style.Basis(0)` 短路 75% 冗余 CoreText 扫描，调优 `>=48KB` 文档 `Overscan(3)` 与 `WrapCode=false`，真机 150KB 冷启动 180 帧超帧 `3→0`、`max -48.2%`、ICU 样本 `-61.5%` |
 | **批次 5（全部已完成并验收 PASS：交互动效收敛、流式滚动根治、多智能体升级与毛玻璃边缘虚化恢复）** | **`#009`–`#014`**（协同需求 `#001`–`#003`） | `6a726eb9` / `f53a950c` / `db1db716` / `117f7997` / `daa22a1d` / `9c922a5f` / `8ed9022f` / `ac407d5a` | `#009`–`#014` 与需求 `#001`–`#003` 全部合入 `8ed9022f` 并 100% 通过全量 `make check`（56s）、`make check-sdk`（38s）、改动包 `-race`、严格 120FPS 基准（`avg 0.15ms / 0.14ms / 0.93ms`）、真机默认毛玻璃并发 4 路 Metal `sample`（`clipMasker=0 / waitLast=0 / syncAtlas=0`，CPU 均值 `22.2%` / 峰值 `28.6%`）及浅/深双主题 × 毛玻璃开/关 4 组合实机 E2E 终验 |
 | **批次 6（已完成并验收 PASS：死锁根治、弹窗退场恢复与 Arc 精细复刻打磨）** | **`#015` + `#016` + `#017`**（协同需求 `#004` + `#005`） | `b5e0ef24` / `96280f34` / `d275553c` / `9c642177` / `c9d22b97` / `f3c9e434` | 全部 5 路 commit + `#005↔#016` 四大家族 `Variant` 联动合入 `f3c9e434`：`make check`、`make check-sdk`、浏览器 `-race -count=5` 与批次 6 全部 24 包 `-race` 全绿；严格 120FPS 基准 `avg 0.14ms / 0.16ms / 0.86ms`（`previewDrift=0.0px`）；高帧率 16ms 逐帧动效审计与真机后台 Metal `sample`（`waitLast=0` / `syncAtlas=0`）全部 **PASS** |
+| **批次 7（已完成并验收 PASS：纯 MyGo 1.0 响应式移植 + 统一计划模式与 TodoList + 回合锚定/对齐/圆角/弹窗双向丝滑/脉冲加载 + 极简命令浮层与滚动/IME 根治）** | **`#018` + `#019` + `#020`**（协同需求 `#006` + `#007`） | `fc3f50d4` / `b765393b` / `d86b6ee8` / `4ed6cd45` / `727aa119` / `f49f400d` | 全部 6 个纯 MyGo 1.0 响应式移植提交落地 `f49f400d`：`make check`（1699 文件 ≤400 行 / 217 包 ≤12 / 405 `shell` 单测 + Windows 交叉编译）、`make check-sdk`、23 核心包 `-race`、严格 120FPS 基准 4/4 达标（`0.35ms / 0.17ms / 1.20ms / 1.59ms`）、双轨 16ms 2× Retina 逐帧审计与真机后台 Metal `sample`（`waitLast=0 / syncAtlas=0 / clipMasker=0`）全部 **PASS** |
