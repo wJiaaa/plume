@@ -1,6 +1,6 @@
 // plan_card.go 实现常驻零重建的 L2 Agent Plan 卡片壳：
-// 420px 容器宽响应式内边距、品牌双行 Header、底边二合一 2px 临界阻尼弹簧进度条、
-// 平滑折叠滚动步骤列表与底部轻量状态 Footer。
+// p.RDialog 大卡圆角、420px 容器宽响应式内边距、清爽双行 Header（零重复暂停钮）、
+// 顶部二合一 2px 临界阻尼弹簧进度条、平滑折叠滚动步骤列表与 Footer 右侧单一精致描边 Pause/Resume 按钮。
 package agentplan
 
 import (
@@ -11,12 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 const (
-	planHeadActionSize float32 = 22
-	planHeadIconSize   float32 = 12
+	planFooterBtnHeight float32 = 24
+	planFooterIconSize  float32 = 12
 )
 
 // Card 渲染对齐 Arc Agent Plan 规范的通用 L2 计划卡片（常驻挂载、响应式局部增量更新，零整卡销毁重建）。
@@ -49,8 +50,7 @@ func Card(p theme.Palette, opts Options) ui.Element {
 	snapMemo := ui.NewMemoFunc(snapFn, snapshotEqual)
 	metricsMemo := ui.NewMemo(func() planMetrics { return computeMetrics(snapMemo.Get()) })
 
-	// 记录首帧挂载时已存在的步骤 ID：历史会话里已有的 AddedByAgent 仅静态展示微标，
-	// 仅卡片挂载之后新插入的步骤触发 260ms 临界阻尼滑入 + 1.6s 强调底光。
+	// 记录首帧挂载时已存在的步骤 ID：仅挂载后新插入的 AddedByAgent 步骤播放 260ms 滑入 + 1.7s 强调底光。
 	initSnap := ui.Untrack(snapMemo.Get)
 	initialIDs := make(map[string]bool, len(initSnap.Steps))
 	for _, st := range initSnap.Steps {
@@ -62,7 +62,7 @@ func Card(p theme.Palette, opts Options) ui.Element {
 		borderCol = p.LineFloat
 	}
 	card := ui.Column().Key(key).Style(
-		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Float),
+		s.Width(s.Fill), s.Radius(p.RDialog), s.Background(p.Float),
 		s.BorderWidth(1), s.BorderColor(borderCol), s.Overflow(s.Clip),
 	)
 	if opts.Floating {
@@ -111,7 +111,7 @@ func Card(p theme.Palette, opts Options) ui.Element {
 						if compactMemo.Get() {
 							return s.Of(s.Padding(6, 6), s.Gap(4))
 						}
-						return s.Of(s.Padding(8, 10), s.Gap(6))
+						return s.Of(s.Padding(8, 10), s.Gap(5))
 					}),
 				).Children(func() {
 					ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {
@@ -207,7 +207,7 @@ func buildPlanHeader(
 				return s.Padding(12, 16)
 			}),
 		).PassThrough(true).Children(func() {
-			// 左侧：16×16 品牌微标 + 两行标题列（Plan · N steps + 目标副标题）。
+			// 左侧：16×16 品牌微标 + 两行标题列（Plan · N steps + 精炼目标副标题）。
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Start), s.Gap(8)).IgnoreInput(true).Children(func() {
 				ui.Box().Style(s.Width(16), s.Height(18), s.Padding(1, 0, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
 					if hooks.BrandMark != nil {
@@ -241,9 +241,9 @@ func buildPlanHeader(
 				})
 			})
 
-			// 右侧顶对齐：等宽进度计数（预留最小宽度防数字变长抖动）+ 安静快捷动作钮 + 折叠箭头。
-			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0)).PassThrough(true).Children(func() {
-				ui.Row().Style(s.MinWidth(28), s.Justify(s.End), s.Shrink(0)).IgnoreInput(true).Children(func() {
+			// 右侧顶对齐：清爽呈现等宽进度计数 + 统一折叠箭头（消除重复暂停按钮）。
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(1, 0, 0, 0), s.Shrink(0)).IgnoreInput(true).Children(func() {
+				ui.Row().Style(s.MinWidth(28), s.Justify(s.End), s.Shrink(0)).Children(func() {
 					ui.Text(func() string {
 						m := metricsMemo.Get()
 						return labels.ProgressCount(m.done, m.total)
@@ -253,11 +253,7 @@ func buildPlanHeader(
 					)
 				})
 
-				ui.Show(func() bool { return snapMemo.Get().HasHeadAction }, func() {
-					buildHeaderQuickAction(key+"-hd-act", snapMemo, metricsMemo, p, labels, cb)
-				})
-
-				ui.Box().Style(s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).IgnoreInput(true).Children(func() {
+				ui.Box().Style(s.Shrink(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					if hooks.Chevron != nil {
 						hooks.Chevron(openSig, 13, p.IconMuted, ui.Untrack(readReduced))
 					} else {
@@ -266,55 +262,6 @@ func buildPlanHeader(
 				})
 			})
 		})
-	})
-}
-
-func buildHeaderQuickAction(
-	key string,
-	snapMemo *ui.Memo[Snapshot],
-	metricsMemo *ui.Memo[planMetrics],
-	p theme.Palette,
-	labels Labels,
-	cb Callbacks,
-) {
-	tipFn := func() string {
-		switch snapMemo.Get().Status {
-		case StatusRunning:
-			return labels.Pause
-		case StatusFailed:
-			return labels.RetryTip
-		default:
-			return labels.Resume
-		}
-	}
-	btn := ui.ButtonBase().Key(key).Style(
-		s.Width(planHeadActionSize), s.Height(planHeadActionSize), s.Radius(p.RSM), s.Shrink(0),
-		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent), s.TextColor(p.InkFaint),
-		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-		theme.HoverAttr(p.Animating),
-	).Label(tipFn).Tooltip(tipFn)
-	btn.Children(func() {
-		ui.Icon(func() *ui.SVG { return planActionIconForStatus(snapMemo.Get().Status) }).Style(
-			s.Width(planHeadIconSize), s.Height(planHeadIconSize), theme.HoverAttr(p.Animating),
-		)
-	})
-	btn.OnClick(func() {
-		switch snapMemo.Peek().Status {
-		case StatusRunning:
-			if cb.OnPause != nil {
-				cb.OnPause()
-			}
-		case StatusFailed:
-			if cb.OnRetryStep != nil {
-				cb.OnRetryStep(metricsMemo.Peek().activeStepID)
-			}
-		default:
-			if cb.OnResume != nil {
-				cb.OnResume()
-			}
-		}
 	})
 }
 
@@ -330,6 +277,10 @@ func buildPlanFooter(
 	cb Callbacks,
 ) {
 	statusTextFn := func() string { return formatFooterStatusText(snapMemo.Get(), metricsMemo.Get(), labels) }
+	initReduced := ui.Untrack(readReduced)
+	btnBg := p.Float.MixOklab(p.Elevated, p.DarkMix*0.35)
+	btnBorderHover := p.Line.MixOklab(p.InkMuted, 0.28)
+
 	ui.Column().Key(key+"-footer").Style(s.Width(s.Fill), s.Shrink(0)).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(p.LineSoft))
 		ui.Row().Style(
@@ -338,12 +289,12 @@ func buildPlanFooter(
 				if compactMemo.Get() {
 					return s.Padding(8, 12)
 				}
-				return s.Padding(10, 16)
+				return s.Padding(9, 16)
 			}),
 		).Children(func() {
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 				if hooks.StatusText != nil {
-					hooks.StatusText(key+"-ft-status", statusTextFn, theme.FontCaption, p.InkMuted, ui.Untrack(readReduced))
+					hooks.StatusText(key+"-ft-status", statusTextFn, theme.FontCaption, p.InkMuted, initReduced)
 				} else {
 					ui.Text(statusTextFn).Key(key+"-ft-status").Style(
 						s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.FontFeatures("tnum"),
@@ -363,16 +314,28 @@ func buildPlanFooter(
 					}
 					return labels.Resume
 				}
+				actIconFn := func() *ui.SVG {
+					if snapMemo.Get().Status == StatusRunning {
+						return icons.PauseOutline
+					}
+					return icons.PlayOutline
+				}
 				btn := ui.ButtonBase().Key(key+"-ft-act").Style(
-					s.Height(22), s.Padding(0, 8), s.Radius(p.RXS), s.Shrink(0),
+					s.Height(planFooterBtnHeight), s.Padding(0, 10), s.Radius(p.RSM), s.Gap(5), s.Shrink(0),
 					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.TextColor(p.InkMuted),
-					s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
-					s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
-					theme.HoverAttr(p.Animating),
+					s.Background(btnBg), s.BorderWidth(1), s.BorderColor(p.Line), s.TextColor(p.Ink.Alpha(0.88)),
+					s.Hover(s.Background(p.CardHover), s.BorderColor(btnBorderHover), s.TextColor(p.Ink)),
+					s.Pressed(s.Background(p.Elevated), s.BorderColor(btnBorderHover), s.TextColor(p.Ink)),
+					theme.PressMotionStateAttr(initReduced), theme.HoverAttr(p.Animating),
 				).Label(actLabelFn)
 				btn.Children(func() {
-					ui.Text(actLabelFn).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+					ui.Icon(actIconFn).Style(
+						s.Width(planFooterIconSize), s.Height(planFooterIconSize), s.Shrink(0),
+						theme.HoverAttr(p.Animating),
+					)
+					ui.Text(actLabelFn).Style(
+						s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+					)
 				})
 				btn.OnClick(func() {
 					if snapMemo.Peek().Status == StatusRunning {

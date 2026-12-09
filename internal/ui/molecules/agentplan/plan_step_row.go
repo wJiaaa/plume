@@ -1,10 +1,9 @@
 // plan_step_row.go 实现按 step.ID 稳定挂载的计划步骤行：
-// 固定三列网格（16px 状态列 / Grow(1) 主内容列 / 右对齐 tnum 耗时列）、
-// Agent 中途动态插入 260ms 高度滑入与 1.6s 强调底光、进行中扫光、子活动平滑展开与失败态内联 Retry/Skip 操作。
+// 固定三列网格（16px 纯净矢量状态列 / Grow(1) 主内容列 / 右对齐历史轨迹计数与 tnum 耗时列）、
+// Agent 中途动态插入 260ms 滑入与 1.7s 强调底光、进行中扫光、已完成步骤点击 260ms 弹簧展开/收起历史子活动与失败态内联 Retry/Skip。
 package agentplan
 
 import (
-	"fmt"
 	"slices"
 	"time"
 
@@ -16,10 +15,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	planHighlightDuration = 1700 * time.Millisecond
-	planHoverActionDelay  = 1000 * time.Millisecond
-)
+const planHighlightDuration = 1700 * time.Millisecond
 
 type stepRowArgs struct {
 	cardKey         string
@@ -48,19 +44,12 @@ func buildPlanStepRow(args stepRowArgs) {
 }
 
 func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow bool) {
-	c, p, labels := ui.Current(), args.p, args.labels
+	p, labels := args.p, args.labels
 	readReduced := func() bool { return args.reducedFn != nil && args.reducedFn() }
+	openFn := func() bool { return args.openSig == nil || args.openSig.Get() }
 
 	hoveredSig := ui.NewSignal(false)
-	showRowActSig := ui.NewSignal(false)
-	var cancelHover func()
-	stopHover := func() {
-		if cancelHover != nil {
-			cancelHover()
-			cancelHover = nil
-		}
-	}
-	ui.OnCleanup(stopHover)
+	histExpandedSig := ui.NewSignal(false)
 
 	// Agent 中途动态新增步骤首现时播放 1.7s 强调底色微光（前 15% 洗入，后 85% 自然淡出）。
 	glowSpec := ui.Animation{Duration: planHighlightDuration, Ease: ui.Linear, NonMotion: true}
@@ -72,10 +61,6 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow bool) {
 	stateMemo := ui.NewMemo(func() StepState { return args.readStep().State })
 	titleMemo := ui.NewMemo(func() string { return args.readStep().Title })
 	durMemo := ui.NewMemo(func() string { return FormatDuration(args.readStep().DurationSec) })
-	canActMemo := ui.NewMemo(func() bool {
-		st := args.readStep()
-		return st.CanAct && (st.State == StepActive || st.State == StepPaused || st.State == StepFailed)
-	})
 	badgeMemo := ui.NewMemo(func() string {
 		st := args.readStep()
 		if st.Note != "" {
@@ -86,19 +71,31 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow bool) {
 		}
 		return ""
 	})
-	subsMemo := ui.NewMemoFunc(func() []Substep {
-		st := args.readStep()
-		if st.State != StepActive && st.State != StepPaused && st.State != StepFailed {
-			return nil
-		}
-		return st.Substeps
+	allSubsMemo := ui.NewMemoFunc(func() []Substep {
+		return args.readStep().Substeps
 	}, slices.Equal)
-	showSubsMemo := ui.NewMemo(func() bool { return len(subsMemo.Get()) > 0 })
+	hasHistTraceMemo := ui.NewMemo(func() bool {
+		st := stateMemo.Get()
+		return (st == StepDone || st == StepSkipped) && len(allSubsMemo.Get()) > 0
+	})
+	subsVisibleMemo := ui.NewMemo(func() bool {
+		if len(allSubsMemo.Get()) == 0 {
+			return false
+		}
+		switch stateMemo.Get() {
+		case StepActive, StepPaused, StepFailed:
+			return true
+		case StepDone, StepSkipped:
+			return histExpandedSig.Get()
+		default:
+			return false
+		}
+	})
 	isFailedMemo := ui.NewMemo(func() bool { return stateMemo.Get() == StepFailed })
 	errMemo := ui.NewMemo(func() string { return args.readStep().Error })
 
-	row := ui.Row().Key(rowKey).Style(
-		s.Width(s.Fill), s.Align(s.Start), s.Gap(10), s.Radius(p.RSM), s.Padding(4, 6),
+	row := ui.Column().Key(rowKey).Style(
+		s.Width(s.Fill), s.Radius(p.RSM), s.Padding(4, 6), s.Gap(2),
 		s.Background(func() s.Color {
 			if hoveredSig.Get() {
 				return p.CardHover.Alpha(0.65)
@@ -125,107 +122,99 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow bool) {
 		})
 		ui.Watch(glowAnim.Get, func(_, _ float32) { row.Repaint() })
 	}
-
-	row.OnHover(func(in bool) {
-		hoveredSig.Set(in)
-		stopHover()
-		if !in {
-			showRowActSig.Set(false)
-			return
-		}
-		if canActMemo.Peek() {
-			cancelHover = c.After(planHoverActionDelay, func() {
-				cancelHover = nil
-				if hoveredSig.Peek() && canActMemo.Peek() {
-					showRowActSig.Set(true)
-				}
-			})
-		}
-	})
+	row.OnHover(hoveredSig.Set)
 
 	row.Children(func() {
-		buildStepLeadingColumn(rowKey, args.stepID, stateMemo, canActMemo, showRowActSig, args.openSig, readReduced, p, labels, args.callbacks)
-
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-			buildStepTitleLine(rowKey, titleMemo, stateMemo, args.openSig, args.compactFn, readReduced, p, labels, args.hooks)
-
-			ui.Show(func() bool { return badgeMemo.Get() != "" }, func() {
-				buildAgentAddedBadge(rowKey, badgeMemo, p, args.hooks)
+		// 顶行：状态图形 + 标题 + 历史轨迹计数指示 + 耗时；当已完成步骤含历史轨迹时整条顶行可点击展开/收起。
+		headerWrap := ui.Box().Style(s.Width(s.Fill))
+		headerWrap.Children(func() {
+			ui.Show(hasHistTraceMemo, func() {
+				btn := ui.ButtonBase().Key(rowKey+"-hist-toggle").Style(
+					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(0),
+					s.Cursor(s.CursorPointer),
+				).Label(func() string {
+					return titleMemo.Get() + " · " + labels.SubstepCount(len(allSubsMemo.Get()))
+				}).Expanded(histExpandedSig)
+				btn.OnClick(func() {
+					histExpandedSig.Set(!histExpandedSig.Peek())
+				})
 			})
-			springCollapse(rowKey+"-subs", showSubsMemo.Get, readReduced, p.Float, func() {
-				buildSubstepsBlock(rowKey, subsMemo, p)
+
+			ui.Row().Style(s.Width(s.Fill), s.ZIndex(1), s.Align(s.Start), s.Gap(10)).IgnoreInput(true).Children(func() {
+				ui.Box().Style(s.Width(planGlyphSize), s.Height(planGlyphSize+3), s.Padding(2, 0, 0, 0), s.Shrink(0)).Children(func() {
+					buildStepGlyph(rowKey+"-glyph", stateMemo.Get, openFn, readReduced, p, labels)
+				})
+
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					buildStepTitleLine(rowKey, titleMemo, stateMemo, args.openSig, args.compactFn, readReduced, p, labels, args.hooks)
+					ui.Show(func() bool { return badgeMemo.Get() != "" }, func() {
+						buildAgentAddedBadge(rowKey, badgeMemo, p, args.hooks)
+					})
+				})
+
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0), s.Padding(2, 0, 0, 0)).Children(func() {
+					ui.Show(hasHistTraceMemo, func() {
+						buildStepHistoryChip(rowKey+"-hist-chip", allSubsMemo, histExpandedSig, hoveredSig, readReduced, p, labels)
+					})
+					ui.Show(func() bool { return durMemo.Get() != "" }, func() {
+						ui.Text(durMemo).Key(rowKey+"-dur").Style(
+							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
+							s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(0),
+						)
+					})
+				})
+			})
+		})
+
+		// 缩进区与步骤标题左缘严格对齐（16px 图标列 + 10px 间距 = 26px）。
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 0, planGlyphSize+10)).Children(func() {
+			springCollapse(rowKey+"-subs", subsVisibleMemo.Get, readReduced, p.Float, func() {
+				buildSubstepsBlock(rowKey, allSubsMemo, stateMemo, readReduced, p, labels)
 			})
 			springCollapse(rowKey+"-fail", isFailedMemo.Get, readReduced, p.Float, func() {
 				buildFailedDetailBlock(rowKey, args.stepID, errMemo, readReduced, p, labels, args.callbacks)
 			})
 		})
-
-		ui.Show(func() bool { return durMemo.Get() != "" }, func() {
-			ui.Text(durMemo).Key(rowKey+"-dur").Style(
-				s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-				s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(0), s.Padding(2, 0, 0, 0),
-			)
-		})
 	})
 }
 
-func buildStepLeadingColumn(
-	rowKey, stepID string,
-	stateMemo *ui.Memo[StepState],
-	canActMemo *ui.Memo[bool],
-	showRowActSig, openSig *ui.Signal[bool],
+func buildStepHistoryChip(
+	key string,
+	allSubsMemo *ui.Memo[[]Substep],
+	expandedSig, hoveredSig *ui.Signal[bool],
 	readReduced func() bool,
 	p theme.Palette,
 	labels Labels,
-	cb Callbacks,
 ) {
-	openFn := func() bool { return openSig == nil || openSig.Get() }
-	ui.Box().Style(s.Width(planGlyphSize), s.Height(planGlyphSize+3), s.Padding(2, 0, 0, 0), s.Shrink(0)).Children(func() {
-		ui.Show(canActMemo, func() {
-			actTipFn := func() string {
-				switch stateMemo.Get() {
-				case StepActive:
-					return labels.Pause
-				case StepFailed:
-					return labels.RetryTip
-				default:
-					return labels.Resume
-				}
+	colFn := func() s.Color {
+		if hoveredSig.Get() || expandedSig.Get() {
+			return p.InkMuted
+		}
+		return p.InkFaint
+	}
+	ui.Row().Key(key).Style(
+		s.Align(s.Center), s.Gap(2), s.Shrink(0),
+	).Children(func() {
+		ui.Text(func() string {
+			return labels.SubstepCount(len(allSubsMemo.Get()))
+		}).Style(
+			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
+			s.TextColor(colFn), s.SingleLine(true), s.Shrink(0),
+			theme.HoverAttr(p.Animating),
+		)
+		ic := ui.Icon(icons.ChevronDown).Style(
+			s.Width(10.5), s.Height(10.5), s.TextColor(colFn), s.NoShrink(true),
+			theme.HoverAttr(p.Animating),
+		)
+		rot := theme.AnimateToOrJump(func() float32 {
+			if expandedSig.Get() {
+				return 180
 			}
-			btn := ui.ButtonBase().Key(rowKey+"-act").Style(
-				s.Width(planGlyphSize), s.Height(planGlyphSize),
-				s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
-				s.TextColor(p.InkMuted), s.Hover(s.TextColor(p.Ink)), s.Pressed(s.TextColor(p.Ink)),
-				theme.HoverAttr(p.Animating),
-			).Label(actTipFn).Tooltip(actTipFn)
-			btn.Children(func() {
-				ui.Show(showRowActSig, func() {
-					ui.Icon(func() *ui.SVG { return planActionIconForStep(stateMemo.Get()) }).Style(
-						s.Width(12), s.Height(12), theme.HoverAttr(p.Animating),
-					)
-				}, func() {
-					buildStepGlyph(rowKey+"-glyph-btn", stateMemo.Get, openFn, readReduced, p, labels)
-				})
-			})
-			btn.OnClick(func() {
-				switch stateMemo.Peek() {
-				case StepActive:
-					if cb.OnPause != nil {
-						cb.OnPause()
-					}
-				case StepFailed:
-					if cb.OnRetryStep != nil {
-						cb.OnRetryStep(stepID)
-					}
-				default:
-					if cb.OnResume != nil {
-						cb.OnResume()
-					}
-				}
-			})
-		}, func() {
-			buildStepGlyph(rowKey+"-glyph", stateMemo.Get, openFn, readReduced, p, labels)
-		})
+			return 0
+		}, ui.Animation{Duration: planChevronRotateDur, Ease: theme.EasePlumeOut}, readReduced)
+		ic.Style(ui.LivePose(func() s.Transform {
+			return s.Transform{Rotate: rot.Get(), OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+		}))
 	})
 }
 
@@ -307,37 +296,6 @@ func buildAgentAddedBadge(rowKey string, badgeMemo *ui.Memo[string], p theme.Pal
 	})
 }
 
-func buildSubstepsBlock(rowKey string, subsMemo *ui.Memo[[]Substep], p theme.Palette) {
-	type indexedSub struct {
-		idx int
-		sub Substep
-	}
-	itemsMemo := ui.NewMemoFunc(func() []indexedSub {
-		raw := subsMemo.Get()
-		out := make([]indexedSub, len(raw))
-		for i, sub := range raw {
-			out[i] = indexedSub{idx: i, sub: sub}
-		}
-		return out
-	}, slices.Equal)
-
-	ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.Padding(2, 0, 2, 0)).Children(func() {
-		ui.For(itemsMemo, func(it indexedSub) string {
-			return fmt.Sprintf("%d:%d:%s", it.idx, it.sub.Kind, it.sub.Text)
-		}, func(it indexedSub) {
-			ui.Row().Key(fmt.Sprintf("%s-sub-%d", rowKey, it.idx)).Style(
-				s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.MinWidth(0),
-			).Children(func() {
-				ui.Icon(substepIcon(it.sub.Kind)).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.InkFaint), s.Shrink(0))
-				ui.Text(it.sub.Text).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted),
-					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-				)
-			})
-		})
-	})
-}
-
 func buildFailedDetailBlock(
 	rowKey, stepID string,
 	errMemo *ui.Memo[string],
@@ -347,7 +305,7 @@ func buildFailedDetailBlock(
 	cb Callbacks,
 ) {
 	reduced := ui.Untrack(readReduced)
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(2, 0, 2, 0)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(3, 0, 2, 0)).Children(func() {
 		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
 			ui.Row().Key(rowKey+"-err").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(5), s.MinWidth(0)).Children(func() {
 				ui.Text(labels.FailedBadge).Style(

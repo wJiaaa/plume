@@ -8,11 +8,23 @@ import (
 	"plume/internal/core/workspace/filechanges"
 )
 
+// TodoSubstepState 表示单条子活动留痕的实时执行状态。
+type TodoSubstepState uint8
+
+const (
+	TodoSubstepDone    TodoSubstepState = iota // 已完成
+	TodoSubstepRunning                         // 进行中
+	TodoSubstepFailed                          // 执行失败
+)
+
 // TodoSubstepMeta 记录由消息流推导或工具显式提供的单条子活动留痕。
 type TodoSubstepMeta struct {
-	Kind    string // "read" | "create" | "edit" | "search" | "run" | "other"
-	Target  string // 工具操作目标（文件名、搜索词或命令摘要），配合 Kind 动态本地化
-	Literal string // 显式文本（非空时原样展示）
+	ID          string           // 稳定标识（工具调用 ID 或位置键），供 UI 零重建更新与平滑滑入
+	Kind        string           // "read" | "create" | "edit" | "search" | "run" | "test" | "agent" | "web" | "other"
+	Target      string           // 工具操作目标（文件名、搜索词、命令摘要或 @agent · desc），配合 Kind 动态本地化
+	Literal     string           // 显式文本（非空时原样展示）
+	State       TodoSubstepState // running / done / failed
+	DurationSec int              // 可选耗时（秒）
 }
 
 // TodoStepMeta 保存单条待办项从会话消息流自动推导出的增强元数据。

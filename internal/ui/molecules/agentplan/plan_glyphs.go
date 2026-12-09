@@ -1,5 +1,5 @@
 // plan_glyphs.go 提供 6 态 16×16 纯 GPU 矢量状态图形绘制（含 220ms 完成对勾描边与旋转弧）、
-// 默认可插拔居中旋转折叠箭头、品牌微标兜底与子活动语义图标映射。
+// 默认可插拔居中旋转折叠箭头、品牌微标兜底、2px 二合一微推进弹簧进度条与 260ms 临界阻尼弹簧折叠容器。
 package agentplan
 
 import (
@@ -194,7 +194,7 @@ func paintPendingGlyph(painter *ui.Painter, cx, cy float32, col s.Color) {
 	painter.Border(ui.Rect{X: cx - dia*0.5, Y: cy - dia*0.5, W: dia, H: dia}, col, 1.25, dia*0.5)
 }
 
-// defaultDropdownChevron 绘制围绕正中心 0°↔180° 对称旋转的折叠箭头，便于后续直接替换为 #010 统一 DropdownChevron。
+// defaultDropdownChevron 绘制围绕正中心 0°↔180° 对称旋转的折叠箭头。
 func defaultDropdownChevron(open *ui.Signal[bool], size float32, col s.Color, reducedFn func() bool) ui.Element {
 	ic := ui.Icon(icons.ChevronDown).Style(s.Width(size), s.Height(size), s.TextColor(col), s.NoShrink(true))
 	rot := theme.AnimateToOrJump(func() float32 {
@@ -214,21 +214,29 @@ func defaultBrandMark(size float32, p theme.Palette) {
 	)
 }
 
-func substepIcon(kind SubstepKind) *ui.SVG {
-	switch kind {
-	case SubstepRead:
-		return icons.FileText
-	case SubstepCreate:
-		return icons.FilePlus
-	case SubstepEdit:
-		return icons.Pencil
-	case SubstepSearch:
-		return icons.Search
-	case SubstepRun:
-		return icons.SquareTerminal
-	default:
-		return icons.Wrench
+// computePlanProgressFraction 计算顶部 2px 二合一进度条目标比例：
+// 1. 全部完成固定 1.0；
+// 2. 首步开始执行即给出清晰的微推进（≥ 8%），不再死呆在 0px 像卡死；
+// 3. 当前步骤随着子活动增加与完成，在本步份额内平滑推进至至多 78%，由临界阻尼弹簧丝滑过渡。
+func computePlanProgressFraction(st PlanStatus, m planMetrics) float32 {
+	if m.total <= 0 {
+		return 0
 	}
+	if st == StatusCompleted {
+		return 1
+	}
+	base := float32(m.settled) / float32(m.total)
+	if (st == StatusRunning || st == StatusPaused || st == StatusFailed) && m.settled < m.total {
+		stepSlice := float32(1) / float32(m.total)
+		inStep := float32(0.24)
+		if m.activeSubTotal > 0 {
+			startedBoost := float32(m.activeSubTotal) / (float32(m.activeSubTotal) + 3.0)
+			doneRatio := float32(m.activeSubDone) / float32(m.activeSubTotal)
+			inStep = 0.24 + 0.54*(0.30*startedBoost+0.70*doneRatio)
+		}
+		return min(float32(0.96), max(float32(0.08), base+stepSlice*inStep))
+	}
+	return min(float32(1), max(float32(0), base))
 }
 
 // buildHeaderProgressBar 将 Header 底分隔线升级为二合一 2px 临界阻尼弹簧进度条（260ms, Bounce: 0）。
@@ -244,14 +252,7 @@ func buildHeaderProgressBar(
 		NonMotion: true,
 	}
 	progTarget := func() float32 {
-		m := metricsMemo.Get()
-		if m.total <= 0 {
-			return 0
-		}
-		if snapMemo.Get().Status == StatusCompleted {
-			return 1
-		}
-		return min(float32(1), max(float32(0), float32(m.settled)/float32(m.total)))
+		return computePlanProgressFraction(snapMemo.Get().Status, metricsMemo.Get())
 	}
 	progAnim := theme.AnimateToOrJump(progTarget, progSpring, readReduced)
 
@@ -274,32 +275,12 @@ func buildHeaderProgressBar(
 			fillCol = p.Ok
 		case StatusFailed:
 			fillCol = p.Danger
+		case StatusPaused:
+			fillCol = p.InkMuted
 		}
-		fillW := max(float32(2), r.W*frac)
+		fillW := max(float32(4), r.W*frac)
 		painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillCol, 1)
 	})
-}
-
-func planActionIconForStatus(st PlanStatus) *ui.SVG {
-	switch st {
-	case StatusRunning:
-		return icons.PauseOutline
-	case StatusFailed:
-		return icons.RotateCw
-	default:
-		return icons.PlayOutline
-	}
-}
-
-func planActionIconForStep(st StepState) *ui.SVG {
-	switch st {
-	case StepActive:
-		return icons.PauseOutline
-	case StepFailed:
-		return icons.RotateCw
-	default:
-		return icons.PlayOutline
-	}
 }
 
 func buildInlinePlanActionBtn(key string, icon *ui.SVG, label, tip string, primary, reduced bool, p theme.Palette, onClick func()) {
@@ -342,7 +323,7 @@ func springCollapseFadeGrad(base s.Color) ui.LinearGradient {
 	}
 }
 
-// springCollapse 使用统一 260ms 临界阻尼弹簧（Bounce: 0）平滑展开/收起列表体、子活动行、失败详情与 Footer，
+// springCollapse 使用统一 260ms 临界阻尼弹簧（Bounce: 0）平滑展开/收起列表体、子活动行、历史轨迹、失败详情与 Footer，
 // 收起途中阻断输入并叠加同底色柔化渐隐防文字腰斩，ReduceMotion 时单帧瞬切。
 func springCollapse(key string, readOpen, reducedFn func() bool, surfaceBg s.Color, fn func()) {
 	springSpec := ui.Animation{

@@ -5483,6 +5483,53 @@
       }
     }
   },
+  "todoSubstepTest": "测试 {target}",
+  "@todoSubstepTest": {
+    "description": "Substep trace line for running tests.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepAgent": "派发 {target}",
+  "@todoSubstepAgent": {
+    "description": "Substep trace line for delegating work to a subagent.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepAgentDefault": "派发子智能体",
+  "todoSubstepWeb": "浏览 {target}",
+  "@todoSubstepWeb": {
+    "description": "Substep trace line for browsing or fetching a web resource.",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "todoSubstepCount": "{count} 条",
+  "@todoSubstepCount": {
+    "description": "Compact historical substep trace count on a completed plan step.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "todoSubstepShowAll": "展开全部 {count} 条执行记录",
+  "@todoSubstepShowAll": {
+    "description": "Button label to expand all substep records when a step has many activities.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "todoSubstepShowLess": "收起较早记录",
   "settingsTodoPositionTitle": "待办清单位置",
   "settingsTodoPositionDetail": "右上角模式宽屏浮于右上角、窄屏自动回落到输入框上方；会话末尾模式直接嵌在消息流最下方。",
   "settingsTodoPositionCorner": "右上角",

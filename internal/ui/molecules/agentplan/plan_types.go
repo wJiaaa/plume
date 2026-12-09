@@ -1,6 +1,6 @@
 // Package agentplan 提供零业务耦合的 L2 通用 Agent Plan / TodoList 卡片组件，
 // 完整实现 Arc Agent Plan 信息层级、6 态矢量图形编码、二合一弹簧进度底线、
-// 420px 响应式适配、明暗双主题与全链路微动效，同时为 Phase 2 草稿编辑态预留扩展钩子。
+// 全量多行执行细节轨迹流（含已完成步骤历史轨迹折叠展开）、420px 响应式适配与明暗双主题微动效。
 //
 // plan_types.go 定义导出数据模型、文案注入结构、可插拔动效钩子、回调契约与等值/耗时工具。
 package agentplan
@@ -29,7 +29,7 @@ const (
 	StepSkipped                  // 已跳过
 )
 
-// SubstepKind 枚举进行中/失败步骤子活动痕迹行的语义图标门类。
+// SubstepKind 枚举步骤子活动痕迹行的语义图标门类。
 type SubstepKind uint8
 
 const (
@@ -38,16 +38,31 @@ const (
 	SubstepCreate                    // 新建文件
 	SubstepEdit                      // 编辑修改
 	SubstepSearch                    // 搜索检索
-	SubstepRun                       // 运行命令/测试
+	SubstepRun                       // 运行命令/构建
+	SubstepTest                      // 运行测试/单测
+	SubstepAgent                     // 派发子智能体/协作会话
+	SubstepWeb                       // 浏览器操作/网页抓取
+)
+
+// SubstepState 枚举单条子活动明细行的实时执行状态。
+type SubstepState uint8
+
+const (
+	SubstepDone    SubstepState = iota // 已完成
+	SubstepRunning                     // 进行中
+	SubstepFailed                      // 执行失败
 )
 
 // Substep 表示单条子活动明细行。
 type Substep struct {
-	Kind SubstepKind
-	Text string
+	ID    string
+	Kind  SubstepKind
+	Text  string
+	State SubstepState
+	Meta  string // 可选紧凑元信息（如耗时 12s）
 }
 
-// PlanStatus 枚举整张计划卡片的全局执行状态，驱动进度条配色、快捷动作钮与底部状态栏。
+// PlanStatus 枚举整张计划卡片的全局执行状态，驱动进度条配色、Footer 动作钮与底部状态栏。
 type PlanStatus uint8
 
 const (
@@ -105,18 +120,17 @@ type Labels struct {
 	CompletedSummary func(dur string) string
 	CompletedPlain   string
 	PendingCount     func(n int) string
+	SubstepCount     func(n int) string
+	SubstepShowAll   func(n int) string
+	SubstepShowLess  string
 	ToggleLabel      func(snap Snapshot, open bool) string
 }
 
 // Hooks 提供可插拔微动效与品牌标识插槽，便于上层无缝接入模型彩标、统一 DropdownChevron 与 PlumeSwapText。
 type Hooks struct {
-	// BrandMark 渲染顶栏 16×16 及新增标 12×12 品牌微标；nil 时默认渲染 icons.Sparkles。
-	BrandMark func(size float32, active func() bool, hovered *ui.Signal[bool], p theme.Palette, reduced bool)
-	// Chevron 渲染顶栏右侧折叠指示箭头；nil 时使用内置 0°↔180° 居中旋转箭头（可直接对接 #010 DropdownChevron）。
-	Chevron func(open *ui.Signal[bool], size float32, col s.Color, reduced bool)
-	// StatusText 渲染底部状态短语；nil 时使用内置零叠字稳定短语组件（可直接对接 #011 新版 PlumeSwapText）。
-	StatusText func(key string, text func() string, fontSize float32, col s.Color, reduced bool)
-	// ActiveTitle 渲染进行中步骤的扫光标题；nil 时默认渲染加粗主色单行文本。
+	BrandMark   func(size float32, active func() bool, hovered *ui.Signal[bool], p theme.Palette, reduced bool)
+	Chevron     func(open *ui.Signal[bool], size float32, col s.Color, reduced bool)
+	StatusText  func(key string, text func() string, fontSize float32, col s.Color, reduced bool)
 	ActiveTitle func(text func() string, fontSize float32, baseCol, litCol s.Color, reduced bool)
 }
 
@@ -214,6 +228,15 @@ func (l Labels) withDefaults() Labels {
 	if l.PendingCount == nil {
 		l.PendingCount = func(n int) string { return fmt.Sprintf("%d to go", n) }
 	}
+	if l.SubstepCount == nil {
+		l.SubstepCount = func(n int) string { return fmt.Sprintf("%d actions", n) }
+	}
+	if l.SubstepShowAll == nil {
+		l.SubstepShowAll = func(n int) string { return fmt.Sprintf("Show all %d actions", n) }
+	}
+	if l.SubstepShowLess == "" {
+		l.SubstepShowLess = "Show recent"
+	}
 	return l
 }
 
@@ -239,13 +262,15 @@ func FormatDuration(sec int) string {
 }
 
 type planMetrics struct {
-	total         int
-	done          int
-	settled       int
-	pending       int
-	activeStepNum int // 1-based
-	activeStepID  string
-	totalDoneSec  int
+	total          int
+	done           int
+	settled        int
+	pending        int
+	activeStepNum  int // 1-based
+	activeStepID   string
+	activeSubTotal int
+	activeSubDone  int
+	totalDoneSec   int
 }
 
 func computeMetrics(sn Snapshot) planMetrics {
@@ -292,6 +317,19 @@ func computeMetrics(sn Snapshot) planMetrics {
 		m.activeStepNum, m.activeStepID = activeIdx, activeID
 	case pausedIdx > 0:
 		m.activeStepNum, m.activeStepID = pausedIdx, pausedID
+	}
+	if m.activeStepID != "" {
+		for _, st := range sn.Steps {
+			if st.ID == m.activeStepID {
+				m.activeSubTotal = len(st.Substeps)
+				for _, sub := range st.Substeps {
+					if sub.State != SubstepRunning {
+						m.activeSubDone++
+					}
+				}
+				break
+			}
+		}
 	}
 	if sn.ActiveStepNum > 0 {
 		m.activeStepNum = sn.ActiveStepNum
