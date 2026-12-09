@@ -8,7 +8,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state/anim"
 	domain "plume/internal/plugin/builtin/scheduled"
@@ -16,6 +15,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 

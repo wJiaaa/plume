@@ -4,13 +4,13 @@ package pluginsurface
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 

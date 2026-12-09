@@ -7,7 +7,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -15,6 +14,7 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 

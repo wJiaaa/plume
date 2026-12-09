@@ -51,7 +51,6 @@ ALLOWED_MATRIX = {
         "plume/internal/app/shell",
     },
     "plume/internal/app/chat/composer": {
-        f"{P}/pluginapi",
         "plume/internal/app/chat/filelink",
         "plume/internal/app/chat/modelmenu",
         "plume/internal/app/chat/running",
@@ -72,7 +71,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/nativeui",
         "plume/internal/ui/engines/richinput",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
+        f"{P}/pluginapi",
     },
     "plume/internal/app/chat/filelink": {
         "plume/internal/app/state",
@@ -117,7 +118,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/chat/running": {
-        f"{P}/pluginapi",
         "plume/internal/app/chat/modelmenu",
         "plume/internal/app/chat/tools",
         "plume/internal/app/state",
@@ -128,7 +128,9 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/assets",
         "plume/internal/infra/locales",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
+        f"{P}/pluginapi",
     },
     "plume/internal/app/chat/tools": {
         "plume/internal/app/chat/markdown",
@@ -145,6 +147,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/locales",
         "plume/internal/ui/molecules/codeview",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/chat/transcript": {
@@ -166,6 +169,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/engines/nativeui",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/chat/transcript/cards": {
@@ -251,6 +255,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/molecules/diffstream",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/desktop/updater": {
@@ -275,6 +280,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/engines/richinput",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/panel/files": {
@@ -338,6 +344,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/panel/git": {
@@ -455,6 +462,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/dialog": {
@@ -511,6 +519,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/dialog/memory": {
@@ -526,6 +535,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/dialog/personalization": {
@@ -540,6 +550,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/dialog/plugins": {
@@ -567,6 +578,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/dialog/searchindex": {
@@ -579,10 +591,10 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/models": {
-        f"{P}/pluginapi",
         "plume/internal/app/settings/catalog",
         "plume/internal/app/settings/providers",
         "plume/internal/app/state",
@@ -601,7 +613,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
+        f"{P}/pluginapi",
     },
     "plume/internal/app/settings/providers": {
         f"{P}/pluginapi",
@@ -835,7 +849,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/collab/subagents": {
-        f"{P}/pluginapi",
         "plume/internal/app/shell/builtin/childchat",
         "plume/internal/app/shell/builtin/collab/subagents/nativeview",
         "plume/internal/app/state",
@@ -865,7 +878,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
+        f"{P}/pluginapi",
     },
     "plume/internal/app/shell/builtin/collab/subagents/nativeview": {
         f"{P}/pluginapi",
@@ -931,6 +946,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/ops/usage": {
@@ -948,7 +964,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/scheduled": {
-        f"{P}/pluginapi",
         "plume/internal/app/state",
         "plume/internal/app/state/anim",
         "plume/internal/app/state/extensions/plugins",
@@ -970,7 +985,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
+        f"{P}/pluginapi",
     },
     "plume/internal/app/shell/builtin/splitview": {
         "plume/internal/app/desktop/windows",
@@ -1010,6 +1027,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/vcs/worktree": {
@@ -1042,6 +1060,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/web/preview": {
@@ -1260,6 +1279,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/sidebar/extensions/market": {
@@ -1272,6 +1292,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/sidebar/projects": {
@@ -1304,6 +1325,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/locales",
         "plume/internal/ui/atoms/edgefade",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/sidebar/rail/meters": {
@@ -1326,6 +1348,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/state": {
@@ -1381,6 +1404,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/thinking",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/state/diagnostics": {
@@ -1445,6 +1469,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/molecules/table",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/state/kit/enginecaps": {
@@ -1981,10 +2006,12 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/ui/atoms/action": {
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/display": {
         "plume/internal/ui/atoms/mascot",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/edgefade": set(),
@@ -1992,6 +2019,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/layout": {
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/mascot": {
@@ -2028,14 +2056,15 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/pluginsurface": {
-        f"{P}/uischema",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/edgefade",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
+        f"{P}/uischema",
     },
     "plume/internal/ui/engines/richinput": {
         "plume/internal/ui/tokens/theme",
@@ -2060,6 +2089,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/molecules/diffstream": {
@@ -2079,17 +2109,20 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/molecules/overlay": {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/molecules/table": {
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/tokens/codetheme": {
@@ -2097,7 +2130,10 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/tokens/icons": set(),
-    "plume/internal/ui/tokens/theme": set(),
+    "plume/internal/ui/tokens/motion": set(),
+    "plume/internal/ui/tokens/theme": {
+        "plume/internal/ui/tokens/motion",
+    },
 }
 
 DOMAIN_OR_BASE = {
@@ -2224,13 +2260,12 @@ def is_project_import(imp: str) -> bool:
 
 
 def is_forbidden_ui_import(imp: str) -> bool:
-    if imp == "github.com/egoist/mygo" or imp == "github.com/kittors/satin-mygo":
+    if imp == "github.com/egoist/mygo":
         return True
     for pref in (
         "github.com/egoist/mygo/ui",
         "github.com/egoist/mygo/markdown",
         "github.com/egoist/mygo/shader",
-        "github.com/kittors/satin-mygo",
     ):
         if imp == pref or imp.startswith(pref + "/"):
             return True
@@ -2344,9 +2379,8 @@ def main() -> int:
                 )
                 if is_zero_gui_pkg and is_forbidden_ui_import(dep):
                     errors.append(f"领域/基础包 {imp_path} 禁止依赖 UI/动效库: {dep}")
-                if (imp_path == "plume/internal/plugin/host" or imp_path.startswith("plume/internal/plugin/host/")) and (
-                    dep.startswith("github.com/egoist/mygo")
-                    or dep.startswith("github.com/kittors/satin-mygo")
+                if (imp_path == "plume/internal/plugin/host" or imp_path.startswith("plume/internal/plugin/host/")) and dep.startswith(
+                    "github.com/egoist/mygo"
                 ):
                     errors.append(f"{imp_path} 禁止依赖桌面/图形库: {dep}")
 

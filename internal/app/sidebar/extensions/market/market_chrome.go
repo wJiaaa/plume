@@ -7,11 +7,11 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 

@@ -4,7 +4,8 @@ package theme
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/tokens/motion"
 )
 
 // StripColorLag 剥离 Transition 上的 Colors 与 Shadow 颜色滞后，

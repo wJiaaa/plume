@@ -6,11 +6,12 @@
 
 ## 一、四级原子目录铁律（严格单向递增，CI 强制）
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 **23** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 400 行）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **24** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 400 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
 | **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、零重建窗口主题绑定、Oklab 插值与安全过渡门面 | `Palette`、`Compute`、`Mix`、`Bind`、`Reader`、`Peek`、`With`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`LiveHover`/`HoverOf`、`LiveDialogShadow`/`LivePopoverShadow`、`RepaintOn`/`RepaintOnTheme`、`MountModalGuardLayer`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
+| **L2-0 Tokens** | `tokens/motion/` | 标准动效时长、8 条缓动曲线、MyGo 1.0 过渡样式规格与双沿差速液态轨迹器 | `Duration*`、`Ease*`、`Spec`、`StripColorLag`、`SanitizeSpec`、`FieldFocusSpec`、`ButtonTransitionSpec`、`PopoverSpec`、`DialogSpec`、`ToastSpec`、`EdgeTrack` 等 |
 | **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 Lucide 线形 SVG 图标库（202 枚，stroke-width 1.85）与官方彩色品牌图标 | `ArrowLeft`、`Search`、`Settings`、`Store`、`Blocks`、`MessageCircle`、`ThumbsUp`、`BrandBadge` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `LightThemes`、`DarkThemes`、`SyntaxColors`、`ReadableInk`、`ResolveInlineColors` |
 | **L2-1 Atoms** | `atoms/layout/` | 全站原生滚动物理引擎、独立统一 Overlay 滚动块、内嵌滚动保护、分栏调宽器、分栏开关与边缘渐隐遮罩 | `NativeScroll`、`AttachNativeListPhysics`、`ProtectInnerScroll`、`EdgeResizer`、`SplitPaneToggle`、`ScrollbarStyle`、`VerticalScrollThumb`、`EdgeFadeGradient` |

@@ -12,7 +12,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | 插件体系 | JS 插件同时侵入 Agent 与 React 渲染进程 | 三层分离：① **16** 大内置协作/工程/运维/效率插件按纯 L1 领域包（`internal/plugin/builtin/*`）+ L3 UI 适配器（`internal/app/shell/builtin/*`）解耦并支持热启停；② 外部插件采用纯标准库契约子模块 `pkg/` + `internal/plugin/host/` + `internal/plugin/sandbox/`（macOS Seatbelt / Linux `bwrap`+seccomp / Windows AppContainer+Job Object）；③ 生产无 OS 隔离后端时默认拒绝执行外部插件 |
 | 数据目录 | `~/.plume` | 独立 `~/.plume-mygo`（支持 `PLUME_MYGO_HOME` 覆盖），隔离 SQLite 会话库、0600 偏好队列、加密 Vault 密钥库、插件目录与 5MiB 轮转日志 |
 | 模型配置 | 单独表单或 Magpie 插件 | 统一多服务商管理（Anthropic / OpenAI / Gemini / ChatGPT OAuth / 自定义端点）+ Magpie 双向网关编辑 + 共享 `modelpicker` 选择器 |
-| 动效与滚动 | `motion.css` 与浏览器滚动 | 主题/动效统一经 `github.com/kittors/satin-mygo/motion` 与 `internal/ui/tokens/theme` 门面封装（CI 强制防裸调）；全站滚动统一走 `internal/ui/atoms/layout.NativeScroll` 与 `AttachNativeListPhysics`（原生滚动物理 + 独立统一 Overlay 滚动块） |
+| 动效与滚动 | `motion.css` 与浏览器滚动 | 主题/动效统一经 `internal/ui/tokens/motion` 与 `internal/ui/tokens/theme` 门面封装（CI 强制防裸调）；全站滚动统一走 `internal/ui/atoms/layout.NativeScroll` 与 `AttachNativeListPhysics`（原生滚动物理 + 独立统一 Overlay 滚动块） |
 
 ## 目录全景（双模块共 185 个生产包：根 `plume` + 181 个 `internal/` 原子包 + 3 个 `pkg/` 契约包）
 
@@ -25,7 +25,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `internal/infra/` | L0 底座 | 9 | 零业务、零 GUI 基础设施原子层：`assets/`、`doctext/`、`locales/`（2,883 双语词条）、`platform/{.,screencap}`、`redact/`、`storage/{applog,prefs,vault}` |
 | `internal/core/` | L1 领域 | 48 | 零 GUI 核心业务领域层：`llm/{.,catalog,transfer,anthropic,openai,ops,images}`（7）、`providers/{.,magpie}`（2）、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（11）、`session/`（1，Schema v5）、`agent/{.,compaction,delivery,guard,prompt,workflow,tools/{.,ext,runtime},runtime/{bgjobs,diagnostics,hooks,lsp/{.,transport},mcp/{.,content,oauth,store,transport},wakeups,websearch}}`（20）、`commands/{.,market,memory,skills,symbols}`（5）、`skinstudio/{.,background}`（2） |
 | `internal/plugin/` | L1/L3 插件 | 25 | 内置与外部原生插件微内核：`builtin/{collab/{review,sessions,sidechat,spawnsession,subagents},documents,ops/{image,nativeui,sessioncards,ssh,usage},scheduled,splitview,vcs/pullrequests/{.,forge},web/{browser,preview}}`（17，零 GUI）、`host/{.,uibatch,trust,transport}`（4，纯标准库 + 契约包）、`sandbox/`（1）、`runtime/`（1，含热重载与生产拒绝型沙箱注入）、`cli/{.,plume-plugin}`（2） |
-| `internal/ui/` | L2 UI | 23 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/{theme,icons,codetheme}`（3）→ `atoms/{layout,action,feedback,display}`（4）→ `molecules/{form,table,overlay,diffstream,docgrid}`（5）→ `engines/{annotate,backdrop,thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}`（11） |
+| `internal/ui/` | L2 UI | 24 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/{theme,motion,icons,codetheme}`（4）→ `atoms/{layout,action,feedback,display}`（4）→ `molecules/{form,table,overlay,diffstream,docgrid}`（5）→ `engines/{annotate,backdrop,thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}`（11） |
 | `internal/app/state/` | L3 状态内核 | 12 | 共享状态内核与动作契约：`state`（含 `state.Bus` 事件总线与弹出窗原子焦点态）、`anim`、`diagnostics`、`environment/{.,registry}`、`extensions/{.,plugins}`、`kit/{.,modelpicker,pane}`、`prefs`、`workflow` |
 | `internal/app/panel/` | L3 右侧面板 | 8 | 6 个零互引叶子面板包（`terminal`、`files`、`preview`（含 Office/SQLite 与 MCP 内存预览）、`git`（含图片 Diff 与行段评论）、`plan`、`skinstudio`（含背景图/磨砂））+ 单向组合外壳 `frame/{.,diagnostics}` |
 | `internal/app/settings/` | L3 设置中心 | 13 | 5 组 20 章节设置：`providers`、`appearance`、`storage`、`commands` → `catalog` → `models` → `dialog/{.,hooks,memory,personalization,plugins,scripts,searchindex}`（并经 `SettingsContributor` 委托渲染 Worktree/托管/浏览器/统计页） |
@@ -47,8 +47,8 @@ plume (main.go + automation_e2e.go)
         ├──→ internal/app/state/{.,anim,diagnostics,environment/*,extensions/*,kit/*,prefs,workflow}
         ├──→ internal/plugin/runtime ──→ internal/plugin/{host/*,sandbox} ──→ P/{pluginapi,uischema}
         │         └──→ internal/ui/engines/pluginsurface ──→ L2 atoms/molecules/tokens, P/uischema
-        ├──→ L2 UI 四级原子体系 (23 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
-        │         tokens/{theme,icons,codetheme}
+        ├──→ L2 UI 四级原子体系 (24 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
+        │         tokens/{theme,motion,icons,codetheme}
         │         atoms/{layout,action,feedback,display}
         │         molecules/{form,table,overlay,diffstream,docgrid}
         │         engines/{annotate,backdrop,thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}
@@ -61,7 +61,7 @@ plume (main.go + automation_e2e.go)
 ```
 
 - 任何包不得反向引用根 `plume`；除根 `main.go` 外，任何包不得反向引用 `internal/app/shell`；应用层严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`。
-- `internal/infra/**`、`internal/core/**`、`internal/plugin/builtin/**`、`internal/plugin/host/**`、`internal/plugin/sandbox/**`、`internal/plugin/cli/**` 严禁依赖 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅白名单 SQLite 包允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
+- `internal/infra/**`、`internal/core/**`、`internal/plugin/builtin/**`、`internal/plugin/host/**`、`internal/plugin/sandbox/**`、`internal/plugin/cli/**` 严禁依赖 `mygo/ui`、`mygo/markdown`、`mygo/shader`（仅白名单 SQLite 包允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
 - `internal/ui/**` 严格单向递增（`tokens → atoms → molecules → engines`），与 `internal/plugin/host` 和 `pkg/pluginsdk` 编译期隔离。
 
 ## 核心能力全景

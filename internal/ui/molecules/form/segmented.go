@@ -6,9 +6,9 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -32,7 +32,7 @@ func Segmented(key string, selected *ui.Signal[int], labels []string, compact bo
 
 // SegmentedOptions 基于 MyGo 1.0 原生 ui.SegmentedBase 渲染支持图标与文字选项的分段选择器：
 // 自带单选组无障碍（RoleRadioGroup/RoleRadio）、方向键/Home/End 键盘导航与 NewSelector 精准响应；
-// 液态指示块通过 satin EdgeTrack 在 Draw 阶段基于无 Pose 布局相对坐标按 painter.Now() 推进，免疫离屏 Effect/Cache 与外层缩放偏移。
+// 液态指示块通过 motion.EdgeTrack 在 Draw 阶段基于无 Pose 布局相对坐标按 painter.Now() 推进，免疫离屏 Effect/Cache 与外层缩放偏移。
 func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOption, compact bool, onChange ...func(int)) ui.Element {
 	n := len(opts)
 	if n == 0 {

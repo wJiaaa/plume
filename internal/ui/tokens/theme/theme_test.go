@@ -6,7 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
+
+	"plume/internal/ui/tokens/motion"
 )
 
 func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
