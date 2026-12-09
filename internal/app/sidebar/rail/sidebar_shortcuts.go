@@ -130,12 +130,21 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	})
 }
 
+func isShortcutPinned(sn *shortcutListSnap, id string) bool {
+	_, ok := sn.pinnedIndex[id]
+	return ok
+}
+
+func isShortcutDraggable(sn *shortcutListSnap, id string) bool {
+	return isShortcutPinned(sn, id) && sn.canDrag
+}
+
 // buildAnimatedShortcutRowSlot 用固定 32px 临界阻尼刚体缩放承载快捷行增删进退场，无裁切、无纯白渐变遮罩。
 func (a *view) buildAnimatedShortcutRowSlot(
 	r ui.Reader[theme.Palette], keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap], reduced bool,
 ) {
 	st := &a.SessionList.Shortcuts
-	isPinnedFn := func() bool { _, ok := snapMemo.Get().pinnedIndex[item.ID]; return ok }
+	isPinnedFn := func() bool { return isShortcutPinned(snapMemo.Get(), item.ID) }
 	reducedFn := func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced }
 	rowP := anim.AnimateToOrJump(func() float32 {
 		if isPinnedFn() {
@@ -178,8 +187,11 @@ func (a *view) buildSidebarShortcutRow(
 		}
 		return -1
 	}
-	canDrag := func() bool { sn := snapMemo.Get(); _, ok := sn.pinnedIndex[itemID]; return ok && sn.canDrag }
-	isDragging := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.Drag.Started }
+	canDrag := func() bool { return isShortcutDraggable(snapMemo.Get(), itemID) }
+	isDragging := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.Drag.Started
+	}
 	showDrop := func(before bool) bool {
 		if !canDrag() || !isDragging() {
 			return false
@@ -251,7 +263,7 @@ func (a *view) buildSidebarShortcutRow(
 
 		consumeGesture := a.bindNavItemGesture(mainBtn, navGestureSpec{
 			Slot: state.SidebarNavSlotShortcutList, ItemID: itemID, Title: initItem.Title,
-			CanDrag:      func() bool { sn := snapMemo.Peek(); _, ok := sn.pinnedIndex[itemID]; return ok && sn.canDrag },
+			CanDrag:      func() bool { return isShortcutDraggable(snapMemo.Peek(), itemID) },
 			Index:        func() int { return snapMemo.Peek().pinnedIndex[itemID] },
 			IDs:          func() []string { return snapMemo.Peek().pinnedIDs },
 			Host:         func() ui.Element { return shell },

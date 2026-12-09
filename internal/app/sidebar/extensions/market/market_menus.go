@@ -73,7 +73,8 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 			Key: "market-project-popover", Anchor: st.Market.ProjectMenuAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 			Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight,
-			HandleEscape: true, OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
+			HandleEscape: true,
+			OnClose:      WithSync(st.Market.CloseMenu, sig.SyncFromState),
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuItem(overlay.MenuItemSpec{
@@ -147,7 +148,7 @@ func buildDarkMenuButton(
 		Key: key + "-popover", Open: func() bool { return sig.OpenMenu.Get() == menuID }, Anchor: *anchorRef,
 		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 		Width: overlay.PopoverWidthWide, HandleEscape: true,
-		OnClose: func() { st.Market.CloseMenu(); sig.SyncFromState() },
+		OnClose: WithSync(st.Market.CloseMenu, sig.SyncFromState),
 		Body:    body,
 	})
 }

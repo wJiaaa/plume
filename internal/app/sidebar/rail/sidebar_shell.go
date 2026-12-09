@@ -60,7 +60,10 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 	timeTickSig := ui.NewSignal[uint64](0)
 	var cancelTick, armTick func()
 	armTick = func() {
-		cancelTick = c.After(sidebarsess.SessionTimeRefreshStep, func() { timeTickSig.Set(timeTickSig.Peek() + 1); armTick() })
+		cancelTick = c.After(sidebarsess.SessionTimeRefreshStep, func() {
+			timeTickSig.Set(timeTickSig.Peek() + 1)
+			armTick()
+		})
 	}
 	armTick()
 	ui.OnCleanup(func() {
@@ -129,10 +132,21 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 						pinnedWrap := ui.Column().Key(keyPrefix + "sec-wrap-pinned").Style(sectionWrapAttrs()...)
 						pinnedWrap.Children(func() {
 							open := sectionOpen(state.SectionKeyPinned)
-							pinnedHead := a.sectionHeader(keyPrefix+"sec-pinned", locales.SidebarSectionPinned, true, func() bool { return sticky.IsL1Captured(state.SectionKeyPinned) }, open, func() ([]session.Summary, int) {
-								g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
-								return g.Pinned, len(g.Pinned)
-							}, func() { sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyPinned) }, nil, nil, nil)
+							pinnedHead := a.sectionHeader(
+								keyPrefix+"sec-pinned",
+								locales.SidebarSectionPinned,
+								true,
+								func() bool { return sticky.IsL1Captured(state.SectionKeyPinned) },
+								open,
+								func() ([]session.Summary, int) {
+									g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+									return g.Pinned, len(g.Pinned)
+								},
+								func() { sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyPinned) },
+								nil,
+								nil,
+								nil,
+							)
 							sticky.RegisterL1(state.SectionKeyPinned, pinnedHead, pinnedWrap, 28, sectionOpenUntracked(state.SectionKeyPinned))
 							anim.PlumeCollapse(keyPrefix+"col-pinned", open, reduced, func() {
 								a.buildSessionTreeNodes(keyPrefix+"pin-", "", groups.PinnedTree, groups.PinnedRootIDs, false, now)
@@ -143,15 +157,30 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 					projWrap := ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...)
 					projWrap.Children(func() {
 						open := sectionOpen(state.SectionKeyProjects)
-						projHead := a.sectionHeader(keyPrefix+"sec-projects", locales.SidebarSectionProjects, true, func() bool { return sticky.IsL1Captured(state.SectionKeyProjects) }, open, func() ([]session.Summary, int) {
-							g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
-							return g.AllProjectSessions, len(a.Projects)
-						}, func() { sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyProjects) }, locales.SidebarNewProject, func() { projects.OpenProjectCreateDialog(a.App) }, func() { a.buildProjectSortAction(keyPrefix) })
+						projHead := a.sectionHeader(
+							keyPrefix+"sec-projects",
+							locales.SidebarSectionProjects,
+							true,
+							func() bool { return sticky.IsL1Captured(state.SectionKeyProjects) },
+							open,
+							func() ([]session.Summary, int) {
+								g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+								return g.AllProjectSessions, len(a.Projects)
+							},
+							func() { sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyProjects) },
+							locales.SidebarNewProject,
+							func() { projects.OpenProjectCreateDialog(a.App) },
+							func() { a.buildProjectSortAction(keyPrefix) },
+						)
 						sticky.RegisterL1(state.SectionKeyProjects, projHead, projWrap, 28, sectionOpenUntracked(state.SectionKeyProjects))
 						anim.PlumeCollapse(keyPrefix+"col-projects", open, reduced, func() {
 							ui.Column().Style(s.Width(s.Fill)).Children(func() {
 								for idx, proj := range a.Projects {
-									projects.BuildSidebarProjectGroup(a.App, a.host.Projects, keyPrefix, idx, proj, byProject[proj.ID], groups.ProjectTrees[proj.ID], groups.ProjectRootIDs[proj.ID], now, projSticky)
+									projects.BuildSidebarProjectGroup(
+										a.App, a.host.Projects, keyPrefix, idx, proj,
+										byProject[proj.ID], groups.ProjectTrees[proj.ID], groups.ProjectRootIDs[proj.ID],
+										now, projSticky,
+									)
 								}
 							})
 						})
@@ -161,10 +190,21 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 						recentWrap := ui.Column().Key(keyPrefix + "sec-wrap-recent").Style(sectionWrapAttrs()...)
 						recentWrap.Children(func() {
 							open := sectionOpen(state.SectionKeyRecent)
-							recentHead := a.sectionHeader(keyPrefix+"sec-recent", locales.SidebarSectionChats, true, func() bool { return sticky.IsL1Captured(state.SectionKeyRecent) }, open, func() ([]session.Summary, int) {
-								g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
-								return g.Loose, len(g.Loose)
-							}, func() { sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent) }, locales.SidebarNewLooseChat, a.openLooseNewChat, nil)
+							recentHead := a.sectionHeader(
+								keyPrefix+"sec-recent",
+								locales.SidebarSectionChats,
+								true,
+								func() bool { return sticky.IsL1Captured(state.SectionKeyRecent) },
+								open,
+								func() ([]session.Summary, int) {
+									g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+									return g.Loose, len(g.Loose)
+								},
+								func() { sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent) },
+								locales.SidebarNewLooseChat,
+								a.openLooseNewChat,
+								nil,
+							)
 							sticky.RegisterL1(state.SectionKeyRecent, recentHead, recentWrap, 28, sectionOpenUntracked(state.SectionKeyRecent))
 							anim.PlumeCollapse(keyPrefix+"col-recent", open, reduced, func() {
 								a.buildSessionTreeNodes(keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now)

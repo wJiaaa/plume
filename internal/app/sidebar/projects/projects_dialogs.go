@@ -195,8 +195,11 @@ func (a *view) buildProjectRemoveDialog() {
 			Title: m.ProjectRemoveDialogTitle(st.Name), Detail: m.ProjectRemoveDialogDetail(),
 			CancelKey: "premove-cancel", ConfirmKey: "premove-confirm",
 			ConfirmLabel: m.CommonRemove(), ConfirmTone: kit.DialogToneDanger,
-			OnCancel:  closeDialog,
-			OnConfirm: func() { closeDialog(); a.removeProject(pid) },
+			OnCancel: closeDialog,
+			OnConfirm: func() {
+				closeDialog()
+				a.removeProject(pid)
+			},
 		})
 	})
 }
@@ -316,10 +319,15 @@ func (a *view) buildProjectCreateDialog() {
 						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "pcreate-submit", LabelFunc: locales.ProjectCreateTitle,
-						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL,
-						DisabledFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return len(st.Folders) == 0 },
-						OnClick:      a.submitProjectCreate,
+						Key:       "pcreate-submit",
+						LabelFunc: locales.ProjectCreateTitle,
+						Tone:      kit.ActionTonePrimary,
+						Size:      kit.ActionSizeXL,
+						DisabledFunc: func() bool {
+							_ = a.Signals.Watch(kit.DomainOverlays)
+							return len(st.Folders) == 0
+						},
+						OnClick: a.submitProjectCreate,
 					})
 				})
 			},

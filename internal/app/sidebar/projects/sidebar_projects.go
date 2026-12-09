@@ -103,7 +103,10 @@ func (a *view) bindProjectRowDrag(
 			clearDrag(pd.Started)
 		}
 	})
-	ui.OnCleanup(func() { suppressClick = false; clearDrag(false) })
+	ui.OnCleanup(func() {
+		suppressClick = false
+		clearDrag(false)
+	})
 	return func() bool {
 		if !suppressClick {
 			return false
@@ -216,7 +219,10 @@ func (a *view) buildProjectHeaderShell(
 	reduced := a.ReduceMotion() || r.Peek().Reduced
 	hoveredSig, kbModeSig := ui.NewSignal(false), ui.NewSignal(false)
 	menuOpenRaw := func() bool { return a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == proj.ID }
-	menuOpen := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return menuOpenRaw() }
+	menuOpen := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return menuOpenRaw()
+	}
 
 	const controlsReserve float32 = 22*2 + 2 + 6 + 8
 
@@ -319,15 +325,23 @@ func (a *view) buildProjectHeaderShell(
 					a.newChatInProject(pid)
 				}, openMenuFromEl)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", locales.SidebarProjectActionsLabel(proj.Name), locales.SidebarProjectActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
-					if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
-						a.Workspace.ProjectMenu = nil
-						a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-						return
-					}
-					a.Workspace.ProjectMenuAnchorHandle = moreBtn
-					a.openProjectMenuAtAnchor(pid)
-				}, openMenuFromEl)
+				moreBtn = kit.SidebarSmallIconButton(
+					rowKey+"-more",
+					locales.SidebarProjectActionsLabel(proj.Name),
+					locales.SidebarProjectActions(),
+					icons.MoreHorizontal,
+					menuOpenRaw(),
+					func() {
+						if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
+							a.Workspace.ProjectMenu = nil
+							a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+							return
+						}
+						a.Workspace.ProjectMenuAnchorHandle = moreBtn
+						a.openProjectMenuAtAnchor(pid)
+					},
+					openMenuFromEl,
+				)
 				for _, b := range []ui.Element{newBtn, moreBtn} {
 					el := b
 					el.OnFocus(func(focused bool) {

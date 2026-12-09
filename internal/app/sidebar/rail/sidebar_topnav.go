@@ -120,7 +120,10 @@ func (a *view) buildTopNavCapsuleItem(
 	reducedFn := func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced }
 	activeFn := func() bool { return snapMemo.Get().displayActiveID == itemID }
 	canDragFn := func() bool { return snapMemo.Get().canDragAny && !initItem.Locked }
-	isDragging := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return st.TopNavDrag.Started }
+	isDragging := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.TopNavDrag.Started
+	}
 
 	ui.Show(func() bool {
 		return canDragFn() && isDragging() && st.TopNavDrag.To == idx && st.TopNavDrag.From > idx
@@ -366,7 +369,12 @@ func topNavItemsEqual(a, b []sidebarShortcutItem) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Title != b[i].Title || a[i].Tooltip != b[i].Tooltip || a[i].BadgeCount != b[i].BadgeCount || a[i].BadgeDanger != b[i].BadgeDanger || a[i].Locked != b[i].Locked {
+		if a[i].ID != b[i].ID ||
+			a[i].Title != b[i].Title ||
+			a[i].Tooltip != b[i].Tooltip ||
+			a[i].BadgeCount != b[i].BadgeCount ||
+			a[i].BadgeDanger != b[i].BadgeDanger ||
+			a[i].Locked != b[i].Locked {
 			return false
 		}
 	}

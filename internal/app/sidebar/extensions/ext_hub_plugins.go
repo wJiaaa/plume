@@ -130,7 +130,11 @@ func buildPluginReserveCard(lc extmarket.LiveColors, st *stateext.HubState, entr
 		extmarket.BuildEntryIcon(entry.PluginID, st.Market.IconForEntryOrID(entry.PluginID, "", ""), 40, lc.R.Peek().RBtn, false)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(entry.PluginID).Style(s.Font("monospace"), s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(entry.PluginID).Style(
+					s.Font("monospace"), s.FontSize(theme.FontTitle),
+					s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
+					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
 				display.Badge(display.BadgeSpec{Text: statusText, Tone: tone, Dot: true})
 			})
 			ui.Text(meta).Style(s.FontSize(theme.FontControl), s.TextColor(lc.InkFaint), s.MaxLines(2))
@@ -138,7 +142,16 @@ func buildPluginReserveCard(lc extmarket.LiveColors, st *stateext.HubState, entr
 	})
 }
 
-func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, readItem func() (stateext.ConnectorItem, bool), lbl Labels, ic Icons) {
+func buildConnectorToolsPanel(
+	lc extmarket.LiveColors,
+	st *stateext.HubState,
+	sig *extmarket.HubSignals,
+	host HubHost,
+	serverID string,
+	readItem func() (stateext.ConnectorItem, bool),
+	lbl Labels,
+	ic Icons,
+) {
 	initItem, ok := readItem()
 	if !ok {
 		return
@@ -166,7 +179,7 @@ func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, si
 		return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 	})
 
-	ui.Column().Key("ext-conn-tools-panel-"+serverID).Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1, 0, 0, 0), lc.InputPanel()).Children(func() {
+	ui.Column().Key("ext-conn-tools-panel-" + serverID).Style(connectorSubPanelStyle(lc)...).Children(func() {
 		if !initItem.CanEditConfig() {
 			notice := "该连接器由外部资源库只读托管，仅支持管理下方单工具「始终允许」权限。"
 			if initItem.IsPluginManaged() {
@@ -225,10 +238,13 @@ func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, si
 				}
 				return allowSig.Peek()
 			})
-			ui.Row().Key("ext-conn-tool-"+serverID+"-"+subject).Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.BorderWidth(1), toolBox, s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Row().Key("ext-conn-tool-" + serverID + "-" + subject).Style(connectorToolRowStyle(toolBox)...).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-						ui.Text(firstNonEmpty(t.RawName, t.Name)).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true))
+						ui.Text(firstNonEmpty(t.RawName, t.Name)).Style(
+							s.Font("monospace"), s.FontSize(theme.FontCaption),
+							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true),
+						)
 						if t.Approval.DestructiveHint {
 							display.Badge(display.BadgeSpec{Text: "破坏性", Tone: display.BadgeDanger})
 						} else if t.Approval.EffectiveReadOnly || t.ReadOnly {
@@ -269,10 +285,16 @@ func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, si
 			}
 			if cur, ok := readItem(); ok {
 				for _, brief := range cur.Status.Tools {
-					ui.Row().Key("ext-conn-brief-"+serverID+"-"+brief.Name).Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.BorderWidth(1), toolBox, s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Text(brief.Name).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true))
+					ui.Row().Key("ext-conn-brief-" + serverID + "-" + brief.Name).Style(connectorToolRowStyle(toolBox)...).Children(func() {
+						ui.Text(brief.Name).Style(
+							s.Font("monospace"), s.FontSize(theme.FontCaption),
+							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true),
+						)
 						if brief.Description != "" {
-							ui.Text(brief.Description).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							ui.Text(brief.Description).Style(
+								s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted),
+								s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							)
 						}
 					})
 				}
@@ -281,7 +303,15 @@ func buildConnectorToolsPanel(lc extmarket.LiveColors, st *stateext.HubState, si
 	})
 }
 
-func buildConnectorInlineEditorPanel(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, item stateext.ConnectorItem, d *stateext.InlineConnectorDraft, lbl Labels, ic Icons) {
+func buildConnectorInlineEditorPanel(
+	st *stateext.HubState,
+	sig *extmarket.HubSignals,
+	host HubHost,
+	item stateext.ConnectorItem,
+	d *stateext.InlineConnectorDraft,
+	lbl Labels,
+	ic Icons,
+) {
 	lc := extmarket.NewLiveColors()
 	cfg := item.Config
 	focusSig, errSig, varsRev := ui.NewSignal(d.FocusField), ui.NewSignal(d.Error), ui.NewSignal[uint64](0)
@@ -306,7 +336,7 @@ func buildConnectorInlineEditorPanel(st *stateext.HubState, sig *extmarket.HubSi
 			st.CloseInlineEdit(cfg.ID)
 		}
 	}
-	panel := ui.Column().Key("ext-conn-inline-"+cfg.ID).Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1, 0, 0, 0), lc.InputPanel())
+	panel := ui.Column().Key("ext-conn-inline-" + cfg.ID).Style(connectorSubPanelStyle(lc)...)
 	prevField, prevRev, lastVarCount := focusSig.Peek(), sig.Rev.Peek(), len(d.Vars)
 	type focusSnap struct {
 		field  string
@@ -337,53 +367,121 @@ func buildConnectorInlineEditorPanel(st *stateext.HubState, sig *extmarket.HubSi
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text("卡片内编辑").Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink))
 			ui.Spacer()
-			action.Button(action.ButtonSpec{Key: "ext-conn-inline-adv-" + cfg.ID, Label: "完整编辑弹窗", Tone: action.ToneGhost, Size: action.SizeXS, OnClick: func() { st.CloseInlineEdit(cfg.ID); st.ServerEditor.OpenEdit(cfg, item.Vars); sig.SyncFromState() }})
+			action.Button(action.ButtonSpec{
+				Key:   "ext-conn-inline-adv-" + cfg.ID,
+				Label: "完整编辑弹窗",
+				Tone:  action.ToneGhost,
+				Size:  action.SizeXS,
+				OnClick: func() {
+					st.CloseInlineEdit(cfg.ID)
+					st.ServerEditor.OpenEdit(cfg, item.Vars)
+					sig.SyncFromState()
+				},
+			})
 		})
 		varTitle := "HTTP 请求头"
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-			markDirty := func() { d.Dirty = true; d.Error = ""; errSig.Set("") }
+			markDirty := func() {
+				d.Dirty = true
+				d.Error = ""
+				errSig.Set("")
+			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 				ui.Text("名称").Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
-				buildModalFocusInput("ext-inl-name-"+cfg.ID, &d.Name, &d.NameHandle, focusSig, "name", "连接器名称", "例如：GitHub", false, nil, markDirty)
+				buildModalFocusInput(modalFocusInputSpec{
+					Key:         "ext-inl-name-" + cfg.ID,
+					ValPtr:      &d.Name,
+					Ref:         &d.NameHandle,
+					FocusSig:    focusSig,
+					FocusValue:  "name",
+					Label:       "连接器名称",
+					Placeholder: "例如：GitHub",
+					OnChanged:   markDirty,
+				})
 			})
 			ui.Column().Style(s.Grow(2), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-				lblText, key, field, holder, ptr, handle := "端点 URL", "ext-inl-url-"+cfg.ID, "url", "https://mcp.example.com", &d.URL, &d.URLHandle
+				endpointSpec := modalFocusInputSpec{
+					Key:         "ext-inl-url-" + cfg.ID,
+					ValPtr:      &d.URL,
+					Ref:         &d.URLHandle,
+					FocusSig:    focusSig,
+					FocusValue:  "url",
+					Label:       "端点 URL",
+					Placeholder: "https://mcp.example.com",
+					Mono:        true,
+					OnChanged:   markDirty,
+				}
 				if d.Transport == mcp.TransportStdio {
 					varTitle = "环境变量"
-					lblText, key, field, holder, ptr, handle = "启动命令", "ext-inl-cmd-"+cfg.ID, "command", "npx / uvx", &d.Command, &d.CommandHandle
+					endpointSpec.Key = "ext-inl-cmd-" + cfg.ID
+					endpointSpec.ValPtr = &d.Command
+					endpointSpec.Ref = &d.CommandHandle
+					endpointSpec.FocusValue = "command"
+					endpointSpec.Label = "启动命令"
+					endpointSpec.Placeholder = "npx / uvx"
 				}
-				ui.Text(lblText).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
-				buildModalFocusInput(key, ptr, handle, focusSig, field, lblText, holder, true, nil, markDirty)
+				ui.Text(endpointSpec.Label).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
+				buildModalFocusInput(endpointSpec)
 			})
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 				ui.Text(varTitle).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
 				ui.Spacer()
-				action.Button(action.ButtonSpec{Key: "ext-inl-addvar-" + cfg.ID, Label: "添加变量", Icon: ic.Plus, Tone: action.ToneGhost, Size: action.SizeXS, OnClick: func() { d.AddVarRow(); varsRev.Update(func(v uint64) uint64 { return v + 1 }) }})
+				action.Button(action.ButtonSpec{
+					Key:   "ext-inl-addvar-" + cfg.ID,
+					Label: "添加变量",
+					Icon:  ic.Plus,
+					Tone:  action.ToneGhost,
+					Size:  action.SizeXS,
+					OnClick: func() {
+						d.AddVarRow()
+						extmarket.BumpRev(varsRev)
+					},
+				})
 			})
-			ui.DynamicOn(varsRev.Get, func(_ uint64) {
-				for i := range d.Vars {
-					idx, row, holder := i, &d.Vars[i], "值"
-					if row.Secret && row.Filled && !row.Changed {
-						holder = "••••••••（留空保持不变）"
-					}
-					ui.Row().Key(fmt.Sprintf("ext-inl-var-%s-%d", cfg.ID, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-							buildModalFocusInput(fmt.Sprintf("ext-inl-vn-%s-%d", cfg.ID, idx), &row.Name, &row.NameHandle, focusSig, fmt.Sprintf("vn-%d", idx), "变量名", "KEY_NAME", true, nil, func() { d.MarkVarNameChanged(idx, row.Name) })
-						})
-						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-							buildModalFocusInput(fmt.Sprintf("ext-inl-vv-%s-%d", cfg.ID, idx), &row.Value, &row.ValueHandle, focusSig, fmt.Sprintf("vv-%d", idx), "变量值", holder, true, nil, func() { d.MarkVarValueChanged(idx, row.Value) })
-						})
-						action.IconButton(action.IconSpec{Key: fmt.Sprintf("ext-inl-vdel-%s-%d", cfg.ID, idx), Icon: ic.Trash, Label: "删除变量", Tone: action.IconToneDangerHover, Size: theme.HeightSM, IconSize: 12, OnClick: func() { d.RemoveVarRow(idx); varsRev.Update(func(v uint64) uint64 { return v + 1 }) }})
-					})
-				}
+			buildServerVarRows(serverVarRowsSpec{
+				VarsRev:       varsRev,
+				FocusSig:      focusSig,
+				TrashIcon:     ic.Trash,
+				KeyPrefix:     "ext-inl",
+				KeyScope:      cfg.ID,
+				NameLabel:     "变量名",
+				ValueLabel:    "变量值",
+				SecretHolder:  "••••••••（留空保持不变）",
+				DeleteLabel:   "删除变量",
+				DeleteSize:    theme.HeightSM,
+				DeleteIconSz:  12,
+				ReadVars:      func() []stateext.ServerVarRow { return d.Vars },
+				OnNameChange:  d.MarkVarNameChanged,
+				OnValueChange: d.MarkVarValueChanged,
+				OnRemove:      d.RemoveVarRow,
 			})
 		})
-		ui.Show(func() bool { return errSig.Get() != "" }, func() { ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.Danger)) })
+		ui.Show(func() bool { return errSig.Get() != "" }, func() {
+			ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.Danger))
+		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space6)).Children(func() {
-			action.Button(action.ButtonSpec{Key: "ext-inl-cancel-" + cfg.ID, Label: lbl.Cancel, Tone: action.ToneGhost, Size: action.SizeSM, OnClick: func() { st.CloseInlineEdit(cfg.ID); sig.SyncFromState() }})
-			action.Button(action.ButtonSpec{Key: "ext-inl-save-" + cfg.ID, Label: lbl.Save, Tone: action.TonePrimary, Size: action.SizeSM, OnClick: func() { commitInline(true); sig.SyncFromState() }})
+			action.Button(action.ButtonSpec{
+				Key:   "ext-inl-cancel-" + cfg.ID,
+				Label: lbl.Cancel,
+				Tone:  action.ToneGhost,
+				Size:  action.SizeSM,
+				OnClick: func() {
+					st.CloseInlineEdit(cfg.ID)
+					sig.SyncFromState()
+				},
+			})
+			action.Button(action.ButtonSpec{
+				Key:   "ext-inl-save-" + cfg.ID,
+				Label: lbl.Save,
+				Tone:  action.TonePrimary,
+				Size:  action.SizeSM,
+				OnClick: func() {
+					commitInline(true)
+					sig.SyncFromState()
+				},
+			})
 		})
 	})
 }

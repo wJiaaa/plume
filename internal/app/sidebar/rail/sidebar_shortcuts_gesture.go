@@ -216,7 +216,10 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 	clearLongPressState := func() {
 		stopLongPressTimers()
 		if st.LongPressID == spec.ItemID && st.LongPressSlot == spec.Slot {
-			st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = "", "", time.Time{}, false
+			st.LongPressID = ""
+			st.LongPressSlot = ""
+			st.LongPressSince = time.Time{}
+			st.LongPressFired = false
 		}
 	}
 	clearDragState := func(notify bool) {
@@ -268,7 +271,10 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 			suppressClick, pressing = false, true
 			startX, startY = ev.Window.X, ev.Window.Y
 			since := c.Now()
-			st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = spec.ItemID, spec.Slot, since, false
+			st.LongPressID = spec.ItemID
+			st.LongPressSlot = spec.Slot
+			st.LongPressSince = since
+			st.LongPressFired = false
 			stopLongPressTimers()
 			cancelVis = c.After(shortcutLongPressVisualAt, func() {
 				cancelVis = nil
@@ -280,7 +286,10 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 					return
 				} else {
 					setCharge(elapsed)
-					cancelFire = c.After(shortcutLongPressDuration-elapsed, func() { cancelFire = nil; fireLongPress(since) })
+					cancelFire = c.After(shortcutLongPressDuration-elapsed, func() {
+						cancelFire = nil
+						fireLongPress(since)
+					})
 					frameLoop = ui.OnFrame(func(f ui.Frame) bool {
 						if !isHoldingSame(since) {
 							frameLoop = nil

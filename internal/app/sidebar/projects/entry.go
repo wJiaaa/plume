@@ -136,8 +136,21 @@ type ProjectStickyHooks struct {
 	IsCaptured func(projID string) bool
 }
 
-func BuildSidebarProjectGroup(a *state.App, h *Host, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, sticky ProjectStickyHooks) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, sticky)
+func BuildSidebarProjectGroup(
+	a *state.App,
+	h *Host,
+	keyPrefix string,
+	projIdx int,
+	proj project.Project,
+	sessions []session.Summary,
+	nodes []state.SessionTreeNode,
+	rootIDs []string,
+	now time.Time,
+	sticky ProjectStickyHooks,
+) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(
+		keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, sticky,
+	)
 }
 
 // BuildSidebarProjectStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶项目头，完整复用点击/悬停/新建/菜单交互。

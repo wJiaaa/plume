@@ -20,7 +20,6 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -93,14 +92,12 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 		return
 	}
 	st.EnsureInit()
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lc := extmarket.NewLiveColors()
 	sig := acquireHookRunsSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
+	closeModal := extmarket.WithSync(st.Close, sig.sync)
 
 	ui.Show(sig.open, func() {
 		ui.Watch(sig.focus.Get, func(cur, _ string) {
@@ -125,15 +122,17 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 				}
 				return false
 			},
-			OnClose: func() { st.Close(); sig.sync() },
+			OnClose: closeModal,
 			Body: func() {
 				shell := ui.Column().Key("ext-hook-runs-shell").
 					Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12))
 				shell.Children(func() {
 					ui.Box().Key("ext-hr-focus-anchor").Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).FocusBind(sig.focus, "dialog")
 					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Icon(ic.History).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
-						ui.Text(lbl.HookRunsTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+						ui.Icon(ic.History).Style(s.Width(16), s.Height(16), s.TextColor(lc.InkMuted), s.NoShrink(true))
+						ui.Text(lbl.HookRunsTitle).Style(
+							s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
+						)
 						ui.DynamicOn(func() string {
 							filtered := filteredMemo.Get()
 							return fmt.Sprintf("%d / %d", len(filtered), st.ScopedCount(host.records()))
@@ -142,12 +141,16 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 						})
 						ui.Spacer()
 						action.IconButton(action.IconSpec{
-							Key: "ext-hook-runs-x", Icon: ic.Close, Label: lbl.Close, Size: theme.HeightMD, IconSize: 14,
-							OnClick: func() { st.Close(); sig.sync() },
+							Key:      "ext-hook-runs-x",
+							Icon:     ic.Close,
+							Label:    lbl.Close,
+							Size:     theme.HeightMD,
+							IconSize: 14,
+							OnClick:  closeModal,
 						})
 					})
 
-					buildHookRunsFilters(r, st, sig, lbl, ic)
+					buildHookRunsFilters(lc, st, sig, lbl, ic)
 
 					ui.Show(func() bool { return len(filteredMemo.Get()) == 0 }, func() {
 						ui.Box().Style(s.Width(s.Fill), s.Height(220)).Children(func() {
@@ -163,16 +166,16 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 						}, func() {
 							ui.Column().Key("ext-hook-runs-list").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 								ui.For(filteredMemo, func(rec hooks.RunRecord) string { return rec.ID }, func(rec hooks.RunRecord) {
-									buildHookRunRow(r, st, sig, host, rec, lbl, ic)
+									buildHookRunRow(lc, st, sig, host, rec, lbl, ic)
 								})
 							})
 						})
 					})
 
 					ui.Row().Key("ext-hook-runs-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center)).Children(func() {
-						ui.Text("所有命令与输出摘要均已脱敏处理，环形缓冲上限 500 条。").Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+						ui.Text("所有命令与输出摘要均已脱敏处理，环形缓冲上限 500 条。").Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 						ui.Spacer()
-						overlay.DialogActionButton("ext-hook-runs-close", lbl.Close, overlay.DialogToneSecondary, false, func() { st.Close(); sig.sync() })
+						overlay.DialogActionButton("ext-hook-runs-close", lbl.Close, overlay.DialogToneSecondary, false, closeModal)
 					})
 				})
 			},
@@ -180,23 +183,28 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 	})
 }
 
-func buildHookRunsFilters(r ui.Reader[theme.Palette], st *stateext.HookRunsModalState, sig *hookRunsSignals, lbl Labels, ic Icons) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+func buildRevFilterChip[T comparable](
+	rev *ui.Signal[uint64],
+	syncFn func(),
+	dst *T,
+	val T,
+	spec action.ChipSpec,
+) {
+	spec.SelectedFunc = extmarket.OnRev(rev, func() bool { return *dst == val })
+	spec.OnClick = func() {
+		*dst = val
+		syncFn()
+	}
+	action.Chip(spec)
+}
+
+func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalState, sig *hookRunsSignals, lbl Labels, ic Icons) {
 	ui.Column().Key("ext-hook-runs-filters").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Key("ext-hr-search-box").Style(
 			s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8), s.Gap(theme.Space6),
-			s.Align(s.Center), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
-					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
-					s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
-					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
-				)
-			}),
+			s.Align(s.Center), s.BorderWidth(1), lc.FieldBox(),
 		).Children(func() {
-			ui.Icon(ic.Search).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
+			ui.Icon(ic.Search).Style(s.Width(13), s.Height(13), s.TextColor(lc.InkFaint), s.NoShrink(true))
 			ui.TextInputBase(sig.query).
 				Placeholder("按命令、事件、匹配词或摘要筛选…").
 				OnChange(func() { st.Query = sig.query.Peek() }).
@@ -212,60 +220,52 @@ func buildHookRunsFilters(r ui.Reader[theme.Palette], st *stateext.HookRunsModal
 				Ref(&st.SearchHandle).
 				FocusBind(sig.focus, "search").
 				Label("筛选钩子运行记录").
-				Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontSmall), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+				Style(s.PlaceholderColor(lc.InkFaint), s.FontSize(theme.FontSmall), s.TextColor(lc.Ink), s.Grow(1), s.MinWidth(0)).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 			ui.Show(func() bool { return sig.query.Get() != "" }, func() {
 				action.IconButton(action.IconSpec{
-					Key: "ext-hr-search-clear", Icon: ic.Close, Label: lbl.ClearSearch, Size: 18, IconSize: 11,
-					OnClick: func() { st.Query = ""; sig.query.Set("") },
+					Key:      "ext-hr-search-clear",
+					Icon:     ic.Close,
+					Label:    lbl.ClearSearch,
+					Size:     18,
+					IconSize: 11,
+					OnClick: func() {
+						st.Query = ""
+						sig.query.Set("")
+					},
 				})
 			})
 		})
 
 		ui.Row().Key("ext-hr-status-chips").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space4), s.Align(s.Center)).Children(func() {
-			action.Chip(action.ChipSpec{
+			buildRevFilterChip(sig.rev, sig.sync, &st.FilterStatus, "", action.ChipSpec{
 				Key: "ext-hr-st-all", Label: "全部状态", Accent: true, Height: theme.HeightSM,
-				SelectedFunc: func() bool { _ = sig.rev.Get(); return st.FilterStatus == "" },
-				OnClick:      func() { st.FilterStatus = ""; sig.sync() },
 			})
-			for _, candidate := range allHookRunStatuses {
-				status := candidate
-				action.Chip(action.ChipSpec{
+			for _, status := range allHookRunStatuses {
+				buildRevFilterChip(sig.rev, sig.sync, &st.FilterStatus, status, action.ChipSpec{
 					Key: "ext-hr-st-" + string(status), Label: hookStatusLabel(status), Accent: true, Height: theme.HeightSM,
-					SelectedFunc: func() bool { _ = sig.rev.Get(); return st.FilterStatus == status },
-					OnClick:      func() { st.FilterStatus = status; sig.sync() },
 				})
 			}
 		})
 
 		ui.Row().Key("ext-hr-event-chips").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space4), s.Align(s.Center)).Children(func() {
-			action.Chip(action.ChipSpec{
+			buildRevFilterChip(sig.rev, sig.sync, &st.FilterEvent, "", action.ChipSpec{
 				Key: "ext-hr-ev-all", Label: "全部事件", Height: theme.HeightXS, FontSize: theme.FontLabel,
-				SelectedFunc: func() bool { _ = sig.rev.Get(); return st.FilterEvent == "" },
-				OnClick:      func() { st.FilterEvent = ""; sig.sync() },
 			})
-			for _, candidate := range hooks.AllEvents {
-				ev := candidate
-				action.Chip(action.ChipSpec{
+			for _, ev := range hooks.AllEvents {
+				buildRevFilterChip(sig.rev, sig.sync, &st.FilterEvent, ev, action.ChipSpec{
 					Key: "ext-hr-ev-" + string(ev), Label: string(ev), Height: theme.HeightXS, FontSize: theme.FontLabel,
-					SelectedFunc: func() bool { _ = sig.rev.Get(); return st.FilterEvent == ev },
-					OnClick:      func() { st.FilterEvent = ev; sig.sync() },
 				})
 			}
 		})
 	})
 }
 
-func buildHookRunRow(r ui.Reader[theme.Palette], st *stateext.HookRunsModalState, sig *hookRunsSignals, host HookRunsHost, rec hooks.RunRecord, lbl Labels, ic Icons) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	expandedFn := func() bool { _ = sig.rev.Get(); return st.ExpandedIDs[rec.ID] }
+func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, sig *hookRunsSignals, host HookRunsHost, rec hooks.RunRecord, lbl Labels, ic Icons) {
+	r := lc.R
+	expandedFn := extmarket.OnRev(sig.rev, func() bool { return st.ExpandedIDs[rec.ID] })
 	ui.Column().Key("ext-hr-row-"+rec.ID).Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), lc.CardBox(),
 	).Children(func() {
 		head := ui.ButtonBase().Key("ext-hr-head-"+rec.ID).Style(
 			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Cursor(s.CursorPointer),
@@ -274,11 +274,14 @@ func buildHookRunRow(r ui.Reader[theme.Palette], st *stateext.HookRunsModalState
 				return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 			}),
 		).Label(rec.ID).Expanded(expandedFn)
-		head.OnClick(func() { st.ToggleExpanded(rec.ID); sig.sync() })
+		head.OnClick(func() {
+			st.ToggleExpanded(rec.ID)
+			sig.sync()
+		})
 		head.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.MinWidth(0)).Children(func() {
 				ui.Icon(ic.Chevron).Style(
-					s.Width(12), s.Height(12), s.TextColor(inkMuted), s.NoShrink(true),
+					s.Width(12), s.Height(12), s.TextColor(lc.InkMuted), s.NoShrink(true),
 					s.Rotate(func() float32 {
 						if expandedFn() {
 							return 90
@@ -288,16 +291,16 @@ func buildHookRunRow(r ui.Reader[theme.Palette], st *stateext.HookRunsModalState
 				)
 				display.Badge(display.BadgeSpec{Text: hookStatusLabel(rec.Status), Tone: hookRunBadgeTone(rec.Status), Dot: true})
 				display.Badge(display.BadgeSpec{Text: string(rec.Event), Tone: display.BadgeNeutral})
-				ui.Text(rec.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				ui.Textf("exit %d", rec.ExitCode).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkMuted), s.NoShrink(true))
-				ui.Text(formatDurationMs(rec.DurationMs)).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.NoShrink(true))
+				ui.Text(rec.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Textf("exit %d", rec.ExitCode).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(lc.InkMuted), s.NoShrink(true))
+				ui.Text(formatDurationMs(rec.DurationMs)).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(lc.InkFaint), s.NoShrink(true))
 			})
 		})
 
 		ui.Show(expandedFn, func() {
 			ui.Column().Key("ext-hr-detail-"+rec.ID).Style(
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1, 0, 0, 0),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Input), s.BorderColor(cur.LineSoft)) }),
+				lc.InputPanel(),
 			).Children(func() {
 				metaParts := []string{"作用域：" + string(rec.Scope)}
 				if rec.HookName != "" {
@@ -313,10 +316,10 @@ func buildHookRunRow(r ui.Reader[theme.Palette], st *stateext.HookRunsModalState
 					}
 					metaParts = append(metaParts, "时间："+formatTimestamp(ts))
 				}
-				ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+				ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-					ui.Text("脱敏命令："+rec.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
+					ui.Text("脱敏命令："+rec.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.Ink), s.Grow(1), s.MinWidth(0))
 					if host.OnCopyText != nil {
 						action.IconButton(action.IconSpec{
 							Key: "ext-hr-copy-" + rec.ID, Icon: ic.Copy, Label: lbl.Copy, Tooltip: lbl.Copy,
@@ -332,11 +335,11 @@ func buildHookRunRow(r ui.Reader[theme.Palette], st *stateext.HookRunsModalState
 							return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 						}),
 					).Children(func() {
-						ui.Text("结果摘要："+summary).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+						ui.Text("结果摘要："+summary).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(lc.InkMuted))
 					})
 				}
 				if errTxt := strings.TrimSpace(rec.Error); errTxt != "" {
-					ui.Text("错误明细："+errTxt).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
+					ui.Text("错误明细："+errTxt).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(lc.Danger))
 				}
 			})
 		})

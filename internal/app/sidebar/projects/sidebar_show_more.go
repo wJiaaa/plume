@@ -188,8 +188,14 @@ func (a *view) buildSidebarCarriedPill() {
 		ui.Overlay(func() {
 			pill := ui.Row().Key("sidebar-carried-pill").Style(
 				s.Position(s.Absolute),
-				s.Left(func() s.Length { x, _ := readPos(); return s.Px(x) }),
-				s.Top(func() s.Length { _, y := readPos(); return s.Px(y) }),
+				s.Left(func() s.Length {
+					x, _ := readPos()
+					return s.Px(x)
+				}),
+				s.Top(func() s.Length {
+					_, y := readPos()
+					return s.Px(y)
+				}),
 				s.MaxWidth(200), s.Padding(6, 10), s.Gap(8), s.Align(s.Center), s.BorderWidth(1),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineSoft))

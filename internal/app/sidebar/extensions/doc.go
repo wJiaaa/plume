@@ -16,6 +16,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
@@ -322,8 +323,19 @@ func serverStateLabel(st mcp.ServerStatus) string {
 }
 
 var (
-	loginReasonLabels = map[oauth.LoginReason]string{oauth.ReasonExpired: "授权已过期", oauth.ReasonScope: "需补充权限", oauth.ReasonIssuer: "需重新验证"}
-	hookStatusLabels  = map[hooks.RunStatus]string{hooks.RunStatusOK: "正常", hooks.RunStatusBlocked: "已阻断", hooks.RunStatusUntrusted: "未信任", hooks.RunStatusFailed: "失败", hooks.RunStatusTimeout: "超时", hooks.RunStatusAsync: "后台"}
+	loginReasonLabels = map[oauth.LoginReason]string{
+		oauth.ReasonExpired: "授权已过期",
+		oauth.ReasonScope:   "需补充权限",
+		oauth.ReasonIssuer:  "需重新验证",
+	}
+	hookStatusLabels = map[hooks.RunStatus]string{
+		hooks.RunStatusOK:        "正常",
+		hooks.RunStatusBlocked:   "已阻断",
+		hooks.RunStatusUntrusted: "未信任",
+		hooks.RunStatusFailed:    "失败",
+		hooks.RunStatusTimeout:   "超时",
+		hooks.RunStatusAsync:     "后台",
+	}
 )
 
 func loginReasonText(r oauth.LoginReason) string {
@@ -397,4 +409,27 @@ func liveLocaleLabel(explicit string, pick func(locales.Messages) string) func()
 	}
 	c := ui.Current()
 	return func() string { return pick(locales.In(c.Locale())) }
+}
+
+// connectorSubPanelStyle 返回连接器卡片底部展开子面板（工具、就地编辑、插件变量）的统一容器样式。
+func connectorSubPanelStyle(lc extmarket.LiveColors) []s.Attr {
+	return []s.Attr{
+		s.Width(s.Fill),
+		s.Padding(theme.Space10, theme.Space12),
+		s.Gap(theme.Space8),
+		s.BorderWidth(1, 0, 0, 0),
+		lc.InputPanel(),
+	}
+}
+
+// connectorToolRowStyle 返回连接器工具与简略工具条目的统一行容器样式。
+func connectorToolRowStyle(boxAttr s.Attr) []s.Attr {
+	return []s.Attr{
+		s.Width(s.Fill),
+		s.Padding(theme.Space6, theme.Space8),
+		s.BorderWidth(1),
+		boxAttr,
+		s.Align(s.Center),
+		s.Gap(theme.Space8),
+	}
 }

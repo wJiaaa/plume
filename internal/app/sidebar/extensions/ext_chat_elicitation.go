@@ -130,7 +130,10 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 			st.Close()
 			sig.sync()
 		}
-		submittingFn := func() bool { _ = sig.rev.Get(); return st.Submitting }
+		submittingFn := extmarket.OnRev(sig.rev, func() bool { return st.Submitting })
+		queuedCountFn := extmarket.OnRev(sig.rev, func() int { return st.QueuedCount })
+		hasSubmitErrFn := extmarket.OnRev(sig.rev, func() bool { return st.SubmitError != "" })
+		submitErrFn := extmarket.OnRev(sig.rev, func() string { return st.SubmitError })
 
 		ui.Column().Key("ext-elicit-card").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -139,9 +142,16 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 			}),
 		).Children(func() {
 			ui.Row().Key("ext-elicit-head").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 14, 4, 14), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				ui.Icon(ic.Connectors).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(lc.R, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true))
-				ui.Textf("%s 请求补充信息", title).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				ui.DynamicOn(func() int { _ = sig.rev.Get(); return st.QueuedCount }, func(cnt int) {
+				ui.Icon(ic.Connectors).Style(
+					s.Width(15), s.Height(15),
+					s.TextColor(theme.ColorOf(lc.R, func(cur theme.Palette) s.Color { return cur.Icon })),
+					s.NoShrink(true),
+				)
+				ui.Textf("%s 请求补充信息", title).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)),
+					s.TextColor(lc.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
+				ui.DynamicOn(queuedCountFn, func(cnt int) {
 					if cnt > 0 {
 						display.Badge(display.BadgeSpec{Text: fmt.Sprintf("+%d 排队", cnt), Tone: display.BadgeNeutral})
 					}
@@ -158,23 +168,58 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 					for _, field := range req.Request.Fields {
 						buildElicitationField(lc, st, sig, cardFocus, field)
 					}
-					ui.Show(func() bool { _ = sig.rev.Get(); return st.SubmitError != "" }, func() {
-						ui.Text(func() string { _ = sig.rev.Get(); return st.SubmitError }).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.Danger))
+					ui.Show(hasSubmitErrFn, func() {
+						ui.Text(submitErrFn).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.Danger))
 					})
 				})
 			})
 			ui.Row().Key("ext-elicit-actions").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 14, 10, 14), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-				action.Button(action.ButtonSpec{Key: "ext-elicit-cancel", Label: lbl.ElicitCancel, Tone: action.ToneGhost, Size: action.SizeMD, Pill: true, FontWeight: theme.WeightMedium, DisabledFunc: submittingFn, OnClick: func() { resolve(st.CancelAnswer()) }})
+				action.Button(action.ButtonSpec{
+					Key:          "ext-elicit-cancel",
+					Label:        lbl.ElicitCancel,
+					Tone:         action.ToneGhost,
+					Size:         action.SizeMD,
+					Pill:         true,
+					FontWeight:   theme.WeightMedium,
+					DisabledFunc: submittingFn,
+					OnClick: func() {
+						resolve(st.CancelAnswer())
+					},
+				})
 				ui.Spacer()
-				action.Button(action.ButtonSpec{Key: "ext-elicit-decline", Label: lbl.ElicitDecline, Icon: ic.Close, IconSize: 12.5, Tone: action.ToneOutline, Size: action.SizeMD, Pill: true, FontWeight: theme.WeightMedium, DisabledFunc: submittingFn, OnClick: func() { resolve(st.DeclineAnswer()) }})
-				action.Button(action.ButtonSpec{Key: "ext-elicit-accept", Label: lbl.ElicitSubmit, Icon: ic.Check, IconSize: 12.5, Tone: action.TonePrimary, Size: action.SizeMD, Pill: true, FontWeight: theme.WeightMedium, DisabledFunc: submittingFn, OnClick: func() {
-					ans, ok := st.TryAccept()
-					if !ok {
-						sig.sync()
-						return
-					}
-					resolve(ans)
-				}})
+				action.Button(action.ButtonSpec{
+					Key:          "ext-elicit-decline",
+					Label:        lbl.ElicitDecline,
+					Icon:         ic.Close,
+					IconSize:     12.5,
+					Tone:         action.ToneOutline,
+					Size:         action.SizeMD,
+					Pill:         true,
+					FontWeight:   theme.WeightMedium,
+					DisabledFunc: submittingFn,
+					OnClick: func() {
+						resolve(st.DeclineAnswer())
+					},
+				})
+				action.Button(action.ButtonSpec{
+					Key:          "ext-elicit-accept",
+					Label:        lbl.ElicitSubmit,
+					Icon:         ic.Check,
+					IconSize:     12.5,
+					Tone:         action.TonePrimary,
+					Size:         action.SizeMD,
+					Pill:         true,
+					FontWeight:   theme.WeightMedium,
+					DisabledFunc: submittingFn,
+					OnClick: func() {
+						ans, ok := st.TryAccept()
+						if !ok {
+							sig.sync()
+							return
+						}
+						resolve(ans)
+					},
+				})
 			})
 		})
 	})
@@ -207,9 +252,15 @@ func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationStat
 		case f.Type == "boolean":
 			checked, _ := st.Values[f.Name].(bool)
 			swSig := ui.NewSignal(checked)
-			extmarket.SyncSignalOnRev(sig.rev, swSig, func() bool { v, _ := st.Values[f.Name].(bool); return v })
+			extmarket.SyncSignalOnRev(sig.rev, swSig, func() bool {
+				v, _ := st.Values[f.Name].(bool)
+				return v
+			})
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				form.Switch("ext-elicit-bool-"+f.Name, f.Label, swSig, func(next bool) { st.SetBool(f.Name, next); sig.sync() })
+				form.Switch("ext-elicit-bool-"+f.Name, f.Label, swSig, func(next bool) {
+					st.SetBool(f.Name, next)
+					sig.sync()
+				})
 				ui.Text(func() string {
 					if swSig.Get() {
 						return "开启"
@@ -222,9 +273,17 @@ func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationStat
 				for _, opt := range f.Options {
 					o := opt
 					action.Chip(action.ChipSpec{
-						Key: fmt.Sprintf("ext-elicit-opt-%s-%s", f.Name, o.Value), Label: o.Label, Accent: true,
-						SelectedFunc: func() bool { _ = sig.rev.Get(); cur, _ := st.Values[f.Name].(string); return cur == o.Value },
-						OnClick:      func() { st.SetOption(f.Name, o.Value); sig.sync() },
+						Key:    fmt.Sprintf("ext-elicit-opt-%s-%s", f.Name, o.Value),
+						Label:  o.Label,
+						Accent: true,
+						SelectedFunc: extmarket.OnRev(sig.rev, func() bool {
+							cur, _ := st.Values[f.Name].(string)
+							return cur == o.Value
+						}),
+						OnClick: func() {
+							st.SetOption(f.Name, o.Value)
+							sig.sync()
+						},
 					})
 				}
 			})
@@ -238,7 +297,14 @@ func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationStat
 	})
 }
 
-func buildElicitationTextInput(lc extmarket.LiveColors, st *stateext.ElicitationState, sig *elicitSignals, cardFocus *ui.Signal[string], f content.FormField, invalidFn func() bool) {
+func buildElicitationTextInput(
+	lc extmarket.LiveColors,
+	st *stateext.ElicitationState,
+	sig *elicitSignals,
+	cardFocus *ui.Signal[string],
+	f content.FormField,
+	invalidFn func() bool,
+) {
 	valSig := ui.NewSignal(st.TextDrafts[f.Name])
 	extmarket.SyncSignalOnRev(sig.rev, valSig, func() string { return st.TextDrafts[f.Name] })
 	placeholder := "请输入" + f.Label
@@ -289,8 +355,12 @@ func buildElicitationTextInput(lc extmarket.LiveColors, st *stateext.Elicitation
 				}
 				return false
 			}).
-			Key("ext-elicit-in-"+f.Name).Ref(st.HandleFor(f.Name)).FocusBind(cardFocus, stateext.FocusTagForField(f.Name)).
-			Label(f.Label).Style(inStyle...).Disabled(func() bool { _ = sig.rev.Get(); return st.Submitting }).
+			Key("ext-elicit-in-"+f.Name).
+			Ref(st.HandleFor(f.Name)).
+			FocusBind(cardFocus, stateext.FocusTagForField(f.Name)).
+			Label(f.Label).
+			Style(inStyle...).
+			Disabled(extmarket.OnRev(sig.rev, func() bool { return st.Submitting })).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 	})
 }

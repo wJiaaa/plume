@@ -102,7 +102,7 @@ func (a *view) buildRail(topSpacerH float32) {
 				Key: "rail-search", Icon: icons.Search,
 				LabelFunc: locales.RailSearch,
 				Size:      32, IconSize: 17, Radius: r.Peek().RBtn, Tone: kit.IconToneMuted,
-				ActiveFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.CmdKOpen },
+				ActiveFunc: a.isCmdKOpenLive,
 				OnClick: func() {
 					if a.host.ToggleCmdK != nil {
 						a.host.ToggleCmdK()
@@ -216,7 +216,10 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		}
 		return winW
 	}
-	commit := func() { a.SavePreferences(); a.Signals.Notify(kit.DomainLayout) }
+	commit := func() {
+		a.SavePreferences()
+		a.Signals.Notify(kit.DomainLayout)
+	}
 	return kit.BuildEdgeResizer(&a.SidebarResizer, kit.EdgeResizerSpec{
 		Key:     "sidebar-resizer",
 		Enabled: a.SidebarOpen && openProgress >= 0.99, TopInset: topInset,
@@ -227,9 +230,12 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 			w, mw := a.sidebarWidthFor(liveWinW())
 			return w, kit.SidebarMinWidth, mw, kit.SidebarDefaultWidth
 		},
-		LeftX:     func(w float32) float32 { return w - 3 },
-		Recompute: func() float32 { w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW)); return w },
-		OnReset:   commit, OnCommit: commit,
+		LeftX: func(w float32) float32 { return w - 3 },
+		Recompute: func() float32 {
+			w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW))
+			return w
+		},
+		OnReset: commit, OnCommit: commit,
 	}).Label(locales.SidebarResizeLabel)
 }
 
@@ -296,7 +302,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		Key: "top-search", Icon: icons.Search,
 		LabelFunc: locales.RailSearch, TooltipFunc: func() string { return locales.RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
 		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
-		ActiveFunc: func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.CmdKOpen },
+		ActiveFunc: a.isCmdKOpenLive,
 		OnClick: func() {
 			if a.host.ToggleCmdK != nil {
 				a.host.ToggleCmdK()
@@ -306,6 +312,11 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 	if pageToolbar != nil {
 		ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Padding(0, 0, 0, 4), s.Align(s.Center), s.Gap(4)).Children(pageToolbar)
 	}
+}
+
+func (a *view) isCmdKOpenLive() bool {
+	_ = a.Signals.Watch(kit.DomainOverlays)
+	return a.Overlays.CmdKOpen
 }
 
 func (a *view) buildSidebarToggleButton() {

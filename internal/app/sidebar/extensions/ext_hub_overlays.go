@@ -53,7 +53,7 @@ func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, s
 			CancelKey: "ext-skill-trash-cancel", CancelLabel: lbl.Cancel,
 			ConfirmKey: "ext-skill-trash-confirm", ConfirmLabel: lbl.SkillTrashConfirm,
 			ConfirmTone: overlay.DialogToneDanger,
-			OnCancel:    func() { st.CloseTrashConfirm(); sig.SyncFromState() },
+			OnCancel:    extmarket.WithSync(st.CloseTrashConfirm, sig.SyncFromState),
 			OnConfirm: func() {
 				path, name := target.Path, target.Name
 				st.CloseTrashConfirm()
@@ -89,7 +89,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 				}
 				return false
 			},
-			OnClose: func() { ed.Close(); sig.SyncFromState() },
+			OnClose: extmarket.WithSync(ed.Close, sig.SyncFromState),
 			Body: func() {
 				shell := ui.Column().Key("ext-skill-ed-shell").
 					Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(theme.Space20), style.Gap(theme.Space12))
@@ -106,7 +106,11 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 						style.Padding(theme.Space8, theme.Space10), style.BorderWidth(1), lc.FieldBox(),
 					).Children(func() {
 						ui.TextAreaBase(sig.SkillEditorContent).
-							OnChange(func() { ed.Content = sig.SkillEditorContent.Peek(); ed.Error = ""; sig.SkillEditorError.Set("") }).
+							OnChange(func() {
+								ed.Content = sig.SkillEditorContent.Peek()
+								ed.Error = ""
+								sig.SkillEditorError.Set("")
+							}).
 							OnTextKey(func(k ui.TextKey) bool {
 								if k.Mods == 0 && k.Key == ui.KeyEscape {
 									ed.FocusField = "dialog"
@@ -115,17 +119,28 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 								}
 								return false
 							}).
-							Key("ext-skill-ed-content").Ref(&ed.ContentHandle).FocusBind(sig.SkillEditorFocus, "content").
-							Style(style.Width(style.Fill), style.MinHeight(200), style.MaxHeight(340), style.Font("monospace"), style.FontSize(theme.FontControl), style.LineHeight(1.45), style.TextColor(lc.Ink)).
-							Label(lbl.SkillEditTitle).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+							Key("ext-skill-ed-content").
+							Ref(&ed.ContentHandle).
+							FocusBind(sig.SkillEditorFocus, "content").
+							Style(
+								style.Width(style.Fill), style.MinHeight(200), style.MaxHeight(340),
+								style.Font("monospace"), style.FontSize(theme.FontControl),
+								style.LineHeight(1.45), style.TextColor(lc.Ink),
+							).
+							Label(lbl.SkillEditTitle).
+							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 					})
 					ui.Show(func() bool { return sig.SkillEditorError.Get() != "" }, func() {
 						ui.Text(sig.SkillEditorError).Style(style.FontSize(theme.FontCaption), style.TextColor(lc.Danger))
 					})
 					ui.Row().Key("ext-skill-ed-footer").Style(style.Width(style.Fill), style.NoShrink(true), style.Justify(style.End), style.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
-							Key: "ext-skill-ed-cancel", Label: lbl.Cancel, Tone: action.ToneSecondary, Size: action.SizeXL,
-							DisabledFunc: sig.SkillEditorSaving.Get, OnClick: func() { ed.Close(); sig.SyncFromState() },
+							Key:          "ext-skill-ed-cancel",
+							Label:        lbl.Cancel,
+							Tone:         action.ToneSecondary,
+							Size:         action.SizeXL,
+							DisabledFunc: sig.SkillEditorSaving.Get,
+							OnClick:      extmarket.WithSync(ed.Close, sig.SyncFromState),
 						})
 						action.Button(action.ButtonSpec{
 							Key: "ext-skill-ed-save", Label: lbl.Save, Tone: action.TonePrimary, Size: action.SizeXL,
@@ -173,7 +188,7 @@ func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState,
 			Title: fmt.Sprintf("删除连接器「%s」？", target.Name), Detail: lbl.ConnectorDeleteDesc,
 			CancelKey: "ext-srv-del-cancel", CancelLabel: lbl.Cancel,
 			ConfirmKey: "ext-srv-del-confirm", ConfirmLabel: lbl.Delete, ConfirmTone: overlay.DialogToneDanger,
-			OnCancel: func() { st.CloseDeleteServerConfirm(); sig.SyncFromState() },
+			OnCancel: extmarket.WithSync(st.CloseDeleteServerConfirm, sig.SyncFromState),
 			OnConfirm: func() {
 				id, name := target.ID, target.Name
 				st.CloseDeleteServerConfirm()
@@ -198,7 +213,7 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 	pluginDir := firstNonEmpty(meta.Dir, info.Dir, src.Dir)
 	hasInlineSettings := meta.HasInlineSettings || info.HasInlineSettings
 	cb := extmarket.DetailCallbacks{
-		OnBack:      func() { st.Market.CloseDetail(); sig.SyncFromState() },
+		OnBack:      extmarket.WithSync(st.Market.CloseDetail, sig.SyncFromState),
 		OnInstall:   host.OnInstallMarketEntry,
 		OnUninstall: host.OnUninstallMarketEntry,
 		OnGoToInstalled: func(tab stateext.HubTab) {
@@ -391,7 +406,10 @@ func catalogCallbacksForTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 			}
 			sig.SyncFromState()
 		},
-		OnInstall:   host.OnInstallMarketEntry,
-		OnBrowseAll: func() { st.Market.SetFilter(st.ActiveTab, stateext.FilterAll); sig.SyncFromState() },
+		OnInstall: host.OnInstallMarketEntry,
+		OnBrowseAll: func() {
+			st.Market.SetFilter(st.ActiveTab, stateext.FilterAll)
+			sig.SyncFromState()
+		},
 	}
 }

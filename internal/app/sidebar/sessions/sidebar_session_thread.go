@@ -107,21 +107,7 @@ func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) 
 	}
 	r := theme.Reader()
 	mark, activeCount := a.groupActivityOf(children)
-	switch mark {
-	case GroupMarkApproval:
-		a.groupActivityDotLive(func() string { return locales.SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
-		return
-	case GroupMarkRunning:
-		tip := func() string { return locales.SidebarGroupRunning(activeCount) }
-		ui.Box().Style(s.Width(14), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
-			anim.DrawActionSpinner(14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }), reduced || r.Peek().Reduced)
-		})
-		return
-	case GroupMarkFailed:
-		a.groupActivityDotLive(locales.SidebarStatusFailedUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
-		return
-	case GroupMarkDone:
-		a.groupActivityDotLive(locales.SidebarStatusDoneUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
+	if a.buildGroupActivityMark(r, mark, activeCount, 16, true, reduced) {
 		return
 	}
 	ui.Box().Style(

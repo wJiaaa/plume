@@ -99,13 +99,19 @@ func BuildDetailView(
 	initSnap := installMemo.Peek()
 
 	ui.Column().Key("market-detail-center").Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-		ui.Column().Key("market-detail-body").Style(style.Width(style.Fill), style.MaxWidth(760), style.Padding(theme.Space20, 0, theme.Space32, 0), style.Gap(theme.Space20)).Children(func() {
+		ui.Column().Key("market-detail-body").Style(
+			style.Width(style.Fill), style.MaxWidth(760),
+			style.Padding(theme.Space20, 0, theme.Space32, 0), style.Gap(theme.Space20),
+		).Children(func() {
 			ui.Row().Key("market-detail-head").Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(theme.Space16)).Children(func() {
 				logo := st.Market.IconForEntryOrID(entry.ID, initSnap.pluginDir, entry.IconURL)
 				BuildEntryIcon(entry.Name, logo, 56, r.Peek().RCard, false)
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space6)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
-						ui.Text(entry.Name).Style(style.FontSize(marketFontHeading), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+						ui.Text(entry.Name).Style(
+							style.FontSize(marketFontHeading), style.FontWeight(style.Weight(theme.WeightSemibold)),
+							style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+						)
 						ui.DynamicOn(installMemo.Get, func(cur detailInstallSnap) {
 							buildDetailActionRow(entry, cur.installed, cur.effectivelyInstalled, cur.outdated, cur.busy, cur.activeOrigin, cb)
 						})
@@ -347,7 +353,10 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 						return "展开配置"
 					},
 					Icon: icons.Sliders, Tone: action.ToneOutline, Size: action.SizeSM,
-					OnClick: func() { st.ToggleInlineSettings(entry.ID); sig.SyncFromState() },
+					OnClick: func() {
+						st.ToggleInlineSettings(entry.ID)
+						sig.SyncFromState()
+					},
 				})
 			}
 			if cb.HasSettings && cb.OnOpenPluginSettings != nil {

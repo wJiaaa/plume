@@ -248,7 +248,10 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 		locale string
 	}
 	ui.Show(func() bool { return sticky.Pair.Get().L1ID != "" }, func() {
-		outerH := func() float32 { pr := sticky.Pair.Get(); return pr.L1H + pr.L2H }
+		outerH := func() float32 {
+			pr := sticky.Pair.Get()
+			return pr.L1H + pr.L2H
+		}
 		outer := ui.Box().Key(keyPrefix+"sidebar-sticky-slot").Style(
 			s.Position(s.Absolute), s.Top(0), s.Left(10), s.Right(10), s.ZIndex(30), s.Overflow(s.Clip),
 			s.Height(func() s.Length { return s.Px(outerH()) }),
@@ -346,10 +349,21 @@ func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID s
 			return g.Pinned, len(g.Pinned)
 		}, toggleL1(state.SectionKeyPinned), nil, nil, nil)
 	case state.SectionKeyProjects:
-		a.sectionHeader(keyPrefix+"sticky-sec-projects", locales.SidebarSectionProjects, true, nil, openFn(state.SectionKeyProjects), func() ([]session.Summary, int) {
-			g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
-			return g.AllProjectSessions, len(a.Projects)
-		}, toggleL1(state.SectionKeyProjects), locales.SidebarNewProject, func() { projects.OpenProjectCreateDialog(a.App) }, func() { a.buildProjectSortAction(keyPrefix + "sticky-") })
+		a.sectionHeader(
+			keyPrefix+"sticky-sec-projects",
+			locales.SidebarSectionProjects,
+			true,
+			nil,
+			openFn(state.SectionKeyProjects),
+			func() ([]session.Summary, int) {
+				g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
+				return g.AllProjectSessions, len(a.Projects)
+			},
+			toggleL1(state.SectionKeyProjects),
+			locales.SidebarNewProject,
+			func() { projects.OpenProjectCreateDialog(a.App) },
+			func() { a.buildProjectSortAction(keyPrefix + "sticky-") },
+		)
 	case state.SectionKeyRecent:
 		a.sectionHeader(keyPrefix+"sticky-sec-recent", locales.SidebarSectionChats, true, nil, openFn(state.SectionKeyRecent), func() ([]session.Summary, int) {
 			g := sidebarsess.SidebarGroups(a.App, a.host.Sessions)

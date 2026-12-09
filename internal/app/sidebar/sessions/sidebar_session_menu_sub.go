@@ -110,9 +110,15 @@ func (a *view) buildProjectSortMenu() {
 					}
 					if sk.projCount > 0 {
 						kit.PopoverMenuSeparator()
-						foldKey, foldIcon, foldTitle, nextCollapsed := "psort-collapse-all", icons.ChevronsDownUp, curM.ProjectCollapseAll(), true
+						foldKey := "psort-collapse-all"
+						foldIcon := icons.ChevronsDownUp
+						foldTitle := curM.ProjectCollapseAll()
+						nextCollapsed := true
 						if sk.allCollapsed {
-							foldKey, foldIcon, foldTitle, nextCollapsed = "psort-expand-all", icons.ChevronsUpDown, curM.ProjectExpandAll(), false
+							foldKey = "psort-expand-all"
+							foldIcon = icons.ChevronsUpDown
+							foldTitle = curM.ProjectExpandAll()
+							nextCollapsed = false
 						}
 						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 							Key: foldKey, Icon: foldIcon, IconSize: 14, Title: foldTitle,

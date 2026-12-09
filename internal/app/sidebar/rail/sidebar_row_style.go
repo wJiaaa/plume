@@ -227,7 +227,9 @@ func reactiveStatusDot(size float32, col func() s.Color, hollow bool) ui.Element
 
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态。
 func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Palette]) {
-	m, rollup, visible := locales.In(ui.Untrack(ui.Current().Locale)), sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID), a.isSessionHighlighted(summary.ID)
+	m := locales.In(ui.Untrack(ui.Current().Locale))
+	rollup := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID)
+	visible := a.isSessionHighlighted(summary.ID)
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
 	switch {
 	case rollup.WaitingCount > 0:

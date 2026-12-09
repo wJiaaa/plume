@@ -101,8 +101,11 @@ func BuildPendingHooksBanner(st *stateext.PendingHooksState, host PendingHooksHo
 				Detail: detail,
 				Actions: func() {
 					action.Button(action.ButtonSpec{
-						Key: "ext-pending-hooks-open", Label: lbl.PendingHooksBtn, Tone: action.TonePrimary, Size: action.SizeSM,
-						OnClick: func() { st.OpenDialog(); sig.sync() },
+						Key:     "ext-pending-hooks-open",
+						Label:   lbl.PendingHooksBtn,
+						Tone:    action.TonePrimary,
+						Size:    action.SizeSM,
+						OnClick: extmarket.WithSync(st.OpenDialog, sig.sync),
 					})
 				},
 			})
@@ -116,14 +119,13 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 		return
 	}
 	st.EnsureInit()
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	lc := extmarket.NewLiveColors()
+	r := lc.R
 	sig := acquirePendingHooksSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
+	closeDialog := extmarket.WithSync(st.CloseDialog, sig.sync)
 
 	ui.Show(func() bool { return sig.open.Get() && sig.count.Get() > 0 }, func() {
 		fpsMemo := ui.NewMemoFunc(func() []string {
@@ -134,8 +136,17 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 			}
 			return out
 		}, slices.Equal)
-		busyFn := func() bool { _ = sig.rev.Get(); return st.Busy }
-		noSelFn := func() bool { _ = sig.rev.Get(); return st.Busy || len(st.SelectedFingerprints()) == 0 }
+		busyFn := extmarket.OnRev(sig.rev, func() bool { return st.Busy })
+		noSelFn := extmarket.OnRev(sig.rev, func() bool {
+			return st.Busy || len(st.SelectedFingerprints()) == 0
+		})
+		pendingCountFn := extmarket.OnRev(sig.rev, func() int { return st.PendingCount() })
+		hasWorkspaceFn := extmarket.OnRev(sig.rev, func() bool { return st.WorkspaceDir != "" })
+		workspaceLineFn := extmarket.OnRev(sig.rev, func() string { return "工作树路径：" + st.WorkspaceDir })
+		hasConfigFn := extmarket.OnRev(sig.rev, func() bool { return st.ConfigPath != "" })
+		configLineFn := extmarket.OnRev(sig.rev, func() string { return "配置文件：" + st.ConfigPath })
+		hasErrFn := extmarket.OnRev(sig.rev, func() bool { return st.Error != "" })
+		errTextFn := extmarket.OnRev(sig.rev, func() string { return st.Error })
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey:    "ext-pending-hooks-backdrop",
@@ -143,14 +154,18 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 			Label:          lbl.PendingHooksTitle,
 			Width:          stateext.PendingHooksDialogWidth,
 			BlockCloseFunc: sig.busy.Peek,
-			OnClose:        func() { st.CloseDialog(); sig.sync() },
+			OnClose:        closeDialog,
 			Body: func() {
-				ui.Column().Key("ext-pending-hooks-shell").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
+				ui.Column().Key("ext-pending-hooks-shell").Style(
+					s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12),
+				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Icon(ic.ShieldAlert).Style(s.Width(17), s.Height(17), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.NoShrink(true))
-						ui.Text(lbl.PendingHooksTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+						ui.Icon(ic.ShieldAlert).Style(s.Width(17), s.Height(17), s.TextColor(lc.Warning), s.NoShrink(true))
+						ui.Text(lbl.PendingHooksTitle).Style(
+							s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
+						)
 						ui.Spacer()
-						ui.DynamicOn(func() int { _ = sig.rev.Get(); return st.PendingCount() }, func(cnt int) {
+						ui.DynamicOn(pendingCountFn, func(cnt int) {
 							display.Badge(display.BadgeSpec{Text: fmt.Sprintf("待审核 %d 条", cnt), Tone: display.BadgeWarning})
 						})
 					})
@@ -162,12 +177,12 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						}),
 					).Children(func() {
 						ui.Text("信任记录按当前工作树独立保存（绝不跨 git worktree 自动共享）。").
-							Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(inkMuted))
-						ui.Show(func() bool { _ = sig.rev.Get(); return st.WorkspaceDir != "" }, func() {
-							ui.Text(func() string { _ = sig.rev.Get(); return "工作树路径：" + st.WorkspaceDir }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+							Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.InkMuted))
+						ui.Show(hasWorkspaceFn, func() {
+							ui.Text(workspaceLineFn).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 						})
-						ui.Show(func() bool { _ = sig.rev.Get(); return st.ConfigPath != "" }, func() {
-							ui.Text(func() string { _ = sig.rev.Get(); return "配置文件：" + st.ConfigPath }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+						ui.Show(hasConfigFn, func() {
+							ui.Text(configLineFn).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 						})
 					})
 
@@ -175,15 +190,21 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						ui.Text(func() string {
 							_ = sig.rev.Get()
 							return fmt.Sprintf("已勾选 %d / %d 条", len(st.SelectedFingerprints()), st.PendingCount())
-						}).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkMuted))
+						}).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(lc.InkMuted))
 						ui.Spacer()
 						action.Button(action.ButtonSpec{
-							Key: "ext-ph-select-all", Label: "全选", Tone: action.ToneGhost, Size: action.SizeXS,
-							OnClick: func() { st.SelectAll(); sig.sync() },
+							Key:     "ext-ph-select-all",
+							Label:   "全选",
+							Tone:    action.ToneGhost,
+							Size:    action.SizeXS,
+							OnClick: extmarket.WithSync(st.SelectAll, sig.sync),
 						})
 						action.Button(action.ButtonSpec{
-							Key: "ext-ph-clear-sel", Label: "取消全选", Tone: action.ToneGhost, Size: action.SizeXS,
-							OnClick: func() { st.ClearSelection(); sig.sync() },
+							Key:     "ext-ph-clear-sel",
+							Label:   "取消全选",
+							Tone:    action.ToneGhost,
+							Size:    action.SizeXS,
+							OnClick: extmarket.WithSync(st.ClearSelection, sig.sync),
 						})
 					})
 
@@ -194,7 +215,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 							ui.For(fpsMemo, func(fp string) string { return fp }, func(fp string) {
 								for _, item := range st.Pending {
 									if item.Fingerprint == fp {
-										buildPendingHookCard(r, st, sig, host, item, lbl, ic)
+										buildPendingHookCard(lc, st, sig, host, item, lbl, ic)
 										break
 									}
 								}
@@ -202,23 +223,35 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						})
 					})
 
-					ui.Show(func() bool { _ = sig.rev.Get(); return st.Error != "" }, func() {
-						ui.Text(func() string { _ = sig.rev.Get(); return st.Error }).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
+					ui.Show(hasErrFn, func() {
+						ui.Text(errTextFn).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.Danger))
 					})
 
 					ui.Row().Key("ext-pending-hooks-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
-							Key: "ext-ph-close", Label: lbl.Close, Tone: action.ToneSecondary, Size: action.SizeXL,
-							DisabledFunc: busyFn, OnClick: func() { st.CloseDialog(); sig.sync() },
+							Key:          "ext-ph-close",
+							Label:        lbl.Close,
+							Tone:         action.ToneSecondary,
+							Size:         action.SizeXL,
+							DisabledFunc: busyFn,
+							OnClick:      closeDialog,
 						})
 						ui.Spacer()
 						action.Button(action.ButtonSpec{
-							Key: "ext-ph-reject-sel", Label: lbl.PendingRejectSel, Tone: action.ToneDanger, Size: action.SizeXL,
-							DisabledFunc: noSelFn, OnClick: func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), false) },
+							Key:          "ext-ph-reject-sel",
+							Label:        lbl.PendingRejectSel,
+							Tone:         action.ToneDanger,
+							Size:         action.SizeXL,
+							DisabledFunc: noSelFn,
+							OnClick:      func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), false) },
 						})
 						action.Button(action.ButtonSpec{
-							Key: "ext-ph-approve-sel", Label: lbl.PendingApproveSel, Tone: action.TonePrimary, Size: action.SizeXL,
-							DisabledFunc: noSelFn, OnClick: func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), true) },
+							Key:          "ext-ph-approve-sel",
+							Label:        lbl.PendingApproveSel,
+							Tone:         action.TonePrimary,
+							Size:         action.SizeXL,
+							DisabledFunc: noSelFn,
+							OnClick:      func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), true) },
 						})
 					})
 				})
@@ -228,21 +261,18 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 }
 
 func buildPendingHookCard(
-	r ui.Reader[theme.Palette], st *stateext.PendingHooksState, sig *pendingHooksSignals,
+	lc extmarket.LiveColors, st *stateext.PendingHooksState, sig *pendingHooksSignals,
 	host PendingHooksHost, item hooks.ResolvedHook, lbl Labels, ic Icons,
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	r := lc.R
 	fp := item.Fingerprint
 	def := item.Definition
 	modeText := "Shell"
 	if def.EffectiveMode() == hooks.ModeProcess {
 		modeText = "进程"
 	}
-	checkedFn := func() bool { _ = sig.rev.Get(); return st.Selected[fp] }
-	busyFn := func() bool { _ = sig.rev.Get(); return st.Busy }
+	checkedFn := extmarket.OnRev(sig.rev, func() bool { return st.Selected[fp] })
+	busyFn := extmarket.OnRev(sig.rev, func() bool { return st.Busy })
 
 	ui.Column().Key("ext-ph-item-"+fp).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1),
@@ -255,14 +285,17 @@ func buildPendingHookCard(
 				s.Width(22), s.Height(22), s.Radius(func() float32 { return r.Get().RXS }),
 				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 			).Label("勾选钩子 " + fp)
-			chkBtn.OnClick(func() { st.ToggleSelected(fp); sig.sync() })
+			chkBtn.OnClick(func() {
+				st.ToggleSelected(fp)
+				sig.sync()
+			})
 			chkBtn.Children(func() {
 				ui.DynamicOn(checkedFn, func(checked bool) {
 					if checked {
-						ui.Icon(ic.CheckSquare).Style(s.Width(15), s.Height(15), s.TextColor(accent))
+						ui.Icon(ic.CheckSquare).Style(s.Width(15), s.Height(15), s.TextColor(lc.Accent))
 						return
 					}
-					ui.Icon(ic.Square).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted))
+					ui.Icon(ic.Square).Style(s.Width(15), s.Height(15), s.TextColor(lc.InkMuted))
 				})
 			})
 
@@ -287,25 +320,28 @@ func buildPendingHookCard(
 		})
 
 		if name := strings.TrimSpace(def.Name); name != "" {
-			ui.Text(name).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
+			ui.Text(name).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink))
 		}
 
 		cmdLine := def.Command
 		if len(def.Args) > 0 {
 			cmdLine = strings.TrimSpace(cmdLine + " " + strings.Join(def.Args, " "))
 		}
+		codeFg := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.CodeFg })
 		ui.Box().Style(
 			s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.Radius(cur.RSM), s.Background(cur.CodeBg), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			ui.Text(cmdLine).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.CodeFg })))
+			ui.Text(cmdLine).Style(
+				s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(codeFg),
+			)
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Textf("超时：%ds", int(def.EffectiveTimeout().Seconds())).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
-			ui.Text("SHA-256 指纹："+fp).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Textf("超时：%ds", int(def.EffectiveTimeout().Seconds())).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(lc.InkFaint))
+			ui.Text("SHA-256 指纹："+fp).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 	})
 }

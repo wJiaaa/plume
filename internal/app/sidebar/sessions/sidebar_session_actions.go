@@ -78,7 +78,9 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 	}
 	if sum.ProjectID == "" && a.IsChatWorkspacePath(sum.CWD) {
 		if info := a.InspectChatWorkspace(sum.CWD); info.Exists && info.FileCount > 0 {
-			delState.HasChatWorkspace, delState.ChatWorkspacePath, delState.ChatWorkspaceFileCount = true, sum.CWD, info.FileCount
+			delState.HasChatWorkspace = true
+			delState.ChatWorkspacePath = sum.CWD
+			delState.ChatWorkspaceFileCount = info.FileCount
 		}
 	}
 	a.SessionList.ConfirmDelete = delState

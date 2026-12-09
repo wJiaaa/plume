@@ -309,27 +309,29 @@ func buildLocalBadgeRow(r ui.Reader[theme.Palette], label, keyPrefix string, ite
 	})
 }
 
-func buildLocalUploadFingerprints(r ui.Reader[theme.Palette], pv stateext.LocalPluginPreview) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+func buildLocalUploadFingerprints(_ ui.Reader[theme.Palette], pv stateext.LocalPluginPreview) {
+	lc := NewLiveColors()
 	ui.Column().Key("market-local-sha").Style(
 		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space4), s.BorderWidth(1),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Text("SHA-256 指纹").Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		ui.Text("SHA-256 指纹").Style(
+			s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.InkMuted),
+		)
 		if pv.ManifestSHA256 != "" {
-			ui.Text("manifest.json: "+pv.ManifestSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(ink))
+			ui.Text("manifest.json: "+pv.ManifestSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(lc.Ink))
 		}
 		if pv.ArtifactSHA256 != "" {
 			artLabel := strings.TrimSpace(pv.ArtifactPath)
 			if artLabel == "" {
 				artLabel = "artifact"
 			}
-			ui.Text(artLabel+": "+pv.ArtifactSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(ink))
+			ui.Text(artLabel+": "+pv.ArtifactSHA256).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(lc.Ink))
 		}
 		if pv.UIAssetsDigest != "" {
-			ui.Text("uiAssets: "+pv.UIAssetsDigest).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(ink))
+			ui.Text("uiAssets: "+pv.UIAssetsDigest).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(lc.Ink))
 		}
 	})
 }

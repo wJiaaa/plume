@@ -279,33 +279,60 @@ func sessionCardStatCell(icon *ui.SVG, label, value string, ink, inkFaint func()
 	})
 }
 
+func (a *view) buildGroupActivityMark(
+	r ui.Reader[theme.Palette],
+	mark GroupActivityMark,
+	activeCount int,
+	spinnerHeight float32,
+	noShrink bool,
+	reduced bool,
+) bool {
+	switch mark {
+	case GroupMarkApproval:
+		tip := func() string { return locales.SidebarGroupApproval(activeCount) }
+		warnCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
+		a.groupActivityDotLive(tip, warnCol)
+		return true
+	case GroupMarkRunning:
+		tip := func() string { return locales.SidebarGroupRunning(activeCount) }
+		attrs := []s.Attr{s.Width(14), s.Height(spinnerHeight), s.Justify(s.Center), s.Align(s.Center)}
+		if noShrink {
+			attrs = append(attrs, s.NoShrink(true))
+		}
+		accentCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+		ui.Box().Style(attrs...).Label(tip).Tooltip(tip).Children(func() {
+			anim.DrawActionSpinner(14, accentCol, reduced || r.Peek().Reduced)
+		})
+		return true
+	case groupMarkFailed:
+		dangerCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+		a.groupActivityDotLive(locales.SidebarStatusFailedUnread, dangerCol)
+		return true
+	case groupMarkDone:
+		okCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
+		a.groupActivityDotLive(locales.SidebarStatusDoneUnread, okCol)
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *view) buildGroupActivity(sessions []session.Summary, count int, countColor s.Color) {
 	r := theme.Reader()
 	mark, activeCount := a.groupActivityOf(sessions)
-	switch mark {
-	case GroupMarkApproval:
-		a.groupActivityDotLive(func() string { return locales.SidebarGroupApproval(activeCount) }, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }))
-	case groupMarkRunning:
-		tip := func() string { return locales.SidebarGroupRunning(activeCount) }
-		ui.Box().Style(s.Width(14), s.Height(14), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
-			anim.DrawActionSpinner(14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }), a.ReduceMotion() || r.Peek().Reduced)
-		})
-	case groupMarkFailed:
-		a.groupActivityDotLive(locales.SidebarStatusFailedUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
-	case groupMarkDone:
-		a.groupActivityDotLive(locales.SidebarStatusDoneUnread, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
-	default:
-		if count > 0 {
-			col := countColor
-			initInkFaint := r.Peek().InkFaint
-			ui.Text(fmt.Sprintf("%d", count)).Style(s.FontSize(12), s.TextColor(func() s.Color {
-				cur := r.Get()
-				if col == (s.Color{}) || col == initInkFaint {
-					return cur.InkFaint
-				}
-				return col
-			}), s.SingleLine(true))
-		}
+	if a.buildGroupActivityMark(r, mark, activeCount, 14, false, a.ReduceMotion()) {
+		return
+	}
+	if count > 0 {
+		col := countColor
+		initInkFaint := r.Peek().InkFaint
+		ui.Text(fmt.Sprintf("%d", count)).Style(s.FontSize(12), s.TextColor(func() s.Color {
+			cur := r.Get()
+			if col == (s.Color{}) || col == initInkFaint {
+				return cur.InkFaint
+			}
+			return col
+		}), s.SingleLine(true))
 	}
 }
 

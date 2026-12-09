@@ -48,7 +48,10 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 		Role: ui.RoleDialog, Label: "自定义侧栏导航", OnClose: a.closeUnifiedNavCustomizer,
 	}
 	if !anchor.Valid() {
-		spec.Anchor, spec.FromPoint, spec.Point, spec.Placement = ui.Element{}, true, fallback, kit.PopoverRight
+		spec.Anchor = ui.Element{}
+		spec.FromPoint = true
+		spec.Point = fallback
+		spec.Placement = kit.PopoverRight
 	}
 
 	spec.Body = func(_ ui.Element) {

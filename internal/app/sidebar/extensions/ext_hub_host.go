@@ -92,18 +92,23 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 		}
 		return host.ExtensionsBadge
 	}
+	isPageActive := func(target stateext.SidebarPage) func() bool {
+		return extmarket.OnRev(sig.rev, func() bool {
+			return !isSettingsOpen() && sig.page.Get() == target
+		})
+	}
 	action.IconButton(action.IconSpec{
 		Key: "rail-nav-chats", Icon: ic.Chat, LabelFunc: chatLabel, TooltipFunc: chatLabel,
 		TooltipPlacement: theme.TooltipRight,
 		Size:             theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
-		ActiveFunc: func() bool { _ = sig.rev.Get(); return !isSettingsOpen() && sig.page.Get() == stateext.PageChats },
+		ActiveFunc: isPageActive(stateext.PageChats),
 		OnClick:    func() { selectPage(stateext.PageChats) },
 	})
 	action.IconButton(action.IconSpec{
 		Key: "rail-nav-extensions", Icon: ic.Extensions, LabelFunc: extLabel, TooltipFunc: extLabel,
 		TooltipPlacement: theme.TooltipRight,
 		Size:             theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
-		ActiveFunc: func() bool { _ = sig.rev.Get(); return !isSettingsOpen() && sig.page.Get() == stateext.PageExtensions },
+		ActiveFunc: isPageActive(stateext.PageExtensions),
 		BadgeFunc:  readBadge,
 		OnClick:    func() { selectPage(stateext.PageExtensions) },
 	})
@@ -275,7 +280,11 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 						if entry, ok := resolveDetailEntry(st, host, focusedID); ok {
 							ui.Column().Key("ext-hub-detail-wrap").Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24)).Children(func() {
 								buildHubNotices(st, sig, ic)
-								extmarket.BuildDetailView(st, entry, lookupDetailReadme(st, entry), st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError, "其他", detailCallbacksFor(st, sig, host, entry))
+								extmarket.BuildDetailView(
+									st, entry, lookupDetailReadme(st, entry),
+									st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError,
+									"其他", detailCallbacksFor(st, sig, host, entry),
+								)
 							})
 							return
 						}

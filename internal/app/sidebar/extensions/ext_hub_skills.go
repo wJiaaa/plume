@@ -39,7 +39,9 @@ func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHo
 		if drillID != "" {
 			return skillsModeKey{mode: 1, drillID: drillID}
 		}
-		allVis, vis, conflicts := stateext.VisibleSkills(res, ""), stateext.VisibleSkills(res, query), stateext.VisibleConflicts(res.Conflicts, query)
+		allVis := stateext.VisibleSkills(res, "")
+		vis := stateext.VisibleSkills(res, query)
+		conflicts := stateext.VisibleConflicts(res.Conflicts, query)
 		if len(allVis) == 0 && len(conflicts) == 0 {
 			return skillsModeKey{mode: 2}
 		}
@@ -136,7 +138,16 @@ func lookupSkillDirGroup(host HubHost, query, grpID string) skillDirGroup {
 	return skillDirGroup{id: grpID}
 }
 
-func buildSkillDirSection(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, grpID, title, root string, lbl Labels, ic Icons) {
+func buildSkillDirSection(
+	lc extmarket.LiveColors,
+	st *stateext.HubState,
+	sig *extmarket.HubSignals,
+	host HubHost,
+	colsFn func() int,
+	grpID, title, root string,
+	lbl Labels,
+	ic Icons,
+) {
 	anyOnFn := func() bool {
 		_ = sig.Rev.Get()
 		for _, sk := range lookupSkillDirGroup(host, sig.SkillsQuery.Get(), grpID).items {
@@ -170,7 +181,16 @@ func buildSkillDirSection(lc extmarket.LiveColors, st *stateext.HubState, sig *e
 					})
 				}
 				if root != "" && host.OnOpenPath != nil {
-					action.Button(action.ButtonSpec{Key: "ext-skill-group-dir-" + grpID, Label: "打开目录", Tone: action.ToneGhost, Size: action.SizeSM, OnClick: func() { applyHubErr(st, host.OnOpenPath(root)); sig.SyncFromState() }})
+					action.Button(action.ButtonSpec{
+						Key:   "ext-skill-group-dir-" + grpID,
+						Label: "打开目录",
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
+						OnClick: func() {
+							applyHubErr(st, host.OnOpenPath(root))
+							sig.SyncFromState()
+						},
+					})
 				}
 			})
 		})
@@ -187,8 +207,11 @@ func buildSkillPluginBundlesSection(lc extmarket.LiveColors, st *stateext.HubSta
 		_, _, bundles, _ := partitionVisibleSkills(stateext.VisibleSkills(host.skillResult(), q), host.PersonalSkillsDir)
 		return bundles
 	}
+	bundleCountFn := extmarket.OnRev(sig.Rev, func() int {
+		return len(readBundles(sig.SkillsQuery.Get()))
+	})
 	ui.Column().Key("ext-skill-sec-plugins").Style(style.Width(style.Fill)).Children(func() {
-		ui.DynamicOn(func() int { _ = sig.Rev.Get(); return len(readBundles(sig.SkillsQuery.Get())) }, func(cnt int) {
+		ui.DynamicOn(bundleCountFn, func(cnt int) {
 			extmarket.BuildShelfHeader("ext-skill-hd-plugins", "来自插件", cnt, "", false, nil)
 		})
 		extmarket.BuildIDGrid("ext-skill-grid-plugins", colsFn, func() []string {
@@ -261,10 +284,19 @@ func buildSkillBundleCard(lc extmarket.LiveColors, st *stateext.HubState, sig *e
 		extmarket.BuildEntryIconDynamic(grp.title, st.Market.IconForEntryOrID(bundleID, bundleRoot, ""), 40, lc.R.Peek().RBtn, dimmedFn)
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space6), style.MinHeight(26)).Children(func() {
-				openBtn := ui.ButtonBase().Key("ext-skill-bundle-open-"+grp.id).Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).Label(grp.title)
-				openBtn.OnClick(func() { st.EnterCollection(colID); sig.SyncFromState() })
+				openBtn := ui.ButtonBase().Key("ext-skill-bundle-open-"+grp.id).
+					Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).
+					Label(grp.title)
+				openBtn.OnClick(func() {
+					st.EnterCollection(colID)
+					sig.SyncFromState()
+				})
 				openBtn.Children(func() {
-					ui.Text(grp.title).Style(style.FontSize(theme.FontTitle), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(dimColor(lc.R, dimmedFn, true)), style.SingleLine(true), style.Width(style.Fill))
+					ui.Text(grp.title).Style(
+						style.FontSize(theme.FontTitle), style.FontWeight(style.Weight(theme.WeightMedium)),
+						style.TextColor(dimColor(lc.R, dimmedFn, true)),
+						style.SingleLine(true), style.Width(style.Fill),
+					)
 				})
 				ui.Box().Style(style.Padding(1, theme.Space6), style.NoShrink(true), theme.StyleOf(lc.R, func(cur theme.Palette) style.Attr {
 					return style.Of(style.Radius(cur.RXS), style.Background(cur.Violet.Alpha(0.14)))
@@ -307,15 +339,60 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 		extmarket.BuildEntryIconDynamic(sk.Name, st.Market.IconForEntryOrID("", filepath.Dir(sk.Path), ""), 40, lc.R.Peek().RBtn, dimmedFn)
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space6), style.MinHeight(26)).Children(func() {
-				ui.Text(sk.Name).Style(style.FontSize(theme.FontTitle), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(dimColor(lc.R, dimmedFn, true)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-				ui.Row().Key("ext-skill-acts-"+sk.Path).Style(style.Align(style.Center), style.Gap(2), style.NoShrink(true), style.Opacity(0), style.GroupHover(style.Opacity(1)), style.FocusWithin(style.Opacity(1)), theme.HoverOf(lc.R)).Children(func() {
+				ui.Text(sk.Name).Style(
+					style.FontSize(theme.FontTitle), style.FontWeight(style.Weight(theme.WeightMedium)),
+					style.TextColor(dimColor(lc.R, dimmedFn, true)),
+					style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+				)
+				ui.Row().Key("ext-skill-acts-"+sk.Path).Style(
+					style.Align(style.Center), style.Gap(2), style.NoShrink(true),
+					style.Opacity(0), style.GroupHover(style.Opacity(1)), style.FocusWithin(style.Opacity(1)),
+					theme.HoverOf(lc.R),
+				).Children(func() {
 					if !sk.ReadOnly && (host.OnReadSkillFile != nil || host.OnSaveSkillFile != nil) {
-						action.IconButton(action.IconSpec{Key: "ext-skill-edit-" + sk.Path, Icon: ic.Edit, Label: lbl.Edit + " " + sk.Name, Tooltip: lbl.Edit, Size: theme.HeightSM, IconSize: 13, Radius: lc.R.Peek().RSM, OnClick: func() { openSkillEditor(st, sig, host, sk) }})
+						action.IconButton(action.IconSpec{
+							Key:      "ext-skill-edit-" + sk.Path,
+							Icon:     ic.Edit,
+							Label:    lbl.Edit + " " + sk.Name,
+							Tooltip:  lbl.Edit,
+							Size:     theme.HeightSM,
+							IconSize: 13,
+							Radius:   lc.R.Peek().RSM,
+							OnClick: func() {
+								openSkillEditor(st, sig, host, sk)
+							},
+						})
 					} else if host.OnOpenPath != nil {
-						action.IconButton(action.IconSpec{Key: "ext-skill-open-" + sk.Path, Icon: ic.ExternalLink, Label: lbl.OpenExternal + " " + sk.Name, Tooltip: lbl.OpenExternal, Size: theme.HeightSM, IconSize: 13, Radius: lc.R.Peek().RSM, OnClick: func() { applyHubErr(st, host.OnOpenPath(sk.Path)); sig.SyncFromState() }})
+						action.IconButton(action.IconSpec{
+							Key:      "ext-skill-open-" + sk.Path,
+							Icon:     ic.ExternalLink,
+							Label:    lbl.OpenExternal + " " + sk.Name,
+							Tooltip:  lbl.OpenExternal,
+							Size:     theme.HeightSM,
+							IconSize: 13,
+							Radius:   lc.R.Peek().RSM,
+							OnClick: func() {
+								applyHubErr(st, host.OnOpenPath(sk.Path))
+								sig.SyncFromState()
+							},
+						})
 					}
 					if !sk.ReadOnly && !sk.Builtin && sk.Scope != skills.SkillScopePlugin && sk.Scope != skills.SkillScopeMagpie {
-						action.IconButton(action.IconSpec{Key: "ext-skill-trash-" + sk.Path, Icon: ic.Trash, Label: lbl.SkillTrashConfirm + " " + sk.Name, Tooltip: lbl.SkillTrashConfirm, Tone: action.IconToneDangerHover, Size: theme.HeightSM, IconSize: 13, Radius: lc.R.Peek().RSM, OnClick: func() { st.ActionError = ""; st.OpenTrashConfirm(sk); sig.SyncFromState() }})
+						action.IconButton(action.IconSpec{
+							Key:      "ext-skill-trash-" + sk.Path,
+							Icon:     ic.Trash,
+							Label:    lbl.SkillTrashConfirm + " " + sk.Name,
+							Tooltip:  lbl.SkillTrashConfirm,
+							Tone:     action.IconToneDangerHover,
+							Size:     theme.HeightSM,
+							IconSize: 13,
+							Radius:   lc.R.Peek().RSM,
+							OnClick: func() {
+								st.ActionError = ""
+								st.OpenTrashConfirm(sk)
+								sig.SyncFromState()
+							},
+						})
 					}
 				})
 				form.Switch("ext-skill-sw-"+sk.Path, "启用技能 "+sk.Name, swSig, func(next bool) {
@@ -383,7 +460,14 @@ func buildSkillCollectionDrillView(lc extmarket.LiveColors, st *stateext.HubStat
 		return skillPathsOf(list)
 	}
 	ui.Row().Key("ext-skill-drill-bar").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
-		action.Button(action.ButtonSpec{Key: "ext-skill-drill-back", Label: lbl.Back, Icon: ic.ChevronLeft, Tone: action.ToneOutline, Size: action.SizeSM, OnClick: func() { st.ExitCollection(); sig.SyncFromState() }})
+		action.Button(action.ButtonSpec{
+			Key:     "ext-skill-drill-back",
+			Label:   lbl.Back,
+			Icon:    ic.ChevronLeft,
+			Tone:    action.ToneOutline,
+			Size:    action.SizeSM,
+			OnClick: extmarket.WithSync(st.ExitCollection, sig.SyncFromState),
+		})
 		ui.Text(title).Style(style.FontSize(theme.FontTitle), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(lc.Ink))
 		ui.Spacer()
 		if initTarget != nil {

@@ -155,7 +155,10 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 						}
 					}
 				})
-				row.OnClick(func() { cfg.OnClose(); a.activateNavItem(it.ID) })
+				row.OnClick(func() {
+					cfg.OnClose()
+					a.activateNavItem(it.ID)
+				})
 			}
 
 			kit.PopoverMenuSeparator()
@@ -237,9 +240,19 @@ func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo
 		}
 		return 0
 	}, shortcutRowMotionAnim, func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced })
-	buildAnimatedShortcutRigidSlot(keyPrefix+"shortcuts-more-slot", moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70, nil, func() bool { return !wantMoreFn() }, func() {
-		a.buildShortcutListMoreRow(r, keyPrefix, func() ([]sidebarShortcutItem, int) { sn := snapMemo.Get(); return sn.overflowList, sn.overflowCount }, wantMoreFn, reduced)
-	})
+	buildAnimatedShortcutRigidSlot(
+		keyPrefix+"shortcuts-more-slot",
+		moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
+		nil,
+		func() bool { return !wantMoreFn() },
+		func() {
+			overflowFn := func() ([]sidebarShortcutItem, int) {
+				sn := snapMemo.Get()
+				return sn.overflowList, sn.overflowCount
+			}
+			a.buildShortcutListMoreRow(r, keyPrefix, overflowFn, wantMoreFn, reduced)
+		},
+	)
 }
 
 // buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行。

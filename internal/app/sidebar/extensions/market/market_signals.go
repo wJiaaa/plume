@@ -291,6 +291,34 @@ func SyncSignalOnRev[T comparable](rev *ui.Signal[uint64], dst *ui.Signal[T], re
 	WatchAfterInit(rev.Get, func(uint64) { dst.Set(read()) })
 }
 
+// OnRev 将状态读取绑定到修订信号，返回在每次修订递增时重新求值的响应式读函数。
+func OnRev[T any](rev *ui.Signal[uint64], read func() T) func() T {
+	return func() T {
+		_ = rev.Get()
+		return read()
+	}
+}
+
+// WithSync 将状态修改回调与信号图同步打包为无参动作回调，消除重复的闭包样板。
+func WithSync(action, syncFn func()) func() {
+	return func() {
+		if action != nil {
+			action()
+		}
+		if syncFn != nil {
+			syncFn()
+		}
+	}
+}
+
+// BumpRev 递增目标修订号信号，触发订阅方刷新。
+func BumpRev(rev *ui.Signal[uint64]) {
+	if rev == nil {
+		return
+	}
+	rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
 // LiveColors 聚合扩展中心与市场通用的响应式主题色闭包与表面样式，避免在每个组件内重复定义 ColorOf/StyleOf。
 type LiveColors struct {
 	R        ui.Reader[theme.Palette]

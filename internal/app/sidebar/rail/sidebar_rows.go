@@ -112,12 +112,18 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		mn := a.SessionList.Menu
 		return mn != nil && mn.SessionID == sessionID && !mn.BelowAnchor && (mn.AnchorKey == "" || mn.AnchorKey == rowKey)
 	}
-	menuOpen := func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return menuOpenRaw() }
+	menuOpen := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return menuOpenRaw()
+	}
 	collapsed := func() bool {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return hasChildren && sidebarsess.IsParentSessionCollapsed(a.App, sessionID)
 	}
-	selected := func() bool { _ = a.Signals.Watch(kit.DomainSidebar); return a.isSessionHighlighted(sessionID) }
+	selected := func() bool {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		return a.isSessionHighlighted(sessionID)
+	}
 
 	openContextMenuAt := func(pt ui.Point) {
 		a.DismissSidebarHoverCard()
