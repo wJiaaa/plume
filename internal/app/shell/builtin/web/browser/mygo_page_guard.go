@@ -4,6 +4,7 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -24,6 +25,9 @@ type mygoPageState struct {
 	crashed        bool
 	lastCrashAt    time.Time
 	inspectOn      bool
+	loading        bool
+	canGoBack      bool
+	canGoForward   bool
 }
 
 func newMyGoPage(driver *MyGoDriver, sessionID, tabID string, wv *mygo.WebView, lastURL, lastTitle string, polOpts domain.PolicyOptions) *mygoPage {
@@ -59,6 +63,91 @@ func (p *mygoPage) updateState(fn func(*mygoPageState)) mygoPageState {
 		if p.st.CompareAndSwap(cur, &next) {
 			return next
 		}
+	}
+}
+
+// syncNavFlagsFromPage 在主线程事件回调或初始化阶段刷新导航标志位到无锁原子快照。
+func (p *mygoPage) syncNavFlagsFromPage(pg *mygo.Page, loading *bool) {
+	if pg == nil {
+		return
+	}
+	back := pg.CanGoBack()
+	fwd := pg.CanGoForward()
+	p.updateState(func(s *mygoPageState) {
+		s.canGoBack = back
+		s.canGoForward = fwd
+		if loading != nil {
+			s.loading = *loading
+		}
+	})
+}
+
+// GoBackNonBlocking 供 UI 工具栏主线程安全触发后退（不调 pg.Eval 避免 await 重入）。
+func (p *mygoPage) GoBackNonBlocking() {
+	if pg := p.wv.Page(); pg != nil {
+		p.updateState(func(s *mygoPageState) { s.loading = true })
+		pg.GoBack()
+	}
+}
+
+// GoForwardNonBlocking 供 UI 工具栏主线程安全触发前进（不调 pg.Eval 避免 await 重入）。
+func (p *mygoPage) GoForwardNonBlocking() {
+	if pg := p.wv.Page(); pg != nil {
+		p.updateState(func(s *mygoPageState) { s.loading = true })
+		pg.GoForward()
+	}
+}
+
+// ReloadNonBlocking 供 UI 工具栏主线程安全触发刷新（不调 pg.Eval 避免 await 重入）。
+func (p *mygoPage) ReloadNonBlocking() {
+	if pg := p.wv.Page(); pg != nil {
+		p.updateState(func(s *mygoPageState) { s.loading = true })
+		pg.Reload()
+	}
+}
+
+// evalAsyncWithTimeout 在后台协程带超时执行脚本，避免主线程触发 mygo.await 事件循环重入。
+func (p *mygoPage) evalAsyncWithTimeout(code string, timeout time.Duration) {
+	if p == nil || p.wv == nil || p.wv.IsDestroyed() {
+		return
+	}
+	pg := p.wv.Page()
+	if pg == nil {
+		return
+	}
+	go func() {
+		if p.wv == nil || p.wv.IsDestroyed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		_, _ = pg.EvalContext(ctx, code)
+	}()
+}
+
+func (p *mygoPage) drainDialogs(ctx context.Context) []domain.DialogRecord {
+	pg := p.wv.Page()
+	if pg == nil {
+		return nil
+	}
+	val, err := pg.EvalContext(ctx, "window.__plumeDrainDialogs ? window.__plumeDrainDialogs() : ''")
+	if err != nil {
+		return nil
+	}
+	raw, _ := val.(string)
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []domain.DialogRecord
+	if json.Unmarshal([]byte(raw), &out) != nil {
+		return nil
+	}
+	return out
+}
+
+func (p *mygoPage) notifyUI() {
+	if p.driver != nil && p.driver.onPageNote != nil {
+		p.driver.onPageNote()
 	}
 }
 

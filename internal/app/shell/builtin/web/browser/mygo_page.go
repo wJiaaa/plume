@@ -55,14 +55,21 @@ func (p *mygoPage) wireEvents() {
 					})
 					p.notifyUI()
 				}
+				return
 			}
+			p.updateState(func(s *mygoPageState) {
+				s.loading = true
+			})
 		}),
 		pg.OnDidNavigate(func(u string) {
+			back, fwd := pg.CanGoBack(), pg.CanGoForward()
 			p.updateState(func(s *mygoPageState) {
 				if !strings.HasPrefix(u, domain.LocalScheme+"://") && u != "" {
 					s.lastURL = u
 				}
 				s.crashed = false
+				s.canGoBack = back
+				s.canGoForward = fwd
 			})
 			p.notifyUI()
 		}),
@@ -74,13 +81,23 @@ func (p *mygoPage) wireEvents() {
 			})
 			p.notifyUI()
 		}),
-		pg.OnDidFinishLoad(func() { p.notifyUI() }),
+		pg.OnDidFinishLoad(func() {
+			done := false
+			p.syncNavFlagsFromPage(pg, &done)
+			p.notifyUI()
+		}),
+		pg.OnDidFailLoad(func(_ *mygo.LoadError) {
+			done := false
+			p.syncNavFlagsFromPage(pg, &done)
+			p.notifyUI()
+		}),
 		pg.OnRenderProcessGone(func(_ string) {
 			now := time.Now()
 			var canAutoReload bool
 			p.updateState(func(s *mygoPageState) {
 				canAutoReload = s.lastCrashAt.IsZero() || now.Sub(s.lastCrashAt) > crashAutoReloadWindow
 				s.lastCrashAt = now
+				s.loading = canAutoReload
 				if !canAutoReload {
 					s.crashed = true
 				}
@@ -91,6 +108,8 @@ func (p *mygoPage) wireEvents() {
 			p.notifyUI()
 		}),
 	)
+	initLoading := pg.IsLoading()
+	p.syncNavFlagsFromPage(pg, &initLoading)
 }
 
 func (p *mygoPage) WebView() *mygo.WebView { return p.wv }
@@ -102,6 +121,7 @@ func (p *mygoPage) IsCrashed() bool {
 func (p *mygoPage) RecoverCrash() {
 	p.updateState(func(s *mygoPageState) {
 		s.crashed = false
+		s.loading = true
 	})
 	if pg := p.wv.Page(); pg != nil {
 		pg.Reload()
@@ -126,9 +146,7 @@ func (p *mygoPage) SetInspectMode(on bool) {
 	p.updateState(func(s *mygoPageState) {
 		s.inspectOn = on
 	})
-	if pg := p.wv.Page(); pg != nil {
-		_, _ = pg.Eval(fmt.Sprintf("window.__plumeSetInspect && window.__plumeSetInspect(%t)", on))
-	}
+	p.evalAsyncWithTimeout(fmt.Sprintf("window.__plumeSetInspect && window.__plumeSetInspect(%t)", on), 2*time.Second)
 }
 
 func (p *mygoPage) PopInspectCapture(ctx context.Context) (*InspectCapture, bool) {
@@ -201,50 +219,45 @@ func (p *mygoPage) Load(_ context.Context, target domain.ResolvedTarget) error {
 		})
 		navURL = localURL
 	}
-	return pg.LoadURL(navURL)
+	p.updateState(func(s *mygoPageState) {
+		s.loading = true
+	})
+	if err := pg.LoadURL(navURL); err != nil {
+		p.updateState(func(s *mygoPageState) {
+			s.loading = false
+		})
+		return err
+	}
+	return nil
 }
 
 func (p *mygoPage) URL() string {
 	u := p.loadState().lastURL
-	if pg := p.wv.Page(); pg != nil {
-		if cur := pg.URL(); cur != "" && !strings.HasPrefix(cur, domain.LocalScheme+"://") {
-			return cur
+	if p.wv != nil {
+		if pg := p.wv.Page(); pg != nil {
+			if cur := pg.URL(); cur != "" && !strings.HasPrefix(cur, domain.LocalScheme+"://") {
+				return cur
+			}
 		}
 	}
 	return u
 }
 
-func (p *mygoPage) Title() string {
-	return p.loadState().lastTitle
-}
-
-func (p *mygoPage) IsLoading() bool {
-	if pg := p.wv.Page(); pg != nil {
-		return pg.IsLoading()
-	}
-	return false
-}
-
-func (p *mygoPage) CanGoBack() bool {
-	if pg := p.wv.Page(); pg != nil {
-		return pg.CanGoBack()
-	}
-	return false
-}
-
-func (p *mygoPage) CanGoForward() bool {
-	if pg := p.wv.Page(); pg != nil {
-		return pg.CanGoForward()
-	}
-	return false
-}
+func (p *mygoPage) Title() string      { return p.loadState().lastTitle }
+func (p *mygoPage) IsLoading() bool    { return p.loadState().loading }
+func (p *mygoPage) CanGoBack() bool    { return p.loadState().canGoBack }
+func (p *mygoPage) CanGoForward() bool { return p.loadState().canGoForward }
 
 func (p *mygoPage) SetAgentMode(agentActive bool) {
 	p.updateState(func(s *mygoPageState) {
 		s.agentMode = agentActive
 	})
-	if pg := p.wv.Page(); pg != nil {
-		_, _ = pg.Eval(fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive))
+	if p.wv != nil {
+		if pg := p.wv.Page(); pg != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			defer cancel()
+			_, _ = pg.EvalContext(ctx, fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive))
+		}
 	}
 }
 
@@ -354,6 +367,7 @@ func (p *mygoPage) Close() {
 	p.updateState(func(s *mygoPageState) {
 		tok = s.localToken
 		s.localToken = ""
+		s.loading = false
 	})
 	if tok != "" {
 		RevokeLocalHTMLToken(tok)
@@ -366,31 +380,5 @@ func (p *mygoPage) Close() {
 	p.offs = nil
 	if p.wv != nil && !p.wv.IsDestroyed() {
 		p.wv.Destroy()
-	}
-}
-
-func (p *mygoPage) drainDialogs(ctx context.Context) []domain.DialogRecord {
-	pg := p.wv.Page()
-	if pg == nil {
-		return nil
-	}
-	val, err := pg.EvalContext(ctx, "window.__plumeDrainDialogs ? window.__plumeDrainDialogs() : ''")
-	if err != nil {
-		return nil
-	}
-	raw, _ := val.(string)
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var out []domain.DialogRecord
-	if json.Unmarshal([]byte(raw), &out) != nil {
-		return nil
-	}
-	return out
-}
-
-func (p *mygoPage) notifyUI() {
-	if p.driver != nil && p.driver.onPageNote != nil {
-		p.driver.onPageNote()
 	}
 }

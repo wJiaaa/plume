@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -60,8 +62,14 @@ func FormatInspectPrompt(cap *InspectCapture) string {
 	return b.String()
 }
 
+type pendingInspectHit struct {
+	sessionID string
+	capture   *InspectCapture
+}
+
 // SetInspectCapture 注入一次捕获结果（供元素检查回调与无头 UI 回归单测共用）。
 func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
+	p.stopInspectPoller()
 	p.inspectSession = sessionID
 	p.inspectCard = cap
 	p.inspectActive = false
@@ -69,18 +77,59 @@ func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
 	p.requestRepaint()
 }
 
-func (p *Plugin) pollInspectCapture(sessionID string, handle domain.PageHandle) {
-	active := p.inspectActive && (p.inspectSession == "" || p.inspectSession == sessionID)
-	if !active {
+func (p *Plugin) stopInspectPoller() {
+	if p == nil {
 		return
 	}
-	mp, ok := handle.(*mygoPage)
-	if !ok {
+	if prev := p.inspectCancel.Swap(nil); prev != nil && *prev != nil {
+		(*prev)()
+	}
+}
+
+func (p *Plugin) drainPendingInspect() {
+	if p != nil {
+		if hit := p.inspectResult.Swap(nil); hit != nil && hit.capture != nil {
+			p.SetInspectCapture(hit.sessionID, hit.capture)
+		}
+	}
+}
+
+// startInspectPoller 在后台协程轮询页面捕获结果（零视图构建期同步 pg.Eval 重入），捕获或退出即回收协程。
+func (p *Plugin) startInspectPoller(sessionID string, mp *mygoPage) {
+	if p == nil || mp == nil || !p.enabled.Load() {
 		return
 	}
-	if capData, found := mp.PopInspectCapture(p.lifeCtx()); found && capData != nil {
-		p.SetInspectCapture(sessionID, capData)
-	}
+	p.stopInspectPoller()
+	ctx, cancel := context.WithCancel(p.lifeCtx())
+	p.inspectCancel.Store(&cancel)
+	go func() {
+		defer cancel()
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !p.enabled.Load() || ctx.Err() != nil {
+					return
+				}
+				stepCtx, stepCancel := context.WithTimeout(ctx, time.Second)
+				capData, found := mp.PopInspectCapture(stepCtx)
+				stepCancel()
+				if !found || capData == nil {
+					continue
+				}
+				if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+					p.app.RT.PostUI(func() { p.SetInspectCapture(sessionID, capData) })
+				} else {
+					p.inspectResult.Store(&pendingInspectHit{sessionID: sessionID, capture: capData})
+					p.requestRepaint()
+				}
+				return
+			}
+		}
+	}()
 }
 
 func (p *Plugin) buildInspectBar(
@@ -124,7 +173,7 @@ func (p *Plugin) buildInspectBar(
 				Key: "browser-inspect-send", Label: m.BrowserInspectSendToAgent(),
 				Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
 				OnClick: func() {
-					p.SendInspectToDraft(sessionID, card, handle, m.BrowserInspectSentToast())
+					p.sendInspectFromUI(sessionID, card, handle, m.BrowserInspectSentToast())
 				},
 			})
 			action.IconButton(pal, action.IconSpec{
@@ -145,8 +194,46 @@ func (p *Plugin) buildInspectBar(
 	})
 }
 
+// sendInspectFromUI 在主线程按钮点击时安全回填元素上下文；真实 *mygoPage 截图移入后台防 await 重入。
+func (p *Plugin) sendInspectFromUI(sessionID string, cap *InspectCapture, handle domain.PageHandle, toast string) {
+	if mp, ok := handle.(*mygoPage); ok && p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+		baseCtx := p.lifeCtx()
+		go func() {
+			if !p.enabled.Load() || baseCtx.Err() != nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+			defer cancel()
+			var pngBytes []byte
+			if shot, err := mp.Screenshot(ctx); err == nil && len(shot.PNG) > 0 {
+				pngBytes = shot.PNG
+			}
+			p.app.RT.PostUI(func() {
+				p.applyInspectDraft(sessionID, cap, pngBytes, toast)
+			})
+		}()
+		return
+	}
+	p.SendInspectToDraft(sessionID, cap, handle, toast)
+}
+
 // SendInspectToDraft 将元素地址+选择器+样式+HTML 以及可选页面截图填入当前会话输入框草稿（绝不自动发送）。
 func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handle domain.PageHandle, toast string) {
+	if p == nil || p.app == nil || cap == nil {
+		return
+	}
+	var pngBytes []byte
+	if handle != nil {
+		ctx, cancel := context.WithTimeout(p.lifeCtx(), 5*time.Second)
+		defer cancel()
+		if shot, err := handle.Screenshot(ctx); err == nil && len(shot.PNG) > 0 {
+			pngBytes = shot.PNG
+		}
+	}
+	p.applyInspectDraft(sessionID, cap, pngBytes, toast)
+}
+
+func (p *Plugin) applyInspectDraft(sessionID string, cap *InspectCapture, pngBytes []byte, toast string) {
 	if p == nil || p.app == nil || cap == nil {
 		return
 	}
@@ -157,14 +244,11 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 	}
 	promptText := FormatInspectPrompt(cap)
 	var att *state.PendingAttachment
-	if handle != nil {
-		if shot, err := handle.Screenshot(p.lifeCtx()); err == nil && len(shot.PNG) > 0 {
-			if saved, sErr := saveInspectScreenshot(a.DataDir, shot.PNG); sErr == nil {
-				att = &saved
-			}
+	if len(pngBytes) > 0 {
+		if saved, sErr := saveInspectScreenshot(a.DataDir, pngBytes); sErr == nil {
+			att = &saved
 		}
 	}
-
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
@@ -178,27 +262,19 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 		d.Attachments = append(d.Attachments, *att)
 	}
 	a.Drafts[sid] = d
-	entry := a.SessionUIEntryFor(sid)
-	entry.Draft = d
-
+	a.SessionUIEntryFor(sid).Draft = d
 	if mgr := a.EnsurePanes(); mgr != nil {
 		if pane := mgr.PaneForSession(sid); pane != nil {
-			pane.Composer.Input = d.Text
-			pane.Composer.PendingDraft = d.Text
-			pane.Composer.PendingDraftSet = true
-			pane.Composer.PendingFocus = true
-			pane.Composer.PendingFocusEnd = true
+			pane.Composer.Input, pane.Composer.PendingDraft, pane.Composer.PendingDraftSet = d.Text, d.Text, true
+			pane.Composer.PendingFocus, pane.Composer.PendingFocusEnd = true, true
 			if att != nil {
 				pane.Composer.Attachments = append(pane.Composer.Attachments, *att)
 			}
 		}
 	}
 	if a.CurrentID == sid || sid == "" {
-		a.Composer.Input = d.Text
-		a.Composer.PendingDraft = d.Text
-		a.Composer.PendingDraftSet = true
-		a.Composer.PendingFocus = true
-		a.Composer.PendingFocusEnd = true
+		a.Composer.Input, a.Composer.PendingDraft, a.Composer.PendingDraftSet = d.Text, d.Text, true
+		a.Composer.PendingFocus, a.Composer.PendingFocusEnd = true, true
 		if att != nil {
 			a.Composer.Attachments = append(a.Composer.Attachments, *att)
 		}
@@ -206,18 +282,44 @@ func (p *Plugin) SendInspectToDraft(sessionID string, cap *InspectCapture, handl
 	if p.shellHost.PushDraftToSessionWindow != nil && sid != "" {
 		p.shellHost.PushDraftToSessionWindow(sid, d.Text)
 	}
-
 	p.inspectCard = nil
 	p.inspectActive = false
 	a.Signals.Notify(kit.DomainComposer, kit.DomainPanel, kit.DomainOverlays)
 	p.bumpPanel()
-
 	if toast != "" {
 		p.notifyToast(toast, false)
 	}
 }
 
-// OpenOmniboxInPanel 将开始页搜索/网址输入解析为 URL 或搜索引擎查询，并在右侧内置浏览器面板打开。
+func (p *Plugin) openTargetFromUI(sessionID string, target domain.ResolvedTarget, newTab bool, openPanel bool) (domain.TabInfo, error) {
+	prep, err := p.mgr.PrepareOpenTab(sessionID, target, newTab, false)
+	if err != nil {
+		return domain.TabInfo{}, err
+	}
+	p.setAddrDraft(sessionID, prep.Info.URL)
+	if openPanel {
+		p.ensurePanelOpen(sessionID)
+	}
+	p.bumpPanel()
+	p.requestRepaint()
+	baseCtx := p.lifeCtx()
+	go func() {
+		if !p.enabled.Load() || baseCtx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, browserAsyncOpTimeout)
+		defer cancel()
+		if _, _, cErr := p.mgr.CompleteOpenTab(ctx, prep); cErr != nil && !errors.Is(cErr, context.Canceled) && !errors.Is(cErr, domain.ErrTabNotFound) && p.enabled.Load() && baseCtx.Err() == nil {
+			p.notifyToast(cErr.Error(), true)
+		}
+		if p.enabled.Load() && baseCtx.Err() == nil {
+			p.requestRepaint()
+		}
+	}()
+	return prep.Info, nil
+}
+
+// OpenOmniboxInPanel 将开始页搜索/网址输入解析为 URL 或搜索引擎查询，并在右侧内置浏览器面板打开（主线程零阻塞）。
 func (p *Plugin) OpenOmniboxInPanel(sessionID, cwd, raw string) error {
 	if p == nil || !p.enabled.Load() {
 		return errors.New("browser: plugin disabled")
@@ -237,15 +339,8 @@ func (p *Plugin) OpenOmniboxInPanel(sessionID, cwd, raw string) error {
 	if err != nil {
 		return err
 	}
-	info, _, err := p.mgr.OpenTab(p.lifeCtx(), sid, target, true, false)
-	if err != nil {
-		return err
-	}
-	p.setAddrDraft(sid, info.URL)
-	p.ensurePanelOpen(sid)
-	p.bumpPanel()
-	p.requestRepaint()
-	return nil
+	_, err = p.openTargetFromUI(sid, target, true, true)
+	return err
 }
 
 // SessionTabLinks 返回当前会话在内置浏览器中已打开的网页链接列表，供开始页「链接」分区聚合。

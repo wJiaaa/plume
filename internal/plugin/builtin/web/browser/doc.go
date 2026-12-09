@@ -158,3 +158,184 @@ func (c SyncCookie) Key() string {
 func (c SyncCookie) String() string {
 	return fmt.Sprintf("SyncCookie{domain=%q, path=%q, name=%q, value=<redacted>}", c.Domain, c.Path, c.Name)
 }
+
+// MarkTurnUsingBrowser 标记指定会话在当前轮次中正在使用浏览器，确保不被 LRU 卸载。
+func (m *Manager) MarkTurnUsingBrowser(sessionID string) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	m.turnActive[sid] = true
+	if pool := m.sessions[sid]; pool != nil {
+		pool.lastTouched = m.touchSeq.Add(1)
+	}
+	m.mu.Unlock()
+}
+
+// OnTurnFinished 在轮次结束后解除该会话的轮次保活锁并执行一次 LRU 检查。
+func (m *Manager) OnTurnFinished(sessionID string) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	delete(m.turnActive, sid)
+	toClose := m.evictExcessSessionsLocked()
+	cb := m.onChange
+	m.mu.Unlock()
+	closeHandles(toClose)
+	if len(toClose) > 0 && cb != nil {
+		cb()
+	}
+}
+
+// OnSessionDeleted 在会话删除时关闭并清理该会话的全部标签页与资源。
+func (m *Manager) OnSessionDeleted(sessionID string) {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	delete(m.turnActive, sid)
+	delete(m.approvedOrigins, sid)
+	delete(m.approvedFiles, sid)
+	pool := m.sessions[sid]
+	delete(m.sessions, sid)
+	var toClose []PageHandle
+	if pool != nil {
+		for _, t := range pool.tabs {
+			t.gen++
+			if t.handle != nil {
+				toClose = append(toClose, t.handle)
+				t.handle = nil
+				t.loaded = false
+			}
+		}
+	}
+	cb := m.onChange
+	revokeSess := m.onSessionRevoke
+	m.mu.Unlock()
+	if revokeSess != nil {
+		revokeSess(sid)
+	}
+	closeHandles(toClose)
+	if cb != nil {
+		cb()
+	}
+}
+
+// CloseAll 关闭全部会话的 WebView 句柄（应用退出或测试收尾调用）。
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	m.epoch++
+	var toClose []PageHandle
+	for _, pool := range m.sessions {
+		for _, t := range pool.tabs {
+			t.gen++
+			if t.handle != nil {
+				toClose = append(toClose, t.handle)
+				t.handle = nil
+				t.loaded = false
+			}
+		}
+	}
+	clear(m.sessions)
+	clear(m.turnActive)
+	clear(m.approvedOrigins)
+	clear(m.approvedFiles)
+	revokeAll := m.onAllRevoke
+	m.mu.Unlock()
+	if revokeAll != nil {
+		revokeAll()
+	}
+	closeHandles(toClose)
+}
+
+// ApproveOrigin 将已通过用户审批的 http/https 站点 origin 记入指定会话的获批白名单。
+func (m *Manager) ApproveOrigin(sessionID, rawURL string) {
+	_, origin, _, ok := NormalizeOrigin(rawURL)
+	if !ok {
+		return
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	set := m.approvedOrigins[sid]
+	if set == nil {
+		set = map[string]struct{}{}
+		m.approvedOrigins[sid] = set
+	}
+	set[origin] = struct{}{}
+	m.mu.Unlock()
+}
+
+// IsOriginApproved 判断给定 URL 或 origin 是否已位于指定会话的已获批站点集合中（兼容官方规范镜像站点）。
+func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
+	_, origin, _, ok := NormalizeOrigin(rawURL)
+	if !ok {
+		return false
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.approvedOrigins[sid]
+	if set == nil {
+		return false
+	}
+	if _, allowed := set[origin]; allowed {
+		return true
+	}
+	for approvedOrigin := range set {
+		if isCanonicalMirrorOrigin(approvedOrigin, origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApproveFile 将已通过用户审批的本地单 .html 规范绝对路径记入指定会话的获批文件白名单。
+func (m *Manager) ApproveFile(sessionID, localPath string) {
+	canon := canonicalizePath(localPath)
+	if canon == "" {
+		return
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	set := m.approvedFiles[sid]
+	if set == nil {
+		set = map[string]struct{}{}
+		m.approvedFiles[sid] = set
+	}
+	set[canon] = struct{}{}
+	m.mu.Unlock()
+}
+
+// IsFileApproved 判断给定本地文件路径是否已位于指定会话的已获批文件集合中。
+func (m *Manager) IsFileApproved(sessionID, localPath string) bool {
+	canon := canonicalizePath(localPath)
+	if canon == "" {
+		return false
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.approvedFiles[sid]
+	if set == nil {
+		return false
+	}
+	_, allowed := set[canon]
+	return allowed
+}
+
+// checkPageApproved 统一复核当前页面（http/https origin 或本地 .html 规范路径）是否处于会话已获批集合，
+// 并返回用于审批与 TOCTOU 严格比对的规范页面标识（origin 或规范本地路径）。
+func (m *Manager) checkPageApproved(sessionID, curURL, infoLocalPath string) (string, bool) {
+	trimmed := strings.TrimSpace(curURL)
+	if _, origin, _, isHTTP := NormalizeOrigin(trimmed); isHTTP {
+		return origin, m.IsOriginApproved(sessionID, origin)
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "file://") {
+		if extracted, ok := extractFileURLPath(trimmed); ok {
+			canon := canonicalizePath(extracted)
+			return canon, canon != "" && m.IsFileApproved(sessionID, canon)
+		}
+		return trimmed, false
+	}
+	if strings.TrimSpace(infoLocalPath) != "" && (trimmed == "" || strings.HasPrefix(lower, LocalScheme+"://")) {
+		canon := canonicalizePath(infoLocalPath)
+		return canon, canon != "" && m.IsFileApproved(sessionID, canon)
+	}
+	return trimmed, false
+}

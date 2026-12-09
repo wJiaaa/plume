@@ -368,11 +368,14 @@ func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
 				},
 				OnConfirm: func() {
 					p.settingsUI.clearConfirmOpen = false
-					if err := p.driver.ClearSiteData(); err != nil {
-						p.notifyToast(err.Error(), true)
-					} else {
-						p.notifyToast(m.BrowserSettingsClearDataDone(), false)
-					}
+					doneText := m.BrowserSettingsClearDataDone()
+					p.runAsyncIfEnabled(func(context.Context) {
+						if err := p.driver.ClearSiteData(); err != nil {
+							p.notifyToast(err.Error(), true)
+						} else {
+							p.notifyToast(doneText, false)
+						}
+					})
 					p.bumpSettings()
 				},
 			})

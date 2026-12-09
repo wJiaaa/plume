@@ -62,97 +62,16 @@ func (m *Manager) SetOnChange(fn func()) {
 // Settings 返回绑定的配置存储。
 func (m *Manager) Settings() *SettingsStore { return m.settings }
 
-// MarkTurnUsingBrowser 标记指定会话在当前轮次中正在使用浏览器，确保不被 LRU 卸载。
-func (m *Manager) MarkTurnUsingBrowser(sessionID string) {
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	m.turnActive[sid] = true
-	if pool := m.sessions[sid]; pool != nil {
-		pool.lastTouched = m.touchSeq.Add(1)
-	}
-	m.mu.Unlock()
-}
-
-// OnTurnFinished 在轮次结束后解除该会话的轮次保活锁并执行一次 LRU 检查。
-func (m *Manager) OnTurnFinished(sessionID string) {
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	delete(m.turnActive, sid)
-	toClose := m.evictExcessSessionsLocked()
-	cb := m.onChange
-	m.mu.Unlock()
-	closeHandles(toClose)
-	if len(toClose) > 0 && cb != nil {
-		cb()
-	}
-}
-
-// OnSessionDeleted 在会话删除时关闭并清理该会话的全部标签页与资源。
-func (m *Manager) OnSessionDeleted(sessionID string) {
-	sid := normalizeSessionID(sessionID)
-	m.mu.Lock()
-	delete(m.turnActive, sid)
-	delete(m.approvedOrigins, sid)
-	delete(m.approvedFiles, sid)
-	pool := m.sessions[sid]
-	delete(m.sessions, sid)
-	var toClose []PageHandle
-	if pool != nil {
-		for _, t := range pool.tabs {
-			if t.handle != nil {
-				toClose = append(toClose, t.handle)
-				t.handle = nil
-				t.loaded = false
-			}
-		}
-	}
-	cb := m.onChange
-	revokeSess := m.onSessionRevoke
-	m.mu.Unlock()
-	if revokeSess != nil {
-		revokeSess(sid)
-	}
-	closeHandles(toClose)
-	if cb != nil {
-		cb()
-	}
-}
-
-// CloseAll 关闭全部会话的 WebView 句柄（应用退出或测试收尾调用）。
-func (m *Manager) CloseAll() {
-	m.mu.Lock()
-	m.epoch++
-	var toClose []PageHandle
-	for _, pool := range m.sessions {
-		for _, t := range pool.tabs {
-			if t.handle != nil {
-				toClose = append(toClose, t.handle)
-				t.handle = nil
-				t.loaded = false
-			}
-		}
-	}
-	clear(m.sessions)
-	clear(m.turnActive)
-	clear(m.approvedOrigins)
-	clear(m.approvedFiles)
-	revokeAll := m.onAllRevoke
-	m.mu.Unlock()
-	if revokeAll != nil {
-		revokeAll()
-	}
-	closeHandles(toClose)
-}
-
-// OpenTab 按会话打开或去重复用标签页；fromAgent 为 true 时不抢夺用户当前激活视角（除非尚无用户激活页）。
-func (m *Manager) OpenTab(ctx context.Context, sessionID string, target ResolvedTarget, newTab bool, fromAgent bool) (TabInfo, PageHandle, error) {
+// PrepareOpenTab 同步预留或更新标签页槽位（纯内存无阻塞，严禁调用 PageHandle/BrowserDriver），
+// 供 UI 主线程零阻塞开页后交由后台协程调用 CompleteOpenTab 完成 WebView 创建与导航。
+func (m *Manager) PrepareOpenTab(sessionID string, target ResolvedTarget, newTab bool, fromAgent bool) (PreparedOpenTab, error) {
 	sid := normalizeSessionID(sessionID)
 	urlKey := CanonicalURLKey(target.URL)
 
 	m.mu.Lock()
 	if m.driver == nil {
 		m.mu.Unlock()
-		return TabInfo{}, nil, ErrDriverUnavailable
+		return PreparedOpenTab{}, ErrDriverUnavailable
 	}
 	pool := m.ensurePoolLocked(sid)
 	pool.lastTouched = m.touchSeq.Add(1)
@@ -175,12 +94,11 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 		}
 	}
 	createdNewTab := false
-	prevUserActive := pool.userActiveID
-	prevAgentActive := pool.agentActiveID
+	prevUserActive, prevAgentActive := pool.userActiveID, pool.agentActiveID
 	if tab == nil {
 		if len(pool.tabs) >= MaxTabsPerSession {
 			m.mu.Unlock()
-			return TabInfo{}, nil, ErrTabLimitReached
+			return PreparedOpenTab{}, ErrTabLimitReached
 		}
 		tab = &managedTab{
 			id:        fmt.Sprintf("tab-%d", m.nextTabSeq.Add(1)),
@@ -208,30 +126,70 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 		// 用户手动开页绝不默认写入 pool.agentActiveID，避免 Agent 误接管或操控用户自开页面。
 		pool.userActiveID = tab.id
 	}
-	hadHandle := tab.handle != nil
-	tabID := tab.id
-	toEvict := m.evictExcessSessionsLocked()
+	info, existingHandle := tabToInfoLocked(pool, tab)
+	prep := PreparedOpenTab{
+		Info:            info,
+		sessionID:       sid,
+		tabID:           tab.id,
+		target:          target,
+		fromAgent:       fromAgent,
+		hadHandle:       existingHandle != nil,
+		createdNewTab:   createdNewTab,
+		prevUserActive:  prevUserActive,
+		prevAgentActive: prevAgentActive,
+		toEvict:         m.evictExcessSessionsLocked(),
+	}
 	cb := m.onChange
 	m.mu.Unlock()
 
-	closeHandles(toEvict)
-
-	handle, createdNow, err := m.ensureTabHandle(ctx, sid, tabID, target, createdNewTab, prevUserActive, prevAgentActive)
-	if err != nil {
-		return TabInfo{}, nil, err
+	if existingHandle != nil {
+		prep.Info.Loading = existingHandle.IsLoading()
 	}
-	if hadHandle && !createdNow {
-		if err := handle.Load(ctx, target); err != nil {
-			return TabInfo{}, nil, err
-		}
-	}
-	handle.SetAgentMode(fromAgent)
-	m.syncTabMeta(sid, tabID, handle)
 	if cb != nil {
 		cb()
 	}
-	info, _ := m.TabInfoByID(sid, tabID)
+	return prep, nil
+}
+
+// CompleteOpenTab 在后台协程（或同步 OpenTab）中完成预留标签页的句柄创建、导航加载、模式同步与状态刷新。
+func (m *Manager) CompleteOpenTab(ctx context.Context, prep PreparedOpenTab) (TabInfo, PageHandle, error) {
+	closeHandles(prep.toEvict)
+
+	handle, createdNow, err := m.ensureTabHandle(
+		ctx, prep.sessionID, prep.tabID, prep.target,
+		prep.createdNewTab, prep.prevUserActive, prep.prevAgentActive,
+	)
+	if err != nil {
+		return TabInfo{}, nil, err
+	}
+	if prep.hadHandle && !createdNow {
+		if err := handle.Load(ctx, prep.target); err != nil {
+			return TabInfo{}, nil, err
+		}
+	}
+	handle.SetAgentMode(prep.fromAgent)
+	m.syncTabMeta(prep.sessionID, prep.tabID, handle)
+	m.notifyChange()
+	info, _ := m.TabInfoByID(prep.sessionID, prep.tabID)
 	return info, handle, nil
+}
+
+// OpenTab 按会话打开或去重复用标签页；fromAgent 为 true 时不抢夺用户当前激活视角（除非尚无用户激活页）。
+func (m *Manager) OpenTab(ctx context.Context, sessionID string, target ResolvedTarget, newTab bool, fromAgent bool) (TabInfo, PageHandle, error) {
+	prep, err := m.PrepareOpenTab(sessionID, target, newTab, fromAgent)
+	if err != nil {
+		return TabInfo{}, nil, err
+	}
+	return m.CompleteOpenTab(ctx, prep)
+}
+
+func (m *Manager) notifyChange() {
+	m.mu.Lock()
+	cb := m.onChange
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 // ResolveHandle 获取指定会话与标签页的活句柄；若该会话此前被 LRU 卸载，则自动按原目标重载。
@@ -322,10 +280,14 @@ func (m *Manager) ensureTabHandle(
 		doneCh := make(chan struct{})
 		tab.createDone = doneCh
 		createEpoch := m.epoch
-		vp := tab.viewport
+		createGen := tab.gen
+		curTarget := tab.target
+		if curTarget.URL == "" {
+			curTarget = target
+		}
 		m.mu.Unlock()
 
-		h, err := driver.NewPage(ctx, sid, tabID, target)
+		h, err := driver.NewPage(ctx, sid, tabID, curTarget)
 
 		m.mu.Lock()
 		tab.creating = false
@@ -333,35 +295,54 @@ func (m *Manager) ensureTabHandle(
 		close(doneCh)
 
 		if err != nil {
-			if rollbackOnFail && m.epoch == createEpoch && m.sessions[sid] == pool && tab.handle == nil {
+			rolledBack := false
+			if rollbackOnFail && m.epoch == createEpoch && m.sessions[sid] == pool && tab.handle == nil && tab.gen == createGen {
 				m.rollbackNewTabLocked(pool, tab, prevUserActive, prevAgentActive)
+				rolledBack = true
 			}
+			cb := m.onChange
 			m.mu.Unlock()
+			if rolledBack && cb != nil {
+				cb()
+			}
 			return nil, false, err
 		}
 
-		// 回锁校验宿主未被 CloseAll、会话与标签页仍存活且尚无句柄，否则立即销毁防泄漏。
+		// 回锁校验宿主未被 CloseAll、会话与标签页仍存活、未经历窗口工厂切换且尚无句柄，否则立即销毁防泄漏。
 		curPool := m.sessions[sid]
 		stillAlive := m.epoch == createEpoch && curPool == pool && findTabLocked(curPool, tabID) == tab
-		if !stillAlive || tab.handle != nil {
+		if !stillAlive || tab.gen != createGen || tab.handle != nil {
 			existing := tab.handle
 			m.mu.Unlock()
 			if h != nil {
 				h.Close()
 			}
-			if stillAlive && existing != nil {
+			if stillAlive && tab.gen == createGen && existing != nil {
 				return existing, false, nil
+			}
+			if stillAlive && tab.gen != createGen {
+				continue
 			}
 			return nil, false, ErrTabNotFound
 		}
 
 		tab.handle = h
 		tab.loaded = true
+		vp := tab.viewport
+		latestTarget := tab.target
 		postEvict := m.evictExcessSessionsLocked()
+		cb := m.onChange
 		m.mu.Unlock()
+
 		closeHandles(postEvict)
+		if latestTarget.URL != "" && latestTarget.URL != curTarget.URL {
+			_ = h.Load(ctx, latestTarget)
+		}
 		if vp.Preset != ViewportResponsive || vp.Zoom != 1.0 || vp.Width > 0 {
 			_ = h.SetViewport(ctx, vp)
+		}
+		if cb != nil {
+			cb()
 		}
 		return h, true, nil
 	}
@@ -375,6 +356,7 @@ func (m *Manager) UnloadSessionHandles(sessionID string) int {
 	var toClose []PageHandle
 	if pool != nil {
 		for _, t := range pool.tabs {
+			t.gen++
 			if t.handle != nil {
 				toClose = append(toClose, t.handle)
 				t.handle = nil

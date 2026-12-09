@@ -4,8 +4,10 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -341,6 +343,33 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+}
+
+const browserAsyncOpTimeout = 30 * time.Second
+
+func (p *Plugin) scheduleTabReload(sessionID, tabID string) {
+	if p == nil || !p.enabled.Load() || strings.TrimSpace(tabID) == "" {
+		return
+	}
+	key := sessionID + "\x00" + tabID
+	if _, loaded := p.reloadingTabs.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	baseCtx := p.lifeCtx()
+	go func() {
+		defer p.reloadingTabs.Delete(key)
+		if !p.enabled.Load() || baseCtx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, browserAsyncOpTimeout)
+		defer cancel()
+		if _, _, err := p.mgr.ResolveHandle(ctx, sessionID, tabID, false); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, domain.ErrTabNotFound) && p.enabled.Load() && baseCtx.Err() == nil {
+			p.notifyToast(err.Error(), true)
+		}
+		if p.enabled.Load() && baseCtx.Err() == nil {
+			p.requestRepaint()
+		}
+	}()
 }
 
 func (p *Plugin) runAsyncIfEnabled(fn func(context.Context)) {

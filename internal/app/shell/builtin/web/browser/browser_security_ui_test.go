@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -226,9 +227,17 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 	if err := p.OpenURLInPanel("sess-ui-1", "https://tab2.example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	tabs := p.mgr.ListTabs("sess-ui-1")
-	if len(tabs) != 2 || !tabs[0].Loaded || !tabs[1].Loaded {
-		t.Fatalf("expected both tabs initially loaded, got %+v", tabs)
+	deadline := time.Now().Add(2 * time.Second)
+	var tabs []domain.TabInfo
+	for {
+		tabs = p.mgr.ListTabs("sess-ui-1")
+		if len(tabs) == 2 && tabs[0].Loaded && tabs[1].Loaded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected both tabs initially loaded, got %+v", tabs)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	mZH := locales.In("zh-Hans")

@@ -319,7 +319,12 @@ func (d *MyGoDriver) policyOptionsFor(sessionID string, extraRoots []string) dom
 }
 
 // NewPage 创建一个绑定到当前窗口与独立分区的浏览器页面句柄；无 WebView 环境自动降级为只读占位句柄。
-func (d *MyGoDriver) NewPage(_ context.Context, sessionID, tabID string, target domain.ResolvedTarget) (domain.PageHandle, error) {
+func (d *MyGoDriver) NewPage(ctx context.Context, sessionID, tabID string, target domain.ResolvedTarget) (domain.PageHandle, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	factory := d.resolveFactory(sessionID)
 	if factory == nil || !mygo.WebViewAvailable() {
 		return newFallbackPage(target.URL, target.DisplayLabel), nil

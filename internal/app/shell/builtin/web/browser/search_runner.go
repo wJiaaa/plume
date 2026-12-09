@@ -381,7 +381,7 @@ func (r *WebViewSearchRunner) evictIdleSlots(now time.Time) {
 }
 
 func (r *WebViewSearchRunner) handoffVerificationToPanel(rawURL string) {
-	if r.plugin == nil || r.plugin.app == nil || r.plugin.app.RT == nil || strings.TrimSpace(rawURL) == "" {
+	if r.plugin == nil || r.plugin.app == nil || r.plugin.app.RT == nil || !r.plugin.app.RT.HasDispatch() || strings.TrimSpace(rawURL) == "" {
 		return
 	}
 	r.plugin.app.RT.PostUI(func() {

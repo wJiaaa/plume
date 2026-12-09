@@ -62,6 +62,8 @@ func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
 	}
 	delete(p.popoutState, tabID)
 	p.viewportMenuOpen = false
+	p.inspectActive = false
+	p.stopInspectPoller()
 	p.bumpPanel()
 }
 
@@ -72,7 +74,10 @@ func (p *Plugin) PanelConsumesEscape(_ int, kind string) bool {
 	}
 	consumed := p.viewportMenuOpen || p.inspectActive
 	p.viewportMenuOpen = false
-	p.inspectActive = false
+	if p.inspectActive {
+		p.inspectActive = false
+		p.stopInspectPoller()
+	}
 	if consumed {
 		p.bumpPanel()
 	}
@@ -124,7 +129,10 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 	}
 
 	notifVer := ui.NewSignal(p.uiNotif.Version())
-	ui.OnCleanup(p.uiNotif.Watch(ui.Current(), func() { notifVer.Set(p.uiNotif.Version()) }))
+	ui.OnCleanup(p.uiNotif.Watch(ui.Current(), func() {
+		p.drainPendingInspect()
+		notifVer.Set(p.uiNotif.Version())
+	}))
 
 	ui.Column().Key(fmt.Sprintf("browser-panel-%d-%s", req.TabID, sid)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip),
@@ -149,27 +157,24 @@ func (p *Plugin) BuildPanelBody(pal theme.Palette, m locales.Messages, req state
 				activeTab = &t
 			}
 
+			// 主线程视图构建体严禁同步调 ResolveHandle / 等待 <-tab.createDone（防 macOS onMain AB-BA 死锁）：
+			// 已就绪直接渲染，创建中展示加载占位，休眠卸载态派发去重后台协程异步重载。
 			var handle domain.PageHandle
 			if activeTab != nil {
-				if activeTab.Loaded {
-					handle = p.mgr.HandleByID(sid, activeTab.ID)
-				} else if req.Shown {
-					// 被 LRU 卸载或因弹出窗切换而卸载的标签切回来时按新工厂自动重载。
-					if updated, h, err := p.mgr.ResolveHandle(p.lifeCtx(), sid, activeTab.ID, false); err == nil {
-						activeTab = &updated
-						handle = h
+				if info, h, needsReload, ok := p.mgr.TryResolveHandle(sid, activeTab.ID); ok {
+					activeTab = &info
+					handle = h
+					if needsReload && req.Shown {
+						p.scheduleTabReload(sid, info.ID)
 					}
 				}
-			}
-			if handle != nil {
-				p.pollInspectCapture(sid, handle)
 			}
 
 			p.buildInnerTabStrip(pal, m, sid, tabs, activeTab)
 			p.buildToolbar(pal, m, sid, req.CWD, activeTab, handle)
 
-			// 跳转中顶部细进度提示条（非空页顶部转圈/加载态）。
-			if activeTab != nil && activeTab.Loading {
+			// 跳转/建页/懒重载中展示顶部细进度提示条。
+			if activeTab != nil && (activeTab.Loading || activeTab.Creating || (!activeTab.Loaded && req.Shown)) {
 				p.buildTopLoadingBar(pal, sid)
 			}
 			p.buildInspectBar(pal, m, sid, handle)
@@ -359,6 +364,20 @@ func (p *Plugin) buildWebViewViewport(
 			})
 			return
 		}
+	}
+
+	// 后台建页中或休眠懒重载中：展示优雅加载中占位态，待后台完成后经 requestRepaint 无缝切换。
+	if handle == nil && (tab.Creating || (!tab.Loaded && shown)) {
+		title := firstNonEmptyString(tab.Title, tab.URL)
+		ui.Column().Key("browser-loading-stage-"+tab.ID).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+			s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24),
+		).Children(func() {
+			feedback.EmptyState(pal, feedback.EmptySpec{
+				Key: "browser-loading-empty-" + tab.ID, Icon: icons.Compass, Title: title, Subtitle: m.CommonLoading(),
+			})
+		})
+		return
 	}
 
 	// 无原生 WebView 环境或隐藏时的优雅降级占位（零 panic）。
