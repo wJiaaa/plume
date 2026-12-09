@@ -7014,5 +7014,168 @@
   "mascotStateWriting": "书写",
   "mascotStateDone": "完成",
   "mascotStateError": "出错",
-  "mascotStateStopped": "休眠"
+  "mascotStateStopped": "休眠",
+  "planDraftAddStep": "添加步骤",
+  "planDraftAddStepPlaceholder": "描述这一步…",
+  "planDraftCancelAddStep": "取消",
+  "planDraftKeepPlanning": "继续规划",
+  "planDraftReviewing": "正在复核…",
+  "planDraftApprove": "批准执行",
+  "planDraftSuggested": "AI 建议",
+  "planDraftDragToReorder": "拖拽调序",
+  "planDraftDeleteStep": "删除步骤",
+  "planDraftStepTitleLabel": "编辑步骤标题",
+  "planDraftInspectStep": "查看节点详情",
+  "planReportDoneIn": "已完成，耗时 {dur}",
+  "@planReportDoneIn": {
+    "placeholders": {
+      "dur": {
+        "type": "String"
+      }
+    }
+  },
+  "planReportTitle": "计划完成报告",
+  "planReportHighlights": "核心产出",
+  "planReportFiles": "改动文件",
+  "planReportVerification": "验证结论",
+  "planReportExpand": "展开要点",
+  "planReportCollapse": "收起",
+  "planReportOpenFull": "查看完整报告",
+  "planReportDoneCount": "{count} 项完成",
+  "@planReportDoneCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planReportSkippedCount": "{count} 项跳过",
+  "@planReportSkippedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planReportFailedCount": "{count} 项失败",
+  "@planReportFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "planDetailTabNode": "节点",
+  "planDetailTabOverview": "总览",
+  "planDetailTabReport": "报告",
+  "planDetailPrevStep": "上一节点",
+  "planDetailNextStep": "下一节点",
+  "planDetailBackToOverview": "计划总览",
+  "planDetailOpenRawMarkdown": "查看计划原文",
+  "planDetailBackToUnified": "返回计划详情",
+  "planDetailStepCounter": "第 {current} / {total} 步",
+  "@planDetailStepCounter": {
+    "description": "Current plan step position out of total steps.",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "planDetailNoStepSelected": "请选择一个计划节点查看详情",
+  "planDetailGoalHeading": "计划目标",
+  "planDetailStepsHeading": "执行步骤",
+  "planDetailPhaseDraft": "草案待审",
+  "planDetailPhaseReviewing": "AI 复核中",
+  "planDetailPhaseRunning": "执行中",
+  "planDetailPhasePaused": "已暂停",
+  "planDetailPhaseDone": "已完成",
+  "planDetailKeepPlanning": "继续规划",
+  "planDetailReviewingBtn": "AI 复核中…",
+  "planDetailApprovePlan": "批准执行",
+  "planDetailReportTitle": "计划完成报告",
+  "planDetailReportDoneIn": "完成耗时 {duration}",
+  "@planDetailReportDoneIn": {
+    "description": "Completed plan duration headline in report view.",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "planDetailReportCompleted": "已完成",
+  "planDetailReportSkipped": "已跳过",
+  "planDetailReportFailed": "失败",
+  "planDetailReportDuration": "总耗时",
+  "planDetailReportSummary": "完成总评",
+  "planDetailReportHighlights": "核心产出",
+  "planDetailReportFiles": "改动文件",
+  "planDetailReportVerification": "验证结论",
+  "planDetailReportStepArchive": "步骤执行清单",
+  "planDetailReportEmpty": "计划尚未完成，执行收口后将自动汇总完成报告",
+  "planDetailOverviewProgress": "已完成 {done} / {total} 步",
+  "@planDetailOverviewProgress": {
+    "description": "Overview progress counter showing settled steps out of total.",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "planNodeSuggestedBadge": "AI 建议",
+  "planNodeEditedBadge": "已编辑",
+  "planNodeAddedByAgentBadge": "AI 动态新增",
+  "planNodeTitleLabel": "节点标题",
+  "planNodeTitlePlaceholder": "输入这一步的目标标题…",
+  "planNodeDesignHeading": "详细设计说明",
+  "planNodeDesignPlaceholder": "补充实现思路、关键约束、边界条件或验收标准（支持 Markdown）…",
+  "planNodeDesignEmpty": "暂无详细说明，可直接补充或点击继续规划完善细节",
+  "planNodeModeEdit": "编辑",
+  "planNodeModePreview": "预览",
+  "planNodeFilesHeading": "目标文件",
+  "planNodeFilesEmpty": "暂未指定目标文件",
+  "planNodeAddFilePlaceholder": "添加文件路径，如 internal/app/panel/plan/entry.go",
+  "planNodeAddFileButton": "添加",
+  "planNodeRemoveFileTip": "移除文件路径",
+  "planNodeOpenFileTip": "打开文件",
+  "planNodeCommentsHeading": "节点批注与约束",
+  "planNodeCommentsEmpty": "暂无节点批注；添加的要求会在继续规划与批准执行时回传 AI",
+  "planNodeAddCommentPlaceholder": "添加节点级要求、约束或审阅批注…",
+  "planNodeAddCommentButton": "添加批注",
+  "planNodeRemoveCommentTip": "删除批注",
+  "planNodeReviewingLockHint": "AI 正在根据你的修订复核计划，稍候即可继续编辑",
+  "planNodeStatePending": "待执行",
+  "planNodeStateRunning": "执行中",
+  "planNodeStatePaused": "已暂停",
+  "planNodeStateDone": "已完成",
+  "planNodeStateFailed": "执行失败",
+  "planNodeStateSkipped": "已跳过",
+  "planNodeErrorHeading": "失败原因",
+  "planNodeRetryButton": "重试此步",
+  "planNodeSkipButton": "跳过此步",
+  "planNodeDesignSummaryToggle": "原始设计说明",
+  "planNodeTimelineHeading": "工具调用时间线",
+  "planNodeTimelineEmpty": "此节点暂无工具调用记录",
+  "planNodeTraceInput": "入参",
+  "planNodeTraceOutput": "输出",
+  "planNodeTraceError": "报错",
+  "planNodeTraceDetail": "活动详情",
+  "planNodeChangedFilesHeading": "涉及文件",
+  "planNodeSubagentsHeading": "关联子智能体",
+  "planNodeOpenSubagent": "查看会话",
+  "planNodeSubstepsCount": "{count} 项操作",
+  "@planNodeSubstepsCount": {
+    "description": "Count of tool actions in a plan step.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

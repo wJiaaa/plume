@@ -260,17 +260,42 @@ type SidebarRowStyleContributor interface {
 	DecorateSidebarRow(req SidebarRowStyleReq, m locales.Messages) SidebarRowDecoration
 }
 
-// TranscriptStatusReq 描述主会话对话流上下文尾部渲染原生状态胶囊（如子智能体状态卡）时的纯值上下文。
-type TranscriptStatusReq struct {
-	PaneID    string
-	SessionID string
-	CWD       string
-	Width     float32
-	IsChild   bool
+// TranscriptRoundRef 描述单轮对话的回合索引、工具调用 ID 列表与时间窗，供状态胶囊按回合精准归属锚定。
+type TranscriptRoundRef struct {
+	RoundIdx    int
+	ToolCallIDs []string
+	StartMs     int64
+	EndMs       int64 // 0 表示延展至当前或下一回合起点
 }
 
-// TranscriptStatusContributor 允许插件向主会话对话流上下文尾部（ItemAgentStatus 独立稳定行）贡献状态胶囊。
+// TranscriptStatusGroup 描述某一对话回合归属的状态胶囊挂载锚点（RoundIdx < 0 表示未分组回落至会话尾区）。
+type TranscriptStatusGroup struct {
+	RoundIdx int
+	GroupKey string
+	TaskIDs  []string
+}
+
+// TranscriptStatusReq 描述主会话对话流上下文中渲染原生状态胶囊（如子智能体状态卡）时的纯值上下文。
+type TranscriptStatusReq struct {
+	PaneID      string
+	SessionID   string
+	CWD         string
+	Width       float32
+	IsChild     bool
+	RoundIdx    int             // 所属对话回合索引（-1 表示未分组会话尾区）
+	GroupKey    string          // 稳定回合分组后缀（用于派生独立 islandKey / openSig / scrollState）
+	TaskIDs     []string        // 静态任务子集过滤（向后兼容单测或非流式场景）
+	ReadTaskIDs func() []string // 响应式任务子集读取函数（流式增量新增同回合子智能体时 0 重建实时同步）
+}
+
+// TranscriptStatusContributor 允许插件向主会话对话流上下文（ItemAgentStatus 独立稳定行）贡献状态胶囊。
 type TranscriptStatusContributor interface {
 	HasTranscriptStatus(sessionID string, isChild bool) bool
 	BuildTranscriptStatus(m locales.Messages, req TranscriptStatusReq)
+}
+
+// RoundTranscriptStatusContributor 允许状态胶囊贡献者按对话回合精确分组锚定，彻底避免历史回合胶囊漂移与跨轮混算耗时。
+type RoundTranscriptStatusContributor interface {
+	TranscriptStatusContributor
+	TranscriptStatusGroups(sessionID string, isChild bool, rounds []TranscriptRoundRef) []TranscriptStatusGroup
 }

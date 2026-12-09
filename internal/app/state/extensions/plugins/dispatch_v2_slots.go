@@ -308,7 +308,34 @@ func (r *Registry) HasTranscriptStatus(sessionID string, isChild bool) bool {
 	return false
 }
 
-// BuildTranscriptStatus 按确定性顺序在对话流上下文尾部渲染全部插件状态胶囊。
+// TranscriptStatusGroups 按对话回合收集全部状态胶囊挂载锚点；未实现按回合分组的旧贡献者自动回退到末尾分组（RoundIdx=-1）。
+func (r *Registry) TranscriptStatusGroups(sessionID string, isChild bool, rounds []TranscriptRoundRef) []TranscriptStatusGroup {
+	var groups []TranscriptStatusGroup
+	byKey := map[string]int{}
+	for _, tc := range r.TranscriptStatusContributors() {
+		if rc, ok := tc.(RoundTranscriptStatusContributor); ok {
+			for _, g := range rc.TranscriptStatusGroups(sessionID, isChild, rounds) {
+				k := g.GroupKey
+				if idx, exists := byKey[k]; exists {
+					groups[idx].TaskIDs = append(groups[idx].TaskIDs, g.TaskIDs...)
+				} else {
+					byKey[k] = len(groups)
+					groups = append(groups, g)
+				}
+			}
+			continue
+		}
+		if tc.HasTranscriptStatus(sessionID, isChild) {
+			if _, exists := byKey[""]; !exists {
+				byKey[""] = len(groups)
+				groups = append(groups, TranscriptStatusGroup{RoundIdx: -1})
+			}
+		}
+	}
+	return groups
+}
+
+// BuildTranscriptStatus 按确定性顺序在对话流上下文中渲染全部插件状态胶囊。
 func (r *Registry) BuildTranscriptStatus(m locales.Messages, req TranscriptStatusReq) {
 	for _, tc := range r.TranscriptStatusContributors() {
 		tc.BuildTranscriptStatus(m, req)

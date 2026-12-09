@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"plume/internal/core/agent"
@@ -15,39 +14,14 @@ import (
 	"plume/internal/core/llm"
 )
 
-// todoWriteTool 维护会话任务清单（pending/in_progress/completed/skipped、单 in_progress、序列化 Details）。
+// todoWriteTool 维护会话统一执行计划与待办清单（支持 goal/detail_markdown/files/report 扩展与全部旧字段兼容）。
 type todoWriteTool struct{}
 
 func (todoWriteTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "todo_write",
-		Description: "Replace the session todo list to track multi-step progress. At most one item may be in_progress at a time.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"todos": map[string]any{
-					"type": "array",
-					"items": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"id":          map[string]any{"type": "string"},
-							"content":     map[string]any{"type": "string"},
-							"status":      map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed", "skipped"}},
-							"activeForm":  map[string]any{"type": "string"},
-							"note":        map[string]any{"type": "string"},
-							"error":       map[string]any{"type": "string"},
-							"durationSec": map[string]any{"type": "integer"},
-							"substeps": map[string]any{
-								"type":  "array",
-								"items": map[string]any{"type": "string"},
-							},
-						},
-						"required": []string{"id", "content", "status"},
-					},
-				},
-			},
-			"required": []string{"todos"},
-		},
+		Description: "Create or update the active session plan/todo list to track multi-step execution progress and final completion report. At most one item may be in_progress at a time.",
+		InputSchema: workflow.TodoWriteInputSchema(),
 	}
 }
 
@@ -58,31 +32,16 @@ func (todoWriteTool) Meta() prompt.ToolMeta {
 }
 
 func (todoWriteTool) Execute(_ context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
-	var in struct {
-		Todos []workflow.TodoItem `json:"todos"`
-	}
+	var in workflow.TodoWriteInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return agent.ToolOutput{Content: "Invalid todo_write arguments: " + err.Error(), IsError: true, Summary: "todo_write 参数无效"}
 	}
-	items, stats, err := workflow.ValidateTodos(in.Todos)
+	solo := tc != nil && tc.SoloToolCall
+	det, content, summary, err := workflow.BuildTodoWriteOutcome(in, solo, time.Now())
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "待办清单校验失败"}
 	}
-	det, _ := json.Marshal(workflow.TodoDetails{Todos: items, Stats: stats})
-	content := fmt.Sprintf("Todo list updated (%d total: %d completed, %d in_progress, %d pending).",
-		stats.Total, stats.Completed, stats.InProgress, stats.Pending)
-	if stats.Skipped > 0 {
-		content = fmt.Sprintf("Todo list updated (%d total: %d completed, %d skipped, %d in_progress, %d pending).",
-			stats.Total, stats.Completed, stats.Skipped, stats.InProgress, stats.Pending)
-	}
-	if tc != nil && tc.SoloToolCall && workflow.HasOpenTodos(items) {
-		content += workflow.SoloTodoNote
-	}
-	return agent.ToolOutput{
-		Content: content,
-		Summary: fmt.Sprintf("待办 %d/%d 完成", stats.Completed, stats.Total),
-		Details: det,
-	}
+	return agent.ToolOutput{Content: content, Summary: summary, Details: det}
 }
 
 // askUserTool 向用户发出单选/多选问题卡片（走 30 分钟非审批通道，绕过权限模式与 alwaysAllow）。
@@ -172,21 +131,14 @@ func (askUserTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 	}
 }
 
-// submitPlanTool 将结构化计划落盘至 <scratchDir>/plans/ 并走 30 分钟非审批通道交由用户审批或修订。
+// submitPlanTool 将结构化计划落盘至 <scratchDir>/plans/ 并走 30 分钟非审批通道交由用户审核、Keep planning 复核或批准执行。
 type submitPlanTool struct{}
 
 func (submitPlanTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "submit_plan",
-		Description: "Write the structured Markdown implementation plan to disk and submit it for user approval before making edits.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"title": map[string]any{"type": "string"},
-				"plan":  map[string]any{"type": "string"},
-			},
-			"required": []string{"title", "plan"},
-		},
+		Description: "Submit a structured implementation plan (prefer goal + steps with detail_markdown and files; legacy title + plan Markdown also supported), save it to disk, and wait for user approval or Keep planning review.",
+		InputSchema: workflow.SubmitPlanInputSchema(),
 	}
 }
 
@@ -201,27 +153,35 @@ func (submitPlanTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return agent.ToolOutput{Content: "Invalid submit_plan arguments: " + err.Error(), IsError: true, Summary: "submit_plan 参数无效"}
 	}
-	in.Title = strings.TrimSpace(in.Title)
-	in.Plan = strings.TrimSpace(in.Plan)
-	if in.Title == "" || in.Plan == "" {
-		return agent.ToolOutput{Content: "submit_plan requires non-empty title and plan", IsError: true, Summary: "计划内容为空"}
+	sessID, callID := "", ""
+	if tc != nil {
+		sessID, callID = tc.SessionID, tc.CallID
+	}
+	norm, baseline, err := workflow.NormalizePlanInput(in, sessID, callID)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "计划内容为空"}
 	}
 	scratchDir := ""
 	if tc != nil && len(tc.Scope.ScratchDirs) > 0 {
 		scratchDir = tc.Scope.ScratchDirs[0]
 	}
-	planFile, err := workflow.WritePlanFile(scratchDir, "", in.Title, in.Plan, "", time.Now())
+	planFile, err := workflow.WritePlanFile(scratchDir, "", norm.Title, norm.Plan, "", time.Now())
 	if err != nil {
 		return agent.ToolOutput{Content: "Failed to save plan file: " + err.Error(), IsError: true, Summary: "保存计划文件失败"}
 	}
-	reqPayload, _ := json.Marshal(map[string]string{
-		"title": in.Title,
-		"plan":  in.Plan,
-		"file":  planFile,
+	baseline.PlanFile = planFile
+	reqPayload, _ := json.Marshal(workflow.PlanRequestPayload{
+		Title:  norm.Title,
+		Plan:   norm.Plan,
+		File:   planFile,
+		PlanID: baseline.PlanID,
+		Goal:   baseline.Goal,
+		Steps:  workflow.ClonePlanSteps(baseline.Steps),
+		Draft:  baseline.Clone(),
 	})
 	resp, err := tc.AskHuman(ctx, workflow.HumanRequest{
 		Kind:    workflow.HumanKindPlan,
-		Title:   in.Title,
+		Title:   norm.Title,
 		Payload: reqPayload,
 	})
 	if err != nil {
@@ -241,47 +201,27 @@ func (submitPlanTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	if resp.Expired {
 		reply.Expired = true
 	}
-	return settlePlanReply(ctx, tc, in, planFile, reply)
+	return settlePlanReply(ctx, tc, norm, baseline, planFile, reply)
 }
 
-func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.PlanInput, planFile string, reply workflow.PlanReply) agent.ToolOutput {
-	if reply.Expired {
-		det, _ := json.Marshal(workflow.PlanDetails{Title: in.Title, Plan: in.Plan, File: planFile, Status: "expired"})
-		return agent.ToolOutput{Content: "Plan approval timed out after 30 minutes without a response.", Status: "unanswered", Summary: "计划超时未响应", Details: det}
-	}
-	if reply.Declined {
-		det, _ := json.Marshal(workflow.PlanDetails{Title: in.Title, Plan: in.Plan, File: planFile, Status: "declined"})
-		return agent.ToolOutput{Content: "User declined the plan without requesting revisions.", Status: "unanswered", Summary: "计划已拒绝", Details: det}
-	}
-	if !reply.Accept {
-		fb := strings.TrimSpace(reply.Feedback)
-		if fb == "" {
-			fb = "Please revise the plan and resubmit."
-		}
-		det, _ := json.Marshal(workflow.PlanDetails{Title: in.Title, Plan: in.Plan, File: planFile, Status: "revise", Feedback: fb})
+func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.PlanInput, baseline *workflow.UnifiedPlan, planFile string, reply workflow.PlanReply) agent.ToolOutput {
+	settled := workflow.SettlePlanDecision(in, baseline, planFile, reply, time.Now())
+	if settled.Expired || settled.Declined || settled.Action != workflow.PlanDecisionApprove {
 		return agent.ToolOutput{
-			Content: "User requested revisions to the plan:\n" + fb + "\n\nUpdate your plan and call `submit_plan` again.",
-			Summary: "需要修改计划",
-			Details: det,
+			Content: settled.Content,
+			Status:  settled.Status,
+			Summary: settled.Summary,
+			Details: settled.DetailsJSON,
 		}
 	}
 
-	notes := strings.TrimSpace(reply.Note)
-	if notes != "" {
-		if rewritten, err := workflow.WritePlanFile("", planFile, in.Title, in.Plan, notes, time.Now()); err == nil {
+	if settled.NeedRewriteFile {
+		if rewritten, err := workflow.WritePlanFile("", planFile, settled.FinalTitle, settled.FinalPlanBody, settled.Notes, time.Now()); err == nil {
 			planFile = rewritten
+			settled.Details.File = rewritten
+			settled.DetailsJSON, _ = json.Marshal(settled.Details)
 		}
 	}
-
-	det, _ := json.Marshal(workflow.PlanDetails{
-		Title:        in.Title,
-		Plan:         in.Plan,
-		File:         planFile,
-		Status:       "approved",
-		Notes:        notes,
-		Handoff:      reply.Handoff,
-		HandoffModel: reply.HandoffModel,
-	})
 
 	if reply.Handoff {
 		// 新会话执行：成功与否均必须 Terminate="done"，绝不在原会话续跑。
@@ -290,18 +230,18 @@ func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.Pla
 				Content:   "Failed to start handoff session for approved plan: launcher unavailable.",
 				IsError:   true,
 				Summary:   "新会话启动失败",
-				Details:   det,
+				Details:   settled.DetailsJSON,
 				Terminate: "done",
 			}
 		}
-		handoffPrompt := workflow.BuildHandoffPrompt(in.Title, in.Plan, planFile, notes)
+		handoffPrompt := workflow.BuildHandoffPrompt(settled.FinalTitle, settled.FinalPlanBody, planFile, settled.Notes)
 		newID, err := tc.LaunchPlanSession(ctx, workflow.PlanHandoffRequest{
 			SourceSessionID: tc.SessionID,
 			ToolCallID:      tc.CallID,
-			Title:           in.Title,
-			Plan:            in.Plan,
+			Title:           settled.FinalTitle,
+			Plan:            settled.FinalPlanBody,
 			File:            planFile,
-			Notes:           notes,
+			Notes:           settled.Notes,
 			ModelID:         reply.HandoffModel,
 			Prompt:          handoffPrompt,
 		})
@@ -310,14 +250,14 @@ func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.Pla
 				Content:   "Approved plan handoff to new session failed: " + err.Error(),
 				IsError:   true,
 				Summary:   "新会话启动失败",
-				Details:   det,
+				Details:   settled.DetailsJSON,
 				Terminate: "done",
 			}
 		}
 		return agent.ToolOutput{
 			Content:   fmt.Sprintf("Plan approved and handed off to new session %s (%s).", newID, filepath.ToSlash(planFile)),
 			Summary:   "已转交新会话执行",
-			Details:   det,
+			Details:   settled.DetailsJSON,
 			Terminate: "done",
 		}
 	}
@@ -325,13 +265,9 @@ func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.Pla
 	if tc != nil && tc.OnPlanApproved != nil {
 		tc.OnPlanApproved(reply.EnableAuto)
 	}
-	msg := fmt.Sprintf("Plan approved and saved to `%s`. Plan Mode is now turned off; proceed to implement the plan step by step.", filepath.ToSlash(planFile))
-	if notes != "" {
-		msg += "\n\nUser approval notes:\n" + notes
-	}
 	return agent.ToolOutput{
-		Content: msg,
-		Summary: "计划已批准",
-		Details: det,
+		Content: settled.Content,
+		Summary: settled.Summary,
+		Details: settled.DetailsJSON,
 	}
 }

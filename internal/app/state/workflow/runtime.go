@@ -45,6 +45,7 @@ type TodoTimelineSnap struct {
 	ModelID      string
 	ModelName    string
 	TotalDoneSec int
+	Report       *workflow.PlanReport
 }
 
 // TodoCacheEntry 缓存会话待办清单与时间线元数据的提取结果，避免每帧重复 json.Unmarshal 与全量扫描。
@@ -73,6 +74,7 @@ type ChoicePickState struct {
 type Runtime struct {
 	FileChanges        *filechanges.Manager
 	Delivery           *DeliveryCache
+	Plans              *UnifiedPlanManager // 统一计划全生命周期运行态（Draft/Reviewing/Running/Paused/Done + 双向选中）
 	RevertModal        *RevertWithFilesState
 	UndoConfirm        *DeliveryUndoConfirm
 	TodoOpen           map[string]bool                    // sessionID -> 待办浮卡展开态（默认 true）
@@ -92,6 +94,9 @@ type Runtime struct {
 func (r *Runtime) EnsureInit() {
 	if r.Delivery == nil {
 		r.Delivery = NewDeliveryCache()
+	}
+	if r.Plans == nil {
+		r.Plans = NewUnifiedPlanManager()
 	}
 	if r.TodoOpen == nil {
 		r.TodoOpen = map[string]bool{}
@@ -143,6 +148,9 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 	}
 	if r.Delivery != nil {
 		r.Delivery.CleanupSession(sessionID, uiKey)
+	}
+	if r.Plans != nil {
+		r.Plans.CleanupSession(sessionID, uiKey)
 	}
 	if uiKey != "" && uiKey != sessionID {
 		delete(r.TodoOpen, uiKey)

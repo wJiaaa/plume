@@ -32472,3 +32472,1183 @@ func MascotStateStopped() string {
 func (msgs Messages) MascotStateStopped() string {
 	return Catalog.Format(msgs.locale, "mascotStateStopped", nil)
 }
+
+// PlanDraftAddStep says "添加步骤"
+// in the language the app shows.
+func PlanDraftAddStep() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftAddStep() })
+}
+
+// PlanDraftAddStep says "添加步骤"
+// in the language of msgs.
+func (msgs Messages) PlanDraftAddStep() string {
+	return Catalog.Format(msgs.locale, "planDraftAddStep", nil)
+}
+
+// PlanDraftAddStepPlaceholder says "描述这一步…"
+// in the language the app shows.
+func PlanDraftAddStepPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftAddStepPlaceholder() })
+}
+
+// PlanDraftAddStepPlaceholder says "描述这一步…"
+// in the language of msgs.
+func (msgs Messages) PlanDraftAddStepPlaceholder() string {
+	return Catalog.Format(msgs.locale, "planDraftAddStepPlaceholder", nil)
+}
+
+// PlanDraftCancelAddStep says "取消"
+// in the language the app shows.
+func PlanDraftCancelAddStep() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftCancelAddStep() })
+}
+
+// PlanDraftCancelAddStep says "取消"
+// in the language of msgs.
+func (msgs Messages) PlanDraftCancelAddStep() string {
+	return Catalog.Format(msgs.locale, "planDraftCancelAddStep", nil)
+}
+
+// PlanDraftKeepPlanning says "继续规划"
+// in the language the app shows.
+func PlanDraftKeepPlanning() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftKeepPlanning() })
+}
+
+// PlanDraftKeepPlanning says "继续规划"
+// in the language of msgs.
+func (msgs Messages) PlanDraftKeepPlanning() string {
+	return Catalog.Format(msgs.locale, "planDraftKeepPlanning", nil)
+}
+
+// PlanDraftReviewing says "正在复核…"
+// in the language the app shows.
+func PlanDraftReviewing() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftReviewing() })
+}
+
+// PlanDraftReviewing says "正在复核…"
+// in the language of msgs.
+func (msgs Messages) PlanDraftReviewing() string {
+	return Catalog.Format(msgs.locale, "planDraftReviewing", nil)
+}
+
+// PlanDraftApprove says "批准执行"
+// in the language the app shows.
+func PlanDraftApprove() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftApprove() })
+}
+
+// PlanDraftApprove says "批准执行"
+// in the language of msgs.
+func (msgs Messages) PlanDraftApprove() string {
+	return Catalog.Format(msgs.locale, "planDraftApprove", nil)
+}
+
+// PlanDraftSuggested says "AI 建议"
+// in the language the app shows.
+func PlanDraftSuggested() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftSuggested() })
+}
+
+// PlanDraftSuggested says "AI 建议"
+// in the language of msgs.
+func (msgs Messages) PlanDraftSuggested() string {
+	return Catalog.Format(msgs.locale, "planDraftSuggested", nil)
+}
+
+// PlanDraftDragToReorder says "拖拽调序"
+// in the language the app shows.
+func PlanDraftDragToReorder() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftDragToReorder() })
+}
+
+// PlanDraftDragToReorder says "拖拽调序"
+// in the language of msgs.
+func (msgs Messages) PlanDraftDragToReorder() string {
+	return Catalog.Format(msgs.locale, "planDraftDragToReorder", nil)
+}
+
+// PlanDraftDeleteStep says "删除步骤"
+// in the language the app shows.
+func PlanDraftDeleteStep() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftDeleteStep() })
+}
+
+// PlanDraftDeleteStep says "删除步骤"
+// in the language of msgs.
+func (msgs Messages) PlanDraftDeleteStep() string {
+	return Catalog.Format(msgs.locale, "planDraftDeleteStep", nil)
+}
+
+// PlanDraftStepTitleLabel says "编辑步骤标题"
+// in the language the app shows.
+func PlanDraftStepTitleLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftStepTitleLabel() })
+}
+
+// PlanDraftStepTitleLabel says "编辑步骤标题"
+// in the language of msgs.
+func (msgs Messages) PlanDraftStepTitleLabel() string {
+	return Catalog.Format(msgs.locale, "planDraftStepTitleLabel", nil)
+}
+
+// PlanDraftInspectStep says "查看节点详情"
+// in the language the app shows.
+func PlanDraftInspectStep() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDraftInspectStep() })
+}
+
+// PlanDraftInspectStep says "查看节点详情"
+// in the language of msgs.
+func (msgs Messages) PlanDraftInspectStep() string {
+	return Catalog.Format(msgs.locale, "planDraftInspectStep", nil)
+}
+
+// PlanReportDoneIn says "已完成，耗时 {dur}"
+// in the language the app shows.
+func PlanReportDoneIn(dur string) string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportDoneIn(dur) })
+}
+
+// PlanReportDoneIn says "已完成，耗时 {dur}"
+// in the language of msgs.
+func (msgs Messages) PlanReportDoneIn(dur string) string {
+	return Catalog.Format(msgs.locale, "planReportDoneIn", map[string]any{"dur": dur})
+}
+
+// PlanReportTitle says "计划完成报告"
+// in the language the app shows.
+func PlanReportTitle() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportTitle() })
+}
+
+// PlanReportTitle says "计划完成报告"
+// in the language of msgs.
+func (msgs Messages) PlanReportTitle() string {
+	return Catalog.Format(msgs.locale, "planReportTitle", nil)
+}
+
+// PlanReportHighlights says "核心产出"
+// in the language the app shows.
+func PlanReportHighlights() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportHighlights() })
+}
+
+// PlanReportHighlights says "核心产出"
+// in the language of msgs.
+func (msgs Messages) PlanReportHighlights() string {
+	return Catalog.Format(msgs.locale, "planReportHighlights", nil)
+}
+
+// PlanReportFiles says "改动文件"
+// in the language the app shows.
+func PlanReportFiles() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportFiles() })
+}
+
+// PlanReportFiles says "改动文件"
+// in the language of msgs.
+func (msgs Messages) PlanReportFiles() string {
+	return Catalog.Format(msgs.locale, "planReportFiles", nil)
+}
+
+// PlanReportVerification says "验证结论"
+// in the language the app shows.
+func PlanReportVerification() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportVerification() })
+}
+
+// PlanReportVerification says "验证结论"
+// in the language of msgs.
+func (msgs Messages) PlanReportVerification() string {
+	return Catalog.Format(msgs.locale, "planReportVerification", nil)
+}
+
+// PlanReportExpand says "展开要点"
+// in the language the app shows.
+func PlanReportExpand() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportExpand() })
+}
+
+// PlanReportExpand says "展开要点"
+// in the language of msgs.
+func (msgs Messages) PlanReportExpand() string {
+	return Catalog.Format(msgs.locale, "planReportExpand", nil)
+}
+
+// PlanReportCollapse says "收起"
+// in the language the app shows.
+func PlanReportCollapse() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportCollapse() })
+}
+
+// PlanReportCollapse says "收起"
+// in the language of msgs.
+func (msgs Messages) PlanReportCollapse() string {
+	return Catalog.Format(msgs.locale, "planReportCollapse", nil)
+}
+
+// PlanReportOpenFull says "查看完整报告"
+// in the language the app shows.
+func PlanReportOpenFull() string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportOpenFull() })
+}
+
+// PlanReportOpenFull says "查看完整报告"
+// in the language of msgs.
+func (msgs Messages) PlanReportOpenFull() string {
+	return Catalog.Format(msgs.locale, "planReportOpenFull", nil)
+}
+
+// PlanReportDoneCount says "{count} 项完成"
+// in the language the app shows.
+func PlanReportDoneCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportDoneCount(count) })
+}
+
+// PlanReportDoneCount says "{count} 项完成"
+// in the language of msgs.
+func (msgs Messages) PlanReportDoneCount(count int) string {
+	return Catalog.Format(msgs.locale, "planReportDoneCount", map[string]any{"count": count})
+}
+
+// PlanReportSkippedCount says "{count} 项跳过"
+// in the language the app shows.
+func PlanReportSkippedCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportSkippedCount(count) })
+}
+
+// PlanReportSkippedCount says "{count} 项跳过"
+// in the language of msgs.
+func (msgs Messages) PlanReportSkippedCount(count int) string {
+	return Catalog.Format(msgs.locale, "planReportSkippedCount", map[string]any{"count": count})
+}
+
+// PlanReportFailedCount says "{count} 项失败"
+// in the language the app shows.
+func PlanReportFailedCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanReportFailedCount(count) })
+}
+
+// PlanReportFailedCount says "{count} 项失败"
+// in the language of msgs.
+func (msgs Messages) PlanReportFailedCount(count int) string {
+	return Catalog.Format(msgs.locale, "planReportFailedCount", map[string]any{"count": count})
+}
+
+// PlanDetailTabNode says "节点"
+// in the language the app shows.
+func PlanDetailTabNode() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailTabNode() })
+}
+
+// PlanDetailTabNode says "节点"
+// in the language of msgs.
+func (msgs Messages) PlanDetailTabNode() string {
+	return Catalog.Format(msgs.locale, "planDetailTabNode", nil)
+}
+
+// PlanDetailTabOverview says "总览"
+// in the language the app shows.
+func PlanDetailTabOverview() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailTabOverview() })
+}
+
+// PlanDetailTabOverview says "总览"
+// in the language of msgs.
+func (msgs Messages) PlanDetailTabOverview() string {
+	return Catalog.Format(msgs.locale, "planDetailTabOverview", nil)
+}
+
+// PlanDetailTabReport says "报告"
+// in the language the app shows.
+func PlanDetailTabReport() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailTabReport() })
+}
+
+// PlanDetailTabReport says "报告"
+// in the language of msgs.
+func (msgs Messages) PlanDetailTabReport() string {
+	return Catalog.Format(msgs.locale, "planDetailTabReport", nil)
+}
+
+// PlanDetailPrevStep says "上一节点"
+// in the language the app shows.
+func PlanDetailPrevStep() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailPrevStep() })
+}
+
+// PlanDetailPrevStep says "上一节点"
+// in the language of msgs.
+func (msgs Messages) PlanDetailPrevStep() string {
+	return Catalog.Format(msgs.locale, "planDetailPrevStep", nil)
+}
+
+// PlanDetailNextStep says "下一节点"
+// in the language the app shows.
+func PlanDetailNextStep() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailNextStep() })
+}
+
+// PlanDetailNextStep says "下一节点"
+// in the language of msgs.
+func (msgs Messages) PlanDetailNextStep() string {
+	return Catalog.Format(msgs.locale, "planDetailNextStep", nil)
+}
+
+// PlanDetailBackToOverview says "计划总览"
+// in the language the app shows.
+func PlanDetailBackToOverview() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailBackToOverview() })
+}
+
+// PlanDetailBackToOverview says "计划总览"
+// in the language of msgs.
+func (msgs Messages) PlanDetailBackToOverview() string {
+	return Catalog.Format(msgs.locale, "planDetailBackToOverview", nil)
+}
+
+// PlanDetailOpenRawMarkdown says "查看计划原文"
+// in the language the app shows.
+func PlanDetailOpenRawMarkdown() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailOpenRawMarkdown() })
+}
+
+// PlanDetailOpenRawMarkdown says "查看计划原文"
+// in the language of msgs.
+func (msgs Messages) PlanDetailOpenRawMarkdown() string {
+	return Catalog.Format(msgs.locale, "planDetailOpenRawMarkdown", nil)
+}
+
+// PlanDetailBackToUnified says "返回计划详情"
+// in the language the app shows.
+func PlanDetailBackToUnified() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailBackToUnified() })
+}
+
+// PlanDetailBackToUnified says "返回计划详情"
+// in the language of msgs.
+func (msgs Messages) PlanDetailBackToUnified() string {
+	return Catalog.Format(msgs.locale, "planDetailBackToUnified", nil)
+}
+
+// PlanDetailStepCounter says "第 {current} / {total} 步"
+// in the language the app shows.
+//
+// Current plan step position out of total steps.
+func PlanDetailStepCounter(current int, total int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailStepCounter(current, total) })
+}
+
+// PlanDetailStepCounter says "第 {current} / {total} 步"
+// in the language of msgs.
+//
+// Current plan step position out of total steps.
+func (msgs Messages) PlanDetailStepCounter(current int, total int) string {
+	return Catalog.Format(msgs.locale, "planDetailStepCounter", map[string]any{"current": current, "total": total})
+}
+
+// PlanDetailNoStepSelected says "请选择一个计划节点查看详情"
+// in the language the app shows.
+func PlanDetailNoStepSelected() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailNoStepSelected() })
+}
+
+// PlanDetailNoStepSelected says "请选择一个计划节点查看详情"
+// in the language of msgs.
+func (msgs Messages) PlanDetailNoStepSelected() string {
+	return Catalog.Format(msgs.locale, "planDetailNoStepSelected", nil)
+}
+
+// PlanDetailGoalHeading says "计划目标"
+// in the language the app shows.
+func PlanDetailGoalHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailGoalHeading() })
+}
+
+// PlanDetailGoalHeading says "计划目标"
+// in the language of msgs.
+func (msgs Messages) PlanDetailGoalHeading() string {
+	return Catalog.Format(msgs.locale, "planDetailGoalHeading", nil)
+}
+
+// PlanDetailStepsHeading says "执行步骤"
+// in the language the app shows.
+func PlanDetailStepsHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailStepsHeading() })
+}
+
+// PlanDetailStepsHeading says "执行步骤"
+// in the language of msgs.
+func (msgs Messages) PlanDetailStepsHeading() string {
+	return Catalog.Format(msgs.locale, "planDetailStepsHeading", nil)
+}
+
+// PlanDetailPhaseDraft says "草案待审"
+// in the language the app shows.
+func PlanDetailPhaseDraft() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailPhaseDraft() })
+}
+
+// PlanDetailPhaseDraft says "草案待审"
+// in the language of msgs.
+func (msgs Messages) PlanDetailPhaseDraft() string {
+	return Catalog.Format(msgs.locale, "planDetailPhaseDraft", nil)
+}
+
+// PlanDetailPhaseReviewing says "AI 复核中"
+// in the language the app shows.
+func PlanDetailPhaseReviewing() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailPhaseReviewing() })
+}
+
+// PlanDetailPhaseReviewing says "AI 复核中"
+// in the language of msgs.
+func (msgs Messages) PlanDetailPhaseReviewing() string {
+	return Catalog.Format(msgs.locale, "planDetailPhaseReviewing", nil)
+}
+
+// PlanDetailPhaseRunning says "执行中"
+// in the language the app shows.
+func PlanDetailPhaseRunning() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailPhaseRunning() })
+}
+
+// PlanDetailPhaseRunning says "执行中"
+// in the language of msgs.
+func (msgs Messages) PlanDetailPhaseRunning() string {
+	return Catalog.Format(msgs.locale, "planDetailPhaseRunning", nil)
+}
+
+// PlanDetailPhasePaused says "已暂停"
+// in the language the app shows.
+func PlanDetailPhasePaused() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailPhasePaused() })
+}
+
+// PlanDetailPhasePaused says "已暂停"
+// in the language of msgs.
+func (msgs Messages) PlanDetailPhasePaused() string {
+	return Catalog.Format(msgs.locale, "planDetailPhasePaused", nil)
+}
+
+// PlanDetailPhaseDone says "已完成"
+// in the language the app shows.
+func PlanDetailPhaseDone() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailPhaseDone() })
+}
+
+// PlanDetailPhaseDone says "已完成"
+// in the language of msgs.
+func (msgs Messages) PlanDetailPhaseDone() string {
+	return Catalog.Format(msgs.locale, "planDetailPhaseDone", nil)
+}
+
+// PlanDetailKeepPlanning says "继续规划"
+// in the language the app shows.
+func PlanDetailKeepPlanning() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailKeepPlanning() })
+}
+
+// PlanDetailKeepPlanning says "继续规划"
+// in the language of msgs.
+func (msgs Messages) PlanDetailKeepPlanning() string {
+	return Catalog.Format(msgs.locale, "planDetailKeepPlanning", nil)
+}
+
+// PlanDetailReviewingBtn says "AI 复核中…"
+// in the language the app shows.
+func PlanDetailReviewingBtn() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReviewingBtn() })
+}
+
+// PlanDetailReviewingBtn says "AI 复核中…"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReviewingBtn() string {
+	return Catalog.Format(msgs.locale, "planDetailReviewingBtn", nil)
+}
+
+// PlanDetailApprovePlan says "批准执行"
+// in the language the app shows.
+func PlanDetailApprovePlan() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailApprovePlan() })
+}
+
+// PlanDetailApprovePlan says "批准执行"
+// in the language of msgs.
+func (msgs Messages) PlanDetailApprovePlan() string {
+	return Catalog.Format(msgs.locale, "planDetailApprovePlan", nil)
+}
+
+// PlanDetailReportTitle says "计划完成报告"
+// in the language the app shows.
+func PlanDetailReportTitle() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportTitle() })
+}
+
+// PlanDetailReportTitle says "计划完成报告"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportTitle() string {
+	return Catalog.Format(msgs.locale, "planDetailReportTitle", nil)
+}
+
+// PlanDetailReportDoneIn says "完成耗时 {duration}"
+// in the language the app shows.
+//
+// Completed plan duration headline in report view.
+func PlanDetailReportDoneIn(duration string) string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportDoneIn(duration) })
+}
+
+// PlanDetailReportDoneIn says "完成耗时 {duration}"
+// in the language of msgs.
+//
+// Completed plan duration headline in report view.
+func (msgs Messages) PlanDetailReportDoneIn(duration string) string {
+	return Catalog.Format(msgs.locale, "planDetailReportDoneIn", map[string]any{"duration": duration})
+}
+
+// PlanDetailReportCompleted says "已完成"
+// in the language the app shows.
+func PlanDetailReportCompleted() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportCompleted() })
+}
+
+// PlanDetailReportCompleted says "已完成"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportCompleted() string {
+	return Catalog.Format(msgs.locale, "planDetailReportCompleted", nil)
+}
+
+// PlanDetailReportSkipped says "已跳过"
+// in the language the app shows.
+func PlanDetailReportSkipped() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportSkipped() })
+}
+
+// PlanDetailReportSkipped says "已跳过"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportSkipped() string {
+	return Catalog.Format(msgs.locale, "planDetailReportSkipped", nil)
+}
+
+// PlanDetailReportFailed says "失败"
+// in the language the app shows.
+func PlanDetailReportFailed() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportFailed() })
+}
+
+// PlanDetailReportFailed says "失败"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportFailed() string {
+	return Catalog.Format(msgs.locale, "planDetailReportFailed", nil)
+}
+
+// PlanDetailReportDuration says "总耗时"
+// in the language the app shows.
+func PlanDetailReportDuration() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportDuration() })
+}
+
+// PlanDetailReportDuration says "总耗时"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportDuration() string {
+	return Catalog.Format(msgs.locale, "planDetailReportDuration", nil)
+}
+
+// PlanDetailReportSummary says "完成总评"
+// in the language the app shows.
+func PlanDetailReportSummary() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportSummary() })
+}
+
+// PlanDetailReportSummary says "完成总评"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportSummary() string {
+	return Catalog.Format(msgs.locale, "planDetailReportSummary", nil)
+}
+
+// PlanDetailReportHighlights says "核心产出"
+// in the language the app shows.
+func PlanDetailReportHighlights() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportHighlights() })
+}
+
+// PlanDetailReportHighlights says "核心产出"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportHighlights() string {
+	return Catalog.Format(msgs.locale, "planDetailReportHighlights", nil)
+}
+
+// PlanDetailReportFiles says "改动文件"
+// in the language the app shows.
+func PlanDetailReportFiles() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportFiles() })
+}
+
+// PlanDetailReportFiles says "改动文件"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportFiles() string {
+	return Catalog.Format(msgs.locale, "planDetailReportFiles", nil)
+}
+
+// PlanDetailReportVerification says "验证结论"
+// in the language the app shows.
+func PlanDetailReportVerification() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportVerification() })
+}
+
+// PlanDetailReportVerification says "验证结论"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportVerification() string {
+	return Catalog.Format(msgs.locale, "planDetailReportVerification", nil)
+}
+
+// PlanDetailReportStepArchive says "步骤执行清单"
+// in the language the app shows.
+func PlanDetailReportStepArchive() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportStepArchive() })
+}
+
+// PlanDetailReportStepArchive says "步骤执行清单"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportStepArchive() string {
+	return Catalog.Format(msgs.locale, "planDetailReportStepArchive", nil)
+}
+
+// PlanDetailReportEmpty says "计划尚未完成，执行收口后将自动汇总完成报告"
+// in the language the app shows.
+func PlanDetailReportEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailReportEmpty() })
+}
+
+// PlanDetailReportEmpty says "计划尚未完成，执行收口后将自动汇总完成报告"
+// in the language of msgs.
+func (msgs Messages) PlanDetailReportEmpty() string {
+	return Catalog.Format(msgs.locale, "planDetailReportEmpty", nil)
+}
+
+// PlanDetailOverviewProgress says "已完成 {done} / {total} 步"
+// in the language the app shows.
+//
+// Overview progress counter showing settled steps out of total.
+func PlanDetailOverviewProgress(done int, total int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanDetailOverviewProgress(done, total) })
+}
+
+// PlanDetailOverviewProgress says "已完成 {done} / {total} 步"
+// in the language of msgs.
+//
+// Overview progress counter showing settled steps out of total.
+func (msgs Messages) PlanDetailOverviewProgress(done int, total int) string {
+	return Catalog.Format(msgs.locale, "planDetailOverviewProgress", map[string]any{"done": done, "total": total})
+}
+
+// PlanNodeSuggestedBadge says "AI 建议"
+// in the language the app shows.
+func PlanNodeSuggestedBadge() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeSuggestedBadge() })
+}
+
+// PlanNodeSuggestedBadge says "AI 建议"
+// in the language of msgs.
+func (msgs Messages) PlanNodeSuggestedBadge() string {
+	return Catalog.Format(msgs.locale, "planNodeSuggestedBadge", nil)
+}
+
+// PlanNodeEditedBadge says "已编辑"
+// in the language the app shows.
+func PlanNodeEditedBadge() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeEditedBadge() })
+}
+
+// PlanNodeEditedBadge says "已编辑"
+// in the language of msgs.
+func (msgs Messages) PlanNodeEditedBadge() string {
+	return Catalog.Format(msgs.locale, "planNodeEditedBadge", nil)
+}
+
+// PlanNodeAddedByAgentBadge says "AI 动态新增"
+// in the language the app shows.
+func PlanNodeAddedByAgentBadge() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeAddedByAgentBadge() })
+}
+
+// PlanNodeAddedByAgentBadge says "AI 动态新增"
+// in the language of msgs.
+func (msgs Messages) PlanNodeAddedByAgentBadge() string {
+	return Catalog.Format(msgs.locale, "planNodeAddedByAgentBadge", nil)
+}
+
+// PlanNodeTitleLabel says "节点标题"
+// in the language the app shows.
+func PlanNodeTitleLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTitleLabel() })
+}
+
+// PlanNodeTitleLabel says "节点标题"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTitleLabel() string {
+	return Catalog.Format(msgs.locale, "planNodeTitleLabel", nil)
+}
+
+// PlanNodeTitlePlaceholder says "输入这一步的目标标题…"
+// in the language the app shows.
+func PlanNodeTitlePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTitlePlaceholder() })
+}
+
+// PlanNodeTitlePlaceholder says "输入这一步的目标标题…"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTitlePlaceholder() string {
+	return Catalog.Format(msgs.locale, "planNodeTitlePlaceholder", nil)
+}
+
+// PlanNodeDesignHeading says "详细设计说明"
+// in the language the app shows.
+func PlanNodeDesignHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeDesignHeading() })
+}
+
+// PlanNodeDesignHeading says "详细设计说明"
+// in the language of msgs.
+func (msgs Messages) PlanNodeDesignHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeDesignHeading", nil)
+}
+
+// PlanNodeDesignPlaceholder says "补充实现思路、关键约束、边界条件或验收标准（支持 Markdown）…"
+// in the language the app shows.
+func PlanNodeDesignPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeDesignPlaceholder() })
+}
+
+// PlanNodeDesignPlaceholder says "补充实现思路、关键约束、边界条件或验收标准（支持 Markdown）…"
+// in the language of msgs.
+func (msgs Messages) PlanNodeDesignPlaceholder() string {
+	return Catalog.Format(msgs.locale, "planNodeDesignPlaceholder", nil)
+}
+
+// PlanNodeDesignEmpty says "暂无详细说明，可直接补充或点击继续规划完善细节"
+// in the language the app shows.
+func PlanNodeDesignEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeDesignEmpty() })
+}
+
+// PlanNodeDesignEmpty says "暂无详细说明，可直接补充或点击继续规划完善细节"
+// in the language of msgs.
+func (msgs Messages) PlanNodeDesignEmpty() string {
+	return Catalog.Format(msgs.locale, "planNodeDesignEmpty", nil)
+}
+
+// PlanNodeModeEdit says "编辑"
+// in the language the app shows.
+func PlanNodeModeEdit() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeModeEdit() })
+}
+
+// PlanNodeModeEdit says "编辑"
+// in the language of msgs.
+func (msgs Messages) PlanNodeModeEdit() string {
+	return Catalog.Format(msgs.locale, "planNodeModeEdit", nil)
+}
+
+// PlanNodeModePreview says "预览"
+// in the language the app shows.
+func PlanNodeModePreview() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeModePreview() })
+}
+
+// PlanNodeModePreview says "预览"
+// in the language of msgs.
+func (msgs Messages) PlanNodeModePreview() string {
+	return Catalog.Format(msgs.locale, "planNodeModePreview", nil)
+}
+
+// PlanNodeFilesHeading says "目标文件"
+// in the language the app shows.
+func PlanNodeFilesHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeFilesHeading() })
+}
+
+// PlanNodeFilesHeading says "目标文件"
+// in the language of msgs.
+func (msgs Messages) PlanNodeFilesHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeFilesHeading", nil)
+}
+
+// PlanNodeFilesEmpty says "暂未指定目标文件"
+// in the language the app shows.
+func PlanNodeFilesEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeFilesEmpty() })
+}
+
+// PlanNodeFilesEmpty says "暂未指定目标文件"
+// in the language of msgs.
+func (msgs Messages) PlanNodeFilesEmpty() string {
+	return Catalog.Format(msgs.locale, "planNodeFilesEmpty", nil)
+}
+
+// PlanNodeAddFilePlaceholder says "添加文件路径，如 internal/app/panel/plan/entry.go"
+// in the language the app shows.
+func PlanNodeAddFilePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeAddFilePlaceholder() })
+}
+
+// PlanNodeAddFilePlaceholder says "添加文件路径，如 internal/app/panel/plan/entry.go"
+// in the language of msgs.
+func (msgs Messages) PlanNodeAddFilePlaceholder() string {
+	return Catalog.Format(msgs.locale, "planNodeAddFilePlaceholder", nil)
+}
+
+// PlanNodeAddFileButton says "添加"
+// in the language the app shows.
+func PlanNodeAddFileButton() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeAddFileButton() })
+}
+
+// PlanNodeAddFileButton says "添加"
+// in the language of msgs.
+func (msgs Messages) PlanNodeAddFileButton() string {
+	return Catalog.Format(msgs.locale, "planNodeAddFileButton", nil)
+}
+
+// PlanNodeRemoveFileTip says "移除文件路径"
+// in the language the app shows.
+func PlanNodeRemoveFileTip() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeRemoveFileTip() })
+}
+
+// PlanNodeRemoveFileTip says "移除文件路径"
+// in the language of msgs.
+func (msgs Messages) PlanNodeRemoveFileTip() string {
+	return Catalog.Format(msgs.locale, "planNodeRemoveFileTip", nil)
+}
+
+// PlanNodeOpenFileTip says "打开文件"
+// in the language the app shows.
+func PlanNodeOpenFileTip() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeOpenFileTip() })
+}
+
+// PlanNodeOpenFileTip says "打开文件"
+// in the language of msgs.
+func (msgs Messages) PlanNodeOpenFileTip() string {
+	return Catalog.Format(msgs.locale, "planNodeOpenFileTip", nil)
+}
+
+// PlanNodeCommentsHeading says "节点批注与约束"
+// in the language the app shows.
+func PlanNodeCommentsHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeCommentsHeading() })
+}
+
+// PlanNodeCommentsHeading says "节点批注与约束"
+// in the language of msgs.
+func (msgs Messages) PlanNodeCommentsHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeCommentsHeading", nil)
+}
+
+// PlanNodeCommentsEmpty says "暂无节点批注；添加的要求会在继续规划与批准执行时回传 AI"
+// in the language the app shows.
+func PlanNodeCommentsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeCommentsEmpty() })
+}
+
+// PlanNodeCommentsEmpty says "暂无节点批注；添加的要求会在继续规划与批准执行时回传 AI"
+// in the language of msgs.
+func (msgs Messages) PlanNodeCommentsEmpty() string {
+	return Catalog.Format(msgs.locale, "planNodeCommentsEmpty", nil)
+}
+
+// PlanNodeAddCommentPlaceholder says "添加节点级要求、约束或审阅批注…"
+// in the language the app shows.
+func PlanNodeAddCommentPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeAddCommentPlaceholder() })
+}
+
+// PlanNodeAddCommentPlaceholder says "添加节点级要求、约束或审阅批注…"
+// in the language of msgs.
+func (msgs Messages) PlanNodeAddCommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "planNodeAddCommentPlaceholder", nil)
+}
+
+// PlanNodeAddCommentButton says "添加批注"
+// in the language the app shows.
+func PlanNodeAddCommentButton() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeAddCommentButton() })
+}
+
+// PlanNodeAddCommentButton says "添加批注"
+// in the language of msgs.
+func (msgs Messages) PlanNodeAddCommentButton() string {
+	return Catalog.Format(msgs.locale, "planNodeAddCommentButton", nil)
+}
+
+// PlanNodeRemoveCommentTip says "删除批注"
+// in the language the app shows.
+func PlanNodeRemoveCommentTip() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeRemoveCommentTip() })
+}
+
+// PlanNodeRemoveCommentTip says "删除批注"
+// in the language of msgs.
+func (msgs Messages) PlanNodeRemoveCommentTip() string {
+	return Catalog.Format(msgs.locale, "planNodeRemoveCommentTip", nil)
+}
+
+// PlanNodeReviewingLockHint says "AI 正在根据你的修订复核计划，稍候即可继续编辑"
+// in the language the app shows.
+func PlanNodeReviewingLockHint() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeReviewingLockHint() })
+}
+
+// PlanNodeReviewingLockHint says "AI 正在根据你的修订复核计划，稍候即可继续编辑"
+// in the language of msgs.
+func (msgs Messages) PlanNodeReviewingLockHint() string {
+	return Catalog.Format(msgs.locale, "planNodeReviewingLockHint", nil)
+}
+
+// PlanNodeStatePending says "待执行"
+// in the language the app shows.
+func PlanNodeStatePending() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeStatePending() })
+}
+
+// PlanNodeStatePending says "待执行"
+// in the language of msgs.
+func (msgs Messages) PlanNodeStatePending() string {
+	return Catalog.Format(msgs.locale, "planNodeStatePending", nil)
+}
+
+// PlanNodeStateRunning says "执行中"
+// in the language the app shows.
+func PlanNodeStateRunning() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeStateRunning() })
+}
+
+// PlanNodeStateRunning says "执行中"
+// in the language of msgs.
+func (msgs Messages) PlanNodeStateRunning() string {
+	return Catalog.Format(msgs.locale, "planNodeStateRunning", nil)
+}
+
+// PlanNodeStatePaused says "已暂停"
+// in the language the app shows.
+func PlanNodeStatePaused() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeStatePaused() })
+}
+
+// PlanNodeStatePaused says "已暂停"
+// in the language of msgs.
+func (msgs Messages) PlanNodeStatePaused() string {
+	return Catalog.Format(msgs.locale, "planNodeStatePaused", nil)
+}
+
+// PlanNodeStateDone says "已完成"
+// in the language the app shows.
+func PlanNodeStateDone() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeStateDone() })
+}
+
+// PlanNodeStateDone says "已完成"
+// in the language of msgs.
+func (msgs Messages) PlanNodeStateDone() string {
+	return Catalog.Format(msgs.locale, "planNodeStateDone", nil)
+}
+
+// PlanNodeStateFailed says "执行失败"
+// in the language the app shows.
+func PlanNodeStateFailed() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeStateFailed() })
+}
+
+// PlanNodeStateFailed says "执行失败"
+// in the language of msgs.
+func (msgs Messages) PlanNodeStateFailed() string {
+	return Catalog.Format(msgs.locale, "planNodeStateFailed", nil)
+}
+
+// PlanNodeStateSkipped says "已跳过"
+// in the language the app shows.
+func PlanNodeStateSkipped() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeStateSkipped() })
+}
+
+// PlanNodeStateSkipped says "已跳过"
+// in the language of msgs.
+func (msgs Messages) PlanNodeStateSkipped() string {
+	return Catalog.Format(msgs.locale, "planNodeStateSkipped", nil)
+}
+
+// PlanNodeErrorHeading says "失败原因"
+// in the language the app shows.
+func PlanNodeErrorHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeErrorHeading() })
+}
+
+// PlanNodeErrorHeading says "失败原因"
+// in the language of msgs.
+func (msgs Messages) PlanNodeErrorHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeErrorHeading", nil)
+}
+
+// PlanNodeRetryButton says "重试此步"
+// in the language the app shows.
+func PlanNodeRetryButton() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeRetryButton() })
+}
+
+// PlanNodeRetryButton says "重试此步"
+// in the language of msgs.
+func (msgs Messages) PlanNodeRetryButton() string {
+	return Catalog.Format(msgs.locale, "planNodeRetryButton", nil)
+}
+
+// PlanNodeSkipButton says "跳过此步"
+// in the language the app shows.
+func PlanNodeSkipButton() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeSkipButton() })
+}
+
+// PlanNodeSkipButton says "跳过此步"
+// in the language of msgs.
+func (msgs Messages) PlanNodeSkipButton() string {
+	return Catalog.Format(msgs.locale, "planNodeSkipButton", nil)
+}
+
+// PlanNodeDesignSummaryToggle says "原始设计说明"
+// in the language the app shows.
+func PlanNodeDesignSummaryToggle() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeDesignSummaryToggle() })
+}
+
+// PlanNodeDesignSummaryToggle says "原始设计说明"
+// in the language of msgs.
+func (msgs Messages) PlanNodeDesignSummaryToggle() string {
+	return Catalog.Format(msgs.locale, "planNodeDesignSummaryToggle", nil)
+}
+
+// PlanNodeTimelineHeading says "工具调用时间线"
+// in the language the app shows.
+func PlanNodeTimelineHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTimelineHeading() })
+}
+
+// PlanNodeTimelineHeading says "工具调用时间线"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTimelineHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeTimelineHeading", nil)
+}
+
+// PlanNodeTimelineEmpty says "此节点暂无工具调用记录"
+// in the language the app shows.
+func PlanNodeTimelineEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTimelineEmpty() })
+}
+
+// PlanNodeTimelineEmpty says "此节点暂无工具调用记录"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTimelineEmpty() string {
+	return Catalog.Format(msgs.locale, "planNodeTimelineEmpty", nil)
+}
+
+// PlanNodeTraceInput says "入参"
+// in the language the app shows.
+func PlanNodeTraceInput() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTraceInput() })
+}
+
+// PlanNodeTraceInput says "入参"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTraceInput() string {
+	return Catalog.Format(msgs.locale, "planNodeTraceInput", nil)
+}
+
+// PlanNodeTraceOutput says "输出"
+// in the language the app shows.
+func PlanNodeTraceOutput() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTraceOutput() })
+}
+
+// PlanNodeTraceOutput says "输出"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTraceOutput() string {
+	return Catalog.Format(msgs.locale, "planNodeTraceOutput", nil)
+}
+
+// PlanNodeTraceError says "报错"
+// in the language the app shows.
+func PlanNodeTraceError() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTraceError() })
+}
+
+// PlanNodeTraceError says "报错"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTraceError() string {
+	return Catalog.Format(msgs.locale, "planNodeTraceError", nil)
+}
+
+// PlanNodeTraceDetail says "活动详情"
+// in the language the app shows.
+func PlanNodeTraceDetail() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeTraceDetail() })
+}
+
+// PlanNodeTraceDetail says "活动详情"
+// in the language of msgs.
+func (msgs Messages) PlanNodeTraceDetail() string {
+	return Catalog.Format(msgs.locale, "planNodeTraceDetail", nil)
+}
+
+// PlanNodeChangedFilesHeading says "涉及文件"
+// in the language the app shows.
+func PlanNodeChangedFilesHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeChangedFilesHeading() })
+}
+
+// PlanNodeChangedFilesHeading says "涉及文件"
+// in the language of msgs.
+func (msgs Messages) PlanNodeChangedFilesHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeChangedFilesHeading", nil)
+}
+
+// PlanNodeSubagentsHeading says "关联子智能体"
+// in the language the app shows.
+func PlanNodeSubagentsHeading() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeSubagentsHeading() })
+}
+
+// PlanNodeSubagentsHeading says "关联子智能体"
+// in the language of msgs.
+func (msgs Messages) PlanNodeSubagentsHeading() string {
+	return Catalog.Format(msgs.locale, "planNodeSubagentsHeading", nil)
+}
+
+// PlanNodeOpenSubagent says "查看会话"
+// in the language the app shows.
+func PlanNodeOpenSubagent() string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeOpenSubagent() })
+}
+
+// PlanNodeOpenSubagent says "查看会话"
+// in the language of msgs.
+func (msgs Messages) PlanNodeOpenSubagent() string {
+	return Catalog.Format(msgs.locale, "planNodeOpenSubagent", nil)
+}
+
+// PlanNodeSubstepsCount says "{count} 项操作"
+// in the language the app shows.
+//
+// Count of tool actions in a plan step.
+func PlanNodeSubstepsCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).PlanNodeSubstepsCount(count) })
+}
+
+// PlanNodeSubstepsCount says "{count} 项操作"
+// in the language of msgs.
+//
+// Count of tool actions in a plan step.
+func (msgs Messages) PlanNodeSubstepsCount(count int) string {
+	return Catalog.Format(msgs.locale, "planNodeSubstepsCount", map[string]any{"count": count})
+}
