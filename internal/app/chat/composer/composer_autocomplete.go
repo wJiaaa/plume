@@ -120,13 +120,50 @@ func applyCompletionInsert(text string, startRune, endRune int, baseInsert strin
 	return replaceRuneRange(text, startRune, endRune, rep)
 }
 
+func resetAcFileCache(ac *state.ComposerAutocompleteState) {
+	ac.FileCacheKey = ""
+	ac.FileCacheAt = time.Time{}
+	ac.FileCacheLoading = false
+	ac.Files = nil
+	ac.CachedItemsValid = false
+}
+
+func resetAcExtCache(ac *state.ComposerAutocompleteState) {
+	ac.ExtCacheKey = ""
+	ac.ExtCacheAt = time.Time{}
+	ac.ExtCacheLoading = false
+	ac.Commands = nil
+	ac.Skills = nil
+	ac.CachedItemsValid = false
+}
+
+func newSkillAcItem(idPrefix string, sk state.LocalSkill, m locales.Messages) state.AcItem {
+	sourceLabel := acSourceLabel(m, sk.SourceKind)
+	desc := sk.Description
+	if desc == "" {
+		desc = m.AcSkillDesc(sourceLabel)
+	}
+	return state.AcItem{
+		Id:        idPrefix + sk.Name,
+		GroupKey:  "skills",
+		Group:     m.AcGroupSkills(),
+		Kind:      state.AcKindSkill,
+		Title:     "$" + sk.Name,
+		Subtitle:  desc,
+		Badge:     sourceLabel,
+		Insert:    "$" + sk.Name,
+		SkillPath: sk.Path,
+		Icon:      icons.Sparkles,
+	}
+}
+
 func (a *view) invalidateAutocompleteCaches() {
 	resetAc := func(ac *state.ComposerAutocompleteState) {
 		if ac == nil {
 			return
 		}
-		ac.FileCacheKey, ac.FileCacheAt, ac.FileCacheLoading, ac.Files = "", time.Time{}, false, nil
-		ac.ExtCacheKey, ac.ExtCacheAt, ac.ExtCacheLoading, ac.Commands, ac.Skills, ac.CachedItemsValid = "", time.Time{}, false, nil, nil, false
+		resetAcFileCache(ac)
+		resetAcExtCache(ac)
 		ac.FileCacheGen++
 		ac.ExtCacheGen++
 	}
@@ -183,7 +220,16 @@ func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, que
 		if ic == nil {
 			ic = icons.Sparkles
 		}
-		out = append(out, state.AcItem{Id: "mention-" + item.ID, GroupKey: "plugin-mention-" + group, Group: group, Kind: state.AcKindSkill, Title: item.Title, Subtitle: item.Subtitle, Insert: item.InsertText, Icon: ic})
+		out = append(out, state.AcItem{
+			Id:       "mention-" + item.ID,
+			GroupKey: "plugin-mention-" + group,
+			Group:    group,
+			Kind:     state.AcKindSkill,
+			Title:    item.Title,
+			Subtitle: item.Subtitle,
+			Insert:   item.InsertText,
+			Icon:     ic,
+		})
 	}
 	return out
 }
@@ -301,23 +347,7 @@ func (a *view) appendAtSkillAcItems(ac *state.ComposerAutocompleteState, out []s
 				}
 			}
 		}
-		sourceLabel := acSourceLabel(m, sk.SourceKind)
-		desc := sk.Description
-		if desc == "" {
-			desc = m.AcSkillDesc(sourceLabel)
-		}
-		out = append(out, state.AcItem{
-			Id:        "at-skill-" + sk.Name,
-			GroupKey:  "skills",
-			Group:     m.AcGroupSkills(),
-			Kind:      state.AcKindSkill,
-			Title:     "$" + sk.Name,
-			Subtitle:  desc,
-			Badge:     sourceLabel,
-			Insert:    "$" + sk.Name,
-			SkillPath: sk.Path,
-			Icon:      icons.Sparkles,
-		})
+		out = append(out, newSkillAcItem("at-skill-", sk, m))
 		added++
 		if added >= 6 {
 			break

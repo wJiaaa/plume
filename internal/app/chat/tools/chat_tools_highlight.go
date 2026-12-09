@@ -161,7 +161,10 @@ func renderBrandBadgeClusterReactive(badges []*icons.BrandBadge, chipBg func() s
 		for idx, b := range badges {
 			attrs := []s.Attr{
 				s.Width(17), s.Height(17), s.Radius(8.5), s.BorderWidth(1.2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-				s.Dynamic(func() s.Attr { bg := chipBg(); return s.Of(s.Background(bg), s.BorderColor(bg)) }),
+				s.Dynamic(func() s.Attr {
+					bg := chipBg()
+					return s.Of(s.Background(bg), s.BorderColor(bg))
+				}),
 			}
 			if idx > 0 {
 				attrs = append(attrs, s.Margin(0, 0, 0, -4))
@@ -197,9 +200,16 @@ func codeviewLabelsForLocale(loc string) codeview.Labels {
 		LinesFmt: "%d 行", ItemsFmt: "%d 项", TruncatedNotice: m.ToolOutputTruncatedNotice(),
 	}
 	if strings.HasPrefix(strings.ToLower(loc), "en") {
-		lb.Result, lb.Error, lb.Directory, lb.Matches, lb.Output = "Result", "Error", "Directory", "Matches", "Output"
-		lb.ExpandAllFmt, lb.ExpandAllItemsFmt, lb.Collapse = "Show all (%d lines)", "Show all (%d items)", "Collapse"
-		lb.LinesFmt, lb.ItemsFmt = "%d lines", "%d items"
+		lb.Result = "Result"
+		lb.Error = "Error"
+		lb.Directory = "Directory"
+		lb.Matches = "Matches"
+		lb.Output = "Output"
+		lb.ExpandAllFmt = "Show all (%d lines)"
+		lb.ExpandAllItemsFmt = "Show all (%d items)"
+		lb.Collapse = "Collapse"
+		lb.LinesFmt = "%d lines"
+		lb.ItemsFmt = "%d items"
 	}
 	return lb
 }
@@ -354,9 +364,16 @@ func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThi
 			return
 		}
 		elapsedSig.Set(max(time.Duration(0), c.Now().Sub(startAt)))
-		cancel = c.After(250*time.Millisecond, func() { cancel = nil; arm(startAt) })
+		cancel = c.After(250*time.Millisecond, func() {
+			cancel = nil
+			arm(startAt)
+		})
 	}
-	ui.Watch(func() time.Time { _ = a.Signals.Watch(kit.DomainChat); return liveThink.ThinkingStartedAt }, func(startAt, _ time.Time) { arm(startAt) })
+	readThinkStart := func() time.Time {
+		_ = a.Signals.Watch(kit.DomainChat)
+		return liveThink.ThinkingStartedAt
+	}
+	ui.Watch(readThinkStart, func(startAt, _ time.Time) { arm(startAt) })
 	wordMemo, faintCol := ui.NewMemo(func() string { return kit.LiveThinkingWord(elapsedSig.Get()) }), palFaint(pal)
 	ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(func() s.Color { return faintCol().Alpha(0.45) }), s.NoShrink(true))
 	anim.PlumeRollText(paneScopedKey(cp, "grp-think-"+groupKey), wordMemo, wordMemo, 12.5, faintCol, palInk(pal), true, reduced)

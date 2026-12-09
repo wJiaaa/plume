@@ -100,7 +100,11 @@ func BuildToolGroup(a *state.App, h *Host, sv *state.SessionView, groupKey strin
 // BuildToolGroupFor 为指定 ChatPane 与会话视图渲染工具调用聚合分组。
 func BuildToolGroupFor(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool) {
 	if len(members) > 0 {
-		(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, func() []state.ToolGroupMember { return members }, func() bool { return tailLive })
+		(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(
+			sv, cp, groupKey,
+			func() []state.ToolGroupMember { return members },
+			func() bool { return tailLive },
+		)
 	}
 }
 
@@ -110,7 +114,15 @@ func BuildToolGroupLive(a *state.App, h *Host, sv *state.SessionView, groupKey s
 }
 
 // BuildToolGroupForLive 为指定 ChatPane 挂载 Retained 响应式工具聚合分组视图。
-func BuildToolGroupForLive(a *state.App, h *Host, sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool) {
+func BuildToolGroupForLive(
+	a *state.App,
+	h *Host,
+	sv *state.SessionView,
+	cp *state.ChatPane,
+	groupKey string,
+	readMembers func() []state.ToolGroupMember,
+	readTailLive func() bool,
+) {
 	(&view{App: a, host: h.orEmpty()}).buildToolGroupReactive(sv, cp, groupKey, readMembers, readTailLive)
 }
 func CancelApproval(a *state.App, id string) { (&view{App: a}).cancelApproval(id) }
@@ -296,7 +308,13 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 	case "plan_approval":
 		req.Payload, _ = json.Marshal(pa.PlanPayload)
 	default:
-		obj := map[string]any{"reason": pa.Req.Reason, "detail": pa.Req.Detail, "diffPath": pa.Req.DiffPath, "subject": pa.Req.Subject, "allowAlways": pa.Req.AllowAlways && !a.IsStewardActiveNow()}
+		obj := map[string]any{
+			"reason":      pa.Req.Reason,
+			"detail":      pa.Req.Detail,
+			"diffPath":    pa.Req.DiffPath,
+			"subject":     pa.Req.Subject,
+			"allowAlways": pa.Req.AllowAlways && !a.IsStewardActiveNow(),
+		}
 		if len(pa.Req.ToolInput) > 0 && json.Valid(pa.Req.ToolInput) {
 			obj["toolInput"] = pa.Req.ToolInput
 		}
@@ -305,7 +323,10 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 	if readExtra != nil {
 		req.ExtraCount = ui.Untrack(readExtra)
 	}
-	req.ExtraCountReader, req.ExpiresAt, req.BuildFallback, req.HostManagedMotion = readExtra, pa.ExpiresAt, func() {}, hostManagedMotion
+	req.ExtraCountReader = readExtra
+	req.ExpiresAt = pa.ExpiresAt
+	req.BuildFallback = func() {}
+	req.HostManagedMotion = hostManagedMotion
 	req.Popout, req.WindowID, req.NewWebView = state.ResolveSessionWebViewTarget(a.App, cp)
 	rc := a.RT.Plugins.FindRequestCardContributor(req)
 	if rc == nil {

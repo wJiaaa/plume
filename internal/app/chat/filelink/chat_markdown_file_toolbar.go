@@ -67,7 +67,11 @@ func MarkdownFileActionBar(link ui.Element, actions []markdown.FileLinkAction, s
 func (b *fileActionBar) isReduced() bool { return b.reduced || b.pal.Peek().Reduced }
 
 func (b *fileActionBar) placement() markdown.FileActionPlacement {
-	below, wrapped, rowTop, rowBot, anchorX := b.below, b.wrapped, b.rowTop, b.rowBot, b.anchorX
+	below := b.below
+	wrapped := b.wrapped
+	rowTop := b.rowTop
+	rowBot := b.rowBot
+	anchorX := b.anchorX
 	if !b.showing {
 		// RichText 键盘聚焦时 tips.update() 先于 cards.moved() 触发，此处纯计算即将展开的操作条位置供路径提示避让。
 		below, wrapped, rowTop, rowBot, _, anchorX, _ = b.calcGeom(b.hasPtr, b.ptrX, b.ptrY)
@@ -131,7 +135,12 @@ func (b *fileActionBar) calcGeom(usePtr bool, x, y float32) (below, wrapped bool
 
 func (b *fileActionBar) computeGeom(usePtr bool, x, y float32) {
 	below, wrapped, rowTop, rowBot, offset, anchorX, top := b.calcGeom(usePtr, x, y)
-	b.below, b.wrapped, b.rowTop, b.rowBot, b.offset, b.anchorX = below, wrapped, rowTop, rowBot, offset, anchorX
+	b.below = below
+	b.wrapped = wrapped
+	b.rowTop = rowTop
+	b.rowBot = rowBot
+	b.offset = offset
+	b.anchorX = anchorX
 	b.geomSig.Set(fileActionGeom{left: b.link.Bounds().X + offset, top: top})
 }
 
@@ -269,7 +278,10 @@ func (b *fileActionBar) onProbeHit(lx, ly float32) {
 
 func (b *fileActionBar) bind() {
 	_ = ui.Untrack(b.c.KeysDown)
-	ui.OnCleanup(func() { b.disposed = true; b.stopTimers(true, true, true) })
+	ui.OnCleanup(func() {
+		b.disposed = true
+		b.stopTimers(true, true, true)
+	})
 
 	ui.PreviewCardBase(b.link, func(panel ui.Element) {
 		panel.Style(s.Width(0), s.Height(0)).PassThrough(true)
@@ -391,7 +403,14 @@ func attachBelowTooltip(anchor ui.Element, label string) {
 		tip.Style(s.Width(0), s.Height(0)).AccessHidden(true)
 		ui.Box()
 		ui.AttachTo(anchor, ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 6, EdgeMargin: 6}, func(below ui.Element) {
-			below.Role(ui.RoleTooltip).IgnoreInput(true).Style(s.MaxWidth(320), s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(12), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)})).Children(func() { ui.Text(label) })
+			below.Role(ui.RoleTooltip).IgnoreInput(true).Style(
+				s.MaxWidth(320), s.Padding(5, 8), s.Radius(5),
+				s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText),
+				s.FontSize(12),
+				s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}),
+			).Children(func() {
+				ui.Text(label)
+			})
 		})
 	})
 }

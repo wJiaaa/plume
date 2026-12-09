@@ -195,7 +195,12 @@ func SummarizeToolInput(name string, raw json.RawMessage) string {
 	case "recall":
 		return ExtractToolJSONString(raw, "query")
 	case "skill":
-		return strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "name"), ExtractToolJSONString(raw, "skill"), ExtractToolJSONString(raw, "skill_name"), ExtractToolJSONString(raw, "skillName")))
+		return strings.TrimSpace(cmp.Or(
+			ExtractToolJSONString(raw, "name"),
+			ExtractToolJSONString(raw, "skill"),
+			ExtractToolJSONString(raw, "skill_name"),
+			ExtractToolJSONString(raw, "skillName"),
+		))
 	case "bash":
 		cmd := strings.TrimSpace(ExtractToolJSONString(raw, "command"))
 		if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {

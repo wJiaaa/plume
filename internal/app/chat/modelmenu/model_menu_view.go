@@ -127,10 +127,14 @@ func (a *view) buildModelMenuOpen() {
 	})
 
 	ui.DynamicOn(modeMemo.Get, func(mode modelMenuOpenMode) {
-		a.buildModelMenuCard(pal, readRed, readMsgs, mode, targetPane, scroll, querySig, pickSig, activeSig, keyedSig, collapseRev, pointerGate, func() (modelMenuScope, *state.ModelMenuCache, []string) {
-			b := bundleMemo.Get()
-			return b.scope, b.cache, b.starred
-		})
+		a.buildModelMenuCard(
+			pal, readRed, readMsgs, mode, targetPane, scroll,
+			querySig, pickSig, activeSig, keyedSig, collapseRev, pointerGate,
+			func() (modelMenuScope, *state.ModelMenuCache, []string) {
+				b := bundleMemo.Get()
+				return b.scope, b.cache, b.starred
+			},
+		)
 	})
 }
 

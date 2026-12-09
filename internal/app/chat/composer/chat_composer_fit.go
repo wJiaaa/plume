@@ -122,7 +122,16 @@ func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, p
 	if a.host.EffectivePermissionLabelFor != nil {
 		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd())
 	}
-	metrics := ComposerFitMetrics{PermFullW: 48 + measureW(permLabel), PermIconW: ComposerBarButtonSize, ExternalLeftW: extLeftW, HasMeter: hasCtx, HasModel: hasModel, ModelChromeW: ComposerModelChromeWidth, ModelCompactChromeW: ComposerModelCompactChromeWidth, ThinkingIconW: ComposerBarButtonSize}
+	metrics := ComposerFitMetrics{
+		PermFullW:           48 + measureW(permLabel),
+		PermIconW:           ComposerBarButtonSize,
+		ExternalLeftW:       extLeftW,
+		HasMeter:            hasCtx,
+		HasModel:            hasModel,
+		ModelChromeW:        ComposerModelChromeWidth,
+		ModelCompactChromeW: ComposerModelCompactChromeWidth,
+		ThinkingIconW:       ComposerBarButtonSize,
+	}
 	if hasModel {
 		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, a.host.ModelMenu, pc.cp)
 		metrics.ModelNameW = measureW(modelLabel)
@@ -151,10 +160,21 @@ func centerScalePose(sc *ui.Animated) s.Attr {
 	})
 }
 
-func (a *view) buildComposerAttachBtn(pal ui.Reader[theme.Palette], pc paneComposer, readMsgs func() locales.Messages, disabled bool, readRed func() bool, microSpring ui.Animation) {
+type composerBarCtx struct {
+	pal         ui.Reader[theme.Palette]
+	pc          paneComposer
+	readMsgs    func() locales.Messages
+	readRed     func() bool
+	microSpring ui.Animation
+	steer       bool
+	disabled    bool
+}
+
+func (a *view) buildComposerAttachBtn(bc composerBarCtx) {
+	pal, pc, readMsgs := bc.pal, bc.pc, bc.readMsgs
 	attHovered, attPressed := ui.NewSignal(false), ui.NewSignal(false)
 	attAttrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center)}
-	if disabled {
+	if bc.disabled {
 		attAttrs = append(attAttrs, s.Opacity(0.45))
 	} else {
 		attScale := anim.AnimateToOrJump(func() float32 {
@@ -165,7 +185,7 @@ func (a *view) buildComposerAttachBtn(pal ui.Reader[theme.Palette], pc paneCompo
 				return 1.04
 			}
 			return 1
-		}, microSpring, readRed)
+		}, bc.microSpring, bc.readRed)
 		attAttrs = append(attAttrs, centerScalePose(attScale), s.Cursor(s.CursorPointer), theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			if attPressed.Get() {
 				return s.Background(cur.Elevated)
@@ -177,14 +197,19 @@ func (a *view) buildComposerAttachBtn(pal ui.Reader[theme.Palette], pc paneCompo
 		}))
 	}
 	btn := ui.ButtonBase().Key(pc.scoped("composer-attach")).Style(attAttrs...).
-		Label(func() string { return readMsgs().AppAttachDialogTitle() }).Tooltip(func() string { return readMsgs().ChatAttachTooltip() }).Disabled(disabled)
-	if !disabled {
+		Label(func() string { return readMsgs().AppAttachDialogTitle() }).
+		Tooltip(func() string { return readMsgs().ChatAttachTooltip() }).
+		Disabled(bc.disabled)
+	if !bc.disabled {
 		btn.OnHover(attHovered.Set).OnClick(func() { a.openAttachmentsDialogFor(pc) })
 		bindPressState(btn, nil, attPressed)
 	}
 	btn.Children(func() {
 		ui.Box().Style(s.TextColor(palIcon(pal)), s.NoShrink(true)).Children(func() {
-			kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, s.Color{}, func() bool { return !disabled && attHovered.Get() })
+			kit.AnimatedIcon(
+				pc.scoped("composer-attach-plus"), icons.Plus, 15, s.Color{},
+				func() bool { return !bc.disabled && attHovered.Get() },
+			)
 		})
 	})
 }
@@ -194,7 +219,16 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	c, pal := ui.Current(), theme.Reader()
 	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
 	steer, disabled := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled
-	microSpring, extItemsW := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}, ui.NewSignal(float32(0))
+	barCtx := composerBarCtx{
+		pal:         pal,
+		pc:          pc,
+		readMsgs:    readMsgs,
+		readRed:     readRed,
+		microSpring: ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}},
+		steer:       steer,
+		disabled:    disabled,
+	}
+	extItemsW := ui.NewSignal(float32(0))
 	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
 		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
 		_, hasCtx := a.contextUsageForPane(pc)
@@ -214,7 +248,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	})
 	ui.Row().Key(pc.scoped("composer-bar")).Style(s.Width(s.Fill), s.Padding(2, 16, 10, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(composerBarGap)).Children(func() {
 		ui.Row().Key(pc.scoped("composer-bar-left")).Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
-			a.buildComposerAttachBtn(pal, pc, readMsgs, disabled, readRed, microSpring)
+			a.buildComposerAttachBtn(barCtx)
 			if !steer {
 				ui.Show(func() bool { return fitMemo.Get() < ComposerFitNoMeter }, func() {
 					a.buildExternalComposerItemsFor(pc, func(w float32) {
@@ -256,12 +290,15 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 				return ctxRingSnap{show: true, warn: info.Ratio >= 0.80, ratio: r, usedTok: info.UsedTokens, winTok: info.WindowTotal, pct: int(math.Round(float64(r) * 100))}
 			})
 			ui.Show(func() bool { return ctxRingMemo.Get().show }, func() { a.buildContextRingTriggerFor(pc, ctxRingMemo, pal, readMsgs) })
-			a.buildComposerSendBtn(pal, pc, readMsgs, steer, disabled, readRed, microSpring, runningFn, canSendFn, submit)
+			a.buildComposerSendBtn(barCtx, runningFn, canSendFn, submit)
 		})
 	})
 }
 
-func (a *view) buildComposerSendBtn(pal ui.Reader[theme.Palette], pc paneComposer, readMsgs func() locales.Messages, steer, disabled bool, readRed func() bool, microSpring ui.Animation, runningFn, canSendFn func() bool, submit func()) {
+func (a *view) buildComposerSendBtn(bc composerBarCtx, runningFn, canSendFn func() bool, submit func()) {
+	pal, pc, readMsgs := bc.pal, bc.pc, bc.readMsgs
+	steer, disabled := bc.steer, bc.disabled
+	readRed, microSpring := bc.readRed, bc.microSpring
 	actHovered, actPressed := ui.NewSignal(false), ui.NewSignal(false)
 	actMode := ui.NewMemo(func() uint8 {
 		if runningFn() && !steer {
@@ -394,5 +431,8 @@ func (a *view) applyComposerDockFlight(outer ui.Element, pc paneComposer, center
 		poseSig.Set(mkPose(y))
 		return true
 	})
-	ui.OnCleanup(func() { loop.Stop(); pc.draft.ComposerFlightActive = false })
+	ui.OnCleanup(func() {
+		loop.Stop()
+		pc.draft.ComposerFlightActive = false
+	})
 }

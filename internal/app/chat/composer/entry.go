@@ -73,9 +73,28 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	}
 	if a.IsLegacyPrimaryPane(cp) {
-		return paneComposer{app: a.App, cp: cp, isLegacy: true, draft: &a.Composer.ComposerDraftState, ac: &a.Composer.Ac, histCursor: &a.Composer.InputHistoryCursor, paneEl: &a.ChatPaneHandle, compEl: &a.Composer.ComposerHandle, inputEl: &a.Composer.InputHandle}
+		return paneComposer{
+			app:        a.App,
+			cp:         cp,
+			isLegacy:   true,
+			draft:      &a.Composer.ComposerDraftState,
+			ac:         &a.Composer.Ac,
+			histCursor: &a.Composer.InputHistoryCursor,
+			paneEl:     &a.ChatPaneHandle,
+			compEl:     &a.Composer.ComposerHandle,
+			inputEl:    &a.Composer.InputHandle,
+		}
 	}
-	return paneComposer{app: a.App, cp: cp, draft: &cp.Composer.ComposerDraftState, ac: &cp.Composer.Ac, histCursor: &cp.Composer.InputHistoryCursor, paneEl: &cp.PaneHandle, compEl: &cp.Composer.ComposerHandle, inputEl: &cp.Composer.InputHandle}
+	return paneComposer{
+		app:        a.App,
+		cp:         cp,
+		draft:      &cp.Composer.ComposerDraftState,
+		ac:         &cp.Composer.Ac,
+		histCursor: &cp.Composer.InputHistoryCursor,
+		paneEl:     &cp.PaneHandle,
+		compEl:     &cp.Composer.ComposerHandle,
+		inputEl:    &cp.Composer.InputHandle,
+	}
 }
 
 // syncDraftCrossWindow 根据窗格归属执行主窗与独立会话窗的双向草稿同步。
@@ -250,7 +269,11 @@ func ExecuteBuiltinManage(a *state.App, h *Host, rest string, setText func(strin
 }
 
 // ExpandComposerForSessionAsync 为指定会话异步（或无 I/O 时同步）现读展开斜杠命令与引用。
-func ExpandComposerForSessionAsync(a *state.App, sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
+func ExpandComposerForSessionAsync(
+	a *state.App,
+	sessionID, raw string,
+	onDone func(text string, deliver commands.Delivery, errMsg string),
+) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
 	return newView(a, nil).expandComposerForSessionAsync(sessionID, raw, onDone)
 }
 func ExpandComposerText(a *state.App, h *Host, raw string) (expanded string, handled bool) {
@@ -258,7 +281,18 @@ func ExpandComposerText(a *state.App, h *Host, raw string) (expanded string, han
 }
 
 // FinishAsyncComposerSend 在主窗口异步命令展开完成后精准解除发起端 Expanding 并校验完整草稿后发送。
-func FinishAsyncComposerSend(a *state.App, h *Host, originAc *state.ComposerAutocompleteState, extKey, targetID string, targetView *state.SessionView, initialInput string, atts []state.PendingAttachment, qs []state.DraftQuote, later bool, res ComposerExpandResult) {
+func FinishAsyncComposerSend(
+	a *state.App,
+	h *Host,
+	originAc *state.ComposerAutocompleteState,
+	extKey, targetID string,
+	targetView *state.SessionView,
+	initialInput string,
+	atts []state.PendingAttachment,
+	qs []state.DraftQuote,
+	later bool,
+	res ComposerExpandResult,
+) {
 	newView(a, h).finishAsyncComposerSend(originAc, extKey, targetID, targetView, initialInput, atts, qs, later, res)
 }
 

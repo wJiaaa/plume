@@ -22,7 +22,14 @@ import (
 )
 
 // plumeMarkdownTheme 对齐 Plume markdown.css 的回复正文排版，同时消费 Preferences.CodeStyle（含行内代码描边与代码字距）。
-func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, codeFontSize, codeLineHeight float32, lightThemeID, darkThemeID string, inline codetheme.InlineSpec, inlineCodeBorder bool) *markdown.Theme {
+func plumeMarkdownTheme(
+	p theme.Palette,
+	uiFont, codeFont string,
+	bodyFontSize, codeFontSize, codeLineHeight float32,
+	lightThemeID, darkThemeID string,
+	inline codetheme.InlineSpec,
+	inlineCodeBorder bool,
+) *markdown.Theme {
 	if bodyFontSize <= 0 {
 		bodyFontSize = 14
 	}
@@ -147,7 +154,13 @@ func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 		LetterSpacingEm: cs.LetterSpacingEm,
 	}
 	if a.Composer.MdTheme == nil || a.Composer.MdThemeKey != key {
-		a.Composer.MdTheme = plumeMarkdownTheme(p, key.UiFont, key.CodeFont, key.FontSize, key.CodeFontSize, key.CodeLineHeight, key.CodeLightTheme, key.CodeDarkTheme, key.InlineCode, cs.InlineCodeBorder)
+		a.Composer.MdTheme = plumeMarkdownTheme(
+			p,
+			key.UiFont, key.CodeFont,
+			key.FontSize, key.CodeFontSize, key.CodeLineHeight,
+			key.CodeLightTheme, key.CodeDarkTheme,
+			key.InlineCode, cs.InlineCodeBorder,
+		)
 		a.Composer.MdThemeKey = key
 		a.Composer.BubbleMDTheme = nil
 		a.Composer.ThinkingMDTheme = nil

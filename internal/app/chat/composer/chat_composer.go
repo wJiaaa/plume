@@ -126,14 +126,29 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	}))
 	a.applyComposerDockFlight(outer, pc, centered, isChild || isPopout)
 	currentView := func() *state.SessionView { return a.ViewForPane(pc.cp) }
-	hasModelFn := func() bool { a.watchDomains(kit.DomainComposer, kit.DomainSettings); return a.hasModelForPane(pc) }
-	runningFn := func() bool { a.watchDomains(kit.DomainChat); sv := currentView(); return sv != nil && sv.Cancel != nil }
+	hasModelFn := func() bool {
+		a.watchDomains(kit.DomainComposer, kit.DomainSettings)
+		return a.hasModelForPane(pc)
+	}
+	runningFn := func() bool {
+		a.watchDomains(kit.DomainChat)
+		sv := currentView()
+		return sv != nil && sv.Cancel != nil
+	}
 	canSendFn := func() bool {
 		a.watchDomains(kit.DomainChat, kit.DomainComposer)
-		sv, trimmed := currentView(), strings.TrimSpace(inputSig.Get())
+		sv := currentView()
+		trimmed := strings.TrimSpace(inputSig.Get())
+		if pc.cp.Child.ComposerDisabled || pc.draft.HasLoadingAttachments() {
+			return false
+		}
+		if kit.IsOfflineExecutableCommand(trimmed) {
+			return true
+		}
 		hasPayload := trimmed != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
 		popoutReady := !isPopout || (sv != nil && !sv.Disposed && !sv.Truncating)
-		return !pc.cp.Child.ComposerDisabled && !pc.draft.HasLoadingAttachments() && (kit.IsOfflineExecutableCommand(trimmed) || ((sv == nil || !sv.Loading) && popoutReady && hasModelFn() && a.RT != nil && a.RT.Agent != nil && hasPayload))
+		viewReady := sv == nil || !sv.Loading
+		return viewReady && popoutReady && hasModelFn() && a.RT != nil && a.RT.Agent != nil && hasPayload
 	}
 	inputFocusedSig, cardHoveredSig := ui.NewSignal(false), ui.NewSignal(false)
 	outer.Children(func() {
@@ -158,7 +173,15 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, locales.In(k.loc), pc.cp.ID, k.sid)
 							cards.BuildDockedComposerPlanLive(a.App, a.host.Cards, k.sv)
 						}
-						anim.InlineRelayFade(pc.scoped("todo-inline-relay"), suppressTodo, func() bool { return cards.HasOpenSessionTodos(a.App, k.sv) }, a.reducedReader(pal), func() { cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo) })
+						anim.InlineRelayFade(
+							pc.scoped("todo-inline-relay"),
+							suppressTodo,
+							func() bool { return cards.HasOpenSessionTodos(a.App, k.sv) },
+							a.reducedReader(pal),
+							func() {
+								cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo)
+							},
+						)
 					}
 				})
 			}
@@ -185,7 +208,15 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 					return aboveKeyT{pc.cp.ID, pc.sid(), pc.cwd(), c.Locale(), a.RT.Plugins.ComposerAboveSignature()}
 				})
 				ui.DynamicOn(aboveKey.Get, func(ak aboveKeyT) {
-					a.RT.Plugins.BuildComposerAbove(locales.In(ak.l), stateplugins.ComposerAboveReq{PaneID: ak.p, SessionID: ak.s, CWD: ak.c, Width: peekCardW(), Focused: a.IsActivePane(pc.cp), IsChild: isChild})
+					req := stateplugins.ComposerAboveReq{
+						PaneID:    ak.p,
+						SessionID: ak.s,
+						CWD:       ak.c,
+						Width:     peekCardW(),
+						Focused:   a.IsActivePane(pc.cp),
+						IsChild:   isChild,
+					}
+					a.RT.Plugins.BuildComposerAbove(locales.In(ak.l), req)
 				})
 			}
 			if !pc.cp.FloatingApprovalHost {
@@ -204,19 +235,16 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 			})
 			card = ui.Column().Key(pc.scoped("composer-card")).Ref(pc.compEl)
 			cardSize = card.Size()
-			card.Style(s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				if pc.cp.Child.ComposerDisabled {
-					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-				}
-				d, focused := cur.DarkMix, inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
-				borderCol, ca, aa, ab, ay := cur.Ink.Alpha(theme.Lerp(0.13, 0.16, d)), theme.Lerp(0.08, 0.34, d), theme.Lerp(0.11, 0.48, d), float32(28), float32(10)
-				if focused {
-					borderCol, ca, aa, ab, ay = cur.Ink.Alpha(theme.Lerp(0.26, 0.36, d)), theme.Lerp(0.11, 0.42, d), theme.Lerp(0.15, 0.56, d), 32, 12
-				} else if cardHoveredSig.Get() {
-					borderCol, ca, aa = cur.Ink.Alpha(theme.Lerp(0.18, 0.24, d)), theme.Lerp(0.095, 0.38, d), theme.Lerp(0.13, 0.52, d)
-				}
-				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(borderCol), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, ca)}, s.BoxShadow{Y: ay, Blur: ab, Spread: -6, Color: s.RGBA(0, 0, 0, aa)}))
-			})).OnHover(cardHoveredSig.Set)
+			card.Style(
+				s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					if pc.cp.Child.ComposerDisabled {
+						return s.Of(s.Radius(cur.RDialog), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+					}
+					focused := inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
+					return composerCardSurfaceAttr(cur, focused, cardHoveredSig.Get())
+				}),
+			).OnHover(cardHoveredSig.Set)
 			if pc.isLegacy && pc.cp != nil && pc.compEl != &pc.cp.Composer.ComposerHandle {
 				pc.cp.Composer.ComposerHandle = card
 			}
@@ -236,15 +264,41 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						}).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
 					})
 				})
-				ui.Show(func() bool { a.watchDomains(kit.DomainComposer); return hasImageAttachments(pc.draft.Attachments) }, func() { a.buildAttachmentStripFor(pc, peekCardW) })
+				hasImages := func() bool {
+					a.watchDomains(kit.DomainComposer)
+					return hasImageAttachments(pc.draft.Attachments)
+				}
+				ui.Show(hasImages, func() {
+					a.buildAttachmentStripFor(pc, peekCardW)
+				})
 				_, fontSize, lineH := a.composerChipMetrics(0)
 				if pc.cp.Child.ComposerDisabled {
 					a.buildDisabledComposerInput(pc, composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp), fontSize, lineH)
 				} else {
-					a.buildComposerRichInput(c, pal, initM, pc, centered, isChild, fontSize, lineH, inputSig, chipsRevSig, inputFocusedSig, currentView, runningFn, resolveCardW, peekCardW, syncInputSig)
+					a.buildComposerRichInput(composerRichInputParams{
+						c:               c,
+						pal:             pal,
+						initM:           initM,
+						pc:              pc,
+						centered:        centered,
+						isChild:         isChild,
+						fontSize:        fontSize,
+						lineH:           lineH,
+						inputSig:        inputSig,
+						chipsRevSig:     chipsRevSig,
+						inputFocusedSig: inputFocusedSig,
+						currentView:     currentView,
+						runningFn:       runningFn,
+						resolveCardW:    resolveCardW,
+						peekCardW:       peekCardW,
+						syncInputSig:    syncInputSig,
+					})
 					a.buildExternalComposerHintFor(pc)
 				}
-				a.buildComposerToolbarFor(pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() { a.submitComposerForPane(pc, currentView(), false); syncInputSig() })
+				a.buildComposerToolbarFor(pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() {
+					a.submitComposerForPane(pc, currentView(), false)
+					syncInputSig()
+				})
 			})
 		})
 	})
@@ -252,7 +306,71 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	a.watchComposerSync(c, pal, pc, isPopout, inputSig, inputFocusedSig, peekCardW, bumpChipsRev)
 }
 
-func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette], initM locales.Messages, pc paneComposer, centered, isChild bool, fontSize, lineH float32, inputSig *ui.Signal[string], chipsRevSig *ui.Signal[int], inputFocusedSig *ui.Signal[bool], currentView func() *state.SessionView, runningFn func() bool, resolveCardW, peekCardW func() float32, syncInputSig func()) {
+type composerRichInputParams struct {
+	c               *ui.Context
+	pal             ui.Reader[theme.Palette]
+	initM           locales.Messages
+	pc              paneComposer
+	centered        bool
+	isChild         bool
+	fontSize        float32
+	lineH           float32
+	inputSig        *ui.Signal[string]
+	chipsRevSig     *ui.Signal[int]
+	inputFocusedSig *ui.Signal[bool]
+	currentView     func() *state.SessionView
+	runningFn       func() bool
+	resolveCardW    func() float32
+	peekCardW       func() float32
+	syncInputSig    func()
+}
+
+func composerCardSurfaceAttr(cur theme.Palette, focused, hovered bool) s.Attr {
+	d := cur.DarkMix
+	borderCol := cur.Ink.Alpha(theme.Lerp(0.13, 0.16, d))
+	contactA := theme.Lerp(0.08, 0.34, d)
+	ambientA := theme.Lerp(0.11, 0.48, d)
+	ambientBlur := float32(28)
+	ambientY := float32(10)
+	if focused {
+		borderCol = cur.Ink.Alpha(theme.Lerp(0.26, 0.36, d))
+		contactA = theme.Lerp(0.11, 0.42, d)
+		ambientA = theme.Lerp(0.15, 0.56, d)
+		ambientBlur = 32
+		ambientY = 12
+	} else if hovered {
+		borderCol = cur.Ink.Alpha(theme.Lerp(0.18, 0.24, d))
+		contactA = theme.Lerp(0.095, 0.38, d)
+		ambientA = theme.Lerp(0.13, 0.52, d)
+	}
+	return s.Of(
+		s.Radius(cur.RDialog),
+		s.Background(cur.Float),
+		s.BorderColor(borderCol),
+		s.Shadow(
+			s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, contactA)},
+			s.BoxShadow{Y: ambientY, Blur: ambientBlur, Spread: -6, Color: s.RGBA(0, 0, 0, ambientA)},
+		),
+	)
+}
+
+func (a *view) buildComposerRichInput(p composerRichInputParams) {
+	c := p.c
+	pal := p.pal
+	initM := p.initM
+	pc := p.pc
+	centered := p.centered
+	isChild := p.isChild
+	fontSize := p.fontSize
+	lineH := p.lineH
+	inputSig := p.inputSig
+	chipsRevSig := p.chipsRevSig
+	inputFocusedSig := p.inputFocusedSig
+	currentView := p.currentView
+	runningFn := p.runningFn
+	resolveCardW := p.resolveCardW
+	peekCardW := p.peekCardW
+	syncInputSig := p.syncInputSig
 	pendingFocus := pc.draft.PendingFocus
 	if pendingFocus {
 		c.Post(func() { pc.draft.PendingFocus = false })
@@ -336,7 +454,16 @@ func (a *view) buildComposerRichInput(c *ui.Context, pal ui.Reader[theme.Palette
 		}
 	})
 }
-func (a *view) watchComposerSync(c *ui.Context, pal ui.Reader[theme.Palette], pc paneComposer, isPopout bool, inputSig *ui.Signal[string], inputFocusedSig *ui.Signal[bool], peekCardW func() float32, bumpChipsRev func()) {
+func (a *view) watchComposerSync(
+	c *ui.Context,
+	pal ui.Reader[theme.Palette],
+	pc paneComposer,
+	isPopout bool,
+	inputSig *ui.Signal[string],
+	inputFocusedSig *ui.Signal[bool],
+	peekCardW func() float32,
+	bumpChipsRev func(),
+) {
 	ui.Watch(inputSig.Get, func(next, _ string) {
 		if next == pc.draft.Input {
 			return
@@ -386,7 +513,14 @@ func (a *view) watchComposerSync(c *ui.Context, pal ui.Reader[theme.Palette], pc
 		ui.Watch(func() [5]uint64 {
 			anc, car := doc.Selection()
 			meta := kit.FnvMixString(kit.FnvMixString(0, c.Locale()), pc.draft.ComposerField.WatchPreedit())
-			return [5]uint64{doc.Version(), a.Signals.Watch(kit.DomainComposer), a.Signals.Watch(kit.DomainChat), uint64(anc)<<32 | uint64(uint32(car)), kit.FnvMixBool(meta, inputFocusedSig.Get())}
+			selKey := uint64(anc)<<32 | uint64(uint32(car))
+			return [5]uint64{
+				doc.Version(),
+				a.Signals.Watch(kit.DomainComposer),
+				a.Signals.Watch(kit.DomainChat),
+				selKey,
+				kit.FnvMixBool(meta, inputFocusedSig.Get()),
+			}
 		}, func(_, _ [5]uint64) {
 			if firstAcSync {
 				firstAcSync = false

@@ -305,7 +305,15 @@ func (a *view) buildThinkingMenu() {
 	})
 }
 
-func (a *view) buildEffortDotSlider(readMsgs func() locales.Messages, targetPane *state.ChatPane, curIdxMemo *ui.Memo[int], maxIdx int, options []kit.ThinkingOption, readRed func() bool, pal ui.Reader[theme.Palette]) {
+func (a *view) buildEffortDotSlider(
+	readMsgs func() locales.Messages,
+	targetPane *state.ChatPane,
+	curIdxMemo *ui.Memo[int],
+	maxIdx int,
+	options []kit.ThinkingOption,
+	readRed func() bool,
+	pal ui.Reader[theme.Palette],
+) {
 	sliderSig := ui.NewSignal(float64(ui.Untrack(curIdxMemo.Get)))
 	slider := ui.SliderBase(sliderSig, 0.0, float64(maxIdx), ui.SliderOptions{Step: 1}).Key("effort-slider").Style(
 		s.Width(s.Fill), s.Height(24), s.Padding(0, 8), s.Cursor(s.CursorPointer),

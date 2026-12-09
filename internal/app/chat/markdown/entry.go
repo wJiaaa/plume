@@ -82,7 +82,17 @@ func OptionsForSession(a *state.App, h *Host, p theme.Palette, cwd, sessionID st
 }
 
 // MeasureMarkdownTable 测量指定 Markdown 表格各列自然宽度并按多维版本键复用缓存（cache 为 nil 时返回新缓存）。
-func MeasureMarkdownTable(a *state.App, h *Host, cache *TableMeasureCache, d *parser.Document, tableIdx int, th *markdown.Theme, padX, minCellW float32, cwd string, imageRev uint64) *TableMeasureCache {
+func MeasureMarkdownTable(
+	a *state.App,
+	h *Host,
+	cache *TableMeasureCache,
+	d *parser.Document,
+	tableIdx int,
+	th *markdown.Theme,
+	padX, minCellW float32,
+	cwd string,
+	imageRev uint64,
+) *TableMeasureCache {
 	return (&view{App: a, host: h.orEmpty()}).measureMarkdownTable(cache, d, tableIdx, th, padX, minCellW, cwd, imageRev)
 }
 

@@ -46,7 +46,16 @@ type ComposerExpandResult struct {
 	Skills  []state.LocalSkill
 }
 
-func (a *view) finishAsyncComposerSend(originAc *state.ComposerAutocompleteState, extKey, targetID string, targetView *state.SessionView, initialInput string, atts []state.PendingAttachment, qs []state.DraftQuote, later bool, res ComposerExpandResult) {
+func (a *view) finishAsyncComposerSend(
+	originAc *state.ComposerAutocompleteState,
+	extKey, targetID string,
+	targetView *state.SessionView,
+	initialInput string,
+	atts []state.PendingAttachment,
+	qs []state.DraftQuote,
+	later bool,
+	res ComposerExpandResult,
+) {
 	if originAc != nil {
 		originAc.Expanding = false
 	}
@@ -246,7 +255,10 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 	return ComposerExpandResult{Text: out, Deliver: deliver, Scanned: scanned, Cmds: cmds, Skills: skills}
 }
 
-func (a *view) expandComposerForSessionAsync(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
+func (a *view) expandComposerForSessionAsync(
+	sessionID, raw string,
+	onDone func(text string, deliver commands.Delivery, errMsg string),
+) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
 	snap, needsIO := a.captureComposerExpandSnapshotForSession(sessionID, raw)
 	if needsIO && a.RT.HasDispatch() {
 		savedRaw, rt := raw, a.RT

@@ -231,16 +231,13 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		}
 		var out []state.AcItem
 		for _, sk := range ac.Skills {
-			sourceLabel, desc := acSourceLabel(m, sk.SourceKind), sk.Description
-			if desc == "" {
-				desc = m.AcSkillDesc(sourceLabel)
-			}
+			item := newSkillAcItem("skill-", sk, m)
 			if _, ok := acMatchScore(q, sk.Name); !ok {
-				if _, ok2 := acMatchScore(q, desc); !ok2 {
+				if _, ok2 := acMatchScore(q, item.Subtitle); !ok2 {
 					continue
 				}
 			}
-			out = append(out, state.AcItem{Id: "skill-" + sk.Name, GroupKey: "skills", Group: m.AcGroupSkills(), Kind: state.AcKindSkill, Title: "$" + sk.Name, Subtitle: desc, Badge: sourceLabel, Insert: "$" + sk.Name, SkillPath: sk.Path, Icon: icons.Sparkles})
+			out = append(out, item)
 		}
 		return a.appendPluginDollarCommandItems(out, m, q)
 
@@ -300,7 +297,18 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 					}
 				}
 			}
-			out = append(out, state.AcItem{Id: "sess-" + s.ID, GroupKey: "history", Group: m.AcGroupHistory(), Kind: state.AcKindSession, Title: title, Subtitle: kit.SessionAgeIfValid(m, s.UpdatedAt, now), Badge: m.CmdKGroupSession(), Insert: "@session:" + s.ID, SessionID: s.ID, Icon: icons.MessagesSquare})
+			out = append(out, state.AcItem{
+				Id:        "sess-" + s.ID,
+				GroupKey:  "history",
+				Group:     m.AcGroupHistory(),
+				Kind:      state.AcKindSession,
+				Title:     title,
+				Subtitle:  kit.SessionAgeIfValid(m, s.UpdatedAt, now),
+				Badge:     m.CmdKGroupSession(),
+				Insert:    "@session:" + s.ID,
+				SessionID: s.ID,
+				Icon:      icons.MessagesSquare,
+			})
 			sessCount++
 			if sessCount >= 8 {
 				break
@@ -308,7 +316,15 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		}
 		lq := strings.ToLower(q)
 		if q == "" || strings.Contains("浏览本机文件browse local files file", lq) || strings.Contains(strings.ToLower(m.AcBrowseFilesTitle()), lq) {
-			out = append(out, state.AcItem{Id: "pick-local-file", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindPickFile, Title: m.AcBrowseFilesTitle(), Subtitle: m.AcBrowseFilesSubtitle(), Icon: icons.Paperclip})
+			out = append(out, state.AcItem{
+				Id:       "pick-local-file",
+				GroupKey: "action",
+				Group:    m.CmdKGroupAction(),
+				Kind:     state.AcKindPickFile,
+				Title:    m.AcBrowseFilesTitle(),
+				Subtitle: m.AcBrowseFilesSubtitle(),
+				Icon:     icons.Paperclip,
+			})
 		}
 		if model, ok := a.contextTargetModel(sid); !ok || enginecaps.SupportsCompact(model) {
 			out = appendAtCompactItem(out, m, q)
@@ -366,7 +382,13 @@ func (a *view) clearComposerDraft(setText func(string)) {
 
 // activeFollowupSuggestionFor 提取当前顶层会话末条已完成且非工具调用助手回复的 :followup[…] 幽灵建议。
 func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComposer, running bool) string {
-	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() || !a.IsNativeUIPluginEnabled() || pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 || len(view.Messages) == 0 {
+	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() {
+		return ""
+	}
+	if !a.IsNativeUIPluginEnabled() || len(view.Messages) == 0 {
+		return ""
+	}
+	if pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
 		return ""
 	}
 	if sid := pc.sid(); sid != "" {

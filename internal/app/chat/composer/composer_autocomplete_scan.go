@@ -44,7 +44,10 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	key := strings.Join(roots, "\x00")
 	if key == "" {
 		if ac.FileCacheKey != "" || ac.FileCacheLoading || len(ac.Files) > 0 {
-			ac.FileCacheKey, ac.FileCacheLoading, ac.Files, ac.CachedItemsValid = "", false, nil, false
+			ac.FileCacheKey = ""
+			ac.FileCacheLoading = false
+			ac.Files = nil
+			ac.CachedItemsValid = false
 			ac.FileCacheGen++
 		}
 		return
@@ -64,7 +67,11 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 			if ac.FileCacheGen != gen {
 				return
 			}
-			ac.FileCacheLoading, ac.FileCacheAt, ac.Files, ac.CachedItemsValid, ac.FileCacheGen = false, time.Now(), entries, false, ac.FileCacheGen+1
+			ac.FileCacheLoading = false
+			ac.FileCacheAt = time.Now()
+			ac.Files = entries
+			ac.CachedItemsValid = false
+			ac.FileCacheGen++
 			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if len(a.Panels.SessionWindows) > 0 && notify != nil {
 				notify()
@@ -148,14 +155,21 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 	}
 	ac.ExtCacheKey, ac.ExtCacheLoading = key, true
 	ac.ExtCacheGen++
-	gen, dataDir, skillMgr, notify := ac.ExtCacheGen, a.DataDir, a.skillManager(), a.host.NotifyPopoutWindows
+	gen := ac.ExtCacheGen
+	dataDir := a.DataDir
+	skillMgr := a.skillManager()
+	notify := a.host.NotifyPopoutWindows
 	go func() {
 		cmds, skills := discoverLocalCommands(cwd, dataDir), discoverManagedSkills(skillMgr, cwd, dataDir)
 		update(func() {
 			if ac.ExtCacheGen != gen || a.SessionCWD(sid)+"\x00"+a.DataDir != key {
 				return
 			}
-			ac.ExtCacheLoading, ac.ExtCacheAt, ac.Commands, ac.Skills, ac.CachedItemsValid = false, time.Now(), cmds, skills, false
+			ac.ExtCacheLoading = false
+			ac.ExtCacheAt = time.Now()
+			ac.Commands = cmds
+			ac.Skills = skills
+			ac.CachedItemsValid = false
 			ac.ExtCacheGen++
 			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if len(a.Panels.SessionWindows) > 0 && notify != nil {

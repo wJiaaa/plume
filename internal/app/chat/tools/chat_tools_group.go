@@ -82,7 +82,12 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 	ui.Show(func() bool { return len(snapMemo.Get().calls) > 0 }, func() { a.renderToolGroupWrap(c, sv, cp, groupKey, sid, cwd, pal, snapMemo) })
 }
 
-func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGroupSnap, hk string) (cur *state.ToolCallEntry, glide bool, headline, swKey string, lbl ToolCallLabel, marks toolMarks) {
+func (a *view) resolveGroupHead(
+	sid, cwd string,
+	m locales.Messages,
+	sn toolGroupSnap,
+	hk string,
+) (cur *state.ToolCallEntry, glide bool, headline, swKey string, lbl ToolCallLabel, marks toolMarks) {
 	if len(sn.calls) == 0 {
 		return nil, false, "", toolGroupSummaryKey, ToolCallLabel{}, toolMarks{}
 	}
@@ -124,14 +129,24 @@ func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGrou
 	return
 }
 
-func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *state.ChatPane, groupKey, sid, cwd string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[toolGroupSnap]) {
-	readRed, readMsgs := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }, func() locales.Messages { return locales.In(c.Locale()) }
+func (a *view) renderToolGroupWrap(
+	c *ui.Context,
+	sv *state.SessionView,
+	cp *state.ChatPane,
+	groupKey, sid, cwd string,
+	pal ui.Reader[theme.Palette],
+	snapMemo *ui.Memo[toolGroupSnap],
+) {
+	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	wrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-"+groupKey)).Style(s.Width(s.Fill))
 	if initSn := ui.Untrack(snapMemo.Get); initSn.isLive && !ui.Untrack(readRed) {
 		anim.AnimateArrivalFade(wrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.ReduceMotion())
 	}
 	heldKey := anim.PlumeHeldKey(func() string { return snapMemo.Get().want }, 650*time.Millisecond, a.ReduceMotion())
-	openMemo, expMemo, hdrHovered := ui.NewMemo(func() bool { return snapMemo.Get().open }), ui.NewMemo(func() bool { return snapMemo.Get().expandable }), ui.NewSignal(false)
+	openMemo := ui.NewMemo(func() bool { return snapMemo.Get().open })
+	expMemo := ui.NewMemo(func() bool { return snapMemo.Get().expandable })
+	hdrHovered := ui.NewSignal(false)
 	baseFg := func() s.Color {
 		cur := pal.Get()
 		if sn := snapMemo.Get(); sn.open || (sn.expandable && hdrHovered.Get()) || sn.singleBgLive {
@@ -153,13 +168,19 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 	var cardShown ui.Reader[float32]
 	wrap.Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "toolgrp-headrow-"+groupKey)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			hdr = ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-hdr-"+groupKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26), s.Padding(3, 10, 3, 9), s.Align(s.Center), s.BorderWidth(1), s.When(expMemo.Get, s.Cursor(s.CursorPointer)), s.Dynamic(func() s.Attr {
-				cur, border := pal.Get(), s.Transparent
-				if openMemo.Get() {
-					border = cur.LineSoft.Alpha(0.75)
-				}
-				return s.Of(s.Radius(min(cur.RPill, float32(14))), s.Background(chipBg()), s.BorderColor(border), theme.HoverAttr(cur.Animating))
-			}), theme.LivePressMotion()).Label(func() string {
+			hdr = ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-hdr-"+groupKey)).Style(
+				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26),
+				s.Padding(3, 10, 3, 9), s.Align(s.Center), s.BorderWidth(1),
+				s.When(expMemo.Get, s.Cursor(s.CursorPointer)),
+				s.Dynamic(func() s.Attr {
+					cur, border := pal.Get(), s.Transparent
+					if openMemo.Get() {
+						border = cur.LineSoft.Alpha(0.75)
+					}
+					return s.Of(s.Radius(min(cur.RPill, float32(14))), s.Background(chipBg()), s.BorderColor(border), theme.HoverAttr(cur.Animating))
+				}),
+				theme.LivePressMotion(),
+			).Label(func() string {
 				_, _, text, _, _, _ := a.resolveGroupHead(sid, cwd, readMsgs(), snapMemo.Get(), heldKey.Get())
 				return text
 			}).Disabled(func() bool { return !expMemo.Get() }).DimDisabled(false).Expanded(openMemo.Get).OnHover(hdrHovered.Set)
@@ -241,9 +262,15 @@ func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *sta
 					return ""
 				}, func(sk string) {
 					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 && sk != "" {
-						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() { a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd) })
+						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() {
+							a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
+						})
 					} else if len(sn.calls) > 0 {
-						ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0)).Children(func() { a.buildToolGroupRows(sv, cp, groupKey, cwd, snapMemo) })
+						ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(
+							s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0),
+						).Children(func() {
+							a.buildToolGroupRows(sv, cp, groupKey, cwd, snapMemo)
+						})
 					}
 				})
 			})
@@ -318,7 +345,10 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
 			live, bgID = true, snap.ID
 		}
-		running, realFail, stMark, ik := live && (!tc.StartedAt.IsZero() || bgID != ""), tc.IsRealFailure(), "", "icon:"+tc.Name
+		running := live && (!tc.StartedAt.IsZero() || bgID != "")
+		realFail := tc.IsRealFailure()
+		stMark := ""
+		ik := "icon:" + tc.Name
 		if !live {
 			if stMark = a.effectiveToolCallStatus(sid, tc); realFail {
 				stMark = "failed"
@@ -331,7 +361,19 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		} else if b := ToolCallColoredBadge(tc); b != nil {
 			ik = "badge:" + b.ID
 		}
-		return toolRowSnap{live, running, !tc.Pending || tc.Done, tc.Expanded, live && a.hasPendingApprovalForCall(tc.Id), bgID, stMark, ik, tc.DiffAdded, tc.DiffRemoved, FormatToolCallLabelFor(readMsgs(), tc, live, cwd)}
+		return toolRowSnap{
+			live:            live,
+			running:         running,
+			expandable:      !tc.Pending || tc.Done,
+			expanded:        tc.Expanded,
+			waitingApproval: live && a.hasPendingApprovalForCall(tc.Id),
+			bgLiveJobID:     bgID,
+			statusMark:      stMark,
+			iconKey:         ik,
+			added:           tc.DiffAdded,
+			removed:         tc.DiffRemoved,
+			lbl:             FormatToolCallLabelFor(readMsgs(), tc, live, cwd),
+		}
 	})
 	verbCol := func() s.Color {
 		cur := pal.Get()
@@ -341,13 +383,19 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		return cur.InkMuted
 	}
 	ui.Column().Key(itemKey).Style(s.Width(s.Fill)).Children(func() {
-		row := ui.ButtonBase().Key(itemKey+"-row").Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(32), s.Padding(4, 10), s.Align(s.Center), s.When(func() bool { return rMemo.Get().expandable }, s.Cursor(s.CursorPointer)), s.Dynamic(func() s.Attr {
-			cur, bg := pal.Get(), s.Transparent
-			if rMemo.Get().expandable && rowHovered.Get() {
-				bg = cur.CardHover
-			}
-			return s.Of(s.Radius(cur.RSM), s.Background(bg), theme.HoverWithAttr(toolRowHoverSpec, cur.Animating))
-		})).Label(func() string { return rMemo.Get().lbl.plainText() }).Disabled(func() bool { return !rMemo.Get().expandable }).DimDisabled(false).
+		row := ui.ButtonBase().Key(itemKey+"-row").Style(
+			s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(32),
+			s.Padding(4, 10), s.Align(s.Center),
+			s.When(func() bool { return rMemo.Get().expandable }, s.Cursor(s.CursorPointer)),
+			s.Dynamic(func() s.Attr {
+				cur, bg := pal.Get(), s.Transparent
+				if rMemo.Get().expandable && rowHovered.Get() {
+					bg = cur.CardHover
+				}
+				return s.Of(s.Radius(cur.RSM), s.Background(bg), theme.HoverWithAttr(toolRowHoverSpec, cur.Animating))
+			}),
+		).Label(func() string { return rMemo.Get().lbl.plainText() }).
+			Disabled(func() bool { return !rMemo.Get().expandable }).DimDisabled(false).
 			Expanded(func() bool { return rMemo.Get().expanded }).OnHover(rowHovered.Set)
 		row.Children(func() {
 			ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -363,9 +411,19 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 					return toolWordsState{toolSwapKey("row", rs.live, rs.lbl), rs.lbl.plainText(), rs.live, toolLabelSpans(rs.lbl, verbCol(), curP.Ink, curP.InkFaint, 13), marks}
 				}, 13, a.ReduceMotion(), nil)
 				ui.Show(func() bool { return rMemo.Get().waitingApproval }, func() {
-					ui.Text(func() string { return readMsgs().ApprovalWaitingTag() }).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(func() string { return readMsgs().ApprovalWaitingTag() }).Style(
+						s.FontSize(12), s.FontWeight(500),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.SingleLine(true), s.NoShrink(true),
+					)
 				})
-				anim.ToolChevron(itemKey+"-chev", func() bool { return rMemo.Get().expanded }, func() bool { return rMemo.Get().expandable }, verbCol, a.ReduceMotion())
+				anim.ToolChevron(
+					itemKey+"-chev",
+					func() bool { return rMemo.Get().expanded },
+					func() bool { return rMemo.Get().expandable },
+					verbCol,
+					a.ReduceMotion(),
+				)
 				ui.Show(func() bool { return rMemo.Get().running && !tc.StartedAt.IsZero() }, func() {
 					ui.Text(elapsedClockSignal(tc.StartedAt).Get).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 				})
@@ -392,7 +450,11 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			tc.Expanded = !tc.Expanded
 			a.Signals.Notify(kit.DomainChat)
 		})
-		detailShown = anim.PlumeCollapseDynamic(itemKey+"-body", func() bool { rs := rMemo.Get(); return rs.expandable && rs.expanded }, readRed, func() {
+		detailOpen := func() bool {
+			rs := rMemo.Get()
+			return rs.expandable && rs.expanded
+		}
+		detailShown = anim.PlumeCollapseDynamic(itemKey+"-body", detailOpen, readRed, func() {
 			detailBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 10, 0))
 			detailBodyEl.Children(func() { a.buildToolCallDetail(sid, itemKey, tc, cwd) })
 		})

@@ -34,7 +34,10 @@ func (a *view) buildModelMenuSearch(
 				resetList()
 			}
 		},
-		OnClear:  func() { a.Overlays.ModelMenuQuery = ""; resetList() },
+		OnClear: func() {
+			a.Overlays.ModelMenuQuery = ""
+			resetList()
+		},
 		OnEscape: a.closeModelMenu,
 		OnKey: func(k ui.TextKey) bool {
 			if k.Mods != 0 {

@@ -92,7 +92,9 @@ func (a *view) hasPendingApprovalForCall(callID string) bool {
 	return callID != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.CallID == callID })
 }
 func (a *view) hasPendingApprovalForCurrent() bool {
-	return slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID })
+	return slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool {
+		return pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID
+	})
 }
 func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingApproval, int) {
 	if a == nil || len(a.Overlays.Approvals) == 0 {
@@ -222,6 +224,37 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	)
 }
 
+func approvalCardMetaStyle(pal ui.Reader[theme.Palette]) s.Attr {
+	return s.Of(
+		s.FontSize(theme.FontLabel),
+		s.TextColor(palFaint(pal)),
+		s.FontFeatures("tnum"),
+		s.SingleLine(true),
+		s.NoShrink(true),
+	)
+}
+
+func cardChevronColor(pal ui.Reader[theme.Palette], hovered func() bool) *ui.AnimatedColor {
+	return anim.ChevronHoverColor(
+		pal,
+		hovered,
+		func(cur theme.Palette) s.Color { return cur.InkFaint },
+		func(cur theme.Palette) s.Color { return cur.Ink },
+	)
+}
+
+func renderExpiryMetaText(expiryReader ui.Reader[string], meta s.Attr) {
+	ui.Show(func() bool { return expiryReader.Get() != "" }, func() {
+		ui.Text(expiryReader.Get).Style(meta)
+	})
+}
+
+func renderExtraCountMetaText(readExtra func() int, format func(int) string, meta s.Attr) {
+	ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() {
+		ui.Text(func() string { return format(readExtra()) }).Style(meta)
+	})
+}
+
 func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
 	if a.tryBuildPluginRequestCard(cp, pa, srcLabel, readExtra, true) {
 		return
@@ -242,16 +275,19 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 		a.buildPlanApprovalCardFor(cp, pa, readExtra, false)
 		return
 	}
-	req, collapsedPtr := pa.Req, paneCollapsedApprovalPtr(a.App, cp)
-	collapsedSig, kindLabelFn, expiryReader := ui.NewSignal(*collapsedPtr == req.ID), approvalKindLabelFn(req.ToolName), approvalExpirySignal(pa.ExpiresAt)
+	req := pa.Req
+	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
+	collapsedSig := ui.NewSignal(*collapsedPtr == req.ID)
+	kindLabelFn := approvalKindLabelFn(req.ToolName)
+	expiryReader := approvalExpirySignal(pa.ExpiresAt)
 	openReader := func() bool { return !collapsedSig.Get() }
-	metaStyle := s.Of(s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+	metaStyle := approvalCardMetaStyle(pal)
 	card := ui.Column().Key(paneScopedKey(cp, "approval-card-"+req.ID))
 	styleComposerFloatCard(card, func() string { return locales.ApprovalDialogLabel(req.Title) })
 	anim.TrackCardCollapseExpandFloor(collapsedSig, card, reduced, cp.SetApprovalExpandFloor)
 	card.Children(func() {
 		hdrHovered := ui.NewSignal(false)
-		caretCol := anim.ChevronHoverColor(pal, hdrHovered, func(cur theme.Palette) s.Color { return cur.InkFaint }, func(cur theme.Palette) s.Color { return cur.Ink })
+		caretCol := cardChevronColor(pal, hdrHovered.Get)
 		hdr := ui.ButtonBase().Key(paneScopedKey(cp, "approval-head-"+req.ID)).Style(s.Width(s.Fill), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr {
 			if collapsedSig.Get() {
 				return s.Padding(9, 16)
@@ -271,15 +307,18 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 				} else {
 					ui.Icon(icons.ShieldAlert).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(pal)), s.NoShrink(true))
 				}
-				ui.Text(req.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35), s.TextColor(palInk(pal)), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
+				ui.Text(req.Title).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
+					s.TextColor(palInk(pal)), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+				)
 				if srcLabel != "" {
 					buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+req.ID), srcLabel)
 				}
 				if kindLabelFn != nil {
 					ui.Text(kindLabelFn).Style(metaStyle)
 				}
-				ui.Show(func() bool { return expiryReader.Get() != "" }, func() { ui.Text(expiryReader.Get).Style(metaStyle) })
-				ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() { ui.Text(func() string { return fmt.Sprintf("+%d", readExtra()) }).Style(metaStyle) })
+				renderExpiryMetaText(expiryReader, metaStyle)
+				renderExtraCountMetaText(readExtra, func(n int) string { return fmt.Sprintf("+%d", n) }, metaStyle)
 				ui.Box().Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 					anim.RotatingChevron(openReader, 13, caretCol.Get, 0, a.ReduceMotion())
 				})
@@ -293,7 +332,13 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			collapsedSig.Set(next)
 			a.Signals.Notify(kit.DomainOverlays)
 		})
-		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "approval-collapse-"+req.ID), openReader, a.ReduceMotion(), pal.Peek().Float, func() { a.buildApprovalCardBody(cp, pa, sid, pal) })
+		anim.PlumeCollapsibleBlockOnSurface(
+			paneScopedKey(cp, "approval-collapse-"+req.ID),
+			openReader,
+			a.ReduceMotion(),
+			pal.Peek().Float,
+			func() { a.buildApprovalCardBody(cp, pa, sid, pal) },
+		)
 	})
 }
 
@@ -327,14 +372,21 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 				} else {
 					boxAttrs = append(boxAttrs, s.MaxHeight(210))
 				}
-				ui.Box().Key(paneScopedKey(cp, "approval-diffbox-"+req.ID)).Style(boxAttrs...).Children(func() { editor.DiffView(ds).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...) })
+				ui.Box().Key(paneScopedKey(cp, "approval-diffbox-"+req.ID)).Style(boxAttrs...).Children(func() {
+					editor.DiffView(ds).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...)
+				})
 			} else if req.Detail != "" {
 				if req.ToolName == "bash" {
 					a.buildCommandCodeBox(paneScopedKey(cp, "approval-cmd-"+req.ID), req.Detail, true)
 				} else if d := strings.TrimSpace(req.Detail); strings.HasPrefix(d, "{") || strings.HasPrefix(d, "[") {
 					a.buildJSONCodeBox(paneScopedKey(cp, "approval-json-"+req.ID), json.RawMessage(req.Detail), true)
 				} else {
-					ui.Box().Key(paneScopedKey(cp, "approval-detail-"+req.ID)).Style(s.Width(s.Fill), s.Padding(7, 10), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) })).Children(func() {
+					ui.Box().Key(paneScopedKey(cp, "approval-detail-"+req.ID)).Style(
+						s.Width(s.Fill), s.Padding(7, 10),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card))
+						}),
+					).Children(func() {
 						ui.Text(d).Style(s.Font(a.ResolvedCodeFont()), s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(mutedCol)).Selectable()
 					})
 				}
@@ -349,7 +401,11 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 		}
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 16, 10, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
-		a.approvalButton(paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, nil, locales.ApprovalDeny, nil, kit.ActionToneSoft, pa.Answering, func() { decide(agent.DecisionDeny) })
+		a.approvalButton(
+			paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, nil,
+			locales.ApprovalDeny, nil, kit.ActionToneSoft, pa.Answering,
+			func() { decide(agent.DecisionDeny) },
+		)
 		ui.Spacer()
 		if req.AllowAlways {
 			alwaysTipFn := locales.ApprovalAllowAlwaysTooltip
@@ -361,10 +417,18 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 				_, _ = a.Signals.Watch(kit.DomainPlugins), a.Signals.Watch(kit.DomainChat)
 				return !a.IsStewardActiveNow()
 			}, func() {
-				a.approvalButton(paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, nil, locales.ApprovalAllowAlways, alwaysTipFn, kit.ActionToneOutline, pa.Answering, func() { decide(agent.DecisionAlwaysAllow) })
+				a.approvalButton(
+					paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, nil,
+					locales.ApprovalAllowAlways, alwaysTipFn, kit.ActionToneOutline, pa.Answering,
+					func() { decide(agent.DecisionAlwaysAllow) },
+				)
 			})
 		}
-		a.approvalButton(paneScopedKey(cp, "approve-once-"+reqID), icons.Check, nil, locales.ApprovalAllowOnce, nil, kit.ActionTonePrimary, pa.Answering, func() { decide(agent.DecisionAllowOnce) })
+		a.approvalButton(
+			paneScopedKey(cp, "approve-once-"+reqID), icons.Check, nil,
+			locales.ApprovalAllowOnce, nil, kit.ActionTonePrimary, pa.Answering,
+			func() { decide(agent.DecisionAllowOnce) },
+		)
 	})
 }
 
@@ -397,8 +461,28 @@ func approvalLeadingBadge(req agent.ApprovalRequest) *icons.BrandBadge {
 	}
 	return nil
 }
-func (a *view) approvalButton(key string, icon, trailing *ui.SVG, label, tip func() string, tone kit.ActionButtonTone, disabled bool, onClick func()) {
-	kit.ActionButton(kit.ActionButtonSpec{Key: key, LabelFunc: label, TooltipFunc: tip, Icon: icon, TrailingIcon: trailing, IconSize: 12.5, Tone: tone, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: disabled, OnClick: onClick})
+func (a *view) approvalButton(
+	key string,
+	icon, trailing *ui.SVG,
+	label, tip func() string,
+	tone kit.ActionButtonTone,
+	disabled bool,
+	onClick func(),
+) {
+	kit.ActionButton(kit.ActionButtonSpec{
+		Key:          key,
+		LabelFunc:    label,
+		TooltipFunc:  tip,
+		Icon:         icon,
+		TrailingIcon: trailing,
+		IconSize:     12.5,
+		Tone:         tone,
+		Size:         kit.ActionSizeMD,
+		Pill:         true,
+		FontWeight:   theme.WeightMedium,
+		Disabled:     disabled,
+		OnClick:      onClick,
+	})
 }
 
 func isSubagentDispatchTool(name string) bool {

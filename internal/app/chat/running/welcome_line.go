@@ -60,7 +60,13 @@ func (a *view) resolveWelcomeLine(loc string) welcomeLineState {
 	return welcomeLineState{key: "text-" + strconv.FormatUint(h.Sum64(), 36), text: clean}
 }
 
-func (a *view) buildWelcomeLine(pal ui.Reader[theme.Palette], cp *state.ChatPane, lineMemo *ui.Memo[welcomeLineState], subSize, subLH, subTracking func() float32, readRed func() bool) {
+func (a *view) buildWelcomeLine(
+	pal ui.Reader[theme.Palette],
+	cp *state.ChatPane,
+	lineMemo *ui.Memo[welcomeLineState],
+	subSize, subLH, subTracking func() float32,
+	readRed func() bool,
+) {
 	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Show(func() bool {
 		st := lineMemo.Get()

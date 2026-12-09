@@ -369,8 +369,19 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 						btn.Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 								ic, _ := FileKindSVGAndColor(ext, r.Peek())
-								ui.Icon(ic).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FileExtColor(ext, cur) })), s.NoShrink(true))
-								ui.Text(rel).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle()
+								ui.Icon(ic).Style(
+									s.Width(13.5), s.Height(13.5), s.NoShrink(true),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+										return theme.FileExtColor(ext, cur)
+									})),
+								)
+								ui.Text(rel).Style(
+									s.FontSize(12.5),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+										return cur.Ink
+									})),
+									s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+								).TruncateMiddle()
 							})
 						})
 						btn.OnClick(func() {

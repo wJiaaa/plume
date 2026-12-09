@@ -125,8 +125,19 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 			})
 		})
 		if !iconOnly {
-			ui.Text(func() string { return PermissionModeLabelFor(readMsgs(), snapMemo.Get().eff) }).Style(s.FontSize(theme.FontControl), s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
-			kit.DropdownChevron(paneScopedKey(cp, "composer-perm-chev"), func() bool { return snapMemo.Get().menuOpen }, 12, permFg(false, func(cur theme.Palette) s.Color { return cur.IconMuted }))
+			ui.Text(func() string {
+				return PermissionModeLabelFor(readMsgs(), snapMemo.Get().eff)
+			}).Style(
+				s.FontSize(theme.FontControl),
+				s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.SingleLine(true),
+			)
+			kit.DropdownChevron(
+				paneScopedKey(cp, "composer-perm-chev"),
+				func() bool { return snapMemo.Get().menuOpen },
+				12,
+				permFg(false, func(cur theme.Palette) s.Color { return cur.IconMuted }),
+			)
 		}
 	})
 	btn.OnClick(func() {
@@ -159,7 +170,11 @@ func (a *view) watchPermOverlayLocale(isOpen func() bool, body func(locales.Mess
 // buildPermissionMenu 对齐旧 Plume PermissionPicker 弹出菜单，按来源窗格锚定列宽与按钮句柄。
 func (a *view) buildPermissionMenu() {
 	pal := theme.Reader()
-	kit.PopoverHost(func() bool { _ = a.Signals.Watch(kit.DomainOverlays); return a.Overlays.PermMenuOpen }, kit.PopoverHostOptions{}, func() {
+	permMenuOpen := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.PermMenuOpen
+	}
+	kit.PopoverHost(permMenuOpen, kit.PopoverHostOptions{}, func() {
 		m := locales.In(ui.Untrack(ui.Current().Locale))
 		sid := state.AnchorSessionID(a.App)
 		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
@@ -169,7 +184,11 @@ func (a *view) buildPermissionMenu() {
 		kit.Popover(kit.PopoverSpec{
 			Key: "permission-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
 			Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, Role: ui.RoleMenu, Label: ui.Untrack(locales.PermMenuLabel),
-			OnClose: func() { a.Overlays.PermMenuOpen = false; a.ClearAnchorPane(); a.Signals.Notify(kit.DomainOverlays) },
+			OnClose: func() {
+				a.Overlays.PermMenuOpen = false
+				a.ClearAnchorPane()
+				a.Signals.Notify(kit.DomainOverlays)
+			},
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					kit.PopoverMenuSectionLabel("", ui.Untrack(locales.PermSectionTitle), 4)
@@ -180,8 +199,11 @@ func (a *view) buildPermissionMenu() {
 							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
 						).Children(func() {
 							muted := palMuted(pal)
+							note := ui.Untrack(func() string {
+								return locales.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))
+							})
 							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(muted), s.NoShrink(true))
-							ui.Text(ui.Untrack(func() string { return locales.PermProjectConstraintNote(PermissionModeLabelFor(m, eff)) })).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
+							ui.Text(note).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
 						})
 					}
 					for _, opt := range opts {
@@ -217,7 +239,10 @@ func (a *view) buildFullAccessConfirmDialog() {
 	pal := theme.Reader()
 	a.watchPermOverlayLocale(func() bool { return a.Overlays.FullAccessConfirm }, func(m locales.Messages) {
 		curP := pal.Peek()
-		inkCol, faintCol, accentCol, mutedCol := palInk(pal), palFaint(pal), palAccent(pal), palMuted(pal)
+		inkCol := palInk(pal)
+		faintCol := palFaint(pal)
+		accentCol := palAccent(pal)
+		mutedCol := palMuted(pal)
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey: "fullaccess-backdrop", DialogKey: "fullaccess-dialog",
 			Width: 480, MinWidth: 320, EstHeight: 340, Icon: icons.TriangleAlert, IconSize: 17, IconColor: curP.Danger,

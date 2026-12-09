@@ -209,7 +209,11 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		}
 		clearTimer()
 		timerDue = due
-		cancelTimer = c.After(wait, func() { cancelTimer, timerDue = nil, time.Time{}; clockTick.Set(clockTick.Peek() + 1) })
+		cancelTimer = c.After(wait, func() {
+			cancelTimer = nil
+			timerDue = time.Time{}
+			clockTick.Set(clockTick.Peek() + 1)
+		})
 	}
 	ui.Effect(func() { arm(snapMemo.Get().nextWake) })
 	ui.OnCleanup(clearTimer)
@@ -220,7 +224,11 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		turnKey int
 	}
 	firstMount := true
-	ui.DynamicOn(func() modeKey { sn := snapMemo.Get(); return modeKey{mode: sn.mode, turnKey: sn.turnKey} }, func(mk modeKey) {
+	readModeKey := func() modeKey {
+		sn := snapMemo.Get()
+		return modeKey{mode: sn.mode, turnKey: sn.turnKey}
+	}
+	ui.DynamicOn(readModeKey, func(mk modeKey) {
 		skipArrivalFade := firstMount && priorTurnActive && priorTurnKey == mk.turnKey
 		firstMount = false
 		switch mk.mode {
@@ -237,7 +245,14 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 	})
 }
 
-func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, pal ui.Reader[theme.Palette], readRed func() bool, skipArrivalFade bool, snapMemo *ui.Memo[runningViewSnap]) {
+func (a *view) renderRunningActiveRow(
+	cp *state.ChatPane,
+	turnKey int,
+	pal ui.Reader[theme.Palette],
+	readRed func() bool,
+	skipArrivalFade bool,
+	snapMemo *ui.Memo[runningViewSnap],
+) {
 	reduced := ui.Untrack(readRed)
 	curPal := pal.Peek()
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -330,15 +345,41 @@ func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, pal ui.Re
 		anim.PlumeReadout(paneScopedKey(cp, "run-tokens"), func() bool { return snapMemo.Get().tokens > 0 }, true, sep, reduced, readoutText(func() string {
 			return "↓ " + kit.FormatTokens(max(1, int(math.Round(float64(tokensAnim.Get()))))) + " tokens"
 		}))
-		anim.PlumeReadout(paneScopedKey(cp, "run-rate"), func() bool { return snapMemo.Get().showRate && rateAnim.Get() >= 0.05 }, true, sep, reduced, readoutText(func() string { return fmt.Sprintf("%.1f tok/s", rateAnim.Get()) }))
-		anim.PlumeReadout(paneScopedKey(cp, "run-trace"), func() bool { return snapMemo.Get().showTrace }, true, sep, reduced, func() {
-			anim.DrawStreamTrace(func() []anim.TextArrival { return snapMemo.Get().arrivals }, curPal.Accent, reduced)
-		})
-		anim.PlumeReadout(paneScopedKey(cp, "run-stage"), func() bool { return snapMemo.Get().statusText != "" }, true, sep, reduced, func() {
-			ui.Show(func() bool { return statusMemo.Get().text != "" }, func() {
-				anim.PlumeRollText(paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)), func() string { return statusMemo.Get().key }, func() string { return statusMemo.Get().text }, 13, stageBaseCol, stageLitCol, true, reduced)
-			})
-		})
+		anim.PlumeReadout(
+			paneScopedKey(cp, "run-rate"),
+			func() bool { return snapMemo.Get().showRate && rateAnim.Get() >= 0.05 },
+			true,
+			sep,
+			reduced,
+			readoutText(func() string { return fmt.Sprintf("%.1f tok/s", rateAnim.Get()) }),
+		)
+		anim.PlumeReadout(
+			paneScopedKey(cp, "run-trace"),
+			func() bool { return snapMemo.Get().showTrace },
+			true,
+			sep,
+			reduced,
+			func() {
+				anim.DrawStreamTrace(func() []anim.TextArrival { return snapMemo.Get().arrivals }, curPal.Accent, reduced)
+			},
+		)
+		anim.PlumeReadout(
+			paneScopedKey(cp, "run-stage"),
+			func() bool { return snapMemo.Get().statusText != "" },
+			true,
+			sep,
+			reduced,
+			func() {
+				ui.Show(func() bool { return statusMemo.Get().text != "" }, func() {
+					anim.PlumeRollText(
+						paneScopedKey(cp, fmt.Sprintf("run-stage-%d", turnKey)),
+						func() string { return statusMemo.Get().key },
+						func() string { return statusMemo.Get().text },
+						13, stageBaseCol, stageLitCol, true, reduced,
+					)
+				})
+			},
+		)
 	})
 }
 

@@ -50,7 +50,14 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 			ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 10), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string { return codeviewLabelsForLocale(c.Locale()).Output }).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(palFaint(pal)))
 				ui.Spacer()
-				kit.CopyPillButton(kit.CopyPillSpec{Key: key + "-copy", LabelFunc: locales.ToolCopyOutput, TextFunc: func() string { return tc.LiveOutput }, Height: 22, FontSize: 11.5, IconSize: 12})
+				kit.CopyPillButton(kit.CopyPillSpec{
+					Key:       key + "-copy",
+					LabelFunc: locales.ToolCopyOutput,
+					TextFunc:  func() string { return tc.LiveOutput },
+					Height:    22,
+					FontSize:  11.5,
+					IconSize:  12,
+				})
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
 			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 12)).Children(func() {
@@ -143,6 +150,13 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 	})
 }
 
+func (a *view) editorCardStyle(pal ui.Reader[theme.Palette]) s.Attr {
+	return theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+		bg := chatmd.PlumeEditorTheme(a.App, cur, codeview.CardSurface(cur, nil)).Background
+		return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(bg))
+	})
+}
+
 func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, m locales.Messages, pal ui.Reader[theme.Palette]) {
 	if tc.DiffState == nil {
 		tc.DiffState, tc.DiffFits, tc.DiffTruncated = buildInlineDiffStateWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
@@ -156,13 +170,14 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 	applyDiffTheme(pal.Peek())
 	ds := kit.AcquireDiffState(itemKey, tc.DiffState)
 	if theme.IsBound() {
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) { applyDiffTheme(cur); ds.Theme = tc.DiffState.Theme; ds.Refresh() })
+		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
+			applyDiffTheme(cur)
+			ds.Theme = tc.DiffState.Theme
+			ds.Refresh()
+		})
 	}
 	ui.Column().Key(itemKey+"-diffcard").Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(chatmd.PlumeEditorTheme(a.App, cur, codeview.CardSurface(cur, nil)).Background))
-		}),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), a.editorCardStyle(pal),
 	).Children(func() {
 		a.buildToolCardFileHeader(itemKey+"-diffhdr", kit.RelativeDisplayPath(cwd, tc.DiffPath), tc.DiffPath, tc.DiffNew, m)
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
@@ -175,7 +190,15 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 	}
 }
 
-func (a *view) tryBuildToolReadCard(itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, reduced bool, lb codeview.Labels, pal ui.Reader[theme.Palette]) bool {
+func (a *view) tryBuildToolReadCard(
+	itemKey string,
+	tc *state.ToolCallEntry,
+	cwd, codeFont string,
+	codeSize float32,
+	reduced bool,
+	lb codeview.Labels,
+	pal ui.Reader[theme.Palette],
+) bool {
 	m, resolved := locales.In(ui.Untrack(ui.Current().Locale)), tc.EnsureParsedArgs().Path
 	if resolved != "" && !filepath.IsAbs(resolved) && cwd != "" {
 		resolved = filepath.Join(cwd, resolved)
@@ -207,7 +230,10 @@ func (a *view) tryBuildToolReadCard(itemKey string, tc *state.ToolCallEntry, cwd
 		}
 		return false
 	}
-	tc.ReadEdState.Theme, tc.ReadEdState.Font, tc.ReadEdState.LineHeight = chatmd.PlumeEditorTheme(a.App, pal.Peek(), codeview.CardSurface(pal.Peek(), nil)), editor.Font{Family: codeFont, Size: codeSize}, a.Prefs.CodeLineHeightValue()
+	curPal := pal.Peek()
+	tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.App, curPal, codeview.CardSurface(curPal, nil))
+	tc.ReadEdState.Font = editor.Font{Family: codeFont, Size: codeSize}
+	tc.ReadEdState.LineHeight = a.Prefs.CodeLineHeightValue()
 
 	const readPreviewLines = 16
 	totalLines := tc.ReadEdState.Buffer.LineCount()
@@ -239,10 +265,7 @@ func (a *view) tryBuildToolReadCard(itemKey string, tc *state.ToolCallEntry, cwd
 		})
 	}
 	ui.Column().Key(itemKey+"-readcard").Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(chatmd.PlumeEditorTheme(a.App, cur, codeview.CardSurface(cur, nil)).Background))
-		}),
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), a.editorCardStyle(pal),
 	).Children(func() {
 		if resolved != "" {
 			a.buildToolCardFileHeader(itemKey+"-readhdr", kit.RelativeDisplayPath(cwd, resolved), resolved, tc.ReadEdState.Buffer.String(), m)
@@ -290,9 +313,16 @@ func (a *view) buildToolCardFileHeader(key, shownPath, openPath, copyText string
 func (a *view) buildToolPathHeader(key, shownPath, openPath string, m locales.Messages) {
 	pal := theme.Reader()
 	btn := ui.ButtonBase().Key(key).Style(
-		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(22), s.Padding(0, 5), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Shrink(1), s.MinWidth(0), s.Background(s.Transparent),
+		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(22), s.Padding(0, 5),
+		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Shrink(1), s.MinWidth(0), s.Background(s.Transparent),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RSM), s.TextColor(cur.InkMuted), s.Hover(s.Background(cur.Ink.Alpha(theme.Lerp(0.06, 0.10, cur.DarkMix))), s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+			hoverBg := cur.Ink.Alpha(theme.Lerp(0.06, 0.10, cur.DarkMix))
+			return s.Of(
+				s.Radius(cur.RSM),
+				s.TextColor(cur.InkMuted),
+				s.Hover(s.Background(hoverBg), s.TextColor(cur.Ink)),
+				theme.HoverAttr(cur.Animating),
+			)
 		}),
 	).Label(m.ToolOpenFileLabel(shownPath)).Tooltip(m.ToolOpenInPreviewTooltip())
 	btn.Children(func() {
@@ -386,15 +416,40 @@ func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
 	opts := make([]modelpicker.Option, 0, len(a.Models))
 	for _, mdl := range a.Models {
 		if id := strings.TrimSpace(mdl.Id); id != "" {
-			opts = append(opts, modelpicker.Option{ID: id, ModelID: strings.TrimSpace(mdl.ModelID), Name: strings.TrimSpace(mdl.Name), Provider: strings.TrimSpace(mdl.Provider), Window: strings.TrimSpace(mdl.Window)})
+			opts = append(opts, modelpicker.Option{
+				ID:       id,
+				ModelID:  strings.TrimSpace(mdl.ModelID),
+				Name:     strings.TrimSpace(mdl.Name),
+				Provider: strings.TrimSpace(mdl.Provider),
+				Window:   strings.TrimSpace(mdl.Window),
+			})
 		}
 	}
-	m, closeMenu := ui.Untrack(st.readMsgs), func() { st.rev.ModelMenuOpen = false; st.mp.Close(); st.notify(a) }
+	m := ui.Untrack(st.readMsgs)
+	closeMenu := func() {
+		st.rev.ModelMenuOpen = false
+		st.mp.Close()
+		st.notify(a)
+	}
 	modelpicker.BuildPopover(st.mp, modelpicker.Spec{
-		Key: paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID), Label: m.PlanHandoffModelAria(), PlainRowLabel: true,
-		AnchorOverride: &st.rev.ModelBtnHandle, ColumnHandle: paneColumnHandle(a.App, st.cp),
-		SelectedFunc: func() string { _ = st.revTick.Get(); return st.rev.HandoffModel }, Options: opts,
-		FollowDefaultLabel: m.PlanHandoffSameModel(), Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Reduced: st.reduced,
-		OnSelect: func(modelID string) { st.rev.HandoffModel = strings.TrimSpace(modelID); closeMenu() }, OnClose: closeMenu,
+		Key:            paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID),
+		Label:          m.PlanHandoffModelAria(),
+		PlainRowLabel:  true,
+		AnchorOverride: &st.rev.ModelBtnHandle,
+		ColumnHandle:   paneColumnHandle(a.App, st.cp),
+		SelectedFunc: func() string {
+			_ = st.revTick.Get()
+			return st.rev.HandoffModel
+		},
+		Options:            opts,
+		FollowDefaultLabel: m.PlanHandoffSameModel(),
+		Placement:          kit.PopoverTop,
+		Align:              kit.PopoverAlignEnd,
+		Reduced:            st.reduced,
+		OnSelect: func(modelID string) {
+			st.rev.HandoffModel = strings.TrimSpace(modelID)
+			closeMenu()
+		},
+		OnClose: closeMenu,
 	})
 }

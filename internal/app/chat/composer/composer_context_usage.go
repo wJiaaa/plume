@@ -70,8 +70,12 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 		if isExternal && estTotal > 0 {
 			used = estTotal + extra
 		}
-		segments, measured = mergePostUsageDelta(segments, extra), true
-		inTok, outTok, crTok, cwTok = lastUsage.Input, lastUsage.Output, lastUsage.CacheRead, lastUsage.CacheWrite
+		segments = mergePostUsageDelta(segments, extra)
+		measured = true
+		inTok = lastUsage.Input
+		outTok = lastUsage.Output
+		crTok = lastUsage.CacheRead
+		cwTok = lastUsage.CacheWrite
 	}
 	sort.SliceStable(segments, func(i, j int) bool { return segments[i].Tokens > segments[j].Tokens })
 	compactionCount := 0
@@ -109,7 +113,10 @@ func latestMeasuredUsage(messages []*state.ChatMessage) (int, *llm.Usage) {
 }
 
 // buildContextSegments 解析会话估算的分段数据，并判断最新压缩是否晚于最后一次实测回复。
-func buildContextSegments(view *state.SessionView, lastUsageIdx int) (segments []state.ContextSegment, memFiles []session.MemoryFileToken, estTotal int, compactedAfterUsage bool) {
+func buildContextSegments(
+	view *state.SessionView,
+	lastUsageIdx int,
+) (segments []state.ContextSegment, memFiles []session.MemoryFileToken, estTotal int, compactedAfterUsage bool) {
 	est := view.ContextEstimate
 	if est == nil {
 		return nil, nil, 0, false
