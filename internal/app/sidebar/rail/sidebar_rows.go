@@ -209,6 +209,14 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		}
 		sidebarsess.LeaveSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardSession, sessionID)
 	})
+	shell.OnPointerMove(func(x, y float32) {
+		if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.App) {
+			b := shell.Bounds()
+			sidebarsess.MoveSidebarHoverCard(
+				a.App, a.host.Sessions, state.HoverCardSession, sessionID, b, ui.Point{X: b.X + x, Y: b.Y + y},
+			)
+		}
+	})
 	shell.OnFocusLeave(func() { kbModeSig.Set(false) })
 
 	shell.Children(func() {
@@ -226,7 +234,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 			if down {
 				kbModeSig.Set(false)
 				a.Overlays.ComposerFocusedLast = false
-				a.DismissSidebarHoverCard()
+				sidebarsess.PressSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardSession, sessionID, false, ui.Point{})
 			}
 		})
 		mainBtn.OnFocus(func(focused bool) {
@@ -256,8 +264,15 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 			})
 		}
 		mainBtn.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 1 {
+			if ev.Kind != ui.PointerPress {
+				return
+			}
+			if ev.Button == 1 {
 				openContextMenuAt(ev.Window)
+				return
+			}
+			if ev.Button == 0 {
+				sidebarsess.PressSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardSession, sessionID, true, ev.Window)
 			}
 		})
 
@@ -322,7 +337,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 				return
 			}
 			a.SessionList.Shortcuts.ExitAllEditModes()
-			a.DismissSidebarHoverCard()
+			sidebarsess.PressSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardSession, sessionID, false, ui.Point{})
 			mods := c.Modifiers()
 			if (a.RT == nil || a.RT.Plugins == nil) || !a.RT.Plugins.InterceptSidebarClick(sessionID, mods) {
 				if a.host.OpenSession != nil {

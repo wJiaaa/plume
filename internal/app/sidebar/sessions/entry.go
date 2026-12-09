@@ -197,6 +197,18 @@ func LeaveSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKin
 	(&view{App: a, host: h.orEmpty()}).leaveSidebarHoverCard(kind, id)
 }
 
+// PressSidebarHoverCard 在按下或点击侧栏会话/项目行时平滑收起悬停卡并登记短冷却点击抑制，
+// 杜绝 MouseDown 瞬移左上角、已淡出旧卡幽灵复活与点击瞬间卡片回弹遮挡点击反馈。
+func PressSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, hasPt bool, pt ui.Point) {
+	(&view{App: a, host: h.orEmpty()}).pressSidebarHoverCard(kind, id, hasPt, pt)
+}
+
+// MoveSidebarHoverCard 在侧栏行内未按压移动光标时做极轻量 O(1) 检查，
+// 让点击收起或滚动/弹窗关闭后仍停留在行内的光标经轻微移动即可重新唤醒悬停卡。
+func MoveSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, rect ui.Rect, pt ui.Point) {
+	(&view{App: a, host: h.orEmpty()}).moveSidebarHoverCard(kind, id, rect, pt)
+}
+
 func MarkSessionViewed(a *state.App, h *Host, id string) {
 	(&view{App: a, host: h.orEmpty()}).markSessionViewed(id)
 }

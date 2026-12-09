@@ -502,8 +502,11 @@ func TestSidebarRelativeTimeAndNoHoverCard(t *testing.T) {
 	h.applyUntil("悬停 420ms 后加载会话统计", func() bool {
 		return h.app.SessionList.HoverCard.StatsCache[s.ID].Loaded
 	})
-	if !h.tester.HasText("轮次") || !h.tester.HasText("读缓存 800") {
-		t.Fatalf("悬停 420ms 后应显示会话悬停卡，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("1 轮 · 1 步 · 1.9k tokens") {
+		t.Fatalf("悬停 420ms 后应显示极简会话悬停卡摘要，画面上是 %q", h.tester.Texts())
+	}
+	if h.tester.HasText("轮次") || h.tester.HasText("读缓存 800") || h.tester.HasText("未定价") {
+		t.Fatalf("极简会话悬停卡不应出现已删除的冗余字段，画面上是 %q", h.tester.Texts())
 	}
 }
 

@@ -195,13 +195,33 @@ func FormatSessionSpendOrEstimate(
 	return FormatSessionCost(stats, providers, m)
 }
 
+// resolveSessionCardPositiveCost 仅在存在真实正计费金额（> 0）时返回格式化金额，
+// 未定价或零元订阅模型一律返回空字符串，供极简悬停卡按需轻带价格。
+func resolveSessionCardPositiveCost(
+	stats session.Stats,
+	spend session.SpendSummary,
+	hasSpend bool,
+	providers []llm.ProviderConfig,
+) string {
+	if hasSpend && spend.Entries > 0 && spend.UnpricedCount < spend.Entries {
+		if spend.TotalCost > 0 {
+			return formatPricedCost(spend.TotalCost)
+		}
+		return ""
+	}
+	cost, priced := estimateSessionCost(stats, providers)
+	if priced && cost > 0 {
+		return formatPricedCost(cost)
+	}
+	return ""
+}
+
 func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, session.SpendSummary, bool, bool) {
 	hc := &a.SessionList.HoverCard
 	if hc.StatsCache == nil {
 		hc.StatsCache = map[string]state.CachedSessionStats{}
 	}
-	subSig, memChildren := a.collectHoverSubsessions(summary.ID, summary.UpdatedAt)
-	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt && hoverPluginPartsMatch(hc, summary.ID, subSig) {
+	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt {
 		return cached.Stats, cached.Spend, cached.HasSpend, true
 	}
 	if a.RT == nil || a.RT.Store == nil {
@@ -216,16 +236,17 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				}
 			}
 			hc.StatsCache[summary.ID] = state.CachedSessionStats{UpdatedAt: summary.UpdatedAt, Stats: st, Loaded: true}
-			setHoverPluginParts(hc, summary.ID, subSig, a.memoryPluginUsageParts(memChildren))
 			return st, session.SpendSummary{}, false, true
 		}
-		setHoverPluginParts(hc, summary.ID, subSig, a.memoryPluginUsageParts(memChildren))
 		return session.Stats{}, session.SpendSummary{}, false, false
 	}
 	if hc.StatsLoading == nil {
 		hc.StatsLoading = map[string]int64{}
 	}
-	loadStamp := int64(subSig)
+	loadStamp := summary.UpdatedAt
+	if loadStamp == 0 {
+		loadStamp = 1
+	}
 	if loadingAt, busy := hc.StatsLoading[summary.ID]; busy && loadingAt == loadStamp {
 		if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {
 			return cached.Stats, cached.Spend, cached.HasSpend, true
@@ -244,13 +265,11 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 		st, err := store.Stats(ctx, sid)
 		var spend session.SpendSummary
 		hasSpend := false
-		var parts []sessionPluginUsagePart
 		if err == nil && ctx.Err() == nil {
 			if sp, spErr := store.SessionSpend(ctx, sid); spErr == nil && sp.Entries > 0 {
 				spend = sp
 				hasSpend = true
 			}
-			parts = loadSubsessionPluginUsage(ctx, store, sid, memChildren)
 		}
 		canceled := ctx.Err() != nil
 		update(func() {
@@ -270,7 +289,6 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				HasSpend:  hasSpend,
 				Loaded:    true,
 			}
-			setHoverPluginParts(&a.SessionList.HoverCard, sid, subSig, parts)
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		})
 	}()
@@ -304,13 +322,6 @@ func FormatCardTokens(count int) string {
 	}
 }
 
-func formatCardTokensOrDash(count int) string {
-	if count <= 0 {
-		return "–"
-	}
-	return FormatCardTokens(count)
-}
-
 func FormatCardCacheRate(reply session.Usage) string {
 	sent := reply.Input + reply.CacheRead + reply.CacheWrite
 	if sent <= 0 {
@@ -341,16 +352,6 @@ func formatCardWhen(at, now time.Time, m locales.Messages) string {
 		return m.SessionCardDaysAgo(days)
 	}
 	return fmt.Sprintf("%d/%d", int(localAt.Month()), localAt.Day())
-}
-
-func formatCardStarted(at, now time.Time) string {
-	localAt := at.Local()
-	localNow := now.Local()
-	tStr := localAt.Format("15:04")
-	if localAt.Year() == localNow.Year() && localAt.YearDay() == localNow.YearDay() {
-		return tStr
-	}
-	return fmt.Sprintf("%d/%d %s", int(localAt.Month()), localAt.Day(), tStr)
 }
 
 func cardFolderName(path string) string {

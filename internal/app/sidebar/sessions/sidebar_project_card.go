@@ -1,13 +1,16 @@
-// sidebar_project_card.go 渲染侧栏项目悬停详情卡（项目名、会话数与全部源文件夹路径，单卡保活淡出并响应式钳位）。
+// sidebar_project_card.go 渲染侧栏项目悬停详情卡与极简 2-3 行会话悬停详情卡内容，含临时工作区过滤与高度估算。
 package sessions
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -20,8 +23,10 @@ import (
 )
 
 const (
-	projectCardMinWidth = float32(220)
-	projectCardMaxWidth = float32(340)
+	projectCardMinWidth      = float32(220)
+	projectCardMaxWidth      = float32(340)
+	sessionCardDefaultHeight = float32(78)
+	tempChatWorkspacePrefix  = "chat-"
 )
 
 func computeHoverCardPosition(anchor ui.Rect, cardW, cardH, winW, winH, topInset float32) (x, y float32) {
@@ -45,13 +50,96 @@ func computeHoverCardPosition(anchor ui.Rect, cardW, cardH, winW, winH, topInset
 func hoverCardEnterTransition() motion.Spec {
 	return motion.Spec{
 		Transition: ui.Transition{
-			Animation: ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong},
+			Animation: ui.Animation{Duration: HoverCardLeaveDuration, Ease: motion.EaseOutStrong},
 			Opacity:   true,
 			Pose:      true,
+			Position:  true,
 		},
-		Enter:    s.Of(s.X(-4), s.Opacity(0)),
+		Enter:    s.Of(s.X(-4), s.Y(2), s.Opacity(0)),
 		HasEnter: true,
 	}
+}
+
+// estimateSessionCardHeight 按极简 2-3 行会话卡片排版精准估算首帧高度，消除假高度 224 导致的底部垂直跳动。
+func estimateSessionCardHeight(title string, hasProject, hasSummary bool) float32 {
+	// 上下内边距 20px + 上下边框 2px + 首行标题约 19px。
+	h := float32(42)
+	if utf8.RuneCountInString(strings.TrimSpace(title)) > 14 {
+		h += 19
+	}
+	if hasProject {
+		h += 22
+	}
+	if hasSummary {
+		h += 22
+	}
+	return h
+}
+
+func isTempChatWorkspaceDirName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(trimmed), tempChatWorkspacePrefix)
+}
+
+func isTempChatWorkspacePath(a *state.App, dir string) bool {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return false
+	}
+	if a != nil && a.IsChatWorkspacePath(trimmed) {
+		return true
+	}
+	return isTempChatWorkspaceDirName(cardFolderName(trimmed))
+}
+
+// resolveSessionCardProjectName 仅返回会话绑定的真实已注册项目名；
+// 散聊或 chat-* 临时工作区目录一律返回空字符串，整行隐藏且绝不泄露临时目录 UUID。
+func (a *view) resolveSessionCardProjectName(summary session.Summary) string {
+	if summary.ProjectID != "" {
+		if proj, _ := a.FindProject(summary.ProjectID); proj != nil {
+			name := strings.TrimSpace(proj.Name)
+			if name != "" && !isTempChatWorkspacePath(a.App, proj.Path) && !isTempChatWorkspaceDirName(name) {
+				return name
+			}
+		}
+	}
+	if summary.CWD != "" && !isTempChatWorkspacePath(a.App, summary.CWD) {
+		if proj, _ := a.FindProjectByPath(summary.CWD); proj != nil {
+			name := strings.TrimSpace(proj.Name)
+			if name != "" && !isTempChatWorkspacePath(a.App, proj.Path) && !isTempChatWorkspaceDirName(name) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// formatSessionCardSummaryLine 拼接极简单行轻量摘要：轮步 · tokens（仅当存在真实正费用时末尾轻带价格）。
+func formatSessionCardSummaryLine(
+	stats session.Stats,
+	spend session.SpendSummary,
+	hasSpend bool,
+	loaded bool,
+	providers []llm.ProviderConfig,
+	m locales.Messages,
+) string {
+	if !loaded {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	if stats.Turns > 0 || stats.Steps > 0 {
+		parts = append(parts, m.SessionCardTurnsSteps(stats.Turns, stats.Steps))
+	}
+	if tokens := sessionFreshTokens(stats); tokens > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s", FormatCardTokens(tokens), m.SessionCardTokens()))
+	}
+	if costStr := resolveSessionCardPositiveCost(stats, spend, hasSpend, providers); costStr != "" {
+		parts = append(parts, costStr)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func uniqueProjectFolders(proj project.Project) []string {
@@ -71,9 +159,8 @@ func uniqueProjectFolders(proj project.Project) []string {
 	return out
 }
 
-// buildProjectHoverCard 渲染对齐旧版 ProjectCard.tsx 的项目悬停卡，单卡保活淡出、不挂嵌套 Tooltip。
+// buildProjectHoverCard 渲染项目悬停卡（项目名、会话数与全部源文件夹路径），按项目类型原地保活并平滑跨行接力。
 func (a *view) buildProjectHoverCard(
-	projectID string,
 	measuredH *ui.Signal[float32],
 	leavingSig *ui.Signal[bool],
 	topInset float32,
@@ -84,32 +171,35 @@ func (a *view) buildProjectHoverCard(
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	reducedFn := func() bool { return a.ReduceMotion() || theme.ReducedOf(r)() }
 
-	projInit, _ := a.FindProject(projectID)
-	if projInit == nil {
-		return
+	localMeasuredH := ui.NewSignal[float32](0)
+	measuredForID := ""
+	effectiveHeight := func() float32 {
+		curID := a.SessionList.HoverCard.ShownID
+		if h := localMeasuredH.Get(); h > 0 && measuredForID == curID {
+			return h
+		}
+		if proj, _ := a.FindProject(curID); proj != nil {
+			return float32(72 + len(uniqueProjectFolders(*proj))*20)
+		}
+		return 92
 	}
-	folders := uniqueProjectFolders(*projInit)
-	defaultH := float32(72 + len(folders)*20)
 
 	ui.Overlay(func() {
-		card := ui.Column().Key("sidebar-project-card-"+projectID).Style(
+		card := ui.Column().Key("sidebar-project-card").Style(
 			s.Position(s.Absolute),
 			s.Left(func() s.Length {
 				_ = a.Signals.Watch(kit.DomainOverlays)
-				ws, h := winSize.Get(), measuredH.Get()
-				if h <= 0 {
-					h = defaultH
-				}
+				ws := winSize.Get()
+				h := effectiveHeight()
 				x, _ := computeHoverCardPosition(a.SessionList.HoverCard.ShownRect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(x)
 			}),
 			s.Top(func() s.Length {
 				_ = a.Signals.Watch(kit.DomainOverlays)
-				ws, h := winSize.Get(), measuredH.Get()
-				if h <= 0 {
-					h = defaultH
-				}
+				ws := winSize.Get()
+				h := effectiveHeight()
 				_, y := computeHoverCardPosition(a.SessionList.HoverCard.ShownRect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(y)
 			}),
@@ -121,52 +211,98 @@ func (a *view) buildProjectHoverCard(
 				}
 				return 1
 			}),
+			s.X(func() float32 {
+				if leavingSig.Get() && !reducedFn() {
+					return -3
+				}
+				return 0
+			}),
+			s.Y(func() float32 {
+				if leavingSig.Get() && !reducedFn() {
+					return 1
+				}
+				return 0
+			}),
+			s.Dynamic(func() s.Attr {
+				if reducedFn() {
+					return ui.Animate(nil)
+				}
+				return theme.MotionAttr(hoverCardEnterTransition())
+			}),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat))
 			}),
 		).IgnoreInput(true)
 		kit.ApplyPopoverShadow(card)
-		if !a.ReduceMotion() && !r.Peek().Reduced {
-			theme.ApplyMotion(card, hoverCardEnterTransition())
-		}
+
 		cardSz := card.Size()
 		ui.Watch(cardSz.Get, func(sz, _ ui.Size) {
-			if sz.Height > 0 {
-				a.SessionList.HoverCard.MeasuredH = sz.Height
-				if measuredH.Peek() != sz.Height {
-					measuredH.Set(sz.Height)
-				}
+			if sz.Height <= 0 {
+				return
+			}
+			hc := &a.SessionList.HoverCard
+			measuredForID = hc.ShownID
+			hc.MeasuredH = sz.Height
+			if localMeasuredH.Peek() != sz.Height {
+				localMeasuredH.Set(sz.Height)
+			}
+			if measuredH.Peek() != sz.Height {
+				measuredH.Set(sz.Height)
 			}
 		})
 
 		card.Children(func() {
-			ui.Text(func() string {
-				_ = a.Signals.Watch(kit.DomainSidebar)
-				if pr, _ := a.FindProject(projectID); pr != nil {
-					return pr.Name
-				}
-				return projInit.Name
-			}).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
-			ui.Row().Style(s.Margin(4, 0, 0, 0), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-				ui.Text(func() string {
-					_ = a.Signals.Watch(kit.DomainSidebar)
-					groups := a.sidebarGroups()
-					return locales.ProjectCardChats(len(groups.ByProject[projectID]))
-				}).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
-			})
-			if len(folders) > 0 {
-				ui.Column().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Gap(4)).Children(func() {
-					for _, dir := range folders {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
-							ui.Box().Style(s.Padding(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
-								ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint))
-							})
-							ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
-						})
-					}
-				})
+			type projectCardKey struct {
+				projectID string
+				locale    string
+				name      string
+				chats     int
+				folders   string
 			}
+			ui.DynamicOn(func() projectCardKey {
+				_ = a.Signals.Watch(kit.DomainOverlays)
+				_ = a.Signals.Watch(kit.DomainSidebar)
+				pid := a.SessionList.HoverCard.ShownID
+				pr, _ := a.FindProject(pid)
+				if pr == nil {
+					return projectCardKey{}
+				}
+				groups := a.sidebarGroups()
+				return projectCardKey{
+					projectID: pid,
+					locale:    c.Locale(),
+					name:      pr.Name,
+					chats:     len(groups.ByProject[pid]),
+					folders:   strings.Join(uniqueProjectFolders(*pr), "\x00"),
+				}
+			}, func(k projectCardKey) {
+				if k.projectID == "" {
+					return
+				}
+				pr, _ := a.FindProject(k.projectID)
+				if pr == nil {
+					return
+				}
+				m := locales.In(k.locale)
+				folders := uniqueProjectFolders(*pr)
+				ui.Text(pr.Name).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
+				ui.Row().Style(s.Margin(4, 0, 0, 0), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
+					ui.Text(m.ProjectCardChats(k.chats)).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
+				})
+				if len(folders) > 0 {
+					ui.Column().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Gap(4)).Children(func() {
+						for _, dir := range folders {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
+								ui.Box().Style(s.Padding(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
+									ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint))
+								})
+								ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+							})
+						}
+					})
+				}
+			})
 		})
 	})
 }
@@ -182,100 +318,39 @@ func (a *view) renderSessionHoverCardBody(
 	if title == "" {
 		title = m.TrayNewSessionFallback()
 	}
-	location := cardFolderName(a.SessionCWD(summary.ID))
-	if summary.Pinned {
-		if proj, _ := a.FindProject(summary.ProjectID); proj != nil && proj.Name != "" {
-			location = proj.Name
-		}
-	}
-	if location == "" {
-		if proj, _ := a.FindProject(summary.ProjectID); proj != nil {
-			location = proj.Name
-		}
-	}
+	projectName := a.resolveSessionCardProjectName(summary)
 	var allProviders []llm.ProviderConfig
 	if a.host.AllDisplayProviders != nil {
 		allProviders = a.host.AllDisplayProviders()
 	}
-	costStr, priced := FormatSessionSpendOrEstimate(stats, spend, hasSpend, allProviders, m)
-	fresh := sessionFreshTokens(stats)
-	cacheRate := FormatCardCacheRate(stats.Reply)
-	turnsStr := "–"
-	if loaded {
-		turnsStr = m.SessionCardTurnsSteps(stats.Turns, stats.Steps)
-	}
+	summaryLine := formatSessionCardSummaryLine(stats, spend, hasSpend, loaded, allProviders, m)
 
-	ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12, 8, 12), s.Gap(8), s.Align(s.Start)).Children(func() {
-		ui.Text(title).Style(s.FontSize(14), s.LineHeight(1.35), s.TextColor(ink), s.MaxLines(3), s.Grow(1), s.MinWidth(0))
-		if summary.UpdatedAt > 0 {
-			ui.Text(formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).Style(s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
-		}
-	})
-	if location != "" {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 12, 8, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Icon(icons.FolderOpen).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-			ui.Text(location).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(5)).Children(func() {
+		// 第 1 行：完整会话标题（最多 2 行优雅折行）+ 相对更新时间。
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+			ui.Text(title).Style(
+				s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.LineHeight(1.35),
+				s.TextColor(ink), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+			)
+			if summary.UpdatedAt > 0 {
+				ui.Text(formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).Style(
+					s.FontSize(11.5), s.Padding(1, 0, 0, 0), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
+				)
+			}
 		})
-	}
-	ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12, 2, 12), s.Gap(8), s.Align(s.End)).Children(func() {
-		if priced {
-			ui.Text(costStr).Style(s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
-		} else {
-			ui.Text(costStr).Style(s.FontSize(14), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
-		}
-		ui.Spacer()
-		ui.Column().Style(s.Align(s.End), s.Gap(2)).Children(func() {
-			ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
-				ui.Text(FormatCardTokens(fresh)).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted), s.SingleLine(true))
-				ui.Text(m.SessionCardTokens()).Style(s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true))
-			})
-			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-				ui.Text(m.SessionCardMainCache()).Style(s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true))
-				ui.Text(cacheRate).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted), s.SingleLine(true))
-			})
-		})
-	})
-	pluginParts := a.sessionHoverPluginParts(summary)
-	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			sessionCardStatCell(icons.MessagesSquare, m.SessionCardTurns(), turnsStr, ink, inkFaint)
-			sessionCardStatCell(icons.ArrowDownToLine, m.SessionCardInput(), FormatCardTokens(stats.Input+stats.CacheWrite), ink, inkFaint)
-			sessionCardStatCell(icons.ArrowUpFromLine, m.SessionCardOutput(), FormatCardTokens(stats.Output), ink, inkFaint)
-		})
-		cells := make([]sessionCardUsageCell, 0, 1+len(pluginParts))
-		cells = append(cells, sessionCardUsageCell{icon: icons.MessageSquare, label: m.SessionCardPartMain(), value: formatCardTokensOrDash(fresh)})
-		for _, part := range pluginParts {
-			label, ic := a.pluginDisplayMeta(part.Owner, m)
-			cells = append(cells, sessionCardUsageCell{icon: ic, label: label, value: formatCardTokensOrDash(part.Tokens)})
-		}
-		for start := 0; start < len(cells); start += 3 {
-			rowCells := cells[start:min(start+3, len(cells))]
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				for _, cell := range rowCells {
-					sessionCardStatCell(cell.icon, cell.label, cell.value, ink, inkFaint)
-				}
-				for pad := len(rowCells); pad < 3; pad++ {
-					ui.Box().Style(s.Grow(1), s.MinWidth(0))
-				}
-			})
-		}
-	})
-	foot := m.SessionCardReadCache(FormatCardTokens(stats.CacheRead))
-	if summary.CreatedAt > 0 {
-		foot = fmt.Sprintf("%s · %s", m.SessionCardStarted(formatCardStarted(time.UnixMilli(summary.CreatedAt), now)), foot)
-	}
-	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 12, 10, 12)).Children(func() {
-		ui.Text(foot).Style(s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true))
-	})
-}
 
-func sessionCardStatCell(icon *ui.SVG, label, value string, ink, inkFaint func() s.Color) {
-	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
-		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			ui.Icon(icon).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint), s.NoShrink(true))
-			ui.Text(label).Style(s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true))
-		})
-		ui.Text(value).Style(s.FontSize(13), s.TextColor(ink), s.SingleLine(true))
+		// 第 2 行（条件展示）：仅当绑定真实已注册项目且非 chat-* 临时工作区时展示。
+		if projectName != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
+				ui.Text(projectName).Style(s.FontSize(12), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			})
+		}
+
+		// 第 3 行（条件展示）：单行极简轻量摘要（空统计时省略保持清爽）。
+		if summaryLine != "" {
+			ui.Text(summaryLine).Style(s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true))
+		}
 	})
 }
 

@@ -51,7 +51,7 @@ func (p *stubNamedPlugin) Manifest() stateplugins.BuiltinManifest {
 func (p *stubNamedPlugin) Activate(stateplugins.HostContext) error { return nil }
 func (p *stubNamedPlugin) Deactivate(context.Context) error        { return nil }
 
-func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
+func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 	ctx := context.Background()
 	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 	if err != nil {
@@ -62,6 +62,12 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 	parent, err := store.Create(ctx)
 	if err != nil {
 		t.Fatalf("create parent: %v", err)
+	}
+	if err := store.Append(ctx, parent.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "主提问"}},
+	}); err != nil {
+		t.Fatalf("append parent user msg: %v", err)
 	}
 	if err := store.Append(ctx, parent.ID, llm.Message{
 		Role:    llm.RoleAssistant,
@@ -168,14 +174,13 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 	}
 	tester.Frame()
 
-	if !tester.HasText("主会话") || !tester.HasText("1.5k") {
-		t.Fatalf("悬停卡第二行应展示主会话用量 1.5k，texts=%q", tester.Texts())
+	if !tester.HasText("1 轮 · 1 步 · 1.5k tokens") {
+		t.Fatalf("极简悬停卡应仅展示单行摘要「1 轮 · 1 步 · 1.5k tokens」，texts=%q", tester.Texts())
 	}
-	if !tester.HasText("子智能体") || !tester.HasText("2.4k") {
-		t.Fatalf("悬停卡第二行应按创建插件分格展示「子智能体 2.4k」，texts=%q", tester.Texts())
-	}
-	if !tester.HasText("侧边聊天") || !tester.HasText("3.2k") {
-		t.Fatalf("悬停卡第二行应按创建插件分格展示「侧边聊天 3.2k」，texts=%q", tester.Texts())
+	for _, removed := range []string{"主会话", "子智能体", "侧边聊天", "未定价", "主会话缓存命中", "读缓存"} {
+		if tester.HasText(removed) {
+			t.Fatalf("极简悬停卡不应再展示已删除的子插件网格或报表字段 %q，texts=%q", removed, tester.Texts())
+		}
 	}
 	assertCleanSessionSignals(t, tester)
 }

@@ -218,28 +218,36 @@ type CachedSessionStats struct {
 	Loaded    bool
 }
 
-// SessionPluginUsagePart 记录子会话按归属插件汇总的 Token 用量（主线程独占，零锁）。
-type SessionPluginUsagePart struct {
-	Owner  string
-	Tokens int
-}
-
-// HoverPluginPartsEntry 缓存会话悬停卡的插件用量汇总结果（主线程独占）。
-type HoverPluginPartsEntry struct {
-	Sig   uint64
-	Parts []SessionPluginUsagePart
-}
-
 type SidebarHoverCardState struct {
-	HoverKind         SidebarHoverCardKind
-	HoverID           string
-	HoverRect         ui.Rect
-	HoverSince        time.Time
-	ShownKind         SidebarHoverCardKind
-	ShownID           string
-	ShownRect         ui.Rect
-	Leaving           bool
-	LeaveSince        time.Time
+	// 悬停意图层：仅描述当前鼠标指向、等待打开或等待跨行接力的目标；
+	// 退场定时器到期时严禁清空本层，彻底杜绝旧行退场误杀新行打开。
+	HoverKind  SidebarHoverCardKind
+	HoverID    string
+	HoverRect  ui.Rect
+	HoverSince time.Time
+	HoverGen   uint64
+
+	// 光标驻留与点击抑制层：记录光标当前所在行与点击瞬间保护，
+	// 防止点击收起后卡片立刻弹回遮挡点击反馈，同时允许微移或再悬停正常恢复。
+	PointerKind         SidebarHoverCardKind
+	PointerID           string
+	PointerRect         ui.Rect
+	ClickSuppressedKind SidebarHoverCardKind
+	ClickSuppressedID   string
+	ClickSuppressedAt   time.Time
+	ClickPressPoint     ui.Point
+	HasClickPressPoint  bool
+
+	// 展示与退场层：描述当前已挂载的悬停卡片及淡出状态；
+	// 淡出/关闭期间严禁清零 ShownRect、严禁清零 MeasuredHSig、严禁将 LeavingSig 反转回 false。
+	ShownKind  SidebarHoverCardKind
+	ShownID    string
+	ShownRect  ui.Rect
+	Leaving    bool
+	LeaveSince time.Time
+	LeaveGen   uint64
+	DismissGen uint64
+
 	SeenThisFrame     bool
 	LastScrollY       float32
 	LastDrawerScrollY float32
@@ -248,7 +256,6 @@ type SidebarHoverCardState struct {
 	LeavingSig        *ui.Signal[bool]
 	StatsCache        map[string]CachedSessionStats
 	StatsLoading      map[string]int64
-	PluginPartsCache  map[string]HoverPluginPartsEntry
 	LoadCancel        context.CancelFunc
 }
 
@@ -259,27 +266,36 @@ func (hc *SidebarHoverCardState) CancelLoad() {
 	}
 }
 
-// DismissSidebarHoverCard 清空侧栏会话/项目悬停预览卡状态。
+// DismissSidebarHoverCard 安全收起侧栏会话/项目悬停预览卡（用于失焦、滚动、弹窗/菜单打开与拖拽打断等场景）。
+// 仅清空展示与待打开身份并同步通知 DomainOverlays 卸载卡片节点；
+// 严禁清零 ShownRect、严禁重置 MeasuredHSig 为 0、严禁将 LeavingSig 反转回 false，
+// 避免节点尚未卸载前坐标跳回左上角 (0,0) 或已淡出旧卡复活闪现。
 func (a *App) DismissSidebarHoverCard() {
 	hc := &a.SessionList.HoverCard
+	hadHover := hc.HoverKind != HoverCardNone || hc.HoverID != "" ||
+		hc.ShownKind != HoverCardNone || hc.ShownID != "" || hc.Leaving
+	hc.HoverGen++
+	hc.LeaveGen++
+	hc.DismissGen++
 	hc.HoverKind = HoverCardNone
 	hc.HoverID = ""
 	hc.HoverRect = ui.Rect{}
 	hc.HoverSince = time.Time{}
 	hc.ShownKind = HoverCardNone
 	hc.ShownID = ""
-	hc.ShownRect = ui.Rect{}
 	hc.Leaving = false
 	hc.LeaveSince = time.Time{}
-	hc.MeasuredH = 0
-	if hc.MeasuredHSig != nil {
-		hc.MeasuredHSig.Set(0)
-	}
-	if hc.LeavingSig != nil {
-		hc.LeavingSig.Set(false)
-	}
+	hc.SeenThisFrame = false
+
 	rm := &a.SessionList.RailMeter
-	rm.ShownID, rm.HoverSince, rm.LeaveSince = "", time.Time{}, time.Time{}
+	hadRail := rm.ShownID != "" || !rm.HoverSince.IsZero() || !rm.LeaveSince.IsZero()
+	rm.ShownID = ""
+	rm.HoverSince = time.Time{}
+	rm.LeaveSince = time.Time{}
+
+	if hadHover || hadRail {
+		a.Signals.Notify(kit.DomainOverlays)
+	}
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。

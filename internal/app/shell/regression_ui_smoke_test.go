@@ -413,12 +413,15 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	h.applyUntil("暗色悬停卡统计加载", func() bool {
 		return h.app.SessionList.HoverCard.StatsCache[parent.ID].Loaded
 	})
-	turnsRect, okT := h.tester.Find("轮次")
+	summaryRect, okT := h.tester.Find("1 轮 · 1 步 · 1.5k tokens")
 	if !okT {
-		t.Fatalf("暗色模式下未渲染会话悬停卡，画面上是 %q", h.tester.Texts())
+		t.Fatalf("暗色模式下未渲染极简会话悬停卡，画面上是 %q", h.tester.Texts())
 	}
-	if turnsRect.X <= parentBtn.Bounds.X+parentBtn.Bounds.W {
-		t.Fatalf("暗色悬停卡应位于会话行右侧不重叠：cardX=%.1f rowRight=%.1f", turnsRect.X, parentBtn.Bounds.X+parentBtn.Bounds.W)
+	if h.tester.HasText("未定价") || h.tester.HasText("读缓存") || h.tester.HasText("主会话缓存命中") {
+		t.Fatalf("极简悬停卡不应包含已移除的冗余报表字段，画面上是 %q", h.tester.Texts())
+	}
+	if summaryRect.X <= parentBtn.Bounds.X+parentBtn.Bounds.W {
+		t.Fatalf("暗色悬停卡应位于会话行右侧不重叠：cardX=%.1f rowRight=%.1f", summaryRect.X, parentBtn.Bounds.X+parentBtn.Bounds.W)
 	}
 	h.tester.MoveTo(ui.Point{X: 900, Y: 300})
 	h.settle()

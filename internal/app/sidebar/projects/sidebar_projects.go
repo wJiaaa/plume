@@ -51,7 +51,7 @@ func (a *view) bindProjectRowDrag(
 			if ev.Button != 0 {
 				return
 			}
-			a.DismissSidebarHoverCard()
+			sidebarsess.PressSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID, true, ev.Window)
 			if !canDrag {
 				return
 			}
@@ -263,6 +263,14 @@ func (a *view) buildProjectHeaderShell(
 		}
 		sidebarsess.LeaveSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID)
 	})
+	shell.OnPointerMove(func(x, y float32) {
+		if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.App) {
+			b := shell.Bounds()
+			sidebarsess.MoveSidebarHoverCard(
+				a.App, a.host.Sessions, state.HoverCardProject, proj.ID, b, ui.Point{X: b.X + x, Y: b.Y + y},
+			)
+		}
+	})
 	shell.OnFocusLeave(func() { kbModeSig.Set(false) })
 
 	shell.Children(func() {
@@ -273,7 +281,7 @@ func (a *view) buildProjectHeaderShell(
 		btn.OnPress(func(down bool) {
 			if down {
 				kbModeSig.Set(false)
-				a.DismissSidebarHoverCard()
+				sidebarsess.PressSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID, false, ui.Point{})
 			}
 		})
 		btn.OnFocus(func(focused bool) {
@@ -307,7 +315,7 @@ func (a *view) buildProjectHeaderShell(
 			if consumeDrag() {
 				return
 			}
-			a.DismissSidebarHoverCard()
+			sidebarsess.PressSidebarHoverCard(a.App, a.host.Sessions, state.HoverCardProject, proj.ID, false, ui.Point{})
 			sidebarsess.ToggleSectionCollapsed(a.App, secKey)
 			if onAfterToggle != nil {
 				onAfterToggle()
