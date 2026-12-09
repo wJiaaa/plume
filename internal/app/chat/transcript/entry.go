@@ -119,12 +119,12 @@ func BuildThinkingBlockFor(a *state.App, h *Host, sv *state.SessionView, cp *pan
 
 // BuildTranscript 为当前激活窗格渲染消息流列表。
 func BuildTranscript(a *state.App, h *Host, sv *state.SessionView, p theme.Palette) {
-	newView(a, h).buildTranscriptFor(sv, a.ActivePane(), p)
+	newView(a, h).buildTranscriptForWithDock(sv, a.ActivePane(), p, nil, false)
 }
 
 // BuildTranscriptFor 为指定 ChatPane 渲染会话与键隔离的消息流列表。
 func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
-	newView(a, h).buildTranscriptFor(sv, cp, p)
+	newView(a, h).buildTranscriptForWithDock(sv, cp, p, nil, false)
 }
 
 // ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。

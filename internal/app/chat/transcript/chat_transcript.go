@@ -25,9 +25,6 @@ import (
 
 type transcriptColMetrics struct{ padLeft, padRight, bubbleMaxW float32 }
 
-func (a *view) buildTranscriptFor(view *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
-	a.buildTranscriptForWithDock(view, cp, p, nil, false)
-}
 func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.ChatPane, p theme.Palette, readDockW func() float32, floatingComposer bool) {
 	if cp == nil {
 		if cp = a.ActivePane(); cp == nil {
@@ -45,7 +42,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	if isLegacy {
 		syncLegacyMarkdownOptions(&a.Composer.Md, mdOpts)
 	}
-	vp, scrollSt, envState := a.TranscriptViewportFor(cp, view), (*ui.ScrollState)(nil), a.EnvCardStateFor(cp)
+	vp, envState := a.TranscriptViewportFor(cp, view), a.EnvCardStateFor(cp)
 	scrollSt, vpTick, quoteTick := kit.EnsureScroll(&vp.ScrollState), ui.NewSignal[uint64](0), ui.NewSignal[uint64](0)
 	bumpWindow, hoveredTurn, lastReplyRevealed := func() { vpTick.Set(vpTick.Peek() + 1) }, ui.NewSignal(-1), ui.NewSignal(true)
 	focusedFrom, focusedRowRect, slackMeasured := ui.NewSignal("assistant"), ui.NewSignal(ui.Rect{}), float32(0)
@@ -92,15 +89,12 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
 						return
 					}
-					topGap, enterToolGroup := it.TopGap, false
+					topGap, rowTopGap, enterToolGroup := it.TopGap, it.TopGap, false
 					if it.Kind == state.ItemReply && it.ReplyDoc != nil && it.ReplyChunkIdx > 0 {
 						topGap = it.ReplyDoc.ChunkTopGap(it.ReplyChunkIdx, mdOpts.Theme)
+						rowTopGap = topGap
 					} else if it.Kind == state.ItemToolGroup && !mountedAtInit && !reduced && view.Cancel != nil && ui.Untrack(snapMemo.Get).groups[it.GroupKey].tailLive {
-						enterToolGroup = true
-					}
-					rowTopGap := topGap
-					if enterToolGroup {
-						rowTopGap = 0
+						enterToolGroup, rowTopGap = true, 0
 					}
 					rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges { cm := colMetrics.Get(); return s.Pad(rowTopGap, cm.padRight, 0, cm.padLeft) }))
 					if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
@@ -185,8 +179,14 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					quoteTick.Set(quoteTick.Peek() + 1)
 				}
 			})
-			releaseFollow := func() { resizeAnchor.ClearLock(); vp.Returning = false; listEl.HoldPlace() }
-			kit.AttachFollowListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, userDragging, reduced, a.ReduceMotion, 6, 10, resizeAnchor.ClearLock, releaseFollow)
+			kit.AttachFollowListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, userDragging, reduced, a.ReduceMotion, 6, 10, resizeAnchor.ClearLock, func() {
+				resizeAnchor.ClearLock()
+				listEl.HoldPlace()
+				if vp.Returning {
+					vp.Returning = false
+					bumpWindow()
+				}
+			})
 			selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data { return display.CopyDataForSelection(parts, chipCopyMap) })
 			selectHost.ContextMenu(func(menu *ui.Menu) {
 				if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap); selQuote != "" {
@@ -369,7 +369,7 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 func (a *view) buildBackToLatestButton(cp *pane.ChatPane, vp *state.TranscriptViewport, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, readSnap func() transcriptSnap, bumpWindow func(), reduced bool, msgs locales.Messages, p theme.Palette, readDockW func() float32, floatingComposer bool, dockHSig *ui.Signal[float32]) {
 	away := func() bool {
 		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
-		return !chattools.ApprovalBannerSuppressesInlineCard(a.App, cp) && (readSnap().hasLater || (!listEl.AtEnd() && !vp.Returning && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold))
+		return !chattools.ApprovalBannerSuppressesInlineCard(a.App, cp) && (readSnap().hasLater || (!listEl.AtEnd() && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold && !vp.Returning))
 	}
 	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(s.Position(s.Absolute), s.Left(0), s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }), cards.FloatingDockBottomAttr(floatingComposer, dockHSig, 12, 16), s.Height(32), s.Justify(s.Center), s.ZIndex(30)).PassThrough(true).Children(func() {
 		ui.Show(away, func() {
