@@ -293,3 +293,56 @@ func (r *Registry) DecorateSidebarRow(req SidebarRowStyleReq, p theme.Palette, m
 	}
 	return SidebarRowDecoration{}
 }
+
+// TranscriptStatusContributors 返回全部已启用的对话流上下文尾部状态贡献者（含内置与外部）。
+func (r *Registry) TranscriptStatusContributors() []TranscriptStatusContributor {
+	return collectMergedContributors[TranscriptStatusContributor](r, false)
+}
+
+// HasTranscriptStatus 报告当前会话是否存在需要在对话流上下文尾部渲染的独立状态行。
+func (r *Registry) HasTranscriptStatus(sessionID string, isChild bool) bool {
+	for _, tc := range r.TranscriptStatusContributors() {
+		if tc.HasTranscriptStatus(sessionID, isChild) {
+			return true
+		}
+	}
+	return false
+}
+
+// BuildTranscriptStatus 按确定性顺序在对话流上下文尾部渲染全部插件状态胶囊。
+func (r *Registry) BuildTranscriptStatus(p theme.Palette, m locales.Messages, req TranscriptStatusReq) {
+	for _, tc := range r.TranscriptStatusContributors() {
+		tc.BuildTranscriptStatus(p, m, req)
+	}
+}
+
+// ComposerAboveSignature 返回当前已启用 ComposerAboveContributor 集合的轻量结构签名，供宿主收敛重建订阅。
+func (r *Registry) ComposerAboveSignature() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	const fnvPrime uint64 = 1099511628211
+	h := uint64(14695981039346656037)
+	mixStr := func(s string) {
+		for i := 0; i < len(s); i++ {
+			h = (h ^ uint64(s[i])) * fnvPrime
+		}
+		h = (h ^ 0xff) * fnvPrime
+	}
+	for _, e := range r.sorted {
+		if e.enabled {
+			if _, ok := e.plugin.(ComposerAboveContributor); ok {
+				mixStr(e.manifest.ID)
+			}
+		}
+	}
+	h = (h ^ r.extContribToken) * fnvPrime
+	for _, ext := range r.extContribs {
+		if _, ok := ext.contributor.(ComposerAboveContributor); ok {
+			mixStr(ext.id)
+		}
+	}
+	return h
+}

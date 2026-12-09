@@ -28,19 +28,15 @@ func (p *Plugin) MentionItems(req stateplugins.MentionQuery, m locales.Messages)
 	}
 	msg := bundleFor(m)
 	roles := p.Registry().EnabledRolesFor(req.CWD)
-	q := strings.ToLower(strings.TrimSpace(req.Query))
-	out := make([]stateplugins.MentionItem, 0, len(roles))
+	q, out := strings.ToLower(strings.TrimSpace(req.Query)), make([]stateplugins.MentionItem, 0, len(roles))
 	for i, role := range roles {
 		desc := msg.roleDesc(role)
-		if q != "" && !strings.Contains(strings.ToLower(role.Name), q) &&
-			!strings.Contains(strings.ToLower(role.Label), q) &&
-			!strings.Contains(strings.ToLower(desc), q) {
+		if q != "" && !strings.Contains(strings.ToLower(role.Name), q) && !strings.Contains(strings.ToLower(role.Label), q) && !strings.Contains(strings.ToLower(desc), q) {
 			continue
 		}
 		out = append(out, stateplugins.MentionItem{
-			ID: "subagent-" + role.Name, InsertText: "@" + role.Name + " ",
-			Title: "@" + role.Name, Subtitle: desc,
-			Category: msg.MentionCategory, Icon: roleIcon(role.Name), Priority: 10 + i,
+			ID: "subagent-" + role.Name, InsertText: "@" + role.Name + " ", Title: "@" + role.Name,
+			Subtitle: desc, Category: msg.MentionCategory, Icon: roleIcon(role.Name), Priority: 10 + i,
 		})
 	}
 	return out
@@ -66,12 +62,9 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 
 	return []environment.SectionSnapshot{{
 		ID: environment.SectionID(domain.PanelKind), Place: environment.PlaceOutput, Order: 20,
-		Label: msg.EnvSectionTitle, ShowCount: false, ItemCount: len(tasksSnap),
-		HasContent: len(tasksSnap) > 0, Running: running > 0 || queued > 0,
-		Attention: msg.envAttention(running, queued),
-		Render: func(pal theme.Palette) {
-			p.renderEnvironmentSection(pal, msg, sid, tasksSnap, avatars, running > 0)
-		},
+		Label: msg.EnvSectionTitle, ShowCount: false, ItemCount: len(tasksSnap), HasContent: len(tasksSnap) > 0,
+		Running: running > 0 || queued > 0, Attention: msg.envAttention(running, queued),
+		Render: func(pal theme.Palette) { p.renderEnvironmentSection(pal, msg, sid, tasksSnap, avatars, running > 0) },
 	}}
 }
 
@@ -91,10 +84,7 @@ func (p *Plugin) renderEnvironmentSection(
 				}
 				waiting := p.hasPendingApproval(t.SessionID)
 				metrics := p.taskMetrics(t, now)
-				desc := strings.TrimSpace(t.Description)
-				if desc == "" {
-					desc = msg.DefaultTaskTitle
-				}
+				desc := chooseStr(strings.TrimSpace(t.Description) != "", strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
 				ui.Row().Key("env-subagent-wrap-"+t.ID).Style(s.Width(s.Fill), s.Height(theme.HeightMD), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
 					btn := ui.ButtonBase().Key("env-subagent-row-"+t.ID).Style(
 						s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, theme.Space6), s.Radius(pal.RSM),
@@ -120,16 +110,13 @@ func (p *Plugin) renderEnvironmentSection(
 						})
 					})
 					btn.OnClick(func() { p.OpenPanelForTask(sid, t.ID) })
-
 					if t.State.IsActive() && !t.IsProviderNative() {
-						tid := t.ID
-						stopping := p.ui.stoppingTasks[tid]
+						tid, stopping := t.ID, p.ui.stoppingTasks[t.ID]
 						stopAttrs := []s.Attr{s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Radius(pal.RSM), s.Align(s.Center), s.NoShrink(true), s.Background(s.Transparent)}
 						if !stopping {
 							stopAttrs = append(stopAttrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.Danger.Alpha(0.10))))
 						}
-						stopBtn := ui.ButtonBase().Key("env-subagent-stop-" + tid).Group().Style(stopAttrs...).
-							Label(msg.StopBtn).Tooltip(msg.StopTaskTip).Disabled(stopping)
+						stopBtn := ui.ButtonBase().Key("env-subagent-stop-" + tid).Group().Style(stopAttrs...).Label(msg.StopBtn).Tooltip(msg.StopTaskTip).Disabled(stopping)
 						if !stopping {
 							pal.Hover(stopBtn)
 							stopBtn.OnClick(func() {
@@ -339,7 +326,6 @@ func (st *panelUIState) islandOpenSigFor(key string) *ui.Signal[bool] {
 	st.islandOpenSigs[key] = ui.NewSignal(st.islandOpen[key])
 	return st.islandOpenSigs[key]
 }
-
 func (st *panelUIState) setIslandOpen(key string, open bool) {
 	st.islandOpen[key] = open
 	if sig := st.islandOpenSigs[key]; sig != nil && sig.Peek() != open {
@@ -359,6 +345,20 @@ func (st *panelUIState) emptyScrollFor(key string) *ui.ScrollState {
 	}
 	st.emptyScrolls[key] = ui.NewScrollState()
 	return st.emptyScrolls[key]
+}
+
+// observeSessionBaseline 在首次询问某会话是否存在尾部状态胶囊时无副作用记下活跃基线，不触发 UI 信号写。
+func (p *Plugin) observeSessionBaseline(parentID string, tasks []domain.TaskRecord) {
+	if p == nil || p.ui == nil || parentID == "" || p.ui.observedParent[parentID] {
+		return
+	}
+	active := 0
+	for _, t := range tasks {
+		if t.State.IsActive() {
+			active++
+		}
+	}
+	p.ui.observedParent[parentID], p.ui.lastActiveCount[parentID] = true, active
 }
 
 // maybeAutoOpenPanel 严格对齐 Electron ui.tsx observed：仅停留在当前会话期间活跃数由 0 → >0 才自动展开一次，
@@ -382,7 +382,6 @@ func (p *Plugin) maybeAutoOpenPanel(parentID string, active []domain.TaskRecord)
 		p.openPanelForTask(parentID, active[0].ID, true)
 	}
 }
-
 func (p *Plugin) handleStatusIslandAction(sessionID, islandKey, actionID string, tasks []domain.TaskRecord) {
 	p.ui.setIslandOpen(islandKey, false)
 	if actionID == "approve" {

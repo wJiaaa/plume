@@ -111,7 +111,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						kit.SetSignalIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, effDockH.Get(), transcriptBottomInset, 34, transcriptAgentsBarExtraInset), dockHSig.Get(), wrapSize.Get().Height), 0)
+					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, effDockH.Get(), transcriptBottomInset, 34, 0), dockHSig.Get(), wrapSize.Get().Height), 0)
 				}))
 			})
 			listEl.HoldRow(func() (int, float32, bool) {
@@ -357,6 +357,8 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		a.buildConversationCardsFor(view, cp, ui.Untrack(readBubbleW), p)
 	case state.ItemTail:
 		buildTail()
+	case state.ItemAgentStatus:
+		a.buildTranscriptAgentStatusFor(view, cp, p)
 	}
 	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
 		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)

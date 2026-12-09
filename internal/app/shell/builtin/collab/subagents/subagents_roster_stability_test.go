@@ -48,7 +48,7 @@ func TestUI02StatusIslandAndPureDetailHeaderStayStableUnderHighFreqUpdates(t *te
 	// 1. 验证主会话灵动岛展开卡片在 20 次高频 revSig 刷新下零重建、零闪白、零跳动且 37 次调用完整可见。
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(20)).Children(func() {
-			h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+			h.plugin.BuildTranscriptStatus(pal, m, stateplugins.TranscriptStatusReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 600,
 			})
 		})

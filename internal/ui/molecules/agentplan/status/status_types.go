@@ -21,10 +21,16 @@ const (
 	DefaultExpandedMinWidth float32 = 384
 	// DefaultExpandedMaxWidth 是展开态灵动岛卡片的最大舒适宽度。
 	DefaultExpandedMaxWidth float32 = 448
-	// DefaultListMaxHeight 是展开卡片多智能体列表的默认滚动高度上限。
-	DefaultListMaxHeight float32 = 264
-	// PillHeight 是收起态灵动岛胶囊的恒定文档流高度（展开期间锚点保持此高度零抖动）。
-	PillHeight float32 = 34
+	// DefaultListMaxHeight 是展开卡片多智能体列表的默认滚动高度上限（精确对齐 5 整行，避免末行被硬裁）。
+	DefaultListMaxHeight float32 = 268
+	// PillHeight 是收起态灵动岛胶囊与展开态共享 Header 行的恒定高度（圆角 radius=18→16 连贯过渡）。
+	PillHeight float32 = 36
+	// agentRowHeight 是展开态列表中单只子智能体行的精确固定高度，用于整行容积计算零半行裁切。
+	agentRowHeight float32 = 50
+	// agentRowGap 是展开态列表相邻两行间距。
+	agentRowGap float32 = 2
+	// agentListPadY 是展开态列表上下内边距之和（top 4 + bottom 6）。
+	agentListPadY float32 = 10
 )
 
 // State 表示灵动岛聚合态势或单只子智能体的 5 种活体状态。
@@ -75,6 +81,7 @@ type AgentItem struct {
 	ID           string
 	Title        string
 	Role         string
+	Variant      string // 预留 #005 四大家族形态标识（如 "pebble"/"cloud"/"droplet"/"sprout"），待集成期直通 mascot.Variant
 	Avatar       display.Avatar
 	MascotState  mascot.State
 	State        State
@@ -169,6 +176,7 @@ func agentItemEqual(a, b AgentItem) bool {
 	return a.ID == b.ID &&
 		a.Title == b.Title &&
 		a.Role == b.Role &&
+		a.Variant == b.Variant &&
 		a.Avatar == b.Avatar &&
 		a.MascotState == b.MascotState &&
 		a.State == b.State &&
@@ -245,14 +253,12 @@ func composePillPhrase(headline, activity string) string {
 	}
 }
 
-// estimateExpandedHeight 依据条目数与底栏存在性提供首帧精准估算高度，避免展开首帧跳变。
-func estimateExpandedHeight(sn Snapshot, maxH float32) float32 {
-	const headerH float32 = 40
-	const progressH float32 = 2
-	const rowH float32 = 54
-	const listPadY float32 = 12
-	const footerH float32 = 34
-
+// estimateBodyHeight 依据摘要行、条目数与底栏存在性提供展开内容区的首帧精准估算高度，与实测误差 ≤2px。
+func estimateBodyHeight(sn Snapshot) float32 {
+	progressH := float32(16) // 1px 顶线 + 上下内边距 + 3px 分段进度条
+	if sn.HeaderSummary != "" {
+		progressH = 38 // 含紧凑单行汇总与 3px 分段进度条
+	}
 	listCap := sn.ListMaxHeight
 	if listCap <= 0 {
 		listCap = DefaultListMaxHeight
@@ -261,13 +267,11 @@ func estimateExpandedHeight(sn Snapshot, maxH float32) float32 {
 	if n <= 0 {
 		n = 1
 	}
-	listH := min(listCap, float32(n)*rowH+float32(max(0, n-1))*4+listPadY)
-	total := headerH + progressH + listH
+	rawListH := float32(n)*agentRowHeight + float32(max(0, n-1))*agentRowGap + agentListPadY
+	listH := min(listCap, rawListH)
+	total := progressH + listH
 	if sn.FooterText != "" || sn.FooterAction != nil {
-		total += footerH
+		total += 37
 	}
-	if maxH > 0 {
-		total = min(total, maxH)
-	}
-	return max(PillHeight+48, total)
+	return max(float32(56), total)
 }

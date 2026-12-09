@@ -335,6 +335,8 @@ const (
 	ItemTodoCard
 	ItemConversationCard
 	ItemTail
+	// ItemAgentStatus 为主会话对话流上下文尾部的独立稳定状态行（Key 仅绑定 sessionKey）。
+	ItemAgentStatus
 	ItemCompaction
 	ItemModelSwitch
 	// ItemSlack 为贴底收起时的虚拟垫底行，避免把 List 最小高度撑破视口。

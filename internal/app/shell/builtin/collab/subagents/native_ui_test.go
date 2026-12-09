@@ -76,7 +76,7 @@ func TestProviderNativeSubagentRendersPanelBarAndEnvWithoutStop(t *testing.T) {
 
 	// 1. AgentsBar 渲染原生子智能体描述与实时活动。
 	barTester := ui.NewTester(func() {
-		h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+		h.plugin.BuildTranscriptStatus(pal, m, stateplugins.TranscriptStatusReq{
 			SessionID: "parent-1", PaneID: "main", CWD: h.wsDir,
 		})
 	}, 640, 120)

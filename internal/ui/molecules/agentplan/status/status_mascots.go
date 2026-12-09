@@ -1,5 +1,6 @@
-// status_mascots.go 渲染灵动岛胶囊左侧的单只/多只紧凑微叠 #002 AI Mascot 视觉锚点，
+// status_mascots.go 渲染灵动岛共享 Header 左侧的单只/多只无边框紧凑 AI Mascot 视觉锚点，
 // 以及展开卡片列表中每只子智能体的 22px 专属配色实时表情小精灵。
+// 彻底移除灰白圆币外圈脏框，并为多只小精灵预留安全无穿模间距，杜绝公转光点遮挡邻近小精灵眼睛。
 package status
 
 import (
@@ -16,12 +17,15 @@ import (
 
 const (
 	pillMascotSize     float32 = 18
+	pillMascotStep     float32 = 17 // 18px 画布配合 17px 步长：鹅卵石本体间保留安全呼吸缝，前只公转光点零穿模遮眼
+	pillMascotFanStep  float32 = 2  // 悬停轻盈微展步长
 	pillMascotStackMax         = 3
 )
 
 type pillMascotSlot struct {
 	id        string
 	colorName string
+	variant   string // 预留 #005 四大家族形态标识，待集成期直通 mascot.Options.Variant
 	state     mascot.State
 }
 
@@ -62,6 +66,7 @@ func selectPillMascots(items []AgentItem) []pillMascotSlot {
 			out = append(out, pillMascotSlot{
 				id:        it.ID,
 				colorName: col,
+				variant:   it.Variant,
 				state:     mascot.NormalizeState(it.MascotState),
 			})
 		}
@@ -82,13 +87,13 @@ func pillMascotsSignature(slots []pillMascotSlot) string {
 		if i > 0 {
 			sig += "|"
 		}
-		sig += sl.id + ":" + sl.colorName
+		sig += sl.id + ":" + sl.colorName + ":" + sl.variant
 	}
 	return sig
 }
 
-// buildPillMascotCluster 在胶囊左侧渲染单只 18px 活体 AI Mascot，或多只（至多 3 只）紧凑微叠彩色 AI Mascot；
-// 小精灵状态响应式跟随快照更新，无需销毁重建即可 420ms 无缝融合表情。
+// buildPillMascotCluster 在共享 Header 左侧渲染单只 18px 活体 AI Mascot，或多只（至多 3 只）无外圈紧凑排列 AI Mascot；
+// 小精灵状态响应式跟随快照更新，无需销毁重建即可 420ms 无缝融合表情，零灰白圆币脏框且公转光点不穿模。
 func buildPillMascotCluster(
 	key string,
 	snapMemo *ui.Memo[Snapshot],
@@ -107,6 +112,7 @@ func buildPillMascotCluster(
 		slots := selectPillMascots(ui.Untrack(snapMemo.Get).Items)
 		if len(slots) == 1 {
 			sl := slots[0]
+			// #005 集成点：待 mascot.Options.Variant 合入后直传 sl.variant。
 			mascot.WithPalette(p, func() mascot.State {
 				for _, it := range snapMemo.Get().Items {
 					if it.ID == sl.id {
@@ -126,40 +132,31 @@ func buildPillMascotCluster(
 			return
 		}
 
-		// 多只微叠：20px 圆币底盘 + 16px 活体小精灵，悬停时轻盈微扇开且预留固定宽度零标题抖动。
-		const coinSize float32 = 20
-		const faceSize float32 = 16
-		const step float32 = 13
-		const fanStep float32 = 2
-		reservedW := coinSize + float32(len(slots)-1)*(step+fanStep)
-		surface := p.Float
-		coinBg := p.Elevated
-		if coinBg == surface {
-			coinBg = p.CardHover
-		}
+		// 多只纯净无边框队列：直接渲染透明底活体小精灵，17px 安全步长避免公转光点穿模遮眼，悬停轻盈微展且预留固定宽零抖动。
+		reservedW := pillMascotSize + float32(len(slots)-1)*(pillMascotStep+pillMascotFanStep)
 		spreadAnim := ui.Animate(&ui.Transition{
 			Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: theme.EasePlumeOut},
 			Pose:      true,
 		})
 
-		ui.Box().Key(key+"-stack").Style(s.Width(reservedW), s.Height(coinSize), s.NoShrink(true)).Children(func() {
+		ui.Box().Key(key+"-stack").Style(s.Width(reservedW), s.Height(pillMascotSize), s.NoShrink(true)).Children(func() {
 			for idx, slot := range slots {
 				sl, i := slot, idx
 				attrs := []s.Attr{
-					s.Position(s.Absolute), s.Left(float32(i) * step), s.Top(0),
-					s.Width(coinSize), s.Height(coinSize), s.Radius(coinSize * 0.5),
+					s.Position(s.Absolute), s.Left(float32(i) * pillMascotStep), s.Top(0),
+					s.Width(pillMascotSize), s.Height(pillMascotSize),
 					s.Align(s.Center), s.Justify(s.Center),
-					s.Background(coinBg), s.BorderWidth(1.5), s.BorderColor(surface),
 					s.ZIndex(i + 1),
 				}
 				if i > 0 {
-					dx := float32(i) * fanStep
+					dx := float32(i) * pillMascotFanStep
 					attrs = append(attrs, s.When(hostHover, s.X(dx)))
 					if !(p.Reduced || (readReduced != nil && ui.Untrack(readReduced))) {
 						attrs = append(attrs, spreadAnim)
 					}
 				}
 				ui.Box().Key(fmt.Sprintf("%s-c%d-%s", key, i, sl.id)).Style(attrs...).Children(func() {
+					// #005 集成点：待 mascot.Options.Variant 合入后直传 sl.variant。
 					mascot.WithPalette(p, func() mascot.State {
 						for _, it := range snapMemo.Get().Items {
 							if it.ID == sl.id {
@@ -169,7 +166,7 @@ func buildPillMascotCluster(
 						return sl.state
 					}, mascot.Options{
 						Key:          fmt.Sprintf("%s-mc%d-%s", key, i, sl.id),
-						Size:         faceSize,
+						Size:         pillMascotSize,
 						ColorName:    sl.colorName,
 						ReducedFn:    readReduced,
 						Paused:       paused,
@@ -190,16 +187,14 @@ func pillMascotClusterWidth(items []AgentItem) float32 {
 	if n == 1 {
 		return pillMascotSize
 	}
-	const coinSize float32 = 20
-	const step float32 = 13
-	const fanStep float32 = 2
-	return coinSize + float32(n-1)*(step+fanStep)
+	return pillMascotSize + float32(n-1)*(pillMascotStep+pillMascotFanStep)
 }
 
-// buildAvatarMascotRow 渲染展开列表中单只智能体 22px 高辨识活体 AI Mascot。
+// buildAvatarMascotRow 渲染展开列表中单只智能体 22px 高辨识无外圈活体 AI Mascot。
 func buildAvatarMascotRow(
 	key string,
 	avatar display.Avatar,
+	_ string, // 预留 #005 variant 透传口，待集成期直通 mascot.Options.Variant
 	stateFn func() mascot.State,
 	hostHover *ui.Signal[bool],
 	readReduced func() bool,

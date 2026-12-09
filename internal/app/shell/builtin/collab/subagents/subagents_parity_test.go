@@ -53,7 +53,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	preTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildComposerAbove(pal, locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
+		h.plugin.BuildTranscriptStatus(pal, locales.In(ui.Current().Locale()), stateplugins.TranscriptStatusReq{
 			PaneID: "primary", SessionID: "parent-pre", CWD: h.wsDir, Width: 560,
 		})
 	}, 640, 200)
@@ -70,7 +70,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 		ui.Column().Key("bar-stage").Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(16),
 		).Children(func() {
-			h.plugin.BuildComposerAbove(pal, locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
+			h.plugin.BuildTranscriptStatus(pal, locales.In(ui.Current().Locale()), stateplugins.TranscriptStatusReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 560,
 			})
 		})

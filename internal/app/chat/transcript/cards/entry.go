@@ -349,14 +349,8 @@ func WatchTranscriptDockGrowth(effDockH ui.Reader[float32], listEl *ui.ListEleme
 	})
 }
 
-// TranscriptBottomInset 计算对话流底部安全留白：主会话挂有活跃子任务 AgentsBar 时自动追加缓冲，避免回底按钮或底栏压住末行。
-func TranscriptBottomInset(a *state.App, isChild bool, sessionID string, base, agentsBarExtra float32) float32 {
-	if !isChild && a != nil && a.RT != nil && a.RT.ChildTasks != nil && sessionID != "" {
-		_ = a.Signals.Watch(kit.DomainPlugins)
-		if pending, _ := a.RT.ChildTasks.PendingSummary(sessionID); pending > 0 {
-			return base + agentsBarExtra
-		}
-	}
+// TranscriptBottomInset 计算对话流底部安全留白（子智能体状态胶囊已迁入对话流上下文尾部，不再在悬浮底栏追加额外缓冲）。
+func TranscriptBottomInset(_ *state.App, _ bool, _ string, base, _ float32) float32 {
 	return base
 }
 

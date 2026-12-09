@@ -169,12 +169,16 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 				})
 			}
 			if a.RT != nil && a.RT.Plugins != nil {
-				ui.Dynamic(func() {
-					a.watchDomains(kit.DomainChat, kit.DomainPlugins, kit.DomainLayout)
-					a.RT.Plugins.BuildComposerAbove(p, locales.In(c.Locale()), stateplugins.ComposerAboveReq{
-						PaneID: pc.cp.ID, SessionID: pc.sid(), CWD: pc.cwd(), Width: resolveCardW(),
-						Focused: a.IsActivePane(pc.cp) || inputFocusedSig.Get(), IsChild: isChild,
-					})
+				type aboveKeyT struct {
+					p, s, c, l string
+					sig        uint64
+				}
+				aboveKey := ui.NewMemo(func() aboveKeyT {
+					a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+					return aboveKeyT{pc.cp.ID, pc.sid(), pc.cwd(), c.Locale(), a.RT.Plugins.ComposerAboveSignature()}
+				})
+				ui.DynamicOn(aboveKey.Get, func(ak aboveKeyT) {
+					a.RT.Plugins.BuildComposerAbove(p, locales.In(ak.l), stateplugins.ComposerAboveReq{PaneID: ak.p, SessionID: ak.s, CWD: ak.c, Width: ui.Untrack(resolveCardW), Focused: a.IsActivePane(pc.cp), IsChild: isChild})
 				})
 			}
 			if !pc.cp.FloatingApprovalHost {
@@ -228,9 +232,7 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 						}).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"))
 					})
 				})
-				ui.Show(func() bool { a.watchDomains(kit.DomainComposer); return hasImageAttachments(pc.draft.Attachments) }, func() {
-					a.buildAttachmentStripFor(pc, peekCardW, p)
-				})
+				ui.Show(func() bool { a.watchDomains(kit.DomainComposer); return hasImageAttachments(pc.draft.Attachments) }, func() { a.buildAttachmentStripFor(pc, peekCardW, p) })
 				_, fontSize, lineH := a.composerChipMetrics(0)
 				if pc.cp.Child.ComposerDisabled {
 					a.buildDisabledComposerInput(p, pc, composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp), fontSize, lineH)
@@ -257,8 +259,7 @@ func (a *view) buildComposerFor(p theme.Palette, centered bool, cp *pane.ChatPan
 }
 
 func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM locales.Messages, pc paneComposer, centered, isChild bool, fontSize, lineH float32, palSig *ui.Signal[theme.Palette], inputSig *ui.Signal[string], chipsRevSig *ui.Signal[int], inputFocusedSig *ui.Signal[bool], currentView func() *state.SessionView, runningFn func() bool, resolveCardW, peekCardW func() float32, syncInputSig func()) {
-	pendingFocus := pc.draft.PendingFocus
-	if pendingFocus {
+	if pc.draft.PendingFocus {
 		c.Post(func() { pc.draft.PendingFocus = false })
 	}
 	sid := pc.sid()
@@ -279,7 +280,7 @@ func (a *view) buildComposerRichInput(c *ui.Context, p theme.Palette, initM loca
 		GhostHint: initM.FollowupTabHint(), FontSize: fontSize, LineHeight: lineH,
 		CodeFont: a.ResolvedCodeFont(), CodeFontSize: a.Prefs.CodeFontSizeValue(), MinLines: 1, MaxLines: 8,
 		MaxHeightFunc: func() float32 { return c.Size().Get().Height / 3 },
-		PadTop:        14, PadRight: 18, PadBottom: 8, PadLeft: 18, AutoFocus: (centered && !hasHumanCard) || pendingFocus, Ref: pc.inputEl,
+		PadTop:        14, PadRight: 18, PadBottom: 8, PadLeft: 18, AutoFocus: (centered && !hasHumanCard) || pc.draft.PendingFocus, Ref: pc.inputEl,
 		TokensVersion: func() int {
 			a.watchDomains(kit.DomainComposer)
 			return (pc.ac.ExtCacheGen << 20) ^ (len(pc.ac.Commands) << 10) ^ len(pc.ac.Skills)

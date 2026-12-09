@@ -68,14 +68,8 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 	msgs := locales.In(ui.Current().Locale())
 	sid := paneSessionID(cp, view)
 	spec := cards.DeliveryRowSpec{
-		Key:          paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
-		PaneID:       paneID(cp),
-		SessionID:    sid,
-		MessageSeq:   msg.Seq,
-		Body:         body,
-		Width:        width,
-		Reduced:      a.ReduceMotion() || p.Reduced,
-		OnOpenSource: a.host.OpenSession,
+		Key: paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)), PaneID: paneID(cp), SessionID: sid,
+		MessageSeq: msg.Seq, Body: body, Width: width, Reduced: a.ReduceMotion() || p.Reduced, OnOpenSource: a.host.OpenSession,
 	}
 	if msg.Delivery != nil {
 		d := msg.Delivery
@@ -98,11 +92,7 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 				matchTitle = strings.TrimSpace(specs[i].Summary)
 			}
 			for _, sum := range a.Sessions {
-				if matchTitle == "" || sum.SpawnOriginID() != sid {
-					continue
-				}
-				if (sum.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(sum.SpawnedFromMeta.Name), matchTitle)) ||
-					strings.EqualFold(strings.TrimSpace(sum.Title), matchTitle) {
+				if matchTitle != "" && sum.SpawnOriginID() == sid && ((sum.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(sum.SpawnedFromMeta.Name), matchTitle)) || strings.EqualFold(strings.TrimSpace(sum.Title), matchTitle)) {
 					specs[i].SourceSession = sum.ID
 					break
 				}
@@ -265,13 +255,8 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 		}
 		if last.HasTail {
 			tail := state.TranscriptItem{
-				Kind:          state.ItemTail,
-				Key:           "transcript-tail",
-				TopGap:        6,
-				RoundIdx:      -1,
-				TurnMessages:  last.TurnMessages,
-				LastReplyMsg:  last.LastReplyMsg,
-				SessionActive: last.SessionActive,
+				Kind: state.ItemTail, Key: "transcript-tail", TopGap: 6, RoundIdx: -1,
+				TurnMessages: last.TurnMessages, LastReplyMsg: last.LastReplyMsg, SessionActive: last.SessionActive,
 			}
 			last.HasTail = false
 			return append(out, card, tail)
@@ -371,6 +356,19 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 	}
 	ui.Column().Key(paneScopedKey(cp, "plugin-conv-cards-"+cardID)).Style(s.Width(s.Fill), s.Padding(8, 0, 6, 0)).Children(func() {
 		a.RT.Plugins.BuildConversationCards(p, stateplugins.ConversationCardReq{SessionID: sid, CardID: cardID, Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView, BuildFallback: func() {}})
+	})
+}
+
+// buildTranscriptAgentStatusFor 在对话流上下文尾部独立稳定行渲染插件状态胶囊（Key 仅绑定 sessionKey）。
+func (a *view) buildTranscriptAgentStatusFor(view *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	c, sid, cwd, isChild := ui.Current(), paneSessionID(cp, view), a.paneCWD(cp, view), cp != nil && cp.IsChild()
+	ui.Column().Key(paneScopedKey(cp, "agent-status-row-"+view.UiKey())).Style(s.Width(s.Fill), s.Padding(2, 0, 2, 0)).Children(func() {
+		ui.DynamicOn(c.Locale, func(loc string) {
+			a.RT.Plugins.BuildTranscriptStatus(p, locales.In(loc), stateplugins.TranscriptStatusReq{PaneID: paneID(cp), SessionID: sid, CWD: cwd, IsChild: isChild})
+		})
 	})
 }
 

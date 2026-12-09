@@ -1,5 +1,5 @@
 // cards.go 实现 plume.subagents 的 ChatCardContributor（单行紧凑 TaskCard 与 24px 无框 FlowRow 投递行）
-// 以及 ComposerAboveContributor（主会话 Agent status 纯正灵动岛胶囊与 0→>0 自动展开策略）。
+// 以及 TranscriptStatusContributor（对话流上下文尾部原地单容器 Agent status 状态胶囊与 0→>0 自动展开策略）。
 package subagents
 
 import (
@@ -48,8 +48,7 @@ func (p *Plugin) buildToolCardContent(pal theme.Palette, m locales.Messages, req
 	}
 	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, lookupID)
 	if hasLive {
-		meta.TaskID, meta.SessionID, meta.Agent = liveTask.ID, liveTask.SessionID, liveTask.Agent
-		meta.Description, meta.State = liveTask.Description, string(liveTask.State)
+		meta.TaskID, meta.SessionID, meta.Agent, meta.Description, meta.State = liveTask.ID, liveTask.SessionID, liveTask.Agent, liveTask.Description, string(liveTask.State)
 	}
 	// 非真正派发出的错误调用（如参数非法/角色禁用）回退标准工具行，不画 @general 空壳卡。
 	if req.IsError && !hasLive && meta.TaskID == "" && !nativeview.IsNativeSubagentTool(req.ToolName) && req.BuildFallback != nil {
@@ -69,8 +68,7 @@ func (p *Plugin) buildToolCardContent(pal theme.Palette, m locales.Messages, req
 		bg, borderCol, statusCol = pal.Danger.Alpha(0.10), pal.Danger.Alpha(0.40), pal.Danger
 	}
 	cardHover := ui.NewSignal(false)
-	card := ui.Row().Key(cardKey).Style(s.Width(s.Fill), s.Radius(pal.RCard), s.Align(s.Center), s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8))
-	card.OnHover(cardHover.Set)
+	card := ui.Row().Key(cardKey).Style(s.Width(s.Fill), s.Radius(pal.RCard), s.Align(s.Center), s.Background(bg), s.BorderWidth(1), s.BorderColor(borderCol), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8)).OnHover(cardHover.Set)
 	card.Children(func() {
 		display.AgentAvatarAnimated(cardKey+"-av", av, 18, taskAvatarMood(st, waiting), pal, cardHover)
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
@@ -113,11 +111,8 @@ func chooseTaskState(isErr, pending bool) domain.TaskState {
 
 // MatchDeliveryRow 声明接管来自 plume.subagents 的后台回报投递行渲染。
 func (p *Plugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
-	if !p.enabled.Load() {
-		return false
-	}
 	kind := strings.ToLower(strings.TrimSpace(req.DeliveryKind))
-	return kind == domain.PluginID || kind == "subagent" || strings.HasPrefix(kind, "plume.subagents")
+	return p.enabled.Load() && (kind == domain.PluginID || kind == "subagent" || strings.HasPrefix(kind, "plume.subagents"))
 }
 
 func deliveryEntryMoodAndOutcome(e domain.SubagentDeliveryEntry, msg msgBundle) (display.AvatarMood, string, bool) {
@@ -149,15 +144,9 @@ func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req sta
 		}
 		tipLines = append(tipLines, msg.deliveryTooltipLine(e, outcome))
 	}
-	tooltip := strings.Join(tipLines, "\n")
-
-	rowKey := fmt.Sprintf("subagents-deliv-%s-%s-%d-%s", strings.TrimSpace(req.PaneID), req.SessionID, req.MessageSeq, first.TaskID)
-	btn := ui.ButtonBase().Key(rowKey).Group().Style(
-		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24),
-		s.Padding(0), s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
-	).Label(tooltip)
+	tooltip, rowKey := strings.Join(tipLines, "\n"), fmt.Sprintf("subagents-deliv-%s-%s-%d-%s", strings.TrimSpace(req.PaneID), req.SessionID, req.MessageSeq, first.TaskID)
+	btn := ui.ButtonBase().Key(rowKey).Group().Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Padding(0), s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer)).Label(tooltip)
 	pal.Hover(btn)
-
 	var btnHover *ui.Signal[bool]
 	if len(entries) > 1 {
 		btnHover = ui.NewSignal(false)
@@ -213,10 +202,18 @@ func (p *Plugin) BuildDeliveryRow(pal theme.Palette, m locales.Messages, req sta
 	})
 }
 
-// BuildComposerAbove 在主会话底部输入框上方渲染纯正 Agent status 灵动岛胶囊：
-// 全周期可见（运行中实时活体展示、完成后停留收尾摘要供随时回顾），点击原地弹簧变形展开 384px+ 详情卡片，
-// 彻底取代旧版全宽 AgentsBar 与下拉 RosterPopover，点击单只智能体直达右侧边栏聚焦详情。
-func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
+// HasTranscriptStatus 报告顶层会话是否需要在对话流尾部挂载独立稳定的子智能体状态行，并无副作用记录首次观测基线。
+func (p *Plugin) HasTranscriptStatus(sessionID string, isChild bool) bool {
+	if !p.enabled.Load() || isChild || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	tasks := p.Registry().Store().ListTasks(sessionID)
+	p.observeSessionBaseline(sessionID, tasks)
+	return len(tasks) > 0
+}
+
+// BuildTranscriptStatus 在主会话对话流上下文尾部（ItemAgentStatus 独立稳定行）渲染原地单容器 Agent status 状态胶囊。
+func (p *Plugin) BuildTranscriptStatus(pal theme.Palette, m locales.Messages, req stateplugins.TranscriptStatusReq) {
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
@@ -291,7 +288,7 @@ func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req s
 	})
 }
 
-func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, req stateplugins.ComposerAboveReq, tasks []domain.TaskRecord, now time.Time) agentstatus.Snapshot {
+func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, req stateplugins.TranscriptStatusReq, tasks []domain.TaskRecord, now time.Time) agentstatus.Snapshot {
 	if len(tasks) == 0 {
 		return agentstatus.Snapshot{MaxWidth: req.Width}
 	}
@@ -356,9 +353,9 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 		if !t.State.IsActive() {
 			delete(p.ui.stoppingTasks, t.ID)
 		}
-		st := taskIslandState(t.State, waiting)
+		st, av := taskIslandState(t.State, waiting), p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars)
 		items = append(items, agentstatus.AgentItem{
-			ID: t.ID, Title: desc, Role: t.Agent, Avatar: p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars),
+			ID: t.ID, Title: desc, Role: t.Agent, Variant: string(av.Shape), Avatar: av,
 			MascotState: p.mascotStateForTask(t, waiting, act), State: st,
 			Activity: rowAct, ActivityKind: agentstatus.InferActivityKind(st, act), StatusBadge: badge,
 			Elapsed: elapsed, CallsText: callsText, CanStop: t.State.IsActive() && !t.IsProviderNative(),

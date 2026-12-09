@@ -337,7 +337,7 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 				h.plugin.BuildDeliveryRow(pal, m, stateplugins.DeliveryRowReq{
 					SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
 				})
-				h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+				h.plugin.BuildTranscriptStatus(pal, m, stateplugins.TranscriptStatusReq{
 					SessionID: "parent-1", CWD: h.wsDir, Width: 600,
 				})
 				envSecs[0].Render(pal)
