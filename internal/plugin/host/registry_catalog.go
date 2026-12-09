@@ -232,10 +232,14 @@ func hasCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Cap
 
 func isIdentityStillTrusted(
 	policy TrustPolicy,
+	origin trust.PluginOrigin,
 	pluginID, dirPath, manifestSHA, artifactSHA, uiDigest, keyID string,
 	unsigned, localTrusted bool,
 ) bool {
 	if localTrusted {
+		if origin == OriginLocal {
+			return true
+		}
 		if policy.LocalTrust == nil {
 			return false
 		}

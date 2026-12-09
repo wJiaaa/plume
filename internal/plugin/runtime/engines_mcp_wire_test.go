@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"plume/internal/core/agent"
@@ -141,4 +142,54 @@ func TestBindTurnMCPBridgeZeroInstanceGenFallsBackToHost(t *testing.T) {
 		t.Fatalf("BindTurnMCPBridge with host fallback failed: ep=%+v ok=%v err=%v", ep, ok, err)
 	}
 	rt.UnbindTurnMCPBridge("sess-host", "turn-1")
+}
+
+func TestMCPBridgeOnTurnActivityHookTracksPluginAndTurn(t *testing.T) {
+	var (
+		gotPlugin string
+		gotTurn   string
+		acquired  int
+		released  int
+	)
+	srv := mcpbridge.NewServer(mcpbridge.ServerConfig{
+		OnTurnActivity: func(pluginID, turnID string) func() {
+			gotPlugin, gotTurn = pluginID, turnID
+			acquired++
+			return func() { released++ }
+		},
+	})
+	t.Cleanup(func() { _ = srv.Close(context.Background()) })
+
+	reg := agent.NewRegistry()
+	reg.RegisterTool(mcpWireStubTool{name: "memory_search", readOnly: true})
+	srv.SetAgent(reg, nil)
+
+	ep, ok, err := srv.BindTurn(mcpbridge.TurnBinding{
+		SessionID:  "sess-act",
+		TurnID:     "turn-act-1",
+		PluginID:   "com.plumeai.codex",
+		IsTopLevel: true,
+		ToolCtx:    &agent.ToolContext{SessionID: "sess-act", TurnID: "turn-act-1"},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn failed: ok=%v err=%v", ok, err)
+	}
+	defer srv.UnbindTurn("sess-act", "turn-act-1")
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{}}}`
+	req, err := http.NewRequest(http.MethodPost, ep.URL, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", ep.Headers["Authorization"])
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("tools/call failed: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if acquired != 1 || released != 1 || gotPlugin != "com.plumeai.codex" || gotTurn != "turn-act-1" {
+		t.Fatalf("unexpected OnTurnActivity tracking: acq=%d rel=%d plugin=%q turn=%q", acquired, released, gotPlugin, gotTurn)
+	}
 }

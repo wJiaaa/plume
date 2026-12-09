@@ -385,3 +385,15 @@ func (h *Host) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancel
 	}
 	return inst.transport.CancelEngineTurn(body)
 }
+
+// HoldEngineTurnActivity 在宿主带外工具（如 mcpbridge）执行期间暂停对应外部引擎回合的空闲计时并续期。
+func (h *Host) HoldEngineTurnActivity(pluginID, turnID string) func() {
+	if h == nil || h.closed.Load() || turnID == "" {
+		return func() {}
+	}
+	inst, err := h.resolveTurnInst(pluginID, turnID, "", false, false)
+	if err != nil || inst == nil || inst.transport == nil {
+		return func() {}
+	}
+	return inst.transport.HoldEngineTurnActivity(turnID)
+}

@@ -81,7 +81,7 @@ func TestEngineModelsListAndValidation(t *testing.T) {
 
 func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
 	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.eng", Generation: "inst:1"})
-	h.tr.toolIdleTimeout = 100 * time.Millisecond
+	h.tr.engineTurnIdleTimeout = 100 * time.Millisecond
 
 	turnCancelCh := make(chan pluginapi.EngineTurnCancelBody, 4)
 	genericCancelCh := make(chan string, 4)
@@ -445,7 +445,7 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 			}
 		},
 	})
-	h.tr.toolIdleTimeout = 60 * time.Millisecond
+	h.tr.engineTurnIdleTimeout = 60 * time.Millisecond
 
 	capRespCh := make(chan pluginapi.Envelope, 4)
 	go func() {
@@ -551,5 +551,90 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 	}
 	if got := <-capDone; got != pluginapi.CapApprovalRequest {
 		t.Fatalf("capDone = %q, want %q", got, pluginapi.CapApprovalRequest)
+	}
+}
+
+func TestStartEngineTurnIdleBudgetDecoupledFromToolTimeoutAndActivityHold(t *testing.T) {
+	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.eng", Generation: "inst:1"})
+	if got := h.tr.engineTurnIdleBudget(); got != defaultEngineTurnIdleTimeout {
+		t.Fatalf("default engineTurnIdleBudget = %v, want %v", got, defaultEngineTurnIdleTimeout)
+	}
+	if h.tr.engineTurnIdleBudget() <= h.tr.toolIdleBudget() {
+		t.Fatalf("engineTurnIdleBudget (%v) must exceed short toolIdleBudget (%v)", h.tr.engineTurnIdleBudget(), h.tr.toolIdleBudget())
+	}
+
+	// 短 toolIdleTimeout 不得误杀外部引擎回合；同时 HoldEngineTurnActivity 期间应暂停空闲超时，释放后再按新窗口计时。
+	h.tr.toolIdleTimeout = 25 * time.Millisecond
+	h.tr.engineTurnIdleTimeout = 70 * time.Millisecond
+
+	started := make(chan string, 2)
+	releaseTurn := make(chan struct{})
+	go func() {
+		for {
+			env, err := pluginapi.ReadFrame(h.inR)
+			if err != nil {
+				return
+			}
+			if env.Kind != pluginapi.KindRequest || env.Op != pluginapi.OpEngineTurnStart {
+				continue
+			}
+			req, derr := pluginapi.DecodeEngineTurnRequest(env.Body)
+			if derr != nil {
+				continue
+			}
+			started <- req.TurnID
+			if req.TurnID == "turn-hold-ok" {
+				go func(reqID string) {
+					<-releaseTurn
+					resBody, _ := json.Marshal(pluginapi.EngineTurnResult{StopReason: "done", Text: "held"})
+					_ = h.writePluginFrame(pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: reqID,
+						OK: pluginapi.BoolPtr(true), Body: resBody,
+					})
+				}(env.ID)
+			}
+		}
+	}()
+
+	doneCh := make(chan error, 1)
+	go func() {
+		_, err := h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
+			TurnID:    "turn-hold-ok",
+			SessionID: "sess-hold",
+			EngineID:  "demo-eng",
+			Text:      "wait on mcpbridge",
+		}, nil)
+		doneCh <- err
+	}()
+
+	select {
+	case tid := <-started:
+		if tid != "turn-hold-ok" {
+			t.Fatalf("unexpected started turnId %q", tid)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for turn start")
+	}
+
+	// 持锁时间超过 2 倍 engineTurnIdleTimeout 且远超 toolIdleTimeout，期间回合必须存活。
+	release := h.tr.HoldEngineTurnActivity("turn-hold-ok")
+	timer := time.NewTimer(160 * time.Millisecond)
+	select {
+	case err := <-doneCh:
+		timer.Stop()
+		release()
+		t.Fatalf("turn terminated prematurely during HoldEngineTurnActivity: %v", err)
+	case <-timer.C:
+	}
+	release()
+	close(releaseTurn)
+
+	select {
+	case err := <-doneCh:
+		if err != nil {
+			t.Fatalf("StartEngineTurn after HoldEngineTurnActivity failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for StartEngineTurn completion")
 	}
 }

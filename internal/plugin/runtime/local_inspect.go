@@ -6,7 +6,6 @@ package pluginruntime
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -78,14 +77,10 @@ func InspectLocalDir(dir string) (LocalInspectResult, error) {
 		return LocalInspectResult{}, err
 	}
 
-	// 复用宿主 OriginLocal 双轨核验（内部直接执行 trust.VerifyArtifactFile 与 trust.VerifyUIAssets）；
-	// 传入空 TrustPolicy 时仅在全部资产与防软链校验均通过后才返回 local_approval_required。
+	// 复用宿主 OriginLocal 完整性核验（内部直接执行清单解析、防软链及 trust.VerifyArtifactFile / trust.VerifyUIAssets）。
 	verified, verifyErr := pluginhost.NewVerifier().VerifyForOrigin(pluginhost.OriginLocal, cleanDir, rawManifest, nil, pluginhost.TrustPolicy{})
 	if verifyErr != nil {
-		var perr *pluginapi.Error
-		if !errors.As(verifyErr, &perr) || perr.Code != pluginapi.CodeUntrusted || perr.Message != pluginhost.LocalTrustReasonRequired {
-			return LocalInspectResult{}, verifyErr
-		}
+		return LocalInspectResult{}, verifyErr
 	}
 	if verified.ArtifactSHA256 == "" {
 		return LocalInspectResult{}, pluginapi.NewError(pluginapi.CodeUntrusted, "plugin artifact verification failed")

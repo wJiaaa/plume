@@ -126,6 +126,7 @@ func (p *externalPlugin) runSingleflightStart(
 		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded before launch")
 	}
 	p.startCancel = startCancel
+	p.startingOrigin = snap.Origin
 	p.startingKeyID = snap.KeyID
 	p.startingUnsigned = snap.Unsigned
 	p.startingLocalTrust = snap.LocalTrusted
@@ -168,7 +169,7 @@ func (p *externalPlugin) runSingleflightStart(
 		!p.waitingDeps &&
 		p.current.Generation == snap.Generation &&
 		p.startCancel != nil &&
-		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
+		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.Origin, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
 	if stillCurrentAndTrusted {
 		imgCopy := img
 		p.stagedImage = &imgCopy
@@ -350,7 +351,7 @@ func (p *externalPlugin) runSingleflightStart(
 		!p.userDisabled &&
 		!p.waitingDeps &&
 		p.current.Generation == snap.Generation &&
-		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
+		isIdentityStillTrusted(h.cfg.TrustPolicy, snap.Origin, snap.ID, snap.DirPath, snap.ManifestSHA256, snap.ArtifactSHA256, snap.UIAssetsDigest, snap.KeyID, snap.Unsigned, snap.LocalTrusted)
 	if validToPublish {
 		if p.restarts > 0 {
 			h.totalRestarts.Add(1)

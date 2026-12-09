@@ -310,8 +310,13 @@ func formatExternalReason(raw string, localTrustPending bool, m locales.Messages
 			detail = trimmed
 		}
 	}
-	if code == "" && localTrustPending {
+	if code == "untrusted" && (detail == "local_approval_required" || detail == "local_digest_changed") {
+		code = detail
+		detail = ""
+	}
+	if (code == "" || code == "untrusted") && localTrustPending {
 		code = "local_approval_required"
+		detail = ""
 	}
 
 	en := m.SettingsPluginsStatusEnabled() == "Enabled"

@@ -146,6 +146,7 @@ type externalPlugin struct {
 	startCancel         context.CancelFunc
 	startDone           chan struct{}
 	lastStartErr        *pluginapi.Error
+	startingOrigin      trust.PluginOrigin
 	startingKeyID       string
 	startingUnsigned    bool
 	startingLocalTrust  bool
@@ -162,6 +163,7 @@ type externalPlugin struct {
 
 func (p *externalPlugin) clearStartingLocked() {
 	p.startCancel = nil
+	p.startingOrigin = ""
 	p.startingKeyID = ""
 	p.startingUnsigned = false
 	p.startingLocalTrust = false

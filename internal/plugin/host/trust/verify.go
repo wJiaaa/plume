@@ -126,7 +126,8 @@ func (Verifier) Verify(rawManifest []byte, signature []byte, policy TrustPolicy)
 
 // VerifyForOrigin 按插件来源分流执行 v2 清单解析、当前平台目标产物与 UI 资产核验及双轨信任校验。
 // OriginMarket 强制 Ed25519 签名（仅开发标签+环境变量允许缺失签名，坏签永不放行）；
-// OriginLocal / OriginEnvPath 有合法签名时走 Keyring 放行，无签名时强制核验 policy.LocalTrust。
+// OriginLocal 有签名走 Keyring（坏签永不放行），无签名经清单与资产 SHA-256 核验后直接放行；
+// OriginEnvPath 有合法签名走 Keyring，无签名强制核验 policy.LocalTrust。
 func (v Verifier) VerifyForOrigin(origin PluginOrigin, dirPath string, rawManifest, signature []byte, policy TrustPolicy) (VerifiedManifest, error) {
 	return v.verifyForOriginWithTarget(origin, dirPath, rawManifest, signature, policy, CurrentPlatform())
 }
@@ -147,7 +148,7 @@ func (v Verifier) verifyForOriginWithTarget(origin PluginOrigin, dirPath string,
 
 	case OriginLocal, OriginEnvPath:
 		if signature != nil {
-			// 本地/开发插件一旦提供 manifest.sig，必须通过严格 Ed25519 验签，绝不因坏签回退至本地信任表。
+			// 本地/开发插件一旦提供 manifest.sig，必须通过严格 Ed25519 验签，绝不因坏签回退至免签放行。
 			verified, err := v.Verify(rawManifest, signature, policy)
 			if err != nil {
 				return VerifiedManifest{}, err
@@ -167,6 +168,12 @@ func (v Verifier) verifyForOriginWithTarget(origin PluginOrigin, dirPath string,
 		partial, err = verifyDiskAssetsInto(dirPath, partial, target)
 		if err != nil {
 			return VerifiedManifest{}, err
+		}
+		if origin == OriginLocal {
+			// <DataDir>/local-plugins 目录下的无签名本地插件通过完整性核验后直接信任并允许热更新。
+			partial.LocalTrusted = true
+			partial.LocalDevMode = true
+			return partial, nil
 		}
 		if policy.LocalTrust == nil {
 			return partial, pluginapi.NewError(pluginapi.CodeUntrusted, LocalTrustReasonRequired)

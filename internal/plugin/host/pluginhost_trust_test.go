@@ -204,7 +204,7 @@ func TestTrustVersionIsolationAndPermissionNegatives(t *testing.T) {
 func TestApproveLocalTrustUIAssetsStagingAndRevoke(t *testing.T) {
 	binBytes, binSHA, tpl := buildExternalFixture(t)
 	dataDir := t.TempDir()
-	localDir := filepath.Join(dataDir, "local-plugins")
+	envDir := filepath.Join(dataDir, "env-plugins")
 	stagingDir := filepath.Join(dataDir, ".plugin-staging")
 
 	writeLocalDemo := func(htmlBody string) string {
@@ -213,14 +213,14 @@ func TestApproveLocalTrustUIAssetsStagingAndRevoke(t *testing.T) {
 		sum := sha256.Sum256(htmlBytes)
 		uiSHA := hex.EncodeToString(sum[:])
 
-		pluginDir := filepath.Join(localDir, "local.demo")
+		pluginDir := filepath.Join(envDir, "local.demo")
 		if err := os.MkdirAll(filepath.Join(pluginDir, "ui"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(pluginDir, "ui", "index.html"), htmlBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return installTestPlugin(t, localDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+		return installTestPlugin(t, envDir, binBytes, binSHA, tpl, fixtureInstallOpts{
 			ID:      "local.demo",
 			SkipSig: true,
 			MutateJSON: func(s string) string {
@@ -235,9 +235,10 @@ func TestApproveLocalTrustUIAssetsStagingAndRevoke(t *testing.T) {
 
 	launcher := newTestControlledLauncher(stagingDir, binSHA)
 	host := New(Config{
-		DataDir:    dataDir,
-		StagingDir: stagingDir,
-		Launcher:   launcher,
+		DataDir:     dataDir,
+		PluginRoots: []PluginRoot{{Origin: OriginEnvPath, Dir: envDir}},
+		StagingDir:  stagingDir,
+		Launcher:    launcher,
 	})
 	t.Cleanup(func() {
 		_ = host.Close(context.Background())
@@ -337,5 +338,94 @@ func TestApproveLocalTrustUIAssetsStagingAndRevoke(t *testing.T) {
 	}
 	if _, alive := host.RunningPID("local.demo"); alive {
 		t.Fatal("RevokeLocalTrust must immediately stop running plugin process")
+	}
+}
+
+func TestOriginLocalDirectTrustHotReloadAndTamperQuarantine(t *testing.T) {
+	binBytes, binSHA, tpl := buildExternalFixture(t)
+	dataDir := t.TempDir()
+	localDir := filepath.Join(dataDir, "local-plugins")
+	stagingDir := filepath.Join(dataDir, ".plugin-staging")
+
+	writeLocalDirect := func(htmlBody string) string {
+		t.Helper()
+		htmlBytes := []byte(htmlBody)
+		sum := sha256.Sum256(htmlBytes)
+		uiSHA := hex.EncodeToString(sum[:])
+
+		pluginDir := filepath.Join(localDir, "local.direct")
+		if err := os.MkdirAll(filepath.Join(pluginDir, "ui"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pluginDir, "ui", "index.html"), htmlBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return installTestPlugin(t, localDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+			ID:      "local.direct",
+			SkipSig: true,
+			MutateJSON: func(s string) string {
+				uiBlock := fmt.Sprintf(`"uiAssets": [{"path": "ui/index.html", "sha256": %q, "size": %d}],`, uiSHA, len(htmlBytes))
+				s = strings.Replace(s, `"tools": [`, uiBlock+"\n  \"tools\": [", 1)
+				settingsSlot := `{ "kind": "settings", "id": "direct_settings", "title": "Direct Settings", "entry": "ui/index.html" },`
+				return strings.Replace(s, `"uiSlots": [`, "\"uiSlots\": [\n    "+settingsSlot, 1)
+			},
+		})
+	}
+	pluginDir := writeLocalDirect("<html><body>v1</body></html>")
+
+	launcher := newTestControlledLauncher(stagingDir, binSHA)
+	host := New(Config{
+		DataDir:    dataDir,
+		StagingDir: stagingDir,
+		Launcher:   launcher,
+	})
+	t.Cleanup(func() {
+		_ = host.Close(context.Background())
+		launcher.assertZeroResidualProcesses(t)
+	})
+
+	// 1. local-plugins 下无签名插件无需审批即可启用、暂存 UI 并调用。
+	cat, err := host.Refresh(context.Background())
+	if err != nil || len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusEnabled || cat.Plugins[0].LocalTrustPending {
+		t.Fatalf("local-plugins plugin expected enabled directly, got cat=%+v err=%v", cat.Plugins, err)
+	}
+	uiDir, _, _, ok := host.StagedUIAssets("local.direct")
+	if !ok {
+		t.Fatal("expected StagedUIAssets ok for local-plugins plugin")
+	}
+	if got, err := os.ReadFile(filepath.Join(uiDir, "index.html")); err != nil || string(got) != "<html><body>v1</body></html>" {
+		t.Fatalf("staged v1 ui mismatch: got=%q err=%v", string(got), err)
+	}
+	if _, err := host.Call(context.Background(), "local.direct/echo", json.RawMessage(`{"text":"v1"}`)); err != nil {
+		t.Fatalf("local-plugins plugin call failed: %v", err)
+	}
+
+	// 2. 重新编译/覆盖写入一致的新清单与 UI 资产时，免复审无感热更新。
+	writeLocalDirect("<html><body>v2</body></html>")
+	cat, err = host.Refresh(context.Background())
+	if err != nil || len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusEnabled || cat.Plugins[0].LocalTrustPending {
+		t.Fatalf("local-plugins rebuild expected seamless hot-reload, got cat=%+v err=%v", cat.Plugins, err)
+	}
+	uiDirV2, _, _, ok := host.StagedUIAssets("local.direct")
+	if !ok {
+		t.Fatal("expected StagedUIAssets ok after v2 rebuild")
+	}
+	if got, err := os.ReadFile(filepath.Join(uiDirV2, "index.html")); err != nil || string(got) != "<html><body>v2</body></html>" {
+		t.Fatalf("staged v2 ui mismatch: got=%q err=%v", string(got), err)
+	}
+	if _, err := host.Call(context.Background(), "local.direct/echo", json.RawMessage(`{"text":"v2"}`)); err != nil {
+		t.Fatalf("v2 call failed: %v", err)
+	}
+
+	// 3. 磁盘资产被篡改（与 manifest SHA-256 不符）时必须立即隔离并强杀存活实例。
+	if err := os.WriteFile(filepath.Join(pluginDir, "ui", "index.html"), []byte("<html><body>tampered</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat, err = host.Refresh(context.Background())
+	if err != nil || len(cat.Plugins) != 1 || cat.Plugins[0].Status != StatusDisabled || cat.Plugins[0].DisabledCode != pluginapi.CodeUntrusted {
+		t.Fatalf("tampered local-plugins asset must quarantine plugin, got cat=%+v err=%v", cat.Plugins, err)
+	}
+	if _, alive := host.RunningPID("local.direct"); alive {
+		t.Fatal("tampered local-plugins process must be force-killed on Refresh")
 	}
 }

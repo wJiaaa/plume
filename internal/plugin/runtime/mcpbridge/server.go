@@ -28,26 +28,28 @@ const (
 )
 
 type requestContext struct {
-	sessionID     string
-	routeID       string
-	active        *activeTurn
-	reg           *agent.Registry
-	filterFn      func() agent.SessionToolFilter
-	execFn        ToolExecutor
-	serverName    string
-	serverVersion string
-	instructions  string
+	sessionID      string
+	routeID        string
+	active         *activeTurn
+	reg            *agent.Registry
+	filterFn       func() agent.SessionToolFilter
+	execFn         ToolExecutor
+	onTurnActivity func(pluginID, turnID string) func()
+	serverName     string
+	serverVersion  string
+	instructions   string
 }
 
 // Server 管理本地回环 Streamable HTTP MCP 监听、会话路由令牌与各会话当前活跃回合槽。
 type Server struct {
-	mu            sync.RWMutex
-	reg           *agent.Registry
-	filterFn      func() agent.SessionToolFilter
-	execFn        ToolExecutor
-	serverName    string
-	serverVersion string
-	instructions  string
+	mu             sync.RWMutex
+	reg            *agent.Registry
+	filterFn       func() agent.SessionToolFilter
+	execFn         ToolExecutor
+	onTurnActivity func(pluginID, turnID string) func()
+	serverName     string
+	serverVersion  string
+	instructions   string
 
 	listener net.Listener
 	httpSrv  *http.Server
@@ -62,14 +64,15 @@ type Server struct {
 // NewServer 创建尚未启动监听的 MCP 工具桥服务器；监听会在首次有效 BindTurn 时懒启动。
 func NewServer(cfg ServerConfig) *Server {
 	return &Server{
-		reg:           cfg.Registry,
-		filterFn:      cfg.SessionToolFilter,
-		execFn:        cfg.ToolExecutor,
-		serverName:    cmp.Or(strings.TrimSpace(cfg.ServerName), DefaultServerName),
-		serverVersion: cmp.Or(strings.TrimSpace(cfg.ServerVersion), DefaultServerVersion),
-		instructions:  strings.TrimSpace(cfg.Instructions),
-		bySession:     make(map[string]*sessionRoute),
-		byRouteID:     make(map[string]*sessionRoute),
+		reg:            cfg.Registry,
+		filterFn:       cfg.SessionToolFilter,
+		execFn:         cfg.ToolExecutor,
+		onTurnActivity: cfg.OnTurnActivity,
+		serverName:     cmp.Or(strings.TrimSpace(cfg.ServerName), DefaultServerName),
+		serverVersion:  cmp.Or(strings.TrimSpace(cfg.ServerVersion), DefaultServerVersion),
+		instructions:   strings.TrimSpace(cfg.Instructions),
+		bySession:      make(map[string]*sessionRoute),
+		byRouteID:      make(map[string]*sessionRoute),
 	}
 }
 
@@ -162,6 +165,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	// 替换不可变 activeTurn 指针，保证并发请求读取快照无数据竞争，并在解锁后取消被顶替的旧回合上下文。
 	route.active = &activeTurn{
 		turnID:      turnID,
+		pluginID:    pluginID,
 		isTopLevel:  b.IsTopLevel,
 		readOnly:    b.ReadOnly,
 		planMode:    b.PlanMode,
@@ -320,15 +324,16 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	expectedToken := route.bearerToken
 	rc := requestContext{
-		sessionID:     route.sessionID,
-		routeID:       route.routeID,
-		active:        route.active,
-		reg:           s.reg,
-		filterFn:      s.filterFn,
-		execFn:        s.execFn,
-		serverName:    s.serverName,
-		serverVersion: s.serverVersion,
-		instructions:  s.instructions,
+		sessionID:      route.sessionID,
+		routeID:        route.routeID,
+		active:         route.active,
+		reg:            s.reg,
+		filterFn:       s.filterFn,
+		execFn:         s.execFn,
+		onTurnActivity: s.onTurnActivity,
+		serverName:     s.serverName,
+		serverVersion:  s.serverVersion,
+		instructions:   s.instructions,
 	}
 	s.mu.RUnlock()
 

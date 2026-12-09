@@ -14,6 +14,7 @@ import (
 
 type activeTurn struct {
 	turnID      string
+	pluginID    string
 	isTopLevel  bool
 	readOnly    bool
 	planMode    bool

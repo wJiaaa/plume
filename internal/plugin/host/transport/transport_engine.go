@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -62,7 +63,7 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn deadline exceeded")
 	}
 	hardDur := time.Duration(hardMs) * time.Millisecond
-	idleDur := t.toolIdleBudget()
+	idleDur := t.engineTurnIdleBudget()
 	if hardDur < idleDur {
 		idleDur = hardDur
 	}
@@ -300,6 +301,18 @@ func (t *HostTransport) handleEngineTurnEvent(raw json.RawMessage) {
 	}
 	if onEvent != nil {
 		onEvent(ev)
+	}
+}
+
+// HoldEngineTurnActivity 在宿主带外工具（如 mcpbridge）执行期间暂停对应外部引擎回合的空闲计时并在结束时续期。
+func (t *HostTransport) HoldEngineTurnActivity(turnID string) func() {
+	entry := t.beginEngineTurnCap(turnID)
+	if entry == nil {
+		return func() {}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() { t.endEngineTurnCap(entry) })
 	}
 }
 

@@ -168,7 +168,15 @@ func TestDiscoverPluginRootsPriorityShadowsAndDirectEnvDir(t *testing.T) {
 func TestDiscoverPluginRootsLocalTrustAndNodeRuntime(t *testing.T) {
 	base := t.TempDir()
 	localRoot := filepath.Join(base, "local-plugins")
-	pluginDir := filepath.Join(localRoot, "vendor.nodeui")
+	localDir := filepath.Join(localRoot, "vendor.localdirect")
+	localRaw, localArtSHA, localUIDigest := writeNodePluginDir(t, localDir, "vendor.localdirect", "1.0.0",
+		[]byte("export default { direct: true };\n"),
+		map[string][]byte{"ui/index.html": []byte("<div>direct</div>")},
+	)
+	localManSHA := sha256HexBytes(localRaw)
+
+	envRoot := filepath.Join(base, "env-plugins")
+	pluginDir := filepath.Join(envRoot, "vendor.nodeui")
 
 	rawManifest, artSHA, uiDigest := writeNodePluginDir(t, pluginDir, "vendor.nodeui", "1.2.0",
 		[]byte("export default {};\n"),
@@ -181,9 +189,22 @@ func TestDiscoverPluginRootsLocalTrustAndNodeRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := TrustPolicy{LocalTrust: store}
-	roots := []PluginRoot{{Origin: OriginLocal, Dir: localRoot}}
 
-	// 1) 未审批前：处于 LocalTrustPending，保留解析后的清单与摘要以供权限审阅界面展示。
+	// 0) OriginLocal 无需信任表记录，完整性校验通过后直接启用。
+	gotLocal, err := DiscoverPluginRoots([]PluginRoot{{Origin: OriginLocal, Dir: localRoot}}, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	if err != nil || len(gotLocal) != 1 {
+		t.Fatalf("DiscoverPluginRoots(OriginLocal) failed: len=%d err=%v", len(gotLocal), err)
+	}
+	lp := gotLocal[0]
+	if lp.Disabled() || !lp.LocalTrusted || !lp.LocalDevMode || lp.LocalTrustPending ||
+		lp.ArtifactSHA256 != localArtSHA || lp.UIAssetsDigest != localUIDigest ||
+		lp.Generation != localManSHA+":"+localArtSHA+":"+localUIDigest {
+		t.Fatalf("expected OriginLocal plugin enabled directly, got %+v", lp)
+	}
+
+	roots := []PluginRoot{{Origin: OriginEnvPath, Dir: envRoot}}
+
+	// 1) OriginEnvPath 未审批前：处于 LocalTrustPending，保留解析后的清单与摘要以供权限审阅界面展示。
 	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
 	if err != nil {
 		t.Fatalf("DiscoverPluginRoots failed: %v", err)

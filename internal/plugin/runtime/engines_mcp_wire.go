@@ -17,7 +17,14 @@ func (rt *Runtime) initMCPBridge() {
 	if rt == nil {
 		return
 	}
-	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{})
+	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{
+		OnTurnActivity: func(pluginID, turnID string) func() {
+			if rt == nil || rt.host == nil {
+				return nil
+			}
+			return rt.host.HoldEngineTurnActivity(pluginID, turnID)
+		},
+	})
 }
 
 func (rt *Runtime) closeMCPBridge() {

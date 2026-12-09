@@ -63,7 +63,8 @@ ADR-0002 建立的双模块隔离与三道安全防线为 Plume 原生桌面端�
 1. **统一四级发现源与双轨信任**：
    - 由 `pluginhost.Host` 统一扫描外部插件，优先级从高到低为：内置插件 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`，记录 `Origin` 与被遮蔽列表 `Shadows`，移除高优先级副本后幂等回落。
    - **市场轨道（`OriginMarket`）**：强制校验 `manifest.sig`（签名域 `plume.plugin.manifest.v2\x00` + `manifest.json` 原始字节），生产发版通过受控构建注入正式离线 Ed25519 公钥，严格禁止测试公钥与吊销复活。
-   - **本地上传与开发轨道（`OriginLocal` / `OriginEnvPath`）**：首次引入弹窗审阅完整权限与二进制/产物 SHA-256，用户同意后原子写入 `<DataDir>/trusted-local.json`；非开发热重载模式下文件变更立即挂起复审。
+   - **本地插件目录轨道（`OriginLocal`，`<DataDir>/local-plugins`）**：提供 `manifest.sig` 时走严格 Ed25519 验签（坏签绝不回退）；无签名时在完成 v2 清单解析、防软链与产物/UI 资产 SHA-256 核验后直接信任放行并支持无感热更新，仍全程受不可变 staging、OS 硬沙箱与能力网关约束。
+   - **环境变量开发轨道（`OriginEnvPath`，`PLUME_PLUGIN_PATHS`）**：无签名时核验 `<DataDir>/trusted-local.json` 指纹授权，非开发热重载模式下文件变更立即挂起复审。
 2. **四通道有界并发线协议（v2）**：
    - 保持 `stdin`/`stdout` 单行 UTF-8 JSON 帧，单帧上限提升至 `1 MiB`（单次工具/能力 JSON 载荷 ≤ `256 KiB`、深度 ≤ `16`，大媒体走 `media://` / `artifact://` 引用）。
    - 彻底移除单并发槽，改为四条独立配额通道（控制、工具、同步钩子、界面与事件），双向对称限流，保留精准 `cancel` 与 128 条 tombstone 吸收。

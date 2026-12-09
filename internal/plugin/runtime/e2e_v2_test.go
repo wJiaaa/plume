@@ -257,14 +257,19 @@ func e2eWriteManifest(t *testing.T, path string, m pluginapi.Manifest) {
 	e2eWriteFile(t, path, raw, 0o600)
 }
 
-func e2eInstallLocalPlugin(t *testing.T, dataDir, id, artRel string, artBytes []byte, artMode os.FileMode, htmlBytes []byte, m pluginapi.Manifest) (string, string) {
+func e2eInstallPluginAt(t *testing.T, rootDir, id, artRel string, artBytes []byte, artMode os.FileMode, htmlBytes []byte, m pluginapi.Manifest) (string, string) {
 	t.Helper()
-	dir := filepath.Join(dataDir, "local-plugins", id)
+	dir := filepath.Join(rootDir, id)
 	mPath := filepath.Join(dir, "manifest.json")
 	e2eWriteFile(t, filepath.Join(dir, filepath.FromSlash(artRel)), artBytes, artMode)
 	e2eWriteFile(t, filepath.Join(dir, "ui", "index.html"), htmlBytes, 0o600)
 	e2eWriteManifest(t, mPath, m)
 	return dir, mPath
+}
+
+func e2eInstallLocalPlugin(t *testing.T, dataDir, id, artRel string, artBytes []byte, artMode os.FileMode, htmlBytes []byte, m pluginapi.Manifest) (string, string) {
+	t.Helper()
+	return e2eInstallPluginAt(t, filepath.Join(dataDir, "local-plugins"), id, artRel, artBytes, artMode, htmlBytes, m)
 }
 
 func e2eCompileGoV2Plugin(t *testing.T) ([]byte, string) {
@@ -336,6 +341,29 @@ func e2eIsStandaloneDarwinNode(nodePath string) bool {
 		}
 	}
 	return true
+}
+
+func e2eSetupDirectLocal(t *testing.T, ctx context.Context, dataDir, stagingDir string, launcher *e2eTrackedLauncher, nodeRes func(context.Context) (string, error), pluginID, sessionID string, tools ...string) (*Runtime, *agent.Registry) {
+	t.Helper()
+	rt := NewWithConfig(pluginhost.Config{
+		DataDir: dataDir, PluginRoots: DefaultPluginRoots(dataDir), StagingDir: stagingDir,
+		Launcher: launcher, HostAPI: pluginapi.V2_0Range, NodeBinaryResolver: nodeRes,
+	}, func(fn func()) { fn() })
+	t.Cleanup(func() { _ = rt.Close(context.Background()); launcher.assertZeroResidual(t) })
+	reg := agent.NewRegistry()
+	rt.BindAgent(reg)
+	_, err := rt.Host().Refresh(ctx)
+	e2eMust(t, err, "initial refresh")
+	rt.SyncAgentTools()
+	if entry, ok := e2eFindEntry(rt, pluginID); !ok || entry.LocalTrustPending || entry.Status != pluginhost.StatusEnabled {
+		t.Fatalf("expected local-plugins enabled directly without approval, got ok=%v entry=%+v", ok, entry)
+	}
+	for _, name := range tools {
+		if !e2eHasToolDef(reg, sessionID, name, rt.ToolFilter()) {
+			t.Fatalf("tool %s expected visible for local-plugins", name)
+		}
+	}
+	return rt, reg
 }
 
 func e2eSetupAndApprove(t *testing.T, ctx context.Context, dataDir, stagingDir string, launcher *e2eTrackedLauncher, nodeRes func(context.Context) (string, error), pluginID, sessionID string, tools ...string) (*Runtime, *agent.Registry) {
@@ -422,11 +450,11 @@ func e2eUninstallAndClose(t *testing.T, ctx context.Context, rt *Runtime, launch
 
 func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 	ctx := context.Background()
-	t.Setenv(EnvPluginPaths, "")
 	const pluginID, sessionID = "com.e2e.gov2", "sess-e2e-go"
 	qualifiedTool := pluginID + "/run_flow"
 	binBytes, binSHA := e2eCompileGoV2Plugin(t)
-	dataDir, wsDir := e2eEvalDir(t.TempDir()), e2eEvalDir(t.TempDir())
+	dataDir, wsDir, envDir := e2eEvalDir(t.TempDir()), e2eEvalDir(t.TempDir()), e2eEvalDir(t.TempDir())
+	t.Setenv(EnvPluginPaths, envDir)
 	stagingDir, target := filepath.Join(dataDir, ".plugin-staging"), pluginhost.CurrentPlatform()
 	artPath := "bin/" + target + "/plugin" + e2eExeExt()
 	htmlBytes := []byte(`<!doctype html><html><head><title>Go V2</title></head><body><div>go-v2-ui</div></body></html>`)
@@ -442,7 +470,7 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 		UISlots: []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotPanel, ID: "inspector", Title: "Inspector", Entry: "ui/index.html"}},
 		Limits:  &pluginapi.ResourceLimits{MaxToolConcurrency: 2, MaxMemoryMB: 128},
 	}
-	pluginDir, manifestPath := e2eInstallLocalPlugin(t, dataDir, pluginID, artPath, binBytes, 0o700, htmlBytes, manifest)
+	pluginDir, manifestPath := e2eInstallPluginAt(t, envDir, pluginID, artPath, binBytes, 0o700, htmlBytes, manifest)
 	launcher := &e2eTrackedLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: binSHA}
 	rt, agentReg := e2eSetupAndApprove(t, ctx, dataDir, stagingDir, launcher, nil, pluginID, sessionID, qualifiedTool)
 
@@ -555,7 +583,7 @@ func TestE2ENodeAndHTMLV2PluginLiveSandbox(t *testing.T) {
 	} else {
 		t.Logf("WARNING: live Darwin Seatbelt skipped (goos=%s sbAvail=%v); running Node v2 E2E with controlled launcher", runtime.GOOS, defaultSB.Available())
 	}
-	rt, agentReg := e2eSetupAndApprove(t, ctx, dataDir, stagingDir, launcher, func(context.Context) (string, error) { return nodeCopy, nil }, pluginID, sessionID, syncToolName, probeToolName)
+	rt, agentReg := e2eSetupDirectLocal(t, ctx, dataDir, stagingDir, launcher, func(context.Context) (string, error) { return nodeCopy, nil }, pluginID, sessionID, syncToolName, probeToolName)
 
 	// 1. 执行 sync_setting 验证 settings.json 持久化与回读 + tool.progress 流。
 	tc := &agent.ToolContext{SessionID: sessionID, CallID: "call-e2e-node-1", IsTopLevel: true, Scope: workspace.Scope{CWD: e2eEvalDir(t.TempDir()), DataDir: dataDir}, Permission: agent.PermissionAuto}

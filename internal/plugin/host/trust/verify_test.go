@@ -159,12 +159,17 @@ func TestVerifyForOriginDualTrackTrustAndTamperProtection(t *testing.T) {
 		t.Fatalf("OriginLocal signed verify unexpected: vm=%+v err=%v", vmLocalSigned, err)
 	}
 
-	// 3) OriginLocal 无签名且 LocalTrust == nil → local_approval_required。
-	_, err = VerifyForOrigin(OriginLocal, pluginDir, rawManifest, nil, TrustPolicy{Keys: policy.Keys})
-	assertPluginErr(t, err, pluginapi.CodeUntrusted, LocalTrustReasonRequired)
+	// 3) OriginLocal 无签名（即便 LocalTrust == nil 或为空表）：清单与资产 SHA-256 核验通过后直接信任放行。
+	vmLocalDirect, err := VerifyForOrigin(OriginLocal, pluginDir, rawManifest, nil, TrustPolicy{Keys: policy.Keys})
+	if err != nil || !vmLocalDirect.LocalTrusted || !vmLocalDirect.LocalDevMode || !vmLocalDirect.Unsigned ||
+		vmLocalDirect.ArtifactSHA256 != artSHA || vmLocalDirect.UIAssetsDigest != uiDigest {
+		t.Fatalf("expected OriginLocal unsigned direct trust, got vm=%+v err=%v", vmLocalDirect, err)
+	}
 
-	// 4) OriginLocal 无签名且尚未记录 → local_approval_required。
-	_, err = VerifyForOrigin(OriginLocal, pluginDir, rawManifest, nil, policy)
+	// 4) OriginEnvPath 无签名且 LocalTrust == nil 或尚未记录 → local_approval_required。
+	_, err = VerifyForOrigin(OriginEnvPath, pluginDir, rawManifest, nil, TrustPolicy{Keys: policy.Keys})
+	assertPluginErr(t, err, pluginapi.CodeUntrusted, LocalTrustReasonRequired)
+	_, err = VerifyForOrigin(OriginEnvPath, pluginDir, rawManifest, nil, policy)
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, LocalTrustReasonRequired)
 
 	// 5) 批准本地记录（非 DevMode）。
@@ -183,25 +188,29 @@ func TestVerifyForOriginDualTrackTrustAndTamperProtection(t *testing.T) {
 	_, err = VerifyForOrigin(OriginMarket, pluginDir, rawManifest, nil, policy)
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "missing manifest.sig")
 
-	// 7) OriginLocal 提供坏签名（或空切片）绝不回退到 LocalTrust！
+	// 7) OriginLocal / OriginEnvPath 提供坏签名（或空切片）绝不回退到免签或 LocalTrust！
 	_, err = VerifyForOrigin(OriginLocal, pluginDir, rawManifest, []byte{}, policy)
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
 	_, err = VerifyForOrigin(OriginLocal, pluginDir, rawManifest, []byte(`{"alg":"Ed25519","keyId":"k-market","sig":"bad"}`), policy)
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
 
-	// 8) OriginLocal 无签名且摘要匹配 → 放行，LocalTrusted=true。
-	vmLocal, err := VerifyForOrigin(OriginLocal, pluginDir, rawManifest, nil, policy)
-	if err != nil || !vmLocal.LocalTrusted || vmLocal.LocalDevMode || !vmLocal.Unsigned {
-		t.Fatalf("expected OriginLocal trusted pass, got vm=%+v err=%v", vmLocal, err)
+	// 8) OriginEnvPath 无签名且摘要匹配 → 放行，LocalTrusted=true。
+	vmEnv, err := VerifyForOrigin(OriginEnvPath, pluginDir, rawManifest, nil, policy)
+	if err != nil || !vmEnv.LocalTrusted || vmEnv.LocalDevMode || !vmEnv.Unsigned {
+		t.Fatalf("expected OriginEnvPath trusted pass, got vm=%+v err=%v", vmEnv, err)
 	}
 
-	// 9) 非 DevMode 下重编译改变 UI 资产与清单摘要 → local_digest_changed。
+	// 9) 重编译改变 UI 资产与清单摘要：OriginLocal 直接信任新摘要，OriginEnvPath 非 DevMode 返回 local_digest_changed。
 	uiFilesV2 := map[string][]byte{
 		"ui/index.html": []byte("<h1>mutated</h1>"),
 		"ui/app.js":     []byte("console.log('hi');"),
 	}
-	rawManifestV2, _, _ := writeNodePluginDir(t, pluginDir, "vendor.dual", "1.0.1", bundleBytes, uiFilesV2)
-	_, err = VerifyForOrigin(OriginLocal, pluginDir, rawManifestV2, nil, policy)
+	rawManifestV2, _, uiDigestV2 := writeNodePluginDir(t, pluginDir, "vendor.dual", "1.0.1", bundleBytes, uiFilesV2)
+	vmLocalV2, err := VerifyForOrigin(OriginLocal, pluginDir, rawManifestV2, nil, TrustPolicy{Keys: policy.Keys})
+	if err != nil || !vmLocalV2.LocalTrusted || vmLocalV2.UIAssetsDigest != uiDigestV2 {
+		t.Fatalf("expected OriginLocal clean rebuild direct pass, got vm=%+v err=%v", vmLocalV2, err)
+	}
+	_, err = VerifyForOrigin(OriginEnvPath, pluginDir, rawManifestV2, nil, policy)
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, LocalTrustReasonDigestChanged)
 
 	// 10) 开启 DevMode 后，OriginEnvPath 热重载摘要变更放行。
