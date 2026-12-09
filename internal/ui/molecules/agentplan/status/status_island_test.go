@@ -283,188 +283,159 @@ func TestStatusIslandInlineMorphZeroTeleportZeroBlankShellAndVisualCapture(t *te
 			reducedSig := ui.NewSignal(false)
 			initSnap := sampleMultiAgentSnapshot(StateWorking, "3 个子智能体运行中", "正在扫描 internal/app/shell")
 			snapSig := ui.NewSignal(&initSnap)
-			var selectedID, stoppedID string
+			selectedID := ""
 
+			// 模拟真实对话流：上方正文 → 胶囊 → 下方快捷操作栏；验证点击展开时正文与操作栏坐标严格 0.0px 纹丝不动！
 			tt := ui.NewTester(func() {
 				res := theme.NewResolver(func() theme.Target {
 					return theme.Target{Dark: tc.dark, Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reducedSig.Get()}
 				})
 				theme.Bind(res)
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24, 24, 24, 24), s.Gap(10)).Children(func() {
-					ui.Text("主会话流式输出上下文尾部 · Wrestling with it...").Style(
-						s.FontSize(theme.FontBody), s.TextColor(p.InkMuted),
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Gap(12), s.Justify(s.End)).Children(func() {
+					ui.Text("主会话回复正文尾部：已完成全量静态门禁与竞态扫描").Style(
+						s.FontSize(theme.FontBody), s.TextColor(p.Ink),
 					)
 					StatusIsland(Options{
 						Key:      "island-" + tc.name,
 						Open:     openSig,
 						Snapshot: func() Snapshot { return *snapSig.Get() },
+						Labels:   Labels{HeaderTitle: "子代理"},
 						Callbacks: Callbacks{
-							OnSelectAgent: func(id string) { selectedID = id; openSig.Set(false) },
-							OnStopAgent:   func(id string) { stoppedID = id },
+							OnSelectAgent: func(id string) { selectedID = id },
 						},
 					})
+					ui.Text("消息快捷操作栏 · 复制 / 重试").Style(
+						s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint),
+					)
 				})
-			}, 640, 520)
-			scale := float32(1)
-			if os.Getenv("PLUME_STATUS_ISLAND_VISUAL_DIR") != "" {
-				scale = 2
-				tt.SetScale(2)
-			}
+			}, 640, 440)
+			tt.SetScale(2)
 			tt.Frame()
 			tt.Frame()
 
 			wantPhrase := "3 个子智能体运行中 · 正在扫描 internal/app/shell"
 			headerCollapsed, ok := tt.AccessByRole(ui.RoleButton, wantPhrase)
 			if !ok {
-				t.Fatalf("[%s] 未找到共享 Header 触发按钮，texts=%q", tc.name, tt.Texts())
+				t.Fatalf("[%s] 未找到胶囊触发按钮，texts=%q", tc.name, tt.Texts())
 			}
-			cardCollapsed, ok := tt.AccessByRole(ui.RoleRegion, "Agent status")
+			pillBefore, ok := tt.AccessByRole(ui.RoleRegion, "子代理")
 			if !ok {
-				t.Fatalf("[%s] 未找到单一容器 RoleRegion(Agent status)", tc.name)
+				t.Fatalf("[%s] 未找到胶囊容器 RoleRegion", tc.name)
 			}
-			if _, hasLegacyDialog := tt.AccessByRole(ui.RoleDialog, "Agent status"); hasLegacyDialog {
-				t.Fatalf("[%s] 新架构严禁使用 ui.Overlay RoleDialog 弹出层", tc.name)
+			ctxAboveBefore, ok := tt.Find("主会话回复正文尾部：已完成全量静态门禁与竞态扫描")
+			if !ok {
+				t.Fatalf("[%s] 未找到上方对话正文", tc.name)
+			}
+			barBelowBefore, ok := tt.Find("消息快捷操作栏 · 复制 / 重试")
+			if !ok {
+				t.Fatalf("[%s] 未找到下方操作栏", tc.name)
 			}
 			saveVisualPNGIfRequested(t, "island_collapsed_"+tc.name+".png", tt.Image())
 
-			// 1. 点击共享 Header 触发文档流原地单容器弹簧舒展：逐帧验证 Header 0.0px 位移、零文案硬切、零惨白空壳。
+			// 1. 点击胶囊：正上方弹出极简锚定浮层，文档流高度变化严格 0.0px，上下文与操作栏坐标 0.0px 纹丝不动！
 			tt.ClickAt(headerCollapsed.Bounds.Center())
-			for step := 1; step <= 8; step++ {
-				tt.Advance(25 * time.Millisecond)
-				tt.Frame()
-				hdrNow, ok := tt.AccessByRole(ui.RoleButton, wantPhrase)
-				if !ok {
-					t.Fatalf("[%s] 展开第 %d 帧共享 Header 文案发生硬切丢失", tc.name, step)
-				}
-				if math.Abs(float64(hdrNow.Bounds.X-headerCollapsed.Bounds.X)) > 0.01 ||
-					math.Abs(float64(hdrNow.Bounds.Y-headerCollapsed.Bounds.Y)) > 0.01 {
-					t.Fatalf("[%s] 展开第 %d 帧共享 Header 坐标漂移！before=%+v now=%+v", tc.name, step, headerCollapsed.Bounds, hdrNow.Bounds)
-				}
-				cardNow, _ := tt.AccessByRole(ui.RoleRegion, "Agent status")
-				if step == 3 {
-					saveVisualPNGIfRequested(t, "island_expanding_mid_"+tc.name+".png", tt.Image())
-				}
-				// 展开高度超出 Header + 48px 时检测内容区有效非底色像素占比，杜绝 67ms 惨白空壳。
-				bodyH := cardNow.Bounds.H - PillHeight
-				if bodyH >= 48 {
-					bodyRect2x := ui.Rect{
-						X: (cardNow.Bounds.X + 8) * scale,
-						Y: (cardNow.Bounds.Y + PillHeight + 4) * scale,
-						W: (cardNow.Bounds.W - 16) * scale,
-						H: (bodyH - 8) * scale,
-					}
-					ratio := nonBgPixelRatio(tt.Image(), bodyRect2x, p.Float, 14)
-					if ratio < 0.025 {
-						t.Fatalf("[%s] 展开第 %d 帧（bodyH=%.1f）检测到惨白空壳！非底色内容像素仅 %.4f", tc.name, step, bodyH, ratio)
-					}
-				}
-			}
 			tt.Advance(200 * time.Millisecond)
 			tt.Frame()
 			saveVisualPNGIfRequested(t, "island_expanded_"+tc.name+".png", tt.Image())
 
-			cardExpanded, _ := tt.AccessByRole(ui.RoleRegion, "Agent status")
-			if cardExpanded.Bounds.W < DefaultExpandedMinWidth-1 {
-				t.Fatalf("[%s] 展开态卡片宽度应 ≥ %.0fpx，实际=%.1f", tc.name, DefaultExpandedMinWidth, cardExpanded.Bounds.W)
+			pillAfter, _ := tt.AccessByRole(ui.RoleRegion, "子代理")
+			ctxAboveAfter, _ := tt.Find("主会话回复正文尾部：已完成全量静态门禁与竞态扫描")
+			barBelowAfter, _ := tt.Find("消息快捷操作栏 · 复制 / 重试")
+			if math.Abs(float64(pillAfter.Bounds.H-pillBefore.Bounds.H)) > 0.01 ||
+				math.Abs(float64(ctxAboveAfter.Y-ctxAboveBefore.Y)) > 0.01 ||
+				math.Abs(float64(barBelowAfter.Y-barBelowBefore.Y)) > 0.01 {
+				t.Fatalf("[%s] 展开胶囊严禁撑高文档流或顶飞上下文！pillH: %.1f->%.1f ctxY: %.1f->%.1f barY: %.1f->%.1f",
+					tc.name, pillBefore.Bounds.H, pillAfter.Bounds.H, ctxAboveBefore.Y, ctxAboveAfter.Y, barBelowBefore.Y, barBelowAfter.Y)
 			}
-			if cardExpanded.Bounds.X != cardCollapsed.Bounds.X || cardExpanded.Bounds.Y != cardCollapsed.Bounds.Y {
-				t.Fatalf("[%s] 单一容器左上角坐标必须 0.0px 漂移：before=%+v after=%+v", tc.name, cardCollapsed.Bounds, cardExpanded.Bounds)
+
+			// 校验锚定浮层精准落于胶囊正上方且绝不落回左上角 (24,26)。
+			popMenu, ok := tt.AccessByRole(ui.RoleMenu, "子代理")
+			if !ok {
+				t.Fatalf("[%s] 展开后未找到正上方极简浮层 RoleMenu，nodes=%+v", tc.name, tt.AccessAll())
 			}
-			for _, want := range []string{"4 个子智能体 · 2 运行中 · 1 等待审批 · 1 已完成", "梳理插件注册调用链", "@explore", "验证单测与竞态门禁", "@verify", "核对双语词表完整性", "11 次调用"} {
+			if popMenu.Bounds.Y+popMenu.Bounds.H > pillAfter.Bounds.Y+0.5 {
+				t.Fatalf("[%s] 极简浮层必须位于胶囊正上方：pop=%+v pill=%+v", tc.name, popMenu.Bounds, pillAfter.Bounds)
+			}
+			if math.Abs(float64(popMenu.Bounds.X-pillAfter.Bounds.X)) > 2.0 {
+				t.Fatalf("[%s] 极简浮层左缘应与胶囊锚点对齐（无左上角瞬移）：popX=%.1f pillX=%.1f", tc.name, popMenu.Bounds.X, pillAfter.Bounds.X)
+			}
+
+			// 2. 校验 #008 极致减法：仅呈现子智能体纯净名字，彻底消灭一切冗余统计/调用次数/角色标/底栏废话！
+			for _, want := range []string{"梳理插件注册调用链", "验证单测与竞态门禁", "审查状态机并发锁边界", "核对双语词表完整性"} {
 				if !tt.HasText(want) {
-					t.Fatalf("[%s] 展开卡片缺少子智能体详情 %q，texts=%q", tc.name, want, tt.Texts())
+					t.Fatalf("[%s] 极简浮层缺少子智能体名字 %q，texts=%q", tc.name, want, tt.Texts())
+				}
+			}
+			for _, banned := range []string{"4 个子智能体 · 2 运行中", "@explore", "@verify", "11 次调用", "点击单只查看详情", "处理审批", "Stop", "1 项等待你的审批"} {
+				if tt.HasText(banned) {
+					t.Fatalf("[%s] 极简浮层仍残留被砍掉的冗余文案 %q，texts=%q", tc.name, banned, tt.Texts())
 				}
 			}
 
-			// 2. 展开态连续 25 次高频刷新子智能体工具与调用计数：坐标漂移严格 0.0px，绝不瞬移 (12,12)/(24,24)。
+			// 3. 高频 25 次状态刷新：浮层坐标严格 0.0px 零漂移、零重建。
 			for i := 1; i <= 25; i++ {
 				next := *snapSig.Peek()
 				next.Items = append([]AgentItem(nil), next.Items...)
 				next.Items[1].Activity = fmt.Sprintf("write / 第 %d 次写入", i)
-				next.Items[1].CallsText = fmt.Sprintf("%d 次调用", 8+i)
 				next.Elapsed = fmt.Sprintf("1m %02ds", 24+i)
 				snapSig.Set(&next)
 				tt.Advance(16 * time.Millisecond)
 				tt.Frame()
-				curCard, ok := tt.AccessByRole(ui.RoleRegion, "Agent status")
+				curPop, ok := tt.AccessByRole(ui.RoleMenu, "子代理")
 				if !ok {
-					t.Fatalf("[%s] 第 %d 次刷新后容器丢失", tc.name, i)
+					t.Fatalf("[%s] 第 %d 次刷新后浮层丢失", tc.name, i)
 				}
-				if math.Abs(float64(curCard.Bounds.X-cardExpanded.Bounds.X)) > 0.01 ||
-					math.Abs(float64(curCard.Bounds.Y-cardExpanded.Bounds.Y)) > 0.01 {
-					t.Fatalf("[%s] 第 %d 次高频状态刷新触发坐标瞬移！want=(%.1f,%.1f) got=(%.1f,%.1f)",
-						tc.name, i, cardExpanded.Bounds.X, cardExpanded.Bounds.Y, curCard.Bounds.X, curCard.Bounds.Y)
+				if math.Abs(float64(curPop.Bounds.X-popMenu.Bounds.X)) > 0.01 ||
+					math.Abs(float64(curPop.Bounds.Y-popMenu.Bounds.Y)) > 0.01 {
+					t.Fatalf("[%s] 第 %d 次高频刷新浮层发生坐标漂移！want=(%.1f,%.1f) got=(%.1f,%.1f)",
+						tc.name, i, popMenu.Bounds.X, popMenu.Bounds.Y, curPop.Bounds.X, curPop.Bounds.Y)
 				}
 			}
 
-			// 3. 逐帧收起检测：点击共享 Header 收起，中段绝不出现 83-100ms 惨白空盒，且收起中途随时可点击无缝折返。
+			// 4. 再次点击胶囊本体应稳定收起（绝不反弹重开），再点可重新打开。
 			tt.ClickAt(headerCollapsed.Bounds.Center())
-			for step := 1; step <= 4; step++ {
-				tt.Advance(25 * time.Millisecond)
-				tt.Frame()
-				curCard, _ := tt.AccessByRole(ui.RoleRegion, "Agent status")
-				if step == 3 {
-					saveVisualPNGIfRequested(t, "island_collapsing_mid_"+tc.name+".png", tt.Image())
-				}
-				bodyH := curCard.Bounds.H - PillHeight
-				if bodyH >= 52 {
-					bodyRect2x := ui.Rect{
-						X: (curCard.Bounds.X + 8) * scale,
-						Y: (curCard.Bounds.Y + PillHeight + 4) * scale,
-						W: (curCard.Bounds.W - 16) * scale,
-						H: (bodyH - 8) * scale,
-					}
-					ratio := nonBgPixelRatio(tt.Image(), bodyRect2x, p.Float, 12)
-					if ratio < 0.02 {
-						t.Fatalf("[%s] 收起第 %d 帧（bodyH=%.1f）检测到惨白空壳！非底色内容像素仅 %.4f", tc.name, step, bodyH, ratio)
-					}
-				}
-			}
-			// 收起动画中途再次点击共享 Header → 无缝折返重新展开！
-			tt.ClickAt(headerCollapsed.Bounds.Center())
-			tt.Advance(320 * time.Millisecond)
+			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
-			if !openSig.Peek() || !tt.HasText("梳理插件注册调用链") {
-				t.Fatalf("[%s] 收起中途点击共享 Header 必须无缝折返至展开态", tc.name)
+			if openSig.Peek() {
+				t.Fatalf("[%s] 展开态再次点击胶囊应稳定收起不反弹", tc.name)
+			}
+			tt.ClickAt(headerCollapsed.Bounds.Center())
+			tt.Advance(200 * time.Millisecond)
+			tt.Frame()
+			if !openSig.Peek() {
+				t.Fatalf("[%s] 收起后再次点击胶囊应重新打开", tc.name)
 			}
 
-			// 4. 点击单只智能体触发 OnSelectAgent 并收起，再测停止按钮、Esc 与点击外侧空白收起。
-			if err := tt.Click("@verify 验证单测与竞态门禁"); err != nil {
+			// 5. 点击单只子智能体触发 OnSelectAgent 并自动收起；随后验证 Esc、点外部空白与 ReduceMotion 瞬切。
+			if err := tt.Click("验证单测与竞态门禁"); err != nil {
 				t.Fatalf("[%s] 点击子智能体条目失败: %v", tc.name, err)
 			}
-			tt.Advance(340 * time.Millisecond)
+			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
 			if selectedID != "a2" || openSig.Peek() {
-				t.Fatalf("[%s] 点击子智能体应回传 a2 并关闭：selected=%q open=%v", tc.name, selectedID, openSig.Peek())
+				t.Fatalf("[%s] 点击子智能体应回传 a2 并关闭浮层：selected=%q open=%v", tc.name, selectedID, openSig.Peek())
 			}
 
 			openSig.Set(true)
-			tt.Advance(320 * time.Millisecond)
+			tt.Advance(200 * time.Millisecond)
 			tt.Frame()
 			tt.Key(0, ui.KeyEscape)
-			tt.Advance(340 * time.Millisecond)
+			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
 			if openSig.Peek() {
-				t.Fatalf("[%s] 按 Esc 应平滑收起", tc.name)
+				t.Fatalf("[%s] 按 Esc 应平滑收起浮层", tc.name)
 			}
 
 			openSig.Set(true)
-			tt.Advance(320 * time.Millisecond)
+			tt.Advance(200 * time.Millisecond)
 			tt.Frame()
-			if err := tt.Click("Stop"); err != nil {
-				t.Fatalf("[%s] 点击单步停止按钮失败: %v", tc.name, err)
-			}
-			if stoppedID == "" {
-				t.Fatalf("[%s] 点击行尾停止钮应触发 OnStopAgent", tc.name)
-			}
-			tt.ClickAt(ui.Point{X: 600, Y: 480})
-			tt.Advance(340 * time.Millisecond)
+			tt.ClickAt(ui.Point{X: 600, Y: 40})
+			tt.Advance(220 * time.Millisecond)
 			tt.Frame()
 			if openSig.Peek() {
-				t.Fatalf("[%s] 点击卡片外侧应平滑收起", tc.name)
+				t.Fatalf("[%s] 点击浮层外侧应平滑收起", tc.name)
 			}
 
-			// 5. ReduceMotion 单帧瞬切展开与单帧瞬切收起。
 			reducedSig.Set(true)
 			tt.Frame()
 			openSig.Set(true)
@@ -475,9 +446,8 @@ func TestStatusIslandInlineMorphZeroTeleportZeroBlankShellAndVisualCapture(t *te
 			openSig.Set(false)
 			tt.Frame()
 			if tt.HasText("梳理插件注册调用链") {
-				t.Fatalf("[%s] ReduceMotion=true 收起应单帧卸载内容", tc.name)
+				t.Fatalf("[%s] ReduceMotion=true 收起应单帧卸载浮层", tc.name)
 			}
-
 			assertCleanReactive(t, tt)
 		})
 	}
@@ -488,52 +458,41 @@ func TestStatusIslandFiveRowsNoBottomHardClipAndSixRowsScrollable(t *testing.T) 
 	p.Reduced = true
 	openSig := ui.NewSignal(true)
 	scrollSt := ui.NewScrollState()
-	items := make([]AgentItem, 6)
-	colors := []display.AvatarColor{"blue", "violet", "teal", "green", "orange", "rose"}
+	items := make([]AgentItem, 9)
+	colors := []display.AvatarColor{"blue", "violet", "teal", "green", "orange", "rose", "blue", "teal", "violet"}
 	for i := range items {
 		items[i] = AgentItem{
-			ID: fmt.Sprintf("ag-%d", i+1), Title: fmt.Sprintf("子任务第 %d 行完整显示核验", i+1), Role: "general",
+			ID: fmt.Sprintf("ag-%d", i+1), Title: fmt.Sprintf("子任务第 %d 行极简列表项", i+1), Role: "general",
 			Avatar: display.Avatar{Shape: "circle", Color: colors[i]}, MascotState: mascot.StateWriting,
-			State: StateWorking, Activity: fmt.Sprintf("执行步骤 %d", i+1), ActivityKind: ActivityRun,
-			StatusBadge: "进行中", Elapsed: "12s", CallsText: fmt.Sprintf("%d 次调用", i+3), CanStop: true,
+			State: StateWorking,
 		}
 	}
 	snapSig := ui.NewSignal(&Snapshot{
-		State: StateWorking, Headline: "6 个子智能体运行中", Activity: "执行步骤 1",
-		HeaderSummary: "6 个子智能体 · 6 运行中", Elapsed: "45s", Progress: 0.4,
-		FooterText: "点击单只查看详情", Items: items,
+		State: StateWorking, Headline: "9 个子智能体运行中", Activity: "并行执行中",
+		Elapsed: "45s", Items: items,
 	})
 
 	tt := ui.NewTester(func() {
 		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20), s.Justify(s.End)).Children(func() {
 				StatusIsland(Options{
-					Key: "six-rows", Open: openSig, ScrollState: scrollSt,
+					Key: "many-rows", Open: openSig, ScrollState: scrollSt,
+					Labels:   Labels{HeaderTitle: "子代理"},
 					Snapshot: func() Snapshot { return *snapSig.Get() },
 				})
 			})
 		})
-	}, 600, 520)
+	}, 600, 440)
 	tt.SetScale(2)
 	tt.Frame()
 	tt.Frame()
-	saveVisualPNGIfRequested(t, "island_six_rows_light.png", tt.Image())
+	saveVisualPNGIfRequested(t, "island_nine_rows_light.png", tt.Image())
 
-	// 第 5 行整行（高度 50px）必须完整落于底栏之上，绝不被劈成半截！
-	row5, ok := tt.AccessByRole(ui.RoleButton, "@general 子任务第 5 行完整显示核验")
-	if !ok {
-		t.Fatalf("未找到第 5 行按钮，texts=%q", tt.Texts())
+	if !tt.HasText("子任务第 1 行极简列表项") || !tt.HasText("子任务第 5 行极简列表项") {
+		t.Fatalf("展开极简浮层应呈现子任务纯名称列表，texts=%q", tt.Texts())
 	}
-	footerRect, ok := tt.Find("点击单只查看详情")
-	if !ok {
-		t.Fatalf("未找到底栏文案")
-	}
-	if row5.Bounds.H < agentRowHeight-1 || row5.Bounds.Y+row5.Bounds.H > footerRect.Y-2 {
-		t.Fatalf("第 5 行被底栏硬裁！row5=%+v footer=%+v", row5.Bounds, footerRect)
-	}
-	// 超过 5 行时可平滑滚至底端看到完整第 6 行。
 	if scrollSt.MaxY() <= 0 {
-		t.Fatalf("6 行条目应开启平滑列表滚动，maxY=%.1f", scrollSt.MaxY())
+		t.Fatalf("9 行条目超出上限应开启平滑列表滚动，maxY=%.1f", scrollSt.MaxY())
 	}
 	assertCleanReactive(t, tt)
 }

@@ -273,3 +273,43 @@ func (a *view) buildLegacyPlanPane(
 		a.buildPlanReviewCommentBar(tab, revTick, selectedQuote, quoteInput, noteInput, bump)
 	})
 }
+
+func (a *view) buildPlanMarkdownBlock(key string, mdSig *ui.Signal[string], docDir string) {
+	pal := theme.Reader()
+	resolveMDTheme := func(cur theme.Palette) *markdown.Theme {
+		if a.host.ReplyMarkdownTheme != nil {
+			return a.host.ReplyMarkdownTheme(cur)
+		}
+		return &markdown.Theme{
+			FontSize: theme.FontCaption,
+			Text:     cur.Ink,
+			Muted:    cur.InkMuted,
+			Link:     cur.Accent,
+			Strong:   cur.Ink,
+		}
+	}
+	opts := &markdown.Options{WrapCode: true, ShareSelection: true, Theme: resolveMDTheme(pal.Peek())}
+	if a.host.ConfigureDocumentMarkdownOptions != nil {
+		a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, mdSig.Peek())
+		firstMD := true
+		ui.Watch(mdSig.Get, func(next, _ string) {
+			if !firstMD {
+				a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, next)
+			}
+			firstMD = false
+		})
+	}
+	firstPal := true
+	theme.WatchOn(pal, func(cur, _ theme.Palette) {
+		if !firstPal {
+			opts.Theme = resolveMDTheme(cur)
+			if a.host.ConfigureDocumentMarkdownOptions != nil {
+				a.host.ConfigureDocumentMarkdownOptions(opts, cur, docDir, mdSig.Peek())
+			}
+		}
+		firstPal = false
+	})
+	ui.Box().Key(key+"-box").Style(s.Width(s.Fill), s.MinWidth(0)).Selectable().Children(func() {
+		markdown.View(mdSig, opts).Key(key)
+	})
+}

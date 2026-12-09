@@ -111,9 +111,8 @@ func Card(opts Options) ui.Element {
 
 	card.Children(func() {
 		buildPlanHeader(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, openSig, compactMemo, labels, opts.Hooks, opts.Callbacks)
-		buildHeaderProgressBar(key+"-progress", pal, snapMemo, metricsMemo, isDraftMemo, openSig, readReduced)
 
-		// 折叠态收口为紧凑顶栏 + 进度底线 + 计数/模型名；展开态由 260ms 临界阻尼弹簧平滑驱动列表、报告与 Footer。
+		// 折叠态收口为紧凑纯净顶栏；展开态由 260ms 临界阻尼弹簧平滑驱动无框列表、报告与 Footer（零黑粗进度条、零横分隔线）。
 		springCollapse(key+"-body", pal, openSig.Get, readReduced, nil, func() {
 			maxHAttr := func() s.Attr {
 				if mh := snapMemo.Get().ListMaxHeight; mh > 0 {
@@ -132,9 +131,9 @@ func Card(opts Options) ui.Element {
 					s.Width(s.Fill),
 					s.Dynamic(func() s.Attr {
 						if compactMemo.Get() {
-							return s.Of(s.Padding(6, 6), s.Gap(4))
+							return s.Of(s.Padding(2, 6, 6, 6), s.Gap(3))
 						}
-						return s.Of(s.Padding(8, 10), s.Gap(5))
+						return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
 					}),
 				).Children(func() {
 					ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {

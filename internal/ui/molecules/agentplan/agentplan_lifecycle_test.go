@@ -127,19 +127,25 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 					t.Fatalf("[%s] Running 稳态不应残留 Draft 文案 %q，画面=%q", tc.name, stale, tt.Texts())
 				}
 			}
-			for _, want := range []string{"1 of 3", "Running step 2", "Pause", "Edited plan_step_row.go"} {
+			for _, want := range []string{"1 of 3", "Running step 2", "Pause", "2 actions"} {
 				if !tt.HasText(want) {
 					t.Fatalf("[%s] Running 稳态缺少预期文案 %q，画面=%q", tc.name, want, tt.Texts())
 				}
 			}
-
-			// 2. Running 态点击步骤节点：选中高亮迁移 + 已完成步同步展开历史轨迹。
-			if err := tt.Click("Implement draft edit and morph transitions"); err != nil {
-				t.Fatalf("[%s] Running 态点击步骤 2 失败: %v", tc.name, err)
+			if tt.HasText("Edited plan_step_row.go") {
+				t.Fatalf("[%s] Running 稳态进行中步骤子项默认应保持收起，画面=%q", tc.name, tt.Texts())
 			}
+
+			// 2. Running 态点击步骤节点：选中高亮迁移 + 同步平滑展开该步子项轨迹。
+			step2Btn, ok := tt.AccessByRole(ui.RoleButton, "Implement draft edit and morph transitions · 2 actions")
+			if !ok {
+				t.Fatalf("[%s] 未找到进行中步骤 2 点击热区，画面=%q", tc.name, tt.Texts())
+			}
+			tt.ClickAt(ui.Point{X: step2Btn.Bounds.X + 40, Y: step2Btn.Bounds.Y + step2Btn.Bounds.H/2})
+			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
-			if snapSig.Peek().SelectedStepID != "2" {
-				t.Fatalf("[%s] 点击步骤 2 应选中 2，实际=%q", tc.name, snapSig.Peek().SelectedStepID)
+			if snapSig.Peek().SelectedStepID != "2" || !tt.HasText("Edited plan_step_row.go") {
+				t.Fatalf("[%s] 点击步骤 2 应选中 2 并展开子项，selected=%q texts=%q", tc.name, snapSig.Peek().SelectedStepID, tt.Texts())
 			}
 			histBtn, ok := tt.AccessByRole(ui.RoleButton, "Audit core plan schema · 1 actions")
 			if !ok {

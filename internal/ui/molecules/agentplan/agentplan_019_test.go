@@ -118,34 +118,21 @@ func TestAgentPlan019HeaderVerticalCenterRadiusAndBottomProgressNoClip(t *testin
 			t.Fatalf("卡片圆角未匹配 p.RCard=13（疑似仍用 p.RDialog=22）：topEdgeIndent2x=%dpx", firstNonBg)
 		}
 
-		// 检查收起态底部 2px 进度条：按进度条前景色（p.Ink）精确识别进度条像素，确认左起点落于平直底边段（避开圆角弯弧）且厚度完整。
+		// 需求 #008：彻底移除卡片头下方突兀的 2px 黑粗进度条与横分隔线，验证收起态卡片底边纯净无黑粗进度条像素。
 		headBtn, ok := tt.AccessByRole(ui.RoleButton, "Plan · 2 steps 1 of 2")
 		if !ok {
 			t.Fatalf("未找到收起态卡片头按钮，texts=%q", tt.Texts())
 		}
-		barTopY := int(math.Round(float64(headBtn.Bounds.Y+headBtn.Bounds.H)*2)) - 1
-		barBotY := barTopY + 5
-		barFirstX := -1
+		barProbeY := int(math.Round(float64(headBtn.Bounds.Y+headBtn.Bounds.H)*2)) - 2
 		inkRGBA := asRGBA(p.Ink)
-		for x := leftX; x < leftX+120; x++ {
-			if colorDiffL1(img.RGBAAt(x, barTopY+2), inkRGBA) < 60 {
-				barFirstX = x - leftX
-				break
+		darkBarPx := 0
+		for x := leftX + 40; x < leftX+240; x++ {
+			if colorDiffL1(img.RGBAAt(x, barProbeY), inkRGBA) < 60 {
+				darkBarPx++
 			}
 		}
-		t.Logf("收起态底部 2px 进度条左起点相对卡左缘=%dpx (2x), RCard*2=%.0fpx", barFirstX, p.RCard*2)
-		if barFirstX < int(p.RCard*2)-2 {
-			t.Fatalf("收起态底部进度条闯入圆角弯弧区域将被裁切：barFirstX=%dpx < RCard*2=%dpx", barFirstX, int(p.RCard*2))
-		}
-		midBarX := leftX + barFirstX + 16
-		filledRows := 0
-		for y := barTopY; y <= barBotY; y++ {
-			if colorDiffL1(img.RGBAAt(midBarX, y), inkRGBA) < 90 {
-				filledRows++
-			}
-		}
-		if filledRows < 3 {
-			t.Fatalf("收起态底部 2px 进度条在平直段中段被裁切或未完整绘制：filledRows=%d (want ≥ 3 at 2x)", filledRows)
+		if darkBarPx > 0 {
+			t.Fatalf("收起态卡片头下方不应残留 2px 黑粗进度条像素，实际检出=%d", darkBarPx)
 		}
 		assertCleanReactive(t, tt)
 	})

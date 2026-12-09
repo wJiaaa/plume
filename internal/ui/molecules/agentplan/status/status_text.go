@@ -103,7 +103,7 @@ func buildRollingPhrase(opts rollingPhraseOpts) ui.Element {
 	var swapStart time.Time
 
 	box := ui.Box().Key(opts.key).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(boxH), s.Overflow(s.Clip),
+		s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(boxH), s.Overflow(s.Clip),
 	).Role(ui.RoleText).Label(opts.textFn)
 
 	type phraseSample struct {
@@ -239,67 +239,72 @@ func buildRollingPhrase(opts rollingPhraseOpts) ui.Element {
 			baseCol = baseCol.Alpha((float32(baseCol.A) / 255.0) * alpha)
 		}
 
-		// 运行态柔和扫光；暂停/待审批/完成/失败或滚词中严格不叠加扫光。
-		if curShimmer && !reduced && !inTransition && !opts.paused {
-			painter.AnimationFrameRate(shimmerFPS)
-			ms := math.Mod(float64(painter.Now().UnixMilli()), shimmerPeriodMs)
-			if ms < 0 {
-				ms += shimmerPeriodMs
-			}
-			phase := float32(ms / shimmerPeriodMs)
-			spanW := max(float32(1), min(r.W, lay.Width))
-			textH := max(float32(1), lay.Height)
-			tile := 3.0 * spanW
-			half := 0.085 * (tile*0.98480775 + textH*0.17364818)
-			center := 0.5*spanW + 6.0*spanW*phase
-			center -= tile * float32(math.Floor(float64(center/tile)))
-			reachX := half/0.98480775 + 0.2*textH
-			if !(center <= spanW+reachX || center >= tile-reachX) {
-				painter.Text(lay, r.X, drawY, baseCol)
-			} else if painter.Accelerated() {
-				shaderVals.
-					Color(statusShimmerBase, baseCol).
-					Color(statusShimmerLit, litCol).
-					Float(statusShimmerPh, phase).
-					Float(statusShimmerSpan, spanW)
-				statusShimmerShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: textH}, shader.Options{Values: shaderVals}, func() {
+		// 严格将整段短语绘制（含加速 shader 扫光、软件扫光、普通文本与右缘渐隐）裁剪于 r 内，
+		// 彻底杜绝长文本穿透容器右缘撞进右侧 elapsed 计时文本叠出重影。
+		painter.Clip(r, 0, func() {
+			// 运行态柔和扫光；暂停/待审批/完成/失败或滚词中严格不叠加扫光。
+			if curShimmer && !reduced && !inTransition && !opts.paused {
+				painter.AnimationFrameRate(shimmerFPS)
+				ms := math.Mod(float64(painter.Now().UnixMilli()), shimmerPeriodMs)
+				if ms < 0 {
+					ms += shimmerPeriodMs
+				}
+				phase := float32(ms / shimmerPeriodMs)
+				spanW := max(float32(1), min(r.W, lay.Width))
+				textH := max(float32(1), lay.Height)
+				tile := 3.0 * spanW
+				half := 0.085 * (tile*0.98480775 + textH*0.17364818)
+				center := 0.5*spanW + 6.0*spanW*phase
+				center -= tile * float32(math.Floor(float64(center/tile)))
+				reachX := half/0.98480775 + 0.2*textH
+				if !(center <= spanW+reachX || center >= tile-reachX) {
 					painter.Text(lay, r.X, drawY, baseCol)
-				})
+				} else if painter.Accelerated() {
+					shaderVals.
+						Color(statusShimmerBase, baseCol).
+						Color(statusShimmerLit, litCol).
+						Float(statusShimmerPh, phase).
+						Float(statusShimmerSpan, spanW)
+					statusShimmerShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: textH}, shader.Options{Values: shaderVals}, func() {
+						painter.Text(lay, r.X, drawY, baseCol)
+					})
+				} else {
+					runeCache.ensure(painter, drawStr, fontSize, opts.weight)
+					invHalf := float32(1.0) / max(half, 1e-4)
+					painter.TextColored(lay, r.X, drawY, baseCol, func(idx int) (s.Color, bool) {
+						if idx < 0 || idx >= len(runeCache.midX) {
+							return baseCol, false
+						}
+						dx := runeCache.midX[idx] - center
+						if dx > 0.5*tile {
+							dx -= tile
+						} else if dx < -0.5*tile {
+							dx += tile
+						}
+						glow := max(float32(0), min(float32(1), 1-float32(math.Abs(float64(dx*0.98480775)))*invHalf))
+						glow = glow * glow * (3 - 2*glow)
+						return baseCol.MixOklab(litCol, glow), true
+					})
+				}
 			} else {
-				runeCache.ensure(painter, drawStr, fontSize, opts.weight)
-				invHalf := float32(1.0) / max(half, 1e-4)
-				painter.TextColored(lay, r.X, drawY, baseCol, func(idx int) (s.Color, bool) {
-					if idx < 0 || idx >= len(runeCache.midX) {
-						return baseCol, false
-					}
-					dx := runeCache.midX[idx] - center
-					if dx > 0.5*tile {
-						dx -= tile
-					} else if dx < -0.5*tile {
-						dx += tile
-					}
-					glow := max(float32(0), min(float32(1), 1-float32(math.Abs(float64(dx*0.98480775)))*invHalf))
-					glow = glow * glow * (3 - 2*glow)
-					return baseCol.MixOklab(litCol, glow), true
-				})
+				painter.Text(lay, r.X, drawY, baseCol)
 			}
-		} else {
-			painter.Text(lay, r.X, drawY, baseCol)
-		}
 
-		// 超宽文本右缘纯 GPU 柔和渐隐（绝不使用 el.Mask）。
-		if lay.Width > r.W-1 && r.W > 12 && curFadeBg.A > 0 {
-			fadeW := min(rightEdgeFadeMaxW, r.W*0.35, max(float32(8), lay.Width-r.W+14))
-			fadeRect := ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H}
-			painter.FillGradient(fadeRect, ui.LinearGradient{
-				Angle: 90,
-				Stops: []ui.GradientStop{
-					{Color: curFadeBg.Alpha(0), At: 0},
-					{Color: curFadeBg.Alpha(0.72), At: 0.65},
-					{Color: curFadeBg.Alpha(1), At: 1},
-				},
-			}, 0)
-		}
+			// 超宽文本右缘纯 GPU 柔和渐隐收口（绝不使用 el.Mask），尾端完全融入底色无硬切。
+			if lay.Width > r.W-1 && r.W > 12 && curFadeBg.A > 0 {
+				fadeW := min(rightEdgeFadeMaxW, r.W*0.35, max(float32(10), lay.Width-r.W+14))
+				fadeRect := ui.Rect{X: r.X + r.W - fadeW, Y: r.Y, W: fadeW, H: r.H}
+				painter.FillGradient(fadeRect, ui.LinearGradient{
+					Angle: 90,
+					Stops: []ui.GradientStop{
+						{Color: curFadeBg.Alpha(0), At: 0},
+						{Color: curFadeBg.Alpha(0.78), At: 0.68},
+						{Color: curFadeBg.Alpha(1), At: 0.94},
+						{Color: curFadeBg.Alpha(1), At: 1},
+					},
+				}, 0)
+			}
+		})
 	})
 	return box
 }

@@ -68,14 +68,11 @@ func buildPlanReportSection(
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	onAccentCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.OnAccent })
-	lineSoftCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
 	springCollapse(key+"-report-wrap", pal, hasReportMemo.Get, readReduced, nil, func() {
 		ui.Column().Key(key+"-report").Style(
 			s.Width(s.Fill), s.Shrink(0), s.Background(surfaceTintCol),
 		).Children(func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(lineSoftCol))
-
 			ui.Column().Style(
 				s.Width(s.Fill), s.Gap(8),
 				s.Dynamic(func() s.Attr {

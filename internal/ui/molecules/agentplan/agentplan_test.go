@@ -120,14 +120,27 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 
 			for _, want := range []string{
 				"Plan", "7 steps", "Add rate limiting to the public API", "3 of 7",
-				"21s", "48s", "29s", "Added by agent", "Skipped",
-				"Created rate-limit.test.ts", "Ran 12 tests",
+				"21s", "48s", "29s", "Added by agent", "Skipped", "2 actions",
 				"Failed", "2 of 12 tests failed: the window resets one second late",
 				"Retry", "Skip", "Step 6 failed",
 			} {
 				if !tt.HasText(want) {
 					t.Fatalf("[%s] 缺少预期文案 %q，画面=%q", tc.name, want, tt.Texts())
 				}
+			}
+			// 所有非 Draft 步骤（含失败步）子项默认收起，点击步骤后才平滑展开。
+			if tt.HasText("Created rate-limit.test.ts") || tt.HasText("Ran 12 tests") {
+				t.Fatalf("[%s] 失败步子项默认应保持收起，画面=%q", tc.name, tt.Texts())
+			}
+			failStepBtn, ok := tt.AccessByRole(ui.RoleButton, "Write tests for limits, bursts and window resets · 2 actions")
+			if !ok {
+				t.Fatalf("[%s] 未找到步骤 6 展开热区", tc.name)
+			}
+			tt.ClickAt(ui.Point{X: failStepBtn.Bounds.X + 40, Y: failStepBtn.Bounds.Y + failStepBtn.Bounds.H/2})
+			tt.Advance(300 * time.Millisecond)
+			tt.Frame()
+			if !tt.HasText("Created rate-limit.test.ts") || !tt.HasText("Ran 12 tests") {
+				t.Fatalf("[%s] 点击步骤 6 后应展开子项明细，画面=%q", tc.name, tt.Texts())
 			}
 
 			if outDir := strings.TrimSpace(os.Getenv("PLUME_AGENTPLAN_VISUAL_DIR")); outDir != "" {

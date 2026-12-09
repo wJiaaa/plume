@@ -216,8 +216,8 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 							return s.Of(s.Radius(cur.RXS), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 						}),
 					).Children(func() {
-						buildPlanNavTab(keyPrefix+"-mode-edit", func() string { return msgsFn().PlanNodeModeEdit() }, func() bool { return !previewMode.Get() }, nil, func() { previewMode.Set(false) })
-						buildPlanNavTab(keyPrefix+"-mode-prev", func() string { return msgsFn().PlanNodeModePreview() }, previewMode.Get, nil, func() { previewMode.Set(true) })
+						buildDraftModeTab(keyPrefix+"-mode-edit", func() string { return msgsFn().PlanNodeModeEdit() }, func() bool { return !previewMode.Get() }, func() { previewMode.Set(false) })
+						buildDraftModeTab(keyPrefix+"-mode-prev", func() string { return msgsFn().PlanNodeModePreview() }, previewMode.Get, func() { previewMode.Set(true) })
 					})
 				})
 
@@ -228,7 +228,7 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 								ui.Text(func() string { return msgsFn().PlanNodeDesignEmpty() }).Style(s.FontSize(theme.FontCaption), s.TextColor(rc.inkFaint), s.Padding(4, 2))
 								return
 							}
-							ui.Box().Style(s.Width(s.Fill), s.Padding(8, 10), s.BorderWidth(1), planShellBorderStyle(rc.pal)).Children(func() {
+							ui.Box().Style(s.Width(s.Fill), s.Padding(6, 4)).Children(func() {
 								a.buildPlanMarkdownBlock(keyPrefix+"-detail-md", detailSig, initSnap.docDir)
 							})
 						})
@@ -255,6 +255,7 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 			})
 
 			// 4. 目标文件清单（点击打开 + 实时增删）
+			planLineDivider()
 			planSectionCard(keyPrefix+"-files-card", func() {
 				ui.DynamicOn(filesKeyMemo.Get, func(_ string) {
 					sn := ui.Untrack(snapMemo.Get)
@@ -266,8 +267,11 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 					if len(sn.step.Files) == 0 {
 						ui.Text(func() string { return msgsFn().PlanNodeFilesEmpty() }).Style(s.FontSize(theme.FontCaption), s.TextColor(rc.inkFaint))
 					} else {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
 							for idx, f := range sn.step.Files {
+								if idx > 0 {
+									planLineDivider()
+								}
 								fp := f
 								var rmFn func()
 								if !sn.reviewing {
@@ -285,6 +289,7 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 			})
 
 			// 5. 节点级批注与约束（实时同步供 Keep planning & Approve plan 消费）
+			planLineDivider()
 			planSectionCard(keyPrefix+"-comments-card", func() {
 				ui.DynamicOn(commentsKeyMemo.Get, func(_ string) {
 					sn := ui.Untrack(snapMemo.Get)
@@ -297,11 +302,14 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 						ui.Text(func() string { return msgsFn().PlanNodeCommentsEmpty() }).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkFaint))
 					} else {
 						rmTip := func() string { return msgsFn().PlanNodeRemoveCommentTip() }
-						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
 							for idx, cm := range sn.step.Comments {
+								if idx > 0 {
+									planLineDivider()
+								}
 								cIdx := idx
 								ui.Row().Key(fmt.Sprintf("%s-cm-%d", keyPrefix, cIdx)).Style(
-									s.Width(s.Fill), s.Padding(6, 8), s.Gap(7), s.BorderWidth(1), s.Align(s.Start), planShellBorderStyle(rc.pal),
+									s.Width(s.Fill), s.Padding(7, 4), s.Gap(7), s.Align(s.Start),
 								).Children(func() {
 									ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Margin(1, 0, 0, 0), s.Background(rc.accentDim), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 										ui.Text(fmt.Sprintf("%d", cIdx+1)).Style(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(rc.accent), s.SingleLine(true))

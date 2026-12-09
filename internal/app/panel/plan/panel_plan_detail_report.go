@@ -54,12 +54,18 @@ func (a *view) buildPlanReportView(
 						)
 						action.Button(action.ButtonSpec{
 							Key:       keyPrefix + "-goto-overview",
-							Icon:      icons.List,
-							LabelFunc: func() string { return msgsFn().PlanDetailBackToOverview() },
+							Icon:      icons.ArrowLeft,
+							LabelFunc: func() string { return msgsFn().PlanDetailTabNode() },
 							Tone:      action.ToneOutline,
 							Size:      action.SizeMD,
 							IconSize:  12.5,
-							OnClick:   func() { plans.OpenOverviewView(sid) },
+							OnClick: func() {
+								targetID := ""
+								if len(up.Steps) > 0 {
+									targetID = up.Steps[0].ID
+								}
+								plans.SelectStep(sid, targetID)
+							},
 						})
 					})
 				})
@@ -136,12 +142,7 @@ func (a *view) buildPlanReportView(
 				})
 
 				if summary := strings.TrimSpace(rep.Summary); summary != "" {
-					ui.Column().Style(
-						s.Width(s.Fill), s.Padding(8, 10), s.Gap(3), s.BorderWidth(1),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
-						}),
-					).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 0), s.Gap(3)).Children(func() {
 						ui.Text(func() string { return msgsFn().PlanDetailReportSummary() }).Style(
 							s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold), s.TextColor(inkFaint),
 						)
@@ -152,7 +153,7 @@ func (a *view) buildPlanReportView(
 				}
 			})
 
-			// 2. 验证结论高亮卡
+			// 2. 验证结论高亮条
 			if verify := strings.TrimSpace(rep.Verification); verify != "" {
 				ui.Row().Key(keyPrefix+"-verify").Style(
 					s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.BorderWidth(1),
@@ -179,6 +180,7 @@ func (a *view) buildPlanReportView(
 
 			// 3. 结构化核心产出要点
 			if len(rep.Highlights) > 0 {
+				planLineDivider()
 				planSectionCard(keyPrefix+"-highlights", func() {
 					planSectionHeading(func() string { return msgsFn().PlanDetailReportHighlights() }, fmt.Sprintf("%d", len(rep.Highlights)), nil)
 					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
@@ -200,24 +202,32 @@ func (a *view) buildPlanReportView(
 				})
 			}
 
-			// 4. 全部改动文件（点击跳转）
+			// 4. 全部改动文件（点击跳转，1px 行分隔）
 			if files := collectAllPlanFiles(up); len(files) > 0 {
+				planLineDivider()
 				planSectionCard(keyPrefix+"-files", func() {
 					planSectionHeading(func() string { return msgsFn().PlanDetailReportFiles() }, fmt.Sprintf("%d", len(files)), nil)
-					ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
 						for idx, fp := range files {
+							if idx > 0 {
+								planLineDivider()
+							}
 							planFileRow(fmt.Sprintf("%s-f-%d", keyPrefix, idx), fp, a.host.OnOpenFile, nil)
 						}
 					})
 				})
 			}
 
-			// 5. 报告内步骤执行清单（点击任一步骤平滑切入该节点执行档案）
+			// 5. 报告内步骤执行清单（无框 + 1px 行分隔，点击平滑切入该节点执行档案）
 			if len(up.Steps) > 0 {
+				planLineDivider()
 				planSectionCard(keyPrefix+"-steps", func() {
 					planSectionHeading(func() string { return msgsFn().PlanDetailReportStepArchive() }, fmt.Sprintf("%d", len(up.Steps)), nil)
-					ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
 						for idx, st := range up.Steps {
+							if idx > 0 {
+								planLineDivider()
+							}
 							step := st
 							stepIdx := idx
 							a.buildReportStepRow(fmt.Sprintf("%s-step-%d-%s", keyPrefix, stepIdx, step.ID), sid, stepIdx, up.Phase, step)
@@ -232,9 +242,9 @@ func (a *view) buildPlanReportView(
 func buildReportMetricPill(labelFn func() string, value string, valCol func() s.Color) {
 	pal := theme.Reader()
 	ui.Row().Style(
-		s.Padding(5, 9), s.Gap(6), s.BorderWidth(1), s.Align(s.Center),
+		s.Padding(4, 9), s.Gap(6), s.Align(s.Center),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RSM), s.Background(cur.Elevated))
 		}),
 	).Children(func() {
 		ui.Text(labelFn).Style(
@@ -265,14 +275,9 @@ func (a *view) buildReportStepRow(
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	btn := ui.ButtonBase().Key(key).Label(step.Title).Style(
-		s.Width(s.Fill), s.Padding(8, 10), s.Gap(8), s.BorderWidth(1),
+		s.Width(s.Fill), s.Padding(9, 8), s.Gap(8),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft),
-				s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating),
-			)
-		}),
+		planHoverRowStyle(pal, false),
 	)
 	btn.Children(func() {
 		planStatusGlyphStatic(key+"-g", effSt, a.ReduceMotion)

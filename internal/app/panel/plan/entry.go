@@ -30,7 +30,7 @@ type Host struct {
 	OnSkipStep     func(stepID string) // 失败节点内联 Skip 回调
 	OnKeepPlanning func()              // 草案态快捷触发 Keep planning AI Review
 	OnApprovePlan  func()              // 草案态快捷触发 Approve plan 批准执行
-	OnOpenSubagent func(id string)     // 点击关联子智能体记录跳转查看对应子智能体
+	OnOpenSubagent func(id string)     // 兼容保留字段（计划面板已极简化，不再平铺重复子智能体列表）
 }
 
 func (h *Host) orEmpty() *Host {

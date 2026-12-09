@@ -15,14 +15,13 @@ import (
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 const (
 	planDetailCollapseDur    = 220 * time.Millisecond
-	planDetailSpinnerPeriod  = 1100.0
+	planDetailPulsePeriodMs  = 1200.0
 	planDetailDecorativeFPS  = 30
 	planDetailMaxContentW    = float32(720)
 	planDetailContentSlidePx = float32(4)
@@ -54,16 +53,6 @@ func newPlanReactiveColors() planReactiveColors {
 	}
 }
 
-func planShellBorderStyle(pal ui.Reader[theme.Palette]) s.Attr {
-	return theme.StyleOf(pal, func(p theme.Palette) s.Attr {
-		return s.Of(s.Radius(p.RSM), s.Background(p.Shell), s.BorderColor(p.LineSoft))
-	})
-}
-func planCardBorderStyle(pal ui.Reader[theme.Palette]) s.Attr {
-	return theme.StyleOf(pal, func(p theme.Palette) s.Attr {
-		return s.Of(s.Radius(p.RBtn), s.Background(p.Card), s.BorderColor(p.LineSoft))
-	})
-}
 func planHoverRowStyle(pal ui.Reader[theme.Palette], radiusXS bool) s.Attr {
 	return theme.StyleOf(pal, func(p theme.Palette) s.Attr {
 		rad := p.RSM
@@ -146,11 +135,12 @@ func effectiveStepStatus(phase corewf.PlanPhase, st corewf.TodoStatus) corewf.To
 	return st
 }
 
-// planStatusGlyph 绘制与中栏 Arc Agent Plan 100% 同源的 16×16 纯 GPU 矢量状态图形（响应式主题 + 状态）。
+// planStatusGlyph 绘制与中栏 Arc Agent Plan 100% 同源的 16×16 纯 GPU 矢量状态图形（进行态为 3×2 六点呼吸脉冲点阵）。
 func planStatusGlyph(key string, stateFn func() corewf.TodoStatus, reducedFn func() bool) ui.Element {
 	pal := theme.Reader()
+	palReduced := theme.ReducedOf(pal)
+	readReduced := func() bool { return (reducedFn != nil && reducedFn()) || palReduced() }
 	curState := ui.Untrack(stateFn)
-	curReduced := pal.Peek().Reduced || (reducedFn != nil && ui.Untrack(reducedFn))
 	box := ui.Box().Key(key).Style(s.Width(16), s.Height(16), s.Shrink(0))
 	theme.RepaintOn(box, pal)
 	first := true
@@ -162,19 +152,19 @@ func planStatusGlyph(key string, stateFn func() corewf.TodoStatus, reducedFn fun
 		first = false
 	})
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		curP := pal.Peek()
-		paintPlanStatusGlyph(painter, r, curState, curReduced || curP.Reduced || (reducedFn != nil && ui.Untrack(reducedFn)), curP)
+		paintPlanStatusGlyph(painter, r, curState, ui.Untrack(readReduced), pal.Peek())
 	})
 	return box
 }
 
 func planStatusGlyphStatic(key string, st corewf.TodoStatus, reducedFn func() bool) ui.Element {
 	pal := theme.Reader()
+	palReduced := theme.ReducedOf(pal)
+	readReduced := func() bool { return (reducedFn != nil && reducedFn()) || palReduced() }
 	box := ui.Box().Key(key).Style(s.Width(16), s.Height(16), s.Shrink(0))
 	theme.RepaintOn(box, pal)
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		curP := pal.Peek()
-		paintPlanStatusGlyph(painter, r, st, curP.Reduced || (reducedFn != nil && ui.Untrack(reducedFn)), curP)
+		paintPlanStatusGlyph(painter, r, st, ui.Untrack(readReduced), pal.Peek())
 	})
 	return box
 }
@@ -190,19 +180,7 @@ func paintPlanStatusGlyph(painter *ui.Painter, r ui.Rect, st corewf.TodoStatus, 
 		path := (&ui.Path{}).MoveTo(cx-3.1, cy+0.2).LineTo(cx-0.8, cy+2.5).LineTo(cx+3.3, cy-2.2).Cap(ui.RoundCap).Join(ui.RoundJoin)
 		painter.StrokePath(path, 1.75, p.OnAccent)
 	case corewf.TodoInProgress:
-		const rad, sw float32 = 6.0, 1.65
-		painter.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, p.Ink.Alpha(0.16), sw, rad)
-		circum := float32(2 * math.Pi * float64(rad))
-		start, col := float32(0.15), p.Ink.Alpha(0.55)
-		if !reduced {
-			painter.AnimationFrameRate(planDetailDecorativeFPS)
-			ms := math.Mod(float64(painter.Now().UnixMilli()), planDetailSpinnerPeriod)
-			if ms < 0 {
-				ms += planDetailSpinnerPeriod
-			}
-			start, col = float32(ms/planDetailSpinnerPeriod), p.Ink
-		}
-		painter.StrokePath((&ui.Path{}).Circle(cx, cy, rad).Cap(ui.RoundCap).Dash(-start*circum, circum*0.34, circum*0.66), sw, col)
+		paintPlanPulseMatrixGlyph(painter, cx, cy, p.Ink, !reduced, 1.0)
 	case corewf.TodoStatus("paused"):
 		const bw, bh, gap float32 = 2.3, 8.6, 2.5
 		painter.Fill(ui.Rect{X: cx - gap*0.5 - bw, Y: cy - bh*0.5, W: bw, H: bh}, p.InkMuted, 1.1)
@@ -220,6 +198,36 @@ func paintPlanStatusGlyph(painter *ui.Painter, r ui.Rect, st corewf.TodoStatus, 
 	}
 }
 
+// paintPlanPulseMatrixGlyph 绘制与中栏 Agent Plan 100% 同源的 3×2 横向六点顺时针波浪呼吸脉冲点阵：
+// dx=4.2, dy=4.2, period=1200ms, phase step=π/3, alpha=0.42+0.58*wave, rad=1.25+0.30*wave；
+// 纯 GPU painter.Fill 绘制，ReduceMotion/静态时零帧率停钟 0 CPU。
+func paintPlanPulseMatrixGlyph(painter *ui.Painter, cx, cy float32, col s.Color, animate bool, scale float32) {
+	dx, dy := float32(4.2)*scale, float32(4.2)*scale
+	staticA, staticRad := float32(0.88), float32(1.38)*scale
+	pts := [6][2]float32{
+		{-dx, -dy / 2}, {0, -dy / 2}, {dx, -dy / 2},
+		{dx, dy / 2}, {0, dy / 2}, {-dx, dy / 2},
+	}
+	live := animate && !painter.ReduceMotion()
+	var phase float64
+	if live {
+		painter.AnimationFrameRate(planDetailDecorativeFPS)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), planDetailPulsePeriodMs)
+		if ms < 0 {
+			ms += planDetailPulsePeriodMs
+		}
+		phase = ms / planDetailPulsePeriodMs * 2 * math.Pi
+	}
+	for i, pt := range pts {
+		alpha, rad := staticA, staticRad
+		if live {
+			wave := 0.5 + 0.5*math.Sin(phase-float64(i)*math.Pi/3)
+			alpha, rad = float32(0.42+0.58*wave), float32(1.25+0.30*wave)*scale
+		}
+		painter.Fill(ui.Rect{X: cx + pt[0] - rad, Y: cy + pt[1] - rad, W: rad * 2, H: rad * 2}, col.Alpha(alpha), rad)
+	}
+}
+
 // planPillBadge 渲染 Satin 克制圆角语义微标（hasDot 为真时展示 6px 语义彩点，零重建响应主题与语言）。
 func planPillBadge(key string, textFn func() string, hasDot bool, colorFn func(theme.Palette) planBadgeColors) ui.Element {
 	pal := theme.Reader()
@@ -232,8 +240,10 @@ func planPillBadge(key string, textFn func() string, hasDot bool, colorFn func(t
 	}
 	el.Children(func() {
 		if hasDot {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return colorFn(cur).dot })))
+			ui.Box().Style(
+				s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return colorFn(cur).dot })),
+			)
 		}
 		ui.Text(textFn).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.SingleLine(true),
@@ -243,24 +253,35 @@ func planPillBadge(key string, textFn func() string, hasDot bool, colorFn func(t
 	return el
 }
 
-// planSectionCard 渲染无阴影、1px 细边框、圆角统一的 Satin 信息分区卡片。
+// planSectionCard 渲染去套娃极简无外框分区（干净留白、0 嵌套边框，分区之间配合 1px 细线分隔）。
 func planSectionCard(key string, body func()) ui.Element {
-	card := ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(10), s.BorderWidth(1), s.NoShrink(true), planCardBorderStyle(theme.Reader()))
+	sec := ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0), s.Gap(8), s.NoShrink(true))
 	if key != "" {
-		card.Key(key)
+		sec.Key(key)
 	}
 	if body != nil {
-		card.Children(body)
+		sec.Children(body)
 	}
-	return card
+	return sec
+}
+
+// planLineDivider 渲染 1px 极简水平细分隔线（遵循 Arc / Satin 0 竖线 + 1px 行横线规范）。
+func planLineDivider() {
+	pal := theme.Reader()
+	ui.Box().Style(
+		s.Width(s.Fill), s.Height(1), s.NoShrink(true),
+		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+	)
 }
 
 // planSectionHeading 渲染分区小标题与可选右侧计数/操作插槽。
 func planSectionHeading(titleFn func() string, badge string, right func()) {
 	pal := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
-		ui.Text(titleFn).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		ui.Text(titleFn).Style(
+			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
 		if badge != "" {
 			ui.Text(badge).Style(
 				s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.Padding(1, 5), s.SingleLine(true), s.NoShrink(true),
@@ -276,7 +297,7 @@ func planSectionHeading(titleFn func() string, badge string, right func()) {
 	})
 }
 
-// planFileRow 渲染带语言扩展色图标的文件行：提供 onOpen 时可一键打开，可选尾部删除钮。
+// planFileRow 渲染带语言扩展色图标的无框极简文件行：提供 onOpen 时可一键打开，可选尾部删除钮。
 func planFileRow(key, path string, onOpen func(string), onRemove func()) {
 	c := ui.Current()
 	rc := newPlanReactiveColors()
@@ -285,12 +306,12 @@ func planFileRow(key, path string, onOpen func(string), onRemove func()) {
 	icoCol := theme.ColorOf(rc.pal, func(cur theme.Palette) s.Color { return theme.FileExtColor(ext, cur) })
 
 	ui.Row().Key(key).Style(
-		s.Width(s.Fill), s.MinHeight(theme.HeightMD), s.Padding(4, 8), s.Gap(7), s.BorderWidth(1), s.Align(s.Center), planShellBorderStyle(rc.pal),
+		s.Width(s.Fill), s.MinHeight(theme.HeightMD), s.Padding(3, 2), s.Gap(6), s.Align(s.Center),
 	).Children(func() {
 		if onOpen != nil {
 			btn := ui.ButtonBase().Key(key+"-open").Label(display).
 				Tooltip(func() string { return msgsFn().PlanNodeOpenFileTip() + ": " + path }).
-				Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(2, 4), s.Cursor(s.CursorPointer), planHoverRowStyle(rc.pal, true))
+				Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(4, 6), s.Cursor(s.CursorPointer), planHoverRowStyle(rc.pal, false))
 			btn.Children(func() {
 				ui.Icon(icons.FileCode).Style(s.Width(12.5), s.Height(12.5), s.TextColor(icoCol), s.NoShrink(true))
 				ui.Text(display).Style(s.FontSize(theme.FontCaption), s.TextColor(rc.ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
@@ -298,7 +319,7 @@ func planFileRow(key, path string, onOpen func(string), onRemove func()) {
 			})
 			btn.OnClick(func() { onOpen(path) })
 		} else {
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(2, 4)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(4, 6)).Children(func() {
 				ui.Icon(icons.FileCode).Style(s.Width(12.5), s.Height(12.5), s.TextColor(icoCol), s.NoShrink(true))
 				ui.Text(display).Tooltip(path).Style(s.FontSize(theme.FontCaption), s.TextColor(rc.ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 			})
@@ -363,38 +384,5 @@ func planSmoothCollapse(key string, openFn, reducedFn func() bool, surfaceBgFn f
 			}
 			return s.Of(s.Overflow(s.ClipY), s.Height(max(float32(0), g*bodySize.Get().Height)), s.Opacity(min(float32(1), g*1.25)))
 		}))
-	})
-}
-
-func (a *view) buildPlanMarkdownBlock(key string, mdSig *ui.Signal[string], docDir string) {
-	pal := theme.Reader()
-	opts := &markdown.Options{WrapCode: true, ShareSelection: true}
-	if a.host.ReplyMarkdownTheme != nil {
-		opts.Theme = a.host.ReplyMarkdownTheme(pal.Peek())
-	}
-	if a.host.ConfigureDocumentMarkdownOptions != nil {
-		a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, mdSig.Peek())
-		firstMD := true
-		ui.Watch(mdSig.Get, func(next, _ string) {
-			if !firstMD {
-				a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, next)
-			}
-			firstMD = false
-		})
-	}
-	firstPal := true
-	theme.WatchOn(pal, func(cur, _ theme.Palette) {
-		if !firstPal {
-			if a.host.ReplyMarkdownTheme != nil {
-				opts.Theme = a.host.ReplyMarkdownTheme(cur)
-			}
-			if a.host.ConfigureDocumentMarkdownOptions != nil {
-				a.host.ConfigureDocumentMarkdownOptions(opts, cur, docDir, mdSig.Peek())
-			}
-		}
-		firstPal = false
-	})
-	ui.Box().Key(key+"-box").Style(s.Width(s.Fill), s.MinWidth(0)).Selectable().Children(func() {
-		markdown.View(mdSig, opts).Key(key)
 	})
 }

@@ -11,20 +11,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildRowSelectBackdrop 挂载步骤行顶部的点击选中/历史展开底层热区。
+// buildRowSelectBackdrop 挂载步骤行顶部的点击选中与子项展开底层热区。
 func buildRowSelectBackdrop(
 	rowKey string,
 	args stepRowArgs,
 	titleMemo *ui.Memo[string],
 	allSubsMemo *ui.Memo[[]Substep],
-	hasHistTraceMemo *ui.Memo[bool],
-	histExpandedSig *ui.Signal[bool],
+	hasSubstepsMemo *ui.Memo[bool],
+	subsExpandedSig *ui.Signal[bool],
 ) {
 	needBackdrop := ui.NewMemo(func() bool {
 		if args.isDraftMemo.Get() {
 			return args.callbacks.OnSelectStep != nil
 		}
-		return hasHistTraceMemo.Get() || args.callbacks.OnSelectStep != nil
+		return hasSubstepsMemo.Get() || args.callbacks.OnSelectStep != nil
 	})
 	ui.Show(needBackdrop, func() {
 		btn := ui.ButtonBase().Key(rowKey+"-row-btn").Style(
@@ -34,7 +34,7 @@ func buildRowSelectBackdrop(
 			if args.isDraftMemo.Get() {
 				return titleMemo.Get() + " (" + args.labels.InspectStep + ")"
 			}
-			if hasHistTraceMemo.Get() {
+			if hasSubstepsMemo.Get() {
 				return titleMemo.Get() + " · " + args.labels.SubstepCount(len(allSubsMemo.Get()))
 			}
 			return titleMemo.Get()
@@ -50,8 +50,8 @@ func buildRowSelectBackdrop(
 				}
 				return
 			}
-			if hasHistTraceMemo.Peek() {
-				histExpandedSig.Set(!histExpandedSig.Peek())
+			if hasSubstepsMemo.Peek() {
+				subsExpandedSig.Set(!subsExpandedSig.Peek())
 			}
 			if args.callbacks.OnSelectStep != nil {
 				args.callbacks.OnSelectStep(args.stepID)
@@ -178,7 +178,7 @@ func buildDraftRowTrailingActions(
 				s.TextColor(func() s.Color {
 					cur := pal.Get()
 					if isSelectedMemo.Get() {
-						return cur.Accent
+						return cur.Ink
 					}
 					return cur.InkFaint
 				}),

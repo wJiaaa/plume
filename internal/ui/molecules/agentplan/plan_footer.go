@@ -35,10 +35,8 @@ func buildPlanFooter(
 
 	springCollapse(key+"-footer-wrap", pal, showAnyFooter.Get, readReduced, nil, func() {
 		ui.Column().Key(key+"-footer").Style(s.Width(s.Fill), s.Shrink(0)).Children(func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })))
-
-			// Draft 双按钮与 Exec 状态+Pause/Resume 原位柔和交叉过渡，绝不出现中帧纵向裁切挤压。
-			ui.Box().Style(s.Width(s.Fill), s.MinHeight(44), s.Align(s.Center)).Children(func() {
+			// Draft 双按钮与 Exec 状态+Pause/Resume 原位柔和交叉过渡，靠干净留白呼吸分隔，零生硬横分隔线。
+			ui.Box().Style(s.Width(s.Fill), s.MinHeight(42), s.Align(s.Center)).Children(func() {
 				ui.Show(showDraftBar, func() {
 					ui.Box().Key(key+"-ft-draft-layer").Style(
 						s.Width(s.Fill),

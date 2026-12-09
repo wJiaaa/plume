@@ -1,7 +1,7 @@
-// status_island.go 实现纯正 L2 StatusIsland 文档流原地单一容器弹簧舒展组件（对齐 Arc UI agent-status 范式）：
-// 彻底抛弃 ui.Overlay 弹出层，单一物理容器从收起态克制圆角胶囊原地宽高同步临界阻尼弹簧舒展至 p.RCard 展开卡片；
-// 收起态与展开态完全共用同一精确净高 34px Header 行（0.0px 位移、零边框溢出下沉、全元素光学垂直居中、箭头对称旋转），
-// 全程无坐标瞬移、无惨白空壳、支持随时点击折返、点击外部空白与 Esc 收拢、ReduceMotion 单帧瞬切。
+// status_island.go 实现纯正 L2 StatusIsland 恒高胶囊 + 正上方锚定极简浮层（对齐终稿需求 #008）：
+// 1. 文档流中的胶囊高度恒定为 PillHeight(36px)，点击展开/收起文档流高度变化严格 0.0px，绝不顶飞对话上下文；
+// 2. 点击胶囊在正上方以 ui.AttachTo 常驻稳定锚定极简轻浮层（纯 GPU 轻浮出入场、数据高频刷新零重建零 (24,26) 瞬移）；
+// 3. 支持点击外部空白、再次点击胶囊（防反弹）与 Esc 优雅收起，ReduceMotion 单帧瞬切。
 package status
 
 import (
@@ -15,17 +15,20 @@ import (
 )
 
 const (
-	islandMorphDur        = 260 * time.Millisecond
+	islandPopoverFadeDur  = 150 * time.Millisecond
 	islandWidthSpringDur  = 260 * time.Millisecond
 	islandEdgeMargin      = float32(12)
 	islandMinPillWidth    = float32(148)
 	islandMaxPillWidth    = float32(520)
+	islandPopoverMinWidth = float32(232)
+	islandPopoverMaxWidth = float32(316)
 	islandBorderWidth     = float32(1)
 	islandHeaderHeight    = PillHeight - islandBorderWidth*2 // 外框 36px 扣除上下 1px 边框后的精确 34px 内容净高
 	islandElapsedOpticalY = float32(-0.5)                    // 等宽计时数字光学垂直微调（2x Retina 实测校准，偏差 ≤ 0.5px）
+	islandElapsedGapExtra = float32(3)                       // 活动短语右缘与计时文本之间的额外硬留白（总间距 10px）
 )
 
-// StatusIsland 渲染文档流原地单容器 Agent status 胶囊与共享头弹簧展开卡片（常驻零重建、零 ui.Overlay）。
+// StatusIsland 渲染文档流恒高胶囊与正上方锚定极简子智能体列表浮层（0.0px 文档流高度变化）。
 func StatusIsland(opts Options) ui.Element {
 	c := ui.Current()
 	pal := theme.Reader()
@@ -70,10 +73,9 @@ func StatusIsland(opts Options) ui.Element {
 	}
 
 	winSize := c.Size()
-	slot := ui.Box().Key(key+"-slot").Style(s.Width(s.Fill), s.Align(s.Start), s.NoShrink(true))
+	slot := ui.Box().Key(key+"-slot").Style(s.Width(s.Fill), s.Height(PillHeight), s.Align(s.Start), s.NoShrink(true))
 	slotSize := slot.Size()
 
-	// 实时可用列宽：优先取 Snapshot.MaxWidth，其次取父槽实测宽与窗口安全宽。
 	availWMemo := ui.NewMemo(func() float32 {
 		snMax := snapMemo.Get().MaxWidth
 		sw := slotSize.Get().Width
@@ -92,7 +94,7 @@ func StatusIsland(opts Options) ui.Element {
 		return w > 0 && w < narrowBreak
 	})
 
-	// 收起态胶囊理想宽（沿 260ms 临界阻尼弹簧平滑变化，超宽不换行，右缘走纯 GPU 渐隐）。
+	// 收起态胶囊理想宽（沿 260ms 临界阻尼弹簧平滑变化，超宽不换行，右缘走精确裁剪 + 纯 GPU 渐隐）。
 	targetPillWMemo := ui.NewMemo(func() float32 {
 		sn := snapMemo.Get()
 		avail := availWMemo.Get()
@@ -104,9 +106,9 @@ func StatusIsland(opts Options) ui.Element {
 		if mw := pillMascotClusterWidth(sn.Items); mw > 0 {
 			w += mw + 7
 		}
-		w += phraseW + 8
+		w += phraseW + 10
 		if sn.Elapsed != "" && !(narrow && sn.QuickAction != nil) {
-			w += measureSingleLineWidth(c, sn.Elapsed, theme.FontLabel, theme.WeightRegular) + 10
+			w += measureSingleLineWidth(c, sn.Elapsed, theme.FontLabel, theme.WeightRegular) + 10 + islandElapsedGapExtra
 		}
 		if sn.QuickAction != nil {
 			if narrow {
@@ -125,122 +127,107 @@ func StatusIsland(opts Options) ui.Element {
 		NonMotion: true,
 	}, readReduced)
 
-	// 展开态目标宽：默认 ≥ max(384px, pillW)，上限 DefaultExpandedMaxWidth 且严格夹紧在可用列宽内。
-	targetCardWMemo := ui.NewMemo(func() float32 {
-		avail := availWMemo.Get()
-		pillW := targetPillWMemo.Get()
-		want := max(DefaultExpandedMinWidth, pillW)
-		if avail >= DefaultExpandedMinWidth {
-			return min(max(DefaultExpandedMaxWidth, pillW), min(avail, max(DefaultExpandedMaxWidth, want)))
-		}
-		return avail
-	})
-
-	morphAnim := theme.AnimateToOrJump(func() float32 {
+	popAnim := theme.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 1
 		}
 		return 0
-	}, ui.Animation{
-		Spring:    ui.SpringOptions{Duration: islandMorphDur, Bounce: 0},
-		NonMotion: true,
-	}, readReduced)
-
-	bodyMounted := ui.NewMemo(func() bool {
-		return openSig.Get() || morphAnim.Get() > 0.004
-	})
-	measuredBodyH := ui.NewSignal(float32(0))
-	ui.Watch(bodyMounted.Get, func(mounted, _ bool) {
-		if !mounted && measuredBodyH.Peek() != 0 {
-			measuredBodyH.Set(0)
-		}
-	})
-
-	targetBodyHMemo := ui.NewMemo(func() float32 {
-		if m := measuredBodyH.Get(); m > 1 {
-			return m
-		}
-		return estimateBodyHeight(snapMemo.Get())
-	})
-
-	curvesMemo := ui.NewMemo(func() morphCurves {
-		return computeMorphCurves(morphAnim.Get(), openSig.Get())
-	})
-	progAlpha := ui.NewMemo(func() float32 { return curvesMemo.Get().progAlpha })
-	bodyAlpha := ui.NewMemo(func() float32 { return curvesMemo.Get().bodyAlpha })
-	bodyShiftY := ui.NewMemo(func() float32 { return curvesMemo.Get().bodyShiftY })
-
-	type boxGeom struct {
-		width, height, radius float32
-	}
-	geomMemo := ui.NewMemo(func() boxGeom {
-		m := clamp01(morphAnim.Get())
-		pillW := max(float32(100), pillWidthAnim.Get())
-		cardW := max(pillW, targetCardWMemo.Get())
-		curW := theme.Lerp(pillW, cardW, m)
-		curH := PillHeight
-		if bodyMounted.Get() {
-			curH = PillHeight + theme.Lerp(0, targetBodyHMemo.Get(), m)
-		}
-		pillR, expandedR := islandRadii(pal.Get())
-		curR := theme.Lerp(pillR, expandedR, m)
-		return boxGeom{width: curW, height: curH, radius: curR}
-	})
+	}, ui.Animation{Duration: islandPopoverFadeDur, Ease: theme.EasePlumeOut, NonMotion: true}, readReduced)
+	popMounted := ui.NewMemo(func() bool { return openSig.Get() || popAnim.Get() > 0.01 })
 
 	headerHover := ui.NewSignal(false)
+	pressedWhileOpen := false
+	var pillEl ui.Element
 
-	// 文档流原地单一容器：始终占据同一左上角坐标，向下向右弹簧舒展，100% 消灭 (24,26) 坐标瞬移与双树硬切。
 	slot.Children(func() {
-		card := ui.Column().Key(key+"-card").Role(ui.RoleRegion).Label(labels.HeaderTitle).Style(
-			s.Width(func() s.Length { return s.Px(geomMemo.Get().width) }),
-			s.Height(func() s.Length { return s.Px(geomMemo.Get().height) }),
-			s.Radius(func() float32 { return geomMemo.Get().radius }),
+		pill := ui.Row().Key(key+"-card").Ref(&pillEl).Role(ui.RoleRegion).Label(labels.HeaderTitle).Style(
+			s.Width(func() s.Length { return s.Px(max(float32(100), pillWidthAnim.Get())) }),
+			s.Height(PillHeight),
+			s.Radius(func() float32 { pillR, _ := islandRadii(pal.Get()); return pillR }),
 			s.BorderWidth(islandBorderWidth),
 			s.BorderColor(func() s.Color {
 				return islandBorderColor(snapMemo.Get().State, openSig.Get() || headerHover.Get(), pal.Get())
 			}),
 			s.Background(func() s.Color {
 				cur := pal.Get()
-				if !openSig.Get() && headerHover.Get() {
+				if headerHover.Get() || openSig.Get() {
 					return cur.Float.MixOklab(cur.CardHover, 0.55)
 				}
 				return cur.Float
 			}),
-			s.Overflow(s.Clip), s.NoShrink(true),
+			s.Align(s.Center), s.Overflow(s.Clip), s.NoShrink(true),
 			theme.HoverOf(pal),
 		)
-		card.OnPressOutside(closeOnce)
-
-		card.Children(func() {
-			// 仅在展开态挂载 Esc 快捷键钩子：收起时完全卸载零干扰，有更高层 Modal/Tooltip 时自动礼让。
-			ui.Show(openSig.Get, func() {
-				ui.Box().Key(key+"-esc").Style(s.Width(0), s.Height(0)).IgnoreInput(true).OverlayShortcut(0, ui.KeyEscape, closeOnce)
-			})
-
-			// 共享固定 36px Header 行：收起态与展开态 100% 共用同一 DOM 实例，物理坐标 0.0px 位移、零文案硬切。
+		pill.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
+				pressedWhileOpen = openSig.Peek()
+			}
+		})
+		pill.Children(func() {
 			buildSharedIslandHeader(
 				key, pal, snapMemo, openSig, narrowMemo, headerHover,
 				readReduced, opts.Paused, labels, opts.Callbacks,
-				func() { setOpen(!openSig.Peek()) },
-			)
-
-			// 展开态内容区：按目标展开宽度布局避免弹簧变形期间文本折行抖动，实测高度通过 Watch 零跳变回流。
-			ui.Show(bodyMounted, func() {
-				bodyInner := ui.Column().Key(key+"-body-inner").Style(
-					s.Width(func() s.Length { return s.Px(max(float32(160), targetCardWMemo.Get()-2)) }),
-					s.NoShrink(true),
-				)
-				innerSz := bodyInner.Size()
-				ui.Watch(innerSz.Get, func(sz, _ ui.Size) {
-					if sz.Height > 0 && sz.Height != measuredBodyH.Peek() {
-						measuredBodyH.Set(sz.Height)
+				func() {
+					if pressedWhileOpen {
+						pressedWhileOpen = false
+						setOpen(false)
+						return
 					}
-				})
-				bodyInner.Children(func() {
+					setOpen(!openSig.Peek())
+				},
+			)
+		})
+
+		// 正上方锚定极简浮层：仅由 popMounted 控制，数据高频刷新绝不重建或漂移，文档流高度变化严格 0.0px。
+		ui.Show(popMounted, func() {
+			if !pillEl.Valid() {
+				return
+			}
+			ui.AttachTo(pillEl, ui.Placement{
+				Side:       ui.SideTop,
+				Align:      s.Start,
+				Offset:     6,
+				EdgeMargin: islandEdgeMargin,
+			}, func(panel ui.Element) {
+				panel.Key(key+"-pop-layer").Style(
+					s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
+				)
+				popCard := ui.Column().Key(key+"-popover").Role(ui.RoleMenu).Label(labels.HeaderTitle).Style(
+					s.MinWidth(func() s.Length {
+						return s.Px(min(islandPopoverMinWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
+					}),
+					s.MaxWidth(func() s.Length {
+						return s.Px(min(islandPopoverMaxWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
+					}),
+					s.Radius(func() float32 { return pal.Get().RCard }),
+					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
+					s.BorderWidth(1),
+					s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+					s.Overflow(s.Clip), s.Shrink(1), s.MinHeight(0),
+					s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+					ui.LiveOpacity(popAnim),
+					ui.LivePose(func() s.Transform {
+						k := popAnim.Get()
+						if k >= 0.999 {
+							return s.Transform{}
+						}
+						return s.Transform{Y: 5 * (1 - k)}
+					}),
+				).IgnoreInput(func() bool { return !openSig.Get() })
+
+				popCard.OnPressOutside(closeOnce)
+				popCard.OverlayShortcut(0, ui.KeyEscape, closeOnce)
+
+				popCard.Children(func() {
 					renderBody := func() {
-						buildExpandedCardBody(
-							key+"-body", pal, snapMemo, scrollSt, progAlpha, bodyAlpha, bodyShiftY,
-							readReduced, opts.Paused, labels, opts.Callbacks,
+						buildMinimalPopoverBody(
+							key+"-body", pal, snapMemo, scrollSt, opts.Paused, labels,
+							func(id string) {
+								if opts.Callbacks.OnSelectAgent != nil {
+									opts.Callbacks.OnSelectAgent(id)
+								}
+								setOpen(false)
+							},
 						)
 					}
 					if hasScoped {
@@ -271,13 +258,7 @@ func buildSharedIslandHeader(
 ) {
 	headerRow := ui.Row().Key(key+"-header").Style(
 		s.Width(s.Fill), s.Height(islandHeaderHeight), s.Align(s.Center), s.NoShrink(true),
-		s.Background(func() s.Color {
-			if openSig.Get() && headerHover.Get() {
-				return pal.Get().CardHover.Alpha(0.55)
-			}
-			return s.Transparent
-		}),
-		theme.HoverOf(pal),
+		s.Background(s.Transparent),
 	)
 	headerRow.OnHover(headerHover.Set)
 	headerRow.Children(func() {
@@ -329,7 +310,7 @@ func buildSharedIslandHeader(
 					}),
 					fadeBgFn: func() s.Color {
 						cur := pal.Get()
-						if headerHover.Get() {
+						if headerHover.Get() || openSig.Get() {
 							return cur.Float.MixOklab(cur.CardHover, 0.55)
 						}
 						return cur.Float
@@ -348,6 +329,7 @@ func buildSharedIslandHeader(
 						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 						s.SingleLine(true), s.NoShrink(true),
+						s.Margin(0, 0, 0, islandElapsedGapExtra),
 						s.Y(islandElapsedOpticalY),
 					)
 				})

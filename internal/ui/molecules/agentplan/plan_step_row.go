@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -59,7 +58,7 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 	openFn := func() bool { return args.openSig == nil || args.openSig.Get() }
 
 	hoveredSig := ui.NewSignal(false)
-	histExpandedSig := ui.NewSignal(false)
+	subsExpandedSig := ui.NewSignal(false)
 
 	stateMemo := ui.NewMemo(func() StepState { return args.readStep().State })
 	titleMemo := ui.NewMemo(func() string { return args.readStep().Title })
@@ -89,25 +88,13 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 	allSubsMemo := ui.NewMemoFunc(func() []Substep {
 		return args.readStep().Substeps
 	}, slices.Equal)
-	hasHistTraceMemo := ui.NewMemo(func() bool {
-		if args.isDraftMemo.Get() {
-			return false
-		}
-		st := stateMemo.Get()
-		return (st == StepDone || st == StepSkipped) && len(allSubsMemo.Get()) > 0
+	hasSubstepsMemo := ui.NewMemo(func() bool {
+		return !args.isDraftMemo.Get() && len(allSubsMemo.Get()) > 0
 	})
+	// 所有非 Draft 步骤（含进行中/暂停/失败/已完成/已跳过）的子项执行明细默认全部收起，
+	// 仅在用户主动点击该步骤行时以 260ms 临界阻尼弹簧平滑展开查看细节。
 	subsVisibleMemo := ui.NewMemo(func() bool {
-		if args.isDraftMemo.Get() || len(allSubsMemo.Get()) == 0 {
-			return false
-		}
-		switch stateMemo.Get() {
-		case StepActive, StepPaused, StepFailed:
-			return true
-		case StepDone, StepSkipped:
-			return histExpandedSig.Get()
-		default:
-			return false
-		}
+		return hasSubstepsMemo.Get() && subsExpandedSig.Get()
 	})
 	isFailedMemo := ui.NewMemo(func() bool {
 		return !args.isDraftMemo.Get() && stateMemo.Get() == StepFailed
@@ -165,29 +152,23 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 
 	var rowEl ui.Element
 	row := ui.Column().Key(rowKey).Ref(&rowEl).Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 6), s.Gap(2),
+		s.Width(s.Fill), s.NoShrink(true), s.Gap(2),
 		s.Radius(func() float32 { return pal.Get().RSM }),
-		s.BorderWidth(1),
-		s.BorderColor(func() s.Color {
-			cur := pal.Get()
+		s.BorderWidth(func() float32 {
 			if isDraggingMe() {
-				return cur.Accent.Alpha(theme.Lerp(0.48, 0.62, cur.DarkMix))
+				return 1
 			}
-			if isSelectedMemo.Get() {
-				return cur.Accent.Alpha(theme.Lerp(0.32, 0.44, cur.DarkMix))
+			return 0
+		}),
+		s.BorderColor(func() s.Color {
+			if isDraggingMe() {
+				return pal.Get().LineFloat
 			}
 			return s.Transparent
 		}),
 		s.Background(func() s.Color {
-			cur := pal.Get()
 			if isDraggingMe() {
-				return cur.Elevated
-			}
-			if isSelectedMemo.Get() {
-				return cur.Accent.Alpha(theme.Lerp(0.08, 0.13, cur.DarkMix))
-			}
-			if hoveredSig.Get() {
-				return cur.CardHover.Alpha(0.65)
+				return pal.Get().Elevated
 			}
 			return s.Transparent
 		}),
@@ -266,7 +247,6 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 	if needRepaint {
 		theme.RepaintOn(row, pal)
 	}
-	row.OnHover(hoveredSig.Set)
 
 	// 计算本行错峰交叉淡变进度（0 = Draft 手柄，1 = Exec 状态环；相邻行 16ms 瀑布微错峰）。
 	localMorphFn := func() float32 {
@@ -287,10 +267,29 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	row.Children(func() {
-		headerWrap := ui.Box().Style(s.Width(s.Fill))
+		// 回归 Arc Agent Plan 极简无框行：常态纯底零边框，Hover 与选中态仅于单行标题施加极克制中性浅灰底，绝不包蓝框。
+		headerWrap := ui.Box().Style(
+			s.Width(s.Fill), s.Padding(5, 6),
+			s.Radius(func() float32 { return pal.Get().RSM }),
+			s.Background(func() s.Color {
+				if isDraggingMe() {
+					return s.Transparent
+				}
+				cur := pal.Get()
+				if isSelectedMemo.Get() {
+					return cur.CardHover.Alpha(theme.Lerp(0.85, 0.90, cur.DarkMix))
+				}
+				if hoveredSig.Get() {
+					return cur.CardHover.Alpha(theme.Lerp(0.55, 0.65, cur.DarkMix))
+				}
+				return s.Transparent
+			}),
+			theme.HoverOf(pal),
+		)
+		headerWrap.OnHover(hoveredSig.Set)
 		headerWrap.Children(func() {
-			// 底层点击热区：Draft 态点击空白选中看右侧详情；Exec 态点击选中并优雅展开历史轨迹。
-			buildRowSelectBackdrop(rowKey, args, visibleTitleMemo, allSubsMemo, hasHistTraceMemo, histExpandedSig)
+			// 底层点击热区：Draft 态点击空白选中看右侧详情；Exec 态点击展开/收起子项明细并同步联动右侧详情。
+			buildRowSelectBackdrop(rowKey, args, visibleTitleMemo, allSubsMemo, hasSubstepsMemo, subsExpandedSig)
 
 			// 上层三列主体（Draft 态 PassThrough 允许手柄/标题/删除钮独立交互，Exec 态 IgnoreInput 透传至整行热区）。
 			ui.Row().Style(s.Width(s.Fill), s.ZIndex(1), s.Align(s.Start), s.Gap(10)).
@@ -316,14 +315,14 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 						})
 					})
 
-					// 右列：Draft 详情轻指示 + 悬停/聚焦柔和删除钮 × ↔ Exec 历史轨迹计数 + tnum 耗时。
-					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0), s.Padding(1, 0, 0, 0)).
+					// 右列：Draft 详情轻指示 + 悬停/聚焦柔和删除钮 × ↔ Exec 子项计数芯片 + tnum 耗时（无冗余行尾 > 箭头）。
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Shrink(0), s.Padding(1, 0, 0, 0)).
 						PassThrough(args.isDraftMemo.Get).Children(func() {
 						ui.Show(args.isDraftMemo, func() {
 							buildDraftRowTrailingActions(rowKey, args.stepID, pal, visibleTitleMemo, hasDetailMemo, isSelectedMemo, hoveredSig, rowEl, args.ctrl, labels, args.callbacks)
 						}, func() {
-							ui.Show(hasHistTraceMemo, func() {
-								buildStepHistoryChip(rowKey+"-hist-chip", pal, allSubsMemo, histExpandedSig, hoveredSig, readReduced, labels)
+							ui.Show(hasSubstepsMemo, func() {
+								buildStepHistoryChip(rowKey+"-hist-chip", pal, allSubsMemo, subsExpandedSig, hoveredSig, readReduced, labels)
 							})
 							ui.Show(func() bool { return durMemo.Get() != "" }, func() {
 								ui.Text(durMemo).Key(rowKey+"-dur").Style(
@@ -331,27 +330,13 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 									s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
 								)
 							})
-							ui.Show(func() bool {
-								return args.callbacks.OnSelectStep != nil && (hasDetailMemo.Get() || isSelectedMemo.Get() || hoveredSig.Get())
-							}, func() {
-								ui.Icon(icons.Chevron).Style(
-									s.Width(11), s.Height(11), s.Shrink(0),
-									s.TextColor(func() s.Color {
-										cur := pal.Get()
-										if isSelectedMemo.Get() {
-											return cur.Accent
-										}
-										return cur.InkFaint
-									}),
-								)
-							})
 						})
 					})
 				})
 		})
 
-		// 缩进区与步骤标题左缘严格对齐（16px 图标列 + 10px 间距 = 26px）。
-		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 0, planGlyphSize+10)).Children(func() {
+		// 缩进区与步骤标题左缘严格对齐（6px 行内边距 + 16px 图标列 + 10px 间距 = 32px）。
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 6, 0, planGlyphSize+16)).Children(func() {
 			springCollapse(rowKey+"-subs", pal, subsVisibleMemo.Get, readReduced, nil, func() {
 				buildSubstepsBlock(rowKey, pal, allSubsMemo, stateMemo, readReduced, labels)
 			})

@@ -30,21 +30,7 @@ func countButtonsNamed(tt *ui.Tester, name string) int {
 }
 
 func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
-	// 1. 验证首步开始执行即给出清晰的微推进反馈（不再死呆在 0px），且随子活动推进平滑递增。
-	mStart := planMetrics{total: 4, settled: 0, activeSubTotal: 0, activeSubDone: 0}
-	f0 := computePlanProgressFraction(StatusRunning, mStart)
-	if f0 < 0.08 {
-		t.Fatalf("首步开始执行时 2px 进度条应至少推进 ≥ 8%%，实际=%.3f", f0)
-	}
-	mSubRun := planMetrics{total: 4, settled: 0, activeSubTotal: 7, activeSubDone: 0}
-	mSubHalf := planMetrics{total: 4, settled: 0, activeSubTotal: 7, activeSubDone: 5}
-	f1 := computePlanProgressFraction(StatusRunning, mSubRun)
-	f2 := computePlanProgressFraction(StatusRunning, mSubHalf)
-	if !(f1 > f0 && f2 > f1 && f2 < 0.25) {
-		t.Fatalf("首步子活动推进时进度比例应严格递增且不越过单步份额：f0=%.3f f1=%.3f f2=%.3f", f0, f1, f2)
-	}
-
-	// 2. 双主题无头真渲染 + 2x 视觉截图导出 + 全链路交互验收。
+	// 双主题无头真渲染 + 2x 视觉截图导出 + 全链路交互验收（#008 已移除头下黑粗进度条）。
 	for _, tc := range []struct {
 		name string
 		dark bool
@@ -114,7 +100,21 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 			if got := countButtonsNamed(tt, "Pause"); got != 1 {
 				t.Fatalf("[%s] 卡片运行态应仅有 1 个 Footer Pause 按钮，实际=%d", tc.name, got)
 			}
-			// 按 #018 默认克制展示最新 3 条子活动并提供「Show all 9 actions」展开全部 9 条。
+			// 按 #021 约定：展开卡片后所有步骤（含进行中步骤）子项默认全部收起，仅呈现轻量计数芯片。
+			if tt.HasText("Delegated @audit · race & lock boundary review") {
+				t.Fatalf("[%s] 进行中步骤子项默认应保持收起，画面=%q", tc.name, tt.Texts())
+			}
+			if !tt.HasText("9 actions") || !tt.HasText("3 actions") {
+				t.Fatalf("[%s] 默认收起态应展示步骤子项轻量计数，画面=%q", tc.name, tt.Texts())
+			}
+			// 用户主动点击进行中步骤 2 后以 260ms 弹簧平滑展开，克制展示最新 3 条子活动并提供「Show all 9 actions」。
+			activeBtn, ok := tt.AccessByRole(ui.RoleButton, "Dispatch 7 parallel agents to build limiter modules · 9 actions")
+			if !ok {
+				t.Fatalf("[%s] 未找到进行中步骤 2 展开按钮，画面=%q", tc.name, tt.Texts())
+			}
+			tt.ClickAt(ui.Point{X: activeBtn.Bounds.X + 40, Y: activeBtn.Bounds.Y + activeBtn.Bounds.H/2})
+			tt.Advance(320 * time.Millisecond)
+			tt.Frame()
 			for _, want := range []string{
 				"Delegated @audit · race & lock boundary review",
 				"Tested internal/api/limiter (12/12 passed)",

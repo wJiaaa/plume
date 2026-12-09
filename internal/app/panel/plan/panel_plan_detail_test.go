@@ -232,7 +232,7 @@ func TestUnifiedPlanNodeSwitchSmoothTransitionAndReduceMotion(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	// 点击下一节点：顶栏常驻、内容平滑切换至第 2 步。
+	// 点击下一节点：顶栏常驻、内容平滑切换至第 2 步，再切至第 3 步（零三 Tab 监控条）。
 	if err := tt.Click(m.PlanDetailNextStep()); err != nil {
 		t.Fatalf("点击下一节点失败: %v", err)
 	}
@@ -243,23 +243,13 @@ func TestUnifiedPlanNodeSwitchSmoothTransitionAndReduceMotion(t *testing.T) {
 	}
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
-
-	// 切到计划总览，再点击步骤 3 切回节点详情。
-	if err := tt.Click(m.PlanDetailTabOverview()); err != nil {
-		t.Fatalf("切换计划总览失败: %v", err)
+	if err := tt.Click(m.PlanDetailNextStep()); err != nil {
+		t.Fatalf("切换至第 3 节点失败: %v", err)
 	}
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText(m.PlanDetailGoalHeading()) {
-		t.Fatalf("计划总览应展示 Goal 标题，画面=%q", tt.Texts())
-	}
-	if err := tt.Click("补全结构化完成报告与双主题回归测试"); err != nil {
-		t.Fatalf("在总览中点击步骤 3 失败: %v", err)
-	}
-	tt.Advance(240 * time.Millisecond)
-	tt.Frame()
-	if cur := plans.Get("sess-nav"); cur.SelectedStepID != "step-3" || cur.DetailTab != statewf.DetailTabNode {
-		t.Fatalf("点击总览步骤应切入 DetailTabNode step-3，got tab=%s step=%s", cur.DetailTab, cur.SelectedStepID)
+	if cur := plans.Get("sess-nav"); cur.SelectedStepID != "step-3" {
+		t.Fatalf("点击下一节点应切入 step-3，got step=%s", cur.SelectedStepID)
 	}
 
 	// 查看历史 Markdown 原文后再返回计划详情。
@@ -293,44 +283,6 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 	a := &state.App{CurrentID: sid}
 	a.AgentRuntime.Workflow.EnsureInit()
 
-	// 构造真实会话消息流：todo_write 开启 step-2，伴随 read/test/agent 工具调用记录。
-	todoIn, _ := json.Marshal(map[string]any{
-		"todos": []corewf.TodoItem{
-			{ID: "step-1", Content: "调研架构", Status: corewf.TodoCompleted},
-			{ID: "step-2", Content: "实现并发限流器与测试", Status: corewf.TodoInProgress},
-		},
-	})
-	bashIn, _ := json.Marshal(map[string]any{"command": "go test -race ./internal/api/limiter/...", "description": "运行限流器竞态测试"})
-	agentIn, _ := json.Marshal(map[string]any{"subagent_type": "audit", "description": "审查锁边界与内存泄漏", "task_id": "sub-audit-7"})
-
-	a.Views = map[string]*state.SessionView{
-		sid: {
-			Messages: []*state.ChatMessage{
-				{
-					ToolCalls: []*state.ToolCallEntry{
-						{Id: "tw-1", Name: "todo_write", Input: todoIn, Done: true},
-						{
-							Id: "tc-edit", Name: "edit", Done: true, DurationMs: 640,
-							DiffPath: "internal/api/limiter/bucket.go",
-							Input:    json.RawMessage(`{"path":"internal/api/limiter/bucket.go","old_string":"cap := 10","new_string":"cap := 64"}`),
-							Result:   "updated 1 hunk cleanly",
-						},
-						{
-							Id: "tc-test", Name: "bash", Done: true, IsError: true, DurationMs: 2400,
-							Input:  bashIn,
-							Result: "FAIL TestTokenBucketBurst: expected 429 on 65th request, got 200",
-						},
-						{
-							Id: "tc-agent", Name: "invoke_subagent", Done: true, DurationMs: 5200,
-							Input:  agentIn,
-							Result: "verified zero AB-BA lock inversions",
-						},
-					},
-				},
-			},
-		},
-	}
-
 	plans := a.AgentRuntime.Workflow.Plans
 	plans.SyncExecutionPlan(sid, &corewf.UnifiedPlan{
 		PlanID:    "plan-exec",
@@ -346,21 +298,18 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 				Comments:       []string{"429 响应必须携带 Retry-After 头"},
 				Files:          []string{"internal/api/limiter/middleware.go"},
 				State:          corewf.TodoFailed,
-				AddedByAgent:   true,
 				DurationSec:    34,
 				Error:          "TestTokenBucketBurst failed: burst cap off-by-one under concurrent requests",
-				Substeps:       []string{"Checked Redis Lua script syntax"},
 			},
 		},
 	})
 	plans.SelectStep(sid, "step-2")
 
-	var retriedID, skippedID, openedFile, openedSubagent string
+	var retriedID, skippedID, openedFile string
 	host := &Host{
-		OnOpenFile:     func(fp string) { openedFile = fp },
-		OnRetryStep:    func(id string) { retriedID = id },
-		OnSkipStep:     func(id string) { skippedID = id },
-		OnOpenSubagent: func(id string) { openedSubagent = id },
+		OnOpenFile:  func(fp string) { openedFile = fp },
+		OnRetryStep: func(id string) { retriedID = id },
+		OnSkipStep:  func(id string) { skippedID = id },
 	}
 	tab := &state.PanelTab{Id: 11, Kind: state.PanelPlan, Plan: &statewf.PlanPanelState{SessionID: sid}}
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
@@ -371,13 +320,19 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 		theme.With(p, func() {
 			BuildPlanPane(a, host, tab)
 		})
-	}, 480, 1140)
+	}, 480, 900)
 	tt.Frame()
 	tt.Frame()
 
-	// 验证失败高亮区与内联 Retry / Skip 回调。
-	if !tt.HasText("TestTokenBucketBurst failed") || !tt.HasText(m.PlanNodeAddedByAgentBadge()) {
-		t.Fatalf("执行档案应展示失败报错与 AI 动态新增徽标，画面=%q", tt.Texts())
+	// 1. 验证失败报错区与内联 Retry / Skip 回调，以及直出的纯净设计说明与批注。
+	if !tt.HasText("TestTokenBucketBurst failed") || !tt.HasText("429 响应必须携带 Retry-After 头") {
+		t.Fatalf("执行态计划节点详情应直出失败报错与设计批注，画面=%q", tt.Texts())
+	}
+	// 2. 验证 #008 彻底砍掉工具调用时间线与关联子智能体列表、三 Tab 监控后台。
+	for _, banned := range []string{m.PlanNodeTimelineHeading(), m.PlanNodeSubagentsHeading(), m.PlanDetailTabOverview()} {
+		if tt.HasText(banned) {
+			t.Fatalf("右侧计划面板已精简化，不应再出现监控后台冗余区块 %q，画面=%q", banned, tt.Texts())
+		}
 	}
 	if err := tt.Click(m.PlanNodeRetryButton()); err != nil {
 		t.Fatalf("点击重试失败: %v", err)
@@ -390,54 +345,16 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 		t.Fatalf("Retry/Skip 应传递 step-2，got retry=%q skip=%q", retriedID, skippedID)
 	}
 
-	// 展开原始设计说明。
-	if err := tt.Click(m.PlanNodeDesignSummaryToggle()); err != nil {
-		t.Fatalf("展开原始设计说明失败: %v", err)
-	}
-	tt.Advance(260 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("429 响应必须携带 Retry-After 头") {
-		t.Fatalf("展开设计说明后应展示节点批注，画面=%q", tt.Texts())
-	}
-
-	// 点击工具调用时间线中第一条展开入参/输出。
-	if err := tt.Click("bucket.go"); err != nil {
-		t.Fatalf("点击工具调用行展开失败: %v", err)
-	}
-	tt.Advance(260 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("updated 1 hunk cleanly") {
-		t.Fatalf("展开工具调用时间线后应展示完整输出，画面=%q", tt.Texts())
-	}
-
-	// 展开原始设计说明与工具调用后页面高度增长，先收起原始设计说明并滚动底部后再点击涉及文件与子智能体。
-	if err := tt.Click(m.PlanNodeDesignSummaryToggle()); err != nil {
-		t.Fatalf("收起原始设计说明失败: %v", err)
-	}
-	tt.Advance(260 * time.Millisecond)
-	tt.Frame()
-	if err := tt.Click("bucket.go"); err != nil {
-		t.Fatalf("收起工具调用详情失败: %v", err)
-	}
-	tt.Advance(260 * time.Millisecond)
-	tt.Frame()
-
-	// 点击涉及文件与关联子智能体跳转。
+	// 3. 点击目标文件触发 OnOpenFile。
 	if err := tt.Click("internal/api/limiter/middleware.go"); err != nil {
-		t.Fatalf("点击涉及文件失败: %v", err)
-	}
-	if err := tt.Click(m.PlanNodeOpenSubagent()); err != nil {
-		t.Fatalf("点击关联子智能体查看按钮失败: %v", err)
+		t.Fatalf("点击目标文件失败: %v", err)
 	}
 	tt.Frame()
 	if openedFile != "internal/api/limiter/middleware.go" {
-		t.Fatalf("点击涉及文件应回调 OnOpenFile，got=%q", openedFile)
-	}
-	if openedSubagent != "sub-audit-7" {
-		t.Fatalf("点击子智能体应回调 OnOpenSubagent(sub-audit-7)，got=%q", openedSubagent)
+		t.Fatalf("点击目标文件应回调 OnOpenFile，got=%q", openedFile)
 	}
 
-	// 验证回调为 nil 时 Retry/Skip 按钮优雅隐藏。
+	// 4. 验证回调为 nil 时 Retry/Skip 按钮优雅隐藏。
 	ttNil := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		theme.With(p, func() {

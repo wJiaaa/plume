@@ -1,5 +1,5 @@
-// panel_plan_detail_header.go 实现统一计划右侧常驻导航顶栏（节点/总览/报告切换、
-// 上下节点步进与原文入口）以及纯 GPU 4px 微位移淡切的内容区过渡包装器（零整面板重建闪烁）。
+// panel_plan_detail_header.go 实现极简计划面板常驻单行顶栏（零三 Tab 监控后台：
+// 仅呈现计划标题/返回入口、上下节点步进与查看原文按钮）与纯 GPU 4px 微位移淡切内容过渡包装器。
 package plan
 
 import (
@@ -21,20 +21,19 @@ import (
 
 type planContentViewKey struct {
 	sessionID string
-	tab       statewf.PlanDetailTab
+	showRep   bool
 	stepID    string
 	isDraft   bool
 }
 
 type planHeaderSnap struct {
 	sessionID  string
-	tab        statewf.PlanDetailTab
-	phase      corewf.PlanPhase
+	title      string
+	showReport bool
 	stepIdx    int
 	totalSteps int
 	prevStepID string
 	nextStepID string
-	hasReport  bool
 	hasRawDoc  bool
 }
 
@@ -45,6 +44,7 @@ func (a *view) buildUnifiedPlanPane(
 	onOpenRawDoc func(),
 ) {
 	pal := theme.Reader()
+	palReduced := theme.ReducedOf(pal)
 	tabID := tab.Id
 	plans := a.AgentRuntime.Workflow.Plans
 	detailScroll := ui.NewScrollState()
@@ -60,10 +60,6 @@ func (a *view) buildUnifiedPlanPane(
 			return planHeaderSnap{}
 		}
 		up := st.Plan
-		activeTab := st.DetailTab
-		if activeTab == "" {
-			activeTab = statewf.DetailTabNode
-		}
 		stepIdx := -1
 		for i, step := range up.Steps {
 			if step.ID == st.SelectedStepID {
@@ -87,13 +83,12 @@ func (a *view) buildUnifiedPlanPane(
 			(tab.Plan != nil && (strings.TrimSpace(tab.Plan.FilePath) != "" || strings.TrimSpace(tab.Plan.Markdown) != ""))
 		return planHeaderSnap{
 			sessionID:  sid,
-			tab:        activeTab,
-			phase:      up.Phase,
+			title:      up.DisplayGoal(),
+			showReport: st.DetailTab == statewf.DetailTabReport,
 			stepIdx:    stepIdx,
 			totalSteps: len(up.Steps),
 			prevStepID: prevID,
 			nextStepID: nextID,
-			hasReport:  up.Report != nil || up.Phase == corewf.PhaseDone,
 			hasRawDoc:  hasRaw,
 		}
 	})
@@ -108,10 +103,6 @@ func (a *view) buildUnifiedPlanPane(
 		if st == nil || st.Plan == nil {
 			return planContentViewKey{sessionID: sid}
 		}
-		activeTab := st.DetailTab
-		if activeTab == "" {
-			activeTab = statewf.DetailTabNode
-		}
 		stepID := st.SelectedStepID
 		if stepID == "" && len(st.Plan.Steps) > 0 {
 			stepID = st.Plan.Steps[0].ID
@@ -119,16 +110,15 @@ func (a *view) buildUnifiedPlanPane(
 		isDraft := st.Plan.Phase == corewf.PhaseDraft || st.Plan.Phase == corewf.PhaseReviewing
 		return planContentViewKey{
 			sessionID: sid,
-			tab:       activeTab,
+			showRep:   st.DetailTab == statewf.DetailTabReport,
 			stepID:    stepID,
 			isDraft:   isDraft,
 		}
 	})
 
-	// 常驻外层顶栏：切换节点或切换总览/报告时零重建闪烁。
+	// 极简常驻顶栏：彻底移除「节点/总览/报告」三 Tab 监控后台，回归纯净文档标题 + 步骤步进 + 原文入口。
 	a.buildUnifiedPlanHeader(tabID, headerSnapMemo, onOpenRawDoc)
 
-	// 纯 GPU 柔和淡切 + 4px ease-out 微位移（零 Scale、零 Element.Mask，ReduceMotion 单帧瞬切）。
 	enterSpec := ui.Animation{
 		Duration:  planDetailContentFadeDur,
 		Ease:      theme.EasePlumeOut,
@@ -145,7 +135,7 @@ func (a *view) buildUnifiedPlanPane(
 			return
 		}
 		curIdx := ui.Untrack(func() int { return headerSnapMemo.Get().stepIdx })
-		if next.sessionID == prev.sessionID && next.tab == statewf.DetailTabNode && prev.tab == statewf.DetailTabNode && curIdx >= 0 && lastIdx >= 0 && curIdx != lastIdx {
+		if next.sessionID == prev.sessionID && !next.showRep && !prev.showRep && curIdx >= 0 && lastIdx >= 0 && curIdx != lastIdx {
 			if curIdx > lastIdx {
 				slideDir = 1
 			} else {
@@ -156,7 +146,7 @@ func (a *view) buildUnifiedPlanPane(
 		}
 		lastIdx = curIdx
 		detailScroll.ScrollTo(0, 0)
-		if a.ReduceMotion() || pal.Peek().Reduced {
+		if a.ReduceMotion() || ui.Untrack(palReduced) {
 			enterProg.Jump(1)
 			return
 		}
@@ -164,14 +154,10 @@ func (a *view) buildUnifiedPlanPane(
 		enterProg.Animate(1, enterSpec)
 	})
 
-	// 内容区外层常驻容器 + GPU 合成过渡。
 	ui.Column().Key(fmt.Sprintf("plan-detail-stage-%d", tabID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
-		ui.LiveOpacity(func() float32 {
-			k := enterProg.Get()
-			return 0.30 + 0.70*k
-		}),
+		ui.LiveOpacity(func() float32 { return 0.30 + 0.70*enterProg.Get() }),
 		ui.LivePose(func() s.Transform {
 			k := enterProg.Get()
 			if k >= 0.999 {
@@ -184,18 +170,15 @@ func (a *view) buildUnifiedPlanPane(
 			if k.sessionID == "" {
 				return
 			}
-			switch k.tab {
-			case statewf.DetailTabReport:
+			if k.showRep {
 				a.buildPlanReportView(tabID, k.sessionID, planRev, detailScroll)
-			case statewf.DetailTabOverview:
-				a.buildPlanOverviewView(tabID, k.sessionID, planRev, detailScroll, onOpenRawDoc)
-			default:
-				if k.isDraft {
-					a.buildDraftNodeDetail(tabID, k.sessionID, k.stepID, planRev, detailScroll)
-				} else {
-					a.buildExecNodeDetail(tabID, k.sessionID, k.stepID, planRev, detailScroll)
-				}
+				return
 			}
+			if k.isDraft {
+				a.buildDraftNodeDetail(tabID, k.sessionID, k.stepID, planRev, detailScroll)
+				return
+			}
+			a.buildExecNodeDetail(tabID, k.sessionID, k.stepID, planRev, detailScroll)
 		})
 	})
 }
@@ -210,94 +193,76 @@ func (a *view) buildUnifiedPlanHeader(
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	plans := a.AgentRuntime.Workflow.Plans
 	btnRadius := theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) })
+	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Row().Key(fmt.Sprintf("plan-detail-header-%d", tabID)).Style(
-		s.NoShrink(true), s.Width(s.Fill), s.Height(38),
-		s.Padding(0, 10, 0, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+		s.NoShrink(true), s.Width(s.Fill), s.Height(36),
+		s.Padding(0, 10, 0, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		// 左侧：节点 / 总览 / 报告 常驻分段切换条
-		ui.Row().Key(fmt.Sprintf("plan-detail-tabs-%d", tabID)).Style(
-			s.Align(s.Center), s.Gap(2), s.Padding(2, 2), s.BorderWidth(1), s.NoShrink(true),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
-		).Children(func() {
-			buildPlanNavTab(
-				fmt.Sprintf("plan-tab-node-%d", tabID),
-				func() string { return msgsFn().PlanDetailTabNode() },
-				func() bool { return snapMemo.Get().tab == statewf.DetailTabNode },
-				nil,
-				func() {
+		// 左侧：报告态提供返回计划节点按钮；常规态简洁呈现文档图标与计划主题。
+		ui.Show(func() bool { return snapMemo.Get().showReport }, func() {
+			action.Button(action.ButtonSpec{
+				Key: fmt.Sprintf("plan-report-back-%d", tabID), Icon: icons.ArrowLeft,
+				LabelFunc: func() string { return msgsFn().PlanDetailTabNode() },
+				Tone:      action.ToneGhost, Size: action.SizeSM, IconSize: 12,
+				OnClick: func() {
 					h := snapMemo.Peek()
 					if h.sessionID == "" || plans == nil {
 						return
 					}
 					st := plans.Get(h.sessionID)
-					if st == nil || st.Plan == nil {
-						return
-					}
-					targetID := st.SelectedStepID
-					if targetID == "" && len(st.Plan.Steps) > 0 {
-						targetID = st.Plan.Steps[0].ID
+					targetID := ""
+					if st != nil && st.Plan != nil {
+						targetID = st.SelectedStepID
+						if targetID == "" && len(st.Plan.Steps) > 0 {
+							targetID = st.Plan.Steps[0].ID
+						}
 					}
 					plans.SelectStep(h.sessionID, targetID)
 				},
-			)
-			buildPlanNavTab(
-				fmt.Sprintf("plan-tab-overview-%d", tabID),
-				func() string { return msgsFn().PlanDetailTabOverview() },
-				func() bool { return snapMemo.Get().tab == statewf.DetailTabOverview },
-				nil,
-				func() {
-					if h := snapMemo.Peek(); h.sessionID != "" && plans != nil {
-						plans.OpenOverviewView(h.sessionID)
-					}
-				},
-			)
-			buildPlanNavTab(
-				fmt.Sprintf("plan-tab-report-%d", tabID),
-				func() string { return msgsFn().PlanDetailTabReport() },
-				func() bool { return snapMemo.Get().tab == statewf.DetailTabReport },
-				func() bool { return snapMemo.Get().hasReport },
-				func() {
-					if h := snapMemo.Peek(); h.sessionID != "" && plans != nil {
-						plans.OpenReportView(h.sessionID)
-					}
-				},
-			)
+			})
+		}, func() {
+			ui.Icon(icons.FileText).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
 		})
 
-		ui.Spacer().Style(s.MinWidth(4))
+		ui.Text(func() string {
+			h := snapMemo.Get()
+			if h.showReport {
+				return msgsFn().PlanDetailReportTitle()
+			}
+			if t := strings.TrimSpace(h.title); t != "" {
+				return t
+			}
+			return msgsFn().PlanPanelTab()
+		}).Style(
+			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+			s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+		)
 
-		// 右侧：常驻节点上下切换按钮（稳定 nodeID 保活 Tooltip）+ 计数 + 查看原文入口
+		// 右侧：步骤步进（< 1 / 3 >）+ 查看计划原文入口。
 		ui.Show(func() bool {
 			h := snapMemo.Get()
-			return h.tab == statewf.DetailTabNode && h.totalSteps > 0
+			return !h.showReport && h.totalSteps > 0
 		}, func() {
 			prevLabel := func() string { return msgsFn().PlanDetailPrevStep() }
 			nextLabel := func() string { return msgsFn().PlanDetailNextStep() }
 			ui.Row().Key(fmt.Sprintf("plan-step-nav-%d", tabID)).Style(
-				s.Align(s.Center), s.Gap(3), s.NoShrink(true),
+				s.Align(s.Center), s.Gap(2), s.NoShrink(true),
 			).Children(func() {
 				ui.Text(func() string {
 					h := snapMemo.Get()
 					return fmt.Sprintf("%d / %d", h.stepIdx+1, h.totalSteps)
 				}).Style(
 					s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					s.Padding(0, 4), s.SingleLine(true),
+					s.TextColor(inkMuted), s.Padding(0, 4), s.SingleLine(true),
 				)
 				action.IconButton(action.IconSpec{
-					Key:          fmt.Sprintf("plan-step-prev-%d", tabID),
-					Icon:         icons.ChevronLeft,
-					LabelFunc:    prevLabel,
-					TooltipFunc:  prevLabel,
-					Size:         24,
-					IconSize:     13,
+					Key: fmt.Sprintf("plan-step-prev-%d", tabID), Icon: icons.ChevronLeft,
+					LabelFunc: prevLabel, TooltipFunc: prevLabel, Size: 24, IconSize: 13, ShrinkZero: true,
 					DisabledFunc: func() bool { return snapMemo.Get().prevStepID == "" },
-					ShrinkZero:   true,
 					OnClick: func() {
 						if h := snapMemo.Peek(); h.prevStepID != "" && plans != nil {
 							plans.SelectStep(h.sessionID, h.prevStepID)
@@ -305,14 +270,9 @@ func (a *view) buildUnifiedPlanHeader(
 					},
 				}).Style(btnRadius)
 				action.IconButton(action.IconSpec{
-					Key:          fmt.Sprintf("plan-step-next-%d", tabID),
-					Icon:         icons.Chevron,
-					LabelFunc:    nextLabel,
-					TooltipFunc:  nextLabel,
-					Size:         24,
-					IconSize:     13,
+					Key: fmt.Sprintf("plan-step-next-%d", tabID), Icon: icons.Chevron,
+					LabelFunc: nextLabel, TooltipFunc: nextLabel, Size: 24, IconSize: 13, ShrinkZero: true,
 					DisabledFunc: func() bool { return snapMemo.Get().nextStepID == "" },
-					ShrinkZero:   true,
 					OnClick: func() {
 						if h := snapMemo.Peek(); h.nextStepID != "" && plans != nil {
 							plans.SelectStep(h.sessionID, h.nextStepID)
@@ -326,59 +286,13 @@ func (a *view) buildUnifiedPlanHeader(
 			ui.Show(func() bool { return snapMemo.Get().hasRawDoc }, func() {
 				rawLabel := func() string { return msgsFn().PlanDetailOpenRawMarkdown() }
 				action.IconButton(action.IconSpec{
-					Key:         fmt.Sprintf("plan-raw-doc-%d", tabID),
-					Icon:        icons.FileText,
-					LabelFunc:   rawLabel,
-					TooltipFunc: rawLabel,
-					Size:        24,
-					IconSize:    12.5,
-					ShrinkZero:  true,
-					OnClick:     onOpenRawDoc,
+					Key: fmt.Sprintf("plan-raw-doc-%d", tabID), Icon: icons.FileCode,
+					LabelFunc: rawLabel, TooltipFunc: rawLabel,
+					Size: 24, IconSize: 12.5, ShrinkZero: true, OnClick: onOpenRawDoc,
 				}).Style(btnRadius)
 			})
 		}
 	})
-}
-
-func buildPlanNavTab(key string, labelFn func() string, activeFn, readyDotFn func() bool, onClick func()) {
-	pal := theme.Reader()
-	btn := ui.ButtonBase().Key(key).Label(labelFn).Style(
-		s.Height(theme.HeightXS), s.Padding(0, 8),
-		s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.NoShrink(true), s.Cursor(s.CursorPointer),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			if activeFn() {
-				return s.Of(
-					s.Radius(cur.RXS), s.Background(cur.Float), s.TextColor(cur.Ink),
-					s.BorderWidth(1), s.BorderColor(cur.LineSoft), theme.HoverAttr(cur.Animating),
-				)
-			}
-			return s.Of(
-				s.Radius(cur.RXS), s.Background(s.Transparent), s.TextColor(cur.InkMuted),
-				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating),
-			)
-		}),
-	)
-	btn.Children(func() {
-		if readyDotFn != nil {
-			ui.Show(readyDotFn, func() {
-				ui.Box().Style(
-					s.Width(5), s.Height(5), s.Radius(2.5), s.NoShrink(true),
-					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ok })),
-				)
-			})
-		}
-		ui.Text(labelFn).Style(
-			s.FontSize(theme.FontLabel),
-			s.Dynamic(func() s.Attr {
-				if activeFn() {
-					return s.FontWeight(theme.WeightMedium)
-				}
-				return s.FontWeight(theme.WeightRegular)
-			}),
-			s.SingleLine(true),
-		)
-	})
-	btn.OnClick(onClick)
 }
 
 func (a *view) buildPlanDetailScrollBody(
@@ -393,7 +307,7 @@ func (a *view) buildPlanDetailScrollBody(
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 			ui.Column().Style(
 				s.Grow(1), s.MinWidth(0), s.MaxWidth(planDetailMaxContentW),
-				s.Padding(14, 16, 24, 16), s.Gap(12),
+				s.Padding(16, 18, 28, 18), s.Gap(14),
 			).Children(content)
 		})
 	})
