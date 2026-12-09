@@ -298,6 +298,20 @@ func (a *view) buildSidebarShortcutRow(
 	ui.Show(func() bool { return showDrop(false) }, func() { drawShortcutDropLine(keyPrefix+"sc-drop-after-"+item.ID, p.Accent) })
 }
 
+// partitionShortcutListItems 按直出条数上限切分「新对话」下方快捷列表；编辑态临时全部展开以便排序管理。
+func partitionShortcutListItems(items []sidebarShortcutItem, maxVisible int, editMode bool) (visible, overflow []sidebarShortcutItem) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if maxVisible <= 0 {
+		maxVisible = state.SidebarShortcutMaxVisible
+	}
+	if editMode || len(items) <= maxVisible {
+		return items, nil
+	}
+	return items[:maxVisible], items[maxVisible:]
+}
+
 func (a *view) closeAnchoredSidebarMenus() {
 	if (a.Workspace.ProjectMenu != nil && !a.Workspace.ProjectMenu.FromPoint) ||
 		(a.SessionList.Menu != nil && !a.SessionList.Menu.FromPoint && !a.SessionList.Menu.BelowAnchor) {

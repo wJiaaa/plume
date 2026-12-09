@@ -144,6 +144,62 @@ func TestUI10CollapsedProjectsShowsChevronAndLongTitleClearsAge(t *testing.T) {
 	}
 }
 
+func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
+	a := &state.App{
+		CurrentID:   "sess-keep-mounted",
+		SidebarOpen: true,
+		Prefs:       state.Preferences{SidebarWidth: 260},
+		Sessions:    []session.Summary{{ID: "sess-keep-mounted", Title: "侧栏收展保活"}},
+	}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	openProg := ui.NewSignal(float32(1))
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSidebarLive(a, &Host{}, p, SidebarLiveLayout{
+				SidebarW:     func() float32 { return 260 },
+				OpenProgress: openProg.Get,
+				TopSpacerH:   36,
+			})
+			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+		})
+	}, 1200, 720)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	initialNav := a.SessionList.Shortcuts.TopNavAnchorHandle
+	if !initialNav.Valid() {
+		t.Fatal("展开态顶部导航锚点句柄应有效")
+	}
+	if _, ok := tester.Find("侧栏收展保活"); !ok {
+		t.Fatalf("展开态应可见会话标题，texts=%q", tester.Texts())
+	}
+
+	a.SidebarOpen = false
+	openProg.Set(0)
+	a.Signals.Notify(kit.DomainSidebar)
+	tester.Frame()
+	if _, ok := tester.Find("侧栏收展保活"); ok {
+		t.Fatalf("完全收起态不应向无障碍树/Tester 暴露隐藏侧栏文案，texts=%q", tester.Texts())
+	}
+
+	a.SidebarOpen = true
+	openProg.Set(1)
+	a.Signals.Notify(kit.DomainSidebar)
+	tester.Frame()
+	if _, ok := tester.Find("侧栏收展保活"); !ok {
+		t.Fatalf("重新展开后应恢复可见会话标题，texts=%q", tester.Texts())
+	}
+	if a.SessionList.Shortcuts.TopNavAnchorHandle != initialNav {
+		t.Fatal("侧栏收起再展开不应销毁重建顶部导航栏子树")
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("侧栏收展保活流程不应产生 Untracked 信号读：%v", u)
+	}
+}
+
 func absInt(v int) int {
 	if v < 0 {
 		return -v

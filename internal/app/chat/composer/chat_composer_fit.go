@@ -39,11 +39,10 @@ const (
 )
 
 type ComposerFitMetrics struct {
-	InnerW, PermFullW, PermIconW, ExternalLeftW float32
-	HasMeter, HasModel                          bool
-	ModelNameW, ModelChromeW                    float32
-	ModelCompactChromeW                         float32
-	ThinkingW, ThinkingIconW, ConnectMagpieW    float32
+	InnerW, PermFullW, PermIconW, ExternalLeftW   float32
+	HasMeter, HasModel                            bool
+	ModelNameW, ModelChromeW, ModelCompactChromeW float32
+	ThinkingW, ThinkingIconW, ConnectMagpieW      float32
 }
 
 // composerFitSettle 从全量展示开始逐级试探，停在第一个不再紧迫或不再溢出的级别（纯函数，对齐 fit.ts settle）。
@@ -116,23 +115,18 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 	return leftW + composerBarGap + rightW
 }
 
-// measureComposerFitLevelFor 根据当前帧目标窗格卡片宽度与各按钮文案实测宽度同步计算退让级别。
-func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
-	if cardW <= 0 || c == nil {
-		return ComposerFitAll
+// measureComposerFitMetricsFor 按目标窗格当前按钮文案实测宽度构建退让计算指标（与卡片宽度解耦，避免滑行/拖拽每帧重复 ShapeText）。
+func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, pc paneComposer, hasCtx, hasModel bool, extLeftW float32) ComposerFitMetrics {
+	if c == nil {
+		return ComposerFitMetrics{}
 	}
-	m := locales.In(c.Locale())
-	measureW := func(str string) float32 {
-		return c.ShapeText(str, s.FontSize(theme.FontControl), 0).Width
-	}
+	measureW := func(str string) float32 { return c.ShapeText(str, s.FontSize(theme.FontControl), 0).Width }
 	permLabel := chattools.PermissionModeLabelFor(m, a.Prefs.ResolvedPermissionMode())
 	if a.host.EffectivePermissionLabelFor != nil {
 		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd())
 	}
-	permTextW := measureW(permLabel)
 	metrics := ComposerFitMetrics{
-		// 内卡片左右各 1px 边框 + 工具栏 Padding(2, 16, 10, 12) 左右共 28px。
-		InnerW: cardW - 30, PermFullW: 48 + permTextW, PermIconW: ComposerBarButtonSize,
+		PermFullW: 48 + measureW(permLabel), PermIconW: ComposerBarButtonSize,
 		ExternalLeftW: extLeftW, HasMeter: hasCtx, HasModel: hasModel,
 		ModelChromeW: ComposerModelChromeWidth, ModelCompactChromeW: ComposerModelCompactChromeWidth,
 		ThinkingIconW: ComposerBarButtonSize,
@@ -146,7 +140,7 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 	} else {
 		metrics.ConnectMagpieW = 34 + measureW(m.ChatConnectMagpie())
 	}
-	return ComposerFitSettle(metrics)
+	return metrics
 }
 
 func bindPressState(el ui.Element, active func() bool, dst *ui.Signal[bool]) {
@@ -210,10 +204,16 @@ func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW f
 	steer, disabled, reduced := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled, a.ReduceMotion() || p.Reduced
 	microSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}
 	extItemsW := ui.NewSignal(float32(0))
-	fitMemo := ui.NewMemo(func() int {
-		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
+	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
+		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
 		_, hasCtx := a.contextUsageForPane(pc)
-		return a.measureComposerFitLevelFor(c, pc, cardW(), hasCtx, hasModelFn(), extItemsW.Get())
+		return a.measureComposerFitMetricsFor(c, m, pc, hasCtx, hasModelFn(), extItemsW.Get())
+	})
+	fitMemo := ui.NewMemo(func() int {
+		a.watchDomains(kit.DomainLayout)
+		mt := metricsMemo.Get()
+		mt.InnerW = cardW() - 30 // 内卡片左右各 1px 边框 + 工具栏 Padding(2, 16, 10, 12) 左右共 28px。
+		return ComposerFitSettle(mt)
 	})
 	ui.Watch(fitMemo.Get, func(level, _ int) {
 		if level >= ComposerFitNoMeter && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {

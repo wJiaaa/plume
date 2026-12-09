@@ -74,6 +74,7 @@ func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW f
 		st.TopNavRects = make(map[string]ui.Rect)
 	}
 
+	var prevSnap *topNavSnap
 	snapMemo := ui.NewMemo(func() *topNavSnap {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -82,7 +83,12 @@ func (a *view) buildSidebarTopNavBar(p theme.Palette, keyPrefix string, availW f
 		if availW != nil {
 			w = availW()
 		}
-		return a.computeTopNavSnap(m, w)
+		next := a.computeTopNavSnap(m, w)
+		if prevSnap != nil && topNavSnapEquivalent(prevSnap, next) {
+			return prevSnap
+		}
+		prevSnap = next
+		return next
 	})
 	palSig := ui.NewSignal(p)
 
@@ -347,18 +353,21 @@ func (a *view) buildTopNavMoreButton(p theme.Palette, keyPrefix string, snapMemo
 	})
 }
 
-// partitionShortcutListItems 按直出条数上限切分「新对话」下方快捷列表；编辑态临时全部展开以便排序管理。
-func partitionShortcutListItems(items []sidebarShortcutItem, maxVisible int, editMode bool) (visible, overflow []sidebarShortcutItem) {
-	if len(items) == 0 {
-		return nil, nil
+func topNavItemsEqual(a, b []sidebarShortcutItem) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	if maxVisible <= 0 {
-		maxVisible = state.SidebarShortcutMaxVisible
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Title != b[i].Title || a[i].BadgeCount != b[i].BadgeCount || a[i].BadgeDanger != b[i].BadgeDanger || a[i].Locked != b[i].Locked {
+			return false
+		}
 	}
-	if editMode || len(items) <= maxVisible {
-		return items, nil
-	}
-	return items[:maxVisible], items[maxVisible:]
+	return true
+}
+
+func topNavSnapEquivalent(a, b *topNavSnap) bool {
+	return a.visibleSig == b.visibleSig && a.displayActiveID == b.displayActiveID && a.canDragAny == b.canDragAny &&
+		topNavItemsEqual(a.visible, b.visible) && topNavItemsEqual(a.overflow, b.overflow)
 }
 
 func overflowHasActiveAndBadge(items []sidebarShortcutItem, isActive func(string) bool) (activeTitle string, badgeSum int) {
