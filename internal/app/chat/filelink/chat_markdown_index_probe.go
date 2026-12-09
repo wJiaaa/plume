@@ -1,4 +1,4 @@
-// chat_markdown_index_ext.go 提供工作区外本机绝对路径的零主线程 lstat 异步探测缓存与纯词法快速安全过滤。
+// chat_markdown_index_probe.go 提供工作区外本机绝对路径的零主线程 lstat 异步探测缓存与纯词法快速安全过滤。
 package filelink
 
 import (

@@ -112,7 +112,10 @@ func PlumeSwapContentOnBg[K ui.StringValue, W layout.Float32Value](
 	if st.shrinkable {
 		shrinkAttr = s.Of(s.Shrink(1), s.MinWidth(0))
 	}
-	wrap := ui.Box().Key(key).Style(s.Height(boxH), s.Justify(s.Center), s.Align(s.Start), s.Overflow(s.Clip), shrinkAttr, s.Width(func() s.Length { return s.Px(widthAnim.Get()) }))
+	wrap := ui.Box().Key(key).Style(
+		s.Height(boxH), s.Justify(s.Center), s.Align(s.Start), s.Overflow(s.Clip),
+		shrinkAttr, s.Width(func() s.Length { return s.Px(widthAnim.Get()) }),
+	)
 	wrap.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		if !moving.Peek() || r.W <= 4 || r.H <= 0 {
 			return

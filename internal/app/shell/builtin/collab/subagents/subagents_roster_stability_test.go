@@ -66,8 +66,11 @@ func TestUI02StatusIslandAndPureDetailHeaderStayStableUnderHighFreqUpdates(t *te
 	if !ok {
 		t.Fatalf("展开灵动岛卡片后应展示第 1 条任务，texts=%q", tt.Texts())
 	}
-	if !tt.HasText("37 次调用") {
-		t.Fatalf("灵动岛展开卡片内应完整展示右侧调用数「37 次调用」且不被截断，texts=%q", tt.Texts())
+	if !tt.HasText("并发行研分析章节 4（含详细数据校验与汇总）") {
+		t.Fatalf("展开灵动岛浮层后应完整展示全部 4 条任务，texts=%q", tt.Texts())
+	}
+	if tt.HasText("37 次调用") {
+		t.Fatalf("#008 极简灵动岛浮层不应堆砌右侧调用数杂音，texts=%q", tt.Texts())
 	}
 
 	for i := 0; i < 20; i++ {

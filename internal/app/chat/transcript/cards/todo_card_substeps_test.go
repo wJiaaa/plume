@@ -147,7 +147,8 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	tt.Frame()
 	tt.Frame()
 
-	// #018：非 Draft 态默认收起；点击顶栏展开后默认克制展示最新 3 条，点击「展开全部 10 条」呈现全量明细。
+	// #018/#021/#008：非 Draft 态计划卡默认收起；点击顶栏展开计划卡后，所有步骤子项默认同样收起并仅展示计数芯片，
+	// 点击步骤 2 后平滑展开默认最新 3 条明细，再点击「展开全部 10 条」呈现全量明细。
 	if tt.HasText("搜索 router.get") {
 		t.Fatalf("非 Draft 运行态计划卡默认应处于收起态，画面=%q", tt.Texts())
 	}
@@ -156,9 +157,20 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	}
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
+	if tt.HasText("派发 @audit · 审查并发锁与边界条件") {
+		t.Fatalf("#021/#008 展开计划卡后进行中步骤子项默认应保持收起，画面=%q", tt.Texts())
+	}
+	if !tt.HasText("10 条") || !tt.HasText("3 条") {
+		t.Fatalf("步骤子项默认收起时行尾应展示子项计数芯片，画面=%q", tt.Texts())
+	}
+	if err := tt.Click("并行派发 7 个智能体编写各模块 · 10 条"); err != nil {
+		t.Fatalf("点击步骤 2 展开子项明细失败: %v", err)
+	}
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
 	for _, want := range []string{"派发 @audit · 审查并发锁与边界条件", "运行 12 项限流单测", "搜索 router.get", "展开全部 10 条执行记录", "3 条"} {
 		if !tt.HasText(want) {
-			t.Fatalf("展开后默认最新 3 条明细缺少 %q，画面=%q", want, tt.Texts())
+			t.Fatalf("展开步骤 2 后默认最新 3 条明细缺少 %q，画面=%q", want, tt.Texts())
 		}
 	}
 	if tt.HasText("派发 @router · 实现路由限流中间件") {

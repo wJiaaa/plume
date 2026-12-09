@@ -128,7 +128,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	if !tester.HasText("跑门禁检查") || !tester.HasText("排队审阅") {
 		t.Fatalf("expanded StatusIsland card should list all sub-agents; texts=%q", tester.Texts())
 	}
-	if err := tester.Click("@verify 跑门禁检查"); err != nil {
+	if err := tester.Click("跑门禁检查"); err != nil {
 		t.Fatalf("click agent row in StatusIsland card failed: %v", err)
 	}
 	tester.Frame()

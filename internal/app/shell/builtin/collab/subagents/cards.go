@@ -101,7 +101,14 @@ func (p *Plugin) buildToolCardContent(r ui.Reader[theme.Palette], readMsg func()
 			ui.DynamicOn(func() string { sn := snapMemo.Get(); return sn.taskID + "|" + sn.agent }, func(string) {
 				sn := snapMemo.Peek()
 				av := p.taskAvatar(req.SessionID, sn.taskID, sn.agent, p.avatarMapFor(p.sessionCWD(req.SessionID)))
-				display.AgentAvatarAnimated(cardKey+"-av", av, 16, func() display.AvatarMood { cur := snapMemo.Get(); return taskAvatarMood(cur.state, cur.waiting) }, cardHover)
+				display.AgentAvatarAnimated(
+					cardKey+"-av", av, 16,
+					func() display.AvatarMood {
+						cur := snapMemo.Get()
+						return taskAvatarMood(cur.state, cur.waiting)
+					},
+					cardHover,
+				)
 			})
 			ui.Text(func() string { return snapMemo.Get().agent }).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.NoShrink(true),
@@ -109,7 +116,10 @@ func (p *Plugin) buildToolCardContent(r ui.Reader[theme.Palette], readMsg func()
 					return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)))
 				}),
 			)
-			ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.NoShrink(true), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.55) })))
+			ui.Box().Style(
+				s.Width(2), s.Height(2), s.Radius(1), s.NoShrink(true),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.55) })),
+			)
 			ui.Text(func() string {
 				sn := snapMemo.Get()
 				return chooseStr(sn.desc != "", sn.desc, readMsg().DefaultTaskTitle)

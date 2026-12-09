@@ -216,8 +216,18 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 							return s.Of(s.Radius(cur.RXS), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 						}),
 					).Children(func() {
-						buildDraftModeTab(keyPrefix+"-mode-edit", func() string { return msgsFn().PlanNodeModeEdit() }, func() bool { return !previewMode.Get() }, func() { previewMode.Set(false) })
-						buildDraftModeTab(keyPrefix+"-mode-prev", func() string { return msgsFn().PlanNodeModePreview() }, previewMode.Get, func() { previewMode.Set(true) })
+						buildDraftModeTab(
+							keyPrefix+"-mode-edit",
+							func() string { return msgsFn().PlanNodeModeEdit() },
+							func() bool { return !previewMode.Get() },
+							func() { previewMode.Set(false) },
+						)
+						buildDraftModeTab(
+							keyPrefix+"-mode-prev",
+							func() string { return msgsFn().PlanNodeModePreview() },
+							previewMode.Get,
+							func() { previewMode.Set(true) },
+						)
 					})
 				})
 
@@ -362,15 +372,6 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 			})
 		}
 	})
-}
-
-func buildDraftInputShell(pal ui.Reader[theme.Palette], padY, padX float32, child func()) {
-	ui.Box().Style(
-		s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Padding(padY, padX), s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RSM), s.Background(cur.Input), s.BorderColor(cur.Line), s.FocusWithin(s.BorderColor(cur.Accent)), theme.HoverAttr(cur.Animating))
-		}),
-	).Children(child)
 }
 
 func (a *view) buildDraftInlineAddRow(

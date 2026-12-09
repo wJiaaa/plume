@@ -54,8 +54,8 @@ func TestIssue018StatusIslandSelectedRowHasNoBlueLeftSelbar(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 
-		// 核验选中行左边缘无 p.Accent 蓝色激活竖条像素。
-		rowBtn, ok := tt.AccessByRole(ui.RoleButton, "@explore 审查左侧选中样式")
+		// 核验选中行左边缘无 p.Accent 蓝色激活竖条像素（#008 极简列表行仅呈现纯任务名，无 @role 前缀）。
+		rowBtn, ok := tt.AccessByRole(ui.RoleButton, "审查左侧选中样式")
 		if !ok {
 			t.Fatalf("[dark=%v] 未找到展开态选中子智能体行，texts=%q", dark, tt.Texts())
 		}

@@ -37,6 +37,18 @@ func buildDraftModeTab(key string, labelFn func() string, activeFn func() bool, 
 	btn.OnClick(onClick)
 }
 
+func buildDraftInputShell(pal ui.Reader[theme.Palette], padY, padX float32, child func()) {
+	ui.Box().Style(
+		s.Grow(1), s.MinWidth(0), s.Width(s.Fill), s.Padding(padY, padX), s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RSM), s.Background(cur.Input), s.BorderColor(cur.Line),
+				s.FocusWithin(s.BorderColor(cur.Accent)), theme.HoverAttr(cur.Animating),
+			)
+		}),
+	).Children(child)
+}
+
 func computePlanCounts(plan *corewf.UnifiedPlan) (done, skipped, failed, total, totalSec int) {
 	if plan == nil {
 		return 0, 0, 0, 0, 0

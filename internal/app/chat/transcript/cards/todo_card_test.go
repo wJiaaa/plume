@@ -102,13 +102,16 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		t.Fatalf("暂停按钮应位于 Footer 而非 Header：count=%+v act=%+v", countRect, actAcc.Bounds)
 	}
 
-	// 紧凑浮卡（320px < 420px）下超长条目应单行省略不折行（高度 ≤ 28px）。
-	longRowRect, ok := tt.Find(items[1].Content)
+	// 紧凑浮卡（320px < 420px）下超长条目文本本身应单行省略不折行（文本高度 ≤ 24px，含行内上下 5px padding 的单行按钮热区 ≤ 32px）。
+	longTextAcc, ok := tt.AccessByRole(ui.RoleText, items[1].Content)
 	if !ok {
-		t.Fatalf("未找到进行中长条目文本，画面=%q", tt.Texts())
+		t.Fatalf("未找到进行中长条目文本节点，画面=%q", tt.Texts())
 	}
-	if longRowRect.H > 28 {
-		t.Fatalf("紧凑浮卡长条目应单行不折行（期望高度 ≤ 28px），实际=%+v", longRowRect)
+	if longTextAcc.Bounds.H > 24 || longTextAcc.Bounds.W > 320 {
+		t.Fatalf("紧凑浮卡长条目文本应单行不折行（期望高度 ≤ 24px 且 W ≤ 320），实际=%+v", longTextAcc.Bounds)
+	}
+	if longRowRect, ok := tt.Find(items[1].Content); !ok || longRowRect.H > 32 || longRowRect.W > 320 {
+		t.Fatalf("紧凑浮卡长条目整行按钮热区应保持单行高度（期望 H ≤ 32px 且 W ≤ 320），ok=%v rect=%+v", ok, longRowRect)
 	}
 
 	// 点击 Footer「暂停」触发 StopSession，且不误收起列表。
@@ -336,8 +339,19 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 	}, 640, 420)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("API 限流与重试改造") || !tt.HasText("由 Agent 新增") || !tt.HasText("创建 rate_limit_test.go") {
-		t.Fatalf("卡片应渲染推导出的标题、由 Agent 新增微标与子活动行，画面=%q", tt.Texts())
+	if !tt.HasText("API 限流与重试改造") || !tt.HasText("由 Agent 新增") || !tt.HasText("2 条") {
+		t.Fatalf("卡片应渲染推导出的标题、由 Agent 新增微标与子项计数芯片，画面=%q", tt.Texts())
+	}
+	if tt.HasText("创建 rate_limit_test.go") {
+		t.Fatalf("#021/#008 进行中步骤子活动行默认应处于收起态，画面=%q", tt.Texts())
+	}
+	if err := tt.Click("编写限流测试 · 2 条"); err != nil {
+		t.Fatalf("点击步骤 2 展开子活动行失败: %v", err)
+	}
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("创建 rate_limit_test.go") {
+		t.Fatalf("点击步骤 2 展开后应渲染推导出的子活动行，画面=%q", tt.Texts())
 	}
 
 	// 收起卡片，然后推进一次新的 todo_write 刷新：卡片不得重建重置为展开态！

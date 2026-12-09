@@ -204,7 +204,7 @@ func TestIssue016AgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveSta
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click("@verify 验证单测门禁"); err != nil {
+	if err := tt.Click("验证单测门禁"); err != nil {
 		t.Fatalf("回合结束后点击子智能体条目失败: %v", err)
 	}
 	tt.Frame()

@@ -96,16 +96,6 @@ func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid stri
 	return a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
-// HasOpenSessionTodos 报告非统一计划会话是否存在尚未全部完结的旧待办清单（供输入框上方兼容回落条判断，统一计划永不占输入框上方）。
-func HasOpenSessionTodos(a *state.App, view *state.SessionView) bool {
-	return !HasActiveUnifiedPlan(a, view, "") && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
-}
-
-// ExtractSessionTodosCached 带消息签名缓存提取待办清单，避免渲染热路径重复 json.Unmarshal。
-func ExtractSessionTodosCached(a *state.App, view *state.SessionView) []workflow.TodoItem {
-	return ExtractSessionTodoTimelineCached(a, view).Items
-}
-
 func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn, colHeightFn func() float32) {
 	if a == nil {
 		return
@@ -152,7 +142,7 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 				s.Right(func() s.Length { return s.Px(curRight.Get()) }),
 				s.Width(func() s.Length { return s.Px(curW.Get()) }),
 			).Children(func() {
-				buildTodoCardShell(a, h.orEmpty(), view, mst, true, true, func() float32 { return snapMemo.Get().ListMaxH })
+				buildTodoCardShell(a, h.orEmpty(), view, mst, true, true, false, func() float32 { return snapMemo.Get().ListMaxH })
 			})
 		})
 	})
@@ -228,7 +218,7 @@ func buildTodoSlot(
 		return true
 	})
 	ui.Box().Key(slotKey).Style(s.Width(s.Fill), s.Shrink(0)).Children(func() {
-		ui.Show(visibleMemo, func() { buildTodoCardShell(a, h.orEmpty(), view, mst, floating, compactHint, listMaxH) })
+		ui.Show(visibleMemo, func() { buildTodoCardShell(a, h.orEmpty(), view, mst, floating, compactHint, unified, listMaxH) })
 	})
 }
 
@@ -242,11 +232,12 @@ func shouldDefaultOpenPlan(a *state.App, view *state.SessionView, planKey string
 }
 
 // buildTodoCardShell 挂载常驻 agentplan.Card，内部响应 Runtime.Plans 与会话信号局部增量更新，彻底消除整卡销毁重建。
-func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *todoCardMotionState, floating, compactHint bool, listMaxHFn func() float32) {
+func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *todoCardMotionState, floating, compactHint, unified bool, listMaxHFn func() float32) {
 	if view == nil {
 		return
 	}
-	c, pal, sid, planKey := ui.Current(), theme.Reader(), view.UiKey(), planSessionKey(view, "")
+	c, pal := ui.Current(), theme.Reader()
+	sid, planKey := view.UiKey(), planSessionKey(view, "")
 	readRed, readMsgs := reducedReader(a, pal, false), func() locales.Messages { return locales.In(c.Locale()) }
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
@@ -294,12 +285,12 @@ func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *tod
 			}
 			return buildAgentPlanSnapshot(a, view, ExtractSessionTodoTimelineCached(a, view), resolveTodoStepState(view), maxH, compactHint, readMsgs())
 		},
-		Callbacks: buildUnifiedPlanCallbacks(a, h, view, sid, planKey),
+		Callbacks: buildUnifiedPlanCallbacks(a, h, view, sid, planKey, unified),
 	})
 	attachTodoEnterEffect(card, mst, ui.Untrack(readRed))
 }
 
-func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, sid, planKey string) agentplan.Callbacks {
+func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, sid, planKey string, unified bool) agentplan.Callbacks {
 	plans := a.AgentRuntime.Workflow.Plans
 	ensurePlanLoaded := func() {
 		if plans.Get(planKey) != nil {
@@ -347,13 +338,19 @@ func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, s
 		}
 		return resolveTodoStepState(view), CountIncompleteTodos(view)
 	}
+	var onSelectStep func(stepID string)
+	if unified {
+		// 仅统一计划槽位联动右侧详情面板；旧式纯 todo_write 槽位以 !HasActiveUnifiedPlan 为挂载条件，
+		// 绝不可在点击展开子项时凭空 SyncTodos 创建 UnifiedPlan 导致当前卡片瞬间卸载销毁。
+		onSelectStep = func(stepID string) { ensurePlanLoaded(); plans.SelectStep(planKey, stepID); openRightPlanPanel() }
+	}
 	return agentplan.Callbacks{
 		OnToggleOpen:  func(open bool) { a.AgentRuntime.Workflow.TodoOpen[sid] = open },
 		OnEditStep:    func(stepID, newTitle string) { ensurePlanLoaded(); plans.RenameStep(planKey, stepID, newTitle) },
 		OnReorderStep: func(fromIdx, toIdx int) { ensurePlanLoaded(); plans.ReorderStep(planKey, fromIdx, toIdx) },
 		OnAddStep:     func(title string) { ensurePlanLoaded(); plans.AddStep(planKey, title) },
 		OnDeleteStep:  func(stepID string) { ensurePlanLoaded(); plans.DeleteStep(planKey, stepID) },
-		OnSelectStep:  func(stepID string) { ensurePlanLoaded(); plans.SelectStep(planKey, stepID); openRightPlanPanel() },
+		OnSelectStep:  onSelectStep,
 		OnOpenReport:  func() { ensurePlanLoaded(); plans.OpenReportView(planKey); openRightPlanPanel() },
 		OnKeepPlanning: func() {
 			ensurePlanLoaded()

@@ -384,7 +384,9 @@ func SpliceAgentStatusGroups(items []state.TranscriptItem, sessionKey string, st
 	return stateplugins.SpliceTranscriptStatusRows(items, sessionKey, startRound, endRound, hasLater, groups,
 		func(it state.TranscriptItem) int { return it.RoundIdx },
 		func(it state.TranscriptItem) bool {
-			return it.Kind == state.ItemFooter || it.Kind == state.ItemDelivery || it.Kind == state.ItemTodoCard || it.Kind == state.ItemConversationCard || it.Kind == state.ItemSlack
+			return it.Kind == state.ItemFooter || it.Kind == state.ItemDelivery ||
+				it.Kind == state.ItemTodoCard || it.Kind == state.ItemConversationCard ||
+				it.Kind == state.ItemSlack
 		},
 		func(rowKey, groupKey string, roundIdx int) state.TranscriptItem {
 			return state.TranscriptItem{Kind: state.ItemAgentStatus, Key: rowKey, GroupKey: groupKey, TopGap: 8, Turn: -1, RoundIdx: roundIdx}

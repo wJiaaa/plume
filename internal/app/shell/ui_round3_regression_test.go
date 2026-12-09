@@ -254,16 +254,20 @@ func TestUI18NarrowColumnTodoEllipsisAndSingleLinePlaceholder(t *testing.T) {
 	}
 	setupRound3TodoSession(t, h, "sess-ui18", true, todos)
 
-	// (1) 右上角 320px Arc Agent Plan 任务浮层内，超长条目应保持单行高度（<=24px）且宽度不撑出浮层外。
-	todoRect, ok := h.tester.Find(longTodo)
+	// (1) 右上角 320px Arc Agent Plan 任务浮层内，超长条目文本本身应保持单行省略高度（<=24px）且宽度不撑出浮层外；
+	// 整行可点击热区含行内上下 5px padding 亦应严格保持单行高度（<=32px）。
+	todoTextAcc, ok := h.tester.AccessByRole(ui.RoleText, longTodo)
 	if !ok {
-		t.Fatalf("未找到待办长条目，texts=%q", h.tester.Texts())
+		t.Fatalf("未找到待办长条目文本节点，texts=%q", h.tester.Texts())
 	}
-	if todoRect.H > 24 {
-		t.Fatalf("待办长条目应走单行省略（H<=24），实际 H=%.1f rect=%+v", todoRect.H, todoRect)
+	if todoTextAcc.Bounds.H > 24 {
+		t.Fatalf("待办长条目文本应走单行省略（H<=24），实际 H=%.1f rect=%+v", todoTextAcc.Bounds.H, todoTextAcc.Bounds)
 	}
-	if todoRect.W > 320 {
-		t.Fatalf("待办长条目宽度不应撑破 320px 浮卡，实际 W=%.1f rect=%+v", todoRect.W, todoRect)
+	if todoTextAcc.Bounds.W > 320 {
+		t.Fatalf("待办长条目文本宽度不应撑破 320px 浮卡，实际 W=%.1f rect=%+v", todoTextAcc.Bounds.W, todoTextAcc.Bounds)
+	}
+	if todoRowRect, ok := h.tester.Find(longTodo); !ok || todoRowRect.H > 32 || todoRowRect.W > 320 {
+		t.Fatalf("待办长条目单行热区不应折行或撑破 320px 浮卡（H<=32, W<=320），ok=%v rect=%+v", ok, todoRowRect)
 	}
 	dumpRound3PNGIfRequested(t, "08_light_wide_todo_ellipsis.png", h.tester)
 

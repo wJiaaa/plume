@@ -266,7 +266,12 @@ func hasKnownSecretPrefixHint(s string, hasDash, hasUnder bool) bool {
 	if hasDash && (strings.Contains(s, "sk-") || strings.Contains(s, "glpat-") || strings.Contains(s, "xox")) {
 		return true
 	}
-	if hasUnder && (hasGitHubShortPrefix(s) || strings.Contains(s, "github_pat_") || strings.Contains(s, "hf_") || strings.Contains(s, "npm_") || strings.Contains(s, "_live_") || strings.Contains(s, "_test_")) {
+	if hasUnder && (hasGitHubShortPrefix(s) ||
+		strings.Contains(s, "github_pat_") ||
+		strings.Contains(s, "hf_") ||
+		strings.Contains(s, "npm_") ||
+		strings.Contains(s, "_live_") ||
+		strings.Contains(s, "_test_")) {
 		return true
 	}
 	return strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA") || strings.Contains(s, "AIza")
