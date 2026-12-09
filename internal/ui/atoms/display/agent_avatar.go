@@ -8,8 +8,9 @@ import (
 	"sync"
 	"unicode/utf16"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/atoms/mascot"
 )
 
 // AvatarShape 表示子智能体身体的矢量形状名称。
@@ -18,16 +19,20 @@ type AvatarShape string
 // AvatarColor 表示子智能体身体的颜料颜色名称。
 type AvatarColor string
 
-// AvatarMood 表示子智能体当前状态对应的眼部表情。
+// AvatarMood 表示子智能体当前状态对应的表情状态。
 type AvatarMood string
 
 const (
-	AvatarMoodIdle    AvatarMood = "idle"
-	AvatarMoodWorking AvatarMood = "working"
-	AvatarMoodWaiting AvatarMood = "waiting"
-	AvatarMoodDone    AvatarMood = "done"
-	AvatarMoodFailed  AvatarMood = "failed"
-	AvatarMoodStopped AvatarMood = "stopped"
+	AvatarMoodIdle      AvatarMood = "idle"
+	AvatarMoodWorking   AvatarMood = "working"
+	AvatarMoodWaiting   AvatarMood = "waiting"
+	AvatarMoodListening AvatarMood = "listening"
+	AvatarMoodThinking  AvatarMood = "thinking"
+	AvatarMoodWriting   AvatarMood = "writing"
+	AvatarMoodDone      AvatarMood = "done"
+	AvatarMoodFailed    AvatarMood = "failed"
+	AvatarMoodError     AvatarMood = "error"
+	AvatarMoodStopped   AvatarMood = "stopped"
 )
 
 // AvatarShapes 按固定顺序枚举全部 16 种可用形状（顺序参与确定性哈希索引）。
@@ -279,10 +284,53 @@ func normalizeAvatar(avatar Avatar, mood AvatarMood) (AvatarShape, AvatarColor, 
 	}
 	switch mood {
 	case AvatarMoodIdle, AvatarMoodWorking, AvatarMoodWaiting, AvatarMoodDone, AvatarMoodFailed, AvatarMoodStopped:
+	case AvatarMoodListening:
+		mood = AvatarMoodWaiting
+	case AvatarMoodThinking, AvatarMoodWriting:
+		mood = AvatarMoodWorking
+	case AvatarMoodError:
+		mood = AvatarMoodFailed
 	default:
 		mood = AvatarMoodIdle
 	}
 	return shape, color, mood
+}
+
+// MascotStateForMood 将 Plume 子智能体 AvatarMood 映射为 AI Mascot 的 6 态 + stopped 状态。
+func MascotStateForMood(mood AvatarMood) mascot.State {
+	switch mood {
+	case AvatarMoodWaiting, AvatarMoodListening:
+		return mascot.StateListening
+	case AvatarMoodWorking, AvatarMoodThinking:
+		return mascot.StateThinking
+	case AvatarMoodWriting:
+		return mascot.StateWriting
+	case AvatarMoodDone:
+		return mascot.StateDone
+	case AvatarMoodFailed, AvatarMoodError:
+		return mascot.StateError
+	case AvatarMoodStopped:
+		return mascot.StateStopped
+	default:
+		return mascot.StateIdle
+	}
+}
+
+func avatarSeedFor(av Avatar) uint32 {
+	seed := avatarNameHash(FormatAvatar(av))
+	if seed == 0 {
+		return 1
+	}
+	return seed
+}
+
+func isStaticMascotState(st mascot.State) bool {
+	switch st {
+	case mascot.StateListening, mascot.StateThinking, mascot.StateWriting:
+		return false
+	default:
+		return true
+	}
 }
 
 func avatarBoostForTier(tier uint8) float64 {
@@ -312,29 +360,24 @@ func agentAvatarSVGTier(avatar Avatar, mood AvatarMood, boostTier uint8) *ui.SVG
 	return actual.(*ui.SVG)
 }
 
-// AgentAvatarSVG 构建并缓存 100×100 的子智能体形象矢量图（供图像元素或自定义渲染复用）。
+// AgentAvatarSVG 构建并缓存 100×100 的兼容子智能体矢量图（供离线测试或静态导出复用）。
 func AgentAvatarSVG(avatar Avatar, mood AvatarMood) *ui.SVG {
 	return agentAvatarSVGTier(avatar, mood, 0)
 }
 
-// AgentAvatar 渲染指定尺寸与表情的子智能体形象；waiting 与 stopped 分别按 Electron motion.css 淡化透明度（0.50 / 0.75）。
+// AgentAvatar 使用 AI Mascot 矢量引擎渲染指定尺寸与状态的子智能体形象；
+// 静息/终态自动停钟零空转，活动态保持流畅表情动画，并在全尺寸下支持双主题对比与悬停视线追踪。
 func AgentAvatar(avatar Avatar, size float32, mood AvatarMood) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
-	var tier uint8
-	switch {
-	case size <= 18:
-		tier = 2
-	case size <= 26:
-		tier = 1
-	}
-	attrs := []style.Attr{style.Width(size), style.Height(size), style.NoShrink(true)}
-	switch mood {
-	case AvatarMoodWaiting:
-		attrs = append(attrs, style.Opacity(0.50))
-	case AvatarMoodStopped:
-		attrs = append(attrs, style.Opacity(0.75))
-	}
-	return ui.Image(agentAvatarSVGTier(avatar, mood, tier)).Fit(ui.Contain).Style(attrs...)
+	shape, color, _ := normalizeAvatar(avatar, mood)
+	st := MascotStateForMood(mood)
+	return mascot.View(st, mascot.Options{
+		Key:       "agent-mascot-" + FormatAvatar(Avatar{Shape: shape, Color: color}),
+		Size:      size,
+		ColorName: string(color),
+		Static:    isStaticMascotState(st),
+		Seed:      avatarSeedFor(Avatar{Shape: shape, Color: color}),
+	})
 }

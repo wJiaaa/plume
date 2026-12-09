@@ -146,3 +146,51 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 		t.Fatalf("desaturateHex(%s, 0.25) should reduce saturation", origHex)
 	}
 }
+
+func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {
+	cases := []struct {
+		mood AvatarMood
+		want string
+	}{
+		{AvatarMoodIdle, "idle"},
+		{AvatarMoodWaiting, "listening"},
+		{AvatarMoodListening, "listening"},
+		{AvatarMoodWorking, "thinking"},
+		{AvatarMoodThinking, "thinking"},
+		{AvatarMoodWriting, "writing"},
+		{AvatarMoodDone, "done"},
+		{AvatarMoodFailed, "error"},
+		{AvatarMoodError, "error"},
+		{AvatarMoodStopped, "stopped"},
+	}
+	for _, tc := range cases {
+		if got := string(MascotStateForMood(tc.mood)); got != tc.want {
+			t.Fatalf("MascotStateForMood(%q) = %q, want %q", tc.mood, got, tc.want)
+		}
+	}
+
+	// 验证 AgentMascot 透传实时 6 态切换、悬停信号与 RoleImage 标签，且 0 Untracked/OwnedWrites/StaticEffects。
+	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	mood := ui.NewSignal(AvatarMoodThinking)
+	hovered := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		AgentMascot("island-lead", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, p, hovered, "@explore, 思考中")
+	}, 96, 64)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleImage, "@explore, 思考中"); !ok {
+		t.Fatal("AgentMascot 应暴露 RoleImage 无障碍标签")
+	}
+	hovered.Set(true)
+	tester.Advance(120 * time.Millisecond)
+	mood.Set(AvatarMoodWriting)
+	tester.Advance(210 * time.Millisecond)
+	mood.Set(AvatarMoodListening)
+	tester.Advance(210 * time.Millisecond)
+	mood.Set(AvatarMoodDone)
+	tester.Advance(950 * time.Millisecond)
+	if tester.FrameRequested() || tester.Timers() > 0 {
+		t.Fatalf("AgentMascot 进入 done 并定格后必须停钟：FrameRequested=%v Timers=%d", tester.FrameRequested(), tester.Timers())
+	}
+	assertCleanReactive(t, tester)
+}

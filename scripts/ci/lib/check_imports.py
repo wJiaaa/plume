@@ -1958,12 +1958,16 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/display": {
+        "plume/internal/ui/atoms/mascot",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/feedback": {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/layout": {
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/ui/atoms/mascot": {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/annotate": {
