@@ -3,6 +3,7 @@
 package layout
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -74,11 +75,11 @@ func NativeScrollHorizontal(
 		inner := ui.Row().Key(key+"-native-hbody").Style(
 			s.MinWidth(s.Percent(100)),
 			ui.LivePose(func() s.Transform {
-				ox := overX.Get()
-				if ox == 0 {
+				rx := float32(math.Round(float64(-overX.Get())))
+				if rx == 0 {
 					return s.Transform{}
 				}
-				return s.Transform{X: -ox}
+				return s.Transform{X: rx}
 			}),
 		)
 		inner.Children(children)

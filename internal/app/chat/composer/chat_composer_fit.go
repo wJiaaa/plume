@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -373,24 +374,23 @@ func (a *view) applyComposerDockFlight(outer ui.Element, pc paneComposer, center
 		pc.draft.ComposerFlightActive = false
 		return
 	}
-	y0, sx0, sy0, done0 := anim.ComposerDockFlightTransform(c.Now().Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
+	y0, _, _, done0 := anim.ComposerDockFlightTransform(c.Now().Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
 	if done0 {
 		pc.draft.ComposerFlightActive = false
 		return
 	}
-	mkPose := func(y, sx, sy float32) s.Transform {
-		return s.Transform{Y: y, ScaleX: sx, ScaleY: sy, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
-	}
-	poseSig := ui.NewSignal(mkPose(y0, sx0, sy0))
+	// 仅施整数像素纯 Y 平移，避免 ScaleX/ScaleY 对含 editor.View 裁剪子树触发 c.moved=true 多核 CPU ClipMask。
+	mkPose := func(y float32) s.Transform { return s.Transform{Y: float32(math.Round(float64(y)))} }
+	poseSig := ui.NewSignal(mkPose(y0))
 	outer.Style(ui.LivePose(poseSig))
 	loop := ui.OnFrame(func(f ui.Frame) bool {
-		y, sx, sy, done := anim.ComposerDockFlightTransform(f.Now.Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
+		y, _, _, done := anim.ComposerDockFlightTransform(f.Now.Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
 		if done {
 			pc.draft.ComposerFlightActive = false
 			poseSig.Set(s.Transform{})
 			return false
 		}
-		poseSig.Set(mkPose(y, sx, sy))
+		poseSig.Set(mkPose(y))
 		return true
 	})
 	ui.OnCleanup(func() { loop.Stop(); pc.draft.ComposerFlightActive = false })

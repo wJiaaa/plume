@@ -275,31 +275,37 @@ func (a *view) buildFooterNotifyButton(p theme.Palette, keyPrefix string) {
 	})
 }
 
-// buildSidebarStickyOverlay 在 ScrollView 遮罩层之外渲染全透明两级独立吸顶槽：
-// L1（置顶/项目/聊天）居顶，L2（具体展开项目目录）紧贴 L1 下沿；上推退出时各自启用渐进 Alpha 羽化彻底消除硬切边。
-func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, p theme.Palette, m locales.Messages, keyPrefix string) {
+// buildSidebarStickyOverlay 在 ScrollView 硬件 ClipInset 裁剪区之外渲染全透明两级独立吸顶槽：
+// L1（置顶/项目/聊天）居顶，L2（具体展开项目目录）紧贴 L1 下沿；零 Element.Mask，
+// 开启毛玻璃时绝不盖实色补丁，关闭毛玻璃/实底抽屉时以纯 GPU FillGradient 提供柔和边缘渐隐。
+func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, p theme.Palette, m locales.Messages, keyPrefix string, stickyBg s.Color, vibrantOuter ui.Reader[bool]) {
+	opaqueFade := func() bool {
+		return stickyBg.IsSet() && stickyBg.A > 0 && (vibrantOuter == nil || !vibrantOuter.Get())
+	}
+	topGrad, botGrad := anim.PlumeEdgeFadeGradient(stickyBg, 180), anim.PlumeEdgeFadeGradient(stickyBg, 0)
+	paintFade := func(key string, posAttr s.Attr, hSig *ui.Signal[float32], z int, grad ui.LinearGradient) {
+		ui.Show(func() bool { return opaqueFade() && hSig.Get() > 0.5 }, func() {
+			ui.Box().Key(key).Style(
+				s.Position(s.Absolute), posAttr, s.Left(0), s.Right(0), s.ZIndex(z),
+				s.Height(func() s.Length { return s.Px(hSig.Get()) }),
+			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) { painter.FillGradient(r, grad, 0) })
+		})
+	}
+	// 非毛玻璃实底模式下在滚动区顶/底叠纯 GPU 渐隐条；毛玻璃态零实色盖层。
+	paintFade(keyPrefix+"sidebar-scroll-fade-top", s.Top(func() s.Length { return s.Px(float32(math.Ceil(float64(sticky.TopClear.Get())))) }), sticky.TopFade, 20, topGrad)
+	paintFade(keyPrefix+"sidebar-scroll-fade-bot", s.Bottom(0), sticky.BotFade, 20, botGrad)
+
 	ui.Show(func() bool { return sticky.Pair.Get().L1ID != "" }, func() {
-		outerH := func() float32 {
-			pr := sticky.Pair.Get()
-			return pr.L1H + pr.L2H
-		}
+		outerH := func() float32 { pr := sticky.Pair.Get(); return pr.L1H + pr.L2H }
 		outer := ui.Box().Key(keyPrefix+"sidebar-sticky-slot").Style(
 			s.Position(s.Absolute), s.Top(0), s.Left(10), s.Right(10), s.ZIndex(30), s.Overflow(s.Clip),
 			s.Height(func() s.Length { return s.Px(outerH()) }),
 		)
-		var outerMaskKey anim.StickyMaskKey
-		syncOuterMask := func() {
-			anim.ApplyStickyFadeMask(outer, &outerMaskKey, ui.Untrack(outerH), 0, sticky.OuterTopFade.Peek(), 0)
-		}
-		syncOuterMask()
-		ui.Watch(func() [2]float32 { return [2]float32{outerH(), sticky.OuterTopFade.Get()} }, func(_, _ [2]float32) {
-			syncOuterMask()
-		})
 		outer.Children(func() {
 			ui.Column().Key(keyPrefix+"sidebar-sticky-group").Style(
 				s.Width(s.Fill),
 				ui.LivePose(func() s.Transform {
-					if py := sticky.GroupPushY.Get(); py != 0 {
+					if py := float32(math.Round(float64(sticky.GroupPushY.Get()))); py != 0 {
 						return s.Transform{Y: py}
 					}
 					return s.Transform{}
@@ -312,17 +318,11 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 					l2Clip := ui.Box().Key(keyPrefix+"sidebar-sticky-l2-clip").Style(
 						s.Width(s.Fill), s.Height(32), s.NoShrink(true), s.Overflow(s.Clip),
 					)
-					var l2MaskKey anim.StickyMaskKey
-					syncL2Mask := func() {
-						anim.ApplyStickyFadeMask(l2Clip, &l2MaskKey, 32, 0, sticky.L2TopFade.Peek(), 0)
-					}
-					syncL2Mask()
-					ui.Watch(sticky.L2TopFade.Get, func(_, _ float32) { syncL2Mask() })
 					l2Clip.Children(func() {
 						ui.Box().Key(keyPrefix+"sidebar-sticky-l2-mover").Style(
 							s.Width(s.Fill),
 							ui.LivePose(func() s.Transform {
-								if py := sticky.L2PushY.Get(); py != 0 {
+								if py := float32(math.Round(float64(sticky.L2PushY.Get()))); py != 0 {
 									return s.Transform{Y: py}
 								}
 								return s.Transform{}
@@ -343,9 +343,11 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 								}
 							})
 						})
+						paintFade(keyPrefix+"sidebar-sticky-l2-fade", s.Top(0), sticky.L2TopFade, 2, topGrad)
 					})
 				})
 			})
+			paintFade(keyPrefix+"sidebar-sticky-outer-fade", s.Top(0), sticky.OuterTopFade, 2, topGrad)
 		})
 	})
 }

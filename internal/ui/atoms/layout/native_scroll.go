@@ -2,6 +2,7 @@
 package layout
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -170,11 +171,11 @@ func NativeScroll(p theme.Palette, key string, st *ui.ScrollState, opts NativeSc
 			content := ui.Column().Key(key+"-native-body").Style(
 				s.Width(s.Fill),
 				ui.LivePose(func() s.Transform {
-					oy := drv.overSig.Get()
-					if oy == 0 {
+					ry := float32(math.Round(float64(-drv.overSig.Get())))
+					if ry == 0 {
 						return s.Transform{}
 					}
-					return s.Transform{Y: -oy}
+					return s.Transform{Y: ry}
 				}),
 			)
 			content.Children(children)
@@ -253,11 +254,11 @@ func AttachNativeListPhysics(
 	opts.listWheelGlide = true
 	drv, _, _ := attachVerticalScrollChrome(p, key, wrap, listEl, st, opts)
 	listEl.Style(ui.LivePose(func() s.Transform {
-		oy := drv.overSig.Get()
-		if oy == 0 {
+		ry := float32(math.Round(float64(-drv.overSig.Get())))
+		if ry == 0 {
 			return s.Transform{}
 		}
-		return s.Transform{Y: -oy}
+		return s.Transform{Y: ry}
 	}))
 	return drv.overSig
 }

@@ -3,6 +3,7 @@ package docgrid
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 
@@ -80,11 +81,11 @@ func buildGridViewport(p theme.Palette, st *State, spec Spec, tabIdx int, tbl Ta
 				s.Width(totalW),
 				s.Height(s.Fill),
 				ui.LivePose(func() s.Transform {
-					ox := overX.Get()
-					if ox == 0 {
+					rx := float32(math.Round(float64(-overX.Get())))
+					if rx == 0 {
 						return s.Transform{}
 					}
-					return s.Transform{X: -ox}
+					return s.Transform{X: rx}
 				}),
 			).Children(func() {
 				// 固定列头（0 竖线，仅 1px 底横线）

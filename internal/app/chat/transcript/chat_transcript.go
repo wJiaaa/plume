@@ -238,7 +238,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					c.Post(bumpWindow)
 				}
 			})
-			cards.BindTranscriptEdgeFadeMaskWithDock(selectHost, listEl, scrollSt, &vp.LastFadeViewH, cards.FloatingDockReader(floatingComposer, dockHSig))
+			cards.BuildTranscriptEdgeFadesWithDock(paneScopedKey(cp, "transcript"), listEl, scrollSt, cards.FloatingDockReader(floatingComposer, dockHSig), p)
 			hasSelQuote := ui.NewMemo(func() bool {
 				_, _ = quoteTick.Get(), vp.SelQuote.EnsureTick().Get()
 				a.watchDomains(kit.DomainOverlays)

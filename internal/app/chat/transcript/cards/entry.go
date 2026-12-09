@@ -3,6 +3,7 @@ package cards
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
@@ -56,64 +57,71 @@ func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height fu
 	})
 }
 
-func quantizeEdgeFade(v float32) float32 {
-	if v <= 0.5 {
-		return 0
-	}
-	return float32(int((v+3)/4) * 4)
-}
-
-// BindTranscriptEdgeFadeMask 为对话流视口挂载基于 GPU 单梯度 Alpha 的上下边缘真羽化遮罩，
-// 让滚过顶/底边缘的灰底卡片、气泡与代码块平滑透明融入背景，彻底消除实色渐变的「白色切层」；
-// 结合 4px 步进量化键防抖，稳态滚动零重复重建 ClipMask。
-func BindTranscriptEdgeFadeMask(host ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, lastViewH *float32) {
-	BindTranscriptEdgeFadeMaskWithDock(host, listEl, scrollSt, lastViewH, nil)
-}
-
-// BindTranscriptEdgeFadeMaskWithDock 供全高对话滚动区配合底部悬浮输入框使用：
-// 正文向上回看时在悬浮输入框顶缘柔和淡出融入，同时彻底挖空输入框下方底缝防止圆角外露漏字。
-func BindTranscriptEdgeFadeMaskWithDock(host ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, lastViewH *float32, readDockH func() float32) {
-	if !host.Valid() || scrollSt == nil {
+// BuildTranscriptEdgeFadesWithDock 在不透明 p.Shell 主对话视口上绘制纯 GPU 顶/底渐隐条与输入框底缝防漏字实底条，
+// 零 Element.Mask（杜绝 CPU raster.ClipMask 与 Metal waitLast() 停顿）：
+// 顶缘最多 20px 渐隐；底部悬浮输入框模式下下方严格以 p.Shell 实底遮盖防圆角漏字，
+// 滚至底时渐隐带收敛于 24px（保持末行 100% 清晰），向上回看时平滑抬升至 72px 柔和消融。
+func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, readDockH func() float32, p theme.Palette) {
+	if scrollSt == nil {
 		return
 	}
-	hostSize := host.Size()
-	var maskKey anim.StickyMaskKey
-	syncMask := func() {
-		viewH := hostSize.Get().Height
-		if viewH > 1 && lastViewH != nil {
-			*lastViewH = viewH
-		} else if viewH <= 1 && lastViewH != nil {
-			viewH = *lastViewH
+	topGrad := anim.PlumeEdgeFadeGradient(p.Shell, 180)
+	botGrad := anim.PlumeEdgeFadeGradient(p.Shell, 0)
+
+	topHMemo := ui.NewMemo(func() float32 {
+		curY := scrollSt.Y()
+		if curY <= 0.5 {
+			return 0
 		}
-		if viewH <= 1 {
-			return
-		}
+		return float32(math.Round(float64(min(float32(20), curY))))
+	})
+	ui.Show(func() bool { return topHMemo.Get() > 0.5 }, func() {
+		ui.Box().Key(keyPrefix+"-edge-fade-top").Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.ZIndex(10),
+			s.Height(func() s.Length { return s.Px(topHMemo.Get()) }),
+		).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+			painter.FillGradient(r, topGrad, 0)
+		})
+	})
+
+	botMemo := ui.NewMemo(func() [2]float32 {
 		curY, maxY := scrollSt.Y(), scrollSt.MaxY()
-		var topFade, botFade, botClear float32
-		if curY > 0.5 {
-			topFade = quantizeEdgeFade(min(float32(20), curY))
-		}
 		dockH := float32(0)
 		if readDockH != nil {
 			dockH = max(float32(0), readDockH())
 		}
 		atEnd := listEl != nil && listEl.AtEnd()
+		var botFade, botClear float32
 		if dockH > 24 {
-			// 输入框顶部圆角内侧至底边严格 Alpha 归零防漏字；向上离底时渐隐带平滑抬升至回底按钮上方，
-			// 避免 ↓ 按钮生硬压盖锐利黑字；停稳最底态时渐隐带收敛在末行安全留白之下，保持末行 100% 清晰。
-			botClear = quantizeEdgeFade(max(float32(0), dockH-6))
+			botClear = float32(math.Round(float64(max(float32(0), dockH-6))))
 			dist := max(float32(0), maxY-curY)
 			if !atEnd && dist > 1 {
-				botFade = quantizeEdgeFade(min(float32(72), 24+dist*0.75))
+				botFade = float32(math.Round(float64(min(float32(72), 24+dist*0.75))))
 			} else {
 				botFade = 24
 			}
 		} else if !atEnd && maxY-curY > 1 {
-			botFade = quantizeEdgeFade(min(float32(26), max(float32(0), maxY-curY)))
+			botFade = float32(math.Round(float64(min(float32(26), max(float32(0), maxY-curY)))))
 		}
-		anim.ApplyStickyFadeMaskWithBottomCutout(host, &maskKey, viewH, 0, topFade, botFade, botClear)
-	}
-	ui.Effect(syncMask)
+		return [2]float32{botFade, botClear}
+	})
+	ui.Show(func() bool { m := botMemo.Get(); return m[0]+m[1] > 0.5 }, func() {
+		botBox := ui.Box().Key(keyPrefix+"-edge-fade-bot").Style(
+			s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(10),
+			s.Height(func() s.Length { m := botMemo.Get(); return s.Px(m[0] + m[1]) }),
+		).IgnoreInput(true)
+		botBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+			m := botMemo.Peek()
+			fadeH := min(r.H, max(float32(0), m[0]))
+			if fadeH > 0.5 {
+				painter.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: fadeH}, botGrad, 0)
+			}
+			if solidH := r.H - fadeH; solidH > 0.5 {
+				painter.Fill(ui.Rect{X: r.X, Y: r.Y + fadeH, W: r.W, H: solidH}, p.Shell, 0)
+			}
+		})
+		ui.Watch(botMemo.Get, func(_, _ [2]float32) { botBox.Repaint() })
+	})
 }
 
 // SafeDockWidth 读取非负右侧停靠保留宽，空回调安全返回 0。

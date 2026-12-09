@@ -245,9 +245,8 @@ func TestSidebarTwoLevelStickyBidirectionalPushAndSoftTopFade(t *testing.T) {
 	}
 	steadyInk := maxLumaDiffFrom(h.tester.Image(), int(p0.X+4), int(p0.Y), int(p0.X+110), int(p0.Y+p0.H), outerTop)
 
-	// 向下步进推挤：验证 L1「项目」与 L2「LastProj」作为 60px 整体同步上移、零叠字，且进入顶边时呈现顶部 Alpha 柔化（非硬切）。
+	// 向下步进推挤：验证毛玻璃态下 L1「项目」与 L2「LastProj」作为 60px 整体同步上移、零叠字、零白块色差。
 	pushSamples := 0
-	verifiedSoftTopFade := false
 	for step := 0; step < 30; step++ {
 		h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 8)
 		h.settle()
@@ -261,23 +260,13 @@ func TestSidebarTwoLevelStickyBidirectionalPushAndSoftTopFade(t *testing.T) {
 			visBot := int(pNow.Y + pNow.H)
 			if visBot > visTop+6 {
 				if leak := maxLumaDiffFrom(img, int(pNow.X+125), visTop, int(pNow.X+pNow.W-4), visBot, outerTop); leak > 2 {
-					t.Fatalf("整体推挤中段（groupPush=%.1f）出现底层末条会话叠字：maxDiff=%d", pNow.Y-p0.Y, leak)
-				}
-			}
-			// 当 LastProj 文字本体推入顶边 0..2px 区域时，顶部 2px 对比度应明显被 OuterTopFade 柔化。
-			if pNow.Y <= sec0.Y-6 && pNow.Y >= sec0.Y-16 {
-				topEdgeInk := maxLumaDiffFrom(img, int(pNow.X+4), visTop, int(pNow.X+110), visTop+2, outerTop)
-				if topEdgeInk < steadyInk/2 {
-					verifiedSoftTopFade = true
+					t.Fatalf("整体推挤中段（groupPush=%.1f）出现底层末条会话叠字或毛玻璃白切：maxDiff=%d", pNow.Y-p0.Y, leak)
 				}
 			}
 		}
 	}
 	if pushSamples < 3 {
 		t.Fatalf("整体推挤采样帧不足：%d", pushSamples)
-	}
-	if !verifiedSoftTopFade {
-		t.Fatalf("未观测到上推进入顶边时的顶部 Alpha 柔化羽化（疑似仍存在硬切刀口，steadyInk=%d）", steadyInk)
 	}
 
 	// 继续滚到「聊天」稳态吸顶，再反向向上回滚，验证平滑拉回「项目 + LastProj」双层吸顶且零残留。
@@ -298,6 +287,28 @@ func TestSidebarTwoLevelStickyBidirectionalPushAndSoftTopFade(t *testing.T) {
 		t.Fatalf("反向回滚未能重新拉回双层吸顶：ok1=%v ok2=%v", ok1, ok2)
 	}
 	assertNear(t, "回滚后双层吸顶间距保持 28px", pBack.Y-secBack.Y, 28)
+
+	// 切换至非毛玻璃实底模式（Vibrancy=false）：验证纯 GPU FillGradient OuterTopFade 在上推进入顶边时提供顶部柔化（零 Element.Mask）。
+	h.tester.SetVibrancy(false)
+	h.settle()
+	outerOpaque := h.tester.Image().RGBAAt(40, 20)
+	opaqueSteadyInk := maxLumaDiffFrom(h.tester.Image(), int(pBack.X+4), int(pBack.Y), int(pBack.X+110), int(pBack.Y+pBack.H), outerOpaque)
+	verifiedSoftTopFade := false
+	for step := 0; step < 30; step++ {
+		h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 8)
+		h.settle()
+		pNow, okP := h.tester.Find("项目 LastProj")
+		if okP && pNow.Y <= secBack.Y-6 && pNow.Y >= secBack.Y-16 {
+			topEdgeInk := maxLumaDiffFrom(h.tester.Image(), int(pNow.X+4), int(secBack.Y), int(pNow.X+110), int(secBack.Y)+2, outerOpaque)
+			if topEdgeInk < opaqueSteadyInk/2 {
+				verifiedSoftTopFade = true
+				break
+			}
+		}
+	}
+	if !verifiedSoftTopFade {
+		t.Fatalf("非毛玻璃实底模式下未观测到纯 GPU OuterTopFade 顶部柔化（opaqueSteadyInk=%d steadyInk=%d）", opaqueSteadyInk, steadyInk)
+	}
 }
 
 // 场景 3 + 4：「置顶」吸顶收起/展开向「项目」过渡 + 「聊天」吸顶收起/展开及短列表清空虚化。

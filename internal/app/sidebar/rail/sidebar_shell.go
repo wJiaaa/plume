@@ -2,6 +2,8 @@
 package rail
 
 import (
+	"math"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
@@ -63,7 +65,7 @@ func (a *view) buildSidebarInner(p theme.Palette, keyPrefix string, scroll *ui.S
 	a.buildSidebarFooter(p, keyPrefix)
 }
 
-func (a *view) buildSidebarDefaultChatBody(p theme.Palette, m locales.Messages, keyPrefix string, scroll *ui.ScrollState, reduced bool) {
+func (a *view) buildSidebarDefaultChatBody(p theme.Palette, m locales.Messages, keyPrefix string, scroll *ui.ScrollState, stickyBg s.Color, vibrantOuter ui.Reader[bool], reduced bool) {
 	a.buildSidebarChatTopSubZone(p, keyPrefix)
 	sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 { return a.Signals.Watch(kit.DomainSidebar) })
 	timeTickSig, c := ui.NewSignal[uint64](0), ui.Current()
@@ -173,7 +175,7 @@ func (a *view) buildSidebarDefaultChatBody(p theme.Palette, m locales.Messages, 
 				c.Post(sticky.Sync)
 			})
 		})
-		a.buildSidebarStickyOverlay(sticky, p, m, keyPrefix)
+		a.buildSidebarStickyOverlay(sticky, p, m, keyPrefix, stickyBg, vibrantOuter)
 	})
 }
 
@@ -240,7 +242,7 @@ func (a *view) buildSidebarLive(p theme.Palette, live SidebarLiveLayout) {
 		return 0
 	}
 	metricsMemo := ui.NewMemo(func() [3]float32 {
-		sw, op := readF(live.SidebarW), readF(live.OpenProgress)
+		sw, op := float32(math.Round(float64(readF(live.SidebarW)))), readF(live.OpenProgress)
 		return [3]float32{sw, op, kit.SplitShellWidth(sw, op)}
 	})
 	visibleMemo := ui.NewMemo(func() bool { return metricsMemo.Get()[2] >= 0.5 })
@@ -251,28 +253,35 @@ func (a *view) buildSidebarLive(p theme.Palette, live SidebarLiveLayout) {
 			return
 		}
 		vibrancy := ui.Current().Vibrancy()
+		// 外框按整数像素宽裁切且内容靠右贴合（s.Align(s.End)）：收起/展开时整块侧栏以纯布局整数 X
+		// 跟随右侧主卡片平滑滑出/滑入左缘，零 LivePose/Transform、零分数裁剪、零文字原地硬白切。
 		ui.Column().Key("sidebar-shell").Style(
-			s.Width(func() s.Length { return s.Px(metricsMemo.Get()[2]) }), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
+			s.Width(func() s.Length { return s.Px(metricsMemo.Get()[2]) }), s.NoShrink(true), s.Height(s.Fill), s.Align(s.End), s.Overflow(s.Clip),
 		).Children(func() {
 			if live.TopSpacerH > 0 {
 				ui.Box().Key("sidebar-top-spacer").Style(s.Width(s.Fill), s.Height(live.TopSpacerH), s.NoShrink(true)).DragWindow()
 			}
 			body := ui.Column().Key("sidebar-body").Style(s.Width(func() s.Length { return s.Px(metricsMemo.Get()[0]) }), s.Grow(1), s.MinHeight(0), s.NoShrink(true))
+			// 仅非毛玻璃不透明实底模式才叠加同色淡隐层；毛玻璃态（VibrancyHUD）根层已铺透明底色，
+			// 严禁二次 DrawOver 叠色（参考 stage_view.go:93），彻底消除顶栏下沿水平白切断层。
 			body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				if vibrancy.Peek() {
+					return
+				}
 				if op := metricsMemo.Peek()[1]; op < 0.999 {
-					painter.Fill(r, p.WindowOuterColor(vibrancy.Peek()).Alpha(1-op), 0)
+					painter.Fill(r, p.WindowOuterColor(false).Alpha(1-op), 0)
 				}
 			})
-			ui.Watch(func() float32 { return metricsMemo.Get()[1] }, func(_, _ float32) { body.Repaint() })
+			ui.Watch(func() [2]float32 {
+				v := float32(0)
+				if vibrancy.Get() {
+					v = 1
+				}
+				return [2]float32{metricsMemo.Get()[1], v}
+			}, func(_, _ [2]float32) { body.Repaint() })
 			body.Children(func() {
 				ui.Column().Key("sidebar-content").Style(
 					s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
-					ui.LivePose(func() s.Transform {
-						if op := metricsMemo.Get()[1]; op < 0.999 {
-							return s.Transform{X: -12 * (1 - op)}
-						}
-						return s.Transform{}
-					}),
 				).IgnoreInput(func() bool {
 					_ = a.Signals.Watch(kit.DomainSidebar)
 					return !a.SidebarOpen

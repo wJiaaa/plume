@@ -54,6 +54,7 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 				ui.Box().Style(s.Width(s.Fill), s.Height(600))
 			})
 			VerticalScrollThumb(p, "vthumb", scrollSt, float32(300), true, true)
+			HorizontalEdgeFade("hfade", p.Shell, float32(16), float32(16))
 		})
 	}, 600, 400)
 	tester.Frame()
@@ -95,11 +96,11 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 	if g := EdgeFadeGradient(p.Shell, 180); len(g.Stops) != 8 {
 		t.Fatalf("边缘渐隐梯度段数应为 8，实际 %d", len(g.Stops))
 	}
-	if m := VerticalFadeMask(0.1, 0.1); len(m.Stops) != 10 {
-		t.Fatalf("双向羽化遮罩停靠点数应为 10，实际 %d", len(m.Stops))
-	}
 	if g := EdgeFadeGradient(p.Shell, 90); g.Angle != 90 || len(g.Stops) != 8 {
 		t.Fatalf("水平渐隐梯度异常：angle=%v stops=%d", g.Angle, len(g.Stops))
+	}
+	if g := EdgeFadeGradient(p.Shell, 270); g.Angle != 270 || len(g.Stops) != 8 {
+		t.Fatalf("右侧水平渐隐梯度异常：angle=%v stops=%d", g.Angle, len(g.Stops))
 	}
 	assertCleanReactive(t, tester)
 }

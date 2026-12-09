@@ -243,7 +243,7 @@ func (a *view) buildStackedBottomPanel(p theme.Palette, snapMemo *ui.Memo[stacke
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
 			).Children(func() {
 				initSnap := snapMemo.Peek()
-				a.buildPanelHeaderControls(p, initSnap.compact, func() bool { return initSnap.maxProgress > 0 })
+				a.buildPanelHeaderControls(p, initSnap.compact, true, func() bool { return initSnap.maxProgress > 0 })
 			})
 			a.buildPanelPane(p, nil, nil)
 		})

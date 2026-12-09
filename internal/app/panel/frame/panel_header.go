@@ -2,6 +2,8 @@
 package frame
 
 import (
+	"math"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -94,7 +96,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 					s.Padding(func() s.Edges { m := metricsMemo.Get(); return s.Pad(0, m.rightPad, 0, m.leftPad) }),
 				).Children(func() {
-					a.buildPanelHeaderControls(p, mode.compact, func() bool { return false })
+					a.buildPanelHeaderControls(p, mode.compact, false, func() bool { return false })
 				})
 			})
 			return
@@ -135,7 +137,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 					_ = a.Signals.Watch(kit.DomainPanel)
 					return !a.Panels.PanelOpen
 				}).Children(func() {
-					a.buildPanelHeaderControls(p, mode.compact, animatingFn)
+					a.buildPanelHeaderControls(p, mode.compact, false, animatingFn)
 				})
 			})
 		})
@@ -144,7 +146,7 @@ func (a *view) buildPanelTopRowLive(p theme.Palette, live PanelTopRowLiveLayout)
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, maxMoving func() bool) {
+func (a *view) buildPanelHeaderControls(p theme.Palette, compact, inCardHeader bool, maxMoving func() bool) {
 	m := locales.In(currentLocale())
 	reduced := p.Reduced || a.ReduceMotion()
 	scrollSt := kit.EnsureScroll(&a.Panels.PanelTabScroll)
@@ -167,11 +169,10 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, maxMoving
 				inner := ui.Row().Key("panel-tabs-inner").Style(
 					s.Align(s.Center), s.Gap(2), s.NoShrink(true),
 					ui.LivePose(func() s.Transform {
-						ox := overX.Get()
-						if ox == 0 {
-							return s.Transform{}
+						if rx := float32(math.Round(float64(-overX.Get()))); rx != 0 {
+							return s.Transform{X: rx}
 						}
-						return s.Transform{X: -ox}
+						return s.Transform{}
 					}),
 				)
 				inner.Children(func() {
@@ -188,7 +189,7 @@ func (a *view) buildPanelHeaderControls(p theme.Palette, compact bool, maxMoving
 					})
 				})
 			})
-			a.bindPanelTabFadeMask(wrap, scrollSt, wrapSize)
+			a.buildPanelTabEdgeFades(p, inCardHeader, scrollSt, wrapSize)
 		})
 
 		kit.IconButton(p, kit.IconButtonSpec{

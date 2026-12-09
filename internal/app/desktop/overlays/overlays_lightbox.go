@@ -245,8 +245,10 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 	).PassThrough(true).Children(func() {
 		var dragging bool
 		var lastX, lastY float32
+		// 不在带 Scale 变换的 stage 上挂 Overflow(Clip)+Radius（避免触发 MyGo c.moved=true 导致
+		// 全屏级 8 核 CPU ClipMask）；圆角直接由内部 ui.Image 着色器绘制，外层由 stage-wrap 硬件裁切。
 		stage := ui.Box().Key("lightbox-stage").Style(
-			s.MaxWidth(maxWFn), s.MaxHeight(maxHFn), s.Radius(ctrl.p.RCard), s.Overflow(s.Clip),
+			s.MaxWidth(maxWFn), s.MaxHeight(maxHFn),
 			s.When(func() bool { return ctrl.scaleSig.Get() > 1.01 }, s.Cursor(s.CursorGrab)),
 			ui.LivePose(ui.AnimatedPose{X: ctrl.animX, Y: ctrl.animY, Scale: ctrl.animScale}),
 		)
@@ -320,7 +322,7 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 					}
 					ui.Box().Style(boxAttr).Children(func() {
 						ui.Show(func() bool { return !ctrl.flyingSig.Get() && !ctrl.slidingSig.Get() }, func() {
-							ui.Image(func() ui.ImageSource { return source }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
+							ui.Image(func() ui.ImageSource { return source }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(ctrl.p.RCard))
 						})
 					})
 					return
@@ -329,7 +331,7 @@ func (a *view) buildLightboxStage(ctrl *lightboxModalCtrl) {
 				if bmpLoading {
 					msg = ctrl.m.CommonLoading()
 				}
-				ui.Box().Style(s.Padding(24, 32), s.Background(ctrl.p.Float)).Children(func() {
+				ui.Box().Style(s.Padding(24, 32), s.Radius(ctrl.p.RCard), s.Background(ctrl.p.Float)).Children(func() {
 					ui.Text(msg).Style(s.FontSize(13), s.TextColor(ctrl.p.InkMuted))
 				})
 			})

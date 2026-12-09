@@ -3,6 +3,7 @@
 package market
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -196,9 +197,13 @@ func BuildTabSlideLayout(
 		}
 		prog := float32(max(0.0, min(1.0, rawP)))
 		outTarget := -st.direction * slideW
-		outTx := st.leavingStartTx + (outTarget-st.leavingStartTx)*prog
-		inTx := st.enterFromTx * (1 - prog)
+		// 整数像素对齐滑轨位移并在位移未归零前保持 fade < 1，避免后 29% 帧过早 dropGroup 或超 4096px 退回 flat 时破坏 integerClip。
+		outTx := float32(math.Round(float64(st.leavingStartTx + (outTarget-st.leavingStartTx)*prog)))
+		inTx := float32(math.Round(float64(st.enterFromTx * (1 - prog))))
 		inAlpha := min(float32(1), 0.72+0.28*min(float32(1), prog*1.4))
+		if inTx != 0 && inAlpha > 0.996 {
+			inAlpha = 0.996
+		}
 		outAlpha := max(float32(0), 1-0.45*prog)
 		st.lastInTx = inTx
 		outTxSig.Set(outTx)

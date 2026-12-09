@@ -120,16 +120,17 @@ func (p *Plugin) buildTaskBrief(pal theme.Palette, msg msgBundle, idKey, body st
 			}
 			return s.Of(s.MaxHeight(briefCollapsedH), s.Overflow(s.ClipY))
 		}))
-		bodySize := bodyEl.Size()
-		var fadeKey layout.StickyMaskKey
-		ui.Effect(func() {
-			var botFade float32
-			if !expandedSig.Get() {
-				botFade = 44
-			}
-			layout.ApplyStickyFadeMask(bodyEl, &fadeKey, bodySize.Get().Height, 0, 0, botFade)
+		botGrad := layout.EdgeFadeGradient(pal.Card, 0)
+		bodyEl.Children(func() {
+			childchat.BuildMarkdown(p.app, keyBase+"-md", body)
+			ui.Show(func() bool { return !expandedSig.Get() }, func() {
+				ui.Box().Key(keyBase+"-fade-bot").Style(
+					s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(44), s.ZIndex(10),
+				).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+					painter.FillGradient(r, botGrad, 0)
+				})
+			})
 		})
-		bodyEl.Children(func() { childchat.BuildMarkdown(p.app, keyBase+"-md", body) })
 		if long {
 			labelFn := func() string { return chooseStr(expandedSig.Get(), msg.CollapseText, msg.ExpandAll) }
 			toggle := ui.ButtonBase().Key(keyBase+"-toggle").Group().Style(s.AlignSelf(s.Start), s.Padding(theme.Space2, theme.Space4), s.Radius(pal.RSM), s.Cursor(s.CursorPointer)).Label(labelFn)

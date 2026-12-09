@@ -69,26 +69,27 @@ func (a *view) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) bool {
 	return true
 }
 
-type panelTabFadeMaskKey struct {
-	viewWQ int
-	leftQ  int
-	rightQ int
-}
-
-func quantizeTabFadePx(v float32) int {
-	if v <= 0.5 {
-		return 0
+// buildPanelTabEdgeFades 在不透明顶栏的横向滚动标签条左右两端绘制纯 GPU FillGradient 渐隐条（IgnoreInput(true)），
+// 零 Element.Mask（杜绝拖拽改宽与横向滚动触发 CPU ClipMask + Metal waitLast()）；
+// macOS 动态毛玻璃顶栏下跳过实色补丁保持零白块色差与干净硬件裁切。
+func (a *view) buildPanelTabEdgeFades(p theme.Palette, inCardHeader bool, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+	var vibrancy ui.Reader[bool]
+	if !inCardHeader {
+		if c := currentUIContext(); c != nil {
+			vibrancy = c.Vibrancy()
+		}
 	}
-	return (int(v+1.5) + 1) &^ 1
-}
-
-// bindPanelTabFadeMask 使用 GPU 真 Alpha 渐变遮罩对横向滚动溢出的标签条两端做柔和羽化，
-// 避免在毛玻璃或异色顶栏上叠加实色补丁造成刺眼纯白切块，并通过离散量化防抖保持 ClipMask 缓存命中。
-func (a *view) bindPanelTabFadeMask(target ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
-	maskMemo := ui.NewMemo(func() panelTabFadeMaskKey {
+	bg := p.Shell
+	if !inCardHeader {
+		bg = p.WindowBg
+	}
+	fadeMemo := ui.NewMemo(func() [2]float32 {
+		if !inCardHeader && vibrancy != nil && vibrancy.Get() {
+			return [2]float32{}
+		}
 		viewW, maxX, curX := wrapSize.Get().Width, scrollSt.MaxX(), scrollSt.X()
 		if viewW <= 1 || maxX <= 1 {
-			return panelTabFadeMaskKey{}
+			return [2]float32{}
 		}
 		var leftPx, rightPx float32
 		if curX > 0.5 {
@@ -97,24 +98,13 @@ func (a *view) bindPanelTabFadeMask(target ui.Element, scrollSt *ui.ScrollState,
 		if rem := maxX - curX; maxX > 2 && rem > 2 {
 			rightPx = min(panelTabFadeWidth, min(viewW/2, rem))
 		}
-		if leftPx <= 0.5 && rightPx <= 0.5 {
-			return panelTabFadeMaskKey{}
-		}
-		viewWQ := (int(viewW+2) / 4) * 4
-		if viewWQ < 4 {
-			viewWQ = 4
-		}
-		return panelTabFadeMaskKey{
-			viewWQ: viewWQ,
-			leftQ:  quantizeTabFadePx(leftPx),
-			rightQ: quantizeTabFadePx(rightPx),
-		}
+		return [2]float32{leftPx, rightPx}
 	})
-	apply := func(k panelTabFadeMaskKey) {
-		layout.ApplyHorizontalFadeMask(target, float32(k.viewWQ), float32(k.leftQ), float32(k.rightQ))
-	}
-	apply(ui.Untrack(maskMemo.Get))
-	ui.Watch(maskMemo.Get, func(next, _ panelTabFadeMaskKey) { apply(next) })
+	layout.HorizontalEdgeFade(
+		"panel-tabs-edge", bg,
+		func() float32 { return fadeMemo.Get()[0] },
+		func() float32 { return fadeMemo.Get()[1] },
+	)
 }
 
 // revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开左右缘渐隐羽化区避免切成半截残影。

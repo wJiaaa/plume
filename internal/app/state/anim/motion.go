@@ -2,6 +2,7 @@
 package anim
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -349,19 +350,25 @@ func ApplyUserBubbleArrive(tracker *UserBubbleArriveTracker, row ui.Element, msg
 	st := &userBubbleArriveState{sentAt: sentAt}
 	tracker.items[msgID] = st
 	startAt := ui.Current().Now()
-	y0, s0, _ := UserBubbleArriveTransform(0)
-	poseSig := ui.NewSignal(s.Transform{
-		Y: y0, Scale: s0, OriginX: s.Frac(1), OriginY: s.Frac(0.5),
-	})
+	// 对可能包含多图/附件圆角裁剪的消息行仅用整数像素纯 Y 弹簧微弹，避免 Scale 置 c.moved=true 触发 CPU ClipMask。
+	mkPose := func(y float32) s.Transform {
+		ry := float32(math.Round(float64(y)))
+		if ry == 0 {
+			return s.Transform{}
+		}
+		return s.Transform{Y: ry}
+	}
+	y0, _, _ := UserBubbleArriveTransform(0)
+	poseSig := ui.NewSignal(mkPose(y0))
 	row.Style(ui.LivePose(poseSig))
 	loop := ui.OnFrame(func(f ui.Frame) bool {
-		y, scale, done := UserBubbleArriveTransform(f.Now.Sub(startAt))
+		y, _, done := UserBubbleArriveTransform(f.Now.Sub(startAt))
 		if done {
 			st.done = true
 			poseSig.Set(s.Transform{})
 			return false
 		}
-		poseSig.Set(s.Transform{Y: y, Scale: scale, OriginX: s.Frac(1), OriginY: s.Frac(0.5)})
+		poseSig.Set(mkPose(y))
 		return true
 	})
 	ui.OnCleanup(func() {

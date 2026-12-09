@@ -1,7 +1,10 @@
-// sticky_stack.go 提供与业务解耦的两级透明吸顶纯几何推挤计算引擎与 GPU ClipMask 缓存防抖绑定器。
+// sticky_stack.go 提供与业务解耦的两级透明吸顶纯几何推挤计算引擎与纯 GPU 硬件 ClipInset 区隔控制器。
 package layout
 
 import (
+	"math"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,18 +31,8 @@ type StickyLayout struct {
 	TopClear     float32 // 底层 ScrollView 顶部完全透明挖空高度（严格覆盖当前可见吸顶总高，防透字叠印）
 	TopFade      float32 // 底层 ScrollView 紧接挖空之下的柔和 Alpha 羽化高度
 	BotFade      float32 // 底层 ScrollView 底缘柔和 Alpha 羽化高度
-	OuterTopFade float32 // 顶层外槽顶部渐进 Alpha 羽化高度（GroupPushY < 0 时消除顶边硬切刀口）
-	L2TopFade    float32 // 二级槽顶部渐进 Alpha 羽化高度（L2PushY < 0 时在 L1 下沿柔和消融，无硬切且不压 L1）
-}
-
-// StickyMaskKey 记录单梯度 GPU Alpha 遮罩的量化状态键，仅在键变更时重设 Element.Mask 以保持 ClipMask 缓存命中。
-type StickyMaskKey struct {
-	Applied   bool
-	HeightQ   int
-	TopClearQ int
-	TopFadeQ  int
-	BotFadeQ  int
-	BotClearQ int
+	OuterTopFade float32 // 顶层外槽顶部渐进羽化高度（GroupPushY < 0 时在实底模式下消除顶边硬切）
+	L2TopFade    float32 // 二级槽顶部渐进羽化高度（L2PushY < 0 时在实底模式下于 L1 下沿柔和消融）
 }
 
 const (
@@ -195,31 +188,6 @@ func RevealStickyCollapseTarget(topY, scrollY, anchorOff, headY float32) (float3
 	return target, true
 }
 
-// ApplyStickyFadeMask 按量化键防抖更新元素的 GPU 单梯度 Alpha 遮罩，稳态滚动零重设、100% 命中 ClipMask 缓存。
-func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx float32) {
-	ApplyStickyFadeMaskWithBottomCutout(el, key, viewH, topClearPx, topFadePx, botFadePx, 0)
-}
-
-// ApplyStickyFadeMaskWithBottomCutout 在 ApplyStickyFadeMask 基础上额外支持底部透明挖空段防抖。
-func ApplyStickyFadeMaskWithBottomCutout(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx, botClearPx float32) {
-	if !el.Valid() || key == nil {
-		return
-	}
-	next := StickyMaskKey{
-		Applied:   true,
-		HeightQ:   int(viewH + 0.5),
-		TopClearQ: int(topClearPx + 0.5),
-		TopFadeQ:  int(topFadePx + 0.5),
-		BotFadeQ:  int(botFadePx + 0.5),
-		BotClearQ: int(botClearPx + 0.5),
-	}
-	if next == *key {
-		return
-	}
-	*key = next
-	ApplyVerticalFadeMaskWithBottomCutout(el, viewH, topClearPx, topFadePx, botFadePx, botClearPx)
-}
-
 type stickyRegEntry struct {
 	id, parentID   string
 	headEl, wrapEl ui.Element
@@ -234,7 +202,7 @@ type StickyPair struct {
 	L1H, L2H   float32
 }
 
-// TwoLevelStickyController 封装通用的两级透明吸顶与 GPU Alpha 羽化控制器，零业务依赖，可供侧栏等长列表复用。
+// TwoLevelStickyController 封装通用的两级透明吸顶与硬件 ClipInset 区隔控制器，零业务依赖且零 Element.Mask，可供侧栏等长列表复用。
 type TwoLevelStickyController struct {
 	scroll                  *ui.ScrollState
 	revFn                   func() uint64
@@ -243,7 +211,8 @@ type TwoLevelStickyController struct {
 	Pair                    *ui.Signal[StickyPair]
 	GroupPushY, L2PushY     *ui.Signal[float32]
 	OuterTopFade, L2TopFade *ui.Signal[float32]
-	scrollMaskKey           StickyMaskKey
+	TopClear                *ui.Signal[float32]
+	TopFade, BotFade        *ui.Signal[float32]
 	l1Entries, l2Entries    []stickyRegEntry
 }
 
@@ -257,14 +226,22 @@ func NewTwoLevelStickyController(scroll *ui.ScrollState, revFn func() uint64) *T
 		L2PushY:      ui.NewSignal[float32](0),
 		OuterTopFade: ui.NewSignal[float32](0),
 		L2TopFade:    ui.NewSignal[float32](0),
+		TopClear:     ui.NewSignal[float32](0),
+		TopFade:      ui.NewSignal[float32](0),
+		BotFade:      ui.NewSignal[float32](0),
 	}
 }
 
-// AttachScroll 绑定目标 ScrollView 并监听滚动、尺寸与结构变更，实时同步两级吸顶与底部遮罩。
+// AttachScroll 绑定目标 ScrollView 并挂载纯 GPU 硬件整数 ClipInset（顶部让出吸顶槽占高，零 Element.Mask、零 CPU ClipMask）。
 func (st *TwoLevelStickyController) AttachScroll(sc ui.Element) {
 	st.scrollEl = sc
 	st.scrollSize = sc.Size()
-	st.scrollMaskKey = StickyMaskKey{}
+	sc.Style(s.ClipInset(func() s.Inset {
+		if tc := st.TopClear.Get(); tc > 0.5 {
+			return s.Inset{Top: float32(math.Ceil(float64(tc)))}
+		}
+		return s.Inset{}
+	}))
 	c := ui.Current()
 	ui.Watch(func() [4]float32 {
 		sy, maxY, rev := float32(0), float32(0), float32(0)
@@ -352,7 +329,15 @@ func (st *TwoLevelStickyController) Sync() {
 	if st.L2TopFade.Peek() != lay.L2TopFade {
 		st.L2TopFade.Set(lay.L2TopFade)
 	}
-	ApplyStickyFadeMask(st.scrollEl, &st.scrollMaskKey, scb.H, lay.TopClear, lay.TopFade, lay.BotFade)
+	if st.TopClear.Peek() != lay.TopClear {
+		st.TopClear.Set(lay.TopClear)
+	}
+	if st.TopFade.Peek() != lay.TopFade {
+		st.TopFade.Set(lay.TopFade)
+	}
+	if st.BotFade.Peek() != lay.BotFade {
+		st.BotFade.Set(lay.BotFade)
+	}
 }
 
 // RevealCollapsed 在用户直接点击顶层吸顶分组头折叠该分组时，把滚动视口锚回原标题原位，

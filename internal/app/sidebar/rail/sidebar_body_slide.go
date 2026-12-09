@@ -2,6 +2,7 @@
 package rail
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -234,14 +235,18 @@ func (a *view) buildSidebarBodySlide(p theme.Palette, m locales.Messages, req si
 				// 折返打断时退场层已位于退场侧，沿退场方向顺势再撤出 18px（在 0 点与常规路径连续，绝不倒车或粘滞）。
 				outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
 			}
-			outTx = st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut
+			outTx = float32(math.Round(float64(st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut)))
 			outAlpha = max(float32(0), st.leavingStartAlpha*(1-eOut))
 			showLeaving = outAlpha > 0.005
 		}
 		pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
 		eIn := anim.EasePlumeOut(pIn)
-		inTx := st.direction * sidebarSlideEnterDist * (1 - eIn)
+		// 整数像素对齐位移并在位移未归零前保持 fade < 1，避免后 26% 帧过早 dropGroup 退回分数平铺裁剪。
+		inTx := float32(math.Round(float64(st.direction * sidebarSlideEnterDist * (1 - eIn))))
 		inAlpha := min(float32(1), pIn*sidebarSlideEnterFadeRate)
+		if inTx != 0 && inAlpha > 0.996 {
+			inAlpha = 0.996
+		}
 		st.lastInTx = inTx
 		st.lastInAlpha = inAlpha
 
@@ -363,5 +368,5 @@ func (a *view) renderSidebarBodyTarget(p theme.Palette, m locales.Messages, req 
 		})
 		return
 	}
-	a.buildSidebarDefaultChatBody(p, m, req.keyPrefix, req.scroll, req.reduced)
+	a.buildSidebarDefaultChatBody(p, m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter, req.reduced)
 }

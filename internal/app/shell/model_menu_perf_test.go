@@ -3,9 +3,11 @@ package shell
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,16 +25,38 @@ import (
 	"plume/internal/core/providers/magpie"
 )
 
-// TestNoProductionMaskLinearGradient 防止生产 UI 重新引入会触发 CPU ClipMask 光栅化与 Metal 管线停顿的 MaskLinearGradient。
+// TestNoProductionMaskLinearGradient 防止生产 UI 引入会触发 MyGo CPU 软件 raster.(*clipMasker)
+// 逐像素光栅化与 Metal r.waitLast() 管线停顿的 Element.Mask / ui.Mask / MaskLinearGradient。
 func TestNoProductionMaskLinearGradient(t *testing.T) {
+	fset := token.NewFileSet()
 	checkFile := func(path string) {
-		data, err := os.ReadFile(path)
+		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
-			t.Fatalf("读取 %s 失败：%v", path, err)
+			t.Fatalf("解析 %s 失败：%v", path, err)
 		}
-		if bytes.Contains(data, []byte(".MaskLinearGradient(")) {
-			t.Errorf("%s 包含生产期 .MaskLinearGradient( 调用，请改用纯 GPU 渐变叠加条或字形着色器", path)
-		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if sel.Sel.Name == "MaskLinearGradient" || sel.Sel.Name == "Mask" {
+					pos := fset.Position(sel.Sel.Pos())
+					t.Errorf("%s:%d 包含生产期 .%s( 调用，会触发 MyGo CPU ClipMask 与 Metal waitLast() 停顿，请改用纯 GPU FillGradient 叠层或硬件 ClipInset", path, pos.Line, sel.Sel.Name)
+				}
+			case *ast.CompositeLit:
+				sel, ok := node.Type.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Mask" {
+					return true
+				}
+				if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "ui" {
+					pos := fset.Position(node.Pos())
+					t.Errorf("%s:%d 包含生产期 ui.Mask{ 字面量，会触发 MyGo CPU ClipMask 与 Metal waitLast() 停顿，请改用纯 GPU 渐变叠加条或硬件裁剪", path, pos.Line)
+				}
+			}
+			return true
+		})
 	}
 
 	repoRoot := filepath.Join("..", "..", "..")

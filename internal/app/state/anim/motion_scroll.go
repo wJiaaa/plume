@@ -103,16 +103,10 @@ func PlumeEdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
 	return layout.EdgeFadeGradient(base, angle)
 }
 
-// ApplyVerticalFadeMask 透传 layout.ApplyVerticalFadeMask 为滚动视口挂载 GPU Alpha 挖空与边缘虚化遮罩。
-func ApplyVerticalFadeMask(el ui.Element, viewH, topClearPx, topFadePx, botFadePx float32) {
-	layout.ApplyVerticalFadeMask(el, viewH, topClearPx, topFadePx, botFadePx)
-}
-
-// StickyBand、StickyLayout、StickyMaskKey、StickyPair 与 TwoLevelStickyController 透传 L2 两级透明吸顶与羽化原语。
+// StickyBand、StickyLayout、StickyPair 与 TwoLevelStickyController 透传 L2 两级透明吸顶与硬件裁剪原语。
 type (
 	StickyBand               = layout.StickyBand
 	StickyLayout             = layout.StickyLayout
-	StickyMaskKey            = layout.StickyMaskKey
 	StickyPair               = layout.StickyPair
 	TwoLevelStickyController = layout.TwoLevelStickyController
 )
@@ -122,19 +116,9 @@ func NewTwoLevelStickyController(scroll *ui.ScrollState, revFn func() uint64) *T
 	return layout.NewTwoLevelStickyController(scroll, revFn)
 }
 
-// ComputeTwoLevelSticky 透传 layout.ComputeTwoLevelSticky 计算两级透明吸顶布局与遮罩参数。
+// ComputeTwoLevelSticky 透传 layout.ComputeTwoLevelSticky 计算两级透明吸顶布局与裁剪参数。
 func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) StickyLayout {
 	return layout.ComputeTwoLevelSticky(topY, scrollY, maxY, l1s, l2s)
-}
-
-// ApplyStickyFadeMask 透传 layout.ApplyStickyFadeMask 按量化键防抖更新 GPU Alpha 遮罩。
-func ApplyStickyFadeMask(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx float32) {
-	layout.ApplyStickyFadeMask(el, key, viewH, topClearPx, topFadePx, botFadePx)
-}
-
-// ApplyStickyFadeMaskWithBottomCutout 透传 layout.ApplyStickyFadeMaskWithBottomCutout 支持底部悬浮输入区挖空。
-func ApplyStickyFadeMaskWithBottomCutout(el ui.Element, key *StickyMaskKey, viewH, topClearPx, topFadePx, botFadePx, botClearPx float32) {
-	layout.ApplyStickyFadeMaskWithBottomCutout(el, key, viewH, topClearPx, topFadePx, botFadePx, botClearPx)
 }
 
 // PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
