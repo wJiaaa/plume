@@ -164,11 +164,6 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 		return approvalBannerKey{}
 	}
 	pa := current[0]
-	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
-		if v := a.ViewForPane(cp); v != nil && len(v.Messages) > 0 {
-			return approvalBannerKey{}
-		}
-	}
 	return approvalBannerKey{2, pa.Req.ID, approvalSourceLabel(a.App, sid, pa.Req.SessionID), pa.Kind, checkPlugin && a.hasPluginRequestCardMatch(cp, pa)}
 }
 
@@ -369,14 +364,14 @@ func styleComposerFloatCard(card ui.Element, label func() string) {
 	pal := theme.Reader()
 	card.Style(s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 		d := cur.DarkMix
-		return s.Of(s.Radius(cur.RDialog), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Shadow(
+		return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Shadow(
 			s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, d))},
 			s.BoxShadow{Y: 8, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, theme.Lerp(0.09, 0.40, d))}))
 	})).Role(ui.RoleDialog).Label(label)
 	theme.RepaintOn(card, pal)
 	card.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cur := pal.Peek()
-		kit.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RDialog)
+		kit.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RCard)
 	})
 }
 

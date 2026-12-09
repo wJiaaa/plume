@@ -55,9 +55,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		}
 	}
 	ui.OnCleanup(stopHoldTimer)
+	a.AgentRuntime.Workflow.EnsureInit()
+	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(sid)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
 		a.watchDomains(kit.DomainChat, kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
-		_ = vpTick.Get()
+		_, _ = vpTick.Get(), planSig.Get()
 		return a.computeTranscriptSnap(view, cp, vp, scrollSt, sid, sessionKey, isChild, c.Now(), slackMeasured)
 	}, nil)
 	watchStreamBootstrap(a, view, bumpWindow)
@@ -329,20 +331,14 @@ func (a *view) renderTranscriptRow(view *state.SessionView, cp *pane.ChatPane, v
 		}
 	case state.ItemDelivery:
 		cards.BuildDeliveryCard(a.App, a.host.Cards, view, it.Key, it.TurnMessages)
-	case state.ItemPlanApproval:
-		if sn := ui.Untrack(readSnap); sn.pendingPlan != nil {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 12, 0)).Children(func() {
-				chattools.BuildPlanApprovalCardFor(a.App, a.host.Tools, cp, sn.pendingPlan, sn.pendingPlanExtra)
-			})
-		}
 	case state.ItemTodoCard:
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 0, 6, 0)).Children(func() { cards.BuildTranscriptTodoCard(a.App, a.host.Cards, view) })
+		ui.Column().Key(paneScopedKey(cp, "unified-plan-wrap-"+view.UiKey())).Style(s.Width(s.Fill), s.Padding(10, 0, 6, 0)).Children(func() { cards.BuildTranscriptTodoCard(a.App, a.host.Cards, view) })
 	case state.ItemConversationCard:
 		a.buildConversationCardsFor(view, cp, ui.Untrack(readBubbleW))
 	case state.ItemTail:
 		buildTail()
 	case state.ItemAgentStatus:
-		a.buildTranscriptAgentStatusFor(view, cp)
+		a.buildTranscriptAgentStatusFor(view, cp, it, readSnap)
 	}
 	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
 		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)

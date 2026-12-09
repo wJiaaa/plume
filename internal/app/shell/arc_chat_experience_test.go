@@ -103,6 +103,8 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	asst.Seq = 2
 	v.Messages = []*state.ChatMessage{v.Messages[0], step1, asst}
 	v.TranscriptCacheValid = false
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.TodoOpen[v.UiKey()] = true
 	h.notifyAll()
 	h.settle()
 
@@ -434,6 +436,8 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		{ID: "q-3", Text: "测试123", Preview: "测试123"},
 	}
 	v.TranscriptCacheValid = false
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.TodoOpen[v.UiKey()] = true
 	h.notifyAll()
 	h.settle()
 

@@ -120,6 +120,7 @@ func (a *app) wireChatHosts() {
 			return deskmedia.MediaInlineThumbBitmapState(s, p, d, mt, maxSide)
 		},
 		OpenFilePreview: openFilePreview,
+		OpenPlanPanel:   a.ensureUnifiedPlanPanel,
 		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 			panelpreview.OpenReviewPanel(s, &a.panels.preview, sid, cwd, turnKey, title, singleFile, sum)
 		},
@@ -128,9 +129,10 @@ func (a *app) wireChatHosts() {
 		RequestDeliveryUndo: func(sid, cwd, turnKey, singlePath string, changeIDs []string) {
 			turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
 		},
-		RetryTurnFromTodo: func() { a.Overlays.RetryConfirm = true; a.Signals.Notify(kit.DomainOverlays) },
-		StopCurrent:       a.turns.StopCurrent,
-		StopSession:       a.turns.StopSession,
+		ResolvePlanApproval: func(id string, reply statewf.PlanReply) { turnhost.ResolvePlanApproval(s, id, reply) },
+		RetryTurnFromTodo:   func() { a.Overlays.RetryConfirm = true; a.Signals.Notify(kit.DomainOverlays) },
+		StopCurrent:         a.turns.StopCurrent,
+		StopSession:         a.turns.StopSession,
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown,

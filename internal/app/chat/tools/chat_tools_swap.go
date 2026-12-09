@@ -288,15 +288,15 @@ func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive
 	visibleIDs := a.Composer.Panes.VisibleSessionIDs()
 	for _, pa := range a.Overlays.Approvals {
 		reqSID := pa.Req.SessionID
-		switch {
-		case reqSID == "" && !isPopout && (!a.Composer.Panes.IsSplit() || isActive):
-			current = append(current, pa)
-		case reqSID != "" && reqSID == sid:
-			current = append(current, pa)
-		case !isChild && isUnclaimedDirectChildApproval(a, sid, reqSID):
-			current = append(current, pa)
-		case !isChild && !isPopout && other == nil && reqSID != "" && reqSID != sid &&
-			!approvalClaimed(a, reqSID) && !slices.Contains(visibleIDs, reqSID) && !slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):
+		belongsHere := (reqSID == "" && !isPopout && (!a.Composer.Panes.IsSplit() || isActive)) ||
+			(reqSID != "" && reqSID == sid) ||
+			(!isChild && isUnclaimedDirectChildApproval(a, sid, reqSID))
+		if belongsHere {
+			if pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil {
+				current = append(current, pa)
+			}
+		} else if !isChild && !isPopout && other == nil && reqSID != "" && reqSID != sid &&
+			!approvalClaimed(a, reqSID) && !slices.Contains(visibleIDs, reqSID) && !slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)) {
 			other = pa
 		}
 	}

@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -376,5 +377,23 @@ func BuildAnsweredBy(_ locales.Messages, byLabel string) {
 	).Children(func() {
 		ui.Icon(icons.CornerDownLeft).Style(s.Width(11), s.Height(11), s.TextColor(palFaint(pal)), s.Shrink(0))
 		ui.Text(textFn).Style(s.FontSize(11.5), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+	})
+}
+
+// CollectTranscriptRoundRefs 按与对话流切轮一致的规则提取每个回合的工具调用集合与起止时间窗。
+func CollectTranscriptRoundRefs(messages []*state.ChatMessage) []stateplugins.TranscriptRoundRef {
+	return stateplugins.BuildTranscriptRoundRefs(len(messages), func(i int) (bool, int64, []string) {
+		m := messages[i]
+		if m == nil {
+			return false, 0, nil
+		}
+		reg, startMs := m.Mine && !m.Steered && m.Delivery == nil && !IsBackgroundCommandDelivery(m) && !IsSpawnedReportDelivery(m), todoMsgStartMs(m)
+		var ids []string
+		for _, tc := range m.ToolCalls {
+			if tc != nil && strings.TrimSpace(tc.Id) != "" {
+				ids = append(ids, strings.TrimSpace(tc.Id))
+			}
+		}
+		return reg, startMs, ids
 	})
 }

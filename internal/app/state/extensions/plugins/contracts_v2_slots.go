@@ -299,3 +299,90 @@ type RoundTranscriptStatusContributor interface {
 	TranscriptStatusContributor
 	TranscriptStatusGroups(sessionID string, isChild bool, rounds []TranscriptRoundRef) []TranscriptStatusGroup
 }
+
+// BuildTranscriptRoundRefs 按统一对话切轮规则构造每轮的工具调用列表与起止时间窗。
+func BuildTranscriptRoundRefs(n int, msgAt func(i int) (regularUser bool, startMs int64, callIDs []string)) []TranscriptRoundRef {
+	if n <= 0 || msgAt == nil {
+		return nil
+	}
+	regular := make([]bool, n)
+	starts := make([]int64, n)
+	calls := make([][]string, n)
+	for i := 0; i < n; i++ {
+		regular[i], starts[i], calls[i] = msgAt(i)
+	}
+	var refs []TranscriptRoundRef
+	for start, roundIdx := 0, 0; start < n; roundIdx++ {
+		end := start + 1
+		for end < n && !regular[end] {
+			end++
+		}
+		ref := TranscriptRoundRef{RoundIdx: roundIdx}
+		for k := start; k < end; k++ {
+			if ref.StartMs == 0 && starts[k] > 0 {
+				ref.StartMs = starts[k]
+			}
+			ref.ToolCallIDs = append(ref.ToolCallIDs, calls[k]...)
+		}
+		refs, start = append(refs, ref), end
+	}
+	for i := 0; i+1 < len(refs); i++ {
+		if refs[i+1].StartMs > 0 {
+			refs[i].EndMs = refs[i+1].StartMs
+		}
+	}
+	return refs
+}
+
+// SpliceTranscriptStatusRows 泛型将按回合归属的状态胶囊行插入对话列表对应回合紧下方，返回 rowKey -> TaskIDs 映射。
+func SpliceTranscriptStatusRows[T any](
+	items []T,
+	sessionKey string,
+	startRound, endRound int,
+	hasLater bool,
+	groups []TranscriptStatusGroup,
+	roundOf func(T) int,
+	isSlack func(T) bool,
+	makeRow func(rowKey, groupKey string, roundIdx int) T,
+) ([]T, map[string][]string) {
+	if len(groups) == 0 {
+		return items, nil
+	}
+	taskMap, out := make(map[string][]string, len(groups)), items
+	for _, g := range groups {
+		if g.RoundIdx < 0 {
+			if hasLater {
+				continue
+			}
+			rowKey := "agent-status-" + sessionKey
+			if g.GroupKey != "" {
+				rowKey += "-" + g.GroupKey
+			}
+			taskMap[rowKey] = g.TaskIDs
+			out = append(out, makeRow(rowKey, g.GroupKey, -1))
+			continue
+		}
+		if g.RoundIdx < startRound || g.RoundIdx >= endRound {
+			continue
+		}
+		rowKey, lastIdx := "agent-status-"+sessionKey+"-"+g.GroupKey, -1
+		taskMap[rowKey] = g.TaskIDs
+		for i := range out {
+			if roundOf(out[i]) == g.RoundIdx {
+				lastIdx = i
+			}
+		}
+		if lastIdx < 0 {
+			continue
+		}
+		insertAt := lastIdx + 1
+		if g.RoundIdx == endRound-1 && !hasLater {
+			for insertAt < len(out) && roundOf(out[insertAt]) < 0 && !isSlack(out[insertAt]) {
+				insertAt++
+			}
+		}
+		row := makeRow(rowKey, g.GroupKey, g.RoundIdx)
+		out = append(append(append(make([]T, 0, len(out)+1), out[:insertAt]...), row), out[insertAt:]...)
+	}
+	return out, taskMap
+}

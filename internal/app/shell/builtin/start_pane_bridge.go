@@ -123,11 +123,38 @@ func OpenPullRequest(a *state.App, prKey string) {
 	}
 }
 
-// OpenSubagentTask 从开始页直达子 Agent 面板并定位选中指定子任务。
+// OpenSubagentTask 从开始页或计划节点执行档案直达子 Agent 面板并定位选中指定子任务；
+// 兼容传入 TaskRecord.ID、子会话 SessionID、工具调用 ToolCallID 或角色名自动反查精确 TaskID。
 func OpenSubagentTask(a *state.App, sessionID, taskID string) {
-	if sap, ok := enabledPlugin[*collabsubagents.Plugin](a, "plume.subagents"); ok {
-		sap.OpenPanelForTask(sessionID, taskID)
+	sap, ok := enabledPlugin[*collabsubagents.Plugin](a, "plume.subagents")
+	if !ok {
+		return
 	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && a != nil {
+		sid = strings.TrimSpace(a.ActiveSessionID())
+	}
+	resolved := strings.TrimSpace(taskID)
+	if resolved != "" && sap.Registry() != nil && sap.Registry().Store() != nil {
+		var roleMatch string
+		for _, t := range sap.Registry().Store().ListTasks(sid) {
+			if t.ID == resolved {
+				roleMatch = t.ID
+				break
+			}
+			if t.SessionID == resolved || t.ToolCallID == resolved {
+				roleMatch = t.ID
+				break
+			}
+			if strings.EqualFold(t.Agent, resolved) {
+				roleMatch = t.ID
+			}
+		}
+		if roleMatch != "" {
+			resolved = roleMatch
+		}
+	}
+	sap.OpenPanelForTask(sid, resolved)
 }
 
 // OpenSideChatSession 从开始页激活或恢复打开绑定到指定侧边子会话 ID 的侧边聊天标签。

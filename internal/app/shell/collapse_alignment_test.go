@@ -51,11 +51,24 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
+	const todoHeadLabel = "计划 · 2 步 1/2"
+	// #018：非 Draft 态待办/计划卡默认收起，仅展示紧凑摘要顶栏，不直接铺开步骤列表。
+	if h.tester.HasText("完成设计文档") {
+		t.Fatalf("非 Draft 态待办卡默认应处于收起态，画面=%q", h.tester.Texts())
+	}
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, todoHeadLabel); !ok {
+		t.Fatalf("收起态应展示紧凑顶栏按钮 %q，画面=%q", todoHeadLabel, h.tester.Texts())
+	}
+	// 点击展开后显示状态摘要与列表条目。
+	if err := h.tester.Click(todoHeadLabel); err != nil {
+		t.Fatalf("点击待办卡标题展开失败: %v", err)
+	}
+	h.tester.Advance(320 * time.Millisecond)
+	h.tester.Frame()
 	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("停在第 2 步") {
-		t.Fatalf("待办卡默认应展开并显示状态摘要与列表条目，画面=%q", h.tester.Texts())
+		t.Fatalf("展开待办卡后应显示状态摘要与列表条目，画面=%q", h.tester.Texts())
 	}
 
-	const todoHeadLabel = "计划 · 2 步 1/2"
 	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载。
 	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("点击待办卡标题收起失败: %v", err)

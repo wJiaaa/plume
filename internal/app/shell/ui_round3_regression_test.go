@@ -72,6 +72,8 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 	if running {
 		sv.Cancel = func() {}
 	}
+	h.app.AgentRuntime.Workflow.EnsureInit()
+	h.app.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
 	h.app.Sessions = []session.Summary{{ID: sid, Title: "第三轮回归会话", CWD: "/tmp"}}
 	h.app.Views[sid] = sv
 	h.app.CurrentID = sid
@@ -89,7 +91,7 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 func countVisibleTextsContaining(tester *ui.Tester, needle string) []ui.Rect {
 	var out []ui.Rect
 	for _, acc := range tester.AccessAll() {
-		if strings.Contains(acc.Name, needle) && acc.Bounds.W > 0 && acc.Bounds.H > 0 {
+		if acc.Role == ui.RoleText && strings.Contains(acc.Name, needle) && acc.Bounds.W > 0 && acc.Bounds.H > 0 {
 			out = append(out, acc.Bounds)
 		}
 	}

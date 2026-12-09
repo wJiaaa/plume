@@ -499,7 +499,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	advanceFrames(tt, 4, 16*time.Millisecond)
 
-	// 1. 回退挂载点弹出计划审批卡，验证多帧入场 + 稳态 +1 响应式更新 + 多帧退场。
+	// 1. 按 #006 规范：计划模式草案（RequestKindPlan）绝不得作为浮动卡片压盖在输入框上方！
 	a.Overlays.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindPlan,
 		Req:  agent.ApprovalRequest{ID: "plan-float-1", SessionID: sv.Id, Title: "重构方案计划"},
@@ -510,37 +510,53 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
-	tt.Frame()
-	if !tt.Animating() {
-		t.Fatalf("!FloatingApprovalHost 回退挂载点弹出计划卡应触发入场过渡")
-	}
-	advanceFrames(tt, 14, 24*time.Millisecond)
-	if !tt.HasText("重构方案计划") {
-		t.Fatalf("计划审批卡应正常渲染，texts=%q", tt.Texts())
+	advanceFrames(tt, 6, 16*time.Millisecond)
+	if tt.HasText("重构方案计划") {
+		t.Fatalf("#006 计划草案严禁浮于输入框上方，texts=%q", tt.Texts())
 	}
 
-	// 追加排队项：角标响应显示 +1，且不触发重建动画。
+	// 2. 回退挂载点弹出 ask_user 提问卡，验证多帧入场 + 稳态排队角标更新 + 多帧退场。
+	a.Overlays.Approvals = []*state.PendingApproval{{
+		Kind: statewf.RequestKindQuestion,
+		Req:  agent.ApprovalRequest{ID: "ask-float-1", SessionID: sv.Id, Title: "重构方案选型"},
+		AskPayload: &statewf.AskUserPayload{
+			Question: "请选择部署方案",
+			Options:  []statewf.AskUserOption{{Label: "单机部署"}, {Label: "集群部署"}},
+		},
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	}}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	tt.Frame()
+	if !tt.Animating() {
+		t.Fatalf("!FloatingApprovalHost 回退挂载点弹出问答卡应触发入场过渡")
+	}
+	advanceFrames(tt, 14, 24*time.Millisecond)
+	if !tt.HasText("请选择部署方案") {
+		t.Fatalf("回退挂载点问答卡应正常渲染，texts=%q", tt.Texts())
+	}
+
+	// 追加排队项：角标响应显示 1/2，且不触发重建动画。
 	a.Overlays.Approvals = append(a.Overlays.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
 	tt.Frame()
-	if !tt.HasText("+1") {
-		t.Fatalf("计划审批卡应响应式显示 +1 排队角标，texts=%q", tt.Texts())
+	if !tt.HasText("1/2") {
+		t.Fatalf("问答卡应响应式显示 1/2 排队角标，texts=%q", tt.Texts())
 	}
 
-	// 清空审批：验证计划卡播放多帧退场动画。
+	// 清空审批：验证问答卡播放多帧退场动画。
 	a.Overlays.Approvals = nil
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
 	if !tt.Animating() {
-		t.Fatalf("关闭计划审批卡 45ms 时应仍在播放退场动画")
+		t.Fatalf("关闭问答卡 45ms 时应仍在播放退场动画")
 	}
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	if tt.HasText("重构方案计划") {
-		t.Fatalf("计划审批卡退场完毕后应彻底卸载")
+		t.Fatalf("问答卡退场完毕后应彻底卸载")
 	}
 
 	// 2. 深色模式下弹出审批卡并折叠，核验折叠途中底边像素贴近 p.Float 而非掉暗到 p.Shell。

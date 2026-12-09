@@ -218,6 +218,7 @@ func (a *app) wirePanelHosts() {
 		ReplyMarkdownTheme:                 replyMdTheme,
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 	}
+	a.wirePlanPanelCallbacks(&a.panels.plan, openPreview)
 	a.panels.terminal = panelterminal.Host{
 		ClosePanelWindow:                   closePanelWin,
 		FocusPreviewPanel:                  func() { panelpreview.FocusPreviewPanel(s, &a.panels.preview) },

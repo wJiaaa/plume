@@ -336,12 +336,11 @@ type (
 	transcriptSnap struct {
 		items, listItems                  []state.TranscriptItem
 		groups                            map[string]liveToolGroup
+		statusGroups                      map[string][]string
 		tail                              liveTailState
 		startRound, endRound, totalRounds int
 		roundWeights                      []int
 		hasLater, holding                 bool
-		pendingPlan                       *state.PendingApproval
-		pendingPlanExtra                  int
 		slack                             float32
 	}
 )
@@ -349,19 +348,18 @@ type (
 func (a *view) computeTranscriptSnap(view *state.SessionView, cp *pane.ChatPane, vp *state.TranscriptViewport, scrollSt *ui.ScrollState, sid, sessionKey string, isChild bool, now time.Time, slackMeasured float32) transcriptSnap {
 	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.App, view, vp, view.Cancel != nil, a.Prefs.ShowThinking, isChild)
 	hasLater := endRound < totalRounds
-	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, sid)
+	var statusGroups map[string][]string
 	if !hasLater {
-		if pendingPlan != nil {
-			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemPlanApproval, Key: "plan-approval-" + pendingPlan.Req.ID, RoundIdx: -1})
-		}
-		if !isChild && a.Prefs.TodoInTranscript() && cards.HasOpenSessionTodos(a.App, view) {
-			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "todo-transcript-" + sessionKey, RoundIdx: -1})
+		if !isChild && cards.ShouldEmbedPlanInTranscript(a.App, view, sid) {
+			items = spliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
 		}
 		if (!isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid)) || (isChild && cp.Child.RenderTurnFooter != nil) {
 			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
 		}
-		if !isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasTranscriptStatus(sid, false) {
-			items = append(items, state.TranscriptItem{Kind: state.ItemAgentStatus, Key: "agent-status-" + sessionKey, TopGap: 8, Turn: -1, RoundIdx: -1})
+	}
+	if !isChild && a.RT != nil && a.RT.Plugins != nil {
+		if grps := a.RT.Plugins.TranscriptStatusGroups(sid, false, cards.CollectTranscriptRoundRefs(view.Messages)); len(grps) > 0 {
+			items, statusGroups = cards.SpliceAgentStatusGroups(items, sessionKey, startRound, endRound, hasLater, grps)
 		}
 	}
 	holding := now.Before(vp.HoldUntil)
@@ -391,5 +389,5 @@ func (a *view) computeTranscriptSnap(view *state.SessionView, cp *pane.ChatPane,
 		row.ShowActions, row.IsTurnTail, row.IsLastRound, row.UserSeq, row.TurnStats = false, false, false, 0, nil
 		listItems[i] = row
 	}
-	return transcriptSnap{items, listItems, groups, tail, startRound, endRound, totalRounds, roundWeights, hasLater, holding, pendingPlan, pendingPlanExtra, vp.Slack}
+	return transcriptSnap{items, listItems, groups, statusGroups, tail, startRound, endRound, totalRounds, roundWeights, hasLater, holding, vp.Slack}
 }

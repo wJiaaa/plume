@@ -107,7 +107,7 @@ func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, eff
 		if sdir := strings.TrimSpace(req.Prompt.ScratchDir); sdir != "" {
 			plansDir = sdir + "/plans"
 		}
-		if planText := strings.TrimSpace(workflow.PlanSectionPrompt(plansDir)); planText != "" {
+		if planText := strings.TrimSpace(prompt.PlanModePrompt(plansDir)); planText != "" {
 			parts = append(parts, planText)
 		}
 	}

@@ -55,12 +55,7 @@ func (p *Plugin) sampleToolCard(req stateplugins.ToolCardReq) (toolCardSnap, dom
 	}
 	st := domain.TaskState(meta.State)
 	if st == "" {
-		st = domain.TaskDone
-		if req.IsError {
-			st = domain.TaskFailed
-		} else if req.Pending || !req.Done {
-			st = domain.TaskRunning
-		}
+		st = domain.TaskState(chooseStr(req.IsError, string(domain.TaskFailed), chooseStr(req.Pending || !req.Done, string(domain.TaskRunning), string(domain.TaskDone))))
 	}
 	return toolCardSnap{
 		mode: 2, taskID: meta.TaskID, sessID: meta.SessionID,
@@ -229,17 +224,39 @@ func (p *Plugin) BuildDeliveryRow(m locales.Messages, req stateplugins.DeliveryR
 	})
 }
 
-// HasTranscriptStatus 报告顶层会话是否需要在对话流尾部挂载独立稳定的子智能体状态行，并无副作用记录首次观测基线。
-func (p *Plugin) HasTranscriptStatus(sessionID string, isChild bool) bool {
+func (p *Plugin) transcriptTasks(sessionID string, isChild bool) []domain.TaskRecord {
 	if !p.enabled.Load() || isChild || strings.TrimSpace(sessionID) == "" {
-		return false
+		return nil
 	}
 	tasks := p.Registry().Store().ListTasks(sessionID)
 	p.observeSessionBaseline(sessionID, tasks)
-	return len(tasks) > 0
+	return tasks
 }
 
-// BuildTranscriptStatus 在主会话对话流上下文尾部（ItemAgentStatus 独立稳定行）渲染原地单容器 Agent status 状态胶囊。
+// HasTranscriptStatus 报告顶层会话是否需要在对话流中挂载子智能体状态行，并无副作用记录首次观测基线。
+func (p *Plugin) HasTranscriptStatus(sessionID string, isChild bool) bool {
+	return len(p.transcriptTasks(sessionID, isChild)) > 0
+}
+
+// TranscriptStatusGroups 按对话回合精确分组子智能体状态胶囊，确保历史回合留在原回合下方且按回合独立计时。
+func (p *Plugin) TranscriptStatusGroups(sessionID string, isChild bool, rounds []stateplugins.TranscriptRoundRef) []stateplugins.TranscriptStatusGroup {
+	tasks := p.transcriptTasks(sessionID, isChild)
+	if len(tasks) == 0 {
+		return nil
+	}
+	wins := make([]nativeview.RoundWindow, len(rounds))
+	for i, r := range rounds {
+		wins[i] = nativeview.RoundWindow{RoundIdx: r.RoundIdx, ToolCallIDs: r.ToolCallIDs, StartMs: r.StartMs, EndMs: r.EndMs}
+	}
+	grouped := nativeview.GroupTasksByRound(tasks, wins)
+	out := make([]stateplugins.TranscriptStatusGroup, len(grouped))
+	for i, g := range grouped {
+		out[i] = stateplugins.TranscriptStatusGroup{RoundIdx: g.RoundIdx, GroupKey: g.GroupKey, TaskIDs: g.TaskIDs}
+	}
+	return out
+}
+
+// BuildTranscriptStatus 在主会话对话流对应回合（ItemAgentStatus 独立稳定行）渲染原地单容器 Agent status 状态胶囊。
 func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.TranscriptStatusReq) {
 	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
@@ -247,18 +264,20 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 	c := currentUIContext()
 	readM, readMsg, revSig := readLocalesForUI(c, m), readBundleForUI(c, m), p.mountUISignal()
 	initM, initMsg := ui.Untrack(readM), ui.Untrack(readMsg)
-	islandKey := "subagents-status-island-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
-	openSig := p.ui.islandOpenSigFor(islandKey)
-	listAll := func() []domain.TaskRecord {
+	islandKey := "subagents-status-island-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID + chooseStr(req.GroupKey != "", "-"+req.GroupKey, "")
+	openSig, listAll := p.ui.islandOpenSigFor(islandKey), func() []domain.TaskRecord {
 		if !p.enabled.Load() {
 			return nil
 		}
-		return orderRosterTasks(p.Registry().Store().ListTasks(req.SessionID))
+		allowed := req.TaskIDs
+		if req.ReadTaskIDs != nil {
+			allowed = req.ReadTaskIDs()
+		}
+		return orderRosterTasks(nativeview.FilterTasksByIDs(p.Registry().Store().ListTasks(req.SessionID), allowed))
 	}
 	syncMeta := func() {
 		all := listAll()
-		active := slices.DeleteFunc(slices.Clone(all), func(t domain.TaskRecord) bool { return !t.State.IsActive() })
-		p.maybeAutoOpenPanel(req.SessionID, active)
+		p.maybeAutoOpenPanel(req.SessionID, slices.DeleteFunc(slices.Clone(all), func(t domain.TaskRecord) bool { return !t.State.IsActive() }))
 		if len(all) == 0 && (p.ui.islandOpen[islandKey] || openSig.Peek()) {
 			p.ui.setIslandOpen(islandKey, false)
 		}
@@ -270,8 +289,7 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 		_ = revSig.Get()
 		return slices.ContainsFunc(listAll(), func(t domain.TaskRecord) bool { return t.State == domain.TaskRunning })
 	})
-	tickSig := mountDynamicSecondTicker(hasRunningMemo.Get)
-	onAction := func(aid string) { p.handleStatusIslandAction(req.SessionID, islandKey, aid, listAll()) }
+	tickSig, onAction := mountDynamicSecondTicker(hasRunningMemo.Get), func(aid string) { p.handleStatusIslandAction(req.SessionID, islandKey, aid, listAll()) }
 	ui.Show(hasTasksMemo, func() {
 		agentstatus.StatusIsland(agentstatus.Options{
 			Key: islandKey, Open: openSig, ScrollState: p.ui.islandScrollFor(islandKey),
@@ -310,15 +328,10 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 	}
 	var running, queued, done, failed, stopped, waitingCnt int
 	var leadRun, leadWait, leadFail domain.TaskRecord
-	var minStartMs, maxEndMs int64
 	items := make([]agentstatus.AgentItem, 0, len(tasks))
 	for _, t := range tasks {
 		waiting, metrics, act := t.State.IsActive() && p.hasPendingApproval(t.SessionID), p.taskMetrics(t, now), p.liveTaskActivity(t, msg)
-		desc, startMs := cmp.Or(strings.TrimSpace(t.Description), msg.DefaultTaskTitle), cmp.Or(t.StartedAt, t.CreatedAt)
-		if startMs > 0 && (minStartMs == 0 || startMs < minStartMs) {
-			minStartMs = startMs
-		}
-		maxEndMs = max(maxEndMs, t.FinishedAt)
+		desc := cmp.Or(strings.TrimSpace(t.Description), msg.DefaultTaskTitle)
 		switch t.State {
 		case domain.TaskRunning:
 			if running == 0 {
@@ -362,28 +375,14 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 		st, av := taskIslandState(t.State, waiting), p.taskAvatar(req.SessionID, t.ID, t.Agent, avatars)
 		items = append(items, agentstatus.AgentItem{
 			ID: t.ID, Title: desc, Role: t.Agent, Variant: string(display.MascotVariantForAvatar(av)), Avatar: av,
-			MascotState: p.mascotStateForTask(t, waiting, act), State: st,
-			Activity: rowAct, ActivityKind: agentstatus.InferActivityKind(st, act), StatusBadge: badge,
-			Elapsed: elapsed, CallsText: callsText, CanStop: t.State.IsActive() && !t.IsProviderNative(),
+			MascotState: p.mascotStateForTask(t, waiting, act), State: st, Activity: rowAct, ActivityKind: agentstatus.InferActivityKind(st, act),
+			StatusBadge: badge, Elapsed: elapsed, CallsText: callsText, CanStop: t.State.IsActive() && !t.IsProviderNative(),
 			Stopping: p.ui.stoppingTasks[t.ID], Selected: selectedID != "" && selectedID == t.ID, NeedsInput: waiting,
 		})
 	}
 
 	aggState, headline, activity := p.summarizeIslandHeadline(m, msg, tasks, running, queued, done, failed, stopped, waitingCnt, leadRun, leadWait, leadFail)
-	aggElapsed, total := "", len(tasks)
-	if minStartMs > 0 && (running > 0 || maxEndMs >= minStartMs) {
-		end := now
-		if running == 0 {
-			end = time.UnixMilli(maxEndMs)
-		}
-		aggElapsed = domain.FormatElapsed(end.Sub(time.UnixMilli(minStartMs)))
-	}
-	prog := float32(done+stopped) / float32(total)
-	if running > 0 && prog < 0.94 {
-		prog = min(float32(0.94), prog+0.35*float32(running)/float32(total))
-	} else if running == 0 && queued == 0 && failed == 0 && done > 0 {
-		prog = 1
-	}
+	aggElapsed, prog := nativeview.ComputeGroupStats(tasks, running, queued, done, failed, stopped, now)
 	var quickAct *agentstatus.QuickAction
 	footerText, footerAct := m.AgentStatusFooterHint(), &agentstatus.QuickAction{ID: "open", Label: m.AgentStatusActionOpenPanel(), Icon: icons.SquareArrowOutUpRight, Tone: agentstatus.QuickToneNeutral}
 	if waitingCnt > 0 {
@@ -392,7 +391,7 @@ func (p *Plugin) buildStatusIslandSnapshot(m locales.Messages, msg msgBundle, re
 	}
 	return agentstatus.Snapshot{
 		State: aggState, Headline: headline, Activity: activity, Elapsed: aggElapsed, Progress: prog,
-		HeaderSummary: buildIslandHeaderSummary(m, total, running, queued, done, failed),
+		HeaderSummary: buildIslandHeaderSummary(m, len(tasks), running, queued, done, failed),
 		FooterText:    footerText, QuickAction: quickAct, FooterAction: footerAct, Items: items, MaxWidth: req.Width,
 	}
 }
