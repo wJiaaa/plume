@@ -393,7 +393,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed006And018(t *testing.T) 
 		t.Fatalf("收起态应展示紧凑计划顶栏与 1/3 进度，画面=%q", h.tester.Texts())
 	}
 
-	// 点击顶栏展开，再点击普通节点联动打开右侧计划面板。
+	// 点击顶栏展开，再点击执行中步骤，确认绝不打开右侧计划侧边栏（#010-D）。
 	if err := h.tester.Click("计划 · 3 步 1/3 · 1 项待处理"); err != nil {
 		t.Fatalf("点击自动模式计划卡顶栏展开失败: %v", err)
 	}
@@ -401,6 +401,15 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed006And018(t *testing.T) 
 	h.tester.Frame()
 	if !h.tester.HasText("引入连接健康检查") || h.tester.HasText("批准执行") {
 		t.Fatalf("自动模式展开后应显示执行中步骤且无 Draft 批准按钮，画面=%q", h.tester.Texts())
+	}
+	if err := h.tester.Click("引入连接健康检查"); err != nil {
+		t.Fatalf("点击自动模式计划步骤失败: %v", err)
+	}
+	h.tester.Advance(120 * time.Millisecond)
+	h.tester.Frame()
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("点击计划步骤后绝不应打开右侧计划侧边栏：open=%v tab=%+v",
+			h.app.Panels.PanelOpen, h.app.FindPanelTabByKind(state.PanelPlan))
 	}
 
 	// 普通 bash 审批卡依然可以正常弹出在输入框上方且不破坏对话流计划卡。
@@ -447,10 +456,7 @@ func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 		t.Fatalf("panel/plan.Host 6 项联动回调须全部非空: %+v", ph)
 	}
 
-	// 2. 核验 cards.Host.OpenPlanPanel 已彻底断开（#010-D：点击计划卡片步骤绝不再联动右侧计划面板）。
-	if h.app.chat.cards.OpenPlanPanel != nil {
-		t.Fatal("cards.Host.OpenPlanPanel 应为 nil（已取消点击计划卡片弹出右侧计划侧边栏联动）")
-	}
+	// 2. 核验点击计划卡片步骤绝不弹出右侧计划面板（#010-D），而显式调用 openPlanPanel 仍可打开。
 	reqID := "plan-dual-1"
 	draft := &workflow.UnifiedPlan{
 		PlanID: "plan-dual", Title: "双栏联动核验计划", Goal: "双栏联动核验计划", Phase: workflow.PhaseDraft,
@@ -460,7 +466,22 @@ func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 		},
 	}
 	payload := &statewf.PlanPayload{Title: draft.Title, Plan: draft.RenderMarkdown(), File: "/tmp/orig-plan.md", Draft: draft}
+	h.app.Views[sess.ID].Messages = []*state.ChatMessage{
+		{Id: 1, Seq: 0, Mine: true, Text: "核验双栏计划面板联动", Done: true},
+		{Id: 2, Seq: 1, Text: "已生成草案。", Done: true},
+	}
 	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID, "Claude", "anthropic", payload)
+	h.app.Panels.PanelOpen = false
+	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
+	h.settle()
+	if err := h.tester.Click("核验执行档案"); err != nil {
+		t.Fatalf("点击计划草案步骤失败: %v (texts=%q)", err, h.tester.Texts())
+	}
+	h.settle()
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("点击计划步骤后绝不应弹出右侧计划侧边栏：open=%v tab=%+v",
+			h.app.Panels.PanelOpen, h.app.FindPanelTabByKind(state.PanelPlan))
+	}
 	h.app.openPlanPanel(sess.ID, reqID, payload.Title, "/tmp/orig-plan.md", "# 原始方案")
 	if firstTab := h.app.FindPanelTabByKind(state.PanelPlan); firstTab == nil || firstTab.Plan == nil {
 		t.Fatal("显式调用 openPlanPanel 应能打开计划面板")

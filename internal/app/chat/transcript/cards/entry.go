@@ -26,7 +26,6 @@ type Host struct {
 	MediaThumbBitmapState       func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
 	MediaInlineThumbBitmapState func(relOrAbsPath, dataB64, mediaType string, maxSide int) (ui.ImageSource, bool)
 	OpenFilePreview             func(filePath string)
-	OpenPlanPanel               func(sessionID, reqID, title, filePath, md string)
 	OpenReviewPanel             func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
 	OpenSession                 func(sessionID string)
 	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme

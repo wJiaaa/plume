@@ -279,9 +279,12 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 	if todoRect, hasTodo := tt.Find("撰写儿童教育论文第 01 章核心论点与实证案例"); hasTodo && finalLastBottom > todoRect.Y+8 {
 		t.Fatalf("终态最末消息不得被恢复后的待办卡片压盖：last=%+v todoRow=%+v", lastEnd, todoRect)
 	}
-	// 验证接力恢复后的新版 Agent Plan 卡片顶栏、Footer 状态与折叠交互完全正常。
-	if !tt.HasText("停在第 1 步") {
-		t.Fatalf("审批退场接力恢复后的内联 Agent Plan 卡片应完整显示 Footer 状态「停在第 1 步」，texts=%q", tt.Texts())
+	// 验证接力恢复后的新版 Agent Plan 卡片步骤内容、#010-C 无执行底栏约束与折叠交互完全正常。
+	if !tt.HasText("撰写儿童教育论文第 01 章核心论点与实证案例") {
+		t.Fatalf("审批退场接力恢复后的内联 Agent Plan 卡片应完整渲染步骤文本，texts=%q", tt.Texts())
+	}
+	if tt.HasText("停在第 1 步") || tt.HasText("正在执行第") {
+		t.Fatalf("审批退场接力恢复后的内联 Agent Plan 卡片按 #010-C 不应再渲染执行底栏文案，texts=%q", tt.Texts())
 	}
 	if planHead, ok := tt.AccessByRole(ui.RoleButton, "计划 · 10 步 0/10"); !ok {
 		t.Fatalf("审批退场接力恢复后应找到新版 Agent Plan 顶栏按钮，texts=%q", tt.Texts())

@@ -2,7 +2,7 @@
 //  1. #010-B：UnifiedPlan 进入 PhaseDone（即使携带完整 PlanReport）及纯 todo_write 全完成时，
 //     计划卡平滑退场消失且绝不渲染灰底总报告/绿框验证结论/查看完整报告，同时底部停靠槽高度（dockH）严格归 0；
 //  2. #010-C：Running/Paused 执行态完全不渲染底栏（无「正在执行第」「暂停」「继续」），Draft 态保留三操作；
-//  3. #010-D：点击步骤仅原地展开/折叠子项明细（或草案态编辑），绝不触发 Host.OpenPlanPanel 打开右侧计划栏。
+//  3. #010-D：点击步骤仅原地展开/折叠子项明细（或草案态编辑），卡片 Host 已移除右侧计划栏联动，绝不打开右侧计划栏。
 package cards
 
 import (
@@ -37,10 +37,7 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		},
 	}
 
-	openPanelCalls := 0
-	host := &Host{
-		OpenPlanPanel: func(_, _, _, _, _ string) { openPanelCalls++ },
-	}
+	host := &Host{}
 
 	// 1. 挂载模拟底部 composer-stack（s.Gap(8) + 停靠计划槽 + 固定 64px 输入框盒），监测 dockH 真实变化。
 	var dockEl ui.Element
@@ -86,7 +83,7 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		t.Fatal("Draft 态不应渲染右侧详情联动按钮")
 	}
 
-	// 2. 进入 Running 态（含步骤子项）：落入底部停靠槽、默认收起、无执行态底栏；展开并点击步骤仅原地展开子项、0 次触发 OpenPlanPanel。
+	// 2. 进入 Running 态（含步骤子项）：落入底部停靠槽、默认收起、无执行态底栏；展开并点击步骤仅原地展开/收起子项。
 	plans.SyncExecutionPlan(sid, &workflow.UnifiedPlan{
 		PlanID: "plan-010",
 		Title:  draft.Title,
@@ -123,7 +120,7 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		}
 	}
 
-	// 点击步骤 1：原地展开子项，绝不触发 OpenPlanPanel。
+	// 点击步骤 1：原地展开子项，不触及任何右侧面板状态。
 	if err := tt.Click("删除总报告与绿框验证结论 · 2 条"); err != nil {
 		t.Fatalf("点击步骤 1 展开子项失败: %v", err)
 	}
@@ -132,11 +129,12 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 	if !tt.HasText("Deleted plan_report.go") {
 		t.Fatalf("点击步骤 1 后应原地展开子项明细，画面=%q", tt.Texts())
 	}
-	if openPanelCalls != 0 {
-		t.Fatalf("点击计划步骤绝不应触发 OpenPlanPanel，实际=%d", openPanelCalls)
+	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("点击计划步骤展开子项绝不应打开右侧计划栏：open=%v tab=%+v",
+			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
 	}
 
-	// 再次点击步骤 1：原地收起子项，仍绝不触发 OpenPlanPanel。
+	// 再次点击步骤 1：原地收起子项，仍绝不打开右侧计划栏。
 	if err := tt.Click("删除总报告与绿框验证结论 · 2 条"); err != nil {
 		t.Fatalf("再次点击步骤 1 收起子项失败: %v", err)
 	}
@@ -145,8 +143,9 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 	if tt.HasText("Deleted plan_report.go") {
 		t.Fatalf("再次点击步骤 1 后子项应平滑收起，画面=%q", tt.Texts())
 	}
-	if openPanelCalls != 0 {
-		t.Fatalf("收起步骤子项绝不应触发 OpenPlanPanel，实际=%d", openPanelCalls)
+	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("点击计划步骤收起子项绝不应打开右侧计划栏：open=%v tab=%+v",
+			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
 	}
 
 	// 3. 切入 Paused 态：同样无执行态底栏。
@@ -203,8 +202,9 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		t.Fatalf("PhaseDone 退场完成后底部停靠区高度必须精准回落到纯输入框 %.1f（零空白占位/零多余 gap），实际=%.1f",
 			composerBaseH, dockDoneH)
 	}
-	if openPanelCalls != 0 {
-		t.Fatalf("全流程绝不应触发 OpenPlanPanel，实际=%d", openPanelCalls)
+	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("全流程绝不应打开右侧计划栏：open=%v tab=%+v",
+			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
 	}
 	assertCleanReactive(t, tt)
 }

@@ -129,10 +129,7 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 
 	// 3. UI 渲染与交互全链路校验：全量 10 条明细呈现、已完成步点击展开/收起、执行/暂停态零底栏且不弹右侧计划栏。
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	openPlanCalls := 0
-	host := &Host{
-		OpenPlanPanel: func(_, _, _, _, _ string) { openPlanCalls++ },
-	}
+	host := &Host{}
 	a.Prefs.TodoPosition = "transcript"
 
 	tt := ui.NewTester(func() {
@@ -222,9 +219,10 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 		t.Fatal("再次点击已完成步骤 1 后历史轨迹应收起卸载")
 	}
 
-	// #010-C/D：运行态与暂停态均零执行态底栏（0 个暂停/继续按钮），且点击步骤展开/收起绝不触发右侧计划面板。
-	if openPlanCalls != 0 {
-		t.Fatalf("点击计划步骤展开/收起子项绝不应触发 OpenPlanPanel，实际=%d", openPlanCalls)
+	// #010-C/D：运行态与暂停态均零执行态底栏（0 个暂停/继续按钮），且点击步骤展开/收起绝不打开右侧计划栏。
+	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatalf("点击计划步骤展开/收起子项绝不应打开右侧计划栏：open=%v tab=%+v",
+			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
 	}
 	if cnt := countAccessButtonsByLabel(tt, "暂停"); cnt != 0 {
 		t.Fatalf("运行态计划卡不应渲染底栏暂停按钮，实际=%d", cnt)
