@@ -14,6 +14,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -168,6 +169,69 @@ func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 	ink, minLuma := measureTextInk(tt, elRect)
 	if ink < 10 || minLuma > 180 {
 		t.Fatalf("ReduceMotion 首帧应满亮渲染：ink=%d minLuma=%d", ink, minLuma)
+	}
+	assertCleanReactiveExt(t, tt)
+}
+
+// TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap 验证流式状态栏在重试态及多阶段切句逐帧过渡中，
+// 星标右侧永远保持可见非空文案，绝不出现「星标在转但右侧彻底空白」的死区帧（#021-6c）。
+func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := &state.App{CurrentID: "sess-run-blank"}
+	a.Prefs.ReduceMotion = "off"
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "sess-run-blank"
+	msg := &state.ChatMessage{Id: 30, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "梳理上下文"}
+	sv := &state.SessionView{Id: "sess-run-blank", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
+			})
+		})
+	}, 520, 80)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	for range 16 {
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	assertPhraseVisible := func(stage string) {
+		t.Helper()
+		// 扫描状态文案区域（避开最左星标 0..38px，覆盖文案核心带 X=38..360）。
+		ink, _ := measureTextInk(tt, ui.Rect{X: 38, Y: 10, W: 320, H: 40})
+		if ink < 8 {
+			t.Fatalf("%s 阶段星标右侧文案区域出现空白死区帧：ink=%d texts=%q", stage, ink, tt.Texts())
+		}
+	}
+
+	// 1. 切到 retrying 态：星标后仍必须保持非空可读文案（旧实现返回空 phraseSnap{} 导致彻底空白）。
+	msg.Thinking = ""
+	msg.Retry = &llm.RetryNotice{Attempt: 2, MaxAttempts: 5}
+	a.Signals.Notify(kit.DomainChat)
+	for i := range 22 {
+		tt.Advance(16 * time.Millisecond)
+		assertPhraseVisible("retrying_frame_" + string(rune('a'+i%26)))
+	}
+
+	// 2. 从 retrying 切到工具执行中，再到流式输出正文：逐 16ms 核验交接帧绝不跌穿为 0 墨水空白死区。
+	msg.Retry = nil
+	msg.ToolCalls = []*state.ToolCallEntry{{Id: "tc-r1", Name: "read", Pending: true}}
+	a.Signals.Notify(kit.DomainChat)
+	for i := range 22 {
+		tt.Advance(16 * time.Millisecond)
+		assertPhraseVisible("tool_swap_frame_" + string(rune('a'+i%26)))
+	}
+
+	msg.ToolCalls[0].Pending = false
+	msg.ToolCalls[0].Done = true
+	msg.Text = "正在生成最终总结"
+	a.Signals.Notify(kit.DomainChat)
+	for i := range 22 {
+		tt.Advance(16 * time.Millisecond)
+		assertPhraseVisible("streaming_swap_frame_" + string(rune('a'+i%26)))
 	}
 	assertCleanReactiveExt(t, tt)
 }

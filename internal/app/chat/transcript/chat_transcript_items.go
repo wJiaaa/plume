@@ -17,10 +17,10 @@ import (
 )
 
 type transcriptBuildOpts struct {
-	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, StripFollowup bool
-	ReplyTransform                                                                    func(string) string
-	WinStart, WinEnd                                                                  int
-	RoundWeights                                                                      []int
+	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, HideIncompleteTodos, StripFollowup bool
+	ReplyTransform                                                                                         func(string) string
+	WinStart, WinEnd                                                                                       int
+	RoundWeights                                                                                           []int
 }
 
 func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuildOpts) []state.TranscriptItem {
@@ -28,7 +28,7 @@ func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuild
 		return nil
 	}
 	opts.HasStopTail = view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
-	opts.HasIncompleteTodos = !opts.Running && cards.CountIncompleteTodos(view) > 0
+	opts.HasIncompleteTodos = !opts.Running && !opts.HideIncompleteTodos && cards.CountIncompleteTodos(view) > 0
 	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, opts)
 }
 

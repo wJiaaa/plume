@@ -39,41 +39,38 @@ func ExtractSessionTodos(view *state.SessionView) []workflow.TodoItem {
 	return nil
 }
 
-// ExtractSessionTodosCached 带消息签名缓存提取待办清单，避免渲染热路径重复 json.Unmarshal。
-func ExtractSessionTodosCached(a *state.App, view *state.SessionView) []workflow.TodoItem {
-	return ExtractSessionTodoTimelineCached(a, view).Items
-}
-
 // ExtractSessionTodoTimelineCached 带全量并发签名缓存构建完整待办时间线快照，热路径零重复扫描且并发工具状态变动 0 漏刷。
 func ExtractSessionTodoTimelineCached(a *state.App, view *state.SessionView) statewf.TodoTimelineSnap {
 	if view == nil {
 		return statewf.TodoTimelineSnap{}
 	}
-	sig := computeTodoTimelineSignature(a, view)
-	sid := view.UiKey()
+	sig, sid := computeTodoTimelineSignature(a, view), view.UiKey()
 	if a != nil {
 		a.AgentRuntime.Workflow.EnsureInit()
 		if cached, ok := a.AgentRuntime.Workflow.TodoCache[sid]; ok && cached.Signature == sig && cached.Timeline.Signature == sig {
 			return cached.Timeline
 		}
 	}
-	snap := buildTodoTimelineSnap(a, view, sig)
+	snap, _ := buildTodoTimelineSnapEx(a, view, sig)
 	if a != nil {
 		a.AgentRuntime.Workflow.TodoCache[sid] = statewf.TodoCacheEntry{Signature: sig, Items: snap.Items, Timeline: snap}
 	}
 	return snap
 }
-
 func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string {
 	var latestTodo *state.ToolCallEntry
-	todoMsgIdx, todoCallIdx := -1, -1
 	var lastAssistant *state.ChatMessage
-	lastModelID := ""
-	toolCount, doneCount, errCount := 0, 0, 0
-	h := statewf.NewTodoSigHasher()
-
+	todoMsgIdx, todoCallIdx, toolCount, doneCount, errCount, lastModelID, h := -1, -1, 0, 0, 0, "", statewf.NewTodoSigHasher()
 	for mi, m := range view.Messages {
-		if m == nil || m.Mine {
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			if !m.Steered && m.Delivery == nil && m.Peer == nil {
+				for _, n := range [3]int64{4, int64(mi), int64(len(m.Text))} {
+					h.WriteInt(n)
+				}
+			}
 			continue
 		}
 		lastAssistant = m
@@ -86,14 +83,12 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 			}
 			if tc.Name == "todo_write" && !tc.IsError && tc.Done {
 				latestTodo, todoMsgIdx, todoCallIdx = tc, mi, ci
-				h.WriteInt(1)
-				h.WriteInt(int64(mi))
-				h.WriteInt(int64(ci))
+				for _, n := range [5]int64{1, int64(mi), int64(ci), tc.StartedAt.Unix(), tc.FinishedAt.Unix()} {
+					h.WriteInt(n)
+				}
 				h.WriteStr(tc.Id)
 				h.WriteBytes(tc.Details)
 				h.WriteBytes(tc.Input)
-				h.WriteInt(tc.StartedAt.Unix())
-				h.WriteInt(tc.FinishedAt.Unix())
 				continue
 			}
 			if tc.Name == "submit_plan" && tc.Done && !tc.IsError {
@@ -118,19 +113,15 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 				flags |= 4
 			}
 			pa := tc.EnsureParsedArgs()
-			for _, n := range [5]int64{3, int64(mi), int64(ci), flags, int64(pa.PartialLen)} {
+			for _, n := range [9]int64{3, int64(mi), int64(ci), flags, int64(pa.PartialLen), int64(len(tc.Result)), tc.DurationMs, tc.StartedAt.Unix(), tc.FinishedAt.Unix()} {
 				h.WriteInt(n)
 			}
 			for _, str := range [7]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.StreamedPath, pa.Description, tc.PartialInput} {
 				h.WriteStr(str)
 			}
 			h.WriteBytes(tc.Input)
-			h.WriteInt(int64(len(tc.Result)))
 			if tc.IsError && len(tc.Result) > 0 {
 				h.WriteStr(statewf.TrimTodoLine(statewf.TodoFirstNonEmptyLine(tc.Result), todoMaxErrRunes))
-			}
-			for _, n := range [3]int64{tc.DurationMs, tc.StartedAt.Unix(), tc.FinishedAt.Unix()} {
-				h.WriteInt(n)
 			}
 		}
 	}
@@ -144,37 +135,83 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 	if lastModelID == "" && a != nil && a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
 		lastModelID = a.Models[a.ModelIdx].ModelID
 	}
-	return fmt.Sprintf("t:%d:%d:%d:%s:%x:%d:%d:%d|%s|%s",
-		len(view.Messages), todoMsgIdx, todoCallIdx, latestTodo.Id, h.Sum64(), toolCount, doneCount, errCount,
-		failSig, lastModelID)
+	return fmt.Sprintf("t:%d:%d:%d:%s:%x:%d:%d:%d|%s|%s", len(view.Messages), todoMsgIdx, todoCallIdx, latestTodo.Id, h.Sum64(), toolCount, doneCount, errCount, failSig, lastModelID)
 }
 
-func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) statewf.TodoTimelineSnap {
+func todoCycleOverlaps(prev, next []workflow.TodoItem) bool {
+	if len(prev) == 0 || len(next) == 0 {
+		return false
+	}
+	prevByID := make(map[string]workflow.TodoItem, len(prev))
+	for _, it := range prev {
+		prevByID[it.ID] = it
+	}
+	for _, it := range next {
+		old, ok := prevByID[it.ID]
+		if ok && (strings.TrimSpace(old.Content) == strings.TrimSpace(it.Content) ||
+			(workflow.IsTodoSettled(old.Status) && workflow.IsTodoSettled(it.Status))) {
+			return true
+		}
+	}
+	return false
+}
+func shouldResetTodoCycle(prev, next []workflow.TodoItem, prevGoal, nextGoal string, sawNewUserTurn bool) bool {
+	if len(prev) == 0 || len(next) == 0 {
+		return false
+	}
+	prevSettled := !workflow.HasOpenTodos(prev)
+	if sawNewUserTurn {
+		ng := strings.TrimSpace(nextGoal)
+		return prevSettled || (ng != "" && ng != strings.TrimSpace(prevGoal)) || !todoCycleOverlaps(prev, next)
+	}
+	return prevSettled && !todoCycleOverlaps(prev, next)
+}
+func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) (statewf.TodoTimelineSnap, bool) {
 	snap := statewf.TodoTimelineSnap{Signature: sig}
-	var initialIDs map[string]bool
+	var (
+		initialIDs   map[string]bool
+		latestItems  []workflow.TodoItem
+		latestReport *workflow.PlanReport
+	)
 	addedByAgent, startAt, doneAt := map[string]bool{}, map[string]time.Time{}, map[string]time.Time{}
 	tracker := statewf.NewStepSpanTracker()
-	var latestItems []workflow.TodoItem
-	var latestReport *workflow.PlanReport
-	firstTodoMsgIdx, approvedPlanTitle, todoGoal, lastModelID := -1, "", "", ""
+	planCycleMsgIdx, approvedPlanTitle, todoGoal, lastModelID := -1, "", "", ""
+	sawNewUserTurn, cycleReset := false, false
+	resetCycle := func(mi int) {
+		initialIDs, addedByAgent = nil, map[string]bool{}
+		startAt, doneAt = map[string]time.Time{}, map[string]time.Time{}
+		tracker, latestReport = statewf.NewStepSpanTracker(), nil
+		approvedPlanTitle, todoGoal, planCycleMsgIdx, cycleReset = "", "", mi, true
+	}
 	for mi, m := range view.Messages {
-		if m == nil || m.Mine {
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			if !m.Steered && m.Delivery == nil && m.Peer == nil && len(latestItems) > 0 {
+				sawNewUserTurn = true
+			}
 			continue
 		}
 		if m.ModelID != "" {
 			lastModelID = m.ModelID
 		}
 		for ci, tc := range m.ToolCalls {
-			if tc == nil {
+			if tc == nil || tc.IsError || !tc.Done {
 				continue
 			}
-			if tc.Name == "submit_plan" && tc.Done && !tc.IsError {
+			if tc.Name == "submit_plan" {
+				if sawNewUserTurn || len(latestItems) > 0 {
+					resetCycle(mi)
+					latestItems = nil
+				}
 				if title := statewf.DecodeApprovedPlanTitle(tc.Details); title != "" {
 					approvedPlanTitle = title
 				}
+				sawNewUserTurn = false
 				continue
 			}
-			if tc.Name != "todo_write" || tc.IsError || !tc.Done {
+			if tc.Name != "todo_write" {
 				continue
 			}
 			det, ok := statewf.DecodeTodoDetails(tc.Details, tc.Input)
@@ -182,30 +219,30 @@ func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) st
 				continue
 			}
 			items := det.Todos
+			if shouldResetTodoCycle(latestItems, items, todoGoal, det.Goal, sawNewUserTurn) {
+				resetCycle(mi)
+			}
+			sawNewUserTurn = false
 			if g := strings.TrimSpace(det.Goal); g != "" {
 				todoGoal = g
 			}
 			if det.Report != nil {
 				latestReport = det.Report.Clone()
 			}
-			if firstTodoMsgIdx < 0 {
-				firstTodoMsgIdx = mi
+			if planCycleMsgIdx < 0 {
+				planCycleMsgIdx = mi
 			}
-			ts := todoEventTime(tc, m)
+			ts, roundActive := todoEventTime(tc, m), ""
 			if initialIDs == nil && len(items) > 0 {
 				initialIDs = make(map[string]bool, len(items))
 				for _, it := range items {
 					initialIDs[it.ID] = true
 				}
-			} else if initialIDs != nil {
-				for _, it := range items {
-					if !initialIDs[it.ID] {
-						addedByAgent[it.ID] = true
-					}
-				}
 			}
-			roundActive := ""
 			for _, it := range items {
+				if initialIDs != nil && !initialIDs[it.ID] {
+					addedByAgent[it.ID] = true
+				}
 				if it.Status == workflow.TodoInProgress {
 					roundActive = it.ID
 					if startAt[it.ID].IsZero() && !ts.IsZero() {
@@ -221,12 +258,12 @@ func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) st
 	}
 	snap.Items, snap.Report = latestItems, latestReport
 	if len(latestItems) == 0 {
-		return snap
+		return snap, cycleReset
 	}
 	if approvedPlanTitle == "" {
 		approvedPlanTitle = todoGoal
 	}
-	snap.PlanTitle = resolveTodoPlanTitle(a, view, approvedPlanTitle, firstTodoMsgIdx)
+	snap.PlanTitle = resolveTodoPlanTitle(a, view, approvedPlanTitle, planCycleMsgIdx)
 	snap.ModelID, snap.ModelName = resolveTodoModelBrand(a, lastModelID)
 	stepMeta := make(map[string]statewf.TodoStepMeta, len(latestItems))
 	for _, it := range latestItems {
@@ -255,7 +292,7 @@ func buildTodoTimelineSnap(a *state.App, view *state.SessionView, sig string) st
 		stepMeta[it.ID] = meta
 	}
 	snap.StepMeta = stepMeta
-	return snap
+	return snap, cycleReset
 }
 
 func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan) (subs []statewf.TodoSubstepMeta, lastErr string) {
@@ -276,11 +313,10 @@ func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan
 			if m == nil || m.Mine {
 				continue
 			}
-			ciStart := 0
+			ciStart, ciEnd := 0, len(m.ToolCalls)
 			if mi == sp.Start.Msg {
 				ciStart = sp.Start.Call + 1
 			}
-			ciEnd := len(m.ToolCalls)
 			if sp.End.Msg >= 0 && mi == sp.End.Msg && sp.End.Call < ciEnd {
 				ciEnd = sp.End.Call
 			}
@@ -307,14 +343,12 @@ func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan
 	}
 	return all, lastErr
 }
-
 func todoEventTime(tc *state.ToolCallEntry, m *state.ChatMessage) time.Time {
 	if tc != nil {
-		if !tc.FinishedAt.IsZero() {
-			return tc.FinishedAt
-		}
-		if !tc.StartedAt.IsZero() {
-			return tc.StartedAt
+		for _, ts := range [2]time.Time{tc.FinishedAt, tc.StartedAt} {
+			if !ts.IsZero() {
+				return ts
+			}
 		}
 	}
 	if m != nil {
@@ -326,22 +360,17 @@ func todoEventTime(tc *state.ToolCallEntry, m *state.ChatMessage) time.Time {
 	}
 	return time.Time{}
 }
-
 func resolveTodoFailureSummary(view *state.SessionView, toolErr string) string {
 	for i := len(view.Messages) - 1; i >= 0; i-- {
-		m := view.Messages[i]
-		if m == nil || m.Mine {
-			continue
+		if m := view.Messages[i]; m != nil && !m.Mine {
+			if m.Failed != "" && !m.Stopped {
+				return statewf.TrimTodoLine(statewf.TodoFirstNonEmptyLine(m.Failed), todoMaxErrRunes)
+			}
+			break
 		}
-		if m.Failed != "" && !m.Stopped {
-			return statewf.TrimTodoLine(statewf.TodoFirstNonEmptyLine(m.Failed), todoMaxErrRunes)
-		}
-		break
 	}
 	return toolErr
 }
-
-// planSessionKey 解析当前视图对应的统一计划键（优先显式 sid，次选 view.Id，再回退 view.UiKey）。
 func planSessionKey(view *state.SessionView, sid string) string {
 	if s := strings.TrimSpace(sid); s != "" {
 		return s
@@ -366,26 +395,4 @@ func FindPendingPlanForSession(a *state.App, sid string) *state.PendingApproval 
 		}
 	}
 	return nil
-}
-
-// HasActiveUnifiedPlan 报告指定会话是否已由统一计划（Draft/Reviewing/Running/Paused/Done）接管对话流展示。
-func HasActiveUnifiedPlan(a *state.App, view *state.SessionView, sid string) bool {
-	if a == nil {
-		return false
-	}
-	key := planSessionKey(view, sid)
-	if FindPendingPlanForSession(a, key) != nil {
-		return true
-	}
-	plans := a.AgentRuntime.Workflow.Plans
-	if plans == nil || key == "" {
-		return false
-	}
-	st := plans.Get(key)
-	return st != nil && st.Plan != nil && len(st.Plan.Steps) > 0
-}
-
-// ShouldEmbedPlanInTranscript 判定是否应在对话流上下文正下方挂载唯一稳定计划卡片（覆盖全生命周期与会话末尾模式）。
-func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid string) bool {
-	return a != nil && view != nil && (HasActiveUnifiedPlan(a, view, sid) || (a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))))
 }

@@ -52,17 +52,14 @@ func resolveTodoStepState(view *state.SessionView) todoStepState {
 func resolveTodoCarryOnPrompt(st todoStepState, unfinished int) string {
 	return statewf.TodoCarryOnPrompt(st.Failed, string(st.StopReason), unfinished)
 }
-
 func triggerTodoPause(a *state.App, h *Host, sessionID string) {
-	host := h.orEmpty()
-	if sessionID != "" && host.StopSession != nil {
+	if host := h.orEmpty(); sessionID != "" && host.StopSession != nil {
 		host.StopSession(sessionID)
 	} else if host.StopCurrent != nil {
 		host.StopCurrent()
 	}
 	_ = a
 }
-
 func triggerTodoCarryOn(a *state.App, h *Host, sessionID string, st todoStepState, unfinished int, customPrompt string) {
 	host, prompt := h.orEmpty(), customPrompt
 	if prompt == "" {
@@ -83,7 +80,6 @@ func triggerTodoCarryOn(a *state.App, h *Host, sessionID string, st todoStepStat
 		host.ContinueCurrent()
 	}
 }
-
 func triggerTodoSkipStep(a *state.App, h *Host, sessionID, stepID string) {
 	triggerTodoCarryOn(a, h, sessionID, todoStepState{}, 1, statewf.TodoSkipStepPrompt(stepID))
 }
@@ -95,25 +91,17 @@ func buildAgentPlanLabels(readMsgs func() locales.Messages) agentplan.Labels {
 		ProgressCount: func(done, total int) string { return readMsgs().TodoProgressOf(done, total) },
 		AddedByAgent:  m.TodoAddedByAgent(), FailedBadge: m.TodoFailed(), SkippedBadge: m.TodoSkipped(),
 		Retry: m.TodoRetry(), RetryTip: m.TodoRetryStep(), Skip: m.TodoSkip(), Pause: m.TodoPause(), Resume: m.TodoResume(),
-		RunningStep:      func(step int) string { return readMsgs().TodoRunningStep(step) },
-		PausedAtStep:     func(step int) string { return readMsgs().TodoPausedStep(step) },
-		FailedAtStep:     func(step int) string { return readMsgs().TodoFailedStep(step) },
-		StalledAtStep:    func(step int) string { return readMsgs().TodoStalledStep(step) },
-		NotStarted:       m.TodoNotStarted(),
-		CompletedSummary: func(dur string) string { return readMsgs().TodoCompletedWithDuration(dur) },
-		CompletedPlain:   m.TodoCompletedPlain(),
-		PendingCount:     func(n int) string { return readMsgs().TodoPendingCount(n) },
-		SubstepCount:     func(n int) string { return readMsgs().TodoSubstepCount(n) },
-		SubstepShowAll:   func(n int) string { return readMsgs().TodoSubstepShowAll(n) },
-		SubstepShowLess:  m.TodoSubstepShowLess(),
-		AddStep:          m.PlanDraftAddStep(), AddStepPlaceholder: m.PlanDraftAddStepPlaceholder(),
-		CancelAddStep: m.PlanDraftCancelAddStep(), KeepPlanning: m.PlanDraftKeepPlanning(),
-		ReviewingPlan: m.PlanDraftReviewing(), ApprovePlan: m.PlanDraftApprove(),
-		SuggestedBadge: m.PlanDraftSuggested(), DragToReorder: m.PlanDraftDragToReorder(),
-		DeleteStep: m.PlanDraftDeleteStep(), StepTitleLabel: m.PlanDraftStepTitleLabel(),
-		InspectStep: m.PlanDraftInspectStep(), DoneIn: func(dur string) string { return readMsgs().PlanReportDoneIn(dur) },
-		ReportSummaryTitle: m.PlanReportTitle(), ReportHighlights: m.PlanReportHighlights(),
-		ReportFiles: m.PlanReportFiles(), ReportVerification: m.PlanReportVerification(),
+		RunningStep: func(step int) string { return readMsgs().TodoRunningStep(step) }, PausedAtStep: func(step int) string { return readMsgs().TodoPausedStep(step) },
+		FailedAtStep: func(step int) string { return readMsgs().TodoFailedStep(step) }, StalledAtStep: func(step int) string { return readMsgs().TodoStalledStep(step) },
+		NotStarted: m.TodoNotStarted(), CompletedSummary: func(dur string) string { return readMsgs().TodoCompletedWithDuration(dur) },
+		CompletedPlain: m.TodoCompletedPlain(), PendingCount: func(n int) string { return readMsgs().TodoPendingCount(n) },
+		SubstepCount: func(n int) string { return readMsgs().TodoSubstepCount(n) }, SubstepShowAll: func(n int) string { return readMsgs().TodoSubstepShowAll(n) },
+		SubstepShowLess: m.TodoSubstepShowLess(), AddStep: m.PlanDraftAddStep(), AddStepPlaceholder: m.PlanDraftAddStepPlaceholder(),
+		CancelAddStep: m.PlanDraftCancelAddStep(), KeepPlanning: m.PlanDraftKeepPlanning(), ReviewingPlan: m.PlanDraftReviewing(),
+		ApprovePlan: m.PlanDraftApprove(), SuggestedBadge: m.PlanDraftSuggested(), DragToReorder: m.PlanDraftDragToReorder(),
+		DeleteStep: m.PlanDraftDeleteStep(), StepTitleLabel: m.PlanDraftStepTitleLabel(), InspectStep: m.PlanDraftInspectStep(),
+		DoneIn: func(dur string) string { return readMsgs().PlanReportDoneIn(dur) }, ReportSummaryTitle: m.PlanReportTitle(),
+		ReportHighlights: m.PlanReportHighlights(), ReportFiles: m.PlanReportFiles(), ReportVerification: m.PlanReportVerification(),
 		ReportExpand: m.PlanReportExpand(), ReportCollapse: m.PlanReportCollapse(), OpenFullReport: m.PlanReportOpenFull(),
 		ReportCounts: func(done, skipped, failed int) string {
 			cur := readMsgs()
@@ -187,6 +175,9 @@ func buildAgentPlanSnapshot(a *state.App, view *state.SessionView, tl statewf.To
 	if up, planSt := statewf.ResolveActivePlanSnapshot(a.AgentRuntime.Workflow.Plans, planKey, pendingPayload); up != nil {
 		_, fallbackModel := resolveTodoModelBrand(a, "")
 		proj = statewf.ProjectUnifiedPlan(up, planSt, tl, fallbackModel, st.Running, st.Paused, st.Failed, canActGlobal)
+		if up.Phase != workflow.PhaseDraft && up.Phase != workflow.PhaseReviewing && len(tl.Items) > 0 && len(proj.Steps) > 0 {
+			reconcileCrossTurnPlanProjection(a, view, tl, &proj)
+		}
 	} else {
 		proj = statewf.ProjectLegacyTodos(tl, st.Running, st.Paused, st.Failed, canActGlobal)
 	}
@@ -251,6 +242,24 @@ var substepKindTable = map[string]agentplan.SubstepKind{
 	"agent": agentplan.SubstepAgent, "web": agentplan.SubstepWeb,
 }
 
+func reconcileCrossTurnPlanProjection(a *state.App, view *state.SessionView, tl statewf.TodoTimelineSnap, proj *statewf.ProjectedPlan) {
+	allAdded := true
+	for _, ps := range proj.Steps {
+		if !ps.AddedByAgent {
+			allAdded = false
+			break
+		}
+	}
+	if _, reset := buildTodoTimelineSnapEx(a, view, tl.Signature); !allAdded && !(reset && len(proj.Steps) == len(tl.Items)) {
+		return
+	}
+	if strings.TrimSpace(tl.PlanTitle) != "" {
+		proj.Goal = tl.PlanTitle
+	}
+	for i := range proj.Steps {
+		proj.Steps[i].AddedByAgent = tl.StepMeta[proj.Steps[i].ID].AddedByAgent
+	}
+}
 func mapSubstepKind(kind string) agentplan.SubstepKind {
 	if k, ok := substepKindTable[kind]; ok {
 		return k
@@ -258,14 +267,13 @@ func mapSubstepKind(kind string) agentplan.SubstepKind {
 	return agentplan.SubstepOther
 }
 func mapSubstepState(st statewf.TodoSubstepState) agentplan.SubstepState {
-	switch st {
-	case statewf.TodoSubstepRunning:
+	if st == statewf.TodoSubstepRunning {
 		return agentplan.SubstepRunning
-	case statewf.TodoSubstepFailed:
-		return agentplan.SubstepFailed
-	default:
-		return agentplan.SubstepDone
 	}
+	if st == statewf.TodoSubstepFailed {
+		return agentplan.SubstepFailed
+	}
+	return agentplan.SubstepDone
 }
 func localizeSubstepText(sub statewf.TodoSubstepMeta, m locales.Messages) string {
 	if sub.Literal != "" {
@@ -387,7 +395,6 @@ func ResolveTodoPlacement(a *state.App, envDocked bool, colWidth float32) TodoPl
 		return TodoPlacementFloating
 	case colWidth > 0:
 		return TodoPlacementInline
-	default:
-		return TodoPlacementNone
 	}
+	return TodoPlacementNone
 }

@@ -388,3 +388,11 @@ func markConfirmTargetForPane(a *state.App, popoutPane *state.ChatPane, sessionI
 	}
 	a.SetConfirmTarget("", sessionID)
 }
+
+func BuildFloatingTodoCard(a *state.App, h *Host, view *state.SessionView, colWidth, colHeight float32) {
+	BuildFloatingTodoCardLive(a, h, view, func() float32 { return colWidth }, func() float32 { return colHeight })
+}
+
+func BuildInlineTodoCard(a *state.App, h *Host, view *state.SessionView, colWidth float32) {
+	BuildInlineTodoCardLive(a, h, view, func() float32 { return colWidth }, nil)
+}

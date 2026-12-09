@@ -18,14 +18,13 @@ import (
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	subnative "plume/internal/plugin/builtin/collab/subagents/native"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	agentstatus "plume/internal/ui/molecules/agentplan/status"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// MatchToolCard 接管 task（含 Plume MCP 别名）与外部引擎原生 subagent 工具卡片；stop_subagent 与 yield 按普通工具行渲染。
+// MatchToolCard 接管 task（含 Plume MCP 别名）与外部引擎原生 subagent，在正文呈现极简无边框单行；stop_subagent 与 yield 走普通工具行。
 func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.enabled.Load() && nativeview.MatchesTaskCardTool(req.ToolName)
 }
@@ -65,7 +64,7 @@ func (p *Plugin) sampleToolCard(req stateplugins.ToolCardReq) (toolCardSnap, dom
 	}, liveTask
 }
 
-// BuildToolCard 在对话流内渲染单行紧凑 TaskCard（18px 头像 + 描述 + @agent + 静默数字状态 + 外跳图标，无内部 ID 与停止按钮）。
+// BuildToolCard 在对话流正文渲染极简无边框轻量单行：[小精灵 Logo] 智能体名字 · 做了啥（0 边框、0 卡片底盒、0 冗余状态挤压、点击直达右侧详情）。
 func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq) {
 	if !p.enabled.Load() {
 		return
@@ -76,59 +75,51 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 		if mode == 1 && req.BuildFallback != nil {
 			req.BuildFallback()
 		} else if mode == 2 {
-			p.buildToolCardContent(r, readMsg, req, revSig, snapMemo)
+			p.buildToolCardContent(r, readMsg, req, snapMemo)
 		}
 	})
 }
 
-func (p *Plugin) buildToolCardContent(r ui.Reader[theme.Palette], readMsg func() msgBundle, req stateplugins.ToolCardReq, revSig *ui.Signal[uint64], snapMemo *ui.Memo[toolCardSnap]) {
+func (p *Plugin) buildToolCardContent(r ui.Reader[theme.Palette], readMsg func() msgBundle, req stateplugins.ToolCardReq, snapMemo *ui.Memo[toolCardSnap]) {
 	cardKey := "subagents-toolcard-" + strings.TrimSpace(req.PaneID) + "-" + chooseStr(req.CallID != "", req.CallID, snapMemo.Peek().taskID)
-	tickSig, cardHover := mountDynamicSecondTicker(func() bool { sn := snapMemo.Get(); return sn.hasLive && sn.state == domain.TaskRunning }), ui.NewSignal(false)
-	card := ui.Row().Key(cardKey).Style(
-		s.Width(s.Fill), s.Align(s.Center), s.BorderWidth(1), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8),
+	cardHover := ui.NewSignal(false)
+	labelFn := func() string {
+		sn := snapMemo.Get()
+		return sn.agent + " · " + chooseStr(sn.desc != "", sn.desc, readMsg().DefaultTaskTitle)
+	}
+	row := ui.ButtonBase().Key(cardKey).Group().Style(
+		s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Height(24), s.Padding(0, theme.Space4, 0, 0),
+		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			if snapMemo.Get().state == domain.TaskFailed {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.10)), s.BorderColor(cur.Danger.Alpha(0.40)))
-			}
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
-		}),
-	).OnHover(cardHover.Set)
-	card.Children(func() {
-		ui.DynamicOn(func() string { sn := snapMemo.Get(); return sn.taskID + "|" + sn.agent }, func(string) {
-			sn := snapMemo.Peek()
-			av := p.taskAvatar(req.SessionID, sn.taskID, sn.agent, p.avatarMapFor(p.sessionCWD(req.SessionID)))
-			display.AgentAvatarAnimated(cardKey+"-av", av, 18, func() display.AvatarMood { cur := snapMemo.Get(); return taskAvatarMood(cur.state, cur.waiting) }, cardHover)
-		})
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover.Alpha(0.6))))
+		}), theme.HoverOf(r),
+	).Label(labelFn).Tooltip(func() string { return readMsg().OpenPanelTip }).OnHover(cardHover.Set).OnClick(func() {
+		p.OpenPanelForTask(req.SessionID, snapMemo.Peek().taskID)
+	})
+	row.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
+			ui.DynamicOn(func() string { sn := snapMemo.Get(); return sn.taskID + "|" + sn.agent }, func(string) {
+				sn := snapMemo.Peek()
+				av := p.taskAvatar(req.SessionID, sn.taskID, sn.agent, p.avatarMapFor(p.sessionCWD(req.SessionID)))
+				display.AgentAvatarAnimated(cardKey+"-av", av, 16, func() display.AvatarMood { cur := snapMemo.Get(); return taskAvatarMood(cur.state, cur.waiting) }, cardHover)
+			})
+			ui.Text(func() string { return snapMemo.Get().agent }).Style(
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.NoShrink(true),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.TextColor(cur.InkMuted), s.GroupHover(s.TextColor(cur.Ink)))
+				}),
+			)
+			ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.NoShrink(true), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.55) })))
 			ui.Text(func() string {
 				sn := snapMemo.Get()
 				return chooseStr(sn.desc != "", sn.desc, readMsg().DefaultTaskTitle)
-			}).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			ui.Text(func() string { return "@" + snapMemo.Get().agent }).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.SingleLine(true), s.NoShrink(true))
-		})
-		ui.Show(func() bool { sn := snapMemo.Get(); return sn.hasLive || sn.state == domain.TaskFailed }, func() {
-			ui.Text(func() string {
-				sn := snapMemo.Get()
-				if sn.hasLive && sn.state == domain.TaskRunning {
-					_ = tickSig.Get()
-				}
-				_ = revSig.Get()
-				var metrics domain.TaskMetrics
-				if _, liveTask := p.sampleToolCard(req); sn.hasLive {
-					metrics = p.taskMetrics(liveTask, uiNow())
-				}
-				return readMsg().taskCardStatus(sn.state, sn.waiting, sn.hasLive, metrics)
-			}).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
+			}).Style(
+				s.FontSize(theme.FontCaption), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				s.TextColor(func() s.Color {
 					cur, sn := r.Get(), snapMemo.Get()
-					return chooseColor(sn.state == domain.TaskFailed, cur.Danger, chooseColor(sn.waiting, cur.Accent, cur.InkFaint))
-				}))
-		})
-		action.IconButton(action.IconSpec{
-			Key: cardKey + "-open", Icon: icons.SquareArrowOutUpRight, Size: theme.HeightXS, IconSize: 12, ShrinkZero: true,
-			LabelFunc:   func() string { return readMsg().OpenPanelTip },
-			TooltipFunc: func() string { return fmt.Sprintf("%s (@%s)", readMsg().OpenPanelTip, snapMemo.Get().agent) },
-			OnClick:     func() { p.OpenPanelForTask(req.SessionID, snapMemo.Peek().taskID) },
+					return chooseColor(sn.state == domain.TaskFailed, cur.Danger, cur.Ink)
+				}),
+			)
 		})
 	})
 }
@@ -277,7 +268,9 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 	}
 	syncMeta := func() {
 		all := listAll()
-		p.maybeAutoOpenPanel(req.SessionID, slices.DeleteFunc(slices.Clone(all), func(t domain.TaskRecord) bool { return !t.State.IsActive() }))
+		// 多回合胶囊共享会话级 lastActiveCount[parentID]，须以整会话活跃数驱动自动展开，避免历史回合(0)与最新回合(>0)交替覆写引发无限刷新。
+		sessionActive := slices.DeleteFunc(slices.Clone(p.Registry().Store().ListTasks(req.SessionID)), func(t domain.TaskRecord) bool { return !t.State.IsActive() })
+		p.maybeAutoOpenPanel(req.SessionID, sessionActive)
 		if len(all) == 0 && (p.ui.islandOpen[islandKey] || openSig.Peek()) {
 			p.ui.setIslandOpen(islandKey, false)
 		}

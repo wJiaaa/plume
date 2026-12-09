@@ -264,15 +264,19 @@ func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, pal ui.Re
 				delete(said, k)
 			}
 		}
+		idle := strings.TrimSpace(sn.idleText)
+		if idle == "" {
+			idle = runningPhraseForMood("breathing", 0)
+		}
 		if sn.retrying {
-			return phraseSnap{}
+			return phraseSnap{key: "retry:" + idle, text: idle}
 		}
 		if hk != "idle" {
-			if t := said[hk]; t != "" {
+			if t := strings.TrimSpace(said[hk]); t != "" {
 				return phraseSnap{key: hk, text: t}
 			}
 		}
-		return phraseSnap{key: "mood:" + sn.idleText, text: sn.idleText}
+		return phraseSnap{key: "mood:" + idle, text: idle}
 	})
 
 	tokensAnim := anim.PlumeCountUp(func() float32 { return float32(snapMemo.Get().tokens) }, 520*time.Millisecond, false, reduced)
@@ -314,7 +318,12 @@ func (a *view) renderRunningActiveRow(cp *state.ChatPane, turnKey int, pal ui.Re
 			kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), initSn.modelID, initSn.modelName, 20, true, rowHovered, reduced)
 			ui.Show(hasPhrase, func() {
 				ui.Box().Style(s.Width(6), s.NoShrink(true))
-				anim.PlumeSwapText(paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), func() string { return phraseMemo.Get().key }, func() string { return phraseMemo.Get().text }, 13, inkFaintCol, inkCol, true, reduced)
+				anim.PlumeSwapTextContinuous(
+					paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)),
+					func() string { return phraseMemo.Get().key },
+					func() string { return phraseMemo.Get().text },
+					13, inkFaintCol, inkCol, true, reduced,
+				)
 			})
 		})
 		anim.PlumeReadout(paneScopedKey(cp, "run-elapsed"), true, hasPhrase, sep, reduced, readoutText(func() string { return kit.FormatElapsed(snapMemo.Get().elapsed) }))

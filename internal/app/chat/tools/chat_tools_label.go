@@ -209,14 +209,10 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 
 func (l ToolCallLabel) plainText() string {
 	var parts []string
-	if l.Verb != "" {
-		parts = append(parts, l.Verb)
-	}
-	if l.Subject != "" {
-		parts = append(parts, l.Subject)
-	}
-	if l.Note != "" {
-		parts = append(parts, l.Note)
+	for _, s := range [3]string{l.Verb, l.Subject, l.Note} {
+		if s != "" {
+			parts = append(parts, s)
+		}
 	}
 	return strings.Join(parts, " ")
 }
@@ -281,19 +277,29 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 		case "mcp_search", "mcp_call":
 			add("mcp", "", failed)
 		default:
-			if strings.HasPrefix(tc.Name, "mcp__") {
+			if isSubagentDispatchTool(tc.Name) {
+				add("subagent", "", failed)
+			} else if strings.HasPrefix(tc.Name, "mcp__") {
 				add("mcp", "", failed)
 			} else {
 				add("other", "", failed)
 			}
 		}
 	}
-
+	// 全员为尚未流出路径的 pending read/write/edit 时按调用兜底计数，杜绝工具胶囊出现无字空白帧。
+	if len(order) == 0 && len(calls) > 0 && thoughts == 0 {
+		for idx, tc := range calls {
+			add(tc.Name, pickBiLabel(tc.Id != "", tc.Id, fmt.Sprintf("#%d", idx)), tc.IsRealFailure())
+		}
+	}
+	zh := strings.HasPrefix(toolLangFromMessages(m), "zh")
 	var parts []string
 	for _, kind := range order {
 		b := buckets[kind]
 		var phrase string
 		switch kind {
+		case "subagent":
+			phrase = pickBiLabel(zh, fmt.Sprintf("派发 %d 个子智能体", b.count), pickBiLabel(b.count == 1, "Dispatched 1 subagent", fmt.Sprintf("Dispatched %d subagents", b.count)))
 		case "web":
 			phrase = m.ToolVerbWebSearch()
 		case "read":
@@ -361,18 +367,24 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		case "mcp_search", "mcp_call":
 			counts["mcp"]++
 		default:
-			if strings.HasPrefix(tc.Name, "mcp__") {
+			if isSubagentDispatchTool(tc.Name) {
+				counts["subagent"]++
+			} else if strings.HasPrefix(tc.Name, "mcp__") {
 				counts["mcp"]++
 			} else {
 				counts["other"]++
 			}
 		}
 	}
+	zh := strings.HasPrefix(toolLangFromMessages(m), "zh")
 	var parts []string
 	for _, item := range []struct {
 		kind  string
 		label func(int) string
 	}{
+		{"subagent", func(n int) string {
+			return pickBiLabel(zh, fmt.Sprintf("派发 %d 个子智能体", n), pickBiLabel(n == 1, "dispatching 1 subagent", fmt.Sprintf("dispatching %d subagents", n)))
+		}},
 		{"read", m.ToolGroupReadFiles}, {"ls", m.ToolGroupListDirs}, {"glob", m.ToolGroupFindFiles},
 		{"grep", m.ToolGroupSearch}, {"write", m.ToolGroupCreateFiles}, {"edit", m.ToolGroupEditFiles},
 		{"bash", m.ToolGroupRunCommands}, {"bash_output", m.ToolGroupBashOutput}, {"recall", m.ToolGroupRecall},

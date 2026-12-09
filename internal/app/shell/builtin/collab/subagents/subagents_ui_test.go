@@ -354,8 +354,7 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 
 	for _, want := range []string{
 		"梳理调用链",
-		"@explore",
-		"在右侧面板查看",
+		"explore",
 		"消息来自 @review",
 		"审阅并发锁",
 		"等待审批",
@@ -368,6 +367,12 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 	}
 	if tester.HasText(runningTask.ID) {
 		t.Fatalf("TaskCard must NOT expose internal task id %q; actual=%q", runningTask.ID, tester.Texts())
+	}
+	if err := tester.Click("explore · 梳理调用链"); err != nil {
+		t.Fatalf("click inline subagent row failed: %v", err)
+	}
+	if !h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelTabKind(domain.PanelKind)) == nil {
+		t.Fatal("clicking inline subagent row should open subagents panel tab")
 	}
 
 	// 点击无框 FlowRow 送回行打开子 Agent 面板并定位到 stoppedTask。
@@ -540,7 +545,7 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 		t.Fatalf("expected PanelSpecs hover description to explain pending approval, got %+v", specs)
 	}
 
-	// 2. 指标展示（耗时、工具调用数、重连中、未完成的回报）与最终报告复制按钮。
+	// 2. 右侧详情面板完整展示指标（耗时、工具调用数、重连中、未完成的回报）与复制按钮；正文轻量单行保持极简不堆砌调用计数/状态杂音。
 	h.app.Views[runningTask.SessionID].Messages = append(h.app.Views[runningTask.SessionID].Messages, &state.ChatMessage{
 		ToolCalls: []*state.ToolCallEntry{{Id: "tc1"}, {Id: "tc2"}},
 		Retry:     &llm.RetryNotice{Attempt: 2},
@@ -567,13 +572,25 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	tester.Frame()
 	tester.Frame()
 
-	for _, want := range []string{"2 次调用", "重连中", "未完成的回报", "15s", "1 次调用"} {
+	for _, want := range []string{"explore", "梳理调用链", "未完成的回报", "15s", "1 次调用"} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected metrics/status text %q, actual=%q", want, tester.Texts())
 		}
 	}
+	if tester.HasText("2 次调用") || tester.HasText("重连中") {
+		t.Fatalf("inline subagent row must stay minimalist without call count / retry clutter, actual=%q", tester.Texts())
+	}
 	if err := tester.Click("复制报告"); err != nil {
 		t.Fatalf("click copy report button failed: %v", err)
+	}
+	// 切到运行中子智能体后，右侧面板仍完整呈现 2 次调用与重连中。
+	h.plugin.OpenPanelForTask(parent.ID, runningTask.ID)
+	tester.Frame()
+	tester.Frame()
+	for _, want := range []string{"2 次调用", "重连中"} {
+		if !tester.HasText(want) {
+			t.Fatalf("expected running subagent panel to show %q, actual=%q", want, tester.Texts())
+		}
 	}
 	assertCleanReactiveChildPane(t, tester)
 

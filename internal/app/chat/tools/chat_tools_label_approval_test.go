@@ -434,3 +434,20 @@ func TestGuardianReviewToolDisplayNameAndSummary(t *testing.T) {
 		t.Fatalf("guardian_review summary 兜底异常: got=%+v", lbl2)
 	}
 }
+
+// TestPendingToolsWithoutPathsNeverProduceBlankHeadline 验证流式工具参数尚未抵达路径字段时，
+// 工具胶囊标题与并行运行描述绝不回退为空串（#021-6c）。
+func TestPendingToolsWithoutPathsNeverProduceBlankHeadline(t *testing.T) {
+	m := locales.In("zh-Hans")
+	for _, toolName := range []string{"read", "write", "edit", "grep", "bash", "subagent"} {
+		entries := []*state.ToolCallEntry{{Id: "p-" + toolName, Name: toolName, Pending: true}}
+		head := strings.TrimSpace(ToolGroupHeadlineWithThoughtsFor(m, entries, 0, true))
+		if head == "" {
+			t.Fatalf("pending 工具 %q 未带参数时 ToolGroupHeadlineWithThoughtsFor 不得返回空串", toolName)
+		}
+		runningDesc := strings.TrimSpace(DescribeRunningCallsFor(m, entries, ""))
+		if runningDesc == "" {
+			t.Fatalf("pending 工具 %q DescribeRunningCallsFor 不得返回空串", toolName)
+		}
+	}
+}

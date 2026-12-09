@@ -390,3 +390,11 @@ func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bo
 		})
 	})
 }
+
+// SpliceUnifiedPlanInContext 将唯一稳定计划卡片挂载在对话流最底端（仅在尾部 ItemSlack 之前）。
+func SpliceUnifiedPlanInContext(items []state.TranscriptItem, card state.TranscriptItem) []state.TranscriptItem {
+	i := len(items)
+	for ; i > 0 && items[i-1].Kind == state.ItemSlack; i-- {
+	}
+	return append(append(append(make([]state.TranscriptItem, 0, len(items)+1), items[:i]...), card), items[i:]...)
+}

@@ -80,8 +80,8 @@ const (
 	MainToolbarHeight   float32 = 40
 	NativeHeaderHeight  float32 = 32
 	CardInset           float32 = theme.CardInset
-	ContentMaxWidth     float32 = 864
-	ContentWideMaxWidth float32 = 1120
+	ContentMaxWidth     float32 = 760
+	ContentWideMaxWidth float32 = 960
 	WelcomeMaxWidth     float32 = 720
 )
 

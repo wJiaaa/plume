@@ -346,22 +346,22 @@ func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCal
 	case "archive_session":
 		return ToolCallLabel{Verb: pickBiLabel(zh, "归档会话", "Archived the chat")}, true
 	case "stop_subagent":
-		verb := pickBiLabel(zh, "停止子任务", "Stopped a subtask")
-		if running {
-			verb = pickBiLabel(zh, "正在停止子任务", "Stopping a subtask")
-		}
 		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "description"))
 		if subj == "" {
 			if ag := strings.TrimSpace(ExtractToolJSONString(tc.Details, "agent")); ag != "" {
 				subj = "@" + ag
 			}
 		}
+		verb := pickBiLabel(zh,
+			pickBiLabel(running, "正在停止子任务", "停止子任务"),
+			pickBiLabel(running, "Stopping a subtask", "Stopped a subtask"),
+		)
 		return ToolCallLabel{Verb: verb, Subject: subj}, true
 	case "yield":
-		verb := pickBiLabel(zh, "提交结果", "Submitted result")
-		if running {
-			verb = pickBiLabel(zh, "正在提交结果", "Submitting result")
-		}
+		verb := pickBiLabel(zh,
+			pickBiLabel(running, "正在提交结果", "提交结果"),
+			pickBiLabel(running, "Submitting result", "Submitted result"),
+		)
 		return ToolCallLabel{Verb: verb}, true
 	default:
 		return ToolCallLabel{}, false

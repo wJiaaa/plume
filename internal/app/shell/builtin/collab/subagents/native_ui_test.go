@@ -139,7 +139,7 @@ func TestProviderNativeSubagentRendersPanelBarAndEnvWithoutStop(t *testing.T) {
 	}, 520, 80)
 	cardTester.SetLocale("zh-Hans")
 	cardTester.Frame()
-	if !cardTester.HasText("分析插件协议") || !cardTester.HasText("@explorer") || !strings.Contains(h.plugin.liveTaskActivity(rec, bundleFor(m)), "read items.go") {
+	if !cardTester.HasText("分析插件协议") || !cardTester.HasText("explorer") || !strings.Contains(h.plugin.liveTaskActivity(rec, bundleFor(m)), "read items.go") {
 		t.Fatalf("expected inline TaskCard to render native subagent; texts=%q", cardTester.Texts())
 	}
 }

@@ -117,7 +117,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						kit.SetSignalIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, effDockH.Get(), transcriptBottomInset, 34, 0), dockHSig.Get(), wrapSize.Get().Height), 0)
+					dockH := max(effDockH.Get(), dockHSig.Get())
+					rawInset := cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, dockH, transcriptBottomInset, 34, 0)
+					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(rawInset, dockHSig.Get(), wrapSize.Get().Height), 0)
 				}))
 			})
 			listEl.HoldRow(func() (int, float32, bool) {

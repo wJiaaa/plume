@@ -105,7 +105,6 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 	}
 	cards.BuildDeliveryRow(a.App, a.host.Cards, msgs, specs[0])
 }
-
 func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
 	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, cp)
 	return stateplugins.ToolCardReq{
@@ -116,7 +115,6 @@ func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.Tool
 		Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView,
 	}
 }
-
 func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members []state.ToolGroupMember, width float32) (hasPlugin, hasAnsweredBy bool) {
 	for _, mb := range members {
 		if mb.Call == nil {
@@ -167,7 +165,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *p
 			tailLive := readTailLive != nil && ui.Untrack(readTailLive)
 			hasPlugin, _ := a.hasSpecialToolGroupMembers(cp, sid, members, width)
 			msgs := locales.In(ui.Current().Locale())
-			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 				var pending, nonPluginMembers, pluginMembers []state.ToolGroupMember
 				segIdx := 0
 				flushPending := func(isTail bool) {
@@ -220,29 +218,30 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *p
 	})
 }
 
-// spliceUnifiedPlanInContext 将唯一稳定计划卡片挂载在对话流正文/状态行之下、底部操作栏（ItemFooter）与交付卡之上。
-func spliceUnifiedPlanInContext(items []state.TranscriptItem, card state.TranscriptItem) []state.TranscriptItem {
-	tailStart := len(items)
-	for tailStart > 0 && items[tailStart-1].Kind == state.ItemDelivery {
-		tailStart--
-	}
-	if tailStart > 0 && items[tailStart-1].Kind == state.ItemFooter {
-		insertAt := tailStart - 1
-		out := make([]state.TranscriptItem, 0, len(items)+1)
-		return append(append(append(out, items[:insertAt]...), card), items[insertAt:]...)
-	}
-	if tailStart > 0 && items[tailStart-1].Kind == state.ItemReply && items[tailStart-1].ShowActions && items[tailStart-1].Msg != nil {
-		replyIdx := tailStart - 1
-		rep := items[replyIdx]
-		footer := state.TranscriptItem{
-			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", rep.Msg.Id), TopGap: 6,
-			Turn: rep.Turn, RoundIdx: rep.RoundIdx, UserSeq: rep.UserSeq, IsLastRound: rep.IsLastRound, Msg: rep.Msg, TurnStats: rep.TurnStats,
+// thinkingStillWriting 对齐旧 Plume turn-blocks.ts thinkingLive：推理还在写，后面什么都还没有。
+func thinkingStillWriting(m *state.ChatMessage) bool {
+	return !m.Done && strings.TrimSpace(m.Text) == "" && len(m.ToolCalls) == 0
+}
+
+// ensureFooterAfterAgentStatus 若状态胶囊紧前的回复行内嵌了 ShowActions，拆为紧跟胶囊下方的独立 ItemFooter。
+func ensureFooterAfterAgentStatus(items []state.TranscriptItem) []state.TranscriptItem {
+	out := make([]state.TranscriptItem, 0, len(items)+1)
+	for _, it := range items {
+		if it.Kind == state.ItemAgentStatus && len(out) > 0 {
+			if prev := &out[len(out)-1]; prev.Kind == state.ItemReply && prev.ShowActions && prev.Msg != nil {
+				footer := state.TranscriptItem{
+					Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", prev.Msg.Id), TopGap: 6,
+					Turn: prev.Turn, RoundIdx: prev.RoundIdx, UserSeq: prev.UserSeq,
+					IsLastRound: prev.IsLastRound, Msg: prev.Msg, TurnStats: prev.TurnStats,
+				}
+				prev.ShowActions, prev.TurnStats = false, nil
+				out = append(out, it, footer)
+				continue
+			}
 		}
-		rep.ShowActions, rep.TurnStats = false, nil
-		out := make([]state.TranscriptItem, 0, len(items)+2)
-		return append(append(out, items[:replyIdx]...), append([]state.TranscriptItem{rep, card, footer}, items[tailStart:]...)...)
+		out = append(out, it)
 	}
-	return append(append(make([]state.TranscriptItem, 0, len(items)+1), items...), card)
+	return out
 }
 
 // spliceTranscriptBeforeTail 将单张末尾流式卡片插入消息流末尾并置于运行行（ItemTail）之前。
@@ -365,7 +364,7 @@ func (a *view) buildTranscriptAgentStatusFor(view *state.SessionView, cp *pane.C
 	}
 	c, sid, cwd, isChild, rowKey := ui.Current(), paneSessionID(cp, view), a.paneCWD(cp, view), cp != nil && cp.IsChild(), it.Key
 	readTaskIDs := func() []string { return readSnap().statusGroups[rowKey] }
-	ui.Column().Key(paneScopedKey(cp, "agent-status-row-"+rowKey)).Style(s.Width(s.Fill), s.Padding(2, 0, 2, 0)).Children(func() {
+	ui.Column().Key(paneScopedKey(cp, "agent-status-row-"+rowKey)).Style(s.Width(s.Fill), s.Padding(2, 0, 4, 0)).Children(func() {
 		ui.DynamicOn(c.Locale, func(loc string) {
 			a.RT.Plugins.BuildTranscriptStatus(locales.In(loc), stateplugins.TranscriptStatusReq{
 				PaneID: paneID(cp), SessionID: sid, CWD: cwd, IsChild: isChild,

@@ -100,6 +100,9 @@ func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGrou
 		}
 		glide = !cur.Done || (sn.single && sn.singleBgLive)
 		lbl = FormatToolCallLabelFor(m, cur, glide, cwd)
+		if strings.TrimSpace(lbl.plainText()) == "" {
+			lbl = ToolCallLabel{Verb: pickBiLabel(toolDisplayNameFor(m, cur.Name) != "", toolDisplayNameFor(m, cur.Name), m.ToolGroupOtherCalls(1))}
+		}
 		headline, swKey = lbl.plainText(), toolSwapKey(cur.Id, glide, lbl)
 		if glide {
 			marks = toolMarks{}
@@ -108,6 +111,10 @@ func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGrou
 	}
 	glide, swKey = sn.tailLive, toolGroupSummaryKey
 	headline = ToolGroupHeadlineWithThoughtsFor(m, sn.calls, sn.completedThoughts, len(sn.members) > 0 && sn.members[0].ThinkingMsg != nil)
+	if strings.TrimSpace(headline) == "" {
+		fb := FormatToolCallLabelFor(m, sn.calls[len(sn.calls)-1], glide, cwd).plainText()
+		headline = pickBiLabel(strings.TrimSpace(fb) != "", fb, m.ToolGroupOtherCalls(len(sn.calls)))
+	}
 	if sn.stoppedCount > 0 && sn.stoppedCount == len(sn.calls) {
 		marks.status = "stopped"
 	} else if sn.deniedCount > 0 && sn.deniedCount == len(sn.calls) {

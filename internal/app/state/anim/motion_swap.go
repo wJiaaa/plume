@@ -41,6 +41,11 @@ var (
 		afterExits: true,
 		shrinkable: true,
 	}
+	// SwapStyleContinuous 无缝交叉滑切：旧句上滑淡出与新句下滑淡入并行交错，任意中间帧清晰可读、零 0% 空白死区帧。
+	SwapStyleContinuous = SwapStyle{
+		slot: "swap-w", widthDur: 260 * time.Millisecond, enterDur: 130 * time.Millisecond, enterEase: ui.CubicBezier(0.22, 1, 0.36, 1),
+		enterY: 4, exitDur: 60 * time.Millisecond, exitEase: ui.CubicBezier(0.4, 0, 1, 1), exitY: -4, afterExits: false, shrinkable: true,
+	}
 	// SwapStyleRoll 对齐 RollWords：旧词 70ms 向下 5px 淡尽后，新词再由上方 5px 160ms 轻落，宽度弹簧平滑自适应。
 	SwapStyleRoll = SwapStyle{
 		slot:       "roll-w",
@@ -83,12 +88,13 @@ func PlumeSwapContentOnBg[K ui.StringValue, W layout.Float32Value](
 	readKey, _, _ := stringValueReader(swapKey)
 	readW, _, _ := float32ValueReader(contentW)
 	readRed := reducedReader(reduced)
+	lastW := float32(0)
 	targetW := func() float32 {
-		w := readW()
-		if w > 0 {
-			return w + 2
+		if w := readW(); w > 0 {
+			lastW = w + 2
+			return lastW
 		}
-		return 0
+		return lastW
 	}
 
 	widthAnim := theme.AnimateToOrJump(targetW, ui.Animation{
@@ -106,16 +112,7 @@ func PlumeSwapContentOnBg[K ui.StringValue, W layout.Float32Value](
 	if st.shrinkable {
 		shrinkAttr = s.Of(s.Shrink(1), s.MinWidth(0))
 	}
-
-	wrap := ui.Box().Key(key).Style(
-		s.Height(boxH),
-		s.Justify(s.Center),
-		s.Align(s.Start),
-		s.Overflow(s.Clip),
-		shrinkAttr,
-		s.Width(func() s.Length { return s.Px(widthAnim.Get()) }),
-	)
-
+	wrap := ui.Box().Key(key).Style(s.Height(boxH), s.Justify(s.Center), s.Align(s.Start), s.Overflow(s.Clip), shrinkAttr, s.Width(func() s.Length { return s.Px(widthAnim.Get()) }))
 	wrap.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 		if !moving.Peek() || r.W <= 4 || r.H <= 0 {
 			return
@@ -210,8 +207,16 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 	initLayout := c.ShapeText(initStr, fontStyle, 0)
 	boxH := max(initLayout.Height, fontSize*1.45)
 
+	lastText := ui.Untrack(readText)
+	readSafeText := func() string {
+		if s := readText(); s != "" {
+			lastText = s
+			return s
+		}
+		return lastText
+	}
 	textW := ui.NewMemo(func() float32 {
-		str := readText()
+		str := readSafeText()
 		if str == "" {
 			return 0
 		}
@@ -219,14 +224,16 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 	})
 
 	PlumeSwapContent(key, swapKey, textW, boxH, st, reduced, func(moving ui.Reader[bool]) {
-		// 为当前 swapKey 实例建立独立文案快照：仅同键期间跟随文案更新，切键退场期严格冻结旧句文案防止窜入新句重影。
-		scopedText := readText
+		// 为当前 swapKey 实例建立独立文案快照：仅同键期间跟随非空文案更新，切键退场期严格冻结旧句文案防止窜入新句或瞬态空串。
+		scopedText := readSafeText
 		if !keyStatic && !textStatic {
 			ownKey := ui.Untrack(readKey)
-			frozen := ui.Untrack(readText)
+			frozen := ui.Untrack(readSafeText)
 			scopedText = func() string {
 				if readKey() == ownKey {
-					frozen = readText()
+					if cur := readSafeText(); cur != "" {
+						frozen = cur
+					}
 				}
 				return frozen
 			}
@@ -261,6 +268,11 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 // PlumeRollText 对齐旧 Plume RollWords：rollKey 换了才错峰滚动切换，同一 rollKey 里字变了只缓宽度。
 func PlumeRollText[K, T ui.StringValue, BC, LC ColorValue](key string, rollKey K, text T, fontSize float32, baseCol BC, litCol LC, glide, reduced bool) {
 	plumeAnimatedText(key, rollKey, text, fontSize, baseCol, litCol, glide, SwapStyleRoll, reduced)
+}
+
+// PlumeSwapTextContinuous 与 PlumeSwapText 相同，但采用并行微错位交叉切句（零 0% 空白死区帧），适用于星标后的流式运行状态词。
+func PlumeSwapTextContinuous[K, T ui.StringValue, BC, LC ColorValue](key string, swapKey K, text T, fontSize float32, baseCol BC, litCol LC, glide, reduced bool) {
+	plumeAnimatedText(key, swapKey, text, fontSize, baseCol, litCol, glide, SwapStyleContinuous, reduced)
 }
 
 // PlumeSwapText 渲染可平滑换句的单行文字：swapKey 变更时旧句冻结快照 70ms 净滚出后新句 150ms 净滚入（零原地叠字），

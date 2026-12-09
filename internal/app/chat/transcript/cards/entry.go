@@ -102,7 +102,7 @@ func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[s
 			if !atEnd && dist > 1 {
 				botFade = float32(math.Round(float64(min(float32(72), 24+dist*0.75))))
 			} else {
-				botFade = 24
+				botFade = 12
 			}
 		} else if !atEnd && maxY-curY > 1 {
 			botFade = float32(math.Round(float64(min(float32(26), max(float32(0), maxY-curY)))))
@@ -176,13 +176,13 @@ func ResolveTranscriptStageH(wrapSize ui.Reader[ui.Size], cp *state.ChatPane, is
 	return 0
 }
 
-// TranscriptBottomInsetWithDock 计算悬浮输入区模式下的安全底内边距；首帧未测得 dockH 时以单行默认高度（115px）占位防跳变。
+// TranscriptBottomInsetWithDock 计算悬浮输入区模式下的安全底内边距；首帧未测得 dockH 时以单行默认高度（128px）占位防跳变。
 func TranscriptBottomInsetWithDock(a *state.App, isChild bool, sessionID string, floating bool, dockH, base, floatingBase, agentsBarExtra float32) float32 {
 	if !floating {
 		return TranscriptBottomInset(a, isChild, sessionID, base, agentsBarExtra)
 	}
 	if dockH <= 0.5 {
-		dockH = 115
+		dockH = 128
 	}
 	return dockH + TranscriptBottomInset(a, isChild, sessionID, floatingBase, agentsBarExtra)
 }
@@ -361,10 +361,14 @@ func FrozenFloatMinHeight(exitingSig *ui.Signal[bool], colSize ui.Reader[ui.Size
 	return minHSig
 }
 
-// WatchTranscriptDockGrowth 在底部联合占高增大且列表处于跟底态时即时贴齐底部，跳过首帧 0→dockH 测量并尊重 HoldPlace。
-func WatchTranscriptDockGrowth(effDockH ui.Reader[float32], listEl *ui.ListElement[state.TranscriptItem, string], _ *ui.ScrollState, blocked func() bool) {
+// WatchTranscriptDockGrowth 在底部联合占高增大且列表处于跟底态时即时贴齐底部，兼顾首帧实测高度高于默认值并尊重 HoldPlace。
+func WatchTranscriptDockGrowth(effDockH ui.Reader[float32], listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState, blocked func() bool) {
 	ui.Watch(effDockH.Get, func(next, prev float32) {
-		if prev > 0.5 && next > prev+0.5 && (blocked == nil || !blocked()) && listEl.AtEnd() {
+		grew := (prev > 0.5 && next > prev+0.5) || (prev <= 0.5 && next > 128.5)
+		if !grew || (blocked != nil && blocked()) {
+			return
+		}
+		if listEl.AtEnd() || (scrollSt != nil && scrollSt.MaxY() > 0 && scrollSt.MaxY()-scrollSt.Y() <= max(next-prev, next-128)+16) {
 			listEl.ScrollToEnd()
 		}
 	})

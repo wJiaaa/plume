@@ -312,19 +312,19 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	if math.Abs(float64(navInfo.Bounds.X-12)) > 1 {
 		t.Fatalf("1280px 宽子会话下 QuestionNav 应距左 12px，实际 X=%.1f", navInfo.Bounds.X)
 	}
-	// 消息流应按 864px 居中（1280 宽下起于约 208px）。
+	// 消息流应按 ContentMaxWidth 居中（1280 宽下起于 (1280-ContentMaxWidth)/2）。
 	replyRect, ok := tester.Find("第三答")
 	if !ok {
 		t.Fatalf("未找到子会话回复文本，画面=%q", tester.Texts())
 	}
-	if replyRect.X < 200 || replyRect.X > 220 {
-		t.Fatalf("1280px 宽子会话消息流应按 864px 居中，实际回复 X=%.1f", replyRect.X)
+	wantCenteredX := (float32(1280) - kit.ContentMaxWidth) / 2
+	if replyRect.X < wantCenteredX-10 || replyRect.X > wantCenteredX+12 {
+		t.Fatalf("1280px 宽子会话消息流应按 ContentMaxWidth(%.0f) 居中于 X≈%.1f，实际回复 X=%.1f", kit.ContentMaxWidth, wantCenteredX, replyRect.X)
 	}
-	// 1280px 宽屏展开态下输入框同样按 864px 居中（X=208, W=864），底边距 19px 与主对话齐平。
+	// 1280px 宽屏展开态下输入框同样按 ContentMaxWidth 居中，底边距 19px 与主对话齐平。
 	if math.Abs(float64(composerCardRect.W-kit.ContentMaxWidth)) > 1 {
 		t.Fatalf("1280px 宽子会话输入框应按 ChatMaxWidth(%.0f) 收束居中，实际 rect=%+v", kit.ContentMaxWidth, composerCardRect)
 	}
-	wantCenteredX := (float32(1280) - kit.ContentMaxWidth) / 2
 	if math.Abs(float64(composerCardRect.X-wantCenteredX)) > 1 {
 		t.Fatalf("1280px 宽子会话输入框应水平居中于 X=%.1f，实际 rect=%+v", wantCenteredX, composerCardRect)
 	}

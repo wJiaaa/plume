@@ -19,12 +19,8 @@ func IsBackgroundCommandDelivery(m *state.ChatMessage) bool {
 		return false
 	}
 	if m.Delivery != nil {
-		switch strings.ToLower(strings.TrimSpace(m.Delivery.Kind)) {
-		case "bg_job", "background_job", "background_command", "bgjob", "command":
-			return true
-		default:
-			return false
-		}
+		k := strings.ToLower(strings.TrimSpace(m.Delivery.Kind))
+		return k == "bg_job" || k == "background_job" || k == "background_command" || k == "bgjob" || k == "command"
 	}
 	raw := strings.TrimSpace(m.Text)
 	if raw == "" || !strings.Contains(raw, "<background_job ") {
@@ -61,8 +57,7 @@ func CountBackgroundCommandDeliveries(m *state.ChatMessage) int {
 	if m == nil {
 		return 0
 	}
-	n := strings.Count(m.Text, "<background_job ")
-	if n > 0 {
+	if n := strings.Count(m.Text, "<background_job "); n > 0 {
 		return n
 	}
 	if IsBackgroundCommandDelivery(m) {
@@ -76,10 +71,8 @@ func BuildBackgroundDeliveryToolCall(msgs []*state.ChatMessage) *state.ToolCallE
 	if len(msgs) == 0 {
 		return nil
 	}
-	total := 0
-	var commands []string
-	var bodies []string
-	var lastStatus string
+	total, lastStatus := 0, ""
+	var commands, bodies []string
 	for _, m := range msgs {
 		total += CountBackgroundCommandDeliveries(m)
 		if m.Delivery != nil && strings.TrimSpace(m.Delivery.Summary) != "" {
@@ -384,13 +377,24 @@ func isSubagentSummary(s session.Summary) bool {
 }
 
 // CountIncompleteTodos 返回会话最新待办清单中尚未完结（非 completed/skipped）的条目数。
-func CountIncompleteTodos(view *state.SessionView) int {
-	todos := ExtractSessionTodos(view)
-	n := 0
-	for _, it := range todos {
+func CountIncompleteTodos(view *state.SessionView) (n int) {
+	for _, it := range ExtractSessionTodos(view) {
 		if !workflow.IsTodoSettled(it.Status) {
 			n++
 		}
 	}
 	return n
+}
+
+// HasDockedComposerPlan 报告是否应在底部输入框正上方专属停靠区挂载执行/暂停/收起态统一计划卡片。
+func HasDockedComposerPlan(a *state.App, view *state.SessionView, sid string) bool {
+	if a == nil || view == nil || !HasActiveUnifiedPlan(a, view, sid) || ShouldEmbedPlanInTranscript(a, view, sid) {
+		return false
+	}
+	if plans := a.AgentRuntime.Workflow.Plans; plans != nil {
+		if st := plans.Get(planSessionKey(view, sid)); st != nil && st.Plan != nil && st.Plan.Phase == workflow.PhaseDone && st.Plan.Report == nil {
+			return false
+		}
+	}
+	return true
 }

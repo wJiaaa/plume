@@ -99,10 +99,11 @@ func (a *view) buildTranscriptTailLiveFor(view *state.SessionView, cp *pane.Chat
 		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
 		m := readMsgs()
 		last, running, revealed := readLast(), readRunning != nil && readRunning(), readRevealed == nil || readRevealed()
+		hideTodoNote := (cp == nil || !cp.IsChild()) && cards.HasVisiblePlanCard(a.App, view, sid)
 		hasBgWork, aborted := cards.HasBlockingBackgroundWork(a.App, sid), isTurnAbortedOrCanceled(view, last)
 		if last == nil {
 			if !running {
-				if note := resumeNoteForStoppedTurn(m, view, nil); note != "" {
+				if note := resumeNoteForStoppedTurn(m, view, nil, hideTodoNote); note != "" {
 					return tailRenderKey{mode: 3, text: note, hasBgWork: hasBgWork, aborted: aborted}
 				}
 			}
@@ -114,7 +115,7 @@ func (a *view) buildTranscriptTailLiveFor(view *state.SessionView, cp *pane.Chat
 		if last.Failed != "" {
 			return tailRenderKey{mode: 2, msgID: last.Id, text: last.Failed, hint: last.FailedHint, hasBgWork: hasBgWork, aborted: aborted}
 		}
-		if note := resumeNoteForStoppedTurn(m, view, last); note != "" {
+		if note := resumeNoteForStoppedTurn(m, view, last, hideTodoNote); note != "" {
 			return tailRenderKey{mode: 3, msgID: last.Id, text: note, hasBgWork: hasBgWork, aborted: aborted}
 		}
 		return tailRenderKey{}
@@ -205,8 +206,8 @@ func isTurnAbortedOrCanceled(view *state.SessionView, last *state.ChatMessage) b
 		(view != nil && view.LastStop != nil && view.LastStop.Reason == session.StopReasonAborted)
 }
 
-// resumeNoteForStoppedTurn 根据持久化的 TurnStop、末尾消息状态与未完成待办映射安静的停机恢复文案（对齐 HowItStopped）。
-func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage) string {
+// resumeNoteForStoppedTurn 根据持久化的 TurnStop、末尾消息状态与未完成待办映射安静的停机恢复文案（计划卡已在对话中展示时隐藏重复待办提示）。
+func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage, hideIncompleteTodo bool) string {
 	if view != nil && view.LastStop != nil {
 		switch view.LastStop.Reason {
 		case session.StopReasonDone, "":
@@ -234,8 +235,10 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 	if last != nil && last.Stopped {
 		return m.ResumeStoppedUser()
 	}
-	if n := cards.CountIncompleteTodos(view); n > 0 {
-		return fmt.Sprintf("计划还有 %d 项未完成", n)
+	if !hideIncompleteTodo {
+		if n := cards.CountIncompleteTodos(view); n > 0 {
+			return fmt.Sprintf("计划还有 %d 项未完成", n)
+		}
 	}
 	return ""
 }

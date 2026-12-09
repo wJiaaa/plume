@@ -334,7 +334,7 @@ func BuildTranscriptRoundRefs(n int, msgAt func(i int) (regularUser bool, startM
 	return refs
 }
 
-// SpliceTranscriptStatusRows 泛型将按回合归属的状态胶囊行插入对话列表对应回合紧下方，返回 rowKey -> TaskIDs 映射。
+// SpliceTranscriptStatusRows 泛型将按回合归属的状态胶囊行插入各回合正文/运行行之下、操作栏/交付卡/计划卡等尾项之前，返回 rowKey -> TaskIDs 映射。
 func SpliceTranscriptStatusRows[T any](
 	items []T,
 	sessionKey string,
@@ -342,7 +342,7 @@ func SpliceTranscriptStatusRows[T any](
 	hasLater bool,
 	groups []TranscriptStatusGroup,
 	roundOf func(T) int,
-	isSlack func(T) bool,
+	isAfterStatus func(T) bool,
 	makeRow func(rowKey, groupKey string, roundIdx int) T,
 ) ([]T, map[string][]string) {
 	if len(groups) == 0 {
@@ -359,7 +359,12 @@ func SpliceTranscriptStatusRows[T any](
 				rowKey += "-" + g.GroupKey
 			}
 			taskMap[rowKey] = g.TaskIDs
-			out = append(out, makeRow(rowKey, g.GroupKey, -1))
+			insertAt := len(out)
+			for insertAt > 0 && isAfterStatus(out[insertAt-1]) {
+				insertAt--
+			}
+			row := makeRow(rowKey, g.GroupKey, -1)
+			out = append(append(append(make([]T, 0, len(out)+1), out[:insertAt]...), row), out[insertAt:]...)
 			continue
 		}
 		if g.RoundIdx < startRound || g.RoundIdx >= endRound {
@@ -376,8 +381,11 @@ func SpliceTranscriptStatusRows[T any](
 			continue
 		}
 		insertAt := lastIdx + 1
-		if g.RoundIdx == endRound-1 && !hasLater {
-			for insertAt < len(out) && roundOf(out[insertAt]) < 0 && !isSlack(out[insertAt]) {
+		for insertAt > 0 && roundOf(out[insertAt-1]) == g.RoundIdx && isAfterStatus(out[insertAt-1]) {
+			insertAt--
+		}
+		if insertAt == lastIdx+1 && g.RoundIdx == endRound-1 && !hasLater {
+			for insertAt < len(out) && roundOf(out[insertAt]) < 0 && !isAfterStatus(out[insertAt]) {
 				insertAt++
 			}
 		}

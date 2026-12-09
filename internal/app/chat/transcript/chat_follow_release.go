@@ -390,3 +390,8 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 		ui.OnCleanup(func() { cp.SetApprovalFloatH(0); cp.SetApprovalExiting(false) })
 	})
 }
+
+// SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
+func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
+}

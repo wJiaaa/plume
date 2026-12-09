@@ -106,7 +106,8 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 	anim.PlumeSwapContentOnBg(key, swapKeyMemo, widthMemo, initH, anim.SwapStyleSwap, reduced, fadeBg, func(moving ui.Reader[bool]) {
 		snap := ui.Untrack(read)
 		same := func() toolWordsState {
-			if cur := read(); cur.swapKey == snap.swapKey {
+			if cur := read(); cur.swapKey == snap.swapKey && (strings.TrimSpace(cur.plain) != "" || len(cur.words) > 0) {
+				snap = cur
 				return cur
 			}
 			return snap

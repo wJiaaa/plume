@@ -379,12 +379,19 @@ func buildDeliveryExpandFooter(a *state.App, view *state.SessionView, ctrl *deli
 	})
 }
 
-// SpliceAgentStatusGroups 将按回合归属的状态胶囊精确插入各自回合末尾紧下方。
+// SpliceAgentStatusGroups 将按回合归属的状态胶囊插入各回合正文/运行行之后、操作栏/交付卡/计划卡之前。
 func SpliceAgentStatusGroups(items []state.TranscriptItem, sessionKey string, startRound, endRound int, hasLater bool, groups []stateplugins.TranscriptStatusGroup) ([]state.TranscriptItem, map[string][]string) {
 	return stateplugins.SpliceTranscriptStatusRows(items, sessionKey, startRound, endRound, hasLater, groups,
 		func(it state.TranscriptItem) int { return it.RoundIdx },
-		func(it state.TranscriptItem) bool { return it.Kind == state.ItemSlack },
+		func(it state.TranscriptItem) bool {
+			return it.Kind == state.ItemFooter || it.Kind == state.ItemDelivery || it.Kind == state.ItemTodoCard || it.Kind == state.ItemConversationCard || it.Kind == state.ItemSlack
+		},
 		func(rowKey, groupKey string, roundIdx int) state.TranscriptItem {
 			return state.TranscriptItem{Kind: state.ItemAgentStatus, Key: rowKey, GroupKey: groupKey, TopGap: 8, Turn: -1, RoundIdx: roundIdx}
 		})
+}
+
+// HasVisiblePlanCard 报告会话是否已在对话流或输入框正上方专属停靠区展示计划卡片（用于隐藏重复未完成提示行）。
+func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool {
+	return ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid)
 }

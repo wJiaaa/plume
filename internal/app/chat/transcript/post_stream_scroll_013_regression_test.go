@@ -209,8 +209,9 @@ func finishIsomorphic013Stream(a *state.App, sv *state.SessionView, reply *state
 
 // visibleMainColTexts 仅采集对话流正文列（排除左侧 question-nav 轨与右侧滚动条）内的可见文本纵坐标快照，
 // 供逐帧比对任意共有锚点是否严格单调向下平移（向上滚动时内容必须只向下移，绝不允许回砸上跳）。
-func visibleMainColTexts(tt *ui.Tester, listRect ui.Rect) map[string]float32 {
-	out := make(map[string]float32, 32)
+// 同文案多副本全部按出现纵坐标记录，避免顶部新滑入的同文案段落覆盖原段落纵坐标造成误报。
+func visibleMainColTexts(tt *ui.Tester, listRect ui.Rect) map[string][]float32 {
+	out := make(map[string][]float32, 32)
 	for _, acc := range tt.AccessAll() {
 		if acc.Role == ui.RoleButton || acc.Bounds.H <= 0 || acc.Bounds.W <= 0 {
 			continue
@@ -225,25 +226,38 @@ func visibleMainColTexts(tt *ui.Tester, listRect ui.Rect) map[string]float32 {
 		if len(name) < 8 {
 			continue
 		}
-		if _, dup := out[name]; !dup {
-			out[name] = acc.Bounds.Y
-		}
+		out[name] = append(out[name], acc.Bounds.Y)
 	}
 	return out
 }
 
 // checkSharedAnchorsNoSnapBack 断言两帧间所有共有的正文列锚点纵坐标未出现向上回砸（curY < prevY - tol）。
-func checkSharedAnchorsNoSnapBack(t *testing.T, phase string, prev, cur map[string]float32, tol float32) int {
+func checkSharedAnchorsNoSnapBack(t *testing.T, phase string, prev, cur map[string][]float32, tol float32) int {
 	t.Helper()
 	checked := 0
-	for name, py := range prev {
-		cy, ok := cur[name]
-		if !ok {
+	for name, prevYs := range prev {
+		curYs, ok := cur[name]
+		if !ok || len(curYs) == 0 {
+			continue
+		}
+		// 对仅出现一次的唯一锚点严格逐一比对；对重复文案段验证至少存在平移后保持 >= prevY-tol 的对应副本。
+		if len(prevYs) == 1 && len(curYs) == 1 {
+			checked++
+			if curYs[0] < prevYs[0]-tol {
+				t.Fatalf("%s 发生向底端反向回砸！anchor=%q prevY=%.1f curY=%.1f drop=%.1f", phase, name, prevYs[0], curYs[0], prevYs[0]-curYs[0])
+			}
 			continue
 		}
 		checked++
-		if cy < py-tol {
-			t.Fatalf("%s 发生向底端反向回砸！anchor=%q prevY=%.1f curY=%.1f drop=%.1f", phase, name, py, cy, py-cy)
+		matched := false
+		for _, cy := range curYs {
+			if cy >= prevYs[0]-tol {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("%s 发生向底端反向回砸！anchor=%q prevY=%.1f curYs=%v", phase, name, prevYs[0], curYs)
 		}
 	}
 	return checked

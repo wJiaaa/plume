@@ -391,3 +391,7 @@ func approvalLeadingBadge(req agent.ApprovalRequest) *icons.BrandBadge {
 func (a *view) approvalButton(key string, icon, trailing *ui.SVG, label, tip string, tone kit.ActionButtonTone, disabled bool, onClick func()) {
 	kit.ActionButton(kit.ActionButtonSpec{Key: key, Label: label, Tooltip: tip, Icon: icon, TrailingIcon: trailing, IconSize: 12.5, Tone: tone, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: disabled, OnClick: onClick})
 }
+
+func isSubagentDispatchTool(name string) bool {
+	return name == "task" || name == "subagent" || name == "mcp__plume__task" || name == "mcp__plume_direct__task" || name == "mcp__plume-direct__task"
+}

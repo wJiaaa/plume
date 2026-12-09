@@ -36,12 +36,16 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	if isChild || isPopout {
 		centered = false
 	}
-	initLoc, maxW := ui.Untrack(c.Locale), a.ChatMaxWidth()
+	initLoc := ui.Untrack(c.Locale)
+	readMaxW := func() float32 {
+		if centered {
+			return kit.WelcomeMaxWidth
+		}
+		a.watchDomains(kit.DomainSettings)
+		return a.ChatMaxWidth()
+	}
 	pal := theme.Reader()
 	initM := locales.In(initLoc)
-	if centered {
-		maxW = kit.WelcomeMaxWidth
-	}
 	var outer, card ui.Element
 	var outerSize, paneSize, cardSize ui.Reader[ui.Size]
 	if pc.paneEl != nil && pc.paneEl.Valid() {
@@ -67,7 +71,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		if cardSize != nil && cardSize.Get().Width > 0 {
 			return cardSize.Get().Width
 		}
-		return fallbackComposerCardW(resolveOuterW(), maxW, centered, isChild || isPopout, pc.compEl)
+		return fallbackComposerCardW(resolveOuterW(), ui.Untrack(readMaxW), centered, isChild || isPopout, pc.compEl)
 	}
 	peekCardW := func() float32 { return ui.Untrack(resolveCardW) }
 	// 首帧同步初始化（全在 Untrack 中执行，零 Untracked 读取）。
@@ -116,7 +120,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		case centered:
 			return s.Padding(0)
 		default:
-			pl, pr := kit.ChatColumnInsets(resolveOuterW(), maxW)
+			pl, pr := kit.ChatColumnInsets(resolveOuterW(), readMaxW())
 			return s.Padding(0, pr, 19, pl)
 		}
 	}))
@@ -133,7 +137,9 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	}
 	inputFocusedSig, cardHoveredSig := ui.NewSignal(false), ui.NewSignal(false)
 	outer.Children(func() {
-		ui.Column().Key(pc.scoped("composer-stack")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW), s.Gap(8)).Children(func() {
+		ui.Column().Key(pc.scoped("composer-stack")).Style(
+			s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(readMaxW()) }), s.Gap(8),
+		).Children(func() {
 			if !centered {
 				colWFn, suppressTodo := pc.cp.MainColWidthReader(resolveOuterW), func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.App, pc.cp) }
 				type viewSlotKey struct {
@@ -150,6 +156,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 					if k.sv != nil {
 						if !isChild {
 							cards.BuildHandedOffStripForSession(a.App, a.host.Cards, locales.In(k.loc), pc.cp.ID, k.sid)
+							cards.BuildDockedComposerPlanLive(a.App, a.host.Cards, k.sv)
 						}
 						anim.InlineRelayFade(pc.scoped("todo-inline-relay"), suppressTodo, func() bool { return cards.HasOpenSessionTodos(a.App, k.sv) }, a.reducedReader(pal), func() { cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo) })
 					}

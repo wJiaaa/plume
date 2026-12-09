@@ -143,8 +143,8 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	if approveRect.Bounds.Y <= replyRect.Y {
 		t.Fatalf("计划草案应位于正文下方：reply=%+v approve=%+v", replyRect, approveRect.Bounds)
 	}
-	if likeAcc.Bounds.Y < approveRect.Bounds.Y+approveRect.Bounds.H-2 {
-		t.Fatalf("计划草案应位于底部操作栏之上：approve=%+v footerLike=%+v", approveRect.Bounds, likeAcc.Bounds)
+	if approveRect.Bounds.Y <= likeAcc.Bounds.Y+likeAcc.Bounds.H-2 {
+		t.Fatalf("计划草案应位于底部操作栏之下、悬浮输入框之上（#021/#008）：footerLike=%+v approve=%+v", likeAcc.Bounds, approveRect.Bounds)
 	}
 	if approveRect.Bounds.Y+approveRect.Bounds.H > compRect.Y {
 		t.Fatalf("计划草案绝不得压盖底部输入框：approve=%+v composer=%+v", approveRect.Bounds, compRect)
@@ -347,8 +347,8 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	if !ok {
 		t.Fatalf("计划完成报告应与 ItemAgentStatus 同时可见")
 	}
-	if statusAcc.Bounds.Y < reportBtn.Bounds.Y+reportBtn.Bounds.H-2 {
-		t.Fatalf("ItemAgentStatus 与统一计划卡不应垂直重叠：planReport=%+v status=%+v", reportBtn.Bounds, statusAcc.Bounds)
+	if reportBtn.Bounds.Y < statusAcc.Bounds.Y+statusAcc.Bounds.H-2 {
+		t.Fatalf("ItemAgentStatus 应位于计划完成报告之上且零垂直重叠（#021/#008）：status=%+v planReport=%+v", statusAcc.Bounds, reportBtn.Bounds)
 	}
 }
 
