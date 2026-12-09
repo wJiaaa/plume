@@ -101,16 +101,25 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		}
 	}
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
-	isLegacy, isChild, isPopout := a.IsLegacyPrimaryPane(cp), cp.Mode == pane.ModeChild, cp.IsPopout()
+	readMsgs := localeMsgsReader(c)
+	isLegacy := a.IsLegacyPrimaryPane(cp)
+	isChild := cp.Mode == pane.ModeChild
+	isPopout := cp.IsPopout()
 	isModalOpen := func() bool {
 		if isPopout {
 			return a.HasPopoutModalOpen(cp.ID)
 		}
 		return a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
 	}
-	paneW, paneH, dragOver := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, 0)), ui.NewSignal(cp.PaneRect.H), ui.NewSignal(false)
-	paneEl := ui.Column().Key(paneScopedKey(cp, "chat-pane")).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })))
+	paneW := ui.NewSignal(a.paneInitialWidth(cp, isLegacy, 0))
+	paneH := ui.NewSignal(cp.PaneRect.H)
+	dragOver := ui.NewSignal(false)
+	paneEl := ui.Column().Key(paneScopedKey(cp, "chat-pane")).Style(
+		s.Grow(1),
+		s.MinWidth(0),
+		s.Height(s.Fill),
+		s.Background(palShell(pal)),
+	)
 	cp.PaneHandle = paneEl
 	if isLegacy {
 		a.ChatPaneHandle = paneEl
@@ -168,7 +177,11 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 				if bk[0] == 1 {
 					scope = "in_chat"
 				}
-				ui.Box().Key(paneScopedKey(cp, "backdrop-host-"+scope)).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() { a.host.BuildBackdropLayer(scope) })
+				ui.Box().Key(paneScopedKey(cp, "backdrop-host-"+scope)).Style(
+					absFillStyles(s.ZIndex(-1))...,
+				).IgnoreInput(true).Children(func() {
+					a.host.BuildBackdropLayer(scope)
+				})
 			})
 		}
 		if !isChild {
@@ -203,12 +216,35 @@ func (a *view) buildEmptyPanePlaceholder(cp *pane.ChatPane, isPopout bool, textF
 }
 
 func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
-	errMemo := ui.NewMemo(func() string { a.watchDomains(kit.DomainChat, kit.DomainOverlays); return a.ErrorText })
+	errMemo := ui.NewMemo(func() string {
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		return a.ErrorText
+	})
 	ui.Show(func() bool { return errMemo.Get() != "" }, func() {
-		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(
+			s.Width(s.Fill),
+			s.Padding(8, 16),
+			s.Gap(8),
+			s.Align(s.Center),
+			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })),
+			theme.MotionAttr(motion.CollapseSpec()),
+		).Children(func() {
 			ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
-			ui.ButtonBase().Key(paneScopedKey(cp, "error-dismiss")).Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) })).Label(func() string { return readMsgs().CommonDismissToast() }).OnClick(func() { a.ErrorText = ""; a.Signals.Notify(kit.DomainChat, kit.DomainOverlays) }).
-				Children(func() { ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal))) })
+			ui.ButtonBase().Key(paneScopedKey(cp, "error-dismiss")).Style(
+				s.Width(22),
+				s.Height(22),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
+			).Label(func() string {
+				return readMsgs().CommonDismissToast()
+			}).OnClick(func() {
+				a.ErrorText = ""
+				a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+			}).Children(func() {
+				ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal)))
+			})
 		})
 	})
 	stewardMemo := ui.NewMemo(func() string {
@@ -222,18 +258,35 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 	})
 	ui.Show(func() bool { return stewardMemo.Get() != "" }, func() {
 		stopHovered := ui.NewSignal(false)
-		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Accent.Alpha(0.11)), s.BorderColor(cur.Accent.Alpha(0.28)))
-		}), theme.MotionAttr(motion.CollapseSpec())).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(
+			s.Width(s.Fill),
+			s.Padding(8, 16),
+			s.Gap(8),
+			s.Align(s.Center),
+			s.BorderWidth(0, 0, 1, 0),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Accent.Alpha(0.11)), s.BorderColor(cur.Accent.Alpha(0.28)))
+			}),
+			theme.MotionAttr(motion.CollapseSpec()),
+		).Children(func() {
 			ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.NoShrink(true))
 			ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0))
-			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(s.Height(24), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1), theme.HoverOf(pal), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				bg := cur.Card
-				if stopHovered.Get() {
-					bg = cur.CardHover
-				}
-				return s.Of(s.Radius(cur.RSM), s.BorderColor(cur.Line), s.Background(bg))
-			})).Label(func() string { return readMsgs().StewardStopButton() }).OnHover(stopHovered.Set).OnClick(func() {
+			ui.ButtonBase().Key(paneScopedKey(cp, "steward-stop-btn")).Style(
+				s.Height(24),
+				s.Padding(0, 10),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Cursor(s.CursorPointer),
+				s.BorderWidth(1),
+				theme.HoverOf(pal),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					bg := cur.Card
+					if stopHovered.Get() {
+						bg = cur.CardHover
+					}
+					return s.Of(s.Radius(cur.RSM), s.BorderColor(cur.Line), s.Background(bg))
+				}),
+			).Label(func() string { return readMsgs().StewardStopButton() }).OnHover(stopHovered.Set).OnClick(func() {
 				if a.host.StopSteward != nil {
 					a.host.StopSteward()
 				}
@@ -268,9 +321,13 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		a.watchDomains(kit.DomainSettings, kit.DomainOverlays, kit.DomainLayout)
 		return canDockMemo.Get() && a.Prefs.EnvironmentCardPrefs().Open
 	})
-	dockProgress := anim.AnimateToOrJump(func() float32 { return boolFloat(dockWantMemo.Get()) }, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}, func() bool {
-		return readRed() || !ownsEnvMemo.Get() || (envState != nil && !canDockMemo.Get() && envState.OverlayOpen)
-	})
+	dockProgress := anim.AnimateToOrJump(
+		func() float32 { return boolFloat(dockWantMemo.Get()) },
+		ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}},
+		func() bool {
+			return readRed() || !ownsEnvMemo.Get() || (envState != nil && !canDockMemo.Get() && envState.OverlayOpen)
+		},
+	)
 	curDockWMemo := ui.NewMemo(func() float32 {
 		if !ownsEnvMemo.Get() || envState == nil {
 			return 0
@@ -324,12 +381,23 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 					}
 					cards.BuildDockedTodoCard(a.App, a.host.Cards, sv, max(paneH.Peek(), cp.PaneRect.H))
 					ui.Show(func() bool { return dockProgress.Get() < 0.999 }, func() {
-						ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })), ui.LiveOpacity(func() float32 { return max(float32(0), 1-dockProgress.Get()) })).IgnoreInput(true)
+						ui.Box().Style(
+							absFillStyles(
+								s.Background(palShell(pal)),
+								ui.LiveOpacity(func() float32 { return max(float32(0), 1-dockProgress.Get()) }),
+							)...,
+						).IgnoreInput(true)
 					})
 				})
 			})
 		})
-		ui.Box().Key(paneScopedKey(cp, "composer-float-host")).Style(s.Position(s.Absolute), s.Left(0), s.Bottom(0), s.ZIndex(28), s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) })).PassThrough(true).Children(func() {
+		ui.Box().Key(paneScopedKey(cp, "composer-float-host")).Style(
+			s.Position(s.Absolute),
+			s.Left(0),
+			s.Bottom(0),
+			s.ZIndex(28),
+			s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) }),
+		).PassThrough(true).Children(func() {
 			composer.BuildComposerFor(a.App, a.host.Composer, cp)
 		})
 		a.buildFloatingApprovalOverlay(cp, curDockWMemo.Get)
@@ -339,7 +407,17 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 // BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
 func BuildFileDropOverlay(key string) {
 	pal := theme.Reader()
-	ui.Box().Key(key).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(50), s.Align(s.Center), s.Justify(s.Center), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, 0.36).Mix(cur.Accent.Alpha(0.28), 0.22) })), theme.MotionAttr(motion.BackdropFadeSpec())).IgnoreInput(true).Children(func() {
+	ui.Box().Key(key).Style(
+		absFillStyles(
+			s.ZIndex(50),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+				return s.RGBA(0, 0, 0, 0.36).Mix(cur.Accent.Alpha(0.28), 0.22)
+			})),
+			theme.MotionAttr(motion.BackdropFadeSpec()),
+		)...,
+	).IgnoreInput(true).Children(func() {
 		ui.Box().Style(s.Padding(7, 16), s.BorderWidth(1), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderColor(cur.Accent.Alpha(0.60)))
 		})).Children(func() {

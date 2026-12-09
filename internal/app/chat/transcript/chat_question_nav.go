@@ -144,9 +144,18 @@ func questionWindowBounds(total, center int) (start, end int) {
 type qnavRangeKey struct{ start, end, total int }
 
 // buildQuestionNavFor 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、最多 15 道放大镜波浪刻痕 + 悬停单问预览卡。
-func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, readSnap func() transcriptSnap, readPaneW func() float32, scrollSt *ui.ScrollState, bumpWindow func()) {
+func (a *view) buildQuestionNavFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	readSnap func() transcriptSnap,
+	readPaneW func() float32,
+	scrollSt *ui.ScrollState,
+	bumpWindow func(),
+) {
 	c, pal := ui.Current(), theme.Reader()
-	vp, readRed, readMsgs := a.TranscriptViewportFor(cp, view), a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
+	vp := a.TranscriptViewportFor(cp, view)
+	readRed := a.reducedReader(pal)
+	readMsgs := localeMsgsReader(c)
 	questionsMemo := ui.NewMemoFunc(func() []navQuestion {
 		sn := readSnap()
 		userCount := 0
@@ -171,7 +180,11 @@ func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, r
 		qnavCenter, qnavEngaged := ui.NewSignal(vp.QnavCenter), ui.NewSignal(vp.QnavEngaged)
 		qnavDismissed, qnavKeyboard := ui.NewSignal(vp.QnavDismissed), ui.NewSignal(vp.QnavKeyboard)
 		setState := func(kb, eng, dis bool, hov, ctr int) {
-			vp.QnavKeyboard, vp.QnavEngaged, vp.QnavDismissed, vp.QnavHovered, vp.QnavCenter = kb, eng, dis, hov, ctr
+			vp.QnavKeyboard = kb
+			vp.QnavEngaged = eng
+			vp.QnavDismissed = dis
+			vp.QnavHovered = hov
+			vp.QnavCenter = ctr
 			qnavKeyboard.Set(kb)
 			qnavEngaged.Set(eng)
 			qnavDismissed.Set(dis)
@@ -322,7 +335,11 @@ func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, r
 						})
 					}
 				})
-				ui.Show(func() bool { rk := rangeMemo.Get(); return rk.end < rk.total && railVis() }, func() {
+				showNextWin := func() bool {
+					rk := rangeMemo.Get()
+					return rk.end < rk.total && railVis()
+				}
+				ui.Show(showNextWin, func() {
 					winStepBtn("qnav-next-win", icons.ChevronDown, func() string { return readMsgs().ChatQuestionNavLater() }, +3)
 				})
 				type qnavPrev struct {
@@ -336,7 +353,15 @@ func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, r
 						return qnavPrev{}
 					}
 					pq, slot := qs[hov], hov-rk.start
-					return qnavPrev{true, pq.text, markdownExcerpt(pq.answer), max(float32(-24), min(float32((rk.end-rk.start)*12-80), float32(slot*12-24))), min(float32(320), max(float32(180), readPaneW()-60))}
+					topY := max(float32(-24), min(float32((rk.end-rk.start)*12-80), float32(slot*12-24)))
+					cardW := min(float32(320), max(float32(180), readPaneW()-60))
+					return qnavPrev{
+						ok:      true,
+						text:    pq.text,
+						excerpt: markdownExcerpt(pq.answer),
+						topY:    topY,
+						cardW:   cardW,
+					}
 				})
 				ui.Show(func() bool { return previewMemo.Get().ok }, func() {
 					card := theme.ApplyMotion(ui.Column().Key(paneScopedKey(cp, "qnav-preview")).Style(
@@ -347,7 +372,13 @@ func (a *view) buildQuestionNavFor(view *state.SessionView, cp *pane.ChatPane, r
 						}),
 					), motion.PopoverSpec()).IgnoreInput(true)
 					card.Children(func() {
-						ui.Text(func() string { return previewMemo.Get().text }).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.LineHeight(1.45), s.TextColor(palInk(pal)), s.MaxLines(2))
+						ui.Text(func() string { return previewMemo.Get().text }).Style(
+							s.FontSize(13.5),
+							s.FontWeight(theme.WeightMedium),
+							s.LineHeight(1.45),
+							s.TextColor(palInk(pal)),
+							s.MaxLines(2),
+						)
 						ui.Show(func() bool { return previewMemo.Get().excerpt != "" }, func() {
 							ui.Text(func() string { return previewMemo.Get().excerpt }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(palMuted(pal)), s.MaxLines(3))
 						})

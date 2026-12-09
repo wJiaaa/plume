@@ -87,14 +87,27 @@ type tailRenderKey struct {
 
 // buildTranscriptTailFor 以静态快照渲染转录底部运行行或停下/失败续写行（供非列表单测直接调用）。
 func (a *view) buildTranscriptTailFor(view *state.SessionView, cp *pane.ChatPane, turnMsgs []*state.ChatMessage, last *state.ChatMessage, running, revealed bool) {
-	a.buildTranscriptTailLiveFor(view, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return last }, func() bool { return running }, func() bool { return revealed })
+	a.buildTranscriptTailLiveFor(
+		view,
+		cp,
+		func() []*state.ChatMessage { return turnMsgs },
+		func() *state.ChatMessage { return last },
+		func() bool { return running },
+		func() bool { return revealed },
+	)
 }
 
 // buildTranscriptTailLiveFor 在目标窗格转录最底部响应式渲染运行行或停下/失败续写行，
 // 运行态直连 chatrun.BuildRunningIndicatorForLive，跨步切换绝不卸载重挂。
-func (a *view) buildTranscriptTailLiveFor(view *state.SessionView, cp *pane.ChatPane, readTurnMsgs func() []*state.ChatMessage, readLast func() *state.ChatMessage, readRunning, readRevealed func() bool) {
+func (a *view) buildTranscriptTailLiveFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	readTurnMsgs func() []*state.ChatMessage,
+	readLast func() *state.ChatMessage,
+	readRunning, readRevealed func() bool,
+) {
 	c, pal, sid := ui.Current(), theme.Reader(), paneSessionID(cp, view)
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	readMsgs := localeMsgsReader(c)
 	modeMemo := ui.NewMemo(func() tailRenderKey {
 		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
 		m := readMsgs()
@@ -248,13 +261,25 @@ func (a *view) buildResumeRowFor(cp *pane.ChatPane, note string, msgID int, pal 
 	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("resume-%d", msgID))).Style(s.Width(s.Fill), s.Height(24), s.Gap(8), s.Align(s.Center)).Children(func() {
 		ui.Text(note).Style(s.FontSize(13), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(note)
 		if continueAction != nil || retryAction != nil {
-			ui.Text("·").Style(s.FontSize(13), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })), s.SingleLine(true), s.NoShrink(true))
+			ui.Text("·").Style(s.FontSize(13), s.TextColor(palLine(pal)), s.SingleLine(true), s.NoShrink(true))
 		}
 		if continueAction != nil {
-			a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)), icons.Play, func() string { return readMsgs().ChatContinue() }, func() string { return readMsgs().ChatContinueTooltip() }, continueAction)
+			a.quietIconButton(
+				paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
+				icons.Play,
+				func() string { return readMsgs().ChatContinue() },
+				func() string { return readMsgs().ChatContinueTooltip() },
+				continueAction,
+			)
 		}
 		if retryAction != nil {
-			a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)), icons.RotateCcw, func() string { return readMsgs().RetryConfirmButton() }, func() string { return readMsgs().ChatRegenerateTooltip() }, retryAction)
+			a.quietIconButton(
+				paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
+				icons.RotateCcw,
+				func() string { return readMsgs().RetryConfirmButton() },
+				func() string { return readMsgs().ChatRegenerateTooltip() },
+				retryAction,
+			)
 		}
 	})
 }
@@ -264,9 +289,17 @@ func (a *view) quietIconButton(key string, icon *ui.SVG, labelFn, tipFn func() s
 }
 
 // buildUserMessageActionsFor 对齐旧 Plume UserBubble.tsx，所有会话操作优先走目标会话回调。
-func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, targetHovered, readLastUser, readRunning func() bool) {
+func (a *view) buildUserMessageActionsFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	m *state.ChatMessage,
+	hoverTarget ui.Element,
+	targetHovered, readLastUser, readRunning func() bool,
+) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs, readRed, sid := func() locales.Messages { return locales.In(c.Locale()) }, a.reducedReader(pal), paneSessionID(cp, view)
+	readMsgs := localeMsgsReader(c)
+	readRed := a.reducedReader(pal)
+	sid := paneSessionID(cp, view)
 	copiedSig := ui.NewSignal(false)
 	revealAlpha := anim.AnimateToOrJump(func() float32 {
 		return anim.FadeRevealOpacity(copiedSig.Get() || (targetHovered != nil && targetHovered()) || hoverTarget.FocusWithin())
@@ -274,7 +307,13 @@ func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.Chat
 	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id))).Style(s.Height(30), s.Gap(6), s.Align(s.Center), ui.LiveOpacity(revealAlpha)).Children(func() {
 		if !m.CreatedAt.IsZero() {
 			sentNow := c.Now()
-			ui.Text(func() string { return kit.FormatSentAtFor(readMsgs(), m.CreatedAt, sentNow) }).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum")).Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
+			ui.Text(func() string {
+				return kit.FormatSentAtFor(readMsgs(), m.CreatedAt, sentNow)
+			}).Style(
+				s.FontSize(12),
+				s.TextColor(palFaint(pal)),
+				s.FontFeatures("tnum"),
+			).Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
 		}
 		a.copyMiniButtonWithTipFor(view, cp, m, nil, copiedSig)
 		if m.Seq >= 0 {
@@ -344,9 +383,22 @@ func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.Chat
 
 // buildReplyActionsFor 完全对齐 Arc 参考图：最新回复常显、历史回复悬停/聚焦平滑淡入，
 // 仅保留纯净图标按钮（版本切换 / 复制 / 重试 / 赞 / 踩），将时间戳与耗时速率收进悬停提示，零灰字噪点。
-func (a *view) buildReplyActionsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, targetHovered func() bool, userSeq int, isLastRound bool, turnHovered func() bool, stats *state.TurnFooterStats, sessionRunning bool) {
+func (a *view) buildReplyActionsFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	m *state.ChatMessage,
+	hoverTarget ui.Element,
+	targetHovered func() bool,
+	userSeq int,
+	isLastRound bool,
+	turnHovered func() bool,
+	stats *state.TurnFooterStats,
+	sessionRunning bool,
+) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs, readRed, sid := func() locales.Messages { return locales.In(c.Locale()) }, a.reducedReader(pal), paneSessionID(cp, view)
+	readMsgs := localeMsgsReader(c)
+	readRed := a.reducedReader(pal)
+	sid := paneSessionID(cp, view)
 	_, verTotal := view.TurnVersionInfo(userSeq)
 	copiedSig, feedbackSig := ui.NewSignal(false), ui.NewSignal(m.Feedback)
 	alwaysStatic := isLastRound || verTotal >= 2
@@ -411,8 +463,7 @@ func (a *view) buildReplyActionsFor(view *state.SessionView, cp *pane.ChatPane, 
 }
 
 func (a *view) copyMiniButtonWithTipFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, tipFn func() string, copiedSig *ui.Signal[bool]) {
-	c := ui.Current()
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	readMsgs := localeMsgsReader(ui.Current())
 	if tipFn == nil {
 		tipFn = locales.ChatCopyMessageTooltip
 	}

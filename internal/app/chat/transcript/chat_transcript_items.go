@@ -60,7 +60,15 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	}
 	var prevMsgTime time.Time
 
-	emitAssistantSeg := func(seg []*state.ChatMessage, isTailSeg bool, turn, userSeq int, isLastRound bool, stats *state.TurnFooterStats, footerTarget *state.ChatMessage, trailer bool) {
+	emitAssistantSeg := func(
+		seg []*state.ChatMessage,
+		isTailSeg bool,
+		turn, userSeq int,
+		isLastRound bool,
+		stats *state.TurnFooterStats,
+		footerTarget *state.ChatMessage,
+		trailer bool,
+	) {
 		if len(seg) == 0 {
 			return
 		}
@@ -86,7 +94,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		var thoughts []*state.ChatMessage
 		settleThoughts := func() {
 			for _, tm := range thoughts {
-				items = append(items, state.TranscriptItem{Kind: state.ItemThinking, Key: fmt.Sprintf("think-%d", tm.Id), TopGap: gapBefore(10), Turn: turn, Msg: tm, ThinkingLive: thinkingStillWriting(tm)})
+				items = append(items, state.TranscriptItem{
+					Kind:         state.ItemThinking,
+					Key:          fmt.Sprintf("think-%d", tm.Id),
+					TopGap:       gapBefore(10),
+					Turn:         turn,
+					Msg:          tm,
+					ThinkingLive: thinkingStillWriting(tm),
+				})
 			}
 			thoughts = nil
 		}
@@ -256,7 +271,15 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				if len(items) == 0 {
 					gap = 0
 				}
-				items = append(items, state.TranscriptItem{Kind: state.ItemUser, Key: fmt.Sprintf("user-%d", m.Id), TopGap: gap, Turn: turn, Msg: m, IsLastUser: k == lastUserIdx, ShowTimeSep: showTime})
+				items = append(items, state.TranscriptItem{
+					Kind:        state.ItemUser,
+					Key:         fmt.Sprintf("user-%d", m.Id),
+					TopGap:      gap,
+					Turn:        turn,
+					Msg:         m,
+					IsLastUser:  k == lastUserIdx,
+					ShowTimeSep: showTime,
+				})
 				if !m.CreatedAt.IsZero() {
 					prevMsgTime = m.CreatedAt
 				}
@@ -298,7 +321,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					emitRunsUpTo(cutSeq)
 				}
 				if modelChanged {
-					items = append(items, state.TranscriptItem{Kind: state.ItemModelSwitch, Key: fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID), TopGap: 10, Turn: turn, FromModel: lastCompletedModel, ToModel: tm.ModelID})
+					items = append(items, state.TranscriptItem{
+						Kind:      state.ItemModelSwitch,
+						Key:       fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
+						TopGap:    10,
+						Turn:      turn,
+						FromModel: lastCompletedModel,
+						ToModel:   tm.ModelID,
+					})
 				}
 				if tm.Done && tm.ModelID != "" {
 					lastCompletedModel = tm.ModelID

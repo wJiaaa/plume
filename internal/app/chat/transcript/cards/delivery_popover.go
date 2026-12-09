@@ -188,7 +188,19 @@ func (d *deliveryHoverCtrl) maybeScheduleHide() {
 	})
 }
 
-func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, detailSize, captionSize float32, m locales.Messages) {
+func buildDeliveryDiffPopover(
+	ctx *deliveryCardCtx,
+	f filechanges.ChangedFile,
+	diffCacheKey *string,
+	m locales.Messages,
+) {
+	a := ctx.app
+	h := ctx.host
+	ctrl := ctx.ctrl
+	entry := ctx.entry
+	detailSize := ctx.detailSize
+	captionSize := ctx.captionSize
+	_ = m
 	anchor := entry.RowHandles[f.Path]
 	if anchor == nil || !anchor.Valid() {
 		return
@@ -278,29 +290,36 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, en
 }
 
 func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string, st deliveryCtxMenuState, m locales.Messages) {
+	addItem := func(key string, icon *ui.SVG, label string, action func()) {
+		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+			Key:   key,
+			Icon:  icon,
+			Label: label,
+			OnClick: func() {
+				ctrl.closeContextMenu()
+				action()
+			},
+		})
+	}
 	overlay.ContextMenu(overlay.ContextMenuSpec{
 		Key: "delivery-ctx-" + cacheKey, Point: st.Point, Label: st.DisplayPath, OnClose: ctrl.closeContextMenu,
 		Body: func() {
 			if h.OpenFilePreview != nil && !st.IsDeleted {
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-					Key: "dctx-open", Icon: icons.ExternalLink, Label: m.MdContextOpenInFiles(),
-					OnClick: func() { ctrl.closeContextMenu(); h.OpenFilePreview(st.Path) },
+				addItem("dctx-open", icons.ExternalLink, m.MdContextOpenInFiles(), func() {
+					h.OpenFilePreview(st.Path)
 				})
 			}
 			if !st.IsDeleted {
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-					Key: "dctx-reveal", Icon: icons.FolderOpen, Label: m.SettingsRevealInFinder(),
-					OnClick: func() { ctrl.closeContextMenu(); mygo.Shell.ShowItemInFolder(st.Path) },
+				addItem("dctx-reveal", icons.FolderOpen, m.SettingsRevealInFinder(), func() {
+					mygo.Shell.ShowItemInFolder(st.Path)
 				})
 			}
 			kit.PopoverMenuSeparator()
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-				Key: "dctx-copy-rel", Icon: icons.Copy, Label: m.MdContextCopyRelPath(),
-				OnClick: func() { ctrl.closeContextMenu(); ui.Current().WriteClipboard(st.DisplayPath) },
+			addItem("dctx-copy-rel", icons.Copy, m.MdContextCopyRelPath(), func() {
+				ui.Current().WriteClipboard(st.DisplayPath)
 			})
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-				Key: "dctx-copy-abs", Icon: icons.Copy, Label: m.MdContextCopyAbsPath(),
-				OnClick: func() { ctrl.closeContextMenu(); ui.Current().WriteClipboard(st.Path) },
+			addItem("dctx-copy-abs", icons.Copy, m.MdContextCopyAbsPath(), func() {
+				ui.Current().WriteClipboard(st.Path)
 			})
 		},
 	})

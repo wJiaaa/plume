@@ -280,7 +280,12 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 		if len(it.Substeps) > 0 {
 			for idx, raw := range it.Substeps {
 				if txt := strings.TrimSpace(raw); txt != "" {
-					meta.Substeps = append(meta.Substeps, statewf.TodoSubstepMeta{ID: fmt.Sprintf("lit-%s-%d", it.ID, idx), Kind: statewf.InferSubstepKindFromText(txt), Literal: txt, State: statewf.TodoSubstepDone})
+					meta.Substeps = append(meta.Substeps, statewf.TodoSubstepMeta{
+						ID:      fmt.Sprintf("lit-%s-%d", it.ID, idx),
+						Kind:    statewf.InferSubstepKindFromText(txt),
+						Literal: txt,
+						State:   statewf.TodoSubstepDone,
+					})
 				}
 			}
 		} else if len(traceSubs) > 0 {

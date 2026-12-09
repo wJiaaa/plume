@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -126,7 +127,16 @@ func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindo
 }
 
 // ApplyCompactionProgressToView 将压缩阶段进度事件实时合入 SessionView.CompactionRuns（经 transcript 转发，满足 shell 导入白名单）。
-func ApplyCompactionProgressToView(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun) {
+func ApplyCompactionProgressToView(
+	sv *state.SessionView,
+	stage string,
+	manual bool,
+	via, reason string,
+	attempt int,
+	errText string,
+	beforeMsgs, afterMsgs int,
+	run *session.CompactionRun,
+) {
 	cards.ApplyCompactionProgressToView(sv, stage, manual, via, reason, attempt, errText, beforeMsgs, afterMsgs, run)
 }
 func paneID(cp *pane.ChatPane) string {
@@ -171,6 +181,20 @@ func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
 func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
 }
+func palShell(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Shell })
+}
+func palLine(r ui.Reader[theme.Palette]) func() s.Color {
+	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Line })
+}
+func localeMsgsReader(c *ui.Context) func() locales.Messages {
+	return func() locales.Messages { return locales.In(c.Locale()) }
+}
+func absFillStyles(extra ...s.Attr) []s.Attr {
+	attrs := make([]s.Attr, 0, 5+len(extra))
+	attrs = append(attrs, s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0))
+	return append(attrs, extra...)
+}
 func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {
 	pr := theme.ReducedOf(r)
 	return func() bool { return (a != nil && a.App != nil && a.ReduceMotion()) || pr() }
@@ -203,11 +227,43 @@ func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
 	if dst == nil || src == nil || dst == src {
 		return
 	}
-	dst.Theme, dst.Extensions, dst.Reveal, dst.WrapCode, dst.ShareSelection, dst.StripEmoji = src.Theme, src.Extensions, src.Reveal, src.WrapCode, src.ShareSelection, src.StripEmoji
-	dst.OnLink, dst.LinkMenu, dst.Preview, dst.LinkIcon, dst.LinkIconRevision, dst.LinkColor, dst.LinkTransition = src.OnLink, src.LinkMenu, src.Preview, src.LinkIcon, src.LinkIconRevision, src.LinkColor, src.LinkTransition
-	dst.Anchor, dst.AnchorBlock, dst.OnTask, dst.Resolve, dst.CodeLink, dst.FileLink, dst.FileActionBar = src.Anchor, src.AnchorBlock, src.OnTask, src.Resolve, src.CodeLink, src.FileLink, src.FileActionBar
-	dst.LoadImage, dst.OnImageClick, dst.OpenImage, dst.ImageScope, dst.ResolveRevision, dst.ResolveScope = src.LoadImage, src.OnImageClick, src.OpenImage, src.ImageScope, src.ResolveRevision, src.ResolveScope
-	dst.CodeBlock, dst.Code, dst.Math, dst.InlineMath, dst.HTML, dst.Block, dst.BlockKinds = src.CodeBlock, src.Code, src.Math, src.InlineMath, src.HTML, src.Block, src.BlockKinds
+	dst.Theme = src.Theme
+	dst.Extensions = src.Extensions
+	dst.Reveal = src.Reveal
+	dst.WrapCode = src.WrapCode
+	dst.ShareSelection = src.ShareSelection
+	dst.StripEmoji = src.StripEmoji
+
+	dst.OnLink = src.OnLink
+	dst.LinkMenu = src.LinkMenu
+	dst.Preview = src.Preview
+	dst.LinkIcon = src.LinkIcon
+	dst.LinkIconRevision = src.LinkIconRevision
+	dst.LinkColor = src.LinkColor
+	dst.LinkTransition = src.LinkTransition
+
+	dst.Anchor = src.Anchor
+	dst.AnchorBlock = src.AnchorBlock
+	dst.OnTask = src.OnTask
+	dst.Resolve = src.Resolve
+	dst.CodeLink = src.CodeLink
+	dst.FileLink = src.FileLink
+	dst.FileActionBar = src.FileActionBar
+
+	dst.LoadImage = src.LoadImage
+	dst.OnImageClick = src.OnImageClick
+	dst.OpenImage = src.OpenImage
+	dst.ImageScope = src.ImageScope
+	dst.ResolveRevision = src.ResolveRevision
+	dst.ResolveScope = src.ResolveScope
+
+	dst.CodeBlock = src.CodeBlock
+	dst.Code = src.Code
+	dst.Math = src.Math
+	dst.InlineMath = src.InlineMath
+	dst.HTML = src.HTML
+	dst.Block = src.Block
+	dst.BlockKinds = src.BlockKinds
 }
 
 const userBubbleBudgetCapRunes = 600
@@ -223,13 +279,20 @@ func transcriptRoundWeightsCached(v *state.SessionView) []int {
 			sig = kit.FnvMixUint64(sig, 0)
 			continue
 		}
-		sig = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixBool(sig, m.Mine), m.BubbleExpanded), uint64(m.Id)), uint64(len(m.Text))), uint64(len(m.DisplayText)))
+		sig = kit.FnvMixBool(sig, m.Mine)
+		sig = kit.FnvMixBool(sig, m.BubbleExpanded)
+		sig = kit.FnvMixUint64(sig, uint64(m.Id))
+		sig = kit.FnvMixUint64(sig, uint64(len(m.Text)))
+		sig = kit.FnvMixUint64(sig, uint64(len(m.DisplayText)))
 	}
 	if v.RoundWeights.Valid && v.RoundWeights.Count == len(v.Messages) && v.RoundWeights.Sig == sig {
 		return v.RoundWeights.Values
 	}
 	w := transcriptRoundWeights(v.Messages)
-	v.RoundWeights.Valid, v.RoundWeights.Sig, v.RoundWeights.Count, v.RoundWeights.Values = true, sig, len(v.Messages), w
+	v.RoundWeights.Valid = true
+	v.RoundWeights.Sig = sig
+	v.RoundWeights.Count = len(v.Messages)
+	v.RoundWeights.Values = w
 	return w
 }
 
@@ -337,7 +400,10 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 		switch items[len(items)-1].Kind {
 		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
 			last := &items[len(items)-1]
-			last.HasTail, last.TurnMessages, last.LastReplyMsg, last.SessionActive = true, lastTurn, lastReply, running
+			last.HasTail = true
+			last.TurnMessages = lastTurn
+			last.LastReplyMsg = lastReply
+			last.SessionActive = running
 			return items
 		}
 	}
@@ -374,7 +440,13 @@ func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *
 	}
 }
 
-func (a *view) syncVisiblePluginCardsForSnap(cp *pane.ChatPane, sid string, view *state.SessionView, listEl *ui.ListElement[state.TranscriptItem, string], items []state.TranscriptItem) {
+func (a *view) syncVisiblePluginCardsForSnap(
+	cp *pane.ChatPane,
+	sid string,
+	view *state.SessionView,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	items []state.TranscriptItem,
+) {
 	if a.host.SyncVisiblePluginCards == nil {
 		return
 	}

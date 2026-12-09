@@ -48,13 +48,20 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
 		h = kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(m.Id)), uint64(m.Seq)), m.ModelID)
-		for _, bv := range [10]bool{m.Mine, m.Steered, m.Delivery != nil, m.Done, m.ReplyChunkReady(), m.Stopped, m.Failed != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m)} {
+		for _, bv := range [10]bool{
+			m.Mine, m.Steered, m.Delivery != nil, m.Done, m.ReplyChunkReady(),
+			m.Stopped, m.Failed != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m),
+		} {
 			h = kit.FnvMixBool(h, bv)
 		}
 		if m.Done || m.Mine {
 			h = kit.FnvMixUint64(h, uint64(len(m.Text)))
 		}
-		for _, nv := range [9]int64{int64(len(m.DisplayText)), int64(len(m.FileRefs)), int64(len(m.Images)), int64(len(m.ToolImages)), m.CreatedAt.UnixNano(), m.StartedAt.UnixNano(), m.FirstWordAt.UnixNano(), m.FinishedAt.UnixNano(), int64(m.OutputTokens)} {
+		for _, nv := range [9]int64{
+			int64(len(m.DisplayText)), int64(len(m.FileRefs)), int64(len(m.Images)), int64(len(m.ToolImages)),
+			m.CreatedAt.UnixNano(), m.StartedAt.UnixNano(), m.FirstWordAt.UnixNano(), m.FinishedAt.UnixNano(),
+			int64(m.OutputTokens),
+		} {
 			h = kit.FnvMixUint64(h, uint64(nv))
 		}
 		if m.FileChanges != nil {
@@ -62,7 +69,12 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 		}
 		h = kit.FnvMixUint64(h, uint64(len(m.ToolCalls)))
 		for _, tc := range m.ToolCalls {
-			h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, tc.Id), tc.Name), chattools.ToolCategory(tc)), tc.Pending), tc.Done), chattools.IsUnclassifiedPendingTool(tc))
+			h = kit.FnvMixString(h, tc.Id)
+			h = kit.FnvMixString(h, tc.Name)
+			h = kit.FnvMixString(h, chattools.ToolCategory(tc))
+			h = kit.FnvMixBool(h, tc.Pending)
+			h = kit.FnvMixBool(h, tc.Done)
+			h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
 			if tc.Changes != nil {
 				h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs))), tc.Changes.Warning)
 			}
@@ -106,7 +118,12 @@ func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, runn
 }
 
 // sessionTranscriptItemsWindowedForApp 按视口回合窗口（轮数 + 字符预算双上限）构建并缓存对话流条目，跳过窗外前置回合的 Markdown 拆块解析。
-func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp *state.TranscriptViewport, running, showThinking, isChild bool) (items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int) {
+func sessionTranscriptItemsWindowedForApp(
+	a *state.App,
+	v *state.SessionView,
+	vp *state.TranscriptViewport,
+	running, showThinking, isChild bool,
+) (items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int) {
 	if v == nil {
 		return nil, 0, 0, 0, nil
 	}
@@ -127,8 +144,13 @@ func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp
 		return vp.WindowCacheItems[:len(vp.WindowCacheItems):len(vp.WindowCacheItems)], startRound, endRound, totalRounds, roundWeights
 	}
 	items = buildTranscriptItemsForViewEx(v, f.buildOpts(running, showThinking, startRound, endRound, roundWeights))
-	vp.WindowCacheItems, vp.WindowCacheSig, vp.WindowCacheCount = items, sig, len(v.Messages)
-	vp.WindowCacheStart, vp.WindowCacheEnd, vp.WindowCacheTotal, vp.WindowCacheValid = startRound, endRound, totalRounds, true
+	vp.WindowCacheItems = items
+	vp.WindowCacheSig = sig
+	vp.WindowCacheCount = len(v.Messages)
+	vp.WindowCacheStart = startRound
+	vp.WindowCacheEnd = endRound
+	vp.WindowCacheTotal = totalRounds
+	vp.WindowCacheValid = true
 	return items[:len(items):len(items)], startRound, endRound, totalRounds, roundWeights
 }
 
@@ -138,7 +160,10 @@ func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThink
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
 	}
 	items := buildTranscriptItemsForViewEx(v, f.buildOpts(running, showThinking, 0, -1, nil))
-	v.TranscriptCacheItems, v.TranscriptCacheSig, v.TranscriptCacheCount, v.TranscriptCacheValid = items, sig, len(v.Messages), true
+	v.TranscriptCacheItems = items
+	v.TranscriptCacheSig = sig
+	v.TranscriptCacheCount = len(v.Messages)
+	v.TranscriptCacheValid = true
 	return items[:len(items):len(items)]
 }
 
@@ -185,7 +210,17 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 }
 
 // buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并响应式挂载操作栏。
-func (a *view) buildReplyChunkSegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, rowKey string, readSnap func() transcriptSnap, turnHovered func() bool) {
+func (a *view) buildReplyChunkSegmentFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	mdOpts *markdown.Options,
+	m *state.ChatMessage,
+	doc *markdown.PreparedDocument,
+	chunkIdx int,
+	rowKey string,
+	readSnap func() transcriptSnap,
+	turnHovered func() bool,
+) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
@@ -353,7 +388,16 @@ type (
 	}
 )
 
-func (a *view) computeTranscriptSnap(view *state.SessionView, cp *pane.ChatPane, vp *state.TranscriptViewport, scrollSt *ui.ScrollState, sid, sessionKey string, isChild bool, now time.Time, slackMeasured float32) transcriptSnap {
+func (a *view) computeTranscriptSnap(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	vp *state.TranscriptViewport,
+	scrollSt *ui.ScrollState,
+	sid, sessionKey string,
+	isChild bool,
+	now time.Time,
+	slackMeasured float32,
+) transcriptSnap {
 	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.App, view, vp, view.Cancel != nil, a.Prefs.ShowThinking, isChild)
 	hasLater := endRound < totalRounds
 	var statusGroups map[string][]string
@@ -383,17 +427,29 @@ func (a *view) computeTranscriptSnap(view *state.SessionView, cp *pane.ChatPane,
 		items = append(items, state.TranscriptItem{Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1})
 	}
 	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List 在流式与跨步全周期 0 销毁 0 重建。
-	groups, listItems, tail := make(map[string]liveToolGroup, 4), make([]state.TranscriptItem, len(items)), liveTailState{running: view.Cancel != nil}
+	groups := make(map[string]liveToolGroup, 4)
+	listItems := make([]state.TranscriptItem, len(items))
+	tail := liveTailState{running: view.Cancel != nil}
 	for i, it := range items {
 		row := it
 		if it.Kind == state.ItemToolGroup {
-			groups[it.GroupKey], row.GroupMembers = liveToolGroup{it.GroupMembers, it.SessionActive}, nil
+			groups[it.GroupKey] = liveToolGroup{it.GroupMembers, it.SessionActive}
+			row.GroupMembers = nil
 		}
 		if it.Kind == state.ItemTail || it.HasTail {
-			tail, row.TurnMessages, row.LastReplyMsg = liveTailState{it.TurnMessages, it.LastReplyMsg, it.SessionActive}, nil, nil
+			tail = liveTailState{it.TurnMessages, it.LastReplyMsg, it.SessionActive}
+			row.TurnMessages = nil
+			row.LastReplyMsg = nil
 		}
-		row.HasTail, row.SessionActive, row.ThinkingLive, row.IsLastUser = false, false, false, false
-		row.ShowActions, row.IsTurnTail, row.IsLastRound, row.UserSeq, row.TurnStats = false, false, false, 0, nil
+		row.HasTail = false
+		row.SessionActive = false
+		row.ThinkingLive = false
+		row.IsLastUser = false
+		row.ShowActions = false
+		row.IsTurnTail = false
+		row.IsLastRound = false
+		row.UserSeq = 0
+		row.TurnStats = nil
 		listItems[i] = row
 	}
 	return transcriptSnap{items, listItems, groups, statusGroups, tail, startRound, endRound, totalRounds, roundWeights, hasLater, holding, vp.Slack}

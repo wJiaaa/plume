@@ -285,18 +285,34 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 		listEl.ScrollToEnd()
 		if c := ui.Current(); c != nil {
 			c.Post(func() {
-				if (getGen == nil || getGen() == startGen) && vp.ListEl == listEl && vp.PendingJumpMsgID == 0 && vp.PendingAnchorKey == "" && !vp.Returning && vp.HoldUntil.IsZero() && (vp.ScrollState == nil || !vp.ScrollState.Scrolling()) {
+				canScroll := (getGen == nil || getGen() == startGen) &&
+					vp.ListEl == listEl &&
+					vp.PendingJumpMsgID == 0 &&
+					vp.PendingAnchorKey == "" &&
+					!vp.Returning &&
+					vp.HoldUntil.IsZero() &&
+					(vp.ScrollState == nil || !vp.ScrollState.Scrolling())
+				if canScroll {
 					listEl.ScrollToEnd()
 				}
 			})
 		}
 	}
 }
-func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int, viewH, distanceToBottom float32, holding bool) bool {
+func syncTranscriptWindowTrim(
+	vp *state.TranscriptViewport,
+	items []state.TranscriptItem,
+	startRound, endRound, totalRounds int,
+	roundWeights []int,
+	viewH, distanceToBottom float32,
+	holding bool,
+) bool {
 	if vp == nil {
 		return false
 	}
-	hasLater, atEnd, scrolling := endRound < totalRounds, vp.ListEl != nil && vp.ListEl.AtEnd(), vp.ScrollState != nil && vp.ScrollState.Scrolling()
+	hasLater := endRound < totalRounds
+	atEnd := vp.ListEl != nil && vp.ListEl.AtEnd()
+	scrolling := vp.ScrollState != nil && vp.ScrollState.Scrolling()
 	if hasLater || (!atEnd && viewH > 0 && distanceToBottom > viewH) {
 		vp.WindowLeftBottom = true
 	}
@@ -363,8 +379,13 @@ func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
 
 // buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主，退场期冻结 Bottom 与槽高防下坠和反向拽飞。
 func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() float32) {
-	dockHSig, floatHSig, exitingSig, toolsHost := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH(), cp.EnsureApprovalExiting(), a.host.Tools
-	colWFn, maxW, isCompactPad := cp.MainColWidthReader(nil), a.ChatMaxWidth(), cp.Mode == pane.ModeChild || cp.IsPopout()
+	dockHSig := cp.EnsureComposerDockH()
+	floatHSig := cp.EnsureApprovalFloatH()
+	exitingSig := cp.EnsureApprovalExiting()
+	toolsHost := a.host.Tools
+	colWFn := cp.MainColWidthReader(nil)
+	maxW := a.ChatMaxWidth()
+	isCompactPad := cp.Mode == pane.ModeChild || cp.IsPopout()
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
@@ -387,7 +408,10 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 		minH := cards.FrozenFloatMinHeight(exitingSig, colSize, floatHSig)
 		cardCol.Style(s.MinHeight(func() s.Length { return s.Px(minH.Get()) })).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, cp) })
 		ui.Watch(colSize.Get, func(sz, _ ui.Size) { cp.SetApprovalFloatH(sz.Height) })
-		ui.OnCleanup(func() { cp.SetApprovalFloatH(0); cp.SetApprovalExiting(false) })
+		ui.OnCleanup(func() {
+			cp.SetApprovalFloatH(0)
+			cp.SetApprovalExiting(false)
+		})
 	})
 }
 

@@ -110,7 +110,8 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 	a.AgentRuntime.Workflow.EnsureInit()
 	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(planSessionKey(view, ""))
 	snapMemo := ui.NewMemo(func() statewf.TodoFloatGeom {
-		_, _, _, _, _ = a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainChat), a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainLayout), planSig.Get()
+		watchAppDomains(a, kit.DomainSettings, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		_ = planSig.Get()
 		envState, cw, ch := a.EnvCardStateFor(renderPane), float32(0), float32(0)
 		if colWidthFn != nil {
 			cw = colWidthFn()
@@ -207,7 +208,8 @@ func buildTodoSlot(
 	a.AgentRuntime.Workflow.EnsureInit()
 	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(planSessionKey(view, ""))
 	visibleMemo := ui.NewMemo(func() bool {
-		_, _, _ = a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainChat), planSig.Get()
+		watchAppDomains(a, kit.DomainSettings, kit.DomainChat)
+		_ = planSig.Get()
 		if unified {
 			_ = a.Signals.Watch(kit.DomainOverlays)
 		}
@@ -243,7 +245,8 @@ func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *tod
 	}
 	c, pal := ui.Current(), theme.Reader()
 	sid, planKey := view.UiKey(), planSessionKey(view, "")
-	readRed, readMsgs := reducedReader(a, pal, false), func() locales.Messages { return locales.In(c.Locale()) }
+	readRed := reducedReader(a, pal, false)
+	readMsgs := localeMsgsReader(c, locales.Messages{})
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
 	planSig := plans.SessionSignal(planKey)
@@ -301,7 +304,8 @@ func buildTodoCardShell(a *state.App, h *Host, view *state.SessionView, mst *tod
 		ScrollState: scrollSt, LabelsFunc: func() agentplan.Labels { return buildAgentPlanLabels(readMsgs()) },
 		Hooks: buildAgentPlanHooks(sid, readModel, readRed),
 		Snapshot: func() agentplan.Snapshot {
-			_, _, _ = a.Signals.Watch(kit.DomainChat), a.Signals.Watch(kit.DomainOverlays), planSig.Get()
+			watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
+			_ = planSig.Get()
 			maxH := float32(0)
 			if listMaxHFn != nil {
 				maxH = listMaxHFn()
@@ -365,16 +369,36 @@ func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, s
 	if unified {
 		// 仅统一计划槽位联动右侧详情面板；旧式纯 todo_write 槽位以 !HasActiveUnifiedPlan 为挂载条件，
 		// 绝不可在点击展开子项时凭空 SyncTodos 创建 UnifiedPlan 导致当前卡片瞬间卸载销毁。
-		onSelectStep = func(stepID string) { ensurePlanLoaded(); plans.SelectStep(planKey, stepID); openRightPlanPanel() }
+		onSelectStep = func(stepID string) {
+			ensurePlanLoaded()
+			plans.SelectStep(planKey, stepID)
+			openRightPlanPanel()
+		}
 	}
 	return agentplan.Callbacks{
-		OnToggleOpen:  func(open bool) { a.AgentRuntime.Workflow.TodoOpen[sid] = open },
-		OnEditStep:    func(stepID, newTitle string) { ensurePlanLoaded(); plans.RenameStep(planKey, stepID, newTitle) },
-		OnReorderStep: func(fromIdx, toIdx int) { ensurePlanLoaded(); plans.ReorderStep(planKey, fromIdx, toIdx) },
-		OnAddStep:     func(title string) { ensurePlanLoaded(); plans.AddStep(planKey, title) },
-		OnDeleteStep:  func(stepID string) { ensurePlanLoaded(); plans.DeleteStep(planKey, stepID) },
-		OnSelectStep:  onSelectStep,
-		OnOpenReport:  func() { ensurePlanLoaded(); plans.OpenReportView(planKey); openRightPlanPanel() },
+		OnToggleOpen: func(open bool) { a.AgentRuntime.Workflow.TodoOpen[sid] = open },
+		OnEditStep: func(stepID, newTitle string) {
+			ensurePlanLoaded()
+			plans.RenameStep(planKey, stepID, newTitle)
+		},
+		OnReorderStep: func(fromIdx, toIdx int) {
+			ensurePlanLoaded()
+			plans.ReorderStep(planKey, fromIdx, toIdx)
+		},
+		OnAddStep: func(title string) {
+			ensurePlanLoaded()
+			plans.AddStep(planKey, title)
+		},
+		OnDeleteStep: func(stepID string) {
+			ensurePlanLoaded()
+			plans.DeleteStep(planKey, stepID)
+		},
+		OnSelectStep: onSelectStep,
+		OnOpenReport: func() {
+			ensurePlanLoaded()
+			plans.OpenReportView(planKey)
+			openRightPlanPanel()
+		},
 		OnKeepPlanning: func() {
 			ensurePlanLoaded()
 			reqID, feedback := resolvePendingReqID(), ""
@@ -395,7 +419,10 @@ func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, s
 				h.ResolvePlanApproval(reqID, reply)
 			}
 		},
-		OnPause: func() { plans.SetPhase(planKey, workflow.PhasePaused); triggerTodoPause(a, h, view.Id) },
+		OnPause: func() {
+			plans.SetPhase(planKey, workflow.PhasePaused)
+			triggerTodoPause(a, h, view.Id)
+		},
 		OnResume: func() {
 			plans.SetPhase(planKey, workflow.PhaseRunning)
 			st, n := readUnfinished()

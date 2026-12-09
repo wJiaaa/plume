@@ -148,13 +148,7 @@ func BuildCompactionRow(m locales.Messages, key string, run *session.CompactionR
 }
 
 func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
-	c := ui.Current()
-	readMsgs := func() locales.Messages {
-		if c != nil {
-			return locales.In(c.Locale())
-		}
-		return m
-	}
+	readMsgs := localeMsgsReader(ui.Current(), m)
 	status := strings.ToLower(strings.TrimSpace(run.Status))
 	detail := strings.TrimSpace(run.Note)
 	if run.Manual {
@@ -217,7 +211,16 @@ func resolveRetryEntries(m *state.ChatMessage, now time.Time) []*state.RetryEntr
 	}
 	if m.Retry != nil {
 		n := m.Retry
-		return []*state.RetryEntry{{Outcome: "waiting", Attempt: n.Attempt, MaxTries: n.MaxAttempts, Reason: n.Reason, Detail: n.Detail, Repeated: 1, Deadline: now.Add(max(time.Second, n.Delay)), Expanded: m.RetryExpanded}}
+		return []*state.RetryEntry{{
+			Outcome:  "waiting",
+			Attempt:  n.Attempt,
+			MaxTries: n.MaxAttempts,
+			Reason:   n.Reason,
+			Detail:   n.Detail,
+			Repeated: 1,
+			Deadline: now.Add(max(time.Second, n.Delay)),
+			Expanded: m.RetryExpanded,
+		}}
 	}
 	return nil
 }
@@ -246,7 +249,8 @@ func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bo
 		return
 	}
 	c, pal := ui.Current(), theme.Reader()
-	readRed, readMsgs := reducedReader(a, pal, reduced), func() locales.Messages { return locales.In(c.Locale()) }
+	readRed := reducedReader(a, pal, reduced)
+	readMsgs := localeMsgsReader(c, locales.Messages{})
 	nowSig, localRevSig := ui.NewSignal(c.Now()), ui.NewSignal(0)
 	mountNow := c.Now()
 
@@ -364,9 +368,12 @@ func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bo
 					continue
 				}
 				expSig, btnHovered := ui.NewSignal(entry.Expanded), ui.NewSignal(false)
-				arrowCol := anim.ChevronHoverColor(pal, btnHovered, func(pl theme.Palette) s.Color { return pl.InkFaint }, func(pl theme.Palette) s.Color { return pl.InkMuted })
+				arrowCol := faintToMutedHoverColor(pal, btnHovered)
 				var detailShown ui.Reader[float32]
-				ui.ButtonBase().Key(scopeKey(rowKey+"-hdr")).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.Padding(2, 2), s.Align(s.Center), s.Cursor(s.CursorPointer)).Label(summaryFn).Expanded(expSig).OnHover(btnHovered.Set).OnClick(func() {
+				ui.ButtonBase().Key(scopeKey(rowKey+"-hdr")).Style(
+					s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)),
+					s.Padding(2, 2), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				).Label(summaryFn).Expanded(expSig).OnHover(btnHovered.Set).OnClick(func() {
 					shrinking := float32(0)
 					if entry.Expanded && detailShown != nil {
 						shrinking = ui.Untrack(detailShown.Get)

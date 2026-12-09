@@ -69,14 +69,16 @@ func BuildHandedOffStripForSession(a *state.App, h *Host, m locales.Messages, pa
 	})
 }
 
-func buildHandedOffStripLive(pal ui.Reader[theme.Palette], m locales.Messages, keyPrefix string, itemsMemo *ui.Memo[[]HandedOffItem], idsMemo *ui.Memo[[]string], readRed func() bool, onOpen func(sessionID string)) {
-	c := ui.Current()
-	readMsgs := func() locales.Messages {
-		if c != nil {
-			return locales.In(c.Locale())
-		}
-		return m
-	}
+func buildHandedOffStripLive(
+	pal ui.Reader[theme.Palette],
+	m locales.Messages,
+	keyPrefix string,
+	itemsMemo *ui.Memo[[]HandedOffItem],
+	idsMemo *ui.Memo[[]string],
+	readRed func() bool,
+	onOpen func(sessionID string),
+) {
+	readMsgs := localeMsgsReader(ui.Current(), m)
 	pfx := ""
 	if trimmed := strings.TrimSpace(keyPrefix); trimmed != "" {
 		pfx = trimmed + "-"
@@ -298,12 +300,7 @@ func BuildHandedOffStripScoped(m locales.Messages, keyPrefix string, items []Han
 		return
 	}
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := func() locales.Messages {
-		if c != nil {
-			return locales.In(c.Locale())
-		}
-		return m
-	}
+	readMsgs := localeMsgsReader(c, m)
 	pfx := ""
 	if trimmed := strings.TrimSpace(keyPrefix); trimmed != "" {
 		pfx = trimmed + "-"

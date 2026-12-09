@@ -84,7 +84,9 @@ func (a *view) buildUserBubbleFor(
 	chipCopyMap map[ui.Element]map[int]string,
 ) {
 	c, pal := ui.Current(), theme.Reader()
-	loc, readMsgs, readRed := ui.Untrack(c.Locale), func() locales.Messages { return locales.In(c.Locale()) }, a.reducedReader(pal)
+	loc := ui.Untrack(c.Locale)
+	readMsgs := localeMsgsReader(c)
+	readRed := a.reducedReader(pal)
 	msgs, cwd, reduced := locales.In(loc), a.paneCWD(cp, view), ui.Untrack(readRed)
 
 	row := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Align(s.End))
@@ -126,7 +128,14 @@ func (a *view) buildUserBubbleFor(
 	})
 }
 
-func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage, sentFiles []kit.SentAttachment, lbImages []state.LightboxImage, readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
+func (a *view) buildUserBubbleImagesFor(
+	cp *pane.ChatPane,
+	m *state.ChatMessage,
+	sentFiles []kit.SentAttachment,
+	lbImages []state.LightboxImage,
+	readMsgs func() locales.Messages,
+	pal ui.Reader[theme.Palette],
+) {
 	if len(m.Images) == 0 {
 		return
 	}
@@ -177,7 +186,19 @@ func (a *view) buildUserBubbleImagesFor(cp *pane.ChatPane, m *state.ChatMessage,
 	})
 }
 
-func (a *view) buildUserBubbleBodyFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, bubbleCache *kit.SentBubbleCache, lbImages []state.LightboxImage, cwd string, readColW func() float32, readMsgs func() locales.Messages, readRed func() bool, pal ui.Reader[theme.Palette], chipCopyMap map[ui.Element]map[int]string) {
+func (a *view) buildUserBubbleBodyFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	m *state.ChatMessage,
+	bubbleCache *kit.SentBubbleCache,
+	lbImages []state.LightboxImage,
+	cwd string,
+	readColW func() float32,
+	readMsgs func() locales.Messages,
+	readRed func() bool,
+	pal ui.Reader[theme.Palette],
+	chipCopyMap map[ui.Element]map[int]string,
+) {
 	spoken := bubbleCache.Spoken
 	if strings.TrimSpace(spoken) == "" {
 		return

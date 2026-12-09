@@ -78,10 +78,18 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 	}
 	if msg.Delivery != nil {
 		d := msg.Delivery
-		spec.DeliveryKind, spec.SourceSession, spec.TargetSession, spec.ToolCallID = d.Kind, d.SourceSession, d.TargetSession, d.ToolCallID
-		spec.Status, spec.Summary, spec.Details = d.Status, d.Summary, d.Details
+		spec.DeliveryKind = d.Kind
+		spec.SourceSession = d.SourceSession
+		spec.TargetSession = d.TargetSession
+		spec.ToolCallID = d.ToolCallID
+		spec.Status = d.Status
+		spec.Summary = d.Summary
+		spec.Details = d.Details
 	} else {
-		spec.DeliveryKind, spec.Status, spec.Summary, spec.Title = "spawned_report", "done", parsedTitle, parsedTitle
+		spec.DeliveryKind = "spawned_report"
+		spec.Status = "done"
+		spec.Summary = parsedTitle
+		spec.Title = parsedTitle
 	}
 	if spec.Summary == "" {
 		spec.Summary = parsedTitle
@@ -97,7 +105,12 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 				matchTitle = strings.TrimSpace(specs[i].Summary)
 			}
 			for _, sum := range a.Sessions {
-				if matchTitle != "" && sum.SpawnOriginID() == sid && ((sum.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(sum.SpawnedFromMeta.Name), matchTitle)) || strings.EqualFold(strings.TrimSpace(sum.Title), matchTitle)) {
+				if matchTitle == "" || sum.SpawnOriginID() != sid {
+					continue
+				}
+				matchedMeta := sum.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(sum.SpawnedFromMeta.Name), matchTitle)
+				matchedTitle := strings.EqualFold(strings.TrimSpace(sum.Title), matchTitle)
+				if matchedMeta || matchedTitle {
 					specs[i].SourceSession = sum.ID
 					break
 				}
@@ -141,12 +154,26 @@ func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members
 
 // buildToolGroupOrPluginCardsFor 以静态快照渲染工具组或插件工具卡（供非虚拟列表测试或局部复用）。
 func (a *view) buildToolGroupOrPluginCardsFor(view *state.SessionView, cp *pane.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, width float32) {
-	a.buildToolGroupOrPluginCardsLiveFor(view, cp, groupKey, func() []state.ToolGroupMember { return members }, func() bool { return tailLive }, func() float32 { return width })
+	a.buildToolGroupOrPluginCardsLiveFor(
+		view,
+		cp,
+		groupKey,
+		func() []state.ToolGroupMember { return members },
+		func() bool { return tailLive },
+		func() float32 { return width },
+	)
 }
 
 // buildToolGroupOrPluginCardsLiveFor 优先将常规工具组直连 tools.BuildToolGroupForLive 以保持流式跨步动画零重建，
 // 仅在命中插件 ChatCardContributor 或协作 AnsweredBy 注脚时按段落派发插件卡与媒体预览条。
-func (a *view) buildToolGroupOrPluginCardsLiveFor(view *state.SessionView, cp *pane.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, readWidth func() float32) {
+func (a *view) buildToolGroupOrPluginCardsLiveFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	groupKey string,
+	readMembers func() []state.ToolGroupMember,
+	readTailLive func() bool,
+	readWidth func() float32,
+) {
 	c, sid := ui.Current(), paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
@@ -367,7 +394,15 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 		cardID = view.UiKey()
 	}
 	ui.Column().Key(paneScopedKey(cp, "plugin-conv-cards-"+cardID)).Style(s.Width(s.Fill), s.Padding(8, 0, 6, 0)).Children(func() {
-		a.RT.Plugins.BuildConversationCards(stateplugins.ConversationCardReq{SessionID: sid, CardID: cardID, Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView, BuildFallback: func() {}})
+		a.RT.Plugins.BuildConversationCards(stateplugins.ConversationCardReq{
+			SessionID:     sid,
+			CardID:        cardID,
+			Width:         width,
+			Popout:        popout,
+			WindowID:      windowID,
+			NewWebView:    newWebView,
+			BuildFallback: func() {},
+		})
 	})
 }
 
@@ -376,7 +411,11 @@ func (a *view) buildTranscriptAgentStatusFor(view *state.SessionView, cp *pane.C
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
-	c, sid, cwd, isChild, rowKey := ui.Current(), paneSessionID(cp, view), a.paneCWD(cp, view), cp != nil && cp.IsChild(), it.Key
+	c := ui.Current()
+	sid := paneSessionID(cp, view)
+	cwd := a.paneCWD(cp, view)
+	isChild := cp != nil && cp.IsChild()
+	rowKey := it.Key
 	readTaskIDs := func() []string { return readSnap().statusGroups[rowKey] }
 	ui.Column().Key(paneScopedKey(cp, "agent-status-row-"+rowKey)).Style(s.Width(s.Fill), s.Padding(2, 0, 4, 0)).Children(func() {
 		ui.DynamicOn(c.Locale, func(loc string) {

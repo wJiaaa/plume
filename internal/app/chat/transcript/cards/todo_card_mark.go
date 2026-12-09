@@ -170,7 +170,15 @@ var projectedPlanStatusMap = [...]agentplan.PlanStatus{
 	statewf.ProjectedPlanCompleted: agentplan.StatusCompleted, statewf.ProjectedPlanDraft: agentplan.StatusDraft,
 }
 
-func buildAgentPlanSnapshot(a *state.App, view *state.SessionView, tl statewf.TodoTimelineSnap, st todoStepState, listMaxH float32, compactHint bool, m locales.Messages) agentplan.Snapshot {
+func buildAgentPlanSnapshot(
+	a *state.App,
+	view *state.SessionView,
+	tl statewf.TodoTimelineSnap,
+	st todoStepState,
+	listMaxH float32,
+	compactHint bool,
+	m locales.Messages,
+) agentplan.Snapshot {
 	planKey := planSessionKey(view, "")
 	var pendingPayload *statewf.PlanPayload
 	if pa := FindPendingPlanForSession(a, planKey); pa != nil {
@@ -236,7 +244,12 @@ func mapSubstepsForStep(traceSubs []statewf.TodoSubstepMeta, rawSubs []string, s
 	subs := make([]agentplan.Substep, 0, len(rawSubs))
 	for idx, raw := range rawSubs {
 		if txt := strings.TrimSpace(raw); txt != "" {
-			subs = append(subs, agentplan.Substep{ID: fmt.Sprintf("lit-%s-%d", stepID, idx), Kind: mapSubstepKind(statewf.InferSubstepKindFromText(txt)), Text: txt, State: agentplan.SubstepDone})
+			subs = append(subs, agentplan.Substep{
+				ID:    fmt.Sprintf("lit-%s-%d", stepID, idx),
+				Kind:  mapSubstepKind(statewf.InferSubstepKindFromText(txt)),
+				Text:  txt,
+				State: agentplan.SubstepDone,
+			})
 		}
 	}
 	return subs

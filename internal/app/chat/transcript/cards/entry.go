@@ -109,10 +109,14 @@ func BuildTranscriptEdgeFadesWithDock(keyPrefix string, listEl *ui.ListElement[s
 		}
 		return [2]float32{botFade, botClear}
 	})
-	ui.Show(func() bool { m := botMemo.Get(); return m[0]+m[1] > 0.5 }, func() {
+	botTotalH := func() float32 {
+		m := botMemo.Get()
+		return m[0] + m[1]
+	}
+	ui.Show(func() bool { return botTotalH() > 0.5 }, func() {
 		botBox := ui.Box().Key(keyPrefix+"-edge-fade-bot").Style(
 			s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(10),
-			s.Height(func() s.Length { m := botMemo.Get(); return s.Px(m[0] + m[1]) }),
+			s.Height(func() s.Length { return s.Px(botTotalH()) }),
 		).IgnoreInput(true)
 		botBox.Draw(func(painter *ui.Painter, r ui.Rect) {
 			shell := pal.Peek().Shell
@@ -221,7 +225,13 @@ func getDim(sig *ui.Signal[float32]) float32 {
 // SmoothEffectiveFloatingDockHeight 将底部悬浮输入区与浮动审批/提问卡合并为单一联合占高平滑源：
 // 同一帧内的 dockH/floatH 变更经 c.Post 原子合并，退场期严禁将新增长的 dockH 与退场中 floatH 叠加计费；
 // 联合占高增大或 expandFloorSig 预推展开高度时实时瞬切防压盖，缩小时以 180ms EasePlumeOut 平滑回落。
-func SmoothEffectiveFloatingDockHeight(floating bool, dockHSig, floatHSig *ui.Signal[float32], reduced func() bool, expandFloorSig *ui.Signal[float32], exitingSigs ...*ui.Signal[bool]) ui.Reader[float32] {
+func SmoothEffectiveFloatingDockHeight(
+	floating bool,
+	dockHSig, floatHSig *ui.Signal[float32],
+	reduced func() bool,
+	expandFloorSig *ui.Signal[float32],
+	exitingSigs ...*ui.Signal[bool],
+) ui.Reader[float32] {
 	if !floating || (dockHSig == nil && floatHSig == nil) {
 		return ui.NewSignal(float32(0))
 	}

@@ -40,7 +40,19 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 }
 
 // buildReplySegmentFor 渲染一段回复正文与操作栏：历史已完成回复直走静态 markdown.View；流式回复消费 msg.EnsureStream() 走 markdown.Stream + 释放层追高。
-func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, readSnap func() transcriptSnap, readFollow func() bool, onReveal func(bool)) {
+func (a *view) buildReplySegmentFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	mdOpts *markdown.Options,
+	m *state.ChatMessage,
+	userSeq int,
+	isLastRound, showActions bool,
+	stats *state.TurnFooterStats,
+	sessionRunning bool,
+	readSnap func() transcriptSnap,
+	readFollow func() bool,
+	onReveal func(bool),
+) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
 	col.OnHover(colHovered.Set)
@@ -128,7 +140,10 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	if !initSup && len(initText) > m.RevealedPrefix {
 		m.RevealedPrefix = len(initText)
 	}
-	renderedSig, streamDoneSig, liveGrowthSig, suppressedSig := ui.NewSignal(initText), ui.NewSignal(initDone), ui.NewSignal(initLive), ui.NewSignal(initSup)
+	renderedSig := ui.NewSignal(initText)
+	streamDoneSig := ui.NewSignal(initDone)
+	liveGrowthSig := ui.NewSignal(initLive)
+	suppressedSig := ui.NewSignal(initSup)
 	scheduleWake := func(now, wake time.Time) {
 		if wake.IsZero() {
 			return
@@ -138,7 +153,10 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 			wakeLoop.Start()
 			return
 		}
-		wakeCancel = c.After(wake.Sub(now), func() { wakeCancel = nil; advancePace(c.Now()) })
+		wakeCancel = c.After(wake.Sub(now), func() {
+			wakeCancel = nil
+			advancePace(c.Now())
+		})
 	}
 	advancePace = func(now time.Time) {
 		stopWake()
@@ -230,7 +248,8 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 }
 func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, readLive func() bool) {
 	c, pal, cwd := ui.Current(), theme.Reader(), a.paneCWD(cp, view)
-	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
+	readRed := a.reducedReader(pal)
+	readMsgs := localeMsgsReader(c)
 	stateKey, ss := fmt.Sprintf("think-%d", m.Id), m.EnsureStream()
 	liveMemo := ui.NewMemo(func() bool { return readLive != nil && readLive() })
 	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
@@ -252,11 +271,34 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 		return [2]string{kit.LiveThinkingWordFor(msgs, elapsed), kit.FormatElapsed(elapsed)}
 	})
 	headHovered, hdrHovered := ui.NewSignal(false), ui.NewSignal(false)
-	fgAnim := anim.ChevronHoverColor(pal, hdrHovered, func(pl theme.Palette) s.Color { return pl.InkMuted }, func(pl theme.Palette) s.Color { return pl.Ink })
+	fgAnim := anim.ChevronHoverColor(
+		pal,
+		hdrHovered,
+		func(pl theme.Palette) s.Color { return pl.InkMuted },
+		func(pl theme.Palette) s.Color { return pl.Ink },
+	)
+	renderThinkWord := func(tag string, shimmer bool) {
+		anim.PlumeSwapText(
+			paneScopedKey(cp, "think-word-"+tag+"-"+stateKey),
+			func() string { return tag + ":" + summaryMemo.Get()[0] },
+			func() string { return summaryMemo.Get()[0] },
+			13,
+			palMuted(pal),
+			palInk(pal),
+			shimmer,
+			ui.Untrack(readRed),
+		)
+	}
 	var bodyShown ui.Reader[float32]
 	var bodyBoxEl ui.Element
 	ui.Column().Key(paneScopedKey(cp, "think-wrap-"+stateKey)).Style(s.Width(s.Fill)).Children(func() {
-		ui.Row().Key(paneScopedKey(cp, "think-head-"+stateKey)).Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26), s.Gap(4), s.Align(s.Center)).OnHover(headHovered.Set).Children(func() {
+		ui.Row().Key(paneScopedKey(cp, "think-head-"+stateKey)).Style(
+			s.AlignSelf(s.Start),
+			s.MaxWidth(s.Percent(100)),
+			s.MinHeight(26),
+			s.Gap(4),
+			s.Align(s.Center),
+		).OnHover(headHovered.Set).Children(func() {
 			modelID, modelName := a.ResolveMessageModel(cp, view, m)
 			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, liveMemo, headHovered, ui.Untrack(readRed))
 			hdr := ui.ButtonBase().Key(paneScopedKey(cp, "think-hdr-"+stateKey)).Style(
@@ -290,20 +332,26 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 			hdr.Children(func() {
 				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
 					ui.Show(liveMemo.Get, func() {
-						anim.PlumeSwapText(paneScopedKey(cp, "think-word-live-"+stateKey), func() string { return "live:" + summaryMemo.Get()[0] }, func() string { return summaryMemo.Get()[0] }, 13, palMuted(pal), palInk(pal), true, ui.Untrack(readRed))
+						renderThinkWord("live", true)
 						ui.Show(func() bool { return summaryMemo.Get()[1] != "" }, func() {
 							ui.Box().Style(s.Width(2), s.Height(2), s.Radius(1), s.Background(func() s.Color { return fgAnim.Get().Alpha(0.45) }), s.NoShrink(true))
 							ui.Text(func() string { return summaryMemo.Get()[1] }).Style(s.FontSize(12.5), s.TextColor(fgAnim.Get), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 						})
 					}, func() {
-						anim.PlumeSwapText(paneScopedKey(cp, "think-word-done-"+stateKey), func() string { return "done:" + summaryMemo.Get()[0] }, func() string { return summaryMemo.Get()[0] }, 13, palMuted(pal), palInk(pal), false, ui.Untrack(readRed))
+						renderThinkWord("done", false)
 						anim.RotatingChevron(openSig, 12, func() s.Color { return pal.Get().InkMuted.Alpha(0.75) }, 0.25, ui.Untrack(readRed))
 					})
 				})
 			})
 		})
 		bodyShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "think-body-"+stateKey), openSig, readRed, func() {
-			bodyBoxEl = ui.Box().Style(s.Width(s.Fill), s.Margin(4, 0, 2, 0), s.BorderWidth(0, 0, 0, 1.5), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })), s.Padding(2, 0, 2, 12))
+			bodyBoxEl = ui.Box().Style(
+				s.Width(s.Fill),
+				s.Margin(4, 0, 2, 0),
+				s.BorderWidth(0, 0, 0, 1.5),
+				s.BorderColor(palLine(pal)),
+				s.Padding(2, 0, 2, 12),
+			)
 			bodyBoxEl.Children(func() {
 				ui.Show(liveMemo.Get, func() {
 					tailMemo := ui.NewMemo(func() struct {
@@ -327,7 +375,11 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 						ui.Show(func() bool { return tailMemo.Get().omitted > 0 }, func() {
 							ui.Text(func() string { return readMsgs().ChatThinkingOmitted(tailMemo.Get().omitted) }).Style(s.FontSize(12), s.Italic(true), s.TextColor(palFaint(pal)))
 						})
-						ui.Text(func() string { return tailMemo.Get().shown }).Style(s.FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)), s.LineHeight(1.5), s.TextColor(palFaint(pal))).Selectable()
+						ui.Text(func() string { return tailMemo.Get().shown }).Style(
+							s.FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)),
+							s.LineHeight(1.5),
+							s.TextColor(palFaint(pal)),
+						).Selectable()
 					})
 				}, func() {
 					markdown.View(m.Thinking, chatmd.OptionsForPane(a.App, a.host.Markdown, cp, pal.Peek(), cwd, m.Id, chatmd.KindThinking)).Key(paneScopedKey(cp, "think-md-"+stateKey))
@@ -368,7 +420,13 @@ func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitt
 	return string(runes[cut:]), cut
 }
 func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) {
-	cards.BuildRetryRowForLive(a.App, func(k string) string { return paneScopedKey(cp, k) }, ui.Untrack(a.reducedReader(theme.Reader())), m, func(now time.Time, shrinking float32) { a.HoldTranscriptFor(cp, view, now, shrinking) })
+	cards.BuildRetryRowForLive(
+		a.App,
+		func(k string) string { return paneScopedKey(cp, k) },
+		ui.Untrack(a.reducedReader(theme.Reader())),
+		m,
+		func(now time.Time, shrinking float32) { a.HoldTranscriptFor(cp, view, now, shrinking) },
+	)
 }
 
 // specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，避免后台子代理广播导致插件卡片重建。
@@ -387,7 +445,9 @@ func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.Se
 		}
 		hasContrib := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, tc, width)) != nil
 		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), tc.IsError), hasContrib)
-		h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput))), uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput))), uint64(len(tc.Details)))
+		h = kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput)))
+		h = kit.FnvMixUint64(h, uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput)))
+		h = kit.FnvMixUint64(h, uint64(len(tc.Details)))
 	}
 	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
 }

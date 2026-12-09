@@ -116,12 +116,39 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 	})
 }
 
+type deliveryCardCtx struct {
+	app         *state.App
+	host        *Host
+	view        *state.SessionView
+	ctrl        *deliveryHoverCtrl
+	entry       *statewf.DeliveryEntry
+	cacheKey    string
+	detailSize  float32
+	captionSize float32
+	pal         ui.Reader[theme.Palette]
+	readRed     func() bool
+	readMsgs    func() locales.Messages
+}
+
 func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, sum filechanges.Summary, allCanUndo bool) {
 	c, pal := ui.Current(), theme.Reader()
-	readRed := reducedReader(a, pal, false)
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	uiSize := a.Prefs.FontSizeValue()
-	detailSize, captionSize := max(float32(11.5), uiSize-1), max(float32(10.5), uiSize-2)
+	ctrl := newDeliveryHoverCtrl(c, entry)
+	ui.OnCleanup(ctrl.dispose)
+
+	ctx := &deliveryCardCtx{
+		app:         a,
+		host:        host,
+		view:        view,
+		ctrl:        ctrl,
+		entry:       entry,
+		cacheKey:    cacheKey,
+		detailSize:  max(float32(11.5), uiSize-1),
+		captionSize: max(float32(10.5), uiSize-2),
+		pal:         pal,
+		readRed:     reducedReader(a, pal, false),
+		readMsgs:    localeMsgsReader(c, locales.Messages{}),
+	}
 
 	var undoableIDs []string
 	for _, f := range sum.Files {
@@ -130,8 +157,6 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		}
 	}
 
-	ctrl := newDeliveryHoverCtrl(c, entry)
-	ui.OnCleanup(ctrl.dispose)
 	expandedSig := ui.NewSignal(entry.Expanded)
 	diffCacheKey := ""
 
@@ -141,20 +166,20 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card.Alpha(0.30)), s.BorderColor(cur.Line))
 		}),
 	).Children(func() {
-		buildDeliveryHeader(a, host, ctrl, entry, sum, allCanUndo, undoableIDs, detailSize, captionSize, pal, readMsgs)
+		buildDeliveryHeader(ctx, sum, allCanUndo, undoableIDs)
 
 		ui.Column().Style(s.Width(s.Fill), s.Padding(3)).Children(func() {
 			baseCount := min(len(sum.Files), deliveryDefaultRows)
 			for idx, item := range sum.Files[:baseCount] {
-				buildDeliveryFileRow(a, host, ctrl, entry, cacheKey, idx, item, detailSize, captionSize, pal)
+				buildDeliveryFileRow(ctx, idx, item)
 			}
 			if len(sum.Files) > deliveryDefaultRows {
-				extraShown := anim.PlumeCollapseDynamic("delivery-extra-"+cacheKey, expandedSig, readRed, func() {
+				extraShown := anim.PlumeCollapseDynamic("delivery-extra-"+cacheKey, expandedSig, ctx.readRed, func() {
 					for idx, item := range sum.Files[deliveryDefaultRows:] {
-						buildDeliveryFileRow(a, host, ctrl, entry, cacheKey, deliveryDefaultRows+idx, item, detailSize, captionSize, pal)
+						buildDeliveryFileRow(ctx, deliveryDefaultRows+idx, item)
 					}
 				})
-				buildDeliveryExpandFooter(a, view, ctrl, entry, expandedSig, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, captionSize, readRed, pal, readMsgs)
+				buildDeliveryExpandFooter(ctx, expandedSig, len(sum.Files)-deliveryDefaultRows, extraShown)
 			}
 		})
 	})
@@ -168,7 +193,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 			entry.PreviewPath = ""
 			return
 		}
-		buildDeliveryDiffPopover(a, host, ctrl, entry, target, &diffCacheKey, detailSize, captionSize, ui.Untrack(readMsgs))
+		buildDeliveryDiffPopover(ctx, target, &diffCacheKey, ui.Untrack(ctx.readMsgs))
 	})
 
 	var lastCtxMenu deliveryCtxMenuState
@@ -180,11 +205,19 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		lastCtxMenu = st
 		return fmt.Sprintf("%s@%.0f,%.0f", st.Path, st.Point.X, st.Point.Y)
 	}, kit.PopoverHostOptions{}, func(string) {
-		buildDeliveryContextMenu(host, ctrl, cacheKey, lastCtxMenu, ui.Untrack(readMsgs))
+		buildDeliveryContextMenu(host, ctrl, cacheKey, lastCtxMenu, ui.Untrack(ctx.readMsgs))
 	})
 }
 
-func buildDeliveryHeader(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, sum filechanges.Summary, allCanUndo bool, undoableIDs []string, detailSize, captionSize float32, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
+func buildDeliveryHeader(ctx *deliveryCardCtx, sum filechanges.Summary, allCanUndo bool, undoableIDs []string) {
+	a := ctx.app
+	h := ctx.host
+	ctrl := ctx.ctrl
+	entry := ctx.entry
+	pal := ctx.pal
+	readMsgs := ctx.readMsgs
+	detailSize := ctx.detailSize
+	captionSize := ctx.captionSize
 	popoutPane := a.WindowPopoutPane()
 	// 左内边距 9px 配合 15px FileDiff SVG 内缩 ~1.9px，与下方文件行 3+8=11px 文字左缘严格光学齐平。
 	ui.Row().Key("delivery-hd-"+entry.TurnKey).Style(
@@ -288,7 +321,15 @@ func buildDeliveryHeadButton(pal ui.Reader[theme.Palette], spec deliveryHeadBtnS
 	}
 }
 
-func buildDeliveryFileRow(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, cacheKey string, idx int, f filechanges.ChangedFile, detailSize, captionSize float32, pal ui.Reader[theme.Palette]) {
+func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFile) {
+	a := ctx.app
+	h := ctx.host
+	ctrl := ctx.ctrl
+	entry := ctx.entry
+	cacheKey := ctx.cacheKey
+	detailSize := ctx.detailSize
+	captionSize := ctx.captionSize
+	pal := ctx.pal
 	popoutPane := a.WindowPopoutPane()
 	if entry.RowHandles == nil {
 		entry.RowHandles = map[string]*ui.Element{}
@@ -341,7 +382,21 @@ func buildDeliveryFileRow(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry 
 	})
 }
 
-func buildDeliveryExpandFooter(a *state.App, view *state.SessionView, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, expandedSig *ui.Signal[bool], cacheKey string, hiddenCount int, extraShown ui.Reader[float32], captionSize float32, readRed func() bool, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
+func buildDeliveryExpandFooter(
+	ctx *deliveryCardCtx,
+	expandedSig *ui.Signal[bool],
+	hiddenCount int,
+	extraShown ui.Reader[float32],
+) {
+	a := ctx.app
+	view := ctx.view
+	ctrl := ctx.ctrl
+	entry := ctx.entry
+	cacheKey := ctx.cacheKey
+	captionSize := ctx.captionSize
+	readRed := ctx.readRed
+	pal := ctx.pal
+	readMsgs := ctx.readMsgs
 	popoutPane := a.WindowPopoutPane()
 	labelFn := func() string {
 		if expandedSig.Get() {
@@ -380,7 +435,13 @@ func buildDeliveryExpandFooter(a *state.App, view *state.SessionView, ctrl *deli
 }
 
 // SpliceAgentStatusGroups 将按回合归属的状态胶囊插入各回合正文/运行行之后、操作栏/交付卡/计划卡之前。
-func SpliceAgentStatusGroups(items []state.TranscriptItem, sessionKey string, startRound, endRound int, hasLater bool, groups []stateplugins.TranscriptStatusGroup) ([]state.TranscriptItem, map[string][]string) {
+func SpliceAgentStatusGroups(
+	items []state.TranscriptItem,
+	sessionKey string,
+	startRound, endRound int,
+	hasLater bool,
+	groups []stateplugins.TranscriptStatusGroup,
+) ([]state.TranscriptItem, map[string][]string) {
 	return stateplugins.SpliceTranscriptStatusRows(items, sessionKey, startRound, endRound, hasLater, groups,
 		func(it state.TranscriptItem) int { return it.RoundIdx },
 		func(it state.TranscriptItem) bool {

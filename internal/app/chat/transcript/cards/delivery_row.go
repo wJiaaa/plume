@@ -132,7 +132,7 @@ func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
 
 func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	readMsgs := localeMsgsReader(c, locales.Messages{})
 	readRed := reducedReader(a, pal, spec.Reduced)
 	title := resolveDeliveryTitle(a, spec)
 	fromPrefixFn := func() string { return readMsgs().DeliveryFromLinkedSession() }
@@ -155,7 +155,10 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	hasBody := bodyText != ""
 	// 结果标签是否为空只取决于状态，构建体内用语言无关的结果判断，避免读语言触发整窗重建。
 	hasOutcome, failed := deliveryHasOutcome(spec.Status)
-	outcomeTextFn := func() string { lbl, _ := deliveryOutcomeLabel(spec.Status, readMsgs()); return lbl }
+	outcomeTextFn := func() string {
+		lbl, _ := deliveryOutcomeLabel(spec.Status, readMsgs())
+		return lbl
+	}
 	ariaLabelFn := func() string {
 		if targetID != "" {
 			pf := fromPrefixFn()
@@ -168,7 +171,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	}
 
 	openSig, hotSig := ui.NewSignal(spec.DefaultOpen), ui.NewSignal(false)
-	fgAnim := anim.ChevronHoverColor(pal, hotSig, func(cur theme.Palette) s.Color { return cur.InkFaint }, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	fgAnim := faintToMutedHoverColor(pal, hotSig)
 	chevDeg := anim.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 90
@@ -197,10 +200,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 			toggle := ui.ButtonBase().Key(rowKey + "-toggle").Style(attrs...).
 				Label(ariaLabelFn).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
 			if hasBody {
-				var hovered, focused bool
-				syncHot := func() { hotSig.Set(hovered || focused) }
-				toggle.OnHover(func(in bool) { hovered = in; syncHot() })
-				toggle.OnFocus(func(in bool) { focused = in; syncHot() })
+				bindHotState(toggle, hotSig)
 				toggle.OnClick(func() { openSig.Set(!openSig.Peek()) })
 			}
 
@@ -374,6 +374,48 @@ func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
 func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() bool {
 	pr := theme.ReducedOf(r)
 	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
+}
+
+func localeMsgsReader(c *ui.Context, fallback locales.Messages) func() locales.Messages {
+	return func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return fallback
+	}
+}
+
+func watchAppDomains(a *state.App, domains ...kit.UIDomain) {
+	if a == nil {
+		return
+	}
+	for _, d := range domains {
+		_ = a.Signals.Watch(d)
+	}
+}
+
+func bindHotState(el ui.Element, hotSig *ui.Signal[bool]) {
+	var hovered, focused bool
+	syncHot := func() {
+		hotSig.Set(hovered || focused)
+	}
+	el.OnHover(func(in bool) {
+		hovered = in
+		syncHot()
+	})
+	el.OnFocus(func(in bool) {
+		focused = in
+		syncHot()
+	})
+}
+
+func faintToMutedHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H) *ui.AnimatedColor {
+	return anim.ChevronHoverColor(
+		pal,
+		hot,
+		func(cur theme.Palette) s.Color { return cur.InkFaint },
+		func(cur theme.Palette) s.Color { return cur.InkMuted },
+	)
 }
 
 func todoMsgStartMs(m *state.ChatMessage) int64 {

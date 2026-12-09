@@ -131,10 +131,7 @@ func BuildPeerLetterRow(_ locales.Messages, spec PeerLetterSpec) {
 			toggle := ui.ButtonBase().Key(rowKey + "-toggle").Style(attrs...).
 				Label(headlineFn).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
 			if hasBody {
-				var hovered, focused bool
-				syncHot := func() { hotSig.Set(hovered || focused) }
-				toggle.OnHover(func(in bool) { hovered = in; syncHot() })
-				toggle.OnFocus(func(in bool) { focused = in; syncHot() })
+				bindHotState(toggle, hotSig)
 				toggle.OnClick(func() { openSig.Set(!openSig.Peek()) })
 			}
 			toggle.Children(func() {
@@ -309,12 +306,16 @@ func ExtractSpawnedReportSpecs(base DeliveryRowSpec, rawBody string) []DeliveryR
 			out := make([]DeliveryRowSpec, 0, len(det.Reports))
 			for i, r := range det.Reports {
 				sp := base
-				sp.Key, sp.DeliveryKind, sp.SourceSession = fmt.Sprintf("%s-r%d", base.Key, i), "spawned_report", strings.TrimSpace(r.SessionID)
+				sp.Key = fmt.Sprintf("%s-r%d", base.Key, i)
+				sp.DeliveryKind = "spawned_report"
+				sp.SourceSession = strings.TrimSpace(r.SessionID)
 				sp.Title = strings.TrimSpace(r.Title)
 				if sp.Title == "" {
 					sp.Title = strings.TrimSpace(r.Name)
 				}
-				sp.Summary, sp.Status, sp.Body = sp.Title, normalizeSpawnedReportStatus(r.Status), strings.TrimSpace(r.Body)
+				sp.Summary = sp.Title
+				sp.Status = normalizeSpawnedReportStatus(r.Status)
+				sp.Body = strings.TrimSpace(r.Body)
 				if r.Incomplete {
 					sp.Status = "failed"
 				}
