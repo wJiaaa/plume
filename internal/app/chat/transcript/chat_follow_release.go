@@ -151,7 +151,7 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 				settled, st.catching = false, true
 			} else {
 				resetGrowth(!output)
-				pinned = output
+				pinned = live
 			}
 		}
 		nextPin := float32(-1)
@@ -160,7 +160,7 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 		}
 		setPinnedH(nextPin)
 		kit.SetSignalIfChanged(settledSig, settled)
-		return !settled || output
+		return !settled || live
 	}
 	ensureLoop := func() {
 		if host.Valid() && !loop.Running() && isFollowing() {
@@ -243,7 +243,7 @@ func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int
 	}
 	return -1
 }
-func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem) {
+func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []state.TranscriptItem, readReleaseGen ...func() uint64) {
 	if vp == nil {
 		return
 	}
@@ -272,17 +272,23 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 			}
 		}
 	}
-	if vp.PendingScrollToEnd {
-		vp.PendingScrollToEnd = false
-		if listEl := vp.ListEl; listEl != nil {
-			listEl.ScrollToEnd()
-			if c := ui.Current(); c != nil {
-				c.Post(func() {
-					if vp.ListEl == listEl && vp.PendingJumpMsgID == 0 && vp.PendingAnchorKey == "" && !vp.Returning && vp.HoldUntil.IsZero() && (vp.ScrollState == nil || !vp.ScrollState.Scrolling()) {
-						listEl.ScrollToEnd()
-					}
-				})
-			}
+	if !vp.PendingScrollToEnd {
+		return
+	}
+	vp.PendingScrollToEnd = false
+	if listEl := vp.ListEl; listEl != nil {
+		var getGen func() uint64
+		var startGen uint64
+		if len(readReleaseGen) > 0 && readReleaseGen[0] != nil {
+			getGen, startGen = readReleaseGen[0], readReleaseGen[0]()
+		}
+		listEl.ScrollToEnd()
+		if c := ui.Current(); c != nil {
+			c.Post(func() {
+				if (getGen == nil || getGen() == startGen) && vp.ListEl == listEl && vp.PendingJumpMsgID == 0 && vp.PendingAnchorKey == "" && !vp.Returning && vp.HoldUntil.IsZero() && (vp.ScrollState == nil || !vp.ScrollState.Scrolling()) {
+					listEl.ScrollToEnd()
+				}
+			})
 		}
 	}
 }
@@ -291,14 +297,13 @@ func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.Transc
 		return false
 	}
 	hasLater, atEnd, scrolling := endRound < totalRounds, vp.ListEl != nil && vp.ListEl.AtEnd(), vp.ScrollState != nil && vp.ScrollState.Scrolling()
-	atBottom := !hasLater && (atEnd || distanceToBottom <= 2)
 	if hasLater || (!atEnd && viewH > 0 && distanceToBottom > viewH) {
 		vp.WindowLeftBottom = true
 	}
-	if !vp.WindowLeftBottom || !atBottom || holding || vp.Returning || scrolling {
+	if !vp.WindowLeftBottom || !(!hasLater && (atEnd || distanceToBottom <= 2)) || holding || vp.Returning || scrolling {
 		return false
 	}
-	minTurns := kit.DefaultTranscriptWindowTurns
+	minTurns, firstVis := kit.DefaultTranscriptWindowTurns, 0
 	if len(roundWeights) > 0 {
 		minTurns = kit.DefaultWindowSizeForWeights(roundWeights)
 	}
@@ -306,7 +311,6 @@ func syncTranscriptWindowTrim(vp *state.TranscriptViewport, items []state.Transc
 		vp.WindowLeftBottom = false
 		return false
 	}
-	firstVis := 0
 	if vp.ListEl != nil {
 		firstVis, _ = vp.ListEl.Visible()
 	}
@@ -326,24 +330,25 @@ func transcriptListItemsEqual(a, b []state.TranscriptItem) bool {
 		return false
 	}
 	for i := range a {
-		x, y := a[i], b[i]
-		if x.Kind != y.Kind || x.Key != y.Key || x.TopGap != y.TopGap || x.Turn != y.Turn || x.RoundIdx != y.RoundIdx || x.WindowHiddenCount != y.WindowHiddenCount || x.WindowStepCount != y.WindowStepCount || x.Msg != y.Msg || x.ReplyDoc != y.ReplyDoc || x.ReplyChunkIdx != y.ReplyChunkIdx || x.IsLastUser != y.IsLastUser || x.ShowTimeSep != y.ShowTimeSep || x.GroupKey != y.GroupKey || x.ShowActions != y.ShowActions || x.IsTurnTail != y.IsTurnTail || x.IsLastRound != y.IsLastRound || x.UserSeq != y.UserSeq || x.TurnStats != y.TurnStats || x.ThinkingLive != y.ThinkingLive || x.HasTail != y.HasTail || x.LastReplyMsg != y.LastReplyMsg || x.SessionActive != y.SessionActive || x.Compaction != y.Compaction || x.FromModel != y.FromModel || x.ToModel != y.ToModel || len(x.GroupMembers) != 0 || len(y.GroupMembers) != 0 || len(x.TurnMessages) != 0 || len(y.TurnMessages) != 0 {
+		if x, y := a[i], b[i]; x.Kind != y.Kind || x.Key != y.Key || x.TopGap != y.TopGap || x.Turn != y.Turn || x.RoundIdx != y.RoundIdx || x.WindowHiddenCount != y.WindowHiddenCount || x.WindowStepCount != y.WindowStepCount || x.Msg != y.Msg || x.ReplyDoc != y.ReplyDoc || x.ReplyChunkIdx != y.ReplyChunkIdx || x.IsLastUser != y.IsLastUser || x.ShowTimeSep != y.ShowTimeSep || x.GroupKey != y.GroupKey || x.ShowActions != y.ShowActions || x.IsTurnTail != y.IsTurnTail || x.IsLastRound != y.IsLastRound || x.UserSeq != y.UserSeq || x.TurnStats != y.TurnStats || x.ThinkingLive != y.ThinkingLive || x.HasTail != y.HasTail || x.LastReplyMsg != y.LastReplyMsg || x.SessionActive != y.SessionActive || x.Compaction != y.Compaction || x.FromModel != y.FromModel || x.ToModel != y.ToModel || len(x.GroupMembers) != 0 || len(y.GroupMembers) != 0 || len(x.TurnMessages) != 0 || len(y.TurnMessages) != 0 {
 			return false
 		}
 	}
 	return true
 }
 
-type replyRowMeta struct {
-	showActions, isLastRound, isTurnTail, running bool
-	userSeq                                       int
-	stats                                         *state.TurnFooterStats
-}
-type replyActionSig struct {
-	show, last, run, hasStats bool
-	userSeq                   int
-	stats                     state.TurnFooterStats
-}
+type (
+	replyRowMeta struct {
+		showActions, isLastRound, isTurnTail, running bool
+		userSeq                                       int
+		stats                                         *state.TurnFooterStats
+	}
+	replyActionSig struct {
+		show, last, run, hasStats bool
+		userSeq                   int
+		stats                     state.TurnFooterStats
+	}
+)
 
 func replyActionSigOf(rm replyRowMeta) replyActionSig {
 	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
@@ -377,18 +382,14 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, p theme.Palette, 
 		toolsHost = a.host.Composer.Tools
 	}
 	bottomReader := cards.SmoothFloatingDockBottomWithFreeze(dockHSig, floatHSig, exitingSig, 8, func() bool { return a.ReduceMotion() || p.Reduced })
-	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
-		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
-		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }), s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
-		s.Dynamic(func() s.Attr {
-			a.watchDomains(kit.DomainLayout)
-			if isCompactPad {
-				return s.Padding(0, 16)
-			}
-			pl, pr := kit.ChatColumnInsets(colWFn(), maxW)
-			return s.Padding(0, pr, 0, pl)
-		}),
-	).PassThrough(true).Children(func() {
+	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center), s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }), s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }), s.Dynamic(func() s.Attr {
+		a.watchDomains(kit.DomainLayout)
+		if isCompactPad {
+			return s.Padding(0, 16)
+		}
+		pl, pr := kit.ChatColumnInsets(colWFn(), maxW)
+		return s.Padding(0, pr, 0, pl)
+	})).PassThrough(true).Children(func() {
 		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).PassThrough(true)
 		colSize := cardCol.Size()
 		minH := cards.FrozenFloatMinHeight(exitingSig, colSize, floatHSig)

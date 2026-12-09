@@ -261,6 +261,10 @@ func computeOverlayBarMetrics(viewH, topInset, bottomInset, scrollY, maxY, overs
 
 func computeDraggedBarMetrics(viewH, topInset, bottomInset, thumbTop, thumbH, travel float32) overlayBarMetrics {
 	trackH := max(float32(0), viewH-topInset-bottomInset)
+	return buildOverlayBarMetrics(viewH, trackH, min(travel, max(float32(0), thumbTop)), min(trackH, max(float32(0), thumbH)), travel)
+}
+
+func buildOverlayBarMetrics(viewH, trackH, thumbTop, thumbH, travel float32) overlayBarMetrics {
 	top := float32(math.Round(float64(min(travel, max(float32(0), thumbTop)))*2) / 2)
 	h := float32(math.Round(float64(min(trackH, max(float32(0), thumbH)))*2) / 2)
 	grabTop := max(float32(0), top-4)

@@ -52,21 +52,15 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 		}
 		return snapReplyMeta(readSnap(), rowKey)
 	}
+	// 若无有效文本或被过滤则无需挂操作栏。
 	if m.Done && m.Pace == nil {
-		if len(m.Text) > m.RevealedPrefix {
-			m.RevealedPrefix = len(m.Text)
-		}
+		m.RevealedPrefix = max(m.RevealedPrefix, len(m.Text))
 		c := ui.Current()
 		if onReveal != nil {
 			c.Post(func() { onReveal(true) })
 		}
 		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
-			vp := a.TranscriptViewportFor(cp, view)
-			sy, sm := float32(0), float32(0)
-			if vp != nil {
-				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
-			}
-			if vp == nil || (vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2) {
+			if vp := a.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
 				c.Post(func() { a.Signals.Notify(kit.DomainChat) })
 			}
@@ -151,9 +145,7 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 		txt, done, live, sup, wake := evalPace(now)
 		kit.SetSignalIfChanged(suppressedSig, sup)
 		if !sup {
-			if len(txt) > m.RevealedPrefix {
-				m.RevealedPrefix = len(txt)
-			}
+			m.RevealedPrefix = max(m.RevealedPrefix, len(txt))
 			kit.SetSignalIfChanged(renderedSig, txt)
 		}
 		kit.SetSignalIfChanged(streamDoneSig, done)
@@ -187,24 +179,21 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 			if suppressedSig.Get() {
 				return revealState{true, true, act}
 			}
-			rev := streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get())
-			return revealState{rev, false, act}
+			return revealState{streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get()), false, act}
 		})
 		type promoteKey struct {
 			rs    revealState
 			atEnd bool
 		}
-		readPromote := func() promoteKey {
-			sy, sm := float32(0), float32(0)
-			if vp != nil {
-				sy, sm = kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
-			}
-			return promoteKey{revealedMemo.Get(), vp != nil && ((vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2))}
-		}
+		readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
 		maybePromote := func(pk promoteKey) {
 			if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
-				m.ReplyRevealedOnce = true
-				c.Post(func() { a.Signals.Notify(kit.DomainChat) })
+				c.Post(func() {
+					if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
+						m.ReplyRevealedOnce = true
+						a.Signals.Notify(kit.DomainChat)
+					}
+				})
 			}
 		}
 		initPK := ui.Untrack(readPromote)
@@ -232,7 +221,6 @@ func (a *view) buildReplySegmentFor(view *state.SessionView, cp *pane.ChatPane, 
 	})
 }
 
-// buildThinkingBlockFor 消费 msg.EnsureStream() 绘制可折叠思考过程块。
 func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
 	a.buildThinkingBlockLiveFor(view, cp, m, func() bool { return live }, p)
 }
@@ -329,15 +317,21 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 	})
 }
 
+func transcriptAtEnd(vp *state.TranscriptViewport) bool {
+	if vp == nil {
+		return false
+	}
+	sy, sm := kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState)
+	return (vp.ListEl != nil && vp.ListEl.AtEnd()) || sy <= 1 || (sm > 0 && sm-sy <= 2)
+}
 func thoughtDurationLabelFor(m locales.Messages, durationMs int64) string {
 	if durationMs < 1000 {
 		return m.ChatThinkingDurationBrief()
 	}
 	if secs := int(durationMs / 1000); secs < 60 {
 		return m.ChatThinkingDurationSec(secs)
-	} else {
-		return m.ChatThinkingDurationMinSec(secs/60, secs%60)
 	}
+	return m.ChatThinkingDurationMinSec(int(durationMs/1000)/60, int(durationMs/1000)%60)
 }
 func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitted int) {
 	runes := []rune(text)
@@ -359,42 +353,46 @@ func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *s
 
 // specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，避免后台子代理广播导致插件卡片重建。
 func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool, width float32) uint64 {
-	var h uint64 = 14695981039346656037
-	mix := func(v uint64) { h = (h ^ v) * 1099511628211 }
-	mixStr := func(s string) {
-		mix(uint64(len(s)))
-		for i := 0; i < len(s); i++ {
-			h = (h ^ uint64(s[i])) * 1099511628211
-		}
-	}
-	mix(uint64(len(members))<<32 | uint64(uint32(int32(width))))
-	if tailLive {
-		mix(1)
-	}
+	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))<<32|uint64(uint32(int32(width)))), tailLive)
 	for _, mb := range members {
 		if mb.ThinkingMsg != nil {
-			mix(uint64(mb.ThinkingMsg.Id)<<32 | uint64(len(mb.ThinkingMsg.Thinking)))
-			if mb.ThinkingLive {
-				mix(7)
-			}
+			h = kit.FnvMixBool(kit.FnvMixUint64(h, uint64(mb.ThinkingMsg.Id)<<32|uint64(len(mb.ThinkingMsg.Thinking))), mb.ThinkingLive)
 		}
 		tc := mb.Call
 		if tc == nil {
 			continue
 		}
 		for _, s := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
-			mixStr(s)
+			h = kit.FnvMixString(h, s)
 		}
 		hasContrib := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, tc, width)) != nil
-		for i, b := range [4]bool{tc.Pending, tc.Done, tc.IsError, hasContrib} {
-			if b {
-				mix(uint64(11 + i*2))
-			}
+		for _, b := range [4]bool{tc.Pending, tc.Done, tc.IsError, hasContrib} {
+			h = kit.FnvMixBool(h, b)
 		}
-		mix(uint64(len(tc.Input))<<32 | uint64(len(tc.PartialInput)))
-		mix(uint64(len(tc.Result))<<32 | uint64(len(tc.LiveOutput)))
-		mix(uint64(len(tc.Details)))
+		h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput))), uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput))), uint64(len(tc.Details)))
 	}
-	mixStr(cards.ToolMediaStripSignature(view, members, nil))
-	return h
+	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
+}
+
+func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hoveredTurn *ui.Signal[int], focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {
+	if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
+		turn := it.Turn
+		rowEl.OnHover(func(in bool) {
+			if in {
+				hoveredTurn.Set(turn)
+			} else if hoveredTurn.Peek() == turn {
+				hoveredTurn.Set(-1)
+			}
+		})
+	}
+	ui.Watch(rowEl.FocusWithin, func(in, _ bool) {
+		if in {
+			from := "assistant"
+			if it.Kind == state.ItemUser {
+				from = "user"
+			}
+			focusedFrom.Set(from)
+			focusedRowRect.Set(rowEl.Bounds())
+		}
+	})
 }

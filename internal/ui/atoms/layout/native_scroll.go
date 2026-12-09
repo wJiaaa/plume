@@ -74,6 +74,13 @@ func attachVerticalScrollChrome(
 	drv.reducedFn = opts.ReducedFn
 	hostHoveredSig := ui.NewSignal(false)
 	edgeHotSig := ui.NewSignal(false)
+	var scrollIntentDir int
+	var scrollIntentAt time.Time
+	noteIntent := func(dy float32, now time.Time) {
+		if d := scrollDir(dy); d != 0 {
+			scrollIntentDir, scrollIntentAt = d, now
+		}
+	}
 	targetSize := scrollEl.Size()
 	wrapSize := wrap.Size()
 
@@ -116,11 +123,15 @@ func attachVerticalScrollChrome(
 		if opts.OnScrollEvent != nil {
 			opts.OnScrollEvent(ev)
 		}
+		now := drv.c.Now()
+		if ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
+			noteIntent(ev.DY, now)
+		}
 		curOpts := effOpts
 		curOpts.Reduced = drv.isReduced()
 		if curOpts.listWheelGlide && !curOpts.Reduced && !curOpts.DisableWheel && !curOpts.GuardNested &&
 			!ev.Precise && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
-			if drv.handleListWheel(drv.c.Now(), ev, claim) {
+			if drv.handleListWheel(now, ev, claim) {
 				return true
 			}
 		}
@@ -129,7 +140,6 @@ func attachVerticalScrollChrome(
 			drv.stopWheelGlide()
 		}
 		_, viewH := viewDims()
-		now := drv.c.Now()
 		took := drv.ph.handleScroll(now, ev, drv.axis, viewH, curOpts, claim)
 		if took {
 			drv.afterScroll(now)
@@ -159,6 +169,12 @@ func attachVerticalScrollChrome(
 				}
 			},
 			OnDragState: opts.OnDragState,
+			ScrollIntentFn: func() (int, time.Time) {
+				if drv.wheelActive && drv.wheelTotal != 0 {
+					return scrollDir(drv.wheelTotal), drv.c.Now()
+				}
+				return scrollIntentDir, scrollIntentAt
+			},
 		})
 	}
 	return drv, viewHeightFn, reduced

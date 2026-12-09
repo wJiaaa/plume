@@ -45,6 +45,7 @@ type OverlayScrollbarSpec struct {
 	ShowOnHover     bool
 	OnUserDrag      func()
 	OnDragState     func(dragging bool)
+	ScrollIntentFn  func() (dir int, at time.Time)
 }
 
 // OverlayScrollbar 在滚动容器外层绘制独立的跨端统一 Overlay 滚动条与滚动块组件。
@@ -82,6 +83,7 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 		draggingSig := ui.NewSignal(false)
 		zoneHoveredSig := ui.NewSignal(false)
 		dragThumbTopSig := ui.NewSignal(float32(0))
+		stab := &scrollbarStabilizer{}
 		var dragStartWinY, dragStartThumbTop, dragStartThumbH, dragStartTravel, dragScale float32
 		var dragLastObsStY, dragTargetY float32
 
@@ -139,7 +141,11 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 			if draggingSig.Get() && dragStartTravel > 0 {
 				return computeDraggedBarMetrics(readViewH(), topInset, bottomInset, dragThumbTopSig.Get(), dragStartThumbH, dragStartTravel)
 			}
-			return computeOverlayBarMetrics(readViewH(), topInset, bottomInset, st.Y(), st.MaxY(), readOverscroll())
+			extDir, extAt := 0, time.Time{}
+			if spec.ScrollIntentFn != nil {
+				extDir, extAt = spec.ScrollIntentFn()
+			}
+			return stab.resolve(c.Now(), readViewH(), topInset, bottomInset, st.Y(), st.MaxY(), readOverscroll(), reduced, extDir, extAt)
 		})
 
 		targetOpacityFn := func() float32 {
@@ -211,6 +217,7 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 			if spec.OnUserDrag != nil {
 				spec.OnUserDrag()
 			}
+			stab.noteIntent(scrollDir(dir), c.Now())
 			if reduced {
 				jumpScrollY(target)
 			} else if spec.ScrollElement.Valid() {
@@ -288,7 +295,10 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 						curY := ui.Untrack(st.Y)
 						curMaxY := ui.Untrack(st.MaxY)
 						dragLastObsStY, dragTargetY = curY, curY
-						m0 := computeOverlayBarMetrics(ui.Untrack(readViewH), topInset, bottomInset, curY, curMaxY, 0)
+						m0 := metrics.Peek()
+						if m0.travel <= 0 {
+							m0 = computeOverlayBarMetrics(ui.Untrack(readViewH), topInset, bottomInset, curY, curMaxY, 0)
+						}
 						dragStartThumbTop, dragStartThumbH, dragStartTravel = m0.thumbTop, m0.thumbH, m0.travel
 						if dragStartTravel > 0 && curMaxY > 0 {
 							dragScale = curMaxY / dragStartTravel
@@ -335,6 +345,7 @@ func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
 						bumpActive()
 					case ui.PointerRelease, ui.PointerCancel:
 						if draggingSig.Peek() {
+							stab.syncFromDrag(dragThumbTopSig.Peek(), dragStartThumbH, metrics.Peek().trackH, ui.Untrack(st.Y), ui.Untrack(st.MaxY))
 							setDragging(false)
 							bumpActive()
 						}

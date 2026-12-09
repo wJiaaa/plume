@@ -45,8 +45,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	vp, envState := a.TranscriptViewportFor(cp, view), a.EnvCardStateFor(cp)
 	scrollSt, vpTick, quoteTick := kit.EnsureScroll(&vp.ScrollState), ui.NewSignal[uint64](0), ui.NewSignal[uint64](0)
 	bumpWindow, hoveredTurn, lastReplyRevealed := func() { vpTick.Set(vpTick.Peek() + 1) }, ui.NewSignal(-1), ui.NewSignal(true)
-	focusedFrom, focusedRowRect, slackMeasured := ui.NewSignal("assistant"), ui.NewSignal(ui.Rect{}), float32(0)
-	var holdCancel func()
+	focusedFrom, focusedRowRect, slackMeasured, holdCancel := ui.NewSignal("assistant"), ui.NewSignal(ui.Rect{}), float32(0), (func())(nil)
 	stopHoldTimer := func() {
 		if holdCancel != nil {
 			holdCancel()
@@ -77,8 +76,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		sessionHost := ui.Box().Key(paneScopedKey(cp, "transcript-session-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
 		sessionHost.Children(func() {
 			var listEl *ui.ListElement[state.TranscriptItem, string]
+			followReleaseGen, followReleasedSig := uint64(0), ui.NewSignal(false)
 			resizeAnchor, userDragging, overflowMemo := anim.NewResizeScrollAnchor(), ui.NewSignal(false), ui.NewMemo(func() bool { return scrollSt.MaxY() > 1 })
-			followMemo := ui.NewMemo(func() bool { return !userDragging.Get() && (listEl == nil || listEl.AtEnd() || !overflowMemo.Get()) })
+			followMemo := ui.NewMemo(func() bool {
+				return !userDragging.Get() && !followReleasedSig.Get() && (listEl == nil || listEl.AtEnd() || !overflowMemo.Get())
+			})
 			listItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem { return snapMemo.Get().listItems }, transcriptListItemsEqual)
 			selectHost := ui.Box().Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
 			selectHost.Children(func() {
@@ -97,26 +99,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						enterToolGroup, rowTopGap = true, 0
 					}
 					rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges { cm := colMetrics.Get(); return s.Pad(rowTopGap, cm.padRight, 0, cm.padLeft) }))
-					if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
-						turn := it.Turn
-						rowEl.OnHover(func(in bool) {
-							if in {
-								hoveredTurn.Set(turn)
-							} else if hoveredTurn.Peek() == turn {
-								hoveredTurn.Set(-1)
-							}
-						})
-					}
-					ui.Watch(rowEl.FocusWithin, func(in, _ bool) {
-						if in {
-							from := "assistant"
-							if it.Kind == state.ItemUser {
-								from = "user"
-							}
-							focusedFrom.Set(from)
-							focusedRowRect.Set(rowEl.Bounds())
-						}
-					})
+					bindTranscriptRowFocusHover(rowEl, it, hoveredTurn, focusedFrom, focusedRowRect)
 					rowEl.Children(func() {
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
 							a.renderTranscriptRow(view, cp, vp, mdOpts, it, topGap, enterToolGroup, snapMemo.Get, colMetrics.Get, hoveredTurn.Get, followMemo.Get, lastReplyRevealed, it.Msg != nil && initialMsgIDs[it.Msg.Id], arriveTracker, chipCopyMap, bumpWindow, p)
@@ -170,25 +153,30 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				if !vp.PendingScrollToEnd && (sn.holding || sn.slack > 0 || sn.hasLater) {
 					listEl.HoldPlace()
 				}
-				applyTranscriptWindowPendingScroll(vp, sn.items)
+				if vp.PendingScrollToEnd {
+					kit.SetSignalIfChanged(followReleasedSig, false)
+				}
+				applyTranscriptWindowPendingScroll(vp, sn.items, func() uint64 { return followReleaseGen })
 				a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn.items)
 			}, nil)
-			listEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { vp.SelQuote.ListRect = r })
-			listEl.ObserveInput(func(ev ui.InputEvent) {
+			listEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { vp.SelQuote.ListRect = r }).ObserveInput(func(ev ui.InputEvent) {
 				if vp.SelQuote.ObserveListInput(ev, scrollSt.Y()) {
 					quoteTick.Set(quoteTick.Peek() + 1)
 				}
 			})
 			kit.AttachFollowListPhysics(p, paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, userDragging, reduced, a.ReduceMotion, 6, 10, resizeAnchor.ClearLock, func() {
 				resizeAnchor.ClearLock()
+				followReleaseGen++
+				vp.PendingScrollToEnd = false
+				kit.SetSignalIfChanged(followReleasedSig, true)
+				listEl.ScrollTo(-1, 0)
 				listEl.HoldPlace()
 				if vp.Returning {
 					vp.Returning = false
 					bumpWindow()
 				}
 			})
-			selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data { return display.CopyDataForSelection(parts, chipCopyMap) })
-			selectHost.ContextMenu(func(menu *ui.Menu) {
+			selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data { return display.CopyDataForSelection(parts, chipCopyMap) }).ContextMenu(func(menu *ui.Menu) {
 				if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap); selQuote != "" {
 					menu.Item(msgs.ChatQuoteToComposer()).OnClick(func() {
 						a.addQuoteForPane(cp, selQuote, focusedFrom.Peek())
@@ -219,6 +207,12 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				}
 				if now.Before(vp.HoldUntil) || vp.Slack > 0 || sn.hasLater {
 					listEl.HoldPlace()
+					if !now.Before(vp.HoldUntil) && vp.Slack > 0 && dist > 0.5 {
+						c.Post(bumpWindow)
+					}
+				}
+				if followReleasedSig.Peek() && !sn.holding && sn.slack == 0 && !sn.hasLater && dist <= 0.5 && cur[0] >= prev[0] && ui.Untrack(listEl.AtEnd) {
+					followReleasedSig.Set(false)
 				}
 				if !reduced && !sn.holding && sn.slack == 0 && !sn.hasLater && dist <= 0.5 {
 					if animPtr := updateSessionFollowAnimation(vp, now); animPtr != nil {
@@ -232,7 +226,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					c.Post(bumpWindow)
 				}
 			})
-			cards.WatchTranscriptDockGrowth(effDockH, listEl, scrollSt, func() bool { return vp.Returning || userDragging.Peek() || ui.Untrack(snapMemo.Get).hasLater })
+			cards.WatchTranscriptDockGrowth(effDockH, listEl, scrollSt, func() bool {
+				return followReleasedSig.Peek() || vp.Returning || userDragging.Peek() || c.Now().Before(vp.HoldUntil) || vp.Slack > 0 || ui.Untrack(snapMemo.Get).hasLater
+			})
 			cards.BuildTranscriptEdgeFadesWithDock(paneScopedKey(cp, "transcript"), listEl, scrollSt, cards.FloatingDockReader(floatingComposer, dockHSig), p)
 			hasSelQuote := ui.NewMemo(func() bool {
 				_, _ = quoteTick.Get(), vp.SelQuote.EnsureTick().Get()
