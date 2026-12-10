@@ -286,14 +286,11 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 	if tt.HasText("停在第 1 步") || tt.HasText("正在执行第") {
 		t.Fatalf("审批退场接力恢复后的内联 Agent Plan 卡片按 #010-C 不应再渲染执行底栏文案，texts=%q", tt.Texts())
 	}
-	if planHead, ok := tt.AccessByRole(ui.RoleButton, "计划 · 10 步 0/10"); !ok {
-		t.Fatalf("审批退场接力恢复后应找到新版 Agent Plan 顶栏按钮，texts=%q", tt.Texts())
-	} else {
-		tt.ClickAt(ui.Point{X: planHead.Bounds.X + 40, Y: planHead.Bounds.Y + 16})
-		advanceFrames(tt, 20, 16*time.Millisecond)
-		if tt.HasText("撰写儿童教育论文第 01 章核心论点与实证案例") {
-			t.Fatalf("接力恢复后的内联 Agent Plan 卡片点击顶栏应可正常收起")
-		}
+	if !tt.HasText("计划") || !tt.HasText("0/10") {
+		t.Fatalf("审批退场接力恢复后应显示无折叠 Agent Plan 顶栏标题与 0/10 进度，texts=%q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "计划 · 10 步 0/10"); ok {
+		t.Fatalf("按 #013 Q2 计划卡已移除顶栏折叠按钮，texts=%q", tt.Texts())
 	}
 	_ = cardProbeRect
 	_ = maxComposerDiffFrame

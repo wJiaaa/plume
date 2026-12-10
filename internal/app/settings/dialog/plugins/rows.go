@@ -111,7 +111,7 @@ func buildPluginItemShell(
 						buildPluginToggleSwitch(m, st, host, item)
 					} else if showAlwaysOn {
 						display.Badge(display.BadgeSpec{
-							Text: m.SettingsPluginsAlwaysOn(),
+							Text: func() string { return m.SettingsPluginsAlwaysOn() },
 							Tone: display.BadgeNeutral,
 						})
 					}
@@ -124,8 +124,11 @@ func buildPluginItemShell(
 func buildPluginConfigButton(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
 	id := item.ID
 	action.Button(action.ButtonSpec{
-		Key: "plugin-cfg-" + id, Label: m.SettingsPluginsConfigure(), TrailingIcon: icons.Chevron,
-		Tone: action.ToneOutline, Size: action.SizeSM,
+		Key:          "plugin-cfg-" + id,
+		Label:        func() string { return m.SettingsPluginsConfigure() },
+		TrailingIcon: icons.Chevron,
+		Tone:         action.ToneOutline,
+		Size:         action.SizeSM,
 		OnClick: func() {
 			st.OpenDetail(id)
 			if host.OnOpenDetail != nil {
@@ -193,21 +196,33 @@ func buildPluginTitleLine(m locales.Messages, item stateplugins.PluginOverview) 
 			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		}
 		statusLabel, statusTone := pluginStatusBadge(item.Status, m)
-		display.Badge(display.BadgeSpec{Text: statusLabel, Tone: statusTone, Dot: true})
+		display.Badge(display.BadgeSpec{Text: func() string { return statusLabel }, Tone: statusTone, Dot: true})
 		if item.Source == stateplugins.SourceBuiltin {
 			if cat := pluginCategoryLabel(item.Category, m); cat != "" {
-				display.Badge(display.BadgeSpec{Text: cat, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: func() string { return cat }, Tone: display.BadgeNeutral})
 			}
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
-				display.Badge(display.BadgeSpec{Key: "plugin-runtime-" + item.ID, Text: rtLabel, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Key:  "plugin-runtime-" + item.ID,
+					Text: func() string { return rtLabel },
+					Tone: display.BadgeNeutral,
+				})
 			}
 			if originLabel := externalOriginLabel(item.Origin); originLabel != "" {
-				display.Badge(display.BadgeSpec{Key: "plugin-origin-" + item.ID, Text: originLabel, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(display.BadgeSpec{
+					Key:      "plugin-origin-" + item.ID,
+					Text:     func() string { return originLabel },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+				})
 			}
 		}
 		if item.ToolCount > 0 {
-			display.Badge(display.BadgeSpec{Text: m.SettingsPluginsToolCount(item.ToolCount), Tone: display.BadgeNeutral})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return m.SettingsPluginsToolCount(item.ToolCount) },
+				Tone: display.BadgeNeutral,
+			})
 		}
 	})
 }
@@ -230,10 +245,21 @@ func buildCapabilityBadges(pluginID string, caps []string, maxCount int) {
 	}
 	ui.Row().Key("plugin-caps-"+pluginID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4), s.Wrap(true)).Children(func() {
 		for idx, capName := range shown {
-			display.Badge(display.BadgeSpec{Key: "plugin-cap-" + pluginID + "-" + strconv.Itoa(idx), Text: capName, Tone: display.BadgeNeutral, Outlined: true, FontSize: theme.FontMicro})
+			display.Badge(display.BadgeSpec{
+				Key:      "plugin-cap-" + pluginID + "-" + strconv.Itoa(idx),
+				Text:     func() string { return capName },
+				Tone:     display.BadgeNeutral,
+				Outlined: true,
+				FontSize: theme.FontMicro,
+			})
 		}
 		if extra > 0 {
-			display.Badge(display.BadgeSpec{Key: "plugin-cap-more-" + pluginID, Text: "+" + strconv.Itoa(extra), Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
+			display.Badge(display.BadgeSpec{
+				Key:      "plugin-cap-more-" + pluginID,
+				Text:     func() string { return "+" + strconv.Itoa(extra) },
+				Tone:     display.BadgeNeutral,
+				FontSize: theme.FontMicro,
+			})
 		}
 	})
 }
@@ -251,7 +277,7 @@ func buildExternalDiagnosticLine(m locales.Messages, item stateplugins.PluginOve
 		if code != "" {
 			display.Badge(display.BadgeSpec{
 				Key:  "plugin-reason-code-" + item.ID,
-				Text: code,
+				Text: func() string { return code },
 				Tone: externalDiagnosticTone(item, code),
 			})
 		}

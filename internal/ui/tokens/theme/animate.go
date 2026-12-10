@@ -89,9 +89,10 @@ func computeSteadyPalette(t targetSnapshot) Palette {
 }
 
 // Resolver 是窗口级响应式主题解析器：在视图挂载期创建一次，通过 MyGo 1.0 Animated 数值与信号
-// 驱动明暗、强调色、对比度、自定义基底色与换肤工坊的 Oklab 平滑插值，并自动同步原生 ui.Theme。
+// 驱动明暗、强调色、对比度、自定义基底色与换肤工坊的 Oklab 平滑插值，并独立同步全局 UI 字体与原生 ui.Theme。
 type Resolver struct {
 	palette *ui.Memo[Palette]
+	font    *ui.Signal[string]
 	epoch   *ui.Signal[uint64]
 	syncer  *contextThemeSyncer
 }
@@ -101,6 +102,9 @@ func (r *Resolver) Get() Palette { return r.palette.Get() }
 
 // Peek 无订阅地读取当前 Palette。
 func (r *Resolver) Peek() Palette { return r.palette.Peek() }
+
+// Font 返回当前窗口的响应式 UI 字体栈读取器（与色板插值解耦，纯字体切换不触发色板闭包重算）。
+func (r *Resolver) Font() ui.Reader[string] { return r.font }
 
 // NewResolver 在当前窗口上下文中创建响应式主题解析器，跟随 target 信号平滑过渡并同步 ui.Theme。
 func NewResolver(target func() Target) *Resolver {
@@ -129,6 +133,7 @@ func NewResolver(target func() Target) *Resolver {
 
 	epochSig := ui.NewSignal(uint64(0))
 	revSig := ui.NewSignal(uint64(0))
+	fontSig := ui.NewSignal(initT.uiFont)
 	var epCache paletteEndpointCache
 
 	ui.Watch(func() targetSnapshot {
@@ -142,9 +147,14 @@ func NewResolver(target func() Target) *Resolver {
 		}
 		prev := curTarget
 		curTarget = next
+		if fontChanged {
+			fontSig.Set(next.uiFont)
+		}
 		if !visualChanged {
-			shownPal.Reduced = next.reduced
-			revSig.Set(revSig.Peek() + 1)
+			if reducedChanged {
+				shownPal.Reduced = next.reduced
+				revSig.Set(revSig.Peek() + 1)
+			}
 			return
 		}
 
@@ -271,14 +281,14 @@ func NewResolver(target func() Target) *Resolver {
 		p    Palette
 		font string
 	}
+	// 同时订阅色板与独立字体信号：纯字体切换时也能精准同步原生 ui.Theme.Font，而不会触发色板插值重算。
 	ui.Watch(func() themeSyncSample {
-		p := palMemo.Get()
-		return themeSyncSample{p: p, font: curTarget.uiFont}
+		return themeSyncSample{p: palMemo.Get(), font: fontSig.Get()}
 	}, func(cur, _ themeSyncSample) {
 		syncer.apply(c, cur.p, cur.font)
 	})
 
-	return &Resolver{palette: palMemo, epoch: epochSig, syncer: syncer}
+	return &Resolver{palette: palMemo, font: fontSig, epoch: epochSig, syncer: syncer}
 }
 
 type paletteEndpointCache struct {

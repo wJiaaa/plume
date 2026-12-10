@@ -334,8 +334,12 @@ func (p *Plugin) buildHostSectionHeader(
 					anim.HoverRevealTransition(),
 				).Children(func() {
 					action.IconButton(action.IconSpec{
-						Key: key + "-add", Icon: icons.Plus,
-						LabelFunc: addLbl, TooltipFunc: addLbl, Size: 22, IconSize: 13,
+						Key:      key + "-add",
+						Icon:     icons.Plus,
+						Label:    addLbl,
+						Tooltip:  addLbl,
+						Size:     22,
+						IconSize: 13,
 						OnClick: func() {
 							p.openNewHostModal(snapMemo.Peek().ByKey[secKey].GroupToAdd)
 						},

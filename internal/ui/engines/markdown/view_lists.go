@@ -76,7 +76,7 @@ func (st *viewState) taskName(j int) string {
 	return ""
 }
 
-func (st *viewState) list(c *ui.Context, r *blockRow) {
+func (st *viewState) list(r *blockRow) {
 	depth, ordered, marker := r.key.listDepth, r.key.ordered, st.doc.Block(r.i).Marker
 	ui.Column().Role(ui.RoleList).Children(func() {
 		ui.For(r.kids, rowKey, func(item *blockRow) {
@@ -85,7 +85,7 @@ func (st *viewState) list(c *ui.Context, r *blockRow) {
 			}))
 			item.el.Children(func() {
 				st.marker(r, item, ordered, marker, depth)
-				ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { st.blocks(c, item) })
+				ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { st.blocks(item) })
 			})
 		})
 	})
@@ -130,23 +130,25 @@ func (st *viewState) marker(list, item *blockRow, ordered bool, marker byte, dep
 
 func (st *viewState) checkBox(item *blockRow) {
 	th := &st.th
-	size, borderW, borderCol := th.CheckboxSize, th.CheckboxBorderWidth, th.CheckboxBorder
+	size, borderW := th.CheckboxSize, th.CheckboxBorderWidth
 	if size <= 0 {
 		size = th.Em(0.95)
 	}
 	if borderW <= 0 {
 		borderW = 1.5
 	}
-	if !borderCol.IsSet() {
-		borderCol = th.Muted
-	}
 	lineH := th.FontSize * th.LineHeight
 	checked := func() bool { return item.task.Get() == parser.Checked }
 	ui.Column().Style(style.Padding(max(0, (lineH-size)/2-1), 0, 0, 0), style.NoShrink(true)).Children(func() {
 		cb := ui.Box().Style(style.Dynamic(func() style.Attr {
+			st.watchTheme()
 			s := style.Of(style.Width(size), style.Height(size), style.Radius(max(3, size/5)), style.NoShrink(true))
 			if checked() {
-				return style.Of(s, style.Background(th.Checkbox))
+				return style.Of(s, style.Background(st.th.Checkbox))
+			}
+			borderCol := st.th.CheckboxBorder
+			if !borderCol.IsSet() {
+				borderCol = st.th.Muted
 			}
 			return style.Of(s, style.BorderWidth(borderW), style.BorderColor(borderCol))
 		})).Role(ui.RoleCheckBox).Checked(checked).Label(item.label)
@@ -277,7 +279,7 @@ func (st *viewState) syncFootnotes() {
 	st.setKids(r, &rows)
 }
 
-func (st *viewState) footnote(c *ui.Context, r *blockRow) {
+func (st *viewState) footnote(r *blockRow) {
 	th := &st.th
 	r.el = ui.Row().Style(style.Align(style.Start), style.Padding(th.Em(0.25), 0, 0, 0)).Children(func() {
 		mutedCol := st.mutedColor()
@@ -293,7 +295,7 @@ func (st *viewState) footnote(c *ui.Context, r *blockRow) {
 			style.TextColor(mutedCol),
 			style.FontSize(th.Em(0.875)),
 		).Children(func() {
-			st.blocks(c, r)
+			st.blocks(r)
 		})
 	})
 }

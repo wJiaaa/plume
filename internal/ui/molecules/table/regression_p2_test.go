@@ -25,9 +25,9 @@ func TestP2TableRowReorderAndDeleteClickUsesLiveIndex(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		Table(TableSpec{
-			Key:          "reorder-table",
-			Label:        "Reorder Table",
-			RowCountFunc: func() int { return len(rowsSig.Get()) },
+			Key:      "reorder-table",
+			Label:    "Reorder Table",
+			RowCount: func() int { return len(rowsSig.Get()) },
 			RowKey: func(row int) string {
 				cur := rowsSig.Get()
 				if row >= 0 && row < len(cur) {

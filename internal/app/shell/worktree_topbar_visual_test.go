@@ -211,28 +211,35 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	if err := barTester.Click(wtBranch); err != nil {
 		t.Fatalf("点击工作树签打开菜单失败：%v (texts=%v)", err, barTester.Texts())
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(4 * time.Second)
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
+	drainUpdates := func() {
 		for {
 			select {
 			case fn := <-h.updates:
 				fn()
 			default:
-				goto drained
+				return
 			}
 		}
-	drained:
+	}
+	for {
+		drainUpdates()
 		settleBar()
 		joined := strings.Join(barTester.Texts(), "\n")
 		if strings.Contains(joined, "↑1") && strings.Contains(joined, "↓1") {
 			break
 		}
-		time.Sleep(25 * time.Millisecond)
+		select {
+		case fn := <-h.updates:
+			fn()
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("工作树签应展示 ↑1 ↓1 距离标，texts=%v", barTester.Texts())
+		}
 	}
 	menuJoined := strings.Join(barTester.Texts(), "\n")
-	if !strings.Contains(menuJoined, "↑1") || !strings.Contains(menuJoined, "↓1") {
-		t.Fatalf("工作树签应展示 ↑1 ↓1 距离标，texts=%v", barTester.Texts())
-	}
 	if !strings.Contains(menuJoined, locales.WtStatusCutFrom("main")) || !strings.Contains(menuJoined, locales.WtMenuMergeToBase("main")) {
 		t.Fatalf("工作树菜单应包含状态摘要与合并入口，texts=%v", barTester.Texts())
 	}

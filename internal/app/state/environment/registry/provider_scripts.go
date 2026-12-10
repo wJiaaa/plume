@@ -71,7 +71,6 @@ func renderScriptsEntry(ctx ProviderContext) {
 	lbl := ctx.labels()
 	ic := ctx.icons()
 	rt := ctx.Runtime
-	menuOpen := rt != nil && rt.ScriptsMenuOpen
 	var openFunc func() bool
 	var anchor *ui.Element
 	if rt != nil {
@@ -142,8 +141,7 @@ func renderScriptsEntry(ctx ProviderContext) {
 			Tip:       lbl.RunScriptTip(prim.Name),
 			AriaLabel: lbl.SectionScripts,
 			MenuLabel: lbl.ScriptActions,
-			Open:      menuOpen,
-			OpenFunc:  openFunc,
+			Open:      openFunc,
 			Anchor:    anchor,
 			OnClick: func() {
 				if rt != nil {
@@ -167,8 +165,7 @@ func renderScriptsEntry(ctx ProviderContext) {
 			Title:       lbl.SectionScripts,
 			AriaLabel:   lbl.SectionScripts,
 			MenuLabel:   lbl.ScriptActions,
-			Open:        menuOpen,
-			OpenFunc:    openFunc,
+			Open:        openFunc,
 			Anchor:      anchor,
 			OnMenuClick: toggleMenu,
 		})
@@ -205,7 +202,7 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     lbl.ScriptActions,
+		Label:     func() string { return lbl.ScriptActions },
 		OnClose: func() {
 			rt.ScriptsMenuOpen = false
 			rt.Touch()
@@ -309,8 +306,8 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 			action.IconButton(action.IconSpec{
 				Key:      key + "-edit",
 				Icon:     ic.Edit,
-				Label:    lbl.EditScriptLabel(sc.Name),
-				Tooltip:  lbl.EditScriptLabel(sc.Name),
+				Label:    func() string { return lbl.EditScriptLabel(sc.Name) },
+				Tooltip:  func() string { return lbl.EditScriptLabel(sc.Name) },
 				Size:     22,
 				IconSize: 12,
 				Radius:   r.Peek().RSM,

@@ -89,7 +89,7 @@ func (a *view) buildSkinStudioSaveDialog() {
 	kit.ModalDialog(kit.ModalDialogSpec{
 		BackdropKey: "skin-save-backdrop",
 		DialogKey:   "skin-save-dialog",
-		LabelFunc:   locales.SkinStudioSaveTitle,
+		Label:       locales.SkinStudioSaveTitle,
 		Width:       420,
 		MinWidth:    320,
 		EstHeight:   250,
@@ -134,12 +134,19 @@ func (a *view) buildSkinStudioSaveDialog() {
 
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-save-cancel", LabelFunc: locales.CommonCancel,
-						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
+						Key:     "skin-save-cancel",
+						Label:   locales.CommonCancel,
+						Tone:    kit.ActionToneSecondary,
+						Size:    kit.ActionSizeXL,
+						OnClick: closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-save-submit", LabelFunc: locales.SkinStudioSaveButton,
-						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: saveDisabled.Get, OnClick: submit,
+						Key:      "skin-save-submit",
+						Label:    locales.SkinStudioSaveButton,
+						Tone:     kit.ActionTonePrimary,
+						Size:     kit.ActionSizeXL,
+						Disabled: saveDisabled.Get,
+						OnClick:  submit,
 					})
 				})
 			})
@@ -208,7 +215,7 @@ func (a *view) buildSkinStudioImportDialog() {
 	kit.ModalDialog(kit.ModalDialogSpec{
 		BackdropKey: "skin-import-backdrop",
 		DialogKey:   "skin-import-dialog",
-		LabelFunc:   locales.SkinStudioImportTitle,
+		Label:       locales.SkinStudioImportTitle,
 		Width:       520,
 		MinWidth:    340,
 		EstHeight:   460,
@@ -286,12 +293,19 @@ func (a *view) buildSkinStudioImportDialog() {
 
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-import-cancel", LabelFunc: locales.CommonCancel,
-						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
+						Key:     "skin-import-cancel",
+						Label:   locales.CommonCancel,
+						Tone:    kit.ActionToneSecondary,
+						Size:    kit.ActionSizeXL,
+						OnClick: closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "skin-import-submit", LabelFunc: locales.SkinStudioImportApply,
-						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: importDisabled.Get, OnClick: submit,
+						Key:      "skin-import-submit",
+						Label:    locales.SkinStudioImportApply,
+						Tone:     kit.ActionTonePrimary,
+						Size:     kit.ActionSizeXL,
+						Disabled: importDisabled.Get,
+						OnClick:  submit,
 					})
 				})
 			})

@@ -407,3 +407,51 @@ func TestBrowserPolicySymlinkedDataDirBlocked(t *testing.T) {
 		t.Fatalf("expected symlinked DataDir blocked with ErrSensitivePath, got %v", err)
 	}
 }
+
+func TestBrowserPolicySymlinkEscapeAndApproveFileAlias(t *testing.T) {
+	tmp := t.TempDir()
+	realBase := filepath.Join(tmp, "real")
+	linkBase := filepath.Join(tmp, "link")
+	cwd := filepath.Join(realBase, "work")
+	outside := filepath.Join(realBase, "outside")
+	customHome := filepath.Join(realBase, "custom-home")
+	for _, d := range []string{cwd, outside, filepath.Join(customHome, ".ssh")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realBase, linkBase); err != nil {
+		t.Skip("symlink unavailable")
+	}
+
+	inHTML := filepath.Join(cwd, "ok.html")
+	outHTML := filepath.Join(outside, "escape.html")
+	sshHTML := filepath.Join(customHome, ".ssh", "id.html")
+	for _, f := range []string{inHTML, outHTML, sshHTML} {
+		if err := os.WriteFile(f, []byte("<h1>x</h1>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. 工作区内软链指向工作区外 .html 时必须拦截为 ErrPathTraversal。
+	escapeLink := filepath.Join(cwd, "escape.html")
+	if err := os.Symlink(outHTML, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveTarget(escapeLink, PolicyOptions{CWD: cwd}); !errors.Is(err, ErrPathTraversal) {
+		t.Fatalf("expected symlink escape rejected with ErrPathTraversal, got %v", err)
+	}
+
+	// 2. 通过软链别名审批本地文件后，使用真实路径查询审批状态仍一致命中（验证 doc.go 共享规范化）。
+	mgr := NewManager(newFakeDriver(), NewSettingsStore(tmp))
+	aliasPath := filepath.Join(linkBase, "work", "ok.html")
+	mgr.ApproveFile("s-alias", aliasPath)
+	if !mgr.IsFileApproved("s-alias", inHTML) {
+		t.Fatal("expected IsFileApproved to match canonical real path after approving symlink alias")
+	}
+
+	// 3. 保留 browser 独有的显式 HomeDir 敏感目录拦截策略。
+	if _, err := ResolveTarget(sshHTML, PolicyOptions{CWD: customHome, HomeDir: customHome}); !errors.Is(err, ErrSensitivePath) {
+		t.Fatalf("expected explicit HomeDir sensitive path blocked, got %v", err)
+	}
+}

@@ -90,7 +90,7 @@ func wrapAudit(r *capimpl.Router, deps Deps, cap pluginapi.Capability, h capgate
 }
 
 func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	pluginID := strings.TrimSpace(req.Caller.PluginID)
@@ -171,7 +171,7 @@ func hasCapGrant(grants []pluginapi.CapabilityGrant, want pluginapi.Capability) 
 }
 
 func (h *stewardHandler) handleManage(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	// 双重安全门禁：即使绕过上层 capgate 直调 Router，也强制复核 manage=sessions 与实时 StewardActive。

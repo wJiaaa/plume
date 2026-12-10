@@ -138,19 +138,29 @@ func (a *view) buildSkinStudioCard(msgsFn func() locales.Messages, skin skinstud
 		)
 		actionsWrap.Children(func() {
 			kit.IconButton(kit.IconButtonSpec{
-				Key: "skin-copy-" + skinID, Icon: icons.Copy,
-				LabelFunc:   func() string { return msgsFn().SkinStudioCopyNamed(nameFn()) },
-				TooltipFunc: func() string { return msgsFn().SkinStudioCopy() },
-				Size:        20, IconSize: 11, Radius: 10, Tone: kit.IconToneSubtle, ShrinkZero: true,
-				OnClick: func() { a.copySkinStudioJSON(msgsFn(), skin) },
+				Key:        "skin-copy-" + skinID,
+				Icon:       icons.Copy,
+				Label:      func() string { return msgsFn().SkinStudioCopyNamed(nameFn()) },
+				Tooltip:    func() string { return msgsFn().SkinStudioCopy() },
+				Size:       20,
+				IconSize:   11,
+				Radius:     10,
+				Tone:       kit.IconToneSubtle,
+				ShrinkZero: true,
+				OnClick:    func() { a.copySkinStudioJSON(msgsFn(), skin) },
 			})
 			if !skin.IsReadOnly() {
 				target := skin.Clone()
 				kit.IconButton(kit.IconButtonSpec{
-					Key: "skin-del-" + skinID, Icon: icons.Trash2,
-					LabelFunc:   func() string { return msgsFn().SkinStudioRemoveNamed(nameFn()) },
-					TooltipFunc: func() string { return msgsFn().SkinStudioRemove() },
-					Size:        20, IconSize: 11, Radius: 10, Tone: kit.IconToneSubtle, ShrinkZero: true,
+					Key:        "skin-del-" + skinID,
+					Icon:       icons.Trash2,
+					Label:      func() string { return msgsFn().SkinStudioRemoveNamed(nameFn()) },
+					Tooltip:    func() string { return msgsFn().SkinStudioRemove() },
+					Size:       20,
+					IconSize:   11,
+					Radius:     10,
+					Tone:       kit.IconToneSubtle,
+					ShrinkZero: true,
 					OnClick: func() {
 						a.SkinStudio.RemoveConfirm = &target
 						a.Signals.Notify(kit.DomainOverlays)

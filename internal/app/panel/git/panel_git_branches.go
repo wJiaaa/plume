@@ -190,8 +190,14 @@ func (a *view) buildGitBranchCompareView(tabID int, st *state.GitPanelState, can
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			kit.IconButton(kit.IconButtonSpec{
-				Key: fmt.Sprintf("git-cmp-back-%d", tabID), Icon: icons.ArrowLeft, Label: m.GitBranchesBack(), Tooltip: m.GitBranchesBack(),
-				Size: 22, IconSize: 13, Radius: pal.Peek().RBtn, ShrinkZero: true,
+				Key:        fmt.Sprintf("git-cmp-back-%d", tabID),
+				Icon:       icons.ArrowLeft,
+				Label:      func() string { return m.GitBranchesBack() },
+				Tooltip:    func() string { return m.GitBranchesBack() },
+				Size:       22,
+				IconSize:   13,
+				Radius:     pal.Peek().RBtn,
+				ShrinkZero: true,
 				OnClick: func() {
 					st.CompareBase, st.CompareHead, st.CompareFiles = "", "", nil
 					a.Signals.Notify(kit.DomainPanel)
@@ -317,10 +323,14 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 				).Label(locales.GitBranchesNew).AutoFocus().Ref(&st.NewBranchInput)
 			})
 			kit.ActionButton(kit.ActionButtonSpec{
-				Key: fmt.Sprintf("git-br-new-ok-%d", tabID), LabelFunc: locales.GitBranchesCreateAndSwitch,
-				Tooltip: locales.GitBranchesCreateAndSwitch(), Icon: icons.GitBranchPlus, IconSize: 13.5,
-				Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM,
-				DisabledFunc: func() bool { return busyFn() || blankMemo.Get() },
+				Key:      fmt.Sprintf("git-br-new-ok-%d", tabID),
+				Label:    locales.GitBranchesCreateAndSwitch,
+				Tooltip:  func() string { return locales.GitBranchesCreateAndSwitch() },
+				Icon:     icons.GitBranchPlus,
+				IconSize: 13.5,
+				Tone:     kit.ActionTonePrimary,
+				Size:     kit.ActionSizeSM,
+				Disabled: func() bool { return busyFn() || blankMemo.Get() },
 				OnClick: func() {
 					st.NewBranchName = nameSig.Peek()
 					a.submitGitNewBranch(st)

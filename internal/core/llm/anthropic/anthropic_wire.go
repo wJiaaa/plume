@@ -63,7 +63,7 @@ func (a *Anthropic) newRequest(ctx context.Context, history []llm.Message, opts 
 		if n := len(messages); n > 0 && messages[n-1].Role == message.Role {
 			messages[n-1].Content = append(messages[n-1].Content, blocks...)
 			if message.Role == llm.RoleAssistant {
-				messages[n-1].Content = orderWireAssistantBlocks(messages[n-1].Content)
+				messages[n-1].Content = llm.OrderThinkingFirst(messages[n-1].Content, isWireThinkingBlock)
 			}
 			continue
 		}
@@ -312,32 +312,6 @@ func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages
 	return block, nil, nil
 }
 
-func orderWireAssistantBlocks(blocks []anthropicContentBlock) []anthropicContentBlock {
-	hasNonThinking := false
-	needsReorder := false
-	for _, b := range blocks {
-		if b.Type == "thinking" {
-			if hasNonThinking {
-				needsReorder = true
-				break
-			}
-		} else {
-			hasNonThinking = true
-		}
-	}
-	if !needsReorder {
-		return blocks
-	}
-	out := make([]anthropicContentBlock, 0, len(blocks))
-	for _, b := range blocks {
-		if b.Type == "thinking" {
-			out = append(out, b)
-		}
-	}
-	for _, b := range blocks {
-		if b.Type != "thinking" {
-			out = append(out, b)
-		}
-	}
-	return out
+func isWireThinkingBlock(b anthropicContentBlock) bool {
+	return b.Type == "thinking"
 }

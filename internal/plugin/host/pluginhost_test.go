@@ -139,7 +139,9 @@ func TestDiscoveryLazyLaunchConcurrencyAndUnifiedRegistry(t *testing.T) {
 		TurnID:    "t1",
 		Outcome:   pluginapi.OutcomeCompleted,
 	})
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		r, err := host.Call(context.Background(), "fixture.example/echo", json.RawMessage(`{"text":"check_hook"}`))
 		if err == nil {
@@ -151,10 +153,11 @@ func TestDiscoveryLazyLaunchConcurrencyAndUnifiedRegistry(t *testing.T) {
 				break
 			}
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatal("ready external plugin did not receive emitted hook")
 		}
-		time.Sleep(15 * time.Millisecond)
 	}
 }
 
@@ -219,15 +222,18 @@ func TestGlobalProcessLimitAndDirectoryOver128RetainsSnapshot(t *testing.T) {
 
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, desc string) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.After(timeout)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		if cond() {
 			return
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatalf("timed out waiting for %s", desc)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 

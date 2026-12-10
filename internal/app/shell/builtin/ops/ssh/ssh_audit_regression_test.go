@@ -192,9 +192,15 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 		})
 		decCh <- d
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && plug.Gate().PendingCount() == 0 {
-		time.Sleep(10 * time.Millisecond)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for plug.Gate().PendingCount() == 0 {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("等待审批单入队超时")
+		}
 	}
 	plug.closeTab("ssh-tab-x")
 	select {
@@ -462,12 +468,15 @@ func TestConnectHostAsyncClosesSessionWhenDeactivatedBeforeUIApply(t *testing.T)
 	if plug.ActiveTabCount() != 0 {
 		t.Fatalf("停用后延迟到达的 connectHostAsync 不得创建孤儿标签页，got=%d", plug.ActiveTabCount())
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !connClosed.Load() {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !connClosed.Load() {
-		t.Fatal("停用后延迟到达的连接必须被立即关闭，不得泄漏")
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for !connClosed.Load() {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("停用后延迟到达的连接必须被立即关闭，不得泄漏")
+		}
 	}
 }
 

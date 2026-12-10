@@ -165,10 +165,17 @@ func (a *view) buildRailMeterPopover() {
 		}
 
 		kit.Popover(kit.PopoverSpec{
-			Key: "rail-meter-popover-" + active.ID, Anchor: handle,
-			Placement: placement, Align: align, Width: 280, MaxHeight: 420,
-			Surface: kit.PopoverSurfacePanel, NoScroll: true, Role: ui.RoleDialog,
-			Label: active.Title, OnClose: dismiss,
+			Key:       "rail-meter-popover-" + active.ID,
+			Anchor:    handle,
+			Placement: placement,
+			Align:     align,
+			Width:     280,
+			MaxHeight: 420,
+			Surface:   kit.PopoverSurfacePanel,
+			NoScroll:  true,
+			Role:      ui.RoleDialog,
+			Label:     func() string { return active.Title },
+			OnClose:   dismiss,
 			OnCard: func(card ui.Element) {
 				card.OnHover(func(in bool) {
 					if in {

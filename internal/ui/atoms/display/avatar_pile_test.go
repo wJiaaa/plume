@@ -69,7 +69,7 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 						Size:     26,
 						Max:      3,
 						Surface:  p.Card,
-						Expanded: expanded,
+						Expanded: func() bool { return expanded },
 					})
 				})
 			}, 300, 80)
@@ -128,8 +128,12 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 		tester := ui.NewTester(func() {
 			theme.With(p, func() {
 				el = AvatarPile(AvatarPileOptions{
-					Key: "fixed-w-pile", Items: items, Size: 22, Max: 4,
-					Surface: p.Card.Alpha(0.60), Expanded: expanded,
+					Key:      "fixed-w-pile",
+					Items:    items,
+					Size:     22,
+					Max:      4,
+					Surface:  p.Card.Alpha(0.60),
+					Expanded: func() bool { return expanded },
 				})
 			})
 		}, 300, 80)

@@ -175,15 +175,21 @@ func (a *view) buildPermissionMenu() {
 		return a.Overlays.PermMenuOpen
 	}
 	kit.PopoverHost(permMenuOpen, kit.PopoverHostOptions{}, func() {
-		m := locales.In(ui.Untrack(ui.Current().Locale))
+		c := ui.Current()
 		sid := state.AnchorSessionID(a.App)
 		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
 		globalMode, anchorPaneID := a.Prefs.ResolvedPermissionMode(), a.Overlays.AnchorPaneID
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle }, a.Overlays.PermBtnHandle)
 		kit.Popover(kit.PopoverSpec{
-			Key: "permission-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
-			Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, Role: ui.RoleMenu, Label: ui.Untrack(locales.PermMenuLabel),
+			Key:       "permission-menu",
+			Anchor:    anchorBtn,
+			Column:    state.AnchorPaneHandle(a.App),
+			Placement: kit.PopoverTop,
+			Align:     kit.PopoverAlignEnd,
+			Width:     kit.PopoverWidthWide,
+			Role:      ui.RoleMenu,
+			Label:     locales.PermMenuLabel,
 			OnClose: func() {
 				a.Overlays.PermMenuOpen = false
 				a.ClearAnchorPane()
@@ -191,7 +197,7 @@ func (a *view) buildPermissionMenu() {
 			},
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					kit.PopoverMenuSectionLabel("", ui.Untrack(locales.PermSectionTitle), 4)
+					kit.PopoverMenuSectionLabel("", locales.PermSectionTitle, 4)
 					if tightened {
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
@@ -199,30 +205,41 @@ func (a *view) buildPermissionMenu() {
 							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
 						).Children(func() {
 							muted := palMuted(pal)
-							note := ui.Untrack(func() string {
-								return locales.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))
-							})
 							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(muted), s.NoShrink(true))
-							ui.Text(note).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
+							ui.Text(func() string {
+								m := locales.In(c.Locale())
+								return m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))
+							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
 						})
 					}
-					for _, opt := range opts {
-						mode := opt
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-							Key: "perm-opt-" + string(mode), Icon: permissionMenuIcon(mode), IconSize: 14, IconSlotWidth: -1,
-							Title: PermissionModeLabelFor(m, mode), Subtitle: permissionModeDescFor(m, mode), MultilineSubtitle: true,
-							TitleSize: 13.5, Selected: mode == globalMode, ReserveCheckSlot: true, Danger: mode == agent.PermissionFull,
-							OnClick: func() {
-								a.Overlays.PermMenuOpen = false
-								a.ClearAnchorPane()
-								if mode == agent.PermissionFull {
-									a.SetConfirmTarget(anchorPaneID, sid)
-								}
-								a.requestPermissionModeChange(mode)
-								a.Signals.Notify(kit.DomainOverlays)
-							},
-						})
-					}
+					ui.DynamicOn(c.Locale, func(loc string) {
+						m := locales.In(loc)
+						for _, opt := range opts {
+							mode := opt
+							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+								Key:               "perm-opt-" + string(mode),
+								Icon:              permissionMenuIcon(mode),
+								IconSize:          14,
+								IconSlotWidth:     -1,
+								Title:             PermissionModeLabelFor(m, mode),
+								Subtitle:          permissionModeDescFor(m, mode),
+								MultilineSubtitle: true,
+								TitleSize:         13.5,
+								Selected:          func() bool { return mode == globalMode },
+								ReserveCheckSlot:  true,
+								Danger:            mode == agent.PermissionFull,
+								OnClick: func() {
+									a.Overlays.PermMenuOpen = false
+									a.ClearAnchorPane()
+									if mode == agent.PermissionFull {
+										a.SetConfirmTarget(anchorPaneID, sid)
+									}
+									a.requestPermissionModeChange(mode)
+									a.Signals.Notify(kit.DomainOverlays)
+								},
+							})
+						}
+					})
 					if len(warnings) > 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10, 4, 10), s.Gap(2), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal))).Children(func() {
 							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
@@ -390,8 +407,15 @@ func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval
 			ui.Text(displayHost).Style(s.FontSize(12.5), s.TextColor(muted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 		kit.ActionButton(kit.ActionButtonSpec{
-			Key: paneScopedKey(cp, "ask-action-btn-"+reqID), Label: formatAskActionLabel(pa.AskPayload.ActionLabel), Tooltip: displayHost,
-			Icon: icons.ExternalLink, IconSize: 13, Tone: kit.ActionToneSecondary, Size: kit.ActionSizeMD, FontWeight: 500, Disabled: pa.Answering,
+			Key:        paneScopedKey(cp, "ask-action-btn-"+reqID),
+			Label:      func() string { return formatAskActionLabel(pa.AskPayload.ActionLabel) },
+			Tooltip:    func() string { return displayHost },
+			Icon:       icons.ExternalLink,
+			IconSize:   13,
+			Tone:       kit.ActionToneSecondary,
+			Size:       kit.ActionSizeMD,
+			FontWeight: 500,
+			Disabled:   func() bool { return pa.Answering },
 			OnClick: func() {
 				if a == nil || a.App == nil {
 					return

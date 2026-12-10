@@ -304,6 +304,7 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 			}
 		}
 		pw.Tab.Title = title
+		a.Signals.Notify(kit.DomainPanel)
 		if pw.Win != nil {
 			pw.Win.Focus()
 			pw.Win.Update(func() {})

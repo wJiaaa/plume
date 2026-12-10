@@ -62,7 +62,7 @@ func TestSkinStudioP6ExitFadeUnmountsModalAndRailHoverAvoidsGlobalBroadcast(t *t
 				btn := kit.IconButton(kit.IconButtonSpec{
 					Key:       "p6-rail-skin",
 					Icon:      icons.Palette,
-					Label:     m.SkinStudioTitle(),
+					Label:     func() string { return m.SkinStudioTitle() },
 					NoTooltip: true,
 					Size:      32,
 					IconSize:  17,

@@ -107,7 +107,7 @@ func renderTextNode(key string, n uischema.Node, compact bool) {
 func renderBadgeNode(key string, n uischema.Node) {
 	el := display.Badge(display.BadgeSpec{
 		Key:  key,
-		Text: n.Text,
+		Text: func() string { return n.Text },
 		Tone: mapBadgeTone(n.EffectiveTone()),
 		Dot:  true,
 	})
@@ -231,7 +231,7 @@ func (st *State) renderCalloutNode(key string, surf Surface, n uischema.Node, po
 
 func renderDividerNode(key string, n uischema.Node) {
 	if n.Label != "" {
-		display.DividerRow(display.DividerRowSpec{Key: key, Text: n.Label})
+		display.DividerRow(display.DividerRowSpec{Key: key, Text: func() string { return n.Label }})
 		return
 	}
 	r := theme.Reader()
@@ -308,7 +308,7 @@ func mapBadgeTone(tone uischema.Tone) display.BadgeTone {
 	}
 }
 
-func nodeTextColor(p Palette, tone uischema.Tone, muted bool) s.Color {
+func nodeTextColor(p theme.Palette, tone uischema.Tone, muted bool) s.Color {
 	switch tone {
 	case uischema.ToneInfo:
 		return p.Accent
@@ -326,7 +326,7 @@ func nodeTextColor(p Palette, tone uischema.Tone, muted bool) s.Color {
 	}
 }
 
-func progressToneColor(p Palette, tone uischema.Tone) s.Color {
+func progressToneColor(p theme.Palette, tone uischema.Tone) s.Color {
 	switch tone {
 	case uischema.ToneSuccess:
 		return p.Ok
@@ -341,7 +341,7 @@ func progressToneColor(p Palette, tone uischema.Tone) s.Color {
 	}
 }
 
-func calloutColors(p Palette, tone uischema.Tone) (accent, bg, border s.Color) {
+func calloutColors(p theme.Palette, tone uischema.Tone) (accent, bg, border s.Color) {
 	switch tone {
 	case uischema.ToneInfo:
 		accent = p.Accent

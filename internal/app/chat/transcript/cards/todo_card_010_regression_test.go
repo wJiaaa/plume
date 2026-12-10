@@ -37,7 +37,12 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		},
 	}
 
-	host := &Host{}
+	var openPanelCalls int
+	host := &Host{
+		OpenPlanPanel: func(sessionID, requestID, title, file, plan string) {
+			openPanelCalls++
+		},
+	}
 
 	// 1. 挂载模拟底部 composer-stack（s.Gap(8) + 停靠计划槽 + 固定 64px 输入框盒），监测 dockH 真实变化。
 	var dockEl ui.Element
@@ -83,7 +88,8 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		t.Fatal("Draft 态不应渲染右侧详情联动按钮")
 	}
 
-	// 2. 进入 Running 态（含步骤子项）：落入底部停靠槽、默认收起、无执行态底栏；展开并点击步骤仅原地展开/收起子项。
+	// 2. 进入 Running 态（含步骤子项）：按 #013 Q2 无折叠直呈步骤列表、无执行底栏、无行内子项抽屉；
+	// 默认流转绝不自动弹出右侧栏，仅用户主动点击步骤或顶栏「详情」时调用 Host.OpenPlanPanel。
 	plans.SyncExecutionPlan(sid, &workflow.UnifiedPlan{
 		PlanID: "plan-010",
 		Title:  draft.Title,
@@ -104,48 +110,41 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 	tt.Frame()
 	tt.Frame()
 
-	dockRunningCollapsedH := dockEl.Bounds().H
-	if dockRunningCollapsedH <= composerBaseH+20 {
-		t.Fatalf("Running 态停靠计划卡应正常渲染于底部停靠槽，dockH=%.1f", dockRunningCollapsedH)
+	dockRunningH := dockEl.Bounds().H
+	if dockRunningH <= composerBaseH+20 {
+		t.Fatalf("Running 态停靠计划卡应正常渲染于底部停靠槽，dockH=%.1f", dockRunningH)
 	}
-	if err := tt.Click("计划 · 2 步 1/2"); err != nil {
-		t.Fatalf("点击底部停靠计划卡顶栏展开失败: %v (texts=%q)", err, tt.Texts())
+	if openPanelCalls != 0 {
+		t.Fatalf("Draft/Running 阶段流转绝不应自动弹出右侧计划栏，actual=%d", openPanelCalls)
 	}
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-
-	for _, banned := range []string{"正在执行第", "已暂停于第", "暂停", "继续", "添加步骤", "继续规划", "批准执行"} {
+	for _, want := range []string{"删除总报告与绿框验证结论", "取消执行态底栏与右侧联动", "1/2", "详情"} {
+		if !tt.HasText(want) {
+			t.Fatalf("Running 态无折叠计划卡缺少预期文案 %q，画面=%q", want, tt.Texts())
+		}
+	}
+	for _, banned := range []string{"正在执行第", "已暂停于第", "暂停", "继续", "添加步骤", "继续规划", "批准执行", "Deleted plan_report.go", "2 条"} {
 		if tt.HasText(banned) {
-			t.Fatalf("Running 态绝不应渲染执行底栏或 Draft 按钮 %q，画面=%q", banned, tt.Texts())
+			t.Fatalf("Running 态绝不应渲染执行底栏、Draft 按钮或行内子步骤抽屉 %q，画面=%q", banned, tt.Texts())
 		}
 	}
 
-	// 点击步骤 1：原地展开子项，不触及任何右侧面板状态。
-	if err := tt.Click("删除总报告与绿框验证结论 · 2 条"); err != nil {
-		t.Fatalf("点击步骤 1 展开子项失败: %v", err)
+	// 用户主动点击步骤 1：选中 s1 并按需触发 Host.OpenPlanPanel 打开右侧计划详情面板（不展开行内子项）。
+	if err := tt.Click("删除总报告与绿框验证结论"); err != nil {
+		t.Fatalf("点击步骤 1 失败: %v", err)
 	}
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("Deleted plan_report.go") {
-		t.Fatalf("点击步骤 1 后应原地展开子项明细，画面=%q", tt.Texts())
-	}
-	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
-		t.Fatalf("点击计划步骤展开子项绝不应打开右侧计划栏：open=%v tab=%+v",
-			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
-	}
-
-	// 再次点击步骤 1：原地收起子项，仍绝不打开右侧计划栏。
-	if err := tt.Click("删除总报告与绿框验证结论 · 2 条"); err != nil {
-		t.Fatalf("再次点击步骤 1 收起子项失败: %v", err)
-	}
-	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText("Deleted plan_report.go") {
-		t.Fatalf("再次点击步骤 1 后子项应平滑收起，画面=%q", tt.Texts())
+		t.Fatalf("按 #013 Q2 点击步骤不应在卡片行内展开子步骤抽屉，画面=%q", tt.Texts())
 	}
-	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
-		t.Fatalf("点击计划步骤收起子项绝不应打开右侧计划栏：open=%v tab=%+v",
-			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
+	if openPanelCalls != 1 {
+		t.Fatalf("用户主动点击步骤 1 应精准触发 1 次 Host.OpenPlanPanel，got=%d", openPanelCalls)
+	}
+	if err := tt.Click("详情"); err != nil {
+		t.Fatalf("点击顶栏详情按钮失败: %v", err)
+	}
+	tt.Frame()
+	if openPanelCalls != 2 {
+		t.Fatalf("用户主动点击顶栏详情应再次触发 Host.OpenPlanPanel，got=%d", openPanelCalls)
 	}
 
 	// 3. 切入 Paused 态：同样无执行态底栏。

@@ -328,6 +328,14 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			return result, nil
 		}
 		if stalledReason != "" {
+			// 若会话仍有活跃子智能体或后台任务等待自动回传，轮询触及重复上限属于等待回调的自然收尾，
+			// 按正常完成结束本轮，严禁误标 StopReasonStalled 误导用户。
+			if req.Waiters != nil {
+				if cnt, _ := req.Waiters.PendingSummary(req.SessionID); cnt > 0 {
+					result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
+					return result, nil
+				}
+			}
 			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonStalled, stalledReason)
 			return result, nil
 		}

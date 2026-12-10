@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -50,8 +51,8 @@ func PlumeReadoutSeparator() func() {
 // 收起完毕后自动卸载内部内容，避免看不见的心电图/扫光继续每帧重绘。
 func PlumeReadout[O, S ui.BoolValue](key string, open O, separated S, sep func(), reduced bool, content func()) {
 
-	readOpen, staticOpen, openStatic := boolValueReader(open)
-	readSep, _, _ := boolValueReader(separated)
+	readOpen, staticOpen, openStatic := motion.BoolValueReader(open)
+	readSep, _, _ := motion.BoolValueReader(separated)
 
 	renderInner := func(onInner func(ui.Element)) {
 		inner := ui.Row().Key(key+"-in").Style(

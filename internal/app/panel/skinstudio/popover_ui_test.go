@@ -57,13 +57,13 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 					btn := kit.IconButton(kit.IconButtonSpec{
 						Key:       "rail-skin-studio",
 						Icon:      icons.Palette,
-						Label:     m.SkinStudioTitle(),
+						Label:     func() string { return m.SkinStudioTitle() },
 						NoTooltip: true,
 						Size:      32,
 						IconSize:  17,
 						Radius:    p.RBtn,
 						Tone:      kit.IconToneMuted,
-						Active:    app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen,
+						Active:    func() bool { return app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen },
 						OnClick:   func() { OpenSkinStudio(app, h) },
 					})
 					BindQuickPopoverTrigger(app, btn)

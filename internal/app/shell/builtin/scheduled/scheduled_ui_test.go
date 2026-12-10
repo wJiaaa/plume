@@ -866,12 +866,15 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 		t.Fatal("running one-shot background command must block scheduled overlap guard")
 	}
 	_ = bgMgr.Kill(cmdJob.ID, true)
-	deadline := time.Now().Add(3 * time.Second)
-	for host.IsSessionRunning(context.Background(), sid) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if host.IsSessionRunning(context.Background(), sid) {
-		t.Fatal("stopped one-shot command should release overlap guard")
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for host.IsSessionRunning(context.Background(), sid) {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("stopped one-shot command should release overlap guard")
+		}
 	}
 
 	// 3. 卡片「等待你处理」状态识别与琥珀点展示（覆盖审批请求与 ask_user 问答请求）。

@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -120,8 +121,9 @@ func (a *view) popoutPanelTab(tabID int) {
 	win.OnClosed(func() {
 		a.SetPopoutWindowFocused(pw, false)
 		rt.PostUI(func() {
+			pw.Closing = true
 			a.cleanupPanelWindowOverlays(pw)
-			a.drainPopoutToasts(&pw.PendingToasts)
+			a.drainPopoutToasts(pw, &pw.PendingToasts)
 			a.removePanelWindow(pw)
 			if !pw.Docking && a.host.CleanupPanelTab != nil {
 				a.host.CleanupPanelTab(pw.Tab)
@@ -147,10 +149,10 @@ func (a *view) closePanelWindow(pw *state.PanelPopoutWindow, cleanup bool) {
 	if pw == nil || pw.Closing {
 		return
 	}
+	pw.Closing = true
 	a.SetPopoutWindowFocused(pw, false)
 	a.cleanupPanelWindowOverlays(pw)
-	a.drainPopoutToasts(&pw.PendingToasts)
-	pw.Closing = true
+	a.drainPopoutToasts(pw, &pw.PendingToasts)
 	if !cleanup {
 		pw.Docking = true
 	}
@@ -259,6 +261,8 @@ func isSingletonPanelKind(kind state.PanelTabKind) bool {
 
 func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
 	c := ui.Current()
+	anim.BindWindowScrollClaim(c)
+	anim.BindWindowLightboxOwnership(c)
 	paneID := panelPopoutPaneID(pw)
 	overlays.BindPanelPopoutPaneID(paneID)
 
@@ -268,7 +272,7 @@ func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
 		a.Overlays.ShiftHeld = ev.Mods&ui.Shift != 0
 	})
 	a.dispatchPanelWindowShortcuts(pw)
-	a.watchPopoutPendingToasts(c, &pw.PendingToasts)
+	a.watchPopoutPendingToasts(c, pw, &pw.PendingToasts, func() bool { return !pw.Closing })
 
 	headerH, leftPad, rightPad := float32(32), float32(12), float32(10)
 	barReader := c.TitleBar()

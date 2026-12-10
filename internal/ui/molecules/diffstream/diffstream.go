@@ -31,8 +31,7 @@ type ToolbarSpec struct {
 	TotalRemoved   int
 	AnyExpanded    bool
 	CanSplit       bool
-	Split          bool
-	SplitFunc      func() bool // 可选响应式分栏态读取器，供外层同步更新 SegmentedOptions
+	Split          func() bool // 分栏态读取器（nil 默认 false；供外层同步更新 SegmentedOptions）
 	Wrap           bool
 	Reduced        bool
 	ExpandAllTip   string
@@ -89,27 +88,26 @@ func StatRow(added, removed int, alignEnd bool) {
 		}
 		return
 	}
-	r := theme.Reader()
 	attrs := []s.Attr{s.NoShrink(true), s.Align(s.Center), s.Gap(5)}
 	if alignEnd {
 		attrs = append(attrs, s.MinWidth(44), s.Justify(s.End), s.Gap(6))
 	}
 	ui.Row().Style(attrs...).Children(func() {
 		if added > 0 {
-			renderDiffStatDelta(r, "+"+FormatStatCount(added), func(cur theme.Palette) s.Color { return cur.Ok })
+			renderDiffStatDelta("+"+FormatStatCount(added), s.Palette.Success)
 		}
 		if removed > 0 {
-			renderDiffStatDelta(r, "−"+FormatStatCount(removed), func(cur theme.Palette) s.Color { return cur.Danger })
+			renderDiffStatDelta("−"+FormatStatCount(removed), s.Palette.Danger)
 		}
 	})
 }
 
-func renderDiffStatDelta(r ui.Reader[theme.Palette], label string, colorFn func(theme.Palette) s.Color) {
+func renderDiffStatDelta(label string, col s.Color) {
 	ui.Text(label).Style(
 		s.Font("monospace"),
 		s.FontSize(12),
 		s.FontFeatures("tnum"),
-		s.TextColor(theme.ColorOf(r, colorFn)),
+		s.TextColor(col),
 		s.SingleLine(true),
 	)
 }
@@ -127,7 +125,7 @@ func Toolbar(spec ToolbarSpec) {
 		ui.Text(spec.FileCountText).Style(
 			s.FontSize(12),
 			s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 			s.SingleLine(true),
 			s.NoShrink(true),
 		)
@@ -145,8 +143,8 @@ func Toolbar(spec ToolbarSpec) {
 			action.IconButton(action.IconSpec{
 				Key:        spec.Key + "-toggle-all",
 				Icon:       toggleIcon,
-				Label:      toggleTip,
-				Tooltip:    toggleTip,
+				Label:      func() string { return toggleTip },
+				Tooltip:    func() string { return toggleTip },
 				Size:       22,
 				IconSize:   13,
 				Radius:     initP.RBtn,
@@ -155,29 +153,48 @@ func Toolbar(spec ToolbarSpec) {
 			})
 
 			if spec.CanSplit {
-				initSplit := spec.Split
-				if spec.SplitFunc != nil {
-					initSplit = ui.Untrack(spec.SplitFunc)
+				initSplit := false
+				if spec.Split != nil {
+					initSplit = ui.Untrack(spec.Split)
 				}
 				initSel := 0
 				if initSplit {
 					initSel = 1
 				}
 				selSig := ui.NewSignal(initSel)
-				if spec.SplitFunc != nil {
-					ui.Watch(spec.SplitFunc, func(split, _ bool) {
+				if spec.Split != nil {
+					prevWant := initSel
+					ui.Watch(func() [2]int {
 						want := 0
-						if split {
+						if spec.Split() {
 							want = 1
 						}
-						if selSig.Peek() != want {
-							selSig.Set(want)
+						// 同时依赖 selSig 确保调用方传入静态闭包时也零 StaticEffects。
+						return [2]int{want, selSig.Get()}
+					}, func(cur, _ [2]int) {
+						if cur[0] != prevWant {
+							prevWant = cur[0]
+							if selSig.Peek() != cur[0] {
+								selSig.Set(cur[0])
+							}
 						}
 					})
 				}
 				opts := []form.SegmentedOption{
-					{Label: spec.UnifiedLabel, Tooltip: spec.UnifiedLabel, Icon: icons.Rows3, IconSize: 12.5, IconOnly: true},
-					{Label: spec.SplitLabel, Tooltip: spec.SplitLabel, Icon: icons.Columns, IconSize: 12.5, IconOnly: true},
+					{
+						Label:    func() string { return spec.UnifiedLabel },
+						Tooltip:  func() string { return spec.UnifiedLabel },
+						Icon:     icons.Rows3,
+						IconSize: 12.5,
+						IconOnly: true,
+					},
+					{
+						Label:    func() string { return spec.SplitLabel },
+						Tooltip:  func() string { return spec.SplitLabel },
+						Icon:     icons.Columns,
+						IconSize: 12.5,
+						IconOnly: true,
+					},
 				}
 				form.SegmentedOptions(spec.Key+"-layout", selSig, opts, true, func(idx int) {
 					if spec.OnSplitChange != nil {
@@ -189,12 +206,12 @@ func Toolbar(spec ToolbarSpec) {
 			action.IconButton(action.IconSpec{
 				Key:        spec.Key + "-wrap",
 				Icon:       icons.WrapText,
-				Label:      spec.WrapTip,
-				Tooltip:    spec.WrapTip,
+				Label:      func() string { return spec.WrapTip },
+				Tooltip:    func() string { return spec.WrapTip },
 				Size:       22,
 				IconSize:   13,
 				Radius:     initP.RBtn,
-				Active:     spec.Wrap,
+				Active:     func() bool { return spec.Wrap },
 				ShrinkZero: true,
 				OnClick:    spec.OnWrapToggle,
 			})
@@ -342,7 +359,7 @@ func FileItem(spec FileItemSpec) {
 								Key:      spec.Key + "-cp",
 								Label:    spec.CopyTip,
 								Tooltip:  spec.CopyTip,
-								Text:     spec.Path,
+								Text:     func() string { return spec.Path },
 								Copied:   copied,
 								Size:     22,
 								IconSize: 12,

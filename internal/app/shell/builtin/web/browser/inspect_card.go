@@ -182,8 +182,10 @@ func (p *Plugin) buildInspectBar(
 					s.FontSize(theme.FontCaption), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 				)
 				action.Button(action.ButtonSpec{
-					Key: "browser-inspect-cancel", LabelFunc: locFn(c, locales.Messages.BrowserInspectCancel),
-					Tone: action.ToneGhost, Size: action.SizeXS,
+					Key:     "browser-inspect-cancel",
+					Label:   locFn(c, locales.Messages.BrowserInspectCancel),
+					Tone:    action.ToneGhost,
+					Size:    action.SizeXS,
 					OnClick: func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
 				})
 			})
@@ -197,22 +199,30 @@ func (p *Plugin) buildInspectBar(
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				display.Badge(display.BadgeSpec{
-					Key: "browser-inspect-tag", TextFunc: locales.BrowserInspectTitle, Tone: display.BadgeInfo,
+					Key:  "browser-inspect-tag",
+					Text: locales.BrowserInspectTitle,
+					Tone: display.BadgeInfo,
 				})
 				ui.Text(card.Selector).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
 					s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
 				action.Button(action.ButtonSpec{
-					Key: "browser-inspect-send", LabelFunc: locFn(c, locales.Messages.BrowserInspectSendToAgent),
-					Icon: icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
+					Key:   "browser-inspect-send",
+					Label: locFn(c, locales.Messages.BrowserInspectSendToAgent),
+					Icon:  icons.Send,
+					Tone:  action.TonePrimary,
+					Size:  action.SizeXS,
 					OnClick: func() {
 						p.sendInspectFromUI(sessionID, card, stateMemo.Peek().handle, locNow(c).BrowserInspectSentToast())
 					},
 				})
 				action.IconButton(action.IconSpec{
-					Key: "browser-inspect-dismiss", Icon: icons.Close, LabelFunc: locFn(c, locales.Messages.BrowserInspectCancel),
-					Size: theme.HeightXS, IconSize: 12,
+					Key:      "browser-inspect-dismiss",
+					Icon:     icons.Close,
+					Label:    locFn(c, locales.Messages.BrowserInspectCancel),
+					Size:     theme.HeightXS,
+					IconSize: 12,
 					OnClick: func() {
 						p.inspectCard = nil
 						p.bumpInspect()

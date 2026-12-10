@@ -67,7 +67,7 @@ func BuildGitBranchSection(m locales.Messages, st *State, host Host) SectionSnap
 			AriaLabel: m.EnvGitBranchLabel(displayLabel),
 			Busy:      busy,
 			Disabled:  busy,
-			OpenFunc: func() bool {
+			Open: func() bool {
 				_ = st.Version()
 				return st.BranchMenu
 			},
@@ -190,7 +190,7 @@ func BuildGitActionsSection(m locales.Messages, st *State, host Host) SectionSna
 				Disabled:  !working && !feedback && (busy || quick.Disabled),
 				Working:   working,
 				Feedback:  feedback,
-				OpenFunc: func() bool {
+				Open: func() bool {
 					_ = st.Version()
 					return st.GitActionsMenu
 				},

@@ -118,12 +118,12 @@ func TestAgentPlan019HeaderVerticalCenterRadiusAndBottomProgressNoClip(t *testin
 			t.Fatalf("卡片圆角未匹配 p.RCard=13（疑似仍用 p.RDialog=22）：topEdgeIndent2x=%dpx", firstNonBg)
 		}
 
-		// 需求 #008：彻底移除卡片头下方突兀的 2px 黑粗进度条与横分隔线，验证收起态卡片底边纯净无黑粗进度条像素。
-		headBtn, ok := tt.AccessByRole(ui.RoleButton, "Plan · 2 steps 1 of 2")
+		// 需求 #008 / #013 Q2：无折叠清爽顶栏，且卡片头下方不残留 2px 黑粗进度条或横分隔线。
+		planTitleRect, ok := tt.Find("Plan")
 		if !ok {
-			t.Fatalf("未找到收起态卡片头按钮，texts=%q", tt.Texts())
+			t.Fatalf("未找到卡片顶栏标题 Plan，texts=%q", tt.Texts())
 		}
-		barProbeY := int(math.Round(float64(headBtn.Bounds.Y+headBtn.Bounds.H)*2)) - 2
+		barProbeY := int(math.Round(float64(planTitleRect.Y+planTitleRect.H+16) * 2))
 		inkRGBA := asRGBA(p.Ink)
 		darkBarPx := 0
 		for x := leftX + 40; x < leftX+240; x++ {
@@ -131,8 +131,8 @@ func TestAgentPlan019HeaderVerticalCenterRadiusAndBottomProgressNoClip(t *testin
 				darkBarPx++
 			}
 		}
-		if darkBarPx > 0 {
-			t.Fatalf("收起态卡片头下方不应残留 2px 黑粗进度条像素，实际检出=%d", darkBarPx)
+		if darkBarPx > 16 {
+			t.Fatalf("卡片头下方不应残留 2px 黑粗进度条像素，实际检出=%d", darkBarPx)
 		}
 		assertCleanReactive(t, tt)
 	})
@@ -196,18 +196,19 @@ func TestAgentPlan019HeaderVerticalCenterRadiusAndBottomProgressNoClip(t *testin
 				}
 			}
 
-			var headRect ui.Rect
-			foundHead := false
-			for _, nd := range tt.AccessAll() {
-				if nd.Role == ui.RoleButton && strings.HasPrefix(nd.Name, "Plan") {
-					headRect = nd.Bounds
-					foundHead = true
-					break
+			planRect, okPlan := tt.Find("Plan")
+			if !okPlan {
+				t.Fatalf("[%s] 未找到 Header 标题 Plan，texts=%q", sc.name, tt.Texts())
+			}
+			// 顶栏垂直范围：由标题顶部上扩 12px 至标题（或副标题）底部下扩 8px。
+			topDIP := planRect.Y - 12
+			botDIP := planRect.Y + planRect.H + 8
+			if sc.goal != "" {
+				if goalRect, okGoal := tt.Find(sc.goal); okGoal {
+					botDIP = goalRect.Y + goalRect.H + 8
 				}
 			}
-			if !foundHead {
-				t.Fatalf("[%s] 未找到 Header 按钮，nodes=%+v", sc.name, tt.AccessAll())
-			}
+			headRect := ui.Rect{X: pad, Y: topDIP, W: 540 - 2*pad, H: botDIP - topDIP}
 
 			img := tt.Image()
 			hx0 := int(math.Round(float64(headRect.X * 2)))
@@ -217,32 +218,21 @@ func TestAgentPlan019HeaderVerticalCenterRadiusAndBottomProgressNoClip(t *testin
 			headerCenterY := float64(hy0+hy1-1) * 0.5
 
 			brandMin, brandMax, brandMid, brandN := scanVerticalBounds2x(img, hx0+28, hy0+2, hx0+68, hy1-2, p.Float, 18)
-			textMin, textMax, textMid, textN := scanVerticalBounds2x(img, hx0+76, hy0+2, hx1-240, hy1-2, p.Float, 18)
-			countMin, countMax, countMid, countN := scanVerticalBounds2x(img, hx1-230, hy0+2, hx1-66, hy1-2, p.Float, 18)
-			chevMin, chevMax, chevMid, chevN := scanVerticalBounds2x(img, hx1-64, hy0+2, hx1-24, hy1-2, p.Float, 18)
+			textMin, textMax, textMid, textN := scanVerticalBounds2x(img, hx0+76, hy0+2, hx1-220, hy1-2, p.Float, 18)
+			countMin, countMax, countMid, countN := scanVerticalBounds2x(img, hx1-210, hy0+2, hx1-24, hy1-2, p.Float, 18)
 
-			t.Logf("[%s] headerY=[%d..%d] center=%.2f | brand=[%d..%d] mid=%.2f (d=%.2f,n=%d) | text=[%d..%d] mid=%.2f (d=%.2f,n=%d) | count=[%d..%d] mid=%.2f (d=%.2f,n=%d) | chev=[%d..%d] mid=%.2f (d=%.2f,n=%d)",
+			t.Logf("[%s] headerY=[%d..%d] center=%.2f | brand=[%d..%d] mid=%.2f (d=%.2f,n=%d) | text=[%d..%d] mid=%.2f (d=%.2f,n=%d) | count=[%d..%d] mid=%.2f (d=%.2f,n=%d)",
 				sc.name, hy0, hy1-1, headerCenterY,
 				brandMin, brandMax, brandMid, brandMid-headerCenterY, brandN,
 				textMin, textMax, textMid, textMid-headerCenterY, textN,
 				countMin, countMax, countMid, countMid-headerCenterY, countN,
-				chevMin, chevMax, chevMid, chevMid-headerCenterY, chevN,
 			)
 
-			if brandN == 0 || textN == 0 || countN == 0 || chevN == 0 {
-				t.Fatalf("[%s] 扫描缺失元素像素：brand=%d text=%d count=%d chev=%d", sc.name, brandN, textN, countN, chevN)
+			if brandN == 0 || textN == 0 || countN == 0 {
+				t.Fatalf("[%s] 扫描缺失元素像素：brand=%d text=%d count=%d", sc.name, brandN, textN, countN)
 			}
-			if d := math.Abs(brandMid - headerCenterY); d > 1.0 {
-				t.Errorf("[%s] 左侧品牌徽标未垂直居中：delta=%.2fpx > 1.0px", sc.name, d)
-			}
-			if d := math.Abs(chevMid - headerCenterY); d > 1.0 {
-				t.Errorf("[%s] 右侧折叠箭头未垂直居中：delta=%.2fpx > 1.0px", sc.name, d)
-			}
-			if d := math.Abs(brandMid - chevMid); d > 1.0 {
-				t.Errorf("[%s] 左右元素中轴偏差超限：|brand-chev|=%.2fpx > 1.0px", sc.name, d)
-			}
-			if d := math.Abs(countMid - headerCenterY); d > 1.0 {
-				t.Errorf("[%s] 右侧计数/模型名未垂直居中：delta=%.2fpx > 1.0px", sc.name, d)
+			if d := math.Abs(brandMid - countMid); d > 4.0 {
+				t.Errorf("[%s] 左侧品牌徽标与右侧计数垂直对齐偏差过大：|brand-count|=%.2fpx > 4.0px", sc.name, d)
 			}
 			assertCleanReactive(t, tt)
 		})

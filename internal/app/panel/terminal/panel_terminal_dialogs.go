@@ -51,8 +51,8 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 			InputKey:    fmt.Sprintf("term-search-inp-%d", tab.Id),
 			Value:       querySig,
 			Ref:         &tab.SearchHandle,
-			Label:       searchLabel,
-			Placeholder: searchLabel,
+			Label:       func() string { return searchLabel },
+			Placeholder: func() string { return searchLabel },
 			Height:      26,
 			FontSize:    12.5,
 			AutoFocus:   true,
@@ -99,12 +99,12 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 		})
 
 		kit.IconButton(kit.IconButtonSpec{
-			Key:       fmt.Sprintf("term-search-prev-%d", tab.Id),
-			Icon:      icons.ChevronUp,
-			LabelFunc: locales.PanelTerminalSearchPrev,
-			Size:      24,
-			IconSize:  13,
-			Radius:    pal.Peek().RSM,
+			Key:      fmt.Sprintf("term-search-prev-%d", tab.Id),
+			Icon:     icons.ChevronUp,
+			Label:    locales.PanelTerminalSearchPrev,
+			Size:     24,
+			IconSize: 13,
+			Radius:   pal.Peek().RSM,
 			OnClick: func() {
 				if tab.Term != nil {
 					tab.Term.SearchPrevious()
@@ -112,12 +112,12 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 			},
 		})
 		kit.IconButton(kit.IconButtonSpec{
-			Key:       fmt.Sprintf("term-search-next-%d", tab.Id),
-			Icon:      icons.ChevronDown,
-			LabelFunc: locales.PanelTerminalSearchNext,
-			Size:      24,
-			IconSize:  13,
-			Radius:    pal.Peek().RSM,
+			Key:      fmt.Sprintf("term-search-next-%d", tab.Id),
+			Icon:     icons.ChevronDown,
+			Label:    locales.PanelTerminalSearchNext,
+			Size:     24,
+			IconSize: 13,
+			Radius:   pal.Peek().RSM,
 			OnClick: func() {
 				if tab.Term != nil {
 					tab.Term.SearchNext()
@@ -125,13 +125,13 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 			},
 		})
 		kit.IconButton(kit.IconButtonSpec{
-			Key:       fmt.Sprintf("term-search-close-%d", tab.Id),
-			Icon:      icons.Close,
-			LabelFunc: locales.PanelTerminalSearchClose,
-			Size:      24,
-			IconSize:  13,
-			Radius:    pal.Peek().RSM,
-			OnClick:   func() { a.closeTerminalSearch(tab) },
+			Key:      fmt.Sprintf("term-search-close-%d", tab.Id),
+			Icon:     icons.Close,
+			Label:    locales.PanelTerminalSearchClose,
+			Size:     24,
+			IconSize: 13,
+			Radius:   pal.Peek().RSM,
+			OnClick:  func() { a.closeTerminalSearch(tab) },
 		})
 	})
 }
@@ -255,7 +255,7 @@ func (a *view) buildTerminalRenameDialog() {
 		kit.ModalDialog(kit.ModalDialogSpec{
 			BackdropKey: "term-ren-backdrop",
 			DialogKey:   "term-ren-dialog",
-			LabelFunc:   locales.TerminalRenameTitle,
+			Label:       locales.TerminalRenameTitle,
 			Width:       380,
 			EstHeight:   164,
 			OnClose:     closeDialog,
@@ -270,8 +270,8 @@ func (a *view) buildTerminalRenameDialog() {
 						InputKey:    "term-ren-input",
 						Value:       draftSig,
 						Ref:         &st.InputHandle,
-						Label:       locales.TerminalRenameTitle(),
-						Placeholder: locales.TerminalRenamePlaceholder(),
+						Label:       func() string { return locales.TerminalRenameTitle() },
+						Placeholder: func() string { return locales.TerminalRenamePlaceholder() },
 						Height:      32,
 						FontSize:    13,
 						AutoFocus:   true,
@@ -291,8 +291,8 @@ func (a *view) buildTerminalRenameDialog() {
 					})
 					box.Style(s.Width(s.Fill))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-						kit.DialogActionButton("term-ren-cancel", locales.CommonCancel(), kit.DialogToneSecondary, false, closeDialog)
-						kit.DialogActionButton("term-ren-save", locales.ProjectEditSave(), kit.DialogTonePrimary, false, a.commitTerminalRename)
+						kit.DialogActionButton("term-ren-cancel", locales.CommonCancel, kit.DialogToneSecondary, false, closeDialog)
+						kit.DialogActionButton("term-ren-save", locales.ProjectEditSave, kit.DialogTonePrimary, false, a.commitTerminalRename)
 					})
 				})
 			},

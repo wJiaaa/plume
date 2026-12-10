@@ -249,11 +249,9 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		o = &defaultOptions
 	}
 	ch := prep.chunks[chunkIdx]
-	initTh := o.Theme
-	if o.ThemeFunc != nil {
-		if live := ui.Untrack(o.ThemeFunc); live != nil {
-			initTh = live
-		}
+	var initTh *Theme
+	if o.Theme != nil {
+		initTh = ui.Untrack(o.Theme)
 	}
 	st := &viewState{
 		c:          c,
@@ -274,8 +272,8 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	st.reveal.SnapTo(prep.src)
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th
 	root := ui.Column()
-	st.mountRoot(c, root)
-	st.mountChildren(c, root)
+	st.mountRoot(root)
+	st.mountChildren(root)
 	st.followResolvers()
 	st.bindThemeUpdates()
 

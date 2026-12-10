@@ -2,14 +2,8 @@
 package store
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"os"
-	"runtime"
 	"strings"
-	"time"
 )
 
 var (
@@ -341,52 +335,4 @@ func parseStringSliceField(raw any) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
-}
-
-func writeFilePrivateAtomic(path string, data []byte) error {
-	var randBuf [6]byte
-	if _, err := rand.Read(randBuf[:]); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%s.tmp", path, hex.EncodeToString(randBuf[:]))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = f.Close() // 异常提前退出时关闭临时文件描述符
-		}
-		_ = os.Remove(tmp) // 清理残留临时文件，成功 rename 后忽略 ErrNotExist
-	}()
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	closed = true
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		return err
-	}
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		if err := os.Rename(tmp, path); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
-		}
-	}
-	return lastErr
 }

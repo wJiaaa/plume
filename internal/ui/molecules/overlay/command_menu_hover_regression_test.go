@@ -64,8 +64,8 @@ func TestCommandMenuHoverFollowAndKeyboardLock(t *testing.T) {
 					HeaderTitle: "命令",
 					FooterHints: "↑↓ 选择 · Tab/Enter 确认",
 					ShowGroups:  true,
-					Items:       items,
-					Active:      activeSig.Get(),
+					Items:       func() []CommandMenuItem { return items },
+					Active:      func() int { return activeSig.Get() },
 					OnHover: func(idx int) {
 						activeSig.Set(idx)
 					},

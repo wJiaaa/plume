@@ -42,7 +42,7 @@ func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     lbl.ProjectsGroup,
+		Label:     func() string { return lbl.ProjectsGroup },
 		OnClose: func() {
 			st.setProjectMenuOpen(false)
 		},
@@ -55,7 +55,7 @@ func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
 					Label:            lbl.ProjectsGroup + " · " + pr.Name,
 					Icon:             ic.Project,
 					IconSize:         14,
-					Selected:         st.SelectedProjectID == pr.ID,
+					Selected:         func() bool { return st.SelectedProjectID == pr.ID },
 					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.SelectProject(pr.ID)
@@ -81,7 +81,7 @@ func buildDeleteConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
 		Title:        lbl.DeleteConfirmTitle(target.Name),
 		Detail:       lbl.DeleteConfirmDetail,
 		CancelKey:    "hooks-del-cancel",
-		CancelLabel:  lbl.Cancel,
+		CancelLabel:  func() string { return lbl.Cancel },
 		ConfirmKey:   "hooks-del-ok",
 		ConfirmLabel: lbl.DeleteConfirmAction,
 		ConfirmTone:  overlay.DialogToneDanger,

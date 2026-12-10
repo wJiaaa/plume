@@ -312,10 +312,20 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		return !isChild && envState != nil && (isPopout || !a.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
 	})
 	canDockMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && envState.CanDockWidth(readRawW()) })
+	firstWidthSync := true
 	ui.Watch(readRawW, func(w, _ float32) {
 		if ui.Untrack(ownsEnvMemo.Get) {
-			envState.SyncStageWidth(w)
+			if firstWidthSync {
+				if _, changed := envState.SyncStageWidthQuiet(w); changed {
+					if cur := ui.Current(); cur != nil {
+						cur.Post(envState.Touch)
+					}
+				}
+			} else {
+				envState.SyncStageWidth(w)
+			}
 		}
+		firstWidthSync = false
 	})
 	dockWantMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainSettings, kit.DomainOverlays, kit.DomainLayout)

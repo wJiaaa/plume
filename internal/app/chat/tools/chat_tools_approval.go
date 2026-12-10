@@ -204,10 +204,10 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 						return locales.ApprovalOtherSessionBanner(title, other.Req.Title)
 					}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key:       paneScopedKey(cp, "approval-jump"),
-						LabelFunc: locales.ApprovalJumpButton,
-						Tone:      kit.ActionToneCard,
-						Size:      kit.ActionSizeXS,
+						Key:   paneScopedKey(cp, "approval-jump"),
+						Label: locales.ApprovalJumpButton,
+						Tone:  kit.ActionToneCard,
+						Size:  kit.ActionSizeXS,
 						OnClick: func() {
 							if a.host.OpenSession != nil {
 								a.host.OpenSession(jumpSID)
@@ -373,7 +373,7 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 					boxAttrs = append(boxAttrs, s.MaxHeight(210))
 				}
 				ui.Box().Key(paneScopedKey(cp, "approval-diffbox-"+req.ID)).Style(boxAttrs...).Children(func() {
-					editor.DiffView(ds).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...)
+					kit.DiffView(ds).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...)
 				})
 			} else if req.Detail != "" {
 				if req.ToolName == "bash" {
@@ -471,8 +471,8 @@ func (a *view) approvalButton(
 ) {
 	kit.ActionButton(kit.ActionButtonSpec{
 		Key:          key,
-		LabelFunc:    label,
-		TooltipFunc:  tip,
+		Label:        label,
+		Tooltip:      tip,
 		Icon:         icon,
 		TrailingIcon: trailing,
 		IconSize:     12.5,
@@ -480,7 +480,7 @@ func (a *view) approvalButton(
 		Size:         kit.ActionSizeMD,
 		Pill:         true,
 		FontWeight:   theme.WeightMedium,
-		Disabled:     disabled,
+		Disabled:     func() bool { return disabled },
 		OnClick:      onClick,
 	})
 }

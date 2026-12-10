@@ -241,3 +241,95 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 		t.Fatalf("同数量替换引用后独立窗未同步更新：got=%+v", cp.Composer.Quotes)
 	}
 }
+
+func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
+	q1 := state.DraftQuote{Id: "q-1", Text: "quote A", From: "user"}
+	q2 := state.DraftQuote{Id: "q-2", Text: "quote B", From: "assistant"}
+
+	a := &state.App{
+		CurrentID: "s-sync",
+		Drafts:    map[string]state.SessionDraft{},
+		RT:        &state.Runtime{Agent: &agent.Kernel{}},
+		Views:     map[string]*state.SessionView{"s-sync": {Id: "s-sync"}},
+		Panels: state.PanelHostState{
+			SessionWindows: map[string]*state.SessionPopoutWindow{},
+		},
+	}
+	sw := &state.SessionPopoutWindow{SessionID: "s-sync"}
+	cp := sw.EnsurePane()
+	a.Panels.SessionWindows["s-sync"] = sw
+
+	// 1. nil vs 空切片：PushDraftToSessionWindow 应判定相等，不误触发媒体刷新。
+	a.Composer.Input = "same"
+	a.Composer.Quotes = nil
+	cp.Composer.Input = "same"
+	cp.Composer.Quotes = []state.DraftQuote{}
+	cp.Composer.QuoteChips.Version = 3
+	PushDraftToSessionWindow(a, "s-sync", "same")
+	if cp.Composer.QuoteChips.Version != 3 {
+		t.Fatalf("nil 与空 Quotes 切片应等价且不触发刷新，实际 Version=%d", cp.Composer.QuoteChips.Version)
+	}
+
+	// 2. 多元素顺序互换与仅 From 变更：必须触发主窗 -> 独立窗同步。
+	a.Composer.Quotes = []state.DraftQuote{q1, q2}
+	cp.Composer.Quotes = []state.DraftQuote{q2, q1}
+	PushDraftToSessionWindow(a, "s-sync", "same")
+	if !state.DraftQuotesEqual(cp.Composer.Quotes, []state.DraftQuote{q1, q2}) {
+		t.Fatalf("Quotes 顺序互换后独立窗未同步更新：got=%+v", cp.Composer.Quotes)
+	}
+	if cp.Composer.QuoteChips.Version != 4 {
+		t.Fatalf("Quotes 顺序变更应递增 QuoteChips.Version，实际=%d", cp.Composer.QuoteChips.Version)
+	}
+
+	a.Composer.Quotes = []state.DraftQuote{q1, {Id: q2.Id, Text: q2.Text, From: "user"}}
+	PushDraftToSessionWindow(a, "s-sync", "same")
+	if cp.Composer.Quotes[1].From != "user" || cp.Composer.QuoteChips.Version != 5 {
+		t.Fatalf("仅 From 变更时未同步到独立窗：quotes=%+v ver=%d", cp.Composer.Quotes, cp.Composer.QuoteChips.Version)
+	}
+
+	// 3. 仅瞬态 PendingInsert 变化（Id/Text/From 完全相同）：不误触发多余同步。
+	a.Composer.Quotes[0].PendingInsert = true
+	cp.Composer.Quotes[0].PendingInsert = false
+	PushDraftToSessionWindow(a, "s-sync", "same")
+	if cp.Composer.QuoteChips.Version != 5 {
+		t.Fatalf("仅瞬态 PendingInsert 不同不应触发重复同步，实际 Version=%d", cp.Composer.QuoteChips.Version)
+	}
+
+	// 4. 反向同步（独立窗 -> 主窗）：仅 Text 变更时必须准确回写主窗。
+	cp.Composer.Quotes = []state.DraftQuote{{Id: q1.Id, Text: "edited in popout", From: q1.From}, cp.Composer.Quotes[1]}
+	v := &view{App: a}
+	v.syncSessionWindowDraft(sw)
+	if len(a.Composer.Quotes) != 2 || a.Composer.Quotes[0].Text != "edited in popout" {
+		t.Fatalf("独立窗仅修改引用正文后未同步回主窗：got=%+v", a.Composer.Quotes)
+	}
+
+	// 5. 异步展开保护（覆盖 windows_session_submit.go 调用点）：顺序变化中止发送；语义等价正常发送。
+	var sent []string
+	var pendingDone func(string, commands.Delivery, string)
+	h := &Host{
+		ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			sent = append(sent, rawText)
+		},
+		ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+			pendingDone = onDone
+			return "", "", "", true
+		},
+	}
+
+	cp.Composer.Input = "/cmd"
+	cp.Composer.Quotes = []state.DraftQuote{q1, q2}
+	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
+	cp.Composer.Quotes = []state.DraftQuote{q2, q1}
+	pendingDone("expanded-reordered", "", "")
+	if len(sent) != 0 || cp.Composer.Quotes[0].Id != q2.Id {
+		t.Fatalf("异步展开期间引用顺序变化应中止发送并保留新顺序：sent=%v quotes=%+v", sent, cp.Composer.Quotes)
+	}
+
+	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
+	cp.Composer.Quotes[0].PendingInsert = true
+	pendingDone("expanded-same-quotes", "", "")
+	if len(sent) != 1 || sent[0] != "expanded-same-quotes" {
+		t.Fatalf("异步展开期间引用语义未变应正常完成发送：sent=%v", sent)
+	}
+}

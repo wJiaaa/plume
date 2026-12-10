@@ -63,7 +63,7 @@ func buildTonePopover(m locales.Messages, st *State, host Host) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     m.PersonalizationToneTitle(),
+		Label:     func() string { return m.PersonalizationToneTitle() },
 		OnClose: func() {
 			st.setToneMenuOpen(false)
 		},
@@ -73,7 +73,7 @@ func buildTonePopover(m locales.Messages, st *State, host Host) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:              "pers-tone-opt-" + string(tone),
 					Title:            toneLabel(tone, m),
-					Selected:         cur == tone,
+					Selected:         func() bool { return cur == tone },
 					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.toneSig.Set(tone)
@@ -133,7 +133,7 @@ func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "pers-editor-backdrop",
 		DialogKey:   "pers-editor-dialog",
-		Label:       ed.Title,
+		Label:       func() string { return ed.Title },
 		Width:       640,
 		OnClose:     closeKeepingDraft,
 		Body: func() {
@@ -229,7 +229,6 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 						s.TextColor(ink),
 					).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				layout.ProtectInnerScroll(ta)
 				if ed.Builtin && ed.FocusField {
 					ed.FocusField = false
 					ta.AutoFocus()
@@ -240,7 +239,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		ui.Column().Key("pers-ed-guide-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(m.PromptPresetGuidelinesLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			ui.Box().Key("pers-ed-guide-box").Style(fieldBoxAttr, s.Padding(theme.Space8, theme.Space10)).Children(func() {
-				ta := ui.TextAreaBase(guideSig).
+				ui.TextAreaBase(guideSig).
 					Placeholder(m.PromptPresetGuidelinesHint()).
 					OnChange(func() {
 						ed.Guidelines = guideSig.Peek()
@@ -253,7 +252,6 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 						s.TextColor(ink),
 					).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				layout.ProtectInnerScroll(ta)
 			})
 		})
 
@@ -304,7 +302,7 @@ func buildResetConfirmDialog(m locales.Messages, st *State, host Host) {
 		Title:        m.PromptPresetResetTitle(presetDisplayName(*target, m)),
 		Detail:       m.PromptPresetResetDetail(),
 		CancelKey:    "pers-reset-cancel",
-		CancelLabel:  m.CommonCancel(),
+		CancelLabel:  func() string { return m.CommonCancel() },
 		ConfirmKey:   "pers-reset-ok",
 		ConfirmLabel: m.PromptPresetReset(),
 		ConfirmTone:  overlay.DialogTonePrimary,
@@ -340,7 +338,7 @@ func buildDeleteConfirmDialog(m locales.Messages, st *State, host Host) {
 		Title:        m.PromptPresetRemoveTitle(presetDisplayName(*target, m)),
 		Detail:       m.PromptPresetRemoveDetail(),
 		CancelKey:    "pers-del-cancel",
-		CancelLabel:  m.CommonCancel(),
+		CancelLabel:  func() string { return m.CommonCancel() },
 		ConfirmKey:   "pers-del-ok",
 		ConfirmLabel: m.PromptPresetRemove(),
 		ConfirmTone:  overlay.DialogToneDanger,

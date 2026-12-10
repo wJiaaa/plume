@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"plume/internal/core/commands"
 )
 
 var (
@@ -138,7 +140,7 @@ func BindPromptArguments(declared []PromptArg, rest string) (args map[string]str
 		}
 	} else if text != "" {
 		var positional []string
-		for _, tok := range SplitArguments(text) {
+		for _, tok := range commands.SplitArguments(text) {
 			if k, v, matched := parseNamedToken(tok, declared); matched {
 				args[k] = v
 			} else {
@@ -193,43 +195,6 @@ func parseNamedToken(tok string, declared []PromptArg) (key, val string, ok bool
 		return "", "", false
 	}
 	return name, strings.TrimSpace(m[2]), true
-}
-
-// SplitArguments 按空白切分参数词，支持单引号与双引号包裹含空白的值（含 k="v 1"），不吞反斜杠以保护 Windows 路径。
-func SplitArguments(rest string) []string {
-	var out []string
-	var cur strings.Builder
-	var quote rune
-	started := false
-
-	for _, r := range rest {
-		if quote != 0 {
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-			continue
-		}
-		if r == '"' || r == '\'' {
-			quote = r
-			started = true
-			continue
-		}
-		if unicode.IsSpace(r) {
-			if started || cur.Len() > 0 {
-				out = append(out, cur.String())
-			}
-			cur.Reset()
-			started = false
-			continue
-		}
-		cur.WriteRune(r)
-	}
-	if started || cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
-	return out
 }
 
 // FormatPromptMessages 将 prompts/get 返回的消息数组展开为最终发送文本，图片与音频转为清晰文字占位说明。

@@ -74,12 +74,17 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 	}
 	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 
+	initDone := make(chan struct{}, 1)
 	pl := New(a, &Host{
 		RunWorktreeInit: func(_ context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
 			mu.Lock()
 			initCalled = true
 			initReq = req
 			mu.Unlock()
+			select {
+			case initDone <- struct{}{}:
+			default:
+			}
 			return corescripts.WorktreeInitOutcome{}, nil
 		},
 		SubmitComposer: func(raw string, _ bool, _ func(string)) {
@@ -102,15 +107,9 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 	if a.Sessions[0].CWD != newCWD {
 		t.Fatalf("会话摘要 CWD 应已同步为新工作树：got=%q want=%q", a.Sessions[0].CWD, newCWD)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		done := initCalled
-		mu.Unlock()
-		if done {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
+	select {
+	case <-initDone:
+	case <-time.After(3 * time.Second):
 	}
 	mu.Lock()
 	if !initCalled || initReq.WorktreePath != newCWD {
@@ -148,12 +147,18 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 
 	// 6. 订阅删除事件应强制删树与分支。
 	pl.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventSessionDeleted, SessionID: "sess12345678", Deleted: true})
-	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		if _, _, _, exists := pl.SessionWorktreeMark("sess12345678"); !exists {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("删除会话事件后工作树标记未及时清理")
+		}
 	}
 	if _, err := os.Stat(newCWD); err == nil {
 		t.Fatal("删除会话事件后工作树目录应已强制移除")

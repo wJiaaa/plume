@@ -112,7 +112,7 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-hook-runs-backdrop",
 			DialogKey:   "ext-hook-runs-dialog",
-			Label:       lbl.HookRunsTitle,
+			Label:       func() string { return lbl.HookRunsTitle },
 			Width:       stateext.HookRunsModalWidth,
 			OnEscape: func() bool {
 				if sig.focus.Peek() == "search" {
@@ -137,13 +137,13 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 							filtered := filteredMemo.Get()
 							return fmt.Sprintf("%d / %d", len(filtered), st.ScopedCount(host.records()))
 						}, func(txt string) {
-							display.Badge(display.BadgeSpec{Text: txt, Tone: display.BadgeNeutral})
+							display.Badge(display.BadgeSpec{Text: func() string { return txt }, Tone: display.BadgeNeutral})
 						})
 						ui.Spacer()
 						action.IconButton(action.IconSpec{
 							Key:      "ext-hook-runs-x",
 							Icon:     ic.Close,
-							Label:    lbl.Close,
+							Label:    func() string { return lbl.Close },
 							Size:     theme.HeightMD,
 							IconSize: 14,
 							OnClick:  closeModal,
@@ -155,8 +155,12 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 					ui.Show(func() bool { return len(filteredMemo.Get()) == 0 }, func() {
 						ui.Box().Style(s.Width(s.Fill), s.Height(220)).Children(func() {
 							feedback.EmptyState(feedback.EmptySpec{
-								Key: "ext-hook-runs-empty", Icon: ic.Webhook, Title: lbl.HookRunsEmpty,
-								Subtitle: "钩子执行后会自动脱敏并记录于此（单会话最多保留 500 条）。",
+								Key:   "ext-hook-runs-empty",
+								Icon:  ic.Webhook,
+								Title: func() string { return lbl.HookRunsEmpty },
+								Subtitle: func() string {
+									return "钩子执行后会自动脱敏并记录于此（单会话最多保留 500 条）。"
+								},
 							})
 						})
 					})
@@ -190,7 +194,7 @@ func buildRevFilterChip[T comparable](
 	val T,
 	spec action.ChipSpec,
 ) {
-	spec.SelectedFunc = extmarket.OnRev(rev, func() bool { return *dst == val })
+	spec.Selected = extmarket.OnRev(rev, func() bool { return *dst == val })
 	spec.OnClick = func() {
 		*dst = val
 		syncFn()
@@ -226,7 +230,7 @@ func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalSta
 				action.IconButton(action.IconSpec{
 					Key:      "ext-hr-search-clear",
 					Icon:     ic.Close,
-					Label:    lbl.ClearSearch,
+					Label:    func() string { return lbl.ClearSearch },
 					Size:     18,
 					IconSize: 11,
 					OnClick: func() {
@@ -289,8 +293,12 @@ func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, s
 						return 0
 					}),
 				)
-				display.Badge(display.BadgeSpec{Text: hookStatusLabel(rec.Status), Tone: hookRunBadgeTone(rec.Status), Dot: true})
-				display.Badge(display.BadgeSpec{Text: string(rec.Event), Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return hookStatusLabel(rec.Status) },
+					Tone: hookRunBadgeTone(rec.Status),
+					Dot:  true,
+				})
+				display.Badge(display.BadgeSpec{Text: func() string { return string(rec.Event) }, Tone: display.BadgeNeutral})
 				ui.Text(rec.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				ui.Textf("exit %d", rec.ExitCode).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(lc.InkMuted), s.NoShrink(true))
 				ui.Text(formatDurationMs(rec.DurationMs)).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(lc.InkFaint), s.NoShrink(true))
@@ -322,8 +330,13 @@ func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, s
 					ui.Text("脱敏命令："+rec.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.Ink), s.Grow(1), s.MinWidth(0))
 					if host.OnCopyText != nil {
 						action.IconButton(action.IconSpec{
-							Key: "ext-hr-copy-" + rec.ID, Icon: ic.Copy, Label: lbl.Copy, Tooltip: lbl.Copy,
-							Size: theme.HeightSM, IconSize: 12, OnClick: func() { host.OnCopyText(rec.Command) },
+							Key:      "ext-hr-copy-" + rec.ID,
+							Icon:     ic.Copy,
+							Label:    func() string { return lbl.Copy },
+							Tooltip:  func() string { return lbl.Copy },
+							Size:     theme.HeightSM,
+							IconSize: 12,
+							OnClick:  func() { host.OnCopyText(rec.Command) },
 						})
 					}
 				})
@@ -376,10 +389,20 @@ func buildConnectorDiagnostics(lc extmarket.LiveColors, sig *extmarket.HubSignal
 		return diagKey{missing: strings.Join(it.Status.Missing, "、"), errMsg: strings.TrimSpace(it.Status.Error), stderr: tail}
 	}, func(dk diagKey) {
 		if dk.missing != "" {
-			feedback.Banner(feedback.BannerSpec{Key: "ext-conn-missing-" + serverID, Tone: feedback.BannerWarning, Icon: ic.Warning, Detail: "缺少必需变量：" + dk.missing})
+			feedback.Banner(feedback.BannerSpec{
+				Key:    "ext-conn-missing-" + serverID,
+				Tone:   feedback.BannerWarning,
+				Icon:   ic.Warning,
+				Detail: func() string { return "缺少必需变量：" + dk.missing },
+			})
 		}
 		if dk.errMsg != "" {
-			feedback.Banner(feedback.BannerSpec{Key: "ext-conn-err-" + serverID, Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: dk.errMsg})
+			feedback.Banner(feedback.BannerSpec{
+				Key:    "ext-conn-err-" + serverID,
+				Tone:   feedback.BannerDanger,
+				Icon:   ic.Alert,
+				Detail: func() string { return dk.errMsg },
+			})
 		}
 		if dk.stderr != "" {
 			ui.Column().Key("ext-conn-stderr-"+serverID).Style(

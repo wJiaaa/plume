@@ -66,7 +66,8 @@ type harness struct {
 	updates chan func()
 	// viewRuns 统计根视图函数的执行次数：1.0 保留模式下只应在挂载时执行一次，
 	// 切换语言等操作若让它再次执行，说明整窗视图被销毁重建。
-	viewRuns int
+	viewRuns      int
+	closedTesters map[*ui.Tester]bool
 }
 
 func (h *harness) now() time.Time {
@@ -128,6 +129,20 @@ func newHarness(t *testing.T) *harness {
 		h.ctx = ui.Current()
 		h.app.view()
 	}, 1240, 760)
+	initTester := h.tester
+	h.closedTesters = map[*ui.Tester]bool{}
+	t.Cleanup(func() {
+		// 先审计再销毁当前与初始 Tester（LIFO：早于 h.app.close / CloseAllTerminals / store.Close）。
+		// 注意 MyGo Tester 的三类诊断基于创建时游标切片 [from:]；仅审计尚未在 replaceTester 中关闭的实例，避免重复上报。
+		cur := h.tester
+		if cur != nil {
+			h.auditAndCloseTester(cur)
+			h.tester = nil
+		}
+		if initTester != nil && initTester != cur {
+			h.auditAndCloseTester(initTester)
+		}
+	})
 	h.app.Host.ApplyThemeSource = func(source mygo.ThemeSource) {
 		switch source {
 		case mygo.ThemeLight:
@@ -137,6 +152,65 @@ func newHarness(t *testing.T) *harness {
 		}
 	}
 	return h
+}
+
+// replaceTester 切换测试窗口前先对旧 Tester 做三类信号审计并销毁，再构造新 Tester，
+// 确保新旧 Tester 的 MyGo 诊断游标互不重叠且绝不重复上报或泄漏窗口订阅。
+func (h *harness) replaceTester(makeNext func() *ui.Tester) {
+	h.t.Helper()
+	if h.tester != nil {
+		h.auditAndCloseTester(h.tester)
+		h.tester = nil
+	}
+	h.tester = makeNext()
+}
+
+// auditAndCloseTester 在 Tester 销毁前默认采集 Untracked / OwnedWrites / StaticEffects 三类诊断报告，
+// 零白名单静默吞错，确保任何未追踪读取、反应体写信号或静态无依赖 Effect 都在测试结束前暴露源码位置。
+func (h *harness) auditAndCloseTester(tt *ui.Tester) {
+	h.t.Helper()
+	if tt == nil || h.closedTesters[tt] {
+		return
+	}
+	h.closedTesters[tt] = true
+	defer tt.Close()
+	assertTesterDiagnosticsClean(h.t, tt)
+}
+
+func assertTesterDiagnosticsClean(tb testing.TB, tt *ui.Tester) {
+	tb.Helper()
+	if tt == nil {
+		return
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		tb.Errorf("newHarness 销毁前审计检测到 Untracked 信号读取 (%d):\n  %s", len(u), strings.Join(u, "\n  "))
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		tb.Errorf("newHarness 销毁前审计检测到 OwnedWrites 反应体写信号 (%d):\n  %s", len(w), strings.Join(w, "\n  "))
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		tb.Errorf("newHarness 销毁前审计检测到 StaticEffects 静态无依赖 Effect (%d):\n  %s", len(se), strings.Join(se, "\n  "))
+	}
+}
+
+// waitCondition 使用有界 time.Ticker 轮询直到 cond 成立，避免裸 time.Sleep。
+func waitCondition(timeout, interval time.Duration, cond func() bool) bool {
+	if cond() {
+		return true
+	}
+	deadline := time.After(timeout)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			if cond() {
+				return true
+			}
+		case <-deadline:
+			return cond()
+		}
+	}
 }
 
 // applyUntil 在“主线程”上执行送回来的更新，直到 done 成立。
@@ -374,17 +448,14 @@ func TestGatewayModelChoice(t *testing.T) {
 	}
 
 	// 偏好按顺序写盘。
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var lastRaw []byte
+	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
 		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		lastRaw = raw
 		var saved state.Preferences
-		if json.Unmarshal(raw, &saved) == nil && saved.MagpieDefault == "company/a" && saved.Model == "magpie/company/a" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("偏好没写对：%s", raw)
-		}
-		time.Sleep(10 * time.Millisecond)
+		return json.Unmarshal(raw, &saved) == nil && saved.MagpieDefault == "company/a" && saved.Model == "magpie/company/a"
+	}) {
+		t.Fatalf("偏好没写对：%s", lastRaw)
 	}
 }
 
@@ -394,17 +465,12 @@ func TestSidebarResize(t *testing.T) {
 
 	waitSavedWidth := func(want float32) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
 			saved, err := state.LoadPreferences(h.app.DataDir)
-			if err == nil && saved.SidebarWidth == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
-				t.Fatalf("落盘侧栏宽度应为 %v，文件是 %s", want, raw)
-			}
-			time.Sleep(10 * time.Millisecond)
+			return err == nil && saved.SidebarWidth == want
+		}) {
+			raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+			t.Fatalf("落盘侧栏宽度应为 %v，文件是 %s", want, raw)
 		}
 	}
 
@@ -852,29 +918,36 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 
 func (h *harness) waitTerminalText(tab *state.PanelTab, substr string) {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
+	drainUpdates := func() {
 		for {
 			select {
 			case fn := <-h.updates:
 				fn()
 			default:
-				goto checked
+				return
 			}
 		}
-	checked:
+	}
+	for {
+		drainUpdates()
 		if tab.Term != nil && strings.Contains(tab.Term.Text(), substr) {
 			return
 		}
-		if time.Now().After(deadline) {
+		select {
+		case fn := <-h.updates:
+			fn()
+		case <-tick.C:
+			h.tester.Frame()
+		case <-deadline:
 			var got string
 			if tab.Term != nil {
 				got = tab.Term.Text()
 			}
 			h.t.Fatalf("等不到终端输出 %q，当前内容 %q", substr, got)
 		}
-		time.Sleep(15 * time.Millisecond)
-		h.tester.Frame()
 	}
 }
 
@@ -1149,17 +1222,12 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 
 	waitSavedPanelWidth := func(want float32) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
 			saved, err := state.LoadPreferences(h.app.DataDir)
-			if err == nil && saved.PanelWidth == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
-				t.Fatalf("落盘面板宽度应为 %v，文件是 %s", want, raw)
-			}
-			time.Sleep(10 * time.Millisecond)
+			return err == nil && saved.PanelWidth == want
+		}) {
+			raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+			t.Fatalf("落盘面板宽度应为 %v，文件是 %s", want, raw)
 		}
 	}
 

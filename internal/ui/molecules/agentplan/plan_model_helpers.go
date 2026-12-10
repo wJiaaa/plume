@@ -100,6 +100,9 @@ func (l Labels) withDraftDefaults() Labels {
 	if l.InspectStep == "" {
 		l.InspectStep = "Inspect step"
 	}
+	if l.OpenDetail == "" {
+		l.OpenDetail = "Details"
+	}
 	return l
 }
 

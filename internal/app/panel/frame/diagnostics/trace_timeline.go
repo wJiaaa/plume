@@ -103,7 +103,10 @@ func buildTraceTimeline(
 				ui.Spacer()
 				ui.Show(watchRev(bridge.rev, func() bool { return st.TimeRange != nil }), func() {
 					action.Button(action.ButtonSpec{
-						Key: "diag-tl-clear-range", Label: lbl.ClearRange, Tone: action.ToneGhost, Size: action.SizeXS,
+						Key:   "diag-tl-clear-range",
+						Label: func() string { return lbl.ClearRange },
+						Tone:  action.ToneGhost,
+						Size:  action.SizeXS,
 						OnClick: func() {
 							st.ClearTimeRange()
 							bridge.bump()

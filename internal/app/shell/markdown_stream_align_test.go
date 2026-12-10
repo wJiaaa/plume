@@ -69,9 +69,13 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 	}
 
 	// 验证 Markdown 主题正文/标题字距对齐 Electron markdown.css，且用户气泡主题关闭正文字距。
-	th := h.app.Composer.Md.Theme
-	if th == nil {
+	thFn := h.app.Composer.Md.Theme
+	if thFn == nil {
 		t.Fatal("buildTranscript 应配置 a.md.Theme")
+	}
+	th := ui.Untrack(thFn)
+	if th == nil {
+		t.Fatal("a.md.Theme() 应返回非 nil 主题")
 	}
 	if th.LetterSpacing != 0.012 {
 		t.Fatalf("replyMarkdownTheme.LetterSpacing = %v, want 0.012", th.LetterSpacing)

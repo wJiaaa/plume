@@ -32,7 +32,7 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 			})
 			DividerRow(DividerRowSpec{
 				Key:    "div-cmp",
-				Text:   "上下文已压缩：20 条整理为 6 条",
+				Text:   func() string { return "上下文已压缩：20 条整理为 6 条" },
 				Detail: "自动压缩完成",
 			})
 		})

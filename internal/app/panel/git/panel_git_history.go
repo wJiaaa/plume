@@ -143,8 +143,15 @@ func (a *view) buildGitHistoryView(tab *state.PanelTab, st *state.GitPanelState)
 			}
 			if hk.count == 0 {
 				kit.PanelPlaceholder(kit.PlaceholderSpec{
-					Key: fmt.Sprintf("git-hist-empty-%d", tab.Id), Icon: icons.GitCommit, IconSize: 30, IconColor: pal.Peek().InkFaint,
-					Title: m.GitHistoryNoCommits(), Subtitle: m.GitHistoryAfterCommit(), SubColor: pal.Peek().InkMuted, SubSize: 13, Gap: 8,
+					Key:       fmt.Sprintf("git-hist-empty-%d", tab.Id),
+					Icon:      icons.GitCommit,
+					IconSize:  30,
+					IconColor: pal.Peek().InkFaint,
+					Title:     func() string { return m.GitHistoryNoCommits() },
+					Subtitle:  func() string { return m.GitHistoryAfterCommit() },
+					SubColor:  pal.Peek().InkMuted,
+					SubSize:   13,
+					Gap:       8,
 				})
 				return
 			}

@@ -173,16 +173,14 @@ func (l Labels) withDefaults() Labels {
 }
 
 // RenderOptions 控制原生界面块的标识、交互权限、持久化回调与按钮回发回调。
-// 当 InteractiveFunc 非空时优先响应式追踪交互权限变更，否则使用静态 Interactive。
 type RenderOptions struct {
-	Key             string
-	PaneKey         string
-	Interactive     bool        // 仅顶层助手完整回复为 true；用户气泡、流式未完与中断后必须为 false
-	InteractiveFunc func() bool // 可选响应式交互权限判定，非空时优先于 Interactive
-	ReducedMotion   bool
-	Labels          Labels
-	OnStateChange   func(raw json.RawMessage)
-	OnSend          func(displayText, modelText string) bool
+	Key           string
+	PaneKey       string
+	Interactive   func() bool // 交互权限读取器（nil 默认 false；仅顶层助手完整回复返回 true）
+	ReducedMotion bool
+	Labels        Labels
+	OnStateChange func(raw json.RawMessage)
+	OnSend        func(displayText, modelText string) bool
 }
 
 // --- 类型转换与通用值辅助 ---

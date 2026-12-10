@@ -307,14 +307,14 @@ func (p *Plugin) buildCardRunsRow(r ui.Reader[theme.Palette], readText func() ui
 
 		ui.Show(func() bool { return runsMemo.Get().hasLastSess }, func() {
 			action.IconButton(action.IconSpec{
-				Key:         keyPrefix + "-open-last",
-				Icon:        icons.ExternalLink,
-				LabelFunc:   func() string { return readText().OpenLast },
-				TooltipFunc: func() string { return readText().OpenLast },
-				Size:        20,
-				IconSize:    13,
-				Tone:        action.IconToneGhost,
-				ShrinkZero:  true,
+				Key:        keyPrefix + "-open-last",
+				Icon:       icons.ExternalLink,
+				Label:      func() string { return readText().OpenLast },
+				Tooltip:    func() string { return readText().OpenLast },
+				Size:       20,
+				IconSize:   13,
+				Tone:       action.IconToneGhost,
+				ShrinkZero: true,
 				OnClick: func() {
 					sid := ui.Untrack(runsMemo.Get).lastSessID
 					if sid == "" {

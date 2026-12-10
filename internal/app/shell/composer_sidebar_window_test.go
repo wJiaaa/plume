@@ -266,13 +266,13 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	}
 
 	// 4. 校验项目持久化文件写回包含 SessionOrder。
-	time.Sleep(80 * time.Millisecond)
-	loadedProjs, err := project.Load(h.app.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loadedProjs) != 2 || len(loadedProjs[0].SessionOrder) != 2 {
-		t.Fatalf("projects.json 应持久化 SessionOrder：%+v", loadedProjs)
+	var loadedProjs []project.Project
+	var loadErr error
+	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
+		loadedProjs, loadErr = project.Load(h.app.DataDir)
+		return loadErr == nil && len(loadedProjs) == 2 && len(loadedProjs[0].SessionOrder) == 2
+	}) {
+		t.Fatalf("projects.json 应持久化 SessionOrder：loaded=%+v err=%v", loadedProjs, loadErr)
 	}
 	_ = s2
 }
@@ -324,14 +324,17 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	}
 
 	// 2. 模拟重启：新建 app 实例载入 preferences.json，切到 sA 自动恢复文件预览标签页。
-	time.Sleep(80 * time.Millisecond)
-	reloadedPrefs, err := state.LoadPreferences(h.app.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	savedA, ok := reloadedPrefs.PanelSessions[sA.ID]
-	if !ok || !savedA.Open || len(savedA.Tabs) != 1 || savedA.Tabs[0].FilePath != sampleFile {
-		t.Fatalf("preferences.json 应保存会话 A 的面板标签：%+v", reloadedPrefs.PanelSessions)
+	var reloadedPrefs state.Preferences
+	var reloadErr error
+	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
+		reloadedPrefs, reloadErr = state.LoadPreferences(h.app.DataDir)
+		if reloadErr != nil {
+			return false
+		}
+		savedA, ok := reloadedPrefs.PanelSessions[sA.ID]
+		return ok && savedA.Open && len(savedA.Tabs) == 1 && savedA.Tabs[0].FilePath == sampleFile
+	}) {
+		t.Fatalf("preferences.json 应保存会话 A 的面板标签：prefs=%+v err=%v", reloadedPrefs.PanelSessions, reloadErr)
 	}
 	app2 := newApp(h.app.DataDir, h.store, reloadedPrefs, func(fn func()) { fn() })
 	app2.Sessions = h.app.Sessions

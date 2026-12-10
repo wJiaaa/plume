@@ -263,8 +263,11 @@ func buildOverflowShelvesButton(
 					for _, cat := range overflow {
 						shelf := cat
 						overlay.MenuItem(overlay.MenuItemSpec{
-							Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf),
-							Selected: cur == shelf, ReserveCheckSlot: true,
+							Key:              "market-more-" + shelf,
+							Title:            nameOf(shelf),
+							Icon:             shelfIconFor(shelf),
+							Selected:         func() bool { return cur == shelf },
+							ReserveCheckSlot: true,
 							OnClick: func() {
 								st.Market.ToggleFilter(tab, shelf)
 								sig.SyncFromState()

@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
-	"time"
 	"unicode"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // APIFormat 定义供应商使用的上游模型协议格式，与 Electron 版 Plume 保持完全一致。
@@ -355,28 +355,9 @@ func WriteFileAtomic(path string, body []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := renameFileWithRetry(tmpPath, path); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, path); err != nil {
 		return err
 	}
 	ok = true
 	return nil
-}
-
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := range attempts {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
 }

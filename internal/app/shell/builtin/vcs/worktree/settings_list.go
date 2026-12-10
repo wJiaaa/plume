@@ -61,10 +61,13 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 			)
 			action.Button(action.ButtonSpec{
-				Key: "wt-settings-refresh", LabelFunc: wtLocFn(c, locales.Messages.WtSettingsRefresh),
-				Icon: icons.RefreshCw, Tone: action.ToneGhost, Size: action.SizeXS,
-				DisabledFunc: p.settingsBool(func() bool { return p.loadingList.Load() }),
-				OnClick:      func() { p.refreshManagedListAsync() },
+				Key:      "wt-settings-refresh",
+				Label:    wtLocFn(c, locales.Messages.WtSettingsRefresh),
+				Icon:     icons.RefreshCw,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeXS,
+				Disabled: p.settingsBool(func() bool { return p.loadingList.Load() }),
+				OnClick:  func() { p.refreshManagedListAsync() },
 			})
 		})
 
@@ -152,10 +155,14 @@ func (p *Plugin) buildManagedWorktreeRow(
 		})
 		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
 			action.IconButton(action.IconSpec{
-				Key: "wt-row-reveal-" + sessionID, Icon: icons.FolderOpen,
-				LabelFunc: wtLocFn(c, locales.Messages.WtMenuReveal), TooltipFunc: wtLocFn(c, locales.Messages.WtMenuReveal),
-				Size: 26, IconSize: 13, ShrinkZero: true,
-				DisabledFunc: func() bool {
+				Key:        "wt-row-reveal-" + sessionID,
+				Icon:       icons.FolderOpen,
+				Label:      wtLocFn(c, locales.Messages.WtMenuReveal),
+				Tooltip:    wtLocFn(c, locales.Messages.WtMenuReveal),
+				Size:       26,
+				IconSize:   13,
+				ShrinkZero: true,
+				Disabled: func() bool {
 					it := readItem()
 					return !it.Probe.Exists || strings.TrimSpace(it.Record.Root) == ""
 				},
@@ -166,9 +173,14 @@ func (p *Plugin) buildManagedWorktreeRow(
 				},
 			})
 			action.IconButton(action.IconSpec{
-				Key: "wt-row-del-" + sessionID, Icon: icons.Trash2,
-				LabelFunc: wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle), TooltipFunc: wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle),
-				Size: 26, IconSize: 13, Tone: action.IconToneDangerHover, ShrinkZero: true,
+				Key:        "wt-row-del-" + sessionID,
+				Icon:       icons.Trash2,
+				Label:      wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle),
+				Tooltip:    wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle),
+				Size:       26,
+				IconSize:   13,
+				Tone:       action.IconToneDangerHover,
+				ShrinkZero: true,
 				OnClick: func() {
 					cp := ui.Untrack(readItem)
 					p.settings.deleteConfirm = &cp

@@ -22,10 +22,12 @@ func TestP2CommandMenuResize20StepsZeroRebuild(t *testing.T) {
 				Anchor:      anchor,
 				HeaderTitle: "Commands",
 				FooterHints: "↑/↓ move · Enter run",
-				ActiveFunc:  activeSig.Get,
-				Items: []overlay.CommandMenuItem{
-					{Key: "help", Prefix: "/", Name: "help", Description: "Show help"},
-					{Key: "clear", Prefix: "/", Name: "clear", Description: "Clear chat"},
+				Active:      activeSig.Get,
+				Items: func() []overlay.CommandMenuItem {
+					return []overlay.CommandMenuItem{
+						{Key: "help", Prefix: "/", Name: "help", Description: "Show help"},
+						{Key: "clear", Prefix: "/", Name: "clear", Description: "Clear chat"},
+					}
 				},
 				OnCard: func(ui.Element) { cardMounts++ },
 			})

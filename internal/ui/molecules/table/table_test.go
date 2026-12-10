@@ -39,7 +39,7 @@ func TestTableAndSectionComponents(t *testing.T) {
 			Table(TableSpec{
 				Key:      "demo-table",
 				Label:    "模块统计表",
-				RowCount: len(rows),
+				RowCount: func() int { return len(rows) },
 				Columns: []TableColumn{
 					{Title: "模块", Grow: 1},
 					{Title: "文件数", Width: 80, Align: AlignRight, Numeric: true},
@@ -80,13 +80,13 @@ func TestTableReactiveRowsAndHorizontalScrollThumb(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
 			wrapEl = Table(TableSpec{
-				Key:          "reactive-table",
-				Label:        "响应式宽表",
-				RowCountFunc: func() int { return len(rowsSig.Get()) },
-				EmptyText:    "暂无记录",
-				Compact:      true,
-				Reduced:      true,
-				Scroll:       scrollSt,
+				Key:       "reactive-table",
+				Label:     "响应式宽表",
+				RowCount:  func() int { return len(rowsSig.Get()) },
+				EmptyText: "暂无记录",
+				Compact:   true,
+				Reduced:   true,
+				Scroll:    scrollSt,
 				Columns: []TableColumn{
 					{Title: "名称", Width: 260},
 					{Title: "数值", Width: 260, Align: AlignRight, Numeric: true},

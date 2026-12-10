@@ -25,7 +25,7 @@ type ToastCardSpec struct {
 	Tone         BannerTone
 	Icon         *ui.SVG
 	CloseIcon    *ui.SVG
-	CloseLabel   string
+	CloseLabel   func() string // 可选关闭按钮无障碍标签读取器（支持语言切换原位更新）
 	Title        string
 	Detail       string
 	Count        int // >1 时显示同类合并计数徽章（×N）
@@ -37,24 +37,22 @@ type ToastCardSpec struct {
 	CloseButton  func() ui.Element
 }
 
-func toastIconColor(p theme.Palette, tone BannerTone) s.Color {
+func toastIconColor(tone BannerTone) s.Color {
 	switch tone {
 	case BannerSuccess:
-		return p.Ok
+		return s.Palette.Success
 	case BannerWarning:
-		return p.Warning
+		return s.Palette.Warning
 	case BannerDanger:
-		return p.Danger
+		return s.Palette.Danger
 	default:
-		return p.InkMuted
+		return s.Palette.TextMuted
 	}
 }
 
 // ToastCard 渲染克制浮层提示条卡片，严守主题过渡与无硬编码色值规范。
 func ToastCard(spec ToastCardSpec) ui.Element {
 	r := theme.Reader()
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	var card ui.Element
 	if spec.Root != nil {
@@ -85,14 +83,14 @@ func ToastCard(spec ToastCardSpec) ui.Element {
 		if spec.Icon != nil {
 			ui.Icon(spec.Icon).Style(
 				s.Width(14), s.Height(14),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return toastIconColor(cur, spec.Tone) })),
+				s.TextColor(toastIconColor(spec.Tone)),
 				s.NoShrink(true),
 			)
 		}
 		ui.Column().Style(s.Shrink(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Gap(theme.Space6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 				ui.Text(spec.Title).Style(
-					s.FontSize(theme.FontControl), s.TextColor(inkCol),
+					s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)
 				if spec.Count > 1 {
@@ -105,7 +103,7 @@ func ToastCard(spec ToastCardSpec) ui.Element {
 					).Children(func() {
 						ui.Textf("×%d", spec.Count).Style(
 							s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
-							s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true),
+							s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true),
 						)
 					})
 				}
@@ -113,7 +111,7 @@ func ToastCard(spec ToastCardSpec) ui.Element {
 			if spec.Detail != "" {
 				ui.Text(spec.Detail).Style(
 					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
-					s.TextColor(inkMutedCol), s.MaxLines(2),
+					s.TextColor(s.Palette.TextMuted), s.MaxLines(2),
 				)
 			}
 		})
@@ -194,7 +192,10 @@ func ToastCard(spec ToastCardSpec) ui.Element {
 			} else {
 				closeBtn = ui.ButtonBase().Key(spec.Key + "-close")
 			}
-			closeBtn.Label(spec.CloseLabel).Style(
+			if spec.CloseLabel != nil {
+				closeBtn.Label(spec.CloseLabel)
+			}
+			closeBtn.Style(
 				s.Width(theme.HeightXS), s.Height(theme.HeightXS),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorPointer), s.NoShrink(true),

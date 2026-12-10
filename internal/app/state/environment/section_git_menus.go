@@ -60,7 +60,7 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 		MaxHeight:    overlay.PopoverMaxHeight,
 		Surface:      overlay.SurfaceMenu,
 		Role:         ui.RoleMenu,
-		Label:        m.BranchMenuLabel(),
+		Label:        func() string { return m.BranchMenuLabel() },
 		ScrollState:  scrollSt,
 		HandleEscape: true,
 		OnClose:      closeMenu,
@@ -81,7 +81,7 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 				ClearKey:    "env-branch-search-clear",
 				Query:       querySig,
 				Ref:         &st.BranchSearch,
-				Placeholder: m.BranchMenuSearchPlaceholder(),
+				Placeholder: func() string { return m.BranchMenuSearchPlaceholder() },
 				AutoFocus:   true,
 				OnChange: func(q string) {
 					st.BranchQuery = q
@@ -225,7 +225,7 @@ func renderEnvBranchItem(host Host, cwd, keyPrefix, name string, isCurrent bool,
 		IconSlotWidth: -1,
 		TitleSize:     theme.FontSmall,
 		Monospace:     true,
-		Selected:      isCurrent,
+		Selected:      func() bool { return isCurrent },
 		TrailingText:  syncText,
 		TrailingSize:  branchMenuIconSize,
 		OnClick: func() {
@@ -262,7 +262,7 @@ func buildGitActionsPopover(m locales.Messages, st *State, host Host) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     m.EnvGitMoreActions(),
+		Label:     func() string { return m.EnvGitMoreActions() },
 		OnClose: func() {
 			st.GitActionsMenu = false
 			st.Touch()
@@ -358,7 +358,7 @@ func buildDefaultBranchConfirmDialog(m locales.Messages, st *State, host Host) {
 	r := theme.Reader()
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "env-git-default-confirm",
-		Label:     title,
+		Label:     func() string { return title },
 		Width:     defaultBranchDlgW,
 		OnClose:   onCancel,
 		Body: func() {

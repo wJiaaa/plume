@@ -371,8 +371,14 @@ func (b *fileActionBar) buildBar(mode fileActionMode) {
 		bar.Children(func() {
 			for i, item := range b.actions {
 				btn := action.IconButton(action.IconSpec{
-					Key: strconv.Itoa(i), Icon: item.Icon, Label: item.Label,
-					NoTooltip: mode.below, Size: 22, IconSize: 14, Radius: 6, OnClick: item.OnClick,
+					Key:       strconv.Itoa(i),
+					Icon:      item.Icon,
+					Label:     func() string { return item.Label },
+					NoTooltip: mode.below,
+					Size:      22,
+					IconSize:  14,
+					Radius:    6,
+					OnClick:   item.OnClick,
 				})
 				if mode.below {
 					attachBelowTooltip(btn, item.Label)

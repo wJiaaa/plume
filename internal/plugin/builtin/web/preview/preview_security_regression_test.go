@@ -148,6 +148,49 @@ func TestPreviewPathBoundarySymlinkDataDirAndReadTOCTOU(t *testing.T) {
 	}
 }
 
+func TestPreviewSymlinkEscapeAndSymlinkedRootMatch(t *testing.T) {
+	tmp := t.TempDir()
+	realBase := filepath.Join(tmp, "real")
+	linkBase := filepath.Join(tmp, "link")
+	cwd := filepath.Join(realBase, "work")
+	outside := filepath.Join(realBase, "outside")
+	for _, d := range []string{cwd, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realBase, linkBase); err != nil {
+		t.Skip("symlink unavailable")
+	}
+
+	okHTML := filepath.Join(cwd, "card.html")
+	outHTML := filepath.Join(outside, "escape.html")
+	for _, f := range []string{okHTML, outHTML} {
+		if err := os.WriteFile(f, []byte("<h1>card</h1>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. 工作区内软链指向工作区外 .html 必须被拒绝。
+	escapeLink := filepath.Join(cwd, "escape.html")
+	if err := os.Symlink(outHTML, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateLocalHTMLPath(escapeLink, cwd, ""); !errors.Is(err, ErrLocalHTMLRejected) {
+		t.Fatalf("expected symlink escape rejected with ErrLocalHTMLRejected, got %v", err)
+	}
+
+	// 2. 通过软链路径传入 CWD 与 ExtraRoots（模拟 macOS /var -> /private/var）时，合法文件与重校验均放行。
+	linkCWD := filepath.Join(linkBase, "work")
+	realPath, err := ValidateLocalHTMLPathWithRoots(okHTML, linkCWD, "", []string{"", "."})
+	if err != nil {
+		t.Fatalf("expected valid html under symlinked CWD allowed, got %v", err)
+	}
+	if body, err := RevalidateLocalHTMLFile(realPath, "", []string{linkCWD}); err != nil || !strings.Contains(string(body), "card") {
+		t.Fatalf("RevalidateLocalHTMLFile under symlinked root failed: body=%q err=%v", string(body), err)
+	}
+}
+
 func TestStitchFullPagePNGBoundsPreventOOM(t *testing.T) {
 	tiny := encodeSolidPNG(t, 10, 10, color.NRGBA{R: 1, G: 2, B: 3, A: 255})
 

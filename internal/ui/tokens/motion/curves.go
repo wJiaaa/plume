@@ -11,14 +11,20 @@ import (
 
 // Plume 标准动效时长档位。
 const (
-	DurationInstant   = 120 * time.Millisecond // 即时反馈：悬停、按下（100–150ms）
-	DurationSmall     = 180 * time.Millisecond // 小型进入：Toast、Tooltip、菜单、勾选（150–250ms）
-	DurationSmallOut  = 140 * time.Millisecond // 小型离开（120–200ms）
-	DurationMedium    = 280 * time.Millisecond // 中型进入：对话框、Popover、抽屉（250–350ms）
-	DurationMediumOut = 190 * time.Millisecond // 中型离开（短约三分之一）
-	DurationLarge     = 400 * time.Millisecond // 大型整页切换、全屏面板（350–500ms）
-	DurationStagger   = 40 * time.Millisecond  // 子元素错峰（20–50ms）
-	DurationSpring    = 270 * time.Millisecond // 弹簧、过冲（同档 1.5 倍）
+	DurationInstant          = 120 * time.Millisecond // 即时反馈：悬停、按下（100–150ms）
+	DurationOverlayIn        = 150 * time.Millisecond // 菜单/浮层原位微缩入场（零位移）
+	DurationOverlayOut       = 110 * time.Millisecond // 菜单/浮层原位微缩退场（零位移）
+	DurationSmall            = 180 * time.Millisecond // 小型进入：Toast、Tooltip、勾选（150–250ms）
+	DurationSmallOut         = 140 * time.Millisecond // 小型离开（120–200ms）
+	DurationLightboxReset    = 220 * time.Millisecond // 灯箱缩放/平移态关闭前回正至 1×
+	DurationLightboxBack     = 260 * time.Millisecond // 灯箱原位回飞关闭（起手轻柔、落地干脆）
+	DurationLightboxBackdrop = 260 * time.Millisecond // 灯箱暗幕同步淡入/淡出
+	DurationMedium           = 280 * time.Millisecond // 中型进入：对话框、抽屉（250–350ms）
+	DurationMediumOut        = 190 * time.Millisecond // 中型离开（短约三分之一）
+	DurationLightboxOpen     = 340 * time.Millisecond // 灯箱从原位可见区非线性展开
+	DurationLarge            = 400 * time.Millisecond // 大型整页切换、全屏面板（350–500ms）
+	DurationStagger          = 40 * time.Millisecond  // 子元素错峰（20–50ms）
+	DurationSpring           = 270 * time.Millisecond // 弹簧、过冲（同档 1.5 倍）
 )
 
 // cubicBezier 按 CSS cubic-bezier(x1, y1, x2, y2) 用牛顿迭代配合二分兜底求解缓动值。
@@ -108,4 +114,10 @@ var (
 	EaseSpring = linearStops(0, 0.32, 0.78, 1.04, 1.09, 1.06, 1.02, 1, 0.99, 0.99, 1)
 	// EaseLinear 仅用于旋转加载与匀速进度条。
 	EaseLinear ui.Easing = func(t float32) float32 { return t }
+	// SatinOpen 对齐 Satin cubic-bezier(0.2, 0.9, 0.3, 1.0)：灯箱 340ms 展开与菜单 150ms 原位微缩入场，丝滑零回弹。
+	SatinOpen = cubicBezier(0.2, 0.9, 0.3, 1.0)
+	// SatinBack 对齐 Satin cubic-bezier(0.26, 0.68, 0.3, 1.0)：灯箱 260ms 原位回飞，起手轻柔不突跳、落地干脆。
+	SatinBack = cubicBezier(0.26, 0.68, 0.3, 1.0)
+	// SatinInOut 对齐 Satin cubic-bezier(0.4, 0.0, 0.2, 1.0)：灯箱 220ms 缩放/平移态回正至 1×。
+	SatinInOut = cubicBezier(0.4, 0.0, 0.2, 1.0)
 )

@@ -106,14 +106,9 @@ func TestRequirement010PlanCardCompletedHidesAndExecHasZeroHeightFooter(t *testi
 					tc.name, bottomGap, lastStepRect, sentinelRunY)
 			}
 
-			// 点击带子项步骤仅原地展开/折叠子项明细。
-			if err := tt.Click("Strip report block and exec footer · 1 actions"); err != nil {
-				t.Fatalf("[%s] 点击步骤展开子项失败: %v", tc.name, err)
-			}
-			tt.Advance(300 * time.Millisecond)
-			tt.Frame()
-			if !tt.HasText("Deleted plan_report.go") {
-				t.Fatalf("[%s] 点击步骤后应原地展开子项明细，画面=%q", tc.name, tt.Texts())
+			// 无折叠无行内子步骤抽屉：不渲染 1 actions 与 Deleted plan_report.go，保持极简清单。
+			if tt.HasText("1 actions") || tt.HasText("Deleted plan_report.go") {
+				t.Fatalf("[%s] 极简无折叠计划卡不应渲染行内子步骤明细，画面=%q", tc.name, tt.Texts())
 			}
 
 			// 3. 切入 Paused 态：同样无执行态底栏。

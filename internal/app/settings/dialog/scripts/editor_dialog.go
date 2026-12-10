@@ -65,11 +65,11 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	})
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey:    "scripts-editor-backdrop",
-		DialogKey:      "scripts-editor-dialog",
-		Label:          title,
-		Width:          statediag.ScriptEditorWidth,
-		BlockCloseFunc: func() bool { return ed.Saving || st.DeleteTarget != nil },
+		BackdropKey: "scripts-editor-backdrop",
+		DialogKey:   "scripts-editor-dialog",
+		Label:       func() string { return title },
+		Width:       statediag.ScriptEditorWidth,
+		BlockClose:  func() bool { return ed.Saving || st.DeleteTarget != nil },
 		OnEscape: func() bool {
 			if isInputFocused() {
 				ed.FocusField = "dialog"
@@ -211,7 +211,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 						}
 						return false
 					})
-				el := ta.Key("scripts-ed-cmd-in").
+				ta.Key("scripts-ed-cmd-in").
 					Ref(&ed.CommandHandle).
 					FocusBind(es.focus, "command").
 					Style(
@@ -221,7 +221,6 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 					).
 					Label(lbl.CommandLabel).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				layout.ProtectInnerScroll(el)
 			})
 		})
 

@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // PluginOrigin 标识已发现插件的来源优先级层级。
@@ -232,14 +234,14 @@ func atomicSwapDirWithRetry(staging, dest string) error {
 	backup := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".bak-"+fmt.Sprintf("%d", time.Now().UnixNano()))
 	hasOld := false
 	if _, err := os.Stat(dest); err == nil {
-		if err := renameWithRetry(dest, backup); err != nil {
+		if err := atomicfile.RenameWithRetry(dest, backup); err != nil {
 			return err
 		}
 		hasOld = true
 	}
-	if err := renameWithRetry(staging, dest); err != nil {
+	if err := atomicfile.RenameWithRetry(staging, dest); err != nil {
 		if hasOld {
-			_ = renameWithRetry(backup, dest)
+			_ = atomicfile.RenameWithRetry(backup, dest)
 		}
 		return err
 	}
@@ -247,19 +249,6 @@ func atomicSwapDirWithRetry(staging, dest string) error {
 		_ = os.RemoveAll(backup)
 	}
 	return nil
-}
-
-func renameWithRetry(src, dst string) error {
-	var lastErr error
-	for attempt := 0; attempt < 5; attempt++ {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
-	}
-	return lastErr
 }
 
 func scanOriginDir(root string, origin PluginOrigin, register func(id string, origin PluginOrigin, dir string)) {

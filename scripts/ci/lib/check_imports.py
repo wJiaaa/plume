@@ -36,6 +36,7 @@ ALLOWED_MATRIX = {
         f"{P}/internal/strictjson",
     },
     f"{P}/pluginsdk": {
+        f"{P}/internal/manifestcheck",
         f"{P}/pluginapi",
         f"{P}/uischema",
     },
@@ -114,6 +115,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm",
         "plume/internal/core/session",
         "plume/internal/infra/locales",
+        "plume/internal/ui/atoms/layout/viewport",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
@@ -166,6 +168,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
+        "plume/internal/ui/atoms/feedback",
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/engines/nativeui",
         "plume/internal/ui/tokens/icons",
@@ -217,6 +220,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state",
         "plume/internal/app/state/kit",
         "plume/internal/core/llm",
+        "plume/internal/core/workspace",
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/doctext",
         "plume/internal/infra/locales",
@@ -254,6 +258,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/molecules/diffstream",
+        "plume/internal/ui/molecules/overlay/lightbox",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
@@ -788,6 +793,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/shell/builtin/collab/sessions": {
         "plume/internal/app/state",
         "plume/internal/app/state/extensions/plugins",
+        "plume/internal/app/state/kit",
         "plume/internal/core/agent",
         "plume/internal/core/agent/delivery",
         "plume/internal/core/agent/guard",
@@ -1087,6 +1093,7 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
         "plume/internal/app/state/environment",
         "plume/internal/app/state/extensions/plugins",
+        "plume/internal/app/state/kit",
         "plume/internal/infra/locales",
         "plume/internal/ui/atoms/feedback",
         "plume/internal/ui/engines/pluginsurface",
@@ -1404,6 +1411,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/state/anim": {
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/layout",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/engines/thinking",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/icons",
@@ -1483,6 +1491,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/anim",
         "plume/internal/app/state/kit",
         "plume/internal/infra/locales",
+        "plume/internal/ui/atoms/layout/viewport",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
@@ -1567,6 +1576,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace",
         "plume/internal/core/workspace/sandbox",
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/agent/runtime/lsp": {
         "plume/internal/core/agent/runtime/lsp/transport",
@@ -1589,17 +1599,21 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/core/agent/runtime/mcp/content": {
+        "plume/internal/core/commands",
         "plume/internal/core/workspace/scratch",
     },
     "plume/internal/core/agent/runtime/mcp/oauth": {
         "plume/internal/infra/netguard",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/core/agent/runtime/mcp/store": {
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/core/agent/runtime/mcp/transport": {
         "plume/internal/core/workspace/sandbox",
+        "plume/internal/infra/netguard",
         "plume/internal/infra/redact",
     },
     "plume/internal/core/agent/runtime/wakeups": set(),
@@ -1607,6 +1621,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/netguard",
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/core/agent/tools": {
@@ -1667,6 +1682,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/commands/skills",
         "plume/internal/core/workspace/resources",
         "plume/internal/infra/netguard",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/commands/memory": {
         "plume/internal/infra/redact",
@@ -1678,6 +1694,7 @@ ALLOWED_MATRIX = {
     "plume/internal/core/commands/symbols": set(),
     "plume/internal/core/llm": {
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/llm/anthropic": {
         "plume/internal/core/llm",
@@ -1705,14 +1722,17 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm",
         "plume/internal/core/llm/catalog",
         "plume/internal/core/providers/magpie",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/core/providers/magpie": {
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/session": {
         "plume/internal/core/llm",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/skinstudio": {
         f"{P}/uischema",
@@ -1756,6 +1776,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/core/workspace/scratch": {
         "plume/internal/core/workspace",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/infra/assets": set(),
     "plume/internal/infra/doctext": set(),
@@ -1766,10 +1787,13 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/redact": set(),
     "plume/internal/infra/storage/actor": set(),
     "plume/internal/infra/storage/applog": set(),
+    "plume/internal/infra/storage/atomicfile": set(),
     "plume/internal/infra/storage/prefs": {
         "plume/internal/infra/storage/actor",
     },
-    "plume/internal/infra/storage/vault": set(),
+    "plume/internal/infra/storage/vault": {
+        "plume/internal/infra/storage/atomicfile",
+    },
     "plume/internal/plugin/builtin/collab/review": {
         "plume/internal/core/agent",
         "plume/internal/core/agent/prompt",
@@ -1818,7 +1842,9 @@ ALLOWED_MATRIX = {
     "plume/internal/plugin/builtin/collab/subagents/native": {
         "plume/internal/plugin/builtin/collab/subagents",
     },
-    "plume/internal/plugin/builtin/documents": set(),
+    "plume/internal/plugin/builtin/documents": {
+        "plume/internal/infra/doctext",
+    },
     "plume/internal/plugin/builtin/ops/image": {
         "plume/internal/core/agent",
         "plume/internal/core/llm",
@@ -1860,11 +1886,13 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent",
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
+        "plume/internal/core/workspace",
     },
     "plume/internal/plugin/builtin/web/preview": {
         "plume/internal/core/agent",
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
+        "plume/internal/core/workspace",
     },
     "plume/internal/plugin/cli": {
         f"{P}/pluginapi",
@@ -1975,6 +2003,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/sandbox",
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/netguard",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
         "plume/internal/plugin/host/capgate",
     },
@@ -2008,6 +2037,7 @@ ALLOWED_MATRIX = {
         "plume/internal/plugin/host",
     },
     "plume/internal/ui/atoms/action": {
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
@@ -2019,13 +2049,19 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/ui/atoms/edgefade": set(),
     "plume/internal/ui/atoms/feedback": {
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/layout": {
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/atoms/layout/viewport": set(),
     "plume/internal/ui/atoms/mascot": {
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/ui/atoms/primitive": {
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/annotate": {
@@ -2077,6 +2113,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/layout",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
@@ -2085,6 +2122,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/atoms/mascot",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
@@ -2110,6 +2148,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/ui/molecules/form": {
         "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/motion",
@@ -2118,7 +2157,12 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/molecules/overlay": {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/layout",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/ui/molecules/overlay/lightbox": {
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
@@ -2199,6 +2243,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/infra/platform/screencap",
     "plume/internal/infra/redact",
     "plume/internal/infra/storage/applog",
+    "plume/internal/infra/storage/atomicfile",
     "plume/internal/infra/storage/prefs",
     "plume/internal/infra/storage/vault",
     "plume/internal/plugin/builtin/collab/review",

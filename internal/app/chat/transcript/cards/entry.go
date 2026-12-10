@@ -26,6 +26,7 @@ type Host struct {
 	MediaThumbBitmapState       func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
 	MediaInlineThumbBitmapState func(relOrAbsPath, dataB64, mediaType string, maxSide int) (ui.ImageSource, bool)
 	OpenFilePreview             func(filePath string)
+	OpenPlanPanel               func(sessionID, reqID, title, filePath, md string)
 	OpenReviewPanel             func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)
 	OpenSession                 func(sessionID string)
 	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme
@@ -41,22 +42,6 @@ func (h *Host) orEmpty() *Host {
 		return &Host{}
 	}
 	return h
-}
-
-// BuildTranscriptEdgeFade 渲染对话流顶/底边缘渐隐遮罩（保留兼容入口）。
-func BuildTranscriptEdgeFade(key string, atTop bool, show func() bool, height func() float32, angle float32) {
-	pal := theme.Reader()
-	pos := s.Bottom(0)
-	if atTop {
-		pos = s.Top(0)
-	}
-	ui.Show(show, func() {
-		box := ui.Box().Key(key).Style(s.Position(s.Absolute), pos, s.Left(0), s.Right(0), s.ZIndex(10), s.Height(func() s.Length { return s.Px(height()) })).IgnoreInput(true)
-		box.Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.FillGradient(r, anim.PlumeEdgeFadeGradient(pal.Peek().Shell, angle), 0)
-		})
-		theme.RepaintOn(box, pal)
-	})
 }
 
 // BuildTranscriptEdgeFadesWithDock 在不透明 p.Shell 主对话视口上绘制纯 GPU 顶/底渐隐条与输入框底缝防漏字实底条，

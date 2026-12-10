@@ -38,7 +38,7 @@ func ContextMenu(spec ContextMenuSpec) {
 		Width:        w,
 		MaxHeight:    PopoverMaxHeight,
 		Role:         ui.RoleMenu,
-		Label:        spec.Label,
+		Label:        func() string { return spec.Label },
 		MotionPreset: spec.MotionPreset,
 		ClosePolicy:  spec.ClosePolicy,
 		OnClose:      spec.OnClose,

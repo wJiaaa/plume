@@ -29,11 +29,11 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 				if st.HasProject {
 					action.Button(action.ButtonSpec{
 						Key:      "memory-clear-project-all",
-						Label:    lbl.ClearAllProjectAction,
+						Label:    func() string { return lbl.ClearAllProjectAction },
 						Icon:     ic.Trash,
 						Tone:     action.ToneDangerOutline,
 						Size:     action.SizeSM,
-						Disabled: !hasProjectData,
+						Disabled: func() bool { return !hasProjectData },
 						OnClick: func() {
 							st.setClearTarget(&ClearTarget{
 								Kind:        ClearKindProjectAll,
@@ -52,7 +52,7 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					Key:    "memory-no-ws-banner",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.Folder,
-					Detail: lbl.NoWorkspaceHint,
+					Detail: func() string { return lbl.NoWorkspaceHint },
 				})
 				return
 			}
@@ -62,8 +62,8 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					Key:    "memory-worktree-banner",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.GitBranch,
-					Title:  lbl.WorktreeMainRepoTitle,
-					Detail: lbl.WorktreeMainRepoDetail(st.Project.CanonicalPath),
+					Title:  func() string { return lbl.WorktreeMainRepoTitle },
+					Detail: func() string { return lbl.WorktreeMainRepoDetail(st.Project.CanonicalPath) },
 				})
 			}
 
@@ -250,7 +250,10 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 		}
 
 		if st.IsWorktree {
-			display.Badge(display.BadgeSpec{Text: lbl.WorktreeSharedBadge, Tone: display.BadgeInfo})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return lbl.WorktreeSharedBadge },
+				Tone: display.BadgeInfo,
+			})
 		}
 	})
 }
@@ -309,7 +312,7 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labe
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 						ui.Text(spec.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-						display.Badge(display.BadgeSpec{Text: spec.Badge, Tone: spec.BadgeTone})
+						display.Badge(display.BadgeSpec{Text: func() string { return spec.Badge }, Tone: spec.BadgeTone})
 						ui.Text(spec.StatusText).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
@@ -327,12 +330,12 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labe
 			action.IconButton(action.IconSpec{
 				Key:      spec.Key + "-clear",
 				Icon:     ic.Trash,
-				Label:    lbl.ClearNamed(spec.Title),
-				Tooltip:  lbl.ClearNamed(spec.Title),
+				Label:    func() string { return lbl.ClearNamed(spec.Title) },
+				Tooltip:  func() string { return lbl.ClearNamed(spec.Title) },
 				Size:     theme.HeightSM,
 				IconSize: 13.5,
 				Tone:     action.IconToneDangerHover,
-				Disabled: spec.ClearDisabled,
+				Disabled: func() bool { return spec.ClearDisabled },
 				OnClick:  spec.OnClear,
 			})
 		})

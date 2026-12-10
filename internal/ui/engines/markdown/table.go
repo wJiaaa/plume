@@ -47,6 +47,7 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 	}
 	ts.buf = widths
 	rows := st.kidsOf(r)
+	contentOrLinkChanged := false
 	for k := j + 1; k < b.Next; k = d.Block(k).Next {
 		row := st.rowOf(r, k, 0)
 		if row.number == nil {
@@ -71,7 +72,11 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 				cr.plain = ui.NewSignal("")
 			}
 			cr.number.Set(cells.n)
+			wasBuilt, prevThemeRev := cr.built, cr.themeRev
 			built := st.syncPara(cr, cell, s)
+			if built && (!wasBuilt || prevThemeRev == st.themeRev) {
+				contentOrLinkChanged = true
+			}
 			cb := d.Block(cell)
 			cw, ok := ts.cells[cr]
 			if !ok || built && (cw.rev != cb.Revision() || cw.end != cb.End || cb.Healed() || !cr.para.Fading) {
@@ -88,10 +93,14 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 	for cr := range ts.cells {
 		if cr.pass != st.pass {
 			delete(ts.cells, cr)
+			contentOrLinkChanged = true
 		}
 	}
 	if !slices.Equal(widths, ts.widths.Peek()) {
 		ts.widths.Set(slices.Clone(widths))
+	}
+	if contentOrLinkChanged {
+		r.tableLinkVer++
 	}
 }
 
@@ -112,16 +121,16 @@ func (st *viewState) measurePara(p *para, s spanStyle) float32 {
 	return total
 }
 
-func (st *viewState) table(c *ui.Context, r *blockRow) {
+func (st *viewState) table(r *blockRow) {
 	th := &st.th
 	ts := r.tab
 	padX, padY := th.Em(th.TableCellPadding[0]), th.Em(th.TableCellPadding[1])
-	border := th.TableBorder
+	borderCol := st.themeColor(func(t *Theme) style.Color { return t.TableBorder })
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Align(style.Start), style.AlignSelf(style.Stretch))
 	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		grid := ui.Column().Style(
-			style.BorderWidth(1), style.BorderColor(border),
+			style.BorderWidth(1), style.BorderColor(borderCol),
 			style.Radius(th.Em(0.3)), style.Overflow(style.Clip), style.NoShrink(true),
 			ui.LivePose(func() style.Transform {
 				if ox := overX.Get(); ox != 0 {
@@ -134,11 +143,12 @@ func (st *viewState) table(c *ui.Context, r *blockRow) {
 			ui.For(r.kids, rowKey, func(row *blockRow) {
 				header := row.key.header
 				el := ui.Row().Role(ui.RoleRow).Style(style.Dynamic(func() style.Attr {
+					st.watchTheme()
 					s := style.Align(style.Stretch)
 					if header {
-						s = style.Of(s, style.Background(th.TableHeader))
-					} else if row.number.Get()%2 == 1 && th.TableStripe.IsSet() {
-						s = style.Of(s, style.Background(th.TableStripe))
+						s = style.Of(s, style.Background(st.th.TableHeader))
+					} else if row.number.Get()%2 == 1 && st.th.TableStripe.IsSet() {
+						s = style.Of(s, style.Background(st.th.TableStripe))
 					}
 					if a := row.alpha.Get(); a < 1 {
 						s = style.Of(s, style.Opacity(a))
@@ -147,9 +157,10 @@ func (st *viewState) table(c *ui.Context, r *blockRow) {
 				}))
 				el.Draw(func(p *ui.Painter, b ui.Rect) {
 					if row.number.Peek() > 0 {
-						p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, border, 0)
+						p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, st.th.TableBorder, 0)
 					}
 				})
+				st.repaintOnTheme(el)
 				el.Children(func() {
 					ui.For(row.kids, rowKey, func(cell *blockRow) {
 						role := ui.RoleCell
@@ -167,9 +178,10 @@ func (st *viewState) table(c *ui.Context, r *blockRow) {
 						box.Label(cell.plain)
 						box.Draw(func(p *ui.Painter, b ui.Rect) {
 							if cell.number.Peek() > 0 {
-								p.Fill(ui.Rect{X: b.X, Y: b.Y, W: 1, H: b.H}, border, 0)
+								p.Fill(ui.Rect{X: b.X, Y: b.Y, W: 1, H: b.H}, st.th.TableBorder, 0)
 							}
 						})
+						st.repaintOnTheme(box)
 						box.Children(func() {
 							align := style.Start
 							if k := cell.number.Peek(); k < len(ts.aligns) {
@@ -219,12 +231,14 @@ func MeasureCell(cell int, header bool) float32 {
 	if st == nil || cell < 0 || cell >= st.doc.Len() {
 		return 0
 	}
-	cr, s := st.customCellRow(cell, header)
-	if !cr.para.Measured {
-		cr.para.Width = st.measurePara(&cr.para, s)
-		cr.para.Measured = true
-	}
-	return cr.para.Width
+	return ui.Untrack(func() float32 {
+		cr, s := st.customCellRow(cell, header)
+		if !cr.para.Measured {
+			cr.para.Width = st.measurePara(&cr.para, s)
+			cr.para.Measured = true
+		}
+		return cr.para.Width
+	})
 }
 
 // RenderCell 在当前 Markdown 视图内渲染表格单元格，保留完整行内格式、链接、文件签、悬停提示与流式淡入。
@@ -233,7 +247,10 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 	if st == nil || cell < 0 || cell >= st.doc.Len() {
 		return ui.Element{}
 	}
-	cr, _ := st.customCellRow(cell, header)
+	cr := ui.Untrack(func() *blockRow {
+		row, _ := st.customCellRow(cell, header)
+		return row
+	})
 	if st.themeTick != nil {
 		ui.Watch(st.themeTick.Get, func(rev, prev uint64) {
 			if rev != prev && cell >= 0 && cell < st.doc.Len() {
@@ -254,26 +271,48 @@ func StreamingActive() bool {
 	return st.reveal.Active()
 }
 
+func (st *viewState) watchTheme() {
+	if st.themeTick != nil {
+		_ = st.themeTick.Get()
+	}
+}
+
+func (st *viewState) repaintOnTheme(el ui.Element) {
+	if st.themeTick == nil || !el.Valid() {
+		return
+	}
+	first := true
+	ui.Watch(st.themeTick.Get, func(_, _ uint64) {
+		if first {
+			first = false
+			return
+		}
+		if el.Valid() {
+			el.Repaint()
+		}
+	})
+}
+
 func (st *viewState) themeColor(pick func(*Theme) style.Color) func() style.Color {
 	return func() style.Color {
-		if st.themeTick != nil {
-			_ = st.themeTick.Get()
-		}
+		st.watchTheme()
 		return pick(&st.th)
 	}
 }
 
 func (st *viewState) bindThemeUpdates() {
-	if st.o.ThemeFunc == nil {
+	if st.o.Theme == nil {
 		return
 	}
 	first := true
-	ui.WatchFunc(st.o.ThemeFunc, func(next, _ *Theme) {
+	ui.WatchFunc(func() Theme {
+		base := DefaultTheme(st.c.Theme())
+		return resolve(st.o.Theme(), base)
+	}, func(resolved, _ Theme) {
 		if first {
 			first = false
 			return
 		}
-		resolved := resolve(next, DefaultTheme(ui.Untrack(st.c.Theme)))
 		if resolved == st.th {
 			return
 		}
@@ -281,5 +320,5 @@ func (st *viewState) bindThemeUpdates() {
 		st.themeRev++
 		st.themeTick.Set(st.themeRev)
 		st.tick.Set(st.tick.Peek() + 1)
-	}, func(a, b *Theme) bool { return a == b })
+	}, func(a, b Theme) bool { return a == b })
 }

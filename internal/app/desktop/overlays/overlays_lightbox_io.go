@@ -6,7 +6,6 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -301,27 +300,6 @@ func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.At
 	buildNavBtn("lightbox-next", s.Right(20), icons.Chevron, locales.LightboxNext, 1)
 }
 
-func (a *view) buildLightboxClosingLayer(c *ui.Context, st *lightboxMotionState, scheduleFlight func()) {
-	ui.Overlay(func() {
-		ui.Box().Key("lightbox-closing").Style(lbFullAbs).IgnoreInput(true).AccessHidden(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			now := painter.Now()
-			alpha, bgMoving := st.track.BackdropAlpha(now, anim.LightboxFlightDuration)
-			curBox, imgAlpha, imgMoving, ok := st.track.SampleVisual(now)
-			if bgMoving || imgMoving {
-				painter.AnimationFrame()
-			} else {
-				c.Post(scheduleFlight)
-			}
-			if alpha > 0.001 {
-				painter.Fill(r, s.RGBA(0, 0, 0, 0.72*alpha), 0)
-			}
-			if ok && st.lastSource != nil {
-				anim.PaintFlightImage(painter, st.lastSource, curBox, imgAlpha)
-			}
-		})
-	})
-}
-
 func (ctrl *lightboxModalCtrl) imageAt(i int) state.LightboxImage {
 	if lb := ctrl.curLB(); lb != nil && len(lb.Images) > 0 {
 		if i >= 0 && i < len(lb.Images) {
@@ -332,24 +310,10 @@ func (ctrl *lightboxModalCtrl) imageAt(i int) state.LightboxImage {
 	return ctrl.st.lastImage
 }
 
-func (ctrl *lightboxModalCtrl) syncPose(instant bool) {
-	lb := ui.Untrack(ctrl.curLB)
-	if lb == nil {
-		return
-	}
-	inst := instant || ctrl.isReduced()
-	anim.JumpOrAnimate(ctrl.animX, lb.OffsetX, lbPoseAnimSpec, inst)
-	anim.JumpOrAnimate(ctrl.animY, lb.OffsetY, lbPoseAnimSpec, inst)
-	anim.JumpOrAnimate(ctrl.animScale, lb.Scale, lbPoseAnimSpec, inst)
-	ctrl.st.lastScale, ctrl.st.lastOffX, ctrl.st.lastOffY = lb.Scale, lb.OffsetX, lb.OffsetY
-	ctrl.scaleSig.Set(lb.Scale)
-	ctrl.transformedSig.Set(lb.Scale != 1 || lb.OffsetX != 0 || lb.OffsetY != 0)
-}
-
 func (ctrl *lightboxModalCtrl) resetTransform() {
 	if lb := ui.Untrack(ctrl.curLB); lb != nil {
 		lb.Scale, lb.OffsetX, lb.OffsetY = 1, 0, 0
-		ctrl.syncPose(false)
+		ctrl.syncSignalsFromLB(lb)
 	}
 }
 
@@ -366,7 +330,7 @@ func (ctrl *lightboxModalCtrl) setScale(next float32) {
 	if lb.Scale <= 1.01 {
 		lb.OffsetX, lb.OffsetY = 0, 0
 	}
-	ctrl.syncPose(false)
+	ctrl.syncSignalsFromLB(lb)
 }
 
 func (ctrl *lightboxModalCtrl) stepIndex(delta int) {
@@ -375,27 +339,8 @@ func (ctrl *lightboxModalCtrl) stepIndex(delta int) {
 		return
 	}
 	ctrl.st.startSlideStep(ctrl.c, lb, delta, ctrl.winSize.Peek(), ctrl.r.Peek().RCard, ctrl.isReduced(), ctrl.v.resolveLightboxSource)
-	ctrl.flyingSig.Set(false)
+	ctrl.animSig.Set(false)
 	ctrl.idxSig.Set(lb.Index)
 	ctrl.resetTransform()
 	ctrl.slidingSig.Set(ctrl.st.slide.Active)
-	if ctrl.st.slide.Active {
-		ctrl.scheduleSlide()
-	}
-}
-
-func (ctrl *lightboxModalCtrl) scheduleCopiedReset(d time.Duration) {
-	cancelTimer(&ctrl.cancelCopied)
-	ctrl.cancelCopied = ctrl.c.After(d, func() {
-		ctrl.cancelCopied = nil
-		ctrl.copiedSig.Set(false)
-	})
-}
-
-func (ctrl *lightboxModalCtrl) markCopied() {
-	if lb := ui.Untrack(ctrl.curLB); lb != nil {
-		lb.CopiedUntil = ctrl.c.Now().Add(1500 * time.Millisecond)
-	}
-	ctrl.copiedSig.Set(true)
-	ctrl.scheduleCopiedReset(1500 * time.Millisecond)
 }

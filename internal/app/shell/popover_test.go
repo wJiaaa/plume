@@ -300,7 +300,7 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 				Placement: kit.PopoverTop,
 				Align:     kit.PopoverAlignStart,
 				Width:     kit.PopoverWidthDefault,
-				Label:     "自动翻边测试",
+				Label:     func() string { return "自动翻边测试" },
 				OnClose:   func() { open.Set(false) },
 				Body: func(_ ui.Element) {
 					ui.Box().Style(s.Width(s.Fill), s.Height(140))
@@ -414,7 +414,8 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if !ok {
 		t.Fatal("悬停「打开方式」后应在右侧弹出包含「新窗口」的子菜单")
 	}
-	assertNear(t, "子菜单首行应与「打开方式」水平对齐", newWinRow.Y, openInRow.Y)
+	// #013 Q6：取消历史 -5px 负偏置后，子菜单外框顶边自然对齐「打开方式」行（首行位于触发行 + 内边距 4 + 描边 1 = +5px）。
+	assertNear(t, "子菜单外框顶边应自然对齐「打开方式」（首行偏置 PopoverMenuInset+1）", newWinRow.Y, openInRow.Y+5)
 
 	// 2. 指针从「打开方式」经间隙移进子菜单（< 160ms）应保持打开。
 	gapX := (parentAfter.X + parentAfter.W + newWinRow.X) / 2

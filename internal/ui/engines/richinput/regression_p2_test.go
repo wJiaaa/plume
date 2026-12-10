@@ -25,7 +25,7 @@ func TestP2ResizeTriggersChipSyncAndLiveThemeRecolorsCodeBlock(t *testing.T) {
 		mounts++
 		View(&st, val, res, Options{
 			Key:       "p2-richinput",
-			Label:     "composer",
+			Label:     func() string { return "composer" },
 			AutoFocus: true,
 			Chips:     func() []InlineChip { return chips },
 			ChipsVersion: func() int {

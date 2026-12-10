@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/core/llm"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
@@ -236,12 +237,20 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 	for i, img := range images {
 		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
 	}
+	c := ui.Current()
 	ui.Row().Key(keyPrefix+"-imgs").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 		for idx, item := range images {
 			img, imgIdx := item, idx
-			tile := ui.ButtonBase().Key(fmt.Sprintf("%s-img-%d", keyPrefix, idx)).Style(
+			var tileEl ui.Element
+			tile := ui.ButtonBase().Key(fmt.Sprintf("%s-img-%d", keyPrefix, idx)).Ref(&tileEl).Style(
 				s.Width(76), s.Height(76), s.BorderWidth(1), s.Overflow(s.Clip),
 				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center), theme.HoverOf(pal),
+				s.Opacity(func() float32 {
+					if anim.LightboxOwnsSource(c, img.Path) {
+						return 0
+					}
+					return 1
+				}),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line), s.Background(cur.Card), s.Hover(s.BorderColor(cur.LineFloat), s.Opacity(0.92)))
 				}),
@@ -264,7 +273,12 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 			})
 			tile.OnClick(func() {
 				if img.Path != "" || img.Data != "" {
-					a.OpenImageLightboxFor(paneID, lbImages, imgIdx)
+					copied := append([]state.LightboxImage(nil), lbImages...)
+					if imgIdx >= 0 && imgIdx < len(copied) && tileEl.Valid() {
+						copied[imgIdx].OriginRect = tileEl.Bounds()
+						copied[imgIdx].OriginRadius = pal.Peek().RBtn
+					}
+					a.OpenImageLightboxFor(paneID, copied, imgIdx)
 				}
 			})
 		}
@@ -341,7 +355,12 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 					ui.Text(sizeText).Style(s.FontSize(11.5), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0))
 				}
 				action.Button(action.ButtonSpec{
-					Key: rowKey + "-preview", Label: "预览", Icon: icons.Eye, IconSize: 12, Tone: action.ToneGhost, Size: action.SizeSM,
+					Key:      rowKey + "-preview",
+					Label:    func() string { return "预览" },
+					Icon:     icons.Eye,
+					IconSize: 12,
+					Tone:     action.ToneGhost,
+					Size:     action.SizeSM,
 					OnClick: func() {
 						if docPath == "" {
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})
@@ -354,7 +373,14 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 					},
 				})
 				action.IconButton(action.IconSpec{
-					Key: rowKey + "-open", Icon: icons.ExternalLink, Label: "打开", Tooltip: "用外部应用打开", Size: 22, IconSize: 12, Radius: curP.RSM, ShrinkZero: true,
+					Key:        rowKey + "-open",
+					Icon:       icons.ExternalLink,
+					Label:      func() string { return "打开" },
+					Tooltip:    func() string { return "用外部应用打开" },
+					Size:       22,
+					IconSize:   12,
+					Radius:     curP.RSM,
+					ShrinkZero: true,
 					OnClick: func() {
 						if docPath == "" {
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})

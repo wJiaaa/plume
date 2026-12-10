@@ -77,7 +77,7 @@ func (p *Plugin) buildEffortPickerPopover(
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      key + "-inherit",
 				Title:    inheritLabel,
-				Selected: strings.TrimSpace(selectedEffort) == "",
+				Selected: func() bool { return strings.TrimSpace(selectedEffort) == "" },
 				OnClick:  func() { onPick("") },
 			})
 			for _, opt := range kit.ThinkingOptions {
@@ -85,7 +85,7 @@ func (p *Plugin) buildEffortPickerPopover(
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      key + "-eff-" + val,
 					Title:    opt.Label(m),
-					Selected: strings.EqualFold(strings.TrimSpace(selectedEffort), val),
+					Selected: func() bool { return strings.EqualFold(strings.TrimSpace(selectedEffort), val) },
 					OnClick:  func() { onPick(val) },
 				})
 			}

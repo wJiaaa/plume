@@ -2,7 +2,6 @@
 package oauth
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,11 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"time"
 
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/vault"
 )
 
@@ -147,7 +145,7 @@ func (s *Store) Update(server ServerTarget, change func(Record) *Record) error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return fmt.Errorf("mcp oauth: mkdir store: %w", err)
 	}
-	return writePrivateAtomic(path, []byte(sealed+"\n"))
+	return atomicfile.WritePrivate(path, []byte(sealed+"\n"))
 }
 
 // Forget 退出登录：清除令牌与 stepUpScope，保留已注册客户端以便下次免重复 DCR。
@@ -211,52 +209,4 @@ func (s *Store) SignedIn(server ServerTarget) (bool, error) {
 		return false, err
 	}
 	return rec.Tokens != nil && rec.Tokens.AccessToken != "" && rec.StepUpScope == "", nil
-}
-
-func writePrivateAtomic(path string, data []byte) error {
-	var randBuf [6]byte
-	if _, err := rand.Read(randBuf[:]); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%s.tmp", path, hex.EncodeToString(randBuf[:]))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = f.Close() // 异常提前退出时关闭临时文件描述符
-		}
-		_ = os.Remove(tmp) // 清理残留临时文件，成功 rename 后忽略 ErrNotExist
-	}()
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	closed = true
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		return err
-	}
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		if err := os.Rename(tmp, path); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
-		}
-	}
-	return lastErr
 }

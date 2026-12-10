@@ -1,11 +1,11 @@
-// button.go 提供全应用统一的动作按钮原语（扁平克制：无渐变、无彩色阴影、九档语义色 × 五档尺寸）。
+// button.go 提供全应用统一的动作按钮原语（组合 primitive.ClickableBox，扁平克制：无渐变、无彩色阴影、九档语义色 × 五档尺寸）。
 package action
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/tokens/motion"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -38,10 +38,8 @@ const (
 // ButtonSpec 描述文字或图标+文字动作按钮的外观、状态与点击回调。
 type ButtonSpec struct {
 	Key          string
-	Label        string
-	LabelFunc    func() string // 可选响应式按钮文案，非空时优先于 Label
-	Tooltip      string
-	TooltipFunc  func() string // 可选响应式提示文案，非空时优先于 Tooltip
+	Label        func() string // 按钮文案读取器（nil 视为空串；支持静态闭包或响应式信号/语言绑定）
+	Tooltip      func() string // 可选悬停提示文案读取器（nil 时不挂载 Tooltip）
 	Icon         *ui.SVG
 	TrailingIcon *ui.SVG
 	IconSize     float32
@@ -50,137 +48,43 @@ type ButtonSpec struct {
 	FontWeight   s.Weight
 	MaxWidth     float32
 	Keycaps      []string
-	Pill         bool // 为真时采用全局 RPill 全胶囊圆角（对齐审批/对话框主次胶囊按钮规范）
-	Disabled     bool
-	DisabledFunc func() bool // 可选响应式禁用态读取器，避免调用方用 ui.DynamicOn 包裹整枚按钮
+	Pill         bool        // 为真时采用全局 RPill 全胶囊圆角（对齐审批/对话框主次胶囊按钮规范）
+	Disabled     func() bool // 可选禁用态读取器（nil 表示始终可交互）
 	OnClick      func()
 }
 
-type buttonColors struct {
-	bg, hoverBg, pressBg             s.Color
-	fg, hoverFg, pressFg, disabledFg s.Color
-	border, hoverBorder, pressBorder s.Color
-	hasBorder                        bool
-}
-
-func resolveButtonColors(p theme.Palette, spec ButtonSpec) buttonColors {
-	switch spec.Tone {
-	case TonePrimary:
-		return buttonColors{
-			bg:      p.Ink,
-			hoverBg: p.Ink.Mix(p.Shell, 0.16),
-			pressBg: p.Ink.Mix(p.Shell, 0.26),
-			fg:      p.Shell,
-		}
-	case ToneAccent:
-		return buttonColors{
-			bg:      p.Accent,
-			hoverBg: p.Accent.Mix(s.RGB(0, 0, 0), 0.10),
-			pressBg: p.Accent.Mix(s.RGB(0, 0, 0), 0.20),
-			fg:      s.RGB(255, 255, 255),
-		}
-	case ToneDanger:
-		return buttonColors{
-			bg:      p.Danger,
-			hoverBg: p.Danger.Mix(s.RGB(0, 0, 0), 0.12),
-			pressBg: p.Danger.Mix(s.RGB(0, 0, 0), 0.22),
-			fg:      s.RGB(255, 255, 255),
-		}
-	case ToneSoft:
-		return buttonColors{
-			bg:      p.Card,
-			hoverBg: p.CardHover,
-			pressBg: p.Elevated,
-			fg:      p.Ink,
-		}
-	case ToneSecondary:
-		return buttonColors{
-			bg:      p.CardHover,
-			hoverBg: p.Elevated,
-			pressBg: p.Ink.Alpha(theme.Lerp(0.16, 0.22, p.DarkMix)),
-			fg:      p.Ink,
-		}
-	case ToneCard:
-		border := p.LineFloat
-		fg := p.Ink
-		if spec.Size == SizeXS {
-			border = p.LineSoft
-			fg = p.InkMuted
-		}
-		return buttonColors{
-			hasBorder:  true,
-			bg:         p.Card,
-			hoverBg:    p.CardHover,
-			pressBg:    p.CardHover,
-			fg:         fg,
-			hoverFg:    p.Ink,
-			pressFg:    p.Ink,
-			disabledFg: p.InkFaint,
-			border:     border,
-		}
-	case ToneDangerOutline:
-		return buttonColors{
-			hasBorder:   true,
-			bg:          s.Transparent,
-			hoverBg:     p.Danger.Alpha(0.10),
-			pressBg:     p.Danger.Alpha(0.15),
-			fg:          p.Danger,
-			border:      p.Line,
-			hoverBorder: p.Danger.Alpha(0.50),
-			pressBorder: p.Danger.Alpha(0.50),
-		}
-	case ToneGhost:
-		return buttonColors{
-			bg:      s.Transparent,
-			hoverBg: p.CardHover,
-			pressBg: p.Elevated,
-			fg:      p.Icon,
-			hoverFg: p.Ink,
-			pressFg: p.Ink,
-		}
-	default: // ToneOutline
-		return buttonColors{
-			hasBorder: true,
-			bg:        s.Transparent,
-			hoverBg:   p.CardHover,
-			pressBg:   p.Elevated,
-			fg:        p.Ink,
-			border:    p.Line,
-		}
-	}
-}
-
 type buttonSizeMetrics struct {
-	h, padX, fontSize, radius, gap, iconSize float32
-	weight                                   s.Weight
+	h, padX, fontSize, gap, iconSize float32
+	radius                           primitive.RadiusToken
+	weight                           s.Weight
 }
 
-func resolveButtonSizeMetrics(p theme.Palette, spec ButtonSpec) buttonSizeMetrics {
+func resolveButtonSizeMetrics(spec ButtonSpec) buttonSizeMetrics {
 	switch spec.Size {
 	case SizeXS:
 		return buttonSizeMetrics{
 			h: theme.HeightXS, padX: theme.Space8, fontSize: theme.FontLabel,
-			radius: p.RSM, gap: theme.Space4, iconSize: 12, weight: theme.WeightRegular,
+			radius: primitive.RadiusSM, gap: theme.Space4, iconSize: 12, weight: theme.WeightRegular,
 		}
 	case SizeSM:
 		return buttonSizeMetrics{
 			h: theme.HeightSM, padX: theme.Space8, fontSize: theme.FontLabel,
-			radius: p.RSM, gap: theme.Space4, iconSize: 12, weight: theme.WeightRegular,
+			radius: primitive.RadiusSM, gap: theme.Space4, iconSize: 12, weight: theme.WeightRegular,
 		}
 	case SizeLG:
 		return buttonSizeMetrics{
 			h: theme.HeightDefault, padX: theme.Space12, fontSize: theme.FontControl,
-			radius: p.RBtn, gap: 5, iconSize: 14, weight: theme.WeightMedium,
+			radius: primitive.RadiusBtn, gap: 5, iconSize: 14, weight: theme.WeightMedium,
 		}
 	case SizeXL:
 		return buttonSizeMetrics{
 			h: theme.HeightLG, padX: theme.Space16, fontSize: theme.FontTitle,
-			radius: p.RBtn, gap: theme.Space6, iconSize: 14, weight: theme.WeightMedium,
+			radius: primitive.RadiusBtn, gap: theme.Space6, iconSize: 14, weight: theme.WeightMedium,
 		}
 	default: // SizeMD
 		m := buttonSizeMetrics{
 			h: theme.HeightMD, padX: theme.Space10, fontSize: theme.FontSmall,
-			radius: p.RBtn, gap: theme.Space6, iconSize: 13.5, weight: theme.WeightRegular,
+			radius: primitive.RadiusBtn, gap: theme.Space6, iconSize: 13.5, weight: theme.WeightRegular,
 		}
 		if spec.Tone == ToneCard {
 			m.padX = theme.Space12
@@ -190,24 +94,42 @@ func resolveButtonSizeMetrics(p theme.Palette, spec ButtonSpec) buttonSizeMetric
 	}
 }
 
-func buttonMetrics(p theme.Palette, spec ButtonSpec) (h, padX, fontSize, radius, gap, iconSize float32, weight s.Weight) {
-	m := resolveButtonSizeMetrics(p, spec)
-	h = m.h
-	padX = m.padX
-	fontSize = m.fontSize
-	radius = m.radius
-	gap = m.gap
-	iconSize = m.iconSize
-	defaultWeight := m.weight
+func mapButtonBoxTone(t ButtonTone) primitive.BoxTone {
+	switch t {
+	case TonePrimary:
+		return primitive.TonePrimary
+	case ToneAccent:
+		return primitive.ToneAccent
+	case ToneDanger:
+		return primitive.ToneDanger
+	case ToneSoft:
+		return primitive.ToneSoft
+	case ToneSecondary:
+		return primitive.ToneSecondary
+	case ToneCard:
+		return primitive.ToneCard
+	case ToneDangerOutline:
+		return primitive.ToneDangerOutline
+	case ToneGhost:
+		return primitive.ToneSubtle
+	default:
+		return primitive.ToneOutline
+	}
+}
+
+// Button 渲染统一尺寸节奏、悬停/按下微缩反馈与禁用态的扁平动作按钮，底层复用 primitive.ClickableBox。
+func Button(spec ButtonSpec) ui.Element {
+	m := resolveButtonSizeMetrics(spec)
 	if spec.IconSize > 0 {
-		iconSize = spec.IconSize
+		m.iconSize = spec.IconSize
 	}
-	weight = spec.FontWeight
+	weight := spec.FontWeight
 	if weight == 0 {
-		weight = defaultWeight
+		weight = m.weight
 	}
+	radTok, padX := m.radius, m.padX
 	if spec.Pill {
-		radius = p.RPill
+		radTok = primitive.RadiusPill
 		switch spec.Size {
 		case SizeXS, SizeSM:
 			padX = max(padX, theme.Space10)
@@ -219,187 +141,83 @@ func buttonMetrics(p theme.Palette, spec ButtonSpec) (h, padX, fontSize, radius,
 			padX = max(padX, theme.Space16)
 		}
 	}
-	return
-}
 
-func buttonThemeAttr(p theme.Palette, spec ButtonSpec, reduced, hasDynamicDisabled bool) s.Attr {
-	_, _, _, radius, _, _, _ := buttonMetrics(p, spec)
-	col := resolveButtonColors(p, spec)
-
-	attrs := make([]s.Attr, 0, 10)
-	attrs = append(attrs,
-		s.Radius(radius),
-		s.Background(col.bg),
-		s.TextColor(col.fg),
-	)
-	if col.hasBorder {
-		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(col.border))
-	}
-
-	interactive := !spec.Disabled || hasDynamicDisabled
-	if interactive {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
-		hoverAttrs := make([]s.Attr, 0, 3)
-		if col.hoverBg.IsSet() {
-			hoverAttrs = append(hoverAttrs, s.Background(col.hoverBg))
-		}
-		if col.hoverFg.IsSet() {
-			hoverAttrs = append(hoverAttrs, s.TextColor(col.hoverFg))
-		}
-		if col.hoverBorder.IsSet() {
-			hoverAttrs = append(hoverAttrs, s.BorderColor(col.hoverBorder))
-		}
-		if len(hoverAttrs) > 0 {
-			attrs = append(attrs, s.Hover(hoverAttrs...))
-		}
-
-		pressAttrs := make([]s.Attr, 0, 4)
-		if col.pressBg.IsSet() {
-			pressAttrs = append(pressAttrs, s.Background(col.pressBg))
-		}
-		if col.pressFg.IsSet() {
-			pressAttrs = append(pressAttrs, s.TextColor(col.pressFg))
-		}
-		if col.pressBorder.IsSet() {
-			pressAttrs = append(pressAttrs, s.BorderColor(col.pressBorder))
-		}
-		if !reduced {
-			pressAttrs = append(pressAttrs, s.Scale(theme.PressScaleDown))
-		}
-		if len(pressAttrs) > 0 {
-			attrs = append(attrs, s.Pressed(pressAttrs...))
-		}
-
-		if reduced {
-			attrs = append(attrs, theme.HoverAttr(p.Animating))
-		} else {
-			attrs = append(attrs, theme.HoverWithAttr(motion.ButtonTransitionSpec(), p.Animating))
-		}
-	}
-
-	if spec.Disabled || hasDynamicDisabled {
-		disAttrs := []s.Attr{s.Opacity(0.42), s.Cursor(s.CursorDefault)}
-		if col.disabledFg.IsSet() {
-			disAttrs = append(disAttrs, s.TextColor(col.disabledFg))
-		}
-		attrs = append(attrs, s.Disabled(disAttrs...))
-		if !interactive {
-			attrs = append(attrs, theme.HoverAttr(p.Animating))
-		}
-	}
-	return s.Of(attrs...)
-}
-
-// Button 渲染统一尺寸节奏、悬停/按下反馈与禁用态的扁平动作按钮。
-func Button(spec ButtonSpec) ui.Element {
-	r := theme.Reader()
-	initP := r.Peek()
-	h, padX, fontSize, _, gap, iconSize, weight := buttonMetrics(initP, spec)
-	hasDynDisabled := spec.DisabledFunc != nil
-	isDisabled := func() bool {
-		if spec.Disabled {
-			return true
-		}
-		return spec.DisabledFunc != nil && spec.DisabledFunc()
-	}
-
-	attrs := make([]s.Attr, 0, 8)
-	attrs = append(attrs,
-		s.Height(h),
-		s.Padding(0, padX),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return buttonThemeAttr(cur, spec, cur.Reduced, hasDynDisabled)
-		}),
-	)
+	var extra []s.Attr
 	if spec.MaxWidth > 0 {
-		attrs = append(attrs, s.MaxWidth(spec.MaxWidth), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip))
+		extra = append(extra, s.Shrink(1), s.Overflow(s.Clip))
+	}
+	if spec.Disabled != nil {
+		extra = append(extra, s.Disabled(s.Opacity(0.42)))
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...)
-	if spec.LabelFunc != nil {
-		btn.Label(spec.LabelFunc)
-	} else {
-		btn.Label(spec.Label)
+	labelFn := spec.Label
+	if labelFn == nil {
+		labelFn = func() string { return "" }
 	}
-	if hasDynDisabled {
-		btn.Disabled(isDisabled)
-	} else {
-		btn.Disabled(spec.Disabled)
-	}
-	if !spec.Disabled || hasDynDisabled {
-		btn.Group()
-	}
-	if spec.TooltipFunc != nil {
-		btn.Tooltip(spec.TooltipFunc)
-	} else if spec.Tooltip != "" {
-		btn.Tooltip(spec.Tooltip)
-	}
-
-	lblAttrs := []s.Attr{s.FontSize(fontSize), s.FontWeight(weight), s.SingleLine(true)}
+	lblAttrs := []s.Attr{s.FontSize(m.fontSize), s.FontWeight(weight), s.SingleLine(true)}
 	if spec.MaxWidth > 0 {
 		lblAttrs = append(lblAttrs, s.Shrink(1), s.MinWidth(0))
 	}
-	renderLabel := func() {
-		if spec.LabelFunc != nil {
-			ui.Text(spec.LabelFunc).Style(lblAttrs...)
-			return
-		}
-		ui.Text(spec.Label).Style(lblAttrs...)
-	}
+	boxTone := mapButtonBoxTone(spec.Tone)
 
-	btn.Children(func() {
-		if spec.Icon != nil || spec.TrailingIcon != nil || len(spec.Keycaps) > 0 {
-			rowAttrs := []s.Attr{s.Align(s.Center), s.Gap(gap)}
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        spec.Key,
+		Label:      labelFn,
+		Tooltip:    spec.Tooltip,
+		Tone:       boxTone,
+		Radius:     radTok,
+		Height:     m.h,
+		MaxWidth:   spec.MaxWidth,
+		Padding:    s.Padding(0, padX),
+		Justify:    s.Center,
+		PressScale: theme.PressScaleDown,
+		Disabled:   spec.Disabled,
+		ExtraStyle: extra,
+		OnClick:    spec.OnClick,
+		Children: func(st primitive.InteractiveState) {
+			if spec.Icon == nil && spec.TrailingIcon == nil && len(spec.Keycaps) == 0 {
+				ui.Text(labelFn).Style(lblAttrs...)
+				return
+			}
+			rowAttrs := []s.Attr{s.Align(s.Center), s.Gap(m.gap)}
 			if spec.MaxWidth > 0 {
 				rowAttrs = append(rowAttrs, s.Shrink(1), s.MinWidth(0))
 			}
 			ui.Row().Style(rowAttrs...).Children(func() {
 				if spec.Icon != nil {
-					if spec.Disabled {
-						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.NoShrink(true))
-					} else {
-						iconKey := spec.Key
-						if iconKey == "" {
-							iconKey = spec.Label
-						}
-						AnimatedIconGroup(iconKey+"-ico", spec.Icon, iconSize, s.Color{})
+					iconKey := spec.Key
+					if iconKey == "" && spec.Label != nil {
+						iconKey = ui.Untrack(spec.Label)
 					}
+					AnimatedIconGroup(iconKey+"-ico", spec.Icon, m.iconSize, s.Color{})
 				}
-				renderLabel()
+				ui.Text(labelFn).Style(lblAttrs...)
 				if spec.TrailingIcon != nil {
-					trailSize := max(float32(11), iconSize-1)
+					trailSize := max(float32(11), m.iconSize-1)
 					ui.Icon(spec.TrailingIcon).Style(s.Width(trailSize), s.Height(trailSize), s.Opacity(0.84), s.NoShrink(true))
 				}
 				if len(spec.Keycaps) > 0 {
-					ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Margin(0, 0, 0, 2), s.NoShrink(true)).Children(func() {
-						for _, k := range spec.Keycaps {
-							ui.Box().Style(
-								s.Height(18), s.MinWidth(18), s.Padding(0, 4),
-								s.BorderWidth(1),
-								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-									return s.Of(s.Radius(cur.RSM), s.BorderColor(resolveButtonColors(cur, spec).fg.Alpha(0.30)))
-								}),
-								s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-							).Children(func() {
-								ui.Text(k).Style(s.FontSize(theme.FontLabel), s.Opacity(0.70), s.SingleLine(true))
-							})
-						}
-					})
+					renderButtonKeycaps(st.Palette, boxTone, spec.Keycaps)
 				}
 			})
-			return
-		}
-		renderLabel()
+		},
 	})
-	if spec.OnClick != nil && (!spec.Disabled || hasDynDisabled) {
-		btn.OnClick(func() {
-			if hasDynDisabled && ui.Untrack(isDisabled) {
-				return
-			}
-			spec.OnClick()
-		})
-	}
-	return btn
+}
+
+func renderButtonKeycaps(r ui.Reader[theme.Palette], tone primitive.BoxTone, keycaps []string) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(3), s.Margin(0, 0, 0, 2), s.NoShrink(true)).Children(func() {
+		for _, k := range keycaps {
+			ui.Box().Style(
+				s.Height(18), s.MinWidth(18), s.Padding(0, 4),
+				s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					col := primitive.ResolveBoxColors(cur, tone, false, false, false)
+					return s.Of(s.Radius(cur.RSM), s.BorderColor(col.Fg.Alpha(0.30)))
+				}),
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			).Children(func() {
+				ui.Text(k).Style(s.FontSize(theme.FontLabel), s.Opacity(0.70), s.SingleLine(true))
+			})
+		}
+	})
 }

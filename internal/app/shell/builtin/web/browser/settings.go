@@ -109,9 +109,12 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 					ui.Text(locFn(c, locales.Messages.BrowserSettingsSearchEngineDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 				})
 				form.Select(form.SelectSpec{
-					Key: "browser-set-engine-sel", Label: initM.BrowserSettingsSearchEngineTitle(),
-					ValueFunc: func() string { return searchEngineLabel(engineSig.Get()) },
-					Width:     156, Open: p.settingsUI.engineMenuOpenSig, Ref: &p.settingsUI.engineAnchor,
+					Key:   "browser-set-engine-sel",
+					Label: initM.BrowserSettingsSearchEngineTitle(),
+					Value: func() string { return searchEngineLabel(engineSig.Get()) },
+					Width: 156,
+					Open:  p.settingsUI.engineMenuOpenSig.Get,
+					Ref:   &p.settingsUI.engineAnchor,
 					OnClick: func() {
 						p.setEngineMenuOpen(!p.settingsUI.engineMenuOpen)
 						p.bumpSettings()
@@ -124,9 +127,12 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.CustomSearchURL = v })
 				}
 				form.TextField(form.TextFieldSpec{
-					BoxKey: "browser-set-custom-url-box", InputKey: "browser-set-custom-url-in", Value: p.settingsUI.customDraftSig,
-					LabelFunc: locales.BrowserSettingsSearchEngineTitle, PlaceholderFunc: locales.BrowserSettingsCustomSearchPlaceholder,
-					OnChange: saveCustom,
+					BoxKey:      "browser-set-custom-url-box",
+					InputKey:    "browser-set-custom-url-in",
+					Value:       p.settingsUI.customDraftSig,
+					Label:       locales.BrowserSettingsSearchEngineTitle,
+					Placeholder: locales.BrowserSettingsCustomSearchPlaceholder,
+					OnChange:    saveCustom,
 					OnTextKey: func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter {
 							saveCustom(p.settingsUI.customDraftSig.Peek())
@@ -147,21 +153,30 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 				ui.Row().Style(s.Width(150)).Children(func() {
 					form.TextField(form.TextFieldSpec{
-						BoxKey: "browser-bm-title-box", InputKey: "browser-bm-title-in", Value: p.settingsUI.newBookmarkTitleSig,
-						Label: initM.BrowserBookmarkTitlePlaceholder(), Placeholder: initM.BrowserBookmarkTitlePlaceholder(),
-						OnChange: func(v string) { p.settingsUI.newBookmarkTitle = v },
+						BoxKey:      "browser-bm-title-box",
+						InputKey:    "browser-bm-title-in",
+						Value:       p.settingsUI.newBookmarkTitleSig,
+						Label:       func() string { return initM.BrowserBookmarkTitlePlaceholder() },
+						Placeholder: func() string { return initM.BrowserBookmarkTitlePlaceholder() },
+						OnChange:    func(v string) { p.settingsUI.newBookmarkTitle = v },
 					})
 				})
 				ui.Row().Style(s.Grow(1), s.MinWidth(140)).Children(func() {
 					form.TextField(form.TextFieldSpec{
-						BoxKey: "browser-bm-url-box", InputKey: "browser-bm-url-in", Value: p.settingsUI.newBookmarkURLSig,
-						Label: initM.BrowserBookmarkUrlPlaceholder(), Placeholder: initM.BrowserBookmarkUrlPlaceholder(),
-						OnChange: func(v string) { p.settingsUI.newBookmarkURL = v },
+						BoxKey:      "browser-bm-url-box",
+						InputKey:    "browser-bm-url-in",
+						Value:       p.settingsUI.newBookmarkURLSig,
+						Label:       func() string { return initM.BrowserBookmarkUrlPlaceholder() },
+						Placeholder: func() string { return initM.BrowserBookmarkUrlPlaceholder() },
+						OnChange:    func(v string) { p.settingsUI.newBookmarkURL = v },
 					})
 				})
 				action.Button(action.ButtonSpec{
-					Key: "browser-bm-add-btn", LabelFunc: locFn(c, locales.Messages.BrowserBookmarkAdd),
-					Icon: icons.Plus, Tone: action.ToneOutline, Size: action.SizeSM,
+					Key:   "browser-bm-add-btn",
+					Label: locFn(c, locales.Messages.BrowserBookmarkAdd),
+					Icon:  icons.Plus,
+					Tone:  action.ToneOutline,
+					Size:  action.SizeSM,
 					OnClick: func() {
 						tDraft, uDraft := p.settingsUI.newBookmarkTitleSig.Peek(), p.settingsUI.newBookmarkURLSig.Peek()
 						if _, err := domain.ResolveTarget(uDraft, domain.PolicyOptions{}); err != nil {
@@ -201,8 +216,13 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 					ui.Text(b.Title).Style(s.FontSize(theme.FontSmall), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
 					ui.Text(b.URL).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 					action.IconButton(action.IconSpec{
-						Key: "browser-bm-del-" + b.ID, Icon: icons.Trash2, LabelFunc: locFn(c, locales.Messages.BrowserBookmarkRemove),
-						Size: theme.HeightXS, IconSize: 12, Tone: action.IconToneDangerHover, ShrinkZero: true,
+						Key:        "browser-bm-del-" + b.ID,
+						Icon:       icons.Trash2,
+						Label:      locFn(c, locales.Messages.BrowserBookmarkRemove),
+						Size:       theme.HeightXS,
+						IconSize:   12,
+						Tone:       action.IconToneDangerHover,
+						ShrinkZero: true,
 						OnClick: func() {
 							_, _ = p.settings.RemoveBookmark(b.ID)
 							p.bumpBookmark()
@@ -240,7 +260,11 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 					p.bumpSettings()
 				})
 			} else {
-				display.Badge(display.BadgeSpec{Key: "browser-chrome-unsupported", Text: "macOS", Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Key:  "browser-chrome-unsupported",
+					Text: func() string { return "macOS" },
+					Tone: display.BadgeNeutral,
+				})
 			}
 		})
 		if runtime.GOOS != "darwin" {
@@ -263,8 +287,10 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 						ui.Icon(icons.ShieldAlert).Style(s.Width(14), s.Height(14), s.TextColor(warn), s.NoShrink(true))
 						ui.Text(locFn(c, locales.Messages.BrowserSettingsChromeFdaNeeded)).Style(s.FontSize(theme.FontCaption), s.TextColor(warn), s.Grow(1), s.MinWidth(0))
 						action.Button(action.ButtonSpec{
-							Key: "browser-fda-guide-btn", LabelFunc: locFn(c, locales.Messages.BrowserSettingsChromeFdaGuide),
-							Tone: action.ToneOutline, Size: action.SizeXS,
+							Key:   "browser-fda-guide-btn",
+							Label: locFn(c, locales.Messages.BrowserSettingsChromeFdaGuide),
+							Tone:  action.ToneOutline,
+							Size:  action.SizeXS,
 							OnClick: func() {
 								p.runAsyncIfEnabled(func(runCtx context.Context) {
 									_, _ = permissionflow.Guide(runCtx, permissionflow.FullDiskAccess, permissionflow.GuideOptions{})
@@ -280,8 +306,11 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Text(fmt.Sprintf("Synced: %d", sk.count)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
 					action.Button(action.ButtonSpec{
-						Key: "browser-chrome-sync-now", LabelFunc: locFn(c, locales.Messages.BrowserSettingsChromeSyncNow),
-						Icon: icons.RefreshCw, Tone: action.ToneOutline, Size: action.SizeXS,
+						Key:     "browser-chrome-sync-now",
+						Label:   locFn(c, locales.Messages.BrowserSettingsChromeSyncNow),
+						Icon:    icons.RefreshCw,
+						Tone:    action.ToneOutline,
+						Size:    action.SizeXS,
 						OnClick: func() { p.runAsyncIfEnabled(func(runCtx context.Context) { _ = p.syncer.SyncOnce(runCtx) }) },
 					})
 				})
@@ -293,8 +322,11 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: "browser-clear-data-btn", LabelFunc: locFn(c, locales.Messages.BrowserSettingsClearDataBtn),
-				Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM,
+				Key:     "browser-clear-data-btn",
+				Label:   locFn(c, locales.Messages.BrowserSettingsClearDataBtn),
+				Icon:    icons.Trash2,
+				Tone:    action.ToneDangerOutline,
+				Size:    action.SizeSM,
 				OnClick: func() { p.setClearConfirmOpen(true) },
 			})
 		})
@@ -349,10 +381,14 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 	}, overlay.PopoverHostOptions{}, func() {
 		curEngine, curM := p.settings.Get().SearchEngine, locNow(c)
 		overlay.Popover(overlay.PopoverSpec{
-			Key: "browser-engine-popover", Anchor: p.settingsUI.engineAnchor,
-			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 180, HandleEscape: true,
-			Label:   curM.BrowserSettingsSearchEngineTitle(),
-			OnClose: p.closeEngineMenu,
+			Key:          "browser-engine-popover",
+			Anchor:       p.settingsUI.engineAnchor,
+			Placement:    overlay.PlacementBottom,
+			Align:        overlay.AlignEnd,
+			Width:        180,
+			HandleEscape: true,
+			Label:        func() string { return curM.BrowserSettingsSearchEngineTitle() },
+			OnClose:      p.closeEngineMenu,
 			Body: func(_ ui.Element) {
 				pickEngine := func(id string) {
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.SearchEngine = id })
@@ -362,13 +398,19 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 				for _, eng := range domain.BuiltinSearchEngines() {
 					id := eng.ID
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: "browser-eng-" + id, Title: eng.Name, Selected: curEngine == id, ReserveCheckSlot: true,
-						OnClick: func() { pickEngine(id) },
+						Key:              "browser-eng-" + id,
+						Title:            eng.Name,
+						Selected:         func() bool { return curEngine == id },
+						ReserveCheckSlot: true,
+						OnClick:          func() { pickEngine(id) },
 					})
 				}
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: "browser-eng-custom", Title: "Custom URL", Selected: curEngine == "custom", ReserveCheckSlot: true,
-					OnClick: func() { pickEngine("custom") },
+					Key:              "browser-eng-custom",
+					Title:            "Custom URL",
+					Selected:         func() bool { return curEngine == "custom" },
+					ReserveCheckSlot: true,
+					OnClick:          func() { pickEngine("custom") },
 				})
 			},
 		})
@@ -381,13 +423,18 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 	ui.Show(showClearConfirm, func() {
 		curM := locNow(c)
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-			BackdropKey: "browser-clear-backdrop", DialogKey: "browser-clear-dialog",
-			Title: curM.BrowserSettingsClearDataConfirmTitle(), Detail: curM.BrowserSettingsClearDataConfirmBody(),
-			Icon: icons.Trash2, IconColor: r.Peek().Danger,
-			CancelKey: "browser-clear-cancel", CancelLabel: curM.BrowserInspectCancel(),
-			ConfirmKey: "browser-clear-ok", ConfirmLabel: curM.BrowserSettingsClearDataConfirmOk(),
-			ConfirmTone: overlay.DialogToneDanger,
-			OnCancel:    func() { p.setClearConfirmOpen(false) },
+			BackdropKey:  "browser-clear-backdrop",
+			DialogKey:    "browser-clear-dialog",
+			Title:        curM.BrowserSettingsClearDataConfirmTitle(),
+			Detail:       curM.BrowserSettingsClearDataConfirmBody(),
+			Icon:         icons.Trash2,
+			IconColor:    r.Peek().Danger,
+			CancelKey:    "browser-clear-cancel",
+			CancelLabel:  func() string { return curM.BrowserInspectCancel() },
+			ConfirmKey:   "browser-clear-ok",
+			ConfirmLabel: curM.BrowserSettingsClearDataConfirmOk(),
+			ConfirmTone:  overlay.DialogToneDanger,
+			OnCancel:     func() { p.setClearConfirmOpen(false) },
 			OnConfirm: func() {
 				p.settingsUI.clearConfirmOpen = false
 				doneText := locNow(c).BrowserSettingsClearDataDone()

@@ -200,12 +200,12 @@ func TestMinimalist008And021LayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t
 		}
 	}
 
-	// 2. 验证停靠在底部输入框正上方的第 2 轮计划卡：默认收起 + 显示新 Goal + 与最底端操作栏 0px 压盖。
+	// 2. 验证停靠在底部输入框正上方的第 2 轮计划卡（#013 Q2 无折叠直呈步骤列表 + 显示新 Goal + 零压盖）。
 	if !h.tester.HasText("第二轮：极简排版收紧与性能压测") {
 		t.Fatalf("跨新回合后底部停靠计划卡必须显示第 2 轮全新 Goal，texts=%q", h.tester.Texts())
 	}
-	if h.tester.HasText("验证多回合子智能体胶囊与操作栏顺序") {
-		t.Fatalf("停靠在输入框正上方的执行态计划卡默认应处于收起态，texts=%q", h.tester.Texts())
+	if !h.tester.HasText("验证多回合子智能体胶囊与操作栏顺序") {
+		t.Fatalf("停靠在输入框正上方的执行态计划卡按 #013 Q2 应无折叠直呈步骤列表，texts=%q", h.tester.Texts())
 	}
 	planHeadRect, ok := h.tester.Find("第二轮：极简排版收紧与性能压测")
 	if !ok {
@@ -275,13 +275,9 @@ func TestMinimalist008And021LayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t
 	h.app.Signals.Notify()
 	h.settle()
 
-	// 5. 展开停靠区第 2 轮计划卡：验证 0 步误标「由 Agent 新增」，并切入流式运行态核验 0 压盖与 0 空白文案帧。
-	if err := h.tester.Click("计划 · 3 步 1/3 · 1 项待处理"); err != nil {
-		t.Fatalf("展开底部停靠计划卡失败: %v", err)
-	}
-	h.settle()
+	// 5. 第 2 轮无折叠停靠计划卡：验证 0 步误标「由 Agent 新增」，并切入流式运行态核验 0 压盖与 0 空白文案帧。
 	if !h.tester.HasText("验证多回合子智能体胶囊与操作栏顺序") {
-		t.Fatalf("展开第 2 轮计划卡后应显示新步骤，texts=%q", h.tester.Texts())
+		t.Fatalf("第 2 轮计划卡应直呈新步骤，texts=%q", h.tester.Texts())
 	}
 	if h.tester.HasText("由 Agent 新增") {
 		t.Fatalf("跨新用户回合创建的第 2 轮新计划绝不得将步骤误标「由 Agent 新增」，texts=%q", h.tester.Texts())

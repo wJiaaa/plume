@@ -58,8 +58,8 @@ func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []Hoo
 			action.IconButton(action.IconSpec{
 				Key:      "hooks-group-add-" + string(ev),
 				Icon:     ic.Add,
-				Label:    lbl.AddForEvent(ev),
-				Tooltip:  lbl.AddForEvent(ev),
+				Label:    func() string { return lbl.AddForEvent(ev) },
+				Tooltip:  func() string { return lbl.AddForEvent(ev) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -122,14 +122,20 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 		ui.Column().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 				ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				display.Badge(display.BadgeSpec{Text: matcherText, Tone: display.BadgeNeutral})
-				display.Badge(display.BadgeSpec{Text: modeText, Tone: display.BadgeInfo})
-				display.Badge(display.BadgeSpec{Text: lbl.TimeoutSeconds(timeoutSec), Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: func() string { return matcherText }, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: func() string { return modeText }, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return lbl.TimeoutSeconds(timeoutSec) },
+					Tone: display.BadgeNeutral,
+				})
 				if entry.Definition.IsAsync() {
-					display.Badge(display.BadgeSpec{Text: lbl.AsyncBadge, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: func() string { return lbl.AsyncBadge }, Tone: display.BadgeInfo})
 				}
 				if !entry.Definition.IsEnabled() {
-					display.Badge(display.BadgeSpec{Text: lbl.DisabledBadge, Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return lbl.DisabledBadge },
+						Tone: display.BadgeNeutral,
+					})
 				}
 				if entry.Scope == corehooks.ScopeProject {
 					buildTrustBadge(entry.Trust, lbl)
@@ -143,8 +149,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 				if entry.Trust != corehooks.TrustApproved {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-approve",
-						Label:   lbl.ApproveAction,
-						Tooltip: lbl.ApproveNamed(name),
+						Label:   func() string { return lbl.ApproveAction },
+						Tooltip: func() string { return lbl.ApproveNamed(name) },
 						Icon:    ic.Approve,
 						Tone:    action.ToneOutline,
 						Size:    action.SizeSM,
@@ -156,8 +162,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 				if entry.Trust != corehooks.TrustRejected {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reject",
-						Label:   lbl.RejectAction,
-						Tooltip: lbl.RejectNamed(name),
+						Label:   func() string { return lbl.RejectAction },
+						Tooltip: func() string { return lbl.RejectNamed(name) },
 						Icon:    ic.Reject,
 						Tone:    action.ToneDangerOutline,
 						Size:    action.SizeSM,
@@ -170,8 +176,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-edit",
 				Icon:     ic.Edit,
-				Label:    lbl.EditNamed(name),
-				Tooltip:  lbl.EditNamed(name),
+				Label:    func() string { return lbl.EditNamed(name) },
+				Tooltip:  func() string { return lbl.EditNamed(name) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -182,8 +188,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-del",
 				Icon:     ic.Delete,
-				Label:    lbl.DeleteNamed(name),
-				Tooltip:  lbl.DeleteNamed(name),
+				Label:    func() string { return lbl.DeleteNamed(name) },
+				Tooltip:  func() string { return lbl.DeleteNamed(name) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneDangerHover,
@@ -204,10 +210,22 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 func buildTrustBadge(trust corehooks.TrustStatus, lbl Labels) {
 	switch trust {
 	case corehooks.TrustApproved:
-		display.Badge(display.BadgeSpec{Text: lbl.TrustApproved, Tone: display.BadgeSuccess, Dot: true})
+		display.Badge(display.BadgeSpec{
+			Text: func() string { return lbl.TrustApproved },
+			Tone: display.BadgeSuccess,
+			Dot:  true,
+		})
 	case corehooks.TrustRejected:
-		display.Badge(display.BadgeSpec{Text: lbl.TrustRejected, Tone: display.BadgeDanger, Dot: true})
+		display.Badge(display.BadgeSpec{
+			Text: func() string { return lbl.TrustRejected },
+			Tone: display.BadgeDanger,
+			Dot:  true,
+		})
 	default:
-		display.Badge(display.BadgeSpec{Text: lbl.TrustPending, Tone: display.BadgeWarning, Dot: true})
+		display.Badge(display.BadgeSpec{
+			Text: func() string { return lbl.TrustPending },
+			Tone: display.BadgeWarning,
+			Dot:  true,
+		})
 	}
 }

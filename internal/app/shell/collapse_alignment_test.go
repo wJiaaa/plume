@@ -51,57 +51,66 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	const todoHeadLabel = "计划 · 2 步 1/2"
-	// #018：非 Draft 态待办/计划卡默认收起，仅展示紧凑摘要顶栏，不直接铺开步骤列表。
-	if h.tester.HasText("完成设计文档") {
-		t.Fatalf("非 Draft 态待办卡默认应处于收起态，画面=%q", h.tester.Texts())
+	// #013 Q2：计划卡已移除顶栏折叠开关，执行态直接清爽直呈全部步骤列表，默认绝不自动弹右侧栏。
+	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("实现核心逻辑") || !h.tester.HasText("1/2") {
+		t.Fatalf("非 Draft 态待办卡应无折叠直呈步骤列表与进度，画面=%q", h.tester.Texts())
 	}
-	if _, ok := h.tester.AccessByRole(ui.RoleButton, todoHeadLabel); !ok {
-		t.Fatalf("收起态应展示紧凑顶栏按钮 %q，画面=%q", todoHeadLabel, h.tester.Texts())
-	}
-	// 点击展开后显示全部列表条目，且 #010-C 执行态不渲染底部状态栏。
-	if err := h.tester.Click(todoHeadLabel); err != nil {
-		t.Fatalf("点击待办卡标题展开失败: %v", err)
-	}
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
-	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("实现核心逻辑") {
-		t.Fatalf("展开待办卡后应显示列表条目，画面=%q", h.tester.Texts())
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2"); ok {
+		t.Fatalf("按 #013 Q2 不应再渲染顶栏折叠按钮，画面=%q", h.tester.Texts())
 	}
 	if h.tester.HasText("停在第 2 步") {
 		t.Fatalf("执行态计划卡不应再渲染已取消的底部状态栏，画面=%q", h.tester.Texts())
 	}
-
-	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载。
-	if err := h.tester.Click(todoHeadLabel); err != nil {
-		t.Fatalf("点击待办卡标题收起失败: %v", err)
+	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
+		t.Fatal("初始挂载执行态待办卡绝不应自动打开右侧计划栏")
 	}
+
+	// 正常动效下全部完成：55ms 途中平滑退场中，320ms 后彻底消失。
+	doneDet, _ := json.Marshal(workflow.TodoDetails{
+		Todos: []workflow.TodoItem{
+			{ID: "1", Content: "完成设计文档", Status: workflow.TodoCompleted},
+			{ID: "2", Content: "实现核心逻辑", Status: workflow.TodoCompleted},
+		},
+	})
+	h.app.Views[sess.ID].Messages[1].ToolCalls[0].Details = doneDet
+	h.notifyAll()
+	h.tester.Frame()
 	h.tester.Advance(55 * time.Millisecond)
 	h.tester.Frame()
 	if !h.tester.HasText("完成设计文档") {
-		t.Fatal("待办卡收起 55ms 途中列表内容不应瞬间卸载")
+		t.Fatal("计划全部完成 55ms 途中应处于平滑退场动画中")
 	}
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Frame()
 	if h.tester.HasText("完成设计文档") {
-		t.Fatal("待办卡收起 355ms 后列表内容应彻底卸载")
+		t.Fatal("计划全部完成 355ms 后应彻底退场卸载")
 	}
 
-	// ReduceMotion=on 时单帧展开与收起。
+	// ReduceMotion=on 时：重开待办单帧直呈、用户主动点击顶栏「详情」打开右侧计划面板、再完结单帧消失。
 	h.app.Prefs.ReduceMotion = "on"
+	h.app.Views[sess.ID].Messages[1].ToolCalls[0].Details = todoDet
 	h.notifyAll()
 	h.tester.Frame()
-	if err := h.tester.Click(todoHeadLabel); err != nil {
-		t.Fatalf("ReduceMotion=on 展开待办卡失败: %v", err)
-	}
 	if !h.tester.HasText("完成设计文档") {
-		t.Fatal("ReduceMotion=on 时展开待办卡应单帧到位")
+		t.Fatal("ReduceMotion=on 时待办卡应单帧直呈")
 	}
-	if err := h.tester.Click(todoHeadLabel); err != nil {
-		t.Fatalf("ReduceMotion=on 收起待办卡失败: %v", err)
-	}
+	h.app.Views[sess.ID].Messages[1].ToolCalls[0].Details = doneDet
+	h.notifyAll()
+	h.tester.Frame()
 	if h.tester.HasText("完成设计文档") {
-		t.Fatal("ReduceMotion=on 时收起待办卡应单帧卸载")
+		t.Fatal("ReduceMotion=on 时全部完成应单帧退场卸载")
+	}
+
+	// 重新展示未完成待办，验证主动点击顶栏「详情」精准打开右侧 panel/plan。
+	h.app.Views[sess.ID].Messages[1].ToolCalls[0].Details = todoDet
+	h.notifyAll()
+	h.tester.Frame()
+	if err := h.tester.Click("详情"); err != nil {
+		t.Fatalf("点击待办卡顶栏详情入口失败: %v", err)
+	}
+	h.settle()
+	if !h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) == nil {
+		t.Fatal("主动点击待办卡顶栏详情应打开右侧计划面板")
 	}
 }
 

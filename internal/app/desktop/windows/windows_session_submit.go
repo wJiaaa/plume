@@ -172,7 +172,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			return
 		}
 		pendingChanged := draft.PendingDraftSet && (!initialPendingSet || draft.PendingDraft != initialPending)
-		if draft.Input != initialInput || pendingChanged || !slices.Equal(draft.Attachments, atts) || !draftQuotesEqual(draft.Quotes, qs) {
+		if draft.Input != initialInput || pendingChanged || !slices.Equal(draft.Attachments, atts) || !state.DraftQuotesEqual(draft.Quotes, qs) {
 			return
 		}
 		v := a.Views[sw.SessionID]

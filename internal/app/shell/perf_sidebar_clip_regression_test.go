@@ -10,7 +10,6 @@ import (
 	"go/token"
 	"math"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -137,8 +136,8 @@ func TestNoLargeContainerTransformClipDegradation(t *testing.T) {
 		return true
 	})
 
-	// 2. buildLightboxStage 中 lightbox-stage 不得同时挂 Overflow(Clip) 与 Scale
-	fnLightbox := parseFunc("internal/app/desktop/overlays/overlays_lightbox.go", "buildLightboxStage")
+	// 2. buildLightboxStage 中 lightbox-stage 不得同时挂 Overflow(Clip) 与 Scale（现位于 L2 lightbox 分子包）。
+	fnLightbox := parseFunc("internal/ui/molecules/overlay/lightbox/lightbox_view.go", "buildLightboxStage")
 	ast.Inspect(fnLightbox.Body, func(n ast.Node) bool {
 		assign, ok := n.(*ast.AssignStmt)
 		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
@@ -151,7 +150,7 @@ func TestNoLargeContainerTransformClipDegradation(t *testing.T) {
 		ast.Inspect(assign.Rhs[0], func(sub ast.Node) bool {
 			if sel, ok := sub.(*ast.SelectorExpr); ok && sel.Sel.Name == "Overflow" {
 				pos := fset.Position(sel.Sel.Pos())
-				t.Errorf("overlays_lightbox.go:%d lightbox-stage 带 Scale 变换，严禁叠挂 Overflow(Clip)（会导致全屏 8 核 CPU ClipMask）", pos.Line)
+				t.Errorf("lightbox_view.go:%d lightbox-stage 带 Scale 变换，严禁叠挂 Overflow(Clip)（会导致全屏 8 核 CPU ClipMask）", pos.Line)
 			}
 			return true
 		})
@@ -249,19 +248,5 @@ func TestTranscriptFloatingDockGPUEdgeFadeAndZeroBottomLeak(t *testing.T) {
 
 func assertCleanTesterSignals(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	if u := tt.Untracked(); len(u) > 0 {
-		t.Fatalf("检测到 Untracked 信号读：%v", u)
-	}
-	ownPrefixes := []string{"internal/ui/atoms/layout/", "internal/app/sidebar/rail/", "internal/app/chat/transcript/", "internal/app/panel/frame/"}
-	checkScoped := func(kind string, entries []string) {
-		for _, loc := range entries {
-			for _, pfx := range ownPrefixes {
-				if strings.Contains(loc, pfx) {
-					t.Fatalf("在本次改动范围内检测到 %s：%s", kind, loc)
-				}
-			}
-		}
-	}
-	checkScoped("OwnedWrites", tt.OwnedWrites())
-	checkScoped("StaticEffects", tt.StaticEffects())
+	assertTesterDiagnosticsClean(t, tt)
 }

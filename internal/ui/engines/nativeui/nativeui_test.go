@@ -72,8 +72,8 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		diag, err := Render(src, st, RenderOptions{
-			Key:             "test-all-22",
-			InteractiveFunc: interactive.Get,
+			Key:         "test-all-22",
+			Interactive: interactive.Get,
 			OnStateChange: func(raw json.RawMessage) {
 				persisted = append(persisted, raw)
 			},
@@ -371,7 +371,7 @@ func TestEachButtonPreservesScopeDataAndUniqueIDs(t *testing.T) {
 	tt := ui.NewTester(func() {
 		if _, err := Render(src, st, RenderOptions{
 			Key:         "each-btn",
-			Interactive: true,
+			Interactive: func() bool { return true },
 			OnSend: func(disp, _ string) bool {
 				sent = append(sent, disp)
 				return true
@@ -429,8 +429,7 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 	persistCalls := 0
 	tt := ui.NewTester(func() {
 		if _, err := Render(src, st, RenderOptions{
-			Key:         "ro-tabs",
-			Interactive: false,
+			Key: "ro-tabs",
 			OnStateChange: func(json.RawMessage) {
 				persistCalls++
 			},
@@ -456,7 +455,7 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 		if _, err := Render(selectSrc, shared, RenderOptions{
 			Key:         "blk-1",
 			PaneKey:     "pane-main",
-			Interactive: true,
+			Interactive: func() bool { return true },
 		}); err != nil {
 			t.Fatalf("pane-main render failed: %v", err)
 		}
@@ -465,7 +464,7 @@ func TestChartNaNInfNonInteractiveTabsAndPaneIsolation(t *testing.T) {
 		if _, err := Render(selectSrc, shared, RenderOptions{
 			Key:         "blk-1",
 			PaneKey:     "pane-split",
-			Interactive: true,
+			Interactive: func() bool { return true },
 		}); err != nil {
 			t.Fatalf("pane-split render failed: %v", err)
 		}

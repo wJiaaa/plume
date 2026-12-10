@@ -173,8 +173,14 @@ func BuildPeerLetterRow(_ locales.Messages, spec PeerLetterSpec) {
 			if spec.OnOpenSource != nil && strings.TrimSpace(spec.FromSessionID) != "" {
 				targetID, curP := strings.TrimSpace(spec.FromSessionID), pal.Peek()
 				kit.IconButton(kit.IconButtonSpec{
-					Key: rowKey + "-jump", Icon: icons.ArrowUpRight, LabelFunc: openTipFn, TooltipFunc: openTipFn,
-					Size: 22, IconSize: 12.5, Radius: curP.RSM, OnClick: func() { spec.OnOpenSource(targetID) },
+					Key:      rowKey + "-jump",
+					Icon:     icons.ArrowUpRight,
+					Label:    openTipFn,
+					Tooltip:  openTipFn,
+					Size:     22,
+					IconSize: 12.5,
+					Radius:   curP.RSM,
+					OnClick:  func() { spec.OnOpenSource(targetID) },
 				})
 			}
 		})

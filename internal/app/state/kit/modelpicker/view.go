@@ -31,22 +31,22 @@ type popoverMode struct {
 
 func buildPopoverOpen(st *State, spec Spec) {
 	readOptions := func() []Option {
-		if spec.OptionsFunc != nil {
-			return spec.OptionsFunc()
+		if spec.Options != nil {
+			return spec.Options()
 		}
-		return spec.Options
+		return nil
 	}
 	readSelected := func() string {
-		if spec.SelectedFunc != nil {
-			return strings.TrimSpace(spec.SelectedFunc())
+		if spec.SelectedID != nil {
+			return strings.TrimSpace(spec.SelectedID())
 		}
-		return strings.TrimSpace(spec.SelectedID)
+		return ""
 	}
 	readFollowHint := func() string {
-		if spec.FollowDefaultHintFunc != nil {
-			return strings.TrimSpace(spec.FollowDefaultHintFunc())
+		if spec.FollowDefaultHint != nil {
+			return strings.TrimSpace(spec.FollowDefaultHint())
 		}
-		return strings.TrimSpace(spec.FollowDefaultHint)
+		return ""
 	}
 
 	selectedMemo := ui.NewMemo(readSelected)
@@ -66,11 +66,8 @@ func buildPopoverOpen(st *State, spec Spec) {
 		}
 	})
 
-	if spec.OptionsFunc == nil {
-		cat := ui.Untrack(catalogMemo.Get)
-		searchable := len(cat.options) >= pickerSearchFrom
-		railed := searchable && len(cat.houses) >= 2
-		buildPopoverCard(st, spec, popoverMode{searchable: searchable, railed: railed}, selectedMemo, catalogMemo, pointerGate, readFollowHint)
+	if spec.Options == nil {
+		buildPopoverCard(st, spec, popoverMode{}, selectedMemo, catalogMemo, pointerGate, readFollowHint)
 		return
 	}
 
@@ -96,16 +93,16 @@ func buildPopoverCard(
 	r := theme.Reader()
 	scroll := st.EnsureScroll()
 	readFollowLabel := func() string {
-		if spec.FollowDefaultLabelFunc != nil {
-			return strings.TrimSpace(spec.FollowDefaultLabelFunc())
+		if spec.FollowDefaultLabel != nil {
+			return strings.TrimSpace(spec.FollowDefaultLabel())
 		}
-		return strings.TrimSpace(spec.FollowDefaultLabel)
+		return ""
 	}
 	readSpecLabel := func() string {
-		if spec.LabelFunc != nil {
-			return spec.LabelFunc()
+		if spec.Label != nil {
+			return spec.Label()
 		}
-		return spec.Label
+		return ""
 	}
 
 	effectivePickMemo := ui.NewMemo(func() string {
@@ -268,7 +265,7 @@ func buildPopoverCard(
 		Width:        menuW,
 		Surface:      kit.PopoverSurfaceMenu,
 		Role:         ui.RoleMenu,
-		Label:        ui.Untrack(readSpecLabel),
+		Label:        readSpecLabel,
 		ScrollState:  scroll,
 		HandleEscape: true,
 		OnClose:      closeMenu,

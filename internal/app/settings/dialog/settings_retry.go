@@ -262,7 +262,7 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 					sel := form.Select(form.SelectSpec{
 						Key:   keyPrefix + "-strategy",
 						Label: m.SettingsRetrySpacing(),
-						ValueFunc: func() string {
+						Value: func() string {
 							if linearSig.Get() {
 								return m.SettingsRetryGrowing()
 							}

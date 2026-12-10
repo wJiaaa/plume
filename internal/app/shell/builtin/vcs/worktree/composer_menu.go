@@ -55,9 +55,14 @@ func (p *Plugin) buildWorktreeMenuPopover(r ui.Reader[theme.Palette], c *ui.Cont
 		loc  string
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "wt-menu-" + slotKey, Anchor: anchor, Placement: overlay.PlacementTop, Align: overlay.AlignStart,
-		Width: overlay.PopoverWidthWide, MaxHeight: overlay.PopoverMaxHeight,
-		Label: wtLocNow(c).WtMenuTitle(), OnClose: closeMenu,
+		Key:       "wt-menu-" + slotKey,
+		Anchor:    anchor,
+		Placement: overlay.PlacementTop,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthWide,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Label:     func() string { return wtLocNow(c).WtMenuTitle() },
+		OnClose:   closeMenu,
 		Body: func(ui.Element) {
 			ui.DynamicOn(func() menuBodyKey {
 				return menuBodyKey{cRev: p.watchComposer(), mRev: p.watchComposerMenu(), loc: c.Locale()}

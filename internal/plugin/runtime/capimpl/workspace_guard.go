@@ -84,14 +84,14 @@ func (r *Router) validateWriteTarget(scope workspace.Scope, rawPath string) (wri
 		return writeTargetInfo{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "symlink escapes workspace boundary")
 	}
 	lexical := lexicalTargetPath(scope.CWD, rawPath)
-	if err := rejectSymlinkNode(lexical); err != nil {
+	if err := capgate.RejectSymlinkNode(lexical); err != nil {
 		return writeTargetInfo{}, err
 	}
 	abs := workspace.ExpandAndAbs(scope.CWD, rawPath)
 	if abs == "" {
 		return writeTargetInfo{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid workspace path")
 	}
-	if err := rejectSymlinkNode(abs); err != nil {
+	if err := capgate.RejectSymlinkNode(abs); err != nil {
 		return writeTargetInfo{}, err
 	}
 	effectiveDataDir := firstNonEmpty(scope.DataDir, r.dataDir)
@@ -353,7 +353,7 @@ func rejectSymlinkSegmentsWithinRoots(roots []string, lexical string) error {
 					continue
 				}
 				cur = filepath.Join(cur, seg)
-				if err := rejectSymlinkNode(cur); err != nil {
+				if err := capgate.RejectSymlinkNode(cur); err != nil {
 					return err
 				}
 			}

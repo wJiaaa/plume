@@ -198,52 +198,61 @@ func StatusIsland(opts Options) ui.Element {
 				panel.Key(key+"-pop-layer").Style(
 					s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
 				)
-				popCard := labels.setLabel(
-					ui.Column().Key(key+"-popover").Role(ui.RoleMenu),
-					func(l Labels) string { return l.HeaderTitle },
-				).Style(
+				// 外层非裁切变换框承载零位移透明度与锚定底边极微缩放，内层 popCard 独立圆角裁切（零 CPU ClipMask）。
+				motionWrap := ui.Column().Key(key+"-pop-motion").Style(
 					s.MinWidth(func() s.Length {
 						return s.Px(min(islandPopoverMinWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
 					}),
 					s.MaxWidth(func() s.Length {
 						return s.Px(min(islandPopoverMaxWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
 					}),
-					s.Radius(func() float32 { return pal.Get().RCard }),
-					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
-					s.BorderWidth(1),
-					s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
-					s.Overflow(s.Clip), s.Shrink(1), s.MinHeight(0),
-					s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+					s.Overflow(s.Visible), s.Shrink(1), s.MinHeight(0),
 					ui.LiveOpacity(popAnim),
 					ui.LivePose(func() s.Transform {
 						k := popAnim.Get()
 						if k >= 0.999 {
 							return s.Transform{}
 						}
-						return s.Transform{Y: 5 * (1 - k)}
+						sc := float32(0.97) + 0.03*k
+						return s.Transform{ScaleX: sc, ScaleY: sc, OriginX: s.Frac(0.5), OriginY: s.Frac(1)}
 					}),
 				).IgnoreInput(func() bool { return !openSig.Get() })
 
-				popCard.OnPressOutside(closeOnce)
-				popCard.OverlayShortcut(0, ui.KeyEscape, closeOnce)
+				motionWrap.Children(func() {
+					popCard := labels.setLabel(
+						ui.Column().Key(key+"-popover").Role(ui.RoleMenu),
+						func(l Labels) string { return l.HeaderTitle },
+					).Style(
+						s.Width(s.Fill),
+						s.Radius(func() float32 { return pal.Get().RCard }),
+						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
+						s.BorderWidth(1),
+						s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+						s.Overflow(s.Clip), s.Shrink(1), s.MinHeight(0),
+						s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+					)
 
-				popCard.Children(func() {
-					renderBody := func() {
-						buildMinimalPopoverBody(
-							key+"-body", pal, snapMemo, scrollSt, opts.Paused, labels,
-							func(id string) {
-								if opts.Callbacks.OnSelectAgent != nil {
-									opts.Callbacks.OnSelectAgent(id)
-								}
-								setOpen(false)
-							},
-						)
-					}
-					if hasScoped {
-						theme.With(scopedPal, renderBody)
-						return
-					}
-					renderBody()
+					popCard.OnPressOutside(closeOnce)
+					popCard.OverlayShortcut(0, ui.KeyEscape, closeOnce)
+
+					popCard.Children(func() {
+						renderBody := func() {
+							buildMinimalPopoverBody(
+								key+"-body", pal, snapMemo, scrollSt, readReduced, opts.Paused, labels,
+								func(id string) {
+									if opts.Callbacks.OnSelectAgent != nil {
+										opts.Callbacks.OnSelectAgent(id)
+									}
+									setOpen(false)
+								},
+							)
+						}
+						if hasScoped {
+							theme.With(scopedPal, renderBody)
+							return
+						}
+						renderBody()
+					})
 				})
 			})
 		})

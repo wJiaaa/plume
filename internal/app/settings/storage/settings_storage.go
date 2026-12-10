@@ -310,7 +310,7 @@ func (a *view) buildStoragePage(m locales.Messages) {
 				End:        endSig,
 				StartLabel: m.SettingsStorageDateStart(),
 				EndLabel:   m.SettingsStorageDateEnd(),
-				ErrorFunc: func() string {
+				ErrorText: func() string {
 					_ = a.Signals.Watch(kit.DomainSettings)
 					return a.Settings.StorageDateErr
 				},

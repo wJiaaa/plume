@@ -55,42 +55,49 @@ type ToolbarLabels struct {
 
 // ToolbarConfig 配置浮动标注工具条的可选动作、气泡方向与拖拽回调。
 type ToolbarConfig struct {
-	Labels              ToolbarLabels
-	BubbleSide          BubbleSide
-	BubbleSideFunc      func() BubbleSide // 可选动态气泡方向（优先于 BubbleSide）
-	HideBubble          bool
-	ViewportW           float32        // 视口宽度，用于属性气泡左右防溢出钳制（0 表示不钳制）
-	ViewportWFunc       func() float32 // 可选动态视口宽度（优先于 ViewportW）
-	BarLeft             float32        // 主条在视口中的 X 坐标（配合 ViewportW 钳制气泡）
-	BarLeftFunc         func() float32 // 可选动态主条 X 坐标（优先于 BarLeft）
-	OnPin               func()
-	OnDownload          func()
-	OnCancel            func()
-	OnConfirm           func()
-	ConfirmDisabled     bool
-	ConfirmDisabledFunc func() bool // 可选动态确认禁用态（优先于 ConfirmDisabled）
-	ConfirmDownload     bool        // 为 true 时确认按钮显示下载图标而非对勾（看图器另存场景）
-	OnBarDrag           func(dx, dy float32, held, canceled bool)
-	Grabbing            bool
-	GrabbingFunc        func() bool // 可选动态拖拽手势态（优先于 Grabbing）
-	OnSelectMutated     func()      // 撤销/重做/删除/清空/切工具后回调，供外部同步文本编辑态
-}
-
-func resolveOr[T any](fn func() T, fallback T) T {
-	if fn != nil {
-		return fn()
-	}
-	return fallback
+	Labels          ToolbarLabels
+	BubbleSide      func() BubbleSide // 可选气泡方向读取器（nil 默认 BubbleAbove）
+	HideBubble      bool
+	ViewportW       func() float32 // 可选视口宽度读取器，用于属性气泡左右防溢出钳制（nil 或 <=0 不钳制）
+	BarLeft         func() float32 // 可选主条在视口中的 X 坐标读取器（配合 ViewportW 钳制气泡）
+	OnPin           func()
+	OnDownload      func()
+	OnCancel        func()
+	OnConfirm       func()
+	ConfirmDisabled func() bool // 可选确认禁用态读取器（nil 默认 false）
+	ConfirmDownload bool        // 为 true 时确认按钮显示下载图标而非对勾（看图器另存场景）
+	OnBarDrag       func(dx, dy float32, held, canceled bool)
+	Grabbing        func() bool // 可选拖拽手势态读取器（nil 默认 false）
+	OnSelectMutated func()      // 撤销/重做/删除/清空/切工具后回调，供外部同步文本编辑态
 }
 
 func (cfg ToolbarConfig) bubbleSide() BubbleSide {
-	return resolveOr(cfg.BubbleSideFunc, cfg.BubbleSide)
+	if cfg.BubbleSide != nil {
+		return cfg.BubbleSide()
+	}
+	return BubbleAbove
 }
-func (cfg ToolbarConfig) viewportW() float32 { return resolveOr(cfg.ViewportWFunc, cfg.ViewportW) }
-func (cfg ToolbarConfig) barLeft() float32   { return resolveOr(cfg.BarLeftFunc, cfg.BarLeft) }
-func (cfg ToolbarConfig) grabbing() bool     { return resolveOr(cfg.GrabbingFunc, cfg.Grabbing) }
+
+func (cfg ToolbarConfig) viewportW() float32 {
+	if cfg.ViewportW != nil {
+		return cfg.ViewportW()
+	}
+	return 0
+}
+
+func (cfg ToolbarConfig) barLeft() float32 {
+	if cfg.BarLeft != nil {
+		return cfg.BarLeft()
+	}
+	return 0
+}
+
+func (cfg ToolbarConfig) grabbing() bool {
+	return cfg.Grabbing != nil && cfg.Grabbing()
+}
+
 func (cfg ToolbarConfig) confirmDisabled() bool {
-	return resolveOr(cfg.ConfirmDisabledFunc, cfg.ConfirmDisabled)
+	return cfg.ConfirmDisabled != nil && cfg.ConfirmDisabled()
 }
 
 const (
@@ -149,14 +156,6 @@ func EstimateToolbarWidth(hasSelected, hasPin, hasDownload, hasCancel, hasConfir
 	}
 	items := btnCount + dividers
 	return toolbarPadX*2 + float32(btnCount)*toolbarBtnSize + float32(dividers)*toolbarDividerW + float32(max(0, items-1))*toolbarGap
-}
-
-// BuildToolbar 渲染默认配置的深色玻璃浮动标注工具条（兼容已有无头测试与简短调用）。
-func BuildToolbar(key string, doc *Document, labels ToolbarLabels) {
-	BuildFloatingToolbar(key, doc, ToolbarConfig{
-		Labels:     labels,
-		BubbleSide: BubbleAbove,
-	})
 }
 
 // BuildFloatingToolbar 渲染完整的旧版对齐浮动标注工具条及其指向性属性气泡。

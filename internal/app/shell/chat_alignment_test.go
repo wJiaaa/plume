@@ -547,13 +547,17 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	if slices.Contains(h.tester.Texts(), "shot-1.png") {
 		t.Fatalf("全屏看图器放大时不应显示图片名称，画面上是 %q", h.tester.Texts())
 	}
-	// 点击屏幕中央图片区不应误关看图器。
+	// #013 Q5：1× 正常预览态单击图片本体直接原位回飞关闭。
 	h.tester.ClickAt(ui.Point{X: 620, Y: 380})
 	h.settle()
-	if h.app.Overlays.Lightbox == nil {
-		t.Fatal("点击图片本体不应关闭看图器")
+	if h.app.Overlays.Lightbox != nil {
+		t.Fatal("1× 正常预览态单击图片本体应直接关闭看图器")
 	}
-	// 点下一张切到 2 / 2。
+	// 重新打开并点下一张切到 2 / 2，随后 Esc 关闭看图器。
+	if err := h.tester.Click("预览图片：shot-1.png"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
 	if err := h.tester.Click("下一张"); err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +568,14 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	if slices.Contains(h.tester.Texts(), "shot-2.png") {
 		t.Fatalf("切换图片后全屏看图器仍不应显示图片名称，画面上是 %q", h.tester.Texts())
 	}
-	// Esc 关闭看图器。
+	// 放大态下点击图片本体不误关，按 Esc 关闭看图器。
+	h.tester.Key(0, ui.KeyEqual)
+	h.settle()
+	h.tester.ClickAt(ui.Point{X: 620, Y: 380})
+	h.settle()
+	if h.app.Overlays.Lightbox == nil {
+		t.Fatal("放大态单击图片本体不应误关看图器")
+	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if h.app.Overlays.Lightbox != nil {
@@ -581,7 +592,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 		h.app.Prefs.Theme = themeMode
 		h.app.Prefs.ShowThinking = true
 		if themeMode == "dark" {
-			h.tester = ui.NewTesterWith(h.app.view, 1240, 760, ui.TesterOptions{Dark: true})
+			h.replaceTester(func() *ui.Tester { return ui.NewTesterWith(h.app.view, 1240, 760, ui.TesterOptions{Dark: true}) })
 		}
 		h.app.setGateway(testGateway)
 		chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
@@ -2850,10 +2861,12 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 			return v != nil && !v.Loading && len(v.Messages) == len(msgs)
 		})
 		v := h.app.CurrentView()
-		h.tester = ui.NewTesterWith(func() {
-			h.ctx = ui.Current()
-			h.app.view()
-		}, 1000, 560, ui.TesterOptions{Dark: true})
+		h.replaceTester(func() *ui.Tester {
+			return ui.NewTesterWith(func() {
+				h.ctx = ui.Current()
+				h.app.view()
+			}, 1000, 560, ui.TesterOptions{Dark: true})
+		})
 		v.ListEl.ScrollToEnd()
 		h.settle()
 		h.tester.Advance(500 * time.Millisecond)

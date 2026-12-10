@@ -31,7 +31,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			Align:     kit.PopoverAlignEnd,
 			Width:     kit.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
-			Label:     m.CommonMore(),
+			Label:     func() string { return m.CommonMore() },
 			OnClose:   closeTransfer,
 			Body: func(_ ui.Element) {
 				chatGPTTitle := m.ProviderChatGPTConnect()
@@ -127,14 +127,14 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			Align:     kit.PopoverAlignEnd,
 			Width:     kit.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
-			Label:     mod.ModelID,
+			Label:     func() string { return mod.ModelID },
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
 				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      "pm-menu-default",
 					Icon:     icons.Check,
 					Title:    m.ProviderModelsMakeDefault(),
-					Selected: isDefault,
+					Selected: func() bool { return isDefault },
 					Disabled: isDefault || !prov.Enabled,
 					OnClick: func() {
 						closeMenu()
@@ -153,7 +153,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 					Key:              "pm-menu-star",
 					Icon:             starIc,
 					Title:            starLbl,
-					Selected:         isStarred,
+					Selected:         func() bool { return isStarred },
 					AccentIconActive: isStarred,
 					OnClick: func() {
 						closeMenu()

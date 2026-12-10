@@ -254,12 +254,12 @@ func BuildLocalUploadReviewDialog(
 	}
 	ui.Show(sig.LocalUploadOpen, func() {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			BackdropKey:    "market-local-upload-backdrop",
-			DialogKey:      "market-local-upload-dialog",
-			Label:          "审阅并信任本地插件",
-			Width:          540,
-			BlockCloseFunc: func() bool { return st.LocalUpload.Submitting },
-			OnClose:        closeReview,
+			BackdropKey: "market-local-upload-backdrop",
+			DialogKey:   "market-local-upload-dialog",
+			Label:       func() string { return "审阅并信任本地插件" },
+			Width:       540,
+			BlockClose:  func() bool { return st.LocalUpload.Submitting },
+			OnClose:     closeReview,
 			Body: func() {
 				ui.Column().Key("market-local-upload-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
@@ -290,8 +290,12 @@ func BuildLocalUploadReviewDialog(
 							buildLocalUploadPermissions(lc, pv)
 							buildLocalUploadFingerprints(r, pv)
 							feedback.Banner(feedback.BannerSpec{
-								Key: "market-local-upload-warn", Tone: feedback.BannerWarning, Icon: icons.TriangleAlert,
-								Detail: "本地插件未经官方 Ed25519 签名；确认信任后将按上方指纹写入本地信任表，文件变动后需重新审阅。",
+								Key:  "market-local-upload-warn",
+								Tone: feedback.BannerWarning,
+								Icon: icons.TriangleAlert,
+								Detail: func() string {
+									return "本地插件未经官方 Ed25519 签名；确认信任后将按上方指纹写入本地信任表，文件变动后需重新审阅。"
+								},
 							})
 						}
 						if up.Error != "" {
@@ -300,25 +304,25 @@ func BuildLocalUploadReviewDialog(
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
-							Key:          "market-local-upload-cancel",
-							Label:        "取消",
-							Tone:         action.ToneSecondary,
-							Size:         action.SizeXL,
-							DisabledFunc: submittingFn,
-							OnClick:      closeReview,
+							Key:      "market-local-upload-cancel",
+							Label:    func() string { return "取消" },
+							Tone:     action.ToneSecondary,
+							Size:     action.SizeXL,
+							Disabled: submittingFn,
+							OnClick:  closeReview,
 						})
 						action.Button(action.ButtonSpec{
 							Key:  "market-local-upload-confirm",
 							Tone: action.TonePrimary,
 							Size: action.SizeXL,
-							LabelFunc: func() string {
+							Label: func() string {
 								_ = sig.Rev.Get()
 								if st.LocalUpload.Submitting {
 									return "安装中…"
 								}
 								return "确认信任并安装"
 							},
-							DisabledFunc: confirmDisabledFn,
+							Disabled: confirmDisabledFn,
 							OnClick: func() {
 								up := &st.LocalUpload
 								pv := up.Preview
@@ -360,10 +364,21 @@ func buildLocalUploadMetaSummary(lc LiveColors, pv stateext.LocalPluginPreview) 
 			)
 			ui.Text(pv.ID).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
 			if pv.Version != "" {
-				display.Badge(display.BadgeSpec{Text: "v" + pv.Version, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(display.BadgeSpec{
+					Text:     func() string { return "v" + pv.Version },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+				})
 			}
-			display.Badge(display.BadgeSpec{Text: RuntimeDisplayLabel(pv.Runtime), Tone: display.BadgeInfo})
-			display.Badge(display.BadgeSpec{Text: fmt.Sprintf("Protocol v%d", pv.ProtocolVersion), Tone: display.BadgeNeutral, Outlined: true})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return RuntimeDisplayLabel(pv.Runtime) },
+				Tone: display.BadgeInfo,
+			})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return fmt.Sprintf("Protocol v%d", pv.ProtocolVersion) },
+				Tone:     display.BadgeNeutral,
+				Outlined: true,
+			})
 		})
 		if pv.SrcDir != "" {
 			ui.Text(pv.SrcDir).Style(
@@ -380,32 +395,62 @@ func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) 
 		)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 			if len(pv.Capabilities) == 0 {
-				display.Badge(display.BadgeSpec{Text: "未申请额外宿主能力", Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return "未申请额外宿主能力" },
+					Tone: display.BadgeNeutral,
+				})
 			} else {
 				for idx, capItem := range pv.Capabilities {
 					txt := capItem.Name
 					if capItem.Scope != "" {
 						txt += " (" + capItem.Scope + ")"
 					}
-					spec := display.BadgeSpec{Key: fmt.Sprintf("local-cap-%d", idx), Text: txt, Tone: display.BadgeNeutral, Outlined: true}
+					spec := display.BadgeSpec{
+						Key:      fmt.Sprintf("local-cap-%d", idx),
+						Text:     func() string { return txt },
+						Tone:     display.BadgeNeutral,
+						Outlined: true,
+					}
 					if capItem.Name == "process.stdio" {
-						spec = display.BadgeSpec{Key: spec.Key, Text: txt, Tone: display.BadgeWarning, Dot: true}
+						spec = display.BadgeSpec{
+							Key:  spec.Key,
+							Text: func() string { return txt },
+							Tone: display.BadgeWarning,
+							Dot:  true,
+						}
 					}
 					display.Badge(spec)
 				}
 			}
 			if strings.EqualFold(pv.Observe, "all") {
-				display.Badge(display.BadgeSpec{Key: "local-observe-all", Text: "observe: all（观察全部会话）", Tone: display.BadgeWarning, Dot: true})
+				display.Badge(display.BadgeSpec{
+					Key:  "local-observe-all",
+					Text: func() string { return "observe: all（观察全部会话）" },
+					Tone: display.BadgeWarning,
+					Dot:  true,
+				})
 			}
 			if strings.EqualFold(pv.Manage, "sessions") {
-				display.Badge(display.BadgeSpec{Key: "local-manage-sessions", Text: "manage: sessions（会话代管）", Tone: display.BadgeDanger, Dot: true})
+				display.Badge(display.BadgeSpec{
+					Key:  "local-manage-sessions",
+					Text: func() string { return "manage: sessions（会话代管）" },
+					Tone: display.BadgeDanger,
+					Dot:  true,
+				})
 			}
 		})
 		buildLocalBadgeRow(lc.R, "网络域名白名单：", "local-dom", pv.NetworkDomains, display.BadgeInfo)
 		buildLocalBadgeRow(lc.R, "外部执行引擎：", "local-engine", pv.Engines, display.BadgeWarning)
 		buildLocalBadgeRow(lc.R, "宿主代管程序白名单：", "local-bin", pv.ProcessBinaries, display.BadgeDanger)
 		if len(pv.ProcessBinaries) > 0 {
-			feedback.Banner(feedback.BannerSpec{Key: "market-local-procstdio-warn", Tone: feedback.BannerDanger, Icon: icons.ShieldAlert, Detail: "高危权限提示：该插件声明了 process.stdio 能力，信任后可请求宿主启动并与上述白名单内的本机程序通信，请仅信任来源可靠的插件。"})
+			feedback.Banner(feedback.BannerSpec{
+				Key:  "market-local-procstdio-warn",
+				Tone: feedback.BannerDanger,
+				Icon: icons.ShieldAlert,
+				Detail: func() string {
+					return "高危权限提示：该插件声明了 process.stdio 能力，信任后可请求宿主启动并与上述白名单内的本机程序通信，请仅信任来源可靠的插件。"
+				},
+			})
 		}
 	})
 }

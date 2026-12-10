@@ -96,7 +96,14 @@ func (st *viewState) syncCode(r *blockRow, j int) {
 		}
 	}
 	n := d.LineCount(j)
-	sameRange := !langChanged && cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n
+	themeChanged := r.themeRev != st.themeRev
+	if themeChanged {
+		r.themeRev = st.themeRev
+		for _, ch := range cs.chunks {
+			ch.ok = false
+		}
+	}
+	sameRange := !langChanged && !themeChanged && cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n
 	if sameRange && cs.open.Peek() == b.Open && st.fade == nil && !anyChunkDirty(cs.chunks) {
 		return
 	}
@@ -267,14 +274,16 @@ func (st *viewState) codeBlock(r *blockRow) {
 
 // DefaultCodeBlock 构建默认代码块卡片：语言标签、复制按钮与高亮代码正文。
 func DefaultCodeBlock(b *CodeBlockView) ui.Element {
-	th := &b.st.th
+	st, th := b.st, &b.st.th
 	box := ui.Column().Direction(ui.LeftToRight).Style(
-		style.Background(th.CodeBlockBackground), style.BorderWidth(1), style.BorderColor(th.CodeBlockBorder),
+		style.Background(st.themeColor(func(t *Theme) style.Color { return t.CodeBlockBackground })),
+		style.BorderWidth(1),
+		style.BorderColor(st.themeColor(func(t *Theme) style.Color { return t.CodeBlockBorder })),
 		style.Radius(th.CodeBlockRadius), style.Overflow(style.Clip), style.AlignSelf(style.Stretch),
 	).Role(ui.RoleGroup).Label(codeLabel(b.Language))
 	return box.Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Padding(th.Em(0.35), th.Em(0.4), 0, th.Em(th.CodeBlockPadding))).Children(func() {
-			ui.Text(b.Language).Style(style.FontSize(th.Em(0.8)), style.TextColor(th.Muted)).Unselectable()
+			ui.Text(b.Language).Style(style.FontSize(th.Em(0.8)), style.TextColor(st.mutedColor())).Unselectable()
 			ui.Spacer()
 			b.CopyButton()
 		})
@@ -296,11 +305,14 @@ var (
 
 // CopyButton 构建代码块复制按钮：代码围栏未闭合时禁用，点击后 2 秒内显示已复制反馈。
 func (b *CodeBlockView) CopyButton() ui.Element {
-	c, th, cs := ui.Current(), &b.st.th, b.cs
+	c, st, th, cs := ui.Current(), b.st, &b.st.th, b.cs
 	btn := ui.Row().Style(
 		style.Align(style.Center), style.Padding(th.Em(0.2), th.Em(0.45)), style.Radius(5), style.Gap(th.Em(0.3)),
-		style.Cursor(style.CursorPointer), style.TextColor(th.Muted), style.FontSize(th.Em(0.8)),
-		style.Hover(style.Background(th.Text.Alpha(0.08))),
+		style.Cursor(style.CursorPointer), style.TextColor(st.mutedColor()), style.FontSize(th.Em(0.8)),
+		style.Dynamic(func() style.Attr {
+			st.watchTheme()
+			return style.Hover(style.Background(st.th.Text.Alpha(0.08)))
+		}),
 		style.Disabled(style.Opacity(0.5), style.Background(style.Transparent)),
 	).Role(ui.RoleButton).Label(func() string { return stringsForLocale(c.Locale()).CopyCode() }).Focusable().Disabled(cs.open)
 	var cancel func()
@@ -355,21 +367,61 @@ func (b *CodeBlockView) body(fontSize, padding float32) ui.Element {
 			})
 		})
 	}
-	sc := ui.ScrollView().Direction(ui.LeftToRight).Style(style.Of(base, style.Direction(style.Horizontal), style.Overflow(style.ScrollX)))
-	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
-	return sc.Children(func() {
-		ui.Column().Style(
-			style.Padding(fontSize*0.25, padding, padding, padding), style.NoShrink(true), style.Align(style.Start),
-			ui.LivePose(func() style.Transform {
-				if ox := overX.Get(); ox != 0 {
-					return style.Transform{X: -ox}
-				}
-				return style.Transform{}
-			}),
-		).Children(func() {
-			ui.For(b.cs.list, func(ch *codeChunk) *codeChunk { return ch }, func(ch *codeChunk) {
-				st.note(ui.Spans(ch.spans).Style(style.NoWrap(true)), b.r, ch, 0)
+	scrollSt := ui.NewScrollState()
+	showRightFade := ui.NewMemo(func() bool {
+		maxX := scrollSt.MaxX()
+		return maxX > 2 && maxX-scrollSt.X() > 2
+	})
+	showLeftFade := ui.NewMemo(func() bool {
+		return scrollSt.X() > 2
+	})
+	wrap := ui.Box().Direction(ui.LeftToRight).Style(style.AlignSelf(style.Stretch), style.MinWidth(0))
+	return wrap.Children(func() {
+		sc := ui.ScrollView().TrackScroll(scrollSt).Direction(ui.LeftToRight).Style(
+			style.Of(base, style.Width(style.Fill), style.Direction(style.Horizontal), style.Overflow(style.ScrollX)),
+		)
+		overX := layout.AttachNativeHorizontalPhysics(sc, scrollSt, layout.NativeScrollHorizontalOptions{})
+		sc.Children(func() {
+			// 右侧预留舒适缓冲（padding+10），避免滚动到行末或横向溢出时字符紧贴外边框被半截切断。
+			ui.Column().Style(
+				style.Padding(fontSize*0.25, padding+10, padding, padding), style.NoShrink(true), style.Align(style.Start),
+				ui.LivePose(func() style.Transform {
+					if ox := overX.Get(); ox != 0 {
+						return style.Transform{X: -ox}
+					}
+					return style.Transform{}
+				}),
+			).Children(func() {
+				ui.For(b.cs.list, func(ch *codeChunk) *codeChunk { return ch }, func(ch *codeChunk) {
+					st.note(ui.Spans(ch.spans).Style(style.NoWrap(true)), b.r, ch, 0)
+				})
 			})
 		})
+		// 横向溢出时于边缘叠加 24px 纯 GPU 柔和渐隐（零 Element.Mask），既直观提示可横滑又消除硬边截断。
+		renderCodeEdgeFade := func(atLeft bool, angle float32, visible *ui.Memo[bool]) {
+			edgeAttr := style.Right(0)
+			if atLeft {
+				edgeAttr = style.Left(0)
+			}
+			ui.Show(visible, func() {
+				fadeEl := ui.Box().Style(
+					style.Position(style.Absolute), edgeAttr, style.Top(0), style.Bottom(0),
+					style.Width(24), style.ZIndex(6),
+				).IgnoreInput(true)
+				fadeEl.Draw(func(painter *ui.Painter, r ui.Rect) {
+					bg := st.th.CodeBlockBackground
+					if bg.A == 0 {
+						return
+					}
+					painter.FillGradient(r, layout.EdgeFadeGradient(bg, angle), 0)
+				})
+				ui.Watch(func() style.Color {
+					st.watchTheme()
+					return st.th.CodeBlockBackground
+				}, func(_, _ style.Color) { fadeEl.Repaint() })
+			})
+		}
+		renderCodeEdgeFade(true, 90, showLeftFade)
+		renderCodeEdgeFade(false, 270, showRightFade)
 	})
 }

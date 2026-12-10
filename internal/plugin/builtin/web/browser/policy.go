@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"plume/internal/core/workspace"
 )
 
 // TargetKind 表示通过安全策略校验后的目标类型。
@@ -148,7 +150,7 @@ func ValidateLocalHTMLReopen(realPath string, opts PolicyOptions) error {
 			roots = append(roots, opts.CWD)
 		}
 		roots = append(roots, opts.ExtraRoots...)
-		if !isPathWithinAny(clean, roots) {
+		if !workspace.IsPathWithinAny(clean, roots) {
 			return ErrPathTraversal
 		}
 	}
@@ -259,7 +261,7 @@ func extractFileURLPath(raw string) (string, bool) {
 func normalizePolicyRoots(opts PolicyOptions) []string {
 	var roots []string
 	add := func(r string) {
-		if c := canonicalizePath(r); c != "" && !slices.Contains(roots, c) {
+		if c := workspace.CanonicalizePath(r); c != "" && !slices.Contains(roots, c) {
 			roots = append(roots, c)
 		}
 	}
@@ -280,53 +282,8 @@ func hasRawTraversalSegment(p string) bool {
 	return false
 }
 
-// canonicalizePath 对路径（含尚未创建的子目录）规范化符号链接，消除 macOS /var -> /private/var 等比对绕过。
-func canonicalizePath(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if clean == "" || clean == "." {
-		return ""
-	}
-	if real, err := filepath.EvalSymlinks(clean); err == nil {
-		return filepath.Clean(real)
-	}
-	var tail []string
-	cur := clean
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return clean
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				real = filepath.Join(real, tail[i])
-			}
-			return filepath.Clean(real)
-		}
-	}
-}
-
-func isPathWithinAny(target string, roots []string) bool {
-	cleanTarget := canonicalizePath(target)
-	if cleanTarget == "" {
-		return false
-	}
-	for _, r := range roots {
-		cleanRoot := canonicalizePath(r)
-		if cleanRoot == "" {
-			continue
-		}
-		rel, err := filepath.Rel(cleanRoot, cleanTarget)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
-}
-
 func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
-	canonTarget := canonicalizePath(realPath)
+	canonTarget := workspace.CanonicalizePath(realPath)
 	slashed := strings.ToLower(filepath.ToSlash(canonTarget))
 	blockedPrefixes := []string{
 		"/etc/", "/private/etc/", "/var/db/", "/private/var/db/",
@@ -338,7 +295,7 @@ func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
 		}
 	}
 	if strings.TrimSpace(homeDir) != "" {
-		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(canonicalizePath(homeDir))), "/")
+		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(workspace.CanonicalizePath(homeDir))), "/")
 		homeSensitive := []string{
 			"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.config/gcloud/",
 			"/.config/google-chrome/", "/.config/chromium/",
@@ -353,7 +310,7 @@ func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
 		}
 	}
 	if strings.TrimSpace(dataDir) != "" {
-		if isPathWithinAny(canonTarget, []string{dataDir}) {
+		if workspace.IsPathWithinAny(canonTarget, []string{dataDir}) {
 			return true
 		}
 	}

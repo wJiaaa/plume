@@ -44,7 +44,7 @@ func BuildOpenInSection(m locales.Messages, st *State, host Host) SectionSnapsho
 			Tip:        cwd,
 			AriaLabel:  m.EnvSectionOpenIn(),
 			MenuLabel:  m.EnvSectionOpenIn(),
-			OpenFunc: func() bool {
+			Open: func() bool {
 				_ = st.Version()
 				return st.OpenInMenu
 			},

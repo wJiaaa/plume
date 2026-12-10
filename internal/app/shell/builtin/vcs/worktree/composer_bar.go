@@ -269,9 +269,16 @@ func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Cont
 		p.notifyMenuUI()
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "wt-fail-popover-" + slotKey, Anchor: anchor, Placement: overlay.PlacementTop, Align: overlay.AlignStart,
-		Width: overlay.PopoverWidthWide, Surface: overlay.SurfacePanel, NoScroll: true,
-		Role: ui.RoleDialog, Label: wtLocNow(c).WtFailedTitle(), OnClose: closeFail,
+		Key:       "wt-fail-popover-" + slotKey,
+		Anchor:    anchor,
+		Placement: overlay.PlacementTop,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthWide,
+		Surface:   overlay.SurfacePanel,
+		NoScroll:  true,
+		Role:      ui.RoleDialog,
+		Label:     func() string { return wtLocNow(c).WtFailedTitle() },
+		OnClose:   closeFail,
 		Body: func(ui.Element) {
 			ui.DynamicOn(func() string {
 				_ = p.watchComposer()

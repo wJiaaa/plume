@@ -48,10 +48,13 @@ func (a *view) buildProjectFoldersDialog() {
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
-			BackdropKey: "pfolders-backdrop", DialogKey: "pfolders-dialog",
-			LabelFunc: locales.ProjectFoldersModalLabel, Width: 480, MinWidth: 320,
-			EstHeight: min(float32(420), float32(180+len(proj.Folders)*46)),
-			OnClose:   closeDialog,
+			BackdropKey: "pfolders-backdrop",
+			DialogKey:   "pfolders-dialog",
+			Label:       locales.ProjectFoldersModalLabel,
+			Width:       480,
+			MinWidth:    320,
+			EstHeight:   min(float32(420), float32(180+len(proj.Folders)*46)),
+			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 12, 20), s.Gap(8)).Children(func() {
 					ui.Text(func() string {
@@ -67,10 +70,14 @@ func (a *view) buildProjectFoldersDialog() {
 						// 同一条消息只说一次再交给两处，说两次只有一次能被认领。
 						nameLabel := locales.ProjectEditNameLabel()
 						box, _ := form.TextField(form.TextFieldSpec{
-							InputKey: "pedit-name-in", Value: nameSig, Ref: &a.Workspace.ProjectEditInput,
-							Label: nameLabel, Placeholder: nameLabel,
-							Height: 30, FontSize: 13,
-							OnChange: func(v string) { a.Workspace.ProjectEditName = v },
+							InputKey:    "pedit-name-in",
+							Value:       nameSig,
+							Ref:         &a.Workspace.ProjectEditInput,
+							Label:       func() string { return nameLabel },
+							Placeholder: func() string { return nameLabel },
+							Height:      30,
+							FontSize:    13,
+							OnChange:    func(v string) { a.Workspace.ProjectEditName = v },
 							OnTextKey: func(k ui.TextKey) bool {
 								if k.Mods == 0 && k.Key == ui.KeyEnter {
 									a.renameProject(projID, a.Workspace.ProjectEditName)
@@ -131,17 +138,24 @@ func (a *view) buildProjectFoldersDialog() {
 									})
 									if !isPrimary {
 										kit.ActionButton(kit.ActionButtonSpec{
-											Key: fmt.Sprintf("pfolder-pri-%d", i), Label: locales.ProjectFoldersSetPrimary(),
-											Tone: kit.ActionToneGhost, Size: kit.ActionSizeSM,
+											Key:     fmt.Sprintf("pfolder-pri-%d", i),
+											Label:   func() string { return locales.ProjectFoldersSetPrimary() },
+											Tone:    kit.ActionToneGhost,
+											Size:    kit.ActionSizeSM,
 											OnClick: func() { a.setPrimaryFolder(projID, d) },
 										})
 									}
 									if len(folders) > 1 {
 										kit.IconButton(kit.IconButtonSpec{
-											Key: fmt.Sprintf("pfolder-rm-%d", i), Icon: icons.Close,
-											Label: locales.ProjectFoldersRemoveLabel(filepath.Base(d)), Tooltip: locales.ProjectFoldersRemoveTooltip(),
-											Size: 24, IconSize: 12, Radius: r.Peek().RSM, Tone: kit.IconToneDangerHover,
-											OnClick: func() { a.removeFolderFromProject(projID, d) },
+											Key:      fmt.Sprintf("pfolder-rm-%d", i),
+											Icon:     icons.Close,
+											Label:    func() string { return locales.ProjectFoldersRemoveLabel(filepath.Base(d)) },
+											Tooltip:  func() string { return locales.ProjectFoldersRemoveTooltip() },
+											Size:     24,
+											IconSize: 12,
+											Radius:   r.Peek().RSM,
+											Tone:     kit.IconToneDangerHover,
+											OnClick:  func() { a.removeFolderFromProject(projID, d) },
 										})
 									}
 								})
@@ -228,9 +242,12 @@ func (a *view) buildProjectCreateDialog() {
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
-			BackdropKey: "pcreate-backdrop", DialogKey: "pcreate-dialog",
-			LabelFunc: locales.ProjectCreateTitle, Width: 520, EstHeight: float32(300 + len(st.Folders)*44),
-			OnClose: closeDialog,
+			BackdropKey: "pcreate-backdrop",
+			DialogKey:   "pcreate-dialog",
+			Label:       locales.ProjectCreateTitle,
+			Width:       520,
+			EstHeight:   float32(300 + len(st.Folders)*44),
+			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20)).Children(func() {
 					ui.Text(locales.ProjectCreateTitle).
@@ -243,10 +260,19 @@ func (a *view) buildProjectCreateDialog() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 4, 20)).Children(func() {
 						namePlaceholder := locales.ProjectCreateNamePlaceholder()
 						form.TextField(form.TextFieldSpec{
-							BoxKey: "pcreate-name-field", InputKey: "pcreate-name", Value: nameSig, Ref: &st.NameInput,
-							PrefixIcon: icons.Folder, Label: namePlaceholder, Placeholder: namePlaceholder,
-							Height: 34, FontSize: 14, PadX: 16, CardBg: true, AutoFocus: true,
-							OnChange: func(v string) { st.Name = v },
+							BoxKey:      "pcreate-name-field",
+							InputKey:    "pcreate-name",
+							Value:       nameSig,
+							Ref:         &st.NameInput,
+							PrefixIcon:  icons.Folder,
+							Label:       func() string { return namePlaceholder },
+							Placeholder: func() string { return namePlaceholder },
+							Height:      34,
+							FontSize:    14,
+							PadX:        16,
+							CardBg:      true,
+							AutoFocus:   true,
+							OnChange:    func(v string) { st.Name = v },
 							OnTextKey: func(k ui.TextKey) bool {
 								if k.Mods == 0 && k.Key == ui.KeyEnter {
 									a.submitProjectCreate()
@@ -282,8 +308,13 @@ func (a *view) buildProjectCreateDialog() {
 									ui.Column().Style(s.Width(s.Fill), s.Padding(28, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
 										ui.Text(locales.ProjectCreateAddFolderTitle()).Style(s.FontSize(14), s.TextColor(inkMuted), s.SingleLine(true))
 										kit.ActionButton(kit.ActionButtonSpec{
-											Key: "pcreate-add-first", Label: locales.CommonAdd(), Icon: icons.FolderPlus, IconSize: 14,
-											Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: a.pickProjectCreateFolder,
+											Key:      "pcreate-add-first",
+											Label:    func() string { return locales.CommonAdd() },
+											Icon:     icons.FolderPlus,
+											IconSize: 14,
+											Tone:     kit.ActionToneSecondary,
+											Size:     kit.ActionSizeXL,
+											OnClick:  a.pickProjectCreateFolder,
 										})
 									})
 									return
@@ -315,15 +346,18 @@ func (a *view) buildProjectCreateDialog() {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: "pcreate-cancel", LabelFunc: locales.CommonCancel,
-						Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, OnClick: closeDialog,
+						Key:     "pcreate-cancel",
+						Label:   locales.CommonCancel,
+						Tone:    kit.ActionToneSecondary,
+						Size:    kit.ActionSizeXL,
+						OnClick: closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key:       "pcreate-submit",
-						LabelFunc: locales.ProjectCreateTitle,
-						Tone:      kit.ActionTonePrimary,
-						Size:      kit.ActionSizeXL,
-						DisabledFunc: func() bool {
+						Key:   "pcreate-submit",
+						Label: locales.ProjectCreateTitle,
+						Tone:  kit.ActionTonePrimary,
+						Size:  kit.ActionSizeXL,
+						Disabled: func() bool {
 							_ = a.Signals.Watch(kit.DomainOverlays)
 							return len(st.Folders) == 0
 						},
@@ -364,8 +398,11 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 			).IgnoreInput(func() bool { return !rowHovered.Get() })
 			reveal.Children(func() {
 				kit.ActionButton(kit.ActionButtonSpec{
-					Key: "pcreate-make-main-" + folder, Label: locales.ProjectCreateSetPrimary(),
-					Tooltip: locales.ProjectCreateSetPrimaryTooltip(name), Tone: kit.ActionToneGhost, Size: kit.ActionSizeXS,
+					Key:     "pcreate-make-main-" + folder,
+					Label:   func() string { return locales.ProjectCreateSetPrimary() },
+					Tooltip: func() string { return locales.ProjectCreateSetPrimaryTooltip(name) },
+					Tone:    kit.ActionToneGhost,
+					Size:    kit.ActionSizeXS,
 					OnClick: func() {
 						rest := slices.DeleteFunc(slices.Clone(st.Folders), func(entry string) bool { return entry == folder })
 						st.Folders = append([]string{folder}, rest...)
@@ -374,9 +411,17 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 				})
 			})
 		}
-		kit.SidebarSmallIconButton("pcreate-remove-"+folder, locales.ProjectCreateRemoveFolderLabel(name), locales.ProjectCreateRemoveFolderTooltip(), icons.Close, false, func() {
-			st.Folders = slices.DeleteFunc(slices.Clone(st.Folders), func(entry string) bool { return entry == folder })
-			a.Signals.Notify(kit.DomainOverlays)
-		}, nil)
+		kit.SidebarSmallIconButton(
+			"pcreate-remove-"+folder,
+			func() string { return locales.ProjectCreateRemoveFolderLabel(name) },
+			locales.ProjectCreateRemoveFolderTooltip,
+			icons.Close,
+			false,
+			func() {
+				st.Folders = slices.DeleteFunc(slices.Clone(st.Folders), func(entry string) bool { return entry == folder })
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			nil,
+		)
 	})
 }

@@ -120,6 +120,7 @@ func (a *app) wireChatHosts() {
 			return deskmedia.MediaInlineThumbBitmapState(s, p, d, mt, maxSide)
 		},
 		OpenFilePreview: openFilePreview,
+		OpenPlanPanel:   a.openPlanPanel,
 		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 			panelpreview.OpenReviewPanel(s, &a.panels.preview, sid, cwd, turnKey, title, singleFile, sum)
 		},

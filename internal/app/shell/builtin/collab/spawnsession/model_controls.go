@@ -177,17 +177,17 @@ func (p *Plugin) buildCompactModelControls(
 
 	modelpicker.BuildPopover(&draft.mp, modelpicker.Spec{
 		Key:           keyPrefix + "-model-pop",
-		LabelFunc:     func() string { return readTxt().cardModelLabel },
+		Label:         func() string { return readTxt().cardModelLabel },
 		PlainRowLabel: true,
-		SelectedFunc: func() string {
+		SelectedID: func() string {
 			_ = draftRev.Get()
 			id, _, _, _, _, _ := resolveSelection(ui.Untrack(readTxt))
 			return id
 		},
-		OptionsFunc: p.spawnModelPickerOptions,
-		Placement:   popPlace,
-		Align:       kit.PopoverAlignStart,
-		Reduced:     appReduced,
+		Options:   p.spawnModelPickerOptions,
+		Placement: popPlace,
+		Align:     kit.PopoverAlignStart,
+		Reduced:   appReduced,
 		OnSelect: func(chosenID string) {
 			draft.modelID = strings.TrimSpace(chosenID)
 			draft.bump()
@@ -216,7 +216,7 @@ func (p *Plugin) buildCompactModelControls(
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:              keyPrefix + "-e-" + eVal,
 						Title:            txt.effortLabel(eVal),
-						Selected:         strings.EqualFold(shownEffort, eVal),
+						Selected:         func() bool { return strings.EqualFold(shownEffort, eVal) },
 						ReserveCheckSlot: true,
 						OnClick: func() {
 							draft.thinkingEffort = eVal

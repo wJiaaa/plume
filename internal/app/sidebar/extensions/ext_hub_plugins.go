@@ -54,7 +54,11 @@ func buildPluginsReserveTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Text(lbl.PluginsPhaseTitle).Style(s.FontSize(theme.FontTitle), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink))
-					display.Badge(display.BadgeSpec{Key: "ext-plugins-runtime-badge", Text: "OS 沙箱已就绪", Tone: display.BadgeSuccess})
+					display.Badge(display.BadgeSpec{
+						Key:  "ext-plugins-runtime-badge",
+						Text: func() string { return "OS 沙箱已就绪" },
+						Tone: display.BadgeSuccess,
+					})
 				})
 				ui.Text(lbl.PluginsPhaseDetail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(lc.InkMuted))
 			})
@@ -94,9 +98,21 @@ func buildPluginsReserveTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 			}, func(ek resEmptyKey) {
 				switch ek.mode {
 				case 1:
-					feedback.EmptyState(feedback.EmptySpec{Key: "ext-plugins-empty", Icon: ic.Plugins, Title: lbl.PluginsSavedEmpty, Subtitle: "可切换到「全部分类」从市场安装，或点击右上角「新建插件」让 Agent 生成或从本地目录上传。"})
+					feedback.EmptyState(feedback.EmptySpec{
+						Key:   "ext-plugins-empty",
+						Icon:  ic.Plugins,
+						Title: func() string { return lbl.PluginsSavedEmpty },
+						Subtitle: func() string {
+							return "可切换到「全部分类」从市场安装，或点击右上角「新建插件」让 Agent 生成或从本地目录上传。"
+						},
+					})
 				case 2:
-					feedback.EmptyState(feedback.EmptySpec{Key: "ext-plugins-nomatch", Icon: ic.Search, Title: "未找到匹配的已保留插件配置", Subtitle: fmt.Sprintf("当前关键词：%q", ek.query)})
+					feedback.EmptyState(feedback.EmptySpec{
+						Key:      "ext-plugins-nomatch",
+						Icon:     ic.Search,
+						Title:    func() string { return "未找到匹配的已保留插件配置" },
+						Subtitle: func() string { return fmt.Sprintf("当前关键词：%q", ek.query) },
+					})
 				default:
 					extmarket.BuildIDGrid("ext-plugins-grid", colsFn, readResIDs, func(id string) {
 						for _, e := range host.Plugins {
@@ -135,7 +151,7 @@ func buildPluginReserveCard(lc extmarket.LiveColors, st *stateext.HubState, entr
 					s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
-				display.Badge(display.BadgeSpec{Text: statusText, Tone: tone, Dot: true})
+				display.Badge(display.BadgeSpec{Text: func() string { return statusText }, Tone: tone, Dot: true})
 			})
 			ui.Text(meta).Style(s.FontSize(theme.FontControl), s.TextColor(lc.InkFaint), s.MaxLines(2))
 		})
@@ -246,9 +262,9 @@ func buildConnectorToolsPanel(
 							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true),
 						)
 						if t.Approval.DestructiveHint {
-							display.Badge(display.BadgeSpec{Text: "破坏性", Tone: display.BadgeDanger})
+							display.Badge(display.BadgeSpec{Text: func() string { return "破坏性" }, Tone: display.BadgeDanger})
 						} else if t.Approval.EffectiveReadOnly || t.ReadOnly {
-							display.Badge(display.BadgeSpec{Text: "只读注解", Tone: display.BadgeSuccess})
+							display.Badge(display.BadgeSpec{Text: func() string { return "只读注解" }, Tone: display.BadgeSuccess})
 						}
 					})
 					if desc := strings.TrimSpace(t.Description); desc != "" {
@@ -312,12 +328,13 @@ func buildConnectorInlineEditorPanel(
 	lbl Labels,
 	ic Icons,
 ) {
+	c := ui.Current()
 	lc := extmarket.NewLiveColors()
 	cfg := item.Config
 	focusSig, errSig, varsRev := ui.NewSignal(d.FocusField), ui.NewSignal(d.Error), ui.NewSignal[uint64](0)
 	commitInline := func(closeAfter bool) {
 		if code := d.ValidateCode(); code != "" {
-			d.Error = serverDraftErrorText(code)
+			d.Error = serverDraftErrorText(c, code)
 			errSig.Set(d.Error)
 			return
 		}
@@ -331,7 +348,8 @@ func buildConnectorInlineEditorPanel(
 		}
 		d.Dirty, d.Error = false, ""
 		errSig.Set("")
-		st.ActionError, st.ActionNotice = "", fmt.Sprintf("已保存连接器「%s」。", draft.Name)
+		st.ActionError = ""
+		st.ActionNotice = extTextNow(c, fmt.Sprintf("已保存连接器「%s」。", draft.Name), fmt.Sprintf("Saved connector %q.", draft.Name))
 		if closeAfter {
 			st.CloseInlineEdit(cfg.ID)
 		}
@@ -369,7 +387,7 @@ func buildConnectorInlineEditorPanel(
 			ui.Spacer()
 			action.Button(action.ButtonSpec{
 				Key:   "ext-conn-inline-adv-" + cfg.ID,
-				Label: "完整编辑弹窗",
+				Label: func() string { return "完整编辑弹窗" },
 				Tone:  action.ToneGhost,
 				Size:  action.SizeXS,
 				OnClick: func() {
@@ -379,7 +397,8 @@ func buildConnectorInlineEditorPanel(
 				},
 			})
 		})
-		varTitle := "HTTP 请求头"
+		t := func(zh, en string) func() string { return pickExtText(c, "", zh, en) }
+		varTitle := t("HTTP 请求头", "HTTP headers")
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 			markDirty := func() {
 				d.Dirty = true
@@ -387,15 +406,15 @@ func buildConnectorInlineEditorPanel(
 				errSig.Set("")
 			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-				ui.Text("名称").Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
+				ui.Text(t("名称", "Name")).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
 				buildModalFocusInput(modalFocusInputSpec{
 					Key:         "ext-inl-name-" + cfg.ID,
 					ValPtr:      &d.Name,
 					Ref:         &d.NameHandle,
 					FocusSig:    focusSig,
 					FocusValue:  "name",
-					Label:       "连接器名称",
-					Placeholder: "例如：GitHub",
+					Label:       t("连接器名称", "Connector name"),
+					Placeholder: t("例如：GitHub", "e.g. GitHub"),
 					OnChanged:   markDirty,
 				})
 			})
@@ -406,19 +425,19 @@ func buildConnectorInlineEditorPanel(
 					Ref:         &d.URLHandle,
 					FocusSig:    focusSig,
 					FocusValue:  "url",
-					Label:       "端点 URL",
-					Placeholder: "https://mcp.example.com",
+					Label:       t("端点 URL", "Endpoint URL"),
+					Placeholder: func() string { return "https://mcp.example.com" },
 					Mono:        true,
 					OnChanged:   markDirty,
 				}
 				if d.Transport == mcp.TransportStdio {
-					varTitle = "环境变量"
+					varTitle = t("环境变量", "Environment variables")
 					endpointSpec.Key = "ext-inl-cmd-" + cfg.ID
 					endpointSpec.ValPtr = &d.Command
 					endpointSpec.Ref = &d.CommandHandle
 					endpointSpec.FocusValue = "command"
-					endpointSpec.Label = "启动命令"
-					endpointSpec.Placeholder = "npx / uvx"
+					endpointSpec.Label = t("启动命令", "Command")
+					endpointSpec.Placeholder = func() string { return "npx / uvx" }
 				}
 				ui.Text(endpointSpec.Label).Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkMuted))
 				buildModalFocusInput(endpointSpec)
@@ -430,7 +449,7 @@ func buildConnectorInlineEditorPanel(
 				ui.Spacer()
 				action.Button(action.ButtonSpec{
 					Key:   "ext-inl-addvar-" + cfg.ID,
-					Label: "添加变量",
+					Label: t("添加变量", "Add variable"),
 					Icon:  ic.Plus,
 					Tone:  action.ToneGhost,
 					Size:  action.SizeXS,
@@ -446,10 +465,10 @@ func buildConnectorInlineEditorPanel(
 				TrashIcon:     ic.Trash,
 				KeyPrefix:     "ext-inl",
 				KeyScope:      cfg.ID,
-				NameLabel:     "变量名",
-				ValueLabel:    "变量值",
-				SecretHolder:  "••••••••（留空保持不变）",
-				DeleteLabel:   "删除变量",
+				NameLabel:     t("变量名", "Key"),
+				ValueLabel:    t("变量值", "Value"),
+				SecretHolder:  t("••••••••（留空保持不变）", "•••••••• (leave blank to keep)"),
+				DeleteLabel:   t("删除变量", "Remove variable"),
 				DeleteSize:    theme.HeightSM,
 				DeleteIconSz:  12,
 				ReadVars:      func() []stateext.ServerVarRow { return d.Vars },
@@ -464,7 +483,7 @@ func buildConnectorInlineEditorPanel(
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space6)).Children(func() {
 			action.Button(action.ButtonSpec{
 				Key:   "ext-inl-cancel-" + cfg.ID,
-				Label: lbl.Cancel,
+				Label: func() string { return lbl.Cancel },
 				Tone:  action.ToneGhost,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -474,7 +493,7 @@ func buildConnectorInlineEditorPanel(
 			})
 			action.Button(action.ButtonSpec{
 				Key:   "ext-inl-save-" + cfg.ID,
-				Label: lbl.Save,
+				Label: func() string { return lbl.Save },
 				Tone:  action.TonePrimary,
 				Size:  action.SizeSM,
 				OnClick: func() {

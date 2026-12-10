@@ -37,6 +37,21 @@ type innerScrollClaim struct {
 
 var scrollClaimsByCtx sync.Map // map[*ui.Context]*innerScrollClaim
 
+// BindWindowScrollClaim 在窗口根作用域登记当前窗口的内层滚动认领条目，并在窗口根卸载时释放。
+// 子树内的滚动容器仅经 sharedScrollClaim 查找或按需创建，绝不在列表行或 Show 分支注册窗口级清理。
+func BindWindowScrollClaim(c *ui.Context) {
+	if c == nil {
+		c = ui.Current()
+	}
+	if c == nil {
+		return
+	}
+	cl := sharedScrollClaim(c)
+	ui.OnCleanup(func() {
+		scrollClaimsByCtx.CompareAndDelete(c, cl)
+	})
+}
+
 func sharedScrollClaim(c *ui.Context) *innerScrollClaim {
 	if c == nil {
 		return &innerScrollClaim{}

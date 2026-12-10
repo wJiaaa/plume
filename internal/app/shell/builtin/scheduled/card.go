@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/state/anim"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -258,15 +257,15 @@ func (p *Plugin) buildTaskCard(r ui.Reader[theme.Palette], readText func() uiTex
 			})
 
 			action.IconButton(action.IconSpec{
-				Key:          keyPrefix + "-run",
-				Icon:         icons.PlayOutline,
-				LabelFunc:    func() string { return readText().RunNow },
-				TooltipFunc:  func() string { return readText().RunNow },
-				Size:         theme.HeightCompact,
-				IconSize:     12,
-				Tone:         action.IconToneGhost,
-				DisabledFunc: draft.startingSig.Get,
-				ShrinkZero:   true,
+				Key:        keyPrefix + "-run",
+				Icon:       icons.PlayOutline,
+				Label:      func() string { return readText().RunNow },
+				Tooltip:    func() string { return readText().RunNow },
+				Size:       theme.HeightCompact,
+				IconSize:   12,
+				Tone:       action.IconToneGhost,
+				Disabled:   draft.startingSig.Get,
+				ShrinkZero: true,
 				OnClick: func() {
 					runTask := p.commitTextFields(taskID, draft)
 					draft.startingUntil = c.Now().Add(scheduledRunCooldownDur)
@@ -291,15 +290,15 @@ func (p *Plugin) buildTaskCard(r ui.Reader[theme.Palette], readText func() uiTex
 				return readText().deleteOne(p.latestTask(taskID, initialTask).Name)
 			}
 			action.IconButton(action.IconSpec{
-				Key:         keyPrefix + "-delete",
-				Icon:        icons.Trash2,
-				LabelFunc:   delLabelFn,
-				TooltipFunc: delLabelFn,
-				Size:        theme.HeightXS,
-				IconSize:    13,
-				Radius:      r.Peek().RBtn,
-				Tone:        action.IconToneDangerHover,
-				ShrinkZero:  true,
+				Key:        keyPrefix + "-delete",
+				Icon:       icons.Trash2,
+				Label:      delLabelFn,
+				Tooltip:    delLabelFn,
+				Size:       theme.HeightXS,
+				IconSize:   13,
+				Radius:     r.Peek().RBtn,
+				Tone:       action.IconToneDangerHover,
+				ShrinkZero: true,
 				OnClick: func() {
 					cur := p.latestTask(taskID, initialTask)
 					p.openTimeMenu = nil
@@ -360,7 +359,6 @@ func (p *Plugin) buildTaskCard(r ui.Reader[theme.Palette], readText func() uiTex
 								p.notifyUI()
 							}
 						})
-					layout.ProtectInnerScroll(ta.Element)
 				})
 			})
 

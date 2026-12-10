@@ -285,15 +285,19 @@ func TestSpawnSeatbeltHomeAllowWriteAndTempDirArgExpansion(t *testing.T) {
 		t.Fatalf("expected seeded tempdir helper exit 0, got %d", ev3.ExitCode)
 	}
 	// 等待 reap 收尾后确认 TempDir 被彻底删除。
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		if _, statErr := os.Stat(res3.TempDir); os.IsNotExist(statErr) {
 			return
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if _, statErr := os.Stat(res3.TempDir); !os.IsNotExist(statErr) {
-		t.Fatalf("expected TempDir %q removed after exit, err=%v", res3.TempDir, statErr)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			_, statErr := os.Stat(res3.TempDir)
+			t.Fatalf("expected TempDir %q removed after exit, err=%v", res3.TempDir, statErr)
+		}
 	}
 }
 

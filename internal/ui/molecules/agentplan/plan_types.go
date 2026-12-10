@@ -1,7 +1,7 @@
 // Package agentplan 提供零业务耦合的 L2 通用 Agent Plan / TodoList 极简卡片组件：
 // Draft 原生可编辑审核态（指针拖拽重排、原地改名、Suggested 34ms 流式浮现与 1.8s 浅光洗入、
 // + Add step 临界阻尼弹簧滑入、极简 Keep planning / Approve plan 操作底栏）
-// → 同实例原地无缝变形 Running/Paused（180ms 错峰交叉淡变、执行态无冗余底栏、点击步骤原地展开/折叠子项）
+// → 同实例原地无缝变形 Running/Paused（180ms 错峰交叉淡变、无折叠直呈、执行态无冗余底栏、点击步骤/详情按需打开右侧 panel/plan）
 // → Completed 全部完成后自动平滑退场消失不再常驻。
 //
 // plan_types.go 定义导出数据模型、文案注入结构、可插拔动效钩子、回调契约与选项配置。
@@ -131,6 +131,7 @@ type Labels struct {
 	DeleteStep         string
 	StepTitleLabel     string
 	InspectStep        string
+	OpenDetail         string
 	DraftFooterHint    string
 }
 
@@ -144,9 +145,9 @@ type Hooks struct {
 	ActiveTitle func(text func() string, fontSize float32, baseCol, litCol func() s.Color)
 }
 
-// Callbacks 汇总卡片交互回调（失败步骤内联控制、Draft 编辑审核与可选步骤选中）。
+// Callbacks 汇总卡片交互回调（失败步骤内联控制、Draft 编辑审核与用户主动打开右侧详情）。
 type Callbacks struct {
-	OnToggleOpen func(open bool)
+	OnToggleOpen func(open bool) // 兼容保留字段；极简无折叠计划卡始终完整展示步骤列表
 	OnRetryStep  func(stepID string)
 	OnSkipStep   func(stepID string)
 
@@ -158,8 +159,10 @@ type Callbacks struct {
 	OnKeepPlanning func()
 	OnApprove      func()
 
-	// 可选步骤选中回调（默认 nil：点击步骤仅在卡片内展开/折叠子项，不联动外部面板）
+	// OnSelectStep 在用户主动点击某步骤查看详情时触发（供打开右侧 panel/plan 并定位高亮该步骤）。
 	OnSelectStep func(stepID string)
+	// OnOpenDetail 在用户主动点击卡片顶栏右侧轻量「详情」入口时触发（供打开右侧 panel/plan）。
+	OnOpenDetail func()
 }
 
 // Options 配置 Agent Plan 卡片实例。
@@ -169,62 +172,43 @@ type Options struct {
 	Open         *ui.Signal[bool] // 外部受控折叠态；nil 时默认展开
 	ScrollState  *ui.ScrollState  // 外部受控滚动态；nil 时内部新建
 	Snapshot     func() Snapshot  // 响应式快照读取器
-	Labels       Labels
-	LabelsFunc   func() Labels // 可选响应式本地化文案源（非空时优先于 Labels，语言切换原地刷新零重建）
+	Labels       func() Labels    // 可选本地化文案源（nil 时回退英文默认；语言切换原地刷新零重建）
 	Hooks        Hooks
 	Callbacks    Callbacks
 	DraftMode    bool // 兼容标记：StatusIdle 且 DraftMode=true 时按草案态处理
 	CompactWidth float32
 }
 
-// labelSource 统一静态 Labels（零 StaticEffects）与响应式 LabelsFunc（语言切换原地更新）两套文案读取路径。
+// labelSource 统一本地化文案读取路径（nil 回退默认英文，非空支持静态闭包与响应式语言绑定）。
 type labelSource struct {
-	static  Labels
-	dynamic func() Labels
+	readFn func() Labels
 }
 
 func newLabelSource(opts Options) labelSource {
-	if opts.LabelsFunc != nil {
-		fn := opts.LabelsFunc
-		return labelSource{dynamic: func() Labels { return fn().withDefaults() }}
+	if opts.Labels != nil {
+		fn := opts.Labels
+		return labelSource{readFn: func() Labels { return fn().withDefaults() }}
 	}
-	return labelSource{static: opts.Labels.withDefaults()}
+	def := (Labels{}).withDefaults()
+	return labelSource{readFn: func() Labels { return def }}
 }
 
 func (ls labelSource) read() Labels {
-	if ls.dynamic != nil {
-		return ls.dynamic()
-	}
-	return ls.static
+	return ls.readFn()
 }
 
 func (ls labelSource) text(pick func(Labels) string) ui.Element {
-	if ls.dynamic != nil {
-		return ui.Text(func() string { return pick(ls.dynamic()) })
-	}
-	return ui.Text(pick(ls.static))
+	return ui.Text(func() string { return pick(ls.readFn()) })
 }
 
 func (ls labelSource) setLabel(el ui.Element, pick func(Labels) string) ui.Element {
-	if ls.dynamic != nil {
-		return el.Label(func() string { return pick(ls.dynamic()) })
-	}
-	return el.Label(pick(ls.static))
+	return el.Label(func() string { return pick(ls.readFn()) })
 }
 
 func (ls labelSource) setTooltip(el ui.Element, pick func(Labels) string) ui.Element {
-	if ls.dynamic != nil {
-		return el.Tooltip(func() string { return pick(ls.dynamic()) })
-	}
-	if tip := pick(ls.static); tip != "" {
-		return el.Tooltip(tip)
-	}
-	return el
+	return el.Tooltip(func() string { return pick(ls.readFn()) })
 }
 
 func (ls labelSource) setPlaceholder(el *ui.TextInputElement, pick func(Labels) string) *ui.TextInputElement {
-	if ls.dynamic != nil {
-		return el.Placeholder(func() string { return pick(ls.dynamic()) })
-	}
-	return el.Placeholder(pick(ls.static))
+	return el.Placeholder(func() string { return pick(ls.readFn()) })
 }

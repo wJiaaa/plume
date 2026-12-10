@@ -67,7 +67,7 @@ func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, h
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     m.CmdProjectScope(),
+		Label:     func() string { return m.CmdProjectScope() },
 		OnClose: func() {
 			st.setScopeMenuOpen(false)
 		},
@@ -77,7 +77,7 @@ func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, h
 				Title:            m.CmdSourcePersonal(),
 				Icon:             icons.Monitor,
 				IconSize:         14,
-				Selected:         activeProj == nil,
+				Selected:         func() bool { return activeProj == nil },
 				ReserveCheckSlot: true,
 				OnClick:          func() { choose("") },
 			})
@@ -92,7 +92,7 @@ func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, h
 						Title:    choice.Name,
 						Icon:     icons.Folder,
 						IconSize: 14,
-						Selected: selected,
+						Selected: func() bool { return selected },
 						OnClick:  func() { choose(choice.Path) },
 					})
 				}
@@ -201,12 +201,12 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey:    "cmd-create-backdrop",
-		DialogKey:      "cmd-create-dialog",
-		Label:          m.CmdNewCommand(),
-		Width:          480,
-		BlockCloseFunc: func() bool { return st.CreateBusy },
-		OnClose:        closeModal,
+		BackdropKey: "cmd-create-backdrop",
+		DialogKey:   "cmd-create-dialog",
+		Label:       func() string { return m.CmdNewCommand() },
+		Width:       480,
+		BlockClose:  func() bool { return st.CreateBusy },
+		OnClose:     closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
@@ -361,7 +361,7 @@ func buildDeleteConfirmDialog(m locales.Messages, st *State, choices []ProjectCh
 		Title:        m.CmdDeleteConfirm(target.Name),
 		Detail:       deleteDetailText(m),
 		CancelKey:    "cmd-delete-cancel",
-		CancelLabel:  m.CommonCancel(),
+		CancelLabel:  func() string { return m.CommonCancel() },
 		ConfirmKey:   "cmd-delete-ok",
 		ConfirmLabel: m.CommonDelete(),
 		ConfirmTone:  overlay.DialogToneDanger,

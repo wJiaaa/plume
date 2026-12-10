@@ -16,8 +16,7 @@ import (
 // CanvasOptions 配置画布的可选扩展能力（供全屏原地选区浮层与看图器共用）。
 type CanvasOptions struct {
 	SrcImg       *image.NRGBA           // 原图像素，用于实时马赛克笔刷所见即所得预览
-	Viewport     *ViewportMapping       // 非空时使用外部全屏坐标映射（不自动居中 Contain）
-	ViewportFunc func() ViewportMapping // 非空时动态提供外部坐标映射（优先于 Viewport）
+	Viewport     func() ViewportMapping // 非空时使用外部全屏坐标映射（nil 时自动居中 Contain）
 	HideBackdrop bool                   // 为 true 时不重复绘制 srcBmp（由外部浮层绘制）
 	ShowMosaic   bool                   // 为 true 且当前为马赛克工具时绘制圆形笔刷落点圈
 }
@@ -122,11 +121,8 @@ func (m ViewportMapping) ImageToScreen(pt Point) (float32, float32) {
 }
 
 func resolveCanvasMapping(box ui.Rect, doc *Document, opts CanvasOptions) ViewportMapping {
-	if opts.ViewportFunc != nil {
-		return opts.ViewportFunc()
-	}
 	if opts.Viewport != nil {
-		return *opts.Viewport
+		return opts.Viewport()
 	}
 	return ComputeViewportMapping(box, doc.Width, doc.Height)
 }
@@ -235,7 +231,7 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 	})
 
 	palReader := theme.Reader()
-	useExternalClip := opts.Viewport != nil || opts.ViewportFunc != nil
+	useExternalClip := opts.Viewport != nil
 	canvas.Draw(func(painter *ui.Painter, r ui.Rect) {
 		curPal := palReader.Peek()
 		m := ui.Untrack(func() ViewportMapping {
@@ -278,8 +274,8 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 		_ = st.rev()
 		_ = st.textFocusSig.Get()
 		_ = canvasSize.Get()
-		if opts.ViewportFunc != nil {
-			_ = opts.ViewportFunc()
+		if opts.Viewport != nil {
+			_ = opts.Viewport()
 		}
 		canvas.Repaint()
 	})

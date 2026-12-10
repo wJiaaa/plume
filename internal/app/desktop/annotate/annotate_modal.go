@@ -254,25 +254,25 @@ func buildOverlay(a *state.App, h *Host) {
 					ui.Spacer()
 					eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, eng.ToolbarConfig{
 						Labels:     labels,
-						BubbleSide: eng.BubbleAbove,
+						BubbleSide: func() eng.BubbleSide { return eng.BubbleAbove },
 						OnSelectMutated: func() {
 							sess.Canvas.SyncTextSelection(sess.Doc)
 						},
 					})
 					ui.Spacer()
 					action.Button(action.ButtonSpec{
-						Key:       "annotate-btn-cancel",
-						LabelFunc: locales.AnnotateCancel,
-						Tone:      action.ToneOutline,
-						Size:      action.SizeSM,
-						OnClick:   func() { Close(h) },
+						Key:     "annotate-btn-cancel",
+						Label:   locales.AnnotateCancel,
+						Tone:    action.ToneOutline,
+						Size:    action.SizeSM,
+						OnClick: func() { Close(h) },
 					})
 					if sess.FromBubble || sess.OnAttach != nil {
 						action.Button(action.ButtonSpec{
-							Key:       "annotate-btn-insert",
-							LabelFunc: locales.AnnotateDoneInsert,
-							Tone:      action.ToneAccent,
-							Size:      action.SizeSM,
+							Key:   "annotate-btn-insert",
+							Label: locales.AnnotateDoneInsert,
+							Tone:  action.ToneAccent,
+							Size:  action.SizeSM,
 							OnClick: func() {
 								sess.Canvas.FlushText(sess.Doc)
 								_ = commitInsertToComposer(a, h, curMessages())
@@ -281,10 +281,10 @@ func buildOverlay(a *state.App, h *Host) {
 					} else {
 						if filepath.IsAbs(sess.SrcPath) {
 							action.Button(action.ButtonSpec{
-								Key:       "annotate-btn-save-orig",
-								LabelFunc: locales.AnnotateSaveOriginal,
-								Tone:      action.ToneOutline,
-								Size:      action.SizeSM,
+								Key:   "annotate-btn-save-orig",
+								Label: locales.AnnotateSaveOriginal,
+								Tone:  action.ToneOutline,
+								Size:  action.SizeSM,
 								OnClick: func() {
 									sess.Canvas.FlushText(sess.Doc)
 									_ = commitSaveOriginal(a, h, curMessages())
@@ -292,10 +292,10 @@ func buildOverlay(a *state.App, h *Host) {
 							})
 						}
 						action.Button(action.ButtonSpec{
-							Key:       "annotate-btn-save-as",
-							LabelFunc: locales.AnnotateSaveAs,
-							Tone:      action.ToneAccent,
-							Size:      action.SizeSM,
+							Key:   "annotate-btn-save-as",
+							Label: locales.AnnotateSaveAs,
+							Tone:  action.ToneAccent,
+							Size:  action.SizeSM,
 							OnClick: func() {
 								sess.Canvas.FlushText(sess.Doc)
 								_ = commitSaveAs(a, h, curMessages())

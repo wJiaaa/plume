@@ -35,14 +35,12 @@ const (
 
 // BannerSpec 描述页面或卡片内联横幅（用于需用户修复的常驻错误或重要提示）。
 type BannerSpec struct {
-	Key        string
-	Tone       BannerTone
-	Icon       *ui.SVG
-	Title      string
-	TitleFunc  func() string // 可选响应式标题文案，非空时优先于 Title 原地更新
-	Detail     string
-	DetailFunc func() string // 可选响应式正文文案，非空时优先于 Detail 且原地更新
-	Actions    func()
+	Key     string
+	Tone    BannerTone
+	Icon    *ui.SVG
+	Title   func() string // 可选标题文案读取器（nil 或返回空串时不占布局行）
+	Detail  func() string // 可选正文文案读取器（nil 或返回空串时不占布局行）
+	Actions func()
 }
 
 func bannerAccent(p theme.Palette, tone BannerTone) s.Color {
@@ -83,27 +81,21 @@ func Banner(spec BannerSpec) ui.Element {
 			)
 		}
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			if spec.TitleFunc != nil {
-				ui.Text(spec.TitleFunc).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
-			} else if spec.Title != "" {
-				ui.Text(spec.Title).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
+			if spec.Title != nil {
+				ui.Show(func() bool { return spec.Title() != "" }, func() {
+					ui.Text(spec.Title).Style(
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+						s.TextColor(s.Palette.Text),
+					)
+				})
 			}
-			if spec.DetailFunc != nil {
-				ui.Text(spec.DetailFunc).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-				)
-			} else if spec.Detail != "" {
-				ui.Text(spec.Detail).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-				)
+			if spec.Detail != nil {
+				ui.Show(func() bool { return spec.Detail() != "" }, func() {
+					ui.Text(spec.Detail).Style(
+						s.FontSize(theme.FontCaption), s.LineHeight(1.4),
+						s.TextColor(s.Palette.TextMuted),
+					)
+				})
 			}
 		})
 		if spec.Actions != nil {

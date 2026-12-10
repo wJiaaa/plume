@@ -129,7 +129,7 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 		).Children(func() {
 			eng.BuildCanvasWithOptions("shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, initM.AnnotateTextPlaceholder(), eng.CanvasOptions{
 				SrcImg: sess.res.Image,
-				ViewportFunc: func() eng.ViewportMapping {
+				Viewport: func() eng.ViewportMapping {
 					bounds := ui.Untrack(resolveBounds)
 					return eng.ViewportMapping{
 						ImgRect: bounds,
@@ -167,15 +167,15 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 			buildToolbar := func(m locales.Messages) {
 				eng.BuildFloatingToolbar("shot-ann-tb", sess.doc, eng.ToolbarConfig{
 					Labels: overlayToolbarLabels(m),
-					BubbleSideFunc: func() eng.BubbleSide {
+					BubbleSide: func() eng.BubbleSide {
 						tbPos, _, _ := resolveToolbarPos()
 						return tbPos.BubbleSide
 					},
-					ViewportWFunc: func() float32 {
+					ViewportW: func() float32 {
 						_, bounds, _ := resolveToolbarPos()
 						return bounds.W
 					},
-					BarLeftFunc: func() float32 {
+					BarLeft: func() float32 {
 						tbPos, _, _ := resolveToolbarPos()
 						return tbPos.X
 					},
@@ -183,7 +183,7 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 					OnDownload: onDownload,
 					OnCancel:   func() { s.closeCaptureWindow(captureOutcome{action: "cancel"}) },
 					OnConfirm:  func() { s.completeCaptureAction(sess, "copy") },
-					GrabbingFunc: func() bool {
+					Grabbing: func() bool {
 						_ = sess.watchUI()
 						return sess.toolbar.dragging
 					},

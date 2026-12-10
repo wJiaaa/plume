@@ -80,7 +80,7 @@ func buildFetchGroup(
 				}
 				action.Button(action.ButtonSpec{
 					Key:     "fetch-all-" + groupKey,
-					Label:   toggleLbl,
+					Label:   func() string { return toggleLbl },
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
 					OnClick: func() { setChecked(ids, !allOn) },
@@ -155,13 +155,29 @@ func buildFetchModelRow(
 		ui.Text(mid).Style(lblAttrs...)
 		switch {
 		case image:
-			display.Badge(display.BadgeSpec{Text: m.ModelCapImageOutput(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return m.ModelCapImageOutput() },
+				Tone:     display.BadgeInfo,
+				FontSize: theme.FontMicro,
+			})
 		case removing:
-			display.Badge(display.BadgeSpec{Text: m.FetchModelsWillRemove(), Tone: display.BadgeDanger, FontSize: theme.FontMicro})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return m.FetchModelsWillRemove() },
+				Tone:     display.BadgeDanger,
+				FontSize: theme.FontMicro,
+			})
 		case row.Custom:
-			display.Badge(display.BadgeSpec{Text: m.FetchModelsTyped(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return m.FetchModelsTyped() },
+				Tone:     display.BadgeInfo,
+				FontSize: theme.FontMicro,
+			})
 		case row.Existing != nil && !row.Listed:
-			display.Badge(display.BadgeSpec{Text: m.FetchModelsUnlisted(), Tone: display.BadgeNeutral, FontSize: theme.FontMicro}).
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return m.FetchModelsUnlisted() },
+				Tone:     display.BadgeNeutral,
+				FontSize: theme.FontMicro,
+			}).
 				Tooltip(m.FetchModelsUnlistedDetail())
 		}
 		ui.Spacer()

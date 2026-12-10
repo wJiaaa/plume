@@ -284,7 +284,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	// 窄窗（680×720，侧栏抽屉收起态）核验：所有按钮均落在卡片边界内无裁切。
 	h.app.SidebarOpen = false
 	h.app.Signals.Notify()
-	h.tester = ui.NewTester(h.app.view, 680, 720)
+	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 680, 720) })
 	h.settle()
 	if err := h.tester.Click("授权审批浮卡"); err != nil {
 		t.Fatalf("窄窗勾选多选第 1 项失败：%v", err)

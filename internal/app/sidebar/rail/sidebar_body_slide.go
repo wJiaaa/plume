@@ -69,7 +69,6 @@ func (st *sidebarBodySlideState) clearTransition() {
 type sidebarBodySlideReq struct {
 	keyPrefix    string
 	sidebarW     func() float32
-	reduced      bool
 	scroll       *ui.ScrollState
 	stickyBg     s.Color
 	vibrantOuter ui.Reader[bool]
@@ -202,7 +201,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 		if !st.transitionActive {
 			return false
 		}
-		if req.reduced || a.ReduceMotion() || r.Peek().Reduced || currentW() <= 0 {
+		if a.ReduceMotion() || r.Peek().Reduced || currentW() <= 0 {
 			st.clearTransition()
 			inTxSig.Set(0)
 			outTxSig.Set(0)
@@ -294,7 +293,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 			a.SessionList.Shortcuts.ListMoreOpen = false
 		}
 		prevID := st.current.id
-		st.syncTarget(next, nextOrder, currentW(), req.reduced || a.ReduceMotion() || r.Peek().Reduced)
+		st.syncTarget(next, nextOrder, currentW(), a.ReduceMotion() || r.Peek().Reduced)
 		if st.transitionActive && next.id != prevID {
 			showLeaving := st.leavingStartAlpha > 0.01
 			outTxSig.Set(st.leavingStartTx)
@@ -370,9 +369,9 @@ func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideR
 			Width:         w,
 			StickyBg:      req.stickyBg,
 			VibrantOuter:  req.vibrantOuter != nil && req.vibrantOuter.Peek(),
-			ReducedMotion: req.reduced,
+			ReducedMotion: a.ReduceMotion() || theme.Peek().Reduced,
 		})
 		return
 	}
-	a.buildSidebarDefaultChatBody(m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter, req.reduced)
+	a.buildSidebarDefaultChatBody(m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter)
 }

@@ -74,6 +74,9 @@ type App struct {
 	// 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调）与换肤工坊内置扩展状态
 	PluginSurfaces *pluginsurface.State
 	SkinStudio     SkinStudioState
+
+	// 主线程独占的 Toast 窗口所有权与票据状态（零互斥锁）。
+	toastOwners *toastOwnershipState
 }
 
 // SessionUIEntry 汇总单个会话在多窗口与双会话分屏间共享的 UI 单一事实源（草稿、面板态、滚动位等）。
@@ -194,57 +197,252 @@ func (a *App) SavePreferences() {
 	}
 }
 
-// PushToast 将提示定向推送至当前聚焦的子窗口，否则入队到主窗口待展示列表。
+type toastWindowOwner struct {
+	mounted   bool
+	unmounted bool
+	closing   bool
+}
+
+func (o *toastWindowOwner) alive() bool {
+	return o == nil || (!o.closing && !o.unmounted)
+}
+
+func (o *toastWindowOwner) canConsume() bool {
+	return o != nil && o.mounted && !o.closing && !o.unmounted
+}
+
+type toastTicket struct {
+	id        string
+	gen       int
+	origClose func()
+	owner     *toastWindowOwner
+	closed    bool
+}
+
+type toastOwnershipState struct {
+	main    *toastWindowOwner
+	popouts map[any]*toastWindowOwner
+	pending map[*[]ui.Toast][]*toastTicket
+}
+
+func (a *App) ensureToastOwnership() *toastOwnershipState {
+	if a.toastOwners == nil {
+		a.toastOwners = &toastOwnershipState{
+			main:    &toastWindowOwner{},
+			popouts: map[any]*toastWindowOwner{},
+			pending: map[*[]ui.Toast][]*toastTicket{},
+		}
+	}
+	return a.toastOwners
+}
+
+func (a *App) toastOwnerFor(ownerKey any) *toastWindowOwner {
+	st := a.ensureToastOwnership()
+	if ownerKey == nil {
+		return st.main
+	}
+	if o, ok := st.popouts[ownerKey]; ok && o != nil {
+		return o
+	}
+	o := &toastWindowOwner{}
+	st.popouts[ownerKey] = o
+	return o
+}
+
+func (a *App) syncedToastTickets(queue *[]ui.Toast) []*toastTicket {
+	st := a.ensureToastOwnership()
+	tickets := st.pending[queue]
+	if len(tickets) != len(*queue) {
+		tickets = make([]*toastTicket, len(*queue))
+		st.pending[queue] = tickets
+	}
+	return tickets
+}
+
+func (a *App) wrapToastOnClose(tk *toastTicket) func() {
+	return func() {
+		if tk.closed {
+			return
+		}
+		tk.closed = true
+		if tk.id != "" && a.Overlays.ToastCountGen[tk.id] == tk.gen {
+			delete(a.Overlays.ToastCounts, tk.id)
+		}
+		// 过期回调到达时检查归属窗口生命周期：已关闭/卸载的窗口不再执行业务清理回调。
+		if !tk.owner.alive() {
+			return
+		}
+		if tk.origClose != nil {
+			tk.origClose()
+		}
+	}
+}
+
+func (a *App) enqueueToastInto(queue *[]ui.Toast, owner *toastWindowOwner, t ui.Toast, existing *toastTicket) {
+	if queue == nil {
+		return
+	}
+	tickets := a.syncedToastTickets(queue)
+	tk := existing
+	if tk == nil {
+		tk = &toastTicket{id: t.ID, origClose: t.OnClose, owner: owner}
+		if t.ID != "" {
+			if a.Overlays.ToastCounts == nil {
+				a.Overlays.ToastCounts = map[string]int{}
+			}
+			if a.Overlays.ToastCountGen == nil {
+				a.Overlays.ToastCountGen = map[string]int{}
+			}
+			a.Overlays.ToastCounts[t.ID]++
+			a.Overlays.ToastCountGen[t.ID]++
+			tk.gen = a.Overlays.ToastCountGen[t.ID]
+		}
+		t.OnClose = a.wrapToastOnClose(tk)
+	} else {
+		tk.owner = owner
+		if tk.id != "" {
+			if a.Overlays.ToastCountGen == nil {
+				a.Overlays.ToastCountGen = map[string]int{}
+			}
+			a.Overlays.ToastCountGen[tk.id]++
+			tk.gen = a.Overlays.ToastCountGen[tk.id]
+		}
+	}
+
+	if t.ID != "" {
+		for i := range *queue {
+			if (*queue)[i].ID == t.ID {
+				(*queue)[i] = t
+				tickets[i] = tk
+				a.toastOwners.pending[queue] = tickets
+				a.Signals.Notify(kit.DomainOverlays)
+				return
+			}
+		}
+	}
+	*queue = append(*queue, t)
+	a.toastOwners.pending[queue] = append(tickets, tk)
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+// PushToast 将提示定向推送至当前聚焦的未关闭独立子窗口，否则入队到主窗口待展示列表。
 func (a *App) PushToast(t ui.Toast) {
 	for _, sw := range a.Panels.SessionWindows {
 		if sw != nil && !sw.Closing && sw.Win != nil && sw.Win.IsFocused() {
-			sw.PendingToasts = append(sw.PendingToasts, t)
-			sw.Win.Update(func() {})
+			a.EnqueueSessionWindowToast(sw, t)
 			return
 		}
 	}
 	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && !pw.Closing && pw.Win != nil && pw.Win.IsFocused() {
-			pw.PendingToasts = append(pw.PendingToasts, t)
-			pw.Win.Update(func() {})
+			a.EnqueuePanelWindowToast(pw, t)
 			return
 		}
 	}
 	a.EnqueueToast(t)
 }
 
-// EnqueueToast 将提示加入主窗口待展示队列，支持按 ID 原地去重累加计数。
+// EnqueueToast 将提示加入主窗口待展示队列，支持按 ID 原地去重累加计数并绑定主窗生命周期。
 func (a *App) EnqueueToast(t ui.Toast) {
-	if t.ID != "" {
-		if a.Overlays.ToastCounts == nil {
-			a.Overlays.ToastCounts = map[string]int{}
-		}
-		if a.Overlays.ToastCountGen == nil {
-			a.Overlays.ToastCountGen = map[string]int{}
-		}
-		id := t.ID
-		a.Overlays.ToastCountGen[id]++
-		gen := a.Overlays.ToastCountGen[id]
-		origOnClose := t.OnClose
-		t.OnClose = func() {
-			if a.Overlays.ToastCountGen[id] == gen {
-				delete(a.Overlays.ToastCounts, id)
-			}
-			if origOnClose != nil {
-				origOnClose()
-			}
-		}
-		a.Overlays.ToastCounts[id]++
-		for i := range a.PendingToasts {
-			if a.PendingToasts[i].ID == id {
-				a.PendingToasts[i] = t
-				a.Signals.Notify(kit.DomainOverlays)
-				return
+	a.enqueueToastInto(&a.PendingToasts, a.toastOwnerFor(nil), t, nil)
+}
+
+// EnqueueSessionWindowToast 将提示入队至指定独立会话窗（已关闭时回退至主窗），同步触发信号与窗口帧唤醒。
+func (a *App) EnqueueSessionWindowToast(sw *SessionPopoutWindow, t ui.Toast) {
+	if sw == nil || sw.Closing {
+		a.EnqueueToast(t)
+		return
+	}
+	a.enqueueToastInto(&sw.PendingToasts, a.toastOwnerFor(sw), t, nil)
+	if sw.Win != nil {
+		sw.Win.Update(func() {})
+	}
+}
+
+// EnqueuePanelWindowToast 将提示入队至指定独立面板窗（已关闭时回退至主窗），同步触发信号与窗口帧唤醒。
+func (a *App) EnqueuePanelWindowToast(pw *PanelPopoutWindow, t ui.Toast) {
+	if pw == nil || pw.Closing {
+		a.EnqueueToast(t)
+		return
+	}
+	a.enqueueToastInto(&pw.PendingToasts, a.toastOwnerFor(pw), t, nil)
+	if pw.Win != nil {
+		pw.Win.Update(func() {})
+	}
+}
+
+// DrainPopoutToasts 在独立弹出窗关闭前先标记其生命周期结束，并将尚未消费的 Toast 原子迁回主窗（保留既有同 ID 计数不重复累加）。
+// 当对应弹出窗未曾挂载或已卸载时立即删除 popouts 映射项，避免永久强引用已关闭窗口；若仍挂载则留待根 ui.OnCleanup 释放。
+func (a *App) DrainPopoutToasts(ownerKey any, pending *[]ui.Toast) {
+	if ownerKey != nil && a.toastOwners != nil {
+		if o, ok := a.toastOwners.popouts[ownerKey]; ok && o != nil {
+			o.closing = true
+			if !o.mounted {
+				delete(a.toastOwners.popouts, ownerKey)
 			}
 		}
 	}
-	a.PendingToasts = append(a.PendingToasts, t)
-	a.Signals.Notify(kit.DomainOverlays)
+	if pending == nil || len(*pending) == 0 {
+		if pending != nil && a.toastOwners != nil {
+			delete(a.toastOwners.pending, pending)
+		}
+		return
+	}
+	st := a.ensureToastOwnership()
+	tickets := a.syncedToastTickets(pending)
+	items := append([]ui.Toast(nil), (*pending)...)
+	copiedTickets := append([]*toastTicket(nil), tickets...)
+	*pending = (*pending)[:0]
+	delete(st.pending, pending)
+
+	mainOwner := a.toastOwnerFor(nil)
+	for i, t := range items {
+		a.enqueueToastInto(&a.PendingToasts, mainOwner, t, copiedTickets[i])
+	}
+}
+
+// MountPendingToastConsumer 在窗口根作用域挂载待展示 Toast 消费者：仅确认当前窗口仍挂载存活时于 UI 线程消费一次。
+func (a *App) MountPendingToastConsumer(c *ui.Context, ownerKey any, pending *[]ui.Toast, allow func() bool) {
+	if a == nil || c == nil || pending == nil {
+		return
+	}
+	owner := a.toastOwnerFor(ownerKey)
+	if !owner.closing {
+		owner.mounted = true
+		owner.unmounted = false
+	}
+	scheduled := false
+	ui.OnCleanup(func() {
+		owner.mounted = false
+		owner.unmounted = true
+		if ownerKey != nil && owner.closing && a.toastOwners != nil && a.toastOwners.popouts[ownerKey] == owner {
+			delete(a.toastOwners.popouts, ownerKey)
+		}
+	})
+	canRun := func() bool {
+		return owner.canConsume() && (allow == nil || allow()) && len(*pending) > 0
+	}
+	ui.Effect(func() {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		if scheduled || !canRun() {
+			return
+		}
+		scheduled = true
+		c.Post(func() {
+			scheduled = false
+			if !canRun() {
+				return
+			}
+			items := append([]ui.Toast(nil), (*pending)...)
+			*pending = (*pending)[:0]
+			if a.toastOwners != nil {
+				delete(a.toastOwners.pending, pending)
+			}
+			for _, t := range items {
+				c.AddToast(t)
+			}
+		})
+	})
 }
 
 // currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑调用中无活跃窗口时安全返回 nil。

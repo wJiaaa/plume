@@ -290,8 +290,8 @@ func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPa
 				Icon:      icons.FileText,
 				IconSize:  24,
 				IconColor: pal.Peek().InkFaint,
-				Title:     locales.In(loc).PreviewOpenFailedTitle(),
-				Subtitle:  st.ErrText,
+				Title:     func() string { return locales.In(loc).PreviewOpenFailedTitle() },
+				Subtitle:  func() string { return st.ErrText },
 			})
 		})
 		return
@@ -345,8 +345,8 @@ func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPa
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
 			Key:      fmt.Sprintf("prev-doc-fb-%d", tab.Id),
 			Icon:     icons.FileText,
-			Title:    title,
-			Subtitle: fallbackSub,
+			Title:    func() string { return title },
+			Subtitle: func() string { return fallbackSub },
 			Actions: func() {
 				if st.Path == "" {
 					return

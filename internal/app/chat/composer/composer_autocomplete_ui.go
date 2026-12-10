@@ -251,9 +251,16 @@ func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, a
 			}
 		}
 		out[i] = kit.CommandMenuItem{
-			Key: pc.scoped("ac-item-" + it.Id), GroupKey: it.GroupKey, Group: it.Group,
-			Prefix: prefix, Name: name, Title: it.Title, Description: it.Subtitle,
-			Source: it.Badge, Icon: it.Icon, IconColorFunc: iconColFn,
+			Key:         pc.scoped("ac-item-" + it.Id),
+			GroupKey:    it.GroupKey,
+			Group:       it.Group,
+			Prefix:      prefix,
+			Name:        name,
+			Title:       it.Title,
+			Description: it.Subtitle,
+			Source:      it.Badge,
+			Icon:        it.Icon,
+			IconColor:   iconColFn,
 		}
 	}
 	return out
@@ -266,7 +273,13 @@ func commandMenuItemsEqual(a, b []kit.CommandMenuItem) bool {
 	for i := range a {
 		if a[i].Key != b[i].Key || a[i].Prefix != b[i].Prefix || a[i].Name != b[i].Name ||
 			a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].Source != b[i].Source ||
-			a[i].Icon != b[i].Icon || a[i].IconColor != b[i].IconColor {
+			a[i].Icon != b[i].Icon {
+			return false
+		}
+		if (a[i].IconColor == nil) != (b[i].IconColor == nil) {
+			return false
+		}
+		if a[i].IconColor != nil && ui.Untrack(a[i].IconColor) != ui.Untrack(b[i].IconColor) {
 			return false
 		}
 	}
@@ -308,15 +321,24 @@ func (a *view) buildAutocompleteMenuPopover(kind state.ComposerTriggerKind) {
 	})
 
 	kit.CommandMenu(kit.CommandMenuSpec{
-		Key: pc.scoped("composer-autocomplete"), Anchor: a.resolveAcAnchorEl(pc), Column: state.AnchorPaneHandle(a.App),
-		WidthMode: kit.PopoverWidthMatchAnchor, MaxHeight: kit.CommandMenuMaxHeight,
-		LabelFunc: func() string {
+		Key:       pc.scoped("composer-autocomplete"),
+		Anchor:    a.resolveAcAnchorEl(pc),
+		Column:    state.AnchorPaneHandle(a.App),
+		WidthMode: kit.PopoverWidthMatchAnchor,
+		MaxHeight: kit.CommandMenuMaxHeight,
+		Label: func() string {
 			lbl, _ := acMenuMeta(locales.In(c.Locale()), a.resolveAcPopoverPane().ac, kind)
 			return lbl
 		},
-		ItemsFn: itemsSig.Get, QueryFn: querySig.Get, ActiveFn: activeSig.Get, EmptyTextFn: emptySig.Get,
-		ScrollState: ac.EnsureScroll(), PointerGate: pointerGate, HandleEscape: true,
-		OnClose: func() { a.dismissAc(a.resolveAcPopoverPane().ac) }, OnCard: a.bindAcCardEscape(pc, ac),
+		Items:        itemsSig.Get,
+		Query:        querySig.Get,
+		Active:       activeSig.Get,
+		EmptyText:    emptySig.Get,
+		ScrollState:  ac.EnsureScroll(),
+		PointerGate:  pointerGate,
+		HandleEscape: true,
+		OnClose:      func() { a.dismissAc(a.resolveAcPopoverPane().ac) },
+		OnCard:       a.bindAcCardEscape(pc, ac),
 		OnHover: func(idx int) {
 			if curAC := a.resolveAcPopoverPane().ac; idx >= 0 && idx < len(curAC.Items) && curAC.Active != idx {
 				pointerGate.MarkPointerSelect(idx)

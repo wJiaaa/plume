@@ -267,13 +267,13 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 
 				ui.Show(func() bool { return snapMemo.Get().targetID != "" }, func() {
 					action.IconButton(action.IconSpec{
-						Key:         rowKey + "-jump",
-						Icon:        icons.ArrowUpRight,
-						LabelFunc:   func() string { return readMsg().OpenTargetSession },
-						TooltipFunc: func() string { return readMsg().OpenTargetSession },
-						Size:        theme.HeightXS,
-						IconSize:    12.5,
-						ShrinkZero:  true,
+						Key:        rowKey + "-jump",
+						Icon:       icons.ArrowUpRight,
+						Label:      func() string { return readMsg().OpenTargetSession },
+						Tooltip:    func() string { return readMsg().OpenTargetSession },
+						Size:       theme.HeightXS,
+						IconSize:   12.5,
+						ShrinkZero: true,
 						OnClick: func() {
 							if tid := snapMemo.Peek().targetID; tid != "" {
 								p.openTargetSession(tid)

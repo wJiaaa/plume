@@ -32,12 +32,13 @@ func spanText(st *viewState, text string) *ui.Span {
 }
 
 func TestInlineHTMLPolishStyles(t *testing.T) {
-	o := &Options{Theme: &Theme{
+	th := &Theme{
 		Deleted:     style.RGB(180, 20, 30),
 		Mark:        style.RGB(250, 220, 80),
 		Kbd:         style.RGB(230, 230, 230),
 		KbdPaddingX: 4,
-	}}
+	}
+	o := &Options{Theme: func() *Theme { return th }}
 	var v *ViewElement
 	tt := ui.NewTester(func() {
 		v = View("<del>gone</del> <mark>marked</mark> <sup>2</sup> <sub>n</sub> <kbd>Cmd</kbd>", o)
@@ -53,11 +54,11 @@ func TestInlineHTMLPolishStyles(t *testing.T) {
 		t.Fatalf("missing styled spans: %v", inlineSpans(st))
 	}
 	rg := style.Resolve(gone.Style)
-	if !rg.Strikethrough() || rg.TextColor() != o.Theme.Deleted {
+	if !rg.Strikethrough() || rg.TextColor() != th.Deleted {
 		t.Errorf("deleted span = %+v", *gone)
 	}
 	rm := style.Resolve(marked.Style)
-	if rm.Background() != o.Theme.Mark || rm.Radius() == 0 || rm.Padding().Left == 0 {
+	if rm.Background() != th.Mark || rm.Radius() == 0 || rm.Padding().Left == 0 {
 		t.Errorf("mark span = %+v", *marked)
 	}
 	rsup := style.Resolve(sup.Style)
@@ -69,7 +70,7 @@ func TestInlineHTMLPolishStyles(t *testing.T) {
 		t.Errorf("sub span = %+v", *sub)
 	}
 	rkbd := style.Resolve(kbd.Style)
-	if rkbd.Background() != o.Theme.Kbd || rkbd.FontSize() >= st.th.FontSize || rkbd.Padding().Left != o.Theme.KbdPaddingX {
+	if rkbd.Background() != th.Kbd || rkbd.FontSize() >= st.th.FontSize || rkbd.Padding().Left != th.KbdPaddingX {
 		t.Errorf("kbd span = %+v", *kbd)
 	}
 	assertCleanTester(t, tt)

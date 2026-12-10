@@ -36,22 +36,15 @@ func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState) (anchor, c
 	return ui.Element{}, ui.Element{}
 }
 
-type projectSortMenuKey struct {
-	open   bool
-	anchor ui.Element
-}
-
-// buildProjectSortMenu 画「项目」标题右侧的列表排序与展开/收起菜单（对齐旧版 ListMenu.tsx）。
+// buildProjectSortMenu 通过统一 PopoverHost 托管「项目」标题右侧的列表排序与展开/收起菜单。
 func (a *view) buildProjectSortMenu() {
-	ui.DynamicOn(func() projectSortMenuKey {
+	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
-		if !a.SessionList.ProjectSortMenuOpen {
-			return projectSortMenuKey{}
-		}
-		return projectSortMenuKey{open: true, anchor: a.SessionList.ProjectSortBtnHandle}
-	}, func(k projectSortMenuKey) {
-		if !k.open || !k.anchor.Valid() {
+		return a.SessionList.ProjectSortMenuOpen && a.SessionList.ProjectSortBtnHandle.Valid()
+	}, kit.PopoverHostOptions{}, func() {
+		anchor := a.SessionList.ProjectSortBtnHandle
+		if !anchor.Valid() {
 			return
 		}
 		closeMenu := func() {
@@ -59,8 +52,14 @@ func (a *view) buildProjectSortMenu() {
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		}
 		kit.Popover(kit.PopoverSpec{
-			Key: "project-sort-menu", Anchor: k.anchor, Placement: kit.PopoverBottom, Align: kit.PopoverAlignEnd,
-			Width: kit.PopoverWidthCompact, Role: ui.RoleMenu, LabelFunc: locales.ProjectSortMenuLabel, OnClose: closeMenu,
+			Key:       "project-sort-menu",
+			Anchor:    anchor,
+			Placement: kit.PopoverBottom,
+			Align:     kit.PopoverAlignEnd,
+			Width:     kit.PopoverWidthCompact,
+			Role:      ui.RoleMenu,
+			Label:     locales.ProjectSortMenuLabel,
+			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
 				c := ui.Current()
 				type sortBodyKey struct {
@@ -99,7 +98,11 @@ func (a *view) buildProjectSortMenu() {
 					for _, opt := range sortOpts {
 						mode := opt.mode
 						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-							Key: "psort-" + mode, Icon: opt.icon, IconSize: 14, Title: opt.label, Selected: sk.mode == mode,
+							Key:      "psort-" + mode,
+							Icon:     opt.icon,
+							IconSize: 14,
+							Title:    opt.label,
+							Selected: func() bool { return sk.mode == mode },
 							OnClick: func() {
 								closeMenu()
 								if a.host.SetGlobalProjectSortMode != nil {
@@ -250,7 +253,7 @@ func (a *view) buildSessionOpenInSubmenu(
 		Width:     SessionMenuWidth,
 		MaxHeight: kit.PopoverMaxHeight,
 		Role:      ui.RoleMenu,
-		LabelFunc: locales.SessionMenuOpenIn,
+		Label:     locales.SessionMenuOpenIn,
 		OnClose: func() {
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}

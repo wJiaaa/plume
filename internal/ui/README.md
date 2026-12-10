@@ -14,7 +14,7 @@
 | **L2-0 Tokens** | `tokens/motion/` | 标准动效时长、8 条缓动曲线、MyGo 1.0 过渡样式规格与双沿差速液态轨迹器 | `Duration*`、`Ease*`、`Spec`、`StripColorLag`、`SanitizeSpec`、`FieldFocusSpec`、`ButtonTransitionSpec`、`PopoverSpec`、`DialogSpec`、`ToastSpec`、`EdgeTrack` 等 |
 | **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 Lucide 线形 SVG 图标库（202 枚，stroke-width 1.85）与官方彩色品牌图标 | `ArrowLeft`、`Search`、`Settings`、`Store`、`Blocks`、`MessageCircle`、`ThumbsUp`、`BrandBadge` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `LightThemes`、`DarkThemes`、`SyntaxColors`、`ReadableInk`、`ResolveInlineColors` |
-| **L2-1 Atoms** | `atoms/layout/` | 全站原生滚动物理引擎、独立统一 Overlay 滚动块、内嵌滚动保护、分栏调宽器、分栏开关与边缘渐隐遮罩 | `NativeScroll`、`AttachNativeListPhysics`、`ProtectInnerScroll`、`EdgeResizer`、`SplitPaneToggle`、`ScrollbarStyle`、`VerticalScrollThumb`、`EdgeFadeGradient` |
+| **L2-1 Atoms** | `atoms/layout/` | 全站原生滚动物理引擎、独立统一 Overlay 滚动块、分栏调宽器、分栏开关与边缘渐隐遮罩 | `NativeScroll`、`AttachNativeListPhysics`、`EdgeResizer`、`SplitPaneToggle`、`ScrollbarStyle`、`VerticalScrollThumb`、`EdgeFadeGradient` |
 | **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、单选芯片与全站 **Lucide Animated** 原生部件级分段微动效引擎（70 枚专属分段图层 + 全站默认启用） | `Button`（8 语义 × 5 尺寸）、`IconButton`、`CopyButton`、`AnimatedIcon`、`Chip` |
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、状态圆点、内联语义横幅、标准化 Toast 卡片 | `EmptyState`、`StatusDot`、`Banner`、`ToastCard` |
 | **L2-1 Atoms** | `atoms/display/` | 实面卡片、克制徽标、角色头像、分隔行、分段进度条、内联芯片、代码改动 +N/−M 统计、平滑折叠与行露出 | `Card`、`Badge`、`AgentAvatar`、`AssignAvatars`、`DiffStat`、`DividerRow`、`SegmentedBar`、`Collapse`、`RevealRows` |
@@ -63,7 +63,7 @@ Tier 3 · engines   : thinking (0) | backdrop (0) | annotate (-> action, form, i
 1. **令牌唯一源**：颜色取自 `theme.Palette`，字号/字重/间距/控件高度取自 `theme.Font*` / `theme.Weight*` / `theme.Space*` / `theme.Height*`，禁止业务层硬编码 `#hex` 与魔法尺寸。
 2. **颜色只表达状态**：`p.Ok` / `p.Warning` / `p.Danger` / `p.Accent` 只用于明确状态和主焦点，不做大面积彩色装饰块或渐变堆砌。
 3. **主题过渡零撕裂与零重建（CI 强制）**：除 `internal/ui/tokens/theme/` 外，严禁裸写 `.Transition(...)`、`.Cache()`、`el.AnimateColor(...)`、`p.Dark` 布尔硬切或 `theme.DynamicPalette`；统一经 `theme.Bind` / `theme.Reader()` / `theme.ColorOf` / `theme.StyleOf` / `s.Palette.*`、`theme.HoverAttr` / `theme.HoverOf` / `theme.LiveHover`、`theme.MotionAttr` / `theme.ApplyMotion`、`theme.AnimateColorTo` 与连续 `cur.DarkMix` 驱动。
-4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics` / `anim.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌多行 `TextAreaBase` 统一加 `ProtectInnerScroll` 防止外层抢跑与滚透。
+4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics` / `anim.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌编辑器与多行输入由应用层 `kit.GuardNestedEditorScroll` 防止外层抢跑与滚透。
 5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`theme.LivePopoverShadow` / `kit.ApplyPopoverShadow`）与模态弹窗（`theme.LiveDialogShadow` / `kit.ApplyDialogShadow`）。
 6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
 7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 12 文件、附独立无头单测，跑通 `make check && make race` 后合入。

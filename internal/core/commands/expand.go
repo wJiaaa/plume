@@ -10,8 +10,10 @@ import (
 
 var placeholderRe = regexp.MustCompile(`\$(ARGUMENTS\b|@|\d+)`)
 
-// SplitArguments 按空白切分命令参数，支持双引号与单引号包裹含空白词段及空引号参数。
-// 刻意不做反斜杠转义，避免破坏 Windows 路径等包含反斜杠的输入。
+// SplitArguments 按 Unicode 空白切分参数词，支持单引号与双引号包裹含空白片段（如 k="v 1"）及空引号参数（双引号 "" 与单引号空串）。
+//
+// 输入为空串或仅含空白时返回 nil；引号在词段内部开启/闭合时会剥离引号字符并合并为同一词段；
+// 若引号未闭合则将剩余内容并入最后一个参数。刻意不解释反斜杠转义，避免破坏 Windows 路径（如 C:\foo\bar）。
 func SplitArguments(rest string) []string {
 	var out []string
 	var current strings.Builder

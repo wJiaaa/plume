@@ -53,14 +53,21 @@ func (a *view) buildMagpieManagedEditor(m locales.Messages) {
 				return st.SaveError
 			}, func(saveErr string) {
 				if saveErr != "" {
-					feedback.Banner(feedback.BannerSpec{Key: "magpie-save-error", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: saveErr})
+					feedback.Banner(feedback.BannerSpec{
+						Key:    "magpie-save-error",
+						Tone:   feedback.BannerDanger,
+						Icon:   icons.CircleAlert,
+						Detail: func() string { return saveErr },
+					})
 				}
 			})
 			feedback.Banner(feedback.BannerSpec{
-				Key:    "magpie-managed-banner",
-				Tone:   feedback.BannerInfo,
-				Icon:   icons.Info,
-				Detail: "已接入 Magpie 网关：编辑名称、连接、密钥与模型列表将直接写回 magpie/credentials.json，不写入 settings.json 且不参与导入导出。",
+				Key:  "magpie-managed-banner",
+				Tone: feedback.BannerInfo,
+				Icon: icons.Info,
+				Detail: func() string {
+					return "已接入 Magpie 网关：编辑名称、连接、密钥与模型列表将直接写回 magpie/credentials.json，不写入 settings.json 且不参与导入导出。"
+				},
 			})
 			ui.DynamicOn(func() string {
 				_ = a.Signals.Watch(kit.DomainSettings)
@@ -68,8 +75,11 @@ func (a *view) buildMagpieManagedEditor(m locales.Messages) {
 			}, func(gwErr string) {
 				if gwErr != "" {
 					feedback.Banner(feedback.BannerSpec{
-						Key: "magpie-managed-error", Tone: feedback.BannerDanger, Icon: icons.TriangleAlert,
-						Title: m.SettingsModelsConfigError(), Detail: gwErr,
+						Key:    "magpie-managed-error",
+						Tone:   feedback.BannerDanger,
+						Icon:   icons.TriangleAlert,
+						Title:  func() string { return m.SettingsModelsConfigError() },
+						Detail: func() string { return gwErr },
 					})
 				}
 			})
@@ -206,8 +216,12 @@ func (a *view) buildMagpieHeading(m locales.Messages) {
 				setproviders.ToggleMagpieEnabled(a.App, a.host.Providers, on)
 			})
 			action.IconButton(action.IconSpec{
-				Key: "magpie-rename-icon", Icon: icons.Pencil, Label: m.ProviderRename(),
-				Size: theme.HeightMD, IconSize: 14, Tone: action.IconToneGhost,
+				Key:      "magpie-rename-icon",
+				Icon:     icons.Pencil,
+				Label:    func() string { return m.ProviderRename() },
+				Size:     theme.HeightMD,
+				IconSize: 14,
+				Tone:     action.IconToneGhost,
 				OnClick: func() {
 					st.DraftName = curName()
 					st.Renaming = true
@@ -225,7 +239,13 @@ func (a *view) buildMagpieHeading(m locales.Messages) {
 			} else if bk.connected {
 				badgeText, tone = m.SettingsModelsConnected(bk.count), display.BadgeSuccess
 			}
-			display.Badge(display.BadgeSpec{Text: badgeText, Tone: tone, Dot: true, Outlined: true, FontSize: theme.FontCaption})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return badgeText },
+				Tone:     tone,
+				Dot:      true,
+				Outlined: true,
+				FontSize: theme.FontCaption,
+			})
 		})
 	})
 }

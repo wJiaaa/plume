@@ -28,7 +28,7 @@ type sessRefPayload struct {
 }
 
 func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := h.requireOps(); err != nil {

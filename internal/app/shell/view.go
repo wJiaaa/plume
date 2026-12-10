@@ -59,12 +59,20 @@ func (vs *shellViewState) narrowDrawer() bool     { return vs.layoutMemo.Get().n
 
 func (a *app) view() {
 	c := ui.Current()
+	anim.BindWindowScrollClaim(c)
+	anim.BindWindowLightboxOwnership(c)
 	palRes := panelskinstudio.NewThemeResolver(&a.App, &a.panels.skinstudio)
 	theme.Bind(palRes)
 
-	a.scheduleToastFlushEffect(c)
-	ui.Effect(func() {
-		a.watchDomains(kit.DomainPanel, kit.DomainPlugins)
+	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !a.Overlays.OnboardingOpen })
+	firstFlushPanel := true
+	ui.Watch(func() [2]uint64 {
+		return [2]uint64{a.Signals.Watch(kit.DomainPanel), a.Signals.Watch(kit.DomainPlugins)}
+	}, func(_, _ [2]uint64) {
+		if firstFlushPanel {
+			firstFlushPanel = false
+			return
+		}
 		panelframe.FlushPendingPanelHeaderActions(&a.App, &a.panels.frame)
 	})
 	ui.Effect(func() {
@@ -227,6 +235,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			chatPadRight: chatPadRight, titlePadLeft: titlePadLeft, panelTopLeftPad: panelTopLeftPad,
 		}
 	})
+	firstGeomSync := true
 	ui.Watch(func() [7]float32 {
 		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
 		ls, g := layoutMemo.Get(), geomMemo.Get()
@@ -236,11 +245,18 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		a.ChatSplit.ColumnSig = [6]float32{cur[0], cur[1], cur[2], cur[3], cur[4], cur[5]}
 		if cur[6] > 0 && !a.Composer.Panes.IsSplit() {
 			prevDocked, prevOverlay := a.Overlays.EnvCard.DockedActive, a.Overlays.EnvCard.OverlayOpen
-			a.Overlays.EnvCard.SyncStageWidth(cur[6])
+			if firstGeomSync {
+				if _, changed := a.Overlays.EnvCard.SyncStageWidthQuiet(cur[6]); changed {
+					c.Post(a.Overlays.EnvCard.Touch)
+				}
+			} else {
+				a.Overlays.EnvCard.SyncStageWidth(cur[6])
+			}
 			if a.Overlays.EnvCard.DockedActive != prevDocked || a.Overlays.EnvCard.OverlayOpen != prevOverlay {
 				c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 			}
 		}
+		firstGeomSync = false
 	})
 	return &shellViewState{
 		hasHeaderBar: hasHeaderBar, vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,

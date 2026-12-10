@@ -19,14 +19,19 @@ import (
 
 func waitUntilSession(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	deadline := time.After(timeout)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		if cond() {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("条件在 %v 内未满足", timeout)
+		}
 	}
-	t.Fatalf("条件在 %v 内未满足", timeout)
 }
 
 func TestDraftsAppendOnlyDeltaFlushAndCrashRecovery(t *testing.T) {

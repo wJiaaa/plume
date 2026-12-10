@@ -120,16 +120,21 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	}
 	actionsLabelFn := locales.SidebarSessionActions
 	kit.IconButton(kit.IconButtonSpec{
-		Key: btnKey, Icon: icons.MoreHorizontal,
-		LabelFunc: actionsLabelFn,
-		TooltipFunc: func() string {
+		Key:   btnKey,
+		Icon:  icons.MoreHorizontal,
+		Label: actionsLabelFn,
+		Tooltip: func() string {
 			if menuOpenFn() {
 				return ""
 			}
 			return actionsLabelFn()
 		},
-		Size: 28, IconSize: 15,
-		ActiveFunc: menuOpenFn, ExpandedFunc: menuOpenFn, HasExpanded: true, Ref: handle,
+		Size:        28,
+		IconSize:    15,
+		Active:      menuOpenFn,
+		Expanded:    menuOpenFn,
+		HasExpanded: true,
+		Ref:         handle,
 		OnClick: func() {
 			if isMenuOpen() {
 				a.CloseSessionMenu()

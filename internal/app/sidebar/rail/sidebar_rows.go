@@ -26,7 +26,8 @@ func sessionDropLine(key string, r ui.Reader[theme.Palette]) {
 // buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
 func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
 	r := theme.Reader()
-	canDrag, reduced := draggable && projectID != "" && len(nodes) > 1, a.ReduceMotion() || r.Peek().Reduced
+	canDrag := draggable && projectID != "" && len(nodes) > 1
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		for idx, node := range nodes {
 			n, i := node, idx
@@ -41,10 +42,10 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 			nodeWrap.Children(func() {
 				a.sessionRow(keyPrefix, n.Summary, now, sessionRowOpts{children: n.Children, projectID: projectID, dragIndex: i, canDrag: canDrag, rootIDs: rootIDs, dragHost: nodeWrap})
 				if len(n.Children) > 0 {
-					anim.PlumeCollapse(keyPrefix+"children-"+n.Summary.ID, func() bool {
+					anim.PlumeCollapseDynamic(keyPrefix+"children-"+n.Summary.ID, func() bool {
 						_ = a.Signals.Watch(kit.DomainSidebar)
 						return !sidebarsess.IsParentSessionCollapsed(a.App, n.Summary.ID)
-					}, reduced, func() {
+					}, reducedFn, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(2)).Children(func() {
 							for _, child := range n.Children {
 								a.sessionRow(keyPrefix+"child-", child, now, sessionRowOpts{nested: true})
@@ -99,7 +100,6 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	}
 	rowKey, sessionID := keyPrefix+summary.ID, summary.ID
 	hasChildren := len(opts.children) > 0
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 
 	const controlsReserve float32 = 22*3 + 2*2 + 6 + 8
@@ -310,7 +310,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 					rowKey+"-title", title, 14, theme.WeightRegular,
 					func() s.Color { return sidebarRowTitleColor(decMemo.Get(), r.Get()) },
 					func() bool { return hoveredSig.Get() && !menuOpen() },
-					revealMemo, controlsReserve-6, reduced,
+					revealMemo, controlsReserve-6, false,
 				)
 				ui.Show(func() bool { return !revealMemo.Get() }, func() {
 					type trailKey struct {
@@ -326,7 +326,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 							decTick: refreshTick.Get(), locale: c.Locale(),
 						}
 					}, func(tk trailKey) {
-						a.buildSidebarRowTrailing(rowKey, summary, opts, tk.sel, tk.col, decMemo.Peek(), reduced, now, r, locales.In(tk.locale))
+						a.buildSidebarRowTrailing(rowKey, summary, opts, tk.sel, tk.col, decMemo.Peek(), a.ReduceMotion() || r.Peek().Reduced, now, r, locales.In(tk.locale))
 					})
 				})
 			})
@@ -349,7 +349,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 
 		ui.Show(showFoldMemo, func() {
 			ui.DynamicOn(collapsed, func(isCollapsed bool) {
-				foldBtn := sidebarsess.BuildThreadFoldButton(a.App, rowKey+"-fold", sessionID, title, isCollapsed, reduced, openContextMenuFromEl)
+				foldBtn := sidebarsess.BuildThreadFoldButton(a.App, rowKey+"-fold", sessionID, title, isCollapsed, a.ReduceMotion() || r.Peek().Reduced, openContextMenuFromEl)
 				bindSessionRowKbFocus(foldBtn, kbModeSig)
 			})
 		})
@@ -361,30 +361,47 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				// 只说出最终选用的文案，被覆盖掉的那组无法被认领，会触发整窗重建。
-				pinIcon, pinTip, pinLabel := icons.Pin, "", ""
+				pinIcon := icons.Pin
+				pinTip := locales.SidebarPinSession
+				pinLabel := func() string { return locales.SidebarPinSessionLabel(title) }
 				if summary.Pinned {
-					pinIcon, pinTip, pinLabel = icons.PinOff, locales.SessionMenuUnpin(), locales.SidebarUnpinSessionLabel(title)
-				} else {
-					pinTip, pinLabel = locales.SidebarPinSession(), locales.SidebarPinSessionLabel(title)
+					pinIcon = icons.PinOff
+					pinTip = locales.SessionMenuUnpin
+					pinLabel = func() string { return locales.SidebarUnpinSessionLabel(title) }
 				}
 				pinBtn := kit.SidebarSmallIconButton(rowKey+"-pin", pinLabel, pinTip, pinIcon, false, func() {
 					sidebarsess.SetSessionPinned(a.App, a.host.Sessions, sessionID, !summary.Pinned)
 				}, openContextMenuFromEl)
-				archiveBtn := kit.SidebarSmallIconButton(rowKey+"-archive", locales.SidebarArchiveSessionLabel(title), locales.SidebarArchiveSession(), icons.Archive, false, func() {
-					sidebarsess.SetSessionArchived(a.App, a.host.Sessions, sessionID, true)
-				}, openContextMenuFromEl)
+				archiveBtn := kit.SidebarSmallIconButton(
+					rowKey+"-archive",
+					func() string { return locales.SidebarArchiveSessionLabel(title) },
+					locales.SidebarArchiveSession,
+					icons.Archive,
+					false,
+					func() {
+						sidebarsess.SetSessionArchived(a.App, a.host.Sessions, sessionID, true)
+					},
+					openContextMenuFromEl,
+				)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(rowKey+"-more", locales.SidebarSessionActionsLabel(title), locales.SidebarSessionActions(), icons.MoreHorizontal, menuOpenRaw(), func() {
-					mn := a.SessionList.Menu
-					if mn != nil && mn.SessionID == sessionID && mn.AnchorKey == rowKey && !mn.BelowAnchor && !mn.FromPoint {
-						a.CloseSessionMenu()
-						a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-						return
-					}
-					a.SessionMenuAnchorHandle = moreBtn
-					sidebarsess.OpenSessionMenuAtAnchor(a.App, sessionID, rowKey)
-				}, openContextMenuFromEl)
+				moreBtn = kit.SidebarSmallIconButton(
+					rowKey+"-more",
+					func() string { return locales.SidebarSessionActionsLabel(title) },
+					locales.SidebarSessionActions,
+					icons.MoreHorizontal,
+					menuOpenRaw(),
+					func() {
+						mn := a.SessionList.Menu
+						if mn != nil && mn.SessionID == sessionID && mn.AnchorKey == rowKey && !mn.BelowAnchor && !mn.FromPoint {
+							a.CloseSessionMenu()
+							a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+							return
+						}
+						a.SessionMenuAnchorHandle = moreBtn
+						sidebarsess.OpenSessionMenuAtAnchor(a.App, sessionID, rowKey)
+					},
+					openContextMenuFromEl,
+				)
 				bindSessionRowKbFocus(pinBtn, kbModeSig)
 				bindSessionRowKbFocus(archiveBtn, kbModeSig)
 				bindSessionRowKbFocus(moreBtn, kbModeSig)

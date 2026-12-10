@@ -124,8 +124,11 @@ func (p *Plugin) buildSettingsConfigCard(
 						})
 				})
 				action.Button(action.ButtonSpec{
-					Key: "wt-cfg-root-choose", LabelFunc: wtLocFn(c, locales.Messages.WtSettingsRootChoose),
-					Icon: icons.FolderOpen, Tone: action.ToneOutline, Size: action.SizeSM,
+					Key:     "wt-cfg-root-choose",
+					Label:   wtLocFn(c, locales.Messages.WtSettingsRootChoose),
+					Icon:    icons.FolderOpen,
+					Tone:    action.ToneOutline,
+					Size:    action.SizeSM,
 					OnClick: func() { p.pickRootDirFromDialog() },
 				})
 			})
@@ -175,9 +178,14 @@ func (p *Plugin) buildSettingsConfigCard(
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				action.IconButton(action.IconSpec{
-					Key: "wt-cfg-keep-dec", Icon: icons.Minus, Label: "-", Size: 26, IconSize: 12, ShrinkZero: true,
-					DisabledFunc: p.settingsBool(func() bool { return p.currentConfig().KeepLimit <= wt.MinKeepLimit }),
-					OnClick:      func() { p.saveConfigKeepLimit(p.currentConfig().KeepLimit - 1) },
+					Key:        "wt-cfg-keep-dec",
+					Icon:       icons.Minus,
+					Label:      func() string { return "-" },
+					Size:       26,
+					IconSize:   12,
+					ShrinkZero: true,
+					Disabled:   p.settingsBool(func() bool { return p.currentConfig().KeepLimit <= wt.MinKeepLimit }),
+					OnClick:    func() { p.saveConfigKeepLimit(p.currentConfig().KeepLimit - 1) },
 				})
 				ui.Row().Style(s.Width(54), s.Height(28), s.Padding(0, 8), s.BorderWidth(1), s.Align(s.Center), inputShellAttr).Children(func() {
 					in := ui.TextInputBase(keepSig)
@@ -204,15 +212,22 @@ func (p *Plugin) buildSettingsConfigCard(
 						})
 				})
 				action.IconButton(action.IconSpec{
-					Key: "wt-cfg-keep-inc", Icon: icons.Plus, Label: "+", Size: 26, IconSize: 12, ShrinkZero: true,
-					DisabledFunc: p.settingsBool(func() bool { return p.currentConfig().KeepLimit >= wt.MaxKeepLimit }),
-					OnClick:      func() { p.saveConfigKeepLimit(p.currentConfig().KeepLimit + 1) },
+					Key:        "wt-cfg-keep-inc",
+					Icon:       icons.Plus,
+					Label:      func() string { return "+" },
+					Size:       26,
+					IconSize:   12,
+					ShrinkZero: true,
+					Disabled:   p.settingsBool(func() bool { return p.currentConfig().KeepLimit >= wt.MaxKeepLimit }),
+					OnClick:    func() { p.saveConfigKeepLimit(p.currentConfig().KeepLimit + 1) },
 				})
 				action.Button(action.ButtonSpec{
-					Key: "wt-cfg-clean-now", LabelFunc: wtLocFn(c, locales.Messages.WtSettingsCleanNow),
-					Tone: action.ToneOutline, Size: action.SizeSM,
-					DisabledFunc: p.settingsBool(func() bool { return p.cleaning.Load() }),
-					OnClick:      func() { p.runManualClean() },
+					Key:      "wt-cfg-clean-now",
+					Label:    wtLocFn(c, locales.Messages.WtSettingsCleanNow),
+					Tone:     action.ToneOutline,
+					Size:     action.SizeSM,
+					Disabled: p.settingsBool(func() bool { return p.cleaning.Load() }),
+					OnClick:  func() { p.runManualClean() },
 				})
 			})
 		})

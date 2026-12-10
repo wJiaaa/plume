@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"plume/internal/core/workspace"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // ErrSymlinkRejected 表示 .plume 目录或 .plume/config.json 为符号链接或逃逸出工作区而被安全拦截。
@@ -319,24 +320,5 @@ func writeJSONAtomic(path string, v any, mode os.FileMode) error {
 		return err
 	}
 	closed = true
-	return renameFileWithRetry(tmp, path)
-}
-
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := range attempts {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
+	return atomicfile.RenameWithRetry(tmp, path)
 }

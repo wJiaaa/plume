@@ -452,16 +452,19 @@ func TestPanelLRUDormantTabAsyncReloadAndDedup(t *testing.T) {
 	close(reloadRelease)
 
 	// 等待异步重载完成并触发 uiNotif 刷新。
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		cur := p.mgr.ListTabs("sess-A")
 		if len(cur) == 1 && cur[0].Loaded && !cur[0].Creating && p.uiNotif.Version() > notifBefore {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatalf("dormant tab did not finish async reload in time: tabs=%+v notif=%d->%d", cur, notifBefore, p.uiNotif.Version())
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	if gotCalls := drv.newPageCallCount.Load() - callsBefore; gotCalls != 1 {
 		t.Fatalf("expected deduplicated async reload to call NewPage exactly once, got %d", gotCalls)

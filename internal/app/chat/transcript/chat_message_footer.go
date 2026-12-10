@@ -17,6 +17,8 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -77,12 +79,13 @@ func computeTurnStats(turnMsgs []*state.ChatMessage) *state.TurnFooterStats {
 }
 
 type tailRenderKey struct {
-	mode      uint8 // 0=none, 1=running, 2=failed, 3=resume
-	msgID     int
-	text      string
-	hint      string
-	hasBgWork bool
-	aborted   bool
+	mode       uint8 // 0=none, 1=running, 2=failed, 3=resume
+	msgID      int
+	stopReason session.TurnStopReason
+	text       string
+	hint       string
+	hasBgWork  bool
+	aborted    bool
 }
 
 // buildTranscriptTailFor 以静态快照渲染转录底部运行行或停下/失败续写行（供非列表单测直接调用）。
@@ -114,10 +117,14 @@ func (a *view) buildTranscriptTailLiveFor(
 		last, running, revealed := readLast(), readRunning != nil && readRunning(), readRevealed == nil || readRevealed()
 		hideTodoNote := (cp == nil || !cp.IsChild()) && cards.HasVisiblePlanCard(a.App, view, sid)
 		hasBgWork, aborted := cards.HasBlockingBackgroundWork(a.App, sid), isTurnAbortedOrCanceled(view, last)
+		stopReason := session.StopReasonDone
+		if view != nil && view.LastStop != nil {
+			stopReason = view.LastStop.Reason
+		}
 		if last == nil {
 			if !running {
-				if note := resumeNoteForStoppedTurn(m, view, nil, hideTodoNote); note != "" {
-					return tailRenderKey{mode: 3, text: note, hasBgWork: hasBgWork, aborted: aborted}
+				if note := resumeNoteForStoppedTurn(m, view, nil, hideTodoNote, hasBgWork); note != "" {
+					return tailRenderKey{mode: 3, stopReason: stopReason, text: note, hasBgWork: hasBgWork, aborted: aborted}
 				}
 			}
 			return tailRenderKey{}
@@ -126,10 +133,10 @@ func (a *view) buildTranscriptTailLiveFor(
 			return tailRenderKey{mode: 1}
 		}
 		if last.Failed != "" {
-			return tailRenderKey{mode: 2, msgID: last.Id, text: last.Failed, hint: last.FailedHint, hasBgWork: hasBgWork, aborted: aborted}
+			return tailRenderKey{mode: 2, msgID: last.Id, stopReason: stopReason, text: last.Failed, hint: last.FailedHint, hasBgWork: hasBgWork, aborted: aborted}
 		}
-		if note := resumeNoteForStoppedTurn(m, view, last, hideTodoNote); note != "" {
-			return tailRenderKey{mode: 3, msgID: last.Id, text: note, hasBgWork: hasBgWork, aborted: aborted}
+		if note := resumeNoteForStoppedTurn(m, view, last, hideTodoNote, hasBgWork); note != "" {
+			return tailRenderKey{mode: 3, msgID: last.Id, stopReason: stopReason, text: note, hasBgWork: hasBgWork, aborted: aborted}
 		}
 		return tailRenderKey{}
 	})
@@ -192,7 +199,7 @@ func (a *view) buildTranscriptTailLiveFor(
 			})
 			return
 		}
-		a.buildResumeRowFor(cp, tk.text, tk.msgID, pal, readMsgs, continueAction, retryAction)
+		a.buildResumeRowFor(cp, tk.text, tk.stopReason, tk.msgID, readMsgs, continueAction, retryAction)
 	})
 }
 
@@ -219,8 +226,9 @@ func isTurnAbortedOrCanceled(view *state.SessionView, last *state.ChatMessage) b
 		(view != nil && view.LastStop != nil && view.LastStop.Reason == session.StopReasonAborted)
 }
 
-// resumeNoteForStoppedTurn 根据持久化的 TurnStop、末尾消息状态与未完成待办映射安静的停机恢复文案（计划卡已在对话中展示时隐藏重复待办提示）。
-func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage, hideIncompleteTodo bool) string {
+// resumeNoteForStoppedTurn 根据持久化的 TurnStop、末尾消息状态与未完成待办映射停机恢复文案。
+// 当存在活跃子智能体/后台任务等待自动回传（hasBgWork=true）时，不误展示历史 StopReasonStalled 停滞告警。
+func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last *state.ChatMessage, hideIncompleteTodo, hasBgWork bool) string {
 	if view != nil && view.LastStop != nil {
 		switch view.LastStop.Reason {
 		case session.StopReasonDone, "":
@@ -239,6 +247,9 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 			}
 			return m.LoopOutputLimit()
 		case session.StopReasonStalled:
+			if hasBgWork {
+				return ""
+			}
 			if strings.TrimSpace(view.LastStop.Error) != "" {
 				return view.LastStop.Error
 			}
@@ -256,36 +267,81 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 	return ""
 }
 
-// buildResumeRowFor 对齐旧 Plume ResumeRow.tsx：页面上最安静的注脚（20px 轻量图标按钮，重试带目标会话确认弹窗）。
-func (a *view) buildResumeRowFor(cp *pane.ChatPane, note string, msgID int, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, continueAction, retryAction func()) {
-	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("resume-%d", msgID))).Style(s.Width(s.Fill), s.Height(24), s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.Text(note).Style(s.FontSize(13), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(note)
-		if continueAction != nil || retryAction != nil {
-			ui.Text("·").Style(s.FontSize(13), s.TextColor(palLine(pal)), s.SingleLine(true), s.NoShrink(true))
+// buildResumeRowFor 通过统一 L2 feedback.NoticeBar 渲染消息底部停机恢复轻提示条：
+// 异常停滞/上限/错误采用柔和琥珀告警态，用户中断采用中性暂停态，右侧使用明确文字动作按钮（零孤立圆点与裸图标）。
+func (a *view) buildResumeRowFor(
+	cp *pane.ChatPane,
+	note string,
+	stopReason session.TurnStopReason,
+	msgID int,
+	readMsgs func() locales.Messages,
+	continueAction, retryAction func(),
+) {
+	tone := feedback.NoticeNeutral
+	icon := icons.Pause
+	switch stopReason {
+	case session.StopReasonStalled, session.StopReasonMaxTurns, session.StopReasonError:
+		tone = feedback.NoticeWarning
+		icon = icons.TriangleAlert
+	}
+	spec := feedback.NoticeBarSpec{
+		Key:     paneScopedKey(cp, fmt.Sprintf("resume-%d", msgID)),
+		Tone:    tone,
+		Icon:    icon,
+		Text:    func() string { return note },
+		Compact: true,
+	}
+	switch {
+	case continueAction != nil && retryAction != nil:
+		spec.Actions = func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
+				action.Button(action.ButtonSpec{
+					Key:     paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
+					Label:   func() string { return readMsgs().ChatContinue() },
+					Tooltip: func() string { return readMsgs().ChatContinueTooltip() },
+					Icon:    icons.Play,
+					Tone:    action.ToneSecondary,
+					Size:    action.SizeSM,
+					OnClick: continueAction,
+				})
+				action.Button(action.ButtonSpec{
+					Key:     paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
+					Label:   func() string { return readMsgs().RetryConfirmButton() },
+					Tooltip: func() string { return readMsgs().ChatRegenerateTooltip() },
+					Icon:    icons.RotateCcw,
+					Tone:    action.ToneGhost,
+					Size:    action.SizeSM,
+					OnClick: retryAction,
+				})
+			})
 		}
-		if continueAction != nil {
-			a.quietIconButton(
-				paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
-				icons.Play,
-				func() string { return readMsgs().ChatContinue() },
-				func() string { return readMsgs().ChatContinueTooltip() },
-				continueAction,
-			)
-		}
-		if retryAction != nil {
-			a.quietIconButton(
-				paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
-				icons.RotateCcw,
-				func() string { return readMsgs().RetryConfirmButton() },
-				func() string { return readMsgs().ChatRegenerateTooltip() },
-				retryAction,
-			)
-		}
+	case continueAction != nil:
+		spec.ActionLabel = func() string { return readMsgs().ChatContinue() }
+		spec.ActionTooltip = func() string { return readMsgs().ChatContinueTooltip() }
+		spec.ActionIcon = icons.Play
+		spec.OnAction = continueAction
+	case retryAction != nil:
+		spec.ActionLabel = func() string { return readMsgs().RetryConfirmButton() }
+		spec.ActionTooltip = func() string { return readMsgs().ChatRegenerateTooltip() }
+		spec.ActionIcon = icons.RotateCcw
+		spec.OnAction = retryAction
+	}
+	ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
+		feedback.NoticeBar(spec)
 	})
 }
 
 func (a *view) quietIconButton(key string, icon *ui.SVG, labelFn, tipFn func() string, onClick func()) {
-	kit.IconButton(kit.IconButtonSpec{Key: key, Icon: icon, LabelFunc: labelFn, TooltipFunc: tipFn, Size: 20, IconSize: 11, Radius: theme.Peek().RSM, OnClick: onClick})
+	kit.IconButton(kit.IconButtonSpec{
+		Key:      key,
+		Icon:     icon,
+		Label:    labelFn,
+		Tooltip:  tipFn,
+		Size:     20,
+		IconSize: 11,
+		Radius:   theme.Peek().RSM,
+		OnClick:  onClick,
+	})
 }
 
 // buildUserMessageActionsFor 对齐旧 Plume UserBubble.tsx，所有会话操作优先走目标会话回调。
@@ -337,9 +393,14 @@ func (a *view) buildUserMessageActionsFor(
 					return locales.ChatEditResendLabel()
 				}
 				kit.IconButton(kit.IconButtonSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), Icon: icons.Undo,
-					LabelFunc: locales.ChatRevertEditLabel, TooltipFunc: undoTipFn,
-					Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn, Disabled: sessionRunning,
+					Key:      paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)),
+					Icon:     icons.Undo,
+					Label:    locales.ChatRevertEditLabel,
+					Tooltip:  undoTipFn,
+					Size:     26,
+					IconSize: 12.5,
+					Radius:   theme.Peek().RBtn,
+					Disabled: func() bool { return sessionRunning },
 					OnClick: func() {
 						a.SetConfirmTarget(paneID(cp), sid)
 						if sid != "" && a.host.RequestRevertMessageFor != nil {
@@ -350,9 +411,14 @@ func (a *view) buildUserMessageActionsFor(
 					},
 				})
 				kit.IconButton(kit.IconButtonSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), Icon: icons.Pencil,
-					LabelFunc: locales.ChatEditResendLabel, TooltipFunc: editTipFn,
-					Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn, Disabled: sessionRunning || !isLastUser,
+					Key:      paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)),
+					Icon:     icons.Pencil,
+					Label:    locales.ChatEditResendLabel,
+					Tooltip:  editTipFn,
+					Size:     26,
+					IconSize: 12.5,
+					Radius:   theme.Peek().RBtn,
+					Disabled: func() bool { return sessionRunning || !isLastUser },
 					OnClick: func() {
 						if sid != "" && a.host.BeginInlineEditFor != nil {
 							a.host.BeginInlineEditFor(sid, m)
@@ -365,9 +431,14 @@ func (a *view) buildUserMessageActionsFor(
 			})
 			if cp == nil || !cp.IsChild() {
 				kit.IconButton(kit.IconButtonSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), Icon: icons.Split,
-					LabelFunc: locales.ChatForkHere, TooltipFunc: locales.ChatForkHere,
-					Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn, Rotate90: true,
+					Key:      paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)),
+					Icon:     icons.Split,
+					Label:    locales.ChatForkHere,
+					Tooltip:  locales.ChatForkHere,
+					Size:     26,
+					IconSize: 12.5,
+					Radius:   theme.Peek().RBtn,
+					Rotate90: true,
 					OnClick: func() {
 						if sid != "" && a.host.ForkAtMessageFor != nil {
 							a.host.ForkAtMessageFor(sid, m)
@@ -446,9 +517,13 @@ func (a *view) buildReplyActionsFor(
 		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.ExtBundle != nil && a.RT.ExtBundle.Hooks != nil &&
 			a.RT.ExtBundle.Hooks.Records() != nil && len(a.RT.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
 			kit.IconButton(kit.IconButtonSpec{
-				Key: paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), Icon: icons.Webhook,
-				LabelFunc: locales.SettingsNavHooks, TooltipFunc: locales.SettingsNavHooks,
-				Size: 26, IconSize: 12.5, Radius: theme.Peek().RBtn,
+				Key:      paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)),
+				Icon:     icons.Webhook,
+				Label:    locales.SettingsNavHooks,
+				Tooltip:  locales.SettingsNavHooks,
+				Size:     26,
+				IconSize: 12.5,
+				Radius:   theme.Peek().RBtn,
 				OnClick: func() {
 					a.host.OpenHookRunsModal(hookSID)
 					a.focusMainIfPopout(cp)
@@ -468,9 +543,14 @@ func (a *view) copyMiniButtonWithTipFor(view *state.SessionView, cp *pane.ChatPa
 		tipFn = locales.ChatCopyMessageTooltip
 	}
 	btn, _ := kit.CopyIconButton(kit.CopyButtonSpec{
-		Key: paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)), Label: ui.Untrack(readMsgs).CommonCopy(), Tooltip: ui.Untrack(tipFn),
-		TextFunc: func() string { return a.formatMessageForCopy(view, cp, m) },
-		Copied:   copiedSig, Size: 30, IconSize: 15, Radius: theme.Peek().RBtn,
+		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
+		Label:    ui.Untrack(readMsgs).CommonCopy(),
+		Tooltip:  ui.Untrack(tipFn),
+		Text:     func() string { return a.formatMessageForCopy(view, cp, m) },
+		Copied:   copiedSig,
+		Size:     30,
+		IconSize: 15,
+		Radius:   theme.Peek().RBtn,
 	})
 	btn.Label(locales.CommonCopy).Tooltip(tipFn)
 }

@@ -201,7 +201,7 @@ func TestEnvironmentSplitRowModesStatesAndThemes(t *testing.T) {
 						Title:       "在 Zed 中打开",
 						MenuLabel:   "选择打开方式",
 						Anchor:      &splitAnchor,
-						OpenFunc:    openSig.Get,
+						Open:        openSig.Get,
 						OnClick:     func() { splitMainClicks++ },
 						OnMenuClick: func() { splitMenuClicks++; openSig.Set(!openSig.Peek()) },
 						OnHover:     func() { hoverCount++ },
@@ -211,7 +211,7 @@ func TestEnvironmentSplitRowModesStatesAndThemes(t *testing.T) {
 						Icon:        icons.GitBranch,
 						Title:       "feat/env-card",
 						AriaLabel:   "当前分支：feat/env-card",
-						Open:        true,
+						Open:        func() bool { return true },
 						OnMenuClick: func() { selectClicks++ },
 					})
 					EnvironmentSplitRow(EnvironmentSplitRowSpec{

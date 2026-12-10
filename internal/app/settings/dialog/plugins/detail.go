@@ -105,7 +105,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 						buildPluginToggleSwitch(m, st, host, item)
 					} else if item.Source == stateplugins.SourceBuiltin {
 						display.Badge(display.BadgeSpec{
-							Text: m.SettingsPluginsAlwaysOn(),
+							Text: func() string { return m.SettingsPluginsAlwaysOn() },
 							Tone: display.BadgeNeutral,
 						})
 					}
@@ -121,7 +121,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 				Key:    "plugins-error",
 				Tone:   feedback.BannerDanger,
 				Icon:   icons.CircleAlert,
-				Detail: errMsg,
+				Detail: func() string { return errMsg },
 			})
 		})
 
@@ -175,21 +175,33 @@ func buildPluginDetailTitleLine(m locales.Messages, item stateplugins.PluginOver
 			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		}
 		statusLabel, statusTone := pluginStatusBadge(item.Status, m)
-		display.Badge(display.BadgeSpec{Text: statusLabel, Tone: statusTone, Dot: true})
+		display.Badge(display.BadgeSpec{Text: func() string { return statusLabel }, Tone: statusTone, Dot: true})
 		if item.Source == stateplugins.SourceBuiltin {
 			if cat := pluginCategoryLabel(item.Category, m); cat != "" {
-				display.Badge(display.BadgeSpec{Text: cat, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: func() string { return cat }, Tone: display.BadgeNeutral})
 			}
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
-				display.Badge(display.BadgeSpec{Key: "plugin-detail-runtime-" + item.ID, Text: rtLabel, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Key:  "plugin-detail-runtime-" + item.ID,
+					Text: func() string { return rtLabel },
+					Tone: display.BadgeNeutral,
+				})
 			}
 			if originLabel := externalOriginLabel(item.Origin); originLabel != "" {
-				display.Badge(display.BadgeSpec{Key: "plugin-detail-origin-" + item.ID, Text: originLabel, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(display.BadgeSpec{
+					Key:      "plugin-detail-origin-" + item.ID,
+					Text:     func() string { return originLabel },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+				})
 			}
 		}
 		if item.ToolCount > 0 {
-			display.Badge(display.BadgeSpec{Text: m.SettingsPluginsToolCount(item.ToolCount), Tone: display.BadgeNeutral})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return m.SettingsPluginsToolCount(item.ToolCount) },
+				Tone: display.BadgeNeutral,
+			})
 		}
 	})
 }

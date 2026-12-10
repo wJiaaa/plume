@@ -281,3 +281,78 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 		t.Fatal("显式 ReduceMotion=off 时两套读取器均应返回 false")
 	}
 }
+
+func TestDraftQuotesEqualContract(t *testing.T) {
+	q1 := DraftQuote{Id: "q-1", Text: "第一段引用", From: "assistant"}
+	q2 := DraftQuote{Id: "q-2", Text: "第二段引用", From: "user"}
+
+	var handleA, handleB ui.Element
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			handleA = ui.Box().Key("draft-quote-handle-a")
+			handleB = ui.Box().Key("draft-quote-handle-b")
+		})
+	}, 200, 120)
+	tt.Frame()
+	if !handleA.Valid() || !handleB.Valid() || handleA == handleB {
+		t.Fatalf("应构造两个有效且互不相同的 ui.Element 句柄：valid=(%v,%v) same=%v", handleA.Valid(), handleB.Valid(), handleA == handleB)
+	}
+
+	cases := []struct {
+		name string
+		a, b []DraftQuote
+		want bool
+	}{
+		{name: "双 nil 相等", a: nil, b: nil, want: true},
+		{name: "nil 与空切片相等", a: nil, b: []DraftQuote{}, want: true},
+		{name: "空切片与 nil 相等", a: []DraftQuote{}, b: nil, want: true},
+		{name: "双空切片相等", a: []DraftQuote{}, b: []DraftQuote{}, want: true},
+		{name: "长度不同不等", a: []DraftQuote{q1}, b: []DraftQuote{q1, q2}, want: false},
+		{name: "顺序不同不等", a: []DraftQuote{q1, q2}, b: []DraftQuote{q2, q1}, want: false},
+		{
+			name: "仅 Id 不同不等",
+			a:    []DraftQuote{q1},
+			b:    []DraftQuote{{Id: "q-other", Text: q1.Text, From: q1.From}},
+			want: false,
+		},
+		{
+			name: "仅 Text 不同不等",
+			a:    []DraftQuote{q1},
+			b:    []DraftQuote{{Id: q1.Id, Text: "已修改正文", From: q1.From}},
+			want: false,
+		},
+		{
+			name: "仅 From 不同不等",
+			a:    []DraftQuote{q1},
+			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}},
+			want: false,
+		},
+		{name: "多元素完全相等", a: []DraftQuote{q1, q2}, b: []DraftQuote{q1, q2}, want: true},
+		{
+			name: "忽略瞬态 PendingInsert 字段差异",
+			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: true}},
+			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: false}},
+			want: true,
+		},
+		{
+			name: "忽略瞬态 Handle 字段差异（两不同非空元素）",
+			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleA}},
+			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleB}},
+			want: true,
+		},
+		{
+			name: "忽略瞬态 Handle 与 PendingInsert 同时不同",
+			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleA, PendingInsert: true}},
+			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From}},
+			want: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DraftQuotesEqual(tc.a, tc.b); got != tc.want {
+				t.Fatalf("DraftQuotesEqual(%+v, %+v) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}

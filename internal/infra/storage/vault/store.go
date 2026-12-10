@@ -2,17 +2,15 @@
 package vault
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
-	"time"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 type credentialsFile struct {
@@ -235,55 +233,5 @@ func (v *Vault) writeRawSecretsLocked(secrets map[string]string) error {
 		return err
 	}
 	payload = append(payload, '\n')
-	return writeFileAtomic(v.credFile, payload, 0o600)
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	var randBuf [4]byte
-	_, _ = rand.Read(randBuf[:])
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", path, os.Getpid(), hex.EncodeToString(randBuf[:]))
-
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = f.Close()
-		}
-		_ = os.Remove(tmp)
-	}()
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	closed = true
-
-	return renameFileWithRetry(tmp, path)
-}
-
-// renameFileWithRetry 执行原子重命名；Windows 上杀毒或索引占用偶发 EPERM/EBUSY/EACCES，退避重试 8 次。
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := range attempts {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
+	return atomicfile.WritePrivate(v.credFile, payload)
 }

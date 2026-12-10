@@ -245,8 +245,14 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 				return spec.OnRefresh != nil && boolOf(spec.ShowRefreshFunc, spec.ShowRefresh)()
 			}, func() {
 				action.IconButton(action.IconSpec{
-					Key: "market-refresh", Icon: icons.RefreshCw, Label: spec.RefreshLabel, Tooltip: spec.RefreshLabel,
-					Size: theme.HeightForm, IconSize: 14, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
+					Key:      "market-refresh",
+					Icon:     icons.RefreshCw,
+					Label:    func() string { return spec.RefreshLabel },
+					Tooltip:  func() string { return spec.RefreshLabel },
+					Size:     theme.HeightForm,
+					IconSize: 14,
+					Radius:   r.Peek().RBtn,
+					Tone:     action.IconToneMuted,
 					OnClick: func() {
 						st.ActionError = ""
 						st.ActionNotice = ""
@@ -262,8 +268,11 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 				return spec.OnAddConnector != nil && boolOf(spec.ShowAddConnFunc, spec.ShowAddConn)()
 			}, func() {
 				action.Button(action.ButtonSpec{
-					Key: "market-add-connector", Label: spec.AddConnectorLabel, Icon: icons.Plus,
-					Tone: action.TonePrimary, Size: action.SizeXL,
+					Key:   "market-add-connector",
+					Label: func() string { return spec.AddConnectorLabel },
+					Icon:  icons.Plus,
+					Tone:  action.TonePrimary,
+					Size:  action.SizeXL,
 					OnClick: func() {
 						st.Market.CloseMenu()
 						sig.SyncFromState()
@@ -284,8 +293,11 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 				return cnt > 0
 			}, func() {
 				action.Button(action.ButtonSpec{
-					Key: "market-update-all", Label: "全部更新", Icon: icons.Download,
-					Tone: action.ToneAccent, Size: action.SizeXL,
+					Key:     "market-update-all",
+					Label:   func() string { return "全部更新" },
+					Icon:    icons.Download,
+					Tone:    action.ToneAccent,
+					Size:    action.SizeXL,
 					OnClick: spec.OnUpdateAll,
 				})
 			})
@@ -356,8 +368,12 @@ func buildSearchField(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpe
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 			ui.Show(func() bool { return querySig.Get() != "" }, func() {
 				action.IconButton(action.IconSpec{
-					Key: "ext-search-clear-" + string(tab), Icon: icons.Close, Label: spec.ClearSearchLabel,
-					Size: 18, IconSize: 11, Radius: r.Peek().RSM,
+					Key:      "ext-search-clear-" + string(tab),
+					Icon:     icons.Close,
+					Label:    func() string { return spec.ClearSearchLabel },
+					Size:     18,
+					IconSize: 11,
+					Radius:   r.Peek().RSM,
 					OnClick: func() {
 						*queryPtr = ""
 						*focusPtr = focusTag

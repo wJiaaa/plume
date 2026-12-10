@@ -78,8 +78,11 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: "market-proj-personal", Title: spec.PersonalLabel, Icon: icons.Monitor,
-						Selected: chosen == nil, ReserveCheckSlot: true,
+						Key:              "market-proj-personal",
+						Title:            spec.PersonalLabel,
+						Icon:             icons.Monitor,
+						Selected:         func() bool { return chosen == nil },
+						ReserveCheckSlot: true,
 						OnClick: func() {
 							st.Market.SelectedProjectPath = ""
 							st.Market.CloseMenu()
@@ -95,8 +98,11 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 						for _, proj := range list {
 							pr := proj
 							overlay.MenuItem(overlay.MenuItemSpec{
-								Key: "market-proj-" + pr.ID, Title: pr.Name, Icon: icons.Folder,
-								Selected: chosen != nil && chosen.Path == pr.Path, ReserveCheckSlot: true,
+								Key:              "market-proj-" + pr.ID,
+								Title:            pr.Name,
+								Icon:             icons.Folder,
+								Selected:         func() bool { return chosen != nil && chosen.Path == pr.Path },
+								ReserveCheckSlot: true,
 								OnClick: func() {
 									st.Market.SelectedProjectPath = pr.Path
 									st.Market.CloseMenu()

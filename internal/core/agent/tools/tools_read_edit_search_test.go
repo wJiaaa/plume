@@ -104,7 +104,7 @@ func TestReadOutlineImageBMPLongLineAndPersistMtime(t *testing.T) {
 	if w := (writeTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"note.txt","content":"v2\n"}`)); w.IsError {
 		t.Fatalf("跨重启恢复已读记录后应允许覆写：%+v", w)
 	}
-	// 外部修改文件后再写应报「已被外部修改」。
+	// 外部修改文件后再写应报「已被外部修改」（C 类保留：确保真实文件系统 mtime 递增）。
 	time.Sleep(15 * time.Millisecond)
 	_ = os.WriteFile(note, []byte("external-edit-longer\n"), 0o644)
 	if w2 := (writeTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"note.txt","content":"v3\n"}`)); !w2.IsError || !strings.Contains(w2.Content, "外部修改") {

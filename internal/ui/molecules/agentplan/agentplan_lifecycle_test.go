@@ -121,35 +121,33 @@ func TestAgentPlanSameInstanceMorphDraftToRunningToDoneReport(t *testing.T) {
 					t.Fatalf("[%s] Running 稳态不应残留 Draft 或执行底栏文案 %q，画面=%q", tc.name, stale, tt.Texts())
 				}
 			}
-			for _, want := range []string{"1 of 3", "2 actions"} {
-				if !tt.HasText(want) {
-					t.Fatalf("[%s] Running 稳态缺少预期文案 %q，画面=%q", tc.name, want, tt.Texts())
+			if !tt.HasText("1 of 3") {
+				t.Fatalf("[%s] Running 稳态缺少预期进度文案 1 of 3，画面=%q", tc.name, tt.Texts())
+			}
+			for _, bannedSub := range []string{"2 actions", "1 actions", "Edited plan_step_row.go", "Read plan_types.go"} {
+				if tt.HasText(bannedSub) {
+					t.Fatalf("[%s] Running 稳态按 #013 Q2 不应渲染行内子步骤抽屉或计数芯片 %q，画面=%q", tc.name, bannedSub, tt.Texts())
 				}
 			}
-			if tt.HasText("Edited plan_step_row.go") {
-				t.Fatalf("[%s] Running 稳态进行中步骤子项默认应保持收起，画面=%q", tc.name, tt.Texts())
-			}
 
-			// 2. Running 态点击步骤节点：选中高亮迁移 + 同步平滑展开该步子项轨迹。
-			step2Btn, ok := tt.AccessByRole(ui.RoleButton, "Implement draft edit and morph transitions · 2 actions")
+			// 2. Running 态点击步骤节点：精准触发 OnSelectStep 迁移选中态（右侧详情联动由宿主负责，卡片内不展开行内子步骤抽屉）。
+			step2Btn, ok := tt.AccessByRole(ui.RoleButton, "Implement draft edit and morph transitions")
 			if !ok {
 				t.Fatalf("[%s] 未找到进行中步骤 2 点击热区，画面=%q", tc.name, tt.Texts())
 			}
 			tt.ClickAt(ui.Point{X: step2Btn.Bounds.X + 40, Y: step2Btn.Bounds.Y + step2Btn.Bounds.H/2})
-			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
-			if snapSig.Peek().SelectedStepID != "2" || !tt.HasText("Edited plan_step_row.go") {
-				t.Fatalf("[%s] 点击步骤 2 应选中 2 并展开子项，selected=%q texts=%q", tc.name, snapSig.Peek().SelectedStepID, tt.Texts())
+			if snapSig.Peek().SelectedStepID != "2" || tt.HasText("Edited plan_step_row.go") {
+				t.Fatalf("[%s] 点击步骤 2 应选中 2 且不展开行内子项，selected=%q texts=%q", tc.name, snapSig.Peek().SelectedStepID, tt.Texts())
 			}
-			histBtn, ok := tt.AccessByRole(ui.RoleButton, "Audit core plan schema · 1 actions")
+			histBtn, ok := tt.AccessByRole(ui.RoleButton, "Audit core plan schema")
 			if !ok {
-				t.Fatalf("[%s] 未找到已完成步骤 1 历史轨迹热区", tc.name)
+				t.Fatalf("[%s] 未找到已完成步骤 1 点击热区", tc.name)
 			}
 			tt.ClickAt(ui.Point{X: histBtn.Bounds.X + 40, Y: histBtn.Bounds.Y + histBtn.Bounds.H/2})
-			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
-			if snapSig.Peek().SelectedStepID != "1" || !tt.HasText("Read plan_types.go") {
-				t.Fatalf("[%s] 点击已完成步骤 1 应同步选中并展开历史 Substeps，selected=%q texts=%q",
+			if snapSig.Peek().SelectedStepID != "1" || tt.HasText("Read plan_types.go") {
+				t.Fatalf("[%s] 点击已完成步骤 1 应迁移选中态且不展开行内子项，selected=%q texts=%q",
 					tc.name, snapSig.Peek().SelectedStepID, tt.Texts())
 			}
 
@@ -430,10 +428,10 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
 				Card(Options{
-					Key:        "plan-reactive-labels",
-					Open:       openSig,
-					Snapshot:   func() Snapshot { return *snapSig.Get() },
-					LabelsFunc: func() Labels { return labelsFor(langSig.Get()) },
+					Key:      "plan-reactive-labels",
+					Open:     openSig,
+					Snapshot: func() Snapshot { return *snapSig.Get() },
+					Labels:   func() Labels { return labelsFor(langSig.Get()) },
 					Callbacks: Callbacks{
 						OnAddStep:      func(string) {},
 						OnKeepPlanning: func() {},

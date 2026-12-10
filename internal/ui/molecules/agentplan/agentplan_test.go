@@ -116,7 +116,7 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 
 			for _, want := range []string{
 				"Plan", "7 steps", "Add rate limiting to the public API", "3 of 7",
-				"21s", "48s", "29s", "Added by agent", "Skipped", "2 actions",
+				"21s", "48s", "29s", "Added by agent", "Skipped",
 				"Failed", "2 of 12 tests failed: the window resets one second late",
 				"Retry", "Skip",
 			} {
@@ -124,29 +124,15 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 					t.Fatalf("[%s] 缺少预期文案 %q，画面=%q", tc.name, want, tt.Texts())
 				}
 			}
-			for _, banned := range []string{"Step 6 failed", "Resume"} {
+			for _, banned := range []string{"Step 6 failed", "Resume", "2 actions", "Created rate-limit.test.ts"} {
 				if tt.HasText(banned) {
-					t.Fatalf("[%s] 失败执行态不应渲染已取消的底部 Footer 文案 %q，画面=%q", tc.name, banned, tt.Texts())
+					t.Fatalf("[%s] 失败执行态不应渲染已取消的底部 Footer 或行内子步骤文案 %q，画面=%q", tc.name, banned, tt.Texts())
 				}
 			}
 			for _, btnLbl := range []string{"Pause", "Resume"} {
 				if _, ok := tt.AccessByRole(ui.RoleButton, btnLbl); ok {
 					t.Fatalf("[%s] 失败执行态不应渲染底部 Footer %q 按钮", tc.name, btnLbl)
 				}
-			}
-			// 所有非 Draft 步骤（含失败步）子项默认收起，点击步骤后才平滑展开。
-			if tt.HasText("Created rate-limit.test.ts") || tt.HasText("Ran 12 tests") {
-				t.Fatalf("[%s] 失败步子项默认应保持收起，画面=%q", tc.name, tt.Texts())
-			}
-			failStepBtn, ok := tt.AccessByRole(ui.RoleButton, "Write tests for limits, bursts and window resets · 2 actions")
-			if !ok {
-				t.Fatalf("[%s] 未找到步骤 6 展开热区", tc.name)
-			}
-			tt.ClickAt(ui.Point{X: failStepBtn.Bounds.X + 40, Y: failStepBtn.Bounds.Y + failStepBtn.Bounds.H/2})
-			tt.Advance(300 * time.Millisecond)
-			tt.Frame()
-			if !tt.HasText("Created rate-limit.test.ts") || !tt.HasText("Ran 12 tests") {
-				t.Fatalf("[%s] 点击步骤 6 后应展开子项明细，画面=%q", tc.name, tt.Texts())
 			}
 
 			if outDir := strings.TrimSpace(os.Getenv("PLUME_AGENTPLAN_VISUAL_DIR")); outDir != "" {
@@ -327,8 +313,9 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	openSig := ui.NewSignal(true)
 	reducedSig := ui.NewSignal(false)
-	chevronHookCalls := 0
 	brandHookCalls := 0
+	detailOpened := 0
+	selectedStep := ""
 
 	longStep := "Implement a comprehensive responsive layout that truncates cleanly when narrower than 420px without wrapping awkwardly"
 	snapSig := ui.NewSignal(&Snapshot{
@@ -355,10 +342,10 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 						brandHookCalls++
 						defaultBrandMark(size, res)
 					},
-					Chevron: func(open *ui.Signal[bool], size float32, col func() s.Color) {
-						chevronHookCalls++
-						defaultDropdownChevron("resp-chev", open, size, col)
-					},
+				},
+				Callbacks: Callbacks{
+					OnOpenDetail: func() { detailOpened++ },
+					OnSelectStep: func(stepID string) { selectedStep = stepID },
 				},
 			})
 		})
@@ -366,17 +353,17 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if brandHookCalls == 0 || chevronHookCalls == 0 {
-		t.Fatalf("可插拔钩子应全部被调用：brand=%d chevron=%d", brandHookCalls, chevronHookCalls)
+	if brandHookCalls == 0 {
+		t.Fatalf("BrandMark 钩子应被调用：brand=%d", brandHookCalls)
 	}
 
-	// 紧凑态（320px < 420px）：长步骤应单行省略不折行（高度 ≤ 28px）。
-	compactRect, ok := tt.Find(longStep)
+	// 紧凑态（320px < 420px）：长步骤文本节点本身应单行省略不折行（高度 ≤ 24px）。
+	compactTxt, ok := tt.AccessByRole(ui.RoleText, longStep)
 	if !ok {
-		t.Fatalf("紧凑态未找到步骤文本，画面=%q", tt.Texts())
+		t.Fatalf("紧凑态未找到步骤文本节点，画面=%q", tt.Texts())
 	}
-	if compactRect.H > 28 {
-		t.Fatalf("窄于 420px 紧凑态长标题应单行省略（H ≤ 28），实际=%+v", compactRect)
+	if compactTxt.Bounds.H > 24 {
+		t.Fatalf("窄于 420px 紧凑态长标题应单行省略（H ≤ 24），实际=%+v", compactTxt.Bounds)
 	}
 
 	// 扩宽至 520px（≥ 420px 舒展态）：Header 左侧内边距从 12px 切换至 16px。
@@ -389,38 +376,23 @@ func TestAgentPlanResponsive420pxCollapseReduceMotionAndHooks(t *testing.T) {
 		t.Fatalf("宽于 420px 舒展态应扩大横向内边距：narrowX=%.1f wideX=%.1f", titleNarrow.X, titleWide.X)
 	}
 
-	// 正常动效点击顶栏收起：55ms 途中仍在，320ms 后卸载；ReduceMotion=true 时单帧瞬切。
-	headBtn, ok := tt.AccessByRole(ui.RoleButton, "Plan · 2 steps 0 of 2")
-	if !ok {
-		t.Fatalf("未找到顶栏折叠按钮，画面=%q", tt.Texts())
+	// 无折叠架构：点击顶栏右侧「Details」入口与点击步骤行均精准触发右侧详情联动回调。
+	if err := tt.Click("Details"); err != nil {
+		t.Fatalf("点击顶栏 Details 详情入口失败：%v", err)
 	}
-	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 14})
-	tt.Advance(55 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("Check hooks") {
-		t.Fatal("正常动效收起 55ms 途中列表不应瞬间卸载")
+	if detailOpened != 1 {
+		t.Fatalf("点击 Details 应触发 OnOpenDetail，got=%d", detailOpened)
 	}
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	if tt.HasText("Check hooks") {
-		t.Fatal("收起 355ms 后列表应彻底收口卸载，仅保留紧凑顶栏与计数")
+	if err := tt.Click("Check hooks"); err != nil {
+		t.Fatalf("点击步骤 2 失败：%v", err)
 	}
-	if !tt.HasText("Plan") || !tt.HasText("0 of 2") {
-		t.Fatalf("收起后顶栏标题与计数应保留，画面=%q", tt.Texts())
+	if selectedStep != "2" {
+		t.Fatalf("点击步骤 2 应触发 OnSelectStep(\"2\")，got=%q", selectedStep)
 	}
-
-	// ReduceMotion=true 单帧展开与单帧收起。
 	reducedSig.Set(true)
 	tt.Frame()
-	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 14})
-	tt.Frame()
-	if !tt.HasText("Check hooks") {
-		t.Fatal("ReduceMotion=true 展开应单帧到位并恢复步骤列表")
-	}
-	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 14})
-	tt.Frame()
-	if tt.HasText("Check hooks") {
-		t.Fatal("ReduceMotion=true 收起应单帧卸载步骤列表")
+	if !tt.HasText("Plan") || !tt.HasText("0 of 2") {
+		t.Fatalf("顶栏标题与计数应保持可见，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }

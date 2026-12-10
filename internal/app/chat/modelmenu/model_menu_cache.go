@@ -2,11 +2,11 @@
 package modelmenu
 
 import (
-	"sort"
 	"strings"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/layout/viewport"
 )
 
 const (
@@ -265,26 +265,6 @@ func modelMenuViewportHeight(cardH float32, searchable bool) float32 {
 	return modelMenuMaxHeight - 14
 }
 
-// visibleModelMenuRange 二分计算与 [scrollY-overscan, scrollY+viewH+overscan] 相交的连续条目区间 [start, end)。
-func visibleModelMenuRange(items []modelMenuFlatItem, scrollY, viewH, overscan float32) (int, int) {
-	n := len(items)
-	if n == 0 {
-		return 0, 0
-	}
-	minY := max(float32(0), scrollY-overscan)
-	maxY := scrollY + max(viewH, modelMenuRowHeight) + overscan
-	start := sort.Search(n, func(i int) bool {
-		return items[i].top+items[i].height > minY
-	})
-	end := sort.Search(n, func(i int) bool {
-		return items[i].top >= maxY
-	})
-	if start > end {
-		return end, end
-	}
-	return start, end
-}
-
 // scrollModelMenuActiveIntoView 按虚拟列表几何直接把键盘高亮行滚入视口，使离屏行无需先挂载也能精确滚动。
 func (a *view) scrollModelMenuActiveIntoView(layout modelMenuLayout, viewH float32) {
 	if !a.Overlays.ModelMenuKeyed || len(layout.reachable) == 0 {
@@ -296,12 +276,6 @@ func (a *view) scrollModelMenuActiveIntoView(layout modelMenuLayout, viewH float
 	}
 	scroll := kit.EnsureScroll(&a.Overlays.ModelMenuScroll)
 	item := layout.items[layout.activeToItem[active]]
-	maxScroll := max(float32(0), layout.totalH-viewH)
-	y := min(maxScroll, max(float32(0), scroll.Y()))
-	if item.top < y {
-		y = item.top
-	} else if item.top+item.height > y+viewH {
-		y = item.top + item.height - viewH
-	}
-	scroll.ScrollTo(0, min(maxScroll, max(float32(0), y)))
+	targetY := viewport.ScrollOffsetForRow(item.top, item.top+item.height, scroll.Y(), viewH, layout.totalH)
+	scroll.ScrollTo(0, targetY)
 }

@@ -7,6 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -63,7 +65,7 @@ func ArcPressAnim(pressed bool) ui.Animation {
 // AnimateArcStaggerItem 为展开面板内首屏前 6 项施加轻盈微交错上浮淡入（每项间隔 18ms，最高 90ms），
 // 超出首屏视野的后续项直接就位，避免长列表在展开途中出现大面积空白空洞与集体骤闪。
 func AnimateArcStaggerItem(el ui.Element, idx int, reduced bool) {
-	if reduced || idx >= 6 {
+	if reduced || theme.Peek().Reduced || idx >= 6 {
 		return
 	}
 	delay := time.Duration(idx) * 18 * time.Millisecond

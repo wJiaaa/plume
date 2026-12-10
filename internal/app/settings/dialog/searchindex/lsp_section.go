@@ -152,8 +152,10 @@ func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, lbl Labels, 
 			ui.Row().Key("index-lsp-head").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8), style.Padding(0, theme.Space2)).Children(func() {
 				ui.Text(lbl.LSPTitle).Style(style.FontSize(theme.FontSmall), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted), style.SingleLine(true))
 				display.Badge(display.BadgeSpec{
-					Key: "index-lsp-ready-summary", Text: lbl.LSPReadySummary(readyCount, totalCount),
-					Tone: display.BadgeNeutral, FontSize: theme.FontMicro,
+					Key:      "index-lsp-ready-summary",
+					Text:     func() string { return lbl.LSPReadySummary(readyCount, totalCount) },
+					Tone:     display.BadgeNeutral,
+					FontSize: theme.FontMicro,
 				})
 				ui.Spacer()
 				refreshLabel := lbl.LSPRefresh
@@ -161,9 +163,13 @@ func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, lbl Labels, 
 					refreshLabel = lbl.LSPProbingText
 				}
 				action.Button(action.ButtonSpec{
-					Key: "index-lsp-refresh", Label: refreshLabel, Icon: ic.Refresh,
-					Tone: action.ToneGhost, Size: action.SizeSM, Disabled: st.LSPProbing,
-					OnClick: func() { RefreshLSPProbe(st, host, wsRoot) },
+					Key:      "index-lsp-refresh",
+					Label:    func() string { return refreshLabel },
+					Icon:     ic.Refresh,
+					Tone:     action.ToneGhost,
+					Size:     action.SizeSM,
+					Disabled: func() bool { return st.LSPProbing },
+					OnClick:  func() { RefreshLSPProbe(st, host, wsRoot) },
 				})
 			})
 
@@ -295,9 +301,14 @@ func buildLSPRowRight(st *IndexState, host IndexHost, item LSPProbeStatus, expSi
 						btnLabel, btnIcon = lbl.CopiedStatus, ic.CheckBold
 					}
 					action.Button(action.ButtonSpec{
-						Key: "index-lsp-copypath-" + string(item.Language), Label: btnLabel, Icon: btnIcon, IconSize: 11,
-						Tone: action.ToneGhost, Size: action.SizeSM, Disabled: item.BinaryPath == "",
-						OnClick: func() { copyIndexText(st, host, item.BinaryPath, lbl.CopyPathToast) },
+						Key:      "index-lsp-copypath-" + string(item.Language),
+						Label:    func() string { return btnLabel },
+						Icon:     btnIcon,
+						IconSize: 11,
+						Tone:     action.ToneGhost,
+						Size:     action.SizeSM,
+						Disabled: func() bool { return item.BinaryPath == "" },
+						OnClick:  func() { copyIndexText(st, host, item.BinaryPath, lbl.CopyPathToast) },
 					}).Label(fmt.Sprintf("%s · %s", lbl.CopyPathAction, item.DisplayName))
 				})
 				return
@@ -309,9 +320,13 @@ func buildLSPRowRight(st *IndexState, host IndexHost, item LSPProbeStatus, expSi
 					btnLabel, btnIcon, tone = lbl.LSPCollapseGuideAction, ic.ChevronUp, action.ToneSecondary
 				}
 				action.Button(action.ButtonSpec{
-					Key: "index-lsp-toggle-" + string(item.Language), Label: btnLabel, Icon: btnIcon, IconSize: 11,
-					Tone: tone, Size: action.SizeSM,
-					OnClick: func() { st.ToggleLSPExpanded(item.Language) },
+					Key:      "index-lsp-toggle-" + string(item.Language),
+					Label:    func() string { return btnLabel },
+					Icon:     btnIcon,
+					IconSize: 11,
+					Tone:     tone,
+					Size:     action.SizeSM,
+					OnClick:  func() { st.ToggleLSPExpanded(item.Language) },
 				}).Label(fmt.Sprintf("%s · %s", lbl.LSPInstallGuideAction, item.DisplayName)).Expanded(expanded)
 			})
 		})
@@ -377,9 +392,13 @@ func buildLSPCommandLine(st *IndexState, host IndexHost, lang corelsp.Language, 
 				btnLabel, btnIcon = lbl.CopiedStatus, ic.CheckBold
 			}
 			action.Button(action.ButtonSpec{
-				Key: fmt.Sprintf("index-lsp-copy-%s-%d", lang, idx), Label: btnLabel, Icon: btnIcon, IconSize: 11,
-				Tone: action.ToneGhost, Size: action.SizeXS,
-				OnClick: func() { copyIndexText(st, host, cmd.Command, lbl.CopyCmdToast) },
+				Key:      fmt.Sprintf("index-lsp-copy-%s-%d", lang, idx),
+				Label:    func() string { return btnLabel },
+				Icon:     btnIcon,
+				IconSize: 11,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeXS,
+				OnClick:  func() { copyIndexText(st, host, cmd.Command, lbl.CopyCmdToast) },
 			}).Label(fmt.Sprintf("%s · %s", lbl.CopyAction, cmd.Command))
 		})
 	})

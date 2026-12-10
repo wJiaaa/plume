@@ -53,7 +53,7 @@ func buildTraceFilterPopover(
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     lbl.Filter,
+		Label:     func() string { return lbl.Filter },
 		OnClose: func() {
 			st.FilterMenuOpen = false
 			bridge.filterMenuOpen.Set(false)
@@ -64,7 +64,7 @@ func buildTraceFilterPopover(
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "diag-filter-src-all",
 					Title:    lbl.FilterAll,
-					Selected: len(st.SelectedSources) == 0,
+					Selected: func() bool { return len(st.SelectedSources) == 0 },
 					OnClick: func() {
 						st.ClearSources()
 						bridge.bump()
@@ -81,7 +81,7 @@ func buildTraceFilterPopover(
 						Key:          "diag-filter-src-" + string(src),
 						Title:        lbl.SourceText(src),
 						Label:        lbl.Filter + " · " + lbl.SourceText(src),
-						Selected:     st.SelectedSources[src],
+						Selected:     func() bool { return st.SelectedSources[src] },
 						TrailingText: trailing,
 						OnClick: func() {
 							st.ToggleSource(src)
@@ -96,7 +96,7 @@ func buildTraceFilterPopover(
 					Key:      "diag-filter-st-all",
 					Title:    lbl.FilterAll,
 					Label:    lbl.StatusLabel + " · " + lbl.FilterAll,
-					Selected: st.SelectedStatus == "",
+					Selected: func() bool { return st.SelectedStatus == "" },
 					OnClick: func() {
 						st.SelectedStatus = ""
 						bridge.bump()
@@ -108,7 +108,7 @@ func buildTraceFilterPopover(
 						Key:      "diag-filter-st-" + string(status),
 						Title:    lbl.StatusText(status),
 						Label:    lbl.StatusLabel + " · " + lbl.StatusText(status),
-						Selected: st.SelectedStatus == status,
+						Selected: func() bool { return st.SelectedStatus == status },
 						OnClick: func() {
 							st.SelectedStatus = status
 							bridge.bump()
@@ -136,7 +136,7 @@ func buildTraceExportPopover(
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     lbl.Export,
+		Label:     func() string { return lbl.Export },
 		OnClose: func() {
 			st.Export.MenuOpen = false
 			bridge.exportMenuOpen.Set(false)

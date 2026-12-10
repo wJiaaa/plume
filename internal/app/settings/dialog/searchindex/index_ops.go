@@ -287,7 +287,7 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 			MaxHeight: overlay.PopoverMaxHeight,
 			Surface:   overlay.SurfaceMenu,
 			Role:      ui.RoleMenu,
-			Label:     lbl.WorkspaceLabel,
+			Label:     func() string { return lbl.WorkspaceLabel },
 			OnClose: func() {
 				st.setProjectMenu(false)
 			},
@@ -300,7 +300,7 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 						Label:            lbl.WorkspaceLabel + " · " + pr.Name,
 						Icon:             ic.Folder,
 						IconSize:         14,
-						Selected:         pr.RootPath == wsRoot,
+						Selected:         func() bool { return pr.RootPath == wsRoot },
 						ReserveCheckSlot: true,
 						OnClick: func() {
 							st.SelectWorkspace(pr.RootPath)

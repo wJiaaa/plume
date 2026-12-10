@@ -155,13 +155,15 @@ func (p *Plugin) buildCacheMissCard(m locales.Messages) {
 			)
 			if cm.MissCount > 0 {
 				display.Badge(display.BadgeSpec{
-					Key:  "usage-miss-tokens-badge",
-					Text: fmt.Sprintf("%s (%.1f%%)", formatCompactInt(cm.TotalMissTokens), cm.MissRate*100),
+					Key: "usage-miss-tokens-badge",
+					Text: func() string {
+						return fmt.Sprintf("%s (%.1f%%)", formatCompactInt(cm.TotalMissTokens), cm.MissRate*100)
+					},
 					Tone: display.BadgeWarning,
 				})
 				display.Badge(display.BadgeSpec{
 					Key:  "usage-miss-cost-badge",
-					Text: fmt.Sprintf("+%s", formatCost(cm.TotalMissCost, false)),
+					Text: func() string { return fmt.Sprintf("+%s", formatCost(cm.TotalMissCost, false)) },
 					Tone: display.BadgeDanger,
 				})
 			}

@@ -229,9 +229,14 @@ func (a *view) buildUnifiedPlanHeader(
 					s.TextColor(inkMuted), s.Padding(0, 4), s.SingleLine(true),
 				)
 				action.IconButton(action.IconSpec{
-					Key: fmt.Sprintf("plan-step-prev-%d", tabID), Icon: icons.ChevronLeft,
-					LabelFunc: prevLabel, TooltipFunc: prevLabel, Size: 24, IconSize: 13, ShrinkZero: true,
-					DisabledFunc: func() bool { return snapMemo.Get().prevStepID == "" },
+					Key:        fmt.Sprintf("plan-step-prev-%d", tabID),
+					Icon:       icons.ChevronLeft,
+					Label:      prevLabel,
+					Tooltip:    prevLabel,
+					Size:       24,
+					IconSize:   13,
+					ShrinkZero: true,
+					Disabled:   func() bool { return snapMemo.Get().prevStepID == "" },
 					OnClick: func() {
 						if h := snapMemo.Peek(); h.prevStepID != "" && plans != nil {
 							plans.SelectStep(h.sessionID, h.prevStepID)
@@ -239,9 +244,14 @@ func (a *view) buildUnifiedPlanHeader(
 					},
 				}).Style(btnRadius)
 				action.IconButton(action.IconSpec{
-					Key: fmt.Sprintf("plan-step-next-%d", tabID), Icon: icons.Chevron,
-					LabelFunc: nextLabel, TooltipFunc: nextLabel, Size: 24, IconSize: 13, ShrinkZero: true,
-					DisabledFunc: func() bool { return snapMemo.Get().nextStepID == "" },
+					Key:        fmt.Sprintf("plan-step-next-%d", tabID),
+					Icon:       icons.Chevron,
+					Label:      nextLabel,
+					Tooltip:    nextLabel,
+					Size:       24,
+					IconSize:   13,
+					ShrinkZero: true,
+					Disabled:   func() bool { return snapMemo.Get().nextStepID == "" },
 					OnClick: func() {
 						if h := snapMemo.Peek(); h.nextStepID != "" && plans != nil {
 							plans.SelectStep(h.sessionID, h.nextStepID)
@@ -255,9 +265,14 @@ func (a *view) buildUnifiedPlanHeader(
 			ui.Show(func() bool { return snapMemo.Get().hasRawDoc }, func() {
 				rawLabel := func() string { return msgsFn().PlanDetailOpenRawMarkdown() }
 				action.IconButton(action.IconSpec{
-					Key: fmt.Sprintf("plan-raw-doc-%d", tabID), Icon: icons.FileCode,
-					LabelFunc: rawLabel, TooltipFunc: rawLabel,
-					Size: 24, IconSize: 12.5, ShrinkZero: true, OnClick: onOpenRawDoc,
+					Key:        fmt.Sprintf("plan-raw-doc-%d", tabID),
+					Icon:       icons.FileCode,
+					Label:      rawLabel,
+					Tooltip:    rawLabel,
+					Size:       24,
+					IconSize:   12.5,
+					ShrinkZero: true,
+					OnClick:    onOpenRawDoc,
 				}).Style(btnRadius)
 			})
 		}

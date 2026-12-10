@@ -247,15 +247,15 @@ func (a *view) buildImageControlBar(
 	).Children(func() {
 		ctrlBtn := func(suffix string, ic *ui.SVG, labelFn func() string, onClick func()) {
 			kit.IconButton(kit.IconButtonSpec{
-				Key:         fmt.Sprintf("prev-img-%s-%d", suffix, tab.Id),
-				Icon:        ic,
-				LabelFunc:   labelFn,
-				TooltipFunc: labelFn,
-				Size:        20,
-				IconSize:    12,
-				Radius:      pal.Peek().RSM,
-				ShrinkZero:  true,
-				OnClick:     onClick,
+				Key:        fmt.Sprintf("prev-img-%s-%d", suffix, tab.Id),
+				Icon:       ic,
+				Label:      labelFn,
+				Tooltip:    labelFn,
+				Size:       20,
+				IconSize:   12,
+				Radius:     pal.Peek().RSM,
+				ShrinkZero: true,
+				OnClick:    onClick,
 			})
 		}
 

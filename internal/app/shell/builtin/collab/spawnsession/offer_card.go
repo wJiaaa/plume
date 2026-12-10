@@ -22,7 +22,7 @@ import (
 func (p *Plugin) buildOfferCard(m locales.Messages, paneID string, offer domain.PendingOffer, readExtra func() int, hostManagedMotion bool) {
 	r := theme.Reader()
 	c := currentUIContext()
-	readM := readLocalesForUI(c, m)
+	readM := kit.ReadLocalesForUI(c, m)
 	readTxt := readStringsForUI(c, m)
 	palRed := theme.ReducedOf(r)
 	readReduced := func() bool {

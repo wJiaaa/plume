@@ -190,7 +190,12 @@ func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
 			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
 		}),
 	).Children(func() {
-		feedback.EmptyState(feedback.EmptySpec{Key: "ext-wv-empty-" + desc.SurfaceID, Icon: resolveSlotIcon(desc.Icon), Title: title, Subtitle: sub})
+		feedback.EmptyState(feedback.EmptySpec{
+			Key:      "ext-wv-empty-" + desc.SurfaceID,
+			Icon:     resolveSlotIcon(desc.Icon),
+			Title:    func() string { return title },
+			Subtitle: func() string { return sub },
+		})
 	})
 	return false
 }

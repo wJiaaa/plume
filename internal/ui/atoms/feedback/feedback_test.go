@@ -34,13 +34,13 @@ func TestFeedbackComponentsRender(t *testing.T) {
 				Banner(BannerSpec{
 					Key:    "banner-warn",
 					Tone:   BannerWarning,
-					Title:  "网络已断开",
-					Detail: "请检查本地网关服务状态",
+					Title:  func() string { return "网络已断开" },
+					Detail: func() string { return "请检查本地网关服务状态" },
 				})
 				EmptyState(EmptySpec{
 					Key:      "empty-list",
-					Title:    "暂无会话",
-					Subtitle: "点击左上角新建会话开始对话",
+					Title:    func() string { return "暂无会话" },
+					Subtitle: func() string { return "点击左上角新建会话开始对话" },
 				})
 			})
 		}, 480, 360)
@@ -65,7 +65,7 @@ func TestFeedbackReactiveTextFuncsUpdateInPlace(t *testing.T) {
 			Banner(BannerSpec{
 				Key:  "banner-dyn",
 				Tone: BannerInfo,
-				TitleFunc: func() string {
+				Title: func() string {
 					if lang.Get() == "en" {
 						return "Disconnected"
 					}
@@ -74,13 +74,13 @@ func TestFeedbackReactiveTextFuncsUpdateInPlace(t *testing.T) {
 			})
 			EmptyState(EmptySpec{
 				Key: "empty-dyn",
-				TitleFunc: func() string {
+				Title: func() string {
 					if lang.Get() == "en" {
 						return "No step"
 					}
 					return "未选步骤"
 				},
-				SubtitleFunc: func() string {
+				Subtitle: func() string {
 					if lang.Get() == "en" {
 						return "Loading..."
 					}

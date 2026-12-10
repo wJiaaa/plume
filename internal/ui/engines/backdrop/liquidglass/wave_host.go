@@ -20,15 +20,12 @@ type GatherParams struct {
 
 // EffectHostSpec 配置液态玻璃全屏特效宿主（向心吸合 + 波面转场）的响应式来源。
 type EffectHostSpec struct {
-	Key           string
-	Palette       Palette                                       // 静态色板；PaletteReader 非空时优先生效
-	PaletteReader ui.Reader[Palette]                            // 可选：响应式色板来源
-	Wave          *WaveState                                    // 全屏波面转场状态
-	Slide         *SlideState                                   // 可选：关联滑块状态，变化时自动唤醒向心吸合帧循环
-	Gather        GatherParams                                  // 静态向心吸合参数；GatherFunc 非空时优先生效
-	GatherFunc    func(now time.Time, win ui.Size) GatherParams // 可选：每帧动态计算向心吸合参数
-	Reduced       bool                                          // 静态减弱动效标志；ReducedReader 非空时优先生效
-	ReducedReader ui.Reader[bool]                               // 可选：响应式减弱动效标志
+	Key     string
+	Palette func() Palette                                // 色板读取器（nil 返回零值 Palette）
+	Wave    *WaveState                                    // 全屏波面转场状态
+	Slide   *SlideState                                   // 可选：关联滑块状态，变化时自动唤醒向心吸合帧循环
+	Gather  func(now time.Time, win ui.Size) GatherParams // 可选：每帧计算向心吸合参数（nil 返回零值 GatherParams）
+	Reduced func() bool                                   // 可选：减弱动效标志读取器（nil 默认 false）
 }
 
 type hostEffectKind uint8
@@ -94,13 +91,14 @@ func BuildEffectHost(spec EffectHostSpec, content func()) {
 		spec.Slide.setHostWake(&wakeFn)
 		ui.OnCleanup(func() { spec.Slide.clearHostWake(&wakeFn) })
 	}
-	if spec.PaletteReader != nil || spec.ReducedReader != nil {
+	if spec.Palette != nil || spec.Reduced != nil {
 		ui.Effect(func() {
-			if spec.PaletteReader != nil {
-				spec.PaletteReader.Get()
+			_ = rt.winSize.Get()
+			if spec.Palette != nil {
+				spec.Palette()
 			}
-			if spec.ReducedReader != nil {
-				spec.ReducedReader.Get()
+			if spec.Reduced != nil {
+				spec.Reduced()
 			}
 			loop.Start()
 		})
@@ -122,17 +120,17 @@ func (rt *effectHostRuntime) drawOverlay(painter *ui.Painter) {
 }
 
 func (rt *effectHostRuntime) curPalette() Palette {
-	if rt.spec.PaletteReader != nil {
-		return rt.spec.PaletteReader.Peek()
+	if rt.spec.Palette != nil {
+		return ui.Untrack(rt.spec.Palette)
 	}
-	return rt.spec.Palette
+	return Palette{}
 }
 
 func (rt *effectHostRuntime) curReduced() bool {
-	if rt.spec.ReducedReader != nil {
-		return rt.spec.ReducedReader.Peek()
+	if rt.spec.Reduced != nil {
+		return ui.Untrack(rt.spec.Reduced)
 	}
-	return rt.spec.Reduced
+	return false
 }
 
 func (rt *effectHostRuntime) setFade(v float32) {
@@ -167,9 +165,9 @@ func (rt *effectHostRuntime) stepFrame(now time.Time) bool {
 
 	rt.clearOverlay()
 	rt.setFade(1)
-	gather := rt.spec.Gather
-	if rt.spec.GatherFunc != nil {
-		gather = rt.spec.GatherFunc(now, sz)
+	var gather GatherParams
+	if rt.spec.Gather != nil {
+		gather = rt.spec.Gather(now, sz)
 	}
 	if !reduced && rt.spec.Wave.useGPUShaders() && (gather.Gather > 0.015 || gather.RingAmp > 0.015) {
 		origin := gather.Origin

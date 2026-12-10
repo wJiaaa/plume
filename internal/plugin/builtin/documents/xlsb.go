@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"unicode/utf16"
+
+	"plume/internal/infra/doctext"
 )
 
 func parseXLSB(ctx context.Context, raw []byte) (*Preview, error) {
@@ -84,12 +85,12 @@ func readBIFF12Records(ctx context.Context, data []byte, fn func(recID uint32, p
 				return err
 			}
 		}
-		recID, n1 := readBIFF12VarInt(data[i:], 2)
+		recID, n1 := doctext.ReadBIFF12VarInt(data[i:], 2)
 		if n1 == 0 {
 			return nil
 		}
 		i += n1
-		recLen, n2 := readBIFF12VarInt(data[i:], 4)
+		recLen, n2 := doctext.ReadBIFF12VarInt(data[i:], 4)
 		if n2 == 0 || i+n2+int(recLen) > len(data) {
 			return nil
 		}
@@ -102,34 +103,6 @@ func readBIFF12Records(ctx context.Context, data []byte, fn func(recID uint32, p
 	return nil
 }
 
-func readBIFF12VarInt(b []byte, maxBytes int) (uint32, int) {
-	var val uint32
-	for i := 0; i < maxBytes && i < len(b); i++ {
-		val |= uint32(b[i]&0x7F) << (7 * i)
-		if b[i]&0x80 == 0 {
-			return val, i + 1
-		}
-	}
-	return 0, 0
-}
-
-func readXLWideString(b []byte) (string, int) {
-	if len(b) < 4 {
-		return "", 0
-	}
-	cch := uint64(binary.LittleEndian.Uint32(b[:4]))
-	avail := uint64(len(b) - 4)
-	if cch > avail/2 {
-		return "", 0
-	}
-	byteLen := int(cch * 2)
-	u16 := make([]uint16, int(cch))
-	for i := range u16 {
-		u16[i] = binary.LittleEndian.Uint16(b[4+2*i : 6+2*i])
-	}
-	return string(utf16.Decode(u16)), 4 + byteLen
-}
-
 func parseXLSBSharedStrings(ctx context.Context, za *zipArchive) []string {
 	data, err := za.readEntry("xl/sharedStrings.bin", 16*1024*1024)
 	if err != nil {
@@ -138,7 +111,7 @@ func parseXLSBSharedStrings(ctx context.Context, za *zipArchive) []string {
 	var out []string
 	_ = readBIFF12Records(ctx, data, func(recID uint32, payload []byte) error {
 		if recID == 0x0013 && len(payload) >= 5 {
-			s, _ := readXLWideString(payload[1:])
+			s, _ := doctext.ReadXLWideString(payload[1:])
 			out = append(out, s)
 			if len(out) >= 300_000 {
 				return errStopIter
@@ -157,9 +130,9 @@ func parseXLSBSheetNames(za *zipArchive) []string {
 	var names []string
 	_ = readBIFF12Records(context.Background(), data, func(recID uint32, payload []byte) error {
 		if recID == 0x009C && len(payload) > 12 {
-			_, n1 := readXLWideString(payload[8:])
+			_, n1 := doctext.ReadXLWideString(payload[8:])
 			if n1 > 0 && 8+n1 < len(payload) {
-				name, _ := readXLWideString(payload[8+n1:])
+				name, _ := doctext.ReadXLWideString(payload[8+n1:])
 				names = append(names, name)
 				if len(names) >= 256 {
 					return errStopIter
@@ -240,7 +213,7 @@ func parseXLSBSheet(ctx context.Context, name string, data []byte, shared []stri
 		case 0x0006, 0x0008: // BrtCellSt / BrtFmlaString
 			if len(p) >= 12 {
 				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				s, _ := readXLWideString(p[8:])
+				s, _ := doctext.ReadXLWideString(p[8:])
 				return setCell(col, Cell{Text: s})
 			}
 		case 0x0005, 0x0009: // BrtCellReal / BrtFmlaNum
@@ -253,7 +226,7 @@ func parseXLSBSheet(ctx context.Context, name string, data []byte, shared []stri
 			if len(p) >= 12 {
 				col := int(binary.LittleEndian.Uint32(p[0:4]))
 				rk := binary.LittleEndian.Uint32(p[8:12])
-				return setCell(col, Cell{Text: formatFloatClean(decodeRK(rk)), Numeric: true})
+				return setCell(col, Cell{Text: formatFloatClean(doctext.DecodeRKNumber(rk)), Numeric: true})
 			}
 		case 0x0004: // BrtCellBool
 			if len(p) >= 9 {
@@ -272,20 +245,6 @@ func parseXLSBSheet(ctx context.Context, name string, data []byte, shared []stri
 	}
 	flushRow()
 	return finalizeGridTable(name, rows, rowNums, maxColSeen, totalRows), bytesUsed, nil
-}
-
-func decodeRK(rk uint32) float64 {
-	var val float64
-	if rk&0x02 != 0 {
-		val = float64(int32(rk) >> 2)
-	} else {
-		bits := uint64(rk&0xFFFFFFFC) << 32
-		val = math.Float64frombits(bits)
-	}
-	if rk&0x01 != 0 {
-		val /= 100.0
-	}
-	return val
 }
 
 type sstCursor struct {

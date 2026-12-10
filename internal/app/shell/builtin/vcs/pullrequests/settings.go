@@ -43,8 +43,10 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	ui.Column().Key("pr-settings-body").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		ui.Show(p.settingsBool(func() bool { return svc.Store().VaultUnreadable() }), func() {
 			feedback.Banner(feedback.BannerSpec{
-				Key: "pr-settings-vault-warn", Tone: feedback.BannerWarning, Icon: icons.ShieldAlert,
-				TitleFunc: locales.PrSettingsVaultWarning,
+				Key:   "pr-settings-vault-warn",
+				Tone:  feedback.BannerWarning,
+				Icon:  icons.ShieldAlert,
+				Title: locales.PrSettingsVaultWarning,
 			})
 		})
 		ui.DynamicOn(p.settingsStr(func() string { return p.settingsErr }), func(errMsg string) {
@@ -52,21 +54,30 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 				return
 			}
 			feedback.Banner(feedback.BannerSpec{
-				Key: "pr-settings-err", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Title: errMsg,
+				Key:   "pr-settings-err",
+				Tone:  feedback.BannerDanger,
+				Icon:  icons.CircleAlert,
+				Title: func() string { return errMsg },
 			})
 		})
 
 		// 顶部操作栏：添加账号按钮 + 前往拉取请求页。
 		ui.Row().Key("pr-settings-top-actions").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: "pr-settings-add-btn", LabelFunc: prLocFn(c, locales.Messages.PrSettingsAddAccount),
-				Icon: icons.Plus, Tone: action.TonePrimary, Size: action.SizeMD,
+				Key:     "pr-settings-add-btn",
+				Label:   prLocFn(c, locales.Messages.PrSettingsAddAccount),
+				Icon:    icons.Plus,
+				Tone:    action.TonePrimary,
+				Size:    action.SizeMD,
 				OnClick: func() { p.openAccountEditor(nil) },
 			})
 			ui.Show(func() bool { return len(acctsMemo.Get()) > 0 }, func() {
 				action.Button(action.ButtonSpec{
-					Key: "pr-settings-open-page-btn", LabelFunc: prLocFn(c, locales.Messages.PrCmdOpenTitle),
-					Icon: icons.GitPullRequestArrow, Tone: action.ToneOutline, Size: action.SizeMD,
+					Key:     "pr-settings-open-page-btn",
+					Label:   prLocFn(c, locales.Messages.PrCmdOpenTitle),
+					Icon:    icons.GitPullRequestArrow,
+					Tone:    action.ToneOutline,
+					Size:    action.SizeMD,
 					OnClick: func() { p.OpenPullRequestsPage("") },
 				})
 			})
@@ -111,8 +122,17 @@ func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a d
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
 					ui.Text(a.DisplayTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
-					display.Badge(display.BadgeSpec{Key: "pr-acct-plat-" + a.ID, Text: meta.DisplayName, Tone: display.BadgeNeutral})
-					display.Badge(display.BadgeSpec{Key: "pr-acct-tok-" + a.ID, Text: tokText, Tone: tokTone, Dot: true})
+					display.Badge(display.BadgeSpec{
+						Key:  "pr-acct-plat-" + a.ID,
+						Text: func() string { return meta.DisplayName },
+						Tone: display.BadgeNeutral,
+					})
+					display.Badge(display.BadgeSpec{
+						Key:  "pr-acct-tok-" + a.ID,
+						Text: func() string { return tokText },
+						Tone: tokTone,
+						Dot:  true,
+					})
 				})
 				sub := a.BaseURL
 				if a.Username != "" {
@@ -136,18 +156,27 @@ func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a d
 					p.bumpSettings()
 				})
 				action.IconButton(action.IconSpec{
-					Key: "pr-acct-edit-" + a.ID, Icon: icons.Pencil,
-					LabelFunc: prLocFn(c, locales.Messages.PrSettingsEditAccount), TooltipFunc: prLocFn(c, locales.Messages.PrSettingsEditAccount),
-					Size: 28, IconSize: 14, ShrinkZero: true,
+					Key:        "pr-acct-edit-" + a.ID,
+					Icon:       icons.Pencil,
+					Label:      prLocFn(c, locales.Messages.PrSettingsEditAccount),
+					Tooltip:    prLocFn(c, locales.Messages.PrSettingsEditAccount),
+					Size:       28,
+					IconSize:   14,
+					ShrinkZero: true,
 					OnClick: func() {
 						cp := a
 						p.openAccountEditor(&cp)
 					},
 				})
 				action.IconButton(action.IconSpec{
-					Key: "pr-acct-del-" + a.ID, Icon: icons.Trash2,
-					LabelFunc: prLocFn(c, locales.Messages.PrSettingsDeleteBtn), TooltipFunc: prLocFn(c, locales.Messages.PrSettingsDeleteBtn),
-					Size: 28, IconSize: 14, Tone: action.IconToneGhost, ShrinkZero: true,
+					Key:        "pr-acct-del-" + a.ID,
+					Icon:       icons.Trash2,
+					Label:      prLocFn(c, locales.Messages.PrSettingsDeleteBtn),
+					Tooltip:    prLocFn(c, locales.Messages.PrSettingsDeleteBtn),
+					Size:       28,
+					IconSize:   14,
+					Tone:       action.IconToneGhost,
+					ShrinkZero: true,
 					OnClick: func() {
 						cp := a
 						p.deleteTarget = &cp

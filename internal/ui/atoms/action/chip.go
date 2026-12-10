@@ -1,32 +1,32 @@
-// chip.go 提供克制的切换芯片按钮（ToggleChip），用于代码主题选择、表单单选选项与筛选标签。
+// chip.go 提供克制的切换芯片按钮（Chip），底层组合 primitive.ClickableBox 统一悬停、选中与禁用态。
 package action
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
 // ChipSpec 描述可切换/可选中芯片按钮的外观与行为。
-// 当 SelectedFunc 非空时优先响应式追踪选中态；否则使用静态 Selected 值。
 type ChipSpec struct {
-	Key          string
-	Label        string
-	Tooltip      string
-	Icon         *ui.SVG
-	Selected     bool
-	SelectedFunc func() bool // 可选响应式选中判定，传入时优先于 Selected
-	Accent       bool        // 选中时使用 AccentDim 底 + Accent 边框与文字；默认使用克制中性 CardHover + Line
-	Height       float32
-	PadX         float32
-	FontSize     float32
-	Disabled     bool
-	OnClick      func()
+	Key      string
+	Label    string
+	Tooltip  string
+	Icon     *ui.SVG
+	Selected func() bool // 可选选中态读取器（nil 表示未选中）
+	Accent   bool        // 选中时使用 AccentDim 底 + Accent 边框与文字；默认使用克制中性 CardHover + Line
+	Height   float32
+	PadX     float32
+	FontSize float32
+	Disabled bool
+	OnClick  func()
 }
 
-// Chip 渲染克制圆角芯片按钮，自动处理悬停、选中态与禁用态。
+// Chip 渲染克制圆角芯片按钮，组合 primitive.ClickableBox 统一管理悬停、无障碍选中态与禁用态。
 func Chip(spec ChipSpec) ui.Element {
+	r := theme.Reader()
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightCompact
@@ -40,74 +40,63 @@ func Chip(spec ChipSpec) ui.Element {
 		fontSize = theme.FontCaption
 	}
 
-	r := theme.Reader()
-	attrs := make([]s.Attr, 0, 10)
-	attrs = append(attrs,
-		s.Height(h),
-		s.Padding(0, padX),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.BorderWidth(1),
-		s.FontWeight(theme.WeightRegular),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			selBg, selBorder, selFg := cur.CardHover, cur.Line, cur.Ink
-			if spec.Accent {
-				selBg, selBorder, selFg = cur.AccentDim, cur.Accent, cur.Accent
-			}
-			selectedLook := s.Of(
-				s.Background(selBg),
-				s.BorderColor(selBorder),
-				s.TextColor(selFg),
-				s.FontWeight(theme.WeightMedium),
-				s.Hover(s.Background(selBg), s.BorderColor(selBorder), s.TextColor(selFg)),
-			)
-			parts := make([]s.Attr, 0, 7)
-			parts = append(parts,
-				s.Radius(cur.RSM),
-				s.Background(cur.Input),
-				s.BorderColor(cur.LineSoft),
-				s.TextColor(cur.InkMuted),
-				theme.HoverAttr(cur.Animating),
-			)
-			if !spec.Disabled {
-				parts = append(parts, s.Hover(s.Background(cur.CardHover), s.BorderColor(cur.Line), s.TextColor(cur.Ink)))
-			}
-			if spec.SelectedFunc != nil {
-				parts = append(parts, s.When(spec.SelectedFunc, selectedLook))
-			} else if spec.Selected {
-				parts = append(parts, selectedLook)
-			}
-			return s.Of(parts...)
-		}),
-	)
-	if !spec.Disabled {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
-	} else {
-		attrs = append(attrs, s.Disabled(s.Opacity(0.45)))
-	}
-
-	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Label(spec.Label).Disabled(spec.Disabled)
-	if spec.SelectedFunc != nil {
-		btn.Checked(spec.SelectedFunc)
-	} else {
-		btn.Checked(spec.Selected)
-	}
+	var tipFn func() string
 	if spec.Tooltip != "" {
-		btn.Tooltip(spec.Tooltip)
+		tip := spec.Tooltip
+		tipFn = func() string { return tip }
+	}
+	var disFn func() bool
+	if spec.Disabled {
+		disFn = func() bool { return true }
+	}
+	selFn := spec.Selected
+	if selFn == nil {
+		selFn = func() bool { return false }
 	}
 
-	btn.Children(func() {
-		if spec.Icon != nil {
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-				ui.Icon(spec.Icon).Style(s.Width(12.5), s.Height(12.5), s.NoShrink(true))
-				ui.Text(spec.Label).Style(s.FontSize(fontSize), s.SingleLine(true))
-			})
-			return
-		}
-		ui.Text(spec.Label).Style(s.FontSize(fontSize), s.SingleLine(true))
-	})
-	if !spec.Disabled && spec.OnClick != nil {
-		btn.OnClick(spec.OnClick)
+	tone := primitive.ToneCard
+	if spec.Accent {
+		tone = primitive.ToneActiveAccent
 	}
-	return btn
+	extra := []s.Attr{
+		s.BorderWidth(1),
+		s.Dynamic(func() s.Attr {
+			cur := r.Get()
+			if selFn() {
+				if spec.Accent {
+					return s.Of(s.BorderColor(cur.Accent), s.FontWeight(theme.WeightMedium))
+				}
+				return s.Of(s.BorderColor(cur.Line), s.FontWeight(theme.WeightMedium))
+			}
+			return s.Of(s.Background(cur.Input), s.BorderColor(cur.LineSoft), s.TextColor(cur.InkMuted), s.FontWeight(theme.WeightRegular))
+		}),
+	}
+	if spec.Disabled {
+		extra = append(extra, s.Opacity(0.45))
+	}
+
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        spec.Key,
+		Label:      func() string { return spec.Label },
+		Tooltip:    tipFn,
+		Tone:       tone,
+		Radius:     primitive.RadiusSM,
+		Height:     h,
+		Padding:    s.Padding(0, padX),
+		Justify:    s.Center,
+		Selected:   selFn,
+		Disabled:   disFn,
+		ExtraStyle: extra,
+		OnClick:    spec.OnClick,
+		Children: func(_ primitive.InteractiveState) {
+			if spec.Icon != nil {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+					ui.Icon(spec.Icon).Style(s.Width(12.5), s.Height(12.5), s.NoShrink(true))
+					ui.Text(spec.Label).Style(s.FontSize(fontSize), s.SingleLine(true))
+				})
+				return
+			}
+			ui.Text(spec.Label).Style(s.FontSize(fontSize), s.SingleLine(true))
+		},
+	})
 }

@@ -113,7 +113,7 @@ func (a *view) buildProviderModelRow(
 				}
 				if isDefault {
 					display.Badge(display.BadgeSpec{
-						Text:     m.ProviderModelsDefaultBadge(),
+						Text:     func() string { return m.ProviderModelsDefaultBadge() },
 						Tone:     display.BadgeInfo,
 						FontSize: theme.FontMicro,
 					})
@@ -258,12 +258,12 @@ func (a *view) buildProviderModelRowActions(
 		action.IconButton(action.IconSpec{
 			Key:      rowKey + "-star",
 			Icon:     starIc,
-			Label:    starTip + " " + mod.ModelID,
-			Tooltip:  starTip,
+			Label:    func() string { return starTip + " " + mod.ModelID },
+			Tooltip:  func() string { return starTip },
 			Size:     theme.HeightCompact,
 			IconSize: 13,
 			Tone:     starTone,
-			Active:   isStarred,
+			Active:   func() bool { return isStarred },
 			OnClick: func() {
 				if a.host.ToggleModelStar != nil {
 					a.host.ToggleModelStar(fullID)
@@ -280,17 +280,17 @@ func (a *view) buildProviderModelRowActions(
 			return st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID
 		}
 		action.IconButton(action.IconSpec{
-			Key:          rowKey + "-more",
-			Icon:         icons.MoreHorizontal,
-			Label:        m.CommonMore() + " " + mod.ModelID,
-			Tooltip:      m.CommonMore(),
-			Size:         theme.HeightCompact,
-			IconSize:     14,
-			Tone:         action.IconToneGhost,
-			ActiveFunc:   menuOpenFn,
-			HasExpanded:  true,
-			ExpandedFunc: menuOpenFn,
-			Ref:          st.RowMenuHandleFor(prov.ID, mod.ModelID),
+			Key:         rowKey + "-more",
+			Icon:        icons.MoreHorizontal,
+			Label:       func() string { return m.CommonMore() + " " + mod.ModelID },
+			Tooltip:     func() string { return m.CommonMore() },
+			Size:        theme.HeightCompact,
+			IconSize:    14,
+			Tone:        action.IconToneGhost,
+			Active:      menuOpenFn,
+			HasExpanded: true,
+			Expanded:    menuOpenFn,
+			Ref:         st.RowMenuHandleFor(prov.ID, mod.ModelID),
 			OnClick: func() {
 				if st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID {
 					st.RowMenuModelID = ""

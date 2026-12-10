@@ -317,11 +317,11 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, frozenW func() float32) {
 			kit.PanelPlaceholder(kit.PlaceholderSpec{
 				Key:       fmt.Sprintf("panel-err-%d", tab.Id),
 				Icon:      icons.SquareTerminal,
-				Title:     locales.PanelTerminalStartFailed(),
-				Subtitle:  mode.initErr,
+				Title:     func() string { return locales.PanelTerminalStartFailed() },
+				Subtitle:  func() string { return mode.initErr },
 				PadBottom: 20,
 				Actions: func() {
-					kit.PanelActionButton(fmt.Sprintf("panel-retry-%d", tab.Id), locales.CommonRetry(), func() {
+					kit.PanelActionButton(fmt.Sprintf("panel-retry-%d", tab.Id), locales.CommonRetry, func() {
 						a.restartTerminalTab(tab)
 					})
 				},
@@ -382,7 +382,7 @@ func (a *view) buildTerminalPane(tab *state.PanelTab, frozenW func() float32) {
 						s.FontSize(12.5), s.Grow(1), s.MinWidth(0),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
-					kit.PanelActionButton(fmt.Sprintf("panel-restart-%d", tab.Id), locales.PanelTerminalNew(), func() {
+					kit.PanelActionButton(fmt.Sprintf("panel-restart-%d", tab.Id), locales.PanelTerminalNew, func() {
 						a.restartTerminalTab(tab)
 					})
 				})

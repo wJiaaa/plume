@@ -214,7 +214,13 @@ func (a *view) buildAskHeader(
 			tBtn.OnClick(toggleCollapse)
 			dismissFn := func() string { return readMsgs().AskUserDismissButton() }
 			kit.IconButton(kit.IconButtonSpec{
-				Key: paneScopedKey(cp, "ask-decline-"+reqID), Icon: icons.Close, LabelFunc: dismissFn, TooltipFunc: dismissFn, Size: 22, IconSize: 13, Disabled: disabled,
+				Key:      paneScopedKey(cp, "ask-decline-"+reqID),
+				Icon:     icons.Close,
+				Label:    dismissFn,
+				Tooltip:  dismissFn,
+				Size:     22,
+				IconSize: 13,
+				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					if a.host.ResolveAskUser != nil {
 						delete(a.host.askDrafts, reqID)
@@ -399,22 +405,34 @@ func (a *view) buildAskFooter(
 			ui.Spacer()
 		}
 		if ap.AllowSkip {
-			kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID), LabelFunc: locales.AskUserSkipButton,
-				Tone: kit.ActionToneGhost, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium, Disabled: pa.Answering,
+			kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID),
+				Label:      locales.AskUserSkipButton,
+				Tone:       kit.ActionToneGhost,
+				Size:       kit.ActionSizeMD,
+				Pill:       true,
+				FontWeight: theme.WeightMedium,
+				Disabled:   func() bool { return pa.Answering },
 				OnClick: func() {
 					if a.host.ResolveAskUser != nil {
 						a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
 					}
 				}})
 		}
-		kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-submit-"+reqID), TrailingIcon: icons.CornerDownLeft, IconSize: 12.5,
-			LabelFunc: func() string {
+		kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-submit-"+reqID),
+			TrailingIcon: icons.CornerDownLeft,
+			IconSize:     12.5,
+			Label: func() string {
 				if st.customOn.Get() {
 					return locales.AskUserSendButton()
 				}
 				return locales.AskUserSubmitButton()
-			}, Tone: kit.ActionTonePrimary, Size: kit.ActionSizeMD, Pill: true, FontWeight: theme.WeightMedium,
-			DisabledFunc: func() bool { return pa.Answering || !canSubmit.Get() }, OnClick: submitAnswer})
+			},
+			Tone:       kit.ActionTonePrimary,
+			Size:       kit.ActionSizeMD,
+			Pill:       true,
+			FontWeight: theme.WeightMedium,
+			Disabled:   func() bool { return pa.Answering || !canSubmit.Get() },
+			OnClick:    submitAnswer})
 	})
 }
 

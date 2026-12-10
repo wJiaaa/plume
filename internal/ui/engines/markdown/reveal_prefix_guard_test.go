@@ -27,9 +27,11 @@ func countNonWhitePixels(t *testing.T, tt *ui.Tester) int {
 
 func TestStreamFromPreservesVisiblePrefixWithoutZeroFlash(t *testing.T) {
 	opts := &Options{
-		Theme: &Theme{
-			FontSize: 15,
-			Text:     style.RGB(20, 20, 20),
+		Theme: func() *Theme {
+			return &Theme{
+				FontSize: 15,
+				Text:     style.RGB(20, 20, 20),
+			}
 		},
 		Reveal: &Reveal{
 			Unit:         ByCharacter,

@@ -17,7 +17,7 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L,
 	}
 	palReader := theme.Reader()
 	reducedFn := theme.ReducedOf(palReader)
-	isOpen, staticOpen, isStatic := boolValueReader(open)
+	isOpen, staticOpen, isStatic := motion.BoolValueReader(open)
 
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)

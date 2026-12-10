@@ -131,7 +131,7 @@ func (r *renderCtx) renderTable(n *ResolvedNode) {
 		Key:       key,
 		Label:     propString(n.Props, "title", "label"),
 		Columns:   specCols,
-		RowCount:  len(rows),
+		RowCount:  func() int { return len(rows) },
 		EmptyText: r.labels.EmptyTable,
 		Compact:   propBool(n.Props, "compact"),
 		Reduced:   r.opts.ReducedMotion,

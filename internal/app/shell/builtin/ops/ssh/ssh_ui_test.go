@@ -111,12 +111,15 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 		decCh <- dec
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && plug.Gate().PendingCount() == 0 {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if plug.Gate().PendingCount() != 1 {
-		t.Fatal("等待审批单入队超时")
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for plug.Gate().PendingCount() == 0 {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("等待审批单入队超时")
+		}
 	}
 
 	app.Overlays.ActivePluginRailPage = "" // 模拟离开 SSH 页

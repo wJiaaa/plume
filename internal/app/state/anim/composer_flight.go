@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/motion"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -204,6 +205,8 @@ func TrackCardCollapseExpandFloor(collapsedSig *ui.Signal[bool], card ui.Element
 	if collapsedSig == nil || setFloor == nil {
 		return
 	}
+	r := theme.Reader()
+	isReduced := func() bool { return reduced || r.Peek().Reduced }
 	expandAnim := ui.Animation{Duration: 240 * time.Millisecond, Ease: EasePlumeOut, NonMotion: true}
 	floorAnim := ui.NewAnimated(float32(0), expandAnim)
 	var expandedH float32
@@ -220,7 +223,7 @@ func TrackCardCollapseExpandFloor(collapsedSig *ui.Signal[bool], card ui.Element
 			return
 		}
 		if !collapsed && prev && expandedH > curH+2 {
-			if reduced {
+			if isReduced() {
 				tracking = false
 				setFloor(expandedH)
 				return
@@ -228,6 +231,13 @@ func TrackCardCollapseExpandFloor(collapsedSig *ui.Signal[bool], card ui.Element
 			tracking = true
 			floorAnim.Jump(curH)
 			floorAnim.Animate(expandedH, expandAnim)
+		}
+	})
+	theme.WatchOn(r, func(next, _ theme.Palette) {
+		if (reduced || next.Reduced) && tracking {
+			tracking = false
+			floorAnim.Jump(expandedH)
+			setFloor(expandedH)
 		}
 	})
 	ui.Watch(floorAnim.Get, func(v, _ float32) {

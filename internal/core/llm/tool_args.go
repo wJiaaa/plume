@@ -1,4 +1,4 @@
-// tool_args.go 提供三协议共享的 tool_use JSON 截断解析与回放、Usage 缓存扣减归一化及多模态图片编码辅助。
+// tool_args.go 提供三协议共享的 tool_use 参数解析、回放与比较规范化、Usage 缓存扣减归一化及多模态图片编码辅助。
 package llm
 
 import (
@@ -60,6 +60,29 @@ func ReplayToolArguments(part Content) json.RawMessage {
 		}
 	}
 	return json.RawMessage(`{}`)
+}
+
+// CanonicalToolArguments 返回比较工具调用所用的 JSON 参数规范化字符串。
+// 对象键按字典序递归排序，数组保留原顺序，纯空白输入返回 "{}"，
+// 无效 JSON 保留裁去首尾空白后的原文（如 "null" 仍返回 "null"，不会与空白混淆）；
+// 数值沿用 encoding/json 标准 float64 编解码以保持既有比较指纹一致。
+// 本函数仅用于调用去重与重复检测比较；向模型发送或回放历史参数仍应使用 ParseToolArguments 与 ReplayToolArguments。
+func CanonicalToolArguments(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "{}"
+	}
+	var v any
+	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+		return trimmed
+	}
+	// encoding/json 编码 map[string]any 时按 UTF-8 键序递归排序、保留 []any 顺序，
+	// 与既有手写递归编码在所有合法 JSON 值上逐字节一致。
+	out, err := json.Marshal(v)
+	if err != nil {
+		return trimmed
+	}
+	return string(out)
 }
 
 // NormalizeOpenAIUsage 按 OpenAI 协议语义归一化 token 用量：

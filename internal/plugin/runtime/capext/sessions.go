@@ -55,7 +55,7 @@ func (h *sessionHandler) requireOps() (SessionOps, error) {
 }
 
 func (h *sessionHandler) handleRead(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
@@ -237,7 +237,7 @@ func (h *sessionHandler) readGlobalOp(
 }
 
 func (h *sessionHandler) handleWrite(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {

@@ -103,8 +103,8 @@ func (p *Plugin) buildRunApprovalCards(m locales.Messages) {
 						form.TextField(form.TextFieldSpec{
 							InputKey:    "ssh-apr-cmd-" + req.ID,
 							Value:       draftSig,
-							Label:       locales.In(loc).SshApprovalCommandLabel(),
-							Placeholder: req.Command,
+							Label:       func() string { return locales.In(loc).SshApprovalCommandLabel() },
+							Placeholder: func() string { return req.Command },
 							Height:      theme.HeightMD,
 							FontSize:    theme.FontCaption,
 							OnChange: func(v string) {
@@ -115,10 +115,10 @@ func (p *Plugin) buildRunApprovalCards(m locales.Messages) {
 
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space6)).Children(func() {
 						action.Button(action.ButtonSpec{
-							Key:       "ssh-apr-deny-" + req.ID,
-							LabelFunc: func() string { return liveMessages(c, m).SshApprovalReject() },
-							Tone:      action.ToneDangerOutline,
-							Size:      action.SizeSM,
+							Key:   "ssh-apr-deny-" + req.ID,
+							Label: func() string { return liveMessages(c, m).SshApprovalReject() },
+							Tone:  action.ToneDangerOutline,
+							Size:  action.SizeSM,
 							OnClick: func() {
 								delete(p.approvalDrafts, req.ID)
 								if gate := p.Gate(); gate != nil {
@@ -128,11 +128,11 @@ func (p *Plugin) buildRunApprovalCards(m locales.Messages) {
 							},
 						})
 						action.Button(action.ButtonSpec{
-							Key:       "ssh-apr-ok-" + req.ID,
-							LabelFunc: func() string { return liveMessages(c, m).SshApprovalApprove() },
-							Icon:      icons.Check,
-							Tone:      action.TonePrimary,
-							Size:      action.SizeSM,
+							Key:   "ssh-apr-ok-" + req.ID,
+							Label: func() string { return liveMessages(c, m).SshApprovalApprove() },
+							Icon:  icons.Check,
+							Tone:  action.TonePrimary,
+							Size:  action.SizeSM,
 							OnClick: func() {
 								edited := strings.TrimSpace(draftSig.Peek())
 								delete(p.approvalDrafts, req.ID)
@@ -168,7 +168,7 @@ func (p *Plugin) buildTofuModal(m locales.Messages) {
 			Title:        lm.SshTofuTitle(),
 			Detail:       lm.SshTofuDetail(),
 			CancelKey:    "ssh-tofu-cancel",
-			CancelLabel:  lm.CommonCancel(),
+			CancelLabel:  func() string { return lm.CommonCancel() },
 			ConfirmKey:   "ssh-tofu-trust",
 			ConfirmLabel: lm.SshTofuTrust(),
 			ConfirmTone:  overlay.DialogTonePrimary,

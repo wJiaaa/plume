@@ -1,4 +1,4 @@
-// native_scroll.go 提供带 macOS 原生滚动物理与独立统一 Overlay 滚动块的竖向滚动容器、虚拟列表挂载与内嵌输入保护入口。
+// native_scroll.go 提供带 macOS 原生滚动物理与独立统一 Overlay 滚动块的竖向滚动容器与虚拟列表挂载入口。
 package layout
 
 import (
@@ -28,15 +28,14 @@ type NativeScrollOptions struct {
 	GuardNested   bool // 内嵌防穿透锁：不回弹、自身可滚时认领不让外层抢跑、单次滑到底不穿透外层
 
 	// 独立 Overlay 滚动条样式与内缩。
-	HideScrollbar     bool           // 隐藏独立 Overlay 滚动条
-	AlwaysShowBar     bool           // 常驻显示滚动条（如长日志）
-	ShowBarOnHover    bool           // 悬停滚动容器任意区域时以柔和透明度浮现滚动条，提高可滚动可发现性
-	TopInset          float32        // 滚动条顶部内缩
-	BottomInset       float32        // 滚动条底部内缩
-	RightInset        float32        // 滚动条右侧内缩
-	EdgeFadeColor     s.Color        // 非透明时按实际滚动位置在上下边界绘制纯 GPU 渐隐虚化遮罩
-	EdgeFadeColorFunc func() s.Color // 可选响应式渐隐底色（优先于 EdgeFadeColor，用于主题零重建同步）
-	EdgeFadeHeight    float32        // 上下渐隐遮罩高度（<=0 时默认 26）
+	HideScrollbar  bool           // 隐藏独立 Overlay 滚动条
+	AlwaysShowBar  bool           // 常驻显示滚动条（如长日志）
+	ShowBarOnHover bool           // 悬停滚动容器任意区域时以柔和透明度浮现滚动条，提高可滚动可发现性
+	TopInset       float32        // 滚动条顶部内缩
+	BottomInset    float32        // 滚动条底部内缩
+	RightInset     float32        // 滚动条右侧内缩
+	EdgeFadeColor  func() s.Color // 可选上下渐隐虚化遮罩底色读取器（nil 时不绘制，支持主题零重建同步）
+	EdgeFadeHeight float32        // 上下渐隐遮罩高度（<=0 时默认 26）
 
 	// OnScrollElement 可选回调，允许调用方在内部 ui.ScrollView 上附加自定义样式或读取几何。
 	OnScrollElement func(sc ui.Element)
@@ -51,11 +50,6 @@ type NativeScrollOptions struct {
 	// listWheelGlide 仅供 AttachNativeListPhysics 内部启用虚拟列表外接鼠标滚轮 150ms 平滑滑行。
 	listWheelGlide bool
 }
-
-// ProtectInnerScroll 为嵌在 NativeScroll 或虚拟列表内的原生可滚控件（如 ui.TextAreaBase）保留兼容入口。
-// MyGo 1.0 中 ui.TextAreaBase 自身已在 Pass 1 绑定 onScroll 并早于外层容器优先消费滚动，
-// 严禁覆写其 OnScroll 处理器，因此此处直接安全透传。
-func ProtectInnerScroll(_ ui.Element) {}
 
 // attachVerticalScrollChrome 为竖向滚动容器与虚拟列表统一挂载物理驱动、右缘悬停探测、滚轮入口与 Overlay 滚动条。
 func attachVerticalScrollChrome(
@@ -147,18 +141,18 @@ func attachVerticalScrollChrome(
 
 	if !opts.HideScrollbar {
 		OverlayScrollbar(OverlayScrollbarSpec{
-			Key:             key + "-sb",
-			State:           st,
-			ScrollElement:   scrollEl,
-			ViewHeightFunc:  viewHeightFn,
-			OverscrollFunc:  drv.overSig.Get,
-			HostHoveredFunc: hostHoveredSig.Get,
-			EdgeHoveredFunc: func() bool { return edgeHotSig.Get() && hostHoveredSig.Get() },
-			TopInset:        opts.TopInset,
-			BottomInset:     opts.BottomInset,
-			RightInset:      opts.RightInset,
-			AlwaysShow:      opts.AlwaysShowBar,
-			ShowOnHover:     opts.ShowBarOnHover,
+			Key:           key + "-sb",
+			State:         st,
+			ScrollElement: scrollEl,
+			ViewHeight:    viewHeightFn,
+			Overscroll:    drv.overSig.Get,
+			HostHovered:   hostHoveredSig.Get,
+			EdgeHovered:   func() bool { return edgeHotSig.Get() && hostHoveredSig.Get() },
+			TopInset:      opts.TopInset,
+			BottomInset:   opts.BottomInset,
+			RightInset:    opts.RightInset,
+			AlwaysShow:    opts.AlwaysShowBar,
+			ShowOnHover:   opts.ShowBarOnHover,
 			OnUserDrag: func() {
 				drv.cancel()
 				if opts.OnUserDrag != nil {
@@ -214,12 +208,8 @@ func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, chil
 			})
 		}
 
-		if opts.EdgeFadeColorFunc != nil || opts.EdgeFadeColor.A > 0 {
-			bgFn := opts.EdgeFadeColorFunc
-			if bgFn == nil {
-				col := opts.EdgeFadeColor
-				bgFn = func() s.Color { return col }
-			}
+		if opts.EdgeFadeColor != nil {
+			bgFn := opts.EdgeFadeColor
 			baseFadeH := opts.EdgeFadeHeight
 			if baseFadeH <= 0 {
 				baseFadeH = 26

@@ -265,26 +265,36 @@ func (s *State) CanDockWidth(stageWidth float32) bool {
 	return CanDock(stageWidth)
 }
 
-// SyncStageWidth 记录当前帧对话窗格原始净宽，并在跨越宽/窄屏并排阈值时清理瞬态浮层与退场残影。
-func (s *State) SyncStageWidth(stageWidth float32) bool {
+// SyncStageWidthQuiet 同步最新对话窗格宽度并在跨越宽/窄屏阈值时静默清理瞬态浮层与退场残影（零信号写入，可供构建期/首帧 Watch 调用）。
+// 返回当前是否满足宽屏停靠，以及是否发生跨阈值状态变更（调用方可在非构建期或经 c.Post 补发 Touch）。
+func (s *State) SyncStageWidthQuiet(stageWidth float32) (canDock, changed bool) {
 	if s == nil {
-		return false
+		return false, false
 	}
 	if stageWidth > 0 {
 		s.LastStageWidth = stageWidth
 	}
-	canDock := CanDock(s.LastStageWidth)
+	canDock = CanDock(s.LastStageWidth)
 	if s.lastCanDockKnown && s.lastCanDock != canDock {
 		s.OverlayOpen = false
-		s.CloseMenus()
+		s.closeMenusQuiet()
 		if !canDock {
 			s.Motion = theme.DialogMotionTrack{}
 			s.OverlayVisible = false
 		}
-		s.Touch()
+		changed = true
 	}
 	s.lastCanDockKnown = true
 	s.lastCanDock = canDock
+	return canDock, changed
+}
+
+// SyncStageWidth 记录当前帧对话窗格原始净宽，并在跨越宽/窄屏并排阈值时清理瞬态浮层与退场残影。
+func (s *State) SyncStageWidth(stageWidth float32) bool {
+	canDock, changed := s.SyncStageWidthQuiet(stageWidth)
+	if changed {
+		s.Touch()
+	}
 	return canDock
 }
 
@@ -305,27 +315,41 @@ func (s *State) clearCWDMenus() {
 	s.GitActionsMenu = false
 }
 
+func (s *State) closeMenusQuiet() bool {
+	changed := s.SectionsMenu || s.UsePointAnchor || s.OpenInMenu || s.BranchMenu || s.BranchFocus || s.GitActionsMenu
+	s.SectionsMenu = false
+	s.UsePointAnchor = false
+	s.clearCWDMenus()
+	return changed
+}
+
 // CloseMenus 关闭环境卡片内所有已展开的子浮层菜单。
 func (s *State) CloseMenus() {
 	if s == nil {
 		return
 	}
-	changed := s.SectionsMenu || s.UsePointAnchor || s.OpenInMenu || s.BranchMenu || s.BranchFocus || s.GitActionsMenu
-	s.SectionsMenu = false
-	s.UsePointAnchor = false
-	s.clearCWDMenus()
-	if changed && s.rev != nil {
+	if s.closeMenusQuiet() && s.rev != nil {
 		s.Touch()
 	}
 }
 
-// ResetForSession 在切换会话或变更会话工作目录时幂等重置失效的浮层、滚动、引用展开与 Git 瞬态。
+// ResetForSession 在切换会话或变更会话工作目录时幂等重置失效的浮层、滚动、引用展开与 Git 瞬态（零反应体写信号）。
 func (s *State) ResetForSession(sessionID, cwd string) {
 	if s == nil || (s.ActiveSessionID == sessionID && s.ActiveCWD == cwd) {
 		return
 	}
+	clearBranchQuery := func() {
+		s.BranchQuery = ""
+		if s.branchQuerySig != nil && s.branchQuerySig.Peek() != "" {
+			if c := ui.Current(); c != nil {
+				c.Post(func() { s.SetBranchQuery("") })
+			} else {
+				s.branchQuerySig.Set("")
+			}
+		}
+	}
 	if s.ActiveSessionID != sessionID {
-		s.CloseMenus()
+		s.closeMenusQuiet()
 		s.OverlayOpen = false
 		s.DockedActive = false
 		s.OverlayVisible = false
@@ -334,14 +358,14 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		if s.BodyScroll != nil {
 			s.BodyScroll.ScrollTo(0, 0)
 		}
-		s.SetBranchQuery("")
+		clearBranchQuery()
 		if s.BranchScroll != nil {
 			s.BranchScroll.ScrollTo(0, 0)
 		}
 	}
 	if s.ActiveCWD != cwd {
 		s.clearCWDMenus()
-		s.SetBranchQuery("")
+		clearBranchQuery()
 		if s.BranchScroll != nil {
 			s.BranchScroll.ScrollTo(0, 0)
 		}

@@ -88,11 +88,14 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 		ui.DynamicOn(emptyMemo.Get, func(ek connEmptyKey) {
 			if ek.mode == 1 {
 				feedback.EmptyState(feedback.EmptySpec{
-					Key: "ext-conn-empty", Icon: ic.Connectors, Title: "暂无已安装连接器", Subtitle: lbl.ConnectorsEmpty,
+					Key:      "ext-conn-empty",
+					Icon:     ic.Connectors,
+					Title:    func() string { return "暂无已安装连接器" },
+					Subtitle: func() string { return lbl.ConnectorsEmpty },
 					Actions: func() {
 						action.Button(action.ButtonSpec{
 							Key:   "ext-conn-empty-add",
-							Label: lbl.AddConnector,
+							Label: func() string { return lbl.AddConnector },
 							Icon:  ic.Plus,
 							Tone:  action.TonePrimary,
 							Size:  action.SizeMD,
@@ -106,7 +109,12 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 				return
 			}
 			if ek.mode == 2 {
-				feedback.EmptyState(feedback.EmptySpec{Key: "ext-conn-nomatch", Icon: ic.Search, Title: lbl.ConnectorsNoMatch, Subtitle: fmt.Sprintf("搜索关键词：%q", ek.query)})
+				feedback.EmptyState(feedback.EmptySpec{
+					Key:      "ext-conn-nomatch",
+					Icon:     ic.Search,
+					Title:    func() string { return lbl.ConnectorsNoMatch },
+					Subtitle: func() string { return fmt.Sprintf("搜索关键词：%q", ek.query) },
+				})
 				return
 			}
 			ui.Column().Key("ext-conn-rows").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
@@ -267,7 +275,11 @@ func buildConnectorCardHeader(lc extmarket.LiveColors, st *stateext.HubState, si
 			})
 		})
 		if !initItem.CanToggleEnabled() {
-			display.Badge(display.BadgeSpec{Text: "只读托管", Tone: display.BadgeNeutral, Outlined: true})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return "只读托管" },
+				Tone:     display.BadgeNeutral,
+				Outlined: true,
+			})
 		} else {
 			form.Switch("ext-conn-enable-"+serverID, "启用连接器 "+initItem.Config.Name, swSig, func(next bool) {
 				if host.OnToggleServer != nil {
@@ -306,12 +318,12 @@ func buildConnectorControls(
 	).Children(func() {
 		if canEdit {
 			action.Chip(action.ChipSpec{
-				Key:          "ext-conn-pinned-" + serverID,
-				Label:        lbl.ConnectorPinned,
-				Icon:         ic.Pin,
-				Accent:       true,
-				Tooltip:      "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
-				SelectedFunc: pinnedFn,
+				Key:      "ext-conn-pinned-" + serverID,
+				Label:    lbl.ConnectorPinned,
+				Icon:     ic.Pin,
+				Accent:   true,
+				Tooltip:  "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
+				Selected: pinnedFn,
 				OnClick: func() {
 					if host.OnTogglePinned != nil {
 						applyHubErr(st, host.OnTogglePinned(serverID, !curItem().Config.Pinned))
@@ -320,12 +332,12 @@ func buildConnectorControls(
 				},
 			})
 			action.Chip(action.ChipSpec{
-				Key:          "ext-conn-persession-" + serverID,
-				Label:        lbl.ConnectorPerSession,
-				Icon:         ic.Layers,
-				Accent:       true,
-				Tooltip:      "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
-				SelectedFunc: perSessFn,
+				Key:      "ext-conn-persession-" + serverID,
+				Label:    lbl.ConnectorPerSession,
+				Icon:     ic.Layers,
+				Accent:   true,
+				Tooltip:  "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
+				Selected: perSessFn,
 				OnClick: func() {
 					if host.OnTogglePerSession != nil {
 						applyHubErr(st, host.OnTogglePerSession(serverID, !curItem().Config.PerSession))
@@ -335,18 +347,23 @@ func buildConnectorControls(
 			})
 		} else {
 			ui.Show(pinnedFn, func() {
-				display.Badge(display.BadgeSpec{Text: lbl.ConnectorPinned, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: func() string { return lbl.ConnectorPinned }, Tone: display.BadgeInfo})
 			})
 			ui.Show(perSessFn, func() {
-				display.Badge(display.BadgeSpec{Text: lbl.ConnectorPerSession, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return lbl.ConnectorPerSession },
+					Tone: display.BadgeNeutral,
+				})
 			})
 		}
 		buildConnectorOAuthControls(st, sig, host, serverID, curItem, lbl, ic)
 		ui.Spacer()
 		if !canEdit && canFillVars {
 			action.Button(action.ButtonSpec{
-				Key: "ext-conn-vars-" + serverID, Tone: action.ToneOutline, Size: action.SizeSM,
-				LabelFunc: func() string {
+				Key:  "ext-conn-vars-" + serverID,
+				Tone: action.ToneOutline,
+				Size: action.SizeSM,
+				Label: func() string {
 					_ = sig.Rev.Get()
 					if n := len(curItem().Status.Missing); n > 0 {
 						return fmt.Sprintf("填写变量 (%d)", n)
@@ -364,8 +381,10 @@ func buildConnectorControls(
 			})
 		}
 		action.Button(action.ButtonSpec{
-			Key: "ext-conn-tools-btn-" + serverID, Tone: action.ToneOutline, Size: action.SizeSM,
-			LabelFunc: func() string {
+			Key:  "ext-conn-tools-btn-" + serverID,
+			Tone: action.ToneOutline,
+			Size: action.SizeSM,
+			Label: func() string {
 				_ = sig.Rev.Get()
 				return fmt.Sprintf("%s (%d)", lbl.ConnectorToolsToggle, curItem().ToolCount())
 			},
@@ -381,8 +400,8 @@ func buildConnectorControls(
 			action.IconButton(action.IconSpec{
 				Key:      "ext-conn-reconnect-" + serverID,
 				Icon:     ic.Refresh,
-				Label:    lbl.ConnectorReconnect + " " + initItem.Config.Name,
-				Tooltip:  lbl.ConnectorReconnect,
+				Label:    func() string { return lbl.ConnectorReconnect + " " + initItem.Config.Name },
+				Tooltip:  func() string { return lbl.ConnectorReconnect },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				OnClick: func() {
@@ -393,13 +412,13 @@ func buildConnectorControls(
 		})
 		if canEdit {
 			action.IconButton(action.IconSpec{
-				Key:        "ext-conn-edit-" + serverID,
-				Icon:       ic.Edit,
-				Label:      lbl.Edit + " " + initItem.Config.Name,
-				Tooltip:    lbl.Edit,
-				Size:       theme.HeightSM,
-				IconSize:   13,
-				ActiveFunc: extmarket.OnRev(sig.Rev, func() bool { return st.InlineEditFor(serverID) != nil }),
+				Key:      "ext-conn-edit-" + serverID,
+				Icon:     ic.Edit,
+				Label:    func() string { return lbl.Edit + " " + initItem.Config.Name },
+				Tooltip:  func() string { return lbl.Edit },
+				Size:     theme.HeightSM,
+				IconSize: 13,
+				Active:   extmarket.OnRev(sig.Rev, func() bool { return st.InlineEditFor(serverID) != nil }),
 				OnClick: func() {
 					st.ActionError = ""
 					if st.InlineEditFor(serverID) != nil {
@@ -413,8 +432,8 @@ func buildConnectorControls(
 			action.IconButton(action.IconSpec{
 				Key:      "ext-conn-del-" + serverID,
 				Icon:     ic.Trash,
-				Label:    lbl.Delete + " " + initItem.Config.Name,
-				Tooltip:  lbl.Delete,
+				Label:    func() string { return lbl.Delete + " " + initItem.Config.Name },
+				Tooltip:  func() string { return lbl.Delete },
 				Tone:     action.IconToneDangerHover,
 				Size:     theme.HeightSM,
 				IconSize: 13,
@@ -436,8 +455,12 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 	}, func() {
 		oauthBusyFn := extmarket.OnRev(sig.Rev, func() bool { return st.IsOAuthInFlight(serverID) })
 		action.Button(action.ButtonSpec{
-			Key: "ext-conn-oauth-" + serverID, Icon: ic.Lock, Tone: action.ToneAccent, Size: action.SizeSM, DisabledFunc: oauthBusyFn,
-			LabelFunc: func() string {
+			Key:      "ext-conn-oauth-" + serverID,
+			Icon:     ic.Lock,
+			Tone:     action.ToneAccent,
+			Size:     action.SizeSM,
+			Disabled: oauthBusyFn,
+			Label: func() string {
 				if oauthBusyFn() {
 					return lbl.ConnectorOAuthBusy
 				}
@@ -460,7 +483,10 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 		})
 		ui.Show(oauthBusyFn, func() {
 			action.Button(action.ButtonSpec{
-				Key: "ext-conn-oauth-cancel-" + serverID, Label: lbl.Cancel, Tone: action.ToneOutline, Size: action.SizeSM,
+				Key:   "ext-conn-oauth-cancel-" + serverID,
+				Label: func() string { return lbl.Cancel },
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
 				OnClick: func() {
 					st.SetOAuthInFlight(serverID, false)
 					if host.OnCancelOAuth != nil {
@@ -475,11 +501,11 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 		})
 		ui.Show(canLogoutFn, func() {
 			action.Button(action.ButtonSpec{
-				Key:          "ext-conn-oauth-logout-" + serverID,
-				Label:        lbl.ConnectorOAuthLogout,
-				Tone:         action.ToneGhost,
-				Size:         action.SizeSM,
-				DisabledFunc: oauthBusyFn,
+				Key:      "ext-conn-oauth-logout-" + serverID,
+				Label:    func() string { return lbl.ConnectorOAuthLogout },
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
+				Disabled: oauthBusyFn,
 				OnClick: func() {
 					applyHubErr(st, host.OnOAuthLogout(serverID))
 					sig.SyncFromState()

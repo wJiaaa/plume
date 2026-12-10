@@ -48,10 +48,14 @@ func (a *view) buildNotifyMenu() {
 		inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 		spec := kit.PopoverSpec{
-			Key: "notify-menu", Anchor: a.Overlays.NotifyBtnHandle,
-			Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
-			Width: kit.PopoverWidthPanel, MaxHeight: kit.PopoverMaxHeight,
-			Role: ui.RoleMenu, Label: ui.Untrack(locales.RailNotifications),
+			Key:       "notify-menu",
+			Anchor:    a.Overlays.NotifyBtnHandle,
+			Placement: kit.PopoverTop,
+			Align:     kit.PopoverAlignStart,
+			Width:     kit.PopoverWidthPanel,
+			MaxHeight: kit.PopoverMaxHeight,
+			Role:      ui.RoleMenu,
+			Label:     func() string { return ui.Untrack(locales.RailNotifications) },
 			OnClose: func() {
 				a.Overlays.NotifyMenuOpen = false
 				a.Overlays.NotifyClosedAt = c.Now()
@@ -162,10 +166,17 @@ func (a *view) buildQuotePreviewPopover() {
 		}
 		anchorRect := draft.QuoteChipRect(current.Id)
 		kit.Popover(kit.PopoverSpec{
-			Key: "quote-preview-popover", Anchor: current.Handle, AnchorRect: anchorRect,
-			Column: state.AnchorPaneHandle(a.App), Placement: kit.PopoverTop, Align: kit.PopoverAlignStart,
-			Width: kit.PopoverWidthPanel, MaxHeight: 360, Surface: kit.PopoverSurfacePanel,
-			Role: ui.RoleDialog, Label: ui.Untrack(locales.QuotePopoverLabel),
+			Key:        "quote-preview-popover",
+			Anchor:     current.Handle,
+			AnchorRect: func() ui.Rect { return anchorRect },
+			Column:     state.AnchorPaneHandle(a.App),
+			Placement:  kit.PopoverTop,
+			Align:      kit.PopoverAlignStart,
+			Width:      kit.PopoverWidthPanel,
+			MaxHeight:  360,
+			Surface:    kit.PopoverSurfacePanel,
+			Role:       ui.RoleDialog,
+			Label:      func() string { return ui.Untrack(locales.QuotePopoverLabel) },
 			OnClose: func() {
 				draft.QuotePreviewID = ""
 				draft.QuoteChips.AnchorRect = ui.Rect{}

@@ -12,27 +12,8 @@ import (
 	"plume/internal/core/commands"
 )
 
-func draftQuotesEqual(a, b []state.DraftQuote) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Id != b[i].Id || a[i].Text != b[i].Text || a[i].From != b[i].From {
-			return false
-		}
-	}
-	return true
-}
-
-func (a *view) drainPopoutToasts(pending *[]ui.Toast) {
-	if pending == nil || len(*pending) == 0 {
-		return
-	}
-	toasts := append([]ui.Toast(nil), (*pending)...)
-	*pending = (*pending)[:0]
-	for _, t := range toasts {
-		a.EnqueueToast(t)
-	}
+func (a *view) drainPopoutToasts(ownerKey any, pending *[]ui.Toast) {
+	a.DrainPopoutToasts(ownerKey, pending)
 }
 
 func (a *view) syncSessionWindowDraftByID(sessionID string) {
@@ -87,7 +68,7 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 		if a.IsLegacyPrimaryPane(vp) {
 			dst = &a.Composer.ComposerDraftState
 		}
-		if syncMedia && (!slices.Equal(dst.Attachments, swDraft.Attachments) || !draftQuotesEqual(dst.Quotes, swDraft.Quotes)) {
+		if syncMedia && (!slices.Equal(dst.Attachments, swDraft.Attachments) || !state.DraftQuotesEqual(dst.Quotes, swDraft.Quotes)) {
 			dst.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 			dst.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
 			if len(dst.Attachments) == 0 {
@@ -112,7 +93,7 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 		}
 	}
 	if !updatedMain && a.CurrentID == sw.SessionID {
-		if syncMedia && (!slices.Equal(a.Composer.Attachments, swDraft.Attachments) || !draftQuotesEqual(a.Composer.Quotes, swDraft.Quotes)) {
+		if syncMedia && (!slices.Equal(a.Composer.Attachments, swDraft.Attachments) || !state.DraftQuotesEqual(a.Composer.Quotes, swDraft.Quotes)) {
 			a.Composer.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 			a.Composer.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
 			if len(a.Composer.Attachments) == 0 {
@@ -184,7 +165,7 @@ func (a *view) pushDraftToSessionWindow(sessionID, text string) {
 			srcAtts, srcQuotes, hasSrcMedia = d.Attachments, d.Quotes, true
 		}
 	}
-	if hasSrcMedia && (!slices.Equal(srcAtts, dst.Attachments) || !draftQuotesEqual(srcQuotes, dst.Quotes)) {
+	if hasSrcMedia && (!slices.Equal(srcAtts, dst.Attachments) || !state.DraftQuotesEqual(srcQuotes, dst.Quotes)) {
 		dst.Attachments = append([]state.PendingAttachment(nil), srcAtts...)
 		dst.Quotes = append([]state.DraftQuote(nil), srcQuotes...)
 		if len(dst.Attachments) == 0 {
@@ -204,6 +185,8 @@ func (a *view) pushDraftToSessionWindow(sessionID, text string) {
 		return
 	}
 	sw.InputDirty = false
+	// 所有生产调用方均在提交事务边界统一合发 DomainComposer；此处仅唤醒独立窗帧，
+	// 避免在主窗同步回调中提前重入独立窗 ui.Watch 消费 PendingDraftSet 或同帧重复通知。
 	if sw.Win != nil {
 		sw.Win.Update(func() {})
 	}
@@ -267,10 +250,10 @@ func (a *view) closeSessionWindow(sessionID string) {
 	if sw.InputDirty {
 		a.syncSessionWindowDraft(sw)
 	}
-	a.drainPopoutToasts(&sw.PendingToasts)
+	sw.Closing = true
+	a.drainPopoutToasts(sw, &sw.PendingToasts)
 	a.cleanupSessionWindowOverlays(sw)
 	a.SetPopoutWindowFocused(sw, false)
-	sw.Closing = true
 	delete(a.Panels.SessionWindows, sessionID)
 	if sw.Win != nil {
 		sw.Win.Close()
@@ -289,14 +272,7 @@ func (a *view) sendToSession(sessionID, text string) {
 }
 
 func (a *view) pushSessionWindowToast(sw *state.SessionPopoutWindow, t ui.Toast) {
-	if sw == nil {
-		return
-	}
-	sw.PendingToasts = append(sw.PendingToasts, t)
-	a.Signals.Notify(kit.DomainOverlays)
-	if sw.Win != nil {
-		sw.Win.Update(func() {})
-	}
+	a.EnqueueSessionWindowToast(sw, t)
 }
 
 func (a *view) clearSessionWindowInput(sw *state.SessionPopoutWindow, setText func(string)) {

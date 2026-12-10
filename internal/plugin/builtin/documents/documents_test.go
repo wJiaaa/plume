@@ -177,6 +177,17 @@ func TestParseXLSBAndODS(t *testing.T) {
 	binary.LittleEndian.PutUint64(cellReal[8:16], math.Float64bits(42.5))
 	writeRec(&sheetBuf, 0x0005, cellReal)
 
+	// 覆盖 BIFF12 RK 四种标志位中的整数 ÷100（12345 -> 123.45）与 IEEE754 浮点 ÷100（250.0 -> 2.5）。
+	cellRKInt := make([]byte, 12)
+	binary.LittleEndian.PutUint32(cellRKInt[0:4], 2)
+	binary.LittleEndian.PutUint32(cellRKInt[8:12], (uint32(12345)<<2)|0x03)
+	writeRec(&sheetBuf, 0x0002, cellRKInt)
+
+	cellRKFloat := make([]byte, 12)
+	binary.LittleEndian.PutUint32(cellRKFloat[0:4], 3)
+	binary.LittleEndian.PutUint32(cellRKFloat[8:12], (uint32(math.Float64bits(250.0)>>32)&0xFFFFFFFC)|0x01)
+	writeRec(&sheetBuf, 0x0002, cellRKFloat)
+
 	xlsbRaw := buildTestZip(t, map[string][]byte{
 		"xl/sharedStrings.bin":     sstBuf.Bytes(),
 		"xl/worksheets/sheet1.bin": sheetBuf.Bytes(),
@@ -185,7 +196,10 @@ func TestParseXLSBAndODS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseBytes xlsb failed: %v", err)
 	}
-	if len(prevXLSB.Tables) != 1 || prevXLSB.Tables[0].Rows[0][0].Text != "XLSB-Hello" || prevXLSB.Tables[0].Rows[0][1].Text != "42.5" || !prevXLSB.Tables[0].Rows[0][1].Numeric {
+	if len(prevXLSB.Tables) != 1 || prevXLSB.Tables[0].Rows[0][0].Text != "XLSB-Hello" ||
+		prevXLSB.Tables[0].Rows[0][1].Text != "42.5" || !prevXLSB.Tables[0].Rows[0][1].Numeric ||
+		prevXLSB.Tables[0].Rows[0][2].Text != "123.45" || !prevXLSB.Tables[0].Rows[0][2].Numeric ||
+		prevXLSB.Tables[0].Rows[0][3].Text != "2.5" || !prevXLSB.Tables[0].Rows[0][3].Numeric {
 		t.Fatalf("unexpected xlsb result: %+v", prevXLSB.Tables)
 	}
 
@@ -262,6 +276,12 @@ func buildMinimalBIFF8XLS(t *testing.T, encrypted bool) []byte {
 	binary.LittleEndian.PutUint16(num[2:4], 1)
 	binary.LittleEndian.PutUint64(num[6:14], math.Float64bits(314.15))
 	sheet.Write(rec(biffRecNumber, num))
+
+	rkRec := make([]byte, 10)
+	binary.LittleEndian.PutUint16(rkRec[0:2], 0)
+	binary.LittleEndian.PutUint16(rkRec[2:4], 2)
+	binary.LittleEndian.PutUint32(rkRec[6:10], (uint32(78)<<2)|0x02)
+	sheet.Write(rec(biffRecRK, rkRec))
 	sheet.Write(rec(biffRecEOF, nil))
 
 	stream := append(wbBytes, sheet.Bytes()...)
@@ -337,7 +357,8 @@ func TestParseXLSBIFF8AndEncryptedRejection(t *testing.T) {
 	if len(prev.Tables) != 1 || prev.Tables[0].Name != "Data" {
 		t.Fatalf("unexpected xls tables: %+v", prev.Tables)
 	}
-	if prev.Tables[0].Rows[0][0].Text != "LegacyXLS" || prev.Tables[0].Rows[0][1].Text != "314.15" || !prev.Tables[0].Rows[0][1].Numeric {
+	if prev.Tables[0].Rows[0][0].Text != "LegacyXLS" || prev.Tables[0].Rows[0][1].Text != "314.15" || !prev.Tables[0].Rows[0][1].Numeric ||
+		prev.Tables[0].Rows[0][2].Text != "78" || !prev.Tables[0].Rows[0][2].Numeric {
 		t.Fatalf("unexpected xls row0: %+v", prev.Tables[0].Rows[0])
 	}
 

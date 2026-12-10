@@ -280,8 +280,13 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 			renderCodeBody(7, 30, 7, 10, 6, 1.45)
 			ui.Show(func() bool { return hovered.Get() || copied.Get() }, func() {
 				btn, _ := action.CopyButton(action.CopySpec{
-					Key: spec.Key + "-copy", Label: copyLabel, Text: src, Copied: copied,
-					Size: 22, IconSize: 12, Radius: initP.RSM,
+					Key:      spec.Key + "-copy",
+					Label:    copyLabel,
+					Text:     func() string { return src },
+					Copied:   copied,
+					Size:     22,
+					IconSize: 12,
+					Radius:   initP.RSM,
 				})
 				btn.Style(s.Position(s.Absolute), s.Top(5), s.Right(5))
 			})

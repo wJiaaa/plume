@@ -11,12 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 var artifactIDPattern = regexp.MustCompile(`^a[0-9a-f]{12}$`)
@@ -364,28 +365,9 @@ func writeFileAtomic(target string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := renameWithRetry(tmpPath, target); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, target); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
 	return nil
-}
-
-func renameWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(10*(i+1)) * time.Millisecond)
-		}
-	}
-	return lastErr
 }

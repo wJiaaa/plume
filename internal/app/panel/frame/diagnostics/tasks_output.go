@@ -64,7 +64,7 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 				ui.Text(lbl.TailNotice).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 				action.Button(action.ButtonSpec{
 					Key:   "diag-job-full-btn-" + jobID,
-					Label: lbl.FullOutput,
+					Label: func() string { return lbl.FullOutput },
 					Tone:  action.ToneGhost,
 					Size:  action.SizeXS,
 					OnClick: func() {
@@ -254,18 +254,18 @@ func buildSubagentCard(
 				})
 			default:
 				text, tone := subagentOutcomeBadge(ph.state, lbl)
-				display.Badge(display.BadgeSpec{Text: text, Tone: tone, Dot: true})
+				display.Badge(display.BadgeSpec{Text: func() string { return text }, Tone: tone, Dot: true})
 			}
 
 			if active && host.OnStopSubagent != nil {
 				action.IconButton(action.IconSpec{
 					Key:      "diag-sub-stop-" + subID,
 					Icon:     ic.Stop,
-					Label:    lbl.Stop,
-					Tooltip:  lbl.Stop,
+					Label:    func() string { return lbl.Stop },
+					Tooltip:  func() string { return lbl.Stop },
 					Size:     theme.HeightSM,
 					IconSize: 10,
-					Disabled: ph.busy,
+					Disabled: func() bool { return ph.busy },
 					OnClick: func() {
 						st.BusyJobID = subID
 						err := host.OnStopSubagent(subID)

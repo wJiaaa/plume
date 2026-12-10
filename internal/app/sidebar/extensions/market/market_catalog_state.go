@@ -209,9 +209,12 @@ func BuildPluginSourceCard(
 				titleBtn.Children(func() {
 					ui.Text(id).Style(s.Font("monospace"), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Width(s.Fill))
 				})
-				display.Badge(display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: func() string { return originText }, Tone: display.BadgeInfo})
 				if shadowsMarket {
-					display.Badge(display.BadgeSpec{Text: "覆盖市场版", Tone: display.BadgeWarning})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return "覆盖市场版" },
+						Tone: display.BadgeWarning,
+					})
 				}
 			})
 			detail := src.Dir
@@ -236,8 +239,11 @@ func BuildPluginSourceCard(
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
 					action.Button(action.ButtonSpec{
-						Key: "ext-plugin-uninstall-local-" + id, Label: btnLabel, Icon: btnIcon,
-						Tone: action.ToneDangerOutline, Size: action.SizeSM,
+						Key:   "ext-plugin-uninstall-local-" + id,
+						Label: func() string { return btnLabel },
+						Icon:  btnIcon,
+						Tone:  action.ToneDangerOutline,
+						Size:  action.SizeSM,
 						OnClick: func() {
 							if err := cb.OnUninstallLocal(id); err != nil {
 								st.ActionError = err.Error()
@@ -304,7 +310,12 @@ func buildLocalBadgeRow(r ui.Reader[theme.Palette], label, keyPrefix string, ite
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 		ui.Text(label).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 		for idx, item := range items {
-			display.Badge(display.BadgeSpec{Key: fmt.Sprintf("%s-%d", keyPrefix, idx), Text: item, Tone: tone, Outlined: true})
+			display.Badge(display.BadgeSpec{
+				Key:      fmt.Sprintf("%s-%d", keyPrefix, idx),
+				Text:     func() string { return item },
+				Tone:     tone,
+				Outlined: true,
+			})
 		}
 	})
 }

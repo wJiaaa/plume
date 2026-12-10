@@ -268,7 +268,7 @@ func (p *Plugin) buildDeleteConfirmDialog(r ui.Reader[theme.Palette], t uiText) 
 		Title:        t.deleteConfirm(pending.taskName),
 		Detail:       t.DeleteDetail,
 		CancelKey:    "scheduled-delete-cancel",
-		CancelLabel:  t.CancelBtn,
+		CancelLabel:  func() string { return t.CancelBtn },
 		ConfirmKey:   "scheduled-delete-ok",
 		ConfirmLabel: t.DeleteBtn,
 		ConfirmTone:  overlay.DialogToneDanger,

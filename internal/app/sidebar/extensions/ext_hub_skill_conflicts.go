@@ -63,8 +63,10 @@ func buildExpandableDiagNotice(
 			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, toneFn)), s.NoShrink(true))
 			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
-				Key: key + "-toggle", Tone: action.ToneGhost, Size: action.SizeSM,
-				LabelFunc: func() string {
+				Key:  key + "-toggle",
+				Tone: action.ToneGhost,
+				Size: action.SizeSM,
+				Label: func() string {
 					if openSig.Get() {
 						return "收起"
 					}
@@ -156,7 +158,11 @@ func buildShadowedConflictCard(
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(grp.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
-			display.Badge(display.BadgeSpec{Text: lbl.ConflictWinner, Tone: display.BadgeSuccess, Dot: true})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return lbl.ConflictWinner },
+				Tone: display.BadgeSuccess,
+				Dot:  true,
+			})
 			ui.Text(scopeLabelSkill(grp.Winner.Scope, grp.Winner.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
 			ui.Text(grp.Winner.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
@@ -176,13 +182,18 @@ func buildShadowedConflictCard(
 				}),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					display.Badge(display.BadgeSpec{Text: lbl.ConflictShadowed, Tone: display.BadgeWarning})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return lbl.ConflictShadowed },
+						Tone: display.BadgeWarning,
+					})
 					ui.Text(scopeLabelSkill(shadowed.Scope, shadowed.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
 					ui.Text(shadowed.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 
 					action.Button(action.ButtonSpec{
-						Key: "ext-conflict-diff-" + shadowed.Path, Tone: action.ToneOutline, Size: action.SizeSM,
-						LabelFunc: func() string {
+						Key:  "ext-conflict-diff-" + shadowed.Path,
+						Tone: action.ToneOutline,
+						Size: action.SizeSM,
+						Label: func() string {
 							if diffOpenFn() {
 								return lbl.ConflictHideDiff
 							}
@@ -209,8 +220,10 @@ func buildShadowedConflictCard(
 					})
 
 					action.Button(action.ButtonSpec{
-						Key: "ext-conflict-use-" + shadowed.Path, Label: lbl.ConflictUseThat,
-						Tone: action.TonePrimary, Size: action.SizeSM,
+						Key:   "ext-conflict-use-" + shadowed.Path,
+						Label: func() string { return lbl.ConflictUseThat },
+						Tone:  action.TonePrimary,
+						Size:  action.SizeSM,
 						OnClick: func() {
 							if host.OnSetPreferred == nil {
 								return

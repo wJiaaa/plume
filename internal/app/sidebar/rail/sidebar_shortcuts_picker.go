@@ -43,9 +43,17 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	spec := kit.PopoverSpec{
-		Key: "sidebar-nav-customizer", Anchor: anchor, Placement: kit.PopoverRight, Align: kit.PopoverAlignStart,
-		Width: 280, MaxHeight: 460, Surface: kit.PopoverSurfaceMenu, ClosePolicy: kit.PopoverKeepOpen,
-		Role: ui.RoleDialog, Label: "自定义侧栏导航", OnClose: a.closeUnifiedNavCustomizer,
+		Key:         "sidebar-nav-customizer",
+		Anchor:      anchor,
+		Placement:   kit.PopoverRight,
+		Align:       kit.PopoverAlignStart,
+		Width:       280,
+		MaxHeight:   460,
+		Surface:     kit.PopoverSurfaceMenu,
+		ClosePolicy: kit.PopoverKeepOpen,
+		Role:        ui.RoleDialog,
+		Label:       func() string { return "自定义侧栏导航" },
+		OnClose:     a.closeUnifiedNavCustomizer,
 	}
 	if !anchor.Valid() {
 		spec.Anchor = ui.Element{}
@@ -355,9 +363,15 @@ func (a *view) buildSidebarShortcutContextMenu() {
 		}
 
 		kit.Popover(kit.PopoverSpec{
-			Key: "sidebar-shortcut-context-menu", FromPoint: true, Point: menu.Point,
-			Placement: kit.PopoverBottom, Align: kit.PopoverAlignStart, Width: kit.PopoverWidthCompact,
-			Role: ui.RoleMenu, Label: "快捷功能菜单", OnClose: closeMenu,
+			Key:       "sidebar-shortcut-context-menu",
+			FromPoint: true,
+			Point:     menu.Point,
+			Placement: kit.PopoverBottom,
+			Align:     kit.PopoverAlignStart,
+			Width:     kit.PopoverWidthCompact,
+			Role:      ui.RoleMenu,
+			Label:     func() string { return "快捷功能菜单" },
+			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{

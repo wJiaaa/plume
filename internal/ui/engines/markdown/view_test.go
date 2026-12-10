@@ -203,8 +203,8 @@ func TestThemeOverrides(t *testing.T) {
 // in a link too, which keeps the code face and wash, and leaves text
 // outside links alone.
 func TestThemeLinkSpans(t *testing.T) {
-	o := &Options{Theme: &Theme{LinkWeight: 500}}
-	th := resolve(o.Theme, DefaultTheme(ui.LightTheme()))
+	o := &Options{Theme: func() *Theme { return &Theme{LinkWeight: 500} }}
+	th := resolve(o.Theme(), DefaultTheme(ui.LightTheme()))
 	var v *ViewElement
 	tt := ui.NewTester(func() {
 		v = View("Read [the `x.go` docs](https://example.com) and `y.go`.", o)
@@ -231,7 +231,7 @@ func TestThemeLinkSpans(t *testing.T) {
 // TestThemeLink checks that links draw in Theme.Link, not the window
 // theme's accent.
 func TestThemeLink(t *testing.T) {
-	o := &Options{Theme: &Theme{Link: style.RGB(255, 0, 0)}}
+	o := &Options{Theme: func() *Theme { return &Theme{Link: style.RGB(255, 0, 0)} }}
 	tt := ui.NewTester(func() { View("plain [a link](https://example.com)", o) }, 300, 80)
 	img := tt.Image()
 	acc := ui.LightTheme().Accent

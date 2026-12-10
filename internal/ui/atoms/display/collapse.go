@@ -17,49 +17,6 @@ const (
 	revealRowsTauMs  = 70.0
 )
 
-// IntValue 接受静态整数、函数、信号或 Memo，用于 RevealRows 响应式追踪行数增长。
-type IntValue interface {
-	int | func() int | *ui.Signal[int] | *ui.Memo[int]
-}
-
-func boolValueReader[V ui.BoolValue](v V) (read func() bool, staticVal bool, isStatic bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, x, true
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }, false, true
-		}
-		return x, false, false
-	case *ui.Signal[bool]:
-		return x.Get, false, false
-	case *ui.Memo[bool]:
-		return x.Get, false, false
-	case *ui.Async[bool]:
-		return x.Get, false, false
-	default:
-		return func() bool { return false }, false, true
-	}
-}
-
-func intValueReader[N IntValue](v N) (read func() int, staticVal int, isStatic bool) {
-	switch x := any(v).(type) {
-	case int:
-		return func() int { return x }, x, true
-	case func() int:
-		if x == nil {
-			return func() int { return 0 }, 0, true
-		}
-		return x, 0, false
-	case *ui.Signal[int]:
-		return x.Get, 0, false
-	case *ui.Memo[int]:
-		return x.Get, 0, false
-	default:
-		return func() int { return 0 }, 0, true
-	}
-}
-
 func collapseBottomFade(base s.Color) ui.LinearGradient {
 	return ui.LinearGradient{
 		Angle: 0,
@@ -111,7 +68,7 @@ func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn fun
 	effReduced := func() bool {
 		return (reducedFn != nil && reducedFn()) || themeReduced()
 	}
-	isOpen, staticOpen, isStatic := boolValueReader(open)
+	isOpen, staticOpen, isStatic := motion.BoolValueReader(open)
 	if isStatic {
 		if !staticOpen {
 			return ui.NewSignal(float32(0))
@@ -244,10 +201,11 @@ func mountRevealClip(key string, viewSig *ui.Signal[revealFrameState], fn func()
 	return inner
 }
 
-// RevealRows 使用双级串联临界阻尼弹簧实现连续新增行的顺滑露出（位置、速度与加速度全程连续）。
-func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func()) {
-	readCount, _, isStatic := intValueReader(rowCount)
-	if isStatic || reduced || theme.Peek().Reduced {
+// RevealRows 使用双级串联临界阻尼弹簧实现连续新增行的顺滑露出（位置、速度与加速度全程连续），
+// 并在动画时钟层热响应窗口 ReduceMotion 双向切换（开启瞬间收束停帧，关闭后新增行恢复平滑露出）。
+func RevealRows[N motion.IntValue](key string, rowCount N, live, reduced bool, fn func()) {
+	readCount, _, isStatic := motion.IntValueReader(rowCount)
+	if isStatic {
 		ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 			inner := ui.Column().Key(key+"-inner").Style(s.Width(s.Fill), s.NoShrink(true))
 			if fn != nil {
@@ -256,6 +214,8 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 		})
 		return
 	}
+	r := theme.Reader()
+	isReduced := func() bool { return reduced || r.Peek().Reduced }
 	viewSig := ui.NewSignal(revealFrameState{})
 	inner := mountRevealClip(key, viewSig, fn)
 	seenRows := ui.Untrack(readCount)
@@ -264,12 +224,27 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 	lastTotalH := 0.0
 	active := false
 	var ramp, shown Spring
-	loop := ui.OnFrame(func(f ui.Frame) bool {
+	var loop *ui.FrameLoop
+	snapImmediate := func(innerH float64) {
+		pendingRows, pendingFrames = 0, 0
+		ramp, shown, active, lastTotalH = Spring{}, Spring{}, false, innerH
+		if loop != nil {
+			loop.Stop()
+		}
+		viewSig.Set(revealFrameState{})
+	}
+	loop = ui.OnFrame(func(f ui.Frame) bool {
 		innerH := float64(inner.Bounds().H)
 		if !active {
 			if innerH > 0 {
 				lastTotalH = innerH
 			}
+			return false
+		}
+		if isReduced() {
+			pendingRows, pendingFrames = 0, 0
+			ramp, shown, active, lastTotalH = Spring{}, Spring{}, false, innerH
+			viewSig.Set(revealFrameState{})
 			return false
 		}
 		if pendingRows > 0 {
@@ -301,6 +276,12 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 	loop.Stop()
 	ui.OnCleanup(loop.Stop)
 
+	theme.WatchOn(r, func(next, _ theme.Palette) {
+		if (reduced || next.Reduced) && active {
+			snapImmediate(float64(inner.Bounds().H))
+		}
+	})
+
 	innerSize := inner.Size()
 	ui.Watch(func() float32 { return innerSize.Get().Height }, func(h, _ float32) {
 		if !active && h > 0 {
@@ -310,7 +291,7 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 	ui.Watch(readCount, func(next, _ int) {
 		innerH := float64(inner.Bounds().H)
 		if next > seenRows {
-			if live {
+			if live && !isReduced() {
 				if lastTotalH == 0 && seenRows > 0 && innerH > 0 {
 					lastTotalH = innerH
 				}
@@ -321,23 +302,26 @@ func RevealRows[N IntValue](key string, rowCount N, live, reduced bool, fn func(
 				} else if innerH > 0 {
 					lastTotalH = innerH
 				}
-			} else if innerH > 0 {
-				lastTotalH = innerH
+			} else {
+				if active {
+					snapImmediate(innerH)
+				} else if innerH > 0 {
+					lastTotalH = innerH
+				}
 			}
 			seenRows = next
 		} else if next < seenRows {
-			seenRows, pendingRows, pendingFrames, lastTotalH = next, 0, 0, innerH
-			ramp, shown, active = Spring{}, Spring{}, false
-			loop.Stop()
-			viewSig.Set(revealFrameState{})
+			seenRows = next
+			snapImmediate(innerH)
 		}
 	})
 }
 
 // RevealEntrance 为实时新挂载的流式块（如正文后紧接插入的新工具组）提供首帧 0 高起步的双级临界阻尼弹簧高度缓释，
-// 消除新行首帧硬撑高度触发 ui.List.FollowEnd 单帧硬拉跳屏；历史加载或减弱动效时零开销直接满高。
+// 消除新行首帧硬撑高度触发 ui.List.FollowEnd 单帧硬拉跳屏；历史加载或减弱动效（含途中热切）时立即满高停帧。
 func RevealEntrance(key string, live, reduced bool, fn func()) {
-	if !live || reduced || theme.Peek().Reduced {
+	r := theme.Reader()
+	if !live || reduced || r.Peek().Reduced {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
 		if fn != nil {
 			clip.Children(fn)
@@ -349,6 +333,10 @@ func RevealEntrance(key string, live, reduced bool, fn func()) {
 	measured, emptyFrames, targetH := false, 0, 0.0
 	var ramp, shown Spring
 	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if r.Peek().Reduced {
+			viewSig.Set(revealFrameState{})
+			return false
+		}
 		innerH := float64(inner.Bounds().H)
 		if !measured {
 			if innerH > 0.5 {

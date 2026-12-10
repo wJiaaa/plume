@@ -337,8 +337,14 @@ func planFileRow(key, path string, onOpen func(string), onRemove func()) {
 		if onRemove != nil {
 			rmTip := func() string { return msgsFn().PlanNodeRemoveFileTip() }
 			action.IconButton(action.IconSpec{
-				Key: key + "-rm", Icon: icons.Close, LabelFunc: rmTip, TooltipFunc: rmTip,
-				Size: 20, IconSize: 10.5, ShrinkZero: true, OnClick: onRemove,
+				Key:        key + "-rm",
+				Icon:       icons.Close,
+				Label:      rmTip,
+				Tooltip:    rmTip,
+				Size:       20,
+				IconSize:   10.5,
+				ShrinkZero: true,
+				OnClick:    onRemove,
 			}).Style(planRadiusXSStyle(rc.pal))
 		}
 	})

@@ -123,12 +123,12 @@ func (st *State) renderSettingsSelectRow(
 					}
 				}
 				action.Chip(action.ChipSpec{
-					Key:          fmt.Sprintf("%s-opt-%s-%s", key, n.ID, opt.ID),
-					Label:        opt.Label,
-					SelectedFunc: func() bool { return valSig.Get() == optID },
-					Accent:       true,
-					Disabled:     disabled,
-					OnClick:      onClick,
+					Key:      fmt.Sprintf("%s-opt-%s-%s", key, n.ID, opt.ID),
+					Label:    opt.Label,
+					Selected: func() bool { return valSig.Get() == optID },
+					Accent:   true,
+					Disabled: disabled,
+					OnClick:  onClick,
 				})
 			}
 		})
@@ -226,10 +226,14 @@ func renderSettingsInputRow(key string, surf Surface, n uischema.Node, draft *dr
 			renderSecretInput(inPrefix, n, valSig, hasErr, disabled, clearErr)
 		default:
 			box, _ := form.TextField(form.TextFieldSpec{
-				BoxKey: inPrefix + "-box", InputKey: inPrefix + "-ed", Value: valSig,
-				Label: n.Label, Placeholder: n.Placeholder,
-				Height: theme.HeightDefault, Disabled: disabled,
-				OnChange: func(string) { clearErr() },
+				BoxKey:      inPrefix + "-box",
+				InputKey:    inPrefix + "-ed",
+				Value:       valSig,
+				Label:       func() string { return n.Label },
+				Placeholder: func() string { return n.Placeholder },
+				Height:      theme.HeightDefault,
+				Disabled:    disabled,
+				OnChange:    func(string) { clearErr() },
 			})
 			if hasErr != nil {
 				box.Style(theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -279,7 +283,13 @@ func renderSettingsModelRow(key string, n uischema.Node, modelID string, tags []
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true), s.NoShrink(true)).Children(func() {
 			for i, tag := range tags {
-				display.Badge(display.BadgeSpec{Key: fmt.Sprintf("%s-t%d", key, i), Text: tag, Tone: display.BadgeNeutral, Outlined: true, FontSize: theme.FontMicro})
+				display.Badge(display.BadgeSpec{
+					Key:      fmt.Sprintf("%s-t%d", key, i),
+					Text:     func() string { return tag },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+					FontSize: theme.FontMicro,
+				})
 			}
 		})
 	})
@@ -333,11 +343,11 @@ func (st *State) renderSettingsToolbarButton(key string, surf Surface, n uischem
 	}
 	action.Button(action.ButtonSpec{
 		Key:      key + "-tbtn-" + n.ID,
-		Label:    n.Label,
-		Tooltip:  tip,
+		Label:    func() string { return n.Label },
+		Tooltip:  func() string { return tip },
 		Tone:     tone,
 		Size:     action.SizeSM,
-		Disabled: disabled,
+		Disabled: func() bool { return disabled },
 		OnClick:  st.actionSubmitter(surf, n),
 	})
 }
@@ -349,11 +359,11 @@ func (st *State) buildSettingsSaveBar(key string, surf Surface, btn uischema.Nod
 	}
 	submitSpec := action.ButtonSpec{
 		Key:      key + "-submit-" + btn.ID,
-		Label:    btn.Label,
-		Tooltip:  tip,
+		Label:    func() string { return btn.Label },
+		Tooltip:  func() string { return tip },
 		Tone:     action.ToneAccent,
 		Size:     action.SizeMD,
-		Disabled: surf.Document.Disabled || btn.Disabled,
+		Disabled: func() bool { return surf.Document.Disabled || btn.Disabled },
 		OnClick:  st.actionSubmitter(surf, btn),
 	}
 	docNodes := surf.Document.Nodes
@@ -375,10 +385,10 @@ func (st *State) buildSettingsSaveBar(key string, surf Surface, btn uischema.Nod
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:      key + "-revert",
-					Label:    "还原",
+					Label:    func() string { return "还原" },
 					Tone:     action.ToneGhost,
 					Size:     action.SizeMD,
-					Disabled: docDisabled,
+					Disabled: func() bool { return docDisabled },
 					OnClick:  func() { resetDraftToDoc(docNodes, draft) },
 				})
 				action.Button(submitSpec)

@@ -54,19 +54,19 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
 			BuildTrigger(st, TriggerSpec{
 				Key:                "hover-picker-trigger",
-				Label:              "整理模型",
-				SelectedFunc:       selectedSig.Get,
-				Options:            opts,
-				FollowDefaultLabel: "跟随默认模型",
+				Label:              func() string { return "整理模型" },
+				SelectedID:         selectedSig.Get,
+				Options:            func() []Option { return opts },
+				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
 		})
 		BuildPopover(st, Spec{
 			Key:                "hover-picker-popover",
-			Label:              "整理模型",
-			SelectedFunc:       selectedSig.Get,
-			Options:            opts,
-			FollowDefaultLabel: "跟随默认模型",
+			Label:              func() string { return "整理模型" },
+			SelectedID:         selectedSig.Get,
+			Options:            func() []Option { return opts },
+			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {
 				selectedSig.Set(modelID)

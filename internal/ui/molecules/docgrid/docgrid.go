@@ -147,8 +147,8 @@ func Build(st *State, spec Spec) {
 		feedback.EmptyState(feedback.EmptySpec{
 			Key:      spec.Key + "-empty-all",
 			Icon:     icons.FileSpreadsheet,
-			Title:    emptyText,
-			Subtitle: spec.Labels.ReadOnlyBadge,
+			Title:    func() string { return emptyText },
+			Subtitle: func() string { return spec.Labels.ReadOnlyBadge },
 		})
 		return
 	}
@@ -161,7 +161,7 @@ func Build(st *State, spec Spec) {
 		return idx
 	})
 
-	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell }))).Children(func() {
+	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(s.Palette.Background)).Children(func() {
 		// 1. 工作表 / 数据库表切换标签栏（保留挂载不随切表重建）
 		buildTabStrip(r, st, spec, activeIdx)
 

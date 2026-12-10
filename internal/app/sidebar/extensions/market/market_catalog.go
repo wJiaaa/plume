@@ -130,8 +130,10 @@ func BuildCatalogView(
 			}
 			ui.Box().Key("market-catalog-err-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space12, 0, 0, 0)).Children(func() {
 				feedback.Banner(feedback.BannerSpec{
-					Key: "market-catalog-err", Tone: feedback.BannerWarning, Icon: icons.TriangleAlert,
-					Detail: "无法连接在线目录，当前显示已缓存条目：" + errMsg,
+					Key:    "market-catalog-err",
+					Tone:   feedback.BannerWarning,
+					Icon:   icons.TriangleAlert,
+					Detail: func() string { return "无法连接在线目录，当前显示已缓存条目：" + errMsg },
 				})
 			})
 		})
@@ -141,8 +143,12 @@ func BuildCatalogView(
 			case 0:
 				ui.Box().Key("market-catalog-loading").Style(s.Width(s.Fill), s.Padding(theme.Space24, 0, 0, 0)).Children(func() {
 					feedback.EmptyState(feedback.EmptySpec{
-						Key: "market-loading-state", Icon: icons.Store, Title: "正在读取在线目录…",
-						Subtitle: "正在连接插件市场索引，稍后将展示可安装的技能合集与连接器。",
+						Key:   "market-loading-state",
+						Icon:  icons.Store,
+						Title: func() string { return "正在读取在线目录…" },
+						Subtitle: func() string {
+							return "正在连接插件市场索引，稍后将展示可安装的技能合集与连接器。"
+						},
 					})
 				})
 				return
@@ -153,7 +159,10 @@ func BuildCatalogView(
 				}
 				ui.Box().Key("market-catalog-empty-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
 					feedback.EmptyState(feedback.EmptySpec{
-						Key: "market-catalog-empty", Icon: icons.Store, Title: title, Subtitle: sub,
+						Key:      "market-catalog-empty",
+						Icon:     icons.Store,
+						Title:    func() string { return title },
+						Subtitle: func() string { return sub },
 					})
 				})
 				return
@@ -314,7 +323,10 @@ func buildCatalogCardAction(
 	if !st.Installed {
 		if !item.CanDirectInstall() {
 			action.Button(action.ButtonSpec{
-				Key: "market-card-view-" + item.ID, Label: "查看", Tone: action.ToneOutline, Size: action.SizeSM,
+				Key:   "market-card-view-" + item.ID,
+				Label: func() string { return "查看" },
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
 				OnClick: func() {
 					if onOpen != nil {
 						onOpen(item)
@@ -325,8 +337,15 @@ func buildCatalogCardAction(
 		}
 		if item.Kind == coremarket.KindSkill {
 			action.IconButton(action.IconSpec{
-				Key: "market-card-plus-" + item.ID, Icon: icons.Plus, Label: "安装 " + item.Name, Tooltip: "安装",
-				Size: theme.HeightSM, IconSize: 13.5, Radius: r.Peek().RSM, Tone: action.IconToneSubtle, Disabled: busy,
+				Key:      "market-card-plus-" + item.ID,
+				Icon:     icons.Plus,
+				Label:    func() string { return "安装 " + item.Name },
+				Tooltip:  func() string { return "安装" },
+				Size:     theme.HeightSM,
+				IconSize: 13.5,
+				Radius:   r.Peek().RSM,
+				Tone:     action.IconToneSubtle,
+				Disabled: func() bool { return busy },
 				OnClick: func() {
 					if onInstall != nil {
 						onInstall(item)
@@ -340,7 +359,11 @@ func buildCatalogCardAction(
 			lbl = "安装中…"
 		}
 		action.Button(action.ButtonSpec{
-			Key: "market-card-install-" + item.ID, Label: lbl, Tone: action.ToneOutline, Size: action.SizeSM, Disabled: busy,
+			Key:      "market-card-install-" + item.ID,
+			Label:    func() string { return lbl },
+			Tone:     action.ToneOutline,
+			Size:     action.SizeSM,
+			Disabled: func() bool { return busy },
 			OnClick: func() {
 				if onInstall != nil {
 					onInstall(item)
@@ -356,7 +379,11 @@ func buildCatalogCardAction(
 			lbl = "更新中…"
 		}
 		action.Button(action.ButtonSpec{
-			Key: "market-card-update-" + item.ID, Label: lbl, Tone: action.ToneAccent, Size: action.SizeSM, Disabled: busy,
+			Key:      "market-card-update-" + item.ID,
+			Label:    func() string { return lbl },
+			Tone:     action.ToneAccent,
+			Size:     action.SizeSM,
+			Disabled: func() bool { return busy },
 			OnClick: func() {
 				if onInstall != nil {
 					onInstall(item)
@@ -388,7 +415,12 @@ func buildCatalogCardAction(
 			tone, outlined = display.BadgeNeutral, true
 		}
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-			display.Badge(display.BadgeSpec{Text: originLbl, Tone: tone, Outlined: outlined, FontSize: theme.FontCaption})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return originLbl },
+				Tone:     tone,
+				Outlined: outlined,
+				FontSize: theme.FontCaption,
+			})
 		})
 		return
 	}

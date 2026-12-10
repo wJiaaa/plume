@@ -157,13 +157,13 @@ func (a *view) buildUIFontRow(m locales.Messages, darkMode bool) {
 	})
 
 	kit.SettingsRow(m.SettingsAppearanceUIFontTitle(), "", func() {
-		ui.Box().Style(s.Width(220)).Children(func() {
+		ui.Box().Style(s.Width(280)).Children(func() {
 			_, input := form.TextField(form.TextFieldSpec{
 				BoxKey:      "set-uifont-box",
 				InputKey:    "set-uifont",
 				Value:       draftSig,
-				Label:       m.SettingsAppearanceUIFontTitle(),
-				Placeholder: m.SettingsAppearanceUIFontPlaceholder(),
+				Label:       func() string { return m.SettingsAppearanceUIFontTitle() },
+				Placeholder: func() string { return m.SettingsAppearanceUIFontPlaceholder() },
 				Ref:         &st.UiFontHandle,
 				OnChange: func(v string) {
 					st.UiFontDraft = v
@@ -210,7 +210,7 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 		sel := form.Select(form.SelectSpec{
 			Key:   "set-code-font",
 			Label: m.SettingsCodeFontTitle(),
-			ValueFunc: func() string {
+			Value: func() string {
 				_ = a.appearanceRevision()
 				savedRaw := a.Prefs.CodeFontRaw()
 				matchedOpt, matched := a.matchCodeFontOption(savedRaw)
@@ -276,13 +276,13 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 			}
 		})
 		kit.SettingsRow(m.SettingsCodeFontCustomStackTitle(), m.SettingsCodeFontCustomStackDetail(), func() {
-			ui.Box().Style(s.Width(240)).Children(func() {
+			ui.Box().Style(s.Width(280)).Children(func() {
 				_, input := form.TextField(form.TextFieldSpec{
 					BoxKey:      "set-codefont-custom-box",
 					InputKey:    "set-codefont-custom",
 					Value:       draftSig,
-					Label:       m.SettingsCodeFontCustomStackTitle(),
-					Placeholder: `"Fira Code", ui-monospace, Menlo, monospace`,
+					Label:       func() string { return m.SettingsCodeFontCustomStackTitle() },
+					Placeholder: func() string { return `"Fira Code", ui-monospace, Menlo, monospace` },
 					Ref:         &st.CodeFontHandle,
 					OnChange: func(v string) {
 						st.CodeFontDraft = v

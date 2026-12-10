@@ -287,12 +287,12 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 						}).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(palInk(st.pal)))
 					})
 					kit.IconButton(kit.IconButtonSpec{
-						Key:         paneScopedKey(st.cp, "plan-cm-rm-"+st.reqID+"-"+cmKey),
-						Icon:        icons.Close,
-						LabelFunc:   delTip,
-						TooltipFunc: delTip,
-						Size:        22,
-						IconSize:    13,
+						Key:      paneScopedKey(st.cp, "plan-cm-rm-"+st.reqID+"-"+cmKey),
+						Icon:     icons.Close,
+						Label:    delTip,
+						Tooltip:  delTip,
+						Size:     22,
+						IconSize: 13,
 						OnClick: func() {
 							if idx, cm, found := findPlanComment(st.rev.Comments, cmKey); found {
 								st.rev.RemoveComment(cm.ID, idx)
@@ -332,7 +332,6 @@ func (a *view) buildPlanReviseInput(st *planCardState) {
 			return s.Of(s.TextColor(cur.Ink), s.CaretColor(cur.Ink), s.PlaceholderColor(cur.InkFaint))
 		})).Ref(&st.rev.FeedbackInputHandle).FocusBind(st.fbFocusSig, "feedback").Label(func() string { return st.readMsgs().PlanReviseButton() }).
 			Disabled(st.pa.Answering).ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).OnFocus(st.fbFocusedSig.Set)
-		anim.ProtectInnerScroll(ta.Element)
 		ui.OnCleanup(func() { st.fbFocusedSig.Set(false) })
 	})
 }
@@ -367,14 +366,14 @@ func (a *view) buildPlanActions(st *planCardState) {
 			planBtn := func(key, label, tip, keyKind string, tone kit.ActionButtonTone, disabled bool, onClick func()) ui.Element {
 				return kit.ActionButton(kit.ActionButtonSpec{
 					Key:        paneScopedKey(st.cp, key),
-					Label:      label,
-					Tooltip:    tip,
+					Label:      func() string { return label },
+					Tooltip:    func() string { return tip },
 					Tone:       tone,
 					Size:       kit.ActionSizeMD,
 					Pill:       true,
 					FontWeight: theme.WeightMedium,
 					Keycaps:    kit.ShortcutKeycaps(ak.showKeys, keyKind),
-					Disabled:   disabled,
+					Disabled:   func() bool { return disabled },
 					OnClick:    onClick,
 				})
 			}

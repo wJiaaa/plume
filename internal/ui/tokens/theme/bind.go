@@ -1,4 +1,5 @@
-// bind.go 提供窗口级与局部作用域的 MyGo 1.0 响应式主题绑定，让组件零重建响应明暗、皮肤、强调色与减弱动效。
+// bind.go 将窗口绑定（windowBinding）与局部预览作用域（scopedStack + ui.Themed 节点表）分别建模，
+// 让全站组件、嵌套预览与延迟生成的列表行均能零重建响应明暗、皮肤、强调色、字体与减弱动效。
 package theme
 
 import (
@@ -39,10 +40,23 @@ func (r fallbackContextReader) Peek() Palette {
 	return p
 }
 
+type fontReaderProvider interface {
+	Font() ui.Reader[string]
+}
+
+// windowBinding 表示单个窗口上下文绑定的色板读取器与可选字体同步读取器。
+type windowBinding struct {
+	palette ui.Reader[Palette]
+	font    ui.Reader[string]
+}
+
 var (
-	boundMu      sync.RWMutex
-	boundReaders = map[*ui.Context]ui.Reader[Palette]{}
-	// scopedStack 仅在主线程视图构建期维护 theme.With 嵌套栈，用于外观/皮肤预览卡片等局部主题子树。
+	boundMu        sync.RWMutex
+	windowBindings = map[*ui.Context]windowBinding{}
+	// scopedThemes 将 ThemedBox 挂在 MyGo 节点树上的 *ui.Theme 指针映射回完整 Plume Palette，
+	// 使嵌套预览内延迟构建的列表行（ui.List/ui.Show/ui.For）无需手工 CaptureScope 也能读到同一预览色板。
+	scopedThemes = map[*ui.Theme]Palette{}
+	// scopedStack 仅在主线程视图构建期维护 theme.With 同步嵌套栈，优先级高于外层 ThemedBox 节点表。
 	scopedStack []Palette
 )
 
@@ -55,25 +69,39 @@ func safeCurrentContext() (c *ui.Context) {
 	return ui.Current()
 }
 
-// Bind 将当前窗口的响应式 Palette 读取器绑定到 ui.Context，作用域卸载时自动解绑。
+func boundWindow(c *ui.Context) (windowBinding, bool) {
+	if c == nil {
+		return windowBinding{}, false
+	}
+	boundMu.RLock()
+	wb, ok := windowBindings[c]
+	boundMu.RUnlock()
+	return wb, ok && wb.palette != nil
+}
+
+// Bind 将当前窗口的响应式 Palette 读取器（及 Resolver 携带的字体同步读取器）绑定到 ui.Context，作用域卸载时自动解绑。
 func Bind(r ui.Reader[Palette]) {
 	c := safeCurrentContext()
 	if c == nil || r == nil {
 		return
 	}
+	wb := windowBinding{palette: r}
+	if fp, ok := r.(fontReaderProvider); ok {
+		wb.font = fp.Font()
+	}
 	boundMu.Lock()
-	boundReaders[c] = r
+	windowBindings[c] = wb
 	boundMu.Unlock()
 	ui.OnCleanup(func() {
 		boundMu.Lock()
-		if boundReaders[c] == r {
-			delete(boundReaders, c)
+		if windowBindings[c].palette == r {
+			delete(windowBindings, c)
 		}
 		boundMu.Unlock()
 	})
 }
 
-// With 在局部子树构建期间覆写静态 Palette（供皮肤预览卡、双主题缩略图使用），不污染外层窗口主题。
+// With 在局部子树同步构建期间覆写静态 Palette（供皮肤预览卡、双主题缩略图使用），不污染外层窗口主题。
 func With(p Palette, fn func()) {
 	if fn == nil {
 		return
@@ -85,15 +113,26 @@ func With(p Palette, fn func()) {
 	fn()
 }
 
-// Scoped 返回当前是否正处于 theme.With 局部静态主题作用域中及其静态色板。
+// Scoped 返回当前是否正处于局部预览作用域（同步 theme.With 栈或节点树 theme.ThemedBox）及其色板。
 func Scoped() (Palette, bool) {
 	if n := len(scopedStack); n > 0 {
 		return scopedStack[n-1], true
 	}
-	return Palette{}, false
+	c := safeCurrentContext()
+	if c == nil {
+		return Palette{}, false
+	}
+	th := ui.Untrack(c.Theme)
+	if th == nil {
+		return Palette{}, false
+	}
+	boundMu.RLock()
+	p, ok := scopedThemes[th]
+	boundMu.RUnlock()
+	return p, ok
 }
 
-// CaptureScope 捕获挂载期的 theme.With 局部静态作用域；若存在则返回一个在延迟构建回调（如 ui.List / ui.Show）中自动重入该作用域的执行器。
+// CaptureScope 捕获挂载期的局部预览作用域；若存在则返回一个在延迟构建回调中自动重入该作用域的执行器。
 func CaptureScope() func(func()) {
 	if p, ok := Scoped(); ok {
 		return func(fn func()) { With(p, fn) }
@@ -101,10 +140,57 @@ func CaptureScope() func(func()) {
 	return func(fn func()) { fn() }
 }
 
-// ThemedBox 创建一个以静态 Palette p 渲染的局部主题容器，同时同步 MyGo 原生 ui.Themed（让 s.Palette.* 与 theme.Color 均取自 p）。
+// ThemedBox 创建一个以局部静态 Palette p 渲染的预览容器：同时同步 MyGo 原生 ui.Themed、Plume 同步/延迟局部作用域，
+// 并在窗口绑定了字体同步读取器时热同步外层 UI 字体，确保原生令牌、Plume 扩展色与延迟生成的列表行均取自同一预览色板。
 func ThemedBox(p Palette, fn func()) ui.Element {
-	uiTheme := BuildUITheme(p, p.Dark, "")
-	el := ui.Themed(&uiTheme)
+	c := safeCurrentContext()
+	var fontReader ui.Reader[string]
+	if wb, ok := boundWindow(c); ok && wb.font != nil {
+		fontReader = wb.font
+	}
+	var el ui.Element
+	if fontReader != nil {
+		var curTheme *ui.Theme
+		themeMemo := ui.NewMemo(func() *ui.Theme {
+			uiTheme := BuildUITheme(p, p.Dark, fontReader.Get())
+			nextPtr := &uiTheme
+			boundMu.Lock()
+			if curTheme != nil {
+				delete(scopedThemes, curTheme)
+			}
+			scopedThemes[nextPtr] = p
+			curTheme = nextPtr
+			boundMu.Unlock()
+			return nextPtr
+		})
+		ui.OnCleanup(func() {
+			boundMu.Lock()
+			if curTheme != nil {
+				delete(scopedThemes, curTheme)
+				curTheme = nil
+			}
+			boundMu.Unlock()
+		})
+		el = ui.Themed(themeMemo)
+	} else {
+		curFont := ""
+		if c != nil {
+			if th := ui.Untrack(c.Theme); th != nil {
+				curFont = th.Font
+			}
+		}
+		uiTheme := BuildUITheme(p, p.Dark, curFont)
+		ptr := &uiTheme
+		boundMu.Lock()
+		scopedThemes[ptr] = p
+		boundMu.Unlock()
+		ui.OnCleanup(func() {
+			boundMu.Lock()
+			delete(scopedThemes, ptr)
+			boundMu.Unlock()
+		})
+		el = ui.Themed(ptr)
+	}
 	if fn != nil {
 		el.Children(func() {
 			With(p, fn)
@@ -113,19 +199,16 @@ func ThemedBox(p Palette, fn func()) ui.Element {
 	return el
 }
 
-// BoundReader 返回当前窗口或局部 With 作用域绑定的 Palette 读取器；未绑定时返回 (nil, false)。
+// BoundReader 返回当前局部预览作用域或窗口绑定的 Palette 读取器；未绑定时返回 (nil, false)。
 func BoundReader() (ui.Reader[Palette], bool) {
-	if n := len(scopedStack); n > 0 {
-		return staticPaletteReader{p: scopedStack[n-1]}, true
+	if p, ok := Scoped(); ok {
+		return staticPaletteReader{p: p}, true
 	}
-	c := safeCurrentContext()
-	if c == nil {
+	wb, ok := boundWindow(safeCurrentContext())
+	if !ok {
 		return nil, false
 	}
-	boundMu.RLock()
-	r, ok := boundReaders[c]
-	boundMu.RUnlock()
-	return r, ok && r != nil
+	return wb.palette, true
 }
 
 // Reader 捕获当前窗口或局部 With 作用域的响应式 Palette 读取器；未显式 Bind 时回退至当前窗口的 ui.Theme。
@@ -165,8 +248,8 @@ func Style(fn func(Palette) s.Attr) s.Attr {
 
 // Reduced 返回响应当前窗口三态 ReduceMotion 的动态布尔读取函数，替代静态 p.Reduced。
 func Reduced() func() bool {
-	if n := len(scopedStack); n > 0 {
-		fixed := scopedStack[n-1].Reduced
+	if p, ok := Scoped(); ok {
+		fixed := p.Reduced
 		return func() bool { return fixed }
 	}
 	r := Reader()
@@ -201,8 +284,8 @@ func LivePopoverShadow() s.Attr {
 
 // LivePressMotion 返回实时响应当前窗口 ReduceMotion 的统一按压缩放样式属性。
 func LivePressMotion() s.Attr {
-	if n := len(scopedStack); n > 0 {
-		if scopedStack[n-1].Reduced {
+	if p, ok := Scoped(); ok {
+		if p.Reduced {
 			return s.Attr{}
 		}
 		return pressMotionAttr
@@ -218,8 +301,8 @@ func LivePressMotion() s.Attr {
 
 // LivePressMotionState 返回实时响应当前窗口 ReduceMotion 的按下态缩放样式属性（供外层已有 Transition 的按钮组合）。
 func LivePressMotionState() s.Attr {
-	if n := len(scopedStack); n > 0 {
-		if scopedStack[n-1].Reduced {
+	if p, ok := Scoped(); ok {
+		if p.Reduced {
 			return s.Attr{}
 		}
 		return pressMotionStateAttr
@@ -235,8 +318,8 @@ func LivePressMotionState() s.Attr {
 
 // LiveDialogBackdrop 返回实时响应当前窗口 ReduceMotion 的弹窗遮罩淡入淡出样式属性。
 func LiveDialogBackdrop() s.Attr {
-	if n := len(scopedStack); n > 0 {
-		if scopedStack[n-1].Reduced {
+	if p, ok := Scoped(); ok {
+		if p.Reduced {
 			return s.Attr{}
 		}
 		return dialogBackdropFadeAttr
@@ -352,7 +435,10 @@ func WatchOn(r ui.Reader[Palette], fn func(next, prev Palette)) {
 
 // RepaintOnTheme 监听当前窗口主题变化并自动触发自定义绘制元素的重绘（Draw/DrawOver 应通过 Peek 读色）。
 func RepaintOnTheme(el ui.Element) {
-	if !el.Valid() || len(scopedStack) > 0 {
+	if !el.Valid() {
+		return
+	}
+	if _, ok := Scoped(); ok {
 		return
 	}
 	RepaintOn(el, Reader())

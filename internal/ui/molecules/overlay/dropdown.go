@@ -43,15 +43,14 @@ type DropdownItem struct {
 	OnSelect              func()
 }
 
-// DropdownRowState 传递给 CustomRow 的实时行状态快照与响应式键盘激活读取器。
+// DropdownRowState 传递给 CustomRow 的实时行状态与响应式键盘激活读取器。
 type DropdownRowState struct {
-	Index      int
-	Selected   bool
-	Active     bool
-	ActiveFunc func() bool
-	Disabled   bool
-	Gate       *PointerHoverGate
-	OnHover    func()
+	Index    int
+	Selected bool
+	Active   func() bool // 键盘激活态读取器（nil 表示未激活）
+	Disabled bool
+	Gate     *PointerHoverGate
+	OnHover  func()
 }
 
 // DropdownSpec 描述统一受控下拉菜单的定位、动效预设、关闭策略、宽度策略、条目列表与扩展插槽。
@@ -59,8 +58,7 @@ type DropdownSpec struct {
 	Key              string
 	Open             func() bool
 	Anchor           ui.Element
-	AnchorRect       ui.Rect
-	AnchorRectFn     func() ui.Rect
+	AnchorRect       func() ui.Rect // 可选矩形锚点读取器（nil 表示使用元素 Anchor）
 	FromPoint        bool
 	Point            ui.Point
 	Column           ui.Element
@@ -79,9 +77,8 @@ type DropdownSpec struct {
 	MotionPreset     MotionPreset
 	CustomMotion     *DropdownMotionConfig
 	ClosePolicy      ClosePolicy
-	ReserveCheckSlot *bool // nil 时自动为含 Selected 项的单选菜单启用固定 16px 右勾槽
-	Items            []DropdownItem
-	ItemsFunc        func() []DropdownItem // 可选响应式条目源，非空时优先于 Items
+	ReserveCheckSlot *bool                 // nil 时自动为含 Selected 项的单选菜单启用固定 16px 右勾槽
+	Items            func() []DropdownItem // 菜单条目源（nil 视为空列表）
 	EmptyText        string
 	Header           func()
 	NoHeaderDivider  bool
@@ -126,10 +123,10 @@ func renderDropdownPopover(spec DropdownSpec) {
 	}
 
 	readItems := func() []DropdownItem {
-		if spec.ItemsFunc != nil {
-			return spec.ItemsFunc()
+		if spec.Items != nil {
+			return spec.Items()
 		}
-		return spec.Items
+		return nil
 	}
 	initItems := ui.Untrack(readItems)
 	initActive := firstEnabledDropdownIndex(initItems, true)
@@ -189,12 +186,17 @@ func renderDropdownPopover(spec DropdownSpec) {
 	if maxH <= 0 && spec.Height <= 0 {
 		maxH = PopoverMaxHeight
 	}
+	var popLabelFn func() string
+	if spec.Label != "" {
+		lbl := spec.Label
+		popLabelFn = func() string { return lbl }
+	}
 	Popover(PopoverSpec{
-		Key: spec.Key, Anchor: spec.Anchor, AnchorRect: spec.AnchorRect, AnchorRectFn: spec.AnchorRectFn,
+		Key: spec.Key, Anchor: spec.Anchor, AnchorRect: spec.AnchorRect,
 		FromPoint: spec.FromPoint, Point: spec.Point, Column: spec.Column,
 		Placement: spec.Placement, Align: spec.Align, NoGap: spec.NoGap,
 		WidthMode: spec.WidthMode, Width: spec.Width, MinWidth: spec.MinWidth, MaxWidth: spec.MaxWidth, Height: spec.Height, MaxHeight: maxH,
-		Surface: spec.Surface, Role: spec.Role, Label: spec.Label,
+		Surface: spec.Surface, Role: spec.Role, Label: popLabelFn,
 		MotionPreset: spec.MotionPreset, CustomMotion: spec.CustomMotion, ClosePolicy: spec.ClosePolicy,
 		ScrollState: scroll, ScrollEdgeFade: spec.ScrollEdgeFade,
 		Header: spec.Header, NoHeaderDivider: spec.NoHeaderDivider, Search: spec.Search, Aside: spec.Aside, Footer: spec.Footer,
@@ -264,13 +266,12 @@ func renderDropdownBody(
 				}
 				if spec.CustomRow != nil {
 					spec.CustomRow(it, DropdownRowState{
-						Index:      idx,
-						Selected:   it.Selected,
-						Active:     ui.Untrack(activeFn),
-						ActiveFunc: activeFn,
-						Disabled:   it.Disabled,
-						Gate:       gate,
-						OnHover:    onRowHover,
+						Index:    idx,
+						Selected: it.Selected,
+						Active:   activeFn,
+						Disabled: it.Disabled,
+						Gate:     gate,
+						OnHover:  onRowHover,
 					}, func() { activateItem(idx) })
 					continue
 				}
@@ -279,12 +280,16 @@ func renderDropdownBody(
 					rowKey = fmt.Sprintf("%s-item-%d", spec.Key, idx)
 				}
 				var ref ui.Element
+				var selFn func() bool
+				if it.Selected {
+					selFn = func() bool { return true }
+				}
 				MenuItem(MenuItemSpec{
 					Key: rowKey, Title: it.Title, Subtitle: it.Subtitle, MultilineSubtitle: it.MultilineSubtitle,
 					Label: it.Label, Tooltip: it.Tooltip,
 					Icon: it.Icon, IconSize: it.IconSize, IconSlotWidth: it.IconSlotWidth, IconColor: it.IconColor,
 					TitleSize: it.TitleSize, TitleWeight: it.TitleWeight, Monospace: it.Monospace,
-					Selected: it.Selected, ReserveCheckSlot: reserveCheck, ActiveFunc: activeFn,
+					Selected: selFn, ReserveCheckSlot: reserveCheck, Active: activeFn,
 					DisableHoverHighlight: it.DisableHoverHighlight, AccentIconActive: it.AccentIconActive,
 					Danger: it.Danger, Disabled: it.Disabled,
 					TrailingIcon: it.TrailingIcon, TrailingSize: it.TrailingSize, TrailingColor: it.TrailingColor,
@@ -296,13 +301,13 @@ func renderDropdownBody(
 		})
 	}
 
-	if spec.ItemsFunc == nil {
-		buildItems(spec.Items)
+	if spec.Items == nil {
+		buildItems(nil)
 		return
 	}
 	var latestItems []DropdownItem
 	ui.DynamicOn(func() string {
-		latestItems = spec.ItemsFunc()
+		latestItems = spec.Items()
 		return dropdownItemsSignature(latestItems)
 	}, func(_ string) {
 		buildItems(latestItems)

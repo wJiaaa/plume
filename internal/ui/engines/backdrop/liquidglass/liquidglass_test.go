@@ -136,7 +136,7 @@ func TestHeadlessRenderSlideAndWaveShaders(t *testing.T) {
 		ctx = ui.Current()
 		BuildEffectHost(EffectHostSpec{
 			Key:     "test-lg",
-			Palette: lp,
+			Palette: func() Palette { return lp },
 			Wave:    &wave,
 			Slide:   &slide,
 		}, func() {
@@ -146,9 +146,8 @@ func TestHeadlessRenderSlideAndWaveShaders(t *testing.T) {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					BuildSlideToConfirm(lp, &slide, SlideSpec{
 						Key:          "test-slide",
-						Label:        "Slide to explore",
-						PendingLabel: "Opening",
-						Reduced:      false,
+						Label:        func() string { return "Slide to explore" },
+						PendingLabel: func() string { return "Opening" },
 						OnSweepStart: func(origin ui.Point) {
 							sweepFired = true
 							sweepOrigin = origin
@@ -202,7 +201,7 @@ func TestHeadlessRenderSlideAndWaveShaders(t *testing.T) {
 	waveTester := ui.NewTester(func() {
 		waveCtx = ui.Current()
 		ui.Box().Key("base-new").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)))
-		BuildEffectHost(EffectHostSpec{Key: "wave-sm", Palette: lp, Wave: &waveSmall}, func() {
+		BuildEffectHost(EffectHostSpec{Key: "wave-sm", Palette: func() Palette { return lp }, Wave: &waveSmall}, func() {
 			ui.Box().Key("base-old").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(lp.Background))
 		})
 	}, 48, 36)
@@ -236,12 +235,12 @@ func TestSlidePointerDragAndReactiveSignalsInMyGo1(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			BuildSlideToConfirm(palSig.Peek(), &slide, SlideSpec{
-				Key:                "ptr-slide",
-				Palette:            palSig,
-				LabelReader:        labelSig,
-				PendingLabelReader: pendingSig,
-				MaxWidthReader:     maxWSig,
-				ReducedReader:      reducedSig,
+				Key:          "ptr-slide",
+				Palette:      palSig,
+				Label:        labelSig.Get,
+				PendingLabel: pendingSig.Get,
+				MaxWidth:     maxWSig.Get,
+				Reduced:      reducedSig.Get,
 				OnSweepStart: func(ui.Point) {
 					sweepCount++
 				},
@@ -313,11 +312,10 @@ func TestEffectHostGatherIdleZeroSpinAndAmbientAura(t *testing.T) {
 		auraVals := AuraShader.NewValues()
 		BuildEffectHost(EffectHostSpec{
 			Key:     "gather-test",
-			Palette: lp,
+			Palette: func() Palette { return lp },
 			Wave:    &wave,
 			Slide:   &slide,
-			Reduced: false,
-			GatherFunc: func(now time.Time, win ui.Size) GatherParams {
+			Gather: func(now time.Time, win ui.Size) GatherParams {
 				gatherCalls++
 				g, hz, rf, ra := slide.GatherStrength(now, 288)
 				return GatherParams{Origin: slide.ThumbCenter, Gather: g, Haze: hz, RingFront: rf, RingAmp: ra}

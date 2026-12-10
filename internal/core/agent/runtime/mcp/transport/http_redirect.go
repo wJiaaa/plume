@@ -5,40 +5,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
+
+	"plume/internal/infra/netguard"
 )
 
 const maxHTTPRedirects = 10
 
+// sameOrigin 委托给 infra/netguard.SameOriginStrict，保证 Streamable HTTP 重定向与 Legacy SSE
+// endpoint 校验与 MCP OAuth 共享同一严格同源边界（拒空 scheme/host、仅剥离单 FQDN 尾点）。
 func sameOrigin(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	sa := strings.ToLower(strings.TrimSpace(a.Scheme))
-	sb := strings.ToLower(strings.TrimSpace(b.Scheme))
-	if sa == "" || sa != sb {
-		return false
-	}
-	ha := strings.ToLower(strings.TrimSuffix(a.Hostname(), "."))
-	hb := strings.ToLower(strings.TrimSuffix(b.Hostname(), "."))
-	if ha == "" || ha != hb {
-		return false
-	}
-	return normalizedPort(sa, a.Port()) == normalizedPort(sb, b.Port())
-}
-
-func normalizedPort(scheme, port string) string {
-	if port != "" {
-		return port
-	}
-	switch scheme {
-	case "http":
-		return "80"
-	case "https":
-		return "443"
-	default:
-		return ""
-	}
+	return netguard.SameOriginStrict(a, b)
 }
 
 func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {

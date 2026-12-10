@@ -71,14 +71,20 @@ func TestPopoverControlledExitRetainsFullContentNoWhiteShell(t *testing.T) {
 						Align:     AlignStart,
 						Width:     220,
 						Surface:   SurfaceMenu,
-						Label:     "菜单",
+						Label:     func() string { return "菜单" },
 						OnClose: func() {
 							closeCalls++
 							open.Set(false)
 						},
 						Body: func(_ ui.Element) {
 							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-								MenuItem(MenuItemSpec{Key: "it-1", Title: "深度代码审查报告", Icon: icons.Sparkles, Selected: true, ReserveCheckSlot: true})
+								MenuItem(MenuItemSpec{
+									Key:              "it-1",
+									Title:            "深度代码审查报告",
+									Icon:             icons.Sparkles,
+									Selected:         func() bool { return true },
+									ReserveCheckSlot: true,
+								})
 								MenuItem(MenuItemSpec{Key: "it-2", Title: "性能火焰图诊断", Icon: icons.Terminal, ReserveCheckSlot: true})
 							})
 						},
@@ -279,10 +285,12 @@ func TestDropdownReserveCheckSlotWidthMatchAnchorKeyboardAndClosePolicy(t *testi
 				OnClose:   func() { open.Set(false) },
 				Header:    func() { ui.Text("头部插槽").Style(s.Padding(6, 10), s.FontSize(11), s.TextColor(p.InkFaint)) },
 				Footer:    func() { ui.Text("底栏插槽").Style(s.Padding(6, 10), s.FontSize(11), s.TextColor(p.InkFaint)) },
-				Items: []DropdownItem{
-					{Key: "opt-a", Title: "任务甲", TrailingText: "21s", Selected: true, OnSelect: func() { picked = "A" }},
-					{Key: "opt-disabled", Title: "禁用项", Disabled: true, OnSelect: func() { picked = "DISABLED" }},
-					{Key: "opt-b", Title: "任务乙", TrailingText: "14s", Selected: false, OnSelect: func() { picked = "B" }},
+				Items: func() []DropdownItem {
+					return []DropdownItem{
+						{Key: "opt-a", Title: "任务甲", TrailingText: "21s", Selected: true, OnSelect: func() { picked = "A" }},
+						{Key: "opt-disabled", Title: "禁用项", Disabled: true, OnSelect: func() { picked = "DISABLED" }},
+						{Key: "opt-b", Title: "任务乙", TrailingText: "14s", Selected: false, OnSelect: func() { picked = "B" }},
+					}
 				},
 			})
 			Dropdown(DropdownSpec{
@@ -297,9 +305,9 @@ func TestDropdownReserveCheckSlotWidthMatchAnchorKeyboardAndClosePolicy(t *testi
 				CustomRow: func(item DropdownItem, st DropdownRowState, activate func()) {
 					MenuItemShell(MenuItemShellSpec{
 						Key:              item.Key + "-shell",
-						Label:            item.Title,
-						Selected:         st.Selected,
-						ActiveFunc:       st.ActiveFunc,
+						Label:            func() string { return item.Title },
+						Selected:         func() bool { return st.Selected },
+						Active:           st.Active,
 						ReserveCheckSlot: true,
 						PointerGate:      st.Gate,
 						OnHover:          st.OnHover,
@@ -308,8 +316,10 @@ func TestDropdownReserveCheckSlotWidthMatchAnchorKeyboardAndClosePolicy(t *testi
 						ui.Text(item.Title).Style(s.FontSize(13), s.TextColor(p.Ink))
 					})
 				},
-				Items: []DropdownItem{
-					{Key: "k-1", Title: "多选项一", Selected: true, OnSelect: func() { keepPicked++ }},
+				Items: func() []DropdownItem {
+					return []DropdownItem{
+						{Key: "k-1", Title: "多选项一", Selected: true, OnSelect: func() { keepPicked++ }},
+					}
 				},
 			})
 		})

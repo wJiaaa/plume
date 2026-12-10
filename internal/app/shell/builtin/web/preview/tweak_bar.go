@@ -73,10 +73,12 @@ func (p *Plugin) buildTweakBar(
 			s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space6),
 		).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key:       keyPrefix + "-tweak-reset",
-				LabelFunc: locales.PreviewWebTweakReset,
-				Icon:      icons.RotateCcw, Tone: action.ToneGhost, Size: action.SizeXS,
-				DisabledFunc: func() bool {
+				Key:   keyPrefix + "-tweak-reset",
+				Label: locales.PreviewWebTweakReset,
+				Icon:  icons.RotateCcw,
+				Tone:  action.ToneGhost,
+				Size:  action.SizeXS,
+				Disabled: func() bool {
 					_ = revFn()
 					return !p.hostMgr.cardSnapshot(snap.ID).tweakDirty
 				},
@@ -86,10 +88,12 @@ func (p *Plugin) buildTweakBar(
 				},
 			})
 			action.Button(action.ButtonSpec{
-				Key:       keyPrefix + "-tweak-send",
-				LabelFunc: locales.PreviewWebTweakSend,
-				Icon:      icons.Send, Tone: action.TonePrimary, Size: action.SizeXS,
-				DisabledFunc: func() bool {
+				Key:   keyPrefix + "-tweak-send",
+				Label: locales.PreviewWebTweakSend,
+				Icon:  icons.Send,
+				Tone:  action.TonePrimary,
+				Size:  action.SizeXS,
+				Disabled: func() bool {
 					_ = revFn()
 					return !p.hostMgr.cardSnapshot(snap.ID).tweakDirty || p.isSessionReadOnlyMain(snap.SessionID)
 				},
@@ -144,9 +148,9 @@ func (p *Plugin) buildTweakControlRow(
 				for _, opt := range ctrl.Options {
 					o := opt
 					action.Chip(action.ChipSpec{
-						Key:          key + "-opt-" + o.Value,
-						Label:        o.Label,
-						SelectedFunc: func() bool { return sig.Get() == o.Value },
+						Key:      key + "-opt-" + o.Value,
+						Label:    o.Label,
+						Selected: func() bool { return sig.Get() == o.Value },
 						OnClick: func() {
 							sig.Set(o.Value)
 							onChange(ctrl.Key, o.Value)
@@ -162,8 +166,12 @@ func (p *Plugin) buildTweakControlRow(
 			sig := p.tweakTextSig(snapID, ctrl.Key, strVal)
 			ui.Row().Style(s.Grow(1), s.MinWidth(100)).Children(func() {
 				_, _ = form.TextField(form.TextFieldSpec{
-					BoxKey: key + "-box", InputKey: key + "-in", Value: sig, Label: ctrl.Label,
-					Height: theme.HeightSM, FontSize: theme.FontCaption,
+					BoxKey:   key + "-box",
+					InputKey: key + "-in",
+					Value:    sig,
+					Label:    func() string { return ctrl.Label },
+					Height:   theme.HeightSM,
+					FontSize: theme.FontCaption,
 					OnChange: func(v string) { onChange(ctrl.Key, v) },
 				})
 			})

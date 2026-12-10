@@ -131,8 +131,8 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 				BoxKey:      "provider-url-box-" + providerID,
 				InputKey:    "provider-url-input-" + providerID,
 				Value:       urlSig,
-				Label:       "Base URL",
-				Placeholder: "https://api.example.com/v1",
+				Label:       func() string { return "Base URL" },
+				Placeholder: func() string { return "https://api.example.com/v1" },
 				Height:      theme.HeightForm,
 				FontSize:    theme.FontControl,
 				Ref:         &st.UrlH,
@@ -222,17 +222,17 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 					action.IconButton(action.IconSpec{
 						Key:  "provider-key-eye-" + providerID,
 						Icon: icons.Eye,
-						LabelFunc: func() string {
+						Label: func() string {
 							if showKeySig.Get() {
 								return m.ProviderHideKey()
 							}
 							return m.ProviderShowKey()
 						},
-						Size:         theme.HeightForm,
-						IconSize:     14,
-						Tone:         action.IconToneActiveAccent,
-						ActiveFunc:   showKeySig.Get,
-						DisabledFunc: keyEmpty.Get,
+						Size:     theme.HeightForm,
+						IconSize: 14,
+						Tone:     action.IconToneActiveAccent,
+						Active:   showKeySig.Get,
+						Disabled: keyEmpty.Get,
 						OnClick: func() {
 							next := !showKeySig.Peek()
 							st.ShowAPIKey = next
@@ -256,15 +256,23 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 						switch mode {
 						case 1:
 							action.Button(action.ButtonSpec{
-								Key: "provider-key-save-" + providerID, Label: m.CommonSave(), Icon: icons.Check,
-								Tone: action.TonePrimary, Size: action.SizeLG, OnClick: commitKey,
+								Key:     "provider-key-save-" + providerID,
+								Label:   func() string { return m.CommonSave() },
+								Icon:    icons.Check,
+								Tone:    action.TonePrimary,
+								Size:    action.SizeLG,
+								OnClick: commitKey,
 							})
 						case 2:
 							action.IconButton(action.IconSpec{
-								Key: "provider-key-clear-" + providerID, Icon: icons.Trash2,
-								Label: m.ProviderClearKey(), Tooltip: m.ProviderClearKey(),
-								Size: theme.HeightForm, IconSize: 14, Tone: action.IconToneDangerHover,
-								OnClick: func() { setproviders.ClearProviderAPIKey(a.App, a.host.Providers, providerID) },
+								Key:      "provider-key-clear-" + providerID,
+								Icon:     icons.Trash2,
+								Label:    func() string { return m.ProviderClearKey() },
+								Tooltip:  func() string { return m.ProviderClearKey() },
+								Size:     theme.HeightForm,
+								IconSize: 14,
+								Tone:     action.IconToneDangerHover,
+								OnClick:  func() { setproviders.ClearProviderAPIKey(a.App, a.host.Providers, providerID) },
 							})
 						}
 					})

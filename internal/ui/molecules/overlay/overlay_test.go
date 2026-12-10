@@ -47,7 +47,7 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 				Placement: PlacementBottom,
 				Align:     AlignStart,
 				Width:     PopoverWidthCompact,
-				Label:     "测试浮层",
+				Label:     func() string { return "测试浮层" },
 				OnClose:   func() { popOpen.Set(false) },
 				Body: func(_ ui.Element) {
 					MenuSection("sec-1", "操作", 4)
@@ -77,7 +77,7 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 				Detail:       "该操作仅用于组件单测验证。",
 				Icon:         icons.TriangleAlert,
 				CancelKey:    "btn-cancel",
-				CancelLabel:  "取消",
+				CancelLabel:  func() string { return "取消" },
 				ConfirmKey:   "btn-confirm",
 				ConfirmLabel: "确认删除",
 				ConfirmTone:  DialogToneDanger,
@@ -130,7 +130,7 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 			Width:       PopoverWidthWide,
 			Height:      180,
 			Surface:     SurfaceMenu,
-			Label:       "长菜单",
+			Label:       func() string { return "长菜单" },
 			ScrollState: scroll,
 			Body: func(_ ui.Element) {
 				for i := range 24 {
@@ -202,7 +202,7 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 			theme.With(p, func() {
 				ModalDialog(ModalDialogSpec{
 					DialogKey: "demo-modal",
-					Label:     "演示弹窗",
+					Label:     func() string { return "演示弹窗" },
 					Width:     320,
 					OnClose:   func() { open.Set(false) },
 					Body: func() {
@@ -300,7 +300,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 				Align:           AlignStart,
 				Width:           220,
 				Surface:         SurfaceMenu,
-				Label:           "清爽浮层",
+				Label:           func() string { return "清爽浮层" },
 				NoHeaderDivider: true,
 				NoExit:          true,
 				OnClose:         func() { popOpen.Set(false) },
@@ -361,6 +361,59 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 	}
 	if !bytes.Equal(basePix, tester.Image().Pix) {
 		t.Fatal("NoExit=true 关闭当帧应立刻还原底图，不得残留半透明退场拖影")
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestMenuSectionEmptyAndDialogActionButtonReactiveLabel(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	lang := ui.NewSignal("zh")
+	runs := 0
+	clicked := false
+	tester := ui.NewTester(func() {
+		runs++
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(280), s.Gap(6)).Children(func() {
+				MenuSection("sec-live", func() string {
+					if lang.Get() == "en" {
+						return "Projects"
+					}
+					return "项目"
+				}, 4)
+				MenuEmpty(func() string {
+					if lang.Get() == "en" {
+						return "No matches"
+					}
+					return "无匹配项"
+				})
+				DialogActionButton("act-live", func() string {
+					if lang.Get() == "en" {
+						return "Save"
+					}
+					return "保存"
+				}, DialogTonePrimary, false, func() { clicked = true })
+			})
+		})
+	}, 320, 180)
+	defer tester.Close()
+	tester.Frame()
+	for _, want := range []string{"项目", "无匹配项", "保存"} {
+		if !tester.HasText(want) {
+			t.Fatalf("初始中文文案缺失 %q，texts=%v", want, tester.Texts())
+		}
+	}
+	lang.Set("en")
+	tester.Frame()
+	if runs != 1 {
+		t.Fatalf("语言切换不应重建根视图：runs=%d", runs)
+	}
+	for _, want := range []string{"Projects", "No matches", "Save"} {
+		if !tester.HasText(want) {
+			t.Fatalf("切换英文后未原位更新 %q，texts=%v", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("Save"); err != nil || !clicked {
+		t.Fatalf("更新后点击 DialogActionButton 失败：err=%v clicked=%v", err, clicked)
 	}
 	assertNoReactiveIssues(t, tester)
 }

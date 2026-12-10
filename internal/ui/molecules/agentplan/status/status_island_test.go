@@ -299,7 +299,7 @@ func TestStatusIslandInlineMorphZeroTeleportZeroBlankShellAndVisualCapture(t *te
 						Key:      "island-" + tc.name,
 						Open:     openSig,
 						Snapshot: func() Snapshot { return *snapSig.Get() },
-						Labels:   Labels{HeaderTitle: "子代理"},
+						Labels:   func() Labels { return Labels{HeaderTitle: "子代理"} },
 						Callbacks: Callbacks{
 							OnSelectAgent: func(id string) { selectedID = id },
 						},
@@ -476,9 +476,11 @@ func TestStatusIslandFiveRowsNoBottomHardClipAndSixRowsScrollable(t *testing.T) 
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20), s.Justify(s.End)).Children(func() {
 				StatusIsland(Options{
-					Key: "many-rows", Open: openSig, ScrollState: scrollSt,
-					Labels:   Labels{HeaderTitle: "子代理"},
-					Snapshot: func() Snapshot { return *snapSig.Get() },
+					Key:         "many-rows",
+					Open:        openSig,
+					ScrollState: scrollSt,
+					Labels:      func() Labels { return Labels{HeaderTitle: "子代理"} },
+					Snapshot:    func() Snapshot { return *snapSig.Get() },
 				})
 			})
 		})
@@ -614,10 +616,10 @@ func TestStatusIslandReactiveLabelsFuncZeroRebuild(t *testing.T) {
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
 				StatusIsland(Options{
-					Key:        "island-reactive-labels",
-					Open:       openSig,
-					Snapshot:   func() Snapshot { return *snapSig.Get() },
-					LabelsFunc: func() Labels { return labelsFor(langSig.Get()) },
+					Key:      "island-reactive-labels",
+					Open:     openSig,
+					Snapshot: func() Snapshot { return *snapSig.Get() },
+					Labels:   func() Labels { return labelsFor(langSig.Get()) },
 					Callbacks: Callbacks{
 						OnStopAgent: func(string) {},
 					},

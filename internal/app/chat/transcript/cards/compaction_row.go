@@ -175,9 +175,11 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Mess
 	case "cancelled", "canceled":
 		cur := pal.Peek()
 		display.DividerRow(display.DividerRowSpec{
-			Key: key, Icon: icons.Minimize2,
-			TextFunc: func() string { return readMsgs().CompactCancelled() },
-			Detail:   detail, Color: cur.InkFaint,
+			Key:    key,
+			Icon:   icons.Minimize2,
+			Text:   func() string { return readMsgs().CompactCancelled() },
+			Detail: detail,
+			Color:  cur.InkFaint,
 		})
 	default:
 		cur := pal.Peek()
@@ -188,7 +190,13 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Mess
 			}
 			return curM.CompactDoneSummary(run.BeforeMsgs, run.AfterMsgs)
 		}
-		display.DividerRow(display.DividerRowSpec{Key: key, Icon: icons.Minimize2, TextFunc: textFn, Detail: detail, Color: cur.InkFaint})
+		display.DividerRow(display.DividerRowSpec{
+			Key:    key,
+			Icon:   icons.Minimize2,
+			Text:   textFn,
+			Detail: detail,
+			Color:  cur.InkFaint,
+		})
 	}
 }
 

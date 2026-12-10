@@ -72,6 +72,8 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 				},
 			})
 
+			selectedLog := []string(nil)
+			detailClicks := 0
 			tt := ui.NewTester(func() {
 				res := theme.NewResolver(func() theme.Target {
 					return theme.Target{Dark: tc.dark, Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reducedSig.Get()}
@@ -82,6 +84,15 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 						Key:      "arc-polish-" + tc.name,
 						Floating: true,
 						Snapshot: func() Snapshot { return *snapSig.Get() },
+						Callbacks: Callbacks{
+							OnSelectStep: func(id string) {
+								selectedLog = append(selectedLog, id)
+								next := *snapSig.Peek()
+								next.SelectedStepID = id
+								snapSig.Set(&next)
+							},
+							OnOpenDetail: func() { detailClicks++ },
+						},
 					})
 				})
 			}, 560, 680)
@@ -90,74 +101,49 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 
-			// #010-C：执行态彻底取消底栏 Pause/Resume 按钮，全卡运行态 0 个 Pause 按钮。
+			// #010-C / #013 Q2：无折叠直呈 3 步，运行态零 Pause 按钮、零行内子步骤抽屉与计数芯片。
 			if got := countButtonsNamed(tt, "Pause"); got != 0 {
 				t.Fatalf("[%s] 卡片运行态不应再渲染任何 Pause 按钮，实际=%d", tc.name, got)
 			}
-			// 按 #021 约定：展开卡片后所有步骤（含进行中步骤）子项默认全部收起，仅呈现轻量计数芯片。
-			if tt.HasText("Delegated @audit · race & lock boundary review") {
-				t.Fatalf("[%s] 进行中步骤子项默认应保持收起，画面=%q", tc.name, tt.Texts())
-			}
-			if !tt.HasText("9 actions") || !tt.HasText("3 actions") {
-				t.Fatalf("[%s] 默认收起态应展示步骤子项轻量计数，画面=%q", tc.name, tt.Texts())
-			}
-			// 用户主动点击进行中步骤 2 后以 260ms 弹簧平滑展开，克制展示最新 3 条子活动并提供「Show all 9 actions」。
-			activeBtn, ok := tt.AccessByRole(ui.RoleButton, "Dispatch 7 parallel agents to build limiter modules · 9 actions")
-			if !ok {
-				t.Fatalf("[%s] 未找到进行中步骤 2 展开按钮，画面=%q", tc.name, tt.Texts())
-			}
-			tt.ClickAt(ui.Point{X: activeBtn.Bounds.X + 40, Y: activeBtn.Bounds.Y + activeBtn.Bounds.H/2})
-			tt.Advance(320 * time.Millisecond)
-			tt.Frame()
 			for _, want := range []string{
-				"Delegated @audit · race & lock boundary review",
-				"Tested internal/api/limiter (12/12 passed)",
-				"Browsed uiarc.dev/components/agent-plan",
-				"Show all 9 actions",
-				"3 actions",
+				"Plan", "1 of 3", "Details",
+				"Map public routes under api/v1",
+				"Dispatch 7 parallel agents to build limiter modules",
+				"Run end-to-end verification and ship",
 			} {
 				if !tt.HasText(want) {
-					t.Fatalf("[%s] 缺少预期默认克制子活动文案 %q，画面=%q", tc.name, want, tt.Texts())
+					t.Fatalf("[%s] 极简无折叠计划卡缺少预期内容 %q，画面=%q", tc.name, want, tt.Texts())
 				}
 			}
-			if tt.HasText("Delegated @router · sliding window middleware") {
-				t.Fatalf("[%s] 默认克制态不应直接展开超出最新 3 条的早期子活动", tc.name)
+			for _, banned := range []string{
+				"9 actions", "3 actions", "Show all 9 actions",
+				"Delegated @audit · race & lock boundary review",
+				"Read 4 route files",
+			} {
+				if tt.HasText(banned) {
+					t.Fatalf("[%s] 按 #013 Q2 卡片内不应再渲染行内子步骤抽屉或计数芯片 %q，画面=%q", tc.name, banned, tt.Texts())
+				}
 			}
-			if err := tt.Click("Show all 9 actions"); err != nil {
-				t.Fatalf("[%s] 点击 Show all 9 actions 失败: %v", tc.name, err)
-			}
-			tt.Frame()
-			if !tt.HasText("Delegated @router · sliding window middleware") {
-				t.Fatalf("[%s] 展开全部后应显示全部 9 条子活动，画面=%q", tc.name, tt.Texts())
-			}
-			if err := tt.Click("Show recent"); err != nil {
-				t.Fatalf("[%s] 点击 Show recent 收起失败: %v", tc.name, err)
-			}
-			tt.Frame()
 
-			// 点击已完成步骤 1 展开历史 Substeps。
-			histBtn, ok := tt.AccessByRole(ui.RoleButton, "Map public routes under api/v1 · 3 actions")
+			// 点击步骤 2 与步骤 1 精准触发 OnSelectStep，点击顶栏 Details 触发 OnOpenDetail。
+			activeBtn, ok := tt.AccessByRole(ui.RoleButton, "Dispatch 7 parallel agents to build limiter modules")
 			if !ok {
-				t.Fatalf("[%s] 未找到已完成步骤 1 展开按钮，画面=%q", tc.name, tt.Texts())
+				t.Fatalf("[%s] 未找到进行中步骤 2 点击热区，画面=%q", tc.name, tt.Texts())
+			}
+			tt.ClickAt(ui.Point{X: activeBtn.Bounds.X + 40, Y: activeBtn.Bounds.Y + activeBtn.Bounds.H/2})
+			tt.Frame()
+			histBtn, ok := tt.AccessByRole(ui.RoleButton, "Map public routes under api/v1")
+			if !ok {
+				t.Fatalf("[%s] 未找到已完成步骤 1 点击热区，画面=%q", tc.name, tt.Texts())
 			}
 			tt.ClickAt(ui.Point{X: histBtn.Bounds.X + 40, Y: histBtn.Bounds.Y + histBtn.Bounds.H/2})
-			tt.Advance(320 * time.Millisecond)
 			tt.Frame()
-			if !tt.HasText("Read 4 route files") || !tt.HasText("Found 23 public routes") {
-				t.Fatalf("[%s] 展开已完成步骤 1 后应显示历史 Substeps，画面=%q", tc.name, tt.Texts())
+			if err := tt.Click("Details"); err != nil {
+				t.Fatalf("[%s] 点击顶栏 Details 失败: %v", tc.name, err)
 			}
-
-			// 实时追加新 Substep：验证 260ms 临界阻尼弹簧平滑滑入，无重建。
-			snMore := *snapSig.Peek()
-			snMore.Steps = append([]Step(nil), snMore.Steps...)
-			snMore.Steps[1].Substeps = append(append([]Substep(nil), snMore.Steps[1].Substeps...), Substep{
-				ID: "live-10", Kind: SubstepEdit, Text: "Edited rate_limiter.go", State: SubstepDone,
-			})
-			snapSig.Set(&snMore)
-			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
-			if !tt.HasText("Edited rate_limiter.go") {
-				t.Fatalf("[%s] 实时追加的 Substep 应平滑滑入显示，画面=%q", tc.name, tt.Texts())
+			if len(selectedLog) < 2 || selectedLog[0] != "2" || selectedLog[1] != "1" || detailClicks != 1 {
+				t.Fatalf("[%s] 点击步骤/Details 回调异常：selected=%v detailClicks=%d", tc.name, selectedLog, detailClicks)
 			}
 
 			if outDir := strings.TrimSpace(os.Getenv("PLUME_AGENTPLAN_VISUAL_DIR")); outDir != "" {
@@ -166,43 +152,8 @@ func TestAgentPlanProgressMicroAdvanceOverflowHistoryAnd2xVisual(t *testing.T) {
 				}
 			}
 
-			// 测试 ReduceMotion 瞬切折叠历史步骤。
+			// 校验 ReduceMotion=true 响应与暂停态零执行底栏。
 			reducedSig.Set(true)
-			tt.Frame()
-			tt.ClickAt(ui.Point{X: histBtn.Bounds.X + 40, Y: histBtn.Bounds.Y + histBtn.Bounds.H/2})
-			tt.Frame()
-			if tt.HasText("Read 4 route files") {
-				t.Fatalf("[%s] ReduceMotion=true 点击收起历史步骤应单帧卸载", tc.name)
-			}
-
-			// 测试超 12 条（15 条）时展示「Show all 15 actions」并可一键展开全部。
-			snMany := *snapSig.Peek()
-			snMany.Steps = append([]Step(nil), snMany.Steps...)
-			manySubs := make([]Substep, 0, 15)
-			for i := 1; i <= 15; i++ {
-				manySubs = append(manySubs, Substep{
-					ID: fmt.Sprintf("m-%02d", i), Kind: SubstepAgent,
-					Text: fmt.Sprintf("Delegated @worker-%02d · task", i), State: SubstepDone,
-				})
-			}
-			snMany.Steps[1].Substeps = manySubs
-			snapSig.Set(&snMany)
-			tt.Frame()
-			if !tt.HasText("Show all 15 actions") {
-				t.Fatalf("[%s] 超 12 条时应展示 Show all 15 actions 轻量按钮，画面=%q", tc.name, tt.Texts())
-			}
-			if tt.HasText("Delegated @worker-01 · task") {
-				t.Fatalf("[%s] 默认折叠超长条数时较早的第 1 条应暂隐", tc.name)
-			}
-			if err := tt.Click("Show all 15 actions"); err != nil {
-				t.Fatalf("[%s] 点击展开全部失败: %v", tc.name, err)
-			}
-			tt.Frame()
-			if !tt.HasText("Delegated @worker-01 · task") || !tt.HasText("Show recent") {
-				t.Fatalf("[%s] 点击展开全部后应呈现全部 15 条记录并切换为 Show recent，画面=%q", tc.name, tt.Texts())
-			}
-
-			// 校验暂停态同样零执行态底栏（无 Pause/Resume 按钮）。
 			snPaused := *snapSig.Peek()
 			snPaused.Status = StatusPaused
 			snapSig.Set(&snPaused)

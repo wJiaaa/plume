@@ -11,10 +11,12 @@ import (
 
 func TestCompleteTailHeldCodeFadesFromZeroOnRelease(t *testing.T) {
 	opts := &Options{
-		Theme: &Theme{
-			FontSize: 15,
-			Text:     style.RGB(255, 255, 255),
-			Code:     style.RGB(255, 255, 255),
+		Theme: func() *Theme {
+			return &Theme{
+				FontSize: 15,
+				Text:     style.RGB(255, 255, 255),
+				Code:     style.RGB(255, 255, 255),
+			}
 		},
 		Reveal: &Reveal{
 			Unit:         ByCharacter,

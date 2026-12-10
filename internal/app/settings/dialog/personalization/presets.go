@@ -36,14 +36,14 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "pers-preset-problem",
 					Tone:   feedback.BannerInfo,
-					Detail: msg,
+					Detail: func() string { return msg },
 				})
 			}
 			if st.PresetsError != "" {
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "pers-preset-err",
 					Tone:   feedback.BannerDanger,
-					Detail: st.PresetsError,
+					Detail: func() string { return st.PresetsError },
 				})
 			}
 
@@ -130,12 +130,18 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 						if item.Builtin {
 							kindLabel = m.PromptPresetBuiltin()
 						}
-						display.Badge(display.BadgeSpec{Text: kindLabel, Tone: display.BadgeNeutral})
+						display.Badge(display.BadgeSpec{Text: func() string { return kindLabel }, Tone: display.BadgeNeutral})
 						if item.Modified {
-							display.Badge(display.BadgeSpec{Text: m.PromptPresetModified(), Tone: display.BadgeInfo})
+							display.Badge(display.BadgeSpec{
+								Text: func() string { return m.PromptPresetModified() },
+								Tone: display.BadgeInfo,
+							})
 						}
 						if selected {
-							display.Badge(display.BadgeSpec{Text: m.PromptPresetInUse(), Tone: display.BadgeSuccess})
+							display.Badge(display.BadgeSpec{
+								Text: func() string { return m.PromptPresetInUse() },
+								Tone: display.BadgeSuccess,
+							})
 						}
 					})
 					ui.Text(presetDetailLine(item, m)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true))
@@ -167,8 +173,8 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 		action.IconButton(action.IconSpec{
 			Key:      "pers-preset-edit-" + item.ID,
 			Icon:     icons.Pencil,
-			Label:    m.PromptPresetEdit(),
-			Tooltip:  m.PromptPresetEdit(),
+			Label:    func() string { return m.PromptPresetEdit() },
+			Tooltip:  func() string { return m.PromptPresetEdit() },
 			Size:     26,
 			IconSize: 13,
 			Tone:     action.IconToneMuted,
@@ -183,8 +189,8 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 		action.IconButton(action.IconSpec{
 			Key:      "pers-preset-copy-" + item.ID,
 			Icon:     icons.Copy,
-			Label:    m.PromptPresetCopy(),
-			Tooltip:  m.PromptPresetCopy(),
+			Label:    func() string { return m.PromptPresetCopy() },
+			Tooltip:  func() string { return m.PromptPresetCopy() },
 			Size:     26,
 			IconSize: 13,
 			Tone:     action.IconToneMuted,
@@ -200,8 +206,8 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 			action.IconButton(action.IconSpec{
 				Key:      "pers-preset-reset-" + item.ID,
 				Icon:     icons.RotateCcw,
-				Label:    m.PromptPresetReset(),
-				Tooltip:  m.PromptPresetReset(),
+				Label:    func() string { return m.PromptPresetReset() },
+				Tooltip:  func() string { return m.PromptPresetReset() },
 				Size:     26,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -215,8 +221,8 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 			action.IconButton(action.IconSpec{
 				Key:      "pers-preset-del-" + item.ID,
 				Icon:     icons.Trash2,
-				Label:    m.PromptPresetRemove(),
-				Tooltip:  m.PromptPresetRemove(),
+				Label:    func() string { return m.PromptPresetRemove() },
+				Tooltip:  func() string { return m.PromptPresetRemove() },
 				Size:     26,
 				IconSize: 13,
 				Tone:     action.IconToneDangerHover,

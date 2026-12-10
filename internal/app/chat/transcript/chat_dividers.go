@@ -32,9 +32,9 @@ func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionR
 }
 func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string) {
 	display.DividerRow(display.DividerRowSpec{
-		Key:      paneScopedKey(cp, "msw-div-"+key),
-		Icon:     icons.RefreshCw,
-		TextFunc: func() string { return locales.ModelSwitchDivider(fromModel, toModel) },
+		Key:  paneScopedKey(cp, "msw-div-"+key),
+		Icon: icons.RefreshCw,
+		Text: func() string { return locales.ModelSwitchDivider(fromModel, toModel) },
 	})
 }
 
@@ -345,8 +345,12 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 0, 4, 0)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: paneScopedKey(cp, "transcript-show-earlier"), LabelFunc: labelFn,
-				Icon: icons.ChevronUp, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
+				Key:      paneScopedKey(cp, "transcript-show-earlier"),
+				Label:    labelFn,
+				Icon:     icons.ChevronUp,
+				IconSize: 14,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
 				OnClick: func() {
 					sn := ui.Untrack(readSnap)
 					if vp.Window.HasLater(sn.totalRounds) || vp.ListEl == nil || !vp.ListEl.AtEnd() {
@@ -373,8 +377,12 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 		step = min(step, it.WindowHiddenCount)
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(4, 0, 4, 0)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: paneScopedKey(cp, "transcript-show-later"), LabelFunc: func() string { return locales.ChatShowLater(step) },
-				Icon: icons.ChevronDown, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
+				Key:      paneScopedKey(cp, "transcript-show-later"),
+				Label:    func() string { return locales.ChatShowLater(step) },
+				Icon:     icons.ChevronDown,
+				IconSize: 14,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
 				OnClick: func() {
 					sn := ui.Untrack(readSnap)
 					vp.Returning = false

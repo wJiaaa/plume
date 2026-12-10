@@ -52,15 +52,15 @@ func (p *Plugin) buildGalleryEditBar(
 		}),
 	).Children(func() {
 		action.IconButton(action.IconSpec{
-			Key:         "gallery-annotate",
-			Icon:        icons.PenLine,
-			Size:        theme.HeightMD,
-			IconSize:    16,
-			Tone:        action.IconToneMuted,
-			ShrinkZero:  true,
-			LabelFunc:   func() string { return liveMessages(c, m).GalleryAnnotate() },
-			TooltipFunc: func() string { return liveMessages(c, m).GalleryAnnotate() },
-			OnClick:     func() { p.openGalleryAnnotate(entry) },
+			Key:        "gallery-annotate",
+			Icon:       icons.PenLine,
+			Size:       theme.HeightMD,
+			IconSize:   16,
+			Tone:       action.IconToneMuted,
+			ShrinkZero: true,
+			Label:      func() string { return liveMessages(c, m).GalleryAnnotate() },
+			Tooltip:    func() string { return liveMessages(c, m).GalleryAnnotate() },
+			OnClick:    func() { p.openGalleryAnnotate(entry) },
 		})
 
 		ui.Show(func() bool {

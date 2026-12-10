@@ -408,5 +408,6 @@ func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView,
 	if a.AgentRuntime.RunningScripts != nil && a.AgentRuntime.RunningScripts[sid] != nil {
 		h = kit.FnvMixString(h, a.AgentRuntime.RunningScripts[sid].JobID)
 	}
+	h = kit.FnvMixString(h, c.Locale())
 	return kit.FnvMixUint64(h, uint64(len(a.AgentRuntime.RepoScriptsCache.Scripts)))
 }

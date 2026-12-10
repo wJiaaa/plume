@@ -150,10 +150,10 @@ func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.Compose
 				})
 
 				action.Button(action.ButtonSpec{
-					Key:       panePfx + "scheduled-alert-look",
-					LabelFunc: func() string { return readText().LookBtn },
-					Tone:      action.ToneGhost,
-					Size:      action.SizeSM,
+					Key:   panePfx + "scheduled-alert-look",
+					Label: func() string { return readText().LookBtn },
+					Tone:  action.ToneGhost,
+					Size:  action.SizeSM,
 					OnClick: func() {
 						p.focusTaskID = ui.Untrack(stateMemo.Get).snap.taskID
 						_, _ = st.MarkAllSeen()
@@ -163,15 +163,15 @@ func (p *Plugin) BuildComposerAbove(m locales.Messages, req stateplugins.Compose
 				})
 
 				action.IconButton(action.IconSpec{
-					Key:         panePfx + "scheduled-alert-dismiss",
-					Icon:        icons.Close,
-					LabelFunc:   func() string { return readText().DismissFailures },
-					TooltipFunc: func() string { return readText().DismissFailures },
-					Size:        theme.HeightXS,
-					IconSize:    12,
-					Radius:      r.Peek().RBtn,
-					Tone:        action.IconToneGhost,
-					ShrinkZero:  true,
+					Key:        panePfx + "scheduled-alert-dismiss",
+					Icon:       icons.Close,
+					Label:      func() string { return readText().DismissFailures },
+					Tooltip:    func() string { return readText().DismissFailures },
+					Size:       theme.HeightXS,
+					IconSize:   12,
+					Radius:     r.Peek().RBtn,
+					Tone:       action.IconToneGhost,
+					ShrinkZero: true,
 					OnClick: func() {
 						_, _ = st.MarkAllSeen()
 						p.requestRepaint()
@@ -323,18 +323,18 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 			).Children(func() {
 				display.Badge(display.BadgeSpec{
 					Key:  "scheduled-stat-total",
-					Text: fmt.Sprintf("%s %d", t.SettingsTotalLabel, st.total),
+					Text: func() string { return fmt.Sprintf("%s %d", t.SettingsTotalLabel, st.total) },
 					Tone: display.BadgeNeutral,
 				})
 				display.Badge(display.BadgeSpec{
 					Key:  "scheduled-stat-enabled",
-					Text: fmt.Sprintf("%s %d", t.SettingsEnabledLbl, st.enabled),
+					Text: func() string { return fmt.Sprintf("%s %d", t.SettingsEnabledLbl, st.enabled) },
 					Tone: enabledTone,
 					Dot:  st.enabled > 0,
 				})
 				display.Badge(display.BadgeSpec{
 					Key:  "scheduled-stat-unseen",
-					Text: fmt.Sprintf("%s %d", t.SettingsUnseenLbl, st.unseen),
+					Text: func() string { return fmt.Sprintf("%s %d", t.SettingsUnseenLbl, st.unseen) },
 					Tone: unseenTone,
 					Dot:  st.unseen > 0,
 				})
@@ -356,12 +356,12 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 
 		ui.Row().Key("scheduled-settings-actions").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key:          "scheduled-settings-open-btn",
-				LabelFunc:    func() string { return readText().SettingsOpenPageBtn },
-				Icon:         icons.Clock,
-				Tone:         action.ToneOutline,
-				Size:         action.SizeSM,
-				DisabledFunc: func() bool { return !statsMemo.Get().pluginEnabled },
+				Key:      "scheduled-settings-open-btn",
+				Label:    func() string { return readText().SettingsOpenPageBtn },
+				Icon:     icons.Clock,
+				Tone:     action.ToneOutline,
+				Size:     action.SizeSM,
+				Disabled: func() bool { return !statsMemo.Get().pluginEnabled },
 				OnClick: func() {
 					p.OpenScheduledPage()
 				},

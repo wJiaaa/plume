@@ -169,7 +169,7 @@ func (p *Plugin) buildTimeFieldPopover(t uiText, tasks []domain.Task) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     label,
+		Label:     func() string { return label },
 		OnClose: func() {
 			p.openTimeMenu = nil
 			p.notifyOverlay()
@@ -185,7 +185,7 @@ func (p *Plugin) buildTimeFieldPopover(t uiText, tasks []domain.Task) {
 					Key:       popKey + "-" + val,
 					Title:     val,
 					Monospace: true,
-					Selected:  val == selected,
+					Selected:  func() bool { return val == selected },
 					OnClick: func() {
 						nextTime := val + ":" + curMin
 						if active.part == timePartMinute {

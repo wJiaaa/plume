@@ -78,7 +78,7 @@ func (a *view) buildPlanReviewCommentBar(
 				return locales.PlanReviewCommentsCount(cnt)
 			}).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
 			ui.Show(func() bool { return selectedQuote.Get() != "" }, func() {
-				kit.SmallPillButton(fmt.Sprintf("plan-use-sel-%d", tabID), locales.PlanUseSelectionButton(), false, func() {
+				kit.SmallPillButton(fmt.Sprintf("plan-use-sel-%d", tabID), locales.PlanUseSelectionButton, false, func() {
 					if sel := selectedQuote.Peek(); sel != "" {
 						quoteInput.Set(sel)
 					}
@@ -158,11 +158,11 @@ func (a *view) buildPlanReviewCommentBar(
 								s.FontSize(12), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 							)
 							action.IconButton(action.IconSpec{
-								Key:       it.rowKey + "-rm",
-								Icon:      icons.Close,
-								LabelFunc: locales.CommonCancel,
-								Size:      18,
-								IconSize:  10,
+								Key:      it.rowKey + "-rm",
+								Icon:     icons.Close,
+								Label:    locales.CommonCancel,
+								Size:     18,
+								IconSize: 10,
 								OnClick: func() {
 									if _, rev := currentReview(); rev != nil {
 										rev.RemoveComment(it.id, it.idx)
@@ -182,12 +182,12 @@ func (a *view) buildPlanReviewCommentBar(
 					return "“" + strings.TrimSpace(quoteInput.Get()) + "”"
 				}).Style(s.FontSize(11.5), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				action.IconButton(action.IconSpec{
-					Key:       fmt.Sprintf("plan-clear-q-%d", tabID),
-					Icon:      icons.Close,
-					LabelFunc: locales.CommonCancel,
-					Size:      16,
-					IconSize:  10,
-					OnClick:   func() { quoteInput.Set("") },
+					Key:      fmt.Sprintf("plan-clear-q-%d", tabID),
+					Icon:     icons.Close,
+					Label:    locales.CommonCancel,
+					Size:     16,
+					IconSize: 10,
+					OnClick:  func() { quoteInput.Set("") },
 				})
 			})
 		})
@@ -219,12 +219,12 @@ func (a *view) buildPlanReviewCommentBar(
 			})
 			noteBlank := ui.NewMemo(func() bool { return strings.TrimSpace(noteInput.Get()) == "" })
 			action.Button(action.ButtonSpec{
-				Key:          fmt.Sprintf("plan-cm-add-%d", tabID),
-				LabelFunc:    locales.PlanAddCommentButton,
-				Tone:         action.TonePrimary,
-				Size:         action.SizeSM,
-				DisabledFunc: noteBlank.Get,
-				OnClick:      addComment,
+				Key:      fmt.Sprintf("plan-cm-add-%d", tabID),
+				Label:    locales.PlanAddCommentButton,
+				Tone:     action.TonePrimary,
+				Size:     action.SizeSM,
+				Disabled: noteBlank.Get,
+				OnClick:  addComment,
 			})
 		})
 	})

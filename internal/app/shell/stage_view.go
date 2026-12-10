@@ -151,7 +151,9 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], inCardChatT
 				ui.DynamicOn(titleMemo.Get, func(tk topTitleKey) {
 					stageW := geomMemo.Peek().stageW
 					if tk.show {
-						a.Overlays.EnvCard.SyncStageWidth(stageW)
+						if _, changed := a.Overlays.EnvCard.SyncStageWidthQuiet(stageW); changed {
+							ui.Current().Post(a.Overlays.EnvCard.Touch)
+						}
 						a.sessions.BuildChatTitleControl()
 						ui.Spacer().Style(s.MinWidth(4))
 						a.buildMainSessionToolbar(palRes, stageW)
@@ -270,7 +272,9 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 						ui.DynamicOn(a.topTitleKey, func(tk topTitleKey) {
 							stageW := vs.geomMemo.Peek().stageW
 							if tk.show {
-								a.Overlays.EnvCard.SyncStageWidth(stageW)
+								if _, changed := a.Overlays.EnvCard.SyncStageWidthQuiet(stageW); changed {
+									ui.Current().Post(a.Overlays.EnvCard.Touch)
+								}
 								a.sessions.BuildChatTitleControl()
 								ui.Spacer().Style(s.MinWidth(4))
 								a.buildMainSessionToolbar(palRes, stageW)
@@ -331,23 +335,23 @@ func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req s
 	ui.Spacer().Style(s.MinWidth(4))
 	if req.SessionID != "" {
 		if req.Focused && cp.StageW > 0 {
-			a.Overlays.EnvCard.SyncStageWidth(cp.StageW)
+			if _, changed := a.Overlays.EnvCard.SyncStageWidthQuiet(cp.StageW); changed {
+				ui.Current().Post(a.Overlays.EnvCard.Touch)
+			}
 		}
 		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, req.SessionID, "split-"+keySuffix+"-", req.Focused)
 	}
 	if req.Split && req.OnClose != nil {
 		kit.IconButton(kit.IconButtonSpec{
-			Key:         "split-close-" + keySuffix,
-			Icon:        icons.Close,
-			Label:       req.CloseTip,
-			LabelFunc:   req.CloseTipFunc,
-			Tooltip:     req.CloseTip,
-			TooltipFunc: req.CloseTipFunc,
-			Size:        28,
-			IconSize:    13,
-			Radius:      palRes.Peek().RBtn,
-			ShrinkZero:  true,
-			OnClick:     req.OnClose,
+			Key:        "split-close-" + keySuffix,
+			Icon:       icons.Close,
+			Label:      req.CloseTipFunc,
+			Tooltip:    req.CloseTipFunc,
+			Size:       28,
+			IconSize:   13,
+			Radius:     palRes.Peek().RBtn,
+			ShrinkZero: true,
+			OnClick:    req.OnClose,
 		})
 	}
 }

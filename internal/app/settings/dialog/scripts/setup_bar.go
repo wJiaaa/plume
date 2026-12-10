@@ -73,11 +73,11 @@ func BuildSetupStatusBar(bar *statediag.SetupStatusBar, lbl Labels, ic Icons, no
 		)
 		action.Button(action.ButtonSpec{
 			Key:      "scripts-setup-open-terminal",
-			Label:    lbl.ViewTerminal,
+			Label:    func() string { return lbl.ViewTerminal },
 			Icon:     ic.Terminal,
 			Tone:     action.ToneOutline,
 			Size:     action.SizeXS,
-			Disabled: bar.OnOpenTerminal == nil,
+			Disabled: func() bool { return bar.OnOpenTerminal == nil },
 			OnClick: func() {
 				bar.TriggerOpenTerminal()
 			},

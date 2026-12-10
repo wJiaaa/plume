@@ -206,7 +206,10 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 					sub = lbl.TraceNoMatch
 				}
 				feedback.EmptyState(feedback.EmptySpec{
-					Key: "diag-trace-empty", Icon: ic.Trace, Title: lbl.TraceTitle, Subtitle: sub,
+					Key:      "diag-trace-empty",
+					Icon:     ic.Trace,
+					Title:    func() string { return lbl.TraceTitle },
+					Subtitle: func() string { return sub },
 				})
 			default:
 				ui.Row().Key("diag-trace-body").Style(
@@ -243,8 +246,14 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			})
 		}
 		filterBtn := action.IconButton(action.IconSpec{
-			Key: "diag-trace-filter-btn", Icon: ic.Filter, Label: lbl.Filter, Tooltip: lbl.Filter,
-			Size: theme.HeightMD, IconSize: 14, HasExpanded: true, Ref: &st.FilterMenuAnchor,
+			Key:         "diag-trace-filter-btn",
+			Icon:        ic.Filter,
+			Label:       func() string { return lbl.Filter },
+			Tooltip:     func() string { return lbl.Filter },
+			Size:        theme.HeightMD,
+			IconSize:    14,
+			HasExpanded: true,
+			Ref:         &st.FilterMenuAnchor,
 			OnClick: func() {
 				st.Export.MenuOpen = false
 				st.FilterMenuOpen = !st.FilterMenuOpen
@@ -259,9 +268,13 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 
 		if host.OnRefresh != nil {
 			action.IconButton(action.IconSpec{
-				Key: "diag-trace-refresh-btn", Icon: ic.Refresh, Label: lbl.Refresh, Tooltip: lbl.Refresh,
-				Size: theme.HeightMD, IconSize: 14,
-				OnClick: func() { host.OnRefresh(host.currentSessionID()) },
+				Key:      "diag-trace-refresh-btn",
+				Icon:     ic.Refresh,
+				Label:    func() string { return lbl.Refresh },
+				Tooltip:  func() string { return lbl.Refresh },
+				Size:     theme.HeightMD,
+				IconSize: 14,
+				OnClick:  func() { host.OnRefresh(host.currentSessionID()) },
 			})
 		}
 
@@ -271,19 +284,33 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 		}
 		ui.Show(watchRev(bridge.rev, func() bool { return len(st.CollapsedTurns) > 0 }), func() {
 			action.IconButton(action.IconSpec{
-				Key: "diag-trace-collapse-btn", Icon: ic.ExpandAll, Label: lbl.ExpandAll, Tooltip: lbl.ExpandAll,
-				Size: theme.HeightMD, IconSize: 14, OnClick: toggleCollapse,
+				Key:      "diag-trace-collapse-btn",
+				Icon:     ic.ExpandAll,
+				Label:    func() string { return lbl.ExpandAll },
+				Tooltip:  func() string { return lbl.ExpandAll },
+				Size:     theme.HeightMD,
+				IconSize: 14,
+				OnClick:  toggleCollapse,
 			})
 		}, func() {
 			action.IconButton(action.IconSpec{
-				Key: "diag-trace-collapse-btn", Icon: ic.CollapseAll, Label: lbl.CollapseAll, Tooltip: lbl.CollapseAll,
-				Size: theme.HeightMD, IconSize: 14, OnClick: toggleCollapse,
+				Key:      "diag-trace-collapse-btn",
+				Icon:     ic.CollapseAll,
+				Label:    func() string { return lbl.CollapseAll },
+				Tooltip:  func() string { return lbl.CollapseAll },
+				Size:     theme.HeightMD,
+				IconSize: 14,
+				OnClick:  toggleCollapse,
 			})
 		})
 
 		followBtn := action.IconButton(action.IconSpec{
-			Key: "diag-trace-follow-btn", Icon: ic.Follow, Label: lbl.FollowLatest, Tooltip: lbl.FollowLatest,
-			Size: theme.HeightMD, IconSize: 14,
+			Key:      "diag-trace-follow-btn",
+			Icon:     ic.Follow,
+			Label:    func() string { return lbl.FollowLatest },
+			Tooltip:  func() string { return lbl.FollowLatest },
+			Size:     theme.HeightMD,
+			IconSize: 14,
 			OnClick: func() {
 				st.FollowLatest = !st.FollowLatest
 				bridge.followLatest.Set(st.FollowLatest)
@@ -292,8 +319,14 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 		followBtn.Style(activeAttr(bridge.followLatest.Get))
 
 		exportBtn := action.IconButton(action.IconSpec{
-			Key: "diag-trace-export-btn", Icon: ic.Export, Label: lbl.Export, Tooltip: lbl.Export,
-			Size: theme.HeightMD, IconSize: 14, HasExpanded: true, Ref: &st.Export.MenuAnchor,
+			Key:         "diag-trace-export-btn",
+			Icon:        ic.Export,
+			Label:       func() string { return lbl.Export },
+			Tooltip:     func() string { return lbl.Export },
+			Size:        theme.HeightMD,
+			IconSize:    14,
+			HasExpanded: true,
+			Ref:         &st.Export.MenuAnchor,
 			OnClick: func() {
 				st.FilterMenuOpen = false
 				st.Export.MenuOpen = !st.Export.MenuOpen
@@ -338,8 +371,11 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, l
 
 		ui.Show(func() bool { return bridge.query.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{
-				Key: "diag-trace-search-clear", Icon: icons.Close, Label: lbl.ClearSearch,
-				Size: 18, IconSize: 11,
+				Key:      "diag-trace-search-clear",
+				Icon:     icons.Close,
+				Label:    func() string { return lbl.ClearSearch },
+				Size:     18,
+				IconSize: 11,
 				OnClick: func() {
 					st.Query = ""
 					bridge.query.Set("")

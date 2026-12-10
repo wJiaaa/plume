@@ -86,6 +86,13 @@ func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 		h.ctx = ui.Current()
 		h.app.view()
 	}, float32(winW), float32(winH))
+	tb.Cleanup(func() {
+		if h.tester != nil {
+			defer h.tester.Close()
+			assertTesterDiagnosticsClean(tb, h.tester)
+			h.tester = nil
+		}
+	})
 	h.tester.SetLocale("zh-Hans")
 	h.app.Host.ApplyThemeSource = func(source mygo.ThemeSource) {
 		h.tester.SetDark(source == mygo.ThemeDark)
@@ -385,12 +392,37 @@ func runHeavyHighResImagesScroll120(tb testing.TB) frameLatencyStats {
 	msgs := buildHeavyMixedImageMessages(h, workDir, 30, imgPaths) // 60+ 张高清图（用户气泡 + 工具结果 + Markdown 内嵌）
 	seedPerfSession(h, "60张高清图混合滚屏基准", workDir, msgs)
 
-	// 等待初始可见图片完成后台解码，避免测到冷启动盘 I/O 噪声。
-	for i := 0; i < 25; i++ {
-		time.Sleep(10 * time.Millisecond)
-		h.drain()
-		h.tester.Frame()
+	// 等待后台图片解码达到稳态（连续多拍 revision/缓存不再增长），避免测到冷启动盘 I/O 噪声。
+	waitImagesSettled := func(maxWait, interval time.Duration, stableTicks int) {
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		deadline := time.After(maxWait)
+		prevRev := h.app.Composer.Md.ImageRevision()
+		prevLen := h.app.Composer.MediaBitmaps.Len()
+		stable := 0
+		for {
+			select {
+			case <-tick.C:
+				h.drain()
+				h.tester.Frame()
+				rev := h.app.Composer.Md.ImageRevision()
+				curLen := h.app.Composer.MediaBitmaps.Len()
+				if rev == prevRev && curLen == prevLen && (rev > 0 || curLen > 0) {
+					stable++
+					if stable >= stableTicks {
+						return
+					}
+				} else {
+					prevRev, prevLen, stable = rev, curLen, 0
+				}
+			case <-deadline:
+				h.drain()
+				h.tester.Frame()
+				return
+			}
+		}
 	}
+	waitImagesSettled(3*time.Second, 10*time.Millisecond, 6)
 
 	v := h.app.CurrentView()
 	vp := h.app.TranscriptViewportFor(h.app.ActivePane(), v)
@@ -408,11 +440,7 @@ func runHeavyHighResImagesScroll120(tb testing.TB) frameLatencyStats {
 		h.drain()
 		h.tester.Frame()
 	}
-	for i := 0; i < 20; i++ {
-		time.Sleep(5 * time.Millisecond)
-		h.drain()
-		h.tester.Frame()
-	}
+	waitImagesSettled(2*time.Second, 5*time.Millisecond, 6)
 	mdImgRevBefore := h.app.Composer.Md.ImageRevision()
 	cacheLenBefore := h.app.Composer.MediaBitmaps.Len()
 

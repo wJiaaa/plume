@@ -164,7 +164,7 @@ func RejectSymlinks(root, rawPath, abs string) error {
 	}
 	lexical = filepath.Clean(lexical)
 	for _, p := range []string{lexical, abs} {
-		if err := rejectSymlinkNode(p); err != nil {
+		if err := capgate.RejectSymlinkNode(p); err != nil {
 			return err
 		}
 	}
@@ -178,7 +178,7 @@ func RejectSymlinks(root, rawPath, abs string) error {
 		for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
 			if seg != "" && seg != "." {
 				cur = filepath.Join(cur, seg)
-				if err := rejectSymlinkNode(cur); err != nil {
+				if err := capgate.RejectSymlinkNode(cur); err != nil {
 					return err
 				}
 			}
@@ -186,34 +186,6 @@ func RejectSymlinks(root, rawPath, abs string) error {
 		return nil
 	}
 	return nil
-}
-
-func rejectSymlinkNode(p string) error {
-	info, err := os.Lstat(p)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return pluginapi.NewError(pluginapi.CodeHandlerError, "stat path failed: "+err.Error())
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target")
-	}
-	return nil
-}
-
-func contextError(ctx context.Context) error {
-	if ctx == nil {
-		return nil
-	}
-	err := ctx.Err()
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "capability call deadline exceeded")
-	}
-	return pluginapi.NewError(pluginapi.CodeCancelled, "capability call cancelled")
 }
 
 func pickFirst(a, b string) string {

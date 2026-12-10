@@ -130,7 +130,7 @@ func (a *view) buildFileTreeInlineRenameRow(st *state.FilesPanelState, r fileLis
 			InputKey:  "ftree-rename-in",
 			Value:     draftSig,
 			Ref:       &st.RenameInput,
-			Label:     locales.FilesRenameLabel(),
+			Label:     func() string { return locales.FilesRenameLabel() },
 			Height:    24,
 			FontSize:  12.5,
 			AutoFocus: true,
@@ -294,11 +294,11 @@ func (a *view) buildFileTreeNodeRow(
 				})
 			}
 			ui.Show(hoveredSig, func() {
-				kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, locales.SettingsModelsCopyPath(), func() {
+				kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, locales.SettingsModelsCopyPath, func() {
 					c.WriteClipboard(nodePath)
 					a.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
 				})
-				kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, locales.SettingsRevealInFinder(), func() {
+				kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, locales.SettingsRevealInFinder, func() {
 					mygo.Shell.ShowItemInFolder(nodePath)
 				})
 			})

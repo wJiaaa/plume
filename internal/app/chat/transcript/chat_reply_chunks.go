@@ -388,6 +388,59 @@ type (
 	}
 )
 
+// filterChildSuppressedTranscriptItems 剔除被子会话 FilterReplyText 去重清空的已完成回复（含多块拆分的全部 ItemReply）
+// 及对应独立 ItemFooter，防止空行外层 TopGap/ChunkTopGap 在工具胶囊与回报卡片之间撑出空白；
+// 同时保全被剔除行上原本内嵌的 HasTail 尾槽，且绝不原地修改缓存切片。
+func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem) []state.TranscriptItem {
+	if cp == nil || cp.Child.FilterReplyText == nil || len(items) == 0 {
+		return items
+	}
+	suppressedByID := make(map[int]bool, 2)
+	isSuppressed := func(m *state.ChatMessage) bool {
+		if m == nil || !m.Done || m.Peer != nil || m.Delivery != nil {
+			return false
+		}
+		if v, cached := suppressedByID[m.Id]; cached {
+			return v
+		}
+		v := isChildSuppressedReply(view, cp, m)
+		suppressedByID[m.Id] = v
+		return v
+	}
+	dropAny := false
+	for i := range items {
+		it := items[i]
+		if (it.Kind == state.ItemReply || it.Kind == state.ItemFooter) && isSuppressed(it.Msg) {
+			dropAny = true
+			break
+		}
+	}
+	if !dropAny {
+		return items
+	}
+	out := make([]state.TranscriptItem, 0, len(items))
+	var detachedTail *state.TranscriptItem
+	for i := range items {
+		it := items[i]
+		if (it.Kind == state.ItemReply || it.Kind == state.ItemFooter) && isSuppressed(it.Msg) {
+			if it.HasTail {
+				if tail, ok := detachEmbeddedTail(&it); ok {
+					detachedTail = &tail
+				}
+			}
+			continue
+		}
+		out = append(out, it)
+	}
+	if len(out) > 0 && out[0].Key != items[0].Key {
+		out[0].TopGap = 0
+	}
+	if detachedTail != nil {
+		out = appendOrEmbedTranscriptTail(out, detachedTail.TurnMessages, detachedTail.LastReplyMsg, detachedTail.SessionActive)
+	}
+	return out
+}
+
 func (a *view) computeTranscriptSnap(
 	view *state.SessionView,
 	cp *pane.ChatPane,
@@ -399,6 +452,9 @@ func (a *view) computeTranscriptSnap(
 	slackMeasured float32,
 ) transcriptSnap {
 	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.App, view, vp, view.Cancel != nil, a.Prefs.ShowThinking, isChild)
+	if isChild && cp != nil && cp.Child.FilterReplyText != nil {
+		items = filterChildSuppressedTranscriptItems(view, cp, items)
+	}
 	hasLater := endRound < totalRounds
 	var statusGroups map[string][]string
 	if !hasLater && ((!isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid)) || (isChild && cp.Child.RenderTurnFooter != nil)) {

@@ -95,11 +95,11 @@ type CopyPillSpec = action.CopyPillSpec
 
 // CopyPillButton 渲染固定宽度、零抖动的图标+文字复制按钮（自动填充默认本地化文案），返回元素与反馈态信号。
 func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
-	if spec.CopyText == "" && spec.CopyTextFunc == nil {
-		spec.CopyTextFunc = locales.CommonCopy
+	if spec.CopyText == nil {
+		spec.CopyText = locales.CommonCopy
 	}
-	if spec.CopiedText == "" && spec.CopiedTextFunc == nil {
-		spec.CopiedTextFunc = locales.CommonCopied
+	if spec.CopiedText == nil {
+		spec.CopiedText = locales.CommonCopied
 	}
 	return action.CopyPillButton(spec)
 }
@@ -117,8 +117,8 @@ func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, 
 	return layout.SplitPaneToggle(key, label, tip, open, rightSide, onClick)
 }
 
-// PlumeSwitch 渲染带平滑滑动旋钮的布尔开关。
-func PlumeSwitch(key, label string, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
+// PlumeSwitch 渲染带平滑滑动旋钮的布尔开关，label 支持静态字符串与响应式读取器。
+func PlumeSwitch[L ui.StringValue](key string, label L, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
 	return form.Switch(key, label, checked, onChange)
 }
 
@@ -129,8 +129,8 @@ func DrawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix fl
 
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
 func SearchInputBox(spec SearchInputSpec) ui.Element {
-	if spec.ClearLabel == "" && spec.ClearLabelFunc == nil {
-		spec.ClearLabelFunc = locales.CommonClearSearch
+	if spec.ClearLabel == nil {
+		spec.ClearLabel = locales.CommonClearSearch
 	}
 	return form.SearchBox(spec)
 }

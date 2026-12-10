@@ -28,12 +28,17 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 	c := ui.Current()
 	pal := theme.Reader()
 	readRed := func() bool { return a.ReduceMotion() || theme.ReducedOf(pal)() }
-	locale := ""
-	if c != nil {
-		locale = ui.Untrack(c.Locale)
+	defaultSummaryFn := func() string {
+		if c != nil {
+			return locales.In(c.Locale()).MarkdownDetailsDefaultSummary()
+		}
+		return locales.In("").MarkdownDetailsDefaultSummary()
 	}
-	if summary == "" {
-		summary = locales.In(locale).MarkdownDetailsDefaultSummary()
+	headerLabelFn := func() string {
+		if summary != "" {
+			return summary
+		}
+		return defaultSummaryFn()
 	}
 	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 	if paneID != "" {
@@ -56,11 +61,18 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 	card.Children(func() {
 		hdr := ui.ButtonBase().Key("mddetails-hdr-"+detailsKey).Style(
 			s.Width(s.Fill), s.Padding(8, 12), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		).Label(summary).Expanded(open).OnHover(hovered.Set)
+		).Label(headerLabelFn).Expanded(open).OnHover(hovered.Set)
 		hdr.Children(func() {
 			anim.RotatingChevron(open, 13, arrowCol.Get, 0, a.ReduceMotion())
 			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				markdown.View(summary, opts).Key("mddetails-summary-md-" + detailsKey)
+				if summary != "" {
+					markdown.View(summary, opts).Key("mddetails-summary-md-" + detailsKey)
+				} else {
+					ui.Text(defaultSummaryFn).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+				}
 			})
 		})
 		bodyShown := anim.PlumeCollapseDynamic("mddetails-body-"+detailsKey, open, readRed, func() {

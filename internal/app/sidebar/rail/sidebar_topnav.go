@@ -59,14 +59,13 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap
 // buildSidebarTopNavOnly 渲染三段式常驻骨架顶部的横向胶囊导航栏（与默认对话页及插件自定义侧栏 0px 稳定对齐）。
 func (a *view) buildSidebarTopNavOnly(keyPrefix string, availW func() float32) {
 	r := theme.Reader()
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 	ui.Column().Key(keyPrefix+"sidebar-topnav-frame").Style(
 		s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 10),
-	).Children(func() { a.buildSidebarTopNavBar(r, keyPrefix, availW, reduced) })
+	).Children(func() { a.buildSidebarTopNavBar(r, keyPrefix, availW) })
 }
 
 // buildSidebarTopNavBar 渲染常驻顶部横向 Pill 胶囊导航栏：恒定槽位零挤走、直接按住拖排、右键/长按呼出统一自定义浮层。
-func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix string, availW func() float32, reduced bool) {
+func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix string, availW func() float32) {
 	c := ui.Current()
 	st := &a.SessionList.Shortcuts
 
@@ -95,7 +94,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 	bar.Children(func() {
 		ui.DynamicOn(func() string { return snapMemo.Get().visibleSig }, func(_ string) {
 			for idx, item := range snapMemo.Peek().visible {
-				a.buildTopNavCapsuleItem(r, keyPrefix, idx, item, snapMemo, reduced)
+				a.buildTopNavCapsuleItem(r, keyPrefix, idx, item, snapMemo)
 			}
 		})
 		ui.Show(func() bool { return len(snapMemo.Get().overflow) > 0 }, func() {
@@ -106,7 +105,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 
 func (a *view) buildTopNavCapsuleItem(
 	r ui.Reader[theme.Palette], keyPrefix string, idx int,
-	initItem sidebarShortcutItem, snapMemo *ui.Memo[*topNavSnap], reduced bool,
+	initItem sidebarShortcutItem, snapMemo *ui.Memo[*topNavSnap],
 ) {
 	st := &a.SessionList.Shortcuts
 	itemID, itemKey, radius := initItem.ID, keyPrefix+"topnav-"+initItem.ID, topNavItemHeight/2
@@ -117,7 +116,7 @@ func (a *view) buildTopNavCapsuleItem(
 		}
 		return initItem
 	}
-	reducedFn := func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced }
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 	activeFn := func() bool { return snapMemo.Get().displayActiveID == itemID }
 	canDragFn := func() bool { return snapMemo.Get().canDragAny && !initItem.Locked }
 	isDragging := func() bool {

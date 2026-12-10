@@ -50,7 +50,7 @@ func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     lbl.WorkspaceLabel,
+		Label:     func() string { return lbl.WorkspaceLabel },
 		OnClose: func() {
 			st.setProjectMenuOpen(false)
 		},
@@ -64,7 +64,7 @@ func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 					Label:            lbl.WorkspaceLabel + " · " + pr.Name,
 					Icon:             ic.Folder,
 					IconSize:         14,
-					Selected:         pr.RootPath == wsRoot,
+					Selected:         func() bool { return pr.RootPath == wsRoot },
 					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.SelectWorkspace(pr.RootPath)
@@ -93,11 +93,11 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey:    "memory-preview-backdrop",
-		DialogKey:      "memory-preview-dialog",
-		Label:          pv.Title,
-		Width:          600,
-		BlockCloseFunc: func() bool { return st.ClearTarget != nil },
+		BackdropKey: "memory-preview-backdrop",
+		DialogKey:   "memory-preview-dialog",
+		Label:       func() string { return pv.Title },
+		Width:       600,
+		BlockClose:  func() bool { return st.ClearTarget != nil },
 		OnClose: func() {
 			st.setPreview(nil)
 		},
@@ -109,9 +109,12 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 						ui.Icon(ic.Eye).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
 						ui.Text(pv.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 						if pv.Badge != "" {
-							display.Badge(display.BadgeSpec{Text: pv.Badge, Tone: display.BadgeInfo})
+							display.Badge(display.BadgeSpec{Text: func() string { return pv.Badge }, Tone: display.BadgeInfo})
 						}
-						display.Badge(display.BadgeSpec{Text: lbl.CmdReadOnlyBadge, Tone: display.BadgeNeutral})
+						display.Badge(display.BadgeSpec{
+							Text: func() string { return lbl.CmdReadOnlyBadge },
+							Tone: display.BadgeNeutral,
+						})
 					})
 					ui.Text(prompted).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 					if pv.Path != "" {
@@ -142,7 +145,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 					if pv.Path != "" && host.OnOpenPath != nil {
 						action.Button(action.ButtonSpec{
 							Key:   "memory-preview-open-file",
-							Label: lbl.PreviewOpenFile,
+							Label: func() string { return lbl.PreviewOpenFile },
 							Icon:  ic.ExternalLink,
 							Tone:  action.ToneOutline,
 							Size:  action.SizeMD,
@@ -179,7 +182,7 @@ func buildClearConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
 		Title:        target.Title,
 		Detail:       target.Detail,
 		CancelKey:    "memory-clear-cancel",
-		CancelLabel:  lbl.Cancel,
+		CancelLabel:  func() string { return lbl.Cancel },
 		ConfirmKey:   "memory-clear-ok",
 		ConfirmLabel: confirmLabel,
 		ConfirmTone:  overlay.DialogToneDanger,

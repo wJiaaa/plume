@@ -62,7 +62,6 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 	hostHoveredSig := ui.NewSignal(false)
 	host.OnHover(hostHoveredSig.Set)
 	hostSize := host.Size()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	rowStyle := s.Of(
 		dgDataRowBaseStyle,
@@ -128,7 +127,7 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 							s.Height(func() s.Length { return s.Px(float32(visWindow.Get().start) * RowHeight) }),
 						)
 						ui.For(visibleRows, func(rIdx int) int { return rIdx }, func(rIdx int) {
-							buildDataRow(spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, ink, inkFaint)
+							buildDataRow(spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, inkFaint)
 						})
 						ui.Box().Key("dg-sp-bot").Style(
 							s.Width(totalW),
@@ -152,7 +151,6 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 
 func buildHeaderRow(r ui.Reader[theme.Palette], key string, tbl TableData, colWidths []float32, totalW float32) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key(key+"-hdr").Style(
 		dgHeaderBaseStyle,
 		s.Width(totalW),
@@ -167,13 +165,13 @@ func buildHeaderRow(r ui.Reader[theme.Palette], key string, tbl TableData, colWi
 		}
 		for i, h := range tbl.Headers {
 			ui.Row().Key(fmt.Sprintf("%s-hc-%d", key, i)).Style(dgHeaderCellBase, s.Width(colWidths[i])).Children(func() {
-				ui.Text(h).Style(dgHeaderTextBase, s.TextColor(inkMuted)).Tooltip(h)
+				ui.Text(h).Style(dgHeaderTextBase, s.TextColor(s.Palette.TextMuted)).Tooltip(h)
 			})
 		}
 	})
 }
 
-func buildDataRow(key string, tabIdx, rIdx int, tbl TableData, colWidths []float32, rowStyle s.Attr, ink, inkFaint func() s.Color) {
+func buildDataRow(key string, tabIdx, rIdx int, tbl TableData, colWidths []float32, rowStyle s.Attr, inkFaint func() s.Color) {
 	rowNum := rIdx + 1
 	if rIdx < len(tbl.RowNumbers) && tbl.RowNumbers[rIdx] > 0 {
 		rowNum = tbl.RowNumbers[rIdx]
@@ -199,15 +197,15 @@ func buildDataRow(key string, tabIdx, rIdx int, tbl TableData, colWidths []float
 				if cell.Text == "" {
 					return
 				}
-				fg := ink
-				if cell.Null {
-					fg = inkFaint
-				}
 				txtBase := dgCellTextBase
 				if cell.Numeric {
 					txtBase = dgCellNumTextBase
 				}
-				ui.Text(cell.Text).Style(txtBase, s.TextColor(fg))
+				if cell.Null {
+					ui.Text(cell.Text).Style(txtBase, s.TextColor(inkFaint))
+					return
+				}
+				ui.Text(cell.Text).Style(txtBase, s.TextColor(s.Palette.Text))
 			})
 		}
 	})

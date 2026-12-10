@@ -43,6 +43,10 @@ func TestValidateIP_AllReservedRangesZonesAndLoopback(t *testing.T) {
 		"::",
 		"100::1",
 		"2001:db8::1",
+		"2001:10::1",
+		"2001:20::1",
+		"2002:7f00:1::1",
+		"::7f00:1",
 		"64:ff9b::10.0.0.1",
 		"64:ff9b:1::1",
 		"fc00::1",
@@ -96,6 +100,75 @@ func TestValidateIP_AllReservedRangesZonesAndLoopback(t *testing.T) {
 		if err := ValidateIP(addr, false); err != nil {
 			t.Fatalf("ValidateIP(%s, false) unexpected error: %v", raw, err)
 		}
+	}
+}
+
+func TestIsBlockedSSRFPrefix_ContractAndLoopbackOrdering(t *testing.T) {
+	blocked := []string{
+		"0.0.0.0",
+		"0.1.2.3",
+		"100.64.0.1",
+		"100.100.100.200",
+		"192.0.0.1",
+		"192.0.2.1",
+		"198.18.0.1",
+		"198.19.255.254",
+		"198.51.100.1",
+		"203.0.113.1",
+		"240.0.0.1",
+		"255.255.255.255",
+		"64:ff9b::1",
+		"64:ff9b::127.0.0.1",
+		"64:ff9b:1::1",
+		"100::1",
+		"2001:db8::1",
+		"2001:10::1",
+		"2001:20::1",
+		"2002:7f00:1::1",
+		"::7f00:1",
+		"fec0::1",
+		// IPv4-mapped IPv6 与带 Zone 自动归一化
+		"::ffff:100.64.0.1",
+		"::ffff:198.18.0.1",
+		"::ffff:198.18.0.1%utun0",
+	}
+	for _, raw := range blocked {
+		addr := netip.MustParseAddr(raw)
+		if !IsBlockedSSRFPrefix(addr) {
+			t.Errorf("IsBlockedSSRFPrefix(%s) = false, want true", raw)
+		}
+	}
+
+	// 无效地址返回 false；合法公网与非禁段回环 IPv4（由 IsLoopback 单独拦截）返回 false。
+	if IsBlockedSSRFPrefix(netip.Addr{}) {
+		t.Error("IsBlockedSSRFPrefix(invalid) = true, want false")
+	}
+	notPrefixBlocked := []string{
+		"1.1.1.1",
+		"8.8.8.8",
+		"93.184.216.34",
+		"100.128.0.1",
+		"127.0.0.1",
+		"2606:4700:4700::1111",
+		"::ffff:8.8.8.8",
+	}
+	for _, raw := range notPrefixBlocked {
+		addr := netip.MustParseAddr(raw)
+		if IsBlockedSSRFPrefix(addr) {
+			t.Errorf("IsBlockedSSRFPrefix(%s) = true, want false", raw)
+		}
+	}
+
+	// 关键契约：::/96 数值上包含 ::1，但 ValidateIP 先判 IsLoopback，因此 allowLoopback=true 必须放行 ::1。
+	ipv6Loopback := netip.MustParseAddr("::1")
+	if !IsBlockedSSRFPrefix(ipv6Loopback) {
+		t.Fatal("expected ::/96 to numerically match ::1 in IsBlockedSSRFPrefix")
+	}
+	if err := ValidateIP(ipv6Loopback, true); err != nil {
+		t.Fatalf("ValidateIP(::1, allowLoopback=true) must still allow loopback before prefix check: %v", err)
+	}
+	if err := ValidateIP(ipv6Loopback, false); err == nil {
+		t.Fatal("ValidateIP(::1, allowLoopback=false) must block loopback")
 	}
 }
 

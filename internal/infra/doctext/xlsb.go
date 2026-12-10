@@ -51,12 +51,12 @@ func extractXLSB(raw []byte) (*Result, error) {
 
 func readBIFF12Records(data []byte, fn func(recID uint32, payload []byte) bool) {
 	for i := 0; i < len(data); {
-		recID, n1 := readBIFF12VarInt(data[i:], 2)
+		recID, n1 := ReadBIFF12VarInt(data[i:], 2)
 		if n1 == 0 {
 			return
 		}
 		i += n1
-		recLen, n2 := readBIFF12VarInt(data[i:], 4)
+		recLen, n2 := ReadBIFF12VarInt(data[i:], 4)
 		if n2 == 0 || i+n2+int(recLen) > len(data) {
 			return
 		}
@@ -68,7 +68,11 @@ func readBIFF12Records(data []byte, fn func(recID uint32, payload []byte) bool) 
 	}
 }
 
-func readBIFF12VarInt(b []byte, maxBytes int) (uint32, int) {
+// ReadBIFF12VarInt 按 BIFF12 7 位小端变长编码读取无符号整数，返回解码值与消耗字节数。
+//
+// 每字节低 7 位为有效载荷，最高位（0x80）为延续位，最多读取 maxBytes 字节（BIFF12 规范中记录 ID 为 2、长度为 4）；
+// 当输入为空、maxBytes <= 0、字节流中途截断或已读满 maxBytes 字节仍带延续位时返回 (0, 0)。
+func ReadBIFF12VarInt(b []byte, maxBytes int) (uint32, int) {
 	var val uint32
 	for i := 0; i < maxBytes && i < len(b); i++ {
 		val |= uint32(b[i]&0x7F) << (7 * i)
@@ -79,7 +83,12 @@ func readBIFF12VarInt(b []byte, maxBytes int) (uint32, int) {
 	return 0, 0
 }
 
-func readXLWideString(b []byte) (string, int) {
+// ReadXLWideString 读取 BIFF12 XLWideString（4 字节小端 uint32 字符数 cch + 2*cch 字节 UTF-16LE 载荷），
+// 返回解码后的 UTF-8 字符串与总消耗字节数（4 + 2*cch）。
+//
+// 当 b 不足 4 字节，或剩余字节不足 2*cch（以 uint64 比较防止 cch 乘法溢出）时返回 ("", 0)；
+// cch == 0 时返回 ("", 4)。
+func ReadXLWideString(b []byte) (string, int) {
 	if len(b) < 4 {
 		return "", 0
 	}
@@ -107,7 +116,7 @@ func parseXLSBSharedStrings(f *zip.File, budget *zipBudget) []string {
 	var out []string
 	readBIFF12Records(data, func(recID uint32, payload []byte) bool {
 		if recID == 0x0013 && len(payload) >= 5 {
-			s, _ := readXLWideString(payload[1:])
+			s, _ := ReadXLWideString(payload[1:])
 			out = append(out, s)
 		}
 		return len(out) < 200_000
@@ -126,9 +135,9 @@ func parseXLSBWorkbookSheetNames(f *zip.File, budget *zipBudget) []string {
 	var names []string
 	readBIFF12Records(data, func(recID uint32, payload []byte) bool {
 		if recID == 0x009C && len(payload) > 12 {
-			_, n1 := readXLWideString(payload[8:])
+			_, n1 := ReadXLWideString(payload[8:])
 			if n1 > 0 && 8+n1 < len(payload) {
-				name, _ := readXLWideString(payload[8+n1:])
+				name, _ := ReadXLWideString(payload[8+n1:])
 				names = append(names, name)
 			}
 		}
@@ -168,7 +177,7 @@ func parseXLSBSheetCSV(data []byte, shared []string) string {
 		case 0x0006, 0x0008:
 			if len(p) >= 12 {
 				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				s, _ := readXLWideString(p[8:])
+				s, _ := ReadXLWideString(p[8:])
 				setCell(col, s)
 			}
 		case 0x0005, 0x0009:
@@ -181,7 +190,7 @@ func parseXLSBSheetCSV(data []byte, shared []string) string {
 			if len(p) >= 12 {
 				col := int(binary.LittleEndian.Uint32(p[0:4]))
 				rk := binary.LittleEndian.Uint32(p[8:12])
-				setCell(col, strconv.FormatFloat(decodeRKNumber(rk), 'f', -1, 64))
+				setCell(col, strconv.FormatFloat(DecodeRKNumber(rk), 'f', -1, 64))
 			}
 		case 0x0004:
 			if len(p) >= 9 {
@@ -199,7 +208,11 @@ func parseXLSBSheetCSV(data []byte, shared []string) string {
 	return sc.CSV()
 }
 
-func decodeRKNumber(rk uint32) float64 {
+// DecodeRKNumber 按 Excel BIFF8/BIFF12 32 位 RK 压缩数值格式解码浮点数。
+//
+// bit1（0x02）为 1 表示 30 位有符号整数（int32(rk) >> 2）；为 0 表示 IEEE 754 float64 高 30 位（低 34 位补零）；
+// 随后若 bit0（0x01）为 1 则再除以 100.0。
+func DecodeRKNumber(rk uint32) float64 {
 	var val float64
 	if rk&0x02 != 0 {
 		val = float64(int32(rk) >> 2)

@@ -82,7 +82,7 @@ func buildOpenInPopover(m locales.Messages, st *State, host Host) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     m.EnvSectionOpenIn(),
+		Label:     func() string { return m.EnvSectionOpenIn() },
 		OnClose: func() {
 			st.OpenInMenu = false
 			st.Touch()
@@ -111,7 +111,7 @@ func buildOpenInPopover(m locales.Messages, st *State, host Host) {
 					Title:    t.Label,
 					Icon:     iconSVG,
 					IconSize: openInMenuSVGSize,
-					Selected: selected,
+					Selected: func() bool { return selected },
 					OnClick:  onPick,
 				})
 			}
@@ -138,7 +138,7 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     m.EnvSectionsTitle(),
+		Label:     func() string { return m.EnvSectionsTitle() },
 		OnClose: func() {
 			st.SectionsMenu = false
 			st.UsePointAnchor = false
@@ -149,9 +149,9 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 			for _, meta := range catalog {
 				secID := meta.ID
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:          "env-sec-toggle-" + string(secID),
-					Title:        meta.Label,
-					SelectedFunc: func() bool { return !host.currentPrefs().IsHidden(secID) },
+					Key:      "env-sec-toggle-" + string(secID),
+					Title:    meta.Label,
+					Selected: func() bool { return !host.currentPrefs().IsHidden(secID) },
 					OnClick: func() {
 						// 若菜单原本锚定空态按钮，恢复分区会让空态按钮卸载；提前固化为坐标锚点确保可连续勾选。
 						if !st.UsePointAnchor && st.SectionsAnchor.Valid() {

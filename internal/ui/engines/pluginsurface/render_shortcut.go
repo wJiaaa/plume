@@ -97,11 +97,11 @@ func (st *State) renderShortcutNode(key string, surf Surface, n uischema.Node, d
 	}
 	stableKey := fmt.Sprintf("ps-hk-%s-%s-%s", surf.Owner, surf.Document.ID, n.ID)
 	form.Field(form.FieldSpec{
-		Key:       key + "-fld-" + n.ID,
-		Label:     n.Label,
-		Required:  n.Required,
-		Hint:      n.Tooltip,
-		ErrorFunc: errFn,
+		Key:      key + "-fld-" + n.ID,
+		Label:    n.Label,
+		Required: n.Required,
+		Hint:     n.Tooltip,
+		Error:    errFn,
 	}, func() {
 		st.renderShortcutControl(key, stableKey, surf, n, draft)
 	})
@@ -237,7 +237,7 @@ func (st *State) renderShortcutControl(
 				action.Button(action.ButtonSpec{
 					Key:     key + "-hk-clr-" + n.ID,
 					Icon:    icons.Eraser,
-					Tooltip: clearTip,
+					Tooltip: func() string { return clearTip },
 					Tone:    action.ToneOutline,
 					Size:    action.SizeXS,
 					OnClick: func() {
@@ -301,7 +301,12 @@ func (st *State) renderSettingsRowTrailing(key string, surf Surface, n uischema.
 	case uischema.NodeButton:
 		st.renderSettingsToolbarButton(key, surf, n)
 	case uischema.NodeBadge:
-		display.Badge(display.BadgeSpec{Key: key, Text: n.Text, Tone: mapBadgeTone(n.EffectiveTone()), Dot: true})
+		display.Badge(display.BadgeSpec{
+			Key:  key,
+			Text: func() string { return n.Text },
+			Tone: mapBadgeTone(n.EffectiveTone()),
+			Dot:  true,
+		})
 	case uischema.NodeRow:
 		ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 			for i, ch := range n.Children {

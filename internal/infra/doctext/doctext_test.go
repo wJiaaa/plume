@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -153,13 +154,17 @@ func TestDOCXPPTXXLSXXLSBODTZIPExtraction(t *testing.T) {
 	var cellIsst [12]byte
 	binary.LittleEndian.PutUint32(cellIsst[0:4], 0)
 	binary.LittleEndian.PutUint32(cellIsst[8:12], 0)
+	var cellRK [12]byte
+	binary.LittleEndian.PutUint32(cellRK[0:4], 1)
+	binary.LittleEndian.PutUint32(cellRK[8:12], uint32(12345<<2)|0x03) // 整数 ÷ 100 = 123.45
 	sheetBin := append(makeRec(0x0000, make([]byte, 4)), makeRec(0x0007, cellIsst[:])...)
+	sheetBin = append(sheetBin, makeRec(0x0002, cellRK[:])...)
 	xlsb := buildZipFixture(t, map[string][]byte{
 		"xl/sharedStrings.bin":     sst,
 		"xl/worksheets/sheet1.bin": sheetBin,
 	})
 	bRes, err := ExtractBytes("bin.xlsb", xlsb)
-	if err != nil || bRes == nil || !strings.Contains(bRes.Text, "二进制表头") {
+	if err != nil || bRes == nil || !strings.Contains(bRes.Text, "二进制表头") || !strings.Contains(bRes.Text, "123.45") {
 		t.Fatalf("XLSB 抽取异常：res=%+v err=%v", bRes, err)
 	}
 
@@ -191,7 +196,7 @@ func TestDoctextSecurityAndBudgetRegressions(t *testing.T) {
 
 	// 3. XLSB wide string 长度溢出保护（0x80000001*2 不得溢出为小正数）。
 	badWide := []byte{0x01, 0x00, 0x00, 0x80, 'a', 0, 'b', 0}
-	if s, n := readXLWideString(badWide); s != "" || n != 0 {
+	if s, n := ReadXLWideString(badWide); s != "" || n != 0 {
 		t.Fatalf("畸形 XLSB 宽字符串长度应被安全拒绝：s=%q n=%d", s, n)
 	}
 
@@ -224,5 +229,100 @@ func TestDoctextSecurityAndBudgetRegressions(t *testing.T) {
 	csvOut := parseXLSXSheetCSV([]byte(sheetXML.String()), nil)
 	if !strings.Contains(csvOut, "r1") || len(csvOut) > maxSheetOutputChars*2 {
 		t.Fatalf("XLSX 稀疏矩阵应紧凑有界抽字，len=%d", len(csvOut))
+	}
+}
+
+func TestBIFF12PrimitivesContract(t *testing.T) {
+	// 1. ReadBIFF12VarInt：覆盖 1..4 字节编码、边界值、截断与超 maxBytes 拒绝。
+	varIntCases := []struct {
+		name     string
+		in       []byte
+		maxBytes int
+		wantVal  uint32
+		wantN    int
+	}{
+		{"one_byte_zero", []byte{0x00}, 2, 0, 1},
+		{"one_byte_max", []byte{0x7F, 0x01}, 2, 0x7F, 1},
+		{"two_bytes", []byte{0x80, 0x01}, 2, 0x80, 2},
+		{"two_bytes_max", []byte{0xFF, 0x7F}, 2, 0x3FFF, 2},
+		{"three_bytes", []byte{0x80, 0x80, 0x01}, 4, 0x4000, 3},
+		{"four_bytes_max", []byte{0xFF, 0xFF, 0xFF, 0x7F}, 4, 0x0FFFFFFF, 4},
+		{"exceed_max_2_bytes", []byte{0x80, 0x80, 0x01}, 2, 0, 0},
+		{"exceed_max_4_bytes", []byte{0x80, 0x80, 0x80, 0x80, 0x01}, 4, 0, 0},
+		{"truncated_continuation", []byte{0x80}, 4, 0, 0},
+		{"empty_slice", nil, 4, 0, 0},
+		{"zero_max_bytes", []byte{0x01}, 0, 0, 0},
+	}
+	for _, tc := range varIntCases {
+		t.Run("varint_"+tc.name, func(t *testing.T) {
+			val, n := ReadBIFF12VarInt(tc.in, tc.maxBytes)
+			if val != tc.wantVal || n != tc.wantN {
+				t.Fatalf("ReadBIFF12VarInt(%x, %d) = (%d, %d), want (%d, %d)", tc.in, tc.maxBytes, val, n, tc.wantVal, tc.wantN)
+			}
+		})
+	}
+
+	// 2. ReadXLWideString：空串、ASCII+中文+代理对、不足 4 字节、载荷截断、溢出保护。
+	encodeWide := func(s string) []byte {
+		u16 := utf16.Encode([]rune(s))
+		b := make([]byte, 4+len(u16)*2)
+		binary.LittleEndian.PutUint32(b[:4], uint32(len(u16)))
+		for i, v := range u16 {
+			binary.LittleEndian.PutUint16(b[4+2*i:], v)
+		}
+		return b
+	}
+	if s, n := ReadXLWideString([]byte{0, 0, 0, 0, 0xFF}); s != "" || n != 4 {
+		t.Fatalf("empty XLWideString = (%q, %d), want (\"\", 4)", s, n)
+	}
+	sample := "Hi中文😀"
+	wideBytes := encodeWide(sample)
+	if s, n := ReadXLWideString(append(wideBytes, 0xAA)); s != sample || n != len(wideBytes) {
+		t.Fatalf("UTF-16LE XLWideString = (%q, %d), want (%q, %d)", s, n, sample, len(wideBytes))
+	}
+	if s, n := ReadXLWideString([]byte{1, 0, 0}); s != "" || n != 0 {
+		t.Fatalf("short header = (%q, %d), want (\"\", 0)", s, n)
+	}
+	if s, n := ReadXLWideString(wideBytes[:len(wideBytes)-1]); s != "" || n != 0 {
+		t.Fatalf("truncated payload = (%q, %d), want (\"\", 0)", s, n)
+	}
+	if s, n := ReadXLWideString([]byte{0x01, 0x00, 0x00, 0x80, 'a', 0}); s != "" || n != 0 {
+		t.Fatalf("overflow cch = (%q, %d), want (\"\", 0)", s, n)
+	}
+
+	// 3. DecodeRKNumber：4 种编码标志位（整数/整数÷100/IEEE754 浮点/浮点÷100）。
+	floatRK := func(f float64, div100 bool) uint32 {
+		rk := uint32(math.Float64bits(f)>>32) & 0xFFFFFFFC
+		if div100 {
+			rk |= 0x01
+		}
+		return rk
+	}
+	intRK := func(v int32, div100 bool) uint32 {
+		rk := (uint32(v) << 2) | 0x02
+		if div100 {
+			rk |= 0x01
+		}
+		return rk
+	}
+	rkCases := []struct {
+		name string
+		rk   uint32
+		want float64
+	}{
+		{"int_pos", intRK(42, false), 42},
+		{"int_neg", intRK(-123, false), -123},
+		{"int_div100", intRK(12345, true), 123.45},
+		{"int_neg_div100", intRK(-50, true), -0.5},
+		{"float_direct", floatRK(3.5, false), 3.5},
+		{"float_div100", floatRK(250.0, true), 2.5},
+	}
+	for _, tc := range rkCases {
+		t.Run("rk_"+tc.name, func(t *testing.T) {
+			got := DecodeRKNumber(tc.rk)
+			if math.Abs(got-tc.want) > 1e-12 {
+				t.Fatalf("DecodeRKNumber(0x%08x) = %v, want %v", tc.rk, got, tc.want)
+			}
+		})
 	}
 }

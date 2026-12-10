@@ -267,8 +267,8 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 		kit.IconButton(kit.IconButtonSpec{
 			Key:              "panel-add-tab",
 			Icon:             icons.Plus,
-			LabelFunc:        addLabelFn,
-			TooltipFunc:      addLabelFn,
+			Label:            addLabelFn,
+			Tooltip:          addLabelFn,
 			TooltipPlacement: kit.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
@@ -301,8 +301,8 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 				kit.IconButton(kit.IconButtonSpec{
 					Key:              "panel-popout-tab",
 					Icon:             icons.ExternalLink,
-					LabelFunc:        popLabelFn,
-					TooltipFunc:      popLabelFn,
+					Label:            popLabelFn,
+					Tooltip:          popLabelFn,
 					TooltipPlacement: kit.TooltipBottom,
 					Size:             20,
 					IconSize:         12,

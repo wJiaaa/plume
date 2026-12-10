@@ -1,8 +1,10 @@
-// context.go 提供当前窗口原生 ui.Theme 语义色、滚动条样式与全局 UI 字体的双缓冲增量同步。
-// 通过交替传递不同 *ui.Theme 指针确保 MyGo 1.0 e.setTheme 准确标脏 dirtyPaint，驱动全站 s.Palette.* 零重建重绘。
+// context.go 提供当前窗口原生 ui.Theme 语义色映射、双缓冲增量同步器与全局 UI 字体同步模型。
+// 通过交替传递不同 *ui.Theme 指针确保 MyGo 1.0 e.setTheme 准确标脏 dirtyPaint/dirtyText，驱动全站 s.Palette.* 与字体零重建更新。
 package theme
 
 import (
+	"sync"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -10,6 +12,9 @@ import (
 var (
 	nativeLightTheme = ui.LightTheme()
 	nativeDarkTheme  = ui.DarkTheme()
+
+	syncersMu     sync.Mutex
+	windowSyncers = map[*ui.Context]*contextThemeSyncer{}
 )
 
 // BuildUITheme 将 Plume 语义色板完整映射为 MyGo 原生 ui.Theme（覆盖全部 20 个 s.Palette 令牌），
@@ -128,13 +133,39 @@ func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) 
 	c.SetThemes(&cache.lightBuf[nextSlot], &cache.darkBuf[nextSlot])
 }
 
+// windowSyncerFor 返回当前窗口上下文复用的双缓冲主题/字体同步器，并在作用域卸载时注销。
+func windowSyncerFor(c *ui.Context) *contextThemeSyncer {
+	if c == nil {
+		return nil
+	}
+	syncersMu.Lock()
+	syncer, ok := windowSyncers[c]
+	if !ok {
+		syncer = &contextThemeSyncer{}
+		windowSyncers[c] = syncer
+		syncersMu.Unlock()
+		ui.OnCleanup(func() {
+			syncersMu.Lock()
+			if windowSyncers[c] == syncer {
+				delete(windowSyncers, c)
+			}
+			syncersMu.Unlock()
+		})
+		return syncer
+	}
+	syncersMu.Unlock()
+	return syncer
+}
+
 // ApplyContext 在当前窗口同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。
 func ApplyContext(p Palette) {
 	ApplyContextWithFont(p, "")
 }
 
-// ApplyContextWithFont 在当前窗口同步全局 UI 字体栈与自定义皮肤/基底色的原生控件色板。
+// ApplyContextWithFont 在当前窗口复用窗口级双缓冲同步器，同步全局 UI 字体栈与自定义皮肤/基底色的原生控件色板。
 func ApplyContextWithFont(p Palette, uiFont string) {
-	var syncer contextThemeSyncer
-	syncer.apply(ui.Current(), p, uiFont)
+	c := safeCurrentContext()
+	if syncer := windowSyncerFor(c); syncer != nil {
+		syncer.apply(c, p, uiFont)
+	}
 }

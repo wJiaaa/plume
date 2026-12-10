@@ -53,14 +53,14 @@ func (a *view) dispatchPanelWindowShortcuts(pw *state.PanelPopoutWindow) {
 // popoutHeaderButton 渲染独立弹出窗顶栏单态纯图标按钮（文案、Tooltip 与色板全响应式零重建）。
 func (a *view) popoutHeaderButton(key string, tipFn func() string, icon *ui.SVG, palReader ui.Reader[theme.Palette], onClick func()) {
 	kit.IconButton(kit.IconButtonSpec{
-		Key:         key,
-		Icon:        icon,
-		LabelFunc:   tipFn,
-		TooltipFunc: tipFn,
-		Size:        26,
-		IconSize:    13.5,
-		Tone:        kit.IconToneActiveAccent,
-		OnClick:     onClick,
+		Key:      key,
+		Icon:     icon,
+		Label:    tipFn,
+		Tooltip:  tipFn,
+		Size:     26,
+		IconSize: 13.5,
+		Tone:     kit.IconToneActiveAccent,
+		OnClick:  onClick,
 	})
 }
 
@@ -125,34 +125,9 @@ func (a *view) buildPanelWindowExtras(pw *state.PanelPopoutWindow, m locales.Mes
 	}
 }
 
-// watchPopoutPendingToasts 在独立弹出窗的下一帧统一将待展示 Toast 排空到当前窗口上下文（保护同帧 ID 去重与关闭迁移）。
-func (a *view) watchPopoutPendingToasts(c *ui.Context, pending *[]ui.Toast) {
-	if c == nil || pending == nil {
-		return
-	}
-	scheduled, disposed := false, false
-	ui.OnCleanup(func() { disposed = true })
-	schedule := func() {
-		if disposed || scheduled || len(*pending) == 0 {
-			return
-		}
-		scheduled = true
-		c.Post(func() {
-			scheduled = false
-			if disposed || len(*pending) == 0 {
-				return
-			}
-			items := append([]ui.Toast(nil), (*pending)...)
-			*pending = (*pending)[:0]
-			for _, t := range items {
-				c.AddToast(t)
-			}
-		})
-	}
-	ui.Effect(func() {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		schedule()
-	})
+// watchPopoutPendingToasts 在独立弹出窗根作用域挂载待展示 Toast 消费者，确认目标窗仍挂载存活后按原路由消费一次。
+func (a *view) watchPopoutPendingToasts(c *ui.Context, ownerKey any, pending *[]ui.Toast, allow func() bool) {
+	a.MountPendingToastConsumer(c, ownerKey, pending, allow)
 }
 
 // attachPopoutFocusRefresh 监听独立会话弹出窗获焦/失焦事件，同步原子聚焦态并触发主窗重绘。

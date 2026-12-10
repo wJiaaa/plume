@@ -66,7 +66,6 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	if st.LeavingCollapses == nil {
 		st.LeavingCollapses = make(map[string]bool)
 	}
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 
 	snapMemo := ui.NewMemo(func() *shortcutListSnap {
 		_ = a.Signals.Watch(kit.DomainSidebar)
@@ -79,8 +78,9 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	orderTrackFn := func() []string {
 		sn := snapMemo.Get()
 		if prevPinned != nil {
+			curReduced := a.ReduceMotion() || r.Peek().Reduced
 			for id := range prevPinned {
-				if _, stillPinned := sn.pinnedIndex[id]; !stillPinned && !reduced {
+				if _, stillPinned := sn.pinnedIndex[id]; !stillPinned && !curReduced {
 					st.LeavingCollapses[id] = true
 				}
 			}
@@ -122,10 +122,10 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 					return
 				}
 				if item, ok := snapMemo.Peek().byID[id]; ok {
-					a.buildAnimatedShortcutRowSlot(r, keyPrefix, item, snapMemo, reduced)
+					a.buildAnimatedShortcutRowSlot(r, keyPrefix, item, snapMemo)
 				}
 			})
-			a.buildAnimatedShortcutMoreSlot(keyPrefix, snapMemo, reduced)
+			a.buildAnimatedShortcutMoreSlot(keyPrefix, snapMemo)
 		})
 	})
 }
@@ -141,11 +141,11 @@ func isShortcutDraggable(sn *shortcutListSnap, id string) bool {
 
 // buildAnimatedShortcutRowSlot 用固定 32px 临界阻尼刚体缩放承载快捷行增删进退场，无裁切、无纯白渐变遮罩。
 func (a *view) buildAnimatedShortcutRowSlot(
-	r ui.Reader[theme.Palette], keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap], reduced bool,
+	r ui.Reader[theme.Palette], keyPrefix string, item sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
 ) {
 	st := &a.SessionList.Shortcuts
 	isPinnedFn := func() bool { return isShortcutPinned(snapMemo.Get(), item.ID) }
-	reducedFn := func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced }
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 	rowP := anim.AnimateToOrJump(func() float32 {
 		if isPinnedFn() {
 			return 1
@@ -163,14 +163,14 @@ func (a *view) buildAnimatedShortcutRowSlot(
 		keyPrefix+"shortcut-slot-"+item.ID, rowP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
 		isPinnedFn, func() bool { return !isPinnedFn() },
 		func() {
-			a.buildSidebarShortcutRow(r, keyPrefix, item, snapMemo, func() bool { return !isPinnedFn() }, reduced)
+			a.buildSidebarShortcutRow(r, keyPrefix, item, snapMemo, func() bool { return !isPinnedFn() })
 		},
 	)
 }
 
 func (a *view) buildSidebarShortcutRow(
 	r ui.Reader[theme.Palette], keyPrefix string, initItem sidebarShortcutItem, snapMemo *ui.Memo[*shortcutListSnap],
-	closingFn func() bool, reduced bool,
+	closingFn func() bool,
 ) {
 	st := &a.SessionList.Shortcuts
 	itemID, rowKey := initItem.ID, keyPrefix+"shortcut-"+initItem.ID
@@ -180,7 +180,7 @@ func (a *view) buildSidebarShortcutRow(
 		}
 		return initItem
 	}
-	reducedFn := func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced }
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 	itemIndex := func() int {
 		if idx, ok := snapMemo.Get().pinnedIndex[itemID]; ok {
 			return idx

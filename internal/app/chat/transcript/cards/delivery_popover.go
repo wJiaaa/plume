@@ -240,50 +240,67 @@ func buildDeliveryDiffPopover(
 		panel.OverlayShortcut(0, ui.KeyEscape, func() { ctrl.dismissEscape(f.Path) })
 		ui.OnCleanup(func() { ctrl.popHovered = false })
 
-		pop := ui.Column().Key("delivery-pop-"+entry.TurnKey).Style(
-			s.Width(popW), s.MaxHeight(420), s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
-			}),
+		motionWrap := theme.ApplyMotion(
+			ui.Column().Key("delivery-pop-motion-"+entry.TurnKey).Style(s.Width(popW), s.MaxHeight(420), s.Overflow(s.Visible)),
+			kit.PopoverMotion(kit.PopoverTop),
 		)
-		theme.ApplyMotion(pop, kit.PopoverMotion(kit.PopoverTop))
-
-		pop.Children(func() {
-			ui.Row().Style(
-				s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
-			).Children(func() {
-				buildDeliveryFileName(f.DisplayPath, detailSize)
-				buildDeliveryCounts(f.Added, f.Removed, captionSize)
-				if h.RequestDeliveryUndo != nil {
-					tipFn := func() string {
-						if !f.CanUndo && f.UndoReason != "" {
-							return f.UndoReason
+		motionWrap.Children(func() {
+			pop := ui.Column().Key("delivery-pop-"+entry.TurnKey).Style(
+				s.Width(s.Fill), s.MaxHeight(420), s.BorderWidth(1), s.Overflow(s.Clip),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
+				}),
+			)
+			pop.Children(func() {
+				ui.Row().Style(
+					s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
+				).Children(func() {
+					buildDeliveryFileName(f.DisplayPath, detailSize)
+					buildDeliveryCounts(f.Added, f.Removed, captionSize)
+					if h.RequestDeliveryUndo != nil {
+						tipFn := func() string {
+							if !f.CanUndo && f.UndoReason != "" {
+								return f.UndoReason
+							}
+							return locales.DeliveryUndoFileTip()
 						}
-						return locales.DeliveryUndoFileTip()
+						kit.IconButton(kit.IconButtonSpec{
+							Key:      "delivery-pop-undo-" + entry.TurnKey,
+							Icon:     icons.Undo2,
+							Label:    locales.DeliveryUndoButton,
+							Tooltip:  tipFn,
+							Size:     22,
+							IconSize: 14,
+							Radius:   curP.RBtn,
+							Disabled: func() bool { return entry.Undoing || !f.CanUndo },
+							OnClick: func() {
+								ctrl.clear()
+								h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
+							},
+						})
 					}
-					kit.IconButton(kit.IconButtonSpec{
-						Key: "delivery-pop-undo-" + entry.TurnKey, Icon: icons.Undo2,
-						LabelFunc: locales.DeliveryUndoButton, TooltipFunc: tipFn,
-						Size: 22, IconSize: 14, Radius: curP.RBtn,
-						Disabled: entry.Undoing || !f.CanUndo,
-						OnClick: func() {
-							ctrl.clear()
-							h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
-						},
-					})
-				}
-			})
-			layout.NativeScroll("delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
-				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: 4,
-			}, func() {
-				diffEl := editor.DiffView(mountedDS).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
-				if h.PlumeEditorTheme != nil && theme.IsBound() {
-					ui.Watch(pal.Get, func(next, _ theme.Palette) {
-						mountedDS.Theme = h.PlumeEditorTheme(next, next.Float)
-						diffEl.Repaint()
-					})
-				}
+				})
+				layout.NativeScroll("delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
+					MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: 4,
+				}, func() {
+					diffEl := kit.DiffView(mountedDS).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
+					if h.PlumeEditorTheme != nil {
+						firstThemeSync := true
+						theme.WatchOn(pal, func(next, _ theme.Palette) {
+							if firstThemeSync {
+								firstThemeSync = false
+								return
+							}
+							nextTheme := h.PlumeEditorTheme(next, next.Float)
+							ds.Theme = nextTheme
+							mountedDS.Theme = nextTheme
+							mountedDS.Refresh()
+							kit.SyncDiffClones(ds)
+							diffEl.Repaint()
+						})
+					}
+				})
 			})
 		})
 	})

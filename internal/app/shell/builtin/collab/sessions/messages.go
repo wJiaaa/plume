@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -160,13 +161,9 @@ func currentUILocale() string {
 }
 
 func readMessagesForUI(c *ui.Context, m locales.Messages) func() uiMessages {
+	readM := kit.ReadLocalesForUI(c, m)
 	return func() uiMessages {
-		if c != nil {
-			if loc := strings.TrimSpace(c.Locale()); loc != "" {
-				return messagesFromLocales(locales.In(loc))
-			}
-		}
-		return messagesFromLocales(m)
+		return messagesFromLocales(readM())
 	}
 }
 

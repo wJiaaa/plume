@@ -197,11 +197,11 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 
 			kit.CopyPillButton(kit.CopyPillSpec{
 				Key:        "code-copy-" + copyKey,
-				Label:      m.MdCopyCode(),
-				Tooltip:    m.MdCopyCode(),
-				CopyText:   m.CommonCopy(),
-				CopiedText: m.CommonCopied(),
-				TextFunc: func() string {
+				Label:      func() string { return m.MdCopyCode() },
+				Tooltip:    func() string { return m.MdCopyCode() },
+				CopyText:   func() string { return m.CommonCopy() },
+				CopiedText: func() string { return m.CommonCopied() },
+				Text: func() string {
 					code := ui.Untrack(b.Code)
 					if !ui.Untrack(b.Open) {
 						code = strings.TrimSuffix(code, "\n")

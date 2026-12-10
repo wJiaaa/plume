@@ -238,9 +238,14 @@ func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], c *ui.Context
 		}
 		ui.Show(func() bool { return p.filterQuerySig.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{
-				Key: kp + "pr-search-clear", Icon: icons.Close,
-				LabelFunc: prLocFn(c, locales.Messages.CommonCancel), TooltipFunc: prLocFn(c, locales.Messages.CommonCancel),
-				Size: 22, IconSize: 13, ShrinkZero: true, OnClick: func() { p.setFilterQuery("") },
+				Key:        kp + "pr-search-clear",
+				Icon:       icons.Close,
+				Label:      prLocFn(c, locales.Messages.CommonCancel),
+				Tooltip:    prLocFn(c, locales.Messages.CommonCancel),
+				Size:       22,
+				IconSize:   13,
+				ShrinkZero: true,
+				OnClick:    func() { p.setFilterQuery("") },
 			})
 		})
 	})

@@ -1,4 +1,4 @@
-// fileops.go 封装工作区文件树与预览共用的安全路径校验、递归拷贝、防重名生成与带备份原子替换原语。
+// fileops.go 封装工作区文件树、本地网页与预览共用的安全路径校验、符号链接规范化与根目录 Containment、递归拷贝及带备份原子替换原语。
 package workspace
 
 import (
@@ -22,6 +22,56 @@ func IsWithinRoots(roots []string, target string) bool {
 	for _, r := range roots {
 		canonRoot := Canonical(r)
 		if canonRoot != "" && WithinOrIs(canonRoot, cleanTarget) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanonicalizePath 裁剪首尾空白并规范化路径中的符号链接（含尚未创建的多级子目录，沿最近已存在父目录展开）。
+// 空白输入或规范化后为 "." 时返回空串；与 Canonical 的区别在于：本函数不展开断裂软链目标，也不对 ".." 做前驱软链回溯，
+// 专供配置根目录、数据目录与已规范本地路径的对称比对（如消除 macOS /var -> /private/var 别名差异）。
+func CanonicalizePath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(real)
+	}
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+	}
+}
+
+// IsPathWithinAny 判断目标路径经 CanonicalizePath 规范化后是否等于任一允许根目录或位于其目录边界内。
+// target 或某项 root 规范化为空（空白或 "."）时返回 false 或跳过该根；通过 filepath.Rel 按整段目录边界比较，
+// 拦截同前缀兄弟目录（如 /a/bc 相对 /a/b）、".." 穿越以及经符号链接逃逸越界。
+func IsPathWithinAny(target string, roots []string) bool {
+	canonTarget := CanonicalizePath(target)
+	if canonTarget == "" {
+		return false
+	}
+	for _, r := range roots {
+		canonRoot := CanonicalizePath(r)
+		if canonRoot == "" {
+			continue
+		}
+		rel, err := filepath.Rel(canonRoot, canonTarget)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true
 		}
 	}
@@ -77,7 +127,7 @@ func IsSafeLocalPreviewPath(rawPath string, roots []string) error {
 		if idx := strings.LastIndexByte(slash, '/'); idx >= 0 {
 			lastSeg = slash[idx+1:]
 		}
-		if isWindowsReservedDeviceName(lastSeg) {
+		if IsWindowsReservedDeviceName(lastSeg) {
 			return errors.New(locales.PreviewUnsafePathError())
 		}
 		return nil
@@ -101,17 +151,17 @@ func isUNCLikePath(p string) bool {
 }
 
 func checkUNCPreviewPath(rawPath string, roots []string) error {
-	server, share, relSegs, ok := parseUNCSharePath(rawPath)
+	server, share, relSegs, ok := ParseUNCSharePath(rawPath)
 	if !ok {
 		return errors.New(locales.PreviewUnsafePathError())
 	}
 	for _, seg := range relSegs {
-		if isWindowsReservedDeviceName(seg) {
+		if IsWindowsReservedDeviceName(seg) {
 			return errors.New(locales.PreviewUnsafePathError())
 		}
 	}
 	for _, r := range roots {
-		rServer, rShare, _, rOK := parseUNCSharePath(r)
+		rServer, rShare, _, rOK := ParseUNCSharePath(r)
 		if rOK && strings.EqualFold(server, rServer) && strings.EqualFold(share, rShare) {
 			return nil
 		}
@@ -119,9 +169,12 @@ func checkUNCPreviewPath(rawPath string, roots []string) error {
 	return errors.New(locales.PreviewUnsafePathError())
 }
 
-// parseUNCSharePath 解析 \\server\share\...、//server/share/... 与 \\?\UNC\server\share\...；
-// 拒绝 Windows 设备命名空间（\\.\、\\?\ 非 UNC）及通过 ".." 越出共享根的路径。
-func parseUNCSharePath(raw string) (server, share string, cleanSegs []string, ok bool) {
+// ParseUNCSharePath 解析 Windows UNC 共享路径并返回 server、share 与清理后的共享内相对路径段 cleanSegs。
+//
+// 支持 \\server\share\...、//server/share/...、\\?\UNC\server\share\... 与 \\.\UNC\server\share\...（前缀大小写无关）；
+// 拒绝空串、包含 NUL 字节、非 UNC 的 Windows 设备命名空间（\\.\、\\?\）、缺失或非法 server/share（如 "."、".."、"?"），
+// 以及通过 ".." 越出共享根目录的路径；共享内的 "." 与空段会被剔除，合法的共享内 ".." 会折叠回退。
+func ParseUNCSharePath(raw string) (server, share string, cleanSegs []string, ok bool) {
 	p := strings.TrimSpace(raw)
 	if p == "" || strings.ContainsRune(p, '\x00') {
 		return "", "", nil, false
@@ -163,8 +216,11 @@ func parseUNCSharePath(raw string) (server, share string, cleanSegs []string, ok
 	return server, share, cleanSegs, true
 }
 
-func isWindowsReservedDeviceName(seg string) bool {
-	// Windows 设备名对多扩展名（如 CON.txt.bak）及尾点/尾空格同样生效，需取首个 '.' 前主干判断。
+// IsWindowsReservedDeviceName 判断单个路径段是否为 Windows 保留设备名（CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9）。
+//
+// 匹配大小写无关，先去除末尾所有 '.' 与空格并取首个 '.' 之前的主干，再裁剪首尾空白后判定，
+// 以覆盖多扩展名（如 CON.txt.bak）与带尾点/尾空格（如 "LPT9 ."）的绕过写法。
+func IsWindowsReservedDeviceName(seg string) bool {
 	stem := strings.TrimRight(seg, ". ")
 	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
 		stem = stem[:dot]

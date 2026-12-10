@@ -160,8 +160,8 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-open-dir",
 				Icon:     icons.FolderOpen,
-				Label:    openDirLabel,
-				Tooltip:  openDirLabel,
+				Label:    func() string { return openDirLabel },
+				Tooltip:  func() string { return openDirLabel },
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneMuted,
@@ -174,8 +174,8 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-refresh",
 				Icon:     icons.RefreshCw,
-				Label:    m.CmdRefresh(),
-				Tooltip:  m.CmdRefresh(),
+				Label:    func() string { return m.CmdRefresh() },
+				Tooltip:  func() string { return m.CmdRefresh() },
 				Size:     theme.HeightMD,
 				IconSize: 13.5,
 				Tone:     action.IconToneMuted,
@@ -187,7 +187,7 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 			})
 			action.Button(action.ButtonSpec{
 				Key:      "cmd-new",
-				Label:    m.CmdNewCommand(),
+				Label:    func() string { return m.CmdNewCommand() },
 				Icon:     icons.Plus,
 				IconSize: 13,
 				Tone:     action.ToneOutline,
@@ -210,15 +210,15 @@ func buildInstalledBody(r ui.Reader[theme.Palette], m locales.Messages, st *Stat
 		}, func() {
 			feedback.EmptyState(feedback.EmptySpec{
 				Key:      "cmd-empty-state",
-				Title:    m.CmdEmptyTitle(),
-				Subtitle: m.CmdWhatIsIt(),
+				Title:    func() string { return m.CmdEmptyTitle() },
+				Subtitle: func() string { return m.CmdWhatIsIt() },
 				SubColor: r.Peek().InkFaint,
 				SubSize:  theme.FontCaption,
 				Gap:      theme.Space8,
 				Actions: func() {
 					action.Button(action.ButtonSpec{
 						Key:      "cmd-empty-new",
-						Label:    m.CmdNewCommand(),
+						Label:    func() string { return m.CmdNewCommand() },
 						Icon:     icons.Plus,
 						IconSize: 13,
 						Tone:     action.TonePrimary,
@@ -287,12 +287,12 @@ func buildInstalledRow(r ui.Reader[theme.Palette], m locales.Messages, st *State
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-del-" + cmd.Path,
 				Icon:     icons.Trash2,
-				Label:    m.CmdDeleteNamed(cmd.Name),
-				Tooltip:  m.CmdDeleteNamed(cmd.Name),
+				Label:    func() string { return m.CmdDeleteNamed(cmd.Name) },
+				Tooltip:  func() string { return m.CmdDeleteNamed(cmd.Name) },
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneDangerHover,
-				Disabled: st.PendingPaths[cmd.Path],
+				Disabled: func() bool { return st.PendingPaths[cmd.Path] },
 				OnClick: func() {
 					cp := cmd
 					st.setDeleteTarget(&cp)

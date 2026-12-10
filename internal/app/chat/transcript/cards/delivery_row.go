@@ -253,8 +253,14 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 			if onJump != nil {
 				curP := pal.Peek()
 				kit.IconButton(kit.IconButtonSpec{
-					Key: rowKey + "-jump", Icon: icons.ArrowUpRight, LabelFunc: openTipFn, TooltipFunc: openTipFn,
-					Size: 20, IconSize: 12, Radius: curP.RSM, OnClick: onJump,
+					Key:      rowKey + "-jump",
+					Icon:     icons.ArrowUpRight,
+					Label:    openTipFn,
+					Tooltip:  openTipFn,
+					Size:     20,
+					IconSize: 12,
+					Radius:   curP.RSM,
+					OnClick:  onJump,
 				})
 			}
 		})

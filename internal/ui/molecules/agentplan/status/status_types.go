@@ -114,11 +114,12 @@ type Snapshot struct {
 
 // Labels 注入本地化辅助文案（零依赖业务词表，未填字段自动使用干净英文默认）。
 type Labels struct {
-	ExpandTip   string
-	CollapseTip string
-	StopTip     string
-	InspectTip  string
-	HeaderTitle string
+	ExpandTip    string
+	CollapseTip  string
+	StopTip      string
+	InspectTip   string
+	HeaderTitle  string
+	RunningLabel string
 }
 
 // Callbacks 汇总灵动岛交互回调。
@@ -138,8 +139,7 @@ type Options struct {
 	Snapshot    func() Snapshot
 	Paused      bool
 	NarrowWidth float32
-	Labels      Labels
-	LabelsFunc  func() Labels // 可选响应式本地化文案源（非空时优先于 Labels，语言切换原地刷新零重建）
+	Labels      func() Labels // 可选本地化文案源（nil 时回退英文默认；语言切换原地刷新零重建）
 	Callbacks   Callbacks
 }
 
@@ -159,45 +159,36 @@ func (l Labels) withDefaults() Labels {
 	if l.HeaderTitle == "" {
 		l.HeaderTitle = "Agent status"
 	}
+	if l.RunningLabel == "" {
+		l.RunningLabel = "Running"
+	}
 	return l
 }
 
-// labelSource 统一静态 Labels（零 StaticEffects）与响应式 LabelsFunc（语言切换原地更新）两套文案读取路径。
+// labelSource 统一本地化文案读取路径（nil 回退默认英文，非空支持静态闭包与响应式语言绑定）。
 type labelSource struct {
-	static  Labels
-	dynamic func() Labels
+	readFn func() Labels
 }
 
 func newLabelSource(opts Options) labelSource {
-	if opts.LabelsFunc != nil {
-		fn := opts.LabelsFunc
-		return labelSource{dynamic: func() Labels { return fn().withDefaults() }}
+	if opts.Labels != nil {
+		fn := opts.Labels
+		return labelSource{readFn: func() Labels { return fn().withDefaults() }}
 	}
-	return labelSource{static: opts.Labels.withDefaults()}
+	def := (Labels{}).withDefaults()
+	return labelSource{readFn: func() Labels { return def }}
 }
 
 func (ls labelSource) read() Labels {
-	if ls.dynamic != nil {
-		return ls.dynamic()
-	}
-	return ls.static
+	return ls.readFn()
 }
 
 func (ls labelSource) setLabel(el ui.Element, pick func(Labels) string) ui.Element {
-	if ls.dynamic != nil {
-		return el.Label(func() string { return pick(ls.dynamic()) })
-	}
-	return el.Label(pick(ls.static))
+	return el.Label(func() string { return pick(ls.readFn()) })
 }
 
 func (ls labelSource) setTooltip(el ui.Element, pick func(Labels) string) ui.Element {
-	if ls.dynamic != nil {
-		return el.Tooltip(func() string { return pick(ls.dynamic()) })
-	}
-	if tip := pick(ls.static); tip != "" {
-		return el.Tooltip(tip)
-	}
-	return el
+	return el.Tooltip(func() string { return pick(ls.readFn()) })
 }
 
 func quickActionEqual(a, b *QuickAction) bool {

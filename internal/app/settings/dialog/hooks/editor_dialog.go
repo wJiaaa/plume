@@ -145,11 +145,11 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 	})
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey:    "hooks-editor-backdrop",
-		DialogKey:      "hooks-editor-dialog",
-		Label:          title,
-		Width:          EditorWidth,
-		BlockCloseFunc: func() bool { return ed.Saving || st.DeleteTarget != nil },
+		BackdropKey: "hooks-editor-backdrop",
+		DialogKey:   "hooks-editor-dialog",
+		Label:       func() string { return title },
+		Width:       EditorWidth,
+		BlockClose:  func() bool { return ed.Saving || st.DeleteTarget != nil },
 		OnEscape: func() bool {
 			if isInputFocused() {
 				ed.FocusField = "dialog"
@@ -329,7 +329,7 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 				Key:    "hooks-ed-autotrust-banner",
 				Tone:   feedback.BannerInfo,
 				Icon:   ic.Approve,
-				Detail: lbl.AutoTrustNotice,
+				Detail: func() string { return lbl.AutoTrustNotice },
 			})
 		}
 

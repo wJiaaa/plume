@@ -130,16 +130,13 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	}
 
 	// 验证 projects.json 原子落盘。
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		loaded, err := project.Load(h.app.DataDir)
-		if err == nil && len(loaded) == 1 && loaded[0].Name == "alpha-repo" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("projects.json 未及时落盘，loaded=%+v err=%v", loaded, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var loaded []project.Project
+	var loadErr error
+	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
+		loaded, loadErr = project.Load(h.app.DataDir)
+		return loadErr == nil && len(loaded) == 1 && loaded[0].Name == "alpha-repo"
+	}) {
+		t.Fatalf("projects.json 未及时落盘，loaded=%+v err=%v", loaded, loadErr)
 	}
 
 	// 打开终端时默认工作目录应绑定到当前项目主目录。

@@ -139,7 +139,7 @@ func TestAnnotateCanvasAndToolbarRender(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-			BuildToolbar("ann-tb", doc, ToolbarLabels{})
+			BuildFloatingToolbar("ann-tb", doc, ToolbarConfig{})
 			BuildCanvas("ann-cv", bmp, doc, st, "Type...")
 		})
 	}, 640, 480)
@@ -367,9 +367,9 @@ func TestAnnotateRedoWeightsBrushMosaicShiftAndDynamicSteps(t *testing.T) {
 			})
 			ui.Box().Key("tb-wrap").Style(s.Position(s.Absolute), s.Left(20), s.Top(80)).Children(func() {
 				BuildFloatingToolbar("tb", doc, ToolbarConfig{
-					BubbleSide: BubbleBelow,
-					ViewportW:  800,
-					BarLeft:    20,
+					BubbleSide: func() BubbleSide { return BubbleBelow },
+					ViewportW:  func() float32 { return 800 },
+					BarLeft:    func() float32 { return 20 },
 					OnPin:      func() {},
 					OnDownload: func() {},
 					OnCancel:   func() {},
@@ -401,9 +401,9 @@ func TestAnnotateRetainedInteractions(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 			BuildFloatingToolbar("tb", doc, ToolbarConfig{
-				BubbleSide: BubbleBelow,
-				ViewportW:  800,
-				BarLeft:    0,
+				BubbleSide: func() BubbleSide { return BubbleBelow },
+				ViewportW:  func() float32 { return 800 },
+				BarLeft:    func() float32 { return 0 },
 				OnBarDrag: func(dx, dy float32, held, canceled bool) {
 					dragEvents++
 					lastDragDX += dx
@@ -476,7 +476,7 @@ func TestFloatingToolbarBubbleAboveClickable(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			BuildFloatingToolbar("tb-above", doc, ToolbarConfig{
-				BubbleSide: BubbleAbove,
+				BubbleSide: func() BubbleSide { return BubbleAbove },
 				Labels: ToolbarLabels{
 					Pen: "Pen", Thick: "Thick", ColorBlue: "Blue",
 				},

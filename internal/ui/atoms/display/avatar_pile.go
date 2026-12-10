@@ -24,14 +24,13 @@ type AvatarPileItem struct {
 
 // AvatarPileOptions 配置头像叠堆的尺寸、最大展示数、焦点项、底面环色与悬停展开态。
 type AvatarPileOptions struct {
-	Key          string
-	Items        []AvatarPileItem
-	FocusID      string
-	Size         float32
-	Max          int
-	Surface      s.Color
-	Expanded     bool
-	ExpandedFunc func() bool // 可选响应式展开判定，非空时优先于 Expanded
+	Key      string
+	Items    []AvatarPileItem
+	FocusID  string
+	Size     float32
+	Max      int
+	Surface  s.Color
+	Expanded func() bool // 可选展开态读取器（nil 表示未展开）
 }
 
 // AvatarMoodValue 接受静态 AvatarMood、闭包、信号或 Memo，供 Retained 视图响应式追踪状态变化。
@@ -160,10 +159,8 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 		if slotCount > 1 && idx > 0 {
 			dx := float32(idx) * fanStep
 			attrs = append(attrs, s.GroupHover(s.X(dx)))
-			if opts.ExpandedFunc != nil {
-				attrs = append(attrs, s.When(opts.ExpandedFunc, s.X(dx)))
-			} else if opts.Expanded {
-				attrs = append(attrs, s.X(dx))
+			if opts.Expanded != nil {
+				attrs = append(attrs, s.When(opts.Expanded, s.X(dx)))
 			}
 			attrs = append(attrs, spreadAttr)
 		}
@@ -195,7 +192,7 @@ func AvatarPile(opts AvatarPileOptions) ui.Element {
 				ui.Textf("+%d", overflow).Style(
 					s.Font("monospace"), s.FontFeatures("tnum"),
 					s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
+					s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 				)
 			})
 		}
@@ -364,10 +361,20 @@ func buildAgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avat
 	shape, color, _ := normalizeAvatar(avatar, AvatarMoodIdle)
 	readMood, staticMood := avatarMoodReader(mood)
 	staticHover, hostHoverFn := resolveHostHoverReader(hostHovered)
+	var labelFn func() string
+	if label != "" {
+		labelFn = func() string { return label }
+	}
 	opts := mascot.Options{
-		Key: key, Variant: MascotVariantForShape(shape), Size: size, ColorName: string(color),
-		Static: staticIdle, Hovered: staticHover, HostHovered: hostHoverFn, Label: label,
-		Seed: avatarSeedFor(Avatar{Shape: shape, Color: color}),
+		Key:         key,
+		Variant:     MascotVariantForShape(shape),
+		Size:        size,
+		ColorName:   string(color),
+		Static:      staticIdle,
+		Hovered:     staticHover,
+		HostHovered: hostHoverFn,
+		Label:       labelFn,
+		Seed:        avatarSeedFor(Avatar{Shape: shape, Color: color}),
 	}
 	if staticMood {
 		return mascot.View(MascotStateForMood(readMood()), opts)

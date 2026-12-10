@@ -204,9 +204,13 @@ func (p *Plugin) buildSidebarHostRow(
 					return liveMessages(c, m).SshHostConnect()
 				}
 				action.IconButton(action.IconSpec{
-					Key: kp + "ssh-conn-" + hostID, Icon: icons.Terminal,
-					LabelFunc: connLbl, TooltipFunc: connLbl, Size: 22, IconSize: 13,
-					OnClick: func() { p.connectHostAsync(hostID) },
+					Key:      kp + "ssh-conn-" + hostID,
+					Icon:     icons.Terminal,
+					Label:    connLbl,
+					Tooltip:  connLbl,
+					Size:     22,
+					IconSize: 13,
+					OnClick:  func() { p.connectHostAsync(hostID) },
 				})
 				starLbl := func() string {
 					if readHost().Favorite {
@@ -220,8 +224,13 @@ func (p *Plugin) buildSidebarHostRow(
 						starIcon = icons.StarFilled
 					}
 					action.IconButton(action.IconSpec{
-						Key: kp + "ssh-star-" + hostID, Icon: starIcon,
-						LabelFunc: starLbl, TooltipFunc: starLbl, Size: 22, IconSize: 13, Active: fav,
+						Key:      kp + "ssh-star-" + hostID,
+						Icon:     starIcon,
+						Label:    starLbl,
+						Tooltip:  starLbl,
+						Size:     22,
+						IconSize: 13,
+						Active:   func() bool { return fav },
 						OnClick: func() {
 							if st := p.Store(); st != nil {
 								_, _ = st.ToggleFavorite(hostID)
@@ -232,9 +241,13 @@ func (p *Plugin) buildSidebarHostRow(
 				})
 				editLbl := func() string { return liveMessages(c, m).SshHostEditTitle() }
 				action.IconButton(action.IconSpec{
-					Key: kp + "ssh-edit-" + hostID, Icon: icons.Pencil,
-					LabelFunc: editLbl, TooltipFunc: editLbl, Size: 22, IconSize: 13,
-					OnClick: func() { p.openEditHostModal(peekHost()) },
+					Key:      kp + "ssh-edit-" + hostID,
+					Icon:     icons.Pencil,
+					Label:    editLbl,
+					Tooltip:  editLbl,
+					Size:     22,
+					IconSize: 13,
+					OnClick:  func() { p.openEditHostModal(peekHost()) },
 				})
 			})
 		})
@@ -302,13 +315,19 @@ func (p *Plugin) buildHostFormModal(m locales.Messages) {
 		}
 		addField := func(key string, sig *ui.Signal[string], dst *string, label, placeholder string) ui.Element {
 			box, _ := form.TextField(form.TextFieldSpec{
-				InputKey: key, Value: sig, Label: label, Placeholder: placeholder,
-				OnChange: func(v string) { *dst = v },
+				InputKey:    key,
+				Value:       sig,
+				Label:       func() string { return label },
+				Placeholder: func() string { return placeholder },
+				OnChange:    func(v string) { *dst = v },
 			})
 			return box
 		}
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			DialogKey: "ssh-host-form-dialog", Label: title, Width: 460, OnClose: closeFn,
+			DialogKey: "ssh-host-form-dialog",
+			Label:     func() string { return title },
+			Width:     460,
+			OnClose:   closeFn,
 			Body: func() {
 				ui.Column().Key("ssh-host-form-body").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
 					ui.Text(title).Style(

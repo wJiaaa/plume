@@ -84,7 +84,7 @@ type Plugin struct {
 	// 以下字段跨主线程与 store.OnTruncated / AgentHooks / ChildTasks 后台回调共享，由 mu 保护。
 	mu          sync.RWMutex
 	host        stateplugins.HostContext
-	uiMounts    []*uiMount
+	uiMounts    kit.UIMountHub
 	bindings    *sidechatdomain.BindingStore
 	marks       *sidechatdomain.MarkStore
 	changes     *sidechatdomain.ChangeTracker

@@ -158,12 +158,12 @@ func (p *Plugin) buildToolbar(m locales.Messages) {
 			})
 
 			action.Button(action.ButtonSpec{
-				Key:       "usage-refresh-btn",
-				LabelFunc: func() string { return liveMessages(c, m).UsageRefreshNow() },
-				Icon:      icons.RefreshCw,
-				Tone:      action.ToneOutline,
-				Size:      action.SizeSM,
-				DisabledFunc: func() bool {
+				Key:   "usage-refresh-btn",
+				Label: func() string { return liveMessages(c, m).UsageRefreshNow() },
+				Icon:  icons.RefreshCw,
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
+				Disabled: func() bool {
 					return p.loadingSig.Get() || p.loading.Load()
 				},
 				OnClick: func() {
@@ -172,12 +172,12 @@ func (p *Plugin) buildToolbar(m locales.Messages) {
 				},
 			})
 			action.Button(action.ButtonSpec{
-				Key:       "usage-export-csv-btn",
-				LabelFunc: func() string { return liveMessages(c, m).UsageExportCSV() },
-				Icon:      icons.Download,
-				Tone:      action.ToneOutline,
-				Size:      action.SizeSM,
-				DisabledFunc: func() bool {
+				Key:   "usage-export-csv-btn",
+				Label: func() string { return liveMessages(c, m).UsageExportCSV() },
+				Icon:  icons.Download,
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
+				Disabled: func() bool {
 					_ = p.revSig.Get()
 					return p.exportBusySig.Get() || len(p.report.FilteredRows) == 0
 				},
@@ -261,7 +261,7 @@ func (p *Plugin) buildToolbar(m locales.Messages) {
 				Start: p.startDateSig,
 				End:   p.endDateSig,
 				Open:  p.datePickerOpenSig,
-				ErrorFunc: func() string {
+				ErrorText: func() string {
 					_ = p.revSig.Get()
 					if p.report.RangeValid {
 						return ""

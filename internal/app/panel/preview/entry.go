@@ -241,8 +241,10 @@ func (a *view) openPreviewExternally(st *state.PreviewPanelState) {
 func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, useExternalHelper bool, st *state.PreviewPanelState) {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		kit.ActionButton(kit.ActionButtonSpec{
-			Key: keyPrefix + "-open", LabelFunc: locales.PreviewOpenDefault,
-			Tone: kit.ActionToneCard, Size: kit.ActionSizeMD,
+			Key:   keyPrefix + "-open",
+			Label: locales.PreviewOpenDefault,
+			Tone:  kit.ActionToneCard,
+			Size:  kit.ActionSizeMD,
 			OnClick: func() {
 				if useExternalHelper && st != nil {
 					a.openPreviewExternally(st)
@@ -254,8 +256,10 @@ func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, 
 			},
 		})
 		kit.ActionButton(kit.ActionButtonSpec{
-			Key: keyPrefix + "-show", LabelFunc: locales.SettingsRevealInFinder,
-			Tone: kit.ActionToneCard, Size: kit.ActionSizeMD,
+			Key:     keyPrefix + "-show",
+			Label:   locales.SettingsRevealInFinder,
+			Tone:    kit.ActionToneCard,
+			Size:    kit.ActionSizeMD,
 			OnClick: func() { mygo.Shell.ShowItemInFolder(filePath) },
 		})
 	})
@@ -294,7 +298,7 @@ func previewRelPathInRoots(clean string, roots []string) string {
 func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanelState) {
 	pal := theme.Reader()
 	if a.host.ReplyMarkdownTheme != nil {
-		st.Md.Theme = a.host.ReplyMarkdownTheme(pal.Peek())
+		st.Md.Theme = func() *markdown.Theme { return a.host.ReplyMarkdownTheme(pal.Get()) }
 	}
 	st.Md.WrapCode = previewMarkdownWrapCode(len(st.Text))
 	st.Md.ShareSelection = true
@@ -323,7 +327,11 @@ func (a *view) renderPreviewMarkdown(tab *state.PanelTab, st *state.PreviewPanel
 				anchor.TrackRow(row.Index, row.Element())
 				topPad, botPad := float32(16), float32(0)
 				if i > 0 {
-					topPad = prep.ChunkTopGap(i, st.Md.Theme)
+					var mdTheme *markdown.Theme
+					if st.Md.Theme != nil {
+						mdTheme = ui.Untrack(st.Md.Theme)
+					}
+					topPad = prep.ChunkTopGap(i, mdTheme)
 				}
 				if i == prep.ChunkCount()-1 {
 					botPad = 32

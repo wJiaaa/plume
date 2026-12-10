@@ -505,9 +505,15 @@ func TestMetricsProbeForgetAndApprovalDenyForTargetSession(t *testing.T) {
 		ch2 <- d
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && gate.PendingCount() < 2 {
-		time.Sleep(10 * time.Millisecond)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for gate.PendingCount() < 2 {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("等待 2 条审批入队超时，got=%d", gate.PendingCount())
+		}
 	}
 	if n := gate.DenyForTargetSession("ssh-A", "tab closed"); n != 1 {
 		t.Fatalf("DenyForTargetSession 期望拒绝 1 条，got=%d", n)

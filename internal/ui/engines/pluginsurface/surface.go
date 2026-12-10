@@ -27,6 +27,7 @@ type Surface struct {
 type ActionCallback func(owner, generation string, ev uischema.ActionEvent) error
 
 // Palette 直接复用全站统一的 theme.Palette，确保插件轻槽位与主窗口色板及明暗动效完全同频。
+// 注：internal/plugin/runtime/plugins_test.go 仍依赖此导出别名，待跨 L1/L3 统一收口后再移除。
 type Palette = theme.Palette
 
 // State 持有主窗口上的原生轻槽位快照索引、本地表单草稿态与零 IPC 工具行规则索引。

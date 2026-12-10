@@ -290,35 +290,41 @@ func (a *view) buildSelectionQuoteHostCore(
 				s.Height(func() s.Length { return s.Px(max(float32(1), geomMemo.Get().h)) }),
 			).IgnoreInput(true)
 			ui.AttachTo(target, ui.Placement{Side: mk.side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: kit.PopoverEdgeMargin}, func(panel ui.Element) {
-				card := theme.ApplyMotion(ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
-					s.Align(s.Center), s.BorderWidth(1), s.Overflow(s.Clip),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
-					}),
-				), kit.PopoverMotion(mk.placement)).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
-				card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
-				card.OverlayShortcut(0, ui.KeyEscape, dismiss)
-				card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-					if r.W > 0 {
-						q.CardWidth = r.W
-					}
-				})
-				card.Children(func() {
-					a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", pal, func() {
-						g := geomMemo.Peek()
-						a.addQuoteForPane(cp, g.quote, g.from)
-						dismiss()
+				motionWrap := theme.ApplyMotion(
+					ui.Box().Key(paneScopedKey(cp, "selection-quote-motion")).Style(s.Overflow(s.Visible)),
+					kit.PopoverMotion(mk.placement),
+				)
+				motionWrap.Children(func() {
+					card := ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
+						s.Align(s.Center), s.BorderWidth(1), s.Overflow(s.Clip),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
+						}),
+					).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
+					card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
+					card.OverlayShortcut(0, ui.KeyEscape, dismiss)
+					card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+						if r.W > 0 {
+							q.CardWidth = r.W
+						}
 					})
-					for _, item := range pluginActions {
-						act := item
-						ui.Box().Style(s.Width(1), s.Height(16), s.Background(palLine(pal)))
-						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, pal, func() {
-							if act.OnClick != nil {
-								act.OnClick()
-							}
+					card.Children(func() {
+						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", pal, func() {
+							g := geomMemo.Peek()
+							a.addQuoteForPane(cp, g.quote, g.from)
 							dismiss()
 						})
-					}
+						for _, item := range pluginActions {
+							act := item
+							ui.Box().Style(s.Width(1), s.Height(16), s.Background(palLine(pal)))
+							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, pal, func() {
+								if act.OnClick != nil {
+									act.OnClick()
+								}
+								dismiss()
+							})
+						}
+					})
 				})
 			})
 		})
@@ -411,8 +417,14 @@ func (a *view) buildArcReplyCoreControlsFor(
 	if active, total := view.TurnVersionInfo(userSeq); total >= 2 {
 		verBtn := func(key string, icon *ui.SVG, labelFn func() string, disabled bool, delta int) {
 			kit.IconButton(kit.IconButtonSpec{
-				Key: key, Icon: icon, LabelFunc: labelFn, TooltipFunc: labelFn,
-				Size: 26, IconSize: 13.5, Radius: curP.RSM, Disabled: disabled,
+				Key:      key,
+				Icon:     icon,
+				Label:    labelFn,
+				Tooltip:  labelFn,
+				Size:     26,
+				IconSize: 13.5,
+				Radius:   curP.RSM,
+				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					if view.SwitchTurnVersion(userSeq, delta) {
 						a.Signals.Notify(kit.DomainChat)
@@ -433,14 +445,14 @@ func (a *view) buildArcReplyCoreControlsFor(
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
 	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
 		kit.IconButton(kit.IconButtonSpec{
-			Key:         paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)),
-			Icon:        icons.RotateCcw,
-			LabelFunc:   func() string { return readMsgs().RetryConfirmButton() },
-			TooltipFunc: func() string { return readMsgs().ChatRegenerateTooltip() },
-			Size:        30,
-			IconSize:    15,
-			Radius:      curP.RBtn,
-			OnClick:     func() { a.host.RetryLastTurnFor(sid) },
+			Key:      paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)),
+			Icon:     icons.RotateCcw,
+			Label:    func() string { return readMsgs().RetryConfirmButton() },
+			Tooltip:  func() string { return readMsgs().ChatRegenerateTooltip() },
+			Size:     30,
+			IconSize: 15,
+			Radius:   curP.RBtn,
+			OnClick:  func() { a.host.RetryLastTurnFor(sid) },
 		})
 	}
 	feedbackBtn := func(suffix string, offIcon, onIcon *ui.SVG, labelFn func() string, val int) {
@@ -451,14 +463,14 @@ func (a *view) buildArcReplyCoreControlsFor(
 				ic = onIcon
 			}
 			btn := kit.IconButton(kit.IconButtonSpec{
-				Key:         paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)),
-				Icon:        ic,
-				LabelFunc:   labelFn,
-				TooltipFunc: labelFn,
-				Size:        30,
-				IconSize:    15,
-				Radius:      pal.Peek().RBtn,
-				Emphasis:    active,
+				Key:      paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)),
+				Icon:     ic,
+				Label:    labelFn,
+				Tooltip:  labelFn,
+				Size:     30,
+				IconSize: 15,
+				Radius:   pal.Peek().RBtn,
+				Emphasis: active,
 				OnClick: func() {
 					if m.Feedback == val {
 						m.Feedback = 0

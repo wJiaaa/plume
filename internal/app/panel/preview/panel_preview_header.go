@@ -238,9 +238,15 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 			return snap.mode == state.PreviewCode || (snap.mode == state.PreviewMarkdown && snap.showSource)
 		}, func() {
 			kit.IconButton(kit.IconButtonSpec{
-				Key: fmt.Sprintf("prev-wrap-%d", tab.Id), Icon: icons.WrapText,
-				LabelFunc: locales.PreviewWrapLabel, TooltipFunc: locales.PreviewWrapTooltip,
-				Size: 20, IconSize: 12, Radius: pal.Peek().RSM, ShrinkZero: true, ActiveFunc: func() bool { return hdrMemo.Get().wrap },
+				Key:        fmt.Sprintf("prev-wrap-%d", tab.Id),
+				Icon:       icons.WrapText,
+				Label:      locales.PreviewWrapLabel,
+				Tooltip:    locales.PreviewWrapTooltip,
+				Size:       20,
+				IconSize:   12,
+				Radius:     pal.Peek().RSM,
+				ShrinkZero: true,
+				Active:     func() bool { return hdrMemo.Get().wrap },
 				OnClick: func() {
 					st.Wrap = !st.Wrap
 					if st.Ed != nil {
@@ -262,20 +268,39 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 				return a.previewExternalOpenTooltip(locales.In(c.Locale()), hdrMemo.Get().mode)
 			}
 			kit.IconButton(kit.IconButtonSpec{
-				Key: fmt.Sprintf("prev-open-%d", tab.Id), Icon: icons.ExternalLink, LabelFunc: openTipFn, TooltipFunc: openTipFn,
-				Size: 20, IconSize: 12, Radius: pal.Peek().RSM, ShrinkZero: true, OnClick: func() { a.openPreviewExternally(st) },
+				Key:        fmt.Sprintf("prev-open-%d", tab.Id),
+				Icon:       icons.ExternalLink,
+				Label:      openTipFn,
+				Tooltip:    openTipFn,
+				Size:       20,
+				IconSize:   12,
+				Radius:     pal.Peek().RSM,
+				ShrinkZero: true,
+				OnClick:    func() { a.openPreviewExternally(st) },
 			})
 			revealFn := func() string { return kit.PreferredEditorRevealLabel(locales.In(c.Locale())) }
 			kit.IconButton(kit.IconButtonSpec{
-				Key: fmt.Sprintf("prev-reveal-%d", tab.Id), Icon: icons.FolderOpen, LabelFunc: revealFn, TooltipFunc: revealFn,
-				Size: 20, IconSize: 12, Radius: pal.Peek().RSM, ShrinkZero: true, OnClick: func() { mygo.Shell.ShowItemInFolder(st.Path) },
+				Key:        fmt.Sprintf("prev-reveal-%d", tab.Id),
+				Icon:       icons.FolderOpen,
+				Label:      revealFn,
+				Tooltip:    revealFn,
+				Size:       20,
+				IconSize:   12,
+				Radius:     pal.Peek().RSM,
+				ShrinkZero: true,
+				OnClick:    func() { mygo.Shell.ShowItemInFolder(st.Path) },
 			})
 		})
 
 		kit.IconButton(kit.IconButtonSpec{
-			Key: fmt.Sprintf("prev-reload-%d", tab.Id), Icon: icons.RefreshCw,
-			LabelFunc: locales.PreviewReloadLabel, TooltipFunc: locales.PreviewReloadTooltip,
-			Size: 20, IconSize: 12, Radius: pal.Peek().RSM, ShrinkZero: true,
+			Key:        fmt.Sprintf("prev-reload-%d", tab.Id),
+			Icon:       icons.RefreshCw,
+			Label:      locales.PreviewReloadLabel,
+			Tooltip:    locales.PreviewReloadTooltip,
+			Size:       20,
+			IconSize:   12,
+			Radius:     pal.Peek().RSM,
+			ShrinkZero: true,
 			OnClick: func() {
 				keep := st.Mode != state.PreviewLoading && st.Mode != state.PreviewError
 				if keep {
@@ -328,10 +353,18 @@ func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.Previe
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 	kit.Popover(kit.PopoverSpec{
-		Key: fmt.Sprintf("prev-tree-pop-%d", tab.Id), Anchor: st.TreeAnchorHandle,
-		Placement: kit.PopoverBottom, Align: kit.PopoverAlignStart,
-		Width: 320, Height: 340, Surface: kit.PopoverSurfacePanel, NoScroll: true,
-		Role: ui.RoleGroup, LabelFunc: locales.MenuProjectFiles, HandleEscape: true, OnClose: closeTree,
+		Key:          fmt.Sprintf("prev-tree-pop-%d", tab.Id),
+		Anchor:       st.TreeAnchorHandle,
+		Placement:    kit.PopoverBottom,
+		Align:        kit.PopoverAlignStart,
+		Width:        320,
+		Height:       340,
+		Surface:      kit.PopoverSurfacePanel,
+		NoScroll:     true,
+		Role:         ui.RoleGroup,
+		Label:        locales.MenuProjectFiles,
+		HandleEscape: true,
+		OnClose:      closeTree,
 		OnCard: func(card ui.Element) {
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				if treeSt.Query != "" {
@@ -346,10 +379,16 @@ func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.Previe
 		},
 		Header: func() {
 			kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
-				BarKey: fmt.Sprintf("prev-tree-sbar-%d", tab.Id), InputKey: fmt.Sprintf("prev-tree-sin-%d", tab.Id),
-				ClearKey: fmt.Sprintf("prev-tree-sclr-%d", tab.Id), Query: querySig, Ref: &treeSt.SearchInputHandle,
-				PlaceholderFunc: locales.FilesFilterPlaceholder, ClearLabelFunc: locales.FilesFilterClear,
-				FontSize: 12.5, AutoFocus: true, OnEscape: closeTree,
+				BarKey:      fmt.Sprintf("prev-tree-sbar-%d", tab.Id),
+				InputKey:    fmt.Sprintf("prev-tree-sin-%d", tab.Id),
+				ClearKey:    fmt.Sprintf("prev-tree-sclr-%d", tab.Id),
+				Query:       querySig,
+				Ref:         &treeSt.SearchInputHandle,
+				Placeholder: locales.FilesFilterPlaceholder,
+				ClearLabel:  locales.FilesFilterClear,
+				FontSize:    12.5,
+				AutoFocus:   true,
+				OnEscape:    closeTree,
 				OnChange: func(v string) {
 					treeSt.Query = v
 					a.Signals.Notify(kit.DomainPanel)

@@ -14,8 +14,7 @@ import (
 // Options 配置 Markdown 视图的主题、链接与图片行为、块级自定义钩子与流式揭示节奏。
 // 在视图构建前配置并复用同一个 *Options；函数型字段可在内部读取 ui.Signal 自动触发响应。
 type Options struct {
-	Theme      *Theme
-	ThemeFunc  func() *Theme // 可选响应式主题源（主窗口零重建切主题/换肤时原地刷新 Markdown 颜色与字号）
+	Theme      func() *Theme // 可选主题源（nil 或返回 nil 时使用 DefaultTheme；支持静态闭包与换肤热刷新）
 	Extensions parser.Extensions
 
 	// 链接点击、右键菜单、悬停预览、图标与配色扩展。
@@ -139,7 +138,7 @@ func (v *ViewElement) ScrollToAnchor(name string) bool {
 
 // View 渲染静态或随信号更新的已完成 Markdown 文本 src。
 func View[V ui.StringValue](src V, o *Options) *ViewElement {
-	return buildWithShown(ui.Current(), stringReader(src), func() bool { return false }, 0, o)
+	return buildWithShown(stringReader(src), func() bool { return false }, 0, o)
 }
 
 // Stream 渲染持续流入的 Markdown 文本 src，直到 done 为 true；整个回复生命周期保持同一视图实例。
@@ -150,7 +149,7 @@ func Stream[V ui.StringValue, D ui.BoolValue](src V, done D, o *Options) *ViewEl
 // StreamFrom 与 Stream 相同，并将前 initialShown 字节预标记为已稳定展示前缀，避免重挂或阶段切换时整段从 At=0 归零重淡。
 func StreamFrom[V ui.StringValue, D ui.BoolValue](src V, done D, initialShown int, o *Options) *ViewElement {
 	d := boolReader(done)
-	return buildWithShown(ui.Current(), stringReader(src), func() bool { return !d() }, initialShown, o)
+	return buildWithShown(stringReader(src), func() bool { return !d() }, initialShown, o)
 }
 
 func stringReader[V ui.StringValue](v V) func() string {
@@ -243,7 +242,8 @@ func (st *viewState) making(r *blockRow, fn func()) {
 	fn()
 }
 
-func (st *viewState) mountRoot(c *ui.Context, root ui.Element) {
+func (st *viewState) mountRoot(root ui.Element) {
+	c := st.c
 	root.Style(style.Dynamic(func() style.Attr {
 		if st.themeTick != nil {
 			_ = st.themeTick.Get()
@@ -300,20 +300,21 @@ func (st *viewState) mountRoot(c *ui.Context, root ui.Element) {
 	root.Selectable().CopyData(st.copyData)
 }
 
-func (st *viewState) mountChildren(c *ui.Context, root ui.Element) {
+func (st *viewState) mountChildren(root ui.Element) {
 	th := &st.th
 	root.Children(func() {
-		st.blocks(c, st.root)
+		st.blocks(st.root)
 		ui.Show(func() bool { return len(st.footnotes.kids.Get()) > 0 }, func() {
 			ui.Column().Style(style.Padding(th.Em(1.2), 0, th.Em(0.6), 0)).Children(func() {
 				ui.Box().Style(style.Height(1), style.Background(st.themeColor(func(t *Theme) style.Color { return t.Rule })))
 			})
-			ui.For(st.footnotes.kids, rowKey, func(r *blockRow) { st.footnote(c, r) })
+			ui.For(st.footnotes.kids, rowKey, func(r *blockRow) { st.footnote(r) })
 		})
 	})
 }
 
-func buildWithShown(c *ui.Context, src func() string, streaming func() bool, initialShown int, o *Options) *ViewElement {
+func buildWithShown(src func() string, streaming func() bool, initialShown int, o *Options) *ViewElement {
+	c := ui.Current()
 	if o == nil {
 		o = &defaultOptions
 	}
@@ -321,11 +322,9 @@ func buildWithShown(c *ui.Context, src func() string, streaming func() bool, ini
 	if ext == 0 {
 		ext = parser.Default
 	}
-	initTh := o.Theme
-	if o.ThemeFunc != nil {
-		if live := ui.Untrack(o.ThemeFunc); live != nil {
-			initTh = live
-		}
+	var initTh *Theme
+	if o.Theme != nil {
+		initTh = ui.Untrack(o.Theme)
 	}
 	st := &viewState{
 		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(initTh, DefaultTheme(ui.Untrack(c.Theme))),
@@ -334,8 +333,8 @@ func buildWithShown(c *ui.Context, src func() string, streaming func() bool, ini
 	}
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th
 	root := ui.Column()
-	st.mountRoot(c, root)
-	st.mountChildren(c, root)
+	st.mountRoot(root)
+	st.mountChildren(root)
 	st.followResolvers()
 	st.bindThemeUpdates()
 

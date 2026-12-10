@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -16,13 +17,10 @@ const MenuCheckSlotWidth float32 = 16
 // MenuItemShellSpec 描述自定义菜单行壳层的交互态、间距、防抢焦与右勾槽配置。
 type MenuItemShellSpec struct {
 	Key                   string
-	Label                 string
-	LabelFunc             func() string // 可选响应式无障碍标签，非空时优先于 Label
+	Label                 func() string // 可选无障碍标签读取器（nil 视为空串）
 	Tooltip               string
-	Selected              bool
-	SelectedFunc          func() bool // 可选响应式选中判定，非空时优先于 Selected
-	Active                bool
-	ActiveFunc            func() bool // 可选响应式键盘激活判定，非空时优先于 Active
+	Selected              func() bool // 可选选中态读取器（nil 表示未选中）
+	Active                func() bool // 可选键盘激活态读取器（nil 表示未激活）
 	DisableHoverHighlight bool
 	Danger                bool
 	Disabled              bool
@@ -41,24 +39,18 @@ type MenuItemShellSpec struct {
 }
 
 func resolveMenuShellColors(cur theme.Palette, spec MenuItemShellSpec) (activeBg, hoverBg, pressBg s.Color) {
-	switch {
-	case spec.Disabled:
-		return s.Transparent, s.Color{}, s.Color{}
-	case spec.Danger:
-		activeBg = cur.Danger.Alpha(0.12)
-		if !spec.DisableHoverHighlight {
-			hoverBg = cur.Danger.Alpha(0.12)
-		}
-		pressBg = cur.Danger.Alpha(0.16)
-		return activeBg, hoverBg, pressBg
-	default:
-		activeBg = cur.CardHover
-		if !spec.DisableHoverHighlight {
-			hoverBg = cur.CardHover
-		}
-		pressBg = cur.Elevated
-		return activeBg, hoverBg, pressBg
+	tone := primitive.ToneGhost
+	if spec.Danger {
+		tone = primitive.ToneDangerGhost
 	}
+	col := primitive.ResolveBoxColors(cur, tone, true, false, spec.Disabled)
+	if spec.Disabled {
+		return s.Transparent, s.Color{}, s.Color{}
+	}
+	if spec.DisableHoverHighlight {
+		return col.Bg, s.Color{}, col.PressBg
+	}
+	return col.Bg, col.HoverBg, col.PressBg
 }
 
 // MenuItemShell 渲染带统一交互底板与可选固定右勾占位槽的自定义菜单行。
@@ -98,8 +90,8 @@ func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
 		attrs = append(attrs, s.Padding(theme.Space6, theme.Space8))
 	}
 
-	if spec.ActiveFunc != nil {
-		readActive := spec.ActiveFunc
+	if spec.Active != nil {
+		readActive := spec.Active
 		attrs = append(attrs, s.Background(func() s.Color {
 			if readActive() {
 				activeBg, _, _ := resolveMenuShellColors(r.Get(), spec)
@@ -107,11 +99,6 @@ func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
 			}
 			return s.Transparent
 		}))
-	} else if spec.Active {
-		attrs = append(attrs, s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-			activeBg, _, _ := resolveMenuShellColors(cur, spec)
-			return activeBg
-		})))
 	} else {
 		attrs = append(attrs, s.Background(s.Transparent))
 	}
@@ -123,11 +110,12 @@ func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
 	}
 
 	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Role(ui.RoleMenuItem).Disabled(spec.Disabled)
-	if spec.LabelFunc != nil {
-		btn.Label(spec.LabelFunc)
-	} else {
+	if spec.Label != nil {
 		btn.Label(spec.Label)
+	} else {
+		btn.Label("")
 	}
+	primitive.ApplyFocusRing(btn, primitive.FocusRingSpec{})
 	if !spec.Disabled {
 		btn.Group()
 		if spec.Tooltip != "" {
@@ -157,7 +145,7 @@ func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
 		}
 		return cur.Accent
 	})
-	showCheckSlot := spec.ReserveCheckSlot || spec.Selected || spec.SelectedFunc != nil
+	showCheckSlot := spec.ReserveCheckSlot || spec.Selected != nil
 
 	btn.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(align), s.Gap(gap)).Children(func() {
@@ -167,7 +155,7 @@ func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
 				}
 			})
 			if showCheckSlot {
-				renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, spec.SelectedFunc, checkSize, checkColFn)
+				renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, checkSize, checkColFn)
 			}
 		})
 	})
@@ -201,7 +189,7 @@ func bindMenuItemHover(btn ui.Element, gate *PointerHoverGate, onHover func()) {
 	}
 }
 
-func renderMenuCheckSlot(reserve bool, selected bool, selectedFn func() bool, size float32, col func() s.Color) {
+func renderMenuCheckSlot(reserve bool, selectedFn func() bool, size float32, col func() s.Color) {
 	if selectedFn != nil {
 		if reserve {
 			ui.Box().Style(s.Width(MenuCheckSlotWidth), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -217,14 +205,6 @@ func renderMenuCheckSlot(reserve bool, selected bool, selectedFn func() bool, si
 		return
 	}
 	if reserve {
-		ui.Box().Style(s.Width(MenuCheckSlotWidth), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			if selected {
-				ui.Icon(icons.Check).Style(s.Width(size), s.Height(size), s.TextColor(col), s.NoShrink(true))
-			}
-		})
-		return
-	}
-	if selected {
-		ui.Icon(icons.Check).Style(s.Width(size), s.Height(size), s.TextColor(col), s.NoShrink(true))
+		ui.Box().Style(s.Width(MenuCheckSlotWidth), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
 	}
 }

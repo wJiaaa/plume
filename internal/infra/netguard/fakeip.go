@@ -1,5 +1,6 @@
 // fakeip.go 精准区分真实私网/回环/元数据 SSRF 与本机活跃 TUN 代理（Clash/Mihomo/Surge/Sing-box 等）的
-// RFC 2544 Fake-IP 映射（198.18.0.0/15），做到「字面 IP 与内网域名 100% 拦截、公网域名经 TUN 合法放行」。
+// RFC 2544 Fake-IP 映射（198.18.0.0/15），做到「字面 IP 与内网域名 100% 拦截、公网域名经 TUN 合法放行」，
+// 并提供公共的非标准数字 IPv4 混淆主机名判定入口 IsNonStandardNumericIPv4。
 package netguard
 
 import (
@@ -116,7 +117,7 @@ func IsPublicDomainForFakeIP(host string) bool {
 	if _, err := netip.ParseAddr(h); err == nil {
 		return false
 	}
-	if isNonStandardNumericIPv4(h) {
+	if IsNonStandardNumericIPv4(h) {
 		return false
 	}
 	switch h {
@@ -153,8 +154,18 @@ func IsAllowedTUNFakeIP(host string, addr netip.Addr) bool {
 	return HasActiveTUNFakeIP()
 }
 
-func isNonStandardNumericIPv4(h string) bool {
-	parts := strings.Split(h, ".")
+// IsNonStandardNumericIPv4 判断已归一化的裸主机名（不含前后空白、方括号或尾点）是否属于
+// inet_aton 风格的 1~4 段非标准数字/八进制/十六进制 IPv4 混淆写法
+// （如 127.1、127.0.1、0x7f000001、0x7f.0.0.1、2130706433、0177.0.0.1），
+// 防止被操作系统解析器还原为本机或内网 IP 绕过 SSRF 校验。
+//
+// 可被 netip.ParseAddr 解析的标准点分十进制 IPv4 或 IPv6 字面量返回 false；
+// 常规公网域名（含数字子域如 123.example.com）返回 false。
+func IsNonStandardNumericIPv4(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	parts := strings.Split(host, ".")
 	if len(parts) < 1 || len(parts) > 4 {
 		return false
 	}

@@ -40,18 +40,18 @@ func TestP3ModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 		ui.Current().Root().Style(s.Background(theme.Color(func(cur theme.Palette) s.Color { return cur.Shell })))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
 			BuildTrigger(st, TriggerSpec{
-				Key:                    "p3-picker-trig",
-				SelectedFunc:           selectedSig.Get,
-				Options:                opts,
-				FollowDefaultLabelFunc: followLabelSig.Get,
+				Key:                "p3-picker-trig",
+				SelectedID:         selectedSig.Get,
+				Options:            func() []Option { return opts },
+				FollowDefaultLabel: followLabelSig.Get,
 			})
 		})
 		BuildPopover(st, Spec{
-			Key:                    "p3-picker-pop",
-			SelectedFunc:           selectedSig.Get,
-			Options:                opts,
-			FollowDefaultLabelFunc: followLabelSig.Get,
-			OnSelect:               func(id string) { selectedSig.Set(id) },
+			Key:                "p3-picker-pop",
+			SelectedID:         selectedSig.Get,
+			Options:            func() []Option { return opts },
+			FollowDefaultLabel: followLabelSig.Get,
+			OnSelect:           func(id string) { selectedSig.Set(id) },
 		})
 	}, 720, 560)
 	tester.Frame()
@@ -68,7 +68,7 @@ func TestP3ModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 		t.Fatalf("切换主题与动态默认文案不应重建根视图，mounts=%d", mounts)
 	}
 	if !tester.HasText("Follow default") {
-		t.Fatalf("FollowDefaultLabelFunc 变更后应即时刷新，实际=%q", tester.Texts())
+		t.Fatalf("FollowDefaultLabel 变更后应即时刷新，实际=%q", tester.Texts())
 	}
 
 	// 键盘下移多项，验证基于 cardSize 的滚动视口计算正常推进。

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace"
 )
 
 // isCanonicalMirrorOrigin 放行安全的同站规范镜像跳转（禁止 HTTPS→HTTP 降级、禁止私网/回环与任意兄弟子域）：
@@ -286,7 +287,7 @@ func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
 
 // ApproveFile 将已通过用户审批的本地单 .html 规范绝对路径记入指定会话的获批文件白名单。
 func (m *Manager) ApproveFile(sessionID, localPath string) {
-	canon := canonicalizePath(localPath)
+	canon := workspace.CanonicalizePath(localPath)
 	if canon == "" {
 		return
 	}
@@ -303,7 +304,7 @@ func (m *Manager) ApproveFile(sessionID, localPath string) {
 
 // IsFileApproved 判断给定本地文件路径是否已位于指定会话的已获批文件集合中。
 func (m *Manager) IsFileApproved(sessionID, localPath string) bool {
-	canon := canonicalizePath(localPath)
+	canon := workspace.CanonicalizePath(localPath)
 	if canon == "" {
 		return false
 	}
@@ -328,13 +329,13 @@ func (m *Manager) checkPageApproved(sessionID, curURL, infoLocalPath string) (st
 	lower := strings.ToLower(trimmed)
 	if strings.HasPrefix(lower, "file://") {
 		if extracted, ok := extractFileURLPath(trimmed); ok {
-			canon := canonicalizePath(extracted)
+			canon := workspace.CanonicalizePath(extracted)
 			return canon, canon != "" && m.IsFileApproved(sessionID, canon)
 		}
 		return trimmed, false
 	}
 	if strings.TrimSpace(infoLocalPath) != "" && (trimmed == "" || strings.HasPrefix(lower, LocalScheme+"://")) {
-		canon := canonicalizePath(infoLocalPath)
+		canon := workspace.CanonicalizePath(infoLocalPath)
 		return canon, canon != "" && m.IsFileApproved(sessionID, canon)
 	}
 	return trimmed, false

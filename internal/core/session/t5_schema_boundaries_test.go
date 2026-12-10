@@ -1,0 +1,256 @@
+// t5_schema_boundaries_test.go 覆盖需求 #011 T5 的版本 0 三种边界、未来版本 ErrSchemaTooNew 与未 checkpoint WAL 探测/升级边界。
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/plugins/sqlite"
+
+	"plume/internal/core/llm"
+)
+
+func TestT5SchemaVersionZeroThreeBoundaries(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("fresh empty file initializes to v5", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "empty.db")
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st, err := Open(ctx, p)
+		if err != nil {
+			t.Fatalf("空文件初始化失败：%v", err)
+		}
+		defer func() { _ = st.Close() }()
+		assertSchemaEqualsCurrent(t, "v0-empty", inspectSchemaSnapshot(t, ctx, st))
+		if _, err := os.Stat(p + ".v0.bak"); !os.IsNotExist(err) {
+			t.Fatalf("全新空库不应生成 .v0.bak")
+		}
+	})
+
+	t.Run("existing business tables with user_version 0 migrate without losing rows", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "v0-business.db")
+		execSQLStatements(t, ctx, p, []string{
+			`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL, context TEXT)`,
+			`CREATE TABLE records (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE (session_id, seq))`,
+			`INSERT INTO sessions (id, updated_at, summary) VALUES ('v0-root', 1000, '{"id":"v0-root","title":"早期v0会话","createdAt":1000,"updatedAt":1000}')`,
+			`INSERT INTO records (session_id, seq, body) VALUES ('v0-root', 0, '{"role":"user","content":[{"type":"text","text":"v0历史内容"},{"type":"image","path":"v0-pic.png"}]}')`,
+			"PRAGMA user_version = 0",
+		})
+		st, err := Open(ctx, p)
+		if err != nil {
+			t.Fatalf("v0 已有业务表打开失败：%v", err)
+		}
+		defer func() { _ = st.Close() }()
+		assertSchemaEqualsCurrent(t, "v0-business", inspectSchemaSnapshot(t, ctx, st))
+		recs, err := st.Records(ctx, "v0-root")
+		if err != nil || len(recs) != 1 || recs[0].Message.Text() != "v0历史内容" {
+			t.Fatalf("v0 业务表记录丢失或损坏：%+v err=%v", recs, err)
+		}
+		refs, err := st.ReferencedMediaPaths(ctx)
+		if err != nil || !refs["v0-pic.png"] {
+			t.Fatalf("v0 业务表未回填 media_refs：%+v err=%v", refs, err)
+		}
+	})
+
+	t.Run("non-SQLite non-empty foreign file fails without overwriting", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "foreign-text.db")
+		payload := []byte("NOT-A-SQLITE-FILE: user important notes that must never be clobbered\n")
+		if err := os.WriteFile(p, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		beforeHash, beforeSize := fileSHA256AndSize(t, p)
+
+		st, err := Open(ctx, p)
+		if err == nil {
+			_ = st.Close()
+			t.Fatal("打开非 SQLite 异构文件必须返回错误")
+		}
+		afterHash, afterSize := fileSHA256AndSize(t, p)
+		if afterHash != beforeHash || afterSize != beforeSize {
+			t.Fatalf("非 SQLite 文件遭到修改：before=(%d,%x) after=(%d,%x)", beforeSize, beforeHash[:6], afterSize, afterHash[:6])
+		}
+	})
+
+	t.Run("heterogeneous SQLite without sessions table preserves foreign table", func(t *testing.T) {
+		// 记录并验证现行边界：当文件是合法 SQLite（user_version=0）且仅有外部表时，
+		// Open 不会清空外部表，但会在同库中叠加创建 Plume 表并推进 user_version=5。
+		// 这证实：若将来考虑“拒开旧库”，不能以缺少 sessions 表推定文件可覆盖或删除。
+		p := filepath.Join(t.TempDir(), "foreign-sqlite.db")
+		execSQLStatements(t, ctx, p, []string{
+			`CREATE TABLE foreign_notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)`,
+			`INSERT INTO foreign_notes (id, body) VALUES (1, 'external-data-keep')`,
+			"PRAGMA user_version = 0",
+		})
+		st, err := Open(ctx, p)
+		if err != nil {
+			t.Fatalf("异构 SQLite 打开行为变化：%v", err)
+		}
+		defer func() { _ = st.Close() }()
+		rows, err := st.db.Query(ctx, "SELECT body FROM foreign_notes WHERE id = 1")
+		if err != nil || len(rows.Values) != 1 || rows.Values[0][0] != "external-data-keep" {
+			t.Fatalf("异构 SQLite 中的原有业务表数据不得被覆盖丢失：rows=%+v err=%v", rows, err)
+		}
+	})
+}
+
+func TestT5FutureVersionAndUncheckpointedWALProbeBoundary(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("future schema version returns ErrSchemaTooNew with byte-identical main file", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "future-v9.db")
+		execSQLStatements(t, ctx, p, []string{
+			"PRAGMA journal_mode = DELETE",
+			`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL)`,
+			`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-fut', 1000, '{"id":"s-fut"}')`,
+			fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion+4),
+		})
+		beforeHash, beforeSize := fileSHA256AndSize(t, p)
+
+		st, err := Open(ctx, p)
+		if !errors.Is(err, ErrSchemaTooNew) {
+			if st != nil {
+				_ = st.Close()
+			}
+			t.Fatalf("未来版本必须返回 ErrSchemaTooNew，got=%v", err)
+		}
+		afterHash, afterSize := fileSHA256AndSize(t, p)
+		if afterHash != beforeHash || afterSize != beforeSize {
+			t.Fatalf("未来版本拒开后主库文件发生字节变化：before=(%d,%x) after=(%d,%x)", beforeSize, beforeHash[:6], afterSize, afterHash[:6])
+		}
+	})
+
+	t.Run("uncheckpointed WAL v3 probe side-effect and upgrade recovery fidelity", func(t *testing.T) {
+		dir := t.TempDir()
+		livePath := filepath.Join(dir, "live-v3.db")
+		liveDB, err := sqlite.Open(ctx, livePath, sqlite.OpenOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 构造 v3 库并在关闭自动 checkpoint 的 WAL 连接中提交新记录，使记录停留在 -wal 中尚未刷回主库。
+		for _, stmt := range []string{
+			"PRAGMA foreign_keys = ON",
+			"PRAGMA journal_mode = WAL",
+			"PRAGMA wal_autocheckpoint = 0",
+			`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL, context TEXT)`,
+			`CREATE TABLE records (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE (session_id, seq))`,
+			`CREATE TABLE queue (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+			`CREATE TABLE media_refs (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, media_path TEXT NOT NULL, PRIMARY KEY (session_id, media_path))`,
+			`CREATE TABLE drafts (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+			`CREATE TABLE draft_chunks (session_id TEXT NOT NULL REFERENCES drafts(session_id) ON DELETE CASCADE, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session_id, n))`,
+			"PRAGMA user_version = 3",
+		} {
+			if _, err := liveDB.Query(ctx, stmt); err != nil {
+				_ = liveDB.Close()
+				t.Fatalf("构造 v3 基线失败 (%s)：%v", stmt, err)
+			}
+		}
+		if _, err := liveDB.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			_ = liveDB.Close()
+			t.Fatal(err)
+		}
+		bigText := strings.Repeat("WAL已提交未落主库记录-", 80)
+		msgJSON, _ := json.Marshal(llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "text", Text: bigText}},
+		})
+		if _, err := liveDB.Transaction(ctx, []sqlite.Statement{
+			{SQL: `INSERT INTO sessions (id, updated_at, summary) VALUES ('wal-root', 2000, '{"id":"wal-root","title":"WAL主会话","createdAt":2000,"updatedAt":2000}')`},
+			{SQL: `INSERT INTO sessions (id, updated_at, summary) VALUES ('wal-child', 2100, '{"id":"wal-child","title":"WAL真子","parentId":"wal-root","owner":"plume.subagents","createdAt":2100,"updatedAt":2100}')`},
+			{SQL: `INSERT INTO records (session_id, seq, body) VALUES ('wal-root', 0, ?)`, Args: []any{string(msgJSON)}},
+		}); err != nil {
+			_ = liveDB.Close()
+			t.Fatalf("写入 WAL 事务失败：%v", err)
+		}
+
+		walInfo, err := os.Stat(livePath + "-wal")
+		if err != nil || walInfo.Size() == 0 {
+			_ = liveDB.Close()
+			t.Fatalf("预期存在非空 -wal 文件，got info=%v err=%v", walInfo, err)
+		}
+
+		cloneSnapshot := func(name string) string {
+			dst := filepath.Join(dir, name)
+			for _, suf := range []string{"", "-wal", "-shm"} {
+				raw, rerr := os.ReadFile(livePath + suf)
+				if rerr != nil {
+					if suf == "" {
+						t.Fatalf("读取主库失败：%v", rerr)
+					}
+					continue
+				}
+				if werr := os.WriteFile(dst+suf, raw, 0o600); werr != nil {
+					t.Fatalf("写入副本 %s%s 失败：%v", dst, suf, werr)
+				}
+			}
+			return dst
+		}
+		probeCopy := cloneSnapshot("probe-v3.db")
+		upgradeCopy := cloneSnapshot("upgrade-v3.db")
+		_ = liveDB.Close()
+
+		// 分支 A：复现仅以默认 OpenOptions{} 探测 PRAGMA user_version 并关闭后的磁盘状态变化与数据完整性。
+		beforeHash, beforeSize := fileSHA256AndSize(t, probeCopy)
+		_, walBeforeErr := os.Stat(probeCopy + "-wal")
+		probeDB, err := sqlite.Open(ctx, probeCopy, sqlite.OpenOptions{})
+		if err != nil {
+			t.Fatalf("探测打开失败：%v", err)
+		}
+		verRows, err := probeDB.Query(ctx, "PRAGMA user_version")
+		if err != nil || len(verRows.Values) == 0 || asInt(verRows.Values[0][0]) != 3 {
+			_ = probeDB.Close()
+			t.Fatalf("探测应读到 user_version=3，got=%+v err=%v", verRows, err)
+		}
+		if err := probeDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		afterHash, afterSize := fileSHA256AndSize(t, probeCopy)
+		_, walAfterErr := os.Stat(probeCopy + "-wal")
+		_, shmAfterErr := os.Stat(probeCopy + "-shm")
+		t.Logf("WAL probe observation: size %d -> %d, hashChanged=%v, walBeforeExists=%v, walAfterExists=%v, shmAfterExists=%v",
+			beforeSize, afterSize, afterHash != beforeHash, walBeforeErr == nil, walAfterErr == nil, shmAfterErr == nil)
+
+		verifyProbe, err := sqlite.Open(ctx, probeCopy, sqlite.OpenOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recRows, err := verifyProbe.Query(ctx, "SELECT body FROM records WHERE session_id = 'wal-root' AND seq = 0")
+		_ = verifyProbe.Close()
+		if err != nil || len(recRows.Values) != 1 || !strings.Contains(fmt.Sprint(recRows.Values[0][0]), bigText) {
+			t.Fatalf("探测关闭后 WAL 已提交记录应无损可读：rows=%+v err=%v", recRows, err)
+		}
+
+		// 分支 B：正式 Open() 升级未 checkpoint WAL 的 v3 副本 -> .v3.bak 热备与升级后 v5 库均完整保留 WAL 记录与父索引。
+		upgraded, err := Open(ctx, upgradeCopy)
+		if err != nil {
+			t.Fatalf("正式升级带未 checkpoint WAL 的 v3 库失败：%v", err)
+		}
+		defer func() { _ = upgraded.Close() }()
+		assertSchemaEqualsCurrent(t, "wal-v3-upgraded", inspectSchemaSnapshot(t, ctx, upgraded))
+		recs, err := upgraded.Records(ctx, "wal-root")
+		if err != nil || len(recs) != 1 || recs[0].Message.Text() != bigText {
+			t.Fatalf("升级后主库丢失 WAL 已提交消息：%+v err=%v", recs, err)
+		}
+		kids, err := upgraded.ListChildren(ctx, "wal-root")
+		if err != nil || len(kids) != 1 || kids[0].ID != "wal-child" {
+			t.Fatalf("升级后未按 WAL 中的真子会话回填 parent_id：%+v err=%v", kids, err)
+		}
+		bakPath := upgradeCopy + ".v3.bak"
+		bakDB, err := sqlite.Open(ctx, bakPath, sqlite.OpenOptions{})
+		if err != nil {
+			t.Fatalf("打开 .v3.bak 热备失败：%v", err)
+		}
+		bakRows, err := bakDB.Query(ctx, "SELECT body FROM records WHERE session_id = 'wal-root' AND seq = 0")
+		_ = bakDB.Close()
+		if err != nil || len(bakRows.Values) != 1 || !strings.Contains(fmt.Sprint(bakRows.Values[0][0]), bigText) {
+			t.Fatalf(".v3.bak 热备必须包含 WAL 中已提交记录：rows=%+v err=%v", bakRows, err)
+		}
+	})
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -13,33 +14,30 @@ import (
 
 // TextFieldSpec 描述标准单行文本输入框的外观、状态与交互回调。
 type TextFieldSpec struct {
-	BoxKey          string
-	InputKey        string
-	ClearKey        string
-	Value           *ui.Signal[string]
-	Label           string
-	LabelFunc       func() string // 可选响应式无障碍标签（非空时优先于 Label）
-	Placeholder     string
-	PlaceholderFunc func() string // 可选响应式占位文案（非空时优先于 Placeholder）
-	ClearLabel      string
-	ClearLabelFunc  func() string // 可选响应式清除按钮标签（非空时优先于 ClearLabel）
-	PrefixIcon      *ui.SVG
-	Height          float32 // 0 时默认 HeightDefault(30)；常用 28 / 30 / 32 / 34
-	FontSize        float32
-	PadX            float32
-	Radius          float32
-	BorderWidth     float32 // 0 时默认 1px
-	CardBg          bool    // true 时使用 Card 底色（工具栏/搜索）；false 使用 Input 底色（表单/弹窗）
-	FocusAccent     bool    // true 时聚焦态使用主题强调色边框（如胶囊 Omnibox 搜索框）
-	Invalid         bool
-	Clearable       bool
-	AutoFocus       bool
-	Disabled        bool
-	Ref             *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
-	OnChange        func(string)
-	OnSubmit        func()
-	OnTextKey       func(ui.TextKey) bool
-	OnClear         func()
+	BoxKey      string
+	InputKey    string
+	ClearKey    string
+	Value       *ui.Signal[string]
+	Label       func() string // 可选无障碍标签读取器（nil 时回退 Placeholder）
+	Placeholder func() string // 可选占位文案读取器（nil 视为空串）
+	ClearLabel  func() string // 可选清除按钮标签读取器（nil 或空串默认 "Clear"）
+	PrefixIcon  *ui.SVG
+	Height      float32 // 0 时默认 HeightDefault(30)；常用 28 / 30 / 32 / 34
+	FontSize    float32
+	PadX        float32
+	Radius      float32
+	BorderWidth float32 // 0 时默认 1px
+	CardBg      bool    // true 时使用 Card 底色（工具栏/搜索）；false 使用 Input 底色（表单/弹窗）
+	FocusAccent bool    // true 时聚焦态使用主题强调色边框（如胶囊 Omnibox 搜索框）
+	Invalid     bool
+	Clearable   bool
+	AutoFocus   bool
+	Disabled    bool
+	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	OnChange    func(string)
+	OnSubmit    func()
+	OnTextKey   func(ui.TextKey) bool
+	OnClear     func()
 }
 
 // TextField 渲染统一视觉与交互契约的单行输入框，返回外框容器与内部输入元素。
@@ -65,13 +63,27 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 	if clearKey == "" {
 		clearKey = spec.InputKey + "-clear"
 	}
-	clearLabel := spec.ClearLabel
-	if clearLabel == "" {
-		clearLabel = "Clear"
+	clearLabelFn := func() string {
+		if spec.ClearLabel != nil {
+			if v := spec.ClearLabel(); v != "" {
+				return v
+			}
+		}
+		return "Clear"
 	}
-	label := spec.Label
-	if label == "" {
-		label = spec.Placeholder
+	var labelFn func() string
+	if spec.Label != nil || spec.Placeholder != nil {
+		labelFn = func() string {
+			if spec.Label != nil {
+				if v := spec.Label(); v != "" {
+					return v
+				}
+			}
+			if spec.Placeholder != nil {
+				return spec.Placeholder()
+			}
+			return ""
+		}
 	}
 	val := spec.Value
 	if val == nil {
@@ -83,48 +95,18 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 		bw = 1
 	}
 
-	boxAttrs := []s.Attr{
-		s.Width(s.Fill),
-		s.Height(h),
-		s.Padding(0, padX),
-		s.Gap(theme.Space6),
-		s.BorderWidth(bw),
-		s.Align(s.Center),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			rad := spec.Radius
-			if rad <= 0 {
-				rad = cur.RBtn
-			}
-			bg, border := cur.Input, cur.Line
-			if spec.CardBg {
-				bg, border = cur.Card, cur.LineSoft
-			}
-			if spec.Invalid {
-				border = cur.Danger
-			}
-			base := []s.Attr{
-				s.Radius(rad), s.Background(bg), s.BorderColor(border),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
-			}
-			if !spec.Disabled && !spec.Invalid {
-				focusBorder := cur.InkFaint.Alpha(0.55)
-				base = append(base, s.Hover(s.BorderColor(focusBorder)))
-				if spec.FocusAccent {
-					focusAttrs := []s.Attr{s.BorderColor(cur.Accent.Alpha(0.75))}
-					if spec.BorderWidth <= 0 {
-						focusAttrs = append(focusAttrs, s.BorderWidth(1.5))
-					}
-					base = append(base, s.FocusWithin(focusAttrs...))
-				} else {
-					base = append(base, s.FocusWithin(s.BorderColor(focusBorder)))
-				}
-			}
-			return s.Of(base...)
-		}),
-	}
-	if spec.Disabled {
-		boxAttrs = append(boxAttrs, s.Opacity(0.50))
-	}
+	boxAttrs := buildInputFrameAttrs(r, inputFrameSpec{
+		height:      h,
+		padX:        padX,
+		radius:      spec.Radius,
+		borderWidth: bw,
+		cardBg:      spec.CardBg,
+		focusAccent: spec.FocusAccent,
+		explicitBW:  spec.BorderWidth > 0,
+		invalid:     spec.Invalid,
+		disabled:    spec.Disabled,
+		fillWidth:   true,
+	})
 
 	box = ui.Row().Key(boxKey).Style(boxAttrs...)
 	box.Children(func() {
@@ -132,10 +114,10 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 			ui.Icon(spec.PrefixIcon).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		}
 		ti := ui.TextInputBase(val)
-		if spec.PlaceholderFunc != nil {
-			ti.Placeholder(spec.PlaceholderFunc)
-		} else {
+		if spec.Placeholder != nil {
 			ti.Placeholder(spec.Placeholder)
+		} else {
+			ti.Placeholder("")
 		}
 		if spec.OnTextKey != nil {
 			ti.OnTextKey(spec.OnTextKey)
@@ -147,12 +129,10 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 			ti.OnChange(func() { spec.OnChange(val.Peek()) })
 		}
 		input = ti.Key(spec.InputKey)
-		if spec.LabelFunc != nil {
-			input.Label(spec.LabelFunc)
-		} else if spec.Label == "" && spec.PlaceholderFunc != nil {
-			input.Label(spec.PlaceholderFunc)
+		if labelFn != nil {
+			input.Label(labelFn)
 		} else {
-			input.Label(label)
+			input.Label("")
 		}
 		input.
 			Style(
@@ -170,29 +150,101 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 			input.AutoFocus()
 		}
 		if spec.Clearable && !spec.Disabled {
-			ui.Show(func() bool { return val.Get() != "" }, func() {
-				action.IconButton(action.IconSpec{
-					Key:       clearKey,
-					Icon:      icons.Close,
-					Label:     clearLabel,
-					LabelFunc: spec.ClearLabelFunc,
-					Size:      18,
-					IconSize:  11,
-					OnClick: func() {
-						val.Set("")
-						if spec.OnChange != nil {
-							spec.OnChange("")
-						}
-						if spec.OnClear != nil {
-							spec.OnClear()
-						}
-						if input.Valid() {
-							input.Focus()
-						}
-					},
-				})
-			})
+			renderInputClearButton(clearKey, clearLabelFn, val, input, spec.OnChange, spec.OnClear)
 		}
 	})
 	return box, input
+}
+
+type inputFrameSpec struct {
+	height      float32
+	padX        float32
+	radius      float32
+	borderWidth float32
+	cardBg      bool
+	focusAccent bool
+	explicitBW  bool
+	invalid     bool
+	disabled    bool
+	fillWidth   bool
+}
+
+// buildInputFrameAttrs 统一收口 TextField 与 SearchBox 的容器圆角、描边、悬停与聚焦样式（复用 primitive.ResolveRadius）。
+func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Attr {
+	attrs := make([]s.Attr, 0, 10)
+	if fs.fillWidth {
+		attrs = append(attrs, s.Width(s.Fill))
+	} else {
+		attrs = append(attrs, s.Grow(1), s.MinWidth(0))
+	}
+	bw := fs.borderWidth
+	if bw <= 0 {
+		bw = 1
+	}
+	attrs = append(attrs,
+		s.Height(fs.height),
+		s.Padding(0, fs.padX),
+		s.Gap(theme.Space6),
+		s.BorderWidth(bw),
+		s.Align(s.Center),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			rad := fs.radius
+			if rad <= 0 {
+				rad = primitive.ResolveRadius(cur, primitive.RadiusBtn)
+			}
+			bg, border := cur.Input, cur.Line
+			if fs.cardBg {
+				bg, border = cur.Card, cur.LineSoft
+			}
+			if fs.invalid {
+				border = cur.Danger
+			}
+			base := []s.Attr{
+				s.Radius(rad), s.Background(bg), s.BorderColor(border),
+				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+			}
+			if !fs.disabled && !fs.invalid {
+				focusBorder := cur.InkFaint.Alpha(0.55)
+				base = append(base, s.Hover(s.BorderColor(focusBorder)))
+				if fs.focusAccent {
+					focusAttrs := []s.Attr{s.BorderColor(cur.Accent.Alpha(0.75))}
+					if !fs.explicitBW {
+						focusAttrs = append(focusAttrs, s.BorderWidth(1.5))
+					}
+					base = append(base, s.FocusWithin(focusAttrs...))
+				} else {
+					base = append(base, s.FocusWithin(s.BorderColor(focusBorder)))
+				}
+			}
+			return s.Of(base...)
+		}),
+	)
+	if fs.disabled {
+		attrs = append(attrs, s.Opacity(0.50))
+	}
+	return attrs
+}
+
+func renderInputClearButton(key string, labelFn func() string, val *ui.Signal[string], input ui.Element, onChange func(string), onClear func()) {
+	ui.Show(func() bool { return val.Get() != "" }, func() {
+		action.IconButton(action.IconSpec{
+			Key:      key,
+			Icon:     icons.Close,
+			Label:    labelFn,
+			Size:     18,
+			IconSize: 11,
+			OnClick: func() {
+				val.Set("")
+				if onChange != nil {
+					onChange("")
+				}
+				if onClear != nil {
+					onClear()
+				}
+				if input.Valid() {
+					input.Focus()
+				}
+			},
+		})
+	})
 }

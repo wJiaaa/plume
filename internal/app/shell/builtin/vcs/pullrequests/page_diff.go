@@ -93,8 +93,20 @@ func (p *Plugin) buildPRDiffSection(
 					}
 				})
 				opts := []form.SegmentedOption{
-					{LabelFunc: locales.GitDiffUnified, TooltipFunc: locales.GitDiffUnified, Icon: icons.Rows3, IconSize: 12, IconOnly: true},
-					{LabelFunc: locales.GitDiffSplit, TooltipFunc: locales.GitDiffSplit, Icon: icons.Columns, IconSize: 12, IconOnly: true},
+					{
+						Label:    locales.GitDiffUnified,
+						Tooltip:  locales.GitDiffUnified,
+						Icon:     icons.Rows3,
+						IconSize: 12,
+						IconOnly: true,
+					},
+					{
+						Label:    locales.GitDiffSplit,
+						Tooltip:  locales.GitDiffSplit,
+						Icon:     icons.Columns,
+						IconSize: 12,
+						IconOnly: true,
+					},
 				}
 				form.SegmentedOptions("pr-diff-layout-"+prKey, splitSig, opts, true, func(next int) {
 					p.diffSplit = next == 1
@@ -102,14 +114,14 @@ func (p *Plugin) buildPRDiffSection(
 				})
 			}
 			action.IconButton(action.IconSpec{
-				Key:         "pr-diff-wrap-" + prKey,
-				Icon:        icons.WrapText,
-				LabelFunc:   prLocFn(c, locales.Messages.PreviewWrapTooltip),
-				TooltipFunc: prLocFn(c, locales.Messages.PreviewWrapTooltip),
-				Size:        22,
-				IconSize:    12.5,
-				ActiveFunc:  p.pageBool(func() bool { return p.diffWrap }),
-				ShrinkZero:  true,
+				Key:        "pr-diff-wrap-" + prKey,
+				Icon:       icons.WrapText,
+				Label:      prLocFn(c, locales.Messages.PreviewWrapTooltip),
+				Tooltip:    prLocFn(c, locales.Messages.PreviewWrapTooltip),
+				Size:       22,
+				IconSize:   12.5,
+				Active:     p.pageBool(func() bool { return p.diffWrap }),
+				ShrinkZero: true,
 				OnClick: func() {
 					p.diffWrap = !p.diffWrap
 					p.bumpPage()
@@ -117,7 +129,7 @@ func (p *Plugin) buildPRDiffSection(
 			})
 			action.Button(action.ButtonSpec{
 				Key: "pr-diff-toggle-all-" + prKey,
-				LabelFunc: func() string {
+				Label: func() string {
 					if anyExpandedFn() {
 						return locales.GitDiffCollapseAll()
 					}
@@ -146,10 +158,10 @@ func (p *Plugin) buildPRDiffSection(
 		if diff.TruncatedFiles {
 			ui.Box().Style(s.NoShrink(true), s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space8, theme.Space16)).Children(func() {
 				feedback.Banner(feedback.BannerSpec{
-					Key:       "pr-diff-trunc-files-" + prKey,
-					Tone:      feedback.BannerWarning,
-					Icon:      icons.TriangleAlert,
-					TitleFunc: func() string { return locales.PrDiffTruncatedFiles(len(diff.Files), diff.TotalFiles) },
+					Key:   "pr-diff-trunc-files-" + prKey,
+					Tone:  feedback.BannerWarning,
+					Icon:  icons.TriangleAlert,
+					Title: func() string { return locales.PrDiffTruncatedFiles(len(diff.Files), diff.TotalFiles) },
 				})
 			})
 		}
@@ -285,10 +297,10 @@ func (p *Plugin) buildPRDiffFileBody(
 				kit.SyncDiffClones(ds)
 			})
 			if mountedDS.FitContent {
-				editor.DiffView(mountedDS).Key("pr-dv-" + fk).Style(s.Width(s.Fill))
+				kit.DiffView(mountedDS).Key("pr-dv-" + fk).Style(s.Width(s.Fill))
 			} else {
 				ui.Box().Key("pr-dv-box-"+fk).Style(s.Width(s.Fill), s.Height(360), s.Overflow(s.Clip)).Children(func() {
-					editor.DiffView(mountedDS).Key("pr-dv-"+fk).Style(s.Width(s.Fill), s.Height(s.Fill))
+					kit.DiffView(mountedDS).Key("pr-dv-"+fk).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			}
 		default:

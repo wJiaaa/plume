@@ -105,7 +105,12 @@ func (p *Plugin) buildStreamingDraftCard(cardKey string, req stateplugins.ToolCa
 				}
 				return locales.PreviewWebPanelTitle()
 			}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
-			display.Badge(display.BadgeSpec{Key: cardKey + "-draft-badge", TextFunc: locales.PreviewWebDraftBadge, Tone: display.BadgeInfo, Dot: true})
+			display.Badge(display.BadgeSpec{
+				Key:  cardKey + "-draft-badge",
+				Text: locales.PreviewWebDraftBadge,
+				Tone: display.BadgeInfo,
+				Dot:  true,
+			})
 		})
 		if safeText != "" {
 			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
@@ -131,7 +136,7 @@ func (p *Plugin) buildCheckDiagnosticCard(cardKey string, details domain.CardDet
 				title = details.SnapshotID
 			}
 			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
-			display.Badge(display.BadgeSpec{Key: cardKey + "-chk-badge", TextFunc: badgeTextFn, Tone: tone, Dot: true})
+			display.Badge(display.BadgeSpec{Key: cardKey + "-chk-badge", Text: badgeTextFn, Tone: tone, Dot: true})
 		})
 		for i, errMsg := range append(append([]string(nil), details.Exceptions...), details.ConsoleErrors...) {
 			if i >= 4 {
@@ -247,8 +252,11 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 			)
 			ui.Show(func() bool { return stateMemo.Get().hasTweaks }, func() {
 				action.Button(action.ButtonSpec{
-					Key: cardKey + "-tweak-btn", LabelFunc: locFn(c, locales.Messages.PreviewWebTweakToggle),
-					Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
+					Key:   cardKey + "-tweak-btn",
+					Label: locFn(c, locales.Messages.PreviewWebTweakToggle),
+					Icon:  icons.Sliders,
+					Tone:  action.ToneGhost,
+					Size:  action.SizeXS,
 					OnClick: func() {
 						st := stateMemo.Peek()
 						p.hostMgr.setTweakOpen(st.snap.ID, !st.tweakOpen)
@@ -257,16 +265,24 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 				})
 			})
 			action.IconButton(action.IconSpec{
-				Key: cardKey + "-copy-png", Icon: icons.Copy,
-				LabelFunc: locFn(c, locales.Messages.PreviewWebCopyFullPage), TooltipFunc: locFn(c, locales.Messages.PreviewWebCopyFullPage),
-				Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
-				OnClick: func() { p.copyFullPageAsync(stateMemo.Peek().snap.ID, locNow(c)) },
+				Key:        cardKey + "-copy-png",
+				Icon:       icons.Copy,
+				Label:      locFn(c, locales.Messages.PreviewWebCopyFullPage),
+				Tooltip:    locFn(c, locales.Messages.PreviewWebCopyFullPage),
+				Size:       theme.HeightSM,
+				IconSize:   13,
+				ShrinkZero: true,
+				OnClick:    func() { p.copyFullPageAsync(stateMemo.Peek().snap.ID, locNow(c)) },
 			})
 			action.IconButton(action.IconSpec{
-				Key: cardKey + "-move-panel", Icon: icons.SquareArrowOutUpRight,
-				LabelFunc: locFn(c, locales.Messages.PreviewWebMoveToPanel), TooltipFunc: locFn(c, locales.Messages.PreviewWebMoveToPanel),
-				Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
-				OnClick: func() { p.openInRightPanel(stateMemo.Peek().snap) },
+				Key:        cardKey + "-move-panel",
+				Icon:       icons.SquareArrowOutUpRight,
+				Label:      locFn(c, locales.Messages.PreviewWebMoveToPanel),
+				Tooltip:    locFn(c, locales.Messages.PreviewWebMoveToPanel),
+				Size:       theme.HeightSM,
+				IconSize:   13,
+				ShrinkZero: true,
+				OnClick:    func() { p.openInRightPanel(stateMemo.Peek().snap) },
 			})
 		})
 
@@ -303,7 +319,10 @@ func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], c *ui.Context, cardK
 			ui.Icon(icons.Columns).Style(s.Width(16), s.Height(16), s.TextColor(accent), s.NoShrink(true))
 			ui.Text(locFn(c, locales.Messages.PreviewWebMovedToPanelNotice)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
-				Key: cardKey + "-return", LabelFunc: locFn(c, locales.Messages.PreviewWebReturnToChat), Tone: action.ToneOutline, Size: action.SizeXS,
+				Key:   cardKey + "-return",
+				Label: locFn(c, locales.Messages.PreviewWebReturnToChat),
+				Tone:  action.ToneOutline,
+				Size:  action.SizeXS,
 				OnClick: func() {
 					p.hostMgr.ReturnFromPanel(sk.snapID)
 					p.bumpUI()

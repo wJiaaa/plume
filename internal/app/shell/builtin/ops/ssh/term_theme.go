@@ -175,9 +175,13 @@ func (p *Plugin) buildSidebarSearchBox(m locales.Messages, kp string) {
 		ui.Show(func() bool { return p.ui.hostSearch.Get() != "" }, func() {
 			clrLbl := func() string { return liveMessages(c, m).CommonCancel() }
 			action.IconButton(action.IconSpec{
-				Key: kp + "ssh-host-search-clr", Icon: icons.Close,
-				LabelFunc: clrLbl, TooltipFunc: clrLbl, Size: 22, IconSize: 13,
-				OnClick: func() { p.setHostSearch("") },
+				Key:      kp + "ssh-host-search-clr",
+				Icon:     icons.Close,
+				Label:    clrLbl,
+				Tooltip:  clrLbl,
+				Size:     22,
+				IconSize: 13,
+				OnClick:  func() { p.setHostSearch("") },
 			})
 		})
 	})
@@ -196,8 +200,8 @@ func (p *Plugin) buildSidebarOpsBar(m locales.Messages, kp string) {
 		action.IconButton(action.IconSpec{
 			Key:              kp + "ssh-export-tpl-btn",
 			Icon:             icons.Download,
-			LabelFunc:        expLbl,
-			TooltipFunc:      expLbl,
+			Label:            expLbl,
+			Tooltip:          expLbl,
 			TooltipPlacement: theme.TooltipBottom,
 			Size:             28,
 			IconSize:         14,

@@ -27,7 +27,7 @@ func TestToastCardRendersCountAndActions(t *testing.T) {
 					Tone:       BannerDanger,
 					Icon:       icons.CircleAlert,
 					CloseIcon:  icons.Close,
-					CloseLabel: "关闭提示",
+					CloseLabel: func() string { return "关闭提示" },
 					Title:      "请求失败",
 					Detail:     "连接网关超时",
 					Count:      3,
@@ -79,4 +79,37 @@ func TestToastCardRendersCountAndActions(t *testing.T) {
 		}
 		assertCleanReactive(t, tester)
 	}
+}
+
+func TestToastCardCloseLabelReactiveUpdate(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	closeLbl := ui.NewSignal("关闭提示")
+	dismissed := false
+	tester := ui.NewTester(func() {
+		theme.With(p, func() {
+			ToastCard(ToastCardSpec{
+				Key:        "toast-live-close",
+				Tone:       BannerInfo,
+				CloseIcon:  icons.Close,
+				CloseLabel: closeLbl.Get,
+				Title:      "Saved",
+				OnDismiss:  func() { dismissed = true },
+			})
+		})
+	}, 360, 100)
+	defer tester.Close()
+	tester.Frame()
+
+	if _, ok := tester.Find("关闭提示"); !ok {
+		t.Fatal("初始关闭按钮标签应为「关闭提示」")
+	}
+	closeLbl.Set("Dismiss")
+	tester.Frame()
+	if err := tester.Click("Dismiss"); err != nil {
+		t.Fatalf("热更新后应能按新标签点击关闭按钮：%v", err)
+	}
+	if !dismissed {
+		t.Fatal("点击更新后的关闭按钮应触发 OnDismiss")
+	}
+	assertCleanReactive(t, tester)
 }

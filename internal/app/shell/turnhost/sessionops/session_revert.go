@@ -158,7 +158,7 @@ func ConfirmRevertMessage(a *state.App) {
 func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.SessionDraft) {
 	if a.CurrentID == sid {
 		textUnchanged := (a.Composer.PendingDraftSet && a.Composer.PendingDraft == restored.Text) || (!a.Composer.PendingDraftSet && a.Composer.Input == restored.Text)
-		if textUnchanged && slices.Equal(a.Composer.Attachments, restored.Attachments) && draftQuotesEqual(a.Composer.Quotes, restored.Quotes) {
+		if textUnchanged && slices.Equal(a.Composer.Attachments, restored.Attachments) && state.DraftQuotesEqual(a.Composer.Quotes, restored.Quotes) {
 			saveSessionDraftStore(a, sid, prev)
 			a.Composer.Input = prev.Text
 			a.Composer.PendingDraft = prev.Text
@@ -173,22 +173,10 @@ func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.Sessio
 		return
 	}
 	cur := SnapshotSessionDraft(a, sid)
-	if cur.Text == restored.Text && slices.Equal(cur.Attachments, restored.Attachments) && draftQuotesEqual(cur.Quotes, restored.Quotes) {
+	if cur.Text == restored.Text && slices.Equal(cur.Attachments, restored.Attachments) && state.DraftQuotesEqual(cur.Quotes, restored.Quotes) {
 		saveSessionDraftStore(a, sid, prev)
 		deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
 	}
-}
-
-func draftQuotesEqual(a, b []state.DraftQuote) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Id != b[i].Id || a[i].Text != b[i].Text || a[i].From != b[i].From {
-			return false
-		}
-	}
-	return true
 }
 
 // TruncateAndRunTurn 原子截断目标会话记录并启动新回合；写库失败时完整回滚内存消息。

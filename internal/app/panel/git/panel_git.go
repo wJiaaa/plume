@@ -266,8 +266,12 @@ func (a *view) hasMainGitDialog() bool {
 // gitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
 func (a *view) gitSmallPillButton(key, label string, disabled bool, onClick func()) {
 	kit.ActionButton(kit.ActionButtonSpec{
-		Key: key, Label: label, Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
-		Disabled: disabled, OnClick: onClick,
+		Key:      key,
+		Label:    func() string { return label },
+		Tone:     kit.ActionToneCard,
+		Size:     kit.ActionSizeXS,
+		Disabled: func() bool { return disabled },
+		OnClick:  onClick,
 	})
 }
 

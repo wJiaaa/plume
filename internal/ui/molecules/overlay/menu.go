@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -25,11 +25,9 @@ type MenuItemSpec struct {
 	TitleSize             float32
 	TitleWeight           s.Weight
 	Monospace             bool
-	Selected              bool
-	SelectedFunc          func() bool // 可选响应式勾选态判定（非空时零重建切换勾选图标与字重）
+	Selected              func() bool // 可选勾选态判定（nil 表示未选中；非空时零重建切换勾选图标与字重）
 	ReserveCheckSlot      bool        // 为 true 时右侧恒定预留 16px 勾选槽，避免未选中项与选中项右侧元数据错位
-	Active                bool
-	ActiveFunc            func() bool // 可选响应式键盘激活判定（非空时零重建切换高亮）
+	Active                func() bool // 可选键盘激活判定（nil 表示未激活；非空时零重建切换高亮）
 	DisableHoverHighlight bool
 	AccentIconActive      bool
 	Danger                bool
@@ -46,61 +44,57 @@ type MenuItemSpec struct {
 }
 
 type menuItemColors struct {
-	baseBg, activeBg, hoverBg, pressBg   s.Color
-	textCol                              s.Color
-	baseIconCol, hoverIconCol, pressIcon s.Color
+	baseBg, activeBg, hoverBg, pressBg                  s.Color
+	textCol                                             s.Color
+	baseIconCol, activeIconCol, hoverIconCol, pressIcon s.Color
 }
 
 func resolveMenuItemColors(cur theme.Palette, spec MenuItemSpec) menuItemColors {
+	tone := primitive.ToneGhost
+	if spec.Danger {
+		tone = primitive.ToneDangerGhost
+	}
+	col := primitive.ResolveBoxColors(cur, tone, true, false, spec.Disabled)
 	mc := menuItemColors{
-		baseBg:       s.Transparent,
-		activeBg:     cur.CardHover,
-		textCol:      cur.Ink,
-		baseIconCol:  cur.Icon,
-		hoverIconCol: cur.Ink,
-		pressIcon:    cur.Ink,
+		baseBg:        s.Transparent,
+		activeBg:      col.Bg,
+		hoverBg:       col.HoverBg,
+		pressBg:       col.PressBg,
+		textCol:       col.Fg,
+		baseIconCol:   cur.Icon,
+		activeIconCol: cur.Ink,
+		hoverIconCol:  cur.Ink,
+		pressIcon:     cur.Ink,
 	}
 	switch {
 	case spec.Disabled:
-		mc.activeBg = s.Transparent
 		mc.textCol = cur.InkMuted
 		mc.baseIconCol = cur.InkFaint
+		mc.activeIconCol = cur.InkFaint
 		mc.hoverIconCol = cur.InkFaint
 		mc.pressIcon = cur.InkFaint
 	case spec.Danger:
-		mc.activeBg = cur.Danger.Alpha(0.12)
-		mc.textCol = cur.Danger
-		mc.baseIconCol = cur.Danger
-		mc.hoverIconCol = cur.Danger
-		mc.pressIcon = cur.Danger
-		if spec.Active {
-			mc.baseBg = cur.Danger.Alpha(0.12)
+		mc.baseIconCol = col.Fg
+		mc.activeIconCol = col.Fg
+		mc.hoverIconCol = col.Fg
+		mc.pressIcon = col.Fg
+		if spec.DisableHoverHighlight {
+			mc.hoverBg = s.Color{}
 		}
-		if !spec.DisableHoverHighlight {
-			mc.hoverBg = cur.Danger.Alpha(0.12)
-		}
-		mc.pressBg = cur.Danger.Alpha(0.16)
 	default:
-		if spec.Active {
-			mc.baseBg = cur.CardHover
-			if spec.AccentIconActive {
-				mc.baseIconCol = cur.Accent
-			} else {
-				mc.baseIconCol = cur.Ink
-			}
+		if spec.AccentIconActive {
+			mc.activeIconCol = cur.Accent
 		}
-		if !spec.DisableHoverHighlight {
-			mc.hoverBg = cur.CardHover
-			if spec.AccentIconActive {
-				mc.hoverIconCol = cur.Accent
-			}
-		} else {
+		if spec.DisableHoverHighlight {
+			mc.hoverBg = s.Color{}
 			mc.hoverIconCol = mc.baseIconCol
+		} else if spec.AccentIconActive {
+			mc.hoverIconCol = cur.Accent
 		}
-		mc.pressBg = cur.Elevated
 	}
 	if spec.IconColor.IsSet() && !spec.Disabled {
 		mc.baseIconCol = spec.IconColor
+		mc.activeIconCol = spec.IconColor
 		mc.hoverIconCol = spec.IconColor
 		mc.pressIcon = spec.IconColor
 	}
@@ -134,8 +128,8 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 			return s.Of(a...)
 		}),
 	}
-	if spec.ActiveFunc != nil {
-		readActive := spec.ActiveFunc
+	if spec.Active != nil {
+		readActive := spec.Active
 		attrs = append(attrs, s.Background(func() s.Color {
 			mc := resolveMenuItemColors(r.Get(), spec)
 			if readActive() {
@@ -164,6 +158,7 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 	}
 
 	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Role(ui.RoleMenuItem).Label(label).Disabled(spec.Disabled)
+	primitive.ApplyFocusRing(btn, primitive.FocusRingSpec{})
 	if !spec.Disabled {
 		btn.Group()
 		if spec.Tooltip != "" {
@@ -184,7 +179,7 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 		}
 	}
 	titleWeight := spec.TitleWeight
-	if titleWeight <= 0 && (twoLine || spec.Selected) {
+	if titleWeight <= 0 && twoLine {
 		titleWeight = theme.WeightMedium
 	}
 	iconSize := spec.IconSize
@@ -202,26 +197,12 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 
 	trailingIcon := spec.TrailingIcon
 	trailingSize := spec.TrailingSize
-	defaultTrailingAccent := trailingIcon == nil && spec.Selected
-	if defaultTrailingAccent {
-		trailingIcon = icons.Check
-		if trailingSize <= 0 {
-			if twoLine {
-				trailingSize = 14
-			} else {
-				trailingSize = 13.5
-			}
-		}
-	}
 	if trailingIcon != nil && trailingSize <= 0 {
 		trailingSize = 13
 	}
 	trailingCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
 		if spec.TrailingColor.IsSet() && spec.TrailingColor.A > 0 {
 			return spec.TrailingColor
-		}
-		if defaultTrailingAccent {
-			return cur.Accent
 		}
 		return cur.InkFaint
 	})
@@ -242,6 +223,9 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 						mc := resolveMenuItemColors(cur, spec)
 						a := []s.Attr{s.TextColor(mc.baseIconCol)}
+						if spec.Active != nil && mc.activeIconCol != mc.baseIconCol {
+							a = append(a, s.When(spec.Active, s.TextColor(mc.activeIconCol)))
+						}
 						if !spec.Disabled {
 							if mc.hoverIconCol != mc.baseIconCol {
 								a = append(a, s.GroupHover(s.TextColor(mc.hoverIconCol)))
@@ -274,9 +258,9 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 			}
 			if titleWeight > 0 {
 				titleAttrs = append(titleAttrs, s.FontWeight(titleWeight))
-			} else if spec.SelectedFunc != nil {
+			} else if spec.Selected != nil {
 				titleAttrs = append(titleAttrs, s.FontWeight(func() s.Weight {
-					if spec.SelectedFunc() {
+					if spec.Selected() {
 						return theme.WeightMedium
 					}
 					return theme.WeightRegular
@@ -319,7 +303,7 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 					ui.Text(spec.Badge).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 				})
 			}
-			if spec.TrailingIcon == nil && spec.SelectedFunc != nil {
+			if spec.TrailingIcon == nil && spec.Selected != nil {
 				checkSize := spec.TrailingSize
 				if checkSize <= 0 {
 					checkSize = 13.5
@@ -335,10 +319,10 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 				})
 				if spec.MultilineSubtitle {
 					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
-						renderMenuCheckSlot(spec.ReserveCheckSlot, false, spec.SelectedFunc, checkSize, checkCol)
+						renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, checkSize, checkCol)
 					})
 				} else {
-					renderMenuCheckSlot(spec.ReserveCheckSlot, false, spec.SelectedFunc, checkSize, checkCol)
+					renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, checkSize, checkCol)
 				}
 			} else if trailingIcon != nil {
 				if spec.ReserveCheckSlot && spec.TrailingIcon == nil {
@@ -373,8 +357,8 @@ func MenuSeparator() {
 	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(5, 8), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.60) })))
 }
 
-// MenuSection 渲染菜单分组小标题。
-func MenuSection(key, title string, topPad float32) {
+// MenuSection 渲染菜单分组小标题，title 支持静态字符串与响应式读取器。
+func MenuSection[L ui.StringValue](key string, title L, topPad float32) {
 	r := theme.Reader()
 	if topPad <= 0 {
 		topPad = theme.Space4
@@ -393,8 +377,8 @@ func MenuSection(key, title string, topPad float32) {
 	})
 }
 
-// MenuEmpty 渲染浮层列表无数据或无匹配项时的居中提示。
-func MenuEmpty(text string) {
+// MenuEmpty 渲染浮层列表无数据或无匹配项时的居中提示，text 支持静态字符串与响应式读取器。
+func MenuEmpty[L ui.StringValue](text L) {
 	r := theme.Reader()
 	ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		ui.Text(text).Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))

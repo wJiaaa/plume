@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -43,7 +44,8 @@ type blockRow struct {
 	code                                        *codeState
 	tab                                         *tableState
 	imgs                                        *ui.Signal[[]imageRef]
-	seen                                        [4]int
+	tableLinkVer                                uint64
+	hookSeen                                    [5]uint64
 }
 
 func newRow(k blockKey) *blockRow {
@@ -189,33 +191,49 @@ func (st *viewState) rowOf(r *blockRow, j, listDepth int) *blockRow {
 	return row
 }
 
+func fnv64aString(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
+}
+
+func (st *viewState) hookSignature(r *blockRow, j int, b *parser.Block) [5]uint64 {
+	head := (uint64(b.End) << 32) | uint64(b.Revision())
+	nextSlot := uint64(b.Next) << 32
+	switch b.Kind {
+	case parser.Table:
+		if st.fade != nil || st.reveal.Active() {
+			return [5]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), uint64(st.pass), 1, st.imgTick.Peek()}
+		}
+		var rev, iconRev uint64
+		var scope string
+		ui.Untrack(func() struct{} {
+			rev, scope, _ = st.o.readResolveMeta()
+			iconRev = st.o.readLinkIconRev()
+			return struct{}{}
+		})
+		return [5]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), rev, iconRev ^ fnv64aString(scope), st.imgTick.Peek()}
+	case parser.HTMLBlock:
+		raw := ""
+		if r.text != nil {
+			raw = r.text.Peek()
+		}
+		var imgRev uint64
+		if strings.Contains(raw, "<img") || strings.Contains(raw, "![") {
+			imgRev = st.imgTick.Peek()
+		}
+		return [5]uint64{head, nextSlot, fnv64aString(raw), imgRev, 0}
+	default:
+		var imgRev uint64
+		if r.para.QueriedImage || r.key.images {
+			imgRev = st.imgTick.Peek()
+		}
+		return [5]uint64{head, nextSlot, fnv64aString(st.doc.Lines(j)), imgRev, 0}
+	}
+}
+
 func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	d, th, b := st.doc, &st.th, st.doc.Block(j)
-	if st.matchesBlockHook(b.Kind) {
-		extra := int(st.imgTick.Peek())
-		if b.Kind == parser.Table {
-			if st.fade != nil || st.reveal.Active() {
-				extra = st.pass
-			} else {
-				ui.Untrack(func() struct{} {
-					rev, _, _ := st.o.readResolveMeta()
-					var iconRev uint64
-					if st.o.LinkIconRevision != nil {
-						iconRev = st.o.LinkIconRevision()
-					}
-					extra = int(st.imgTick.Peek() ^ (iconRev << 16) ^ (rev << 8))
-					return struct{}{}
-				})
-			}
-		}
-		now := [4]int{b.End, int(b.Revision()), b.Next, extra}
-		if r.ver == nil {
-			r.ver, r.seen = ui.NewSignal(0), now
-		} else if now != r.seen {
-			r.seen = now
-			r.ver.Update(func(n int) int { return n + 1 })
-		}
-	}
 	switch b.Kind {
 	case parser.Paragraph, parser.Heading, parser.List, parser.CodeBlock:
 	default:
@@ -229,9 +247,9 @@ func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	case parser.Paragraph:
 		if r.key.images {
 			st.syncImages(r, j)
-			return
+		} else {
+			st.syncPara(r, j, base)
 		}
-		st.syncPara(r, j, base)
 	case parser.Heading:
 		h := th.Headings[b.Level-1]
 		s := base
@@ -265,13 +283,22 @@ func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	case parser.FootnoteDefinition:
 		st.syncKids(r, j, false, 0, base)
 	}
+	if st.matchesBlockHook(b.Kind) {
+		now := st.hookSignature(r, j, b)
+		if r.ver == nil {
+			r.ver, r.hookSeen = ui.NewSignal(0), now
+		} else if now != r.hookSeen {
+			r.hookSeen = now
+			r.ver.Update(func(n int) int { return n + 1 })
+		}
+	}
 }
 
-func (st *viewState) blocks(c *ui.Context, r *blockRow) {
-	ui.For(r.kids, rowKey, func(row *blockRow) { st.block(c, row) })
+func (st *viewState) blocks(r *blockRow) {
+	ui.For(r.kids, rowKey, func(row *blockRow) { st.block(row) })
 }
 
-func (st *viewState) block(c *ui.Context, r *blockRow) {
+func (st *viewState) block(r *blockRow) {
 	box := ui.Column().Style(style.Dynamic(func() style.Attr {
 		s := style.Padding(r.top.Get(), 0, 0, 0)
 		if a := r.alpha.Get(); a < 1 {
@@ -281,15 +308,14 @@ func (st *viewState) block(c *ui.Context, r *blockRow) {
 	}))
 	r.el = box
 	if !st.matchesBlockHook(r.key.kind) {
-		box.Children(func() { st.making(r, func() { st.content(c, r) }) })
+		box.Children(func() { st.making(r, func() { st.content(r) }) })
 		return
 	}
-	box.Children(func() { st.blockHook(c, r) })
+	box.Children(func() { st.blockHook(r) })
 }
 
-func (st *viewState) blockHook(c *ui.Context, r *blockRow) {
-	ui.Dynamic(func() {
-		r.ver.Get()
+func (st *viewState) blockHook(r *blockRow) {
+	ui.DynamicOn(r.ver.Get, func(int) {
 		st.making(r, func() {
 			made := false
 			ui.Untrack(func() struct{} {
@@ -297,18 +323,18 @@ func (st *viewState) blockHook(c *ui.Context, r *blockRow) {
 				return struct{}{}
 			})
 			if !made {
-				st.content(c, r)
+				st.content(r)
 			}
 		})
 	})
 }
 
-func (st *viewState) content(c *ui.Context, r *blockRow) {
+func (st *viewState) content(r *blockRow) {
 	th := &st.th
 	switch r.key.kind {
 	case parser.Paragraph:
 		if r.key.images {
-			st.images(c, r)
+			st.images(r)
 		} else {
 			st.text(r, style.Attr{})
 		}
@@ -320,7 +346,9 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 		st.codeBlock(r)
 	case parser.HTMLBlock:
 		if st.o.HTML != nil {
-			ui.Dynamic(func() { st.making(r, func() { st.o.HTML(r.text.Get()) }) })
+			ui.DynamicOn(r.text.Get, func(html string) {
+				st.making(r, func() { st.o.HTML(html) })
+			})
 			return
 		}
 		st.note(
@@ -333,10 +361,10 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 			r, nil, 0,
 		)
 	case parser.MathBlock:
-		st.mathBlock(c, r)
+		st.mathBlock(r)
 	case parser.Quote:
 		if r.key.alert != parser.NoAlert {
-			st.alert(c, r)
+			st.alert(r)
 			return
 		}
 		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
@@ -346,12 +374,12 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 				style.MinWidth(0),
 				style.Padding(0, 0, 0, th.Em(0.85)),
 				style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.QuoteText })),
-			).Children(func() { st.blocks(c, r) })
+			).Children(func() { st.blocks(r) })
 		})
 	case parser.List:
-		st.list(c, r)
+		st.list(r)
 	case parser.Table:
-		st.table(c, r)
+		st.table(r)
 	}
 }
 
@@ -376,10 +404,12 @@ func (st *viewState) heading(r *blockRow) {
 	})
 }
 
-func (st *viewState) mathBlock(c *ui.Context, r *blockRow) {
+func (st *viewState) mathBlock(r *blockRow) {
 	th := &st.th
 	if st.o.Math != nil {
-		ui.Dynamic(func() { st.making(r, func() { st.o.Math(r.text.Get()) }) })
+		ui.DynamicOn(r.text.Get, func(tex string) {
+			st.making(r, func() { st.o.Math(tex) })
+		})
 		return
 	}
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.AlignSelf(style.Stretch))
@@ -400,7 +430,7 @@ func (st *viewState) mutedColor() func() style.Color {
 	return st.themeColor(func(t *Theme) style.Color { return t.Muted })
 }
 
-func (st *viewState) alert(c *ui.Context, r *blockRow) {
+func (st *viewState) alert(r *blockRow) {
 	th, a := &st.th, r.key.alert
 	colFn := st.themeColor(func(t *Theme) style.Color {
 		if a >= 1 && int(a) <= len(t.Alerts) {
@@ -417,7 +447,7 @@ func (st *viewState) alert(c *ui.Context, r *blockRow) {
 				}
 				ui.Text(a.String()).Style(style.FontWeight(style.Weight(th.StrongWeight)))
 			})
-			st.blocks(c, r)
+			st.blocks(r)
 		})
 	})
 }

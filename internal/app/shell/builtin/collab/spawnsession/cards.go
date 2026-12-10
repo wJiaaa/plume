@@ -228,14 +228,14 @@ func (p *Plugin) buildPendingSpawnCard(r ui.Reader[theme.Palette], m locales.Mes
 		// 右上角绝对定位收起 X 按钮（对齐 Electron spawn-session.css top:10px right:8px）。
 		ui.Box().Style(s.Position(s.Absolute), s.Top(10), s.Right(8)).Children(func() {
 			action.IconButton(action.IconSpec{
-				Key:          cardKey + "-dismiss",
-				Icon:         icons.Close,
-				LabelFunc:    func() string { return readTxt().cardDismissTip },
-				TooltipFunc:  func() string { return readTxt().cardDismissTip },
-				Size:         20,
-				IconSize:     12,
-				DisabledFunc: startingFn,
-				ShrinkZero:   true,
+				Key:        cardKey + "-dismiss",
+				Icon:       icons.Close,
+				Label:      func() string { return readTxt().cardDismissTip },
+				Tooltip:    func() string { return readTxt().cardDismissTip },
+				Size:       20,
+				IconSize:   12,
+				Disabled:   startingFn,
+				ShrinkZero: true,
 				OnClick: func() {
 					p.svc.Dismissed().Add(prop.ID)
 					if prop.ToolCallID != "" && prop.ToolCallID != prop.ID {

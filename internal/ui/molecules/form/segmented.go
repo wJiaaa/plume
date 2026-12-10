@@ -8,26 +8,26 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
 // SegmentedOption 描述分段选择器中的单个选项（支持纯文字、图标+文字或纯图标紧凑模式）。
 type SegmentedOption struct {
-	Label       string
-	LabelFunc   func() string // 可选响应式选项文案，非空时优先于 Label 原地更新
-	Tooltip     string
-	TooltipFunc func() string // 可选响应式提示文案，非空时优先于 Tooltip/Label
-	Icon        *ui.SVG
-	IconSize    float32
-	IconOnly    bool
+	Label    func() string // 选项文案读取器（nil 视为空串）
+	Tooltip  func() string // 可选悬停提示读取器（nil 且 IconOnly 时回退 Label）
+	Icon     *ui.SVG
+	IconSize float32
+	IconOnly bool
 }
 
 // Segmented 渲染无外描边、2px 同心内衬的纯文字分段选择器（compact=true 为 24px 紧凑档，false 为 30px 常规档）。
 func Segmented(key string, selected *ui.Signal[int], labels []string, compact bool, onChange ...func(int)) ui.Element {
 	opts := make([]SegmentedOption, len(labels))
 	for i, l := range labels {
-		opts[i] = SegmentedOption{Label: l}
+		lbl := l
+		opts[i] = SegmentedOption{Label: func() string { return lbl }}
 	}
 	return SegmentedOptions(key, selected, opts, compact, onChange...)
 }
@@ -60,9 +60,9 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 	}
 	outerRadius := func(cur theme.Palette) float32 {
 		if compact {
-			return cur.RSM
+			return primitive.ResolveRadius(cur, primitive.RadiusSM)
 		}
-		return cur.RBtn
+		return primitive.ResolveRadius(cur, primitive.RadiusBtn)
 	}
 	railRadius := func(cur theme.Palette) float32 {
 		return max(float32(0), outerRadius(cur)-2)
@@ -110,18 +110,15 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 					)
 				}),
 			)
-			if opt.LabelFunc != nil {
-				seg.Label(opt.LabelFunc)
-			} else {
+			primitive.ApplyFocusRing(seg, primitive.FocusRingSpec{})
+			if opt.Label != nil {
 				seg.Label(opt.Label)
+			} else {
+				seg.Label("")
 			}
-			if opt.TooltipFunc != nil {
-				seg.Tooltip(opt.TooltipFunc)
-			} else if tip := opt.Tooltip; tip != "" {
-				seg.Tooltip(tip)
-			} else if opt.IconOnly && opt.LabelFunc != nil {
-				seg.Tooltip(opt.LabelFunc)
-			} else if opt.IconOnly && opt.Label != "" {
+			if opt.Tooltip != nil {
+				seg.Tooltip(opt.Tooltip)
+			} else if opt.IconOnly && opt.Label != nil {
 				seg.Tooltip(opt.Label)
 			}
 			icSize := opt.IconSize
@@ -129,11 +126,11 @@ func SegmentedOptions(key string, selected *ui.Signal[int], opts []SegmentedOpti
 				icSize = defaultIconSize
 			}
 			renderLabel := func() {
-				if opt.LabelFunc != nil {
-					ui.Text(opt.LabelFunc).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+				if opt.Label != nil {
+					ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 					return
 				}
-				ui.Text(opt.Label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+				ui.Text("").Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			}
 			seg.Children(func() {
 				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, idx)

@@ -64,17 +64,15 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 	h.applyUntil("加载图片测试会话", func() bool { return !h.app.CurrentView().Loading })
 
 	// 等待异步图片解码完成并使按钮渲染就绪。
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	if !waitCondition(3*time.Second, 15*time.Millisecond, func() bool {
 		h.tester.Frame()
 		if _, ok := h.tester.Find("首条图甲"); ok {
 			if err := h.tester.Click("首条图甲"); err == nil && h.app.Overlays.Lightbox != nil {
-				break
+				return true
 			}
 		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if h.app.Overlays.Lightbox == nil {
+		return false
+	}) {
 		t.Fatal("点击第一条消息的块级图片后未打开灯箱")
 	}
 	// 第一条消息有 2 张图（m1a.png、m1b.png）；若误串读第二条消息的 msgID，则只会收集 1 张（或 m2.png）。
@@ -229,7 +227,7 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 			th := chatmd.ReplyMarkdownTheme(&h.app.App, p)
 			th.CodeSize = codeSize
 			var opts markdown.Options
-			opts.Theme = th
+			opts.Theme = func() *markdown.Theme { return th }
 			opts.BlockKinds = markdown.BlockKindMask(parser.Table)
 			opts.Block = func(d *parser.Document, idx int) bool {
 				if d.Block(idx).Kind != parser.Table {

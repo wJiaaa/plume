@@ -11,70 +11,23 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"plume/internal/infra/netguard"
 )
 
 const maxOAuthRedirects = 10
 
-var (
-	// blockedIPPrefixes 覆盖标准库 IsPrivate/IsLoopback 之外的全部 SSRF 高危网段：
-	// 0.0.0.0/8、CGNAT/阿里云元数据 100.64.0.0/10、保留/基准/文档段、NAT64 64:ff9b::/96 与 IPv4 兼容段。
-	blockedIPPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),
-		netip.MustParsePrefix("100.64.0.0/10"),
-		netip.MustParsePrefix("192.0.0.0/24"),
-		netip.MustParsePrefix("192.0.2.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
-		netip.MustParsePrefix("198.51.100.0/24"),
-		netip.MustParsePrefix("203.0.113.0/24"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("64:ff9b::/96"),
-		netip.MustParsePrefix("64:ff9b:1::/48"),
-		netip.MustParsePrefix("100::/64"),
-		netip.MustParsePrefix("2001:db8::/32"),
-		netip.MustParsePrefix("2001:10::/28"),
-		netip.MustParsePrefix("2001:20::/28"),
-		netip.MustParsePrefix("2002::/16"),
-		netip.MustParsePrefix("::/96"),
-	}
-
-	blockedMetadataHosts = map[string]bool{
-		"metadata.google.internal": true,
-		"metadata.goog":            true,
-		"metadata.azure.internal":  true,
-		"instance-data":            true,
-	}
-)
-
-// SameOrigin 按 scheme、主机名（大小写不敏感）与规范化默认端口判断两个 URL 是否同源。
-func SameOrigin(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	sa := strings.ToLower(strings.TrimSpace(a.Scheme))
-	sb := strings.ToLower(strings.TrimSpace(b.Scheme))
-	if sa == "" || sa != sb {
-		return false
-	}
-	ha := strings.ToLower(strings.TrimSuffix(a.Hostname(), "."))
-	hb := strings.ToLower(strings.TrimSuffix(b.Hostname(), "."))
-	if ha == "" || ha != hb {
-		return false
-	}
-	return normalizedPort(sa, a.Port()) == normalizedPort(sb, b.Port())
+var blockedMetadataHosts = map[string]bool{
+	"metadata.google.internal": true,
+	"metadata.goog":            true,
+	"metadata.azure.internal":  true,
+	"instance-data":            true,
 }
 
-func normalizedPort(scheme, port string) string {
-	if port != "" {
-		return port
-	}
-	switch scheme {
-	case "http":
-		return "80"
-	case "https":
-		return "443"
-	default:
-		return ""
-	}
+// SameOrigin 按严格同源规则（scheme、大小写不敏感主机名、单 FQDN 尾点与默认端口规范化）判断两个 URL 是否同源。
+// 委托给 infra/netguard.SameOriginStrict，保证 OAuth 凭据隔离与 MCP 传输层维持统一严格边界。
+func SameOrigin(a, b *url.URL) bool {
+	return netguard.SameOriginStrict(a, b)
 }
 
 func sameOriginWithServer(reqURL *url.URL, serverURL string) bool {
@@ -188,12 +141,7 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsInterfaceLocalMulticast() {
 		return true
 	}
-	for _, pfx := range blockedIPPrefixes {
-		if pfx.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return netguard.IsBlockedSSRFPrefix(addr)
 }
 
 // looksLikeObfuscatedIP 识别十进制整数 IP（如 2130706433）、十六进制（0x7f000001）或八进制点分 IP（0177.0.0.1）。

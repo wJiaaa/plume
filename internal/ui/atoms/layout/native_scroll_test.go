@@ -158,8 +158,7 @@ func TestNativeScrollInterruptsScrollToAndProtectsInnerTextArea(t *testing.T) {
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			NativeScroll("outer-with-ta", outerSt, NativeScrollOptions{}, func() {
-				ta := ui.TextAreaBase(textSig).Key("inner-ta").Style(s.Width(s.Fill), s.Height(100))
-				ProtectInnerScroll(ta)
+				ui.TextAreaBase(textSig).Key("inner-ta").Style(s.Width(s.Fill), s.Height(100))
 				for range 30 {
 					ui.Box().Style(s.Width(s.Fill), s.Height(40))
 				}

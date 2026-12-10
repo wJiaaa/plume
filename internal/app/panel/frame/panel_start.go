@@ -38,11 +38,14 @@ func (a *view) buildPanelStartPaneScoped(
 	onLaunch func(state.PanelTabKind),
 ) {
 	a.Panels.StartPane.SyncSession(sid)
-	// 开始页条目标题与插件页标题由 locales.Messages 拼成纯字符串，语言作为 DynamicOn 键，避免构建体直接读语言。
-	ui.DynamicOn(locales.ActiveLocale, func(locale string) {
-		data, host := a.prepareStartPaneView(tab, sid, keyPrefix, onLaunch, locales.In(locale))
-		startpane.Build(&a.Panels.StartPane, data, host)
-	})
+	// 不把整个开始页套进语言 DynamicOn，保证顶部搜索框在语言切换时零重建、不丢焦点与搜索词；
+	// 快捷入口与动态分区通过 DataForLocale 按当前窗口语言实时求值。
+	baseData, host := a.prepareStartPaneView(tab, sid, keyPrefix, onLaunch, locales.In(""))
+	baseData.DataForLocale = func(locale string) startpane.ViewData {
+		d, _ := a.prepareStartPaneView(tab, sid, keyPrefix, onLaunch, locales.In(locale))
+		return d
+	}
+	startpane.Build(&a.Panels.StartPane, baseData, host)
 }
 
 type startOverlayKey struct {

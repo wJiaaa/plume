@@ -112,7 +112,7 @@ func (a *view) buildPanelAddMenuPopover(m locales.Messages) {
 		MaxHeight:    kit.PopoverMaxHeight,
 		Surface:      kit.PopoverSurfaceMenu,
 		Role:         ui.RoleMenu,
-		Label:        m.PanelAddMenuLabel(),
+		Label:        func() string { return m.PanelAddMenuLabel() },
 		HandleEscape: true,
 		OnClose:      func() { closeMenu(false) },
 		OnCard: func(card ui.Element) {

@@ -81,13 +81,13 @@ func (a *view) buildPlanToolbar(
 		ui.Show(func() bool { return snapMemo.Get().hasPlan }, func() {
 			if onBackUnified != nil {
 				action.Button(action.ButtonSpec{
-					Key:       fmt.Sprintf("plan-back-unified-%d", tabID),
-					Icon:      icons.ArrowLeft,
-					LabelFunc: func() string { return msgsFn().PlanDetailBackToUnified() },
-					Tone:      action.ToneGhost,
-					Size:      action.SizeSM,
-					IconSize:  12,
-					OnClick:   onBackUnified,
+					Key:      fmt.Sprintf("plan-back-unified-%d", tabID),
+					Icon:     icons.ArrowLeft,
+					Label:    func() string { return msgsFn().PlanDetailBackToUnified() },
+					Tone:     action.ToneGhost,
+					Size:     action.SizeSM,
+					IconSize: 12,
+					OnClick:  onBackUnified,
 				})
 			}
 
@@ -151,32 +151,32 @@ func (a *view) buildPlanToolbar(
 				btnRadius := theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) })
 				ui.Row().Key(fmt.Sprintf("plan-ext-grp-%d", tabID)).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(1)).Children(func() {
 					action.IconButton(action.IconSpec{
-						Key:         fmt.Sprintf("plan-ext-%d", tabID),
-						Icon:        icons.ExternalLink,
-						LabelFunc:   openTipFn,
-						TooltipFunc: openTipFn,
-						Size:        24,
-						IconSize:    12.5,
-						ShrinkZero:  true,
-						OnClick:     func() { a.openPlanFileExternal(snapMemo.Peek().filePath) },
+						Key:        fmt.Sprintf("plan-ext-%d", tabID),
+						Icon:       icons.ExternalLink,
+						Label:      openTipFn,
+						Tooltip:    openTipFn,
+						Size:       24,
+						IconSize:   12.5,
+						ShrinkZero: true,
+						OnClick:    func() { a.openPlanFileExternal(snapMemo.Peek().filePath) },
 					}).Style(btnRadius)
 					kit.IconButton(kit.IconButtonSpec{
-						Key:       fmt.Sprintf("plan-ext-menu-%d", tabID),
-						Icon:      icons.ChevronDown,
-						LabelFunc: func() string { return msgsFn().PlanSwitchExternalAppTip() },
-						TooltipFunc: func() string {
+						Key:   fmt.Sprintf("plan-ext-menu-%d", tabID),
+						Icon:  icons.ChevronDown,
+						Label: func() string { return msgsFn().PlanSwitchExternalAppTip() },
+						Tooltip: func() string {
 							if extMenuOpen.Get() {
 								return ""
 							}
 							return msgsFn().PlanSwitchExternalAppTip()
 						},
-						Size:         20,
-						IconSize:     11,
-						ActiveFunc:   extMenuOpen.Get,
-						ExpandedFunc: extMenuOpen.Get,
-						HasExpanded:  true,
-						Ref:          extMenuEl,
-						OnClick:      func() { extMenuOpen.Set(!extMenuOpen.Peek()) },
+						Size:        20,
+						IconSize:    11,
+						Active:      extMenuOpen.Get,
+						Expanded:    extMenuOpen.Get,
+						HasExpanded: true,
+						Ref:         extMenuEl,
+						OnClick:     func() { extMenuOpen.Set(!extMenuOpen.Peek()) },
 					}).Style(btnRadius)
 				})
 			})
@@ -189,14 +189,14 @@ func (a *view) buildPlanToolbar(
 				return m.PlanViewSourceTip()
 			}
 			action.IconButton(action.IconSpec{
-				Key:         fmt.Sprintf("plan-src-toggle-%d", tabID),
-				Icon:        icons.FileCode,
-				LabelFunc:   srcTipFn,
-				TooltipFunc: srcTipFn,
-				Size:        24,
-				IconSize:    12.5,
-				ActiveFunc:  func() bool { return snapMemo.Get().showSource },
-				ShrinkZero:  true,
+				Key:        fmt.Sprintf("plan-src-toggle-%d", tabID),
+				Icon:       icons.FileCode,
+				Label:      srcTipFn,
+				Tooltip:    srcTipFn,
+				Size:       24,
+				IconSize:   12.5,
+				Active:     func() bool { return snapMemo.Get().showSource },
+				ShrinkZero: true,
 				OnClick: func() {
 					if tab.Plan != nil {
 						tab.Plan.ShowSource = !tab.Plan.ShowSource
@@ -230,7 +230,7 @@ func (a *view) buildPlanPickerPopover(
 		Placement: kit.PopoverBottom,
 		Align:     kit.PopoverAlignStart,
 		Width:     kit.PopoverWidthWide,
-		LabelFunc: locales.PlanPanelTab,
+		Label:     locales.PlanPanelTab,
 		OnClose: func() {
 			st.PickerOpen = false
 			bump()
@@ -252,7 +252,7 @@ func (a *view) buildPlanPickerPopover(
 						Key:      fmt.Sprintf("plan-pick-pending-%d", tabID),
 						Icon:     icons.FileText,
 						Title:    label,
-						Selected: st.RequestID != "" && st.RequestID == reqID,
+						Selected: func() bool { return st.RequestID != "" && st.RequestID == reqID },
 						OnClick: func() {
 							st.Title = pp.Title
 							st.FilePath = pp.File
@@ -272,7 +272,7 @@ func (a *view) buildPlanPickerPopover(
 						Key:      fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
 						Icon:     icons.FileText,
 						Title:    pl.Title,
-						Selected: st.RequestID == "" && pl.File == st.FilePath,
+						Selected: func() bool { return st.RequestID == "" && pl.File == st.FilePath },
 						OnClick: func() {
 							st.Title = pl.Title
 							st.FilePath = pl.File
@@ -329,7 +329,7 @@ func (a *view) buildPlanExternalAppMenu(
 		Align:     kit.PopoverAlignEnd,
 		Width:     200,
 		Role:      ui.RoleMenu,
-		LabelFunc: locales.PlanSwitchExternalAppTip,
+		Label:     locales.PlanSwitchExternalAppTip,
 		OnClose:   func() { open.Set(false) },
 		Body: func(_ ui.Element) {
 			// 系统默认/访达菜单项标题由 m 生成纯字符串，语言作为 DynamicOn 键，只重建菜单项、不重放浮层出场动效。
@@ -341,7 +341,7 @@ func (a *view) buildPlanExternalAppMenu(
 						Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
 						Icon:     icons.ExternalLink,
 						Title:    ed.Name,
-						Selected: pref == ed.ID,
+						Selected: func() bool { return pref == ed.ID },
 						OnClick: func() {
 							open.Set(false)
 							a.Prefs.PreferredEditor = ed.ID
@@ -356,7 +356,7 @@ func (a *view) buildPlanExternalAppMenu(
 					Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
 					Icon:     icons.FileText,
 					Title:    m.PreviewOpenDefault(),
-					Selected: pref == "",
+					Selected: func() bool { return pref == "" },
 					OnClick: func() {
 						open.Set(false)
 						if err := mygo.Shell.OpenPath(filePath); err != nil {

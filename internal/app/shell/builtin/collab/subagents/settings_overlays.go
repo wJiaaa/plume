@@ -28,7 +28,7 @@ func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 		return
 	}
 	st, r, c := p.settings, theme.Reader(), currentUIContext()
-	readM, readSM, ovSig := readLocalesForUI(c, m), readSettingsMsgForUI(c, m), p.mountOverlaySignal()
+	readM, readSM, ovSig := kit.ReadLocalesForUI(c, m), readSettingsMsgForUI(c, m), p.mountOverlaySignal()
 	activeCWD := func() string {
 		if ap := p.activeProject(p.deduplicateProjects()); ap != nil {
 			return ap.Path
@@ -73,7 +73,7 @@ func buildIconMenuItem(key, title, subtitle string, icon *ui.SVG, selected bool,
 		Subtitle: subtitle,
 		Icon:     icon,
 		IconSize: 14,
-		Selected: selected,
+		Selected: func() bool { return selected },
 		OnClick:  onClick,
 	})
 }
@@ -81,14 +81,14 @@ func buildIconMenuItem(key, title, subtitle string, icon *ui.SVG, selected bool,
 // buildRowIconAction 统一渲染子智能体设置页行内 28px 图标操作按钮（刷新、复制、恢复、删除）。
 func buildRowIconAction(key string, icon *ui.SVG, tipFn func() string, tone action.IconTone, onClick func()) {
 	action.IconButton(action.IconSpec{
-		Key:         key,
-		Icon:        icon,
-		LabelFunc:   tipFn,
-		TooltipFunc: tipFn,
-		Size:        theme.HeightMD,
-		IconSize:    13.5,
-		Tone:        tone,
-		OnClick:     onClick,
+		Key:      key,
+		Icon:     icon,
+		Label:    tipFn,
+		Tooltip:  tipFn,
+		Size:     theme.HeightMD,
+		IconSize: 13.5,
+		Tone:     tone,
+		OnClick:  onClick,
 	})
 }
 
@@ -103,8 +103,15 @@ func (p *Plugin) buildScopePopover(sm settingsMsg, choices []projectChoice, acti
 		p.bumpUI(kit.DomainSettings, kit.DomainOverlays)
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "subagents-scope-popover", Anchor: st.scopeBtn, Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-		Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: sm.projectScope,
+		Key:       "subagents-scope-popover",
+		Anchor:    st.scopeBtn,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthDefault,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return sm.projectScope },
 		OnClose: func() {
 			st.scopeMenuOpen = false
 			st.syncMenus()
@@ -203,9 +210,17 @@ func (p *Plugin) buildModelPopover(m locales.Messages, sm settingsMsg, cwd, name
 		st.modelPicker.Close()
 		st.syncMenus()
 	}
+	opts := subagentModelPickerOptions(p.app)
 	modelpicker.BuildPopover(&st.modelPicker, modelpicker.Spec{
-		Key: "subagents-model-popover", Label: name, PlainRowLabel: true, AnchorOverride: st.modelAnchor(name), SelectedID: ch.Model,
-		Options: subagentModelPickerOptions(p.app), FollowDefaultLabel: inheritTitle, FollowDefaultHint: inheritSub, Reduced: p.appReducedStatic(),
+		Key:                "subagents-model-popover",
+		Label:              func() string { return name },
+		PlainRowLabel:      true,
+		AnchorOverride:     st.modelAnchor(name),
+		SelectedID:         func() string { return ch.Model },
+		Options:            func() []modelpicker.Option { return opts },
+		FollowDefaultLabel: func() string { return inheritTitle },
+		FollowDefaultHint:  func() string { return inheritSub },
+		Reduced:            p.appReducedStatic(),
 		OnSelect: func(modelID string) {
 			// 切换模型时重置思考档位覆盖，与 Electron onChange(model ? { model } : {}) 对齐。
 			_ = store.SetChoice(domain.AgentChoice{Agent: name, Model: strings.TrimSpace(modelID)})
@@ -235,8 +250,15 @@ func (p *Plugin) buildThinkingPopover(m locales.Messages, sm settingsMsg, cwd, n
 		p.bumpUI(kit.DomainSettings, kit.DomainOverlays)
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "subagents-think-popover", Anchor: *st.thinkingAnchor(name), Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-		Width: overlay.PopoverWidthDefault, MaxHeight: overlay.PopoverMaxHeight, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: name,
+		Key:       "subagents-think-popover",
+		Anchor:    *st.thinkingAnchor(name),
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     overlay.PopoverWidthDefault,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return name },
 		OnClose: func() {
 			st.thinkingMenuAgent = ""
 			st.syncMenus()
@@ -249,7 +271,11 @@ func (p *Plugin) buildThinkingPopover(m locales.Messages, sm settingsMsg, cwd, n
 			})
 			if mt.invalidThinking && ch.Thinking != "" {
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key: "subagents-think-opt-invalid", Title: sm.levelUnavailable, Subtitle: ch.Thinking, Selected: true, Disabled: true,
+					Key:      "subagents-think-opt-invalid",
+					Title:    sm.levelUnavailable,
+					Subtitle: ch.Thinking,
+					Selected: func() bool { return true },
+					Disabled: true,
 				})
 			}
 			overlay.MenuSeparator()
@@ -270,8 +296,15 @@ func (p *Plugin) buildEditorScopePopover(sm settingsMsg, ed *agentEditorState) {
 		ed.setLeaving(false)
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "subagents-ed-scope-popover", Anchor: ed.scopeBtn, Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-		Width: 200, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: sm.scopeLabel, OnClose: func() { ed.setScopeOpen(false) },
+		Key:       "subagents-ed-scope-popover",
+		Anchor:    ed.scopeBtn,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     200,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return sm.scopeLabel },
+		OnClose:   func() { ed.setScopeOpen(false) },
 		Body: func(_ ui.Element) {
 			buildIconMenuItem("subagents-ed-scope-user", sm.allProjects, "", icons.Monitor, ed.scope == domain.AgentScopeUser, func() {
 				choose(domain.AgentScopeUser)
@@ -288,10 +321,16 @@ func (p *Plugin) buildEditorScopePopover(sm settingsMsg, ed *agentEditorState) {
 
 func (p *Plugin) buildAvatarPickerPopover(readM func() locales.Messages, readSM func() settingsMsg, ed *agentEditorState) {
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "subagents-avatar-picker", Anchor: ed.avatarBtn,
-		Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-		Width: 344, Surface: overlay.SurfacePanel, NoScroll: true, Role: ui.RoleDialog, Label: ui.Untrack(readSM).pickAvatar,
-		OnClose: func() { ed.setAvatarPickerOpen(false) },
+		Key:       "subagents-avatar-picker",
+		Anchor:    ed.avatarBtn,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     344,
+		Surface:   overlay.SurfacePanel,
+		NoScroll:  true,
+		Role:      ui.RoleDialog,
+		Label:     func() string { return ui.Untrack(readSM).pickAvatar },
+		OnClose:   func() { ed.setAvatarPickerOpen(false) },
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(func() [2]string { return [2]string{ed.avatarSig.Get(), readM().MascotPreviewLabel()} }, func([2]string) {
 				m, sm := ui.Untrack(readM), ui.Untrack(readSM)
@@ -400,8 +439,15 @@ func (p *Plugin) buildRowRemoveButton(readSM func() settingsMsg, snapMemo *ui.Me
 func (p *Plugin) buildDeleteConfirmDialog(readSM func() settingsMsg, cwd string, target *domain.AgentRecord) {
 	st, sm, name := p.settings, ui.Untrack(readSM), target.Definition.Name
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-		BackdropKey: "subagents-del-backdrop", DialogKey: "subagents-del-confirm", Title: fmt.Sprintf(sm.removeConfirm, name), Detail: sm.removeDetail,
-		CancelKey: "subagents-del-cancel", CancelLabel: sm.cancel, ConfirmKey: "subagents-del-ok", ConfirmLabel: sm.moveToTrash, ConfirmTone: overlay.DialogToneDanger,
+		BackdropKey:  "subagents-del-backdrop",
+		DialogKey:    "subagents-del-confirm",
+		Title:        fmt.Sprintf(sm.removeConfirm, name),
+		Detail:       sm.removeDetail,
+		CancelKey:    "subagents-del-cancel",
+		CancelLabel:  func() string { return sm.cancel },
+		ConfirmKey:   "subagents-del-ok",
+		ConfirmLabel: sm.moveToTrash,
+		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.clearDeleteTarget()
 			p.bumpOverlay()

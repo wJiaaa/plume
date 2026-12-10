@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -62,7 +62,7 @@ var (
 
 // PlumeSwapContent 画一格会换句的内容：swapKey 变了才交叉淡入淡出（借助 MyGo 1.0 DynamicOn + Enter/Exit），
 // 同一 swapKey 里 contentW 变化只通过临界阻尼弹簧平滑过渡宽度，右侧溢出裁切期间自动叠加柔和渐隐条。
-func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
+func PlumeSwapContent[K ui.StringValue, W motion.Float32Value](
 	key string,
 	swapKey K,
 	contentW W,
@@ -75,7 +75,7 @@ func PlumeSwapContent[K ui.StringValue, W layout.Float32Value](
 }
 
 // PlumeSwapContentOnBg 与 PlumeSwapContent 相同，但允许显式指定所在容器表面色（如胶囊底色），避免增宽右缘渐隐误透出外层 Shell 颜色。
-func PlumeSwapContentOnBg[K ui.StringValue, W layout.Float32Value](
+func PlumeSwapContentOnBg[K ui.StringValue, W motion.Float32Value](
 	key string,
 	swapKey K,
 	contentW W,
@@ -86,7 +86,7 @@ func PlumeSwapContentOnBg[K ui.StringValue, W layout.Float32Value](
 	draw func(moving ui.Reader[bool]),
 ) {
 	readKey, _, _ := stringValueReader(swapKey)
-	readW, _, _ := float32ValueReader(contentW)
+	readW, _, _ := motion.Float32ValueReader(contentW)
 	readRed := reducedReader(reduced)
 	lastW := float32(0)
 	targetW := func() float32 {

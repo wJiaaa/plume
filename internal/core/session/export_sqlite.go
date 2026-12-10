@@ -16,6 +16,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // ExportSessionSQLite 将单个会话及其消息、排队、活跃草稿（drafts/draft_chunks）、媒体引用、原生界面块状态与 spend 账本原子导出到独立 SQLite 文件。
@@ -192,7 +193,7 @@ func writeSingleSessionSQLite(
 	}
 	_ = os.Remove(tmpPath + "-wal")
 	_ = os.Remove(tmpPath + "-shm")
-	if err := renameFileWithRetry(tmpPath, dstPath); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, dstPath); err != nil {
 		cleanup()
 		return err
 	}

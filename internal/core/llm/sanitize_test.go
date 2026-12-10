@@ -58,3 +58,69 @@ func TestSanitizeHistoryOrdersThinkingFirstAndNormalizesToolInput(t *testing.T) 
 		t.Fatal("IsEmptyJSONObject 判定异常")
 	}
 }
+
+func TestOrderThinkingFirstContract(t *testing.T) {
+	type blk struct {
+		kind string
+		id   string
+	}
+	isThink := func(b blk) bool { return b.kind == "thinking" }
+
+	// 1. 空切片、nil、单元素与 nil 谓词原样返回。
+	if got := OrderThinkingFirst[blk](nil, isThink); got != nil {
+		t.Fatalf("nil slice = %#v, want nil", got)
+	}
+	empty := []blk{}
+	if got := OrderThinkingFirst(empty, isThink); len(got) != 0 {
+		t.Fatalf("empty slice = %#v, want empty", got)
+	}
+	single := []blk{{kind: "text", id: "t1"}}
+	if got := OrderThinkingFirst(single, isThink); len(got) != 1 || &got[0] != &single[0] {
+		t.Fatalf("single slice should return original backing array")
+	}
+	unorderedForNilPred := []blk{{kind: "text", id: "t1"}, {kind: "thinking", id: "k1"}}
+	if got := OrderThinkingFirst(unorderedForNilPred, nil); &got[0] != &unorderedForNilPred[0] {
+		t.Fatalf("nil predicate should return original slice untouched")
+	}
+
+	// 2. 已有序（混合有序、全 thinking、全非 thinking）返回原切片且零分配。
+	alreadyOrdered := [][]blk{
+		{{kind: "thinking", id: "k1"}, {kind: "thinking", id: "k2"}, {kind: "text", id: "t1"}, {kind: "tool", id: "u1"}},
+		{{kind: "thinking", id: "k1"}, {kind: "thinking", id: "k2"}},
+		{{kind: "text", id: "t1"}, {kind: "tool", id: "u1"}},
+	}
+	for i, in := range alreadyOrdered {
+		got := OrderThinkingFirst(in, isThink)
+		if len(got) != len(in) || &got[0] != &in[0] {
+			t.Fatalf("ordered case #%d should return original slice without copy", i)
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = OrderThinkingFirst(in, isThink)
+		})
+		if allocs != 0 {
+			t.Fatalf("ordered case #%d allocs = %v, want 0", i, allocs)
+		}
+	}
+
+	// 3. 乱序时 thinking 块稳定前移，组内相对顺序均不变，且不改写原切片。
+	orig := []blk{
+		{kind: "text", id: "t1"},
+		{kind: "thinking", id: "k1"},
+		{kind: "tool", id: "u1"},
+		{kind: "thinking", id: "k2"},
+		{kind: "text", id: "t2"},
+	}
+	got := OrderThinkingFirst(orig, isThink)
+	wantIDs := []string{"k1", "k2", "t1", "u1", "t2"}
+	if len(got) != len(wantIDs) {
+		t.Fatalf("len = %d, want %d", len(got), len(wantIDs))
+	}
+	for i, want := range wantIDs {
+		if got[i].id != want {
+			t.Fatalf("got[%d] = %+v, want id %q (full=%+v)", i, got[i], want, got)
+		}
+	}
+	if orig[0].id != "t1" || orig[1].id != "k1" || orig[3].id != "k2" {
+		t.Fatalf("OrderThinkingFirst must not mutate input slice: %+v", orig)
+	}
+}

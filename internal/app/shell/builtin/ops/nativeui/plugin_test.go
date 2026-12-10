@@ -75,16 +75,19 @@ func TestNativeUIPluginLifecycleToolFilterAndSessionCleanup(t *testing.T) {
 	if got := plug.Diagnostics().PeekCount(mainSum.ID); got != 0 {
 		t.Fatalf("删除会话后诊断应清空，实际=%d", got)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		states, err := store.LoadNativeUIStates(ctx, mainSum.ID)
 		if err == nil && len(states) == 0 {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if states, err := store.LoadNativeUIStates(ctx, mainSum.ID); err != nil || len(states) != 0 {
-		t.Fatalf("删除会话后应清空 SQLite 原生界面块状态，len=%d err=%v", len(states), err)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("删除会话后应清空 SQLite 原生界面块状态，len=%d err=%v", len(states), err)
+		}
 	}
 
 	// 4. 热停用后拒绝 ui_help 并清空诊断，停用态写诊断应被忽略，重启用后恢复。

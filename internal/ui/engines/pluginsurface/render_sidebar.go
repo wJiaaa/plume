@@ -145,7 +145,7 @@ func (st *State) BuildPageSidebar(keyPrefix string, surf Surface) {
 				if badge != "" {
 					display.Badge(display.BadgeSpec{
 						Key:      kp + "-badge",
-						Text:     badge,
+						Text:     func() string { return badge },
 						Tone:     display.BadgeNeutral,
 						FontSize: theme.FontMicro,
 					})

@@ -227,9 +227,16 @@ func (a *view) buildGitHeader(tabID int, st *state.GitPanelState) {
 					fetchTip, fetchIcon = m.GitP8CancelSilentFetch(), icons.Close
 				}
 				kit.IconButton(kit.IconButtonSpec{
-					Key: fmt.Sprintf("git-refresh-%d", tabID), Icon: fetchIcon, Label: fetchTip, Tooltip: fetchTip,
-					Size: 22, IconSize: 12, Radius: pal.Peek().RBtn, Active: fetchRunning || silentRunning,
-					Disabled: sk.busy || (sk.syncKind != "" && !fetchRunning), ShrinkZero: true,
+					Key:        fmt.Sprintf("git-refresh-%d", tabID),
+					Icon:       fetchIcon,
+					Label:      func() string { return fetchTip },
+					Tooltip:    func() string { return fetchTip },
+					Size:       22,
+					IconSize:   12,
+					Radius:     pal.Peek().RBtn,
+					Active:     func() bool { return fetchRunning || silentRunning },
+					Disabled:   func() bool { return sk.busy || (sk.syncKind != "" && !fetchRunning) },
+					ShrinkZero: true,
 					OnClick: func() {
 						if silentRunning {
 							a.cancelSilentGitFetch(st)
@@ -301,9 +308,17 @@ func (a *view) buildGitViewNav(tabID int, st *state.GitPanelState) {
 						badgeFn = changeCountMemo.Get
 					}
 					kit.IconButton(kit.IconButtonSpec{
-						Key: fmt.Sprintf("git-nav-%s-%d", item.key, tabID), Icon: item.icon,
-						LabelFunc: labelFn, TooltipFunc: tipFn, Size: 26, IconSize: 13, Radius: pal.Peek().RBtn,
-						ActiveFunc: activeFn, BadgeFunc: badgeFn, ShrinkZero: true, OnClick: onSelect,
+						Key:        fmt.Sprintf("git-nav-%s-%d", item.key, tabID),
+						Icon:       item.icon,
+						Label:      labelFn,
+						Tooltip:    tipFn,
+						Size:       26,
+						IconSize:   13,
+						Radius:     pal.Peek().RBtn,
+						Active:     activeFn,
+						Badge:      badgeFn,
+						ShrinkZero: true,
+						OnClick:    onSelect,
 					})
 					continue
 				}
@@ -369,8 +384,19 @@ func (a *view) buildGitSyncControl(spec gitSyncControlSpec) {
 			badge = spec.state.Count
 		}
 		kit.IconButton(kit.IconButtonSpec{
-			Key: spec.key, Icon: ic, Label: tip, Tooltip: tip, Size: 22, IconSize: 12, Radius: pal.Peek().RBtn,
-			Active: spec.running, Emphasis: spec.state.Emphasis, Badge: badge, Disabled: spec.disabled, ShrinkZero: true, OnClick: spec.onClick,
+			Key:        spec.key,
+			Icon:       ic,
+			Label:      func() string { return tip },
+			Tooltip:    func() string { return tip },
+			Size:       22,
+			IconSize:   12,
+			Radius:     pal.Peek().RBtn,
+			Active:     func() bool { return spec.running },
+			Emphasis:   spec.state.Emphasis,
+			Badge:      func() int { return badge },
+			Disabled:   func() bool { return spec.disabled },
+			ShrinkZero: true,
+			OnClick:    spec.onClick,
 		})
 		return
 	}

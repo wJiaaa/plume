@@ -58,7 +58,7 @@ func buildForceKillDialog(st *statediag.JobsPanelState, host TasksHost, bridge *
 		Title:        lbl.KillConfirmTitle,
 		Detail:       cmd,
 		CancelKey:    "diag-kill-cancel",
-		CancelLabel:  lbl.Cancel,
+		CancelLabel:  func() string { return lbl.Cancel },
 		ConfirmKey:   "diag-kill-confirm",
 		ConfirmLabel: lbl.ForceKill,
 		ConfirmTone:  overlay.DialogToneDanger,
@@ -93,7 +93,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "diag-fulllog-backdrop",
 		DialogKey:   "diag-fulllog-dialog",
-		Label:       lbl.FullLogTitle,
+		Label:       func() string { return lbl.FullLogTitle },
 		Width:       680,
 		OnClose:     closeModal,
 		Body: func() {
@@ -112,7 +112,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 					}, func() {
 						action.Button(action.ButtonSpec{
 							Key:   "diag-fulllog-open-editor",
-							Label: "用编辑器打开",
+							Label: func() string { return "用编辑器打开" },
 							Icon:  ic.OpenSystem,
 							Tone:  action.ToneOutline,
 							Size:  action.SizeSM,
@@ -128,7 +128,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 					}, func() {
 						action.Button(action.ButtonSpec{
 							Key:   "diag-fulllog-copy",
-							Label: lbl.Copy,
+							Label: func() string { return lbl.Copy },
 							Icon:  ic.Copy,
 							Tone:  action.ToneOutline,
 							Size:  action.SizeSM,
@@ -140,7 +140,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 					action.IconButton(action.IconSpec{
 						Key:      "diag-fulllog-close",
 						Icon:     ic.ForceKill,
-						Label:    lbl.CloseDetail,
+						Label:    func() string { return lbl.CloseDetail },
 						Size:     theme.HeightSM,
 						IconSize: 13,
 						OnClick:  closeModal,
@@ -165,7 +165,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 						Key:    "diag-fulllog-trunc-banner",
 						Tone:   feedback.BannerWarning,
 						Icon:   ic.Alert,
-						Detail: lbl.FullLogTruncated,
+						Detail: func() string { return lbl.FullLogTruncated },
 					})
 				})
 
@@ -177,7 +177,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 						Key:  "diag-fulllog-err-banner",
 						Tone: feedback.BannerDanger,
 						Icon: ic.Alert,
-						DetailFunc: func() string {
+						Detail: func() string {
 							_ = bridge.rev.Get()
 							return st.FullLogError
 						},

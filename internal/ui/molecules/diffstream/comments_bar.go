@@ -48,20 +48,20 @@ func CommentsBar(spec CommentsBarSpec) {
 		ui.Spacer().Style(s.MinWidth(4))
 		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-clear",
-			Label:    spec.ClearLabel,
+			Label:    func() string { return spec.ClearLabel },
 			Tone:     action.ToneGhost,
 			Size:     action.SizeXS,
-			Disabled: spec.Disabled,
+			Disabled: func() bool { return spec.Disabled },
 			OnClick:  spec.OnClear,
 		})
 		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-send",
-			Label:    spec.SendLabel,
+			Label:    func() string { return spec.SendLabel },
 			Icon:     icons.Send,
 			IconSize: 12,
 			Tone:     action.TonePrimary,
 			Size:     action.SizeXS,
-			Disabled: spec.Disabled,
+			Disabled: func() bool { return spec.Disabled },
 			OnClick:  spec.OnSend,
 		})
 	})
@@ -119,8 +119,8 @@ func CommentCard(spec CommentCardSpec) {
 					action.IconButton(action.IconSpec{
 						Key:        spec.Key + "-edit",
 						Icon:       icons.Pencil,
-						Label:      spec.EditTip,
-						Tooltip:    spec.EditTip,
+						Label:      func() string { return spec.EditTip },
+						Tooltip:    func() string { return spec.EditTip },
 						Size:       20,
 						IconSize:   11.5,
 						Radius:     initP.RSM,
@@ -132,8 +132,8 @@ func CommentCard(spec CommentCardSpec) {
 					action.IconButton(action.IconSpec{
 						Key:        spec.Key + "-del",
 						Icon:       icons.Trash2,
-						Label:      spec.DeleteTip,
-						Tooltip:    spec.DeleteTip,
+						Label:      func() string { return spec.DeleteTip },
+						Tooltip:    func() string { return spec.DeleteTip },
 						Size:       20,
 						IconSize:   11.5,
 						Radius:     initP.RSM,
@@ -219,18 +219,18 @@ func CommentComposer(spec CommentComposerSpec) {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(6)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:     spec.Key + "-cancel",
-					Label:   spec.CancelLabel,
+					Label:   func() string { return spec.CancelLabel },
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
 					OnClick: spec.OnCancel,
 				})
 				action.Button(action.ButtonSpec{
-					Key:          spec.Key + "-save",
-					Label:        spec.SaveLabel,
-					Tone:         action.TonePrimary,
-					Size:         action.SizeXS,
-					DisabledFunc: func() bool { return strings.TrimSpace(draft.Get()) == "" },
-					OnClick:      spec.OnSave,
+					Key:      spec.Key + "-save",
+					Label:    func() string { return spec.SaveLabel },
+					Tone:     action.TonePrimary,
+					Size:     action.SizeXS,
+					Disabled: func() bool { return strings.TrimSpace(draft.Get()) == "" },
+					OnClick:  spec.OnSave,
 				})
 			})
 		})

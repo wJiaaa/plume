@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
@@ -174,7 +175,7 @@ func (s *Server) OnProvider(h ProviderHandlers) error {
 
 // OnResource 注册自定义只读 scheme:// 资源域处理函数组（resource.list/read）。
 func (s *Server) OnResource(scheme string, h ResourceHandlers) error {
-	if !isValidResourceScheme(scheme) || (h.List == nil && h.Read == nil) {
+	if !manifestcheck.IsValidCustomScheme(scheme) || (h.List == nil && h.Read == nil) {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid resource scheme %q or empty handlers", scheme))
 	}
 	s.mu.Lock()
@@ -191,7 +192,7 @@ func (s *Server) OnResource(scheme string, h ResourceHandlers) error {
 
 // OnService 注册对外暴露的跨插件命名服务处理函数（service.call）。
 func (s *Server) OnService(name string, fn ServiceHandler) error {
-	if !isValidServiceName(name) || fn == nil {
+	if !manifestcheck.IsValidServiceName(name) || fn == nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid service %q or nil handler", name))
 	}
 	s.mu.Lock()

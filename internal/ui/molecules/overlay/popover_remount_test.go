@@ -52,7 +52,7 @@ func TestPopoverNormalClosePreservesChildrenDuringExit(t *testing.T) {
 				Placement: PlacementBottom,
 				Align:     AlignStart,
 				Width:     220,
-				Label:     "退场保活菜单",
+				Label:     func() string { return "退场保活菜单" },
 				OnClose:   func() { popOpen.Set(false) },
 				Header: func() {
 					ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10)).Children(func() {
@@ -139,7 +139,7 @@ func TestPopoverAndModalDialogStayOpaqueDuringThemeRemount(t *testing.T) {
 				Placement: PlacementRight,
 				Align:     AlignStart,
 				Width:     220,
-				Label:     "切主题测试浮层",
+				Label:     func() string { return "切主题测试浮层" },
 				OnClose:   func() { popOpen.Set(false) },
 				Body: func(_ ui.Element) {
 					MenuItem(MenuItemSpec{
@@ -156,7 +156,7 @@ func TestPopoverAndModalDialogStayOpaqueDuringThemeRemount(t *testing.T) {
 		ui.Show(dlgOpen, func() {
 			ModalDialog(ModalDialogSpec{
 				DialogKey: "theme-remount-dlg",
-				Label:     "切主题模态窗",
+				Label:     func() string { return "切主题模态窗" },
 				Width:     320,
 				OnClose:   func() { dlgOpen.Set(false) },
 				Body: func() {

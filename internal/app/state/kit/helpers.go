@@ -1,4 +1,4 @@
-// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标与小型按钮辅助函数。
+// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮、流式 JSON/HTML ASCII 扫描、UI 语言响应式读取与多窗挂载广播辅助。
 package kit
 
 import (
@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -136,8 +137,8 @@ func FormatByteSize(n int64) string {
 	}
 }
 
-// PanelActionButton 渲染右侧面板空态与底部提示条使用的标准卡片操作按钮。
-func PanelActionButton(key, label string, onClick func()) {
+// PanelActionButton 渲染右侧面板空态与底部提示条使用的标准卡片操作按钮（文案由响应式读取器提供）。
+func PanelActionButton(key string, label func() string, onClick func()) {
 	ActionButton(ActionButtonSpec{
 		Key:     key,
 		Label:   label,
@@ -147,8 +148,8 @@ func PanelActionButton(key, label string, onClick func()) {
 	})
 }
 
-// PanelHeaderIconButton 渲染面板次级工具栏使用的 24px 图标按钮。
-func PanelHeaderIconButton(key, label, tip string, icon *ui.SVG, onClick func()) {
+// PanelHeaderIconButton 渲染面板次级工具栏使用的 24px 图标按钮（标签与提示由响应式读取器提供）。
+func PanelHeaderIconButton(key string, label, tip func() string, icon *ui.SVG, onClick func()) {
 	IconButton(IconButtonSpec{
 		Key:        key,
 		Icon:       icon,
@@ -162,8 +163,8 @@ func PanelHeaderIconButton(key, label, tip string, icon *ui.SVG, onClick func())
 	})
 }
 
-// MiniActionButton 渲染消息栏与工具条使用的 26px 紧凑图标按钮。
-func MiniActionButton(key string, icon *ui.SVG, tip string, onClick func()) {
+// MiniActionButton 渲染消息栏与工具条使用的 26px 紧凑图标按钮（提示由响应式读取器提供）。
+func MiniActionButton(key string, icon *ui.SVG, tip func() string, onClick func()) {
 	MiniActionButtonDisabled(key, icon, tip, tip, false, false, onClick)
 }
 
@@ -181,7 +182,7 @@ func IsImageDimensionsSafe(raw []byte) bool {
 }
 
 // MiniActionButtonDisabled 渲染支持禁用态与 90° 旋转的 26px 紧凑图标按钮。
-func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip string, disabled, rotate90 bool, onClick func()) {
+func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip func() string, disabled, rotate90 bool, onClick func()) {
 	IconButton(IconButtonSpec{
 		Key:      key,
 		Icon:     icon,
@@ -190,15 +191,16 @@ func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip string, disab
 		Size:     26,
 		IconSize: 12.5,
 		Radius:   theme.Peek().RBtn,
-		Disabled: disabled,
+		Disabled: func() bool { return disabled },
 		Rotate90: rotate90,
 		OnClick:  onClick,
 	})
 }
 
-// SidebarSmallIconButton 渲染侧栏行内 22×22 紧凑图标按钮。
+// SidebarSmallIconButton 渲染侧栏行内 22×22 紧凑图标按钮（标签与提示由响应式读取器提供）。
 func SidebarSmallIconButton(
-	key, label, tip string,
+	key string,
+	label, tip func() string,
 	icon *ui.SVG,
 	active bool,
 	onClick func(),
@@ -212,7 +214,7 @@ func SidebarSmallIconButton(
 		Size:         22,
 		IconSize:     13,
 		Radius:       theme.Peek().RBtn,
-		Active:       active,
+		Active:       func() bool { return active },
 		OnClick:      onClick,
 		OnRightClick: onRightClick,
 	})
@@ -320,14 +322,14 @@ func LiveThinkingWordFor(m locales.Messages, elapsed time.Duration) string {
 	return steps[idx].word()
 }
 
-// SmallPillButton 渲染审批条与工具条复用的紧凑卡片胶囊按钮。
-func SmallPillButton(key, label string, disabled bool, onClick func()) {
+// SmallPillButton 渲染审批条与工具条复用的紧凑卡片胶囊按钮（文案由响应式读取器提供）。
+func SmallPillButton(key string, label func() string, disabled bool, onClick func()) {
 	ActionButton(ActionButtonSpec{
 		Key:      key,
 		Label:    label,
 		Tone:     ActionToneCard,
 		Size:     ActionSizeXS,
-		Disabled: disabled,
+		Disabled: func() bool { return disabled },
 		OnClick:  onClick,
 	})
 }
@@ -365,4 +367,132 @@ func trimTrailingIncompleteJSONEscape(s string) string {
 		}
 	}
 	return s
+}
+
+// FindTagEndFoldASCII 在 s 中按纯 ASCII 大小写无关扫描查找指定起始标签前缀 lowerTag（调用方须传入全小写 ASCII，如 "<head" 或 "<html"）
+// 对应的闭合 '>' 之后的字节偏移，可直接用于 s[:pos] + inject + s[pos:] 头部注入。
+// 逐字节仅折叠 'A'..'Z'，避免 strings.ToLower 遇到 Unicode 变长折叠字符（如 'İ'）导致字节索引漂移；
+// 标签名后须紧跟 '>'、ASCII 空白（' '、'\t'、'\r'、'\n'）或 '/'，防止 "<head" 误匹配 "<header>"。
+// 当 lowerTag 为空、s 短于 lowerTag、未命中标签或命中标签缺少闭合 '>' 时返回 (0, false)。
+func FindTagEndFoldASCII(s, lowerTag string) (int, bool) {
+	n := len(s)
+	m := len(lowerTag)
+	if m == 0 || n < m {
+		return 0, false
+	}
+	for i := 0; i <= n-m; i++ {
+		if !MatchPrefixFoldASCII(s[i:], lowerTag) {
+			continue
+		}
+		after := i + m
+		if after < n {
+			next := s[after]
+			if next != '>' && next != ' ' && next != '\t' && next != '\r' && next != '\n' && next != '/' {
+				continue
+			}
+		}
+		if closeIdx := strings.IndexByte(s[after:], '>'); closeIdx >= 0 {
+			return after + closeIdx + 1, true
+		}
+		return 0, false
+	}
+	return 0, false
+}
+
+// MatchPrefixFoldASCII 按纯 ASCII 大小写无关判断 s 是否以全小写 ASCII 前缀 lowerPrefix 开头。
+// 仅将 s 中的 'A'..'Z' 按单字节折叠为 'a'..'z' 后逐字节比对，保持字节索引不变；
+// lowerPrefix 为空时返回 true，len(s) < len(lowerPrefix) 时返回 false。
+func MatchPrefixFoldASCII(s, lowerPrefix string) bool {
+	if len(s) < len(lowerPrefix) {
+		return false
+	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ReadLocalesForUI 返回响应窗口语言变化的 locales.Messages 读取函数。
+// 当 c 非空且 c.Locale() 返回非空语言码时，每次求值均按最新语言解析词表并自动订阅语言变更；
+// 当 c 为空或语言码为空时退回 fallback。调用方应仅在响应式闭包、ui.NewMemo 或 ui.Watch 中调用，
+// 切勿在视图挂载体中直接求值触发整窗重建。
+func ReadLocalesForUI(c *ui.Context, fallback locales.Messages) func() locales.Messages {
+	return func() locales.Messages {
+		if c != nil {
+			if loc := strings.TrimSpace(c.Locale()); loc != "" {
+				return locales.In(loc)
+			}
+		}
+		return fallback
+	}
+}
+
+type uiMountEntry struct {
+	ctx    *ui.Context
+	rev    *ui.Signal[uint64]
+	closed atomic.Bool
+}
+
+// UIMountHub 管理多窗口 UI 视图的响应式修订号订阅与跨线程广播。
+// 零值即可直接使用，内部经 sync.Map 并发安全登记与清理，不引入 sync.Mutex；
+// Mount 在活跃 UI 视图内注册修订信号并绑定 ui.OnCleanup 自动注销，
+// Notify 可在任意协程安全调用，经各已挂载窗口的 ctx.Post 递增对应信号并返回首个有效窗口上下文。
+type UIMountHub struct {
+	mounts sync.Map
+}
+
+func safeCurrentUIContext() (ctx *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+// Mount 为当前窗口视图注册一个修订号信号，并在视图卸载时自动注销。
+// 若接收者为 nil 或当前不在活跃 UI 窗口上下文中，仅返回独立零值信号而不登记。
+func (h *UIMountHub) Mount() *ui.Signal[uint64] {
+	rev := ui.NewSignal[uint64](0)
+	c := safeCurrentUIContext()
+	if h == nil || c == nil {
+		return rev
+	}
+	entry := &uiMountEntry{ctx: c, rev: rev}
+	h.mounts.Store(entry, struct{}{})
+	ui.OnCleanup(func() {
+		entry.closed.Store(true)
+		h.mounts.Delete(entry)
+	})
+	return rev
+}
+
+// Notify 线程安全地向所有未卸载的已挂载窗口投递修订号更新，并返回首个有效窗口上下文；
+// 若接收者为 nil 或当前无活跃挂载，返回 nil。
+func (h *UIMountHub) Notify() *ui.Context {
+	if h == nil {
+		return nil
+	}
+	var mounts []*uiMountEntry
+	h.mounts.Range(func(k, _ any) bool {
+		if entry, ok := k.(*uiMountEntry); ok && entry.ctx != nil && !entry.closed.Load() {
+			mounts = append(mounts, entry)
+		}
+		return true
+	})
+	var firstCtx *ui.Context
+	for _, entry := range mounts {
+		m := entry
+		if firstCtx == nil {
+			firstCtx = m.ctx
+		}
+		m.ctx.Post(func() {
+			if !m.closed.Load() {
+				m.rev.Update(func(v uint64) uint64 { return v + 1 })
+			}
+		})
+	}
+	return firstCtx
 }

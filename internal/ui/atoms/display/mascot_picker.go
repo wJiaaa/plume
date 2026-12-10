@@ -118,7 +118,7 @@ func MascotPicker(spec MascotPickerSpec) {
 					Size:      56,
 					ColorName: string(curColor),
 					Static:    false,
-					Label:     familyName(curVariant) + " · " + colorName(curColor),
+					Label:     func() string { return familyName(curVariant) + " · " + colorName(curColor) },
 				})
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {

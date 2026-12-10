@@ -221,16 +221,16 @@ func (a *view) buildPreviewPane(tab *state.PanelTab) {
 					)
 				})
 			case state.PreviewError:
-				// 占位文案经 feedback 组件转进子体，无法被认领：语言只作这块占位的键，不并进整个预览体的键（会重挂编辑器与 WebView）。
-				ui.DynamicOn(c.Locale, func(loc string) {
-					m := locales.In(loc)
-					kit.PanelPlaceholder(kit.PlaceholderSpec{
-						Key: fmt.Sprintf("prev-err-%d", tab.Id), Icon: icons.TriangleAlert, IconSize: 24, IconColor: pal.Peek().Danger,
-						Title: m.PreviewOpenFailedTitle(), Subtitle: st.ErrText,
-						Actions: func() {
-							kit.PanelActionButton(fmt.Sprintf("prev-err-retry-%d", tab.Id), m.CommonRetry(), func() { a.loadFilePreview(st) })
-						},
-					})
+				kit.PanelPlaceholder(kit.PlaceholderSpec{
+					Key:       fmt.Sprintf("prev-err-%d", tab.Id),
+					Icon:      icons.TriangleAlert,
+					IconSize:  24,
+					IconColor: pal.Peek().Danger,
+					Title:     locales.PreviewOpenFailedTitle,
+					Subtitle:  func() string { return st.ErrText },
+					Actions: func() {
+						kit.PanelActionButton(fmt.Sprintf("prev-err-retry-%d", tab.Id), locales.CommonRetry, func() { a.loadFilePreview(st) })
+					},
 				})
 			case state.PreviewCode:
 				if st.TextTruncated {
@@ -259,7 +259,10 @@ func (a *view) buildPreviewPane(tab *state.PanelTab) {
 				ui.DynamicOn(c.Locale, func(loc string) {
 					fallbackIcon, fallbackSubtitle := previewFallbackPresentation(locales.In(loc), st)
 					kit.PanelPlaceholder(kit.PlaceholderSpec{
-						Key: fmt.Sprintf("prev-bin-%d", tab.Id), Icon: fallbackIcon, Title: filepath.Base(st.Path), Subtitle: fallbackSubtitle,
+						Key:      fmt.Sprintf("prev-bin-%d", tab.Id),
+						Icon:     fallbackIcon,
+						Title:    func() string { return filepath.Base(st.Path) },
+						Subtitle: func() string { return fallbackSubtitle },
 						Actions: func() {
 							a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-bin-%d", tab.Id), st.Path, false, nil)
 						},
@@ -316,7 +319,7 @@ func (a *view) renderPreviewEditor(tab *state.PanelTab, st *state.PreviewPanelSt
 	})
 
 	if !isLargeSoftWrapPreview(st) {
-		editor.View(mountedEd).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
+		kit.EditorView(mountedEd).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Ref(&tab.Handle)
 		return
 	}
 	// 大软换行代码/文本文件在分屏拖拽期间冻结排版宽度并由外层实时裁切，松手后一次性重排。
@@ -329,7 +332,7 @@ func (a *view) renderPreviewEditor(tab *state.PanelTab, st *state.PreviewPanelSt
 		}
 	})
 	clip.Children(func() {
-		editor.View(mountedEd).Key(key).Style(s.Height(s.Fill), s.Dynamic(func() s.Attr {
+		kit.EditorView(mountedEd).Key(key).Style(s.Height(s.Fill), s.Dynamic(func() s.Attr {
 			if a.Panels.PanelResizer.IsDragging() || a.SidebarResizer.IsDragging() {
 				w := lastStableW
 				if w <= 0 {
@@ -366,8 +369,10 @@ func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelS
 			s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		kit.ActionButton(kit.ActionButtonSpec{
-			Key: fmt.Sprintf("prev-large-slice-%d", tab.Id), Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
-			LabelFunc: func() string {
+			Key:  fmt.Sprintf("prev-large-slice-%d", tab.Id),
+			Tone: kit.ActionToneCard,
+			Size: kit.ActionSizeXS,
+			Label: func() string {
 				if st.TextSlice == state.PreviewSliceTail {
 					return locales.PreviewLargeTextShowHead()
 				}
@@ -382,8 +387,10 @@ func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelS
 		})
 		if st.SizeBytes <= state.MaxPreviewForceFullTextBytes {
 			kit.ActionButton(kit.ActionButtonSpec{
-				Key: fmt.Sprintf("prev-large-full-%d", tab.Id), LabelFunc: locales.PreviewLargeTextLoadFull,
-				Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
+				Key:   fmt.Sprintf("prev-large-full-%d", tab.Id),
+				Label: locales.PreviewLargeTextLoadFull,
+				Tone:  kit.ActionToneCard,
+				Size:  kit.ActionSizeXS,
 				OnClick: func() {
 					st.TextSlice, st.TextForceFull, st.PendingScrollY = state.PreviewSliceFull, true, 0
 					kit.EnsureScroll(&st.ScrollState).ScrollTo(0, 0)

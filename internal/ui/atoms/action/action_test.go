@@ -44,10 +44,10 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				IconButton(IconSpec{
 					Key:          "ic-ok",
 					Icon:         icons.Settings,
-					Label:        "设置图标",
+					Label:        func() string { return "设置图标" },
 					Tone:         IconToneMuted,
 					Emphasis:     true,
-					Badge:        3,
+					Badge:        func() int { return 3 },
 					Ref:          &capturedRef,
 					OnClick:      func() { iconClicks++ },
 					OnRightClick: func(ui.Element) { rightClicks++ },
@@ -55,7 +55,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				IconButton(IconSpec{
 					Key:     "ic-accent",
 					Icon:    icons.Paintbrush,
-					Label:   "强调圆钮",
+					Label:   func() string { return "强调圆钮" },
 					Tone:    IconToneAccent,
 					Size:    theme.HeightMD,
 					Radius:  p.RCard,
@@ -64,7 +64,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				IconButton(IconSpec{
 					Key:      "ic-subtle",
 					Icon:     icons.Copy,
-					Label:    "浅底迷你钮",
+					Label:    func() string { return "浅底迷你钮" },
 					Tone:     IconToneSubtle,
 					Size:     20,
 					IconSize: 11,
@@ -74,13 +74,13 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				IconButton(IconSpec{
 					Key:      "ic-dis",
 					Icon:     icons.Trash2,
-					Label:    "禁用图标",
-					Disabled: true,
+					Label:    func() string { return "禁用图标" },
+					Disabled: func() bool { return true },
 					OnClick:  func() { disabledClicks++ },
 				})
 				Button(ButtonSpec{
 					Key:     "btn-primary",
-					Label:   "保存改动",
+					Label:   func() string { return "保存改动" },
 					Icon:    icons.Check,
 					Tone:    TonePrimary,
 					Size:    SizeMD,
@@ -89,23 +89,23 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				_, copiedSig = CopyButton(CopySpec{
 					Key:     "btn-copy",
 					Label:   "复制文本",
-					Text:    "hello plume",
+					Text:    func() string { return "hello plume" },
 					OnWrite: func(text string) { written = text },
 				})
 				_, pillCopiedSig = CopyPillButton(CopyPillSpec{
 					Key:        "btn-pill-copy",
-					Label:      "复制代码",
-					CopyText:   "Copy",
-					CopiedText: "Copied",
-					Text:       "code snippet",
+					Label:      func() string { return "复制代码" },
+					CopyText:   func() string { return "Copy" },
+					CopiedText: func() string { return "Copied" },
+					Text:       func() string { return "code snippet" },
 					OnWrite:    func(text string) { pillWritten = text },
 				})
 				Chip(ChipSpec{
-					Key:          "chip-a",
-					Label:        "Tokyo Night",
-					SelectedFunc: chipSelected.Get,
-					Accent:       true,
-					OnClick:      func() { chipSelected.Set(!chipSelected.Peek()) },
+					Key:      "chip-a",
+					Label:    "Tokyo Night",
+					Selected: chipSelected.Get,
+					Accent:   true,
+					OnClick:  func() { chipSelected.Set(!chipSelected.Peek()) },
 				})
 			})
 		}, 480, 400)
@@ -174,7 +174,7 @@ func TestIconButtonTooltipBelow(t *testing.T) {
 			IconButton(IconSpec{
 				Key:          "ic-below",
 				Icon:         icons.ExternalLink,
-				Label:        "外部打开",
+				Label:        func() string { return "外部打开" },
 				TooltipBelow: true,
 			})
 		})
@@ -229,8 +229,8 @@ func TestIconButtonTooltipPlacements(t *testing.T) {
 					IconButton(IconSpec{
 						Key:              "ic-" + tc.name,
 						Icon:             icons.Settings,
-						Label:            "方向按钮",
-						Tooltip:          "方向提示",
+						Label:            func() string { return "方向按钮" },
+						Tooltip:          func() string { return "方向提示" },
 						TooltipPlacement: tc.placement,
 					})
 				})
@@ -266,7 +266,7 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 			ui.Row().Style(s.Padding(16), s.Gap(8)).Children(func() {
 				Button(ButtonSpec{
 					Key:        "btn-soft",
-					Label:      "修改…",
+					Label:      func() string { return "修改…" },
 					Tone:       ToneSoft,
 					Size:       SizeLG,
 					FontWeight: theme.WeightRegular,
@@ -275,7 +275,7 @@ func TestButtonSoftToneAndKeycaps(t *testing.T) {
 				})
 				Button(ButtonSpec{
 					Key:     "btn-pri-key",
-					Label:   "接受",
+					Label:   func() string { return "接受" },
 					Tone:    TonePrimary,
 					Size:    SizeLG,
 					Keycaps: []string{"⌘", "↩\uFE0E"},
@@ -313,13 +313,13 @@ func TestActionReactiveLabelAndTooltipFuncs(t *testing.T) {
 		ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
 			Button(ButtonSpec{
 				Key: "btn-dyn-tip",
-				LabelFunc: func() string {
+				Label: func() string {
 					if lang.Get() == "en" {
 						return "Allow"
 					}
 					return "允许"
 				},
-				TooltipFunc: func() string {
+				Tooltip: func() string {
 					if lang.Get() == "en" {
 						return "Always allow"
 					}
@@ -329,19 +329,19 @@ func TestActionReactiveLabelAndTooltipFuncs(t *testing.T) {
 			})
 			CopyPillButton(CopyPillSpec{
 				Key: "pill-dyn-lbl",
-				LabelFunc: func() string {
+				Label: func() string {
 					if lang.Get() == "en" {
 						return "Copy output"
 					}
 					return "复制输出"
 				},
-				CopyTextFunc: func() string {
+				CopyText: func() string {
 					if lang.Get() == "en" {
 						return "Copy"
 					}
 					return "复制"
 				},
-				Text: "hello",
+				Text: func() string { return "hello" },
 			})
 		})
 	}, 420, 120)

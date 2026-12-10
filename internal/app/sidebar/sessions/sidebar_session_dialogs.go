@@ -53,13 +53,13 @@ func (a *view) buildSessionRenameDialog() {
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
-			BackdropKey:    "rename-backdrop",
-			DialogKey:      "rename-dialog",
-			LabelFunc:      locales.SessionRenameTitle,
-			Width:          SessionRenameDialogW,
-			EstHeight:      204,
-			BlockCloseFunc: func() bool { return st.Saving },
-			OnClose:        closeDialog,
+			BackdropKey: "rename-backdrop",
+			DialogKey:   "rename-dialog",
+			Label:       locales.SessionRenameTitle,
+			Width:       SessionRenameDialogW,
+			EstHeight:   204,
+			BlockClose:  func() bool { return st.Saving },
+			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20)).Children(func() {
 					ui.Text(locales.SessionRenameTitle).
@@ -67,10 +67,10 @@ func (a *view) buildSessionRenameDialog() {
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 0, 20)).Children(func() {
 					form.Field(form.FieldSpec{
-						Key:       "rename-field",
-						Label:     locales.SessionRenameFieldLabel(),
-						ErrorFunc: errFn,
-						Gap:       6,
+						Key:   "rename-field",
+						Label: locales.SessionRenameFieldLabel(),
+						Error: errFn,
+						Gap:   6,
 					}, func() {
 						ui.Row().Key("rename-input-box").Style(
 							s.Width(s.Fill), s.Height(theme.HeightLG), s.Padding(0, theme.Space12), s.Gap(theme.Space6),
@@ -128,19 +128,19 @@ func (a *view) buildSessionRenameDialog() {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key:          "rename-cancel",
-						LabelFunc:    locales.CommonCancel,
-						Tone:         kit.ActionToneSecondary,
-						Size:         kit.ActionSizeXL,
-						DisabledFunc: savingFn,
-						OnClick:      closeDialog,
+						Key:      "rename-cancel",
+						Label:    locales.CommonCancel,
+						Tone:     kit.ActionToneSecondary,
+						Size:     kit.ActionSizeXL,
+						Disabled: savingFn,
+						OnClick:  closeDialog,
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key:       "rename-save",
-						LabelFunc: locales.CommonSave,
-						Tone:      kit.ActionTonePrimary,
-						Size:      kit.ActionSizeXL,
-						DisabledFunc: func() bool {
+						Key:   "rename-save",
+						Label: locales.CommonSave,
+						Tone:  kit.ActionTonePrimary,
+						Size:  kit.ActionSizeXL,
+						Disabled: func() bool {
 							return savingFn() || strings.TrimSpace(draftSig.Get()) == ""
 						},
 						OnClick: func() { a.submitSessionRename() },
@@ -152,7 +152,7 @@ func (a *view) buildSessionRenameDialog() {
 }
 
 // buildSessionDeleteDialog 画对齐旧 Plume Confirm.tsx + delete-session.tsx 的删除确认框；
-// 当存在分叉/派生后续会话时提供「连后续会话一起删 (N)」第二确认按钮。
+// 全量文案采用响应式读取器原位订阅语言切换，避免重建 ModalDialog 破坏开关状态与 Escape 监听。
 func (a *view) buildSessionDeleteDialog() {
 	c := ui.Current()
 	r := theme.Reader()
@@ -160,24 +160,14 @@ func (a *view) buildSessionDeleteDialog() {
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
-	// 确认框标题/说明/按钮文案只收 string 且跨浮层构建体使用，语言并进键随切换重建。
-	type deleteDialogKey struct {
-		st     *state.SessionDeleteState
-		locale string
-	}
-	ui.DynamicOn(func() deleteDialogKey {
+	ui.DynamicOn(func() *state.SessionDeleteState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
-		if a.SessionList.ConfirmDelete == nil {
-			return deleteDialogKey{}
-		}
-		return deleteDialogKey{st: a.SessionList.ConfirmDelete, locale: c.Locale()}
-	}, func(k deleteDialogKey) {
-		st := k.st
+		return a.SessionList.ConfirmDelete
+	}, func(st *state.SessionDeleteState) {
 		if st == nil {
 			return
 		}
-		m := locales.In(k.locale)
 		sessionID := st.SessionID
 		descendants := append([]string(nil), st.Descendants...)
 		closeDialog := func() {
@@ -185,40 +175,20 @@ func (a *view) buildSessionDeleteDialog() {
 			a.ClearConfirmTarget()
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		}
-		if len(descendants) == 0 && !st.HasWorktree && !st.HasChatWorkspace {
-			kit.ConfirmDialog(kit.ConfirmDialogSpec{
-				BackdropKey:  "delete-backdrop",
-				DialogKey:    "delete-dialog",
-				Width:        SessionDeleteDialogW,
-				EstHeight:    168,
-				Icon:         icons.TriangleAlert,
-				IconSize:     20,
-				IconColor:    r.Peek().Danger,
-				Title:        m.SessionDeleteTitle(),
-				Detail:       m.SessionDeleteDetail(st.Title, st.Messages),
-				DetailSize:   14,
-				DetailLH:     1.55,
-				CancelKey:    "delete-cancel",
-				ConfirmKey:   "delete-confirm",
-				ConfirmLabel: m.CommonDelete(),
-				ConfirmTone:  kit.DialogToneDanger,
-				OnCancel:     closeDialog,
-				OnConfirm: func() {
-					closeDialog()
-					a.deleteSession(sessionID)
-				},
-			})
-			return
-		}
-		estH := float32(214)
-		if st.HasWorktree || st.HasChatWorkspace {
-			estH = 290
+		width := SessionDeleteDialogW
+		estH := float32(168)
+		if len(descendants) > 0 || st.HasWorktree || st.HasChatWorkspace {
+			width = 440
+			estH = 214
+			if st.HasWorktree || st.HasChatWorkspace {
+				estH = 290
+			}
 		}
 		kit.ModalDialog(kit.ModalDialogSpec{
 			BackdropKey: "delete-backdrop",
 			DialogKey:   "delete-dialog",
-			Label:       m.SessionDeleteTitle(),
-			Width:       440,
+			Label:       locales.SessionDeleteTitle,
+			Width:       width,
 			MinWidth:    320,
 			EstHeight:   estH,
 			OnClose:     closeDialog,
@@ -229,55 +199,95 @@ func (a *view) buildSessionDeleteDialog() {
 						ui.Text(locales.SessionDeleteTitle).
 							Style(s.FontSize(15), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 					})
-					ui.Text(func() string { return locales.SessionDeleteDetail(st.Title, st.Messages) }).
+					ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteDetail(st.Title, st.Messages) }).
 						Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(inkMuted))
 					if len(descendants) > 0 {
-						ui.Text(func() string { return locales.SessionDeleteNested(len(descendants)) }).
+						ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteNested(len(descendants)) }).
 							Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(inkMuted))
 					}
 					if st.HasWorktree {
-						buildDeleteWorktreeWarningBox(st, r, c)
+						buildDeleteWorktreeWarningBox(st, r)
 					}
 					if st.HasChatWorkspace {
-						a.buildDeleteChatWorkspaceBox(st, r, m)
+						a.buildDeleteChatWorkspaceBox(st, r)
 					}
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20, 20, 20), s.Gap(8), s.Align(s.Center)).Children(func() {
-					kit.DialogActionButton("delete-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, closeDialog)
+					// 危险删除确认框默认聚焦安全取消钮，避免 Modal 首焦落到带 Tooltip 的辅助图标钮弹出气泡吞掉首次 Escape。
+					kit.ActionButton(kit.ActionButtonSpec{
+						Key:     "delete-cancel",
+						Label:   locales.CommonCancel,
+						Tone:    kit.ActionToneSecondary,
+						Size:    kit.ActionSizeXL,
+						OnClick: closeDialog,
+					}).AutoFocus()
 					ui.Spacer()
 					if len(descendants) == 0 {
-						kit.DialogActionButton("delete-confirm", m.CommonDelete(), kit.DialogToneDanger, false, func() {
+						kit.DialogActionButton("delete-confirm", locales.CommonDelete, kit.DialogToneDanger, false, func() {
 							removeWS := st.DeleteChatWorkspace
 							closeDialog()
-							a.deleteSessionWithOptions(sessionID, removeWS)
+							if st.HasChatWorkspace || st.HasWorktree {
+								a.deleteSessionWithOptions(sessionID, removeWS)
+							} else {
+								a.deleteSession(sessionID)
+							}
 						})
 						return
 					}
-					kit.DialogActionButton("delete-confirm", m.SessionDeleteOnlyThis(), kit.DialogToneSecondary, false, func() {
+					kit.DialogActionButton("delete-confirm", locales.SessionDeleteOnlyThis, kit.DialogToneSecondary, false, func() {
 						removeWS := st.DeleteChatWorkspace
 						closeDialog()
 						a.deleteSessionWithOptions(sessionID, removeWS)
 					})
-					kit.DialogActionButton("delete-with-children", m.SessionDeleteWithNested(len(descendants)+1), kit.DialogToneDanger, false, func() {
-						removeWS := st.DeleteChatWorkspace
-						closeDialog()
-						for _, cid := range descendants {
-							a.deleteSessionWithOptions(cid, removeWS)
-						}
-						a.deleteSessionWithOptions(sessionID, removeWS)
-					})
+					kit.DialogActionButton(
+						"delete-with-children",
+						func() string { return locales.In(c.Locale()).SessionDeleteWithNested(len(descendants) + 1) },
+						kit.DialogToneDanger,
+						false,
+						func() {
+							removeWS := st.DeleteChatWorkspace
+							closeDialog()
+							for _, cid := range descendants {
+								a.deleteSessionWithOptions(cid, removeWS)
+							}
+							a.deleteSessionWithOptions(sessionID, removeWS)
+						},
+					)
 				})
 			},
 		})
 	})
 }
 
-func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette], m locales.Messages) {
+func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette]) {
+	c := ui.Current()
 	wsPath := st.ChatWorkspacePath
+	fileCount := st.ChatWorkspaceFileCount
 	removeSig := ui.NewSignal(st.DeleteChatWorkspace)
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	isEN := func() bool {
+		return strings.EqualFold(strings.TrimSpace(locales.In(c.Locale()).SettingsTitle()), "Settings")
+	}
+	wsTitle := func() string {
+		if isEN() {
+			return fmt.Sprintf("Scratch workspace contains %d file(s)", fileCount)
+		}
+		return fmt.Sprintf("临时工作区包含 %d 个文件", fileCount)
+	}
+	wsToggleText := func() string {
+		if isEN() {
+			return "Also delete scratch workspace files (kept by default)"
+		}
+		return "同时删除临时工作区文件（默认保留）"
+	}
+	wsToggleLabel := func() string {
+		if isEN() {
+			return "Also delete scratch workspace files"
+		}
+		return "同时删除临时工作区文件"
+	}
 	ui.Column().Key("delete-chat-ws-box").Style(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -286,24 +296,24 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Icon(icons.FolderOpen).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
-			ui.Text(fmt.Sprintf("临时工作区包含 %d 个文件", st.ChatWorkspaceFileCount)).Style(
+			ui.Text(wsTitle).Style(
 				s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 			)
-			kit.MiniActionButton("delete-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), func() {
+			kit.MiniActionButton("delete-chat-ws-reveal", icons.ExternalLink, locales.SettingsRevealInFinder, func() {
 				mygo.Shell.ShowItemInFolder(wsPath)
 			})
 		})
 		ui.Text(wsPath).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text("同时删除临时工作区文件（默认保留）").Style(s.FontSize(12), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
-			kit.SettingsSwitch("delete-chat-ws-toggle", "同时删除临时工作区文件", removeSig, func(on bool) {
+			ui.Text(wsToggleText).Style(s.FontSize(12), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+			kit.SettingsSwitch("delete-chat-ws-toggle", wsToggleLabel, removeSig, func(on bool) {
 				st.DeleteChatWorkspace = on
 			})
 		})
 	})
 }
 
-func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette], c *ui.Context) {
+func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette]) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })

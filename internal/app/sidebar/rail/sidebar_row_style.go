@@ -377,14 +377,14 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 
 func (a *view) buildProjectSortAction(keyPrefix string) {
 	sortBtn := kit.IconButton(kit.IconButtonSpec{
-		Key:         keyPrefix + "sec-projects-sort",
-		Icon:        icons.ListFilter,
-		LabelFunc:   locales.SidebarProjectListSettings,
-		TooltipFunc: locales.SidebarProjectListSettings,
-		Size:        22,
-		IconSize:    13,
-		Radius:      theme.Peek().RBtn,
-		Active:      a.SessionList.ProjectSortMenuOpen,
+		Key:      keyPrefix + "sec-projects-sort",
+		Icon:     icons.ListFilter,
+		Label:    locales.SidebarProjectListSettings,
+		Tooltip:  locales.SidebarProjectListSettings,
+		Size:     22,
+		IconSize: 13,
+		Radius:   theme.Peek().RBtn,
+		Active:   func() bool { return a.SessionList.ProjectSortMenuOpen },
 		OnClick: func() {
 			next := !a.SessionList.ProjectSortMenuOpen
 			a.CloseTransientPopovers()

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"plume/internal/core/workspace"
 )
 
 const maxLocalPreviewBytes = 16 * 1024 * 1024
@@ -62,7 +64,7 @@ func ValidateLocalHTMLPathWithRoots(rawPath, cwd, dataDir string, extraRoots []s
 		return "", ErrLocalHTMLRejected
 	}
 	roots := collectAllowedRoots(cwd, extraRoots)
-	if len(roots) == 0 || !isPathWithinAny(realPath, roots) {
+	if len(roots) == 0 || !workspace.IsPathWithinAny(realPath, roots) {
 		return "", ErrLocalHTMLRejected
 	}
 	return realPath, nil
@@ -96,7 +98,7 @@ func RevalidateLocalHTMLFile(filePath, dataDir string, allowedRoots []string) ([
 	if isForbiddenLocalPath(realPath, dataDir) {
 		return nil, ErrLocalHTMLRejected
 	}
-	if len(allowedRoots) > 0 && !isPathWithinAny(realPath, allowedRoots) {
+	if len(allowedRoots) > 0 && !workspace.IsPathWithinAny(realPath, allowedRoots) {
 		return nil, ErrLocalHTMLRejected
 	}
 	f, err := os.Open(realPath)
@@ -129,63 +131,19 @@ func hasTraversalSegment(p string) bool {
 
 func collectAllowedRoots(cwd string, extraRoots []string) []string {
 	roots := make([]string, 0, 1+len(extraRoots))
-	if c := canonicalizePath(cwd); c != "" {
+	if c := workspace.CanonicalizePath(cwd); c != "" {
 		roots = append(roots, c)
 	}
 	for _, r := range extraRoots {
-		if cr := canonicalizePath(r); cr != "" {
+		if cr := workspace.CanonicalizePath(r); cr != "" {
 			roots = append(roots, cr)
 		}
 	}
 	return roots
 }
 
-func canonicalizePath(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if clean == "" || clean == "." {
-		return ""
-	}
-	if real, err := filepath.EvalSymlinks(clean); err == nil {
-		return filepath.Clean(real)
-	}
-	var tail []string
-	cur := clean
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return clean
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				real = filepath.Join(real, tail[i])
-			}
-			return filepath.Clean(real)
-		}
-	}
-}
-
-func isPathWithinAny(target string, roots []string) bool {
-	canonTarget := canonicalizePath(target)
-	if canonTarget == "" {
-		return false
-	}
-	for _, r := range roots {
-		canonRoot := canonicalizePath(r)
-		if canonRoot == "" {
-			continue
-		}
-		rel, err := filepath.Rel(canonRoot, canonTarget)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
-}
-
 func isForbiddenLocalPath(realPath, dataDir string) bool {
-	canonTarget := canonicalizePath(realPath)
+	canonTarget := workspace.CanonicalizePath(realPath)
 	slashed := strings.ToLower(filepath.ToSlash(canonTarget))
 	for _, pfx := range []string{"/etc/", "/private/etc/", "/var/db/", "/private/var/db/", "/system/", "/library/keychains/", "/proc/", "/sys/", "/dev/"} {
 		if strings.HasPrefix(slashed, pfx) {
@@ -193,7 +151,7 @@ func isForbiddenLocalPath(realPath, dataDir string) bool {
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(canonicalizePath(home))), "/")
+		h := strings.TrimRight(strings.ToLower(filepath.ToSlash(workspace.CanonicalizePath(home))), "/")
 		for _, sub := range []string{
 			"/.ssh/", "/.aws/", "/.gnupg/", "/.kube/", "/.config/gcloud/",
 			"/.config/google-chrome/", "/.config/chromium/",
@@ -206,7 +164,7 @@ func isForbiddenLocalPath(realPath, dataDir string) bool {
 			}
 		}
 	}
-	if strings.TrimSpace(dataDir) != "" && isPathWithinAny(canonTarget, []string{dataDir}) {
+	if strings.TrimSpace(dataDir) != "" && workspace.IsPathWithinAny(canonTarget, []string{dataDir}) {
 		return true
 	}
 	return false

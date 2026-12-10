@@ -184,7 +184,7 @@ func (a *view) buildWorkspaceProjectChip(
 			kit.IconButton(kit.IconButtonSpec{
 				Key:      paneScopedKey(cp, "workspace-project-clear"),
 				Icon:     icons.Close,
-				Label:    m.WorkspaceNoProject(),
+				Label:    func() string { return m.WorkspaceNoProject() },
 				Size:     20,
 				IconSize: 12,
 				Radius:   r.Peek().RBtn,
@@ -340,8 +340,8 @@ func (a *view) buildWorkspaceChangesControls(cp *state.ChatPane, cwd string, git
 	kit.IconButton(kit.IconButtonSpec{
 		Key:        paneScopedKey(cp, "workspace-git-open"),
 		Icon:       icons.GitCommitVertical,
-		Label:      m.WorkspaceOpenGitPanel(),
-		Tooltip:    m.WorkspaceOpenGitPanelTooltip(kit.ShiftShortcutLabel("R")),
+		Label:      func() string { return m.WorkspaceOpenGitPanel() },
+		Tooltip:    func() string { return m.WorkspaceOpenGitPanelTooltip(kit.ShiftShortcutLabel("R")) },
 		Size:       24,
 		IconSize:   14,
 		Radius:     r.Peek().RBtn,

@@ -26,7 +26,7 @@ func TestModalDialogOnEscapeBlursThenCloses(t *testing.T) {
 		ui.Show(open, func() {
 			overlay.ModalDialog(overlay.ModalDialogSpec{
 				DialogKey: "esc-test-dialog",
-				Label:     "Escape Test",
+				Label:     func() string { return "Escape Test" },
 				Width:     360,
 				OnEscape: func() bool {
 					if focusSig.Peek() == "input" {

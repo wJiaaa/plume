@@ -331,16 +331,30 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 		t.Fatalf("Modal Tab 焦点不应逃逸到底层背景按钮：bgClicks=%d", bgClicks)
 	}
 
-	// 7. 点击暗幕空白区域关闭灯箱，点击图片本体不误关。
+	// 7. #013 Q5：1× 正常预览态单击图片本体直接关闭；放大后单击图片不误关，点击暗幕空白处关闭。
+	tester.ClickAt(ui.Point{X: 500, Y: 350})
+	tester.Frame()
+	if a.Overlays.Lightbox != nil {
+		t.Fatal("1× 态单击图片本体应直接关闭灯箱")
+	}
+
+	// 重新打开并放大至 2×：点击图片本体与拖拽不误关，点击暗幕空白处关闭。
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "red.png", Path: redPath}}, 0)
+	tester.Frame()
+	tester.Key(0, ui.KeyEqual)
+	tester.Frame()
+	if a.Overlays.Lightbox == nil || a.Overlays.Lightbox.Scale <= 1.05 {
+		t.Fatalf("按 + 键后应进入放大态，got=%+v", a.Overlays.Lightbox)
+	}
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
 	if a.Overlays.Lightbox == nil {
-		t.Fatal("clicking image stage must not close lightbox")
+		t.Fatal("放大态单击图片本体不应误关灯箱")
 	}
 	tester.ClickAt(ui.Point{X: 10, Y: 10})
 	tester.Frame()
 	if a.Overlays.Lightbox != nil {
-		t.Fatal("clicking empty backdrop must close lightbox")
+		t.Fatal("放大态点击暗幕空白区域应关闭灯箱")
 	}
 }
 

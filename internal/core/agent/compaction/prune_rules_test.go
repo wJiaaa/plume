@@ -254,3 +254,62 @@ func TestPickWithholdCandidatesSinceModelAndProgressEvents(t *testing.T) {
 		t.Fatalf("期望依次触发 retrying -> fallback_local，got=%v", stages)
 	}
 }
+
+func TestPruneForCompactionCanonicalArgsDeduplicationAndBoundaries(t *testing.T) {
+	tail := []llm.Message{
+		// 第一轮调用：含嵌套乱序对象、数组顺序样本、空白参数、null 参数以及错误状态差异样本。
+		{Role: llm.RoleAssistant, Content: []llm.Content{
+			{Type: "tool_use", ID: "nest-1", Name: "bash", Input: json.RawMessage(`{"z":{"d":4,"c":3},"a":[{"y":2,"x":1}]}`)},
+			{Type: "tool_use", ID: "arr-1", Name: "bash", Input: json.RawMessage(`{"items":[1,2]}`)},
+			{Type: "tool_use", ID: "blank-1", Name: "bash", Input: json.RawMessage(``)},
+			{Type: "tool_use", ID: "null-1", Name: "bash", Input: json.RawMessage(`null`)},
+			{Type: "tool_use", ID: "err-ok", Name: "bash", Input: json.RawMessage(`{"b":2,"a":1}`)},
+		}},
+		{Role: llm.RoleUser, Content: []llm.Content{
+			{Type: "tool_result", ToolUseID: "nest-1", Name: "bash", Result: "nested output"},
+			{Type: "tool_result", ToolUseID: "arr-1", Name: "bash", Result: "array output"},
+			{Type: "tool_result", ToolUseID: "blank-1", Name: "bash", Result: "empty-or-null output"},
+			{Type: "tool_result", ToolUseID: "null-1", Name: "bash", Result: "empty-or-null output"},
+			{Type: "tool_result", ToolUseID: "err-ok", Name: "bash", Result: "same body", IsError: false},
+		}},
+		// 第二轮调用：等价乱序嵌套参数与空白参数应合并并清空旧项，数组换序与错误状态变化不得误合并。
+		{Role: llm.RoleAssistant, Content: []llm.Content{
+			{Type: "tool_use", ID: "nest-2", Name: "bash", Input: json.RawMessage(`{"a":[{"x":1,"y":2}],"z":{"c":3,"d":4}}`)},
+			{Type: "tool_use", ID: "arr-2", Name: "bash", Input: json.RawMessage(`{"items":[2,1]}`)},
+			{Type: "tool_use", ID: "blank-2", Name: "bash", Input: json.RawMessage("   \n\t ")},
+			{Type: "tool_use", ID: "err-fail", Name: "bash", Input: json.RawMessage(`{"a":1,"b":2}`)},
+		}},
+		{Role: llm.RoleUser, Content: []llm.Content{
+			{Type: "tool_result", ToolUseID: "nest-2", Name: "bash", Result: "nested output"},
+			{Type: "tool_result", ToolUseID: "arr-2", Name: "bash", Result: "array output"},
+			{Type: "tool_result", ToolUseID: "blank-2", Name: "bash", Result: "empty-or-null output"},
+			{Type: "tool_result", ToolUseID: "err-fail", Name: "bash", Result: "same body", IsError: true},
+		}},
+	}
+
+	views, changed := PruneForCompaction(tail, nil, "sess-canonical", nil)
+	if !changed {
+		t.Fatal("存在等价规范化参数的重复输出时 PruneForCompaction 应报告变更")
+	}
+	if len(views["nest-1"]) == 0 || !strings.Contains(views["nest-1"][0], "Duplicate") {
+		t.Fatalf("嵌套键换序的更早重复调用 nest-1 应被清空，got=%v", views["nest-1"])
+	}
+	if len(views["nest-2"]) != 0 {
+		t.Fatalf("嵌套键换序的最新完整输出 nest-2 应保留，got=%v", views["nest-2"])
+	}
+	if len(views["blank-1"]) == 0 || !strings.Contains(views["blank-1"][0], "Duplicate") {
+		t.Fatalf("纯空白参数等价调用 blank-1 应被清空，got=%v", views["blank-1"])
+	}
+	if len(views["blank-2"]) != 0 {
+		t.Fatalf("纯空白参数最新完整输出 blank-2 应保留，got=%v", views["blank-2"])
+	}
+	if len(views["null-1"]) != 0 {
+		t.Fatalf("null 参数不能与空白参数误合并，null-1 应保留完整输出，got=%v", views["null-1"])
+	}
+	if len(views["arr-1"]) != 0 || len(views["arr-2"]) != 0 {
+		t.Fatalf("数组换序调用不应误合并，got arr-1=%v arr-2=%v", views["arr-1"], views["arr-2"])
+	}
+	if len(views["err-ok"]) != 0 || len(views["err-fail"]) != 0 {
+		t.Fatalf("IsError 状态不同的调用不应误合并，got err-ok=%v err-fail=%v", views["err-ok"], views["err-fail"])
+	}
+}

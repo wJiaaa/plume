@@ -262,10 +262,10 @@ func (p *Plugin) buildModelPickerPopover(
 ) {
 	modelpicker.BuildPopover(mp, modelpicker.Spec{
 		Key:           key,
-		LabelFunc:     followLabelFn,
+		Label:         followLabelFn,
 		PlainRowLabel: true,
-		SelectedFunc:  selectedFunc,
-		OptionsFunc: func() []modelpicker.Option {
+		SelectedID:    selectedFunc,
+		Options: func() []modelpicker.Option {
 			if p.app == nil || len(p.app.Models) == 0 {
 				return nil
 			}
@@ -285,12 +285,12 @@ func (p *Plugin) buildModelPickerPopover(
 			}
 			return opts
 		},
-		FollowDefaultLabelFunc: followLabelFn,
-		Placement:              kit.PopoverBottom,
-		Align:                  kit.PopoverAlignEnd,
-		Reduced:                !theme.IsBound() && p.app != nil && p.app.ReduceMotion(),
-		OnSelect:               onPick,
-		OnClose:                onClose,
+		FollowDefaultLabel: followLabelFn,
+		Placement:          kit.PopoverBottom,
+		Align:              kit.PopoverAlignEnd,
+		Reduced:            !theme.IsBound() && p.app != nil && p.app.ReduceMotion(),
+		OnSelect:           onPick,
+		OnClose:            onClose,
 	})
 }
 

@@ -162,7 +162,9 @@ func (a *view) buildReplySegmentFor(
 		stopWake()
 		txt, done, live, sup, wake := evalPace(now)
 		kit.SetSignalIfChanged(suppressedSig, sup)
-		if !sup {
+		if sup {
+			kit.SetSignalIfChanged(renderedSig, "")
+		} else {
 			m.RevealedPrefix = max(m.RevealedPrefix, len(txt))
 			kit.SetSignalIfChanged(renderedSig, txt)
 		}
@@ -174,70 +176,81 @@ func (a *view) buildReplySegmentFor(
 	ui.Watch(func() uint64 {
 		a.watchDomains(kit.DomainChat)
 		h := kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), isReduced()), uint64(len(m.Text)))
+		if cp != nil && cp.Child.FilterReplyText != nil {
+			h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainPlugins))
+		}
 		if ss == nil {
 			return h
 		}
 		return kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixString(h, ss.Text.Get()), ss.Done.Get()), ss.Progress.Get())
 	}, func(_, _ uint64) { advancePace(c.Now()) })
-	var mdEl *markdown.ViewElement
-	var caughtUp ui.Reader[bool]
 	col.Children(func() {
 		msgOpts := chatmd.OptionsForPane(a.App, a.host.Markdown, cp, pal.Peek(), cwd, m.Id, chatmd.KindReply)
 		if mdOpts != nil {
 			msgOpts.Reveal = mdOpts.Reveal
 		}
-		caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
-			mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
-			mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
-			return mdEl.Element
-		})
-		type revealState struct {
-			rev, suppressed bool
-			act             replyActionSig
-		}
-		revealedMemo := ui.NewMemo(func() revealState {
-			act := replyActionSigOf(readMeta())
-			if suppressedSig.Get() {
-				return revealState{true, true, act}
-			}
-			return revealState{streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get()), false, act}
-		})
-		type promoteKey struct {
-			rs    revealState
-			atEnd bool
-		}
-		readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
-		maybePromote := func(pk promoteKey) {
-			if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
-				c.Post(func() {
-					if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
-						m.ReplyRevealedOnce = true
-						a.Signals.Notify(kit.DomainChat)
-					}
-				})
-			}
-		}
-		initPK := ui.Untrack(readPromote)
 		if onReveal != nil {
-			c.Post(func() { onReveal(initPK.rs.rev) })
+			ui.Watch(suppressedSig.Get, func(sup, _ bool) {
+				if sup {
+					c.Post(func() { onReveal(true) })
+				}
+			})
 		}
-		maybePromote(initPK)
-		ui.Watch(readPromote, func(pk, _ promoteKey) {
+		ui.Show(func() bool { return !suppressedSig.Get() }, func() {
+			var mdEl *markdown.ViewElement
+			caughtUp := a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
+				mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
+				mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
+				return mdEl.Element
+			})
+			type revealState struct {
+				rev bool
+				act replyActionSig
+			}
+			revealedMemo := ui.NewMemo(func() revealState {
+				act := replyActionSigOf(readMeta())
+				return revealState{
+					streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get()),
+					act,
+				}
+			})
+			type promoteKey struct {
+				rs    revealState
+				atEnd bool
+			}
+			readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
+			maybePromote := func(pk promoteKey) {
+				if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
+					c.Post(func() {
+						if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
+							m.ReplyRevealedOnce = true
+							a.Signals.Notify(kit.DomainChat)
+						}
+					})
+				}
+			}
+			initPK := ui.Untrack(readPromote)
 			if onReveal != nil {
-				onReveal(pk.rs.rev)
+				c.Post(func() { onReveal(initPK.rs.rev) })
 			}
-			maybePromote(pk)
-		})
-		ui.DynamicOn(revealedMemo.Get, func(rs revealState) {
-			if !rs.act.show || rs.suppressed || strings.TrimSpace(m.Text) == "" {
-				return
-			}
-			if rs.rev {
-				rm := ui.Untrack(readMeta)
-				a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running)
-			} else {
-				ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("actions-slot-%d", m.Id))).Style(s.Height(30))
-			}
+			maybePromote(initPK)
+			ui.Watch(readPromote, func(pk, _ promoteKey) {
+				if onReveal != nil {
+					onReveal(pk.rs.rev)
+				}
+				maybePromote(pk)
+			})
+			ui.DynamicOn(revealedMemo.Get, func(rs revealState) {
+				if !rs.act.show || strings.TrimSpace(m.Text) == "" {
+					return
+				}
+				if rs.rev {
+					rm := ui.Untrack(readMeta)
+					a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running)
+				} else {
+					ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("actions-slot-%d", m.Id))).Style(s.Height(30))
+				}
+			})
 		})
 	})
 }

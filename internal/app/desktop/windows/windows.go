@@ -12,6 +12,9 @@ import (
 // windows.go 实现按会话保存/恢复面板标签页，以及基于 MyGo 原生多窗口（mygo.NewWindow）的会话独立窗口与面板独立窗口。
 
 func DefaultPopoutWindowFactory(opts mygo.WindowOptions) state.PopoutWindow {
+	if os.Getenv("PLUME_E2E_HIDDEN") == "1" {
+		opts.Hidden = true
+	}
 	return mygo.NewWindow(opts)
 }
 

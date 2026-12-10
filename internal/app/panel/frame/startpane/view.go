@@ -65,6 +65,13 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 		scrollSt = ui.NewScrollState()
 	}
 
+	resolveData := func(locale string) ViewData {
+		if data.DataForLocale != nil {
+			return data.DataForLocale(locale)
+		}
+		return data
+	}
+
 	layout.NativeScroll(data.ScrollKey, scrollSt, layout.NativeScrollOptions{
 		TopInset:    6,
 		BottomInset: 10,
@@ -75,13 +82,14 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 				s.Padding(theme.Space16, theme.Space16, theme.Space24, theme.Space16),
 				s.Gap(theme.Space2),
 			).Children(func() {
-				buildSearchHeader(st, data, lblFn, querySig, rev, notify, host)
+				buildSearchHeader(c, st, data, resolveData, lblFn, querySig, rev, notify, host)
 
 				ui.Box().Style(s.Height(theme.Space6), s.NoShrink(true))
 
 				quickMemo := ui.NewMemoFunc(func() []QuickEntry {
 					_ = rev.Get()
-					return FilterQuickEntries(data.Quick, data.PluginItems, querySig.Get())
+					curData := resolveData(c.Locale())
+					return FilterQuickEntries(curData.Quick, curData.PluginItems, querySig.Get())
 				}, func(a, b []QuickEntry) bool {
 					if len(a) != len(b) {
 						return false
@@ -112,8 +120,9 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 					return startSectionsKey{rev: rev.Get(), query: querySig.Get(), locale: c.Locale()}
 				}, func(k startSectionsKey) {
 					lbl := LabelsFor(k.locale)
-					filteredQuick := FilterQuickEntries(data.Quick, data.PluginItems, k.query)
-					filteredSec := BuildFilteredSections(data.Sections, host.IsSectionHidden, k.query, lbl)
+					curData := resolveData(k.locale)
+					filteredQuick := FilterQuickEntries(curData.Quick, curData.PluginItems, k.query)
+					filteredSec := BuildFilteredSections(curData.Sections, host.IsSectionHidden, k.query, lbl)
 					searching := strings.TrimSpace(k.query) != ""
 
 					for _, sec := range filteredSec.Sections {
@@ -132,8 +141,10 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 }
 
 func buildSearchHeader(
+	c *ui.Context,
 	st *state.StartPaneState,
 	data ViewData,
+	resolveData func(string) ViewData,
 	lblFn func() Labels,
 	querySig *ui.Signal[string],
 	rev *ui.Signal[uint64],
@@ -144,63 +155,61 @@ func buildSearchHeader(
 	ui.Row().Key(keyPrefix+"panel-start-search-row").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6),
 	).Children(func() {
-		// TextFieldSpec 只收纯字符串文案，语言作为 DynamicOn 键传入，避免构建体直接读语言。
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.DynamicOn(ui.Current().Locale, func(locale string) {
-				lbl := LabelsFor(locale)
-				_, _ = form.TextField(form.TextFieldSpec{
-					BoxKey:      keyPrefix + "panel-start-search-box",
-					InputKey:    keyPrefix + "panel-start-search-input",
-					ClearKey:    keyPrefix + "panel-start-search-clear",
-					Value:       querySig,
-					Label:       lbl.SearchPlaceholder,
-					Placeholder: lbl.SearchPlaceholder,
-					ClearLabel:  lbl.ClearSearch,
-					PrefixIcon:  icons.Search,
-					Height:      omniboxHeight,
-					FontSize:    theme.FontBody,
-					PadX:        theme.Space12,
-					Radius:      omniboxRadius,
-					CardBg:      true,
-					FocusAccent: true,
-					Clearable:   true,
-					Ref:         &st.QueryHandle,
-					OnChange: func(v string) {
-						st.Query = v
-						notify()
-					},
-					OnTextKey: func(k ui.TextKey) bool {
-						switch k.Key {
-						case ui.KeyEnter:
-							curQ := k.Text()
-							st.Query = curQ
-							fq := FilterQuickEntries(data.Quick, data.PluginItems, curQ)
-							fs := BuildFilteredSections(data.Sections, host.IsSectionHidden, curQ, lblFn())
-							return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)
-						case ui.KeyEscape:
-							if strings.TrimSpace(querySig.Peek()) != "" {
-								st.Query = ""
-								querySig.Set("")
-								notify()
-								return true
-							}
+			_, _ = form.TextField(form.TextFieldSpec{
+				BoxKey:      keyPrefix + "panel-start-search-box",
+				InputKey:    keyPrefix + "panel-start-search-input",
+				ClearKey:    keyPrefix + "panel-start-search-clear",
+				Value:       querySig,
+				Label:       func() string { return lblFn().SearchPlaceholder },
+				Placeholder: func() string { return lblFn().SearchPlaceholder },
+				ClearLabel:  func() string { return lblFn().ClearSearch },
+				PrefixIcon:  icons.Search,
+				Height:      omniboxHeight,
+				FontSize:    theme.FontBody,
+				PadX:        theme.Space12,
+				Radius:      omniboxRadius,
+				CardBg:      true,
+				FocusAccent: true,
+				Clearable:   true,
+				Ref:         &st.QueryHandle,
+				OnChange: func(v string) {
+					st.Query = v
+					notify()
+				},
+				OnTextKey: func(k ui.TextKey) bool {
+					switch k.Key {
+					case ui.KeyEnter:
+						curQ := k.Text()
+						st.Query = curQ
+						curLoc := ui.Untrack(c.Locale)
+						curData := resolveData(curLoc)
+						fq := FilterQuickEntries(curData.Quick, curData.PluginItems, curQ)
+						fs := BuildFilteredSections(curData.Sections, host.IsSectionHidden, curQ, LabelsFor(curLoc))
+						return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)
+					case ui.KeyEscape:
+						if strings.TrimSpace(querySig.Peek()) != "" {
+							st.Query = ""
+							querySig.Set("")
+							notify()
+							return true
 						}
-						return false
-					},
-				})
+					}
+					return false
+				},
 			})
 		})
 
 		custLabelFn := func() string { return lblFn().CustomizeSections }
 		action.IconButton(action.IconSpec{
-			Key:         keyPrefix + "panel-start-customize-btn",
-			Icon:        icons.MoreVertical,
-			LabelFunc:   custLabelFn,
-			TooltipFunc: custLabelFn,
-			Size:        30,
-			IconSize:    15,
-			Radius:      15,
-			ActiveFunc: func() bool {
+			Key:      keyPrefix + "panel-start-customize-btn",
+			Icon:     icons.MoreVertical,
+			Label:    custLabelFn,
+			Tooltip:  custLabelFn,
+			Size:     30,
+			IconSize: 15,
+			Radius:   15,
+			Active: func() bool {
 				_ = rev.Get()
 				return st.CustomizeMenuOpen
 			},

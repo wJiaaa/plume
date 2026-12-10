@@ -186,17 +186,21 @@ func (l *desktopTestLauncher) assertZeroResidual(t *testing.T) {
 	children := append([]*desktopTestChild(nil), l.children...)
 	l.mu.Unlock()
 	for _, ch := range children {
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.After(2 * time.Second)
+		tick := time.NewTicker(10 * time.Millisecond)
+	waitDesktopChild:
 		for {
 			if ch.exited.Load() && !isDesktopTestPIDAlive(ch.pid) {
 				break
 			}
-			if time.Now().After(deadline) {
+			select {
+			case <-tick.C:
+			case <-deadline:
 				t.Errorf("desktop test left residual process pid=%d waited=%v", ch.pid, ch.exited.Load())
-				break
+				break waitDesktopChild
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
+		tick.Stop()
 	}
 }
 
@@ -381,16 +385,19 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	if _, err := rt.Host().Call(context.Background(), "fixture.example/publish_ui", json.RawMessage(`{"slot":"composer_above","doc_id":"live","count":1000,"start_rev":1}`)); err != nil {
 		t.Fatalf("publish_ui 1000 failed: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		cur, ok := rt.Host().UIBatch().LookupCurrent("fixture.example", "live")
 		if ok && cur.Revision == 1000 {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatal("timed out waiting for revision 1000 in UIBatch")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	if gotUpdates := windowCalls.Load(); gotUpdates != 1 {
@@ -433,6 +440,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	launchesBefore := rt.Host().Stats().LaunchAttempts
 	actionsBefore := actionRPCs.Load()
 
+	streamStep := make(chan struct{})
 	streamDone := make(chan struct{})
 	go func() {
 		defer close(streamDone)
@@ -441,7 +449,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 			enqueueWindowUpdate(func() {
 				streamText.Set(streamText.Peek() + part)
 			})
-			time.Sleep(5 * time.Millisecond)
+			<-streamStep
 		}
 	}()
 
@@ -450,18 +458,16 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		tester.MoveTo(ui.Point{X: float32(500 + i*15), Y: float32(300 + i*10)})
 		tester.Scroll(ui.Point{X: 600, Y: 320}, 0, -40)
 		tester.Advance(16 * time.Millisecond)
-		time.Sleep(5 * time.Millisecond)
+		if i < 5 {
+			streamStep <- struct{}{}
+		}
 	}
 	<-streamDone
-	streamDeadline := time.Now().Add(2 * time.Second)
-	for !tester.HasText("流式片段5") {
-		drainWindowUpdates()
-		tester.Advance(100 * time.Millisecond)
-		tester.Frame()
-		if time.Now().After(streamDeadline) {
-			t.Fatalf("expected streamed reply text while plugin RPC is hanging, texts=%q", tester.Texts())
-		}
-		time.Sleep(5 * time.Millisecond)
+	drainWindowUpdates()
+	tester.Advance(100 * time.Millisecond)
+	tester.Frame()
+	if !tester.HasText("流式片段5") {
+		t.Fatalf("expected streamed reply text while plugin RPC is hanging, texts=%q", tester.Texts())
 	}
 	if rt.Host().Stats().LaunchAttempts != launchesBefore || actionRPCs.Load() != actionsBefore {
 		t.Fatalf("UI frames/scroll/hover/streaming must trigger 0 new RPCs: launches %d->%d actions %d->%d",

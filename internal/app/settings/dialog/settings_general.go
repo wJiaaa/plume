@@ -244,7 +244,7 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 		sel := form.Select(form.SelectSpec{
 			Key:   "set-thinking",
 			Label: m.SettingsThinkingEffortTitle(),
-			ValueFunc: func() string {
+			Value: func() string {
 				_ = a.Signals.Watch(kit.DomainSettings)
 				lbl, _ := resolveEffort()
 				return lbl
@@ -342,7 +342,7 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 			sel := form.Select(form.SelectSpec{
 				Key:          "set-preferred-editor",
 				Label:        m.SettingsPreferredEditorTitle(),
-				Value:        curLabel,
+				Value:        func() string { return curLabel },
 				LeadingImage: curIcon,
 				Width:        196,
 			})

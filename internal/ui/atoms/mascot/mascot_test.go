@@ -79,7 +79,7 @@ func TestMascotAllFourVariantsDistinctAndAllStatesLightDark(t *testing.T) {
 							Variant:   variant,
 							Size:      72,
 							ColorName: "blue",
-							Label:     string(variant) + ", " + string(st),
+							Label:     func() string { return string(variant) + ", " + string(st) },
 						})
 					})
 				}, 96, 96)

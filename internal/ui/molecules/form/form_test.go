@@ -44,15 +44,15 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				Key:      "f-name",
 				Label:    "项目名称",
 				Required: true,
-				Error:    "名称不能为空",
+				Error:    func() string { return "名称不能为空" },
 			}, func() {
 				TextField(TextFieldSpec{
 					InputKey:    "tf-name",
 					Value:       name,
-					Label:       "项目名称",
-					Placeholder: "输入名称",
+					Label:       func() string { return "项目名称" },
+					Placeholder: func() string { return "输入名称" },
 					Clearable:   true,
-					ClearLabel:  "清空名称",
+					ClearLabel:  func() string { return "清空名称" },
 					Invalid:     true,
 				})
 			})
@@ -63,15 +63,15 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				Query:       query,
 				Label:       "搜索文件",
 				Placeholder: "搜索",
-				ClearLabel:  "清空搜索",
+				ClearLabel:  func() string { return "清空搜索" },
 			})
 			PopoverSearchBar(PopoverSearchSpec{
 				BarKey:      "ps-bar",
 				InputKey:    "ps-input",
 				ClearKey:    "ps-clear",
 				Query:       popQuery,
-				Placeholder: "筛选模型",
-				ClearLabel:  "清空浮层搜索",
+				Placeholder: func() string { return "筛选模型" },
+				ClearLabel:  func() string { return "清空浮层搜索" },
 				OnEscape:    func() { escaped = true },
 			})
 			Switch("sw-auto", "自动保存", checked, func(v bool) { switchChanged = v })
@@ -79,8 +79,8 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				segChanged = true
 			})
 			SegmentedOptions("seg-diff-layout", iconSeg, []SegmentedOption{
-				{Label: "统一视图", Icon: icons.Rows3, IconOnly: true},
-				{Label: "分栏视图", Icon: icons.Columns, IconOnly: true},
+				{Label: func() string { return "统一视图" }, Icon: icons.Rows3, IconOnly: true},
+				{Label: func() string { return "分栏视图" }, Icon: icons.Columns, IconOnly: true},
 			}, true)
 		})
 	}, 520, 460)
@@ -347,13 +347,13 @@ func TestFormReactiveTextFieldAndSegmentedFuncs(t *testing.T) {
 				BoxKey:   "tf-dyn-box",
 				InputKey: "tf-dyn-in",
 				Value:    val,
-				LabelFunc: func() string {
+				Label: func() string {
 					if lang.Get() == "en" {
 						return "Address"
 					}
 					return "地址栏"
 				},
-				PlaceholderFunc: func() string {
+				Placeholder: func() string {
 					if lang.Get() == "en" {
 						return "Enter URL"
 					}
@@ -361,13 +361,13 @@ func TestFormReactiveTextFieldAndSegmentedFuncs(t *testing.T) {
 				},
 			})
 			SegmentedOptions("seg-dyn", sel, []SegmentedOption{
-				{LabelFunc: func() string {
+				{Label: func() string {
 					if lang.Get() == "en" {
 						return "Unified"
 					}
 					return "统一视图"
 				}},
-				{LabelFunc: func() string {
+				{Label: func() string {
 					if lang.Get() == "en" {
 						return "Split"
 					}
@@ -391,6 +391,38 @@ func TestFormReactiveTextFieldAndSegmentedFuncs(t *testing.T) {
 	}
 	if _, ok := tester.AccessNamed("Address"); !ok {
 		t.Fatalf("切换后输入框无障碍标签未原地更新")
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestSwitchReactiveLabelUpdatesInPlace(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	lang := ui.NewSignal("zh")
+	checked := ui.NewSignal(false)
+	runs := 0
+	tester := ui.NewTester(func() {
+		runs++
+		theme.With(p, func() {
+			Switch("sw-live", func() string {
+				if lang.Get() == "en" {
+					return "Auto save"
+				}
+				return "自动保存"
+			}, checked, nil)
+		})
+	}, 240, 80)
+	defer tester.Close()
+	tester.Frame()
+	if _, ok := tester.AccessNamed("自动保存"); !ok {
+		t.Fatal("初始开关无障碍标签应为「自动保存」")
+	}
+	lang.Set("en")
+	tester.Frame()
+	if runs != 1 {
+		t.Fatalf("开关标签更新不应重建根视图：runs=%d", runs)
+	}
+	if _, ok := tester.AccessNamed("Auto save"); !ok {
+		t.Fatal("切换后开关无障碍标签应原位更新为 Auto save")
 	}
 	assertNoReactiveIssues(t, tester)
 }

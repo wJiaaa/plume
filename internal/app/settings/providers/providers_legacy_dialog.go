@@ -119,12 +119,12 @@ func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
 		overwriteSig := ui.NewSignal(d.OverwriteExisting)
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			DialogKey:      "legacy-import-dialog",
-			Label:          m.ProviderLegacyImportTitle(),
-			Width:          480,
-			EstHeight:      300,
-			BlockCloseFunc: func() bool { return d.Importing },
-			OnClose:        closeModal,
+			DialogKey:  "legacy-import-dialog",
+			Label:      func() string { return m.ProviderLegacyImportTitle() },
+			Width:      480,
+			EstHeight:  300,
+			BlockClose: func() bool { return d.Importing },
+			OnClose:    closeModal,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 					ui.Text(m.ProviderLegacyImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
@@ -136,7 +136,7 @@ func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
 							Key:    "legacy-import-plain-warn",
 							Tone:   feedback.BannerWarning,
 							Icon:   icons.CircleAlert,
-							Detail: m.ProviderLegacyImportPlainWarning(d.Scan.IgnoredPlainKeyCount),
+							Detail: func() string { return m.ProviderLegacyImportPlainWarning(d.Scan.IgnoredPlainKeyCount) },
 						})
 					}
 					ui.DynamicOn(func() string {
@@ -150,7 +150,7 @@ func (a *view) buildLegacyPlumeImportDialog(m locales.Messages) {
 							Key:    "legacy-import-err",
 							Tone:   feedback.BannerDanger,
 							Icon:   icons.CircleAlert,
-							Detail: errText,
+							Detail: func() string { return errText },
 						})
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {

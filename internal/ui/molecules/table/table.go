@@ -32,20 +32,18 @@ type TableColumn struct {
 }
 
 // TableSpec 描述声明式数据表格的结构、空态与单元格渲染回调。
-// 当 RowCountFunc 非空时响应式追踪行数变化；否则使用静态 RowCount。
 type TableSpec struct {
-	Key          string
-	Label        string
-	Columns      []TableColumn
-	RowCount     int
-	RowCountFunc func() int
-	RowKey       func(row int) string
-	RenderCell   func(row, col int)
-	OnRowClick   func(row int)
-	EmptyText    string
-	Compact      bool
-	Reduced      bool
-	Scroll       *ui.ScrollState // 非 nil 时启用内部水平滚动与自绘悬浮横滚条
+	Key        string
+	Label      string
+	Columns    []TableColumn
+	RowCount   func() int // 行数读取器（nil 或 <=0 显示空态；支持重排/删行后实时命中）
+	RowKey     func(row int) string
+	RenderCell func(row, col int)
+	OnRowClick func(row int)
+	EmptyText  string
+	Compact    bool
+	Reduced    bool
+	Scroll     *ui.ScrollState // 非 nil 时启用内部水平滚动与自绘悬浮横滚条
 }
 
 var (
@@ -184,47 +182,38 @@ func Table(spec TableSpec) ui.Element {
 		).Children(func() {
 			for i, col := range spec.Columns {
 				ui.Row().Key(fmt.Sprintf("%s-h-%d", spec.Key, i)).Style(colStyles[i]).Children(func() {
-					ui.Text(col.Title).Style(tableHeadTextStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Text(col.Title).Style(tableHeadTextStyle, s.TextColor(s.Palette.TextMuted))
 				})
 			}
 		})
 
-		if spec.RowCountFunc != nil {
-			rowItems := ui.NewMemoFunc(func() []tableRowItem {
-				return makeTableRowItems(spec.Key, spec.RowCountFunc(), spec.RowKey)
-			}, slices.Equal)
-			rowIndexMap := ui.NewMemoFunc(func() map[string]int {
-				items := rowItems.Get()
-				m := make(map[string]int, len(items))
-				for _, it := range items {
-					m[it.key] = it.index
-				}
-				return m
-			}, maps.Equal)
-			ui.Show(func() bool { return len(rowItems.Get()) == 0 }, renderEmpty, func() {
-				ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
-					ui.For(rowItems, func(it tableRowItem) string { return it.key }, func(it tableRowItem) {
-						rowKey := it.key
-						renderRow(it, func() int {
-							if idx, ok := rowIndexMap.Get()[rowKey]; ok {
-								return idx
-							}
-							return -1
-						})
-					})
-				})
-			})
-			return
-		}
-
-		if spec.RowCount <= 0 {
+		if spec.RowCount == nil {
 			renderEmpty()
 			return
 		}
-		ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
-			for _, it := range makeTableRowItems(spec.Key, spec.RowCount, spec.RowKey) {
-				renderRow(it, nil)
+		rowItems := ui.NewMemoFunc(func() []tableRowItem {
+			return makeTableRowItems(spec.Key, spec.RowCount(), spec.RowKey)
+		}, slices.Equal)
+		rowIndexMap := ui.NewMemoFunc(func() map[string]int {
+			items := rowItems.Get()
+			m := make(map[string]int, len(items))
+			for _, it := range items {
+				m[it.key] = it.index
 			}
+			return m
+		}, maps.Equal)
+		ui.Show(func() bool { return len(rowItems.Get()) == 0 }, renderEmpty, func() {
+			ui.Column().Key(spec.Key + "-rows").Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+				ui.For(rowItems, func(it tableRowItem) string { return it.key }, func(it tableRowItem) {
+					rowKey := it.key
+					renderRow(it, func() int {
+						if idx, ok := rowIndexMap.Get()[rowKey]; ok {
+							return idx
+						}
+						return -1
+					})
+				})
+			})
 		})
 	}
 

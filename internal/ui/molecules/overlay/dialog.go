@@ -21,20 +21,17 @@ const (
 
 // ModalDialogSpec 描述居中模态弹窗的尺寸、遮罩与关闭回调。
 type ModalDialogSpec struct {
-	BackdropKey     string
-	DialogKey       string
-	Label           string
-	LabelFunc       func() string // 可选响应式无障碍标签（非空时优先于 Label），供拼接后的文案随语言原地更新
-	Width           float32
-	MinWidth        float32
-	EstHeight       float32
-	BlockClose      bool
-	BlockCloseFunc  func() bool // 可选动态阻断关闭回调（如子浮层打开期间为 true）
-	BlockEscape     bool
-	BlockEscapeFunc func() bool // 可选动态阻断 Escape 关闭回调（如输入框聚焦时先退焦）
-	OnEscape        func() bool // 可选 Escape 拦截回调（返回 true 表示已消费，如输入框退焦；false 则继续走默认关闭）
-	OnClose         func()
-	Body            func()
+	BackdropKey string
+	DialogKey   string
+	Label       func() string // 无障碍标签读取器（nil 视为空串；支持语言切换原地更新）
+	Width       float32
+	MinWidth    float32
+	EstHeight   float32
+	BlockClose  func() bool // 可选阻断关闭回调（nil 默认 false；如子浮层打开期间返回 true）
+	BlockEscape func() bool // 可选阻断 Escape 关闭回调（nil 默认 false；如输入框聚焦时先退焦）
+	OnEscape    func() bool // 可选 Escape 拦截回调（返回 true 表示已消费，如输入框退焦；false 则继续走默认关闭）
+	OnClose     func()
+	Body        func()
 }
 
 // ConfirmDialogSpec 描述标准确认弹窗（标题、可选警示图标、说明/自定义体与取消/确认按钮）。
@@ -45,8 +42,7 @@ type ConfirmDialogSpec struct {
 	Width             float32
 	MinWidth          float32
 	EstHeight         float32
-	BlockClose        bool
-	BlockCloseFunc    func() bool
+	BlockClose        func() bool // 可选阻断关闭回调（nil 默认 false）
 	Icon              *ui.SVG
 	IconSize          float32
 	IconColor         s.Color
@@ -57,8 +53,7 @@ type ConfirmDialogSpec struct {
 	DetailLH          float32
 	Body              func()
 	CancelKey         string
-	CancelLabel       string
-	CancelLabelFunc   func() string // 可选响应式取消按钮文案，非空时优先于 CancelLabel
+	CancelLabel       func() string // 可选取消按钮文案读取器（nil 或返回空串时默认 "Cancel"）
 	CancelDisabled    bool
 	AlternateKey      string // 可选次确认按钮（如「只撤回对话」与「连文件一起撤回」并列）
 	AlternateLabel    string
@@ -97,10 +92,10 @@ func ModalDialog(spec ModalDialogSpec) {
 	}
 
 	isCloseBlocked := func() bool {
-		return spec.BlockClose || (spec.BlockCloseFunc != nil && spec.BlockCloseFunc())
+		return spec.BlockClose != nil && spec.BlockClose()
 	}
 	isEscapeBlocked := func() bool {
-		return spec.BlockEscape || (spec.BlockEscapeFunc != nil && spec.BlockEscapeFunc())
+		return spec.BlockEscape != nil && spec.BlockEscape()
 	}
 
 	ui.Overlay(func() {
@@ -151,10 +146,10 @@ func ModalDialog(spec ModalDialogSpec) {
 				s.Overflow(s.Clip),
 				s.Dynamic(func() s.Attr { return theme.DialogShadowAttr(pal.Get().DarkMix) }),
 			).Modal().Role(ui.RoleDialog)
-			if spec.LabelFunc != nil {
-				card.Label(spec.LabelFunc)
-			} else {
+			if spec.Label != nil {
 				card.Label(spec.Label)
+			} else {
+				card.Label("")
 			}
 
 			theme.AttachDialogEnterScale(card)
@@ -192,9 +187,13 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	if detailLH <= 0 {
 		detailLH = 1.5
 	}
-	cancelLabel := spec.CancelLabel
-	if cancelLabel == "" {
-		cancelLabel = "Cancel"
+	cancelLabelFn := func() string {
+		if spec.CancelLabel != nil {
+			if v := spec.CancelLabel(); v != "" {
+				return v
+			}
+		}
+		return "Cancel"
 	}
 	gap := theme.Space8
 	if spec.Icon != nil || spec.Body != nil {
@@ -202,15 +201,14 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	}
 
 	ModalDialog(ModalDialogSpec{
-		BackdropKey:    spec.BackdropKey,
-		DialogKey:      spec.DialogKey,
-		Label:          label,
-		Width:          spec.Width,
-		MinWidth:       spec.MinWidth,
-		EstHeight:      spec.EstHeight,
-		BlockClose:     spec.BlockClose,
-		BlockCloseFunc: spec.BlockCloseFunc,
-		OnClose:        spec.OnCancel,
+		BackdropKey: spec.BackdropKey,
+		DialogKey:   spec.DialogKey,
+		Label:       func() string { return label },
+		Width:       spec.Width,
+		MinWidth:    spec.MinWidth,
+		EstHeight:   spec.EstHeight,
+		BlockClose:  spec.BlockClose,
+		OnClose:     spec.OnCancel,
 		Body: func() {
 			r := theme.Reader()
 			inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -247,13 +245,12 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
-					Key:       spec.CancelKey,
-					Label:     cancelLabel,
-					LabelFunc: spec.CancelLabelFunc,
-					Tone:      action.ToneSecondary,
-					Size:      action.SizeXL,
-					Disabled:  spec.CancelDisabled,
-					OnClick:   spec.OnCancel,
+					Key:      spec.CancelKey,
+					Label:    cancelLabelFn,
+					Tone:     action.ToneSecondary,
+					Size:     action.SizeXL,
+					Disabled: func() bool { return spec.CancelDisabled },
+					OnClick:  spec.OnCancel,
 				})
 				if spec.AlternateLabel != "" {
 					DialogActionButton(spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
@@ -264,8 +261,37 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	})
 }
 
-// DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮。
-func DialogActionButton(key, label string, tone DialogActionTone, disabled bool, onClick func()) {
+func stringValueReader[L ui.StringValue](v L) func() string {
+	switch x := any(v).(type) {
+	case string:
+		return func() string { return x }
+	case func() string:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x
+	case *ui.Signal[string]:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x.Get
+	case *ui.Memo[string]:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x.Get
+	case *ui.Async[string]:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x.Get
+	default:
+		return func() string { return "" }
+	}
+}
+
+// DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮，label 支持静态字符串与响应式读取器。
+func DialogActionButton[L ui.StringValue](key string, label L, tone DialogActionTone, disabled bool, onClick func()) {
 	btnTone := action.ToneSecondary
 	switch tone {
 	case DialogTonePrimary:
@@ -275,10 +301,10 @@ func DialogActionButton(key, label string, tone DialogActionTone, disabled bool,
 	}
 	action.Button(action.ButtonSpec{
 		Key:      key,
-		Label:    label,
+		Label:    stringValueReader(label),
 		Tone:     btnTone,
 		Size:     action.SizeXL,
-		Disabled: disabled,
+		Disabled: func() bool { return disabled },
 		OnClick:  onClick,
 	})
 }

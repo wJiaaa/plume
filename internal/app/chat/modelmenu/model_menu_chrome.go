@@ -24,8 +24,8 @@ func (a *view) buildModelMenuSearch(
 		ClearKey:    "model-search-clear",
 		Query:       querySig,
 		Ref:         &a.Overlays.ModelSearchHandle,
-		Placeholder: m.ModelMenuSearchPlaceholder(),
-		ClearLabel:  m.ModelMenuClearSearch(),
+		Placeholder: func() string { return m.ModelMenuSearchPlaceholder() },
+		ClearLabel:  func() string { return m.ModelMenuClearSearch() },
 		FontSize:    14,
 		AutoFocus:   true,
 		OnChange: func(q string) {

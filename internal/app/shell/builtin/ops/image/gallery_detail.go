@@ -222,10 +222,15 @@ func (p *Plugin) buildGalleryDetailTopBar(
 	}
 	bar.Children(func() {
 		action.IconButton(action.IconSpec{
-			Key: "gallery-detail-back", Icon: icons.ArrowLeft,
-			LabelFunc: func() string { return liveMessages(c, m).GalleryCloseDetail() },
-			NoTooltip: true, Size: theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted,
-			Ref: &p.detailBackEl, OnClick: onClose,
+			Key:       "gallery-detail-back",
+			Icon:      icons.ArrowLeft,
+			Label:     func() string { return liveMessages(c, m).GalleryCloseDetail() },
+			NoTooltip: true,
+			Size:      theme.HeightMD,
+			IconSize:  16,
+			Tone:      action.IconToneMuted,
+			Ref:       &p.detailBackEl,
+			OnClick:   onClose,
 		})
 		ui.Spacer()
 		posMemo := ui.NewMemo(func() [2]int {
@@ -253,14 +258,22 @@ func (p *Plugin) buildGalleryDetailTopBar(
 					s.FontFeatures("tnum"), s.SingleLine(true),
 				)
 				action.IconButton(action.IconSpec{
-					Key: "gallery-detail-prev", Icon: icons.ChevronLeft,
-					LabelFunc: func() string { return liveMessages(c, m).GalleryPrevious() },
-					Size:      theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(-1) },
+					Key:      "gallery-detail-prev",
+					Icon:     icons.ChevronLeft,
+					Label:    func() string { return liveMessages(c, m).GalleryPrevious() },
+					Size:     theme.HeightMD,
+					IconSize: 16,
+					Tone:     action.IconToneMuted,
+					OnClick:  func() { step(-1) },
 				})
 				action.IconButton(action.IconSpec{
-					Key: "gallery-detail-next", Icon: icons.Chevron,
-					LabelFunc: func() string { return liveMessages(c, m).GalleryNext() },
-					Size:      theme.HeightMD, IconSize: 16, Tone: action.IconToneMuted, OnClick: func() { step(1) },
+					Key:      "gallery-detail-next",
+					Icon:     icons.Chevron,
+					Label:    func() string { return liveMessages(c, m).GalleryNext() },
+					Size:     theme.HeightMD,
+					IconSize: 16,
+					Tone:     action.IconToneMuted,
+					OnClick:  func() { step(1) },
 				})
 			})
 		})

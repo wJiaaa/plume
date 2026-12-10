@@ -140,7 +140,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-mem-modal-backdrop",
 			DialogKey:   "ext-mem-modal-dialog",
-			Label:       st.Title,
+			Label:       func() string { return st.Title },
 			Width:       stateext.MemoryModalWidth,
 			OnClose:     closeModal,
 			Body: func() {
@@ -154,13 +154,20 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 							s.TextColor(lc.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						ui.DynamicOn(kindFn, func(kind string) {
-							display.Badge(display.BadgeSpec{Text: memoryKindLabel(kind), Tone: display.BadgeInfo})
+							display.Badge(display.BadgeSpec{
+								Text: func() string { return memoryKindLabel(kind) },
+								Tone: display.BadgeInfo,
+							})
 						})
-						display.Badge(display.BadgeSpec{Text: lbl.MemoryReadOnly, Tone: display.BadgeNeutral, Outlined: true})
+						display.Badge(display.BadgeSpec{
+							Text:     func() string { return lbl.MemoryReadOnly },
+							Tone:     display.BadgeNeutral,
+							Outlined: true,
+						})
 						action.IconButton(action.IconSpec{
 							Key:      "ext-mem-modal-x",
 							Icon:     ic.Close,
-							Label:    lbl.Close,
+							Label:    func() string { return lbl.Close },
 							Size:     theme.HeightMD,
 							IconSize: 14,
 							OnClick:  closeModal,
@@ -194,7 +201,12 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 
 					ui.DynamicOn(loadErrFn, func(errMsg string) {
 						if errMsg != "" {
-							feedback.Banner(feedback.BannerSpec{Key: "ext-mem-err", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg})
+							feedback.Banner(feedback.BannerSpec{
+								Key:    "ext-mem-err",
+								Tone:   feedback.BannerDanger,
+								Icon:   ic.Alert,
+								Detail: func() string { return errMsg },
+							})
 						}
 					})
 
@@ -213,8 +225,12 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 								}
 								if truncated {
 									feedback.Banner(feedback.BannerSpec{
-										Key: "ext-mem-truncated", Tone: feedback.BannerInfo, Icon: ic.Alert,
-										Detail: fmt.Sprintf("内容较长，仅预览前 %d 行（上限 %d KiB）；请点击下方「%s」查看完整文件。", len(lines), maxMemoryPreviewBytes/1024, lbl.OpenExternal),
+										Key:  "ext-mem-truncated",
+										Tone: feedback.BannerInfo,
+										Icon: ic.Alert,
+										Detail: func() string {
+											return fmt.Sprintf("内容较长，仅预览前 %d 行（上限 %d KiB）；请点击下方「%s」查看完整文件。", len(lines), maxMemoryPreviewBytes/1024, lbl.OpenExternal)
+										},
 									})
 								}
 							})
@@ -229,13 +245,21 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 					ui.Row().Key("ext-mem-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Show(canCopyFn, func() {
 							action.Button(action.ButtonSpec{
-								Key: "ext-mem-copy", Label: lbl.Copy, Icon: ic.Copy, Tone: action.ToneOutline, Size: action.SizeMD,
+								Key:     "ext-mem-copy",
+								Label:   func() string { return lbl.Copy },
+								Icon:    ic.Copy,
+								Tone:    action.ToneOutline,
+								Size:    action.SizeMD,
 								OnClick: func() { host.OnCopyText(st.Content) },
 							})
 						})
 						ui.Show(canOpenFn, func() {
 							action.Button(action.ButtonSpec{
-								Key: "ext-mem-open-ext", Label: lbl.OpenExternal, Icon: ic.ExternalLink, Tone: action.ToneOutline, Size: action.SizeMD,
+								Key:   "ext-mem-open-ext",
+								Label: func() string { return lbl.OpenExternal },
+								Icon:  ic.ExternalLink,
+								Tone:  action.ToneOutline,
+								Size:  action.SizeMD,
 								OnClick: func() {
 									if err := host.OnOpenPath(st.Path); err != nil {
 										st.LoadError = err.Error()

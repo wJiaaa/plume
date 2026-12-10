@@ -6,13 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/vault"
 )
 
@@ -245,59 +244,5 @@ func (m *ChatGPTOAuthManager) saveStateLocked(st ChatGPTAuthState) error {
 	if err := os.MkdirAll(m.cfg.DataDir, 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic0600(m.AuthFilePath(), body)
-}
-
-func writeFileAtomic0600(path string, body []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".chatgpt-auth-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := renameFileWithRetry(tmpPath, path); err != nil {
-		return err
-	}
-	ok = true
-	return nil
-}
-
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := range attempts {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
+	return atomicfile.WritePrivate(m.AuthFilePath(), body)
 }

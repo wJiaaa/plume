@@ -241,6 +241,24 @@ func TestPromptParsingAndFormValidation(t *testing.T) {
 		t.Fatalf("unexpected multi args: %+v", multiArgs)
 	}
 
+	// 多参数边界：空串、单引号空格、空引号（空值被清洗并计入 missing）、k="v 1"、Windows 反斜杠路径 C:\foo\bar。
+	emptyArgs, emptyMissing := content.BindPromptArguments(multiDecl, "")
+	if len(emptyArgs) != 0 || len(emptyMissing) != 2 || emptyMissing[0] != "repo" || emptyMissing[1] != "path" {
+		t.Fatalf("empty rest binding failed: args=%+v missing=%v", emptyArgs, emptyMissing)
+	}
+	edgeArgs, edgeMissing := content.BindPromptArguments(multiDecl, `repo='single quoted repo' path=C:\foo\bar note=""`)
+	if len(edgeMissing) != 0 || edgeArgs["repo"] != "single quoted repo" || edgeArgs["path"] != `C:\foo\bar` {
+		t.Fatalf("edge multi args binding failed: args=%+v missing=%v", edgeArgs, edgeMissing)
+	}
+	if _, exists := edgeArgs["note"]; exists {
+		t.Fatalf("empty quoted optional arg should be omitted after cleanup: %+v", edgeArgs)
+	}
+	kvDecl := []content.PromptArg{{Name: "k", Required: true}, {Name: "win", Required: true}}
+	kvArgs, kvMissing := content.BindPromptArguments(kvDecl, `k="v 1" C:\foo\bar`)
+	if len(kvMissing) != 0 || kvArgs["k"] != "v 1" || kvArgs["win"] != `C:\foo\bar` {
+		t.Fatalf("k=\"v 1\" / windows path binding failed: args=%+v missing=%v", kvArgs, kvMissing)
+	}
+
 	// Elicitation 表单 Schema 解析与校验。
 	fields, err := content.ParseFormSchema(map[string]any{
 		"type":     "object",

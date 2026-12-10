@@ -30,7 +30,8 @@ func BuildStaticMarkdown(a *state.App, key, text string) {
 	}
 	opts := &markdown.Options{}
 	if a != nil && a.Composer.MdTheme != nil {
-		opts.Theme = a.Composer.MdTheme
+		mdTheme := a.Composer.MdTheme
+		opts.Theme = func() *markdown.Theme { return mdTheme }
 	}
 	markdown.View(text, opts).Key(key)
 }
@@ -139,6 +140,7 @@ func (a *view) buildUserBubbleImagesFor(
 	if len(m.Images) == 0 {
 		return
 	}
+	c := ui.Current()
 	ui.Row().Style(s.Wrap(true), s.GapX(8), s.GapY(12), s.Justify(s.End), s.Padding(0, 0, 8, 0), s.MaxWidth(s.Percent(85))).Children(func() {
 		for idx, item := range m.Images {
 			img, imgIdx := item, idx
@@ -146,14 +148,31 @@ func (a *view) buildUserBubbleImagesFor(
 			if idx < len(sentFiles) {
 				sentImg = sentFiles[idx]
 			}
-			previewImg := func() { a.OpenImageLightboxFor(paneID(cp), lbImages, imgIdx) }
+			var tileEl ui.Element
+			previewImg := func() {
+				copied := append([]state.LightboxImage(nil), lbImages...)
+				if imgIdx >= 0 && imgIdx < len(copied) && tileEl.Valid() {
+					copied[imgIdx].OriginRect = tileEl.Bounds()
+					copied[imgIdx].OriginRadius = pal.Peek().RBtn
+				}
+				a.OpenImageLightboxFor(paneID(cp), copied, imgIdx)
+			}
 			hovered := ui.NewSignal(false)
-			tile := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Style(
+			tile := ui.ButtonBase().Key(paneScopedKey(cp, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Ref(&tileEl).Style(
 				s.Width(80), s.Height(80), s.BorderWidth(1), s.Overflow(s.Clip),
 				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
+				s.Opacity(func() float32 {
+					if anim.LightboxOwnsSource(c, img.Path) {
+						return 0
+					}
+					if hovered.Get() {
+						return 0.92
+					}
+					return 1
+				}),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					if hovered.Get() {
-						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineFloat), s.Opacity(0.92))
+						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineFloat))
 					}
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.Line))
 				}),
@@ -375,7 +394,6 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			s.FontSize(a.Prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
 		).AutoFocus().ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		m.InlineEditHandle = in.Element
-		anim.ProtectInnerScroll(in.Element)
 		if m.InlineEditFocus {
 			m.InlineEditFocus = false
 			in.Focus()
@@ -397,16 +415,28 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6), s.Align(s.Center)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)), LabelFunc: locales.CommonCancel,
-				TooltipFunc: locales.ChatCancelShortcut, Icon: icons.Close, IconSize: 13,
-				Tone: action.ToneGhost, Size: action.SizeMD, FontWeight: theme.WeightMedium, OnClick: cancelEdit,
+				Key:        paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)),
+				Label:      locales.CommonCancel,
+				Tooltip:    locales.ChatCancelShortcut,
+				Icon:       icons.Close,
+				IconSize:   13,
+				Tone:       action.ToneGhost,
+				Size:       action.SizeMD,
+				FontWeight: theme.WeightMedium,
+				OnClick:    cancelEdit,
 			})
 			ui.DynamicOn(canSubmitMemo.Get, func(canSubmit bool) {
 				action.Button(action.ButtonSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)), LabelFunc: locales.CommonSend,
-					TooltipFunc: locales.ChatSendShortcut, Icon: icons.Check, IconSize: 13,
-					Tone: action.TonePrimary, Size: action.SizeMD, FontWeight: theme.WeightMedium,
-					Disabled: !canSubmit, OnClick: submitEdit,
+					Key:        paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)),
+					Label:      locales.CommonSend,
+					Tooltip:    locales.ChatSendShortcut,
+					Icon:       icons.Check,
+					IconSize:   13,
+					Tone:       action.TonePrimary,
+					Size:       action.SizeMD,
+					FontWeight: theme.WeightMedium,
+					Disabled:   func() bool { return !canSubmit },
+					OnClick:    submitEdit,
 				})
 			})
 		})

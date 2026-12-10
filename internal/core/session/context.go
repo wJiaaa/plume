@@ -316,15 +316,6 @@ func (s *Store) AppendCompactionAtomic(
 	return true, nil
 }
 
-// KeptContextRecord 根据截断或分叉后仍存活的消息列表裁剪上下文（保留兼容签名）。
-func KeptContextRecord(rec ContextRecord, remaining []llm.Message) ContextRecord {
-	recs := make([]Record, len(remaining))
-	for i, m := range remaining {
-		recs[i] = Record{Seq: i, Message: m}
-	}
-	return KeptContextRecordForRecords(rec, recs, false)
-}
-
 // KeptContextRecordForRecords 根据仍存活的真实 Record 列表裁剪压缩边界、剪枝视图、拒收列表与运行记录。
 // remapSeq=true（分叉重编号为 0..N-1）时将存活 CompactionRun.AfterSeq 精确重映射到新序号。
 func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq bool) ContextRecord {

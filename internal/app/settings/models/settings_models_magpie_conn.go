@@ -61,9 +61,14 @@ func (a *view) buildMagpieConnectionCard(m locales.Messages) {
 	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
 		kit.BuildProviderFieldRow("Base URL", "", func() {
 			box, in := form.TextField(form.TextFieldSpec{
-				BoxKey: "magpie-url-box", InputKey: "magpie-url-input", Value: urlSig,
-				Label: "Base URL", Placeholder: "http://127.0.0.1:4321",
-				Height: theme.HeightForm, FontSize: theme.FontControl, Ref: &st.UrlH,
+				BoxKey:      "magpie-url-box",
+				InputKey:    "magpie-url-input",
+				Value:       urlSig,
+				Label:       func() string { return "Base URL" },
+				Placeholder: func() string { return "http://127.0.0.1:4321" },
+				Height:      theme.HeightForm,
+				FontSize:    theme.FontControl,
+				Ref:         &st.UrlH,
 				OnChange: func(v string) {
 					st.DraftBaseURL = v
 					next := strings.TrimSpace(v)
@@ -142,15 +147,19 @@ func (a *view) buildMagpieConnectionCard(m locales.Messages) {
 						})
 					})
 					action.IconButton(action.IconSpec{
-						Key: "magpie-key-eye", Icon: icons.Eye,
-						LabelFunc: func() string {
+						Key:  "magpie-key-eye",
+						Icon: icons.Eye,
+						Label: func() string {
 							if showKeySig.Get() {
 								return m.ProviderHideKey()
 							}
 							return m.ProviderShowKey()
 						},
-						Size: theme.HeightForm, IconSize: 14, Tone: action.IconToneActiveAccent,
-						ActiveFunc: showKeySig.Get, DisabledFunc: keyEmpty.Get,
+						Size:     theme.HeightForm,
+						IconSize: 14,
+						Tone:     action.IconToneActiveAccent,
+						Active:   showKeySig.Get,
+						Disabled: keyEmpty.Get,
 						OnClick: func() {
 							next := !showKeySig.Peek()
 							st.ShowAPIKey = next
@@ -163,8 +172,12 @@ func (a *view) buildMagpieConnectionCard(m locales.Messages) {
 				).Children(func() {
 					ui.Show(hasDraftKey, func() {
 						action.Button(action.ButtonSpec{
-							Key: "magpie-key-save", Label: m.CommonSave(), Icon: icons.Check,
-							Tone: action.TonePrimary, Size: action.SizeLG, OnClick: commitKey,
+							Key:     "magpie-key-save",
+							Label:   func() string { return m.CommonSave() },
+							Icon:    icons.Check,
+							Tone:    action.TonePrimary,
+							Size:    action.SizeLG,
+							OnClick: commitKey,
 						})
 					})
 					ui.DynamicOn(testSnap.Get, func(ts providerTestSnap) {
@@ -175,8 +188,11 @@ func (a *view) buildMagpieConnectionCard(m locales.Messages) {
 						})
 					})
 					action.Button(action.ButtonSpec{
-						Key: "magpie-disconnect", Label: m.ProviderMagpieDisconnect(), Icon: icons.Trash2,
-						Tone: action.ToneDangerOutline, Size: action.SizeLG,
+						Key:     "magpie-disconnect",
+						Label:   func() string { return m.ProviderMagpieDisconnect() },
+						Icon:    icons.Trash2,
+						Tone:    action.ToneDangerOutline,
+						Size:    action.SizeLG,
 						OnClick: func() { setproviders.DisconnectMagpie(a.App, a.host.Providers) },
 					})
 				})

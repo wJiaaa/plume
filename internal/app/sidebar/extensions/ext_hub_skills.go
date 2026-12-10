@@ -170,8 +170,10 @@ func buildSkillDirSection(
 			extmarket.BuildShelfHeader("ext-skill-hd-"+grpID, title, cnt, root, true, func() {
 				if colID != "" && host.OnToggleCollection != nil {
 					action.Button(action.ButtonSpec{
-						Key: "ext-skill-group-toggle-" + grpID, Tone: action.ToneGhost, Size: action.SizeSM,
-						LabelFunc: func() string {
+						Key:  "ext-skill-group-toggle-" + grpID,
+						Tone: action.ToneGhost,
+						Size: action.SizeSM,
+						Label: func() string {
 							if anyOnFn() {
 								return "全部关闭"
 							}
@@ -183,7 +185,7 @@ func buildSkillDirSection(
 				if root != "" && host.OnOpenPath != nil {
 					action.Button(action.ButtonSpec{
 						Key:   "ext-skill-group-dir-" + grpID,
-						Label: "打开目录",
+						Label: func() string { return "打开目录" },
 						Tone:  action.ToneGhost,
 						Size:  action.SizeSM,
 						OnClick: func() {
@@ -353,8 +355,8 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 						action.IconButton(action.IconSpec{
 							Key:      "ext-skill-edit-" + sk.Path,
 							Icon:     ic.Edit,
-							Label:    lbl.Edit + " " + sk.Name,
-							Tooltip:  lbl.Edit,
+							Label:    func() string { return lbl.Edit + " " + sk.Name },
+							Tooltip:  func() string { return lbl.Edit },
 							Size:     theme.HeightSM,
 							IconSize: 13,
 							Radius:   lc.R.Peek().RSM,
@@ -366,8 +368,8 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 						action.IconButton(action.IconSpec{
 							Key:      "ext-skill-open-" + sk.Path,
 							Icon:     ic.ExternalLink,
-							Label:    lbl.OpenExternal + " " + sk.Name,
-							Tooltip:  lbl.OpenExternal,
+							Label:    func() string { return lbl.OpenExternal + " " + sk.Name },
+							Tooltip:  func() string { return lbl.OpenExternal },
 							Size:     theme.HeightSM,
 							IconSize: 13,
 							Radius:   lc.R.Peek().RSM,
@@ -381,8 +383,8 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 						action.IconButton(action.IconSpec{
 							Key:      "ext-skill-trash-" + sk.Path,
 							Icon:     ic.Trash,
-							Label:    lbl.SkillTrashConfirm + " " + sk.Name,
-							Tooltip:  lbl.SkillTrashConfirm,
+							Label:    func() string { return lbl.SkillTrashConfirm + " " + sk.Name },
+							Tooltip:  func() string { return lbl.SkillTrashConfirm },
 							Tone:     action.IconToneDangerHover,
 							Size:     theme.HeightSM,
 							IconSize: 13,
@@ -419,7 +421,10 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 						})
 					}
 					if sk.ManualOnly {
-						display.Badge(display.BadgeSpec{Text: lbl.SkillManualOnly, Tone: display.BadgeInfo})
+						display.Badge(display.BadgeSpec{
+							Text: func() string { return lbl.SkillManualOnly },
+							Tone: display.BadgeInfo,
+						})
 					}
 				})
 			}
@@ -462,7 +467,7 @@ func buildSkillCollectionDrillView(lc extmarket.LiveColors, st *stateext.HubStat
 	ui.Row().Key("ext-skill-drill-bar").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
 		action.Button(action.ButtonSpec{
 			Key:     "ext-skill-drill-back",
-			Label:   lbl.Back,
+			Label:   func() string { return lbl.Back },
 			Icon:    ic.ChevronLeft,
 			Tone:    action.ToneOutline,
 			Size:    action.SizeSM,

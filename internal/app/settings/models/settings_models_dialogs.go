@@ -135,7 +135,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 	winSize := ui.Current().Size()
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "provider-add-dialog",
-		Label:     m.ProviderAddTitle(),
+		Label:     func() string { return m.ProviderAddTitle() },
 		Width:     520,
 		EstHeight: 440,
 		OnClose:   closeModal,
@@ -148,7 +148,10 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 						return
 					}
 					feedback.Banner(feedback.BannerSpec{
-						Key: "provider-add-err", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: errMsg,
+						Key:    "provider-add-err",
+						Tone:   feedback.BannerDanger,
+						Icon:   icons.CircleAlert,
+						Detail: func() string { return errMsg },
 					})
 				})
 
@@ -157,8 +160,8 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 						BoxKey:      "padd-name-box",
 						InputKey:    "padd-name-in",
 						Value:       nameSig,
-						Label:       m.ProviderAddName(),
-						Placeholder: m.ProviderAddNamePlaceholder(),
+						Label:       func() string { return m.ProviderAddName() },
+						Placeholder: func() string { return m.ProviderAddNamePlaceholder() },
 						Height:      theme.HeightForm,
 						AutoFocus:   true,
 						Ref:         &d.NameH,
@@ -184,7 +187,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 					Key:      "padd-url-f",
 					Label:    "Base URL",
 					Required: true,
-					ErrorFunc: func() string {
+					Error: func() string {
 						if badURLMemo.Get() {
 							return m.ProviderAddUrlInvalid()
 						}
@@ -195,8 +198,8 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 						BoxKey:      "padd-url-box",
 						InputKey:    "padd-url-in",
 						Value:       urlSig,
-						Label:       "Base URL",
-						Placeholder: "https://api.example.com/v1",
+						Label:       func() string { return "Base URL" },
+						Placeholder: func() string { return "https://api.example.com/v1" },
 						Height:      theme.HeightForm,
 						Ref:         &d.UrlH,
 						OnChange:    func(v string) { d.BaseURL = v },
@@ -227,15 +230,18 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 							})
 						})
 						action.IconButton(action.IconSpec{
-							Key: "padd-key-eye", Icon: icons.Eye,
-							LabelFunc: func() string {
+							Key:  "padd-key-eye",
+							Icon: icons.Eye,
+							Label: func() string {
 								if showKeySig.Get() {
 									return m.ProviderHideKey()
 								}
 								return m.ProviderShowKey()
 							},
-							Size: theme.HeightForm, IconSize: 14, Tone: action.IconToneActiveAccent,
-							ActiveFunc: showKeySig.Get,
+							Size:     theme.HeightForm,
+							IconSize: 14,
+							Tone:     action.IconToneActiveAccent,
+							Active:   showKeySig.Get,
 							OnClick: func() {
 								next := !showKeySig.Peek()
 								d.ShowKey = next
@@ -284,7 +290,7 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			Title:        m.ProviderDeleteConfirm(conf.ProviderName),
 			Detail:       m.ProviderDeleteDetail(conf.ModelCount),
 			CancelKey:    "pdel-cancel",
-			CancelLabel:  m.CommonCancel(),
+			CancelLabel:  func() string { return m.CommonCancel() },
 			ConfirmKey:   "pdel-ok",
 			ConfirmLabel: m.CommonDelete(),
 			ConfirmTone:  overlay.DialogToneDanger,
@@ -331,7 +337,7 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			Title:        title,
 			Detail:       detail,
 			CancelKey:    "mdel-cancel",
-			CancelLabel:  m.CommonCancel(),
+			CancelLabel:  func() string { return m.CommonCancel() },
 			ConfirmKey:   "mdel-ok",
 			ConfirmLabel: m.CommonDelete(),
 			ConfirmTone:  overlay.DialogToneDanger,
@@ -368,7 +374,7 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			Title:        m.ProviderTransferExportConfirm(),
 			Detail:       m.ProviderTransferExportDetail(),
 			CancelKey:    "pexp-cancel",
-			CancelLabel:  m.CommonCancel(),
+			CancelLabel:  func() string { return m.CommonCancel() },
 			ConfirmKey:   "pexp-ok",
 			ConfirmLabel: m.ProviderTransferExportAction(),
 			ConfirmTone:  overlay.DialogTonePrimary,

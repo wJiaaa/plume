@@ -25,14 +25,12 @@ import (
 
 func waitPathAbsent(t *testing.T, p string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
+	if !waitCondition(3*time.Second, 15*time.Millisecond, func() bool {
+		_, err := os.Stat(p)
+		return os.IsNotExist(err)
+	}) {
+		t.Fatalf("预期路径被清理却仍存在: %s", p)
 	}
-	t.Fatalf("预期路径被清理却仍存在: %s", p)
 }
 
 func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {

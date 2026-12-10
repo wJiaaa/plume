@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay/lightbox"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -240,68 +241,27 @@ func BuildPanelWindowLightbox(a *state.App, h *Host, paneID string) {
 	})
 }
 
-// lightboxSourceIntrinsicSize 读取位图物理像素或矢量图逻辑尺寸。
-func lightboxSourceIntrinsicSize(src ui.ImageSource) (w, h float32, isVector bool) {
-	switch v := src.(type) {
-	case *ui.Bitmap:
-		if v != nil {
-			bw, bh := v.Size()
-			return float32(bw), float32(bh), false
-		}
-	case *ui.SVG:
-		if v != nil {
-			sw, sh := v.Size()
-			return sw, sh, true
-		}
-	case interface{ Size() (int, int) }:
-		bw, bh := v.Size()
-		return float32(bw), float32(bh), false
-	case interface{ Size() (float32, float32) }:
-		sw, sh := v.Size()
-		return sw, sh, true
-	}
-	return 0, 0, false
-}
-
-// ComputeLightboxDisplaySize 按自然逻辑尺寸计算灯箱初始展示尺寸与真实适配比例：大图等比缩进视口，小图默认 1:1 清晰居中绝不暴拉发糊。
+// ComputeLightboxDisplaySize 按自然逻辑尺寸计算灯箱初始展示尺寸与真实适配比例（委托 L2 lightbox 分子）。
 func ComputeLightboxDisplaySize(pxW, pxH float32, isVector bool, dpr, maxW, maxH float32) (dispW, dispH, fitScale float32) {
-	if pxW <= 0 || pxH <= 0 || maxW <= 0 || maxH <= 0 {
-		return 0, 0, 1
-	}
-	natW, natH := pxW, pxH
-	if !isVector {
-		if dpr < 1 {
-			dpr = 1
-		}
-		natW, natH = pxW/dpr, pxH/dpr
-	}
-	fitScale = min(float32(1), min(maxW/natW, maxH/natH))
-	dispW, dispH = natW*fitScale, natH*fitScale
-	const minLongSide float32 = 64
-	if longSide := max(dispW, dispH); longSide > 0 && longSide < minLongSide {
-		if up := min(minLongSide/longSide, min(maxW/dispW, maxH/dispH)); up > 1 {
-			dispW, dispH, fitScale = dispW*up, dispH*up, fitScale*up
-		}
-	}
-	return dispW, dispH, fitScale
+	return lightbox.ComputeDisplaySize(pxW, pxH, isVector, dpr, maxW, maxH)
 }
 
 type lightboxMotionState struct {
 	wasOpen                       bool
 	openedPtr                     *state.ImageLightboxState
-	track                         anim.ImageFlightTrack
-	slide                         anim.ImageSlideTrack
+	flight                        lightbox.FlightController
+	slide                         lightbox.SlideTrack
 	lastImage                     state.LightboxImage
 	lastSource                    ui.ImageSource
 	lastRest                      ui.Rect
 	lastScale, lastOffX, lastOffY float32
-	origin                        anim.ImageFlightRect
+	origin                        lightbox.Origin
 	originIdx                     int
 	sourcePath                    string
 }
 
 func (st *lightboxMotionState) syncOwnedSource(c *ui.Context, open bool) {
-	if !open && st.track.Phase != anim.ImageFlightClosing {
+	if !open && !st.flight.Animating() {
 		st.lastSource, st.sourcePath = nil, ""
 		anim.SetLightboxOwnedSource(c, "")
 		return
@@ -316,7 +276,7 @@ func (st *lightboxMotionState) syncOwnedSource(c *ui.Context, open bool) {
 func (st *lightboxMotionState) syncFromApp(
 	c *ui.Context, lb *state.ImageLightboxState, rCard float32, reduced bool,
 	resolve func(state.LightboxImage) (ui.ImageSource, bool),
-) (open, flying, closing, sliding bool) {
+) (open, animating, sliding bool) {
 	now := c.Now()
 	open = lb != nil && len(lb.Images) > 0
 	if open {
@@ -333,10 +293,10 @@ func (st *lightboxMotionState) syncFromApp(
 			st.setOrigin(lb.Index, cur)
 			st.lastRest = ui.Rect{}
 			st.slide.Reset()
-			st.track.StartOpen(now, st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackEnterDuration, reduced)
+			st.flight.StartOpen(now, st.origin, reduced)
 		} else if lb.Index != st.originIdx {
 			st.setOrigin(lb.Index, cur)
-			st.track.Settle()
+			st.flight.Settle()
 		}
 		st.lastImage = cur
 		st.lastScale = lb.Scale
@@ -348,27 +308,18 @@ func (st *lightboxMotionState) syncFromApp(
 	} else if st.wasOpen {
 		st.wasOpen, st.openedPtr = false, nil
 		st.slide.Reset()
-		var start anim.ImageFlightRect
-		if st.track.Phase == anim.ImageFlightOpening {
-			if curBox, _, _, ok := st.track.SampleVisual(now); ok && curBox.Valid() {
-				start = curBox
-			}
-		}
-		if !start.Valid() && st.lastRest.W > 0 && st.lastRest.H > 0 {
-			start = anim.TransformedImageRect(st.lastRest, rCard, st.lastScale, st.lastOffX, st.lastOffY)
-		}
-		st.track.StartClose(now, start, st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackExitDuration, reduced)
+		st.flight.StartClose(now, st.lastRest, rCard, st.lastScale, st.lastOffX, st.lastOffY, st.origin, reduced)
 	}
 	if reduced {
 		st.slide.Reset()
 		if open {
-			st.track.Phase, st.track.StartPending, st.track.Duration = anim.ImageFlightSettled, false, 0
+			st.flight.Phase = lightbox.PhaseSettled
 		} else {
-			st.track.Reset()
+			st.flight.Reset()
 		}
 	}
 	st.syncOwnedSource(c, open)
-	return open, open && st.track.Phase == anim.ImageFlightOpening, !open && st.track.Phase == anim.ImageFlightClosing, open && st.slide.Active
+	return open, st.flight.Animating(), open && st.slide.Active
 }
 
 func (st *lightboxMotionState) startSlideStep(
@@ -380,8 +331,9 @@ func (st *lightboxMotionState) startSlideStep(
 	if st.slide.Active {
 		_, enterDX, _ := st.slide.SampleOffsets(now)
 		partingRect.X += enterDX
-	} else if lb.Scale > 1.01 || lb.OffsetX != 0 || lb.OffsetY != 0 {
-		partingRect = anim.TransformedImageRect(st.lastRest, rCard, lb.Scale, lb.OffsetX, lb.OffsetY).Rect
+	} else if lightbox.IsTransformed(lb.Scale, lb.OffsetX, lb.OffsetY) {
+		p := lightbox.TransformedPose(st.lastRest, rCard, lb.Scale, lb.OffsetX, lb.OffsetY)
+		partingRect = ui.Rect{X: p.Rect.X, Y: p.Rect.Y, W: p.Rect.W, H: p.Rect.H}
 	}
 	if partingRect.W <= 0 || partingRect.H <= 0 {
 		mw, mh := max(float32(200), ws.Width-120), max(float32(200), ws.Height-140)
@@ -391,7 +343,7 @@ func (st *lightboxMotionState) startSlideStep(
 	lb.Index = (lb.Index + delta + len(lb.Images)) % len(lb.Images)
 	cur := lb.Images[lb.Index]
 	st.setOrigin(lb.Index, cur)
-	st.track.Settle()
+	st.flight.Settle()
 	st.lastImage = cur
 	if src, _ := resolve(cur); src != nil {
 		st.lastSource = src
@@ -401,6 +353,6 @@ func (st *lightboxMotionState) startSlideStep(
 
 func (st *lightboxMotionState) setOrigin(idx int, cur state.LightboxImage) {
 	st.originIdx = idx
-	st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
+	st.origin = lightbox.OriginFromRect(cur.OriginRect, ui.Rect{}, cur.OriginRadius)
 	st.sourcePath = cur.Path
 }

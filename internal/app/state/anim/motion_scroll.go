@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -60,6 +61,11 @@ func SetScrollGestureResolver(fn ScrollGestureResolver) func() {
 	return layout.SetScrollGestureResolver(fn)
 }
 
+// BindWindowScrollClaim 在窗口根作用域登记并托管当前窗口的滚动认领条目，窗口卸载时自动释放。
+func BindWindowScrollClaim(c *ui.Context) {
+	layout.BindWindowScrollClaim(c)
+}
+
 // OverlayScrollbarSpec 透传独立 Overlay 滚动条外观与联动配置。
 type OverlayScrollbarSpec = layout.OverlayScrollbarSpec
 
@@ -83,18 +89,13 @@ func AttachNativeListPhysics(key string, wrap, listEl ui.Element, st *ui.ScrollS
 	return layout.AttachNativeListPhysics(key, wrap, listEl, st, opts)
 }
 
-// ProtectInnerScroll 为嵌在原生滚动容器内的可滚控件（如 TextAreaBase）声明滚动优先权。
-func ProtectInnerScroll(el ui.Element) {
-	layout.ProtectInnerScroll(el)
-}
-
 // OverlayScrollbar 独立绘制全端统一 Overlay 滚动条与滚动块。
 func OverlayScrollbar(spec OverlayScrollbarSpec) {
 	layout.OverlayScrollbar(spec)
 }
 
 // PlumeScrollThumb 委托绘制统一竖向 Overlay 滚动滑块。
-func PlumeScrollThumb[V layout.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
+func PlumeScrollThumb[V motion.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
 	layout.VerticalScrollThumb(key, st, viewH, hostHovered)
 }
 
@@ -191,8 +192,8 @@ func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool)
 }
 
 // PlumeCountUp 对齐旧 Plume useCountUp：驱动 token 数单调缓走（520ms）与 tok/s 双向缓走（240ms）。
-func PlumeCountUp[V layout.Float32Value](target V, dur time.Duration, bidirectional, reduced bool) ui.Reader[float32] {
-	readTarget, staticTarget, isStatic := float32ValueReader(target)
+func PlumeCountUp[V motion.Float32Value](target V, dur time.Duration, bidirectional, reduced bool) ui.Reader[float32] {
+	readTarget, staticTarget, isStatic := motion.Float32ValueReader(target)
 	if isStatic || dur <= 0 {
 		if isStatic {
 			return ui.NewSignal(staticTarget)

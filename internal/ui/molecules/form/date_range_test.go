@@ -36,7 +36,7 @@ func TestParseDateRangeAndPickerPresets(t *testing.T) {
 					End:        endVal,
 					StartLabel: "开始日期",
 					EndLabel:   "结束日期",
-					ErrorText:  "区间非法示例",
+					ErrorText:  func() string { return "区间非法示例" },
 					OnChange:   func() { onChangeCount++ },
 					Presets:    []DateRangePreset{{Key: "7d", Label: "近 7 天", Days: 7}},
 				})

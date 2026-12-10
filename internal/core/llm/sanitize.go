@@ -1,3 +1,4 @@
+// sanitize.go 负责发往模型 API 前的对话历史清洗、工具配对修补与 Extended Thinking 块稳定前置排序。
 package llm
 
 import (
@@ -20,12 +21,18 @@ func IsEmptyJSONObject(raw []byte) bool {
 	return len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
 }
 
-// orderAssistantBlocks 保证助手消息中的 thinking 块始终排在其它内容块之前，满足 Anthropic Extended Thinking 约束。
-func orderAssistantBlocks(parts []Content) []Content {
+// OrderThinkingFirst 将切片中满足 isThinking 的元素稳定前移至其余元素之前，以满足 Extended Thinking 协议约束。
+//
+// 当切片长度小于 2、isThinking 为 nil、或所有 thinking 块已位于非 thinking 块之前时，直接返回原切片且不产生新分配；
+// 仅在需要重排时分配等长新切片，保持 thinking 组内与非 thinking 组内各自的原有相对顺序，且不原地修改入参底层数组。
+func OrderThinkingFirst[T any](items []T, isThinking func(T) bool) []T {
+	if len(items) < 2 || isThinking == nil {
+		return items
+	}
 	hasNonThinking := false
 	needsReorder := false
-	for _, p := range parts {
-		if p.Type == "thinking" {
+	for _, item := range items {
+		if isThinking(item) {
 			if hasNonThinking {
 				needsReorder = true
 				break
@@ -35,20 +42,24 @@ func orderAssistantBlocks(parts []Content) []Content {
 		}
 	}
 	if !needsReorder {
-		return parts
+		return items
 	}
-	out := make([]Content, 0, len(parts))
-	for _, p := range parts {
-		if p.Type == "thinking" {
-			out = append(out, p)
+	out := make([]T, 0, len(items))
+	for _, item := range items {
+		if isThinking(item) {
+			out = append(out, item)
 		}
 	}
-	for _, p := range parts {
-		if p.Type != "thinking" {
-			out = append(out, p)
+	for _, item := range items {
+		if !isThinking(item) {
+			out = append(out, item)
 		}
 	}
 	return out
+}
+
+func isThinkingContent(p Content) bool {
+	return p.Type == "thinking"
 }
 
 // SanitizeHistory 在发往模型 API 前清洗对话历史，保证严格满足协议约束：
@@ -180,7 +191,7 @@ func SanitizeHistory(history []Message) []Message {
 		if n := len(merged); n > 0 && merged[n-1].Role == msg.Role {
 			merged[n-1].Content = append(merged[n-1].Content, msg.Content...)
 			if msg.Role == RoleAssistant {
-				merged[n-1].Content = orderAssistantBlocks(merged[n-1].Content)
+				merged[n-1].Content = OrderThinkingFirst(merged[n-1].Content, isThinkingContent)
 			}
 			if msg.StopReason != "" {
 				merged[n-1].StopReason = msg.StopReason
@@ -193,7 +204,7 @@ func SanitizeHistory(history []Message) []Message {
 		cp := msg
 		cp.Content = append([]Content(nil), msg.Content...)
 		if cp.Role == RoleAssistant {
-			cp.Content = orderAssistantBlocks(cp.Content)
+			cp.Content = OrderThinkingFirst(cp.Content, isThinkingContent)
 		}
 		merged = append(merged, cp)
 	}

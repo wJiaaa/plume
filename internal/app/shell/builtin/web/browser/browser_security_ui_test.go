@@ -227,17 +227,20 @@ func TestBrowserPopoutFactorySwitchUnloadsAllSessionTabs(t *testing.T) {
 	if err := p.OpenURLInPanel("sess-ui-1", "https://tab2.example.com", true); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	var tabs []domain.TabInfo
 	for {
 		tabs = p.mgr.ListTabs("sess-ui-1")
 		if len(tabs) == 2 && tabs[0].Loaded && tabs[1].Loaded {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatalf("expected both tabs initially loaded, got %+v", tabs)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 
 	mZH := locales.In("zh-Hans")

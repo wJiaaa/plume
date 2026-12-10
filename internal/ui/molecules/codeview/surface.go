@@ -175,7 +175,7 @@ func buildSectionBar(
 	ink := codeInkOf(ct, initP)
 	ui.Row().Key(key+"-bar").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
 		if isErr {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })), s.NoShrink(true))
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Palette.Danger), s.NoShrink(true))
 		}
 		if title != "" {
 			ui.Text(title).Style(s.Font("monospace"), s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
@@ -199,10 +199,10 @@ func buildSectionBar(
 		if copyText != "" {
 			action.CopyPillButton(action.CopyPillSpec{
 				Key:        key + "-copy",
-				Label:      copyLabel,
-				CopyText:   copyCaption,
-				CopiedText: copiedCaption,
-				Text:       copyText,
+				Label:      func() string { return copyLabel },
+				CopyText:   func() string { return copyCaption },
+				CopiedText: func() string { return copiedCaption },
+				Text:       func() string { return copyText },
 				Copied:     copied,
 				Height:     22,
 				FontSize:   11.5,
@@ -274,26 +274,6 @@ func ClipSpansForPreview(spans []ui.Span, maxLines, maxChars int, ellipsisColor 
 	return preview, totalLines, true
 }
 
-func boolValueReader[V ui.BoolValue](v V) (read func() bool, staticVal bool, isStatic bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, x, true
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }, false, true
-		}
-		return x, false, false
-	case *ui.Signal[bool]:
-		return x.Get, false, false
-	case *ui.Memo[bool]:
-		return x.Get, false, false
-	case *ui.Async[bool]:
-		return x.Get, false, false
-	default:
-		return func() bool { return false }, false, true
-	}
-}
-
 var expandChevronMotion = theme.MotionAttr(motion.Spec{
 	Transition: ui.Transition{
 		Animation: ui.Animation{
@@ -336,7 +316,7 @@ func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
 		}),
 	}
 
-	readExp, staticExp, isStatic := boolValueReader(expanded)
+	readExp, staticExp, isStatic := motion.BoolValueReader(expanded)
 	btn := ui.ButtonBase().Key(key).Style(attrs...).Label(label).Expanded(expanded)
 	btn.Children(func() {
 		ui.Text(label).Style(s.FontSize(11.5), s.SingleLine(true))

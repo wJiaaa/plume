@@ -78,16 +78,16 @@ func (a *view) buildModelsPage(m locales.Messages) {
 			return st.TransferMenuOpen
 		}
 		action.IconButton(action.IconSpec{
-			Key:          "models-transfer-more",
-			Icon:         icons.MoreHorizontal,
-			Label:        m.CommonMore(),
-			Size:         theme.HeightForm,
-			IconSize:     16,
-			Tone:         action.IconToneMuted,
-			ActiveFunc:   transferOpenFn,
-			HasExpanded:  true,
-			ExpandedFunc: transferOpenFn,
-			Ref:          &st.TransferBtnH,
+			Key:         "models-transfer-more",
+			Icon:        icons.MoreHorizontal,
+			Label:       func() string { return m.CommonMore() },
+			Size:        theme.HeightForm,
+			IconSize:    16,
+			Tone:        action.IconToneMuted,
+			Active:      transferOpenFn,
+			HasExpanded: true,
+			Expanded:    transferOpenFn,
+			Ref:         &st.TransferBtnH,
 			OnClick: func() {
 				st.TransferMenuOpen = !st.TransferMenuOpen
 				a.Signals.Notify(kit.DomainOverlays)
@@ -95,7 +95,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 		})
 		action.Button(action.ButtonSpec{
 			Key:   "models-add-provider",
-			Label: m.ModelSettingsAddProvider(),
+			Label: func() string { return m.ModelSettingsAddProvider() },
 			Icon:  icons.Plus,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeLG,
@@ -122,7 +122,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 			Key:    "models-vault-unreadable",
 			Tone:   feedback.BannerWarning,
 			Icon:   icons.CircleAlert,
-			Detail: m.ProviderVaultUnreadableBanner(errText),
+			Detail: func() string { return m.ProviderVaultUnreadableBanner(errText) },
 		})
 	})
 
@@ -225,7 +225,7 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 									ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
 								}
 								display.Badge(display.BadgeSpec{
-									Text:     m.ModelSettingsPluginTag(),
+									Text:     func() string { return m.ModelSettingsPluginTag() },
 									Tone:     display.BadgeNeutral,
 									Outlined: true,
 									FontSize: theme.FontMicro,
@@ -276,13 +276,13 @@ func (a *view) buildEmptyProvidersPane(m locales.Messages) {
 		Key:      "models-no-providers",
 		Icon:     icons.Layers,
 		IconSize: 28,
-		Title:    m.ModelSettingsNoProviders(),
-		Subtitle: m.ModelSettingsNoProvidersHint(),
+		Title:    func() string { return m.ModelSettingsNoProviders() },
+		Subtitle: func() string { return m.ModelSettingsNoProvidersHint() },
 		Actions: func() {
 			ui.Row().Style(s.Wrap(true), s.Justify(s.Center), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:   "models-add-first",
-					Label: m.ModelSettingsAddFirst(),
+					Label: func() string { return m.ModelSettingsAddFirst() },
 					Icon:  icons.Plus,
 					Tone:  action.TonePrimary,
 					Size:  action.SizeLG,
@@ -293,7 +293,7 @@ func (a *view) buildEmptyProvidersPane(m locales.Messages) {
 				})
 				action.Button(action.ButtonSpec{
 					Key: "models-connect-chatgpt-empty",
-					LabelFunc: func() string {
+					Label: func() string {
 						_ = a.Signals.Watch(kit.DomainSettings)
 						if a.Settings.SettingsModels.ChatgptAuthorizing {
 							return m.ProviderChatGPTConnecting()
@@ -303,7 +303,7 @@ func (a *view) buildEmptyProvidersPane(m locales.Messages) {
 					Icon: icons.Sparkles,
 					Tone: action.ToneOutline,
 					Size: action.SizeLG,
-					DisabledFunc: func() bool {
+					Disabled: func() bool {
 						_ = a.Signals.Watch(kit.DomainSettings)
 						return setproviders.ChatGPTBusy(a.App)
 					},
@@ -348,10 +348,10 @@ func (a *view) buildModelCatalogStatus(m locales.Messages) {
 			}
 			action.Button(action.ButtonSpec{
 				Key:      "models-catalog-update",
-				Label:    updateLabel,
+				Label:    func() string { return updateLabel },
 				Tone:     action.ToneGhost,
 				Size:     action.SizeXS,
-				Disabled: k.updating,
+				Disabled: func() bool { return k.updating },
 				OnClick:  func() { setproviders.UpdateModelCatalogNow(a.App, a.host.Providers) },
 			})
 			if k.hasRes {

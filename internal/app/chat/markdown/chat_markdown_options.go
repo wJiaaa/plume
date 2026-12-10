@@ -127,8 +127,9 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 	if target == nil {
 		return a.optionsForSession(p, cwd, a.ActiveSessionID(), msgID, kind)
 	}
+	initTheme := a.themeForKind(p, kind)
 	opts := &markdown.Options{
-		Theme:          a.themeForKind(p, kind),
+		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       true,
 		ShareSelection: true,
 	}
@@ -156,8 +157,9 @@ func (a *view) configureMarkdownOptionsForPane(target *state.ChatPane, opts *mar
 // optionsForSession 按显式 (cwd, sessionID, msgID, kind) 分配完全独立的 *markdown.Options 与回调绑定，
 // 保证同帧交替渲染多会话时各回调目标 100% 隔离、永不串位。
 func (a *view) optionsForSession(p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) *markdown.Options {
+	initTheme := a.themeForKind(p, kind)
 	opts := &markdown.Options{
-		Theme:          a.themeForKind(p, kind),
+		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       true,
 		ShareSelection: true,
 	}
@@ -188,7 +190,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 
 	opts.StripEmoji = kind == KindReply || kind == KindThinking
 	if theme.IsBound() {
-		opts.ThemeFunc = func() *markdown.Theme {
+		opts.Theme = func() *markdown.Theme {
 			_ = a.Signals.Watch(kit.DomainSettings)
 			return a.themeForKind(pal.Get(), kind)
 		}

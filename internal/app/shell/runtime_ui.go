@@ -280,6 +280,7 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 				a.sessions.AttachFilePathsFor(cp, attachPaths)
 			}
 			deskwin.SyncSessionWindowDraftByID(&a.App, sid)
+			notifyComposer()
 			if sw.Win != nil {
 				sw.Win.Focus()
 				sw.Win.Update(func() {})

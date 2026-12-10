@@ -363,7 +363,14 @@ func (a *view) buildConnectMagpieButtonFor(pc paneComposer) {
 		ui.Text(readLabel).Style(s.FontSize(theme.FontControl), s.TextColor(fgFn), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 	})
 }
-func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW float32, isPopout, userTyped bool, chips []richinput.InlineChip) {
+func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW float32, isPopout, userTyped bool, chips []richinput.InlineChip, syncCross func()) {
+	doCrossSync := func() {
+		if syncCross != nil {
+			syncCross()
+			return
+		}
+		a.syncDraftCrossWindow(pc)
+	}
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	if pc.draft.PendingDraft != "" || pc.draft.PendingDraftSet {
 		appliedDraft, fromPeer := pc.draft.PendingDraft, pc.draft.PendingDraftFromPopout
@@ -375,16 +382,16 @@ func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW flo
 		pc.draft.PendingDraftFromPopout = false
 		pc.draft.PendingDraftFromMain = false
 		if fromPeer && userTyped {
-			a.syncDraftCrossWindow(pc)
+			doCrossSync()
 		} else {
 			pc.draft.ComposerField.ReplaceMarkdownWithChips(appliedDraft, &pc.draft.Input, chips, availW, fontSize, lineH)
 			syncInsertedChipSetFor(pc.draft)
 			if !fromPeer {
-				a.syncDraftCrossWindow(pc)
+				doCrossSync()
 			}
 		}
 	} else if userTyped {
-		a.syncDraftCrossWindow(pc)
+		doCrossSync()
 	}
 	_ = a.materializePendingQuotesFor(pc, cardW) || (!userTyped && a.pruneRemovedQuoteChipsFor(pc, cardW, locales.In(loc), theme.Peek()))
 	if pc.ac.PendingCursor >= 0 {

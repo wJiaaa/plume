@@ -132,7 +132,7 @@ func buildDetailCodeBlock(key, title, text string, host TraceHost, lbl Labels, _
 				Key:      "diag-detail-copy-" + key,
 				Label:    lbl.Copy,
 				Tooltip:  lbl.Copy,
-				Text:     text,
+				Text:     func() string { return text },
 				Size:     theme.HeightXS,
 				IconSize: 12,
 				OnWrite:  host.OnCopyText,

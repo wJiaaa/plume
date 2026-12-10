@@ -228,7 +228,7 @@ func (a *view) buildToastViewportAt(topPad float32) {
 			Tone:         tone,
 			Icon:         icon,
 			CloseIcon:    icons.Close,
-			CloseLabel:   ui.Untrack(locales.CommonDismissToast),
+			CloseLabel:   locales.CommonDismissToast,
 			Title:        t.Title,
 			Detail:       t.Description,
 			Count:        count,

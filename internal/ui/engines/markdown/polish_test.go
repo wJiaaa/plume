@@ -369,7 +369,7 @@ func TestListNestedHeadingFlattened(t *testing.T) {
 			{Size: 1.5, Weight: 700, Color: style.RGB(20, 30, 40), Top: 2.0, Bottom: 1.0, LetterSpacing: -0.015},
 		},
 	}
-	o := &Options{Theme: thCfg}
+	o := &Options{Theme: func() *Theme { return thCfg }}
 	src := "# Top Title\n\n- # List Title\n\n  After list title\n\n- Normal first\n\n  After normal first\n"
 	var v *ViewElement
 	tt := ui.NewTester(func() { v = View(src, o) }, 600, 600)
@@ -464,14 +464,18 @@ func TestNestedListMarkers(t *testing.T) {
 
 func TestThemeLetterSpacing(t *testing.T) {
 	src := "# Heading\n\nBody text with `inlineCode`.\n\n```go\nconst x = 1\n```\n"
-	oSpaced := &Options{Theme: &Theme{
-		FontSize:      16,
-		LetterSpacing: 0.2,
-		Headings:      [6]HeadingStyle{{Size: 1.5, LetterSpacing: -0.05}},
+	oSpaced := &Options{Theme: func() *Theme {
+		return &Theme{
+			FontSize:      16,
+			LetterSpacing: 0.2,
+			Headings:      [6]HeadingStyle{{Size: 1.5, LetterSpacing: -0.05}},
+		}
 	}}
-	oPlain := &Options{Theme: &Theme{
-		FontSize: 16,
-		Headings: [6]HeadingStyle{{Size: 1.5}},
+	oPlain := &Options{Theme: func() *Theme {
+		return &Theme{
+			FontSize: 16,
+			Headings: [6]HeadingStyle{{Size: 1.5}},
+		}
 	}}
 
 	var vSpaced, vPlain *ViewElement

@@ -131,7 +131,7 @@ func TestChipAtomicEditClickAndClipboard(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(&st, value, pal, Options{
 			Key:          "chip-test",
-			Label:        "芯片测试框",
+			Label:        func() string { return "芯片测试框" },
 			Ref:          &ed,
 			AutoFocus:    true,
 			PadTop:       8,
@@ -247,7 +247,7 @@ func TestQuoteStyleChipTailTruncateTokenCopyAndUndo(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(&st, value, pal, Options{
 			Key:          "quote-chip-test",
-			Label:        "引文测试框",
+			Label:        func() string { return "引文测试框" },
 			Ref:          &ed,
 			AutoFocus:    true,
 			PadTop:       10,
@@ -358,7 +358,7 @@ func TestInlineChipsZeroBaselineAndHeightShift(t *testing.T) {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float)).Children(func() {
 			View(&st, value, pal, Options{
 				Key:          "zero-shift-test",
-				Label:        "基线测试框",
+				Label:        func() string { return "基线测试框" },
 				Ref:          &ed,
 				AutoFocus:    true,
 				FontSize:     14,

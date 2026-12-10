@@ -152,9 +152,13 @@ func buildDetailActionRow(
 			if effectivelyInstalled {
 				if cb.OnUninstallLocal != nil && (!nonMarketActive || activeOrigin == coremarket.OriginLocal) {
 					action.Button(action.ButtonSpec{
-						Key: "market-detail-uninstall-local", Label: "卸载本地版", Icon: icons.Trash2,
-						Tone: action.ToneDangerOutline, Size: action.SizeXL, Disabled: busy,
-						OnClick: cb.OnUninstallLocal,
+						Key:      "market-detail-uninstall-local",
+						Label:    func() string { return "卸载本地版" },
+						Icon:     icons.Trash2,
+						Tone:     action.ToneDangerOutline,
+						Size:     action.SizeXL,
+						Disabled: func() bool { return busy },
+						OnClick:  cb.OnUninstallLocal,
 					})
 				}
 				return
@@ -165,8 +169,12 @@ func buildDetailActionRow(
 					lbl = "安装中…"
 				}
 				action.Button(action.ButtonSpec{
-					Key: "market-detail-install", Label: lbl, Icon: icons.Download,
-					Tone: action.TonePrimary, Size: action.SizeXL, Disabled: busy,
+					Key:      "market-detail-install",
+					Label:    func() string { return lbl },
+					Icon:     icons.Download,
+					Tone:     action.TonePrimary,
+					Size:     action.SizeXL,
+					Disabled: func() bool { return busy },
 					OnClick: func() {
 						if cb.OnInstall != nil {
 							cb.OnInstall(entry)
@@ -182,7 +190,11 @@ func buildDetailActionRow(
 				lbl = "更新中…"
 			}
 			action.Button(action.ButtonSpec{
-				Key: "market-detail-update", Label: lbl, Tone: action.ToneAccent, Size: action.SizeXL, Disabled: busy,
+				Key:      "market-detail-update",
+				Label:    func() string { return lbl },
+				Tone:     action.ToneAccent,
+				Size:     action.SizeXL,
+				Disabled: func() bool { return busy },
 				OnClick: func() {
 					if cb.OnInstall != nil {
 						cb.OnInstall(entry)
@@ -191,8 +203,12 @@ func buildDetailActionRow(
 			})
 		}
 		action.Button(action.ButtonSpec{
-			Key: "market-detail-uninstall", Label: "卸载", Icon: icons.Trash2,
-			Tone: action.ToneDangerOutline, Size: action.SizeXL, Disabled: busy,
+			Key:      "market-detail-uninstall",
+			Label:    func() string { return "卸载" },
+			Icon:     icons.Trash2,
+			Tone:     action.ToneDangerOutline,
+			Size:     action.SizeXL,
+			Disabled: func() bool { return busy },
 			OnClick: func() {
 				if cb.OnUninstall != nil {
 					cb.OnUninstall(entry)
@@ -217,7 +233,7 @@ func buildDetailMetaBadges(
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6), style.Padding(theme.Space2, 0, 0, 0)).Children(func() {
 		if entry.Author != "" {
-			display.Badge(display.BadgeSpec{Text: entry.Author, Tone: display.BadgeNeutral})
+			display.Badge(display.BadgeSpec{Text: func() string { return entry.Author }, Tone: display.BadgeNeutral})
 		}
 		ui.DynamicOn(func() string {
 			cur := installMemo.Get()
@@ -227,27 +243,47 @@ func buildDetailMetaBadges(
 			return entry.Version
 		}, func(ver string) {
 			if ver != "" {
-				display.Badge(display.BadgeSpec{Text: "v" + ver, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(display.BadgeSpec{
+					Text:     func() string { return "v" + ver },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+				})
 			}
 		})
 		if rtLbl := RuntimeDisplayLabel(rt); rtLbl != "" {
-			display.Badge(display.BadgeSpec{Key: "market-detail-runtime", Text: rtLbl, Tone: display.BadgeInfo})
+			display.Badge(display.BadgeSpec{
+				Key:  "market-detail-runtime",
+				Text: func() string { return rtLbl },
+				Tone: display.BadgeInfo,
+			})
 		}
 		if protoVer > 0 {
-			display.Badge(display.BadgeSpec{Key: "market-detail-protocol", Text: fmt.Sprintf("Protocol v%d", protoVer), Tone: display.BadgeNeutral, Outlined: true})
+			display.Badge(display.BadgeSpec{
+				Key:      "market-detail-protocol",
+				Text:     func() string { return fmt.Sprintf("Protocol v%d", protoVer) },
+				Tone:     display.BadgeNeutral,
+				Outlined: true,
+			})
 		}
 		if cat := strings.TrimSpace(entry.Category); cat != "" && cat != coremarket.UnfiledCategory {
-			display.Badge(display.BadgeSpec{Text: cat, Tone: display.BadgeInfo})
+			display.Badge(display.BadgeSpec{Text: func() string { return cat }, Tone: display.BadgeInfo})
 		} else if entry.Category == coremarket.UnfiledCategory && otherLabel != "" {
-			display.Badge(display.BadgeSpec{Text: otherLabel, Tone: display.BadgeNeutral})
+			display.Badge(display.BadgeSpec{Text: func() string { return otherLabel }, Tone: display.BadgeNeutral})
 		}
 		if entry.License != "" {
-			display.Badge(display.BadgeSpec{Text: entry.License, Tone: display.BadgeNeutral, Outlined: true})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return entry.License },
+				Tone:     display.BadgeNeutral,
+				Outlined: true,
+			})
 		}
 		if hp := strings.TrimSpace(entry.Homepage); hp != "" && cb.OnOpenURL != nil {
 			action.Button(action.ButtonSpec{
-				Key: "market-detail-homepage", Label: "主页", Icon: icons.ArrowUpRight,
-				Tone: action.ToneGhost, Size: action.SizeSM,
+				Key:     "market-detail-homepage",
+				Label:   func() string { return "主页" },
+				Icon:    icons.ArrowUpRight,
+				Tone:    action.ToneGhost,
+				Size:    action.SizeSM,
 				OnClick: func() { cb.OnOpenURL(hp) },
 			})
 		}
@@ -282,17 +318,32 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 				style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })),
 			)
 			if observeAll {
-				display.Badge(display.BadgeSpec{Key: "market-detail-observe-all", Text: "可观察全部会话（observe: all）", Tone: display.BadgeWarning, Dot: true})
+				display.Badge(display.BadgeSpec{
+					Key:  "market-detail-observe-all",
+					Text: func() string { return "可观察全部会话（observe: all）" },
+					Tone: display.BadgeWarning,
+					Dot:  true,
+				})
 			}
 			shown, extra := perms, 0
 			if len(shown) > 8 {
 				extra, shown = len(shown)-8, shown[:8]
 			}
 			for i, perm := range shown {
-				display.Badge(display.BadgeSpec{Key: fmt.Sprintf("market-detail-perm-%d", i), Text: perm, Tone: display.BadgeNeutral, Outlined: true, FontSize: theme.FontMicro})
+				display.Badge(display.BadgeSpec{
+					Key:      fmt.Sprintf("market-detail-perm-%d", i),
+					Text:     func() string { return perm },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+					FontSize: theme.FontMicro,
+				})
 			}
 			if extra > 0 {
-				display.Badge(display.BadgeSpec{Text: fmt.Sprintf("+%d", extra), Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
+				display.Badge(display.BadgeSpec{
+					Text:     func() string { return fmt.Sprintf("+%d", extra) },
+					Tone:     display.BadgeNeutral,
+					FontSize: theme.FontMicro,
+				})
 			}
 		})
 		if observeAll {
@@ -346,13 +397,15 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 			if cb.HasSettings && cb.BuildInlineSettings != nil {
 				action.Button(action.ButtonSpec{
 					Key: "market-detail-inline-settings",
-					LabelFunc: func() string {
+					Label: func() string {
 						if expandedFn() {
 							return "收起配置"
 						}
 						return "展开配置"
 					},
-					Icon: icons.Sliders, Tone: action.ToneOutline, Size: action.SizeSM,
+					Icon: icons.Sliders,
+					Tone: action.ToneOutline,
+					Size: action.SizeSM,
 					OnClick: func() {
 						st.ToggleInlineSettings(entry.ID)
 						sig.SyncFromState()
@@ -361,13 +414,20 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 			}
 			if cb.HasSettings && cb.OnOpenPluginSettings != nil {
 				action.Button(action.ButtonSpec{
-					Key: "market-detail-open-settings", Label: "配置插件", Icon: icons.Settings, Tone: action.ToneOutline, Size: action.SizeSM,
+					Key:     "market-detail-open-settings",
+					Label:   func() string { return "配置插件" },
+					Icon:    icons.Settings,
+					Tone:    action.ToneOutline,
+					Size:    action.SizeSM,
 					OnClick: func() { cb.OnOpenPluginSettings(entry.ID) },
 				})
 			}
 			if cb.OnGoToInstalled != nil {
 				action.Button(action.ButtonSpec{
-					Key: "market-detail-goto-installed", Label: targetLabel, Tone: action.ToneOutline, Size: action.SizeSM,
+					Key:     "market-detail-goto-installed",
+					Label:   func() string { return targetLabel },
+					Tone:    action.ToneOutline,
+					Size:    action.SizeSM,
 					OnClick: func() { cb.OnGoToInstalled(targetTab) },
 				})
 			}

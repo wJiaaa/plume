@@ -18,27 +18,6 @@ import (
 type ipLookupFunc func(ctx context.Context, network, host string) ([]net.IP, error)
 type rawDialFunc func(ctx context.Context, network, address string) (net.Conn, error)
 
-// blockedIPPrefixes 补齐标准库 IsPrivate/IsLoopback 之外的 SSRF 高危网段：
-// 当前网络 0.0.0.0/8、CGNAT/阿里云元数据/Tailscale 100.64.0.0/10、保留/基准/文档段、NAT64 64:ff9b::/96 与 IPv4 兼容段。
-var blockedIPPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("2001:db8::/32"),
-	netip.MustParsePrefix("2001:10::/28"),
-	netip.MustParsePrefix("2001:20::/28"),
-	netip.MustParsePrefix("2002::/16"),
-	netip.MustParsePrefix("::/96"),
-}
-
 // isPrivateHost 校验目标主机名是否属于本机、私网、非标准 IPv4 或高危保留网段。
 func isPrivateHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
@@ -60,10 +39,11 @@ func isPrivateHost(host string) bool {
 		return isPrivateAddr(addr)
 	}
 	// 拒绝 127.1、0x7f000001、2130706433、0177.0.0.1 等非标准 IPv4 写法，防止被 OS 解析器还原为内网 IP。
-	return isNonStandardIPv4(h)
+	return netguard.IsNonStandardNumericIPv4(h)
 }
 
 // isPrivateAddr 归一化 IPv4-mapped IPv6 与 zone 后，逐一核验所有本机/私网/多播/元数据/NAT64/保留段。
+// web_fetch 默认无条件拦截回环及 198.18.0.0/15；公网域名经 DNS 解析出的 TUN Fake-IP 由拨号器另行按 IsAllowedTUNFakeIP 放行。
 func isPrivateAddr(addr netip.Addr) bool {
 	addr = addr.Unmap().WithZone("")
 	if !addr.IsValid() {
@@ -74,51 +54,7 @@ func isPrivateAddr(addr netip.Addr) bool {
 		addr.IsMulticast() || addr.IsUnspecified() {
 		return true
 	}
-	for _, pfx := range blockedIPPrefixes {
-		if pfx.Contains(addr) {
-			return true
-		}
-	}
-	return false
-}
-
-// isNonStandardIPv4 识别 inet_aton 风格的 1~4 段纯数字/八进制/十六进制主机名（标准 IPv4 已被 netip.ParseAddr 提前消费）。
-func isNonStandardIPv4(h string) bool {
-	parts := strings.Split(h, ".")
-	if len(parts) < 1 || len(parts) > 4 {
-		return false
-	}
-	for _, p := range parts {
-		if !isNumericIPv4Part(p) {
-			return false
-		}
-	}
-	return true
-}
-
-func isNumericIPv4Part(part string) bool {
-	if part == "" {
-		return false
-	}
-	if strings.HasPrefix(part, "0x") || strings.HasPrefix(part, "0X") {
-		hexPart := part[2:]
-		if hexPart == "" {
-			return false
-		}
-		for i := 0; i < len(hexPart); i++ {
-			c := hexPart[i]
-			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-				return false
-			}
-		}
-		return true
-	}
-	for i := 0; i < len(part); i++ {
-		if part[i] < '0' || part[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return netguard.IsBlockedSSRFPrefix(addr)
 }
 
 // newSafeTransport 克隆默认 Transport，禁用环境代理（防代理绕过 SSRF）并注入防 DNS Rebinding 的安全 DialContext。

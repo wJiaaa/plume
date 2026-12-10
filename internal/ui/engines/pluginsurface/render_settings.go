@@ -93,7 +93,12 @@ func renderSimpleSettingsHeader(keyPrefix, title, sub, badge string) {
 					ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)), s.Grow(1), s.MinWidth(0))
 				}
 				if badge != "" {
-					display.Badge(display.BadgeSpec{Key: keyPrefix + "-badge", Text: badge, Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
+					display.Badge(display.BadgeSpec{
+						Key:      keyPrefix + "-badge",
+						Text:     func() string { return badge },
+						Tone:     display.BadgeNeutral,
+						FontSize: theme.FontMicro,
+					})
 				}
 			})
 		}
@@ -246,7 +251,13 @@ func (st *State) renderSettingsCallout(key string, surf Surface, n uischema.Node
 			}
 		})
 		if cmd != "" {
-			copyBtn, _ := action.CopyButton(action.CopySpec{Key: key + "-copy", Label: "复制命令", Tooltip: "复制 " + cmd, Text: cmd, Size: theme.HeightSM})
+			copyBtn, _ := action.CopyButton(action.CopySpec{
+				Key:     key + "-copy",
+				Label:   "复制命令",
+				Tooltip: "复制 " + cmd,
+				Text:    func() string { return cmd },
+				Size:    theme.HeightSM,
+			})
 			copyBtn.Style(s.Background(theme.ColorOf(r, colorCard)))
 		}
 	})
@@ -326,8 +337,14 @@ func (st *State) renderSettingsModelDirectory(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
 	).Children(func() {
 		form.SearchBox(form.SearchBoxSpec{
-			BoxKey: stableKey + "-msearch-box", InputKey: stableKey + "-msearch-in", ClearKey: stableKey + "-msearch-clr",
-			Query: uiSt.modelQuery, Label: "筛选模型", Placeholder: "筛选模型名称或 ID…", ClearLabel: "清除筛选", Height: theme.HeightMD,
+			BoxKey:      stableKey + "-msearch-box",
+			InputKey:    stableKey + "-msearch-in",
+			ClearKey:    stableKey + "-msearch-clr",
+			Query:       uiSt.modelQuery,
+			Label:       "筛选模型",
+			Placeholder: "筛选模型名称或 ID…",
+			ClearLabel:  func() string { return "清除筛选" },
+			Height:      theme.HeightMD,
 		})
 		ui.Text(func() string {
 			q := strings.ToLower(strings.TrimSpace(uiSt.modelQuery.Get()))
@@ -372,7 +389,10 @@ func (st *State) renderSettingsModelDirectory(
 				ui.Text("未找到匹配的模型").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkFaint)))
 				if rawQ != "" {
 					action.Button(action.ButtonSpec{
-						Key: gKey + "-mclear", Label: "清除筛选", Tone: action.ToneGhost, Size: action.SizeSM,
+						Key:     gKey + "-mclear",
+						Label:   func() string { return "清除筛选" },
+						Tone:    action.ToneGhost,
+						Size:    action.SizeSM,
 						OnClick: func() { uiSt.modelQuery.Set("") },
 					})
 				}

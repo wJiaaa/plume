@@ -83,7 +83,11 @@ func TestViewChunkMatchesUnsplitLayoutLinksFootnotesAndRevealed(t *testing.T) {
 
 			chunkCol = ui.Column().Style(style.Width(600), style.NoShrink(true)).Selectable().Children(func() {
 				for idx := 0; idx < prep.ChunkCount(); idx++ {
-					gap := prep.ChunkTopGap(idx, opts.Theme)
+					var th *Theme
+					if opts.Theme != nil {
+						th = opts.Theme()
+					}
+					gap := prep.ChunkTopGap(idx, th)
 					row := ui.Column().Style(style.Width(style.Fill), optAttr(gap > 0, style.Margin(gap, 0, 0, 0)))
 					row.Children(func() {
 						v := ViewChunk(prep, idx, opts)

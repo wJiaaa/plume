@@ -99,7 +99,7 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 					Key:    "provider-save-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   icons.CircleAlert,
-					Detail: saveErr,
+					Detail: func() string { return saveErr },
 				})
 			})
 
@@ -250,7 +250,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 			action.IconButton(action.IconSpec{
 				Key:      "provider-rename-icon-" + providerID,
 				Icon:     icons.Pencil,
-				Label:    m.ProviderRename(),
+				Label:    func() string { return m.ProviderRename() },
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneGhost,
@@ -265,11 +265,11 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 			action.IconButton(action.IconSpec{
 				Key:      "provider-delete-icon-" + providerID,
 				Icon:     icons.Trash2,
-				Label:    m.ProviderDelete(),
+				Label:    func() string { return m.ProviderDelete() },
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneDangerHover,
-				DisabledFunc: func() bool {
+				Disabled: func() bool {
 					_ = a.Signals.Watch(kit.DomainSettings)
 					cur := setproviders.FindDisplayProvider(a.App, providerID)
 					return cur != nil && cur.Route == llm.ProviderRouteChatGPTPlan && setproviders.ChatGPTBusy(a.App)

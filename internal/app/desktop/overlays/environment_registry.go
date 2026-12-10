@@ -339,7 +339,9 @@ func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32) {
 	envState := a.EnvCardStateFor(renderPane)
 	envRt := a.EnvRuntimeStateFor(renderPane)
 	dockSlot, hasPaneHost := envState.DockedActive, renderPane != nil
-	envState.SyncStageWidth(width)
+	if _, changed := envState.SyncStageWidthQuiet(width); changed {
+		c.Post(envState.Touch)
+	}
 
 	ui.DynamicOn(func() uint64 {
 		return a.watchEnvCardSig(c, sid, sv, envState, envRt, dockSlot, hasPaneHost)

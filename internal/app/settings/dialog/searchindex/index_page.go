@@ -61,7 +61,7 @@ func BuildIndexPage(st *IndexState, host IndexHost) {
 					Key:    "index-no-workspace",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.Folder,
-					Detail: lbl.NoWorkspaceHint,
+					Detail: func() string { return lbl.NoWorkspaceHint },
 				})
 			} else {
 				ui.DynamicOn(st.rev.Get, func(_ uint64) {
@@ -70,7 +70,7 @@ func BuildIndexPage(st *IndexState, host IndexHost) {
 							Key:    "index-stats-error",
 							Tone:   feedback.BannerDanger,
 							Icon:   ic.Alert,
-							Detail: st.StatsError,
+							Detail: func() string { return st.StatsError },
 						})
 					}
 					if st.HasStats && st.Stats.Truncated {
@@ -78,8 +78,8 @@ func BuildIndexPage(st *IndexState, host IndexHost) {
 							Key:    "index-truncated-banner",
 							Tone:   feedback.BannerWarning,
 							Icon:   ic.Alert,
-							Title:  lbl.TruncatedTitle,
-							Detail: lbl.TruncatedDetail,
+							Title:  func() string { return lbl.TruncatedTitle },
+							Detail: func() string { return lbl.TruncatedDetail },
 						})
 					}
 				})
@@ -143,8 +143,12 @@ func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName stri
 	).Children(func() {
 		if len(host.Projects) > 1 {
 			form.Select(form.SelectSpec{
-				Key: "index-ws-select", Label: lbl.WorkspaceLabel, Value: wsName, Width: 240,
-				Open: st.projectMenuSig, Ref: &st.ProjectAnchor,
+				Key:     "index-ws-select",
+				Label:   lbl.WorkspaceLabel,
+				Value:   func() string { return wsName },
+				Width:   240,
+				Open:    st.projectMenuSig.Get,
+				Ref:     &st.ProjectAnchor,
 				OnClick: func() { st.setProjectMenu(!st.ProjectMenuOpen) },
 			})
 			ui.Spacer()
@@ -175,9 +179,13 @@ func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName stri
 				rebuildLabel = lbl.RebuildingAction
 			}
 			action.Button(action.ButtonSpec{
-				Key: "index-rebuild-btn", Label: rebuildLabel, Icon: ic.Refresh,
-				Tone: action.ToneOutline, Size: action.SizeMD, Disabled: wsRoot == "" || rebuilding,
-				OnClick: func() { _ = RebuildIndex(st, host, wsRoot) }, // 错误写入 st.StatsError 横幅。
+				Key:      "index-rebuild-btn",
+				Label:    func() string { return rebuildLabel },
+				Icon:     ic.Refresh,
+				Tone:     action.ToneOutline,
+				Size:     action.SizeMD,
+				Disabled: func() bool { return wsRoot == "" || rebuilding },
+				OnClick:  func() { _ = RebuildIndex(st, host, wsRoot) }, // 错误写入 st.StatsError 横幅。
 			})
 		})
 	})
@@ -347,7 +355,11 @@ func buildEmbeddedSearchFooter(st *IndexState, host IndexHost, wsRoot string, lb
 
 			ui.Show(func() bool { return st.querySig.Get() != "" }, func() {
 				action.IconButton(action.IconSpec{
-					Key: "index-search-clear", Icon: ic.Close, Label: "清空试搜词", Size: 18, IconSize: 11,
+					Key:      "index-search-clear",
+					Icon:     ic.Close,
+					Label:    func() string { return "清空试搜词" },
+					Size:     18,
+					IconSize: 11,
 					OnClick: func() {
 						st.setQuery("")
 						_ = RunInteractiveSearch(st, host, wsRoot)
@@ -420,7 +432,10 @@ func buildSearchResultsList(res symbols.SearchResult, host IndexHost, wsRoot str
 				})
 				row.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						display.Badge(display.BadgeSpec{Text: string(sym.Kind), Tone: kindBadgeTone(sym.Kind)})
+						display.Badge(display.BadgeSpec{
+							Text: func() string { return string(sym.Kind) },
+							Tone: kindBadgeTone(sym.Kind),
+						})
 						ui.Text(symTitle).Style(
 							s.Font("monospace"), s.FontSize(theme.FontSmall),
 							s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink),

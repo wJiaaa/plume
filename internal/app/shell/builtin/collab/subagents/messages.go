@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
@@ -106,18 +107,8 @@ func isEnglishLocale(m locales.Messages) bool {
 	return strings.HasPrefix(m.MenuAboutApp(), "About")
 }
 
-func readLocalesForUI(c *ui.Context, m locales.Messages) func() locales.Messages {
-	return func() locales.Messages {
-		if c != nil {
-			if loc := strings.TrimSpace(c.Locale()); loc != "" {
-				return locales.In(loc)
-			}
-		}
-		return m
-	}
-}
 func readBundleForUI(c *ui.Context, m locales.Messages) func() msgBundle {
-	readM := readLocalesForUI(c, m)
+	readM := kit.ReadLocalesForUI(c, m)
 	return func() msgBundle { return bundleForLocales(readM()) }
 }
 func bundleForLocales(m locales.Messages) msgBundle {

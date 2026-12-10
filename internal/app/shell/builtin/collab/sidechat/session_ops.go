@@ -4,7 +4,6 @@ package sidechat
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,52 +18,18 @@ import (
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 )
 
-type uiMount struct {
-	ctx *ui.Context
-	rev *ui.Signal[uint64]
-}
-
 func (p *Plugin) mountUISignal() *ui.Signal[uint64] {
-	rev := ui.NewSignal[uint64](0)
-	c := currentUIContext()
-	if p == nil || c == nil {
-		return rev
+	if p == nil {
+		return ui.NewSignal[uint64](0)
 	}
-	m := &uiMount{ctx: c, rev: rev}
-	p.mu.Lock()
-	p.uiMounts = append(p.uiMounts, m)
-	p.mu.Unlock()
-	ui.OnCleanup(func() {
-		p.mu.Lock()
-		for i, cur := range p.uiMounts {
-			if cur == m {
-				p.uiMounts = slices.Delete(p.uiMounts, i, i+1)
-				break
-			}
-		}
-		p.mu.Unlock()
-	})
-	return rev
+	return p.uiMounts.Mount()
 }
 
 func (p *Plugin) notifyUIMounts() {
 	if p == nil {
 		return
 	}
-	p.mu.RLock()
-	var mounts []*uiMount
-	if len(p.uiMounts) > 0 {
-		mounts = append([]*uiMount(nil), p.uiMounts...)
-	}
-	p.mu.RUnlock()
-	for _, m := range mounts {
-		mount := m
-		if mount.ctx != nil {
-			mount.ctx.Post(func() {
-				mount.rev.Update(func(v uint64) uint64 { return v + 1 })
-			})
-		}
-	}
+	_ = p.uiMounts.Notify()
 }
 
 // notifyDomains 仅在 UI 主线程调用：唤醒已挂载的插件局部信号与宿主对应渲染域信号。
@@ -74,26 +39,8 @@ func (p *Plugin) notifyDomains(domains ...kit.UIDomain) {
 	if p == nil {
 		return
 	}
-	p.mu.RLock()
-	var mounts []*uiMount
-	if len(p.uiMounts) > 0 {
-		mounts = append([]*uiMount(nil), p.uiMounts...)
-	}
-	p.mu.RUnlock()
-
 	curCtx := currentUIContext()
-	var postCtx *ui.Context
-	for _, m := range mounts {
-		mount := m
-		if mount.ctx != nil {
-			if postCtx == nil {
-				postCtx = mount.ctx
-			}
-			mount.ctx.Post(func() {
-				mount.rev.Update(func(v uint64) uint64 { return v + 1 })
-			})
-		}
-	}
+	postCtx := p.uiMounts.Notify()
 	if p.app == nil || len(domains) == 0 {
 		return
 	}

@@ -143,8 +143,8 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-diag-refresh-btn",
 				Icon:     ic.Refresh,
-				Label:    lbl.Refresh + "命令诊断",
-				Tooltip:  lbl.Refresh,
+				Label:    func() string { return lbl.Refresh + "命令诊断" },
+				Tooltip:  func() string { return lbl.Refresh },
 				Size:     theme.HeightMD,
 				IconSize: 13.5,
 				Tone:     action.IconToneMuted,
@@ -205,19 +205,32 @@ func buildCommandSourcesCard(r ui.Reader[theme.Palette], sources []commands.Sour
 				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			)
 			row.Children(func() {
-				display.Badge(display.BadgeSpec{Text: fmt.Sprintf("#%d", idx+1), Tone: display.BadgeInfo})
-				display.Badge(display.BadgeSpec{Text: sourceOriginBadge(src.Scope, src.Origin), Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return fmt.Sprintf("#%d", idx+1) },
+					Tone: display.BadgeInfo,
+				})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return sourceOriginBadge(src.Scope, src.Origin) },
+					Tone: display.BadgeNeutral,
+				})
 				ui.Text(dir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 				if exists {
-					display.Badge(display.BadgeSpec{Text: lbl.CmdDirExistsBadge, Tone: display.BadgeSuccess, Dot: true})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return lbl.CmdDirExistsBadge },
+						Tone: display.BadgeSuccess,
+						Dot:  true,
+					})
 				} else {
-					display.Badge(display.BadgeSpec{Text: lbl.CmdDirMissingBadge, Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return lbl.CmdDirMissingBadge },
+						Tone: display.BadgeNeutral,
+					})
 				}
 				if onOpenDir != nil {
 					action.IconButton(action.IconSpec{
 						Key:      fmt.Sprintf("cmd-diag-open-src-%d", idx),
 						Icon:     ic.FolderOpen,
-						Label:    "打开目录 " + dir,
+						Label:    func() string { return "打开目录 " + dir },
 						Size:     theme.HeightSM,
 						IconSize: 13,
 						Tone:     action.IconToneMuted,
@@ -252,7 +265,10 @@ func buildCommandShadowsCard(r ui.Reader[theme.Palette], shadows []skills.Comman
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 					ui.Text("/"+sh.Name).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-					display.Badge(display.BadgeSpec{Text: "胜出：" + sh.WinnerSource, Tone: display.BadgeWarning})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return "胜出：" + sh.WinnerSource },
+						Tone: display.BadgeWarning,
+					})
 				})
 				ui.Textf("被遮蔽：%s", sh.ShadowedPath).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
 			})
@@ -282,7 +298,10 @@ func buildCommandErrorsCard(r ui.Reader[theme.Palette], diags []commands.Diagnos
 				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-					display.Badge(display.BadgeSpec{Text: diagnosticKindLabel(d.Problem), Tone: diagnosticTone(d.Problem)})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return diagnosticKindLabel(d.Problem) },
+						Tone: diagnosticTone(d.Problem),
+					})
 					ui.Text(d.Path).Style(
 						s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(ink),
 						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
@@ -323,7 +342,10 @@ func buildCommandBuiltinsCard(r ui.Reader[theme.Palette], builtins []skills.Comm
 						ui.Text(item.Description).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
 					}
 				})
-				display.Badge(display.BadgeSpec{Text: lbl.CmdReadOnlyBadge, Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{
+					Text: func() string { return lbl.CmdReadOnlyBadge },
+					Tone: display.BadgeNeutral,
+				})
 			})
 		}
 	})

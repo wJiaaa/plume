@@ -31,8 +31,8 @@ func SettingsRow(title, detail string, control func()) {
 	table.SettingRow(title, detail, control)
 }
 
-// SettingsSwitch 渲染设置页开关控件。
-func SettingsSwitch(key, label string, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
+// SettingsSwitch 渲染设置页开关控件，label 支持静态字符串与响应式读取器。
+func SettingsSwitch[L ui.StringValue](key string, label L, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
 	return PlumeSwitch(key, label, checked, onChange)
 }
 
@@ -40,7 +40,7 @@ func SettingsSwitch(key, label string, checked *ui.Signal[bool], onChange func(b
 func SettingsButton(key, label string, onClick func()) {
 	ActionButton(ActionButtonSpec{
 		Key:     key,
-		Label:   label,
+		Label:   func() string { return label },
 		Tone:    ActionToneOutline,
 		Size:    ActionSizeMD,
 		OnClick: onClick,
@@ -51,7 +51,7 @@ func SettingsButton(key, label string, onClick func()) {
 func SettingsDangerButton(key, label string, onClick func()) {
 	ActionButton(ActionButtonSpec{
 		Key:     key,
-		Label:   label,
+		Label:   func() string { return label },
 		Tone:    ActionToneDangerOutline,
 		Size:    ActionSizeMD,
 		OnClick: onClick,

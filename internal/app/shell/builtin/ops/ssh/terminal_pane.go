@@ -112,12 +112,12 @@ func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
 					action.IconButton(action.IconSpec{
-						Key:       "ssh-tab-close-" + sid,
-						Icon:      icons.Close,
-						LabelFunc: func() string { return liveMessages(c, m).SshHostDisconnect() },
-						Size:      16,
-						IconSize:  10,
-						OnClick:   func() { p.closeTab(sid) },
+						Key:      "ssh-tab-close-" + sid,
+						Icon:     icons.Close,
+						Label:    func() string { return liveMessages(c, m).SshHostDisconnect() },
+						Size:     16,
+						IconSize: 10,
+						OnClick:  func() { p.closeTab(sid) },
 					})
 				})
 			})
@@ -127,12 +127,12 @@ func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
 		ui.Row().Key("ssh-term-actions").Style(s.Gap(theme.Space6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			ui.DynamicOn(p.ui.sftpOpen.Get, func(sftpOpen bool) {
 				action.Button(action.ButtonSpec{
-					Key:       "ssh-sftp-toggle-btn",
-					LabelFunc: func() string { return liveMessages(c, m).SshTermSFTP() },
-					Icon:      icons.FolderOpen,
-					Tone:      toggleTone(sftpOpen),
-					Size:      action.SizeSM,
-					DisabledFunc: func() bool {
+					Key:   "ssh-sftp-toggle-btn",
+					Label: func() string { return liveMessages(c, m).SshTermSFTP() },
+					Icon:  icons.FolderOpen,
+					Tone:  toggleTone(sftpOpen),
+					Size:  action.SizeSM,
+					Disabled: func() bool {
 						_ = p.watchTabs()
 						tab := p.activeTab()
 						return tab == nil || tab.Disconnected
@@ -147,12 +147,12 @@ func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
 				})
 			})
 			action.Button(action.ButtonSpec{
-				Key:       "ssh-ask-ai-btn",
-				LabelFunc: func() string { return liveMessages(c, m).SshTermAskAI() },
-				Icon:      icons.Sparkles,
-				Tone:      action.ToneOutline,
-				Size:      action.SizeSM,
-				DisabledFunc: func() bool {
+				Key:   "ssh-ask-ai-btn",
+				Label: func() string { return liveMessages(c, m).SshTermAskAI() },
+				Icon:  icons.Sparkles,
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
+				Disabled: func() bool {
 					_ = p.watchTabs()
 					return p.activeTab() == nil
 				},
@@ -160,12 +160,12 @@ func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
 			})
 			ui.DynamicOn(p.ui.rightOpen.Get, func(rightOpen bool) {
 				action.Button(action.ButtonSpec{
-					Key:       "ssh-assistant-toggle-btn",
-					LabelFunc: func() string { return liveMessages(c, m).SshTermAssistant() },
-					Icon:      icons.Bot,
-					Tone:      toggleTone(rightOpen),
-					Size:      action.SizeSM,
-					OnClick:   func() { p.setRightOpen(!p.rightOpen) },
+					Key:     "ssh-assistant-toggle-btn",
+					Label:   func() string { return liveMessages(c, m).SshTermAssistant() },
+					Icon:    icons.Bot,
+					Tone:    toggleTone(rightOpen),
+					Size:    action.SizeSM,
+					OnClick: func() { p.setRightOpen(!p.rightOpen) },
 				})
 			})
 		})
@@ -197,8 +197,8 @@ func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
 					feedback.EmptyState(feedback.EmptySpec{
 						Key:      "ssh-term-empty",
 						Icon:     icons.SquareTerminal,
-						Title:    lm.SshRailTitle(),
-						Subtitle: lm.SshTermEmpty(),
+						Title:    func() string { return lm.SshRailTitle() },
+						Subtitle: func() string { return lm.SshTermEmpty() },
 					})
 				})
 			})
@@ -265,11 +265,11 @@ func (p *Plugin) buildCenterTerminalPane(m locales.Messages) {
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 					)
 					action.Button(action.ButtonSpec{
-						Key:       "ssh-reconnect-" + tab.SessionID,
-						LabelFunc: func() string { return liveMessages(c, m).SshHostReconnect() },
-						Icon:      icons.RefreshCw,
-						Tone:      action.ToneOutline,
-						Size:      action.SizeXS,
+						Key:   "ssh-reconnect-" + tab.SessionID,
+						Label: func() string { return liveMessages(c, m).SshHostReconnect() },
+						Icon:  icons.RefreshCw,
+						Tone:  action.ToneOutline,
+						Size:  action.SizeXS,
 						OnClick: func() {
 							hid := tab.HostID
 							p.closeTab(tab.SessionID)

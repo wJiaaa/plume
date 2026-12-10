@@ -75,10 +75,18 @@ func (a *view) buildProjectPickerPopover() {
 		}
 
 		kit.Popover(kit.PopoverSpec{
-			Key: "project-picker-popover", Anchor: anchorHandle, Column: state.AnchorPaneHandle(a.App),
-			Placement: placement, Align: kit.PopoverAlignStart, Width: kit.PopoverWidthWide, MaxHeight: kit.PopoverMaxHeight,
-			Role: ui.RoleMenu, LabelFunc: locales.ProjectPickerLabel, ScrollState: scrollSt, HandleEscape: true,
-			OnClose: func() { a.closeProjectPicker() },
+			Key:          "project-picker-popover",
+			Anchor:       anchorHandle,
+			Column:       state.AnchorPaneHandle(a.App),
+			Placement:    placement,
+			Align:        kit.PopoverAlignStart,
+			Width:        kit.PopoverWidthWide,
+			MaxHeight:    kit.PopoverMaxHeight,
+			Role:         ui.RoleMenu,
+			Label:        locales.ProjectPickerLabel,
+			ScrollState:  scrollSt,
+			HandleEscape: true,
+			OnClose:      func() { a.closeProjectPicker() },
 			OnCard: func(card ui.Element) {
 				card.OverlayShortcut(0, ui.KeyEscape, func() {
 					if querySig.Peek() != "" {
@@ -90,7 +98,7 @@ func (a *view) buildProjectPickerPopover() {
 				})
 			},
 			Header: func() {
-				kit.BuildPopoverSearchBar("ppick-search", querySig, &a.Workspace.ProjectSearchHandle, locales.ProjectPickerSearchPlaceholder(), a.closeProjectPicker)
+				kit.BuildPopoverSearchBar("ppick-search", querySig, &a.Workspace.ProjectSearchHandle, locales.ProjectPickerSearchPlaceholder, a.closeProjectPicker)
 			},
 			Body: func(_ ui.Element) {
 				type pickerBodyKey struct {
@@ -125,10 +133,17 @@ func (a *view) buildProjectPickerPopover() {
 						for _, item := range listed {
 							proj := item
 							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-								Key: "ppick-" + proj.ID, Icon: icons.Folder, IconSize: 13, IconSlotWidth: -1,
-								Title: proj.Name, Subtitle: kit.ShortenHomePath(proj.Path), TitleWeight: theme.WeightRegular,
-								Tooltip: proj.Path, Selected: proj.ID == k.curID, TrailingSize: 13,
-								OnClick: func() { a.selectWorkspaceProjectFromPicker(proj.ID) },
+								Key:           "ppick-" + proj.ID,
+								Icon:          icons.Folder,
+								IconSize:      13,
+								IconSlotWidth: -1,
+								Title:         proj.Name,
+								Subtitle:      kit.ShortenHomePath(proj.Path),
+								TitleWeight:   theme.WeightRegular,
+								Tooltip:       proj.Path,
+								Selected:      func() bool { return proj.ID == k.curID },
+								TrailingSize:  13,
+								OnClick:       func() { a.selectWorkspaceProjectFromPicker(proj.ID) },
 							})
 						}
 					})
@@ -174,11 +189,18 @@ func (a *view) buildBranchMenuPopover() {
 		scrollSt := kit.EnsureScroll(&a.Workspace.BranchMenuScroll)
 
 		kit.Popover(kit.PopoverSpec{
-			Key: "branch-menu-popover", Column: state.AnchorPaneHandle(a.App),
-			Anchor:    state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.BranchChipHandle }, a.Workspace.BranchChipHandle),
-			Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: kit.PopoverWidthWide, MaxHeight: kit.PopoverMaxHeight,
-			Role: ui.RoleMenu, LabelFunc: locales.BranchMenuLabel, ScrollState: scrollSt, HandleEscape: true,
-			OnClose: a.closeBranchMenu,
+			Key:          "branch-menu-popover",
+			Column:       state.AnchorPaneHandle(a.App),
+			Anchor:       state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.BranchChipHandle }, a.Workspace.BranchChipHandle),
+			Placement:    kit.PopoverTop,
+			Align:        kit.PopoverAlignStart,
+			Width:        kit.PopoverWidthWide,
+			MaxHeight:    kit.PopoverMaxHeight,
+			Role:         ui.RoleMenu,
+			Label:        locales.BranchMenuLabel,
+			ScrollState:  scrollSt,
+			HandleEscape: true,
+			OnClose:      a.closeBranchMenu,
 			OnCard: func(card ui.Element) {
 				card.OverlayShortcut(0, ui.KeyEscape, func() {
 					if querySig.Peek() != "" {
@@ -190,7 +212,7 @@ func (a *view) buildBranchMenuPopover() {
 				})
 			},
 			Header: func() {
-				kit.BuildPopoverSearchBar("branch-search", querySig, &a.Workspace.BranchSearchHandle, locales.BranchMenuSearchPlaceholder(), a.closeBranchMenu)
+				kit.BuildPopoverSearchBar("branch-search", querySig, &a.Workspace.BranchSearchHandle, locales.BranchMenuSearchPlaceholder, a.closeBranchMenu)
 			},
 			Body: func(_ ui.Element) {
 				type branchBodyKey struct {
@@ -279,8 +301,16 @@ func (a *view) buildBranchMenuPopover() {
 								}
 							}
 							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-								Key: prefix + name, Icon: icons.GitBranch, IconSize: 13, IconSlotWidth: -1,
-								Title: title, TitleSize: 13, Monospace: true, Tooltip: name, Selected: isCurrent, TrailingSize: 13,
+								Key:           prefix + name,
+								Icon:          icons.GitBranch,
+								IconSize:      13,
+								IconSlotWidth: -1,
+								Title:         title,
+								TitleSize:     13,
+								Monospace:     true,
+								Tooltip:       name,
+								Selected:      func() bool { return isCurrent },
+								TrailingSize:  13,
 								OnClick: func() {
 									a.closeBranchMenu()
 									if !isCurrent {
@@ -326,8 +356,13 @@ func (a *view) buildProjectMenu() {
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		}
 		spec := kit.PopoverSpec{
-			Key: "project-menu-" + projCopy.ID, Placement: kit.PopoverRight, Align: kit.PopoverAlignStart,
-			Width: kit.PopoverWidthCompact, Role: ui.RoleMenu, LabelFunc: locales.SidebarProjectActions, OnClose: closeMenu,
+			Key:       "project-menu-" + projCopy.ID,
+			Placement: kit.PopoverRight,
+			Align:     kit.PopoverAlignStart,
+			Width:     kit.PopoverWidthCompact,
+			Role:      ui.RoleMenu,
+			Label:     locales.SidebarProjectActions,
+			OnClose:   closeMenu,
 		}
 		if menu.FromPoint {
 			spec.FromPoint, spec.Point, spec.Placement = true, menu.Point, kit.PopoverBottom

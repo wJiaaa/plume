@@ -306,12 +306,37 @@ func (s *WorkspaceIndexStore) RevisionFor(ctx *ui.Context) uint64 {
 		if entry.refs > 0 {
 			entry.refs--
 		}
-		if entry.refs <= 0 && len(s.revSigs) > 64 && s.revSigs[ctx] == entry {
+		if entry.refs <= 0 && s.revSigs[ctx] == entry {
 			delete(s.revSigs, ctx)
+			s.removeContextWaitersLocked(ctx)
 		}
 		s.Mu.Unlock()
 	})
 	return sig.Get()
+}
+
+// UnregisterContext 显式移除指定窗口上下文对应的修订号信号与全部挂起的文件解析等待者。
+func (s *WorkspaceIndexStore) UnregisterContext(ctx *ui.Context) {
+	if ctx == nil {
+		return
+	}
+	s.Mu.Lock()
+	delete(s.revSigs, ctx)
+	s.removeContextWaitersLocked(ctx)
+	s.Mu.Unlock()
+}
+
+func (s *WorkspaceIndexStore) removeContextWaitersLocked(ctx *ui.Context) {
+	for _, entry := range s.Roots {
+		if entry != nil && entry.Waiters != nil {
+			delete(entry.Waiters, ctx)
+		}
+	}
+	for _, q := range s.Queries {
+		if q != nil && q.waiters != nil {
+			delete(q.waiters, ctx)
+		}
+	}
 }
 
 func (s *WorkspaceIndexStore) notifyWorkspaceWaiters(waiters map[*ui.Context]struct{}, rev uint64) {
@@ -327,14 +352,14 @@ func (s *WorkspaceIndexStore) notifyWorkspaceWaiters(waiters map[*ui.Context]str
 			continue
 		}
 		seen[ctx] = struct{}{}
-		var sig *ui.Signal[uint64]
-		if entry := s.revSigs[ctx]; entry != nil {
-			sig = entry.sig
+		entry := s.revSigs[ctx]
+		if entry == nil || entry.refs <= 0 {
+			continue
 		}
-		targets = append(targets, target{ctx: ctx, sig: sig})
+		targets = append(targets, target{ctx: ctx, sig: entry.sig})
 	}
 	for ctx, entry := range s.revSigs {
-		if ctx == nil || entry == nil {
+		if ctx == nil || entry == nil || entry.refs <= 0 {
 			continue
 		}
 		if _, ok := seen[ctx]; !ok {

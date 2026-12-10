@@ -1,6 +1,6 @@
 // command_menu.go 提供面向 /、@、$ 等前缀补全的 L2 极简原生命令菜单分子组件（零业务与 *app 依赖）。
 // 核心入口为 CommandMenu 与 CommandMenuActiveScrollY：外层 Popover 与 NativeScroll 常驻挂载，
-// 悬停与键盘切项仅经响应式 ActiveFn 原地更新选中条，零重建、零弹顶；关键词高亮渲染见 command_menu_highlight.go。
+// 悬停与键盘切项仅经响应式 Active 原地更新选中条，零重建、零弹顶；关键词高亮渲染见 command_menu_highlight.go。
 package overlay
 
 import (
@@ -36,23 +36,22 @@ const (
 
 // CommandMenuItem 描述命令菜单中的单条候选项（支持 `/` 命令、`@` 引用与 `$` 技能统一投影）。
 type CommandMenuItem struct {
-	Key           string
-	GroupKey      string
-	Group         string
-	Prefix        string // 例如 "/" 或 "$"；无前缀留空
-	Name          string // 例如 "plan"、"git:commit" 或 "main.go"
-	Title         string // 完整无障碍标签，例如 "/plan"
-	ArgHint       string // 兼容字段；极简样式不再在行内堆叠方括号占位
-	Description   string
-	Source        string         // 右对齐淡雅来源标签（内置命令留空）
-	Icon          *ui.SVG        // 16×16 槽位内线性/微色图标
-	IconColor     s.Color        // 可选静态语义微色；未设置时跟随中性图标色
-	IconColorFunc func() s.Color // 可选响应式主题感知语义微色（优先于 IconColor，零重建响应主题切换）
+	Key         string
+	GroupKey    string
+	Group       string
+	Prefix      string // 例如 "/" 或 "$"；无前缀留空
+	Name        string // 例如 "plan"、"git:commit" 或 "main.go"
+	Title       string // 完整无障碍标签，例如 "/plan"
+	ArgHint     string // 兼容字段；极简样式不再在行内堆叠方括号占位
+	Description string
+	Source      string         // 右对齐淡雅来源标签（内置命令留空）
+	Icon        *ui.SVG        // 16×16 槽位内线性/微色图标
+	IconColor   func() s.Color // 可选图标语义微色读取器（nil 或返回零色时跟随中性图标色，零重建响应主题切换）
 }
 
 // CommandMenuSpec 描述命令菜单浮层的定位、响应式数据源与交互回调。
-// 优先使用 ItemsFn / QueryFn / ActiveFn / EmptyTextFn 实现外层 Popover 常驻零重建；
-// 未传入函数时自动兼容静态 Items / Query / Active / EmptyText 字段。
+// 所有可变数据源统一使用单入口读取函数，实现外层 Popover 常驻零重建；
+// Active 为 nil 表示无选中，返回 0 明确选中首行。
 type CommandMenuSpec struct {
 	Key          string
 	Open         func() bool
@@ -63,20 +62,14 @@ type CommandMenuSpec struct {
 	MinWidth     float32
 	MaxWidth     float32
 	MaxHeight    float32
-	Label        string
-	LabelFunc    func() string // 可选响应式无障碍标签（非空时优先于 Label，切语言原地零重建更新）
+	Label        func() string // 可选无障碍标签读取器（nil 时回退 HeaderTitle，切语言原地零重建更新）
 	HeaderTitle  string        // 兼容无障碍标签回退；极简模式不渲染顶栏
-	Query        string
-	QueryFn      func() string
-	EmptyText    string
-	EmptyTextFn  func() string
+	Query        func() string
+	EmptyText    func() string
 	FooterHints  string // 兼容保留字段；极简模式不渲染底栏
 	ShowGroups   bool   // 兼容保留字段；极简模式不渲染冗余分组头与横线
-	Items        []CommandMenuItem
-	ItemsFn      func() []CommandMenuItem
-	Active       int
-	ActiveFn     func() int
-	ActiveFunc   func() int // 兼容 1.0 过渡别名；ActiveFn 优先
+	Items        func() []CommandMenuItem
+	Active       func() int // 活动行索引读取器（nil 表示无选中；0 为有效首行）
 	ScrollState  *ui.ScrollState
 	PointerGate  *PointerHoverGate // 可选持久键鼠防抢焦门控；未传时由组件挂载作用域自动创建
 	HandleEscape bool
@@ -84,13 +77,6 @@ type CommandMenuSpec struct {
 	OnCard       func(ui.Element)
 	OnHover      func(idx int)
 	OnSelect     func(idx int)
-}
-
-func (spec CommandMenuSpec) resolveActiveFn() func() int {
-	if spec.ActiveFn != nil {
-		return spec.ActiveFn
-	}
-	return spec.ActiveFunc
 }
 
 // CommandMenuActiveScrollY 按统一 34px 单行行高计算使 active 项完整落入视口的纵向滚动偏移。
@@ -144,7 +130,18 @@ func renderCommandMenu(spec CommandMenuSpec) {
 		}
 	}
 	maxH := cmp.Or(spec.MaxHeight, CommandMenuMaxHeight)
-	label := cmp.Or(spec.Label, spec.HeaderTitle)
+	var labelFn func() string
+	if spec.Label != nil || spec.HeaderTitle != "" {
+		hdr := spec.HeaderTitle
+		labelFn = func() string {
+			if spec.Label != nil {
+				if v := spec.Label(); v != "" {
+					return v
+				}
+			}
+			return hdr
+		}
+	}
 	cardChromeAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 		// 极细低对比度单层柔和外边框 + 极轻微阴影，去除厚重卡片感与盒套盒层次。
 		borderCol := cur.Ink.Alpha(theme.Lerp(0.065, 0.085, cur.DarkMix))
@@ -171,8 +168,7 @@ func renderCommandMenu(spec CommandMenuSpec) {
 		MaxWidth:     spec.MaxWidth,
 		MaxHeight:    maxH,
 		Role:         ui.RoleMenu,
-		Label:        label,
-		LabelFunc:    spec.LabelFunc,
+		Label:        labelFn,
 		MotionPreset: MotionCrisp,
 		ScrollState:  scrollState,
 		HandleEscape: spec.HandleEscape,
@@ -194,28 +190,28 @@ func renderCommandMenu(spec CommandMenuSpec) {
 func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], scope func(func()), spec CommandMenuSpec, gate *PointerHoverGate, scrollState *ui.ScrollState) {
 	overflowing := ui.NewMemo(func() bool { return scrollState.MaxY() > 0.5 })
 	readItems := func() []CommandMenuItem {
-		if spec.ItemsFn != nil {
-			return spec.ItemsFn()
+		if spec.Items != nil {
+			return spec.Items()
 		}
-		return spec.Items
+		return nil
 	}
 	readQuery := func() string {
-		if spec.QueryFn != nil {
-			return spec.QueryFn()
+		if spec.Query != nil {
+			return spec.Query()
 		}
-		return spec.Query
+		return ""
 	}
 	readEmpty := func() string {
-		if spec.EmptyTextFn != nil {
-			return spec.EmptyTextFn()
+		if spec.EmptyText != nil {
+			return spec.EmptyText()
 		}
-		return spec.EmptyText
+		return ""
 	}
-	dynamicContent := spec.ItemsFn != nil || spec.QueryFn != nil || spec.EmptyTextFn != nil
+	hasContent := spec.Items != nil || spec.Query != nil || spec.EmptyText != nil
 
 	ui.Column().Key(spec.Key+"-list").Style(s.Width(s.Fill), s.Padding(CommandMenuPadY, 0)).Children(func() {
-		if !dynamicContent {
-			renderCommandMenuList(r, scope, spec, spec.Items, spec.Query, spec.EmptyText, gate, overflowing)
+		if !hasContent {
+			renderCommandMenuList(r, scope, spec, nil, "", "", gate, overflowing)
 			return
 		}
 		contentRev := ui.NewMemo(func() uint64 {
@@ -248,14 +244,18 @@ func commandMenuContentHash(items []CommandMenuItem, query, emptyText string) ui
 		writeStr(it.Description)
 		writeStr(it.Source)
 		writeStr(fmt.Sprintf("%p", it.Icon))
-		if it.IconColor.IsSet() {
-			cb := [4]byte{
-				byte(it.IconColor.R * 255),
-				byte(it.IconColor.G * 255),
-				byte(it.IconColor.B * 255),
-				byte(it.IconColor.A * 255),
+		if it.IconColor != nil {
+			if col := ui.Untrack(it.IconColor); col.IsSet() {
+				cb := [4]byte{
+					byte(col.R * 255),
+					byte(col.G * 255),
+					byte(col.B * 255),
+					byte(col.A * 255),
+				}
+				_, _ = h.Write(cb[:])
+			} else {
+				_, _ = h.Write([]byte{1})
 			}
-			_, _ = h.Write(cb[:])
 		} else {
 			_, _ = h.Write([]byte{0})
 		}
@@ -276,12 +276,12 @@ func renderCommandMenuList(
 		scope(func() { MenuEmpty(emptyText) })
 		return
 	}
-	activeFn := spec.resolveActiveFn()
+	activeFn := spec.Active
 	currentActive := func() int {
 		if activeFn != nil {
 			return ui.Untrack(activeFn)
 		}
-		return spec.Active
+		return -1
 	}
 	notifyHover := func(hoverIdx int) {
 		if spec.OnHover == nil || hoverIdx == currentActive() {
@@ -319,7 +319,6 @@ func renderCommandMenuRow(
 		}),
 	}
 	var activeMemo *ui.Memo[bool]
-	staticActive := idx == spec.Active
 	if activeFn != nil {
 		rowIdx := idx
 		activeMemo = ui.NewMemo(func() bool { return activeFn() == rowIdx })
@@ -330,10 +329,6 @@ func renderCommandMenuRow(
 			}
 			return s.Transparent
 		}))
-	} else if staticActive {
-		rowAttrs = append(rowAttrs, s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-			return cur.Ink.Alpha(theme.Lerp(0.048, 0.075, cur.DarkMix))
-		})))
 	} else {
 		rowAttrs = append(rowAttrs, s.Background(s.Transparent))
 	}
@@ -355,8 +350,8 @@ func renderCommandMenuRow(
 	}
 
 	ic := cmp.Or(item.Icon, icons.Terminal)
-	iconColorAttr := commandMenuIconColorAttr(r, item.IconColor, item.IconColorFunc, activeMemo, staticActive)
-	descColorAttr := commandMenuDescColorAttr(r, activeMemo, staticActive)
+	iconColorAttr := commandMenuIconColorAttr(r, item.IconColor, activeMemo)
+	descColorAttr := commandMenuDescColorAttr(r, activeMemo)
 	sourceColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.85) })
 
 	row.Children(func() {

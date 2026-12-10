@@ -67,9 +67,11 @@ func (p *Plugin) buildAgentEditorDialog(r ui.Reader[theme.Palette], readSM func(
 	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey: "subagents-editor-backdrop", DialogKey: "subagents-editor-dialog",
-		Label: ui.Untrack(titleFn), Width: 640,
-		BlockCloseFunc: func() bool { return ed.avatarPickerOpenSig.Get() || ed.scopeOpenSig.Get() || st.deleteTarget != nil },
+		BackdropKey: "subagents-editor-backdrop",
+		DialogKey:   "subagents-editor-dialog",
+		Label:       func() string { return ui.Untrack(titleFn) },
+		Width:       640,
+		BlockClose:  func() bool { return ed.avatarPickerOpenSig.Get() || ed.scopeOpenSig.Get() || st.deleteTarget != nil },
 		OnClose: func() {
 			st.stashEditorDraft()
 			st.editor = nil
@@ -110,8 +112,15 @@ func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() set
 			p.buildEditorAvatarBox(r, readSM, ed)
 			fieldCol("subagents-ed-name", func() string { return readSM().nameLabel }, []s.Attr{s.Grow(1), s.MinWidth(0)}, func() {
 				form.TextField(form.TextFieldSpec{
-					BoxKey: "subagents-ed-name-box", InputKey: "subagents-ed-name-in", Value: ed.nameSig, Label: smInit.nameLabel,
-					Placeholder: "code-reviewer", Height: theme.HeightForm, Disabled: editing, AutoFocus: ed.focusName, Ref: &ed.nameHandle,
+					BoxKey:      "subagents-ed-name-box",
+					InputKey:    "subagents-ed-name-in",
+					Value:       ed.nameSig,
+					Label:       func() string { return smInit.nameLabel },
+					Placeholder: func() string { return "code-reviewer" },
+					Height:      theme.HeightForm,
+					Disabled:    editing,
+					AutoFocus:   ed.focusName,
+					Ref:         &ed.nameHandle,
 					OnChange: func(v string) {
 						ed.draft.Name = v
 						ed.clearErrAndLeaving()
@@ -131,8 +140,13 @@ func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() set
 					})
 				} else {
 					form.Select(form.SelectSpec{
-						Key: "subagents-ed-scope-sel", Label: smInit.scopeLabel, ValueFunc: func() string { return scopeLabel(ed.scopeSig.Get()) },
-						FillWidth: true, Height: theme.HeightForm, Open: ed.scopeOpenSig, Ref: &ed.scopeBtn,
+						Key:       "subagents-ed-scope-sel",
+						Label:     smInit.scopeLabel,
+						Value:     func() string { return scopeLabel(ed.scopeSig.Get()) },
+						FillWidth: true,
+						Height:    theme.HeightForm,
+						Open:      ed.scopeOpenSig.Get,
+						Ref:       &ed.scopeBtn,
 						OnClick: func() {
 							ed.setScopeOpen(!ed.scopeOpenSig.Peek())
 							ed.setAvatarPickerOpen(false)
@@ -143,8 +157,13 @@ func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() set
 		})
 		fieldCol("subagents-ed-desc", func() string { return readSM().purposeLabel }, []s.Attr{s.Width(s.Fill)}, func() {
 			form.TextField(form.TextFieldSpec{
-				BoxKey: "subagents-ed-desc-box", InputKey: "subagents-ed-desc-in", Value: ed.descSig, Label: smInit.purposeLabel,
-				Placeholder: smInit.purposePlaceholder, Height: theme.HeightForm, Ref: &ed.descHandle,
+				BoxKey:      "subagents-ed-desc-box",
+				InputKey:    "subagents-ed-desc-in",
+				Value:       ed.descSig,
+				Label:       func() string { return smInit.purposeLabel },
+				Placeholder: func() string { return smInit.purposePlaceholder },
+				Height:      theme.HeightForm,
+				Ref:         &ed.descHandle,
 				OnChange: func(v string) {
 					ed.draft.Description = v
 					ed.clearErrAndLeaving()
@@ -157,7 +176,7 @@ func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() set
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 						s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))), theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating))
 				})).Children(func() {
-				ta := ui.TextAreaBase(ed.promptSig).
+				ui.TextAreaBase(ed.promptSig).
 					Placeholder(smInit.instructionsPlaceholder).
 					OnChange(func() {
 						ed.draft.Prompt = ed.promptSig.Peek()
@@ -176,7 +195,6 @@ func (p *Plugin) buildEditorFields(r ui.Reader[theme.Palette], readSM func() set
 					).
 					Label(func() string { return readSM().instructionsLabel }).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				layout.ProtectInnerScroll(ta)
 			})
 		})
 		p.buildEditorToolsField(r, readSM, ed, tools)
@@ -217,7 +235,13 @@ func (p *Plugin) buildEditorAvatarBox(r ui.Reader[theme.Palette], readSM func() 
 			ed.setScopeOpen(false)
 		})
 		action.IconButton(action.IconSpec{
-			Key: "subagents-ed-avatar-shuffle", Icon: icons.Shuffle, LabelFunc: shuffleTip, TooltipFunc: shuffleTip, Size: 22, IconSize: 12, Tone: action.IconToneMuted,
+			Key:      "subagents-ed-avatar-shuffle",
+			Icon:     icons.Shuffle,
+			Label:    shuffleTip,
+			Tooltip:  shuffleTip,
+			Size:     22,
+			IconSize: 12,
+			Tone:     action.IconToneMuted,
 			OnClick: func() {
 				ed.setAvatar(display.FormatAvatar(display.FreshMascotAvatar(append(slices.Clone(ed.taken), editorFace(ed)))))
 				ed.setLeaving(false)

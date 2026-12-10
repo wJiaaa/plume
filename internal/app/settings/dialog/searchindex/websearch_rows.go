@@ -225,9 +225,14 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 							eyeIcon, eyeLabel = ic.EyeOff, lbl.HideKeyLabel(name)
 						}
 						action.IconButton(action.IconSpec{
-							Key: "websearch-eye-" + spec.ID, Icon: eyeIcon, Label: eyeLabel,
-							Size: 22, IconSize: 13, Tone: action.IconToneActiveAccent, Active: plain,
-							OnClick: func() { st.setShowPlain(keyID, !plain) },
+							Key:      "websearch-eye-" + spec.ID,
+							Icon:     eyeIcon,
+							Label:    func() string { return eyeLabel },
+							Size:     22,
+							IconSize: 13,
+							Tone:     action.IconToneActiveAccent,
+							Active:   func() bool { return plain },
+							OnClick:  func() { st.setShowPlain(keyID, !plain) },
 						})
 					})
 				})
@@ -236,15 +241,21 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				ui.DynamicOn(func() bool { return strings.TrimSpace(draftSig.Get()) == "" }, func(disabled bool) {
 					action.Button(action.ButtonSpec{
-						Key: "websearch-save-" + spec.ID, Label: lbl.SaveKeyAction,
-						Tone: action.TonePrimary, Size: action.SizeLG, Disabled: disabled, OnClick: saveKey,
+						Key:      "websearch-save-" + spec.ID,
+						Label:    func() string { return lbl.SaveKeyAction },
+						Tone:     action.TonePrimary,
+						Size:     action.SizeLG,
+						Disabled: func() bool { return disabled },
+						OnClick:  saveKey,
 					}).Label(lbl.SaveKeyNamed(name))
 				})
 
 				ui.Show(hasKeyMemo, func() {
 					action.Button(action.ButtonSpec{
-						Key: "websearch-clear-" + spec.ID, Label: lbl.ClearKeyAction,
-						Tone: action.ToneDangerOutline, Size: action.SizeLG,
+						Key:     "websearch-clear-" + spec.ID,
+						Label:   func() string { return lbl.ClearKeyAction },
+						Tone:    action.ToneDangerOutline,
+						Size:    action.SizeLG,
 						OnClick: func() { st.setConfirmClear(keyID) },
 					}).Label(lbl.ClearKeyNamed(name))
 				})
@@ -263,8 +274,11 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 			})
 			if signup := websearch.SignupURLs[keyID]; signup != "" && host.OnOpenURL != nil {
 				action.Button(action.ButtonSpec{
-					Key: "websearch-signup-" + spec.ID, Label: lbl.GetKeyAction, Icon: ic.ExternalLink,
-					Tone: action.ToneGhost, Size: action.SizeXS,
+					Key:     "websearch-signup-" + spec.ID,
+					Label:   func() string { return lbl.GetKeyAction },
+					Icon:    ic.ExternalLink,
+					Tone:    action.ToneGhost,
+					Size:    action.SizeXS,
 					OnClick: func() { host.OnOpenURL(signup) },
 				})
 			}

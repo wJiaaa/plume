@@ -288,9 +288,15 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, he
 		}
 	})
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "popover-" + key, Anchor: anchor,
-		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-		Width: 248, Surface: overlay.SurfacePanel, ClosePolicy: overlay.KeepOpen, Role: ui.RoleDialog, Label: label,
+		Key:         "popover-" + key,
+		Anchor:      anchor,
+		Placement:   overlay.PlacementBottom,
+		Align:       overlay.AlignEnd,
+		Width:       248,
+		Surface:     overlay.SurfacePanel,
+		ClosePolicy: overlay.KeepOpen,
+		Role:        ui.RoleDialog,
+		Label:       func() string { return label },
 		OnClose: func() {
 			if a.Settings.ColorPickerKey == key {
 				a.Settings.ColorPickerKey = ""

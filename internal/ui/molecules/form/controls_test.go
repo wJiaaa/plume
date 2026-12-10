@@ -55,7 +55,7 @@ func TestSliderAndSelectComponents(t *testing.T) {
 				Select(SelectSpec{
 					Key:          "sel-editor",
 					Label:        "默认编辑器",
-					Value:        "Zed",
+					Value:        func() string { return "Zed" },
 					LeadingImage: testSolidBitmap(16, 16),
 					Placeholder:  "请选择",
 					Width:        160,
@@ -132,12 +132,12 @@ func TestSelectDropdownChevronRotationAndOpenFunc(t *testing.T) {
 		ui.Box().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
 			theme.With(p, func() {
 				Select(SelectSpec{
-					Key:      "sel-rotate",
-					Label:    "语言",
-					Value:    "简体中文",
-					Width:    180,
-					OpenFunc: openSig.Get,
-					OnClick:  func() { openSig.Set(!openSig.Peek()) },
+					Key:     "sel-rotate",
+					Label:   "语言",
+					Value:   func() string { return "简体中文" },
+					Width:   180,
+					Open:    openSig.Get,
+					OnClick: func() { openSig.Set(!openSig.Peek()) },
 				})
 			})
 		})

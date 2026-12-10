@@ -61,12 +61,18 @@ func BuildWebSearchPage(st *WebSearchState, host WebSearchHost) {
 				buildWebSearchStatus(st, host, routing, en, lbl, ic)
 				if st.LoadError != "" {
 					feedback.Banner(feedback.BannerSpec{
-						Key: "websearch-load-error", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.LoadError,
+						Key:    "websearch-load-error",
+						Tone:   feedback.BannerDanger,
+						Icon:   ic.Alert,
+						Detail: func() string { return st.LoadError },
 					})
 				}
 				if st.ActionError != "" {
 					feedback.Banner(feedback.BannerSpec{
-						Key: "websearch-action-error", Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: st.ActionError,
+						Key:    "websearch-action-error",
+						Tone:   feedback.BannerDanger,
+						Icon:   ic.Alert,
+						Detail: func() string { return st.ActionError },
 					})
 				}
 			})
@@ -121,7 +127,10 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 				id := string(kid)
 				name := providerDisplayNameLocale(id, en)
 				action.Button(action.ButtonSpec{
-					Key: "websearch-quick-pick-" + id, Label: lbl.QuickUseProvider(name), Tone: action.ToneCard, Size: action.SizeSM,
+					Key:     "websearch-quick-pick-" + id,
+					Label:   func() string { return lbl.QuickUseProvider(name) },
+					Tone:    action.ToneCard,
+					Size:    action.SizeSM,
 					OnClick: func() { _ = SetSearchProvider(st, host, id) }, // 错误写入 st.ActionError 横幅。
 				})
 			}
@@ -135,7 +144,10 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 		buildWarningNotice("websearch-missing-key-banner", ic.Alert, lbl.MissingKeyTitle(name), lbl.MissingKeyDetail, func() {
 			ui.Show(func() bool { return st.expandedSig.Get() != keyID }, func() {
 				action.Button(action.ButtonSpec{
-					Key: "websearch-fill-missing-key", Label: lbl.FillKeyAction, Tone: action.TonePrimary, Size: action.SizeSM,
+					Key:   "websearch-fill-missing-key",
+					Label: func() string { return lbl.FillKeyAction },
+					Tone:  action.TonePrimary,
+					Size:  action.SizeSM,
 					OnClick: func() {
 						st.setExpanded(keyID)
 						st.setFocus("key-" + string(keyID))
@@ -143,7 +155,10 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 				})
 			})
 			action.Button(action.ButtonSpec{
-				Key: "websearch-missing-reset-auto", Label: lbl.ResetAutoAction, Tone: action.ToneCard, Size: action.SizeSM,
+				Key:     "websearch-missing-reset-auto",
+				Label:   func() string { return lbl.ResetAutoAction },
+				Tone:    action.ToneCard,
+				Size:    action.SizeSM,
 				OnClick: func() { _ = SetSearchProvider(st, host, "") }, // 错误写入 st.ActionError 横幅。
 			})
 		})
@@ -179,11 +194,18 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				s.SingleLine(true),
 			)
-			display.Badge(display.BadgeSpec{Text: modeTag, Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
+			display.Badge(display.BadgeSpec{
+				Text:     func() string { return modeTag },
+				Tone:     display.BadgeNeutral,
+				FontSize: theme.FontMicro,
+			})
 		})
 		if !routing.isAuto {
 			action.Button(action.ButtonSpec{
-				Key: "websearch-reset-auto", Label: lbl.ResetAutoAction, Tone: action.ToneGhost, Size: action.SizeSM,
+				Key:     "websearch-reset-auto",
+				Label:   func() string { return lbl.ResetAutoAction },
+				Tone:    action.ToneGhost,
+				Size:    action.SizeSM,
 				OnClick: func() { _ = SetSearchProvider(st, host, "") }, // 错误写入 st.ActionError 横幅。
 			})
 		}
@@ -289,7 +311,12 @@ func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs p
 		}
 		keyID := spec.KeyID
 		action.Button(action.ButtonSpec{
-			Key: "websearch-key-toggle-" + spec.ID, Label: btnLabel, Icon: icon, IconSize: 11, Tone: tone, Size: action.SizeSM,
+			Key:      "websearch-key-toggle-" + spec.ID,
+			Label:    func() string { return btnLabel },
+			Icon:     icon,
+			IconSize: 11,
+			Tone:     tone,
+			Size:     action.SizeSM,
 			OnClick: func() {
 				if st.ExpandedKey == keyID {
 					st.setExpanded("")

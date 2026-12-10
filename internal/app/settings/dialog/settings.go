@@ -57,8 +57,8 @@ func (a *view) buildSettingsOverlay() {
 			}
 		}
 	})
-	ui.Watch(mounted.Get, func(isMounted, _ bool) {
-		if !isMounted && !a.Settings.SettingsOpen {
+	ui.Watch(mounted.Get, func(isMounted, prevMounted bool) {
+		if prevMounted && !isMounted && !a.Settings.SettingsOpen {
 			a.deactivateAllSettingsSections()
 		}
 	})
@@ -89,13 +89,20 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return sectionState{a.Settings.SettingsOpen, a.Settings.SettingsSection}
 	}
-	initSt := ui.Untrack(readSection)
-	a.syncSectionLifecycle(initSt.open, initSt.sec)
-	ui.Watch(readSection, func(next, prev sectionState) {
-		if next.open != prev.open || next.sec != prev.sec {
-			a.syncSectionLifecycle(next.open, next.sec)
-		}
-	})
+	if !prewarmOnly {
+		initSt := ui.Untrack(readSection)
+		a.syncSectionLifecycle(initSt.open, initSt.sec)
+		firstSec := true
+		ui.Watch(readSection, func(next, prev sectionState) {
+			if firstSec {
+				firstSec = false
+				return
+			}
+			if next.open != prev.open || next.sec != prev.sec {
+				a.syncSectionLifecycle(next.open, next.sec)
+			}
+		})
+	}
 
 	closeSettings := func() {
 		if !a.Settings.SettingsOpen {
@@ -243,19 +250,16 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 		header.Children(func() {
 			a.buildSettingsBreadcrumb()
 			ui.Spacer()
-			ui.DynamicOn(c.Locale, func(loc string) {
-				m := locales.In(loc)
-				kit.IconButton(kit.IconButtonSpec{
-					Key:      "settings-close",
-					Icon:     icons.Close,
-					Label:    m.SettingsCloseLabel(),
-					Tooltip:  m.SettingsCloseTooltip(),
-					Size:     30,
-					IconSize: 15,
-					Radius:   r.Peek().RBtn,
-					Tone:     kit.IconToneMuted,
-					OnClick:  closeSettings,
-				})
+			kit.IconButton(kit.IconButtonSpec{
+				Key:      "settings-close",
+				Icon:     icons.Close,
+				Label:    locales.SettingsCloseLabel,
+				Tooltip:  locales.SettingsCloseTooltip,
+				Size:     30,
+				IconSize: 15,
+				Radius:   r.Peek().RBtn,
+				Tone:     kit.IconToneMuted,
+				OnClick:  closeSettings,
 			})
 		})
 

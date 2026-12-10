@@ -7,26 +7,24 @@ import (
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
 // SearchBoxSpec 描述面板与设置页通用的带边框搜索输入框。
 type SearchBoxSpec struct {
-	BoxKey         string
-	InputKey       string
-	ClearKey       string
-	Query          *ui.Signal[string]
-	Label          string
-	Placeholder    string
-	ClearLabel     string
-	ClearLabelFunc func() string // 可选响应式清除按钮文案，非空时优先于 ClearLabel
-	Height         float32
-	FontSize       float32
-	IconSize       float32
-	PadX           float32
-	Ref            *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
-	OnChange       func(string)
+	BoxKey      string
+	InputKey    string
+	ClearKey    string
+	Query       *ui.Signal[string]
+	Label       string
+	Placeholder string
+	ClearLabel  func() string // 可选清除按钮文案读取器（nil 或返回空串时默认 "Clear search"）
+	Height      float32
+	FontSize    float32
+	IconSize    float32
+	PadX        float32
+	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	OnChange    func(string)
 }
 
 // SearchBox 渲染带左侧放大镜图标与条件清除按钮的卡片式搜索输入框。
@@ -48,29 +46,24 @@ func SearchBox(spec SearchBoxSpec) ui.Element {
 	if padX <= 0 {
 		padX = theme.Space8
 	}
-	clearLabel := spec.ClearLabel
-	if clearLabel == "" {
-		clearLabel = "Clear search"
+	clearLabelFn := func() string {
+		if spec.ClearLabel != nil {
+			if v := spec.ClearLabel(); v != "" {
+				return v
+			}
+		}
+		return "Clear search"
 	}
 	query := spec.Query
 	if query == nil {
 		query = ui.NewSignal("")
 	}
 
-	field := ui.Row().Key(spec.BoxKey).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(h),
-		s.Padding(0, padX), s.Gap(theme.Space6),
-		s.BorderWidth(1), s.Align(s.Center),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			focusBorder := cur.InkFaint.Alpha(0.55)
-			return s.Of(
-				s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft),
-				s.Hover(s.BorderColor(focusBorder)),
-				s.FocusWithin(s.BorderColor(focusBorder)),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
-			)
-		}),
-	)
+	field := ui.Row().Key(spec.BoxKey).Style(buildInputFrameAttrs(r, inputFrameSpec{
+		height: h,
+		padX:   padX,
+		cardBg: true,
+	})...)
 	field.Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		ti := ui.TextInputBase(query).Placeholder(spec.Placeholder)
@@ -89,25 +82,7 @@ func SearchBox(spec SearchBoxSpec) ui.Element {
 		if spec.Ref != nil {
 			in.Ref(spec.Ref)
 		}
-		ui.Show(func() bool { return query.Get() != "" }, func() {
-			action.IconButton(action.IconSpec{
-				Key:       spec.ClearKey,
-				Icon:      icons.Close,
-				Label:     clearLabel,
-				LabelFunc: spec.ClearLabelFunc,
-				Size:      18,
-				IconSize:  11,
-				OnClick: func() {
-					query.Set("")
-					if spec.OnChange != nil {
-						spec.OnChange("")
-					}
-					if in.Valid() {
-						in.Focus()
-					}
-				},
-			})
-		})
+		renderInputClearButton(spec.ClearKey, clearLabelFn, query, in, spec.OnChange, nil)
 	})
 	return field
 }
@@ -118,19 +93,15 @@ type PopoverSearchSpec struct {
 	InputKey    string
 	ClearKey    string
 	Query       *ui.Signal[string]
-	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
-	Placeholder string
-	// PlaceholderFunc 为可选响应式占位与无障碍标签（非空时优先于 Placeholder）：
-	// 浮层子体延后执行，外层预先说出的 locales 文案无法被 MyGo 认领为绑定，需传函数才能随语言原地更新。
-	PlaceholderFunc func() string
-	ClearLabel      string
-	ClearLabelFunc  func() string // 可选响应式清除按钮文案，非空时优先于 ClearLabel
-	FontSize        float32
-	AutoFocus       bool
-	OnChange        func(string)
-	OnKey           func(ui.TextKey) bool // 返回 true 时吞掉按键
-	OnEscape        func()                // 查询为空按 Esc 时触发（仅在 OnKey 未拦截时）
-	OnClear         func()                // 清空搜索时的额外重置回调
+	Ref         *ui.Element   // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	Placeholder func() string // 占位与无障碍标签读取器（nil 视为空串；支持语言切换原地更新）
+	ClearLabel  func() string // 可选清除按钮文案读取器（nil 或返回空串时默认 "Clear search"）
+	FontSize    float32
+	AutoFocus   bool
+	OnChange    func(string)
+	OnKey       func(ui.TextKey) bool // 返回 true 时吞掉按键
+	OnEscape    func()                // 查询为空按 Esc 时触发（仅在 OnKey 未拦截时）
+	OnClear     func()                // 清空搜索时的额外重置回调
 }
 
 // PopoverSearchBar 渲染浮层头部 34px 无内框搜索条，内置 Esc 先清空后关闭交互。
@@ -140,9 +111,13 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 	if fontSize <= 0 {
 		fontSize = theme.FontBody
 	}
-	clearLabel := spec.ClearLabel
-	if clearLabel == "" {
-		clearLabel = "Clear search"
+	clearLabelFn := func() string {
+		if spec.ClearLabel != nil {
+			if v := spec.ClearLabel(); v != "" {
+				return v
+			}
+		}
+		return "Clear search"
 	}
 	query := spec.Query
 	if query == nil {
@@ -154,11 +129,10 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 	).Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		ti := ui.TextInputBase(query)
-		// 字符串保持原样传入，MyGo 才能把调用方同步说出的 locales 文案认领为绑定。
-		if spec.PlaceholderFunc != nil {
-			ti.Placeholder(spec.PlaceholderFunc).Label(spec.PlaceholderFunc)
-		} else {
+		if spec.Placeholder != nil {
 			ti.Placeholder(spec.Placeholder).Label(spec.Placeholder)
+		} else {
+			ti.Placeholder("").Label("")
 		}
 		if spec.OnChange != nil {
 			ti.OnChange(func() { spec.OnChange(query.Peek()) })
@@ -202,12 +176,11 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 		}
 		ui.Show(func() bool { return query.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{
-				Key:       spec.ClearKey,
-				Icon:      icons.Close,
-				Label:     clearLabel,
-				LabelFunc: spec.ClearLabelFunc,
-				Size:      18,
-				IconSize:  11,
+				Key:      spec.ClearKey,
+				Icon:     icons.Close,
+				Label:    clearLabelFn,
+				Size:     18,
+				IconSize: 11,
 				OnClick: func() {
 					query.Set("")
 					if spec.OnChange != nil {

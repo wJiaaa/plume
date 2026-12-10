@@ -11,12 +11,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func commandMenuIconColorAttr(r ui.Reader[theme.Palette], custom s.Color, customFn func() s.Color, activeMemo *ui.Memo[bool], staticActive bool) s.Attr {
+func commandMenuIconColorAttr(r ui.Reader[theme.Palette], customFn func() s.Color, activeMemo *ui.Memo[bool]) s.Attr {
 	if customFn != nil {
-		return s.TextColor(customFn)
-	}
-	if custom.IsSet() {
-		return s.TextColor(custom)
+		return s.TextColor(func() s.Color {
+			if col := customFn(); col.IsSet() {
+				return col
+			}
+			cur := r.Get()
+			if activeMemo != nil && activeMemo.Get() {
+				return cur.Ink
+			}
+			return cur.IconMuted
+		})
 	}
 	if activeMemo != nil {
 		return s.TextColor(func() s.Color {
@@ -27,13 +33,10 @@ func commandMenuIconColorAttr(r ui.Reader[theme.Palette], custom s.Color, custom
 			return cur.IconMuted
 		})
 	}
-	if staticActive {
-		return s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }))
-	}
 	return s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 }
 
-func commandMenuDescColorAttr(r ui.Reader[theme.Palette], activeMemo *ui.Memo[bool], staticActive bool) s.Attr {
+func commandMenuDescColorAttr(r ui.Reader[theme.Palette], activeMemo *ui.Memo[bool]) s.Attr {
 	if activeMemo != nil {
 		return s.TextColor(func() s.Color {
 			cur := r.Get()
@@ -42,9 +45,6 @@ func commandMenuDescColorAttr(r ui.Reader[theme.Palette], activeMemo *ui.Memo[bo
 			}
 			return cur.InkFaint
 		})
-	}
-	if staticActive {
-		return s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 	}
 	return s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }))
 }

@@ -39,7 +39,7 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			Card(CardSpec{Key: "demo-card", Dividers: true}, func() {
-				Badge(BadgeSpec{Key: "b-ok", Text: "已完成", Tone: BadgeSuccess, Dot: true})
+				Badge(BadgeSpec{Key: "b-ok", Text: func() string { return "已完成" }, Tone: BadgeSuccess, Dot: true})
 				MarkNumber(7)
 				DiffStat(1280, 42, 12, 4, true, false)
 			})
@@ -74,7 +74,7 @@ func TestDisplayReactiveBadgeAndDividerTextFunc(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 			Badge(BadgeSpec{
 				Key: "b-dyn",
-				TextFunc: func() string {
+				Text: func() string {
 					if lang.Get() == "en" {
 						return "Passed"
 					}
@@ -85,7 +85,7 @@ func TestDisplayReactiveBadgeAndDividerTextFunc(t *testing.T) {
 			})
 			DividerRow(DividerRowSpec{
 				Key: "d-dyn",
-				TextFunc: func() string {
+				Text: func() string {
 					if lang.Get() == "en" {
 						return "Compacted"
 					}

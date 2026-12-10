@@ -185,8 +185,9 @@ func (a *view) openSessionWindow(sessionID string) {
 			if sw.InputDirty {
 				a.syncSessionWindowDraft(sw)
 			}
+			sw.Closing = true
 			a.cleanupSessionWindowOverlays(sw)
-			a.drainPopoutToasts(&sw.PendingToasts)
+			a.drainPopoutToasts(sw, &sw.PendingToasts)
 			if cur := a.Panels.SessionWindows[sessionID]; cur == sw {
 				delete(a.Panels.SessionWindows, sessionID)
 			}
@@ -198,6 +199,8 @@ func (a *view) openSessionWindow(sessionID string) {
 func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	a.BindWindowPopout(sw)
 	c := ui.Current()
+	anim.BindWindowScrollClaim(c)
+	anim.BindWindowLightboxOwnership(c)
 	cp := sw.EnsurePane()
 
 	palReader := a.windowPaletteReader()
@@ -209,13 +212,21 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 		}
 	})
 	winSize := c.Size()
-	ui.Effect(func() {
-		if winW := winSize.Get().Width; winW > 0 {
+	firstWinSync := true
+	ui.Watch(func() float32 { return winSize.Get().Width }, func(winW, _ float32) {
+		if winW > 0 {
 			cp.StageW = winW
-			sw.EnvCard.SyncStageWidth(winW)
+			if firstWinSync {
+				if _, changed := sw.EnvCard.SyncStageWidthQuiet(winW); changed {
+					c.Post(sw.EnvCard.Touch)
+				}
+			} else {
+				sw.EnvCard.SyncStageWidth(winW)
+			}
 		}
+		firstWinSync = false
 	})
-	a.watchPopoutPendingToasts(c, &sw.PendingToasts)
+	a.watchPopoutPendingToasts(c, sw, &sw.PendingToasts, func() bool { return !sw.Closing })
 
 	headerH, leftPad, rightPad := float32(32), float32(12), float32(12)
 	barReader := c.TitleBar()

@@ -134,7 +134,7 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "model-editor-dialog",
-		Label:     title,
+		Label:     func() string { return title },
 		Width:     560,
 		EstHeight: min(winH-48, 680),
 		OnClose:   closeModal,
@@ -145,7 +145,12 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 					if errMsg == "" {
 						return
 					}
-					feedback.Banner(feedback.BannerSpec{Key: "medit-err", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: errMsg})
+					feedback.Banner(feedback.BannerSpec{
+						Key:    "medit-err",
+						Tone:   feedback.BannerDanger,
+						Icon:   icons.CircleAlert,
+						Detail: func() string { return errMsg },
+					})
 				})
 				// 这是一张表单：正文在随窗口高度响应的上限里滚动，标题和按钮一直看得见。
 				ui.Column().Style(s.Width(s.Fill), s.MaxHeight(maxScrollH), s.Overflow(s.Clip)).Children(func() {
@@ -190,7 +195,10 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 							})
 							if isChatGPT {
 								feedback.Banner(feedback.BannerSpec{
-									Key: "medit-chatgpt-pricing-lock", Tone: feedback.BannerInfo, Icon: icons.Info, Detail: m.ProviderChatGPTPricingLocked(),
+									Key:    "medit-chatgpt-pricing-lock",
+									Tone:   feedback.BannerInfo,
+									Icon:   icons.Info,
+									Detail: func() string { return m.ProviderChatGPTPricingLocked() },
 								})
 							} else {
 								buildModelEditorPrices(d, ms, valMemo, m)
@@ -213,8 +221,14 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 func buildModelEditorIdentity(d *state.ModelEditorModalState, ms *modelEditorSignals, submit func(), m locales.Messages) {
 	form.Field(form.FieldSpec{Key: "medit-id-f", Label: m.ModelEditorModelId(), Hint: m.ModelEditorModelIdHint(), Required: true}, func() {
 		_, in := form.TextField(form.TextFieldSpec{
-			BoxKey: "medit-id-box", InputKey: "medit-id-in", Value: ms.id, Label: m.ModelEditorModelId(),
-			Placeholder: "deepseek-v4-flash", Height: theme.HeightForm, AutoFocus: true, Ref: &d.IdH,
+			BoxKey:      "medit-id-box",
+			InputKey:    "medit-id-in",
+			Value:       ms.id,
+			Label:       func() string { return m.ModelEditorModelId() },
+			Placeholder: func() string { return "deepseek-v4-flash" },
+			Height:      theme.HeightForm,
+			AutoFocus:   true,
+			Ref:         &d.IdH,
 			OnChange: func(v string) {
 				d.ModelID = v
 				if v != d.LastModelID {
@@ -236,10 +250,15 @@ func buildModelEditorIdentity(d *state.ModelEditorModalState, ms *modelEditorSig
 	})
 	form.Field(form.FieldSpec{Key: "medit-name-f", Label: m.ModelEditorDisplayName(), Hint: m.ModelEditorDisplayNameHint()}, func() {
 		form.TextField(form.TextFieldSpec{
-			BoxKey: "medit-name-box", InputKey: "medit-name-in", Value: ms.name, Label: m.ModelEditorDisplayName(),
-			Placeholder: "DeepSeek V4 Flash", Height: theme.HeightForm, Ref: &d.NameH,
-			OnChange: func(v string) { d.Name = v },
-			OnSubmit: submit,
+			BoxKey:      "medit-name-box",
+			InputKey:    "medit-name-in",
+			Value:       ms.name,
+			Label:       func() string { return m.ModelEditorDisplayName() },
+			Placeholder: func() string { return "DeepSeek V4 Flash" },
+			Height:      theme.HeightForm,
+			Ref:         &d.NameH,
+			OnChange:    func(v string) { d.Name = v },
+			OnSubmit:    submit,
 		})
 	})
 }
@@ -252,7 +271,7 @@ func buildModelEditorLimits(d *state.ModelEditorModalState, ms *modelEditorSigna
 				form.Field(form.FieldSpec{
 					Key:   key + "-f",
 					Label: label,
-					ErrorFunc: func() string {
+					Error: func() string {
 						if !okFn() {
 							return m.ModelEditorInvalidNumber()
 						}
@@ -260,8 +279,13 @@ func buildModelEditorLimits(d *state.ModelEditorModalState, ms *modelEditorSigna
 					},
 				}, func() {
 					box, in := form.TextField(form.TextFieldSpec{
-						BoxKey: key + "-box", InputKey: key + "-in", Value: sig, Label: label,
-						Height: theme.HeightForm, Ref: ref, OnChange: func(v string) { *dst = v },
+						BoxKey:   key + "-box",
+						InputKey: key + "-in",
+						Value:    sig,
+						Label:    func() string { return label },
+						Height:   theme.HeightForm,
+						Ref:      ref,
+						OnChange: func(v string) { *dst = v },
 					})
 					box.Style(s.Dynamic(func() s.Attr {
 						if !okFn() {
@@ -291,7 +315,7 @@ func buildModelEditorPrices(d *state.ModelEditorModalState, ms *modelEditorSigna
 						form.Field(form.FieldSpec{
 							Key:   key + "-f",
 							Label: labels[idx],
-							ErrorFunc: func() string {
+							Error: func() string {
 								if !valMemo.Get().priceValid[idx] {
 									return m.ModelEditorInvalidPrice()
 								}
@@ -299,9 +323,13 @@ func buildModelEditorPrices(d *state.ModelEditorModalState, ms *modelEditorSigna
 							},
 						}, func() {
 							box, in := form.TextField(form.TextFieldSpec{
-								BoxKey: key + "-box", InputKey: key + "-in", Value: ms.prices[idx], Label: labels[idx],
-								Placeholder: m.ModelEditorPriceNotSet(), Height: theme.HeightForm,
-								OnChange: func(v string) { d.Prices[idx] = v },
+								BoxKey:      key + "-box",
+								InputKey:    key + "-in",
+								Value:       ms.prices[idx],
+								Label:       func() string { return labels[idx] },
+								Placeholder: func() string { return m.ModelEditorPriceNotSet() },
+								Height:      theme.HeightForm,
+								OnChange:    func(v string) { d.Prices[idx] = v },
 							})
 							box.Style(s.Dynamic(func() s.Attr {
 								if !valMemo.Get().priceValid[idx] {

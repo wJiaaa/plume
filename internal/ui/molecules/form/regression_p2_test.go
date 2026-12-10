@@ -19,9 +19,9 @@ func TestP2SwitchDisabledPreservesCheckedSemanticsAndSelectLabelReactive(t *test
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(12)).Children(func() {
 			SwitchDisabled("sw-dis", "Auto Save", checked, true, func(bool) { changed++ })
 			Select(SelectSpec{
-				Key:       "sel-dyn",
-				ValueFunc: valSig.Get,
-				Width:     180,
+				Key:   "sel-dyn",
+				Value: valSig.Get,
+				Width: 180,
 			})
 		})
 	}, 360, 200)
@@ -94,7 +94,7 @@ func TestFormControlsThemeSwitchZeroColorLag(t *testing.T) {
 			})
 			selectBtn = Select(SelectSpec{
 				Key:   "sel-lag",
-				Value: "Plume Default",
+				Value: func() string { return "Plume Default" },
 				Width: 180,
 			})
 		})

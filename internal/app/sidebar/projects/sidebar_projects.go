@@ -329,14 +329,23 @@ func (a *view) buildProjectHeaderShell(
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				newBtn := kit.SidebarSmallIconButton(rowKey+"-new", locales.SidebarProjectNewSessionLabel(proj.Name), locales.SidebarProjectNewSession(), icons.SquarePen, false, func() {
-					a.newChatInProject(pid)
-				}, openMenuFromEl)
+				projName := proj.Name
+				newBtn := kit.SidebarSmallIconButton(
+					rowKey+"-new",
+					func() string { return locales.SidebarProjectNewSessionLabel(projName) },
+					locales.SidebarProjectNewSession,
+					icons.SquarePen,
+					false,
+					func() {
+						a.newChatInProject(pid)
+					},
+					openMenuFromEl,
+				)
 				var moreBtn ui.Element
 				moreBtn = kit.SidebarSmallIconButton(
 					rowKey+"-more",
-					locales.SidebarProjectActionsLabel(proj.Name),
-					locales.SidebarProjectActions(),
+					func() string { return locales.SidebarProjectActionsLabel(projName) },
+					locales.SidebarProjectActions,
 					icons.MoreHorizontal,
 					menuOpenRaw(),
 					func() {

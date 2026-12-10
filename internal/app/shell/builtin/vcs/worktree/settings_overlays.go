@@ -50,7 +50,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			DialogKey: "wt-settings-del-dlg-" + item.SessionID,
-			Label:     curM.WtSettingsDeleteConfirmTitle(),
+			Label:     func() string { return curM.WtSettingsDeleteConfirmTitle() },
 			Width:     440,
 			OnClose:   closeDlg,
 			Body: func() {

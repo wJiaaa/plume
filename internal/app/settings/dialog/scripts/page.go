@@ -67,8 +67,8 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 					Key:    "scripts-repo-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Title:  lbl.RepoInvalidTitle,
-					Detail: st.Import.Error,
+					Title:  func() string { return lbl.RepoInvalidTitle },
+					Detail: func() string { return st.Import.Error },
 				})
 			}
 
@@ -81,7 +81,7 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 					Key:    "scripts-repo-notice-banner",
 					Tone:   tone,
 					Icon:   ic.Import,
-					Detail: st.Import.LastNotice,
+					Detail: func() string { return st.Import.LastNotice },
 				})
 			}
 
@@ -90,7 +90,7 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 					Key:    "scripts-action-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Detail: st.ActionError,
+					Detail: func() string { return st.ActionError },
 				})
 			}
 
@@ -114,7 +114,7 @@ func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host H
 		form.Select(form.SelectSpec{
 			Key:   "scripts-scope-select",
 			Label: lbl.ScopeLabel,
-			ValueFunc: func() string {
+			Value: func() string {
 				_ = sig.pageRev.Get()
 				if proj := selectedProject(st, host.Projects); proj != nil {
 					return proj.Name
@@ -122,7 +122,7 @@ func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host H
 				return lbl.GlobalDefaults
 			},
 			Width: 220,
-			Open:  sig.scopeMenuSig,
+			Open:  sig.scopeMenuSig.Get,
 			Ref:   &st.ScopeAnchor,
 			OnClick: func() {
 				setScopeMenuOpen(st, !st.ScopeMenuOpen)
@@ -139,7 +139,7 @@ func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host H
 		}, func() {
 			action.Button(action.ButtonSpec{
 				Key:   "scripts-reset-global-btn",
-				Label: lbl.ResetToGlobal,
+				Label: func() string { return lbl.ResetToGlobal },
 				Icon:  ic.Reset,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeMD,
@@ -165,7 +165,7 @@ func buildScriptsListHeader(st *statediag.ScriptsSettingsState, host Host, proj 
 		if proj != nil {
 			action.Button(action.ButtonSpec{
 				Key:   "scripts-import-repo-btn",
-				Label: lbl.ImportFromRepoBtn,
+				Label: func() string { return lbl.ImportFromRepoBtn },
 				Icon:  ic.Import,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
@@ -176,7 +176,7 @@ func buildScriptsListHeader(st *statediag.ScriptsSettingsState, host Host, proj 
 		}
 		action.Button(action.ButtonSpec{
 			Key:   "scripts-add-btn",
-			Label: lbl.AddScript,
+			Label: func() string { return lbl.AddScript },
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
@@ -209,7 +209,7 @@ func buildEmptyScriptsCard(st *statediag.ScriptsSettingsState, isProject bool, l
 		)
 		action.Button(action.ButtonSpec{
 			Key:   "scripts-empty-add-btn",
-			Label: lbl.AddScript,
+			Label: func() string { return lbl.AddScript },
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,
@@ -275,18 +275,21 @@ func buildScriptRow(
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 				ui.Text(sc.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				if sc.RunOnWorktreeCreate {
-					display.Badge(display.BadgeSpec{Text: lbl.BadgeInit, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: func() string { return lbl.BadgeInit }, Tone: display.BadgeInfo})
 				}
 				if sc.RunOnWorktreeCreate && sc.WaitForSetup {
-					display.Badge(display.BadgeSpec{Text: lbl.BadgeWait, Tone: display.BadgeWarning})
+					display.Badge(display.BadgeSpec{Text: func() string { return lbl.BadgeWait }, Tone: display.BadgeWarning})
 				}
 				if sc.StopOnArchive {
-					display.Badge(display.BadgeSpec{Text: lbl.BadgeStopOnArchive, Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return lbl.BadgeStopOnArchive },
+						Tone: display.BadgeNeutral,
+					})
 				}
 				if sc.PreviewURL != "" && sc.AutoOpenPreview {
-					display.Badge(display.BadgeSpec{Text: lbl.BadgePreview, Tone: display.BadgeSuccess})
+					display.Badge(display.BadgeSpec{Text: func() string { return lbl.BadgePreview }, Tone: display.BadgeSuccess})
 				} else if isDevLikeScript(sc) {
-					display.Badge(display.BadgeSpec{Text: lbl.BadgeDev, Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{Text: func() string { return lbl.BadgeDev }, Tone: display.BadgeNeutral})
 				}
 			})
 			ui.Text(sc.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
@@ -296,11 +299,11 @@ func buildScriptRow(
 			action.IconButton(action.IconSpec{
 				Key:      "scripts-up-" + sc.ID,
 				Icon:     ic.MoveUp,
-				Label:    lbl.MoveUp + " " + sc.Name,
-				Tooltip:  lbl.MoveUp,
+				Label:    func() string { return lbl.MoveUp + " " + sc.Name },
+				Tooltip:  func() string { return lbl.MoveUp },
 				Size:     theme.HeightSM,
 				IconSize: 13,
-				Disabled: idx == 0,
+				Disabled: func() bool { return idx == 0 },
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
 					_ = MoveScopeScript(st, host, idx, -1) // 错误写入 st.ActionError 横幅。
@@ -309,11 +312,11 @@ func buildScriptRow(
 			action.IconButton(action.IconSpec{
 				Key:      "scripts-down-" + sc.ID,
 				Icon:     ic.MoveDown,
-				Label:    lbl.MoveDown + " " + sc.Name,
-				Tooltip:  lbl.MoveDown,
+				Label:    func() string { return lbl.MoveDown + " " + sc.Name },
+				Tooltip:  func() string { return lbl.MoveDown },
 				Size:     theme.HeightSM,
 				IconSize: 13,
-				Disabled: idx == total-1,
+				Disabled: func() bool { return idx == total-1 },
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
 					_ = MoveScopeScript(st, host, idx, 1) // 错误写入 st.ActionError 横幅。
@@ -322,8 +325,8 @@ func buildScriptRow(
 			action.IconButton(action.IconSpec{
 				Key:      "scripts-edit-" + sc.ID,
 				Icon:     ic.Edit,
-				Label:    lbl.EditNamed(sc.Name),
-				Tooltip:  lbl.EditNamed(sc.Name),
+				Label:    func() string { return lbl.EditNamed(sc.Name) },
+				Tooltip:  func() string { return lbl.EditNamed(sc.Name) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -335,8 +338,8 @@ func buildScriptRow(
 			action.IconButton(action.IconSpec{
 				Key:      "scripts-del-" + sc.ID,
 				Icon:     ic.Delete,
-				Label:    lbl.DeleteNamed(sc.Name),
-				Tooltip:  lbl.DeleteNamed(sc.Name),
+				Label:    func() string { return lbl.DeleteNamed(sc.Name) },
+				Tooltip:  func() string { return lbl.DeleteNamed(sc.Name) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneDangerHover,
@@ -383,7 +386,7 @@ func buildRepoCandidatesSection(st *statediag.ScriptsSettingsState, host Host, i
 					})
 					action.Button(action.ButtonSpec{
 						Key:   fmt.Sprintf("scripts-repo-import-%d", idx),
-						Label: lbl.ImportSingleAction,
+						Label: func() string { return lbl.ImportSingleAction },
 						Icon:  ic.Import,
 						Tone:  action.ToneOutline,
 						Size:  action.SizeSM,

@@ -4,12 +4,12 @@ package modelpicker
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/layout/viewport"
 )
 
 type flatItemKind uint8
@@ -165,8 +165,17 @@ func buildVisibleWindow(snap pickerSnapshot, popKey string, scrollY, viewH float
 	if len(items) == 0 {
 		return visibleWindow{}
 	}
-	clampedY := min(max(float32(0), snap.layout.totalH-viewH), max(float32(0), scrollY))
-	startIdx, endIdx := visibleRange(items, clampedY, viewH)
+	clampedY := viewport.ClampScrollY(scrollY, snap.layout.totalH, viewH)
+	bounds := func(i int) (float32, float32) {
+		return items[i].top, items[i].top + items[i].height
+	}
+	startIdx, endIdx := viewport.VisibleRange(
+		len(items),
+		bounds,
+		clampedY,
+		max(viewH, pickerRowHeight),
+		pickerOverscan,
+	)
 	if startIdx >= endIdx {
 		return visibleWindow{topSpacer: snap.layout.totalH}
 	}
@@ -267,25 +276,6 @@ func viewportHeightFromCard(cardH float32, searchable bool) float32 {
 	return pickerMaxHeight - 14
 }
 
-func visibleRange(items []flatItem, scrollY, viewH float32) (int, int) {
-	n := len(items)
-	if n == 0 {
-		return 0, 0
-	}
-	minY := max(float32(0), scrollY-pickerOverscan)
-	maxY := scrollY + max(viewH, pickerRowHeight) + pickerOverscan
-	start := sort.Search(n, func(i int) bool {
-		return items[i].top+items[i].height > minY
-	})
-	end := sort.Search(n, func(i int) bool {
-		return items[i].top >= maxY
-	})
-	if start > end {
-		return end, end
-	}
-	return start, end
-}
-
 func scrollActiveIntoView(st *State, layout pickerLayout, viewH float32) {
 	if st == nil || len(layout.reachable) == 0 {
 		return
@@ -296,12 +286,6 @@ func scrollActiveIntoView(st *State, layout pickerLayout, viewH float32) {
 	}
 	scroll := st.EnsureScroll()
 	item := layout.items[layout.activeToItem[active]]
-	maxScroll := max(float32(0), layout.totalH-viewH)
-	y := min(maxScroll, max(float32(0), ui.Untrack(scroll.Y)))
-	if item.top < y {
-		y = item.top
-	} else if item.top+item.height > y+viewH {
-		y = item.top + item.height - viewH
-	}
-	scroll.ScrollTo(0, min(maxScroll, max(float32(0), y)))
+	targetY := viewport.ScrollOffsetForRow(item.top, item.top+item.height, ui.Untrack(scroll.Y), viewH, layout.totalH)
+	scroll.ScrollTo(0, targetY)
 }

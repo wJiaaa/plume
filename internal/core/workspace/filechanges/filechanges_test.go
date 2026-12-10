@@ -138,6 +138,7 @@ func TestToolRecordAggregateUndoForkIsolationAndExternalModifyBlock(t *testing.T
 	_ = os.WriteFile(f2, []byte("line1\nv2\n"), 0o644)
 	ref3 := mgr.RecordAfterToolWrite("sess-1", ws, f2, b3, bs3, "line1\nv2\n", w3)
 	rel3()
+	// C 类保留：确保真实文件系统 mtime 递增以触发外部修改检测。
 	time.Sleep(15 * time.Millisecond)
 	_ = os.WriteFile(f2, []byte("line1\nuser-edited\n"), 0o644)
 	plan := mgr.ComputeRevertPlan("sess-1", ws, []*llm.FileChangeRef{ref3})

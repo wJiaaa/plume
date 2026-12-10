@@ -57,7 +57,7 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 	}
 	r := theme.Reader()
 	c := currentUIContext()
-	readM := readLocalesForUI(c, m)
+	readM := kit.ReadLocalesForUI(c, m)
 	readTr := readSideMessages(c, m)
 	payload := parseDispatchPayload(req)
 	if payload.ParentID == "" {

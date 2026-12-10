@@ -133,7 +133,7 @@ func (r *renderCtx) renderBadge(n *ResolvedNode) {
 	}
 	display.Badge(display.BadgeSpec{
 		Key:  r.nextKey("badge"),
-		Text: txt,
+		Text: func() string { return txt },
 		Tone: parseBadgeTone(propString(n.Props, "tone", "variant")),
 		Dot:  propBool(n.Props, "dot"),
 	})

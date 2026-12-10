@@ -13,7 +13,6 @@ import (
 )
 
 type renderCtx struct {
-	p           theme.Palette
 	pal         ui.Reader[theme.Palette]
 	state       *BlockState
 	opts        RenderOptions
@@ -119,17 +118,17 @@ func RenderResolved(roots []*ResolvedNode, state *BlockState, opts RenderOptions
 	labels := opts.Labels.withDefaults()
 	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(680), s.Margin(8, 0), s.Gap(theme.Space10))
 	buildTree := func(inter bool) {
-		rc := &renderCtx{p: pal.Peek(), pal: pal, state: state, opts: opts, interactive: inter, labels: labels}
+		rc := &renderCtx{pal: pal, state: state, opts: opts, interactive: inter, labels: labels}
 		for _, node := range roots {
 			rc.renderNode(node)
 		}
 	}
 	wrap.Children(func() {
-		if opts.InteractiveFunc != nil {
-			ui.DynamicOn(opts.InteractiveFunc, buildTree)
+		if opts.Interactive != nil {
+			ui.DynamicOn(opts.Interactive, buildTree)
 			return
 		}
-		buildTree(opts.Interactive)
+		buildTree(false)
 	})
 	return wrap
 }
@@ -332,7 +331,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 			}
 		})
 		ui.DynamicOn(activeIdx.Get, func(idx int) {
-			panelRC := &renderCtx{p: r.p, pal: pal, state: r.state, opts: r.opts, interactive: r.interactive, labels: r.labels, seq: r.seq + (idx+1)*1000}
+			panelRC := &renderCtx{pal: pal, state: r.state, opts: r.opts, interactive: r.interactive, labels: r.labels, seq: r.seq + (idx+1)*1000}
 			ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 				for _, ch := range tabs[idx].Children {
 					panelRC.renderNode(ch)

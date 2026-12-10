@@ -25,30 +25,30 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 		w = 220
 	}
 	readSelected := func() string {
-		if spec.SelectedFunc != nil {
-			return spec.SelectedFunc()
+		if spec.SelectedID != nil {
+			return spec.SelectedID()
 		}
-		return spec.SelectedID
+		return ""
 	}
 	readOptions := func() []Option {
-		if spec.OptionsFunc != nil {
-			return spec.OptionsFunc()
+		if spec.Options != nil {
+			return spec.Options()
 		}
-		return spec.Options
+		return nil
 	}
 	readDisabled := func() bool {
-		if spec.DisabledFunc != nil {
-			return spec.DisabledFunc()
+		if spec.Disabled != nil {
+			return spec.Disabled()
 		}
-		return spec.Disabled
+		return false
 	}
 
 	r := theme.Reader()
 	readFollowLabel := func() string {
-		if spec.FollowDefaultLabelFunc != nil {
-			return spec.FollowDefaultLabelFunc()
+		if spec.FollowDefaultLabel != nil {
+			return spec.FollowDefaultLabel()
 		}
-		return spec.FollowDefaultLabel
+		return ""
 	}
 	displayMemo := ui.NewMemo(func() string {
 		return DisplayLabel(readSelected(), readOptions(), readFollowLabel())
@@ -62,13 +62,10 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 		return brandSnap{brand: b, ok: ok}
 	})
 	labelFn := func() string {
-		if spec.LabelFunc != nil {
-			if lbl := spec.LabelFunc(); lbl != "" {
+		if spec.Label != nil {
+			if lbl := spec.Label(); lbl != "" {
 				return lbl
 			}
-		}
-		if spec.Label != "" {
-			return spec.Label
 		}
 		return displayMemo.Get()
 	}

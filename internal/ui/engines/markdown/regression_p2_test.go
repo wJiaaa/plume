@@ -69,16 +69,23 @@ func TestP2ProseDoesNotBlockOuterPointerMoveAndAllowRemoteImagesReactive(t *test
 		t.Fatalf("LoadImage must not run while remote images are disabled")
 	}
 	o.SetAllowRemoteImages(true)
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	gotImg := false
-	for time.Now().Before(deadline) {
+waitImg:
+	for {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		if _, ok := tt.AccessByRole(ui.RoleImage, "RemotePic"); ok && loadCalled.Load() {
 			gotImg = true
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			break waitImg
+		}
 	}
 	if !gotImg {
 		t.Fatalf("expected SetAllowRemoteImages(true) to switch fallback button to RoleImage: loadCalled=%v texts=%q", loadCalled.Load(), tt.Texts())

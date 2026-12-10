@@ -138,23 +138,36 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 			})
 			ui.Spacer()
 			action.IconButton(action.IconSpec{
-				Key: "pr-detail-reload-btn", Icon: icons.RefreshCw,
-				LabelFunc: prLocFn(c, locales.Messages.PrReload), TooltipFunc: prLocFn(c, locales.Messages.PrReload),
-				Size: 26, IconSize: 13, DisabledFunc: func() bool { return detailMemo.Get().loading }, ShrinkZero: true,
-				OnClick: reloadDetail,
+				Key:        "pr-detail-reload-btn",
+				Icon:       icons.RefreshCw,
+				Label:      prLocFn(c, locales.Messages.PrReload),
+				Tooltip:    prLocFn(c, locales.Messages.PrReload),
+				Size:       26,
+				IconSize:   13,
+				Disabled:   func() bool { return detailMemo.Get().loading },
+				ShrinkZero: true,
+				OnClick:    reloadDetail,
 			})
 			ui.Show(func() bool { return detailMemo.Get().summary.WebURL != "" }, func() {
 				action.IconButton(action.IconSpec{
-					Key: "pr-open-web-btn", Icon: icons.ExternalLink,
-					LabelFunc: prLocFn(c, locales.Messages.PrOpenExternal), TooltipFunc: prLocFn(c, locales.Messages.PrOpenExternal),
-					Size: 26, IconSize: 13, ShrinkZero: true,
-					OnClick: func() { p.openURL(detailMemo.Peek().summary.WebURL) },
+					Key:        "pr-open-web-btn",
+					Icon:       icons.ExternalLink,
+					Label:      prLocFn(c, locales.Messages.PrOpenExternal),
+					Tooltip:    prLocFn(c, locales.Messages.PrOpenExternal),
+					Size:       26,
+					IconSize:   13,
+					ShrinkZero: true,
+					OnClick:    func() { p.openURL(detailMemo.Peek().summary.WebURL) },
 				})
 			})
 			action.IconButton(action.IconSpec{
-				Key: "pr-review-agent-btn", Icon: icons.Bot,
-				LabelFunc: prLocFn(c, locales.Messages.PrReviewWithAgent), TooltipFunc: prLocFn(c, locales.Messages.PrReviewWithAgent),
-				Size: 26, IconSize: 13, ShrinkZero: true,
+				Key:        "pr-review-agent-btn",
+				Icon:       icons.Bot,
+				Label:      prLocFn(c, locales.Messages.PrReviewWithAgent),
+				Tooltip:    prLocFn(c, locales.Messages.PrReviewWithAgent),
+				Size:       26,
+				IconSize:   13,
+				ShrinkZero: true,
 				OnClick: func() {
 					st := detailMemo.Peek()
 					p.handoffPRToAgent(prLocNow(c), st.summary, st.detail, true)
@@ -174,8 +187,10 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 			).Children(func() {
 				ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(danger), s.Grow(1), s.MinWidth(0), s.LineHeight(1.4))
 				action.Button(action.ButtonSpec{
-					Key: "pr-detail-retry-" + key, LabelFunc: prLocFn(c, locales.Messages.CommonRetry),
-					Tone: action.ToneOutline, Size: action.SizeXS,
+					Key:     "pr-detail-retry-" + key,
+					Label:   prLocFn(c, locales.Messages.CommonRetry),
+					Tone:    action.ToneOutline,
+					Size:    action.SizeXS,
 					OnClick: reloadDetail,
 				})
 			})

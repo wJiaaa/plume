@@ -137,15 +137,23 @@ func (p *Plugin) buildGallerySessionSection(
 			s.Margin(12, 0, 0, 0), s.Gap(6), s.Align(s.Center),
 		).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: "gallery-detail-locate", LabelFunc: func() string { return liveMessages(c, m).GalleryLocateChat() },
-				Icon: icons.ArrowUpRight, IconSize: 14, Size: action.SizeMD, Tone: action.ToneSoft,
-				Disabled: !hasDrawing, OnClick: func() { p.locateInTranscript(drawing.Record) },
+				Key:      "gallery-detail-locate",
+				Label:    func() string { return liveMessages(c, m).GalleryLocateChat() },
+				Icon:     icons.ArrowUpRight,
+				IconSize: 14,
+				Size:     action.SizeMD,
+				Tone:     action.ToneSoft,
+				Disabled: func() bool { return !hasDrawing },
+				OnClick:  func() { p.locateInTranscript(drawing.Record) },
 			})
 			action.IconButton(action.IconSpec{
-				Key: "gallery-detail-save", Icon: icons.Download,
-				LabelFunc: func() string { return liveMessages(c, m).GallerySaveAs() },
-				Size:      theme.HeightMD, IconSize: 15, Tone: action.IconToneMuted,
-				OnClick: func() { p.downloadRecordImage(peekMessages(c, m), entry.Record) },
+				Key:      "gallery-detail-save",
+				Icon:     icons.Download,
+				Label:    func() string { return liveMessages(c, m).GallerySaveAs() },
+				Size:     theme.HeightMD,
+				IconSize: 15,
+				Tone:     action.IconToneMuted,
+				OnClick:  func() { p.downloadRecordImage(peekMessages(c, m), entry.Record) },
 			})
 		})
 	})
@@ -165,8 +173,13 @@ func (p *Plugin) buildGalleryPromptSection(m locales.Messages, rec domain.Record
 			ui.DynamicOn(c.Locale, func(loc string) {
 				lbl := locales.In(loc).GalleryCopyPrompt()
 				action.CopyButton(action.CopySpec{
-					Key: "gallery-copy-prompt", Label: lbl, Tooltip: lbl,
-					Text: rec.Prompt, Copied: p.copiedPromptSig, Size: theme.HeightXS, IconSize: 13,
+					Key:      "gallery-copy-prompt",
+					Label:    lbl,
+					Tooltip:  lbl,
+					Text:     func() string { return rec.Prompt },
+					Copied:   p.copiedPromptSig,
+					Size:     theme.HeightXS,
+					IconSize: 13,
 				})
 			})
 		})

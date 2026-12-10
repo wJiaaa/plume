@@ -26,25 +26,21 @@ const (
 
 // OverlayScrollbarSpec 描述独立竖向 Overlay 滚动条与滚动块组件的全部外观与联动参数。
 type OverlayScrollbarSpec struct {
-	Key             string
-	State           *ui.ScrollState
-	ScrollElement   ui.Element     // 可选滚动容器元素，供拖拽滑块时同步触发立即滚动
-	ViewHeight      float32        // 静态视口高度（当 ViewHeightFunc 为 nil 时使用）
-	ViewHeightFunc  func() float32 // 可选响应式视口高度
-	Overscroll      float32        // 静态越界位移（当 OverscrollFunc 为 nil 时使用）
-	OverscrollFunc  func() float32 // 可选响应式越界位移
-	HostHovered     bool           // 静态宿主悬停（当 HostHoveredFunc 为 nil 时使用）
-	HostHoveredFunc func() bool    // 可选响应式宿主悬停状态
-	EdgeHovered     bool           // 静态右缘热区悬停（当 EdgeHoveredFunc 为 nil 时使用）
-	EdgeHoveredFunc func() bool    // 可选响应式右缘热区悬停状态
-	TopInset        float32
-	BottomInset     float32
-	RightInset      float32
-	AlwaysShow      bool
-	ShowOnHover     bool
-	OnUserDrag      func()
-	OnDragState     func(dragging bool)
-	ScrollIntentFn  func() (dir int, at time.Time)
+	Key            string
+	State          *ui.ScrollState
+	ScrollElement  ui.Element     // 可选滚动容器元素，供拖拽滑块时同步触发立即滚动
+	ViewHeight     func() float32 // 视口高度读取器（nil 默认 0）
+	Overscroll     func() float32 // 可选越界位移读取器（nil 默认 0）
+	HostHovered    func() bool    // 可选宿主悬停状态读取器（nil 默认 false）
+	EdgeHovered    func() bool    // 可选右缘热区悬停状态读取器（nil 默认 false）
+	TopInset       float32
+	BottomInset    float32
+	RightInset     float32
+	AlwaysShow     bool
+	ShowOnHover    bool
+	OnUserDrag     func()
+	OnDragState    func(dragging bool)
+	ScrollIntentFn func() (dir int, at time.Time)
 }
 
 // OverlayScrollbar 在滚动容器外层绘制独立的跨端统一 Overlay 滚动条与滚动块组件。
@@ -68,10 +64,22 @@ func OverlayScrollbar(spec OverlayScrollbarSpec) {
 	palReader := theme.Reader()
 	reducedFn := theme.ReducedOf(palReader)
 
-	readViewH := fallbackGetter(spec.ViewHeightFunc, spec.ViewHeight)
-	readOverscroll := fallbackGetter(spec.OverscrollFunc, spec.Overscroll)
-	readHostHov := fallbackGetter(spec.HostHoveredFunc, spec.HostHovered)
-	readEdgeHot := fallbackGetter(spec.EdgeHoveredFunc, spec.EdgeHovered)
+	readViewH := spec.ViewHeight
+	if readViewH == nil {
+		readViewH = func() float32 { return 0 }
+	}
+	readOverscroll := spec.Overscroll
+	if readOverscroll == nil {
+		readOverscroll = func() float32 { return 0 }
+	}
+	readHostHov := spec.HostHovered
+	if readHostHov == nil {
+		readHostHov = func() bool { return false }
+	}
+	readEdgeHot := spec.EdgeHovered
+	if readEdgeHot == nil {
+		readEdgeHot = func() bool { return false }
+	}
 
 	hasOverflow := ui.NewMemo(func() bool {
 		vh := readViewH()

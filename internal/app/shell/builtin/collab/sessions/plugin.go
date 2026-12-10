@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -52,7 +53,7 @@ type Plugin struct {
 	hooks     []agent.Hook
 	mu        sync.RWMutex
 	host      stateplugins.HostContext
-	uiMounts  []*uiMount
+	uiMounts  kit.UIMountHub
 	live      map[string]sessionsdomain.SessionLiveInfo
 	seenIDs   []string
 	seenSet   map[string]struct{}

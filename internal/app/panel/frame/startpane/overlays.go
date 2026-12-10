@@ -83,7 +83,7 @@ func buildCustomizePopover(
 		MaxHeight:       customizePopoverMaxH,
 		Surface:         overlay.SurfaceMenu,
 		Role:            ui.RoleMenu,
-		Label:           lbl.CustomizeSections,
+		Label:           func() string { return lbl.CustomizeSections },
 		NoHeaderDivider: true,
 		HandleEscape:    true,
 		OnClose: func() {
@@ -183,7 +183,7 @@ func buildCustomizePopover(
 					Label:     lbl.ToggleSectionAria(title),
 					TitleSize: theme.FontBody,
 					Badge:     badge,
-					SelectedFunc: func() bool {
+					Selected: func() bool {
 						_ = rev.Get()
 						return host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
 					},
@@ -274,7 +274,7 @@ func buildPluginsPopover(
 		MaxHeight:    pluginsPopoverMaxH,
 		Surface:      overlay.SurfaceMenu,
 		Role:         ui.RoleMenu,
-		Label:        lbl.PluginsEntry,
+		Label:        func() string { return lbl.PluginsEntry },
 		HandleEscape: true,
 		OnClose: func() {
 			st.PluginsMenuOpen = false

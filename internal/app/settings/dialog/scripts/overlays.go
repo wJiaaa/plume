@@ -46,7 +46,7 @@ func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     lbl.ScopeLabel,
+		Label:     func() string { return lbl.ScopeLabel },
 		OnClose: func() {
 			setScopeMenuOpen(st, false)
 		},
@@ -57,7 +57,7 @@ func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels
 				Label:            lbl.ScopeLabel + " · " + lbl.GlobalDefaults,
 				Icon:             ic.Global,
 				IconSize:         14,
-				Selected:         st.Scope == statediag.ScopeGlobal,
+				Selected:         func() bool { return st.Scope == statediag.ScopeGlobal },
 				ReserveCheckSlot: true,
 				OnClick: func() {
 					st.SelectGlobal()
@@ -75,7 +75,7 @@ func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels
 						Label:            lbl.ScopeLabel + " · " + pr.Name,
 						Icon:             ic.Project,
 						IconSize:         14,
-						Selected:         st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID,
+						Selected:         func() bool { return st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID },
 						ReserveCheckSlot: true,
 						OnClick: func() {
 							st.SelectProject(pr.ID)
@@ -102,7 +102,7 @@ func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl 
 		Title:        lbl.ResetConfirmTitle(proj.Name),
 		Detail:       lbl.ResetConfirmDetail,
 		CancelKey:    "scripts-reset-cancel",
-		CancelLabel:  lbl.Cancel,
+		CancelLabel:  func() string { return lbl.Cancel },
 		ConfirmKey:   "scripts-reset-ok",
 		ConfirmLabel: lbl.ResetConfirmAction,
 		ConfirmTone:  overlay.DialogToneDanger,
@@ -129,7 +129,7 @@ func buildDeleteConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl
 		Title:        lbl.DeleteConfirmTitle(target.Name),
 		Detail:       lbl.DeleteConfirmDetail,
 		CancelKey:    "scripts-del-cancel",
-		CancelLabel:  lbl.Cancel,
+		CancelLabel:  func() string { return lbl.Cancel },
 		ConfirmKey:   "scripts-del-ok",
 		ConfirmLabel: lbl.DeleteConfirmAction,
 		ConfirmTone:  overlay.DialogToneDanger,

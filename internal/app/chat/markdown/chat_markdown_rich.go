@@ -276,7 +276,7 @@ func (a *view) buildNativeUIBlock(
 			opts := nativeui.RenderOptions{
 				Key:           renderKey,
 				PaneKey:       a.resolveNativeUIPaneKey(paneID),
-				Interactive:   nk.interactive,
+				Interactive:   func() bool { return nk.interactive },
 				ReducedMotion: a.ReduceMotion(),
 				Labels:        nativeUILabelsFor(locales.In(nk.locale)),
 				OnStateChange: func(raw json.RawMessage) {

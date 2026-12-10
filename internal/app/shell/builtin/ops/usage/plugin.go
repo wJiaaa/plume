@@ -382,8 +382,8 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 						feedback.EmptyState(feedback.EmptySpec{
 							Key:      "usage-empty-state",
 							Icon:     icons.BarChart3,
-							Title:    lm.UsageEmpty(),
-							Subtitle: lm.SettingsUsageIntro(),
+							Title:    func() string { return lm.UsageEmpty() },
+							Subtitle: func() string { return lm.SettingsUsageIntro() },
 						})
 					})
 					return

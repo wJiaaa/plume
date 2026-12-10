@@ -186,7 +186,7 @@ func buildJobCardHeader(
 					job, ok := lookupJob(jobID)
 					return ok && job.Kind == bgjobs.KindMonitor
 				}, func() {
-					display.Badge(display.BadgeSpec{Text: lbl.MonitorBadge, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: func() string { return lbl.MonitorBadge }, Tone: display.BadgeInfo})
 				})
 			})
 		})
@@ -220,7 +220,7 @@ func buildJobCardHeader(
 			if ph.ended {
 				display.Badge(display.BadgeSpec{
 					Key:  "diag-job-outcome-" + jobID,
-					Text: ph.badge,
+					Text: func() string { return ph.badge },
 					Tone: ph.tone,
 					Dot:  true,
 				})
@@ -239,7 +239,7 @@ func buildJobCardHeader(
 			)
 
 			if ph.stopping {
-				display.Badge(display.BadgeSpec{Text: lbl.JobStopping, Tone: display.BadgeWarning})
+				display.Badge(display.BadgeSpec{Text: func() string { return lbl.JobStopping }, Tone: display.BadgeWarning})
 				ui.ButtonBase().Key("diag-job-kill-"+jobID).Style(
 					s.Width(theme.HeightSM), s.Height(theme.HeightSM),
 					s.Align(s.Center), s.Justify(s.Center),
@@ -359,9 +359,13 @@ func buildJobEndpoints(
 				if ep.URL != "" {
 					if host.OnOpenURL != nil {
 						action.IconButton(action.IconSpec{
-							Key: rowKey + "-open", Icon: ic.OpenBuiltin, Label: lbl.OpenBuiltin, Tooltip: lbl.OpenBuiltin,
-							Size: theme.HeightXS, IconSize: 12,
-							OnClick: func() { host.OnOpenURL(ep.URL, host.currentSessionID()) },
+							Key:      rowKey + "-open",
+							Icon:     ic.OpenBuiltin,
+							Label:    func() string { return lbl.OpenBuiltin },
+							Tooltip:  func() string { return lbl.OpenBuiltin },
+							Size:     theme.HeightXS,
+							IconSize: 12,
+							OnClick:  func() { host.OnOpenURL(ep.URL, host.currentSessionID()) },
 						})
 					}
 					if host.OnOpenExternal != nil {
@@ -370,15 +374,24 @@ func buildJobEndpoints(
 							extLabel = "在浏览器中打开"
 						}
 						action.IconButton(action.IconSpec{
-							Key: rowKey + "-ext", Icon: ic.OpenSystem, Label: extLabel, Tooltip: extLabel,
-							Size: theme.HeightXS, IconSize: 12,
-							OnClick: func() { host.OnOpenExternal(ep.URL) },
+							Key:      rowKey + "-ext",
+							Icon:     ic.OpenSystem,
+							Label:    func() string { return extLabel },
+							Tooltip:  func() string { return extLabel },
+							Size:     theme.HeightXS,
+							IconSize: 12,
+							OnClick:  func() { host.OnOpenExternal(ep.URL) },
 						})
 					}
 				}
 				action.CopyButton(action.CopySpec{
-					Key: rowKey + "-copy", Label: lbl.CopyURL, Tooltip: lbl.CopyURL, Text: copyVal,
-					Size: theme.HeightXS, IconSize: 12, OnWrite: host.OnCopyText,
+					Key:      rowKey + "-copy",
+					Label:    lbl.CopyURL,
+					Tooltip:  lbl.CopyURL,
+					Text:     func() string { return copyVal },
+					Size:     theme.HeightXS,
+					IconSize: 12,
+					OnWrite:  host.OnCopyText,
 				})
 			})
 		})

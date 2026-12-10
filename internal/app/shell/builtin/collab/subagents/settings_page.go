@@ -96,7 +96,7 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 	if p == nil || p.settings == nil {
 		return
 	}
-	st, r, readM := p.settings, theme.Reader(), readLocalesForUI(currentUIContext(), m)
+	st, r, readM := p.settings, theme.Reader(), kit.ReadLocalesForUI(currentUIContext(), m)
 	readSM := func() settingsMsg { return settingsMsgFor(readM()) }
 	revSig, querySig := p.mountUISignal(), st.ensureQuerySig()
 
@@ -121,13 +121,16 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 		ui.DynamicOn(func() string { return visMemo.Get().err }, func(errTxt string) {
 			if errTxt != "" {
 				feedback.Banner(feedback.BannerSpec{
-					Key: "subagents-settings-error", Tone: feedback.BannerDanger, Icon: icons.TriangleAlert, Title: errTxt,
+					Key:   "subagents-settings-error",
+					Tone:  feedback.BannerDanger,
+					Icon:  icons.TriangleAlert,
+					Title: func() string { return errTxt },
 					Actions: func() {
 						action.Button(action.ButtonSpec{
-							Key:       "subagents-settings-retry",
-							LabelFunc: func() string { return readSM().retry },
-							Tone:      action.ToneGhost,
-							Size:      action.SizeSM,
+							Key:   "subagents-settings-retry",
+							Label: func() string { return readSM().retry },
+							Tone:  action.ToneGhost,
+							Size:  action.SizeSM,
 							OnClick: func() {
 								st.errText = ""
 								p.bumpUI(kit.DomainSettings)
@@ -171,13 +174,13 @@ func buildTabularCount(r ui.Reader[theme.Palette], countFn func() int) {
 // buildCreateAgentButton 统一渲染新建子智能体按钮（分组顶栏描边态与空态主按钮）。
 func buildCreateAgentButton(key string, tone action.ButtonTone, readSM func() settingsMsg, onClick func()) {
 	action.Button(action.ButtonSpec{
-		Key:       key,
-		LabelFunc: func() string { return readSM().create },
-		Icon:      icons.Plus,
-		IconSize:  13,
-		Tone:      tone,
-		Size:      action.SizeMD,
-		OnClick:   onClick,
+		Key:      key,
+		Label:    func() string { return readSM().create },
+		Icon:     icons.Plus,
+		IconSize: 13,
+		Tone:     tone,
+		Size:     action.SizeMD,
+		OnClick:  onClick,
 	})
 }
 
@@ -307,7 +310,11 @@ func (p *Plugin) buildSettingsGroup(
 		ui.Show(func() bool { return len(namesMemo.Get()) == 0 }, func() {
 			display.Card(display.CardSpec{Key: "subagents-empty-" + groupKey, PadY: 32, PadX: theme.Space24, Gap: theme.Space8}, func() {
 				feedback.EmptyState(feedback.EmptySpec{
-					Key: "subagents-empty-state-" + groupKey, Title: smInit.empty, Subtitle: smInit.emptyDetail, SubSize: theme.FontCaption, Gap: theme.Space8,
+					Key:      "subagents-empty-state-" + groupKey,
+					Title:    func() string { return smInit.empty },
+					Subtitle: func() string { return smInit.emptyDetail },
+					SubSize:  theme.FontCaption,
+					Gap:      theme.Space8,
 					Actions: func() {
 						buildCreateAgentButton("subagents-empty-new", action.TonePrimary, readSM, openCreate)
 					},

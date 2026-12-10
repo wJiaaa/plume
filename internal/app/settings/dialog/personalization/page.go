@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -79,10 +78,10 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 				}
 				action.Button(action.ButtonSpec{
 					Key:      "pers-inst-save",
-					Label:    m.CommonSave(),
+					Label:    func() string { return m.CommonSave() },
 					Tone:     action.TonePrimary,
 					Size:     action.SizeMD,
-					Disabled: !hs.dirty,
+					Disabled: func() bool { return !hs.dirty },
 					OnClick: func() {
 						draft := st.instDraftSig.Peek()
 						st.InstructionsDraft = draft
@@ -133,7 +132,7 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 						st.instErrSig.Set("")
 					}
 				})
-			el := ta.Key("pers-inst-input").
+			ta.Key("pers-inst-input").
 				Style(
 					s.Width(s.Fill), s.MinHeight(140), s.MaxHeight(280),
 					s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.5),
@@ -141,7 +140,6 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 				).
 				Ref(&st.InstructionsHandle).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-			layout.ProtectInnerScroll(el)
 		})
 
 		ui.Show(hasErr, func() {
@@ -178,12 +176,12 @@ func buildToneSection(m locales.Messages, st *State, _ Host) {
 				ui.Text(m.PersonalizationToneDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
 			})
 			form.Select(form.SelectSpec{
-				Key:       "pers-tone-select",
-				Label:     m.PersonalizationToneTitle(),
-				ValueFunc: func() string { return toneLabel(st.toneSig.Get(), m) },
-				Width:     210,
-				Open:      st.toneMenuOpenSig,
-				Ref:       &st.ToneAnchor,
+				Key:   "pers-tone-select",
+				Label: m.PersonalizationToneTitle(),
+				Value: func() string { return toneLabel(st.toneSig.Get(), m) },
+				Width: 210,
+				Open:  st.toneMenuOpenSig.Get,
+				Ref:   &st.ToneAnchor,
 				OnClick: func() {
 					st.setToneMenuOpen(!st.ToneMenuOpen)
 				},

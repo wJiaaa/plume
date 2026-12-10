@@ -411,6 +411,34 @@ func liveLocaleLabel(explicit string, pick func(locales.Messages) string) func()
 	return func() string { return pick(locales.In(c.Locale())) }
 }
 
+func isEnglishUI(c *ui.Context) bool {
+	if c == nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en")
+}
+
+// pickExtText 返回按窗口语言实时切换的中英双语文案读取器；若 explicit 非空则尊重宿主显式覆写。
+func pickExtText(c *ui.Context, explicit, zh, en string) func() string {
+	if strings.TrimSpace(explicit) != "" {
+		return func() string { return explicit }
+	}
+	return func() string {
+		if isEnglishUI(c) {
+			return en
+		}
+		return zh
+	}
+}
+
+// extTextNow 在点击/保存等一次性事件回调中读取事件发生时刻的窗口语言，不触发构建期订阅。
+func extTextNow(c *ui.Context, zh, en string) string {
+	if c != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(ui.Untrack(c.Locale))), "en") {
+		return en
+	}
+	return zh
+}
+
 // connectorSubPanelStyle 返回连接器卡片底部展开子面板（工具、就地编辑、插件变量）的统一容器样式。
 func connectorSubPanelStyle(lc extmarket.LiveColors) []s.Attr {
 	return []s.Attr{

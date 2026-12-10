@@ -20,6 +20,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/app/state/kit"
 )
 
 //go:embed bridge.js
@@ -59,10 +61,10 @@ func InjectBridgeAndThemeHTML(rawHTML, pluginID, surfaceID, themeCSS string) str
 	styleTag := `<style id="plume-theme-vars">` + styleContentReplacer.Replace(themeCSS) + `</style>`
 	scriptTag := `<script>window.__PLUME_PLUGIN_BOOT__=` + EscapeScriptLiteral(string(bootRaw)) + ";\n" + pluginBridgeJS + "\n</script>"
 	inject := styleTag + scriptTag
-	if pos, ok := findTagEndFoldASCII(rawHTML, "<head"); ok {
+	if pos, ok := kit.FindTagEndFoldASCII(rawHTML, "<head"); ok {
 		return rawHTML[:pos] + inject + rawHTML[pos:]
 	}
-	if pos, ok := findTagEndFoldASCII(rawHTML, "<html"); ok {
+	if pos, ok := kit.FindTagEndFoldASCII(rawHTML, "<html"); ok {
 		return rawHTML[:pos] + "<head>" + inject + "</head>" + rawHTML[pos:]
 	}
 	return "<!doctype html><html><head>" + inject + "</head><body>" + rawHTML + "</body></html>"
@@ -255,45 +257,6 @@ func mapBridgeError(err error) (int, *pluginapi.Error) {
 	default:
 		return http.StatusInternalServerError, pluginapi.NewError(pluginapi.CodeHandlerError, err.Error())
 	}
-}
-
-func findTagEndFoldASCII(s, lowerTag string) (int, bool) {
-	n, m := len(s), len(lowerTag)
-	if m == 0 || n < m {
-		return 0, false
-	}
-	for i := 0; i <= n-m; i++ {
-		if !matchPrefixFoldASCII(s[i:], lowerTag) {
-			continue
-		}
-		after := i + m
-		if after < n {
-			if next := s[after]; next != '>' && next != ' ' && next != '\t' && next != '\r' && next != '\n' && next != '/' {
-				continue
-			}
-		}
-		if closeIdx := strings.IndexByte(s[after:], '>'); closeIdx >= 0 {
-			return after + closeIdx + 1, true
-		}
-		return 0, false
-	}
-	return 0, false
-}
-
-func matchPrefixFoldASCII(s, lowerPrefix string) bool {
-	if len(s) < len(lowerPrefix) {
-		return false
-	}
-	for i := 0; i < len(lowerPrefix); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lowerPrefix[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func isValidPluginID(s string) bool {

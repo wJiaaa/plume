@@ -100,12 +100,10 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		}
 	}
 
-	cardBtn, ok := tt.AccessByRole(ui.RoleButton, "计划 · 3 步 1/3")
-	if !ok {
-		t.Fatalf("未找到顶栏折叠按钮，画面=%q", tt.Texts())
+	// 验证运行态零顶栏折叠按钮、零执行底栏与零暂停按钮。
+	if _, ok := tt.AccessByRole(ui.RoleButton, "计划 · 3 步 1/3"); ok {
+		t.Fatalf("按 #013 Q2 计划卡已移除顶栏折叠按钮，画面=%q", tt.Texts())
 	}
-
-	// 验证运行态零执行底栏与零暂停按钮。
 	if _, ok := tt.Find("1/3"); !ok {
 		t.Fatalf("未找到进度计数 1/3")
 	}
@@ -120,13 +118,6 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	}
 	if longTextAcc.Bounds.H > 24 || longTextAcc.Bounds.W > 320 {
 		t.Fatalf("紧凑停靠卡长条目文本应单行不折行（期望高度 ≤ 24px 且 W ≤ 320），实际=%+v", longTextAcc.Bounds)
-	}
-
-	// 点击标题栏左侧区域切换收起。
-	tt.ClickAt(ui.Point{X: cardBtn.Bounds.X + 40, Y: cardBtn.Bounds.Y + 18})
-	tt.Frame()
-	if a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] {
-		t.Fatalf("点击标题栏应切换清单为收起态")
 	}
 	assertCleanReactive(t, tt)
 }
@@ -326,10 +317,9 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 		t.Fatalf("相同消息流应命中签名缓存：%q vs %q", tl1.Signature, tl2.Signature)
 	}
 
-	// 验证在运行期刷新 todo_write 不销毁重建整张卡片（用户手动收起后刷新数据仍保持收起态）。
+	// 验证在运行期刷新 todo_write 仅增量更新进度与步骤（无行内子步骤抽屉，零整卡重建）。
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 	view.Cancel = func() {}
 	tt := ui.NewTester(func() {
 		theme.With(p, func() {
@@ -338,31 +328,11 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 	}, 640, 420)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("API 限流与重试改造") || !tt.HasText("由 Agent 新增") || !tt.HasText("2 条") {
-		t.Fatalf("卡片应渲染推导出的标题、由 Agent 新增微标与子项计数芯片，画面=%q", tt.Texts())
+	if !tt.HasText("API 限流与重试改造") || !tt.HasText("由 Agent 新增") || !tt.HasText("梳理路由") {
+		t.Fatalf("卡片应无折叠直呈标题、步骤与由 Agent 新增微标，画面=%q", tt.Texts())
 	}
-	if tt.HasText("创建 rate_limit_test.go") {
-		t.Fatalf("#021/#008 进行中步骤子活动行默认应处于收起态，画面=%q", tt.Texts())
-	}
-	if err := tt.Click("编写限流测试 · 2 条"); err != nil {
-		t.Fatalf("点击步骤 2 展开子活动行失败: %v", err)
-	}
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("创建 rate_limit_test.go") {
-		t.Fatalf("点击步骤 2 展开后应渲染推导出的子活动行，画面=%q", tt.Texts())
-	}
-
-	// 收起卡片，然后推进一次新的 todo_write 刷新：卡片不得重建重置为展开态！
-	headBtn, ok := tt.AccessByRole(ui.RoleButton, "计划 · 3 步 2/3")
-	if !ok {
-		t.Fatalf("未找到顶栏按钮，画面=%q", tt.Texts())
-	}
-	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 16})
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	if tt.HasText("梳理路由") {
-		t.Fatal("收起后列表应隐藏")
+	if tt.HasText("2 条") || tt.HasText("创建 rate_limit_test.go") {
+		t.Fatalf("按 #013 Q2 不应渲染行内子步骤抽屉或计数芯片，画面=%q", tt.Texts())
 	}
 
 	todo3, _ := json.Marshal(workflow.TodoDetails{Todos: []workflow.TodoItem{
@@ -376,11 +346,8 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("4 步") || !tt.HasText("2/4") {
-		t.Fatalf("刷新 todo_write 后顶栏步数与进度应增量更新至 4 步 2/4，画面=%q", tt.Texts())
-	}
-	if tt.HasText("梳理路由") || a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] {
-		t.Fatal("刷新 todo_write 时不应重建卡片或意外重置用户的折叠态")
+	if !tt.HasText("4 步") || !tt.HasText("2/4") || !tt.HasText("收尾文档") {
+		t.Fatalf("刷新 todo_write 后顶栏步数、进度与新步骤应增量更新至 4 步 2/4，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }
@@ -437,41 +404,18 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	if HasActiveUnifiedPlan(a, view, "") {
 		t.Fatal("历史纯 todo_write 测试夹具应保持 HasActiveUnifiedPlan == false")
 	}
-	head, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 0/2 · 1 项待处理")
+	planTitle, ok := tt.Find("历史 8 智能体排查清单")
 	if !ok {
 		t.Fatalf("宽屏单栏历史 todo_write 应落位于底部停靠槽，画面=%q", tt.Texts())
 	}
-	if head.Bounds.Y < 400 {
-		t.Fatalf("历史 todo_write 卡片应停靠在底部输入框上方而非右上角（期望 Y >= 400），实际=%+v", head.Bounds)
+	if planTitle.Y < 400 {
+		t.Fatalf("历史 todo_write 卡片应停靠在底部输入框上方而非右上角（期望 Y >= 400），实际=%+v", planTitle)
 	}
-	if tt.HasText("收集全量 19 项运行指标") {
-		t.Fatalf("历史 todo_write 停靠卡默认应保持收起，画面=%q", tt.Texts())
+	if !tt.HasText("收集全量 19 项运行指标") || !tt.HasText("输出最终复核结论") {
+		t.Fatalf("历史 todo_write 停靠卡按 #013 Q2 应无折叠直呈步骤列表，画面=%q", tt.Texts())
 	}
-
-	// 展开外层卡片 -> 仍保持步骤子项默认收起 -> 点击步骤展开 -> 点击「展开全部 19 条执行记录」。
-	tt.ClickAt(ui.Point{X: head.Bounds.X + 40, Y: head.Bounds.Y + head.Bounds.H/2})
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("19 条") || tt.HasText("检查子项 #19 内存分配与边界") {
-		t.Fatalf("展开卡片后应显示 19 条计数且子项默认收起，画面=%q", tt.Texts())
-	}
-	if err := tt.Click("收集全量 19 项运行指标 · 19 条"); err != nil {
-		t.Fatalf("点击步骤展开 19 条子项失败：%v", err)
-	}
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("检查子项 #19 内存分配与边界") || !tt.HasText("展开全部 19 条执行记录") {
-		t.Fatalf("点击步骤后应呈现最新 3 条与展开全部按钮，画面=%q", tt.Texts())
-	}
-	if err := tt.Click("展开全部 19 条执行记录"); err != nil {
-		t.Fatalf("点击展开全部 19 条执行记录失败：%v", err)
-	}
-	tt.Advance(240 * time.Millisecond)
-	tt.Frame()
-	firstRect, ok1 := tt.Find("检查子项 #01 内存分配与边界")
-	lastRect, ok2 := tt.Find("检查子项 #19 内存分配与边界")
-	if !ok1 || !ok2 || firstRect.H <= 0 || lastRect.H <= 0 {
-		t.Fatalf("展开全部 19 条后首尾子项均应具备可见绘制几何（零裁切隐形）：ok1=%v r1=%+v ok2=%v r2=%+v", ok1, firstRect, ok2, lastRect)
+	if tt.HasText("19 条") || tt.HasText("检查子项 #19 内存分配与边界") {
+		t.Fatalf("按 #013 Q2 不应在停靠卡行内渲染 19 条子项噪音，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }
@@ -574,29 +518,12 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 		t.Fatalf("步骤 2 推进后应实时刷新 1/2 与 12s 且零执行底栏，画面=%q", tt.Texts())
 	}
 
-	// 验证顶栏统一 DropdownChevronDynamic 在正常态平滑过渡，热切 ReduceMotion="on" 后点击展开/收起单帧瞬切。
-	headBtn, ok := tt.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
-	if !ok {
-		t.Fatalf("未找到顶栏折叠按钮，画面=%q", tt.Texts())
-	}
-	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 16})
-	tt.Advance(48 * time.Millisecond)
-	if !tt.Animating() {
-		t.Fatal("正常动效下点击 Agent Plan 顶栏收起 48ms 时应处于动画过渡中")
-	}
-	tt.Advance(260 * time.Millisecond)
-	tt.Frame()
-	if tt.HasText("收集依赖") {
-		t.Fatal("收起完成后步骤列表应隐藏")
-	}
-
+	// 验证热切 ReduceMotion="on" 稳定零重建，且主动点击顶栏「详情」精准触发右侧联动回调。
 	a.Prefs.ReduceMotion = "on"
 	a.Signals.Notify(kit.DomainSettings)
 	tt.Frame()
-	tt.ClickAt(ui.Point{X: headBtn.Bounds.X + 40, Y: headBtn.Bounds.Y + 16})
-	tt.Frame()
-	if !tt.HasText("收集依赖") || !tt.HasText("运行门禁") {
-		t.Fatalf("热切 ReduceMotion=on 后重新展开应单帧到位并显示步骤，画面=%q", tt.Texts())
+	if !tt.HasText("收集依赖") || !tt.HasText("运行门禁") || !tt.HasText("1/2") {
+		t.Fatalf("热切 ReduceMotion=on 后步骤列表与进度应保持可见，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }

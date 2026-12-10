@@ -125,14 +125,16 @@ func (s SectionSnapshot) Count() int {
 }
 
 // ViewData 汇聚渲染右侧面板「开始」页及其浮层所需的全部只读快照。
+// 当 DataForLocale 非空时，Quick/PluginItems/Sections 按窗口当前语言实时解析，避免切语言重建整页与搜索框。
 type ViewData struct {
-	KeyPrefix   string
-	ScrollKey   string
-	Scroll      *ui.ScrollState
-	Quick       []QuickEntry
-	PluginItems []PluginMenuItem
-	Sections    []SectionSnapshot
-	Reduced     bool
+	KeyPrefix     string
+	ScrollKey     string
+	Scroll        *ui.ScrollState
+	Quick         []QuickEntry
+	PluginItems   []PluginMenuItem
+	Sections      []SectionSnapshot
+	Reduced       bool
+	DataForLocale func(locale string) ViewData
 }
 
 // Host 定义开始页所需的显式行为回调（零跨业务域反向依赖）。

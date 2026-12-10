@@ -71,8 +71,11 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 	initSnap := ui.Untrack(readSnap)
 	if !initSnap.found {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key: fmt.Sprintf("plan-exec-empty-%d", tabID), Icon: icons.ListChecks,
-			IconSize: 26, TitleFunc: locales.PlanDetailNoStepSelected, PadBottom: 20,
+			Key:       fmt.Sprintf("plan-exec-empty-%d", tabID),
+			Icon:      icons.ListChecks,
+			IconSize:  26,
+			Title:     locales.PlanDetailNoStepSelected,
+			PadBottom: 20,
 		})
 		return
 	}
@@ -167,14 +170,24 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 						if a.host.OnRetryStep != nil {
 							action.Button(action.ButtonSpec{
-								Key: keyPrefix + "-retry", Icon: icons.RotateCcw, LabelFunc: func() string { return msgsFn().PlanNodeRetryButton() },
-								Tone: action.TonePrimary, Size: action.SizeMD, IconSize: 12, OnClick: func() { a.host.OnRetryStep(stepID) },
+								Key:      keyPrefix + "-retry",
+								Icon:     icons.RotateCcw,
+								Label:    func() string { return msgsFn().PlanNodeRetryButton() },
+								Tone:     action.TonePrimary,
+								Size:     action.SizeMD,
+								IconSize: 12,
+								OnClick:  func() { a.host.OnRetryStep(stepID) },
 							})
 						}
 						if a.host.OnSkipStep != nil {
 							action.Button(action.ButtonSpec{
-								Key: keyPrefix + "-skip", Icon: icons.SkipForward, LabelFunc: func() string { return msgsFn().PlanNodeSkipButton() },
-								Tone: action.ToneOutline, Size: action.SizeMD, IconSize: 12, OnClick: func() { a.host.OnSkipStep(stepID) },
+								Key:      keyPrefix + "-skip",
+								Icon:     icons.SkipForward,
+								Label:    func() string { return msgsFn().PlanNodeSkipButton() },
+								Tone:     action.ToneOutline,
+								Size:     action.SizeMD,
+								IconSize: 12,
+								OnClick:  func() { a.host.OnSkipStep(stepID) },
 							})
 						}
 					})

@@ -109,31 +109,41 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey:     "pr-acct-ed-backdrop",
-		DialogKey:       "pr-acct-ed-dialog",
-		Label:           ui.Untrack(titleFn),
-		Width:           520,
-		EstHeight:       470,
-		BlockCloseFunc:  verifyingFn,
-		BlockEscapeFunc: p.settingsBool(func() bool { return ed.platOpen || ed.verifying }),
-		OnClose:         p.ResetSettingsOverlays,
+		BackdropKey: "pr-acct-ed-backdrop",
+		DialogKey:   "pr-acct-ed-dialog",
+		Label:       func() string { return ui.Untrack(titleFn) },
+		Width:       520,
+		EstHeight:   470,
+		BlockClose:  verifyingFn,
+		BlockEscape: p.settingsBool(func() bool { return ed.platOpen || ed.verifying }),
+		OnClose:     p.ResetSettingsOverlays,
 		Body: func() {
 			ui.Column().Key("pr-acct-ed-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				// 弹窗标题栏
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 					ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
 					action.IconButton(action.IconSpec{
-						Key: "pr-acct-ed-close", Icon: icons.Close, LabelFunc: prLocFn(c, locales.Messages.PrConfirmCancel),
-						Size: 26, IconSize: 14, DisabledFunc: verifyingFn, ShrinkZero: true, OnClick: p.ResetSettingsOverlays,
+						Key:        "pr-acct-ed-close",
+						Icon:       icons.Close,
+						Label:      prLocFn(c, locales.Messages.PrConfirmCancel),
+						Size:       26,
+						IconSize:   14,
+						Disabled:   verifyingFn,
+						ShrinkZero: true,
+						OnClick:    p.ResetSettingsOverlays,
 					})
 				})
 
 				// 1. 平台选择
 				form.Field(form.FieldSpec{Key: "pr-ed-fld-plat", Label: initM.PrSettingsPlatform(), Required: true}, func() {
 					form.Select(form.SelectSpec{
-						Key: "pr-ed-plat-sel", Label: initM.PrSettingsPlatform(),
-						ValueFunc: p.settingsStr(func() string { return forge.MetaFor(ed.platform).DisplayName }),
-						FillWidth: true, Open: ed.platOpenSig, Disabled: ed.isEdit, Ref: &ed.platAnchor,
+						Key:       "pr-ed-plat-sel",
+						Label:     initM.PrSettingsPlatform(),
+						Value:     p.settingsStr(func() string { return forge.MetaFor(ed.platform).DisplayName }),
+						FillWidth: true,
+						Open:      ed.platOpenSig.Get,
+						Disabled:  ed.isEdit,
+						Ref:       &ed.platAnchor,
 						OnClick: func() {
 							if ed.verifying {
 								return
@@ -150,9 +160,13 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 				// 2. 实例地址
 				form.Field(form.FieldSpec{Key: "pr-ed-fld-url", Label: initM.PrSettingsBaseURL(), Required: true}, func() {
 					form.TextField(form.TextFieldSpec{
-						BoxKey: "pr-ed-url-box", InputKey: "pr-ed-url-in", Value: ed.baseURLSig,
-						Label: initM.PrSettingsBaseURL(), Placeholder: forge.MetaFor(ed.platform).DefaultBaseURL,
-						Ref: &ed.urlEl, OnChange: func(v string) { ed.baseURL = v },
+						BoxKey:      "pr-ed-url-box",
+						InputKey:    "pr-ed-url-in",
+						Value:       ed.baseURLSig,
+						Label:       func() string { return initM.PrSettingsBaseURL() },
+						Placeholder: func() string { return forge.MetaFor(ed.platform).DefaultBaseURL },
+						Ref:         &ed.urlEl,
+						OnChange:    func(v string) { ed.baseURL = v },
 					})
 				})
 
@@ -175,8 +189,11 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 						)
 						action.Button(action.ButtonSpec{
-							Key: "pr-ed-create-tok-link", LabelFunc: prLocFn(c, locales.Messages.PrSettingsCreateTokenLink),
-							Icon: icons.ExternalLink, Tone: action.ToneGhost, Size: action.SizeXS,
+							Key:     "pr-ed-create-tok-link",
+							Label:   prLocFn(c, locales.Messages.PrSettingsCreateTokenLink),
+							Icon:    icons.ExternalLink,
+							Tone:    action.ToneGhost,
+							Size:    action.SizeXS,
 							OnClick: func() { p.openURL(forge.TokenCreateURL(ed.platform, ed.baseURL)) },
 						})
 					})
@@ -193,9 +210,13 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 				// 5. 账号标签（可选）+ 内联错误提示
 				form.Field(form.FieldSpec{Key: "pr-ed-fld-lbl", Label: initM.PrSettingsLabel()}, func() {
 					form.TextField(form.TextFieldSpec{
-						BoxKey: "pr-ed-lbl-box", InputKey: "pr-ed-lbl-in", Value: ed.labelSig,
-						Label: initM.PrSettingsLabel(), Placeholder: forge.MetaFor(ed.platform).DisplayName,
-						Ref: &ed.labelEl, OnChange: func(v string) { ed.label = v },
+						BoxKey:      "pr-ed-lbl-box",
+						InputKey:    "pr-ed-lbl-in",
+						Value:       ed.labelSig,
+						Label:       func() string { return initM.PrSettingsLabel() },
+						Placeholder: func() string { return forge.MetaFor(ed.platform).DisplayName },
+						Ref:         &ed.labelEl,
+						OnChange:    func(v string) { ed.label = v },
 					})
 				})
 				ui.DynamicOn(p.settingsStr(func() string { return ed.errText }), func(errText string) {
@@ -207,19 +228,25 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 				// 底部按钮：取消 + 验证并保存（主按钮居右下角最右侧）
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
 					action.Button(action.ButtonSpec{
-						Key: "pr-ed-cancel", LabelFunc: prLocFn(c, locales.Messages.PrConfirmCancel),
-						Tone: action.ToneSecondary, Size: action.SizeXL, DisabledFunc: verifyingFn, OnClick: p.ResetSettingsOverlays,
+						Key:      "pr-ed-cancel",
+						Label:    prLocFn(c, locales.Messages.PrConfirmCancel),
+						Tone:     action.ToneSecondary,
+						Size:     action.SizeXL,
+						Disabled: verifyingFn,
+						OnClick:  p.ResetSettingsOverlays,
 					})
 					action.Button(action.ButtonSpec{
 						Key: "pr-ed-save",
-						LabelFunc: func() string {
+						Label: func() string {
 							if verifyingFn() {
 								return locales.PrSettingsVerifying()
 							}
 							return locales.PrSettingsVerifyAndSave()
 						},
-						Tone: action.TonePrimary, Size: action.SizeXL, DisabledFunc: verifyingFn,
-						OnClick: func() { p.submitAccountEditor(prLocNow(c), ed) },
+						Tone:     action.TonePrimary,
+						Size:     action.SizeXL,
+						Disabled: verifyingFn,
+						OnClick:  func() { p.submitAccountEditor(prLocNow(c), ed) },
 					})
 				})
 			})
@@ -260,8 +287,14 @@ func buildPRPasswordField(r ui.Reader[theme.Palette], c *ui.Context, ed *account
 
 func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, ed *accountEditorState) {
 	overlay.Popover(overlay.PopoverSpec{
-		Key: "pr-ed-plat-pop", Anchor: ed.platAnchor, Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-		Width: 240, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: prLocNow(c).PrSettingsPlatform(),
+		Key:       "pr-ed-plat-pop",
+		Anchor:    ed.platAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     240,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return prLocNow(c).PrSettingsPlatform() },
 		OnClose: func() {
 			ed.platOpen = false
 			if ed.platOpenSig != nil {
@@ -277,7 +310,7 @@ func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, ed *accountEditorStat
 					Key:              "pr-ed-plat-opt-" + string(pl),
 					Title:            pm.DisplayName,
 					Subtitle:         pm.DefaultBaseURL,
-					Selected:         ed.platform == pl,
+					Selected:         func() bool { return ed.platform == pl },
 					ReserveCheckSlot: true,
 					OnClick: func() {
 						prevDefault := forge.MetaFor(ed.platform).DefaultBaseURL
@@ -347,11 +380,16 @@ func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState)
 func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, acct domain.AccountView) {
 	curM := prLocNow(c)
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-		BackdropKey: "pr-acct-del-backdrop", DialogKey: "pr-acct-del-dialog",
-		Label: curM.PrSettingsDeleteTitle(), Title: curM.PrSettingsDeleteTitle(),
-		Detail:    curM.PrSettingsDeleteDetail(acct.DisplayTitle()),
-		CancelKey: "pr-acct-del-cancel", CancelLabel: curM.PrConfirmCancel(),
-		ConfirmKey: "pr-acct-del-ok", ConfirmLabel: curM.PrSettingsDeleteBtn(), ConfirmTone: overlay.DialogToneDanger,
+		BackdropKey:  "pr-acct-del-backdrop",
+		DialogKey:    "pr-acct-del-dialog",
+		Label:        curM.PrSettingsDeleteTitle(),
+		Title:        curM.PrSettingsDeleteTitle(),
+		Detail:       curM.PrSettingsDeleteDetail(acct.DisplayTitle()),
+		CancelKey:    "pr-acct-del-cancel",
+		CancelLabel:  func() string { return curM.PrConfirmCancel() },
+		ConfirmKey:   "pr-acct-del-ok",
+		ConfirmLabel: curM.PrSettingsDeleteBtn(),
+		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			p.deleteTarget = nil
 			p.bumpSettings()

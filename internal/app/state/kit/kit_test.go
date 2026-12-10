@@ -137,7 +137,7 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				BuildModelBrandIcon(BrandClaude, 16)
 				DrawPlumeBrandMark("plume-mark", 20, activeSig, hoverSig, false)
 				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, false)
-				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: "hello"})
+				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: func() string { return "hello" }})
 				PlumeSwitch("kit-sw", "Toggle", checkedSig, nil)
 				SplitPaneToggleButton("kit-split", "Sidebar", "Sidebar", activeSig, false, nil)
 				StatusDot(6, p.Ok, false)
@@ -145,7 +145,7 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				DiffStat(5, 2, 12, 4, true, false)
 			})
 			BuildCommandArgHintRow("cmd-hint", 8, "plan", "[goal]")
-			BuildPopoverSearchBar("pop-search", querySig, nil, "Search...", nil)
+			BuildPopoverSearchBar("pop-search", querySig, nil, func() string { return "Search..." }, nil)
 			BuildProviderFieldRow("Model", "Hint", func() {
 				ui.Text("gpt-5.4")
 			})
@@ -164,7 +164,7 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				DefaultWidth: 280,
 				LeftX:        func(w float32) float32 { return w },
 			})
-			MiniActionButton("kit-mini", icons.Plus, "Add", nil)
+			MiniActionButton("kit-mini", icons.Plus, func() string { return "Add" }, nil)
 		})
 	}, 460, 360)
 

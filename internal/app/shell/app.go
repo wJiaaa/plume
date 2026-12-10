@@ -361,25 +361,6 @@ func (a *app) installedPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
 	return out
 }
 
-func (a *app) scheduleToastFlushEffect(c *ui.Context) {
-	var scheduled bool
-	ui.Effect(func() {
-		a.watchDomains(kit.DomainOverlays)
-		if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 && !scheduled {
-			scheduled = true
-			c.Post(func() {
-				scheduled = false
-				if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 {
-					for _, t := range a.PendingToasts {
-						c.AddToast(t)
-					}
-					a.PendingToasts = a.PendingToasts[:0]
-				}
-			})
-		}
-	})
-}
-
 func installScrollGestureBridge() func() {
 	stopMon := platform.InstallMacScrollPhaseMonitor()
 	restore := anim.SetScrollGestureResolver(func(ev ui.ScrollEvent) anim.ScrollGestureInfo {

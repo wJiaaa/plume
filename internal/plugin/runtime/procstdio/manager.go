@@ -97,7 +97,7 @@ func (m *Manager) Resolve(req ResolveRequest) (ResolveResult, error) {
 
 // Spawn 在双层并发配额与安全沙箱护栏下按 (pluginID, ctx.InstanceGen) 代际归属拉起受控子进程并开始保序流式转发。
 func (m *Manager) Spawn(ctx context.Context, pluginID string, req SpawnRequest) (SpawnResult, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return SpawnResult{}, err
 	}
 	if strings.TrimSpace(pluginID) == "" {
@@ -262,7 +262,7 @@ func (m *Manager) HandleCapability(ctx context.Context, req capgate.Request) (js
 	if m == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "process.stdio manager is nil")
 	}
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	pluginID := strings.TrimSpace(req.Caller.PluginID)
@@ -343,7 +343,7 @@ func (m *Manager) decrementPendingLocked(key instanceKey) {
 }
 
 func (m *Manager) requireOwnedProc(ctx context.Context, pluginID, procID, action string) (*managedProc, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if procID == "" {

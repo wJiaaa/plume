@@ -43,8 +43,10 @@ func (p *Plugin) buildTokenPartsDonut(m locales.Messages) {
 			)
 			ui.DynamicOn(c.Locale, func(loc string) {
 				display.Badge(display.BadgeSpec{
-					Key:  "usage-cache-share-badge",
-					Text: fmt.Sprintf("%s %.1f%%", locales.In(loc).UsageCacheInputShare(), tb.CacheInputShare*100),
+					Key: "usage-cache-share-badge",
+					Text: func() string {
+						return fmt.Sprintf("%s %.1f%%", locales.In(loc).UsageCacheInputShare(), tb.CacheInputShare*100)
+					},
 					Tone: display.BadgeSuccess,
 				})
 			})
@@ -150,18 +152,20 @@ func (p *Plugin) buildTimingDonut(m locales.Messages) {
 			ui.DynamicOn(c.Locale, func(loc string) {
 				lm := locales.In(loc)
 				display.Badge(display.BadgeSpec{
-					Key:  "usage-meta-sessions",
-					Text: fmt.Sprintf("%s %d (%d)", lm.UsageStatSessions(), tm.SessionCount, tm.ArchivedSessions),
+					Key: "usage-meta-sessions",
+					Text: func() string {
+						return fmt.Sprintf("%s %d (%d)", lm.UsageStatSessions(), tm.SessionCount, tm.ArchivedSessions)
+					},
 					Tone: display.BadgeNeutral,
 				})
 				display.Badge(display.BadgeSpec{
 					Key:  "usage-meta-turns",
-					Text: fmt.Sprintf("%s %d", lm.UsageStatTurns(), tm.TotalTurns),
+					Text: func() string { return fmt.Sprintf("%s %d", lm.UsageStatTurns(), tm.TotalTurns) },
 					Tone: display.BadgeNeutral,
 				})
 				display.Badge(display.BadgeSpec{
 					Key:  "usage-meta-tools",
-					Text: fmt.Sprintf("%s %d", lm.UsageStatTools(), tm.TotalTools),
+					Text: func() string { return fmt.Sprintf("%s %d", lm.UsageStatTools(), tm.TotalTools) },
 					Tone: display.BadgeNeutral,
 				})
 			})

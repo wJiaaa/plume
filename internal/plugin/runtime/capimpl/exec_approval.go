@@ -244,7 +244,7 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, contextError(ctx)
+			return nil, capgate.ContextError(ctx)
 		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(askCtx.Err(), context.DeadlineExceeded) {
 			return marshalJSON(humanRespResult{Answered: false, Expired: true})

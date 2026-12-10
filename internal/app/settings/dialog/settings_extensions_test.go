@@ -213,7 +213,7 @@ func (p *dialogStubPlugin) BuildSettingsBody(_ locales.Messages) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:   "stub-cfg-btn",
-					Label: "测试配置操作",
+					Label: func() string { return "测试配置操作" },
 					Tone:  action.ToneOutline,
 					Size:  action.SizeSM,
 				})

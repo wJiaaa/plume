@@ -104,7 +104,7 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 					Key:    "plugins-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   icons.CircleAlert,
-					Detail: errMsg,
+					Detail: func() string { return errMsg },
 				})
 			})
 
@@ -170,7 +170,10 @@ func buildPluginGroup(key, title string, countFn func() int, body func()) {
 			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
 			ui.DynamicOn(countFn, func(count int) {
 				if count > 0 {
-					display.Badge(display.BadgeSpec{Text: strconv.Itoa(count), Tone: display.BadgeNeutral})
+					display.Badge(display.BadgeSpec{
+						Text: func() string { return strconv.Itoa(count) },
+						Tone: display.BadgeNeutral,
+					})
 				}
 			})
 		})

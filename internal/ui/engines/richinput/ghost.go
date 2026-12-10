@@ -26,10 +26,10 @@ func canShowGhostSuggestion(doc *richtext.Document, value *ui.Signal[string], op
 }
 
 func (o Options) placeholder() string {
-	if o.PlaceholderFunc != nil {
-		return o.PlaceholderFunc()
+	if o.Placeholder != nil {
+		return o.Placeholder()
 	}
-	return o.Placeholder
+	return ""
 }
 
 func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string], opts Options, composing bool) bool {
@@ -45,16 +45,14 @@ func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string],
 	if strings.TrimSpace(opts.ghostSuggestion()) != "" {
 		return true
 	}
-	return (opts.GhostSuggestion != nil || opts.PlaceholderFunc != nil) && strings.TrimSpace(opts.placeholder()) != ""
+	return strings.TrimSpace(opts.placeholder()) != ""
 }
 
 func (o Options) ghostHint() string {
-	raw := o.GhostHint
-	if o.GhostHintFunc != nil {
-		raw = o.GhostHintFunc()
-	}
-	if hint := strings.TrimSpace(raw); hint != "" {
-		return hint
+	if o.GhostHint != nil {
+		if hint := strings.TrimSpace(o.GhostHint()); hint != "" {
+			return hint
+		}
 	}
 	return "Tab"
 }
@@ -100,8 +98,11 @@ func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts 
 			attr := s.Of(s.FontSize(fontSize), s.LineHeight(lineHeight), s.SingleLine(true), s.Ellipsis("…"))
 			ph := ui.Box().Key(key+"-placeholder").Style(s.Grow(1), s.MinWidth(0), s.Height(lineH), s.Overflow(s.Clip))
 			theme.RepaintOn(ph, pal)
-			if opts.PlaceholderFunc != nil {
-				ui.Watch(opts.PlaceholderFunc, func(_, _ string) {
+			if opts.Placeholder != nil {
+				ui.Watch(func() string {
+					_ = pal.Get()
+					return opts.Placeholder()
+				}, func(_, _ string) {
 					if ph.Valid() {
 						ph.Repaint()
 					}
@@ -156,7 +157,10 @@ func (s *State) setIMEPreedit(preedit string) {
 	}
 }
 
-func (s *State) detachView(c *ui.Context) {
+func (s *State) detachView(c *ui.Context, viewGen uint64) {
+	if s == nil || s.viewGen != viewGen {
+		return
+	}
 	s.wrapEl = ui.Element{}
 	s.editorEl = ui.Element{}
 	s.onComposeChange = nil
@@ -164,7 +168,7 @@ func (s *State) detachView(c *ui.Context) {
 	if c != nil && (s.Composing() || s.PreeditText() != "") {
 		gen := s.imeGen
 		c.Post(func() {
-			if s.imeGen == gen {
+			if s.viewGen == viewGen && s.imeGen == gen {
 				s.setIMEPreedit("")
 			}
 		})
@@ -311,12 +315,10 @@ func (o Options) ghostSuggestion() string {
 }
 
 func (o Options) maxHeight(minH, lineMaxH float32) float32 {
-	mh := o.MaxHeight
-	if o.MaxHeightFunc != nil {
-		mh = o.MaxHeightFunc()
-	}
-	if mh > 0 {
-		return max(minH, min(lineMaxH, mh))
+	if o.MaxHeight != nil {
+		if mh := o.MaxHeight(); mh > 0 {
+			return max(minH, min(lineMaxH, mh))
+		}
 	}
 	return lineMaxH
 }

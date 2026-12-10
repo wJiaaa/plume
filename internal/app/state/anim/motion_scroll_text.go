@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -104,8 +105,8 @@ func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC C
 	readText, _, textStatic := stringValueReader(text)
 	readCol, _, _ := colorValueReader(colVal)
 	readStrikeCol, _, _ := colorValueReader(strikeColVal)
-	readActive, _, _ := boolValueReader(active)
-	readReveal, _, _ := boolValueReader(reveal)
+	readActive, _, _ := motion.BoolValueReader(active)
+	readReveal, _, _ := motion.BoolValueReader(reveal)
 	readRed := reducedReader(reduced)
 
 	c := ui.Current()

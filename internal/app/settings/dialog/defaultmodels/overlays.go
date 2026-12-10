@@ -25,11 +25,11 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	imageOpts := func() []modelpicker.Option { return st.imageModelsOf(host) }
 
 	modelpicker.BuildPopover(&st.Chat, modelpicker.Spec{
-		Key:          "defmodel-chat-popover",
-		LabelFunc:    func() string { return readMsg().SettingsDefaultChatModelTitle() },
-		SelectedFunc: st.chatModelSig.Get,
-		OptionsFunc:  chatOpts,
-		Reduced:      reduced,
+		Key:        "defmodel-chat-popover",
+		Label:      func() string { return readMsg().SettingsDefaultChatModelTitle() },
+		SelectedID: st.chatModelSig.Get,
+		Options:    chatOpts,
+		Reduced:    reduced,
 		OnSelect: func(modelID string) {
 			st.SetActionError("")
 			picked := strings.TrimSpace(modelID)
@@ -44,13 +44,13 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	})
 
 	modelpicker.BuildPopover(&st.Image, modelpicker.Spec{
-		Key:                    "defmodel-image-popover",
-		LabelFunc:              func() string { return readMsg().SettingsImageModelTitle() },
-		SelectedFunc:           st.imageModelSig.Get,
-		OptionsFunc:            imageOpts,
-		FollowDefaultLabelFunc: func() string { return readMsg().SettingsImageModelAuto() },
-		FollowDefaultHintFunc:  func() string { return st.effectiveImageHintOf(host) },
-		Reduced:                reduced,
+		Key:                "defmodel-image-popover",
+		Label:              func() string { return readMsg().SettingsImageModelTitle() },
+		SelectedID:         st.imageModelSig.Get,
+		Options:            imageOpts,
+		FollowDefaultLabel: func() string { return readMsg().SettingsImageModelAuto() },
+		FollowDefaultHint:  func() string { return st.effectiveImageHintOf(host) },
+		Reduced:            reduced,
 		OnSelect: func(modelID string) {
 			st.SetActionError("")
 			picked := strings.TrimSpace(modelID)
@@ -62,12 +62,12 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	})
 
 	modelpicker.BuildPopover(&st.Title, modelpicker.Spec{
-		Key:                    "defmodel-title-popover",
-		LabelFunc:              func() string { return readMsg().SettingsTitleModel() },
-		SelectedFunc:           st.titleModelSig.Get,
-		OptionsFunc:            chatOpts,
-		FollowDefaultLabelFunc: func() string { return readMsg().SettingsTitleModelFollow() },
-		FollowDefaultHintFunc: func() string {
+		Key:                "defmodel-title-popover",
+		Label:              func() string { return readMsg().SettingsTitleModel() },
+		SelectedID:         st.titleModelSig.Get,
+		Options:            chatOpts,
+		FollowDefaultLabel: func() string { return readMsg().SettingsTitleModelFollow() },
+		FollowDefaultHint: func() string {
 			return optionDisplayName(st.chatModelSig.Get(), chatOpts())
 		},
 		Reduced: reduced,
@@ -82,12 +82,12 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	})
 
 	modelpicker.BuildPopover(&st.Memory, modelpicker.Spec{
-		Key:                    "defmodel-memory-popover",
-		LabelFunc:              func() string { return readMsg().SettingsMemoryModelTitle() },
-		SelectedFunc:           st.memoryModelSig.Get,
-		OptionsFunc:            chatOpts,
-		FollowDefaultLabelFunc: func() string { return readMsg().SettingsMemoryModelFollow() },
-		FollowDefaultHintFunc: func() string {
+		Key:                "defmodel-memory-popover",
+		Label:              func() string { return readMsg().SettingsMemoryModelTitle() },
+		SelectedID:         st.memoryModelSig.Get,
+		Options:            chatOpts,
+		FollowDefaultLabel: func() string { return readMsg().SettingsMemoryModelFollow() },
+		FollowDefaultHint: func() string {
 			fallbackID := st.titleModelSig.Get()
 			if fallbackID == "" {
 				fallbackID = st.chatModelSig.Get()
@@ -109,12 +109,12 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	})
 
 	modelpicker.BuildPopover(&st.SideChat, modelpicker.Spec{
-		Key:                    "defmodel-sidechat-popover",
-		LabelFunc:              func() string { return readMsg().SettingsSideChatModelTitle() },
-		SelectedFunc:           st.sideChatModelSig.Get,
-		OptionsFunc:            chatOpts,
-		FollowDefaultLabelFunc: func() string { return readMsg().SettingsSideChatModelFollow() },
-		FollowDefaultHintFunc: func() string {
+		Key:                "defmodel-sidechat-popover",
+		Label:              func() string { return readMsg().SettingsSideChatModelTitle() },
+		SelectedID:         st.sideChatModelSig.Get,
+		Options:            chatOpts,
+		FollowDefaultLabel: func() string { return readMsg().SettingsSideChatModelFollow() },
+		FollowDefaultHint: func() string {
 			return optionDisplayName(st.chatModelSig.Get(), chatOpts())
 		},
 		Reduced: reduced,

@@ -341,20 +341,46 @@ func PaintFlightImage(p *ui.Painter, src ui.ImageSource, dst ImageFlightRect, al
 }
 
 // LightboxChromeTransition 返回全屏灯箱顶栏、缩放条与翻页控件的 260ms 纯淡入淡出过渡（遵循三态 ReduceMotion）。
+// reduced 为 true 时以负时长关闭过渡并省略出入场样式，避免 MyGo 零时长退化为 500ms 默认弹簧。
 func LightboxChromeTransition(reduced bool) motion.Spec {
 	if reduced {
-		return motion.Spec{}
+		return motion.Spec{
+			Transition: ui.Transition{
+				Animation:    ui.Animation{Duration: -1},
+				Opacity:      true,
+				Pose:         true,
+				ExitDuration: -1,
+			},
+		}
 	}
 	return motion.Spec{
 		Transition: ui.Transition{
-			Animation: ui.Animation{Duration: LightboxFlightDuration, Ease: theme.EasePlumeOut},
-			Opacity:   true, Pose: true, ExitDuration: LightboxFlightDuration, ExitEase: theme.EasePlumeOut,
+			Animation:    ui.Animation{Duration: motion.DurationLightboxBackdrop, Ease: motion.EaseOut},
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: motion.DurationLightboxBackdrop,
+			ExitEase:     motion.SatinBack,
 		},
 		Enter: s.Opacity(0), Exit: s.Opacity(0), HasEnter: true, HasExit: true,
 	}
 }
 
 var lightboxOwnedByCtx sync.Map // *ui.Context -> *ui.Signal[string]
+
+// BindWindowLightboxOwnership 在窗口根作用域登记当前窗口的灯箱来源归属信号，并在窗口根卸载时释放。
+// 子树内的读写函数仅查找或按需创建，绝不在列表行或 Show 分支注册窗口级清理。
+func BindWindowLightboxOwnership(c *ui.Context) {
+	if c == nil {
+		c = ui.Current()
+	}
+	if c == nil {
+		return
+	}
+	sig := lightboxOwnedSignal(c)
+	ui.OnCleanup(func() {
+		lightboxOwnedByCtx.CompareAndDelete(c, sig)
+	})
+}
 
 func lightboxOwnedSignal(c *ui.Context) *ui.Signal[string] {
 	if c == nil {

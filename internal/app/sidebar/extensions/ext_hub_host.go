@@ -98,19 +98,31 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 		})
 	}
 	action.IconButton(action.IconSpec{
-		Key: "rail-nav-chats", Icon: ic.Chat, LabelFunc: chatLabel, TooltipFunc: chatLabel,
+		Key:              "rail-nav-chats",
+		Icon:             ic.Chat,
+		Label:            chatLabel,
+		Tooltip:          chatLabel,
 		TooltipPlacement: theme.TooltipRight,
-		Size:             theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
-		ActiveFunc: isPageActive(stateext.PageChats),
-		OnClick:    func() { selectPage(stateext.PageChats) },
+		Size:             theme.HeightForm,
+		IconSize:         17,
+		Radius:           r.Peek().RBtn,
+		Tone:             action.IconToneMuted,
+		Active:           isPageActive(stateext.PageChats),
+		OnClick:          func() { selectPage(stateext.PageChats) },
 	})
 	action.IconButton(action.IconSpec{
-		Key: "rail-nav-extensions", Icon: ic.Extensions, LabelFunc: extLabel, TooltipFunc: extLabel,
+		Key:              "rail-nav-extensions",
+		Icon:             ic.Extensions,
+		Label:            extLabel,
+		Tooltip:          extLabel,
 		TooltipPlacement: theme.TooltipRight,
-		Size:             theme.HeightForm, IconSize: 17, Radius: r.Peek().RBtn, Tone: action.IconToneMuted,
-		ActiveFunc: isPageActive(stateext.PageExtensions),
-		BadgeFunc:  readBadge,
-		OnClick:    func() { selectPage(stateext.PageExtensions) },
+		Size:             theme.HeightForm,
+		IconSize:         17,
+		Radius:           r.Peek().RBtn,
+		Tone:             action.IconToneMuted,
+		Active:           isPageActive(stateext.PageExtensions),
+		Badge:            readBadge,
+		OnClick:          func() { selectPage(stateext.PageExtensions) },
 	})
 }
 
@@ -167,7 +179,6 @@ type HubHost struct {
 	OnLoadMarketReadme                  func(entry coremarket.Entry)
 	OnPickLocalPluginDir                func(onPicked func(dir string))
 	OnConfirmLocalUpload                func(approval LocalUploadApproval) error
-	OnInstallLocalPlugin                func(srcDir string) error // 兼容旧接线，优先使用 OnConfirmLocalUpload
 	OnUninstallLocalPlugin              func(pluginID string) error
 	OnClaimSteward                      func(pluginID string) error
 	BuildPluginInlineSettings           func(pluginID string) bool

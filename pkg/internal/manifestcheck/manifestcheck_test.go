@@ -113,3 +113,87 @@ func TestValidateHeaderAndJSONSchema(t *testing.T) {
 		t.Fatal("invalid json schema type must fail")
 	}
 }
+
+func TestIsValidServiceNameAndCustomSchemeContract(t *testing.T) {
+	validServices := []string{
+		"a",
+		"idx.search",
+		"svc-1_v2.alpha",
+		"trailing_underscore_",
+		"a" + strings.Repeat("b", 63), // 长度恰好 64
+	}
+	for _, s := range validServices {
+		if !IsValidServiceName(s) {
+			t.Fatalf("IsValidServiceName(%q) = false, want true", s)
+		}
+	}
+
+	invalidServices := []struct {
+		name string
+		val  string
+	}{
+		{"empty", ""},
+		{"len_65", "a" + strings.Repeat("b", 64)},
+		{"lead_digit", "1svc"},
+		{"lead_dot", ".svc"},
+		{"lead_hyphen", "-svc"},
+		{"lead_upper", "Svc"},
+		{"trail_dot", "svc."},
+		{"trail_hyphen", "svc-"},
+		{"double_dot", "svc..v1"},
+		{"space", "svc name"},
+		{"slash", "svc/v1"},
+	}
+	for _, tc := range invalidServices {
+		t.Run("service_"+tc.name, func(t *testing.T) {
+			if IsValidServiceName(tc.val) {
+				t.Fatalf("IsValidServiceName(%q) = true, want false", tc.val)
+			}
+		})
+	}
+
+	validSchemes := []string{
+		"ab", // 长度恰好 2
+		"note",
+		"my+app-1.v2",
+		"httpx",
+		"plume-custom",
+		"a" + strings.Repeat("b", 31), // 长度恰好 32
+	}
+	for _, s := range validSchemes {
+		if !IsValidCustomScheme(s) {
+			t.Fatalf("IsValidCustomScheme(%q) = false, want true", s)
+		}
+	}
+
+	reservedSchemes := []string{
+		"http", "https", "file", "data", "blob", "javascript", "ws", "wss",
+		"plume", "plume-plugin-ui", "media", "artifact", "scratch",
+	}
+	for _, s := range reservedSchemes {
+		if IsValidCustomScheme(s) {
+			t.Fatalf("reserved scheme %q must be rejected", s)
+		}
+	}
+
+	invalidSchemes := []struct {
+		name string
+		val  string
+	}{
+		{"empty", ""},
+		{"len_1", "a"},
+		{"len_33", "a" + strings.Repeat("b", 32)},
+		{"lead_digit", "1abc"},
+		{"uppercase_head", "Http"},
+		{"uppercase_body", "myScheme"},
+		{"underscore", "my_scheme"},
+		{"colon", "my:scheme"},
+	}
+	for _, tc := range invalidSchemes {
+		t.Run("scheme_"+tc.name, func(t *testing.T) {
+			if IsValidCustomScheme(tc.val) {
+				t.Fatalf("IsValidCustomScheme(%q) = true, want false", tc.val)
+			}
+		})
+	}
+}

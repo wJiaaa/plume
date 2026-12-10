@@ -272,8 +272,18 @@ func (a *view) closePluginDetail() {
 }
 
 func (a *view) deactivatePluginsSettings() {
+	wasActive := a.AgentRuntime.SettingsPluginsActive
 	a.AgentRuntime.SettingsPluginsActive = false
-	a.pluginsState().ResetTransient()
+	if a.AgentRuntime.SettingsPlugins != nil {
+		a.pluginsState().ResetTransient()
+	}
+	if !wasActive && !a.hasPluginSettingsChildOverlay() {
+		return
+	}
+	if c := ui.Current(); c != nil {
+		c.Post(a.resetPluginSettingsOverlays)
+		return
+	}
 	a.resetPluginSettingsOverlays()
 }
 
@@ -363,7 +373,7 @@ func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title
 			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
 				Key:   "plugin-open-plugins-" + pluginID,
-				Label: m.SettingsAgentsOpenPlugins(),
+				Label: func() string { return m.SettingsAgentsOpenPlugins() },
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
 				OnClick: func() {

@@ -25,7 +25,7 @@ import (
 type toolDetailSnap struct {
 	hasDiff, done, isErr         bool
 	diffLen, resultLen, inputLen int
-	bgStatus, effStatus          string
+	bgStatus, effStatus, locale  string
 }
 
 func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont string, codeSize float32, maxRunes int, pal ui.Reader[theme.Palette]) {
@@ -51,12 +51,12 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 				ui.Text(func() string { return codeviewLabelsForLocale(c.Locale()).Output }).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(palFaint(pal)))
 				ui.Spacer()
 				kit.CopyPillButton(kit.CopyPillSpec{
-					Key:       key + "-copy",
-					LabelFunc: locales.ToolCopyOutput,
-					TextFunc:  func() string { return tc.LiveOutput },
-					Height:    22,
-					FontSize:  11.5,
-					IconSize:  12,
+					Key:      key + "-copy",
+					Label:    locales.ToolCopyOutput,
+					Text:     func() string { return tc.LiveOutput },
+					Height:   22,
+					FontSize: 11.5,
+					IconSize: 12,
 				})
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
@@ -69,13 +69,12 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 
 func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
 	c, pal := ui.Current(), theme.Reader()
-	loc := ui.Untrack(c.Locale)
-	m, lb := locales.In(loc), codeviewLabelsForLocale(loc)
 	codeFont, codeSize := a.ResolvedCodeFont(), max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
 	reduced := a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
 	const maxOutputRunes = 20000
 
 	// 移出 liveLen 避免流式每块实时输出销毁重建整个卡片；正文通过 ui.Text(func() string) 原地更新。
+	// 将 c.Locale() 纳入 snapMemo，确保展开态详情与标签随语言往返原位刷新且不在挂载体读语言。
 	snapMemo := ui.NewMemo(func() toolDetailSnap {
 		_, bgSt := a.Signals.Watch(kit.DomainChat), ""
 		if bg, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
@@ -84,15 +83,16 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 		return toolDetailSnap{
 			hasDiff: tc.DiffPath != "" && (tc.DiffOld != "" || tc.DiffNew != ""), done: tc.Done, isErr: tc.IsRealFailure(),
 			diffLen: len(tc.DiffOld) + len(tc.DiffNew), resultLen: len(tc.Result), inputLen: len(tc.EffectiveInput()),
-			bgStatus: bgSt, effStatus: a.effectiveToolCallStatus(sessionID, tc),
+			bgStatus: bgSt, effStatus: a.effectiveToolCallStatus(sessionID, tc), locale: c.Locale(),
 		}
 	})
-	renderRunningLive := func(boxKey string, curP theme.Palette) {
+	renderRunningLive := func(boxKey string, m locales.Messages) {
 		a.buildLiveOutputBox(boxKey, tc, codeFont, codeSize, maxOutputRunes, pal)
 		ui.Text(runningElapsedSignal(m, tc.StartedAt).Get).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
 	}
 	ui.Column().Key(itemKey+"-detail").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		ui.DynamicOn(snapMemo.Get, func(sn toolDetailSnap) {
+			m, lb := locales.In(sn.locale), codeviewLabelsForLocale(sn.locale)
 			curP, rawInput := pal.Peek(), tc.EffectiveInput()
 			codeTheme := chatmd.ReplyMarkdownTheme(a.App, curP).CodeColors
 			if sn.hasDiff {
@@ -115,7 +115,7 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 				}
 				if !tc.Done {
 					codeview.ExecCard(spec)
-					renderRunningLive(itemKey+"-execlive", curP)
+					renderRunningLive(itemKey+"-execlive", m)
 					return
 				}
 				if tc.Result != "" {
@@ -135,7 +135,7 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 				ui.Text(bgStatusText).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(bgStatusCol))
 			}
 			if !tc.Done {
-				renderRunningLive(itemKey+"-liveout", curP)
+				renderRunningLive(itemKey+"-liveout", m)
 				return
 			}
 			if tc.Result != "" {
@@ -182,7 +182,7 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 		a.buildToolCardFileHeader(itemKey+"-diffhdr", kit.RelativeDisplayPath(cwd, tc.DiffPath), tc.DiffPath, tc.DiffNew, m)
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
 		ui.Box().Key(itemKey+"-diffbox").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
-			editor.DiffView(ds).Key(itemKey + "-diff").Style(s.Width(s.Fill))
+			kit.DiffView(ds).Key(itemKey + "-diff").Style(s.Width(s.Fill))
 		})
 	})
 	if tc.DiffTruncated > 0 {
@@ -273,15 +273,15 @@ func (a *view) tryBuildToolReadCard(
 		}
 		ui.Box().Key(itemKey+"-readbox").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			if !canFold {
-				editor.View(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				kit.EditorView(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 				return
 			}
 			ui.DynamicOn(readExpanded.Get, func(exp bool) {
 				if !exp && previewState != nil {
-					editor.View(kit.AcquireEditorState(itemKey+"-preview", previewState)).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
+					kit.EditorView(kit.AcquireEditorState(itemKey+"-preview", previewState)).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
 					return
 				}
-				editor.View(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				kit.EditorView(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 			})
 		})
 		if canFold {
@@ -305,7 +305,14 @@ func (a *view) buildToolCardFileHeader(key, shownPath, openPath, copyText string
 		a.buildToolPathHeader(key+"-path", shownPath, openPath, m)
 		ui.Spacer()
 		if copyText != "" {
-			kit.CopyPillButton(kit.CopyPillSpec{Key: key + "-copy", Label: m.ToolCopyOutput(), Text: copyText, Height: 22, FontSize: 11.5, IconSize: 12})
+			kit.CopyPillButton(kit.CopyPillSpec{
+				Key:      key + "-copy",
+				Label:    func() string { return m.ToolCopyOutput() },
+				Text:     func() string { return copyText },
+				Height:   22,
+				FontSize: 11.5,
+				IconSize: 12,
+			})
 		}
 	})
 }
@@ -425,7 +432,6 @@ func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
 			})
 		}
 	}
-	m := ui.Untrack(st.readMsgs)
 	closeMenu := func() {
 		st.rev.ModelMenuOpen = false
 		st.mp.Close()
@@ -433,16 +439,16 @@ func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
 	}
 	modelpicker.BuildPopover(st.mp, modelpicker.Spec{
 		Key:            paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID),
-		Label:          m.PlanHandoffModelAria(),
+		Label:          func() string { return st.readMsgs().PlanHandoffModelAria() },
 		PlainRowLabel:  true,
 		AnchorOverride: &st.rev.ModelBtnHandle,
 		ColumnHandle:   paneColumnHandle(a.App, st.cp),
-		SelectedFunc: func() string {
+		SelectedID: func() string {
 			_ = st.revTick.Get()
 			return st.rev.HandoffModel
 		},
-		Options:            opts,
-		FollowDefaultLabel: m.PlanHandoffSameModel(),
+		Options:            func() []modelpicker.Option { return opts },
+		FollowDefaultLabel: func() string { return st.readMsgs().PlanHandoffSameModel() },
 		Placement:          kit.PopoverTop,
 		Align:              kit.PopoverAlignEnd,
 		Reduced:            st.reduced,

@@ -10,17 +10,13 @@ import (
 
 // SlideSpec 定义液态玻璃滑动确认控件的展示文案、响应式信号来源与回调。
 type SlideSpec struct {
-	Key                string
-	Palette            ui.Reader[Palette] // 可选：响应式色板来源；为空时回退使用 BuildSlideToConfirm 的 lp 参数
-	Label              string             // 轨道提示文字（如 "滑动开启 Plume" / "Slide to explore"）
-	LabelReader        ui.Reader[string]  // 可选：响应式轨道提示文字（随语言切换自动更新）
-	PendingLabel       string             // 收拢态左侧文字（如 "正在开启" / "Opening"）
-	PendingLabelReader ui.Reader[string]  // 可选：响应式收拢态左侧文字
-	MaxWidth           float32            // 静态最大宽度；MaxWidthReader 非空时优先生效
-	MaxWidthReader     ui.Reader[float32] // 可选：响应式最大宽度
-	Reduced            bool               // 静态减弱动效标志；ReducedReader 非空时优先生效
-	ReducedReader      ui.Reader[bool]    // 可选：响应式减弱动效标志
-	OnSweepStart       func(origin ui.Point)
+	Key          string
+	Palette      ui.Reader[Palette] // 可选：响应式色板来源；为空时回退使用 BuildSlideToConfirm 的 lp 参数
+	Label        func() string      // 轨道提示文字读取器（nil 视为空串；支持语言热更新）
+	PendingLabel func() string      // 收拢态左侧文字读取器（nil 视为空串）
+	MaxWidth     func() float32     // 最大宽度读取器（nil 默认 0 -> slideDefaultW）
+	Reduced      func() bool        // 减弱动效标志读取器（nil 默认 false）
+	OnSweepStart func(origin ui.Point)
 }
 
 // slideSpill 为液态玻璃扩展渲染留出的 28px 溢出空间，避免阴影与折射边缘被裁剪。
@@ -60,31 +56,31 @@ func (spec SlideSpec) peekPalette(fallback Palette) Palette {
 }
 
 func (spec SlideSpec) peekLabel() string {
-	if spec.LabelReader != nil {
-		return spec.LabelReader.Peek()
+	if spec.Label != nil {
+		return ui.Untrack(spec.Label)
 	}
-	return spec.Label
+	return ""
 }
 
 func (spec SlideSpec) peekPending() string {
-	if spec.PendingLabelReader != nil {
-		return spec.PendingLabelReader.Peek()
+	if spec.PendingLabel != nil {
+		return ui.Untrack(spec.PendingLabel)
 	}
-	return spec.PendingLabel
+	return ""
 }
 
 func (spec SlideSpec) peekMaxWidth() float32 {
-	if spec.MaxWidthReader != nil {
-		return spec.MaxWidthReader.Peek()
+	if spec.MaxWidth != nil {
+		return ui.Untrack(spec.MaxWidth)
 	}
-	return spec.MaxWidth
+	return 0
 }
 
 func (spec SlideSpec) peekReduced() bool {
-	if spec.ReducedReader != nil {
-		return spec.ReducedReader.Peek()
+	if spec.Reduced != nil {
+		return ui.Untrack(spec.Reduced)
 	}
-	return spec.Reduced
+	return false
 }
 
 // BuildSlideToConfirm 构建 384x96px（窄窗等比自适应）液态玻璃滑动确认控件（MyGo 1.0 Retained + Signals）。
@@ -92,7 +88,6 @@ func BuildSlideToConfirm(lp Palette, st *SlideState, spec SlideSpec) {
 	if st == nil {
 		return
 	}
-	c := ui.Current()
 	sizeAttrs := slideSizeAttrs(spec)
 
 	var host ui.Element
@@ -101,13 +96,13 @@ func BuildSlideToConfirm(lp Palette, st *SlideState, spec SlideSpec) {
 		Role(ui.RoleButton).
 		Ref(&host).
 		Ref(&st.Element)
-	if spec.LabelReader != nil {
-		host.Label(spec.LabelReader.Get)
-	} else {
+	if spec.Label != nil {
 		host.Label(spec.Label)
+	} else {
+		host.Label("")
 	}
 
-	attachSlidePointer(host, c, st, spec)
+	attachSlidePointer(host, st, spec)
 
 	// 1.0 帧循环：按需步进全部阻尼谐振子，Reduced 静止态与完成态自动暂停零空转。
 	loop := ui.OnFrame(func(f ui.Frame) bool {
@@ -141,23 +136,24 @@ func BuildSlideToConfirm(lp Palette, st *SlideState, spec SlideSpec) {
 }
 
 func slideSizeAttrs(spec SlideSpec) []s.Attr {
-	if spec.MaxWidthReader != nil {
+	if spec.MaxWidth != nil {
 		return []s.Attr{
 			s.Width(func() s.Length {
-				w, _, _, _, _, _ := slideGeometry(spec.MaxWidthReader.Get())
+				w, _, _, _, _, _ := slideGeometry(spec.MaxWidth())
 				return s.Px(w + 2*slideSpill)
 			}),
 			s.Height(func() s.Length {
-				_, h, _, _, _, _ := slideGeometry(spec.MaxWidthReader.Get())
+				_, h, _, _, _, _ := slideGeometry(spec.MaxWidth())
 				return s.Px(h + 2*slideSpill)
 			}),
 		}
 	}
-	trackW, trackH, _, _, _, _ := slideGeometry(spec.MaxWidth)
+	trackW, trackH, _, _, _, _ := slideGeometry(0)
 	return []s.Attr{s.Width(trackW + 2*slideSpill), s.Height(trackH + 2*slideSpill)}
 }
 
-func attachSlidePointer(host ui.Element, c *ui.Context, st *SlideState, spec SlideSpec) {
+func attachSlidePointer(host ui.Element, st *SlideState, spec SlideSpec) {
+	c := ui.Current()
 	var (
 		pressed  bool
 		lastWinX float32
@@ -194,24 +190,26 @@ func attachSlidePointer(host ui.Element, c *ui.Context, st *SlideState, spec Sli
 }
 
 func watchSlideReaders(spec SlideSpec, wake func()) {
-	if spec.Palette == nil && spec.LabelReader == nil && spec.PendingLabelReader == nil && spec.MaxWidthReader == nil && spec.ReducedReader == nil {
+	if spec.Palette == nil && spec.Label == nil && spec.PendingLabel == nil && spec.MaxWidth == nil && spec.Reduced == nil {
 		return
 	}
+	winSize := ui.Current().Size()
 	ui.Effect(func() {
+		_ = winSize.Get()
 		if spec.Palette != nil {
 			spec.Palette.Get()
 		}
-		if spec.LabelReader != nil {
-			spec.LabelReader.Get()
+		if spec.Label != nil {
+			spec.Label()
 		}
-		if spec.PendingLabelReader != nil {
-			spec.PendingLabelReader.Get()
+		if spec.PendingLabel != nil {
+			spec.PendingLabel()
 		}
-		if spec.MaxWidthReader != nil {
-			spec.MaxWidthReader.Get()
+		if spec.MaxWidth != nil {
+			spec.MaxWidth()
 		}
-		if spec.ReducedReader != nil {
-			spec.ReducedReader.Get()
+		if spec.Reduced != nil {
+			spec.Reduced()
 		}
 		wake()
 	})

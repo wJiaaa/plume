@@ -19,9 +19,9 @@ func TestGhostSuggestionDisplayAndTabAccept(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(st, val, pal, Options{
 			Key:             "ghost-test",
-			Placeholder:     "默认占位",
+			Placeholder:     func() string { return "默认占位" },
 			GhostSuggestion: func() string { return "运行测试并汇报差异" },
-			GhostHint:       "Tab 填入",
+			GhostHint:       func() string { return "Tab 填入" },
 			Ref:             &ed,
 			AutoFocus:       true,
 			PadTop:          12,
@@ -94,9 +94,9 @@ func TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(st, val, pal, Options{
 			Key:             "ghost-ime-test",
-			Placeholder:     "默认占位",
+			Placeholder:     func() string { return "默认占位" },
 			GhostSuggestion: func() string { return "后续建议内容" },
-			GhostHint:       "Tab 填入",
+			GhostHint:       func() string { return "Tab 填入" },
 			Ref:             &ed,
 			AutoFocus:       true,
 			PadTop:          12,
@@ -149,7 +149,7 @@ func TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(st, val, pal, Options{
 			Key:         "ime-slash-test",
-			Placeholder: "消息",
+			Placeholder: func() string { return "消息" },
 			Ref:         &ed,
 			AutoFocus:   true,
 			PadTop:      12,

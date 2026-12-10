@@ -78,7 +78,7 @@ func (p *Plugin) buildImportModal(m locales.Messages) {
 	render := func(lm locales.Messages) {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			DialogKey: "ssh-import-dialog",
-			Label:     lm.SshImportTitle(),
+			Label:     func() string { return lm.SshImportTitle() },
 			Width:     620,
 			OnClose:   closeFn,
 			Body: func() {
@@ -90,8 +90,11 @@ func (p *Plugin) buildImportModal(m locales.Messages) {
 							s.Grow(1), s.MinWidth(0),
 						)
 						action.Button(action.ButtonSpec{
-							Key: "ssh-import-repick", Label: lm.SshImportPickFile(), Icon: icons.FileSpreadsheet,
-							Tone: action.ToneOutline, Size: action.SizeSM,
+							Key:     "ssh-import-repick",
+							Label:   func() string { return lm.SshImportPickFile() },
+							Icon:    icons.FileSpreadsheet,
+							Tone:    action.ToneOutline,
+							Size:    action.SizeSM,
 							OnClick: func() { p.openImportDialog(peekMessages(c, lm)) },
 						})
 					})
@@ -180,8 +183,12 @@ func (p *Plugin) buildImportPreviewRow(idx int, row *domain.ImportRow, selRev *u
 				checkIcon = icons.CheckSquare
 			}
 			action.IconButton(action.IconSpec{
-				Key: fmt.Sprintf("ssh-imp-chk-%d", idx), Icon: checkIcon, Label: row.Name,
-				Size: 20, IconSize: 14, Disabled: disabled,
+				Key:      fmt.Sprintf("ssh-imp-chk-%d", idx),
+				Icon:     checkIcon,
+				Label:    func() string { return row.Name },
+				Size:     20,
+				IconSize: 14,
+				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					if !disabled {
 						row.Selected = !row.Selected
@@ -199,7 +206,11 @@ func (p *Plugin) buildImportPreviewRow(idx int, row *domain.ImportRow, selRev *u
 			if row.Duplicate {
 				tone = display.BadgeWarning
 			}
-			display.Badge(display.BadgeSpec{Key: fmt.Sprintf("ssh-imp-rsn-%d", idx), Text: row.Reason, Tone: tone})
+			display.Badge(display.BadgeSpec{
+				Key:  fmt.Sprintf("ssh-imp-rsn-%d", idx),
+				Text: func() string { return row.Reason },
+				Tone: tone,
+			})
 		}
 	})
 }
@@ -223,8 +234,11 @@ func (p *Plugin) buildBatchModal(m locales.Messages) {
 
 	render := func(lm locales.Messages) {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			DialogKey: "ssh-batch-dialog", Label: lm.SshBatchTitle(), Width: 640,
-			BlockClose: d.Running, OnClose: closeFn,
+			DialogKey:  "ssh-batch-dialog",
+			Label:      func() string { return lm.SshBatchTitle() },
+			Width:      640,
+			BlockClose: func() bool { return d.Running },
+			OnClose:    closeFn,
 			Body: func() {
 				ui.Column().Key("ssh-batch-body").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
 					ui.Text(lm.SshBatchTitle()).Style(
@@ -314,7 +328,7 @@ func (p *Plugin) buildBatchStageSelect(m locales.Messages, d *batchExecModal, se
 			action.Chip(action.ChipSpec{
 				Key:   "ssh-bh-" + hid,
 				Label: fmt.Sprintf("%s (%s@%s)", h.Name, h.User, h.Address),
-				SelectedFunc: func() bool {
+				Selected: func() bool {
 					_ = selRev.Get()
 					return d.SelectedHostIDs[hid]
 				},
@@ -327,8 +341,11 @@ func (p *Plugin) buildBatchStageSelect(m locales.Messages, d *batchExecModal, se
 		}
 	})
 	form.TextField(form.TextFieldSpec{
-		InputKey: "ssh-batch-cmd", Value: cmdSig, Label: m.SshBatchCommandLabel(), Placeholder: "uptime && df -h /",
-		OnChange: func(v string) { d.Command = v },
+		InputKey:    "ssh-batch-cmd",
+		Value:       cmdSig,
+		Label:       func() string { return m.SshBatchCommandLabel() },
+		Placeholder: func() string { return "uptime && df -h /" },
+		OnChange:    func(v string) { d.Command = v },
 	})
 }
 

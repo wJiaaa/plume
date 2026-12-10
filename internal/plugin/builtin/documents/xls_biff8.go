@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"plume/internal/infra/doctext"
 )
 
 const (
@@ -301,7 +303,7 @@ func parseBIFF8Sheet(ctx context.Context, name string, stream []byte, sst []stri
 		case biffRecRK:
 			if len(p) >= 10 {
 				r, c := int(binary.LittleEndian.Uint16(p[0:2])), int(binary.LittleEndian.Uint16(p[2:4]))
-				v := decodeRK(binary.LittleEndian.Uint32(p[6:10]))
+				v := doctext.DecodeRKNumber(binary.LittleEndian.Uint32(p[6:10]))
 				if err := setCell(r, c, Cell{Text: formatFloatClean(v), Numeric: true}); err != nil {
 					return GridTable{}, bytesUsed, err
 				}
@@ -311,7 +313,7 @@ func parseBIFF8Sheet(ctx context.Context, name string, stream []byte, sst []stri
 				r := int(binary.LittleEndian.Uint16(p[0:2]))
 				firstCol, lastCol := int(binary.LittleEndian.Uint16(p[2:4])), int(binary.LittleEndian.Uint16(p[len(p)-2:]))
 				for c, off := firstCol, 4; c <= lastCol && off+6 <= len(p)-2; c, off = c+1, off+6 {
-					v := decodeRK(binary.LittleEndian.Uint32(p[off+2 : off+6]))
+					v := doctext.DecodeRKNumber(binary.LittleEndian.Uint32(p[off+2 : off+6]))
 					if err := setCell(r, c, Cell{Text: formatFloatClean(v), Numeric: true}); err != nil {
 						return GridTable{}, bytesUsed, err
 					}

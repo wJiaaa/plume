@@ -34,7 +34,7 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildSkillTrashConfirm(r, st, sig, host, lbl, ic)
 	buildSkillEditorDialog(r, st, sig, host, lbl, ic)
 	buildDeleteServerConfirm(r, st, sig, host, lbl, ic)
-	buildServerEditorDialog(r, st, sig, host, lbl, ic)
+	buildServerEditorDialog(r, st, sig, host, host.Labels, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
 }
@@ -46,14 +46,20 @@ func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, s
 			return
 		}
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-			BackdropKey: "ext-skill-trash-backdrop", DialogKey: "ext-skill-trash-dialog",
-			Label: lbl.SkillTrashTitle, Width: 420, Icon: ic.Trash, IconColor: r.Peek().Danger,
-			Title:     fmt.Sprintf("将技能「%s」移至废纸篓？", target.Name),
-			Detail:    lbl.SkillTrashDetail + "\n路径：" + target.Path,
-			CancelKey: "ext-skill-trash-cancel", CancelLabel: lbl.Cancel,
-			ConfirmKey: "ext-skill-trash-confirm", ConfirmLabel: lbl.SkillTrashConfirm,
-			ConfirmTone: overlay.DialogToneDanger,
-			OnCancel:    extmarket.WithSync(st.CloseTrashConfirm, sig.SyncFromState),
+			BackdropKey:  "ext-skill-trash-backdrop",
+			DialogKey:    "ext-skill-trash-dialog",
+			Label:        lbl.SkillTrashTitle,
+			Width:        420,
+			Icon:         ic.Trash,
+			IconColor:    r.Peek().Danger,
+			Title:        fmt.Sprintf("将技能「%s」移至废纸篓？", target.Name),
+			Detail:       lbl.SkillTrashDetail + "\n路径：" + target.Path,
+			CancelKey:    "ext-skill-trash-cancel",
+			CancelLabel:  func() string { return lbl.Cancel },
+			ConfirmKey:   "ext-skill-trash-confirm",
+			ConfirmLabel: lbl.SkillTrashConfirm,
+			ConfirmTone:  overlay.DialogToneDanger,
+			OnCancel:     extmarket.WithSync(st.CloseTrashConfirm, sig.SyncFromState),
 			OnConfirm: func() {
 				path, name := target.Path, target.Name
 				st.CloseTrashConfirm()
@@ -78,9 +84,11 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 		ui.Watch(sig.SkillEditorFocus.Get, func(cur, _ string) { ed.FocusField = cur })
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			BackdropKey: "ext-skill-ed-backdrop", DialogKey: "ext-skill-ed-dialog",
-			Label: lbl.SkillEditTitle, Width: stateext.SkillEditorWidth,
-			BlockCloseFunc: sig.SkillEditorSaving.Peek,
+			BackdropKey: "ext-skill-ed-backdrop",
+			DialogKey:   "ext-skill-ed-dialog",
+			Label:       func() string { return lbl.SkillEditTitle },
+			Width:       stateext.SkillEditorWidth,
+			BlockClose:  sig.SkillEditorSaving.Peek,
 			OnEscape: func() bool {
 				if sig.SkillEditorFocus.Peek() == "content" {
 					ed.FocusField = "dialog"
@@ -135,16 +143,19 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 					})
 					ui.Row().Key("ext-skill-ed-footer").Style(style.Width(style.Fill), style.NoShrink(true), style.Justify(style.End), style.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
-							Key:          "ext-skill-ed-cancel",
-							Label:        lbl.Cancel,
-							Tone:         action.ToneSecondary,
-							Size:         action.SizeXL,
-							DisabledFunc: sig.SkillEditorSaving.Get,
-							OnClick:      extmarket.WithSync(ed.Close, sig.SyncFromState),
+							Key:      "ext-skill-ed-cancel",
+							Label:    func() string { return lbl.Cancel },
+							Tone:     action.ToneSecondary,
+							Size:     action.SizeXL,
+							Disabled: sig.SkillEditorSaving.Get,
+							OnClick:  extmarket.WithSync(ed.Close, sig.SyncFromState),
 						})
 						action.Button(action.ButtonSpec{
-							Key: "ext-skill-ed-save", Label: lbl.Save, Tone: action.TonePrimary, Size: action.SizeXL,
-							DisabledFunc: func() bool {
+							Key:   "ext-skill-ed-save",
+							Label: func() string { return lbl.Save },
+							Tone:  action.TonePrimary,
+							Size:  action.SizeXL,
+							Disabled: func() bool {
 								return sig.SkillEditorSaving.Get() || strings.TrimSpace(sig.SkillEditorContent.Get()) == ""
 							},
 							OnClick: func() {
@@ -183,12 +194,20 @@ func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState,
 			return
 		}
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-			BackdropKey: "ext-srv-del-backdrop", DialogKey: "ext-srv-del-dialog",
-			Label: lbl.ConnectorDeleteTitle, Width: 420, Icon: ic.Trash, IconColor: r.Peek().Danger,
-			Title: fmt.Sprintf("删除连接器「%s」？", target.Name), Detail: lbl.ConnectorDeleteDesc,
-			CancelKey: "ext-srv-del-cancel", CancelLabel: lbl.Cancel,
-			ConfirmKey: "ext-srv-del-confirm", ConfirmLabel: lbl.Delete, ConfirmTone: overlay.DialogToneDanger,
-			OnCancel: extmarket.WithSync(st.CloseDeleteServerConfirm, sig.SyncFromState),
+			BackdropKey:  "ext-srv-del-backdrop",
+			DialogKey:    "ext-srv-del-dialog",
+			Label:        lbl.ConnectorDeleteTitle,
+			Width:        420,
+			Icon:         ic.Trash,
+			IconColor:    r.Peek().Danger,
+			Title:        fmt.Sprintf("删除连接器「%s」？", target.Name),
+			Detail:       lbl.ConnectorDeleteDesc,
+			CancelKey:    "ext-srv-del-cancel",
+			CancelLabel:  func() string { return lbl.Cancel },
+			ConfirmKey:   "ext-srv-del-confirm",
+			ConfirmLabel: lbl.Delete,
+			ConfirmTone:  overlay.DialogToneDanger,
+			OnCancel:     extmarket.WithSync(st.CloseDeleteServerConfirm, sig.SyncFromState),
 			OnConfirm: func() {
 				id, name := target.ID, target.Name
 				st.CloseDeleteServerConfirm()
@@ -285,13 +304,7 @@ func connectorScopeLabel(item stateext.ConnectorItem) string {
 }
 
 func confirmLocalUploadCallback(host HubHost) func(extmarket.LocalUploadApproval) error {
-	if host.OnConfirmLocalUpload != nil {
-		return host.OnConfirmLocalUpload
-	}
-	if host.OnInstallLocalPlugin != nil {
-		return func(approval extmarket.LocalUploadApproval) error { return host.OnInstallLocalPlugin(approval.Dir) }
-	}
-	return nil
+	return host.OnConfirmLocalUpload
 }
 
 func buildHubNotices(_ *stateext.HubState, sig *extmarket.HubSignals, ic Icons) {
@@ -301,7 +314,12 @@ func buildHubNotices(_ *stateext.HubState, sig *extmarket.HubSignals, ic Icons) 
 				return
 			}
 			ui.Box().Key(boxKey).Style(style.Width(style.Fill), style.Padding(theme.Space12, 0, 0, 0)).Children(func() {
-				feedback.Banner(feedback.BannerSpec{Key: bannerKey, Tone: tone, Icon: icon, Detail: msg})
+				feedback.Banner(feedback.BannerSpec{
+					Key:    bannerKey,
+					Tone:   tone,
+					Icon:   icon,
+					Detail: func() string { return msg },
+				})
 			})
 		})
 	}

@@ -227,22 +227,28 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	}, func(string) {
 		curRoot := a.ChatWorkspaceRoot()
 		hasCustom := strings.TrimSpace(a.Prefs.ChatWorkspaceRoot) != ""
-		detail := "无项目聊天写脚本或运行命令时使用的默认沙箱目录：" + curRoot
-		kit.SettingsRow("聊天临时工作区", detail, func() {
+		isEN := strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
+		rowTitle, detail, resetLbl, pickLbl, resetToast := "聊天临时工作区",
+			"无项目聊天写脚本或运行命令时使用的默认沙箱目录："+curRoot, "恢复默认", "更改目录", "已恢复默认聊天临时工作区目录"
+		if isEN {
+			rowTitle, detail, resetLbl, pickLbl, resetToast = "Scratch Workspace",
+				"Default sandbox folder for standalone chats without a project: "+curRoot, "Reset default", "Choose folder", "Reset to default scratch workspace"
+		}
+		kit.SettingsRow(rowTitle, detail, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), func() {
+				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, func() string { return m.SettingsRevealInFinder() }, func() {
 					mygo.Shell.ShowItemInFolder(curRoot)
 				})
 				if hasCustom {
-					kit.SettingsButton("set-chat-ws-reset", "恢复默认", func() {
+					kit.SettingsButton("set-chat-ws-reset", resetLbl, func() {
 						a.Prefs.ChatWorkspaceRoot = ""
 						errSig.Set("")
 						a.SavePreferences()
-						a.PushToast(ui.Toast{Title: "已恢复默认聊天临时工作区目录", Type: "success"})
+						a.PushToast(ui.Toast{Title: resetToast, Type: "success"})
 						a.Signals.Notify(kit.DomainSettings)
 					})
 				}
-				kit.SettingsButton("set-chat-ws-pick", "更改目录", func() {
+				kit.SettingsButton("set-chat-ws-pick", pickLbl, func() {
 					dlg := a.Host.OpenDirDialog
 					if dlg == nil || a.RT == nil || !a.RT.HasDispatch() {
 						return
@@ -343,7 +349,10 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 				})
 				if len(grants) > 0 {
 					action.Button(action.ButtonSpec{
-						Key: "set-always-allow-clear", Label: m.SettingsAlwaysAllowClear(), Tone: action.ToneGhost, Size: action.SizeSM,
+						Key:   "set-always-allow-clear",
+						Label: func() string { return m.SettingsAlwaysAllowClear() },
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
 						OnClick: func() {
 							if err := a.RT.AlwaysAllow.Clear(); err != nil {
 								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -365,7 +374,10 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 								ui.Text(formatAlwaysAllowOwner(m, grant.Plugin)).Style(s.FontSize(11), s.TextColor(inkFaint))
 							})
 							action.Button(action.ButtonSpec{
-								Key: fmt.Sprintf("set-aa-revoke-%d", idx), Label: m.SettingsAlwaysAllowRevoke(), Tone: action.ToneGhost, Size: action.SizeSM,
+								Key:   fmt.Sprintf("set-aa-revoke-%d", idx),
+								Label: func() string { return m.SettingsAlwaysAllowRevoke() },
+								Tone:  action.ToneGhost,
+								Size:  action.SizeSM,
 								OnClick: func() {
 									if err := a.RT.AlwaysAllow.Revoke(grant); err != nil {
 										a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})

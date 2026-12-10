@@ -37,8 +37,8 @@ func BuildPage(st *State, host Host) {
 				Key:    "hooks-engine-boundary-banner",
 				Tone:   feedback.BannerInfo,
 				Icon:   ic.Info,
-				Title:  lbl.BoundaryBannerTitle,
-				Detail: lbl.BoundaryBannerDetail,
+				Title:  func() string { return lbl.BoundaryBannerTitle },
+				Detail: func() string { return lbl.BoundaryBannerDetail },
 			})
 		}
 
@@ -55,8 +55,8 @@ func BuildPage(st *State, host Host) {
 					Key:    "hooks-pending-banner",
 					Tone:   feedback.BannerWarning,
 					Icon:   ic.Shield,
-					Title:  lbl.PendingBannerTitle(len(st.Inspection.Pending)),
-					Detail: lbl.PendingBannerDetail,
+					Title:  func() string { return lbl.PendingBannerTitle(len(st.Inspection.Pending)) },
+					Detail: func() string { return lbl.PendingBannerDetail },
 				})
 			}
 
@@ -65,8 +65,8 @@ func BuildPage(st *State, host Host) {
 					Key:    "hooks-load-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Title:  lbl.LoadErrorTitle,
-					Detail: st.LoadError,
+					Title:  func() string { return lbl.LoadErrorTitle },
+					Detail: func() string { return st.LoadError },
 				})
 			}
 
@@ -75,7 +75,7 @@ func BuildPage(st *State, host Host) {
 					Key:    "hooks-action-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Detail: st.ActionError,
+					Detail: func() string { return st.ActionError },
 				})
 			}
 
@@ -107,11 +107,11 @@ func buildHeader(host Host, lbl Labels, ic Icons) {
 			}
 			action.Button(action.ButtonSpec{
 				Key:      "hooks-view-records-btn",
-				Label:    recordsLabel,
+				Label:    func() string { return recordsLabel },
 				Icon:     ic.History,
 				Tone:     action.ToneOutline,
 				Size:     action.SizeMD,
-				Disabled: host.OnViewRecords == nil,
+				Disabled: func() bool { return host.OnViewRecords == nil },
 				OnClick: func() {
 					if host.OnViewRecords != nil {
 						host.OnViewRecords()
@@ -144,7 +144,7 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 			form.Select(form.SelectSpec{
 				Key:   "hooks-project-select",
 				Label: lbl.ProjectsGroup,
-				ValueFunc: func() string {
+				Value: func() string {
 					_ = st.pageRev.Get()
 					if proj := selectedProject(st, host.Projects); proj != nil {
 						return proj.Name
@@ -152,7 +152,7 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 					return ""
 				},
 				Width: 220,
-				Open:  st.projectMenuSig,
+				Open:  st.projectMenuSig.Get,
 				Ref:   &st.ProjectAnchor,
 				OnClick: func() {
 					st.setProjectMenuOpen(!st.ProjectMenuOpen)
@@ -169,7 +169,7 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 			}
 			action.Button(action.ButtonSpec{
 				Key:   "hooks-filter-events-btn",
-				Label: filterLabel,
+				Label: func() string { return filterLabel },
 				Tone:  action.ToneGhost,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -183,8 +183,8 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 		action.IconButton(action.IconSpec{
 			Key:      "hooks-refresh-btn",
 			Icon:     ic.Refresh,
-			Label:    lbl.Refresh,
-			Tooltip:  lbl.Refresh,
+			Label:    func() string { return lbl.Refresh },
+			Tooltip:  func() string { return lbl.Refresh },
 			Size:     theme.HeightMD,
 			IconSize: 13.5,
 			Tone:     action.IconToneMuted,
@@ -195,7 +195,7 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 		})
 		action.Button(action.ButtonSpec{
 			Key:   "hooks-add-btn",
-			Label: lbl.AddHook,
+			Label: func() string { return lbl.AddHook },
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
@@ -228,7 +228,7 @@ func buildEmptyCard(st *State, lbl Labels, ic Icons) {
 		)
 		action.Button(action.ButtonSpec{
 			Key:   "hooks-empty-add-btn",
-			Label: lbl.AddHook,
+			Label: func() string { return lbl.AddHook },
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,

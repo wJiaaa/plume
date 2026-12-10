@@ -15,6 +15,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/infra/redact"
+	"plume/internal/plugin/host/capgate"
 )
 
 const maxStderrChunkBytes = 32 * 1024
@@ -197,7 +198,7 @@ func (p *managedProc) emit(ev pluginapi.ProcessStdioEvent) {
 }
 
 func (p *managedProc) writeStdin(ctx context.Context, dataBase64 string) (WriteResult, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return WriteResult{}, err
 	}
 	if len(dataBase64) > base64.StdEncoding.EncodedLen(pluginapi.MaxStdioChunkBytes) {
@@ -213,7 +214,7 @@ func (p *managedProc) writeStdin(ctx context.Context, dataBase64 string) (WriteR
 
 	p.stdinMu.Lock()
 	defer p.stdinMu.Unlock()
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return WriteResult{}, err
 	}
 	if p.stdinClosed || p.stdin == nil {
@@ -346,18 +347,4 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 		cut--
 	}
 	return s[:cut]
-}
-
-func contextError(ctx context.Context) error {
-	if ctx == nil {
-		return nil
-	}
-	err := ctx.Err()
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "capability call deadline exceeded")
-	}
-	return pluginapi.NewError(pluginapi.CodeCancelled, "capability call cancelled")
 }

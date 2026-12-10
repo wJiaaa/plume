@@ -1,9 +1,9 @@
 # Plume 产品需求与体验升级总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 07:22`  
-> **最新基线**：`HEAD=dba311ee` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，已融合上游零重建语言热切换与 650 行单文件规范，全仓反恶意压行门禁保持 0 违规零豁免硬约束）  
+> **最后更新时间**：`2026-12-10 16:50`<br>
+> **最新基线**：`HEAD=1b669a75` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，已融合上游零重建语言热切换与 650 行单文件规范，全仓反恶意压行门禁保持 0 违规零豁免硬约束）<br>
 > **目录与命名规范**：与 `docs/issues/` 保持完全一致的日期分目录归档规范，独立需求规格书统一存放于 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **需求统计**：共 **10 项产品需求**（`P0 × 3` / `P1 × 7`）—— **10 项全部已实现并验收通过（`#001`–`#010`，10/10 闭环）**。
+> **需求统计**：共 **13 项**（`P0 × 5` / `P1 × 8`）。`#001` 至 `#010` 共 10 项已实现并验收；`#011`、`#012`、`#013` 共 3 项已完成工程验收待用户人工确认。
 
 ---
 
@@ -21,6 +21,9 @@
 | `#008` | `2026-12-09 23:53` | **P0** | `[x] 已实现` | `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 对话尾区、子智能体灵动岛、计划卡片、右侧计划面板与斜杠菜单「极致极简去过度设计」精简重构 | 已实现并验收 PASS（协同 `#025` 全 7 项硬指标双主题 2× 真机终验 PASS：胶囊正上方极简 Popover `0.0px` 不顶飞、正文无边框轻量单行、宽屏 `760px/960px` 收紧、计划卡底部居中齐平停靠+三删+双重默认收起+19 子项展开零裁切、右侧 `panel/plan` 去监控流水账与转圈、通栏柔边斜杠菜单与 `/plan` 纯蓝字） | [008-20261209-2353-minimalist-de-overdesign-pass.md](2026-12-09/008-20261209-2353-minimalist-de-overdesign-pass.md) |
 | `#009` | `2026-12-10 00:30` | **P0** | `[x] 已实现` | `20282907` / `901e2262`–`76152c4b` / `683961f4` | 根治「为卡 400 行恶意压行/机械碎拆」反模式——强制统一封装解耦、升级工程规范与新增 CI 可读性门禁 | 已实现并验收 PASS（协同 `#024` 落地 650 行规范升级 + Go AST 5 规则门禁与 36/36 自测 + 7 路垂直域公共封装降重清零全部 347 文件 / 1,487 处违规与 2 处 R5 重命名 + 基线归零启用全仓 1,707 文件 0 违规零豁免硬约束，全量门禁/109 包 `-race`/120FPS 4/4/真渲染回归全绿） | [009-20261210-0030-anti-line-cramming-clean-abstraction-and-lint.md](2026-12-10/009-20261210-0030-anti-line-cramming-clean-abstraction-and-lint.md) |
 | `#010` | `2026-12-10 06:26` | **P0** | `[x] 已实现` | `4d14db51` / `c76f1b22` / `dba311ee` | 侧边栏悬停卡片与计划卡片「极致极简再减法」（2–3 行悬停摘要、去计划总报告并完结自动消失、去执行底栏与去右侧栏自动联动） | 已实现并验收 PASS（协同 `#026`/`#027` 净删 3 份死代码文件与 `cards.Host.OpenPlanPanel` 死字段：侧栏悬停 2–3 行屏蔽临时工作区与冗余报表、计划卡去总报告并完成平滑归零 `0.0px` 占位、去执行/暂停态底栏仅留 Draft 态、取消点击步骤及草案自动弹右侧计划栏；实机 Metal 2× 与整窗 2× 双主题审图及全量门禁/`-race`/120FPS 全绿） | [010-20261210-0626-minimalist-sidebar-hover-and-plan-card-stripping.md](2026-12-10/010-20261210-0626-minimalist-sidebar-hover-and-plan-card-stripping.md) |
+| `#011` | `2026-12-10 09:42` | **P0** | `[~] 工程验收通过` | 工作区差异（基线 `1b669a75`） | MyGo 1.0 技术栈收口与兼容边界 | T1–T7 工程实现、独立复核、全量门禁/竞态/严格 120FPS（4/4）与零干扰后台 E2E（4 场景 12 帧）全绿 PASS（43 结构体 0 双轨、`newHarness` 零白名单 424/426 PASS）；T5 拟退役决策与用户人工验收待确认 | [详情](2026-12-10/011-20261210-0942-mygo10-cleanup-zero-compat-plan.md) |
+| `#012` | `2026-12-10 09:54` | **P1** | `[~] 工程验收通过` | 工作区差异（基线 `1b669a75`） | 项目架构、重复实现封装与可维护性验收 | 六域 218 包盘点冻结分母 `17`，完成 E1–E3/E5–E17 迁移与 E4 契约裁决，覆盖率 **`16/17 = 94.1% > 50%`** 且逐批独立 A1–A8 PASS，结清 5 项结构债；真机 Windows 运行与用户人工验收待确认 | [详情](2026-12-10/012-20261210-0954-cohesive-abstractions-and-maintainability.md) |
+| `#013` | `2026-12-10 15:10` | **P0** | `[~] 工程验收通过` | 工作区差异（基线 `1b669a75`） | 统一交互动效封装、原子化组合式 UI 底座与全链路体验精修 | B1–B6 全批实现、逐文件精查、全量 `make check`/`make merge-parity`/受影响包 `-race`/严格 120FPS 4/4 与 12 帧后台 Metal E2E+2× 视觉审图全绿 PASS，本地 `Plume.app` 已重建重启；待用户实机人工验收 | [详情](2026-12-10/013-20261210-1510-unified-ui-primitives-motion-and-ux-polish.md) |
 
 ---
 
@@ -98,6 +101,34 @@
 - **交付与验收（`4d14db51` / `c76f1b22` / `dba311ee`）**：
   - [x] 协同 P0 `#026` / `#027` 在批次 10 完成全部 4 项极简减法与 3 份死代码文件净删，补齐并更新全套先红后绿回归单测（`minimal_strip_010_test.go`、`todo_card_010_regression_test.go`、`sidebar_hover_card_regression_test.go`、`unified_plan_006_e2e_test.go`、`approval_ghost_drag_regression_test.go`）。
   - [x] 零干扰后台 `-tags=e2e` 实机 Metal 2× 双主题 + 完整 `shell` 2× 双主题逐项审图与全量 `make check`（1,704 文件 0 压行违规 + 416 `shell` 单测 + Windows 交叉编译）、11 改动子包 `-race`、严格 120FPS 4/4（`0.17ms / 0.13ms / 1.06ms / 1.14ms`，`previewDrift=0.0px`）与真渲染/语言热切换回归（8+9 项）100% PASS。
+
+### `#011` MyGo 1.0 技术栈收口与兼容边界（P0，`[~] 工程验收通过`，待人工验收）
+
+- [x] 深度评审已归档，初稿 PR-1 至 PR-6、Stage 7 已逐项映射到修订方案 T1 至 T7。[需求详情](2026-12-10/011-20261210-0942-mygo10-cleanup-zero-compat-plan.md)
+- [x] 按 T1 至 T4 完成窗口生命周期与 Toast 归属、主题作用域与 13 色逐像素采样（12 项非 Accent `maxDiff==0` 迁 27 处）、43/43 控件结构体零双轨与 IME/等待者生命周期、四行语言交互矩阵中→英→中及 `SD-1` 结清；T5 完成数据契约回归与 4 项拟退役产品决策单列。
+- [x] T6 至 T7 完成 `newHarness` 零白名单三类审计（揭露并根治 5 组生产信号违规，反例证伪后 `make test-shell` 424 PASS / 2 显式开关 SKIP / 0 FAIL）、测试 `time.Sleep` 治理（52→4）、三位独立 Swarm 复核员全绿、全量 `make check`/`make merge-parity`/`make race-changed`/严格 120FPS 4/4 与零干扰后台 `-tags=e2e` 4 场景 12 帧实跑 PASS。
+- [ ] 用户人工验收、T5 拟退役产品决策及正式提交记录待维护者确认。
+
+### `#012` 项目架构、重复实现封装与可维护性验收（P1，`[~] 工程验收通过`，待人工验收）
+
+- [x] 已核对三个首批实现组与一组已有策略差异，列出生产调用方、拟归属和验收边界。[需求详情](2026-12-10/012-20261210-0954-cohesive-abstractions-and-maintainability.md)
+- [x] 已补齐目录与模块归属、文件布局、接口/状态所有权、中文注释样例和 A1 至 A8 逐批质量清单。
+- [x] 六域 218 包 1,703 文件盘点并冻结固定基线分母 `|E| = 17`，完成 E1–E3 首批试点、E4 25 样本三路契约裁决（保留 `netguard.sameOrigin`，收敛严格同源 `2→1` 至 `netguard.SameOriginStrict`）与 E5–E17 跨六域迁移，覆盖率达 **`16 / 17 = 94.1% > 50%`**（唯一余项 `E18` Windows Job Object 有证据留作下批）。
+- [x] 登记六域 7 项结构债（结清 `SD-1`/`SD-4`/`SD-6`/`SD-7`，锁定 `SD-5` 回归，规划 `SD-2`/`SD-3`）与未验证平台（真实 Windows OS 运行时），全部 16 组经独立 Swarm 成员逐批通过 A1–A8 复核（含 E1/E17 两轮 REOPEN 整改复验转 PASS）与全量 `make check`/`make check-sdk`/`make merge-parity`/`make race-changed` PASS。
+- [ ] 真实 Windows 宿主运行补验、用户人工验收与正式提交记录待维护者确认。
+
+### `#013` 统一交互动效封装、原子化组合式 UI 底座与全链路体验精修（`2026-12-10 15:10`｜P0｜`[~] 工程验收通过`，待人工验收）
+
+- **详情文档**：[013-20261210-1510-unified-ui-primitives-motion-and-ux-polish.md](2026-12-10/013-20261210-1510-unified-ui-primitives-motion-and-ux-polish.md)
+- **核心目标**：在 `internal/ui/` 落地统一动效出口（`tokens/motion`）与高复用原子底座（`atoms/primitive/{clickable_box,surface,backdrop_blur,text,focus_ring}` + `atoms/feedback/notice_bar`），同步修复真机 6 处体验缺陷——① 计划卡进行中步骤文字溢出碰撞与右栏代码块裁切；② Plan / Plan Mode 卡片彻底去折叠操作并恢复点击进入右侧 `panel/plan` 详情；③ 子智能体状态浮层清晰呈现运行中置顶与呼吸标识；④ 停机恢复行重构为克制轻量内联提示条并修正误报；⑤ 对齐 Satin 标杆的图片原位非线性开合灯箱（340ms/260ms/220ms、1× 单击关闭、可见裁切区、单层零白闪）；⑥ 彻底消除侧栏与全站菜单位移动、统一零位移原位微缩淡入/淡出封装。
+- **执行与验收纪律**：按 B1–B6 分批推进，**每完成 1 批必须执行 `make check-fast` + 受影响包 `-race` 扫描并逐文件通读审查全部新增/改动 `.go` 代码**，修复全部问题后再进下一批；收口完成全量门禁、严格 120FPS、零干扰后台 `-tags=e2e` 全交互截帧审图及 `make build` 重启真机体验。
+  - [x] B1：沉淀 `tokens/motion` 统一动效出口、`atoms/primitive` 五大原子与 `feedback/notice_bar`，更新 `ALLOWED_MATRIX` 并通过逐文件审查。
+  - [x] B2：统一全站菜单/弹层零位移动效封装（`Popover` / `PopoverHost` / `MenuItem` / `CommandMenu` / `sidebar_session_menu`）并通过逐文件审查。
+  - [x] B3：根治计划卡文字溢出、落地无折叠清爽 Plan 卡 + 右侧详情联动、补齐子智能体运行态标识与停机轻量提示条并通过逐文件审查。
+  - [x] B4：落地 `molecules/overlay/lightbox` Satin 同款原位非线性图片灯箱并接入全站图片触发器，通过逐文件审查。
+  - [x] B5：存量 `atoms/action` 与 `molecules/form` 组件全量收口复用 `atoms/primitive`，清除重复五态样板并通过逐文件审查。
+  - [x] B6：全量 `make check` / `make merge-parity` / `-race` / 严格 120FPS 4/4 / 12 帧零干扰后台 E2E+2× 视觉审图全绿 PASS，执行 `make build` 重启本地 `Plume.app` 并更新文档。
+  - [ ] 用户实机人工验收与正式提交记录待维护者确认。
 
 ---
 

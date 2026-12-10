@@ -274,7 +274,7 @@ func buildAllHiddenBanner(
 		)
 		action.Button(action.ButtonSpec{
 			Key:   keyPrefix + "panel-start-restore-all",
-			Label: lbl.RestoreAllSections,
+			Label: func() string { return lbl.RestoreAllSections },
 			Icon:  icons.RotateCcw,
 			Tone:  action.ToneGhost,
 			Size:  action.SizeXS,

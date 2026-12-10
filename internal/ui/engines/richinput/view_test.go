@@ -72,7 +72,7 @@ func TestViewLiveMarkdownTypingAndSubmit(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(&st, val, pal, Options{
 			Key:         "composer-test",
-			Placeholder: "Ask anything...",
+			Placeholder: func() string { return "Ask anything..." },
 			AutoFocus:   true,
 			MinLines:    2,
 			MaxLines:    6,
@@ -197,7 +197,7 @@ func TestViewHeightGrowsAndDarkThemeAndLinkClick(t *testing.T) {
 	tt := ui.NewTester(func() {
 		View(&st, val, pal, Options{
 			Key:       "grow-test",
-			Label:     "grow-editor",
+			Label:     func() string { return "grow-editor" },
 			MinLines:  2,
 			MaxLines:  5,
 			PadTop:    10,
@@ -360,7 +360,7 @@ func TestViewMultilineScrollClipsWithinBounds(t *testing.T) {
 					ui.Box().Key("top-guard").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(topH))
 					View(&st, val, pal, Options{
 						Key:       "clip-test-" + tc.name,
-						Label:     "clip-editor",
+						Label:     func() string { return "clip-editor" },
 						MinLines:  2,
 						MaxLines:  5,
 						PadTop:    tc.padTop,
@@ -431,7 +431,7 @@ func TestViewFocusShowsBlinkingCaretAndActiveSelection(t *testing.T) {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(bg)).Children(func() {
 			View(&st, val, pal, Options{
 				Key:       "caret-test",
-				Label:     "caret-editor",
+				Label:     func() string { return "caret-editor" },
 				MinLines:  2,
 				MaxLines:  4,
 				PadTop:    10,

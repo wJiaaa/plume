@@ -295,10 +295,12 @@ func (p *Plugin) buildRightAssistantColumn(m locales.Messages, width float32) {
 						s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 					)
 					action.IconButton(action.IconSpec{
-						Key: "ssh-assistant-close", Icon: icons.Close,
-						LabelFunc: func() string { return liveMessages(c, m).SshTermAssistant() },
-						Size:      24, IconSize: 13,
-						OnClick: func() { p.setRightOpen(false) },
+						Key:      "ssh-assistant-close",
+						Icon:     icons.Close,
+						Label:    func() string { return liveMessages(c, m).SshTermAssistant() },
+						Size:     24,
+						IconSize: 13,
+						OnClick:  func() { p.setRightOpen(false) },
 					})
 				})
 			},
@@ -310,8 +312,10 @@ func (p *Plugin) buildRightAssistantColumn(m locales.Messages, width float32) {
 					ui.DynamicOn(c.Locale, func(loc string) {
 						lm := locales.In(loc)
 						feedback.EmptyState(feedback.EmptySpec{
-							Key: "ssh-assistant-empty", Icon: icons.Bot,
-							Title: lm.SshAssistantTitle(), Subtitle: lm.SshAssistantEmpty(),
+							Key:      "ssh-assistant-empty",
+							Icon:     icons.Bot,
+							Title:    func() string { return lm.SshAssistantTitle() },
+							Subtitle: func() string { return lm.SshAssistantEmpty() },
 						})
 					})
 				})
@@ -348,22 +352,30 @@ func (p *Plugin) BuildSettingsBody(m locales.Messages) {
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				display.Badge(display.BadgeSpec{
-					Key: "ssh-set-hosts", Text: fmt.Sprintf("%s %d", lm.SshHostsTitle(), k.hosts), Tone: display.BadgeNeutral,
+					Key:  "ssh-set-hosts",
+					Text: func() string { return fmt.Sprintf("%s %d", lm.SshHostsTitle(), k.hosts) },
+					Tone: display.BadgeNeutral,
 				})
 				tone := display.BadgeNeutral
 				if k.conns > 0 {
 					tone = display.BadgeSuccess
 				}
 				display.Badge(display.BadgeSpec{
-					Key: "ssh-set-conns", Text: fmt.Sprintf("SSH %d", k.conns), Tone: tone, Dot: k.conns > 0,
+					Key:  "ssh-set-conns",
+					Text: func() string { return fmt.Sprintf("SSH %d", k.conns) },
+					Tone: tone,
+					Dot:  k.conns > 0,
 				})
 			})
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: "ssh-set-open-btn", LabelFunc: func() string { return liveMessages(c, m).SshRailTooltip() },
-				Icon: icons.Server, Tone: action.ToneOutline, Size: action.SizeSM,
-				DisabledFunc: func() bool {
+				Key:   "ssh-set-open-btn",
+				Label: func() string { return liveMessages(c, m).SshRailTooltip() },
+				Icon:  icons.Server,
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
+				Disabled: func() bool {
 					_ = p.watchHosts()
 					return !p.enabled.Load()
 				},

@@ -34,16 +34,14 @@ func (a *view) buildSidebarFooter(keyPrefix string) {
 
 // buildSidebarInner 采用三段式常驻骨架：顶部横向导航栏与底部系统栏永久常驻零重建，仅中部主体随插件自定义侧栏以方案 A 轻推淡入平滑切换。
 func (a *view) buildSidebarInner(keyPrefix string, scroll *ui.ScrollState, stickyBg s.Color, vibrantOuter ui.Reader[bool], sidebarW func() float32) {
-	r := theme.Reader()
 	m := locales.In(ui.Untrack(ui.Current().Locale))
-	reduced := a.ReduceMotion() || r.Peek().Reduced
 
 	// 1. 顶部常驻段：入口一横向胶囊导航栏（切页/切插件侧栏 0 重建、0px 抖动、弹簧动画完整连贯）。
 	a.buildSidebarTopNavOnly(keyPrefix, func() float32 { return max(float32(0), sidebarW()-20) })
 
 	// 2. 中部独立切换段：主页默认侧栏与插件自定义侧栏（如 PR / SSH 主机）按导航顺序驱动方案 A 轻推淡入。
 	a.buildSidebarBodySlide(m, sidebarBodySlideReq{
-		keyPrefix: keyPrefix, sidebarW: sidebarW, reduced: reduced,
+		keyPrefix: keyPrefix, sidebarW: sidebarW,
 		scroll: scroll, stickyBg: stickyBg, vibrantOuter: vibrantOuter,
 	})
 
@@ -51,9 +49,10 @@ func (a *view) buildSidebarInner(keyPrefix string, scroll *ui.ScrollState, stick
 	a.buildSidebarFooter(keyPrefix)
 }
 
-func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string, scroll *ui.ScrollState, _ s.Color, _ ui.Reader[bool], reduced bool) {
+func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string, scroll *ui.ScrollState, _ s.Color, _ ui.Reader[bool]) {
 	c := ui.Current()
 	r := theme.Reader()
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	a.buildSidebarChatTopSubZone(keyPrefix)
 	sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 { return a.Signals.Watch(kit.DomainSidebar) })
@@ -148,7 +147,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 								nil,
 							)
 							sticky.RegisterL1(state.SectionKeyPinned, pinnedHead, pinnedWrap, 28, sectionOpenUntracked(state.SectionKeyPinned))
-							anim.PlumeCollapse(keyPrefix+"col-pinned", open, reduced, func() {
+							anim.PlumeCollapseDynamic(keyPrefix+"col-pinned", open, reducedFn, func() {
 								a.buildSessionTreeNodes(keyPrefix+"pin-", "", groups.PinnedTree, groups.PinnedRootIDs, false, now)
 							})
 						})
@@ -173,7 +172,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 							func() { a.buildProjectSortAction(keyPrefix) },
 						)
 						sticky.RegisterL1(state.SectionKeyProjects, projHead, projWrap, 28, sectionOpenUntracked(state.SectionKeyProjects))
-						anim.PlumeCollapse(keyPrefix+"col-projects", open, reduced, func() {
+						anim.PlumeCollapseDynamic(keyPrefix+"col-projects", open, reducedFn, func() {
 							ui.Column().Style(s.Width(s.Fill)).Children(func() {
 								for idx, proj := range a.Projects {
 									projects.BuildSidebarProjectGroup(
@@ -206,7 +205,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 								nil,
 							)
 							sticky.RegisterL1(state.SectionKeyRecent, recentHead, recentWrap, 28, sectionOpenUntracked(state.SectionKeyRecent))
-							anim.PlumeCollapse(keyPrefix+"col-recent", open, reduced, func() {
+							anim.PlumeCollapseDynamic(keyPrefix+"col-recent", open, reducedFn, func() {
 								a.buildSessionTreeNodes(keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now)
 							})
 						})
@@ -375,21 +374,25 @@ func (a *view) sectionHeader(
 				ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 					ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(fgColor), s.SingleLine(true))
 					if collapsible {
-						anim.RotatingChevronReveal(open, func() bool { return !open() || hoveredSig.Get() }, 12, inkMuted, a.ReduceMotion() || r.Peek().Reduced)
+						anim.RotatingChevronReveal(open, func() bool { return !open() || hoveredSig.Get() }, 12, inkMuted, false)
 					}
 					ui.Spacer()
 					ui.Show(func() bool { return !open() }, func() {
-						alpha := anim.AnimateToOrJump(func() float32 {
-							if (onAction != nil || extraActions != nil) && hoveredSig.Get() {
-								return 0
-							}
-							return 1
-						}, anim.HoverFadeAnimation(), reducedFn)
+						summaryRow := ui.Row().Key(key+"-summary").Style(s.MinWidth(20), s.Justify(s.End), s.Align(s.Center))
+						if onAction != nil || extraActions != nil {
+							alpha := anim.AnimateToOrJump(func() float32 {
+								if hoveredSig.Get() {
+									return 0
+								}
+								return 1
+							}, anim.HoverFadeAnimation(), reducedFn)
+							summaryRow.Style(ui.LiveOpacity(alpha))
+						}
 						type summaryKey struct {
 							mark          sidebarsess.GroupActivityMark
 							active, count int
 						}
-						ui.Row().Key(key+"-summary").Style(s.MinWidth(20), s.Justify(s.End), s.Align(s.Center), ui.LiveOpacity(alpha)).Children(func() {
+						summaryRow.Children(func() {
 							ui.DynamicOn(func() summaryKey {
 								_ = a.Signals.Watch(kit.DomainSidebar)
 								_ = a.Signals.Watch(kit.DomainOverlays)
@@ -427,10 +430,14 @@ func (a *view) sectionHeader(
 						}
 						if onAction != nil {
 							kit.IconButton(kit.IconButtonSpec{
-								Key: key + "-add", Icon: icons.Plus,
-								LabelFunc: actionLabel, TooltipFunc: actionLabel,
-								Size: 22, IconSize: 13, Radius: theme.Peek().RBtn,
-								OnClick: onAction,
+								Key:      key + "-add",
+								Icon:     icons.Plus,
+								Label:    actionLabel,
+								Tooltip:  actionLabel,
+								Size:     22,
+								IconSize: 13,
+								Radius:   theme.Peek().RBtn,
+								OnClick:  onAction,
 							})
 						}
 					})

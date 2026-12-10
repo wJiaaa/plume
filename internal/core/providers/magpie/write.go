@@ -11,11 +11,11 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // Write 将用户在 Plume 设置页对 Magpie 网关的修改（改名、启停、API 格式、URL/Key、模型列表）原子写回 magpie/credentials.json。
@@ -318,60 +318,5 @@ func writeCredentialsDoc(dataDir string, root map[string]any) error {
 		return err
 	}
 	body = append(body, '\n')
-	return writeFileAtomic0600(CredentialsPath(dataDir), body)
-}
-
-func writeFileAtomic0600(path string, body []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".credentials-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := renameFileWithRetry(tmpPath, path); err != nil {
-		return err
-	}
-	ok = true
-	return nil
-}
-
-// renameFileWithRetry 执行原子重命名；Windows 上并发读或杀毒占用偶发 EACCES/EBUSY，退避重试 8 次。
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := range attempts {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
+	return atomicfile.WritePrivate(CredentialsPath(dataDir), body)
 }

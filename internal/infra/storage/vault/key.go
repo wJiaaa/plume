@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // Vault 管理单个 Plume 数据目录下的主密钥、插件派生密钥缓存与 credentials.json 串行持久化。
@@ -115,7 +117,7 @@ func (v *Vault) loadKeyWithEpoch(create bool) ([]byte, uint64, error) {
 		}
 		// 仅当读取到损坏长度的密钥文件时，先改名备份再生成新密钥，保留取证副本。
 		backup := fmt.Sprintf("%s.bad-%d", v.keyFile, v.nowFn().UnixMilli())
-		if rerr := renameFileWithRetry(v.keyFile, backup); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		if rerr := atomicfile.RenameWithRetry(v.keyFile, backup); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 			return nil, 0, fmt.Errorf("%w: backup corrupted key: %v", ErrKeyUnreadable, rerr)
 		}
 	}

@@ -127,7 +127,7 @@ func (r *Router) ClearSessionStore(ctx context.Context, sessionID string) ([]str
 // ClearSessionStoreForPlugin 在与正常 KV 写入共用同一文件锁的保护下，仅清理指定插件对应会话的 session-store 文件，
 // 并在释放文件锁后向该插件推送 onStateChanged(pluginID, "sessionStore", sessionID, "")。
 func (r *Router) ClearSessionStoreForPlugin(ctx context.Context, pluginID, sessionID string) (bool, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return false, err
 	}
 	if r == nil || r.dataDir == "" {
@@ -178,7 +178,7 @@ func (r *Router) removeSinglePluginSessionFile(sessDir, sessionID string) (bool,
 }
 
 func (r *Router) removeSessionStoreFiles(ctx context.Context, sessionID string) ([]string, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if r == nil || r.dataDir == "" {
@@ -205,7 +205,7 @@ func (r *Router) removeSessionStoreFiles(ctx context.Context, sessionID string) 
 	var affected []string
 	var errs []error
 	for _, entry := range entries {
-		if err := contextError(ctx); err != nil {
+		if err := capgate.ContextError(ctx); err != nil {
 			errs = append(errs, err)
 			break
 		}

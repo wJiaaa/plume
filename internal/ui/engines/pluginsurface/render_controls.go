@@ -8,7 +8,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -26,11 +25,11 @@ func (st *State) renderButtonNode(key string, surf Surface, n uischema.Node, com
 	}
 	action.Button(action.ButtonSpec{
 		Key:      key + "-btn-" + n.ID,
-		Label:    n.Label,
-		Tooltip:  tip,
+		Label:    func() string { return n.Label },
+		Tooltip:  func() string { return tip },
 		Tone:     mapActionTone(n.EffectiveStyle()),
 		Size:     size,
-		Disabled: disabled,
+		Disabled: func() bool { return disabled },
 		OnClick:  st.actionSubmitter(surf, n),
 	})
 }
@@ -109,9 +108,9 @@ func (st *State) renderToggleNode(key string, surf Surface, n uischema.Node, dra
 			}
 			ui.Text(n.Label).Style(lblAttrs...)
 			ui.Show(valSig, func() {
-				display.Badge(display.BadgeSpec{Text: "开", Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: func() string { return "开" }, Tone: display.BadgeInfo})
 			}, func() {
-				display.Badge(display.BadgeSpec{Text: "关", Tone: display.BadgeNeutral})
+				display.Badge(display.BadgeSpec{Text: func() string { return "关" }, Tone: display.BadgeNeutral})
 			})
 		})
 	})
@@ -144,11 +143,11 @@ func renderInputNode(key string, surf Surface, n uischema.Node, draft *draftStat
 
 	inPrefix := key + "-in-" + n.ID
 	form.Field(form.FieldSpec{
-		Key:       key + "-fld-" + n.ID,
-		Label:     n.Label,
-		Required:  n.Required,
-		Hint:      n.Tooltip,
-		ErrorFunc: errFn,
+		Key:      key + "-fld-" + n.ID,
+		Label:    n.Label,
+		Required: n.Required,
+		Hint:     n.Tooltip,
+		Error:    errFn,
 	}, func() {
 		if n.Multiline && !n.Secret {
 			renderMultilineInput(inPrefix, n, valSig, hasErr, disabled, clearErr)
@@ -162,8 +161,8 @@ func renderInputNode(key string, surf Surface, n uischema.Node, draft *draftStat
 			BoxKey:      inPrefix + "-box",
 			InputKey:    inPrefix + "-ed",
 			Value:       valSig,
-			Label:       n.Label,
-			Placeholder: n.Placeholder,
+			Label:       func() string { return n.Label },
+			Placeholder: func() string { return n.Placeholder },
 			Height:      theme.HeightDefault,
 			Disabled:    disabled,
 			OnChange:    func(string) { clearErr() },
@@ -205,7 +204,6 @@ func renderMultilineInput(inPrefix string, n uischema.Node, valSig *ui.Signal[st
 			).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		ta.OnChange(onChange)
-		layout.ProtectInnerScroll(ta)
 	})
 }
 
@@ -265,11 +263,11 @@ func (st *State) renderSelectNode(key string, surf Surface, n uischema.Node, dra
 	}
 
 	form.Field(form.FieldSpec{
-		Key:       key + "-fld-" + n.ID,
-		Label:     n.Label,
-		Required:  n.Required,
-		Hint:      n.Tooltip,
-		ErrorFunc: errFn,
+		Key:      key + "-fld-" + n.ID,
+		Label:    n.Label,
+		Required: n.Required,
+		Hint:     n.Tooltip,
+		Error:    errFn,
 	}, func() {
 		ui.Row().Key(key+"-opts-"+n.ID).Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 			commitField := st.fieldChangeCommitter(surf, n, draft)
@@ -283,12 +281,12 @@ func (st *State) renderSelectNode(key string, surf Surface, n uischema.Node, dra
 					}
 				}
 				action.Chip(action.ChipSpec{
-					Key:          key + "-opt-" + n.ID + "-" + opt.ID,
-					Label:        opt.Label,
-					SelectedFunc: func() bool { return valSig.Get() == optID },
-					Accent:       true,
-					Disabled:     disabled,
-					OnClick:      onClick,
+					Key:      key + "-opt-" + n.ID + "-" + opt.ID,
+					Label:    opt.Label,
+					Selected: func() bool { return valSig.Get() == optID },
+					Accent:   true,
+					Disabled: disabled,
+					OnClick:  onClick,
 				})
 			}
 		})

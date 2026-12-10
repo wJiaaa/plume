@@ -22,8 +22,7 @@ type DateRangeSpec struct {
 	End        *ui.Signal[string]
 	StartLabel string
 	EndLabel   string
-	ErrorText  string
-	ErrorFunc  func() string    // 可选响应式错误文案，非空时优先于 ErrorText
+	ErrorText  func() string    // 可选内联错误文案读取器（nil 或空白时不显示错误）
 	Open       *ui.Signal[bool] // 可选：由调用方接管日历弹层开关信号，便于宿主弹窗协调 Escape/外侧关闭
 	Presets    []DateRangePreset
 	OnChange   func()
@@ -132,10 +131,10 @@ func DateRangePicker(spec DateRangeSpec) {
 	}
 
 	readErr := func() string {
-		if spec.ErrorFunc != nil {
-			return spec.ErrorFunc()
+		if spec.ErrorText != nil {
+			return spec.ErrorText()
 		}
-		return spec.ErrorText
+		return ""
 	}
 	invalidFn := func() bool { return strings.TrimSpace(readErr()) != "" }
 
@@ -241,7 +240,7 @@ func DateRangePicker(spec DateRangeSpec) {
 						action.Chip(action.ChipSpec{
 							Key:   spec.Key + "-pre-" + preset.Key,
 							Label: preset.Label,
-							SelectedFunc: func() bool {
+							Selected: func() bool {
 								today := c.Now().In(time.Local)
 								wantStart := formatISODate(today.AddDate(0, 0, -(days - 1)))
 								wantEnd := formatISODate(today)

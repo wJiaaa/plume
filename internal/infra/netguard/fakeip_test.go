@@ -85,3 +85,44 @@ func TestIsAllowedTUNFakeIP(t *testing.T) {
 		}
 	}
 }
+
+func TestIsNonStandardNumericIPv4(t *testing.T) {
+	obfuscated := []string{
+		"127.1",
+		"127.0.1",
+		"0x7f000001",
+		"0X7F000001",
+		"0x7f.0.0.1",
+		"2130706433",
+		"0177.0.0.1",
+		"0177.0000.0000.0001",
+		"0",
+		"999.999.999.999",
+	}
+	for _, host := range obfuscated {
+		if !IsNonStandardNumericIPv4(host) {
+			t.Errorf("IsNonStandardNumericIPv4(%q) = false, want true", host)
+		}
+	}
+
+	notObfuscated := []string{
+		"",
+		"127.0.0.1",
+		"1.1.1.1",
+		"93.184.216.34",
+		"::1",
+		"example.com",
+		"123.example.com",
+		"0x",
+		"0xgg",
+		"1.2.3.4.5",
+		"1.2..4",
+		"127.1.",
+		"a.b.c.d",
+	}
+	for _, host := range notObfuscated {
+		if IsNonStandardNumericIPv4(host) {
+			t.Errorf("IsNonStandardNumericIPv4(%q) = true, want false", host)
+		}
+	}
+}

@@ -146,11 +146,11 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 		}
 		action.Button(action.ButtonSpec{
 			Key:      key,
-			Label:    btnLabel,
+			Label:    func() string { return btnLabel },
 			Icon:     ic,
 			Tone:     tone,
 			Size:     action.SizeMD,
-			Disabled: disabled,
+			Disabled: func() bool { return disabled },
 			OnClick: func() {
 				if disabled || r.opts.OnSend == nil {
 					return

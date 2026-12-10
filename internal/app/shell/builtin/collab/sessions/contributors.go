@@ -4,7 +4,6 @@ package sessions
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -22,52 +21,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type uiMount struct {
-	ctx *ui.Context
-	rev *ui.Signal[uint64]
-}
-
 func (p *Plugin) mountUISignal() *ui.Signal[uint64] {
-	rev := ui.NewSignal[uint64](0)
-	c := ui.Current()
-	if p == nil || c == nil {
-		return rev
+	if p == nil {
+		return ui.NewSignal[uint64](0)
 	}
-	m := &uiMount{ctx: c, rev: rev}
-	p.mu.Lock()
-	p.uiMounts = append(p.uiMounts, m)
-	p.mu.Unlock()
-	ui.OnCleanup(func() {
-		p.mu.Lock()
-		for i, cur := range p.uiMounts {
-			if cur == m {
-				p.uiMounts = slices.Delete(p.uiMounts, i, i+1)
-				break
-			}
-		}
-		p.mu.Unlock()
-	})
-	return rev
+	return p.uiMounts.Mount()
 }
 
 func (p *Plugin) notifyUIMounts() {
 	if p == nil {
 		return
 	}
-	p.mu.RLock()
-	var mounts []*uiMount
-	if len(p.uiMounts) > 0 {
-		mounts = append([]*uiMount(nil), p.uiMounts...)
-	}
-	p.mu.RUnlock()
-	for _, m := range mounts {
-		mount := m
-		if mount.ctx != nil {
-			mount.ctx.Post(func() {
-				mount.rev.Update(func(v uint64) uint64 { return v + 1 })
-			})
-		}
-	}
+	_ = p.uiMounts.Notify()
 }
 
 // ReceiptStats 汇总当前 LetterLedger 中五态回执计数与 PeerPacer 活跃限流会话对数。

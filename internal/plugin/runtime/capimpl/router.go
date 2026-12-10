@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -133,7 +132,7 @@ func (r *Router) Invoke(ctx context.Context, req capgate.Request) (json.RawMessa
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 
@@ -217,20 +216,6 @@ func decodePayload(raw json.RawMessage, dst any) error {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid capability payload: "+err.Error())
 	}
 	return nil
-}
-
-func contextError(ctx context.Context) error {
-	if ctx == nil {
-		return nil
-	}
-	err := ctx.Err()
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "capability call deadline exceeded")
-	}
-	return pluginapi.NewError(pluginapi.CodeCancelled, "capability call cancelled")
 }
 
 func firstNonEmpty(vals ...string) string {

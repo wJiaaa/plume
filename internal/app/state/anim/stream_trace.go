@@ -6,6 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -62,6 +64,7 @@ func AppendTextArrival(arrivals []TextArrival, now time.Time, chars int) []TextA
 func DrawStreamTrace[A ArrivalsValue](arrivals A, accent s.Color, reduced bool) {
 	readArrivals, staticArrivals, isStatic := arrivalsValueReader(arrivals)
 	box := ui.Box().Style(s.Width(streamTraceWidth), s.Height(streamTraceHeight), s.NoShrink(true), s.Overflow(s.Clip))
+	theme.RepaintOnTheme(box)
 
 	var snapshot []TextArrival
 	if isStatic {
@@ -76,7 +79,7 @@ func DrawStreamTrace[A ArrivalsValue](arrivals A, accent s.Color, reduced bool) 
 	}
 
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if !reduced {
+		if !reduced && !theme.Peek().Reduced {
 			painter.AnimationFrameRate(DecorativeFrameRate)
 		}
 		if len(snapshot) == 0 {

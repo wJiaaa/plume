@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // DeferredSessions 维护单向进入 MCP 按需搜索（mcp_search + mcp_call）模式的会话集合。
@@ -122,5 +124,5 @@ func (d *DeferredSessions) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(d.file), 0o700); err != nil {
 		return err
 	}
-	return writeFilePrivateAtomic(d.file, raw)
+	return atomicfile.WritePrivate(d.file, raw)
 }

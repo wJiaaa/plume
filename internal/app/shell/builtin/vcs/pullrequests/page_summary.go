@@ -109,9 +109,14 @@ func (p *Plugin) buildSummaryView(
 					if pr.WebURL != "" {
 						trailing = func() {
 							action.IconButton(action.IconSpec{
-								Key: "pr-act-ext-" + key, Icon: icons.ExternalLink,
-								LabelFunc: prLocFn(c, locales.Messages.PrAllInBrowser), TooltipFunc: prLocFn(c, locales.Messages.PrAllInBrowser),
-								Size: 22, IconSize: 12, ShrinkZero: true, OnClick: func() { p.openURL(pr.WebURL) },
+								Key:        "pr-act-ext-" + key,
+								Icon:       icons.ExternalLink,
+								Label:      prLocFn(c, locales.Messages.PrAllInBrowser),
+								Tooltip:    prLocFn(c, locales.Messages.PrAllInBrowser),
+								Size:       22,
+								IconSize:   12,
+								ShrinkZero: true,
+								OnClick:    func() { p.openURL(pr.WebURL) },
 							})
 						}
 					}
@@ -128,9 +133,13 @@ func (p *Plugin) buildSummaryView(
 			// 5. 底部轻量「询问 Agent」按钮
 			ui.Row().Style(s.Width(s.Fill)).Children(func() {
 				action.Button(action.ButtonSpec{
-					Key: "pr-ask-agent-btn", LabelFunc: prLocFn(c, locales.Messages.PrAskAgent),
-					Icon: icons.MessageSquare, IconSize: 13, Tone: action.ToneGhost, Size: action.SizeSM,
-					OnClick: func() { p.handoffPRToAgent(prLocNow(c), pr, detail, false) },
+					Key:      "pr-ask-agent-btn",
+					Label:    prLocFn(c, locales.Messages.PrAskAgent),
+					Icon:     icons.MessageSquare,
+					IconSize: 13,
+					Tone:     action.ToneGhost,
+					Size:     action.SizeSM,
+					OnClick:  func() { p.handoffPRToAgent(prLocNow(c), pr, detail, false) },
 				})
 			})
 		})
@@ -325,9 +334,14 @@ func (p *Plugin) buildChecksList(r ui.Reader[theme.Palette], c *ui.Context, prKe
 				if item.URL != "" {
 					ui.Box().Style(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.NoShrink(true)).Children(func() {
 						action.IconButton(action.IconSpec{
-							Key: fmt.Sprintf("pr-chk-url-%s-%d", prKey, i), Icon: icons.ExternalLink,
-							LabelFunc: prLocFn(c, locales.Messages.PrOpenExternal), TooltipFunc: prLocFn(c, locales.Messages.PrOpenExternal),
-							Size: 22, IconSize: 12, ShrinkZero: true, OnClick: func() { p.openURL(item.URL) },
+							Key:        fmt.Sprintf("pr-chk-url-%s-%d", prKey, i),
+							Icon:       icons.ExternalLink,
+							Label:      prLocFn(c, locales.Messages.PrOpenExternal),
+							Tooltip:    prLocFn(c, locales.Messages.PrOpenExternal),
+							Size:       22,
+							IconSize:   12,
+							ShrinkZero: true,
+							OnClick:    func() { p.openURL(item.URL) },
 						})
 					})
 				}
@@ -352,14 +366,15 @@ func (p *Plugin) buildPRMarkdown(r ui.Reader[theme.Palette], key, body string) {
 		return mdThemeKey{cur.Epoch, cur.DarkMix >= 0.5}
 	}, func(mdThemeKey) {
 		cur := r.Peek()
+		th := &markdown.Theme{
+			FontSize: theme.FontSmall, LineHeight: 1.55,
+			Text: cur.Ink, Muted: cur.InkMuted, Link: cur.Accent, Strong: cur.Ink,
+			Code: cur.Ink, CodeBackground: cur.Card, CodeBlockBackground: cur.CodeBg, CodeBlockBorder: cur.LineSoft,
+			Rule: cur.LineSoft, QuoteBar: cur.Line, QuoteText: cur.InkMuted,
+			TableBorder: cur.LineSoft, TableHeader: cur.Card,
+		}
 		opts := &markdown.Options{
-			Theme: &markdown.Theme{
-				FontSize: theme.FontSmall, LineHeight: 1.55,
-				Text: cur.Ink, Muted: cur.InkMuted, Link: cur.Accent, Strong: cur.Ink,
-				Code: cur.Ink, CodeBackground: cur.Card, CodeBlockBackground: cur.CodeBg, CodeBlockBorder: cur.LineSoft,
-				Rule: cur.LineSoft, QuoteBar: cur.Line, QuoteText: cur.InkMuted,
-				TableBorder: cur.LineSoft, TableHeader: cur.Card,
-			},
+			Theme:  func() *markdown.Theme { return th },
 			OnLink: func(raw string) { p.openURL(raw) },
 		}
 		ui.Box().Key(key).Style(s.Width(s.Fill)).Children(func() {

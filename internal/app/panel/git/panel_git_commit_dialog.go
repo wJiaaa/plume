@@ -238,9 +238,11 @@ func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
 	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		DialogKey: fmt.Sprintf("git-commit-dlg-%d", tabID), LabelFunc: dialogLabelFn, Width: 480,
-		OnClose:        closeDialog,
-		BlockCloseFunc: func() bool { return isDisabled() || st.CommitBranchMenuOpen || st.CommitLangMenuOpen },
+		DialogKey:  fmt.Sprintf("git-commit-dlg-%d", tabID),
+		Label:      dialogLabelFn,
+		Width:      480,
+		OnClose:    closeDialog,
+		BlockClose: func() bool { return isDisabled() || st.CommitBranchMenuOpen || st.CommitLangMenuOpen },
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20), s.Gap(10)).Children(func() {
 				langOpenReader := watchRev(overlayRev, func() bool { return st.CommitLangMenuOpen })
@@ -388,19 +390,30 @@ func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Spacer()
 				kit.ActionButton(kit.ActionButtonSpec{
-					Key: fmt.Sprintf("git-cm-cancel-%d", tabID), LabelFunc: locales.CommonCancel,
-					Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, DisabledFunc: disabledMemo.Get, OnClick: closeDialog,
+					Key:      fmt.Sprintf("git-cm-cancel-%d", tabID),
+					Label:    locales.CommonCancel,
+					Tone:     kit.ActionToneSecondary,
+					Size:     kit.ActionSizeXL,
+					Disabled: disabledMemo.Get,
+					OnClick:  closeDialog,
 				})
 				ui.Show(hasChangesMemo.Get, func() {
 					ui.Show(func() bool { return snapMemo.Get().canPush }, func() {
 						kit.ActionButton(kit.ActionButtonSpec{
-							Key: fmt.Sprintf("git-cm-push-%d", tabID), LabelFunc: locales.GitCommitAndPush,
-							Tone: kit.ActionToneSecondary, Size: kit.ActionSizeXL, DisabledFunc: commitDisabledMemo.Get, OnClick: func() { a.submitGitCommitDialog(st, true) },
+							Key:      fmt.Sprintf("git-cm-push-%d", tabID),
+							Label:    locales.GitCommitAndPush,
+							Tone:     kit.ActionToneSecondary,
+							Size:     kit.ActionSizeXL,
+							Disabled: commitDisabledMemo.Get,
+							OnClick:  func() { a.submitGitCommitDialog(st, true) },
 						})
 					})
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: fmt.Sprintf("git-cm-ok-%d", tabID), Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: commitDisabledMemo.Get,
-						LabelFunc: func() string {
+						Key:      fmt.Sprintf("git-cm-ok-%d", tabID),
+						Tone:     kit.ActionTonePrimary,
+						Size:     kit.ActionSizeXL,
+						Disabled: commitDisabledMemo.Get,
+						Label: func() string {
 							if generatingMemo.Get() {
 								return locales.GitP8CommitGeneratingShort()
 							}
@@ -411,8 +424,11 @@ func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
 				})
 				ui.Show(func() bool { return !hasChangesMemo.Get() }, func() {
 					kit.ActionButton(kit.ActionButtonSpec{
-						Key: fmt.Sprintf("git-push-only-%d", tabID), LabelFunc: func() string { return snapMemo.Get().pushLabel },
-						Tone: kit.ActionTonePrimary, Size: kit.ActionSizeXL, DisabledFunc: pushOnlyDisabledMemo.Get,
+						Key:      fmt.Sprintf("git-push-only-%d", tabID),
+						Label:    func() string { return snapMemo.Get().pushLabel },
+						Tone:     kit.ActionTonePrimary,
+						Size:     kit.ActionSizeXL,
+						Disabled: pushOnlyDisabledMemo.Get,
 						OnClick: func() {
 							st.CommitDialogOpen = false
 							a.Signals.Notify(kit.DomainOverlays)

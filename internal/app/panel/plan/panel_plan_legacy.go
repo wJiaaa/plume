@@ -134,13 +134,13 @@ func (a *view) buildLegacyPlanPane(
 					}
 					ed.Refresh()
 				})
-				editor.View(ed).Key(fmt.Sprintf("plan-src-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+				kit.EditorView(ed).Key(fmt.Sprintf("plan-src-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 			})
 			return
 		}
 
 		if a.host.ReplyMarkdownTheme != nil {
-			mdOpts.Theme = a.host.ReplyMarkdownTheme(pal.Peek())
+			mdOpts.Theme = func() *markdown.Theme { return a.host.ReplyMarkdownTheme(pal.Get()) }
 		}
 		mdOpts.WrapCode = true
 		mdOpts.ShareSelection = true
@@ -156,16 +156,6 @@ func (a *view) buildLegacyPlanPane(
 				a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), k.docDir, next)
 			})
 		}
-		firstPal := true
-		theme.WatchOn(pal, func(cur, _ theme.Palette) {
-			if firstPal {
-				firstPal = false
-				return
-			}
-			if a.host.ReplyMarkdownTheme != nil {
-				mdOpts.Theme = a.host.ReplyMarkdownTheme(cur)
-			}
-		})
 
 		var docEl ui.Element
 		syncSelection := func() {
@@ -214,7 +204,11 @@ func (a *view) buildLegacyPlanPane(
 					listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 						topPad, botPad := float32(16), float32(0)
 						if i > 0 {
-							topPad = prep.ChunkTopGap(i, mdOpts.Theme)
+							var mdTheme *markdown.Theme
+							if mdOpts.Theme != nil {
+								mdTheme = ui.Untrack(mdOpts.Theme)
+							}
+							topPad = prep.ChunkTopGap(i, mdTheme)
 						}
 						if i == prep.ChunkCount()-1 {
 							botPad = 28
@@ -287,7 +281,11 @@ func (a *view) buildPlanMarkdownBlock(key string, mdSig *ui.Signal[string], docD
 			Strong:   cur.Ink,
 		}
 	}
-	opts := &markdown.Options{WrapCode: true, ShareSelection: true, Theme: resolveMDTheme(pal.Peek())}
+	opts := &markdown.Options{
+		WrapCode:       true,
+		ShareSelection: true,
+		Theme:          func() *markdown.Theme { return resolveMDTheme(pal.Get()) },
+	}
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
 		a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, mdSig.Peek())
 		firstMD := true
@@ -301,7 +299,6 @@ func (a *view) buildPlanMarkdownBlock(key string, mdSig *ui.Signal[string], docD
 	firstPal := true
 	theme.WatchOn(pal, func(cur, _ theme.Palette) {
 		if !firstPal {
-			opts.Theme = resolveMDTheme(cur)
 			if a.host.ConfigureDocumentMarkdownOptions != nil {
 				a.host.ConfigureDocumentMarkdownOptions(opts, cur, docDir, mdSig.Peek())
 			}

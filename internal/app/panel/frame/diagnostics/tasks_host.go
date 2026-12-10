@@ -194,7 +194,10 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 
 		ui.Show(isEmpty, func() {
 			feedback.EmptyState(feedback.EmptySpec{
-				Key: "diag-tasks-empty", Icon: ic.Tasks, Title: lbl.TasksTitle, Subtitle: lbl.TaskEmpty,
+				Key:      "diag-tasks-empty",
+				Icon:     ic.Tasks,
+				Title:    func() string { return lbl.TasksTitle },
+				Subtitle: func() string { return lbl.TaskEmpty },
 			})
 		}, func() {
 			layout.NativeScroll("diag-tasks-scroll", st.ScrollState(), layout.NativeScrollOptions{
@@ -298,8 +301,12 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 		ui.Spacer()
 		if host.OnDiscoverEndpoints != nil {
 			action.IconButton(action.IconSpec{
-				Key: "diag-tasks-refresh", Icon: ic.Refresh, Label: lbl.Refresh, Tooltip: lbl.Refresh,
-				Size: theme.HeightSM, IconSize: 13,
+				Key:      "diag-tasks-refresh",
+				Icon:     ic.Refresh,
+				Label:    func() string { return lbl.Refresh },
+				Tooltip:  func() string { return lbl.Refresh },
+				Size:     theme.HeightSM,
+				IconSize: 13,
 				OnClick: func() {
 					st.ActionError = ""
 					st.DiscoveryError = ""
@@ -369,7 +376,7 @@ func buildTaskGroup(
 func buildReactiveBanner(key string, tone feedback.BannerTone, icon *ui.SVG, pad s.Attr, detailFn func() string) {
 	ui.Show(func() bool { return detailFn() != "" }, func() {
 		ui.Box().Key(key).Style(s.Width(s.Fill), pad).Children(func() {
-			feedback.Banner(feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, DetailFunc: detailFn})
+			feedback.Banner(feedback.BannerSpec{Key: key + "-banner", Tone: tone, Icon: icon, Detail: detailFn})
 		})
 	})
 }

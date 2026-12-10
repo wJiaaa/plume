@@ -1,63 +1,41 @@
 // plan_step_parts.go 提供步骤行的可组合子部件：
 // Draft 6 点拖拽手柄（⋮⋮，指针拖拽 + 键盘 ↑/↓ 调序）、Draft 行尾详情与悬停删步按钮、
-// Running 标题与扫光、历史轨迹计数旋转芯片、[模型图标] Suggested/Added 徽标与失败态内联 Retry/Skip。
+// Running 标题与安全单行截断扫光、[模型图标] Suggested/Added 徽标与失败态内联 Retry/Skip。
 package agentplan
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildRowSelectBackdrop 挂载步骤行顶部的点击选中与子项展开底层热区。
+// buildRowSelectBackdrop 挂载步骤行顶部的点击热区，用户主动点击时打开右侧计划面板并定位对应步骤。
 func buildRowSelectBackdrop(
 	rowKey string,
 	args stepRowArgs,
 	titleMemo *ui.Memo[string],
-	allSubsMemo *ui.Memo[[]Substep],
-	hasSubstepsMemo *ui.Memo[bool],
-	subsExpandedSig *ui.Signal[bool],
 ) {
-	needBackdrop := ui.NewMemo(func() bool {
+	if args.callbacks.OnSelectStep == nil {
+		return
+	}
+	btn := ui.ButtonBase().Key(rowKey+"-row-btn").Style(
+		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(0),
+		s.Cursor(s.CursorPointer),
+	).Label(func() string {
 		if args.isDraftMemo.Get() {
-			return args.callbacks.OnSelectStep != nil
+			return titleMemo.Get() + " (" + args.labels.read().InspectStep + ")"
 		}
-		return hasSubstepsMemo.Get() || args.callbacks.OnSelectStep != nil
+		return titleMemo.Get()
 	})
-	ui.Show(needBackdrop, func() {
-		btn := ui.ButtonBase().Key(rowKey+"-row-btn").Style(
-			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(0),
-			s.Cursor(s.CursorPointer),
-		).Label(func() string {
-			l := args.labels.read()
-			if args.isDraftMemo.Get() {
-				return titleMemo.Get() + " (" + l.InspectStep + ")"
-			}
-			if hasSubstepsMemo.Get() {
-				return titleMemo.Get() + " · " + l.SubstepCount(len(allSubsMemo.Get()))
-			}
-			return titleMemo.Get()
-		})
-		btn.OnClick(func() {
-			if args.isDraftMemo.Peek() {
-				if args.ctrl != nil {
-					args.ctrl.flushPendingEdits()
-					args.ctrl.endEdit(args.ctrl.editingID.Peek())
-				}
-				if args.callbacks.OnSelectStep != nil {
-					args.callbacks.OnSelectStep(args.stepID)
-				}
-				return
-			}
-			if hasSubstepsMemo.Peek() {
-				subsExpandedSig.Set(!subsExpandedSig.Peek())
-			}
-			if args.callbacks.OnSelectStep != nil {
-				args.callbacks.OnSelectStep(args.stepID)
-			}
-		})
+	btn.OnClick(func() {
+		if args.isDraftMemo.Peek() && args.ctrl != nil {
+			args.ctrl.flushPendingEdits()
+			args.ctrl.endEdit(args.ctrl.editingID.Peek())
+		}
+		args.callbacks.OnSelectStep(args.stepID)
 	})
 }
 
@@ -221,51 +199,12 @@ func buildDraftRowTrailingActions(
 	})
 }
 
-func buildStepHistoryChip(
-	key string,
-	pal ui.Reader[theme.Palette],
-	allSubsMemo *ui.Memo[[]Substep],
-	expandedSig, hoveredSig *ui.Signal[bool],
-	readReduced func() bool,
-	labels labelSource,
-) {
-	colFn := func() s.Color {
-		cur := pal.Get()
-		if hoveredSig.Get() || expandedSig.Get() {
-			return cur.InkMuted
-		}
-		return cur.InkFaint
-	}
-	ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(2), s.Shrink(0)).Children(func() {
-		ui.Text(func() string {
-			return labels.read().SubstepCount(len(allSubsMemo.Get()))
-		}).Style(
-			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
-			s.TextColor(colFn), s.SingleLine(true), s.Shrink(0),
-			theme.HoverOf(pal),
-		)
-		ic := ui.Icon(icons.ChevronDown).Style(
-			s.Width(10.5), s.Height(10.5), s.TextColor(colFn), s.NoShrink(true),
-			theme.HoverOf(pal),
-		)
-		rot := theme.AnimateToOrJump(func() float32 {
-			if expandedSig.Get() {
-				return 180
-			}
-			return 0
-		}, ui.Animation{Duration: planChevronRotateDur, Ease: theme.EasePlumeOut}, readReduced)
-		ic.Style(ui.LivePose(func() s.Transform {
-			return s.Transform{Rotate: rot.Get(), OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
-		}))
-	})
-}
-
 func buildStepTitleLine(
 	rowKey string,
 	pal ui.Reader[theme.Palette],
 	titleMemo *ui.Memo[string],
 	stateMemo *ui.Memo[StepState],
-	openSig *ui.Signal[bool],
+	_ *ui.Signal[bool],
 	compactFn, readReduced func() bool,
 	labels labelSource,
 	hooks Hooks,
@@ -275,7 +214,7 @@ func buildStepTitleLine(
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	useGlideMemo := ui.NewMemo(func() bool {
-		if hooks.ActiveTitle == nil || readReduced() || (openSig != nil && !openSig.Get()) {
+		if readReduced() {
 			return false
 		}
 		return stateMemo.Get() == StepActive
@@ -283,8 +222,22 @@ func buildStepTitleLine(
 
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
 		ui.Show(useGlideMemo, func() {
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
-				hooks.ActiveTitle(titleMemo.Get, theme.FontControl, mutedCol, inkCol)
+			// 外层显式 Overflow(Clip) + Grow(1) + MinWidth(0)，配合内部二分截断，彻底杜绝扫光标题越界撞击右侧计时器。
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
+				if hooks.ActiveTitle != nil {
+					hooks.ActiveTitle(titleMemo.Get, theme.FontControl, mutedCol, inkCol)
+					return
+				}
+				primitive.Text(primitive.TextSpec{
+					Key:        rowKey + "-glide",
+					Value:      titleMemo.Get,
+					Size:       primitive.SizeControl,
+					Weight:     theme.WeightSemibold,
+					Tone:       primitive.TextInk,
+					SingleLine: true,
+					Grow:       true,
+					Glide:      func() bool { return true },
+				})
 			})
 		}, func() {
 			ui.Text(titleMemo).Key(rowKey+"-txt").Style(
@@ -313,7 +266,7 @@ func buildStepTitleLine(
 					}
 				}),
 				s.Grow(1), s.MinWidth(0),
-				s.When(compactFn, s.SingleLine(true), s.Ellipsis("…")),
+				s.SingleLine(true), s.Ellipsis("…"),
 				theme.HoverOf(pal),
 			)
 		})

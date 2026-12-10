@@ -132,8 +132,8 @@ func buildCenteredEmptyState(key, title, subtitle string) {
 		feedback.EmptyState(feedback.EmptySpec{
 			Key:      key,
 			Icon:     icons.Bot,
-			Title:    title,
-			Subtitle: subtitle,
+			Title:    func() string { return title },
+			Subtitle: func() string { return subtitle },
 		})
 	})
 }
@@ -321,9 +321,12 @@ func (p *Plugin) buildSingleAgentDetailHeader(
 				return
 			}
 			mascot.View(func() mascot.State { return snapMemo.Get().mascotSt }, mascot.Options{
-				Key: hdrKey + "-mascot-" + mk[1] + "-" + mk[0], Variant: mascot.Variant(mk[1]), Size: 26, ColorName: mk[0],
+				Key:         hdrKey + "-mascot-" + mk[1] + "-" + mk[0],
+				Variant:     mascot.Variant(mk[1]),
+				Size:        26,
+				ColorName:   mk[0],
 				HostHovered: hdrHover.Get,
-				LabelFn: func() string {
+				Label: func() string {
 					sn := snapMemo.Get()
 					return "@" + sn.agent + " " + sn.desc
 				},
@@ -373,8 +376,14 @@ func (p *Plugin) buildSingleAgentDetailHeader(
 		})
 		ui.Show(func() bool { return snapMemo.Get().canStop }, func() {
 			action.IconButton(action.IconSpec{
-				Key: hdrKey + "-stop", Icon: icons.CircleStop, Size: theme.HeightSM, IconSize: 15, Tone: action.IconToneDangerHover, ShrinkZero: true,
-				LabelFunc: func() string { return readMsg().StopBtn }, TooltipFunc: func() string { return readMsg().StopTaskTip },
+				Key:        hdrKey + "-stop",
+				Icon:       icons.CircleStop,
+				Size:       theme.HeightSM,
+				IconSize:   15,
+				Tone:       action.IconToneDangerHover,
+				ShrinkZero: true,
+				Label:      func() string { return readMsg().StopBtn },
+				Tooltip:    func() string { return readMsg().StopTaskTip },
 				OnClick: func() {
 					if tid := snapMemo.Peek().id; tid != "" {
 						_, _ = p.Registry().StopTask("", tid)
@@ -414,8 +423,12 @@ func (p *Plugin) buildWayBackRow(readMsg func() msgBundle, key, parentID string,
 				ic = icons.Check
 			}
 			theme.AttachTooltip(action.Button(action.ButtonSpec{
-				Key: key + "-btn", Icon: ic, Tone: action.ToneSecondary, Size: action.SizeSM, Disabled: drafted,
-				LabelFunc: func() string {
+				Key:      key + "-btn",
+				Icon:     ic,
+				Tone:     action.ToneSecondary,
+				Size:     action.SizeSM,
+				Disabled: func() bool { return drafted },
+				Label: func() string {
 					msg := readMsg()
 					return chooseStr(drafted, msg.DraftedBtn, chooseStr(t.Resumable, msg.ContinueBtn, msg.RedispatchBtn))
 				},

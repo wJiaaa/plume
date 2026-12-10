@@ -153,7 +153,10 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 				)
 				ui.DynamicOn(queuedCountFn, func(cnt int) {
 					if cnt > 0 {
-						display.Badge(display.BadgeSpec{Text: fmt.Sprintf("+%d 排队", cnt), Tone: display.BadgeNeutral})
+						display.Badge(display.BadgeSpec{
+							Text: func() string { return fmt.Sprintf("+%d 排队", cnt) },
+							Tone: display.BadgeNeutral,
+						})
 					}
 				})
 			})
@@ -175,42 +178,42 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 			})
 			ui.Row().Key("ext-elicit-actions").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 14, 10, 14), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
-					Key:          "ext-elicit-cancel",
-					Label:        lbl.ElicitCancel,
-					Tone:         action.ToneGhost,
-					Size:         action.SizeMD,
-					Pill:         true,
-					FontWeight:   theme.WeightMedium,
-					DisabledFunc: submittingFn,
+					Key:        "ext-elicit-cancel",
+					Label:      func() string { return lbl.ElicitCancel },
+					Tone:       action.ToneGhost,
+					Size:       action.SizeMD,
+					Pill:       true,
+					FontWeight: theme.WeightMedium,
+					Disabled:   submittingFn,
 					OnClick: func() {
 						resolve(st.CancelAnswer())
 					},
 				})
 				ui.Spacer()
 				action.Button(action.ButtonSpec{
-					Key:          "ext-elicit-decline",
-					Label:        lbl.ElicitDecline,
-					Icon:         ic.Close,
-					IconSize:     12.5,
-					Tone:         action.ToneOutline,
-					Size:         action.SizeMD,
-					Pill:         true,
-					FontWeight:   theme.WeightMedium,
-					DisabledFunc: submittingFn,
+					Key:        "ext-elicit-decline",
+					Label:      func() string { return lbl.ElicitDecline },
+					Icon:       ic.Close,
+					IconSize:   12.5,
+					Tone:       action.ToneOutline,
+					Size:       action.SizeMD,
+					Pill:       true,
+					FontWeight: theme.WeightMedium,
+					Disabled:   submittingFn,
 					OnClick: func() {
 						resolve(st.DeclineAnswer())
 					},
 				})
 				action.Button(action.ButtonSpec{
-					Key:          "ext-elicit-accept",
-					Label:        lbl.ElicitSubmit,
-					Icon:         ic.Check,
-					IconSize:     12.5,
-					Tone:         action.TonePrimary,
-					Size:         action.SizeMD,
-					Pill:         true,
-					FontWeight:   theme.WeightMedium,
-					DisabledFunc: submittingFn,
+					Key:        "ext-elicit-accept",
+					Label:      func() string { return lbl.ElicitSubmit },
+					Icon:       ic.Check,
+					IconSize:   12.5,
+					Tone:       action.TonePrimary,
+					Size:       action.SizeMD,
+					Pill:       true,
+					FontWeight: theme.WeightMedium,
+					Disabled:   submittingFn,
 					OnClick: func() {
 						ans, ok := st.TryAccept()
 						if !ok {
@@ -276,7 +279,7 @@ func buildElicitationField(lc extmarket.LiveColors, st *stateext.ElicitationStat
 						Key:    fmt.Sprintf("ext-elicit-opt-%s-%s", f.Name, o.Value),
 						Label:  o.Label,
 						Accent: true,
-						SelectedFunc: extmarket.OnRev(sig.rev, func() bool {
+						Selected: extmarket.OnRev(sig.rev, func() bool {
 							cur, _ := st.Values[f.Name].(string)
 							return cur == o.Value
 						}),
@@ -380,7 +383,10 @@ func buildOtherSessionElicitNotice(lc extmarket.LiveColors, sig *elicitSignals, 
 		}).Style(s.FontSize(theme.FontSmall), s.TextColor(lc.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		if host.OnSwitchSession != nil && strings.TrimSpace(targetSessionID) != "" {
 			action.Button(action.ButtonSpec{
-				Key: "ext-elicit-goto-session", Label: "前往处理", Tone: action.ToneOutline, Size: action.SizeSM,
+				Key:     "ext-elicit-goto-session",
+				Label:   func() string { return "前往处理" },
+				Tone:    action.ToneOutline,
+				Size:    action.SizeSM,
 				OnClick: func() { host.OnSwitchSession(targetSessionID) },
 			})
 		}

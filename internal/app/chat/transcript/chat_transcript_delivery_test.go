@@ -174,9 +174,15 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 		t.Fatalf("运行中一次性后台命令应延后最末轮交付卡，got=%d", got)
 	}
 	_ = mgr.Kill(oneShot.ID, true)
-	deadline := time.Now().Add(2 * time.Second)
-	for cards.HasBlockingBackgroundWork(a, "s1") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for cards.HasBlockingBackgroundWork(a, "s1") {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("等待一次性后台命令清理阻塞状态超时")
+		}
 	}
 
 	if _, err := mgr.Launch(bgjobs.LaunchRequest{SessionID: "s1", ToolCallID: "t-mon", Command: "sleep 5", Kind: bgjobs.KindMonitor}); err != nil {

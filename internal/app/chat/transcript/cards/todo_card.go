@@ -372,9 +372,12 @@ func buildTodoCardShell(
 	var lastActiveSnap agentplan.Snapshot
 	hasLastActiveSnap := false
 	card := agentplan.Card(agentplan.Options{
-		Key: "todo-card-" + sid, Floating: floating, Open: openSig,
-		ScrollState: scrollSt, LabelsFunc: func() agentplan.Labels { return buildAgentPlanLabels(readMsgs()) },
-		Hooks: buildAgentPlanHooks(sid, readModel, readRed),
+		Key:         "todo-card-" + sid,
+		Floating:    floating,
+		Open:        openSig,
+		ScrollState: scrollSt,
+		Labels:      func() agentplan.Labels { return buildAgentPlanLabels(readMsgs()) },
+		Hooks:       buildAgentPlanHooks(sid, readModel, readRed),
 		Snapshot: func() agentplan.Snapshot {
 			watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
 			_ = planSig.Get()
@@ -433,8 +436,36 @@ func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, s
 		}
 		return resolveTodoStepState(view), CountIncompleteTodos(view)
 	}
+	openDetail := func(stepID string) {
+		ensurePlanLoaded()
+		if stepID != "" {
+			plans.SelectStep(planKey, stepID)
+		}
+		if h.OpenPlanPanel == nil {
+			return
+		}
+		reqID := resolvePendingReqID()
+		title, md := "", ""
+		if st := plans.Get(planKey); st != nil && st.Plan != nil {
+			title = strings.TrimSpace(st.Plan.Title)
+			md = st.Plan.RenderMarkdown()
+		}
+		h.OpenPlanPanel(planKey, reqID, title, "", md)
+	}
 	return agentplan.Callbacks{
 		OnToggleOpen: func(open bool) { a.AgentRuntime.Workflow.TodoOpen[sid] = open },
+		OnSelectStep: func(stepID string) {
+			ensurePlanLoaded()
+			if stepID != "" {
+				plans.SelectStep(planKey, stepID)
+			}
+			// Draft 草案态点击步骤标题用于原地编辑改名，不自动抢焦弹出右侧面板（可点顶栏「详情」打开）；
+			// 非 Draft 执行态无原地编辑，主动点击任意步骤直接打开右侧 panel/plan 定位该步骤详情。
+			if !isPlanDraftPhase(a, view, planKey) {
+				openDetail(stepID)
+			}
+		},
+		OnOpenDetail: func() { openDetail("") },
 		OnEditStep: func(stepID, newTitle string) {
 			ensurePlanLoaded()
 			plans.RenameStep(planKey, stepID, newTitle)

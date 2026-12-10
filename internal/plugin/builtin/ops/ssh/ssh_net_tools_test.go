@@ -161,6 +161,7 @@ func (s *testSSHServer) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) 
 					var delay time.Duration
 					out, code, delay = s.execFn(cmd)
 					if delay > 0 {
+						// C 类保留：模拟远端 SSH 慢命令的真实执行耗时，以验证命令超时控制。
 						time.Sleep(delay)
 					}
 				}
@@ -379,16 +380,19 @@ func TestBatchIdentityCheckMetricsPauseAndMandatoryRunApproval(t *testing.T) {
 
 	// 等待审批入队并修改命令批准。
 	var pending []ApprovalRequest
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		pending = gate.Pending()
 		if len(pending) == 1 {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if len(pending) != 1 {
-		t.Fatalf("即使 PermissionFull，ssh_run 也必须弹出强制审批，got pending=%d", len(pending))
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("即使 PermissionFull，ssh_run 也必须弹出强制审批，got pending=%d", len(pending))
+		}
 	}
 	gate.Resolve(pending[0].ID, ApprovalDecision{Approved: true, EditedCommand: "ls /tmp"})
 	out := <-doneCh
@@ -397,34 +401,46 @@ func TestBatchIdentityCheckMetricsPauseAndMandatoryRunApproval(t *testing.T) {
 	}
 
 	// 4. 输出超限 -> 状态必须标为 unknown 且禁止自动重试。
-	go func() {
-		for {
-			if list := gate.Pending(); len(list) == 1 {
-				gate.Resolve(list[0].ID, ApprovalDecision{Approved: true})
-				return
+	approveNext := func(onPending func(ApprovalRequest)) (stop func()) {
+		done := make(chan struct{})
+		go func() {
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			dl := time.After(3 * time.Second)
+			for {
+				if list := gate.Pending(); len(list) == 1 {
+					onPending(list[0])
+					return
+				}
+				select {
+				case <-done:
+					return
+				case <-dl:
+					return
+				case <-tick.C:
+				}
 			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
+		}()
+		return func() { close(done) }
+	}
+	stopHuge := approveNext(func(req ApprovalRequest) {
+		gate.Resolve(req.ID, ApprovalDecision{Approved: true})
+	})
 	rawHuge, _ := json.Marshal(map[string]any{"session_id": ls.ID, "command": "cat huge"})
 	outHuge := runTool.Execute(ctx, tc, rawHuge)
+	stopHuge()
 	if outHuge.Status != "unknown" || !strings.Contains(outHuge.Content, "UNKNOWN") {
 		t.Fatalf("输出超限必须标记为 unknown 并提示禁自动重试，got=%+v", outHuge)
 	}
 
 	// 4b. 批准后发前再次核验身份/指纹：审批期间若目标主机指纹被篡改，必须中止不执行。
-	go func() {
-		for {
-			if list := gate.Pending(); len(list) == 1 {
-				_ = st.TrustHostKey(srv.addr, "ssh-ed25519", "SHA256:tampered-fp")
-				gate.Resolve(list[0].ID, ApprovalDecision{Approved: true})
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
+	stopTamper := approveNext(func(req ApprovalRequest) {
+		_ = st.TrustHostKey(srv.addr, "ssh-ed25519", "SHA256:tampered-fp")
+		gate.Resolve(req.ID, ApprovalDecision{Approved: true})
+	})
 	rawTamper, _ := json.Marshal(map[string]any{"session_id": ls.ID, "command": "whoami"})
 	outTamper := runTool.Execute(ctx, tc, rawTamper)
+	stopTamper()
 	if outTamper.Status != "denied" || !outTamper.IsError {
 		t.Fatalf("批准后指纹变更必须发前中止并拒绝执行，got=%+v", outTamper)
 	}

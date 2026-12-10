@@ -88,7 +88,9 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		} else if pc.draft.ComposerField.LastSyncedMD != prevSynced {
 			syncInsertedChipSetFor(pc.draft)
 		}
-		a.applyPendingDraftAndQuotes(initLoc, pc, cw, isPopout, edited, chips)
+		a.applyPendingDraftAndQuotes(initLoc, pc, cw, isPopout, edited, chips, func() {
+			c.Post(func() { a.syncDraftCrossWindow(pc) })
+		})
 		return struct{}{}
 	})
 	inputSig, chipsRevSig := ui.NewSignal(pc.draft.Input), ui.NewSignal(pc.draft.AttachmentChips.Version^(pc.draft.QuoteChips.Version<<10))
@@ -278,7 +280,6 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 					a.buildComposerRichInput(composerRichInputParams{
 						c:               c,
 						pal:             pal,
-						initM:           initM,
 						pc:              pc,
 						centered:        centered,
 						isChild:         isChild,
@@ -309,7 +310,6 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 type composerRichInputParams struct {
 	c               *ui.Context
 	pal             ui.Reader[theme.Palette]
-	initM           locales.Messages
 	pc              paneComposer
 	centered        bool
 	isChild         bool
@@ -357,7 +357,6 @@ func composerCardSurfaceAttr(cur theme.Palette, focused, hovered bool) s.Attr {
 func (a *view) buildComposerRichInput(p composerRichInputParams) {
 	c := p.c
 	pal := p.pal
-	initM := p.initM
 	pc := p.pc
 	centered := p.centered
 	isChild := p.isChild
@@ -378,9 +377,9 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 	sid, winSize := pc.sid(), c.Size()
 	hasHumanCard := sid != "" && slices.ContainsFunc(a.Overlays.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
-		Key: pc.scoped("composer-input"), LabelFunc: locales.ChatComposerLabel,
-		Placeholder: composerPlaceholderFor(initM, ui.Untrack(runningFn), pc.cp),
-		PlaceholderFunc: func() string {
+		Key:   pc.scoped("composer-input"),
+		Label: locales.ChatComposerLabel,
+		Placeholder: func() string {
 			return composerLivePlaceholderFor(locales.In(c.Locale()), runningFn(), pc.cp, resolveCardW())
 		},
 		GhostSuggestion: func() string {
@@ -390,10 +389,20 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 			}
 			return a.activeFollowupSuggestionFor(currentView(), &pc, runningFn())
 		},
-		GhostHintFunc: locales.FollowupTabHint, FontSize: fontSize, LineHeight: lineH,
-		CodeFont: a.ResolvedCodeFont(), CodeFontSize: a.Prefs.CodeFontSizeValue(), MinLines: 1, MaxLines: 8,
-		MaxHeightFunc: func() float32 { return winSize.Get().Height / 3 },
-		PadTop:        14, PadRight: 18, PadBottom: 8, PadLeft: 18, AutoFocus: (centered && !hasHumanCard) || pendingFocus, Ref: pc.inputEl,
+		GhostHint:    locales.FollowupTabHint,
+		FontSize:     fontSize,
+		LineHeight:   lineH,
+		CodeFont:     a.ResolvedCodeFont(),
+		CodeFontSize: a.Prefs.CodeFontSizeValue(),
+		MinLines:     1,
+		MaxLines:     8,
+		MaxHeight:    func() float32 { return winSize.Get().Height / 3 },
+		PadTop:       14,
+		PadRight:     18,
+		PadBottom:    8,
+		PadLeft:      18,
+		AutoFocus:    (centered && !hasHumanCard) || pendingFocus,
+		Ref:          pc.inputEl,
 		TokensVersion: func() int {
 			a.watchDomains(kit.DomainComposer)
 			return (pc.ac.ExtCacheGen << 20) ^ (len(pc.ac.Commands) << 10) ^ len(pc.ac.Skills)
@@ -486,7 +495,7 @@ func (a *view) watchComposerSync(
 		a.syncAttachmentLocaleOnChangeFor(loc, pc, cw)
 		availW, fs, lh := a.composerChipMetrics(cw)
 		chips := a.buildComposerInlineChipsFor(pc.draft, locales.In(loc), p)
-		a.applyPendingDraftAndQuotes(loc, pc, cw, isPopout, false, chips)
+		a.applyPendingDraftAndQuotes(loc, pc, cw, isPopout, false, chips, nil)
 		if pc.draft.Input != pc.draft.ComposerField.LastSyncedMD {
 			pc.draft.ComposerField.SetMarkdownWithChips(pc.draft.Input, &pc.draft.Input, chips, availW, fs, lh)
 			syncInsertedChipSetFor(pc.draft)

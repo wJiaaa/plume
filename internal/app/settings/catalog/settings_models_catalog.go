@@ -57,7 +57,7 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 				Key:    "provider-fetch-error",
 				Tone:   feedback.BannerDanger,
 				Icon:   icons.CircleAlert,
-				Detail: st.FetchError,
+				Detail: func() string { return st.FetchError },
 			})
 		}
 
@@ -91,7 +91,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 	}
 	action.Button(action.ButtonSpec{
 		Key:   "models-sel-all",
-		Label: selAllLbl,
+		Label: func() string { return selAllLbl },
 		Tone:  action.ToneGhost,
 		Size:  action.SizeSM,
 		OnClick: func() {
@@ -110,11 +110,11 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 	})
 	action.Button(action.ButtonSpec{
 		Key:      "models-del-picked",
-		Label:    m.ProviderModelsDeleteSelected(len(pickedIDs)),
+		Label:    func() string { return m.ProviderModelsDeleteSelected(len(pickedIDs)) },
 		Icon:     icons.Trash2,
 		Tone:     action.ToneDangerOutline,
 		Size:     action.SizeSM,
-		Disabled: len(pickedIDs) == 0,
+		Disabled: func() bool { return len(pickedIDs) == 0 },
 		OnClick: func() {
 			st.DeleteModelsConf = &state.ModelDeleteConfirmState{
 				ProviderID: prov.ID,
@@ -125,7 +125,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 	})
 	action.Button(action.ButtonSpec{
 		Key:   "models-sel-done",
-		Label: m.SettingsArchivedBatchDone(),
+		Label: func() string { return m.SettingsArchivedBatchDone() },
 		Tone:  action.ToneGhost,
 		Size:  action.SizeSM,
 		OnClick: func() {
@@ -145,7 +145,7 @@ func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testi
 	}
 	action.Button(action.ButtonSpec{
 		Key:   "provider-add-model-" + prov.ID,
-		Label: m.ProviderModelsAdd(),
+		Label: func() string { return m.ProviderModelsAdd() },
 		Icon:  icons.Plus,
 		Tone:  action.ToneGhost,
 		Size:  action.SizeSM,
@@ -157,7 +157,7 @@ func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testi
 	if len(prov.Models) > 1 {
 		action.Button(action.ButtonSpec{
 			Key:   "provider-select-models-" + prov.ID,
-			Label: m.ProviderModelsSelect(),
+			Label: func() string { return m.ProviderModelsSelect() },
 			Icon:  icons.CheckSquare,
 			Tone:  action.ToneGhost,
 			Size:  action.SizeSM,

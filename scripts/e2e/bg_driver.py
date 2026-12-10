@@ -251,6 +251,7 @@ class BackgroundPlumeSession:
         repo_root: str | Path,
         *,
         binary: Optional[str | Path] = None,
+        home_dir: Optional[str | Path] = None,
         seed_from: Optional[str | Path] = None,
         hidden: bool = True,
         keep_tmp: bool = False,
@@ -258,6 +259,7 @@ class BackgroundPlumeSession:
     ) -> None:
         self.repo_root = Path(repo_root).resolve()
         self.binary = Path(binary).resolve() if binary else None
+        self._external_home = Path(home_dir).resolve() if home_dir else None
         self.seed_from = Path(seed_from).expanduser().resolve() if seed_from else None
         self.hidden = hidden
         self.keep_tmp = keep_tmp
@@ -318,17 +320,27 @@ class BackgroundPlumeSession:
     def __enter__(self) -> "BackgroundPlumeSession":
         # 显式使用 /tmp 短前缀，确保 Unix domain socket 路径始终远短于 macOS SUN_LEN (104 字节) 上限。
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="pe2e-", dir="/tmp"))
-        self.home_dir = self.tmp_dir / "home"
         self.sock_path = self.tmp_dir / "a.sock"
         self.log_path = self.tmp_dir / "app.log"
-        if self.seed_from and self.seed_from.is_dir():
-            _seed_isolated_home(self.seed_from, self.home_dir)
-        else:
+        if self._external_home is not None:
+            self.home_dir = self._external_home
             self.home_dir.mkdir(parents=True, exist_ok=True)
-            (self.home_dir / "preferences.json").write_text(
-                json.dumps({"onboardingCompleted": True, "onboardingVersion": 99}),
-                encoding="utf-8",
-            )
+            pref_path = self.home_dir / "preferences.json"
+            if not pref_path.is_file():
+                pref_path.write_text(
+                    json.dumps({"onboardingCompleted": True, "onboardingVersion": 99}),
+                    encoding="utf-8",
+                )
+        else:
+            self.home_dir = self.tmp_dir / "home"
+            if self.seed_from and self.seed_from.is_dir():
+                _seed_isolated_home(self.seed_from, self.home_dir)
+            else:
+                self.home_dir.mkdir(parents=True, exist_ok=True)
+                (self.home_dir / "preferences.json").write_text(
+                    json.dumps({"onboardingCompleted": True, "onboardingVersion": 99}),
+                    encoding="utf-8",
+                )
 
         exe = self._ensure_binary(self.tmp_dir)
         env = os.environ.copy()

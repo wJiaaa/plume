@@ -122,8 +122,7 @@ type Options struct {
 	DisableHover bool          // 禁用自身指针悬停视线追踪（如窄叠堆或纯静态展示）
 	Hovered      bool          // 静态外部宿主悬停态
 	HostHovered  func() bool   // 可选响应式外部宿主悬停读取器（非空时才订阅）
-	Label        string        // 无障碍静态可读标签（元素默认带 ui.RoleImage）
-	LabelFn      func() string // 可选无障碍响应式标签读取器（优先于 Label）
+	Label        func() string // 可选无障碍可读标签读取器（元素默认带 ui.RoleImage；nil 时不设 Label）
 	Seed         uint32        // 个体相位种子，用于多实例错峰呼吸与眨眼（0 时由 Key/Variant/ColorName 自动派生）
 }
 
@@ -169,9 +168,7 @@ func View[S StateValue](state S, opts Options) ui.Element {
 	}
 
 	el := ui.Box().Key(key).Role(ui.RoleImage).Style(s.Width(size), s.Height(size), s.NoShrink(true))
-	if opts.LabelFn != nil {
-		el.Label(opts.LabelFn)
-	} else if opts.Label != "" {
+	if opts.Label != nil {
 		el.Label(opts.Label)
 	}
 

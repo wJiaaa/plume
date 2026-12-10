@@ -273,16 +273,21 @@ func TestWave4B_MCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 
 	// 等待 req1 成为 Active。
 	waitUI := func(cond func() bool) {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		deadline := time.After(2 * time.Second)
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
 			okCh := make(chan bool, 1)
 			s.RT.Dispatch(func() { okCh <- cond() })
 			if <-okCh {
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-tick.C:
+			case <-deadline:
+				t.Fatalf("等待 Elicitation 状态条件超时")
+			}
 		}
-		t.Fatalf("等待 Elicitation 状态条件超时")
 	}
 	waitUI(func() bool {
 		return s.AgentRuntime.Elicitation.Active != nil && s.AgentRuntime.Elicitation.Active.ServerID == "srv-1"

@@ -242,7 +242,7 @@ func BuildWebSearchOverlays(st *WebSearchState, host WebSearchHost) {
 			Title:        lbl.ClearConfirmTitle(name),
 			Detail:       lbl.ClearConfirmDetail,
 			CancelKey:    "websearch-clear-cancel",
-			CancelLabel:  lbl.Cancel,
+			CancelLabel:  func() string { return lbl.Cancel },
 			ConfirmKey:   "websearch-clear-ok",
 			ConfirmLabel: lbl.ClearKeyAction,
 			ConfirmTone:  overlay.DialogToneDanger,

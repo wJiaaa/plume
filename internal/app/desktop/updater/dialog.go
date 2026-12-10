@@ -53,22 +53,19 @@ func (a *view) targetVersion(curVer string) string {
 }
 
 func (a *view) buildUpdateDialog() {
-	if a.App == nil {
-		return
-	}
-	c := ui.Current()
-	if c == nil {
+	if a.App == nil || ui.Current() == nil {
 		return
 	}
 	ui.Show(func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Host.Upd.DialogOpen
 	}, func() {
-		a.buildUpdateDialogContent(c)
+		a.buildUpdateDialogContent()
 	})
 }
 
-func (a *view) buildUpdateDialogContent(c *ui.Context) {
+func (a *view) buildUpdateDialogContent() {
+	c := ui.Current()
 	r := theme.Reader()
 	isZHFn := func() bool {
 		return NormalizeReleaseLocale(c.Locale()) == LocaleZhHans
@@ -86,7 +83,6 @@ func (a *view) buildUpdateDialogContent(c *ui.Context) {
 		return s.Px(maxH)
 	}
 
-	initLabel := dlgPickText(NormalizeReleaseLocale(ui.Untrack(c.Locale)) == LocaleZhHans, "软件更新", "Software Update")
 	statusMemo := ui.NewMemo(func() state.UpdateStatus {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Host.Upd.Status
@@ -106,7 +102,7 @@ func (a *view) buildUpdateDialogContent(c *ui.Context) {
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "upd-dialog-backdrop",
 		DialogKey:   "upd-dialog-card",
-		Label:       initLabel,
+		Label:       func() string { return dlgPickText(isZHFn(), "软件更新", "Software Update") },
 		Width:       480,
 		MinWidth:    300,
 		OnClose:     closeModal,
@@ -353,11 +349,11 @@ func buildUpdateDlgBtn(key string, labelFn func() string, primary bool, disabled
 		tone = action.ToneAccent
 	}
 	action.Button(action.ButtonSpec{
-		Key:          key,
-		LabelFunc:    labelFn,
-		Tone:         tone,
-		Size:         action.SizeLG,
-		DisabledFunc: disabledFn,
-		OnClick:      onClick,
+		Key:      key,
+		Label:    labelFn,
+		Tone:     tone,
+		Size:     action.SizeLG,
+		Disabled: disabledFn,
+		OnClick:  onClick,
 	})
 }

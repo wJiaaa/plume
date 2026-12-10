@@ -496,8 +496,8 @@ func (a *view) buildQueueRowActions(
 			kit.IconButton(kit.IconButtonSpec{
 				Key:      pc.scoped("qmore-" + itemID),
 				Icon:     icons.MoreHorizontal,
-				Label:    "更多操作",
-				Tooltip:  "更多操作",
+				Label:    func() string { return "更多操作" },
+				Tooltip:  func() string { return "更多操作" },
 				Size:     26,
 				IconSize: 14,
 				Radius:   p.RSM,
@@ -516,7 +516,7 @@ func (a *view) buildQueueRowActions(
 			Align:     kit.PopoverAlignEnd,
 			Width:     180,
 			Role:      ui.RoleMenu,
-			Label:     "更多操作",
+			Label:     func() string { return "更多操作" },
 			OnClose:   func() { moreOpen.Set(false) },
 			Body: func(_ ui.Element) {
 				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
@@ -554,15 +554,15 @@ func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip func() strin
 		tone = kit.IconToneDangerHover
 	}
 	kit.IconButton(kit.IconButtonSpec{
-		Key:         key,
-		Icon:        icon,
-		LabelFunc:   label,
-		TooltipFunc: tip,
-		Size:        26,
-		IconSize:    14,
-		Radius:      theme.Peek().RSM,
-		Tone:        tone,
-		OnClick:     onClick,
+		Key:      key,
+		Icon:     icon,
+		Label:    label,
+		Tooltip:  tip,
+		Size:     26,
+		IconSize: 14,
+		Radius:   theme.Peek().RSM,
+		Tone:     tone,
+		OnClick:  onClick,
 	})
 }
 func queueHasDragTarget(view *state.SessionView) bool {

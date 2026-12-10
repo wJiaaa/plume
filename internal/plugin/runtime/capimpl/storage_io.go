@@ -7,12 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/storage/atomicfile"
+	"plume/internal/plugin/host/capgate"
 )
 
 func (r *Router) pluginStorageFile(pluginID, fileName string) (string, error) {
@@ -49,30 +49,16 @@ func (r *Router) pluginSessionFile(pluginID, sessionID string) (string, error) {
 }
 
 func verifyStorageHierarchy(root string, paths ...string) error {
-	if err := rejectSymlinkNode(root); err != nil {
+	if err := capgate.RejectSymlinkNode(root); err != nil {
 		return err
 	}
 	for _, p := range paths {
-		if err := rejectSymlinkNode(p); err != nil {
+		if err := capgate.RejectSymlinkNode(p); err != nil {
 			return err
 		}
 		if !workspace.WithinOrIs(root, p) {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "storage path escapes plugin-data root")
 		}
-	}
-	return nil
-}
-
-func rejectSymlinkNode(p string) error {
-	info, err := os.Lstat(p)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return pluginapi.NewError(pluginapi.CodeHandlerError, "stat path failed: "+err.Error())
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target")
 	}
 	return nil
 }
@@ -117,7 +103,7 @@ func writeJSONObjectAtomic(target string, data map[string]json.RawMessage) error
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return pluginapi.NewError(pluginapi.CodeHandlerError, "create storage dir failed: "+err.Error())
 	}
-	if err := rejectSymlinkNode(target); err != nil {
+	if err := capgate.RejectSymlinkNode(target); err != nil {
 		return err
 	}
 	if err := writeBytesAtomic(target, encoded, 0o600); err != nil {
@@ -153,30 +139,11 @@ func writeBytesAtomic(target string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := renameFileWithRetry(tmpPath, target); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, target); err != nil {
 		return err
 	}
 	cleanup = false
 	return nil
-}
-
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
-		}
-	}
-	return lastErr
 }
 
 func validateStorageKey(key string) error {

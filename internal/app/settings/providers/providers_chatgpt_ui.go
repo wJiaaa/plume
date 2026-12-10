@@ -126,16 +126,16 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				}
 				action.Button(action.ButtonSpec{
 					Key:      "provider-switch-account-" + prov.ID,
-					Label:    switchLabel,
+					Label:    func() string { return switchLabel },
 					Icon:     icons.RefreshCw,
 					Tone:     action.ToneOutline,
 					Size:     action.SizeLG,
-					Disabled: a.chatGPTBusy(),
+					Disabled: func() bool { return a.chatGPTBusy() },
 					OnClick:  a.startChatGPTOAuth,
 				})
 				action.Button(action.ButtonSpec{
 					Key:     "provider-usage-link-" + prov.ID,
-					Label:   m.ProviderUsageLink(),
+					Label:   func() string { return m.ProviderUsageLink() },
 					Icon:    icons.ExternalLink,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeLG,

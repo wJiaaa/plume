@@ -50,7 +50,7 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 				Key:    "default-models-error",
 				Tone:   feedback.BannerDanger,
 				Icon:   icons.CircleAlert,
-				Detail: errMsg,
+				Detail: func() string { return errMsg },
 			})
 		})
 
@@ -115,14 +115,14 @@ func buildDefaultChatRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 				}, host.OnOpenModelsSettings)
 			}, func() {
 				modelpicker.BuildTrigger(&st.Chat, modelpicker.TriggerSpec{
-					Key:                    "defmodel-chat-select",
-					LabelFunc:              func() string { return readMsg().SettingsDefaultChatModelTitle() },
-					SelectedFunc:           st.chatModelSig.Get,
-					OptionsFunc:            chatOpts,
-					FollowDefaultLabelFunc: func() string { return readMsg().SettingsDefaultChatModelNone() },
-					Width:                  pickerTriggerWidth,
-					DisabledFunc:           func() bool { return len(chatOpts()) == 0 },
-					OnClick:                func() { st.ToggleSlot(SlotChat) },
+					Key:                "defmodel-chat-select",
+					Label:              func() string { return readMsg().SettingsDefaultChatModelTitle() },
+					SelectedID:         st.chatModelSig.Get,
+					Options:            chatOpts,
+					FollowDefaultLabel: func() string { return readMsg().SettingsDefaultChatModelNone() },
+					Width:              pickerTriggerWidth,
+					Disabled:           func() bool { return len(chatOpts()) == 0 },
+					OnClick:            func() { st.ToggleSlot(SlotChat) },
 				})
 			})
 		},
@@ -143,13 +143,13 @@ func buildDefaultImageRow(r ui.Reader[theme.Palette], readMsg func() locales.Mes
 				}, host.OnOpenModelsSettings)
 			}, func() {
 				modelpicker.BuildTrigger(&st.Image, modelpicker.TriggerSpec{
-					Key:                    "defmodel-image-select",
-					LabelFunc:              func() string { return readMsg().SettingsImageModelTitle() },
-					SelectedFunc:           st.imageModelSig.Get,
-					OptionsFunc:            imageOpts,
-					FollowDefaultLabelFunc: func() string { return readMsg().SettingsImageModelAuto() },
-					Width:                  pickerTriggerWidth,
-					OnClick:                func() { st.ToggleSlot(SlotImage) },
+					Key:                "defmodel-image-select",
+					Label:              func() string { return readMsg().SettingsImageModelTitle() },
+					SelectedID:         st.imageModelSig.Get,
+					Options:            imageOpts,
+					FollowDefaultLabel: func() string { return readMsg().SettingsImageModelAuto() },
+					Width:              pickerTriggerWidth,
+					OnClick:            func() { st.ToggleSlot(SlotImage) },
 				})
 			})
 		},
@@ -170,13 +170,13 @@ func buildTitleModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Messa
 		},
 		func() {
 			modelpicker.BuildTrigger(&st.Title, modelpicker.TriggerSpec{
-				Key:                    "defmodel-title-select",
-				LabelFunc:              func() string { return readMsg().SettingsTitleModel() },
-				SelectedFunc:           st.titleModelSig.Get,
-				OptionsFunc:            chatOpts,
-				FollowDefaultLabelFunc: func() string { return readMsg().SettingsTitleModelFollow() },
-				Width:                  pickerTriggerWidth,
-				DisabledFunc: func() bool {
+				Key:                "defmodel-title-select",
+				Label:              func() string { return readMsg().SettingsTitleModel() },
+				SelectedID:         st.titleModelSig.Get,
+				Options:            chatOpts,
+				FollowDefaultLabel: func() string { return readMsg().SettingsTitleModelFollow() },
+				Width:              pickerTriggerWidth,
+				Disabled: func() bool {
 					return len(chatOpts()) == 0 && st.titleModelSig.Get() == ""
 				},
 				OnClick: func() { st.ToggleSlot(SlotTitle) },
@@ -202,13 +202,13 @@ func buildMemoryModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 		},
 		func() {
 			modelpicker.BuildTrigger(&st.Memory, modelpicker.TriggerSpec{
-				Key:                    "defmodel-memory-select",
-				LabelFunc:              func() string { return readMsg().SettingsMemoryModelTitle() },
-				SelectedFunc:           st.memoryModelSig.Get,
-				OptionsFunc:            chatOpts,
-				FollowDefaultLabelFunc: func() string { return readMsg().SettingsMemoryModelFollow() },
-				Width:                  pickerTriggerWidth,
-				DisabledFunc: func() bool {
+				Key:                "defmodel-memory-select",
+				Label:              func() string { return readMsg().SettingsMemoryModelTitle() },
+				SelectedID:         st.memoryModelSig.Get,
+				Options:            chatOpts,
+				FollowDefaultLabel: func() string { return readMsg().SettingsMemoryModelFollow() },
+				Width:              pickerTriggerWidth,
+				Disabled: func() bool {
 					return !st.memoryAvailableOf(host) || (len(chatOpts()) == 0 && st.memoryModelSig.Get() == "")
 				},
 				OnClick: func() { st.ToggleSlot(SlotMemory) },
@@ -231,13 +231,13 @@ func buildSideChatModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Me
 		},
 		func() {
 			modelpicker.BuildTrigger(&st.SideChat, modelpicker.TriggerSpec{
-				Key:                    "defmodel-sidechat-select",
-				LabelFunc:              func() string { return readMsg().SettingsSideChatModelTitle() },
-				SelectedFunc:           st.sideChatModelSig.Get,
-				OptionsFunc:            chatOpts,
-				FollowDefaultLabelFunc: func() string { return readMsg().SettingsSideChatModelFollow() },
-				Width:                  pickerTriggerWidth,
-				DisabledFunc: func() bool {
+				Key:                "defmodel-sidechat-select",
+				Label:              func() string { return readMsg().SettingsSideChatModelTitle() },
+				SelectedID:         st.sideChatModelSig.Get,
+				Options:            chatOpts,
+				FollowDefaultLabel: func() string { return readMsg().SettingsSideChatModelFollow() },
+				Width:              pickerTriggerWidth,
+				Disabled: func() bool {
 					return len(chatOpts()) == 0 && st.sideChatModelSig.Get() == ""
 				},
 				OnClick: func() { st.ToggleSlot(SlotSideChat) },
@@ -250,18 +250,18 @@ func buildEmptyModelsAction(readMsg func() locales.Messages, btnKey string, badg
 	ui.Row().Style(s.Gap(theme.Space8), s.Wrap(true), s.Align(s.Center)).Children(func() {
 		ui.DynamicOn(badgeTextFn, func(badgeText string) {
 			display.Badge(display.BadgeSpec{
-				Text:     badgeText,
+				Text:     func() string { return badgeText },
 				Tone:     display.BadgeNeutral,
 				FontSize: theme.FontMicro,
 			})
 		})
 		if onOpen != nil {
 			action.Button(action.ButtonSpec{
-				Key:       btnKey,
-				LabelFunc: func() string { return readMsg().SettingsDefaultModelsOpenProviders() },
-				Tone:      action.ToneOutline,
-				Size:      action.SizeSM,
-				OnClick:   onOpen,
+				Key:     btnKey,
+				Label:   func() string { return readMsg().SettingsDefaultModelsOpenProviders() },
+				Tone:    action.ToneOutline,
+				Size:    action.SizeSM,
+				OnClick: onOpen,
 			})
 		}
 	})

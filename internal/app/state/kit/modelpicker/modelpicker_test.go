@@ -55,19 +55,19 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
 			BuildTrigger(st, TriggerSpec{
 				Key:                "test-model-trigger",
-				Label:              "记忆整理模型",
-				SelectedFunc:       selectedSig.Get,
-				Options:            opts,
-				FollowDefaultLabel: "跟随默认模型",
+				Label:              func() string { return "记忆整理模型" },
+				SelectedID:         selectedSig.Get,
+				Options:            func() []Option { return opts },
+				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
 		})
 		BuildPopover(st, Spec{
 			Key:                "test-model-popover",
-			Label:              "记忆整理模型",
-			SelectedFunc:       selectedSig.Get,
-			Options:            opts,
-			FollowDefaultLabel: "跟随默认模型",
+			Label:              func() string { return "记忆整理模型" },
+			SelectedID:         selectedSig.Get,
+			Options:            func() []Option { return opts },
+			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {
 				selectedSig.Set(modelID)
@@ -177,19 +177,19 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
 			BuildTrigger(st, TriggerSpec{
 				Key:                "kb-model-trigger",
-				Label:              "默认模型",
-				SelectedFunc:       selectedSig.Get,
-				Options:            opts,
-				FollowDefaultLabel: "跟随默认模型",
+				Label:              func() string { return "默认模型" },
+				SelectedID:         selectedSig.Get,
+				Options:            func() []Option { return opts },
+				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
 		})
 		BuildPopover(st, Spec{
 			Key:                "kb-model-popover",
-			Label:              "默认模型",
-			SelectedFunc:       selectedSig.Get,
-			Options:            opts,
-			FollowDefaultLabel: "跟随默认模型",
+			Label:              func() string { return "默认模型" },
+			SelectedID:         selectedSig.Get,
+			Options:            func() []Option { return opts },
+			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {
 				selectedSig.Set(modelID)
@@ -274,19 +274,19 @@ func TestModelPickerCompactAndDynamicOptionsWithOrphan(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 32), s.Justify(s.End)).Children(func() {
 			BuildTrigger(st, TriggerSpec{
 				Key:                "dyn-model-trigger",
-				Label:              "动态模型",
-				SelectedFunc:       selectedSig.Get,
-				OptionsFunc:        optsSig.Get,
-				FollowDefaultLabel: "跟随默认模型",
+				Label:              func() string { return "动态模型" },
+				SelectedID:         selectedSig.Get,
+				Options:            optsSig.Get,
+				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
 		})
 		BuildPopover(st, Spec{
 			Key:                "dyn-model-popover",
-			Label:              "动态模型",
-			SelectedFunc:       selectedSig.Get,
-			OptionsFunc:        optsSig.Get,
-			FollowDefaultLabel: "跟随默认模型",
+			Label:              func() string { return "动态模型" },
+			SelectedID:         selectedSig.Get,
+			Options:            optsSig.Get,
+			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {
 				selectedSig.Set(modelID)

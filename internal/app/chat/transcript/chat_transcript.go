@@ -180,7 +180,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					}
 					topGap, rowTopGap, enterToolGroup := it.TopGap, it.TopGap, false
 					if it.Kind == state.ItemReply && it.ReplyDoc != nil && it.ReplyChunkIdx > 0 {
-						topGap = it.ReplyDoc.ChunkTopGap(it.ReplyChunkIdx, mdOpts.Theme)
+						var mdTheme *markdown.Theme
+						if mdOpts.Theme != nil {
+							mdTheme = ui.Untrack(mdOpts.Theme)
+						}
+						topGap = it.ReplyDoc.ChunkTopGap(it.ReplyChunkIdx, mdTheme)
 						rowTopGap = topGap
 					} else if it.Kind == state.ItemToolGroup && !mountedAtInit && !ui.Untrack(readRed) && view.Cancel != nil && ui.Untrack(snapMemo.Get).groups[it.GroupKey].tailLive {
 						enterToolGroup, rowTopGap = true, 0

@@ -464,7 +464,11 @@ func (p *Plugin) buildStructuredRecordRow(r ui.Reader[theme.Palette], readMsg fu
 			if len(rec.Chips) > 0 {
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space4)).Children(func() {
 					for _, ch := range rec.Chips {
-						display.Badge(display.BadgeSpec{Text: ch, Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
+						display.Badge(display.BadgeSpec{
+							Text:     func() string { return ch },
+							Tone:     display.BadgeNeutral,
+							FontSize: theme.FontMicro,
+						})
 					}
 				})
 			}

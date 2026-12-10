@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout/viewport"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -91,8 +92,17 @@ func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY
 	if len(items) == 0 {
 		return visibleMenuWindow{}
 	}
-	clampedY := min(max(float32(0), snap.layout.totalH-viewH), max(float32(0), scrollY))
-	startIdx, endIdx := visibleModelMenuRange(items, clampedY, viewH, modelMenuOverscan)
+	clampedY := viewport.ClampScrollY(scrollY, snap.layout.totalH, viewH)
+	bounds := func(i int) (float32, float32) {
+		return items[i].top, items[i].top + items[i].height
+	}
+	startIdx, endIdx := viewport.VisibleRange(
+		len(items),
+		bounds,
+		clampedY,
+		max(viewH, modelMenuRowHeight),
+		modelMenuOverscan,
+	)
 	if startIdx >= endIdx {
 		return visibleMenuWindow{topSpacer: snap.layout.totalH}
 	}

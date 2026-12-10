@@ -111,3 +111,51 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 		t.Fatalf("非激活会话撤回失败时不得覆盖已修改的引用：got=%+v", a4.Drafts[s2.ID])
 	}
 }
+
+func TestRollbackRevertedDraftQuoteComparisonContracts(t *testing.T) {
+	q1 := state.DraftQuote{Id: "q-1", Text: "quote 1", From: "assistant"}
+	q2 := state.DraftQuote{Id: "q-2", Text: "quote 2", From: "user"}
+	prev := state.SessionDraft{Text: "prev-text", Quotes: []state.DraftQuote{q1}}
+
+	// 1. nil 与空切片等价：允许安全回滚到 prev。
+	aNil := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	aNil.Composer.Input = "restored"
+	aNil.Composer.Quotes = []state.DraftQuote{}
+	rollbackRevertedDraft(aNil, "s1", state.SessionDraft{Text: "restored", Quotes: nil}, prev)
+	if aNil.Composer.Input != prev.Text || !state.DraftQuotesEqual(aNil.Composer.Quotes, prev.Quotes) {
+		t.Fatalf("nil 与空 Quotes 等价时应回滚到 prev：input=%q quotes=%+v", aNil.Composer.Input, aNil.Composer.Quotes)
+	}
+
+	// 2. 多元素顺序互换：不得回滚覆盖。
+	restoredMulti := state.SessionDraft{Text: "restored", Quotes: []state.DraftQuote{q1, q2}}
+	aOrder := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	aOrder.Composer.Input = restoredMulti.Text
+	aOrder.Composer.Quotes = []state.DraftQuote{q2, q1}
+	rollbackRevertedDraft(aOrder, "s1", restoredMulti, prev)
+	if aOrder.Composer.Input != restoredMulti.Text || aOrder.Composer.Quotes[0].Id != q2.Id {
+		t.Fatalf("多元素引用顺序变化后不得被回滚覆盖：input=%q quotes=%+v", aOrder.Composer.Input, aOrder.Composer.Quotes)
+	}
+
+	// 3. 非激活会话：仅 From 字段改变 -> 不得回滚覆盖；仅瞬态 PendingInsert 改变 -> 安全回滚。
+	aFrom := &state.App{
+		CurrentID: "other",
+		Drafts: map[string]state.SessionDraft{
+			"s2": {Text: restoredMulti.Text, Quotes: []state.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}, q2}},
+		},
+	}
+	rollbackRevertedDraft(aFrom, "s2", restoredMulti, prev)
+	if aFrom.Drafts["s2"].Text != restoredMulti.Text || aFrom.Drafts["s2"].Quotes[0].From != "user" {
+		t.Fatalf("非激活会话仅 From 变更时不得被回滚覆盖：got=%+v", aFrom.Drafts["s2"])
+	}
+
+	aTransient := &state.App{
+		CurrentID: "other",
+		Drafts: map[string]state.SessionDraft{
+			"s2": {Text: restoredMulti.Text, Quotes: []state.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: true}, q2}},
+		},
+	}
+	rollbackRevertedDraft(aTransient, "s2", restoredMulti, prev)
+	if aTransient.Drafts["s2"].Text != prev.Text || !state.DraftQuotesEqual(aTransient.Drafts["s2"].Quotes, prev.Quotes) {
+		t.Fatalf("非激活会话仅瞬态字段不同时应判定未改动并回滚：got=%+v", aTransient.Drafts["s2"])
+	}
+}

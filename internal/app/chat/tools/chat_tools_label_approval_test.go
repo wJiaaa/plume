@@ -162,12 +162,18 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("launch bg job: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		if cur, ok := mgr.JobByToolCall("s1", "tc-bg"); ok && cur.Status != bgjobs.StatusRunning {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("等待后台命令退出超时")
+		}
 	}
 	notice, _ := v.bgJobTerminalStatusNotice("s1", &state.ToolCallEntry{
 		Id:      "tc-bg",

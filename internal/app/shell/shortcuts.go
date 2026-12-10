@@ -32,23 +32,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) resolvePageToolbarFn(palRes ui.Reader[theme.Palette], railPage stateplugins.RailPageContributor) func() {
+func (a *app) resolvePageToolbarFn(_ ui.Reader[theme.Palette], _ stateplugins.RailPageContributor) func() {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
 		return func() { turnhost.BuildExtensionsTopBar(&a.App) }
-	}
-	if railPage == nil {
-		return nil
-	}
-	pageID := a.Overlays.ActivePluginRailPage
-	switch tc := any(railPage).(type) {
-	case interface {
-		BuildPageToolbar(locales.Messages, string)
-	}:
-		return func() { tc.BuildPageToolbar(locales.In(ui.Untrack(ui.Current().Locale)), pageID) }
-	case interface {
-		BuildRailPageToolbar(locales.Messages, string)
-	}:
-		return func() { tc.BuildRailPageToolbar(locales.In(ui.Untrack(ui.Current().Locale)), pageID) }
 	}
 	return nil
 }

@@ -67,7 +67,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 	table.SectionBlockWithAction(m.SettingsCodeAppearanceGroup(), func() {
 		action.Button(action.ButtonSpec{
 			Key:      "reset-code-appearance",
-			Label:    m.SettingsCodeResetButton(),
+			Label:    func() string { return m.SettingsCodeResetButton() },
 			Icon:     icons.RotateCcw,
 			Tone:     action.ToneGhost,
 			Size:     action.SizeSM,
@@ -83,7 +83,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 			sel := form.Select(form.SelectSpec{
 				Key:   "set-code-light-theme",
 				Label: m.SettingsCodeLightThemeTitle(),
-				ValueFunc: func() string {
+				Value: func() string {
 					_ = a.appearanceRevision()
 					return codetheme.Label(m, codetheme.FindLight(a.Prefs.CodeLightThemeID()))
 				},
@@ -106,7 +106,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages) {
 			sel := form.Select(form.SelectSpec{
 				Key:   "set-code-dark-theme",
 				Label: m.SettingsCodeDarkThemeTitle(),
-				ValueFunc: func() string {
+				Value: func() string {
 					_ = a.appearanceRevision()
 					return codetheme.Label(m, codetheme.FindDark(a.Prefs.CodeDarkThemeID()))
 				},

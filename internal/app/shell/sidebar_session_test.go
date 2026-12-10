@@ -125,17 +125,12 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 	if h.tester.HasText("第一条会话") || !h.tester.HasText("2") {
 		t.Fatalf("折叠后应隐藏会话并显示条数 2，画面上是 %q", h.tester.Texts())
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
 		saved, err := state.LoadPreferences(h.app.DataDir)
-		if err == nil && slices.Contains(saved.CollapsedSections, state.SectionKeyRecent) {
-			break
-		}
-		if time.Now().After(deadline) {
-			raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
-			t.Fatalf("折叠状态应持久化，文件是 %s", raw)
-		}
-		time.Sleep(10 * time.Millisecond)
+		return err == nil && slices.Contains(saved.CollapsedSections, state.SectionKeyRecent)
+	}) {
+		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		t.Fatalf("折叠状态应持久化，文件是 %s", raw)
 	}
 	if err := h.tester.Click("聊天"); err != nil {
 		t.Fatal(err)
@@ -354,16 +349,13 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	if err := h.tester.Click("删除"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		list, err := h.store.List(context.Background())
-		if err == nil && len(list) == 1 && list[0].ID == s2.ID {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("确认删除后数据库应移除 s1：list=%+v err=%v", list, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var delList []session.Summary
+	var delErr error
+	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
+		delList, delErr = h.store.List(context.Background())
+		return delErr == nil && len(delList) == 1 && delList[0].ID == s2.ID
+	}) {
+		t.Fatalf("确认删除后数据库应移除 s1：list=%+v err=%v", delList, delErr)
 	}
 	h.settle()
 	if h.app.CurrentID != "" {
@@ -686,16 +678,13 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		t.Fatalf("setVibrancy 回调 = %v, want [false]", calls)
 	}
 	waitPref := func(want bool) {
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			saved, err := state.LoadPreferences(h.app.DataDir)
-			if err == nil && saved.Vibrancy != nil && saved.VibrancyEnabled() == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("preferences.json 未持久化 vibrancy=%v，当前 %+v (err=%v)", want, saved.Vibrancy, err)
-			}
-			time.Sleep(10 * time.Millisecond)
+		var lastSaved state.Preferences
+		var lastErr error
+		if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
+			lastSaved, lastErr = state.LoadPreferences(h.app.DataDir)
+			return lastErr == nil && lastSaved.Vibrancy != nil && lastSaved.VibrancyEnabled() == want
+		}) {
+			t.Fatalf("preferences.json 未持久化 vibrancy=%v，当前 %+v (err=%v)", want, lastSaved.Vibrancy, lastErr)
 		}
 	}
 	waitPref(false)

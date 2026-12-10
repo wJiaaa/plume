@@ -112,13 +112,17 @@ func (p *Plugin) buildSFTPDrawer(m locales.Messages, totalH float32) {
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			).TruncateStart().Tooltip(cwdReader)
 			action.Button(action.ButtonSpec{
-				Key: "ssh-sftp-home", LabelFunc: func() string { return liveMessages(c, m).SshSftpHome() },
-				Tone: action.ToneGhost, Size: action.SizeXS,
+				Key:     "ssh-sftp-home",
+				Label:   func() string { return liveMessages(c, m).SshSftpHome() },
+				Tone:    action.ToneGhost,
+				Size:    action.SizeXS,
 				OnClick: func() { p.openSFTPForActiveTab() },
 			})
 			action.Button(action.ButtonSpec{
-				Key: "ssh-sftp-up", LabelFunc: func() string { return liveMessages(c, m).SshSftpUp() },
-				Tone: action.ToneGhost, Size: action.SizeXS,
+				Key:   "ssh-sftp-up",
+				Label: func() string { return liveMessages(c, m).SshSftpUp() },
+				Tone:  action.ToneGhost,
+				Size:  action.SizeXS,
 				OnClick: func() {
 					if p.sftpState.cwd != "" && p.sftpState.cwd != "/" {
 						p.refreshSFTPDir(path.Dir(p.sftpState.cwd))
@@ -126,13 +130,19 @@ func (p *Plugin) buildSFTPDrawer(m locales.Messages, totalH float32) {
 				},
 			})
 			action.Button(action.ButtonSpec{
-				Key: "ssh-sftp-refresh", LabelFunc: func() string { return liveMessages(c, m).SshSftpRefresh() },
-				Icon: icons.RefreshCw, Tone: action.ToneGhost, Size: action.SizeXS,
+				Key:     "ssh-sftp-refresh",
+				Label:   func() string { return liveMessages(c, m).SshSftpRefresh() },
+				Icon:    icons.RefreshCw,
+				Tone:    action.ToneGhost,
+				Size:    action.SizeXS,
 				OnClick: func() { p.refreshSFTPDir(p.sftpState.cwd) },
 			})
 			action.Button(action.ButtonSpec{
-				Key: "ssh-sftp-upload", LabelFunc: func() string { return liveMessages(c, m).SshSftpUpload() },
-				Icon: icons.CloudUpload, Tone: action.ToneOutline, Size: action.SizeXS,
+				Key:     "ssh-sftp-upload",
+				Label:   func() string { return liveMessages(c, m).SshSftpUpload() },
+				Icon:    icons.CloudUpload,
+				Tone:    action.ToneOutline,
+				Size:    action.SizeXS,
 				OnClick: func() { p.pickAndUploadSFTP(peekMessages(c, m)) },
 			})
 			ui.Show(func() bool {
@@ -140,8 +150,11 @@ func (p *Plugin) buildSFTPDrawer(m locales.Messages, totalH float32) {
 				return p.sftpState.transferring && p.sftpState.opCancel != nil
 			}, func() {
 				action.Button(action.ButtonSpec{
-					Key: "ssh-sftp-cancel", LabelFunc: func() string { return liveMessages(c, m).CommonCancel() },
-					Icon: icons.Close, Tone: action.ToneDangerOutline, Size: action.SizeXS,
+					Key:     "ssh-sftp-cancel",
+					Label:   func() string { return liveMessages(c, m).CommonCancel() },
+					Icon:    icons.Close,
+					Tone:    action.ToneDangerOutline,
+					Size:    action.SizeXS,
 					OnClick: func() { p.cancelSFTPOperation() },
 				})
 			})
@@ -269,16 +282,20 @@ func (p *Plugin) buildSFTPRow(m locales.Messages, entPath string, entryMapMemo *
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			)
 			action.IconButton(action.IconSpec{
-				Key: "ssh-sftp-dl-" + entPath, Icon: icons.Download,
-				LabelFunc: func() string { return liveMessages(c, m).SshSftpDownload() },
-				Size:      20, IconSize: 12,
-				OnClick: func() { p.downloadSFTPEntryAsync(peekEnt()) },
+				Key:      "ssh-sftp-dl-" + entPath,
+				Icon:     icons.Download,
+				Label:    func() string { return liveMessages(c, m).SshSftpDownload() },
+				Size:     20,
+				IconSize: 12,
+				OnClick:  func() { p.downloadSFTPEntryAsync(peekEnt()) },
 			})
 		}
 		action.IconButton(action.IconSpec{
-			Key: "ssh-sftp-ren-" + entPath, Icon: icons.Pencil,
-			LabelFunc: func() string { return liveMessages(c, m).SshSftpRename() },
-			Size:      20, IconSize: 11.5,
+			Key:      "ssh-sftp-ren-" + entPath,
+			Icon:     icons.Pencil,
+			Label:    func() string { return liveMessages(c, m).SshSftpRename() },
+			Size:     20,
+			IconSize: 11.5,
 			OnClick: func() {
 				ent := peekEnt()
 				p.sftpState.renamingPath = ent.Path
@@ -287,9 +304,12 @@ func (p *Plugin) buildSFTPRow(m locales.Messages, entPath string, entryMapMemo *
 			},
 		})
 		action.IconButton(action.IconSpec{
-			Key: "ssh-sftp-del-" + entPath, Icon: icons.Trash2,
-			LabelFunc: func() string { return liveMessages(c, m).SshSftpDelete() },
-			Size:      20, IconSize: 11.5, Tone: action.IconToneDangerHover,
+			Key:      "ssh-sftp-del-" + entPath,
+			Icon:     icons.Trash2,
+			Label:    func() string { return liveMessages(c, m).SshSftpDelete() },
+			Size:     20,
+			IconSize: 11.5,
+			Tone:     action.IconToneDangerHover,
 			OnClick: func() {
 				if p.sftpState.client != nil {
 					p.sftpState.pendingDelete = &pendingSFTPDelete{
@@ -323,7 +343,7 @@ func (p *Plugin) buildSFTPDeleteModal(m locales.Messages) {
 			Title:        lm.SshSftpDelete(),
 			Detail:       target.entry.Path,
 			CancelKey:    "ssh-sftp-delete-cancel",
-			CancelLabel:  lm.CommonCancel(),
+			CancelLabel:  func() string { return lm.CommonCancel() },
 			ConfirmKey:   "ssh-sftp-delete-confirm",
 			ConfirmLabel: lm.SshSftpDelete(),
 			ConfirmTone:  overlay.DialogToneDanger,

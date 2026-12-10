@@ -197,8 +197,10 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 		ui.Show(func() bool { return !panelMemo.Get().ok }, func() {
 			curM := locNow(c)
 			feedback.EmptyState(feedback.EmptySpec{
-				Key: fmt.Sprintf("preview-panel-empty-%d", req.TabID), Icon: icons.LayoutGrid,
-				Title: curM.PreviewWebPanelTitle(), Subtitle: curM.PreviewWebPanelDesc(),
+				Key:      fmt.Sprintf("preview-panel-empty-%d", req.TabID),
+				Icon:     icons.LayoutGrid,
+				Title:    func() string { return curM.PreviewWebPanelTitle() },
+				Subtitle: func() string { return curM.PreviewWebPanelDesc() },
 			})
 		})
 
@@ -216,8 +218,11 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 				)
 				ui.Show(func() bool { return panelMemo.Get().hasTweaks }, func() {
 					action.Button(action.ButtonSpec{
-						Key: fmt.Sprintf("preview-panel-tweak-%d", req.TabID), LabelFunc: locFn(c, locales.Messages.PreviewWebTweakToggle),
-						Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
+						Key:   fmt.Sprintf("preview-panel-tweak-%d", req.TabID),
+						Label: locFn(c, locales.Messages.PreviewWebTweakToggle),
+						Icon:  icons.Sliders,
+						Tone:  action.ToneGhost,
+						Size:  action.SizeXS,
 						OnClick: func() {
 							st := panelMemo.Peek()
 							p.hostMgr.setTweakOpen(st.snap.ID, !st.tweakOpen)
@@ -226,14 +231,20 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 					})
 				})
 				action.IconButton(action.IconSpec{
-					Key: fmt.Sprintf("preview-panel-copy-%d", req.TabID), Icon: icons.Copy,
-					LabelFunc: locFn(c, locales.Messages.PreviewWebCopyFullPage), TooltipFunc: locFn(c, locales.Messages.PreviewWebCopyFullPage),
-					Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
-					OnClick: func() { p.copyFullPageAsync(panelMemo.Peek().snap.ID, locNow(c)) },
+					Key:        fmt.Sprintf("preview-panel-copy-%d", req.TabID),
+					Icon:       icons.Copy,
+					Label:      locFn(c, locales.Messages.PreviewWebCopyFullPage),
+					Tooltip:    locFn(c, locales.Messages.PreviewWebCopyFullPage),
+					Size:       theme.HeightSM,
+					IconSize:   13,
+					ShrinkZero: true,
+					OnClick:    func() { p.copyFullPageAsync(panelMemo.Peek().snap.ID, locNow(c)) },
 				})
 				action.Button(action.ButtonSpec{
-					Key: fmt.Sprintf("preview-panel-return-%d", req.TabID), LabelFunc: locFn(c, locales.Messages.PreviewWebReturnToChat),
-					Tone: action.ToneOutline, Size: action.SizeXS,
+					Key:   fmt.Sprintf("preview-panel-return-%d", req.TabID),
+					Label: locFn(c, locales.Messages.PreviewWebReturnToChat),
+					Tone:  action.ToneOutline,
+					Size:  action.SizeXS,
 					OnClick: func() {
 						st := panelMemo.Peek()
 						p.hostMgr.ReturnFromPanel(st.snap.ID)

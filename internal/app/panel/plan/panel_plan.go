@@ -268,7 +268,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 					Icon:      icons.FileText,
 					IconSize:  28,
 					IconColor: pal.Peek().InkFaint,
-					Title:     locales.PlanPanelEmpty(),
+					Title:     func() string { return locales.PlanPanelEmpty() },
 					PadBottom: 20,
 				})
 			}

@@ -197,8 +197,8 @@ func buildTraceDetailHead(
 		action.IconButton(action.IconSpec{
 			Key:      "diag-trace-detail-close",
 			Icon:     ic.Back,
-			Label:    lbl.CloseDetail,
-			Tooltip:  lbl.CloseDetail,
+			Label:    func() string { return lbl.CloseDetail },
+			Tooltip:  func() string { return lbl.CloseDetail },
 			Size:     theme.HeightSM,
 			IconSize: 14,
 			OnClick:  bridge.clearSelection,
@@ -218,8 +218,8 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-prev",
 				Icon:     ic.Prev,
-				Label:    lbl.Previous,
-				Tooltip:  lbl.Previous,
+				Label:    func() string { return lbl.Previous },
+				Tooltip:  func() string { return lbl.Previous },
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				OnClick: func() {
@@ -232,11 +232,11 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-prev",
 				Icon:     ic.Prev,
-				Label:    lbl.Previous,
-				Tooltip:  lbl.Previous,
+				Label:    func() string { return lbl.Previous },
+				Tooltip:  func() string { return lbl.Previous },
 				Size:     theme.HeightSM,
 				IconSize: 14,
-				Disabled: true,
+				Disabled: func() bool { return true },
 			})
 		})
 
@@ -244,8 +244,8 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-next",
 				Icon:     ic.Next,
-				Label:    lbl.Next,
-				Tooltip:  lbl.Next,
+				Label:    func() string { return lbl.Next },
+				Tooltip:  func() string { return lbl.Next },
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				OnClick: func() {
@@ -258,11 +258,11 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-next",
 				Icon:     ic.Next,
-				Label:    lbl.Next,
-				Tooltip:  lbl.Next,
+				Label:    func() string { return lbl.Next },
+				Tooltip:  func() string { return lbl.Next },
 				Size:     theme.HeightSM,
 				IconSize: 14,
-				Disabled: true,
+				Disabled: func() bool { return true },
 			})
 		})
 	})

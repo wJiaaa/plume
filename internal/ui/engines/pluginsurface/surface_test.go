@@ -14,7 +14,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func testPalette(dark bool) Palette {
+func testPalette(dark bool) theme.Palette {
 	return theme.Compute(dark, s.Hex("#339cff"), 0.6)
 }
 

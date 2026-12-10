@@ -97,11 +97,16 @@ func renderDateRangeCalendarPopover(spec DateRangeSpec, st *dateRangeState, star
 		startLabel: startLabel, endLbl: endLabel, now: now, setOpen: setOpen,
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key: spec.Key + "-calendar-popover", Anchor: st.anchor,
-		Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-		Width: 276, Surface: overlay.SurfacePanel, NoScroll: true,
-		Role: ui.RoleDialog, Label: startLabel + " – " + endLabel,
-		OnClose: func() { setOpen(false) },
+		Key:       spec.Key + "-calendar-popover",
+		Anchor:    st.anchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     276,
+		Surface:   overlay.SurfacePanel,
+		NoScroll:  true,
+		Role:      ui.RoleDialog,
+		Label:     func() string { return startLabel + " – " + endLabel },
+		OnClose:   func() { setOpen(false) },
 		Body: func(_ ui.Element) {
 			// 星期与月份名按语言格式化后直接成文：以语言为键只重建日历内容，避免构建体读语言触发整窗视图重建。
 			ui.DynamicOn(rc.c.Locale, func(lang string) {
@@ -199,13 +204,13 @@ func (rc *calendarRenderCtx) buildNavHeader() {
 	}
 	renderNavBtn := func(btnKey string, icon *ui.SVG, delta int, monthStr, yearStr func(calendarCopy) string) {
 		action.IconButton(action.IconSpec{
-			Key:       btnKey,
-			Icon:      icon,
-			Size:      26,
-			IconSize:  14,
-			Radius:    r.Peek().RSM,
-			LabelFunc: navLabel(monthStr, yearStr),
-			OnClick:   func() { step(delta) },
+			Key:      btnKey,
+			Icon:     icon,
+			Size:     26,
+			IconSize: 14,
+			Radius:   r.Peek().RSM,
+			Label:    navLabel(monthStr, yearStr),
+			OnClick:  func() { step(delta) },
 		})
 	}
 	ui.Row().Key(key+"-cal-nav").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
@@ -402,7 +407,10 @@ func (rc *calendarRenderCtx) buildFooter() {
 		s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
 	).Children(func() {
 		action.Button(action.ButtonSpec{
-			Key: rc.spec.Key + "-cal-today", LabelFunc: func() string { return rc.copy().today }, Tone: action.ToneGhost, Size: action.SizeSM,
+			Key:   rc.spec.Key + "-cal-today",
+			Label: func() string { return rc.copy().today },
+			Tone:  action.ToneGhost,
+			Size:  action.SizeSM,
 			OnClick: func() {
 				st.monthGrid.Set(false)
 				if applyCalendarDayPick(st, time.Date(rc.now.Year(), rc.now.Month(), rc.now.Day(), 0, 0, 0, 0, time.Local)) {
@@ -415,8 +423,11 @@ func (rc *calendarRenderCtx) buildFooter() {
 		})
 		ui.Spacer()
 		action.Button(action.ButtonSpec{
-			Key: rc.spec.Key + "-cal-clear", LabelFunc: func() string { return rc.copy().clear }, Tone: action.ToneGhost, Size: action.SizeSM,
-			DisabledFunc: func() bool { return strings.TrimSpace(st.start.Get()) == "" && strings.TrimSpace(st.end.Get()) == "" },
+			Key:      rc.spec.Key + "-cal-clear",
+			Label:    func() string { return rc.copy().clear },
+			Tone:     action.ToneGhost,
+			Size:     action.SizeSM,
+			Disabled: func() bool { return strings.TrimSpace(st.start.Get()) == "" && strings.TrimSpace(st.end.Get()) == "" },
 			OnClick: func() {
 				st.start.Set("")
 				st.end.Set("")

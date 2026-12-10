@@ -261,17 +261,17 @@ func (a *view) buildSkinStudioQuickPopover() {
 		}
 
 		kit.Popover(kit.PopoverSpec{
-			Key:          "skin-studio-quick-popover",
-			AnchorRectFn: readAnchorRect,
-			Placement:    kit.PopoverRight,
-			Align:        kit.PopoverAlignEnd,
-			Width:        kit.PopoverWidthPanel,
-			MaxHeight:    420,
-			Surface:      kit.PopoverSurfacePanel,
-			NoScroll:     true,
-			Role:         ui.RoleDialog,
-			Label:        ui.Untrack(locales.SkinStudioTitle),
-			OnClose:      dismiss,
+			Key:        "skin-studio-quick-popover",
+			AnchorRect: readAnchorRect,
+			Placement:  kit.PopoverRight,
+			Align:      kit.PopoverAlignEnd,
+			Width:      kit.PopoverWidthPanel,
+			MaxHeight:  420,
+			Surface:    kit.PopoverSurfacePanel,
+			NoScroll:   true,
+			Role:       ui.RoleDialog,
+			Label:      func() string { return ui.Untrack(locales.SkinStudioTitle) },
+			OnClose:    dismiss,
 			OnCard: func(card ui.Element) {
 				card.OnHover(func(in bool) {
 					if disposed {

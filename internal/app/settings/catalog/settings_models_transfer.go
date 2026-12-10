@@ -64,7 +64,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "provider-import-dialog",
-		Label:     m.ProviderTransferImportTitle(),
+		Label:     func() string { return m.ProviderTransferImportTitle() },
 		Width:     560,
 		EstHeight: 460,
 		OnClose:   closeModal,
@@ -73,7 +73,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Text(m.ProviderTransferImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 					display.Badge(display.BadgeSpec{
-						Text:     fmt.Sprintf("%d", len(d.Preview.Entries)),
+						Text:     func() string { return fmt.Sprintf("%d", len(d.Preview.Entries)) },
 						Tone:     display.BadgeNeutral,
 						FontSize: theme.FontMicro,
 					})
@@ -91,7 +91,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 					ui.Row().Style(s.Width(s.Fill)).Children(func() {
 						action.Button(action.ButtonSpec{
 							Key:   "pimp-select-all",
-							Label: selectLabel,
+							Label: func() string { return selectLabel },
 							Icon:  selectIcon,
 							Tone:  action.ToneGhost,
 							Size:  action.SizeSM,
@@ -192,7 +192,11 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 				if entry.Action == "replace" {
 					badgeTxt, badgeTone = m.ProviderTransferBadgeReplace(), display.BadgeInfo
 				}
-				display.Badge(display.BadgeSpec{Text: badgeTxt, Tone: badgeTone, FontSize: theme.FontMicro})
+				display.Badge(display.BadgeSpec{
+					Text:     func() string { return badgeTxt },
+					Tone:     badgeTone,
+					FontSize: theme.FontMicro,
+				})
 			})
 			ui.Text(entry.Provider.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.MinWidth(0))
 			if entry.KeepsLocalKey && entry.HostChanged {

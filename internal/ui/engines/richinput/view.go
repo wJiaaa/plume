@@ -24,18 +24,15 @@ const (
 // Options 配置富文本输入框的视觉参数、高度约束、响应式词元/芯片/幽灵建议与交互回调。
 type Options struct {
 	Key               string
-	Label             string
-	LabelFunc         func() string // 可选响应式无障碍标签（优先于 Label，随语言切换零重建更新）
-	Placeholder       string
-	PlaceholderFunc   func() string // 可选响应式占位文案（优先于 Placeholder，按列宽与运行态实时切换）
+	Label             func() string // 可选无障碍标签读取器（nil 视为空串；随语言切换零重建更新）
+	Placeholder       func() string // 可选占位文案读取器（nil 视为空串；按列宽与运行态实时切换）
 	FontSize          float32
 	LineHeight        float32
 	CodeFont          string
 	CodeFontSize      float32
 	MinLines          int
 	MaxLines          int
-	MaxHeight         float32
-	MaxHeightFunc     func() float32 // 可选动态最大高度上限（优先于 MaxHeight）
+	MaxHeight         func() float32 // 可选最大高度上限读取器（nil 或 <=0 回退 MaxLines 计算值）
 	PadTop            float32
 	PadRight          float32
 	PadBottom         float32
@@ -54,8 +51,7 @@ type Options struct {
 	OnSubmit          func(later bool)
 	Menu              func(m *ui.Menu)
 	GhostSuggestion   func() string // 可选响应式幽灵建议文案
-	GhostHint         string
-	GhostHintFunc     func() string // 可选响应式幽灵提示文案（优先于 GhostHint）
+	GhostHint         func() string // 可选幽灵提示文案读取器（nil 或空白回退 "Tab"）
 	OnAcceptGhost     func(suggestion string)
 }
 
@@ -92,6 +88,17 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 
 	doc := st.EnsureDoc()
 	st.ensureSignals()
+	st.viewGen++
+	myViewGen := st.viewGen
+	st.imeGen++
+	if st.Composing() || st.PreeditText() != "" {
+		mountGen := st.imeGen
+		c.Post(func() {
+			if st.viewGen == myViewGen && st.imeGen == mountGen {
+				st.setIMEPreedit("")
+			}
+		})
+	}
 	initPal := pal.Peek()
 	st.renderPalette = initPal
 
@@ -120,6 +127,9 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 	})
 	if pendingInitSync && value != nil {
 		c.Post(func() {
+			if st.viewGen != myViewGen {
+				return
+			}
 			if value.Peek() != st.LastSyncedMD {
 				value.Set(st.LastSyncedMD)
 			}
@@ -216,6 +226,9 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			heightPostPending = true
 			c.Post(func() {
 				heightPostPending = false
+				if st.viewGen != myViewGen {
+					return
+				}
 				heightSig.Set(next)
 			})
 		}
@@ -242,17 +255,12 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 	if useEditorPadX {
 		rtTheme.Padding = [2]float32{padX, editorMinPadY}
 	}
-	effectivePlaceholder := opts.Placeholder
-	if opts.GhostSuggestion != nil || opts.PlaceholderFunc != nil {
-		effectivePlaceholder = ""
-	}
-
 	type spansVerKey struct{ tokens, chips, stChips, hover, theme int }
 	var lastSpansKey spansVerKey
 	spansMonVer := 0
 
 	editorOpts := richtext.EditorOptions{
-		Label: opts.Label, Placeholder: effectivePlaceholder, FontSize: fontSize, LineHeight: lineHeight,
+		FontSize: fontSize, LineHeight: lineHeight,
 		Theme: rtTheme, Menu: resolvedMenu,
 		OnChange: func() {
 			_ = TryConvertInlineLink(doc)
@@ -307,8 +315,8 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 					s.Height(func() s.Length { return s.Px(heightSig.Get()) }),
 				)
 			}
-			if opts.LabelFunc != nil {
-				ed.Label(opts.LabelFunc)
+			if opts.Label != nil {
+				ed.Label(opts.Label)
 			}
 			if opts.AutoFocus {
 				ed.AutoFocus()
@@ -319,6 +327,9 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 			// 严禁覆写 ed.OnFocus：MyGo 1.0 Element.OnFocus 为单槽覆盖，会冲掉 richtext.Editor 内置的焦点与光标闪烁回调。
 			ui.Watch(ed.Focused, func(in, _ bool) {
+				if st.viewGen != myViewGen {
+					return
+				}
 				if !in && (composingSig.Peek() || st.PreeditText() != "") {
 					st.setIMEPreedit("")
 				}
@@ -352,7 +363,14 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 		})
 	}
-	ui.Watch(func() uint64 { return doc.Version() }, func(_, _ uint64) {
+	type docHeightKey struct {
+		ver  uint64
+		maxH float32
+	}
+	ui.Watch(func() docHeightKey {
+		return docHeightKey{ver: doc.Version(), maxH: opts.maxHeight(minH, lineMaxH)}
+	}, func(next, _ docHeightKey) {
+		curMaxH = next.maxH
 		syncDocToValue()
 		syncHeightNow()
 	})
@@ -361,12 +379,6 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			value.Set(st.LastSyncedMD)
 		}
 	})
-	if opts.MaxHeightFunc != nil {
-		ui.Watch(func() float32 { return opts.maxHeight(minH, lineMaxH) }, func(next, _ float32) {
-			curMaxH = next
-			syncHeightNow()
-		})
-	}
 	if opts.Chips != nil || opts.ChipsVersion != nil {
 		type chipsSyncKey struct {
 			ver, count, availW int
@@ -389,6 +401,6 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 			}
 		})
 	}
-	ui.OnCleanup(func() { st.detachView(c) })
+	ui.OnCleanup(func() { st.detachView(c, myViewGen) })
 	return ed
 }

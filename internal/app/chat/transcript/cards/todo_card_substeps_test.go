@@ -127,9 +127,16 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 		t.Fatalf("缓存刷新后 ag-1 应立刻转为 Done + 5s，实际=%+v", tl2.StepMeta["2"].Substeps[1])
 	}
 
-	// 3. UI 渲染与交互全链路校验：全量 10 条明细呈现、已完成步点击展开/收起、执行/暂停态零底栏且不弹右侧计划栏。
+	// 3. UI 渲染与交互全链路校验（#013 Q2）：
+	// 数据层 10 条明细留给右侧 panel/plan 详情面板；对话流计划卡无折叠直呈 3 步主列表、无行内子步骤抽屉噪音、
+	// 默认不自动弹右侧栏，仅用户主动点击步骤时按需回调 Host.OpenPlanPanel；执行/暂停态零底栏。
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	host := &Host{}
+	openPanelCalls := 0
+	host := &Host{
+		OpenPlanPanel: func(sessionID, requestID, title, file, plan string) {
+			openPanelCalls++
+		},
+	}
 	a.Prefs.TodoPosition = "transcript"
 
 	tt := ui.NewTester(func() {
@@ -142,87 +149,33 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	tt.Frame()
 	tt.Frame()
 
-	// #018/#021/#008：非 Draft 态计划卡默认收起；点击顶栏展开计划卡后，所有步骤子项默认同样收起并仅展示计数芯片，
-	// 点击步骤 2 后平滑展开默认最新 3 条明细，再点击「展开全部 10 条」呈现全量明细。
-	if tt.HasText("搜索 router.get") {
-		t.Fatalf("非 Draft 运行态计划卡默认应处于收起态，画面=%q", tt.Texts())
-	}
-	if err := tt.Click("计划 · 3 步 1/3 · 1 项待处理"); err != nil {
-		t.Fatalf("点击顶栏展开运行态计划卡失败: %v", err)
-	}
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	if tt.HasText("派发 @audit · 审查并发锁与边界条件") {
-		t.Fatalf("#021/#008 展开计划卡后进行中步骤子项默认应保持收起，画面=%q", tt.Texts())
-	}
-	if !tt.HasText("10 条") || !tt.HasText("3 条") {
-		t.Fatalf("步骤子项默认收起时行尾应展示子项计数芯片，画面=%q", tt.Texts())
-	}
-	if err := tt.Click("并行派发 7 个智能体编写各模块 · 10 条"); err != nil {
-		t.Fatalf("点击步骤 2 展开子项明细失败: %v", err)
-	}
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	for _, want := range []string{"派发 @audit · 审查并发锁与边界条件", "运行 12 项限流单测", "搜索 router.get", "展开全部 10 条执行记录", "3 条"} {
-		if !tt.HasText(want) {
-			t.Fatalf("展开步骤 2 后默认最新 3 条明细缺少 %q，画面=%q", want, tt.Texts())
-		}
-	}
-	if tt.HasText("派发 @router · 实现路由限流中间件") {
-		t.Fatalf("默认克制 3 条模式下不应直接铺开早期明细")
-	}
-	if err := tt.Click("展开全部 10 条执行记录"); err != nil {
-		t.Fatalf("点击展开全部 10 条执行记录失败: %v", err)
-	}
-	tt.Frame()
-
-	// 步骤 2 的全部 7 个智能体 + 混排工具明细全部清晰呈现在画面中。
 	for _, want := range []string{
-		"派发 @router · 实现路由限流中间件",
-		"派发 @storage · 实现令牌桶存储层",
-		"派发 @metrics · 接入指标与监控上报",
-		"派发 @config · 解析动态配额配置",
-		"派发 @docs · 补充 OpenAPI 限流文档",
-		"派发 独立压测基准脚本",
-		"派发 @audit · 审查并发锁与边界条件",
-		"读取 limiter.go",
-		"运行 12 项限流单测",
-		"搜索 router.get",
-		"3 条",
+		"计划", "1/3", "详情",
+		"梳理公共路由与限流架构",
+		"并行派发 7 个智能体编写各模块",
+		"集成回归与性能验收",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("步骤 2 全量执行明细缺少 %q，画面=%q", want, tt.Texts())
+			t.Fatalf("无折叠运行态计划卡缺少预期内容 %q，画面=%q", want, tt.Texts())
 		}
 	}
-
-	// 已完成步骤 1 默认折叠，不占屏；点击后 260ms 弹簧平滑展开全部 3 条历史轨迹，再点击收起。
-	if tt.HasText("读取 routes.go") {
-		t.Fatal("已完成步骤 1 历史轨迹默认应折叠隐藏")
-	}
-	histBtn, ok := tt.AccessByRole(ui.RoleButton, "梳理公共路由与限流架构 · 3 条")
-	if !ok {
-		t.Fatalf("已完成步骤 1 应提供可点击展开历史轨迹按钮，画面=%q", tt.Texts())
-	}
-	tt.ClickAt(ui.Point{X: histBtn.Bounds.X + 40, Y: histBtn.Bounds.Y + histBtn.Bounds.H/2})
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	for _, want := range []string{"读取 routes.go", "搜索 RegisterPublicRoute", "搜索 v1"} {
-		if !tt.HasText(want) {
-			t.Fatalf("点击展开已完成步骤 1 后应完整显示历史轨迹 %q，画面=%q", want, tt.Texts())
+	for _, banned := range []string{
+		"10 条", "3 条", "展开全部 10 条执行记录",
+		"派发 @audit · 审查并发锁与边界条件", "搜索 router.get", "读取 routes.go",
+	} {
+		if tt.HasText(banned) {
+			t.Fatalf("按 #013 Q2 对话流计划卡不应渲染行内子步骤抽屉或计数芯片 %q，画面=%q", banned, tt.Texts())
 		}
 	}
-	// 再次点击平滑收起。
-	tt.ClickAt(ui.Point{X: histBtn.Bounds.X + 40, Y: histBtn.Bounds.Y + histBtn.Bounds.H/2})
-	tt.Advance(320 * time.Millisecond)
-	tt.Frame()
-	if tt.HasText("读取 routes.go") {
-		t.Fatal("再次点击已完成步骤 1 后历史轨迹应收起卸载")
+	if openPanelCalls != 0 {
+		t.Fatalf("初始化挂载计划卡绝不应自动打开右侧计划栏，got=%d", openPanelCalls)
 	}
-
-	// #010-C/D：运行态与暂停态均零执行态底栏（0 个暂停/继续按钮），且点击步骤展开/收起绝不打开右侧计划栏。
-	if a.Panels.PanelOpen || a.FindPanelTabByKind(state.PanelPlan) != nil {
-		t.Fatalf("点击计划步骤展开/收起子项绝不应打开右侧计划栏：open=%v tab=%+v",
-			a.Panels.PanelOpen, a.FindPanelTabByKind(state.PanelPlan))
+	if err := tt.Click("并行派发 7 个智能体编写各模块"); err != nil {
+		t.Fatalf("点击步骤 2 失败: %v", err)
+	}
+	tt.Frame()
+	if openPanelCalls != 1 {
+		t.Fatalf("用户主动点击步骤 2 应精准触发 1 次 Host.OpenPlanPanel，got=%d", openPanelCalls)
 	}
 	if cnt := countAccessButtonsByLabel(tt, "暂停"); cnt != 0 {
 		t.Fatalf("运行态计划卡不应渲染底栏暂停按钮，实际=%d", cnt)

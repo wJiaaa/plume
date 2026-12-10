@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/core/workspace"
 )
 
 const maxLocalMarkdownImageBytes = 20 << 20
@@ -133,7 +134,7 @@ func isSafeLocalImagePreviewPath(rawPath string, roots []string, dataDir string)
 		if idx := strings.LastIndexByte(slash, '/'); idx >= 0 {
 			lastSeg = slash[idx+1:]
 		}
-		if isWindowsDeviceName(lastSeg) {
+		if workspace.IsWindowsReservedDeviceName(lastSeg) {
 			return false
 		}
 	}
@@ -141,76 +142,20 @@ func isSafeLocalImagePreviewPath(rawPath string, roots []string, dataDir string)
 }
 
 func checkUNCImagePath(rawPath string, roots []string) bool {
-	server, share, relSegs, ok := parseUNCImageShare(rawPath)
+	server, share, relSegs, ok := workspace.ParseUNCSharePath(rawPath)
 	if !ok {
 		return false
 	}
 	for _, seg := range relSegs {
-		if isWindowsDeviceName(seg) {
+		if workspace.IsWindowsReservedDeviceName(seg) {
 			return false
 		}
 	}
 	for _, r := range roots {
-		rServer, rShare, _, rOK := parseUNCImageShare(r)
+		rServer, rShare, _, rOK := workspace.ParseUNCSharePath(r)
 		if rOK && strings.EqualFold(server, rServer) && strings.EqualFold(share, rShare) {
 			return true
 		}
-	}
-	return false
-}
-
-func parseUNCImageShare(raw string) (server, share string, cleanSegs []string, ok bool) {
-	p := strings.TrimSpace(raw)
-	if p == "" || strings.ContainsRune(p, '\x00') {
-		return "", "", nil, false
-	}
-	low := strings.ToLower(p)
-	if strings.HasPrefix(low, `\\?\unc\`) || strings.HasPrefix(low, `\\.\unc\`) {
-		p = `\\` + p[8:]
-	} else if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) {
-		return "", "", nil, false
-	}
-	if !isUNCLikePath(p) {
-		return "", "", nil, false
-	}
-	rest := strings.ReplaceAll(p[2:], `\`, "/")
-	if rest == "" || strings.HasPrefix(rest, "/") {
-		return "", "", nil, false
-	}
-	parts := strings.Split(rest, "/")
-	if len(parts) < 2 {
-		return "", "", nil, false
-	}
-	server, share = parts[0], parts[1]
-	if server == "" || share == "" || server == "." || server == ".." || server == "?" || share == "." || share == ".." {
-		return "", "", nil, false
-	}
-	for _, seg := range parts[2:] {
-		if seg == "" || seg == "." {
-			continue
-		}
-		if seg == ".." {
-			if len(cleanSegs) == 0 {
-				return "", "", nil, false
-			}
-			cleanSegs = cleanSegs[:len(cleanSegs)-1]
-			continue
-		}
-		cleanSegs = append(cleanSegs, seg)
-	}
-	return server, share, cleanSegs, true
-}
-
-func isWindowsDeviceName(seg string) bool {
-	stem := strings.TrimRight(seg, ". ")
-	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
-		stem = stem[:dot]
-	}
-	switch strings.ToUpper(strings.TrimSpace(stem)) {
-	case "CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-		return true
 	}
 	return false
 }

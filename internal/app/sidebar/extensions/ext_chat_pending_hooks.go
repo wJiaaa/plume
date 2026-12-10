@@ -97,12 +97,12 @@ func BuildPendingHooksBanner(st *stateext.PendingHooksState, host PendingHooksHo
 				Key:    "ext-pending-hooks-banner",
 				Tone:   feedback.BannerWarning,
 				Icon:   ic.ShieldAlert,
-				Title:  fmt.Sprintf("该项目有 %d 条待审核钩子", bk.cnt),
-				Detail: detail,
+				Title:  func() string { return fmt.Sprintf("该项目有 %d 条待审核钩子", bk.cnt) },
+				Detail: func() string { return detail },
 				Actions: func() {
 					action.Button(action.ButtonSpec{
 						Key:     "ext-pending-hooks-open",
-						Label:   lbl.PendingHooksBtn,
+						Label:   func() string { return lbl.PendingHooksBtn },
 						Tone:    action.TonePrimary,
 						Size:    action.SizeSM,
 						OnClick: extmarket.WithSync(st.OpenDialog, sig.sync),
@@ -149,12 +149,12 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 		errTextFn := extmarket.OnRev(sig.rev, func() string { return st.Error })
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
-			BackdropKey:    "ext-pending-hooks-backdrop",
-			DialogKey:      "ext-pending-hooks-dialog",
-			Label:          lbl.PendingHooksTitle,
-			Width:          stateext.PendingHooksDialogWidth,
-			BlockCloseFunc: sig.busy.Peek,
-			OnClose:        closeDialog,
+			BackdropKey: "ext-pending-hooks-backdrop",
+			DialogKey:   "ext-pending-hooks-dialog",
+			Label:       func() string { return lbl.PendingHooksTitle },
+			Width:       stateext.PendingHooksDialogWidth,
+			BlockClose:  sig.busy.Peek,
+			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Key("ext-pending-hooks-shell").Style(
 					s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12),
@@ -166,7 +166,10 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						)
 						ui.Spacer()
 						ui.DynamicOn(pendingCountFn, func(cnt int) {
-							display.Badge(display.BadgeSpec{Text: fmt.Sprintf("待审核 %d 条", cnt), Tone: display.BadgeWarning})
+							display.Badge(display.BadgeSpec{
+								Text: func() string { return fmt.Sprintf("待审核 %d 条", cnt) },
+								Tone: display.BadgeWarning,
+							})
 						})
 					})
 
@@ -194,14 +197,14 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						ui.Spacer()
 						action.Button(action.ButtonSpec{
 							Key:     "ext-ph-select-all",
-							Label:   "全选",
+							Label:   func() string { return "全选" },
 							Tone:    action.ToneGhost,
 							Size:    action.SizeXS,
 							OnClick: extmarket.WithSync(st.SelectAll, sig.sync),
 						})
 						action.Button(action.ButtonSpec{
 							Key:     "ext-ph-clear-sel",
-							Label:   "取消全选",
+							Label:   func() string { return "取消全选" },
 							Tone:    action.ToneGhost,
 							Size:    action.SizeXS,
 							OnClick: extmarket.WithSync(st.ClearSelection, sig.sync),
@@ -229,29 +232,29 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 
 					ui.Row().Key("ext-pending-hooks-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
-							Key:          "ext-ph-close",
-							Label:        lbl.Close,
-							Tone:         action.ToneSecondary,
-							Size:         action.SizeXL,
-							DisabledFunc: busyFn,
-							OnClick:      closeDialog,
+							Key:      "ext-ph-close",
+							Label:    func() string { return lbl.Close },
+							Tone:     action.ToneSecondary,
+							Size:     action.SizeXL,
+							Disabled: busyFn,
+							OnClick:  closeDialog,
 						})
 						ui.Spacer()
 						action.Button(action.ButtonSpec{
-							Key:          "ext-ph-reject-sel",
-							Label:        lbl.PendingRejectSel,
-							Tone:         action.ToneDanger,
-							Size:         action.SizeXL,
-							DisabledFunc: noSelFn,
-							OnClick:      func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), false) },
+							Key:      "ext-ph-reject-sel",
+							Label:    func() string { return lbl.PendingRejectSel },
+							Tone:     action.ToneDanger,
+							Size:     action.SizeXL,
+							Disabled: noSelFn,
+							OnClick:  func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), false) },
 						})
 						action.Button(action.ButtonSpec{
-							Key:          "ext-ph-approve-sel",
-							Label:        lbl.PendingApproveSel,
-							Tone:         action.TonePrimary,
-							Size:         action.SizeXL,
-							DisabledFunc: noSelFn,
-							OnClick:      func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), true) },
+							Key:      "ext-ph-approve-sel",
+							Label:    func() string { return lbl.PendingApproveSel },
+							Tone:     action.TonePrimary,
+							Size:     action.SizeXL,
+							Disabled: noSelFn,
+							OnClick:  func() { applyPendingBatch(st, sig, host, st.SelectedFingerprints(), true) },
 						})
 					})
 				})
@@ -299,23 +302,35 @@ func buildPendingHookCard(
 				})
 			})
 
-			display.Badge(display.BadgeSpec{Text: string(item.Event), Tone: display.BadgeInfo})
-			display.Badge(display.BadgeSpec{Text: modeText, Tone: display.BadgeNeutral})
+			display.Badge(display.BadgeSpec{Text: func() string { return string(item.Event) }, Tone: display.BadgeInfo})
+			display.Badge(display.BadgeSpec{Text: func() string { return modeText }, Tone: display.BadgeNeutral})
 			if strings.TrimSpace(item.Matcher) != "" {
-				display.Badge(display.BadgeSpec{Text: "匹配：" + item.Matcher, Tone: display.BadgeNeutral, Outlined: true})
+				display.Badge(display.BadgeSpec{
+					Text:     func() string { return "匹配：" + item.Matcher },
+					Tone:     display.BadgeNeutral,
+					Outlined: true,
+				})
 			}
 			if def.IsAsync() {
-				display.Badge(display.BadgeSpec{Text: "后台", Tone: display.BadgeWarning})
+				display.Badge(display.BadgeSpec{Text: func() string { return "后台" }, Tone: display.BadgeWarning})
 			}
 			ui.Spacer()
 
 			action.Button(action.ButtonSpec{
-				Key: "ext-ph-reject-" + fp, Label: lbl.PendingReject, Tone: action.ToneDangerOutline, Size: action.SizeXS, DisabledFunc: busyFn,
-				OnClick: func() { applyPendingSingle(st, sig, host, fp, false) },
+				Key:      "ext-ph-reject-" + fp,
+				Label:    func() string { return lbl.PendingReject },
+				Tone:     action.ToneDangerOutline,
+				Size:     action.SizeXS,
+				Disabled: busyFn,
+				OnClick:  func() { applyPendingSingle(st, sig, host, fp, false) },
 			})
 			action.Button(action.ButtonSpec{
-				Key: "ext-ph-approve-" + fp, Label: lbl.PendingApprove, Tone: action.TonePrimary, Size: action.SizeXS, DisabledFunc: busyFn,
-				OnClick: func() { applyPendingSingle(st, sig, host, fp, true) },
+				Key:      "ext-ph-approve-" + fp,
+				Label:    func() string { return lbl.PendingApprove },
+				Tone:     action.TonePrimary,
+				Size:     action.SizeXS,
+				Disabled: busyFn,
+				OnClick:  func() { applyPendingSingle(st, sig, host, fp, true) },
 			})
 		})
 
@@ -411,7 +426,11 @@ func buildMagpieSummaryCard(mag stateext.MagpieSummary, lbl Labels, ic Icons) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Icon(ic.Globe).Style(s.Width(15), s.Height(15), s.TextColor(lc.Accent), s.NoShrink(true))
 			ui.Text(lbl.MagpieTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink))
-			display.Badge(display.BadgeSpec{Text: "只读接管", Tone: display.BadgeInfo, Dot: true})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return "只读接管" },
+				Tone: display.BadgeInfo,
+				Dot:  true,
+			})
 			ui.Spacer()
 			if mag.RootDir != "" {
 				ui.Text(shortPath(mag.RootDir)).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint), s.SingleLine(true))
@@ -426,9 +445,12 @@ func buildMagpieSummaryCard(mag stateext.MagpieSummary, lbl Labels, ic Icons) {
 		}
 		syncStatus := firstNonEmpty(mag.MCPSyncStatus, fmt.Sprintf("已同步 %d 台连接器", mag.MCPServerCount))
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			display.Badge(display.BadgeSpec{Text: fmt.Sprintf("技能 %d 项", mag.SkillCount), Tone: display.BadgeNeutral})
-			display.Badge(display.BadgeSpec{Text: instStatus, Tone: display.BadgeNeutral})
-			display.Badge(display.BadgeSpec{Text: syncStatus, Tone: display.BadgeSuccess})
+			display.Badge(display.BadgeSpec{
+				Text: func() string { return fmt.Sprintf("技能 %d 项", mag.SkillCount) },
+				Tone: display.BadgeNeutral,
+			})
+			display.Badge(display.BadgeSpec{Text: func() string { return instStatus }, Tone: display.BadgeNeutral})
+			display.Badge(display.BadgeSpec{Text: func() string { return syncStatus }, Tone: display.BadgeSuccess})
 		})
 	})
 }

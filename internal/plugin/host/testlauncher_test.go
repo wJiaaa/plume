@@ -291,17 +291,21 @@ func (l *testControlledLauncher) assertZeroResidualProcesses(t *testing.T) {
 	children := append([]*osProcessChild(nil), l.launchedChildren...)
 	l.mu.Unlock()
 	for _, ch := range children {
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.After(2 * time.Second)
+		tick := time.NewTicker(10 * time.Millisecond)
+	waitChild:
 		for {
 			if ch.exited.Load() && !isTestPIDAlive(ch.pid) {
 				break
 			}
-			if time.Now().After(deadline) {
+			select {
+			case <-tick.C:
+			case <-deadline:
 				t.Errorf("residual child process still alive: pid=%d waited=%v", ch.pid, ch.exited.Load())
-				break
+				break waitChild
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
+		tick.Stop()
 	}
 }
 

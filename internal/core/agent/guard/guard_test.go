@@ -184,3 +184,65 @@ func TestAwaitWatchAndEmptyReplyHint(t *testing.T) {
 		t.Fatalf("存在后台等待者时 EmptyReplyHint 应包含任务摘要，got=%q", hint)
 	}
 }
+
+func TestRepetitionWatchCanonicalArgsAndResultDistinction(t *testing.T) {
+	// 1. 键换序、嵌套键换序与空白差异应累积至同一指纹，第 3 次触发提醒。
+	w := NewRepetitionWatch()
+	equivInputs := []json.RawMessage{
+		json.RawMessage(`{"b":2,"a":{"y":1,"x":0}}`),
+		json.RawMessage(`{"a":{"x":0,"y":1},"b":2}`),
+		json.RawMessage("  { \"b\" : 2 , \"a\" : { \"y\" : 1 , \"x\" : 0 } }  "),
+	}
+	for i, in := range equivInputs {
+		out := w.Record("eq-"+string(rune('1'+i)), "read", "view", in, "same-out", nil, false)
+		if i < RepeatNudgeAt-1 && (out.Nudge != "" || out.Stalled) {
+			t.Fatalf("第 %d 次等价调用不应提前提醒或停滞: %+v", i+1, out)
+		}
+		if i == RepeatNudgeAt-1 && (out.Nudge == "" || out.Stalled) {
+			t.Fatalf("第 3 次等价规范化参数调用应累积至同一指纹并触发提醒: %+v", out)
+		}
+	}
+
+	// 2. 相同规范化参数下，结果文本、错误状态或图片变化仍必须各自独立计数，不与既有指纹混淆。
+	base := json.RawMessage(`{"a":{"x":0,"y":1},"b":2}`)
+	imgA := []llm.Content{{Type: "image", MediaType: "image/png", Data: "AAA"}}
+	imgB := []llm.Content{{Type: "image", MediaType: "image/png", Data: "BBB"}}
+	imgPath := []llm.Content{{Type: "image", MediaType: "image/png", Path: "shot-a.png"}}
+
+	distinctions := []struct {
+		name    string
+		id      string
+		result  string
+		images  []llm.Content
+		isError bool
+	}{
+		{name: "different_result_text", id: "d-text", result: "other-out", images: nil, isError: false},
+		{name: "different_error_flag", id: "d-err", result: "same-out", images: nil, isError: true},
+		{name: "with_image_A", id: "d-imgA", result: "same-out", images: imgA, isError: false},
+		{name: "with_image_B", id: "d-imgB", result: "same-out", images: imgB, isError: false},
+		{name: "with_image_path", id: "d-imgP", result: "same-out", images: imgPath, isError: false},
+	}
+	for _, tc := range distinctions {
+		if out := w.Record(tc.id, "read", "view", base, tc.result, tc.images, tc.isError); out.Nudge != "" || out.Stalled {
+			t.Fatalf("场景 %s 应与原指纹区分（计数为 1），不应触发提醒: %+v", tc.name, out)
+		}
+	}
+
+	// 3. 空白输入等价累积，而 null 必须区分；数组换序必须区分。
+	wBoundary := NewRepetitionWatch()
+	wBoundary.Record("b1", "ls", "view", json.RawMessage(``), "ok", nil, false)
+	wBoundary.Record("b2", "ls", "view", json.RawMessage("   \n\t "), "ok", nil, false)
+	if out := wBoundary.Record("null1", "ls", "view", json.RawMessage(`null`), "ok", nil, false); out.Nudge != "" {
+		t.Fatalf("null 输入不能与空白参数累加至同一指纹: %+v", out)
+	}
+	if out := wBoundary.Record("b3", "ls", "view", json.RawMessage(`{}`), "ok", nil, false); out.Nudge == "" {
+		t.Fatalf("空白输入与 {} 应累积至同一指纹并在第 3 次触发提醒: %+v", out)
+	}
+
+	wArr := NewRepetitionWatch()
+	wArr.Record("a1", "search", "view", json.RawMessage(`{"items":[1,2]}`), "ok", nil, false)
+	wArr.Record("a2", "search", "view", json.RawMessage(`{"items":[2,1]}`), "ok", nil, false)
+	if out := wArr.Record("a3", "search", "view", json.RawMessage(`{"items":[1,2]}`), "ok", nil, false); out.Nudge != "" {
+		t.Fatalf("数组换序不应累积为第 3 次重复: %+v", out)
+	}
+}

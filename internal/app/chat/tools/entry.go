@@ -345,7 +345,9 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 	})
 	if rendered && !hostManagedMotion {
 		pal := theme.Reader()
-		theme.ApplyMotion(wrap, anim.FloatCardTransition(a.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))))
+		wrap.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return theme.MotionAttr(anim.FloatCardTransition(a.ReduceMotion() || cur.Reduced))
+		}))
 	} else if !rendered && srcLabel != "" {
 		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}

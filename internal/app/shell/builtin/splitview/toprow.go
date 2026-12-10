@@ -166,13 +166,13 @@ func (p *Plugin) buildFallbackTopTitle(
 	ui.Spacer().Style(s.MinWidth(4))
 	closeTipFn := func() string { return readMsgs().SplitClosePane() }
 	kit.IconButton(kit.IconButtonSpec{
-		Key:         "split-close-" + slot.PaneID,
-		Icon:        icons.Close,
-		LabelFunc:   closeTipFn,
-		TooltipFunc: closeTipFn,
-		Size:        28,
-		IconSize:    13,
-		ShrinkZero:  true,
+		Key:        "split-close-" + slot.PaneID,
+		Icon:       icons.Close,
+		Label:      closeTipFn,
+		Tooltip:    closeTipFn,
+		Size:       28,
+		IconSize:   13,
+		ShrinkZero: true,
 		OnClick: func() {
 			if req.OnClose != nil {
 				req.OnClose()

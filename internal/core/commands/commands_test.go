@@ -289,14 +289,27 @@ func TestSourcesAndDirs(t *testing.T) {
 }
 
 func TestSplitArgumentsAndExpandTemplate(t *testing.T) {
-	if got := SplitArguments(`a "b c" 'd'`); !reflect.DeepEqual(got, []string{"a", "b c", "d"}) {
-		t.Fatalf("SplitArguments = %#v", got)
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{name: "empty", in: "", want: nil},
+		{name: "whitespace_only", in: " \t\n\u3000 ", want: nil},
+		{name: "double_and_single_quotes", in: `a "b c" 'd e'`, want: []string{"a", "b c", "d e"}},
+		{name: "empty_quotes", in: `"" '' a`, want: []string{"", "", "a"}},
+		{name: "windows_backslash_path", in: `C:\foo\bar "C:\Program Files\Plume\bin"`, want: []string{`C:\foo\bar`, `C:\Program Files\Plume\bin`}},
+		{name: "named_quoted_value", in: `k="v 1" m='v 2'`, want: []string{"k=v 1", "m=v 2"}},
+		{name: "nested_other_quote", in: `"a 'b' c" 'x "y" z'`, want: []string{"a 'b' c", `x "y" z`}},
+		{name: "unclosed_quote", in: `a "b c`, want: []string{"a", "b c"}},
 	}
-	if got := SplitArguments(`"" '' C:\Users\x`); !reflect.DeepEqual(got, []string{"", "", `C:\Users\x`}) {
-		t.Fatalf("SplitArguments empty quotes/windows path = %#v", got)
-	}
-	if got := SplitArguments("   "); len(got) != 0 {
-		t.Fatalf("SplitArguments whitespace = %#v", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SplitArguments(tc.in)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("SplitArguments(%q) = %#v, want %#v", tc.in, got, tc.want)
+			}
+		})
 	}
 
 	if got := ExpandTemplate("看 $1 和 $2，全部是 $ARGUMENTS", `x "y z"`); got != `看 x 和 y z，全部是 x "y z"` {

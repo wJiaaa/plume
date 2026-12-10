@@ -241,8 +241,13 @@ func (p *Plugin) buildInnerTabStrip(
 					return ""
 				}).Style(s.FontSize(theme.FontLabel), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 				action.IconButton(action.IconSpec{
-					Key: "browser-tab-close-" + tabID, Icon: icons.Close,
-					LabelFunc: locFn(c, locales.Messages.BrowserCloseTab), Size: 16, IconSize: 10, NoTooltip: true, ShrinkZero: true,
+					Key:        "browser-tab-close-" + tabID,
+					Icon:       icons.Close,
+					Label:      locFn(c, locales.Messages.BrowserCloseTab),
+					Size:       16,
+					IconSize:   10,
+					NoTooltip:  true,
+					ShrinkZero: true,
 					OnClick: func() {
 						_ = p.mgr.CloseTab(sessionID, tabID)
 						p.bumpPanel()
@@ -258,10 +263,14 @@ func (p *Plugin) buildInnerTabStrip(
 			})
 		})
 		action.IconButton(action.IconSpec{
-			Key: "browser-new-tab-" + sessionID, Icon: icons.Plus,
-			LabelFunc: locFn(c, locales.Messages.BrowserNewTab), TooltipFunc: locFn(c, locales.Messages.BrowserNewTab),
-			Size: 24, IconSize: 13, ShrinkZero: true,
-			OnClick: func() { p.startNewBlankTab(sessionID) },
+			Key:        "browser-new-tab-" + sessionID,
+			Icon:       icons.Plus,
+			Label:      locFn(c, locales.Messages.BrowserNewTab),
+			Tooltip:    locFn(c, locales.Messages.BrowserNewTab),
+			Size:       24,
+			IconSize:   13,
+			ShrinkZero: true,
+			OnClick:    func() { p.startNewBlankTab(sessionID) },
 		})
 	})
 }
@@ -302,10 +311,17 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 		)
 		ui.Row().Key("browser-empty-search-"+sessionID).Style(s.Width(360), s.MaxWidth(420)).Children(func() {
 			_, _ = form.TextField(form.TextFieldSpec{
-				BoxKey: "browser-empty-box-" + sessionID, InputKey: "browser-empty-in-" + sessionID, Value: draftSig,
-				LabelFunc: locales.BrowserAddressPlaceholder, PlaceholderFunc: locales.BrowserAddressPlaceholder, PrefixIcon: icons.Search,
-				Height: theme.HeightLG, CardBg: true, AutoFocus: autoFocus, Ref: emptyEl,
-				OnChange: func(v string) { p.addrDrafts[sessionID] = v },
+				BoxKey:      "browser-empty-box-" + sessionID,
+				InputKey:    "browser-empty-in-" + sessionID,
+				Value:       draftSig,
+				Label:       locales.BrowserAddressPlaceholder,
+				Placeholder: locales.BrowserAddressPlaceholder,
+				PrefixIcon:  icons.Search,
+				Height:      theme.HeightLG,
+				CardBg:      true,
+				AutoFocus:   autoFocus,
+				Ref:         emptyEl,
+				OnChange:    func(v string) { p.addrDrafts[sessionID] = v },
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
 						p.consumePendingNewTab(sessionID)
@@ -332,7 +348,11 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 				for _, bm := range bookmarks {
 					b := bm
 					action.Button(action.ButtonSpec{
-						Key: "browser-bm-chip-" + b.ID, Label: b.Title, Icon: icons.Globe, Tone: action.ToneOutline, Size: action.SizeXS,
+						Key:     "browser-bm-chip-" + b.ID,
+						Label:   func() string { return b.Title },
+						Icon:    icons.Globe,
+						Tone:    action.ToneOutline,
+						Size:    action.SizeXS,
 						OnClick: func() { p.navigateFromOmnibox(locNow(c), sessionID, cwd, b.URL, true) },
 					})
 				}
@@ -354,8 +374,11 @@ func (p *Plugin) buildWebViewViewport(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 			action.Button(action.ButtonSpec{
-				Key: "browser-crash-reload-" + vk.tabID, LabelFunc: locFn(c, locales.Messages.BrowserCrashReload),
-				Icon: icons.RefreshCw, Tone: action.TonePrimary, Size: action.SizeSM,
+				Key:   "browser-crash-reload-" + vk.tabID,
+				Label: locFn(c, locales.Messages.BrowserCrashReload),
+				Icon:  icons.RefreshCw,
+				Tone:  action.TonePrimary,
+				Size:  action.SizeSM,
 				OnClick: func() {
 					if mp, ok := stateMemo.Peek().handle.(*mygoPage); ok {
 						mp.RecoverCrash()
@@ -388,14 +411,18 @@ func (p *Plugin) buildWebViewViewport(
 	}
 	// 后台建页中或休眠懒重载中展示加载占位，无原生 WebView 或隐藏时优雅降级占位（零 panic）。
 	colKey, spec := "browser-fallback-"+vk.tabID, feedback.EmptySpec{
-		Key: "browser-fallback-empty-" + sessionID, Icon: icons.Compass,
-		Title: vk.fallbackTitle, SubtitleFunc: func() string { return vk.fallbackURL + "\n" + locales.BrowserWebViewUnavailable() },
+		Key:      "browser-fallback-empty-" + sessionID,
+		Icon:     icons.Compass,
+		Title:    func() string { return vk.fallbackTitle },
+		Subtitle: func() string { return vk.fallbackURL + "\n" + locales.BrowserWebViewUnavailable() },
 	}
 	if vk.loadingStage {
 		colKey = "browser-loading-stage-" + vk.tabID
 		spec = feedback.EmptySpec{
-			Key: "browser-loading-empty-" + vk.tabID, Icon: icons.Compass,
-			Title: firstNonEmptyString(vk.fallbackTitle, vk.fallbackURL), SubtitleFunc: locales.CommonLoading,
+			Key:      "browser-loading-empty-" + vk.tabID,
+			Icon:     icons.Compass,
+			Title:    func() string { return firstNonEmptyString(vk.fallbackTitle, vk.fallbackURL) },
+			Subtitle: locales.CommonLoading,
 		}
 	}
 	ui.Column().Key(colKey).Style(

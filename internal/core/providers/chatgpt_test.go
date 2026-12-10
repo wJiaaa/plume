@@ -126,6 +126,7 @@ func TestChatGPTOAuthAuthorizeReauthOrderSingleflightAndPause(t *testing.T) {
 			}
 			if grant == "refresh_token" {
 				refreshCalls.Add(1)
+				// C 类保留：模拟上游 HTTP 慢响应窗口，制造 12 并发 singleflight 真实在途交错。
 				time.Sleep(30 * time.Millisecond)
 				_ = json.NewEncoder(w).Encode(oauthTokenResponse{
 					AccessToken:  "refreshed-access-token",

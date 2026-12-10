@@ -13,7 +13,6 @@ import (
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -199,7 +198,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 					}
 					return false
 				})
-			el := ta.Key("pr-review-ta-"+prKey).
+			ta.Key("pr-review-ta-"+prKey).
 				Style(
 					s.Width(s.Fill), s.Height(s.Fill), s.FontSize(theme.FontSmall),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -209,27 +208,41 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 				Label(prLocFn(c, locales.Messages.PrReviewPlaceholder)).
 				Disabled(submittingFn).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-			layout.ProtectInnerScroll(el)
 		})
 
 		// 按钮层级对齐旧版 ReviewBar：左「批准」「请求修改」（克制无框 ghost），右唯一主按钮「发表评论」。
 		ui.Row().Key("pr-review-actions-"+prKey).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			action.Button(action.ButtonSpec{
-				Key: "pr-btn-approve-" + prKey, LabelFunc: prLocFn(c, locales.Messages.PrActionApprove),
-				Icon: icons.Check, IconSize: 13, Tone: action.ToneGhost, Size: action.SizeSM, DisabledFunc: submittingFn,
-				OnClick: func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionApprove) },
+				Key:      "pr-btn-approve-" + prKey,
+				Label:    prLocFn(c, locales.Messages.PrActionApprove),
+				Icon:     icons.Check,
+				IconSize: 13,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
+				Disabled: submittingFn,
+				OnClick:  func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionApprove) },
 			})
 			action.Button(action.ButtonSpec{
-				Key: "pr-btn-reqchanges-" + prKey, LabelFunc: prLocFn(c, locales.Messages.PrActionRequestChanges),
-				TooltipFunc: locales.PrRequestChangesTip, Icon: icons.Close, IconSize: 13,
-				Tone: action.ToneGhost, Size: action.SizeSM, DisabledFunc: submittingFn,
-				OnClick: func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionRequestChanges) },
+				Key:      "pr-btn-reqchanges-" + prKey,
+				Label:    prLocFn(c, locales.Messages.PrActionRequestChanges),
+				Tooltip:  locales.PrRequestChangesTip,
+				Icon:     icons.Close,
+				IconSize: 13,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
+				Disabled: submittingFn,
+				OnClick:  func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionRequestChanges) },
 			})
 			ui.Spacer()
 			action.Button(action.ButtonSpec{
-				Key: "pr-btn-comment-" + prKey, LabelFunc: prLocFn(c, locales.Messages.PrActionPostComment),
-				Icon: icons.SendPlane, IconSize: 13, Tone: action.TonePrimary, Size: action.SizeSM, DisabledFunc: submittingFn,
-				OnClick: func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionComment) },
+				Key:      "pr-btn-comment-" + prKey,
+				Label:    prLocFn(c, locales.Messages.PrActionPostComment),
+				Icon:     icons.SendPlane,
+				IconSize: 13,
+				Tone:     action.TonePrimary,
+				Size:     action.SizeSM,
+				Disabled: submittingFn,
+				OnClick:  func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionComment) },
 			})
 		})
 	})
@@ -284,10 +297,17 @@ func (p *Plugin) buildReviewConfirmDialog(r ui.Reader[theme.Palette], c *ui.Cont
 	}
 
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-		BackdropKey: "pr-confirm-backdrop", DialogKey: "pr-confirm-dialog",
-		Label: title, Width: 460, Title: title, Detail: meta,
-		CancelKey: "pr-confirm-cancel", CancelLabel: curM.PrConfirmCancel(),
-		ConfirmKey: "pr-confirm-ok", ConfirmLabel: curM.PrConfirmSubmit(), ConfirmTone: tone,
+		BackdropKey:  "pr-confirm-backdrop",
+		DialogKey:    "pr-confirm-dialog",
+		Label:        title,
+		Width:        460,
+		Title:        title,
+		Detail:       meta,
+		CancelKey:    "pr-confirm-cancel",
+		CancelLabel:  func() string { return curM.PrConfirmCancel() },
+		ConfirmKey:   "pr-confirm-ok",
+		ConfirmLabel: curM.PrConfirmSubmit(),
+		ConfirmTone:  tone,
 		Body: func() {
 			ui.Box().Key("pr-confirm-body-box").Style(
 				s.Width(s.Fill), s.MaxHeight(180), s.Padding(theme.Space10, theme.Space12),

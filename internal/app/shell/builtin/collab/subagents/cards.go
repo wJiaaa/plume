@@ -218,7 +218,13 @@ func (p *Plugin) BuildDeliveryRow(m locales.Messages, req stateplugins.DeliveryR
 					pileItems = append(pileItems, display.AvatarPileItem{ID: e.TaskID + ":" + e.Agent, Avatar: p.taskAvatar(req.SessionID, e.TaskID, e.Agent, avatars), Mood: mood})
 					names = append(names, "@"+e.Agent)
 				}
-				display.AvatarPile(display.AvatarPileOptions{Key: rowKey + "-pile", Items: pileItems, Size: 14, Max: 4, ExpandedFunc: btnHover.Get})
+				display.AvatarPile(display.AvatarPileOptions{
+					Key:      rowKey + "-pile",
+					Items:    pileItems,
+					Size:     14,
+					Max:      4,
+					Expanded: btnHover.Get,
+				})
 				ui.Text(func() string { return fmt.Sprintf(readMsg().DeliveryFromMany, len(entries)) }).Style(labelAttr...)
 				flowDot()
 				ui.Text(strings.Join(names, " · ")).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
@@ -278,7 +284,7 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 		return
 	}
 	c := currentUIContext()
-	readM, readMsg, revSig := readLocalesForUI(c, m), readBundleForUI(c, m), p.mountUISignal()
+	readM, readMsg, revSig := kit.ReadLocalesForUI(c, m), readBundleForUI(c, m), p.mountUISignal()
 	islandKey := "subagents-status-island-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID + chooseStr(req.GroupKey != "", "-"+req.GroupKey, "")
 	roundScoped := strings.TrimSpace(req.GroupKey) != ""
 	openSig, listAll := p.ui.islandOpenSigFor(islandKey), func() []domain.TaskRecord {
@@ -325,15 +331,18 @@ func (p *Plugin) BuildTranscriptStatus(m locales.Messages, req stateplugins.Tran
 	tickSig, onAction := mountDynamicSecondTicker(hasRunningMemo.Get), func(aid string) { p.handleStatusIslandAction(req.SessionID, islandKey, aid, listAll()) }
 	ui.Show(hasTasksMemo, func() {
 		agentstatus.StatusIsland(agentstatus.Options{
-			Key: islandKey, Open: openSig, ScrollState: p.ui.islandScrollFor(islandKey),
-			LabelsFunc: func() agentstatus.Labels {
+			Key:         islandKey,
+			Open:        openSig,
+			ScrollState: p.ui.islandScrollFor(islandKey),
+			Labels: func() agentstatus.Labels {
 				curM, curMsg := readM(), readMsg()
 				return agentstatus.Labels{
-					HeaderTitle: curM.AgentStatusHeaderTitle(),
-					ExpandTip:   curM.AgentStatusExpandTip(),
-					CollapseTip: curM.AgentStatusCollapseTip(),
-					StopTip:     curMsg.StopBtn,
-					InspectTip:  curM.AgentStatusInspectTip(),
+					HeaderTitle:  curM.AgentStatusHeaderTitle(),
+					ExpandTip:    curM.AgentStatusExpandTip(),
+					CollapseTip:  curM.AgentStatusCollapseTip(),
+					StopTip:      curMsg.StopBtn,
+					InspectTip:   curM.AgentStatusInspectTip(),
+					RunningLabel: curMsg.StatusRunning,
 				}
 			},
 			Snapshot: func() agentstatus.Snapshot {

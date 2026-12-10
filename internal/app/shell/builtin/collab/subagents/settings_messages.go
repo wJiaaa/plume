@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/shell/builtin/collab/subagents/nativeview"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -42,7 +43,7 @@ type settingsMsg struct {
 }
 
 func readSettingsMsgForUI(c *ui.Context, m locales.Messages) func() settingsMsg {
-	readM := readLocalesForUI(c, m)
+	readM := kit.ReadLocalesForUI(c, m)
 	return func() settingsMsg { return settingsMsgFor(readM()) }
 }
 

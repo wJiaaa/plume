@@ -143,24 +143,24 @@ func buildPluginEngineEntry(
 					}
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "status-" + aid,
-						Text: statusLabel,
+						Text: func() string { return statusLabel },
 						Tone: statusTone,
 						Dot:  true,
 					})
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "models-" + aid,
-						Text: m.SettingsPluginsEngineModelCount(snap.modelCount),
+						Text: func() string { return m.SettingsPluginsEngineModelCount(snap.modelCount) },
 						Tone: display.BadgeNeutral,
 					})
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "cmds-" + aid,
-						Text: m.SettingsPluginsEngineCommandCount(snap.commandCount),
+						Text: func() string { return m.SettingsPluginsEngineCommandCount(snap.commandCount) },
 						Tone: display.BadgeNeutral,
 					})
 					if snap.fromCache {
 						display.Badge(display.BadgeSpec{
 							Key:      keyPrefix + "cached-" + aid,
-							Text:     m.SettingsPluginsEngineCachedBadge(),
+							Text:     func() string { return m.SettingsPluginsEngineCachedBadge() },
 							Tone:     display.BadgeNeutral,
 							Outlined: true,
 						})
@@ -174,11 +174,11 @@ func buildPluginEngineEntry(
 				refresh := curEng.Refresh
 				action.Button(action.ButtonSpec{
 					Key:      keyPrefix + "probe-" + aid,
-					Label:    probeLabel,
+					Label:    func() string { return probeLabel },
 					Icon:     icons.RefreshCw,
 					Tone:     action.ToneOutline,
 					Size:     action.SizeSM,
-					Disabled: snap.probing || !snap.hasRefresh || !snap.enabled,
+					Disabled: func() bool { return snap.probing || !snap.hasRefresh || !snap.enabled },
 					OnClick: func() {
 						if refresh == nil || st.isProbing(aid) {
 							return
@@ -204,7 +204,7 @@ func buildPluginEngineEntry(
 					Key:    keyPrefix + "err-" + aid,
 					Tone:   feedback.BannerDanger,
 					Icon:   icons.CircleAlert,
-					Detail: snap.errMsg,
+					Detail: func() string { return snap.errMsg },
 				})
 			}
 		})

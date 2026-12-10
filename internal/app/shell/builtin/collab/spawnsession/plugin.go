@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -95,7 +96,7 @@ type Plugin struct {
 
 	mu            sync.RWMutex
 	host          stateplugins.HostContext
-	uiMounts      []*uiMount
+	uiMounts      kit.UIMountHub
 	clock         func() time.Time
 	enabled       atomic.Bool
 	offersEnabled atomic.Bool

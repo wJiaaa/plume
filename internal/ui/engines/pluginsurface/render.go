@@ -151,7 +151,7 @@ func (st *State) BuildSurfaceCard(surf Surface) {
 			if badge := strings.TrimSpace(doc.Badge); badge != "" {
 				display.Badge(display.BadgeSpec{
 					Key:      keyPrefix + "-badge",
-					Text:     badge,
+					Text:     func() string { return badge },
 					Tone:     display.BadgeNeutral,
 					FontSize: theme.FontMicro,
 				})
@@ -218,7 +218,7 @@ func (st *State) buildInlineSurface(surf Surface) {
 		if badge := strings.TrimSpace(doc.Badge); badge != "" {
 			display.Badge(display.BadgeSpec{
 				Key:      keyPrefix + "-badge",
-				Text:     badge,
+				Text:     func() string { return badge },
 				Tone:     display.BadgeNeutral,
 				FontSize: theme.FontMicro,
 			})
@@ -238,7 +238,7 @@ func (st *State) buildMarkSurface(surf Surface) {
 		}
 		el := display.Badge(display.BadgeSpec{
 			Key:      keyPrefix + "-mark",
-			Text:     label,
+			Text:     func() string { return label },
 			Tone:     display.BadgeInfo,
 			Dot:      true,
 			FontSize: theme.FontMicro,
@@ -256,7 +256,7 @@ func (st *State) buildMarkSurface(surf Surface) {
 		if label := inlineLabel(doc); label != "" {
 			display.Badge(display.BadgeSpec{
 				Key:      keyPrefix + "-mark",
-				Text:     label,
+				Text:     func() string { return label },
 				Tone:     display.BadgeInfo,
 				Dot:      true,
 				FontSize: theme.FontMicro,
@@ -314,7 +314,7 @@ func (st *State) buildBannerSurface(surf Surface) {
 					}
 					display.Badge(display.BadgeSpec{
 						Key:      keyPrefix + "-badge",
-						Text:     badge,
+						Text:     func() string { return badge },
 						Tone:     tone,
 						FontSize: theme.FontMicro,
 					})

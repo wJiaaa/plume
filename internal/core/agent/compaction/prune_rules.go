@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"plume/internal/core/llm"
@@ -152,7 +151,7 @@ func collectTailToolCalls(tail []llm.Message) map[string]tailToolCall {
 			name := strings.ToLower(strings.TrimSpace(part.Name))
 			calls[part.ID] = tailToolCall{
 				name:          name,
-				canonicalArgs: canonicalJSONString(part.Input),
+				canonicalArgs: llm.CanonicalToolArguments(string(part.Input)),
 				path:          normalizePrunePath(extractPathArg(part.Input)),
 			}
 		}
@@ -252,54 +251,6 @@ func isNoContentToolResult(toolName, raw string) bool {
 		}
 	}
 	return false
-}
-
-func canonicalJSONString(raw json.RawMessage) string {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return "{}"
-	}
-	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
-		return trimmed
-	}
-	var b strings.Builder
-	writeCanonicalJSON(&b, v)
-	return b.String()
-}
-
-func writeCanonicalJSON(b *strings.Builder, v any) {
-	switch val := v.(type) {
-	case map[string]any:
-		keys := make([]string, 0, len(val))
-		for k := range val {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		b.WriteByte('{')
-		for i, k := range keys {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			kb, _ := json.Marshal(k)
-			b.Write(kb)
-			b.WriteByte(':')
-			writeCanonicalJSON(b, val[k])
-		}
-		b.WriteByte('}')
-	case []any:
-		b.WriteByte('[')
-		for i, item := range val {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			writeCanonicalJSON(b, item)
-		}
-		b.WriteByte(']')
-	default:
-		enc, _ := json.Marshal(val)
-		b.Write(enc)
-	}
 }
 
 func viewsEqual(a, b map[string][]string) bool {

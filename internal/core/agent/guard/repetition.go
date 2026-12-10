@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
@@ -229,7 +228,7 @@ func exactCallFingerprint(name string, input json.RawMessage, resultText string,
 	h := sha256.New()
 	_, _ = h.Write([]byte(strings.TrimSpace(name)))
 	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(canonicalJSONBytes(input)))
+	_, _ = h.Write([]byte(llm.CanonicalToolArguments(string(input))))
 	_, _ = h.Write([]byte{0})
 	if isError {
 		_, _ = h.Write([]byte("err:"))
@@ -275,52 +274,4 @@ func pageCallFingerprint(name string, input json.RawMessage) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(name) + "\x00" + string(b), true
-}
-
-func canonicalJSONBytes(raw json.RawMessage) []byte {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return []byte("{}")
-	}
-	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
-		return []byte(trimmed)
-	}
-	var b strings.Builder
-	writeCanonicalValue(&b, v)
-	return []byte(b.String())
-}
-
-func writeCanonicalValue(b *strings.Builder, v any) {
-	switch val := v.(type) {
-	case map[string]any:
-		keys := make([]string, 0, len(val))
-		for k := range val {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		b.WriteByte('{')
-		for i, k := range keys {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			kb, _ := json.Marshal(k)
-			b.Write(kb)
-			b.WriteByte(':')
-			writeCanonicalValue(b, val[k])
-		}
-		b.WriteByte('}')
-	case []any:
-		b.WriteByte('[')
-		for i, item := range val {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			writeCanonicalValue(b, item)
-		}
-		b.WriteByte(']')
-	default:
-		enc, _ := json.Marshal(val)
-		b.Write(enc)
-	}
 }

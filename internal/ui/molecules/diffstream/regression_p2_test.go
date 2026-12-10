@@ -15,7 +15,7 @@ func TestP2ToolbarSplitFuncSyncsSegmentedSelection(t *testing.T) {
 			Key:           "p2-tb",
 			FileCountText: "2 files",
 			CanSplit:      true,
-			SplitFunc:     splitSig.Get,
+			Split:         splitSig.Get,
 			Reduced:       true,
 			UnifiedLabel:  "Unified",
 			SplitLabel:    "Split",

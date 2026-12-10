@@ -339,15 +339,15 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 
 		loopLabelFn := locales.PreviewMediaLoop
 		kit.IconButton(kit.IconButtonSpec{
-			Key:         key + "-loop",
-			Icon:        icons.Repeat,
-			LabelFunc:   loopLabelFn,
-			TooltipFunc: loopLabelFn,
-			Size:        24,
-			IconSize:    13,
-			Radius:      pal.Peek().RSM,
-			ActiveFunc:  loopMemo.Get,
-			OnClick:     ms.onLoop,
+			Key:      key + "-loop",
+			Icon:     icons.Repeat,
+			Label:    loopLabelFn,
+			Tooltip:  loopLabelFn,
+			Size:     24,
+			IconSize: 13,
+			Radius:   pal.Peek().RSM,
+			Active:   loopMemo.Get,
+			OnClick:  ms.onLoop,
 		})
 	})
 }
@@ -355,8 +355,11 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 func (a *view) buildMediaFallbackPane(tab *state.PanelTab, st *state.PreviewPanelState, ic *ui.SVG) {
 	ui.DynamicOn(ui.Current().Locale, func(loc string) {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key: fmt.Sprintf("prev-media-fb-%d", tab.Id), Icon: ic, Title: filepath.Base(st.Path), Subtitle: locales.In(loc).PreviewMediaUnsupported(),
-			Actions: func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tab.Id), st.Path, false, nil) },
+			Key:      fmt.Sprintf("prev-media-fb-%d", tab.Id),
+			Icon:     ic,
+			Title:    func() string { return filepath.Base(st.Path) },
+			Subtitle: func() string { return locales.In(loc).PreviewMediaUnsupported() },
+			Actions:  func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tab.Id), st.Path, false, nil) },
 		})
 	})
 }

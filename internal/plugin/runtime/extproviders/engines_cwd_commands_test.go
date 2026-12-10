@@ -158,15 +158,21 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 	_ = hub2.SlashCommands(prov2, "/ws/p2")
 	<-invDone
 	// 等待 goroutine 落入负缓存。
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		hub2.cwdCache.mu.Lock()
 		marked := hub2.cwdCache.unsupported[prov2] && !hub2.cwdCache.inflight[prov2+"\x00/ws/p2"]
 		hub2.cwdCache.mu.Unlock()
 		if marked {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("timed out waiting for unsupported cwd negative cache")
+		}
 	}
 	for range 10 {
 		_ = hub2.SlashCommands(prov2, "/ws/p2")
@@ -224,15 +230,21 @@ func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testin
 	<-inFlightEntered
 	hub3.OnProviderChanged("plug.a")
 	close(releaseInFlight)
-	deadline = time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
+	deadline2 := time.After(time.Second)
+	tick2 := time.NewTicker(5 * time.Millisecond)
+	defer tick2.Stop()
+	for {
 		hub3.cwdCache.mu.Lock()
 		done := !hub3.cwdCache.inflight[provA+"\x00/ws/aba"]
 		hub3.cwdCache.mu.Unlock()
 		if done {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-tick2.C:
+		case <-deadline2:
+			t.Fatal("timed out waiting for stale in-flight cwd fetch to settle")
+		}
 	}
 	hub3.cwdCache.mu.Lock()
 	_, hasStaleA := hub3.cwdCache.entries[provA+"\x00/ws/aba"]

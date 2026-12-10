@@ -222,8 +222,13 @@ func (a *view) buildSkinStudioOverlay() {
 					ui.Spacer()
 					closeTipFn := locales.SettingsCloseTooltip
 					kit.IconButton(kit.IconButtonSpec{
-						Key: "skin-studio-close", Icon: icons.Close, LabelFunc: closeTipFn, TooltipFunc: closeTipFn,
-						Size: 30, IconSize: 15, Tone: kit.IconToneMuted,
+						Key:      "skin-studio-close",
+						Icon:     icons.Close,
+						Label:    closeTipFn,
+						Tooltip:  closeTipFn,
+						Size:     30,
+						IconSize: 15,
+						Tone:     kit.IconToneMuted,
 						OnClick: func() {
 							if !a.SkinStudio.DialogOpen {
 								return
@@ -332,15 +337,25 @@ func (a *view) buildSkinStudioHead(msgsFn func() locales.Messages, selMemo *ui.M
 			cardRadius := theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) })
 			aiTip := func() string { return msgsFn().SkinStudioAi() }
 			kit.IconButton(kit.IconButtonSpec{
-				Key: "skin-act-ai", Icon: icons.Paintbrush, LabelFunc: aiTip, TooltipFunc: aiTip,
-				Size: theme.HeightMD, IconSize: 15, Tone: kit.IconToneAccent,
-				OnClick: func() { a.draftAISkinDesign(msgsFn()) },
+				Key:      "skin-act-ai",
+				Icon:     icons.Paintbrush,
+				Label:    aiTip,
+				Tooltip:  aiTip,
+				Size:     theme.HeightMD,
+				IconSize: 15,
+				Tone:     kit.IconToneAccent,
+				OnClick:  func() { a.draftAISkinDesign(msgsFn()) },
 			}).Style(cardRadius)
 			impTip := func() string { return msgsFn().SkinStudioImport() }
 			kit.IconButton(kit.IconButtonSpec{
-				Key: "skin-act-import", Icon: icons.ClipboardPaste, LabelFunc: impTip, TooltipFunc: impTip,
-				Size: theme.HeightMD, IconSize: 15, Tone: kit.IconToneAccent,
-				DisabledFunc: func() bool { return !selMemo.Get().ready },
+				Key:      "skin-act-import",
+				Icon:     icons.ClipboardPaste,
+				Label:    impTip,
+				Tooltip:  impTip,
+				Size:     theme.HeightMD,
+				IconSize: 15,
+				Tone:     kit.IconToneAccent,
+				Disabled: func() bool { return !selMemo.Get().ready },
 				OnClick: func() {
 					a.SkinStudio.ActionErr = nil
 					a.SkinStudio.ImportSource = ""
@@ -351,9 +366,14 @@ func (a *view) buildSkinStudioHead(msgsFn func() locales.Messages, selMemo *ui.M
 			}).Style(cardRadius)
 			restTip := func() string { return msgsFn().SkinStudioRestore() }
 			kit.IconButton(kit.IconButtonSpec{
-				Key: "skin-act-restore", Icon: icons.RotateCcw, LabelFunc: restTip, TooltipFunc: restTip,
-				Size: theme.HeightMD, IconSize: 15, Tone: kit.IconToneAccent,
-				DisabledFunc: func() bool {
+				Key:      "skin-act-restore",
+				Icon:     icons.RotateCcw,
+				Label:    restTip,
+				Tooltip:  restTip,
+				Size:     theme.HeightMD,
+				IconSize: 15,
+				Tone:     kit.IconToneAccent,
+				Disabled: func() bool {
 					sel := selMemo.Get()
 					return !sel.ready || !sel.hasActive
 				},

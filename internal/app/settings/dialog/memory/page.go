@@ -46,8 +46,8 @@ func BuildMemoryPage(st *State, host Host) {
 			action.IconButton(action.IconSpec{
 				Key:      "memory-refresh-btn",
 				Icon:     ic.Refresh,
-				Label:    lbl.Refresh,
-				Tooltip:  lbl.Refresh,
+				Label:    func() string { return lbl.Refresh },
+				Tooltip:  func() string { return lbl.Refresh },
 				Size:     theme.HeightMD,
 				IconSize: 13.5,
 				Tone:     action.IconToneMuted,
@@ -65,8 +65,8 @@ func BuildMemoryPage(st *State, host Host) {
 				Key:    "memory-project-disabled-banner",
 				Tone:   feedback.BannerWarning,
 				Icon:   ic.Alert,
-				Title:  lbl.ProjectDisabledBanner,
-				Detail: lbl.ProjectDisabledDetail,
+				Title:  func() string { return lbl.ProjectDisabledBanner },
+				Detail: func() string { return lbl.ProjectDisabledDetail },
 			})
 		})
 
@@ -76,7 +76,7 @@ func BuildMemoryPage(st *State, host Host) {
 					Key:    "memory-load-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Detail: st.LoadError,
+					Detail: func() string { return st.LoadError },
 				})
 			}
 			if st.ActionError != "" {
@@ -84,7 +84,7 @@ func BuildMemoryPage(st *State, host Host) {
 					Key:    "memory-action-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Detail: st.ActionError,
+					Detail: func() string { return st.ActionError },
 				})
 			}
 		})
@@ -258,11 +258,11 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, lbl
 		ui.DynamicOn(emptyDraft.Get, func(isEmpty bool) {
 			action.Button(action.ButtonSpec{
 				Key:      "memory-add-user-btn",
-				Label:    lbl.AddUserAction,
+				Label:    func() string { return lbl.AddUserAction },
 				Icon:     ic.Plus,
 				Tone:     action.ToneOutline,
 				Size:     action.SizeMD,
-				Disabled: isEmpty,
+				Disabled: func() bool { return isEmpty },
 				OnClick: func() {
 					_ = AddUserMemory(st, host) // 错误写入 st.ActionError 横幅。
 				},

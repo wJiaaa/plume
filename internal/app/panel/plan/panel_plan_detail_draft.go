@@ -69,8 +69,11 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 	initSnap := ui.Untrack(readSnap)
 	if !initSnap.found {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key: fmt.Sprintf("plan-draft-empty-%d", tabID), Icon: icons.ListTodo,
-			IconSize: 26, TitleFunc: locales.PlanDetailNoStepSelected, PadBottom: 20,
+			Key:       fmt.Sprintf("plan-draft-empty-%d", tabID),
+			Icon:      icons.ListTodo,
+			IconSize:  26,
+			Title:     locales.PlanDetailNoStepSelected,
+			PadBottom: 20,
 		})
 		return
 	}
@@ -348,8 +351,14 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 									ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.ink), s.Grow(1), s.MinWidth(0))
 									if !sn.reviewing {
 										action.IconButton(action.IconSpec{
-											Key: fmt.Sprintf("%s-cm-rm-%d", keyPrefix, cIdx), Icon: icons.Close, LabelFunc: rmTip, TooltipFunc: rmTip,
-											Size: 20, IconSize: 10.5, ShrinkZero: true, OnClick: func() { removeStepComment(cIdx) },
+											Key:        fmt.Sprintf("%s-cm-rm-%d", keyPrefix, cIdx),
+											Icon:       icons.Close,
+											Label:      rmTip,
+											Tooltip:    rmTip,
+											Size:       20,
+											IconSize:   10.5,
+											ShrinkZero: true,
+											OnClick:    func() { removeStepComment(cIdx) },
 										}).Style(planRadiusXSStyle(rc.pal))
 									}
 								})
@@ -373,21 +382,31 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 			).Children(func() {
 				if a.host.OnKeepPlanning != nil {
 					action.Button(action.ButtonSpec{
-						Key: keyPrefix + "-keep-planning", Icon: icons.Sparkles,
-						LabelFunc: func() string {
+						Key:  keyPrefix + "-keep-planning",
+						Icon: icons.Sparkles,
+						Label: func() string {
 							if isReviewing() {
 								return msgsFn().PlanDetailReviewingBtn()
 							}
 							return msgsFn().PlanDetailKeepPlanning()
 						},
-						Tone: action.ToneSecondary, Size: action.SizeMD, IconSize: 12.5, DisabledFunc: isReviewing, OnClick: a.host.OnKeepPlanning,
+						Tone:     action.ToneSecondary,
+						Size:     action.SizeMD,
+						IconSize: 12.5,
+						Disabled: isReviewing,
+						OnClick:  a.host.OnKeepPlanning,
 					})
 				}
 				if a.host.OnApprovePlan != nil {
 					action.Button(action.ButtonSpec{
-						Key: keyPrefix + "-approve-plan", Icon: icons.Check,
-						LabelFunc: func() string { return msgsFn().PlanDetailApprovePlan() },
-						Tone:      action.TonePrimary, Size: action.SizeMD, IconSize: 12.5, DisabledFunc: isReviewing, OnClick: a.host.OnApprovePlan,
+						Key:      keyPrefix + "-approve-plan",
+						Icon:     icons.Check,
+						Label:    func() string { return msgsFn().PlanDetailApprovePlan() },
+						Tone:     action.TonePrimary,
+						Size:     action.SizeMD,
+						IconSize: 12.5,
+						Disabled: isReviewing,
+						OnClick:  a.host.OnApprovePlan,
 					})
 				}
 			})
@@ -413,8 +432,14 @@ func (a *view) buildDraftInlineAddRow(
 				Style(s.Width(s.Fill), s.FontSize(theme.FontCaption), s.TextColor(rc.ink), s.PlaceholderColor(rc.inkFaint))
 		})
 		action.Button(action.ButtonSpec{
-			Key: key + "-add", Icon: btnIcon, LabelFunc: btnLabelFn, Tone: tone, Size: action.SizeMD, IconSize: 12,
-			DisabledFunc: func() bool { return isReviewing() || strings.TrimSpace(sig.Get()) == "" }, OnClick: onSubmit,
+			Key:      key + "-add",
+			Icon:     btnIcon,
+			Label:    btnLabelFn,
+			Tone:     tone,
+			Size:     action.SizeMD,
+			IconSize: 12,
+			Disabled: func() bool { return isReviewing() || strings.TrimSpace(sig.Get()) == "" },
+			OnClick:  onSubmit,
 		})
 	})
 }

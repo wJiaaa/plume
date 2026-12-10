@@ -2,19 +2,16 @@
 package websearch
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"plume/internal/infra/redact"
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/vault"
 )
 
@@ -241,7 +238,7 @@ func (s *SettingsStore) writeLocked(cfg SearchSettings) error {
 		return fmt.Errorf("websearch: marshal settings: %s", redact.Text(err.Error()))
 	}
 	payload = append(payload, '\n')
-	if err := writeFileAtomic(s.path, payload, 0o600); err != nil {
+	if err := atomicfile.WritePrivate(s.path, payload); err != nil {
 		return fmt.Errorf("websearch: write settings: %s", redact.Text(err.Error()))
 	}
 	return nil
@@ -270,56 +267,4 @@ func normalizeSettings(in SearchSettings) SearchSettings {
 		}
 	}
 	return out
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	var randBuf [6]byte
-	if _, err := rand.Read(randBuf[:]); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", path, os.Getpid(), hex.EncodeToString(randBuf[:]))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = f.Close()
-		}
-		_ = os.Remove(tmp)
-	}()
-	if err := f.Chmod(mode); err != nil && runtime.GOOS != "windows" {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	closed = true
-	return renameFileWithRetry(tmp, path)
-}
-
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := range attempts {
-		if err := os.Rename(src, dst); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
 }

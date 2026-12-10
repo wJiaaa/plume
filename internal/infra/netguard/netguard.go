@@ -1,7 +1,8 @@
 // Package netguard 提供全仓统一的 L0 抗 SSRF 与 DNS Rebinding HTTP 客户端及 URL/IP 校验器。
 // 仅依赖 Go 标准库，零业务与 GUI 依赖，默认禁用环境代理并强制 TLS 1.2+。
 //
-// netguard.go 定义 Options、NewClient、ValidateURL、ValidateIP 与安全拨号/重定向策略。
+// netguard.go 定义 Options、NewClient、ValidateURL、ValidateIP、IsBlockedSSRFPrefix、
+// SameOriginStrict 与安全拨号/重定向策略。
 package netguard
 
 import (
@@ -26,30 +27,28 @@ const (
 	defaultIdleConnTimeout       = 30 * time.Second
 )
 
-// blockedPrefixes 覆盖全部保留、私有、CGNAT（含云元数据）、链路本地、组播、文档与 NAT64 非公网网段。
-var blockedPrefixes = []netip.Prefix{
+// blockedSSRFPrefixes 覆盖标准库 IsPrivate/IsLoopback/IsLinkLocal*/IsMulticast/IsUnspecified
+// 之外的全部 SSRF 高危保留/过渡网段：当前网络 0.0.0.0/8、CGNAT/云元数据/Tailscale 100.64.0.0/10、
+// IETF/文档/基准（含 Fake-IP 198.18.0.0/15）/未来保留 240.0.0.0/4、NAT64 64:ff9b::/96 与 64:ff9b:1::/48、
+// 丢弃/文档/ORCHID/6to4/IPv4 兼容段 ::/96 以及废弃 IPv6 站点本地段 fec0::/10。
+var blockedSSRFPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("192.168.0.0/16"),
 	FakeIPPrefix,
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("224.0.0.0/4"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("2001:db8::/32"),
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("::/96"),
 	netip.MustParsePrefix("fec0::/10"),
-	netip.MustParsePrefix("ff00::/8"),
 }
 
 // Options 配置统一抗 SSRF / DNS Rebinding HTTP 客户端的超时、重定向、协议、回环、TUN Fake-IP 与主机白名单策略。
@@ -151,6 +150,28 @@ func ValidateURL(raw string, allowHTTP, allowLoopback bool) (*url.URL, error) {
 	return u, nil
 }
 
+// IsBlockedSSRFPrefix 判断解包 IPv4-mapped IPv6 并剥离 Zone 后的有效地址是否命中 SSRF 高危保留/过渡网段。
+//
+// 契约边界：
+//   - 仅判断标准库 IsPrivate/IsLoopback/IsLinkLocal*/IsMulticast/IsUnspecified 之外的高危 CIDR 禁段
+//     （含 198.18.0.0/15，不执行本机 TUN Fake-IP 豁免；需对公网域名经 DNS 解析出的 Fake-IP 放行时，
+//     由调用方在解析阶段结合 IsAllowedTUNFakeIP 判定，或直接使用 NewClient）；
+//   - 无效地址（!addr.IsValid()）返回 false，调用方应先校验 addr.IsValid() 与 Zone；
+//   - 注意 ::/96 数值上覆盖 ::/128 与 ::1/128，若调用方需要支持 allowLoopback（如 ValidateIP），
+//     必须先单独判定 addr.Unmap().IsLoopback()，再调用本函数。
+func IsBlockedSSRFPrefix(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	u := addr.Unmap().WithZone("")
+	for _, pfx := range blockedSSRFPrefixes {
+		if pfx.Contains(u) {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateIP 校验 IP 地址属于可公开路由单播地址；自动解包 IPv4-mapped IPv6，
 // 拒绝任何携带非空 Zone 的地址，仅在 allowLoopback 为 true 时放行 127.0.0.0/8 与 ::1/128。
 func ValidateIP(ip netip.Addr, allowLoopback bool) error {
@@ -171,10 +192,8 @@ func ValidateIP(ip netip.Addr, allowLoopback bool) error {
 		u.IsInterfaceLocalMulticast() || u.IsMulticast() || u.IsUnspecified() || !u.IsGlobalUnicast() {
 		return fmt.Errorf("netguard: blocked SSRF non-public IP %s", u)
 	}
-	for _, pfx := range blockedPrefixes {
-		if pfx.Contains(u) {
-			return fmt.Errorf("netguard: blocked SSRF reserved IP %s", u)
-		}
+	if IsBlockedSSRFPrefix(u) {
+		return fmt.Errorf("netguard: blocked SSRF reserved IP %s", u)
 	}
 	return nil
 }
@@ -277,6 +296,37 @@ func hasControlChar(s string) bool {
 	return false
 }
 
+// SameOriginStrict 按严格同源规则（scheme、大小写不敏感主机名与规范化默认端口）判断两个 URL 是否同源。
+//
+// 契约边界：
+//   - 任一参数为 nil、去除空白后 scheme 为空、或剥离至多一个 FQDN 尾点后主机名为空均返回 false；
+//   - 仅剥离单个 FQDN 尾点（example.com. 与 example.com 同源），多尾点（example.com..）与单点（.）不视为同源；
+//   - 默认端口按 http→80、https→443 规范化，其余协议仅比较显式端口；
+//   - 适用于 OAuth 凭据注入、MCP HTTP/SSE 重定向与端点校验等严格凭据隔离路径。
+func SameOriginStrict(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	sa := strings.ToLower(strings.TrimSpace(a.Scheme))
+	sb := strings.ToLower(strings.TrimSpace(b.Scheme))
+	if sa == "" || sa != sb {
+		return false
+	}
+	ha := strings.ToLower(strings.TrimSuffix(a.Hostname(), "."))
+	hb := strings.ToLower(strings.TrimSuffix(b.Hostname(), "."))
+	if ha == "" || ha != hb {
+		return false
+	}
+	return effectivePort(sa, a.Port()) == effectivePort(sb, b.Port())
+}
+
+// sameOrigin 仅供 NewClient.CheckRedirect 判定是否剥离跨源重定向敏感请求头（Authorization/Proxy-Authorization/Cookie）。
+//
+// 刻意保留与 SameOriginStrict 的宽松语义差异（不可直接复用于凭据授权或跨源阻断路径）：
+//   - 调用前每跳目标 URL 均已由 ValidateURL 校验为非空 http/https 与合法主机名；
+//   - 直接调用本函数时，不对 Scheme 做 TrimSpace，对双空 scheme（//host）、双空 host（https:///）返回 true，
+//     且经 normalizeHost 使用 strings.TrimRight(h, ".") 吸收多尾点（example.com.. 与 example.com 等价）；
+//   - 凡需严格拒绝空 scheme/空 host/多尾点的凭据隔离路径，应改用 SameOriginStrict。
 func sameOrigin(a, b *url.URL) bool {
 	if a == nil || b == nil {
 		return false

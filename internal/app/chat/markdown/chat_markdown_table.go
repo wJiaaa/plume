@@ -335,13 +335,13 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 						ic = icons.MoveHorizontal
 					}
 					kit.IconButton(kit.IconButtonSpec{
-						Key:       "mdtbl-wrapbtn-" + tableKey,
-						Icon:      ic,
-						LabelFunc: tipFn,
-						Size:      24,
-						IconSize:  13,
-						Tone:      kit.IconToneMuted,
-						Active:    wrapped,
+						Key:      "mdtbl-wrapbtn-" + tableKey,
+						Icon:     ic,
+						Label:    tipFn,
+						Size:     24,
+						IconSize: 13,
+						Tone:     kit.IconToneMuted,
+						Active:   func() bool { return wrapped },
 						OnClick: func() {
 							next := !wrappedSig.Peek()
 							if a.Composer.MdTableWrap == nil {

@@ -181,8 +181,13 @@ func (a *view) buildGitDiffFileItem(spec gitDiffFileItemSpec) {
 				ui.Show(showActions, func() {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 						btn, _ := kit.CopyIconButton(kit.CopyButtonSpec{
-							Key: fmt.Sprintf("git-df-cp-%d-%s", tabID, item.Key), Label: locales.GitDiffCopyPath(),
-							Text: item.Path, Copied: copied, Size: 22, IconSize: 12, Radius: pal.Peek().RBtn,
+							Key:      fmt.Sprintf("git-df-cp-%d-%s", tabID, item.Key),
+							Label:    locales.GitDiffCopyPath(),
+							Text:     func() string { return item.Path },
+							Copied:   copied,
+							Size:     22,
+							IconSize: 12,
+							Radius:   pal.Peek().RBtn,
 						})
 						btn.Tooltip(func() string {
 							if copied.Get() {
@@ -323,11 +328,11 @@ func (a *view) buildGitDiffFileBody(tabID int, st *state.GitPanelState, item git
 			})
 			dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, item.Key, entry.Gen)
 			if entry.Fit {
-				editor.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill))
+				kit.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill))
 			} else {
 				box := ui.Box().Key(dvKey+"-box").Style(s.Width(s.Fill), s.Height(420), s.Overflow(s.Clip))
 				kit.GuardNestedEditorScroll(box, ds.ScrollY)
-				box.Children(func() { editor.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill), s.Height(s.Fill)) })
+				box.Children(func() { kit.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill), s.Height(s.Fill)) })
 			}
 		})
 	})

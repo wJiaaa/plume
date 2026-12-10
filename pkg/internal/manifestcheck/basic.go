@@ -164,6 +164,9 @@ func IsValidTagName(s string) bool {
 }
 
 // IsValidServiceName 校验跨插件命名服务标识或工具引用名。
+//
+// 长度须为 1..64 字节，首字节须为小写 ASCII 字母（a-z），其余字节仅允许 [a-z0-9_.-]，
+// 禁止以 '.' 或 '-' 结尾，且禁止包含连续双点 ".."。
 func IsValidServiceName(s string) bool {
 	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] == '.' || s[len(s)-1] == '-' {
 		return false
@@ -178,6 +181,9 @@ func IsValidServiceName(s string) bool {
 }
 
 // IsValidCustomScheme 校验非保留自定义资源协议 scheme 名称。
+//
+// 长度须为 2..32 字节，首字节须为小写 ASCII 字母（a-z），其余字节仅允许 [a-z0-9+.-]（拒绝大写字符），
+// 并拒绝 13 个内置/保留协议：http、https、file、data、blob、javascript、ws、wss、plume、plume-plugin-ui、media、artifact、scratch。
 func IsValidCustomScheme(s string) bool {
 	if len(s) < 2 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
 		return false

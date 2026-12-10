@@ -119,8 +119,12 @@ func (p *Plugin) buildSignedOutStagePane(r ui.Reader[theme.Palette], c *ui.Conte
 		ui.Text(prLocFn(c, locales.Messages.PrEmptyNoAccountsTitle)).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.TextAlign(s.Center))
 		ui.Text(prLocFn(c, locales.Messages.PrHostsSupported)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.TextAlign(s.Center))
 		action.Button(action.ButtonSpec{
-			Key: "pr-stage-open-hosting-settings", LabelFunc: prLocFn(c, locales.Messages.PrEmptyAddAccount),
-			Icon: icons.UserPlus, Tone: action.ToneOutline, Size: action.SizeMD, OnClick: func() { p.openHostingSettings() },
+			Key:     "pr-stage-open-hosting-settings",
+			Label:   prLocFn(c, locales.Messages.PrEmptyAddAccount),
+			Icon:    icons.UserPlus,
+			Tone:    action.ToneOutline,
+			Size:    action.SizeMD,
+			OnClick: func() { p.openHostingSettings() },
 		})
 	})
 }
@@ -391,9 +395,14 @@ func (p *Plugin) buildSidebarPRRow(
 					anim.HoverRevealTransition(),
 				).Children(func() {
 					action.IconButton(action.IconSpec{
-						Key: rowKey + "-ext", Icon: icons.ExternalLink,
-						LabelFunc: prLocFn(c, locales.Messages.PrOpenExternal), TooltipFunc: prLocFn(c, locales.Messages.PrOpenExternal),
-						Size: 22, IconSize: 13, ShrinkZero: true, OnClick: func() { p.openURL(url) },
+						Key:        rowKey + "-ext",
+						Icon:       icons.ExternalLink,
+						Label:      prLocFn(c, locales.Messages.PrOpenExternal),
+						Tooltip:    prLocFn(c, locales.Messages.PrOpenExternal),
+						Size:       22,
+						IconSize:   13,
+						ShrinkZero: true,
+						OnClick:    func() { p.openURL(url) },
 					})
 				})
 			})

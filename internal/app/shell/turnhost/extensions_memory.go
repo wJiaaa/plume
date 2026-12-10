@@ -382,9 +382,6 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 	h.OnConfirmLocalUpload = func(a sidebarext.LocalUploadApproval) error {
 		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
 	}
-	h.OnInstallLocalPlugin = func(dir string) error {
-		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval{Dir: dir})
-	}
 	h.OnUninstallLocalPlugin = func(id string) error { return marketops.UninstallLocalPluginAsync(s, mktDeps, id) }
 	if th != nil && th.PluginDetailMeta != nil {
 		h.PluginDetailMeta = th.PluginDetailMeta

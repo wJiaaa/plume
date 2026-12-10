@@ -8,32 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
-
-func boolValueReader[V ui.BoolValue](v V) (read func() bool, staticVal bool, isStatic bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, x, true
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }, false, true
-		}
-		return x, false, false
-	case *ui.Signal[bool]:
-		return x.Get, false, false
-	case *ui.Memo[bool]:
-		return x.Get, false, false
-	case *ui.Async[bool]:
-		return x.Get, false, false
-	default:
-		return func() bool { return false }, false, true
-	}
-}
 
 func stringValueReader[T ui.StringValue](v T) (read func() string, staticVal string, isStatic bool) {
 	switch x := any(v).(type) {
@@ -85,24 +64,6 @@ func textColorAttr[C ColorValue](v C) s.Attr {
 func reducedReader(staticReduced bool) func() bool {
 	redFn := theme.Reduced()
 	return func() bool { return staticReduced || redFn() }
-}
-
-func float32ValueReader[V layout.Float32Value](v V) (read func() float32, staticVal float32, isStatic bool) {
-	switch x := any(v).(type) {
-	case float32:
-		return func() float32 { return x }, x, true
-	case func() float32:
-		if x == nil {
-			return func() float32 { return 0 }, 0, true
-		}
-		return x, 0, false
-	case *ui.Signal[float32]:
-		return x.Get, 0, false
-	case *ui.Memo[float32]:
-		return x.Get, 0, false
-	default:
-		return func() float32 { return 0 }, 0, true
-	}
 }
 
 // PlumeSegmented 透传 form.Segmented 渲染分段选择器。
@@ -164,14 +125,14 @@ func PlumeCollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() b
 }
 
 // PlumeRevealRows 透传 display.RevealRows。
-func PlumeRevealRows[N display.IntValue](key string, rowCount N, live, reduced bool, fn func()) {
+func PlumeRevealRows[N motion.IntValue](key string, rowCount N, live, reduced bool, fn func()) {
 	display.RevealRows(key, rowCount, live, reduced, fn)
 }
 
 // ChevronHoverColor 以 200ms --plume-e-out 平滑过渡折叠箭头在静息与悬停/激活态之间的前景色，
 // 主题渐变期与 Epoch 切换时通过 theme.AnimateColorTo 瞬切零回闪。
 func ChevronHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H, idle, active func(theme.Palette) s.Color) *ui.AnimatedColor {
-	readHot, _, _ := boolValueReader(hot)
+	readHot, _, _ := motion.BoolValueReader(hot)
 	animSpec := ui.Animation{
 		Duration:  PlumeDurationBase,
 		Ease:      EasePlumeOut,
@@ -196,7 +157,7 @@ func ChevronHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H, idle
 
 // RotatingChevron 画 0°→90° 旋转的展开/折叠小箭头，统一曲线（200ms --plume-e-out）与基线微调。
 func RotatingChevron[V ui.BoolValue, C ColorValue](open V, size float32, col C, offsetY float32, reduced bool) ui.Element {
-	readOpen, staticOpen, isStatic := boolValueReader(open)
+	readOpen, staticOpen, isStatic := motion.BoolValueReader(open)
 	ic := ui.Icon(icons.Chevron).Style(s.Width(size), s.Height(size), textColorAttr(col), s.NoShrink(true))
 	if isStatic {
 		rot := float32(0)
@@ -219,8 +180,8 @@ func RotatingChevron[V ui.BoolValue, C ColorValue](open V, size float32, col C, 
 // ToolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px 正中心旋转（240ms --plume-e-out），
 // 显隐走 120ms --plume-e-soft（可展开时 0.80 透明度，不可展开时透明占位防行内跳动）。
 func ToolChevron[O, S ui.BoolValue, C ColorValue](key string, open O, shown S, col C, reduced bool) ui.Element {
-	readOpen, staticOpen, openStatic := boolValueReader(open)
-	readShown, staticShown, shownStatic := boolValueReader(shown)
+	readOpen, staticOpen, openStatic := motion.BoolValueReader(open)
+	readShown, staticShown, shownStatic := motion.BoolValueReader(shown)
 	readRed := reducedReader(reduced)
 	ic := ui.Icon(icons.Chevron).Key(key).Style(s.Width(12), s.Height(12), textColorAttr(col), s.NoShrink(true))
 	if shownStatic {
@@ -258,8 +219,8 @@ func ToolChevron[O, S ui.BoolValue, C ColorValue](key string, open O, shown S, c
 
 // RotatingChevronReveal 画带悬停显隐的 0°→90° 折叠箭头（用于侧栏分组头）。
 func RotatingChevronReveal[O, V ui.BoolValue, C ColorValue](open O, visible V, size float32, col C, reduced bool) ui.Element {
-	readOpen, staticOpen, openStatic := boolValueReader(open)
-	readVis, staticVis, visStatic := boolValueReader(visible)
+	readOpen, staticOpen, openStatic := motion.BoolValueReader(open)
+	readVis, staticVis, visStatic := motion.BoolValueReader(visible)
 	readRed := reducedReader(reduced)
 	ic := ui.Icon(icons.Chevron).Style(s.Width(size), s.Height(size), textColorAttr(col), s.NoShrink(true))
 	animSpec := ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}
@@ -289,7 +250,7 @@ func RotatingChevronReveal[O, V ui.BoolValue, C ColorValue](open O, visible V, s
 
 // RotatingDropdownChevron 画 0°→180° 翻转的展开/收起箭头（对齐旧 Plume Caret，120ms --plume-t-quick）。
 func RotatingDropdownChevron[V ui.BoolValue, C ColorValue](open V, size float32, col C, reduced bool) ui.Element {
-	readOpen, staticOpen, isStatic := boolValueReader(open)
+	readOpen, staticOpen, isStatic := motion.BoolValueReader(open)
 	ic := ui.Icon(icons.ChevronDown).Style(s.Width(size), s.Height(size), textColorAttr(col), s.NoShrink(true))
 	if isStatic {
 		rot := float32(0)

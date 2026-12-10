@@ -405,15 +405,7 @@ func composerDraftMatches(d *pane.ComposerDraftState, wantText string, wantAtts 
 	if d.PendingDraftSet {
 		curText = d.PendingDraft
 	}
-	if curText != wantText || !slices.Equal(d.Attachments, wantAtts) || len(d.Quotes) != len(wantQuotes) {
-		return false
-	}
-	for i := range wantQuotes {
-		if d.Quotes[i].Id != wantQuotes[i].Id || d.Quotes[i].Text != wantQuotes[i].Text || d.Quotes[i].From != wantQuotes[i].From {
-			return false
-		}
-	}
-	return true
+	return curText == wantText && slices.Equal(d.Attachments, wantAtts) && state.DraftQuotesEqual(d.Quotes, wantQuotes)
 }
 func pathWithinDir(target, dir string) bool {
 	absDir, err1 := filepath.Abs(dir)

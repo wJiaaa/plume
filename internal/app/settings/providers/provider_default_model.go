@@ -107,8 +107,8 @@ func (a *view) buildProviderTestButton(
 	case hasRes && !res.OK:
 		action.Button(action.ButtonSpec{
 			Key:     key,
-			Label:   m.ProviderTestFailed(),
-			Tooltip: res.Message,
+			Label:   func() string { return m.ProviderTestFailed() },
+			Tooltip: func() string { return res.Message },
 			Icon:    icons.CircleAlert,
 			Tone:    action.ToneDangerOutline,
 			Size:    action.SizeLG,
@@ -141,7 +141,14 @@ func (a *view) buildProviderTestButton(
 		})
 		btn.OnClick(triggerTest)
 	default:
-		action.Button(action.ButtonSpec{Key: key, Label: m.ProviderTest(), Icon: icons.Zap, Tone: action.ToneOutline, Size: action.SizeLG, OnClick: triggerTest})
+		action.Button(action.ButtonSpec{
+			Key:     key,
+			Label:   func() string { return m.ProviderTest() },
+			Icon:    icons.Zap,
+			Tone:    action.ToneOutline,
+			Size:    action.SizeLG,
+			OnClick: triggerTest,
+		})
 	}
 }
 
@@ -161,7 +168,7 @@ func (a *view) buildProviderTestFeedback(
 			Key:    "provider-test-err-banner-" + providerID,
 			Tone:   feedback.BannerDanger,
 			Icon:   icons.CircleAlert,
-			Detail: res.Message,
+			Detail: func() string { return res.Message },
 		})
 	})
 }
@@ -176,11 +183,11 @@ func (a *view) buildFetchModelsButton(
 	if !fetching {
 		action.Button(action.ButtonSpec{
 			Key:      key,
-			Label:    m.ProviderModelsFetch(),
+			Label:    func() string { return m.ProviderModelsFetch() },
 			Icon:     icons.Download,
 			Tone:     action.ToneGhost,
 			Size:     action.SizeSM,
-			Disabled: disabled,
+			Disabled: func() bool { return disabled },
 			OnClick:  onClick,
 		})
 		return
@@ -215,8 +222,8 @@ func (a *view) buildModelTestButton(
 		action.IconButton(action.IconSpec{
 			Key:      key,
 			Icon:     icons.Play,
-			Label:    m.ProviderModelsTestOne() + " " + modelID,
-			Tooltip:  tip,
+			Label:    func() string { return m.ProviderModelsTestOne() + " " + modelID },
+			Tooltip:  func() string { return tip },
 			Size:     theme.HeightCompact,
 			IconSize: 12,
 			Tone:     action.IconToneGhost,

@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // ErrExportOverwriteSource 表示导出目标路径命中正在使用的源数据库或其 WAL/SHM/Journal 文件。
@@ -39,7 +40,7 @@ func vacuumIntoAtomic(ctx context.Context, db *sqlite.DB, srcPath, dstPath strin
 			cleanup()
 			return cerr
 		}
-		if rerr := renameFileWithRetry(tmpPath, dstPath); rerr != nil {
+		if rerr := atomicfile.RenameWithRetry(tmpPath, dstPath); rerr != nil {
 			cleanup()
 			return rerr
 		}
@@ -117,7 +118,7 @@ func snapshotDiskDBAtomic(ctx context.Context, db *sqlite.DB, srcPath, dstPath s
 		cleanup()
 		return err
 	}
-	if err := renameFileWithRetry(tmpPath, dstPath); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, dstPath); err != nil {
 		cleanup()
 		return err
 	}
@@ -132,25 +133,6 @@ func checkpointComplete(rows [][]any) bool {
 	logFrames := asInt(rows[0][1])
 	checkpointed := asInt(rows[0][2])
 	return busy == 0 && (logFrames <= 0 || checkpointed >= logFrames)
-}
-
-func renameFileWithRetry(src, dst string) error {
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		err := os.Rename(src, dst)
-		if err == nil {
-			return nil
-		}
-		lastErr = err
-		if i+1 < attempts {
-			time.Sleep(time.Duration(i+1) * 20 * time.Millisecond)
-		}
-	}
-	return lastErr
 }
 
 func copyFileAtomicMode(src, dst string, mode os.FileMode) error {
@@ -215,7 +197,7 @@ func exportMemoryDBFallback(ctx context.Context, db *sqlite.DB, dstPath string) 
 		cleanup()
 		return err
 	}
-	if err := renameFileWithRetry(tmpPath, dstPath); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, dstPath); err != nil {
 		cleanup()
 		return err
 	}

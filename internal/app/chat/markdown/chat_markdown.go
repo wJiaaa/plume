@@ -209,13 +209,14 @@ func (a *view) buildDocumentMarkdown(key, text, docDir string) {
 	pal := theme.Reader()
 	curP := pal.Peek()
 	wrap := ui.Box().Key(key).Style(s.Width(s.Fill)).Selectable()
+	initTheme := a.replyMarkdownTheme(curP)
 	opts := &markdown.Options{
-		Theme:          a.replyMarkdownTheme(curP),
+		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       true,
 		ShareSelection: true,
 	}
 	if theme.IsBound() {
-		opts.ThemeFunc = func() *markdown.Theme {
+		opts.Theme = func() *markdown.Theme {
 			_ = a.Signals.Watch(kit.DomainSettings)
 			return a.replyMarkdownTheme(pal.Get())
 		}

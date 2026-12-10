@@ -90,11 +90,11 @@ func (p *Plugin) BuildToolCard(m locales.Messages, req stateplugins.ToolCardReq)
 			if canPreview {
 				intentPath := det.Path
 				btn := action.Button(action.ButtonSpec{
-					Key:       cardKey + "-preview",
-					LabelFunc: func() string { return readT().PreviewIntentBtn },
-					Icon:      icons.Eye,
-					Tone:      action.ToneOutline,
-					Size:      action.SizeSM,
+					Key:   cardKey + "-preview",
+					Label: func() string { return readT().PreviewIntentBtn },
+					Icon:  icons.Eye,
+					Tone:  action.ToneOutline,
+					Size:  action.SizeSM,
 					OnClick: func() {
 						p.openIntentPreview(intentPath)
 					},

@@ -12,7 +12,6 @@ import (
 	"os"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -360,35 +359,4 @@ func isValidCommandKey(name string) bool {
 		}
 	}
 	return true
-}
-
-func isValidServiceName(s string) bool {
-	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] == '.' || s[len(s)-1] == '-' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') || (c == '.' && s[i-1] == '.') {
-			return false
-		}
-	}
-	return true
-}
-
-func isValidResourceScheme(s string) bool {
-	if len(s) < 2 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
-			return false
-		}
-	}
-	switch strings.ToLower(s) {
-	case "http", "https", "file", "data", "blob", "javascript", "ws", "wss",
-		"plume", "plume-plugin-ui", "media", "artifact", "scratch":
-		return false
-	default:
-		return true
-	}
 }

@@ -73,8 +73,8 @@ func (r *renderCtx) renderInput(n *ResolvedNode) {
 			BoxKey:      key + "-box",
 			InputKey:    key + "-ed",
 			Value:       valSig,
-			Label:       lbl,
-			Placeholder: ph,
+			Label:       func() string { return lbl },
+			Placeholder: func() string { return ph },
 			Disabled:    disabled,
 			OnChange: func(v string) {
 				if !disabled && r.state.SetValue(name, v) {
@@ -136,10 +136,10 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 		form.Select(form.SelectSpec{
 			Key:         key + "-btn",
 			Label:       lbl,
-			ValueFunc:   displayText,
+			Value:       displayText,
 			Placeholder: ph,
 			FillWidth:   true,
-			Open:        openSig,
+			Open:        openSig.Get,
 			Disabled:    disabled,
 			OnClick: func() {
 				if disabled {

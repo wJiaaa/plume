@@ -62,6 +62,63 @@ func TestAnthropicWire_BlocksForeignResponsesReasoningHandle(t *testing.T) {
 	}
 }
 
+func TestAnthropicWire_ReordersThinkingOnMergedAssistantMessages(t *testing.T) {
+	// 中间一条纯图 user 消息因磁盘文件缺失在编码期被跳过，触发相邻两条 assistant 合并并重排 thinking 至首位。
+	supportsImages := true
+	mediaDir := t.TempDir()
+	hist := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "start"}}},
+		{
+			Role: llm.RoleAssistant,
+			API:  string(llm.APIAnthropicMessages),
+			Content: []llm.Content{
+				{Type: "thinking", Thinking: "first-thought", Signature: "sig-1"},
+				{Type: "text", Text: "first-reply"},
+			},
+		},
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "image", MediaType: "image/png", Path: "missing.png"},
+			},
+		},
+		{
+			Role: llm.RoleAssistant,
+			API:  string(llm.APIAnthropicMessages),
+			Content: []llm.Content{
+				{Type: "thinking", Thinking: "second-thought", Signature: "sig-2"},
+				{Type: "text", Text: "second-reply"},
+			},
+		},
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "next"}}},
+	}
+	client := NewAnthropic(AnthropicConfig{BaseURL: "https://example.com", Model: "claude-sonnet-4-6", MaxTokens: 4000})
+	req, err := client.newRequest(t.Context(), hist, llm.StreamOptions{
+		SupportsImages: &supportsImages,
+		MediaDir:       mediaDir,
+	})
+	if err != nil {
+		t.Fatalf("newRequest: %v", err)
+	}
+	var payload anthropicRequest
+	if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(payload.Messages) != 3 || payload.Messages[1].Role != llm.RoleAssistant {
+		t.Fatalf("expected user/assistant/user after skipping empty image msg, got %+v", payload.Messages)
+	}
+	blocks := payload.Messages[1].Content
+	if len(blocks) != 4 {
+		t.Fatalf("merged assistant blocks len = %d, want 4: %+v", len(blocks), blocks)
+	}
+	if blocks[0].Type != "thinking" || blocks[0].Thinking != "first-thought" ||
+		blocks[1].Type != "thinking" || blocks[1].Thinking != "second-thought" ||
+		blocks[2].Type != "text" || blocks[2].Text != "first-reply" ||
+		blocks[3].Type != "text" || blocks[3].Text != "second-reply" {
+		t.Fatalf("merged assistant blocks order mismatch: %+v", blocks)
+	}
+}
+
 func containsSubstring(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

@@ -117,9 +117,17 @@ func (a *view) buildArchivedToolbar(
 ) {
 	ui.Row().Key("arch-toolbar").Style(s.Width(s.Fill), s.Wrap(true), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 		kit.SearchInputBox(kit.SearchInputSpec{
-			BoxKey: "arch-search-box", InputKey: "arch-search-input", ClearKey: "arch-search-clear",
-			Query: querySig, Label: m.SettingsArchivedSearchLabel(), Placeholder: m.SettingsArchivedSearchPlaceholder(),
-			ClearLabel: m.SettingsArchivedSearchClear(), Height: 32, FontSize: 13, IconSize: 13.5, PadX: 10,
+			BoxKey:      "arch-search-box",
+			InputKey:    "arch-search-input",
+			ClearKey:    "arch-search-clear",
+			Query:       querySig,
+			Label:       m.SettingsArchivedSearchLabel(),
+			Placeholder: m.SettingsArchivedSearchPlaceholder(),
+			ClearLabel:  func() string { return m.SettingsArchivedSearchClear() },
+			Height:      32,
+			FontSize:    13,
+			IconSize:    13.5,
+			PadX:        10,
 			OnChange: func(v string) {
 				a.Settings.ArchivedQuery = v
 				a.Signals.Notify(kit.DomainSettings)
@@ -127,8 +135,11 @@ func (a *view) buildArchivedToolbar(
 		}).Style(s.Basis(180), s.MaxWidth(s.Percent(100)))
 
 		filterSel := form.Select(form.SelectSpec{
-			Key: "arch-proj-filter", Label: m.SettingsArchivedFilterAll(), Width: 144, Height: 32,
-			ValueFunc: func() string {
+			Key:    "arch-proj-filter",
+			Label:  m.SettingsArchivedFilterAll(),
+			Width:  144,
+			Height: 32,
+			Value: func() string {
 				_ = a.Signals.Watch(kit.DomainSettings)
 				if a.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
 					return m.SettingsArchivedLooseGroup()

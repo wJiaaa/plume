@@ -287,7 +287,7 @@ func (p *Plugin) buildGalleryAlbumHeader(
 						Query:       p.searchQuerySig,
 						Label:       lm.GallerySearchPlaceholder(),
 						Placeholder: lm.GallerySearchPlaceholder(),
-						ClearLabel:  lm.CommonClearSearch(),
+						ClearLabel:  func() string { return lm.CommonClearSearch() },
 						Ref:         &p.searchEl,
 						OnChange:    func(q string) { p.searchQuery = q },
 					})

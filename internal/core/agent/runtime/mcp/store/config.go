@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // ErrConfigBroken 表示磁盘 JSON 配置文件语法损坏，写操作必须拒绝以避免覆写丢失。
@@ -149,7 +151,7 @@ func WriteConfigFile(path string, cfg ConfigFile) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("mcp store: mkdir %s: %w", filepath.Dir(path), err)
 	}
-	return writeFilePrivateAtomic(path, encoded)
+	return atomicfile.WritePrivate(path, encoded)
 }
 
 // ReadProjectServers 读取项目级 MCP 配置（优先 <project>/.plume/mcp.json，其次 <project>/.mcp.json）。
@@ -318,5 +320,5 @@ func WriteProjectServers(projectRoot string, servers []ServerConfig) error {
 		return err
 	}
 	encoded = append(encoded, '\n')
-	return writeFilePrivateAtomic(path, encoded)
+	return atomicfile.WritePrivate(path, encoded)
 }

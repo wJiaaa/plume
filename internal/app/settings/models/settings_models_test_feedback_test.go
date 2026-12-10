@@ -42,14 +42,19 @@ func fakeSSE(status int, body string) *http.Response {
 
 func waitUntil(t *testing.T, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		if cond() {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("等待超时：%s", desc)
+		}
 	}
-	t.Fatalf("等待超时：%s", desc)
 }
 
 func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testing.T) {

@@ -64,19 +64,12 @@ func buildDraftFooterBar(
 					s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 				)
 			}, func() {
-				if labels.dynamic != nil {
-					ui.Show(func() bool { return labels.read().DraftFooterHint != "" }, func() {
-						labels.text(func(l Labels) string { return l.DraftFooterHint }).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(faintCol),
-							s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
-						)
-					})
-				} else if labels.static.DraftFooterHint != "" {
-					ui.Text(labels.static.DraftFooterHint).Style(
+				ui.Show(func() bool { return labels.read().DraftFooterHint != "" }, func() {
+					labels.text(func(l Labels) string { return l.DraftFooterHint }).Style(
 						s.FontSize(theme.FontCaption), s.TextColor(faintCol),
 						s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 					)
-				}
+				})
 			})
 		})
 
@@ -184,15 +177,16 @@ func buildPulseDot(key string, pal ui.Reader[theme.Palette], activeMemo *ui.Memo
 		dot.Repaint()
 	})
 	theme.RepaintOn(dot, pal)
+	const planPulsePeriodMs = 1500.0
 	dot.Draw(func(painter *ui.Painter, r ui.Rect) {
 		alpha := float32(0.78)
 		if !curReduced {
 			painter.AnimationFrameRate(planDecorativeFPS)
-			ms := math.Mod(float64(painter.Now().UnixMilli()), substepPulsePeriodMs)
+			ms := math.Mod(float64(painter.Now().UnixMilli()), planPulsePeriodMs)
 			if ms < 0 {
-				ms += substepPulsePeriodMs
+				ms += planPulsePeriodMs
 			}
-			wave := 0.5 + 0.5*math.Sin(2*math.Pi*ms/substepPulsePeriodMs)
+			wave := 0.5 + 0.5*math.Sin(2*math.Pi*ms/planPulsePeriodMs)
 			alpha = float32(0.35 + 0.55*wave)
 		}
 		cx, cy := r.X+r.W*0.5, r.Y+r.H*0.5

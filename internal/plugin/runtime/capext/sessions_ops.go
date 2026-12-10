@@ -149,7 +149,7 @@ func (h *sessionHandler) writeScheduleWakeup(ctx context.Context, req capgate.Re
 }
 
 func (h *sessionHandler) handleBgJobsTrack(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := h.requireOps(); err != nil {
@@ -168,7 +168,7 @@ func (h *sessionHandler) handleBgJobsTrack(ctx context.Context, req capgate.Requ
 }
 
 func (h *sessionHandler) handleWakeupsSchedule(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := h.requireOps(); err != nil {
@@ -187,7 +187,7 @@ func (h *sessionHandler) handleWakeupsSchedule(ctx context.Context, req capgate.
 }
 
 func (h *sessionHandler) handleDeliverySend(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := h.requireOps(); err != nil {
@@ -204,7 +204,7 @@ func (h *sessionHandler) handleDeliverySend(ctx context.Context, req capgate.Req
 }
 
 func (h *sessionHandler) handleParentEnqueue(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := contextError(ctx); err != nil {
+	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	ops, err := h.requireOps()

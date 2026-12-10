@@ -63,24 +63,24 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	if h.tester.HasText("停在第 2 步") {
 		t.Fatalf("执行态计划卡不应再渲染已取消的状态底栏，画面=%q", h.tester.Texts())
 	}
-	dockHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
+	dockHead, ok := h.tester.Find("1/2")
 	if !ok {
-		t.Fatalf("默认底部停靠模式应找到待办停靠卡标题按钮")
+		t.Fatalf("默认底部停靠模式应找到待办停靠卡进度计数 1/2，画面=%q", h.tester.Texts())
 	}
-	if dockHead.Bounds.Y < 300 {
-		t.Fatalf("默认模式待办卡片应停靠在底部输入框正上方而非右上角（Y>=300），实际=%+v", dockHead.Bounds)
+	if dockHead.Y < 300 {
+		t.Fatalf("默认模式待办卡片应停靠在底部输入框正上方而非右上角（Y>=300），实际=%+v", dockHead)
 	}
 
 	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（位于回复下方，随对话流向上滚动区定位）。
 	h.app.Prefs.TodoPosition = "transcript"
 	h.app.Signals.Notify()
 	h.settle()
-	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2")
+	embHead, ok := h.tester.Find("1/2")
 	if !ok {
 		t.Fatalf("会话末尾模式应将待办清单嵌进消息流末尾，画面=%q", h.tester.Texts())
 	}
-	if embHead.Bounds.Y >= dockHead.Bounds.Y-40 {
-		t.Fatalf("会话末尾模式待办卡片应嵌入消息流正文下方而非停留在底部输入框停靠槽：dock=%+v embedded=%+v", dockHead.Bounds, embHead.Bounds)
+	if embHead.Y >= dockHead.Y-40 {
+		t.Fatalf("会话末尾模式待办卡片应嵌入消息流正文下方而非停留在底部输入框停靠槽：dock=%+v embedded=%+v", dockHead, embHead)
 	}
 	h.app.Prefs.TodoPosition = ""
 	h.app.Signals.Notify()
@@ -216,16 +216,13 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 			t.Fatalf("对话流统一计划草案缺少预期元素 %q，画面=%q", want, h.tester.Texts())
 		}
 	}
-	// #010-D：计划草案不再呈现「查看节点详情」按钮，点击步骤仅原地编辑且绝不打开右侧计划侧边栏。
-	if _, ok := h.tester.AccessByRole(ui.RoleButton, "查看节点详情: 核心重构计划"); ok {
-		t.Fatal("计划草案不应再渲染右侧详情联动按钮")
-	}
+	// #013 Q2：计划草案点击步骤标题仅原地改名，绝不自动打开右侧计划侧边栏（按需可点顶栏「详情」）。
 	if err := h.tester.Click("核心重构计划"); err != nil {
 		t.Fatalf("点击计划步骤原地编辑失败: %v", err)
 	}
 	h.settle()
 	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
-		t.Fatalf("点击计划草案步骤绝不应自动打开右侧计划面板：open=%v tab=%+v",
+		t.Fatalf("点击计划草案步骤原地编辑绝不应自动打开右侧计划面板：open=%v tab=%+v",
 			h.app.Panels.PanelOpen, h.app.FindPanelTabByKind(state.PanelPlan))
 	}
 }
@@ -302,7 +299,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	}
 
 	// 2. 验证窄窗口下新到达的 submit_plan 请求不会自动展开盖住卡片的右侧计划面板。
-	h.tester = ui.NewTester(h.app.view, 680, 800)
+	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 680, 800) })
 	h.settle()
 	requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
 	compactPayload, _ := json.Marshal(statewf.PlanPayload{Title: "窄窗自动开板守卫", Plan: "## Goal\n不自动开板"})
@@ -328,7 +325,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	})
 
 	// 3. 点击「批准执行」应回传 Accept=true 并原地把计划切入 PhaseRunning。
-	h.tester = ui.NewTester(h.app.view, 1200, 800)
+	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 1200, 800) })
 	h.settle()
 	if err := h.tester.Click("批准执行"); err != nil {
 		t.Fatalf("点击「批准执行」失败: %v", err)

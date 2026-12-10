@@ -98,8 +98,8 @@ func TestCommandMenuMinimalSingleLineAndMatchAnchor(t *testing.T) {
 				HeaderTitle: "命令",
 				FooterHints: "↑↓ 选择 · Tab/Enter 确认",
 				ShowGroups:  true,
-				Items:       items,
-				Active:      0,
+				Items:       func() []CommandMenuItem { return items },
+				Active:      func() int { return 0 },
 			})
 		})
 	}, 800, 520)
@@ -217,10 +217,10 @@ func TestCommandMenuKeywordHighlightAndInteraction(t *testing.T) {
 				Key:       "test-cmd-hl",
 				Anchor:    anchor,
 				WidthMode: WidthMatchAnchor,
-				Label:     "命令",
-				ItemsFn:   itemsSig.Get,
-				QueryFn:   querySig.Get,
-				ActiveFn:  activeSig.Get,
+				Label:     func() string { return "命令" },
+				Items:     itemsSig.Get,
+				Query:     querySig.Get,
+				Active:    activeSig.Get,
 				OnSelect:  func(idx int) { selected = idx },
 			})
 		})
@@ -292,10 +292,10 @@ func TestCommandMenuScrollAndHoverNoRemount(t *testing.T) {
 				Key:         "test-cmd-scroll-stable",
 				Anchor:      anchor,
 				WidthMode:   WidthMatchAnchor,
-				Label:       "命令",
-				ItemsFn:     itemsSig.Get,
-				QueryFn:     querySig.Get,
-				ActiveFn:    activeSig.Get,
+				Label:       func() string { return "命令" },
+				Items:       itemsSig.Get,
+				Query:       querySig.Get,
+				Active:      activeSig.Get,
 				ScrollState: scrollState,
 				PointerGate: gate,
 				OnCard:      func(ui.Element) { popoverMounts++ },
@@ -415,9 +415,9 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 							Key:       "sanity-cmd-menu",
 							Anchor:    anchor,
 							WidthMode: WidthMatchAnchor,
-							Label:     "命令",
-							Items:     items,
-							Active:    1,
+							Label:     func() string { return "命令" },
+							Items:     func() []CommandMenuItem { return items },
+							Active:    func() int { return 1 },
 							OnClose:   func() { open.Set(false) },
 						})
 					})

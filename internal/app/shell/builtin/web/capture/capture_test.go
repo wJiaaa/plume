@@ -41,7 +41,9 @@ func TestGateRunSuccessTimeoutBusyAndRecovery(t *testing.T) {
 
 	// 3. 模拟底层切回可见或销毁释放阻塞后，闸门自动恢复可再次截图。
 	release <- struct{}{}
-	deadline := time.Now().Add(time.Second)
+	deadline := time.After(time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		got, err = gate.Run(context.Background(), time.Second, func() ([]byte, error) {
 			return []byte("recovered"), nil
@@ -49,10 +51,11 @@ func TestGateRunSuccessTimeoutBusyAndRecovery(t *testing.T) {
 		if err == nil && string(got) == "recovered" {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatalf("释放阻塞后闸门应恢复：got=%q err=%v", got, err)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -62,11 +65,13 @@ func TestGateRunRespectsCallerContextCancel(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 
+	started := make(chan struct{})
 	go func() {
-		time.Sleep(25 * time.Millisecond)
+		<-started
 		cancel()
 	}()
 	_, err := gate.Run(ctx, 5*time.Second, func() ([]byte, error) {
+		close(started)
 		<-release
 		return nil, nil
 	})

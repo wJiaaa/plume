@@ -33,7 +33,7 @@ func SectionBlockWithAction(title string, headerAction func(), rows func()) {
 		if title != "" || headerAction != nil {
 			ui.Row().Style(sectionHeadRowStyle).Children(func() {
 				if title != "" {
-					ui.Text(title).Style(sectionTitleBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Text(title).Style(sectionTitleBaseStyle, s.TextColor(s.Palette.TextMuted))
 				} else {
 					ui.Spacer()
 				}
@@ -57,7 +57,7 @@ func SettingRow(title, detail string, control func()) {
 	r := theme.Reader()
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Column().Style(settingMetaStyle).Children(func() {
-			ui.Text(title).Style(settingTitleBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+			ui.Text(title).Style(settingTitleBaseStyle, s.TextColor(s.Palette.Text))
 			if detail != "" {
 				ui.Text(detail).Style(settingDetailBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }))).Selectable()
 			}

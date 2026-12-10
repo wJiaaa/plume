@@ -282,17 +282,22 @@ func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, 
 	return InlineObject{Width: width, Height: height, Draw: func(p *ui.Painter, r ui.Rect) { p.Image(src, r, ui.Contain) }}, true
 }
 
-func (st *viewState) imagePlaceholder(c *ui.Context, alt string) ui.Element {
+func (st *viewState) imagePlaceholder(alt string) ui.Element {
 	th := &st.th
 	// 无替代文本时的占位文案在绑定里按当前语言取，避免构建体读语言触发整窗视图重建。
 	label := func() string {
 		if alt != "" {
 			return alt
 		}
-		return stringsForLocale(c.Locale()).Image()
+		return stringsForLocale(st.c.Locale()).Image()
 	}
-	return ui.Row().Style(style.Padding(th.Em(0.5), th.Em(0.75)), style.Radius(th.Em(0.3)), style.Background(th.CodeBackground)).
-		Role(ui.RoleImage).Label(alt).Children(func() { ui.Text(label).Style(style.TextColor(th.Muted), style.FontSize(th.Em(0.875))) })
+	return ui.Row().Style(
+		style.Padding(th.Em(0.5), th.Em(0.75)),
+		style.Radius(th.Em(0.3)),
+		style.Background(st.themeColor(func(t *Theme) style.Color { return t.CodeBackground })),
+	).Role(ui.RoleImage).Label(alt).Children(func() {
+		ui.Text(label).Style(style.TextColor(st.mutedColor()), style.FontSize(th.Em(0.875)))
+	})
 }
 
 func isRemoteImageURL(dest string) bool {
@@ -304,7 +309,7 @@ func isHTTPSImageURL(dest string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(dest)), "https://")
 }
 
-func (st *viewState) images(c *ui.Context, r *blockRow) {
+func (st *viewState) images(r *blockRow) {
 	th := &st.th
 	ui.Row().Style(style.Wrap(true), style.Gap(th.Em(0.5)), style.AlignSelf(style.Stretch)).Children(func() {
 		ui.For(r.imgs, func(ref imageRef) imageRef { return ref }, func(ref imageRef) {
@@ -320,13 +325,18 @@ func (st *viewState) images(c *ui.Context, r *blockRow) {
 				btn := ui.ButtonBase().Style(
 					style.Padding(th.Em(0.35), th.Em(0.65)),
 					style.Radius(th.Em(0.3)),
-					style.Background(th.CodeBackground),
+					style.Background(st.themeColor(func(t *Theme) style.Color { return t.CodeBackground })),
 					style.Cursor(style.CursorPointer),
 				).Label(label).Tooltip(ref.dest)
 				if st.o.OnLink != nil {
 					btn.OnClick(func() { st.o.OnLink(ref.dest) })
 				}
-				btn.Children(func() { ui.Text(label).Style(style.TextColor(th.Link), style.FontSize(th.Em(0.875))) })
+				btn.Children(func() {
+					ui.Text(label).Style(
+						style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Link })),
+						style.FontSize(th.Em(0.875)),
+					)
+				})
 			}, func() {
 				ui.DynamicOn(func() ImageState {
 					if state := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State; state == ImageReady {
@@ -337,7 +347,7 @@ func (st *viewState) images(c *ui.Context, r *blockRow) {
 				}, func(state ImageState) {
 					info := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending)
 					if state != ImageReady || info.Source == nil {
-						st.imagePlaceholder(c, ref.alt)
+						st.imagePlaceholder(ref.alt)
 						return
 					}
 					w, h := ui.ImageSize(info.Source)

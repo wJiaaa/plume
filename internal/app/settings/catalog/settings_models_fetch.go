@@ -92,7 +92,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "fetch-models-dialog",
-		Label:     m.FetchModelsTitle(),
+		Label:     func() string { return m.FetchModelsTitle() },
 		Width:     540,
 		EstHeight: 520,
 		OnClose:   closeModal,
@@ -100,7 +100,11 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Text(m.FetchModelsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
-					display.Badge(display.BadgeSpec{Text: m.FetchModelsTotalCount(listedCount), Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
+					display.Badge(display.BadgeSpec{
+						Text:     func() string { return m.FetchModelsTotalCount(listedCount) },
+						Tone:     display.BadgeNeutral,
+						FontSize: theme.FontMicro,
+					})
 				})
 
 				form.TextField(form.TextFieldSpec{
@@ -108,9 +112,9 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 					InputKey:    "fetch-models-search-in",
 					ClearKey:    "fetch-models-search-clear",
 					Value:       searchSig,
-					Label:       m.FetchModelsSearch(),
-					Placeholder: m.FetchModelsSearch(),
-					ClearLabel:  m.ModelMenuClearSearch(),
+					Label:       func() string { return m.FetchModelsSearch() },
+					Placeholder: func() string { return m.FetchModelsSearch() },
+					ClearLabel:  func() string { return m.ModelMenuClearSearch() },
 					PrefixIcon:  icons.Search,
 					Clearable:   true,
 					AutoFocus:   true,

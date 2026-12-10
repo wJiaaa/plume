@@ -1,5 +1,6 @@
-// popover_motion.go 提供锚点浮层与下拉菜单的统一纯 GPU 入退场动效配置、受控宿主（PopoverHost）
-// 与宽度/关闭策略枚举；配合 Popover 的「透明定位壳 + 内层唯一实体卡片」结构，原生绕开 MyGo leaveLayer 惨白空壳问题。
+// popover_motion.go 提供锚点浮层与下拉菜单的统一零位移原位开合动效配置、受控宿主（PopoverHost）
+// 与宽度/关闭策略枚举；配合 Popover 的「透明定位壳 + 外层非裁切变换框 + 内层圆角裁切卡片」三层解耦结构，
+// 既原生绕开 MyGo leaveLayer 惨白空壳问题，又在严禁像素级位移的前提下零 CPU ClipMask 实现丝滑原位微缩。
 package overlay
 
 import (
@@ -16,9 +17,9 @@ import (
 type MotionPreset uint8
 
 const (
-	// MotionStandard 标准下拉菜单动效：175ms 轻盈展开 + 110ms 完整内容轻收。
+	// MotionStandard 标准下拉菜单动效：150ms SatinOpen 零位移原位微展 + 110ms EaseIn 完整内容轻收。
 	MotionStandard MotionPreset = iota
-	// MotionCrisp 高频补全菜单极速档（如 `/` 命令、`@`/`$` 提及补全）：130ms 入场 + 75ms 退场。
+	// MotionCrisp 高频补全菜单极速档（如 `/` 命令、`@`/`$` 提及补全）：110ms 入场 + 75ms 退场，同样零位移。
 	MotionCrisp
 	// MotionInstant 无过渡单帧瞬切（与 ReduceMotion 行为一致）。
 	MotionInstant
@@ -43,7 +44,8 @@ const (
 	WidthClamp                        // 按内容自适应并钳位在 [MinWidth, MaxWidth]
 )
 
-// DropdownMotionConfig 描述下拉/浮层可自定义的纯 GPU 平移与淡入淡出动效参数（严禁施加 Scale 防止触发 CPU ClipMask）。
+// DropdownMotionConfig 描述下拉/浮层可自定义的零位移入退场时长与缓动参数。
+// EnterOffset/ExitOffset 为历史保留字段，全站菜单已统一零位移原位缩放（恒按 0 生效）。
 type DropdownMotionConfig struct {
 	EnterDuration, EnterAlphaDuration, ExitDuration time.Duration
 	EnterOffset, ExitOffset                         float32
@@ -59,44 +61,44 @@ type PopoverHostOptions struct {
 }
 
 const (
-	dropdownStandardEnterDur      = 175 * time.Millisecond
-	dropdownStandardEnterAlphaDur = 110 * time.Millisecond
-	dropdownStandardExitDur       = 110 * time.Millisecond
-	dropdownStandardEnterOffset   = float32(6)
-	dropdownStandardExitOffset    = float32(4)
+	dropdownStandardEnterDur      = motion.DurationOverlayIn
+	dropdownStandardEnterAlphaDur = motion.DurationOverlayIn
+	dropdownStandardExitDur       = motion.DurationOverlayOut
+	dropdownStandardEnterOffset   = float32(0)
+	dropdownStandardExitOffset    = float32(0)
 
-	dropdownCrispEnterDur      = 130 * time.Millisecond
+	dropdownCrispEnterDur      = 110 * time.Millisecond
 	dropdownCrispEnterAlphaDur = 80 * time.Millisecond
 	dropdownCrispExitDur       = 75 * time.Millisecond
-	dropdownCrispEnterOffset   = float32(4)
-	dropdownCrispExitOffset    = float32(3)
+	dropdownCrispEnterOffset   = float32(0)
+	dropdownCrispExitOffset    = float32(0)
 )
 
-// EaseDropdownOut 是下拉菜单入场专用快起柔收曲线（cubic-bezier(0.16, 1, 0.3, 1)）。
-var EaseDropdownOut = ui.CubicBezier(0.16, 1, 0.3, 1)
+// EaseDropdownOut 是下拉菜单入场专用非线性快起柔收曲线（对齐 SatinOpen: cubic-bezier(0.2, 0.9, 0.3, 1)）。
+var EaseDropdownOut = motion.SatinOpen
 
-// StandardMotionConfig 返回标准下拉菜单的纯 GPU 动效配置（175ms 入场 / 110ms 退场）。
+// StandardMotionConfig 返回标准下拉菜单的零位移原位开合配置（150ms 入场 / 110ms 退场）。
 func StandardMotionConfig() DropdownMotionConfig {
 	return DropdownMotionConfig{
 		EnterDuration: dropdownStandardEnterDur, EnterAlphaDuration: dropdownStandardEnterAlphaDur, ExitDuration: dropdownStandardExitDur,
 		EnterOffset: dropdownStandardEnterOffset, ExitOffset: dropdownStandardExitOffset,
-		EnterEase: EaseDropdownOut, ExitEase: theme.EasePlumeIn,
+		EnterEase: EaseDropdownOut, ExitEase: motion.EaseIn,
 	}
 }
 
-// CrispMotionConfig 返回高频补全浮层的极速纯 GPU 动效配置（130ms 入场 / 75ms 退场）。
+// CrispMotionConfig 返回高频补全浮层的极速零位移开合配置（110ms 入场 / 75ms 退场）。
 func CrispMotionConfig() DropdownMotionConfig {
 	return DropdownMotionConfig{
 		EnterDuration: dropdownCrispEnterDur, EnterAlphaDuration: dropdownCrispEnterAlphaDur, ExitDuration: dropdownCrispExitDur,
 		EnterOffset: dropdownCrispEnterOffset, ExitOffset: dropdownCrispExitOffset,
-		EnterEase: EaseDropdownOut, ExitEase: theme.EasePlumeIn,
+		EnterEase: EaseDropdownOut, ExitEase: motion.EaseIn,
 	}
 }
 
 // InstantMotionConfig 返回零延迟瞬切动效配置。
 func InstantMotionConfig() DropdownMotionConfig { return DropdownMotionConfig{Instant: true} }
 
-// ResolveMotionConfig 按预设、场景自定义、NoExit 与 ReduceMotion 归并最终浮层动效参数。
+// ResolveMotionConfig 按预设、场景自定义、NoExit 与 ReduceMotion 归并最终浮层动效参数（强制零像素位移）。
 func ResolveMotionConfig(preset MotionPreset, custom *DropdownMotionConfig, noExit, reduced bool) DropdownMotionConfig {
 	if reduced || preset == MotionInstant {
 		return InstantMotionConfig()
@@ -117,12 +119,6 @@ func ResolveMotionConfig(preset MotionPreset, custom *DropdownMotionConfig, noEx
 		applyDuration(&cfg.EnterDuration, custom.EnterDuration)
 		applyDuration(&cfg.EnterAlphaDuration, custom.EnterAlphaDuration)
 		applyDuration(&cfg.ExitDuration, custom.ExitDuration)
-		if custom.EnterOffset > 0 {
-			cfg.EnterOffset = custom.EnterOffset
-		}
-		if custom.ExitOffset > 0 {
-			cfg.ExitOffset = custom.ExitOffset
-		}
 		if custom.EnterEase != nil {
 			cfg.EnterEase = custom.EnterEase
 		}
@@ -130,6 +126,8 @@ func ResolveMotionConfig(preset MotionPreset, custom *DropdownMotionConfig, noEx
 			cfg.ExitEase = custom.ExitEase
 		}
 	}
+	cfg.EnterOffset = 0
+	cfg.ExitOffset = 0
 	if cfg.EnterAlphaDuration <= 0 || cfg.EnterAlphaDuration > cfg.EnterDuration {
 		cfg.EnterAlphaDuration = cfg.EnterDuration
 	}
@@ -139,7 +137,7 @@ func ResolveMotionConfig(preset MotionPreset, custom *DropdownMotionConfig, noEx
 	return cfg
 }
 
-// PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的 MyGo 1.0 浮层过渡规格（供配置校验与测试引用）。
+// PopoverMotion 返回与首选方向匹配的零位移锚点微缩浮层过渡规格（供外层非裁切变换框与单测引用）。
 func PopoverMotion(placement PopoverPlacement) motion.Spec {
 	side := ui.SideTop
 	switch placement {
@@ -153,19 +151,18 @@ func PopoverMotion(placement PopoverPlacement) motion.Spec {
 	return sp
 }
 
-func popoverSideOffsetAttr(side ui.Side, dist float32) style.Attr {
-	if dist <= 0 {
-		return style.Opacity(0)
-	}
+func sideToOverlayAnchor(side ui.Side) motion.OverlayAnchor {
 	switch side {
 	case ui.SideTop:
-		return style.Of(style.Y(dist), style.Opacity(0))
-	case ui.SideRight:
-		return style.Of(style.X(-dist), style.Opacity(0))
+		return motion.AnchorTop
+	case ui.SideBottom:
+		return motion.AnchorBottom
 	case ui.SideLeft:
-		return style.Of(style.X(dist), style.Opacity(0))
+		return motion.AnchorLeft
+	case ui.SideRight:
+		return motion.AnchorRight
 	default:
-		return style.Of(style.Y(-dist), style.Opacity(0))
+		return motion.AnchorCenter
 	}
 }
 
@@ -173,25 +170,18 @@ func popoverCardMotionSpec(cfg DropdownMotionConfig, side ui.Side) motion.Spec {
 	if cfg.Instant {
 		return motion.Spec{}
 	}
-	sp := motion.Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: cfg.EnterDuration, Ease: cfg.EnterEase},
-			ExitDuration: cfg.ExitDuration,
-			ExitEase:     cfg.ExitEase,
-			Opacity:      true,
-			Pose:         true,
-		},
-	}
-	if cfg.EnterDuration > 0 {
-		sp.Enter = popoverSideOffsetAttr(side, cfg.EnterOffset)
-		sp.HasEnter = true
-	} else {
+	sp := motion.OverlayMenu(sideToOverlayAnchor(side))
+	sp.Transition.Animation = ui.Animation{Duration: cfg.EnterDuration, Ease: cfg.EnterEase}
+	sp.Transition.ExitDuration = cfg.ExitDuration
+	sp.Transition.ExitEase = cfg.ExitEase
+	if cfg.EnterDuration <= 0 {
+		sp.HasEnter = false
+		sp.Enter = style.Attr{}
 		sp.Transition.Animation.Duration = -1
 	}
-	if cfg.ExitDuration > 0 {
-		sp.Exit = popoverSideOffsetAttr(side, cfg.ExitOffset)
-		sp.HasExit = true
-	} else {
+	if cfg.ExitDuration <= 0 {
+		sp.HasExit = false
+		sp.Exit = style.Attr{}
 		sp.Transition.ExitDuration = -1
 	}
 	return sp

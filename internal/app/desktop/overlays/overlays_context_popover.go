@@ -83,10 +83,16 @@ func (a *view) buildContextPopover() {
 	memoryFilesOpen := ui.NewSignal(false)
 
 	kit.Popover(kit.PopoverSpec{
-		Key: "context-popover", Column: state.AnchorPaneHandle(a.App),
+		Key:       "context-popover",
+		Column:    state.AnchorPaneHandle(a.App),
 		Anchor:    state.AnchorButtonHandle(a.App, func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }, a.Overlays.ContextBtnHandle),
-		Placement: kit.PopoverTop, Align: kit.PopoverAlignCenter, Width: kit.PopoverWidthPanel, MaxHeight: 520,
-		Surface: kit.PopoverSurfacePanel, Role: ui.RoleDialog, Label: ui.Untrack(locales.ContextMenuLabel),
+		Placement: kit.PopoverTop,
+		Align:     kit.PopoverAlignCenter,
+		Width:     kit.PopoverWidthPanel,
+		MaxHeight: 520,
+		Surface:   kit.PopoverSurfacePanel,
+		Role:      ui.RoleDialog,
+		Label:     func() string { return ui.Untrack(locales.ContextMenuLabel) },
 		OnClose: func() {
 			a.Overlays.ContextMenuOpen = false
 			a.ClearAnchorPane()

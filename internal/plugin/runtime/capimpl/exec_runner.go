@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/sandbox"
+	"plume/internal/plugin/host/capgate"
 )
 
 const (
@@ -100,7 +101,7 @@ func (r *Router) runSandboxedCommand(
 			if cmdObs != nil {
 				_ = cmdObs.Finish(context.WithoutCancel(ctx))
 			}
-			return nil, contextError(ctx)
+			return nil, capgate.ContextError(ctx)
 		}
 		timedOut = true
 	}
@@ -304,7 +305,7 @@ func appendPluginEnv(base []string, extra map[string]string) []string {
 
 func mapApproveError(ctx context.Context, err error) error {
 	if ctx != nil && ctx.Err() != nil {
-		return contextError(ctx)
+		return capgate.ContextError(ctx)
 	}
 	return pluginapi.NewError(pluginapi.CodeHandlerError, "approval failed: "+err.Error())
 }

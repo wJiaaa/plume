@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/thinking"
 	"plume/internal/ui/tokens/theme"
 )
@@ -145,7 +146,8 @@ func plumeGlideBandParams(spanW, h, phase float32) (tile, half, center float32, 
 	return tile, half, center, hits
 }
 
-// PlumeGlideText 画扫光文字（见 PlumeGlideShader），支持静态或响应式文本、缩窄裁切并与相邻 ui.Text 垂直居中对齐。
+// PlumeGlideText 画扫光文字（见 PlumeGlideShader），支持静态或响应式文本、按实际绘制宽度精确二分截断加省略号，
+// 严防长标题在窄宽或分屏下越界撞击右侧计时器或动作按钮。
 func PlumeGlideText[T ui.StringValue, BC, LC ColorValue](text T, fontSize float32, baseColVal BC, litColVal LC, reduced bool) {
 	readBase, _, _ := colorValueReader(baseColVal)
 	readLit, _, _ := colorValueReader(litColVal)
@@ -173,7 +175,7 @@ func PlumeGlideText[T ui.StringValue, BC, LC ColorValue](text T, fontSize float3
 		return 0
 	}
 
-	box := ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Role(ui.RoleText).Label(text)
+	box := ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.MaxWidth(s.Fill), s.Overflow(s.Clip)).Role(ui.RoleText).Label(text)
 	theme.RepaintOnTheme(box)
 	if isStatic {
 		box.Style(s.Width(boxWFor(initW)), s.Height(initH))
@@ -194,15 +196,15 @@ func PlumeGlideText[T ui.StringValue, BC, LC ColorValue](text T, fontSize float3
 	gc := &textGlyphRunCache{}
 	values := PlumeGlideShader.NewValues()
 	cachedLayout := c.ShapeText(initStr, textStyle, 0)
-	cachedStr := initStr
-	cachedFont := ""
+	cachedStr, cachedDrawStr, cachedFont := initStr, initStr, ""
+	cachedFitKey := -1
 	if th := ui.Untrack(c.Theme); th != nil {
 		cachedFont = th.Font
 	}
 
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		str := curText
-		if str == "" || r.W <= 0 {
+		if str == "" || r.W <= 0.5 {
 			return
 		}
 		baseCol, litCol := ui.Untrack(readBase), ui.Untrack(readLit)
@@ -210,9 +212,16 @@ func PlumeGlideText[T ui.StringValue, BC, LC ColorValue](text T, fontSize float3
 		if th := painter.Theme(); th != nil {
 			font = th.Font
 		}
-		if cachedLayout == nil || cachedStr != str || cachedFont != font {
-			cachedLayout = painter.ShapeText(str, textStyle, 0)
-			cachedStr, cachedFont = str, font
+		fitKey := int(r.W * 2)
+		if cachedLayout == nil || cachedStr != str || cachedFont != font || cachedFitKey != fitKey {
+			fitted := primitive.FitSingleLineEllipsis(str, r.W, func(cand string) float32 {
+				return painter.ShapeText(cand, textStyle, 0).Width
+			})
+			cachedLayout = painter.ShapeText(fitted, textStyle, 0)
+			cachedStr, cachedDrawStr, cachedFont, cachedFitKey = str, fitted, font, fitKey
+		}
+		if cachedDrawStr == "" || cachedLayout == nil {
+			return
 		}
 		textW, textH := cachedLayout.Width, cachedLayout.Height
 		drawY := r.Y + (r.H-textH)/2
@@ -236,7 +245,7 @@ func PlumeGlideText[T ui.StringValue, BC, LC ColorValue](text T, fontSize float3
 			})
 			return
 		}
-		gc.ensureRuneMids(painter, str, fontSize, 0)
+		gc.ensureRuneMids(painter, cachedDrawStr, fontSize, 0)
 		invHalf := float32(1.0) / max(half, 1e-4)
 		painter.TextColored(cachedLayout, r.X, drawY, baseCol, func(runeIdx int) (s.Color, bool) {
 			if runeIdx < 0 || runeIdx >= len(gc.midX) {

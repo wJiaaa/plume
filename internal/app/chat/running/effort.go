@@ -209,9 +209,16 @@ func (a *view) buildThinkingMenu() {
 
 		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ThinkingBtnHandle }, a.Overlays.ThinkingBtnHandle)
 		kit.Popover(kit.PopoverSpec{
-			Key: "thinking-menu", Anchor: anchorBtn, Column: state.AnchorPaneHandle(a.App),
-			Placement: kit.PopoverTop, Align: kit.PopoverAlignCenter, Width: kit.PopoverWidthDefault,
-			Surface: kit.PopoverSurfacePanel, ClosePolicy: kit.PopoverKeepOpen, Role: ui.RoleGroup, Label: initMsgs.EffortTitle(),
+			Key:         "thinking-menu",
+			Anchor:      anchorBtn,
+			Column:      state.AnchorPaneHandle(a.App),
+			Placement:   kit.PopoverTop,
+			Align:       kit.PopoverAlignCenter,
+			Width:       kit.PopoverWidthDefault,
+			Surface:     kit.PopoverSurfacePanel,
+			ClosePolicy: kit.PopoverKeepOpen,
+			Role:        ui.RoleGroup,
+			Label:       func() string { return initMsgs.EffortTitle() },
 			OnClose: func() {
 				a.Overlays.ThinkingMenuOpen = false
 				a.Overlays.ThinkingHelpOpen = false
@@ -241,9 +248,13 @@ func (a *view) buildThinkingMenu() {
 						})
 						ui.Spacer()
 						kit.IconButton(kit.IconButtonSpec{
-							Key: "effort-help-btn", Icon: icons.CircleHelp,
-							LabelFunc: locales.EffortHelpButton,
-							Size:      22, IconSize: 13, Radius: pal.Peek().RBtn, ActiveFunc: helpOpenMemo.Get,
+							Key:      "effort-help-btn",
+							Icon:     icons.CircleHelp,
+							Label:    locales.EffortHelpButton,
+							Size:     22,
+							IconSize: 13,
+							Radius:   pal.Peek().RBtn,
+							Active:   helpOpenMemo.Get,
 							OnClick: func() {
 								a.Overlays.ThinkingHelpOpen = !a.Overlays.ThinkingHelpOpen
 								a.Signals.Notify(kit.DomainOverlays)

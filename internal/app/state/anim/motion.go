@@ -355,7 +355,7 @@ func ApplyUserBubbleArrive(tracker *UserBubbleArriveTracker, row ui.Element, msg
 	row.Style(ui.LivePose(poseSig))
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		y, scale, done := UserBubbleArriveTransform(f.Now.Sub(startAt))
-		if done {
+		if done || theme.Peek().Reduced {
 			st.done = true
 			poseSig.Set(s.Transform{})
 			return false

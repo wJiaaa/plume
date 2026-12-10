@@ -187,7 +187,9 @@ func TestRuntimeExpectAsyncDispatchBuffersStartupAndDropsAfterClose(t *testing.T
 	}()
 
 	// 绑定真窗口前，PostUI 与 CallUI 必须进入启动缓冲而非在后台线程内联执行。
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		rt.dispatchMu.Lock()
 		n := len(rt.pendingDispatch)
@@ -195,10 +197,11 @@ func TestRuntimeExpectAsyncDispatchBuffersStartupAndDropsAfterClose(t *testing.T
 		if n == 2 {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-tick.C:
+		case <-deadline:
 			t.Fatalf("等待启动缓冲入队超时，got=%d", n)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	if len(order) != 0 {
 		t.Fatalf("ExpectAsyncDispatch 模式下 BindDispatch 前不应内联执行，got=%v", order)

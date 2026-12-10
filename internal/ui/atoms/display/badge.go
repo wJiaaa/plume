@@ -24,8 +24,7 @@ const (
 // BadgeSpec 描述状态徽标或轻量计数标签的外观。
 type BadgeSpec struct {
 	Key      string
-	Text     string
-	TextFunc func() string // 可选响应式徽标文案，非空时优先于 Text 原地更新
+	Text     func() string // 徽标文案读取器（nil 视为空串）
 	Tone     BadgeTone
 	Dot      bool // true：Satin 克制风格（中性底 + 6px 语义彩点）；false：柔和低饱和语义浅底
 	Outlined bool
@@ -75,10 +74,10 @@ func Badge(spec BadgeSpec) ui.Element {
 			})),
 			s.SingleLine(true),
 		}
-		if spec.TextFunc != nil {
-			ui.Text(spec.TextFunc).Style(txtAttrs...)
-		} else {
+		if spec.Text != nil {
 			ui.Text(spec.Text).Style(txtAttrs...)
+		} else {
+			ui.Text("").Style(txtAttrs...)
 		}
 	})
 	return el
@@ -123,7 +122,7 @@ func MarkNumber(n int) ui.Element {
 			s.FontSize(theme.FontMicro),
 			s.FontWeight(theme.WeightSemibold),
 			s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.OnAccent })),
+			s.TextColor(s.Palette.AccentText),
 			s.SingleLine(true),
 		)
 	})

@@ -85,7 +85,12 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 					s := snapMemo.Get()
 					return badgeKey{text: s.statusText, tone: s.statusTone}
 				}, func(bk badgeKey) {
-					display.Badge(display.BadgeSpec{Key: "market-detail-steward-status", Text: bk.text, Tone: bk.tone, Dot: true})
+					display.Badge(display.BadgeSpec{
+						Key:  "market-detail-steward-status",
+						Text: func() string { return bk.text },
+						Tone: bk.tone,
+						Dot:  true,
+					})
 				})
 			})
 			ui.Text("安全边界：代管插件发起的转话一律标注为「来源未核实」，且代管期间永久禁用「以后不再问」永久授权；全局仅允许一个插件独占代管。").
@@ -200,7 +205,7 @@ func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID stri
 				Title:        fmt.Sprintf("授权「%s」独占代管会话？", name),
 				Detail:       "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 代管转话一律标注为「来源未核实」\n• 代管期间永久禁用审批中的「以后不再问」永久授权",
 				CancelKey:    "market-steward-confirm-cancel",
-				CancelLabel:  "取消",
+				CancelLabel:  func() string { return "取消" },
 				ConfirmKey:   "market-steward-confirm-ok",
 				ConfirmLabel: "确认开启代管",
 				ConfirmTone:  overlay.DialogToneDanger,

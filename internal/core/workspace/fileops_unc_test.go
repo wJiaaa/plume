@@ -1,6 +1,82 @@
 package workspace
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+func TestParseUNCSharePathContract(t *testing.T) {
+	valid := []struct {
+		name       string
+		raw        string
+		wantServer string
+		wantShare  string
+		wantSegs   []string
+	}{
+		{"backslash", `\\server\share\a\b`, "server", "share", []string{"a", "b"}},
+		{"slash", "//server/share/a", "server", "share", []string{"a"}},
+		{"extended_question_unc", `\\?\UNC\server\share\a`, "server", "share", []string{"a"}},
+		{"extended_dot_unc_lower", `\\.\unc\server\share\a\.\b`, "server", "share", []string{"a", "b"}},
+		{"dotdot_folded_within_share", `\\server\share\a\b\..\c`, "server", "share", []string{"a", "c"}},
+		{"share_root_only", `\\server\share`, "server", "share", nil},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, share, segs, ok := ParseUNCSharePath(tc.raw)
+			if !ok || srv != tc.wantServer || share != tc.wantShare || !reflect.DeepEqual(segs, tc.wantSegs) {
+				t.Fatalf("ParseUNCSharePath(%q) = (%q, %q, %#v, %v), want (%q, %q, %#v, true)",
+					tc.raw, srv, share, segs, ok, tc.wantServer, tc.wantShare, tc.wantSegs)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name string
+		raw  string
+	}{
+		{"empty", ""},
+		{"nul_byte", `\\server\share\a` + "\x00" + `b`},
+		{"device_dot", `\\.\device`},
+		{"device_question_drive", `\\?\C:\Windows\win.ini`},
+		{"dotdot_escape_root", `\\server\share\..\secret`},
+		{"dotdot_escape_nested", `\\server\share\a\..\..\secret`},
+		{"triple_slash", "///server/share/a"},
+		{"missing_share", `\\server`},
+		{"dot_server", `\\.\share\a`},
+		{"dotdot_share", `\\server\..\a`},
+		{"local_posix", "/Users/dev/file.txt"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			if srv, share, segs, ok := ParseUNCSharePath(tc.raw); ok {
+				t.Fatalf("ParseUNCSharePath(%q) should fail, got (%q, %q, %#v)", tc.raw, srv, share, segs)
+			}
+		})
+	}
+}
+
+func TestIsWindowsReservedDeviceNameContract(t *testing.T) {
+	reserved := []string{
+		"CON", "con", "Con",
+		"CON.txt.bak", "con.png",
+		"LPT9 .", "lpt1.. ", "COM1", "com9.log",
+		"PRN", "AUX", "NUL", "  nul  ",
+	}
+	for _, name := range reserved {
+		if !IsWindowsReservedDeviceName(name) {
+			t.Fatalf("IsWindowsReservedDeviceName(%q) = false, want true", name)
+		}
+	}
+
+	allowed := []string{
+		"", ".", "..", "console.go", "con1", "COM0", "COM10", "LPT0", "LPT10", "a.con", "my_nul.txt",
+	}
+	for _, name := range allowed {
+		if IsWindowsReservedDeviceName(name) {
+			t.Fatalf("IsWindowsReservedDeviceName(%q) = true, want false", name)
+		}
+	}
+}
 
 func TestIsSafeLocalPreviewPathUNCSameSharePolicy(t *testing.T) {
 	uncRoot := `\\filesrv\proj\app`

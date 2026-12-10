@@ -138,12 +138,12 @@ func (v *view) buildRoot() {
 	})
 
 	liquidglass.BuildEffectHost(liquidglass.EffectHostSpec{
-		Key:           "plume-onboarding",
-		PaletteReader: lpMemo,
-		Wave:          &v.st.Wave,
-		Slide:         &v.st.Slide,
-		ReducedReader: reducedMemo,
-		GatherFunc: func(now time.Time, win ui.Size) liquidglass.GatherParams {
+		Key:     "plume-onboarding",
+		Palette: lpMemo.Get,
+		Wave:    &v.st.Wave,
+		Slide:   &v.st.Slide,
+		Reduced: reducedMemo.Get,
+		Gather: func(now time.Time, win ui.Size) liquidglass.GatherParams {
 			if v.st.Phase != PhaseLaunch {
 				return liquidglass.GatherParams{}
 			}
@@ -262,12 +262,12 @@ func (v *view) buildLaunchHero(
 					).
 					Children(func() {
 						liquidglass.BuildSlideToConfirm(lpMemo.Peek(), &v.st.Slide, liquidglass.SlideSpec{
-							Key:                "ob-liquid-slide",
-							Palette:            lpMemo,
-							LabelReader:        slideLabelMemo,
-							PendingLabelReader: slidePendingMemo,
-							MaxWidthReader:     maxSlideW,
-							ReducedReader:      reducedMemo,
+							Key:          "ob-liquid-slide",
+							Palette:      lpMemo,
+							Label:        slideLabelMemo.Get,
+							PendingLabel: slidePendingMemo.Get,
+							MaxWidth:     maxSlideW.Get,
+							Reduced:      reducedMemo.Get,
 							OnSweepStart: func(origin ui.Point) {
 								v.startWaveAndComplete(c, origin)
 							},

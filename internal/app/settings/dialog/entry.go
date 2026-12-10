@@ -309,7 +309,13 @@ func newArchivedPalette() archivedPalette {
 }
 
 func archivedReactiveBtn(key string, labelFn func() string, onClick func()) {
-	action.Button(action.ButtonSpec{Key: key, Tone: action.ToneOutline, Size: action.SizeMD, LabelFunc: labelFn, OnClick: onClick})
+	action.Button(action.ButtonSpec{
+		Key:     key,
+		Tone:    action.ToneOutline,
+		Size:    action.SizeMD,
+		Label:   labelFn,
+		OnClick: onClick,
+	})
 }
 
 func isPluginSettingsSection(sec state.SettingsSectionID) bool {

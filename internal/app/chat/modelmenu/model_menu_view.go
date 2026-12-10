@@ -286,7 +286,7 @@ func (a *view) buildModelMenuCard(
 		Align:        kit.PopoverAlignStart,
 		Width:        menuW,
 		Role:         ui.RoleMenu,
-		Label:        initMsgs.ModelMenuTitle(),
+		Label:        func() string { return initMsgs.ModelMenuTitle() },
 		ScrollState:  scroll,
 		HandleEscape: true,
 		OnClose:      a.closeModelMenu,
@@ -373,7 +373,7 @@ func (a *view) buildModelMenuCard(
 			})
 		}, func() {
 			ui.Show(func() bool { return len(snapMemo.Get().sections) == 0 }, func() {
-				kit.PopoverMenuEmpty(ui.Untrack(readMsgs).ModelMenuEmpty())
+				kit.PopoverMenuEmpty(func() string { return readMsgs().ModelMenuEmpty() })
 			}, func() {
 				ui.Box().Key("model-vspacer-top").Style(
 					s.Width(s.Fill),

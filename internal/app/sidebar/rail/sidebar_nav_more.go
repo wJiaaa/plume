@@ -86,9 +86,16 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	spec := kit.PopoverSpec{
-		Key: cfg.Key, Anchor: cfg.Anchor, Placement: cfg.Placement, Align: kit.PopoverAlignStart,
-		Width: kit.PopoverWidthCompact, MaxHeight: kit.PopoverMaxHeight,
-		Surface: kit.PopoverSurfaceMenu, Role: ui.RoleMenu, Label: cfg.Label, OnClose: cfg.OnClose,
+		Key:       cfg.Key,
+		Anchor:    cfg.Anchor,
+		Placement: cfg.Placement,
+		Align:     kit.PopoverAlignStart,
+		Width:     kit.PopoverWidthCompact,
+		MaxHeight: kit.PopoverMaxHeight,
+		Surface:   kit.PopoverSurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return cfg.Label },
+		OnClose:   cfg.OnClose,
 	}
 	if !cfg.Anchor.Valid() {
 		spec.Anchor, spec.FromPoint, spec.Placement = ui.Element{}, true, kit.PopoverRight
@@ -231,7 +238,7 @@ func buildAnimatedShortcutRigidSlot(
 }
 
 // buildAnimatedShortcutMoreSlot 以 220ms 临界阻尼刚体缩放承载入口二底端「更多」收纳行进退场。
-func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap], reduced bool) {
+func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap]) {
 	r := theme.Reader()
 	wantMoreFn := func() bool { return snapMemo.Get().wantMore }
 	moreP := anim.AnimateToOrJump(func() float32 {
@@ -239,7 +246,7 @@ func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo
 			return 1
 		}
 		return 0
-	}, shortcutRowMotionAnim, func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced })
+	}, shortcutRowMotionAnim, func() bool { return a.ReduceMotion() || r.Get().Reduced })
 	buildAnimatedShortcutRigidSlot(
 		keyPrefix+"shortcuts-more-slot",
 		moreP, shortcutRowSlotHeight, 30, 16, 0.97, 0.70,
@@ -250,13 +257,13 @@ func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo
 				sn := snapMemo.Get()
 				return sn.overflowList, sn.overflowCount
 			}
-			a.buildShortcutListMoreRow(r, keyPrefix, overflowFn, wantMoreFn, reduced)
+			a.buildShortcutListMoreRow(r, keyPrefix, overflowFn, wantMoreFn)
 		},
 	)
 }
 
 // buildShortcutListMoreRow 渲染入口二（新对话下方快捷列表）超出条数后的底端「更多」收纳行。
-func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix string, overflowFn func() ([]sidebarShortcutItem, int), interactiveFn func() bool, reduced bool) {
+func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix string, overflowFn func() ([]sidebarShortcutItem, int), interactiveFn func() bool) {
 	st, rowKey := &a.SessionList.Shortcuts, keyPrefix+"shortcut-list-more"
 	hoveredSig, pressedSig := ui.NewSignal(false), ui.NewSignal(false)
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -289,7 +296,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return reduced || a.ReduceMotion() || r.Get().Reduced })
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return a.ReduceMotion() || r.Get().Reduced })
 
 	shell.Children(func() {
 		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(

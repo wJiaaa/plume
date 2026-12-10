@@ -112,7 +112,10 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 						selAllLbl = m.SettingsArchivedDeselectAll()
 					}
 					action.Button(action.ButtonSpec{
-						Key: "magpie-sel-all", Label: selAllLbl, Tone: action.ToneGhost, Size: action.SizeSM,
+						Key:   "magpie-sel-all",
+						Label: func() string { return selAllLbl },
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
 						OnClick: func() {
 							if allPicked {
 								st.SelectedModels = nil
@@ -126,15 +129,22 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 						},
 					})
 					action.Button(action.ButtonSpec{
-						Key: "magpie-del-picked", Label: m.ProviderModelsDeleteSelected(len(picked)),
-						Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM, Disabled: len(picked) == 0,
+						Key:      "magpie-del-picked",
+						Label:    func() string { return m.ProviderModelsDeleteSelected(len(picked)) },
+						Icon:     icons.Trash2,
+						Tone:     action.ToneDangerOutline,
+						Size:     action.SizeSM,
+						Disabled: func() bool { return len(picked) == 0 },
 						OnClick: func() {
 							st.DeleteModelsConf = &state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: picked}
 							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						},
 					})
 					action.Button(action.ButtonSpec{
-						Key: "magpie-sel-done", Label: m.SettingsArchivedBatchDone(), Tone: action.ToneGhost, Size: action.SizeSM,
+						Key:   "magpie-sel-done",
+						Label: func() string { return m.SettingsArchivedBatchDone() },
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
 						OnClick: func() {
 							st.SelectingModels = false
 							st.SelectedModels = nil
@@ -144,7 +154,11 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 				} else if canEdit {
 					setproviders.BuildFetchModelsButton(a.App, "magpie-fetch-models", fetching, testingProvider, m, a.fetchMagpieModels)
 					action.Button(action.ButtonSpec{
-						Key: "magpie-add-model", Label: m.ProviderModelsAdd(), Icon: icons.Plus, Tone: action.ToneGhost, Size: action.SizeSM,
+						Key:   "magpie-add-model",
+						Label: func() string { return m.ProviderModelsAdd() },
+						Icon:  icons.Plus,
+						Tone:  action.ToneGhost,
+						Size:  action.SizeSM,
 						OnClick: func() {
 							st.OpenModelModal(prov, nil)
 							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -152,7 +166,11 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 					})
 					if len(prov.Models) > 1 {
 						action.Button(action.ButtonSpec{
-							Key: "magpie-select-models", Label: m.ProviderModelsSelect(), Icon: icons.CheckSquare, Tone: action.ToneGhost, Size: action.SizeSM,
+							Key:   "magpie-select-models",
+							Label: func() string { return m.ProviderModelsSelect() },
+							Icon:  icons.CheckSquare,
+							Tone:  action.ToneGhost,
+							Size:  action.SizeSM,
 							OnClick: func() {
 								st.SelectingModels = true
 								st.SelectedModels = map[string]bool{}
@@ -166,7 +184,10 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 
 		if st.FetchError != "" {
 			feedback.Banner(feedback.BannerSpec{
-				Key: "magpie-fetch-error", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: st.FetchError,
+				Key:    "magpie-fetch-error",
+				Tone:   feedback.BannerDanger,
+				Icon:   icons.CircleAlert,
+				Detail: func() string { return st.FetchError },
 			})
 		}
 
@@ -261,7 +282,11 @@ func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderMode
 					ui.Text(alias).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				}
 				if isDefault {
-					display.Badge(display.BadgeSpec{Text: m.ProviderModelsDefaultBadge(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})
+					display.Badge(display.BadgeSpec{
+						Text:     func() string { return m.ProviderModelsDefaultBadge() },
+						Tone:     display.BadgeInfo,
+						FontSize: theme.FontMicro,
+					})
 				}
 			})
 			modSnap := mod
@@ -302,10 +327,17 @@ func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderMode
 						return st.RowMenuProviderID == prov.ID && st.RowMenuModelID == modSnap.ModelID
 					}
 					action.IconButton(action.IconSpec{
-						Key: rowKey + "-more", Icon: icons.MoreHorizontal, Label: m.CommonMore() + " " + mod.ModelID,
-						Tooltip: m.CommonMore(), Size: theme.HeightCompact, IconSize: 14, Tone: action.IconToneGhost,
-						ActiveFunc: menuOpenFn, HasExpanded: true, ExpandedFunc: menuOpenFn,
-						Ref: st.RowMenuHandleFor(prov.ID, mod.ModelID),
+						Key:         rowKey + "-more",
+						Icon:        icons.MoreHorizontal,
+						Label:       func() string { return m.CommonMore() + " " + mod.ModelID },
+						Tooltip:     func() string { return m.CommonMore() },
+						Size:        theme.HeightCompact,
+						IconSize:    14,
+						Tone:        action.IconToneGhost,
+						Active:      menuOpenFn,
+						HasExpanded: true,
+						Expanded:    menuOpenFn,
+						Ref:         st.RowMenuHandleFor(prov.ID, mod.ModelID),
 						OnClick: func() {
 							if st.RowMenuProviderID == prov.ID && st.RowMenuModelID == modSnap.ModelID {
 								st.RowMenuModelID, st.RowMenuProviderID = "", ""

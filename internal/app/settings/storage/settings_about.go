@@ -109,7 +109,7 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 			sel := form.Select(form.SelectSpec{
 				Key:   "set-update-freq",
 				Label: m.SettingsAboutUpdateFreqTitle(),
-				ValueFunc: func() string {
+				Value: func() string {
 					_ = a.Signals.Watch(kit.DomainSettings)
 					return freqLabels[currentFreqIdx()]
 				},

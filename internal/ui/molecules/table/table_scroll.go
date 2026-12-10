@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -46,47 +45,9 @@ func computeHScrollMetrics(viewW, contentW, curX, maxX float32) hScrollMetrics {
 	return hScrollMetrics{valid: true, left: left, thumbW: thumbW, travel: travel, maxX: maxX}
 }
 
-func readFloat32Val[V layout.Float32Value](v V) func() float32 {
-	switch x := any(v).(type) {
-	case float32:
-		return func() float32 { return x }
-	case func() float32:
-		if x == nil {
-			return func() float32 { return 0 }
-		}
-		return x
-	case *ui.Signal[float32]:
-		return x.Get
-	case *ui.Memo[float32]:
-		return x.Get
-	default:
-		return func() float32 { return 0 }
-	}
-}
-
-func readBoolVal[V ui.BoolValue](v V) func() bool {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }
-		}
-		return x
-	case *ui.Signal[bool]:
-		return x.Get
-	case *ui.Memo[bool]:
-		return x.Get
-	case *ui.Async[bool]:
-		return x.Get
-	default:
-		return func() bool { return false }
-	}
-}
-
 // HorizontalScrollThumb 在横向溢出的容器底边自绘 4px 细横滚滑块：
 // 悬停容器淡入，悬停滑块或拖动时加深并加宽至 6px，支持直接拖拽水平滚动。
-func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.BoolValue](
+func HorizontalScrollThumb[V motion.Float32Value, C motion.Float32Value, H ui.BoolValue](
 	key string, st *ui.ScrollState, viewW V, contentW C, hostHovered H, reduced bool,
 ) {
 	if st == nil {
@@ -95,9 +56,9 @@ func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.Bo
 	r := theme.Reader()
 	themeReduced := theme.ReducedOf(r)
 	reducedFn := func() bool { return reduced || themeReduced() }
-	readViewW := readFloat32Val(viewW)
-	readContentW := readFloat32Val(contentW)
-	readHostHov := readBoolVal(hostHovered)
+	readViewW, _, _ := motion.Float32ValueReader(viewW)
+	readContentW, _, _ := motion.Float32ValueReader(contentW)
+	readHostHov, _, _ := motion.BoolValueReader(hostHovered)
 
 	metrics := ui.NewMemo(func() hScrollMetrics {
 		return computeHScrollMetrics(readViewW(), readContentW(), st.X(), st.MaxX())

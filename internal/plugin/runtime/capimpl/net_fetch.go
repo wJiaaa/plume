@@ -274,7 +274,7 @@ func mapFetchError(parentCtx, fetchCtx context.Context, err error) error {
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, err.Error())
 	}
 	if parentCtx != nil && parentCtx.Err() != nil {
-		return contextError(parentCtx)
+		return capgate.ContextError(parentCtx)
 	}
 	if errors.Is(err, context.DeadlineExceeded) || (fetchCtx != nil && errors.Is(fetchCtx.Err(), context.DeadlineExceeded)) {
 		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "net.fetch timed out")

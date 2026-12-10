@@ -8,53 +8,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
 var easeOut = ui.CubicBezier(0.22, 1, 0.36, 1)
-
-// Float32Value 接受静态 float32、函数、信号或 Memo，用于布局组件的响应式尺寸/位移参数。
-type Float32Value interface {
-	float32 | func() float32 | *ui.Signal[float32] | *ui.Memo[float32]
-}
-
-func boolValueReader[V ui.BoolValue](v V) (read func() bool, staticVal bool, isStatic bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, x, true
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }, false, true
-		}
-		return x, false, false
-	case *ui.Signal[bool]:
-		return x.Get, false, false
-	case *ui.Memo[bool]:
-		return x.Get, false, false
-	case *ui.Async[bool]:
-		return x.Get, false, false
-	default:
-		return func() bool { return false }, false, true
-	}
-}
-
-func float32ValueReader[V Float32Value](v V) (read func() float32, staticVal float32, isStatic bool) {
-	switch x := any(v).(type) {
-	case float32:
-		return func() float32 { return x }, x, true
-	case func() float32:
-		if x == nil {
-			return func() float32 { return 0 }, 0, true
-		}
-		return x, 0, false
-	case *ui.Signal[float32]:
-		return x.Get, 0, false
-	case *ui.Memo[float32]:
-		return x.Get, 0, false
-	default:
-		return func() float32 { return 0 }, 0, true
-	}
-}
 
 // ScrollbarStyle 返回标准 4px 细滚动条样式（轨道 8px，悬停/拖动时清晰显出）。
 func ScrollbarStyle(p theme.Palette) ui.ScrollbarStyle {
@@ -84,22 +42,15 @@ func SubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.ScrollbarStyle
 }
 
 // VerticalScrollThumb 委托独立 OverlayScrollbar 组件绘制 4px→6px 悬停加宽、滚时淡入淡出的统一竖向滑块。
-func VerticalScrollThumb[V Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
-	readVH, staticVH, vhStatic := float32ValueReader(viewH)
-	readHov, staticHov, hovStatic := boolValueReader(hostHovered)
-	spec := OverlayScrollbarSpec{
+func VerticalScrollThumb[V motion.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
+	readVH, _, _ := motion.Float32ValueReader(viewH)
+	readHov, _, _ := motion.BoolValueReader(hostHovered)
+	OverlayScrollbar(OverlayScrollbarSpec{
 		Key:         key,
 		State:       st,
-		ViewHeight:  staticVH,
-		HostHovered: staticHov,
-	}
-	if !vhStatic {
-		spec.ViewHeightFunc = readVH
-	}
-	if !hovStatic {
-		spec.HostHoveredFunc = readHov
-	}
-	OverlayScrollbar(spec)
+		ViewHeight:  readVH,
+		HostHovered: readHov,
+	})
 }
 
 // EdgeFadeGradient 返回 8 段 ease-out 边缘渐隐梯度（angle=180 顶缘向下、0 底缘向上、90 左缘向右、270 右缘向左）。
@@ -119,9 +70,9 @@ func EdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
 	}
 }
 
-func renderEdgeFadeStrip[V ui.BoolValue, H Float32Value](key string, bgFn func() s.Color, angle float32, fadeH H, show V, atTop bool, reducedFn func() bool) {
-	readShow, staticShow, isStatic := boolValueReader(show)
-	readH, staticH, hStatic := float32ValueReader(fadeH)
+func renderEdgeFadeStrip[V ui.BoolValue, H motion.Float32Value](key string, bgFn func() s.Color, angle float32, fadeH H, show V, atTop bool, reducedFn func() bool) {
+	readShow, staticShow, isStatic := motion.BoolValueReader(show)
+	readH, staticH, hStatic := motion.Float32ValueReader(fadeH)
 	posAttr := s.Bottom(0)
 	if atTop {
 		posAttr = s.Top(0)
@@ -187,7 +138,7 @@ func VerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, 
 }
 
 // VerticalEdgeFadeDynamic 支持响应式渐隐底色、动态高度与动态减弱动效判定，避免首帧高度或主题色冻结。
-func VerticalEdgeFadeDynamic[T, B ui.BoolValue, H Float32Value](key string, bgFn func() s.Color, fadeH H, showTop T, showBottom B) {
+func VerticalEdgeFadeDynamic[T, B ui.BoolValue, H motion.Float32Value](key string, bgFn func() s.Color, fadeH H, showTop T, showBottom B) {
 	if bgFn == nil {
 		return
 	}
@@ -198,12 +149,12 @@ func VerticalEdgeFadeDynamic[T, B ui.BoolValue, H Float32Value](key string, bgFn
 
 // HorizontalEdgeFade 在不透明背景横向滚动容器左右边界绘制纯 GPU 8 段 ease-out 渐隐条，
 // 零 Element.Mask（杜绝 CPU ClipMask 与 Metal waitLast() 停顿），全程 IgnoreInput(true)。
-func HorizontalEdgeFade[L, R Float32Value](key string, bg s.Color, leftW L, rightW R) {
+func HorizontalEdgeFade[L, R motion.Float32Value](key string, bg s.Color, leftW L, rightW R) {
 	if !bg.IsSet() || bg.A == 0 {
 		return
 	}
-	readL, staticL, lStatic := float32ValueReader(leftW)
-	readR, staticR, rStatic := float32ValueReader(rightW)
+	readL, staticL, lStatic := motion.Float32ValueReader(leftW)
+	readR, staticR, rStatic := motion.Float32ValueReader(rightW)
 	paintSide := func(sideKey string, angle float32, atLeft bool, read func() float32, staticV float32, isStatic bool) {
 		grad := EdgeFadeGradient(bg, angle)
 		posAttr := s.Right(0)
@@ -304,11 +255,4 @@ func buildOverlayBarMetrics(viewH, trackH, thumbTop, thumbH, travel float32) ove
 		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
 		hasUp: grabTop >= 8, hasDown: downH >= 8,
 	}
-}
-
-func fallbackGetter[T any](fn func() T, v T) func() T {
-	if fn != nil {
-		return fn
-	}
-	return func() T { return v }
 }

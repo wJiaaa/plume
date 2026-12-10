@@ -99,10 +99,14 @@ func (a *view) buildRail(topSpacerH float32) {
 		).Children(func() {
 			railmeters.BuildRailMeters(a.App, a.host.metersHost())
 			kit.IconButton(kit.IconButtonSpec{
-				Key: "rail-search", Icon: icons.Search,
-				LabelFunc: locales.RailSearch,
-				Size:      32, IconSize: 17, Radius: r.Peek().RBtn, Tone: kit.IconToneMuted,
-				ActiveFunc: a.isCmdKOpenLive,
+				Key:      "rail-search",
+				Icon:     icons.Search,
+				Label:    locales.RailSearch,
+				Size:     32,
+				IconSize: 17,
+				Radius:   r.Peek().RBtn,
+				Tone:     kit.IconToneMuted,
+				Active:   a.isCmdKOpenLive,
 				OnClick: func() {
 					if a.host.ToggleCmdK != nil {
 						a.host.ToggleCmdK()
@@ -287,22 +291,39 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		}
 	}
 	kit.IconButton(kit.IconButtonSpec{
-		Key: "nav-back", Icon: icons.ArrowLeft,
-		LabelFunc: locales.ToolbarBack, TooltipFunc: locales.ToolbarBack,
-		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
-		DisabledFunc: canStep(-1), OnClick: func() { stepNav(-1) },
+		Key:              "nav-back",
+		Icon:             icons.ArrowLeft,
+		Label:            locales.ToolbarBack,
+		Tooltip:          locales.ToolbarBack,
+		TooltipPlacement: kit.TooltipBottom,
+		Size:             28,
+		IconSize:         15,
+		Radius:           r.Peek().RBtn,
+		Disabled:         canStep(-1),
+		OnClick:          func() { stepNav(-1) },
 	})
 	kit.IconButton(kit.IconButtonSpec{
-		Key: "nav-forward", Icon: icons.ArrowRight,
-		LabelFunc: locales.ToolbarForward, TooltipFunc: locales.ToolbarForward,
-		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
-		DisabledFunc: canStep(1), OnClick: func() { stepNav(1) },
+		Key:              "nav-forward",
+		Icon:             icons.ArrowRight,
+		Label:            locales.ToolbarForward,
+		Tooltip:          locales.ToolbarForward,
+		TooltipPlacement: kit.TooltipBottom,
+		Size:             28,
+		IconSize:         15,
+		Radius:           r.Peek().RBtn,
+		Disabled:         canStep(1),
+		OnClick:          func() { stepNav(1) },
 	})
 	kit.IconButton(kit.IconButtonSpec{
-		Key: "top-search", Icon: icons.Search,
-		LabelFunc: locales.RailSearch, TooltipFunc: func() string { return locales.RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
-		TooltipPlacement: kit.TooltipBottom, Size: 28, IconSize: 15, Radius: r.Peek().RBtn,
-		ActiveFunc: a.isCmdKOpenLive,
+		Key:              "top-search",
+		Icon:             icons.Search,
+		Label:            locales.RailSearch,
+		Tooltip:          func() string { return locales.RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
+		TooltipPlacement: kit.TooltipBottom,
+		Size:             28,
+		IconSize:         15,
+		Radius:           r.Peek().RBtn,
+		Active:           a.isCmdKOpenLive,
 		OnClick: func() {
 			if a.host.ToggleCmdK != nil {
 				a.host.ToggleCmdK()

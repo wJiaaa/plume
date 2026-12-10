@@ -56,7 +56,7 @@ func TestDiffStreamToolbarNarrowHidesSplitAndRendersStickyItem(t *testing.T) {
 				TotalRemoved:   3,
 				AnyExpanded:    true,
 				CanSplit:       canSplit,
-				Split:          splitMode,
+				Split:          func() bool { return splitMode },
 				Wrap:           false,
 				ExpandAllTip:   "全部展开",
 				CollapseAllTip: "全部折叠",

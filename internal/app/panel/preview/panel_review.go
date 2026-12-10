@@ -98,8 +98,12 @@ func (a *view) buildReviewPane(tab *state.PanelTab) {
 			if st == nil || sk.fileCount == 0 {
 				ui.DynamicOn(c.Locale, func(loc string) {
 					kit.PanelPlaceholder(kit.PlaceholderSpec{
-						Key: fmt.Sprintf("review-empty-%d", tab.Id), Icon: icons.Check, IconSize: 28,
-						IconColor: pal.Peek().InkFaint, Title: locales.In(loc).DeliveryReviewEmpty(), PadBottom: 20,
+						Key:       fmt.Sprintf("review-empty-%d", tab.Id),
+						Icon:      icons.Check,
+						IconSize:  28,
+						IconColor: pal.Peek().InkFaint,
+						Title:     func() string { return locales.In(loc).DeliveryReviewEmpty() },
+						PadBottom: 20,
 					})
 				})
 				return
@@ -156,11 +160,20 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 			wrapTip = m.GitDiffUnwrap()
 		}
 		diffstream.Toolbar(diffstream.ToolbarSpec{
-			Key: fmt.Sprintf("review-bar-%d", tabID), FileCountText: m.GitDiffFileCount(len(files)),
-			TotalAdded: totalAdded, TotalRemoved: totalRemoved, AnyExpanded: tk.anyExpanded,
-			CanSplit: tk.canSplit, Split: tk.split, Wrap: tk.wrap, Reduced: tk.reduced,
-			ExpandAllTip: m.GitDiffExpandAll(), CollapseAllTip: m.GitDiffCollapseAll(),
-			UnifiedLabel: m.GitDiffUnified(), SplitLabel: m.GitDiffSplit(), WrapTip: wrapTip,
+			Key:            fmt.Sprintf("review-bar-%d", tabID),
+			FileCountText:  m.GitDiffFileCount(len(files)),
+			TotalAdded:     totalAdded,
+			TotalRemoved:   totalRemoved,
+			AnyExpanded:    tk.anyExpanded,
+			CanSplit:       tk.canSplit,
+			Split:          func() bool { return tk.split },
+			Wrap:           tk.wrap,
+			Reduced:        tk.reduced,
+			ExpandAllTip:   m.GitDiffExpandAll(),
+			CollapseAllTip: m.GitDiffCollapseAll(),
+			UnifiedLabel:   m.GitDiffUnified(),
+			SplitLabel:     m.GitDiffSplit(),
+			WrapTip:        wrapTip,
 			OnToggleAll: func() {
 				next := !tk.anyExpanded
 				for _, f := range files {
@@ -183,9 +196,14 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 					return
 				}
 				action.Button(action.ButtonSpec{
-					Key: fmt.Sprintf("review-undo-all-%d", tabID), Label: m.DeliveryUndoButton(),
-					Icon: icons.Undo, IconSize: 12, Tone: action.ToneGhost, Size: action.SizeSM, Disabled: tk.undoing,
-					OnClick: func() { a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, "", undoableIDs) },
+					Key:      fmt.Sprintf("review-undo-all-%d", tabID),
+					Label:    func() string { return m.DeliveryUndoButton() },
+					Icon:     icons.Undo,
+					IconSize: 12,
+					Tone:     action.ToneGhost,
+					Size:     action.SizeSM,
+					Disabled: func() bool { return tk.undoing },
+					OnClick:  func() { a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, "", undoableIDs) },
 				})
 			},
 		})
@@ -246,15 +264,29 @@ func (a *view) renderReviewContent(tabID int, st *statewf.ReviewPanelState, canS
 								ExtraActions: func() {
 									if !f.IsDeleted {
 										action.IconButton(action.IconSpec{
-											Key: rowKey + "-open", Icon: icons.ExternalLink, Label: m.MdContextOpenInFiles(), Tooltip: m.MdContextOpenInFiles(),
-											Size: 22, IconSize: 12, Radius: curP.RBtn, ShrinkZero: true, OnClick: func() { a.openFilePreview(f.Path) },
+											Key:        rowKey + "-open",
+											Icon:       icons.ExternalLink,
+											Label:      func() string { return m.MdContextOpenInFiles() },
+											Tooltip:    func() string { return m.MdContextOpenInFiles() },
+											Size:       22,
+											IconSize:   12,
+											Radius:     curP.RBtn,
+											ShrinkZero: true,
+											OnClick:    func() { a.openFilePreview(f.Path) },
 										})
 									}
 									if f.CanUndo && a.host.RequestDeliveryUndo != nil {
 										action.IconButton(action.IconSpec{
-											Key: rowKey + "-undo", Icon: icons.Undo, Label: m.DeliveryUndoButton(), Tooltip: m.DeliveryUndoFileTip(),
-											Size: 22, IconSize: 12, Radius: curP.RBtn, DisabledFunc: undoingMemo.Get, ShrinkZero: true,
-											OnClick: func() { a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, f.DisplayPath, f.ChangeIDs) },
+											Key:        rowKey + "-undo",
+											Icon:       icons.Undo,
+											Label:      func() string { return m.DeliveryUndoButton() },
+											Tooltip:    func() string { return m.DeliveryUndoFileTip() },
+											Size:       22,
+											IconSize:   12,
+											Radius:     curP.RBtn,
+											Disabled:   undoingMemo.Get,
+											ShrinkZero: true,
+											OnClick:    func() { a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, f.DisplayPath, f.ChangeIDs) },
 										})
 									}
 								},
@@ -282,9 +314,16 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 	}
 	closeMenu := func() { ctxMenu.Set(nil) }
 	kit.Popover(kit.PopoverSpec{
-		Key: fmt.Sprintf("review-ctx-%d", tabID), FromPoint: true, Point: menu.Point,
-		Placement: kit.PopoverBottom, Align: kit.PopoverAlignStart, Width: kit.PopoverWidthCompact, MaxHeight: kit.PopoverMaxHeight,
-		Role: ui.RoleMenu, Label: menu.DisplayPath, OnClose: closeMenu,
+		Key:       fmt.Sprintf("review-ctx-%d", tabID),
+		FromPoint: true,
+		Point:     menu.Point,
+		Placement: kit.PopoverBottom,
+		Align:     kit.PopoverAlignStart,
+		Width:     kit.PopoverWidthCompact,
+		MaxHeight: kit.PopoverMaxHeight,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return menu.DisplayPath },
+		OnClose:   closeMenu,
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(ui.Current().Locale, func(loc string) {
 				m := locales.In(loc)
@@ -424,12 +463,15 @@ func (a *view) buildReviewDiffBody(tabID int, st *statewf.ReviewPanelState, f fi
 				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
 				if f.Path != "" && !f.IsDeleted {
 					action.Button(action.ButtonSpec{
-						Key: rowKey + "-reveal", LabelFunc: locales.SettingsRevealInFinder,
-						Tone: action.ToneGhost, Size: action.SizeSM, OnClick: func() { mygo.Shell.ShowItemInFolder(f.Path) },
+						Key:     rowKey + "-reveal",
+						Label:   locales.SettingsRevealInFinder,
+						Tone:    action.ToneGhost,
+						Size:    action.SizeSM,
+						OnClick: func() { mygo.Shell.ShowItemInFolder(f.Path) },
 					})
 				}
 			})
 		}
-		editor.DiffView(mountedDS).Key(rowKey + "-diff").Style(s.Width(s.Fill))
+		kit.DiffView(mountedDS).Key(rowKey + "-diff").Style(s.Width(s.Fill))
 	})
 }
