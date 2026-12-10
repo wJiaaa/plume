@@ -69,8 +69,8 @@ type ConfirmDialogSpec struct {
 }
 
 // ModalDialog 渲染带半透明暗幕的居中模态卡片，支持暗幕按下与 Escape 关闭。
-// 动效与交互对齐旧版 Plume Overlay：200ms EasePlumeOut 原地 0.98→1 缩放淡入、120ms EasePlumeIn 原地淡出，
-// 零纵向位移与零元素级缩放（规避大屏 CPU ClipMask），整屏暗幕拦截点击穿透并遵循应用内三态 ReduceMotion。
+// 动效统一消费 tokens/motion（OverlayBackdrop 遮罩 + OverlayDialog 外层非裁切宿主原位微缩淡入/淡出），
+// 零纵向位移与零 CPU ClipMask，整屏暗幕拦截点击穿透并实时遵循应用内三态 ReduceMotion。
 func ModalDialog(spec ModalDialogSpec) {
 	c := ui.Current()
 	winSize := c.Size()
@@ -85,6 +85,7 @@ func ModalDialog(spec ModalDialogSpec) {
 
 	pal := theme.Reader()
 	backdropAttr := theme.LiveDialogBackdrop()
+	surfaceAttr := theme.LiveDialogSurface()
 
 	backdropKey := spec.BackdropKey
 	if backdropKey == "" {
@@ -125,11 +126,14 @@ func ModalDialog(spec ModalDialogSpec) {
 			}
 		})
 
+		// 外层非裁切居中宿主承载 motion.OverlayDialog（Scale + Opacity），作为 ui.Overlay 直接子节点
+		// 同时满足 enters(host)==true 与退场完整保留 card 内容，且与内层圆角裁切分离实现零 CPU ClipMask。
 		host := ui.Box().Key(spec.DialogKey+"-host").Style(
 			s.Position(s.Absolute),
 			s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
-			backdropAttr,
+			s.Overflow(s.Visible),
+			surfaceAttr,
 		).PassThrough(true)
 		host.Children(func() {
 			card := ui.Column().Key(spec.DialogKey).Style(
@@ -152,7 +156,6 @@ func ModalDialog(spec ModalDialogSpec) {
 				card.Label("")
 			}
 
-			theme.AttachDialogEnterScale(card)
 			// 统一在此处承接弹窗内 Escape：先交由 OnEscape 处理（如输入框退焦），未消费再按阻断条件关闭弹窗。
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
 				if spec.OnEscape != nil && spec.OnEscape() {

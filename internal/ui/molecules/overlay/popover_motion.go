@@ -67,9 +67,9 @@ const (
 	dropdownStandardEnterOffset   = float32(0)
 	dropdownStandardExitOffset    = float32(0)
 
-	dropdownCrispEnterDur      = 110 * time.Millisecond
-	dropdownCrispEnterAlphaDur = 80 * time.Millisecond
-	dropdownCrispExitDur       = 75 * time.Millisecond
+	dropdownCrispEnterDur      = motion.DurationOverlayCrispIn
+	dropdownCrispEnterAlphaDur = motion.DurationOverlayCrispIn
+	dropdownCrispExitDur       = motion.DurationOverlayCrispOut
 	dropdownCrispEnterOffset   = float32(0)
 	dropdownCrispExitOffset    = float32(0)
 )
@@ -77,21 +77,25 @@ const (
 // EaseDropdownOut 是下拉菜单入场专用非线性快起柔收曲线（对齐 SatinOpen: cubic-bezier(0.2, 0.9, 0.3, 1)）。
 var EaseDropdownOut = motion.SatinOpen
 
-// StandardMotionConfig 返回标准下拉菜单的零位移原位开合配置（150ms 入场 / 110ms 退场）。
+// StandardMotionConfig 返回标准下拉菜单的零位移原位开合配置（150ms 入场 / 110ms 退场，源自 motion.OverlayMenu）。
 func StandardMotionConfig() DropdownMotionConfig {
+	sp := motion.OverlayMenu(motion.AnchorBottom)
 	return DropdownMotionConfig{
-		EnterDuration: dropdownStandardEnterDur, EnterAlphaDuration: dropdownStandardEnterAlphaDur, ExitDuration: dropdownStandardExitDur,
-		EnterOffset: dropdownStandardEnterOffset, ExitOffset: dropdownStandardExitOffset,
-		EnterEase: EaseDropdownOut, ExitEase: motion.EaseIn,
+		EnterDuration: sp.Transition.Animation.Duration, EnterAlphaDuration: sp.Transition.Animation.Duration,
+		ExitDuration: sp.Transition.ExitDuration,
+		EnterOffset:  dropdownStandardEnterOffset, ExitOffset: dropdownStandardExitOffset,
+		EnterEase: sp.Transition.Animation.Ease, ExitEase: sp.Transition.ExitEase,
 	}
 }
 
-// CrispMotionConfig 返回高频补全浮层的极速零位移开合配置（110ms 入场 / 75ms 退场）。
+// CrispMotionConfig 返回高频补全浮层的极速零位移开合配置（110ms 入场 / 75ms 退场，源自 motion.OverlayMenuCrisp）。
 func CrispMotionConfig() DropdownMotionConfig {
+	sp := motion.OverlayMenuCrisp(motion.AnchorBottom)
 	return DropdownMotionConfig{
-		EnterDuration: dropdownCrispEnterDur, EnterAlphaDuration: dropdownCrispEnterAlphaDur, ExitDuration: dropdownCrispExitDur,
-		EnterOffset: dropdownCrispEnterOffset, ExitOffset: dropdownCrispExitOffset,
-		EnterEase: EaseDropdownOut, ExitEase: motion.EaseIn,
+		EnterDuration: sp.Transition.Animation.Duration, EnterAlphaDuration: sp.Transition.Animation.Duration,
+		ExitDuration: sp.Transition.ExitDuration,
+		EnterOffset:  dropdownCrispEnterOffset, ExitOffset: dropdownCrispExitOffset,
+		EnterEase: sp.Transition.Animation.Ease, ExitEase: sp.Transition.ExitEase,
 	}
 }
 
@@ -185,6 +189,48 @@ func popoverCardMotionSpec(cfg DropdownMotionConfig, side ui.Side) motion.Spec {
 		sp.Transition.ExitDuration = -1
 	}
 	return sp
+}
+
+// popoverPanelEnterSpec 返回挂在 AttachTo 根层（panel / l.root）的入场规格：
+// MyGo enters() 仅对非 fill 图层的根节点（parent==0）触发 Enter；不硬写 Origin 以交由 MyGo attachedOrigin
+// 自动精确对齐锚点中心并随翻边自适应，同时不设 Exit 以免与 motionWrap 重复淡出。
+func popoverPanelEnterSpec(cfg DropdownMotionConfig) motion.Spec {
+	if cfg.Instant || cfg.EnterDuration <= 0 {
+		return motion.Spec{}
+	}
+	return motion.Spec{
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: cfg.EnterDuration, Ease: cfg.EnterEase},
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: -1,
+		},
+		Enter:    style.Of(style.Scale(motion.OverlayMenuScaleIn), style.Opacity(0)),
+		HasEnter: true,
+	}
+}
+
+// popoverWrapExitSpec 返回挂在 panel 唯一直接子节点（motionWrap）的退场规格：
+// 仅承载 Exit（关闭时 leaveLayer 完整保留 card 与内部文字零空壳淡出），无 Enter 避免首帧被静默跳过或叠加双重缩放；
+// Base 与 Exit 同步写入精确贴靠锚点边的 Origin，确保退场紧贴锚点轻收不漂移。
+func popoverWrapExitSpec(cfg DropdownMotionConfig, side ui.Side, align PopoverAlign) motion.Spec {
+	if cfg.Instant || cfg.ExitDuration <= 0 {
+		return motion.Spec{}
+	}
+	ox, oy := motion.AnchorOriginAligned(sideToOverlayAnchor(side), alignFraction(align))
+	return motion.Spec{
+		Base: style.Origin(ox, oy),
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: cfg.ExitDuration, Ease: cfg.ExitEase},
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: cfg.ExitDuration,
+			ExitEase:     cfg.ExitEase,
+		},
+		Exit:    style.Of(style.Origin(ox, oy), style.Scale(motion.OverlayMenuScaleOut), style.Opacity(0)),
+		HasBase: true,
+		HasExit: true,
+	}
 }
 
 type popoverHostCtx struct {

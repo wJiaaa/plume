@@ -384,12 +384,12 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 					openContextMenuFromEl,
 				)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(
+				moreBtn = kit.SidebarSmallMenuButton(
 					rowKey+"-more",
 					func() string { return locales.SidebarSessionActionsLabel(title) },
 					locales.SidebarSessionActions,
 					icons.MoreHorizontal,
-					menuOpenRaw(),
+					menuOpenRaw,
 					func() {
 						mn := a.SessionList.Menu
 						if mn != nil && mn.SessionID == sessionID && mn.AnchorKey == rowKey && !mn.BelowAnchor && !mn.FromPoint {

@@ -220,6 +220,31 @@ func SidebarSmallIconButton(
 	})
 }
 
+// SidebarSmallMenuButton 渲染侧栏行内 22×22 弹出菜单锚点按钮（声明 HasExpanded 禁用按压缩放，防右侧菜单随回弹抖动）。
+func SidebarSmallMenuButton(
+	key string,
+	label, tip func() string,
+	icon *ui.SVG,
+	expanded func() bool,
+	onClick func(),
+	onRightClick func(ui.Element),
+) ui.Element {
+	return IconButton(IconButtonSpec{
+		Key:          key,
+		Icon:         icon,
+		Label:        label,
+		Tooltip:      tip,
+		Size:         22,
+		IconSize:     13,
+		Radius:       theme.Peek().RBtn,
+		Active:       expanded,
+		Expanded:     expanded,
+		HasExpanded:  true,
+		OnClick:      onClick,
+		OnRightClick: onRightClick,
+	})
+}
+
 // ComputeDropTargetIndex 根据拖拽指针纵坐标与各行包围盒计算重排目标下标。
 func ComputeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix string, from int, pointerY float32) int {
 	target := from

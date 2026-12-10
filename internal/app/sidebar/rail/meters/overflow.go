@@ -41,7 +41,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 			)
 		}),
 	).Label(func() string { return fmt.Sprintf(locales.RailMeterMoreStatusCount(), hiddenLen) })
-	theme.ApplyPressMotion(btn)
+	// 指标浮层锚点禁用按压缩放，避免弹层随按钮回弹偏移。
 
 	btn.OnHover(func(in bool) {
 		if in {

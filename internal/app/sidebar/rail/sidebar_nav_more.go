@@ -304,7 +304,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
 		).Label("更多快捷功能").IgnoreInput(func() bool { return !interactiveFn() })
 		btn.OnPress(func(down bool) { pressedSig.Set(down) })
-		theme.ApplyPressMotion(btn)
+		// 更多快捷菜单锚点禁用按压缩放，防右侧弹层随回弹抖动。
 
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {

@@ -318,81 +318,62 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 
-	ui.Overlay(func() {
-		backdrop := ui.Box().Key("fcand-backdrop").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, kit.LerpFloat32(0.22, 0.38, cur.DarkMix)) })),
-		)
-		theme.ApplyDialogBackdrop(backdrop)
-		backdrop.OnPress(func(down bool) {
-			if down {
-				closeMenu()
-			}
-		})
-
-		cardW := func() float32 { return min(float32(460), max(float32(280), winSize.Get().Width-40)) }
-		card := ui.Column().Key("fcand-card").Style(
-			s.Position(s.Absolute),
-			s.Left(func() s.Length { return s.Px((winSize.Get().Width - cardW()) / 2) }),
-			s.Top(func() s.Length { return s.Px(max(float32(64), winSize.Get().Height*0.20)) }),
-			s.Width(func() s.Length { return s.Px(cardW()) }),
-			s.BorderWidth(1), s.Padding(12), s.Gap(6),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix))
-			}),
-		).Modal().Role(ui.RoleDialog).Label(titleFn)
-		theme.ApplyDialogBackdrop(card)
-		theme.AttachDialogEnterScale(card)
-		card.OverlayShortcut(0, ui.KeyEscape, closeMenu)
-
-		card.Children(func() {
-			ui.Text(titleFn).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
-			ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
-			listMaxH := min(float32(320), max(float32(140), winSize.Peek().Height-200))
-			layout.NativeScroll("fcand-scroll", nil, layout.NativeScrollOptions{
-				MaxHeight: listMaxH, TopInset: 4, BottomInset: 4,
-			}, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(4, 0, 0, 0)).Children(func() {
-					for _, cand := range st.Candidates {
-						target := cand
-						rel := target
-						if a.host.PreviewRelPath != nil {
-							rel = a.host.PreviewRelPath(target)
-						}
-						ext := strings.ToLower(filepath.Ext(target))
-						btn := ui.ButtonBase().Key("fcand-item-"+target).Style(
-							s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
-							}),
-						).Label(rel)
-						btn.Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-								ic, _ := FileKindSVGAndColor(ext, r.Peek())
-								ui.Icon(ic).Style(
-									s.Width(13.5), s.Height(13.5), s.NoShrink(true),
-									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-										return theme.FileExtColor(ext, cur)
-									})),
-								)
-								ui.Text(rel).Style(
-									s.FontSize(12.5),
-									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-										return cur.Ink
-									})),
-									s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-								).TruncateMiddle()
+	kit.ModalDialog(kit.ModalDialogSpec{
+		BackdropKey: "fcand-backdrop",
+		DialogKey:   "fcand-card",
+		Label:       titleFn,
+		Width:       460,
+		MinWidth:    280,
+		OnClose:     closeMenu,
+		Body: func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(6)).Children(func() {
+				ui.Text(titleFn).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+				listMaxH := min(float32(320), max(float32(140), winSize.Peek().Height-200))
+				layout.NativeScroll("fcand-scroll", nil, layout.NativeScrollOptions{
+					MaxHeight: listMaxH, TopInset: 4, BottomInset: 4,
+				}, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(4, 0, 0, 0)).Children(func() {
+						for _, cand := range st.Candidates {
+							target := cand
+							rel := target
+							if a.host.PreviewRelPath != nil {
+								rel = a.host.PreviewRelPath(target)
+							}
+							ext := strings.ToLower(filepath.Ext(target))
+							kit.MenuItemShell(kit.MenuItemShellSpec{
+								Key:     "fcand-item-" + target,
+								Label:   func() string { return rel },
+								Height:  30,
+								Padding: []float32{0, 8},
+								OnClick: func() {
+									line := st.Line
+									fromPopout := a.WindowPopout() != nil || a.IsPopoutPaneID(st.PaneID)
+									closeMenu()
+									a.openFilePreviewFromContext(target, line, fromPopout)
+								},
+							}, func() {
+								ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+									ic, _ := FileKindSVGAndColor(ext, r.Peek())
+									ui.Icon(ic).Style(
+										s.Width(13.5), s.Height(13.5), s.NoShrink(true),
+										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+											return theme.FileExtColor(ext, cur)
+										})),
+									)
+									ui.Text(rel).Style(
+										s.FontSize(12.5),
+										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+											return cur.Ink
+										})),
+										s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+									).TruncateMiddle()
+								})
 							})
-						})
-						btn.OnClick(func() {
-							line := st.Line
-							fromPopout := a.WindowPopout() != nil || a.IsPopoutPaneID(st.PaneID)
-							closeMenu()
-							a.openFilePreviewFromContext(target, line, fromPopout)
-						})
-					}
+						}
+					})
 				})
 			})
-		})
+		},
 	})
 }

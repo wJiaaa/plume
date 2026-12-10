@@ -11,11 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
 const (
-	islandPopoverFadeDur  = 150 * time.Millisecond
 	islandWidthSpringDur  = 260 * time.Millisecond
 	islandEdgeMargin      = float32(12)
 	islandMinPillWidth    = float32(148)
@@ -127,12 +127,38 @@ func StatusIsland(opts Options) ui.Element {
 		NonMotion: true,
 	}, readReduced)
 
-	popAnim := theme.AnimateToOrJump(func() float32 {
-		if openSig.Get() {
-			return 1
+	// 统一消费 tokens/motion/overlay_motion.go：入场 150ms SatinOpen (0.97→1.0)，退场 110ms EaseIn (1.0→0.985)。
+	initOpen := openSig.Peek()
+	initPop := float32(0)
+	if initOpen {
+		initPop = 1
+	}
+	popAnim := ui.NewAnimated(initPop, motion.OverlayAnim(true, false))
+	popEntering := ui.NewSignal(initOpen)
+	firstPopWatch := true
+	ui.Watch(func() struct{ open, reduced bool } {
+		return struct{ open, reduced bool }{open: openSig.Get(), reduced: readReduced()}
+	}, func(cur, prev struct{ open, reduced bool }) {
+		if firstPopWatch {
+			firstPopWatch = false
+			return
 		}
-		return 0
-	}, ui.Animation{Duration: islandPopoverFadeDur, Ease: theme.EasePlumeOut, NonMotion: true}, readReduced)
+		if cur.open == prev.open && !cur.reduced {
+			return
+		}
+		target := float32(0)
+		if cur.open {
+			target = 1
+		}
+		if cur.open != prev.open {
+			popEntering.Set(cur.open)
+		}
+		if cur.reduced {
+			popAnim.Jump(target)
+			return
+		}
+		popAnim.Animate(target, motion.OverlayAnim(cur.open, false))
+	})
 	popMounted := ui.NewMemo(func() bool { return openSig.Get() || popAnim.Get() > 0.01 })
 
 	headerHover := ui.NewSignal(false)
@@ -199,6 +225,7 @@ func StatusIsland(opts Options) ui.Element {
 					s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
 				)
 				// 外层非裁切变换框承载零位移透明度与锚定底边极微缩放，内层 popCard 独立圆角裁切（零 CPU ClipMask）。
+				ox, oy := motion.AnchorOrigin(motion.AnchorTop)
 				motionWrap := ui.Column().Key(key+"-pop-motion").Style(
 					s.MinWidth(func() s.Length {
 						return s.Px(min(islandPopoverMinWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
@@ -213,8 +240,12 @@ func StatusIsland(opts Options) ui.Element {
 						if k >= 0.999 {
 							return s.Transform{}
 						}
-						sc := float32(0.97) + 0.03*k
-						return s.Transform{ScaleX: sc, ScaleY: sc, OriginX: s.Frac(0.5), OriginY: s.Frac(1)}
+						minScale := motion.OverlayMenuScaleIn
+						if !popEntering.Get() {
+							minScale = motion.OverlayMenuScaleOut
+						}
+						sc := minScale + (1-minScale)*k
+						return s.Transform{ScaleX: sc, ScaleY: sc, OriginX: s.Frac(ox), OriginY: s.Frac(oy)}
 					}),
 				).IgnoreInput(func() bool { return !openSig.Get() })
 

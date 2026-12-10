@@ -12,14 +12,13 @@ import (
 	"strings"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -104,78 +103,32 @@ func (a *ExternalUIAdapter) BuildPanelTabOverlay(_ locales.Messages) {
 }
 
 func (a *ExternalUIAdapter) renderPanelCloseOverlay(prompt *panelClosePrompt) {
-	winSize, r := ui.Current().Size(), theme.Reader()
 	dismiss := func() {
 		if a.closePrompt.CompareAndSwap(prompt, nil) {
 			a.promptNotif.Notify()
 		}
 	}
-	ui.Overlay(func() {
-		backdrop := ui.Box().Key("ext-panel-close-backdrop").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return s.RGBA(0, 0, 0, theme.Lerp(0.40, 0.50, cur.DarkMix)) })),
-			theme.LiveDialogBackdrop(),
-		)
-		backdrop.OnPress(func(down bool) {
-			if down {
-				dismiss()
+	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		BackdropKey:  "ext-panel-close-backdrop",
+		DialogKey:    "ext-panel-close-dialog",
+		Label:        prompt.title,
+		Width:        380,
+		MinWidth:     280,
+		Title:        prompt.title,
+		Detail:       prompt.message,
+		CancelKey:    "ext-panel-close-cancel",
+		CancelLabel:  func() string { return "取消" },
+		ConfirmKey:   "ext-panel-close-confirm",
+		ConfirmLabel: "仍然关闭",
+		ConfirmTone:  kit.DialogToneDanger,
+		OnCancel:     dismiss,
+		OnConfirm: func() {
+			dismiss()
+			if prompt.confirmClose != nil {
+				prompt.confirmClose()
 			}
-		})
-		ui.Box().Key("ext-panel-close-host").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center),
-			theme.LiveDialogBackdrop(),
-		).PassThrough(true).Children(func() {
-			card := ui.Column().Key("ext-panel-close-dialog").Style(
-				s.Width(func() s.Length { return s.Px(min(float32(380), max(float32(280), winSize.Get().Width-32))) }),
-				s.MaxHeight(func() s.Length { return s.Px(max(float32(180), winSize.Get().Height-32)) }),
-				s.Padding(theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1), s.Overflow(s.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix))
-				}),
-			).Modal().Role(ui.RoleDialog).Label(prompt.title)
-			theme.AttachDialogEnterScale(card)
-			card.OverlayShortcut(0, ui.KeyEscape, dismiss)
-			card.Children(func() {
-				ui.Text(prompt.title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
-				ui.Text(prompt.message).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
-				ui.Row().Key("ext-panel-close-actions").Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					buildCloseDialogBtn(r, "ext-panel-close-cancel", "取消", false, dismiss)
-					buildCloseDialogBtn(r, "ext-panel-close-confirm", "仍然关闭", true, func() {
-						dismiss()
-						if prompt.confirmClose != nil {
-							prompt.confirmClose()
-						}
-					})
-				})
-			})
-		})
+		},
 	})
-}
-
-func buildCloseDialogBtn(r ui.Reader[theme.Palette], key, label string, danger bool, onClick func()) {
-	weight := theme.WeightRegular
-	if danger {
-		weight = theme.WeightMedium
-	}
-	btn := ui.ButtonBase().Key(key).Style(
-		s.Height(theme.HeightDefault), s.Padding(0, theme.Space12), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			if danger {
-				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Danger), s.Hover(s.Background(cur.Danger.Mix(s.RGB(0, 0, 0), 0.12))))
-			}
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.Hover(s.Background(cur.CardHover)), s.BorderWidth(1), s.BorderColor(cur.LineSoft))
-		}),
-		theme.HoverOf(r),
-	).Label(label)
-	btn.Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(weight), s.SingleLine(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-			if danger {
-				return cur.OnAccent
-			}
-			return cur.Ink
-		})))
-	})
-	btn.OnClick(onClick)
 }
 
 // OpenLink 将非强制外链路由至声明了 link_opener 槽位的外部插件（forceExternal 为真时始终让渡系统浏览器以防循环）。

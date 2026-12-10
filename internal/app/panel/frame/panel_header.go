@@ -272,6 +272,7 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 			TooltipPlacement: kit.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
+			HasExpanded:      true,
 			ShrinkZero:       true,
 			Ref:              &a.Panels.PanelAddBtnHandle,
 			OnClick:          func() { a.openNewStartTab() },

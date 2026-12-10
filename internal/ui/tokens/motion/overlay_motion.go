@@ -20,28 +20,37 @@ const (
 	AnchorRight                       // 浮层位于锚点右侧（贴靠左边向右微展）
 )
 
-// 全站浮层原位微缩放常量（严禁叠加像素级 X/Y 偏移）。
+// 全站浮层原位微缩放与时长常量（严禁叠加像素级 X/Y 偏移）。
 const (
-	OverlayMenuScaleIn    float32 = 0.97
-	OverlayMenuScaleOut   float32 = 0.985
-	OverlayDialogScaleIn  float32 = 0.96
-	OverlayDialogScaleOut float32 = 0.975
-	OverlayDialogInMs             = 220 * time.Millisecond
-	OverlayDialogOutMs            = 150 * time.Millisecond
+	OverlayMenuScaleIn      float32 = 0.97
+	OverlayMenuScaleOut     float32 = 0.985
+	OverlayDialogScaleIn    float32 = 0.96
+	OverlayDialogScaleOut   float32 = 0.975
+	DurationOverlayCrispIn          = 110 * time.Millisecond
+	DurationOverlayCrispOut         = 75 * time.Millisecond
+	OverlayDialogInMs               = 220 * time.Millisecond
+	OverlayDialogOutMs              = 150 * time.Millisecond
 )
 
 // AnchorOrigin 返回浮层朝指定方向展开时的归一化缩放基准点 (ox, oy) ∈ [0, 1]²。
 // 例如浮层位于锚点下方（AnchorBottom）时，基准点落于顶边中点 (0.5, 0)，使极微缩紧贴锚点不漂移。
 func AnchorOrigin(anchor OverlayAnchor) (ox, oy float32) {
+	return AnchorOriginAligned(anchor, 0.5)
+}
+
+// AnchorOriginAligned 返回同时考虑展开边与交叉轴对齐比例（0=起始、0.5=居中、1=末尾）的缩放基准点。
+// 例如向右展开且顶对齐（AnchorRight, 0）返回 (0, 0)，让微缩放从紧贴锚点按钮的左上角生长/收拢。
+func AnchorOriginAligned(anchor OverlayAnchor, crossAlign float32) (ox, oy float32) {
+	a := min(float32(1), max(float32(0), crossAlign))
 	switch anchor {
 	case AnchorTop:
-		return 0.5, 1.0
+		return a, 1.0
 	case AnchorBottom:
-		return 0.5, 0.0
+		return a, 0.0
 	case AnchorLeft:
-		return 1.0, 0.5
+		return 1.0, a
 	case AnchorRight:
-		return 0.0, 0.5
+		return 0.0, a
 	default:
 		return 0.5, 0.5
 	}
@@ -49,10 +58,12 @@ func AnchorOrigin(anchor OverlayAnchor) (ox, oy float32) {
 
 // OverlayMenu 返回全站统一的零位移菜单/弹层开合规格：
 // 入场 150ms SatinOpen（Opacity 0→1 + Scale 0.97→1.0），退场 110ms EaseIn（Opacity 1→0 + Scale 1.0→0.985）。
+// 稳态 Base 同步写入 s.Origin(ox, oy)，确保 MyGo propPose 在入场与退场均围绕同一锚点边缩放，不退回中心。
 // 注意：调用方须将该规格挂在外层非裁切变换框上，内层再承载圆角描边与滚动裁切，确保零 CPU ClipMask。
 func OverlayMenu(anchor OverlayAnchor) Spec {
 	ox, oy := AnchorOrigin(anchor)
 	return Spec{
+		Base: s.Origin(ox, oy),
 		Transition: ui.Transition{
 			Animation:    ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen},
 			Opacity:      true,
@@ -62,31 +73,25 @@ func OverlayMenu(anchor OverlayAnchor) Spec {
 		},
 		Enter:    s.Of(s.Origin(ox, oy), s.Scale(OverlayMenuScaleIn), s.Opacity(0)),
 		Exit:     s.Of(s.Origin(ox, oy), s.Scale(OverlayMenuScaleOut), s.Opacity(0)),
+		HasBase:  true,
 		HasEnter: true,
 		HasExit:  true,
 	}
 }
 
-// OverlayMenuFade 返回纯透明度零位移菜单开合规格（150ms SatinOpen 入 / 110ms EaseIn 出）。
-// 用于需要避免嵌套缩放变换或外层已有独立姿态动画的轻量浮层。
-func OverlayMenuFade() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen},
-			Opacity:      true,
-			ExitDuration: DurationOverlayOut,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Opacity(0),
-		Exit:     s.Opacity(0),
-		HasEnter: true,
-		HasExit:  true,
-	}
+// OverlayMenuCrisp 返回高频补全菜单（如 `/` 命令、`@`/`$` 提及）的极速零位移开合规格（110ms 入 / 75ms 出）。
+func OverlayMenuCrisp(anchor OverlayAnchor) Spec {
+	sp := OverlayMenu(anchor)
+	sp.Transition.Animation = ui.Animation{Duration: DurationOverlayCrispIn, Ease: SatinOpen}
+	sp.Transition.ExitDuration = DurationOverlayCrispOut
+	sp.Transition.ExitEase = EaseIn
+	return sp
 }
 
 // OverlayDialog 返回全站统一的零位移模态对话框开合规格（220ms SatinOpen 入 / 150ms EaseIn 出）。
 func OverlayDialog() Spec {
 	return Spec{
+		Base: s.Origin(0.5, 0.5),
 		Transition: ui.Transition{
 			Animation:    ui.Animation{Duration: OverlayDialogInMs, Ease: SatinOpen},
 			Opacity:      true,
@@ -96,6 +101,7 @@ func OverlayDialog() Spec {
 		},
 		Enter:    s.Of(s.Origin(0.5, 0.5), s.Scale(OverlayDialogScaleIn), s.Opacity(0)),
 		Exit:     s.Of(s.Origin(0.5, 0.5), s.Scale(OverlayDialogScaleOut), s.Opacity(0)),
+		HasBase:  true,
 		HasEnter: true,
 		HasExit:  true,
 	}
@@ -124,7 +130,7 @@ func OverlayAnim(enter, reduced bool) ui.Animation {
 		return ui.Animation{Duration: -1}
 	}
 	if enter {
-		return ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen}
+		return ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen, NonMotion: true}
 	}
-	return ui.Animation{Duration: DurationOverlayOut, Ease: EaseIn}
+	return ui.Animation{Duration: DurationOverlayOut, Ease: EaseIn, NonMotion: true}
 }

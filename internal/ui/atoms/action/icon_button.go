@@ -116,9 +116,9 @@ func IconButton(spec IconSpec) ui.Element {
 		labelFn = func() string { return "" }
 	}
 	readDisabled := func() bool { return spec.Disabled != nil && spec.Disabled() }
-	// 非弹出菜单锚点按钮施加按压微缩；带 HasExpanded 的锚点保持静止防浮层抖动。
+	// 非弹出菜单锚点按钮施加按压微缩；带 HasExpanded/Expanded 的锚点保持静止防浮层跟随按压回弹抖动。
 	pressScale := theme.PressScaleDown
-	if spec.HasExpanded {
+	if spec.HasExpanded || spec.Expanded != nil {
 		pressScale = 0
 	}
 

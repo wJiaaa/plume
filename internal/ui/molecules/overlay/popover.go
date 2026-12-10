@@ -191,11 +191,12 @@ func renderPopover(spec PopoverSpec) {
 	}
 
 	ui.AttachTo(target, place, func(panel ui.Element) {
-		// 三层零位移零 ClipMask 结构：
-		// 1) panel（l.root）保持透明、无 Exit，仅负责 AttachTo 定位；
-		// 2) motionWrap 作为 panel 唯一直接子节点，承载尺寸约束与外层非裁切 Opacity + 锚点极微缩（无 Radius/Clip，零 CPU ClipMask）；
-		// 3) card 作为 motionWrap 唯一子节点，承载圆角、底色、描边、阴影与 Overflow(Clip) 滚动内容。
-		// 关闭时 MyGo leaveLayer 对唯一直接子节点 motionWrap 启动 startExit，完整保留 card 与内部文字并零阻塞穿透底层点击。
+		// 三层零位移零 ClipMask 分离结构：
+		// 1) panel（l.root，parent==0，透明无 Radius/Clip）：独占 Enter 入场（150ms SatinOpen 淡入 + 锚点原位微展），
+		//    确保 MyGo enters(panel)==true 100% 生效并自动享受 attachedOrigin 精确对齐与翻边自适应；
+		// 2) motionWrap（panel 唯一直接子节点，透明无 Radius/Clip）：独占 Exit 退场（110ms EaseIn 轻收淡出），
+		//    关闭时 MyGo leaveLayer 对 motionWrap 启动 startExit 并完整保留 card 与内部文字（零空壳、零阻塞穿透）；
+		// 3) card（motionWrap 唯一子节点）：承载圆角、底色、描边、阴影与 Overflow(Clip) 滚动内容。
 		panelAttrs := []style.Attr{
 			style.Direction(style.Vertical),
 			style.Align(style.Stretch),
@@ -203,6 +204,26 @@ func renderPopover(spec PopoverSpec) {
 		}
 		if !spec.FromPoint && spec.Placement != PlacementRight && spec.Column.Valid() {
 			panelAttrs = append(panelAttrs, popoverColumnClampAttr(spec, winSize, target, hasRectAnchor, readAnchorRect, calcWantWidth))
+		}
+		_, isStaticScope := theme.Scoped()
+		allowMotion := spec.MotionPreset != MotionInstant && (spec.CustomMotion == nil || !spec.CustomMotion.Instant)
+		var reducedMemo *ui.Memo[bool]
+		if allowMotion && !isStaticScope && theme.IsBound() {
+			// 用布尔 Memo 隔离主题明暗逐帧插值，确保仅在 ReduceMotion 真正变更时重算动效样式。
+			reducedMemo = ui.NewMemo(reducedFn)
+		}
+		if allowMotion {
+			if reducedMemo != nil {
+				panelAttrs = append(panelAttrs, style.Dynamic(func() style.Attr {
+					cfg := host.resolve(spec, reducedMemo.Get())
+					if cfg.Instant || cfg.EnterDuration <= 0 {
+						return ui.Animate(nil)
+					}
+					return theme.MotionAttr(popoverPanelEnterSpec(cfg))
+				}))
+			} else if !initCfg.Instant && initCfg.EnterDuration > 0 {
+				panelAttrs = append(panelAttrs, theme.MotionAttr(popoverPanelEnterSpec(initCfg)))
+			}
 		}
 		panel.Key(spec.Key + "-layer").Style(panelAttrs...)
 
@@ -250,20 +271,18 @@ func renderPopover(spec PopoverSpec) {
 		}
 
 		motionWrap := ui.Column().Key(spec.Key + "-motion").Style(wrapAttrs...)
-		_, isStaticScope := theme.Scoped()
-		allowMotion := spec.MotionPreset != MotionInstant && (spec.CustomMotion == nil || !spec.CustomMotion.Instant)
 		if allowMotion {
-			// 锚点缩放原点按预期方向 enterSide 在挂载期一次性锁定，绝不监听次帧 AttachedPlacement 翻转重算导致二次跳动。
-			if !isStaticScope && theme.IsBound() {
+			// 退场缩放原点按 (enterSide, spec.Align) 在挂载期锁定，绝不监听次帧 AttachedPlacement 翻转重算导致二次跳动。
+			if reducedMemo != nil {
 				motionWrap.Style(style.Dynamic(func() style.Attr {
-					cfg := host.resolve(spec, reducedFn())
-					if cfg.Instant || (cfg.EnterDuration <= 0 && cfg.ExitDuration <= 0) {
-						return style.Attr{}
+					cfg := host.resolve(spec, reducedMemo.Get())
+					if cfg.Instant || cfg.ExitDuration <= 0 {
+						return ui.Animate(nil)
 					}
-					return theme.MotionAttr(popoverCardMotionSpec(cfg, enterSide))
+					return theme.MotionAttr(popoverWrapExitSpec(cfg, enterSide, spec.Align))
 				}))
-			} else if !initCfg.Instant && (initCfg.EnterDuration > 0 || initCfg.ExitDuration > 0) {
-				motionWrap.Style(theme.MotionAttr(popoverCardMotionSpec(initCfg, enterSide)))
+			} else if !initCfg.Instant && initCfg.ExitDuration > 0 {
+				motionWrap.Style(theme.MotionAttr(popoverWrapExitSpec(initCfg, enterSide, spec.Align)))
 			}
 		}
 

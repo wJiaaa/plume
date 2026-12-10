@@ -8,13 +8,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Spec 描述一条完整的 MyGo 1.0 过渡规格（Transition + 可选 Enter/Exit 样式属性）。
+// Spec 描述一条完整的 MyGo 1.0 过渡规格（可选稳态 Base + Transition + 可选 Enter/Exit 样式属性）。
 // 调用方既可直接通过 Attr() 生成 style.Attr，也可借助 WithoutColorLag() / SanitizeSpec(...)
 // 剥离 Colors 与 Shadow 滞后（避免深浅主题 Oklab 平滑渐变期间出现双动画拖尾）。
 type Spec struct {
+	Base       s.Attr
 	Transition ui.Transition
 	Enter      s.Attr
 	Exit       s.Attr
+	HasBase    bool
 	HasEnter   bool
 	HasExit    bool
 }
@@ -22,7 +24,10 @@ type Spec struct {
 // Attr 将 Spec 组合为可直接传入 el.Style(...) 的 style.Attr。
 func (sp Spec) Attr() s.Attr {
 	tr := sp.Transition
-	attrs := make([]s.Attr, 0, 3)
+	attrs := make([]s.Attr, 0, 4)
+	if sp.HasBase {
+		attrs = append(attrs, sp.Base)
+	}
 	attrs = append(attrs, ui.Animate(&tr))
 	if sp.HasEnter {
 		attrs = append(attrs, s.Enter(sp.Enter))

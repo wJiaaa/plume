@@ -50,6 +50,8 @@ type ButtonSpec struct {
 	Keycaps      []string
 	Pill         bool        // 为真时采用全局 RPill 全胶囊圆角（对齐审批/对话框主次胶囊按钮规范）
 	Disabled     func() bool // 可选禁用态读取器（nil 表示始终可交互）
+	Expanded     func() bool // 可选展开态读取器（作为浮层锚点时自动关闭按压缩放，防菜单抖动）
+	HasExpanded  bool        // 为 true 时声明为浮层/菜单锚点按钮（禁用按压缩放）
 	OnClick      func()
 }
 
@@ -160,20 +162,27 @@ func Button(spec ButtonSpec) ui.Element {
 	}
 	boxTone := mapButtonBoxTone(spec.Tone)
 
+	pressScale := theme.PressScaleDown
+	if spec.HasExpanded || spec.Expanded != nil {
+		pressScale = 0
+	}
+
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:        spec.Key,
-		Label:      labelFn,
-		Tooltip:    spec.Tooltip,
-		Tone:       boxTone,
-		Radius:     radTok,
-		Height:     m.h,
-		MaxWidth:   spec.MaxWidth,
-		Padding:    s.Padding(0, padX),
-		Justify:    s.Center,
-		PressScale: theme.PressScaleDown,
-		Disabled:   spec.Disabled,
-		ExtraStyle: extra,
-		OnClick:    spec.OnClick,
+		Key:         spec.Key,
+		Label:       labelFn,
+		Tooltip:     spec.Tooltip,
+		Tone:        boxTone,
+		Radius:      radTok,
+		Height:      m.h,
+		MaxWidth:    spec.MaxWidth,
+		Padding:     s.Padding(0, padX),
+		Justify:     s.Center,
+		PressScale:  pressScale,
+		Disabled:    spec.Disabled,
+		Expanded:    spec.Expanded,
+		HasExpanded: spec.HasExpanded,
+		ExtraStyle:  extra,
+		OnClick:     spec.OnClick,
 		Children: func(st primitive.InteractiveState) {
 			if spec.Icon == nil && spec.TrailingIcon == nil && len(spec.Keycaps) == 0 {
 				ui.Text(labelFn).Style(lblAttrs...)

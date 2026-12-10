@@ -342,12 +342,12 @@ func (a *view) buildProjectHeaderShell(
 					openMenuFromEl,
 				)
 				var moreBtn ui.Element
-				moreBtn = kit.SidebarSmallIconButton(
+				moreBtn = kit.SidebarSmallMenuButton(
 					rowKey+"-more",
 					func() string { return locales.SidebarProjectActionsLabel(projName) },
 					locales.SidebarProjectActions,
 					icons.MoreHorizontal,
-					menuOpenRaw(),
+					menuOpenRaw,
 					func() {
 						if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
 							a.Workspace.ProjectMenu = nil

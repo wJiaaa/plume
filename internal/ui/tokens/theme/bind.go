@@ -316,20 +316,30 @@ func LivePressMotionState() s.Attr {
 	})
 }
 
-// LiveDialogBackdrop 返回实时响应当前窗口 ReduceMotion 的弹窗遮罩淡入淡出样式属性。
+// LiveDialogBackdrop 返回实时响应当前窗口 ReduceMotion 的弹窗遮罩淡入淡出样式属性（唯一源自 motion.OverlayBackdrop）。
 func LiveDialogBackdrop() s.Attr {
+	return liveReducedOverlayAttr(dialogBackdropFadeAttr)
+}
+
+// LiveDialogSurface 返回实时响应当前窗口 ReduceMotion 的模态弹窗外层非裁切开合样式属性（唯一源自 motion.OverlayDialog）。
+// 调用方须挂在无 Radius/Clip 的居中变换宿主上，内层再挂载圆角卡片，确保零 CPU ClipMask 与完整内容退场。
+func LiveDialogSurface() s.Attr {
+	return liveReducedOverlayAttr(dialogSurfaceMotionAttr)
+}
+
+func liveReducedOverlayAttr(activeAttr s.Attr) s.Attr {
 	if p, ok := Scoped(); ok {
 		if p.Reduced {
-			return s.Attr{}
+			return ui.Animate(nil)
 		}
-		return dialogBackdropFadeAttr
+		return activeAttr
 	}
-	reduced := Reduced()
+	reducedMemo := ui.NewMemo(Reduced())
 	return s.Dynamic(func() s.Attr {
-		if reduced() {
-			return s.Attr{}
+		if reducedMemo.Get() {
+			return ui.Animate(nil)
 		}
-		return dialogBackdropFadeAttr
+		return activeAttr
 	})
 }
 

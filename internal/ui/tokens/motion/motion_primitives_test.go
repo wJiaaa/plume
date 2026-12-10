@@ -47,8 +47,18 @@ func TestOverlayMenuSpecsAndReducedInstant(t *testing.T) {
 	if !menu.Transition.Opacity || !menu.Transition.Pose || menu.Transition.Colors || menu.Transition.Shadow {
 		t.Fatalf("OverlayMenu 仅应启用 Opacity+Pose 零颜色滞后: %+v", menu.Transition)
 	}
-	if !menu.HasEnter || !menu.HasExit {
-		t.Fatalf("OverlayMenu 应同时包含 Enter 与 Exit 样式")
+	if !menu.HasBase || !menu.HasEnter || !menu.HasExit {
+		t.Fatalf("OverlayMenu 应同时包含稳态 Base(Origin) 与 Enter/Exit 样式")
+	}
+
+	crisp := OverlayMenuCrisp(AnchorTop)
+	if crisp.Transition.Animation.Duration != DurationOverlayCrispIn || crisp.Transition.ExitDuration != DurationOverlayCrispOut || !crisp.HasBase {
+		t.Fatalf("OverlayMenuCrisp 规格不符: %+v", crisp)
+	}
+
+	dlg := OverlayDialog()
+	if !dlg.HasBase || !dlg.HasEnter || !dlg.HasExit || dlg.Transition.Animation.Duration != OverlayDialogInMs || dlg.Transition.ExitDuration != OverlayDialogOutMs {
+		t.Fatalf("OverlayDialog 规格不符: %+v", dlg)
 	}
 
 	ox, oy := AnchorOrigin(AnchorBottom)
@@ -58,6 +68,14 @@ func TestOverlayMenuSpecsAndReducedInstant(t *testing.T) {
 	ox, oy = AnchorOrigin(AnchorRight)
 	if ox != 0 || oy != 0.5 {
 		t.Fatalf("AnchorRight 基准点应为 (0,0.5), got (%.2f,%.2f)", ox, oy)
+	}
+	ox, oy = AnchorOriginAligned(AnchorRight, 0)
+	if ox != 0 || oy != 0 {
+		t.Fatalf("AnchorRight+Start 基准点应为 (0,0), got (%.2f,%.2f)", ox, oy)
+	}
+	ox, oy = AnchorOriginAligned(AnchorBottom, 1)
+	if ox != 1 || oy != 0 {
+		t.Fatalf("AnchorBottom+End 基准点应为 (1,0), got (%.2f,%.2f)", ox, oy)
 	}
 
 	if anim := OverlayAnim(true, true); anim.Duration >= 0 {

@@ -309,7 +309,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item state.RailM
 			)
 		}),
 	).Label(item.Title)
-	theme.ApplyPressMotion(btn)
+	// 指标详情浮层锚点禁用按压缩放，避免弹层随按钮回弹偏移。
 
 	btn.OnHover(func(in bool) {
 		if in {

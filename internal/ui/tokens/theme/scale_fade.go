@@ -7,6 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/motion"
 )
 
 const (
@@ -43,16 +45,8 @@ var (
 	// 避免动画期间投影边缘被裁切，且与稳态 Cache 的 ink 边距一致不触发纹理重分配。
 	DialogEffectMargin = ui.Point{X: 44, Y: 44}
 
-	dialogBackdropFadeAttr = s.Of(
-		ui.Animate(&ui.Transition{
-			Animation:    ui.Animation{Duration: DialogEnterDuration, Ease: EaseDialogEnter},
-			Opacity:      true,
-			ExitDuration: DialogExitDuration,
-			ExitEase:     EaseDialogExit,
-		}),
-		s.Enter(s.Opacity(0)),
-		s.Exit(s.Opacity(0)),
-	)
+	dialogBackdropFadeAttr  = motion.OverlayBackdrop().Attr()
+	dialogSurfaceMotionAttr = motion.OverlayDialog().Attr()
 )
 
 // scaleFadeEffect 将元素的离屏缓存位图围绕元素几何中心做缩放与透明混合。
@@ -301,43 +295,4 @@ func (e dialogTrackScaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, cont
 	}
 	scale := DialogStartScale + (1-DialogStartScale)*cur
 	paintScaleFadeAt(p, box, content, inset, scale, cur, e.originX, e.originY)
-}
-
-type dialogEnterScaleEffect struct {
-	bornAt time.Time
-	margin ui.Point
-}
-
-func (e dialogEnterScaleEffect) EffectMargin() ui.Point { return e.margin }
-
-func (e dialogEnterScaleEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
-	elapsed := p.Now().Sub(e.bornAt)
-	scale := float32(1)
-	if elapsed < DialogEnterDuration {
-		t := float32(max(0.0, elapsed.Seconds()/DialogEnterDuration.Seconds()))
-		k := min(float32(1), max(float32(0), EaseDialogEnter(t)))
-		scale = DialogStartScale + (1-DialogStartScale)*k
-		p.RepaintNext()
-	}
-	paintScaleFadeAt(p, box, content, inset, scale, 1, 0.5, 0.5)
-}
-
-// ApplyDialogBackdrop 为模态遮罩/容器施加实时响应 ReduceMotion 的标准淡入淡出。
-func ApplyDialogBackdrop(el ui.Element) ui.Element {
-	return el.Style(LiveDialogBackdrop())
-}
-
-// AttachDialogEnterScale 为弹窗卡片挂载 200ms 原地微缩放（0.98 → 1）入场效果（实时尊重当前窗口 ReduceMotion）。
-func AttachDialogEnterScale(card ui.Element) ui.Element {
-	if Peek().Reduced {
-		return card
-	}
-	c := ui.Current()
-	card.Effect(dialogEnterScaleEffect{bornAt: c.Now(), margin: DialogEffectMargin})
-	ui.OnCleanup(c.After(DialogEnterDuration, func() {
-		if card.Valid() {
-			card.Effect(nil)
-		}
-	}))
-	return card
 }

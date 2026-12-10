@@ -213,8 +213,9 @@ func buildSearchHeader(
 				_ = rev.Get()
 				return st.CustomizeMenuOpen
 			},
-			ShrinkZero: true,
-			Ref:        &st.CustomizeBtnHandle,
+			HasExpanded: true,
+			ShrinkZero:  true,
+			Ref:         &st.CustomizeBtnHandle,
 			OnClick: func() {
 				next := !st.CustomizeMenuOpen
 				st.CloseMenus()

@@ -218,7 +218,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		return a.Overlays.NotifyMenuOpen
 	}, &a.Overlays.NotifyBtnHandle)
 	theme.AttachTooltip(button, tipFn, theme.TooltipTop)
-	theme.ApplyPressMotion(button)
+	// 通知按钮作为弹出浮层锚点禁用按压缩放，避免松手回弹拖抖浮层。
 	button.Children(func() {
 		kit.AnimatedIconGroup(keyPrefix+"footer-notify-icon", icons.Bell, 15.5, s.Color{})
 		ui.Show(func() bool { return unreadFn() > 0 }, func() {
