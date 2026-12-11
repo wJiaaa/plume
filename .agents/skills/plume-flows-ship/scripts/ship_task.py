@@ -61,7 +61,7 @@ def load_comment(args: argparse.Namespace) -> str:
         raise RuntimeError("必须通过 --comment-file 或 --comment-stdin 提供完成评论正文")
     text = text.strip()
     if len(text) < 10:
-        raise RuntimeError("完成评论正文过短（少于 10 个字符），请用 1–3 句人话简短说清怎么解决的")
+        raise RuntimeError("完成评论正文过短（少于 10 个字符），请用人话简短说清问题原因与怎么解决的")
     return text
 
 
