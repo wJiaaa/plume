@@ -7,7 +7,7 @@
 - **[MUST] 云舟（Flows）协作与闭环**：
   - **独立 Profile**：本仓库关联独立 profile `plume`，所有 `flows-cli` 命令或脚本前显式附加 `FLOWS_CLI_PROFILE=plume`，不使用默认 profile 或指向其他站点的 `flows-mcp`。
   - **项目级 Skill 优先**：云舟建单、描述、子任务、Todo、标签、评论与关单优先遵循 `.agents/skills/plume-flows-{authoring,lifecycle,ship}`。
-  - **提交与收尾联动**：涉及云舟任务的 Commit 标题末尾附 `(flows #<id>)`（多任务写 `(flows #17, #18)`）；未经用户要求不私自 `commit`/`push`，但**一旦用户要求提交，须同步走完 `plume-flows-ship` 的验收评论、提交登记、Todo 勾选与关单闭环**。
+  - **提交与收尾联动**：未经用户要求不私自 `commit`/`push`，但**一旦用户要求提交与云舟任务关联的代码，须同步走完 `plume-flows-ship` 的短人话完成评论、Todo 勾选与关单闭环**（本项目不在云舟登记关联 Git 提交）。
 - **[MUST] 语言与术语**：日常交流、计划、评审、提交信息、注释与文档使用简体中文；代码标识符、命令、路径、协议字段与错误原文保持原样，UI 文案统一走 `internal/infra/locales`。
 - **[MUST] 双模块与 Go 参数**：所有 Go 命令显式设置 `GOWORK=off`，严禁提交 `go.work`；所有 `go test` 显式携带 `-trimpath=false`。
 - **[MUST] 密钥与隐私脱敏**：不读取、打印或记录 `.env`、私钥、令牌；严禁将本机路径（`/Users/...`、`C:\Users\...`）、内网地址、真实会话或私有数据写入代码与 `docs/`。
