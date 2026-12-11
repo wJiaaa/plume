@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -56,7 +57,6 @@ func isHiddenInlineSurface(surf Surface) bool {
 }
 
 func (st *State) renderIconOnlyComposerButton(keyPrefix string, surf Surface) {
-	r := theme.Reader()
 	doc := surf.Document
 	icon := resolveSurfaceIcon(doc.Icon)
 	tip := inlineTooltip(surf)
@@ -64,28 +64,36 @@ func (st *State) renderIconOnlyComposerButton(keyPrefix string, surf Surface) {
 	if lbl == "" {
 		lbl = doc.ID
 	}
-	attrs := []s.Attr{
-		s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14),
-		s.Align(s.Center), s.Justify(s.Center), s.Background(s.Transparent),
-		s.TextColor(theme.ColorOf(r, colorInkMuted)), theme.HoverOf(r),
-	}
+	var disFn func() bool
+	var extra []s.Attr
 	if doc.Disabled {
-		attrs = append(attrs, s.Opacity(0.45))
-	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Hover(s.Of(s.Background(cur.CardHover), s.TextColor(cur.Ink)))
-		}))
+		disFn = func() bool { return true }
+		extra = append(extra, s.Opacity(0.45))
 	}
-	btn := ui.ButtonBase().Key(keyPrefix + "-icon-btn").Style(attrs...).Label(lbl).Disabled(doc.Disabled)
+	var tipFn func() string
 	if tip != "" {
-		btn.Tooltip(tip)
+		tipFn = func() string { return tip }
 	}
-	btn.Children(func() {
-		ui.Icon(icon).Style(s.Width(15), s.Height(15))
-	})
 	owner, gen, docID, rev := surf.Owner, surf.Generation, doc.ID, surf.Revision
-	btn.OnClick(func() {
-		_ = st.submitUIAction(owner, gen, docID, rev, docID, true)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          keyPrefix + "-icon-btn",
+		Label:        func() string { return lbl },
+		Tooltip:      tipFn,
+		Tone:         primitive.ToneSubtle,
+		CustomRadius: 14,
+		Width:        28,
+		Height:       28,
+		ShrinkZero:   true,
+		Align:        s.Center,
+		Justify:      s.Center,
+		Disabled:     disFn,
+		ExtraStyle:   extra,
+		OnClick: func() {
+			_ = st.submitUIAction(owner, gen, docID, rev, docID, true)
+		},
+		Children: func(primitive.InteractiveState) {
+			ui.Icon(icon).Style(s.Width(15), s.Height(15))
+		},
 	})
 }
 
@@ -159,25 +167,65 @@ func (st *State) renderShortcutControl(
 	}
 
 	ui.Row().Key(stableKey+"-wrap").Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-		btnAttrs := []s.Attr{
-			s.MinWidth(148), s.Height(30), s.Padding(0, 12), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), theme.HoverOf(r),
-			s.Dynamic(func() s.Attr {
-				cur := r.Get()
-				if recording.Get() {
-					return s.Of(s.Radius(cur.RBtn), s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
-				}
-				if disabled {
-					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line))
-				}
-				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
-			}),
+		var disFn func() bool
+		if disabled {
+			disFn = func() bool { return true }
 		}
+		var onClick func()
 		if !disabled {
-			btnAttrs = append(btnAttrs, s.Cursor(s.CursorPointer))
+			onClick = func() { recording.Set(true) }
 		}
-
-		btn := ui.ButtonBase().Key(stableKey+"-btn").Style(btnAttrs...).
-			Label(n.Label).Disabled(disabled).FocusBind(recording, true)
+		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:      stableKey + "-btn",
+			Label:    func() string { return n.Label },
+			Tone:     primitive.ToneBare,
+			Radius:   primitive.RadiusBtn,
+			MinWidth: 148,
+			Height:   30,
+			Padding:  s.Padding(0, 12),
+			Align:    s.Center,
+			Justify:  s.Center,
+			Disabled: disFn,
+			ExtraStyle: []s.Attr{
+				s.BorderWidth(1),
+				theme.HoverOf(r),
+				s.Dynamic(func() s.Attr {
+					cur := r.Get()
+					if recording.Get() {
+						return s.Of(s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
+					}
+					if disabled {
+						return s.Of(s.Background(cur.Input), s.BorderColor(cur.Line))
+					}
+					return s.Of(s.Background(cur.Input), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
+				}),
+			},
+			OnClick: onClick,
+			Children: func(primitive.InteractiveState) {
+				ui.Text(func() string {
+					if recording.Get() {
+						return recordingHint
+					}
+					if v := strings.TrimSpace(valSig.Get()); v != "" {
+						return formatShortcutDisplay(v, runtime.GOOS)
+					}
+					return placeholder
+				}).Style(
+					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+					s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+					s.TextColor(func() s.Color {
+						cur := r.Get()
+						if recording.Get() {
+							return cur.Accent
+						}
+						if strings.TrimSpace(valSig.Get()) != "" {
+							return cur.Ink
+						}
+						return cur.InkMuted
+					}),
+				)
+			},
+		}).FocusBind(recording, true)
 
 		btn.OnKey(func(ev ui.KeyEvent) bool {
 			if !recording.Peek() {
@@ -200,33 +248,6 @@ func (st *State) renderShortcutControl(
 			applyNext(acc)
 			return true
 		})
-		btn.Children(func() {
-			ui.Text(func() string {
-				if recording.Get() {
-					return recordingHint
-				}
-				if v := strings.TrimSpace(valSig.Get()); v != "" {
-					return formatShortcutDisplay(v, runtime.GOOS)
-				}
-				return placeholder
-			}).Style(
-				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-				s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.TextColor(func() s.Color {
-					cur := r.Get()
-					if recording.Get() {
-						return cur.Accent
-					}
-					if strings.TrimSpace(valSig.Get()) != "" {
-						return cur.Ink
-					}
-					return cur.InkMuted
-				}),
-			)
-		})
-		if !disabled {
-			btn.OnClick(func() { recording.Set(true) })
-		}
 
 		if !disabled {
 			clearTip := "清除快捷键"

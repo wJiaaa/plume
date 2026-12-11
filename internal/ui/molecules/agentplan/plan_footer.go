@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -82,79 +83,95 @@ func buildDraftFooterBar(
 				}
 				return l.KeepPlanning
 			}
-			keepBtn := ui.ButtonBase().Key(key+"-ft-keep").Style(
-				s.Height(planDraftFooterBtnHeight), s.Padding(0, 12),
-				s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
-				theme.LivePressMotionState(),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					secBg := cur.CardHover.MixOklab(cur.Elevated, theme.Lerp(0.35, 0.55, cur.DarkMix))
-					secHover := cur.Elevated.MixOklab(cur.Ink, theme.Lerp(0.05, 0.08, cur.DarkMix))
-					secPress := cur.Elevated.MixOklab(cur.Ink, theme.Lerp(0.09, 0.14, cur.DarkMix))
-					return s.Of(
-						s.Radius(cur.RSM), s.Background(secBg), s.BorderWidth(1), s.BorderColor(cur.LineSoft), s.TextColor(cur.Ink),
-						s.Hover(s.Background(secHover), s.BorderColor(cur.Line)),
-						s.Pressed(s.Background(secPress)),
-						theme.HoverAttr(cur.Animating),
-					)
-				}),
-				s.Dynamic(func() s.Attr {
-					if reviewingMemo.Get() {
-						return s.Of(s.Opacity(0.55), s.Cursor(s.CursorDefault))
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:        key + "-ft-keep",
+				Label:      keepLabelFn,
+				Tone:       primitive.ToneCard,
+				Radius:     primitive.RadiusSM,
+				Height:     planDraftFooterBtnHeight,
+				Padding:    s.Padding(0, 12),
+				Justify:    s.Center,
+				ShrinkZero: true,
+				PressScale: theme.PressScaleDown,
+				Disabled:   reviewingMemo.Get,
+				ExtraStyle: []s.Attr{
+					s.Dynamic(func() s.Attr {
+						cur := pal.Get()
+						secBg := cur.CardHover.MixOklab(cur.Elevated, theme.Lerp(0.35, 0.55, cur.DarkMix))
+						if reviewingMemo.Get() {
+							return s.Of(
+								s.Background(secBg), s.BorderWidth(1), s.BorderColor(cur.LineSoft), s.TextColor(cur.Ink),
+								s.Opacity(0.55),
+							)
+						}
+						secHover := cur.Elevated.MixOklab(cur.Ink, theme.Lerp(0.05, 0.08, cur.DarkMix))
+						secPress := cur.Elevated.MixOklab(cur.Ink, theme.Lerp(0.09, 0.14, cur.DarkMix))
+						return s.Of(
+							s.Background(secBg), s.BorderWidth(1), s.BorderColor(cur.LineSoft), s.TextColor(cur.Ink),
+							s.Opacity(1),
+							s.Hover(s.Background(secHover), s.BorderColor(cur.Line)),
+							s.Pressed(s.Background(secPress)),
+						)
+					}),
+				},
+				OnClick: func() {
+					if reviewingMemo.Peek() {
+						return
 					}
-					return s.Of(s.Opacity(1), s.Cursor(s.CursorPointer))
-				}),
-			).Label(keepLabelFn).Disabled(reviewingMemo)
-			keepBtn.Children(func() {
-				ui.Text(keepLabelFn).Style(
-					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				)
-			})
-			keepBtn.OnClick(func() {
-				if reviewingMemo.Peek() {
-					return
-				}
-				if ctrl != nil {
-					ctrl.flushPendingEdits()
-				}
-				if cb.OnKeepPlanning != nil {
-					cb.OnKeepPlanning()
-				}
+					if ctrl != nil {
+						ctrl.flushPendingEdits()
+					}
+					if cb.OnKeepPlanning != nil {
+						cb.OnKeepPlanning()
+					}
+				},
+				Children: func(_ primitive.InteractiveState) {
+					ui.Text(keepLabelFn).Style(
+						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+					)
+				},
 			})
 
-			approveBtn := labels.setLabel(ui.ButtonBase().Key(key+"-ft-approve").Style(
-				s.Height(planDraftFooterBtnHeight), s.Padding(0, 13),
-				s.Align(s.Center), s.Justify(s.Center), s.Shrink(0),
-				theme.LivePressMotionState(),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RSM), s.Background(cur.Ink), s.TextColor(cur.Float),
-						s.Hover(s.Background(cur.Ink.Alpha(0.86))),
-						s.Pressed(s.Background(cur.Ink.Alpha(0.76))),
-						theme.HoverAttr(cur.Animating),
-					)
-				}),
-				s.Dynamic(func() s.Attr {
-					if !canApproveMemo.Get() {
-						return s.Of(s.Opacity(0.42), s.Cursor(s.CursorDefault))
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:        key + "-ft-approve",
+				Label:      func() string { return labels.read().ApprovePlan },
+				Tone:       primitive.TonePrimary,
+				Radius:     primitive.RadiusSM,
+				Height:     planDraftFooterBtnHeight,
+				Padding:    s.Padding(0, 13),
+				Justify:    s.Center,
+				ShrinkZero: true,
+				PressScale: theme.PressScaleDown,
+				Disabled:   func() bool { return !canApproveMemo.Get() },
+				ExtraStyle: []s.Attr{
+					s.Dynamic(func() s.Attr {
+						cur := pal.Get()
+						if !canApproveMemo.Get() {
+							return s.Of(s.Background(cur.Ink), s.TextColor(cur.Float), s.Opacity(0.42))
+						}
+						return s.Of(
+							s.Background(cur.Ink), s.TextColor(cur.Float), s.Opacity(1),
+							s.Hover(s.Background(cur.Ink.Alpha(0.86))),
+							s.Pressed(s.Background(cur.Ink.Alpha(0.76))),
+						)
+					}),
+				},
+				OnClick: func() {
+					if !canApproveMemo.Peek() {
+						return
 					}
-					return s.Of(s.Opacity(1), s.Cursor(s.CursorPointer))
-				}),
-			), func(l Labels) string { return l.ApprovePlan }).Disabled(func() bool { return !canApproveMemo.Get() })
-			approveBtn.Children(func() {
-				labels.text(func(l Labels) string { return l.ApprovePlan }).Style(
-					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-				)
-			})
-			approveBtn.OnClick(func() {
-				if !canApproveMemo.Peek() {
-					return
-				}
-				if ctrl != nil {
-					ctrl.flushPendingEdits()
-				}
-				if cb.OnApprove != nil {
-					cb.OnApprove()
-				}
+					if ctrl != nil {
+						ctrl.flushPendingEdits()
+					}
+					if cb.OnApprove != nil {
+						cb.OnApprove()
+					}
+				},
+				Children: func(_ primitive.InteractiveState) {
+					labels.text(func(l Labels) string { return l.ApprovePlan }).Style(
+						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+					)
+				},
 			})
 		})
 	})

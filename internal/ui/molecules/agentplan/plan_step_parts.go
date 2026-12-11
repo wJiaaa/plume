@@ -21,21 +21,31 @@ func buildRowSelectBackdrop(
 	if args.callbacks.OnSelectStep == nil {
 		return
 	}
-	btn := ui.ButtonBase().Key(rowKey+"-row-btn").Style(
-		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(0),
-		s.Cursor(s.CursorPointer),
-	).Label(func() string {
-		if args.isDraftMemo.Get() {
-			return titleMemo.Get() + " (" + args.labels.read().InspectStep + ")"
-		}
-		return titleMemo.Get()
-	})
-	btn.OnClick(func() {
-		if args.isDraftMemo.Peek() && args.ctrl != nil {
-			args.ctrl.flushPendingEdits()
-			args.ctrl.endEdit(args.ctrl.editingID.Peek())
-		}
-		args.callbacks.OnSelectStep(args.stepID)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:    rowKey + "-row-btn",
+		Tone:   primitive.ToneBare,
+		Radius: primitive.RadiusSM,
+		Label: func() string {
+			if args.isDraftMemo.Get() {
+				return titleMemo.Get() + " (" + args.labels.read().InspectStep + ")"
+			}
+			return titleMemo.Get()
+		},
+		ExtraStyle: []s.Attr{
+			s.Position(s.Absolute),
+			s.Top(0),
+			s.Right(0),
+			s.Bottom(0),
+			s.Left(0),
+			s.ZIndex(0),
+		},
+		OnClick: func() {
+			if args.isDraftMemo.Peek() && args.ctrl != nil {
+				args.ctrl.flushPendingEdits()
+				args.ctrl.endEdit(args.ctrl.editingID.Peek())
+			}
+			args.callbacks.OnSelectStep(args.stepID)
+		},
 	})
 }
 
@@ -140,61 +150,67 @@ func buildDraftRowTrailingActions(
 	ui.Show(func() bool {
 		return cb.OnSelectStep != nil && (hasDetailMemo.Get() || isSelectedMemo.Get() || hoveredSig.Get())
 	}, func() {
-		inspectBtn := ui.ButtonBase().Key(rowKey+"-inspect").Style(
-			s.Width(20), s.Height(20), s.Shrink(0),
-			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RXS), s.Background(s.Transparent),
-					s.Hover(s.Background(cur.CardHover)),
-					theme.HoverAttr(cur.Animating),
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        rowKey + "-inspect",
+			Label:      func() string { return labels.read().InspectStep + ": " + titleMemo.Get() },
+			Tone:       primitive.ToneGhost,
+			Radius:     primitive.RadiusXS,
+			Width:      20,
+			Height:     20,
+			Justify:    s.Center,
+			ShrinkZero: true,
+			OnClick: func() {
+				if ctrl != nil {
+					ctrl.flushPendingEdits()
+					ctrl.endEdit(ctrl.editingID.Peek())
+				}
+				cb.OnSelectStep(stepID)
+			},
+			Children: func(_ primitive.InteractiveState) {
+				ui.Icon(icons.Chevron).Style(
+					s.Width(11.5), s.Height(11.5), s.Shrink(0),
+					s.TextColor(func() s.Color {
+						cur := pal.Get()
+						if isSelectedMemo.Get() {
+							return cur.Ink
+						}
+						return cur.InkFaint
+					}),
 				)
-			}),
-		).Label(func() string { return labels.read().InspectStep + ": " + titleMemo.Get() })
-		inspectBtn.Children(func() {
-			ui.Icon(icons.Chevron).Style(
-				s.Width(11.5), s.Height(11.5), s.Shrink(0),
-				s.TextColor(func() s.Color {
-					cur := pal.Get()
-					if isSelectedMemo.Get() {
-						return cur.Ink
-					}
-					return cur.InkFaint
-				}),
-			)
-		})
-		inspectBtn.OnClick(func() {
-			if ctrl != nil {
-				ctrl.flushPendingEdits()
-				ctrl.endEdit(ctrl.editingID.Peek())
-			}
-			cb.OnSelectStep(stepID)
+			},
 		})
 	})
 
 	ui.Show(showDelete, func() {
-		delBtn := ui.ButtonBase().Key(rowKey+"-del").Style(
-			s.Width(20), s.Height(20), s.Shrink(0),
-			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RXS), s.Background(s.Transparent), s.TextColor(cur.InkFaint),
-					s.Hover(s.Background(cur.Danger.Alpha(theme.Lerp(0.10, 0.16, cur.DarkMix))), s.TextColor(cur.Danger)),
-					s.Pressed(s.Background(cur.Danger.Alpha(theme.Lerp(0.16, 0.22, cur.DarkMix))), s.TextColor(cur.Danger)),
-					theme.HoverAttr(cur.Animating),
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        rowKey + "-del",
+			Label:      func() string { return labels.read().DeleteStep + ": " + titleMemo.Get() },
+			Tone:       primitive.ToneDangerGhost,
+			Radius:     primitive.RadiusXS,
+			Width:      20,
+			Height:     20,
+			Justify:    s.Center,
+			ShrinkZero: true,
+			OnClick: func() {
+				if ctrl != nil {
+					ctrl.endEdit(stepID)
+				}
+				if cb.OnDeleteStep != nil {
+					cb.OnDeleteStep(stepID)
+				}
+			},
+			Children: func(st primitive.InteractiveState) {
+				ui.Icon(icons.Close).Style(
+					s.Width(11.5), s.Height(11.5), s.Shrink(0),
+					s.TextColor(func() s.Color {
+						cur := st.Palette.Get()
+						if st.Hovered() {
+							return cur.Danger
+						}
+						return cur.InkFaint
+					}),
 				)
-			}),
-		).Label(func() string { return labels.read().DeleteStep + ": " + titleMemo.Get() })
-		delBtn.Children(func() {
-			ui.Icon(icons.Close).Style(s.Width(11.5), s.Height(11.5), s.Shrink(0))
-		})
-		delBtn.OnClick(func() {
-			if ctrl != nil {
-				ctrl.endEdit(stepID)
-			}
-			if cb.OnDeleteStep != nil {
-				cb.OnDeleteStep(stepID)
-			}
+			},
 		})
 	})
 }
@@ -207,10 +223,9 @@ func buildStepTitleLine(
 	_ *ui.Signal[bool],
 	compactFn, readReduced func() bool,
 	labels labelSource,
-	hooks Hooks,
+	_ Hooks,
 ) {
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	useGlideMemo := ui.NewMemo(func() bool {
@@ -224,19 +239,17 @@ func buildStepTitleLine(
 		ui.Show(useGlideMemo, func() {
 			// 外层显式 Overflow(Clip) + Grow(1) + MinWidth(0)，配合内部二分截断，彻底杜绝扫光标题越界撞击右侧计时器。
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
-				if hooks.ActiveTitle != nil {
-					hooks.ActiveTitle(titleMemo.Get, theme.FontControl, mutedCol, inkCol)
-					return
-				}
 				primitive.Text(primitive.TextSpec{
-					Key:        rowKey + "-glide",
-					Value:      titleMemo.Get,
-					Size:       primitive.SizeControl,
-					Weight:     theme.WeightSemibold,
-					Tone:       primitive.TextInk,
-					SingleLine: true,
-					Grow:       true,
-					Glide:      func() bool { return true },
+					Key:           rowKey + "-glide",
+					Value:         titleMemo.Get,
+					Size:          primitive.SizeControl,
+					Weight:        theme.WeightSemibold,
+					Tone:          primitive.TextMuted,
+					GlideLitColor: inkCol,
+					TabularNums:   true,
+					SingleLine:    true,
+					Grow:          true,
+					Glide:         func() bool { return true },
 				})
 			})
 		}, func() {

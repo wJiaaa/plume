@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/mascot"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -138,31 +139,40 @@ func MascotPicker(spec MascotPickerSpec) {
 				ui.Row().Key(key+"-states").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space4)).Children(func() {
 					for _, st := range pickerPreviewStates {
 						target := st
+						name := stateName(target)
 						active := func() bool { return previewSig.Get() == target }
-						chip := ui.ButtonBase().Key(key+"-st-"+string(target)).Style(
-							s.Height(20), s.Padding(0, theme.Space6), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
-							s.Cursor(s.CursorPointer), s.BorderWidth(1),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								return s.Of(
-									s.Background(s.Transparent), s.BorderColor(cur.LineSoft),
-									s.Hover(s.Background(cur.CardHover)),
-									s.When(active, s.Background(cur.Accent.Alpha(theme.Lerp(0.12, 0.22, cur.DarkMix))), s.BorderColor(cur.Accent.Alpha(0.55))),
-									theme.HoverAttr(cur.Animating),
-								)
-							}),
-						).Label(stateName(target))
-						chip.Children(func() {
-							ui.Text(stateName(target)).Style(
-								s.FontSize(theme.FontMicro), s.SingleLine(true),
+						primitive.ClickableBox(primitive.ClickableBoxSpec{
+							Key:          key + "-st-" + string(target),
+							Label:        func() string { return name },
+							Tone:         primitive.ToneOutline,
+							CustomRadius: 10,
+							Height:       20,
+							Padding:      s.Padding(0, theme.Space6),
+							Justify:      s.Center,
+							ExtraStyle: []s.Attr{
 								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 									return s.Of(
-										s.TextColor(cur.InkMuted),
-										s.When(active, s.TextColor(cur.Ink), s.FontWeight(theme.WeightMedium)),
+										s.BorderColor(cur.LineSoft),
+										s.When(active,
+											s.Background(cur.Accent.Alpha(theme.Lerp(0.12, 0.22, cur.DarkMix))),
+											s.BorderColor(cur.Accent.Alpha(0.55)),
+										),
 									)
 								}),
-							)
+							},
+							OnClick: func() { previewSig.Set(target) },
+							Children: func(primitive.InteractiveState) {
+								ui.Text(name).Style(
+									s.FontSize(theme.FontMicro), s.SingleLine(true),
+									theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+										return s.Of(
+											s.TextColor(cur.InkMuted),
+											s.When(active, s.TextColor(cur.Ink), s.FontWeight(theme.WeightMedium)),
+										)
+									}),
+								)
+							},
 						})
-						chip.OnClick(func() { previewSig.Set(target) })
 					}
 				})
 			})
@@ -182,60 +192,65 @@ func MascotPicker(spec MascotPickerSpec) {
 				if owned && spec.Labels.TakenFmt != "" {
 					tip = fmt.Sprintf(spec.Labels.TakenFmt, owner)
 				}
-				attrs := []s.Attr{
-					s.Grow(1), s.Basis(0), s.Padding(theme.Space8, theme.Space4),
-					s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1),
+				extra := []s.Attr{
+					s.Grow(1), s.Basis(0),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 						bg, border := cur.Card, cur.LineSoft
 						if selected {
 							bg, border = cur.CardHover, cur.Accent.Alpha(0.75)
 						}
-						parts := []s.Attr{
-							s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border),
-							theme.HoverAttr(cur.Animating),
-						}
+						parts := []s.Attr{s.Background(bg), s.BorderWidth(1), s.BorderColor(border)}
 						if !taken && !selected {
-							parts = append(parts, s.Hover(s.Background(cur.CardHover)))
+							parts = append(parts, s.Hover(s.Background(cur.CardHover), s.BorderColor(border)))
+						} else {
+							parts = append(parts, s.Hover(s.Background(bg), s.BorderColor(border)))
 						}
 						return s.Of(parts...)
 					}),
 				}
 				if taken {
-					attrs = append(attrs, s.Opacity(0.36))
-				} else {
-					attrs = append(attrs, s.Cursor(s.CursorPointer))
+					extra = append(extra, s.Opacity(0.36))
 				}
-				hovered := ui.NewSignal(false)
-				btn := ui.ButtonBase().Key(key + "-fam-" + string(variant)).Style(attrs...).Label(label).Tooltip(tip)
-				if !taken {
-					btn.OnHover(func(in bool) { hovered.Set(in) })
-				}
-				btn.Children(func() {
-					ui.Column().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-						mascot.View(func() mascot.State {
-							if hovered.Get() {
-								return mascot.StateListening
-							}
-							return mascot.StateIdle
-						}, mascot.Options{
-							Key: fmt.Sprintf("%s-fam-m-%s-%s", key, variant, curColor), Variant: variant,
-							Size: 30, ColorName: string(curColor), Static: true, HostHovered: hovered.Get, DisableHover: true,
-						})
-						ui.Text(label).Style(
-							s.FontSize(theme.FontMicro), s.SingleLine(true),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								if selected {
-									return s.Of(s.TextColor(cur.Ink), s.FontWeight(theme.WeightMedium))
-								}
-								return s.TextColor(cur.InkMuted)
-							}),
-						)
-					})
-				})
+				var onClick func()
 				if !taken && spec.OnSelect != nil {
 					cand := Avatar{Shape: canonShape, Color: curColor}
-					btn.OnClick(func() { spec.OnSelect(cand) })
+					onClick = func() { spec.OnSelect(cand) }
 				}
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:        key + "-fam-" + string(variant),
+					Label:      func() string { return label },
+					Tooltip:    func() string { return tip },
+					Tone:       primitive.ToneCard,
+					Radius:     primitive.RadiusBtn,
+					Padding:    s.Padding(theme.Space8, theme.Space4),
+					Justify:    s.Center,
+					Disabled:   func() bool { return taken },
+					ExtraStyle: extra,
+					OnClick:    onClick,
+					Children: func(st primitive.InteractiveState) {
+						hostHovered := func() bool { return !taken && st.Hovered() }
+						ui.Column().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+							mascot.View(func() mascot.State {
+								if hostHovered() {
+									return mascot.StateListening
+								}
+								return mascot.StateIdle
+							}, mascot.Options{
+								Key: fmt.Sprintf("%s-fam-m-%s-%s", key, variant, curColor), Variant: variant,
+								Size: 30, ColorName: string(curColor), Static: true, HostHovered: hostHovered, DisableHover: true,
+							})
+							ui.Text(label).Style(
+								s.FontSize(theme.FontMicro), s.SingleLine(true),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									if selected {
+										return s.Of(s.TextColor(cur.Ink), s.FontWeight(theme.WeightMedium))
+									}
+									return s.TextColor(cur.InkMuted)
+								}),
+							)
+						})
+					},
+				})
 			}
 		})
 
@@ -255,47 +270,56 @@ func MascotPicker(spec MascotPickerSpec) {
 					if owned && spec.Labels.TakenFmt != "" {
 						tip = fmt.Sprintf(spec.Labels.TakenFmt, owner)
 					}
-					attrs := []s.Attr{
-						s.Width(34), s.Height(34), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1),
+					extra := []s.Attr{
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 							bg, border := s.Transparent, s.Transparent
 							if selected {
 								bg, border = cur.CardHover, cur.Accent.Alpha(0.65)
 							}
-							parts := []s.Attr{
-								s.Radius(cur.RSM), s.Background(bg), s.BorderColor(border),
-								theme.HoverAttr(cur.Animating),
-							}
+							parts := []s.Attr{s.Background(bg), s.BorderWidth(1), s.BorderColor(border)}
 							if !taken && !selected {
 								parts = append(parts, s.Hover(s.Background(cur.CardHover)))
+							} else {
+								parts = append(parts, s.Hover(s.Background(bg)))
 							}
 							return s.Of(parts...)
 						}),
 					}
 					if taken {
-						attrs = append(attrs, s.Opacity(0.32))
-					} else {
-						attrs = append(attrs, s.Cursor(s.CursorPointer))
+						extra = append(extra, s.Opacity(0.32))
 					}
-					btn := ui.ButtonBase().Key(key + "-col-" + string(colName)).Style(attrs...).Label(label).Tooltip(tip)
-					btn.Children(func() {
-						ui.Box().Style(
-							s.Width(22), s.Height(22), s.Radius(11),
-							s.Background(AvatarColorUI(colName)), s.Align(s.Center), s.Justify(s.Center),
-						).Children(func() {
-							if selected {
-								if spec.CheckIcon != nil {
-									ui.Icon(spec.CheckIcon).Style(s.Width(12), s.Height(12), s.TextColor(s.RGB(255, 255, 255)))
-								} else {
-									ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.RGB(255, 255, 255)))
-								}
-							}
-						})
-					})
+					var onClick func()
 					if !taken && spec.OnSelect != nil {
 						cand := Avatar{Shape: CanonicalShapeForVariant(curVariant), Color: colName}
-						btn.OnClick(func() { spec.OnSelect(cand) })
+						onClick = func() { spec.OnSelect(cand) }
 					}
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:        key + "-col-" + string(colName),
+						Label:      func() string { return label },
+						Tooltip:    func() string { return tip },
+						Tone:       primitive.ToneGhost,
+						Radius:     primitive.RadiusSM,
+						Width:      34,
+						Height:     34,
+						Justify:    s.Center,
+						Disabled:   func() bool { return taken },
+						ExtraStyle: extra,
+						OnClick:    onClick,
+						Children: func(primitive.InteractiveState) {
+							ui.Box().Style(
+								s.Width(22), s.Height(22), s.Radius(11),
+								s.Background(AvatarColorUI(colName)), s.Align(s.Center), s.Justify(s.Center),
+							).Children(func() {
+								if selected {
+									if spec.CheckIcon != nil {
+										ui.Icon(spec.CheckIcon).Style(s.Width(12), s.Height(12), s.TextColor(s.RGB(255, 255, 255)))
+									} else {
+										ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.RGB(255, 255, 255)))
+									}
+								}
+							})
+						},
+					})
 				}
 			})
 		}

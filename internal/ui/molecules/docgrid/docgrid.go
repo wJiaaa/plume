@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -120,7 +121,6 @@ var (
 	dgTabBarBaseStyle  = s.Of(s.NoShrink(true), s.Width(s.Fill), s.Height(34), s.BorderWidth(0, 0, 1, 0), s.Align(s.Center), s.Overflow(s.Clip))
 	dgTabScrollStyle   = s.Of(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
 	dgTabListStyle     = s.Of(s.Height(s.Fill), s.Padding(0, 8), s.Gap(2), s.Align(s.Center))
-	dgTabBtnBaseStyle  = s.Of(s.Height(26), s.Padding(0, 10), s.NoShrink(true), s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1))
 	dgTabContentStyle  = s.Of(s.Align(s.Center), s.Gap(5))
 	dgTabIconStyle     = s.Of(s.Width(12), s.Height(12), s.NoShrink(true))
 	dgTabLabelStyle    = s.Of(s.FontSize(12), s.SingleLine(true))
@@ -197,34 +197,45 @@ func buildTabStrip(r ui.Reader[theme.Palette], st *State, spec Spec, activeIdx *
 						ic = icons.Database
 					}
 					isActive := func() bool { return activeIdx.Get() == i }
-					btn := ui.ButtonBase().Key(fmt.Sprintf("%s-tab-%d", spec.Key, i)).Style(
-						dgTabBtnBaseStyle,
-						s.Background(s.Transparent),
-						s.BorderColor(s.Transparent),
-						s.FontWeight(theme.WeightRegular),
-						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(
-								s.Radius(cur.RSM),
-								s.TextColor(cur.InkMuted),
-								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-								theme.HoverAttr(cur.Animating),
-								s.When(isActive,
-									s.Background(cur.Card),
-									s.BorderColor(cur.LineSoft),
-									s.TextColor(cur.Ink),
-									s.FontWeight(theme.WeightMedium),
-									s.Hover(s.Background(cur.Card), s.TextColor(cur.Ink)),
-								),
-							)
-						}),
-					).Label(label).OnClick(func() {
-						st.SetActiveTab(i)
-					})
-					btn.Children(func() {
-						ui.Row().Style(dgTabContentStyle).Children(func() {
-							ui.Icon(ic).Style(dgTabIconStyle)
-							ui.Text(label).Style(dgTabLabelStyle)
-						})
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:        fmt.Sprintf("%s-tab-%d", spec.Key, i),
+						Label:      func() string { return label },
+						Tone:       primitive.ToneSubtle,
+						Radius:     primitive.RadiusSM,
+						Height:     26,
+						Padding:    s.Padding(0, 10),
+						ShrinkZero: true,
+						Active:     isActive,
+						ExtraStyle: []s.Attr{
+							s.Dynamic(func() s.Attr {
+								cur := r.Get()
+								if isActive() {
+									return s.Of(
+										s.BorderWidth(1),
+										s.BorderColor(cur.LineSoft),
+										s.Background(cur.Card),
+										s.TextColor(cur.Ink),
+										s.FontWeight(theme.WeightMedium),
+										s.Hover(s.Background(cur.Card), s.TextColor(cur.Ink)),
+										s.Pressed(s.Background(cur.Card), s.TextColor(cur.Ink)),
+									)
+								}
+								return s.Of(
+									s.BorderWidth(1),
+									s.BorderColor(s.Transparent),
+									s.FontWeight(theme.WeightRegular),
+								)
+							}),
+						},
+						OnClick: func() {
+							st.SetActiveTab(i)
+						},
+						Children: func(_ primitive.InteractiveState) {
+							ui.Row().Style(dgTabContentStyle).Children(func() {
+								ui.Icon(ic).Style(dgTabIconStyle)
+								ui.Text(label).Style(dgTabLabelStyle)
+							})
+						},
 					})
 				}
 			})

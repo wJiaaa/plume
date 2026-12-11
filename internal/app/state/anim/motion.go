@@ -26,9 +26,6 @@ const (
 	// userBubbleSentWindow 对齐旧 Plume UserBubble.tsx 的 SENT_JUST_NOW（3000ms）。
 	userBubbleSentWindow = 3 * time.Second
 
-	// PlumeGlidePeriodMs 对齐 Arc TextShimmer 的 1.8s 流畅扫光节奏。
-	PlumeGlidePeriodMs = 1800.0
-
 	// ReturnGlideDuration 对齐旧 Plume useFollowBottom.ts 的 GLIDE_MS（点「回到底部」的滑行时长）。
 	ReturnGlideDuration = 420 * time.Millisecond
 )

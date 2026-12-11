@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -311,82 +312,90 @@ func buildSharedIslandHeader(
 	)
 	headerRow.OnHover(headerHover.Set)
 	headerRow.Children(func() {
-		trigger := ui.ButtonBase().Key(key+"-trigger").Style(
-			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
-			s.Padding(0, 10, 0, 10), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Pressed(s.Background(cur.Elevated.Alpha(0.45)))
-			}),
-			theme.HoverOf(pal),
-		).Label(func() string {
-			sn := snapMemo.Get()
-			if ph := composePillPhrase(sn.Headline, sn.Activity); ph != "" {
-				return ph
-			}
-			l := labels.read()
-			if openSig.Get() {
-				return l.CollapseTip
-			}
-			return l.ExpandTip
-		}).Tooltip(func() string {
-			l := labels.read()
-			if openSig.Get() {
-				return l.CollapseTip
-			}
-			return l.ExpandTip
-		}).Expanded(openSig)
-		trigger.OnClick(onToggle)
+		// 灵动岛主锚点使用 ToneBare 且禁止按压缩放（PressScale=0），防止正上方锚定浮层弹出抖动。
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:     key + "-trigger",
+			Tone:    primitive.ToneBare,
+			Padding: s.Padding(0, 10, 0, 10),
+			Label: func() string {
+				sn := snapMemo.Get()
+				if ph := composePillPhrase(sn.Headline, sn.Activity); ph != "" {
+					return ph
+				}
+				l := labels.read()
+				if openSig.Get() {
+					return l.CollapseTip
+				}
+				return l.ExpandTip
+			},
+			Tooltip: func() string {
+				l := labels.read()
+				if openSig.Get() {
+					return l.CollapseTip
+				}
+				return l.ExpandTip
+			},
+			Expanded: openSig.Get,
+			ExtraStyle: []s.Attr{
+				s.Grow(1),
+				s.MinWidth(0),
+				s.Height(s.Fill),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Pressed(s.Background(cur.Elevated.Alpha(0.45)))
+				}),
+				theme.HoverOf(pal),
+			},
+			OnClick: onToggle,
+			Children: func(_ primitive.InteractiveState) {
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
+					buildLiveRing(key+"-ring", pal, func() State { return snapMemo.Get().State }, readReduced, paused)
+					buildPillMascotCluster(key+"-mascots", pal, snapMemo, headerHover, paused)
 
-		trigger.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
-				buildLiveRing(key+"-ring", pal, func() State { return snapMemo.Get().State }, readReduced, paused)
-				buildPillMascotCluster(key+"-mascots", pal, snapMemo, headerHover, paused)
+					buildRollingPhrase(rollingPhraseOpts{
+						key: key + "-phrase",
+						pal: pal,
+						textFn: func() string {
+							sn := snapMemo.Get()
+							return composePillPhrase(sn.Headline, sn.Activity)
+						},
+						shimmerFn: func() bool { return snapMemo.Get().State == StateWorking },
+						reducedFn: readReduced,
+						paused:    paused,
+						fontSize:  theme.FontCaption,
+						weight:    theme.WeightMedium,
+						baseColFn: theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink }),
+						litColFn: theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+							return cur.Ink.MixOklab(cur.Float, theme.Lerp(0.56, 0.45, cur.DarkMix))
+						}),
+						fadeBgFn: func() s.Color {
+							cur := pal.Get()
+							if headerHover.Get() || openSig.Get() {
+								return cur.Float.MixOklab(cur.CardHover, 0.55)
+							}
+							return cur.Float
+						},
+					})
 
-				buildRollingPhrase(rollingPhraseOpts{
-					key: key + "-phrase",
-					pal: pal,
-					textFn: func() string {
+					showElapsed := ui.NewMemo(func() bool {
 						sn := snapMemo.Get()
-						return composePillPhrase(sn.Headline, sn.Activity)
-					},
-					shimmerFn: func() bool { return snapMemo.Get().State == StateWorking },
-					reducedFn: readReduced,
-					paused:    paused,
-					fontSize:  theme.FontCaption,
-					weight:    theme.WeightMedium,
-					baseColFn: theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink }),
-					litColFn: theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						return cur.Ink.MixOklab(cur.Float, theme.Lerp(0.56, 0.45, cur.DarkMix))
-					}),
-					fadeBgFn: func() s.Color {
-						cur := pal.Get()
-						if headerHover.Get() || openSig.Get() {
-							return cur.Float.MixOklab(cur.CardHover, 0.55)
+						if sn.Elapsed == "" {
+							return false
 						}
-						return cur.Float
-					},
-				})
+						return !(narrowMemo.Get() && sn.QuickAction != nil)
+					})
+					ui.Show(showElapsed, func() {
+						ui.Text(func() string { return snapMemo.Get().Elapsed }).Key(key+"-elapsed").Style(
+							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
+							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.SingleLine(true), s.NoShrink(true),
+							s.Margin(0, 0, 0, islandElapsedGapExtra),
+							s.Y(islandElapsedOpticalY),
+						)
+					})
 
-				showElapsed := ui.NewMemo(func() bool {
-					sn := snapMemo.Get()
-					if sn.Elapsed == "" {
-						return false
-					}
-					return !(narrowMemo.Get() && sn.QuickAction != nil)
+					action.DropdownChevron(key+"-chev", openSig, 13, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 				})
-				ui.Show(showElapsed, func() {
-					ui.Text(func() string { return snapMemo.Get().Elapsed }).Key(key+"-elapsed").Style(
-						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-						s.SingleLine(true), s.NoShrink(true),
-						s.Margin(0, 0, 0, islandElapsedGapExtra),
-						s.Y(islandElapsedOpticalY),
-					)
-				})
-
-				action.DropdownChevron(key+"-chev", openSig, 13, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted }))
-			})
+			},
 		})
 
 		// 右侧可选内联快捷钮（与主触发器同级兄弟，不嵌套；<400px 自动缩纯图标钮）。

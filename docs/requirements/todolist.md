@@ -1,9 +1,9 @@
 # Plume 产品需求与体验升级总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 17:35`<br>
+> **最后更新时间**：`2026-12-10 23:59`<br>
 > **最新基线**：`HEAD=d3ef47fa` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，已融合上游零重建语言热切换与 650 行单文件规范，全仓反恶意压行门禁保持 0 违规零豁免硬约束）<br>
 > **目录与命名规范**：与 `docs/issues/` 保持完全一致的日期分目录归档规范，独立需求规格书统一存放于 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **需求统计**：共 **14 项**（`P0 × 5` / `P1 × 9`）。`#001` 至 `#010` 共 10 项已实现并验收；`#011`、`#012`、`#013` 共 3 项已完成工程验收待用户人工确认；`#014` 已完成深度审计建档待实施。
+> **需求统计**：共 **15 项**（`P0 × 5` / `P1 × 10`）。`#001` 至 `#010` 与 `#015` 共 11 项已实现并验收；`#011`、`#012`、`#013` 共 3 项已完成工程验收待用户人工确认；`#014` 待实施。
 
 ---
 
@@ -25,6 +25,7 @@
 | `#012` | `2026-12-10 09:54` | **P1** | `[~] 工程验收通过` | `d3ef47fa` | 项目架构、重复实现封装与可维护性验收 | 六域 218 包盘点冻结分母 `17`，完成 E1–E3/E5–E17 迁移与 E4 契约裁决，覆盖率 **`16/17 = 94.1% > 50%`** 且逐批独立 A1–A8 PASS，结清 5 项结构债；真机 Windows 运行与用户人工验收待确认 | [详情](2026-12-10/012-20261210-0954-cohesive-abstractions-and-maintainability.md) |
 | `#013` | `2026-12-10 15:10` | **P0** | `[~] 工程验收通过` | `d3ef47fa` + 收口提交 | 统一交互动效封装、原子化组合式 UI 底座与全链路体验精修 | B1–B6 全批实现、菜单右抖根治与全站浮层动效单一来源收口、逐文件精查、全量 `make check`/`make merge-parity`/受影响包 `-race`/严格 120FPS 4/4 与后台 Metal E2E+2× 视觉审图全绿 PASS，本地 `Plume.app` 已重建重启；待用户实机人工验收 | [详情](2026-12-10/013-20261210-1510-unified-ui-primitives-motion-and-ux-polish.md) |
 | `#014` | `2026-12-10 17:15` | **P1** | `[ ] 待实施` | 待交付 | 全仓原子化、高聚合低耦合深度审计与长效维护收口方案 | 基于 `HEAD=d3ef47fa` 全仓 223 包 / 1,719 文件 AST 审计建档，固化硬红线基线并登记 G1–G7 细粒度维护缺口待分批收口 | [详情](2026-12-10/014-20261210-1715-architecture-cohesion-coupling-deep-audit.md) |
+| `#015` | `2026-12-10 18:20` | **P1** | `[x] 已实现` | 待提交 | UI/UX 设计系统规范落地与 CI 机械门禁建设逐项 TodoList | 已实现并验收 PASS（**73/73 · 100.0%** Phase A–F 全闭环：U1–U7 AST 门禁/39 自测/169 条目双向棘轮且 L2 U1 与全仓 U2–U7 全零豁免、13 路三端导入矩阵清 42 包/123 过期边 0 残留、L2 33 文件/`#hex` 9 文件/`ClipPath`/流光字全收口、`make check`/`race-changed` 36/36/120FPS 4/4/8 屏快照/后台 Metal E2E 零故障全绿） | [详情](2026-12-10/015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md) |
 
 ---
 
@@ -136,6 +137,17 @@
 - **详情文档**：[014-20261210-1715-architecture-cohesion-coupling-deep-audit.md](2026-12-10/014-20261210-1715-architecture-cohesion-coupling-deep-audit.md)
 - **核心范围**：基于 `HEAD=d3ef47fa` 全仓 223 包 / 1,719 生产文件 AST 深度审计，登记并规划分批治理 7 类维护缺口（L2 `atoms/primitive` 全面收口、L3 `Host/Spec` 残留 52 对双轨字段清理、`ALLOWED_MATRIX` 125 条过期白名单边收紧、`OverlayUIState` 与大域 `Host` 解耦、扩展市场词表收归 `infra/locales` 等）。
   - [ ] 按方案分批推进 G1–G7 收口与门禁升级。
+
+### `#015` UI/UX 设计系统规范落地与 CI 机械门禁建设逐项 TodoList（`2026-12-10 18:20`｜P1｜`[x] 已实现 · 73/73 (100.0%)`）
+
+- **详情文档**：[015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md](2026-12-10/015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md)（主规范：[ui-ux-design-system.md](../features/ui-ux-design-system.md)）
+- **分阶段进度（总计 `73 / 73 · 100.0%`，Phase A–F 全链路闭环验收 PASS）**：
+  - [x] **Phase A（4/4 · 100.0%）**：完成 12 章完整 UI/UX 与 CI 治理规范文档、`AGENTS.md §3.1` 强制入口绑定与关联索引同步。
+  - [x] **Phase B（15/15 · 100.0%）**：落地 `scripts/ci/check-ui-composition.sh` + `ui_composition_ast.go.tmpl`（U1–U7 Go AST 规则、双向棘轮基线与 39/39 `--self-test` 全绿）并完成 `check-fast.sh` / `check.sh` / `Makefile` / GitHub Actions 四接点接入与独立验收 PASS。
+  - [x] **Phase C（3/3 · 100.0%）**：升级 `check-imports.sh` + `check_imports.py` 为 13 路三端并发并集反向紧致门禁并默认强制开启，精准清理全仓 42 包 / 123 条过期未用允许边（0 残留），通过 6 项隔离反例、`make check-sdk` 与 `make check-fast` 独立验收 PASS。
+  - [x] **Phase D（35/35 · 100.0%）**：完成 `D0` `ClickableBox`（`ToneBare`/`HostElement`）补齐与 D1–D7 全部 33 个 L2 文件收口（`MenuItem` 瘦身至 60 行、`markdown/image.go` 收口无主题辅助并入 U1 白名单、`nativeui/render_layout.go` 清零全仓 U5 末项），同步联动 `ALLOWED_MATRIX` 实现 L2 `internal/ui/**` U1 与全仓 U5 双归零（独立验收 PASS）。
+  - [x] **Phase E（12/12 · 100.0%）**：完成 U2 9 文件 `#hex` 收口（`tokens/theme` 稳守 12/12、`markdown/syntax/theme.go` 零依赖入 U2 白名单）、`settings_appearance_theme_cards.go` 纯矢量半平面裁剪清零 U4 与 `primitive.Text.Glide` 彻底替代 `PlumeGlideText`/`Hooks.ActiveTitle`，基线收紧至 169/276，L2 U1 及全仓 U2–U7 全零豁免硬约束（18 包无缓存单测与 `check-fast` 独立验收 PASS）。
+  - [x] **Phase F（4/4 · 100.0%）**：完成 `make check`（216 非 `shell` + 427 `shell` 5 分片 + `pkg` + Windows 交叉编译 + `check-plugin-sdk`）、`make race-changed`（36/36 零竞态）、`TestPerf120FPSBudgetsGate`（4/4 达标）、`make snapshots`（补齐 `Makefile:74` `-trimpath=false` 后 8 屏一键 PASS）、后台 Metal E2E（2480×1520 零错误/零 `clipMasker`）及 `ARCHITECTURE.md`（223 包）/`ADR-0005` 架构文档结项终验 PASS。
 
 ---
 

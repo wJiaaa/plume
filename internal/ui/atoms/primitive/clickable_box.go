@@ -28,6 +28,7 @@ const (
 	ToneDangerOutline                // 透明底 + Danger 描边
 	ToneSubtle                       // 透明底 → Active Elevated（侧栏/工具条切换项）
 	ToneActiveAccent                 // 透明底 → Active AccentDim + Accent 前景
+	ToneBare                         // 纯透明点击热区：零悬停/按压/高亮底色与零描边，保留焦点环与点击交互（缩略图/行底热区）
 )
 
 // RadiusToken 定义与 theme.Palette 圆角阶梯对齐的语义圆角令牌。
@@ -184,6 +185,11 @@ func ResolveBoxColors(p theme.Palette, tone BoxTone, active, selected, disabled 
 			Bg: s.Transparent, HoverBg: p.CardHover, PressBg: p.Elevated,
 			Fg: p.Ink, HoverFg: p.Ink, PressFg: p.Ink,
 		}
+	case ToneBare:
+		return BoxColors{
+			Bg: s.Transparent,
+			Fg: p.Ink,
+		}
 	default: // ToneGhost
 		bg := s.Transparent
 		if highlighted {
@@ -251,9 +257,12 @@ type ClickableBoxSpec struct {
 	FocusRing            *FocusRingSpec
 	ExtraStyle           []s.Attr
 	Ref                  *ui.Element
-	OnHover              func(in bool)
-	OnClick              func()
-	Children             func(st InteractiveState)
+	// HostElement 可选外部宿主元素提供器；非 nil 时复用其返回节点代替内部新建 ui.ButtonBase()
+	//（如 ui.ToastViewportBase 注入的 ActionButton/CloseButton），若返回无效元素则自动回退内部 ui.ButtonBase()。
+	HostElement func() ui.Element
+	OnHover     func(in bool)
+	OnClick     func()
+	Children    func(st InteractiveState)
 }
 
 // ClickableBox 渲染统一的可点击交互底座，内置五态色机、零重建主题/语言响应、统一悬停过渡与安全聚焦环。
@@ -268,7 +277,7 @@ func ClickableBox(spec ClickableBoxSpec) ui.Element {
 	attrs := buildClickableLayoutAttrs(spec)
 	if spec.PressScale > 0 {
 		attrs = append(attrs, theme.HoverWithOf(r, motion.InteractivePressSpec()))
-	} else {
+	} else if spec.Tone != ToneBare {
 		attrs = append(attrs, theme.HoverOf(r))
 	}
 	attrs = append(attrs, s.Dynamic(func() s.Attr {
@@ -283,7 +292,17 @@ func ClickableBox(spec ClickableBoxSpec) ui.Element {
 		attrs = append(attrs, spec.ExtraStyle...)
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...)
+	var btn ui.Element
+	if spec.HostElement != nil {
+		btn = spec.HostElement()
+	}
+	if !btn.Valid() {
+		btn = ui.ButtonBase()
+	}
+	if spec.Key != "" {
+		btn.Key(spec.Key)
+	}
+	btn.Style(attrs...)
 	bindClickableMeta(btn, spec, hovered, readDisabled)
 	if spec.Children != nil {
 		st := buildInteractiveState(r, spec, hovered, readActive, readSelected, readDisabled)
@@ -299,10 +318,9 @@ func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, hovered *ui.Signal
 	if spec.Label != nil {
 		btn.Label(spec.Label)
 	}
+	// 仅在显式提供 Disabled 读取器时接管禁用态，避免覆写 HostElement 宿主按钮的预设禁用状态。
 	if spec.Disabled != nil {
 		btn.Disabled(spec.Disabled).DimDisabled(false)
-	} else {
-		btn.Disabled(false)
 	}
 	// 统一经 Checked 暴露无障碍选中态；严禁调 MyGo Element.Selected，避免触发其默认 Accent 蓝底覆盖 Plume 五态色板。
 	if spec.Selected != nil {
@@ -314,19 +332,23 @@ func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, hovered *ui.Signal
 		btn.Expanded(false)
 	}
 	btn.Group()
-	onHover := func(in bool) {
-		hovered.Set(in)
-		if spec.OnHover != nil {
-			spec.OnHover(in)
+	// 严守 Tooltip == nil && !TooltipFallbackLabel 时绝不挂 Tooltip（满足 Toast 等 coreOverlay 内禁 Tooltip 红线）。
+	hasTooltip := spec.Tooltip != nil || (spec.TooltipFallbackLabel && spec.Label != nil)
+	if hasTooltip || spec.OnHover != nil || spec.Children != nil {
+		onHover := func(in bool) {
+			hovered.Set(in)
+			if spec.OnHover != nil {
+				spec.OnHover(in)
+			}
 		}
-	}
-	switch {
-	case spec.Tooltip != nil:
-		theme.AttachTooltipWithHover(btn, spec.Tooltip, spec.TooltipPlacement, onHover)
-	case spec.TooltipFallbackLabel && spec.Label != nil:
-		theme.AttachTooltipWithHover(btn, spec.Label, spec.TooltipPlacement, onHover)
-	default:
-		btn.OnHover(onHover)
+		switch {
+		case spec.Tooltip != nil:
+			theme.AttachTooltipWithHover(btn, spec.Tooltip, spec.TooltipPlacement, onHover)
+		case spec.TooltipFallbackLabel && spec.Label != nil:
+			theme.AttachTooltipWithHover(btn, spec.Label, spec.TooltipPlacement, onHover)
+		default:
+			btn.OnHover(onHover)
+		}
 	}
 	if spec.FocusRing != nil {
 		ApplyFocusRing(btn, *spec.FocusRing)
@@ -336,6 +358,7 @@ func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, hovered *ui.Signal
 	if spec.Ref != nil {
 		btn.Ref(spec.Ref)
 	}
+	// 仅在 spec.OnClick 非 nil 时注册点击回调，避免覆盖 HostElement 宿主按钮的内置点击行为。
 	if spec.OnClick != nil {
 		btn.OnClick(func() {
 			if readDisabled() {

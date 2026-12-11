@@ -94,6 +94,9 @@ func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string 
 		if m.ModelID != "" {
 			lastModelID = m.ModelID
 		}
+		if len(m.Text) > 0 {
+			h.WriteInt(int64(len(m.Text)))
+		}
 		for ci, tc := range m.ToolCalls {
 			if tc == nil {
 				continue
@@ -173,12 +176,14 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 	)
 	addedByAgent := map[string]bool{}
 	startAt, doneAt := map[string]time.Time{}, map[string]time.Time{}
+	donePos := map[string]statewf.TodoToolPos{}
 	tracker := statewf.NewStepSpanTracker()
 	planCycleMsgIdx := -1
 	resetCycle := func(mi int) {
 		initialIDs = nil
 		addedByAgent = map[string]bool{}
 		startAt, doneAt = map[string]time.Time{}, map[string]time.Time{}
+		donePos = map[string]statewf.TodoToolPos{}
 		tracker, latestReport = statewf.NewStepSpanTracker(), nil
 		approvedPlanTitle, todoGoal = "", ""
 		planCycleMsgIdx, cycleReset = mi, true
@@ -248,8 +253,13 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 					if startAt[it.ID].IsZero() && !ts.IsZero() {
 						startAt[it.ID] = ts
 					}
-				} else if it.Status == workflow.TodoCompleted && doneAt[it.ID].IsZero() && !ts.IsZero() {
-					doneAt[it.ID] = ts
+				} else if it.Status == workflow.TodoCompleted && doneAt[it.ID].IsZero() {
+					if !ts.IsZero() {
+						doneAt[it.ID] = ts
+					}
+					if _, seen := donePos[it.ID]; !seen {
+						donePos[it.ID] = statewf.TodoToolPos{Msg: mi, Call: ci}
+					}
 				}
 			}
 			tracker.Advance(roundActive, statewf.TodoToolPos{Msg: mi, Call: ci})
@@ -263,9 +273,11 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 	if approvedPlanTitle == "" {
 		approvedPlanTitle = todoGoal
 	}
-	snap.PlanTitle = resolveTodoPlanTitle(a, view, approvedPlanTitle, planCycleMsgIdx)
+	snap.FullGoal = resolveTodoFullGoal(a, view, approvedPlanTitle, planCycleMsgIdx)
+	snap.PlanTitle = statewf.TrimTodoLine(snap.FullGoal, todoMaxGoalRunes)
 	snap.ModelID, snap.ModelName = resolveTodoModelBrand(a, lastModelID)
 	stepMeta := make(map[string]statewf.TodoStepMeta, len(latestItems))
+	prevFallbackPos := statewf.TodoToolPos{Msg: max(0, planCycleMsgIdx), Call: -1}
 	for _, it := range latestItems {
 		meta := statewf.TodoStepMeta{AddedByAgent: addedByAgent[it.ID], Note: strings.TrimSpace(it.Note), Error: strings.TrimSpace(it.Error), DurationSec: it.DurationSec}
 		if meta.DurationSec <= 0 {
@@ -276,7 +288,18 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 		if it.Status == workflow.TodoCompleted && meta.DurationSec > 0 {
 			snap.TotalDoneSec += meta.DurationSec
 		}
-		traceSubs, traceErr := collectStepSpansTrace(view, tracker.Spans[it.ID])
+		spans := tracker.Spans[it.ID]
+		if len(spans) == 0 && it.Status == workflow.TodoCompleted {
+			if endPos, ok := donePos[it.ID]; ok {
+				spans = []statewf.TodoToolSpan{{Start: prevFallbackPos, End: endPos}}
+				prevFallbackPos = endPos
+			}
+		} else if endPos, ok := donePos[it.ID]; ok {
+			prevFallbackPos = endPos
+		}
+		traceSubs, traceFiles, traceSummary, traceErr := collectStepSpansTrace(view, spans)
+		meta.Files = traceFiles
+		meta.Summary = traceSummary
 		if len(it.Substeps) > 0 {
 			for idx, raw := range it.Substeps {
 				if txt := strings.TrimSpace(raw); txt != "" {
@@ -300,11 +323,25 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 	return snap, cycleReset
 }
 
-func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan) (subs []statewf.TodoSubstepMeta, lastErr string) {
+func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan) (subs []statewf.TodoSubstepMeta, files []string, summary, lastErr string) {
 	if view == nil || len(spans) == 0 {
-		return nil, ""
+		return nil, nil, "", ""
 	}
 	var all []statewf.TodoSubstepMeta
+	seenFiles := map[string]struct{}{}
+	var fileList []string
+	var proseParts []string
+	addFile := func(fp string) {
+		fp = strings.TrimSpace(fp)
+		if fp == "" {
+			return
+		}
+		if _, dup := seenFiles[fp]; dup {
+			return
+		}
+		seenFiles[fp] = struct{}{}
+		fileList = append(fileList, fp)
+	}
 	for _, sp := range spans {
 		if sp.Start.Msg < 0 || sp.Start.Msg >= len(view.Messages) {
 			continue
@@ -332,6 +369,12 @@ func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan
 				}
 				if sub, ok := buildSubstepFromToolCall(tc, fmt.Sprintf("m%d-c%d", mi, ci)); ok {
 					all = append(all, sub)
+					if sub.FilePath != "" && (sub.Kind == "create" || sub.Kind == "edit") {
+						addFile(sub.FilePath)
+					}
+				}
+				if tc.DiffPath != "" {
+					addFile(tc.DiffPath)
 				}
 				if tc.IsRealFailure() {
 					if errTxt := statewf.TodoFirstNonEmptyLine(tc.Result); errTxt != "" {
@@ -341,12 +384,35 @@ func collectStepSpansTrace(view *state.SessionView, spans []statewf.TodoToolSpan
 					}
 				}
 			}
+			if txt := strings.TrimSpace(m.SpokenText()); txt != "" {
+				proseParts = append(proseParts, txt)
+			}
 		}
 	}
 	if len(all) > todoSafetyMaxSubsteps {
 		all = all[len(all)-todoSafetyMaxSubsteps:]
 	}
-	return all, lastErr
+	return all, fileList, compactStepSummary(proseParts), lastErr
+}
+
+func compactStepSummary(parts []string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	// 优先保留该步最后两段有效 AI 交付正文，总长度上限 420 字符，避免长篇大论撑爆详情区。
+	start := max(0, len(parts)-2)
+	var kept []string
+	for _, p := range parts[start:] {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	joined := strings.Join(kept, "\n\n")
+	runes := []rune(joined)
+	if len(runes) > 420 {
+		return strings.TrimSpace(string(runes[:420])) + "…"
+	}
+	return joined
 }
 func todoEventTime(tc *state.ToolCallEntry, m *state.ChatMessage) time.Time {
 	if tc != nil {

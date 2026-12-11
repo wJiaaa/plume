@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -218,40 +219,38 @@ func defaultBrandMark(size float32, pal ui.Reader[theme.Palette]) {
 }
 
 func buildInlinePlanActionBtn(key string, pal ui.Reader[theme.Palette], icon *ui.SVG, labels labelSource, pickLabel, pickTip func(Labels) string, primary bool, onClick func()) {
-	btn := labels.setLabel(ui.ButtonBase().Key(key).Style(
-		s.Height(28), s.Padding(0, 12), s.Gap(6),
-		s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.Cursor(s.CursorPointer),
-		theme.LivePressMotionState(),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			if primary {
-				return s.Of(
-					s.Radius(cur.RSM), s.Background(cur.Ink), s.TextColor(cur.Float),
-					s.Hover(s.Background(cur.Ink.Alpha(0.86))), s.Pressed(s.Background(cur.Ink.Alpha(0.76))),
-					theme.HoverAttr(cur.Animating),
-				)
-			}
-			return s.Of(
-				s.Radius(cur.RSM), s.Background(cur.Float), s.TextColor(cur.Ink),
-				s.BorderWidth(1), s.BorderColor(cur.Line),
-				s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
-				theme.HoverAttr(cur.Animating),
-			)
-		}),
-	), pickLabel)
+	tone := primitive.ToneOutline
+	if primary {
+		tone = primitive.TonePrimary
+	}
+	var tipFn func() string
 	if pickTip != nil {
-		labels.setTooltip(btn, pickTip)
+		tipFn = func() string { return pickTip(labels.read()) }
 	}
 	iconCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 		if primary {
-			return cur.Float
+			return cur.Shell
 		}
 		return cur.InkMuted
 	})
-	btn.Children(func() {
-		ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(iconCol), s.Shrink(0))
-		labels.text(pickLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        key,
+		Label:      func() string { return pickLabel(labels.read()) },
+		Tooltip:    tipFn,
+		Tone:       tone,
+		Radius:     primitive.RadiusSM,
+		Height:     28,
+		Padding:    s.Padding(0, 12),
+		Gap:        6,
+		Justify:    s.Center,
+		ShrinkZero: true,
+		PressScale: theme.PressScaleDown,
+		OnClick:    onClick,
+		Children: func(_ primitive.InteractiveState) {
+			ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(iconCol), s.Shrink(0))
+			labels.text(pickLabel).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+		},
 	})
-	btn.OnClick(onClick)
 }
 
 func springCollapseFadeGrad(base s.Color) ui.LinearGradient {

@@ -8,6 +8,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -67,60 +68,65 @@ func (st *State) renderToggleNode(key string, surf Surface, n uischema.Node, dra
 	valSig := draft.boolSignal(n)
 	btnKey := key + "-tgl-" + n.ID
 
-	attrs := []s.Attr{
-		s.Padding(0, theme.Space8),
-		s.Background(s.Transparent),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			if disabled {
-				return s.Of(s.Radius(cur.RBtn), theme.HoverAttr(cur.Animating))
-			}
-			return s.Of(s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
-		}),
-	}
+	height := theme.HeightDefault
 	if compact {
-		attrs = append(attrs, s.Height(theme.HeightSM))
-	} else {
-		attrs = append(attrs, s.Width(s.Fill), s.Height(theme.HeightDefault))
+		height = theme.HeightSM
 	}
+	var disFn func() bool
+	var extra []s.Attr
 	if disabled {
-		attrs = append(attrs, s.Opacity(0.45))
-	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
+		disFn = func() bool { return true }
+		extra = append(extra, s.Opacity(0.45))
 	}
-
-	row := ui.ButtonBase().Key(btnKey).Style(attrs...).Label(n.Label).Disabled(disabled)
+	var tipFn func() string
 	if n.Tooltip != "" {
-		row.Tooltip(n.Tooltip)
+		tip := n.Tooltip
+		tipFn = func() string { return tip }
 	}
-	row.Children(func() {
-		innerAttrs := []s.Attr{s.Align(s.Center), s.Gap(theme.Space8)}
-		if !compact {
-			innerAttrs = append(innerAttrs, s.Width(s.Fill))
-		}
-		ui.Row().Style(innerAttrs...).Children(func() {
-			lblColFn := colorInk
-			if disabled {
-				lblColFn = colorInkFaint
-			}
-			lblAttrs := []s.Attr{s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, lblColFn))}
-			if !compact {
-				lblAttrs = append(lblAttrs, s.Grow(1), s.MinWidth(0))
-			}
-			ui.Text(n.Label).Style(lblAttrs...)
-			ui.Show(valSig, func() {
-				display.Badge(display.BadgeSpec{Text: func() string { return "开" }, Tone: display.BadgeInfo})
-			}, func() {
-				display.Badge(display.BadgeSpec{Text: func() string { return "关" }, Tone: display.BadgeNeutral})
-			})
-		})
-	})
+	var onClick func()
 	if !disabled && draft != nil {
 		commitField := st.fieldChangeCommitter(surf, n, draft)
-		row.OnClick(func() {
+		onClick = func() {
 			valSig.Set(!valSig.Peek())
 			commitField()
-		})
+		}
 	}
+
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        btnKey,
+		Label:      func() string { return n.Label },
+		Tooltip:    tipFn,
+		Tone:       primitive.ToneGhost,
+		Radius:     primitive.RadiusBtn,
+		Height:     height,
+		FillWidth:  !compact,
+		Padding:    s.Padding(0, theme.Space8),
+		Disabled:   disFn,
+		ExtraStyle: extra,
+		OnClick:    onClick,
+		Children: func(primitive.InteractiveState) {
+			innerAttrs := []s.Attr{s.Align(s.Center), s.Gap(theme.Space8)}
+			if !compact {
+				innerAttrs = append(innerAttrs, s.Width(s.Fill))
+			}
+			ui.Row().Style(innerAttrs...).Children(func() {
+				lblColFn := colorInk
+				if disabled {
+					lblColFn = colorInkFaint
+				}
+				lblAttrs := []s.Attr{s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, lblColFn))}
+				if !compact {
+					lblAttrs = append(lblAttrs, s.Grow(1), s.MinWidth(0))
+				}
+				ui.Text(n.Label).Style(lblAttrs...)
+				ui.Show(valSig, func() {
+					display.Badge(display.BadgeSpec{Text: func() string { return "开" }, Tone: display.BadgeInfo})
+				}, func() {
+					display.Badge(display.BadgeSpec{Text: func() string { return "关" }, Tone: display.BadgeNeutral})
+				})
+			})
+		},
+	})
 }
 
 func renderInputNode(key string, surf Surface, n uischema.Node, draft *draftState) {

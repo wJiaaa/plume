@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -26,7 +27,7 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 	sampleShader := func(w, h int, phase float32) func(x, y int) [4]uint8 {
 		tt := ui.NewTester(func() {
 			ui.Box().Style(s.Width(float32(w)), s.Height(float32(h))).Draw(func(p *ui.Painter, r ui.Rect) {
-				anim.PlumeGlideShader.Draw(p, r, shader.Options{
+				primitive.GlideShader.Draw(p, r, shader.Options{
 					Uniforms: map[string]any{
 						"BaseColor": baseCol,
 						"LitColor":  litCol,
@@ -105,22 +106,30 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c = ui.Current()
 		ui.Row().Style(s.Width(360), s.Height(32), s.Padding(0, 8), s.Gap(12), s.Align(s.Center), s.Background(s.Hex("#191919"))).Children(func() {
-			anim.PlumeGlideText(sampleText, 13.5, baseCol, litCol, false)
+			primitive.Text(primitive.TextSpec{
+				Value:         func() string { return sampleText },
+				FontSize:      13.5,
+				Color:         func() s.Color { return baseCol },
+				GlideLitColor: func() s.Color { return litCol },
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         func() bool { return true },
+			})
 			ui.Text(sampleText).Style(s.FontSize(13.5), s.TextColor(litCol), s.SingleLine(true))
 		})
 	}, 360, 32)
 	if !tt.HasText(sampleText) {
-		t.Fatalf("plumeGlideText 应暴露可访问标签 %q，实际 %q", sampleText, tt.Texts())
+		t.Fatalf("primitive.Text(Glide) 应暴露可访问标签 %q，实际 %q", sampleText, tt.Texts())
 	}
 	advanceToPhase := func(target float64) {
-		curMs := math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+		curMs := math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
 		if curMs < 0 {
-			curMs += anim.PlumeGlidePeriodMs
+			curMs += primitive.GlidePeriodMs
 		}
-		targetMs := target * anim.PlumeGlidePeriodMs
+		targetMs := target * primitive.GlidePeriodMs
 		deltaMs := targetMs - curMs
 		if deltaMs <= 0 {
-			deltaMs += anim.PlumeGlidePeriodMs
+			deltaMs += primitive.GlidePeriodMs
 		}
 		tt.Advance(time.Duration(math.Round(deltaMs)) * time.Millisecond)
 	}
@@ -187,7 +196,15 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 	// ReduceMotion 降级：保留标签且推进时间像素完全不变。
 	ttReduced := ui.NewTester(func() {
 		ui.Row().Style(s.Width(240), s.Height(32), s.Align(s.Center), s.Background(s.Hex("#191919"))).Children(func() {
-			anim.PlumeGlideText(sampleText, 13.5, baseCol, litCol, true)
+			primitive.Text(primitive.TextSpec{
+				Value:         func() string { return sampleText },
+				FontSize:      13.5,
+				Color:         func() s.Color { return baseCol },
+				GlideLitColor: func() s.Color { return litCol },
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         func() bool { return false },
+			})
 		})
 	}, 240, 32)
 	if !ttReduced.HasText(sampleText) {
@@ -207,7 +224,15 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 	const longTitle = "正在运行 go test -v -run TestToolMotionGlideShaderAndText ./..."
 	ttNarrow := ui.NewTester(func() {
 		ui.Row().Style(s.Width(130), s.Height(28), s.Gap(6), s.Align(s.Center)).Children(func() {
-			anim.PlumeGlideText(longTitle, 13.5, baseCol, litCol, false)
+			primitive.Text(primitive.TextSpec{
+				Value:         func() string { return longTitle },
+				FontSize:      13.5,
+				Color:         func() s.Color { return baseCol },
+				GlideLitColor: func() s.Color { return litCol },
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         func() bool { return true },
+			})
 			ui.Text("END").Style(s.FontSize(12), s.SingleLine(true), s.NoShrink(true))
 		})
 	}, 130, 28)

@@ -135,14 +135,12 @@ type Labels struct {
 	DraftFooterHint    string
 }
 
-// Hooks 提供可插拔微动效与品牌标识插槽，便于上层无缝接入模型彩标、统一 DropdownChevron 与扫光标题。
+// Hooks 提供可插拔微动效与品牌标识插槽，便于上层无缝接入模型彩标与统一 DropdownChevron。
 type Hooks struct {
 	// BrandMark 渲染顶栏 16×16 及新增标 12×12 品牌微标；nil 时默认渲染 icons.Sparkles。
 	BrandMark func(size float32, active func() bool, hovered *ui.Signal[bool])
 	// Chevron 渲染顶栏右侧折叠指示箭头；nil 时使用内置 action.DropdownChevron。
 	Chevron func(open *ui.Signal[bool], size float32, col func() s.Color)
-	// ActiveTitle 渲染进行中步骤的扫光标题；nil 时默认渲染加粗主色单行文本。
-	ActiveTitle func(text func() string, fontSize float32, baseCol, litCol func() s.Color)
 }
 
 // Callbacks 汇总卡片交互回调（失败步骤内联控制、Draft 编辑审核与用户主动打开右侧详情）。

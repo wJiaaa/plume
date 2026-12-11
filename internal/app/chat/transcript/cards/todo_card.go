@@ -118,9 +118,17 @@ func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid stri
 	return a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
-// HasVisiblePlanCard 报告会话是否已在对话流或输入框正上方专属停靠区展示统一计划卡片（用于隐藏重复未完成提示行）。
+// HasVisiblePlanCard 报告会话是否已在对话流、宽屏右上角栏或输入框正上方停靠区展示统一计划卡片（用于隐藏重复未完成提示行）。
 func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool {
-	return ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid)
+	if ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid) {
+		return true
+	}
+	if a != nil {
+		if envState := a.EnvCardStateFor(a.Overlays.RenderPane); envState != nil && envState.RightPlanDocked && HasRightDockedPlan(a, view, sid) {
+			return true
+		}
+	}
+	return false
 }
 
 func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn, colHeightFn func() float32) {
@@ -177,13 +185,29 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 }
 
 func BuildDockedTodoCard(a *state.App, h *Host, view *state.SessionView, stageHeight float32) {
+	BuildDockedTodoCardLive(a, h, view, func() float32 { return stageHeight }, func() bool { return true })
+}
+
+// BuildDockedTodoCardLive 在宽屏右侧独立栏（环境卡片正下方）渲染执行/暂停态统一计划或旧待办清单，
+// 支持实时响应环境卡展开/收起高度协调并可一键收起成紧凑摘要条。
+func BuildDockedTodoCardLive(a *state.App, h *Host, view *state.SessionView, stageHeightFn func() float32, envOpenFn func() bool) {
 	if a == nil {
 		return
 	}
-	listMaxH := statewf.ClampTodoListMaxH(stageHeight, stageHeight*statewf.TodoCardListVHFraction-statewf.TodoCardChromeHeight)
-	allow := func() bool { return !HasActiveUnifiedPlan(a, view, "") && !a.Prefs.TodoInTranscript() }
-	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-dock-slot", true, true, false, allow, func() float32 { return listMaxH })
+	allow := func() bool { return HasRightDockedPlan(a, view, "") }
+	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-dock-slot", true, true, true, allow, func() float32 {
+		sh := float32(0)
+		if stageHeightFn != nil {
+			sh = stageHeightFn()
+		}
+		frac := statewf.TodoCardListVHFraction
+		if envOpenFn != nil && !envOpenFn() {
+			frac = 0.56
+		}
+		return statewf.ClampTodoListMaxH(sh, sh*frac-statewf.TodoCardChromeHeight)
+	})
 }
+
 func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn func() float32, suppressedFn func() bool) {
 	if a == nil {
 		return
@@ -191,10 +215,17 @@ func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, col
 	renderPane, winSize := a.Overlays.RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-inline-slot", false, false, false, func() bool {
 		_, _ = a.Signals.Watch(kit.DomainLayout), a.Signals.Watch(kit.DomainOverlays)
+		envState := a.EnvCardStateFor(renderPane)
+		if envState != nil {
+			_ = envState.Version()
+			if envState.RightPlanDocked {
+				return false
+			}
+		}
 		if HasActiveUnifiedPlan(a, view, "") || (suppressedFn != nil && suppressedFn()) {
 			return false
 		}
-		envState, cw := a.EnvCardStateFor(renderPane), float32(0)
+		cw := float32(0)
 		if colWidthFn != nil {
 			cw = colWidthFn()
 		}
@@ -203,13 +234,26 @@ func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, col
 }
 
 // BuildDockedComposerPlanLive 在底部输入框正上方专属停靠区常驻渲染执行/暂停/收起态统一计划卡片（完成后自动平滑消失）。
+// 宽屏右侧独立栏承接计划卡时单帧让位，缩窄或打开右侧面板后无缝回落至此停靠区。
 func BuildDockedComposerPlanLive(a *state.App, h *Host, view *state.SessionView) {
 	if a == nil || view == nil {
 		return
 	}
-	winSize := ui.Current().Size()
+	renderPane, winSize := a.Overlays.RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-composer-dock-slot", false, false, true, func() bool {
-		return HasDockedComposerPlan(a, view, planSessionKey(view, ""))
+		_ = a.Signals.Watch(kit.DomainLayout)
+		envState := a.EnvCardStateFor(renderPane)
+		if envState != nil {
+			_ = envState.Version()
+			if envState.RightPlanDocked {
+				return false
+			}
+		}
+		prev := a.Overlays.RenderPane
+		a.Overlays.RenderPane = renderPane
+		ok := HasDockedComposerPlan(a, view, planSessionKey(view, ""))
+		a.Overlays.RenderPane = prev
+		return ok
 	}, func() float32 { return statewf.ClampTodoListMaxH(winSize.Get().Height, statewf.TodoCardListMaxHeight) })
 }
 
@@ -333,7 +377,7 @@ func buildTodoCardShell(
 	planSig := plans.SessionSignal(planKey)
 	initialOpen, exists := a.AgentRuntime.Workflow.TodoOpen[sid]
 	if !exists {
-		initialOpen = shouldDefaultOpenPlan(a, view, planKey)
+		initialOpen = true
 	}
 	openSig := ui.NewSignal(initialOpen)
 	scrollSt := ui.NewScrollState()
@@ -437,7 +481,15 @@ func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, s
 		return resolveTodoStepState(view), CountIncompleteTodos(view)
 	}
 	openDetail := func(stepID string) {
+		tl := ExtractSessionTodoTimelineCached(a, view)
 		ensurePlanLoaded()
+		if stepID == "" {
+			if st := plans.Get(planKey); st != nil && st.Plan != nil {
+				stepID = pickDefaultDetailStepID(st.Plan.Steps)
+			} else if len(tl.Items) > 0 {
+				stepID = pickDefaultDetailTodoID(tl.Items)
+			}
+		}
 		if stepID != "" {
 			plans.SelectStep(planKey, stepID)
 		}
@@ -513,4 +565,56 @@ func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, s
 			triggerTodoSkipStep(a, h, view.Id, stepID)
 		},
 	}
+}
+
+func pickDefaultDetailStepID(steps []workflow.PlanStep) string {
+	var firstFailed, lastDone string
+	for _, sp := range steps {
+		switch sp.State {
+		case workflow.TodoInProgress:
+			return sp.ID
+		case workflow.TodoFailed:
+			if firstFailed == "" {
+				firstFailed = sp.ID
+			}
+		case workflow.TodoCompleted:
+			lastDone = sp.ID
+		}
+	}
+	if firstFailed != "" {
+		return firstFailed
+	}
+	if lastDone != "" {
+		return lastDone
+	}
+	if len(steps) > 0 {
+		return steps[0].ID
+	}
+	return ""
+}
+
+func pickDefaultDetailTodoID(items []workflow.TodoItem) string {
+	var firstFailed, lastDone string
+	for _, it := range items {
+		switch it.Status {
+		case workflow.TodoInProgress:
+			return it.ID
+		case workflow.TodoFailed:
+			if firstFailed == "" {
+				firstFailed = it.ID
+			}
+		case workflow.TodoCompleted:
+			lastDone = it.ID
+		}
+	}
+	if firstFailed != "" {
+		return firstFailed
+	}
+	if lastDone != "" {
+		return lastDone
+	}
+	if len(items) > 0 {
+		return items[0].ID
+	}
+	return ""
 }

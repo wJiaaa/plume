@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -301,32 +302,45 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 					lbl = id
 				}
 				isSel := func() bool { return activeIdx.Get() == idx }
-				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-tab-%d", key, i)).Style(
-					s.Height(theme.HeightMD), s.Padding(0, theme.Space10),
-					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent), s.FontWeight(theme.WeightRegular),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.Radius(cur.RBtn),
-							s.TextColor(cur.InkMuted),
-							s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink)),
-							s.When(isSel,
-								s.Background(cur.CardHover),
-								s.TextColor(cur.Ink),
-								s.FontWeight(theme.WeightMedium),
-								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-							),
-							theme.HoverAttr(cur.Animating),
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:      fmt.Sprintf("%s-tab-%d", key, i),
+					Label:    func() string { return lbl },
+					Tone:     primitive.ToneSubtle,
+					Radius:   primitive.RadiusBtn,
+					Height:   theme.HeightMD,
+					Padding:  s.Padding(0, theme.Space10),
+					Align:    s.Center,
+					Justify:  s.Center,
+					Selected: isSel,
+					ExtraStyle: []s.Attr{
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink)),
+								s.When(isSel,
+									s.Background(cur.CardHover),
+									s.TextColor(cur.Ink),
+									s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+								),
+							)
+						}),
+					},
+					OnClick: func() {
+						if r.state.SetTab(tabsID, id, r.interactive) && r.interactive {
+							r.persist()
+						}
+					},
+					Children: func(st primitive.InteractiveState) {
+						ui.Text(lbl).Style(
+							s.FontSize(theme.FontControl),
+							s.FontWeight(func() s.Weight {
+								if st.Selected() {
+									return theme.WeightMedium
+								}
+								return theme.WeightRegular
+							}),
+							s.SingleLine(true),
 						)
-					}),
-				).Label(lbl).Selected(isSel)
-				btn.Children(func() {
-					ui.Text(lbl).Style(s.FontSize(theme.FontControl), s.SingleLine(true))
-				})
-				btn.OnClick(func() {
-					if r.state.SetTab(tabsID, id, r.interactive) && r.interactive {
-						r.persist()
-					}
+					},
 				})
 			}
 		})

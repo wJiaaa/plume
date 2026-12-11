@@ -166,11 +166,13 @@ func Text(spec TextSpec) ui.Element {
 }
 
 const (
-	glidePeriodMs     = 1800.0
+	// GlidePeriodMs 定义全站单行安全扫光循环周期（对齐 Arc TextShimmer 1.8s 节奏）。
+	GlidePeriodMs     = 1800.0
 	glideFrameRateFPS = 30
 )
 
-var safeGlideShader = shader.MustCompile(`package main
+// GlideShader 实现逐像素 100° 前倾单行扫光着色器，与 TextSpec.Glide 共用同一几何与相位公式。
+var GlideShader = shader.MustCompile(`package main
 
 var BaseColor vec4
 var LitColor vec4
@@ -205,10 +207,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 var (
-	safeGlideBaseVar = safeGlideShader.Uniform("BaseColor")
-	safeGlideLitVar  = safeGlideShader.Uniform("LitColor")
-	safeGlidePhase   = safeGlideShader.Uniform("Phase")
-	safeGlideSpanW   = safeGlideShader.Uniform("SpanWidth")
+	safeGlideBaseVar = GlideShader.Uniform("BaseColor")
+	safeGlideLitVar  = GlideShader.Uniform("LitColor")
+	safeGlidePhase   = GlideShader.Uniform("Phase")
+	safeGlideSpanW   = GlideShader.Uniform("SpanWidth")
 )
 
 // FitSingleLineEllipsis 在给定可用最大宽度 maxW 内二分拟合单行文本：
@@ -273,12 +275,16 @@ func buildGlideText(spec TextSpec) ui.Element {
 		}
 		return c.ShapeText(str, textStyle, 0).Width + 2
 	}
+	initH := lineH
+	if initStr := ui.Untrack(readVal); initStr != "" {
+		initH = max(initH, c.ShapeText(initStr, textStyle, 0).Height)
+	}
 
-	attrs := []s.Attr{s.Height(lineH), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)}
+	attrs := []s.Attr{s.Height(initH), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)}
 	if spec.Grow {
 		attrs = append(attrs, s.Grow(1))
 	} else {
-		attrs = append(attrs, s.Width(func() s.Length { return s.Px(measureW(readVal())) }))
+		attrs = append(attrs, s.MaxWidth(s.Fill), s.Width(func() s.Length { return s.Px(measureW(readVal())) }))
 	}
 	if len(spec.ExtraStyle) > 0 {
 		attrs = append(attrs, spec.ExtraStyle...)
@@ -288,43 +294,50 @@ func buildGlideText(spec TextSpec) ui.Element {
 	if spec.Key != "" {
 		box.Key(spec.Key)
 	}
-	if _, scoped := theme.Scoped(); !scoped {
-		type glideWatchState struct {
-			pal     theme.Palette
-			text    string
-			gliding bool
-		}
-		first := true
-		ui.Watch(func() glideWatchState {
-			return glideWatchState{
-				pal:     r.Get(),
-				text:    readVal(),
-				gliding: spec.Glide(),
-			}
-		}, func(_, _ glideWatchState) {
-			if first {
-				first = false
-				return
-			}
-			if box.Valid() {
-				box.Repaint()
-			}
-		})
-	}
-
 	readReduced := theme.ReducedOf(r)
+	type glideWatchState struct {
+		pal     theme.Palette
+		font    string
+		text    string
+		gliding bool
+		reduced bool
+	}
+	first := true
+	ui.Watch(func() glideWatchState {
+		font := ""
+		if th := c.Theme(); th != nil {
+			font = th.Font
+		}
+		return glideWatchState{
+			pal:     r.Get(),
+			font:    font,
+			text:    readVal(),
+			gliding: spec.Glide(),
+			reduced: readReduced(),
+		}
+	}, func(_, _ glideWatchState) {
+		if first {
+			first = false
+			return
+		}
+		if box.Valid() {
+			box.Repaint()
+		}
+	})
+
 	var (
 		cachedSrc     string
 		cachedFont    string
 		cachedBucketW = -1
 		cachedFitted  string
-		values        = safeGlideShader.NewValues()
+		cachedMids    []float32
+		values        = GlideShader.NewValues()
 	)
 	cachedLayout := c.ShapeText("", textStyle, 0)
 	cachedLayout = nil
 	box.Draw(func(painter *ui.Painter, rect ui.Rect) {
 		str := ui.Untrack(readVal)
-		if str == "" || rect.W <= 0 {
+		if str == "" || rect.W <= 0.5 {
 			return
 		}
 		font := ""
@@ -338,6 +351,7 @@ func buildGlideText(spec TextSpec) ui.Element {
 			})
 			cachedSrc, cachedFont, cachedBucketW = str, font, bucketW
 			cachedFitted = fitted
+			cachedMids = nil
 			if fitted == "" {
 				cachedLayout = nil
 			} else {
@@ -363,11 +377,11 @@ func buildGlideText(spec TextSpec) ui.Element {
 			return
 		}
 		painter.AnimationFrameRate(glideFrameRateFPS)
-		ms := math.Mod(float64(painter.Now().UnixMilli()), glidePeriodMs)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), GlidePeriodMs)
 		if ms < 0 {
-			ms += glidePeriodMs
+			ms += GlidePeriodMs
 		}
-		phase := float32(ms / glidePeriodMs)
+		phase := float32(ms / GlidePeriodMs)
 		spanW := max(float32(1), min(rect.W, cachedLayout.Width))
 		if !glideBandHits(spanW, max(cachedLayout.Height, 1), phase) {
 			painter.Text(cachedLayout, rect.X, drawY, baseCol)
@@ -376,19 +390,38 @@ func buildGlideText(spec TextSpec) ui.Element {
 		if painter.Accelerated() {
 			values.Color(safeGlideBaseVar, baseCol).Color(safeGlideLitVar, litCol).
 				Float(safeGlidePhase, phase).Float(safeGlideSpanW, spanW)
-			safeGlideShader.Fill(painter, ui.Rect{X: rect.X, Y: drawY, W: spanW, H: max(cachedLayout.Height, 1)}, shader.Options{Values: values}, func() {
+			GlideShader.Fill(painter, ui.Rect{X: rect.X, Y: drawY, W: spanW, H: max(cachedLayout.Height, 1)}, shader.Options{Values: values}, func() {
 				painter.Text(cachedLayout, rect.X, drawY, baseCol)
 			})
 			return
 		}
-		runeCount := utf8.RuneCountInString(cachedFitted)
-		if runeCount <= 0 {
+		if len(cachedMids) == 0 {
+			cachedMids = computeGlideRuneMids(painter, cachedFitted, textStyle)
+		}
+		if len(cachedMids) == 0 {
 			painter.Text(cachedLayout, rect.X, drawY, baseCol)
 			return
 		}
-		painter.TextColored(cachedLayout, rect.X, drawY, baseCol, glideSoftwareColorFn(runeCount, spanW, cachedLayout.Height, baseCol, litCol, phase))
+		painter.TextColored(cachedLayout, rect.X, drawY, baseCol, glideSoftwareColorFn(cachedMids, spanW, cachedLayout.Height, baseCol, litCol, phase))
 	})
 	return box
+}
+
+func computeGlideRuneMids(painter *ui.Painter, text string, textStyle s.Attr) []float32 {
+	if text == "" {
+		return nil
+	}
+	mids := make([]float32, 0, utf8.RuneCountInString(text))
+	var prevX float32
+	for i := 0; i < len(text); {
+		_, sz := utf8.DecodeRuneInString(text[i:])
+		next := i + sz
+		w := painter.ShapeText(text[:next], textStyle, 0).Width
+		mids = append(mids, (prevX+w)*0.5)
+		prevX = w
+		i = next
+	}
+	return mids
 }
 
 func glideBandHits(spanW, h, phase float32) bool {
@@ -400,21 +433,23 @@ func glideBandHits(spanW, h, phase float32) bool {
 	return center <= spanW+reachX || center >= tile-reachX
 }
 
-func glideSoftwareColorFn(runeCount int, spanW, height float32, baseCol, litCol s.Color, phase float32) func(int) (s.Color, bool) {
+func glideSoftwareColorFn(mids []float32, spanW, height float32, baseCol, litCol s.Color, phase float32) func(int) (s.Color, bool) {
 	tile := 3.0 * max(spanW, float32(1))
 	half := max(float32(1e-4), 0.08*(tile*0.98480775+max(height, float32(1))*0.17364818))
 	center := 0.5*spanW + 6.0*spanW*phase
 	center -= tile * float32(math.Floor(float64(center/tile)))
-	step := spanW / float32(runeCount)
+	invHalf := float32(1.0) / half
 	return func(runeIdx int) (s.Color, bool) {
-		midX := (float32(runeIdx) + 0.5) * step
-		dx := midX - center
+		if runeIdx < 0 || runeIdx >= len(mids) {
+			return baseCol, false
+		}
+		dx := mids[runeIdx] - center
 		if dx > 0.5*tile {
 			dx -= tile
 		} else if dx < -0.5*tile {
 			dx += tile
 		}
-		glow := 1.0 - float32(math.Abs(float64(dx*0.98480775)))/half
+		glow := 1.0 - float32(math.Abs(float64(dx*0.98480775)))*invHalf
 		if glow <= 0 {
 			return baseCol, false
 		}
@@ -422,6 +457,22 @@ func glideSoftwareColorFn(runeCount int, spanW, height float32, baseCol, litCol 
 			glow = 1
 		}
 		glow = glow * glow * (3.0 - 2.0*glow)
-		return baseCol.Mix(litCol, glow), true
+		return lerpGlideColorSRGB(baseCol, litCol, glow), true
 	}
+}
+
+func lerpGlideColorSRGB(a, b s.Color, t float32) s.Color {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	u := 1 - t
+	return s.RGBA(
+		uint8(float32(a.R)*u+float32(b.R)*t+0.5),
+		uint8(float32(a.G)*u+float32(b.G)*t+0.5),
+		uint8(float32(a.B)*u+float32(b.B)*t+0.5),
+		(float32(a.A)*u+float32(b.A)*t)/255.0,
+	)
 }

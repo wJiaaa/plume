@@ -11,40 +11,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// plumeTerminalTheme 返回对齐 Plume 浅/深色板的终端主题，底色直接取 shell 与对话卡片一致，
-// 16 色 ANSI 槽沿用旧 Plume look.ts，不随强调色偏移。
+// plumeTerminalTheme 返回对齐 Plume 浅/深色板的终端主题，底色与 16 色 ANSI 槽统一取自 tokens/theme 令牌源。
 func plumeTerminalTheme(dark bool) *terminal.Theme {
+	tp := theme.TerminalLightPalette
 	if dark {
-		bg := s.Hex("#191919")
-		fg := s.Hex("#eeeeee")
-		return &terminal.Theme{
-			Background: bg,
-			Foreground: fg,
-			Cursor:     fg,
-			CursorText: bg,
-			Selection:  s.RGBA(255, 255, 255, 0.16),
-			Palette: [16]s.Color{
-				s.Hex("#3b3b3b"), s.Hex("#f07171"), s.Hex("#7fc98a"), s.Hex("#e3c07b"),
-				s.Hex("#79b8ff"), s.Hex("#c39ac9"), s.Hex("#6fd2c8"), s.Hex("#d6d6d6"),
-				s.Hex("#6b6b6b"), s.Hex("#ff8f8f"), s.Hex("#98e3a3"), s.Hex("#f2d69a"),
-				s.Hex("#9ecbff"), s.Hex("#d6b3db"), s.Hex("#8fe4db"), s.Hex("#ffffff"),
-			},
-		}
+		tp = theme.TerminalDarkPalette
 	}
-	bg := s.Hex("#ffffff")
-	fg := s.Hex("#262626")
 	return &terminal.Theme{
-		Background: bg,
-		Foreground: fg,
-		Cursor:     fg,
-		CursorText: bg,
-		Selection:  s.RGBA(0, 0, 0, 0.12),
-		Palette: [16]s.Color{
-			s.Hex("#2c2c2c"), s.Hex("#c8402f"), s.Hex("#33803f"), s.Hex("#9a6a00"),
-			s.Hex("#2b62c6"), s.Hex("#8a45a5"), s.Hex("#0f7d78"), s.Hex("#5f5f5f"),
-			s.Hex("#8a8a8a"), s.Hex("#d94f3d"), s.Hex("#3d9950"), s.Hex("#b07d0d"),
-			s.Hex("#3a76dd"), s.Hex("#9d59b8"), s.Hex("#12938d"), s.Hex("#2c2c2c"),
-		},
+		Background: tp.Background,
+		Foreground: tp.Foreground,
+		Cursor:     tp.Foreground,
+		CursorText: tp.Background,
+		Selection:  tp.Selection,
+		Palette:    tp.ANSI,
 	}
 }
 

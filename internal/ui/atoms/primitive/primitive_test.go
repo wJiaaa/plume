@@ -2,12 +2,15 @@
 package primitive
 
 import (
+	"bytes"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -229,6 +232,96 @@ func TestSurfaceAndBackdropBlurSoftwareFallbackAndThemeSync(t *testing.T) {
 	darkPx := tt.Image().RGBAAt(20, 20)
 	if lightPx == darkPx {
 		t.Fatalf("切深色主题后 Surface 像素应平滑变化: light=%v dark=%v", lightPx, darkPx)
+	}
+	assertCleanDiagnostics(t, tt)
+}
+
+func TestGlideShaderGeometryAndScopedReactiveRepaint(t *testing.T) {
+	baseCol := s.RGBA(110, 110, 110, 255)
+	litCol := s.RGBA(250, 250, 250, 255)
+
+	sampleShader := func(w, h int, phase float32) func(x, y int) uint8 {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(s.Width(float32(w)), s.Height(float32(h))).Draw(func(p *ui.Painter, r ui.Rect) {
+				GlideShader.Draw(p, r, shader.Options{
+					Uniforms: map[string]any{
+						"BaseColor": baseCol,
+						"LitColor":  litCol,
+						"Phase":     phase,
+						"SpanWidth": r.W,
+					},
+				})
+			})
+		}, float32(w), float32(h))
+		defer tt.Close()
+		img := tt.Image()
+		assertCleanDiagnostics(t, tt)
+		return func(x, y int) uint8 { return img.Pix[img.PixOffset(x, y)] }
+	}
+
+	near := func(got, want uint8, tol int) bool {
+		d := int(got) - int(want)
+		if d < 0 {
+			d = -d
+		}
+		return d <= tol
+	}
+	if !near(sampleShader(240, 20, 0.25)(120, 10), baseCol.R, 2) {
+		t.Fatal("安静相位应回落至底色")
+	}
+	mid := sampleShader(240, 20, 0)
+	if !near(mid(120, 10), litCol.R, 4) || !near(mid(10, 10), baseCol.R, 2) {
+		t.Fatal("峰值相位应点亮中心且两端回到底色")
+	}
+
+	// 验证 theme.With 静态作用域下响应式文本与扫光开关也能触发重绘且零 StaticEffects。
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	txtSig := ui.NewSignal("查看 3 个文件，搜索 1 次")
+	glideSig := ui.NewSignal(true)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		theme.With(p, func() {
+			ui.Row().Style(s.Width(320), s.Height(32), s.Background(p.Shell), s.Align(s.Center)).Children(func() {
+				Text(TextSpec{
+					Key:           "scoped-glide",
+					Value:         txtSig.Get,
+					FontSize:      13,
+					Color:         func() s.Color { return p.InkFaint },
+					GlideLitColor: func() s.Color { return p.Ink },
+					TabularNums:   true,
+					SingleLine:    true,
+					Glide:         glideSig.Get,
+				})
+			})
+		})
+	}, 320, 32)
+	defer tt.Close()
+	tt.Frame()
+
+	advancePhase := func(target float64) []byte {
+		delta := target*GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), GlidePeriodMs)
+		if delta <= 0 {
+			delta += GlidePeriodMs
+		}
+		tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
+		return append([]byte(nil), tt.Image().Pix...)
+	}
+	quietPix := advancePhase(0.25)
+	peakPix := advancePhase(0)
+	if bytes.Equal(quietPix, peakPix) {
+		t.Fatal("theme.With 作用域下扫光文本应在安静相位与峰值相位呈现明显差异")
+	}
+	txtSig.Set("查看 12 个文件，修改 4 个文件")
+	glideSig.Set(false)
+	tt.Frame()
+	if !tt.HasText("查看 12 个文件，修改 4 个文件") {
+		t.Fatalf("theme.With 作用域下响应式文案未更新: %v", tt.Texts())
+	}
+	stoppedBefore := append([]byte(nil), tt.Image().Pix...)
+	tt.Advance(450 * time.Millisecond)
+	if !bytes.Equal(stoppedBefore, tt.Image().Pix) {
+		t.Fatal("关闭 Glide 后像素必须静止停钟")
 	}
 	assertCleanDiagnostics(t, tt)
 }

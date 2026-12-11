@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -311,45 +312,53 @@ func FileItem(spec FileItemSpec) {
 				if spec.Open {
 					chev = icons.ChevronDown
 				}
-				toggle := ui.ButtonBase().Key(spec.Key+"-tg").Style(
-					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Cursor(s.CursorPointer),
-				).Expanded(spec.Open).Label(spec.Path).Tooltip(spec.Path)
+				toggle := primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:      spec.Key + "-tg",
+					Label:    func() string { return spec.Path },
+					Tooltip:  func() string { return spec.Path },
+					Tone:     primitive.ToneBare,
+					Radius:   primitive.RadiusNone,
+					Expanded: func() bool { return spec.Open },
+					ExtraStyle: []s.Attr{
+						s.Grow(1),
+						s.MinWidth(0),
+						s.Height(s.Fill),
+					},
+					OnClick: spec.OnToggle,
+					Children: func(_ primitive.InteractiveState) {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.Icon(chev).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(func() s.Color {
+								cur := r.Get()
+								if spec.Open || hovered.Get() {
+									return cur.InkMuted
+								}
+								return cur.InkFaint
+							}))
+							if spec.Icon != nil {
+								ui.Icon(spec.Icon).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(func() s.Color {
+									if spec.IconColor.IsSet() && spec.IconColor.A > 0 {
+										return spec.IconColor
+									}
+									return r.Get().InkMuted
+								}))
+							}
+							nameAttrs := []s.Attr{s.FontSize(13), s.FontWeight(500), s.SingleLine(true), s.NoShrink(true)}
+							if spec.Deleted {
+								nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Strikethrough(true))
+							} else {
+								nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+							}
+							ui.Text(name).Style(nameAttrs...)
+							if spec.ShowDir && dir != "" {
+								ui.Text(dir).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							} else {
+								ui.Spacer()
+							}
+						})
+					},
+				})
 				if spec.OnRightClick != nil {
 					toggle.OnPointer(onRightPress)
-				}
-				toggle.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Icon(chev).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(func() s.Color {
-							cur := r.Get()
-							if spec.Open || hovered.Get() {
-								return cur.InkMuted
-							}
-							return cur.InkFaint
-						}))
-						if spec.Icon != nil {
-							ui.Icon(spec.Icon).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(func() s.Color {
-								if spec.IconColor.IsSet() && spec.IconColor.A > 0 {
-									return spec.IconColor
-								}
-								return r.Get().InkMuted
-							}))
-						}
-						nameAttrs := []s.Attr{s.FontSize(13), s.FontWeight(500), s.SingleLine(true), s.NoShrink(true)}
-						if spec.Deleted {
-							nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Strikethrough(true))
-						} else {
-							nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
-						}
-						ui.Text(name).Style(nameAttrs...)
-						if spec.ShowDir && dir != "" {
-							ui.Text(dir).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-						} else {
-							ui.Spacer()
-						}
-					})
-				})
-				if spec.OnToggle != nil {
-					toggle.OnClick(spec.OnToggle)
 				}
 
 				ui.Show(showActions, func() {

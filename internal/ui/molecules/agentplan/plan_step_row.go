@@ -313,7 +313,10 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, playGlow, streamSugg
 							ui.Show(func() bool { return durMemo.Get() != "" }, func() {
 								ui.Text(durMemo).Key(rowKey+"-dur").Style(
 									s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-									s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
+									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+										return cur.Ink.Alpha(theme.Lerp(0.50, 0.70, cur.DarkMix))
+									})),
+									s.SingleLine(true), s.Shrink(0),
 								)
 							})
 							if args.callbacks.OnSelectStep != nil {

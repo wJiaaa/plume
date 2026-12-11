@@ -101,8 +101,8 @@
    - **2 个包缺包级 GoDoc**：`internal/infra/locales`、`internal/infra/storage/prefs`；
    - **14 个生产文件缺顶部中文职责注释**：`internal/app/desktop/updater/updater.go`、`internal/app/state/anim/stream_pace.go`、`internal/core/providers/magpie/icon.go`、`internal/infra/locales/wrap.go`、`internal/infra/storage/prefs/store.go`、`internal/plugin/host/trust/{verify_dev,verify_release}.go`、`internal/plugin/host/uibatch/ui_batch.go`、`internal/ui/engines/markdown/syntax/{alert_icons,code_language,l10n,reveal,theme}.go`、`internal/ui/tokens/theme/palette.go`；
    - **`doc.go` 职责混用**：`panel/frame/diagnostics/doc.go`、`panel/frame/startpane/doc.go`、`settings/dialog/{defaultmodels,hooks,memory,scripts,searchindex}/doc.go`、`sidebar/extensions/doc.go`、`state/environment/registry/doc.go` 在 `doc.go` 中堆放了 150–340 行结构体、词条默认值与业务逻辑，未按 `<领域>_<子职责>.go` 拆分命名。
-3. **架构文档数字滞后与本地未跟踪测试二进制残留**：
-   - `ARCHITECTURE.md` 与 `internal/ui/README.md` 仍停留在“双模块共 185 个生产包 / `internal/ui/` 共 24 个包（5 个 molecules）”旧口径，未同步 `#012` / `#013` 落地后的 **223 个生产包 / L2 UI 32 个包**（含 `atomicfile`、`atoms/primitive`、`atoms/mascot`、`atoms/edgefade`、`atoms/layout/viewport`、`molecules/agentplan`、`molecules/codeview`、`molecules/overlay/lightbox` 等）；`docs/adr/0005-atomic-modular-architecture.md` 亦需加注单文件上限已由 `#009` 演进为 `650` 行；
+3. **架构文档数字同步与本地未跟踪测试二进制残留**：
+   - 已新建完整 UI/UX 设计系统规范 [docs/features/ui-ux-design-system.md](../../features/ui-ux-design-system.md) 并同步 `internal/ui/README.md` 至最新 **L2 UI 33 个原子包（244 个生产文件）**；`ARCHITECTURE.md`（全仓 **223 个生产包**：根 `1` + `internal/*` `216` + `pkg/*` `6`）与 `docs/adr/0005-atomic-modular-architecture.md`（单文件上限 `650` 行注记）可在 M1 批次一并收口；
    - 仓库根目录存在历史遗留的本地测试编译产物 `shell.test`（83.3 MiB）与 `markdown.test`（16.5 MiB）待清理。
 
 ---

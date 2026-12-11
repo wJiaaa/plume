@@ -95,7 +95,64 @@ func Card(opts Options) ui.Element {
 		return ids
 	}, slices.Equal)
 
+	// 当执行态存在活跃/失败步骤且位于长列表下方时，自动温和滚入可视区（保留上方 2-3 步上下文，不抢用户手动滚动）。
+	activeScrollKey := ui.NewMemo(func() struct {
+		open   bool
+		stepID string
+		idx    int
+	} {
+		sn := snapMemo.Get()
+		if !openSig.Get() || isDraftMemo.Get() {
+			return struct {
+				open   bool
+				stepID string
+				idx    int
+			}{}
+		}
+		for i, st := range sn.Steps {
+			if st.State == StepActive || st.State == StepFailed {
+				return struct {
+					open   bool
+					stepID string
+					idx    int
+				}{open: true, stepID: st.ID, idx: i}
+			}
+		}
+		return struct {
+			open   bool
+			stepID string
+			idx    int
+		}{}
+	})
+	autoScrollActive := func(idx int) {
+		if idx < 3 {
+			return
+		}
+		// 估算单行高度 ~34px，保留上方 2 行已完成步骤上下文。
+		targetY := float32(idx-2) * 34
+		if maxY := ui.Untrack(scrollSt.MaxY); maxY > 0 && targetY > maxY {
+			targetY = maxY
+		}
+		scrollSt.ScrollTo(0, targetY)
+	}
+	ui.Watch(activeScrollKey.Get, func(next, _ struct {
+		open   bool
+		stepID string
+		idx    int
+	}) {
+		if !next.open || next.stepID == "" || next.idx < 3 {
+			return
+		}
+		if c := ui.Current(); c != nil {
+			targetIdx := next.idx
+			c.Post(func() { autoScrollActive(targetIdx) })
+		} else {
+			autoScrollActive(next.idx)
+		}
+	})
+
 	shellBgFn := func(cur theme.Palette) s.Color { return cur.Shell }
+	floatBgFn := func(cur theme.Palette) s.Color { return cur.Float }
 	root := ui.Column().Key(key+"-root").Style(s.Width(s.Fill), s.Shrink(0))
 	root.Children(func() {
 		// #010-B：计划全部完成（StatusCompleted）后平滑收拢退场消失为 0 高度，不再常驻。
@@ -108,76 +165,86 @@ func Card(opts Options) ui.Element {
 				}
 				return snapMemo.Get().CompactHint
 			})
-			card.Children(func() {
-				buildPlanHeader(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, compactMemo, labels, opts.Hooks, opts.Callbacks)
-
-				// 极简无折叠：步骤列表始终清爽直呈（取消整卡折叠与双重抽屉开关），保持零遮挡阅读。
-				maxHAttr := func() s.Attr {
-					if mh := snapMemo.Get().ListMaxHeight; mh > 0 {
-						return s.MaxHeight(mh)
-					}
-					return s.Attr{}
+			toggleOpen := func() {
+				next := !openSig.Peek()
+				openSig.Set(next)
+				if opts.Callbacks.OnToggleOpen != nil {
+					opts.Callbacks.OnToggleOpen(next)
 				}
-				wrap := layout.NativeScroll(key+"-scroll", scrollSt, layout.NativeScrollOptions{
-					FitContent:      true,
-					GuardNested:     true,
-					TopInset:        2,
-					BottomInset:     2,
-					OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
-				}, func() {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Dynamic(func() s.Attr {
-							if compactMemo.Get() {
-								return s.Of(s.Padding(2, 6, 6, 6), s.Gap(3))
-							}
-							return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
-						}),
-					).Children(func() {
-						ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {
-							stepMemo := ui.NewMemoFunc(func() Step {
-								for _, st := range snapMemo.Get().Steps {
-									if st.ID == stepID {
-										return st
-									}
+			}
+			card.Children(func() {
+				buildPlanHeader(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, compactMemo, openSig, readReduced, labels, opts.Hooks, opts.Callbacks, toggleOpen)
+
+				// 整张计划卡主体支持一键收起/展开（临界阻尼弹簧过渡，零 CPU ClipMask）；
+				// 展开态仍保持清爽单行步骤列表，不叠加行内二级抽屉。
+				springCollapse(key+"-body-collapse", pal, openSig.Get, readReduced, floatBgFn, func() {
+					maxHAttr := func() s.Attr {
+						if mh := snapMemo.Get().ListMaxHeight; mh > 0 {
+							return s.MaxHeight(mh)
+						}
+						return s.Attr{}
+					}
+					wrap := layout.NativeScroll(key+"-scroll", scrollSt, layout.NativeScrollOptions{
+						FitContent:      true,
+						GuardNested:     true,
+						TopInset:        2,
+						BottomInset:     2,
+						OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
+					}, func() {
+						ui.Column().Style(
+							s.Width(s.Fill),
+							s.Dynamic(func() s.Attr {
+								if compactMemo.Get() {
+									return s.Of(s.Padding(2, 6, 6, 6), s.Gap(3))
 								}
-								return Step{ID: stepID}
-							}, stepEqual)
-							indexMemo := ui.NewMemo(func() int {
-								return slices.Index(stepIDsMemo.Get(), stepID)
-							})
-							initStep := ui.Untrack(stepMemo.Get)
-							isFresh := !initialIDs[stepID]
-							initialIDs[stepID] = true
-							withScope(func() {
-								buildPlanStepRow(stepRowArgs{
-									cardKey:         key,
-									stepID:          stepID,
-									pal:             pal,
-									readStep:        stepMemo.Get,
-									indexFn:         indexMemo.Get,
-									selectedIDFn:    selectedIDFn,
-									isDraftMemo:     isDraftMemo,
-									morphAnim:       morphAnim,
-									ctrl:            ctrl,
-									openSig:         openSig,
-									compactFn:       compactMemo.Get,
-									reducedFn:       readReduced,
-									isDynamicInsert: isFresh && initStep.AddedByAgent,
-									isNewSuggested:  isFresh && initStep.Suggested,
-									labels:          labels,
-									hooks:           opts.Hooks,
-									callbacks:       opts.Callbacks,
+								return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
+							}),
+						).Children(func() {
+							ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {
+								stepMemo := ui.NewMemoFunc(func() Step {
+									for _, st := range snapMemo.Get().Steps {
+										if st.ID == stepID {
+											return st
+										}
+									}
+									return Step{ID: stepID}
+								}, stepEqual)
+								indexMemo := ui.NewMemo(func() int {
+									return slices.Index(stepIDsMemo.Get(), stepID)
+								})
+								initStep := ui.Untrack(stepMemo.Get)
+								isFresh := !initialIDs[stepID]
+								initialIDs[stepID] = true
+								withScope(func() {
+									buildPlanStepRow(stepRowArgs{
+										cardKey:         key,
+										stepID:          stepID,
+										pal:             pal,
+										readStep:        stepMemo.Get,
+										indexFn:         indexMemo.Get,
+										selectedIDFn:    selectedIDFn,
+										isDraftMemo:     isDraftMemo,
+										morphAnim:       morphAnim,
+										ctrl:            ctrl,
+										openSig:         openSig,
+										compactFn:       compactMemo.Get,
+										reducedFn:       readReduced,
+										isDynamicInsert: isFresh && initStep.AddedByAgent,
+										isNewSuggested:  isFresh && initStep.Suggested,
+										labels:          labels,
+										hooks:           opts.Hooks,
+										callbacks:       opts.Callbacks,
+									})
 								})
 							})
+
+							buildDraftAddStepSection(key, pal, isDraftMemo, ctrl, readReduced, labels, opts.Callbacks)
 						})
-
-						buildDraftAddStepSection(key, pal, isDraftMemo, ctrl, readReduced, labels, opts.Callbacks)
 					})
-				})
-				wrap.Style(s.Dynamic(maxHAttr))
+					wrap.Style(s.Dynamic(maxHAttr))
 
-				buildPlanFooter(key, pal, snapMemo, metricsMemo, isDraftMemo, compactMemo, ctrl, readReduced, labels, opts.Callbacks)
+					buildPlanFooter(key, pal, snapMemo, metricsMemo, isDraftMemo, compactMemo, ctrl, readReduced, labels, opts.Callbacks)
+				})
 			})
 		})
 	})
@@ -187,7 +254,8 @@ func Card(opts Options) ui.Element {
 func buildPlanHeader(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], isDraftMemo *ui.Memo[bool], morphAnim *ui.Animated,
-	compactMemo *ui.Memo[bool], labels labelSource, hooks Hooks, cb Callbacks,
+	compactMemo *ui.Memo[bool], openSig *ui.Signal[bool], readReduced func() bool,
+	labels labelSource, hooks Hooks, cb Callbacks, onToggle func(),
 ) {
 	headHovered := ui.NewSignal(false)
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -197,60 +265,90 @@ func buildPlanHeader(
 	head := ui.Row().Key(key+"-hd-wrap").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
 		s.Dynamic(func() s.Attr {
+			open := openSig.Get()
 			if compactMemo.Get() {
+				if !open {
+					return s.Padding(10, 12, 10, 12)
+				}
 				return s.Padding(10, 12, 8, 12)
+			}
+			if !open {
+				return s.Padding(12, 16, 12, 16)
 			}
 			return s.Padding(12, 16, 8, 16)
 		}),
 	)
 	head.OnHover(headHovered.Set)
 	head.Children(func() {
-		// 左侧：16×16 品牌微标 + 标题/目标副标题列，清爽静态信息头（零折叠控件）。
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Box().Style(s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
-				if hooks.BrandMark != nil {
-					hooks.BrandMark(16, func() bool {
-						sn := snapMemo.Get()
-						return sn.Status == StatusRunning || (isDraftMemo.Get() && sn.Reviewing)
-					}, headHovered)
-				} else {
-					defaultBrandMark(16, pal)
-				}
-			})
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
-					labels.text(func(l Labels) string { return l.PlanTitle }).Key(key+"-hd-title").Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(inkCol), s.SingleLine(true), s.Shrink(0),
+		// 左侧：可点击折叠/展开热区（16×16 品牌微标 + 标题 + 副标题，显式 Justify(Start) 保证展开/变形零亚像素位移）。
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:     key + "-hd-toggle",
+			Tone:    primitive.ToneGhost,
+			Radius:  primitive.RadiusSM,
+			Justify: s.Start,
+			Label: func() string {
+				return labels.read().ToggleLabel(snapMemo.Get(), openSig.Get())
+			},
+			Expanded: openSig.Get,
+			ExtraStyle: []s.Attr{
+				s.Grow(1),
+				s.MinWidth(0),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Hover(s.Background(cur.CardHover.Alpha(0.55))),
+						s.Pressed(s.Background(cur.Elevated.Alpha(0.65))),
 					)
-					ui.Text("·").Style(
-						s.FontSize(theme.FontCaption), s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
-					)
-					ui.Text(func() string {
-						return labels.read().StepCount(metricsMemo.Get().total)
-					}).Key(key+"-hd-steps").Style(
-						s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
-						s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
-					)
+				}),
+			},
+			OnClick: onToggle,
+			Children: func(_ primitive.InteractiveState) {
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Box().Style(s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
+						if hooks.BrandMark != nil {
+							hooks.BrandMark(16, func() bool {
+								sn := snapMemo.Get()
+								return sn.Status == StatusRunning || (isDraftMemo.Get() && sn.Reviewing)
+							}, headHovered)
+						} else {
+							defaultBrandMark(16, pal)
+						}
+					})
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
+							labels.text(func(l Labels) string { return l.PlanTitle }).Key(key+"-hd-title").Style(
+								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
+								s.TextColor(inkCol), s.SingleLine(true), s.Shrink(0),
+							)
+							ui.Text("·").Style(
+								s.FontSize(theme.FontCaption), s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
+							)
+							ui.Text(func() string {
+								return labels.read().StepCount(metricsMemo.Get().total)
+							}).Key(key+"-hd-steps").Style(
+								s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
+								s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
+							)
+						})
+						ui.Show(func() bool { return snapMemo.Get().Goal != "" }, func() {
+							ui.Text(func() string { return snapMemo.Get().Goal }).Key(key+"-hd-goal").Style(
+								s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
+								s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
+							)
+						})
+					})
 				})
-				ui.Show(func() bool { return snapMemo.Get().Goal != "" }, func() {
-					ui.Text(func() string { return snapMemo.Get().Goal }).Key(key+"-hd-goal").Style(
-						s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
-						s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
-					)
-				})
-			})
+			},
 		})
 
-		// 右侧：Draft 模型名 ↔ Exec 等宽滚数 X of N 平滑交叉淡变 + 可选轻量「详情」引导按钮。
-		buildPlanHeaderTrailing(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, labels, cb)
+		// 右侧：Draft 模型名 ↔ Exec 等宽滚数 X/N + 可选「详情 >」+ 折叠旋转箭头按钮。
+		buildPlanHeaderTrailing(key, pal, snapMemo, metricsMemo, isDraftMemo, morphAnim, openSig, readReduced, labels, hooks, cb, onToggle)
 	})
 }
 
 func buildPlanHeaderTrailing(
 	key string, pal ui.Reader[theme.Palette], snapMemo *ui.Memo[Snapshot],
 	metricsMemo *ui.Memo[planMetrics], isDraftMemo *ui.Memo[bool], morphAnim *ui.Animated,
-	labels labelSource, cb Callbacks,
+	openSig *ui.Signal[bool], readReduced func() bool, labels labelSource, hooks Hooks, cb Callbacks, onToggle func(),
 ) {
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	showModel := ui.NewMemo(func() bool {
@@ -261,7 +359,7 @@ func buildPlanHeaderTrailing(
 	})
 	bothVisible := ui.NewMemo(func() bool { return showModel.Get() && showCount.Get() })
 
-	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(func() {
 		ui.Row().Style(s.MinWidth(28), s.MinHeight(16), s.Align(s.Center), s.Justify(s.End), s.Shrink(0), s.Y(-0.25)).Children(func() {
 			ui.Show(showModel, func() {
 				ui.Text(func() string { return snapMemo.Get().ModelName }).Key(key+"-hd-model").Style(
@@ -334,5 +432,47 @@ func buildPlanHeaderTrailing(
 				},
 			})
 		}
+
+		// 右侧折叠/展开旋转箭头按钮（独立点击热区，绝不干扰「详情 >」）。
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        key + "-hd-collapse",
+			Tone:       primitive.ToneGhost,
+			Radius:     primitive.RadiusSM,
+			Width:      22,
+			Height:     22,
+			Justify:    s.Center,
+			ShrinkZero: true,
+			Label: func() string {
+				if openSig.Get() {
+					if labels.read().PlanTitle == "计划" {
+						return "收起计划"
+					}
+					return "Collapse plan"
+				}
+				if labels.read().PlanTitle == "计划" {
+					return "展开计划"
+				}
+				return "Expand plan"
+			},
+			Expanded: openSig.Get,
+			OnClick:  onToggle,
+			Children: func(_ primitive.InteractiveState) {
+				if hooks.Chevron != nil {
+					hooks.Chevron(openSig, 13, mutedCol)
+				} else {
+					rot := theme.AnimateToOrJump(func() float32 {
+						if openSig.Get() {
+							return 180
+						}
+						return 0
+					}, ui.Animation{Spring: ui.SpringOptions{Duration: planMorphCrossDur, Bounce: 0}}, readReduced)
+					ui.Icon(icons.ChevronDown).Style(
+						s.Width(13), s.Height(13), s.NoShrink(true),
+						s.TextColor(mutedCol),
+						ui.LivePose(ui.AnimatedPose{Rotate: rot}),
+					)
+				}
+			},
+		})
 	})
 }

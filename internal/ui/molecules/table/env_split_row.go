@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -47,21 +48,16 @@ func renderEnvSelectRow(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec
 	disabled := spec.Disabled || spec.MenuDisabled
 	label := envFirstNonEmpty(spec.AriaLabel, spec.Title)
 
-	attrs := make([]s.Attr, 0, 5)
-	attrs = append(attrs,
+	extra := make([]s.Attr, 0, 4)
+	extra = append(extra,
 		envRowBaseStyle,
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			baseBg := s.Transparent
+			a := make([]s.Attr, 0, 4)
 			if spec.Working {
-				baseBg = cur.CardHover
+				a = append(a, s.Background(cur.CardHover))
 			}
-			a := []s.Attr{s.Radius(cur.RBtn), s.Background(baseBg), theme.HoverAttr(cur.Animating)}
 			if !disabled {
-				a = append(a,
-					s.Hover(s.Background(cur.CardHover)),
-					s.FocusWithin(s.Background(cur.CardHover)),
-					s.Pressed(s.Background(cur.Elevated)),
-				)
+				a = append(a, s.FocusWithin(s.Background(cur.CardHover)))
 			}
 			if spec.Open != nil {
 				a = append(a, s.When(spec.Open, s.Background(cur.CardHover)))
@@ -70,31 +66,29 @@ func renderEnvSelectRow(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec
 		}),
 	)
 	if disabled {
-		attrs = append(attrs, envDisabledStyle)
-	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
-		if spec.Busy {
-			attrs = append(attrs, envBusyStyle)
-		}
+		extra = append(extra, envDisabledStyle)
+	} else if spec.Busy {
+		extra = append(extra, envBusyStyle)
 	}
 
-	btn := applyKey(ui.ButtonBase(), spec.Key).Style(attrs...).Label(label).Disabled(disabled).DimDisabled(false)
-	if !disabled {
-		btn.Group()
-		btn.OnClick(spec.OnMenuClick)
-	}
-	if spec.Open != nil {
-		btn.Expanded(spec.Open)
-	} else {
-		btn.Expanded(false)
-	}
-	if spec.Anchor != nil {
-		btn.Ref(spec.Anchor)
-	}
+	var tipFn func() string
 	if spec.Tip != "" {
-		btn.Tooltip(spec.Tip)
+		tip := spec.Tip
+		tipFn = func() string { return tip }
 	}
-	attachEnvHoverEnter(btn, spec.OnHover)
+	var onHover func(bool)
+	if spec.OnHover != nil {
+		cb := spec.OnHover
+		onHover = func(in bool) {
+			if in {
+				cb()
+			}
+		}
+	}
+	var onClick func()
+	if !disabled {
+		onClick = spec.OnMenuClick
+	}
 
 	iconAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 		return envSplitColorAttr(cur.InkFaint, cur.Ink, spec.Working, !disabled, true, spec.Open)
@@ -103,20 +97,35 @@ func renderEnvSelectRow(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec
 		return envSplitColorAttr(cur.Ink.Alpha(0.85), cur.Ink, spec.Working, !disabled, true, spec.Open)
 	})
 
-	btn.Children(func() {
-		ui.Row().Style(envInnerRowStyle).Children(func() {
-			ui.Row().Style(envSelectMainRowStyle).Children(func() {
-				renderEnvIconTitle(spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
-			})
-			if !spec.HideMenu {
-				renderEnvSplitSep(r, spec.Open, !disabled)
-				ui.Box().Style(envSplitMenuBaseStyle).Children(func() {
-					ui.Icon(icons.ChevronDown).Style(envIconSVGStyle, iconAttr)
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:         spec.Key,
+		Label:       func() string { return label },
+		Tooltip:     tipFn,
+		Tone:        primitive.ToneGhost,
+		Radius:      primitive.RadiusBtn,
+		FillWidth:   true,
+		MinHeight:   theme.HeightForm,
+		Disabled:    func() bool { return disabled },
+		Expanded:    spec.Open,
+		HasExpanded: true,
+		Ref:         spec.Anchor,
+		ExtraStyle:  extra,
+		OnHover:     onHover,
+		OnClick:     onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Row().Style(envInnerRowStyle).Children(func() {
+				ui.Row().Style(envSelectMainRowStyle).Children(func() {
+					renderEnvIconTitle(spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
 				})
-			}
-		})
+				if !spec.HideMenu {
+					renderEnvSplitSep(r, spec.Open, !disabled)
+					ui.Box().Style(envSplitMenuBaseStyle).Children(func() {
+						ui.Icon(icons.ChevronDown).Style(envIconSVGStyle, iconAttr)
+					})
+				}
+			})
+		},
 	})
-	return btn
 }
 
 func renderEnvSplitButtons(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec) ui.Element {
@@ -148,46 +157,44 @@ func renderEnvSplitButtons(r ui.Reader[theme.Palette], spec EnvironmentSplitRowS
 	attachEnvHoverEnter(row, spec.OnHover)
 
 	row.Children(func() {
-		mainAttrs := make([]s.Attr, 0, 5)
-		mainAttrs = append(mainAttrs,
-			envSplitMainBaseStyle,
-			s.Background(s.Transparent),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				if mainDisabled {
-					return theme.HoverAttr(cur.Animating)
-				}
-				return s.Of(s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
-			}),
-		)
-		if !mainDisabled && spec.OnClick != nil {
-			mainAttrs = append(mainAttrs, s.Cursor(s.CursorPointer))
+		mainExtra := make([]s.Attr, 0, 3)
+		mainExtra = append(mainExtra, envSplitMainBaseStyle)
+		if !mainDisabled && spec.OnClick == nil {
+			mainExtra = append(mainExtra, s.Cursor(s.CursorDefault))
 		}
 		if !mainLocked && spec.Disabled {
-			mainAttrs = append(mainAttrs, envDisabledStyle)
+			mainExtra = append(mainExtra, envDisabledStyle)
 		}
-		mainBtn := ui.ButtonBase().Key("main").Style(mainAttrs...).
-			Label(envFirstNonEmpty(envIfString(!showMenu, spec.AriaLabel), spec.Title)).
-			Disabled(mainDisabled).DimDisabled(false)
-		if !mainDisabled {
-			mainBtn.Group()
-			if spec.OnClick != nil {
-				mainBtn.OnClick(spec.OnClick)
-			}
-		}
+		var tipFn func() string
 		if spec.Tip != "" {
-			mainBtn.Tooltip(spec.Tip)
+			tip := spec.Tip
+			tipFn = func() string { return tip }
 		}
-
+		var mainClick func()
+		if !mainDisabled && spec.OnClick != nil {
+			mainClick = spec.OnClick
+		}
+		mainLabel := envFirstNonEmpty(envIfString(!showMenu, spec.AriaLabel), spec.Title)
 		iconAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return envInteractiveTextAttr(envSelectColor(mainLocked, cur.Ink, cur.InkFaint), cur.Ink, !mainDisabled && !mainLocked, false)
 		})
 		titleAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return envInteractiveTextAttr(envSelectColor(mainLocked, cur.Ink, cur.Ink.Alpha(0.85)), cur.Ink, !mainDisabled && !mainLocked, false)
 		})
-		mainBtn.Children(func() {
-			ui.Row().Style(envSplitMainInStyle).Children(func() {
-				renderEnvIconTitle(spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
-			})
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        "main",
+			Label:      func() string { return mainLabel },
+			Tooltip:    tipFn,
+			Tone:       primitive.ToneGhost,
+			Radius:     primitive.RadiusNone,
+			Disabled:   func() bool { return mainDisabled },
+			ExtraStyle: mainExtra,
+			OnClick:    mainClick,
+			Children: func(primitive.InteractiveState) {
+				ui.Row().Style(envSplitMainInStyle).Children(func() {
+					renderEnvIconTitle(spec.Icon, spec.IconBitmap, spec.Title, iconAttr, titleAttr)
+				})
+			},
 		})
 		if showMenu {
 			renderEnvSplitSep(r, spec.Open, true)
@@ -198,16 +205,12 @@ func renderEnvSplitButtons(r ui.Reader[theme.Palette], spec EnvironmentSplitRowS
 }
 
 func renderEnvSplitMenuButton(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec) {
-	attrs := make([]s.Attr, 0, 4)
-	attrs = append(attrs,
-		envSplitMenuBaseStyle,
+	extra := make([]s.Attr, 0, 3)
+	extra = append(extra,
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			a := []s.Attr{s.Background(s.Transparent), s.TextColor(cur.InkFaint), theme.HoverAttr(cur.Animating)}
+			a := []s.Attr{s.TextColor(cur.InkFaint)}
 			if !spec.MenuDisabled {
-				a = append(a,
-					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-				)
+				a = append(a, s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
 			}
 			if spec.Open != nil {
 				a = append(a, s.When(spec.Open, s.Background(cur.CardHover), s.TextColor(cur.Ink)))
@@ -216,28 +219,40 @@ func renderEnvSplitMenuButton(r ui.Reader[theme.Palette], spec EnvironmentSplitR
 		}),
 	)
 	if spec.MenuDisabled {
-		attrs = append(attrs, envDisabledStyle)
-	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
+		extra = append(extra, envDisabledStyle)
 	}
 
-	menuBtn := ui.ButtonBase().Key("menu").Style(attrs...).Disabled(spec.MenuDisabled).DimDisabled(false)
-	if spec.Open != nil {
-		menuBtn.Expanded(spec.Open)
-	} else {
-		menuBtn.Expanded(false)
-	}
+	var labelFn func() string
 	if spec.MenuLabel != "" {
-		menuBtn.Label(spec.MenuLabel)
+		lbl := spec.MenuLabel
+		labelFn = func() string { return lbl }
 	}
+	var tipFn func() string
 	if tip := envFirstNonEmpty(spec.MenuTip, spec.MenuLabel); tip != "" {
-		menuBtn.Tooltip(tip)
+		tipFn = func() string { return tip }
 	}
+	var onClick func()
 	if !spec.MenuDisabled {
-		menuBtn.OnClick(spec.OnMenuClick)
+		onClick = spec.OnMenuClick
 	}
-	menuBtn.Children(func() {
-		ui.Icon(icons.ChevronDown).Style(envIconSVGStyle)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:         "menu",
+		Label:       labelFn,
+		Tooltip:     tipFn,
+		Tone:        primitive.ToneGhost,
+		Radius:      primitive.RadiusNone,
+		Width:       theme.HeightForm,
+		Height:      theme.HeightForm,
+		Justify:     s.Center,
+		ShrinkZero:  true,
+		Disabled:    func() bool { return spec.MenuDisabled },
+		Expanded:    spec.Open,
+		HasExpanded: true,
+		ExtraStyle:  extra,
+		OnClick:     onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Icon(icons.ChevronDown).Style(envIconSVGStyle)
+		},
 	})
 }
 

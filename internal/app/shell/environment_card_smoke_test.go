@@ -4,7 +4,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -167,13 +166,18 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	if !h.app.Overlays.EnvCard.SectionsMenu {
 		t.Fatalf("右键环境卡片应打开「显示哪些内容」菜单")
 	}
-	popRect, ok := h.tester.Find(m.EnvSectionsTitle())
-	if !ok {
+	if _, ok := h.tester.Find(m.EnvSectionsTitle()); !ok {
 		t.Fatalf("应渲染菜单标题 %q，画面=%q", m.EnvSectionsTitle(), h.tester.Texts())
 	}
 
-	// 取消勾选首项「打开方式」：卡片进入空态「选择显示的内容」，菜单保持打开，偏好记录隐藏项。
-	h.tester.ClickAt(ui.Point{X: popRect.X + popRect.W/2, Y: popRect.Y + 40})
+	// 取消勾选「快捷入口」与「打开方式」：全部可见分区隐藏后卡片进入空态「选择显示的内容」，菜单保持打开，偏好记录隐藏项。
+	if err := h.tester.Click("快捷入口"); err != nil {
+		t.Fatalf("点击菜单项「快捷入口」失败: %v", err)
+	}
+	h.settle()
+	if err := h.tester.Click(m.EnvSectionOpenIn()); err != nil {
+		t.Fatalf("点击菜单项 %q 失败: %v", m.EnvSectionOpenIn(), err)
+	}
 	h.settle()
 	if h.app.Prefs.EnvironmentCard == nil || !h.app.Prefs.EnvironmentCard.IsHidden(envview.SectionOpenIn) {
 		t.Fatalf("取消勾选后 prefs.EnvironmentCard 应隐藏 openIn: %+v", h.app.Prefs.EnvironmentCard)
@@ -190,18 +194,16 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 		reloaded, err := state.LoadPreferences(h.app.DataDir)
 		return err == nil && reloaded.EnvironmentCard != nil &&
 			reloaded.EnvironmentCard.Open &&
-			slices.Equal(reloaded.EnvironmentCard.Hidden, []string{string(envview.SectionOpenIn)})
+			reloaded.EnvironmentCard.IsHidden(envview.SectionOpenIn)
 	})
 
-	// 再次点击恢复「打开方式」，并验证落盘后重读恢复。
-	popRect, ok = h.tester.Find(m.EnvSectionsTitle())
-	if !ok {
-		t.Fatalf("菜单保持打开时应能再次定位 %q", m.EnvSectionsTitle())
+	// 再次点击「全部显示」一键恢复全部可见分区，并验证落盘后重读恢复。
+	if err := h.tester.Click("全部显示"); err != nil {
+		t.Fatalf("点击「全部显示」失败: %v", err)
 	}
-	h.tester.ClickAt(ui.Point{X: popRect.X + popRect.W/2, Y: popRect.Y + 40})
 	h.settle()
 	if h.app.Prefs.EnvironmentCard == nil || h.app.Prefs.EnvironmentCard.IsHidden(envview.SectionOpenIn) {
-		t.Fatalf("再次点击应恢复 openIn 显示: %+v", h.app.Prefs.EnvironmentCard)
+		t.Fatalf("点击全部显示后应恢复 openIn 显示: %+v", h.app.Prefs.EnvironmentCard)
 	}
 	if !h.tester.HasText(revealLabel) {
 		t.Fatalf("恢复后卡片应重新展示 %q，画面=%q", revealLabel, h.tester.Texts())
@@ -546,10 +548,14 @@ func assertCardBottomHasShadow(t *testing.T, h *harness, openInRect ui.Rect, lab
 	if img == nil || img.Bounds().Empty() {
 		t.Fatalf("%s 渲染图像为空", label)
 	}
-	cardBottomY := int(math.Round(float64(openInRect.Y + h.app.Overlays.EnvCard.LastCardHeight - 6)))
+	cardTopY := openInRect.Y
+	if titleRect, ok := h.tester.Find("概览"); ok {
+		cardTopY = titleRect.Y - 8
+	}
+	cardBottomY := int(math.Round(float64(cardTopY + h.app.Overlays.EnvCard.LastCardHeight)))
 	sampleX0 := int(math.Round(float64(openInRect.X + 16)))
 	sampleX1 := int(math.Round(float64(openInRect.X + openInRect.W - 16)))
-	// 采样卡片底边下方 1..4px 的柔和阴影带，并与更下方 28..32px 的纯背景对比亮度。
+	// 采样卡片底边下方 1..5px 的柔和阴影带，并与更下方 28..34px 的纯背景对比亮度。
 	shadowLuma := regionMeanLuma(img, sampleX0, cardBottomY+1, sampleX1, cardBottomY+5)
 	bgLuma := regionMeanLuma(img, sampleX0, cardBottomY+28, sampleX1, cardBottomY+34)
 	if shadowLuma >= bgLuma-0.8 {

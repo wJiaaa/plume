@@ -309,6 +309,28 @@ func isHTTPSImageURL(dest string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(dest)), "https://")
 }
 
+// newMarkdownImageActionButton 统一封装 Markdown 图片块内无全局主题耦合的交互按钮（被拦截外链按钮与灯箱预览触发区）。
+// engines/markdown 采用独立 markdown.Theme 零 tokens/theme 依赖，按需求 #015 D7 列入 U1 独立排版引擎白名单，严禁引入 tokens/theme 或 atoms/primitive。
+func newMarkdownImageActionButton(role ui.AccessRole, label, tip string, onClick func(), children func(), attrs ...style.Attr) ui.Element {
+	styleAttrs := make([]style.Attr, 0, len(attrs)+1)
+	styleAttrs = append(styleAttrs, style.Cursor(style.CursorPointer))
+	styleAttrs = append(styleAttrs, attrs...)
+	btn := ui.ButtonBase().Style(styleAttrs...).Label(label)
+	if role != 0 {
+		btn.Role(role)
+	}
+	if tip != "" {
+		btn.Tooltip(tip)
+	}
+	if onClick != nil {
+		btn.OnClick(onClick)
+	}
+	if children != nil {
+		btn.Children(children)
+	}
+	return btn
+}
+
 func (st *viewState) images(r *blockRow) {
 	th := &st.th
 	ui.Row().Style(style.Wrap(true), style.Gap(th.Em(0.5)), style.AlignSelf(style.Stretch)).Children(func() {
@@ -322,21 +344,21 @@ func (st *viewState) images(r *blockRow) {
 				if label == "" {
 					label = ref.dest
 				}
-				btn := ui.ButtonBase().Style(
-					style.Padding(th.Em(0.35), th.Em(0.65)),
-					style.Radius(th.Em(0.3)),
-					style.Background(st.themeColor(func(t *Theme) style.Color { return t.CodeBackground })),
-					style.Cursor(style.CursorPointer),
-				).Label(label).Tooltip(ref.dest)
+				var onLink func()
 				if st.o.OnLink != nil {
-					btn.OnClick(func() { st.o.OnLink(ref.dest) })
+					dest := ref.dest
+					onLink = func() { st.o.OnLink(dest) }
 				}
-				btn.Children(func() {
+				newMarkdownImageActionButton(0, label, ref.dest, onLink, func() {
 					ui.Text(label).Style(
 						style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Link })),
 						style.FontSize(th.Em(0.875)),
 					)
-				})
+				},
+					style.Padding(th.Em(0.35), th.Em(0.65)),
+					style.Radius(th.Em(0.3)),
+					style.Background(st.themeColor(func(t *Theme) style.Color { return t.CodeBackground })),
+				)
 			}, func() {
 				ui.DynamicOn(func() ImageState {
 					if state := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State; state == ImageReady {
@@ -363,8 +385,15 @@ func (st *viewState) images(r *blockRow) {
 						return im
 					}
 					if st.o.OpenImage != nil {
-						ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer), style.MaxWidth(style.Percent(100))).
-							Role(ui.RoleImage).Label(ref.alt).OnClick(func() { st.o.OpenImage(info) }).Children(func() { renderImg() })
+						newMarkdownImageActionButton(
+							ui.RoleImage,
+							ref.alt,
+							"",
+							func() { st.o.OpenImage(info) },
+							func() { renderImg() },
+							style.Padding(0),
+							style.MaxWidth(style.Percent(100)),
+						)
 						return
 					}
 					img := renderImg().Label(ref.alt)

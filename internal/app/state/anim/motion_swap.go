@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -242,11 +243,21 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 			}
 		}
 		if glide {
+			readBase, _, _ := colorValueReader(baseCol)
+			readLit, _, _ := colorValueReader(litCol)
+			glideVal := scopedText
 			if textStatic {
-				PlumeGlideText(text, fontSize, baseCol, litCol, reduced)
-			} else {
-				PlumeGlideText(scopedText, fontSize, baseCol, litCol, reduced)
+				glideVal = readText
 			}
+			primitive.Text(primitive.TextSpec{
+				Value:         glideVal,
+				FontSize:      fontSize,
+				Color:         readBase,
+				GlideLitColor: readLit,
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         func() bool { return !reduced },
+			})
 			return
 		}
 		textStyle := s.Of(

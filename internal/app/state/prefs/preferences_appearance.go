@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	DefaultLightBgHex      = "#FFFFFF"
-	DefaultLightFgHex      = "#262626"
-	DefaultDarkBgHex       = "#191919"
-	DefaultDarkFgHex       = "#EEEEEE"
+	DefaultLightBgHex      = theme.DefaultLightBgHex
+	DefaultLightFgHex      = theme.DefaultLightFgHex
+	DefaultDarkBgHex       = theme.DefaultDarkBgHex
+	DefaultDarkFgHex       = theme.DefaultDarkFgHex
 	MaxFontStackLen        = 500
 	MinCodeLetterSpacingEm = -0.05
 	MaxCodeLetterSpacingEm = 0.20
@@ -189,8 +189,8 @@ func (p Preferences) CodeStyle() CodeStyle {
 
 // ResolvedAccentColor 返回最终生效强调色：优先合法自定义 AccentColor，否则回退历史 Accent 预设下标。
 func (p Preferences) ResolvedAccentColor() style.Color {
-	if norm, ok := form.CanonicalHex(p.AccentColor); ok {
-		return style.Hex(norm)
+	if col, ok := theme.ParseHex(p.AccentColor); ok {
+		return col
 	}
 	idx := p.Accent
 	if idx < 0 || idx >= len(AccentPresets) {
@@ -202,12 +202,12 @@ func (p Preferences) ResolvedAccentColor() style.Color {
 // ResolvedAccentColorFor 返回指定明暗模式下的强调色：优先模式独立字段，未设置时无缝回退旧字段。
 func (p Preferences) ResolvedAccentColorFor(dark bool) style.Color {
 	if dark {
-		if norm, ok := form.CanonicalHex(p.DarkAccentColor); ok {
-			return style.Hex(norm)
+		if col, ok := theme.ParseHex(p.DarkAccentColor); ok {
+			return col
 		}
 	} else {
-		if norm, ok := form.CanonicalHex(p.LightAccentColor); ok {
-			return style.Hex(norm)
+		if col, ok := theme.ParseHex(p.LightAccentColor); ok {
+			return col
 		}
 	}
 	return p.ResolvedAccentColor()
@@ -264,17 +264,17 @@ func (p Preferences) DarkFgHex() string {
 
 func (p Preferences) CustomBaseColors() theme.BaseColors {
 	var base theme.BaseColors
-	if norm, ok := form.CanonicalHex(p.LightBackground); ok {
-		base.LightBg = style.Hex(norm)
+	if col, ok := theme.ParseHex(p.LightBackground); ok {
+		base.LightBg = col
 	}
-	if norm, ok := form.CanonicalHex(p.LightForeground); ok {
-		base.LightFg = style.Hex(norm)
+	if col, ok := theme.ParseHex(p.LightForeground); ok {
+		base.LightFg = col
 	}
-	if norm, ok := form.CanonicalHex(p.DarkBackground); ok {
-		base.DarkBg = style.Hex(norm)
+	if col, ok := theme.ParseHex(p.DarkBackground); ok {
+		base.DarkBg = col
 	}
-	if norm, ok := form.CanonicalHex(p.DarkForeground); ok {
-		base.DarkFg = style.Hex(norm)
+	if col, ok := theme.ParseHex(p.DarkForeground); ok {
+		base.DarkFg = col
 	}
 	return base
 }

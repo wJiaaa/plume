@@ -287,10 +287,10 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 		t.Fatalf("审批退场接力恢复后的内联 Agent Plan 卡片按 #010-C 不应再渲染执行底栏文案，texts=%q", tt.Texts())
 	}
 	if !tt.HasText("计划") || !tt.HasText("0/10") {
-		t.Fatalf("审批退场接力恢复后应显示无折叠 Agent Plan 顶栏标题与 0/10 进度，texts=%q", tt.Texts())
+		t.Fatalf("审批退场接力恢复后应显示 Agent Plan 顶栏标题与 0/10 进度，texts=%q", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "计划 · 10 步 0/10"); ok {
-		t.Fatalf("按 #013 Q2 计划卡已移除顶栏折叠按钮，texts=%q", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RoleButton, "收起计划"); !ok {
+		t.Fatalf("恢复后的内联计划卡应提供一键收起按钮，texts=%q", tt.Texts())
 	}
 	_ = cardProbeRect
 	_ = maxComposerDiffFrame

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -319,25 +320,33 @@ func buildDateSlotBox(r ui.Reader[theme.Palette], s dateSlotSpec) {
 	)
 
 	box.Children(func() {
-		calBtn := ui.ButtonBase().Key(s.calKey).Style(
-			style.Width(20), style.Height(20),
-			style.Align(style.Center), style.Justify(style.Center),
-			style.Cursor(style.CursorPointer),
-			style.Background(style.Transparent),
-			theme.StyleOf(r, func(cur theme.Palette) style.Attr {
-				return style.Of(
-					style.Radius(cur.RXS), style.TextColor(cur.IconMuted),
-					style.Hover(style.Background(cur.CardHover), style.TextColor(cur.Icon)),
-					style.When(s.active,
-						style.Background(cur.AccentDim), style.TextColor(cur.Accent),
-						style.Hover(style.Background(cur.AccentDim), style.TextColor(cur.Accent)),
-					),
-					theme.HoverAttr(cur.Animating),
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:      s.calKey,
+			Label:    s.calLabel,
+			Tone:     primitive.ToneActiveAccent,
+			Radius:   primitive.RadiusXS,
+			Width:    20,
+			Height:   20,
+			Align:    style.Center,
+			Justify:  style.Center,
+			Active:   s.active,
+			Expanded: s.active,
+			OnClick:  s.onTrigger,
+			Children: func(st primitive.InteractiveState) {
+				ui.Icon(icons.Calendar).Style(
+					style.Width(12.5), style.Height(12.5),
+					style.TextColor(func() style.Color {
+						cur := st.Palette.Get()
+						if st.Active() {
+							return cur.Accent
+						}
+						if st.Hovered() {
+							return cur.Icon
+						}
+						return cur.IconMuted
+					}),
 				)
-			}),
-		).Label(s.calLabel).OnClick(s.onTrigger)
-		calBtn.Children(func() {
-			ui.Icon(icons.Calendar).Style(style.Width(12.5), style.Height(12.5))
+			},
 		})
 
 		ti := ui.TextInputBase(s.value).Placeholder("YYYY-MM-DD")

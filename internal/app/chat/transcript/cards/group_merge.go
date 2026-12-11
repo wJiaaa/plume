@@ -386,9 +386,30 @@ func CountIncompleteTodos(view *state.SessionView) (n int) {
 	return n
 }
 
+// HasRightDockedPlan 报告指定会话是否存在适合落位在宽屏右侧独立栏（环境卡片正下方）的执行/暂停态计划或待办。
+// 草案审核态（Draft/Reviewing）、用户显式选择会话末尾嵌入态及已全部完成的计划不进入右侧独立栏。
+func HasRightDockedPlan(a *state.App, view *state.SessionView, sid string) bool {
+	if a == nil || view == nil || ShouldEmbedPlanInTranscript(a, view, sid) {
+		return false
+	}
+	if HasActiveUnifiedPlan(a, view, sid) {
+		if plans := a.AgentRuntime.Workflow.Plans; plans != nil {
+			if isUnifiedPlanDone(plans.Get(planSessionKey(view, sid))) {
+				return false
+			}
+		}
+		return true
+	}
+	return workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
+}
+
 // HasDockedComposerPlan 报告是否应在底部输入框正上方专属停靠区挂载执行/暂停/收起态统一计划卡片（完成后自动隐藏）。
+// 当宽屏右侧独立栏已承接计划卡（RightPlanDocked）时自动让位，确保同屏严格仅展示 1 张计划卡。
 func HasDockedComposerPlan(a *state.App, view *state.SessionView, sid string) bool {
 	if a == nil || view == nil || !HasActiveUnifiedPlan(a, view, sid) || ShouldEmbedPlanInTranscript(a, view, sid) {
+		return false
+	}
+	if envState := a.EnvCardStateFor(a.Overlays.RenderPane); envState != nil && envState.RightPlanDocked {
 		return false
 	}
 	if plans := a.AgentRuntime.Workflow.Plans; plans != nil {

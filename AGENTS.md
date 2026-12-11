@@ -58,9 +58,10 @@
 
 ## 3. UI 四级原子体系、主题动效与 MyGo 约束（CI 强制）
 
-1. **四级原子设计铁律（详见 `internal/ui/README.md`）**
-   - 通用 UI 组件与纯视觉引擎必须按原子级别归入 `internal/ui/{tokens,atoms,molecules,engines}/` 对应子包，严禁在业务包内重复手搓通用控件或硬编码 `#hex` 色值；新增组件必须零 `*app`、零业务包依赖并附独立无头单测。
-   - 遵循 Satin 去 AI 味视觉原则：颜色只表达状态、卡片无浮层阴影且悬停不上浮、表格 0 竖线 + 1px 行横线、表单错误内联展示、字阶/间距/高度取自 `internal/ui/tokens/theme/tokens.go`。
+1. **四级原子设计铁律与组合优先原则（详见 `docs/features/ui-ux-design-system.md` 与 `internal/ui/README.md`）**
+   - 通用 UI 组件与纯视觉引擎必须按原子级别归入 `internal/ui/{tokens,atoms,molecules,engines}/` 对应子包，严禁在业务包内重复手搓通用控件或硬编码 `#hex` 色值；新增组件必须零 `*app`、零业务包依赖、零 Emoji 图标并附独立无头单测。
+   - **底层原语组合优先**：一切新增可点击块、按钮、菜单项、芯片与交互行必须优先组合 `atoms/primitive.ClickableBox`（13 `BoxTone` × 8 `RadiusToken`）+ `primitive.Text`（单行截断/安全扫光）+ `atoms/action.AnimatedIconGroup`，严禁在业务或新分子中重复手写 `ui.ButtonBase` 五态变色；容器表面优先用 `primitive.Surface` / `BackdropBlur`；锚定浮层/上下拉/右键/补全菜单一律复用 `molecules/overlay.Popover` 三层零 `ClipMask` 底座；表单校验走 `molecules/form.Field` 内联展示；滚动容器统一走 `atoms/layout.NativeScroll` 及对应物理辅助（对话流卡片内严禁嵌套独立滚动条）。
+   - 遵循 Satin 去 AI 味视觉原则：颜色只表达状态、卡片无浮层阴影且悬停不上浮（阴影仅用于 Popover 与 Dialog）、表格 0 竖线 + 1px 行横线 + `tnum`、字阶/间距/高度/圆角取自 `internal/ui/tokens/theme/tokens.go` 与 `Palette`，动效时长与缓动取自 `internal/ui/tokens/motion/` 并在稳态 `0fps` 停钟。
 2. **主题过渡、零重建绑定与离屏缓存四条红线（`scripts/ci/check-theme-transitions.sh` 自动检查）**
    所有 UI 生产代码（`internal/app/**` 与 `internal/ui/**`，除 `internal/ui/tokens/theme/` 外）必须遵守：
    - **零重建响应式主题**：主窗与独立副窗通过 `theme.Bind(palRes)` 绑定响应式色板（同步驱动 `c.SetThemes` 让 `s.Palette.*` 零重建插值），局部预览/单测作用域使用 `theme.With(p, ...)` / `theme.ThemedBox(p, ...)`；UI 构建函数严禁新增过渡期值参数 `p theme.Palette`，统一经 `theme.Reader()` / `theme.Peek()` + `theme.ColorOf` / `theme.StyleOf` / `s.Palette.*` 取色（仅纯值计算与 `Draw` 绘制辅助接收 `theme.Palette`）。

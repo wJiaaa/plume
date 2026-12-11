@@ -270,3 +270,70 @@ func TestLightboxViewClickImageClosesDoubleClickZoomsAndDragDoesNotClose(t *test
 		t.Fatalf("ReduceMotion=true 单击图片应单帧关闭并恢复源图可见：phase=%v hidden=%v closeCnt=%d", fc.Phase, thumbHiddenSig.Peek(), closeCompleteCount)
 	}
 }
+
+func TestLightboxTriggerToneBareHiddenZeroBgAndOriginCapture(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	hidden := ui.NewSignal(false)
+	var gotOrigin Origin
+	var trigEl ui.Element
+
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Align(s.Start), s.Background(p.Shell)).Children(func() {
+				trigEl = Trigger(TriggerSpec{
+					Key:    "lb-trig",
+					Label:  func() string { return "预览缩略图" },
+					Radius: 8,
+					Hidden: hidden.Get,
+					OnOpen: func(o Origin) { gotOrigin = o },
+					Children: func() {
+						ui.Box().Style(s.Width(80), s.Height(60), s.Radius(8), s.Background(s.Hex("#dc3c3c")))
+					},
+				})
+			})
+		})
+	}, 240, 180)
+	defer tt.Close()
+
+	tt.Frame()
+	if !trigEl.Valid() {
+		t.Fatal("Trigger 应返回有效元素")
+	}
+	b := trigEl.Bounds()
+	// 1. ToneBare 悬停态不得给透明热区叠画底色或描边（边缘采样与 Shell 保持一致，内容中心保持红色）。
+	tt.MoveTo(b.Center())
+	tt.Frame()
+	hoverCenter := tt.Image().RGBAAt(int(b.X+b.W/2), int(b.Y+b.H/2))
+	if hoverCenter.R < 200 || hoverCenter.G > 80 {
+		t.Fatalf("ToneBare 悬停态不应覆盖缩略图本色，got=%+v", hoverCenter)
+	}
+
+	// 2. 点击 Trigger 准确采集元素 Bounds 与圆角半径。
+	if err := tt.Click("预览缩略图"); err != nil {
+		t.Fatalf("点击 Lightbox Trigger 失败：%v", err)
+	}
+	tt.Frame()
+	if !gotOrigin.Valid() || gotOrigin.Radius != 8 || math.Abs(float64(gotOrigin.Rect.W-80)) > 1 {
+		t.Fatalf("Trigger 点击采集 Origin 异常：got=%+v", gotOrigin)
+	}
+
+	// 3. Hidden=true 时以 Opacity(0) 透明占位防双影且保留原布局几何。
+	hidden.Set(true)
+	tt.Frame()
+	hiddenCenter := tt.Image().RGBAAt(int(b.X+b.W/2), int(b.Y+b.H/2))
+	if hiddenCenter.R != p.Shell.R || hiddenCenter.G != p.Shell.G || hiddenCenter.B != p.Shell.B {
+		t.Fatalf("Hidden=true 时缩略图区域应完全透明露出底板 Shell(%+v)，got=%+v", p.Shell, hiddenCenter)
+	}
+	if trigEl.Bounds().W < 79 {
+		t.Fatalf("Hidden=true 应维持原占位宽度防布局抖动，got=%+v", trigEl.Bounds())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects: %v", se)
+	}
+}

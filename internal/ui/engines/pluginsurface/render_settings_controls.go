@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
@@ -63,29 +64,42 @@ func (st *State) renderSettingsToggleRow(key string, surf Surface, n uischema.No
 		rowAttrs = append(rowAttrs, s.Opacity(0.50))
 	}
 	ui.Row().Key(key + "-tgl-row-" + n.ID).Style(rowAttrs...).Children(func() {
-		lblAttrs := []s.Attr{s.Grow(1), s.MinWidth(0)}
-		if !disabled {
-			lblAttrs = append(lblAttrs, s.Cursor(s.CursorPointer))
+		var disFn func() bool
+		if disabled {
+			disFn = func() bool { return true }
 		}
-		lblBtn := ui.ButtonBase().Key(key + "-tgl-lbl-" + n.ID).Style(lblAttrs...).Label(n.Label).Disabled(disabled)
-		lblBtn.Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(n.Label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
-				if tip := strings.TrimSpace(n.Tooltip); tip != "" {
-					ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
-				}
-			})
-		})
 		var onChange func(bool)
+		var onLabelClick func()
 		if !disabled && draft != nil {
 			commitField := st.fieldChangeCommitter(surf, n, draft)
 			commit := func(on bool) {
 				valSig.Set(on)
 				commitField()
 			}
-			lblBtn.OnClick(func() { commit(!valSig.Peek()) })
+			onLabelClick = func() { commit(!valSig.Peek()) }
 			onChange = commit
 		}
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        key + "-tgl-lbl-" + n.ID,
+			Label:      func() string { return n.Label },
+			Tone:       primitive.ToneBare,
+			Radius:     primitive.RadiusSM,
+			Disabled:   disFn,
+			ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
+			OnClick:    onLabelClick,
+			Children: func(primitive.InteractiveState) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+					ui.Text(n.Label).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)),
+					)
+					if tip := strings.TrimSpace(n.Tooltip); tip != "" {
+						ui.Text(tip).Style(
+							s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+						)
+					}
+				})
+			},
+		})
 		sw := form.Switch(key+"-tgl-sw-"+n.ID, n.Label, valSig, onChange)
 		if disabled {
 			sw.Disabled(true).Style(s.Cursor(s.CursorDefault))

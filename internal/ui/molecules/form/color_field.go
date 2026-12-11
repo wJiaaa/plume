@@ -5,6 +5,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -82,11 +83,11 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		return ok
 	})
 	swatchColor := ui.NewMemo(func() s.Color {
-		if norm, ok := CanonicalHex(draft.Get()); ok {
-			return s.Hex(norm)
+		if col, ok := theme.ParseHex(draft.Get()); ok {
+			return col
 		}
-		if norm, ok := CanonicalHex(val.Get()); ok {
-			return s.Hex(norm)
+		if col, ok := theme.ParseHex(val.Get()); ok {
+			return col
 		}
 		return r.Get().CardHover
 	})
@@ -118,23 +119,34 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 
 	box = ui.Row().Key(spec.Key + "-box").Style(boxAttrs...)
 	box.Children(func() {
-		swatchAttrs := []s.Attr{
-			s.Width(18), s.Height(18),
-			s.Background(swatchColor),
-			s.BorderWidth(1), s.NoShrink(true),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Ink.Alpha(0.18)))
-			}),
-		}
 		canPick := !spec.ReadOnly && spec.OnPickClick != nil
-		if canPick {
-			swatchAttrs = append(swatchAttrs, s.Cursor(s.CursorPointer))
+		var disFn func() bool
+		if !canPick {
+			disFn = func() bool { return true }
 		}
-		trigger = ui.ButtonBase().Key(spec.Key + "-swatch").Style(swatchAttrs...).
-			Label(spec.Label + " color").Disabled(!canPick)
+		var onPick func()
 		if canPick {
-			trigger.OnClick(spec.OnPickClick)
+			onPick = spec.OnPickClick
 		}
+		swatchLabel := spec.Label + " color"
+		trigger = primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        spec.Key + "-swatch",
+			Label:      func() string { return swatchLabel },
+			Tone:       primitive.ToneBare,
+			Radius:     primitive.RadiusXS,
+			Width:      18,
+			Height:     18,
+			ShrinkZero: true,
+			Disabled:   disFn,
+			ExtraStyle: []s.Attr{
+				s.Background(swatchColor),
+				s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.BorderColor(cur.Ink.Alpha(0.18))
+				}),
+			},
+			OnClick: onPick,
+		})
 
 		ti := ui.TextInputBase(draft)
 		ti.OnChange(func() {

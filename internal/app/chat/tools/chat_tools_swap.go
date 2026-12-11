@@ -17,6 +17,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -117,7 +118,15 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 		}
 		ui.DynamicOn(func() bool { return same().glide }, func(isGlide bool) {
 			if isGlide {
-				anim.PlumeGlideText(func() string { return same().plain }, fontSize, palFaint(pal), palInk(pal), reduced)
+				primitive.Text(primitive.TextSpec{
+					Value:         func() string { return same().plain },
+					FontSize:      fontSize,
+					Color:         palFaint(pal),
+					GlideLitColor: palInk(pal),
+					TabularNums:   true,
+					SingleLine:    true,
+					Glide:         func() bool { return !reduced },
+				})
 				ui.Show(func() bool { return len(same().marks) > 0 }, func() {
 					ui.Spans(func() []ui.Span { return same().marks }).Style(s.NoWrap(true), s.NoShrink(true))
 				})

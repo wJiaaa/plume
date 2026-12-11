@@ -1,6 +1,6 @@
 # ADR-0005：全仓原子化分层架构与低耦合高内聚目录规范
 
-- 状态：已采纳（取代 [ADR-0004](0004-thin-root-and-layered-governance.md) 的存量主壳平铺策略，继承其薄根入口、`resources/` 资产净化与单文件 ≤ 400 行红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效）
+- 状态：已采纳（取代 [ADR-0004](0004-thin-root-and-layered-governance.md) 的存量主壳平铺策略，继承其薄根入口与 `resources/` 资产净化红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效；**2026-12 修订**：单文件上限由 400 行升级为 **≤ 650 行 + 零反压行 AST 门禁**，并增补 `check-ui-composition.sh` UI 组合规范门禁，见 `AGENTS.md §2–§3`）
 - 适用范围：Plume 双模块仓库（`module plume` 与 `module github.com/wJiaaa/plume/pkg`）
 
 ## 背景与痛点
@@ -17,7 +17,7 @@
 
 1. **目录树即架构图（扇出宽度 ≤ 7）**：任何非叶子代码目录（`internal/` 及其各中间域目录）的直接子目录数严格控制在 **≤ 7 个**，一眼看懂全局骨架。
 2. **叶子包原子化精炼（单包生产文件 ≤ 12）**：全仓**任意单个 Go 生产包**手写生产 `.go` 文件数硬上限为 **≤ 12 个**，每个包只承载一个高内聚原子职责，不再给桌面主壳留大泥球豁免。
-3. **单文件 ≤ 400 行（0 例外）**：继续保持全仓手写生产 `.go` 文件 100% ≤ 400 行（仅豁免 Go 标准自动生成文件 `// Code generated .* DO NOT EDIT.`）。
+3. **单文件 ≤ 400 行（初版）→ ≤ 650 行 + 零反压行门禁（2026-12 修订，0 例外）**：初版为防大泥球设定 400 行上限；为根治「为卡 400 行恶意压行/机械碎拆」反模式，经需求 `#009` 与 `AGENTS.md §2` 升级为 **单文件 ≤ 650 行**（仅豁免 Go 标准自动生成文件 `// Code generated .* DO NOT EDIT.`）并配套 `scripts/ci/check-code-readability.sh` 5 条 Go AST 反压行硬门禁（全仓 0 违规零豁免）。
 4. **自底向上原子组合与零循环依赖**：
    - `internal/` 下仅保留 **5 个顶层大域**：`infra/`（基础底座）、`core/`（业务领域）、`plugin/`（插件微内核）、`ui/`（四级原子 UI 体系）、`app/`（垂直原子业务应用）。
    - `internal/ui/` 严格按 **四级原子设计** 组织：`tokens/`（设计令牌）→ `atoms/`（基础原子控件）→ `molecules/`（组合分子控件）→ `engines/`（纯视觉渲染引擎），严格单向无环、零 `*app`、零业务依赖。
@@ -27,7 +27,7 @@
    - `resources/` 仅留安装包图标源 `icon.png`；运行期图片/SVG 一律归入 `internal/infra/assets/`；
    - `pkg/` 保持独立 `go.mod`、纯 Go 标准库、零第三方依赖、零 cgo。
 
-### 2. 实际落地原子分层全景（双模块共 89 个生产包：根 `main` + 85 个 `internal/` 原子包 + 3 个 `pkg/` 契约包）
+### 2. 初版定型原子分层快照（2026 初版双模块 89 包基线；现行演进至 223 包实时全景见 `ARCHITECTURE.md`）
 
 ```text
 plume/
@@ -69,4 +69,4 @@ plume/
 ### 3. 演进与验证要求
 
 - 本重构按 `infra` → `core & plugin` → `ui` → `app` 四个阶段逐层推进，每一阶段完结必须保证全量 `make check && make race` 全部绿灯，零行为回归、零测试删减。
-- 所有 4 阶段收官后，`scripts/ci/check-package-layout.sh` 全面锁定：**目录扇出 ≤ 7、全仓任意单包生产文件 ≤ 12、单文件 ≤ 400 行、根目录仅 2 个 Go 文件**。
+- 所有 4 阶段收官后，`scripts/ci/check-package-layout.sh`、`scripts/ci/check-file-size.sh`、`scripts/ci/check-code-readability.sh`、`scripts/ci/check-imports.sh` 与 `scripts/ci/check-ui-composition.sh` 协同锁定现行硬红线：**目录扇出 ≤ 7、全仓任意单包生产文件 ≤ 12、单文件 ≤ 650 行（零 AST 压行违规）、根目录仅 2 个 Go 文件、双模块 223 包三端并集零过期允许边、以及 L2 U1 与全仓 U2–U7 零豁免 UI 组合规范**。

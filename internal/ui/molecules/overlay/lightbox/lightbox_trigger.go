@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 )
 
@@ -103,30 +104,37 @@ type TriggerSpec struct {
 // Trigger 包装缩略图交互区：自动采集 Element.Bounds() 与 seenPart 可见裁切区，并支持灯箱飞行期同帧隐藏防双影。
 func Trigger(spec TriggerSpec) ui.Element {
 	var el ui.Element
-	attrs := []s.Attr{s.Cursor(s.CursorPointer)}
+	var extra []s.Attr
 	if spec.Hidden != nil {
-		attrs = append(attrs, s.Opacity(func() float32 {
+		extra = append(extra, s.Opacity(func() float32 {
 			if spec.Hidden() {
 				return 0
 			}
 			return 1
 		}))
 	}
-	btn := ui.ButtonBase().Key(spec.Key).Ref(&el).Style(attrs...)
-	if spec.Label != nil {
-		btn.Label(spec.Label)
-	}
+	var onClick func()
 	if spec.OnOpen != nil {
-		btn.OnClick(func() {
+		onClick = func() {
 			var clip ui.Rect
 			if spec.ClipViewport != nil {
 				clip = spec.ClipViewport()
 			}
 			spec.OnOpen(CaptureOrigin(el, clip, spec.Radius))
-		})
+		}
 	}
+	var children func(primitive.InteractiveState)
 	if spec.Children != nil {
-		btn.Children(spec.Children)
+		children = func(primitive.InteractiveState) { spec.Children() }
 	}
-	return btn
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          spec.Key,
+		Label:        spec.Label,
+		Tone:         primitive.ToneBare,
+		CustomRadius: spec.Radius,
+		ExtraStyle:   extra,
+		Ref:          &el,
+		OnClick:      onClick,
+		Children:     children,
+	})
 }

@@ -90,13 +90,19 @@ type Host struct {
 	OpenLightboxAnnotate         func(srcPath string, fromBubble bool, sessionID string)
 	OpenMemoryFilePreview        func(path, title string)
 	OpenPlanPanel                func(sessionID, reqID, title, filePath, md string)
+	OpenPluginMarket             func()
+	OpenRailPage                 func(pageID string)
 	OpenScriptEditor             func(projectID, scriptID string)
 	OpenScriptsSettings          func(projectID string)
 	OpenSession                  func(sessionID string)
+	OpenSideChatSession          func(parentID, sideID string)
 	OpenSkinStudio               func()
+	OpenSubagentTask             func(sessionID, taskID string)
 	OpenTasksPanel               func(locateJobID string)
 	OpenTracePanel               func(sessionID string)
 	OpenURL                      func(rawURL, sessionID string, forceExternal bool) error
+	CollectStartPanePlugins      func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
+	LaunchPanelKind              func(kind state.PanelTabKind)
 	PopulateEnvironmentGitHost   func(host *envview.Host, cwd string)
 	ProjectNameForSession        func(s session.Summary) string
 	RetryLastTurn                func()

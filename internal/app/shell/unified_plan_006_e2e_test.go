@@ -266,8 +266,16 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 		t.Fatalf("批准后计划应原地切入 PhaseRunning，got=%+v", st)
 	}
 	headRunning, ok := h.tester.Find("打通 Draft 编辑、AI Review、原地执行与完成报告")
-	if !ok || math.Abs(float64(headRunning.X-headDraft.X)) > 1.5 {
-		t.Fatalf("原地变形后计划卡片水平坐标应零瞬移：draft=%+v running=%+v", headDraft, headRunning)
+	if !ok {
+		t.Fatalf("进入 PhaseRunning 后应展示计划卡片，texts=%q", h.tester.Texts())
+	}
+	// 宽屏下（stageW >= 1000）执行态计划卡落位至右上角独立栏，窄屏则留在输入框正上方。
+	if h.app.Overlays.EnvCard.RightPlanDocked {
+		if headRunning.X <= headDraft.X+100 {
+			t.Fatalf("宽屏执行态计划卡应停靠在右上角独立栏：draft=%+v running=%+v", headDraft, headRunning)
+		}
+	} else if math.Abs(float64(headRunning.X-headDraft.X)) > 1.5 {
+		t.Fatalf("窄屏原地变形后计划卡片水平坐标应零瞬移：draft=%+v running=%+v", headDraft, headRunning)
 	}
 	if h.tester.HasText("批准执行") || h.tester.HasText("添加步骤") || h.tester.HasText("正在执行第") || h.tester.HasText("暂停") {
 		t.Fatalf("进入 PhaseRunning 后 Draft 操作栏与执行态底栏均不应存在，texts=%q", h.tester.Texts())
@@ -275,6 +283,7 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	if h.app.Panels.PanelOpen {
 		t.Fatal("批准进入 PhaseRunning 后绝不应自动弹出右侧计划侧边栏")
 	}
+	wideDockedBeforeDone := h.app.Overlays.EnvCard.RightPlanDocked
 	baseDockHBeforeDone := cp.EnsureComposerDockH().Peek()
 
 	// 4. 推进全部步骤完成进入 PhaseDone（即使携带 PlanReport）：计划卡片平滑退场消失、绝不渲染总报告/验证结论/查看完整报告，dockH 精准归回纯输入框高度！
@@ -314,8 +323,13 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	if h.app.Panels.PanelOpen {
 		t.Fatal("PhaseDone 后绝不应自动打开右侧计划面板")
 	}
-	if doneDockH := cp.EnsureComposerDockH().Peek(); baseDockHBeforeDone > 0 && doneDockH >= baseDockHBeforeDone-20 {
-		t.Fatalf("PhaseDone 退场后底部 dockH 应显著回落（移除停靠计划卡高度），before=%.1f after=%.1f", baseDockHBeforeDone, doneDockH)
+	if h.app.Overlays.EnvCard.RightPlanDocked {
+		t.Fatal("PhaseDone 退场后右侧独立栏 RightPlanDocked 应归为 false")
+	}
+	if !wideDockedBeforeDone {
+		if doneDockH := cp.EnsureComposerDockH().Peek(); baseDockHBeforeDone > 0 && doneDockH >= baseDockHBeforeDone-20 {
+			t.Fatalf("PhaseDone 退场后底部 dockH 应显著回落（移除停靠计划卡高度），before=%.1f after=%.1f", baseDockHBeforeDone, doneDockH)
+		}
 	}
 
 	// 5. #016 ItemAgentStatus 同屏共存验证：计划完成消失后子智能体状态胶囊仍正常清晰渲染。

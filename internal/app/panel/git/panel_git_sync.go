@@ -184,63 +184,60 @@ func formatGitRelativeTime(t, now time.Time, m locales.Messages) string {
 	}
 }
 
-// gitFileLookFor 按 Electron fileIcon.tsx 色表返回文件图标与按 p.DarkMix 平滑插值的语义色。
+// gitFileLookFor 按文件类型返回语义图标与基于 theme.Palette / DarkMix 连续插值的主题语义色。
 func gitFileLookFor(name string, isDir bool, p theme.Palette) (*ui.SVG, s.Color) {
-	mix := func(lightHex, darkHex string) s.Color {
-		return s.Hex(lightHex).MixOklab(s.Hex(darkHex), p.DarkMix)
-	}
 	if isDir {
-		return icons.Folder, mix("#6f8ab0", "#93aed6")
+		return icons.Folder, theme.FolderIconColor(p.DarkMix)
 	}
 	lower := strings.ToLower(strings.TrimSuffix(name, "/"))
 	switch lower {
 	case ".gitignore", ".gitattributes":
-		return icons.GitBranch, mix("#d1533a", "#e8836b")
+		return icons.GitBranch, p.Danger
 	case "makefile":
-		return icons.Terminal, mix("#7d6b3f", "#bda878")
+		return icons.Terminal, p.Warning.MixOklab(p.InkMuted, theme.Lerp(0.35, 0.25, p.DarkMix))
 	case "dockerfile":
-		return icons.FileCode, mix("#1d63ed", "#6f9bf0")
+		return icons.FileCode, p.Accent
 	case "package.json":
-		return icons.FileJson, mix("#8b5a2b", "#cb9a63")
+		return icons.FileJson, p.Warning
 	case "readme.md":
-		return icons.FileText, mix("#3d7cc9", "#7fb1e8")
+		return icons.FileText, p.Accent
 	case "tsconfig.json", "tsconfig.base.json":
-		return icons.Settings, mix("#2f74c0", "#63a6e8")
+		return icons.Settings, p.Accent
 	}
 	ext := strings.ToLower(filepath.Ext(lower))
 	switch ext {
 	case ".ts", ".tsx", ".mts", ".cts", ".cpp", ".hpp":
-		return icons.FileCode, mix("#2f74c0", "#63a6e8")
+		return icons.FileCode, theme.FileExtColor(".ts", p)
 	case ".js", ".jsx", ".mjs", ".cjs":
-		return icons.FileCode, mix("#b8951a", "#e6c85a")
+		return icons.FileCode, theme.FileExtColor(".js", p)
 	case ".go":
-		return icons.FileCode, mix("#1c7d8e", "#5ec4d6")
+		return icons.FileCode, theme.FileExtColor(".go", p)
 	case ".rs":
-		return icons.FileCode, mix("#a3562a", "#dd9160")
+		return icons.FileCode, theme.FileExtColor(".rs", p)
 	case ".py":
-		return icons.FileCode, mix("#2f6fa8", "#6fa8dc")
+		return icons.FileCode, theme.FileExtColor(".py", p)
 	case ".json", ".jsonc":
-		return icons.FileJson, mix("#b0761c", "#e2ab55")
+		return icons.FileJson, p.Warning
 	case ".yaml", ".yml", ".kt":
-		return icons.FileCode, mix("#7b52ab", "#b48ede")
+		return icons.FileCode, p.Violet
 	case ".toml":
-		return icons.FileCode, mix("#7d6b3f", "#bda878")
+		return icons.FileCode, p.Warning.MixOklab(p.InkMuted, theme.Lerp(0.35, 0.25, p.DarkMix))
 	case ".css":
-		return icons.Palette, mix("#2f74c0", "#63a6e8")
+		return icons.Palette, theme.FileExtColor(".ts", p)
 	case ".scss", ".sass":
-		return icons.Palette, mix("#c04277", "#ec84b0")
+		return icons.Palette, p.Chart5
 	case ".html", ".htm", ".svelte", ".swift":
-		return icons.FileCode, mix("#c1502a", "#ec8a63")
+		return icons.FileCode, theme.FileExtColor(".html", p)
 	case ".sh", ".bash", ".zsh":
-		return icons.Terminal, mix("#4a7d4a", "#8cc48c")
+		return icons.Terminal, p.Ok
 	case ".md", ".mdx":
-		return icons.FileText, mix("#3d7cc9", "#7fb1e8")
+		return icons.FileText, p.Accent
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico":
-		return icons.Image, mix("#2f9268", "#6fce9f")
+		return icons.Image, p.Chart2
 	case ".svg":
-		return icons.Image, mix("#b0761c", "#e2ab55")
+		return icons.Image, p.Chart3
 	default:
-		return icons.FileText, mix("#8a8d90", "#7e8184")
+		return icons.FileText, p.InkMuted
 	}
 }
 

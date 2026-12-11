@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -195,8 +195,17 @@ func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 			}
 			if spec.summary != "" {
 				if spec.running {
+					summary := spec.summary
 					ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-						anim.PlumeGlideText(spec.summary, 13, theme.ColorOf(r, faintFn), theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }), spec.appReduced)
+						primitive.Text(primitive.TextSpec{
+							Value:         func() string { return summary },
+							FontSize:      13,
+							Color:         theme.ColorOf(r, faintFn),
+							GlideLitColor: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }),
+							TabularNums:   true,
+							SingleLine:    true,
+							Glide:         func() bool { return !spec.appReduced },
+						})
 					})
 				} else {
 					ui.Text(spec.summary).Style(

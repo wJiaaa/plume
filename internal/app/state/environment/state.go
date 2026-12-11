@@ -113,6 +113,7 @@ type ReferenceFile struct {
 // ReferenceImage 表示从会话消息中去重提取的图片缩略图引用项。
 type ReferenceImage struct {
 	Key    string
+	Name   string
 	Bitmap *ui.Bitmap
 }
 
@@ -155,6 +156,7 @@ type State struct {
 	LastCardHeight      float32
 	OverlayOpen         bool
 	DockedActive        bool
+	RightPlanDocked     bool // 宽屏右侧独立栏当前是否承接执行态 Task Plan 卡片（与 DockedActive 正交）
 	OverlayVisible      bool
 	TogglePressedInside bool
 	LastStageWidth      float32
@@ -352,6 +354,7 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		s.closeMenusQuiet()
 		s.OverlayOpen = false
 		s.DockedActive = false
+		s.RightPlanDocked = false
 		s.OverlayVisible = false
 		s.AllReferences = false
 		s.LastCardHeight = 0

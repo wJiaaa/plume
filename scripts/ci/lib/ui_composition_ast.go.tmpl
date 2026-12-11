@@ -1,0 +1,1077 @@
+// ui_composition_ast.go.tmpl 是 Plume 全仓基于 Go AST 的 UI/UX 组合规范门禁工具源码。
+// 由 scripts/ci/check-ui-composition.sh 在用户私有 0700 缓存目录或 mktemp -d 进程私有目录编译执行。
+//
+// 7 条精确规则（仅扫描 internal/** 手写生产 .go 文件，自动跳过 *_test.go、testdata/、vendor/、.git/、build/ 与标准生成文件）：
+//
+//	U1 禁止裸 ui.ButtonBase(：范围 internal/{ui,app}/**；白名单 internal/ui/atoms/primitive/clickable_box.go、internal/ui/engines/markdown/image.go（独立 markdown.Theme 零 tokens/theme 耦合）；
+//	U2 禁止裸调 style.Hex(...)：范围 internal/{ui,app}/**；白名单 tokens/{theme,codetheme,icons}/**、atoms/mascot/**、engines/markdown/syntax/theme.go（独立离线语法色板）；
+//	U3 禁止裸 ui.Scroll(：范围 internal/{ui,app}/**；唯一白名单 internal/ui/atoms/layout/**；
+//	U4 禁止 .Mask( / ClipPath(：范围 internal/{ui,app}/**；无白名单（零 ClipMask 铁律）；
+//	U5 禁止对 ui.Element 链调用 .Selected(1-arg)：范围 internal/{ui,app}/**；排除 0 参回调（spec.Selected()）与非元素 getter；
+//	U6 禁止 internal/ui/** 字符串字面量含 Emoji（U+1F300..U+1FAFF、U+2600..U+27BF，自动排除注释）；白名单 markdown/syntax/**、markdown/diagram/math_symbols.go；
+//	U7 禁止裸 ui.Dynamic(：范围 internal/**；唯一白名单 internal/app/state/kit/overlay.go（允许 ui.DynamicOn / s.Dynamic / ui.Show）。
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+const (
+	ruleU1 = "U1"
+	ruleU2 = "U2"
+	ruleU3 = "U3"
+	ruleU4 = "U4"
+	ruleU5 = "U5"
+	ruleU6 = "U6"
+	ruleU7 = "U7"
+
+	mygoUIImportPath = "github.com/egoist/mygo/ui"
+)
+
+var allRules = []string{ruleU1, ruleU2, ruleU3, ruleU4, ruleU5, ruleU6, ruleU7}
+
+var validRules = map[string]bool{
+	ruleU1: true,
+	ruleU2: true,
+	ruleU3: true,
+	ruleU4: true,
+	ruleU5: true,
+	ruleU6: true,
+	ruleU7: true,
+}
+
+var mygoStyleImportPaths = map[string]bool{
+	"github.com/egoist/mygo/style":    true,
+	"github.com/egoist/mygo/ui/style": true,
+}
+
+var skipDirs = map[string]bool{
+	".git":         true,
+	".mygo":        true,
+	"build":        true,
+	"node_modules": true,
+	"vendor":       true,
+	".agents":      true,
+	"testdata":     true,
+}
+
+var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+
+// uiElementMethods 是 MyGo ui.Element 常见的链式/操作方法，用于辅助 U5 精准识别元素调用链。
+var uiElementMethods = map[string]bool{
+	"AccessSelected": true,
+	"Active":         true,
+	"Attrs":          true,
+	"Checked":        true,
+	"Children":       true,
+	"Cursor":         true,
+	"Disabled":       true,
+	"Draw":           true,
+	"DrawOver":       true,
+	"Effect":         true,
+	"Focus":          true,
+	"Hover":          true,
+	"ID":             true,
+	"Key":            true,
+	"Label":          true,
+	"OnClick":        true,
+	"OnHover":        true,
+	"OnKey":          true,
+	"OnPress":        true,
+	"Ref":            true,
+	"Role":           true,
+	"Style":          true,
+	"TabIndex":       true,
+	"Tooltip":        true,
+}
+
+// uiElementConstructors 是常见直接返回 ui.Element 的跨包组件构造器，用于 U5 识别未直接引用 ui 包的元素链。
+var uiElementConstructors = map[string]bool{
+	"Button":          true,
+	"ButtonBase":      true,
+	"ClickableBox":    true,
+	"IconButton":      true,
+	"MenuItemShell":   true,
+	"NativeScroll":    true,
+	"SegmentedButton": true,
+}
+
+// nonElementReceiverNames 是业务层常见纯数据/配置/状态接收者名称；除非在当前作用域明确绑定为 ui.Element，否则不按元素误判。
+var nonElementReceiverNames = map[string]bool{
+	"cache":    true,
+	"cfg":      true,
+	"config":   true,
+	"ctx":      true,
+	"data":     true,
+	"doc":      true,
+	"draft":    true,
+	"m":        true,
+	"model":    true,
+	"options":  true,
+	"opts":     true,
+	"p":        true,
+	"prefs":    true,
+	"props":    true,
+	"r":        true,
+	"s":        true,
+	"settings": true,
+	"spec":     true,
+	"state":    true,
+	"store":    true,
+	"vm":       true,
+}
+
+type violation struct {
+	file    string
+	line    int
+	rule    string
+	message string
+	snippet string
+}
+
+type ruleFileKey struct {
+	rule string
+	file string
+}
+
+type fileImports struct {
+	uiAliases    map[string]bool
+	styleAliases map[string]bool
+	dotUI        bool
+	dotStyle     bool
+}
+
+func (fi fileImports) hasUI() bool {
+	return fi.dotUI || len(fi.uiAliases) > 0
+}
+
+func (fi fileImports) isUICall(call *ast.CallExpr, name string) bool {
+	switch fn := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		if fn.Sel.Name != name {
+			return false
+		}
+		if id, ok := fn.X.(*ast.Ident); ok && fi.uiAliases[id.Name] {
+			return true
+		}
+	case *ast.Ident:
+		if fi.dotUI && fn.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (fi fileImports) isStyleCall(call *ast.CallExpr, name string) bool {
+	switch fn := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		if fn.Sel.Name != name {
+			return false
+		}
+		if id, ok := fn.X.(*ast.Ident); ok && fi.styleAliases[id.Name] {
+			return true
+		}
+	case *ast.Ident:
+		if fi.dotStyle && fn.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func parseImports(af *ast.File) fileImports {
+	fi := fileImports{
+		uiAliases:    make(map[string]bool),
+		styleAliases: make(map[string]bool),
+	}
+	for _, imp := range af.Imports {
+		pathVal, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		var alias string
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		}
+		if alias == "_" {
+			continue
+		}
+		if pathVal == mygoUIImportPath {
+			if alias == "." {
+				fi.dotUI = true
+			} else if alias != "" {
+				fi.uiAliases[alias] = true
+			} else {
+				fi.uiAliases["ui"] = true
+			}
+			continue
+		}
+		if mygoStyleImportPaths[pathVal] {
+			if alias == "." {
+				fi.dotStyle = true
+			} else if alias != "" {
+				fi.styleAliases[alias] = true
+			} else {
+				fi.styleAliases["style"] = true
+			}
+		}
+	}
+	return fi
+}
+
+func isGeneratedGo(src []byte) bool {
+	for _, line := range bytes.Split(src, []byte("\n")) {
+		trimmed := bytes.TrimRight(line, "\r")
+		if reGenerated.Match(trimmed) {
+			return true
+		}
+		if bytes.HasPrefix(trimmed, []byte("package ")) {
+			return false
+		}
+	}
+	return false
+}
+
+func isU1Whitelisted(rel string) bool {
+	// clickable_box.go 是全仓 ClickableBox 原语底座；
+	// engines/markdown/image.go 因 engines/markdown 采用独立 markdown.Theme、零 tokens/theme 耦合，包内已收口为单处无主题辅助函数。
+	return rel == "internal/ui/atoms/primitive/clickable_box.go" ||
+		rel == "internal/ui/engines/markdown/image.go"
+}
+
+func isU2Whitelisted(rel string) bool {
+	// tokens/{theme,codetheme,icons}/** 与 atoms/mascot/** 为全站色板事实源；
+	// engines/markdown/syntax/theme.go 因 engines/markdown/syntax 零本仓依赖，为独立离线 Markdown 语法默认色板，按 #015 E1 放行。
+	return strings.HasPrefix(rel, "internal/ui/tokens/theme/") ||
+		strings.HasPrefix(rel, "internal/ui/tokens/codetheme/") ||
+		strings.HasPrefix(rel, "internal/ui/tokens/icons/") ||
+		strings.HasPrefix(rel, "internal/ui/atoms/mascot/") ||
+		rel == "internal/ui/engines/markdown/syntax/theme.go"
+}
+
+func isU3Whitelisted(rel string) bool {
+	return strings.HasPrefix(rel, "internal/ui/atoms/layout/")
+}
+
+func isU6Whitelisted(rel string) bool {
+	return strings.HasPrefix(rel, "internal/ui/engines/markdown/syntax/") ||
+		rel == "internal/ui/engines/markdown/diagram/math_symbols.go"
+}
+
+func isU7Whitelisted(rel string) bool {
+	return rel == "internal/app/state/kit/overlay.go"
+}
+
+func isEmojiRune(r rune) bool {
+	return (r >= 0x1F300 && r <= 0x1FAFF) || (r >= 0x2600 && r <= 0x27BF)
+}
+
+func isUIElementType(expr ast.Expr, fi fileImports) bool {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		return isUIElementType(t.X, fi)
+	case *ast.SelectorExpr:
+		if t.Sel.Name != "Element" {
+			return false
+		}
+		id, ok := t.X.(*ast.Ident)
+		return ok && fi.uiAliases[id.Name]
+	case *ast.Ident:
+		return fi.dotUI && t.Name == "Element"
+	default:
+		return false
+	}
+}
+
+func cloneScope(src map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func addFuncParamsToScope(ft *ast.FuncType, fi fileImports, scope map[string]bool) {
+	if ft == nil || ft.Params == nil {
+		return
+	}
+	for _, field := range ft.Params.List {
+		isElem := isUIElementType(field.Type, fi)
+		for _, name := range field.Names {
+			if name.Name == "_" {
+				continue
+			}
+			if isElem {
+				scope[name.Name] = true
+			} else {
+				delete(scope, name.Name)
+			}
+		}
+	}
+}
+
+// isElementExpr 依据表达式链与当前作用域的 ui.Element 变量绑定，判断接收者是否明确为 ui.Element。
+func isElementExpr(expr ast.Expr, fi fileImports, elemVars map[string]bool) bool {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return isElementExpr(e.X, fi, elemVars)
+	case *ast.Ident:
+		return elemVars[e.Name]
+	case *ast.CallExpr:
+		switch fn := e.Fun.(type) {
+		case *ast.SelectorExpr:
+			if id, ok := fn.X.(*ast.Ident); ok && fi.uiAliases[id.Name] {
+				// 排除非元素返回工具（例如 ui.NewSignal / ui.NewMemo / ui.Show / ui.Watch / ui.DynamicOn）。
+				switch fn.Sel.Name {
+				case "NewSignal", "NewMemo", "NewMemoFunc", "Watch", "Effect", "OnFrame", "Show", "Dynamic", "DynamicOn", "Shortcut":
+					return false
+				default:
+					return true
+				}
+			}
+			if uiElementConstructors[fn.Sel.Name] {
+				return true
+			}
+			if uiElementMethods[fn.Sel.Name] {
+				return true
+			}
+			return isElementExpr(fn.X, fi, elemVars)
+		case *ast.Ident:
+			return uiElementConstructors[fn.Name]
+		}
+	}
+	return false
+}
+
+func isBooleanContext(call *ast.CallExpr, stack []ast.Node) bool {
+	if len(stack) < 2 {
+		return false
+	}
+	parent := stack[len(stack)-2]
+	switch p := parent.(type) {
+	case *ast.IfStmt:
+		return p.Cond == call
+	case *ast.UnaryExpr:
+		return p.Op == token.NOT && p.X == call
+	case *ast.BinaryExpr:
+		return (p.Op == token.LAND || p.Op == token.LOR) && (p.X == call || p.Y == call)
+	}
+	return false
+}
+
+func isChainedElementCallParent(call *ast.CallExpr, stack []ast.Node) bool {
+	if len(stack) < 2 {
+		return false
+	}
+	if sel, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && sel.X == call {
+		return uiElementMethods[sel.Sel.Name]
+	}
+	return false
+}
+
+func receiverBaseName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return receiverBaseName(e.X)
+	case *ast.Ident:
+		return e.Name
+	case *ast.SelectorExpr:
+		return e.Sel.Name
+	default:
+		return ""
+	}
+}
+
+func isElementSelectedCall(call *ast.CallExpr, fi fileImports, elemVars map[string]bool, stack []ast.Node) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Selected" {
+		return false
+	}
+	// ui.Element.Selected(any) 固定为 1 参 setter；spec.Selected() 等 0 参回调天然排除。
+	if len(call.Args) != 1 {
+		return false
+	}
+	// 强证据 1：接收者明确是 ui.Element 链或作用域内已知 ui.Element 变量。
+	if isElementExpr(sel.X, fi, elemVars) {
+		return true
+	}
+	// 强证据 2：外层继续链式调用 ui.Element 方法（如 item.Selected(v).OnClick(...)）。
+	if isChainedElementCallParent(call, stack) {
+		return true
+	}
+	// 排除返回 bool 的纯查询语境（ui.Element.Selected 返回 ui.Element 而非 bool）。
+	if isBooleanContext(call, stack) {
+		return false
+	}
+	// 排除未声明为 ui.Element 的纯数据/配置接收者（如 spec/opts/model/state/store）。
+	if base := receiverBaseName(sel.X); base != "" && nonElementReceiverNames[base] {
+		return false
+	}
+	// 仅在导入了 mygo/ui 且位于独立语句或赋值右侧（而非纯数据 getter）时兜底拦截。
+	if !fi.hasUI() {
+		return false
+	}
+	if len(stack) >= 2 {
+		switch stack[len(stack)-2].(type) {
+		case *ast.ExprStmt, *ast.AssignStmt, *ast.ValueSpec:
+			return true
+		}
+	}
+	return false
+}
+
+func truncateSnippet(s string, maxRunes int) string {
+	t := strings.TrimSpace(s)
+	if utf8.RuneCountInString(t) <= maxRunes {
+		return t
+	}
+	r := []rune(t)
+	return string(r[:maxRunes]) + "..."
+}
+
+func lineTextAt(rawLines []string, line int) string {
+	if line < 1 || line > len(rawLines) {
+		return ""
+	}
+	return strings.TrimRight(rawLines[line-1], "\r")
+}
+
+func scanFile(root, fullPath string) (rel string, skippedGen bool, violations []violation, parseErr error) {
+	src, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", false, nil, err
+	}
+	r, err := filepath.Rel(root, fullPath)
+	if err != nil {
+		return "", false, nil, err
+	}
+	rel = filepath.ToSlash(r)
+	if isGeneratedGo(src) {
+		return rel, true, nil, nil
+	}
+
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, rel, src, 0)
+	if err != nil {
+		return rel, false, nil, fmt.Errorf("解析 Go 源码失败 %s: %w", rel, err)
+	}
+
+	fi := parseImports(af)
+	rawLines := strings.Split(string(src), "\n")
+
+	inUI := strings.HasPrefix(rel, "internal/ui/")
+	inApp := strings.HasPrefix(rel, "internal/app/")
+	inUIOrApp := inUI || inApp
+	inInternal := strings.HasPrefix(rel, "internal/")
+
+	checkU1 := inUIOrApp && !isU1Whitelisted(rel)
+	checkU2 := inUIOrApp && !isU2Whitelisted(rel)
+	checkU3 := inUIOrApp && !isU3Whitelisted(rel)
+	checkU4 := inUIOrApp
+	checkU5 := inUIOrApp
+	checkU6 := inUI && !isU6Whitelisted(rel)
+	checkU7 := inInternal && !isU7Whitelisted(rel)
+
+	addViolation := func(pos token.Pos, rule, msg string) {
+		ln := fset.Position(pos).Line
+		violations = append(violations, violation{
+			file:    rel,
+			line:    ln,
+			rule:    rule,
+			message: msg,
+			snippet: truncateSnippet(lineTextAt(rawLines, ln), 120),
+		})
+	}
+
+	// 维护 AST 父节点栈与嵌套函数作用域内的 ui.Element 变量集合。
+	var stack []ast.Node
+	scopes := []map[string]bool{make(map[string]bool)}
+	var scopeDepths []int
+
+	curScope := func() map[string]bool {
+		return scopes[len(scopes)-1]
+	}
+
+	ast.Inspect(af, func(n ast.Node) bool {
+		if n == nil {
+			if len(scopeDepths) > 0 && scopeDepths[len(scopeDepths)-1] == len(stack) {
+				scopes = scopes[:len(scopes)-1]
+				scopeDepths = scopeDepths[:len(scopeDepths)-1]
+			}
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			return false
+		}
+		stack = append(stack, n)
+
+		switch x := n.(type) {
+		case *ast.FuncDecl:
+			next := cloneScope(curScope())
+			if x.Recv != nil {
+				for _, field := range x.Recv.List {
+					isElem := isUIElementType(field.Type, fi)
+					for _, name := range field.Names {
+						if isElem {
+							next[name.Name] = true
+						} else {
+							delete(next, name.Name)
+						}
+					}
+				}
+			}
+			addFuncParamsToScope(x.Type, fi, next)
+			scopes = append(scopes, next)
+			scopeDepths = append(scopeDepths, len(stack))
+
+		case *ast.FuncLit:
+			next := cloneScope(curScope())
+			addFuncParamsToScope(x.Type, fi, next)
+			scopes = append(scopes, next)
+			scopeDepths = append(scopeDepths, len(stack))
+
+		case *ast.BlockStmt:
+			scopes = append(scopes, cloneScope(curScope()))
+			scopeDepths = append(scopeDepths, len(stack))
+
+		case *ast.ValueSpec:
+			sc := curScope()
+			explicitElem := x.Type != nil && isUIElementType(x.Type, fi)
+			for i, name := range x.Names {
+				if name.Name == "_" {
+					continue
+				}
+				if explicitElem {
+					sc[name.Name] = true
+				} else if i < len(x.Values) && isElementExpr(x.Values[i], fi, sc) {
+					sc[name.Name] = true
+				} else if x.Type != nil || i < len(x.Values) {
+					delete(sc, name.Name)
+				}
+			}
+
+		case *ast.AssignStmt:
+			if x.Tok == token.DEFINE || x.Tok == token.ASSIGN {
+				sc := curScope()
+				for i, lhs := range x.Lhs {
+					id, ok := lhs.(*ast.Ident)
+					if !ok || id.Name == "_" {
+						continue
+					}
+					if i < len(x.Rhs) && isElementExpr(x.Rhs[i], fi, sc) {
+						sc[id.Name] = true
+					} else if x.Tok == token.DEFINE {
+						delete(sc, id.Name)
+					}
+				}
+			}
+
+		case *ast.CallExpr:
+			if checkU1 && fi.isUICall(x, "ButtonBase") {
+				addViolation(x.Pos(), ruleU1, "禁止新增裸 ui.ButtonBase( 调用，请优先组合 primitive.ClickableBox 或 action.Button")
+			}
+			if checkU2 && fi.isStyleCall(x, "Hex") {
+				addViolation(x.Pos(), ruleU2, "禁止直接调用 style.Hex(...)，静态色值请收归 internal/ui/tokens/theme 色板令牌，动态解析请用 theme.ParseHex / ParseHexOr")
+			}
+			if checkU3 && fi.isUICall(x, "Scroll") {
+				addViolation(x.Pos(), ruleU3, "禁止裸调 ui.Scroll(，请统一使用 internal/ui/atoms/layout.NativeScroll")
+			}
+			if checkU4 {
+				switch fn := x.Fun.(type) {
+				case *ast.SelectorExpr:
+					if fn.Sel.Name == "Mask" || fn.Sel.Name == "ClipPath" {
+						addViolation(x.Pos(), ruleU4, fmt.Sprintf("禁止使用 CPU 蒙版 .%s(（零 ClipMask 铁律），请改用圆角裁切或纯矢量绘制", fn.Sel.Name))
+					}
+				case *ast.Ident:
+					if fn.Name == "ClipPath" {
+						addViolation(x.Pos(), ruleU4, "禁止使用 CPU 蒙版 ClipPath(（零 ClipMask 铁律），请改用圆角裁切或纯矢量绘制")
+					}
+				}
+			}
+			if checkU5 && isElementSelectedCall(x, fi, curScope(), stack) {
+				addViolation(x.Pos(), ruleU5, "禁止对 ui.Element 链调用 .Selected(，请改用 .Checked( 或 ClickableBox.Selected 语义防覆盖灰阶")
+			}
+			if checkU7 && fi.isUICall(x, "Dynamic") {
+				addViolation(x.Pos(), ruleU7, "禁止新增裸 ui.Dynamic( 调用，请改用 ui.DynamicOn / ui.Show / s.Dynamic")
+			}
+
+		case *ast.BasicLit:
+			if checkU6 && x.Kind == token.STRING {
+				// 跳过 import 路径字符串
+				if len(stack) >= 2 {
+					if _, isImp := stack[len(stack)-2].(*ast.ImportSpec); isImp {
+						return true
+					}
+				}
+				decoded, err := strconv.Unquote(x.Value)
+				if err != nil {
+					return true
+				}
+				for _, ch := range decoded {
+					if isEmojiRune(ch) {
+						addViolation(x.Pos(), ruleU6, fmt.Sprintf("禁止在 internal/ui 生产代码字符串字面量中嵌入 Emoji（发现 U+%04X），请改用 tokens/icons 矢量图标", ch))
+						break
+					}
+				}
+			}
+		}
+		return true
+	})
+
+	sort.SliceStable(violations, func(i, j int) bool {
+		if violations[i].line != violations[j].line {
+			return violations[i].line < violations[j].line
+		}
+		return violations[i].rule < violations[j].rule
+	})
+
+	return rel, false, violations, nil
+}
+
+func loadBaseline(path string) (map[ruleFileKey]int, error) {
+	entries := make(map[ruleFileKey]int)
+	if path == "" {
+		return entries, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return entries, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("基线文件格式错误 %s:%d: %q（期望：<规则> <相对路径> <允许最大次数>）", path, lineNo, line)
+		}
+		rule := fields[0]
+		if !validRules[rule] {
+			return nil, fmt.Errorf("基线文件未知规则 %s:%d: %q", path, lineNo, rule)
+		}
+		rel := filepath.ToSlash(fields[1])
+		cnt, err := strconv.Atoi(fields[2])
+		if err != nil || cnt <= 0 {
+			return nil, fmt.Errorf("基线文件计数无效 %s:%d: %q", path, lineNo, line)
+		}
+		key := ruleFileKey{rule: rule, file: rel}
+		if _, dup := entries[key]; dup {
+			return nil, fmt.Errorf("基线文件存在重复条目 %s:%d: %s %s", path, lineNo, rule, rel)
+		}
+		entries[key] = cnt
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func sortedKeys(m map[ruleFileKey]int) []ruleFileKey {
+	keys := make([]ruleFileKey, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].rule != keys[j].rule {
+			return keys[i].rule < keys[j].rule
+		}
+		return keys[i].file < keys[j].file
+	})
+	return keys
+}
+
+func writeBaseline(path string, counts map[ruleFileKey]int) error {
+	keys := sortedKeys(counts)
+	var buf bytes.Buffer
+	buf.WriteString("# Plume UI/UX 组合规范 CI 门禁双向棘轮基线（由 scripts/ci/check-ui-composition.sh --update-baseline 自动生成）\n")
+	buf.WriteString("# 规则：U1=裸 ui.ButtonBase(  U2=裸调 style.Hex(...)  U3=裸 ui.Scroll(  U4=.Mask(/ClipPath(  U5=元素链 .Selected(  U6=UI字面量Emoji  U7=裸 ui.Dynamic(\n")
+	buf.WriteString("# 约束：双向棘轮只降不升——实际 > 基线或新文件违规 FAIL；实际 < 基线（含清零/文件删除）同样 FAIL，须同步下调或移除条目。\n")
+	buf.WriteString("# 格式：<规则> <相对路径> <允许最大次数>（按字典序排列）\n")
+	for _, k := range keys {
+		if counts[k] <= 0 {
+			continue
+		}
+		fmt.Fprintf(&buf, "%s %s %d\n", k.rule, k.file, counts[k])
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+func domainOf(rel string) string {
+	parts := strings.Split(rel, "/")
+	if len(parts) < 2 || parts[0] != "internal" {
+		return parts[0]
+	}
+	switch parts[1] {
+	case "app", "ui", "plugin":
+		if len(parts) >= 3 {
+			return "internal/" + parts[1] + "/" + parts[2]
+		}
+		return "internal/" + parts[1]
+	default:
+		return "internal/" + parts[1]
+	}
+}
+
+func printSummaryReport(out *os.File, scanned, genSkipped int, allViolations []violation, counts map[ruleFileKey]int, topN int) {
+	type ruleStat struct {
+		files   int
+		calls   int
+		uiFiles int
+		uiCalls int
+		appFile int
+		appCall int
+	}
+	byRule := make(map[string]*ruleStat, len(allRules))
+	for _, r := range allRules {
+		byRule[r] = &ruleStat{}
+	}
+
+	uniqueFiles := make(map[string]int)
+	byDomain := make(map[string]map[string]int)
+	domFiles := make(map[string]map[string]bool)
+
+	for k, n := range counts {
+		rs := byRule[k.rule]
+		rs.files++
+		rs.calls += n
+		if strings.HasPrefix(k.file, "internal/ui/") {
+			rs.uiFiles++
+			rs.uiCalls += n
+		} else if strings.HasPrefix(k.file, "internal/app/") {
+			rs.appFile++
+			rs.appCall += n
+		}
+		uniqueFiles[k.file] += n
+		d := domainOf(k.file)
+		if byDomain[d] == nil {
+			byDomain[d] = make(map[string]int)
+			domFiles[d] = make(map[string]bool)
+		}
+		byDomain[d][k.rule] += n
+		domFiles[d][k.file] = true
+	}
+
+	fmt.Fprintf(out, "\n=== UI/UX 组合规范全仓扫描汇总（internal/ 生产文件 %d，跳过生成文件 %d）===\n", scanned, genSkipped)
+	fmt.Fprintf(out, "违规去重文件: %d | 基线条目: %d | 违规总计: %d\n\n", len(uniqueFiles), len(counts), len(allViolations))
+
+	fmt.Fprintf(out, "%-6s %8s %8s %14s %14s\n", "规则", "文件数", "命中数", "L2 internal/ui", "L3 internal/app")
+	fmt.Fprintf(out, "%s\n", strings.Repeat("-", 56))
+	for _, r := range allRules {
+		rs := byRule[r]
+		fmt.Fprintf(out, "%-6s %8d %8d %7d/%-6d %7d/%-6d\n",
+			r, rs.files, rs.calls, rs.uiFiles, rs.uiCalls, rs.appFile, rs.appCall)
+	}
+
+	type domItem struct {
+		name  string
+		files int
+		total int
+		byR   map[string]int
+	}
+	doms := make([]domItem, 0, len(byDomain))
+	for d, byR := range byDomain {
+		tot := 0
+		for _, v := range byR {
+			tot += v
+		}
+		doms = append(doms, domItem{name: d, files: len(domFiles[d]), total: tot, byR: byR})
+	}
+	sort.Slice(doms, func(i, j int) bool {
+		if doms[i].total != doms[j].total {
+			return doms[i].total > doms[j].total
+		}
+		return doms[i].name < doms[j].name
+	})
+
+	if len(doms) > 0 {
+		fmt.Fprintf(out, "\n%-26s %5s %6s %4s %4s %4s %4s %4s %4s %4s\n", "垂直域", "文件", "总计", "U1", "U2", "U3", "U4", "U5", "U6", "U7")
+		fmt.Fprintf(out, "%s\n", strings.Repeat("-", 76))
+		for _, ds := range doms {
+			fmt.Fprintf(out, "%-26s %5d %6d %4d %4d %4d %4d %4d %4d %4d\n",
+				ds.name, ds.files, ds.total,
+				ds.byR[ruleU1], ds.byR[ruleU2], ds.byR[ruleU3], ds.byR[ruleU4],
+				ds.byR[ruleU5], ds.byR[ruleU6], ds.byR[ruleU7])
+		}
+	}
+
+	if topN > 0 && len(uniqueFiles) > 0 {
+		type fItem struct {
+			file  string
+			total int
+		}
+		items := make([]fItem, 0, len(uniqueFiles))
+		for f, tot := range uniqueFiles {
+			items = append(items, fItem{file: f, total: tot})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].total != items[j].total {
+				return items[i].total > items[j].total
+			}
+			return items[i].file < items[j].file
+		})
+		limit := min(topN, len(items))
+		fmt.Fprintf(out, "\n=== Top %d 重灾文件 ===\n", limit)
+		for i := 0; i < limit; i++ {
+			fmt.Fprintf(out, "%2d. %-64s %3d\n", i+1, items[i].file, items[i].total)
+		}
+	}
+}
+
+func main() {
+	rootFlag := flag.String("root", ".", "待检查仓库根目录")
+	baselineFlag := flag.String("baseline", "", "双向棘轮基线文件路径")
+	noBaselineFlag := flag.Bool("no-baseline", false, "忽略基线，全量报红所有违规")
+	reportFlag := flag.Bool("report", false, "忽略基线，输出全仓违规明细与汇总统计（退出码 0）")
+	summaryOnlyFlag := flag.Bool("summary-only", false, "配合 --report 仅输出汇总统计与 Top 文件")
+	updateBaselineFlag := flag.Bool("update-baseline", false, "按当前扫描结果重写双向棘轮基线文件")
+	flag.Parse()
+
+	root, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 解析检查根目录失败: %v\n", err)
+		os.Exit(2)
+	}
+
+	internalRoot := filepath.Join(root, "internal")
+	var goFiles []string
+	if st, statErr := os.Stat(internalRoot); statErr == nil && st.IsDir() {
+		err = filepath.WalkDir(internalRoot, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if p != internalRoot && skipDirs[d.Name()] {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			goFiles = append(goFiles, p)
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: 遍历目录失败: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	sort.Strings(goFiles)
+
+	type fileScanRes struct {
+		rel        string
+		skippedGen bool
+		violations []violation
+		err        error
+	}
+
+	results := make([]fileScanRes, len(goFiles))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 2 {
+		workers = 2
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if len(goFiles) < workers {
+		workers = max(1, len(goFiles))
+	}
+
+	jobs := make(chan int, len(goFiles))
+	for i := range goFiles {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				rel, skippedGen, vs, scanErr := scanFile(root, goFiles[idx])
+				results[idx] = fileScanRes{
+					rel:        rel,
+					skippedGen: skippedGen,
+					violations: vs,
+					err:        scanErr,
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	scannedFiles := make(map[string]bool, len(results))
+	keyViolations := make(map[ruleFileKey][]violation)
+	counts := make(map[ruleFileKey]int)
+	var allViolations []violation
+	genSkipped := 0
+
+	for _, res := range results {
+		if res.err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: %v\n", res.err)
+			os.Exit(1)
+		}
+		if res.skippedGen {
+			genSkipped++
+			continue
+		}
+		scannedFiles[res.rel] = true
+		for _, v := range res.violations {
+			key := ruleFileKey{rule: v.rule, file: v.file}
+			counts[key]++
+			keyViolations[key] = append(keyViolations[key], v)
+			allViolations = append(allViolations, v)
+		}
+	}
+
+	// 空扫描防误绿守卫
+	if len(scannedFiles) == 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: 未在 %s/internal 下发现任何手写生产 Go 文件（拒绝空扫描误绿）\n", root)
+		os.Exit(1)
+	}
+
+	if *updateBaselineFlag {
+		if *baselineFlag == "" {
+			fmt.Fprintf(os.Stderr, "FAIL: --update-baseline 需要提供 -baseline 路径\n")
+			os.Exit(2)
+		}
+		if err := writeBaseline(*baselineFlag, counts); err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: 写入基线失败: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("OK  check-ui-composition: 已更新基线 %s（扫描 %d 个 internal/ 生产文件，跳过 %d 个生成文件；基线收录 %d 条目、共 %d 处违规）。\n",
+			*baselineFlag, len(scannedFiles), genSkipped, len(counts), len(allViolations))
+		return
+	}
+
+	if *reportFlag {
+		if !*summaryOnlyFlag {
+			for _, v := range allViolations {
+				fmt.Printf("%s:%d [%s] %s | %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+			}
+		}
+		printSummaryReport(os.Stdout, len(scannedFiles), genSkipped, allViolations, counts, 25)
+		return
+	}
+
+	if *noBaselineFlag {
+		for _, v := range allViolations {
+			fmt.Fprintf(os.Stderr, "FAIL: %s:%d [%s] %s\n      %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+		}
+		if len(allViolations) > 0 {
+			printSummaryReport(os.Stderr, len(scannedFiles), genSkipped, allViolations, counts, 20)
+			fmt.Fprintf(os.Stderr, "\ncheck-ui-composition (--no-baseline): 共发现 %d 条目、%d 处 UI/UX 组合规范违规。\n",
+				len(counts), len(allViolations))
+			os.Exit(1)
+		}
+		fmt.Printf("OK  check-ui-composition (--no-baseline): 已检查 %d 个 internal/ 手写生产 Go 文件（跳过 %d 个生成文件），全部 0 违规。\n",
+			len(scannedFiles), genSkipped)
+		return
+	}
+
+	// 默认模式：严格双向棘轮校验
+	baseline, err := loadBaseline(*baselineFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 读取基线失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	newOrGrown := 0
+	staleOrLower := 0
+
+	for _, k := range sortedKeys(counts) {
+		actual := counts[k]
+		baseCap, inBase := baseline[k]
+		if !inBase {
+			newOrGrown++
+			fmt.Fprintf(os.Stderr, "FAIL: [%s] %s 新增 %d 处未入基线违规（请改用设计系统原语，严禁新增违规）：\n",
+				k.rule, k.file, actual)
+			for _, v := range keyViolations[k] {
+				fmt.Fprintf(os.Stderr, "  - %s:%d [%s] %s\n    %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+			}
+			continue
+		}
+		if actual > baseCap {
+			newOrGrown++
+			fmt.Fprintf(os.Stderr, "FAIL: [%s] %s 违反 UI 组合棘轮基线（实际 %d > 基线 %d，严禁膨胀）：\n",
+				k.rule, k.file, actual, baseCap)
+			for _, v := range keyViolations[k] {
+				fmt.Fprintf(os.Stderr, "  - %s:%d [%s] %s\n    %s\n", v.file, v.line, v.rule, v.message, v.snippet)
+			}
+		}
+	}
+
+	for _, k := range sortedKeys(baseline) {
+		baseCap := baseline[k]
+		actual := counts[k]
+		if actual == 0 {
+			staleOrLower++
+			if !scannedFiles[k.file] {
+				fmt.Fprintf(os.Stderr, "FAIL: [%s] %s 已不存在或非手写生产文件（原基线 %d），请从基线删除该条目或运行 --update-baseline\n",
+					k.rule, k.file, baseCap)
+			} else {
+				fmt.Fprintf(os.Stderr, "FAIL: [%s] %s 违规已清零（实际 0 < 基线 %d），双向棘轮要求立即从基线删除该条目或运行 --update-baseline\n",
+					k.rule, k.file, baseCap)
+			}
+			continue
+		}
+		if actual < baseCap {
+			staleOrLower++
+			fmt.Fprintf(os.Stderr, "FAIL: [%s] %s 违规已下降（实际 %d < 基线 %d），双向棘轮要求立即下调基线计数或运行 --update-baseline\n",
+				k.rule, k.file, actual, baseCap)
+		}
+	}
+
+	if newOrGrown > 0 || staleOrLower > 0 {
+		fmt.Fprintf(os.Stderr, "check-ui-composition: 未通过（新增/超限条目 %d 条，已下降/已清零/过期基线条目 %d 条；请修复违规或运行 bash scripts/ci/check-ui-composition.sh --update-baseline 收紧棘轮）。\n",
+			newOrGrown, staleOrLower)
+		os.Exit(1)
+	}
+
+	ruleSummary := make([]string, 0, len(allRules))
+	for _, r := range allRules {
+		rCalls := 0
+		for k, n := range counts {
+			if k.rule == r {
+				rCalls += n
+			}
+		}
+		ruleSummary = append(ruleSummary, fmt.Sprintf("%s=%d", r, rCalls))
+	}
+	genNote := ""
+	if genSkipped > 0 {
+		genNote = fmt.Sprintf("，跳过 %d 个标准生成文件", genSkipped)
+	}
+	fmt.Printf("OK  check-ui-composition: 已检查 %d 个 internal/ 手写生产 Go 文件%s（U1–U7 双向棘轮精确匹配：基线 %d 条目 / %d 处，%s）。\n",
+		len(scannedFiles), genNote, len(counts), len(allViolations), strings.Join(ruleSummary, " "))
+}

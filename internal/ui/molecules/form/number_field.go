@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -178,24 +179,27 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 			})
 
 			if !spec.HideSteppers && !spec.Disabled && !spec.Empty {
+				stepIconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+				renderStepBtn := func(suffix, sign string, ic *ui.SVG, delta float64) {
+					lbl := spec.Label + sign
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:          spec.Key + suffix,
+						Label:        func() string { return lbl },
+						Tone:         primitive.ToneGhost,
+						CustomRadius: 3,
+						Width:        16,
+						Height:       11,
+						Align:        s.Center,
+						Justify:      s.Center,
+						OnClick:      func() { applyStep(delta) },
+						Children: func(primitive.InteractiveState) {
+							ui.Icon(ic).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
+						},
+					})
+				}
 				ui.Column().Style(s.NoShrink(true), s.Justify(s.Center), s.Gap(1)).Children(func() {
-					stepAttrs := s.Of(
-						s.Width(16), s.Height(11),
-						s.Radius(3), s.Align(s.Center), s.Justify(s.Center),
-						s.Cursor(s.CursorPointer),
-						s.Background(s.Transparent),
-						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
-						}),
-					)
-					stepIconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-					ui.ButtonBase().Key(spec.Key + "-inc").Style(stepAttrs).Label(spec.Label + " +").Children(func() {
-						ui.Icon(icons.ChevronUp).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
-					}).OnClick(func() { applyStep(step) })
-
-					ui.ButtonBase().Key(spec.Key + "-dec").Style(stepAttrs).Label(spec.Label + " -").Children(func() {
-						ui.Icon(icons.ChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
-					}).OnClick(func() { applyStep(-step) })
+					renderStepBtn("-inc", " +", icons.ChevronUp, step)
+					renderStepBtn("-dec", " -", icons.ChevronDown, -step)
 				})
 			}
 		})

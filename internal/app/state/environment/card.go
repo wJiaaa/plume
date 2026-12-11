@@ -235,9 +235,24 @@ func BuildCard(m locales.Messages, st *State, host Host, stageWidth float32, sec
 				footSections := VisibleSectionsByPlace(prefs, sections, PlaceFoot)
 				hasAny := HasAnyVisibleContent(prefs, sections)
 
+				buildCardTopHeader(r, st, host)
+
+				var quickHead, toolHead []SectionSnapshot
+				for _, sec := range headSections {
+					if sec.Order < 0 {
+						quickHead = append(quickHead, sec)
+					} else {
+						toolHead = append(toolHead, sec)
+					}
+				}
+
 				hasBefore := false
-				if len(headSections) > 0 {
-					buildCardBand(r, "env-card-head", headSections, false)
+				if len(quickHead) > 0 {
+					buildCardBand(r, "env-card-quick", quickHead, false)
+					hasBefore = true
+				}
+				if len(toolHead) > 0 {
+					buildCardBand(r, "env-card-head", toolHead, hasBefore)
 					hasBefore = true
 				}
 				if len(vcsSections) > 0 {
@@ -276,8 +291,73 @@ func BuildCard(m locales.Messages, st *State, host Host, stageWidth float32, sec
 	})
 }
 
+func buildCardTopHeader(r ui.Reader[theme.Palette], st *State, host Host) {
+	c := ui.Current()
+	titleFn := func() string {
+		loc := strings.TrimSpace(strings.ToLower(c.Locale()))
+		if loc == "" || strings.HasPrefix(loc, "zh") {
+			return "概览"
+		}
+		return "Overview"
+	}
+	moreLabelFn := func() string {
+		if loc := c.Locale(); loc != "" {
+			return locales.In(loc).EnvSectionsTitle()
+		}
+		return "显示哪些内容"
+	}
+	menuOpenFn := func() bool {
+		_ = st.Version()
+		return st.SectionsMenu && !st.UsePointAnchor
+	}
+	ui.Row().Key("env-card-topbar").Style(
+		s.Width(s.Fill), s.NoShrink(true), s.Height(28),
+		s.Padding(theme.Space6, theme.Space12, theme.Space2, theme.Space16),
+		s.Align(s.Center), s.Gap(theme.Space6),
+	).Children(func() {
+		ui.Text(titleFn).Key("env-card-title").Style(
+			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		)
+		// 顶部 ⋮ 显隐管理锚点按钮：严禁挂载 PressScale，避免弹出菜单微幅右抖。
+		moreBtn := ui.ButtonBase().Key("env-card-more-btn").Style(
+			s.Width(22), s.Height(22), s.NoShrink(true),
+			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				bg, fg := s.Transparent, cur.InkFaint
+				if menuOpenFn() {
+					bg, fg = cur.Elevated, cur.Ink
+				}
+				return s.Of(
+					s.Radius(cur.RSM), s.Background(bg), s.TextColor(fg),
+					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
+		).Label(moreLabelFn).Expanded(menuOpenFn).Ref(&st.SectionsAnchor)
+		theme.AttachTooltip(moreBtn, moreLabelFn, theme.TooltipLeft)
+		moreBtn.OnClick(func() {
+			wasOpen := st.SectionsMenu && !st.UsePointAnchor
+			st.CloseMenus()
+			if host.OnCloseSubMenus != nil {
+				host.OnCloseSubMenus()
+			}
+			if !wasOpen {
+				st.SectionsMenu = true
+				st.UsePointAnchor = false
+				st.Touch()
+			}
+		})
+		moreBtn.Children(func() {
+			ui.Icon(icons.MoreVertical).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+		})
+	})
+}
+
 func buildCardBand(r ui.Reader[theme.Palette], key string, sections []SectionSnapshot, withTopBorder bool) {
-	attrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space6)}
+	attrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space4, theme.Space6)}
 	if withTopBorder {
 		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
@@ -299,16 +379,39 @@ func buildCardBody(r ui.Reader[theme.Palette], st *State, host Host, sections []
 	if withTopBorder {
 		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
+	bodyScroll := st.EnsureBodyScroll()
 	ui.Column().Key("env-card-body-wrap").Style(attrs...).Children(func() {
-		layout.NativeScroll("env-card-body", st.EnsureBodyScroll(), layout.NativeScrollOptions{
+		layout.NativeScroll("env-card-body", bodyScroll, layout.NativeScrollOptions{
 			FitContent:  true,
 			GuardNested: true,
-			TopInset:    4,
-			BottomInset: 4,
+			TopInset:    2,
+			BottomInset: 6,
 		}, func() {
-			ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill)).Children(func() {
+			ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space8, 0)).Children(func() {
 				for i, sec := range sections {
 					buildGroup(r, host, sec, i > 0, readReduced)
+				}
+			})
+		})
+		// 当下方仍有未滚到底的内容时，叠加纯 GPU 20px 底缘渐隐雾，彻底杜绝文字被底边框一刀切平。
+		showFade := ui.NewMemo(func() bool {
+			return bodyScroll.MaxY()-bodyScroll.Y() > 0.5
+		})
+		ui.Show(showFade, func() {
+			fadeBox := ui.Box().Key("env-card-body-fade").Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(20), s.ZIndex(4),
+			).IgnoreInput(true)
+			theme.RepaintOn(fadeBox, r)
+			fadeBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
+				if rect.W <= 0 || rect.H <= 0 {
+					return
+				}
+				surf := CardSurfaceColor(r.Peek())
+				const bands = 6
+				bh := rect.H / bands
+				for i := 0; i < bands; i++ {
+					t := float32(i+1) / bands
+					painter.Fill(ui.Rect{X: rect.X, Y: rect.Y + float32(i)*bh, W: rect.W, H: bh + 0.5}, surf.Alpha(t*t*0.95), 0)
 				}
 			})
 		})
@@ -322,16 +425,16 @@ func buildGroup(r ui.Reader[theme.Palette], host Host, sec SectionSnapshot, with
 	})
 	isOpen := func() bool { return !isCollapsed.Get() }
 
-	groupAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space6)}
+	groupAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6)}
 	if withTopBorder {
 		groupAttrs = append(groupAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
 
 	ui.Column().Key("env-group-" + string(secID)).Style(groupAttrs...).Children(func() {
-		ui.Box().Key("env-group-head-"+string(secID)).Style(s.Width(s.Fill), s.Padding(0, theme.Space4)).Children(func() {
+		ui.Box().Key("env-group-head-" + string(secID)).Style(s.Width(s.Fill)).Children(func() {
 			hoveredSig := ui.NewSignal(false)
 			btn := ui.ButtonBase().Key("env-group-toggle-"+string(secID)).Group().Style(
-				s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6),
+				s.Width(s.Fill), s.Padding(theme.Space4, theme.Space10),
 				s.Radius(func() float32 { return r.Get().RSM }), s.Cursor(s.CursorPointer),
 			).Label(sec.Label).Expanded(isOpen)
 			btn.OnHover(func(in bool) { hoveredSig.Set(in) })
@@ -365,14 +468,26 @@ func buildGroup(r ui.Reader[theme.Palette], host Host, sec SectionSnapshot, with
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 					ui.Text(sec.Label).Style(textAttr)
 					ui.Show(func() bool { return (sec.ShowCount || isCollapsed.Get()) && sec.ItemCount > 0 }, func() {
-						ui.Text(strconv.Itoa(sec.ItemCount)).Style(textAttr, s.FontFeatures("tnum"))
+						ui.Box().Key("env-group-count-"+string(secID)).Style(
+							s.Padding(1, 6), s.Radius(999), s.NoShrink(true),
+							s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Elevated })),
+						).Children(func() {
+							ui.Text(strconv.Itoa(sec.ItemCount)).Style(
+								s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.FontWeight(theme.WeightMedium),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+									return cur.Ink.Alpha(theme.Lerp(0.60, 0.78, cur.DarkMix))
+								})),
+								s.SingleLine(true),
+							)
+						})
 					})
-					ui.Show(func() bool { return isCollapsed.Get() && sec.Running }, func() {
+					ui.Show(func() bool { return sec.Running }, func() {
 						ui.Box().Key("env-group-running-"+string(secID)).Style(
 							s.Width(groupRunningDotSize), s.Height(groupRunningDotSize),
 							s.Radius(groupRunningDotSize/2), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })), s.NoShrink(true),
 						).IgnoreInput(true)
 					})
+					ui.Spacer()
 					ui.Icon(icons.Chevron).Key("env-group-caret-"+string(secID)).Style(
 						s.Width(groupCaretSize), s.Height(groupCaretSize), s.NoShrink(true),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {

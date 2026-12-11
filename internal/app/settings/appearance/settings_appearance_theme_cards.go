@@ -2,6 +2,8 @@
 package appearance
 
 import (
+	"math"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -117,6 +119,9 @@ func (a *view) buildThemeSourceCards(m locales.Messages) {
 }
 
 func drawThemePreviewMini(painter *ui.Painter, rect ui.Rect, source mygo.ThemeSource, lightPal, darkPal, scopedPal theme.Palette, accent s.Color) {
+	if rect.W <= 0 || rect.H <= 0 {
+		return
+	}
 	type miniScheme struct {
 		shell, card, bar, line s.Color
 	}
@@ -126,33 +131,124 @@ func drawThemePreviewMini(painter *ui.Painter, rect ui.Rect, source mygo.ThemeSo
 	light := schemeOf(lightPal)
 	dark := schemeOf(darkPal)
 
-	drawHalf := func(sc miniScheme) {
+	drawHalf := func(sc miniScheme, fillBox func(box ui.Rect, col s.Color, rad float32)) {
 		w, h := rect.W, rect.H
-		painter.Fill(rect, sc.shell, 0)
-		painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w * 0.33, H: h}, sc.bar, 0)
-		painter.Fill(ui.Rect{X: rect.X + w*0.38, Y: rect.Y + h*0.13, W: w * 0.54, H: h * 0.06}, sc.line, 2)
-		painter.Fill(ui.Rect{X: rect.X + w*0.38, Y: rect.Y + h*0.28, W: w * 0.54, H: h * 0.60}, sc.card, 4)
+		fillBox(rect, sc.shell, 0)
+		fillBox(ui.Rect{X: rect.X, Y: rect.Y, W: w * 0.33, H: h}, sc.bar, 0)
+		fillBox(ui.Rect{X: rect.X + w*0.38, Y: rect.Y + h*0.13, W: w * 0.54, H: h * 0.06}, sc.line, 2)
+		fillBox(ui.Rect{X: rect.X + w*0.38, Y: rect.Y + h*0.28, W: w * 0.54, H: h * 0.60}, sc.card, 4)
 		for _, bar := range [3]struct {
 			y, bw float32
 			c     s.Color
 		}{{0.38, 0.28, sc.line}, {0.50, 0.38, sc.line}, {0.63, 0.24, accent.Alpha(0.88)}} {
-			painter.Fill(ui.Rect{X: rect.X + w*0.43, Y: rect.Y + h*bar.y, W: w * bar.bw, H: h * 0.05}, bar.c, 2)
+			fillBox(ui.Rect{X: rect.X + w*0.43, Y: rect.Y + h*bar.y, W: w * bar.bw, H: h * 0.05}, bar.c, 2)
 		}
 	}
 
 	switch source {
 	case mygo.ThemeLight, mygo.ThemeDark:
-		drawHalf(schemeOf(scopedPal))
+		drawHalf(schemeOf(scopedPal), painter.Fill)
 	default:
-		drawHalf(dark)
-		var diag ui.Path
-		diag.MoveTo(rect.X, rect.Y)
-		diag.LineTo(rect.X+rect.W, rect.Y)
-		diag.LineTo(rect.X, rect.Y+rect.H)
-		diag.Close()
-		painter.ClipPath(&diag, func() {
-			drawHalf(light)
+		// 纯矢量几何对角半平面裁剪绘制左上浅色半区，零 CPU ClipPath/Mask 蒙版光栅化。
+		drawHalf(dark, painter.Fill)
+		drawHalf(light, func(box ui.Rect, col s.Color, rad float32) {
+			fillRectClippedTopLeft(painter, rect, box, col, rad)
 		})
 		painter.Line(rect.X+rect.W, rect.Y, rect.X, rect.Y+rect.H, 0.75, light.line.Alpha(0.55))
 	}
+}
+
+// fillRectClippedTopLeft 将圆角矩形 box 与 bounds 主对角线（右上→左下）的左上浅色半平面求精确矢量交集并填充。
+func fillRectClippedTopLeft(painter *ui.Painter, bounds, box ui.Rect, col s.Color, rad float32) {
+	if box.W <= 0 || box.H <= 0 {
+		return
+	}
+	eval := func(pt ui.Point) float32 {
+		return (pt.X-bounds.X)*bounds.H + (pt.Y-bounds.Y)*bounds.W - bounds.W*bounds.H
+	}
+	if eval(ui.Point{X: box.X, Y: box.Y}) >= 0 {
+		return
+	}
+	if eval(ui.Point{X: box.X + box.W, Y: box.Y + box.H}) <= 0 {
+		painter.Fill(box, col, rad)
+		return
+	}
+	clipped := clipPolyHalfPlane(roundedRectPoly(box, rad), eval)
+	if len(clipped) < 3 {
+		return
+	}
+	var path ui.Path
+	path.MoveTo(clipped[0].X, clipped[0].Y)
+	for _, pt := range clipped[1:] {
+		path.LineTo(pt.X, pt.Y)
+	}
+	path.Close()
+	painter.FillPath(&path, col)
+}
+
+func roundedRectPoly(box ui.Rect, rad float32) []ui.Point {
+	x0, y0 := box.X, box.Y
+	x1, y1 := box.X+box.W, box.Y+box.H
+	r := min(rad, min(box.W*0.5, box.H*0.5))
+	if r <= 0.1 {
+		return []ui.Point{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
+	}
+	const segs = 5
+	corners := [4]struct {
+		cx, cy, startAng float64
+	}{
+		{float64(x0 + r), float64(y0 + r), math.Pi},
+		{float64(x1 - r), float64(y0 + r), 1.5 * math.Pi},
+		{float64(x1 - r), float64(y1 - r), 0},
+		{float64(x0 + r), float64(y1 - r), 0.5 * math.Pi},
+	}
+	pts := make([]ui.Point, 0, 4*(segs+1))
+	rf := float64(r)
+	for _, c := range corners {
+		for i := 0; i <= segs; i++ {
+			ang := c.startAng + (0.5*math.Pi)*float64(i)/float64(segs)
+			pts = append(pts, ui.Point{
+				X: float32(c.cx + rf*math.Cos(ang)),
+				Y: float32(c.cy + rf*math.Sin(ang)),
+			})
+		}
+	}
+	return pts
+}
+
+func clipPolyHalfPlane(poly []ui.Point, eval func(ui.Point) float32) []ui.Point {
+	n := len(poly)
+	if n < 3 {
+		return nil
+	}
+	out := make([]ui.Point, 0, n+2)
+	appendUnique := func(pt ui.Point) {
+		if len(out) == 0 || out[len(out)-1] != pt {
+			out = append(out, pt)
+		}
+	}
+	prev := poly[n-1]
+	prevVal := eval(prev)
+	prevIn := prevVal <= 0
+	for _, cur := range poly {
+		curVal := eval(cur)
+		curIn := curVal <= 0
+		if curIn != prevIn {
+			if denom := curVal - prevVal; denom != 0 {
+				t := -prevVal / denom
+				appendUnique(ui.Point{
+					X: prev.X + (cur.X-prev.X)*t,
+					Y: prev.Y + (cur.Y-prev.Y)*t,
+				})
+			}
+		}
+		if curIn {
+			appendUnique(cur)
+		}
+		prev, prevVal, prevIn = cur, curVal, curIn
+	}
+	if len(out) > 1 && out[0] == out[len(out)-1] {
+		out = out[:len(out)-1]
+	}
+	return out
 }

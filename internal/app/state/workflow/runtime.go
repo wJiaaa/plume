@@ -22,6 +22,7 @@ type TodoSubstepMeta struct {
 	ID          string           // 稳定标识（工具调用 ID 或位置键），供 UI 零重建更新与平滑滑入
 	Kind        string           // "read" | "create" | "edit" | "search" | "run" | "test" | "agent" | "web" | "other"
 	Target      string           // 工具操作目标（文件名、搜索词、命令摘要或 @agent · desc），配合 Kind 动态本地化
+	FilePath    string           // 可选原始文件路径（供右侧计划详情点击直接预览文件）
 	Literal     string           // 显式文本（非空时原样展示）
 	State       TodoSubstepState // running / done / failed
 	DurationSec int              // 可选耗时（秒）
@@ -33,6 +34,8 @@ type TodoStepMeta struct {
 	AddedByAgent bool
 	Note         string
 	Error        string
+	Summary      string   // 从该步骤执行区间提取的 AI 交付摘要
+	Files        []string // 从该步骤执行区间提取的新建/修改文件去重路径
 	Substeps     []TodoSubstepMeta
 }
 
@@ -42,6 +45,7 @@ type TodoTimelineSnap struct {
 	Items        []workflow.TodoItem
 	StepMeta     map[string]TodoStepMeta
 	PlanTitle    string
+	FullGoal     string // 未截断的完整计划总目标（供右侧详情面板完整展示）
 	ModelID      string
 	ModelName    string
 	TotalDoneSec int

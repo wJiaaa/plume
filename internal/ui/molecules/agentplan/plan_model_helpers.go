@@ -103,6 +103,15 @@ func (l Labels) withDraftDefaults() Labels {
 	if l.OpenDetail == "" {
 		l.OpenDetail = "Details"
 	}
+	if l.ToggleLabel == nil {
+		l.ToggleLabel = func(sn Snapshot, open bool) string {
+			m := computeMetrics(sn)
+			if isDraftSnapshot(sn, false) {
+				return fmt.Sprintf("%s · %s", l.PlanTitle, l.StepCount(m.total))
+			}
+			return fmt.Sprintf("%s · %s %s", l.PlanTitle, l.StepCount(m.total), l.ProgressCount(m.done, m.total))
+		}
+	}
 	return l
 }
 
@@ -140,6 +149,8 @@ type planMetrics struct {
 	pending       int
 	totalDoneSec  int
 	hasValidSteps bool
+	activeTitle   string
+	failedTitle   string
 }
 
 func computeMetrics(sn Snapshot) planMetrics {
@@ -150,6 +161,14 @@ func computeMetrics(sn Snapshot) planMetrics {
 			m.hasValidSteps = true
 		}
 		switch st.State {
+		case StepActive, StepPaused:
+			if m.activeTitle == "" {
+				if t := strings.TrimSpace(st.ActiveTitle); t != "" && st.State == StepActive {
+					m.activeTitle = t
+				} else {
+					m.activeTitle = strings.TrimSpace(st.Title)
+				}
+			}
 		case StepDone:
 			m.done++
 			m.settled++
@@ -161,6 +180,9 @@ func computeMetrics(sn Snapshot) planMetrics {
 			m.settled++
 		case StepFailed:
 			m.failed++
+			if m.failedTitle == "" {
+				m.failedTitle = strings.TrimSpace(st.Title)
+			}
 		case StepPending:
 			m.pending++
 		}

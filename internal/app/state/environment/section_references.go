@@ -59,7 +59,7 @@ func DedupeReferences(files []ReferenceFile, images []ReferenceImage) ([]Referen
 				continue
 			}
 			seenImages[key] = struct{}{}
-			outImages = append(outImages, ReferenceImage{Key: key, Bitmap: img.Bitmap})
+			outImages = append(outImages, ReferenceImage{Key: key, Name: strings.TrimSpace(img.Name), Bitmap: img.Bitmap})
 		}
 	}
 	return outFiles, outImages
@@ -107,8 +107,8 @@ func BuildReferencesSection(m locales.Messages, st *State, host Host) SectionSna
 
 			ui.Column().Key("env-refs-body").Style(
 				s.Width(s.Fill), s.Align(s.Start),
-				s.Padding(theme.Space4, theme.Space10, theme.Space2, theme.Space10),
-				s.Gap(theme.Space6),
+				s.Padding(theme.Space2, 0),
+				s.Gap(theme.Space4),
 			).Children(func() {
 				if len(visibleFiles) > 0 {
 					renderReferenceFilesRow(visibleFiles, host.OnOpenFile)
@@ -127,7 +127,56 @@ func BuildReferencesSection(m locales.Messages, st *State, host Host) SectionSna
 
 func renderReferenceFilesRow(files []ReferenceFile, onOpenFile func(string)) {
 	r := theme.Reader()
-	ui.Row().Key("env-refs-files").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
+	// 文件数量较少时以利落单行文件项呈现（对标参考图），较多时采用紧凑流式标签避免撑爆浮卡视口。
+	if len(files) <= 4 {
+		ui.Column().Key("env-refs-files").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			for i, file := range files {
+				f := file
+				look := icons.FileLookFor(f.Name, false, false)
+				ic := look.Icon
+				if ic == nil {
+					ic = icons.File
+				}
+				row := ui.ButtonBase().Key("env-ref-file-"+strconv.Itoa(i)).Group().Style(
+					s.Width(s.Fill), s.Height(26), s.MinWidth(0),
+					s.Padding(0, theme.Space10),
+					s.Align(s.Center), s.Justify(s.Start), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RSM),
+							s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
+				).Label(f.Name)
+				theme.AttachTooltip(row, f.Name, theme.TooltipLeft)
+				row.OnClick(func() {
+					if onOpenFile != nil {
+						onOpenFile(f.Path)
+					}
+				})
+				row.Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.MinWidth(0)).Children(func() {
+						ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Icon(ic).Style(
+								s.Width(14), s.Height(14),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+							)
+						})
+						ui.Text(f.Name).Style(
+							s.FontSize(theme.FontCaption),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.TextColor(cur.Ink.Alpha(0.86)), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+							}),
+							s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+						)
+					})
+				})
+			}
+		})
+		return
+	}
+	ui.Row().Key("env-refs-files").Style(s.Width(s.Fill), s.Padding(0, theme.Space10), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 		for i, file := range files {
 			f := file
 			chip := ui.ButtonBase().Key("env-ref-file-"+strconv.Itoa(i)).Group().Style(
@@ -169,7 +218,72 @@ func renderReferenceFilesRow(files []ReferenceFile, onOpenFile func(string)) {
 func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpenImage func(int)) {
 	r := theme.Reader()
 	prefix := m.EnvSectionReferences()
-	ui.Row().Key("env-refs-images").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
+	// 当图片附带可读文件名时以清晰单行「图标/缩略图 + 文件名」呈现；否则以紧凑缩略图条呈现。
+	hasNames := false
+	for _, img := range images {
+		if strings.TrimSpace(img.Name) != "" {
+			hasNames = true
+			break
+		}
+	}
+	if hasNames {
+		ui.Column().Key("env-refs-images").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			for i, img := range images {
+				imgIdx := i
+				label := prefix + " " + strconv.Itoa(imgIdx+1)
+				name := strings.TrimSpace(img.Name)
+				if name == "" {
+					name = label
+				}
+				row := ui.ButtonBase().Key("env-ref-img-"+strconv.Itoa(imgIdx)).Group().Style(
+					s.Width(s.Fill), s.Height(26), s.MinWidth(0),
+					s.Padding(0, theme.Space10), s.Align(s.Center), s.Justify(s.Start),
+					s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RSM),
+							s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
+							theme.HoverAttr(cur.Animating),
+						)
+					}),
+				).Label(label)
+				theme.AttachTooltip(row, name, theme.TooltipLeft)
+				row.OnClick(func() {
+					if onOpenImage != nil {
+						onOpenImage(imgIdx)
+					}
+				})
+				row.Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.MinWidth(0)).Children(func() {
+						if img.Bitmap != nil {
+							ui.Box().Style(
+								s.Width(16), s.Height(16), s.Radius(3), s.Overflow(s.Clip), s.NoShrink(true),
+								s.BorderWidth(1), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+							).Children(func() {
+								ui.Image(img.Bitmap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+							})
+						} else {
+							ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+								ui.Icon(icons.Image).Style(
+									s.Width(14), s.Height(14),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+								)
+							})
+						}
+						ui.Text(name).Style(
+							s.FontSize(theme.FontCaption),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.TextColor(cur.Ink.Alpha(0.86)), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+							}),
+							s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+						)
+					})
+				})
+			}
+		})
+		return
+	}
+	ui.Row().Key("env-refs-images").Style(s.Width(s.Fill), s.Padding(0, theme.Space10), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 		for i, img := range images {
 			imgIdx := i
 			label := prefix + " " + strconv.Itoa(imgIdx+1)

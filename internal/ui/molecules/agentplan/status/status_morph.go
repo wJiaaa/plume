@@ -5,6 +5,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -79,43 +80,50 @@ func buildQuickActionChip(
 		fg, _, _ := toneColors()
 		return fg
 	}
-	btn := ui.ButtonBase().Key(key).Style(
-		s.Height(22), s.Radius(chipR), s.NoShrink(true),
-		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Background(func() s.Color {
-			_, bg, bh := toneColors()
-			if chipHover.Get() {
-				return bh
-			}
-			return bg
-		}),
-		s.TextColor(toneFg),
-		s.Dynamic(func() s.Attr {
-			if isIconOnly() {
-				return s.Of(s.Width(22), s.Padding(0))
-			}
-			return s.Of(s.Padding(0, 8), s.Gap(4))
-		}),
-		theme.LivePressMotionState(),
-		theme.HoverOf(pal),
-	).Label(labelFn).Tooltip(tipFn)
-	btn.OnHover(chipHover.Set)
-	btn.Children(func() {
-		ui.Icon(iconFn).Style(
-			s.Width(11.5), s.Height(11.5), s.NoShrink(true),
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        key,
+		Label:      labelFn,
+		Tooltip:    tipFn,
+		Tone:       primitive.ToneBare,
+		Height:     22,
+		Justify:    s.Center,
+		ShrinkZero: true,
+		PressScale: theme.PressScaleDown,
+		OnHover:    chipHover.Set,
+		ExtraStyle: []s.Attr{
+			s.Radius(chipR),
+			s.Background(func() s.Color {
+				_, bg, bh := toneColors()
+				if chipHover.Get() {
+					return bh
+				}
+				return bg
+			}),
 			s.TextColor(toneFg),
-		)
-		ui.Show(func() bool { return !isIconOnly() }, func() {
-			ui.Text(labelFn).Style(
-				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+			s.Dynamic(func() s.Attr {
+				if isIconOnly() {
+					return s.Of(s.Width(22), s.Padding(0))
+				}
+				return s.Of(s.Padding(0, 8), s.Gap(4))
+			}),
+		},
+		OnClick: func() {
+			if a := ui.Untrack(readAction); a != nil && onClick != nil {
+				onClick(a.ID)
+			}
+		},
+		Children: func(_ primitive.InteractiveState) {
+			ui.Icon(iconFn).Style(
+				s.Width(11.5), s.Height(11.5), s.NoShrink(true),
 				s.TextColor(toneFg),
-				s.SingleLine(true),
 			)
-		})
-	})
-	btn.OnClick(func() {
-		if a := ui.Untrack(readAction); a != nil && onClick != nil {
-			onClick(a.ID)
-		}
+			ui.Show(func() bool { return !isIconOnly() }, func() {
+				ui.Text(labelFn).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+					s.TextColor(toneFg),
+					s.SingleLine(true),
+				)
+			})
+		},
 	})
 }

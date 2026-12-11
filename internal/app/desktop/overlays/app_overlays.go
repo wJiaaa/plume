@@ -143,7 +143,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.showPopoverOverlay(a.buildEnvironmentOverlays, func() bool {
 		_ = a.Overlays.EnvCard.Version()
 		_ = a.AgentRuntime.EnvRuntime.Version()
-		return a.Overlays.EnvCard.HasOpenOverlay() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen
+		return a.Overlays.EnvCard.HasOpenOverlay() || a.AgentRuntime.EnvRuntime.HasOpenMenu()
 	}, kit.DomainOverlays)
 	callOverlay(b.BuildDiagnosticsOverlays)
 	a.showOverlay(b.BuildEnvCommitDialogOverlay, func() bool {
@@ -281,7 +281,7 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 		}
 		_ = sw.EnvCard.Version()
 		_ = sw.EnvRuntime.Version()
-		return sw.EnvCard.HasOpenOverlay() || sw.EnvRuntime.ScriptsMenuOpen
+		return sw.EnvCard.HasOpenOverlay() || sw.EnvRuntime.HasOpenMenu()
 	}, kit.PopoverHostOptions{}, func() {
 		a.buildEnvironmentOverlaysFor(cp)
 	})

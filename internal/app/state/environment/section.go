@@ -170,8 +170,7 @@ func HasAnyVisibleContent(prefs Prefs, sections []SectionSnapshot) bool {
 	return false
 }
 
-// CardSurfaceColor 计算环境卡片的实底表面色（55% Float + 45% Shell），
-// 对齐 Electron 版 color-mix(in srgb, var(--plume-float) 55%, var(--plume-shell))。
+// CardSurfaceColor 返回环境卡片的实底表面色，与同列停靠的计划卡片统一采用 p.Float，保证深/浅主题同列双卡明度一致。
 func CardSurfaceColor(p theme.Palette) s.Color {
-	return p.Float.Mix(p.Shell, 0.45)
+	return p.Float
 }

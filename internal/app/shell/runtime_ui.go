@@ -65,7 +65,7 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open ||
 		a.Overlays.EnvCard.HasOpenMenu() || a.Overlays.EnvCard.OverlayOpen ||
 		a.AgentRuntime.Workflow.HasOpenPopover() ||
-		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
+		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.HasOpenMenu() ||
 		panelframe.HasDiagnosticsPopoverOpen(&a.App) ||
 		panelframe.HasDiagnosticsModalOpen(&a.App)
 }

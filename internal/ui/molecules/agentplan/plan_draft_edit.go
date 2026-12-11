@@ -11,6 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -261,30 +262,36 @@ func buildDraftTitleArea(
 	}, func() {
 		// 静态展示态：严格左对齐紧贴文案自身宽度（零居中漂移），点标题原地编辑，点右侧空白或 › 仅选中看详情。
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Start), s.MinWidth(0)).PassThrough(true).Children(func() {
-			btn := ui.ButtonBase().Key(rowKey+"-title-btn").Style(
-				s.MaxWidth(s.Fill), s.Shrink(1), s.MinWidth(0),
-				s.Align(s.Center), s.Justify(s.Start), s.Padding(0, 2), s.Cursor(s.CursorText),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RXS), s.Background(s.Transparent),
-						s.Hover(s.Background(cur.CardHover.Alpha(0.55))),
-						theme.HoverAttr(cur.Animating),
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:     rowKey + "-title-btn",
+				Label:   revealer.shownText,
+				Tone:    primitive.ToneGhost,
+				Radius:  primitive.RadiusXS,
+				Padding: s.Padding(0, 2),
+				Justify: s.Start,
+				ExtraStyle: []s.Attr{
+					s.MaxWidth(s.Fill),
+					s.Shrink(1),
+					s.MinWidth(0),
+					s.Cursor(s.CursorText),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Hover(s.Background(cur.CardHover.Alpha(0.55)))
+					}),
+				},
+				OnClick: func() {
+					revealer.finishNow()
+					if ctrl != nil {
+						ctrl.beginEdit(stepID)
+					}
+				},
+				Children: func(_ primitive.InteractiveState) {
+					ui.Text(revealer.shownText).Key(rowKey+"-txt").Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightRegular),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(0.92) })),
+						s.When(compactFn, s.SingleLine(true), s.Ellipsis("…")),
+						theme.HoverOf(pal),
 					)
-				}),
-			).Label(revealer.shownText)
-			btn.Children(func() {
-				ui.Text(revealer.shownText).Key(rowKey+"-txt").Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightRegular),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(0.92) })),
-					s.When(compactFn, s.SingleLine(true), s.Ellipsis("…")),
-					theme.HoverOf(pal),
-				)
-			})
-			btn.OnClick(func() {
-				revealer.finishNow()
-				if ctrl != nil {
-					ctrl.beginEdit(stepID)
-				}
+				},
 			})
 		})
 	})
@@ -306,31 +313,35 @@ func buildDraftAddStepSection(
 		ui.Column().Key(cardKey+"-add-step-wrap").Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
 			// 默认常驻 "+ Add step" 按钮（严格左对齐与步骤图标列同轴）。
 			ui.Show(func() bool { return !ctrl.addingStep.Get() }, func() {
-				addBtn := labels.setLabel(ui.ButtonBase().Key(cardKey+"-add-step-btn").Style(
-					s.Width(s.Fill), s.Height(30), s.Padding(0, 6),
-					s.Align(s.Center), s.Justify(s.Start), s.Gap(10), s.Cursor(s.CursorPointer),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.Radius(cur.RSM), s.Background(s.Transparent), s.TextColor(cur.InkMuted),
-							s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink)),
-							s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-							theme.HoverAttr(cur.Animating),
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:       cardKey + "-add-step-btn",
+					Label:     func() string { return labels.read().AddStep },
+					Tone:      primitive.ToneSubtle,
+					Radius:    primitive.RadiusSM,
+					FillWidth: true,
+					Height:    30,
+					Padding:   s.Padding(0, 6),
+					Justify:   s.Start,
+					Gap:       10,
+					ExtraStyle: []s.Attr{
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink))
+						}),
+					},
+					OnClick: func() {
+						ctrl.flushPendingEdits()
+						ctrl.endEdit(ctrl.editingID.Peek())
+						ctrl.addDraft.Set("")
+						ctrl.addingStep.Set(true)
+					},
+					Children: func(_ primitive.InteractiveState) {
+						ui.Box().Style(s.Width(planGlyphSize), s.Height(planGlyphSize), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
+							ui.Icon(icons.Plus).Style(s.Width(13), s.Height(13), s.Shrink(0))
+						})
+						labels.text(func(l Labels) string { return l.AddStep }).Style(
+							s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 						)
-					}),
-				), func(l Labels) string { return l.AddStep })
-				addBtn.Children(func() {
-					ui.Box().Style(s.Width(planGlyphSize), s.Height(planGlyphSize), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
-						ui.Icon(icons.Plus).Style(s.Width(13), s.Height(13), s.Shrink(0))
-					})
-					labels.text(func(l Labels) string { return l.AddStep }).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-					)
-				})
-				addBtn.OnClick(func() {
-					ctrl.flushPendingEdits()
-					ctrl.endEdit(ctrl.editingID.Peek())
-					ctrl.addDraft.Set("")
-					ctrl.addingStep.Set(true)
+					},
 				})
 			})
 
@@ -382,22 +393,29 @@ func buildDraftAddStepSection(
 						s.TextColor(inkCol), s.PlaceholderColor(faintCol),
 					)
 
-					cancelBtn := labels.setLabel(ui.ButtonBase().Key(cardKey+"-add-cancel").Style(
-						s.Width(22), s.Height(22), s.Shrink(0),
-						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(
-								s.Radius(cur.RXS), s.Background(s.Transparent), s.TextColor(cur.InkFaint),
-								s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-								s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-								theme.HoverAttr(cur.Animating),
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:        cardKey + "-add-cancel",
+						Label:      func() string { return labels.read().CancelAddStep },
+						Tone:       primitive.ToneSubtle,
+						Radius:     primitive.RadiusXS,
+						Width:      22,
+						Height:     22,
+						Justify:    s.Center,
+						ShrinkZero: true,
+						OnClick:    cancelAdd,
+						Children: func(st primitive.InteractiveState) {
+							ui.Icon(icons.Close).Style(
+								s.Width(12), s.Height(12), s.Shrink(0),
+								s.TextColor(func() s.Color {
+									cur := st.Palette.Get()
+									if st.Hovered() {
+										return cur.Ink
+									}
+									return cur.InkFaint
+								}),
 							)
-						}),
-					), func(l Labels) string { return l.CancelAddStep })
-					cancelBtn.Children(func() {
-						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.Shrink(0))
+						},
 					})
-					cancelBtn.OnClick(cancelAdd)
 				})
 			})
 		})

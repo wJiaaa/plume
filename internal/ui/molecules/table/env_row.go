@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -147,23 +148,7 @@ func EnvironmentRow(spec EnvironmentRowSpec) ui.Element {
 
 	row.Children(func() {
 		ui.Row().Style(envInnerRowStyle).Children(func() {
-			var mainEl ui.Element
-			if spec.OnClick != nil {
-				mainEl = ui.ButtonBase().Key("main").Style(
-					envMainBaseStyle,
-					s.Cursor(s.CursorPointer),
-					s.Background(s.Transparent),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RBtn), s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
-					}),
-				).Label(spec.Title).OnClick(spec.OnClick)
-			} else {
-				mainEl = ui.Box().Key("main").Style(envMainBaseStyle)
-			}
-			if spec.Tip != "" {
-				mainEl.Tooltip(spec.Tip)
-			}
-			mainEl.Children(func() {
+			renderMainContent := func() {
 				align := s.Center
 				if stacked {
 					align = s.Start
@@ -181,7 +166,38 @@ func EnvironmentRow(spec EnvironmentRowSpec) ui.Element {
 						ui.Text(spec.Title).Style(envTitleGrowStyle, titleAttr)
 					}
 				})
-			})
+			}
+			if spec.OnClick != nil {
+				var tipFn func() string
+				if spec.Tip != "" {
+					tip := spec.Tip
+					tipFn = func() string { return tip }
+				}
+				title := spec.Title
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:     "main",
+					Label:   func() string { return title },
+					Tooltip: tipFn,
+					Tone:    primitive.ToneBare,
+					Radius:  primitive.RadiusBtn,
+					ExtraStyle: []s.Attr{
+						envMainBaseStyle,
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Pressed(s.Background(cur.Elevated)), theme.HoverAttr(cur.Animating))
+						}),
+					},
+					OnClick: spec.OnClick,
+					Children: func(primitive.InteractiveState) {
+						renderMainContent()
+					},
+				})
+			} else {
+				mainEl := ui.Box().Key("main").Style(envMainBaseStyle)
+				if spec.Tip != "" {
+					mainEl.Tooltip(spec.Tip)
+				}
+				mainEl.Children(renderMainContent)
+			}
 			if spec.Fact != "" {
 				renderFact := func() {
 					ui.Box().Style(envFactWrapStyle).Children(func() {
@@ -254,11 +270,12 @@ func renderEnvRowAction(r ui.Reader[theme.Palette], label string, disabled, stac
 	if stacked {
 		top = theme.Space6
 	}
-	attrs := make([]s.Attr, 0, 5)
-	attrs = append(attrs,
-		envActionBaseStyle, s.Top(top),
+	extra := make([]s.Attr, 0, 4)
+	extra = append(extra,
+		envActionBaseStyle,
+		s.Top(top),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			base := []s.Attr{s.Radius(cur.RXS), s.Background(cur.Elevated), s.TextColor(cur.Ink), theme.HoverAttr(cur.Animating)}
+			base := []s.Attr{s.Background(cur.Elevated), s.TextColor(cur.Ink), theme.HoverAttr(cur.Animating)}
 			if !disabled {
 				base = append(base,
 					s.Hover(s.TextColor(cur.Danger)),
@@ -269,16 +286,23 @@ func renderEnvRowAction(r ui.Reader[theme.Palette], label string, disabled, stac
 		}),
 	)
 	if disabled {
-		attrs = append(attrs, envDisabledStyle)
-	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
+		extra = append(extra, envDisabledStyle)
 	}
-	btn := ui.ButtonBase().Key("action").Style(attrs...).Label(label).Disabled(disabled).DimDisabled(false)
+	var clickFn func()
 	if !disabled {
-		btn.OnClick(onAction)
+		clickFn = onAction
 	}
-	btn.Children(func() {
-		ui.Text(label).Style(envActionTextStyle)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        "action",
+		Label:      func() string { return label },
+		Tone:       primitive.ToneBare,
+		Radius:     primitive.RadiusXS,
+		Disabled:   func() bool { return disabled },
+		ExtraStyle: extra,
+		OnClick:    clickFn,
+		Children: func(primitive.InteractiveState) {
+			ui.Text(label).Style(envActionTextStyle)
+		},
 	})
 }
 

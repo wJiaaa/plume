@@ -1,7 +1,7 @@
-// panel_plan_detail_exec.go 实现极简纯净的计划节点详情查看视图（严格遵循终稿需求 #008）：
-// 彻底砍掉冗余的工具调用时间线流水账与重复的关联子智能体卡片列表；
-// 仅保留清晰的步骤状态（含与中栏同源的 3×2 六点呼吸脉冲点阵）、失败报错与 Retry/Skip、
-// 计划设计说明 Markdown、节点批注与声明的目标文件清单（零套娃边框）。
+// panel_plan_detail_exec.go 实现充实克制的计划节点详情查看视图：
+// 顶部呈现完整计划目标与进度概览，中部呈现当前步骤的 6 态矢量图标（进行中为 3×2 六点呼吸脉冲点阵）、
+// 失败报错与 Retry/Skip、设计说明与 AI 交付摘要、本步执行记录与产出文件（点击直达预览），
+// 底部呈现全部步骤大纲导航，点选任意步即时切换（零三 Tab 监控后台、零套娃外框）。
 package plan
 
 import (
@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -21,31 +22,91 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type execOutlineStep struct {
+	id          string
+	title       string
+	state       corewf.TodoStatus
+	durationSec int
+}
+
 type execStepSnap struct {
 	found        bool
 	step         corewf.PlanStep
 	index, total int
 	phase        corewf.PlanPhase
 	docDir       string
+	fullGoal     string
+	doneCount    int
+	failedCount  int
+	skippedCount int
+	totalDoneSec int
+	summary      string
+	substeps     []statewf.TodoSubstepMeta
+	mergedFiles  []string
+	outline      []execOutlineStep
 }
 
 func execSnapEqual(a, b execStepSnap) bool {
 	return a.found == b.found && a.index == b.index && a.total == b.total && a.phase == b.phase && a.docDir == b.docDir &&
+		a.fullGoal == b.fullGoal && a.doneCount == b.doneCount && a.failedCount == b.failedCount &&
+		a.skippedCount == b.skippedCount && a.totalDoneSec == b.totalDoneSec && a.summary == b.summary &&
 		a.step.ID == b.step.ID && a.step.Title == b.step.Title && a.step.State == b.step.State &&
 		a.step.DurationSec == b.step.DurationSec && a.step.Error == b.step.Error &&
 		a.step.DetailMarkdown == b.step.DetailMarkdown && a.step.Note == b.step.Note &&
 		a.step.AddedByAgent == b.step.AddedByAgent && a.step.UserEdited == b.step.UserEdited &&
-		slices.Equal(a.step.Files, b.step.Files) && slices.Equal(a.step.Comments, b.step.Comments)
+		slices.Equal(a.mergedFiles, b.mergedFiles) && slices.Equal(a.step.Comments, b.step.Comments) &&
+		slices.Equal(a.substeps, b.substeps) && slices.Equal(a.outline, b.outline)
+}
+
+func (a *view) lookupTodoTimeline(sid string) statewf.TodoTimelineSnap {
+	if a == nil || a.App == nil || sid == "" {
+		return statewf.TodoTimelineSnap{}
+	}
+	if ent, ok := a.AgentRuntime.Workflow.TodoCache[sid]; ok {
+		return ent.Timeline
+	}
+	if sv := a.Views[sid]; sv != nil {
+		if uk := sv.UiKey(); uk != "" && uk != sid {
+			if ent, ok := a.AgentRuntime.Workflow.TodoCache[uk]; ok {
+				return ent.Timeline
+			}
+		}
+	}
+	return statewf.TodoTimelineSnap{}
+}
+
+func mergeUniquePlanFiles(groups ...[]string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	for _, g := range groups {
+		for _, raw := range g {
+			fp := strings.TrimSpace(raw)
+			if fp == "" {
+				continue
+			}
+			if _, dup := seen[fp]; dup {
+				continue
+			}
+			seen[fp] = struct{}{}
+			out = append(out, fp)
+		}
+	}
+	return out
 }
 
 func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func() uint64, scrollSt *ui.ScrollState) {
 	c := ui.Current()
 	rc := newPlanReactiveColors()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
+	zhFn := func() bool {
+		loc := strings.TrimSpace(strings.ToLower(c.Locale()))
+		return loc == "" || strings.HasPrefix(loc, "zh")
+	}
 	plans := a.AgentRuntime.Workflow.Plans
 
 	readSnap := func() execStepSnap {
 		_ = planRev()
+		_ = a.Signals.Watch(kit.DomainChat)
 		if plans == nil {
 			return execStepSnap{}
 		}
@@ -57,15 +118,78 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 		if strings.TrimSpace(up.PlanFile) != "" {
 			docDir = filepath.Dir(up.PlanFile)
 		}
+		tl := a.lookupTodoTimeline(sid)
+		fullGoal := strings.TrimSpace(tl.FullGoal)
+		if fullGoal == "" {
+			fullGoal = strings.TrimSpace(up.DisplayGoal())
+		}
+		var (
+			doneCnt, failCnt, skipCnt, totalSec int
+			outline                             = make([]execOutlineStep, 0, len(up.Steps))
+			selIdx                              = -1
+			selStep                             corewf.PlanStep
+		)
 		for i, step := range up.Steps {
+			meta := tl.StepMeta[step.ID]
+			dur := step.DurationSec
+			if dur <= 0 {
+				dur = meta.DurationSec
+			}
+			switch step.State {
+			case corewf.TodoCompleted:
+				doneCnt++
+				if dur > 0 {
+					totalSec += dur
+				}
+			case corewf.TodoFailed:
+				failCnt++
+			case corewf.TodoSkipped:
+				skipCnt++
+			}
+			outline = append(outline, execOutlineStep{
+				id: step.ID, title: step.Title, state: effectiveStepStatus(up.Phase, step.State), durationSec: dur,
+			})
 			if step.ID == stepID {
-				return execStepSnap{
-					found: true, step: corewf.ClonePlanStep(step), index: i, total: len(up.Steps),
-					phase: up.Phase, docDir: docDir,
+				selIdx = i
+				selStep = corewf.ClonePlanStep(step)
+				if selStep.DurationSec <= 0 && meta.DurationSec > 0 {
+					selStep.DurationSec = meta.DurationSec
+				}
+				if selStep.Error == "" && meta.Error != "" {
+					selStep.Error = meta.Error
+				}
+				if selStep.Note == "" && meta.Note != "" {
+					selStep.Note = meta.Note
 				}
 			}
 		}
-		return execStepSnap{total: len(up.Steps), phase: up.Phase, docDir: docDir}
+		if totalSec <= 0 && tl.TotalDoneSec > 0 {
+			totalSec = tl.TotalDoneSec
+		}
+		if selIdx < 0 {
+			return execStepSnap{
+				total: len(up.Steps), phase: up.Phase, docDir: docDir, fullGoal: fullGoal,
+				doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec, outline: outline,
+			}
+		}
+		selMeta := tl.StepMeta[selStep.ID]
+		subs := slices.Clone(selMeta.Substeps)
+		if len(subs) == 0 && len(selStep.Substeps) > 0 {
+			for idx, raw := range selStep.Substeps {
+				if txt := strings.TrimSpace(raw); txt != "" {
+					subs = append(subs, statewf.TodoSubstepMeta{
+						ID: fmt.Sprintf("lit-%s-%d", selStep.ID, idx), Kind: statewf.InferSubstepKindFromText(txt),
+						Literal: txt, State: statewf.TodoSubstepDone,
+					})
+				}
+			}
+		}
+		return execStepSnap{
+			found: true, step: selStep, index: selIdx, total: len(up.Steps), phase: up.Phase, docDir: docDir,
+			fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
+			summary: strings.TrimSpace(selMeta.Summary), substeps: subs,
+			mergedFiles: mergeUniquePlanFiles(selStep.Files, selMeta.Files), outline: outline,
+		}
 	}
 
 	initSnap := ui.Untrack(readSnap)
@@ -94,14 +218,42 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 	})
 
 	notesKey := ui.NewMemo(func() string {
-		st := snapMemo.Get().step
-		return st.Note + "\x1f" + strings.Join(st.Comments, "\x00")
+		sn := snapMemo.Get()
+		return sn.step.Note + "\x1f" + sn.summary + "\x1f" + strings.Join(sn.step.Comments, "\x00")
 	})
-	filesKey := ui.NewMemo(func() string { return strings.Join(snapMemo.Get().step.Files, "\x00") })
+	filesKey := ui.NewMemo(func() string { return strings.Join(snapMemo.Get().mergedFiles, "\x00") })
+	showAllSubs := ui.NewSignal(false)
+	subsKey := ui.NewMemo(func() string {
+		sn := snapMemo.Get()
+		var b strings.Builder
+		fmt.Fprintf(&b, "%t|%d", showAllSubs.Get(), len(sn.substeps))
+		for _, sub := range sn.substeps {
+			fmt.Fprintf(&b, "|%s:%s:%d:%d:%s:%s", sub.ID, sub.Kind, sub.State, sub.DurationSec, sub.Target, sub.Literal)
+		}
+		return b.String()
+	})
+	outlineKey := ui.NewMemo(func() string {
+		sn := snapMemo.Get()
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s|%d", sn.step.ID, len(sn.outline))
+		for _, it := range sn.outline {
+			fmt.Fprintf(&b, "|%s:%s:%d:%s", it.id, it.state, it.durationSec, it.title)
+		}
+		return b.String()
+	})
 
 	keyPrefix := fmt.Sprintf("plan-exec-%d-%s", tabID, stepID)
 	a.buildPlanDetailScrollBody(keyPrefix+"-scroll", scrollSt, func() {
-		// 1. 节点标题、与中栏同源的 3×2 六点脉冲状态图标与极简元信息（零套娃边框）
+		// 1. 计划总览摘要条（完整未截断计划总目标 + 3px 细腻进度条 + 步数/耗时统计）
+		ui.Show(func() bool {
+			sn := snapMemo.Get()
+			return sn.fullGoal != "" || sn.total > 1
+		}, func() {
+			buildPlanProgressBanner(keyPrefix+"-progress", rc, snapMemo, zhFn)
+			planLineDivider()
+		})
+
+		// 2. 当前选中节点标题、与中栏同源的 3×2 六点脉冲状态图标与极简元信息（零套娃边框）
 		planSectionCard(keyPrefix+"-head", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(10), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(s.Margin(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
@@ -140,7 +292,7 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			})
 		})
 
-		// 2. 失败报错区 + 内联 Retry / Skip（仅在失败态呈现）
+		// 3. 失败报错区 + 内联 Retry / Skip（仅在失败态呈现）
 		ui.Show(func() bool {
 			sn := snapMemo.Get()
 			return sn.step.State == corewf.TodoFailed || strings.TrimSpace(sn.step.Error) != ""
@@ -195,23 +347,36 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			})
 		})
 
-		// 3. 计划节点设计说明与批注（直出纯净文档正文，零套娃外框）
+		// 4. 计划节点设计说明、AI 交付摘要与批注（直出纯净文档正文，零套娃外框）
 		ui.Show(func() bool {
-			st := snapMemo.Get().step
-			return strings.TrimSpace(st.DetailMarkdown) != "" || len(st.Comments) > 0 || strings.TrimSpace(st.Note) != ""
+			sn := snapMemo.Get()
+			return strings.TrimSpace(sn.step.DetailMarkdown) != "" || len(sn.step.Comments) > 0 ||
+				strings.TrimSpace(sn.step.Note) != "" || sn.summary != ""
 		}, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-design", func() {
-				planSectionHeading(func() string { return msgsFn().PlanNodeDesignHeading() }, "", nil)
+				planSectionHeading(func() string {
+					sn := snapMemo.Get()
+					if strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" && len(sn.step.Comments) == 0 && sn.summary != "" {
+						if zhFn() {
+							return "执行摘要"
+						}
+						return "Delivery Summary"
+					}
+					return msgsFn().PlanNodeDesignHeading()
+				}, "", nil)
 				ui.Show(func() bool { return strings.TrimSpace(designMDSig.Get()) != "" }, func() {
 					a.buildPlanMarkdownBlock(keyPrefix+"-design-md", designMDSig, initSnap.docDir)
 				})
 				ui.DynamicOn(notesKey.Get, func(_ string) {
-					st := ui.Untrack(snapMemo.Get).step
-					if strings.TrimSpace(st.Note) != "" {
-						ui.Text(st.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(rc.inkMuted))
+					sn := ui.Untrack(snapMemo.Get)
+					if strings.TrimSpace(sn.step.Note) != "" {
+						ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(rc.inkMuted), s.Width(s.Fill))
 					}
-					for idx, cm := range st.Comments {
+					if sn.summary != "" && sn.summary != strings.TrimSpace(sn.step.Note) {
+						ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(rc.ink), s.Width(s.Fill))
+					}
+					for idx, cm := range sn.step.Comments {
 						ui.Row().Style(s.Width(s.Fill), s.Padding(5, 6), s.Gap(6), s.Align(s.Start)).Children(func() {
 							ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(rc.inkFaint), s.NoShrink(true))
 							ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkMuted), s.Grow(1), s.MinWidth(0))
@@ -221,19 +386,55 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			})
 		})
 
-		// 4. 计划节点声明的目标文件清单（极简无框 + 1px 行分隔，点击打开预览）
-		ui.Show(func() bool { return len(snapMemo.Get().step.Files) > 0 }, func() {
+		// 5. 本步真实操作明细（创建/编辑/读取/命令/测试/子智能体，点击文件项直达预览）
+		ui.Show(func() bool { return len(snapMemo.Get().substeps) > 0 }, func() {
+			planLineDivider()
+			planSectionCard(keyPrefix+"-activity-card", func() {
+				ui.DynamicOn(subsKey.Get, func(_ string) {
+					sn := ui.Untrack(snapMemo.Get)
+					buildPlanStepActivitySection(keyPrefix+"-act", rc, sn.substeps, showAllSubs, msgsFn, zhFn, a.host.OnOpenFile)
+				})
+			})
+		})
+
+		// 6. 计划节点声明的目标文件与实际产出文件（极简无框 + 1px 行分隔，点击打开预览）
+		ui.Show(func() bool { return len(snapMemo.Get().mergedFiles) > 0 }, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-files-card", func() {
 				ui.DynamicOn(filesKey.Get, func(_ string) {
-					files := ui.Untrack(snapMemo.Get).step.Files
+					files := ui.Untrack(snapMemo.Get).mergedFiles
 					planSectionHeading(func() string { return msgsFn().PlanNodeFilesHeading() }, fmt.Sprintf("%d", len(files)), nil)
 					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
+						cwd := a.SessionCWD(sid)
 						for idx, fp := range files {
 							if idx > 0 {
 								planLineDivider()
 							}
-							planFileRow(fmt.Sprintf("%s-cf-%d", keyPrefix, idx), fp, a.host.OnOpenFile, nil)
+							planFileRowInDir(fmt.Sprintf("%s-cf-%d", keyPrefix, idx), fp, cwd, a.host.OnOpenFile, nil)
+						}
+					})
+				})
+			})
+		})
+
+		// 7. 纯空白态克制说明（仅在尚无设计说明、无交付摘要、无操作明细且无文件时显示，避免整页大白板）
+		ui.Show(func() bool {
+			sn := snapMemo.Get()
+			return strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" &&
+				len(sn.step.Comments) == 0 && sn.summary == "" && len(sn.substeps) == 0 && len(sn.mergedFiles) == 0
+		}, func() {
+			buildPlanEmptyStepHint(keyPrefix+"-hint", rc, snapMemo, zhFn)
+		})
+
+		// 8. 全部步骤大纲列表（单页纵览全部进度，点击任意步即时切换详情聚焦）
+		ui.Show(func() bool { return len(snapMemo.Get().outline) > 1 }, func() {
+			planLineDivider()
+			planSectionCard(keyPrefix+"-outline-card", func() {
+				ui.DynamicOn(outlineKey.Get, func(_ string) {
+					sn := ui.Untrack(snapMemo.Get)
+					buildPlanAllStepsOutline(keyPrefix+"-outline", rc, sn.outline, sn.step.ID, zhFn, a.ReduceMotion, func(targetID string) {
+						if plans != nil && targetID != "" && targetID != sn.step.ID {
+							plans.SelectStep(sid, targetID)
 						}
 					})
 				})

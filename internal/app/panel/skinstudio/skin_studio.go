@@ -326,8 +326,8 @@ func buildThemeSkinOverrideFromSkin(id string, skin skinstudio.Skin) theme.SkinO
 	}
 	if skin.Backdrop != nil {
 		ov.HasBackdrop = true
-		ov.BackdropFrom = s.Hex(skin.Backdrop.From)
-		ov.BackdropTo = s.Hex(skin.Backdrop.To)
+		ov.BackdropFrom = theme.ParseHexOr(skin.Backdrop.From, ov.Sidebar)
+		ov.BackdropTo = theme.ParseHexOr(skin.Backdrop.To, ov.Shell)
 	}
 	return ov
 }

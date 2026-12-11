@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """独立单责正反例夹具自测矩阵：验证 scripts/ci/check-app-concurrency.sh 的全部 8 条 Go AST 红线、参数校验与空扫描守卫精确生效且零误报。"""
 
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess

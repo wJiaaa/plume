@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability merge-parity snapshots install-hooks test test-nocache test-shell race race-changed build build-plugin-cli dev trim-cache clean
+.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition merge-parity snapshots install-hooks test test-nocache test-shell race race-changed build build-plugin-cli dev trim-cache clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -33,10 +33,13 @@ check-layout: ## 检查薄根入口、目录扇出 ≤ 7 与全仓单包 ≤ 12 
 check-readability: ## 检查全仓代码可读性与反恶意压行 5 条 AST 红线及棘轮基线
 	bash scripts/ci/check-code-readability.sh
 
+check-ui-composition: ## 检查 UI/UX 组合规范 7 条 AST 红线（U1–U7）及双向棘轮基线
+	bash scripts/ci/check-ui-composition.sh
+
 check-sdk: ## 运行离线 Go module proxy 冷构建与 12 项仓库外依赖反例门禁（并发）
 	bash scripts/ci/check-plugin-sdk.sh
 
-check-gates: ## 并行执行格式、vet、i18n、依赖白名单、主题同步、MyGo 防坑、文件行数、目录布局、并发所有权与可读性门禁
+check-gates: ## 并行执行格式、vet、i18n、依赖白名单、主题同步、MyGo 防坑、文件行数、目录布局、并发所有权、可读性与 UI 组合门禁
 	@tmpdir="$$(mktemp -d "$${TMPDIR:-/tmp}/plume-gates.XXXXXX")"; trap 'rm -rf "$$tmpdir"' EXIT; \
 	(u="$$(gofmt -l . pkg)"; [ -z "$$u" ] || { echo "$$u" >&2; exit 1; }) >"$$tmpdir/gofmt.log" 2>&1 & p1=$$!; \
 	CGO_ENABLED=0 go tool mygo vet . >"$$tmpdir/mygo-vet.log" 2>&1 & p2=$$!; \
@@ -49,15 +52,16 @@ check-gates: ## 并行执行格式、vet、i18n、依赖白名单、主题同步
 	bash scripts/ci/check-package-layout.sh >"$$tmpdir/layout.log" 2>&1 & p9=$$!; \
 	bash scripts/ci/check-app-concurrency.sh >"$$tmpdir/concurrency.log" 2>&1 & p10=$$!; \
 	bash scripts/ci/check-code-readability.sh >"$$tmpdir/readability.log" 2>&1 & p11=$$!; \
+	bash scripts/ci/check-ui-composition.sh >"$$tmpdir/ui-composition.log" 2>&1 & p12=$$!; \
 	rc=0; \
-	for pair in "$$p1:gofmt" "$$p2:mygo-vet" "$$p3:i18n" "$$p4:pkg-vet" "$$p5:imports" "$$p6:theme" "$$p7:pitfalls" "$$p8:size" "$$p9:layout" "$$p10:concurrency" "$$p11:readability"; do \
+	for pair in "$$p1:gofmt" "$$p2:mygo-vet" "$$p3:i18n" "$$p4:pkg-vet" "$$p5:imports" "$$p6:theme" "$$p7:pitfalls" "$$p8:size" "$$p9:layout" "$$p10:concurrency" "$$p11:readability" "$$p12:ui-composition"; do \
 		pid="$${pair%%:*}"; name="$${pair#*:}"; \
 		if ! wait "$$pid"; then rc=1; echo "FAIL [$$name]:" >&2; cat "$$tmpdir/$$name.log" >&2; fi; \
 	done; \
 	if [ "$$rc" -eq 0 ]; then echo "OK  全部静态门禁并行校验通过"; fi; \
 	exit $$rc
 
-check-fast: ## L1 日常开发极速并发门禁（目标 5-15s：格式 + mygo vet + 7 项静态红线 + 冒烟 + 改动子包增量单测）
+check-fast: ## L1 日常开发极速并发门禁（目标 5-15s：格式 + mygo vet + 8 项静态红线 + 冒烟 + 改动子包增量单测）
 	bash scripts/ci/check-fast.sh
 
 race-changed: ## L1/L2 定向竞态校验（仅对本次改动涉及子包并发跑 -race，2-10s）
@@ -67,7 +71,7 @@ merge-parity: ## 协作合并与推送前体检（检测既有测试删改、默
 	bash scripts/ci/check-merge-parity.sh
 
 snapshots: ## 5 秒无头渲染 8 张核心界面状态并合成 build/visual-snapshots/overview.png 总览拼图
-	PLUME_WRITE_SNAPSHOTS="$(CURDIR)/build/visual-snapshots" CGO_ENABLED=0 go test -count=1 -run '^TestGenerateVisualSnapshots$$' ./internal/app/shell
+	PLUME_WRITE_SNAPSHOTS="$(CURDIR)/build/visual-snapshots" CGO_ENABLED=0 go test -trimpath=false -count=1 -run '^TestGenerateVisualSnapshots$$' ./internal/app/shell
 
 install-hooks: ## 安装可选本地轻量 pre-push 钩子（推送前自动跑 check-fast 与 merge-parity）
 	bash scripts/ci/install-hooks.sh

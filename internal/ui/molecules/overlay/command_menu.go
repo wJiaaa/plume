@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -308,11 +309,8 @@ func renderCommandMenuRow(
 	rowKey := cmp.Or(item.Key, spec.Key+"-item-"+strconv.Itoa(idx))
 	label := cmp.Or(item.Title, item.Prefix+item.Name)
 
-	rowAttrs := []s.Attr{
-		s.Width(s.Fill), s.Height(CommandMenuSingleRowH),
-		s.Padding(0, commandMenuRowPadX),
+	extraAttrs := []s.Attr{
 		s.When(overflowing, s.Padding(0, commandMenuRowScrollPadR, 0, commandMenuRowPadX)),
-		s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			// 通栏满宽轻选中条（零圆角套盒），按压态微幅加深。
 			return s.Pressed(s.Background(cur.Ink.Alpha(theme.Lerp(0.075, 0.11, cur.DarkMix))))
@@ -322,31 +320,28 @@ func renderCommandMenuRow(
 	if activeFn != nil {
 		rowIdx := idx
 		activeMemo = ui.NewMemo(func() bool { return activeFn() == rowIdx })
-		rowAttrs = append(rowAttrs, s.Background(func() s.Color {
+		extraAttrs = append(extraAttrs, s.Background(func() s.Color {
 			if activeMemo.Get() {
 				cur := r.Get()
 				return cur.Ink.Alpha(theme.Lerp(0.048, 0.075, cur.DarkMix))
 			}
 			return s.Transparent
 		}))
-	} else {
-		rowAttrs = append(rowAttrs, s.Background(s.Transparent))
 	}
 
-	// 键盘上下切项与鼠标跟随不加背景色过渡，保证通栏高亮零延迟秒切。
-	row := ui.ButtonBase().Key(rowKey).Style(rowAttrs...).Role(ui.RoleMenuItem).Label(label)
+	var onHover func(bool)
 	if spec.OnHover != nil {
 		hoverIdx := idx
-		row.OnHover(func(in bool) {
+		onHover = func(in bool) {
 			if in && gate.CanHoverSelect() {
 				notifyHover(hoverIdx)
 			}
-		})
-		row.OnPointerMove(func(lx, ly float32) {
-			if gate.OnPointerMove(row, lx, ly) {
-				notifyHover(hoverIdx)
-			}
-		})
+		}
+	}
+	var onClick func()
+	if spec.OnSelect != nil {
+		selectIdx := idx
+		onClick = func() { spec.OnSelect(selectIdx) }
 	}
 
 	ic := cmp.Or(item.Icon, icons.Terminal)
@@ -354,27 +349,48 @@ func renderCommandMenuRow(
 	descColorAttr := commandMenuDescColorAttr(r, activeMemo)
 	sourceColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.85) })
 
-	row.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(commandMenuRowGap)).Children(func() {
-			ui.Box().Style(s.Width(commandMenuIconSlot), s.Height(commandMenuIconSlot), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Icon(ic).Style(s.Width(commandMenuIconSize), s.Height(commandMenuIconSize), iconColorAttr)
+	// 键盘上下切项与鼠标跟随走 ToneBare 零过渡，保证通栏高亮零延迟秒切且零悬停双亮。
+	row := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        rowKey,
+		Label:      func() string { return label },
+		Tone:       primitive.ToneBare,
+		Radius:     primitive.RadiusNone,
+		Height:     CommandMenuSingleRowH,
+		FillWidth:  true,
+		Padding:    s.Padding(0, commandMenuRowPadX),
+		Role:       ui.RoleMenuItem,
+		ExtraStyle: extraAttrs,
+		OnHover:    onHover,
+		OnClick:    onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(commandMenuRowGap)).Children(func() {
+				ui.Box().Style(
+					s.Width(commandMenuIconSlot), s.Height(commandMenuIconSlot),
+					s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Icon(ic).Style(s.Width(commandMenuIconSize), s.Height(commandMenuIconSize), iconColorAttr)
+				})
+				renderCommandMenuName(r, item, query)
+				if item.Description != "" {
+					renderCommandMenuDescription(r, item.Description, query, descColorAttr)
+				} else {
+					ui.Spacer()
+				}
+				if item.Source != "" {
+					ui.Text(item.Source).Style(
+						s.FontSize(theme.FontMicro), s.TextColor(sourceColor),
+						s.SingleLine(true), s.NoShrink(true),
+					)
+				}
 			})
-			renderCommandMenuName(r, item, query)
-			if item.Description != "" {
-				renderCommandMenuDescription(r, item.Description, query, descColorAttr)
-			} else {
-				ui.Spacer()
-			}
-			if item.Source != "" {
-				ui.Text(item.Source).Style(
-					s.FontSize(theme.FontMicro), s.TextColor(sourceColor),
-					s.SingleLine(true), s.NoShrink(true),
-				)
+		},
+	})
+	if spec.OnHover != nil {
+		hoverIdx := idx
+		row.OnPointerMove(func(lx, ly float32) {
+			if gate.OnPointerMove(row, lx, ly) {
+				notifyHover(hoverIdx)
 			}
 		})
-	})
-	if spec.OnSelect != nil {
-		selectIdx := idx
-		row.OnClick(func() { spec.OnSelect(selectIdx) })
 	}
 }

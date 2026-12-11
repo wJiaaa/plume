@@ -546,3 +546,86 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 		savePNG2x(t, outDir, "exec_failed_"+tc.name+".png", ttExec.Image())
 	}
 }
+
+func TestPlanDetailEnrichedOverviewActivitySummaryFilesAndOutlineSwitch(t *testing.T) {
+	sid := "plan-enriched-015"
+	a := &state.App{CurrentID: sid}
+	a.AgentRuntime.Workflow.EnsureInit()
+	fullGoal := "写完 10 万字历史玄幻《大雍守灯录》，共 20 章，每章约 5000 字并同步校验设定一致性"
+	a.AgentRuntime.Workflow.Plans.SyncExecutionPlan(sid, &corewf.UnifiedPlan{
+		PlanID: "plan-novel", SessionID: sid, Goal: fullGoal, Phase: corewf.PhaseRunning,
+		Steps: []corewf.PlanStep{
+			{ID: "s1", Title: "世界观设定与 20 章总大纲", State: corewf.TodoCompleted, DurationSec: 42},
+			{ID: "s2", Title: "第 01 章 万灯熄夜", State: corewf.TodoCompleted, DurationSec: 33},
+			{ID: "s3", Title: "第 02 章 灯后之人", State: corewf.TodoInProgress, DurationSec: 19},
+			{ID: "s4", Title: "第 03 章 井中尸", State: corewf.TodoPending},
+		},
+	})
+	a.AgentRuntime.Workflow.TodoCache[sid] = statewf.TodoCacheEntry{
+		Timeline: statewf.TodoTimelineSnap{
+			FullGoal:     fullGoal,
+			TotalDoneSec: 75,
+			StepMeta: map[string]statewf.TodoStepMeta{
+				"s1": {
+					DurationSec: 42,
+					Summary:     "已完成世界观年代线、守灯司官制与 20 章完整章纲，写入 00-设定与大纲.md。",
+					Files:       []string{"00-设定与大纲.md"},
+					Substeps: []statewf.TodoSubstepMeta{
+						{ID: "a1", Kind: "create", Target: "00-设定与大纲.md", FilePath: "00-设定与大纲.md", State: statewf.TodoSubstepDone, DurationSec: 14},
+					},
+				},
+				"s3": {
+					DurationSec: 19,
+					Summary:     "正在推进第二章《灯后之人》老灯夫回忆与地窖线索交汇段落。",
+					Files:       []string{"02-灯后之人.md"},
+					Substeps: []statewf.TodoSubstepMeta{
+						{ID: "a2", Kind: "read", Target: "00-设定与大纲.md", FilePath: "00-设定与大纲.md", State: statewf.TodoSubstepDone, DurationSec: 2},
+						{ID: "a3", Kind: "create", Target: "02-灯后之人.md", FilePath: "02-灯后之人.md", State: statewf.TodoSubstepRunning},
+					},
+				},
+			},
+		},
+	}
+	a.AgentRuntime.Workflow.Plans.SelectStep(sid, "s3")
+	tab := &state.PanelTab{Id: 91, Kind: state.PanelPlan, Plan: &statewf.PlanPanelState{SessionID: sid}}
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+
+	var openedFile string
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			BuildPlanPane(a, &Host{OnOpenFile: func(fp string) { openedFile = fp }}, tab)
+		})
+	}, 460, 760)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	for _, want := range []string{fullGoal, "已完成 2 / 4 步", "执行摘要", "正在推进第二章《灯后之人》", "执行记录", "02-灯后之人.md", "全部步骤", "世界观设定与 20 章总大纲"} {
+		if !tt.HasText(want) {
+			t.Fatalf("充实右侧计划面板缺少预期细节 %q，画面=%q", want, tt.Texts())
+		}
+	}
+
+	// 点击执行记录里的文件应直接触发 OnOpenFile。
+	if err := tt.Click("02-灯后之人.md"); err != nil {
+		t.Fatalf("点击产出文件预览失败: %v", err)
+	}
+	if openedFile != "02-灯后之人.md" {
+		t.Fatalf("点击产出文件应回调 OnOpenFile(\"02-灯后之人.md\")，got=%q", openedFile)
+	}
+
+	// 点击底部「全部步骤」大纲的第 1 步，应立即切换上方详情聚焦到 s1。
+	if err := tt.Click("世界观设定与 20 章总大纲"); err != nil {
+		t.Fatalf("点击大纲步骤 1 失败: %v", err)
+	}
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	if got := a.AgentRuntime.Workflow.Plans.Get(sid).SelectedStepID; got != "s1" {
+		t.Fatalf("点击大纲后应切换选中步骤至 s1，got=%q", got)
+	}
+	if !tt.HasText("已完成世界观年代线、守灯司官制与 20 章完整章纲") || !tt.HasText("00-设定与大纲.md") {
+		t.Fatalf("切换至步骤 1 后应展示其交付摘要与产出文件，画面=%q", tt.Texts())
+	}
+	assertNoReactiveIssues(t, tt)
+}

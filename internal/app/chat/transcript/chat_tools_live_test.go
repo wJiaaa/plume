@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/primitive"
 )
 
 // 工具已返回但模型还没接着写时，仍在跑的末尾汇总应继续扫光；出现正文或回合结束时才停。
@@ -34,9 +34,9 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 	const label = "搜索 4 次，查看 8 个文件"
 	ink := func(phase float64) []byte {
 		t.Helper()
-		delta := phase*anim.PlumeGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+		delta := phase*primitive.GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
 		if delta <= 0 {
-			delta += anim.PlumeGlidePeriodMs
+			delta += primitive.GlidePeriodMs
 		}
 		tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 		r, ok := tt.Find(label)

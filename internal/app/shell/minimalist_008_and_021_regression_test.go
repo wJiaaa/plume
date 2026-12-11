@@ -200,30 +200,30 @@ func TestMinimalist008And021LayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t
 		}
 	}
 
-	// 2. 验证停靠在底部输入框正上方的第 2 轮计划卡（#013 Q2 无折叠直呈步骤列表 + 显示新 Goal + 零压盖）。
+	// 2. 验证第 2 轮计划卡：1440px 宽屏空间充足时停靠于右上角独立右栏，显示新 Goal 且与主对话/输入框 0px 压盖。
 	if !h.tester.HasText("第二轮：极简排版收紧与性能压测") {
-		t.Fatalf("跨新回合后底部停靠计划卡必须显示第 2 轮全新 Goal，texts=%q", h.tester.Texts())
+		t.Fatalf("跨新回合后计划卡必须显示第 2 轮全新 Goal，texts=%q", h.tester.Texts())
 	}
 	if !h.tester.HasText("验证多回合子智能体胶囊与操作栏顺序") {
-		t.Fatalf("停靠在输入框正上方的执行态计划卡按 #013 Q2 应无折叠直呈步骤列表，texts=%q", h.tester.Texts())
+		t.Fatalf("执行态计划卡应直呈步骤列表，texts=%q", h.tester.Texts())
 	}
 	planHeadRect, ok := h.tester.Find("第二轮：极简排版收紧与性能压测")
 	if !ok {
-		t.Fatalf("未定位到底部停靠计划卡顶栏，texts=%q", h.tester.Texts())
+		t.Fatalf("未定位到计划卡顶栏，texts=%q", h.tester.Texts())
 	}
 	composerRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
-	if planHeadRect.Y+planHeadRect.H > composerRect.Y+1 {
-		t.Fatalf("停靠计划卡应位于底部输入框正上方且零压盖：planHead=%+v composer=%+v", planHeadRect, composerRect)
+	if planHeadRect.X < composerRect.X+composerRect.W-2 {
+		t.Fatalf("1440px 宽屏空间充足时计划卡应停靠右上角独立栏且不压盖输入框：planHead=%+v composer=%+v", planHeadRect, composerRect)
 	}
 
-	// 3. 验证宽屏 1440px 单栏舒适最大宽度（760px）与水平对齐。
+	// 3. 验证宽屏 1440px 主对话列舒适最大宽度（760px）与水平对齐。
 	if math.Abs(float64(composerRect.W-kit.ContentMaxWidth)) > 2 {
 		t.Fatalf("1440px 标准单栏输入框宽度应收紧至 ContentMaxWidth(%.0f)，实际=%+v", kit.ContentMaxWidth, composerRect)
 	}
 
-	// 4. 严格校验两回合的垂直几何顺序：
+	// 4. 严格校验两回合的垂直几何顺序与零压盖：
 	//    第 1 回合：正文 < 第 1 回合胶囊 < 第 1 回合操作栏
-	//    第 2 回合：正文 < 第 2 回合胶囊 < 第 2 回合操作栏 < 底部停靠计划卡 < 输入框，且 0px 压盖。
+	//    第 2 回合：正文 < 第 2 回合胶囊 < 第 2 回合操作栏 < 输入框，且 0px 压盖。
 	var statusRects, likeRects []ui.Rect
 	for _, acc := range h.tester.AccessAll() {
 		if acc.Role == ui.RoleRegion && (acc.Name == "子智能体状态" || acc.Name == "Agent status") && acc.Bounds.H > 0 {
@@ -261,8 +261,8 @@ func TestMinimalist008And021LayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t
 	if lastLike.Y < lastStatus.Y+lastStatus.H-2 {
 		t.Fatalf("最新回合操作栏必须位于子智能体胶囊之下（严禁倒置）：status=%+v footerLike=%+v", lastStatus, lastLike)
 	}
-	if lastLike.Y+lastLike.H >= planHeadRect.Y-2 {
-		t.Fatalf("最底端操作栏与底部停靠计划卡之间必须留白清晰且 0px 压盖：footerLike=%+v planHead=%+v", lastLike, planHeadRect)
+	if lastLike.Y+lastLike.H >= composerRect.Y-2 {
+		t.Fatalf("最底端操作栏与底部输入框之间必须留白清晰且 0px 压盖：footerLike=%+v composer=%+v", lastLike, composerRect)
 	}
 
 	// 导出浅/深双主题 2× 默认态整屏截图（默认收起态停靠计划卡 + 7 只正文单行 + 双回合正确顺序 + 0px 压盖）。
@@ -307,8 +307,16 @@ func TestMinimalist008And021LayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t
 	if liveStatus.H <= 0 {
 		t.Fatalf("运行态下应渲染底部活跃子智能体胶囊")
 	}
+	liveCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
+	// 运行中子智能体由 0 → 1 自动展开右侧子 Agent 面板，对话舞台收窄后计划卡无缝回落至输入框正上方且与活跃胶囊零压盖。
+	if !h.app.Panels.PanelOpen {
+		t.Fatalf("活跃子智能体由 0 → 1 时应自动展开右侧子 Agent 面板")
+	}
+	if expandedPlanHead.Y+expandedPlanHead.H > liveCompRect.Y+1 {
+		t.Fatalf("右侧面板展开后回落计划卡应位于底部输入框正上方且零压盖：planHead=%+v composer=%+v", expandedPlanHead, liveCompRect)
+	}
 	if liveStatus.Y+liveStatus.H >= expandedPlanHead.Y-1 {
-		t.Fatalf("流式运行态下底部活跃胶囊不得被展开态停靠计划卡压盖：liveStatus=%+v expandedPlanHead=%+v", liveStatus, expandedPlanHead)
+		t.Fatalf("流式运行态下底部活跃胶囊不得被回落停靠计划卡压盖：liveStatus=%+v expandedPlanHead=%+v", liveStatus, expandedPlanHead)
 	}
 
 	dump008RetinaPNG(t, h, dumpDir, "light-plan-expanded-and-streaming.png")
@@ -318,15 +326,39 @@ func TestMinimalist008And021LayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t
 	h.tester.Frame()
 	dump008RetinaPNG(t, h, dumpDir, "dark-plan-expanded-and-streaming.png")
 
-	// 6. 验证 WideChat=true 宽屏单栏收紧至 ContentWideMaxWidth(960px)，以及点击无边框子智能体单行直达右侧详情面板。
+	// 6. 验证关闭右侧面板并缩窄至 920px 时计划卡依然稳居输入框正上方且与底部活跃胶囊零压盖。
+	h.app.Panels.PanelOpen = false
+	h.app.Prefs.Theme = "light"
+	h.tester.Resize(920, 1080)
+	h.app.Signals.Notify()
+	h.settle()
+	narrowPlanHead, ok := h.tester.Find("第二轮：极简排版收紧与性能压测")
+	if !ok {
+		t.Fatalf("窄屏回落态下未定位到底部停靠计划卡顶栏")
+	}
+	narrowCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
+	if narrowPlanHead.Y+narrowPlanHead.H > narrowCompRect.Y+1 {
+		t.Fatalf("窄屏回落计划卡应位于输入框正上方且零压盖：planHead=%+v composer=%+v", narrowPlanHead, narrowCompRect)
+	}
+	var narrowLiveStatus ui.Rect
+	for _, acc := range h.tester.AccessAll() {
+		if acc.Role == ui.RoleRegion && (acc.Name == "子智能体状态" || acc.Name == "Agent status") && acc.Bounds.Y > narrowLiveStatus.Y {
+			narrowLiveStatus = acc.Bounds
+		}
+	}
+	if narrowLiveStatus.H > 0 && narrowLiveStatus.Y+narrowLiveStatus.H >= narrowPlanHead.Y-1 {
+		t.Fatalf("窄屏流式态下底部活跃胶囊不得被底部停靠计划卡压盖：liveStatus=%+v planHead=%+v", narrowLiveStatus, narrowPlanHead)
+	}
+
+	// 7. 验证 WideChat=true 宽屏单栏收紧至 ContentWideMaxWidth(960px)，以及点击无边框子智能体单行直达右侧详情面板。
+	h.tester.Resize(1680, 1080)
 	view.Cancel = nil
 	view.Messages[len(view.Messages)-1].Done = true
 	h.app.Panels.PanelOpen = false
 	h.app.Prefs.Theme = "light"
 	h.app.Prefs.WideChat = true
 	h.app.Signals.Notify()
-	h.tester.Advance(160 * time.Millisecond)
-	h.tester.Frame()
+	h.settle()
 	wideCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
 	if math.Abs(float64(wideCompRect.W-kit.ContentWideMaxWidth)) > 2 {
 		t.Fatalf("WideChat=true 宽屏下输入框宽度应收紧至 ContentWideMaxWidth(%.0f)，实际=%+v", kit.ContentWideMaxWidth, wideCompRect)

@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -166,32 +167,35 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 					for i, opt := range opts {
 						item := opt
 						isSelected := func() bool { return curVal() == item.Value }
-						row := ui.ButtonBase().Key(fmt.Sprintf("%s-opt-%d", key, i)).Style(
-							s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
-							s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-								selBg := cur.Accent.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
-								return s.Of(
-									s.Radius(cur.RSM),
-									s.Hover(s.Background(cur.CardHover)),
-									s.When(isSelected, s.Background(selBg), s.Hover(s.Background(selBg))),
-									theme.HoverAttr(cur.Animating),
-								)
-							}),
-						).Label(item.Label)
-						row.Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-								ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(inkCol), s.SingleLine(true))
-								ui.Show(isSelected, func() {
-									ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(accentCol), s.NoShrink(true))
+						primitive.ClickableBox(primitive.ClickableBoxSpec{
+							Key:       fmt.Sprintf("%s-opt-%d", key, i),
+							Label:     func() string { return item.Label },
+							Tone:      primitive.ToneActiveAccent,
+							Radius:    primitive.RadiusSM,
+							Height:    theme.HeightMD,
+							FillWidth: true,
+							Padding:   s.Padding(0, theme.Space8),
+							Selected:  isSelected,
+							ExtraStyle: []s.Attr{
+								theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+									selBg := cur.Accent.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
+									return s.When(isSelected, s.Background(selBg), s.Hover(s.Background(selBg)))
+								}),
+							},
+							OnClick: func() {
+								tr.SetOpenSelect("")
+								if r.state.SetValue(name, item.Value) {
+									r.persist()
+								}
+							},
+							Children: func(primitive.InteractiveState) {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+									ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(inkCol), s.SingleLine(true))
+									ui.Show(isSelected, func() {
+										ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(accentCol), s.NoShrink(true))
+									})
 								})
-							})
-						})
-						row.OnClick(func() {
-							tr.SetOpenSelect("")
-							if r.state.SetValue(name, item.Value) {
-								r.persist()
-							}
+							},
 						})
 					}
 				})
@@ -249,40 +253,27 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 					_ = r.state.Rev()
 					return choiceIsSelected(r.state, name, multi, item.Value)
 				}
-				attrs := []s.Attr{
-					s.Height(theme.HeightMD), s.Padding(0, theme.Space10),
-					s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1),
+				var disFn func() bool
+				if disabled {
+					disFn = func() bool { return true }
+				}
+				extra := []s.Attr{
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						selBg := cur.Accent.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix))
-						base := []s.Attr{
-							s.Radius(cur.RBtn),
-							s.Background(cur.Card), s.BorderColor(cur.Line), s.TextColor(cur.Ink),
-							theme.HoverAttr(cur.Animating),
-						}
-						if !disabled {
-							base = append(base, s.Hover(s.Background(cur.CardHover)))
-						}
-						base = append(base, s.When(isSel,
+						return s.When(isSel,
 							s.Background(selBg),
 							s.BorderColor(cur.Accent.Alpha(0.55)),
 							s.TextColor(cur.Accent),
 							s.Hover(s.Background(selBg)),
-						))
-						return s.Of(base...)
+						)
 					}),
 				}
 				if disabled {
-					attrs = append(attrs, s.Opacity(0.45))
-				} else {
-					attrs = append(attrs, s.Cursor(s.CursorPointer))
+					extra = append(extra, s.Opacity(0.45))
 				}
-
-				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-ch-%d", key, i)).Style(attrs...).Disabled(disabled).Label(item.Label).Checked(isSel)
-				btn.Children(func() {
-					ui.Text(item.Label).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
-				})
+				var onClick func()
 				if !disabled {
-					btn.OnClick(func() {
+					onClick = func() {
 						if !multi {
 							if r.state.SetValue(name, item.Value) {
 								r.persist()
@@ -307,8 +298,27 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 						if r.state.SetValue(name, next) {
 							r.persist()
 						}
-					})
+					}
 				}
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:        fmt.Sprintf("%s-ch-%d", key, i),
+					Label:      func() string { return item.Label },
+					Tone:       primitive.ToneCard,
+					Radius:     primitive.RadiusBtn,
+					Height:     theme.HeightMD,
+					Padding:    s.Padding(0, theme.Space10),
+					Align:      s.Center,
+					Justify:    s.Center,
+					Selected:   isSel,
+					Disabled:   disFn,
+					ExtraStyle: extra,
+					OnClick:    onClick,
+					Children: func(primitive.InteractiveState) {
+						ui.Text(item.Label).Style(
+							s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+						)
+					},
+				})
 			}
 		})
 	})

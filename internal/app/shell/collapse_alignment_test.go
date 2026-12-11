@@ -51,18 +51,36 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	// #013 Q2：计划卡已移除顶栏折叠开关，执行态直接清爽直呈全部步骤列表，默认绝不自动弹右侧栏。
+	// 执行态计划卡默认展开清爽直呈全部步骤，支持顶栏一键收起/展开，且默认绝不自动弹右侧栏。
 	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("实现核心逻辑") || !h.tester.HasText("1/2") {
-		t.Fatalf("非 Draft 态待办卡应无折叠直呈步骤列表与进度，画面=%q", h.tester.Texts())
+		t.Fatalf("非 Draft 态待办卡应默认展开直呈步骤列表与进度，画面=%q", h.tester.Texts())
 	}
-	if _, ok := h.tester.AccessByRole(ui.RoleButton, "计划 · 2 步 1/2"); ok {
-		t.Fatalf("按 #013 Q2 不应再渲染顶栏折叠按钮，画面=%q", h.tester.Texts())
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, "收起计划"); !ok {
+		t.Fatalf("执行态计划卡应提供顶栏折叠开关，画面=%q", h.tester.Texts())
 	}
 	if h.tester.HasText("停在第 2 步") {
 		t.Fatalf("执行态计划卡不应再渲染已取消的底部状态栏，画面=%q", h.tester.Texts())
 	}
 	if h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelPlan) != nil {
 		t.Fatal("初始挂载执行态待办卡绝不应自动打开右侧计划栏")
+	}
+
+	// 验证一键收起与再次展开状态记忆。
+	if err := h.tester.Click("收起计划"); err != nil {
+		t.Fatalf("点击收起计划失败: %v", err)
+	}
+	h.tester.Advance(320 * time.Millisecond)
+	h.settle()
+	if h.app.AgentRuntime.Workflow.TodoOpen[sess.ID] {
+		t.Fatal("点击收起计划后 TodoOpen[sid] 应置为 false")
+	}
+	if err := h.tester.Click("展开计划"); err != nil {
+		t.Fatalf("点击展开计划失败: %v", err)
+	}
+	h.tester.Advance(320 * time.Millisecond)
+	h.settle()
+	if !h.app.AgentRuntime.Workflow.TodoOpen[sess.ID] {
+		t.Fatal("点击展开计划后 TodoOpen[sid] 应恢复为 true")
 	}
 
 	// 正常动效下全部完成：55ms 途中平滑退场中，320ms 后彻底消失。

@@ -8,8 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -102,31 +102,13 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 		tip = label
 	}
 
-	bg := spec.IdleBg
-	if !bg.IsSet() {
-		bg = s.Transparent
-	}
-
 	copied, onCopy := bindCopyFeedback(spec.Copied, spec.Text, spec.OnWrite)
-
-	attrs := []s.Attr{
-		s.Width(size), s.Height(size),
-		s.Align(s.Center), s.Justify(s.Center),
-		s.Cursor(s.CursorPointer),
-		s.Background(bg),
+	radTok := primitive.RadiusSM
+	if size >= theme.HeightCompact {
+		radTok = primitive.RadiusBtn
+	}
+	extra := []s.Attr{
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			radius := spec.Radius
-			if radius <= 0 {
-				if size >= theme.HeightCompact {
-					radius = cur.RBtn
-				} else {
-					radius = cur.RSM
-				}
-			}
-			hoverBg := spec.HoverBg
-			if !hoverBg.IsSet() {
-				hoverBg = cur.CardHover
-			}
 			fg := spec.IdleFg
 			if !fg.IsSet() {
 				fg = cur.Icon
@@ -135,48 +117,57 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 			if !hoverFg.IsSet() {
 				hoverFg = cur.Ink
 			}
-			parts := make([]s.Attr, 0, 7)
-			parts = append(parts,
-				s.Radius(radius),
-				s.TextColor(fg),
-				s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-			)
-			if cur.Reduced {
-				parts = append(parts,
-					s.Pressed(s.Background(cur.Elevated), s.TextColor(hoverFg)),
-					theme.HoverAttr(cur.Animating),
-				)
-			} else {
-				parts = append(parts,
-					s.Pressed(s.Background(cur.Elevated), s.TextColor(hoverFg), s.Scale(theme.PressScaleDown)),
-					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
-				)
+			parts := make([]s.Attr, 0, 5)
+			if spec.IdleBg.IsSet() {
+				parts = append(parts, s.Background(spec.IdleBg))
 			}
-			parts = append(parts, s.When(copied,
-				s.TextColor(cur.Ok),
-				s.Hover(s.TextColor(cur.Ok)),
-				s.Pressed(s.TextColor(cur.Ok)),
-			))
+			hoverParts := []s.Attr{s.TextColor(hoverFg)}
+			if spec.HoverBg.IsSet() {
+				hoverParts = append(hoverParts, s.Background(spec.HoverBg))
+			}
+			parts = append(parts,
+				s.TextColor(fg),
+				s.Hover(hoverParts...),
+				s.Pressed(s.TextColor(hoverFg)),
+				s.When(copied,
+					s.TextColor(cur.Ok),
+					s.Hover(s.TextColor(cur.Ok)),
+					s.Pressed(s.TextColor(cur.Ok)),
+				),
+			)
 			return s.Of(parts...)
 		}),
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Group().Style(attrs...).Label(label).Tooltip(tip).OnClick(onCopy)
-	btn.Children(func() {
-		ui.Show(copied, func() {
-			slotAttrs := []s.Attr{
-				s.Width(iconSize), s.Height(iconSize),
-				s.Align(s.Center), s.Justify(s.Center),
-			}
-			if !r.Peek().Reduced {
-				slotAttrs = append(slotAttrs, copyCheckPopAttr)
-			}
-			ui.Box().Key(spec.Key + "-check").Style(slotAttrs...).Children(func() {
-				ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          spec.Key,
+		Label:        func() string { return label },
+		Tooltip:      func() string { return tip },
+		Tone:         primitive.ToneGhost,
+		Radius:       radTok,
+		CustomRadius: spec.Radius,
+		Width:        size,
+		Height:       size,
+		Justify:      s.Center,
+		PressScale:   theme.PressScaleDown,
+		ExtraStyle:   extra,
+		OnClick:      onCopy,
+		Children: func(primitive.InteractiveState) {
+			ui.Show(copied, func() {
+				slotAttrs := []s.Attr{
+					s.Width(iconSize), s.Height(iconSize),
+					s.Align(s.Center), s.Justify(s.Center),
+				}
+				if !r.Peek().Reduced {
+					slotAttrs = append(slotAttrs, copyCheckPopAttr)
+				}
+				ui.Box().Key(spec.Key + "-check").Style(slotAttrs...).Children(func() {
+					ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
+				})
+			}, func() {
+				AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{})
 			})
-		}, func() {
-			AnimatedIconGroup(spec.Key+"-copy-anim", icons.Copy, iconSize, s.Color{})
-		})
+		},
 	})
 	return btn, copied
 }
@@ -262,74 +253,65 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	}
 
 	copied, onCopy := bindCopyFeedback(spec.Copied, spec.Text, spec.OnWrite)
-
-	attrs := []s.Attr{
-		s.Height(height), s.Width(stableW),
-		s.Padding(0, padX),
-		s.Justify(s.Center), s.Align(s.Center),
-		s.Cursor(s.CursorPointer),
-		s.NoShrink(true),
-		s.Background(s.Transparent),
+	extra := []s.Attr{
+		s.Width(stableW),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			radius := spec.Radius
-			if radius <= 0 {
-				radius = cur.RSM
-			}
 			ink := spec.Ink
 			if !ink.IsSet() || ink.A == 0 {
 				ink = cur.Ink
 			}
-			parts := make([]s.Attr, 0, 7)
-			parts = append(parts,
-				s.Radius(radius),
+			return s.Of(
 				s.TextColor(ink.Alpha(0.74)),
 				s.Hover(s.Background(ink.Alpha(0.07)), s.TextColor(ink)),
+				s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink)),
+				s.When(copied,
+					s.TextColor(cur.Ok),
+					s.Hover(s.TextColor(cur.Ok)),
+					s.Pressed(s.TextColor(cur.Ok)),
+				),
 			)
-			if cur.Reduced {
-				parts = append(parts,
-					s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink)),
-					theme.HoverAttr(cur.Animating),
-				)
-			} else {
-				parts = append(parts,
-					s.Pressed(s.Background(ink.Alpha(0.12)), s.TextColor(ink), s.Scale(theme.PressScaleDown)),
-					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
-				)
-			}
-			parts = append(parts, s.When(copied,
-				s.TextColor(cur.Ok),
-				s.Hover(s.TextColor(cur.Ok)),
-				s.Pressed(s.TextColor(cur.Ok)),
-			))
-			return s.Of(parts...)
 		}),
 	}
 
-	btn := ui.ButtonBase().Key(spec.Key).Group().Style(attrs...).Label(labelFn).Tooltip(tipFn).OnClick(onCopy)
-	btn.Children(func() {
-		ui.Row().Style(s.Gap(gap), s.Align(s.Center)).Children(func() {
-			ui.Show(copied, func() {
-				slotAttrs := []s.Attr{
-					s.Width(iconSize), s.Height(iconSize),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.NoShrink(true),
-				}
-				if !r.Peek().Reduced {
-					slotAttrs = append(slotAttrs, copyCheckPopAttr)
-				}
-				ui.Box().Key(spec.Key + "-ico-copied").Style(slotAttrs...).Children(func() {
-					ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          spec.Key,
+		Label:        labelFn,
+		Tooltip:      tipFn,
+		Tone:         primitive.ToneGhost,
+		Radius:       primitive.RadiusSM,
+		CustomRadius: spec.Radius,
+		Height:       height,
+		Padding:      s.Padding(0, padX),
+		Justify:      s.Center,
+		ShrinkZero:   true,
+		PressScale:   theme.PressScaleDown,
+		ExtraStyle:   extra,
+		OnClick:      onCopy,
+		Children: func(primitive.InteractiveState) {
+			ui.Row().Style(s.Gap(gap), s.Align(s.Center)).Children(func() {
+				ui.Show(copied, func() {
+					slotAttrs := []s.Attr{
+						s.Width(iconSize), s.Height(iconSize),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.NoShrink(true),
+					}
+					if !r.Peek().Reduced {
+						slotAttrs = append(slotAttrs, copyCheckPopAttr)
+					}
+					ui.Box().Key(spec.Key + "-ico-copied").Style(slotAttrs...).Children(func() {
+						ui.Icon(icons.Check).Style(s.Width(iconSize), s.Height(iconSize))
+					})
+				}, func() {
+					AnimatedIconGroup(spec.Key+"-ico-copy", icons.Copy, iconSize, s.Color{})
 				})
-			}, func() {
-				AnimatedIconGroup(spec.Key+"-ico-copy", icons.Copy, iconSize, s.Color{})
+				ui.Text(func() string {
+					if copied.Get() {
+						return copiedTextFn()
+					}
+					return copyTextFn()
+				}).Key(spec.Key+"-txt").Style(s.FontSize(fontSize), s.SingleLine(true)).Unselectable()
 			})
-			ui.Text(func() string {
-				if copied.Get() {
-					return copiedTextFn()
-				}
-				return copyTextFn()
-			}).Key(spec.Key+"-txt").Style(s.FontSize(fontSize), s.SingleLine(true)).Unselectable()
-		})
+		},
 	})
 	return btn, copied
 }

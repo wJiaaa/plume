@@ -53,78 +53,113 @@ func resolveMenuShellColors(cur theme.Palette, spec MenuItemShellSpec) (activeBg
 	return col.Bg, col.HoverBg, col.PressBg
 }
 
-// MenuItemShell 渲染带统一交互底板与可选固定右勾占位槽的自定义菜单行。
-// 选中行保持透明底（不与悬停态灰底粘连），悬停/键盘激活走 CardHover，按下走 Elevated。
-func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
-	r := theme.Reader()
-	attrs := make([]s.Attr, 0, 14)
-	attrs = append(attrs,
-		s.Width(s.Fill),
-		s.Radius(PopoverRowRadius()),
-		s.Align(s.Center),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			_, hoverBg, pressBg := resolveMenuShellColors(cur, spec)
-			parts := make([]s.Attr, 0, 3)
-			if !spec.NoHoverTransition {
-				parts = append(parts, theme.HoverAttr(cur.Animating))
-			}
-			if !spec.Disabled {
-				if hoverBg.IsSet() {
-					parts = append(parts, s.Hover(s.Background(hoverBg)))
-				}
-				if pressBg.IsSet() {
-					parts = append(parts, s.Pressed(s.Background(pressBg)))
-				}
-			}
-			return s.Of(parts...)
-		}),
-	)
-	if spec.Height > 0 {
-		attrs = append(attrs, s.Height(spec.Height))
+func menuItemHoverHandler(disabled bool, gate *PointerHoverGate, onHover func()) func(bool) {
+	if disabled || onHover == nil {
+		return nil
 	}
+	if gate != nil {
+		return func(in bool) {
+			if in && gate.CanHoverSelect() {
+				onHover()
+			}
+		}
+	}
+	return func(in bool) {
+		if in {
+			onHover()
+		}
+	}
+}
+
+func bindMenuItemPointerMove(btn ui.Element, disabled bool, gate *PointerHoverGate, onHover func()) {
+	if disabled || gate == nil {
+		return
+	}
+	btn.OnPointerMove(func(lx, ly float32) {
+		if gate.OnPointerMove(btn, lx, ly) && onHover != nil {
+			onHover()
+		}
+	})
+}
+
+func menuShellPadding(spec MenuItemShellSpec) s.Attr {
 	if len(spec.Padding) > 0 {
-		attrs = append(attrs, s.Padding(spec.Padding[0], spec.Padding[1:]...))
-	} else if spec.Height > 0 {
-		attrs = append(attrs, s.Padding(0, theme.Space8))
-	} else {
-		attrs = append(attrs, s.Padding(theme.Space6, theme.Space8))
+		return s.Padding(spec.Padding[0], spec.Padding[1:]...)
+	}
+	if spec.Height > 0 {
+		return s.Padding(0, theme.Space8)
+	}
+	return s.Padding(theme.Space6, theme.Space8)
+}
+
+func menuShellLook(r ui.Reader[theme.Palette], spec MenuItemShellSpec) (primitive.BoxTone, []s.Attr) {
+	extra := []s.Attr{s.Radius(PopoverRowRadius())}
+	if spec.Disabled {
+		extra = append(extra, s.Opacity(0.45))
+	}
+	if !spec.DisableHoverHighlight && !spec.NoHoverTransition {
+		tone := primitive.ToneGhost
+		if spec.Danger {
+			tone = primitive.ToneDangerGhost
+		}
+		return tone, extra
 	}
 
+	extra = append(extra, theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		_, hoverBg, pressBg := resolveMenuShellColors(cur, spec)
+		parts := make([]s.Attr, 0, 3)
+		if !spec.NoHoverTransition {
+			parts = append(parts, theme.HoverAttr(cur.Animating))
+		}
+		if !spec.Disabled {
+			if hoverBg.IsSet() {
+				parts = append(parts, s.Hover(s.Background(hoverBg)))
+			}
+			if pressBg.IsSet() {
+				parts = append(parts, s.Pressed(s.Background(pressBg)))
+			}
+		}
+		return s.Of(parts...)
+	}))
 	if spec.Active != nil {
 		readActive := spec.Active
-		attrs = append(attrs, s.Background(func() s.Color {
+		extra = append(extra, s.Background(func() s.Color {
 			if readActive() {
 				activeBg, _, _ := resolveMenuShellColors(r.Get(), spec)
 				return activeBg
 			}
 			return s.Transparent
 		}))
-	} else {
-		attrs = append(attrs, s.Background(s.Transparent))
 	}
+	return primitive.ToneBare, extra
+}
 
+// MenuItemShell 渲染带统一交互底板与可选固定右勾占位槽的自定义菜单行。
+// 选中行保持透明底（不与悬停态灰底粘连），悬停/键盘激活走 CardHover，按下走 Elevated。
+func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
+	r := theme.Reader()
+	tone, extra := menuShellLook(r, spec)
+
+	labelFn := spec.Label
+	if labelFn == nil {
+		labelFn = func() string { return "" }
+	}
+	var tooltipFn func() string
+	if !spec.Disabled && spec.Tooltip != "" {
+		tip := spec.Tooltip
+		tooltipFn = func() string { return tip }
+	}
+	var disFn func() bool
 	if spec.Disabled {
-		attrs = append(attrs, s.Opacity(0.45))
-	} else {
-		attrs = append(attrs, s.Cursor(s.CursorPointer))
+		disFn = func() bool { return true }
 	}
-
-	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Role(ui.RoleMenuItem).Disabled(spec.Disabled)
-	if spec.Label != nil {
-		btn.Label(spec.Label)
-	} else {
-		btn.Label("")
+	var activeFn func() bool
+	if tone != primitive.ToneBare {
+		activeFn = spec.Active
 	}
-	primitive.ApplyFocusRing(btn, primitive.FocusRingSpec{})
+	var onClick func()
 	if !spec.Disabled {
-		btn.Group()
-		if spec.Tooltip != "" {
-			btn.Tooltip(spec.Tooltip)
-		}
-		bindMenuItemHover(btn, spec.PointerGate, spec.OnHover)
-	}
-	if spec.Ref != nil {
-		btn.Ref(spec.Ref)
+		onClick = spec.OnClick
 	}
 
 	gap := spec.Gap
@@ -147,46 +182,38 @@ func MenuItemShell(spec MenuItemShellSpec, body func()) ui.Element {
 	})
 	showCheckSlot := spec.ReserveCheckSlot || spec.Selected != nil
 
-	btn.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(align), s.Gap(gap)).Children(func() {
-			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				if body != nil {
-					body()
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        spec.Key,
+		Label:      labelFn,
+		Tooltip:    tooltipFn,
+		Tone:       tone,
+		Radius:     primitive.RadiusMenuItem,
+		Height:     spec.Height,
+		FillWidth:  true,
+		Padding:    menuShellPadding(spec),
+		Align:      s.Center,
+		Role:       ui.RoleMenuItem,
+		Active:     activeFn,
+		Disabled:   disFn,
+		ExtraStyle: extra,
+		Ref:        spec.Ref,
+		OnHover:    menuItemHoverHandler(spec.Disabled, spec.PointerGate, spec.OnHover),
+		OnClick:    onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(align), s.Gap(gap)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					if body != nil {
+						body()
+					}
+				})
+				if showCheckSlot {
+					renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, checkSize, checkColFn)
 				}
 			})
-			if showCheckSlot {
-				renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, checkSize, checkColFn)
-			}
-		})
+		},
 	})
-
-	if !spec.Disabled && spec.OnClick != nil {
-		btn.OnClick(spec.OnClick)
-	}
+	bindMenuItemPointerMove(btn, spec.Disabled, spec.PointerGate, spec.OnHover)
 	return btn
-}
-
-func bindMenuItemHover(btn ui.Element, gate *PointerHoverGate, onHover func()) {
-	if gate != nil {
-		btn.OnHover(func(in bool) {
-			if in && gate.CanHoverSelect() && onHover != nil {
-				onHover()
-			}
-		})
-		btn.OnPointerMove(func(lx, ly float32) {
-			if gate.OnPointerMove(btn, lx, ly) && onHover != nil {
-				onHover()
-			}
-		})
-		return
-	}
-	if onHover != nil {
-		btn.OnHover(func(in bool) {
-			if in {
-				onHover()
-			}
-		})
-	}
 }
 
 func renderMenuCheckSlot(reserve bool, selectedFn func() bool, size float32, col func() s.Color) {

@@ -176,7 +176,7 @@ func TestCardSurfaceColorAndStateReset(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, s.Hex("#339cff"), 0.6)
 		got := CardSurfaceColor(p)
-		want := p.Float.Mix(p.Shell, 0.45)
+		want := p.Float
 		if got != want {
 			t.Fatalf("dark=%v CardSurfaceColor=%+v, want %+v", dark, got, want)
 		}

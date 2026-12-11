@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/style"
+
+	"plume/internal/ui/atoms/mascot"
+	"plume/internal/ui/tokens/theme"
 )
 
 const avatarEyeHex = "#141417"
@@ -25,37 +28,14 @@ type avatarShapeArt struct {
 	face      avatarFaceSpec
 }
 
-// 16 种精调智能体颜料色值（与 mascot 16 色盘单一事实源对齐，去荧光感且浅/深双主题通透耐看）。
-var avatarColorHexMap = map[AvatarColor]string{
-	"blue":   "#2d6ff7",
-	"green":  "#19975a",
-	"pink":   "#d93884",
-	"teal":   "#0f948e",
-	"violet": "#7c52ec",
-	"brown":  "#7a5338",
-	"orange": "#e5781c",
-	"red":    "#dc4444",
-	"yellow": "#cf8f14",
-	"indigo": "#4e56e5",
-	"lime":   "#5c9c24",
-	"sky":    "#1b8fd8",
-	"rose":   "#e05176",
-	"mint":   "#1ca374",
-	"coral":  "#e65f40",
-	"plum":   "#9c43b8",
-}
-
-// AvatarColorHex 返回指定形象颜色的十六进制颜料色值；未知色值回退为 blue。
+// AvatarColorHex 返回指定形象颜色的十六进制颜料色值（复用 mascot 16 色盘单一事实源）；未知色值回退为 blue。
 func AvatarColorHex(color AvatarColor) string {
-	if hex, ok := avatarColorHexMap[color]; ok {
-		return hex
-	}
-	return avatarColorHexMap["blue"]
+	return strings.ToLower(theme.ColorToHex(AvatarColorUI(color)))
 }
 
-// AvatarColorUI 返回指定形象颜色对应的 MyGo ui.Color；未知色值回退为 blue。
+// AvatarColorUI 返回指定形象颜色对应的 MyGo ui.Color（复用 mascot 16 色盘单一事实源）；未知色值回退为 blue。
 func AvatarColorUI(color AvatarColor) style.Color {
-	return style.Hex(AvatarColorHex(color))
+	return mascot.ColorByName(string(color))
 }
 
 var avatarShapeArtTable = buildAvatarShapeArtTable()

@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -192,7 +193,15 @@ func buildHandedOffStripRow(pal ui.Reader[theme.Palette], readMsgs func() locale
 			ui.Show(func() bool { return stepFn() != "" }, func() {
 				ui.Show(func() bool { return rowMemo.Get().item.Status == HandedOffRunning }, func() {
 					ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-						anim.PlumeGlideText(stepFn, 13, palFaint(pal), palInk(pal), ui.Untrack(readRed))
+						primitive.Text(primitive.TextSpec{
+							Value:         stepFn,
+							FontSize:      13,
+							Color:         palFaint(pal),
+							GlideLitColor: palInk(pal),
+							TabularNums:   true,
+							SingleLine:    true,
+							Glide:         func() bool { return !readRed() },
+						})
 					})
 				}, func() {
 					ui.Text(stepFn).Style(

@@ -327,9 +327,19 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		}
 		firstWidthSync = false
 	})
-	dockWantMemo := ui.NewMemo(func() bool {
+	a.AgentRuntime.Workflow.EnsureInit()
+	planDockSig := a.AgentRuntime.Workflow.Plans.SessionSignal(cp.SessionID)
+	envOpenMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainSettings, kit.DomainOverlays, kit.DomainLayout)
 		return canDockMemo.Get() && a.Prefs.EnvironmentCardPrefs().Open
+	})
+	planDockWantMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainSettings, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		_ = planDockSig.Get()
+		return canDockMemo.Get() && sv != nil && cards.HasRightDockedPlan(a.App, sv, "")
+	})
+	dockWantMemo := ui.NewMemo(func() bool {
+		return envOpenMemo.Get() || planDockWantMemo.Get()
 	})
 	dockProgress := anim.AnimateToOrJump(
 		func() float32 { return boolFloat(dockWantMemo.Get()) },
@@ -351,10 +361,27 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 		return kit.SplitShellWidth(envState.DockLaneWidth(), prog)
 	})
 	dockShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && (dockWantMemo.Get() || curDockWMemo.Get() >= 0.5) })
-	ui.Watch(dockShownMemo.Get, func(shown, _ bool) {
+	envDockedShownMemo := ui.NewMemo(func() bool {
+		return ownsEnvMemo.Get() && (envOpenMemo.Get() || (!planDockWantMemo.Get() && dockShownMemo.Get()))
+	})
+	planDockedShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && planDockWantMemo.Get() })
+	ui.Watch(envDockedShownMemo.Get, func(shown, _ bool) {
 		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
 			envState.DockedActive = shown
 		}
+	})
+	firstPlanDockWatch := true
+	ui.Watch(planDockedShownMemo.Get, func(shown, _ bool) {
+		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
+			changed := envState.RightPlanDocked != shown
+			envState.RightPlanDocked = shown
+			if changed && !firstPlanDockWatch {
+				if cur := ui.Current(); cur != nil {
+					cur.Post(envState.Touch)
+				}
+			}
+		}
+		firstPlanDockWatch = false
 	})
 	stage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 	stageSize := stage.Size()
@@ -383,13 +410,17 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 				ui.Column().Key(paneScopedKey(cp, "env-dock-col")).Style(
 					s.Width(envState.DockLaneWidth()), s.NoShrink(true), s.Height(s.Fill), s.Padding(12, 14, 12, 0), s.Gap(12),
 				).PassThrough(true).IgnoreInput(func() bool { return !dockWantMemo.Get() }).Children(func() {
-					if a.host.BuildEnvironmentCard != nil {
-						prev := a.Overlays.RenderPane
-						a.Overlays.RenderPane = cp
-						a.host.BuildEnvironmentCard(sv, ui.Untrack(readRawW))
-						a.Overlays.RenderPane = prev
-					}
-					cards.BuildDockedTodoCard(a.App, a.host.Cards, sv, max(paneH.Peek(), cp.PaneRect.H))
+					ui.Show(envDockedShownMemo.Get, func() {
+						if a.host.BuildEnvironmentCard != nil {
+							prev := a.Overlays.RenderPane
+							a.Overlays.RenderPane = cp
+							a.host.BuildEnvironmentCard(sv, ui.Untrack(readRawW))
+							a.Overlays.RenderPane = prev
+						}
+					})
+					cards.BuildDockedTodoCardLive(a.App, a.host.Cards, sv, func() float32 {
+						return max(paneH.Get(), cp.PaneRect.H)
+					}, envOpenMemo.Get)
 					ui.Show(func() bool { return dockProgress.Get() < 0.999 }, func() {
 						ui.Box().Style(
 							absFillStyles(
@@ -408,7 +439,10 @@ func (a *view) buildChatStageWithDock(sv *state.SessionView, cp *pane.ChatPane, 
 			s.ZIndex(28),
 			s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) }),
 		).PassThrough(true).Children(func() {
+			prev := a.Overlays.RenderPane
+			a.Overlays.RenderPane = cp
 			composer.BuildComposerFor(a.App, a.host.Composer, cp)
+			a.Overlays.RenderPane = prev
 		})
 		a.buildFloatingApprovalOverlay(cp, curDockWMemo.Get)
 	})

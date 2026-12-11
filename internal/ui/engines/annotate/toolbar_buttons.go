@@ -5,15 +5,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 var (
-	glassBtnBaseStyle = s.Of(
-		s.Width(toolbarBtnSize), s.Height(toolbarBtnSize),
-		s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
-	)
 	glassBtnIdleStyle = s.Of(
 		s.Background(s.Transparent), s.TextColor(glassIconIdle), s.Opacity(1),
 		s.Hover(s.Background(glassHoverBg), s.TextColor(glassIconHover)),
@@ -24,9 +21,7 @@ var (
 	glassBtnDisabledStyle = s.Of(
 		s.Background(s.Transparent), s.TextColor(glassIconIdle), s.Opacity(0.30),
 	)
-	cancelBtnBaseStyle = s.Of(
-		s.Height(toolbarBtnSize), s.Padding(0, 10), s.Radius(8),
-		s.Align(s.Center), s.Justify(s.Center),
+	cancelBtnColorStyle = s.Of(
 		s.TextColor(glassIconIdle), s.Hover(s.TextColor(glassIconHover)),
 	)
 	confirmBtnEnabledStyle = s.Of(
@@ -37,82 +32,103 @@ var (
 	)
 )
 
+func glassBtnCursorAttr(grabbingFn, disabledFn func() bool) s.Attr {
+	return s.Cursor(func() s.CursorShape {
+		if grabbingFn != nil && grabbingFn() {
+			return s.CursorGrabbing
+		}
+		if disabledFn != nil && disabledFn() {
+			return s.CursorDefault
+		}
+		return s.CursorPointer
+	})
+}
+
 func buildBarDivider() {
 	ui.Box().Style(s.Width(1), s.Height(20), s.Margin(0, 6), s.Background(glassDivider))
 }
 
 func buildGlassIconBtn(pal ui.Reader[theme.Palette], key string, ic *ui.SVG, iconSz float32, label string, activeFn, disabledFn, grabbingFn func() bool, onClick func()) {
 	isDisabled := func() bool { return disabledFn != nil && disabledFn() }
-	btn := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Disabled(isDisabled).Style(
-		glassBtnBaseStyle,
-		theme.HoverOf(pal),
-		s.Cursor(func() s.CursorShape {
-			if grabbingFn != nil && grabbingFn() {
-				return s.CursorGrabbing
-			}
-			if !isDisabled() {
-				return s.CursorPointer
-			}
-			return 0
-		}),
-		s.Dynamic(func() s.Attr {
-			if isDisabled() {
-				return glassBtnDisabledStyle
-			}
-			if activeFn != nil && activeFn() {
-				return glassBtnActiveStyle
-			}
-			return glassBtnIdleStyle
-		}),
-	)
-	btn.Children(func() {
-		ui.Icon(ic).Style(s.Width(iconSz), s.Height(iconSz))
-	})
-	btn.OnClick(onClick)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        func() string { return label },
+		Tooltip:      func() string { return label },
+		Tone:         primitive.ToneBare,
+		CustomRadius: 8,
+		Width:        toolbarBtnSize,
+		Height:       toolbarBtnSize,
+		Justify:      s.Center,
+		Disabled:     isDisabled,
+		ExtraStyle: []s.Attr{
+			theme.HoverOf(pal),
+			glassBtnCursorAttr(grabbingFn, isDisabled),
+			s.Dynamic(func() s.Attr {
+				if isDisabled() {
+					return glassBtnDisabledStyle
+				}
+				if activeFn != nil && activeFn() {
+					return glassBtnActiveStyle
+				}
+				return glassBtnIdleStyle
+			}),
+		},
+		OnClick: onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Icon(ic).Style(s.Width(iconSz), s.Height(iconSz))
+		},
+	}).KeepFocus()
 }
 
 func buildCancelBtn(pal ui.Reader[theme.Palette], key, label string, grabbingFn func() bool, onClick func()) {
-	btn := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Style(
-		cancelBtnBaseStyle,
-		theme.HoverOf(pal),
-		s.Cursor(func() s.CursorShape {
-			if grabbingFn != nil && grabbingFn() {
-				return s.CursorGrabbing
-			}
-			return s.CursorPointer
-		}),
-	)
-	btn.Children(func() {
-		ui.Icon(icons.Close).Style(s.Width(17), s.Height(17))
-	})
-	btn.OnClick(onClick)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        func() string { return label },
+		Tooltip:      func() string { return label },
+		Tone:         primitive.ToneBare,
+		CustomRadius: 8,
+		Height:       toolbarBtnSize,
+		Padding:      s.Padding(0, 10),
+		Justify:      s.Center,
+		ExtraStyle: []s.Attr{
+			cancelBtnColorStyle,
+			theme.HoverOf(pal),
+			glassBtnCursorAttr(grabbingFn, nil),
+		},
+		OnClick: onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Icon(icons.Close).Style(s.Width(17), s.Height(17))
+		},
+	}).KeepFocus()
 }
 
 func buildConfirmBtn(pal ui.Reader[theme.Palette], key string, ic *ui.SVG, label string, disabledFn, grabbingFn func() bool, onClick func()) {
 	isDisabled := func() bool { return disabledFn != nil && disabledFn() }
-	btn := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Disabled(isDisabled).Style(
-		glassBtnBaseStyle,
-		theme.HoverOf(pal),
-		s.Cursor(func() s.CursorShape {
-			if grabbingFn != nil && grabbingFn() {
-				return s.CursorGrabbing
-			}
-			if !isDisabled() {
-				return s.CursorPointer
-			}
-			return 0
-		}),
-		s.Dynamic(func() s.Attr {
-			if isDisabled() {
-				return confirmBtnDisabledStyle
-			}
-			return confirmBtnEnabledStyle
-		}),
-	)
-	btn.Children(func() {
-		ui.Icon(ic).Style(s.Width(17), s.Height(17), s.TextColor(glassActiveFg))
-	})
-	btn.OnClick(onClick)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        func() string { return label },
+		Tooltip:      func() string { return label },
+		Tone:         primitive.ToneBare,
+		CustomRadius: 8,
+		Width:        toolbarBtnSize,
+		Height:       toolbarBtnSize,
+		Justify:      s.Center,
+		Disabled:     isDisabled,
+		ExtraStyle: []s.Attr{
+			theme.HoverOf(pal),
+			glassBtnCursorAttr(grabbingFn, isDisabled),
+			s.Dynamic(func() s.Attr {
+				if isDisabled() {
+					return confirmBtnDisabledStyle
+				}
+				return confirmBtnEnabledStyle
+			}),
+		},
+		OnClick: onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Icon(ic).Style(s.Width(17), s.Height(17), s.TextColor(glassActiveFg))
+		},
+	}).KeepFocus()
 }
 
 func toolIcon(k ToolKind) *ui.SVG {

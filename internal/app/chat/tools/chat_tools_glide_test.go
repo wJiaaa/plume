@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -77,7 +77,15 @@ func TestGlideLightsOnlyPartOfText(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c = ui.Current()
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
-			anim.PlumeGlideText(label, 14, s.Hex("#999999"), s.Hex("#111111"), false)
+			primitive.Text(primitive.TextSpec{
+				Value:         func() string { return label },
+				FontSize:      14,
+				Color:         func() s.Color { return s.Hex("#999999") },
+				GlideLitColor: func() s.Color { return s.Hex("#111111") },
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         func() bool { return true },
+			})
 		})
 	}, 520, 32)
 	r, ok := tt.Find(label)
@@ -85,9 +93,9 @@ func TestGlideLightsOnlyPartOfText(t *testing.T) {
 		t.Fatal("未找到汇总文字")
 	}
 	sample := func(phase float64) *image.RGBA {
-		delta := phase*anim.PlumeGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+		delta := phase*primitive.GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
 		if delta <= 0 {
-			delta += anim.PlumeGlidePeriodMs
+			delta += primitive.GlidePeriodMs
 		}
 		tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 		return cloneRGBA(tt.Image())

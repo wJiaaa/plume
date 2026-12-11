@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """独立单责正反例夹具自测矩阵：验证 scripts/ci/check-code-readability.sh 的 R1–R5 AST 规则、棘轮基线、CLI 校验与安全缓存回退精确生效且零误报。"""
 
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess

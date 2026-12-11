@@ -13,12 +13,16 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-// Phase 5 新增的环境卡片内建分节标识（与 environment 既有 5 分节并列注册）。
+// Phase 5 及概览重构新增的环境卡片内建分节标识（与 environment 既有 5 分节并列注册）。
 const (
-	SectionScripts     environment.SectionID = "scripts"
-	SectionJobs        environment.SectionID = "jobs"
-	SectionWakeups     environment.SectionID = "wakeups"
-	SectionCompactions environment.SectionID = "compactions"
+	SectionQuickPanels   environment.SectionID = "quickPanels"
+	SectionScripts       environment.SectionID = "scripts"
+	SectionSubagents     environment.SectionID = "subagents"
+	SectionSideQuestions environment.SectionID = "sideQuestions"
+	SectionJobs          environment.SectionID = "jobs"
+	SectionWakeups       environment.SectionID = "wakeups"
+	SectionSkills        environment.SectionID = "skills"
+	SectionCompactions   environment.SectionID = "compactions"
 )
 
 // URLOpener 抽象链接打开能力，预留给 P9 内置浏览器与系统默认浏览器分流。
@@ -122,10 +126,23 @@ func (ic Icons) ScriptIcon(kind scripts.ScriptIcon) *ui.SVG {
 
 // Labels 定义注册制环境卡片新增分节的中英文可注入文案（不硬编码未知 locales key）。
 type Labels struct {
-	SectionScripts     string
-	SectionJobs        string
-	SectionWakeups     string
-	SectionCompactions string
+	SectionQuickPanels   string
+	SectionScripts       string
+	SectionSubagents     string
+	SectionSideQuestions string
+	SectionJobs          string
+	SectionWakeups       string
+	SectionSkills        string
+	SectionCompactions   string
+
+	QuickReview   string
+	QuickFiles    string
+	QuickTerminal string
+	QuickPlugins  string
+	PluginsMarket string
+	PluginsEmpty  string
+	OpenAction    string
+	ViewAllAction string
 
 	AddProjectScript string
 	AddScript        string
@@ -150,31 +167,43 @@ type Labels struct {
 	WakeupsAttention func(checkIns, prompts, loops int) string
 }
 
-// DefaultLabels 返回对齐 Electron 原版中文规范的默认环境卡片文案。
+// DefaultLabels 返回对齐中文规范的默认环境卡片文案。
 func DefaultLabels() Labels {
 	return Labels{
-		SectionScripts:     "项目脚本",
-		SectionJobs:        "后台任务",
-		SectionWakeups:     "定时任务",
-		SectionCompactions: "压缩记录",
-		AddProjectScript:   "添加项目脚本",
-		AddScript:          "添加脚本",
-		ScriptActions:      "脚本菜单",
-		FromRepoFile:       "来自 .plume/scripts.json",
-		RunScriptTip:       func(name string) string { return "运行 " + name },
-		EditScriptLabel:    func(name string) string { return "编辑 " + name },
-		ImportLabel:        func(name string) string { return "导入 " + name },
-		OpenPortTip:        func(u string) string { return "打开 " + u },
-		MonitorBadge:       "监视",
-		MonitorTip:         "有新输出就会叫醒 agent，每送一批就是一轮",
-		StopAction:         "停止",
-		CancelAction:       "取消",
-		PlanCheckIn:        "检查",
-		PlanPrompt:         "定时任务",
-		PlanLoop:           "轮询",
-		NextAt:             func(when string) string { return "下次 " + when },
-		ExpiresAt:          func(when string) string { return when + " 到期" },
-		CompactionCount:    func(count int) string { return fmt.Sprintf("压缩过 %d 次", count) },
+		SectionQuickPanels:   "快捷入口",
+		SectionScripts:       "项目脚本",
+		SectionSubagents:     "子代理",
+		SectionSideQuestions: "侧边提问",
+		SectionJobs:          "后台任务",
+		SectionWakeups:       "定时任务",
+		SectionSkills:        "已用技能",
+		SectionCompactions:   "压缩记录",
+		QuickReview:          "审查",
+		QuickFiles:           "文件",
+		QuickTerminal:        "终端",
+		QuickPlugins:         "插件",
+		PluginsMarket:        "插件市场",
+		PluginsEmpty:         "暂无已安装插件面板",
+		OpenAction:           "打开",
+		ViewAllAction:        "查看全部",
+		AddProjectScript:     "添加项目脚本",
+		AddScript:            "添加脚本",
+		ScriptActions:        "脚本菜单",
+		FromRepoFile:         "来自 .plume/scripts.json",
+		RunScriptTip:         func(name string) string { return "运行 " + name },
+		EditScriptLabel:      func(name string) string { return "编辑 " + name },
+		ImportLabel:          func(name string) string { return "导入 " + name },
+		OpenPortTip:          func(u string) string { return "打开 " + u },
+		MonitorBadge:         "监视",
+		MonitorTip:           "有新输出就会叫醒 agent，每送一批就是一轮",
+		StopAction:           "停止",
+		CancelAction:         "取消",
+		PlanCheckIn:          "检查",
+		PlanPrompt:           "定时任务",
+		PlanLoop:             "轮询",
+		NextAt:               func(when string) string { return "下次 " + when },
+		ExpiresAt:            func(when string) string { return when + " 到期" },
+		CompactionCount:      func(count int) string { return fmt.Sprintf("压缩过 %d 次", count) },
 		JobsAttention: func(monitors int) string {
 			if monitors <= 0 {
 				return ""
@@ -200,11 +229,57 @@ func DefaultLabels() Labels {
 	}
 }
 
+// LabelsForLocale 按语言代码返回中/英双语标签集合。
+func LabelsForLocale(loc string) Labels {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(loc)), "zh") || strings.TrimSpace(loc) == "" {
+		return DefaultLabels()
+	}
+	d := DefaultLabels()
+	d.SectionQuickPanels = "Shortcuts"
+	d.SectionScripts = "Scripts"
+	d.SectionSubagents = "Subagents"
+	d.SectionSideQuestions = "Side Questions"
+	d.SectionJobs = "Background Tasks"
+	d.SectionWakeups = "Scheduled"
+	d.SectionSkills = "Skills Used"
+	d.SectionCompactions = "Compactions"
+	d.QuickReview = "Review"
+	d.QuickFiles = "Files"
+	d.QuickTerminal = "Terminal"
+	d.QuickPlugins = "Plugins"
+	d.PluginsMarket = "Plugin Marketplace"
+	d.PluginsEmpty = "No plugin panels available"
+	d.OpenAction = "Open"
+	d.ViewAllAction = "View all"
+	d.AddProjectScript = "Add project script"
+	d.AddScript = "Add script"
+	d.ScriptActions = "Script actions"
+	d.FromRepoFile = "From .plume/scripts.json"
+	d.RunScriptTip = func(name string) string { return "Run " + name }
+	d.EditScriptLabel = func(name string) string { return "Edit " + name }
+	d.ImportLabel = func(name string) string { return "Import " + name }
+	d.OpenPortTip = func(u string) string { return "Open " + u }
+	d.MonitorBadge = "Monitor"
+	d.StopAction = "Stop"
+	d.CancelAction = "Cancel"
+	d.CompactionCount = func(count int) string { return fmt.Sprintf("Compacted %d times", count) }
+	return d
+}
+
 // Resolve 补齐空字段，保证所有闭包与文案非空可安全调用。
 func (l Labels) Resolve() Labels {
 	d := DefaultLabels()
+	if l.SectionQuickPanels == "" {
+		l.SectionQuickPanels = d.SectionQuickPanels
+	}
 	if l.SectionScripts == "" {
 		l.SectionScripts = d.SectionScripts
+	}
+	if l.SectionSubagents == "" {
+		l.SectionSubagents = d.SectionSubagents
+	}
+	if l.SectionSideQuestions == "" {
+		l.SectionSideQuestions = d.SectionSideQuestions
 	}
 	if l.SectionJobs == "" {
 		l.SectionJobs = d.SectionJobs
@@ -212,8 +287,35 @@ func (l Labels) Resolve() Labels {
 	if l.SectionWakeups == "" {
 		l.SectionWakeups = d.SectionWakeups
 	}
+	if l.SectionSkills == "" {
+		l.SectionSkills = d.SectionSkills
+	}
 	if l.SectionCompactions == "" {
 		l.SectionCompactions = d.SectionCompactions
+	}
+	if l.QuickReview == "" {
+		l.QuickReview = d.QuickReview
+	}
+	if l.QuickFiles == "" {
+		l.QuickFiles = d.QuickFiles
+	}
+	if l.QuickTerminal == "" {
+		l.QuickTerminal = d.QuickTerminal
+	}
+	if l.QuickPlugins == "" {
+		l.QuickPlugins = d.QuickPlugins
+	}
+	if l.PluginsMarket == "" {
+		l.PluginsMarket = d.PluginsMarket
+	}
+	if l.PluginsEmpty == "" {
+		l.PluginsEmpty = d.PluginsEmpty
+	}
+	if l.OpenAction == "" {
+		l.OpenAction = d.OpenAction
+	}
+	if l.ViewAllAction == "" {
+		l.ViewAllAction = d.ViewAllAction
 	}
 	if l.AddProjectScript == "" {
 		l.AddProjectScript = d.AddProjectScript

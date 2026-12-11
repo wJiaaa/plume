@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
@@ -135,9 +134,6 @@ func buildAgentPlanHooks(sid string, readModel func() (string, string), readRedu
 		},
 		Chevron: func(open *ui.Signal[bool], size float32, col func() s.Color) {
 			kit.DropdownChevron("todo-chevron-"+sid, open, size, col)
-		},
-		ActiveTitle: func(text func() string, fontSize float32, baseCol, litCol func() s.Color) {
-			anim.PlumeGlideText(text, fontSize, baseCol, litCol, initReduced())
 		},
 	}
 }
@@ -310,9 +306,9 @@ func buildSubstepFromToolCall(tc *state.ToolCallEntry, fallbackID string) (state
 		Input: pa.Effective, PartialInput: tc.PartialInput, Done: tc.Done, Failed: tc.IsRealFailure(), DurationSec: durSec,
 	})
 }
-func resolveTodoPlanTitle(a *state.App, view *state.SessionView, approvedTitle string, firstTodoMsgIdx int) string {
-	if approvedTitle != "" {
-		return statewf.TrimTodoLine(approvedTitle, todoMaxGoalRunes)
+func resolveTodoFullGoal(a *state.App, view *state.SessionView, approvedTitle string, firstTodoMsgIdx int) string {
+	if t := strings.TrimSpace(approvedTitle); t != "" {
+		return t
 	}
 	limit := len(view.Messages)
 	if firstTodoMsgIdx >= 0 && firstTodoMsgIdx < limit {
@@ -321,14 +317,14 @@ func resolveTodoPlanTitle(a *state.App, view *state.SessionView, approvedTitle s
 	for i := limit - 1; i >= 0; i-- {
 		if m := view.Messages[i]; m != nil && m.Mine && !m.Steered {
 			if txt := statewf.TodoFirstNonEmptyLine(m.Text); txt != "" {
-				return statewf.TrimTodoLine(txt, todoMaxGoalRunes)
+				return strings.TrimSpace(txt)
 			}
 		}
 	}
 	if a != nil && view.Id != "" {
 		for _, sess := range a.Sessions {
 			if sess.ID == view.Id {
-				return statewf.TrimTodoLine(sess.Title, todoMaxGoalRunes)
+				return strings.TrimSpace(sess.Title)
 			}
 		}
 	}

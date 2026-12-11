@@ -130,10 +130,14 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 		return
 	}
 
+	align := overlay.AlignEnd
+	if st.UsePointAnchor {
+		align = overlay.AlignStart
+	}
 	spec := overlay.PopoverSpec{
 		Key:       "env-sections-popover",
 		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
+		Align:     align,
 		Width:     overlay.PopoverWidthDefault,
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
@@ -145,7 +149,46 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 			st.Touch()
 		},
 		Body: func(ui.Element) {
-			overlay.MenuSection("env-sections-title", m.EnvSectionsTitle(), sectionsMenuHeaderPad)
+			r := theme.Reader()
+			showAllText := "Show all"
+			if m.EnvSectionsTitle() == "显示哪些内容" {
+				showAllText = "全部显示"
+			}
+			ui.Row().Key("env-sections-hdr").Style(
+				s.Width(s.Fill), s.Padding(sectionsMenuHeaderPad, theme.Space10, theme.Space4, theme.Space10),
+				s.Align(s.Center), s.Gap(theme.Space6),
+			).Children(func() {
+				ui.Text(m.EnvSectionsTitle()).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
+				ui.Show(func() bool {
+					return len(host.currentPrefs().Hidden) > 0 && host.OnSavePrefs != nil
+				}, func() {
+					resetBtn := ui.ButtonBase().Key("env-sec-show-all").Label(showAllText).Style(
+						s.Height(20), s.Padding(0, theme.Space4), s.Cursor(s.CursorPointer), s.Align(s.Center),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RSM), s.Background(s.Transparent),
+								s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating),
+							)
+						}),
+					)
+					resetBtn.Children(func() {
+						ui.Text(showAllText).Style(
+							s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightMedium),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+							s.SingleLine(true),
+						)
+					})
+					resetBtn.OnClick(func() {
+						next := host.currentPrefs().Normalized()
+						next.Hidden = nil
+						host.OnSavePrefs(next)
+					})
+				})
+			})
 			for _, meta := range catalog {
 				secID := meta.ID
 				overlay.MenuItem(overlay.MenuItemSpec{

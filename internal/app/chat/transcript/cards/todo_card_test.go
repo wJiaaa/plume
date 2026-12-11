@@ -100,9 +100,9 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		}
 	}
 
-	// 验证运行态零顶栏折叠按钮、零执行底栏与零暂停按钮。
-	if _, ok := tt.AccessByRole(ui.RoleButton, "计划 · 3 步 1/3"); ok {
-		t.Fatalf("按 #013 Q2 计划卡已移除顶栏折叠按钮，画面=%q", tt.Texts())
+	// 验证顶栏折叠按钮存在且可平滑收起/恢复展开，同时保持零执行底栏与零暂停按钮。
+	if _, ok := tt.AccessByRole(ui.RoleButton, "计划 · 3 步 1/3"); !ok {
+		t.Fatalf("计划卡应保留顶栏一键折叠/展开热区，画面=%q", tt.Texts())
 	}
 	if _, ok := tt.Find("1/3"); !ok {
 		t.Fatalf("未找到进度计数 1/3")
@@ -118,6 +118,24 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 	}
 	if longTextAcc.Bounds.H > 24 || longTextAcc.Bounds.W > 320 {
 		t.Fatalf("紧凑停靠卡长条目文本应单行不折行（期望高度 ≤ 24px 且 W ≤ 320），实际=%+v", longTextAcc.Bounds)
+	}
+
+	// 点击收起按钮后步骤列表平滑收拢并持久化 TodoOpen=false，再点展开恢复步骤可见。
+	if err := tt.Click("收起计划"); err != nil {
+		t.Fatalf("点击收起计划按钮失败: %v", err)
+	}
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if a.AgentRuntime.Workflow.TodoOpen["s-run"] {
+		t.Fatal("收起计划后应持久化 TodoOpen[sid]=false")
+	}
+	if err := tt.Click("展开计划"); err != nil {
+		t.Fatalf("点击展开计划按钮失败: %v", err)
+	}
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if !a.AgentRuntime.Workflow.TodoOpen["s-run"] {
+		t.Fatal("重新展开计划后应持久化 TodoOpen[sid]=true")
 	}
 	assertCleanReactive(t, tt)
 }

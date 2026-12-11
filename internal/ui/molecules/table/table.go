@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -99,18 +100,6 @@ func Table(spec TableSpec) ui.Element {
 		colStyles[i] = tableCellStyle(col)
 	}
 	rowBaseAttr := s.Of(s.Width(s.Fill), s.Padding(padY, padX))
-	rowClickAttr := s.Of(
-		rowBaseAttr,
-		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Hover(s.Background(cur.CardHover)),
-				s.Pressed(s.Background(cur.Elevated)),
-				theme.HoverAttr(cur.Animating),
-			)
-		}),
-	)
 
 	wrap := applyKey(ui.Column(), spec.Key).Style(
 		tableWrapBaseStyle,
@@ -124,21 +113,7 @@ func Table(spec TableSpec) ui.Element {
 	).Role(ui.RoleList).Label(spec.Label)
 
 	renderRow := func(item tableRowItem, indexOf func() int) {
-		var rowEl ui.Element
-		if spec.OnRowClick != nil {
-			rowEl = applyKey(ui.ButtonBase(), item.key).Style(rowClickAttr).OnClick(func() {
-				idx := item.index
-				if indexOf != nil {
-					idx = ui.Untrack(indexOf)
-				}
-				if idx >= 0 {
-					spec.OnRowClick(idx)
-				}
-			})
-		} else {
-			rowEl = applyKey(ui.Box(), item.key).Style(rowBaseAttr)
-		}
-		rowEl.Children(func() {
+		renderCells := func() {
 			ui.Row().Style(tableRowInnerStyle).Children(func() {
 				for colIdx := range spec.Columns {
 					cell := ui.Row().Key(fmt.Sprintf("%s-c-%d", item.key, colIdx)).Style(colStyles[colIdx])
@@ -158,7 +133,30 @@ func Table(spec TableSpec) ui.Element {
 					})
 				}
 			})
-		})
+		}
+		if spec.OnRowClick != nil {
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:       item.key,
+				Tone:      primitive.ToneGhost,
+				Radius:    primitive.RadiusNone,
+				FillWidth: true,
+				Padding:   s.Padding(padY, padX),
+				OnClick: func() {
+					idx := item.index
+					if indexOf != nil {
+						idx = ui.Untrack(indexOf)
+					}
+					if idx >= 0 {
+						spec.OnRowClick(idx)
+					}
+				},
+				Children: func(primitive.InteractiveState) {
+					renderCells()
+				},
+			})
+			return
+		}
+		applyKey(ui.Box(), item.key).Style(rowBaseAttr).Children(renderCells)
 	}
 
 	renderEmpty := func() {

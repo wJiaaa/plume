@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -157,11 +158,19 @@ func (p *Plugin) buildResolvedDispatchRow(
 			)
 			ui.Show(func() bool { return phMemo.Get().running }, func() {
 				ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+					valFn := func() string { return readTr().DispatchCardBadge() }
 					if rawTitle != "" {
-						anim.PlumeGlideText(rawTitle, 13, theme.ColorOf(r, faintFn), theme.ColorOf(r, inkFn), appReduced)
-					} else {
-						anim.PlumeGlideText(func() string { return readTr().DispatchCardBadge() }, 13, theme.ColorOf(r, faintFn), theme.ColorOf(r, inkFn), appReduced)
+						valFn = func() string { return rawTitle }
 					}
+					primitive.Text(primitive.TextSpec{
+						Value:         valFn,
+						FontSize:      13,
+						Color:         theme.ColorOf(r, faintFn),
+						GlideLitColor: theme.ColorOf(r, inkFn),
+						TabularNums:   true,
+						SingleLine:    true,
+						Glide:         func() bool { return !appReduced },
+					})
 				})
 			}, func() {
 				titleStyle := s.Of(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))

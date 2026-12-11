@@ -5,9 +5,23 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
+
+func stringValueReader[L ui.StringValue](v L) func() string {
+	switch val := any(v).(type) {
+	case string:
+		return func() string { return val }
+	case func() string:
+		return val
+	case ui.Reader[string]:
+		return val.Get
+	default:
+		return func() string { return "" }
+	}
+}
 
 // SplitPaneToggle 绘制 28×28 分栏开关图标按钮：
 // rightSide=false 时填充左侧格（侧边栏），rightSide=true 时填充右侧格（右侧面板）。
@@ -57,31 +71,26 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L,
 		Ease:     motion.EaseOut,
 	}, reducedFn)
 
-	attrs := []s.Attr{
-		s.Width(theme.HeightMD), s.Height(theme.HeightMD),
-		s.Align(s.Center), s.Justify(s.Center),
-		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
-			parts := make([]s.Attr, 0, 4)
-			parts = append(parts, s.Radius(cur.RBtn), s.Hover(s.Background(cur.CardHover)))
-			if cur.Reduced {
-				parts = append(parts,
-					s.Pressed(s.Background(cur.Elevated)),
-					theme.HoverAttr(cur.Animating),
-				)
-			} else {
-				parts = append(parts,
-					s.Pressed(s.Background(cur.Elevated), s.Scale(theme.PressScaleDown)),
-					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
-				)
-			}
-			return s.Of(parts...)
-		}),
+	labelFn := stringValueReader(label)
+	tipFn := stringValueReader(tip)
+	if tipFn == nil {
+		tipFn = labelFn
 	}
-
-	toggle := ui.ButtonBase().Key(key).Style(attrs...).Label(label).Expanded(open)
-	theme.AttachTooltipWithHover(toggle, tip, theme.TooltipBottom, hovered.Set)
+	toggle := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:              key,
+		Label:            labelFn,
+		Tooltip:          tipFn,
+		TooltipPlacement: theme.TooltipBottom,
+		Tone:             primitive.ToneGhost,
+		Radius:           primitive.RadiusBtn,
+		Width:            theme.HeightMD,
+		Height:           theme.HeightMD,
+		Justify:          s.Center,
+		PressScale:       theme.PressScaleDown,
+		OnHover:          hovered.Set,
+		OnClick:          onClick,
+	})
+	toggle.Expanded(open)
 	toggle.OnPress(pressed.Set)
 
 	ui.Effect(func() {
@@ -128,8 +137,5 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L,
 		painter.Border(ui.Rect{X: iconX, Y: iconY, W: iconWidth, H: iconHeight}, iconColor, 1.4, 2.4)
 		painter.Line(splitX, iconY+0.7, splitX, iconY+iconHeight-0.7, 1.3, iconColor)
 	})
-	if onClick != nil {
-		toggle.OnClick(onClick)
-	}
 	return toggle
 }

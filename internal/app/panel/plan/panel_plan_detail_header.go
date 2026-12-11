@@ -291,7 +291,7 @@ func (a *view) buildPlanDetailScrollBody(
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
 			ui.Column().Style(
 				s.Grow(1), s.MinWidth(0), s.MaxWidth(planDetailMaxContentW),
-				s.Padding(16, 18, 28, 18), s.Gap(14),
+				s.Padding(14, 18, 36, 18), s.Gap(11),
 			).Children(content)
 		})
 	})

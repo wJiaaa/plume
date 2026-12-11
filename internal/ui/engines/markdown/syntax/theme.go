@@ -1,3 +1,5 @@
+// theme.go 定义独立离线 Markdown 语法默认色板与排版主题（含 GitHub Alerts 10 处标准色值）。
+// 本包严格保持零本仓依赖以维持独立排版引擎边界，按需求 #015 E1 列入 U2 离线默认语法色板白名单。
 package syntax
 
 import (
@@ -282,8 +284,8 @@ func Resolve(th *Theme, def *Theme) Theme {
 // Em converts an em-scaled length into DIPs using the theme's body FontSize.
 func (th *Theme) Em(v float32) float32 { return v * th.FontSize }
 
-// alertColors are GitHub's colors of alerts (Primer's fg.accent, success,
-// done, attention and danger), in light or dark.
+// alertColors 为 GitHub Primer 标准的五类警示块离线默认色（fg.accent、success、done、attention、danger）。
+// 独立离线 Markdown 语法默认色板，保持零本仓依赖，按 #015 E1 列入 U2 白名单。
 func alertColors(dark bool) [5]Color {
 	if dark {
 		return [5]Color{style.Hex("#4493f8"), style.Hex("#3fb950"), style.Hex("#ab7df8"), style.Hex("#d29922"), style.Hex("#f85149")}

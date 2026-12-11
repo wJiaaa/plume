@@ -42,17 +42,21 @@ func (jobsProvider) Attention(ctx ProviderContext) string {
 func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	lbl := ctx.labels()
 	running := activeJobs(ctx.Jobs)
+	totalCount := len(running)
+	if ctx.QuickPanelsEnabled && len(ctx.Jobs) > totalCount {
+		totalCount = len(ctx.Jobs)
+	}
 	snap := environment.SectionSnapshot{
 		ID:        SectionJobs,
 		Place:     environment.PlaceBackground,
 		Order:     10,
 		Label:     lbl.SectionJobs,
 		ShowCount: true,
-		ItemCount: len(running),
+		ItemCount: totalCount,
 		Running:   len(running) > 0,
 		Attention: (jobsProvider{}).Attention(ctx),
 	}
-	if len(running) == 0 && strings.TrimSpace(ctx.JobsError) == "" {
+	if totalCount == 0 && strings.TrimSpace(ctx.JobsError) == "" {
 		return snap
 	}
 	snap.HasContent = true
@@ -148,6 +152,45 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 				ActionDisabled: busy,
 				OnAction:       onStop,
 			})
+		}
+		if ctx.QuickPanelsEnabled && len(ctx.Jobs) > len(running) {
+			shownHist := 0
+			for _, raw := range ctx.Jobs {
+				if raw.FinishedAt == nil {
+					continue
+				}
+				if shownHist >= 3 {
+					break
+				}
+				shownHist++
+				job := raw
+				title := strings.TrimSpace(job.Description)
+				if title == "" {
+					title = strings.TrimSpace(job.Command)
+				}
+				var onClick func()
+				if ctx.OnOpenJob != nil {
+					sid, jid := ctx.Host.SessionID, job.ID
+					onClick = func() { ctx.OnOpenJob(sid, jid) }
+				}
+				rowIcon := ic.Terminal
+				if job.Kind == bgjobs.KindMonitor {
+					rowIcon = ic.Monitor
+				}
+				table.EnvironmentRow(table.EnvironmentRowSpec{
+					Key:     "env-job-hist-" + job.ID,
+					Icon:    rowIcon,
+					Title:   title,
+					Tip:     job.Command,
+					OnClick: onClick,
+				})
+			}
+			if len(ctx.Jobs) > len(running)+shownHist && ctx.OnOpenJob != nil {
+				sid := ctx.Host.SessionID
+				renderEnvViewAllLink("env-jobs-view-all", lbl.ViewAllAction, func() {
+					ctx.OnOpenJob(sid, "")
+				})
+			}
 		}
 	})
 }

@@ -81,7 +81,7 @@ trap cleanup EXIT
 # ==============================================================================
 # 阶段 1：全部静态门禁、vet、i18n 与离线 SDK 门禁全并行执行
 # ==============================================================================
-echo "==> [阶段 1/2] 并行执行格式、双模块 vet、i18n、7 项静态红线与 SDK 门禁"
+echo "==> [阶段 1/2] 并行执行格式、双模块 vet、i18n、8 项静态红线与 SDK 门禁"
 
 p1_pids=()
 p1_names=()
@@ -130,6 +130,8 @@ launch_p1 "check-concurrency" bash scripts/ci/check-app-concurrency.sh
 launch_p1 "check-concurrency-selftest" bash scripts/ci/check-app-concurrency.sh --self-test
 launch_p1 "check-readability" bash scripts/ci/check-code-readability.sh
 launch_p1 "check-readability-selftest" bash scripts/ci/check-code-readability.sh --self-test
+launch_p1 "check-ui-composition" bash scripts/ci/check-ui-composition.sh
+launch_p1 "check-ui-composition-selftest" bash scripts/ci/check-ui-composition.sh --self-test
 
 ran_sdk_gate=0
 if should_run_sdk_gate; then

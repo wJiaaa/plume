@@ -9,6 +9,14 @@ import (
 	s "github.com/egoist/mygo/style"
 )
 
+// 默认浅色/深色主题背景与前景色规范 Hex 常量（唯一事实源，供偏好设置、色板推导与外观预设复用）。
+const (
+	DefaultLightBgHex = "#FFFFFF"
+	DefaultLightFgHex = "#262626"
+	DefaultDarkBgHex  = "#191919"
+	DefaultDarkFgHex  = "#EEEEEE"
+)
+
 // CanonicalHex 将 #RGB / #RRGGBB（可省前导 #）规范化为大写 #RRGGBB；无法解析时返回 false。
 func CanonicalHex(text string) (string, bool) {
 	raw := strings.TrimSpace(text)
@@ -31,6 +39,23 @@ func CanonicalHex(text string) (string, bool) {
 // ColorToHex 将不透明 style.Color 格式化为大写 #RRGGBB 字符串。
 func ColorToHex(col s.Color) string {
 	return fmt.Sprintf("#%02X%02X%02X", col.R, col.G, col.B)
+}
+
+// ParseHex 解析规范化后的十六进制颜色字符串；非法时返回零值与 false。
+func ParseHex(raw string) (s.Color, bool) {
+	norm, ok := CanonicalHex(raw)
+	if !ok {
+		return s.Color{}, false
+	}
+	return s.Hex(norm), true
+}
+
+// ParseHexOr 解析十六进制颜色字符串，若非法则回退为 fallback。
+func ParseHexOr(raw string, fallback s.Color) s.Color {
+	if col, ok := ParseHex(raw); ok {
+		return col
+	}
+	return fallback
 }
 
 // ContrastingHexInk 根据色块相对亮度在深灰与纯白中择优返回可读前景色。

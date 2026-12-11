@@ -14,8 +14,8 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/primitive"
 )
 
 // TestReadPendingNoDimAndNoDuplicateInRunningRow 对齐旧版 Electron：
@@ -68,9 +68,9 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	}, 720, 220)
 	// 等待入场淡入结束并落到扫光安静相位（Phase=0.25，全行稳定在 inkFaint）。
 	tt.Advance(400 * time.Millisecond)
-	delta := 0.25*anim.PlumeGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+	delta := 0.25*primitive.GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
 	if delta <= 0 {
-		delta += anim.PlumeGlidePeriodMs
+		delta += primitive.GlidePeriodMs
 	}
 	tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 

@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -57,7 +58,15 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 				RotatingChevronReveal(openSig, openSig, 12, p.Ink, false)
 				RotatingDropdownChevron(openSig, 12, p.Ink, false)
 			})
-			PlumeGlideText(textSig, 13, p.InkFaint, p.Ink, false)
+			primitive.Text(primitive.TextSpec{
+				Value:         textSig.Get,
+				FontSize:      13,
+				Color:         func() s.Color { return p.InkFaint },
+				GlideLitColor: func() s.Color { return p.Ink },
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         func() bool { return true },
+			})
 			PlumeScrollText("scroll-txt", textSig, 13, s.Regular, p.Ink, openSig, false)
 			PlumeScrollText("scroll-static", "Static marquee string without reactive source", 13, s.Regular, p.Ink, openSig, false)
 			PlumeSwapText("swap-txt", keySig, textSig, 13, p.InkFaint, p.Ink, false, false)

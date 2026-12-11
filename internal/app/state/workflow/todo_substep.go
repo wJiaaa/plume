@@ -113,6 +113,9 @@ func BuildSubstepFromToolInput(in TodoToolInputSnapshot) (TodoSubstepMeta, bool)
 	}
 	effPath := firstNonBlankSub(in.Path, in.StreamedPath, fields["path"], fields["file_path"], fields["file"])
 	effDesc := firstNonBlankSub(in.Description, fields["description"], fields["title"])
+	if effPath != "" {
+		meta.FilePath = effPath
+	}
 
 	switch {
 	case IsMultiAgentTool(norm):

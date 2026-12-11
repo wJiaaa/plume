@@ -16,29 +16,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type appearanceColorPreset struct {
-	id      string
-	label   string
-	accent  string
-	bg      string
-	fg      string
-	preview s.Color
-}
-
-var lightAppearancePresets = []appearanceColorPreset{
-	{id: "plume-light", label: "Plume", accent: "#007AFF", bg: "#FFFFFF", fg: "#262626", preview: s.Hex("#007AFF")},
-	{id: "paper", label: "Paper", accent: "#6E6E73", bg: "#FAF9F6", fg: "#242424", preview: s.Hex("#6E6E73")},
-	{id: "sage", label: "Sage", accent: "#1F9D6B", bg: "#F4F9F6", fg: "#1B2B23", preview: s.Hex("#1F9D6B")},
-	{id: "apricot", label: "Apricot", accent: "#E06D2B", bg: "#FBF7F4", fg: "#2D211B", preview: s.Hex("#E06D2B")},
-}
-
-var darkAppearancePresets = []appearanceColorPreset{
-	{id: "plume", label: "Plume", accent: "#339CFF", bg: "#191919", fg: "#EEEEEE", preview: s.Hex("#339CFF")},
-	{id: "graphite", label: "Graphite", accent: "#8E8E93", bg: "#1C1C1E", fg: "#F2F2F7", preview: s.Hex("#8E8E93")},
-	{id: "moss", label: "Moss", accent: "#3ECF8E", bg: "#121614", fg: "#E6F2EC", preview: s.Hex("#3ECF8E")},
-	{id: "ember", label: "Ember", accent: "#FF8B3D", bg: "#1A1412", fg: "#F5E9E2", preview: s.Hex("#FF8B3D")},
-}
-
 type themeSectionGroupKey struct {
 	darkMode bool
 	hasSkin  bool
@@ -81,10 +58,10 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	groupTitle := m.SettingsAppearanceLightThemeGroup()
-	presets := lightAppearancePresets
+	presets := theme.LightAppearancePresets
 	if darkMode {
 		groupTitle = m.SettingsAppearanceDarkThemeGroup()
-		presets = darkAppearancePresets
+		presets = theme.DarkAppearancePresets
 	}
 
 	kit.SettingsSectionBlock(groupTitle, func() {
@@ -100,21 +77,21 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				for _, preset := range presets {
 					pr := preset
-					dot := ui.ButtonBase().Key("color-preset-"+pr.id).Style(
+					dot := ui.ButtonBase().Key("color-preset-"+pr.ID).Style(
 						s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
 						s.Dynamic(func() s.Attr {
 							_ = a.appearanceRevision()
 							cur := r.Get()
 							accentHex, bgHex, fgHex := a.readModeColors(r, darkMode, false)
-							if accentHex == pr.accent && bgHex == pr.bg && fgHex == pr.fg {
+							if accentHex == pr.Accent && bgHex == pr.Bg && fgHex == pr.Fg {
 								return s.Of(s.Radius(cur.RSM), s.BorderWidth(2), s.BorderColor(cur.Ink))
 							}
 							return s.Of(s.Radius(cur.RSM), s.BorderWidth(0))
 						}),
-					).Label(pr.label).Tooltip(pr.label)
+					).Label(pr.Label).Tooltip(pr.Label)
 					dot.Children(func() {
 						ui.Box().Style(
-							s.Width(16), s.Height(16), s.Background(pr.preview), s.BorderWidth(1),
+							s.Width(16), s.Height(16), s.Background(pr.Preview), s.BorderWidth(1),
 							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 								return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Ink.Alpha(0.15)))
 							}),
@@ -122,13 +99,13 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 					})
 					dot.OnClick(func() {
 						if darkMode {
-							a.Prefs.DarkAccentColor = pr.accent
-							a.Prefs.DarkBackground = pr.bg
-							a.Prefs.DarkForeground = pr.fg
+							a.Prefs.DarkAccentColor = pr.Accent
+							a.Prefs.DarkBackground = pr.Bg
+							a.Prefs.DarkForeground = pr.Fg
 						} else {
-							a.Prefs.LightAccentColor = pr.accent
-							a.Prefs.LightBackground = pr.bg
-							a.Prefs.LightForeground = pr.fg
+							a.Prefs.LightAccentColor = pr.Accent
+							a.Prefs.LightBackground = pr.Bg
+							a.Prefs.LightForeground = pr.Fg
 						}
 						a.saveAndNotify()
 					})
@@ -271,10 +248,7 @@ func (a *view) buildColorFieldWithPicker(key, label string, readHex func() strin
 
 func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, hexSig *ui.Signal[string], onChange func(string)) {
 	parseColor := func(raw string) s.Color {
-		if norm, ok := form.CanonicalHex(raw); ok {
-			return s.Hex(norm)
-		}
-		return s.Hex("#339CFF")
+		return theme.ParseHexOr(raw, theme.AccentBlue)
 	}
 	colSig := ui.NewSignal(parseColor(hexSig.Peek()))
 	firstSync := true

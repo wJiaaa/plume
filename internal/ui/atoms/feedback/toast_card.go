@@ -5,6 +5,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -117,102 +118,121 @@ func ToastCard(spec ToastCardSpec) ui.Element {
 		})
 		for idx, act := range spec.Actions {
 			a := act
-			var btn ui.Element
 			useHostBtn := idx == 0 && spec.ActionButton != nil
-			if useHostBtn {
-				btn = spec.ActionButton()
-			} else {
-				btn = ui.ButtonBase().Key(a.Key)
+			if a.Icon == nil && a.Label == "" {
+				continue
 			}
+			var hostFn func() ui.Element
+			var btnKey string
+			var onClick func()
+			if useHostBtn {
+				hostFn = spec.ActionButton
+			} else {
+				btnKey = a.Key
+				onClick = a.OnClick
+			}
+			var labelFn func() string
+			if a.Label != "" {
+				lbl := a.Label
+				labelFn = func() string { return lbl }
+			}
+			// Toast 已位于 coreOverlay 内，严守 Tooltip: nil 与 TooltipFallbackLabel: false 避免嵌套 Overlay。
 			if a.Icon != nil {
-				// Toast 已位于 coreOverlay 内，严禁在此对子按钮追加提示气泡触发嵌套 Overlay。
 				aAccent := a.Accent
-				btn.Label(a.Label).Style(
-					s.Width(theme.HeightXS), s.Height(theme.HeightXS),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Cursor(s.CursorPointer), s.NoShrink(true),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						bg := s.Transparent
-						hoverBg := cur.CardHover
-						fg := cur.InkMuted
-						hoverFg := cur.Ink
-						if aAccent {
-							bg = cur.Accent.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
-							hoverBg = cur.Accent.Alpha(theme.Lerp(0.20, 0.28, cur.DarkMix))
-							fg = cur.Accent
-							hoverFg = cur.Accent
-						}
-						return s.Of(
-							s.Radius(cur.RSM),
-							s.Background(bg), s.TextColor(fg),
-							s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-							theme.HoverAttr(cur.Animating),
-						)
-					}),
-				).Children(func() {
-					ui.Icon(a.Icon).Style(s.Width(13), s.Height(13))
-				})
-				if !useHostBtn && a.OnClick != nil {
-					btn.OnClick(a.OnClick)
+				icon := a.Icon
+				tone := primitive.ToneSubtle
+				var extra []s.Attr
+				if aAccent {
+					tone = primitive.ToneActiveAccent
+					extra = []s.Attr{
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							bg := cur.Accent.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
+							hoverBg := cur.Accent.Alpha(theme.Lerp(0.20, 0.28, cur.DarkMix))
+							return s.Of(
+								s.Background(bg),
+								s.TextColor(cur.Accent),
+								s.Hover(s.Background(hoverBg), s.TextColor(cur.Accent)),
+							)
+						}),
+					}
 				}
-			} else if a.Label != "" {
-				aAccent := a.Accent
-				btn.Label(a.Label).Style(
-					s.Height(theme.HeightSM), s.Padding(0, theme.Space8),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Cursor(s.CursorPointer), s.NoShrink(true),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						bg, hoverBg, fg := cur.Card, cur.CardHover, cur.Ink
-						if aAccent {
-							bg, hoverBg, fg = cur.AccentDim, cur.AccentDim, cur.Accent
-						}
-						return s.Of(
-							s.Radius(cur.RSM),
-							s.Background(bg), s.TextColor(fg),
-							s.Hover(s.Background(hoverBg)),
-							theme.HoverAttr(cur.Animating),
-						)
-					}),
-				).Children(func() {
-					ui.Text(a.Label).Style(
-						s.FontSize(theme.FontCaption),
-						s.FontWeight(theme.WeightMedium),
-						s.SingleLine(true),
-					)
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:         btnKey,
+					Label:       labelFn,
+					Tone:        tone,
+					Radius:      primitive.RadiusSM,
+					Width:       theme.HeightXS,
+					Height:      theme.HeightXS,
+					Justify:     s.Center,
+					ShrinkZero:  true,
+					HostElement: hostFn,
+					ExtraStyle:  extra,
+					OnClick:     onClick,
+					Children: func(primitive.InteractiveState) {
+						ui.Icon(icon).Style(s.Width(13), s.Height(13))
+					},
 				})
-				if !useHostBtn && a.OnClick != nil {
-					btn.OnClick(a.OnClick)
+			} else {
+				tone := primitive.ToneSoft
+				var activeFn func() bool
+				if a.Accent {
+					tone = primitive.ToneActiveAccent
+					activeFn = func() bool { return true }
 				}
+				lbl := a.Label
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:         btnKey,
+					Label:       labelFn,
+					Tone:        tone,
+					Radius:      primitive.RadiusSM,
+					Height:      theme.HeightSM,
+					Padding:     s.Padding(0, theme.Space8),
+					Justify:     s.Center,
+					ShrinkZero:  true,
+					Active:      activeFn,
+					HostElement: hostFn,
+					OnClick:     onClick,
+					Children: func(primitive.InteractiveState) {
+						ui.Text(lbl).Style(
+							s.FontSize(theme.FontCaption),
+							s.FontWeight(theme.WeightMedium),
+							s.SingleLine(true),
+						)
+					},
+				})
 			}
 		}
 		if spec.CloseIcon != nil && (spec.CloseButton != nil || spec.OnDismiss != nil) {
-			var closeBtn ui.Element
-			if spec.CloseButton != nil {
-				closeBtn = spec.CloseButton()
-			} else {
-				closeBtn = ui.ButtonBase().Key(spec.Key + "-close")
+			var closeKey string
+			var onDismiss func()
+			if spec.CloseButton == nil {
+				closeKey = spec.Key + "-close"
+				onDismiss = spec.OnDismiss
 			}
-			if spec.CloseLabel != nil {
-				closeBtn.Label(spec.CloseLabel)
-			}
-			closeBtn.Style(
-				s.Width(theme.HeightXS), s.Height(theme.HeightXS),
-				s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorPointer), s.NoShrink(true),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RSM),
-						s.Background(s.Transparent), s.TextColor(cur.InkFaint),
-						s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-						theme.HoverAttr(cur.Animating),
-					)
-				}),
-			).Children(func() {
-				ui.Icon(spec.CloseIcon).Style(s.Width(11.5), s.Height(11.5))
+			closeIcon := spec.CloseIcon
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:         closeKey,
+				Label:       spec.CloseLabel,
+				Tone:        primitive.ToneSubtle,
+				Radius:      primitive.RadiusSM,
+				Width:       theme.HeightXS,
+				Height:      theme.HeightXS,
+				Justify:     s.Center,
+				ShrinkZero:  true,
+				HostElement: spec.CloseButton,
+				ExtraStyle: []s.Attr{
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.TextColor(cur.InkFaint),
+							s.Hover(s.TextColor(cur.Ink)),
+						)
+					}),
+				},
+				OnClick: onDismiss,
+				Children: func(primitive.InteractiveState) {
+					ui.Icon(closeIcon).Style(s.Width(11.5), s.Height(11.5))
+				},
 			})
-			if spec.CloseButton == nil && spec.OnDismiss != nil {
-				closeBtn.OnClick(spec.OnDismiss)
-			}
 		}
 	})
 	return card

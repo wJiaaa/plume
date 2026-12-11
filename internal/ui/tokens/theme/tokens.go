@@ -70,6 +70,66 @@ var (
 	AccentRose    = s.Hex("#f43f5e")
 )
 
+// AppearancePreset 描述外观设置页内置的一组浅色或深色主题三色预设（强调色、背景、前景）。
+type AppearancePreset struct {
+	ID      string
+	Label   string
+	Accent  string
+	Bg      string
+	Fg      string
+	Preview s.Color
+}
+
+// LightAppearancePresets 与 DarkAppearancePresets 集中提供外观设置页内置浅/深主题配色预设（唯一色值源）。
+var (
+	LightAppearancePresets = []AppearancePreset{
+		{ID: "plume-light", Label: "Plume", Accent: "#007AFF", Bg: DefaultLightBgHex, Fg: DefaultLightFgHex, Preview: s.Hex("#007AFF")},
+		{ID: "paper", Label: "Paper", Accent: "#6E6E73", Bg: "#FAF9F6", Fg: "#242424", Preview: s.Hex("#6E6E73")},
+		{ID: "sage", Label: "Sage", Accent: "#1F9D6B", Bg: "#F4F9F6", Fg: "#1B2B23", Preview: s.Hex("#1F9D6B")},
+		{ID: "apricot", Label: "Apricot", Accent: "#E06D2B", Bg: "#FBF7F4", Fg: "#2D211B", Preview: s.Hex("#E06D2B")},
+	}
+	DarkAppearancePresets = []AppearancePreset{
+		{ID: "plume", Label: "Plume", Accent: "#339CFF", Bg: DefaultDarkBgHex, Fg: DefaultDarkFgHex, Preview: AccentBlue},
+		{ID: "graphite", Label: "Graphite", Accent: "#8E8E93", Bg: "#1C1C1E", Fg: "#F2F2F7", Preview: s.Hex("#8E8E93")},
+		{ID: "moss", Label: "Moss", Accent: "#3ECF8E", Bg: "#121614", Fg: "#E6F2EC", Preview: s.Hex("#3ECF8E")},
+		{ID: "ember", Label: "Ember", Accent: "#FF8B3D", Bg: "#1A1412", Fg: "#F5E9E2", Preview: s.Hex("#FF8B3D")},
+	}
+)
+
+// TerminalPalette 描述终端面板浅/深模式下的默认背景、前景、选区与 ANSI 16 色槽。
+type TerminalPalette struct {
+	Background s.Color
+	Foreground s.Color
+	Selection  s.Color
+	ANSI       [16]s.Color
+}
+
+// TerminalLightPalette 与 TerminalDarkPalette 为 Plume 终端唯一 ANSI 16 色令牌源（对齐旧 look.ts，不随强调色偏移）。
+var (
+	TerminalLightPalette = TerminalPalette{
+		Background: s.Hex(DefaultLightBgHex),
+		Foreground: s.Hex(DefaultLightFgHex),
+		Selection:  s.RGBA(0, 0, 0, 0.12),
+		ANSI: [16]s.Color{
+			s.Hex("#2c2c2c"), s.Hex("#c8402f"), s.Hex("#33803f"), s.Hex("#9a6a00"),
+			s.Hex("#2b62c6"), s.Hex("#8a45a5"), s.Hex("#0f7d78"), s.Hex("#5f5f5f"),
+			s.Hex("#8a8a8a"), s.Hex("#d94f3d"), s.Hex("#3d9950"), s.Hex("#b07d0d"),
+			s.Hex("#3a76dd"), s.Hex("#9d59b8"), s.Hex("#12938d"), s.Hex("#2c2c2c"),
+		},
+	}
+	TerminalDarkPalette = TerminalPalette{
+		Background: s.Hex(DefaultDarkBgHex),
+		Foreground: s.Hex(DefaultDarkFgHex),
+		Selection:  s.RGBA(255, 255, 255, 0.16),
+		ANSI: [16]s.Color{
+			s.Hex("#3b3b3b"), s.Hex("#f07171"), s.Hex("#7fc98a"), s.Hex("#e3c07b"),
+			s.Hex("#79b8ff"), s.Hex("#c39ac9"), s.Hex("#6fd2c8"), s.Hex("#d6d6d6"),
+			s.Hex("#6b6b6b"), s.Hex("#ff8f8f"), s.Hex("#98e3a3"), s.Hex("#f2d69a"),
+			s.Hex("#9ecbff"), s.Hex("#d6b3db"), s.Hex("#8fe4db"), s.Hex("#ffffff"),
+		},
+	}
+)
+
 // FolderIconColor 返回文件签与文件树中目录图标的语义蓝灰，随明暗平滑过渡。
 func FolderIconColor(darkMix float32) s.Color {
 	return s.Hex("#6f8ab0").MixOklab(s.Hex("#93aed6"), darkMix)

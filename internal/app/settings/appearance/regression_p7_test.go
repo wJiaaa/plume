@@ -4,8 +4,10 @@ package appearance
 import (
 	"bytes"
 	"image"
+	"math"
 	"testing"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -96,10 +98,22 @@ func TestP7AppearanceThemedBoxColorPickerNoRebuildAndInlineCodeFgSubtitle(t *tes
 		t.Fatalf("浅/深主题缩略图卡亮度隔离异常：lightLum=%.2f darkLum=%.2f", lightLum, darkLum)
 	}
 
+	// 1b. 验证「跟随系统」双主题缩略图卡经纯矢量几何半平面裁剪绘制（零 ClipPath）：
+	// 左上浅色三角区明亮、右下深色三角区深邃，且切换全局深色主题时两半区保持独立亮暗对比。
+	sysCardRect := findCardCanvas(m.SettingsThemeSystem())
+	sysTopLeft := image.Rect(sysCardRect.Min.X+4, sysCardRect.Min.Y+4, sysCardRect.Min.X+sysCardRect.Dx()/3, sysCardRect.Min.Y+sysCardRect.Dy()/3)
+	sysBotRight := image.Rect(sysCardRect.Max.X-sysCardRect.Dx()/3, sysCardRect.Max.Y-sysCardRect.Dy()/3, sysCardRect.Max.X-4, sysCardRect.Max.Y-4)
+	if tl, br := avgLuminance(tester.Image(), sysTopLeft), avgLuminance(tester.Image(), sysBotRight); tl <= 0.70 || br >= 0.35 {
+		t.Fatalf("跟随系统双主题缩略图卡对角分区亮度异常：topLeft=%.2f botRight=%.2f", tl, br)
+	}
+
 	bgLight := regionPixels(tester.Image(), image.Rect(2, 2, 12, 12))
 	darkMode = true
 	a.Signals.Notify(kit.DomainTheme)
 	tester.Frame()
+	if tl, br := avgLuminance(tester.Image(), sysTopLeft), avgLuminance(tester.Image(), sysBotRight); tl <= 0.70 || br >= 0.35 {
+		t.Fatalf("切至深色主题后跟随系统双主题缩略图卡对角分区应仍保持左上浅/右下深：topLeft=%.2f botRight=%.2f", tl, br)
+	}
 	bgDark := regionPixels(tester.Image(), image.Rect(2, 2, 12, 12))
 	if bytes.Equal(bgLight, bgDark) {
 		t.Fatal("切换主题后页面背景色应原地响应更新")
@@ -164,4 +178,69 @@ func TestP7AppearanceThemedBoxColorPickerNoRebuildAndInlineCodeFgSubtitle(t *tes
 	}
 
 	assertCleanSignals(t, tester)
+}
+
+func TestSystemThemePreviewDiagonalVectorClipExactness(t *testing.T) {
+	// 1. 纯几何半平面裁剪验证：正方形 [0,100]×[0,100] 被右上→左下对角线裁为精确左上直角三角形，
+	// 跨对角线子矩形 [38,92]×[28,88] 交点精确落在 (72,28) 与 (38,62)。
+	bounds := ui.Rect{X: 0, Y: 0, W: 100, H: 100}
+	eval := func(pt ui.Point) float32 {
+		return (pt.X-bounds.X)*bounds.H + (pt.Y-bounds.Y)*bounds.W - bounds.W*bounds.H
+	}
+	tri := clipPolyHalfPlane(roundedRectPoly(bounds, 0), eval)
+	if len(tri) != 3 {
+		t.Fatalf("整块画布对角裁剪应精确得到 3 顶点三角形，got=%v", tri)
+	}
+	cardClip := clipPolyHalfPlane(roundedRectPoly(ui.Rect{X: 38, Y: 28, W: 54, H: 60}, 0), eval)
+	if len(cardClip) != 3 {
+		t.Fatalf("主卡片 [38,92]×[28,88] 仅左上角在浅色半区，裁剪后应为 3 顶点三角形，got=%v", cardClip)
+	}
+	hasPoint := func(pts []ui.Point, wx, wy float32) bool {
+		for _, pt := range pts {
+			if math.Abs(float64(pt.X-wx)) < 0.01 && math.Abs(float64(pt.Y-wy)) < 0.01 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range [][2]float32{{38, 28}, {72, 28}, {38, 62}} {
+		if !hasPoint(cardClip, want[0], want[1]) {
+			t.Fatalf("主卡片对角裁剪缺少期望顶点 (%.0f,%.0f)，got=%v", want[0], want[1], cardClip)
+		}
+	}
+
+	// 2. 真实光栅化渲染：直接绘制 160×80 双主题缩略图，验证对角线两侧（左上浅、右下深）与跨线主卡片两半区像素色值准确。
+	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		canvas := ui.Box().Key("sys-preview-direct").Style(s.Width(160), s.Height(80), s.Overflow(s.Clip), s.Radius(8))
+		canvas.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			drawThemePreviewMini(painter, rect, mygo.ThemeSystem, lightPal, darkPal, lightPal, theme.AccentBlue)
+		})
+	}, 160, 80)
+	defer tt.Close()
+	tt.Frame()
+
+	img := tt.Image()
+	// 侧栏上部 (16, 12) 应为浅色侧栏，侧栏右下斜切外 (46, 70) 应为深色侧栏。
+	lumBarTop := avgLuminance(img, image.Rect(10, 8, 28, 24))
+	lumBarBot := avgLuminance(img, image.Rect(38, 62, 50, 74))
+	if lumBarTop <= 0.80 || lumBarBot >= 0.25 {
+		t.Fatalf("侧栏对角斜切像素亮度异常：top=%.2f bot=%.2f", lumBarTop, lumBarBot)
+	}
+	// 主卡片左上角内部 (68, 28) 位于浅色半区，右下角内部 (126, 60) 位于深色半区。
+	lumCardTL := avgLuminance(img, image.Rect(64, 24, 74, 32))
+	lumCardBR := avgLuminance(img, image.Rect(120, 54, 138, 66))
+	if lumCardTL <= 0.80 || lumCardBR >= 0.25 {
+		t.Fatalf("跨对角线主卡片两半区亮度异常：tl=%.2f br=%.2f", lumCardTL, lumCardBR)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects: %v", se)
+	}
 }

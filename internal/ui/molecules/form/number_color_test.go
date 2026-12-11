@@ -133,6 +133,18 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 		t.Fatalf("步进减后字号应为 14，实际 sig=%v cb=%v", fontSize.Peek(), lastSize)
 	}
 
+	swatchNode, ok := tester.AccessNamed("强调色 color")
+	if !ok {
+		t.Fatalf("找不到 ColorField 色块触发器无障碍节点")
+	}
+	// 悬停色块时 ToneBare 不应以灰底覆盖真实预览颜色 #339CFF。
+	tester.MoveTo(swatchNode.Bounds.Center())
+	tester.Frame()
+	swatchPx := tester.Image().RGBAAt(int(swatchNode.Bounds.X+swatchNode.Bounds.W/2), int(swatchNode.Bounds.Y+swatchNode.Bounds.H/2))
+	if int(swatchPx.B)-int(swatchPx.R) < 120 {
+		t.Fatalf("ColorField 色块悬停时应保持 #339CFF 蓝色原色，got=%+v", swatchPx)
+	}
+
 	if err := tester.Click("强调色 color"); err != nil {
 		t.Fatalf("点击 ColorField 色块触发器失败：%v", err)
 	}

@@ -64,3 +64,47 @@ func TestComputeWithColorsAndEpochAndApplyContextFont(t *testing.T) {
 		t.Fatalf("untracked signal reads: %v", u)
 	}
 }
+
+func TestParseHexAndUnifiedPresetTokens(t *testing.T) {
+	if col, ok := ParseHex(" #339cff "); !ok || col != AccentBlue {
+		t.Fatalf("ParseHex(#339cff) 异常: ok=%v col=%+v want=%+v", ok, col, AccentBlue)
+	}
+	if col, ok := ParseHex("fff"); !ok || col != s.Hex(DefaultLightBgHex) {
+		t.Fatalf("ParseHex(fff) 3 位简写解析异常: ok=%v col=%+v", ok, col)
+	}
+	if _, ok := ParseHex("not-a-color"); ok {
+		t.Fatal("非法色串不应解析成功")
+	}
+	if got := ParseHexOr("xyz", AccentRose); got != AccentRose {
+		t.Fatalf("ParseHexOr 非法输入应回退 fallback, got=%+v", got)
+	}
+
+	if len(LightAppearancePresets) != 4 || len(DarkAppearancePresets) != 4 {
+		t.Fatalf("外观预设组数异常: light=%d dark=%d", len(LightAppearancePresets), len(DarkAppearancePresets))
+	}
+	for _, pr := range append(append([]AppearancePreset(nil), LightAppearancePresets...), DarkAppearancePresets...) {
+		if _, ok := ParseHex(pr.Accent); !ok {
+			t.Fatalf("预设 %s Accent Hex 非法: %q", pr.ID, pr.Accent)
+		}
+		if _, ok := ParseHex(pr.Bg); !ok {
+			t.Fatalf("预设 %s Bg Hex 非法: %q", pr.ID, pr.Bg)
+		}
+		if _, ok := ParseHex(pr.Fg); !ok {
+			t.Fatalf("预设 %s Fg Hex 非法: %q", pr.ID, pr.Fg)
+		}
+		if pr.Preview.A == 0 {
+			t.Fatalf("预设 %s Preview 色透明", pr.ID)
+		}
+	}
+
+	for name, tp := range map[string]TerminalPalette{"light": TerminalLightPalette, "dark": TerminalDarkPalette} {
+		if tp.Background.A == 0 || tp.Foreground.A == 0 || tp.Selection.A == 0 {
+			t.Fatalf("终端 %s 色板基础色缺失: %+v", name, tp)
+		}
+		for i, c := range tp.ANSI {
+			if c.A == 0 {
+				t.Fatalf("终端 %s ANSI[%d] 缺失", name, i)
+			}
+		}
+	}
+}

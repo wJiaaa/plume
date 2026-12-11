@@ -35,10 +35,46 @@ type RunningScriptInfo struct {
 	URL      string
 }
 
-// RuntimeState 维护注册制新增分节的瞬态 UI 元素引用与防抖态（如脚本下拉菜单锚点与停止/取消中标识）。
+// PluginMenuEntry 描述「插件 >」子菜单中的单条扩展面板或独立插件页。
+type PluginMenuEntry struct {
+	Key     string
+	Title   string
+	Icon    *ui.SVG
+	Group   string // "panel" | "page"
+	OnClick func()
+}
+
+// SubagentItem 描述当前会话下单个子代理任务的摘要快照。
+type SubagentItem struct {
+	TaskID    string
+	SessionID string
+	Title     string
+	Agent     string
+	Elapsed   string
+	Running   bool
+	Failed    bool
+}
+
+// SideQuestionItem 描述当前会话派生的单条侧边提问会话摘要。
+type SideQuestionItem struct {
+	SessionID string
+	Title     string
+	Running   bool
+}
+
+// SkillItem 描述当前会话实际加载或调用过的单条技能摘要。
+type SkillItem struct {
+	Name        string
+	FilePath    string
+	DisplayPath string // 相对工作区或短路径，供 Tooltip 安全展示绝不裸露长临时路径
+}
+
+// RuntimeState 维护注册制新增分节的瞬态 UI 元素引用与防抖态（如脚本/插件下拉菜单锚点与停止/取消中标识）。
 type RuntimeState struct {
 	ScriptsMenuOpen bool
 	ScriptsAnchor   ui.Element
+	PluginsMenuOpen bool
+	PluginsAnchor   ui.Element
 	BusyJobID       string
 	BusyWakeupID    string
 	BusyScriptID    string
@@ -73,13 +109,19 @@ func (r *RuntimeState) Touch() {
 	}
 }
 
+// HasOpenMenu 报告注册制环境卡片是否有任意扩展子菜单（脚本或插件）处于打开态。
+func (r *RuntimeState) HasOpenMenu() bool {
+	return r != nil && (r.ScriptsMenuOpen || r.PluginsMenuOpen)
+}
+
 // CloseMenus 关闭新增分节打开的全部下拉菜单。
 func (r *RuntimeState) CloseMenus() {
 	if r == nil {
 		return
 	}
-	changed := r.ScriptsMenuOpen
+	changed := r.ScriptsMenuOpen || r.PluginsMenuOpen
 	r.ScriptsMenuOpen = false
+	r.PluginsMenuOpen = false
 	if changed && r.rev != nil {
 		r.Touch()
 	}
@@ -95,6 +137,24 @@ type ProviderContext struct {
 	Host     environment.Host
 	Now      time.Time
 	Opener   URLOpener
+
+	// 快捷面板入口与「插件 >」子菜单（quickPanels 分节）
+	QuickPanelsEnabled bool
+	ReviewBadgeCount   int
+	OnOpenReview       func()
+	OnOpenFiles        func()
+	OnOpenTerminal     func()
+	PluginEntries      []PluginMenuEntry
+	OnOpenPluginMarket func()
+
+	// 实时会话上下文（子代理 / 侧边提问 / 已用技能）
+	Subagents          []SubagentItem
+	OnOpenSubagent     func(sessionID, taskID string)
+	OnOpenAllSubagents func()
+	SideQuestions      []SideQuestionItem
+	OnOpenSideQuestion func(parentID, sideID string)
+	Skills             []SkillItem
+	OnOpenSkillFile    func(path string)
 
 	// 项目脚本（scripts 分节）
 	ProjectID         string
@@ -164,13 +224,17 @@ func NewRegistry() *Registry {
 	return &Registry{}
 }
 
-// NewDefaultRegistry 创建已注册全部内置分节（既有 5 节 + Phase 5 新增 4 节）的默认引擎。
+// NewDefaultRegistry 创建已注册全部内置分节（快捷入口 + 既有 5 节 + 实时上下文与运行节）的默认引擎。
 func NewDefaultRegistry() *Registry {
 	r := NewRegistry()
+	r.Register(NewQuickPanelsProvider())
 	RegisterLegacyProviders(r)
 	r.Register(NewScriptsProvider())
+	r.Register(NewSubagentsProvider())
+	r.Register(NewSideQuestionsProvider())
 	r.Register(NewJobsProvider())
 	r.Register(NewWakeupsProvider())
+	r.Register(NewSkillsProvider())
 	r.Register(NewCompactionsProvider())
 	return r
 }
@@ -296,7 +360,7 @@ func (r *Registry) BuildCard(ctx ProviderContext, stageWidth float32) []environm
 		prevFn, prevBool := host.HasOpenSubMenuFunc, host.HasOpenSubMenu
 		host.HasOpenSubMenuFunc = func() bool {
 			_ = rt.Version()
-			if rt.ScriptsMenuOpen {
+			if rt.ScriptsMenuOpen || rt.PluginsMenuOpen {
 				return true
 			}
 			if prevFn != nil {
@@ -324,6 +388,12 @@ func (r *Registry) BuildOverlays(ctx ProviderContext, sections []environment.Sec
 			return rt.ScriptsMenuOpen
 		}, func() {
 			buildScriptsMenuPopover(ctx)
+		})
+		ui.Show(func() bool {
+			_ = rt.Version()
+			return rt.PluginsMenuOpen
+		}, func() {
+			buildPluginsMenuPopover(ctx)
 		})
 	}
 }

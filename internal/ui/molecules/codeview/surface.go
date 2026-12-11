@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -284,62 +285,81 @@ var expandChevronMotion = theme.MotionAttr(motion.Spec{
 	},
 })
 
+func stringValueReader[V ui.StringValue](v V) func() string {
+	switch x := any(v).(type) {
+	case string:
+		return func() string { return x }
+	case func() string:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x
+	case *ui.Signal[string]:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x.Get
+	case *ui.Memo[string]:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x.Get
+	case *ui.Async[string]:
+		if x == nil {
+			return func() string { return "" }
+		}
+		return x.Get
+	default:
+		return func() string { return "" }
+	}
+}
+
 // BuildExpandToggleBar 渲染卡片或列表底部的极简「展开全部 / 收起」切换行（零灰底重框，与主画布清爽融合）。
 // label 与 expanded 既可传静态值也可传函数/信号，便于 Retained 树中零重建原地切换与旋转。
 func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
 	key string, label L, expanded E, withTopBorder, reduced bool, onToggle func(),
 ) ui.Element {
 	r := theme.Reader()
+	readReduced := theme.ReducedOf(r)
 	if withTopBorder {
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, SectionDivider)))
 	}
-	attrs := []s.Attr{
-		s.Width(s.Fill),
-		s.Height(28),
-		s.Padding(0, 10),
-		s.Gap(4),
-		s.Justify(s.Center),
-		s.Align(s.Center),
-		s.Cursor(s.CursorPointer),
-		s.Background(s.Transparent),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			a := []s.Attr{
-				s.TextColor(cur.InkMuted),
-				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-				s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-				theme.HoverAttr(cur.Animating),
-			}
-			if !withTopBorder {
-				a = append(a, s.Radius(cur.RSM))
-			}
-			return s.Of(a...)
-		}),
+	rad := primitive.RadiusSM
+	if withTopBorder {
+		rad = primitive.RadiusNone
 	}
-
 	readExp, staticExp, isStatic := motion.BoolValueReader(expanded)
-	btn := ui.ButtonBase().Key(key).Style(attrs...).Label(label).Expanded(expanded)
-	btn.Children(func() {
-		ui.Text(label).Style(s.FontSize(11.5), s.SingleLine(true))
-		icAttrs := []s.Attr{s.Width(12), s.Height(12), s.NoShrink(true)}
-		if isStatic {
-			if staticExp {
-				icAttrs = append(icAttrs, s.Rotate(180))
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:       key,
+		Label:     stringValueReader(label),
+		Tone:      primitive.ToneSubtle,
+		Radius:    rad,
+		FillWidth: true,
+		Height:    28,
+		Padding:   s.Padding(0, 10),
+		Gap:       4,
+		Justify:   s.Center,
+		Expanded:  readExp,
+		OnClick:   onToggle,
+		Children: func(_ primitive.InteractiveState) {
+			ui.Text(label).Style(s.FontSize(11.5), s.SingleLine(true))
+			icAttrs := []s.Attr{s.Width(12), s.Height(12), s.NoShrink(true)}
+			if isStatic {
+				if staticExp {
+					icAttrs = append(icAttrs, s.Rotate(180))
+				}
+			} else {
+				icAttrs = append(icAttrs, s.When(readExp, s.Rotate(180)))
+				if !reduced {
+					icAttrs = append(icAttrs, theme.StyleOf(r, func(_ theme.Palette) s.Attr {
+						if readReduced() {
+							return s.Attr{}
+						}
+						return expandChevronMotion
+					}))
+				}
 			}
-		} else {
-			icAttrs = append(icAttrs, s.When(readExp, s.Rotate(180)))
-			if !reduced {
-				icAttrs = append(icAttrs, theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					if cur.Reduced {
-						return s.Attr{}
-					}
-					return expandChevronMotion
-				}))
-			}
-		}
-		ui.Icon(icons.ChevronDown).Style(icAttrs...)
+			ui.Icon(icons.ChevronDown).Style(icAttrs...)
+		},
 	})
-	if onToggle != nil {
-		btn.OnClick(onToggle)
-	}
-	return btn
 }

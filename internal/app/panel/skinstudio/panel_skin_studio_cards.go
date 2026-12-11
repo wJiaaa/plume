@@ -240,8 +240,8 @@ func buildSkinThumb(key string, skin skinstudio.Skin, height float32) {
 	hasBD := skin.Backdrop != nil
 	var bdFrom, bdTo s.Color
 	if hasBD {
-		bdFrom = s.Hex(skin.Backdrop.From)
-		bdTo = s.Hex(skin.Backdrop.To)
+		bdFrom = theme.ParseHexOr(skin.Backdrop.From, previewPal.Sidebar)
+		bdTo = theme.ParseHexOr(skin.Backdrop.To, previewPal.Shell)
 	}
 	theme.ThemedBox(previewPal, func() {
 		tp := theme.Peek()
@@ -280,7 +280,7 @@ func buildQuickSkinSwatchWithBorder(key string, skin skinstudio.Skin, readBorder
 		if rgba, ok := res.Colors[tok]; ok {
 			return studioRGBAToUI(rgba)
 		}
-		return s.Hex(fallbackHex)
+		return theme.ParseHexOr(fallbackHex, s.Transparent)
 	}
 	sideBg := col("sidebar", skin.Colors.BgSidebar)
 	mainBg := col("shell", skin.Colors.BgMain)
@@ -288,8 +288,8 @@ func buildQuickSkinSwatchWithBorder(key string, skin skinstudio.Skin, readBorder
 	hasBD := skin.Backdrop != nil
 	var bdFrom, bdTo s.Color
 	if hasBD {
-		bdFrom = s.Hex(skin.Backdrop.From)
-		bdTo = s.Hex(skin.Backdrop.To)
+		bdFrom = theme.ParseHexOr(skin.Backdrop.From, sideBg)
+		bdTo = theme.ParseHexOr(skin.Backdrop.To, mainBg)
 	}
 
 	el := ui.Box().Key(key).Style(s.Width(18), s.Height(18), s.NoShrink(true), s.Radius(5), s.Overflow(s.Clip)).Draw(func(painter *ui.Painter, r ui.Rect) {

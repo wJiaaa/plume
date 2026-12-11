@@ -10,14 +10,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
 var (
-	bubbleWeightBaseStyle = s.Of(
-		s.Width(28), s.Height(28), s.Radius(6),
-		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-	)
 	bubbleWeightIdleStyle = s.Of(
 		s.Background(s.Transparent), s.Hover(s.Background(bubbleBtnHover)),
 	)
@@ -150,15 +147,21 @@ func buildPropertiesBubble(key string, doc *Document, pal ui.Reader[theme.Palett
 			for i, w := range WeightPresets {
 				wt := w
 				dot := dotSizes[i]
-				hovered := ui.NewSignal(false)
+				sizeName := sizeNames[i]
 				isSelected := func() bool {
 					_ = doc.Rev()
 					return math.Abs(activeWeightFor(doc)-wt) < 0.15
 				}
-				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-w-%d", key, i)).KeepFocus().
-					Label(sizeNames[i]).Tooltip(sizeNames[i]).
-					Style(
-						bubbleWeightBaseStyle,
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:          fmt.Sprintf("%s-w-%d", key, i),
+					Label:        func() string { return sizeName },
+					Tooltip:      func() string { return sizeName },
+					Tone:         primitive.ToneBare,
+					CustomRadius: 6,
+					Width:        28,
+					Height:       28,
+					Justify:      s.Center,
+					ExtraStyle: []s.Attr{
 						theme.HoverOf(pal),
 						s.Dynamic(func() s.Attr {
 							if isSelected() {
@@ -166,20 +169,20 @@ func buildPropertiesBubble(key string, doc *Document, pal ui.Reader[theme.Palett
 							}
 							return bubbleWeightIdleStyle
 						}),
-					).
-					OnHover(hovered.Set).
-					OnClick(func() { doc.SetWeight(wt) })
-				btn.Children(func() {
-					ui.Box().Style(
-						s.Width(dot), s.Height(dot), s.Radius(dot/2),
-						s.Background(func() s.Color {
-							if isSelected() || hovered.Get() {
-								return glassIconHover
-							}
-							return bubbleDotIdle
-						}),
-					)
-				})
+					},
+					OnClick: func() { doc.SetWeight(wt) },
+					Children: func(st primitive.InteractiveState) {
+						ui.Box().Style(
+							s.Width(dot), s.Height(dot), s.Radius(dot/2),
+							s.Background(func() s.Color {
+								if isSelected() || st.Hovered() {
+									return glassIconHover
+								}
+								return bubbleDotIdle
+							}),
+						)
+					},
+				}).KeepFocus()
 			}
 		})
 
@@ -220,40 +223,48 @@ func buildColorSwatch(key string, col color.NRGBA, label string, selectedFn func
 	if round {
 		rad = 9
 	}
-	outer := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Style(
-		s.Width(22), s.Height(22), s.Radius(rad+2),
-		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-		s.Dynamic(func() s.Attr {
-			if selectedFn != nil && selectedFn() {
-				return swatchSelectedStyle
-			}
-			return swatchIdleStyle
-		}),
-	)
-	outer.Children(func() {
-		inner := ui.Box().Style(s.Width(16), s.Height(16), s.Radius(max(float32(2), rad-1)))
-		if col.A == 0 {
-			// 透明底色画 8x8 亮白棋盘格，对齐旧版 .plume-image-checker。
-			inner.Style(s.Overflow(s.Clip)).Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.Fill(r, s.RGBA(255, 255, 255, 0.16), 2)
-				cell := r.W / 4
-				for row := range 4 {
-					for colIdx := range 4 {
-						if (row+colIdx)%2 == 0 {
-							painter.Fill(ui.Rect{
-								X: r.X + float32(colIdx)*cell,
-								Y: r.Y + float32(row)*cell,
-								W: cell, H: cell,
-							}, s.RGBA(255, 255, 255, 0.55), 0)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        func() string { return label },
+		Tooltip:      func() string { return label },
+		Tone:         primitive.ToneBare,
+		CustomRadius: rad + 2,
+		Width:        22,
+		Height:       22,
+		Justify:      s.Center,
+		ExtraStyle: []s.Attr{
+			s.Dynamic(func() s.Attr {
+				if selectedFn != nil && selectedFn() {
+					return swatchSelectedStyle
+				}
+				return swatchIdleStyle
+			}),
+		},
+		OnClick: onClick,
+		Children: func(primitive.InteractiveState) {
+			inner := ui.Box().Style(s.Width(16), s.Height(16), s.Radius(max(float32(2), rad-1)))
+			if col.A == 0 {
+				// 透明底色画 8x8 亮白棋盘格，对齐旧版 .plume-image-checker。
+				inner.Style(s.Overflow(s.Clip)).Draw(func(painter *ui.Painter, r ui.Rect) {
+					painter.Fill(r, s.RGBA(255, 255, 255, 0.16), 2)
+					cell := r.W / 4
+					for row := range 4 {
+						for colIdx := range 4 {
+							if (row+colIdx)%2 == 0 {
+								painter.Fill(ui.Rect{
+									X: r.X + float32(colIdx)*cell,
+									Y: r.Y + float32(row)*cell,
+									W: cell, H: cell,
+								}, s.RGBA(255, 255, 255, 0.55), 0)
+							}
 						}
 					}
-				}
-			})
-		} else {
-			inner.Style(s.Background(toUIColor(col)), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.22)))
-		}
-	})
-	outer.OnClick(onClick)
+				})
+			} else {
+				inner.Style(s.Background(toUIColor(col)), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.22)))
+			}
+		},
+	}).KeepFocus()
 }
 
 func drawBubbleArrow(painter *ui.Painter, r ui.Rect, arrowX float32, side BubbleSide) {

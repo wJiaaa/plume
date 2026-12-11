@@ -294,9 +294,10 @@ func planSectionHeading(titleFn func() string, badge string, right func()) {
 		)
 		if badge != "" {
 			ui.Text(badge).Style(
-				s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.Padding(1, 5), s.SingleLine(true), s.NoShrink(true),
+				s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.FontWeight(theme.WeightMedium), s.Padding(1, 6), s.SingleLine(true), s.NoShrink(true),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(s.TextColor(cur.InkFaint), s.Radius(cur.RXS), s.Background(cur.Elevated))
+					fg := cur.Ink.Alpha(theme.Lerp(0.58, 0.78, cur.DarkMix))
+					return s.Of(s.TextColor(fg), s.Radius(999), s.Background(cur.Elevated))
 				}),
 			)
 		}
@@ -307,32 +308,52 @@ func planSectionHeading(titleFn func() string, badge string, right func()) {
 	})
 }
 
-// planFileRow 渲染带语言扩展色图标的无框极简文件行：提供 onOpen 时可一键打开，可选尾部删除钮。
+// planFileRow 渲染带语言扩展色图标的无框极简文件行：以文件名为主展示并附精简相对目录，避免长临时绝对路径前缀挤没文件名。
 func planFileRow(key, path string, onOpen func(string), onRemove func()) {
+	planFileRowInDir(key, path, "", onOpen, onRemove)
+}
+
+func planFileRowInDir(key, path, cwd string, onOpen func(string), onRemove func()) {
 	c := ui.Current()
 	rc := newPlanReactiveColors()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
-	ext, display := strings.ToLower(filepath.Ext(path)), kit.ShortenHomePath(path)
+	ext := strings.ToLower(filepath.Ext(path))
+	base, dirHint := splitPlanFileDisplay(path, cwd)
 	icoCol := theme.ColorOf(rc.pal, func(cur theme.Palette) s.Color { return theme.FileExtColor(ext, cur) })
+	tipPath := base
+	if dirHint != "" {
+		tipPath = dirHint + "/" + base
+	}
 
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.MinHeight(theme.HeightMD), s.Padding(3, 2), s.Gap(6), s.Align(s.Center),
 	).Children(func() {
+		renderLabel := func() {
+			ui.Icon(icons.FileCode).Style(s.Width(12.5), s.Height(12.5), s.TextColor(icoCol), s.NoShrink(true))
+			ui.Text(base).Style(
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+				s.TextColor(rc.ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+			)
+			if dirHint != "" {
+				ui.Text(dirHint).Style(
+					s.FontSize(theme.FontLabel), s.TextColor(rc.inkFaint),
+					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+				)
+			} else {
+				ui.Spacer()
+			}
+		}
 		if onOpen != nil {
-			btn := ui.ButtonBase().Key(key+"-open").Label(display).
-				Tooltip(func() string { return msgsFn().PlanNodeOpenFileTip() + ": " + path }).
-				Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(4, 6), s.Cursor(s.CursorPointer), planHoverRowStyle(rc.pal, false))
+			btn := ui.ButtonBase().Key(key+"-open").Label(tipPath).
+				Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Padding(4, 6), s.Cursor(s.CursorPointer), planHoverRowStyle(rc.pal, false))
+			theme.AttachTooltip(btn, func() string { return msgsFn().PlanNodeOpenFileTip() + ": " + tipPath }, theme.TooltipLeft)
 			btn.Children(func() {
-				ui.Icon(icons.FileCode).Style(s.Width(12.5), s.Height(12.5), s.TextColor(icoCol), s.NoShrink(true))
-				ui.Text(display).Style(s.FontSize(theme.FontCaption), s.TextColor(rc.ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				renderLabel()
 				ui.Icon(icons.ArrowUpRight).Style(s.Width(11), s.Height(11), s.TextColor(rc.inkFaint), s.NoShrink(true))
 			})
 			btn.OnClick(func() { onOpen(path) })
 		} else {
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(4, 6)).Children(func() {
-				ui.Icon(icons.FileCode).Style(s.Width(12.5), s.Height(12.5), s.TextColor(icoCol), s.NoShrink(true))
-				ui.Text(display).Tooltip(path).Style(s.FontSize(theme.FontCaption), s.TextColor(rc.ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-			})
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(4, 6)).Children(renderLabel)
 		}
 		if onRemove != nil {
 			rmTip := func() string { return msgsFn().PlanNodeRemoveFileTip() }
@@ -348,4 +369,28 @@ func planFileRow(key, path string, onOpen func(string), onRemove func()) {
 			}).Style(planRadiusXSStyle(rc.pal))
 		}
 	})
+}
+
+func splitPlanFileDisplay(raw, cwd string) (name, dirHint string) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", ""
+	}
+	if cwd = strings.TrimSpace(cwd); cwd != "" {
+		if rel, err := filepath.Rel(cwd, clean); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+			relSlash := filepath.ToSlash(rel)
+			base := filepath.Base(relSlash)
+			dir := filepath.ToSlash(filepath.Dir(relSlash))
+			if dir == "." || dir == "/" {
+				return base, ""
+			}
+			return base, dir
+		}
+	}
+	base := filepath.Base(clean)
+	dir := filepath.ToSlash(filepath.Dir(clean))
+	if dir == "." || dir == "/" || strings.HasPrefix(dir, "/var/folders/") || strings.HasPrefix(dir, "/tmp/") {
+		return base, ""
+	}
+	return base, kit.ShortenHomePath(dir)
 }

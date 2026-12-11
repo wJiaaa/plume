@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/session"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 )
 
 func (a *view) ensureEnvRegistry() *envreg.Registry {
@@ -28,7 +29,14 @@ func (a *view) ensureEnvRegistry() *envreg.Registry {
 	return a.RT.EnvRegistry
 }
 
-func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envreg.ProviderContext {
+func (a *view) environmentProviderCtx(
+	loc string,
+	m locales.Messages,
+	host envview.Host,
+	envState *envview.State,
+	envRt *envreg.RuntimeState,
+	includeDetails bool,
+) envreg.ProviderContext {
 	if envState == nil {
 		envState = &a.Overlays.EnvCard
 	}
@@ -99,7 +107,8 @@ func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, env
 		return nil
 	}
 	ctx := envreg.ProviderContext{
-		Messages: m, EnvState: envState, Runtime: envRt, Host: host, ProjectID: projectID,
+		Messages: m, Labels: envreg.LabelsForLocale(loc),
+		EnvState: envState, Runtime: envRt, Host: host, ProjectID: projectID,
 		Scripts: scList, PrimaryScript: primary, ImportableScripts: importable, RunningScript: runInfo,
 		Jobs: jobs, Endpoints: a.AgentRuntime.JobsPanel.Endpoints, Wakeups: wakes, CompactionCount: compCount,
 		Opener: envreg.URLOpenerFunc{Open: openRouted, OpenExternalFn: openExt},
@@ -107,6 +116,7 @@ func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, env
 	if !includeDetails {
 		return ctx
 	}
+	a.populateEnvironmentOverviewCtx(&ctx, loc, m, sid, host)
 	if len(jobs) > 0 && a.host.TriggerEndpointDiscovery != nil {
 		a.host.TriggerEndpointDiscovery(sid)
 	}
@@ -173,7 +183,8 @@ func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, env
 		if a.RT != nil && a.RT.Wakeups != nil {
 			if _, ok := a.RT.Wakeups.Delete(targetSID, wakeID); !ok {
 				msg := "Failed to cancel scheduled wakeup: task not found or already finished"
-				if strings.HasPrefix(strings.ToLower(currentLocaleSafe()), "zh") {
+				lowLoc := strings.TrimSpace(strings.ToLower(loc))
+				if lowLoc == "" || strings.HasPrefix(lowLoc, "zh") {
 					msg = "取消定时唤醒失败：任务不存在或已结束"
 				}
 				a.PushToast(ui.Toast{Title: msg, Type: "error"})
@@ -187,6 +198,218 @@ func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, env
 		}
 	}
 	return ctx
+}
+
+func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc string, m locales.Messages, sid string, host envview.Host) {
+	if ctx == nil {
+		return
+	}
+	fromPopout := a.WindowPopout() != nil
+	if a.host.OpenGitPanel != nil || a.host.OpenFilesPanel != nil || a.host.LaunchPanelKind != nil {
+		ctx.QuickPanelsEnabled = true
+	}
+	if host.GitStatus != nil && host.GitStatus.IsRepo {
+		ctx.ReviewBadgeCount = len(host.GitStatus.Changes)
+	}
+	ctx.OnOpenReview = func() {
+		if a.host.OpenGitPanel != nil {
+			a.host.OpenGitPanel()
+		} else if a.host.LaunchPanelKind != nil {
+			a.host.LaunchPanelKind(state.PanelGit)
+		}
+		a.focusMainWindowIf(fromPopout)
+	}
+	ctx.OnOpenFiles = func() {
+		if a.host.OpenFilesPanel != nil {
+			a.host.OpenFilesPanel()
+		} else if a.host.LaunchPanelKind != nil {
+			a.host.LaunchPanelKind(state.PanelFiles)
+		}
+		a.focusMainWindowIf(fromPopout)
+	}
+	ctx.OnOpenTerminal = func() {
+		if a.host.LaunchPanelKind != nil {
+			a.host.LaunchPanelKind(state.PanelTerminal)
+		} else if a.host.TogglePanelKindShortcut != nil {
+			a.host.TogglePanelKindShortcut(state.PanelTerminal)
+		}
+		a.focusMainWindowIf(fromPopout)
+	}
+	if a.host.OpenPluginMarket != nil {
+		ctx.OnOpenPluginMarket = func() {
+			a.host.OpenPluginMarket()
+			a.focusMainWindowIf(fromPopout)
+		}
+	}
+
+	var plugSnap state.StartPanePluginSnapshot
+	if a.host.CollectStartPanePlugins != nil {
+		plugSnap = a.host.CollectStartPanePlugins(sid, host.CWD, m)
+	}
+	ctx.PluginEntries = a.buildOverviewPluginEntries(loc, m, plugSnap, fromPopout)
+	ctx.Subagents = a.collectOverviewSubagents(sid, plugSnap)
+	ctx.SideQuestions = a.collectOverviewSideQuestions(sid)
+	var sv *state.SessionView
+	if a.Views != nil && sid != "" {
+		sv = a.Views[sid]
+	}
+	ctx.Skills = collectOverviewSkillsUsed(sv, host.CWD)
+
+	if a.host.OpenSubagentTask != nil {
+		ctx.OnOpenSubagent = func(targetSID, taskID string) {
+			a.host.OpenSubagentTask(targetSID, taskID)
+			a.focusMainWindowIf(fromPopout)
+		}
+	}
+	if a.host.LaunchPanelKind != nil {
+		ctx.OnOpenAllSubagents = func() {
+			a.host.LaunchPanelKind(state.PanelTabKind("subagents"))
+			a.focusMainWindowIf(fromPopout)
+		}
+	}
+	if a.host.OpenSideChatSession != nil {
+		ctx.OnOpenSideQuestion = func(parentID, sideID string) {
+			a.host.OpenSideChatSession(parentID, sideID)
+			a.focusMainWindowIf(fromPopout)
+		}
+	}
+	if a.host.OpenFilePreview != nil {
+		ctx.OnOpenSkillFile = func(fp string) {
+			a.host.OpenFilePreview(fp)
+			a.focusMainWindowIf(fromPopout)
+		}
+	}
+}
+
+func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSnap state.StartPanePluginSnapshot, fromPopout bool) []envreg.PluginMenuEntry {
+	var out []envreg.PluginMenuEntry
+	lowLoc := strings.TrimSpace(strings.ToLower(loc))
+	zh := lowLoc == "" || strings.HasPrefix(lowLoc, "zh")
+	if a.host.LaunchPanelKind != nil {
+		addBuiltIn := func(kind state.PanelTabKind, zhTitle, enTitle string, ic *ui.SVG) {
+			title := enTitle
+			if zh {
+				title = zhTitle
+			}
+			k := kind
+			out = append(out, envreg.PluginMenuEntry{
+				Key:   string(k),
+				Title: title,
+				Icon:  ic,
+				Group: "panel",
+				OnClick: func() {
+					a.host.LaunchPanelKind(k)
+					a.focusMainWindowIf(fromPopout)
+				},
+			})
+		}
+		if a.RT != nil && a.RT.Plugins != nil {
+			for _, pt := range a.RT.Plugins.PanelSpecs(m) {
+				if pt.Kind == "" {
+					continue
+				}
+				k := state.PanelTabKind(pt.Kind)
+				ic := pt.Icon
+				if ic == nil {
+					ic = icons.Puzzle
+				}
+				title := strings.TrimSpace(pt.Title)
+				if title == "" {
+					title = string(k)
+				}
+				out = append(out, envreg.PluginMenuEntry{
+					Key:   string(k),
+					Title: title,
+					Icon:  ic,
+					Group: "panel",
+					OnClick: func() {
+						a.host.LaunchPanelKind(k)
+						a.focusMainWindowIf(fromPopout)
+					},
+				})
+			}
+		}
+		addBuiltIn(state.PanelTasks, "后台任务", "Background Tasks", icons.Activity)
+		addBuiltIn(state.PanelTrace, "执行轨迹", "Execution Trace", icons.History)
+	}
+	if a.host.OpenRailPage != nil {
+		for _, raw := range plugSnap.RailPages {
+			pg := raw
+			out = append(out, envreg.PluginMenuEntry{
+				Key:   "page-" + pg.ID,
+				Title: pg.Title,
+				Icon:  pg.Icon,
+				Group: "page",
+				OnClick: func() {
+					a.host.OpenRailPage(pg.ID)
+					a.focusMainWindowIf(fromPopout)
+				},
+			})
+		}
+	}
+	return out
+}
+
+func (a *view) collectOverviewSubagents(sid string, plugSnap state.StartPanePluginSnapshot) []envreg.SubagentItem {
+	seen := map[string]struct{}{}
+	var out []envreg.SubagentItem
+	for _, raw := range plugSnap.Subagents {
+		seen[raw.SessionID] = struct{}{}
+		out = append(out, envreg.SubagentItem{
+			TaskID:    raw.TaskID,
+			SessionID: raw.SessionID,
+			Title:     raw.Title,
+			Agent:     raw.Agent,
+			Elapsed:   raw.Elapsed,
+			Running:   raw.Running,
+			Failed:    raw.Status == "failed" || raw.Status == "error",
+		})
+	}
+	if sid != "" {
+		for _, s := range a.Sessions {
+			if s.Archived || s.ParentID() != sid || strings.TrimSpace(s.Owner) != "plume.subagents" {
+				continue
+			}
+			if _, dup := seen[s.ID]; dup {
+				continue
+			}
+			seen[s.ID] = struct{}{}
+			title := strings.TrimSpace(s.Title)
+			if title == "" {
+				title = s.ID
+			}
+			running := a.Views != nil && a.Views[s.ID] != nil && a.Views[s.ID].Loading
+			out = append(out, envreg.SubagentItem{
+				SessionID: s.ID,
+				Title:     title,
+				Running:   running,
+			})
+		}
+	}
+	return out
+}
+
+func (a *view) collectOverviewSideQuestions(sid string) []envreg.SideQuestionItem {
+	if sid == "" {
+		return nil
+	}
+	var out []envreg.SideQuestionItem
+	for _, s := range a.Sessions {
+		if s.Archived || s.ParentID() != sid || strings.TrimSpace(s.Owner) != "plume.side-chat" {
+			continue
+		}
+		title := strings.TrimSpace(s.Title)
+		if title == "" {
+			title = s.ID
+		}
+		running := a.Views != nil && a.Views[s.ID] != nil && a.Views[s.ID].Loading
+		out = append(out, envreg.SideQuestionItem{
+			SessionID: s.ID,
+			Title:     title,
+			Running:   running,
+		})
+	}
+	return out
 }
 
 // isHiddenSubsessionSummary 判断会话是否为插件归属的隐藏子会话或独立会话，供环境卡与通知归并共用。
@@ -297,13 +520,14 @@ func (a *view) buildEnvironmentToggleWithState(sessionID, keyPrefix string, focu
 	if envRt == nil {
 		envRt = &a.AgentRuntime.EnvRuntime
 	}
-	m := locales.In(ui.Untrack(ui.Current().Locale))
+	loc := ui.Untrack(ui.Current().Locale)
+	m := locales.In(loc)
 	var sv *state.SessionView
 	if a.Views != nil {
 		sv = a.Views[sessionID]
 	}
 	host := a.environmentHostFor(m, sessionID, sv, envState, envRt, false)
-	ctx := a.environmentProviderCtx(m, host, envState, envRt, false)
+	ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, false)
 	reg := a.ensureEnvRegistry()
 	extra := a.pluginEnvironmentSections(m, host, ctx.ProjectID)
 	if len(extra) == 0 && keyPrefix == "" && focused && envState == &a.Overlays.EnvCard {
@@ -355,10 +579,11 @@ func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32) {
 			}
 			return
 		}
-		m := locales.In(ui.Untrack(c.Locale))
+		loc := ui.Untrack(c.Locale)
+		m := locales.In(loc)
 		host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
 		host.Mode = envview.ResolveCardMode(envState.LastStageWidth)
-		ctx := a.environmentProviderCtx(m, host, envState, envRt, true)
+		ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, true)
 		reg := a.ensureEnvRegistry()
 		sections := mergeEnvironmentSections(reg.BuildSections(ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
 		envview.BuildCard(m, envState, host, width, sections)
@@ -385,9 +610,10 @@ func (a *view) buildEnvironmentOverlaysFor(cp *state.ChatPane) {
 		return
 	}
 	sv := a.Views[sid]
-	m := locales.In(ui.Untrack(ui.Current().Locale))
+	loc := ui.Untrack(ui.Current().Locale)
+	m := locales.In(loc)
 	host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
-	ctx := a.environmentProviderCtx(m, host, envState, envRt, true)
+	ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, true)
 	reg := a.ensureEnvRegistry()
 	sections := mergeEnvironmentSections(reg.BuildSections(ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
 	reg.BuildOverlays(ctx, sections)

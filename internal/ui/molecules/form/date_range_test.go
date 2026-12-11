@@ -139,11 +139,26 @@ func TestDateRangePickerCalendarSelectionAndEscape(t *testing.T) {
 			startVal.Peek(), dEarly, endVal.Peek(), dStart, open.Peek())
 	}
 
-	// 3. 再次打开日历，测试清空与 Escape 关闭。
+	// 3. 再次打开日历，测试槽位 Tab、月份网格切换、清空与 Escape 关闭。
 	if err := tester.Click("打开日历：开始日期"); err != nil {
 		t.Fatalf("再次打开日历失败：%v", err)
 	}
 	tester.Frame()
+	tester.Frame()
+	if err := tester.Click("2026年6月"); err != nil {
+		t.Fatalf("点击年月标题展开月份网格失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("5月"); err != nil {
+		t.Fatalf("点击 5月 切回日视图失败：%v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("2026年5月") {
+		t.Fatalf("点选 5月 后标题应切至 2026年5月，texts=%q", tester.Texts())
+	}
+	if err := tester.Click("结束日期"); err != nil {
+		t.Fatalf("点击结束日期槽位 Tab 失败：%v", err)
+	}
 	tester.Frame()
 	if err := tester.Click("清空"); err != nil {
 		t.Fatalf("点击清空失败：%v", err)

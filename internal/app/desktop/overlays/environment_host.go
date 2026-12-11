@@ -136,7 +136,14 @@ func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionV
 		} else {
 			bmp, _ = a.inlineImageBitmapState(data)
 		}
-		refImages = append(refImages, envview.ReferenceImage{Key: key, Bitmap: bmp})
+		imgName := strings.TrimSpace(img.Name)
+		if imgName == "" {
+			imgName = strings.TrimSpace(img.Label)
+		}
+		if imgName == "" && strings.TrimSpace(img.SourcePath) != "" {
+			imgName = filepath.Base(strings.TrimSpace(img.SourcePath))
+		}
+		refImages = append(refImages, envview.ReferenceImage{Key: key, Name: imgName, Bitmap: bmp})
 		dedupedImages = append(dedupedImages, img)
 	}
 
@@ -287,7 +294,7 @@ func (a *view) environmentHostFor(
 		},
 		OnSavePrefs:     a.saveEnvironmentCardPrefs,
 		Mode:            envview.ResolveCardMode(envState.LastStageWidth),
-		HasOpenSubMenu:  envRt.ScriptsMenuOpen,
+		HasOpenSubMenu:  envRt.ScriptsMenuOpen || envRt.PluginsMenuOpen,
 		OnCloseSubMenus: func() { envRt.CloseMenus() },
 	}
 	if !includeDetails {
@@ -408,6 +415,139 @@ func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView,
 	if a.AgentRuntime.RunningScripts != nil && a.AgentRuntime.RunningScripts[sid] != nil {
 		h = kit.FnvMixString(h, a.AgentRuntime.RunningScripts[sid].JobID)
 	}
+	subCount, sideCount := 0, 0
+	for _, s := range a.Sessions {
+		if s.Archived || s.ParentID() != sid {
+			continue
+		}
+		switch strings.TrimSpace(s.Owner) {
+		case "plume.subagents":
+			subCount++
+		case "plume.side-chat":
+			sideCount++
+		}
+	}
+	h = kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(subCount)), uint64(sideCount))
 	h = kit.FnvMixString(h, c.Locale())
 	return kit.FnvMixUint64(h, uint64(len(a.AgentRuntime.RepoScriptsCache.Scripts)))
+}
+
+func collectOverviewSkillsUsed(sv *state.SessionView, cwd string) []envreg.SkillItem {
+	if sv == nil || len(sv.Messages) == 0 {
+		return nil
+	}
+	idxByName := map[string]int{}
+	var out []envreg.SkillItem
+	add := func(name, fp string) {
+		name = strings.TrimSpace(name)
+		fp = strings.TrimSpace(fp)
+		if name == "" {
+			return
+		}
+		disp := shortenOverviewSkillPath(fp, cwd)
+		low := strings.ToLower(name)
+		if idx, exists := idxByName[low]; exists {
+			if out[idx].FilePath == "" && fp != "" {
+				out[idx].FilePath = fp
+				out[idx].DisplayPath = disp
+			}
+			return
+		}
+		idxByName[low] = len(out)
+		out = append(out, envreg.SkillItem{Name: name, FilePath: fp, DisplayPath: disp})
+	}
+	for _, msg := range sv.Messages {
+		if msg == nil {
+			continue
+		}
+		if msg.Mine {
+			for _, sk := range extractEnvDollarSkills(msg.Text) {
+				add(sk, "")
+			}
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc == nil || len(tc.Input) == 0 {
+				continue
+			}
+			var fields map[string]any
+			if json.Unmarshal(tc.Input, &fields) != nil {
+				continue
+			}
+			lowName := strings.ToLower(strings.TrimSpace(tc.Name))
+			if lowName == "skill" || lowName == "load_skill" || lowName == "use_skill" {
+				for _, k := range []string{"name", "skill", "skill_name"} {
+					if v, ok := fields[k].(string); ok {
+						add(v, "")
+					}
+				}
+			}
+			for _, k := range []string{"path", "file_path", "filePath", "target_file", "Path"} {
+				if v, ok := fields[k].(string); ok {
+					if sk := skillNameFromPath(v); sk != "" {
+						add(sk, v)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func shortenOverviewSkillPath(fp, cwd string) string {
+	fp = strings.TrimSpace(fp)
+	if fp == "" {
+		return ""
+	}
+	if cwd = strings.TrimSpace(cwd); cwd != "" {
+		if rel, err := filepath.Rel(cwd, fp); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	clean := filepath.ToSlash(fp)
+	parts := strings.Split(strings.Trim(clean, "/"), "/")
+	if len(parts) >= 2 {
+		return parts[len(parts)-2] + "/" + parts[len(parts)-1]
+	}
+	return filepath.Base(clean)
+}
+
+func skillNameFromPath(raw string) string {
+	clean := filepath.ToSlash(strings.TrimSpace(raw))
+	if !strings.HasSuffix(strings.ToLower(clean), "/skill.md") {
+		return ""
+	}
+	parent := filepath.Base(filepath.Dir(clean))
+	if parent == "" || parent == "." || parent == "/" || strings.EqualFold(parent, "skills") {
+		return ""
+	}
+	return parent
+}
+
+func extractEnvDollarSkills(text string) []string {
+	var out []string
+	n := len(text)
+	for i := 0; i < n; i++ {
+		if text[i] != '$' {
+			continue
+		}
+		if i > 0 && isEnvSkillChar(text[i-1]) {
+			continue
+		}
+		j := i + 1
+		if j >= n || !((text[j] >= 'a' && text[j] <= 'z') || (text[j] >= 'A' && text[j] <= 'Z')) {
+			continue
+		}
+		for j < n && isEnvSkillChar(text[j]) {
+			j++
+		}
+		if name := text[i+1 : j]; len(name) >= 2 && len(name) <= 48 {
+			out = append(out, name)
+		}
+		i = j - 1
+	}
+	return out
+}
+
+func isEnvSkillChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
 }

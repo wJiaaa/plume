@@ -98,9 +98,9 @@ func countVisibleTextsContaining(tester *ui.Tester, needle string) []ui.Rect {
 	return out
 }
 
-// TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize 验证 UI-14（含 #008/#021 单一底部停靠规范）：
+// TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize 验证 UI-14（含宽屏右上角独立栏与窄屏底部无缝回落）：
 // 同一会话在宽列（1280px）、窄列（700px）与回扩宽列之间动态缩放时，
-// 任何时刻屏幕上至多出现 1 个任务卡片且统一停靠在底部输入框正上方，绝不漂浮右上角压盖正文，也绝不双弹窗并存。
+// 任何时刻屏幕上至多出现 1 个任务卡片：宽屏空间充足时停靠右上角独立栏，窄屏无缝回落至输入框正上方，绝不双卡并存。
 func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1280, 820)
@@ -111,16 +111,16 @@ func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	}
 	setupRound3TodoSession(t, h, "sess-ui14", true, todos)
 
-	// 宽列 1280px：统一停靠在底部输入框正上方 1 张（Y >= 320），绝不漂浮右上角压盖正文；用非进行中条目计数。
+	// 宽列 1280px（主舞台 >= 1000px）：严格仅有 1 张，停靠于右上角独立栏（X >= 900, Y < 320）。
 	wideHits := countVisibleTextsContaining(h.tester, "汇总财务测算与风险评估")
 	if len(wideHits) != 1 {
-		t.Fatalf("宽列 1280px 下待办清单应严格仅有 1 个实例（底部停靠），实际=%d rects=%+v", len(wideHits), wideHits)
+		t.Fatalf("宽列 1280px 下待办清单应严格仅有 1 个实例（右上角独立栏），实际=%d rects=%+v", len(wideHits), wideHits)
 	}
-	if wideHits[0].Y < 320 {
-		t.Fatalf("宽列 1280px 下待办应停靠在底部输入框正上方而非右上角（Y>=320），实际 rect=%+v", wideHits[0])
+	if wideHits[0].X < 900 || wideHits[0].Y >= 320 {
+		t.Fatalf("宽列 1280px 下待办应停靠在右上角独立栏（X>=900 && Y<320），实际 rect=%+v", wideHits[0])
 	}
 
-	// 缩窄到 700px：依然严格仅有 1 个底部停靠实例。
+	// 缩窄到 700px：依然严格仅有 1 个实例，无缝回落到底部输入框正上方。
 	h.tester.Resize(700, 820)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -134,7 +134,7 @@ func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 		t.Fatalf("窄列 700px 下待办应落在底部停靠区域（Y>=320），实际 rect=%+v", narrowHits[0])
 	}
 
-	// 再扩回宽列 1280px：依然稳居底部停靠 1 张且绝不出现双实例。
+	// 再扩回宽列 1280px：重新平滑回到右上角独立栏 1 张且绝不出现双实例。
 	h.tester.Resize(1280, 820)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -144,8 +144,8 @@ func TestUI14TodoCardStrictlySingleInstanceAcrossWidthResize(t *testing.T) {
 	if len(reWideHits) != 1 {
 		t.Fatalf("回扩宽列 1280px 后待办清单应严格仅有 1 个实例，实际=%d rects=%+v", len(reWideHits), reWideHits)
 	}
-	if reWideHits[0].Y < 320 {
-		t.Fatalf("回扩宽列 1280px 后待办应稳居底部停靠区域而非右上角（Y>=320），实际 rect=%+v", reWideHits[0])
+	if reWideHits[0].X < 900 || reWideHits[0].Y >= 320 {
+		t.Fatalf("回扩宽列 1280px 后待办应回到右上角独立栏（X>=900 && Y<320），实际 rect=%+v", reWideHits[0])
 	}
 }
 
@@ -254,20 +254,20 @@ func TestUI18NarrowColumnTodoEllipsisAndSingleLinePlaceholder(t *testing.T) {
 	}
 	setupRound3TodoSession(t, h, "sess-ui18", true, todos)
 
-	// (1) 宽屏单栏（1280px）下历史 todo_write 计划卡统一停靠在底部输入框正上方（绝不漂浮右上角压盖正文），
-	// 超长条目文本本身应保持单行省略高度（<=24px）且宽度不撑破 760px 主对话列。
+	// (1) 宽屏单栏（1280px）下待办计划卡停靠在右上角独立栏，
+	// 超长条目文本本身应保持单行省略高度（<=24px）且宽度严格收敛在右栏内（<=280px）。
 	todoTextAcc, ok := h.tester.AccessByRole(ui.RoleText, longTodo)
 	if !ok {
 		t.Fatalf("未找到待办长条目文本节点，texts=%q", h.tester.Texts())
 	}
-	if todoTextAcc.Bounds.Y < 200 {
-		t.Fatalf("宽屏单栏待办卡应停靠在底部输入框正上方而非右上角（期望 Y>=200），实际 rect=%+v", todoTextAcc.Bounds)
+	if todoTextAcc.Bounds.X < 900 || todoTextAcc.Bounds.Y >= 320 {
+		t.Fatalf("宽屏单栏待办卡应停靠在右上角独立栏（期望 X>=900 && Y<320），实际 rect=%+v", todoTextAcc.Bounds)
 	}
 	if todoTextAcc.Bounds.H > 24 {
 		t.Fatalf("待办长条目文本应走单行省略（H<=24），实际 H=%.1f rect=%+v", todoTextAcc.Bounds.H, todoTextAcc.Bounds)
 	}
-	if todoTextAcc.Bounds.W > kit.ContentMaxWidth {
-		t.Fatalf("待办长条目文本宽度不应撑破主对话列（W<=%.0f），实际 W=%.1f rect=%+v", kit.ContentMaxWidth, todoTextAcc.Bounds.W, todoTextAcc.Bounds)
+	if todoTextAcc.Bounds.W > 280 {
+		t.Fatalf("待办长条目文本宽度不应撑破右上角独立栏（W<=280），实际 W=%.1f rect=%+v", todoTextAcc.Bounds.W, todoTextAcc.Bounds)
 	}
 	dumpRound3PNGIfRequested(t, "08_light_wide_todo_ellipsis.png", h.tester)
 
