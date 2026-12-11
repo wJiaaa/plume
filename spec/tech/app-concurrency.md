@@ -1,0 +1,37 @@
+# L3 应用解耦与并发所有权
+
+本规范约束 `internal/app/**` 五大垂直业务域的解耦边界与主线程/后台协程并发所有权，由 `scripts/ci/check-app-concurrency.sh`（8 条 Go AST 硬规则，零盲区）与 `scripts/ci/check-imports.sh` 强制保障。
+
+## 开发准则
+
+### 1. 五大垂直域解耦与单轨 `Host`
+
+- `internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域严禁横向 `import`（且 `panel/*` 六个叶子面板包彼此零互引，仅 `panel/frame` 单向组合）。
+- 跨大域联动统一经各包最小显式单轨 `Host` 子契约由 `internal/app/shell/wire*.go` 装配；严禁新增 `Foo/FooFunc` 或 `Foo/FooFor` 双轨字段，严禁回添 `Bus` 文件/类型。
+- 业务实现落入对应垂直域原子包，共享状态落入 `internal/app/state`，通用无状态辅助落入 `internal/app/state/kit`，严禁把业务逻辑堆回 `internal/app/shell`。
+
+### 2. 主线程零锁与后台协程隔离（8 条 AST 硬规则）
+
+所有 `internal/app/**` 生产与测试代码必须遵守：
+
+1. **禁止外挂 UI 指针 `map`**：严禁在包级以 UI 指针（含 import 别名、命名 map 类型与嵌套结构体包装键）建外挂 `map`，严禁在任意位置声明 `map[*state.App/...]`、`map[*GitPanelState/...]`、`map[*Registry/...]`（包级函数值内的局部非禁键 `map` 除外）。
+2. **禁止白名单外私加锁**：覆盖全 `internal/app/**`（含 `state` 子包与 `shell/builtin`），主线程状态收敛在 `state.App`（**零互斥锁**），并发状态收敛在 `state.Runtime`；严禁白名单外私加 `sync.Mutex`/`sync.RWMutex`（含类型别名、多字段同声明、`new(sync.Mutex)`）、严禁 `uiMu`/`prefsMu`/`syncersMu` 或新增包级锁。
+3. **禁止 `sync.Cond`**：严禁声明 `sync.Cond` 值/指针或调用 `sync.NewCond`；异步队列与串行化统一使用 `internal/infra/storage/actor`。
+4. **后台协程严禁越界碰 UI 状态**：后台 `go func`、`Spawn`、`AfterFunc` 沿调用链（含局部闭包、同包函数与方法接收者）严禁在受控 UI 调度器回调（`Window.Update` / `c.Post`）之外读写 `*state.App`、`*state.SessionView` 等 UI 字段或调用 `Prefs().Load`/`Save`；慢 I/O 放后台，状态变更统一经 `c.Post` 或 `Window.Update` 回到主线程。
+5. **`state.App` 形状与去 Bus 红线**：`state.App` 严禁匿名嵌入；严禁回添 `Bus` 文件或类型。
+6. **禁止回添已退役桥接符号**：生产与测试严禁回添 `ensureBus`、`EnsureCollabRuntime`、`RenderPopout`。
+7. **禁止回添旧测试壳**：严禁回添 `shell/compat_*_test.go`、`compat_bridge_*`、`compat_state_*` 文件及 `shell/*_test.go` 裸 `&app{}`。
+8. **`DispatchFn()` 必须逐点判空**：调用 `DispatchFn()` 前必须在当前作用域与控制流上显式判空，严禁直接链调 `DispatchFn()()` 或用 `HasDispatch`/同名遮蔽掩盖。
+
+## 检查点
+
+- 改动 `internal/app/**` 未引入五大业务域间横向 `import`，未把新逻辑直接塞进 `internal/app/shell`。
+- 后台协程均在启动前捕获 `c := ui.Current()`（或受控调度器）并通过 `c.Post` / `Window.Update` 回到主线程修改 UI 状态，并支持取消或忽略过期回调（如递增世代号 `gen`/`OpGen`）。
+- 校验命令：`bash scripts/ci/check-app-concurrency.sh`、`make race-changed`；改动 `check-app-concurrency.sh` 本身时补跑 `--self-test`。
+
+## 事实来源
+
+- `scripts/ci/check-app-concurrency.sh`、`scripts/ci/lib/app_concurrency_ast.go.tmpl`
+- `internal/app/state/`、`internal/app/shell/wire*.go`
+- `docs/features/backend-data-and-pure-mygo10-architecture.md`（第五、六、九章）
+- 相关 rule：[`architecture-layout.md`](./architecture-layout.md)、[`mygo-runtime.md`](./mygo-runtime.md)、[`verification-e2e.md`](./verification-e2e.md)

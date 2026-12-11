@@ -1,0 +1,49 @@
+# 插件体系 v2、插件市场与三端硬沙箱
+
+Plume 采用内置插件 L1/L3 解耦 + 外部插件 v2（Node/Go 双轨、双层 UI、四通道并发协议、三端零 cgo 硬 OS 沙箱）架构（ADR-0002、ADR-0006）。外部插件进程隔离、来源验真与能力授权三道防线严格正交，任何修改不得削弱其中任一道。
+
+## 开发准则
+
+### 1. 纯 v2 协议与市场（零历史兼容层）
+
+- 宿主与 `pkg/` 契约子模块统一仅接受 **v2**（`manifestVersion: 2`、线协议 `v: 2`、签名域 `plume.plugin.manifest.v2\x00`），严禁回添 v1/v1.1 协议或旧 Electron 市场（`marketplace.json` / `package.json` 插件）兼容分支。
+- 市场索引协议固定为 `registryVersion: 2`，仅收录 `skill`、`connector`、`plugin` 三类原生兼容产物；公网目录拉取必须经过抗 SSRF 校验（仅 HTTPS + 全球单播公网 IP + DNS 解析后复核），解包严格防路径穿越与软链逃逸。
+- 运行期插件路径按当前 `DataDir` 动态解析（默认 `~/.plume-mygo`，支持 `PLUME_MYGO_HOME`），严禁硬编码旧 `~/.plume`。
+
+### 2. 三道安全防线（生产硬红线）
+
+- **OS 硬沙箱不可降级**：`SandboxLauncher.Launch` 是启动外部插件的唯一入口。任一平台缺少满足策略的 OS 隔离后端（macOS Seatbelt / Linux `bwrap` + 零 cgo 内嵌 seccomp-bpf / Windows AppContainer + Restricted Token + Job Object）时，生产装配固定注入拒绝型 `DenySandboxLauncher`，在首条指令前返回 `isolation_unavailable`、零 PID，**绝不以普通 `exec.Command` 降级**。
+- **来源与完整性校验**：
+  - 四级发现优先级：内置 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`，保留 `Origin` 与 `Shadows` 遮蔽回落。
+  - 市场轨道强制校验正式发行 Ed25519 Keyring 与不可复活吊销表，严禁内嵌 RFC 8032 或测试公钥。
+  - 开发未签名开关仅在 `-tags plumeplugindev` 且 `PLUME_ALLOW_UNSIGNED_PLUGINS=1` 时生效；**坏签名在任何模式下绝不当作未签放行**。
+- **能力网关与 Steward 代管护栏**：
+  - 所有宿主能力统一经 `internal/plugin/host/capgate` 的 `CapabilityRouter` 裁决，插件无权自报审批；6 大分阶段洋葱拦截钩子必须保持 `readOnly` 单向收紧、数据目录保护与 `ToolOutput.changes` 完整性。
+  - Steward 独占代管会话期间，界面常驻代管标识与一键「停止代管」，前后端双重硬拦截「以后不再问 / 总是允许」及权限向上提权。
+
+### 3. Node/Go 双轨后端与双层 UI
+
+- **Node 轨道（`runtime: "node"`）**：只运行宿主按官方 SHA-256 托管的固定版本 Node + 单文件不可变 ESM `dist/index.mjs`（≤ 32 MiB），默认 `--jitless`，严禁散落 `node_modules` 或 `.node` 原生扩展，不依赖用户 `$PATH` 中的随机 Node。
+- **Go 轨道（`runtime: "native-bin"`）**：消费纯标准库 `pkg/pluginsdk` v2 与 `pkg/pluginsdk/plugintest`（≤ 256 MiB）。
+- **隔离 HTML 视图层（`internal/app/shell/pluginui`）**：独立 `mygo.NewEphemeralSession()`、`Untrusted: true`，先强绑定 `*mygo.Page` 与 `surfaceId` 再加载 `plume-plugin-ui://`，严格校验 `mygo.CallerPage` 归属、清单 `uiAssets` SHA-256 白名单与 CSP；敏感 Bridge 动作校验短期 `gestureToken`；严守单窗对话流卡片活跃 WebView 上限（默认 4）与面板/独立页全局 LRU 上限（默认 6），关闭/停用立即 `Destroy()` + `UnbindPage()`。
+- **原生轻槽位层（`internal/ui/engines/pluginsurface` + `nativeui`）**：走清单本地求值或 60Hz `UIBatch` 不可变快照；渲染帧、滚动与流式输出严禁阻塞等待插件 RPC。
+
+### 4. 分层依赖边界
+
+- 独立契约子模块 `pkg/`（`pluginapi`、`uischema`、`pluginsdk/{.,plugintest}`、`internal/*`）必须保持纯 Go 标准库、零第三方、零 cgo、无 `replace`/`tool`。
+- `internal/plugin/host/**` 严禁引用 `mygo/ui`、`internal/core/agent`、`internal/core/session`、`internal/app/**` 或 `pkg/pluginsdk`。
+- `internal/app/**` 与根包严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`，统一经 `internal/plugin/runtime` 装配。
+
+## 检查点
+
+- 改动 `pkg/` 或 `internal/plugin/` 后已验证离线冷构建与外部反例门禁：`make check-sdk`。
+- 改动沙箱、信任验签、能力网关、HTML Bridge 或 Steward 后，受影响子包 `make race-changed` 全绿，且否定测试（越界读写、外联、派生子进程、跨页 403、坏签拒载、提权拦截）保持完整。
+- 校验命令：`make check-sdk`、`bash scripts/ci/check-imports.sh`、`make race-changed`。
+
+## 事实来源
+
+- `pkg/{pluginapi,uischema,pluginsdk}`、`internal/plugin/{builtin,host,sandbox,runtime,harness,cli}`
+- `internal/core/commands/market/`、`internal/ui/engines/{pluginsurface,nativeui}`、`internal/app/shell/pluginui/`
+- `docs/adr/0002-native-plugin-boundary.md`、`docs/adr/0006-plugin-v2-architecture.md`
+- `docs/plugins/v2.md`、`docs/features/plugins-and-market.md`
+- 相关 rule：[`../tech/architecture-layout.md`](../tech/architecture-layout.md)、[`../tech/backend-storage.md`](../tech/backend-storage.md)、[`../safety.md`](../safety.md)

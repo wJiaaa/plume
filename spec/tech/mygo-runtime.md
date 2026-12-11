@@ -1,0 +1,64 @@
+# MyGo 1.0 运行时、主题动效与防坑契约
+
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.8`（Retained Mode）下已实证的零重建主题、零重建语言与 17 类高危 API 陷阱，由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+
+## 开发准则
+
+### 1. 零重建主题、过渡与离屏缓存（四条红线 + B7）
+
+除 `internal/ui/tokens/theme/` 外，所有 `internal/ui/**` 与 `internal/app/**` 生产代码必须遵守：
+
+- **零重建响应式主题（B7）**：主窗与独立副窗通过 `theme.Bind(palRes)` 绑定响应式色板（同步驱动 `c.SetThemes` 让 `s.Palette.*` 零重建插值），局部预览/单测作用域使用 `theme.With(p, ...)` / `theme.ThemedBox(p, ...)`。UI 构建函数严禁接收值参数 `p theme.Palette`（仅纯离屏计算与 `Draw` 辅助允许），统一经 `theme.Reader()` / `theme.Peek()` + `theme.ColorOf` / `theme.StyleOf` / `s.Palette.*` 取色；严禁使用 `theme.DynamicPalette`、`theme.ResolveReader` 或以 `palRes.Get` 驱动 `ui.DynamicOn` 重建子树。
+- **悬停/聚焦颜色过渡**：使用 `theme.HoverAttr(cur.Animating)` / `theme.HoverOf(r)` / `theme.HoverWithOf(r, sp)` / `theme.LiveHover()`，严禁裸调 `s.Transition(...)` 或 `el.Transition(...)`。
+- **结构性出入场过渡**（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）：使用 `theme.MotionAttr(sp)` / `theme.ApplyMotion(el, tr)`，严禁裸调 `Transition(...)`。
+- **离屏 GPU 缓存与明暗插值**：严禁裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）；局部前景/图标色动画使用 `theme.AnimateColorTo` / 响应式 `theme.ColorOf` 及连续 `cur.DarkMix` + `theme.Lerp`，严禁裸调 `el.AnimateColor(...)` 或使用 `p.Dark` 布尔硬切。
+
+### 2. 零重建语言切换契约
+
+- 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建）。
+- 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取。
+
+### 3. MyGo v1.0.0-beta.8 高危 API 契约（17 类防回归红线）
+
+- **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
+- **信号写入与渲染纯净**：
+  - 严禁在视图构建体或 `ui.Effect` 同步体内调用 `Signal.Set` 或 `Signals.Notify(...)`（触发 `OwnedWrites`，改用 `ui.NewMemo`、`ui.Watch` 回调或 `c.Post`）。
+  - 严禁在 `.Draw`/`.DrawOver` 回调内调用 `Signal.Get()` 或写回 `*Rects[...]` 命中缓存（改用 `Peek()` + `theme.RepaintOn` / `ui.Watch` 调 `el.Repaint()`，命中几何用稳定句柄 + `Element.Bounds()`）。
+  - 严禁调用全窗 `win.Invalidate()`（改用响应式信号或目标元素 `el.Repaint()`）。
+  - 元素 `.Size()` 必须在构建期绑定 `sz := el.Size()`，严禁在闭包内直接连调 `el.Size().Get()` 重复分配测量订阅（`c.Size().Get()` / `ctx.Size().Get()` 除外）。
+- **样式与终端主题安全**：
+  - 严禁裸写非零 `style.Color{R:...}` 字面量（统一用 `style.RGB`/`RGBA`/`Hex` 或 `theme.Palette`）。
+  - 严禁向 `s.Left`/`Top`/`Right`/`Bottom` 传负值 `s.Px(-...)`（视觉偏移改用 `s.X`/`s.Y` 或 `s.Margin`）。
+  - 严禁在 `s.Hover`/`s.Pressed`/`s.When`/`s.Enter`/`s.Exit` 内传动态颜色函数（应包裹在 `s.Dynamic` 中生成常量属性）。
+  - 严禁调用 `c.SetTheme(...)` 锁死单主题覆盖系统外观。
+  - 带 `terminal.View` 的终端必须配置 `Options.Theme` 与 `Options.DarkTheme` 并调用 `term.SetTheme(light, dark)`，严禁调用 `term.UseTheme(...)`（会被每帧覆写回默认浅色）。
+- **减弱动效瞬切与 `ui.List` 稳定**：
+  - MyGo 零值 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧**；瞬切必须使用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（滚动瞬跳直接设 `ScrollState.Y`），严禁构造无 `Spring` 的 `Duration: 0` 动画或使用 `AnimOrInstant`。
+  - 严禁读取静态 `p.Reduced` / `pal.Reduced`，一律通过 `theme.Reduced()` / `theme.ReducedOf(r)` / `a.ReduceMotion()` 实时热响应。
+  - 传给 `ui.List` 的数据读取器必须经结构等值 `ui.NewMemoFunc` 稳定化，避免无关域刷新触发 `virtual.sync()` 清空行高缓存引起滚动漂移。
+- **`ui.OnFrame`、`ui.Watch` 与 `Placer` 滚动**：
+  - `ui.OnFrame` 回调返回 `false` 时，即使内部调用了 `loop.Start()` 也会被帧循环强制 `Stop()`；正确范式是挂载期单次创建 `loop` 并以 `needNextFrame` 返回值续帧。
+  - **`ui.Watch` 在挂载期会以 `(initVal, zero)` 同步触发一次 `apply` 回调**；若仅需响应后续变更，须自行维护 `first` 守卫跳过首帧。
+  - `editor.View` / `DiffView` 因调用 `Placer` 滚动分发落在 Pass 2、晚于外层普通容器 `OnScroll`（Pass 1），嵌套防穿透锁须用 `kit.GuardNestedEditorScroll`。
+- **Overlay、Tooltip、Modal、三层快捷键与 Toast 防误关**：
+  - `ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁调用 `.Tooltip(...)`。
+  - 全屏暗幕模态弹窗已有 `backdrop.OnPress` 时严禁叠写 `card.OnPressOutside` / `PressedOutside`（防点击上层 Toast 误关弹窗）。
+  - `Modal()` 会使底层整棵树 inert 并屏蔽无障碍与 Hover：预热帧/退场不可见态绝不可挂 `.Modal()` 且须挂载透明离屏效果；常驻可复开大弹窗使用双层 Overlay（`theme.MountModalGuardLayer` + `theme.DialogReopenGen`）保证关闭后焦点归还底层输入框。
+  - MyGo 1.0 `Tooltip` 带 `layerEscape` 且依赖稳定 `nodeID`，交互开关按钮不得在点击后通过 `ui.Dynamic` 销毁重建；内嵌于模态窗的浮层统一使用 `overlay.Popover`。
+  - 生产 UI 严禁使用 `.OnShortcut(0, ui.KeyEscape, ...)`，按三层消费模型分别使用控件 `OnKey` → 浮层 `.OverlayShortcut(0, ui.KeyEscape, ...)` → `ui.Show` 门控的 `ui.Shortcut`。
+- **拖拽与托盘契约**：
+  - 状态化拖拽使用 `DragEnded()` 时必须配套 `PressCanceled()` 清态防卡死；`Dragged()` 返回单帧位移增量，严禁对其做 `dx*dx+dy*dy` 阈值判断（须累计位移并用指针坐标命中 `Bounds`）。
+  - `mygo.Tray.OnClick` 仅在无 `Menu` 时生效，配置了 `Menu:` 的托盘严禁注册 `OnClick`。
+
+## 检查点
+
+- 无头测试均检查 `tt.Untracked()` 与 `tt.StaticEffects()` 为空，无 `mygo vet` 警告。
+- 切换主题与切换语言时无全树重建闪烁、无离屏纹理反复重绘、无减弱动效退化为 500ms 弹簧。
+- 校验命令：`bash scripts/ci/check-theme-transitions.sh`、`bash scripts/ci/check-mygo-pitfalls.sh`、`make vet`、`make check-backend-contracts`。
+
+## 事实来源
+
+- `scripts/ci/check-theme-transitions.sh`、`scripts/ci/lib/check_theme_transitions.py`
+- `scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/lib/check_mygo_pitfalls.py`
+- `internal/ui/tokens/theme/`、`.agents/skills/mygo-maintenance/SKILL.md`
+- 相关 rule：[`ui-design-system.md`](./ui-design-system.md)、[`app-concurrency.md`](./app-concurrency.md)、[`../comments.md`](../comments.md)
