@@ -320,8 +320,7 @@ func (a *view) buildPanelTabChip(
 				return s.Of(s.Radius(cur.RSM), s.Background(bgCol), s.TextColor(fg), s.Opacity(opacity), theme.HoverAttr(cur.Animating))
 			}),
 		)
-		closeBtn.OnHover(func(in bool) { closeHoverSig.Set(in) })
-		theme.AttachTooltip(closeBtn, closeLabelFn, theme.TooltipBottom)
+		theme.AttachTooltipWithHover(closeBtn, closeLabelFn, theme.TooltipBottom, closeHoverSig.Set)
 		closeBtn.Children(func() {
 			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, s.Color{}, closeHoverSig)
 		})

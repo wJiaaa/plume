@@ -335,8 +335,7 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 						)
 					}),
 				)
-				btn.OnHover(func(in bool) { hoverSig.Set(in) })
-				theme.AttachTooltip(btn, fullLabelFn, theme.TooltipBottom)
+				theme.AttachTooltipWithHover(btn, fullLabelFn, theme.TooltipBottom, hoverSig.Set)
 				btn.Children(func() {
 					ui.Show(maximizedMemo, func() {
 						kit.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig)
