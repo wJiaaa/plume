@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,14 +24,14 @@ type webSearchRouting struct {
 	pinnedKeyID      websearch.KeyID
 }
 
-func resolveWebSearchRouting(view websearch.SettingsView, en bool) webSearchRouting {
+func resolveWebSearchRouting(view websearch.SettingsView) webSearchRouting {
 	r := webSearchRouting{
 		isAuto: strings.TrimSpace(view.Provider) == "",
 	}
 	for _, id := range websearch.KeyIDs {
 		if view.Keys[id] {
 			r.configuredKeys = append(r.configuredKeys, id)
-			r.configuredNames = append(r.configuredNames, providerDisplayNameLocale(string(id), en))
+			r.configuredNames = append(r.configuredNames, providerDisplayName(string(id)))
 		}
 	}
 	if !r.isAuto {
@@ -85,7 +86,7 @@ func ToggleSearchProvider(st *WebSearchState, host WebSearchHost, providerID str
 	st.ActionError = ""
 	st.StatusNotice = ""
 	if host.Store == nil {
-		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		st.ActionError = locales.SidxSearchStoreUnavailable()
 		st.bumpRev()
 		return errors.New(st.ActionError)
 	}
@@ -112,7 +113,7 @@ func SetSearchProvider(st *WebSearchState, host WebSearchHost, providerID string
 	st.ActionError = ""
 	st.StatusNotice = ""
 	if host.Store == nil {
-		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		st.ActionError = locales.SidxSearchStoreUnavailable()
 		st.bumpRev()
 		return errors.New(st.ActionError)
 	}
@@ -137,19 +138,18 @@ func SaveProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Key
 		return nil
 	}
 	st.EnsureInit()
-	lbl := host.Labels.Resolve()
 	st.ActionError = ""
 	st.StatusNotice = ""
 	if host.Store == nil {
-		st.ActionError = lbl.SearchStoreUnavailable
+		st.ActionError = locales.SidxSearchStoreUnavailable()
 		st.bumpRev()
-		return errors.New(lbl.SearchStoreUnavailable)
+		return errors.New(locales.SidxSearchStoreUnavailable())
 	}
 	raw := strings.TrimSpace(st.DraftKeys[keyID])
 	if raw == "" {
-		st.ActionError = lbl.KeyRequiredError
+		st.ActionError = locales.SidxKeyRequiredError()
 		st.bumpRev()
-		return errors.New(lbl.KeyRequiredError)
+		return errors.New(locales.SidxKeyRequiredError())
 	}
 	view, err := host.Store.SetKey(keyID, raw)
 	if err != nil {
@@ -181,7 +181,7 @@ func ClearProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Ke
 	st.ActionError = ""
 	st.StatusNotice = ""
 	if host.Store == nil {
-		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		st.ActionError = locales.SidxSearchStoreUnavailable()
 		st.bumpRev()
 		return errors.New(st.ActionError)
 	}
@@ -214,37 +214,23 @@ func BuildWebSearchOverlays(st *WebSearchState, host WebSearchHost) {
 		return
 	}
 	st.ensureSignals()
-	c := ui.Current()
 	ic := host.Icons.Resolve()
-	type confirmKey struct {
-		target websearch.KeyID
-		loc    string
-	}
-	ui.DynamicOn(func() confirmKey {
-		loc := ""
-		if c != nil {
-			loc = c.Locale()
-		}
-		return confirmKey{target: st.confirmSig.Get(), loc: loc}
-	}, func(k confirmKey) {
-		target := k.target
+	ui.DynamicOn(st.confirmSig.Get, func(target websearch.KeyID) {
 		if target == "" {
 			return
 		}
-		en := isEnglishLocale(k.loc)
-		lbl := host.Labels.ResolveForLocale(k.loc)
-		name := providerDisplayNameLocale(string(target), en)
+		name := providerDisplayName(string(target))
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "websearch-clear-backdrop",
 			DialogKey:    "websearch-clear-confirm",
 			Icon:         ic.Trash,
 			IconColor:    theme.Reader().Peek().Danger,
-			Title:        lbl.ClearConfirmTitle(name),
-			Detail:       lbl.ClearConfirmDetail,
+			Title:        locales.SidxClearConfirmTitle(name),
+			Detail:       locales.SidxClearConfirmDetail(),
 			CancelKey:    "websearch-clear-cancel",
-			CancelLabel:  func() string { return lbl.Cancel },
+			CancelLabel:  locales.SidxCancel,
 			ConfirmKey:   "websearch-clear-ok",
-			ConfirmLabel: lbl.ClearKeyAction,
+			ConfirmLabel: locales.SidxClearKeyAction(),
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				st.setConfirmClear("")

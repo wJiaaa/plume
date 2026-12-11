@@ -28,7 +28,7 @@ import (
 func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}

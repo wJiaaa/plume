@@ -3,7 +3,6 @@ package dialog
 
 import (
 	"runtime"
-	"strings"
 
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
@@ -27,12 +26,13 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 	}
 	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
 
+	ss := a.SettingsSignals()
 	a.buildProjectLayerCardsSection(m)
 	a.buildLanguageSection(m)
 
 	kit.SettingsSectionBlock(m.SettingsGeneralBehaviorGroup(), func() {
 		a.buildBoolSettingRow("set-autotitle", m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(),
-			func() bool { return a.Prefs.AutoTitleEnabled() }, func(on bool) {
+			ss.AutoTitle, func(on bool) {
 				a.Prefs.AutoTitle = state.BoolPtr(on)
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
@@ -40,7 +40,7 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 		)
 		a.buildThinkingEffortRow(thinkingLabels, m)
 		a.buildBoolSettingRow("set-show-thinking", m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(),
-			func() bool { return a.Prefs.ShowThinking }, func(on bool) {
+			ss.ShowThinking, func(on bool) {
 				a.Prefs.ShowThinking = on
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
@@ -52,14 +52,14 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 		a.buildPermissionModeRow(permissionLabels, m)
 		a.buildAlwaysAllowRow(m)
 		a.buildBoolSettingRow("set-collapse-archive", m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(),
-			func() bool { return a.Prefs.CollapseProjectOnArchive }, func(on bool) {
+			ss.CollapseProjectOnArchive, func(on bool) {
 				a.Prefs.CollapseProjectOnArchive = on
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		if a.RT != nil && a.RT.Plugins != nil {
-			for _, gc := range a.RT.Plugins.GeneralSettingsContributors() {
+		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			for _, gc := range a.RT.Ext.Plugins.GeneralSettingsContributors() {
 				gc.BuildGeneralSettingsRows(m)
 			}
 		}
@@ -71,14 +71,14 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 
 	kit.SettingsSectionBlock(m.SettingsGeneralDesktopGroup(), func() {
 		a.buildBoolSettingRow("set-notify", m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(),
-			func() bool { return a.Prefs.NotificationsEnabled() }, func(on bool) {
+			ss.Notifications, func(on bool) {
 				a.Prefs.SystemNotifications = state.BoolPtr(on)
 				a.SavePreferences()
 				a.Signals.Notify(kit.DomainSettings)
 			},
 		)
 		a.buildBoolSettingRow("set-keepawake", m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(),
-			func() bool { return a.Prefs.KeepAwakeEnabled() }, func(on bool) {
+			ss.KeepAwake, func(on bool) {
 				a.Prefs.KeepAwake = state.BoolPtr(on)
 				a.SavePreferences()
 				a.SyncKeepAwake()
@@ -86,19 +86,7 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 			},
 		)
 		if a.Host.SetOpenAtLogin != nil {
-			a.buildBoolSettingRow("set-open-at-login", m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(),
-				func() bool {
-					if a.host.IsOpenAtLogin == nil {
-						return false
-					}
-					return a.host.IsOpenAtLogin()
-				}, func(on bool) {
-					if a.host.ToggleOpenAtLogin != nil {
-						a.host.ToggleOpenAtLogin(on)
-					}
-					a.Signals.Notify(kit.DomainSettings)
-				},
-			)
+			a.buildOpenAtLoginRow(m)
 		}
 		if a.host.OpenOnboarding != nil {
 			kit.SettingsRow(m.SettingsOnboardingTitle(), m.SettingsOnboardingDetail(), func() {
@@ -113,24 +101,44 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 	})
 }
 
-func (a *view) buildBoolSettingRow(key, title, detail string, read func() bool, onChange func(bool)) {
-	sig := ui.NewSignal(read())
-	firstSync := true
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		if next := read(); sig.Peek() != next {
-			sig.Set(next)
-		}
-	})
+func (a *view) buildBoolSettingRow(key, title, detail string, sig *ui.Signal[bool], onChange func(bool)) {
 	kit.SettingsRow(title, detail, func() {
 		kit.SettingsSwitch(key, title, sig, onChange)
 	})
 }
 
+func (a *view) buildOpenAtLoginRow(m locales.Messages) {
+	readOpenAtLogin := func() bool {
+		if a.host.IsOpenAtLogin == nil {
+			return a.Settings.OpenAtLoginState
+		}
+		return a.host.IsOpenAtLogin()
+	}
+	sig := ui.NewSignal(readOpenAtLogin())
+	ss := a.SettingsSignals()
+	firstSync := true
+	ui.Watch(ss.OpenAtLogin.Get, func(_, _ bool) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		if next := readOpenAtLogin(); sig.Peek() != next {
+			sig.Set(next)
+		}
+	})
+	kit.SettingsRow(m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(), func() {
+		kit.SettingsSwitch("set-open-at-login", m.SettingsLaunchAtLoginTitle(), sig, func(on bool) {
+			if a.host.ToggleOpenAtLogin != nil {
+				a.host.ToggleOpenAtLogin(on)
+			}
+			a.SyncSettingsSignals()
+			a.Signals.Notify(kit.DomainSettings)
+		})
+	})
+}
+
 func (a *view) buildLanguageSection(m locales.Messages) {
+	c := ui.Current()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -140,6 +148,7 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 		}
 		return a.host.CurrentChosenLocale()
 	}
+	chosenSig := ui.NewSignal(chosenLocale())
 	kit.SettingsSectionBlock(m.SettingsLanguageGroup(), func() {
 		langs := locales.Catalog.Languages()
 		tags := make([]string, 0, 1+len(langs))
@@ -154,8 +163,7 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 			}
 			labels = append(labels, name)
 		}
-		resolveIdx := func() int {
-			chosen := chosenLocale()
+		resolveIdx := func(chosen string) int {
 			for i, tag := range tags {
 				if tag != "" && tag == chosen {
 					return i
@@ -172,14 +180,20 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 			}
 			return 0
 		}
-		selSig := ui.NewSignal(resolveIdx())
+		selSig := ui.NewSignal(resolveIdx(chosenSig.Peek()))
 		firstSync := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		ui.Watch(func() string {
+			return c.Locale() + "\x00" + chosenSig.Get()
+		}, func(_, _ string) {
 			if firstSync {
 				firstSync = false
 				return
 			}
-			if idx := resolveIdx(); selSig.Peek() != idx {
+			chosen := chosenLocale()
+			if chosenSig.Peek() != chosen {
+				chosenSig.Set(chosen)
+			}
+			if idx := resolveIdx(chosen); selSig.Peek() != idx {
 				selSig.Set(idx)
 			}
 		})
@@ -190,9 +204,9 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 			ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
 				ui.Text(m.SettingsLanguageTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				ui.Text(func() string {
-					_ = a.Signals.Watch(kit.DomainSettings)
+					_ = c.Locale()
 					detail := m.SettingsLanguageDetail()
-					if chosenLocale() == "" {
+					if chosenSig.Get() == "" {
 						if matched := i18n.Match(i18n.Languages(), locales.Catalog.Languages()); matched != "" {
 							detected := i18n.Autonym(matched)
 							if detected == "" {
@@ -209,6 +223,7 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 					if a.host.ChangeLocale != nil {
 						a.host.ChangeLocale(tags[idx])
 					}
+					chosenSig.Set(chosenLocale())
 					a.Signals.Notify(kit.DomainSettings)
 				})
 			})
@@ -240,12 +255,13 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 		}
 		a.Signals.Notify(kit.DomainSettings)
 	}
+	ss := a.SettingsSignals()
 	kit.SettingsRow(m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), func() {
 		sel := form.Select(form.SelectSpec{
 			Key:   "set-thinking",
 			Label: m.SettingsThinkingEffortTitle(),
 			Value: func() string {
-				_ = a.Signals.Watch(kit.DomainSettings)
+				_ = ss.ThinkingEffort.Get()
 				lbl, _ := resolveEffort()
 				return lbl
 			},
@@ -270,23 +286,23 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 }
 
 func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messages) {
-	resolveIdx := func() int {
-		cur := a.Prefs.ResolvedPermissionMode()
+	ss := a.SettingsSignals()
+	resolveIdx := func(raw string) int {
 		for i, v := range permissionValues {
-			if v == cur {
+			if string(v) == raw {
 				return i
 			}
 		}
 		return 1
 	}
-	selSig := ui.NewSignal(resolveIdx())
+	selSig := ui.NewSignal(resolveIdx(ss.PermissionMode.Peek()))
 	firstSync := true
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(ss.PermissionMode.Get, func(next, _ string) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if idx := resolveIdx(); selSig.Peek() != idx {
+		if idx := resolveIdx(next); selSig.Peek() != idx {
 			selSig.Set(idx)
 		}
 	})
@@ -295,17 +311,16 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messa
 			if a.host.RequestPermissionModeChange != nil {
 				a.host.RequestPermissionModeChange(permissionValues[idx])
 			}
+			a.SyncSettingsSignals()
 			a.Signals.Notify(kit.DomainSettings)
 		})
 	})
 }
 
 func (a *view) buildPreferredEditorRow(m locales.Messages) {
+	ss := a.SettingsSignals()
 	kit.SettingsRow(m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), func() {
-		ui.DynamicOn(func() string {
-			_ = a.Signals.Watch(kit.DomainSettings)
-			return strings.TrimSpace(a.Prefs.PreferredEditor)
-		}, func(pref string) {
+		ui.DynamicOn(ss.PreferredEditor.Get, func(pref string) {
 			eds := kit.DetectInstalledEditors()
 			curLabel := m.SettingsPreferredEditorAuto()
 			var curIcon ui.ImageSource

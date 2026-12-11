@@ -110,8 +110,14 @@ func Run() {
 			a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 		})
 	})
-	a.RT.IsStewardActiveFn = func() bool {
+	a.RT.Ext.IsStewardActiveFn = func() bool {
 		return pluginRT.StewardState().Active
+	}
+	a.RT.Ext.ShutdownPlugins = func(ctx context.Context) error {
+		if a.pluginUIMgr != nil {
+			a.pluginUIMgr.Close()
+		}
+		return pluginRT.Close(ctx)
 	}
 	a.claimStewardFn = func(pluginID string) error {
 		_, err := pluginRT.ClaimSteward(pluginID)
@@ -160,12 +166,12 @@ func Run() {
 		a.ErrorText = err.Error()
 	}
 	a.Sessions = sessions
-	if a.RT.PromptPresets != nil {
+	if a.RT.Data.PromptPresets != nil {
 		alive := make(map[string]bool, len(sessions))
 		for _, s := range sessions {
 			alive[s.ID] = true
 		}
-		presets := a.RT.PromptPresets
+		presets := a.RT.Data.PromptPresets
 		a.RT.Spawn(func() {
 			presets.KeepOnly(alive)
 		})
@@ -247,10 +253,10 @@ func Run() {
 				turnhost.InvalidateExtensionsHubCache(&a.App)
 			})
 		})
-		if a.RT.MarketClient != nil && a.RT.MarketStore != nil {
+		if a.RT.Ext.MarketClient != nil && a.RT.Ext.MarketStore != nil {
 			autoUpd := market.NewAutoUpdater(market.AutoUpdaterConfig{
-				Client:   a.RT.MarketClient,
-				Store:    a.RT.MarketStore,
+				Client:   a.RT.Ext.MarketClient,
+				Store:    a.RT.Ext.MarketStore,
 				Interval: market.DefaultAutoUpdateInterval,
 				Enabled:  true,
 				IsIdle: func() bool {
@@ -275,7 +281,7 @@ func Run() {
 					})
 				},
 			})
-			a.RT.MarketAutoUpdater = autoUpd
+			a.RT.Ext.MarketAutoUpdater = autoUpd
 			autoUpd.Start(appCtx)
 		}
 		go watchGateway(appCtx, dataDir, a.RT, func(gateway magpie.Gateway, readErr error) {

@@ -49,7 +49,7 @@ func (p *Plugin) canHandleDetailNav(leaving bool) bool {
 	if p.app != nil {
 		_ = p.app.Signals.Watch(kit.DomainOverlays)
 		_ = p.app.Signals.Watch(kit.DomainSettings)
-		if p.app.Overlays.Lightbox != nil || p.app.Settings.SettingsOpen || p.app.Overlays.CmdKOpen {
+		if p.app.Overlays.Lightbox.Active != nil || p.app.Settings.SettingsOpen || p.app.Overlays.CmdK.Open {
 			return false
 		}
 	}
@@ -69,7 +69,7 @@ func (p *Plugin) canHandleDetailNavNow(leaving bool) bool {
 	if p.editEl.Valid() && ui.Untrack(p.editEl.Focused) {
 		return false
 	}
-	if p.app != nil && (p.app.Overlays.Lightbox != nil || p.app.Settings.SettingsOpen || p.app.Overlays.CmdKOpen) {
+	if p.app != nil && (p.app.Overlays.Lightbox.Active != nil || p.app.Settings.SettingsOpen || p.app.Overlays.CmdK.Open) {
 		return false
 	}
 	if p.shellHost.HasAnnotateOpen != nil && p.shellHost.HasAnnotateOpen() {

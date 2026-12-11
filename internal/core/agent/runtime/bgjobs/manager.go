@@ -21,6 +21,7 @@ import (
 // JobKind 区分普通后台命令与流式分批监视器。
 type JobKind string
 
+// KindCommand 与 KindMonitor 区分后台作业是一次性命令还是持续流式监视器。
 const (
 	KindCommand JobKind = "command"
 	KindMonitor JobKind = "monitor"
@@ -29,6 +30,7 @@ const (
 // JobStatus 标识后台任务当前生命周期状态。
 type JobStatus string
 
+// StatusRunning 等常量枚举后台作业从运行、停止中到终态的完整生命周期。
 const (
 	StatusRunning  JobStatus = "running"
 	StatusStopping JobStatus = "stopping"
@@ -37,6 +39,7 @@ const (
 	StatusStopped  JobStatus = "stopped"
 )
 
+// DefaultPollWaitInterval 与 DefaultSoftStopGrace 定义后台作业默认轮询等待与软停止宽限时长。
 const (
 	DefaultPollWaitInterval = 30 * time.Second
 	DefaultSoftStopGrace    = 3 * time.Second
@@ -93,11 +96,14 @@ type DeliverFunc func(sessionID, jobID, payload string)
 
 // Manager 统一管理所有会话的后台命令与监视器。
 type Manager struct {
-	scratch          *scratch.Manager
-	deliver          DeliverFunc
-	onChanged        func(sessionID string)
-	pollWaitInterval time.Duration
-	softStopGrace    time.Duration
+	scratch           *scratch.Manager
+	deliver           DeliverFunc
+	onChanged         func(sessionID string)
+	onRetract         func(sessionID, jobID string)
+	snapshotListeners func(context.Context) (map[int]int, []tcpListener, error)
+	listenProbeDelays []time.Duration
+	pollWaitInterval  time.Duration
+	softStopGrace     time.Duration
 
 	mu      sync.Mutex
 	seq     atomic.Uint64
@@ -141,14 +147,36 @@ type jobEntry struct {
 // NewManager 创建后台任务管理器；deliver 与 onChanged 均可为 nil。
 func NewManager(scratchMgr *scratch.Manager, deliver DeliverFunc, onChanged func(sessionID string)) *Manager {
 	return &Manager{
-		scratch:          scratchMgr,
-		deliver:          deliver,
-		onChanged:        onChanged,
+		scratch:           scratchMgr,
+		deliver:           deliver,
+		onChanged:         onChanged,
+		snapshotListeners: snapshotOSListeners,
+		listenProbeDelays: []time.Duration{
+			250 * time.Millisecond,
+			750 * time.Millisecond,
+			2 * time.Second,
+			5 * time.Second,
+		},
 		pollWaitInterval: DefaultPollWaitInterval,
 		softStopGrace:    DefaultSoftStopGrace,
 		jobs:             map[string]*jobEntry{},
 		stopped:          map[string]map[string]bool{},
 	}
+}
+
+// SetOnRetract 注册通知撤回回调：当任务终态已被 bash_output 读取或任务被 Kill/StopSession 时调用，
+// 供投递总线撤回尚未被模型消费的同 jobID 完工通知。
+func (m *Manager) SetOnRetract(fn func(sessionID, jobID string)) {
+	m.mu.Lock()
+	m.onRetract = fn
+	m.mu.Unlock()
+}
+
+// SetListenProbeSchedule 供测试调整后台进程 OS 监听端口晋升探测的退避间隔列表。
+func (m *Manager) SetListenProbeSchedule(delays ...time.Duration) {
+	m.mu.Lock()
+	m.listenProbeDelays = append([]time.Duration(nil), delays...)
+	m.mu.Unlock()
 }
 
 // SetPollWaitInterval 供测试调整 bash_output 连续轮询退避时长（默认 30s）。
@@ -332,7 +360,17 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 		}
 	}()
 
+	var stopProbe context.CancelFunc
+	if entry.kind == KindCommand {
+		probeCtx, probeCancel := context.WithCancel(context.Background())
+		stopProbe = probeCancel
+		go m.watchStandingPorts(probeCtx, entry)
+	}
+
 	waitErr := proc.Wait()
+	if stopProbe != nil {
+		stopProbe()
+	}
 	_ = pw.Close()
 	<-readDone
 	_ = pr.Close()

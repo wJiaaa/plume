@@ -59,7 +59,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	openNewCount := 0
 	a := &state.App{
 		SidebarOpen: true,
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
 		Sessions:    &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -272,7 +272,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	reg := newShortcutTestRegistry(t)
 	a := &state.App{
 		SidebarOpen: true,
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -332,7 +332,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 	reg := newShortcutTestRegistry(t)
 	a := &state.App{
 		SidebarOpen: true,
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -405,14 +405,14 @@ func TestSidebarFooterToolsNotifySkinAndUpdate(t *testing.T) {
 		t.Fatalf("点击左下角通知按钮失败: %v", err)
 	}
 	tester.Frame()
-	if !a.Overlays.NotifyMenuOpen {
+	if !a.Overlays.Popovers.NotifyOpen {
 		t.Fatal("点击左下角通知按钮应打开通知中心浮层")
 	}
 	if err := tester.Click(m.RailNotifications()); err != nil {
 		t.Fatalf("再次点击左下角通知按钮失败: %v", err)
 	}
 	tester.Frame()
-	if a.Overlays.NotifyMenuOpen {
+	if a.Overlays.Popovers.NotifyOpen {
 		t.Fatal("再次点击通知按钮应关闭通知中心浮层")
 	}
 
@@ -429,7 +429,7 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 	reg := newShortcutTestRegistry(t)
 	a := &state.App{
 		SidebarOpen: true,
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	a.SessionList.Shortcuts.PickerOpen = true
 	h := &Host{

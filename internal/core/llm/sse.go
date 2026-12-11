@@ -86,6 +86,7 @@ func (r *idleTimeoutReader) watch() {
 	}
 }
 
+// Read 实现 io.Reader，在每次读出字节时刷新最后活跃时间戳并在超时前持续透传流数据。
 func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 	n, err := r.body.Read(p)
 	if n > 0 {

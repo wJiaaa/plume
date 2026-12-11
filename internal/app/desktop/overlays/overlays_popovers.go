@@ -20,7 +20,7 @@ func (a *view) buildNotifyMenu() {
 	r := theme.Reader()
 	kit.PopoverHost(func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.NotifyMenuOpen
+		return a.Overlays.Popovers.NotifyOpen
 	}, kit.PopoverHostOptions{}, func() {
 		c := ui.Current()
 		type notifySnap struct {
@@ -49,7 +49,7 @@ func (a *view) buildNotifyMenu() {
 
 		spec := kit.PopoverSpec{
 			Key:       "notify-menu",
-			Anchor:    a.Overlays.NotifyBtnHandle,
+			Anchor:    a.Overlays.Popovers.NotifyBtnHandle,
 			Placement: kit.PopoverTop,
 			Align:     kit.PopoverAlignStart,
 			Width:     kit.PopoverWidthPanel,
@@ -57,12 +57,12 @@ func (a *view) buildNotifyMenu() {
 			Role:      ui.RoleMenu,
 			Label:     func() string { return ui.Untrack(locales.RailNotifications) },
 			OnClose: func() {
-				a.Overlays.NotifyMenuOpen = false
-				a.Overlays.NotifyClosedAt = c.Now()
+				a.Overlays.Popovers.NotifyOpen = false
+				a.Overlays.Popovers.NotifyClosedAt = c.Now()
 				a.Signals.Notify(kit.DomainOverlays)
 			},
 		}
-		if !a.Overlays.NotifyBtnHandle.Valid() {
+		if !a.Overlays.Popovers.NotifyBtnHandle.Valid() {
 			spec.Anchor = ui.Element{}
 			spec.FromPoint = true
 			spec.Point = ui.Point{X: 16, Y: kit.MainToolbarHeight + 8}
@@ -119,7 +119,7 @@ func (a *view) buildNotifyMenu() {
 					row.OnClick(func() {
 						snap := snapMemo.Peek()
 						idx, ok := snap.byKey[rowKey]
-						a.Overlays.NotifyMenuOpen = false
+						a.Overlays.Popovers.NotifyOpen = false
 						a.Signals.Notify(kit.DomainOverlays)
 						if !ok || idx >= len(snap.entries) {
 							return
@@ -146,16 +146,14 @@ func (a *view) buildQuotePreviewPopover() {
 	kit.PopoverHostKeyed(func() string {
 		a.Signals.Watch(kit.DomainOverlays)
 		a.Signals.Watch(kit.DomainComposer)
-		cp := state.AnchorPane(a.App)
-		if cp != nil && !a.IsLegacyPrimaryPane(cp) && cp.Composer.QuotePreviewID != "" {
-			return cp.Composer.QuotePreviewID
+		if cp := state.AnchorPane(a.App); cp != nil {
+			return cp.EnsureComposer().QuotePreviewID
 		}
 		return a.Composer.QuotePreviewID
 	}, kit.PopoverHostOptions{}, func(quoteID string) {
-		cp := state.AnchorPane(a.App)
 		draft := &a.Composer.ComposerDraftState
-		if cp != nil && !a.IsLegacyPrimaryPane(cp) && cp.Composer.QuotePreviewID != "" {
-			draft = &cp.Composer.ComposerDraftState
+		if cp := state.AnchorPane(a.App); cp != nil {
+			draft = &cp.EnsureComposer().ComposerDraftState
 		}
 		current, ok := draft.FindQuoteByID(quoteID)
 		if !ok {

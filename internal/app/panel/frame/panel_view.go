@@ -339,7 +339,7 @@ func (a *view) buildPanelPane(bodyW, frozenTermW func() float32) {
 			id.diagSID = a.traceSessionID()
 		default:
 			if !isBuiltinPanelKind(tab.Kind) {
-				id.pluginOK = a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil
+				id.pluginOK = a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil
 			}
 		}
 		return id

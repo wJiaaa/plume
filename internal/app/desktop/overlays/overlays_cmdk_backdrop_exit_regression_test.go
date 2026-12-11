@@ -117,7 +117,9 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			a := &state.App{}
 			a.Prefs.ReduceMotion = "off"
 			h := &Host{
-				ProjectNameForSession: func(session.Summary) string { return "" },
+				SessionActionsHost: SessionActionsHost{
+					ProjectNameForSession: func(session.Summary) string { return "" },
+				},
 			}
 			v := &view{App: a, host: h}
 			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
@@ -137,7 +139,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseBackdrop := tt.Image().RGBAAt(backdropX, backdropY)
 
 			// 1. 打开 Cmd+K 并逐帧采样打开 14 帧暗幕平滑曲线（无首帧 0 白顿、无硬跳、停稳零空转）。
-			a.Overlays.CmdKOpen = true
+			a.Overlays.CmdK.Open = true
 			a.Signals.Notify(kit.DomainOverlays)
 			var openRaw []float64
 			for range 14 {
@@ -162,7 +164,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 2. 触发关闭并逐帧采样纯遮罩区像素衰减 14 帧。
-			a.Overlays.CmdKOpen = false
+			a.Overlays.CmdK.Open = false
 			a.Signals.Notify(kit.DomainOverlays)
 
 			var ratios []float64
@@ -177,13 +179,13 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 3. 退场半途折返重新打开：平滑回升无断崖。
-			a.Overlays.CmdKOpen = true
+			a.Overlays.CmdK.Open = true
 			a.Signals.Notify(kit.DomainOverlays)
 			tt.Frame()
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 
-			a.Overlays.CmdKOpen = false
+			a.Overlays.CmdK.Open = false
 			a.Signals.Notify(kit.DomainOverlays)
 			for range 4 {
 				tt.Frame()
@@ -192,7 +194,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			if midRatio <= 0.10 || midRatio >= 0.90 {
 				t.Fatalf("[%s] Cmd+K 退场中段遮罩进度应在 (0.10, 0.90)，got=%.3f", tc.name, midRatio)
 			}
-			a.Overlays.CmdKOpen = true
+			a.Overlays.CmdK.Open = true
 			a.Signals.Notify(kit.DomainOverlays)
 			tt.Frame()
 			reopenFirst := cmdKPixelDiffL1(baseBackdrop, tt.Image().RGBAAt(backdropX, backdropY)) / fullDiff
@@ -216,7 +218,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 
 			// 4. ReduceMotion="on" 单帧瞬切并停稳零空转。
 			a.Prefs.ReduceMotion = "on"
-			a.Overlays.CmdKOpen = false
+			a.Overlays.CmdK.Open = false
 			a.Signals.Notify(kit.DomainOverlays)
 			tt.Frame()
 			if got := tt.Image().RGBAAt(backdropX, backdropY); got != baseBackdrop {

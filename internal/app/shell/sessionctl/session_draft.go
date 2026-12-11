@@ -14,26 +14,21 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-// ActiveDraftStorage 返回当前激活主舞台窗格的输入草稿与历史游标指针。
+// ActiveDraftStorage 返回当前激活主舞台窗格的输入草稿与历史游标指针（三窗格统一经 ChatPane 访问）。
 func (s *Controller) ActiveDraftStorage() (*pane.ComposerDraftState, *int) {
-	a := s.App
-	if a.Composer.Panes.IsSplit() {
-		if ap := a.Composer.Panes.Active(); ap != nil {
-			return &ap.Composer.ComposerDraftState, &ap.Composer.InputHistoryCursor
-		}
+	if ap := s.App.ActivePane(); ap != nil {
+		comp := ap.EnsureComposer()
+		return &comp.ComposerDraftState, &comp.InputHistoryCursor
 	}
-	return &a.Composer.ComposerDraftState, &a.Composer.InputHistoryCursor
+	return &s.App.Composer.ComposerDraftState, &s.App.Composer.InputHistoryCursor
 }
 
-// ActiveAc 返回当前激活主舞台窗格的自动补全状态（单屏用 a.Ac，分屏用激活窗格 Composer.Ac）。
+// ActiveAc 返回当前激活主舞台窗格的自动补全状态。
 func (s *Controller) ActiveAc() *state.ComposerAutocompleteState {
-	a := s.App
-	if a.Composer.Panes.IsSplit() {
-		if ap := a.Composer.Panes.Active(); ap != nil {
-			return &ap.Composer.Ac
-		}
+	if ap := s.App.ActivePane(); ap != nil {
+		return &ap.EnsureComposer().Ac
 	}
-	return &a.Composer.Ac
+	return &s.App.Composer.Ac
 }
 
 // DraftStorageKey 返回草稿存储键：有会话 ID 用 sessionID，空白页按当前选中项目隔离。
@@ -133,8 +128,8 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 // ClearSessionConfirmModals 清理不属于目标会话的撤回/退回确认弹窗。
 func (s *Controller) ClearSessionConfirmModals(targetID string) {
 	a := s.App
-	if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID != targetID {
-		a.Overlays.RevertConfirm = nil
+	if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID != targetID {
+		a.Overlays.Confirms.Revert = nil
 	}
 	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != targetID {
 		a.AgentRuntime.Workflow.RevertModal = nil

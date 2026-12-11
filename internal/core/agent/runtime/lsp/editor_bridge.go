@@ -11,6 +11,7 @@ import (
 // EditorSeverity 与 github.com/egoist/mygo/ui/editor.Severity 枚举值严格同序（0=Error, 1=Warning, 2=Info, 3=Hint）。
 type EditorSeverity uint8
 
+// EditorSeverityError 等常量定义桥接至内置代码编辑器的诊断严重等级。
 const (
 	EditorSeverityError EditorSeverity = iota
 	EditorSeverityWarning
@@ -30,6 +31,7 @@ type EditorDiagnostic struct {
 // EditorCompletionKind 与 github.com/egoist/mygo/ui/editor.CompletionKind 枚举值严格同序。
 type EditorCompletionKind uint8
 
+// EditorCompletionText 等常量定义桥接至编辑器的补全项图标类别。
 const (
 	EditorCompletionText EditorCompletionKind = iota
 	EditorCompletionKeyword

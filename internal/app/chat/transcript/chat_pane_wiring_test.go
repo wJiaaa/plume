@@ -477,7 +477,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	if err := reg.Register(plug); err != nil {
 		t.Fatalf("register plugin: %v", err)
 	}
-	a.RT = &state.Runtime{Plugins: reg}
+	a.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
 
 	dualTester := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))

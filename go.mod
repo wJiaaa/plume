@@ -6,7 +6,7 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v1.0.0-beta.8
+	github.com/egoist/mygo v1.0.0-beta.10
 	github.com/wJiaaa/plume/pkg v1.0.0
 	golang.org/x/crypto v0.58.0
 	golang.org/x/image v0.46.0

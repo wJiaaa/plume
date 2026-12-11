@@ -26,7 +26,7 @@ func (st *State) BuildPopoverBody(surf Surface) {
 	}
 	ui.Column().Key(kp + "-popover-body").Style(attrs...).Children(func() {
 		if len(doc.Nodes) > 0 {
-			st.buildNodesOpts(kp, surf, doc.Nodes, false, true)
+			st.buildNodesWithMode(kp, surf, doc.Nodes, nodeRenderMode{popover: true})
 		} else if tip := strings.TrimSpace(doc.Tooltip); tip != "" {
 			ui.Text(tip).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 		}
@@ -34,11 +34,16 @@ func (st *State) BuildPopoverBody(surf Surface) {
 	})
 }
 
-func (st *State) buildNodes(keyPrefix string, surf Surface, nodes []uischema.Node, compact bool) {
-	st.buildNodesOpts(keyPrefix, surf, nodes, compact, false)
+type nodeRenderMode struct {
+	compact bool
+	popover bool
 }
 
-func (st *State) buildNodesOpts(keyPrefix string, surf Surface, nodes []uischema.Node, compact, popover bool) {
+func (st *State) buildNodes(keyPrefix string, surf Surface, nodes []uischema.Node, compact bool) {
+	st.buildNodesWithMode(keyPrefix, surf, nodes, nodeRenderMode{compact: compact})
+}
+
+func (st *State) buildNodesWithMode(keyPrefix string, surf Surface, nodes []uischema.Node, mode nodeRenderMode) {
 	if len(nodes) == 0 {
 		return
 	}
@@ -50,13 +55,13 @@ func (st *State) buildNodesOpts(keyPrefix string, surf Surface, nodes []uischema
 		nKey := fmt.Sprintf("%s-n%d", keyPrefix, i)
 		switch n.Kind {
 		case uischema.NodeText:
-			renderTextNode(nKey, n, compact)
+			renderTextNode(nKey, n, mode.compact)
 		case uischema.NodeBadge:
 			renderBadgeNode(nKey, n)
 		case uischema.NodeButton:
-			st.renderButtonNode(nKey, surf, n, compact || popover)
+			st.renderButtonNode(nKey, surf, n, mode.compact || mode.popover)
 		case uischema.NodeToggle:
-			st.renderToggleNode(nKey, surf, n, draft, compact)
+			st.renderToggleNode(nKey, surf, n, draft, mode.compact)
 		case uischema.NodeInput:
 			renderInputNode(nKey, surf, n, draft)
 		case uischema.NodeSelect:
@@ -64,13 +69,13 @@ func (st *State) buildNodesOpts(keyPrefix string, surf Surface, nodes []uischema
 		case uischema.NodeShortcut:
 			st.renderShortcutNode(nKey, surf, n, draft)
 		case uischema.NodeRow:
-			st.renderRowNode(nKey, surf, n, compact, popover)
+			st.renderRowNode(nKey, surf, n, mode)
 		case uischema.NodeStack:
-			st.renderStackNode(nKey, surf, n, compact, popover)
+			st.renderStackNode(nKey, surf, n, mode)
 		case uischema.NodeProgress:
-			renderProgressNode(nKey, n, popover)
+			renderProgressNode(nKey, n, mode.popover)
 		case uischema.NodeCallout:
-			st.renderCalloutNode(nKey, surf, n, popover)
+			st.renderCalloutNode(nKey, surf, n, mode.popover)
 		case uischema.NodeDivider:
 			renderDividerNode(nKey, n)
 		case uischema.NodeKV:
@@ -116,33 +121,33 @@ func renderBadgeNode(key string, n uischema.Node) {
 	}
 }
 
-func (st *State) renderRowNode(key string, surf Surface, n uischema.Node, compact, popover bool) {
+func (st *State) renderRowNode(key string, surf Surface, n uischema.Node, mode nodeRenderMode) {
 	gap := theme.Space8
-	if compact {
+	if mode.compact {
 		gap = theme.Space6
 	}
 	if n.Gap > 0 {
 		gap = float32(n.Gap)
 	}
 	attrs := []s.Attr{s.Gap(gap), rowAlignAttr(n.Align)}
-	if !compact {
+	if !mode.compact {
 		attrs = append(attrs, s.Width(s.Fill))
 	}
 	if n.Wrap {
 		attrs = append(attrs, s.Wrap(true))
 	}
 	ui.Row().Key(key).Style(attrs...).Children(func() {
-		st.buildNodesOpts(key, surf, n.Children, compact, popover)
+		st.buildNodesWithMode(key, surf, n.Children, mode)
 	})
 }
 
-func (st *State) renderStackNode(key string, surf Surface, n uischema.Node, compact, popover bool) {
+func (st *State) renderStackNode(key string, surf Surface, n uischema.Node, mode nodeRenderMode) {
 	gap := theme.Space6
 	if n.Gap > 0 {
 		gap = float32(n.Gap)
 	}
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(gap), stackAlignAttr(n.Align)).Children(func() {
-		st.buildNodesOpts(key, surf, n.Children, compact, popover)
+		st.buildNodesWithMode(key, surf, n.Children, mode)
 	})
 }
 
@@ -223,7 +228,7 @@ func (st *State) renderCalloutNode(key string, surf Surface, n uischema.Node, po
 				ui.Text(n.Text).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)))
 			}
 			if len(n.Children) > 0 {
-				st.buildNodesOpts(key, surf, n.Children, false, popover)
+				st.buildNodesWithMode(key, surf, n.Children, nodeRenderMode{popover: popover})
 			}
 		})
 	})

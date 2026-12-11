@@ -138,7 +138,9 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	wm.CancelSession("s1")
 	a := &state.App{
 		RT: &state.Runtime{
-			Wakeups: wm,
+			Ext: &state.ExtensionHub{
+				Wakeups: wm,
+			},
 		},
 	}
 	v := &view{App: a, host: &Host{}}
@@ -152,7 +154,7 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	// 3. 详情渲染：后台任务终态文案（在后台跑完了 / 在后台失败 / 已停止）
 	mgr := bgjobs.NewManager(nil, nil, nil)
 	defer mgr.CloseAll()
-	a.RT.BgJobs = mgr
+	a.RT.Ext.BgJobs = mgr
 	snap, err := mgr.Launch(bgjobs.LaunchRequest{
 		SessionID:  "s1",
 		ToolCallID: "tc-bg",

@@ -3,6 +3,7 @@ package sessionctl
 
 import (
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -20,6 +21,9 @@ import (
 const (
 	chatTitleProjectMaxWidth float32 = 220
 	chatTitleProjectHeight   float32 = 26
+	chatTitleSwitchDur               = 110 * time.Millisecond
+	chatTitleSwitchAlpha             = float32(0.25)
+	chatTitleSwitchOffsetY   float32 = 2
 )
 
 func formatProjectBreadcrumbTooltip(proj *project.Project) string {
@@ -86,7 +90,14 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		c.buildChatProjectBreadcrumb(r, readMsgs, cp, keyPrefix, proj, k.canPickProj, fontSizeFn)
 	})
 
-	ui.Text(func() string {
+	if c.lastTitleSID == nil {
+		c.lastTitleSID = map[string]string{}
+	}
+	prevTitleSID := c.lastTitleSID[keyPrefix]
+	c.lastTitleSID[keyPrefix] = sessionID
+	animateTitle := prevTitleSID != "" && sessionID != "" && prevTitleSID != sessionID && !a.ReduceMotion() && !r.Peek().Reduced
+
+	titleEl := ui.Text(func() string {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainChat)
 		m := readMsgs()
@@ -98,6 +109,22 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
 		s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 	)
+	if animateTitle {
+		spec := ui.Animation{Duration: chatTitleSwitchDur, Ease: theme.EasePlumeOut, NonMotion: true}
+		alpha := ui.NewAnimated(chatTitleSwitchAlpha, spec)
+		offsetY := ui.NewAnimated(chatTitleSwitchOffsetY, spec)
+		alpha.Animate(1, spec)
+		offsetY.Animate(0, spec)
+		titleEl.Style(
+			ui.LiveOpacity(alpha),
+			ui.LivePose(func() s.Transform {
+				if y := offsetY.Get(); y > 0.05 || y < -0.05 {
+					return s.Transform{Y: y}
+				}
+				return s.Transform{}
+			}),
+		)
+	}
 
 	if !hasSession {
 		return
@@ -112,7 +139,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	}
 	isMenuOpen := func() bool {
 		return a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
-			(!isPopout || a.Overlays.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.AnchorPaneID))
+			(!isPopout || a.Overlays.Popovers.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.Popovers.AnchorPaneID))
 	}
 	menuOpenFn := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -173,7 +200,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 			pickerOpenFn := func() bool {
 				_ = a.Signals.Watch(kit.DomainOverlays)
 				_ = a.Signals.Watch(kit.DomainSidebar)
-				return a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+				return a.Workspace.ProjectPickerOpen && (a.Overlays.Popovers.AnchorPaneID == "" || cp == nil || a.Overlays.Popovers.AnchorPaneID == cp.ID)
 			}
 			hovered := ui.NewSignal(false)
 			btn := ui.ButtonBase().Key(keyPrefix+"-project-btn").Style(
@@ -203,7 +230,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 			if cp != nil {
 				btn.Ref(&cp.ProjectPickerHandle)
 			}
-			if cp == nil || a.IsLegacyPrimaryPane(cp) {
+			if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
 				btn.Ref(&a.Workspace.ProjectPickerHandle)
 			}
 			btn.Children(func() {

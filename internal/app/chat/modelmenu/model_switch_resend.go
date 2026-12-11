@@ -14,11 +14,11 @@ import (
 )
 
 func (a *view) confirmModelSwitchAndResend() {
-	st := a.Overlays.ModelSwitchConfirm
+	st := a.Overlays.Confirms.ModelSwitch
 	if st == nil {
 		return
 	}
-	a.Overlays.ModelSwitchConfirm = nil
+	a.Overlays.Confirms.ModelSwitch = nil
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 	idx := a.ModelIndexByID(st.ModelID)
 	if idx < 0 {
@@ -113,7 +113,7 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 		}
 		view.Messages = view.Messages[:cutIdx]
 	}
-	if view.Id == "" || (a.RT == nil || a.RT.Store == nil) || req.Seq < 0 {
+	if view.Id == "" || (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || req.Seq < 0 {
 		trimLastUserTurn()
 		a.host.StartTurn(view, req.Text, req.Images, false, model, fileRefs...)
 		return
@@ -123,8 +123,8 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
 	}
 	rt := a.RT
-	store, update, sid, seq := rt.Store, rt.DispatchFn(), view.Id, req.Seq
-	presets, lifeCtx, onTruncated := rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
+	store, update, sid, seq := rt.Data.Store, rt.DispatchFn(), view.Id, req.Seq
+	presets, lifeCtx, onTruncated := rt.Data.PromptPresets, rt.LifeCtx, rt.Ext.OnSessionTruncated
 	rt.Spawn(func() {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
@@ -169,7 +169,7 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 func (a *view) buildModelSwitchConfirmDialog() {
 	confirmMemo := ui.NewMemoFunc(func() *state.ModelSwitchConfirmState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.ModelSwitchConfirm
+		return a.Overlays.Confirms.ModelSwitch
 	}, func(x, y *state.ModelSwitchConfirmState) bool {
 		return x == y
 	})
@@ -199,7 +199,7 @@ func (a *view) buildModelSwitchConfirmDialog() {
 			ConfirmLabel: m.ModelSwitchResendConfirm(),
 			ConfirmTone:  kit.DialogTonePrimary,
 			OnCancel: func() {
-				a.Overlays.ModelSwitchConfirm = nil
+				a.Overlays.Confirms.ModelSwitch = nil
 				a.Signals.Notify(kit.DomainOverlays)
 			},
 			OnConfirm: a.confirmModelSwitchAndResend,

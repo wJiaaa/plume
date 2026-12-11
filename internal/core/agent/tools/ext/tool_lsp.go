@@ -40,6 +40,7 @@ func (*lspTool) ReadOnlyForInput(input json.RawMessage) bool {
 	return lsp.OperationPermissionClass(req.Operation) == lsp.PermissionRead
 }
 
+// Meta 返回 LSP 语义分析工具的系统提示词元信息。
 func (*lspTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:    "lsp",
@@ -49,6 +50,7 @@ func (*lspTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回暴露给模型的 lsp 工具 JSON Schema 定义。
 func (*lspTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "lsp",
@@ -57,6 +59,7 @@ func (*lspTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 解析参数并调度目标语言服务器执行语义查询或重命名操作。
 func (t *lspTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.LSP == nil {
 		return agent.ToolOutput{Content: "LSP 管理器未初始化。", IsError: true, Summary: "LSP 未就绪"}

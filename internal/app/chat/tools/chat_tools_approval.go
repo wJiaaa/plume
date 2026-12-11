@@ -41,8 +41,8 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 func (a *view) removeApprovalAt(i int, id string) {
 	a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 	clearPaneCollapsedApproval(a.App, id)
-	if a.RT != nil && a.RT.Plugins != nil {
-		a.RT.Plugins.CleanupRequestCard(id)
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		a.RT.Ext.Plugins.CleanupRequestCard(id)
 	}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 }

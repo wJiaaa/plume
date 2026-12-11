@@ -98,7 +98,10 @@ func (a *view) configureMarkdownOptions(opts *markdown.Options, cwd string, msgI
 }
 
 func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *markdown.Options {
-	if target == nil || a.IsLegacyPrimaryPane(target) {
+	if target == nil {
+		target = a.PrimaryPane()
+	}
+	if target == nil {
 		switch kind {
 		case KindBubble:
 			return &a.Composer.BubbleMD
@@ -108,13 +111,14 @@ func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *mar
 			return &a.Composer.Md
 		}
 	}
+	comp := target.EnsureComposer()
 	switch kind {
 	case KindBubble:
-		return &target.Composer.BubbleMD
+		return &comp.BubbleMD
 	case KindThinking:
-		return &target.Composer.ThinkingMD
+		return &comp.ThinkingMD
 	default:
-		return &target.Composer.Md
+		return &comp.Md
 	}
 }
 

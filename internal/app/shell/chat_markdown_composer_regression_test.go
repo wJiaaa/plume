@@ -135,8 +135,8 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 		t.Fatalf("候选链接编解码不符：ok=%v raw=%q line=%d cands=%v", ok, raw, line, cands)
 	}
 	chatfilelink.HandleMarkdownLinkClick(&h.app.App, &h.app.chat.filelink, dest, repo)
-	if h.app.Overlays.FileCandidatesMenu == nil || len(h.app.Overlays.FileCandidatesMenu.Candidates) != 2 {
-		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.Overlays.FileCandidatesMenu)
+	if h.app.Overlays.Popovers.FileCandidates == nil || len(h.app.Overlays.Popovers.FileCandidates.Candidates) != 2 {
+		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.Overlays.Popovers.FileCandidates)
 	}
 
 	// 3. 流式 300ms 停等判断
@@ -163,19 +163,19 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	s1, err := h.app.RT.Store.Create(ctx)
+	s1, err := h.app.RT.Data.Store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = h.app.RT.Store.Append(ctx, s1.ID, llm.Message{
+	_ = h.app.RT.Data.Store.Append(ctx, s1.ID, llm.Message{
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "历史会话一"}},
 	})
-	s2, err := h.app.RT.Store.Create(ctx)
+	s2, err := h.app.RT.Data.Store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = h.app.RT.Store.Append(ctx, s2.ID, llm.Message{
+	_ = h.app.RT.Data.Store.Append(ctx, s2.ID, llm.Message{
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "历史会话二"}},
 	})

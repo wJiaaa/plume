@@ -89,6 +89,7 @@ func (a *view) ensureMonoFontsProbed() {
 			a.Settings.AppearanceFonts.AllFamilies = all
 			a.Settings.AppearanceFonts.ExtraMono = extras
 			a.Settings.AppearanceFonts.Probed = true
+			a.SyncSettingsSignals()
 			a.Signals.Notify(kit.DomainSettings)
 		})
 	}()
@@ -133,15 +134,22 @@ func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFo
 	return out
 }
 
-func (a *view) buildUIFontRow(m locales.Messages, darkMode bool) {
+func (a *view) buildUIFontRow(m locales.Messages, darkMemo *ui.Memo[bool]) {
 	st := &a.Settings.AppearanceFonts
-	readSaved := func() string { return a.Prefs.UiFontStackFor(darkMode) }
+	ss := a.SettingsSignals()
+	readSaved := func() string { return a.Prefs.UiFontStackFor(darkMemo.Peek()) }
 	if !st.UiFontEditing {
 		st.UiFontDraft = readSaved()
 	}
 	draftSig := ui.NewSignal(st.UiFontDraft)
+	type uiFontSyncKey struct {
+		dark  bool
+		prefs state.AppearanceModeSnap
+	}
 	firstSync := true
-	ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+	ui.Watch(func() uiFontSyncKey {
+		return uiFontSyncKey{dark: darkMemo.Get(), prefs: ss.ModePrefs.Get()}
+	}, func(_, _ uiFontSyncKey) {
 		if firstSync {
 			firstSync = false
 			return
@@ -169,12 +177,12 @@ func (a *view) buildUIFontRow(m locales.Messages, darkMode bool) {
 					st.UiFontDraft = v
 					st.UiFontEditing = true
 					sanitized := state.SanitizeFontStack(v)
-					if darkMode {
+					if darkMemo.Peek() {
 						a.Prefs.DarkUIFont = sanitized
 					} else {
 						a.Prefs.LightUIFont = sanitized
 					}
-					a.saveAndNotify()
+					a.saveAndNotify(kit.DomainSettings)
 				},
 			})
 			input.OnFocus(func(focused bool) {
@@ -206,12 +214,15 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 		return name
 	}
 
+	ss := a.SettingsSignals()
+	probedSig := st.EnsureProbedSignal()
 	kit.SettingsRow(m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), func() {
 		sel := form.Select(form.SelectSpec{
 			Key:   "set-code-font",
 			Label: m.SettingsCodeFontTitle(),
 			Value: func() string {
-				_ = a.appearanceRevision()
+				_ = ss.CodeStyle.Get()
+				_ = probedSig.Get()
 				savedRaw := a.Prefs.CodeFontRaw()
 				matchedOpt, matched := a.matchCodeFontOption(savedRaw)
 				showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
@@ -238,19 +249,20 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 					} else {
 						a.Prefs.CodeFont = choice.stack
 					}
-					a.saveAndNotify()
+					a.saveAndNotify(kit.DomainSettings)
 				})
 			}
 			menu.Separator()
 			menu.Item(m.SettingsCodeFontCustom()).Checked(showCustom).OnClick(func() {
 				st.CodeCustomOpen = true
 				st.CodeFontDraft = a.Prefs.CodeFontRaw()
+				a.SyncSettingsSignals()
 				a.Signals.Notify(kit.DomainSettings)
 			})
 		})
 	})
 
-	showCustomSig := watchAppearanceSignal(a, func() bool {
+	showCustomSig := watchFineSignal(ss.CodeStyle, func() bool {
 		savedRaw := a.Prefs.CodeFontRaw()
 		_, matched := a.matchCodeFontOption(savedRaw)
 		return st.CodeCustomOpen || (savedRaw != "" && !matched)
@@ -261,7 +273,7 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 		}
 		draftSig := ui.NewSignal(st.CodeFontDraft)
 		firstSync := true
-		ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+		ui.Watch(ss.CodeStyle.Get, func(_, _ state.CodeAppearanceSnap) {
 			if firstSync {
 				firstSync = false
 				return
@@ -289,7 +301,7 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 						st.CodeFontEditing = true
 						st.CodeCustomOpen = true
 						a.Prefs.CodeFont = state.SanitizeFontStack(v)
-						a.saveAndNotify()
+						a.saveAndNotify(kit.DomainSettings)
 					},
 				})
 				input.Style(s.Font("monospace"))

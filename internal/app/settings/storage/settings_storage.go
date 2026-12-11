@@ -18,12 +18,12 @@ import (
 )
 
 func (a *view) refreshStorageInfo() {
-	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StorageLoading {
+	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StorageLoading {
 		return
 	}
 	a.Settings.StorageLoading = true
 	a.Signals.Notify(kit.DomainSettings)
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	go func() {
 		stats, err := store.StorageInfo(context.Background())
 		update(func() {
@@ -63,8 +63,8 @@ func (a *view) cleanupDeletedSessions(ids []string) {
 		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == id {
 			a.CloseSessionMenu()
 		}
-		if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == id {
-			a.Overlays.RevertConfirm = nil
+		if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID == id {
+			a.Overlays.Confirms.Revert = nil
 		}
 		if a.host.OnSessionArchivedOrDeleted != nil {
 			a.host.OnSessionArchivedOrDeleted(id, true, false)
@@ -110,13 +110,13 @@ func (a *view) cleanupDeletedSessions(ids []string) {
 }
 
 func (a *view) purgeSessionsOlderThan(days int) {
-	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StoragePurgeBusy {
+	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StoragePurgeBusy {
 		return
 	}
 	a.Settings.StoragePurgeBusy = true
 	a.Signals.Notify(kit.DomainSettings)
 	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.PurgeBeforeIDs(context.Background(), cutoff)
 		update(func() {
@@ -147,7 +147,7 @@ func (a *view) purgeSessionsOlderThan(days int) {
 }
 
 func (a *view) deleteAllArchivedSessions() {
-	if (a.RT == nil || a.RT.Store == nil) || a.Settings.ArchivedClearBusy {
+	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.ArchivedClearBusy {
 		return
 	}
 	a.Settings.ArchivedClearBusy = true
@@ -159,7 +159,7 @@ func (a *view) deleteAllArchivedSessions() {
 			}
 		}
 	}
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.DeleteAllArchived(context.Background())
 		update(func() {
@@ -330,7 +330,7 @@ func (a *view) buildStoragePage(m locales.Messages) {
 }
 
 func (a *view) purgeSessionsInDateRange() {
-	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StorageRangeBusy {
+	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StorageRangeBusy {
 		return
 	}
 	startMs, endMs, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd)
@@ -342,7 +342,7 @@ func (a *view) purgeSessionsInDateRange() {
 	a.Settings.StorageDateErr = ""
 	a.Settings.StorageRangeBusy = true
 	a.Signals.Notify(kit.DomainSettings)
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.PurgeBetweenIDs(context.Background(), startMs, endMs)
 		update(func() {

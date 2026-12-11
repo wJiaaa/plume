@@ -102,9 +102,9 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 			ui.DynamicOn(func() branchMenuKey {
 				rawQuery := querySig.Get()
 				ver := st.Version()
-				list := host.GitBranches
-				if host.GitBranchesFunc != nil {
-					list = host.GitBranchesFunc()
+				var list *gitutil.BranchList
+				if host.GitBranches != nil {
+					list = host.GitBranches()
 				}
 				var localN, remoteN int
 				var firstLoc string

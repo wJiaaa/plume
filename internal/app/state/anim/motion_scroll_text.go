@@ -110,14 +110,8 @@ func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC C
 	readRed := reducedReader(reduced)
 
 	c := ui.Current()
-	wrap := ui.Box().Key(key).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(fontSize*1.45), s.Justify(s.Center), s.Overflow(s.Clip),
-	).Role(ui.RoleText).Label(text)
-	wrapSize := wrap.Size()
-	theme.RepaintOnTheme(wrap)
-
 	initCol, initStrikeCol := ui.Untrack(readCol), ui.Untrack(readStrikeCol)
-	textStyle := s.Of(s.FontSize(fontSize), s.FontWeight(weight))
+	textStyle := s.Of(s.FontSize(fontSize), s.FontWeight(weight), s.LineHeight(1.2))
 	if strike && !(initStrikeCol.A > 0 && initStrikeCol != initCol) {
 		textStyle = s.Of(textStyle, s.Strikethrough(true))
 	}
@@ -131,6 +125,13 @@ func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC C
 		cachedFont = th.Font
 	}
 	textWSig := ui.NewSignal(cachedLayout.Width)
+
+	boxH := max(fontSize*1.2, cachedLayout.Height)
+	wrap := ui.Box().Key(key).Style(
+		s.Grow(1), s.MinWidth(0), s.Height(boxH), s.Justify(s.Center), s.Overflow(s.Clip),
+	).Role(ui.RoleText).Label(text)
+	wrapSize := wrap.Size()
+	theme.RepaintOnTheme(wrap)
 
 	if !textStatic {
 		ui.Watch(readText, func(next, _ string) {
@@ -358,7 +359,7 @@ func (gc *textGlyphRunCache) ensureRuneMids(painter *ui.Painter, text string, fo
 	if text == "" {
 		return
 	}
-	st := s.Of(s.FontSize(fontSize), s.FontWeight(weight))
+	st := s.Of(s.FontSize(fontSize), s.FontWeight(weight), s.LineHeight(1.2))
 	prevX := float32(0)
 	for i := 0; i < len(text); {
 		_, sz := utf8.DecodeRuneInString(text[i:])

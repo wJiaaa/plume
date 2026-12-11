@@ -26,6 +26,7 @@ type RPCError struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
+// Error 实现 error 接口，返回包含 JSON-RPC 错误码与消息的格式化错误文本。
 func (e *RPCError) Error() string {
 	if e == nil {
 		return ""

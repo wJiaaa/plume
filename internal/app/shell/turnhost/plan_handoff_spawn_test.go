@@ -77,7 +77,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got1.IsChild() || got1.SpawnedFrom != origin.ID || got1.SpawnOriginID() != origin.ID || got1.ParentID() != origin.ID {
+	if got1.IsChild() || got1.SpawnOriginID() != origin.ID || got1.ParentID() != origin.ID {
 		t.Fatalf("plan handoff session must be top-level spawned from origin: %+v", got1)
 	}
 	if got1.SpawnedFromMeta == nil || got1.SpawnedFromMeta.SessionID != origin.ID ||
@@ -87,7 +87,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	if got1.Model != "p/m2" || got1.ThinkingEffort != "high" || got1.Title != "执行计划 A" {
 		t.Fatalf("unexpected model/effort/title: %+v", got1)
 	}
-	sibState := a.RT.SpawnedReports.SiblingWaitState(origin.ID)
+	sibState := a.RT.Collab.SpawnedReports().SiblingWaitState(origin.ID)
 	if len(sibState.Active) != 1 || sibState.Active[0].SessionID != id1 {
 		t.Fatalf("plan handoff session must register in SpawnedReports: %+v", sibState)
 	}
@@ -126,7 +126,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got3.SpawnedFrom != bareOrigin.ID || got3.SpawnedFromMeta == nil || !got3.SpawnedFromMeta.ReportBack {
+	if got3.SpawnOriginID() != bareOrigin.ID || got3.SpawnedFromMeta == nil || !got3.SpawnedFromMeta.ReportBack {
 		t.Fatalf("expected SpawnedFromMeta with ReportBack=true on bare origin, got %+v", got3)
 	}
 	if len(startedIDs) != 3 {
@@ -218,10 +218,12 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 	}
 	var started2 atomic.Int32
 	host2 := &Host{
-		OpenSession: func(id string) {
-			close(enteredOpen)
-			<-releaseOpen
-			a2.CurrentID = id
+		SessionOps: SessionOps{
+			OpenSession: func(id string) {
+				close(enteredOpen)
+				<-releaseOpen
+				a2.CurrentID = id
+			},
 		},
 	}
 	launcher2 := BuildPlanSessionLauncher(a2, host2, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {

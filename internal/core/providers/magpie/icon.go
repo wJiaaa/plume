@@ -1,3 +1,4 @@
+// icon.go 定义 Magpie 外部代理列表展示使用的内联 Plume 64px PNG data URL 图标常量。
 package magpie
 
 // agentIcon 是 Magpie Agent 页上这一行的图标：Plume 的应用图标缩到 64px，内联成 data URL（取自旧插件 plume.magpie 的 agent-icon.ts）。

@@ -27,6 +27,7 @@ const (
 // ToolLineFieldKind 表示工具行展开区字段的原生展示类型。
 type ToolLineFieldKind string
 
+// ToolLineFieldText 等常量定义工具摘要单行布局支持的字段渲染类型枚举。
 const (
 	ToolLineFieldText  ToolLineFieldKind = "text"
 	ToolLineFieldPath  ToolLineFieldKind = "path"

@@ -12,22 +12,20 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-// ComposerUIState 封装窗口级输入框与跨窗格共享缓存状态，同时挂接多窗格管理器 Panes。
+// ComposerUIState 封装窗口级跨窗格共享缓存、主窗格唯一输入框状态容器与多窗格管理器 Panes。
 type ComposerUIState struct {
 	pane.SharedComposerCaches
-	pane.ComposerDraftState
-	pane.PaneMarkdownState
+	pane.ComposerUIState
 
-	InputHistoryCursor int
-	Ac                 ComposerAutocompleteState
-	SessionUIStore     map[string]*SessionUIEntry
-	Panes              pane.Manager
-	VisibleChildPanes  []*ChatPane
+	SessionUIStore    map[string]*SessionUIEntry
+	Panes             pane.Manager
+	VisibleChildPanes []*ChatPane
 }
 
 // 透明转导出 state/kit/pane 类型，保持全仓既有调用零破坏兼容。
 type (
 	ChatPane                   = pane.ChatPane
+	PaneKind                   = pane.PaneKind
 	MdAnimPaletteKey           = pane.MdAnimPaletteKey
 	MdThemeKey                 = pane.MdThemeKey
 	WorkspaceFileRefCache      = pane.WorkspaceFileRefCache
@@ -58,6 +56,13 @@ type (
 )
 
 const (
+	PanePrimary           = pane.PanePrimary
+	PaneSplit             = pane.PaneSplit
+	PanePopout            = pane.PanePopout
+	PaneChild             = pane.PaneChild
+	ModeFull              = pane.ModeFull
+	ModeChild             = pane.ModeChild
+	ModePopout            = pane.ModePopout
 	FileRefCacheLimit     = pane.FileRefCacheLimit
 	FileRefCacheSlotLimit = pane.FileRefCacheSlotLimit
 	WorkspacePathMissing  = pane.WorkspacePathMissing
@@ -79,11 +84,15 @@ const (
 	RailPickFavourites    = pane.RailPickFavourites
 )
 
-// EnsurePanes 惰性初始化窗格管理器，并在单屏模式下与 CurrentID、StageW 保持同步无回归。
+// NewChatPane 转导出 state/kit/pane.NewChatPane，便于各垂直域与单测统一构造非空 ChatPane。
+var NewChatPane = pane.NewChatPane
+
+// EnsurePanes 惰性初始化窗格管理器，将主槽（PanePrimary）永久绑定到 App 唯一输入框容器并在单屏下同步 CurrentID/Stage 尺寸。
 func (a *App) EnsurePanes() *pane.Manager {
 	if a == nil {
 		return nil
 	}
+	a.Composer.Panes.BindPrimaryComposer(&a.Composer.ComposerUIState)
 	a.Composer.Panes.EnsureInit()
 	if !a.Composer.Panes.IsSplit() && a.Composer.Panes.Primary != nil {
 		a.Composer.Panes.Primary.SessionID = a.CurrentID
@@ -91,6 +100,14 @@ func (a *App) EnsurePanes() *pane.Manager {
 		a.Composer.Panes.Primary.StageH = a.ChatSplit.StageH
 	}
 	return &a.Composer.Panes
+}
+
+// PrimaryPane 返回主窗口主会话槽对应的非空 ChatPane（仅 a == nil 时返回 nil）。
+func (a *App) PrimaryPane() *pane.ChatPane {
+	if m := a.EnsurePanes(); m != nil {
+		return m.Primary
+	}
+	return nil
 }
 
 // ActivePane 返回当前获得焦点的聊天窗格。
@@ -245,7 +262,7 @@ func (a *App) OpenPluginRailPage(pageID string) {
 		return
 	}
 	a.Settings.SettingsOpen = false
-	a.Overlays.CmdKOpen = false
+	a.Overlays.CmdK.Open = false
 	a.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
@@ -259,20 +276,22 @@ func (a *App) LeavePluginRailPage() {
 	}
 }
 
-// EnsurePane 惰性初始化并返回独立会话窗口绑定的 ModePopout 聊天窗格。
+// EnsurePane 惰性初始化并返回独立会话窗口绑定的 ModePopout / PanePopout 聊天窗格。
 func (sw *SessionPopoutWindow) EnsurePane() *ChatPane {
 	if sw == nil {
 		return nil
 	}
 	wantID := pane.PopoutPrefix + sw.SessionID
 	if sw.Pane == nil {
-		sw.Pane = pane.NewChatPane(wantID, pane.ModePopout)
+		sw.Pane = pane.NewChatPaneWithComposer(wantID, pane.ModePopout, pane.PanePopout, pane.NewComposerUIState())
 	}
 	if sw.Pane.ID == "" || (sw.SessionID != "" && sw.Pane.ID == pane.PopoutPrefix) {
 		sw.Pane.ID = wantID
 	}
+	sw.Pane.Kind = pane.PanePopout
 	sw.Pane.Mode = pane.ModePopout
 	sw.Pane.SessionID = sw.SessionID
+	sw.Pane.EnsureComposer()
 	return sw.Pane
 }
 
@@ -336,10 +355,11 @@ func (a *App) HasPopoutModalOpen(paneID string) bool {
 	if a == nil || paneID == "" {
 		return false
 	}
-	if a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == paneID {
+	if a.Overlays.Lightbox.Active != nil && a.Overlays.Lightbox.Active.PaneID == paneID {
 		return true
 	}
-	return a.Overlays.TargetPaneID == paneID && (a.Overlays.FullAccessConfirm || a.Overlays.RetryConfirm || a.Overlays.RevertConfirm != nil ||
+	cf := &a.Overlays.Confirms
+	return cf.TargetPaneID == paneID && (cf.FullAccess || cf.Retry || cf.Revert != nil ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil)
 }
@@ -394,4 +414,118 @@ func (a *App) ResolveMessageModel(cp *ChatPane, view *SessionView, msgs ...*Chat
 		}
 	}
 	return "", ""
+}
+
+// VisiblePanes 返回主窗口当前所有可见聊天窗格（单屏 1 个，双分屏 2 个）。
+func (a *App) VisiblePanes() []*ChatPane {
+	if a == nil {
+		return nil
+	}
+	m := a.EnsurePanes()
+	if m == nil {
+		return nil
+	}
+	var out []*ChatPane
+	if m.Primary != nil {
+		out = append(out, m.Primary)
+	}
+	if m.Secondary != nil {
+		out = append(out, m.Secondary)
+	}
+	return out
+}
+
+// PaneAtPoint 返回包含窗口坐标 (x, y) 的可见聊天窗格；未命中时返回 nil。
+func (a *App) PaneAtPoint(x, y float32) *ChatPane {
+	for _, cp := range a.VisiblePanes() {
+		r := cp.PaneRect
+		if r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+			return cp
+		}
+	}
+	return nil
+}
+
+// IsActivePane 报告目标窗格当前是否为获得焦点的主舞台窗格（双分屏快捷键与横幅门控）。
+func (a *App) IsActivePane(cp *ChatPane) bool {
+	if a == nil || cp == nil {
+		return true
+	}
+	if cp.IsChild() || cp.IsPopout() {
+		return false
+	}
+	if !a.Composer.Panes.IsSplit() {
+		return a.Composer.Panes.Primary == nil || cp == a.Composer.Panes.Primary || cp.ID == a.Composer.Panes.ActiveID
+	}
+	active := a.Composer.Panes.Active()
+	return active != nil && (cp == active || cp.ID == active.ID)
+}
+
+// SetAnchorPane 记录打开当前锚定弹层的来源窗格（同时支持主/副分屏与独立子窗格）。
+func (a *App) SetAnchorPane(cp *ChatPane) {
+	if a == nil {
+		return
+	}
+	if cp == nil {
+		a.Overlays.Popovers.AnchorPaneID, a.Overlays.Popovers.AnchorPaneRef = "", nil
+		return
+	}
+	a.Overlays.Popovers.AnchorPaneID, a.Overlays.Popovers.AnchorPaneRef = cp.ID, cp
+}
+
+// ClearAnchorPane 清空当前锚定弹层的来源窗格记录。
+func (a *App) ClearAnchorPane() {
+	if a != nil {
+		a.Overlays.Popovers.AnchorPaneID, a.Overlays.Popovers.AnchorPaneRef = "", nil
+	}
+}
+
+// AnchorPane 返回当前锚定弹层对应的来源窗格；未显式记录或已关闭时回落当前激活窗格。
+func AnchorPane(a *App) *ChatPane {
+	if a == nil {
+		return nil
+	}
+	if a.Overlays.Popovers.AnchorPaneID != "" {
+		if cp := a.Composer.Panes.PaneByID(a.Overlays.Popovers.AnchorPaneID); cp != nil {
+			return cp
+		}
+		if a.Overlays.Popovers.AnchorPaneRef != nil && a.Overlays.Popovers.AnchorPaneRef.ID == a.Overlays.Popovers.AnchorPaneID {
+			return a.Overlays.Popovers.AnchorPaneRef
+		}
+	}
+	return a.ActivePane()
+}
+
+// AnchorPaneHandle 返回当前锚定弹层所在窗格的列容器元素；尚未绑定时自动回落 a.ChatPaneHandle。
+func AnchorPaneHandle(a *App) ui.Element {
+	if a == nil {
+		return ui.Element{}
+	}
+	if cp := AnchorPane(a); cp != nil && cp.PaneHandle != (ui.Element{}) {
+		return cp.PaneHandle
+	}
+	return a.ChatPaneHandle
+}
+
+// AnchorButtonHandle 返回当前锚定弹层来源窗格上的触发按钮元素，未绑定时平滑回落全局元素。
+func AnchorButtonHandle(a *App, pick func(*ChatPane) ui.Element, fallback ui.Element) ui.Element {
+	if a != nil && pick != nil {
+		if cp := AnchorPane(a); cp != nil {
+			if h := pick(cp); h != (ui.Element{}) {
+				return h
+			}
+		}
+	}
+	return fallback
+}
+
+// AnchorSessionID 返回当前锚定弹层所属窗格的会话 ID；无目标窗格时回落 ActiveSessionID。
+func AnchorSessionID(a *App) string {
+	if a == nil {
+		return ""
+	}
+	if cp := AnchorPane(a); cp != nil {
+		return cp.SessionID
+	}
+	return a.ActiveSessionID()
 }

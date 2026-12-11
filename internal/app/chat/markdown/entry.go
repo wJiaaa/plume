@@ -28,8 +28,7 @@ type Host struct {
 	RecordNativeUIDiagnostic          func(sessionID, blockKey, message string)
 	RunCommandInTerminal              func(raw string)
 	SaveNativeUIState                 func(sessionID, blockKey string, stateJSON json.RawMessage)
-	SendChoiceCardMessage             func(cardKey, text string)
-	SendChoiceCardMessageFor          func(sessionID, cardKey, text string)
+	SendChoiceCardMessage             func(sessionID, cardKey, text string)
 	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string) bool
 }
 

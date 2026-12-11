@@ -40,14 +40,14 @@ func resetPreviewPopoutState(st *state.PreviewPanelState) {
 
 // dispatchPanelWindowShortcuts 在独立面板弹出窗内挂载已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
 func (a *view) dispatchPanelWindowShortcuts(pw *state.PanelPopoutWindow) {
-	if a == nil || a.App == nil || pw == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.App == nil || pw == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return
 	}
 	sid := pw.OwnerSessionID
 	if sid == "" {
 		sid = a.ActiveSessionID()
 	}
-	a.RT.Plugins.HandleGlobalShortcut(sid)
+	a.RT.Ext.Plugins.HandleGlobalShortcut(sid)
 }
 
 // popoutHeaderButton 渲染独立弹出窗顶栏单态纯图标按钮（文案、Tooltip 与色板全响应式零重建）。
@@ -120,8 +120,8 @@ func (a *view) buildPanelWindowExtras(pw *state.PanelPopoutWindow, m locales.Mes
 	if a == nil || a.App == nil || pw == nil {
 		return
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		a.RT.Plugins.BuildPanelTabOverlays(m)
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		a.RT.Ext.Plugins.BuildPanelTabOverlays(m)
 	}
 }
 
@@ -186,10 +186,10 @@ func (a *view) isSingletonPanelKindFor(kind state.PanelTabKind) bool {
 	if isSingletonPanelKind(kind) {
 		return true
 	}
-	if a == nil || a.App == nil || a.RT == nil || a.RT.Plugins == nil || kind == "" {
+	if a == nil || a.App == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || kind == "" {
 		return false
 	}
-	for _, spec := range a.RT.Plugins.PanelSpecs(locales.In("")) {
+	for _, spec := range a.RT.Ext.Plugins.PanelSpecs(locales.In("")) {
 		if state.PanelTabKind(spec.Kind) == kind {
 			return !spec.Multiple
 		}

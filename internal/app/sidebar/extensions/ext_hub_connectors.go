@@ -15,6 +15,7 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -38,7 +39,7 @@ func findConnectorByID(list []stateext.ConnectorItem, id string) (stateext.Conne
 	return stateext.ConnectorItem{}, false
 }
 
-func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons) {
+func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	type connEmptyKey struct {
 		mode  uint8 // 0=items, 1=empty, 2=nomatch
@@ -83,7 +84,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 
 	ui.Column().Key("ext-conn-installed").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0), s.Gap(theme.Space16)).Children(func() {
 		if host.Magpie.Connected || host.Magpie.SkillCount > 0 || host.Magpie.GlobalInstructionPresent || host.Magpie.MCPServerCount > 0 {
-			buildMagpieSummaryCard(host.Magpie, lbl, ic)
+			buildMagpieSummaryCard(host.Magpie, ic)
 		}
 		ui.DynamicOn(emptyMemo.Get, func(ek connEmptyKey) {
 			if ek.mode == 1 {
@@ -91,11 +92,11 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 					Key:      "ext-conn-empty",
 					Icon:     ic.Connectors,
 					Title:    func() string { return "暂无已安装连接器" },
-					Subtitle: func() string { return lbl.ConnectorsEmpty },
+					Subtitle: locales.ExtConnectorsEmpty,
 					Actions: func() {
 						action.Button(action.ButtonSpec{
 							Key:   "ext-conn-empty-add",
-							Label: func() string { return lbl.AddConnector },
+							Label: locales.ExtAddConnector,
 							Icon:  ic.Plus,
 							Tone:  action.TonePrimary,
 							Size:  action.SizeMD,
@@ -112,7 +113,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 				feedback.EmptyState(feedback.EmptySpec{
 					Key:      "ext-conn-nomatch",
 					Icon:     ic.Search,
-					Title:    func() string { return lbl.ConnectorsNoMatch },
+					Title:    locales.ExtConnectorsNoMatch,
 					Subtitle: func() string { return fmt.Sprintf("搜索关键词：%q", ek.query) },
 				})
 				return
@@ -120,7 +121,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 			ui.Column().Key("ext-conn-rows").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 				ui.For(rowsMemo, func(row connGridRow) string { return row.key }, func(row connGridRow) {
 					if row.wide {
-						buildConnectorCard(lc, st, sig, host, row.ids, true, lbl, ic)
+						buildConnectorCard(lc, st, sig, host, row.ids, true, ic)
 						return
 					}
 					ids := strings.Split(row.ids, "\x00")
@@ -128,7 +129,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 						for col := 0; col < row.cols; col++ {
 							if col < len(ids) {
 								id := ids[col]
-								ui.Box().Key("ext-conn-cell-"+id).Style(s.Grow(1), s.MinWidth(0)).Children(func() { buildConnectorCard(lc, st, sig, host, id, false, lbl, ic) })
+								ui.Box().Key("ext-conn-cell-"+id).Style(s.Grow(1), s.MinWidth(0)).Children(func() { buildConnectorCard(lc, st, sig, host, id, false, ic) })
 							} else {
 								ui.Box().Key(fmt.Sprintf("ext-conn-pad-%s-%d", row.key, col)).Style(s.Grow(1), s.MinWidth(0))
 							}
@@ -149,7 +150,7 @@ func connectorNeedsWideCard(st *stateext.HubState, item stateext.ConnectorItem) 
 		item.Status.State == mcp.StateNeedsLogin
 }
 
-func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, wide bool, lbl Labels, ic Icons) {
+func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, wide bool, ic Icons) {
 	readItem := func() (stateext.ConnectorItem, bool) { return findConnectorByID(host.connectors(), serverID) }
 	initItem, ok := readItem()
 	if !ok {
@@ -183,7 +184,7 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 				})
 			}
 			buildConnectorDiagnostics(lc, sig, serverID, readItem, ic)
-			buildConnectorControls(st, sig, host, serverID, initItem, readItem, lbl, ic)
+			buildConnectorControls(st, sig, host, serverID, initItem, readItem, ic)
 		})
 		ui.Show(func() bool {
 			_ = sig.Rev.Get()
@@ -192,7 +193,7 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 		}, func() {
 			if cur, ok := readItem(); ok {
 				if draft := st.InlineEditFor(serverID); draft != nil {
-					buildConnectorInlineEditorPanel(st, sig, host, cur, draft, lbl, ic)
+					buildConnectorInlineEditorPanel(st, sig, host, cur, draft, ic)
 				}
 			}
 		})
@@ -203,12 +204,12 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 		}, func() {
 			if cur, ok := readItem(); ok {
 				if pv := st.PluginVarsFor(serverID); pv != nil {
-					buildPluginVarsPanel(st, sig, host, cur, pv, lbl, ic)
+					buildPluginVarsPanel(st, sig, host, cur, pv, ic)
 				}
 			}
 		})
 		ui.Show(extmarket.OnRev(sig.Rev, func() bool { return st.ExpandedServerTools[serverID] }), func() {
-			buildConnectorToolsPanel(lc, st, sig, host, serverID, readItem, lbl, ic)
+			buildConnectorToolsPanel(lc, st, sig, host, serverID, readItem, ic)
 		})
 	})
 }
@@ -300,7 +301,6 @@ func buildConnectorControls(
 	serverID string,
 	initItem stateext.ConnectorItem,
 	readItem func() (stateext.ConnectorItem, bool),
-	lbl Labels,
 	ic Icons,
 ) {
 	curItem := func() stateext.ConnectorItem {
@@ -319,7 +319,7 @@ func buildConnectorControls(
 		if canEdit {
 			action.Chip(action.ChipSpec{
 				Key:      "ext-conn-pinned-" + serverID,
-				Label:    lbl.ConnectorPinned,
+				Label:    locales.ExtConnectorPinned(),
 				Icon:     ic.Pin,
 				Accent:   true,
 				Tooltip:  "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
@@ -333,7 +333,7 @@ func buildConnectorControls(
 			})
 			action.Chip(action.ChipSpec{
 				Key:      "ext-conn-persession-" + serverID,
-				Label:    lbl.ConnectorPerSession,
+				Label:    locales.ExtConnectorPerSession(),
 				Icon:     ic.Layers,
 				Accent:   true,
 				Tooltip:  "每个对话会话启动独立 MCP 进程，避免跨会话共享状态",
@@ -347,16 +347,16 @@ func buildConnectorControls(
 			})
 		} else {
 			ui.Show(pinnedFn, func() {
-				display.Badge(display.BadgeSpec{Text: func() string { return lbl.ConnectorPinned }, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: locales.ExtConnectorPinned, Tone: display.BadgeInfo})
 			})
 			ui.Show(perSessFn, func() {
 				display.Badge(display.BadgeSpec{
-					Text: func() string { return lbl.ConnectorPerSession },
+					Text: locales.ExtConnectorPerSession,
 					Tone: display.BadgeNeutral,
 				})
 			})
 		}
-		buildConnectorOAuthControls(st, sig, host, serverID, curItem, lbl, ic)
+		buildConnectorOAuthControls(st, sig, host, serverID, curItem, ic)
 		ui.Spacer()
 		if !canEdit && canFillVars {
 			action.Button(action.ButtonSpec{
@@ -386,7 +386,7 @@ func buildConnectorControls(
 			Size: action.SizeSM,
 			Label: func() string {
 				_ = sig.Rev.Get()
-				return fmt.Sprintf("%s (%d)", lbl.ConnectorToolsToggle, curItem().ToolCount())
+				return fmt.Sprintf("%s (%d)", locales.ExtConnectorToolsToggle(), curItem().ToolCount())
 			},
 			OnClick: func() {
 				st.ToggleServerToolsExpanded(serverID)
@@ -400,8 +400,8 @@ func buildConnectorControls(
 			action.IconButton(action.IconSpec{
 				Key:      "ext-conn-reconnect-" + serverID,
 				Icon:     ic.Refresh,
-				Label:    func() string { return lbl.ConnectorReconnect + " " + initItem.Config.Name },
-				Tooltip:  func() string { return lbl.ConnectorReconnect },
+				Label:    func() string { return locales.ExtConnectorReconnect() + " " + initItem.Config.Name },
+				Tooltip:  locales.ExtConnectorReconnect,
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				OnClick: func() {
@@ -414,8 +414,8 @@ func buildConnectorControls(
 			action.IconButton(action.IconSpec{
 				Key:      "ext-conn-edit-" + serverID,
 				Icon:     ic.Edit,
-				Label:    func() string { return lbl.Edit + " " + initItem.Config.Name },
-				Tooltip:  func() string { return lbl.Edit },
+				Label:    func() string { return locales.ExtEdit() + " " + initItem.Config.Name },
+				Tooltip:  locales.ExtEdit,
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Active:   extmarket.OnRev(sig.Rev, func() bool { return st.InlineEditFor(serverID) != nil }),
@@ -432,8 +432,8 @@ func buildConnectorControls(
 			action.IconButton(action.IconSpec{
 				Key:      "ext-conn-del-" + serverID,
 				Icon:     ic.Trash,
-				Label:    func() string { return lbl.Delete + " " + initItem.Config.Name },
-				Tooltip:  func() string { return lbl.Delete },
+				Label:    func() string { return locales.ExtDelete() + " " + initItem.Config.Name },
+				Tooltip:  locales.ExtDelete,
 				Tone:     action.IconToneDangerHover,
 				Size:     theme.HeightSM,
 				IconSize: 13,
@@ -447,7 +447,7 @@ func buildConnectorControls(
 	})
 }
 
-func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, curItem func() stateext.ConnectorItem, lbl Labels, ic Icons) {
+func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, serverID string, curItem func() stateext.ConnectorItem, ic Icons) {
 	ui.Show(func() bool {
 		_ = sig.Rev.Get()
 		it := curItem()
@@ -462,13 +462,13 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 			Disabled: oauthBusyFn,
 			Label: func() string {
 				if oauthBusyFn() {
-					return lbl.ConnectorOAuthBusy
+					return locales.ExtConnectorOAuthBusy()
 				}
 				it := curItem()
 				if it.OAuthSignedIn || it.Status.State == mcp.StateNeedsLogin {
-					return lbl.ConnectorOAuthReauth
+					return locales.ExtConnectorOAuthReauth()
 				}
-				return lbl.ConnectorOAuthLogin
+				return locales.ExtConnectorOAuthLogin()
 			},
 			OnClick: func() {
 				if host.OnOAuthLogin == nil {
@@ -484,7 +484,7 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 		ui.Show(oauthBusyFn, func() {
 			action.Button(action.ButtonSpec{
 				Key:   "ext-conn-oauth-cancel-" + serverID,
-				Label: func() string { return lbl.Cancel },
+				Label: locales.ExtCancel,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -502,7 +502,7 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 		ui.Show(canLogoutFn, func() {
 			action.Button(action.ButtonSpec{
 				Key:      "ext-conn-oauth-logout-" + serverID,
-				Label:    func() string { return lbl.ConnectorOAuthLogout },
+				Label:    locales.ExtConnectorOAuthLogout,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeSM,
 				Disabled: oauthBusyFn,

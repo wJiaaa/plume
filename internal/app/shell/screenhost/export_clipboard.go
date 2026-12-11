@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/runtime/capext"
 )
 
@@ -115,7 +116,7 @@ func (s *Service) ExportMediaFile(ctx context.Context, pluginID, mediaRef, rawDi
 	if info, lerr := os.Lstat(dst); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return capext.ExportFileResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing to overwrite symlink export target")
 	}
-	if err := os.WriteFile(dst, raw, 0o644); err != nil {
+	if err := atomicfile.WritePrivate(dst, raw); err != nil {
 		return capext.ExportFileResult{}, err
 	}
 	return capext.ExportFileResult{Path: dst, Size: int64(len(raw))}, nil
@@ -192,7 +193,7 @@ func (s *Service) saveExportDirsLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(s.cfg.DataDir, exportDirsFileName), raw, 0o600)
+	return atomicfile.WritePrivate(filepath.Join(s.cfg.DataDir, exportDirsFileName), raw)
 }
 
 // DefaultDesktopDir 返回系统桌面路径（不存在时回退用户主目录或临时目录）。

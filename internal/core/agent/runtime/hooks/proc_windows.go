@@ -44,6 +44,7 @@ type hookProcHandle struct {
 	closed bool
 }
 
+// Close 并发安全且幂等地关闭 Windows 钩子进程的 Job Object 句柄。
 func (h *hookProcHandle) Close() {
 	if h == nil {
 		return

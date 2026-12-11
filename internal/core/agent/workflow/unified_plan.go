@@ -218,46 +218,21 @@ func ClonePlanSteps(steps []PlanStep) []PlanStep {
 	return out
 }
 
-// PlanReport 表示计划全部收口后的结构化完成报告。
-type PlanReport struct {
-	Summary          string   `json:"summary"`
-	Highlights       []string `json:"highlights,omitempty"`
-	FilesChanged     []string `json:"filesChanged,omitempty"`
-	Verification     string   `json:"verification,omitempty"`
-	TotalDurationSec int      `json:"totalDurationSec,omitempty"`
-	CompletedCount   int      `json:"completedCount"`
-	SkippedCount     int      `json:"skippedCount,omitempty"`
-	FailedCount      int      `json:"failedCount,omitempty"`
-	GeneratedAt      int64    `json:"generatedAt,omitempty"`
-}
-
-// Clone 返回 PlanReport 的深拷贝。
-func (r *PlanReport) Clone() *PlanReport {
-	if r == nil {
-		return nil
-	}
-	cp := *r
-	cp.Highlights = slices.Clone(r.Highlights)
-	cp.FilesChanged = slices.Clone(r.FilesChanged)
-	return &cp
-}
-
-// UnifiedPlan 是计划草案、执行清单与完成报告的单一事实源结构。
+// UnifiedPlan 是计划草案与执行清单的单一事实源结构。
 type UnifiedPlan struct {
-	PlanID           string      `json:"planId"`
-	SessionID        string      `json:"sessionId,omitempty"`
-	Title            string      `json:"title,omitempty"`
-	Goal             string      `json:"goal,omitempty"`
-	ModelName        string      `json:"modelName,omitempty"`
-	ProviderID       string      `json:"providerId,omitempty"`
-	Phase            PlanPhase   `json:"phase"`
-	PlanFile         string      `json:"file,omitempty"`
-	Steps            []PlanStep  `json:"steps"`
-	MarkdownFallback string      `json:"markdownFallback,omitempty"`
-	Report           *PlanReport `json:"report,omitempty"`
-	Revision         uint64      `json:"revision,omitempty"`
-	CreatedAt        int64       `json:"createdAt,omitempty"`
-	UpdatedAt        int64       `json:"updatedAt,omitempty"`
+	PlanID           string     `json:"planId"`
+	SessionID        string     `json:"sessionId,omitempty"`
+	Title            string     `json:"title,omitempty"`
+	Goal             string     `json:"goal,omitempty"`
+	ModelName        string     `json:"modelName,omitempty"`
+	ProviderID       string     `json:"providerId,omitempty"`
+	Phase            PlanPhase  `json:"phase"`
+	PlanFile         string     `json:"file,omitempty"`
+	Steps            []PlanStep `json:"steps"`
+	MarkdownFallback string     `json:"markdownFallback,omitempty"`
+	Revision         uint64     `json:"revision,omitempty"`
+	CreatedAt        int64      `json:"createdAt,omitempty"`
+	UpdatedAt        int64      `json:"updatedAt,omitempty"`
 }
 
 // PlanDraft 为 UnifiedPlan 的语义别名，供草案阶段调用方直接使用。
@@ -270,7 +245,6 @@ func (p *UnifiedPlan) Clone() *UnifiedPlan {
 	}
 	cp := *p
 	cp.Steps = ClonePlanSteps(p.Steps)
-	cp.Report = p.Report.Clone()
 	return &cp
 }
 

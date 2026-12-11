@@ -1,4 +1,4 @@
-// unified_plan_protocol.go 封装 todo_write 与 submit_plan 的统一入参结算、报告融合与结构化 JSON Schema 构造。
+// unified_plan_protocol.go 封装 todo_write 与 submit_plan 的统一入参结算与结构化 JSON Schema 构造。
 package workflow
 
 import (
@@ -11,11 +11,10 @@ import (
 
 // TodoWriteInput 是升级后 todo_write 工具的入参（100% 向后兼容仅传 todos 的历史调用）。
 type TodoWriteInput struct {
-	PlanID string      `json:"planId,omitempty"`
-	Goal   string      `json:"goal,omitempty"`
-	Phase  PlanPhase   `json:"phase,omitempty"`
-	Todos  []TodoItem  `json:"todos"`
-	Report *PlanReport `json:"report,omitempty"`
+	PlanID string     `json:"planId,omitempty"`
+	Goal   string     `json:"goal,omitempty"`
+	Phase  PlanPhase  `json:"phase,omitempty"`
+	Todos  []TodoItem `json:"todos"`
 }
 
 // PlanRequestPayload 是 submit_plan 经 30 分钟非审批通道发往前端的载荷（保留顶层 title/plan/file 字符串兼容）。
@@ -46,8 +45,8 @@ type PlanSettlement struct {
 	FinalUnifiedPlan *UnifiedPlan
 }
 
-// BuildTodoWriteOutcome 校验 todo_write 入参，推导运行/完成阶段，收口时自动汇聚 PlanReport 并输出兼容正文。
-func BuildTodoWriteOutcome(in TodoWriteInput, soloToolCall bool, now time.Time) (json.RawMessage, string, string, error) {
+// BuildTodoWriteOutcome 校验 todo_write 入参，推导运行/完成阶段并输出结构化 Details 与兼容正文。
+func BuildTodoWriteOutcome(in TodoWriteInput, soloToolCall bool, _ time.Time) (json.RawMessage, string, string, error) {
 	items, stats, err := ValidateTodos(in.Todos)
 	if err != nil {
 		return nil, "", "", err
@@ -60,42 +59,12 @@ func BuildTodoWriteOutcome(in TodoWriteInput, soloToolCall bool, now time.Time) 
 			phase = PhaseRunning
 		}
 	}
-	var report *PlanReport
-	if phase == PhaseDone || in.Report != nil {
-		up := &UnifiedPlan{
-			PlanID: strings.TrimSpace(in.PlanID),
-			Goal:   strings.TrimSpace(in.Goal),
-			Phase:  phase,
-			Steps:  TodosToPlanSteps(items),
-		}
-		summaryHint := ""
-		if in.Report != nil {
-			summaryHint = in.Report.Summary
-		}
-		merged := SynthesizePlanReport(up, summaryHint, now)
-		if in.Report != nil {
-			if hl := cleanStringSlice(in.Report.Highlights, true); len(hl) > 0 {
-				merged.Highlights = hl
-			}
-			if fc := cleanStringSlice(in.Report.FilesChanged, true); len(fc) > 0 {
-				merged.FilesChanged = cleanStringSlice(append(merged.FilesChanged, fc...), true)
-			}
-			if v := strings.TrimSpace(in.Report.Verification); v != "" {
-				merged.Verification = v
-			}
-			if in.Report.TotalDurationSec > 0 {
-				merged.TotalDurationSec = in.Report.TotalDurationSec
-			}
-		}
-		report = &merged
-	}
 	det, _ := json.Marshal(TodoDetails{
 		PlanID: strings.TrimSpace(in.PlanID),
 		Goal:   strings.TrimSpace(in.Goal),
 		Phase:  phase,
 		Todos:  items,
 		Stats:  stats,
-		Report: report,
 	})
 	content := formatTodoUpdateContent(stats)
 	if soloToolCall && HasOpenTodos(items) {
@@ -330,16 +299,6 @@ func TodoWriteInputSchema() map[string]any {
 						"substeps":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					},
 					"required": []string{"id", "content", "status"},
-				},
-			},
-			"report": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"summary":          map[string]any{"type": "string"},
-					"highlights":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"filesChanged":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"verification":     map[string]any{"type": "string"},
-					"totalDurationSec": map[string]any{"type": "integer"},
 				},
 			},
 		},

@@ -29,6 +29,7 @@ const (
 
 type globTool struct{}
 
+// ReadOnly 返回 true，文件名通配检索属于只读操作。
 func (globTool) ReadOnly() bool { return true }
 
 // Meta 返回 glob 路径通配查找工具的元数据。
@@ -36,6 +37,7 @@ func (globTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "glob", Kind: prompt.ToolKindFind, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 glob 工具的 JSON Schema 定义。
 func (globTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "glob",
@@ -53,6 +55,7 @@ func (globTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 按路径边界策略在工作区或目标目录执行文件通配检索并按修改时间排序返回。
 func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	rawInput := normalizeSearchArgs(input)
 	var args struct {
@@ -164,7 +167,10 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 	}
 	if !usedGit {
-		absCandidates = walkFilesFallback(ctx, root, tc.Scope.DataDir, scratchDirs, wantHidden, explicitSubdir)
+		absCandidates = walkFilesFallback(ctx, root, tc.Scope.DataDir, scratchDirs, globWalkOpts{
+			wantHidden:     wantHidden,
+			explicitSubdir: explicitSubdir,
+		})
 	}
 
 	var matched []string
@@ -272,7 +278,12 @@ func patternTargetsHidden(pat string) bool {
 	return false
 }
 
-func walkFilesFallback(ctx context.Context, root, dataDir string, scratchDirs []string, wantHidden, explicitSubdir bool) []string {
+type globWalkOpts struct {
+	wantHidden     bool
+	explicitSubdir bool
+}
+
+func walkFilesFallback(ctx context.Context, root, dataDir string, scratchDirs []string, opts globWalkOpts) []string {
 	var files []string
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -293,10 +304,10 @@ func walkFilesFallback(ctx context.Context, root, dataDir string, scratchDirs []
 				if name == ".git" {
 					return filepath.SkipDir
 				}
-				if !explicitSubdir && defaultSkipDirs[name] {
+				if !opts.explicitSubdir && defaultSkipDirs[name] {
 					return filepath.SkipDir
 				}
-				if !wantHidden && strings.HasPrefix(name, ".") {
+				if !opts.wantHidden && strings.HasPrefix(name, ".") {
 					return filepath.SkipDir
 				}
 			}

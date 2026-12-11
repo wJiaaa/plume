@@ -23,19 +23,19 @@ func (a *view) buildModelMenuSearch(
 		InputKey:    "model-menu-search-input",
 		ClearKey:    "model-search-clear",
 		Query:       querySig,
-		Ref:         &a.Overlays.ModelSearchHandle,
+		Ref:         &a.Overlays.ModelMenu.SearchHandle,
 		Placeholder: func() string { return m.ModelMenuSearchPlaceholder() },
 		ClearLabel:  func() string { return m.ModelMenuClearSearch() },
 		FontSize:    14,
 		AutoFocus:   true,
 		OnChange: func(q string) {
-			if a.Overlays.ModelMenuQuery != q || a.Overlays.ModelMenuPrevQuery != q {
-				a.Overlays.ModelMenuQuery = q
+			if a.Overlays.ModelMenu.Query != q || a.Overlays.ModelMenu.PrevQuery != q {
+				a.Overlays.ModelMenu.Query = q
 				resetList()
 			}
 		},
 		OnClear: func() {
-			a.Overlays.ModelMenuQuery = ""
+			a.Overlays.ModelMenu.Query = ""
 			resetList()
 		},
 		OnEscape: a.closeModelMenu,
@@ -56,7 +56,7 @@ func (a *view) buildModelMenuSearch(
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")
-					a.Overlays.ModelMenuQuery = ""
+					a.Overlays.ModelMenu.Query = ""
 					querySig.Set("")
 					resetList()
 					return true
@@ -74,11 +74,11 @@ func (a *view) buildModelRail(
 	pickSig *ui.Signal[state.ModelRailPick], resetList func(),
 ) {
 	selectPick := func(next state.ModelRailPick) {
-		a.Overlays.ModelMenuPick = next
+		a.Overlays.ModelMenu.Pick = next
 		pickSig.Set(next)
 		resetList()
-		if a.Overlays.ModelSearchHandle.Valid() {
-			a.Overlays.ModelSearchHandle.Focus()
+		if a.Overlays.ModelMenu.SearchHandle.Valid() {
+			a.Overlays.ModelMenu.SearchHandle.Focus()
 		}
 	}
 	railIconStyle := func(active func() bool) s.Attr {

@@ -105,7 +105,8 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 
 	barTester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			h.app.Signals.Watch(kit.DomainAll)
+			h.app.Signals.Watch(kit.DomainComposer)
+			h.app.Signals.Watch(kit.DomainTheme)
 			p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio)
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
 				ui.Box().Style(s.Grow(1))
@@ -163,7 +164,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	saveTopbarCropPNG(t, outDir, "02_light_toggle_on", barTester.Image())
 
 	// 3. 首轮建树并进入工作树会话：开关自动复位、分支签互斥隐藏、工作树签显示 ↑1 ↓1 并弹出完整菜单。
-	rawPlugin, ok := h.app.RT.Plugins.Plugin(vcsworktree.PluginID)
+	rawPlugin, ok := h.app.RT.Ext.Plugins.Plugin(vcsworktree.PluginID)
 	if !ok {
 		t.Fatal("未找到已注册的 plume.worktree 插件")
 	}

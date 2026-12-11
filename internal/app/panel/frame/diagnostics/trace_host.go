@@ -10,6 +10,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
@@ -19,27 +20,19 @@ import (
 
 // TraceHost 向调用轨迹面板注入会话轨迹数据、按需请求体读取与 JSON/Markdown 导出落盘回调。
 type TraceHost struct {
-	SessionID    string
-	SessionTitle string
-	PanelWidth   float32 // 面板可用宽度（用于 >=700px 并排 / <700px 替换自适应）；0 时读取容器 Size
-	Shown        bool
-	Reduced      bool
-	Labels       Labels
-	Icons        Icons
+	Shown   bool
+	Reduced bool
+	Icons   Icons
+	Version string
 
-	Entries   []corediag.Entry
-	Version   string
-	Loading   bool
-	LoadError string
-
-	// 可选 1.0 响应式读源与外部修订信号：非空时优先于静态快照字段使用。
-	SessionIDFunc    func() string
-	SessionTitleFunc func() string
-	EntriesFunc      func() []corediag.Entry
-	LoadingFunc      func() bool
-	LoadErrorFunc    func() string
-	PanelWidthFunc   func() float32
-	Revision         *ui.Signal[uint64]
+	// 1.0 响应式读源与外部修订信号。
+	SessionID    func() string
+	SessionTitle func() string
+	Entries      func() []corediag.Entry
+	Loading      func() bool
+	LoadError    func() string
+	PanelWidth   func() float32 // 面板可用宽度（用于 >=700px 并排 / <700px 替换自适应）；返回 <=0 时读取容器 Size
+	Revision     *ui.Signal[uint64]
 
 	// OnRefresh 点击刷新按钮时触发，由宿主从 diagnostics.Store 重拉当前会话轨迹。
 	OnRefresh func(sessionID string)
@@ -52,49 +45,49 @@ type TraceHost struct {
 }
 
 func (h TraceHost) currentSessionID() string {
-	if h.SessionIDFunc != nil {
-		return h.SessionIDFunc()
+	if h.SessionID != nil {
+		return h.SessionID()
 	}
-	return h.SessionID
+	return ""
 }
 
 func (h TraceHost) currentSessionTitle() string {
-	if h.SessionTitleFunc != nil {
-		return h.SessionTitleFunc()
+	if h.SessionTitle != nil {
+		return h.SessionTitle()
 	}
-	return h.SessionTitle
+	return ""
 }
 
 func (h TraceHost) currentEntries(st *statediag.TracePanelState) []corediag.Entry {
-	if h.EntriesFunc != nil {
-		return h.EntriesFunc()
+	if h.Entries != nil {
+		return h.Entries()
 	}
 	if st != nil {
 		if entries := st.SessionCache(h.currentSessionID()).Entries; len(entries) > 0 {
 			return entries
 		}
 	}
-	return h.Entries
+	return nil
 }
 
 func (h TraceHost) currentLoading(st *statediag.TracePanelState) bool {
-	if h.LoadingFunc != nil {
-		return h.LoadingFunc()
+	if h.Loading != nil {
+		return h.Loading()
 	}
 	if st != nil {
 		return st.SessionCache(h.currentSessionID()).Loading
 	}
-	return h.Loading
+	return false
 }
 
 func (h TraceHost) currentLoadError(st *statediag.TracePanelState) string {
-	if h.LoadErrorFunc != nil {
-		return strings.TrimSpace(h.LoadErrorFunc())
+	if h.LoadError != nil {
+		return strings.TrimSpace(h.LoadError())
 	}
 	if st != nil {
 		return strings.TrimSpace(st.SessionCache(h.currentSessionID()).Error)
 	}
-	return strings.TrimSpace(h.LoadError)
+	return ""
 }
 
 // BuildTracePanel 渲染右侧「调用轨迹」面板主体（顶部筛选栏、40px 框选时间线、按轮折叠列表与 360–720px 详情抽屉）。
@@ -106,24 +99,29 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 	pal := theme.Reader()
 	sid := host.currentSessionID()
 	st.SwitchSession(sid)
-	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
+	ic := host.Icons.Resolve()
 
-	initEntries := host.Entries
-	if host.EntriesFunc != nil {
-		initEntries = host.EntriesFunc()
+	var initEntries []corediag.Entry
+	if host.Entries != nil {
+		initEntries = host.Entries()
+	}
+	var initLoadErr string
+	if host.LoadError != nil {
+		initLoadErr = host.LoadError()
 	}
 	cache := st.SessionCache(sid)
-	if initEntries != nil || host.Version != "" || host.LoadError != "" {
-		if host.Version == "" || host.Version != cache.Version || len(initEntries) != len(cache.Entries) || host.LoadError != cache.Error {
-			st.SetSessionEntries(sid, host.Version, initEntries, host.LoadError)
+	if initEntries != nil || host.Version != "" || initLoadErr != "" {
+		if host.Version == "" || host.Version != cache.Version || len(initEntries) != len(cache.Entries) || initLoadErr != cache.Error {
+			st.SetSessionEntries(sid, host.Version, initEntries, initLoadErr)
 			cache = st.SessionCache(sid)
 		}
 	}
-	cache.Loading = host.Loading
+	if host.Loading != nil {
+		cache.Loading = host.Loading()
+	}
 
 	bridge, _ := acquireTraceBridge(st)
-	bridge.sessionID = sid
-	bridge.sessionIDFn = host.currentSessionID
+	bridge.sessionID = host.currentSessionID
 	bridge.onReadRequest = host.OnReadRequest
 	bridge.entriesFn = func() []corediag.Entry { return host.currentEntries(st) }
 	bridge.loadRequestForSelected()
@@ -136,13 +134,10 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 	root := ui.Column().Key("diag-trace-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0))
 	rootSize, winSize := root.Size(), c.Size()
 	panelWFn := func() float32 {
-		if host.PanelWidthFunc != nil {
-			if w := host.PanelWidthFunc(); w > 0 {
+		if host.PanelWidth != nil {
+			if w := host.PanelWidth(); w > 0 {
 				return w
 			}
-		}
-		if host.PanelWidth > 0 {
-			return host.PanelWidth
 		}
 		if w := rootSize.Get().Width; w > 0 {
 			return w
@@ -167,9 +162,9 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 	})
 
 	root.Children(func() {
-		buildTraceToolbar(st, host, bridge, lbl, ic)
-		buildTraceTimeline(st, bridge, timelineMemo, lbl)
-		buildTraceTotalsBar(st, bridge, allMemo, filteredMemo, lbl, ic)
+		buildTraceToolbar(st, host, bridge, ic)
+		buildTraceTimeline(st, bridge, timelineMemo)
+		buildTraceTotalsBar(st, bridge, allMemo, filteredMemo, ic)
 
 		errPad := s.Padding(0, theme.Space10, theme.Space6, theme.Space10)
 		buildReactiveBanner("diag-trace-err", feedback.BannerDanger, ic.Alert, errPad,
@@ -198,28 +193,28 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 				ui.Box().Key("diag-trace-loading").Style(
 					s.Width(s.Fill), s.Padding(theme.Space16), s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
-					ui.Text(lbl.Loading).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+					ui.Text(locales.DiagLoading).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 				})
 			case 2, 3:
-				sub := lbl.TraceEmpty
+				sub := locales.DiagTraceEmpty
 				if mode == 3 {
-					sub = lbl.TraceNoMatch
+					sub = locales.DiagTraceNoMatch
 				}
 				feedback.EmptyState(feedback.EmptySpec{
 					Key:      "diag-trace-empty",
 					Icon:     ic.Trace,
-					Title:    func() string { return lbl.TraceTitle },
-					Subtitle: func() string { return sub },
+					Title:    locales.DiagTraceTitle,
+					Subtitle: sub,
 				})
 			default:
 				ui.Row().Key("diag-trace-body").Style(
 					s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Align(s.Stretch),
 				).Children(func() {
 					ui.Show(func() bool { return !(narrowMemo.Get() && bridge.selectedID.Get() != "") }, func() {
-						buildTraceList(st, bridge, filteredMemo, lbl, ic)
+						buildTraceList(st, bridge, filteredMemo, ic)
 					})
 					ui.Show(func() bool { return bridge.selectedID.Get() != "" }, func() {
-						buildTraceDetailDrawer(st, host, bridge, allMemo, filteredMemo, narrowMemo, panelWFn, lbl, ic)
+						buildTraceDetailDrawer(st, host, bridge, allMemo, filteredMemo, narrowMemo, panelWFn, ic)
 					})
 				})
 			}
@@ -227,7 +222,7 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 	})
 }
 
-func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *traceBridge, lbl Labels, ic Icons) {
+func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *traceBridge, ic Icons) {
 	pal := theme.Reader()
 	ui.Row().Key("diag-trace-toolbar").Style(
 		s.Width(s.Fill), s.NoShrink(true),
@@ -235,7 +230,7 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 		s.Gap(theme.Space4), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		buildTraceSearchInput(st, bridge, lbl)
+		buildTraceSearchInput(st, bridge)
 
 		activeAttr := func(on func() bool) s.Attr {
 			return theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -248,8 +243,8 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 		filterBtn := action.IconButton(action.IconSpec{
 			Key:         "diag-trace-filter-btn",
 			Icon:        ic.Filter,
-			Label:       func() string { return lbl.Filter },
-			Tooltip:     func() string { return lbl.Filter },
+			Label:       locales.DiagFilter,
+			Tooltip:     locales.DiagFilter,
 			Size:        theme.HeightMD,
 			IconSize:    14,
 			HasExpanded: true,
@@ -270,8 +265,8 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-refresh-btn",
 				Icon:     ic.Refresh,
-				Label:    func() string { return lbl.Refresh },
-				Tooltip:  func() string { return lbl.Refresh },
+				Label:    locales.DiagRefresh,
+				Tooltip:  locales.DiagRefresh,
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				OnClick:  func() { host.OnRefresh(host.currentSessionID()) },
@@ -286,8 +281,8 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-collapse-btn",
 				Icon:     ic.ExpandAll,
-				Label:    func() string { return lbl.ExpandAll },
-				Tooltip:  func() string { return lbl.ExpandAll },
+				Label:    locales.DiagExpandAll,
+				Tooltip:  locales.DiagExpandAll,
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				OnClick:  toggleCollapse,
@@ -296,8 +291,8 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-collapse-btn",
 				Icon:     ic.CollapseAll,
-				Label:    func() string { return lbl.CollapseAll },
-				Tooltip:  func() string { return lbl.CollapseAll },
+				Label:    locales.DiagCollapseAll,
+				Tooltip:  locales.DiagCollapseAll,
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				OnClick:  toggleCollapse,
@@ -307,8 +302,8 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 		followBtn := action.IconButton(action.IconSpec{
 			Key:      "diag-trace-follow-btn",
 			Icon:     ic.Follow,
-			Label:    func() string { return lbl.FollowLatest },
-			Tooltip:  func() string { return lbl.FollowLatest },
+			Label:    locales.DiagFollowLatest,
+			Tooltip:  locales.DiagFollowLatest,
 			Size:     theme.HeightMD,
 			IconSize: 14,
 			OnClick: func() {
@@ -321,8 +316,8 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 		exportBtn := action.IconButton(action.IconSpec{
 			Key:         "diag-trace-export-btn",
 			Icon:        ic.Export,
-			Label:       func() string { return lbl.Export },
-			Tooltip:     func() string { return lbl.Export },
+			Label:       locales.DiagExport,
+			Tooltip:     locales.DiagExport,
 			Size:        theme.HeightMD,
 			IconSize:    14,
 			HasExpanded: true,
@@ -338,7 +333,7 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 	})
 }
 
-func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {
+func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("diag-trace-search-box").Style(
@@ -354,7 +349,7 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, l
 		}),
 	).Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
-		ti := ui.TextInputBase(bridge.query).Placeholder(lbl.TraceSearch)
+		ti := ui.TextInputBase(bridge.query).Placeholder(locales.DiagTraceSearch)
 		ti.OnChange(func() { st.Query = bridge.query.Peek() })
 		ti.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
@@ -365,7 +360,7 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, l
 			return false
 		})
 		ti.Key("diag-trace-search-in").Ref(&st.SearchHandle).FocusBind(bridge.focusField, "trace-search").
-			Label(lbl.TraceSearch).
+			Label(locales.DiagTraceSearch).
 			Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0)).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 
@@ -373,7 +368,7 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, l
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-search-clear",
 				Icon:     icons.Close,
-				Label:    func() string { return lbl.ClearSearch },
+				Label:    locales.DiagClearSearch,
 				Size:     18,
 				IconSize: 11,
 				OnClick: func() {
@@ -389,7 +384,7 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge, l
 
 func buildTraceTotalsBar(
 	st *statediag.TracePanelState, bridge *traceBridge,
-	allMemo, filteredMemo *ui.Memo[*traceEntriesSnapshot], lbl Labels, ic Icons,
+	allMemo, filteredMemo *ui.Memo[*traceEntriesSnapshot], ic Icons,
 ) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -409,17 +404,17 @@ func buildTraceTotalsBar(
 		}), func() {
 			ui.Text(func() string {
 				_ = bridge.rev.Get()
-				return lbl.ExportedOK(strings.ToUpper(st.Export.LastFormat), st.Export.LastCount)
+				return locales.DiagExportedOK(strings.ToUpper(st.Export.LastFormat), st.Export.LastCount)
 			}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ok })), s.SingleLine(true))
 		})
 
 		ui.Spacer()
 
-		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Tooltip(lbl.ToolsLabel).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Tooltip(locales.DiagToolsLabel).Children(func() {
 			ui.Icon(ic.Terminal).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint))
 			ui.Text(func() string { return fmt.Sprintf("%d", totalsMemo.Get().Tools) }).Style(metaText)
 		})
-		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Tooltip(lbl.TokensLabel).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(3)).Tooltip(locales.DiagTokensLabel).Children(func() {
 			ui.Icon(ic.Tokens).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint))
 			ui.Text(func() string { return fmt.Sprintf("%d", totalsMemo.Get().Tokens) }).Style(metaText)
 		})

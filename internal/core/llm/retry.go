@@ -138,6 +138,7 @@ func RunWithStreamRetry(
 	}
 }
 
+// TruncateRuneString 按 Unicode 字符数截断字符串，超出 maxRunes 时在末尾追加省略号。
 func TruncateRuneString(s string, maxRunes int) string {
 	r := []rune(s)
 	if len(r) <= maxRunes {

@@ -87,8 +87,8 @@ func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
 		added = append(added, att)
 	}
 	if len(added) > 0 {
-		if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-			cp.Composer.PendingFocus = true
+		if cp != nil {
+			cp.EnsureComposer().PendingFocus = true
 		} else {
 			a.Composer.PendingFocus = true
 		}
@@ -125,8 +125,9 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, res deskmedi
 		return list, false
 	}
 	changed := false
-	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		cp.Composer.Attachments, changed = updateSlice(cp.Composer.Attachments)
+	if cp != nil {
+		comp := cp.EnsureComposer()
+		comp.Attachments, changed = updateSlice(comp.Attachments)
 	} else {
 		a.Composer.Attachments, changed = updateSlice(a.Composer.Attachments)
 	}

@@ -241,8 +241,8 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 		return ComposerFitSettle(mt)
 	})
 	ui.Watch(fitMemo.Get, func(level, _ int) {
-		if level >= ComposerFitNoMeter && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
-			a.Overlays.ContextMenuOpen = false
+		if level >= ComposerFitNoMeter && a.Overlays.Popovers.ContextOpen && (a.Overlays.Popovers.AnchorPaneID == "" || a.Overlays.Popovers.AnchorPaneID == pc.cp.ID) {
+			a.Overlays.Popovers.ContextOpen = false
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 	})

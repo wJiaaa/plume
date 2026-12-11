@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plume 开发期极速并发校验脚本（L1 默认闭环，目标 5-15 秒）：
-# 将格式、全仓 mygo vet + i18n、八项静态红线门禁、真渲染冒烟与本次改动子包单测全并行执行（零串行排队），
+# 将格式、全仓 mygo vet + i18n、九项静态红线门禁、真渲染冒烟与本次改动子包单测全并行执行（零串行排队），
 # 且每个调用使用进程隔离临时目录，多代理/多终端可同时并发执行互不阻塞。
 #
 # 常用参数与环境变量：
@@ -67,6 +67,7 @@ shell_touched=0
 concurrency_gate_touched=0
 readability_gate_touched=0
 ui_comp_gate_touched=0
+backend_contracts_gate_touched=0
 
 while IFS= read -r f; do
 	[ -z "$f" ] && continue
@@ -79,6 +80,9 @@ while IFS= read -r f; do
 			;;
 		scripts/ci/check-ui-composition.sh|scripts/ci/lib/ui_composition_ast.go.tmpl|scripts/ci/lib/test_ui_composition.py|scripts/ci/ui-composition-baseline.txt)
 			ui_comp_gate_touched=1
+			;;
+		scripts/ci/check-backend-contracts.sh|scripts/ci/lib/backend_contracts_ast.go.tmpl|scripts/ci/lib/test_backend_contracts.py|scripts/ci/backend-contracts-baseline.txt)
+			backend_contracts_gate_touched=1
 			;;
 	esac
 	case "$f" in
@@ -210,6 +214,10 @@ launch_task "check-ui-composition" bash scripts/ci/check-ui-composition.sh
 if [ "$ui_comp_gate_touched" -eq 1 ]; then
 	launch_task "check-ui-composition-selftest" bash scripts/ci/check-ui-composition.sh --self-test
 fi
+launch_task "check-backend-contracts" bash scripts/ci/check-backend-contracts.sh
+if [ "$backend_contracts_gate_touched" -eq 1 ]; then
+	launch_task "check-backend-contracts-selftest" bash scripts/ci/check-backend-contracts.sh --self-test
+fi
 
 if [ "$pkg_touched" -eq 1 ]; then
 	launch_task "pkg-vet" run_pkg_vet
@@ -240,7 +248,7 @@ for i in "${!task_pids[@]}"; do
 	log="${task_logs[$i]}"
 	if wait "${task_pids[$i]}"; then
 		case "$name" in
-			gofmt|check-imports|check-theme|check-pitfalls|check-size|check-layout|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|pkg-vet|race-changed)
+			gofmt|check-imports|check-theme|check-pitfalls|check-size|check-layout|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|pkg-vet|race-changed)
 				[ -s "$log" ] && cat "$log"
 				;;
 			mygo-vet)

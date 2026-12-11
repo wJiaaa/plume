@@ -41,8 +41,8 @@ func (a *app) resolvePageToolbarFn(_ ui.Reader[theme.Palette], _ stateplugins.Ra
 
 func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW float32) {
 	m := locales.In(ui.Untrack(ui.Current().Locale))
-	if a.RT.Plugins != nil && a.CurrentID != "" {
-		for _, plug := range a.RT.Plugins.EnabledPlugins() {
+	if a.RT.Ext.Plugins != nil && a.CurrentID != "" {
+		for _, plug := range a.RT.Ext.Plugins.EnabledPlugins() {
 			if tc, ok := plug.(interface {
 				BuildSessionToolbar(locales.Messages, string)
 			}); ok {
@@ -103,7 +103,7 @@ func (a *app) registerGlobalShortcuts() {
 		return a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true)
 	}
 	runPanelAction := func(fn func()) {
-		if modalOpen() || a.Overlays.CmdKOpen {
+		if modalOpen() || a.Overlays.CmdK.Open {
 			return
 		}
 		a.CloseTransientPopovers()
@@ -115,12 +115,13 @@ func (a *app) registerGlobalShortcuts() {
 	}
 
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
+		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainSettings)
+		a.OverlaySignals().WatchModalSignals()
 		return !modalOpen() && a.Overlays.ActivePluginRailPage == ""
 	}, func() {
 		ui.DynamicOn(a.Signals.Signal(kit.DomainPlugins).Get, func(uint64) {
-			if a.RT != nil && a.RT.Plugins != nil {
-				a.RT.Plugins.HandleGlobalShortcut(a.ActiveSessionID())
+			if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+				a.RT.Ext.Plugins.HandleGlobalShortcut(a.ActiveSessionID())
 			}
 		})
 	})
@@ -129,7 +130,7 @@ func (a *app) registerGlobalShortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
 		if modalOpen() {
 			if canLeaveSettingsModal() {
-				a.Settings.SettingsOpen, a.Overlays.CmdKOpen = false, false
+				a.Settings.SettingsOpen, a.Overlays.CmdK.Open = false, false
 				a.CloseTransientPopovers()
 				leaveStandalonePages()
 				a.sessions.OpenLooseNewChat()
@@ -137,7 +138,7 @@ func (a *app) registerGlobalShortcuts() {
 			}
 			return
 		}
-		if !a.Overlays.CmdKOpen {
+		if !a.Overlays.CmdK.Open {
 			leaveStandalonePages()
 			a.sessions.OpenLooseNewChat()
 		}
@@ -145,7 +146,7 @@ func (a *app) registerGlobalShortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
 		if !modalOpen() {
 			a.CloseTransientPopovers()
-			a.Overlays.CmdKOpen, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, true
+			a.Overlays.CmdK.Open, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, true
 			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 		}
 	})
@@ -162,7 +163,7 @@ func (a *app) registerGlobalShortcuts() {
 	// 终端搜索：仅当终端面板打开且当前标签页为终端、无遮罩时挂载，避免抢占编辑器/网页查找。
 	ui.Show(func() bool {
 		a.watchDomains(kit.DomainPanel, kit.DomainOverlays, kit.DomainLayout)
-		if modalOpen() || a.Overlays.CmdKOpen || a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" || !a.Panels.PanelOpen {
+		if modalOpen() || a.Overlays.CmdK.Open || a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" || !a.Panels.PanelOpen {
 			return false
 		}
 		tab := a.ActivePanelTab()
@@ -243,7 +244,7 @@ func registerGitPanelToggleShortcut(goos string, onTrigger func()) {
 
 func (a *app) triggerCmdKShortcut() {
 	if deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) {
-		if a.Overlays.CmdKOpen {
+		if a.Overlays.CmdK.Open {
 			deskoverlays.ToggleCmdK(&a.App)
 		} else if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
 			a.Settings.SettingsOpen = false
@@ -256,7 +257,7 @@ func (a *app) triggerCmdKShortcut() {
 }
 
 func (a *app) triggerToggleSidebarShortcut() {
-	if !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.Overlays.CmdKOpen && !a.Settings.SettingsOpen {
+	if !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.Overlays.CmdK.Open && !a.Settings.SettingsOpen {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 }
@@ -282,7 +283,7 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 			return true
 		}
 	case ui.KeyL:
-		if runtime.GOOS != "darwin" && !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.Overlays.CmdKOpen {
+		if runtime.GOOS != "darwin" && !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.Overlays.CmdK.Open {
 			a.CloseTransientPopovers()
 			a.AgentRuntime.LeaveExtensions()
 			a.LeavePluginRailPage()

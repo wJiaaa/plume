@@ -162,7 +162,7 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 	// ⌃` 在主面板停靠终端聚焦时直接切回面板收起：MyGo 1.0 terminal.View 仅放行 ui.Super，
 	// 若不在此拦截会被编码送入 PTY 并消费按键，导致窗口级 ⌃` 快捷键永远收不到。
 	if mods == ui.Ctrl && key == ui.KeyBackquote && a.host.ToggleTerminalPanel != nil && !a.isPopoutTerminalTab(tab) {
-		if a.Overlays.CmdKOpen || (a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false)) {
+		if a.Overlays.CmdK.Open || (a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false)) {
 			return false
 		}
 		a.CloseTransientPopovers()
@@ -211,7 +211,7 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 					return
 				}
 				a.CloseTransientPopovers()
-				a.Overlays.CmdKOpen = false
+				a.Overlays.CmdK.Open = false
 				a.Settings.SettingsOpen = true
 				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			})

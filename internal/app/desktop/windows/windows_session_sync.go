@@ -45,9 +45,12 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 	if syncMedia {
 		cur.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 		cur.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
-	} else if a.CurrentID == sw.SessionID {
-		cur.Attachments = append([]state.PendingAttachment(nil), a.Composer.Attachments...)
-		cur.Quotes = append([]state.DraftQuote(nil), a.Composer.Quotes...)
+	} else if mgr := a.EnsurePanes(); mgr != nil {
+		if vp := mgr.PaneForSession(sw.SessionID); vp != nil {
+			comp := vp.EnsureComposer()
+			cur.Attachments = append([]state.PendingAttachment(nil), comp.Attachments...)
+			cur.Quotes = append([]state.DraftQuote(nil), comp.Quotes...)
+		}
 	}
 	cur.Text = swDraft.Input
 	if cur.Text == "" && len(cur.Attachments) == 0 && len(cur.Quotes) == 0 {
@@ -64,10 +67,7 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 		if vp == nil || vp.SessionID != sw.SessionID {
 			continue
 		}
-		dst := &vp.Composer.ComposerDraftState
-		if a.IsLegacyPrimaryPane(vp) {
-			dst = &a.Composer.ComposerDraftState
-		}
+		dst := &vp.EnsureComposer().ComposerDraftState
 		if syncMedia && (!slices.Equal(dst.Attachments, swDraft.Attachments) || !state.DraftQuotesEqual(dst.Quotes, swDraft.Quotes)) {
 			dst.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 			dst.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
@@ -92,7 +92,7 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 			updatedMain = true
 		}
 	}
-	if !updatedMain && a.CurrentID == sw.SessionID {
+	if !updatedMain && !a.Composer.Panes.IsSplit() && a.CurrentID == sw.SessionID {
 		if syncMedia && (!slices.Equal(a.Composer.Attachments, swDraft.Attachments) || !state.DraftQuotesEqual(a.Composer.Quotes, swDraft.Quotes)) {
 			a.Composer.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 			a.Composer.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
@@ -150,14 +150,11 @@ func (a *view) pushDraftToSessionWindow(sessionID, text string) {
 		if vp == nil || vp.SessionID != sessionID {
 			continue
 		}
-		src := &vp.Composer.ComposerDraftState
-		if a.IsLegacyPrimaryPane(vp) {
-			src = &a.Composer.ComposerDraftState
-		}
+		src := &vp.EnsureComposer().ComposerDraftState
 		srcAtts, srcQuotes, hasSrcMedia = src.Attachments, src.Quotes, true
 		break
 	}
-	if !hasSrcMedia && a.CurrentID == sessionID {
+	if !hasSrcMedia && !a.Composer.Panes.IsSplit() && a.CurrentID == sessionID {
 		srcAtts, srcQuotes, hasSrcMedia = a.Composer.Attachments, a.Composer.Quotes, true
 	}
 	if !hasSrcMedia && a.Drafts != nil {
@@ -203,27 +200,27 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 		return
 	}
 	id := sw.Pane.ID
-	if a.Overlays.AnchorPaneID == id {
+	if a.Overlays.Popovers.AnchorPaneID == id {
 		if a.SessionList.Menu != nil && a.SessionList.Menu.BelowAnchor {
 			a.CloseSessionMenu()
 		}
 		a.CloseTransientPopovers()
 		a.ClearAnchorPane()
 	}
-	if a.Overlays.TargetPaneID == id {
-		a.Overlays.FullAccessConfirm = false
-		a.Overlays.RetryConfirm = false
-		a.Overlays.RevertConfirm = nil
+	if a.Overlays.Confirms.TargetPaneID == id {
+		a.Overlays.Confirms.FullAccess = false
+		a.Overlays.Confirms.Retry = false
+		a.Overlays.Confirms.Revert = nil
 		a.AgentRuntime.Workflow.RevertModal = nil
 		a.AgentRuntime.Workflow.UndoConfirm = nil
 		a.SessionList.Rename = nil
 		a.SessionList.ConfirmDelete = nil
 		a.ClearConfirmTarget()
 	}
-	if a.Overlays.FileCandidatesMenu != nil && a.Overlays.FileCandidatesMenu.PaneID == id {
-		a.Overlays.FileCandidatesMenu = nil
+	if a.Overlays.Popovers.FileCandidates != nil && a.Overlays.Popovers.FileCandidates.PaneID == id {
+		a.Overlays.Popovers.FileCandidates = nil
 	}
-	if a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == id {
+	if a.Overlays.Lightbox.Active != nil && a.Overlays.Lightbox.Active.PaneID == id {
 		a.CloseImageLightbox()
 	}
 	a.Signals.Notify(kit.DomainOverlays)
@@ -237,7 +234,7 @@ func panelPopoutPaneID(pw *state.PanelPopoutWindow) string {
 }
 
 func (a *view) cleanupPanelWindowOverlays(pw *state.PanelPopoutWindow) {
-	if id := panelPopoutPaneID(pw); id != "" && a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == id {
+	if id := panelPopoutPaneID(pw); id != "" && a.Overlays.Lightbox.Active != nil && a.Overlays.Lightbox.Active.PaneID == id {
 		a.CloseImageLightbox()
 	}
 }
@@ -280,7 +277,7 @@ func (a *view) clearSessionWindowInput(sw *state.SessionPopoutWindow, setText fu
 		return
 	}
 	cp := sw.EnsurePane()
-	draft := &cp.Composer
+	draft := cp.EnsureComposer()
 	draft.Attachments = nil
 	draft.AttachmentChips.Reset()
 	draft.Quotes = nil

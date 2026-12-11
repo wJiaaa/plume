@@ -121,11 +121,9 @@ func removePendingHumanRequest(a *state.App, id string) {
 			reqSID = pa.Req.SessionID
 			pa.SettleOnce.Do(func() { pa.Answering = true })
 			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
-			if a.Overlays.CollapsedApprovalID == id {
-				a.Overlays.CollapsedApprovalID = ""
-			}
-			if a.RT != nil && a.RT.Plugins != nil {
-				a.RT.Plugins.CleanupRequestCard(id)
+			a.ClearCollapsedApprovalID(id)
+			if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+				a.RT.Ext.Plugins.CleanupRequestCard(id)
 			}
 			break
 		}
@@ -221,11 +219,9 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 			return
 		}
 		a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
-		if a.Overlays.CollapsedApprovalID == id {
-			a.Overlays.CollapsedApprovalID = ""
-		}
-		if a.RT != nil && a.RT.Plugins != nil {
-			a.RT.Plugins.CleanupRequestCard(id)
+		a.ClearCollapsedApprovalID(id)
+		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			a.RT.Ext.Plugins.CleanupRequestCard(id)
 		}
 		if pa.HumanRespCh != nil {
 			select {
@@ -353,10 +349,10 @@ func SendNativeUIMessage(a *state.App, h *Host, sessionID, _ string, displayText
 // SaveNativeUIState 经 Runtime.DBWriter 串行队列单调落盘 ```ui 交互状态，
 // 防止快速连续交互时旧写盘协程后发先至覆写新状态，并纳入 Runtime.Close 退出排空。
 func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.RawMessage) {
-	if a == nil || a.RT == nil || a.RT.Store == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
+	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
 		return
 	}
-	store := a.RT.Store
+	store := a.RT.Data.Store
 	sid := strings.TrimSpace(sessionID)
 	key := strings.TrimSpace(blockKey)
 	copied := append(json.RawMessage(nil), stateJSON...)
@@ -364,8 +360,8 @@ func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.
 		// 后台落盘失败时保留内存状态，下次状态变更或重开会话自动重试。
 		_ = store.SaveNativeUIState(context.Background(), sid, key, copied)
 	}
-	if a.RT.DBWriter != nil {
-		a.RT.DBWriter.Submit(task)
+	if a.RT.Data.DBWriter != nil {
+		a.RT.Data.DBWriter.Submit(task)
 		return
 	}
 	task()

@@ -4,6 +4,7 @@ package hooks
 import (
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -14,25 +15,24 @@ func BuildOverlays(st *State, host Host) {
 		return
 	}
 	st.ensureSignals()
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
-		buildProjectPopover(st, host, lbl, ic)
+		buildProjectPopover(st, host, ic)
 	})
 	ui.Show(st.editorOpenSig, func() {
 		ui.DynamicOn(st.editorRev.Get, func(uint64) {
-			buildHookEditorDialog(st, host, lbl, ic)
+			buildHookEditorDialog(st, host, ic)
 		})
 	})
 	ui.Show(st.deleteOpenSig, func() {
 		ui.DynamicOn(st.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(st, host, lbl, ic)
+			buildDeleteConfirmDialog(st, host, ic)
 		})
 	})
 }
 
-func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
+func buildProjectPopover(st *State, host Host, ic Icons) {
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "hooks-project-popover",
 		Anchor:    st.ProjectAnchor,
@@ -42,7 +42,7 @@ func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.ProjectsGroup },
+		Label:     locales.HooksProjectsGroup,
 		OnClose: func() {
 			st.setProjectMenuOpen(false)
 		},
@@ -52,7 +52,7 @@ func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:              "hooks-project-opt-" + pr.ID,
 					Title:            pr.Name,
-					Label:            lbl.ProjectsGroup + " · " + pr.Name,
+					Label:            locales.HooksProjectsGroup() + " · " + pr.Name,
 					Icon:             ic.Project,
 					IconSize:         14,
 					Selected:         func() bool { return st.SelectedProjectID == pr.ID },
@@ -67,7 +67,7 @@ func buildProjectPopover(st *State, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildDeleteConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
+func buildDeleteConfirmDialog(st *State, host Host, ic Icons) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
@@ -78,12 +78,12 @@ func buildDeleteConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
 		DialogKey:    "hooks-del-confirm",
 		Icon:         ic.Delete,
 		IconColor:    r.Peek().Danger,
-		Title:        lbl.DeleteConfirmTitle(target.Name),
-		Detail:       lbl.DeleteConfirmDetail,
+		Title:        locales.HooksDeleteConfirmTitle(target.Name),
+		Detail:       locales.HooksDeleteConfirmDetail(),
 		CancelKey:    "hooks-del-cancel",
-		CancelLabel:  func() string { return lbl.Cancel },
+		CancelLabel:  locales.HooksCancel,
 		ConfirmKey:   "hooks-del-ok",
-		ConfirmLabel: lbl.DeleteConfirmAction,
+		ConfirmLabel: locales.HooksDeleteConfirmAction(),
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.setDeleteTarget(nil)

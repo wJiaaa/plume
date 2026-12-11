@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -15,28 +16,27 @@ func BuildOverlays(st *statediag.ScriptsSettingsState, host Host) {
 		return
 	}
 	sig := bindSignals(st)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	overlay.PopoverHost(sig.scopeMenuSig.Get, overlay.PopoverHostOptions{}, func() {
-		buildScopePopover(st, host, lbl, ic)
+		buildScopePopover(st, host, ic)
 	})
 	ui.Show(sig.editorOpenSig, func() {
 		ui.DynamicOn(sig.editorRev.Get, func(uint64) {
-			buildScriptEditorDialog(st, sig, host, lbl, ic)
+			buildScriptEditorDialog(st, sig, host, ic)
 		})
 	})
 	ui.Show(sig.resetOpenSig, func() {
-		buildResetConfirmDialog(st, host, lbl, ic)
+		buildResetConfirmDialog(st, host, ic)
 	})
 	ui.Show(sig.deleteOpenSig, func() {
 		ui.DynamicOn(sig.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(st, host, lbl, ic)
+			buildDeleteConfirmDialog(st, host, ic)
 		})
 	})
 }
 
-func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, ic Icons) {
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "scripts-scope-popover",
 		Anchor:    st.ScopeAnchor,
@@ -46,15 +46,15 @@ func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.ScopeLabel },
+		Label:     locales.ScriptsScopeLabel,
 		OnClose: func() {
 			setScopeMenuOpen(st, false)
 		},
 		Body: func(ui.Element) {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:              "scripts-scope-global",
-				Title:            lbl.GlobalDefaults,
-				Label:            lbl.ScopeLabel + " · " + lbl.GlobalDefaults,
+				Title:            locales.ScriptsGlobalDefaults(),
+				Label:            locales.ScriptsScopeLabel() + " · " + locales.ScriptsGlobalDefaults(),
 				Icon:             ic.Global,
 				IconSize:         14,
 				Selected:         func() bool { return st.Scope == statediag.ScopeGlobal },
@@ -66,13 +66,13 @@ func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels
 			})
 			if len(host.Projects) > 0 {
 				overlay.MenuSeparator()
-				overlay.MenuSection("scripts-scope-projects-head", lbl.ProjectsGroup, theme.Space4)
+				overlay.MenuSection("scripts-scope-projects-head", locales.ScriptsProjectsGroup(), theme.Space4)
 				for _, raw := range host.Projects {
 					pr := raw
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:              "scripts-scope-proj-" + pr.ID,
 						Title:            pr.Name,
-						Label:            lbl.ScopeLabel + " · " + pr.Name,
+						Label:            locales.ScriptsScopeLabel() + " · " + pr.Name,
 						Icon:             ic.Project,
 						IconSize:         14,
 						Selected:         func() bool { return st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID },
@@ -88,7 +88,7 @@ func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, lbl Labels
 	})
 }
 
-func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, ic Icons) {
 	proj := selectedProject(st, host.Projects)
 	if proj == nil {
 		return
@@ -99,12 +99,12 @@ func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl 
 		DialogKey:    "scripts-reset-confirm",
 		Icon:         ic.Reset,
 		IconColor:    r.Peek().Warning,
-		Title:        lbl.ResetConfirmTitle(proj.Name),
-		Detail:       lbl.ResetConfirmDetail,
+		Title:        locales.ScriptsResetConfirmTitle(proj.Name),
+		Detail:       locales.ScriptsResetConfirmDetail(),
 		CancelKey:    "scripts-reset-cancel",
-		CancelLabel:  func() string { return lbl.Cancel },
+		CancelLabel:  locales.ScriptsCancel,
 		ConfirmKey:   "scripts-reset-ok",
-		ConfirmLabel: lbl.ResetConfirmAction,
+		ConfirmLabel: locales.ScriptsResetConfirmAction(),
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			setConfirmReset(st, false)
@@ -115,7 +115,7 @@ func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl 
 	})
 }
 
-func buildDeleteConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildDeleteConfirmDialog(st *statediag.ScriptsSettingsState, host Host, ic Icons) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
@@ -126,12 +126,12 @@ func buildDeleteConfirmDialog(st *statediag.ScriptsSettingsState, host Host, lbl
 		DialogKey:    "scripts-del-confirm",
 		Icon:         ic.Delete,
 		IconColor:    r.Peek().Danger,
-		Title:        lbl.DeleteConfirmTitle(target.Name),
-		Detail:       lbl.DeleteConfirmDetail,
+		Title:        locales.ScriptsDeleteConfirmTitle(target.Name),
+		Detail:       locales.ScriptsDeleteConfirmDetail(),
 		CancelKey:    "scripts-del-cancel",
-		CancelLabel:  func() string { return lbl.Cancel },
+		CancelLabel:  locales.ScriptsCancel,
 		ConfirmKey:   "scripts-del-ok",
-		ConfirmLabel: lbl.DeleteConfirmAction,
+		ConfirmLabel: locales.ScriptsDeleteConfirmAction(),
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.DeleteTarget = nil

@@ -352,7 +352,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		if err := reg.Register(plug); err != nil {
 			t.Fatalf("register stub plugin: %v", err)
 		}
-		a.RT = &state.Runtime{Plugins: reg}
+		a.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
 
 		compRect := cp.Composer.ComposerHandle.Bounds()
 		composerCore := ui.Rect{X: compRect.X + 12, Y: compRect.Y + 12, W: max(float32(20), compRect.W-24), H: max(float32(20), compRect.H-24)}

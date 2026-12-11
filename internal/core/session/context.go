@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 // TurnStopReason 标识一轮对话结束的精确原因，供停机恢复条（ResumeRow）与诊断使用。
@@ -113,43 +114,44 @@ func (r ContextRecord) IsEmpty() bool {
 		r.DismissedChoiceCard == ""
 }
 
-// Context 读取会话的 sessions.context 记录；为空或损坏时安全回退空记录。
+// Context 经无锁只读 WAL 句柄读取会话的 sessions.context 记录并在锁外解码；为空或损坏时安全回退空记录。
 func (s *Store) Context(ctx context.Context, sessionID string) (ContextRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	raw, err := s.readContextRawLocked(ctx, sessionID)
+	row, ok, err := s.eng.QueryRowRO(ctx, "SELECT COALESCE(context, '') FROM sessions WHERE id = ?", sessionID)
 	if err != nil {
-		return ContextRecord{}, err
+		return ContextRecord{}, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
 	}
-	return parseContextRecord(raw), nil
+	if !ok {
+		return ContextRecord{}, nil
+	}
+	return parseContextRecord(row.String(0)), nil
 }
 
 // SaveContext 将更新后的上下文记录原子写回 sessions.context 列。
 func (s *Store) SaveContext(ctx context.Context, sessionID string, rec ContextRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveContextLocked(ctx, sessionID, rec)
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		return saveContextOn(ctx, rw, sessionID, rec)
+	})
 }
 
-// UpdateContext 在持有 Store 互斥锁的前提下原子读取、修改并写回 sessions.context，杜绝多协程并发覆盖局部字段。
+// UpdateContext 在持有写锁的前提下原子读取、修改并写回 sessions.context，杜绝多协程并发覆盖局部字段。
 func (s *Store) UpdateContext(ctx context.Context, sessionID string, mutate func(*ContextRecord)) error {
 	if mutate == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	raw, err := s.readContextRawLocked(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	rec := parseContextRecord(raw)
-	mutate(&rec)
-	return s.saveContextLocked(ctx, sessionID, rec)
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		raw, err := readContextRawOn(ctx, rw, sessionID)
+		if err != nil {
+			return err
+		}
+		rec := parseContextRecord(raw)
+		mutate(&rec)
+		return saveContextOn(ctx, rw, sessionID, rec)
+	})
 }
 
-func (s *Store) saveContextLocked(ctx context.Context, sessionID string, rec ContextRecord) error {
+func saveContextOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, rec ContextRecord) error {
 	if rec.IsEmpty() {
-		if _, err := s.db.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID); err != nil {
+		if _, err := rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID); err != nil {
 			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 		}
 		return nil
@@ -158,7 +160,7 @@ func (s *Store) saveContextLocked(ctx context.Context, sessionID string, rec Con
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID); err != nil {
+	if _, err := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID); err != nil {
 		return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return nil
@@ -166,29 +168,29 @@ func (s *Store) saveContextLocked(ctx context.Context, sessionID string, rec Con
 
 // SetTurnStop 原子更新 sessions.context 中的最近一轮停机原因（传入 nil 清空）。
 func (s *Store) SetTurnStop(ctx context.Context, sessionID string, stop *TurnStop) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	raw, err := s.readContextRawLocked(ctx, sessionID)
-	if err != nil {
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		raw, err := readContextRawOn(ctx, rw, sessionID)
+		if err != nil {
+			return err
+		}
+		rec := parseContextRecord(raw)
+		if stop == nil {
+			rec.Stop = nil
+		} else {
+			cp := *stop
+			rec.Stop = &cp
+		}
+		if rec.IsEmpty() {
+			_, err = rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID)
+			return err
+		}
+		body, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		_, err = rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID)
 		return err
-	}
-	rec := parseContextRecord(raw)
-	if stop == nil {
-		rec.Stop = nil
-	} else {
-		cp := *stop
-		rec.Stop = &cp
-	}
-	if rec.IsEmpty() {
-		_, err = s.db.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID)
-		return err
-	}
-	body, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID)
-	return err
+	})
 }
 
 // TurnStop 返回指定会话持久化保存的最近一轮停机原因。
@@ -206,56 +208,56 @@ func (s *Store) TurnStop(ctx context.Context, sessionID string) (*TurnStop, erro
 
 // SettleStaleCompactionRuns 在冷启动时将所有遗留在磁盘上 status=="running" 的压缩行收敛为 cancelled。
 func (s *Store) SettleStaleCompactionRuns(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "SELECT id, context FROM sessions WHERE context IS NOT NULL AND context != ''")
-	if err != nil {
-		return err
-	}
-	for _, row := range rows.Values {
-		if len(row) < 2 {
-			continue
-		}
-		sid, _ := row[0].(string)
-		raw, _ := row[1].(string)
-		if sid == "" || !strings.Contains(raw, `"running"`) {
-			continue
-		}
-		rec := parseContextRecord(raw)
-		changed := false
-		for i := range rec.Runs {
-			if rec.Runs[i].Status == "running" {
-				rec.Runs[i].Status = "cancelled"
-				if rec.Runs[i].Code == "" {
-					rec.Runs[i].Code = "cancelled"
-				}
-				changed = true
-			}
-		}
-		if !changed {
-			continue
-		}
-		body, err := json.Marshal(rec)
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT id, context FROM sessions WHERE context IS NOT NULL AND context != ''")
 		if err != nil {
 			return err
 		}
-		if _, err := s.db.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sid); err != nil {
-			return err
+		for _, r := range rows.Values {
+			row := sqlitedb.RowOf(r)
+			if row.Len() < 2 {
+				continue
+			}
+			sid := row.String(0)
+			raw := row.String(1)
+			if sid == "" || !strings.Contains(raw, `"running"`) {
+				continue
+			}
+			rec := parseContextRecord(raw)
+			changed := false
+			for i := range rec.Runs {
+				if rec.Runs[i].Status == "running" {
+					rec.Runs[i].Status = "cancelled"
+					if rec.Runs[i].Code == "" {
+						rec.Runs[i].Code = "cancelled"
+					}
+					changed = true
+				}
+			}
+			if !changed {
+				continue
+			}
+			body, err := json.Marshal(rec)
+			if err != nil {
+				return err
+			}
+			if _, err := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sid); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-func (s *Store) readContextRawLocked(ctx context.Context, sessionID string) (string, error) {
-	rows, err := s.db.Query(ctx, "SELECT COALESCE(context, '') FROM sessions WHERE id = ?", sessionID)
+func readContextRawOn(ctx context.Context, db *sqlitedb.DB, sessionID string) (string, error) {
+	rows, err := db.Query(ctx, "SELECT COALESCE(context, '') FROM sessions WHERE id = ?", sessionID)
 	if err != nil {
 		return "", locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
 	}
-	if len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
+	if len(rows.Values) == 0 {
 		return "", nil
 	}
-	raw, _ := rows.Values[0][0].(string)
-	return raw, nil
+	return sqlitedb.RowOf(rows.Values[0]).String(0), nil
 }
 
 func parseContextRecord(raw string) ContextRecord {
@@ -270,7 +272,7 @@ func parseContextRecord(raw string) ContextRecord {
 	return rec
 }
 
-// AppendCompactionAtomic 在单锁内校验历史消息边界与压缩基线未被并发撤回或覆盖后，原子追加压缩条目与运行记录。
+// AppendCompactionAtomic 在单写锁内校验历史消息边界与压缩基线未被并发撤回或覆盖后，原子追加压缩条目与运行记录。
 func (s *Store) AppendCompactionAtomic(
 	ctx context.Context,
 	sessionID string,
@@ -280,40 +282,43 @@ func (s *Store) AppendCompactionAtomic(
 	run CompactionRun,
 	est *ContextEstimate,
 ) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	recs, err := s.recordsLocked(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	if entry.KeptFrom < 0 || entry.KeptFrom >= len(recs) {
-		return false, nil
-	}
-	if entry.KeptStamp > 0 && recs[entry.KeptFrom].Message.Timestamp != entry.KeptStamp {
-		return false, nil
-	}
-	raw, err := s.readContextRawLocked(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	cur := parseContextRecord(raw)
-	if len(cur.Compactions) != baseCount {
-		return false, nil
-	}
-	if baseCount > 0 && cur.Compactions[baseCount-1].At != baseLastAt {
-		return false, nil
-	}
-	cur.Compactions = append(cur.Compactions, entry)
-	cur.Runs = append(cur.Runs, run)
-	cur.Withheld = nil
-	if est != nil {
-		cp := *est
-		cur.Estimate = &cp
-	}
-	if err := s.saveContextLocked(ctx, sessionID, cur); err != nil {
-		return false, err
-	}
-	return true, nil
+	appended := false
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		recs, err := recordsOn(ctx, rw, sessionID)
+		if err != nil {
+			return err
+		}
+		if entry.KeptFrom < 0 || entry.KeptFrom >= len(recs) {
+			return nil
+		}
+		if entry.KeptStamp > 0 && recs[entry.KeptFrom].Message.Timestamp != entry.KeptStamp {
+			return nil
+		}
+		raw, err := readContextRawOn(ctx, rw, sessionID)
+		if err != nil {
+			return err
+		}
+		cur := parseContextRecord(raw)
+		if len(cur.Compactions) != baseCount {
+			return nil
+		}
+		if baseCount > 0 && cur.Compactions[baseCount-1].At != baseLastAt {
+			return nil
+		}
+		cur.Compactions = append(cur.Compactions, entry)
+		cur.Runs = append(cur.Runs, run)
+		cur.Withheld = nil
+		if est != nil {
+			cp := *est
+			cur.Estimate = &cp
+		}
+		if err := saveContextOn(ctx, rw, sessionID, cur); err != nil {
+			return err
+		}
+		appended = true
+		return nil
+	})
+	return appended, err
 }
 
 // KeptContextRecordForRecords 根据仍存活的真实 Record 列表裁剪压缩边界、剪枝视图、拒收列表与运行记录。

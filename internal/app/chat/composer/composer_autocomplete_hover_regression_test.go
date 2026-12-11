@@ -340,9 +340,13 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 
 	sendCalls := 0
 	host := &Host{
-		OpenSession: func(string) { sendCalls++ },
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-			sendCalls++
+		SessionSyncHost: SessionSyncHost{
+			OpenSession: func(string) { sendCalls++ },
+		},
+		TurnQueueHost: TurnQueueHost{
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+				sendCalls++
+			},
 		},
 	}
 	v := newView(a, host)

@@ -156,7 +156,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 
 	a := &state.App{
 		SidebarOpen: true,
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		Sessions:    []session.Summary{{ID: "s1", Title: "普通聊天记录"}},
 	}
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, "ssh", "scheduled"})

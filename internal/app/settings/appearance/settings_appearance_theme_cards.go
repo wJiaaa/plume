@@ -8,13 +8,15 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildThemeSourceCards(m locales.Messages) {
+func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
 	r := theme.Reader()
+	ss := a.SettingsSignals()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
@@ -51,14 +53,13 @@ func (a *view) buildThemeSourceCards(m locales.Messages) {
 				source := src
 				label := themeLabels[i]
 				hasSkinFn := func() bool {
-					_ = a.appearanceRevision()
-					_, ok := resolveSelection()
-					return ok
+					return skinMemo.Get().hasSkin
 				}
 				card := ui.ButtonBase().Key("set-theme-card-"+string(source)).Style(
 					s.Grow(1), s.MinWidth(0), s.Padding(6, 6, 8, 6), s.BorderWidth(1),
 					s.Dynamic(func() s.Attr {
-						_ = a.appearanceRevision()
+						_ = ss.Theme.Get()
+						_ = skinMemo.Get()
 						cur := r.Get()
 						sel, hasSkin := resolveSelection()
 						selected := sel == source
@@ -84,9 +85,10 @@ func (a *view) buildThemeSourceCards(m locales.Messages) {
 						if source == mygo.ThemeDark {
 							boxPal = darkPal
 						}
+						var canvas ui.Element
 						theme.ThemedBox(boxPal, func() {
 							localR := theme.Reader()
-							canvas := ui.Box().Style(
+							canvas = ui.Box().Style(
 								s.Width(s.Fill), s.Height(74), s.Overflow(s.Clip),
 								theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
 							)
@@ -94,15 +96,26 @@ func (a *view) buildThemeSourceCards(m locales.Messages) {
 								drawThemePreviewMini(painter, rect, source, lightPal, darkPal, localR.Peek(), previewAccent())
 							})
 							theme.RepaintOn(canvas, r)
-							firstSync := true
-							ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
-								if firstSync {
-									firstSync = false
-									return
-								}
-								canvas.Repaint()
-							})
 						}).Style(s.Width(s.Fill))
+						type cardRepaintKey struct {
+							dark   bool
+							colors state.AppearanceColorsSnap
+							skin   skinBannerKey
+						}
+						firstSync := true
+						ui.Watch(func() cardRepaintKey {
+							return cardRepaintKey{
+								dark:   darkMemo.Get(),
+								colors: ss.ModeColors.Get(),
+								skin:   skinMemo.Get(),
+							}
+						}, func(_, _ cardRepaintKey) {
+							if firstSync {
+								firstSync = false
+								return
+							}
+							canvas.Repaint()
+						})
 						ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 					})
 				})
@@ -111,6 +124,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages) {
 						return
 					}
 					a.setThemeSource(source)
+					a.SyncSettingsSignals()
 					a.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
 				})
 			}

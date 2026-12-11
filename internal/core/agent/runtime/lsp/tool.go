@@ -16,6 +16,7 @@ import (
 // Operation 枚举 lsp 工具支持的全部 9 种语言服务操作。
 type Operation string
 
+// OpDefinition 等常量枚举 LSP 工具支持的语义查询与重命名操作名。
 const (
 	OpDefinition      Operation = "definition"
 	OpReferences      Operation = "references"
@@ -31,6 +32,7 @@ const (
 // PermissionClass 标识工具操作所属权限类别（查询类对齐 read，rename 归写类）。
 type PermissionClass string
 
+// PermissionRead 与 PermissionWrite 区分 LSP 操作属于只读查询还是写入修改。
 const (
 	PermissionRead  PermissionClass = "read"
 	PermissionWrite PermissionClass = "write"

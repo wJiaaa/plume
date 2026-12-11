@@ -38,10 +38,10 @@ func isInterruptedCancel(tk delivery.ChildTask) bool {
 }
 
 func (p *Plugin) visibleChildTasks(childID string) []delivery.ChildTask {
-	if p.app == nil || p.app.RT.ChildTasks == nil || childID == "" {
+	if p.app == nil || p.app.RT.Collab.ChildTasks() == nil || childID == "" {
 		return nil
 	}
-	all := p.app.RT.ChildTasks.ListForChild(childID)
+	all := p.app.RT.Collab.ChildTasks().ListForChild(childID)
 	if len(all) == 0 {
 		return nil
 	}
@@ -75,7 +75,7 @@ func (p *Plugin) visibleChildTasks(childID string) []delivery.ChildTask {
 // buildTaskStrip 在侧边聊天转录与输入框之间渲染无边框、无底色的极简回执行（对齐 Electron TaskStrip.tsx）：
 // 仅保留最近 3 条已收场（完成/失败/随主会话中断）+ 全部排队/运行中任务，操作按钮仅在悬停时显露。
 func (p *Plugin) buildTaskStrip(m locales.Messages, parentID, childID string) {
-	if p.app == nil || p.app.RT.ChildTasks == nil || childID == "" {
+	if p.app == nil || p.app.RT.Collab.ChildTasks() == nil || childID == "" {
 		return
 	}
 	r := theme.Reader()
@@ -235,11 +235,11 @@ func (p *Plugin) cancelDispatchedTask(parentID, taskID string) {
 	if p.app == nil {
 		return
 	}
-	if p.app.RT.ChildTasks != nil {
-		p.app.RT.ChildTasks.Cancel(taskID, "user")
+	if p.app.RT.Collab.ChildTasks() != nil {
+		p.app.RT.Collab.ChildTasks().Cancel(taskID, "user")
 	}
-	if p.app.RT.Store != nil && strings.TrimSpace(parentID) != "" {
-		_ = p.app.RT.Store.RemoveQueueItem(context.Background(), parentID, taskID)
+	if p.app.RT.Data.Store != nil && strings.TrimSpace(parentID) != "" {
+		_ = p.app.RT.Data.Store.RemoveQueueItem(context.Background(), parentID, taskID)
 	}
 	if v := p.app.Views[parentID]; v != nil {
 		if p.shellHost.RemoveQueueItem != nil {
@@ -263,13 +263,13 @@ func (p *Plugin) runDispatchedTaskNow(parentID string, tk delivery.ChildTask) {
 	v := p.ensureSessionView(parentID)
 	if p.shellHost.SendQueueItemNow != nil && v != nil {
 		p.shellHost.SendQueueItemNow(v, tk.ID)
-		if p.app.RT.ChildTasks != nil {
-			p.app.RT.ChildTasks.MarkRunning(tk.ID)
+		if p.app.RT.Collab.ChildTasks() != nil {
+			p.app.RT.Collab.ChildTasks().MarkRunning(tk.ID)
 		}
 		return
 	}
-	if p.app.RT.Store != nil {
-		_ = p.app.RT.Store.RemoveQueueItem(context.Background(), parentID, tk.ID)
+	if p.app.RT.Data.Store != nil {
+		_ = p.app.RT.Data.Store.RemoveQueueItem(context.Background(), parentID, tk.ID)
 	}
 	if v != nil {
 		kept := v.Queue[:0]
@@ -280,8 +280,8 @@ func (p *Plugin) runDispatchedTaskNow(parentID string, tk delivery.ChildTask) {
 		}
 		v.Queue = kept
 	}
-	if p.app.RT.ChildTasks != nil {
-		p.app.RT.ChildTasks.MarkRunning(tk.ID)
+	if p.app.RT.Collab.ChildTasks() != nil {
+		p.app.RT.Collab.ChildTasks().MarkRunning(tk.ID)
 	}
 	text := strings.TrimSpace(tk.Instruction)
 	if text == "" {
@@ -359,7 +359,7 @@ func (p *Plugin) retryDispatchedTask(parentID string, tk delivery.ChildTask) {
 	if err != nil {
 		return
 	}
-	p.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	p.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID:          item.ID,
 		ParentID:    parentID,
 		ChildID:     tk.ChildID,

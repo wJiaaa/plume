@@ -44,11 +44,13 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 
 	var sentViewID, sentText string
 	th := &Host{
-		SendMessageToViewWithDelivery: func(view *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-			if view != nil {
-				sentViewID = view.Id
-			}
-			sentText = rawText
+		TurnOps: TurnOps{
+			SendMessageToViewWithDelivery: func(view *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+				if view != nil {
+					sentViewID = view.Id
+				}
+				sentText = rawText
+			},
 		},
 	}
 
@@ -94,8 +96,10 @@ func TestBuildHumanRequesterNeverAutoOpensPlanPanel(t *testing.T) {
 	})
 	var openedSessions []string
 	planHost := &Host{
-		OpenPlanPanel: func(sid, _, _, _, _ string) {
-			openedSessions = append(openedSessions, sid)
+		SessionOps: SessionOps{
+			OpenPlanPanel: func(sid, _, _, _, _ string) {
+				openedSessions = append(openedSessions, sid)
+			},
 		},
 	}
 

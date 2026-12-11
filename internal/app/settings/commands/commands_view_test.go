@@ -252,10 +252,12 @@ func TestProjectScopeSwitchAndCreateScopeToggle(t *testing.T) {
 	var createdCWD string
 
 	host := &Host{
-		Projects: []ProjectChoice{
-			{Path: "/work/alpha", Name: "Alpha"},
-			{Path: "/work/alpha", Name: "AlphaUI"},
-			{Path: "/work/beta", Name: "Beta"},
+		Projects: func() []ProjectChoice {
+			return []ProjectChoice{
+				{Path: "/work/alpha", Name: "Alpha"},
+				{Path: "/work/alpha", Name: "AlphaUI"},
+				{Path: "/work/beta", Name: "Beta"},
+			}
 		},
 		Reduced: true,
 		OnScopeChanged: func(cwd string) {
@@ -415,7 +417,7 @@ func TestInstalledListOriginsActionsDiagnosticsAndBuiltins(t *testing.T) {
 	removedCalls := 0
 
 	host := &Host{
-		Projects: []ProjectChoice{{Path: "/work/app", Name: "App"}},
+		Projects: func() []ProjectChoice { return []ProjectChoice{{Path: "/work/app", Name: "App"}} },
 		Builtins: []BuiltinItem{
 			{Name: "clear", Description: m.CmdClearDesc()},
 			{Name: "commands", Description: m.CmdManageDesc()},

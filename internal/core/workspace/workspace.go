@@ -14,6 +14,7 @@ import (
 // Verdict 表示一次路径访问判定结果。
 type Verdict string
 
+// VerdictAllow 与 VerdictAsk 表示路径边界判定结果：直接放行或需请求用户审批。
 const (
 	VerdictAllow Verdict = "allow"
 	VerdictAsk   Verdict = "ask"

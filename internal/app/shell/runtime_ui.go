@@ -49,8 +49,8 @@ func (a *app) syncPluginUIFrame() {
 }
 
 func (a *app) hasMainNonSettingsOverlayOpen() bool {
-	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Plugins != nil {
-		if rc := a.RT.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, locales.Messages{}); rc != nil {
+	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if rc := a.RT.Ext.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, locales.Messages{}); rc != nil {
 			if oc, ok := rc.(stateplugins.RailPageOverlayContributor); ok && oc.HasRailPageOverlay() {
 				return true
 			}
@@ -59,9 +59,9 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 	return a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
 		a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen ||
-		a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
-		a.Overlays.NotifyMenuOpen || a.SkinStudio.QuickPopoverOpen ||
-		a.Overlays.ContextMenuOpen || a.Overlays.ThinkingMenuOpen || a.Panels.PanelAddMenuOpen ||
+		a.Overlays.Popovers.PermOpen || a.Overlays.ModelMenu.Open ||
+		a.Overlays.Popovers.NotifyOpen || a.SkinStudio.QuickPopoverOpen ||
+		a.Overlays.Popovers.ContextOpen || a.Overlays.Popovers.ThinkingOpen || a.Panels.PanelAddMenuOpen ||
 		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open ||
 		a.Overlays.EnvCard.HasOpenMenu() || a.Overlays.EnvCard.OverlayOpen ||
 		a.AgentRuntime.Workflow.HasOpenPopover() ||
@@ -301,10 +301,7 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 		}
 	}
 	if targetPane != nil {
-		dst := &targetPane.Composer.ComposerDraftState
-		if a.IsLegacyPrimaryPane(targetPane) {
-			dst = &a.Composer.ComposerDraftState
-		}
+		dst := &targetPane.EnsureComposer().ComposerDraftState
 		applyText(dst)
 		dst.PendingFocus, dst.PendingFocusEnd = true, true
 		if len(attachPaths) > 0 {
@@ -352,8 +349,8 @@ func (a *app) resolveActiveRailPage(m locales.Messages) stateplugins.RailPageCon
 		a.Overlays.ActivePluginRailPage = ""
 		return nil
 	}
-	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Plugins != nil {
-		if rc := a.RT.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, m); rc != nil {
+	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if rc := a.RT.Ext.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, m); rc != nil {
 			return rc
 		}
 	}

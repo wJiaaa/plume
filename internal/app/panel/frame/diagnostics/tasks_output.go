@@ -12,13 +12,14 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, jobID string, lookupJob func(string) (bgjobs.JobSnapshot, bool), lbl Labels) {
+func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, jobID string, lookupJob func(string) (bgjobs.JobSnapshot, bool)) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	cache := st.OutputCacheFor(jobID)
@@ -61,10 +62,10 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 			ui.Row().Key("diag-job-tail-bar-"+jobID).Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true),
 			).Children(func() {
-				ui.Text(lbl.TailNotice).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+				ui.Text(locales.DiagTailNotice).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 				action.Button(action.ButtonSpec{
 					Key:   "diag-job-full-btn-" + jobID,
-					Label: func() string { return lbl.FullOutput },
+					Label: locales.DiagFullOutput,
 					Tone:  action.ToneGhost,
 					Size:  action.SizeXS,
 					OnClick: func() {
@@ -110,9 +111,9 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 							return cache.Text
 						}).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.CodeFg })))
 					case 2:
-						ui.Text(lbl.Loading).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+						ui.Text(locales.DiagLoading).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 					default:
-						ui.Text(lbl.NoOutput).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+						ui.Text(locales.DiagNoOutput).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 					}
 				})
 			})
@@ -170,7 +171,6 @@ func buildSubagentCard(
 	bridge *tasksBridge,
 	subID string,
 	lookupSub func(string) (statediag.SubagentItem, bool),
-	lbl Labels,
 	ic Icons,
 ) {
 	pal := theme.Reader()
@@ -178,7 +178,7 @@ func buildSubagentCard(
 	subTitle := func(sub statediag.SubagentItem) string {
 		title := strings.TrimSpace(sub.Title)
 		if title == "" {
-			return lbl.Subagent
+			return locales.DiagSubagent()
 		}
 		return title
 	}
@@ -238,7 +238,7 @@ func buildSubagentCard(
 			active := ph.state == statediag.SubagentQueued || ph.state == statediag.SubagentRunning
 			switch {
 			case ph.state == statediag.SubagentQueued:
-				ui.Text(lbl.Queued).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.NoShrink(true))
+				ui.Text(locales.DiagQueued).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.NoShrink(true))
 			case active:
 				ui.Show(func() bool {
 					sub, ok := lookupSub(subID)
@@ -253,7 +253,7 @@ func buildSubagentCard(
 					}).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.NoShrink(true))
 				})
 			default:
-				text, tone := subagentOutcomeBadge(ph.state, lbl)
+				text, tone := subagentOutcomeBadge(ph.state)
 				display.Badge(display.BadgeSpec{Text: func() string { return text }, Tone: tone, Dot: true})
 			}
 
@@ -261,8 +261,8 @@ func buildSubagentCard(
 				action.IconButton(action.IconSpec{
 					Key:      "diag-sub-stop-" + subID,
 					Icon:     ic.Stop,
-					Label:    func() string { return lbl.Stop },
-					Tooltip:  func() string { return lbl.Stop },
+					Label:    locales.DiagStop,
+					Tooltip:  locales.DiagStop,
 					Size:     theme.HeightSM,
 					IconSize: 10,
 					Disabled: func() bool { return ph.busy },
@@ -281,27 +281,27 @@ func buildSubagentCard(
 	})
 }
 
-func jobOutcomeBadge(job bgjobs.JobSnapshot, lbl Labels) (string, display.BadgeTone) {
+func jobOutcomeBadge(job bgjobs.JobSnapshot) (string, display.BadgeTone) {
 	if job.ExitCode != nil {
 		if *job.ExitCode == 0 {
-			return lbl.JobDone, display.BadgeSuccess
+			return locales.DiagJobDone(), display.BadgeSuccess
 		}
-		return fmt.Sprintf("%s %d", lbl.ExitCode, *job.ExitCode), display.BadgeDanger
+		return fmt.Sprintf("%s %d", locales.DiagExitCode(), *job.ExitCode), display.BadgeDanger
 	}
 	if job.Status == bgjobs.StatusFailed || job.ErrText != "" {
-		return lbl.JobFailed, display.BadgeDanger
+		return locales.DiagJobFailed(), display.BadgeDanger
 	}
-	return lbl.JobStopped, display.BadgeNeutral
+	return locales.DiagJobStopped(), display.BadgeNeutral
 }
 
-func subagentOutcomeBadge(state statediag.SubagentTaskState, lbl Labels) (string, display.BadgeTone) {
+func subagentOutcomeBadge(state statediag.SubagentTaskState) (string, display.BadgeTone) {
 	switch state {
 	case statediag.SubagentDone:
-		return lbl.JobDone, display.BadgeSuccess
+		return locales.DiagJobDone(), display.BadgeSuccess
 	case statediag.SubagentFailed:
-		return lbl.JobFailed, display.BadgeDanger
+		return locales.DiagJobFailed(), display.BadgeDanger
 	default:
-		return lbl.JobStopped, display.BadgeNeutral
+		return locales.DiagJobStopped(), display.BadgeNeutral
 	}
 }
 

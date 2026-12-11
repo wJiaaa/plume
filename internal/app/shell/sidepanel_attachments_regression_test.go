@@ -202,7 +202,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		},
 	}
 
-	rawPlugin, ok := h.app.RT.Plugins.Plugin(subagentsdomain.PluginID)
+	rawPlugin, ok := h.app.RT.Ext.Plugins.Plugin(subagentsdomain.PluginID)
 	if !ok {
 		t.Fatalf("未找到内置插件 %q", subagentsdomain.PluginID)
 	}

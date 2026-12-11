@@ -104,8 +104,8 @@ func TestChooseModelForActiveSessionConnectingTriggersConfirmWhenModelIdxDiffers
 	a.ModelIdx = 0
 
 	ChooseModel(a, nil, 1)
-	if a.Overlays.ModelSwitchConfirm == nil || a.Overlays.ModelSwitchConfirm.SessionID != "s1" {
-		t.Fatalf("连接中切换模型应弹出确认框，got=%+v", a.Overlays.ModelSwitchConfirm)
+	if a.Overlays.Confirms.ModelSwitch == nil || a.Overlays.Confirms.ModelSwitch.SessionID != "s1" {
+		t.Fatalf("连接中切换模型应弹出确认框，got=%+v", a.Overlays.Confirms.ModelSwitch)
 	}
 }
 
@@ -125,7 +125,7 @@ func TestConfirmModelSwitchForInactiveSessionPreservesActiveModelIdx(t *testing.
 	a.CurrentID = "s2"
 	a.Composer.Panes.Primary.SessionID = "s2"
 	a.ModelIdx = 0
-	a.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
+	a.Overlays.Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
 		SessionID: "s1",
 		ModelID:   "magpie/company/b",
 		ModelIdx:  1,

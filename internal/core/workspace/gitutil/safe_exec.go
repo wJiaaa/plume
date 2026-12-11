@@ -181,6 +181,7 @@ type limitedBuffer struct {
 	limit int64
 }
 
+// Write 实现 io.Writer，在达到 limit+1 字节前将子进程输出写入内存缓冲，超限字节静默丢弃并上报全部写入成功。
 func (l *limitedBuffer) Write(p []byte) (int, error) {
 	if remain := l.limit + 1 - int64(l.buf.Len()); remain > 0 {
 		n := min(int64(len(p)), remain)

@@ -374,7 +374,7 @@ func (a *view) prepareNavActivation() {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
 	a.SessionList.Shortcuts.ExitAllEditModes()
-	a.Overlays.CmdKOpen, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, false
+	a.Overlays.CmdK.Open, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, false
 }
 
 func (a *view) finishNavActivation(closeCompactDrawer bool) {

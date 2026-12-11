@@ -200,10 +200,10 @@ func FinishEngineSubagents(rt *state.Runtime, sessionID, turnID string, aborted 
 }
 
 func enabledSubagentsPlugin(rt *state.Runtime) (*collabsubagents.Plugin, bool) {
-	if rt == nil || rt.Plugins == nil || !rt.Plugins.IsEnabled(subnative.PluginID) {
+	if rt == nil || rt.Ext == nil || rt.Ext.Plugins == nil || !rt.Ext.Plugins.IsEnabled(subnative.PluginID) {
 		return nil, false
 	}
-	p, ok := rt.Plugins.Plugin(subnative.PluginID)
+	p, ok := rt.Ext.Plugins.Plugin(subnative.PluginID)
 	if !ok {
 		return nil, false
 	}

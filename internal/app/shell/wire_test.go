@@ -32,6 +32,12 @@ func assertAllHostFieldsWired(t *testing.T, label string, v reflect.Value, seen 
 			if f.IsNil() {
 				t.Errorf("%s.%s 未在 wireHosts() 中绑定", label, fieldName)
 			}
+		case reflect.Struct:
+			if !sf.Anonymous {
+				continue
+			}
+			checked++
+			assertAllHostFieldsWired(t, label+"."+fieldName, f, seen)
 		case reflect.Ptr:
 			if f.Type().Elem().Kind() != reflect.Struct {
 				continue

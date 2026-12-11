@@ -154,17 +154,17 @@ func (p *Plugin) sessionToolMetas(sessionID string) []prompt.ToolMeta {
 		return nil
 	}
 	var filter agent.SessionToolFilter
-	if p.app.RT.Plugins != nil {
-		filter = p.app.RT.Plugins.SessionToolFilter()
+	if p.app.RT.Ext.Plugins != nil {
+		filter = p.app.RT.Ext.Plugins.SessionToolFilter()
 	}
 	return p.app.RT.Agent.Registry().ToolMetasForSession(sessionID, p.isTopLevelSession(sessionID), filter)
 }
 
 func (p *Plugin) sessionScratchDir(sessionID string) string {
-	if p.app == nil || p.app.RT.ScratchMgr == nil || strings.TrimSpace(sessionID) == "" {
+	if p.app == nil || p.app.RT.Data.ScratchMgr == nil || strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
-	dir, err := p.app.RT.ScratchMgr.SessionDir(sessionID)
+	dir, err := p.app.RT.Data.ScratchMgr.SessionDir(sessionID)
 	if err != nil {
 		return ""
 	}

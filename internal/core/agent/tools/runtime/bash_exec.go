@@ -331,6 +331,7 @@ type bashStreamWriter struct {
 	handedOff bool
 }
 
+// Write 实现 io.Writer，线程安全地将命令输出同步写入内存截断缓冲与可选实时流回调。
 func (w *bashStreamWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil

@@ -1,4 +1,4 @@
-// providers_ui_test.go 无头验证供应商测速/拉取按钮、只读托管卡片与旧版 ~/.plume 导入弹窗的 MyGo 1.0 渲染与信号干净度。
+// providers_ui_test.go 无头验证供应商测速/拉取按钮与只读托管卡片的 MyGo 1.0 渲染与信号干净度。
 package providers_test
 
 import (
@@ -9,7 +9,6 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	coreproviders "plume/internal/core/providers"
 	"plume/internal/infra/locales"
@@ -29,20 +28,11 @@ func assertCleanProviderSignals(t *testing.T, tester *ui.Tester) {
 	}
 }
 
-func TestProviderUIWidgetsAndLegacyDialogSignalsClean(t *testing.T) {
+func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	a := &state.App{
 		RT:                  &state.Runtime{},
 		Prefs:               state.DefaultPreferences(),
 		ChatgptAccountLabel: "dev@example.com",
-	}
-	a.Settings.SettingsModels.LegacyImportModal = &state.LegacyImportModalState{
-		Scan: coreproviders.LegacyScanResult{
-			Dir:                  "/tmp/.plume",
-			Exists:               true,
-			ProviderCount:        2,
-			EncryptedKeyCount:    1,
-			IgnoredPlainKeyCount: 1,
-		},
 	}
 	host := &setproviders.Host{}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -69,7 +59,6 @@ func TestProviderUIWidgetsAndLegacyDialogSignalsClean(t *testing.T) {
 			setproviders.BuildModelTestButton(a, host, "mtest-idle", "openai", "gpt-5", false, false, m)
 			setproviders.BuildModelTestButton(a, host, "mtest-busy", "openai", "gpt-5", false, true, m)
 		})
-		setproviders.BuildLegacyPlumeImportDialog(a, host, m)
 	}, 960, 1000)
 	tester.Frame()
 
@@ -78,17 +67,6 @@ func TestProviderUIWidgetsAndLegacyDialogSignalsClean(t *testing.T) {
 	}
 	if _, ok := tester.Find("401 unauthorized"); !ok {
 		t.Fatalf("应渲染失败横幅文案，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find(m.ProviderLegacyImportTitle()); !ok {
-		t.Fatalf("应渲染旧版 ~/.plume 导入弹窗，texts=%v", tester.Texts())
-	}
-	if err := tester.Click(m.CommonCancel()); err != nil {
-		t.Fatalf("点击导入弹窗取消按钮失败：%v", err)
-	}
-	a.Signals.Notify(kit.DomainOverlays)
-	tester.Frame()
-	if a.Settings.SettingsModels.LegacyImportModal != nil {
-		t.Fatal("取消后应关闭 LegacyImportModal")
 	}
 	assertCleanProviderSignals(t, tester)
 }

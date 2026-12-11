@@ -201,12 +201,18 @@ type mcpResourceHandler struct {
 	mgr *Manager
 }
 
+// Scheme 返回 mcp:// 协议名。
 func (h *mcpResourceHandler) Scheme() string { return resources.SchemeMCP }
+
+// Description 返回 mcp:// 资源协议的使用说明文案。
 func (h *mcpResourceHandler) Description() string {
 	return "`mcp://` 列出 MCP 服务器声明的资源；`mcp://<服务器>/<资源>` 读其中一个"
 }
+
+// Writable 返回 false，MCP 资源协议仅支持只读访问。
 func (h *mcpResourceHandler) Writable() bool { return false }
 
+// List 枚举所有已连接 MCP 服务器声明的只读资源条目。
 func (h *mcpResourceHandler) List(ctx context.Context, _ resources.Scope) ([]resources.Entry, error) {
 	items := h.mgr.ListResources(ctx)
 	entries := make([]resources.Entry, len(items))
@@ -223,6 +229,7 @@ func (h *mcpResourceHandler) List(ctx context.Context, _ resources.Scope) ([]res
 	return entries, nil
 }
 
+// Resolve 按 mcp://<服务器>/<资源> 解析并读取远端 MCP 服务器暴露的资源正文。
 func (h *mcpResourceHandler) Resolve(ctx context.Context, parsed resources.ParsedURL, scope resources.Scope) (resources.Resource, error) {
 	const usage = "地址是 `mcp://<服务器>/<资源>`。`mcp://` 可以列出有哪些。"
 	if len(parsed.Segments) == 0 {
@@ -292,10 +299,12 @@ func (h *mcpResourceHandler) formatBinaryPayload(p ResourcePayload, uri string, 
 	return fmt.Sprintf("[binary resource %s (%s, %s)]", uri, mime, sizeStr)
 }
 
+// Locate 返回空路径，远端 MCP 资源不对应宿主机本地文件。
 func (h *mcpResourceHandler) Locate(context.Context, resources.ParsedURL, resources.Scope) (string, error) {
 	return "", nil
 }
 
+// Write 拒绝写入并固定返回 resources.ErrReadOnly。
 func (h *mcpResourceHandler) Write(context.Context, resources.ParsedURL, string, resources.Scope) error {
 	return resources.ErrReadOnly
 }

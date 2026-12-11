@@ -385,15 +385,6 @@ func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 			{ID: "s2", Title: "演进右侧节点详情与双向编辑", State: corewf.TodoCompleted, DurationSec: 65, Files: []string{"internal/app/panel/plan/panel_plan_detail_draft.go"}},
 			{ID: "s3", Title: "清理旧版实验开关", State: corewf.TodoSkipped},
 		},
-		Report: &corewf.PlanReport{
-			Summary:          "不应再渲染的冗余总报告总评文案",
-			Highlights:       []string{"不应再渲染的冗余核心产出条目"},
-			FilesChanged:     []string{"internal/app/panel/plan/entry.go"},
-			Verification:     "不应再渲染的冗余绿框验证结论",
-			TotalDurationSec: 107,
-			CompletedCount:   2,
-			SkippedCount:     1,
-		},
 	})
 	// 即使历史或外部状态将 DetailTab 置为 DetailTabReport，右侧计划面板亦不再渲染冗余总报告视图，直接呈现节点详情。
 	plans.OpenReportView(sid)

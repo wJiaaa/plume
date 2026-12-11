@@ -55,7 +55,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 			"s-sub": {Id: "s-sub", Messages: sv.Messages},
 		},
 	}
-	a.RT = &state.Runtime{Plugins: reg}
+	a.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
 	v := newView(a, nil)
 	p := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 	cp := a.EnsurePanes().Primary

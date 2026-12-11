@@ -18,6 +18,7 @@ var ErrCmdExeWaitUnsupported = errors.New("waiting for script completion is not 
 // TerminalShellDialect 标识交互终端的 Shell 方言。
 type TerminalShellDialect string
 
+// TerminalShellPOSIX 等常量标识终端执行器当前托管交互壳层的 Shell 方言。
 const (
 	TerminalShellPOSIX      TerminalShellDialect = "posix"
 	TerminalShellFish       TerminalShellDialect = "fish"

@@ -335,17 +335,17 @@ func (a *view) allowedFilesRoots(st *state.FilesPanelState) []string {
 
 // lineageScratchDirs 计算当前会话及其同脉会话（父子/分叉/派生连通分量）对应的 scratch 目录列表。
 func (a *view) lineageScratchDirs() []string {
-	if a.RT == nil || a.RT.ScratchMgr == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.ScratchMgr == nil {
 		return nil
 	}
-	mgr := a.RT.ScratchMgr
+	mgr := a.RT.Data.ScratchMgr
 	sid := strings.TrimSpace(a.CurrentID)
 	if sid == "" {
 		return nil
 	}
 	live := a.Sessions
-	if a.RT.Store != nil {
-		if listed, err := a.RT.Store.List(context.Background()); err == nil && len(listed) > 0 {
+	if a.RT.Data.Store != nil {
+		if listed, err := a.RT.Data.Store.List(context.Background()); err == nil && len(listed) > 0 {
 			live = listed
 		}
 	}
@@ -369,7 +369,6 @@ func (a *view) lineageScratchDirs() []string {
 				addEdge(id, s.ParentSessionID)
 				addEdge(id, s.ParentID())
 				addEdge(id, s.ForkedFrom)
-				addEdge(id, s.SpawnedFrom)
 				addEdge(id, s.SpawnOriginID())
 			}
 		}

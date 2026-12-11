@@ -10,11 +10,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corediag "plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildHookLayersSection(hooks []corediag.HookTraceEntry, lbl Labels) {
+func buildHookLayersSection(hooks []corediag.HookTraceEntry) {
 	if len(hooks) == 0 {
 		return
 	}
@@ -23,7 +24,7 @@ func buildHookLayersSection(hooks []corediag.HookTraceEntry, lbl Labels) {
 	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
 	ui.Column().Key("diag-detail-hooks").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Text(lbl.HooksTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+		ui.Text(locales.DiagHooksTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 		for idx, hk := range hooks {
 			ui.Column().Key(fmt.Sprintf("diag-hook-%d", idx)).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(hk.Hook).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
@@ -35,17 +36,17 @@ func buildHookLayersSection(hooks []corediag.HookTraceEntry, lbl Labels) {
 						var parts []string
 						switch layer.Outcome {
 						case "answered":
-							parts = append(parts, lbl.HookAnswered)
+							parts = append(parts, locales.DiagHookAnswered())
 						case "failed":
-							parts = append(parts, lbl.HookFailed)
+							parts = append(parts, locales.DiagHookFailed())
 						default:
-							parts = append(parts, lbl.HookNext)
+							parts = append(parts, locales.DiagHookNext())
 						}
 						if layer.ChangedInput {
-							parts = append(parts, lbl.HookChgIn)
+							parts = append(parts, locales.DiagHookChgIn())
 						}
 						if layer.ChangedOutput {
-							parts = append(parts, lbl.HookChgOut)
+							parts = append(parts, locales.DiagHookChgOut())
 						}
 						col := inkMuted
 						if layer.Outcome == "failed" {
@@ -54,43 +55,43 @@ func buildHookLayersSection(hooks []corediag.HookTraceEntry, lbl Labels) {
 						line := fmt.Sprintf("%s · %d · %s", layer.Plugin, layer.Order, strings.Join(parts, "，"))
 						ui.Text(line).Style(s.FontSize(theme.FontCaption), s.TextColor(col))
 					}
-					ui.Text(hookInnerText(hk, lbl)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+					ui.Text(hookInnerText(hk)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
 			})
 		}
 	})
 }
 
-func hookInnerText(hk corediag.HookTraceEntry, lbl Labels) string {
+func hookInnerText(hk corediag.HookTraceEntry) string {
 	if hk.Hook == "tool.approve" {
 		if hk.Inner == "ran" {
-			return lbl.HookAsked
+			return locales.DiagHookAsked()
 		}
-		return lbl.HookNotAsked
+		return locales.DiagHookNotAsked()
 	}
 	switch hk.Inner {
 	case "ran":
-		return lbl.HookRan
+		return locales.DiagHookRan()
 	case "stopped":
-		return lbl.HookStopped
+		return locales.DiagHookStopped()
 	default:
-		return lbl.HookUnreached
+		return locales.DiagHookUnreached()
 	}
 }
 
-func buildDetailInfoTab(entry corediag.Entry, host TraceHost, lbl Labels, ic Icons) {
+func buildDetailInfoTab(entry corediag.Entry, host TraceHost, ic Icons) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	facts := [][2]string{
-		{lbl.StatusLabel, statusFact(entry.Status, lbl)},
-		{lbl.ProviderLabel, entry.Provider},
-		{lbl.ModelLabel, entry.Model},
-		{lbl.CallIDLabel, entry.CallID},
-		{lbl.RequestID, entry.RequestID},
-		{lbl.StartedLabel, FormatMillisDateTime(entry.StartedAt)},
-		{lbl.EndedLabel, FormatMillisDateTime(entry.FinishedAt)},
-		{lbl.ElapsedLabel, durationFact(entry.DurationMs)},
+		{locales.DiagStatusLabel(), statusFact(entry.Status)},
+		{locales.DiagProviderLabel(), entry.Provider},
+		{locales.DiagModelLabel(), entry.Model},
+		{locales.DiagCallIDLabel(), entry.CallID},
+		{locales.DiagRequestID(), entry.RequestID},
+		{locales.DiagStartedLabel(), FormatMillisDateTime(entry.StartedAt)},
+		{locales.DiagEndedLabel(), FormatMillisDateTime(entry.FinishedAt)},
+		{locales.DiagElapsedLabel(), durationFact(entry.DurationMs)},
 	}
 	ui.Column().Key("diag-detail-facts").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		for _, pair := range facts {
@@ -105,22 +106,22 @@ func buildDetailInfoTab(entry corediag.Entry, host TraceHost, lbl Labels, ic Ico
 	})
 	if entry.Usage != nil {
 		if raw, err := json.MarshalIndent(entry.Usage, "", "  "); err == nil {
-			buildDetailCodeBlock("usage", lbl.TokensLabel, string(raw), host, lbl, ic)
+			buildDetailCodeBlock("usage", locales.DiagTokensLabel(), string(raw), host, ic)
 		}
 	}
 }
 
-func buildDetailRawTab(entry corediag.Entry, host TraceHost, lbl Labels, ic Icons) {
+func buildDetailRawTab(entry corediag.Entry, host TraceHost, ic Icons) {
 	pal := theme.Reader()
 	raw, err := corediag.ExportJSON([]corediag.Entry{entry})
 	if err != nil {
 		ui.Text(err.Error()).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
 		return
 	}
-	buildDetailCodeBlock("raw", lbl.TabRaw, string(raw), host, lbl, ic)
+	buildDetailCodeBlock("raw", locales.DiagTabRaw(), string(raw), host, ic)
 }
 
-func buildDetailCodeBlock(key, title, text string, host TraceHost, lbl Labels, _ Icons) {
+func buildDetailCodeBlock(key, title, text string, host TraceHost, _ Icons) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
@@ -130,8 +131,8 @@ func buildDetailCodeBlock(key, title, text string, host TraceHost, lbl Labels, _
 			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Grow(1), s.MinWidth(0))
 			action.CopyButton(action.CopySpec{
 				Key:      "diag-detail-copy-" + key,
-				Label:    lbl.Copy,
-				Tooltip:  lbl.Copy,
+				Label:    locales.DiagCopy(),
+				Tooltip:  locales.DiagCopy(),
 				Text:     func() string { return text },
 				Size:     theme.HeightXS,
 				IconSize: 12,
@@ -154,11 +155,11 @@ func buildDetailCodeBlock(key, title, text string, host TraceHost, lbl Labels, _
 	})
 }
 
-func statusFact(st corediag.Status, lbl Labels) string {
+func statusFact(st corediag.Status) string {
 	if st == "" {
 		return ""
 	}
-	return lbl.StatusText(st)
+	return diagStatusText(st)
 }
 
 func durationFact(ms int64) string {

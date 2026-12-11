@@ -95,8 +95,11 @@ func (a *ExternalUIAdapter) BuildPanelTabOverlay(_ locales.Messages) {
 	}
 	ver := ui.NewSignal(a.promptNotif.Version())
 	ui.OnCleanup(a.promptNotif.Watch(ui.Current(), func() { ver.Set(a.promptNotif.Version()) }))
-	ui.DynamicOn(ver.Get, func(uint64) {
-		if prompt := a.closePrompt.Load(); prompt != nil {
+	ui.DynamicOn(func() *panelClosePrompt {
+		_ = ver.Get()
+		return a.closePrompt.Load()
+	}, func(prompt *panelClosePrompt) {
+		if prompt != nil {
 			a.renderPanelCloseOverlay(prompt)
 		}
 	})

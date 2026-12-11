@@ -236,8 +236,8 @@ func (a *view) cleanupDeletedSessionLocal(cid string) {
 	if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
 		a.CloseSessionMenu()
 	}
-	if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == cid {
-		a.Overlays.RevertConfirm = nil
+	if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID == cid {
+		a.Overlays.Confirms.Revert = nil
 	}
 	a.notifySessionArchivedOrDeleted(cid, true, false)
 	a.pruneHistorySession(cid)
@@ -268,8 +268,8 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
 			a.CloseSessionMenu()
 		}
-		if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == cid {
-			a.Overlays.RevertConfirm = nil
+		if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID == cid {
+			a.Overlays.Confirms.Revert = nil
 		}
 		if !wasArchived && a.RT != nil {
 			a.RT.OnSessionArchived(cid)
@@ -281,7 +281,7 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 
 // persistArchiveWithChildrenAsync 异步持久化归档状态，并补齐仅存在于数据库中的直接子会话来信结清与归档事件。
 func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived bool, notified map[string]bool, gen uint64) {
-	rt, store := a.RT, a.RT.Store
+	rt, store := a.RT, a.RT.Data.Store
 	run := func(async bool) {
 		var extraChildren []string
 		if archived && !wasArchived {
@@ -326,7 +326,7 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 
 // deleteSessionTreeAsync 异步查询全部直接子会话、先结清协作运行态再调用 Store.DeleteTree 并清理全部临时目录。
 func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned map[string]bool) {
-	rt, store := a.RT, a.RT.Store
+	rt, store := a.RT, a.RT.Data.Store
 	run := func(async bool) {
 		if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
 			for _, item := range listed {

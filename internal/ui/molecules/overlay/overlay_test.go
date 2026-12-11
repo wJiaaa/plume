@@ -3,6 +3,8 @@ package overlay
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"slices"
 	"testing"
 	"time"
 
@@ -414,6 +416,93 @@ func TestMenuSectionEmptyAndDialogActionButtonReactiveLabel(t *testing.T) {
 	}
 	if err := tester.Click("Save"); err != nil || !clicked {
 		t.Fatalf("更新后点击 DialogActionButton 失败：err=%v clicked=%v", err, clicked)
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func countMenuTextInkPixels(img *image.RGBA, bounds ui.Rect, bg s.Color) int {
+	x0 := max(img.Bounds().Min.X, int(bounds.X)+34)
+	x1 := min(img.Bounds().Max.X, int(bounds.X+bounds.W)-6)
+	y0 := max(img.Bounds().Min.Y, int(bounds.Y)+2)
+	y1 := min(img.Bounds().Max.Y, int(bounds.Y+bounds.H)-2)
+	ink := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			px := img.RGBAAt(x, y)
+			dr := int(px.R) - int(bg.R)
+			dg := int(px.G) - int(bg.G)
+			db := int(px.B) - int(bg.B)
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr+dg+db > 24 {
+				ink++
+			}
+		}
+	}
+	return ink
+}
+
+func TestMenuItemTitleFallsBackToLabelWhenEmpty(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+	var anchor ui.Element
+
+	tester := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("触发").Ref(&anchor)
+		})
+		Popover(PopoverSpec{
+			Key:          "fallback-pop",
+			Anchor:       anchor,
+			Placement:    PlacementBottom,
+			Align:        AlignStart,
+			Width:        PopoverWidthCompact,
+			MotionPreset: MotionInstant,
+			Label:        func() string { return "回退测试菜单" },
+			Body: func(_ ui.Element) {
+				MenuItem(MenuItemSpec{
+					Key:   "mi-label-only",
+					Icon:  icons.Pencil,
+					Label: "编辑消息",
+				})
+				MenuItem(MenuItemSpec{
+					Key:      "mi-two-line-label-only",
+					Icon:     icons.FileText,
+					Label:    "打开文件",
+					Subtitle: "在预览面板查看",
+				})
+			},
+		})
+	}, 480, 320)
+	defer tester.Close()
+	tester.Frame()
+	tester.Frame()
+
+	texts := tester.Texts()
+	if slices.Contains(texts, "") {
+		t.Fatalf("MenuItem 漏传 Title 时不应渲染空 ui.Text(\"\")，texts=%q", texts)
+	}
+	img := tester.Image()
+	for _, want := range []string{"编辑消息", "打开文件"} {
+		if !slices.Contains(texts, want) {
+			t.Fatalf("MenuItem Title 回退 Label 后文本树应包含 %q，texts=%q", want, texts)
+		}
+		info, ok := tester.AccessByRole(ui.RoleMenuItem, want)
+		if !ok {
+			t.Fatalf("未找到菜单项无障碍节点 %q", want)
+		}
+		if ink := countMenuTextInkPixels(img, info.Bounds, p.Float); ink < 15 {
+			t.Fatalf("菜单项 %q 右侧文字区域未绘制可见文字（ink=%d bounds=%+v）", want, ink, info.Bounds)
+		}
 	}
 	assertNoReactiveIssues(t, tester)
 }

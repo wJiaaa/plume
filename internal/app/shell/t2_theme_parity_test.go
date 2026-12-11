@@ -32,8 +32,8 @@ func TestT2ShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 		t.Fatalf("默认初始 UI 字体应为空，got=%q", initFont)
 	}
 
-	// 1. 纯切换 UIFont（明暗/强调色/对比度均不变）：窗口原生 ui.Theme.Font 必须实时更新且零重建。
-	h.app.Prefs.UIFont = "SF Pro Text"
+	// 1. 纯切换浅色模式 UI 字体（明暗/强调色/对比度均不变）：窗口原生 ui.Theme.Font 必须实时更新且零重建。
+	h.app.Prefs.LightUIFont = "SF Pro Text"
 	h.app.Signals.Notify(kit.DomainTheme)
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Font; !strings.Contains(got, "SF Pro Text") {
@@ -43,7 +43,7 @@ func TestT2ShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 		t.Fatalf("纯切换 UIFont 触发了根重建：viewRuns=%d", h.viewRuns)
 	}
 
-	h.app.Prefs.UIFont = "Helvetica"
+	h.app.Prefs.LightUIFont = "Helvetica"
 	h.app.Signals.Notify(kit.DomainTheme)
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Font; !strings.Contains(got, "Helvetica") {
@@ -85,8 +85,8 @@ func TestT2ShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	h.tester.SetWindowActive(true)
 	h.tester.Frame()
 
-	// 强调色切换（索引 2 对应 AccentEmerald）
-	h.app.Prefs.Accent = 2
+	// 强调色切换（AccentEmerald #10B981）
+	h.app.Prefs.DarkAccentColor = "#10B981"
 	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
@@ -156,7 +156,7 @@ func TestT2ShellAppearanceThemedBoxCardsStayIsolated(t *testing.T) {
 	h.tester.Frame()
 	h.tester.SetWindowActive(false)
 	h.tester.Frame()
-	h.app.Prefs.UIFont = "Menlo"
+	h.app.Prefs.DarkUIFont = "Menlo"
 	h.app.Signals.Notify(kit.DomainTheme)
 	h.tester.Frame()
 

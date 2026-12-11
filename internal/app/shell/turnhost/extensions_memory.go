@@ -36,8 +36,8 @@ type PluginDetailInfo = sidebarext.PluginDetailInfo
 // InstalledPluginMeta 转发 stateext.InstalledPluginMeta，供 shell 装配目录快照元数据而不越界直引 state/extensions。
 type InstalledPluginMeta = stateext.InstalledPluginMeta
 
-// Host 声明 turnhost 包对跨业务域（面板、导航、轮次与模型）的显式回调依赖，取代隐式 state.Bus 访问。
-type Host struct {
+// SessionOps 封装 turnhost 对会话导航、压缩进度与记忆/计划面板入口的回调依赖（7 字段）。
+type SessionOps struct {
 	FileLink                *chatfilelink.Host
 	ModelMenu               *chatmodelmenu.Host
 	ApplyCompactionProgress func(
@@ -50,16 +50,17 @@ type Host struct {
 		beforeMsgs, afterMsgs int,
 		run *session.CompactionRun,
 	)
+	InvalidateAutocompleteCaches func()
+	OpenMemoryDocumentPreview    func(sessionID, docID, name string, raw []byte) error
+	OpenPlanPanel                func(sid, reqID, title, filePath, md string)
+	OpenSession                  func(id string)
+}
+
+// TurnOps 封装 turnhost 构造模型、一次性文本生成、投递消息与管家控制回调（7 字段）。
+type TurnOps struct {
 	CreateTurnModel               func(m state.ComposerModel) agent.Model
 	RunOneshotText                func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
 	ResolveComposerModelPricing   func(m state.ComposerModel) *llm.ModelPricing
-	InvalidateAutocompleteCaches  func()
-	OpenMemoryDocumentPreview     func(sessionID, docID, name string, raw []byte) error
-	OpenPlanPanel                 func(sid, reqID, title, filePath, md string)
-	OpenSession                   func(id string)
-	RebindFilesPanel              func(st *state.FilesPanelState, cwd string, extra []string, force bool)
-	RefreshGitPanel               func(st *state.GitPanelState)
-	RefreshPreviewIfChanged       func(st *state.PreviewPanelState)
 	SendMessageToViewWithDelivery func(
 		v *state.SessionView,
 		allowCreate bool,
@@ -69,19 +70,38 @@ type Host struct {
 		deliver commands.Delivery,
 		later bool,
 	)
+	OnAssistantDelta func(sessionID, delta string)
+	ClaimSteward     func(pluginID string) error
+	StopSteward      func()
+}
+
+// WorkspaceOps 封装 turnhost 刷新工作区文件/Git/预览面板与广播文件变更回调（5 字段）。
+type WorkspaceOps struct {
+	RebindFilesPanel        func(st *state.FilesPanelState, cwd string, extra []string, force bool)
+	RefreshGitPanel         func(st *state.GitPanelState)
+	RefreshPreviewIfChanged func(st *state.PreviewPanelState)
 	SyncOpenPanelsWorkspace func(force bool)
-	ApproveLocalTrust       func(ctx context.Context, pluginID string, devMode bool) error
-	RevokeLocalTrust        func(ctx context.Context, pluginID string) error
-	RefreshPlugins          func(ctx context.Context) error
-	InspectLocalDir         func(dir string) (marketops.LocalInspectInfo, error)
-	PluginDetailMeta        func(pluginID string) (sidebarext.PluginDetailInfo, bool)
-	InstalledPluginMeta     func() map[string]stateext.InstalledPluginMeta
-	OnPluginUninstalled     func(pluginID string)
-	OnAssistantDelta        func(sessionID, delta string)
-	ClaimSteward            func(pluginID string) error
-	StopSteward             func()
-	OpenPluginSettings      func(pluginID string)
 	OnWorkspaceMutated      func(cwd string, paths ...string)
+}
+
+// ExtensionOps 封装 turnhost 对外部插件信任、目录扫描、元数据与卸载同步的回调（8 字段）。
+type ExtensionOps struct {
+	ApproveLocalTrust   func(ctx context.Context, pluginID string, devMode bool) error
+	RevokeLocalTrust    func(ctx context.Context, pluginID string) error
+	RefreshPlugins      func(ctx context.Context) error
+	InspectLocalDir     func(dir string) (marketops.LocalInspectInfo, error)
+	PluginDetailMeta    func(pluginID string) (sidebarext.PluginDetailInfo, bool)
+	InstalledPluginMeta func() map[string]stateext.InstalledPluginMeta
+	OnPluginUninstalled func(pluginID string)
+	OpenPluginSettings  func(pluginID string)
+}
+
+// Host 组合 turnhost 包所需的四个正交跨业务域子契约，取代隐式 state.Bus 访问。
+type Host struct {
+	SessionOps
+	TurnOps
+	WorkspaceOps
+	ExtensionOps
 }
 
 func (h *Host) orEmpty() *Host {
@@ -101,10 +121,10 @@ func newStoreSessionSource(rt *state.Runtime) memory.SessionSource {
 }
 
 func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.EndedSession, error) {
-	if src == nil || src.rt == nil || src.rt.Store == nil {
+	if src == nil || src.rt == nil || src.rt.Data.Store == nil {
 		return nil, nil
 	}
-	summaries, err := src.rt.Store.List(ctx)
+	summaries, err := src.rt.Data.Store.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -115,15 +135,15 @@ func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.
 		}
 		running := src.rt.Agent != nil && string(src.rt.Agent.DeliveryBus().State(sum.ID)) == "running"
 		cwd := strings.TrimSpace(sum.CWD)
-		if cwd == "" && src.rt.ExtBundle != nil {
-			cwd = src.rt.ExtBundle.SessionCWD(sum.ID)
+		if cwd == "" && src.rt.Ext.ExtBundle != nil {
+			cwd = src.rt.Ext.ExtBundle.SessionCWD(sum.ID)
 		}
 		entry := memory.EndedSession{
 			ID: sum.ID, CWD: cwd, IsSubsession: sum.IsSubsession(),
 			IsRunning: running, EndedAt: time.UnixMilli(sum.UpdatedAt),
 		}
 		if !running {
-			if msgs, mErr := src.rt.Store.Messages(ctx, sum.ID); mErr == nil && len(msgs) > 0 {
+			if msgs, mErr := src.rt.Data.Store.Messages(ctx, sum.ID); mErr == nil && len(msgs) > 0 {
 				entry.Messages = convertToTranscriptMessages(msgs)
 			}
 		}
@@ -274,11 +294,21 @@ func recordOneshotSpend(
 		return
 	}
 	nowMs, turns := time.Now().UnixMilli(), 1
-	_ = ag.RecordSpend(ctx, agent.SpendRecord{
-		SessionID: sessionID, Timestamp: nowMs, StartedAt: startedAt, FinishedAt: nowMs,
-		Provider: cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.ProviderID)), Model: cfg.ModelID, Pricing: pricing,
-		Input: max(0, usage.InputTokens), Output: max(0, usage.OutputTokens),
-		CacheRead: max(0, usage.CacheReadTokens), CacheWrite: max(0, usage.CacheWriteTokens), Turns: &turns,
+	_ = ag.RecordSpend(ctx, agent.TurnSpendInput{
+		Record: session.SpendRecord{
+			SessionID:  sessionID,
+			Timestamp:  nowMs,
+			Provider:   cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.ProviderID)),
+			Model:      cfg.ModelID,
+			Input:      max(0, usage.InputTokens),
+			Output:     max(0, usage.OutputTokens),
+			CacheRead:  max(0, usage.CacheReadTokens),
+			CacheWrite: max(0, usage.CacheWriteTokens),
+			Turns:      &turns,
+		},
+		StartedAt:  startedAt,
+		FinishedAt: nowMs,
+		Pricing:    pricing,
 	})
 }
 
@@ -376,57 +406,52 @@ func collectInstalledPluginMeta(s *state.App, th *Host, sources []coremarket.Res
 	return marketops.CollectInstalledPluginMeta(s, base, sources)
 }
 
-func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDeps marketops.Deps, notify func()) {
-	h.OnPickLocalPluginDir = func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb) }
-	h.OnInspectLocalDir = func(dir string) { marketops.InspectLocalDirAsync(s, mktDeps, dir) }
-	h.OnConfirmLocalUpload = func(a sidebarext.LocalUploadApproval) error {
-		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
-	}
-	h.OnUninstallLocalPlugin = func(id string) error { return marketops.UninstallLocalPluginAsync(s, mktDeps, id) }
-	if th != nil && th.PluginDetailMeta != nil {
-		h.PluginDetailMeta = th.PluginDetailMeta
-	}
-	h.OnClaimSteward = func(pluginID string) error {
-		if th == nil || th.ClaimSteward == nil {
-			return errors.New("当前宿主尚未接入插件代管运行时")
-		}
-		if err := th.ClaimSteward(pluginID); err != nil {
-			return err
-		}
-		notify()
-		return nil
-	}
-	h.OnStopSteward = func() {
-		if th != nil && th.StopSteward != nil {
-			th.StopSteward()
-		}
-		s.AgentRuntime.Steward = state.StewardBannerState{}
-		notify()
-	}
-	h.OnOpenPluginSettings = func(pluginID string) {
-		if th != nil && th.OpenPluginSettings != nil {
-			th.OpenPluginSettings(pluginID)
-			return
-		}
-		s.Settings.SettingsSection, s.Settings.SettingsOpen = state.SecPlugins, true
-		notifyDomains(s, kit.DomainSettings, kit.DomainOverlays)
-		notify()
-	}
-	h.BuildPluginInlineSettings = func(pluginID string) bool {
-		if s.RT == nil || s.RT.Plugins == nil {
+func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify func()) sidebarext.PluginsOpsHost {
+	return sidebarext.PluginsOpsHost{
+		OnInspectLocalDir:      func(dir string) { marketops.InspectLocalDirAsync(s, mktDeps, dir) },
+		OnUninstallLocalPlugin: func(id string) error { return marketops.UninstallLocalPluginAsync(s, mktDeps, id) },
+		OnClaimSteward: func(pluginID string) error {
+			if th == nil || th.ClaimSteward == nil {
+				return errors.New(locales.ExtStewardErrHostUnavailable())
+			}
+			if err := th.ClaimSteward(pluginID); err != nil {
+				return err
+			}
+			notify()
+			return nil
+		},
+		OnStopSteward: func() {
+			if th != nil && th.StopSteward != nil {
+				th.StopSteward()
+			}
+			s.AgentRuntime.Steward = state.StewardBannerState{}
+			notify()
+		},
+		OnOpenPluginSettings: func(pluginID string) {
+			if th != nil && th.OpenPluginSettings != nil {
+				th.OpenPluginSettings(pluginID)
+				return
+			}
+			s.Settings.SettingsSection, s.Settings.SettingsOpen = state.SecPlugins, true
+			notifyDomains(s, kit.DomainSettings, kit.DomainOverlays)
+			notify()
+		},
+		BuildPluginInlineSettings: func(pluginID string) bool {
+			if s.RT == nil || s.RT.Ext == nil || s.RT.Ext.Plugins == nil {
+				return false
+			}
+			if sc := s.RT.Ext.Plugins.SettingsContributorFor(pluginID); sc != nil {
+				sc.BuildSettingsBody(locales.In(currentUILocale()))
+				return true
+			}
 			return false
-		}
-		if sc := s.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
-			sc.BuildSettingsBody(locales.In(currentUILocale()))
-			return true
-		}
-		return false
+		},
+		StewardActivePluginID: func() string {
+			if s.AgentRuntime.Steward.Active {
+				return s.AgentRuntime.Steward.PluginID
+			}
+			return ""
+		},
+		StewardDisplayName: func() string { return s.AgentRuntime.Steward.DisplayName },
 	}
-	h.StewardActiveFunc = func() string {
-		if s.AgentRuntime.Steward.Active {
-			return s.AgentRuntime.Steward.PluginID
-		}
-		return ""
-	}
-	h.StewardDisplayNameFunc = func() string { return s.AgentRuntime.Steward.DisplayName }
 }

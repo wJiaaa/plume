@@ -45,18 +45,20 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 	if id == state.SecStorage {
 		storage.RefreshStorageInfo(a.App)
 	}
+	a.SyncSettingsSignals()
 	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) openCommandsSettings() {
 	a.CloseTransientPopovers()
-	a.Overlays.CmdKOpen = false
+	a.Overlays.CmdK.Open = false
 	st := a.commandsState()
 	st.ResetOverlays()
 	a.Settings.SettingsCommandsActive = false
 	a.Settings.SettingsSection = state.SecCommands
 	a.Settings.SettingsOpen = true
 	st.Notify()
+	a.SyncSettingsSignals()
 	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
@@ -93,8 +95,7 @@ func (a *view) commandsSettingsHost(m locales.Messages) commandsview.Host {
 		})
 	}
 	return commandsview.Host{
-		Projects:       a.commandsSettingsProjects(),
-		ProjectsFn:     a.commandsSettingsProjects,
+		Projects:       a.commandsSettingsProjects,
 		Builtins:       builtins,
 		DataDir:        a.DataDir,
 		Reduced:        a.ReduceMotion(),
@@ -115,7 +116,7 @@ func (a *view) buildCommandsSettingsPage(m locales.Messages) {
 		return
 	}
 	if a.Settings.SettingsSection == state.SecCommands {
-		cwd := commands.IsAbsoluteProject(st.ActiveCWD(host.Projects))
+		cwd := commands.IsAbsoluteProject(st.ActiveCWD(a.commandsSettingsProjects()))
 		key := a.DataDir + "\x00" + cwd
 		if !a.Settings.SettingsCommandsActive || (!st.Loading && st.LoadedKey != key) {
 			a.Settings.SettingsCommandsActive = true
@@ -127,13 +128,13 @@ func (a *view) buildCommandsSettingsPage(m locales.Messages) {
 }
 
 func (a *view) buildCommandDiagnosticsExtras(st *commandsview.State, _ commandsview.Host) {
-	if a.RT == nil || a.RT.ExtBundle == nil || a.RT.ExtBundle.Commands == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.ExtBundle == nil || a.RT.Ext.ExtBundle.Commands == nil {
 		return
 	}
 	memset.BuildCommandDiagnosticsSection(memset.CommandDiagnosticsHost{
-		Manager:    a.RT.ExtBundle.Commands,
+		Manager:    a.RT.Ext.ExtBundle.Commands,
 		AppDataDir: a.DataDir,
-		WorkspaceDirFunc: func() string {
+		WorkspaceDir: func() string {
 			_ = st.WatchRev()
 			_ = a.Signals.Watch(kit.DomainSettings)
 			return strings.TrimSpace(a.commandsSettingsActiveCWD())

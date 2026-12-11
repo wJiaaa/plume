@@ -115,15 +115,59 @@ func (p *externalPlugin) runSingleflightStart(
 		}
 	}()
 
-	// 2. 登记本次在途启动取消句柄与双轨信任身份并复核候选未过时。
+	// 2. 登记在途取消句柄与双轨信任身份，并制备/核验不可变 staging 映像。
+	if cerr := p.claimStartingCandidate(snap, startCancel, isProbe); cerr != nil {
+		return nil, cerr
+	}
+	img, serr := p.stageAndVerifyImage(snap, cachedImg, isProbe)
+	if serr != nil {
+		return nil, serr
+	}
+
+	// 3. 按需解析托管 Node 可执行路径、准备隔离目录并派生沙箱子进程。
+	nodeBinPath, nerr := p.resolveManagedNodeBinary(callerCtx, callCtx, startCtx, img, isProbe)
+	if nerr != nil {
+		return nil, nerr
+	}
+	childTmp, pluginDataDir, derr := p.prepareLaunchDirs(callerCtx, callCtx, startCtx, isProbe)
+	if derr != nil {
+		return nil, derr
+	}
+	child, lerr := p.launchSandboxProcess(callerCtx, startCtx, snap, img, childTmp, pluginDataDir, nodeBinPath, isProbe)
+	if lerr != nil {
+		return nil, lerr
+	}
+
+	wantConc := resolveRequestedToolConcurrency(snap)
+	genSeq := p.host.nextInstanceGen.Add(1)
+	inst := newRunningInstance(p.host, p, snap, img, genSeq, childTmp, child, wantConc, bindInst, releaseGlobal)
+	handedOffToInstance = true
+
+	// 4. 完成 v2 hello 握手与并发度协商，并按 L1→L2 锁序原子发布就绪实例。
+	helloResp, herr := p.negotiateAndHandshake(callerCtx, startCtx, snap, inst, wantConc, isProbe)
+	if herr != nil {
+		return nil, herr
+	}
+	if perr := p.publishReadyInstance(snap, img, inst, helloResp.Features, isProbe); perr != nil {
+		return nil, perr
+	}
+	inst.startBackgroundLoops()
+	return inst, nil
+}
+
+func (p *externalPlugin) claimStartingCandidate(
+	snap trust.DiscoveredPlugin,
+	startCancel context.CancelFunc,
+	isProbe bool,
+) *pluginapi.Error {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if _, cerr := p.checkCallableLocked(); cerr != nil || p.current.Generation != snap.Generation {
 		p.breaker.releaseProbeNeutral(isProbe)
 		if p.state == StateStarting {
 			p.state = p.idleFallbackStateLocked()
 		}
-		p.mu.Unlock()
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded before launch")
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded before launch")
 	}
 	p.startCancel = startCancel
 	p.startingOrigin = snap.Origin
@@ -135,9 +179,14 @@ func (p *externalPlugin) runSingleflightStart(
 	p.startingArtifactSHA = snap.ArtifactSHA256
 	p.startingUIDigest = snap.UIAssetsDigest
 	p.startingImage = nil
-	p.mu.Unlock()
+	return nil
+}
 
-	// 3. 启动前核验或复制后端产物与 UIAssets 到宿主不可变私有 staging。
+func (p *externalPlugin) stageAndVerifyImage(
+	snap trust.DiscoveredPlugin,
+	cachedImg *VerifiedImage,
+	isProbe bool,
+) (VerifiedImage, *pluginapi.Error) {
 	var (
 		img VerifiedImage
 		err error
@@ -153,7 +202,7 @@ func (p *externalPlugin) runSingleflightStart(
 			}
 			p.breaker.releaseProbeNeutral(isProbe)
 			p.mu.Unlock()
-			return nil, transport.ToHostPluginErr(err, pluginapi.CodeUntrusted)
+			return VerifiedImage{}, transport.ToHostPluginErr(err, pluginapi.CodeUntrusted)
 		}
 	}
 
@@ -179,78 +228,98 @@ func (p *externalPlugin) runSingleflightStart(
 	h.mu.RUnlock()
 	if !stillCurrentAndTrusted {
 		p.finishStartNeutral(isProbe)
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded or untrusted after staging")
+		return VerifiedImage{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded or untrusted after staging")
 	}
+	return img, nil
+}
 
-	// 4. Node 运行轨按需解析托管 Node 可执行路径（透传 startCtx，确保 Host.Close 或启动超时可即时打断下载）。
-	var nodeBinPath string
-	if img.Runtime == pluginapi.RuntimeNode {
-		h.cbMu.RLock()
-		resolver := h.nodeBinaryResolver
-		h.cbMu.RUnlock()
-		if resolver == nil {
-			p.finishStartNeutral(isProbe)
-			return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node runtime resolver is not configured")
-		}
-		resolved, rerr := resolver(startCtx)
-		if rerr != nil || strings.TrimSpace(resolved) == "" {
-			p.finishStartNeutral(isProbe)
-			if rerr != nil {
-				if errors.Is(callerCtx.Err(), context.Canceled) {
-					return nil, pluginapi.NewError(pluginapi.CodeCancelled, "node runtime resolution cancelled by caller")
-				}
-				if h.closed.Load() {
-					return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during node runtime resolution")
-				}
-				if errors.Is(rerr, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-					return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "node runtime resolution timed out")
-				}
-				if errors.Is(rerr, context.Canceled) {
-					return nil, pluginapi.NewError(pluginapi.CodeCancelled, "node runtime resolution cancelled")
-				}
-				return nil, transport.ToHostPluginErr(rerr, pluginapi.CodeIsolationUnavailable)
+func (p *externalPlugin) resolveManagedNodeBinary(
+	callerCtx, callCtx, startCtx context.Context,
+	img VerifiedImage,
+	isProbe bool,
+) (string, *pluginapi.Error) {
+	if img.Runtime != pluginapi.RuntimeNode {
+		return "", nil
+	}
+	h := p.host
+	h.cbMu.RLock()
+	resolver := h.nodeBinaryResolver
+	h.cbMu.RUnlock()
+	if resolver == nil {
+		p.finishStartNeutral(isProbe)
+		return "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node runtime resolver is not configured")
+	}
+	resolved, rerr := resolver(startCtx)
+	if rerr != nil || strings.TrimSpace(resolved) == "" {
+		p.finishStartNeutral(isProbe)
+		if rerr != nil {
+			if errors.Is(callerCtx.Err(), context.Canceled) {
+				return "", pluginapi.NewError(pluginapi.CodeCancelled, "node runtime resolution cancelled by caller")
 			}
-			return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node binary path is empty")
+			if h.closed.Load() {
+				return "", pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during node runtime resolution")
+			}
+			if errors.Is(rerr, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+				return "", pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "node runtime resolution timed out")
+			}
+			if errors.Is(rerr, context.Canceled) {
+				return "", pluginapi.NewError(pluginapi.CodeCancelled, "node runtime resolution cancelled")
+			}
+			return "", transport.ToHostPluginErr(rerr, pluginapi.CodeIsolationUnavailable)
 		}
-		nodeBinPath = resolved
+		return "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node binary path is empty")
 	}
+	return resolved, nil
+}
 
-	// 5. 创建仅该子进程代际使用的私有临时目录与插件持久化数据目录。
+func (p *externalPlugin) prepareLaunchDirs(
+	callerCtx, callCtx, startCtx context.Context,
+	isProbe bool,
+) (childTmp, pluginDataDir string, perr *pluginapi.Error) {
+	h := p.host
 	tmpBase := filepath.Join(h.cfg.StagingDir, ".tmp")
 	if err := os.MkdirAll(tmpBase, 0o700); err != nil {
 		p.finishStartInfraFailure(isProbe, fmt.Sprintf("tmp:%s:%d", p.id, h.clock.Now().UnixNano()))
-		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, fmt.Sprintf("failed to create isolated temp base dir: %v", err))
+		return "", "", pluginapi.NewError(pluginapi.CodeHandlerError, fmt.Sprintf("failed to create isolated temp base dir: %v", err))
 	}
 	childTmp, err := os.MkdirTemp(tmpBase, "run-*")
 	if err != nil {
 		p.finishStartInfraFailure(isProbe, fmt.Sprintf("tmp:%s:%d", p.id, h.clock.Now().UnixNano()))
-		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to create isolated temp dir")
+		return "", "", pluginapi.NewError(pluginapi.CodeHandlerError, "failed to create isolated temp dir")
 	}
-	var pluginDataDir string
 	if h.cfg.DataDir != "" {
 		pluginDataDir = filepath.Join(h.cfg.DataDir, "plugin-data", p.id)
 		if err := os.MkdirAll(pluginDataDir, 0o700); err != nil {
 			_ = os.RemoveAll(childTmp)
 			p.finishStartInfraFailure(isProbe, fmt.Sprintf("datadir:%s:%d", p.id, h.clock.Now().UnixNano()))
-			return nil, pluginapi.NewError(pluginapi.CodeHandlerError, fmt.Sprintf("failed to create plugin data dir: %v", err))
+			return "", "", pluginapi.NewError(pluginapi.CodeHandlerError, fmt.Sprintf("failed to create plugin data dir: %v", err))
 		}
 	}
-
 	if errors.Is(callerCtx.Err(), context.Canceled) {
 		_ = os.RemoveAll(childTmp)
 		p.finishStartNeutral(isProbe)
-		return nil, pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled before launch")
+		return "", "", pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled before launch")
 	}
 	if h.closed.Load() || startCtx.Err() != nil {
 		_ = os.RemoveAll(childTmp)
 		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 			p.finishStartInfraFailure(isProbe, fmt.Sprintf("dl:%s:%d", p.id, h.clock.Now().UnixNano()))
-			return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "startup deadline exceeded")
+			return "", "", pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "startup deadline exceeded")
 		}
 		p.finishStartNeutral(isProbe)
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup aborted")
+		return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup aborted")
 	}
+	return childTmp, pluginDataDir, nil
+}
 
+func (p *externalPlugin) launchSandboxProcess(
+	callerCtx, startCtx context.Context,
+	snap trust.DiscoveredPlugin,
+	img VerifiedImage,
+	childTmp, pluginDataDir, nodeBinPath string,
+	isProbe bool,
+) (Child, *pluginapi.Error) {
+	h := p.host
 	memMB := pluginapi.DefaultMemoryMB
 	if snap.Manifest.Limits != nil && snap.Manifest.Limits.MaxMemoryMB > 0 {
 		memMB = snap.Manifest.Limits.MaxMemoryMB
@@ -273,42 +342,49 @@ func (p *externalPlugin) runSingleflightStart(
 		AllowNetwork:   false,
 		AllowSubprocs:  false,
 	})
-	if err != nil {
-		_ = os.RemoveAll(childTmp)
-		if errors.Is(callerCtx.Err(), context.Canceled) {
-			p.finishStartNeutral(isProbe)
-			return nil, pluginapi.NewError(pluginapi.CodeCancelled, "launch cancelled by caller")
-		}
-		if h.closed.Load() {
-			p.finishStartNeutral(isProbe)
-			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during launch")
-		}
-		perr := transport.ToHostPluginErr(err, pluginapi.CodeIsolationUnavailable)
-		if perr.Code == pluginapi.CodeIsolationUnavailable || perr.Code == pluginapi.CodeUntrusted || perr.Code == pluginapi.CodeInvalidManifest {
-			p.finishStartNeutral(isProbe)
-			return nil, perr
-		}
-		p.finishStartInfraFailure(isProbe, fmt.Sprintf("launch:%s:%d", p.id, h.clock.Now().UnixNano()))
+	if err == nil {
+		return child, nil
+	}
+	_ = os.RemoveAll(childTmp)
+	if errors.Is(callerCtx.Err(), context.Canceled) {
+		p.finishStartNeutral(isProbe)
+		return nil, pluginapi.NewError(pluginapi.CodeCancelled, "launch cancelled by caller")
+	}
+	if h.closed.Load() {
+		p.finishStartNeutral(isProbe)
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during launch")
+	}
+	perr := transport.ToHostPluginErr(err, pluginapi.CodeIsolationUnavailable)
+	if perr.Code == pluginapi.CodeIsolationUnavailable || perr.Code == pluginapi.CodeUntrusted || perr.Code == pluginapi.CodeInvalidManifest {
+		p.finishStartNeutral(isProbe)
 		return nil, perr
 	}
+	p.finishStartInfraFailure(isProbe, fmt.Sprintf("launch:%s:%d", p.id, h.clock.Now().UnixNano()))
+	return nil, perr
+}
 
+func resolveRequestedToolConcurrency(snap trust.DiscoveredPlugin) int {
 	wantConc := pluginapi.DefaultToolConcurrency
 	if snap.Manifest.Limits != nil && snap.Manifest.Limits.MaxToolConcurrency > 0 {
 		wantConc = snap.Manifest.Limits.MaxToolConcurrency
 	}
-	wantConc = clampToolConcurrency(wantConc)
+	return clampToolConcurrency(wantConc)
+}
 
-	genSeq := h.nextInstanceGen.Add(1)
-	inst := newRunningInstance(h, p, snap, img, genSeq, childTmp, child, wantConc, bindInst, releaseGlobal)
-	handedOffToInstance = true
-
-	// 6. 首请求 v2 hello 握手与工具并发度协商（计入调用者总预算，最多 3s）。
+func (p *externalPlugin) negotiateAndHandshake(
+	callerCtx, startCtx context.Context,
+	snap trust.DiscoveredPlugin,
+	inst *runningInstance,
+	wantConc int,
+	isProbe bool,
+) (pluginapi.HelloResponse, *pluginapi.Error) {
+	h := p.host
 	wantVer, negErr := pluginapi.Negotiate(h.cfg.HostAPI, snap.Manifest.API)
 	if negErr != nil {
 		_ = inst.terminate(false, 0)
 		inst.failRecorded.Store(true)
 		p.finishStartNeutral(isProbe)
-		return nil, transport.ToHostPluginErr(negErr, pluginapi.CodeIncompatible)
+		return pluginapi.HelloResponse{}, transport.ToHostPluginErr(negErr, pluginapi.CodeIncompatible)
 	}
 	helloResp, herr := inst.transport.Hello(startCtx, pluginapi.HelloRequest{
 		PluginID:       snap.Manifest.ID,
@@ -325,23 +401,32 @@ func (p *externalPlugin) runSingleflightStart(
 		inst.failRecorded.Store(true)
 		if errors.Is(callerCtx.Err(), context.Canceled) {
 			p.finishStartNeutral(isProbe)
-			return nil, pluginapi.NewError(pluginapi.CodeCancelled, "handshake cancelled by caller")
+			return pluginapi.HelloResponse{}, pluginapi.NewError(pluginapi.CodeCancelled, "handshake cancelled by caller")
 		}
 		if h.closed.Load() {
 			p.finishStartNeutral(isProbe)
-			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during handshake")
+			return pluginapi.HelloResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during handshake")
 		}
 		p.finishStartInfraFailure(isProbe, inst.instanceFailToken)
-		return nil, transport.ToHostPluginErr(herr, pluginapi.CodeProtocolError)
+		return pluginapi.HelloResponse{}, transport.ToHostPluginErr(herr, pluginapi.CodeProtocolError)
 	}
-
 	effConc := wantConc
 	if helloResp.Concurrency > 0 && helloResp.Concurrency < effConc {
 		effConc = helloResp.Concurrency
 	}
 	inst.setToolConcurrency(effConc)
+	return helloResp, nil
+}
 
-	// 7. 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关、信任仍有效且候选代际未过时。
+func (p *externalPlugin) publishReadyInstance(
+	snap trust.DiscoveredPlugin,
+	img VerifiedImage,
+	inst *runningInstance,
+	features []string,
+	isProbe bool,
+) *pluginapi.Error {
+	// 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关、信任仍有效且候选代际未过时。
+	h := p.host
 	h.mu.Lock()
 	p.mu.Lock()
 	validToPublish := !h.closed.Load() &&
@@ -362,8 +447,8 @@ func (p *externalPlugin) runSingleflightStart(
 		p.activeInst = inst
 		p.state = StateReady
 		p.helloFeatureGen = snap.Generation
-		p.helloFeatures = make(map[string]struct{}, len(helloResp.Features))
-		for _, f := range helloResp.Features {
+		p.helloFeatures = make(map[string]struct{}, len(features))
+		for _, f := range features {
 			p.helloFeatures[f] = struct{}{}
 		}
 		p.clearStartingLocked()
@@ -378,9 +463,7 @@ func (p *externalPlugin) runSingleflightStart(
 		_ = inst.terminate(false, 0)
 		inst.failRecorded.Store(true)
 		p.finishStartNeutral(isProbe)
-		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup superseded or host closed")
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin startup superseded or host closed")
 	}
-
-	inst.startBackgroundLoops()
-	return inst, nil
+	return nil
 }

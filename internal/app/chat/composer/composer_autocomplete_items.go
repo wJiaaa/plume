@@ -136,9 +136,9 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	}
 	var items []state.AcItem
 	hasDynamicPlugins := (trig.Kind == state.TriggerSlash && a.host.EngineSlashCommands != nil) ||
-		(a.RT != nil && a.RT.Plugins != nil &&
-			((trig.Kind == state.TriggerAt && len(a.RT.Plugins.MentionContributors()) > 0) ||
-				((trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) && len(a.RT.Plugins.CommandContributors()) > 0)))
+		(a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil &&
+			((trig.Kind == state.TriggerAt && len(a.RT.Ext.Plugins.MentionContributors()) > 0) ||
+				((trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) && len(a.RT.Ext.Plugins.CommandContributors()) > 0)))
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {

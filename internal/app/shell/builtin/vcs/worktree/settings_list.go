@@ -19,7 +19,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Context) {
+func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette]) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
@@ -57,12 +57,12 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 
 	ui.Column().Key("wt-settings-list-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(wtLocFn(c, locales.Messages.WtSettingsListTitle)).Style(
+			ui.Text(wtLocFn(locales.Messages.WtSettingsListTitle)).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 			)
 			action.Button(action.ButtonSpec{
 				Key:      "wt-settings-refresh",
-				Label:    wtLocFn(c, locales.Messages.WtSettingsRefresh),
+				Label:    wtLocFn(locales.Messages.WtSettingsRefresh),
 				Icon:     icons.RefreshCw,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeXS,
@@ -76,7 +76,7 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 				s.Width(s.Fill), s.Padding(theme.Space20), s.BorderWidth(1), cardStyle,
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsListEmpty)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsListEmpty)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
 			})
 		})
 
@@ -90,7 +90,7 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 					ui.Show(showDividerFn, func() {
 						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(lineSoft))
 					})
-					p.buildManagedWorktreeRow(r, c, sessionID, lookupItem)
+					p.buildManagedWorktreeRow(r, sessionID, lookupItem)
 				})
 			})
 		})
@@ -98,7 +98,7 @@ func (p *Plugin) buildSettingsManagedList(r ui.Reader[theme.Palette], c *ui.Cont
 }
 
 func (p *Plugin) buildManagedWorktreeRow(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	sessionID string, lookup func(string) (wt.ManagedWorktree, int, bool),
 ) {
 	var initItem wt.ManagedWorktree
@@ -122,7 +122,7 @@ func (p *Plugin) buildManagedWorktreeRow(
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	statusColFn := func() s.Color {
-		_, col := managedStatusBadge(readItem(), r.Get(), wtLocNow(c))
+		_, col := managedStatusBadge(readItem(), r.Get(), wtLocNow())
 		return col
 	}
 
@@ -143,7 +143,7 @@ func (p *Plugin) buildManagedWorktreeRow(
 					s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				).Tooltip(func() string { return readItem().Record.Root })
 				ui.Text(func() string {
-					txt, _ := managedStatusBadge(readItem(), r.Peek(), locales.In(c.Locale()))
+					txt, _ := managedStatusBadge(readItem(), r.Peek(), locales.In(locales.ActiveLocale()))
 					return txt
 				}).Style(s.FontSize(11), s.TextColor(statusColFn), s.SingleLine(true), s.NoShrink(true))
 				ui.Show(func() bool { return readItem().Probe.UnmergedCount > 0 }, func() {
@@ -157,8 +157,8 @@ func (p *Plugin) buildManagedWorktreeRow(
 			action.IconButton(action.IconSpec{
 				Key:        "wt-row-reveal-" + sessionID,
 				Icon:       icons.FolderOpen,
-				Label:      wtLocFn(c, locales.Messages.WtMenuReveal),
-				Tooltip:    wtLocFn(c, locales.Messages.WtMenuReveal),
+				Label:      wtLocFn(locales.Messages.WtMenuReveal),
+				Tooltip:    wtLocFn(locales.Messages.WtMenuReveal),
 				Size:       26,
 				IconSize:   13,
 				ShrinkZero: true,
@@ -175,8 +175,8 @@ func (p *Plugin) buildManagedWorktreeRow(
 			action.IconButton(action.IconSpec{
 				Key:        "wt-row-del-" + sessionID,
 				Icon:       icons.Trash2,
-				Label:      wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle),
-				Tooltip:    wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle),
+				Label:      wtLocFn(locales.Messages.WtSettingsDeleteConfirmTitle),
+				Tooltip:    wtLocFn(locales.Messages.WtSettingsDeleteConfirmTitle),
 				Size:       26,
 				IconSize:   13,
 				Tone:       action.IconToneDangerHover,

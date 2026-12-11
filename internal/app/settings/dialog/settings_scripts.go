@@ -20,10 +20,10 @@ func (a *view) ensureScriptsStore() *corescripts.Store {
 		}
 		return nil
 	}
-	if a.RT.Scripts == nil && strings.TrimSpace(a.DataDir) != "" {
-		a.RT.Scripts = corescripts.NewStore(a.DataDir)
+	if a.RT.Ext.Scripts == nil && strings.TrimSpace(a.DataDir) != "" {
+		a.RT.Ext.Scripts = corescripts.NewStore(a.DataDir)
 	}
-	return a.RT.Scripts
+	return a.RT.Ext.Scripts
 }
 
 func (a *view) deactivateScriptsSettings() {
@@ -33,7 +33,7 @@ func (a *view) deactivateScriptsSettings() {
 
 func (a *view) openScriptsSettings(projectID string) {
 	a.CloseTransientPopovers()
-	a.Overlays.CmdKOpen = false
+	a.Overlays.CmdK.Open = false
 	a.Settings.SettingsOpen = true
 	a.Settings.SettingsSection = state.SecScripts
 	if pid := strings.TrimSpace(projectID); pid != "" {
@@ -114,25 +114,34 @@ func (a *view) buildScriptsSettingsOverlays() {
 func (a *view) buildSetupStatusBar() {
 	c := ui.Current()
 	type setupBarKey struct {
-		active   bool
-		settings uint64
-		overlays uint64
-		composer uint64
+		active     bool
+		sessionID  string
+		scriptName string
+		tabID      string
+		startedAt  int64
+		hasOpen    bool
 	}
 	ui.DynamicOn(func() setupBarKey {
-		sRev := a.Signals.Watch(kit.DomainSettings)
-		oRev := a.Signals.Watch(kit.DomainOverlays)
-		cRev := a.Signals.Watch(kit.DomainComposer)
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainComposer)
 		bar := &a.AgentRuntime.SetupBar
 		if !bar.Active || (bar.SessionID != "" && bar.SessionID != a.CurrentID) {
 			return setupBarKey{}
 		}
-		return setupBarKey{active: true, settings: sRev, overlays: oRev, composer: cRev}
+		return setupBarKey{
+			active:     true,
+			sessionID:  bar.SessionID,
+			scriptName: bar.ScriptName,
+			tabID:      bar.TabID,
+			startedAt:  bar.StartedAt.UnixNano(),
+			hasOpen:    bar.OnOpenTerminal != nil,
+		}
 	}, func(k setupBarKey) {
 		if !k.active {
 			return
 		}
 		bar := &a.AgentRuntime.SetupBar
-		scriptssettings.BuildSetupStatusBar(bar, scriptssettings.DefaultLabels(), scriptssettings.Icons{}, c.Now())
+		scriptssettings.BuildSetupStatusBar(bar, scriptssettings.Icons{}, c.Now())
 	})
 }

@@ -39,13 +39,14 @@ func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, 
 
 // EnqueueToView 将消息追加到会话待发队列末尾并异步写盘。
 func (t *Controller) EnqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
-	t.enqueueToViewWithDelivery(view, text, images, nil, fileRefs...)
+	t.enqueueToViewWithDelivery(view, text, images, true, nil, fileRefs...)
 }
 
 func (t *Controller) enqueueToViewWithDelivery(
 	view *state.SessionView,
 	text string,
 	images []llm.Content,
+	isHuman bool,
 	deliveryMeta *session.RecordDeliveryMeta,
 	fileRefs ...llm.FileAttachment,
 ) {
@@ -53,9 +54,9 @@ func (t *Controller) enqueueToViewWithDelivery(
 	if deliveryMeta != nil {
 		cp := *deliveryMeta
 		item.Delivery = &cp
-		if item.Origin == "" {
-			item.Origin = "background"
-		}
+	}
+	if (!isHuman || deliveryMeta != nil) && item.Origin == "" {
+		item.Origin = "background"
 	}
 	view.Queue = append(view.Queue, item)
 	t.PersistQueueItem(view, item, 0)
@@ -148,8 +149,8 @@ func (t *Controller) MoveQueueItem(view *state.SessionView, itemID string, delta
 	moved := view.Queue[idx]
 	rest := append(append([]session.QueueItem(nil), view.Queue[:idx]...), view.Queue[idx+1:]...)
 	view.Queue = append(append(append([]session.QueueItem(nil), rest[:target]...), moved), rest[target:]...)
-	if view.Id != "" && a.RT != nil && a.RT.Store != nil {
-		store, update, sid := a.RT.Store, a.RT.DispatchFn(), view.Id
+	if view.Id != "" && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
+		store, update, sid := a.RT.Data.Store, a.RT.DispatchFn(), view.Id
 		t.SubmitQueueDB(func() {
 			if err := store.MoveQueueItem(context.Background(), sid, itemID, delta); err != nil && update != nil {
 				update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
@@ -187,8 +188,8 @@ func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID str
 		}
 		sessionops.MarkHumanSteer(a.RT, view.Id)
 	}
-	if view.Id != "" && a.RT != nil && a.RT.Store != nil {
-		store, update, sid, steer := a.RT.Store, a.RT.DispatchFn(), view.Id, allowSteer
+	if view.Id != "" && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
+		store, update, sid, steer := a.RT.Data.Store, a.RT.DispatchFn(), view.Id, allowSteer
 		t.SubmitQueueDB(func() {
 			if err := store.PromoteQueueItem(context.Background(), sid, itemID, steer); err != nil && update != nil {
 				update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
@@ -326,7 +327,7 @@ func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *s
 	rt := t.App.RT
 	sessionops.MarkHumanSteer(rt, run.SessionID)
 	if run.Acc != nil {
-		if handled, userSeq, postFn := run.Acc.AcceptSteer(parentCtx, rt.Store, run.SessionID, item); handled {
+		if handled, userSeq, postFn := run.Acc.AcceptSteer(parentCtx, rt.Data.Store, run.SessionID, item); handled {
 			if rt.Agent != nil && run.SessionID != "" && item.ID != "" {
 				rt.Agent.DeliveryBus().RemoveSteered(run.SessionID, item.ID)
 			}
@@ -343,7 +344,7 @@ func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *s
 			return
 		}
 	}
-	userSeq := turnengine.PersistSteeredUserMessage(parentCtx, rt.Store, run.SessionID, item)
+	userSeq := turnengine.PersistSteeredUserMessage(parentCtx, rt.Data.Store, run.SessionID, item)
 	t.dispatchSteeredBubbleToView(view, item, userSeq)
 }
 

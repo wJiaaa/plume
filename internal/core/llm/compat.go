@@ -12,6 +12,7 @@ import (
 // DroppedParam 表示端点拒绝后可在后续请求中安全撤回的非必需请求参数。
 type DroppedParam string
 
+// ParamReasoningOff 等常量标识因兼容目标模型而在请求编码阶段被主动降级丢弃的参数项。
 const (
 	ParamReasoningOff     DroppedParam = "reasoning-off"
 	ParamReasoningSummary DroppedParam = "reasoning-summary"
@@ -30,6 +31,7 @@ type SentParams struct {
 // ReasoningReplay 表示助手历史推理块在下一轮请求里的回放档位（从严到宽单调降级）。
 type ReasoningReplay string
 
+// ReasoningReplayAll 等常量控制多轮对话中历史推理块的回传与保留策略。
 const (
 	ReasoningReplayAll     ReasoningReplay = "replay"
 	ReasoningReplayHandled ReasoningReplay = "handled"

@@ -46,7 +46,6 @@ func (a *view) buildSettingsModelsOverlays() {
 		a.buildModelEditorDialog(m)
 		setcatalog.BuildFetchModelsDialog(a.App, a.host.catalogHost(), m)
 		setcatalog.BuildProviderImportDialog(a.App, a.host.catalogHost(), m)
-		setproviders.BuildLegacyPlumeImportDialog(a.App, a.host.Providers, m)
 		a.buildSettingsModelsConfirmDialogs(m)
 	})
 }

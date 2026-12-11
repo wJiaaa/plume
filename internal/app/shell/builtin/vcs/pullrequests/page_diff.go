@@ -29,7 +29,7 @@ func (p *Plugin) buildPRDiffSection(
 	paneWidth float32,
 	_ func() bool,
 ) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key("pr-diff-sec-"+prKey).Style(
@@ -38,7 +38,7 @@ func (p *Plugin) buildPRDiffSection(
 	).Children(func() {
 		if len(diff.Files) == 0 {
 			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Padding(theme.Space24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(prLocFn(c, locales.Messages.PrNoDiff)).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
+				ui.Text(prLocFn(locales.Messages.PrNoDiff)).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
 			})
 			return
 		}
@@ -116,8 +116,8 @@ func (p *Plugin) buildPRDiffSection(
 			action.IconButton(action.IconSpec{
 				Key:        "pr-diff-wrap-" + prKey,
 				Icon:       icons.WrapText,
-				Label:      prLocFn(c, locales.Messages.PreviewWrapTooltip),
-				Tooltip:    prLocFn(c, locales.Messages.PreviewWrapTooltip),
+				Label:      prLocFn(locales.Messages.PreviewWrapTooltip),
+				Tooltip:    prLocFn(locales.Messages.PreviewWrapTooltip),
 				Size:       22,
 				IconSize:   12.5,
 				Active:     p.pageBool(func() bool { return p.diffWrap }),
@@ -183,7 +183,7 @@ func (p *Plugin) buildPRDiffSection(
 						return p.diffOpenFiles[fk]
 					}, func(isOpen bool) {
 						curP := r.Peek()
-						curM := prLocNow(c)
+						curM := prLocNow()
 						badge, badgeCol := prDiffStatusLook(f.Status, curP)
 						ds := p.diffStates[fk]
 						diffstream.FileItem(diffstream.FileItemSpec{
@@ -217,7 +217,7 @@ func (p *Plugin) buildPRDiffSection(
 								p.bumpPage()
 							},
 							Body: func() {
-								p.buildPRDiffFileBody(r, c, fk, f, ds, canSplit)
+								p.buildPRDiffFileBody(r, fk, f, ds, canSplit)
 							},
 						})
 					})
@@ -229,7 +229,7 @@ func (p *Plugin) buildPRDiffSection(
 
 func (p *Plugin) buildPRDiffFileBody(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
+
 	fk string,
 	f forge.DiffFile,
 	ds *editor.DiffState,
@@ -247,13 +247,13 @@ func (p *Plugin) buildPRDiffFileBody(
 				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space12), s.BorderWidth(0, 0, 1, 0),
 				s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 			).Children(func() {
-				ui.Text(prLocFn(c, locales.Messages.PrDiffTruncatedLines)).Style(s.FontSize(theme.FontLabel), s.TextColor(warn))
+				ui.Text(prLocFn(locales.Messages.PrDiffTruncatedLines)).Style(s.FontSize(theme.FontLabel), s.TextColor(warn))
 			})
 		}
 		switch {
 		case f.Binary:
 			ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(prLocFn(c, locales.Messages.GitDiffBinary)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+				ui.Text(prLocFn(locales.Messages.GitDiffBinary)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 		case ds != nil:
 			applyDS := func(curP theme.Palette) {
@@ -276,7 +276,7 @@ func (p *Plugin) buildPRDiffFileBody(
 				ds.LineHeight = codeLH
 			}
 			applyDS(r.Peek())
-			paneKey := fmt.Sprintf("win-%p-pr-diff-%s", c, fk)
+			paneKey := fmt.Sprintf("win-%p-pr-diff-%s", ui.Current(), fk)
 			mountedDS := kit.AcquireDiffState(paneKey, ds)
 			kit.SyncDiffClones(ds)
 			firstSync := true
@@ -305,7 +305,7 @@ func (p *Plugin) buildPRDiffFileBody(
 			}
 		default:
 			ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(prLocFn(c, locales.Messages.GitDiffNoLineDiff)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+				ui.Text(prLocFn(locales.Messages.GitDiffNoLineDiff)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 		}
 	})

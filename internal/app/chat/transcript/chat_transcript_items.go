@@ -32,13 +32,308 @@ func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuild
 	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, opts)
 }
 
+type transcriptItemBuilder struct {
+	messages           []*state.ChatMessage
+	compactionRuns     []session.CompactionRun
+	opts               transcriptBuildOpts
+	jobDescs           map[string]string
+	lastUserIdx        int
+	items              []state.TranscriptItem
+	prevMsgTime        time.Time
+	emittedRun         []bool
+	lastCompletedModel string
+}
+
+type assistantSegEmitCtx struct {
+	turn         int
+	userSeq      int
+	isTailSeg    bool
+	isLastRound  bool
+	stats        *state.TurnFooterStats
+	footerTarget *state.ChatMessage
+	trailer      bool
+}
+
+func (b *transcriptItemBuilder) gapBefore(gap float32) float32 {
+	if len(b.items) == 0 {
+		return 0
+	}
+	return gap
+}
+
+func (b *transcriptItemBuilder) hasPendingRunBefore(maxSeq int) bool {
+	if maxSeq < 0 {
+		return false
+	}
+	for rIdx := range b.compactionRuns {
+		if !b.emittedRun[rIdx] && b.compactionRuns[rIdx].AfterSeq >= 0 && b.compactionRuns[rIdx].AfterSeq <= maxSeq {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *transcriptItemBuilder) emitRunsUpTo(maxSeq int) {
+	for rIdx := range b.compactionRuns {
+		if b.emittedRun[rIdx] {
+			continue
+		}
+		run := b.compactionRuns[rIdx]
+		if run.AfterSeq >= 0 && run.AfterSeq <= maxSeq {
+			b.emittedRun[rIdx] = true
+			cp := run
+			b.items = append(b.items, state.TranscriptItem{
+				Kind: state.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, Compaction: &cp,
+			})
+		}
+	}
+}
+
+func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec assistantSegEmitCtx) {
+	if len(seg) == 0 {
+		return
+	}
+	var pendingMembers []state.ToolGroupMember
+	var pendingCat, pendingKey string
+	flushTools := func() {
+		if len(pendingMembers) == 0 {
+			return
+		}
+		merged := cards.MergeConsecutiveBashOutputs(pendingMembers, b.jobDescs)
+		b.items = append(b.items, state.TranscriptItem{
+			Kind: state.ItemToolGroup, Key: "tgrp-" + pendingKey, TopGap: b.gapBefore(10),
+			Turn: ec.turn, GroupKey: pendingKey, GroupMembers: merged,
+		})
+		pendingMembers, pendingCat, pendingKey = nil, "", ""
+	}
+	var thoughts []*state.ChatMessage
+	settleThoughts := func() {
+		for _, tm := range thoughts {
+			b.items = append(b.items, state.TranscriptItem{
+				Kind: state.ItemThinking, Key: fmt.Sprintf("think-%d", tm.Id), TopGap: b.gapBefore(10),
+				Turn: ec.turn, Msg: tm, ThinkingLive: thinkingStillWriting(tm),
+			})
+		}
+		thoughts = nil
+	}
+	appendToolCalls := func(msgID int, calls []*state.ToolCallEntry) {
+		for idx, tc := range calls {
+			if chattools.IsUnclassifiedPendingTool(tc) {
+				continue
+			}
+			cat := chattools.ToolCategory(tc)
+			if len(pendingMembers) > 0 && pendingCat != cat && !(chattools.ToolCategoryMerges(pendingCat) && chattools.ToolCategoryMerges(cat)) {
+				flushTools()
+			}
+			if len(pendingMembers) == 0 {
+				// 对齐 Arc AI Chat：工具调用之前的思考行始终独立呈现在顶部（带 Plume 品牌微动效 Logo），
+				// 工具胶囊 Pill 紧随其下，不再被合并吞进工具折叠标题里。
+				settleThoughts()
+				pendingCat = cat
+				if tc.Id != "" {
+					pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Id, idx)
+				} else {
+					pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Name, idx)
+				}
+			} else if chattools.ToolCategoryMerges(cat) {
+				pendingCat = cat
+			}
+			pendingMembers = append(pendingMembers, state.ToolGroupMember{Call: tc})
+		}
+	}
+
+	for i := 0; i < len(seg); i++ {
+		m := seg[i]
+		if cards.IsBackgroundCommandDelivery(m) {
+			bgBatch := []*state.ChatMessage{m}
+			for i+1 < len(seg) && cards.IsBackgroundCommandDelivery(seg[i+1]) {
+				i++
+				bgBatch = append(bgBatch, seg[i])
+			}
+			if bgCall := cards.BuildBackgroundDeliveryToolCall(bgBatch); bgCall != nil {
+				appendToolCalls(bgBatch[0].Id, []*state.ToolCallEntry{bgCall})
+			}
+			continue
+		}
+		isNewest := ec.isTailSeg && i == len(seg)-1
+		if hasVisibleRetryRows(m) {
+			settleThoughts()
+			flushTools()
+			b.items = append(b.items, state.TranscriptItem{
+				Kind: state.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: b.gapBefore(8), Turn: ec.turn, Msg: m,
+			})
+		}
+		if b.opts.ShowThinking && m.Thinking != "" {
+			if len(pendingMembers) > 0 {
+				pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
+			} else {
+				thoughts = append(thoughts, m)
+			}
+		}
+		if strings.TrimSpace(m.Text) != "" {
+			settleThoughts()
+			flushTools()
+			var itemStats *state.TurnFooterStats
+			isFooter := m == ec.footerTarget
+			if isFooter {
+				itemStats = ec.stats
+			}
+			b.items = appendReplyTranscriptItems(b.items, m, replyItemOpts{
+				TopGap: b.gapBefore(12), Turn: ec.turn, UserSeq: ec.userSeq, IsLastRound: ec.isLastRound,
+				ShowActions: isFooter && !ec.trailer, IsTurnTail: isNewest,
+				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform, Stats: itemStats,
+			})
+		}
+		if len(m.ToolCalls) > 0 {
+			appendToolCalls(m.Id, m.ToolCalls)
+		}
+	}
+	settleThoughts()
+	flushTools()
+}
+
+func (b *transcriptItemBuilder) emitUserMessage(m *state.ChatMessage, msgIdx, turn int) {
+	// 先挂载落在隐藏 tool_result 等前序 seq 上的压缩行；若本条是在途新消息（Seq < 0），先发射全部历史已落盘压缩行防掉底闪跳。
+	if m.Seq < 0 {
+		b.emitRunsUpTo(math.MaxInt)
+	} else if m.Seq > 0 {
+		b.emitRunsUpTo(m.Seq - 1)
+	}
+	showTime := !m.Steered && m.Delivery == nil && m.Peer == nil && !m.CreatedAt.IsZero() && (b.prevMsgTime.IsZero() ||
+		m.CreatedAt.Sub(b.prevMsgTime) >= timeSeparatorPause ||
+		!kit.SameCalendarDay(b.prevMsgTime, m.CreatedAt))
+	gap := float32(24)
+	if m.Steered || m.Delivery != nil || cards.IsSpawnedReportDelivery(m) {
+		gap = 10
+	}
+	if len(b.items) == 0 {
+		gap = 0
+	}
+	b.items = append(b.items, state.TranscriptItem{
+		Kind: state.ItemUser, Key: fmt.Sprintf("user-%d", m.Id), TopGap: gap,
+		Turn: turn, Msg: m, IsLastUser: msgIdx == b.lastUserIdx, ShowTimeSep: showTime,
+	})
+	if !m.CreatedAt.IsZero() {
+		b.prevMsgTime = m.CreatedAt
+	}
+	if m.Seq >= 0 {
+		b.emitRunsUpTo(m.Seq)
+	}
+}
+
+func (b *transcriptItemBuilder) emitAssistantSpan(
+	seg []*state.ChatMessage, isFinalSegOfRound bool,
+	turn, roundUserSeq int, isLastRound bool,
+	roundStats *state.TurnFooterStats, footerTarget *state.ChatMessage, roundTrailer bool,
+) int {
+	subStart, maxSegSeq := 0, -1
+	baseCtx := assistantSegEmitCtx{
+		turn: turn, userSeq: roundUserSeq, isLastRound: isLastRound,
+		stats: roundStats, footerTarget: footerTarget, trailer: roundTrailer,
+	}
+	for idx, tm := range seg {
+		if tm.Seq > maxSegSeq {
+			maxSegSeq = tm.Seq
+		}
+		cutSeq := -1
+		if tm.Seq < 0 {
+			cutSeq = math.MaxInt
+		} else if tm.Seq > 0 {
+			cutSeq = tm.Seq - 1
+		}
+		needRunCut := cutSeq >= 0 && b.hasPendingRunBefore(cutSeq)
+		modelChanged := tm.Done && tm.ModelID != "" && b.lastCompletedModel != "" && b.lastCompletedModel != tm.ModelID
+		if (needRunCut || modelChanged) && idx > subStart {
+			b.emitAssistantSeg(seg[subStart:idx], baseCtx)
+			subStart = idx
+		}
+		if needRunCut {
+			b.emitRunsUpTo(cutSeq)
+		}
+		if modelChanged {
+			b.items = append(b.items, state.TranscriptItem{
+				Kind: state.ItemModelSwitch, Key: fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
+				TopGap: 10, Turn: turn, FromModel: b.lastCompletedModel, ToModel: tm.ModelID,
+			})
+		}
+		if tm.Done && tm.ModelID != "" {
+			b.lastCompletedModel = tm.ModelID
+		}
+	}
+	if subStart < len(seg) {
+		tailCtx := baseCtx
+		tailCtx.isTailSeg = isLastRound && isFinalSegOfRound
+		b.emitAssistantSeg(seg[subStart:], tailCtx)
+	}
+	if maxSegSeq >= 0 {
+		if isFinalSegOfRound && roundTrailer && footerTarget != nil {
+			return maxSegSeq
+		}
+		b.emitRunsUpTo(maxSegSeq)
+	}
+	return -1
+}
+
+func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn, roundUserSeq int) {
+	roundItemsStart := len(b.items)
+	var roundAssts []*state.ChatMessage
+	for k := roundStart; k < roundEnd; k++ {
+		if !b.messages[k].Mine {
+			roundAssts = append(roundAssts, b.messages[k])
+		}
+	}
+	roundStats := computeTurnStats(roundAssts)
+	isLastRound := roundEnd == len(b.messages)
+	footerTarget, roundTrailer := planRoundFooter(roundAssts, b.opts.Running, isLastRound)
+	deferredRoundSeq := -1
+
+	for k := roundStart; k < roundEnd; {
+		m := b.messages[k]
+		if m.Mine && !cards.IsBackgroundCommandDelivery(m) {
+			b.emitUserMessage(m, k, turn)
+			k++
+			continue
+		}
+		segStart := k
+		for k < roundEnd && (!b.messages[k].Mine || cards.IsBackgroundCommandDelivery(b.messages[k])) {
+			if !b.messages[k].CreatedAt.IsZero() {
+				b.prevMsgTime = b.messages[k].CreatedAt
+			}
+			k++
+		}
+		if def := b.emitAssistantSpan(b.messages[segStart:k], k == roundEnd, turn, roundUserSeq, isLastRound, roundStats, footerTarget, roundTrailer); def >= 0 {
+			deferredRoundSeq = def
+		}
+	}
+	if roundTrailer && footerTarget != nil {
+		b.items = append(b.items, state.TranscriptItem{
+			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
+			TopGap: 6, Turn: turn, UserSeq: roundUserSeq, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
+		})
+	}
+	// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
+	if isLastRound && !b.opts.Running && !b.opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
+		if settledMsg, ok := roundSettledForDelivery(b.messages[roundStart:roundEnd]); ok {
+			b.items = append(b.items, state.TranscriptItem{
+				Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, settledMsg.Id),
+				TopGap: 8, Turn: turn, TurnMessages: roundAssts,
+			})
+		}
+	}
+	if deferredRoundSeq >= 0 {
+		b.emitRunsUpTo(deferredRoundSeq)
+	}
+	for i := roundItemsStart; i < len(b.items); i++ {
+		b.items[i].RoundIdx = roundIdx
+	}
+}
+
 func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, opts transcriptBuildOpts) []state.TranscriptItem {
 	windowed := opts.WinEnd >= 0
 	totalRounds := len(opts.RoundWeights)
 	if windowed && totalRounds == 0 {
 		totalRounds = countTranscriptRounds(messages)
 	}
-	jobDescs := cards.CollectJobDescriptions(messages)
 	lastUserIdx := -1
 	for i := len(messages) - 1; i >= 0; i-- {
 		if isHumanUserMsg(messages[i]) {
@@ -46,180 +341,29 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			break
 		}
 	}
-
-	var items []state.TranscriptItem
+	b := &transcriptItemBuilder{
+		messages:       messages,
+		compactionRuns: compactionRuns,
+		opts:           opts,
+		jobDescs:       cards.CollectJobDescriptions(messages),
+		lastUserIdx:    lastUserIdx,
+		emittedRun:     make([]bool, len(compactionRuns)),
+	}
 	if windowed && opts.WinStart > 0 {
 		step := kit.EarlierStepForWeights(opts.RoundWeights, opts.WinStart)
 		if step <= 0 {
 			step = min(opts.WinStart, kit.DefaultTranscriptWindowTurns)
 		}
-		items = append(items, state.TranscriptItem{
+		b.items = append(b.items, state.TranscriptItem{
 			Kind: state.ItemShowEarlier, Key: fmt.Sprintf("transcript-show-earlier-%d", opts.WinStart),
 			Turn: -1, RoundIdx: -1, WindowHiddenCount: opts.WinStart, WindowStepCount: step,
 		})
 	}
-	var prevMsgTime time.Time
-
-	emitAssistantSeg := func(
-		seg []*state.ChatMessage,
-		isTailSeg bool,
-		turn, userSeq int,
-		isLastRound bool,
-		stats *state.TurnFooterStats,
-		footerTarget *state.ChatMessage,
-		trailer bool,
-	) {
-		if len(seg) == 0 {
-			return
-		}
-		gapBefore := func(gap float32) float32 {
-			if len(items) == 0 {
-				return 0
-			}
-			return gap
-		}
-
-		// 在本轮内收集连续工作流成员（工具调用 + 穿插思考），对齐 turn-blocks.ts joins()。
-		var pendingMembers []state.ToolGroupMember
-		var pendingCat, pendingKey string
-		flushTools := func() {
-			if len(pendingMembers) == 0 {
-				return
-			}
-			merged := cards.MergeConsecutiveBashOutputs(pendingMembers, jobDescs)
-			items = append(items, state.TranscriptItem{Kind: state.ItemToolGroup, Key: "tgrp-" + pendingKey, TopGap: gapBefore(10), Turn: turn, GroupKey: pendingKey, GroupMembers: merged})
-			pendingMembers, pendingCat, pendingKey = nil, "", ""
-		}
-		// 前面还没有活时想过的推理：等下一次调用来开一段；等不到（接着说了话、这一轮到头了）就各自一行。
-		var thoughts []*state.ChatMessage
-		settleThoughts := func() {
-			for _, tm := range thoughts {
-				items = append(items, state.TranscriptItem{
-					Kind:         state.ItemThinking,
-					Key:          fmt.Sprintf("think-%d", tm.Id),
-					TopGap:       gapBefore(10),
-					Turn:         turn,
-					Msg:          tm,
-					ThinkingLive: thinkingStillWriting(tm),
-				})
-			}
-			thoughts = nil
-		}
-
-		appendToolCalls := func(msgID int, calls []*state.ToolCallEntry) {
-			for idx, tc := range calls {
-				if chattools.IsUnclassifiedPendingTool(tc) {
-					continue
-				}
-				cat := chattools.ToolCategory(tc)
-				if len(pendingMembers) > 0 && pendingCat != cat && !(chattools.ToolCategoryMerges(pendingCat) && chattools.ToolCategoryMerges(cat)) {
-					flushTools()
-				}
-				if len(pendingMembers) == 0 {
-					// 对齐 Arc AI Chat：工具调用之前的思考行始终独立呈现在顶部（带 Plume 品牌微动效 Logo），
-					// 工具胶囊 Pill 紧随其下，不再被合并吞进工具折叠标题里。
-					settleThoughts()
-					pendingCat = cat
-					if tc.Id != "" {
-						pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Id, idx)
-					} else {
-						pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Name, idx)
-					}
-				} else if chattools.ToolCategoryMerges(cat) {
-					pendingCat = cat
-				}
-				pendingMembers = append(pendingMembers, state.ToolGroupMember{Call: tc})
-			}
-		}
-
-		for i := 0; i < len(seg); i++ {
-			m := seg[i]
-			if cards.IsBackgroundCommandDelivery(m) {
-				bgBatch := []*state.ChatMessage{m}
-				for i+1 < len(seg) && cards.IsBackgroundCommandDelivery(seg[i+1]) {
-					i++
-					bgBatch = append(bgBatch, seg[i])
-				}
-				if bgCall := cards.BuildBackgroundDeliveryToolCall(bgBatch); bgCall != nil {
-					appendToolCalls(bgBatch[0].Id, []*state.ToolCallEntry{bgCall})
-				}
-				continue
-			}
-			isNewest := isTailSeg && i == len(seg)-1
-			hasText := strings.TrimSpace(m.Text) != ""
-
-			if hasVisibleRetryRows(m) {
-				settleThoughts()
-				flushTools()
-				items = append(items, state.TranscriptItem{
-					Kind: state.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: gapBefore(8), Turn: turn, Msg: m,
-				})
-			}
-			if opts.ShowThinking && m.Thinking != "" {
-				if len(pendingMembers) > 0 {
-					pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
-				} else {
-					thoughts = append(thoughts, m)
-				}
-			}
-			if hasText {
-				settleThoughts()
-				flushTools()
-				var itemStats *state.TurnFooterStats
-				isFooter := m == footerTarget
-				if isFooter {
-					itemStats = stats
-				}
-				items = appendReplyTranscriptItems(items, m, replyItemOpts{
-					TopGap: gapBefore(12), Turn: turn, UserSeq: userSeq, IsLastRound: isLastRound,
-					ShowActions: isFooter && !trailer, IsTurnTail: isNewest,
-					StripFollowup: opts.StripFollowup, ReplyTransform: opts.ReplyTransform, Stats: itemStats,
-				})
-			}
-			if len(m.ToolCalls) > 0 {
-				appendToolCalls(m.Id, m.ToolCalls)
-			}
-		}
-		settleThoughts()
-		flushTools()
-	}
 
 	// 按非插话的用户消息切分完整回合；Steered 插话留在当前回合内不递增 turn、不切碎回合统计与唯一页脚。
 	// 同时在相邻已完成助手回复切换模型时插入 ModelSwitchRow，并按 AfterSeq 挂载 CompactionRow。
-	emittedRun := make([]bool, len(compactionRuns))
-	hasPendingRunBefore := func(maxSeq int) bool {
-		if maxSeq < 0 {
-			return false
-		}
-		for rIdx := range compactionRuns {
-			if !emittedRun[rIdx] && compactionRuns[rIdx].AfterSeq >= 0 && compactionRuns[rIdx].AfterSeq <= maxSeq {
-				return true
-			}
-		}
-		return false
-	}
-	emitRunsUpTo := func(maxSeq int) {
-		for rIdx := range compactionRuns {
-			if emittedRun[rIdx] {
-				continue
-			}
-			run := compactionRuns[rIdx]
-			if run.AfterSeq >= 0 && run.AfterSeq <= maxSeq {
-				emittedRun[rIdx] = true
-				cp := run
-				items = append(items, state.TranscriptItem{
-					Kind:       state.ItemCompaction,
-					Key:        "cmp-" + cp.ID,
-					TopGap:     12,
-					Compaction: &cp,
-				})
-			}
-		}
-	}
-	lastCompletedModel := ""
 	turn := 0
-	roundIdx := 0
-	for roundStart := 0; roundStart < len(messages); roundIdx++ {
+	for roundStart, roundIdx := 0, 0; roundStart < len(messages); roundIdx++ {
 		roundEnd := roundStart + 1
 		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
 			roundEnd++
@@ -234,138 +378,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			}
 		}
 		if windowed && roundIdx < opts.WinStart {
-			skipTranscriptRound(messages[roundStart:roundEnd], compactionRuns, emittedRun, &prevMsgTime, &lastCompletedModel)
+			skipTranscriptRound(messages[roundStart:roundEnd], compactionRuns, b.emittedRun, &b.prevMsgTime, &b.lastCompletedModel)
 			roundStart = roundEnd
 			continue
 		}
 		if windowed && roundIdx >= opts.WinEnd {
 			break
 		}
-		roundItemsStart := len(items)
-		var roundAssts []*state.ChatMessage
-		for k := roundStart; k < roundEnd; k++ {
-			if !messages[k].Mine {
-				roundAssts = append(roundAssts, messages[k])
-			}
-		}
-		roundStats := computeTurnStats(roundAssts)
-		isLastRound := roundEnd == len(messages)
-		footerTarget, roundTrailer := planRoundFooter(roundAssts, opts.Running, isLastRound)
-		deferredRoundSeq := -1
-		for k := roundStart; k < roundEnd; {
-			m := messages[k]
-			if m.Mine && !cards.IsBackgroundCommandDelivery(m) {
-				// 先挂载落在隐藏 tool_result 等前序 seq 上的压缩行；若本条是在途新消息（Seq < 0），先发射全部历史已落盘压缩行防掉底闪跳。
-				if m.Seq < 0 {
-					emitRunsUpTo(math.MaxInt)
-				} else if m.Seq > 0 {
-					emitRunsUpTo(m.Seq - 1)
-				}
-				showTime := !m.Steered && m.Delivery == nil && m.Peer == nil && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
-					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
-					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
-				gap := float32(24)
-				if m.Steered || m.Delivery != nil || cards.IsSpawnedReportDelivery(m) {
-					gap = 10
-				}
-				if len(items) == 0 {
-					gap = 0
-				}
-				items = append(items, state.TranscriptItem{
-					Kind:        state.ItemUser,
-					Key:         fmt.Sprintf("user-%d", m.Id),
-					TopGap:      gap,
-					Turn:        turn,
-					Msg:         m,
-					IsLastUser:  k == lastUserIdx,
-					ShowTimeSep: showTime,
-				})
-				if !m.CreatedAt.IsZero() {
-					prevMsgTime = m.CreatedAt
-				}
-				if m.Seq >= 0 {
-					emitRunsUpTo(m.Seq)
-				}
-				k++
-				continue
-			}
-
-			segStart := k
-			for k < roundEnd && (!messages[k].Mine || cards.IsBackgroundCommandDelivery(messages[k])) {
-				if !messages[k].CreatedAt.IsZero() {
-					prevMsgTime = messages[k].CreatedAt
-				}
-				k++
-			}
-			seg := messages[segStart:k]
-			isFinalSegOfRound := k == roundEnd
-			subStart := 0
-			maxSegSeq := -1
-			for idx, tm := range seg {
-				if tm.Seq > maxSegSeq {
-					maxSegSeq = tm.Seq
-				}
-				cutSeq := -1
-				if tm.Seq < 0 {
-					cutSeq = math.MaxInt
-				} else if tm.Seq > 0 {
-					cutSeq = tm.Seq - 1
-				}
-				needRunCut := cutSeq >= 0 && hasPendingRunBefore(cutSeq)
-				modelChanged := tm.Done && tm.ModelID != "" && lastCompletedModel != "" && lastCompletedModel != tm.ModelID
-				if (needRunCut || modelChanged) && idx > subStart {
-					emitAssistantSeg(seg[subStart:idx], false, turn, roundUserSeq, isLastRound, roundStats, footerTarget, roundTrailer)
-					subStart = idx
-				}
-				if needRunCut {
-					emitRunsUpTo(cutSeq)
-				}
-				if modelChanged {
-					items = append(items, state.TranscriptItem{
-						Kind:      state.ItemModelSwitch,
-						Key:       fmt.Sprintf("msw-%d-%s", tm.Id, tm.ModelID),
-						TopGap:    10,
-						Turn:      turn,
-						FromModel: lastCompletedModel,
-						ToModel:   tm.ModelID,
-					})
-				}
-				if tm.Done && tm.ModelID != "" {
-					lastCompletedModel = tm.ModelID
-				}
-			}
-			if subStart < len(seg) {
-				emitAssistantSeg(seg[subStart:], isLastRound && isFinalSegOfRound, turn, roundUserSeq, isLastRound, roundStats, footerTarget, roundTrailer)
-			}
-			if maxSegSeq >= 0 {
-				if isFinalSegOfRound && roundTrailer && footerTarget != nil {
-					deferredRoundSeq = maxSegSeq
-				} else {
-					emitRunsUpTo(maxSegSeq)
-				}
-			}
-		}
-		if roundTrailer && footerTarget != nil {
-			items = append(items, state.TranscriptItem{
-				Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
-				TopGap: 6, Turn: turn, UserSeq: roundUserSeq, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
-			})
-		}
-		// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
-		if isLastRound && !opts.Running && !opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
-			if settledMsg, ok := roundSettledForDelivery(messages[roundStart:roundEnd]); ok {
-				items = append(items, state.TranscriptItem{
-					Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, settledMsg.Id),
-					TopGap: 8, Turn: turn, TurnMessages: roundAssts,
-				})
-			}
-		}
-		if deferredRoundSeq >= 0 {
-			emitRunsUpTo(deferredRoundSeq)
-		}
-		for i := roundItemsStart; i < len(items); i++ {
-			items[i].RoundIdx = roundIdx
-		}
+		b.emitRound(roundStart, roundEnd, roundIdx, turn, roundUserSeq)
 		roundStart = roundEnd
 	}
 	if windowed && opts.WinEnd < totalRounds {
@@ -373,21 +393,21 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if step <= 0 {
 			step = min(totalRounds-opts.WinEnd, kit.DefaultTranscriptWindowTurns)
 		}
-		items = append(items, state.TranscriptItem{
+		b.items = append(b.items, state.TranscriptItem{
 			Kind: state.ItemShowLater, Key: fmt.Sprintf("transcript-show-later-%d", opts.WinEnd),
 			TopGap: 12, Turn: -1, RoundIdx: -1, WindowHiddenCount: totalRounds - opts.WinEnd, WindowStepCount: step,
 		})
-		return items
+		return b.items
 	}
 	for rIdx := range compactionRuns {
-		if !emittedRun[rIdx] {
+		if !b.emittedRun[rIdx] {
 			cp := compactionRuns[rIdx]
-			items = append(items, state.TranscriptItem{
+			b.items = append(b.items, state.TranscriptItem{
 				Kind: state.ItemCompaction, Key: "cmp-" + cp.ID, TopGap: 12, RoundIdx: -1, Compaction: &cp,
 			})
 		}
 	}
-	return appendTranscriptTailIfNeeded(items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
+	return appendTranscriptTailIfNeeded(b.items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
 }
 
 func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg *state.ChatMessage, lastReplyRevealed *ui.Signal[bool]) func(bool) {

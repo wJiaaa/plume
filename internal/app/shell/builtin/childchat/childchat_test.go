@@ -261,7 +261,7 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	var gotPane *pane.ChatPane
 	var gotFiles []string
 	cp := New(&Host{
-		AttachFilePathsFor: func(cp *state.ChatPane, paths []string) {
+		AttachFilePaths: func(cp *state.ChatPane, paths []string) {
 			gotPane = cp
 			gotFiles = append([]string(nil), paths...)
 		},

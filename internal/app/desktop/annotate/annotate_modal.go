@@ -22,6 +22,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/ui/atoms/action"
 	eng "plume/internal/ui/engines/annotate"
 	"plume/internal/ui/tokens/icons"
@@ -339,7 +340,7 @@ func attachAnnotatedPNGToTarget(a *state.App, h *Host, sessionID, outName string
 		if err == nil {
 			defer func() { _ = os.RemoveAll(tmpDir) }()
 			tmpPath := filepath.Join(tmpDir, filepath.Base(outName))
-			if wErr := os.WriteFile(tmpPath, raw, 0o600); wErr == nil {
+			if wErr := atomicfile.WritePrivate(tmpPath, raw); wErr == nil {
 				host.ApplyComposerDraft(sessionID, "", true, []string{tmpPath})
 				return nil
 			}
@@ -360,9 +361,10 @@ func attachToTargetSession(a *state.App, sessionID string, att state.PendingAtta
 	sid := strings.TrimSpace(sessionID)
 	if sid != "" {
 		for _, vp := range a.VisiblePanes() {
-			if vp != nil && strings.TrimSpace(vp.SessionID) == sid && !a.IsLegacyPrimaryPane(vp) {
-				vp.Composer.Attachments = append(vp.Composer.Attachments, att)
-				vp.Composer.PendingFocus = true
+			if vp != nil && strings.TrimSpace(vp.SessionID) == sid {
+				comp := vp.EnsureComposer()
+				comp.Attachments = append(comp.Attachments, att)
+				comp.PendingFocus = true
 				return
 			}
 		}

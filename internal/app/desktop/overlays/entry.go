@@ -12,6 +12,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
+	envreg "plume/internal/app/state/environment/registry"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -66,54 +68,77 @@ type OverlayBuilders struct {
 	BuildSidebarCarriedPill              func()
 }
 
-// Host 定义全局浮层、命令面板、通知中心与环境卡片所需的最小跨大域回调契约。
-type Host struct {
-	Builders *OverlayBuilders
-	Annotate *deskannotate.Host
+// OverlayCoreHost 封装全局浮层挂载所需子宿主、皮肤外观、外链与看图器回调（9 字段）。
+type OverlayCoreHost struct {
+	Builders                    *OverlayBuilders
+	Annotate                    *deskannotate.Host
+	ChooseSkinStudioSystemTheme func(source mygo.ThemeSource)
+	HasActiveStudioSkin         func() bool
+	NotifyPopoutWindows         func()
+	OpenFilePreview             func(filePath string)
+	OpenLightboxAnnotate        func(srcPath string, fromBubble bool, sessionID string)
+	OpenSkinStudio              func()
+	OpenURL                     func(rawURL, sessionID string, forceExternal bool) error
+}
 
-	AddProjectFromDialog         func()
-	ChooseSkinStudioSystemTheme  func(source mygo.ThemeSource)
+// SessionActionsHost 封装撤回、重试、上下文用量与会话可见性状态查询回调（11 字段）。
+type SessionActionsHost struct {
 	ConfirmRevertMessage         func()
 	ContextUsageForSession       func(sessionID string) (state.ContextUsageInfo, bool)
 	CurrentContextUsage          func() (state.ContextUsageInfo, bool)
 	DeleteAllArchivedSessions    func()
 	ExecuteDeliveryUndo          func()
 	ExecuteRevertWithFiles       func(undoFiles bool)
-	HasActiveStudioSkin          func() bool
 	HasPendingApprovalForSession func(sessionID string) bool
 	IsSessionVisible             func(sessionID string) bool
-	NewChatInProject             func(projectID string)
-	NotifyPopoutWindows          func()
-	OpenFilePreview              func(filePath string)
-	OpenFilesPanel               func()
-	OpenGitPanel                 func()
-	OpenLightboxAnnotate         func(srcPath string, fromBubble bool, sessionID string)
-	OpenMemoryFilePreview        func(path, title string)
-	OpenPlanPanel                func(sessionID, reqID, title, filePath, md string)
-	OpenPluginMarket             func()
-	OpenRailPage                 func(pageID string)
-	OpenScriptEditor             func(projectID, scriptID string)
-	OpenScriptsSettings          func(projectID string)
 	OpenSession                  func(sessionID string)
-	OpenSideChatSession          func(parentID, sideID string)
-	OpenSkinStudio               func()
-	OpenSubagentTask             func(sessionID, taskID string)
-	OpenTasksPanel               func(locateJobID string)
-	OpenTracePanel               func(sessionID string)
-	OpenURL                      func(rawURL, sessionID string, forceExternal bool) error
-	CollectStartPanePlugins      func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
-	LaunchPanelKind              func(kind state.PanelTabKind)
-	PopulateEnvironmentGitHost   func(host *envview.Host, cwd string)
 	ProjectNameForSession        func(s session.Summary) string
-	RetryLastTurn                func()
-	RetryLastTurnFor             func(sessionID string)
-	RevealProjectScript          func(sessionID, jobID string)
-	RunProjectScript             func(sessionID, projectID, cwd, scriptID string)
-	SetSessionArchived           func(id string, archived bool)
-	SetSessionPinned             func(id string, pinned bool)
-	StopProjectScript            func(sessionID, jobID string)
-	TogglePanelKindShortcut      func(kind state.PanelTabKind)
-	TriggerEndpointDiscovery     func(sessionID string)
+	RetryLastTurn                func(sessionID string)
+}
+
+// SessionMetaHost 封装项目与会话快捷创建、归档置顶及子会话跳转回调（6 字段）。
+type SessionMetaHost struct {
+	AddProjectFromDialog func()
+	NewChatInProject     func(projectID string)
+	OpenSideChatSession  func(parentID, sideID string)
+	OpenSubagentTask     func(sessionID, taskID string)
+	SetSessionArchived   func(id string, archived bool)
+	SetSessionPinned     func(id string, pinned bool)
+}
+
+// PanelNavigationHost 封装命令面板与浮层触发右侧各类工具面板及活动栏页的导航回调（11 字段）。
+type PanelNavigationHost struct {
+	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
+	LaunchPanelKind         func(kind state.PanelTabKind)
+	OpenFilesPanel          func()
+	OpenGitPanel            func()
+	OpenMemoryFilePreview   func(path, title string)
+	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
+	OpenPluginMarket        func()
+	OpenRailPage            func(pageID string)
+	OpenTasksPanel          func(locateJobID string)
+	OpenTracePanel          func(sessionID string)
+	TogglePanelKindShortcut func(kind state.PanelTabKind)
+}
+
+// EnvironmentOpsHost 封装环境卡片 Git 装配、项目脚本运行与端点探测回调（7 字段）。
+type EnvironmentOpsHost struct {
+	OpenScriptEditor           func(projectID, scriptID string)
+	OpenScriptsSettings        func(projectID string)
+	PopulateEnvironmentGitHost func(host *envview.Host, cwd string)
+	RevealProjectScript        func(sessionID, jobID string)
+	RunProjectScript           func(sessionID, projectID, cwd, scriptID string)
+	StopProjectScript          func(sessionID, jobID string)
+	TriggerEndpointDiscovery   func(sessionID string)
+}
+
+// Host 组合全局浮层、命令面板、通知中心与环境卡片所需的五个正交子契约。
+type Host struct {
+	OverlayCoreHost
+	SessionActionsHost
+	SessionMetaHost
+	PanelNavigationHost
+	EnvironmentOpsHost
 
 	cmdKTrack      theme.DialogMotionTrack
 	lightboxMotion lightboxMotionState
@@ -361,4 +386,147 @@ func (st *lightboxMotionState) setOrigin(idx int, cur state.LightboxImage) {
 	st.originIdx = idx
 	st.origin = lightbox.OriginFromRect(cur.OriginRect, ui.Rect{}, cur.OriginRadius)
 	st.sourcePath = cur.Path
+}
+
+func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane, envState *envview.State, envRt *envreg.RuntimeState) {
+	readSess := func() (string, *state.SessionView) {
+		if cp != nil {
+			if cp.SessionID != "" {
+				return cp.SessionID, a.ViewForPane(cp)
+			}
+			if !cp.IsPrimary() || a.Composer.Panes.IsSplit() {
+				return "", nil
+			}
+		}
+		return a.CurrentID, a.CurrentView()
+	}
+	buildAllSections := func(sid string, sv *state.SessionView) (envview.Prefs, []envview.SectionSnapshot) {
+		loc := ui.Untrack(c.Locale)
+		m := locales.In(loc)
+		host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
+		host.Mode = envview.ModeDocked
+		ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, true)
+		reg := a.ensureEnvRegistry()
+		secs := mergeEnvironmentSections(reg.BuildSections(ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+		return a.Prefs.EnvironmentCardPrefs(), secs
+	}
+	makeBand := func(
+		sigFn func(sid, cwd string, sv *state.SessionView) uint64,
+		filterFn func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot,
+		trackSession bool,
+	) envview.CardBandSource {
+		var lastSig uint64
+		var lastSID string
+		var lastVis bool
+		var hasInit bool
+		var cached []envview.SectionSnapshot
+		return envview.CardBandSource{
+			Key: func() envview.CardBandKey {
+				sid, sv := readSess()
+				cwd := a.SessionCWD(sid)
+				sig := sigFn(sid, cwd, sv)
+				bandSID := ""
+				if trackSession {
+					bandSID = sid
+				}
+				if !hasInit || sig != lastSig || bandSID != lastSID {
+					hasInit, lastSig, lastSID = true, sig, bandSID
+					cached = ui.Untrack(func() []envview.SectionSnapshot {
+						if sid == "" || sv == nil {
+							return nil
+						}
+						prefs, secs := buildAllSections(sid, sv)
+						return filterFn(prefs, secs)
+					})
+					lastVis = len(cached) > 0
+				}
+				if !lastVis {
+					return envview.CardBandKey{Sig: 0, HasVisible: false, SessionID: bandSID}
+				}
+				return envview.CardBandKey{Sig: sig, HasVisible: true, SessionID: bandSID}
+			},
+			Build: func() []envview.SectionSnapshot {
+				return cached
+			},
+		}
+	}
+	envview.BuildCardLive(envState, envview.CardLiveSpec{
+		Context: func() envview.ContextHost {
+			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = a.OverlaySignals().EnvCardRev.Get()
+			sid, _ := readSess()
+			return envview.ContextHost{
+				SessionID: sid,
+				CWD:       a.SessionCWD(sid),
+				Reduced:   a.ReduceMotion(),
+				Prefs: func() envview.Prefs {
+					_ = a.Signals.Watch(kit.DomainSettings)
+					_ = a.OverlaySignals().EnvCardRev.Get()
+					return a.Prefs.EnvironmentCardPrefs()
+				},
+				OnSavePrefs:     a.saveEnvironmentCardPrefs,
+				Mode:            envview.ModeDocked,
+				HasOpenSubMenu:  func() bool { return envRt.ScriptsMenuOpen || envRt.PluginsMenuOpen },
+				OnCloseSubMenus: func() { envRt.CloseMenus() },
+			}
+		},
+		MaxAvailHeight: func() float32 {
+			_ = a.Signals.Watch(kit.DomainLayout)
+			_ = envState.Version()
+			sh := float32(0)
+			if cp != nil {
+				sh = max(cp.StageH, cp.PaneRect.H)
+			}
+			if sh <= 0 {
+				sh = a.ChatSplit.StageH
+			}
+			if sh <= 0 {
+				return 0
+			}
+			avail := sh - 24
+			if envState.RightPlanDocked && envState.RightPlanHeight > 0 {
+				avail = max(float32(180), avail-envState.RightPlanHeight-12)
+			}
+			return max(float32(140), avail)
+		},
+		Quick: makeBand(func(_, cwd string, _ *state.SessionView) uint64 {
+			return a.watchEnvBandQuickSig(c, cwd, envRt)
+		}, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
+			var out []envview.SectionSnapshot
+			for _, sec := range envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceHead) {
+				if sec.Order < 0 {
+					out = append(out, sec)
+				}
+			}
+			return out
+		}, false),
+		Head: makeBand(func(sid, cwd string, _ *state.SessionView) uint64 {
+			return a.watchEnvBandHeadSig(c, sid, cwd, envState, envRt)
+		}, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
+			var out []envview.SectionSnapshot
+			for _, sec := range envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceHead) {
+				if sec.Order >= 0 {
+					out = append(out, sec)
+				}
+			}
+			return out
+		}, false),
+		VCS: makeBand(func(_, cwd string, _ *state.SessionView) uint64 {
+			return a.watchEnvBandVCSSig(c, cwd, envState)
+		}, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
+			return envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceVCS)
+		}, false),
+		Body: makeBand(func(sid, _ string, sv *state.SessionView) uint64 {
+			return a.watchEnvBandBodySig(c, sid, sv, envState, envRt)
+		}, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
+			bg := envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceBackground)
+			out := envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceOutput)
+			return append(bg, out...)
+		}, true),
+		Foot: makeBand(func(_, _ string, sv *state.SessionView) uint64 {
+			return a.watchEnvBandFootSig(c, sv)
+		}, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
+			return envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceFoot)
+		}, true),
+	})
 }

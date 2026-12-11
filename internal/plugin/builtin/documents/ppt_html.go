@@ -14,6 +14,22 @@ import (
 
 const maxPreviewSlides = 120
 
+type pptSlideRenderer struct {
+	st       *htmlRenderState
+	out      strings.Builder
+	paraBuf  strings.Builder
+	runBuf   strings.Builder
+	inTbl    bool
+	inPara   bool
+	inRun    bool
+	inRPr    bool
+	inT      bool
+	bold     bool
+	italic   bool
+	runHref  string
+	firstPar bool
+}
+
 func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error) {
 	za, err := openZipSafe(ctx, raw)
 	if err != nil {
@@ -50,28 +66,7 @@ func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error
 	}
 
 	for idx, sp := range slidePaths {
-		if err := checkCtx(ctx); err != nil {
-			return nil, err
-		}
-		data, err := za.readEntry(sp, 8*1024*1024)
-		if err != nil {
-			continue
-		}
-		st.rels = parseOOXMLRels(za, relPathForEntry(sp))
-		slideBody, err := renderPPTSlideContent(st, data)
-		if err != nil {
-			return nil, err
-		}
-		notesText := extractSlideNotes(za, st.rels)
-		card := fmt.Sprintf(
-			`<section class="slide-wrap"><div class="slide-meta">%d / %d</div><article class="slide" style="aspect-ratio:%s">%s</article>`,
-			idx+1, totalSlides, ratioCSS, slideBody,
-		)
-		if notesText != "" {
-			card += `<div class="slide-notes"><strong>备注：</strong>` + html.EscapeString(notesText) + `</div>`
-		}
-		card += `</section>`
-		if err := st.write(card); err != nil {
+		if err := renderSlideSection(ctx, st, sp, idx+1, totalSlides, ratioCSS); err != nil {
 			return nil, err
 		}
 	}
@@ -96,6 +91,31 @@ func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error
 	}, nil
 }
 
+func renderSlideSection(ctx context.Context, st *htmlRenderState, slidePath string, slideNo, totalSlides int, ratioCSS string) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	data, err := st.za.readEntry(slidePath, 8*1024*1024)
+	if err != nil {
+		return nil
+	}
+	st.rels = parseOOXMLRels(st.za, relPathForEntry(slidePath))
+	slideBody, err := renderPPTSlideContent(st, data)
+	if err != nil {
+		return err
+	}
+	notesText := extractSlideNotes(st.za, st.rels)
+	card := fmt.Sprintf(
+		`<section class="slide-wrap"><div class="slide-meta">%d / %d</div><article class="slide" style="aspect-ratio:%s">%s</article>`,
+		slideNo, totalSlides, ratioCSS, slideBody,
+	)
+	if notesText != "" {
+		card += `<div class="slide-notes"><strong>备注：</strong>` + html.EscapeString(notesText) + `</div>`
+	}
+	card += `</section>`
+	return st.write(card)
+}
+
 func parsePPTPresentation(za *zipArchive) (aspectW, aspectH float64, slides []string) {
 	aspectW, aspectH = 16, 9
 	rels := parseOOXMLRels(za, "ppt/_rels/presentation.xml.rels")
@@ -115,71 +135,55 @@ func parsePPTPresentation(za *zipArchive) (aspectW, aspectH float64, slides []st
 		}
 		switch se.Name.Local {
 		case "sldSz":
-			var cx, cy float64
-			for _, a := range se.Attr {
-				if a.Name.Local == "cx" {
-					cx, _ = strconv.ParseFloat(a.Value, 64)
-				} else if a.Name.Local == "cy" {
-					cy, _ = strconv.ParseFloat(a.Value, 64)
-				}
-			}
-			if cx > 0 && cy > 0 {
-				// 归一化宽高比，防止异常极端尺寸撑破布局。
-				r := cx / cy
-				if r >= 0.4 && r <= 4.0 {
-					aspectW, aspectH = r, 1
-				}
+			if w, h, ok := parseSlideAspectRatio(se.Attr); ok {
+				aspectW, aspectH = w, h
 			}
 		case "sldId":
-			for _, a := range se.Attr {
-				if a.Name.Local == "id" && a.Name.Space != "" {
-					if rel, ok := rels[a.Value]; ok && !rel.External {
-						slides = append(slides, resolveOOXMLTarget("ppt", rel.Target))
-					}
-				}
+			if target, ok := resolveSlideRelTarget(se.Attr, rels); ok {
+				slides = append(slides, target)
 			}
 		}
 	}
 	return aspectW, aspectH, slides
 }
 
+func parseSlideAspectRatio(attrs []xml.Attr) (float64, float64, bool) {
+	var cx, cy float64
+	for _, a := range attrs {
+		switch a.Name.Local {
+		case "cx":
+			cx, _ = strconv.ParseFloat(a.Value, 64)
+		case "cy":
+			cy, _ = strconv.ParseFloat(a.Value, 64)
+		}
+	}
+	if cx <= 0 || cy <= 0 {
+		return 0, 0, false
+	}
+	// 归一化宽高比，防止异常极端尺寸撑破布局。
+	r := cx / cy
+	if r < 0.4 || r > 4.0 {
+		return 0, 0, false
+	}
+	return r, 1, true
+}
+
+func resolveSlideRelTarget(attrs []xml.Attr, rels map[string]ooxmlRel) (string, bool) {
+	for _, a := range attrs {
+		if a.Name.Local != "id" || a.Name.Space == "" {
+			continue
+		}
+		if rel, ok := rels[a.Value]; ok && !rel.External {
+			return resolveOOXMLTarget("ppt", rel.Target), true
+		}
+	}
+	return "", false
+}
+
 func renderPPTSlideContent(st *htmlRenderState, data []byte) (string, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var (
-		out      strings.Builder
-		paraBuf  strings.Builder
-		runBuf   strings.Builder
-		inTbl    bool
-		inPara   bool
-		inRun    bool
-		inRPr    bool
-		inT      bool
-		bold     bool
-		italic   bool
-		runHref  string
-		firstPar = true
-		tokCnt   int
-	)
-	flushRun := func() {
-		if runBuf.Len() == 0 {
-			return
-		}
-		s := runBuf.String()
-		runBuf.Reset()
-		if bold {
-			s = "<strong>" + s + "</strong>"
-		}
-		if italic {
-			s = "<em>" + s + "</em>"
-		}
-		if runHref != "" {
-			s = `<a href="` + html.EscapeString(runHref) + `">` + s + `</a>`
-		}
-		paraBuf.WriteString(s)
-	}
-
-	for {
-		tokCnt++
+	r := &pptSlideRenderer{st: st, firstPar: true}
+	for tokCnt := 1; ; tokCnt++ {
 		if tokCnt&4095 == 0 {
 			if err := checkCtx(st.ctx); err != nil {
 				return "", err
@@ -189,119 +193,178 @@ func renderPPTSlideContent(st *htmlRenderState, data []byte) (string, error) {
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "tbl":
-				inTbl = true
-				out.WriteString(`<table><tbody>`)
-			case "tr":
-				if inTbl {
-					out.WriteString(`<tr>`)
-				}
-			case "tc":
-				if inTbl {
-					out.WriteString(`<td>`)
-				}
-			case "p":
-				inPara = true
-				paraBuf.Reset()
-			case "r":
-				if inPara {
-					inRun = true
-					bold, italic, runHref = false, false, ""
-					runBuf.Reset()
-				}
-			case "rPr":
-				if inRun {
-					inRPr = true
-					for _, a := range t.Attr {
-						if a.Name.Local == "b" && (a.Value == "1" || strings.EqualFold(a.Value, "true")) {
-							bold = true
-						} else if a.Name.Local == "i" && (a.Value == "1" || strings.EqualFold(a.Value, "true")) {
-							italic = true
-						}
-					}
-				}
-			case "hlinkClick":
-				if inRPr || inRun {
-					for _, a := range t.Attr {
-						if a.Name.Local == "id" {
-							if rel, ok := st.rels[a.Value]; ok {
-								runHref = safeHyperlink(rel.Target)
-							}
-						}
-					}
-				}
-			case "t":
-				if inRun {
-					inT = true
-				}
-			case "br":
-				if inPara {
-					paraBuf.WriteString("<br>")
-				}
-			case "blip":
-				embedID := ""
-				for _, a := range t.Attr {
-					if a.Name.Local == "embed" {
-						embedID = a.Value
-					}
-				}
-				if uri := resolveSafeEmbeddedImage(st, embedID); uri != "" {
-					out.WriteString(`<img class="slide-img" src="` + uri + `" alt="">`)
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "t":
-				inT = false
-			case "rPr":
-				inRPr = false
-			case "r":
-				if inRun {
-					flushRun()
-					inRun = false
-				}
-			case "p":
-				if inPara {
-					content := strings.TrimSpace(paraBuf.String())
-					if content != "" {
-						if inTbl {
-							out.WriteString("<p>" + content + "</p>")
-						} else if firstPar {
-							out.WriteString(`<h2 class="slide-title">` + content + `</h2>`)
-							firstPar = false
-						} else {
-							out.WriteString(`<p class="slide-p">` + content + `</p>`)
-						}
-					}
-					inPara = false
-				}
-			case "tc":
-				if inTbl {
-					out.WriteString(`</td>`)
-				}
-			case "tr":
-				if inTbl {
-					out.WriteString(`</tr>`)
-				}
-			case "tbl":
-				if inTbl {
-					out.WriteString(`</tbody></table>`)
-					inTbl = false
-				}
-			}
-		case xml.CharData:
-			if inRun && inT {
-				runBuf.WriteString(html.EscapeString(string(t)))
-			}
-		}
+		r.handleToken(tok)
 	}
-	if out.Len() == 0 {
+	if r.out.Len() == 0 {
 		return `<div class="slide-empty">（空白页）</div>`, nil
 	}
-	return out.String(), nil
+	return r.out.String(), nil
+}
+
+func (r *pptSlideRenderer) handleToken(tok xml.Token) {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		r.onStart(t)
+	case xml.EndElement:
+		r.onEnd(t.Name.Local)
+	case xml.CharData:
+		if r.inRun && r.inT {
+			r.runBuf.WriteString(html.EscapeString(string(t)))
+		}
+	}
+}
+
+func (r *pptSlideRenderer) onStart(se xml.StartElement) {
+	switch se.Name.Local {
+	case "tbl":
+		r.inTbl = true
+		r.out.WriteString(`<table><tbody>`)
+	case "tr":
+		if r.inTbl {
+			r.out.WriteString(`<tr>`)
+		}
+	case "tc":
+		if r.inTbl {
+			r.out.WriteString(`<td>`)
+		}
+	case "p":
+		r.inPara = true
+		r.paraBuf.Reset()
+	case "r":
+		r.startRun()
+	case "rPr":
+		r.startRunProps(se.Attr)
+	case "hlinkClick":
+		r.applyHyperlink(se.Attr)
+	case "t":
+		if r.inRun {
+			r.inT = true
+		}
+	case "br":
+		if r.inPara {
+			r.paraBuf.WriteString("<br>")
+		}
+	case "blip":
+		r.writeBlipImage(se.Attr)
+	}
+}
+
+func (r *pptSlideRenderer) onEnd(local string) {
+	switch local {
+	case "t":
+		r.inT = false
+	case "rPr":
+		r.inRPr = false
+	case "r":
+		if r.inRun {
+			r.flushRun()
+			r.inRun = false
+		}
+	case "p":
+		r.flushParagraph()
+	case "tc":
+		if r.inTbl {
+			r.out.WriteString(`</td>`)
+		}
+	case "tr":
+		if r.inTbl {
+			r.out.WriteString(`</tr>`)
+		}
+	case "tbl":
+		if r.inTbl {
+			r.out.WriteString(`</tbody></table>`)
+			r.inTbl = false
+		}
+	}
+}
+
+func (r *pptSlideRenderer) startRun() {
+	if !r.inPara {
+		return
+	}
+	r.inRun = true
+	r.bold, r.italic, r.runHref = false, false, ""
+	r.runBuf.Reset()
+}
+
+func (r *pptSlideRenderer) startRunProps(attrs []xml.Attr) {
+	if !r.inRun {
+		return
+	}
+	r.inRPr = true
+	for _, a := range attrs {
+		isTrue := a.Value == "1" || strings.EqualFold(a.Value, "true")
+		if a.Name.Local == "b" && isTrue {
+			r.bold = true
+		} else if a.Name.Local == "i" && isTrue {
+			r.italic = true
+		}
+	}
+}
+
+func (r *pptSlideRenderer) applyHyperlink(attrs []xml.Attr) {
+	if !r.inRPr && !r.inRun {
+		return
+	}
+	for _, a := range attrs {
+		if a.Name.Local != "id" {
+			continue
+		}
+		if rel, ok := r.st.rels[a.Value]; ok {
+			r.runHref = safeHyperlink(rel.Target)
+		}
+	}
+}
+
+func (r *pptSlideRenderer) writeBlipImage(attrs []xml.Attr) {
+	embedID := ""
+	for _, a := range attrs {
+		if a.Name.Local == "embed" {
+			embedID = a.Value
+		}
+	}
+	if uri := resolveSafeEmbeddedImage(r.st, embedID); uri != "" {
+		r.out.WriteString(`<img class="slide-img" src="` + uri + `" alt="">`)
+	}
+}
+
+func (r *pptSlideRenderer) flushRun() {
+	if r.runBuf.Len() == 0 {
+		return
+	}
+	s := r.runBuf.String()
+	r.runBuf.Reset()
+	if r.bold {
+		s = "<strong>" + s + "</strong>"
+	}
+	if r.italic {
+		s = "<em>" + s + "</em>"
+	}
+	if r.runHref != "" {
+		s = `<a href="` + html.EscapeString(r.runHref) + `">` + s + `</a>`
+	}
+	r.paraBuf.WriteString(s)
+}
+
+func (r *pptSlideRenderer) flushParagraph() {
+	if !r.inPara {
+		return
+	}
+	r.inPara = false
+	content := strings.TrimSpace(r.paraBuf.String())
+	if content == "" {
+		return
+	}
+	if r.inTbl {
+		r.out.WriteString("<p>" + content + "</p>")
+		return
+	}
+	if r.firstPar {
+		r.out.WriteString(`<h2 class="slide-title">` + content + `</h2>`)
+		r.firstPar = false
+		return
+	}
+	r.out.WriteString(`<p class="slide-p">` + content + `</p>`)
 }
 
 func extractSlideNotes(za *zipArchive, rels map[string]ooxmlRel) string {
@@ -314,34 +377,38 @@ func extractSlideNotes(za *zipArchive, rels map[string]ooxmlRel) string {
 		if err != nil {
 			continue
 		}
-		dec := xml.NewDecoder(bytes.NewReader(data))
-		var sb strings.Builder
-		inT := false
-		for {
-			tok, err := dec.Token()
-			if err != nil {
-				break
-			}
-			switch t := tok.(type) {
-			case xml.StartElement:
-				if t.Name.Local == "t" {
-					inT = true
-				}
-			case xml.EndElement:
-				if t.Name.Local == "t" {
-					inT = false
-				} else if t.Name.Local == "p" && sb.Len() > 0 {
-					sb.WriteByte(' ')
-				}
-			case xml.CharData:
-				if inT {
-					sb.Write(t)
-				}
-			}
-		}
-		return strings.TrimSpace(sb.String())
+		return extractNotesSlideXML(data)
 	}
 	return ""
+}
+
+func extractNotesSlideXML(data []byte) string {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var sb strings.Builder
+	inT := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if t.Name.Local == "t" {
+				inT = true
+			}
+		case xml.EndElement:
+			if t.Name.Local == "t" {
+				inT = false
+			} else if t.Name.Local == "p" && sb.Len() > 0 {
+				sb.WriteByte(' ')
+			}
+		case xml.CharData:
+			if inT {
+				sb.Write(t)
+			}
+		}
+	}
+	return strings.TrimSpace(sb.String())
 }
 
 const pptBaseCSS = `

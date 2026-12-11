@@ -122,6 +122,11 @@ func (a *view) saveCurrentSessionPanelState() {
 
 func (a *view) restoreSessionPanelState(sessionID string) {
 	// 离开旧会话前暂停其面板内正在播放的音视频，防止隐藏会话持续解码发声。
+	defer func() {
+		if a.host.SyncStageGeometry != nil {
+			a.host.SyncStageGeometry()
+		}
+	}()
 	for _, tab := range a.Panels.PanelTabs {
 		if tab != nil && tab.Preview != nil {
 			tab.Preview.ImgView.Dragging = false

@@ -159,7 +159,7 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })), s.Overflow(s.Clip),
 	).Children(func() {
-		p.buildInnerTabStrip(r, c, sid, stateMemo)
+		p.buildInnerTabStrip(r, sid, stateMemo)
 		p.buildToolbar(r, c, sid, req.CWD, stateMemo)
 		// 跳转/建页/懒重载中展示顶部细进度提示条。
 		ui.Show(func() bool {
@@ -171,19 +171,19 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent.Alpha(0.75) })),
 			)
 		})
-		p.buildInspectBar(r, c, sid, stateMemo, notifVer)
+		p.buildInspectBar(r, sid, stateMemo)
 		ui.DynamicOn(vpMemo.Get, func(vk browserViewportKey) {
 			if !vk.hasTab {
 				p.buildEmptyStartView(r, c, sid, req.CWD)
 				return
 			}
-			p.buildWebViewViewport(r, c, sid, vk, stateMemo)
+			p.buildWebViewViewport(r, sid, vk, stateMemo)
 		})
 	})
 }
 
 func (p *Plugin) buildInnerTabStrip(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	sessionID string, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
 	tabIDsMemo := ui.NewMemoFunc(func() []string {
@@ -243,7 +243,7 @@ func (p *Plugin) buildInnerTabStrip(
 				action.IconButton(action.IconSpec{
 					Key:        "browser-tab-close-" + tabID,
 					Icon:       icons.Close,
-					Label:      locFn(c, locales.Messages.BrowserCloseTab),
+					Label:      locFn(locales.Messages.BrowserCloseTab),
 					Size:       16,
 					IconSize:   10,
 					NoTooltip:  true,
@@ -265,8 +265,8 @@ func (p *Plugin) buildInnerTabStrip(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-new-tab-" + sessionID,
 			Icon:       icons.Plus,
-			Label:      locFn(c, locales.Messages.BrowserNewTab),
-			Tooltip:    locFn(c, locales.Messages.BrowserNewTab),
+			Label:      locFn(locales.Messages.BrowserNewTab),
+			Tooltip:    locFn(locales.Messages.BrowserNewTab),
 			Size:       24,
 			IconSize:   13,
 			ShrinkZero: true,
@@ -303,10 +303,10 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 		s.Justify(s.Center), s.Align(s.Center), s.Padding(theme.Space24), s.Gap(theme.Space16),
 	).Children(func() {
 		ui.Icon(icons.Compass).Style(s.Width(28), s.Height(28), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
-		ui.Text(locFn(c, locales.Messages.BrowserEmptyTitle)).Style(
+		ui.Text(locFn(locales.Messages.BrowserEmptyTitle)).Style(
 			s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
-		ui.Text(locFn(c, locales.Messages.BrowserEmptySubtitle)).Style(
+		ui.Text(locFn(locales.Messages.BrowserEmptySubtitle)).Style(
 			s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 		)
 		ui.Row().Key("browser-empty-search-"+sessionID).Style(s.Width(360), s.MaxWidth(420)).Children(func() {
@@ -325,7 +325,7 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
 						p.consumePendingNewTab(sessionID)
-						p.navigateFromOmnibox(locNow(c), sessionID, cwd, draftSig.Peek(), true)
+						p.navigateFromOmnibox(locNow(), sessionID, cwd, draftSig.Peek(), true)
 						return true
 					}
 					return false
@@ -353,7 +353,7 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 						Icon:    icons.Globe,
 						Tone:    action.ToneOutline,
 						Size:    action.SizeXS,
-						OnClick: func() { p.navigateFromOmnibox(locNow(c), sessionID, cwd, b.URL, true) },
+						OnClick: func() { p.navigateFromOmnibox(locNow(), sessionID, cwd, b.URL, true) },
 					})
 				}
 			})
@@ -362,7 +362,7 @@ func (p *Plugin) buildEmptyStartView(r ui.Reader[theme.Palette], c *ui.Context, 
 }
 
 func (p *Plugin) buildWebViewViewport(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	sessionID string, vk browserViewportKey, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
 	if vk.crashed {
@@ -370,12 +370,12 @@ func (p *Plugin) buildWebViewViewport(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space24),
 		).Children(func() {
 			ui.Icon(icons.TriangleAlert).Style(s.Width(24), s.Height(24), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
-			ui.Text(locFn(c, locales.Messages.BrowserCrashTitle)).Style(
+			ui.Text(locFn(locales.Messages.BrowserCrashTitle)).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 			action.Button(action.ButtonSpec{
 				Key:   "browser-crash-reload-" + vk.tabID,
-				Label: locFn(c, locales.Messages.BrowserCrashReload),
+				Label: locFn(locales.Messages.BrowserCrashReload),
 				Icon:  icons.RefreshCw,
 				Tone:  action.TonePrimary,
 				Size:  action.SizeSM,

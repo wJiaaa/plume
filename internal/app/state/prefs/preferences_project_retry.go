@@ -84,3 +84,25 @@ func retryRuleToProjectConfig(r llm.RetryRule) *project.RetryRuleConfig {
 	}
 	return out
 }
+
+// RetryPolicyHash 计算已归一化重试策略的稳定 FNV-1a 摘要，供设置页细粒度信号做差量比对。
+func RetryPolicyHash(p llm.RetryPolicy) uint64 {
+	const prime = 1099511628211
+	mixU64 := func(h, v uint64) uint64 {
+		return (h ^ v) * prime
+	}
+	mixRule := func(h uint64, r llm.RetryRule) uint64 {
+		retries := int64(-1)
+		if r.Retries != nil {
+			retries = int64(*r.Retries)
+		}
+		h = mixU64(h, uint64(retries))
+		h = mixU64(h, uint64(r.IntervalMs))
+		h = mixU64(h, uint64(r.MaxIntervalMs))
+		for i := 0; i < len(r.Strategy); i++ {
+			h = mixU64(h, uint64(r.Strategy[i]))
+		}
+		return h
+	}
+	return mixRule(mixRule(14695981039346656037, p.Network), p.Upstream)
+}

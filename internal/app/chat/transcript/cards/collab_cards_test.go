@@ -147,7 +147,7 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 		Sessions: []session.Summary{
 			{ID: "sess-worker", Title: "代码审查分支"},
 		},
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	host := &Host{OpenSession: func(sid string) { opened = append(opened, sid) }}
 

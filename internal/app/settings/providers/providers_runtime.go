@@ -120,7 +120,7 @@ func (a *view) rebuildModels() {
 	if !extPending && len(a.Models) > 0 && a.Prefs.Model != "" && a.Prefs.Model != a.Models[a.ModelIdx].Id {
 		a.Prefs.Model = a.Models[a.ModelIdx].Id
 	}
-	a.Overlays.ModelsGen++
+	a.Overlays.ModelMenu.Gen++
 	a.notifyPopoutWindows()
 	a.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 }

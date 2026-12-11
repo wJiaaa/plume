@@ -23,7 +23,7 @@ import (
 func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
-	reg := h.app.RT.Plugins
+	reg := h.app.RT.Ext.Plugins
 	agentReg := h.app.RT.Agent.Registry()
 
 	// 1. 校验 shellbuiltin.Init 默认注册并激活全部内置插件。
@@ -333,7 +333,7 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	}
 
 	// 2. 验证动态右侧面板目录包含 subagents 与 side-chat，且在右侧开始页渲染可见。
-	specs := h.app.RT.Plugins.PanelSpecs(m)
+	specs := h.app.RT.Ext.Plugins.PanelSpecs(m)
 	specTitles := map[string]string{}
 	for _, sp := range specs {
 		specTitles[sp.Kind] = sp.Title

@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 	domain "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -37,11 +38,11 @@ type browserPanelSnap struct {
 	wv                                *mygo.WebView
 }
 
-func locFn(c *ui.Context, fn func(locales.Messages) string) func() string {
-	return func() string { return fn(locales.In(c.Locale())) }
+func locFn(fn func(locales.Messages) string) func() string {
+	return func() string { return fn(locales.In(locales.ActiveLocale())) }
 }
 
-func locNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+func locNow() locales.Messages { return locales.In(ui.Untrack(locales.ActiveLocale)) }
 
 func (p *Plugin) samplePanelSnap(sid string, shown bool) *browserPanelSnap {
 	tabs := p.mgr.ListTabs(sid)
@@ -159,8 +160,8 @@ func (p *Plugin) startInspectPoller(sessionID string, mp *mygoPage) {
 }
 
 func (p *Plugin) buildInspectBar(
-	r ui.Reader[theme.Palette], c *ui.Context, sessionID string,
-	stateMemo *ui.Memo[*browserPanelSnap], notifVer *ui.Signal[uint64],
+	r ui.Reader[theme.Palette], sessionID string,
+	stateMemo *ui.Memo[*browserPanelSnap],
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -169,21 +170,26 @@ func (p *Plugin) buildInspectBar(
 		return s.Of(s.Background(cur.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(cur.LineSoft))
 	})
 
-	ui.DynamicOn(func() [2]uint64 {
-		return [2]uint64{p.inspectRev.Get(), notifVer.Get()}
-	}, func([2]uint64) {
-		active, card := p.inspectActive, p.inspectCard
+	type inspectBarKey struct {
+		active bool
+		card   *InspectCapture
+	}
+	ui.DynamicOn(func() inspectBarKey {
+		_ = p.inspectRev.Get()
+		return inspectBarKey{active: p.inspectActive, card: p.inspectCard}
+	}, func(ik inspectBarKey) {
+		active, card := ik.active, ik.card
 		if active {
 			ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
 				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center), barStyle,
 			).Children(func() {
 				ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(accent), s.NoShrink(true))
-				ui.Text(locFn(c, locales.Messages.BrowserInspectActive)).Style(
+				ui.Text(locFn(locales.Messages.BrowserInspectActive)).Style(
 					s.FontSize(theme.FontCaption), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 				)
 				action.Button(action.ButtonSpec{
 					Key:     "browser-inspect-cancel",
-					Label:   locFn(c, locales.Messages.BrowserInspectCancel),
+					Label:   locFn(locales.Messages.BrowserInspectCancel),
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
 					OnClick: func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
@@ -209,18 +215,18 @@ func (p *Plugin) buildInspectBar(
 				)
 				action.Button(action.ButtonSpec{
 					Key:   "browser-inspect-send",
-					Label: locFn(c, locales.Messages.BrowserInspectSendToAgent),
+					Label: locFn(locales.Messages.BrowserInspectSendToAgent),
 					Icon:  icons.Send,
 					Tone:  action.TonePrimary,
 					Size:  action.SizeXS,
 					OnClick: func() {
-						p.sendInspectFromUI(sessionID, card, stateMemo.Peek().handle, locNow(c).BrowserInspectSentToast())
+						p.sendInspectFromUI(sessionID, card, stateMemo.Peek().handle, locNow().BrowserInspectSentToast())
 					},
 				})
 				action.IconButton(action.IconSpec{
 					Key:      "browser-inspect-dismiss",
 					Icon:     icons.Close,
-					Label:    locFn(c, locales.Messages.BrowserInspectCancel),
+					Label:    locFn(locales.Messages.BrowserInspectCancel),
 					Size:     theme.HeightXS,
 					IconSize: 12,
 					OnClick: func() {
@@ -390,7 +396,7 @@ func saveInspectScreenshot(dataDir string, pngBytes []byte) (state.PendingAttach
 	}
 	full := filepath.Join(mediaDir, rel)
 	if _, err := os.Stat(full); err != nil {
-		if wErr := os.WriteFile(full, pngBytes, 0o600); wErr != nil {
+		if wErr := atomicfile.WritePrivate(full, pngBytes); wErr != nil {
 			return state.PendingAttachment{}, wErr
 		}
 	}

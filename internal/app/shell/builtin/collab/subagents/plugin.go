@@ -96,7 +96,7 @@ func (p *Plugin) newRegistry(st *domain.Store) *domain.Registry {
 	homeDir, _ := os.UserHomeDir()
 	opts := domain.RegistryOptions{Store: st, Runner: &appRunner{plugin: p}, UserHomeDir: homeDir}
 	if p.app != nil {
-		opts.CollabHub, opts.ChildTasks = p.app.RT.CollabHub, p.app.RT.ChildTasks
+		opts.CollabHub, opts.ChildTasks = p.app.RT.Collab.Hub(), p.app.RT.Collab.ChildTasks()
 	}
 	reg := domain.NewRegistry(opts)
 	reg.SetToolsProvider(p.availableToolOptions)
@@ -275,8 +275,8 @@ func (p *Plugin) collectLiveSessionIDs() map[string]bool {
 		return nil
 	}
 	live := map[string]bool{}
-	if p.app.RT.Store != nil {
-		if ids, err := p.app.RT.Store.ListLiveIDs(context.Background()); err == nil {
+	if p.app.RT.Data.Store != nil {
+		if ids, err := p.app.RT.Data.Store.ListLiveIDs(context.Background()); err == nil {
 			for _, id := range ids {
 				live[id] = true
 			}

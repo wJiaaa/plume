@@ -9,6 +9,7 @@ import (
 	"math"
 )
 
+// SchemaVersion 等常量定义 UI Schema v2 的版本与文档/节点深度限额。
 const (
 	// SchemaVersion 是 Plume UI Schema v2 的固定版本号。
 	SchemaVersion = 2
@@ -51,6 +52,7 @@ const (
 // Tone 表示文本、徽章、提示块、键值对与进度条的语义色等级。
 type Tone string
 
+// ToneNeutral 等常量定义 UI Schema 节点的语义色阶枚举。
 const (
 	ToneNeutral Tone = "neutral"
 	ToneInfo    Tone = "info"
@@ -72,6 +74,7 @@ func (t Tone) Valid() bool {
 // ActionStyle 表示按钮节点的视觉层级。
 type ActionStyle string
 
+// StylePrimary 等常量定义交互按钮的视觉层级样式枚举。
 const (
 	StylePrimary   ActionStyle = "primary"
 	StyleSecondary ActionStyle = "secondary"
@@ -92,6 +95,7 @@ func (s ActionStyle) Valid() bool {
 // NodeKind 表示原生轻槽位声明式节点树支持的 12 类受控组件。
 type NodeKind string
 
+// NodeText 等常量定义声明式 UI Schema 支持的全部原生渲染节点类型。
 const (
 	NodeText     NodeKind = "text"
 	NodeBadge    NodeKind = "badge"

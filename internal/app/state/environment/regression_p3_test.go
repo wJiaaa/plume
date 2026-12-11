@@ -18,16 +18,20 @@ func TestP3OverlayCardEscapeLayerByLayerNeverSwallowsSubmenuOrGlobalEsc(t *testi
 	st := &State{ActiveSessionID: "sess-p3-esc", ActiveCWD: "/work/plume", OverlayOpen: true}
 	globalEsc := 0
 	host := Host{
-		SessionID: "sess-p3-esc",
-		CWD:       "/work/plume",
-		Reduced:   true,
-		Mode:      ModeOverlay,
-		Prefs:     Prefs{Open: true},
-		OpenTargets: []OpenTarget{
-			{ID: "zed", Label: "Zed"},
-			{ID: "vscode", Label: "VS Code"},
+		ContextHost: ContextHost{
+			SessionID: "sess-p3-esc",
+			CWD:       "/work/plume",
+			Reduced:   true,
+			Mode:      ModeOverlay,
+			Prefs:     func() Prefs { return Prefs{Open: true} },
 		},
-		SelectedOpenID: "zed",
+		OpenTargetHost: OpenTargetHost{
+			OpenTargets: []OpenTarget{
+				{ID: "zed", Label: "Zed"},
+				{ID: "vscode", Label: "VS Code"},
+			},
+			SelectedOpenID: "zed",
+		},
 	}
 
 	tester := ui.NewTester(func() {

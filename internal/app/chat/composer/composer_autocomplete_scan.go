@@ -27,7 +27,7 @@ func (a *view) ensureWorkspaceFilesLoaded() {
 func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	ac := pc.ac
 	var roots []string
-	if pc.isLegacy && a.host.CurrentScopeRoots != nil {
+	if pc.cp != nil && pc.cp.IsPrimary() && !a.Composer.Panes.IsSplit() && a.host.CurrentScopeRoots != nil {
 		roots = a.host.CurrentScopeRoots()
 	} else {
 		if cwd := pc.cwd(); cwd != "" {
@@ -363,10 +363,10 @@ func acMatchScore(query, target string) (int, bool) {
 
 // HasPluginDollarCommand 检查是否存在由外部插件注册的 `$name` 命令（用于提交时免模型放行）。
 func HasPluginDollarCommand(a *state.App, name string) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || strings.TrimSpace(name) == "" {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || strings.TrimSpace(name) == "" {
 		return false
 	}
-	for _, cc := range a.RT.Plugins.CommandContributors() {
+	for _, cc := range a.RT.Ext.Plugins.CommandContributors() {
 		if dc, ok := cc.(dollarCommandContributor); ok {
 			for _, e := range dc.DollarCommands(locales.Messages{}) {
 				if strings.EqualFold(e.Name, name) {
@@ -380,10 +380,10 @@ func HasPluginDollarCommand(a *state.App, name string) bool {
 
 // ExecutePluginDollarCommand 查找并分发执行由外部插件注册的 `$name` 命令。
 func ExecutePluginDollarCommand(a *state.App, sessionID, name, args string) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return false
 	}
-	for _, cc := range a.RT.Plugins.CommandContributors() {
+	for _, cc := range a.RT.Ext.Plugins.CommandContributors() {
 		if dc, ok := cc.(dollarCommandContributor); ok && dc.ExecuteDollarCommand(sessionID, name, args) {
 			return true
 		}

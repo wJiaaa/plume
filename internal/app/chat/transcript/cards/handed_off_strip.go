@@ -43,6 +43,14 @@ type HandedOffItem struct {
 	Reduced     bool
 }
 
+// HasHandedOffStripForSession 报告指定会话当前是否存在活跃派生会话接管条，供底部辅助条槽零延迟计算底距。
+func HasHandedOffStripForSession(a *state.App, sessionID string) bool {
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	return len(collectHandedOffItems(a, strings.TrimSpace(sessionID), true)) > 0
+}
+
 // BuildHandedOffStripForSession 统一扫描当前会话派生的全部活跃顶层会话（spawn-session / side-chat / plan handoff），
 // 仅在存在运行中或等待审批会话时于待办卡片上方渲染 HandedOffStrip（对齐 Electron Composer.tsx）。
 func BuildHandedOffStripForSession(a *state.App, h *Host, m locales.Messages, paneID, sessionID string) {

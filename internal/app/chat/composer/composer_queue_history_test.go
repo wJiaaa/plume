@@ -2,6 +2,8 @@ package composer
 
 import (
 	"context"
+	"image"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -127,7 +130,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	if err := reg.Register(plug); err != nil {
 		t.Fatalf("register plugin: %v", err)
 	}
-	a.RT = &state.Runtime{Plugins: reg}
+	a.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
 	edited := false
 	v.host.EditQueueItem = func(_ *state.SessionView, id string) {
 		if id == "q1" {
@@ -175,7 +178,8 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 }
 
 func TestComposerHistoryRestoresTextAndAttachments(t *testing.T) {
-	a := &state.App{CurrentID: "s1", Composer: state.ComposerUIState{InputHistoryCursor: -1}}
+	a := &state.App{CurrentID: "s1"}
+	a.Composer.InitDefaults()
 	sv := &state.SessionView{
 		Id: "s1",
 		Messages: []*state.ChatMessage{
@@ -321,10 +325,12 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 		},
 	}
 	v := newView(a, &Host{
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, deliver commands.Delivery, later bool) {
-			sentCount++
-			sentDeliver = deliver
-			sentLater = later
+		TurnQueueHost: TurnQueueHost{
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, deliver commands.Delivery, later bool) {
+				sentCount++
+				sentDeliver = deliver
+				sentLater = later
+			},
 		},
 	})
 	cp := pane.NewChatPane("sub-1", pane.ModeChild)
@@ -433,8 +439,10 @@ func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
 	var movedID string
 	var movedDelta int
 	v := newView(a, &Host{
-		MoveQueueItem: func(_ *state.SessionView, id string, delta int) {
-			movedID, movedDelta = id, delta
+		TurnQueueHost: TurnQueueHost{
+			MoveQueueItem: func(_ *state.SessionView, id string, delta int) {
+				movedID, movedDelta = id, delta
+			},
 		},
 	})
 	cp := a.EnsurePanes().Primary
@@ -540,5 +548,125 @@ func TestUI08DisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *t
 			}
 		}
 	}
+	assertCleanReactive(t, tt)
+}
+
+type bilingualQueuePlugin struct {
+	stubQueuePlugin
+}
+
+func (p *bilingualQueuePlugin) QueueActions(req stateplugins.QueueActionReq, m locales.Messages) []stateplugins.QueueActionItem {
+	label := "在侧边聊天中打开"
+	if m.ChatEditMessageLabel() == locales.In("en").ChatEditMessageLabel() {
+		label = "Open in side chat"
+	}
+	return []stateplugins.QueueActionItem{{
+		Key:   "open-in-side-chat",
+		Label: label,
+		Icon:  icons.MessagesSquare,
+	}}
+}
+
+func countQueueMenuInkPixels(img *image.RGBA, bounds ui.Rect, bg s.Color) int {
+	x0 := max(img.Bounds().Min.X, int(bounds.X)+34)
+	x1 := min(img.Bounds().Max.X, int(bounds.X+bounds.W)-6)
+	y0 := max(img.Bounds().Min.Y, int(bounds.Y)+2)
+	y1 := min(img.Bounds().Max.Y, int(bounds.Y+bounds.H)-2)
+	ink := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			px := img.RGBAAt(x, y)
+			dr := max(int(px.R)-int(bg.R), int(bg.R)-int(px.R))
+			dg := max(int(px.G)-int(bg.G), int(bg.G)-int(px.G))
+			db := max(int(px.B)-int(bg.B), int(bg.B)-int(px.B))
+			if dr+dg+db > 24 {
+				ink++
+			}
+		}
+	}
+	return ink
+}
+
+func TestQueueStripMoreMenuRendersVisibleTitlesAndHotSwitchesLocale(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	if err := reg.Register(&bilingualQueuePlugin{}); err != nil {
+		t.Fatalf("register plugin: %v", err)
+	}
+	a := &state.App{
+		CurrentID: "s1",
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
+		Views: map[string]*state.SessionView{
+			"s1": {Id: "s1", Queue: []session.QueueItem{{ID: "q1", Text: "待发送任务"}}},
+		},
+	}
+	v := newView(a, nil)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p.Reduced = true
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+	pc := v.composerBinding(cp)
+
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(120, 20, 20, 20), s.Background(p.Shell)).Children(func() {
+			v.buildQueueStripFor(a.Views["s1"], pc)
+		})
+	}, 760, 320)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	if err := tt.Click(locales.In("zh-Hans").ChatEditMessageLabel()); err == nil {
+		t.Fatalf("存在插件动作时编辑项应折叠进更多菜单")
+	}
+	if err := tt.Click("更多操作"); err != nil {
+		t.Fatalf("打开排队消息更多菜单失败: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+
+	assertVisibleMenuItems := func(phase string, wantMore string, wantItems []string) {
+		t.Helper()
+		texts := tt.Texts()
+		if slices.Contains(texts, "") {
+			t.Fatalf("[%s] 菜单弹层存在空 ui.Text(\"\") 节点，texts=%q", phase, texts)
+		}
+		if !slices.Contains(texts, wantMore) {
+			t.Fatalf("[%s] 更多操作入口文案应为 %q，texts=%q", phase, wantMore, texts)
+		}
+		img := tt.Image()
+		for _, want := range wantItems {
+			if !slices.Contains(texts, want) {
+				t.Fatalf("[%s] 菜单可见文本树缺少 %q，texts=%q", phase, want, texts)
+			}
+			info, ok := tt.AccessByRole(ui.RoleMenuItem, want)
+			if !ok {
+				t.Fatalf("[%s] 未找到菜单项无障碍节点 %q", phase, want)
+			}
+			if ink := countQueueMenuInkPixels(img, info.Bounds, p.Float); ink < 15 {
+				t.Fatalf("[%s] 菜单项 %q 右侧文字区域为空白（ink=%d bounds=%+v）", phase, want, ink, info.Bounds)
+			}
+		}
+	}
+
+	zhEdit := locales.In("zh-Hans").ChatEditMessageLabel()
+	enEdit := locales.In("en").ChatEditMessageLabel()
+	assertVisibleMenuItems("zh-initial", "更多操作", []string{zhEdit, "在侧边聊天中打开"})
+
+	// 保持菜单打开状态下热切英文，验证菜单项与「更多操作」实时切换且像素可见。
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("更多操作") {
+		t.Fatalf("切英文后不应残留硬编码中文「更多操作」，texts=%q", tt.Texts())
+	}
+	assertVisibleMenuItems("en-hot-switch", "More actions", []string{enEdit, "Open in side chat"})
+
+	// 再热切回中文，确认反向同步更新。
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+	assertVisibleMenuItems("zh-hot-switch-back", "更多操作", []string{zhEdit, "在侧边聊天中打开"})
 	assertCleanReactive(t, tt)
 }

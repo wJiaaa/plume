@@ -241,6 +241,45 @@ func (h *DefaultHarness) consumeCollabBoundary(ctx context.Context, sessionID st
 	return true
 }
 
+func (h *DefaultHarness) consumeBackgroundNoticeBoundary(ctx context.Context, sessionID string, cb agent.TurnCallbacks) bool {
+	store := h.kernel.Store()
+	if ctx.Err() != nil || store == nil || sessionID == "" {
+		return false
+	}
+	bus := h.kernel.DeliveryBus()
+	if bus == nil {
+		return false
+	}
+	notices := bus.DrainBackgroundNotices(sessionID)
+	if len(notices) == 0 {
+		return false
+	}
+	if ctx.Err() != nil {
+		bus.RestoreBackgroundNotices(sessionID, notices)
+		return false
+	}
+	body, meta := delivery.FormatSystemNoticesBatch(notices)
+	if strings.TrimSpace(body) == "" {
+		return false
+	}
+	msg := llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: body}},
+		Synthetic: true,
+		MidTurn:   true,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
+	if err != nil {
+		bus.RestoreBackgroundNotices(sessionID, notices)
+		return false
+	}
+	if meta != nil && cb.OnDelivery != nil {
+		cb.OnDelivery(body, meta, seq)
+	}
+	return true
+}
+
 func (h *DefaultHarness) consumeSteeredBoundary(ctx context.Context, req agent.TurnRequest, cb agent.TurnCallbacks) bool {
 	if ctx.Err() != nil {
 		return false
@@ -323,6 +362,13 @@ func (h *DefaultHarness) consumeStepBoundary(
 		return true
 	}
 	if h.consumeCollabBoundary(ctx, req.SessionID, ending, cb) {
+		if recovery != nil {
+			recovery.ResetNormalProgress()
+		}
+		*nextSyntheticNote = ""
+		return true
+	}
+	if h.consumeBackgroundNoticeBoundary(ctx, req.SessionID, cb) {
 		if recovery != nil {
 			recovery.ResetNormalProgress()
 		}

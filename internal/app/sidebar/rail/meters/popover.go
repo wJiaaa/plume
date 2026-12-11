@@ -25,11 +25,11 @@ func (a *view) hasRailMeterPopoverBlocker() bool {
 	if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 		return true
 	}
-	return a.Settings.SettingsOpen || a.SkinStudio.DialogOpen || a.Overlays.CmdKOpen ||
-		a.Overlays.Lightbox != nil || a.Overlays.NotifyMenuOpen || a.SessionList.Menu != nil ||
+	return a.Settings.SettingsOpen || a.SkinStudio.DialogOpen || a.Overlays.CmdK.Open ||
+		a.Overlays.Lightbox.Active != nil || a.Overlays.Popovers.NotifyOpen || a.SessionList.Menu != nil ||
 		a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen ||
-		a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
-		a.Overlays.ThinkingMenuOpen || a.Overlays.ContextMenuOpen || a.Panels.PanelAddMenuOpen
+		a.Overlays.Popovers.PermOpen || a.Overlays.ModelMenu.Open ||
+		a.Overlays.Popovers.ThinkingOpen || a.Overlays.Popovers.ContextOpen || a.Panels.PanelAddMenuOpen
 }
 
 func (a *view) enterRailMeterHover(id string) {
@@ -229,7 +229,7 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 			a.buildRailMeterHeaderIconBtn(r, "rail-meter-settings-"+item.ID, locales.RailMeterOpenSettings, icons.Settings, func() {
 				a.CloseTransientPopovers()
 				a.SessionList.RailMeter.Suppressed = item.ID
-				a.Overlays.CmdKOpen = false
+				a.Overlays.CmdK.Open = false
 				a.SkinStudio.DialogOpen = false
 				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 				a.host.OpenPluginSettings(pluginID)

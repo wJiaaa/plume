@@ -220,10 +220,10 @@ func (a *view) buildFilesConfirmDialogs() {
 
 	ui.Show(func() bool {
 		_ = overlayRev.Get()
-		dc := a.Overlays.FileDeleteConfirm
+		dc := a.Overlays.Confirms.FileDelete
 		return dc != nil && len(dc.Paths) > 0
 	}, func() {
-		dc := a.Overlays.FileDeleteConfirm
+		dc := a.Overlays.Confirms.FileDelete
 		if dc == nil || len(dc.Paths) == 0 {
 			return
 		}
@@ -242,7 +242,7 @@ func (a *view) buildFilesConfirmDialogs() {
 				ConfirmLabel: m.FilesDeletePermanentLabel(),
 				ConfirmTone:  kit.DialogToneDanger,
 				OnCancel: func() {
-					a.Overlays.FileDeleteConfirm = nil
+					a.Overlays.Confirms.FileDelete = nil
 					a.Signals.Notify(kit.DomainOverlays)
 				},
 				OnConfirm: func() { a.confirmPermanentDeleteFiles() },
@@ -252,9 +252,9 @@ func (a *view) buildFilesConfirmDialogs() {
 
 	ui.Show(func() bool {
 		_ = overlayRev.Get()
-		return a.Overlays.FileConflictConfirm != nil
+		return a.Overlays.Confirms.FileConflict != nil
 	}, func() {
-		fc := a.Overlays.FileConflictConfirm
+		fc := a.Overlays.Confirms.FileConflict
 		if fc == nil {
 			return
 		}
@@ -272,12 +272,12 @@ func (a *view) buildFilesConfirmDialogs() {
 				ConfirmLabel: m.FilesConflictReplace(),
 				ConfirmTone:  kit.DialogTonePrimary,
 				OnCancel: func() {
-					a.Overlays.FileConflictConfirm = nil
+					a.Overlays.Confirms.FileConflict = nil
 					a.Signals.Notify(kit.DomainOverlays)
 				},
 				OnConfirm: func() {
-					cur := a.Overlays.FileConflictConfirm
-					a.Overlays.FileConflictConfirm = nil
+					cur := a.Overlays.Confirms.FileConflict
+					a.Overlays.Confirms.FileConflict = nil
 					a.Signals.Notify(kit.DomainOverlays)
 					if cur != nil {
 						a.moveOrCopyFilePaths(cur.St, cur.Srcs, cur.DstDir, cur.Cut, true)

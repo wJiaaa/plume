@@ -21,11 +21,9 @@ type modelMenuOpenMode struct {
 }
 
 func (a *view) buildModelMenu() {
-	openMemo := ui.NewMemo(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.ModelMenuOpen
-	})
-	kit.PopoverHost(openMemo.Get, kit.PopoverHostOptions{}, func() {
+	ovSig := a.OverlaySignals()
+	a.WatchOverlaysDomainBridge()
+	kit.PopoverHost(ovSig.ModelMenuOpen.Get, kit.PopoverHostOptions{}, func() {
 		a.buildModelMenuOpen()
 	})
 }
@@ -72,28 +70,15 @@ func (a *view) buildModelMenuOpen() {
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	targetPane := state.AnchorPane(a.App)
 	targetSID := a.paneSessionID(targetPane)
-	scroll := kit.EnsureScroll(&a.Overlays.ModelMenuScroll)
+	scroll := kit.EnsureScroll(&a.Overlays.ModelMenu.Scroll)
 
-	querySig := ui.NewSignal(a.Overlays.ModelMenuQuery)
-	pickSig := ui.NewSignal(a.Overlays.ModelMenuPick)
-	activeSig := ui.NewSignal(a.Overlays.ModelMenuActive)
-	keyedSig := ui.NewSignal(a.Overlays.ModelMenuKeyed)
+	ovSig := a.OverlaySignals()
+	querySig := ovSig.ModelMenuQuery
+	pickSig := ovSig.ModelMenuPick
+	activeSig := ovSig.ModelMenuActive
+	keyedSig := ovSig.ModelMenuKeyed
 	collapseRev := ui.NewSignal(0)
 	pointerGate := kit.NewPointerHoverGate()
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-		if querySig.Peek() != a.Overlays.ModelMenuQuery {
-			querySig.Set(a.Overlays.ModelMenuQuery)
-		}
-		if pickSig.Peek() != a.Overlays.ModelMenuPick {
-			pickSig.Set(a.Overlays.ModelMenuPick)
-		}
-		if activeSig.Peek() != a.Overlays.ModelMenuActive {
-			activeSig.Set(a.Overlays.ModelMenuActive)
-		}
-		if keyedSig.Peek() != a.Overlays.ModelMenuKeyed {
-			keyedSig.Set(a.Overlays.ModelMenuKeyed)
-		}
-	})
 
 	type scopeBundle struct {
 		scope   modelMenuScope
@@ -102,7 +87,7 @@ func (a *view) buildModelMenuOpen() {
 		starred []string
 	}
 	bundleMemo := ui.NewMemoFunc(func() scopeBundle {
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = ovSig.ModelMenuCatalogRev.Get()
 		_ = a.Signals.Watch(kit.DomainComposer)
 		cache := a.ensureModelMenuCache()
 		starred := a.effectiveStarredFor(targetSID)
@@ -198,7 +183,7 @@ func (a *view) buildModelMenuCard(
 			}
 		}
 		opened := func(sec modelMenuSection) bool {
-			return !sec.foldable || query != "" || !a.Overlays.ModelMenuCollapsed[sec.key]
+			return !sec.foldable || query != "" || !a.Overlays.ModelMenu.Collapsed[sec.key]
 		}
 		return menuSnapshot{
 			sections:    sections,
@@ -223,13 +208,13 @@ func (a *view) buildModelMenuCard(
 	}
 
 	setActive := func(next int, keyed bool) {
-		a.Overlays.ModelMenuActive = next
-		a.Overlays.ModelMenuKeyed = keyed
+		a.Overlays.ModelMenu.Active = next
+		a.Overlays.ModelMenu.Keyed = keyed
 		activeSig.Set(next)
 		keyedSig.Set(keyed)
 	}
 	resetList := func() {
-		a.Overlays.ModelMenuPrevQuery = a.Overlays.ModelMenuQuery
+		a.Overlays.ModelMenu.PrevQuery = a.Overlays.ModelMenu.Query
 		pointerGate.LockKeyboard()
 		setActive(0, false)
 		scroll.ScrollTo(0, 0)
@@ -277,7 +262,7 @@ func (a *view) buildModelMenuCard(
 	}
 
 	initMsgs := ui.Untrack(readMsgs)
-	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ModelBtnHandle }, a.Overlays.ModelBtnHandle)
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ModelBtnHandle }, a.Overlays.ModelMenu.BtnHandle)
 	spec := kit.PopoverSpec{
 		Key:          "model-pop-card",
 		Anchor:       anchorBtn,
@@ -318,7 +303,7 @@ func (a *view) buildModelMenuCard(
 		})
 		card.OverlayShortcut(0, ui.KeyEscape, func() {
 			if querySig.Peek() != "" {
-				a.Overlays.ModelMenuQuery = ""
+				a.Overlays.ModelMenu.Query = ""
 				querySig.Set("")
 				resetList()
 				return
@@ -358,7 +343,7 @@ func (a *view) buildModelMenuCard(
 		}, slices.Equal)
 
 		ui.Show(func() bool {
-			_ = a.Signals.Watch(kit.DomainOverlays)
+			_ = a.OverlaySignals().ModelMenuCatalogRev.Get()
 			return len(a.Models) == 0
 		}, func() {
 			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{

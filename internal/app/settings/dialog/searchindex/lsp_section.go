@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
@@ -131,7 +132,7 @@ func copyIndexText(st *IndexState, host IndexHost, text, toastMsg string) {
 	}
 }
 
-func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, lbl Labels, ic Icons) {
+func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, ic Icons) {
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	reducedFn := func() bool { return host.Reduced || theme.ReducedOf(r)() }
@@ -150,21 +151,21 @@ func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, lbl Labels, 
 			}
 
 			ui.Row().Key("index-lsp-head").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8), style.Padding(0, theme.Space2)).Children(func() {
-				ui.Text(lbl.LSPTitle).Style(style.FontSize(theme.FontSmall), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted), style.SingleLine(true))
+				ui.Text(locales.SidxLSPTitle).Style(style.FontSize(theme.FontSmall), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted), style.SingleLine(true))
 				display.Badge(display.BadgeSpec{
 					Key:      "index-lsp-ready-summary",
-					Text:     func() string { return lbl.LSPReadySummary(readyCount, totalCount) },
+					Text:     func() string { return locales.SidxLSPReadySummary(readyCount, totalCount) },
 					Tone:     display.BadgeNeutral,
 					FontSize: theme.FontMicro,
 				})
 				ui.Spacer()
-				refreshLabel := lbl.LSPRefresh
+				refreshLabel := locales.SidxLSPRefresh
 				if st.LSPProbing {
-					refreshLabel = lbl.LSPProbingText
+					refreshLabel = locales.SidxLSPProbingText
 				}
 				action.Button(action.ButtonSpec{
 					Key:      "index-lsp-refresh",
-					Label:    func() string { return refreshLabel },
+					Label:    refreshLabel,
 					Icon:     ic.Refresh,
 					Tone:     action.ToneGhost,
 					Size:     action.SizeSM,
@@ -181,14 +182,14 @@ func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, lbl Labels, 
 			).Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 				for _, raw := range st.LSPStatuses {
 					item := raw
-					buildLSPRow(st, host, item, reducedFn, lbl, ic)
+					buildLSPRow(st, host, item, reducedFn, ic)
 				}
 			})
 		})
 	})
 }
 
-func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn func() bool, lbl Labels, ic Icons) {
+func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn func() bool, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
@@ -242,7 +243,8 @@ func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn 
 							})
 						}
 						if item.Found && item.RunningPID > 0 {
-							ui.Text(lbl.LSPRunningBadge(item.RunningPID)).Style(
+							pid := item.RunningPID
+							ui.Text(func() string { return locales.SidxLSPRunningBadge(pid) }).Style(
 								style.Font("monospace"), style.FontFeatures("tnum"),
 								style.FontSize(theme.FontMicro), style.TextColor(inkFaint), style.SingleLine(true),
 							)
@@ -255,30 +257,33 @@ func buildLSPRow(st *IndexState, host IndexHost, item LSPProbeStatus, reducedFn 
 							pathEl.Tooltip(item.BinaryPath)
 						}
 					} else if meta.Expected != "" {
-						ui.Text(lbl.LSPNeedsPrefix+meta.Expected).Style(style.FontSize(theme.FontLabel), style.TextColor(inkFaint), style.SingleLine(true), style.Ellipsis("…"))
+						exp := meta.Expected
+						ui.Text(func() string {
+							return locales.SidxLSPNeedsPrefix() + exp
+						}).Style(style.FontSize(theme.FontLabel), style.TextColor(inkFaint), style.SingleLine(true), style.Ellipsis("…"))
 					}
 				})
 			})
 
-			buildLSPRowRight(st, host, item, expSig, narrow, lbl, ic)
+			buildLSPRowRight(st, host, item, expSig, narrow, ic)
 		})
 
 		if !item.Found {
 			display.CollapseDynamic("index-lsp-collapse-"+string(item.Language), expSig, reducedFn, func() {
-				buildLSPInstallDrawer(st, host, item, meta, narrow, lbl, ic)
+				buildLSPInstallDrawer(st, host, item, meta, narrow, ic)
 			})
 		}
 	})
 }
 
-func buildLSPRowRight(st *IndexState, host IndexHost, item LSPProbeStatus, expSig *ui.Signal[bool], narrow func() bool, lbl Labels, ic Icons) {
+func buildLSPRowRight(st *IndexState, host IndexHost, item LSPProbeStatus, expSig *ui.Signal[bool], narrow func() bool, ic Icons) {
 	r := theme.Reader()
 	ui.Row().Key("index-lsp-right-"+string(item.Language)).Style(style.Align(style.Center), style.Gap(theme.Space10), style.NoShrink(true)).Children(func() {
-		statusText := lbl.LSPMissingBadge
+		statusText := locales.SidxLSPMissingBadge
 		dotCol := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })
 		statusFg := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 		if item.Found {
-			statusText = lbl.LSPFoundBadge
+			statusText = locales.SidxLSPFoundBadge
 			dotCol = theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ok })
 			statusFg = theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
 		}
@@ -296,44 +301,46 @@ func buildLSPRowRight(st *IndexState, host IndexHost, item LSPProbeStatus, expSi
 					return item.BinaryPath != "" && st.copiedTextSig.Get() == item.BinaryPath
 				})
 				ui.DynamicOn(copiedMemo.Get, func(copied bool) {
-					btnLabel, btnIcon := lbl.CopyPathAction, ic.Copy
+					btnLabel, btnIcon := locales.SidxCopyPathAction, ic.Copy
 					if copied {
-						btnLabel, btnIcon = lbl.CopiedStatus, ic.CheckBold
+						btnLabel, btnIcon = locales.SidxCopiedStatus, ic.CheckBold
 					}
+					dispName := item.DisplayName
 					action.Button(action.ButtonSpec{
 						Key:      "index-lsp-copypath-" + string(item.Language),
-						Label:    func() string { return btnLabel },
+						Label:    btnLabel,
 						Icon:     btnIcon,
 						IconSize: 11,
 						Tone:     action.ToneGhost,
 						Size:     action.SizeSM,
 						Disabled: func() bool { return item.BinaryPath == "" },
-						OnClick:  func() { copyIndexText(st, host, item.BinaryPath, lbl.CopyPathToast) },
-					}).Label(fmt.Sprintf("%s · %s", lbl.CopyPathAction, item.DisplayName))
+						OnClick:  func() { copyIndexText(st, host, item.BinaryPath, locales.SidxCopyPathToast()) },
+					}).Label(func() string { return fmt.Sprintf("%s · %s", locales.SidxCopyPathAction(), dispName) })
 				})
 				return
 			}
 
 			ui.DynamicOn(expSig.Get, func(expanded bool) {
-				btnLabel, btnIcon, tone := lbl.LSPInstallGuideAction, ic.ChevronDown, action.ToneOutline
+				btnLabel, btnIcon, tone := locales.SidxLSPInstallGuideAction, ic.ChevronDown, action.ToneOutline
 				if expanded {
-					btnLabel, btnIcon, tone = lbl.LSPCollapseGuideAction, ic.ChevronUp, action.ToneSecondary
+					btnLabel, btnIcon, tone = locales.SidxLSPCollapseGuideAction, ic.ChevronUp, action.ToneSecondary
 				}
+				dispName := item.DisplayName
 				action.Button(action.ButtonSpec{
 					Key:      "index-lsp-toggle-" + string(item.Language),
-					Label:    func() string { return btnLabel },
+					Label:    btnLabel,
 					Icon:     btnIcon,
 					IconSize: 11,
 					Tone:     tone,
 					Size:     action.SizeSM,
 					OnClick:  func() { st.ToggleLSPExpanded(item.Language) },
-				}).Label(fmt.Sprintf("%s · %s", lbl.LSPInstallGuideAction, item.DisplayName)).Expanded(expanded)
+				}).Label(func() string { return fmt.Sprintf("%s · %s", locales.SidxLSPInstallGuideAction(), dispName) }).Expanded(expanded)
 			})
 		})
 	})
 }
 
-func buildLSPInstallDrawer(st *IndexState, host IndexHost, item LSPProbeStatus, meta lspDisplayMeta, narrow func() bool, lbl Labels, ic Icons) {
+func buildLSPInstallDrawer(st *IndexState, host IndexHost, item LSPProbeStatus, meta lspDisplayMeta, narrow func() bool, ic Icons) {
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	ui.Column().Key("index-lsp-drawer-"+string(item.Language)).Style(
@@ -351,15 +358,15 @@ func buildLSPInstallDrawer(st *IndexState, host IndexHost, item LSPProbeStatus, 
 			}
 			return
 		}
-		ui.Text(lbl.LSPInstallGuideHint).Style(style.FontSize(theme.FontLabel), style.LineHeight(1.45), style.TextColor(inkMuted))
+		ui.Text(locales.SidxLSPInstallGuideHint).Style(style.FontSize(theme.FontLabel), style.LineHeight(1.45), style.TextColor(inkMuted))
 		for idx, raw := range meta.Commands {
 			cmd := raw
-			buildLSPCommandLine(st, host, item.Language, idx, cmd, lbl, ic)
+			buildLSPCommandLine(st, host, item.Language, idx, cmd, ic)
 		}
 	})
 }
 
-func buildLSPCommandLine(st *IndexState, host IndexHost, lang corelsp.Language, idx int, cmd lspInstallCmd, lbl Labels, ic Icons) {
+func buildLSPCommandLine(st *IndexState, host IndexHost, lang corelsp.Language, idx int, cmd lspInstallCmd, ic Icons) {
 	r := theme.Reader()
 	copiedMemo := ui.NewMemo(func() bool {
 		return cmd.Command != "" && st.copiedTextSig.Get() == cmd.Command
@@ -387,19 +394,20 @@ func buildLSPCommandLine(st *IndexState, host IndexHost, lang corelsp.Language, 
 			style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0),
 		).Tooltip(cmd.Command)
 		ui.DynamicOn(copiedMemo.Get, func(copied bool) {
-			btnLabel, btnIcon := lbl.CopyAction, ic.Copy
+			btnLabel, btnIcon := locales.SidxCopyAction, ic.Copy
 			if copied {
-				btnLabel, btnIcon = lbl.CopiedStatus, ic.CheckBold
+				btnLabel, btnIcon = locales.SidxCopiedStatus, ic.CheckBold
 			}
+			cmdText := cmd.Command
 			action.Button(action.ButtonSpec{
 				Key:      fmt.Sprintf("index-lsp-copy-%s-%d", lang, idx),
-				Label:    func() string { return btnLabel },
+				Label:    btnLabel,
 				Icon:     btnIcon,
 				IconSize: 11,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeXS,
-				OnClick:  func() { copyIndexText(st, host, cmd.Command, lbl.CopyCmdToast) },
-			}).Label(fmt.Sprintf("%s · %s", lbl.CopyAction, cmd.Command))
+				OnClick:  func() { copyIndexText(st, host, cmdText, locales.SidxCopyCmdToast()) },
+			}).Label(func() string { return fmt.Sprintf("%s · %s", locales.SidxCopyAction(), cmdText) })
 		})
 	})
 }

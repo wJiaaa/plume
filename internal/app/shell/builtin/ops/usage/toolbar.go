@@ -71,7 +71,17 @@ func (p *Plugin) BuildSettingsOverlays(m locales.Messages) {
 				p.setProviderMenuOpen(false)
 			},
 			Body: func(_ ui.Element) {
-				ui.DynamicOn(p.revSig.Get, func(uint64) {
+				type providerMenuKey struct {
+					providers string
+					selected  string
+				}
+				ui.DynamicOn(func() providerMenuKey {
+					_ = p.revSig.Get()
+					return providerMenuKey{
+						providers: strings.Join(p.report.Providers, "\x00"),
+						selected:  p.filter.Provider,
+					}
+				}, func(providerMenuKey) {
 					ui.Column().Key("usage-provider-menu-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 						p.buildProviderMenuItem("", func() string { return liveMessages(c, m).UsageProviderAll() })
 						for _, prov := range p.report.Providers {

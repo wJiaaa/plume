@@ -118,7 +118,7 @@ func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
 		}
 	}
 	if p.app != nil && p.app.RT != nil {
-		if d := strings.TrimSpace(p.app.RT.DataDir); d != "" {
+		if d := strings.TrimSpace(p.app.RT.Data.DataDir); d != "" {
 			return d
 		}
 	}

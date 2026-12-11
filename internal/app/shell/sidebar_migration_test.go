@@ -67,7 +67,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 	}
 
 	// 验证折叠状态持久化落盘并在重启加载后保持。
-	h.app.RT.PrefsWriter.Close()
+	h.app.RT.Data.PrefsWriter.Close()
 	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重新加载 preferences 失败: %v", err)

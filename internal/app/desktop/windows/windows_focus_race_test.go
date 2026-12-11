@@ -116,14 +116,17 @@ func TestHasFocusedPopoutWindow_ConcurrentLifecycleZeroRace(t *testing.T) {
 		},
 	}
 	h := &Host{
-		ShowSession:               func(string) {},
-		SaveCurrentDraft:          func() {},
-		SessionTitleByID:          func(id string) string { return id },
-		PanelTabLabel:             func(*state.PanelTab) string { return "Tab" },
-		PanelTabLabelFor:          func(*state.PanelTab, locales.Messages) string { return "Tab" },
-		PanelTabIcon:              func(*state.PanelTab) *ui.SVG { return icons.Terminal },
-		PanelTabNeedsCloseConfirm: func(*state.PanelTab) bool { return false },
-		CleanupPanelTab:           func(*state.PanelTab) {},
+		SessionPopoutHost: SessionPopoutHost{
+			ShowSession:      func(string) {},
+			SaveCurrentDraft: func() {},
+			SessionTitleByID: func(id string) string { return id },
+		},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabLabel:             func(*state.PanelTab, locales.Messages) string { return "Tab" },
+			PanelTabIcon:              func(*state.PanelTab) *ui.SVG { return icons.Terminal },
+			PanelTabNeedsCloseConfirm: func(*state.PanelTab) bool { return false },
+			CleanupPanelTab:           func(*state.PanelTab) {},
+		},
 	}
 
 	// 1. 验证精确的状态同步：打开 -> 获焦 -> 失焦 -> 再次获焦 -> 关闭清空。

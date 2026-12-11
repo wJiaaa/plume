@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 )
 
+// MaxObservedFiles 等常量限定单次外部命令观测可追踪的文件数、单文件体积与总字节数上限。
 const (
 	MaxObservedFiles      = 200
 	MaxObservedFileBytes  = 2 * 1024 * 1024  // 2 MiB

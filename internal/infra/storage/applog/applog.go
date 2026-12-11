@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -66,7 +68,7 @@ func Open(dataDir string, maxBytes int64) (*Logger, error) {
 		}
 		if info.Size() > maxBytes {
 			_ = os.Remove(rotatedPath)
-			if rerr := os.Rename(logPath, rotatedPath); rerr != nil {
+			if rerr := atomicfile.RenameWithRetry(logPath, rotatedPath); rerr != nil {
 				return nil, fmt.Errorf("applog: rotate plume.log: %w", rerr)
 			}
 		} else {
@@ -136,7 +138,7 @@ func (l *Logger) rotateLocked() {
 	l.file = nil
 	if rejectSymlinkPath(l.rotatedPath) == nil {
 		_ = os.Remove(l.rotatedPath)
-		_ = os.Rename(l.path, l.rotatedPath)
+		_ = atomicfile.RenameWithRetry(l.path, l.rotatedPath)
 	}
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -171,6 +173,7 @@ type stdLogWriter struct {
 	logger *Logger
 }
 
+// Write 实现 io.Writer，将标准库 log 输出转发写入底层按日轮转日志器（并发安全）。
 func (w stdLogWriter) Write(p []byte) (int, error) {
 	if w.logger == nil {
 		return len(p), nil

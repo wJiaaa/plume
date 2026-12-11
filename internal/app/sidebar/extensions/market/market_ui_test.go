@@ -130,7 +130,11 @@ func TestFilterBarAndDetailViewFlow(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			BuildFilterBar(&hub, stateext.TabSkills, []string{"效率", "设计", "工程", "文档"}, "已安装", "全部分类", "更多", "其他", 2)
+			BuildFilterBar(
+				&hub, stateext.TabSkills, []string{"效率", "设计", "工程", "文档"},
+				func() string { return "已安装" }, func() string { return "全部分类" },
+				func() string { return "更多" }, func() string { return "其他" }, 2,
+			)
 			BuildDetailView(&hub, entry, "# 详细介绍\n\n这是 Markdown 正文。", false, "", "其他", DetailCallbacks{
 				OnUninstall: func(coremarket.Entry) { uninstalled = true },
 				OnTryPrompt: func(pr string) { triedPrompt = pr },
@@ -282,11 +286,11 @@ func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) 
 				})
 				center.Children(func() {
 					BuildCardGridWindowed(CardGridWindowSpec{
-						Key:            "win-grid",
-						Cols:           3,
-						Count:          len(entries),
-						ScrollState:    hub.HubScrollState(),
-						ViewHeightFunc: sig.ScrollViewH.Get,
+						Key:         "win-grid",
+						Cols:        func() int { return 3 },
+						Count:       func() int { return len(entries) },
+						ScrollState: hub.HubScrollState(),
+						ViewHeight:  sig.ScrollViewH.Get,
 						ContentTopFunc: func() (float32, bool) {
 							return sig.ScrollContentTop.Get(), sig.ScrollContentReady.Get()
 						},
@@ -447,18 +451,22 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 24)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040)).Children(func() {
 				BuildKindHeader(&hub, KindHeaderSpec{
-					TabPluginsLabel:    "插件",
-					TabSkillsLabel:     "技能",
-					TabConnectorsLabel: "连接器",
-					SearchPlaceholder:  "搜索技能",
-					ClearSearchLabel:   "清空搜索",
-					AddSkillLabel:      "添加技能",
-					ShowAddSkill:       true,
-					ShowRefresh:        true,
-					RefreshLabel:       "刷新",
+					TabPluginsLabel:    func() string { return "插件" },
+					TabSkillsLabel:     func() string { return "技能" },
+					TabConnectorsLabel: func() string { return "连接器" },
+					SearchPlaceholder:  func() string { return "搜索技能" },
+					ClearSearchLabel:   func() string { return "清空搜索" },
+					AddSkillLabel:      func() string { return "添加技能" },
+					ShowAddSkill:       func() bool { return true },
+					ShowRefresh:        func() bool { return true },
+					RefreshLabel:       func() string { return "刷新" },
 					OnRefresh:          func() {},
 				})
-				BuildFilterBar(&hub, stateext.TabSkills, shelves, "已安装", "全部分类", "更多", "其他", 5)
+				BuildFilterBar(
+					&hub, stateext.TabSkills, shelves,
+					func() string { return "已安装" }, func() string { return "全部分类" },
+					func() string { return "更多" }, func() string { return "其他" }, 5,
+				)
 			})
 		})
 	}, 1088, 220)
@@ -666,13 +674,13 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 			ui.Current().Root().Style(s.Background(p.Shell))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
 				BuildDetailView(&hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
-					PluginDir:         pluginDir,
-					Runtime:           coremarket.RuntimeNode,
-					ObserveScope:      "all",
-					ManageScope:       "sessions",
-					StewardActiveFunc: activeSteward.Get,
-					HasSettings:       true,
-					OnClaimSteward:    claimSteward,
+					PluginDir:             pluginDir,
+					Runtime:               coremarket.RuntimeNode,
+					ObserveScope:          "all",
+					ManageScope:           "sessions",
+					StewardActivePluginID: activeSteward.Get,
+					HasSettings:           true,
+					OnClaimSteward:        claimSteward,
 					OnStopSteward: func() {
 						stoppedCount++
 						activeSteward.Set("")

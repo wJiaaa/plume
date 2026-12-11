@@ -17,7 +17,7 @@ func TestTodoWriteToolSkippedAndMetadataCompat(t *testing.T) {
 	tool := todoWriteTool{}
 	def := tool.Definition()
 	topProps := def.InputSchema["properties"].(map[string]any)
-	for _, topKey := range []string{"planId", "goal", "phase", "report", "todos"} {
+	for _, topKey := range []string{"planId", "goal", "phase", "todos"} {
 		if _, ok := topProps[topKey]; !ok {
 			t.Fatalf("todo_write 顶层 Schema 应声明 %q", topKey)
 		}
@@ -78,7 +78,7 @@ func TestTodoWriteToolSkippedAndMetadataCompat(t *testing.T) {
 		t.Fatalf("Details 未完整落盘扩展字段: %+v", det)
 	}
 
-	// 3. 全部收口自动切入 PhaseDone 并融合模型传入的 Report 与步骤实测汇总。
+	// 3. 全部收口自动切入 PhaseDone（历史模型若传 report 字段亦安全忽略无报错）。
 	doneOut := tool.Execute(context.Background(), nil, json.RawMessage(`{
 		"planId": "plan-auto-1",
 		"goal": "实现限流器",
@@ -95,11 +95,8 @@ func TestTodoWriteToolSkippedAndMetadataCompat(t *testing.T) {
 	if err := json.Unmarshal(doneOut.Details, &doneDet); err != nil {
 		t.Fatalf("解析完成态 Details 失败: %v", err)
 	}
-	if doneDet.Phase != workflow.PhaseDone || doneDet.Report == nil ||
-		doneDet.Report.Summary != "限流器实现并全部验证通过" ||
-		doneDet.Report.CompletedCount != 2 || doneDet.Report.TotalDurationSec != 20 ||
-		len(doneDet.Report.FilesChanged) != 1 || doneDet.Report.FilesChanged[0] != "rate.go" {
-		t.Fatalf("完成态报告汇聚异常: %+v", doneDet)
+	if doneDet.Phase != workflow.PhaseDone || doneDet.Stats.Completed != 2 || len(doneDet.Todos) != 2 || doneDet.Todos[0].DurationSec != 14 {
+		t.Fatalf("完成态 Details 异常: %+v", doneDet)
 	}
 }
 

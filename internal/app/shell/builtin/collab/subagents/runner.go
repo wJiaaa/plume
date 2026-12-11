@@ -31,8 +31,8 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 		return "", errors.New("subagents: app state unavailable")
 	}
 	projectID, cwd, parentHarness := "", strings.TrimSpace(req.CWD), ""
-	if a.RT != nil && a.RT.Store != nil {
-		if parent, err := a.RT.Store.Get(ctx, req.ParentID); err == nil {
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
+		if parent, err := a.RT.Data.Store.Get(ctx, req.ParentID); err == nil {
 			projectID, cwd, parentHarness = parent.ProjectID, cmp.Or(cwd, parent.CWD), strings.TrimSpace(parent.HarnessID)
 		}
 	} else if a.RT == nil || !a.RT.HasDispatch() {
@@ -50,10 +50,10 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 	if modelErr != nil && (strings.TrimSpace(req.Model) != "" || parentHarness != "") {
 		return "", modelErr
 	}
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return "", nil
 	}
-	summary, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
+	summary, err := a.RT.Data.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID: projectID, CWD: cwd, ParentID: req.ParentID, Owner: domain.PluginID,
 		Title: req.Title, TitleEdited: true, Model: cmp.Or(resolvedModel.Id, req.Model),
 		HarnessID: childModelHarnessID(resolvedModel), ThinkingEffort: req.Thinking, PinModel: true,
@@ -118,8 +118,8 @@ func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgr
 		return "", guard.TodoProgress{}
 	}
 	var msgs []llm.Message
-	if a.RT.Store != nil {
-		msgs, _ = a.RT.Store.Messages(context.Background(), sessionID)
+	if a.RT.Data.Store != nil {
+		msgs, _ = a.RT.Data.Store.Messages(context.Background(), sessionID)
 	}
 	var replyText string
 	for i := len(msgs) - 1; i >= 0 && replyText == ""; i-- {
@@ -127,7 +127,7 @@ func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgr
 			replyText = strings.TrimSpace(msgs[i].Text())
 		}
 	}
-	if replyText == "" && a.RT.Store == nil {
+	if replyText == "" && a.RT.Data.Store == nil {
 		if v := a.Views[sessionID]; v != nil {
 			for i := len(v.Messages) - 1; i >= 0 && replyText == ""; i-- {
 				if v.Messages[i] != nil && !v.Messages[i].Mine {
@@ -301,11 +301,11 @@ func (p *Plugin) DraftInParentComposer(parentID, text, toast string) {
 }
 
 func (p *Plugin) hookStoreTruncation() {
-	if p == nil || p.app == nil || p.app.RT.Store == nil || p.truncHooked {
+	if p == nil || p.app == nil || p.app.RT.Data.Store == nil || p.truncHooked {
 		return
 	}
 	p.truncHooked = true
-	store := p.app.RT.Store
+	store := p.app.RT.Data.Store
 	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		reg := p.Registry()
 		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" || reg == nil {

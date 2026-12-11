@@ -9,17 +9,17 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
 // BuildSetupStatusBar 在工作树初始化同步等待期间渲染紧凑状态条；bar 未激活时直接返回。
-func BuildSetupStatusBar(bar *statediag.SetupStatusBar, lbl Labels, ic Icons, now time.Time) {
+func BuildSetupStatusBar(bar *statediag.SetupStatusBar, ic Icons, now time.Time) {
 	c := ui.Current()
 	if bar == nil || !bar.Active {
 		return
 	}
-	lbl = lbl.Resolve()
 	ic = ic.Resolve()
 
 	mountClock := c.Now()
@@ -61,7 +61,7 @@ func BuildSetupStatusBar(bar *statediag.SetupStatusBar, lbl Labels, ic Icons, no
 		}),
 	).Children(func() {
 		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(accent), s.NoShrink(true))
-		ui.Text(lbl.SetupRunning(bar.ScriptName)).Style(
+		ui.Text(func() string { return locales.ScriptsSetupRunning(bar.ScriptName) }).Style(
 			s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 		)
@@ -73,7 +73,7 @@ func BuildSetupStatusBar(bar *statediag.SetupStatusBar, lbl Labels, ic Icons, no
 		)
 		action.Button(action.ButtonSpec{
 			Key:      "scripts-setup-open-terminal",
-			Label:    func() string { return lbl.ViewTerminal },
+			Label:    locales.ScriptsViewTerminal,
 			Icon:     ic.Terminal,
 			Tone:     action.ToneOutline,
 			Size:     action.SizeXS,

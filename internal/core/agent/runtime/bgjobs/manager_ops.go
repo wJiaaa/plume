@@ -64,6 +64,7 @@ func (m *Manager) ReadOutput(ctx context.Context, sessionID, jobID string, kill 
 		case <-entry.doneCh:
 		case <-time.After(2 * time.Second):
 		}
+		m.retract(entry.sessionID, entry.id)
 		m.notifyChanged(entry.sessionID)
 		return ReadResult{Snapshot: entry.snapshot(), Killed: true}, nil
 	}
@@ -103,19 +104,26 @@ func (m *Manager) ReadOutput(ctx context.Context, sessionID, jobID string, kill 
 	}
 
 	entry.mu.Lock()
-	defer entry.mu.Unlock()
 	entry.lastReadAt = time.Now()
 	text, trunc := entry.unreadBuf.Format(ModelOutputChars)
 	nextOrigin := entry.unreadBuf.EndLine()
 	entry.unreadBuf = NewOutputBuffer(nextOrigin)
+	retractFinal := false
 	if entry.finishedAt != nil {
 		entry.readFinal = true
+		retractFinal = true
 	}
 	if trunc && entry.logPath != "" {
 		text += FullLogHint(entry.logPath)
 	}
+	snap := entry.snapshotLocked()
+	sessID, id := entry.sessionID, entry.id
+	entry.mu.Unlock()
+	if retractFinal {
+		m.retract(sessID, id)
+	}
 	return ReadResult{
-		Snapshot:  entry.snapshotLocked(),
+		Snapshot:  snap,
 		Output:    text,
 		Truncated: trunc,
 	}, nil
@@ -131,8 +139,10 @@ func (m *Manager) Kill(jobID string, force bool) error {
 		return fmt.Errorf("background job not found: %s", jobID)
 	}
 	entry.mu.Lock()
+	sessID := entry.sessionID
 	if entry.finishedAt != nil {
 		entry.mu.Unlock()
+		m.retract(sessID, jobID)
 		return nil
 	}
 	entry.quiet = true
@@ -144,7 +154,6 @@ func (m *Manager) Kill(jobID string, force bool) error {
 	}
 	proc := entry.proc
 	cancel := entry.cancel
-	sessID := entry.sessionID
 	callID := entry.toolCallID
 	entry.mu.Unlock()
 
@@ -168,6 +177,7 @@ func (m *Manager) Kill(jobID string, force bool) error {
 			}
 		}(entry, grace)
 	}
+	m.retract(sessID, jobID)
 	m.notifyChanged(sessID)
 	return nil
 }
@@ -259,12 +269,14 @@ func (m *Manager) CancelCalls(sessionID string, callIDs map[string]bool) {
 
 func (m *Manager) stopMatchingJobs(sessionID string, callIDs map[string]bool) {
 	var monitors []string
+	var retractIDs []string
 	changed := false
 	m.mu.Lock()
 	for id, e := range m.jobs {
 		if e.sessionID != sessionID || (callIDs != nil && !callIDs[e.toolCallID]) {
 			continue
 		}
+		retractIDs = append(retractIDs, id)
 		e.mu.Lock()
 		if e.channelAlive {
 			e.channelAlive = false
@@ -284,6 +296,9 @@ func (m *Manager) stopMatchingJobs(sessionID string, callIDs map[string]bool) {
 		}
 	}
 	m.mu.Unlock()
+	for _, id := range retractIDs {
+		m.retract(sessionID, id)
+	}
 	for _, id := range monitors {
 		_ = m.Kill(id, true)
 	}
@@ -351,6 +366,128 @@ func (m *Manager) markCallStopped(sessionID, callID string) {
 func (m *Manager) notifyChanged(sessionID string) {
 	if m.onChanged != nil {
 		m.onChanged(sessionID)
+	}
+}
+
+func (m *Manager) retract(sessionID, jobID string) {
+	if sessionID == "" || jobID == "" {
+		return
+	}
+	m.mu.Lock()
+	fn := m.onRetract
+	m.mu.Unlock()
+	if fn != nil {
+		fn(sessionID, jobID)
+	}
+}
+
+// ProbeStanding 对指定会话（为空则全量）的运行中非 standing 后台命令执行一次共享 OS TCP 监听扫描，
+// 将实测正在 LISTEN 本机 TCP 端口的进程自动晋升为 standing=true 并回调 notifyChanged，返回本次新晋升数量。
+func (m *Manager) ProbeStanding(ctx context.Context, sessionID string) int {
+	if m == nil {
+		return 0
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m.mu.Lock()
+	snapFn := m.snapshotListeners
+	var targets []*jobEntry
+	for _, e := range m.jobs {
+		if sessionID != "" && e.sessionID != sessionID {
+			continue
+		}
+		targets = append(targets, e)
+	}
+	m.mu.Unlock()
+
+	var candidates []JobSnapshot
+	entryByID := make(map[string]*jobEntry, len(targets))
+	for _, e := range targets {
+		e.mu.Lock()
+		eligible := e.finishedAt == nil && e.kind == KindCommand && !e.standing && e.pid > 0
+		var snap JobSnapshot
+		if eligible {
+			snap = e.snapshotLocked()
+		}
+		e.mu.Unlock()
+		if eligible {
+			candidates = append(candidates, snap)
+			entryByID[snap.ID] = e
+		}
+	}
+	if len(candidates) == 0 {
+		return 0
+	}
+
+	byJob := discoverLocalTCPListeners(ctx, snapFn, candidates)
+	if len(byJob) == 0 {
+		return 0
+	}
+	promoted := 0
+	changedSessions := map[string]bool{}
+	for jobID, listeners := range byJob {
+		e := entryByID[jobID]
+		if e == nil || len(listeners) == 0 {
+			continue
+		}
+		e.mu.Lock()
+		if e.finishedAt == nil && !e.standing {
+			for _, l := range listeners {
+				e.serving.RecordLocalPort(l.Host, l.Port)
+			}
+			e.standing = true
+			promoted++
+			changedSessions[e.sessionID] = true
+		}
+		e.mu.Unlock()
+	}
+	for sid := range changedSessions {
+		m.notifyChanged(sid)
+	}
+	return promoted
+}
+
+func (m *Manager) watchStandingPorts(ctx context.Context, entry *jobEntry) {
+	m.mu.Lock()
+	delays := append([]time.Duration(nil), m.listenProbeDelays...)
+	m.mu.Unlock()
+	if len(delays) == 0 {
+		return
+	}
+	const steadyInterval = 10 * time.Second
+	for i := 0; ; i++ {
+		wait := steadyInterval
+		if i < len(delays) {
+			wait = delays[i]
+		}
+		if wait <= 0 {
+			return
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-entry.doneCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		entry.mu.Lock()
+		done := entry.finishedAt != nil || entry.standing
+		sessID := entry.sessionID
+		entry.mu.Unlock()
+		if done {
+			return
+		}
+		m.ProbeStanding(ctx, sessID)
+		entry.mu.Lock()
+		done = entry.finishedAt != nil || entry.standing
+		entry.mu.Unlock()
+		if done {
+			return
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -24,40 +25,31 @@ const (
 	marketFontCaption float32 = theme.FontCaption
 )
 
-// KindHeaderSpec 配置「插件市场」页头的三类文案、右侧工具栏动作与回调。
-// 带 Func 后缀的字段为 1.0 可选响应式读源，缺省时回退对应的静态字段。
+// KindHeaderSpec 配置「插件市场」页头的三类文案、右侧工具栏动作与响应式读源。
 type KindHeaderSpec struct {
-	TabPluginsLabel       string
-	TabSkillsLabel        string
-	TabConnectorsLabel    string
-	SearchPlaceholder     string
-	SearchPlaceholderFunc func() string
-	ClearSearchLabel      string
-	RefreshLabel          string
-	AddSkillLabel         string
-	AddConnectorLabel     string
-	PersonalLabel         string
-	ProjectsLabel         string
-	WriteSkillLabel       string
-	WriteSkillDetail      string
-	OpenSkillDirLabel     string
-	OpenSkillDirDetail    string
+	TabPluginsLabel    func() string
+	TabSkillsLabel     func() string
+	TabConnectorsLabel func() string
+	SearchPlaceholder  func() string
+	ClearSearchLabel   func() string
+	RefreshLabel       func() string
+	AddSkillLabel      func() string
+	AddConnectorLabel  func() string
+	PersonalLabel      func() string
+	ProjectsLabel      func() string
+	WriteSkillLabel    func() string
+	WriteSkillDetail   func() string
+	OpenSkillDirLabel  func() string
+	OpenSkillDirDetail func() string
 
-	Projects          []stateext.ProjectOption
-	ProjectsFunc      func() []stateext.ProjectOption
-	LoadingCatalog    bool
-	ShowRefresh       bool
-	ShowRefreshFunc   func() bool
-	ShowProject       bool
-	ShowProjectFunc   func() bool
-	ShowAddSkill      bool
-	ShowAddSkillFunc  func() bool
-	ShowAddConn       bool
-	ShowAddConnFunc   func() bool
-	ShowNewPlugin     bool
-	ShowNewPluginFunc func() bool
-	OutdatedCount     int
-	OutdatedCountFunc func() int
+	Projects       func() []stateext.ProjectOption
+	LoadingCatalog bool
+	ShowRefresh    func() bool
+	ShowProject    func() bool
+	ShowAddSkill   func() bool
+	ShowAddConn    func() bool
+	ShowNewPlugin  func() bool
+	OutdatedCount  func() int
 
 	OnSelectTab       func(tab stateext.HubTab)
 	OnRefresh         func()
@@ -172,6 +164,20 @@ func BuildBreadcrumbsDynamic(
 	})
 }
 
+func readLabel(fn func() string) string {
+	if fn != nil {
+		return fn()
+	}
+	return ""
+}
+
+func labelReader(fn func() string) func() string {
+	if fn != nil {
+		return fn
+	}
+	return func() string { return "" }
+}
+
 // BuildKindHeader 渲染 Electron KindTabs 大标题字页头（插件 / 技能 / 连接器）与右端工具条。
 func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 	if st == nil {
@@ -181,21 +187,21 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 	sig, _ := AcquireHubSignals(st)
 	tabs := []struct {
 		id    stateext.HubTab
-		label string
+		label func() string
 	}{
-		{stateext.TabPlugins, spec.TabPluginsLabel},
-		{stateext.TabSkills, spec.TabSkillsLabel},
-		{stateext.TabConnectors, spec.TabConnectorsLabel},
+		{stateext.TabPlugins, labelReader(spec.TabPluginsLabel)},
+		{stateext.TabSkills, labelReader(spec.TabSkillsLabel)},
+		{stateext.TabConnectors, labelReader(spec.TabConnectorsLabel)},
 	}
 
-	boolOf := func(fn func() bool, fallback bool) func() bool {
+	boolOf := func(fn func() bool) func() bool {
 		return func() bool {
 			_ = sig.ActiveTab.Get()
 			_ = sig.Rev.Get()
 			if fn != nil {
 				return fn()
 			}
-			return fallback
+			return false
 		}
 	}
 
@@ -238,17 +244,17 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 
 		ui.Row().Key("market-kind-trailing").Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 			buildSearchField(st, sig, spec)
-			ui.Show(boolOf(spec.ShowProjectFunc, spec.ShowProject), func() {
+			ui.Show(boolOf(spec.ShowProject), func() {
 				buildProjectScopeButton(st, sig, spec)
 			})
 			ui.Show(func() bool {
-				return spec.OnRefresh != nil && boolOf(spec.ShowRefreshFunc, spec.ShowRefresh)()
+				return spec.OnRefresh != nil && boolOf(spec.ShowRefresh)()
 			}, func() {
 				action.IconButton(action.IconSpec{
 					Key:      "market-refresh",
 					Icon:     icons.RefreshCw,
-					Label:    func() string { return spec.RefreshLabel },
-					Tooltip:  func() string { return spec.RefreshLabel },
+					Label:    labelReader(spec.RefreshLabel),
+					Tooltip:  labelReader(spec.RefreshLabel),
 					Size:     theme.HeightForm,
 					IconSize: 14,
 					Radius:   r.Peek().RBtn,
@@ -261,15 +267,15 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 					},
 				})
 			})
-			ui.Show(boolOf(spec.ShowAddSkillFunc, spec.ShowAddSkill), func() {
+			ui.Show(boolOf(spec.ShowAddSkill), func() {
 				buildAddSkillButton(st, sig, spec)
 			})
 			ui.Show(func() bool {
-				return spec.OnAddConnector != nil && boolOf(spec.ShowAddConnFunc, spec.ShowAddConn)()
+				return spec.OnAddConnector != nil && boolOf(spec.ShowAddConn)()
 			}, func() {
 				action.Button(action.ButtonSpec{
 					Key:   "market-add-connector",
-					Label: func() string { return spec.AddConnectorLabel },
+					Label: labelReader(spec.AddConnectorLabel),
 					Icon:  icons.Plus,
 					Tone:  action.TonePrimary,
 					Size:  action.SizeXL,
@@ -283,18 +289,14 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 			ui.Show(func() bool {
 				_ = sig.ActiveTab.Get()
 				_ = sig.Rev.Get()
-				if spec.OnUpdateAll == nil {
+				if spec.OnUpdateAll == nil || spec.OutdatedCount == nil {
 					return false
 				}
-				cnt := spec.OutdatedCount
-				if spec.OutdatedCountFunc != nil {
-					cnt = spec.OutdatedCountFunc()
-				}
-				return cnt > 0
+				return spec.OutdatedCount() > 0
 			}, func() {
 				action.Button(action.ButtonSpec{
 					Key:     "market-update-all",
-					Label:   func() string { return "全部更新" },
+					Label:   locales.ExtMarketUpdateAll,
 					Icon:    icons.Download,
 					Tone:    action.ToneAccent,
 					Size:    action.SizeXL,
@@ -303,7 +305,7 @@ func BuildKindHeader(st *stateext.HubState, spec KindHeaderSpec) {
 			})
 			ui.Show(func() bool {
 				return (spec.OnCreatePlugin != nil || spec.OnPickLocalPlugin != nil) &&
-					boolOf(spec.ShowNewPluginFunc, spec.ShowNewPlugin)()
+					boolOf(spec.ShowNewPlugin)()
 			}, func() {
 				buildNewPluginButton(st, sig, spec)
 			})
@@ -325,10 +327,7 @@ func buildSearchField(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpe
 		ui.Watch(focusSig.Get, func(cur, _ string) {
 			*focusPtr = cur
 		})
-		placeholder := spec.SearchPlaceholder
-		if spec.SearchPlaceholderFunc != nil {
-			placeholder = spec.SearchPlaceholderFunc()
-		}
+		placeholder := labelReader(spec.SearchPlaceholder)
 
 		box := ui.Row().Key("ext-search-box-"+string(tab)).Style(
 			s.Width(220), s.Height(theme.HeightLG), s.Padding(0, theme.Space12), s.Gap(theme.Space6),
@@ -370,7 +369,7 @@ func buildSearchField(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpe
 				action.IconButton(action.IconSpec{
 					Key:      "ext-search-clear-" + string(tab),
 					Icon:     icons.Close,
-					Label:    func() string { return spec.ClearSearchLabel },
+					Label:    labelReader(spec.ClearSearchLabel),
 					Size:     18,
 					IconSize: 11,
 					Radius:   r.Peek().RSM,

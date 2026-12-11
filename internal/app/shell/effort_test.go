@@ -78,7 +78,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		clickRatio(tc.ratio)
-		if !h.app.Overlays.ThinkingMenuOpen {
+		if !h.app.Overlays.Popovers.ThinkingOpen {
 			t.Fatalf("切到 %s 档后弹层不应自动关闭", tc.label)
 		}
 		if got := chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu); got != tc.effort {
@@ -111,15 +111,15 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		t.Fatalf("点击各档位说明按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.Overlays.ThinkingHelpOpen || !h.tester.HasText("供应商对推理档位的支持不一") || !h.tester.HasText("复杂重构、疑难排查。") {
+	if !h.app.Overlays.Popovers.ThinkingHelpOpen || !h.tester.HasText("供应商对推理档位的支持不一") || !h.tester.HasText("复杂重构、疑难排查。") {
 		t.Fatalf("点击问号后应展开各档位说明，画面上是 %q", h.tester.Texts())
 	}
 
 	// 按 Escape 关闭弹层，再次打开时说明区应重置为收起状态。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Overlays.ThinkingMenuOpen || h.app.Overlays.ThinkingHelpOpen {
-		t.Fatalf("按 Escape 后弹层与说明展开态都应关闭：menu=%v help=%v", h.app.Overlays.ThinkingMenuOpen, h.app.Overlays.ThinkingHelpOpen)
+	if h.app.Overlays.Popovers.ThinkingOpen || h.app.Overlays.Popovers.ThinkingHelpOpen {
+		t.Fatalf("按 Escape 后弹层与说明展开态都应关闭：menu=%v help=%v", h.app.Overlays.Popovers.ThinkingOpen, h.app.Overlays.Popovers.ThinkingHelpOpen)
 	}
 
 	// 清除空白页临时档位后修改全局偏好，滑杆状态应同步对齐。
@@ -132,10 +132,10 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		t.Fatalf("重新打开推理强度弹层失败：%v", err)
 	}
 	h.settle()
-	if h.app.Overlays.ThinkingHelpOpen || h.tester.HasText("供应商对推理档位的支持不一") {
+	if h.app.Overlays.Popovers.ThinkingHelpOpen || h.tester.HasText("供应商对推理档位的支持不一") {
 		t.Fatal("重新打开推理强度弹层时说明区应默认收起")
 	}
-	if int(math.Round(h.app.Overlays.ThinkingSliderVal)) != kit.ThinkingEffortIndex(llm.ThinkingLow) {
-		t.Fatalf("外部修改后滑杆值应同步为低档下标，实际 %v", h.app.Overlays.ThinkingSliderVal)
+	if int(math.Round(h.app.Overlays.Popovers.ThinkingSliderVal)) != kit.ThinkingEffortIndex(llm.ThinkingLow) {
+		t.Fatalf("外部修改后滑杆值应同步为低档下标，实际 %v", h.app.Overlays.Popovers.ThinkingSliderVal)
 	}
 }

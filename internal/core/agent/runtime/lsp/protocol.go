@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 )
 
+// DefaultIdleTimeout 等常量定义语言服务器空闲回收、启动与单次请求的默认超时配置。
 const (
 	DefaultIdleTimeout       = 10 * time.Minute
 	DefaultIdleCheckInterval = 30 * time.Second
@@ -33,6 +34,7 @@ const (
 	MaxPostWriteErrors       = 10
 )
 
+// ErrUnsupportedLanguage 等哨兵错误标识语言服务器探测、启动或重命名阶段的典型失败。
 var (
 	ErrUnsupportedLanguage  = errors.New("unsupported language for LSP")
 	ErrServerNotFound       = errors.New("language server not found")
@@ -45,6 +47,7 @@ var (
 // DiagnosticSeverity 对应 LSP 协议 DiagnosticSeverity（1=Error, 2=Warning, 3=Info, 4=Hint）。
 type DiagnosticSeverity int
 
+// SeverityError 至 SeverityHint 对应 LSP 协议 1–4 级标准诊断严重度枚举。
 const (
 	SeverityError   DiagnosticSeverity = 1
 	SeverityWarning DiagnosticSeverity = 2

@@ -353,14 +353,14 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 		t.Fatalf("点击模型按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.Overlays.ModelMenuOpen {
+	if !h.app.Overlays.ModelMenu.Open {
 		t.Fatal("点击左侧模型按钮应打开模型菜单")
 	}
 	if err := h.tester.Click("模型 A"); err != nil {
 		t.Fatalf("在模型菜单中切换模型 A 失败：%v", err)
 	}
 	h.settle()
-	if h.app.Overlays.ModelMenuOpen {
+	if h.app.Overlays.ModelMenu.Open {
 		t.Fatal("选中模型后应自动关闭模型菜单")
 	}
 	if !h.tester.HasText("模型 A") {
@@ -378,14 +378,14 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 		t.Fatalf("点击权限按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.Overlays.PermMenuOpen {
+	if !h.app.Overlays.Popovers.PermOpen {
 		t.Fatal("点击权限按钮应打开权限菜单")
 	}
 	if err := h.tester.Click("请求批准"); err != nil {
 		t.Fatalf("点击权限菜单「请求批准」项失败：%v", err)
 	}
 	h.settle()
-	if h.app.Overlays.PermMenuOpen {
+	if h.app.Overlays.Popovers.PermOpen {
 		t.Fatal("切换权限后应关闭权限菜单")
 	}
 	if _, ok := h.tester.Find("权限模式：请求批准"); !ok {
@@ -425,7 +425,7 @@ func TestWelcomeExternalWelcomeLineSlotAndToggle(t *testing.T) {
 	h.settle()
 
 	// 1. 未安装任何占用 welcome_line 的外部插件时，欢迎页保持极简空白且不冒出旧副标题。
-	if h.app.RT.Plugins.ActiveWelcomeLineContributor() != nil {
+	if h.app.RT.Ext.Plugins.ActiveWelcomeLineContributor() != nil {
 		t.Fatal("未安装外部 welcome_line 插件时不应存在默认欢迎页副标题贡献者")
 	}
 	if h.tester.HasText("想聊点什么？") {
@@ -436,7 +436,7 @@ func TestWelcomeExternalWelcomeLineSlotAndToggle(t *testing.T) {
 	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Surfaces: h.app.PluginSurfaces,
 	})
-	unreg := h.app.RT.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
+	unreg := h.app.RT.Ext.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
 		ID:          "plume.external-ui-adapter",
 		Contributor: adapter,
 	})

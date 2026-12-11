@@ -45,15 +45,15 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	st := StateFor(nil)
 	var pickedChat, pickedTitle, pickedImage, pickedSide string
 	host := Host{
-		ChatModels:         sampleChatOptions(),
-		ImageModels:        sampleImageOptions(),
+		ChatModels:         sampleChatOptions,
+		ImageModels:        sampleImageOptions,
 		DefaultChatModel:   "anthropic/claude-haiku-4-5",
-		EffectiveImageHint: "GPT Image 1",
-		AutoTitleEnabled:   false,
-		MemoryAvailable:    true,
-		MemoryAutoEnabled:  false,
-		SideChatEnabled:    false,
-		Reduced:            true,
+		EffectiveImageHint: func() string { return "GPT Image 1" },
+		AutoTitleEnabled:   func() bool { return false },
+		MemoryAvailable:    func() bool { return true },
+		MemoryAutoEnabled:  func() bool { return false },
+		SideChatEnabled:    func() bool { return false },
+		Reduced:            func() bool { return true },
 		OnSelectChatModel:  func(id string) { pickedChat = id },
 		OnSelectImageModel: func(id string) { pickedImage = id },
 		OnSelectTitleModel: func(id string) { pickedTitle = id },
@@ -199,8 +199,8 @@ func TestDefaultModelsEmptyStatesAndEnglishLocale(t *testing.T) {
 	st := StateFor(nil)
 	openedModels := 0
 	host := Host{
-		Reduced:              true,
-		MemoryAvailable:      false,
+		Reduced:              func() bool { return true },
+		MemoryAvailable:      func() bool { return false },
 		OnOpenModelsSettings: func() { openedModels++ },
 	}
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
@@ -244,11 +244,11 @@ func TestDefaultModelsUnmountRemountAndSyncHost(t *testing.T) {
 	st := StateFor(new(any))
 	mounted := ui.NewSignal(true)
 	curHost := Host{
-		ChatModels:       sampleChatOptions(),
-		ImageModels:      sampleImageOptions(),
+		ChatModels:       sampleChatOptions,
+		ImageModels:      sampleImageOptions,
 		DefaultChatModel: "anthropic/claude-haiku-4-5",
-		MemoryAvailable:  true,
-		Reduced:          true,
+		MemoryAvailable:  func() bool { return true },
+		Reduced:          func() bool { return true },
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true

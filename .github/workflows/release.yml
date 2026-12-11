@@ -42,7 +42,7 @@ jobs:
           bash scripts/ci/check-plugin-sdk.sh
 
   release-macos:
-    name: macOS ${{ matrix.arch }} (Signed & Notarized DMG/ZIP)
+    name: macOS ${{ matrix.arch }} (Signed, Slimmed & Delta OTA)
     needs: verify
     if: "!startsWith(github.ref, 'refs/tags/pkg/')"
     runs-on: ${{ matrix.runner }}
@@ -87,15 +87,47 @@ jobs:
           chmod +x "dist-release/rg-darwin-${{ matrix.arch }}"
           RG_ARCH="$(lipo -archs "dist-release/rg-darwin-${{ matrix.arch }}")"
           test "$RG_ARCH" = "${{ matrix.lipo_arch }}"
-      - name: Build signed Plume macOS app, bundle plume-plugin CLI, DMG/ZIP & bsdiff deltas
+      - name: Finalize macOS app (bundle CLI -> slim -> codesign -> DMG/ZIP -> Delta OTA)
         env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          PLUME_UPDATER_PRIVATE_KEY: ${{ secrets.PLUME_UPDATER_PRIVATE_KEY || secrets.MYGO_UPDATER_PRIVATE_KEY }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           PLUME_RELEASE_PLUGIN_KEYS_JSON: ${{ secrets.PLUME_RELEASE_PLUGIN_KEYS_JSON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          APP_VER="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+          RELEASE_TAG="v${APP_VER}"
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            APP_VER="${RELEASE_TAG#v}"
+          fi
+          TARGET_OS="darwin"
+          TARGET_ARCH="${{ matrix.arch }}"
+          FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update-${TARGET_OS}-${TARGET_ARCH}.json"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+
+          # 1. 解析发版 OTA 公钥并同步注入 mygo.json 与构建期 ldflags（严禁在 mygo build 阶段提前用私钥签未定型包）。
+          OTA_PUBKEY=""
+          if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
+            OTA_PUBKEY="$(bash scripts/release/gen_ota_artifacts.sh pubkey)"
+            python3 - "$OTA_PUBKEY" "$APP_VER" <<'PY'
+          import json, sys
+          pub, ver = sys.argv[1], sys.argv[2]
+          with open("mygo.json", "r", encoding="utf-8") as f:
+              cfg = json.load(f)
+          cfg["version"] = ver
+          cfg.setdefault("updates", {})["publicKey"] = pub
+          with open("mygo.json", "w", encoding="utf-8") as f:
+              json.dump(cfg, f, indent=2)
+              f.write("\n")
+          PY
+          else
+            OTA_PUBKEY="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("updates", {}).get("publicKey", ""))')"
+          fi
+
+          LDFLAGS_PARTS=()
           if [ -n "${PLUME_RELEASE_PLUGIN_KEYS_JSON:-}" ]; then
             COMPACT_KEYS="$(printf '%s' "$PLUME_RELEASE_PLUGIN_KEYS_JSON" | tr -d '\r\n')"
             case "$COMPACT_KEYS" in
@@ -104,33 +136,45 @@ jobs:
                 exit 1
                 ;;
             esac
-            export MYGO_LDFLAGS="-X 'plume/internal/plugin/host/trust.releaseKeysJSON=${COMPACT_KEYS}'"
+            LDFLAGS_PARTS+=("-X 'plume/internal/plugin/host/trust.releaseKeysJSON=${COMPACT_KEYS}'")
           fi
-          GOARCH=${{ matrix.arch }} go tool mygo build -platform "darwin/${{ matrix.arch }}" -skip-dmg
-          OUT_DIR="build/darwin-${{ matrix.arch }}"
+          if [ -n "$OTA_PUBKEY" ]; then
+            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedPublicKey=${OTA_PUBKEY}'")
+            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedFeedURL=${FEED_URL}'")
+            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedChannel=stable'")
+          fi
+          if [ "${#LDFLAGS_PARTS[@]}" -gt 0 ]; then
+            export MYGO_LDFLAGS="${LDFLAGS_PARTS[*]}"
+          fi
+
+          # 2. 先编译主应用（显式清空 MYGO_UPDATER_PRIVATE_KEY，确保不会对未定型 .app 产出错误清单）。
+          env -u MYGO_UPDATER_PRIVATE_KEY GOARCH="${TARGET_ARCH}" \
+            go tool mygo build -platform "darwin/${TARGET_ARCH}" -skip-dmg
+          OUT_DIR="build/darwin-${TARGET_ARCH}"
           APP_DIR="${OUT_DIR}/Plume.app"
           APP_ARCH="$(lipo -archs "${APP_DIR}/Contents/MacOS/Plume")"
           test "$APP_ARCH" = "${{ matrix.lipo_arch }}"
 
-          # 将对应架构的 plume-plugin CLI 捆绑进 Plume.app/Contents/MacOS，确保 run.go 启动期自动链接。
+          # 3. 注入对应架构的 plume-plugin CLI 到 Plume.app/Contents/MacOS。
           BUNDLED_CLI="${APP_DIR}/Contents/MacOS/plume-plugin"
-          cp "dist-release/plume-plugin-darwin-${{ matrix.arch }}" "$BUNDLED_CLI"
+          cp "dist-release/plume-plugin-darwin-${TARGET_ARCH}" "$BUNDLED_CLI"
           chmod +x "$BUNDLED_CLI"
           test -x "$BUNDLED_CLI"
           BUNDLED_CLI_ARCH="$(lipo -archs "$BUNDLED_CLI")"
           test "$BUNDLED_CLI_ARCH" = "${{ matrix.lipo_arch }}"
 
+          # 4. 执行无损瘦身（dylib strip -x、图标去重压缩）与由内向外最终 codesign + strict 验签。
           if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
-            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$BUNDLED_CLI"
-            codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_DIR"
+            PLUME_CODESIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" PLUME_CODESIGN_RUNTIME=1 \
+              bash scripts/build/slim_macos_app.sh "$APP_DIR"
           else
-            codesign --force --sign - "$BUNDLED_CLI"
-            codesign --force --deep --sign - "$APP_DIR"
+            PLUME_CODESIGN_IDENTITY="-" PLUME_CODESIGN_RUNTIME=0 \
+              bash scripts/build/slim_macos_app.sh "$APP_DIR"
           fi
           codesign --verify --deep --strict "$APP_DIR"
 
-          APP_VER="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
-          DMG_OUT="${OUT_DIR}/plume-${APP_VER}-${{ matrix.arch }}.dmg"
+          # 5. 基于最终已瘦身并完成签名的 Plume.app 打包 DMG（含公证）与 ZIP。
+          DMG_OUT="${OUT_DIR}/plume-${APP_VER}-${TARGET_ARCH}.dmg"
           DMG_STAGE="$(mktemp -d /tmp/plume-dmg-stage.XXXXXX)"
           DMG_MNT="$(mktemp -d /tmp/plume-dmg-mnt.XXXXXX)"
           cleanup_dmg() {
@@ -154,16 +198,31 @@ jobs:
           test "$DMG_CLI_ARCH" = "${{ matrix.lipo_arch }}"
           hdiutil detach "$DMG_MNT"
 
-          shopt -s nullglob
-          for z in "${OUT_DIR}"/*.zip; do
-            ditto -c -k --keepParent "$APP_DIR" "$z"
-          done
-          pkgs=("${OUT_DIR}"/*.dmg "${OUT_DIR}"/*.zip)
-          test ${#pkgs[@]} -gt 0
-          cp "${pkgs[@]}" dist-release/
-          for f in "${OUT_DIR}"/update-*.json "${OUT_DIR}"/*.patch; do
-            cp "$f" dist-release/
-          done
+          ZIP_OUT="${OUT_DIR}/plume-${APP_VER}-darwin-${TARGET_ARCH}.zip"
+          ditto -c -k --keepParent "$APP_DIR" "$ZIP_OUT"
+          cp "$DMG_OUT" "$ZIP_OUT" dist-release/
+
+          # 6. 最后一步：对彻底定型后的 Plume.app 生成确定性 .tar.zst、最近 3 个历史正式版 .patch 与签名 update-darwin-<arch>.json。
+          if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
+            bash scripts/release/gen_ota_artifacts.sh release \
+              -version "$APP_VER" \
+              -os "$TARGET_OS" \
+              -arch "$TARGET_ARCH" \
+              -channel stable \
+              -src "$APP_DIR" \
+              -out-dir dist-release \
+              -base-url "$BASE_URL" \
+              -github-repo "$GITHUB_REPOSITORY" \
+              -prev-count 3
+            bash scripts/release/gen_ota_artifacts.sh verify \
+              -manifest "dist-release/update-${TARGET_OS}-${TARGET_ARCH}.json" \
+              -pub "$OTA_PUBKEY"
+          else
+            echo "WARN: PLUME_UPDATER_PRIVATE_KEY 未配置，仅生成未签名确定性全量包 .tar.zst" >&2
+            bash scripts/release/gen_ota_artifacts.sh package \
+              -src "$APP_DIR" \
+              -out "dist-release/plume-${APP_VER}-${TARGET_OS}-${TARGET_ARCH}.tar.zst"
+          fi
       - name: Upload macOS build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -171,7 +230,7 @@ jobs:
           path: dist-release/*
 
   release-windows:
-    name: Windows ${{ matrix.arch }} (NSIS Installer & Signed Updates)
+    name: Windows ${{ matrix.arch }} (NSIS Installer & Delta OTA)
     needs: verify
     if: "!startsWith(github.ref, 'refs/tags/pkg/')"
     runs-on: windows-latest
@@ -194,11 +253,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build Plume Windows installer, plume-plugin CLI & verify PE machine headers
+      - name: Build Plume Windows installer, bundle CLI & generate Delta OTA
         shell: pwsh
         env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          PLUME_UPDATER_PRIVATE_KEY: ${{ secrets.PLUME_UPDATER_PRIVATE_KEY || secrets.MYGO_UPDATER_PRIVATE_KEY }}
           PLUME_RELEASE_PLUGIN_KEYS_JSON: ${{ secrets.PLUME_RELEASE_PLUGIN_KEYS_JSON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GOOS: windows
           GOARCH: ${{ matrix.arch }}
         run: |
@@ -212,30 +272,64 @@ jobs:
             }
           }
           $wantMachine = [uint16]${{ matrix.pe_machine }}
+          $targetArch = "${{ matrix.arch }}"
+          $cfg = Get-Content mygo.json -Raw | ConvertFrom-Json
+          $appVer = $cfg.version
+          $releaseTag = "v$appVer"
+          if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) {
+            $releaseTag = $env:GITHUB_REF_NAME
+            $appVer = $releaseTag.Substring(1)
+          }
+          $feedUrl = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/latest/download/update-windows-$targetArch.json"
+          $baseUrl = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$releaseTag"
 
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           $prevCgo = $env:CGO_ENABLED
           $env:CGO_ENABLED = "0"
-          $cliOut = "dist-release\plume-plugin-windows-${{ matrix.arch }}.exe"
+          $cliOut = "dist-release\plume-plugin-windows-$targetArch.exe"
           go build -ldflags="-s -w" -o $cliOut ./internal/plugin/cli/plume-plugin
           if ($LASTEXITCODE -ne 0) { throw "go build plume-plugin failed with exit code $LASTEXITCODE" }
           if ($null -eq $prevCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $prevCgo }
           Assert-PEMachine $cliOut $wantMachine
 
+          $otaPubKey = ""
+          if (-not [string]::IsNullOrWhiteSpace($env:PLUME_UPDATER_PRIVATE_KEY)) {
+            $otaPubKey = (& pwsh -File scripts/release/gen_ota_artifacts.ps1 pubkey).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "otagen pubkey failed" }
+            $cfg.version = $appVer
+            if (-not $cfg.updates) { $cfg | Add-Member -NotePropertyName updates -NotePropertyValue ([pscustomobject]@{}) }
+            $cfg.updates.publicKey = $otaPubKey
+            $cfg | ConvertTo-Json -Depth 10 | Set-Content mygo.json -Encoding UTF8
+          } elseif ($cfg.updates -and $cfg.updates.publicKey) {
+            $otaPubKey = $cfg.updates.publicKey
+          }
+
           # 经 mygo 平台资源目录将对应架构 plume-plugin.exe 一并打包进 NSIS 安装包，安装后与 Plume.exe 同级。
-          $resArchDir = "resources\windows-${{ matrix.arch }}"
+          $resArchDir = "resources\windows-$targetArch"
           New-Item -ItemType Directory -Force -Path $resArchDir | Out-Null
           Copy-Item -LiteralPath $cliOut -Destination (Join-Path $resArchDir "plume-plugin.exe") -Force
 
+          $ldflags = @()
           if (-not [string]::IsNullOrWhiteSpace($env:PLUME_RELEASE_PLUGIN_KEYS_JSON)) {
             $compactKeys = ($env:PLUME_RELEASE_PLUGIN_KEYS_JSON -replace "[\r\n]+", "").Trim()
             if ($compactKeys.Contains("'")) {
               throw "PLUME_RELEASE_PLUGIN_KEYS_JSON must not contain single quotes"
             }
-            $env:MYGO_LDFLAGS = "-X 'plume/internal/plugin/host/trust.releaseKeysJSON=$compactKeys'"
+            $ldflags += "-X 'plume/internal/plugin/host/trust.releaseKeysJSON=$compactKeys'"
           }
+          if (-not [string]::IsNullOrWhiteSpace($otaPubKey)) {
+            $ldflags += "-X 'plume/internal/infra/platform/ota.embeddedPublicKey=$otaPubKey'"
+            $ldflags += "-X 'plume/internal/infra/platform/ota.embeddedFeedURL=$feedUrl'"
+            $ldflags += "-X 'plume/internal/infra/platform/ota.embeddedChannel=stable'"
+          }
+          if ($ldflags.Count -gt 0) {
+            $env:MYGO_LDFLAGS = ($ldflags -join " ")
+          }
+
+          # 显式清空 MYGO_UPDATER_PRIVATE_KEY，改由定型后 otagen 统一签名与生成滚动差分。
+          Remove-Item Env:MYGO_UPDATER_PRIVATE_KEY -ErrorAction SilentlyContinue
           try {
-            go tool mygo build -platform "windows/${{ matrix.arch }}"
+            go tool mygo build -platform "windows/$targetArch"
             if ($LASTEXITCODE -ne 0) { throw "go tool mygo build failed with exit code $LASTEXITCODE" }
           } finally {
             Remove-Item -Recurse -Force $resArchDir -ErrorAction SilentlyContinue
@@ -253,11 +347,11 @@ jobs:
           Expand-Archive -Path $zipPath -DestinationPath $rgExtract -Force
           $rgSrc = Get-ChildItem $rgExtract -Recurse -Filter "rg.exe" -File | Select-Object -First 1
           if (-not $rgSrc) { throw "rg.exe not found in archive" }
-          $rgOut = "dist-release\rg-windows-${{ matrix.arch }}.exe"
+          $rgOut = "dist-release\rg-windows-$targetArch.exe"
           Copy-Item $rgSrc.FullName $rgOut
           Assert-PEMachine $rgOut $wantMachine
 
-          $winOutDir = "build\windows-${{ matrix.arch }}"
+          $winOutDir = "build\windows-$targetArch"
           $appExe = Get-ChildItem $winOutDir -Recurse -Filter "Plume.exe" -File -ErrorAction Stop | Select-Object -First 1
           if (-not $appExe) { throw "Plume.exe not found in $winOutDir" }
           Assert-PEMachine $appExe.FullName $wantMachine
@@ -270,8 +364,38 @@ jobs:
           $installers = @(Get-ChildItem $winOutDir -File -ErrorAction Stop | Where-Object { $_.Extension -in ".exe", ".zip" -and $_.Name -ne "plume-plugin.exe" })
           if ($installers.Count -eq 0) { throw "No Windows installer/archive produced in $winOutDir" }
           $installers | ForEach-Object { Copy-Item $_.FullName "dist-release\" }
-          Get-ChildItem $winOutDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "update-*.json" -or $_.Extension -eq ".patch" } | ForEach-Object {
-            Copy-Item $_.FullName "dist-release\"
+
+          # 对最终定型的 Windows 应用目录生成确定性 .tar.zst、最近 3 个历史正式版 .patch 与签名 update-windows-<arch>.json。
+          $otaStageDir = Join-Path $env:TEMP "plume-win-ota-$targetArch"
+          if (Test-Path $otaStageDir) { Remove-Item -Recurse -Force $otaStageDir }
+          New-Item -ItemType Directory -Force -Path $otaStageDir | Out-Null
+          Copy-Item -Path (Join-Path $appExe.DirectoryName "*") -Destination $otaStageDir -Recurse -Force
+          Get-ChildItem $otaStageDir -File -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -like "*setup*.exe" -or $_.Name -like "*installer*.exe" -or $_.Extension -in ".zip", ".patch", ".json"
+          } | Remove-Item -Force -ErrorAction SilentlyContinue
+
+          if (-not [string]::IsNullOrWhiteSpace($env:PLUME_UPDATER_PRIVATE_KEY)) {
+            & pwsh -File scripts/release/gen_ota_artifacts.ps1 release `
+              -version $appVer `
+              -os windows `
+              -arch $targetArch `
+              -channel stable `
+              -src $otaStageDir `
+              -out-dir dist-release `
+              -base-url $baseUrl `
+              -github-repo $env:GITHUB_REPOSITORY `
+              -prev-count 3
+            if ($LASTEXITCODE -ne 0) { throw "otagen release failed for windows/$targetArch" }
+            & pwsh -File scripts/release/gen_ota_artifacts.ps1 verify `
+              -manifest "dist-release\update-windows-$targetArch.json" `
+              -pub $otaPubKey
+            if ($LASTEXITCODE -ne 0) { throw "otagen verify failed for windows/$targetArch" }
+          } else {
+            Write-Warning "PLUME_UPDATER_PRIVATE_KEY 未配置，仅生成未签名确定性全量包 .tar.zst"
+            & pwsh -File scripts/release/gen_ota_artifacts.ps1 package `
+              -src $otaStageDir `
+              -out "dist-release\plume-$appVer-windows-$targetArch.tar.zst"
+            if ($LASTEXITCODE -ne 0) { throw "otagen package failed for windows/$targetArch" }
           }
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4
@@ -279,9 +403,147 @@ jobs:
           name: release-windows-${{ matrix.arch }}
           path: dist-release/*
 
+  release-linux:
+    name: Linux ${{ matrix.arch }} (Bundle & Delta OTA)
+    needs: verify
+    if: "!startsWith(github.ref, 'refs/tags/pkg/')"
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libasound2-dev pkg-config
+      - name: Build Linux bundle, plume-plugin CLI & generate Delta OTA
+        env:
+          PLUME_UPDATER_PRIVATE_KEY: ${{ secrets.PLUME_UPDATER_PRIVATE_KEY || secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          PLUME_RELEASE_PLUGIN_KEYS_JSON: ${{ secrets.PLUME_RELEASE_PLUGIN_KEYS_JSON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TARGET_OS="linux"
+          TARGET_ARCH="${{ matrix.arch }}"
+          APP_VER="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+          RELEASE_TAG="v${APP_VER}"
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            APP_VER="${RELEASE_TAG#v}"
+          fi
+          FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/update-${TARGET_OS}-${TARGET_ARCH}.json"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+
+          mkdir -p dist-release
+          CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_ARCH}" \
+            go build -ldflags="-s -w" -o "dist-release/plume-plugin-linux-${TARGET_ARCH}" ./internal/plugin/cli/plume-plugin
+          chmod +x "dist-release/plume-plugin-linux-${TARGET_ARCH}"
+
+          OTA_PUBKEY=""
+          if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
+            OTA_PUBKEY="$(bash scripts/release/gen_ota_artifacts.sh pubkey)"
+            python3 - "$OTA_PUBKEY" "$APP_VER" <<'PY'
+          import json, sys
+          pub, ver = sys.argv[1], sys.argv[2]
+          with open("mygo.json", "r", encoding="utf-8") as f:
+              cfg = json.load(f)
+          cfg["version"] = ver
+          cfg.setdefault("updates", {})["publicKey"] = pub
+          with open("mygo.json", "w", encoding="utf-8") as f:
+              json.dump(cfg, f, indent=2)
+              f.write("\n")
+          PY
+          else
+            OTA_PUBKEY="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("updates", {}).get("publicKey", ""))')"
+          fi
+
+          LDFLAGS_PARTS=()
+          if [ -n "${PLUME_RELEASE_PLUGIN_KEYS_JSON:-}" ]; then
+            COMPACT_KEYS="$(printf '%s' "$PLUME_RELEASE_PLUGIN_KEYS_JSON" | tr -d '\r\n')"
+            case "$COMPACT_KEYS" in
+              *"'"*)
+                echo "FAIL: PLUME_RELEASE_PLUGIN_KEYS_JSON must not contain single quotes" >&2
+                exit 1
+                ;;
+            esac
+            LDFLAGS_PARTS+=("-X 'plume/internal/plugin/host/trust.releaseKeysJSON=${COMPACT_KEYS}'")
+          fi
+          if [ -n "$OTA_PUBKEY" ]; then
+            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedPublicKey=${OTA_PUBKEY}'")
+            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedFeedURL=${FEED_URL}'")
+            LDFLAGS_PARTS+=("-X 'plume/internal/infra/platform/ota.embeddedChannel=stable'")
+          fi
+          if [ "${#LDFLAGS_PARTS[@]}" -gt 0 ]; then
+            export MYGO_LDFLAGS="${LDFLAGS_PARTS[*]}"
+          fi
+
+          RES_ARCH_DIR="resources/linux-${TARGET_ARCH}"
+          mkdir -p "$RES_ARCH_DIR"
+          cp "dist-release/plume-plugin-linux-${TARGET_ARCH}" "${RES_ARCH_DIR}/plume-plugin"
+          chmod +x "${RES_ARCH_DIR}/plume-plugin"
+          cleanup_linux_res() {
+            rm -rf "$RES_ARCH_DIR"
+          }
+          trap cleanup_linux_res EXIT
+
+          env -u MYGO_UPDATER_PRIVATE_KEY GOARCH="${TARGET_ARCH}" \
+            go tool mygo build -platform "linux/${TARGET_ARCH}"
+
+          LINUX_OUT_DIR="build/linux-${TARGET_ARCH}"
+          APP_BIN="$(find "$LINUX_OUT_DIR" -maxdepth 3 -type f \( -name 'Plume' -o -name 'plume' \) | head -n 1)"
+          test -n "$APP_BIN"
+          APP_STAGE_DIR="$(mktemp -d /tmp/plume-linux-ota.XXXXXX)"
+          cp -a "$(dirname "$APP_BIN")/." "$APP_STAGE_DIR/"
+          cp "dist-release/plume-plugin-linux-${TARGET_ARCH}" "${APP_STAGE_DIR}/plume-plugin"
+          chmod +x "${APP_STAGE_DIR}/plume-plugin"
+          find "$APP_STAGE_DIR" -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.patch' -o -name 'update-*.json' \) -delete
+
+          shopt -s nullglob
+          for pkg in "${LINUX_OUT_DIR}"/*.tar.gz "${LINUX_OUT_DIR}"/*.AppImage "${LINUX_OUT_DIR}"/*.deb; do
+            cp "$pkg" dist-release/
+          done
+
+          if [ -n "${PLUME_UPDATER_PRIVATE_KEY:-}" ]; then
+            bash scripts/release/gen_ota_artifacts.sh release \
+              -version "$APP_VER" \
+              -os "$TARGET_OS" \
+              -arch "$TARGET_ARCH" \
+              -channel stable \
+              -src "$APP_STAGE_DIR" \
+              -out-dir dist-release \
+              -base-url "$BASE_URL" \
+              -github-repo "$GITHUB_REPOSITORY" \
+              -prev-count 3
+            bash scripts/release/gen_ota_artifacts.sh verify \
+              -manifest "dist-release/update-${TARGET_OS}-${TARGET_ARCH}.json" \
+              -pub "$OTA_PUBKEY"
+          else
+            echo "WARN: PLUME_UPDATER_PRIVATE_KEY 未配置，仅生成未签名确定性全量包 .tar.zst" >&2
+            bash scripts/release/gen_ota_artifacts.sh package \
+              -src "$APP_STAGE_DIR" \
+              -out "dist-release/plume-${APP_VER}-${TARGET_OS}-${TARGET_ARCH}.tar.zst"
+          fi
+          rm -rf "$APP_STAGE_DIR"
+      - name: Upload Linux build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist-release/*
+
   publish:
     name: Generate SHA256SUMS & Publish GitHub Release
-    needs: [release-macos, release-windows]
+    needs: [release-macos, release-windows, release-linux]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write

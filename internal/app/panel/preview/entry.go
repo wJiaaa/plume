@@ -104,23 +104,23 @@ func RefreshPreviewIfChanged(a *state.App, h *Host, st *state.PreviewPanelState)
 }
 
 func (a *view) hasPluginDocumentViewer(st *state.PreviewPanelState) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || st == nil || strings.TrimSpace(st.Path) == "" {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || st == nil || strings.TrimSpace(st.Path) == "" {
 		return false
 	}
-	return a.RT.Plugins.FindDocumentViewerContributor(stateplugins.DocumentViewerReq{FilePath: st.Path}) != nil
+	return a.RT.Ext.Plugins.FindDocumentViewerContributor(stateplugins.DocumentViewerReq{FilePath: st.Path}) != nil
 }
 
 func (a *view) cleanupPluginDocumentViewer(tab *state.PanelTab, st *state.PreviewPanelState) {
 	if st != nil {
 		st.PluginDocViewerMounted = false
 	}
-	if a != nil && a.RT != nil && a.RT.Plugins != nil && tab != nil {
-		a.RT.Plugins.CleanupDocumentViewer(fmt.Sprintf("tab-%d", tab.Id))
+	if a != nil && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && tab != nil {
+		a.RT.Ext.Plugins.CleanupDocumentViewer(fmt.Sprintf("tab-%d", tab.Id))
 	}
 }
 
 func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.PreviewPanelState) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || tab == nil || st == nil || st.ShowSource || strings.TrimSpace(st.Path) == "" {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || tab == nil || st == nil || st.ShowSource || strings.TrimSpace(st.Path) == "" {
 		return false
 	}
 	popout, windowID, sid, newWV := state.ResolvePanelWebViewTarget(a.App, tab, st.NewWebView)
@@ -133,7 +133,7 @@ func (a *view) tryBuildPluginDocumentViewer(tab *state.PanelTab, st *state.Previ
 		NewWebView:    newWV,
 		BuildFallback: func() {},
 	}
-	dv := a.RT.Plugins.FindDocumentViewerContributor(req)
+	dv := a.RT.Ext.Plugins.FindDocumentViewerContributor(req)
 	if dv == nil {
 		return false
 	}

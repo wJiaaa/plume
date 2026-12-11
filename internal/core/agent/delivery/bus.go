@@ -4,7 +4,9 @@ package delivery
 
 import (
 	"context"
+	"strings"
 	"sync"
+	"time"
 
 	"plume/internal/core/session"
 )
@@ -22,23 +24,49 @@ const (
 )
 
 type sessionSlot struct {
-	state      SessionState
-	steered    []session.QueueItem
-	turnGen    uint64
-	idleGen    uint64
-	idleCancel context.CancelFunc
-	idleHooks  []func()
+	state       SessionState
+	steered     []session.QueueItem
+	turnGen     uint64
+	idleGen     uint64
+	idleCancel  context.CancelFunc
+	idleHooks   []func()
+	bgNotices   []SystemNotice
+	bgCoalesce  []SystemNotice
+	bgTimer     *time.Timer
+	bgRetracted map[string]struct{}
 }
 
-// Bus 统一协调每个会话的前台推演、步骤边界插话队列与可抢占后台空闲作业（如空闲压缩）。
+// Bus 统一协调每个会话的前台推演、步骤边界插话队列、系统后台通知槽与可抢占后台空闲作业（如空闲压缩）。
 type Bus struct {
-	mu    sync.Mutex
-	slots map[string]*sessionSlot
+	mu        sync.Mutex
+	slots     map[string]*sessionSlot
+	bgWindow  time.Duration
+	onBgFlush func(sessionID string)
 }
 
-// NewBus 创建新的投递总线实例。
+// NewBus 创建新的投递总线实例（默认启用 400ms 后台通知聚合窗口）。
 func NewBus() *Bus {
-	return &Bus{slots: map[string]*sessionSlot{}}
+	return &Bus{
+		slots:    map[string]*sessionSlot{},
+		bgWindow: BackgroundCoalesceWindow,
+	}
+}
+
+// SetBackgroundCoalesceWindow 配置系统后台通知的聚合窗口时长（<=0 表示立即就绪，默认 400ms）。
+func (b *Bus) SetBackgroundCoalesceWindow(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	b.mu.Lock()
+	b.bgWindow = d
+	b.mu.Unlock()
+}
+
+// SetBackgroundFlushHook 注册系统后台通知聚合就绪后的唤醒回调（通常接线到主线程调度器）。
+func (b *Bus) SetBackgroundFlushHook(fn func(sessionID string)) {
+	b.mu.Lock()
+	b.onBgFlush = fn
+	b.mu.Unlock()
 }
 
 func (b *Bus) slotLocked(sessionID string) *sessionSlot {
@@ -258,11 +286,221 @@ func (b *Bus) ClearSteered(sessionID string) {
 	}
 }
 
-// ForgetSession 释放指定会话在投递总线中的所有内存状态与后台取消器。
+// PushBackgroundNotice 将一条系统后台通知（按 sessionID+sourceID 键控幂等去重）压入后台通知槽。
+// 若已配置聚合窗口则经 400ms 聚合窗口缓冲后再触发 onBgFlush；窗口内仍可被步骤边界立即 Drain 或被 Retract 撤回。
+func (b *Bus) PushBackgroundNotice(n SystemNotice) {
+	n.SessionID = strings.TrimSpace(n.SessionID)
+	n.Payload = strings.TrimSpace(n.Payload)
+	if n.SessionID == "" || n.Payload == "" {
+		return
+	}
+	if n.SourceID == "" || n.Kind == "" {
+		extractedID, extractedKind := ExtractBackgroundSourceID(n.Payload)
+		if n.SourceID == "" {
+			n.SourceID = extractedID
+		}
+		if n.Kind == "" {
+			n.Kind = extractedKind
+		}
+	}
+	if n.At.IsZero() {
+		n.At = time.Now()
+	}
+
+	b.mu.Lock()
+	s := b.slotLocked(n.SessionID)
+	if n.SourceID != "" {
+		if _, retracted := s.bgRetracted[n.SourceID]; retracted {
+			b.mu.Unlock()
+			return
+		}
+	}
+	if b.bgWindow > 0 {
+		s.bgCoalesce = upsertSystemNotice(s.bgCoalesce, n)
+		if s.bgTimer == nil {
+			sid := n.SessionID
+			s.bgTimer = time.AfterFunc(b.bgWindow, func() { b.flushBackgroundCoalesce(sid) })
+		}
+		b.mu.Unlock()
+		return
+	}
+	s.bgNotices = upsertSystemNotice(s.bgNotices, n)
+	hook := b.onBgFlush
+	b.mu.Unlock()
+	if hook != nil {
+		hook(n.SessionID)
+	}
+}
+
+func (b *Bus) flushBackgroundCoalesce(sessionID string) {
+	b.mu.Lock()
+	s := b.slots[sessionID]
+	if s == nil {
+		b.mu.Unlock()
+		return
+	}
+	s.bgTimer = nil
+	if len(s.bgCoalesce) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	for _, n := range s.bgCoalesce {
+		if n.SourceID != "" {
+			if _, retracted := s.bgRetracted[n.SourceID]; retracted {
+				continue
+			}
+		}
+		s.bgNotices = upsertSystemNotice(s.bgNotices, n)
+	}
+	s.bgCoalesce = nil
+	hasReady := len(s.bgNotices) > 0
+	hook := b.onBgFlush
+	b.mu.Unlock()
+	if hasReady && hook != nil {
+		hook(sessionID)
+	}
+}
+
+// RetractBackgroundNotice 按 (sessionID, sourceID) 撤回尚未被模型消费的后台系统通知（含聚合窗口内与已就绪队列），
+// 并记入撤回集合以封死 bash_output 读取终态与子进程收尾回调之间的乱序竞态。
+func (b *Bus) RetractBackgroundNotice(sessionID, sourceID string) bool {
+	sid, src := strings.TrimSpace(sessionID), strings.TrimSpace(sourceID)
+	if sid == "" || src == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.slotLocked(sid)
+	if s.bgRetracted == nil {
+		s.bgRetracted = map[string]struct{}{}
+	}
+	s.bgRetracted[src] = struct{}{}
+	var rmReady, rmCoalesce bool
+	s.bgNotices, rmReady = removeSystemNotice(s.bgNotices, src)
+	s.bgCoalesce, rmCoalesce = removeSystemNotice(s.bgCoalesce, src)
+	if len(s.bgCoalesce) == 0 && s.bgTimer != nil {
+		s.bgTimer.Stop()
+		s.bgTimer = nil
+	}
+	return rmReady || rmCoalesce
+}
+
+// DrainBackgroundNotices 原子取出并清空指定会话的全部待消费系统后台通知（含尚未到期的聚合窗口批次）。
+func (b *Bus) DrainBackgroundNotices(sessionID string) []SystemNotice {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.slots[sid]
+	if s == nil {
+		return nil
+	}
+	if s.bgTimer != nil {
+		s.bgTimer.Stop()
+		s.bgTimer = nil
+	}
+	if len(s.bgNotices) == 0 && len(s.bgCoalesce) == 0 {
+		return nil
+	}
+	out := make([]SystemNotice, 0, len(s.bgNotices)+len(s.bgCoalesce))
+	for _, n := range s.bgNotices {
+		out = upsertSystemNotice(out, n)
+	}
+	for _, n := range s.bgCoalesce {
+		if n.SourceID != "" {
+			if _, retracted := s.bgRetracted[n.SourceID]; retracted {
+				continue
+			}
+		}
+		out = upsertSystemNotice(out, n)
+	}
+	s.bgNotices = nil
+	s.bgCoalesce = nil
+	return out
+}
+
+// RestoreBackgroundNotices 在落库失败或外部引擎拒收插话时，将尚未被撤回的通知放回待消费槽队首。
+func (b *Bus) RestoreBackgroundNotices(sessionID string, notices []SystemNotice) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || len(notices) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.slotLocked(sid)
+	var merged []SystemNotice
+	for _, n := range notices {
+		if n.SourceID != "" {
+			if _, retracted := s.bgRetracted[n.SourceID]; retracted {
+				continue
+			}
+		}
+		merged = upsertSystemNotice(merged, n)
+	}
+	for _, existing := range s.bgNotices {
+		merged = upsertSystemNotice(merged, existing)
+	}
+	s.bgNotices = merged
+}
+
+// PendingBackgroundNoticeCount 返回指定会话当前待消费的系统后台通知数（已就绪 + 聚合窗口内去重计数）。
+func (b *Bus) PendingBackgroundNoticeCount(sessionID string) int {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.slots[sid]
+	if s == nil || (len(s.bgNotices) == 0 && len(s.bgCoalesce) == 0) {
+		return 0
+	}
+	seen := make(map[string]struct{}, len(s.bgNotices)+len(s.bgCoalesce))
+	count := 0
+	for _, list := range [][]SystemNotice{s.bgNotices, s.bgCoalesce} {
+		for _, n := range list {
+			if n.SourceID == "" {
+				count++
+				continue
+			}
+			if _, ok := seen[n.SourceID]; !ok {
+				seen[n.SourceID] = struct{}{}
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// ClearBackgroundNotices 清空指定会话尚未消费的后台系统通知并停止聚合定时器。
+func (b *Bus) ClearBackgroundNotices(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.slots[sid]; s != nil {
+		if s.bgTimer != nil {
+			s.bgTimer.Stop()
+			s.bgTimer = nil
+		}
+		s.bgNotices = nil
+		s.bgCoalesce = nil
+	}
+}
+
+// ForgetSession 释放指定会话在投递总线中的所有内存状态、聚合定时器与后台取消器。
 func (b *Bus) ForgetSession(sessionID string) {
 	b.mu.Lock()
 	s := b.slots[sessionID]
 	delete(b.slots, sessionID)
+	if s != nil && s.bgTimer != nil {
+		s.bgTimer.Stop()
+		s.bgTimer = nil
+	}
 	b.mu.Unlock()
 	if s != nil && s.idleCancel != nil {
 		s.idleCancel()

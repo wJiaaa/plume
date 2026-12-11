@@ -30,8 +30,10 @@ type webSearchDetails struct {
 	Sources    []websearch.SearchSource `json:"sources,omitempty"`
 }
 
+// ReadOnly 返回 true，网页检索为只读外部查询。
 func (*webSearchTool) ReadOnly() bool { return true }
 
+// Meta 返回 web_search 工具的系统提示词元信息。
 func (*webSearchTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:    "web_search",
@@ -41,6 +43,7 @@ func (*webSearchTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 web_search 工具的 JSON Schema 定义。
 func (*webSearchTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "web_search",
@@ -63,6 +66,7 @@ func (*webSearchTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 调用已配置的网页搜索引擎路由并返回格式化检索结果。
 func (t *webSearchTool) Execute(ctx context.Context, _ *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.SearchEngine == nil {
 		return agent.ToolOutput{Content: "网页搜索引擎未初始化。", IsError: true, Summary: "Search the web"}
@@ -141,8 +145,10 @@ type webFetchDetails struct {
 	SpillError  string               `json:"spillError,omitempty"`
 }
 
+// ReadOnly 返回 true，网页正文抓取为只读外部查询。
 func (*webFetchTool) ReadOnly() bool { return true }
 
+// Meta 返回 web_fetch 工具的系统提示词元信息。
 func (*webFetchTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:    "web_fetch",
@@ -152,6 +158,7 @@ func (*webFetchTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 web_fetch 工具的 JSON Schema 定义。
 func (*webFetchTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "web_fetch",
@@ -174,6 +181,7 @@ func (*webFetchTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 经 SSRF 守卫抓取目标网页正文并按请求格式提取返回。
 func (t *webFetchTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.Fetcher == nil {
 		return agent.ToolOutput{Content: "网页抓取引擎未初始化。", IsError: true, Summary: "Fetch"}

@@ -16,6 +16,7 @@ import (
 // FailureKind 把请求错误分为网络中断、上游临时故障、上下文超长和不可重试的终局错误。
 type FailureKind string
 
+// FailureNetwork 等常量对上游模型调用失败进行可恢复性与处置策略分类。
 const (
 	FailureNetwork        FailureKind = "network"
 	FailureUpstream       FailureKind = "upstream"
@@ -46,6 +47,7 @@ func (f Failure) IsContextTooLong() bool {
 	return f.Kind == FailureContextTooLong || f.Code == FailureCodeContextOverflow
 }
 
+// Error 实现 error 接口，按当前语言环境返回包含可选详细原因的失败描述。
 func (f Failure) Error() string {
 	if f.Detail != "" && f.Detail != f.Summary {
 		return locales.LlmFailureWithDetail(f.Summary, f.Detail)

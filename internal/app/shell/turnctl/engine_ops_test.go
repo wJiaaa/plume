@@ -501,7 +501,7 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 
 func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 	wireReset := func(a *state.App, tc *Controller) {
-		a.RT.OnSessionTruncated = func(sid string) {
+		a.RT.Ext.OnSessionTruncated = func(sid string) {
 			tc.MarkEngineSessionReset(context.Background(), sid)
 		}
 	}
@@ -535,7 +535,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fcMgr := a.RT.FileChanges
+		fcMgr := a.RT.Data.FileChanges
 		a.AgentRuntime.Workflow.FileChanges = fcMgr
 		rel, beforePtr, beforeStat, warn, err := fcMgr.CaptureBeforeToolWrite(target, a.DataDir)
 		if err != nil {
@@ -608,7 +608,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		}
 		a.Sessions = []session.Summary{sum}
 		a.Views[sum.ID] = view
-		a.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: sum.ID, Seq: seq0, Restore: "旧消息"}
+		a.Overlays.Confirms.Revert = &state.RevertConfirmState{SessionID: sum.ID, Seq: seq0, Restore: "旧消息"}
 
 		sessionops.ConfirmRevertMessage(a)
 		waitCond(t, updates, "普通撤回截断完成", func() bool {

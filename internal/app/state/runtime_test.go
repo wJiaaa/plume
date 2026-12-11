@@ -19,16 +19,19 @@ func TestNewRuntimeInitializesAllServicesEagerly(t *testing.T) {
 	})
 	defer rt.Close(time.Second, nil, nil)
 
-	if rt.LifeCtx == nil || rt.LifeCancel == nil || rt.DBWriter == nil || rt.ProjectWriter == nil ||
-		rt.PrefsWriter == nil || rt.AlwaysAllow == nil || rt.PromptPresets == nil ||
-		rt.ScratchMgr == nil || rt.FileChanges == nil || rt.ApprovalClaims == nil ||
-		rt.CollabHub == nil || rt.TurnCauses == nil || rt.LetterLedger == nil ||
-		rt.SpawnedReports == nil || rt.ChildTasks == nil || rt.PeerPacer == nil || rt.Waiters == nil {
+	if rt.LifeCtx == nil || rt.LifeCancel == nil || rt.UI == nil || rt.UI.PopoutFocus == nil ||
+		rt.Data == nil || rt.Collab == nil || rt.Ext == nil ||
+		rt.Data.DBWriter == nil || rt.Data.ProjectWriter == nil ||
+		rt.Data.PrefsWriter == nil || rt.Data.AlwaysAllow == nil || rt.Data.PromptPresets == nil ||
+		rt.Data.ScratchMgr == nil || rt.Data.FileChanges == nil ||
+		rt.Collab.Coordinator == nil || rt.Collab.Hub() == nil || rt.Collab.Causes() == nil ||
+		rt.Collab.Ledger() == nil || rt.Collab.SpawnedReports() == nil || rt.Collab.ChildTasks() == nil ||
+		rt.Collab.PeerPacer == nil || rt.Collab.Waiters == nil || rt.Collab.ApprovalClaims == nil {
 		t.Fatal("NewRuntime 应一次性初始化全部后台并发与协作运行时句柄")
 	}
 
-	rt.ChildTasks.Enqueue(delivery.ChildTask{ID: "ct-1", ParentID: "p1", ChildID: "c1", Title: "代码检索"})
-	if cnt, sum := rt.Waiters.PendingSummary("p1"); cnt != 1 || sum != "代码检索" {
+	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{ID: "ct-1", ParentID: "p1", ChildID: "c1", Title: "代码检索"})
+	if cnt, sum := rt.Collab.Waiters.PendingSummary("p1"); cnt != 1 || sum != "代码检索" {
 		t.Fatalf("默认 Waiters 应透传 ChildTasks 挂起摘要：cnt=%d sum=%q", cnt, sum)
 	}
 
@@ -70,7 +73,7 @@ func TestRuntimeCloseUnbindsDispatchBeforeDrainingWritersNoABBADeadlock(t *testi
 	})
 
 	gate := make(chan struct{})
-	rt.DBWriter.Submit(func() {
+	rt.Data.DBWriter.Submit(func() {
 		<-gate
 		rt.Dispatch(func() {})
 	})
@@ -191,9 +194,9 @@ func TestRuntimeExpectAsyncDispatchBuffersStartupAndDropsAfterClose(t *testing.T
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		rt.dispatchMu.Lock()
-		n := len(rt.pendingDispatch)
-		rt.dispatchMu.Unlock()
+		rt.UI.dispatchMu.Lock()
+		n := len(rt.UI.pending)
+		rt.UI.dispatchMu.Unlock()
 		if n == 2 {
 			break
 		}

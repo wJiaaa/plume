@@ -3,19 +3,16 @@ package resources
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
-	"time"
 
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/scratch"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 type scratchHandler struct {
@@ -27,10 +24,16 @@ func NewScratchHandler(mgr *scratch.Manager) Handler {
 	return &scratchHandler{mgr: mgr}
 }
 
-func (h *scratchHandler) Scheme() string      { return SchemeScratch }
-func (h *scratchHandler) Description() string { return "当前会话的临时工作区（可读写）" }
-func (h *scratchHandler) Writable() bool      { return h.mgr != nil }
+// Scheme 返回 scratch:// 协议名。
+func (h *scratchHandler) Scheme() string { return SchemeScratch }
 
+// Description 返回临时工作区协议的中文功能说明。
+func (h *scratchHandler) Description() string { return "当前会话的临时工作区（可读写）" }
+
+// Writable 报告当前是否已绑定可用临时区管理器并允许写入。
+func (h *scratchHandler) Writable() bool { return h.mgr != nil }
+
+// List 枚举当前会话临时工作区下的全部可见文件条目。
 func (h *scratchHandler) List(_ context.Context, scope Scope) ([]Entry, error) {
 	if h.mgr == nil || scope.SessionID == "" {
 		return nil, nil
@@ -72,6 +75,7 @@ func (h *scratchHandler) List(_ context.Context, scope Scope) ([]Entry, error) {
 	return out, nil
 }
 
+// Locate 将 scratch:// 路径经安全边界校验后映射为宿主机绝对路径。
 func (h *scratchHandler) Locate(_ context.Context, parsed ParsedURL, scope Scope) (string, error) {
 	if h.mgr == nil {
 		return "", ErrNotFound
@@ -90,6 +94,7 @@ func (h *scratchHandler) LocateRoot(scope Scope) (string, error) {
 	return "", ErrNotFound
 }
 
+// Resolve 读取指定 scratch:// 资源的文本内容与元信息。
 func (h *scratchHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
 	if h.mgr == nil {
 		return Resource{}, ErrNotFound
@@ -123,6 +128,7 @@ func (h *scratchHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scop
 	}, nil
 }
 
+// Write 先校验路径与软链边界再将内容原子写入当前会话临时工作区。
 func (h *scratchHandler) Write(_ context.Context, parsed ParsedURL, content string, scope Scope) error {
 	if h.mgr == nil {
 		return ErrReadOnly
@@ -157,51 +163,7 @@ func (h *scratchHandler) Write(_ context.Context, parsed ParsedURL, content stri
 	if !workspace.WithinOrIs(sessionDir, target) {
 		return scratch.ErrPathEscape
 	}
-	return writeScratchAtomic(target, []byte(content))
-}
-
-func writeScratchAtomic(target string, data []byte) error {
-	dir := filepath.Dir(target)
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
-	}
-	tmp := filepath.Join(dir, fmt.Sprintf(".%s.%s.tmp", filepath.Base(target), hex.EncodeToString(suffix[:])))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	var lastErr error
-	for i := 0; i < attempts; i++ {
-		if err := os.Rename(tmp, target); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-		if i+1 < attempts {
-			time.Sleep(time.Duration(10*(i+1)) * time.Millisecond)
-		}
-	}
-	_ = os.Remove(tmp)
-	return lastErr
+	return atomicfile.WritePrivate(target, []byte(content))
 }
 
 type artifactHandler struct {
@@ -213,14 +175,21 @@ func NewArtifactHandler(store *scratch.ArtifactStore) Handler {
 	return &artifactHandler{store: store}
 }
 
-func (h *artifactHandler) Scheme() string      { return SchemeArtifact }
-func (h *artifactHandler) Description() string { return "当前会话的溢出工具输出产物" }
-func (h *artifactHandler) Writable() bool      { return false }
+// Scheme 返回 artifact:// 协议名。
+func (h *artifactHandler) Scheme() string { return SchemeArtifact }
 
+// Description 返回工具溢出产物协议的中文功能说明。
+func (h *artifactHandler) Description() string { return "当前会话的溢出工具输出产物" }
+
+// Writable 返回 false，artifact:// 产物区严格只读。
+func (h *artifactHandler) Writable() bool { return false }
+
+// Write 拒绝写入并固定返回 ErrReadOnly。
 func (h *artifactHandler) Write(context.Context, ParsedURL, string, Scope) error {
 	return ErrReadOnly
 }
 
+// List 枚举当前会话已落盘的全部溢出产物元数据条目。
 func (h *artifactHandler) List(_ context.Context, scope Scope) ([]Entry, error) {
 	if h.store == nil || scope.SessionID == "" {
 		return nil, nil
@@ -243,6 +212,7 @@ func (h *artifactHandler) List(_ context.Context, scope Scope) ([]Entry, error) 
 	return out, nil
 }
 
+// Locate 校验合法 artifact ID 并返回对应溢出产物在宿主机上的绝对路径。
 func (h *artifactHandler) Locate(_ context.Context, parsed ParsedURL, scope Scope) (string, error) {
 	if h.store == nil || scope.SessionID == "" {
 		return "", ErrNotFound
@@ -260,6 +230,7 @@ func (h *artifactHandler) Locate(_ context.Context, parsed ParsedURL, scope Scop
 	return art.Path, nil
 }
 
+// Resolve 校验 artifact ID 并读取溢出产物的正文内容与元数据。
 func (h *artifactHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
 	if h.store == nil || scope.SessionID == "" {
 		return Resource{}, ErrNotFound

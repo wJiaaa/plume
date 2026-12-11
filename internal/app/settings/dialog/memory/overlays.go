@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
@@ -21,25 +22,24 @@ func BuildMemoryOverlays(st *State, host Host) {
 		return
 	}
 	st.mount(host)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
-		buildWorkspacePopover(st, host, lbl, ic)
+		buildWorkspacePopover(st, host, ic)
 	})
 	ui.Show(st.previewOpenSig, func() {
 		ui.DynamicOn(st.previewRev.Get, func(uint64) {
-			buildReadOnlyPreviewDialog(st, host, lbl, ic)
+			buildReadOnlyPreviewDialog(st, host, ic)
 		})
 	})
 	ui.Show(st.clearOpenSig, func() {
 		ui.DynamicOn(st.clearRev.Get, func(uint64) {
-			buildClearConfirmDialog(st, host, lbl, ic)
+			buildClearConfirmDialog(st, host, ic)
 		})
 	})
 }
 
-func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
+func buildWorkspacePopover(st *State, host Host, ic Icons) {
 	wsRoot, _ := activeWorkspace(st, host)
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "memory-ws-popover",
@@ -50,7 +50,7 @@ func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.WorkspaceLabel },
+		Label:     locales.MemWorkspaceLabel,
 		OnClose: func() {
 			st.setProjectMenuOpen(false)
 		},
@@ -61,7 +61,7 @@ func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 					Key:              "memory-ws-opt-" + pr.ID,
 					Title:            pr.Name,
 					Subtitle:         compactDisplayPath(pr.RootPath),
-					Label:            lbl.WorkspaceLabel + " · " + pr.Name,
+					Label:            locales.MemWorkspaceLabel() + " · " + pr.Name,
 					Icon:             ic.Folder,
 					IconSize:         14,
 					Selected:         func() bool { return pr.RootPath == wsRoot },
@@ -76,15 +76,15 @@ func buildWorkspacePopover(st *State, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
+func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 	pv := st.Preview
 	if pv == nil {
 		return
 	}
-	prompted := lbl.LastPromptedPrefix + formatTimestamp(pv.LastPromptedAt, lbl.NeverPrompted)
+	prompted := locales.MemLastPromptedPrefix() + formatTimestamp(pv.LastPromptedAt, locales.MemNeverPrompted())
 	bodyText := strings.TrimSpace(pv.Content)
 	if bodyText == "" {
-		bodyText = lbl.PreviewEmptyContent
+		bodyText = locales.MemPreviewEmptyContent()
 	}
 
 	r := theme.Reader()
@@ -112,7 +112,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 							display.Badge(display.BadgeSpec{Text: func() string { return pv.Badge }, Tone: display.BadgeInfo})
 						}
 						display.Badge(display.BadgeSpec{
-							Text: func() string { return lbl.CmdReadOnlyBadge },
+							Text: locales.MemCmdReadOnlyBadge,
 							Tone: display.BadgeNeutral,
 						})
 					})
@@ -145,7 +145,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 					if pv.Path != "" && host.OnOpenPath != nil {
 						action.Button(action.ButtonSpec{
 							Key:   "memory-preview-open-file",
-							Label: func() string { return lbl.PreviewOpenFile },
+							Label: locales.MemPreviewOpenFile,
 							Icon:  ic.ExternalLink,
 							Tone:  action.ToneOutline,
 							Size:  action.SizeMD,
@@ -155,7 +155,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 						})
 					}
 					ui.Spacer()
-					overlay.DialogActionButton("memory-preview-close", lbl.Close, overlay.DialogTonePrimary, false, func() {
+					overlay.DialogActionButton("memory-preview-close", locales.MemClose(), overlay.DialogTonePrimary, false, func() {
 						st.setPreview(nil)
 					})
 				})
@@ -164,14 +164,14 @@ func buildReadOnlyPreviewDialog(st *State, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildClearConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
+func buildClearConfirmDialog(st *State, host Host, ic Icons) {
 	target := st.ClearTarget
 	if target == nil {
 		return
 	}
 	confirmLabel := target.ConfirmText
 	if confirmLabel == "" {
-		confirmLabel = lbl.ConfirmDelete
+		confirmLabel = locales.MemConfirmDelete()
 	}
 	r := theme.Reader()
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
@@ -182,7 +182,7 @@ func buildClearConfirmDialog(st *State, host Host, lbl Labels, ic Icons) {
 		Title:        target.Title,
 		Detail:       target.Detail,
 		CancelKey:    "memory-clear-cancel",
-		CancelLabel:  func() string { return lbl.Cancel },
+		CancelLabel:  locales.MemCancel,
 		ConfirmKey:   "memory-clear-ok",
 		ConfirmLabel: confirmLabel,
 		ConfirmTone:  overlay.DialogToneDanger,

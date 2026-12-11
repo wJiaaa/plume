@@ -25,18 +25,22 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	sw.EnsurePane().Composer.Input = "/hello"
 
 	h := &Host{
-		ModelForSession: func(string) (state.ComposerModel, bool) {
-			return state.ComposerModel{Id: "m1"}, true
+		SessionPopoutHost: SessionPopoutHost{
+			SaveCurrentDraft: func() {},
 		},
-		SaveCurrentDraft: func() {},
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-			sent = append(sent, rawText)
-		},
-		ExpandComposerForSessionAsync: func(_ string, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
-			expandingAtCallStart = sw.Expanding
-			// 模拟异步回调在 ExpandComposerForSessionAsync 返回 async=true 前即完成（快速调度/重入场景）。
-			onDone("expanded:"+raw, "", "")
-			return "", "", "", true
+		SessionTurnHost: SessionTurnHost{
+			ModelForSession: func(string) (state.ComposerModel, bool) {
+				return state.ComposerModel{Id: "m1"}, true
+			},
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+				sent = append(sent, rawText)
+			},
+			ExpandComposerForSessionAsync: func(_ string, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+				expandingAtCallStart = sw.Expanding
+				// 模拟异步回调在 ExpandComposerForSessionAsync 返回 async=true 前即完成（快速调度/重入场景）。
+				onDone("expanded:"+raw, "", "")
+				return "", "", "", true
+			},
 		},
 	}
 
@@ -117,13 +121,15 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "参考内容", From: "assistant"}}
 
 	h := &Host{
-		ModelForSession: func(string) (state.ComposerModel, bool) {
-			return state.ComposerModel{Id: "m1"}, true
-		},
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, qs []state.DraftQuote, _ commands.Delivery, _ bool) {
-			gotText = rawText
-			gotAtts = atts
-			gotQuotes = qs
+		SessionTurnHost: SessionTurnHost{
+			ModelForSession: func(string) (state.ComposerModel, bool) {
+				return state.ComposerModel{Id: "m1"}, true
+			},
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, qs []state.DraftQuote, _ commands.Delivery, _ bool) {
+				gotText = rawText
+				gotAtts = atts
+				gotQuotes = qs
+			},
 		},
 	}
 
@@ -152,13 +158,15 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 	cp.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "quote 1", From: "assistant"}}
 
 	h := &Host{
-		ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-			sent = append(sent, rawText)
-		},
-		ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
-			pendingDone = onDone
-			return "", "", "", true
+		SessionTurnHost: SessionTurnHost{
+			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+				sent = append(sent, rawText)
+			},
+			ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+				pendingDone = onDone
+				return "", "", "", true
+			},
 		},
 	}
 
@@ -208,11 +216,13 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 
 	// 1. 独立窗发送后清空输入：即使主窗正展示同一会话，也不得将主窗旧附件/引用回写到草稿，并应同步清空主窗媒体。
 	h := &Host{
-		ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
-		ExpandComposerForSessionAsync: func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
-			return raw, "", "", false
-		},
-		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) {
+		SessionTurnHost: SessionTurnHost{
+			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			ExpandComposerForSessionAsync: func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+				return raw, "", "", false
+			},
+			SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) {
+			},
 		},
 	}
 	SubmitSessionWindowComposer(a, h, sw, "hello", false, nil)
@@ -307,13 +317,15 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 	var sent []string
 	var pendingDone func(string, commands.Delivery, string)
 	h := &Host{
-		ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-			sent = append(sent, rawText)
-		},
-		ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
-			pendingDone = onDone
-			return "", "", "", true
+		SessionTurnHost: SessionTurnHost{
+			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+				sent = append(sent, rawText)
+			},
+			ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+				pendingDone = onDone
+				return "", "", "", true
+			},
 		},
 	}
 

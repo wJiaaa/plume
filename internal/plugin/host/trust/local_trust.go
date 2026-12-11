@@ -1,5 +1,5 @@
 // 本地上传与开发插件的 SHA-256 指纹信任表（<DataDir>/trusted-local.json），
-// 提供并发安全查询与 CreateTemp+Sync+Chmod(0600)+Rename 原子落盘。
+// 提供并发安全查询与基于 atomicfile.WritePrivate 的 0600 原子落盘。
 package trust
 
 import (
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -250,36 +251,9 @@ func writeFileAtomic0600(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".trusted-local-*.tmp")
-	if err != nil {
+	if err := atomicfile.WritePrivate(path, data); err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
 
 	// 尽力刷新父目录元数据；Windows 等不支持目录 fsync 的系统忽略此错误。
 	if df, derr := os.Open(dir); derr == nil {

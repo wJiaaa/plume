@@ -44,7 +44,7 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
-	h.app.RT.Plugins = reg
+	h.app.RT.Ext.Plugins = reg
 	h.app.OpenPluginRailPage("test-rail-page")
 	h.app.Signals.Notify()
 	h.settle()

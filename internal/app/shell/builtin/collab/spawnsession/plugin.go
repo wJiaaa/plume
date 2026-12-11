@@ -282,8 +282,8 @@ func (p *Plugin) AllowToolForSession(sessionID, toolName string) bool {
 	if p.app == nil || sid == "" {
 		return true
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if sum, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if sum, err := p.app.RT.Data.Store.Get(context.Background(), sid); err == nil {
 			return !sum.IsChild() && !sum.IsSubsession()
 		}
 		return true

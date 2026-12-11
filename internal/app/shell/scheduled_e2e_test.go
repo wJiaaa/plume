@@ -22,7 +22,7 @@ import (
 
 func lookupScheduledPlugin(t *testing.T, a *state.App) *scheduledplugin.Plugin {
 	t.Helper()
-	raw, ok := a.RT.Plugins.Plugin(scheduleddomain.PluginID)
+	raw, ok := a.RT.Ext.Plugins.Plugin(scheduleddomain.PluginID)
 	if !ok {
 		t.Fatalf("注册表缺少 %s", scheduleddomain.PluginID)
 	}
@@ -36,7 +36,7 @@ func lookupScheduledPlugin(t *testing.T, a *state.App) *scheduledplugin.Plugin {
 func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
-	reg := h.app.RT.Plugins
+	reg := h.app.RT.Ext.Plugins
 	plg := lookupScheduledPlugin(t, &h.app.App)
 
 	// 1. 校验全部默认内置插件注册激活并在「设置 › 插件」页渲染呈现。
@@ -170,7 +170,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if !found || sum.IsChild() {
 		t.Fatalf("定时任务应创建顶层会话：found=%v sum=%+v", found, sum)
 	}
-	cause, hasCause := h.app.RT.TurnCauses.Current(sid)
+	cause, hasCause := h.app.RT.Collab.Causes().Current(sid)
 	if !hasCause || cause.By != delivery.CauseRuntime || cause.PluginID != scheduleddomain.PluginID {
 		t.Fatalf("定时任务会话应标记 CauseRuntime：has=%v cause=%+v", hasCause, cause)
 	}
@@ -245,13 +245,13 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if unread := deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays); unread < 1 {
 		t.Fatalf("UnreadNotificationCount 应计入定时任务未看失败，实际=%d", unread)
 	}
-	h.app.Overlays.NotifyMenuOpen = true
+	h.app.Overlays.Popovers.NotifyOpen = true
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("定时任务失败") || !h.tester.HasText("构建健康巡检") {
 		t.Fatalf("通知菜单应聚合定时任务失败条目，texts=%q", h.tester.Texts())
 	}
-	h.app.Overlays.NotifyMenuOpen = false
+	h.app.Overlays.Popovers.NotifyOpen = false
 	h.app.Signals.Notify()
 	h.settle()
 }

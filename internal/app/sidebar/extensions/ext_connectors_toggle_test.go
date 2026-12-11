@@ -63,8 +63,8 @@ func TestPluginConnectorToggleVarsAndMagpieRemainsLocked(t *testing.T) {
 	var savedVars []mcp.VarDraft
 
 	host := HubHost{
-		Reduced:        true,
-		ConnectorsFunc: func() []stateext.ConnectorItem { return connectors },
+		Reduced:    true,
+		Connectors: func() []stateext.ConnectorItem { return connectors },
 		OnToggleServer: func(serverID string, enabled bool) error {
 			toggledID = serverID
 			toggledVal = enabled
@@ -188,8 +188,8 @@ func TestOAuthCancelFailedStderrRedactionAndInlineEdit(t *testing.T) {
 	var cancelOAuthID string
 	var savedDrafts []mcp.ServerDraft
 	host := HubHost{
-		Reduced:        true,
-		ConnectorsFunc: func() []stateext.ConnectorItem { return connectors },
+		Reduced:    true,
+		Connectors: func() []stateext.ConnectorItem { return connectors },
 		OnOAuthLogin: func(string) error {
 			return nil
 		},

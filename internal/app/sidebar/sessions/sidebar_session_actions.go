@@ -100,12 +100,12 @@ func (a *view) setSessionPinned(id string, pinned bool) {
 	if pinned {
 		doneMsg = locales.SessionMenuPinnedToast()
 	}
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		return
 	}
 	gen := nextMutationGen(&a.host.pinnedGen, id)
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	a.submitSessionDBWrite(func() {
 		updated, err := store.SetPinned(context.Background(), id, pinned)
 		update(func() {
@@ -142,14 +142,14 @@ func (a *view) setSessionUnreadWithToast(id string, unread, notifySuccess bool) 
 	if unread {
 		doneMsg = locales.SessionMenuMarkedUnreadToast()
 	}
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		if notifySuccess {
 			a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		}
 		return
 	}
 	gen := nextMutationGen(&a.host.unreadGen, id)
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	a.submitSessionDBWrite(func() {
 		updated, err := store.SetUnread(context.Background(), id, unread)
 		update(func() {
@@ -219,7 +219,7 @@ func (a *view) setSessionArchived(id string, archived bool) {
 		a.Host.RefreshTray()
 	}
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
 	gen := nextMutationGen(&a.host.archivedGen, id)
@@ -251,7 +251,7 @@ func (a *view) submitSessionRename() {
 		return
 	}
 	id := st.SessionID
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		for i := range a.Sessions {
 			if a.Sessions[i].ID == id {
 				a.Sessions[i].Title = trimmed
@@ -266,7 +266,7 @@ func (a *view) submitSessionRename() {
 	st.Saving = true
 	st.ErrText = ""
 	a.Signals.Notify(kit.DomainOverlays)
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	a.submitSessionDBWrite(func() {
 		updated, err := store.Rename(context.Background(), id, trimmed)
 		update(func() {
@@ -337,7 +337,7 @@ func (a *view) deleteSessionWithOptions(id string, removeChatWorkspace bool) {
 	}
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
 
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		if a.host.ForgetSessionScratchAsync != nil {
 			a.host.ForgetSessionScratchAsync(ids...)
 		}

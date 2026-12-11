@@ -59,8 +59,13 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 			ui.Box().Key("spy-backdrop-"+scope).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(s.RGB(230, 30, 30))).IgnoreInput(true)
 		}
 	}
-	h.notifyAll()
-	h.tester.Resize(1200, 760)
+	h.replaceTester(func() *ui.Tester {
+		return ui.NewTester(func() {
+			h.viewRuns++
+			h.ctx = ui.Current()
+			h.app.view()
+		}, 1200, 760)
+	})
 	h.settle()
 
 	if len(scopes) < 2 || scopes[0] != "outer" || scopes[1] != "new_chat" {
@@ -85,7 +90,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
-	h.app.RT.Plugins = reg
+	h.app.RT.Ext.Plugins = reg
 	h.app.CurrentID = "empty-sess"
 	h.app.Views["empty-sess"] = &state.SessionView{Id: "empty-sess"}
 	h.app.Views["busy-sess"] = &state.SessionView{

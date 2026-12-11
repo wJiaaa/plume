@@ -224,34 +224,23 @@ func (h *DefaultHarness) recordStepSpend(
 	if ts == 0 {
 		ts = reply.Timestamp
 	}
+	tmp.Timestamp = ts
+	if thinkingMS > 0 {
+		tms := thinkingMS
+		tmp.ThinkingMS = &tms
+	}
+	if toolsCount > 0 {
+		tc, te, tm := toolsCount, toolErrors, toolMS
+		tmp.Tools, tmp.ToolErrors, tmp.ToolMS = &tc, &te, &tm
+	}
 	// 账本落盘为辅助计量，不覆盖主对话返回错误。
-	_ = h.kernel.RecordSpend(ctx, agent.SpendRecord{
-		SessionID:     sessionID,
-		Timestamp:     ts,
-		StartedAt:     reply.StartedAt,
-		FirstWordAt:   reply.FirstWordAt,
-		FinishedAt:    reply.FinishedAt,
-		Provider:      provider,
-		Model:         modelID,
-		Pricing:       effPricing,
-		Input:         u.Input,
-		Output:        u.Output,
-		CacheRead:     u.CacheRead,
-		CacheWrite:    u.CacheWrite,
-		AttemptOutput: tmp.AttemptOutput,
-		Cost:          cost,
-		Priced:        priced,
-		ThinkingMS:    thinkingMS,
-		Tools:         toolsCount,
-		ToolErrors:    toolErrors,
-		ToolMS:        toolMS,
-		Prompt:        tmp.Prompt,
-		Parts:         tmp.Parts,
-		HasParts:      true,
-		Turns:         tmp.Turns,
-		MissTokens:    tmp.MissTokens,
-		MissCost:      tmp.MissCost,
-		MissCause:     tmp.MissCause,
+	_ = h.kernel.RecordSpend(ctx, agent.TurnSpendInput{
+		Record:      tmp,
+		StartedAt:   reply.StartedAt,
+		FirstWordAt: reply.FirstWordAt,
+		FinishedAt:  reply.FinishedAt,
+		Pricing:     effPricing,
+		HasParts:    true,
 	})
 }
 

@@ -36,14 +36,14 @@ func sessionScratchRoot(a *state.App, sid string) string {
 	if a == nil || sid == "" || strings.ContainsAny(sid, `/\`) || sid == "." || sid == ".." {
 		return ""
 	}
-	if a.RT != nil && a.RT.ScratchMgr != nil {
-		if root := strings.TrimSpace(a.RT.ScratchMgr.Root()); root != "" {
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.ScratchMgr != nil {
+		if root := strings.TrimSpace(a.RT.Data.ScratchMgr.Root()); root != "" {
 			return filepath.Clean(filepath.Join(root, sid))
 		}
 	}
 	dataDir := strings.TrimSpace(a.DataDir)
-	if dataDir == "" && a.RT != nil {
-		dataDir = strings.TrimSpace(a.RT.DataDir)
+	if dataDir == "" && a.RT != nil && a.RT.Data != nil {
+		dataDir = strings.TrimSpace(a.RT.Data.DataDir)
 	}
 	if dataDir == "" {
 		return ""

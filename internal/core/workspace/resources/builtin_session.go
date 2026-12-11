@@ -89,18 +89,26 @@ func NewSessionHandler(provider SessionProvider) Handler {
 	return &sessionHandler{provider: provider}
 }
 
-func (h *sessionHandler) Scheme() string      { return SchemeSession }
-func (h *sessionHandler) Description() string { return "其它顶层会话的对话转录" }
-func (h *sessionHandler) Writable() bool      { return false }
+// Scheme 返回 session:// 协议名。
+func (h *sessionHandler) Scheme() string { return SchemeSession }
 
+// Description 返回跨会话只读转录协议的中文说明。
+func (h *sessionHandler) Description() string { return "其它顶层会话的对话转录" }
+
+// Writable 返回 false，session:// 转录资源严格只读。
+func (h *sessionHandler) Writable() bool { return false }
+
+// Locate 返回空路径，session:// 为逻辑转录视图不直接暴露底层数据库文件路径。
 func (h *sessionHandler) Locate(context.Context, ParsedURL, Scope) (string, error) {
 	return "", nil
 }
 
+// Write 拒绝写入并固定返回 ErrReadOnly。
 func (h *sessionHandler) Write(context.Context, ParsedURL, string, Scope) error {
 	return ErrReadOnly
 }
 
+// List 枚举除当前会话外可跨会话只读查阅的顶层会话条目。
 func (h *sessionHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
 	if h.provider == nil {
 		return nil, nil
@@ -139,6 +147,7 @@ func (h *sessionHandler) List(ctx context.Context, scope Scope) ([]Entry, error)
 	return out, nil
 }
 
+// Resolve 按 session://<id> 或 session://<id>/<n> 读取目标会话的全文或指定轮次转录。
 func (h *sessionHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
 	if h.provider == nil {
 		return Resource{}, ErrNotFound

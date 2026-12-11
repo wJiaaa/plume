@@ -94,22 +94,31 @@ type readOnlyHandler struct {
 	inner Handler
 }
 
-func (r readOnlyHandler) Scheme() string      { return r.inner.Scheme() }
-func (r readOnlyHandler) Description() string { return r.inner.Description() }
-func (r readOnlyHandler) Writable() bool      { return false }
+// Scheme 转发底层处理器所注册的协议名。
+func (r readOnlyHandler) Scheme() string { return r.inner.Scheme() }
 
+// Description 转发底层处理器的中文功能说明。
+func (r readOnlyHandler) Description() string { return r.inner.Description() }
+
+// Writable 始终返回 false，强制将只读包装器标记为不可写。
+func (r readOnlyHandler) Writable() bool { return false }
+
+// List 转发底层处理器的资源列举逻辑。
 func (r readOnlyHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
 	return r.inner.List(ctx, scope)
 }
 
+// Resolve 转发底层处理器的只读资源解析逻辑。
 func (r readOnlyHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
 	return r.inner.Resolve(ctx, parsed, scope)
 }
 
+// Locate 转发底层处理器的宿主机本地路径定位逻辑。
 func (r readOnlyHandler) Locate(ctx context.Context, parsed ParsedURL, scope Scope) (string, error) {
 	return r.inner.Locate(ctx, parsed, scope)
 }
 
+// Write 拒绝一切写入并固定返回 ErrReadOnly。
 func (r readOnlyHandler) Write(context.Context, ParsedURL, string, Scope) error {
 	return ErrReadOnly
 }
@@ -125,10 +134,16 @@ type FuncHandler struct {
 	AllowWrites bool
 }
 
-func (f *FuncHandler) Scheme() string      { return f.SchemeName }
-func (f *FuncHandler) Description() string { return f.Desc }
-func (f *FuncHandler) Writable() bool      { return f.AllowWrites && f.WriteFn != nil }
+// Scheme 返回 FuncHandler 配置的资源协议名。
+func (f *FuncHandler) Scheme() string { return f.SchemeName }
 
+// Description 返回 FuncHandler 配置的协议描述文案。
+func (f *FuncHandler) Description() string { return f.Desc }
+
+// Writable 报告当前是否允许写入且已提供非空 WriteFn 回调。
+func (f *FuncHandler) Writable() bool { return f.AllowWrites && f.WriteFn != nil }
+
+// List 调用 ListFn 枚举该协议下的资源条目，未提供回调时返回空切片。
 func (f *FuncHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
 	if f.ListFn == nil {
 		return nil, nil
@@ -136,6 +151,7 @@ func (f *FuncHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
 	return f.ListFn(ctx, scope)
 }
 
+// Resolve 调用 ResolveFn 读取指定资源内容，未提供回调时返回 ErrNotFound。
 func (f *FuncHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
 	if f.ResolveFn == nil {
 		return Resource{}, ErrNotFound
@@ -143,6 +159,7 @@ func (f *FuncHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope
 	return f.ResolveFn(ctx, parsed, scope)
 }
 
+// Locate 调用 LocateFn 解析资源对应的宿主机路径，未提供回调时返回空串。
 func (f *FuncHandler) Locate(ctx context.Context, parsed ParsedURL, scope Scope) (string, error) {
 	if f.LocateFn == nil {
 		return "", nil
@@ -150,6 +167,7 @@ func (f *FuncHandler) Locate(ctx context.Context, parsed ParsedURL, scope Scope)
 	return f.LocateFn(ctx, parsed, scope)
 }
 
+// Write 在允许写入时调用 WriteFn 执行写操作，否则返回 ErrReadOnly。
 func (f *FuncHandler) Write(ctx context.Context, parsed ParsedURL, content string, scope Scope) error {
 	if !f.Writable() {
 		return ErrReadOnly

@@ -3,6 +3,7 @@ package sessioncards
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -10,10 +11,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/sidebar/rail"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/sessioncards"
 	"plume/internal/ui/tokens/theme"
@@ -406,5 +410,130 @@ func TestSessionCardsSettingsAndTrailingWidgetZeroRebuildReactive(t *testing.T) 
 	}
 	if ow := tt.OwnedWrites(); len(ow) > 0 {
 		t.Fatalf("unexpected OwnedWrites=%v", ow)
+	}
+}
+
+func TestSessionCardsBorderedRowVerticalCentering(t *testing.T) {
+	t0 := time.Date(2026, 12, 11, 9, 55, 0, 0, time.UTC)
+	now := t0.Add(5*time.Minute + 3*time.Second)
+
+	a := &state.App{
+		Sessions: []session.Summary{
+			{ID: "s-plain", Title: "普通空闲会话", MessageCount: 1, UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
+			{ID: "s-wait", Title: "待审批装饰卡片", MessageCount: 1, UpdatedAt: now.Add(-5 * time.Minute).UnixMilli()},
+			{ID: "s-done", Title: "完成态装饰卡片", MessageCount: 1, UpdatedAt: now.Add(-8 * time.Minute).UnixMilli()},
+		},
+		Views: map[string]*state.SessionView{
+			"s-wait": {Id: "s-wait", TurnRun: state.TurnRunMetrics{StartedAt: t0}},
+			"s-done": {
+				Id: "s-done",
+				Messages: []*state.ChatMessage{
+					{RunStartedAt: t0, FinishedAt: t0.Add(2*time.Minute + 27*time.Second), Done: true},
+				},
+			},
+		},
+		SessionList: sidebarsess.NewSessionListState(),
+	}
+	a.SessionList.Activity["s-done"] = state.ActivityDone
+
+	reg := stateplugins.NewRegistry()
+	plug := New(a)
+	if err := reg.Register(plug); err != nil {
+		t.Fatalf("Register failed: %v", err)
+	}
+	if err := reg.SetEnabled(PluginID, true, func(string) stateplugins.HostContext {
+		return &fakeHostCtx{prefs: &memPrefStore{}}
+	}); err != nil {
+		t.Fatalf("SetEnabled failed: %v", err)
+	}
+	defer reg.SetEnabled(PluginID, false, nil)
+	a.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
+
+	sessHost := &sidebarsess.Host{
+		HasPendingApprovalForSession: func(sid string) bool { return sid == "s-wait" },
+		HasAnyOverlayOpen:            func() bool { return false },
+	}
+	h := &rail.Host{
+		Sessions:                      sessHost,
+		IsSessionHighlightedInSidebar: func(string) bool { return false },
+	}
+
+	var plainWrap, waitWrap, doneWrap ui.Element
+	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Column().Style(s.Width(260), s.Padding(8), s.Gap(6)).Children(func() {
+				ui.Box().Key("sc-plain").Style(s.Width(s.Fill)).Ref(&plainWrap).Children(func() {
+					rail.BuildSessionTreeNodes(a, h, "sc-", "", []state.SessionTreeNode{{Summary: a.Sessions[0]}}, []string{"s-plain"}, false, now)
+				})
+				ui.Box().Key("sc-wait").Style(s.Width(s.Fill)).Ref(&waitWrap).Children(func() {
+					rail.BuildSessionTreeNodes(a, h, "sc-", "", []state.SessionTreeNode{{Summary: a.Sessions[1]}}, []string{"s-wait"}, false, now)
+				})
+				ui.Box().Key("sc-done").Style(s.Width(s.Fill)).Ref(&doneWrap).Children(func() {
+					rail.BuildSessionTreeNodes(a, h, "sc-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, []string{"s-done"}, false, now)
+				})
+			})
+		})
+	}, 300, 220)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	midY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	assertZeroShift := func(name string, shell, part ui.Rect) {
+		t.Helper()
+		if d := math.Abs(float64(midY(part) - midY(shell))); d > 0.05 {
+			t.Errorf("%s 与外框中轴偏差过大: shell=[Y=%.2f H=%.2f mid=%.2f] part=[Y=%.2f H=%.2f mid=%.2f] delta=%.3f",
+				name, shell.Y, shell.H, midY(shell), part.Y, part.H, midY(part), d)
+		}
+	}
+
+	plainBtn, ok := tt.AccessByRole(ui.RoleButton, "普通空闲会话")
+	if !ok {
+		t.Fatal("missing plain row button")
+	}
+	waitBtn, ok := tt.AccessByRole(ui.RoleButton, "待审批装饰卡片")
+	if !ok {
+		t.Fatal("missing wait row button")
+	}
+	doneBtn, ok := tt.AccessByRole(ui.RoleButton, "完成态装饰卡片")
+	if !ok {
+		t.Fatal("missing done row button")
+	}
+	assertZeroShift("普通行按钮", plainWrap.Bounds(), plainBtn.Bounds)
+	assertZeroShift("待审批 BorderWidth(1) 按钮", waitWrap.Bounds(), waitBtn.Bounds)
+	assertZeroShift("完成态 BorderWidth(1) 按钮", doneWrap.Bounds(), doneBtn.Bounds)
+
+	waitPill, ok := tt.Find("05:03")
+	if !ok {
+		t.Fatalf("missing approval timer pill 05:03, texts=%q", tt.Texts())
+	}
+	assertZeroShift("待审批倒计时胶囊", waitWrap.Bounds(), waitPill)
+	helpIcon, ok := tt.Find(locales.In("zh-Hans").SidebarStatusApproval())
+	if !ok {
+		t.Fatalf("missing approval help icon, texts=%q", tt.Texts())
+	}
+	assertZeroShift("待审批问号图标", waitWrap.Bounds(), helpIcon)
+
+	donePill, ok := tt.Find("02:27")
+	if !ok {
+		t.Fatalf("missing done timer pill 02:27, texts=%q", tt.Texts())
+	}
+	assertZeroShift("完成态耗时胶囊", doneWrap.Bounds(), donePill)
+
+	// 悬停在真实待审批 BorderWidth(1) 卡片上，验证操作按钮同样 0.0 DIP 偏移。
+	tt.MoveTo(ui.Point{X: waitWrap.Bounds().X + 40, Y: midY(waitWrap.Bounds())})
+	tt.Frame()
+	for _, lbl := range []string{
+		locales.SidebarPinSessionLabel("待审批装饰卡片"),
+		locales.SidebarArchiveSessionLabel("待审批装饰卡片"),
+		locales.SidebarSessionActionsLabel("待审批装饰卡片"),
+	} {
+		btn, ok := tt.AccessByRole(ui.RoleButton, lbl)
+		if !ok {
+			t.Fatalf("missing hover action %q", lbl)
+		}
+		assertZeroShift("待审批悬停/"+lbl, waitWrap.Bounds(), btn.Bounds)
 	}
 }

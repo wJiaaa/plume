@@ -11,11 +11,11 @@ import (
 	"plume/internal/infra/locales"
 )
 
-var secretDirOrCredPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)|\.ssh|\.aws[/\\](?:credentials|config|sso[/\\]cache)|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker[/\\]config\.json|\.config[/\\](?:gh[/\\]hosts\.yml|gcloud)|\.azure|\.kube[/\\]config|id_(?:rsa|ed25519|ecdsa|dsa)|[^/\\]+\.(?:pem|key|p12|pfx|jks))(?:$|[/\\])`)
+var secretDirOrCredPattern = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.plume(?:-mygo)?[/\\](?:settings\.json|credentials\.json|auth\.json|providers\.json|vault\.key|magpie[/\\]credentials\.json|plugin-data[/\\][^/\\]+[/\\]credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)|\.ssh|\.aws[/\\](?:credentials|config|sso[/\\]cache)|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker[/\\]config\.json|\.config[/\\](?:gh[/\\]hosts\.yml|gcloud)|\.azure|\.kube[/\\]config|id_(?:rsa|ed25519|ecdsa|dsa)|[^/\\]+\.(?:pem|key|p12|pfx|jks))(?:$|[/\\])`)
 
 var secretEnvPattern = regexp.MustCompile(`(?i)(?:^|[/\\])\.env(?:\.[^/\\]+)?$`)
 
-var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
+var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|auth\.json|providers\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
 
 var envExampleSuffixes = []string{".example", ".sample", ".template", ".dist", ".defaults"}
 
@@ -58,11 +58,13 @@ func IsSensitiveWritePath(cwd, target string) bool {
 	return IsSensitiveWritePathForRoots([]string{cwd}, target)
 }
 
-// IsSensitiveWritePathForRoots 对多根工作区（含 ExtraRoots）执行主目录敏感区与系统目录写入拦截。
-func IsSensitiveWritePathForRoots(roots []string, target string) bool {
+// IsPersistenceOrCredWritePath 判断写入目标是否命中宿主持久化后门或高危凭证目录
+// （如 Shell RC、LaunchAgents/LaunchDaemons、.git/hooks、~/.ssh、~/.aws、系统自启/sudoers 等）。
+// 命中此集合的路径即使在「完全访问」模式下也必须强制人工确认（MustAskHuman）。
+func IsPersistenceOrCredWritePath(target string) bool {
 	t := Canonical(target)
-	if isTempWriteRoot(t) {
-		return false
+	if isGitHooksPath(t) {
+		return true
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		homeCanon := Canonical(home)
@@ -71,6 +73,8 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 			filepath.Join(homeCanon, ".gnupg"), filepath.Join(homeCanon, ".kube"),
 			filepath.Join(homeCanon, ".config", "gh"), filepath.Join(homeCanon, ".config", "gcloud"),
 			filepath.Join(homeCanon, ".config", "fish"), filepath.Join(homeCanon, ".azure"),
+			filepath.Join(homeCanon, ".config", "autostart"),
+			filepath.Join(homeCanon, ".config", "systemd", "user"),
 			filepath.Join(homeCanon, "Library", "LaunchAgents"),
 		}
 		for _, dir := range homeProtectedDirs {
@@ -79,11 +83,55 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 			}
 		}
 		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
-			low := strings.ToLower(rel)
-			if shellStartupFiles[low] || low == ".gitconfig" {
+			if shellStartupFiles[strings.ToLower(rel)] {
 				return true
 			}
 		}
+	}
+	if isTempWriteRoot(t) {
+		return false
+	}
+	sysPersistenceRoots := []string{
+		"/Library/LaunchAgents", "/Library/LaunchDaemons",
+		"/System/Library/LaunchAgents", "/System/Library/LaunchDaemons",
+		"/etc/crontab", "/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly",
+		"/etc/cron.weekly", "/etc/cron.monthly", "/etc/sudoers", "/etc/sudoers.d",
+		"/etc/systemd", "/etc/profile", "/etc/profile.d", "/etc/zshrc", "/etc/bashrc",
+		"/private/etc/crontab", "/private/etc/cron.d", "/private/etc/cron.daily",
+		"/private/etc/cron.hourly", "/private/etc/cron.weekly", "/private/etc/cron.monthly",
+		"/private/etc/sudoers", "/private/etc/sudoers.d", "/private/etc/systemd",
+		"/private/etc/profile", "/private/etc/profile.d", "/private/etc/zshrc", "/private/etc/bashrc",
+	}
+	for _, root := range sysPersistenceRoots {
+		if WithinOrIs(root, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGitHooksPath(canon string) bool {
+	slash := strings.ToLower(filepath.ToSlash(canon))
+	return strings.Contains(slash, "/.git/hooks/") || strings.HasSuffix(slash, "/.git/hooks")
+}
+
+// IsSensitiveWritePathForRoots 对多根工作区（含 ExtraRoots）执行主目录敏感区与系统目录写入拦截。
+// 包含持久化后门/凭证路径（MustAskHuman）以及常规开发敏感路径（如 ~/.gitconfig、/usr/local、/opt 等）。
+func IsSensitiveWritePathForRoots(roots []string, target string) bool {
+	t := Canonical(target)
+	if IsPersistenceOrCredWritePath(t) {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		homeCanon := Canonical(home)
+		if rel, ok := relWithinCaseAware(homeCanon, t); ok && !strings.ContainsRune(rel, filepath.Separator) {
+			if strings.ToLower(rel) == ".gitconfig" {
+				return true
+			}
+		}
+	}
+	if isTempWriteRoot(t) {
+		return false
 	}
 	for _, r := range roots {
 		if r != "" && WithinOrIs(r, t) {
@@ -91,7 +139,7 @@ func IsSensitiveWritePathForRoots(roots []string, target string) bool {
 		}
 	}
 	sysWriteRoots := []string{
-		"/etc", "/private/etc", "/usr", "/bin", "/sbin", "/System", "/Library",
+		"/etc", "/private/etc", "/usr", "/opt", "/bin", "/sbin", "/System", "/Library",
 		"/var", "/private/var", `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`,
 		os.Getenv("SystemRoot"), os.Getenv("WINDIR"),
 	}
@@ -306,17 +354,30 @@ func CheckWrite(scope Scope, target string) Decision {
 			SymlinkEscape: symlinkEscaped,
 		}
 	}
+	if IsPersistenceOrCredWritePath(abs) {
+		return Decision{
+			Verdict:          VerdictAsk,
+			Path:             abs,
+			Reason:           locales.WorkspaceWriteSensitive(),
+			MustAskHuman:     true,
+			AllowAlways:      false,
+			IsSensitiveWrite: true,
+			SymlinkEscape:    symlinkEscaped,
+		}
+	}
 	allRoots := make([]string, 0, 1+len(scope.ExtraRoots))
 	if scope.CWD != "" {
 		allRoots = append(allRoots, scope.CWD)
 	}
 	allRoots = append(allRoots, scope.ExtraRoots...)
 	if IsSensitiveWritePathForRoots(allRoots, abs) {
+		// 非后门类常规敏感路径（如 ~/.gitconfig、/usr/local、/opt 等）：
+		// 标记 IsSensitiveWrite=true 但 MustAskHuman=false，使 PermissionAuto 仍询问而 PermissionFull 静默放行。
 		return Decision{
 			Verdict:          VerdictAsk,
 			Path:             abs,
 			Reason:           locales.WorkspaceWriteSensitive(),
-			MustAskHuman:     true,
+			MustAskHuman:     false,
 			AllowAlways:      false,
 			IsSensitiveWrite: true,
 			SymlinkEscape:    symlinkEscaped,

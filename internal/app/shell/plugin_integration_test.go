@@ -161,7 +161,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	// 后端硬门禁回归（P0-2）：即使绕过 UI 按钮直接向 resolveApproval 投递 DecisionAlwaysAllow，
 	// 只要宿主处于 Steward 代管态，必须强制降级为 DecisionAllowOnce。
 	respCh := make(chan agent.ApprovalDecision, 1)
-	h.app.RT.IsStewardActiveFn = func() bool { return true }
+	h.app.RT.Ext.IsStewardActiveFn = func() bool { return true }
 	h.app.Overlays.Approvals = []*state.PendingApproval{{
 		Req: agent.ApprovalRequest{
 			ID:          "req-steward-backend",
@@ -179,14 +179,14 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 
 	// Steward 激活期禁止经权限选择器将权限从 ask 提升为 auto/full，仅允许降权。
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Overlays.FullAccessConfirm = false
+	h.app.Overlays.Confirms.FullAccess = false
 	h.app.settings.dialog.RequestPermissionModeChange(agent.PermissionAuto)
 	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAsk {
 		t.Fatalf("Steward 激活期必须阻止提升至 PermissionAuto，got=%v", got)
 	}
 	h.app.settings.dialog.RequestPermissionModeChange(agent.PermissionFull)
-	if h.app.Overlays.FullAccessConfirm || h.app.Prefs.ResolvedPermissionMode() != agent.PermissionAsk {
-		t.Fatalf("Steward 激活期必须阻止请求 PermissionFull：confirm=%v mode=%v", h.app.Overlays.FullAccessConfirm, h.app.Prefs.ResolvedPermissionMode())
+	if h.app.Overlays.Confirms.FullAccess || h.app.Prefs.ResolvedPermissionMode() != agent.PermissionAsk {
+		t.Fatalf("Steward 激活期必须阻止请求 PermissionFull：confirm=%v mode=%v", h.app.Overlays.Confirms.FullAccess, h.app.Prefs.ResolvedPermissionMode())
 	}
 	// 降权（full -> auto -> ask）仍应允许。
 	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
@@ -256,14 +256,14 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatalf("点击插件开关失败: %v", err)
 	}
 	h.settle()
-	if h.app.RT.Plugins.IsEnabled("plume.shell-demo") || h.app.Prefs.PluginEnabled("plume.shell-demo", true) {
+	if h.app.RT.Ext.Plugins.IsEnabled("plume.shell-demo") || h.app.Prefs.PluginEnabled("plume.shell-demo", true) {
 		t.Fatal("设置页停用插件应同步更新注册表与偏好")
 	}
 	if err := h.tester.Click(m.SettingsPluginsToggleLabel("壳层演示插件")); err != nil {
 		t.Fatalf("重新启用插件失败: %v", err)
 	}
 	h.settle()
-	if !h.app.RT.Plugins.IsEnabled("plume.shell-demo") {
+	if !h.app.RT.Ext.Plugins.IsEnabled("plume.shell-demo") {
 		t.Fatal("重新启用插件后应恢复启用态")
 	}
 	// Esc 在详情页先退回列表页，不关闭整个设置弹窗。
@@ -294,7 +294,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatal("插件列表页按 Esc 应关闭设置弹窗")
 	}
 
-	// 2. 验证主壳会话打开/关闭/归档事件通过 a.RT.Plugins 广播到订阅者。
+	// 2. 验证主壳会话打开/关闭/归档事件通过 a.RT.Ext.Plugins 广播到订阅者。
 	s1, err := h.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +439,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	}
 
 	// 2. 设置弹窗之上再弹出二级确认框时，SlotSettings 与 SlotPanel 均须立即遮挡防穿透。
-	h.app.Overlays.FullAccessConfirm = true
+	h.app.Overlays.Confirms.FullAccess = true
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
@@ -450,7 +450,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	}
 
 	// 3. 全部关闭后恢复不遮挡。
-	h.app.Overlays.FullAccessConfirm = false
+	h.app.Overlays.Confirms.FullAccess = false
 	h.app.Settings.SettingsOpen = false
 	h.app.Signals.Notify()
 	h.settle()

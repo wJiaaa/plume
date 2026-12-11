@@ -19,11 +19,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func prLocFn(c *ui.Context, fn func(locales.Messages) string) func() string {
-	return func() string { return fn(locales.In(c.Locale())) }
+func prLocFn(fn func(locales.Messages) string) func() string {
+	return func() string { return fn(locales.In(locales.ActiveLocale())) }
 }
 
-func prLocNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+func prLocNow() locales.Messages { return locales.In(ui.Untrack(locales.ActiveLocale)) }
 
 func (p *Plugin) prReducedFn(r ui.Reader[theme.Palette], force bool) func() bool {
 	tr := theme.ReducedOf(r)
@@ -156,7 +156,7 @@ func (p *Plugin) SetDraftBodyFor(prKey, text string) {
 }
 
 func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	prKey := pr.Key()
 	d := p.reviewDraft(prKey)
 	submittingFn := p.pageBool(func() bool { return d.submitting })
@@ -193,7 +193,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 				OnChange(func() { d.body = d.bodySig.Peek() }).
 				OnTextKey(func(key ui.TextKey) bool {
 					if key.Key == ui.KeyEnter && (key.Mods == ui.Cmd || key.Mods == ui.Ctrl) {
-						p.requestReviewConfirm(prLocNow(c), pr, forge.ActionComment)
+						p.requestReviewConfirm(prLocNow(), pr, forge.ActionComment)
 						return true
 					}
 					return false
@@ -205,7 +205,7 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 						return s.Of(s.TextColor(cur.Ink), s.CaretColor(cur.Ink), s.PlaceholderColor(cur.InkFaint))
 					}),
 				).
-				Label(prLocFn(c, locales.Messages.PrReviewPlaceholder)).
+				Label(prLocFn(locales.Messages.PrReviewPlaceholder)).
 				Disabled(submittingFn).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		})
@@ -214,35 +214,35 @@ func (p *Plugin) buildReviewComposerBar(_ locales.Messages, pr forge.PRSummary) 
 		ui.Row().Key("pr-review-actions-"+prKey).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			action.Button(action.ButtonSpec{
 				Key:      "pr-btn-approve-" + prKey,
-				Label:    prLocFn(c, locales.Messages.PrActionApprove),
+				Label:    prLocFn(locales.Messages.PrActionApprove),
 				Icon:     icons.Check,
 				IconSize: 13,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeSM,
 				Disabled: submittingFn,
-				OnClick:  func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionApprove) },
+				OnClick:  func() { p.requestReviewConfirm(prLocNow(), pr, forge.ActionApprove) },
 			})
 			action.Button(action.ButtonSpec{
 				Key:      "pr-btn-reqchanges-" + prKey,
-				Label:    prLocFn(c, locales.Messages.PrActionRequestChanges),
+				Label:    prLocFn(locales.Messages.PrActionRequestChanges),
 				Tooltip:  locales.PrRequestChangesTip,
 				Icon:     icons.Close,
 				IconSize: 13,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeSM,
 				Disabled: submittingFn,
-				OnClick:  func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionRequestChanges) },
+				OnClick:  func() { p.requestReviewConfirm(prLocNow(), pr, forge.ActionRequestChanges) },
 			})
 			ui.Spacer()
 			action.Button(action.ButtonSpec{
 				Key:      "pr-btn-comment-" + prKey,
-				Label:    prLocFn(c, locales.Messages.PrActionPostComment),
+				Label:    prLocFn(locales.Messages.PrActionPostComment),
 				Icon:     icons.SendPlane,
 				IconSize: 13,
 				Tone:     action.TonePrimary,
 				Size:     action.SizeSM,
 				Disabled: submittingFn,
-				OnClick:  func() { p.requestReviewConfirm(prLocNow(c), pr, forge.ActionComment) },
+				OnClick:  func() { p.requestReviewConfirm(prLocNow(), pr, forge.ActionComment) },
 			})
 		})
 	})
@@ -272,12 +272,12 @@ func (p *Plugin) requestReviewConfirm(m locales.Messages, pr forge.PRSummary, ac
 	p.bumpPage()
 }
 
-func (p *Plugin) buildReviewConfirmDialog(r ui.Reader[theme.Palette], c *ui.Context) {
+func (p *Plugin) buildReviewConfirmDialog(r ui.Reader[theme.Palette]) {
 	pending := p.pendingConfirm
 	if pending == nil {
 		return
 	}
-	curM := prLocNow(c)
+	curM := prLocNow()
 	sub := *pending
 	title, tone := curM.PrConfirmTitleComment(), overlay.DialogTonePrimary
 	switch sub.Action {
@@ -326,7 +326,7 @@ func (p *Plugin) buildReviewConfirmDialog(r ui.Reader[theme.Palette], c *ui.Cont
 			p.pendingConfirm = nil
 			p.bumpPage()
 		},
-		OnConfirm: func() { p.executeReviewSubmission(prLocNow(c), sub) },
+		OnConfirm: func() { p.executeReviewSubmission(prLocNow(), sub) },
 	})
 }
 

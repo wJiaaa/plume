@@ -157,8 +157,8 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 				session.Summary{ID: "side-q-1", Title: "预计完成时间咨询", ParentSessionID: sid, Owner: "plume.side-chat"},
 				session.Summary{ID: "sub-a-1", Title: "校对前五章人物称谓一致性", ParentSessionID: sid, Owner: "plume.subagents"},
 			)
-			if h.app.RT != nil && h.app.RT.BgJobs != nil {
-				_, _ = h.app.RT.BgJobs.Launch(bgjobs.LaunchRequest{
+			if h.app.RT != nil && h.app.RT.Ext != nil && h.app.RT.Ext.BgJobs != nil {
+				_, _ = h.app.RT.Ext.BgJobs.Launch(bgjobs.LaunchRequest{
 					SessionID:   sid,
 					Kind:        bgjobs.KindCommand,
 					Command:     "echo 'word count checked'",
@@ -179,7 +179,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 					{ID: "s6", Content: "第 05 章 燃灯", Status: workflow.TodoCompleted, DurationSec: 49},
 					{ID: "s7", Content: "第 06 章 夜市", Status: workflow.TodoInProgress},
 					{ID: "s8", Content: "第 07 章 死人灰", Status: workflow.TodoPending},
-				}, nil)
+				})
 			}
 
 			m := locales.In("zh-Hans")

@@ -3,6 +3,7 @@ package state
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -54,8 +55,8 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 
 	var a App
 	a.Settings.SettingsOpen = true
-	a.Overlays.CmdKOpen = true
-	a.Overlays.NotifyMenuOpen = true
+	a.Overlays.CmdK.Open = true
+	a.Overlays.Popovers.NotifyOpen = true
 	a.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
 
 	a.OpenPluginRailPage("scheduled")
@@ -65,8 +66,8 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatal("OpenPluginRailPage 应同步离开扩展中心页")
 	}
-	if a.Settings.SettingsOpen || a.Overlays.CmdKOpen || a.Overlays.NotifyMenuOpen {
-		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, a.Overlays.CmdKOpen, a.Overlays.NotifyMenuOpen)
+	if a.Settings.SettingsOpen || a.Overlays.CmdK.Open || a.Overlays.Popovers.NotifyOpen {
+		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, a.Overlays.CmdK.Open, a.Overlays.Popovers.NotifyOpen)
 	}
 
 	a.LeavePluginRailPage()
@@ -100,7 +101,9 @@ func TestPopoutFocusAtomicStateConcurrent(t *testing.T) {
 		t.Fatal("nil App 不应报告弹出窗聚焦")
 	}
 
-	var a App
+	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	defer rt.Close(time.Second, nil, nil)
+	a := App{RT: rt}
 	if a.HasFocusedPopoutAtomic() {
 		t.Fatal("初始态 HasFocusedPopoutAtomic 应为 false")
 	}

@@ -203,7 +203,7 @@ func ExecuteRevertWithFiles(
 		return
 	}
 	view := a.Views[st.SessionID]
-	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Store == nil {
+	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Data.Store == nil {
 		a.AgentRuntime.Workflow.RevertModal = nil
 		notifyDomains(a, kit.DomainOverlays)
 		return
@@ -223,10 +223,10 @@ func ExecuteRevertWithFiles(
 	runningCWDs := RunningCWDs(a, st.SessionID)
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	rt := a.RT
-	store := rt.Store
-	presets := rt.PromptPresets
+	store := rt.Data.Store
+	presets := rt.Data.PromptPresets
 	lifeCtx := rt.LifeCtx
-	onTruncated := rt.OnSessionTruncated
+	onTruncated := rt.Ext.OnSessionTruncated
 	sid, cwd, seq := st.SessionID, st.CWD, st.Seq
 	isEdit := st.IsEditResend
 	editedText := st.EditedText

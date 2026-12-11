@@ -50,7 +50,7 @@ func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "parent-1",
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	cp := pane.NewChatPane("main", pane.ModeFull)
 	cp.SessionID = "parent-1"

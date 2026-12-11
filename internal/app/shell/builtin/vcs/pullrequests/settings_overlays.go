@@ -60,7 +60,7 @@ func (p *Plugin) ResetSettingsOverlays() {
 // BuildSettingsOverlays 渲染代码托管设置页的顶层模态窗与确认弹窗。
 func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 	p.ensureSignals()
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 
 	ui.DynamicOn(func() *accountEditorState {
 		_ = p.settingsRev.Get()
@@ -69,7 +69,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 		if ed == nil {
 			return
 		}
-		p.buildAccountEditorModal(r, c, ed)
+		p.buildAccountEditorModal(r, ed)
 	})
 
 	ui.DynamicOn(func() string {
@@ -82,7 +82,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 		if delID == "" || p.deleteTarget == nil {
 			return
 		}
-		p.buildAccountDeleteConfirm(c, *p.deleteTarget)
+		p.buildAccountDeleteConfirm(*p.deleteTarget)
 	})
 
 	overlay.PopoverHost(func() bool {
@@ -90,17 +90,17 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 		return p.accountEditor != nil && p.accountEditor.platOpen
 	}, overlay.PopoverHostOptions{}, func() {
 		if ed := p.accountEditor; ed != nil {
-			p.buildPlatformPickerPopover(c, ed)
+			p.buildPlatformPickerPopover(ed)
 		}
 	})
 }
 
-func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Context, ed *accountEditorState) {
+func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], ed *accountEditorState) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	verifyingFn := p.settingsBool(func() bool { return ed.verifying })
-	initM := prLocNow(c)
+	initM := prLocNow()
 	titleFn := func() string {
 		if ed.isEdit {
 			return locales.PrSettingsEditAccount()
@@ -125,7 +125,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 					action.IconButton(action.IconSpec{
 						Key:        "pr-acct-ed-close",
 						Icon:       icons.Close,
-						Label:      prLocFn(c, locales.Messages.PrConfirmCancel),
+						Label:      prLocFn(locales.Messages.PrConfirmCancel),
 						Size:       26,
 						IconSize:   14,
 						Disabled:   verifyingFn,
@@ -174,7 +174,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 				form.Field(form.FieldSpec{
 					Key: "pr-ed-fld-tok", Label: initM.PrSettingsToken(), Hint: initM.PrSettingsTokenHint(), Required: !ed.isEdit,
 				}, func() {
-					buildPRPasswordField(r, c, ed, verifyingFn)
+					buildPRPasswordField(r, ed, verifyingFn)
 				})
 
 				// 4. 所需权限与创建令牌链接
@@ -185,12 +185,12 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 					}),
 				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-						ui.Text(prLocFn(c, locales.Messages.PrSettingsScopesLabel)).Style(
+						ui.Text(prLocFn(locales.Messages.PrSettingsScopesLabel)).Style(
 							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
 						)
 						action.Button(action.ButtonSpec{
 							Key:     "pr-ed-create-tok-link",
-							Label:   prLocFn(c, locales.Messages.PrSettingsCreateTokenLink),
+							Label:   prLocFn(locales.Messages.PrSettingsCreateTokenLink),
 							Icon:    icons.ExternalLink,
 							Tone:    action.ToneGhost,
 							Size:    action.SizeXS,
@@ -200,7 +200,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 					ui.Text(func() string {
 						_ = p.settingsRev.Get()
 						meta := forge.MetaFor(ed.platform)
-						if strings.HasPrefix(strings.ToLower(c.Locale()), "en") {
+						if strings.HasPrefix(strings.ToLower(locales.ActiveLocale()), "en") {
 							return meta.ScopesEN
 						}
 						return meta.ScopesZH
@@ -229,7 +229,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
 					action.Button(action.ButtonSpec{
 						Key:      "pr-ed-cancel",
-						Label:    prLocFn(c, locales.Messages.PrConfirmCancel),
+						Label:    prLocFn(locales.Messages.PrConfirmCancel),
 						Tone:     action.ToneSecondary,
 						Size:     action.SizeXL,
 						Disabled: verifyingFn,
@@ -246,7 +246,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 						Tone:     action.TonePrimary,
 						Size:     action.SizeXL,
 						Disabled: verifyingFn,
-						OnClick:  func() { p.submitAccountEditor(prLocNow(c), ed) },
+						OnClick:  func() { p.submitAccountEditor(prLocNow(), ed) },
 					})
 				})
 			})
@@ -254,7 +254,7 @@ func (p *Plugin) buildAccountEditorModal(r ui.Reader[theme.Palette], c *ui.Conte
 	})
 }
 
-func buildPRPasswordField(r ui.Reader[theme.Palette], c *ui.Context, ed *accountEditorState, verifyingFn func() bool) {
+func buildPRPasswordField(r ui.Reader[theme.Palette], ed *accountEditorState, verifyingFn func() bool) {
 	box := ui.Row().Key("pr-ed-tok-box").Style(
 		s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8),
 		s.Gap(theme.Space6), s.BorderWidth(1), s.Align(s.Center),
@@ -272,7 +272,7 @@ func buildPRPasswordField(r ui.Reader[theme.Palette], c *ui.Context, ed *account
 			Password(true).
 			OnChange(func() { ed.token = ed.tokenSig.Peek() })
 		tokIn.Key("pr-ed-tok-in").
-			Label(prLocFn(c, locales.Messages.PrSettingsToken)).
+			Label(prLocFn(locales.Messages.PrSettingsToken)).
 			Disabled(verifyingFn).
 			Ref(&ed.tokenEl).
 			Style(
@@ -285,7 +285,7 @@ func buildPRPasswordField(r ui.Reader[theme.Palette], c *ui.Context, ed *account
 	})
 }
 
-func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, ed *accountEditorState) {
+func (p *Plugin) buildPlatformPickerPopover(ed *accountEditorState) {
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "pr-ed-plat-pop",
 		Anchor:    ed.platAnchor,
@@ -294,7 +294,7 @@ func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, ed *accountEditorStat
 		Width:     240,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return prLocNow(c).PrSettingsPlatform() },
+		Label:     func() string { return prLocNow().PrSettingsPlatform() },
 		OnClose: func() {
 			ed.platOpen = false
 			if ed.platOpenSig != nil {
@@ -377,8 +377,8 @@ func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState)
 	run()
 }
 
-func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, acct domain.AccountView) {
-	curM := prLocNow(c)
+func (p *Plugin) buildAccountDeleteConfirm(acct domain.AccountView) {
+	curM := prLocNow()
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "pr-acct-del-backdrop",
 		DialogKey:    "pr-acct-del-dialog",

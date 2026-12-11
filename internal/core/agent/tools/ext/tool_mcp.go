@@ -30,8 +30,10 @@ type mcpSearchTool struct {
 	bundle *Bundle
 }
 
+// ReadOnly 返回 true，检索已连接 MCP 工具目录为纯只读操作。
 func (*mcpSearchTool) ReadOnly() bool { return true }
 
+// Meta 返回 mcp_search 工具的系统提示词元信息。
 func (*mcpSearchTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:     mcp.MCPToolSearch,
@@ -42,10 +44,12 @@ func (*mcpSearchTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 mcp_search 工具的 JSON Schema 定义。
 func (*mcpSearchTool) Definition() llm.ToolDefinition {
 	return mcp.SearchToolDefinition()
 }
 
+// Execute 按关键词过滤并列举当前已注册的 MCP 工具及其入参摘要。
 func (t *mcpSearchTool) Execute(_ context.Context, _ *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.MCP == nil {
 		return agent.ToolOutput{Content: "MCP 运行时未初始化。", IsError: true, Summary: "搜索 MCP 工具失败"}
@@ -74,6 +78,7 @@ type mcpCallTool struct {
 	bundle *Bundle
 }
 
+// ReadOnly 返回 false，远端 MCP 工具调用可能产生外部副作用。
 func (*mcpCallTool) ReadOnly() bool { return false }
 
 // ReadOnlyForInput 仅当目标 MCP 工具存在且显式标注为只读且非破坏性（EffectiveReadOnly）时返回 true；
@@ -94,6 +99,7 @@ func (t *mcpCallTool) ReadOnlyForInput(input json.RawMessage) bool {
 	return ok && entry.Approval.EffectiveReadOnly
 }
 
+// Meta 返回 mcp_call 工具的系统提示词元信息。
 func (*mcpCallTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:     mcp.MCPToolCall,
@@ -103,10 +109,12 @@ func (*mcpCallTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 mcp_call 通用调用入口的 JSON Schema 定义。
 func (*mcpCallTool) Definition() llm.ToolDefinition {
 	return mcp.CallToolDefinition()
 }
 
+// Execute 按服务器名与工具名路由调用远端 MCP 工具并返回结构化输出。
 func (t *mcpCallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.MCP == nil {
 		return agent.ToolOutput{Content: "MCP 运行时未初始化。", IsError: true, Summary: "调用 MCP 工具失败"}
@@ -151,6 +159,7 @@ func WrapMCPTool(bundle *Bundle, entry mcp.ToolEntry) agent.Tool {
 	return &mcpDirectTool{bundle: bundle, entry: entry}
 }
 
+// Definition 返回单条直连 MCP 工具的原始 JSON Schema 定义。
 func (t *mcpDirectTool) Definition() llm.ToolDefinition {
 	return t.entry.LLMDefinition()
 }
@@ -160,6 +169,7 @@ func (t *mcpDirectTool) ReadOnly() bool {
 	return t.entry.Approval.EffectiveReadOnly
 }
 
+// Meta 返回直连 MCP 工具的提示词元数据。
 func (t *mcpDirectTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:     t.entry.Name,
@@ -169,6 +179,7 @@ func (t *mcpDirectTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Execute 直接经 MCP 管理器调用绑定的远端服务器工具。
 func (t *mcpDirectTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.MCP == nil {
 		return agent.ToolOutput{Content: "MCP 运行时未初始化。", IsError: true, Summary: t.entry.Name}
@@ -229,6 +240,14 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 	approveFn := func(ctx context.Context, req mcp.ApprovalPrompt) (mcp.ApprovalDecision, error) {
 		if tc == nil {
 			return mcp.ApprovalDenied, nil
+		}
+		if tc.EffectiveReadOnly && !req.Meta.EffectiveReadOnly {
+			return mcp.ApprovalDenied, nil
+		}
+		// 非只读「完全访问」模式下，常规非破坏性 MCP 调用静默放行，避免冗余审批卡；
+		// 显式标注 DestructiveHint=true 的破坏性工具以及用户 PreToolUse: ask 钩子仍保留人工确认。
+		if !tc.EffectiveReadOnly && agent.NormalizePermissionMode(tc.Permission) == agent.PermissionFull && !req.Meta.DestructiveHint {
+			return mcp.ApprovalAllowedOnce, nil
 		}
 		var toolInput json.RawMessage
 		if len(req.ArgumentsMap) > 0 {

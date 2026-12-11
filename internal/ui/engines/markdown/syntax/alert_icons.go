@@ -1,3 +1,4 @@
+// alert_icons.go 惰性解析并缓存 GitHub 风格 Markdown 提示块（NOTE/TIP/IMPORTANT/WARNING/CAUTION）的 16px SVG 图标。
 package syntax
 
 import (

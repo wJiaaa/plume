@@ -135,8 +135,8 @@ func TestHarnessIDPersistenceAndForkInheritance(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if ver, err := st.SchemaVersion(ctx); err != nil || ver != 5 {
-		t.Fatalf("expected SQLite schema version 5, got %d err=%v", ver, err)
+	if ver, err := st.SchemaVersion(ctx); err != nil || ver != CurrentSchemaVersion {
+		t.Fatalf("expected SQLite schema version %d, got %d err=%v", CurrentSchemaVersion, ver, err)
 	}
 
 	created, err := st.CreateWithOptions(ctx, CreateOptions{

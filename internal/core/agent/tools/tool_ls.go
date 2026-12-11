@@ -26,6 +26,7 @@ const lsMaxEntries = 400
 
 type lsTool struct{}
 
+// ReadOnly 返回 true，目录列举属于只读操作。
 func (lsTool) ReadOnly() bool { return true }
 
 // Meta 返回 ls 目录列举工具的元数据。
@@ -33,6 +34,7 @@ func (lsTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "ls", Kind: prompt.ToolKindList, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 ls 工具的 JSON Schema 定义。
 func (lsTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "ls",
@@ -54,6 +56,7 @@ type lsEntry struct {
 	sized bool
 }
 
+// Execute 校验目录访问边界并按约定过滤规则列举目标目录条目。
 func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	rawInput := normalizePathAlias(input)
 	var args struct {

@@ -22,6 +22,7 @@ import (
 
 type writeTool struct{}
 
+// ReadOnly 返回 false，写入文件会修改磁盘或虚拟资源。
 func (writeTool) ReadOnly() bool { return false }
 
 // Meta 返回 write 文件写入工具的元数据。
@@ -29,6 +30,7 @@ func (writeTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "write", Kind: prompt.ToolKindCreate, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 write 工具的 JSON Schema 定义。
 func (writeTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "write",
@@ -44,6 +46,7 @@ func (writeTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 校验路径与审批权限后以失败原子性方式覆写或新建目标文件并登记变更快照。
 func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	rawInput := normalizePathAlias(input)
 	var args struct {
@@ -149,6 +152,7 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 
 type editTool struct{}
 
+// ReadOnly 返回 false，编辑文件会修改磁盘内容。
 func (editTool) ReadOnly() bool { return false }
 
 // Meta 返回 edit 文件编辑工具的元数据。
@@ -156,6 +160,7 @@ func (editTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "edit", Kind: prompt.ToolKindModify, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 edit 工具的 JSON Schema 定义。
 func (editTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "edit",
@@ -173,6 +178,7 @@ func (editTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 校验先读后改与精确匹配约束，原子落盘局部文本替换并登记变更记录。
 func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	rawInput := normalizePathAlias(input)
 	var args struct {

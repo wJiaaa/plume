@@ -41,7 +41,7 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 	}
 
 	a := &state.App{
-		RT:        &state.Runtime{ScratchMgr: mgr},
+		RT:        &state.Runtime{Data: &state.DataHub{ScratchMgr: mgr}},
 		CurrentID: "sess-child",
 		Sessions: []session.Summary{
 			{ID: "sess-parent"},

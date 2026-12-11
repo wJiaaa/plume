@@ -23,7 +23,7 @@ import (
 func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	h.app.setGateway(testGateway)
 	cwd := t.TempDir()
 
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	h.app.ModelIdx = 0
 	h.notifyAll()
 	h.settle()
-	h.app.Overlays.ContextMenuOpen = true
+	h.app.Overlays.Popovers.ContextOpen = true
 	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
@@ -404,7 +404,7 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	h.app.Overlays.ContextMenuOpen = true
+	h.app.Overlays.Popovers.ContextOpen = true
 	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)

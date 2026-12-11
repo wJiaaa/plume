@@ -122,7 +122,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 	var savedKey string
 	var savedRaw json.RawMessage
 	app := &state.App{
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		CurrentID: "sess-ui",
 		Sessions:  []session.Summary{{ID: "sess-ui"}},
 		Views:     map[string]*state.SessionView{"sess-ui": view},

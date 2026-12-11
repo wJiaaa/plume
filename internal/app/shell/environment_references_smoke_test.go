@@ -295,11 +295,11 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 		t.Fatalf("点击第 3 张缩略图失败: %v", err)
 	}
 	h.settle()
-	if h.app.Overlays.Lightbox == nil {
+	if h.app.Overlays.Lightbox.Active == nil {
 		t.Fatalf("点击缩略图后应打开全屏图片灯箱")
 	}
-	if len(h.app.Overlays.Lightbox.Images) != 10 || h.app.Overlays.Lightbox.Index != 2 {
-		t.Fatalf("灯箱图片总数或索引异常: len=%d index=%d", len(h.app.Overlays.Lightbox.Images), h.app.Overlays.Lightbox.Index)
+	if len(h.app.Overlays.Lightbox.Active.Images) != 10 || h.app.Overlays.Lightbox.Active.Index != 2 {
+		t.Fatalf("灯箱图片总数或索引异常: len=%d index=%d", len(h.app.Overlays.Lightbox.Active.Images), h.app.Overlays.Lightbox.Active.Index)
 	}
 }
 
@@ -358,7 +358,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 		return err == nil && reloaded.EnvironmentCard != nil &&
 			slices.Equal(reloaded.EnvironmentCard.Collapsed, []string{string(envview.SectionReferences)})
 	})
-	h.app.RT.PrefsWriter.Close()
+	h.app.RT.Data.PrefsWriter.Close()
 
 	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {

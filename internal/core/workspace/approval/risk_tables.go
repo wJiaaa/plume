@@ -147,6 +147,45 @@ var (
 	}
 )
 
+// isMustAskWriteTarget 判断写目标是否命中持久化后门或高危凭证路径（与 workspace.CheckWrite 100% 对齐，全档位含 PermissionFull 均须人工确认）。
+func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool {
+	if strings.TrimSpace(rawTarget) == "" {
+		return false
+	}
+	expanded := expandShellHomePrefix(rawTarget, homeDir)
+	abs := workspace.ExpandAndAbs(scope.CWD, expanded)
+	if workspace.IsScratchPath(scope.ScratchDirs, abs) {
+		return false
+	}
+	if workspace.IsPersistenceOrCredWritePath(abs) {
+		return true
+	}
+	if homeDir != "" {
+		homeCanon := workspace.Canonical(homeDir)
+		absCanon := workspace.Canonical(abs)
+		homeMustDirs := []string{
+			filepath.Join(homeCanon, ".ssh"), filepath.Join(homeCanon, ".aws"),
+			filepath.Join(homeCanon, ".gnupg"), filepath.Join(homeCanon, ".kube"),
+			filepath.Join(homeCanon, ".config", "gh"), filepath.Join(homeCanon, ".config", "gcloud"),
+			filepath.Join(homeCanon, ".config", "fish"), filepath.Join(homeCanon, ".azure"),
+			filepath.Join(homeCanon, ".config", "autostart"),
+			filepath.Join(homeCanon, ".config", "systemd", "user"),
+			filepath.Join(homeCanon, "Library", "LaunchAgents"),
+		}
+		for _, dir := range homeMustDirs {
+			if workspace.WithinOrIs(dir, absCanon) {
+				return true
+			}
+		}
+		if rel, err := filepath.Rel(homeCanon, absCanon); err == nil && !strings.ContainsRune(rel, filepath.Separator) {
+			if shellStartupTopFiles[strings.ToLower(rel)] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // isProtectedWriteTarget 判断目标路径是否属于系统敏感目录、用户凭据目录或主目录顶层 Shell 启动文件。
 func isProtectedWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool {
 	if strings.TrimSpace(rawTarget) == "" {

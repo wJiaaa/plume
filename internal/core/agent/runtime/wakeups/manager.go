@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// MaxWakeupsPerSession 等常量限定每会话唤醒/定时任务条数、提示词长度与延迟区间边界。
 const (
 	MaxWakeupsPerSession = 10
 	MaxPromptChars       = 4_000
@@ -23,6 +24,7 @@ const (
 // Kind 区分一次性延迟检查、一次性定时和循环轮询三种唤醒类型。
 type Kind string
 
+// KindWakeup、KindCronOnce 与 KindCronRecur 区分延迟唤醒、一次性定时与周期性 Cron 任务。
 const (
 	KindWakeup    Kind = "wakeup"    // schedule_wakeup 延迟检查
 	KindCronOnce  Kind = "cron-once" // cron_create recurring=false

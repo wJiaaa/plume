@@ -11,11 +11,62 @@ import (
 	"plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
+
+const (
+	transcriptRevealDuration   = 115 * time.Millisecond
+	transcriptRevealStartAlpha = float32(0.30)
+)
+
+// setupTranscriptReveal 在跨会话切换时为中栏新内容施加 115ms 纯 GPU 轻呼吸显影（Opacity 0.30→1.0，零位偏移、零白屏闪屏），
+// 旧内容已同步卸载零叠字，Draft→Persisted 晋升与 ReduceMotion 不触发闪烁。
+func setupTranscriptReveal(
+	cp *pane.ChatPane,
+	readSession func() (string, *state.SessionView),
+	readRed func() bool,
+) *ui.Animated {
+	revealSpec := ui.Animation{Duration: transcriptRevealDuration, Ease: anim.EaseOutCubic, NonMotion: true}
+	alpha := ui.NewAnimated(float32(1), revealSpec)
+	if cp != nil {
+		cp.TranscriptRevealAlpha = alpha.Peek
+	}
+	type sessPair struct {
+		sid string
+		sv  *state.SessionView
+	}
+	initPair := ui.Untrack(func() sessPair {
+		sid, sv := readSession()
+		return sessPair{sid: sid, sv: sv}
+	})
+	lastSID, lastSV := initPair.sid, initPair.sv
+	first := true
+	ui.Watch(func() sessPair {
+		sid, sv := readSession()
+		return sessPair{sid: sid, sv: sv}
+	}, func(cur, _ sessPair) {
+		if first {
+			first = false
+			return
+		}
+		switched := cur.sv != nil && lastSV != nil && cur.sv != lastSV && cur.sid != lastSID
+		lastSID, lastSV = cur.sid, cur.sv
+		if !switched {
+			return
+		}
+		if ui.Untrack(readRed) {
+			alpha.Jump(1)
+			return
+		}
+		alpha.Jump(transcriptRevealStartAlpha)
+		alpha.Animate(1, revealSpec)
+	})
+	return alpha
+}
 
 const (
 	FollowReleaseMs, followReleaseFastRate, followReleaseTailMs = 40.0, 0.5, 80.0
@@ -384,12 +435,15 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 	exitingSig := cp.EnsureApprovalExiting()
 	toolsHost := a.host.Tools
 	colWFn := cp.MainColWidthReader(nil)
-	maxW := a.ChatMaxWidth()
+	maxWMemo := ui.NewMemo(func() float32 {
+		a.watchDomains(kit.DomainSettings, kit.DomainLayout)
+		return a.ChatMaxWidth()
+	})
 	isCompactPad := cp.Mode == pane.ModeChild || cp.IsPopout()
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
-	bottomReader := cards.SmoothFloatingDockBottomWithFreeze(dockHSig, floatHSig, exitingSig, 8, a.reducedReader(theme.Reader()))
+	bottomReader := cards.SmoothFloatingDockBottomWithEpoch(dockHSig, floatHSig, exitingSig, cp.EnsureSessionEpoch(), cp.EnsureDockSnapDone(), 8, a.reducedReader(theme.Reader()))
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
 		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
@@ -399,11 +453,15 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 			if isCompactPad {
 				return s.Padding(0, 16)
 			}
-			pl, pr := kit.ChatColumnInsets(colWFn(), maxW)
+			pl, pr := kit.ChatColumnInsets(colWFn(), maxWMemo.Get())
 			return s.Padding(0, pr, 0, pl)
 		}),
 	).PassThrough(true).Children(func() {
-		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(maxW)).PassThrough(true)
+		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }),
+		).PassThrough(true)
 		colSize := cardCol.Size()
 		minH := cards.FrozenFloatMinHeight(exitingSig, colSize, floatHSig)
 		cardCol.Style(s.MinHeight(func() s.Length { return s.Px(minH.Get()) })).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, cp) })

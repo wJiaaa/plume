@@ -16,21 +16,21 @@ import (
 )
 
 func (a *view) toggleCmdK() {
-	if a.Overlays.CmdKOpen {
-		a.Overlays.CmdKOpen = false
-		a.Signals.Notify(kit.DomainOverlays)
+	if a.Overlays.CmdK.Open {
+		a.Overlays.CmdK.Open = false
+		a.SyncCmdKSignals()
 		return
 	}
 	a.CloseTransientPopovers()
 	a.SkinStudio.DialogOpen = false
-	a.Overlays.CmdKOpen = true
-	a.Overlays.CmdKQuery = ""
-	a.Overlays.CmdKPrevQuery = ""
-	a.Overlays.CmdKActive = 0
-	kit.EnsureScroll(&a.Overlays.CmdKScroll).ScrollTo(0, 0)
-	a.Signals.Notify(kit.DomainOverlays)
-	if a.Overlays.CmdKInputHandle.Valid() {
-		a.Overlays.CmdKInputHandle.Focus()
+	a.Overlays.CmdK.Open = true
+	a.Overlays.CmdK.Query = ""
+	a.Overlays.CmdK.PrevQuery = ""
+	a.Overlays.CmdK.Active = 0
+	kit.EnsureScroll(&a.Overlays.CmdK.Scroll).ScrollTo(0, 0)
+	a.SyncCmdKSignals()
+	if a.Overlays.CmdK.InputHandle.Valid() {
+		a.Overlays.CmdK.InputHandle.Focus()
 	}
 }
 
@@ -42,6 +42,38 @@ type CmdKEntry struct {
 	Subtitle string
 	Icon     *ui.SVG
 	Run      func()
+}
+
+// isHiddenSubsessionSummary 判断会话是否为插件归属的隐藏子会话或独立会话，供环境卡与通知归并共用。
+func isHiddenSubsessionSummary(s session.Summary) bool {
+	return s.SessionKind() != session.SessionKindTop
+}
+
+// resolveNotificationTarget 将隐藏子会话通知自动归并至其未归档的父顶层会话，绝不把隐藏子会话打开到主聊天舞台。
+func (a *view) resolveNotificationTarget(s session.Summary) (session.Summary, bool) {
+	if s.Archived {
+		return session.Summary{}, false
+	}
+	if !isHiddenSubsessionSummary(s) {
+		return s, true
+	}
+	cur := s
+	visited := map[string]bool{s.ID: true}
+	for {
+		pid := strings.TrimSpace(cur.ParentID())
+		if pid == "" || visited[pid] {
+			return session.Summary{}, false
+		}
+		visited[pid] = true
+		parent, ok := a.FindSession(pid)
+		if !ok || parent.Archived {
+			return session.Summary{}, false
+		}
+		if !isHiddenSubsessionSummary(parent) {
+			return parent, true
+		}
+		cur = parent
+	}
 }
 
 type cmdKViewSnap struct {
@@ -76,39 +108,35 @@ func (a *view) buildCmdKSnap(m locales.Messages, query string) cmdKViewSnap {
 	return cmdKViewSnap{entries: entries, keys: keys, byKey: byKey}
 }
 
-func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
-	q := strings.ToLower(strings.TrimSpace(query))
-	match := func(parts ...string) bool {
-		if q == "" {
-			return true
-		}
-		for _, part := range parts {
-			if strings.Contains(strings.ToLower(part), q) {
-				return true
-			}
-		}
-		return false
-	}
+type cmdKEntryCollector struct {
+	q       string
+	entries []CmdKEntry
+}
 
-	var entries []CmdKEntry
-	add := func(e CmdKEntry, keywords ...string) {
-		all := append([]string{e.Title, e.Subtitle, e.Group}, keywords...)
-		if match(all...) {
-			entries = append(entries, e)
+func (c *cmdKEntryCollector) add(e CmdKEntry, keywords ...string) {
+	if c.q == "" {
+		c.entries = append(c.entries, e)
+		return
+	}
+	for _, part := range append([]string{e.Title, e.Subtitle, e.Group}, keywords...) {
+		if strings.Contains(strings.ToLower(part), c.q) {
+			c.entries = append(c.entries, e)
+			return
 		}
 	}
+}
 
-	leaveStandalonePages := func() {
-		a.AgentRuntime.LeaveExtensions()
-		a.LeavePluginRailPage()
-		a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
-	}
+func (a *view) leaveStandalonePagesForCmdK() {
+	a.AgentRuntime.LeaveExtensions()
+	a.LeavePluginRailPage()
+	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+}
 
-	// 常用动作
-	add(CmdKEntry{
+func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messages) {
+	col.add(CmdKEntry{
 		ID: "act-new", Group: m.CmdKGroupAction(), Title: m.MenuNewChat(), Subtitle: kit.ShortcutLabel("N"), Icon: icons.SquarePen,
 		Run: func() {
-			leaveStandalonePages()
+			a.leaveStandalonePagesForCmdK()
 			if a.host.OpenSession != nil {
 				a.host.OpenSession("")
 			}
@@ -119,7 +147,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		if cur.Pinned {
 			pinLabel = m.CmdKUnpinCurrent()
 		}
-		add(CmdKEntry{
+		col.add(CmdKEntry{
 			ID: "act-pin", Group: m.CmdKGroupAction(), Title: pinLabel, Subtitle: cur.Title, Icon: icons.Pin,
 			Run: func() {
 				if a.host.SetSessionPinned != nil {
@@ -127,7 +155,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 				}
 			},
 		}, "pin")
-		add(CmdKEntry{
+		col.add(CmdKEntry{
 			ID: "act-archive", Group: m.CmdKGroupAction(), Title: m.CmdKArchiveCurrent(), Subtitle: cur.Title, Icon: icons.Archive,
 			Run: func() {
 				if a.host.SetSessionArchived != nil {
@@ -136,16 +164,14 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			},
 		}, "archive")
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		for idx, pe := range a.RT.Plugins.CmdKEntries(a.ActiveSessionID(), m) {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		for idx, pe := range a.RT.Ext.Plugins.CmdKEntries(a.ActiveSessionID(), m) {
 			if pe.Title == "" {
 				continue
 			}
-			id := pe.ID
-			if id == "" {
-				id = fmt.Sprintf("plugin-%d", idx)
-			} else {
-				id = "plugin-" + id
+			id := fmt.Sprintf("plugin-%d", idx)
+			if pe.ID != "" {
+				id = "plugin-" + pe.ID
 			}
 			group := pe.Group
 			if group == "" {
@@ -156,12 +182,8 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 				icon = icons.Box
 			}
 			run := pe.Run
-			add(CmdKEntry{
-				ID:       id,
-				Group:    group,
-				Title:    pe.Title,
-				Subtitle: pe.Subtitle,
-				Icon:     icon,
+			col.add(CmdKEntry{
+				ID: id, Group: group, Title: pe.Title, Subtitle: pe.Subtitle, Icon: icon,
 				Run: func() {
 					if run != nil {
 						run()
@@ -174,10 +196,10 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	if cur := a.ActivePanelTab(); a.Panels.PanelOpen && cur != nil && cur.Kind == state.PanelTerminal {
 		panelLabel = m.CmdKCloseTerminal()
 	}
-	add(CmdKEntry{
+	col.add(CmdKEntry{
 		ID: "act-panel", Group: m.CmdKGroupPanel(), Title: panelLabel, Subtitle: kit.CtrlShortcutLabel("`"), Icon: icons.SquareTerminal,
 		Run: func() {
-			leaveStandalonePages()
+			a.leaveStandalonePagesForCmdK()
 			if a.host.TogglePanelKindShortcut != nil {
 				a.host.TogglePanelKindShortcut(state.PanelTerminal)
 			}
@@ -186,10 +208,10 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	hasSession := strings.TrimSpace(a.ActiveSessionID()) != ""
 	hasCWD := strings.TrimSpace(a.CurrentSessionCWD()) != ""
 	if hasSession && hasCWD {
-		add(CmdKEntry{
+		col.add(CmdKEntry{
 			ID: "act-files-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenFiles(), Subtitle: kit.ShortcutLabel("P"), Icon: icons.FolderOpen,
 			Run: func() {
-				leaveStandalonePages()
+				a.leaveStandalonePagesForCmdK()
 				if a.host.OpenFilesPanel != nil {
 					a.host.OpenFilesPanel()
 				}
@@ -197,20 +219,21 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		}, "files", "tree", "explorer")
 	}
 	if hasCWD {
-		add(CmdKEntry{
+		col.add(CmdKEntry{
 			ID: "act-git-panel", Group: m.CmdKGroupPanel(), Title: m.ProjectMenuOpenGit(), Subtitle: kit.ShiftShortcutLabel("R"), Icon: icons.GitBranch,
 			Run: func() {
-				leaveStandalonePages()
+				a.leaveStandalonePagesForCmdK()
 				if a.host.OpenGitPanel != nil {
 					a.host.OpenGitPanel()
 				}
 			},
 		}, "git", "diff", "commit")
 	}
+}
 
-	// 去处：独立页面、换肤工坊与设置总入口
+func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m locales.Messages) {
 	placesGroup := "去处"
-	add(CmdKEntry{
+	col.add(CmdKEntry{
 		ID: "place-extensions", Group: placesGroup, Title: "扩展", Subtitle: "技能、连接器与插件市场", Icon: icons.Puzzle,
 		Run: func() {
 			a.Settings.SettingsOpen = false
@@ -221,9 +244,9 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			a.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays)
 		},
 	}, "extensions", "plugins", "skills", "connectors", "mcp", "扩展", "插件市场")
-	if a.RT != nil && a.RT.Plugins != nil {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
 		seenPages := map[string]struct{}{}
-		for _, spec := range a.RT.Plugins.RailPages(m) {
+		for _, spec := range a.RT.Ext.Plugins.RailPages(m) {
 			pageID := strings.TrimSpace(spec.ID)
 			if pageID == "" {
 				continue
@@ -245,7 +268,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 				ic = icons.Layers
 			}
 			pid := pageID
-			add(CmdKEntry{
+			col.add(CmdKEntry{
 				ID: "place-rail-" + pid, Group: placesGroup, Title: title, Subtitle: sub, Icon: ic,
 				Run: func() {
 					a.OpenPluginRailPage(pid)
@@ -254,7 +277,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			}, "page", pid, title, sub)
 		}
 	}
-	add(CmdKEntry{
+	col.add(CmdKEntry{
 		ID: "act-skin-studio", Group: placesGroup, Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
 		Run: func() {
 			if a.host.OpenSkinStudio != nil {
@@ -262,7 +285,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			}
 		},
 	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
-	add(CmdKEntry{
+	col.add(CmdKEntry{
 		ID: "place-settings", Group: placesGroup, Title: m.SettingsTitle(), Subtitle: kit.ShortcutLabel(","), Icon: icons.Settings,
 		Run: func() {
 			a.CloseTransientPopovers()
@@ -271,7 +294,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 		},
 	}, "settings", "preferences", "设置")
-	add(CmdKEntry{
+	col.add(CmdKEntry{
 		ID: "act-add-project", Group: m.CmdKGroupProject(), Title: m.CmdKAddProject(), Icon: icons.FolderPlus,
 		Run: func() {
 			if a.host.AddProjectFromDialog != nil {
@@ -281,7 +304,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	}, "project", "folder")
 	for _, proj := range a.Projects {
 		prj := proj
-		add(CmdKEntry{
+		col.add(CmdKEntry{
 			ID: "proj-" + prj.ID, Group: m.CmdKGroupProject(), Title: m.SidebarProjectNewSessionLabel(prj.Name), Subtitle: kit.ShortenHomePath(prj.Path), Icon: icons.FolderOpen,
 			Run: func() {
 				if a.host.NewChatInProject != nil {
@@ -290,8 +313,9 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			},
 		}, prj.Name, prj.Path)
 	}
+}
 
-	// 最近会话（未归档，按更新时间排）
+func (a *view) appendCmdKRecentSessionEntries(col *cmdKEntryCollector, m locales.Messages) {
 	var recent []session.Summary
 	for _, sess := range a.Sessions {
 		if !sess.Archived {
@@ -300,7 +324,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 	}
 	sort.SliceStable(recent, func(i, j int) bool { return recent[i].UpdatedAt > recent[j].UpdatedAt })
 	limit := len(recent)
-	if q == "" && limit > 8 {
+	if col.q == "" && limit > 8 {
 		limit = 8
 	}
 	for _, sessItem := range recent[:limit] {
@@ -318,7 +342,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		if sess.Pinned {
 			sub = m.CmdKPinnedPrefix(sub)
 		}
-		add(CmdKEntry{
+		col.add(CmdKEntry{
 			ID: "sess-" + sess.ID, Group: m.CmdKGroupSession(), Title: title, Subtitle: sub, Icon: icons.MessagesSquare,
 			Run: func() {
 				if a.host.OpenSession != nil {
@@ -327,7 +351,9 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			},
 		})
 	}
+}
 
+func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m locales.Messages) {
 	// 主题切换（工坊皮肤已接管配色时隐藏系统浅色/深色/跟随系统三项）
 	hasStudioSkin := a.host.HasActiveStudioSkin != nil && a.host.HasActiveStudioSkin()
 	if !hasStudioSkin {
@@ -335,7 +361,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		for i, src := range kit.ThemeSources {
 			source := src
 			label := themeLabels[i]
-			add(CmdKEntry{
+			col.add(CmdKEntry{
 				ID: "theme-" + string(source), Group: m.CmdKGroupTheme(), Title: m.CmdKThemePrefix(label), Icon: icons.Palette,
 				Run: func() {
 					if a.host.ChooseSkinStudioSystemTheme != nil {
@@ -345,12 +371,10 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			}, "theme", string(source))
 		}
 	}
-
-	// 设置直达
 	for _, grp := range state.SettingsNavGroups {
 		for _, item := range grp.Items {
 			sec := item
-			add(CmdKEntry{
+			col.add(CmdKEntry{
 				ID: "set-" + string(sec.ID), Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(sec.Label(m)), Icon: sec.Icon,
 				Run: func() {
 					a.SkinStudio.DialogOpen = false
@@ -361,10 +385,10 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			}, "settings")
 		}
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		for _, dyn := range a.RT.Plugins.SettingsNavEntries(m) {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		for _, dyn := range a.RT.Ext.Plugins.SettingsNavEntries(m) {
 			entry := dyn
-			add(CmdKEntry{
+			col.add(CmdKEntry{
 				ID: "set-" + entry.SectionID, Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(entry.Title), Icon: entry.Icon,
 				Run: func() {
 					a.SkinStudio.DialogOpen = false
@@ -375,6 +399,13 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			}, "settings", entry.PluginID, entry.Title)
 		}
 	}
+}
 
-	return entries
+func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
+	col := &cmdKEntryCollector{q: strings.ToLower(strings.TrimSpace(query))}
+	a.appendCmdKActionEntries(col, m)
+	a.appendCmdKPlaceAndProjectEntries(col, m)
+	a.appendCmdKRecentSessionEntries(col, m)
+	a.appendCmdKThemeAndSettingsEntries(col, m)
+	return col.entries
 }

@@ -214,7 +214,7 @@ func (a *view) buildNativeUIBlock(
 			}
 			sv := a.resolveSessionView(sessionID)
 			ownerMsg := findOwnerMessage(sv, msgID)
-			needStoreLoad := sv != nil && !sv.NativeUI.Loaded && a.RT != nil && a.RT.Store != nil
+			needStoreLoad := sv != nil && !sv.NativeUI.Loaded && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
 			if ownerMsg == nil || !ownerMsg.Done || (ownerMsg.Seq < 0 && msgID > 0) || needStoreLoad {
 				_ = a.Signals.Watch(kit.DomainChat)
 				sv = a.resolveSessionView(sessionID)
@@ -353,11 +353,11 @@ func resolveBlockState(view *state.SessionView, persistKey string) *nativeui.Blo
 }
 
 func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessionID string) {
-	if view == nil || sessionID == "" || view.NativeUI.Loaded || view.NativeUI.Loading || a.RT == nil || a.RT.Store == nil {
+	if view == nil || sessionID == "" || view.NativeUI.Loaded || view.NativeUI.Loading || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
 	view.NativeUI.Loading = true
-	rt, store, lifeCtx := a.RT, a.RT.Store, a.RT.LifeCtx
+	rt, store, lifeCtx := a.RT, a.RT.Data.Store, a.RT.LifeCtx
 	if lifeCtx == nil {
 		lifeCtx = context.Background()
 	}

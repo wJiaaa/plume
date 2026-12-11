@@ -6,32 +6,30 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"strconv"
+	"errors"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/infra/redact"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 // TruncateAfter 撤回会话记录时按时间戳截断诊断事件并单事务清除孤儿 parts。
 func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
-	if s == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
 	s.Flush()
-	s.lifeMu.RLock()
-	defer s.lifeMu.RUnlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dbClosed || s.db == nil {
-		return nil
-	}
 	ctx := context.Background()
-	if _, err := s.db.Execute(ctx, `DELETE FROM observations WHERE session = ? AND at >= ?`, sessionID, cutoffUnixMs); err != nil {
-		return err
-	}
-	if err := s.pruneOrphanPartsLocked(ctx, sessionID); err != nil {
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		if _, err := rw.Execute(ctx, `DELETE FROM observations WHERE session = ? AND at >= ?`, sessionID, cutoffUnixMs); err != nil {
+			return err
+		}
+		return pruneOrphanPartsLocked(ctx, rw, sessionID)
+	})
+	if err != nil {
+		if errors.Is(err, sqlitedb.ErrClosed) {
+			return nil
+		}
 		return err
 	}
 	if s.parts != nil {
@@ -43,22 +41,18 @@ func (s *Store) TruncateAfter(sessionID string, cutoffUnixMs int64) error {
 
 // DeleteSession 在删会话时同步清空该会话在 diagnostics.db 的全部 observations 与 parts。
 func (s *Store) DeleteSession(sessionID string) error {
-	if s == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
 	s.Flush()
-	s.lifeMu.RLock()
-	defer s.lifeMu.RUnlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dbClosed || s.db == nil {
-		return nil
-	}
-	_, err := s.db.Transaction(context.Background(), []sqlite.Statement{
+	_, err := s.eng.Tx(context.Background(), []sqlitedb.Statement{
 		{SQL: `DELETE FROM observations WHERE session = ?`, Args: []any{sessionID}},
 		{SQL: `DELETE FROM parts WHERE session = ?`, Args: []any{sessionID}},
 	})
 	if err != nil {
+		if errors.Is(err, sqlitedb.ErrClosed) {
+			return nil
+		}
 		return err
 	}
 	if s.parts != nil {
@@ -70,42 +64,42 @@ func (s *Store) DeleteSession(sessionID string) error {
 
 // KeepOnly 启动兜底 GC：删除不在 liveSessionIDs 中的孤儿会话诊断数据。
 func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
-	if s == nil {
+	if s == nil || s.eng == nil {
 		return nil
 	}
 	s.Flush()
-	s.lifeMu.RLock()
-	defer s.lifeMu.RUnlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dbClosed || s.db == nil {
-		return nil
-	}
 	ctx := context.Background()
-	rows, err := s.db.Query(ctx, `SELECT DISTINCT session FROM observations UNION SELECT DISTINCT session FROM parts`)
-	if err != nil {
-		return err
-	}
-	var stmts []sqlite.Statement
 	var removedSessions []string
-	for _, r := range rows.Values {
-		if len(r) == 0 {
-			continue
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, `SELECT DISTINCT session FROM observations UNION SELECT DISTINCT session FROM parts`)
+		if err != nil {
+			return err
 		}
-		sid := asString(r[0])
-		if sid != "" && !liveSessionIDs[sid] {
-			removedSessions = append(removedSessions, sid)
-			stmts = append(stmts,
-				sqlite.Statement{SQL: `DELETE FROM observations WHERE session = ?`, Args: []any{sid}},
-				sqlite.Statement{SQL: `DELETE FROM parts WHERE session = ?`, Args: []any{sid}},
-			)
+		var stmts []sqlitedb.Statement
+		for _, r := range rows.Values {
+			sid := sqlitedb.RowOf(r).String(0)
+			if sid != "" && !liveSessionIDs[sid] {
+				removedSessions = append(removedSessions, sid)
+				stmts = append(stmts,
+					sqlitedb.Statement{SQL: `DELETE FROM observations WHERE session = ?`, Args: []any{sid}},
+					sqlitedb.Statement{SQL: `DELETE FROM parts WHERE session = ?`, Args: []any{sid}},
+				)
+			}
 		}
-	}
-	if len(stmts) == 0 {
-		return nil
-	}
-	if _, err := s.db.Transaction(ctx, stmts); err != nil {
+		if len(stmts) == 0 {
+			return nil
+		}
+		_, err = rw.Transaction(ctx, stmts)
 		return err
+	})
+	if err != nil {
+		if errors.Is(err, sqlitedb.ErrClosed) {
+			return nil
+		}
+		return err
+	}
+	if len(removedSessions) == 0 {
+		return nil
 	}
 	if s.parts != nil {
 		s.parts.keepOnlySessions(liveSessionIDs)
@@ -119,34 +113,26 @@ func (s *Store) KeepOnly(liveSessionIDs map[string]bool) error {
 
 // CountParts 返回指定会话当前去重存储的 parts 数量（便于测试与存储诊断）。
 func (s *Store) CountParts(sessionID string) int {
-	if s == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return 0
 	}
 	s.Flush()
-	s.lifeMu.RLock()
-	defer s.lifeMu.RUnlock()
-	if s.dbClosed || s.rdb == nil {
+	row, ok, err := s.eng.QueryRowRO(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
+	if err != nil || !ok {
 		return 0
 	}
-	rows, err := s.rdb.Query(context.Background(), `SELECT COUNT(*) FROM parts WHERE session = ?`, sessionID)
-	if err != nil || len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
-		return 0
-	}
-	return int(asInt64(rows.Values[0][0]))
+	return row.Int(0)
 }
 
-func (s *Store) pruneOrphanPartsLocked(ctx context.Context, sessionID string) error {
-	rows, err := s.db.Query(ctx, `SELECT payload FROM observations WHERE session = ?`, sessionID)
+func pruneOrphanPartsLocked(ctx context.Context, rw *sqlitedb.DB, sessionID string) error {
+	rows, err := rw.Query(ctx, `SELECT payload FROM observations WHERE session = ?`, sessionID)
 	if err != nil {
 		return err
 	}
 	keep := map[string]bool{}
 	for _, r := range rows.Values {
-		if len(r) == 0 {
-			continue
-		}
 		var obs Observation
-		if json.Unmarshal([]byte(asString(r[0])), &obs) == nil && obs.RequestRef != nil {
+		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &obs) == nil && obs.RequestRef != nil {
 			if obs.RequestRef.SystemPromptHash != "" {
 				keep[obs.RequestRef.SystemPromptHash] = true
 			}
@@ -160,18 +146,15 @@ func (s *Store) pruneOrphanPartsLocked(ctx context.Context, sessionID string) er
 			}
 		}
 	}
-	pRows, err := s.db.Query(ctx, `SELECT hash FROM parts WHERE session = ?`, sessionID)
+	pRows, err := rw.Query(ctx, `SELECT hash FROM parts WHERE session = ?`, sessionID)
 	if err != nil {
 		return err
 	}
-	var stmts []sqlite.Statement
+	var stmts []sqlitedb.Statement
 	for _, r := range pRows.Values {
-		if len(r) == 0 {
-			continue
-		}
-		h := asString(r[0])
+		h := sqlitedb.RowOf(r).String(0)
 		if h != "" && !keep[h] {
-			stmts = append(stmts, sqlite.Statement{
+			stmts = append(stmts, sqlitedb.Statement{
 				SQL:  `DELETE FROM parts WHERE session = ? AND hash = ?`,
 				Args: []any{sessionID, h},
 			})
@@ -180,7 +163,7 @@ func (s *Store) pruneOrphanPartsLocked(ctx context.Context, sessionID string) er
 	if len(stmts) == 0 {
 		return nil
 	}
-	_, err = s.db.Transaction(ctx, stmts)
+	_, err = rw.Transaction(ctx, stmts)
 	return err
 }
 
@@ -206,31 +189,4 @@ func shortHash(body string) string {
 		return enc[:partHashChars]
 	}
 	return enc
-}
-
-func asInt64(v any) int64 {
-	switch x := v.(type) {
-	case int64:
-		return x
-	case int:
-		return int64(x)
-	case float64:
-		return int64(x)
-	case string:
-		n, _ := strconv.ParseInt(x, 10, 64)
-		return n
-	default:
-		return 0
-	}
-}
-
-func asString(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case []byte:
-		return string(x)
-	default:
-		return ""
-	}
 }

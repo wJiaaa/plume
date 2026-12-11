@@ -6,12 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -237,12 +237,8 @@ func copySeedFileNoSymlink(homeRoot, srcPath, dstPath string) {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
 		return
 	}
-	if err := os.WriteFile(dstPath, data, 0o600); err != nil {
+	if err := atomicfile.WritePrivate(dstPath, data); err != nil {
 		return
-	}
-	if runtime.GOOS != "windows" {
-		// 确保副本严格为仅属主可读写的 0600 权限。
-		_ = os.Chmod(dstPath, 0o600)
 	}
 	if !srcModTime.IsZero() {
 		// 保留源 mtime，供 agy 依据 cache/antigravity-keyring-unavailable 等标记文件时效判断。

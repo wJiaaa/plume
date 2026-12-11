@@ -62,7 +62,7 @@ func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
 	h.app.ModelIdx = 0 // 选中带 ContextTokens=400_000 的模型 A
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.Overlays.ContextMenuOpen = true
+	h.app.Overlays.Popovers.ContextOpen = true
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -487,7 +487,7 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h.tester.SetDark(true)
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.Overlays.ContextMenuOpen = true
+	h.app.Overlays.Popovers.ContextOpen = true
 	h.notifyAll()
 	h.tester.Frame()
 

@@ -22,6 +22,7 @@ const truncatedMarker = "\n\n… [truncated]"
 // FetchFormat 指定 web_fetch 返回的内容格式（默认 "text" 智能转换，"raw" 返回解码后原文）。
 type FetchFormat string
 
+// FetchFormatText 与 FetchFormatRaw 指定网页抓取返回提取后的纯文本还是原始正文。
 const (
 	FetchFormatText FetchFormat = "text"
 	FetchFormatRaw  FetchFormat = "raw"

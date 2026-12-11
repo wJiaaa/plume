@@ -58,14 +58,14 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 	ui.Column().Key(kp+"pr-sidebar-root").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		// 1. 顶部固定区：动作胶囊、常驻搜索框、常驻三态筛选条、多账号切换胶囊。
 		ui.Column().Key(kp+"pr-sidebar-top").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 10, 4, 10), s.Gap(6)).Children(func() {
-			ui.Show(func() bool { return !hasAcctsMemo.Get() }, func() { p.buildAddAccountCapsule(r, c, kp, reducedFn) })
+			ui.Show(func() bool { return !hasAcctsMemo.Get() }, func() { p.buildAddAccountCapsule(r, kp, reducedFn) })
 			ui.Show(hasAcctsMemo.Get, func() {
-				p.buildSidebarTopActionRow(r, c, kp, reducedFn)
-				p.buildSidebarSearchBox(r, c, kp)
-				p.buildSidebarFilterBar(r, c, kp, reducedFn)
+				p.buildSidebarTopActionRow(r, kp, reducedFn)
+				p.buildSidebarSearchBox(r, kp)
+				p.buildSidebarFilterBar(r, kp, reducedFn)
 			})
 			ui.Show(func() bool { return len(listSnapMemo.Get().enabledAccts) > 1 }, func() {
-				p.buildSidebarAccountPills(r, c, kp, listSnapMemo, reducedFn)
+				p.buildSidebarAccountPills(r, kp, listSnapMemo, reducedFn)
 			})
 		})
 
@@ -87,8 +87,8 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 			ui.Column().Key(kp+"pr-list-body").Style(s.Width(s.Fill), s.Padding(6, 10, 8, 10)).Children(func() {
 				ui.Show(func() bool { return !hasAcctsMemo.Get() }, func() {
 					ui.Column().Key(kp+"pr-sidebar-signed-out").Style(s.Width(s.Fill), s.Padding(24, 8), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text(prLocFn(c, locales.Messages.PrEmptyNoAccountsTitle)).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkFaint), s.TextAlign(s.Center))
-						ui.Text(prLocFn(c, locales.Messages.PrHostsSupported)).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(inkFaint), s.TextAlign(s.Center))
+						ui.Text(prLocFn(locales.Messages.PrEmptyNoAccountsTitle)).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkFaint), s.TextAlign(s.Center))
+						ui.Text(prLocFn(locales.Messages.PrHostsSupported)).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(inkFaint), s.TextAlign(s.Center))
 					})
 				})
 				ui.DynamicOn(func() string { return listSnapMemo.Get().firstErr }, func(errMsg string) {
@@ -106,7 +106,7 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 				}
 				ui.Show(listEmptyFn, func() {
 					ui.Column().Key(kp+"pr-sidebar-empty").Style(s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center)).Children(func() {
-						ui.Text(prLocFn(c, locales.Messages.PrEmptyListTitle)).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(inkFaint), s.TextAlign(s.Center))
+						ui.Text(prLocFn(locales.Messages.PrEmptyListTitle)).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(inkFaint), s.TextAlign(s.Center))
 					})
 				})
 
@@ -115,9 +115,9 @@ func (p *Plugin) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageS
 						p.buildPRGroupSection(r, c, kp, group, titleFn, emphasize, isFirstFn, listSnapMemo, req, scroll, scrollTopY, reducedFn)
 					})
 				}
-				emit(forge.GroupWaitingReview, prLocFn(c, locales.Messages.PrGroupWaitingReview), true, func() bool { return true })
-				emit(forge.GroupAuthored, prLocFn(c, locales.Messages.PrGroupAuthored), false, func() bool { return len(listSnapMemo.Get().visible.WaitingReview) == 0 })
-				emit(forge.GroupReviewed, prLocFn(c, locales.Messages.PrGroupReviewed), false, func() bool {
+				emit(forge.GroupWaitingReview, prLocFn(locales.Messages.PrGroupWaitingReview), true, func() bool { return true })
+				emit(forge.GroupAuthored, prLocFn(locales.Messages.PrGroupAuthored), false, func() bool { return len(listSnapMemo.Get().visible.WaitingReview) == 0 })
+				emit(forge.GroupReviewed, prLocFn(locales.Messages.PrGroupReviewed), false, func() bool {
 					vis := listSnapMemo.Get().visible
 					return len(vis.WaitingReview) == 0 && len(vis.Authored) == 0
 				})
@@ -134,23 +134,23 @@ func sidebarCapsuleAttr(cur theme.Palette, disabled bool) s.Attr {
 	return s.Of(parts...)
 }
 
-func (p *Plugin) buildAddAccountCapsule(r ui.Reader[theme.Palette], c *ui.Context, kp string, reducedFn func() bool) {
+func (p *Plugin) buildAddAccountCapsule(r ui.Reader[theme.Palette], kp string, reducedFn func() bool) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	row := ui.ButtonBase().Key(kp+"pr-add-account-btn").Group().Style(
 		s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Cursor(s.CursorPointer), s.TextColor(ink),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return sidebarCapsuleAttr(cur, false) }),
 		prPressAttr(r, reducedFn),
-	).Label(prLocFn(c, locales.Messages.PrEmptyAddAccount))
+	).Label(prLocFn(locales.Messages.PrEmptyAddAccount))
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			kit.AnimatedIconGroup(kp+"pr-add-account-ic", icons.UserPlus, 15, s.Color{})
-			ui.Text(prLocFn(c, locales.Messages.PrEmptyAddAccount)).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+			ui.Text(prLocFn(locales.Messages.PrEmptyAddAccount)).Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 		})
 	})
 	row.OnClick(func() { p.openHostingSettings() })
 }
 
-func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Context, kp string, reducedFn func() bool) {
+func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], kp string, reducedFn func() bool) {
 	refreshingMemo := p.pageRevBoolMemo(func() bool { return p.refreshing.Load() })
 	fgFn := func() s.Color {
 		cur := r.Get()
@@ -195,14 +195,14 @@ func (p *Plugin) buildSidebarTopActionRow(r ui.Reader[theme.Palette], c *ui.Cont
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return sidebarCapsuleAttr(cur, false) }),
 			prPressAttr(r, reducedFn),
-		).Label(prLocFn(c, locales.Messages.SettingsNavHosting))
-		theme.AttachTooltip(setBtn, prLocFn(c, locales.Messages.SettingsNavHosting), theme.TooltipBottom)
+		).Label(prLocFn(locales.Messages.SettingsNavHosting))
+		theme.AttachTooltip(setBtn, prLocFn(locales.Messages.SettingsNavHosting), theme.TooltipBottom)
 		setBtn.Children(func() { kit.AnimatedIconGroup(kp+"pr-settings-ic", icons.Settings2, 14.5, s.Color{}) })
 		setBtn.OnClick(func() { p.openHostingSettings() })
 	})
 }
 
-func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], c *ui.Context, kp string) {
+func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], kp string) {
 	box := ui.Row().Key(kp+"pr-search-box").Style(
 		s.Width(s.Fill), s.Height(30), s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -229,7 +229,7 @@ func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], c *ui.Context
 				}
 				return false
 			})
-		inp.Key(kp+"pr-search-input").Label(prLocFn(c, locales.Messages.PrSearchPlaceholder)).Style(
+		inp.Key(kp+"pr-search-input").Label(prLocFn(locales.Messages.PrSearchPlaceholder)).Style(
 			s.FontSize(12.5), s.Grow(1), s.MinWidth(0),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
 		).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
@@ -240,8 +240,8 @@ func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], c *ui.Context
 			action.IconButton(action.IconSpec{
 				Key:        kp + "pr-search-clear",
 				Icon:       icons.Close,
-				Label:      prLocFn(c, locales.Messages.CommonCancel),
-				Tooltip:    prLocFn(c, locales.Messages.CommonCancel),
+				Label:      prLocFn(locales.Messages.CommonCancel),
+				Tooltip:    prLocFn(locales.Messages.CommonCancel),
 				Size:       22,
 				IconSize:   13,
 				ShrinkZero: true,
@@ -251,7 +251,7 @@ func (p *Plugin) buildSidebarSearchBox(r ui.Reader[theme.Palette], c *ui.Context
 	})
 }
 
-func (p *Plugin) buildSidebarFilterBar(r ui.Reader[theme.Palette], c *ui.Context, kp string, reducedFn func() bool) {
+func (p *Plugin) buildSidebarFilterBar(r ui.Reader[theme.Palette], kp string, reducedFn func() bool) {
 	items := []struct {
 		id  string
 		lbl func(locales.Messages) string
@@ -271,7 +271,7 @@ func (p *Plugin) buildSidebarFilterBar(r ui.Reader[theme.Palette], c *ui.Context
 				}
 				return cur == f.id
 			})
-			labelFn := prLocFn(c, f.lbl)
+			labelFn := prLocFn(f.lbl)
 			btn := ui.ButtonBase().Key(kp+"pr-filter-"+f.id).Group().Style(
 				s.Grow(1), s.MinWidth(0), s.Height(28), s.Padding(0, 6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 				s.Dynamic(func() s.Attr {

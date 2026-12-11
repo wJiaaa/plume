@@ -220,9 +220,9 @@ func TestUISignalsAndScrollHelpers(t *testing.T) {
 	if chatSig.Peek() != 1 || sideSig.Peek() != 0 {
 		t.Fatalf("分域通知不应误触无关域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
 	}
-	bus.Notify(DomainAll)
+	bus.Notify()
 	if chatSig.Peek() != 2 || sideSig.Peek() != 1 {
-		t.Fatalf("全量通知应唤醒所有已订阅域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
+		t.Fatalf("空参全量通知应唤醒所有已订阅域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
 	}
 
 	ss := NewStreamSignals("hi", "", false)

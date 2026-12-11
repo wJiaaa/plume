@@ -27,17 +27,17 @@ import (
 
 // PersistSessionContextAsync 将 sessions.context 更新提交到 Runtime.DBWriter 串行队列，保证写盘严格 FIFO 保序与退出排空。
 func PersistSessionContextAsync(rt *state.Runtime, sessionID string, mutate func(*session.ContextRecord)) {
-	if rt == nil || rt.Store == nil || sessionID == "" || mutate == nil {
+	if rt == nil || rt.Data == nil || rt.Data.Store == nil || sessionID == "" || mutate == nil {
 		return
 	}
-	store := rt.Store
+	store := rt.Data.Store
 	task := func() {
 		if err := store.UpdateContext(context.Background(), sessionID, mutate); err != nil {
 			log.Printf("plume: persist session context failed for %q: %v", sessionID, err)
 		}
 	}
-	if rt.DBWriter != nil {
-		rt.DBWriter.Submit(task)
+	if rt.Data.DBWriter != nil {
+		rt.Data.DBWriter.Submit(task)
 		return
 	}
 	rt.Spawn(task)
@@ -152,10 +152,10 @@ func BuildPlanSessionLauncher(
 	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) workflow.PlanSessionLauncher {
 	return func(ctx context.Context, req workflow.PlanHandoffRequest) (string, error) {
-		if a == nil || a.RT == nil || a.RT.Store == nil || !a.RT.HasDispatch() || startTurn == nil {
+		if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || !a.RT.HasDispatch() || startTurn == nil {
 			return "", fmt.Errorf("plan handoff host unavailable")
 		}
-		src, err := a.RT.Store.Get(ctx, req.SourceSessionID)
+		src, err := a.RT.Data.Store.Get(ctx, req.SourceSessionID)
 		if err != nil {
 			return "", err
 		}
@@ -168,9 +168,9 @@ func BuildPlanSessionLauncher(
 		}
 		toolCallID := strings.TrimSpace(req.ToolCallID)
 		if toolCallID == "" {
-			toolCallID = latestSubmitPlanCallID(ctx, a.RT.Store, src.ID)
+			toolCallID = latestSubmitPlanCallID(ctx, a.RT.Data.Store, src.ID)
 		}
-		created, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
+		created, err := a.RT.Data.Store.CreateWithOptions(ctx, session.CreateOptions{
 			ProjectID:                  src.ProjectID,
 			CWD:                        src.CWD,
 			Title:                      title,
@@ -235,7 +235,7 @@ func BuildPlanSessionLauncher(
 					a.Sessions[0].Model = created.Model
 					a.Sessions[0].HarnessID = created.HarnessID
 				}
-				store := a.RT.Store
+				store := a.RT.Data.Store
 				sid := created.ID
 				mid := created.Model
 				hid := created.HarnessID
@@ -258,7 +258,7 @@ func BuildPlanSessionLauncher(
 				a.CurrentID = created.ID
 			}
 			view.Loading = false
-			a.RT.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
+			a.RT.Collab.SpawnedReports().RegisterSibling(src.ID, created.ID, created.Title)
 			startTurn(view, req.Prompt, nil, false, model)
 			notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
 			deskwin.NotifyPopoutWindows(a)
@@ -275,7 +275,7 @@ func BuildPlanSessionLauncher(
 			}
 		}
 		if handoffErr != nil {
-			_ = a.RT.Store.Delete(context.WithoutCancel(ctx), created.ID)
+			_ = a.RT.Data.Store.Delete(context.WithoutCancel(ctx), created.ID)
 			return "", handoffErr
 		}
 		return created.ID, nil

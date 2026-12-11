@@ -12,6 +12,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
@@ -58,7 +59,7 @@ func entryEndMs(e corediag.Entry) int64 {
 
 // buildTraceTimeline 渲染 40px 两行可框选时间线：上行 request、下行 tool-call，支持水平框选时间范围与单条点击定位。
 func buildTraceTimeline(
-	st *statediag.TracePanelState, bridge *traceBridge, timelineMemo *ui.Memo[*traceTimelineSnapshot], lbl Labels,
+	st *statediag.TracePanelState, bridge *traceBridge, timelineMemo *ui.Memo[*traceTimelineSnapshot],
 ) {
 	pal := theme.Reader()
 	hasCalls := ui.NewMemo(func() bool { return len(timelineMemo.Get().calls) > 0 })
@@ -79,7 +80,7 @@ func buildTraceTimeline(
 			track := ui.Box().Key("diag-trace-timeline").Style(
 				s.Width(s.Fill), s.Height(statediag.TimelineHeight),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.Overflow(s.Clip),
-			).Label(lbl.TimelineLabel)
+			).Label(locales.DiagTimelineLabel)
 			trackSize := track.Size()
 			bindTimelinePointer(track, st, bridge, timelineMemo)
 
@@ -104,7 +105,7 @@ func buildTraceTimeline(
 				ui.Show(watchRev(bridge.rev, func() bool { return st.TimeRange != nil }), func() {
 					action.Button(action.ButtonSpec{
 						Key:   "diag-tl-clear-range",
-						Label: func() string { return lbl.ClearRange },
+						Label: locales.DiagClearRange,
 						Tone:  action.ToneGhost,
 						Size:  action.SizeXS,
 						OnClick: func() {
@@ -252,7 +253,7 @@ func buildTimelineRangeOverlay(st *statediag.TracePanelState, bridge *traceBridg
 }
 
 func buildTraceList(
-	st *statediag.TracePanelState, bridge *traceBridge, filteredMemo *ui.Memo[*traceEntriesSnapshot], lbl Labels, ic Icons,
+	st *statediag.TracePanelState, bridge *traceBridge, filteredMemo *ui.Memo[*traceEntriesSnapshot], ic Icons,
 ) {
 	listScroll := st.ListScrollState()
 	type followSnap struct {
@@ -295,16 +296,16 @@ func buildTraceList(
 		).Children(func() {
 			ui.For(rowKeys, func(k traceRowKey) traceRowKey { return k }, func(k traceRowKey) {
 				if k.isTurn {
-					buildTurnHeaderRow(st, bridge, k.turn, k.turnIdx, lbl, ic)
+					buildTurnHeaderRow(st, bridge, k.turn, k.turnIdx, ic)
 					return
 				}
-				buildTraceEntryRow(st, bridge, k.entryID, filteredMemo, lbl)
+				buildTraceEntryRow(st, bridge, k.entryID, filteredMemo)
 			})
 		})
 	}).Style(s.MinWidth(0), s.Height(s.Fill))
 }
 
-func buildTurnHeaderRow(st *statediag.TracePanelState, bridge *traceBridge, turn, idx int, lbl Labels, ic Icons) {
+func buildTurnHeaderRow(st *statediag.TracePanelState, bridge *traceBridge, turn, idx int, ic Icons) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	isOpen := watchRev(bridge.rev, func() bool { return !st.CollapsedTurns[turn] })
@@ -313,7 +314,7 @@ func buildTurnHeaderRow(st *statediag.TracePanelState, bridge *traceBridge, turn
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 		}),
-	).Label(lbl.TurnLabel(turn)).Expanded(isOpen).OnClick(func() {
+	).Label(locales.DiagTurnLabel(turn)).Expanded(isOpen).OnClick(func() {
 		st.ToggleTurnCollapse(turn)
 		bridge.bump()
 	}).Children(func() {
@@ -325,13 +326,13 @@ func buildTurnHeaderRow(st *statediag.TracePanelState, bridge *traceBridge, turn
 					}
 					return 0
 				}))
-			ui.Text(lbl.TurnLabel(turn)).Style(
+			ui.Text(locales.DiagTurnLabel(turn)).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(inkFaint), s.SingleLine(true))
 		})
 	})
 }
 
-func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entID string, filteredMemo *ui.Memo[*traceEntriesSnapshot], lbl Labels) {
+func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entID string, filteredMemo *ui.Memo[*traceEntriesSnapshot]) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lookup := func() (corediag.Entry, bool) { return filteredMemo.Get().lookup(entID) }
@@ -341,11 +342,11 @@ func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entI
 		}
 		if ent.Source == corediag.SourceLifecycle {
 			if ent.Status == corediag.StatusDone {
-				return lbl.EndedTurn
+				return locales.DiagEndedTurn()
 			}
-			return lbl.StartedTurn
+			return locales.DiagStartedTurn()
 		}
-		return lbl.SourceText(ent.Source)
+		return diagSourceText(ent.Source)
 	}
 	row := ui.ButtonBase().Key("diag-entry-"+entID).Style(
 		s.Width(s.Fill), s.Height(traceRowHeight), s.Padding(0, theme.Space10), s.Cursor(s.CursorPointer),
@@ -358,7 +359,7 @@ func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entI
 		}),
 	).Label(func() string {
 		ent, _ := lookup()
-		return fmt.Sprintf("#%d %s %s", ent.Seq, lbl.SourceText(ent.Source), entrySummary(ent))
+		return fmt.Sprintf("#%d %s %s", ent.Seq, diagSourceText(ent.Source), entrySummary(ent))
 	})
 	ui.Watch(bridge.targetEntryID.Get, func(target, _ string) {
 		if target == entID && row.Valid() {
@@ -395,7 +396,7 @@ func buildTraceEntryRow(st *statediag.TracePanelState, bridge *traceBridge, entI
 				feedback.StatusDot(6, traceStatusColor(pal.Peek(), status), false)
 			})
 			ui.Text(readText(func(ent corediag.Entry) string {
-				return lbl.SourceText(ent.Source)
+				return diagSourceText(ent.Source)
 			})).Style(
 				s.Width(74), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"), s.NoShrink(true),
 			)

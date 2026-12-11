@@ -12,6 +12,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
@@ -21,24 +22,18 @@ import (
 
 // TasksHost 向后台任务面板注入会话任务快照、按需端口发现、日志读取与停止/打开链接回调。
 type TasksHost struct {
-	SessionID   string
 	Shown       bool
 	Reduced     bool
 	Now         time.Time
 	ScratchRoot string
-	Labels      Labels
 	Icons       Icons
 
-	Jobs      []bgjobs.JobSnapshot
-	Subagents []statediag.SubagentItem
-	LoadError string
-
-	// 可选 1.0 响应式读源与外部修订信号：非空时优先于静态快照字段使用。
-	SessionIDFunc func() string
-	JobsFunc      func() []bgjobs.JobSnapshot
-	SubagentsFunc func() []statediag.SubagentItem
-	LoadErrorFunc func() string
-	Revision      *ui.Signal[uint64]
+	// 1.0 响应式读源与外部修订信号。
+	SessionID func() string
+	Jobs      func() []bgjobs.JobSnapshot
+	Subagents func() []statediag.SubagentItem
+	LoadError func() string
+	Revision  *ui.Signal[uint64]
 
 	// OnDiscoverEndpoints 在面板打开时按需触发一次端口发现（仅在面板打开且尚未发现或点击刷新时调用）。
 	OnDiscoverEndpoints func(sessionID string, jobs []bgjobs.JobSnapshot)
@@ -58,31 +53,31 @@ type TasksHost struct {
 }
 
 func (h TasksHost) currentSessionID() string {
-	if h.SessionIDFunc != nil {
-		return h.SessionIDFunc()
+	if h.SessionID != nil {
+		return h.SessionID()
 	}
-	return h.SessionID
+	return ""
 }
 
 func (h TasksHost) currentJobs() []bgjobs.JobSnapshot {
-	if h.JobsFunc != nil {
-		return h.JobsFunc()
+	if h.Jobs != nil {
+		return h.Jobs()
 	}
-	return h.Jobs
+	return nil
 }
 
 func (h TasksHost) currentSubagents() []statediag.SubagentItem {
-	if h.SubagentsFunc != nil {
-		return h.SubagentsFunc()
+	if h.Subagents != nil {
+		return h.Subagents()
 	}
-	return h.Subagents
+	return nil
 }
 
 func (h TasksHost) currentLoadError() string {
-	if h.LoadErrorFunc != nil {
-		return strings.TrimSpace(h.LoadErrorFunc())
+	if h.LoadError != nil {
+		return strings.TrimSpace(h.LoadError())
 	}
-	return strings.TrimSpace(h.LoadError)
+	return ""
 }
 
 func (h TasksHost) nowAt(tick time.Time) time.Time {
@@ -103,7 +98,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	c := ui.Current()
 	sid := host.currentSessionID()
 	st.ResetForSession(sid)
-	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
+	ic := host.Icons.Resolve()
 
 	initNow := resolveInitTime(host.Now)
 	initJobs := host.currentJobs()
@@ -168,7 +163,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	}
 
 	ui.Column().Key("diag-tasks-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-		buildTasksToolbar(st, host, bridge, lbl, ic)
+		buildTasksToolbar(st, host, bridge, ic)
 
 		buildReactiveBanner("diag-tasks-load-err", feedback.BannerDanger, ic.Alert,
 			s.Padding(theme.Space6, theme.Space10, 0, theme.Space10),
@@ -183,7 +178,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 				if st.LocateMissing == "" {
 					return ""
 				}
-				return lbl.OutputGone
+				return locales.DiagOutputGone()
 			})
 
 		isEmpty := ui.NewMemo(func() bool {
@@ -196,8 +191,8 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 			feedback.EmptyState(feedback.EmptySpec{
 				Key:      "diag-tasks-empty",
 				Icon:     ic.Tasks,
-				Title:    func() string { return lbl.TasksTitle },
-				Subtitle: func() string { return lbl.TaskEmpty },
+				Title:    locales.DiagTasksTitle,
+				Subtitle: locales.DiagTaskEmpty,
 			})
 		}, func() {
 			layout.NativeScroll("diag-tasks-scroll", st.ScrollState(), layout.NativeScrollOptions{
@@ -209,27 +204,27 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 						s.Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10), s.Gap(theme.Space12),
 					).Children(func() {
 						ui.Show(func() bool { return len(runningJobIDs.Get())+len(runningSubIDs.Get()) > 0 }, func() {
-							buildTaskGroup("running", lbl.JobRunning,
+							buildTaskGroup("running", locales.DiagJobRunning,
 								func() int { return len(runningJobIDs.Get()) + len(runningSubIDs.Get()) },
 								func() string {
 									_ = bridge.rev.Get()
 									if st.DiscoveryError != "" {
-										return lbl.PortFailed(st.DiscoveryError)
+										return locales.DiagPortFailed(st.DiscoveryError)
 									}
 									return ""
 								},
 								nil, nil, ic, func() {
 									ui.For(runningSubIDs, func(id string) string { return id }, func(id string) {
-										buildSubagentCard(st, host, bridge, id, lookupSub, lbl, ic)
+										buildSubagentCard(st, host, bridge, id, lookupSub, ic)
 									})
 									ui.For(runningJobIDs, func(id string) string { return id }, func(id string) {
-										buildJobCard(st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
+										buildJobCard(st, host, bridge, id, lookupJob, ic, id == locatedID)
 									})
 								})
 						})
 
 						ui.Show(func() bool { return len(endedJobIDs.Get())+len(endedSubIDs.Get()) > 0 }, func() {
-							buildTaskGroup("ended", lbl.JobEnded,
+							buildTaskGroup("ended", locales.DiagJobEnded,
 								func() int { return len(endedJobIDs.Get()) + len(endedSubIDs.Get()) },
 								nil, bridge.endedOpen,
 								func() {
@@ -237,10 +232,10 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 									bridge.endedOpen.Set(st.EndedOpen)
 								}, ic, func() {
 									ui.For(endedSubIDs, func(id string) string { return id }, func(id string) {
-										buildSubagentCard(st, host, bridge, id, lookupSub, lbl, ic)
+										buildSubagentCard(st, host, bridge, id, lookupSub, ic)
 									})
 									ui.For(endedJobIDs, func(id string) string { return id }, func(id string) {
-										buildJobCard(st, host, bridge, id, lookupJob, lbl, ic, id == locatedID)
+										buildJobCard(st, host, bridge, id, lookupJob, ic, id == locatedID)
 									})
 								})
 						})
@@ -286,7 +281,7 @@ func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 	})
 }
 
-func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, lbl Labels, ic Icons) {
+func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, ic Icons) {
 	pal := theme.Reader()
 	ui.Row().Key("diag-tasks-toolbar").Style(
 		s.Width(s.Fill), s.NoShrink(true),
@@ -294,7 +289,11 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 		s.Gap(theme.Space6), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		form.Segmented("diag-tasks-filter", bridge.filter, []string{lbl.FilterAll, lbl.JobRunning, lbl.JobEnded}, true, func(sel int) {
+		form.SegmentedOptions("diag-tasks-filter", bridge.filter, []form.SegmentedOption{
+			{Label: locales.DiagFilterAll},
+			{Label: locales.DiagJobRunning},
+			{Label: locales.DiagJobEnded},
+		}, true, func(sel int) {
 			st.Filter = statediag.JobFilter(sel)
 			bridge.bump()
 		})
@@ -303,8 +302,8 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 			action.IconButton(action.IconSpec{
 				Key:      "diag-tasks-refresh",
 				Icon:     ic.Refresh,
-				Label:    func() string { return lbl.Refresh },
-				Tooltip:  func() string { return lbl.Refresh },
+				Label:    locales.DiagRefresh,
+				Tooltip:  locales.DiagRefresh,
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				OnClick: func() {
@@ -319,7 +318,7 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 }
 
 func buildTaskGroup(
-	kind, title string, countFn func() int, alertTipFn func() string,
+	kind string, title func() string, countFn func() int, alertTipFn func() string,
 	openSig *ui.Signal[bool], onToggle func(), ic Icons, body func(),
 ) {
 	pal := theme.Reader()

@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -15,7 +16,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host, ic Icons, reducedFn func() bool) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("memory-files-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
@@ -24,12 +25,12 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 			hasProjectData := st.HasProject && (len(st.Project.LearnedEntries) > 0 || strings.TrimSpace(st.Project.SummaryRaw) != "")
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(lbl.ProjectSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(locales.MemProjectSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 				ui.Spacer()
 				if st.HasProject {
 					action.Button(action.ButtonSpec{
 						Key:      "memory-clear-project-all",
-						Label:    func() string { return lbl.ClearAllProjectAction },
+						Label:    locales.MemClearAllProjectAction,
 						Icon:     ic.Trash,
 						Tone:     action.ToneDangerOutline,
 						Size:     action.SizeSM,
@@ -37,10 +38,10 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 						OnClick: func() {
 							st.setClearTarget(&ClearTarget{
 								Kind:        ClearKindProjectAll,
-								Title:       lbl.ClearProjectTitle,
-								Detail:      lbl.ClearProjectDetail(len(st.Project.LearnedEntries), strings.TrimSpace(st.Project.SummaryRaw) != ""),
+								Title:       locales.MemClearProjectTitle(),
+								Detail:      clearProjectDetailText(len(st.Project.LearnedEntries), strings.TrimSpace(st.Project.SummaryRaw) != ""),
 								Workspace:   wsRoot,
-								ConfirmText: lbl.ConfirmDelete,
+								ConfirmText: locales.MemConfirmDelete(),
 							})
 						},
 					})
@@ -52,7 +53,7 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					Key:    "memory-no-ws-banner",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.Folder,
-					Detail: func() string { return lbl.NoWorkspaceHint },
+					Detail: locales.MemNoWorkspaceHint,
 				})
 				return
 			}
@@ -62,8 +63,8 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					Key:    "memory-worktree-banner",
 					Tone:   feedback.BannerInfo,
 					Icon:   ic.GitBranch,
-					Title:  func() string { return lbl.WorktreeMainRepoTitle },
-					Detail: func() string { return lbl.WorktreeMainRepoDetail(st.Project.CanonicalPath) },
+					Title:  locales.MemWorktreeMainRepoTitle,
+					Detail: func() string { return locales.MemWorktreeMainRepoDetail(st.Project.CanonicalPath) },
 				})
 			}
 
@@ -77,16 +78,17 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 				}),
 			).Children(func() {
-				buildProjectContextBar(r, st, host, wsRoot, wsName, lbl, ic, reducedFn)
+				buildProjectContextBar(r, st, host, wsRoot, wsName, ic, reducedFn)
 
 				// 1. 项目 learned.md 文件行
+				learnedCount := len(st.Project.LearnedEntries)
 				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-learned",
 					Icon:           ic.FileText,
-					Title:          lbl.LearnedFileTitle,
-					Badge:          lbl.LearnedFileBadge,
+					Title:          locales.MemLearnedFileTitle,
+					Badge:          locales.MemLearnedFileBadge,
 					BadgeTone:      display.BadgeSuccess,
-					StatusText:     lbl.EntriesCount(len(st.Project.LearnedEntries)),
+					StatusText:     func() string { return locales.MemEntriesCount(learnedCount) },
 					Path:           st.Project.LearnedPath,
 					LastPromptedAt: st.Project.LearnedLastPromptedAt,
 					ClearDisabled:  len(st.Project.LearnedEntries) == 0,
@@ -94,8 +96,8 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					OnView: func() {
 						st.setPreview(&PreviewFile{
 							Kind:           "learned",
-							Title:          lbl.LearnedFileTitle,
-							Badge:          lbl.LearnedFileBadge,
+							Title:          locales.MemLearnedFileTitle(),
+							Badge:          locales.MemLearnedFileBadge(),
 							Path:           st.Project.LearnedPath,
 							Content:        st.Project.LearnedRaw,
 							LastPromptedAt: st.Project.LearnedLastPromptedAt,
@@ -104,28 +106,32 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					OnClear: func() {
 						st.setClearTarget(&ClearTarget{
 							Kind:        ClearKindLearned,
-							Title:       lbl.ClearLearnedTitle,
-							Detail:      lbl.ClearLearnedDetail(len(st.Project.LearnedEntries)),
+							Title:       locales.MemClearLearnedTitle(),
+							Detail:      locales.MemClearLearnedDetail(len(st.Project.LearnedEntries)),
 							Workspace:   wsRoot,
-							ConfirmText: lbl.ConfirmDelete,
+							ConfirmText: locales.MemConfirmDelete(),
 						})
 					},
-				}, lbl, ic)
+				}, ic)
 
 				// 2. 项目 MEMORY.md 文件行
 				hasSum := strings.TrimSpace(st.Project.SummaryRaw) != ""
-				sumStatus := lbl.SummaryEmpty
-				if hasSum {
-					sumStatus = lbl.SummaryPresent
-					if st.Project.LastSummarizedAt > 0 {
-						sumStatus = sumStatus + " · " + lbl.LastSummarizedPrefix + formatTimestamp(st.Project.LastSummarizedAt, "")
+				lastSumAt := st.Project.LastSummarizedAt
+				sumStatus := func() string {
+					if !hasSum {
+						return locales.MemSummaryEmpty()
 					}
+					s := locales.MemSummaryPresent()
+					if lastSumAt > 0 {
+						s += " · " + locales.MemLastSummarizedPrefix() + formatTimestamp(lastSumAt, "")
+					}
+					return s
 				}
 				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-summary",
 					Icon:           ic.Brain,
-					Title:          lbl.SummaryFileTitle,
-					Badge:          lbl.SummaryFileBadge,
+					Title:          locales.MemSummaryFileTitle,
+					Badge:          locales.MemSummaryFileBadge,
 					BadgeTone:      display.BadgeNeutral,
 					StatusText:     sumStatus,
 					Path:           st.Project.SummaryPath,
@@ -135,8 +141,8 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					OnView: func() {
 						st.setPreview(&PreviewFile{
 							Kind:           "summary",
-							Title:          lbl.SummaryFileTitle,
-							Badge:          lbl.SummaryFileBadge,
+							Title:          locales.MemSummaryFileTitle(),
+							Badge:          locales.MemSummaryFileBadge(),
 							Path:           st.Project.SummaryPath,
 							Content:        st.Project.SummaryRaw,
 							LastPromptedAt: st.Project.SummaryLastPromptedAt,
@@ -145,26 +151,26 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 					OnClear: func() {
 						st.setClearTarget(&ClearTarget{
 							Kind:        ClearKindSummary,
-							Title:       lbl.ClearSummaryTitle,
-							Detail:      lbl.ClearSummaryDetail,
+							Title:       locales.MemClearSummaryTitle(),
+							Detail:      locales.MemClearSummaryDetail(),
 							Workspace:   wsRoot,
-							ConfirmText: lbl.ConfirmDelete,
+							ConfirmText: locales.MemConfirmDelete(),
 						})
 					},
-				}, lbl, ic)
+				}, ic)
 			})
 
 			if !st.IsWorktree {
 				ui.Row().Key("memory-worktree-hint").Style(s.Width(s.Fill), s.Padding(0, theme.Space4), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 					ui.Icon(ic.GitBranch).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-					ui.Text(lbl.WorktreeGeneralHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+					ui.Text(locales.MemWorktreeGeneralHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 				})
 			}
 		})
 	})
 }
 
-func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, wsRoot, wsName string, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, wsRoot, wsName string, ic Icons, reducedFn func() bool) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -203,7 +209,7 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 						)
 					}),
 				).
-				Label(lbl.WorkspaceLabel).
+				Label(locales.MemWorkspaceLabel).
 				Expanded(openSig).
 				Ref(&st.ProjectAnchor)
 
@@ -251,7 +257,7 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 
 		if st.IsWorktree {
 			display.Badge(display.BadgeSpec{
-				Text: func() string { return lbl.WorktreeSharedBadge },
+				Text: locales.MemWorktreeSharedBadge,
 				Tone: display.BadgeInfo,
 			})
 		}
@@ -261,10 +267,10 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 type memoryRowSpec struct {
 	Key            string
 	Icon           *ui.SVG
-	Title          string
-	Badge          string
+	Title          func() string
+	Badge          func() string
 	BadgeTone      display.BadgeTone
-	StatusText     string
+	StatusText     func() string
 	Path           string
 	LastPromptedAt int64
 	ClearDisabled  bool
@@ -273,7 +279,7 @@ type memoryRowSpec struct {
 	OnClear        func()
 }
 
-func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labels, ic Icons) {
+func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -288,7 +294,10 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labe
 		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
 	}
 	row := ui.Row().Key(spec.Key).Style(rowAttrs...)
-	promptedText := lbl.LastPromptedPrefix + formatTimestamp(spec.LastPromptedAt, lbl.NeverPrompted)
+	lastPromptedAt := spec.LastPromptedAt
+	promptedText := func() string {
+		return locales.MemLastPromptedPrefix() + formatTimestamp(lastPromptedAt, locales.MemNeverPrompted())
+	}
 
 	// 左侧点击整行打开只读查看弹窗，右侧独立清空按钮，避免按钮嵌套。
 	row.Children(func() {
@@ -296,7 +305,7 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labe
 			s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip),
 			s.Padding(theme.Space12, theme.Space12, theme.Space12, theme.Space16),
 			s.Cursor(s.CursorPointer),
-		).Label(lbl.ViewNamed(spec.Title))
+		).Label(func() string { return locales.MemViewNamed(spec.Title()) })
 		viewBtn.OnHover(viewHovered.Set)
 		viewBtn.OnClick(spec.OnView)
 		viewBtn.Children(func() {
@@ -312,7 +321,7 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labe
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 						ui.Text(spec.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-						display.Badge(display.BadgeSpec{Text: func() string { return spec.Badge }, Tone: spec.BadgeTone})
+						display.Badge(display.BadgeSpec{Text: spec.Badge, Tone: spec.BadgeTone})
 						ui.Text(spec.StatusText).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
@@ -330,8 +339,8 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, lbl Labe
 			action.IconButton(action.IconSpec{
 				Key:      spec.Key + "-clear",
 				Icon:     ic.Trash,
-				Label:    func() string { return lbl.ClearNamed(spec.Title) },
-				Tooltip:  func() string { return lbl.ClearNamed(spec.Title) },
+				Label:    func() string { return locales.MemClearNamed(spec.Title()) },
+				Tooltip:  func() string { return locales.MemClearNamed(spec.Title()) },
 				Size:     theme.HeightSM,
 				IconSize: 13.5,
 				Tone:     action.IconToneDangerHover,

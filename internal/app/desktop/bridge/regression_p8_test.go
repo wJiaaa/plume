@@ -28,7 +28,7 @@ func TestP8DropRoutesUsingLivePanelHandleBounds(t *testing.T) {
 		return true
 	}
 	h := &Host{
-		AttachFilePaths: func(paths []string) {
+		AttachFilePaths: func(_ *state.ChatPane, paths []string) {
 			attachedMain = append(attachedMain, paths...)
 		},
 	}

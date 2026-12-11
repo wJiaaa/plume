@@ -49,7 +49,6 @@ type TodoTimelineSnap struct {
 	ModelID      string
 	ModelName    string
 	TotalDoneSec int
-	Report       *workflow.PlanReport
 }
 
 // TodoCacheEntry 缓存会话待办清单与时间线元数据的提取结果，避免每帧重复 json.Unmarshal 与全量扫描。

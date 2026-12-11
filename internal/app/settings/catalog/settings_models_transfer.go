@@ -117,12 +117,10 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					ui.DynamicOn(selRev.Get, func(uint64) {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-							for _, entry := range d.Preview.Entries {
-								buildProviderImportRow(entry, d, bump, m)
-							}
-						})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+						for _, entry := range d.Preview.Entries {
+							buildProviderImportRow(entry, d, selRev, bump, m)
+						}
 					})
 				})
 				if d.Preview.Dropped > 0 {
@@ -156,35 +154,33 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 	})
 }
 
-func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, onToggle func(), m locales.Messages) {
+func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, selRev *ui.Signal[uint64], onToggle func(), m locales.Messages) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	id := entry.Provider.ID
-	checked := d.Selected[id]
+	isChecked := ui.NewMemo(func() bool {
+		_ = selRev.Get()
+		return d.Selected[id]
+	})
 	row := ui.ButtonBase().Key("pimp-row-"+id).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space10),
 		s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			bg, border, hoverBg := cur.Card, cur.Line, cur.CardHover.Alpha(0.4)
-			if checked {
+			if isChecked.Get() {
 				bg, border, hoverBg = cur.Accent.Alpha(0.04), cur.Accent.Alpha(0.4), cur.Accent.Alpha(0.04)
 			}
 			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border), s.Hover(s.Background(hoverBg)), theme.HoverAttr(cur.Animating))
 		}),
-	).Label(entry.Provider.Name).Checked(checked)
+	).Label(entry.Provider.Name).Checked(isChecked)
 	row.Children(func() {
-		cbIc := icons.Square
-		if checked {
-			cbIc = icons.CheckSquare
-		}
-		ui.Icon(cbIc).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color {
-			if checked {
-				return r.Get().Accent
-			}
-			return r.Get().InkFaint
-		}))
+		ui.Show(isChecked, func() {
+			ui.Icon(icons.CheckSquare).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })))
+		}, func() {
+			ui.Icon(icons.Square).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(inkFaint))
+		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Text(entry.Provider.Name).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true), s.MinWidth(0))

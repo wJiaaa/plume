@@ -160,10 +160,8 @@ func buildSectionItemRow(
 		icon = icons.FileText
 	}
 	iconAttrs := []s.Attr{s.Width(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
-	if item.IconColorFn != nil {
-		iconAttrs = append(iconAttrs, s.TextColor(theme.ColorOf(pal, item.IconColorFn)))
-	} else if item.IconColor.IsSet() {
-		iconAttrs = append(iconAttrs, s.TextColor(item.IconColor))
+	if item.IconColor != nil {
+		iconAttrs = append(iconAttrs, s.TextColor(theme.ColorOf(pal, item.IconColor)))
 	} else {
 		iconAttrs = append(iconAttrs, theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.TextColor(cur.Icon), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))

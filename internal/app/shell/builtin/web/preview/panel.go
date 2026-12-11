@@ -195,7 +195,7 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 		s.Overflow(s.Clip),
 	).Children(func() {
 		ui.Show(func() bool { return !panelMemo.Get().ok }, func() {
-			curM := locNow(c)
+			curM := locNow()
 			feedback.EmptyState(feedback.EmptySpec{
 				Key:      fmt.Sprintf("preview-panel-empty-%d", req.TabID),
 				Icon:     icons.LayoutGrid,
@@ -219,7 +219,7 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 				ui.Show(func() bool { return panelMemo.Get().hasTweaks }, func() {
 					action.Button(action.ButtonSpec{
 						Key:   fmt.Sprintf("preview-panel-tweak-%d", req.TabID),
-						Label: locFn(c, locales.Messages.PreviewWebTweakToggle),
+						Label: locFn(locales.Messages.PreviewWebTweakToggle),
 						Icon:  icons.Sliders,
 						Tone:  action.ToneGhost,
 						Size:  action.SizeXS,
@@ -233,16 +233,16 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 				action.IconButton(action.IconSpec{
 					Key:        fmt.Sprintf("preview-panel-copy-%d", req.TabID),
 					Icon:       icons.Copy,
-					Label:      locFn(c, locales.Messages.PreviewWebCopyFullPage),
-					Tooltip:    locFn(c, locales.Messages.PreviewWebCopyFullPage),
+					Label:      locFn(locales.Messages.PreviewWebCopyFullPage),
+					Tooltip:    locFn(locales.Messages.PreviewWebCopyFullPage),
 					Size:       theme.HeightSM,
 					IconSize:   13,
 					ShrinkZero: true,
-					OnClick:    func() { p.copyFullPageAsync(panelMemo.Peek().snap.ID, locNow(c)) },
+					OnClick:    func() { p.copyFullPageAsync(panelMemo.Peek().snap.ID, locNow()) },
 				})
 				action.Button(action.ButtonSpec{
 					Key:   fmt.Sprintf("preview-panel-return-%d", req.TabID),
-					Label: locFn(c, locales.Messages.PreviewWebReturnToChat),
+					Label: locFn(locales.Messages.PreviewWebReturnToChat),
 					Tone:  action.ToneOutline,
 					Size:  action.SizeXS,
 					OnClick: func() {
@@ -297,7 +297,7 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 				if tweakSnapID == "" {
 					return
 				}
-				p.buildTweakBar(r, c, "preview-panel-"+tweakSnapID, panelMemo.Peek().snap, revFn)
+				p.buildTweakBar(r, "preview-panel-"+tweakSnapID, panelMemo.Peek().snap, revFn)
 			})
 		})
 	})

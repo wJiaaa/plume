@@ -5,41 +5,36 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo"
+	"log"
 	"os"
+	"strings"
+
+	"github.com/egoist/mygo"
+
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	storageprefs "plume/internal/infra/storage/prefs"
-	"strings"
 )
 
-// preferences 是界面上人选过的东西，存在数据目录的 preferences.json。
+// Preferences 是界面上用户选择的持久化偏好，存在数据目录的 preferences.json（全字段单轨存储）。
 type Preferences struct {
 	// Theme 是 mygo.ThemeSource 的取值：system、light、dark。
 	Theme string `json:"theme"`
-	// Accent 是历史预设下标（0..4），保留用于兼容老配置；AccentColor 非空时优先生效。
-	Accent int `json:"accent"`
-	// AccentColor 及浅/深背景与前景色均为可选 #RRGGBB 自定义色值。
-	// LightAccentColor / DarkAccentColor 为浅/深模式独立强调色，空值时回退旧字段 AccentColor 与 Accent 下标。
-	AccentColor      string `json:"accentColor,omitempty"`
+	// LightAccentColor / DarkAccentColor 及浅/深背景与前景色均为可选 #RRGGBB 自定义色值。
 	LightAccentColor string `json:"lightAccentColor,omitempty"`
 	DarkAccentColor  string `json:"darkAccentColor,omitempty"`
 	LightBackground  string `json:"lightBackground,omitempty"`
 	LightForeground  string `json:"lightForeground,omitempty"`
 	DarkBackground   string `json:"darkBackground,omitempty"`
 	DarkForeground   string `json:"darkForeground,omitempty"`
-	// UIFont / CodeFont 为用户自定义界面与代码字体栈（空表示跟随系统默认）。
-	// LightUIFont / DarkUIFont 为浅/深模式独立 UI 字体栈，空值时回退旧字段 UIFont。
-	UIFont      string `json:"uiFont,omitempty"`
+	// LightUIFont / DarkUIFont / CodeFont 为浅/深模式独立界面字体栈与代码字体栈（空表示跟随系统默认）。
 	LightUIFont string `json:"lightUiFont,omitempty"`
 	DarkUIFont  string `json:"darkUiFont,omitempty"`
 	CodeFont    string `json:"codeFont,omitempty"`
-	// Contrast 调整界面层级对比度（0.0–1.0），nil 表示默认 0.6；
-	// LightContrast / DarkContrast 为浅/深模式独立对比度，nil 时回退 Contrast。
-	Contrast      *float64 `json:"contrast,omitempty"`
+	// LightContrast / DarkContrast 为浅/深模式独立界面层级对比度（0.0–1.0），nil 表示默认 0.6。
 	LightContrast *float64 `json:"lightContrast,omitempty"`
 	DarkContrast  *float64 `json:"darkContrast,omitempty"`
 	// UsePointerCursor 控制悬停按钮与可交互控件时是否使用手型指针光标（缺省 nil 表示关闭，对齐 Electron）。
@@ -52,8 +47,6 @@ type Preferences struct {
 	TodoPosition string `json:"todoPosition,omitempty"`
 	// DiffMarkers 控制差异标记样式："color"（默认色条）或 "symbols"（+/- 符号）。
 	DiffMarkers string `json:"diffMarkers,omitempty"`
-	// CodeTheme 为历史兼容字段（旧 5 套预设 id），新写入改用 CodeLightTheme / CodeDarkTheme。
-	CodeTheme string `json:"codeTheme,omitempty"`
 	// CodeLightTheme / CodeDarkTheme 分别控制浅色与深色模式的代码高亮主题 id。
 	CodeLightTheme string `json:"codeLightTheme,omitempty"`
 	CodeDarkTheme  string `json:"codeDarkTheme,omitempty"`
@@ -97,10 +90,8 @@ type Preferences struct {
 	TitleModel string `json:"titleModel,omitempty"`
 	// Personalization 保存「设置 › 个性化」中的全局自定义指令与语气风格偏好。
 	Personalization *PersonalizationPrefs `json:"personalization,omitempty"`
-	// RetryPolicy 存储网络/上游双规则重试策略；RetryEnabled / RetryMaxAttempts 仅保留用于兼容旧版 preferences.json。
-	RetryPolicy      *llm.RetryPolicy `json:"retryPolicy,omitempty"`
-	RetryEnabled     *bool            `json:"retryEnabled,omitempty"`
-	RetryMaxAttempts int              `json:"retryMaxAttempts,omitempty"`
+	// RetryPolicy 存储网络/上游双规则重试策略。
+	RetryPolicy *llm.RetryPolicy `json:"retryPolicy,omitempty"`
 	// SystemNotifications 控制后台会话跑完或出错时是否发系统通知，默认开。
 	SystemNotifications *bool `json:"systemNotifications,omitempty"`
 	// KeepAwake 控制有会话在跑时是否阻止系统休眠，默认开。
@@ -141,6 +132,8 @@ type Preferences struct {
 	PanelSessions map[string]SavedPanelState `json:"panelSessions,omitempty"`
 	// UpdateCheckHours 控制自动检查更新频率（小时，0 表示仅手动，nil 表示默认 6 小时）。
 	UpdateCheckHours *int `json:"updateCheckHours,omitempty"`
+	// UpdateChannel 控制应用自动更新订阅渠道（"stable" 稳定版，默认；"beta" 预览版）。
+	UpdateChannel string `json:"updateChannel,omitempty"`
 	// PreferredEditor 记住外部打开文件时的首选本机编辑器 ID（空表示自动优先 Zed）。
 	PreferredEditor string `json:"preferredEditor,omitempty"`
 	// CollapseProjectOnArchive 控制归档项目全部聊天后是否自动收起该项目分组。
@@ -194,14 +187,10 @@ func (p Preferences) FontSmoothingEnabled() bool {
 	return p.FontSmoothing == nil || *p.FontSmoothing
 }
 
-func (p Preferences) ContrastValue() float64 {
-	if p.Contrast == nil {
-		return 0.6
-	}
-	return min(max(*p.Contrast, 0.0), 1.0)
-}
+// DefaultContrast 是未单独设置对比度时的默认界面层级对比度。
+const DefaultContrast = 0.6
 
-// ContrastValueFor 返回指定明暗模式下的界面层级对比度（0.0–1.0），未单独设置时无缝回退旧字段 Contrast。
+// ContrastValueFor 返回指定明暗模式下的界面层级对比度（0.0–1.0），未设置时回落默认 0.6。
 func (p Preferences) ContrastValueFor(dark bool) float64 {
 	if dark && p.DarkContrast != nil {
 		return min(max(*p.DarkContrast, 0.0), 1.0)
@@ -209,7 +198,7 @@ func (p Preferences) ContrastValueFor(dark bool) float64 {
 	if !dark && p.LightContrast != nil {
 		return min(max(*p.LightContrast, 0.0), 1.0)
 	}
-	return p.ContrastValue()
+	return DefaultContrast
 }
 
 // UsePointerCursorEnabled 返回是否启用手型指针光标偏好（缺省关闭）。
@@ -244,17 +233,6 @@ func (p Preferences) AutoTitleEnabled() bool {
 func (p Preferences) ResolvedRetryPolicy() llm.RetryPolicy {
 	if p.RetryPolicy != nil {
 		return llm.NormalizeRetryPolicy(*p.RetryPolicy)
-	}
-	if p.RetryEnabled != nil || p.RetryMaxAttempts > 0 {
-		pol := llm.DefaultRetryPolicy()
-		if p.RetryEnabled != nil && !*p.RetryEnabled {
-			return llm.NoRetryPolicy()
-		}
-		if p.RetryMaxAttempts >= 1 && p.RetryMaxAttempts <= 8 {
-			pol.Network.Retries = llm.RetryInt(p.RetryMaxAttempts)
-			pol.Upstream.Retries = llm.RetryInt(p.RetryMaxAttempts)
-		}
-		return llm.NormalizeRetryPolicy(pol)
 	}
 	return llm.DefaultRetryPolicy()
 }
@@ -293,6 +271,23 @@ func (p Preferences) ResolvedUpdateCheckHours() int {
 		return 0
 	}
 	return v
+}
+
+const (
+	// UpdateChannelStable 为正式稳定版更新渠道。
+	UpdateChannelStable = "stable"
+	// UpdateChannelBeta 为预览测试版更新渠道。
+	UpdateChannelBeta = "beta"
+)
+
+// ResolvedUpdateChannel 返回归一化后的更新发布渠道（缺省或非法值回退为 stable）。
+func (p Preferences) ResolvedUpdateChannel() string {
+	switch strings.ToLower(strings.TrimSpace(p.UpdateChannel)) {
+	case UpdateChannelBeta, "prerelease", "preview":
+		return UpdateChannelBeta
+	default:
+		return UpdateChannelStable
+	}
 }
 
 // PersonalizationPrefs 保存全局自定义指令与交流语气风格偏好。
@@ -369,7 +364,7 @@ func PreferencesPath(dataDir string) string {
 	return storageprefs.Path(dataDir)
 }
 
-// loadPreferences 读偏好；还没有这个文件时用默认值。读不懂时报错，不当成默认值：存下来就把人选过的全盖掉了。
+// LoadPreferences 读取偏好文件；不存在时返回默认值；发现历史双轨字段时于加载边界一次性吸收并原子回写纯净新格式。
 func LoadPreferences(dataDir string) (Preferences, error) {
 	prefs := DefaultPreferences()
 	raw, err := os.ReadFile(PreferencesPath(dataDir))
@@ -382,11 +377,19 @@ func LoadPreferences(dataDir string) (Preferences, error) {
 	if err := json.Unmarshal(raw, &prefs); err != nil {
 		return DefaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(PreferencesPath(dataDir), err.Error()))
 	}
-	if prefs.Accent < 0 || prefs.Accent >= len(AccentPresets) {
-		prefs.Accent = 0
+	upgraded, uerr := UpgradeRawPreferences(raw, &prefs)
+	if uerr != nil {
+		return DefaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(PreferencesPath(dataDir), uerr.Error()))
 	}
 	prefs.SidebarWidth = NormalizeSidebarWidth(prefs.SidebarWidth)
 	prefs.PanelWidth = NormalizePanelWidth(prefs.PanelWidth)
+	if upgraded && strings.TrimSpace(dataDir) != "" {
+		if body, merr := json.MarshalIndent(prefs, "", "  "); merr == nil {
+			if werr := WritePreferences(dataDir, body); werr != nil {
+				log.Printf("plume: write upgraded preferences failed: %v", werr)
+			}
+		}
+	}
 	return prefs, nil
 }
 

@@ -159,8 +159,7 @@ func MarkNumber(n int) ui.Element {
 type UIDomain uint8
 
 const (
-	DomainAll UIDomain = iota
-	DomainTheme
+	DomainTheme UIDomain = iota
 	DomainLayout
 	DomainSidebar
 	DomainChat
@@ -176,19 +175,12 @@ const (
 // 各大物理区域仅订阅自身域信号，实现流式输出与局部交互时的零无关重绘。
 type UISignals struct {
 	sigs [domainCount]*ui.Signal[uint64]
-	all  *ui.Signal[uint64]
 }
 
 // Signal 返回指定渲染域的单调递增版本号信号（首次读取时惰性创建）。
 func (u *UISignals) Signal(d UIDomain) *ui.Signal[uint64] {
-	if u == nil {
+	if u == nil || d >= domainCount {
 		return nil
-	}
-	if d == DomainAll || d >= domainCount {
-		if u.all == nil {
-			u.all = ui.NewSignal[uint64](0)
-		}
-		return u.all
 	}
 	if u.sigs[d] == nil {
 		u.sigs[d] = ui.NewSignal[uint64](0)
@@ -204,34 +196,24 @@ func (u *UISignals) Watch(d UIDomain) uint64 {
 	return 0
 }
 
-// Notify 递增目标渲染域修订号；空参数或含 DomainAll 时唤醒全部已订阅域。
+// Notify 递增目标渲染域修订号；空参数时唤醒全部已订阅域。
 func (u *UISignals) Notify(domains ...UIDomain) {
 	if u == nil {
 		return
 	}
-	all := len(domains) == 0
-	for _, d := range domains {
-		if d == DomainAll {
-			all = true
-			break
-		}
-	}
-	if all {
-		for i := UIDomain(1); i < domainCount; i++ {
+	if len(domains) == 0 {
+		for i := UIDomain(0); i < domainCount; i++ {
 			if sig := u.sigs[i]; sig != nil {
 				sig.Set(sig.Peek() + 1)
 			}
 		}
-	} else {
-		for _, d := range domains {
-			if d > DomainAll && d < domainCount {
-				sig := u.Signal(d)
-				sig.Set(sig.Peek() + 1)
-			}
-		}
+		return
 	}
-	if u.all != nil {
-		u.all.Set(u.all.Peek() + 1)
+	for _, d := range domains {
+		if d < domainCount {
+			sig := u.Signal(d)
+			sig.Set(sig.Peek() + 1)
+		}
 	}
 }
 

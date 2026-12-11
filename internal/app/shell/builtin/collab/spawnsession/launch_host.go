@@ -27,28 +27,28 @@ func (h *hostAdapter) Store() *session.Store {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	return h.p.app.RT.Store
+	return h.p.app.RT.Data.Store
 }
 
 func (h *hostAdapter) TurnCauses() *delivery.CauseTracker {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	return h.p.app.RT.TurnCauses
+	return h.p.app.RT.Collab.Causes()
 }
 
 func (h *hostAdapter) SpawnedReports() *delivery.SpawnedReportTracker {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	return h.p.app.RT.SpawnedReports
+	return h.p.app.RT.Collab.SpawnedReports()
 }
 
 func (h *hostAdapter) CollabHub() *delivery.CollabHub {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	return h.p.app.RT.CollabHub
+	return h.p.app.RT.Collab.Hub()
 }
 
 func (h *hostAdapter) WorktreeRootDir(_ session.Summary) string {
@@ -112,8 +112,8 @@ func (h *hostAdapter) ArchiveSession(ctx context.Context, sessionID string) erro
 		})
 		return nil
 	}
-	if a.RT.Store != nil {
-		updated, err := a.RT.Store.SetArchived(ctx, sessionID, true)
+	if a.RT.Data.Store != nil {
+		updated, err := a.RT.Data.Store.SetArchived(ctx, sessionID, true)
 		if err != nil {
 			return err
 		}

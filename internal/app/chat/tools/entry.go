@@ -27,8 +27,7 @@ type Host struct {
 	Markdown *chatmd.Host
 
 	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool)
-	EffectivePermission     func() (mode agent.PermissionMode, tightened bool, warnings []string)
-	EffectivePermissionFor  func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
+	EffectivePermission     func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
 	HasModalBackdropOpen    func() bool
 	OpenFilePreview         func(filePath string)
@@ -287,16 +286,16 @@ func (a *view) baseRequestCardReq(cp *state.ChatPane, pa *state.PendingApproval)
 }
 
 func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingApproval) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || isProtectedRequestCard(a.App, pa) {
 		return false
 	}
 	_ = a.Signals.Watch(kit.DomainPlugins)
-	return a.RT.Plugins.FindRequestCardContributor(a.baseRequestCardReq(cp, pa)) != nil
+	return a.RT.Ext.Plugins.FindRequestCardContributor(a.baseRequestCardReq(cp, pa)) != nil
 }
 
 func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, hostManagedMotion bool) bool {
 	// 核心审批判定会顺带按应用语言组装风险说明，但结果与语言无关：Untrack 求值，避免构建体内读语言触发整窗重建。
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || ui.Untrack(func() bool { return isProtectedRequestCard(a.App, pa) }) {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || ui.Untrack(func() bool { return isProtectedRequestCard(a.App, pa) }) {
 		return false
 	}
 	req := a.baseRequestCardReq(cp, pa)
@@ -320,15 +319,12 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		}
 		req.Payload, _ = json.Marshal(obj)
 	}
-	if readExtra != nil {
-		req.ExtraCount = ui.Untrack(readExtra)
-	}
-	req.ExtraCountReader = readExtra
+	req.ExtraCount = readExtra
 	req.ExpiresAt = pa.ExpiresAt
 	req.BuildFallback = func() {}
 	req.HostManagedMotion = hostManagedMotion
 	req.Popout, req.WindowID, req.NewWebView = state.ResolveSessionWebViewTarget(a.App, cp)
-	rc := a.RT.Plugins.FindRequestCardContributor(req)
+	rc := a.RT.Ext.Plugins.FindRequestCardContributor(req)
 	if rc == nil {
 		return false
 	}

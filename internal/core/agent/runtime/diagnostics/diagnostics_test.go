@@ -181,7 +181,7 @@ func TestDiagnosticsStoreCacheReinsertAfterTruncateAndConcurrentWALReads(t *test
 	}
 	defer func() { _ = st.Close() }()
 
-	if st.rdb == nil || st.rdb == st.db {
+	if !st.eng.HasSeparateReadOnly() {
 		t.Fatal("文件型 diagnostics.db 应启用独立只读 WAL 连接")
 	}
 

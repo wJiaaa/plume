@@ -15,6 +15,7 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -23,21 +24,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// HookRunsHost 向 500 条钩子运行记录查看弹窗注入记录快照与辅助回调（零 *state.App 耦合）。
+// HookRunsHost 向 500 条钩子运行记录查看弹窗注入记录读源与辅助回调（零 *state.App 耦合）。
 type HookRunsHost struct {
-	Revision    *ui.Signal[uint64]
-	Records     []hooks.RunRecord
-	RecordsFunc func() []hooks.RunRecord
-	Labels      Labels
-	Icons       Icons
-	OnCopyText  func(text string)
+	Revision   *ui.Signal[uint64]
+	Records    func() []hooks.RunRecord
+	Icons      Icons
+	OnCopyText func(text string)
 }
 
 func (h HookRunsHost) records() []hooks.RunRecord {
-	if h.RecordsFunc != nil {
-		return h.RecordsFunc()
+	if h.Records != nil {
+		return h.Records()
 	}
-	return h.Records
+	return nil
 }
 
 type hookRunsSignals struct {
@@ -95,7 +94,6 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 	lc := extmarket.NewLiveColors()
 	sig := acquireHookRunsSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	closeModal := extmarket.WithSync(st.Close, sig.sync)
 
@@ -112,7 +110,7 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-hook-runs-backdrop",
 			DialogKey:   "ext-hook-runs-dialog",
-			Label:       func() string { return lbl.HookRunsTitle },
+			Label:       locales.ExtHookRunsTitle,
 			Width:       stateext.HookRunsModalWidth,
 			OnEscape: func() bool {
 				if sig.focus.Peek() == "search" {
@@ -130,7 +128,7 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 					ui.Box().Key("ext-hr-focus-anchor").Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).FocusBind(sig.focus, "dialog")
 					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Icon(ic.History).Style(s.Width(16), s.Height(16), s.TextColor(lc.InkMuted), s.NoShrink(true))
-						ui.Text(lbl.HookRunsTitle).Style(
+						ui.Text(locales.ExtHookRunsTitle).Style(
 							s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
 						)
 						ui.DynamicOn(func() string {
@@ -143,21 +141,21 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 						action.IconButton(action.IconSpec{
 							Key:      "ext-hook-runs-x",
 							Icon:     ic.Close,
-							Label:    func() string { return lbl.Close },
+							Label:    locales.ExtClose,
 							Size:     theme.HeightMD,
 							IconSize: 14,
 							OnClick:  closeModal,
 						})
 					})
 
-					buildHookRunsFilters(lc, st, sig, lbl, ic)
+					buildHookRunsFilters(lc, st, sig, ic)
 
 					ui.Show(func() bool { return len(filteredMemo.Get()) == 0 }, func() {
 						ui.Box().Style(s.Width(s.Fill), s.Height(220)).Children(func() {
 							feedback.EmptyState(feedback.EmptySpec{
 								Key:   "ext-hook-runs-empty",
 								Icon:  ic.Webhook,
-								Title: func() string { return lbl.HookRunsEmpty },
+								Title: locales.ExtHookRunsEmpty,
 								Subtitle: func() string {
 									return "钩子执行后会自动脱敏并记录于此（单会话最多保留 500 条）。"
 								},
@@ -170,7 +168,7 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 						}, func() {
 							ui.Column().Key("ext-hook-runs-list").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 								ui.For(filteredMemo, func(rec hooks.RunRecord) string { return rec.ID }, func(rec hooks.RunRecord) {
-									buildHookRunRow(lc, st, sig, host, rec, lbl, ic)
+									buildHookRunRow(lc, st, sig, host, rec, ic)
 								})
 							})
 						})
@@ -179,7 +177,7 @@ func BuildHookRunsModal(st *stateext.HookRunsModalState, host HookRunsHost) {
 					ui.Row().Key("ext-hook-runs-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center)).Children(func() {
 						ui.Text("所有命令与输出摘要均已脱敏处理，环形缓冲上限 500 条。").Style(s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint))
 						ui.Spacer()
-						overlay.DialogActionButton("ext-hook-runs-close", lbl.Close, overlay.DialogToneSecondary, false, closeModal)
+						overlay.DialogActionButton("ext-hook-runs-close", locales.ExtClose, overlay.DialogToneSecondary, false, closeModal)
 					})
 				})
 			},
@@ -202,7 +200,7 @@ func buildRevFilterChip[T comparable](
 	action.Chip(spec)
 }
 
-func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalState, sig *hookRunsSignals, lbl Labels, ic Icons) {
+func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalState, sig *hookRunsSignals, ic Icons) {
 	ui.Column().Key("ext-hook-runs-filters").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Key("ext-hr-search-box").Style(
 			s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8), s.Gap(theme.Space6),
@@ -230,7 +228,7 @@ func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalSta
 				action.IconButton(action.IconSpec{
 					Key:      "ext-hr-search-clear",
 					Icon:     ic.Close,
-					Label:    func() string { return lbl.ClearSearch },
+					Label:    locales.ExtClearSearch,
 					Size:     18,
 					IconSize: 11,
 					OnClick: func() {
@@ -265,7 +263,7 @@ func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalSta
 	})
 }
 
-func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, sig *hookRunsSignals, host HookRunsHost, rec hooks.RunRecord, lbl Labels, ic Icons) {
+func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, sig *hookRunsSignals, host HookRunsHost, rec hooks.RunRecord, ic Icons) {
 	r := lc.R
 	expandedFn := extmarket.OnRev(sig.rev, func() bool { return st.ExpandedIDs[rec.ID] })
 	ui.Column().Key("ext-hr-row-"+rec.ID).Style(
@@ -332,8 +330,8 @@ func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, s
 						action.IconButton(action.IconSpec{
 							Key:      "ext-hr-copy-" + rec.ID,
 							Icon:     ic.Copy,
-							Label:    func() string { return lbl.Copy },
-							Tooltip:  func() string { return lbl.Copy },
+							Label:    locales.ExtCopy,
+							Tooltip:  locales.ExtCopy,
 							Size:     theme.HeightSM,
 							IconSize: 12,
 							OnClick:  func() { host.OnCopyText(rec.Command) },

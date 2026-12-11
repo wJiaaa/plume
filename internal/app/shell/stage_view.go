@@ -44,6 +44,58 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32)
 	return max(float32(1), max(float32(0), winW-curSidebarW-leftInset-kit.CardInset-2)-curPanelW)
 }
 
+// syncStageGeometryForCurrentSession 在切会话恢复右侧面板状态后同步算出目标会话终态舞台宽度与主对话列宽，
+// 确保第 1 帧渲染时中栏消息流、悬浮输入框与右侧面板一步到位对齐，无次帧水平跳动。
+func (a *app) syncStageGeometryForCurrentSession() {
+	winW := a.Overlays.LastWinW
+	if winW <= 0 || a.Composer.Panes.IsSplit() {
+		return
+	}
+	narrowDrawer := winW < kit.CompactWindowWidth
+	inlineOpen := a.SidebarOpen && !narrowDrawer
+	sidebarW, _ := sidebarrail.SidebarWidthFor(&a.App, winW)
+	inlineF := boolToFloat32(inlineOpen)
+	curSidebarW := kit.SplitShellWidth(sidebarW, inlineF)
+	leftInset := kit.CardInset * (1 - inlineF)
+	panelW, _, _ := panelframe.PanelWidthFor(&a.App, winW, sidebarW*inlineF)
+	frameInnerW := max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
+	stacked := false
+	if a.ChatSplit.StageH > 0 {
+		stacked = panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+2, a.ChatSplit.StageH, false)
+	}
+	open := a.Panels.PanelOpen
+	wantMax := open && a.Panels.PanelHeader.Maximized
+	slide := panelframe.PanelSlideLayout{
+		Open:           open,
+		WantMax:        wantMax,
+		PanelProgress:  boolToFloat32(open),
+		MaxProgress:    boolToFloat32(wantMax),
+		FullyMaximized: wantMax,
+		SingleStacked:  stacked && !wantMax,
+	}
+	geom := slide.HorizontalGeometry(frameInnerW, 0, panelW)
+	if slide.FullyMaximized {
+		return
+	}
+	stageW := a.computeStageWidth(winW, curSidebarW, geom.BasePanelW, leftInset)
+	a.ChatSplit.StageW = stageW
+	cp := a.PrimaryPane()
+	if cp == nil {
+		return
+	}
+	cp.SetStageW(stageW)
+	a.Overlays.EnvCard.SyncStageWidth(stageW)
+	dockW := float32(0)
+	if a.Overlays.EnvCard.CanDockWidth(stageW) {
+		sv := a.ViewForPane(cp)
+		hasPlanDock := sv != nil && chattranscript.HasRightDockedPlan(&a.App, sv)
+		if a.Prefs.EnvironmentCardPrefs().Open || hasPlanDock {
+			dockW = kit.SplitShellWidth(a.Overlays.EnvCard.DockLaneWidth(), 1)
+		}
+	}
+	cp.SetMainColWidth(max(float32(0), stageW-dockW))
+}
+
 type topTitleKey struct {
 	show, hasStage, hasTop, isWS        bool
 	sid, title, projID, projName, wsCWD string
@@ -54,8 +106,8 @@ func (a *app) topTitleKey() topTitleKey {
 	a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainPlugins)
 	var stage stateplugins.StageLayoutContributor
 	plugs := 0
-	if a.RT != nil && a.RT.Plugins != nil {
-		stage, plugs = a.RT.Plugins.ActiveStageLayout(), len(a.RT.Plugins.EnabledPlugins())
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		stage, plugs = a.RT.Ext.Plugins.ActiveStageLayout(), len(a.RT.Ext.Plugins.EnabledPlugins())
 	}
 	_, hasTop := stage.(stateplugins.StageTopRowContributor)
 	if !(a.sessions.HasActiveChatTitle() && (stage == nil || hasTop)) {
@@ -173,19 +225,20 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], inCardChatT
 	}
 	stageActiveMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
-		return a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
+		return a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.ActiveStageLayout() != nil
 	})
 	ui.DynamicOn(stageActiveMemo.Get, func(active bool) {
-		if active && a.RT != nil && a.RT.Plugins != nil {
-			if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
+		if active && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			if sl := a.RT.Ext.Plugins.ActiveStageLayout(); sl != nil {
 				g := geomMemo.Peek()
 				stageH := g.stageH
 				if a.ChatSplit.StageH > 0 {
 					stageH = a.ChatSplit.StageH
 				}
+				prevStageW := a.ChatSplit.StageW
 				a.ChatSplit.StageW = g.stageW
 				ok := sl.BuildStageBody(g.stageW, stageH, a.makeStagePaneRenderer(palRes, g.chatPadRight))
-				a.ChatSplit.StageW = 0
+				a.ChatSplit.StageW = prevStageW
 				if ok {
 					return
 				}
@@ -210,8 +263,8 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 				return topKey{standalone: true, railID: ls.railPageID}
 			}
 			var splitTop bool
-			if !g.slide.FullyMaximized && a.RT != nil && a.RT.Plugins != nil {
-				if ts, ok := a.RT.Plugins.ActiveStageLayout().(stateplugins.StageTopRowContributor); ok {
+			if !g.slide.FullyMaximized && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+				if ts, ok := a.RT.Ext.Plugins.ActiveStageLayout().(stateplugins.StageTopRowContributor); ok {
 					splitTop = ts.IsSplitRendered(ls.winW, g.stageW)
 				}
 			}
@@ -250,8 +303,8 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 							g := vs.geomMemo.Get()
 							return [4]float32{g.stageW, g.stageH, g.titlePadLeft, g.chatPadRight}
 						}, func(dims [4]float32) {
-							if a.RT != nil && a.RT.Plugins != nil {
-								if ts, ok := a.RT.Plugins.ActiveStageLayout().(stateplugins.StageTopRowContributor); ok {
+							if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+								if ts, ok := a.RT.Ext.Plugins.ActiveStageLayout().(stateplugins.StageTopRowContributor); ok {
 									ts.BuildStageTopRow(dims[0], dims[1], dims[2], dims[3], a.makeStageTitleRenderer(palRes))
 								}
 							}
@@ -345,8 +398,8 @@ func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req s
 		kit.IconButton(kit.IconButtonSpec{
 			Key:        "split-close-" + keySuffix,
 			Icon:       icons.Close,
-			Label:      req.CloseTipFunc,
-			Tooltip:    req.CloseTipFunc,
+			Label:      req.CloseTip,
+			Tooltip:    req.CloseTip,
 			Size:       28,
 			IconSize:   13,
 			Radius:     palRes.Peek().RBtn,
@@ -373,7 +426,7 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 	lineFloat := theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	return func(req stateplugins.PaneRenderReq) {
 		cp := a.resolveStagePane(req)
-		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.RT != nil && a.RT.Store != nil {
+		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
 			a.sessions.ShowSession(req.SessionID)
 		}
 		prevRender, prevStageW, prevStageH := a.Overlays.RenderPane, a.ChatSplit.StageW, a.ChatSplit.StageH
@@ -411,16 +464,15 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 			}
 			ui.Row().Key(keyPrefix + "card-top").Style(topAttrs...).Children(func() {
 				a.buildStagePaneTitleControls(palRes, stateplugins.StagePaneTopRowReq{
-					PaneID:       cp.ID,
-					SessionID:    req.SessionID,
-					Focused:      req.Focused,
-					Split:        true,
-					Width:        req.Width,
-					Height:       req.Height,
-					CloseTip:     req.HeaderSlot.CloseTip,
-					CloseTipFunc: req.HeaderSlot.CloseTipFunc,
-					OnClose:      req.HeaderSlot.OnClose,
-					OnFocus:      req.OnFocus,
+					PaneID:    cp.ID,
+					SessionID: req.SessionID,
+					Focused:   req.Focused,
+					Split:     true,
+					Width:     req.Width,
+					Height:    req.Height,
+					CloseTip:  req.HeaderSlot.CloseTip,
+					OnClose:   req.HeaderSlot.OnClose,
+					OnFocus:   req.OnFocus,
 				})
 			})
 			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
@@ -441,10 +493,10 @@ func (a *app) wireSessionSyncBarrier() {
 	}
 	lifeCtx := cmp.Or(s.RT.LifeCtx, context.Background())
 	barrier := a.turns.SyncBarrier()
-	s.RT.OnSessionTruncated = func(sid string) { barrier.OnSessionTruncated(lifeCtx, sid) }
-	s.RT.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
-	if s.RT.Store != nil {
-		s.RT.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) })
+	s.RT.Ext.OnSessionTruncated = func(sid string) { barrier.OnSessionTruncated(lifeCtx, sid) }
+	s.RT.Ext.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
+	if s.RT.Data.Store != nil {
+		s.RT.Data.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) })
 	}
 }
 

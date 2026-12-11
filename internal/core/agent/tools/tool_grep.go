@@ -33,6 +33,7 @@ const (
 
 type grepTool struct{}
 
+// ReadOnly 返回 true，文本正则搜索属于只读操作。
 func (grepTool) ReadOnly() bool { return true }
 
 // Meta 返回 grep 文本正则检索工具的元数据。
@@ -40,6 +41,7 @@ func (grepTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "grep", Kind: prompt.ToolKindSearch, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 grep 工具的 JSON Schema 定义。
 func (grepTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "grep",
@@ -71,6 +73,7 @@ type grepArgs struct {
 	Limit           int    `json:"limit"`
 }
 
+// Execute 优先经 ripgrep、失败回退纯 Go 实现在授权路径范围内检索匹配文本行。
 func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	rawInput := normalizeSearchArgs(input)
 	var args grepArgs
@@ -157,7 +160,10 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			return finalizeGrepOutput(ctx, tc, args.Pattern, rgHits, deniedFiles, literal)
 		}
 	}
-	hits, usedLiteralFallback := runGoGrepSearch(ctx, effTC, root, info, args, explicitIgnored, usedResource, displayFn, &deniedFiles)
+	hits, usedLiteralFallback := runGoGrepSearch(ctx, effTC, root, info, args, goGrepFilterOpts{
+		explicitIgnored: explicitIgnored,
+		usedResource:    usedResource,
+	}, displayFn, &deniedFiles)
 	return finalizeGrepOutput(ctx, tc, args.Pattern, hits, deniedFiles, usedLiteralFallback)
 }
 func finalizeGrepOutput(ctx context.Context, tc *agent.ToolContext, pattern string, hits, deniedFiles []string, usedLiteralFallback bool) agent.ToolOutput {
@@ -194,6 +200,16 @@ func grepCharBudget(tc *agent.ToolContext) int {
 	return grepMaxOutputChars
 }
 
+type ripgrepExecOpts struct {
+	fixedStrings bool
+	noIgnore     bool
+}
+
+type goGrepFilterOpts struct {
+	explicitIgnored bool
+	usedResource    bool
+}
+
 func runRipgrepSearch(
 	ctx context.Context,
 	rgBin string,
@@ -204,12 +220,12 @@ func runRipgrepSearch(
 	displayFn func(string) string,
 	deniedFiles *[]string,
 ) ([]string, bool, bool) {
-	hits, ok, badRegex := execRipgrepOnce(ctx, rgBin, tc, root, args, false, noIgnore, displayFn, deniedFiles)
+	hits, ok, badRegex := execRipgrepOnce(ctx, rgBin, tc, root, args, ripgrepExecOpts{noIgnore: noIgnore}, displayFn, deniedFiles)
 	if ok {
 		return hits, false, true
 	}
 	if badRegex {
-		hits2, ok2, _ := execRipgrepOnce(ctx, rgBin, tc, root, args, true, noIgnore, displayFn, deniedFiles)
+		hits2, ok2, _ := execRipgrepOnce(ctx, rgBin, tc, root, args, ripgrepExecOpts{fixedStrings: true, noIgnore: noIgnore}, displayFn, deniedFiles)
 		if ok2 {
 			return hits2, true, true
 		}
@@ -223,14 +239,14 @@ func execRipgrepOnce(
 	tc *agent.ToolContext,
 	root string,
 	args grepArgs,
-	fixedStrings, noIgnore bool,
+	execOpts ripgrepExecOpts,
 	displayFn func(string) string,
 	deniedFiles *[]string,
 ) ([]string, bool, bool) {
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	rgArgs := toolsruntime.BuildRipgrepArgs(args.Pattern, root, args.Glob, args.CaseInsensitive, args.FilesOnly, fixedStrings, noIgnore, args.Limit)
+	rgArgs := toolsruntime.BuildRipgrepArgs(args.Pattern, root, args.Glob, args.CaseInsensitive, args.FilesOnly, execOpts.fixedStrings, execOpts.noIgnore, args.Limit)
 	cmd := exec.CommandContext(rctx, rgBin, rgArgs...)
 	stderr := &cappedBuffer{limit: 64 * 1024}
 	cmd.Stderr = stderr
@@ -291,10 +307,11 @@ func runGoGrepSearch(
 	root string,
 	info os.FileInfo,
 	args grepArgs,
-	explicitIgnored, usedResource bool,
+	filterOpts goGrepFilterOpts,
 	displayFn func(string) string,
 	deniedFiles *[]string,
 ) ([]string, bool) {
+	explicitIgnored, usedResource := filterOpts.explicitIgnored, filterOpts.usedResource
 	re, usedLiteral := toolsruntime.CompileGrepRegexp(args.Pattern, args.CaseInsensitive)
 	var fileRe *regexp.Regexp
 	if strings.TrimSpace(args.Glob) != "" {

@@ -27,6 +27,7 @@ const (
 // ThinkingEffort 控制模型的思考档位。
 type ThinkingEffort string
 
+// ThinkingOff 至 ThinkingMax 定义统一的模型深度思考档位枚举。
 const (
 	ThinkingOff     ThinkingEffort = "off"
 	ThinkingMinimal ThinkingEffort = "minimal"
@@ -239,6 +240,7 @@ func (m Message) IsToolResultOnly() bool {
 // RetryStrategy 定义两次重试之间的等待方式：固定间隔（含抖动）或线性递增。
 type RetryStrategy string
 
+// RetryStrategyFixed 等常量定义请求失败重试的退避策略与合法间隔上下界。
 const (
 	RetryStrategyFixed  RetryStrategy = "fixed"
 	RetryStrategyLinear RetryStrategy = "linear"

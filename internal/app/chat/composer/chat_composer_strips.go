@@ -9,10 +9,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
@@ -20,8 +22,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages, p theme.Palette) []richinput.InlineChip {
-	attChips, quoteChips := a.buildInlineAttachmentChipsFor(draft, m, p), draft.InlineQuoteChips(icons.QuoteOpen)
+func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
+	attChips, quoteChips := a.buildInlineAttachmentChipsFor(draft, m), draft.InlineQuoteChips(icons.QuoteOpen)
 	if len(quoteChips) == 0 {
 		return attChips
 	}
@@ -47,9 +49,9 @@ func (a *view) reconcileQuotesFromEditorFor(pc paneComposer) {
 		a.syncDraftCrossWindow(pc)
 	}
 }
-func (a *view) pruneRemovedQuoteChipsFor(pc paneComposer, cardW float32, m locales.Messages, p theme.Palette) bool {
+func (a *view) pruneRemovedQuoteChipsFor(pc paneComposer, cardW float32, m locales.Messages) bool {
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	if !pc.draft.PruneRemovedQuoteChips(a.buildComposerInlineChipsFor(pc.draft, m, p), availW, fontSize, lineH) {
+	if !pc.draft.PruneRemovedQuoteChips(a.buildComposerInlineChipsFor(pc.draft, m), availW, fontSize, lineH) {
 		return false
 	}
 	a.syncDraftCrossWindow(pc)
@@ -82,7 +84,7 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 	if q, ok := draft.FindQuoteByID(quoteID); ok {
 		draft.StashDetachedQuote(q)
 	}
-	if pc.isLegacy && a.host.RemoveQuote != nil {
+	if pc.cp != nil && pc.cp.IsPrimary() && !a.Composer.Panes.IsSplit() && a.host.RemoveQuote != nil {
 		if draft.QuotePreviewID == quoteID {
 			a.ClearAnchorPane()
 		}
@@ -91,7 +93,7 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 		a.ClearAnchorPane()
 	}
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, locales.In(locale), theme.Peek()), true, availW, fontSize, lineH, &draft.Input)
+	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, locales.In(locale)), true, availW, fontSize, lineH, &draft.Input)
 	draft.SyncInsertedChips()
 	draft.QuoteChips.Version++
 	a.syncDraftCrossWindow(pc)
@@ -393,7 +395,7 @@ func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW flo
 	} else if userTyped {
 		doCrossSync()
 	}
-	_ = a.materializePendingQuotesFor(pc, cardW) || (!userTyped && a.pruneRemovedQuoteChipsFor(pc, cardW, locales.In(loc), theme.Peek()))
+	_ = a.materializePendingQuotesFor(pc, cardW) || (!userTyped && a.pruneRemovedQuoteChipsFor(pc, cardW, locales.In(loc)))
 	if pc.ac.PendingCursor >= 0 {
 		pc.draft.ComposerField.SetCaret(pc.ac.PendingCursor)
 		pc.ac.PendingCursor = -1
@@ -417,4 +419,191 @@ func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAtt
 	if err := mygo.Shell.OpenPath(target.Path); err != nil {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 	}
+}
+
+const bgQueueDeliveredHeader = "[Background delivery — automated notification from a finished background task or subagent, not a direct user message.]"
+
+// IsHumanQueueItem 判断排队项是否为面向用户展示与操作的人类手动排队消息：
+// 严格排除后台任务、子会话、插件代管、结构化回报与原始内部协议 XML，杜绝其进入人类「排队消息」卡片。
+func IsHumanQueueItem(it session.QueueItem) bool {
+	orig := strings.ToLower(strings.TrimSpace(it.Origin))
+	if orig != "" && orig != "user" {
+		return false
+	}
+	if it.Delivery != nil || strings.TrimSpace(it.ChildID) != "" || strings.TrimSpace(it.FromPlugin) != "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(it.Text)
+	if strings.HasPrefix(trimmed, "<background_job ") ||
+		strings.HasPrefix(trimmed, "<background_monitor ") ||
+		strings.HasPrefix(trimmed, "<scheduled_wakeup ") ||
+		strings.HasPrefix(trimmed, bgQueueDeliveredHeader) {
+		return false
+	}
+	return true
+}
+
+func hasHumanQueueItems(items []session.QueueItem) bool {
+	return slices.ContainsFunc(items, IsHumanQueueItem)
+}
+
+func humanQueueItems(items []session.QueueItem) []session.QueueItem {
+	var out []session.QueueItem
+	for _, it := range items {
+		if IsHumanQueueItem(it) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func humanQueueIDs(items []session.QueueItem) []string {
+	var ids []string
+	for _, it := range items {
+		if IsHumanQueueItem(it) {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
+}
+
+func countSteeredQueueItems(items []session.QueueItem) (n int) {
+	for _, it := range items {
+		if it.Steered {
+			n++
+		}
+	}
+	return n
+}
+
+func queueHasDragTarget(view *state.SessionView) bool {
+	return slices.ContainsFunc(view.Queue, func(it session.QueueItem) bool {
+		return IsHumanQueueItem(it) && it.ID == view.QueueDragID && !it.Steered
+	})
+}
+
+func resolveHumanMoveDelta(items []session.QueueItem, fromHumanIdx, toHumanIdx int) int {
+	if fromHumanIdx == toHumanIdx || fromHumanIdx < 0 || toHumanIdx < 0 {
+		return 0
+	}
+	rawIndices := make([]int, 0, len(items))
+	for i, it := range items {
+		if IsHumanQueueItem(it) {
+			rawIndices = append(rawIndices, i)
+		}
+	}
+	if fromHumanIdx >= len(rawIndices) || toHumanIdx >= len(rawIndices) {
+		return toHumanIdx - fromHumanIdx
+	}
+	return rawIndices[toHumanIdx] - rawIndices[fromHumanIdx]
+}
+
+// buildSessionQueueSlotFor 为单一会话提供受控排队条入退场宿主：
+// 同一会话内队列排空时平滑折叠淡出，切换会话时由外层会话键或 sessionSwitched 单帧卸载，严禁 flagExiting 跨会话残影。
+func (a *view) buildSessionQueueSlotFor(sv *state.SessionView, pc paneComposer) {
+	pal := theme.Reader()
+	readRed := a.reducedReader(pal)
+	// 按 *state.SessionView 指针判定是否仍在同一会话，兼容空白草稿首条消息发送后 Draft→Views[newID] 原地晋升。
+	sessionSwitched := func() bool { return a.ViewForPane(pc.cp) != sv }
+	hasQueueMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		return !sessionSwitched() && hasHumanQueueItems(sv.Queue)
+	})
+	exitSpec := ui.Animation{Duration: motion.CollapseSpec().Transition.ExitDuration, Ease: motion.EaseIn, NonMotion: true}
+	initVis := float32(0)
+	if ui.Untrack(hasQueueMemo.Get) {
+		initVis = 1
+	}
+	exitProg := ui.NewAnimated(initVis, exitSpec)
+	firstVis := true
+	ui.Watch(hasQueueMemo.Get, func(nowVis, _ bool) {
+		if firstVis {
+			firstVis = false
+			return
+		}
+		if nowVis {
+			exitProg.Jump(1)
+			return
+		}
+		if sessionSwitched() || ui.Untrack(readRed) {
+			exitProg.Jump(0)
+			return
+		}
+		exitProg.Animate(0, exitSpec)
+	})
+	mountedMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainChat)
+		return !sessionSwitched() && (hasQueueMemo.Get() || exitProg.Get() > 0.005)
+	})
+	ui.Show(mountedMemo, func() {
+		clip := ui.Box().Key(pc.scoped("queue-slot")).Style(s.Width(s.Fill), s.Shrink(0))
+		var innerSize ui.Reader[ui.Size]
+		clip.Children(func() {
+			inner := ui.Box().Key(pc.scoped("queue-slot-inner")).Style(
+				s.Width(s.Fill), s.Shrink(0),
+				s.When(func() bool { return exitProg.Get() < 0.998 },
+					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+				),
+			).IgnoreInput(func() bool { return !hasQueueMemo.Get() })
+			innerSize = inner.Size()
+			inner.Children(func() {
+				a.buildQueueStripFor(sv, pc)
+			})
+		})
+		clip.Style(s.Dynamic(func() s.Attr {
+			g := exitProg.Get()
+			if g >= 0.998 {
+				return s.Attr{}
+			}
+			return s.Of(
+				s.Overflow(s.ClipY),
+				s.Height(max(float32(0), g*innerSize.Get().Height)),
+				s.Opacity(min(float32(1), g*1.25)),
+			)
+		}))
+	})
+}
+
+func (a *view) hasComposerAuxContent(
+	pc paneComposer,
+	centered, isChild bool,
+	currentView func() *state.SessionView,
+	suppressTodo func() bool,
+) bool {
+	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays, kit.DomainSettings, kit.DomainSidebar)
+	sv := currentView()
+	if sv == nil {
+		return false
+	}
+	for _, item := range sv.Queue {
+		if IsHumanQueueItem(item) {
+			return true
+		}
+	}
+	if centered {
+		return false
+	}
+	if !isChild {
+		if cards.HasHandedOffStripForSession(a.App, pc.sid()) {
+			return true
+		}
+		envSt := a.EnvCardStateFor(pc.cp)
+		rightDocked := false
+		if envSt != nil {
+			_ = envSt.Version()
+			rightDocked = envSt.RightPlanDocked
+		}
+		a.AgentRuntime.Workflow.EnsureInit()
+		_ = a.AgentRuntime.Workflow.Plans.SessionSignal(sv.UiKey()).Get()
+		if !rightDocked {
+			prev := a.Overlays.RenderPane
+			a.Overlays.RenderPane = pc.cp
+			ok := cards.HasDockedComposerPlan(a.App, sv, sv.UiKey())
+			a.Overlays.RenderPane = prev
+			if ok {
+				return true
+			}
+		}
+	}
+	return !suppressTodo() && cards.HasOpenSessionTodos(a.App, sv)
 }

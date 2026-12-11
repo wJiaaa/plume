@@ -68,12 +68,12 @@ func TestTracePanelFilterFocusBindResizeKeyboardAndSafeExport(t *testing.T) {
 	reqReadCount := 0
 
 	host := TraceHost{
-		SessionID:    "sess-trace",
-		SessionTitle: "调试会话",
-		PanelWidth:   960,
+		SessionID:    func() string { return "sess-trace" },
+		SessionTitle: func() string { return "调试会话" },
+		PanelWidth:   func() float32 { return 960 },
 		Shown:        true,
 		Reduced:      true,
-		Entries:      entries,
+		Entries:      func() []corediag.Entry { return entries },
 		Version:      "v1",
 		OnReadRequest: func(_, reqID string) (*corediag.RequestPayload, error) {
 			reqReadCount++

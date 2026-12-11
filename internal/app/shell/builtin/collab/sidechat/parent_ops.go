@@ -21,7 +21,7 @@ func (p *Plugin) toolDeps() sidechatdomain.ToolDeps {
 	a := p.app
 	var store *session.Store
 	if a != nil {
-		store = a.RT.Store
+		store = a.RT.Data.Store
 	}
 	deps := sidechatdomain.ToolDeps{
 		Store: store,
@@ -34,10 +34,10 @@ func (p *Plugin) toolDeps() sidechatdomain.ToolDeps {
 		Parent: &appParentController{plugin: p},
 	}
 	if a != nil {
-		deps.ChildTasks = a.RT.ChildTasks
-		deps.LetterLedger = a.RT.LetterLedger
-		deps.CollabHub = a.RT.CollabHub
-		deps.PeerPacer = a.RT.PeerPacer
+		deps.ChildTasks = a.RT.Collab.ChildTasks()
+		deps.LetterLedger = a.RT.Collab.Ledger()
+		deps.CollabHub = a.RT.Collab.Hub()
+		deps.PeerPacer = a.RT.Collab.PeerPacer
 	}
 	return deps
 }
@@ -46,8 +46,8 @@ func (p *Plugin) allSessions(ctx context.Context) []session.Summary {
 	if p.app == nil {
 		return nil
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if listed, err := p.app.RT.Store.List(ctx); err == nil && len(listed) > 0 {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if listed, err := p.app.RT.Data.Store.List(ctx); err == nil && len(listed) > 0 {
 			return listed
 		}
 	}
@@ -65,8 +65,8 @@ func (p *Plugin) lookupSessionBg(sessionID string) (session.Summary, bool) {
 	if sid == "" || p.app == nil {
 		return session.Summary{}, false
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if s, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if s, err := p.app.RT.Data.Store.Get(context.Background(), sid); err == nil {
 			return s, true
 		}
 	}
@@ -87,8 +87,8 @@ func (p *Plugin) isSessionPlanMode(sessionID string) bool {
 	}) && inMem {
 		return true
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if rec, err := p.app.RT.Store.Context(context.Background(), sid); err == nil && rec.PlanMode {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if rec, err := p.app.RT.Data.Store.Context(context.Background(), sid); err == nil && rec.PlanMode {
 			return true
 		}
 	}
@@ -141,14 +141,14 @@ func (c *appParentController) Status(parentID string) sidechatdomain.ParentStatu
 	}) {
 		st = sidechatdomain.ParentStatus{}
 	}
-	if a.RT != nil && a.RT.Store != nil {
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
 		if st.Title == "" {
-			if s, err := a.RT.Store.Get(context.Background(), parentID); err == nil {
+			if s, err := a.RT.Data.Store.Get(context.Background(), parentID); err == nil {
 				st.Title = s.Title
 			}
 		}
 		if !st.PlanMode {
-			if rec, err := a.RT.Store.Context(context.Background(), parentID); err == nil && rec.PlanMode {
+			if rec, err := a.RT.Data.Store.Context(context.Background(), parentID); err == nil && rec.PlanMode {
 				st.PlanMode = true
 			}
 		}
@@ -201,8 +201,8 @@ func (c *appParentController) EnqueueFromChild(ctx context.Context, parentID, ch
 		FromPlugin:  sidechatdomain.PluginID,
 		CreatedAt:   time.Now().UnixMilli(),
 	}
-	if a.RT.Store != nil {
-		saved, err := a.RT.Store.Enqueue(ctx, parentID, item)
+	if a.RT.Data.Store != nil {
+		saved, err := a.RT.Data.Store.Enqueue(ctx, parentID, item)
 		if err != nil {
 			return session.QueueItem{}, err
 		}
@@ -214,8 +214,8 @@ func (c *appParentController) EnqueueFromChild(ctx context.Context, parentID, ch
 				v.Queue = append(v.Queue, item)
 			}
 			if v.Cancel == nil && !v.Loading && !v.Truncating && !v.Compacting && c.plugin.shellHost.PumpIdleQueueHead != nil {
-				if startedID, ok := c.plugin.shellHost.PumpIdleQueueHead(v); ok && startedID != "" && a.RT.ChildTasks != nil {
-					a.RT.ChildTasks.MarkRunning(startedID)
+				if startedID, ok := c.plugin.shellHost.PumpIdleQueueHead(v); ok && startedID != "" && a.RT.Collab.ChildTasks() != nil {
+					a.RT.Collab.ChildTasks().MarkRunning(startedID)
 				}
 			}
 			c.plugin.notifyDomains(kit.DomainChat, kit.DomainPanel)
@@ -232,11 +232,11 @@ func (c *appParentController) ClearChildQueue(ctx context.Context, parentID stri
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	hasStore := a.RT != nil && a.RT.Store != nil
+	hasStore := a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
 	cleared := 0
 	var removedIDs map[string]bool
 	if hasStore {
-		items, err := a.RT.Store.ListQueue(ctx, parentID)
+		items, err := a.RT.Data.Store.ListQueue(ctx, parentID)
 		if err != nil {
 			return 0, err
 		}
@@ -245,7 +245,7 @@ func (c *appParentController) ClearChildQueue(ctx context.Context, parentID stri
 			if it.Origin != "child" {
 				continue
 			}
-			if err := a.RT.Store.RemoveQueueItem(ctx, parentID, it.ID); err != nil {
+			if err := a.RT.Data.Store.RemoveQueueItem(ctx, parentID, it.ID); err != nil {
 				return cleared, err
 			}
 			removedIDs[it.ID] = true
@@ -285,10 +285,10 @@ func (c *appParentController) ClearChildQueue(ctx context.Context, parentID stri
 
 func (c *appParentController) AppendSyntheticNote(ctx context.Context, parentID, text string) error {
 	a := c.plugin.app
-	if a == nil || a.RT.Store == nil {
+	if a == nil || a.RT.Data.Store == nil {
 		return nil
 	}
-	_, err := a.RT.Store.AppendRecord(ctx, parentID, session.Record{
+	_, err := a.RT.Data.Store.AppendRecord(ctx, parentID, session.Record{
 		Origin:     "child",
 		FromPlugin: sidechatdomain.PluginID,
 		Message: llm.Message{
@@ -326,8 +326,8 @@ func (p *Plugin) reconcileLiveSessions() {
 		return
 	}
 	live := map[string]bool{}
-	if p.app.RT.Store != nil {
-		if all, err := p.app.RT.Store.List(context.Background()); err == nil {
+	if p.app.RT.Data.Store != nil {
+		if all, err := p.app.RT.Data.Store.List(context.Background()); err == nil {
 			for _, s := range all {
 				live[s.ID] = true
 			}
@@ -353,7 +353,7 @@ func (p *Plugin) reconcileLiveSessions() {
 }
 
 func (p *Plugin) hookStoreTruncation() {
-	if p.app == nil || p.app.RT.Store == nil {
+	if p.app == nil || p.app.RT.Data.Store == nil {
 		return
 	}
 	p.mu.Lock()
@@ -363,7 +363,7 @@ func (p *Plugin) hookStoreTruncation() {
 	}
 	p.truncHooked = true
 	p.mu.Unlock()
-	store := p.app.RT.Store
+	store := p.app.RT.Data.Store
 	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		sum, err := store.Get(context.Background(), sessionID)
 		if err != nil {

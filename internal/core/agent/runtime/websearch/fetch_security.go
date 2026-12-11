@@ -272,6 +272,7 @@ type replayReader struct {
 	recorded  []byte
 }
 
+// Read 实现 io.Reader，透传读取响应流并在开启录制时将字节同步留存以供重试或嗅探回放。
 func (rr *replayReader) Read(p []byte) (int, error) {
 	n, err := rr.r.Read(p)
 	if rr.recording && n > 0 {

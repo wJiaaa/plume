@@ -24,10 +24,21 @@ func AssessCommand(command string, scope workspace.Scope, perm PermissionMode) C
 		return CommandRisk{Risky: true, Reason: locales.RiskPipeToShell(), MustAskHuman: true, AllowAlways: false}
 	}
 
-	// 1. 密钥与 Plume 数据目录硬保护（跨所有展开层生效）。
+	// 1. 密钥、Plume 数据目录与持久化后门/凭证写入硬保护（跨所有展开层优先判定，防止被普通 Risky 提前短路掩盖）。
 	for _, subCmd := range expandedList {
 		if r := assessSecretsAndDataDir(subCmd, scope, perm, homeDir); r.Risky {
 			return r
+		}
+		writeTargets, _ := commandWriteTargetsChecked(subCmd, scope.CWD)
+		for _, target := range writeTargets {
+			if isMustAskWriteTarget(scope, target, homeDir) {
+				return CommandRisk{
+					Risky:        true,
+					Reason:       locales.RiskShellStartup(),
+					MustAskHuman: true,
+					AllowAlways:  false,
+				}
+			}
 		}
 	}
 

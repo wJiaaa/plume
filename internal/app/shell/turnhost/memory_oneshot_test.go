@@ -76,15 +76,17 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 		a, store, sid := newMemoryTestApp(t, models)
 		var directCalls, oneshotCalls atomic.Int32
 		host := &Host{
-			CreateTurnModel: func(m state.ComposerModel) agent.Model {
-				if m.Id == "openai/gpt-5" {
-					return &stubMemoryDirectModel{replyText: "# Direct Memory\n- use go test", calls: &directCalls}
-				}
-				return nil
-			},
-			RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
-				oneshotCalls.Add(1)
-				return "should-not-run", pluginapi.EngineTurnUsage{}, nil
+			TurnOps: TurnOps{
+				CreateTurnModel: func(m state.ComposerModel) agent.Model {
+					if m.Id == "openai/gpt-5" {
+						return &stubMemoryDirectModel{replyText: "# Direct Memory\n- use go test", calls: &directCalls}
+					}
+					return nil
+				},
+				RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+					oneshotCalls.Add(1)
+					return "should-not-run", pluginapi.EngineTurnUsage{}, nil
+				},
 			},
 		}
 		sum := newAppMemorySummarizer(a, host)
@@ -123,14 +125,16 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 		var gotModel state.ComposerModel
 		var gotSys, gotUser string
 		host := &Host{
-			RunOneshotText: func(_ context.Context, m state.ComposerModel, _, _, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
-				oneshotCalls.Add(1)
-				gotModel, gotSys, gotUser = m, sys, user
-				return "# Oneshot Memory\n- prefer GOWORK=off", pluginapi.EngineTurnUsage{
-					InputTokens:     240,
-					OutputTokens:    65,
-					CacheReadTokens: 30,
-				}, nil
+			TurnOps: TurnOps{
+				RunOneshotText: func(_ context.Context, m state.ComposerModel, _, _, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
+					oneshotCalls.Add(1)
+					gotModel, gotSys, gotUser = m, sys, user
+					return "# Oneshot Memory\n- prefer GOWORK=off", pluginapi.EngineTurnUsage{
+						InputTokens:     240,
+						OutputTokens:    65,
+						CacheReadTokens: 30,
+					}, nil
+				},
 			},
 		}
 		sum := newAppMemorySummarizer(a, host)
@@ -170,13 +174,15 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 		a, _, sid := newMemoryTestApp(t, models)
 		var oneshotCalls, directCalls atomic.Int32
 		host := &Host{
-			CreateTurnModel: func(state.ComposerModel) agent.Model {
-				directCalls.Add(1)
-				return &stubMemoryDirectModel{replyText: "bad"}
-			},
-			RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
-				oneshotCalls.Add(1)
-				return "bad", pluginapi.EngineTurnUsage{}, nil
+			TurnOps: TurnOps{
+				CreateTurnModel: func(state.ComposerModel) agent.Model {
+					directCalls.Add(1)
+					return &stubMemoryDirectModel{replyText: "bad"}
+				},
+				RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+					oneshotCalls.Add(1)
+					return "bad", pluginapi.EngineTurnUsage{}, nil
+				},
 			},
 		}
 		sum := newAppMemorySummarizer(a, host)

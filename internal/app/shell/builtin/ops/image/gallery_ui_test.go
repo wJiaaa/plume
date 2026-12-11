@@ -273,8 +273,8 @@ func TestGalleryDetailOverlayKeyboardNavigationAndSessionDelete(t *testing.T) {
 		t.Fatalf("click stage zoom: %v", err)
 	}
 	tester.Frame()
-	if app.Overlays.Lightbox == nil || len(app.Overlays.Lightbox.Images) != 1 || app.Overlays.Lightbox.Images[0].OnAttach == nil {
-		t.Fatalf("expected lightbox opened with OnAttach callback, got %+v", app.Overlays.Lightbox)
+	if app.Overlays.Lightbox.Active == nil || len(app.Overlays.Lightbox.Active.Images) != 1 || app.Overlays.Lightbox.Active.Images[0].OnAttach == nil {
+		t.Fatalf("expected lightbox opened with OnAttach callback, got %+v", app.Overlays.Lightbox.Active)
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()

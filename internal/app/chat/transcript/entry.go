@@ -43,21 +43,19 @@ type Host struct {
 	Tools    *chattools.Host
 	Cards    *cards.Host
 
-	AddQuote                                                           func(rawText, from string)
-	SyncSessionWindowDraft, OpenSession, ContinueSession               func(string)
-	RetryLastTurnFor, OpenHookRunsModal                                func(string)
-	HasModalBackdropOpen, HasAnyOverlayOpen                            func() bool
-	ContinueCurrent, StopSteward                                       func()
-	AttachFilePathsFor                                                 func(cp *pane.ChatPane, paths []string)
-	AttachFilePaths                                                    func(paths []string)
-	BuildBackdropLayer                                                 func(scope string)
-	BuildEnvironmentCard                                               func(sv *state.SessionView, width float32)
-	RequestRevertMessageFor                                            func(sessionID string, m *state.ChatMessage, isLastUser bool)
-	RequestRevertMessage                                               func(m *state.ChatMessage, isLastUser bool)
-	BeginInlineEditFor, ForkAtMessageFor, SubmitInlineEditFor          func(sessionID string, m *state.ChatMessage)
-	BeginInlineEdit, ForkAtMessage, SubmitInlineEdit, CancelInlineEdit func(m *state.ChatMessage)
-	MediaThumbBitmapState                                              func(path string, maxSide int) (*ui.Bitmap, bool)
-	SyncVisiblePluginCards                                             func(paneID, sessionID string, visible VisiblePluginCards)
+	AddQuote                                             func(rawText, from string)
+	SyncSessionWindowDraft, OpenSession, ContinueSession func(string)
+	RetryLastTurnFor, OpenHookRunsModal                  func(string)
+	HasModalBackdropOpen, HasAnyOverlayOpen              func() bool
+	ContinueCurrent, StopSteward                         func()
+	AttachFilePaths                                      func(cp *pane.ChatPane, paths []string)
+	BuildBackdropLayer                                   func(scope string)
+	BuildEnvironmentCard                                 func(sv *state.SessionView, width float32)
+	RequestRevertMessage                                 func(cp *pane.ChatPane, m *state.ChatMessage, isLastUser bool)
+	BeginInlineEdit, ForkAtMessage, SubmitInlineEdit     func(cp *pane.ChatPane, m *state.ChatMessage)
+	CancelInlineEdit                                     func(m *state.ChatMessage)
+	MediaThumbBitmapState                                func(path string, maxSide int) (*ui.Bitmap, bool)
+	SyncVisiblePluginCards                               func(paneID, sessionID string, visible VisiblePluginCards)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -139,6 +137,11 @@ func ApplyCompactionProgressToView(
 ) {
 	cards.ApplyCompactionProgressToView(sv, stage, manual, via, reason, attempt, errText, beforeMsgs, afterMsgs, run)
 }
+
+// HasRightDockedPlan 报告目标会话在宽屏下是否存在可停靠至右侧独立栏的活跃计划（经 transcript 转发，满足 shell 导入白名单）。
+func HasRightDockedPlan(a *state.App, sv *state.SessionView) bool {
+	return cards.HasRightDockedPlan(a, sv, "")
+}
 func paneID(cp *pane.ChatPane) string {
 	if cp != nil {
 		return cp.ID
@@ -200,20 +203,27 @@ func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {
 	return func() bool { return (a != nil && a.App != nil && a.ReduceMotion()) || pr() }
 }
 func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
-	if cp == nil || a.IsLegacyPrimaryPane(cp) {
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
 		if a.host.AddQuote != nil {
 			a.host.AddQuote(rawText, from)
+			return
 		}
-		return
+		if cp == nil {
+			return
+		}
 	}
 	text := strings.TrimSpace(rawText)
 	if text == "" {
 		return
 	}
-	cp.Composer.NextQuoteID++
-	cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID), Text: text, From: from, PendingInsert: true})
-	if cp.Composer.InputHandle.Valid() {
-		cp.Composer.InputHandle.Focus()
+	comp := cp.EnsureComposer()
+	comp.NextQuoteID++
+	comp.Quotes = append(comp.Quotes, state.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, comp.NextQuoteID), Text: text, From: from, PendingInsert: true})
+	if comp.InputHandle.Valid() {
+		comp.InputHandle.Focus()
 	}
 	a.Signals.Notify(kit.DomainComposer)
 	if cp.IsPopout() && cp.SessionID != "" && a.host.SyncSessionWindowDraft != nil {
@@ -221,9 +231,9 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	}
 }
 
-// syncLegacyMarkdownOptions 仅在单屏主窗格兼容路径下把窗格级 Markdown 选项的公开字段镜像到 a.Composer.Md，
-// 避免拷贝内部 sync.Mutex / sync.Map / atomic 字段，同时确保双分屏与子会话绝不写入全局 a.Composer.Md。
-func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
+// syncPaneMarkdownOptions 将新分配的 Markdown 选项公开字段同步到窗格级槽位，
+// 刻意跳过内部 sync.Mutex / sync.Map / atomic 字段以避免复制锁状态。
+func syncPaneMarkdownOptions(dst, src *markdown.Options) {
 	if dst == nil || src == nil || dst == src {
 		return
 	}

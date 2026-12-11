@@ -227,8 +227,8 @@ func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) boo
 			}
 		}
 	}
-	if picked == nil && p.app.RT.Store != nil {
-		if items, err := p.app.RT.Store.ListQueue(context.Background(), pid); err == nil {
+	if picked == nil && p.app.RT.Data.Store != nil {
+		if items, err := p.app.RT.Data.Store.ListQueue(context.Background(), pid); err == nil {
 			for _, it := range items {
 				if it.ID == itemID {
 					cp := it
@@ -272,8 +272,8 @@ func (p *Plugin) TransferQueueItemToSideChat(parentSessionID, itemID string) boo
 				}
 			}
 		}
-	} else if fromStoreOnly && p.app.RT.Store != nil {
-		_ = p.app.RT.Store.RemoveQueueItem(context.Background(), pid, itemID)
+	} else if fromStoreOnly && p.app.RT.Data.Store != nil {
+		_ = p.app.RT.Data.Store.RemoveQueueItem(context.Background(), pid, itemID)
 	}
 	if tab != nil {
 		p.childPane.FocusComposer(sideChatPaneID(tab.Id))

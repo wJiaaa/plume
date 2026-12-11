@@ -311,6 +311,7 @@ func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string,
 		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 			Key:   key,
 			Icon:  icon,
+			Title: label,
 			Label: label,
 			OnClick: func() {
 				ctrl.closeContextMenu()

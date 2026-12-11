@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // PlanInput 是 submit_plan 工具的入参，优先支持结构化 goal+steps，同时向后兼容旧 title+plan。
@@ -70,7 +71,6 @@ type PlanDetails struct {
 	Phase        PlanPhase         `json:"phase,omitempty"`
 	Steps        []PlanStep        `json:"steps,omitempty"`
 	RevisionDiff *PlanRevisionDiff `json:"revisionDiff,omitempty"`
-	Report       *PlanReport       `json:"report,omitempty"`
 	Notes        string            `json:"notes,omitempty"`
 	Feedback     string            `json:"feedback,omitempty"`
 	Handoff      bool              `json:"handoff,omitempty"`
@@ -191,32 +191,7 @@ func WritePlanFile(scratchDir, existingFile, title, planBody, notes string, now 
 		b.WriteString("\n")
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".plan-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if _, err := tmp.WriteString(b.String()); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := atomicfile.WritePrivate(target, []byte(b.String())); err != nil {
 		return "", err
 	}
 	return target, nil

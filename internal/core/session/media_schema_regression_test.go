@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestSchemaVersionGuardRejectsFutureDBWithoutModifying(t *testing.T) {
@@ -45,7 +46,7 @@ func TestSchemaVersionGuardRejectsFutureDBWithoutModifying(t *testing.T) {
 	}
 	defer checkDB.Close()
 	rows, err := checkDB.Query(ctx, "PRAGMA user_version")
-	if err != nil || len(rows.Values) == 0 || asInt(rows.Values[0][0]) != futureVer {
+	if err != nil || len(rows.Values) == 0 || sqlitedb.RowOf(rows.Values[0]).Int(0) != futureVer {
 		t.Fatalf("拒绝打开高版本库时不得修改 user_version：rows=%+v err=%v", rows, err)
 	}
 	tbls, err := checkDB.Query(ctx, "SELECT name FROM sqlite_master WHERE type='table'")
@@ -73,7 +74,10 @@ func TestCorruptedRecordDegradesWithoutBreakingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 手工插入一条损坏 JSON 记录（seq=1），再插入一条正常记录（seq=2）。
-	if _, err := store.db.Execute(ctx, "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", s.ID, 1, "{corrupted-json"); err != nil {
+	if err := store.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(ctx, "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", s.ID, 1, "{corrupted-json")
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Append(ctx, s.ID, llm.Message{

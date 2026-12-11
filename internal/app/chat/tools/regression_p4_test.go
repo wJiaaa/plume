@@ -32,7 +32,8 @@ func assertNoReactiveDiagnosticsP4(t *testing.T, tt *ui.Tester) {
 func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.ReduceMotion = "on"
-	cp := &state.ChatPane{ID: "primary", SessionID: "s-ask-p4"}
+	cp := state.NewChatPane("primary", state.ModeFull)
+	cp.SessionID = "s-ask-p4"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
 
@@ -126,7 +127,8 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.ReduceMotion = "on"
-	cp := &state.ChatPane{ID: "primary", SessionID: "s-plan-p4"}
+	cp := state.NewChatPane("primary", state.ModeFull)
+	cp.SessionID = "s-plan-p4"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
 

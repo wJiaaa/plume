@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func waitUntilSession(t *testing.T, timeout time.Duration, cond func() bool) {
@@ -88,7 +89,7 @@ func TestDraftsAppendOnlyDeltaFlushAndCrashRecovery(t *testing.T) {
 	}
 
 	// 验证磁盘 draft_chunks 中第 1 条 chunk 仅保存增量 "，世界" 而非重复存前缀 "你好"。
-	rows, err := store.db.Query(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", s1.ID)
+	rows, err := store.eng.QueryRowsRO(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", s1.ID)
 	if err != nil {
 		t.Fatalf("查询 draft_chunks 失败：%v", err)
 	}
@@ -146,8 +147,8 @@ func TestDraftsAppendOnlyDeltaFlushAndCrashRecovery(t *testing.T) {
 	if err != nil || len(msgsEmpty) != 0 {
 		t.Fatalf("空白草稿重启后不应写入消息，got=%d err=%v", len(msgsEmpty), err)
 	}
-	remDrafts, err := reopened.db.Query(ctx, "SELECT COUNT(*) FROM drafts")
-	if err != nil || asInt(remDrafts.Values[0][0]) != 0 {
+	remDrafts, err := reopened.eng.QueryRowsRO(ctx, "SELECT COUNT(*) FROM drafts")
+	if err != nil || sqlitedb.RowOf(remDrafts.Values[0]).Int(0) != 0 {
 		t.Fatalf("恢复后 drafts 表应已清空，rows=%+v err=%v", remDrafts, err)
 	}
 }
@@ -311,7 +312,7 @@ func TestUpgradeFromSchemaV2CreatesVacuumIntoBackupAndWALCheckpoint(t *testing.T
 	}
 
 	// 验证 WAL 阈值检查点（以 1KB 测试阈值验证 TRUNCATE 触发）。
-	store.walThresholdBytes = 1024
+	store.eng.SetWALCheckpointThresholdBytes(1024)
 	if err := store.Append(ctx, "s-old", llm.Message{
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: strings.Repeat("x", 4096)}},
@@ -377,7 +378,7 @@ func TestExportSingleAndAllCopyDraftsSpendAndProtectSource(t *testing.T) {
 	cCnt, _ := rawSingle.Query(ctx, "SELECT COUNT(*) FROM draft_chunks WHERE session_id = ?", s1.ID)
 	spCnt, _ := rawSingle.Query(ctx, "SELECT COUNT(*) FROM spend WHERE session_id = ?", s1.ID)
 	_ = rawSingle.Close()
-	if asInt(dCnt.Values[0][0]) != 1 || asInt(cCnt.Values[0][0]) != 1 || asInt(spCnt.Values[0][0]) != 1 {
+	if sqlitedb.RowOf(dCnt.Values[0]).Int(0) != 1 || sqlitedb.RowOf(cCnt.Values[0]).Int(0) != 1 || sqlitedb.RowOf(spCnt.Values[0]).Int(0) != 1 {
 		t.Fatalf("单会话导出未完整复制 drafts/draft_chunks/spend：d=%v c=%v sp=%v", dCnt.Values, cCnt.Values, spCnt.Values)
 	}
 

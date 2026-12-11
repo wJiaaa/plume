@@ -13,16 +13,22 @@ import (
 )
 
 func TestBatch2RetryLegacyMigrationAndSettingsRender(t *testing.T) {
-	// 旧偏好迁移：RetryEnabled=false -> 双规则 0 次重试；RetryMaxAttempts=4 -> 双规则 4 次。
-	pOff := state.Preferences{RetryEnabled: state.BoolPtr(false)}
+	// 旧偏好在加载边界升级：retryEnabled=false -> 双规则 0 次重试；retryMaxAttempts=4 -> 双规则 4 次。
+	pOff := state.DefaultPreferences()
+	if upgraded, err := state.UpgradeRawPreferences([]byte(`{"retryEnabled":false}`), &pOff); err != nil || !upgraded {
+		t.Fatalf("旧 retryEnabled=false 升级失败：upgraded=%v err=%v", upgraded, err)
+	}
 	polOff := pOff.ResolvedRetryPolicy()
 	if polOff.Network.Retries == nil || *polOff.Network.Retries != 0 || polOff.Upstream.Retries == nil || *polOff.Upstream.Retries != 0 {
-		t.Fatalf("旧 RetryEnabled=false 应迁移为双规则 0 次，实际=%+v", polOff)
+		t.Fatalf("旧 retryEnabled=false 应迁移为双规则 0 次，实际=%+v", polOff)
 	}
-	pFour := state.Preferences{RetryMaxAttempts: 4}
+	pFour := state.DefaultPreferences()
+	if upgraded, err := state.UpgradeRawPreferences([]byte(`{"retryMaxAttempts":4}`), &pFour); err != nil || !upgraded {
+		t.Fatalf("旧 retryMaxAttempts=4 升级失败：upgraded=%v err=%v", upgraded, err)
+	}
 	polFour := pFour.ResolvedRetryPolicy()
 	if polFour.Network.Retries == nil || *polFour.Network.Retries != 4 || polFour.Upstream.Retries == nil || *polFour.Upstream.Retries != 4 {
-		t.Fatalf("旧 RetryMaxAttempts=4 应迁移为双规则 4 次，实际=%+v", polFour)
+		t.Fatalf("旧 retryMaxAttempts=4 应迁移为双规则 4 次，实际=%+v", polFour)
 	}
 
 	h := newSettingsHarness(t)
@@ -32,7 +38,7 @@ func TestBatch2RetryLegacyMigrationAndSettingsRender(t *testing.T) {
 
 	// 1. 注入一条永久授权，验证 UI 渲染与撤销。
 	grant := agent.AlwaysAllowGrant{Subject: "read:/tmp/example"}
-	if err := h.app.RT.AlwaysAllow.Grant(grant); err != nil {
+	if err := h.app.RT.Data.AlwaysAllow.Grant(grant); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,8 +77,8 @@ func TestBatch2RetryLegacyMigrationAndSettingsRender(t *testing.T) {
 		t.Fatalf("点击永久授权撤销失败：%v", err)
 	}
 	h.settle()
-	if len(h.app.RT.AlwaysAllow.List()) != 0 {
-		t.Fatalf("撤销后永久授权列表应为空，实际=%+v", h.app.RT.AlwaysAllow.List())
+	if len(h.app.RT.Data.AlwaysAllow.List()) != 0 {
+		t.Fatalf("撤销后永久授权列表应为空，实际=%+v", h.app.RT.Data.AlwaysAllow.List())
 	}
 	assertCleanDialogTestSignals(t, h.tester)
 }

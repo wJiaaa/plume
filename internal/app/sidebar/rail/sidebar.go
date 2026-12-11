@@ -29,7 +29,7 @@ func (a *view) newChatRow() {
 	chargeSig := ui.NewSignal[float32](0)
 	var row ui.Element
 	row = ui.ButtonBase().Key("btn-new-chat").Group().Style(
-		s.Width(s.Fill), s.Height(32), s.Padding(0, 10), s.Cursor(s.CursorPointer),
+		s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Padding(0, 10), s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			baseBg := cur.Ink.Alpha(theme.Lerp(0.045, 0.06, cur.DarkMix))
 			hoverBg := cur.Ink.Alpha(theme.Lerp(0.08, 0.11, cur.DarkMix))
@@ -50,10 +50,11 @@ func (a *view) newChatRow() {
 	})
 	theme.RepaintOn(row, r)
 	row.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			kit.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{})
-			ui.Text(locales.MenuNewChat).
-				Style(s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+			ui.Text(locales.MenuNewChat).Style(
+				s.FontSize(13.5), s.LineHeight(1.2), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true),
+			)
 		})
 	})
 
@@ -106,7 +107,7 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 			return a.Settings.SettingsOpen
 		}
 		row := ui.ButtonBase().Key(keyPrefix+"btn-settings").Group().Style(
-			s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(0, 10), s.Cursor(s.CursorPointer),
+			s.Grow(1), s.MinWidth(0), s.Height(32), s.Align(s.Center), s.Padding(0, 10), s.Cursor(s.CursorPointer),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				bg, fg := s.Transparent, cur.InkMuted
 				if isActive() {
@@ -123,9 +124,9 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 		theme.AttachTooltip(row, func() string { return locales.RailSettingsTooltip(kit.ShortcutLabel(",")) }, theme.TooltipRight)
 		theme.ApplyPressMotion(row)
 		row.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(
-					s.NoShrink(true),
+					s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 						fg := cur.Icon
 						if isActive() {
@@ -134,12 +135,14 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 						return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 					}),
 				).Children(func() { kit.AnimatedIconGroup(keyPrefix+"btn-settings-cog", icons.Settings, 15.5, s.Color{}) })
-				ui.Text(locales.SettingsTitle).Style(s.FontSize(13.5), s.FontWeight(theme.WeightRegular), s.SingleLine(true))
+				ui.Text(locales.SettingsTitle).Style(
+					s.FontSize(13.5), s.LineHeight(1.2), s.FontWeight(theme.WeightRegular), s.SingleLine(true),
+				)
 			})
 		})
 		row.OnClick(func() {
 			a.CloseTransientPopovers()
-			a.Overlays.CmdKOpen = false
+			a.Overlays.CmdK.Open = false
 			a.SkinStudio.DialogOpen = false
 			a.Settings.SettingsOpen = true
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainSidebar)
@@ -215,8 +218,8 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 	}
 	button := a.buildFooterIconButton(r, keyPrefix+"footer-notify", locales.RailNotifications, func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.NotifyMenuOpen
-	}, &a.Overlays.NotifyBtnHandle)
+		return a.Overlays.Popovers.NotifyOpen
+	}, &a.Overlays.Popovers.NotifyBtnHandle)
 	theme.AttachTooltip(button, tipFn, theme.TooltipTop)
 	// 通知按钮作为弹出浮层锚点禁用按压缩放，避免松手回弹拖抖浮层。
 	button.Children(func() {
@@ -230,7 +233,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		})
 	})
 	button.OnClick(func() {
-		a.toggleDebouncedOverlay(&a.Overlays.NotifyMenuOpen, &a.Overlays.NotifyClosedAt, nil)
+		a.toggleDebouncedOverlay(&a.Overlays.Popovers.NotifyOpen, &a.Overlays.Popovers.NotifyClosedAt, nil)
 	})
 }
 
@@ -274,14 +277,14 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 				})
 				ui.Show(func() bool { return sticky.Pair.Get().L2ID != "" }, func() {
 					l2Clip := ui.Box().Key(keyPrefix+"sidebar-sticky-l2-clip").Style(
-						s.Width(s.Fill), s.Height(32), s.NoShrink(true), s.Overflow(s.Clip),
+						s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Overflow(s.Clip),
 					)
 					edgefade.Attach(l2Clip, func() edgefade.Spec {
 						return edgefade.Spec{TopFade: sticky.L2TopFade.Get()}
 					})
 					l2Clip.Children(func() {
 						ui.Box().Key(keyPrefix+"sidebar-sticky-l2-mover").Style(
-							s.Width(s.Fill),
+							s.Width(s.Fill), s.Height(s.Fill),
 							ui.LivePose(func() s.Transform {
 								if py := float32(math.Round(float64(sticky.L2PushY.Get()))); py != 0 {
 									return s.Transform{Y: py}

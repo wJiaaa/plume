@@ -52,6 +52,7 @@ func startWithProcessTree(cmd *exec.Cmd) (*procHandle, error) {
 	return &procHandle{}, nil
 }
 
+// Kill 向 Unix 进程组发送 SIGTERM（force=true 时发送 SIGKILL）以一并终止派生子进程。
 func (h *procHandle) Kill(cmd *exec.Cmd, force bool) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
@@ -67,4 +68,5 @@ func (h *procHandle) Kill(cmd *exec.Cmd, force bool) error {
 	return err
 }
 
+// Close 释放进程组句柄资源（Unix 平台无需额外内核句柄清理）。
 func (h *procHandle) Close() {}

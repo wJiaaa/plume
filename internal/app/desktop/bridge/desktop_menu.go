@@ -34,7 +34,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.Overlays.CmdKOpen = false
+							a.Overlays.CmdK.Open = false
 							a.CloseTransientPopovers()
 							a.Settings.SettingsOpen = true
 							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -65,7 +65,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								return
 							}
 							a.Settings.SettingsOpen = false
-							a.Overlays.CmdKOpen = false
+							a.Overlays.CmdK.Open = false
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
@@ -82,8 +82,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+K",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if a.Overlays.CmdKOpen {
-								a.Overlays.CmdKOpen = false
+							if a.Overlays.CmdK.Open {
+								a.Overlays.CmdK.Open = false
 								a.Signals.Notify(kit.DomainOverlays)
 								showMain()
 								return
@@ -94,9 +94,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							}
 							a.Settings.SettingsOpen = false
 							a.CloseTransientPopovers()
-							a.Overlays.CmdKOpen = true
-							a.Overlays.CmdKQuery = ""
-							a.Overlays.CmdKActive = 0
+							a.Overlays.CmdK.Open = true
+							a.Overlays.CmdK.Query = ""
+							a.Overlays.CmdK.Active = 0
 							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 							showMain()
 						})

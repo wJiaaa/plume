@@ -95,7 +95,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 		locale:    i18n.Locale(),
 		commands:  cmds,
 		skills:    skills,
-		store:     a.RT.Store,
+		store:     a.RT.Data.Store,
 		mcpMgr:    a.mcpManager(),
 		skillMgr:  a.skillManager(),
 	}

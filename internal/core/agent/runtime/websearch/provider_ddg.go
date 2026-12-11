@@ -67,13 +67,21 @@ func newInstantAnswerProvider(client *http.Client, endpoint string) SearchProvid
 	return &instantAnswerProvider{client: client, endpoint: endpoint}
 }
 
+// ID 返回 DuckDuckGo 速答接口提供方的稳定标识符。
 func (p *instantAnswerProvider) ID() string { return ProviderDDGInstant }
+
+// Name 返回 DuckDuckGo 速答提供方的展示名称。
 func (p *instantAnswerProvider) Name() string {
 	return "DuckDuckGo 速答（免配置，只有百科式答案）"
 }
-func (p *instantAnswerProvider) Available() bool      { return true }
+
+// Available 始终返回 true，速答接口开箱即用。
+func (p *instantAnswerProvider) Available() bool { return true }
+
+// Keyless 返回 KeylessDefault，标识速答接口无需配置密钥。
 func (p *instantAnswerProvider) Keyless() KeylessMode { return KeylessDefault }
 
+// Search 调用 DuckDuckGo Instant Answer 接口执行免密百科检索。
 func (p *instantAnswerProvider) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
 	u, err := url.Parse(p.endpoint)
 	if err != nil {
@@ -212,11 +220,19 @@ func newDuckDuckGoProvider(client *http.Client, endpoint string, backoff []time.
 	}
 }
 
-func (p *duckDuckGoProvider) ID() string           { return ProviderDuckDuckGo }
-func (p *duckDuckGoProvider) Name() string         { return "DuckDuckGo（免配置，质量有限）" }
-func (p *duckDuckGoProvider) Available() bool      { return true }
+// ID 返回 DuckDuckGo HTML 搜索提供方的稳定标识符。
+func (p *duckDuckGoProvider) ID() string { return ProviderDuckDuckGo }
+
+// Name 返回 DuckDuckGo HTML 搜索提供方的展示名称。
+func (p *duckDuckGoProvider) Name() string { return "DuckDuckGo（免配置，质量有限）" }
+
+// Available 始终返回 true，无需额外凭证即可调用。
+func (p *duckDuckGoProvider) Available() bool { return true }
+
+// Keyless 返回 KeylessOptional，标识其为可选免密兜底搜索源。
 func (p *duckDuckGoProvider) Keyless() KeylessMode { return KeylessOptional }
 
+// Search 带退避重试抓取并解析 DuckDuckGo HTML 搜索结果页。
 func (p *duckDuckGoProvider) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
 	html, err := p.fetchWithBackoff(ctx, req)
 	if err != nil {

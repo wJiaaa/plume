@@ -11,24 +11,25 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildEventGroups(st *State, host Host, grouped map[corehooks.Event][]HookEntry, lbl Labels, ic Icons) {
+func buildEventGroups(st *State, host Host, grouped map[corehooks.Event][]HookEntry, ic Icons) {
 	ui.Column().Key("hooks-event-groups").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		for _, ev := range corehooks.AllEvents {
 			items := grouped[ev]
 			if !st.ShowAllEvents && len(items) == 0 {
 				continue
 			}
-			buildSingleEventGroup(st, host, ev, items, lbl, ic)
+			buildSingleEventGroup(st, host, ev, items, ic)
 		}
 	})
 }
 
-func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []HookEntry, lbl Labels, ic Icons) {
+func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []HookEntry, ic Icons) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -51,15 +52,15 @@ func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []Hoo
 					ui.Text(string(ev)).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 					ui.Text(strconv.Itoa(len(items))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 				})
-				if desc := lbl.EventDescriptions[ev]; desc != "" {
+				if desc := eventDescriptionText(ev); desc != "" {
 					ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 				}
 			})
 			action.IconButton(action.IconSpec{
 				Key:      "hooks-group-add-" + string(ev),
 				Icon:     ic.Add,
-				Label:    func() string { return lbl.AddForEvent(ev) },
-				Tooltip:  func() string { return lbl.AddForEvent(ev) },
+				Label:    func() string { return locales.HooksAddForEvent(string(ev)) },
+				Tooltip:  func() string { return locales.HooksAddForEvent(string(ev)) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -74,19 +75,19 @@ func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []Hoo
 				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16),
 				s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0),
 			).Children(func() {
-				ui.Text(lbl.EmptyEventHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+				ui.Text(locales.HooksEmptyEventHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			return
 		}
 
 		for _, raw := range items {
 			entry := raw
-			buildHookRow(r, st, host, entry, lbl, ic)
+			buildHookRow(r, st, host, entry, ic)
 		}
 	})
 }
 
-func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEntry, lbl Labels, ic Icons) {
+func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEntry, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	rowKey := fmt.Sprintf("hooks-row-%s-%d-%d", entry.Event, entry.GroupIndex, entry.HookIndex)
@@ -106,11 +107,11 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 	name := entry.DisplayName()
 	matcherText := strings.TrimSpace(entry.Matcher)
 	if matcherText == "" {
-		matcherText = lbl.MatcherAll
+		matcherText = locales.HooksMatcherAll()
 	}
-	modeText := lbl.ModeShell
+	modeText := locales.HooksModeShell()
 	if entry.Definition.EffectiveMode() == corehooks.ModeProcess {
-		modeText = lbl.ModeProcess
+		modeText = locales.HooksModeProcess()
 	}
 	timeoutSec := int(entry.Definition.EffectiveTimeout() / time.Second)
 	cmdPreview := entry.Definition.Command
@@ -125,20 +126,20 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 				display.Badge(display.BadgeSpec{Text: func() string { return matcherText }, Tone: display.BadgeNeutral})
 				display.Badge(display.BadgeSpec{Text: func() string { return modeText }, Tone: display.BadgeInfo})
 				display.Badge(display.BadgeSpec{
-					Text: func() string { return lbl.TimeoutSeconds(timeoutSec) },
+					Text: func() string { return locales.HooksTimeoutSeconds(timeoutSec) },
 					Tone: display.BadgeNeutral,
 				})
 				if entry.Definition.IsAsync() {
-					display.Badge(display.BadgeSpec{Text: func() string { return lbl.AsyncBadge }, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: locales.HooksAsyncBadge, Tone: display.BadgeInfo})
 				}
 				if !entry.Definition.IsEnabled() {
 					display.Badge(display.BadgeSpec{
-						Text: func() string { return lbl.DisabledBadge },
+						Text: locales.HooksDisabledBadge,
 						Tone: display.BadgeNeutral,
 					})
 				}
 				if entry.Scope == corehooks.ScopeProject {
-					buildTrustBadge(entry.Trust, lbl)
+					buildTrustBadge(entry.Trust)
 				}
 			})
 			ui.Text(cmdPreview).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
@@ -149,8 +150,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 				if entry.Trust != corehooks.TrustApproved {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-approve",
-						Label:   func() string { return lbl.ApproveAction },
-						Tooltip: func() string { return lbl.ApproveNamed(name) },
+						Label:   locales.HooksApproveAction,
+						Tooltip: func() string { return locales.HooksApproveNamed(name) },
 						Icon:    ic.Approve,
 						Tone:    action.ToneOutline,
 						Size:    action.SizeSM,
@@ -162,8 +163,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 				if entry.Trust != corehooks.TrustRejected {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reject",
-						Label:   func() string { return lbl.RejectAction },
-						Tooltip: func() string { return lbl.RejectNamed(name) },
+						Label:   locales.HooksRejectAction,
+						Tooltip: func() string { return locales.HooksRejectNamed(name) },
 						Icon:    ic.Reject,
 						Tone:    action.ToneDangerOutline,
 						Size:    action.SizeSM,
@@ -176,8 +177,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-edit",
 				Icon:     ic.Edit,
-				Label:    func() string { return lbl.EditNamed(name) },
-				Tooltip:  func() string { return lbl.EditNamed(name) },
+				Label:    func() string { return locales.HooksEditNamed(name) },
+				Tooltip:  func() string { return locales.HooksEditNamed(name) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -188,8 +189,8 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-del",
 				Icon:     ic.Delete,
-				Label:    func() string { return lbl.DeleteNamed(name) },
-				Tooltip:  func() string { return lbl.DeleteNamed(name) },
+				Label:    func() string { return locales.HooksDeleteNamed(name) },
+				Tooltip:  func() string { return locales.HooksDeleteNamed(name) },
 				Size:     theme.HeightSM,
 				IconSize: 13,
 				Tone:     action.IconToneDangerHover,
@@ -207,23 +208,23 @@ func buildHookRow(r ui.Reader[theme.Palette], st *State, host Host, entry HookEn
 	})
 }
 
-func buildTrustBadge(trust corehooks.TrustStatus, lbl Labels) {
+func buildTrustBadge(trust corehooks.TrustStatus) {
 	switch trust {
 	case corehooks.TrustApproved:
 		display.Badge(display.BadgeSpec{
-			Text: func() string { return lbl.TrustApproved },
+			Text: locales.HooksTrustApproved,
 			Tone: display.BadgeSuccess,
 			Dot:  true,
 		})
 	case corehooks.TrustRejected:
 		display.Badge(display.BadgeSpec{
-			Text: func() string { return lbl.TrustRejected },
+			Text: locales.HooksTrustRejected,
 			Tone: display.BadgeDanger,
 			Dot:  true,
 		})
 	default:
 		display.Badge(display.BadgeSpec{
-			Text: func() string { return lbl.TrustPending },
+			Text: locales.HooksTrustPending,
 			Tone: display.BadgeWarning,
 			Dot:  true,
 		})

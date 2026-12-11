@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,13 +15,18 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 type schemaSnapshot struct {
-	version      int
-	tables       []string
-	indexes      []string
-	hasParentCol bool
+	version        int
+	tables         []string
+	indexes        []string
+	hasParentCol   bool
+	hasProjectCol  bool
+	hasOwnerCol    bool
+	hasArchivedCol bool
+	hasPinnedCol   bool
 }
 
 var (
@@ -37,7 +43,9 @@ var (
 	expectedT5Indexes = []string{
 		"idx_media_refs_path",
 		"idx_native_ui_states_session",
+		"idx_sessions_list",
 		"idx_sessions_parent",
+		"idx_sessions_project",
 		"idx_spend_session_id",
 		"idx_spend_ts",
 	}
@@ -49,35 +57,56 @@ func inspectSchemaSnapshot(t *testing.T, ctx context.Context, st *Store) schemaS
 	if err != nil {
 		t.Fatalf("读取 SchemaVersion 失败：%v", err)
 	}
-	tblRows, err := st.db.Query(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	tblRows, err := st.eng.QueryRowsRO(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
 	if err != nil {
 		t.Fatalf("查询表清单失败：%v", err)
 	}
 	var tables []string
 	for _, r := range tblRows.Values {
-		if name, ok := r[0].(string); ok {
+		if name := sqlitedb.RowOf(r).String(0); name != "" {
 			tables = append(tables, name)
 		}
 	}
-	idxRows, err := st.db.Query(ctx, "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name")
+	idxRows, err := st.eng.QueryRowsRO(ctx, "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name")
 	if err != nil {
 		t.Fatalf("查询显式索引失败：%v", err)
 	}
 	var indexes []string
 	for _, r := range idxRows.Values {
-		if name, ok := r[0].(string); ok {
+		if name := sqlitedb.RowOf(r).String(0); name != "" {
 			indexes = append(indexes, name)
 		}
 	}
-	hasParent, err := tableHasColumn(ctx, st.db, "sessions", "parent_id")
+	var hasParent, hasProject, hasOwner, hasArchived, hasPinned bool
+	err = st.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		var cerr error
+		if hasParent, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "parent_id"); cerr != nil {
+			return cerr
+		}
+		if hasProject, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "project_id"); cerr != nil {
+			return cerr
+		}
+		if hasOwner, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "owner"); cerr != nil {
+			return cerr
+		}
+		if hasArchived, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "archived"); cerr != nil {
+			return cerr
+		}
+		hasPinned, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "pinned")
+		return cerr
+	})
 	if err != nil {
-		t.Fatalf("检查 sessions.parent_id 失败：%v", err)
+		t.Fatalf("检查 sessions 投影列失败：%v", err)
 	}
 	return schemaSnapshot{
-		version:      ver,
-		tables:       tables,
-		indexes:      indexes,
-		hasParentCol: hasParent,
+		version:        ver,
+		tables:         tables,
+		indexes:        indexes,
+		hasParentCol:   hasParent,
+		hasProjectCol:  hasProject,
+		hasOwnerCol:    hasOwner,
+		hasArchivedCol: hasArchived,
+		hasPinnedCol:   hasPinned,
 	}
 }
 
@@ -86,8 +115,8 @@ func assertSchemaEqualsCurrent(t *testing.T, label string, got schemaSnapshot) {
 	if got.version != CurrentSchemaVersion {
 		t.Fatalf("[%s] user_version = %d, want %d", label, got.version, CurrentSchemaVersion)
 	}
-	if !got.hasParentCol {
-		t.Fatalf("[%s] 缺少 sessions.parent_id 列", label)
+	if !got.hasParentCol || !got.hasProjectCol || !got.hasOwnerCol || !got.hasArchivedCol || !got.hasPinnedCol {
+		t.Fatalf("[%s] 缺少 sessions v6 关系投影列：%+v", label, got)
 	}
 	if !slices.Equal(got.tables, expectedT5Tables) {
 		t.Fatalf("[%s] 表集合不一致：\ngot =%v\nwant=%v", label, got.tables, expectedT5Tables)
@@ -131,7 +160,12 @@ func TestT5FourSessionLineagesSemanticsTreeModelInputAndDeletion(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	// 1. 验证 ParentID() 严格优先级：真父 ParentSessionID > SpawnedFromMeta.SessionID > SpawnedFrom > ForkedFrom。
+	// 1. 验证 ParentID() 严格优先级：真父 ParentSessionID > SpawnedFromMeta.SessionID > ForkedFrom，
+	//    同时验证旧 JSON 字符串 "spawnedFrom" 在反序列化边界无损折算为 SpawnedFromMeta。
+	var upgradedLegacy Summary
+	if err := json.Unmarshal([]byte(`{"id":"s-legacy-spawn","spawnedFrom":"legacy-spawn","forkedFrom":"fork-src"}`), &upgradedLegacy); err != nil {
+		t.Fatalf("旧 spawnedFrom JSON 解码失败：%v", err)
+	}
 	prioCases := []struct {
 		name string
 		sum  Summary
@@ -143,29 +177,23 @@ func TestT5FourSessionLineagesSemanticsTreeModelInputAndDeletion(t *testing.T) {
 				ID:              "s-all",
 				ParentSessionID: "real-parent",
 				Owner:           "plume.subagents",
-				SpawnedFrom:     "legacy-spawn",
 				SpawnedFromMeta: &SpawnedFromInfo{SessionID: "meta-spawn"},
 				ForkedFrom:      "fork-src",
 			},
 			want: "real-parent",
 		},
 		{
-			name: "spawn meta beats legacy spawn and fork",
+			name: "spawn meta beats fork",
 			sum: Summary{
 				ID:              "s-meta",
-				SpawnedFrom:     "legacy-spawn",
 				SpawnedFromMeta: &SpawnedFromInfo{SessionID: "meta-spawn"},
 				ForkedFrom:      "fork-src",
 			},
 			want: "meta-spawn",
 		},
 		{
-			name: "legacy spawn beats fork",
-			sum: Summary{
-				ID:          "s-legacy-spawn",
-				SpawnedFrom: "legacy-spawn",
-				ForkedFrom:  "fork-src",
-			},
+			name: "upgraded legacy json spawn beats fork",
+			sum:  upgradedLegacy,
 			want: "legacy-spawn",
 		},
 		{
@@ -245,7 +273,7 @@ func TestT5FourSessionLineagesSemanticsTreeModelInputAndDeletion(t *testing.T) {
 		spawnTop.ID:   "",
 		forkTop.ID:    "",
 	}
-	rows, err := st.db.Query(ctx, "SELECT id, parent_id FROM sessions")
+	rows, err := st.eng.QueryRowsRO(ctx, "SELECT id, parent_id FROM sessions")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,14 +477,23 @@ func TestT5SchemaParityFreshExistingV5AndMigratedV1ToV4(t *testing.T) {
 		t.Fatalf("v3 升级前应生成 .v3.bak：%v", err)
 	}
 
-	// 6. v4 -> v5（v4 已有 parent_id 列与 idx_sessions_parent）。
+	// 6. v4 -> v6（v4 已有 parent_id 列与 idx_sessions_parent，尚无 native_ui_states 与 v6 投影列）。
 	v4Path := filepath.Join(tmp, "legacy-v4.db")
-	v4Stmts := append([]string(nil), setup...)
-	v4Stmts = append(v4Stmts,
-		"CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)",
+	v4Stmts := []string{
+		`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL, context TEXT, parent_id TEXT NOT NULL DEFAULT '')`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)`,
+		sessionBaselineDDL[4],
+		sessionBaselineDDL[5],
+		sessionBaselineDDL[6],
+		sessionBaselineDDL[7],
+		sessionBaselineDDL[8],
+		sessionBaselineDDL[9],
+		sessionBaselineDDL[10],
+		sessionBaselineDDL[11],
+		sessionBaselineDDL[12],
 		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('s-v4', 1000, '{"id":"s-v4","title":"V4会话","createdAt":1000,"updatedAt":1000}', '')`,
 		"PRAGMA user_version = 4",
-	)
+	}
 	execSQLStatements(t, ctx, v4Path, v4Stmts)
 	stV4, err := Open(ctx, v4Path)
 	if err != nil {
@@ -474,7 +511,7 @@ func TestT5LegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T)
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "legacy-fields.db")
 
-	// 1. 思考草稿历史 Text 字段 -> UpdateDraft 刷盘 -> 崩溃重启 Open 恢复为规范 Thinking 字段。
+	// 1. 规范 Thinking 字段思考草稿 -> UpdateDraft 刷盘 -> 崩溃重启 Open 完整恢复为 Thinking 字段（D4 单轨，不回退读取 Text）。
 	st1, err := Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -484,7 +521,7 @@ func TestT5LegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T)
 		t.Fatal(err)
 	}
 	if err := st1.UpdateDraft(ctx, sess.ID, DraftHead{Model: "claude-sonnet-4", Provider: "anthropic"}, []llm.Content{
-		{Type: "thinking", Text: "旧构造写入 Text 的思考草稿"},
+		{Type: "thinking", Thinking: "规范 Thinking 字段思考草稿"},
 		{Type: "text", Text: "半截正文回复"},
 	}); err != nil {
 		t.Fatal(err)
@@ -504,14 +541,17 @@ func TestT5LegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T)
 		t.Fatalf("崩溃重启后应恢复 1 条草稿记录，got=%+v err=%v", recovered, err)
 	}
 	if recovered[0].Message.StopReason != llm.StopAborted ||
-		recovered[0].Message.ThinkingText() != "旧构造写入 Text 的思考草稿" ||
+		recovered[0].Message.ThinkingText() != "规范 Thinking 字段思考草稿" ||
 		recovered[0].Message.Text() != "半截正文回复" {
-		t.Fatalf("思考草稿 Text 历史回退恢复不符：%+v", recovered[0].Message)
+		t.Fatalf("思考草稿 Thinking 单轨恢复不符：%+v", recovered[0].Message)
 	}
 
 	// 2. 旧版 Electron "encrypted" 键名持久化消息 -> 读取 -> Fork & SQLite 导出往返不丢且规范化为 encryptedContent。
 	legacyEncJSON := `{"role":"assistant","content":[{"type":"thinking","thinking":"step","signature":"rs_old","encrypted":"enc_legacy_blob","reasoningField":"responses"},{"type":"text","text":"done"}]}`
-	if _, err := st2.db.Execute(ctx, "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", sess.ID, 1, legacyEncJSON); err != nil {
+	if err := st2.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(ctx, "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", sess.ID, 1, legacyEncJSON)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// 3. 已发送附件（含新版 FileAttachment 与旧版文本围栏 `// 附件：` 格式）。
@@ -553,7 +593,7 @@ func TestT5LegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawBodyRows, err := st2.db.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = 1", forked.ID)
+	rawBodyRows, err := st2.eng.QueryRowsRO(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = 1", forked.ID)
 	if err != nil || len(rawBodyRows.Values) != 1 {
 		t.Fatalf("读取 Fork 后记录原文失败：%v", err)
 	}

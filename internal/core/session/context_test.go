@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestStoreUpdateContextConcurrentRace(t *testing.T) {
@@ -150,7 +151,10 @@ func TestStoreDemoteSteeredOrderForkRemapAndAtomicRejectOnTruncate(t *testing.T)
 	seq1, _ := st.AppendReturningSeq(ctx, s.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "m1"}}, Timestamp: 200})
 	_, _ = st.AppendReturningSeq(ctx, s.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "m2"}}, Timestamp: 300})
 	// 人为制造非 0 起步跳号（删除 seq0 或增大 seq），模拟真实数据库 seq != 切片下标。
-	if _, err := st.db.Execute(ctx, "UPDATE records SET seq = seq + 5 WHERE session_id = ?", s.ID); err != nil {
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(ctx, "UPDATE records SET seq = seq + 5 WHERE session_id = ?", s.ID)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.UpdateContext(ctx, s.ID, func(cur *ContextRecord) {

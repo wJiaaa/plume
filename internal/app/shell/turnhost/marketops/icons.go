@@ -41,7 +41,7 @@ type decodedIconItem struct {
 
 // EnsureMissingIconsAsync 按当前标签优先流式拉取并解码缺失的市场远程图标。
 func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry) {
-	if s == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.MarketClient == nil || len(entries) == 0 {
+	if s == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.Ext.MarketClient == nil || len(entries) == 0 {
 		return
 	}
 	mkt := &s.AgentRuntime.ExtensionsHub.Market
@@ -70,7 +70,7 @@ func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry) {
 	if len(missing) == 0 {
 		return
 	}
-	client, pctx := s.RT.MarketClient, lifeCtxOrBg(s)
+	client, pctx := s.RT.Ext.MarketClient, lifeCtxOrBg(s)
 	ch := make(chan decodedIconItem, 16)
 	spawnBG(s, func() {
 		defer close(ch)

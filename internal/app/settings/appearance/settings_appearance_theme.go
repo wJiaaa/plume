@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
@@ -16,29 +17,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type themeSectionGroupKey struct {
-	darkMode bool
-	hasSkin  bool
-	skinName string
+func presetAt(darkMode bool, idx int) theme.AppearancePreset {
+	if darkMode {
+		return theme.DarkAppearancePresets[idx]
+	}
+	return theme.LightAppearancePresets[idx]
 }
 
-func (a *view) buildThemeAndColorsSections(m locales.Messages) {
+func (a *view) buildThemeAndColorsSections(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
 	// 1. 主题缩略图卡片组（跟随系统 / 浅色 / 深色）：零重建，局部样式与画布响应主题/取色变化。
-	a.buildThemeSourceCards(m)
+	a.buildThemeSourceCards(m, darkMemo, skinMemo)
 
-	// 2. 当前浅色/深色主题独立配色卡片：仅在浅/深模式或皮肤切换时重建结构，
-	// 常规调色、拖滑块、输入字体均走局部信号，不打断焦点或拖拽态。
-	ui.DynamicOn(func() themeSectionGroupKey {
-		_ = a.appearanceRevision()
-		skinName, _, hasSkin := a.activeStudioSkinInfo(m)
-		return themeSectionGroupKey{
-			darkMode: a.effectiveDarkMode(),
-			hasSkin:  hasSkin,
-			skinName: skinName,
-		}
-	}, func(k themeSectionGroupKey) {
-		a.buildModeColorSection(m, k.darkMode, k.hasSkin, k.skinName)
-	})
+	// 2. 当前浅色/深色主题独立配色卡片：零外层 DynamicOn 重建，切浅/深主题、调色、拖滑块、输入字体均原位响应。
+	a.buildModeColorSection(m, darkMemo, skinMemo)
 }
 
 func (a *view) readModeColors(r ui.Reader[theme.Palette], darkMode, hasSkin bool) (accentHex, bgHex, fgHex string) {
@@ -53,69 +44,121 @@ func (a *view) readModeColors(r ui.Reader[theme.Palette], darkMode, hasSkin bool
 	return accentHex, a.Prefs.LightBgHex(), a.Prefs.LightFgHex()
 }
 
-func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool, skinName string) {
+func buildReactiveAppearanceSection(r ui.Reader[theme.Palette], titleFn func() string, rows func()) {
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space2), s.Gap(theme.Space8)).Children(func() {
+			ui.Text(titleFn).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.TextColor(inkMuted))
+		})
+		ui.Column().Style(
+			s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(rows)
+	})
+}
+
+func buildReactiveAppearanceRow(r ui.Reader[theme.Palette], titleFn func() string, control func()) {
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(14, theme.Space16),
+		s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
+			ui.Text(titleFn).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+		})
+		if control != nil {
+			ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(control)
+		}
+	})
+}
+
+func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
 	r := theme.Reader()
+	ss := a.SettingsSignals()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	groupTitle := m.SettingsAppearanceLightThemeGroup()
-	presets := theme.LightAppearancePresets
-	if darkMode {
-		groupTitle = m.SettingsAppearanceDarkThemeGroup()
-		presets = theme.DarkAppearancePresets
+	type colorSyncKey struct {
+		dark   bool
+		colors state.AppearanceColorsSnap
+		skin   skinBannerKey
 	}
+	colorSyncMemo := ui.NewMemo(func() colorSyncKey {
+		return colorSyncKey{dark: darkMemo.Get(), colors: ss.ModeColors.Get(), skin: skinMemo.Get()}
+	})
+	type contrastSyncKey struct {
+		dark  bool
+		prefs state.AppearanceModeSnap
+	}
+	contrastSyncMemo := ui.NewMemo(func() contrastSyncKey {
+		return contrastSyncKey{dark: darkMemo.Get(), prefs: ss.ModePrefs.Get()}
+	})
 
-	kit.SettingsSectionBlock(groupTitle, func() {
-		presetTitle := m.SettingsAppearancePresetLabel()
-		if hasSkin {
-			presetTitle = m.SettingsAppearanceCurrentSkin()
+	buildReactiveAppearanceSection(r, func() string {
+		if darkMemo.Get() {
+			return m.SettingsAppearanceDarkThemeGroup()
 		}
-		kit.SettingsRow(presetTitle, "", func() {
-			if hasSkin {
-				ui.Text(skinName).Style(s.FontSize(12.5), s.TextColor(ink))
-				return
+		return m.SettingsAppearanceLightThemeGroup()
+	}, func() {
+		buildReactiveAppearanceRow(r, func() string {
+			if skinMemo.Get().hasSkin {
+				return m.SettingsAppearanceCurrentSkin()
 			}
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				for _, preset := range presets {
-					pr := preset
-					dot := ui.ButtonBase().Key("color-preset-"+pr.ID).Style(
-						s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
-						s.Dynamic(func() s.Attr {
-							_ = a.appearanceRevision()
-							cur := r.Get()
-							accentHex, bgHex, fgHex := a.readModeColors(r, darkMode, false)
-							if accentHex == pr.Accent && bgHex == pr.Bg && fgHex == pr.Fg {
-								return s.Of(s.Radius(cur.RSM), s.BorderWidth(2), s.BorderColor(cur.Ink))
-							}
-							return s.Of(s.Radius(cur.RSM), s.BorderWidth(0))
-						}),
-					).Label(pr.Label).Tooltip(pr.Label)
-					dot.Children(func() {
-						ui.Box().Style(
-							s.Width(16), s.Height(16), s.Background(pr.Preview), s.BorderWidth(1),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Ink.Alpha(0.15)))
+			return m.SettingsAppearancePresetLabel()
+		}, func() {
+			ui.Show(func() bool { return skinMemo.Get().hasSkin }, func() {
+				ui.Text(func() string { return skinMemo.Get().skinName }).Style(s.FontSize(12.5), s.TextColor(ink))
+			}, func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					for i := range theme.LightAppearancePresets {
+						idx := i
+						labelFn := func() string { return presetAt(darkMemo.Get(), idx).Label }
+						dot := ui.ButtonBase().Key(fmt.Sprintf("color-preset-slot-%d", idx)).Style(
+							s.Width(24), s.Height(24), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
+							s.Dynamic(func() s.Attr {
+								dark := darkMemo.Get()
+								_ = ss.ModeColors.Get()
+								cur := r.Get()
+								pr := presetAt(dark, idx)
+								accentHex, bgHex, fgHex := a.readModeColors(r, dark, false)
+								if accentHex == pr.Accent && bgHex == pr.Bg && fgHex == pr.Fg {
+									return s.Of(s.Radius(cur.RSM), s.BorderWidth(2), s.BorderColor(cur.Ink))
+								}
+								return s.Of(s.Radius(cur.RSM), s.BorderWidth(0))
 							}),
-						)
-					})
-					dot.OnClick(func() {
-						if darkMode {
-							a.Prefs.DarkAccentColor = pr.Accent
-							a.Prefs.DarkBackground = pr.Bg
-							a.Prefs.DarkForeground = pr.Fg
-						} else {
-							a.Prefs.LightAccentColor = pr.Accent
-							a.Prefs.LightBackground = pr.Bg
-							a.Prefs.LightForeground = pr.Fg
-						}
-						a.saveAndNotify()
-					})
-				}
+						).Label(labelFn).Tooltip(labelFn)
+						dot.Children(func() {
+							ui.Box().Style(
+								s.Width(16), s.Height(16), s.BorderWidth(1),
+								s.Background(func() s.Color { return presetAt(darkMemo.Get(), idx).Preview }),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.Ink.Alpha(0.15)))
+								}),
+							)
+						})
+						dot.OnClick(func() {
+							dark := darkMemo.Peek()
+							pr := presetAt(dark, idx)
+							if dark {
+								a.Prefs.DarkAccentColor = pr.Accent
+								a.Prefs.DarkBackground = pr.Bg
+								a.Prefs.DarkForeground = pr.Fg
+							} else {
+								a.Prefs.LightAccentColor = pr.Accent
+								a.Prefs.LightBackground = pr.Bg
+								a.Prefs.LightForeground = pr.Fg
+							}
+							a.saveAndNotify()
+						})
+					}
+				})
 			})
 		})
 
 		colorReader := func(slot int) func() string {
 			return func() string {
-				accent, bg, fg := a.readModeColors(r, darkMode, hasSkin)
+				accent, bg, fg := a.readModeColors(r, darkMemo.Peek(), skinMemo.Peek().hasSkin)
 				switch slot {
 				case 0:
 					return accent
@@ -126,31 +169,29 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 				}
 			}
 		}
-		kit.SettingsRow(m.SettingsAccentTitle(), "", func() {
-			a.buildColorFieldWithPicker(
-				"set-color-accent", m.SettingsAccentTitle(), colorReader(0), hasSkin,
-				func(hex string) { a.setModeColor(darkMode, 0, hex) },
-			)
-		})
-		kit.SettingsRow(m.SettingsAppearanceBackground(), "", func() {
-			a.buildColorFieldWithPicker(
-				"set-color-bg", m.SettingsAppearanceBackground(), colorReader(1), hasSkin,
-				func(hex string) { a.setModeColor(darkMode, 1, hex) },
-			)
-		})
-		kit.SettingsRow(m.SettingsAppearanceForeground(), "", func() {
-			a.buildColorFieldWithPicker(
-				"set-color-fg", m.SettingsAppearanceForeground(), colorReader(2), hasSkin,
-				func(hex string) { a.setModeColor(darkMode, 2, hex) },
-			)
-		})
+		buildColorRow := func(key, title string, slot int) {
+			kit.SettingsRow(title, "", func() {
+				ui.Show(func() bool { return skinMemo.Get().hasSkin }, func() {
+					buildColorFieldWithPicker(a, key+"-ro", title, colorSyncMemo, colorReader(slot), true, nil)
+				}, func() {
+					buildColorFieldWithPicker(a, key, title, colorSyncMemo, colorReader(slot), false, func(hex string) {
+						a.setModeColor(darkMemo.Peek(), slot, hex)
+					})
+				})
+			})
+		}
+		buildColorRow("set-color-accent", m.SettingsAccentTitle(), 0)
+		buildColorRow("set-color-bg", m.SettingsAppearanceBackground(), 1)
+		buildColorRow("set-color-fg", m.SettingsAppearanceForeground(), 2)
 
-		a.buildUIFontRow(m, darkMode)
+		a.buildUIFontRow(m, darkMemo)
 
 		kit.SettingsRow(m.SettingsContrastTitle(), m.SettingsContrastDetail(), func() {
-			contrastSig := watchAppearanceSignal(a, func() float64 { return a.Prefs.ContrastValueFor(darkMode) })
+			contrastSig := watchFineSignal(contrastSyncMemo, func() float64 {
+				return a.Prefs.ContrastValueFor(darkMemo.Peek())
+			})
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				if !hasSkin {
+				ui.Show(func() bool { return !skinMemo.Get().hasSkin }, func() {
 					form.Slider(form.SliderSpec{
 						Key:   "set-contrast",
 						Label: m.SettingsContrastTitle(),
@@ -159,7 +200,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 						Max:   1,
 						OnChange: func(next float64) {
 							rounded := math.Round(next*100) / 100
-							if darkMode {
+							if darkMemo.Peek() {
 								a.Prefs.DarkContrast = &rounded
 							} else {
 								a.Prefs.LightContrast = &rounded
@@ -167,7 +208,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 							a.saveAndNotify()
 						},
 					})
-				}
+				})
 				ui.Text(func() string {
 					return fmt.Sprintf("%d%%", int(math.Round(contrastSig.Get()*100)))
 				}).Style(s.FontSize(12), s.TextColor(inkMuted), s.FontFeatures("tnum"), s.Width(34))
@@ -176,11 +217,11 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMode, hasSkin bool,
 
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRow(m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), func() {
-				vibSig := watchAppearanceSignal(a, func() bool { return a.Prefs.VibrancyEnabled() })
-				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), vibSig, func(on bool) {
+				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), ss.Vibrancy, func(on bool) {
 					if a.host.SetWindowVibrancy != nil {
 						a.host.SetWindowVibrancy(on)
 					}
+					a.SyncSettingsSignals()
 					a.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
 				})
 			})
@@ -218,9 +259,17 @@ func (a *view) colorPickerAnchorFor(key string) *ui.Element {
 	return h
 }
 
-func (a *view) buildColorFieldWithPicker(key, label string, readHex func() string, readOnly bool, onChange func(string)) {
+func buildColorFieldWithPicker[S comparable](
+	a *view,
+	key, label string,
+	watchSrc ui.Reader[S],
+	readHex func() string,
+	readOnly bool,
+	onChange func(string),
+) {
+	ss := a.SettingsSignals()
 	anchor := a.colorPickerAnchorFor(key)
-	hexSig := watchAppearanceSignal(a, readHex)
+	hexSig := watchFineSignal(watchSrc, readHex)
 	_, trigger := form.ColorField(form.ColorFieldSpec{
 		Key:      key,
 		Label:    label,
@@ -233,6 +282,7 @@ func (a *view) buildColorFieldWithPicker(key, label string, readHex func() strin
 			} else {
 				a.Settings.ColorPickerKey = key
 			}
+			a.SyncSettingsSignals()
 			a.Signals.Notify(kit.DomainSettings)
 		},
 	})
@@ -240,8 +290,7 @@ func (a *view) buildColorFieldWithPicker(key, label string, readHex func() strin
 	if readOnly {
 		return
 	}
-	openSig := watchAppearanceSignal(a, func() bool { return a.Settings.ColorPickerKey == key })
-	overlay.PopoverHost(openSig.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(func() bool { return ss.ColorPickerKey.Get() == key }, overlay.PopoverHostOptions{}, func() {
 		a.renderColorPickerPopover(*anchor, key, label, hexSig, onChange)
 	})
 }
@@ -274,6 +323,7 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, he
 		OnClose: func() {
 			if a.Settings.ColorPickerKey == key {
 				a.Settings.ColorPickerKey = ""
+				a.SyncSettingsSignals()
 				a.Signals.Notify(kit.DomainSettings)
 			}
 		},

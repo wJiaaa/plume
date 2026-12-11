@@ -9,13 +9,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // ForRequest 返回会话当前应使用的身份与准则：优先内存/磁盘锁定副本，其次沿用来源会话，最后取默认预设；persist=true 时落盘锁定。
@@ -327,44 +326,5 @@ func writeJSONAtomic(path string, v any) error {
 		return err
 	}
 	body = append(body, '\n')
-	var suffix [6]byte
-	_, _ = rand.Read(suffix[:])
-	tmp := path + "." + hex.EncodeToString(suffix[:]) + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(body); err != nil {
-		// 写失败回滚：尽力关闭并清理临时文件，主错误直接向上返回。
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		// 刷盘失败回滚：尽力关闭并清理临时文件，主错误直接向上返回。
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp) // 尽力清理失败临时文件。
-		return err
-	}
-	var renameErr error
-	attempts := 1
-	if runtime.GOOS == "windows" {
-		attempts = 8
-	}
-	for i := 0; i < attempts; i++ {
-		renameErr = os.Rename(tmp, path)
-		if renameErr == nil {
-			return nil
-		}
-		if i+1 < attempts {
-			// Windows 杀软/索引器短时占用时做短暂退避重试，末次失败不再空等。
-			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
-		}
-	}
-	_ = os.Remove(tmp) // 替换失败尽力删除临时文件。
-	return renameErr
+	return atomicfile.WritePrivate(path, body)
 }

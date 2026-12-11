@@ -73,7 +73,7 @@ func (s *testPrefStore) Save(src any) error {
 	if err := s.app.Prefs.SavePluginSettings(s.pluginID, src); err != nil {
 		return err
 	}
-	if s.app.RT.PrefsWriter != nil {
+	if s.app.RT.Data.PrefsWriter != nil {
 		s.app.SavePreferences()
 	}
 	return nil
@@ -142,8 +142,8 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir})
 	rt.Agent = ag
-	rt.Plugins = reg
-	rt.PrefsWriter = writer
+	rt.Ext.Plugins = reg
+	rt.Data.PrefsWriter = writer
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
 	a := &state.App{
@@ -478,13 +478,13 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 		t.Fatalf("expected effort description to update reactively to high, got %q", tester.Texts())
 	}
 
-	h.app.RT.PrefsWriter.Close()
+	h.app.RT.Data.PrefsWriter.Close()
 	rawPrefs, err := os.ReadFile(prefstore.Path(h.dir))
 	if err != nil || !strings.Contains(string(rawPrefs), `"defaultEffort": "high"`) {
 		t.Fatalf("expected defaultEffort=high persisted on disk: err=%v raw=%s", err, string(rawPrefs))
 	}
 	nextWriter := prefstore.NewWriter(h.dir, nil)
-	h.app.RT.PrefsWriter = nextWriter
+	h.app.RT.Data.PrefsWriter = nextWriter
 	t.Cleanup(func() { nextWriter.Close() })
 
 	// 重建插件实例验证偏好恢复。

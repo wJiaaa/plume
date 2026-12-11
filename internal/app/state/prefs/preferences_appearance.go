@@ -98,18 +98,12 @@ func (p Preferences) CodeLightThemeID() string {
 	if p.CodeLightTheme != "" {
 		return codetheme.FindLight(p.CodeLightTheme).ID
 	}
-	if p.CodeTheme != "" {
-		return codetheme.MapLegacy(p.CodeTheme, false)
-	}
 	return codetheme.DefaultLightID
 }
 
 func (p Preferences) CodeDarkThemeID() string {
 	if p.CodeDarkTheme != "" {
 		return codetheme.FindDark(p.CodeDarkTheme).ID
-	}
-	if p.CodeTheme != "" {
-		return codetheme.MapLegacy(p.CodeTheme, true)
 	}
 	return codetheme.DefaultDarkID
 }
@@ -187,19 +181,7 @@ func (p Preferences) CodeStyle() CodeStyle {
 	}
 }
 
-// ResolvedAccentColor 返回最终生效强调色：优先合法自定义 AccentColor，否则回退历史 Accent 预设下标。
-func (p Preferences) ResolvedAccentColor() style.Color {
-	if col, ok := theme.ParseHex(p.AccentColor); ok {
-		return col
-	}
-	idx := p.Accent
-	if idx < 0 || idx >= len(AccentPresets) {
-		idx = 0
-	}
-	return AccentPresets[idx].Color
-}
-
-// ResolvedAccentColorFor 返回指定明暗模式下的强调色：优先模式独立字段，未设置时无缝回退旧字段。
+// ResolvedAccentColorFor 返回指定明暗模式下的强调色，未设置时回落默认主题蓝。
 func (p Preferences) ResolvedAccentColorFor(dark bool) style.Color {
 	if dark {
 		if col, ok := theme.ParseHex(p.DarkAccentColor); ok {
@@ -210,14 +192,7 @@ func (p Preferences) ResolvedAccentColorFor(dark bool) style.Color {
 			return col
 		}
 	}
-	return p.ResolvedAccentColor()
-}
-
-func (p Preferences) AccentHex() string {
-	if norm, ok := form.CanonicalHex(p.AccentColor); ok {
-		return norm
-	}
-	return form.ColorToHex(p.ResolvedAccentColor())
+	return AccentPresets[0].Color
 }
 
 // AccentHexFor 返回指定明暗模式下规范化后的 #RRGGBB 强调色。
@@ -231,7 +206,7 @@ func (p Preferences) AccentHexFor(dark bool) string {
 			return norm
 		}
 	}
-	return p.AccentHex()
+	return form.ColorToHex(AccentPresets[0].Color)
 }
 
 func (p Preferences) LightBgHex() string {
@@ -287,22 +262,12 @@ func SanitizeFontStack(raw string) string {
 	return s
 }
 
-func (p Preferences) UiFontStack() string {
-	return SanitizeFontStack(p.UIFont)
-}
-
-// UiFontStackFor 返回指定明暗模式下的 UI 字体栈，未单独设置时无缝回退旧字段 UIFont。
+// UiFontStackFor 返回指定明暗模式下的 UI 字体栈，空字符串表示跟随系统默认。
 func (p Preferences) UiFontStackFor(dark bool) string {
 	if dark {
-		if s := SanitizeFontStack(p.DarkUIFont); s != "" {
-			return s
-		}
-	} else {
-		if s := SanitizeFontStack(p.LightUIFont); s != "" {
-			return s
-		}
+		return SanitizeFontStack(p.DarkUIFont)
 	}
-	return p.UiFontStack()
+	return SanitizeFontStack(p.LightUIFont)
 }
 
 func (p Preferences) CodeFontRaw() string {
@@ -370,4 +335,70 @@ func SplitFontStack(stack string) []string {
 // UnquoteFontName 去除字体名外层引号与空白。
 func UnquoteFontName(name string) string {
 	return strings.Trim(strings.TrimSpace(name), `"'`)
+}
+
+// AppearanceColorsSnap 是外观页浅/深三色偏好的不可变可比较快照，避免单色改动牵动其他外观控件。
+type AppearanceColorsSnap struct {
+	LightAccent, DarkAccent string
+	LightBg, DarkBg         string
+	LightFg, DarkFg         string
+}
+
+// AppearanceModeSnap 聚合浅/深对比度与 UI 字体偏好，支持原子差量比对。
+type AppearanceModeSnap struct {
+	LightContrast, DarkContrast float64
+	LightUIFont, DarkUIFont     string
+}
+
+// CodeAppearanceSnap 聚合代码外观与行内代码样式偏好，与通用/布局/动效开关完全物理隔离。
+type CodeAppearanceSnap struct {
+	LightTheme, DarkTheme         string
+	InlineMode                    string
+	InlineBorder                  bool
+	InlineLightBg, InlineLightFg  string
+	InlineDarkBg, InlineDarkFg    string
+	CodeFont                      string
+	CodeCustomOpen                bool
+	FontSize, LineHeight, Spacing float32
+}
+
+// AppearanceColorsSnap 返回浅/深主题三色配置快照。
+func (p Preferences) AppearanceColorsSnap() AppearanceColorsSnap {
+	return AppearanceColorsSnap{
+		LightAccent: p.AccentHexFor(false),
+		DarkAccent:  p.AccentHexFor(true),
+		LightBg:     p.LightBgHex(),
+		DarkBg:      p.DarkBgHex(),
+		LightFg:     p.LightFgHex(),
+		DarkFg:      p.DarkFgHex(),
+	}
+}
+
+// AppearanceModeSnap 返回浅/深主题对比度与 UI 字体配置快照。
+func (p Preferences) AppearanceModeSnap() AppearanceModeSnap {
+	return AppearanceModeSnap{
+		LightContrast: p.ContrastValueFor(false),
+		DarkContrast:  p.ContrastValueFor(true),
+		LightUIFont:   p.UiFontStackFor(false),
+		DarkUIFont:    p.UiFontStackFor(true),
+	}
+}
+
+// CodeAppearanceSnap 返回代码外观与行内代码配置快照。
+func (p Preferences) CodeAppearanceSnap(customOpen bool) CodeAppearanceSnap {
+	return CodeAppearanceSnap{
+		LightTheme:     p.CodeLightThemeID(),
+		DarkTheme:      p.CodeDarkThemeID(),
+		InlineMode:     p.ResolvedInlineCodeMode(),
+		InlineBorder:   p.InlineCodeBorderEnabled(),
+		InlineLightBg:  p.ResolvedInlineCodeLightBg(),
+		InlineLightFg:  p.ResolvedInlineCodeLightFg(),
+		InlineDarkBg:   p.ResolvedInlineCodeDarkBg(),
+		InlineDarkFg:   p.ResolvedInlineCodeDarkFg(),
+		CodeFont:       p.CodeFontRaw(),
+		CodeCustomOpen: customOpen,
+		FontSize:       p.CodeFontSizeValue(),
+		LineHeight:     p.CodeLineHeightValue(),
+		Spacing:        p.CodeLetterSpacingValue(),
+	}
 }

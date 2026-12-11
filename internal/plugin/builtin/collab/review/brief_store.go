@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/scratch"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -147,36 +148,7 @@ func writeIntentFileAtomic(targetPath string, data []byte) error {
 	if err := ensureNotSymlinkPath(targetPath); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".intent-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, targetPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return atomicfile.WritePrivate(targetPath, data)
 }
 
 func extractUserUtterances(msgs []llm.Message) []string {

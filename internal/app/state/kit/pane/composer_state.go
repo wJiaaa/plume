@@ -75,6 +75,29 @@ func NewComposerUIState() *ComposerUIState {
 	return st
 }
 
+// CopyInteractiveStateFrom 将另一窗格的交互草稿、历史游标、补全态与占位符复制到当前窗格，
+// 刻意跳过含同步原语的 PaneMarkdownState 以避免复制锁状态。
+func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
+	if s == nil || src == nil || s == src {
+		return
+	}
+	s.ComposerDraftState = src.ComposerDraftState
+	s.InputHistoryCursor = src.InputHistoryCursor
+	s.Ac = src.Ac
+	s.PlaceholderOverride = src.PlaceholderOverride
+}
+
+// SwapInteractiveState 原地互换两个窗格的交互草稿、历史游标、补全态与占位符，不触碰含锁的 Markdown 选项缓存。
+func SwapInteractiveState(a, b *ComposerUIState) {
+	if a == nil || b == nil || a == b {
+		return
+	}
+	a.ComposerDraftState, b.ComposerDraftState = b.ComposerDraftState, a.ComposerDraftState
+	a.InputHistoryCursor, b.InputHistoryCursor = b.InputHistoryCursor, a.InputHistoryCursor
+	a.Ac, b.Ac = b.Ac, a.Ac
+	a.PlaceholderOverride, b.PlaceholderOverride = b.PlaceholderOverride, a.PlaceholderOverride
+}
+
 // SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图缓存、Markdown 主题缓存、
 // 多槽文件引用解析缓存与媒体垃圾回收协调态，避免被按窗格重复实例化。
 type SharedComposerCaches struct {

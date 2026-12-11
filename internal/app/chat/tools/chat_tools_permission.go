@@ -58,7 +58,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	snapMemo := ui.NewMemo(func() permSnap {
 		_, _, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainChat)
 		eff, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(paneSessionID(a.App, cp)))
-		menuOpen := a.Overlays.PermMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+		menuOpen := a.Overlays.Popovers.PermOpen && (a.Overlays.Popovers.AnchorPaneID == "" || cp == nil || a.Overlays.Popovers.AnchorPaneID == cp.ID)
 		return permSnap{eff, tightened, menuOpen}
 	})
 	activeHover := ui.NewMemo(func() bool { return snapMemo.Get().menuOpen || hoveredSig.Get() })
@@ -103,8 +103,8 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	if cp != nil {
 		cp.PermBtnHandle = btn
 	}
-	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		a.Overlays.PermBtnHandle = btn
+	if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
+		a.Overlays.Popovers.PermBtnHandle = btn
 	}
 	permFg := func(useHover bool, normal func(theme.Palette) s.Color) func() s.Color {
 		return func() s.Color {
@@ -143,7 +143,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	btn.OnClick(func() {
 		open := !snapMemo.Peek().menuOpen
 		a.CloseTransientPopovers()
-		a.Overlays.PermMenuOpen = open
+		a.Overlays.Popovers.PermOpen = open
 		if open {
 			a.SetAnchorPane(cp)
 		} else {
@@ -172,15 +172,15 @@ func (a *view) buildPermissionMenu() {
 	pal := theme.Reader()
 	permMenuOpen := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.PermMenuOpen
+		return a.Overlays.Popovers.PermOpen
 	}
 	kit.PopoverHost(permMenuOpen, kit.PopoverHostOptions{}, func() {
 		c := ui.Current()
 		sid := state.AnchorSessionID(a.App)
 		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
-		globalMode, anchorPaneID := a.Prefs.ResolvedPermissionMode(), a.Overlays.AnchorPaneID
+		globalMode, anchorPaneID := a.Prefs.ResolvedPermissionMode(), a.Overlays.Popovers.AnchorPaneID
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
-		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle }, a.Overlays.PermBtnHandle)
+		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle }, a.Overlays.Popovers.PermBtnHandle)
 		kit.Popover(kit.PopoverSpec{
 			Key:       "permission-menu",
 			Anchor:    anchorBtn,
@@ -191,7 +191,7 @@ func (a *view) buildPermissionMenu() {
 			Role:      ui.RoleMenu,
 			Label:     locales.PermMenuLabel,
 			OnClose: func() {
-				a.Overlays.PermMenuOpen = false
+				a.Overlays.Popovers.PermOpen = false
 				a.ClearAnchorPane()
 				a.Signals.Notify(kit.DomainOverlays)
 			},
@@ -229,7 +229,7 @@ func (a *view) buildPermissionMenu() {
 								ReserveCheckSlot:  true,
 								Danger:            mode == agent.PermissionFull,
 								OnClick: func() {
-									a.Overlays.PermMenuOpen = false
+									a.Overlays.Popovers.PermOpen = false
 									a.ClearAnchorPane()
 									if mode == agent.PermissionFull {
 										a.SetConfirmTarget(anchorPaneID, sid)
@@ -254,7 +254,7 @@ func (a *view) buildPermissionMenu() {
 // buildFullAccessConfirmDialog 对齐旧 Plume PermissionPicker.tsx 的「开启完全访问？」确认框（480px、bg-card 三项说明）。
 func (a *view) buildFullAccessConfirmDialog() {
 	pal := theme.Reader()
-	a.watchPermOverlayLocale(func() bool { return a.Overlays.FullAccessConfirm }, func(m locales.Messages) {
+	a.watchPermOverlayLocale(func() bool { return a.Overlays.Confirms.FullAccess }, func(m locales.Messages) {
 		curP := pal.Peek()
 		inkCol := palInk(pal)
 		faintCol := palFaint(pal)
@@ -287,7 +287,7 @@ func (a *view) buildFullAccessConfirmDialog() {
 			CancelKey: "fullaccess-cancel", ConfirmKey: "fullaccess-ok",
 			ConfirmLabel: m.PermFullConfirmButton(), ConfirmTone: kit.DialogToneDanger,
 			OnCancel: func() {
-				a.Overlays.FullAccessConfirm = false
+				a.Overlays.Confirms.FullAccess = false
 				a.ClearConfirmTarget()
 				a.Signals.Notify(kit.DomainOverlays)
 			},
@@ -317,7 +317,7 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 		return
 	}
 	if mode == agent.PermissionFull {
-		a.Overlays.FullAccessConfirm = true
+		a.Overlays.Confirms.FullAccess = true
 		a.Signals.Notify(kit.DomainOverlays)
 		return
 	}
@@ -330,11 +330,11 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 }
 
 func (a *view) confirmEnableFullAccess() {
-	sid := a.Overlays.TargetSessionID
+	sid := a.Overlays.Confirms.TargetSessionID
 	if sid == "" {
 		sid = a.ActiveSessionID()
 	}
-	a.Overlays.FullAccessConfirm = false
+	a.Overlays.Confirms.FullAccess = false
 	a.ClearConfirmTarget()
 	if a.IsStewardActiveNow() {
 		a.Signals.Notify(kit.DomainOverlays)
@@ -434,11 +434,8 @@ func (a *view) effectivePermissionForCWD(cwd string) (agent.PermissionMode, bool
 	if a == nil || a.App == nil {
 		return agent.PermissionAuto, false, nil
 	}
-	if a.host.EffectivePermissionFor != nil {
-		return a.host.EffectivePermissionFor(cwd)
-	}
 	if a.host.EffectivePermission != nil {
-		return a.host.EffectivePermission()
+		return a.host.EffectivePermission(cwd)
 	}
 	return a.Prefs.ResolvedPermissionMode(), false, nil
 }

@@ -64,7 +64,7 @@ func (b *SessionSyncBarrier) store() *session.Store {
 		return b.deps.Store
 	}
 	if rt := b.runtime(); rt != nil {
-		return rt.Store
+		return rt.Data.Store
 	}
 	return nil
 }

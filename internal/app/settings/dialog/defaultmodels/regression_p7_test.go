@@ -20,21 +20,21 @@ func TestP7DefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	selectedChat := "anthropic/claude-haiku-4-5"
 
 	host := Host{
-		ChatModelsFunc: func() []modelpicker.Option {
+		ChatModels: func() []modelpicker.Option {
 			_ = rev.Get()
 			return chatOpts
 		},
-		ImageModelsFunc: func() []modelpicker.Option {
+		ImageModels: func() []modelpicker.Option {
 			_ = rev.Get()
 			return imgOpts
 		},
 		DefaultChatModel:      selectedChat,
-		EffectiveImageHint:    "GPT Image 1",
-		AutoTitleEnabled:      true,
-		MemoryAvailable:       true,
-		MemoryAutoEnabled:     true,
-		SideChatEnabled:       true,
-		Reduced:               true,
+		EffectiveImageHint:    func() string { return "GPT Image 1" },
+		AutoTitleEnabled:      func() bool { return true },
+		MemoryAvailable:       func() bool { return true },
+		MemoryAutoEnabled:     func() bool { return true },
+		SideChatEnabled:       func() bool { return true },
+		Reduced:               func() bool { return true },
 		OnSelectChatModel:     func(id string) { selectedChat = id },
 		OnSelectImageModel:    func(string) {},
 		OnSelectTitleModel:    func(string) {},

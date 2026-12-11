@@ -26,7 +26,7 @@ import (
 )
 
 func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHost {
-	b := s.RT.ExtBundle
+	b := s.RT.Ext.ExtBundle
 	personalSkillsDir := skills.PersonalSkillsDir(s.DataDir)
 	mktDeps := marketOpsDeps(s, th)
 	currentSkillCWD := func() string {
@@ -45,23 +45,95 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 		}
 	}
 
-	h := sidebarext.HubHost{
+	return sidebarext.HubHost{
+		WorkspaceContextHost: buildHubWorkspaceContext(s, currentSkillCWD(), notify, invalidateHub, invalidateSkills),
+		MarketOpsHost:        buildHubMarketOps(s, th, mktDeps, loadSnap, notify),
+		SkillsOpsHost:        buildHubSkillsOps(s, b, personalSkillsDir, mktDeps, currentSkillCWD, loadSnap, notify, invalidateSkills),
+		MCPConnectorsHost:    buildHubMCPConnectors(s, b, loadSnap, notify, invalidateHub),
+		PluginsOpsHost:       buildHubPluginsOps(s, th, b, mktDeps, eager, loadSnap, notify, invalidateHub),
+	}
+}
+
+func buildHubWorkspaceContext(
+	s *state.App,
+	workspaceDir string,
+	notify, invalidateHub, invalidateSkills func(),
+) sidebarext.WorkspaceContextHost {
+	return sidebarext.WorkspaceContextHost{
 		Revision:           s.Signals.Signal(kit.DomainPlugins),
-		WorkspaceDir:       currentSkillCWD(),
-		PersonalSkillsDir:  personalSkillsDir,
+		WorkspaceDir:       workspaceDir,
 		HasTopWindowHeader: true,
 		Reduced:            !theme.IsBound() && s.ReduceMotion(),
-		ProjectsFunc:       func() []stateext.ProjectOption { return marketops.CollectProjectOptions(s) },
-		SkillResultFunc:    func() skills.SkillLoadResult { return loadSnap().skillRes },
-		ConnectorsFunc:     func() []stateext.ConnectorItem { return loadSnap().connectors },
-		PluginSourcesFunc:  func() []coremarket.ResolvedPluginSource { return loadSnap().pluginSources },
-		PluginMetaFunc:     func() map[string]stateext.InstalledPluginMeta { return loadSnap().pluginMeta },
+		Projects:           func() []stateext.ProjectOption { return marketops.CollectProjectOptions(s) },
 		OnRefresh: func() {
 			InvalidateExtensionsHubCache(s)
 			SyncMCPServersForApp(s, false)
 			invalidateSkills()
 		},
 		OnSelectProject: func(_ string) { invalidateHub() },
+		OnOpenPath:      func(path string) error { return mygo.Shell.OpenPath(path) },
+		OnOpenURL: func(rawURL string) {
+			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				notify()
+			}
+		},
+		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
+	}
+}
+
+func buildHubMarketOps(
+	s *state.App,
+	th *Host,
+	mktDeps marketops.Deps,
+	loadSnap func() *extensionsHubSnapshot,
+	notify func(),
+) sidebarext.MarketOpsHost {
+	ops := sidebarext.MarketOpsHost{
+		PluginSources:          func() []coremarket.ResolvedPluginSource { return loadSnap().pluginSources },
+		PluginMeta:             func() map[string]stateext.InstalledPluginMeta { return loadSnap().pluginMeta },
+		OnEnsureMarketCatalog:  func(force bool) { marketops.EnsureCatalogAsync(s, force) },
+		OnInstallMarketEntry:   func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, mktDeps, entry) },
+		OnUninstallMarketEntry: func(entry coremarket.Entry) { marketops.UninstallEntry(s, mktDeps, entry) },
+		OnLoadMarketReadme: func(entry coremarket.Entry) {
+			if strings.TrimSpace(entry.ReadmeURL) == "" {
+				if dir := loadSnap().pluginMeta[entry.ID].Dir; dir != "" {
+					if raw, ok := readSafePluginFile(dir, "README.md", 512*1024); ok {
+						s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
+						s.AgentRuntime.ExtensionsHub.Market.Readmes[entry.ID+"@"+entry.Version] = string(raw)
+						notify()
+					}
+				}
+				return
+			}
+			marketops.LoadReadmeAsync(s, entry)
+		},
+		OnUpdateAllMarket:    func() { marketops.RunUpdateAllAsync(s, mktDeps) },
+		OnTryMarketPrompt:    func(prompt string) { marketops.StartPromptInNewChat(s, mktDeps, prompt) },
+		OnCreatePluginWithAI: func() { marketops.StartPromptInNewChat(s, mktDeps, "$plume-plugin ") },
+		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb) },
+		OnConfirmLocalUpload: func(a sidebarext.LocalUploadApproval) error {
+			return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
+		},
+	}
+	if th != nil && th.PluginDetailMeta != nil {
+		ops.PluginDetailMeta = th.PluginDetailMeta
+	}
+	return ops
+}
+
+func buildHubSkillsOps(
+	s *state.App,
+	b *toolsext.Bundle,
+	personalSkillsDir string,
+	mktDeps marketops.Deps,
+	currentSkillCWD func() string,
+	loadSnap func() *extensionsHubSnapshot,
+	notify, invalidateSkills func(),
+) sidebarext.SkillsOpsHost {
+	ops := sidebarext.SkillsOpsHost{
+		PersonalSkillsDir: personalSkillsDir,
+		SkillResult:       func() skills.SkillLoadResult { return loadSnap().skillRes },
 		OnWriteSkillWithAgent: func() {
 			marketops.StartPromptInNewChat(s, mktDeps, "请帮我创建一个新的自定义技能（SKILL.md）：")
 		},
@@ -79,34 +151,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 				notify()
 			}
 		},
-		OnOpenPath: func(path string) error { return mygo.Shell.OpenPath(path) },
-		OnOpenURL: func(rawURL string) {
-			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-				notify()
-			}
-		},
-		OnEnsureMarketCatalog:  func(force bool) { marketops.EnsureCatalogAsync(s, force) },
-		OnInstallMarketEntry:   func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, mktDeps, entry) },
-		OnUninstallMarketEntry: func(entry coremarket.Entry) { marketops.UninstallEntry(s, mktDeps, entry) },
-		OnLoadMarketReadme: func(entry coremarket.Entry) {
-			if strings.TrimSpace(entry.ReadmeURL) == "" {
-				if dir := loadSnap().pluginMeta[entry.ID].Dir; dir != "" {
-					if raw, ok := readSafePluginFile(dir, "README.md", 512*1024); ok {
-						s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
-						s.AgentRuntime.ExtensionsHub.Market.Readmes[entry.ID+"@"+entry.Version] = string(raw)
-						notify()
-					}
-				}
-				return
-			}
-			marketops.LoadReadmeAsync(s, entry)
-		},
-		OnTryMarketPrompt:    func(prompt string) { marketops.StartPromptInNewChat(s, mktDeps, prompt) },
-		OnCreatePluginWithAI: func() { marketops.StartPromptInNewChat(s, mktDeps, "$plume-plugin ") },
-		OnUpdateAllMarket:    func() { marketops.RunUpdateAllAsync(s, mktDeps) },
-		OnCopyText:           func(text string) { copyTextToClipboard(s, text) },
-		OnReadSkillFile:      readSkillFileSafe,
+		OnReadSkillFile: readSkillFileSafe,
 		OnSaveSkillFile: func(path, content string) error {
 			err := saveSkillFileSafe(path, content)
 			if err == nil {
@@ -116,100 +161,117 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 		},
 		OnDiffSkills: skills.DiffSkillFiles,
 	}
-	if eager {
-		snap := loadSnap()
-		h.Projects = marketops.CollectProjectOptions(s)
-		h.SkillResult, h.Connectors = snap.skillRes, snap.connectors
-		h.Magpie, h.Plugins = snap.magpieSum, snap.plugins
-		h.PluginSources, h.PluginMeta = snap.pluginSources, snap.pluginMeta
-	}
 	if b != nil && b.Skills != nil {
-		h.OnToggleSkill = func(skillPath string, enabled bool) error {
+		ops.OnToggleSkill = func(skillPath string, enabled bool) error {
 			err := b.Skills.SetEnabled(currentSkillCWD(), []string{skillPath}, enabled)
 			invalidateSkills()
 			return err
 		}
-		h.OnToggleCollection = func(colID string, enabled bool) error {
+		ops.OnToggleCollection = func(colID string, enabled bool) error {
 			err := b.Skills.SetCollectionEnabled(currentSkillCWD(), colID, enabled)
 			invalidateSkills()
 			return err
 		}
-		h.OnSetPreferred = func(skillName, chosenPath string) error {
+		ops.OnSetPreferred = func(skillName, chosenPath string) error {
 			err := b.Skills.SetPreferred(currentSkillCWD(), skillName, chosenPath)
 			invalidateSkills()
 			return err
 		}
-		h.OnTrashSkill = func(skillPath string) error {
+		ops.OnTrashSkill = func(skillPath string) error {
 			err := b.Skills.DeleteSkill(currentSkillCWD(), skillPath)
 			invalidateSkills()
 			return err
 		}
 	}
+	return ops
+}
+
+func buildHubMCPConnectors(
+	s *state.App,
+	b *toolsext.Bundle,
+	loadSnap func() *extensionsHubSnapshot,
+	notify, invalidateHub func(),
+) sidebarext.MCPConnectorsHost {
+	ops := sidebarext.MCPConnectorsHost{
+		Connectors: func() []stateext.ConnectorItem { return loadSnap().connectors },
+	}
+	if b == nil || b.MCP == nil {
+		return ops
+	}
+	ops.OnToggleServer = func(serverID string, enabled bool) error {
+		err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Enabled = enabled })
+		invalidateHub()
+		return err
+	}
+	ops.OnTogglePinned = func(serverID string, pinned bool) error {
+		err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Pinned = pinned })
+		invalidateHub()
+		return err
+	}
+	ops.OnTogglePerSession = func(serverID string, perSession bool) error {
+		err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.PerSession = perSession })
+		invalidateHub()
+		return err
+	}
+	ops.OnToggleTrustReadOnly = func(serverID string, trust bool) error {
+		err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.TrustReadOnly = trust })
+		invalidateHub()
+		return err
+	}
+	ops.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
+		if allow && s.IsStewardActiveNow() {
+			return errors.New("插件代管会话期间禁止新增永久允许授权")
+		}
+		if s.RT.Data.AlwaysAllow == nil {
+			return nil
+		}
+		grant := agent.AlwaysAllowGrant{Subject: subject, Plugin: toolsext.PluginMCP}
+		var err error
+		if allow {
+			err = s.RT.Data.AlwaysAllow.Grant(grant)
+		} else {
+			err = s.RT.Data.AlwaysAllow.Revoke(grant)
+		}
+		invalidateHub()
+		return err
+	}
+	ops.OnReconnectServer = func(serverID string) error { return reconnectMCPServer(s, b, serverID, notify) }
+	ops.OnSaveServer = func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error {
+		if err := saveMCPServerDraft(s, s.CurrentSessionCWD(), scope, editingID, draft); err != nil {
+			return err
+		}
+		invalidateHub()
+		return nil
+	}
+	ops.OnDeleteServer = func(serverID string) error {
+		if err := deleteMCPServerByID(s, b, serverID); err != nil {
+			return err
+		}
+		invalidateHub()
+		return nil
+	}
+	ops.OnOAuthLogin = func(serverID string) error { return triggerMCPOAuthLogin(s, b, serverID, notify) }
+	ops.OnCancelOAuth = func(serverID string) error { return cancelMCPOAuthLogin(s, serverID, notify) }
+	ops.OnOAuthLogout = func(serverID string) error { return triggerMCPOAuthLogout(s, b, serverID, notify) }
+	return ops
+}
+
+func buildHubPluginsOps(
+	s *state.App,
+	th *Host,
+	b *toolsext.Bundle,
+	mktDeps marketops.Deps,
+	eager bool,
+	loadSnap func() *extensionsHubSnapshot,
+	notify, invalidateHub func(),
+) sidebarext.PluginsOpsHost {
+	ops := buildPluginHubOps(s, th, mktDeps, notify)
+	if eager {
+		snap := loadSnap()
+		ops.Magpie, ops.Plugins = snap.magpieSum, snap.plugins
+	}
 	if b != nil && b.MCP != nil {
-		h.OnToggleServer = func(serverID string, enabled bool) error {
-			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Enabled = enabled })
-			invalidateHub()
-			return err
-		}
-		h.OnTogglePinned = func(serverID string, pinned bool) error {
-			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.Pinned = pinned })
-			invalidateHub()
-			return err
-		}
-		h.OnTogglePerSession = func(serverID string, perSession bool) error {
-			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.PerSession = perSession })
-			invalidateHub()
-			return err
-		}
-		h.OnToggleTrustReadOnly = func(serverID string, trust bool) error {
-			err := mutateMCPServerConfig(s, serverID, func(cfg *mcp.ServerConfig) { cfg.TrustReadOnly = trust })
-			invalidateHub()
-			return err
-		}
-		h.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
-			if allow && s.IsStewardActiveNow() {
-				return errors.New("插件代管会话期间禁止新增永久允许授权")
-			}
-			if s.RT.AlwaysAllow == nil {
-				return nil
-			}
-			grant := agent.AlwaysAllowGrant{Subject: subject, Plugin: toolsext.PluginMCP}
-			var err error
-			if allow {
-				err = s.RT.AlwaysAllow.Grant(grant)
-			} else {
-				err = s.RT.AlwaysAllow.Revoke(grant)
-			}
-			invalidateHub()
-			return err
-		}
-		h.OnReconnectServer = func(serverID string) error {
-			return reconnectMCPServer(s, b, serverID, notify)
-		}
-		h.OnSaveServer = func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error {
-			if err := saveMCPServerDraft(s, s.CurrentSessionCWD(), scope, editingID, draft); err != nil {
-				return err
-			}
-			invalidateHub()
-			return nil
-		}
-		h.OnDeleteServer = func(serverID string) error {
-			if err := deleteMCPServerByID(s, b, serverID); err != nil {
-				return err
-			}
-			invalidateHub()
-			return nil
-		}
-		h.OnOAuthLogin = func(serverID string) error {
-			return triggerMCPOAuthLogin(s, b, serverID, notify)
-		}
-		h.OnCancelOAuth = func(serverID string) error {
-			return cancelMCPOAuthLogin(s, serverID, notify)
-		}
-		h.OnOAuthLogout = func(serverID string) error {
-			return triggerMCPOAuthLogout(s, b, serverID, notify)
-		}
-		h.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
+		ops.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
 			if err := savePluginMCPVars(s, serverID, vars); err != nil {
 				return err
 			}
@@ -217,8 +279,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 			return nil
 		}
 	}
-	wirePluginHubCallbacks(s, th, &h, mktDeps, notify)
-	return h
+	return ops
 }
 
 func hubHasModalOpen(st *stateext.HubState) bool {
@@ -235,9 +296,12 @@ func BuildExtensionsTopBar(s *state.App) {
 		return
 	}
 	sidebarext.BuildHubTopBar(&s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
-		Revision:        s.Signals.Signal(kit.DomainPlugins),
-		SkillResult:     hubCacheFor(s).skillRes,
-		SkillResultFunc: func() skills.SkillLoadResult { return hubCacheFor(s).skillRes },
+		WorkspaceContextHost: sidebarext.WorkspaceContextHost{
+			Revision: s.Signals.Signal(kit.DomainPlugins),
+		},
+		SkillsOpsHost: sidebarext.SkillsOpsHost{
+			SkillResult: func() skills.SkillLoadResult { return hubCacheFor(s).skillRes },
+		},
 	})
 }
 
@@ -264,8 +328,8 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 	sidebarext.BuildPendingHooksDialog(&s.AgentRuntime.PendingHooks, phHost)
 	sidebarext.BuildHookRunsModal(&s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
 		Revision: overlayRev,
-		RecordsFunc: func() []hooks.RunRecord {
-			b := s.RT.ExtBundle
+		Records: func() []hooks.RunRecord {
+			b := s.RT.Ext.ExtBundle
 			if b == nil || b.Hooks == nil || b.Hooks.Records() == nil {
 				return nil
 			}
@@ -304,11 +368,10 @@ func BuildComposerExtWidgets(s *state.App, h *Host) {
 	phHost.Revision = composerRev
 	sidebarext.BuildPendingHooksBanner(&s.AgentRuntime.PendingHooks, phHost)
 	sidebarext.BuildElicitationCard(&s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
-		Revision:             composerRev,
-		Reduced:              !theme.IsBound() && s.ReduceMotion(),
-		FilterBySession:      true,
-		CurrentSessionID:     s.CurrentID,
-		CurrentSessionIDFunc: func() string { return s.CurrentID },
+		Revision:         composerRev,
+		Reduced:          !theme.IsBound() && s.ReduceMotion(),
+		FilterBySession:  true,
+		CurrentSessionID: func() string { return s.CurrentID },
 		OnSwitchSession: func(sid string) {
 			if h != nil && h.OpenSession != nil {
 				h.OpenSession(sid)
@@ -320,7 +383,7 @@ func BuildComposerExtWidgets(s *state.App, h *Host) {
 func pendingHooksHost(s *state.App) sidebarext.PendingHooksHost {
 	return sidebarext.PendingHooksHost{
 		OnApprove: func(workspaceDir, fingerprint string) error {
-			if b := s.RT.ExtBundle; b != nil && b.HooksStore != nil {
+			if b := s.RT.Ext.ExtBundle; b != nil && b.HooksStore != nil {
 				if err := b.HooksStore.Approve(workspaceDir, fingerprint); err != nil {
 					return err
 				}
@@ -329,7 +392,7 @@ func pendingHooksHost(s *state.App) sidebarext.PendingHooksHost {
 			return nil
 		},
 		OnReject: func(workspaceDir, fingerprint string) error {
-			if b := s.RT.ExtBundle; b != nil && b.HooksStore != nil {
+			if b := s.RT.Ext.ExtBundle; b != nil && b.HooksStore != nil {
 				if err := b.HooksStore.Reject(workspaceDir, fingerprint); err != nil {
 					return err
 				}
@@ -358,7 +421,7 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 		return
 	}
 	ref := memory.MemoryFileRef{Path: path}
-	if b := s.RT.ExtBundle; b != nil && b.Memory != nil {
+	if b := s.RT.Ext.ExtBundle; b != nil && b.Memory != nil {
 		if snap, err := b.Memory.SnapshotForSession(s.CurrentID, s.CurrentSessionCWD()); err == nil {
 			for _, f := range snap.Files {
 				if filepath.Clean(f.Path) == filepath.Clean(path) {

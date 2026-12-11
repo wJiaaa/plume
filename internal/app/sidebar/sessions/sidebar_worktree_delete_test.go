@@ -39,7 +39,7 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 	}
 
 	rt := state.NewRuntime(state.RuntimeOptions{})
-	rt.Plugins = reg
+	rt.Ext.Plugins = reg
 	a := &state.App{
 		RT:       rt,
 		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", Archived: true, MessageCount: 3}},

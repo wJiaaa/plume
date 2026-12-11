@@ -71,7 +71,8 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.ReduceMotion = "off"
-	a.Composer.Panes.Primary = &state.ChatPane{ID: "primary", SessionID: "s-tools-card"}
+	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary.SessionID = "s-tools-card"
 
 	lsIn, _ := json.Marshal(map[string]any{"path": "."})
 	var dirBuf strings.Builder
@@ -204,7 +205,8 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.ReduceMotion = "off"
-	a.Composer.Panes.Primary = &state.ChatPane{ID: "primary", SessionID: "s-long-grp"}
+	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary.SessionID = "s-long-grp"
 
 	members := make([]state.ToolGroupMember, 0, 24)
 	for i := 1; i <= 24; i++ {

@@ -105,8 +105,8 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 		t.Fatalf("点击 qwen4 打开模型菜单失败：%v", err)
 	}
 	tester.Advance(240 * time.Millisecond)
-	if !a.Overlays.ModelMenuOpen || !tester.HasText("gpt-6-astra") {
-		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", a.Overlays.ModelMenuOpen, tester.Texts())
+	if !a.Overlays.ModelMenu.Open || !tester.HasText("gpt-6-astra") {
+		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", a.Overlays.ModelMenu.Open, tester.Texts())
 	}
 	saveModelSwitchPNG(t, "02_menu_open", tester)
 
@@ -119,7 +119,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	}
 	tester.Frame()
 	saveModelSwitchPNG(t, "03_switch_0ms_exit_start", tester)
-	if a.Overlays.ModelMenuOpen {
+	if a.Overlays.ModelMenu.Open {
 		t.Fatal("选中模型后菜单应关闭")
 	}
 
@@ -242,7 +242,10 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	tester.Frame()
 	switchPix35 := append([]byte(nil), tester.Image().Pix...)
 	tailSwitch35, _ := tester.Find("高")
-	tester.Advance(260 * time.Millisecond)
+	tester.Advance(100 * time.Millisecond)
+	tester.Frame()
+	switchPix135 := append([]byte(nil), tester.Image().Pix...)
+	tester.Advance(160 * time.Millisecond)
 	tester.Frame()
 	switchPixEnd := tester.Image().Pix
 	tailSwitchEnd, _ := tester.Find("高")
@@ -250,8 +253,12 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 		t.Fatalf("切换会话后右侧哨兵位置应全程静止，不应继续弹簧推移：t0=%.1f t35=%.1f end=%.1f",
 			tailSwitch0.X, tailSwitch35.X, tailSwitchEnd.X)
 	}
-	if !bytes.Equal(switchPix0, switchPix35) || !bytes.Equal(switchPix35, switchPixEnd) {
-		t.Fatal("切换会话当帧模型像素应直接落定，不得残留退场或翻落动画")
+	// #018 C2：跨会话切换不同模型时执行 110ms 轻量淡入，保持宽度一步到位、无上下滚字，且 135ms 后像素完全收敛静止。
+	if bytes.Equal(switchPix0, switchPix35) {
+		t.Fatal("跨会话切换不同模型时应播放 110ms 轻量淡切过渡")
+	}
+	if !bytes.Equal(switchPix135, switchPixEnd) {
+		t.Fatal("跨会话模型淡切在 135ms 后应已完全收敛，不得残留多余动画")
 	}
 
 	// 2. 停在当前会话内手动选择模型：仍应保留先退后进翻落与宽度弹簧。

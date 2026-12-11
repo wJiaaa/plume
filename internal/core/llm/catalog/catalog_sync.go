@@ -23,6 +23,7 @@ const catalogFetchTimeout = 30 * time.Second
 // CatalogSyncStatus 是一次同步的结果类别。
 type CatalogSyncStatus string
 
+// CatalogUpdated、CatalogUnchanged 与 CatalogFailed 表示远端模型目录同步的结果状态。
 const (
 	CatalogUpdated   CatalogSyncStatus = "updated"
 	CatalogUnchanged CatalogSyncStatus = "unchanged"

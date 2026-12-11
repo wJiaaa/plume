@@ -219,34 +219,15 @@ func (k *Kernel) FinishTurnStop(ctx context.Context, sessionID string, reason se
 	return st
 }
 
-// SpendRecord 是 Kernel.RecordSpend 的纯数值入参，彻底解耦于内置推理循环的私有提示词上下文。
-type SpendRecord struct {
-	SessionID     string
-	Timestamp     int64
-	StartedAt     int64
-	FirstWordAt   int64
-	FinishedAt    int64
-	Provider      string
-	Model         string
-	Pricing       *llm.ModelPricing
-	Input         int
-	Output        int
-	CacheRead     int
-	CacheWrite    int
-	AttemptOutput int
-	Cost          float64
-	Priced        bool
-	ThinkingMS    int64
-	Tools         int
-	ToolErrors    int
-	ToolMS        int64
-	Prompt        *int
-	Parts         session.SpendParts
-	HasParts      bool
-	Turns         *int
-	MissTokens    *int
-	MissCost      *float64
-	MissCause     *session.CacheMissCause
+// TurnSpendInput 是 Kernel.RecordSpend 的统一单轨入参，直接复用 session.SpendRecord 核心账本字段，
+// 仅附带流式时间戳、可选定价与 HasParts 标记，彻底消除双结构体逐字段拷贝。
+type TurnSpendInput struct {
+	Record      session.SpendRecord
+	StartedAt   int64
+	FirstWordAt int64
+	FinishedAt  int64
+	Pricing     *llm.ModelPricing
+	HasParts    bool
 }
 
 // ComputeSpendCost 按模型基础/阶梯定价计算单次调用费用。
@@ -268,10 +249,10 @@ func ResolveEffectivePricing(provider, modelID string, pricing *llm.ModelPricing
 	return nil
 }
 
-// SpendRecordFromReply 从一次普通/辅助模型回复（标题、提交信息、压缩摘要等）构造纯数值 SpendRecord。
-func SpendRecordFromReply(sessionID, fallbackProvider, fallbackModel string, pricing *llm.ModelPricing, reply llm.Message) SpendRecord {
+// SpendRecordFromReply 从一次普通/辅助模型回复（标题、提交信息、压缩摘要等）构造单轨 TurnSpendInput。
+func SpendRecordFromReply(sessionID, fallbackProvider, fallbackModel string, pricing *llm.ModelPricing, reply llm.Message) TurnSpendInput {
 	if reply.Usage == nil {
-		return SpendRecord{SessionID: sessionID}
+		return TurnSpendInput{Record: session.SpendRecord{SessionID: sessionID}}
 	}
 	provider := strings.TrimSpace(reply.Provider)
 	if provider == "" {
@@ -285,75 +266,65 @@ func SpendRecordFromReply(sessionID, fallbackProvider, fallbackModel string, pri
 	if ts == 0 {
 		ts = reply.Timestamp
 	}
-	return SpendRecord{
-		SessionID:   sessionID,
-		Timestamp:   ts,
+	return TurnSpendInput{
+		Record: session.SpendRecord{
+			SessionID:  sessionID,
+			Timestamp:  ts,
+			Provider:   provider,
+			Model:      modelID,
+			Input:      reply.Usage.Input,
+			Output:     reply.Usage.Output,
+			CacheRead:  reply.Usage.CacheRead,
+			CacheWrite: reply.Usage.CacheWrite,
+		},
 		StartedAt:   reply.StartedAt,
 		FirstWordAt: reply.FirstWordAt,
 		FinishedAt:  reply.FinishedAt,
-		Provider:    provider,
-		Model:       modelID,
 		Pricing:     pricing,
-		Input:       reply.Usage.Input,
-		Output:      reply.Usage.Output,
-		CacheRead:   reply.Usage.CacheRead,
-		CacheWrite:  reply.Usage.CacheWrite,
 	}
 }
 
-// RecordSpend 按纯数值入参补全费率、耗时与基础分摊并落盘到会话 spend 账本；无 token 消耗时安全空操作。
-func (k *Kernel) RecordSpend(ctx context.Context, entry SpendRecord) error {
+// RecordSpend 按单轨 TurnSpendInput 补全费率、耗时与基础分摊并落盘到会话 spend 账本；无 token 消耗时安全空操作。
+func (k *Kernel) RecordSpend(ctx context.Context, entry TurnSpendInput) error {
 	if k == nil || k.store == nil {
 		return nil
 	}
-	inTok := max(0, entry.Input)
-	outTok := max(0, entry.Output)
-	crTok := max(0, entry.CacheRead)
-	cwTok := max(0, entry.CacheWrite)
+	rec := entry.Record
+	inTok := max(0, rec.Input)
+	outTok := max(0, rec.Output)
+	crTok := max(0, rec.CacheRead)
+	cwTok := max(0, rec.CacheWrite)
 	if inTok+outTok+crTok+cwTok == 0 {
 		return nil
 	}
-	provider := strings.TrimSpace(entry.Provider)
-	modelID := strings.TrimSpace(entry.Model)
-	cost, priced := entry.Cost, entry.Priced
-	if !priced {
-		effPricing := ResolveEffectivePricing(provider, modelID, entry.Pricing)
-		cost, priced = ComputeSpendCost(llm.Usage{Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok}, effPricing)
+	rec.Provider = strings.TrimSpace(rec.Provider)
+	rec.Model = strings.TrimSpace(rec.Model)
+	rec.Input, rec.Output, rec.CacheRead, rec.CacheWrite = inTok, outTok, crTok, cwTok
+	rec.AttemptOutput = max(outTok, rec.AttemptOutput)
+	if !rec.Priced {
+		effPricing := ResolveEffectivePricing(rec.Provider, rec.Model, entry.Pricing)
+		rec.Cost, rec.Priced = ComputeSpendCost(llm.Usage{Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok}, effPricing)
 	}
-	ts := entry.Timestamp
-	if ts == 0 {
-		ts = entry.FinishedAt
+	if rec.Timestamp == 0 {
+		rec.Timestamp = entry.FinishedAt
 	}
-	if ts == 0 {
-		ts = time.Now().UnixMilli()
+	if rec.Timestamp == 0 {
+		rec.Timestamp = time.Now().UnixMilli()
 	}
-	rec := session.SpendRecord{
-		SessionID: entry.SessionID, Timestamp: ts, Provider: provider, Model: modelID,
-		Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok,
-		Cost: cost, Priced: priced, AttemptOutput: max(outTok, entry.AttemptOutput),
-		Prompt: entry.Prompt, Parts: entry.Parts, Turns: entry.Turns,
-		MissTokens: entry.MissTokens, MissCost: entry.MissCost, MissCause: entry.MissCause,
-	}
-	if entry.StartedAt > 0 && entry.FinishedAt >= entry.StartedAt {
+	if rec.DurationMS == nil && entry.StartedAt > 0 && entry.FinishedAt >= entry.StartedAt {
 		dur := entry.FinishedAt - entry.StartedAt
 		rec.DurationMS = &dur
 	}
 	if entry.StartedAt > 0 && entry.FirstWordAt >= entry.StartedAt {
-		ttft := entry.FirstWordAt - entry.StartedAt
-		rec.FirstTokenMS = &ttft
-		if entry.FinishedAt >= entry.FirstWordAt {
+		if rec.FirstTokenMS == nil {
+			ttft := entry.FirstWordAt - entry.StartedAt
+			rec.FirstTokenMS = &ttft
+		}
+		if rec.StreamMS == nil && entry.FinishedAt >= entry.FirstWordAt {
 			if streamMS := entry.FinishedAt - entry.FirstWordAt; streamMS >= session.MinStreamMS {
 				rec.StreamMS = &streamMS
 			}
 		}
-	}
-	if entry.ThinkingMS > 0 {
-		tms := entry.ThinkingMS
-		rec.ThinkingMS = &tms
-	}
-	if entry.Tools > 0 {
-		tc, te, tm := entry.Tools, entry.ToolErrors, entry.ToolMS
-		rec.Tools, rec.ToolErrors, rec.ToolMS = &tc, &te, &tm
 	}
 	promptTotal := inTok + crTok + cwTok
 	if rec.Prompt == nil && promptTotal > 0 {

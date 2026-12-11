@@ -80,8 +80,8 @@ func (a *view) runCommandInTerminal(raw string) {
 		return
 	}
 	a.ClosePanelAddMenu()
-	if a.RT != nil && a.RT.Plugins != nil {
-		handled, err := a.RT.Plugins.RunInTerminal(stateplugins.TerminalRunReq{
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		handled, err := a.RT.Ext.Plugins.RunInTerminal(stateplugins.TerminalRunReq{
 			SessionID: a.CurrentID,
 			CWD:       a.CurrentSessionCWD(),
 			Command:   cmd,

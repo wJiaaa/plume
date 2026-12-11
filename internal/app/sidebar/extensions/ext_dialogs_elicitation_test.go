@@ -37,7 +37,7 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 	}
 	skillTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(hub, HubHost{Reduced: true})
+		BuildHubOverlays(hub, HubHost{WorkspaceContextHost: WorkspaceContextHost{Reduced: true}})
 	}, 960, 760)
 	skillTester.Frame()
 	if !hub.SkillEditor.Open || hub.SkillEditor.FocusField != "content" {
@@ -71,7 +71,7 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 	hub.ServerEditor.OpenNew("user")
 	srvTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(hub, HubHost{Reduced: true})
+		BuildHubOverlays(hub, HubHost{WorkspaceContextHost: WorkspaceContextHost{Reduced: true}})
 	}, 960, 760)
 	srvTester.Frame()
 	if !hub.ServerEditor.Open || hub.ServerEditor.FocusField != "name" {
@@ -148,9 +148,9 @@ func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildElicitationCard(st, ElicitationHost{
-			Reduced:              true,
-			CurrentSessionIDFunc: currentSID.Get,
-			OnSwitchSession:      func(sid string) { switchedTo = sid },
+			Reduced:          true,
+			CurrentSessionID: currentSID.Get,
+			OnSwitchSession:  func(sid string) { switchedTo = sid },
 		})
 	}, 640, 680)
 
@@ -212,10 +212,10 @@ func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildElicitationCard(st, ElicitationHost{
-			Reduced:              true,
-			FilterBySession:      true,
-			CurrentSessionIDFunc: currentSID.Get,
-			OnSwitchSession:      func(sid string) { switchedTo = sid },
+			Reduced:          true,
+			FilterBySession:  true,
+			CurrentSessionID: currentSID.Get,
+			OnSwitchSession:  func(sid string) { switchedTo = sid },
 		})
 	}, 640, 680)
 
@@ -258,40 +258,44 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 	var toggleErrCalls int
 	var allowCalled, reconnectCalled, oauthCalled bool
 	host := HubHost{
-		Reduced: true,
-		Connectors: []stateext.ConnectorItem{
-			{
-				Config: mcp.ServerConfig{
-					ID:        "srv-ext",
-					Name:      "Magpie GitHub",
-					Transport: mcp.TransportHTTP,
-					URL:       "https://mcp.example.com",
-					Enabled:   true,
-					ManagedBy: mcp.ManagedByExternal,
-				},
-				Status: mcp.ServerStatus{State: mcp.StateConnected},
-				Tools: []mcp.ToolEntry{
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		MCPConnectorsHost: MCPConnectorsHost{
+			Connectors: func() []stateext.ConnectorItem {
+				return []stateext.ConnectorItem{
 					{
-						Name:     "mcp__ext__search",
-						ServerID: "srv-ext",
-						RawName:  "search",
-						Approval: mcp.ToolApprovalMeta{Subject: "mcp__ext__search"},
+						Config: mcp.ServerConfig{
+							ID:        "srv-ext",
+							Name:      "Magpie GitHub",
+							Transport: mcp.TransportHTTP,
+							URL:       "https://mcp.example.com",
+							Enabled:   true,
+							ManagedBy: mcp.ManagedByExternal,
+						},
+						Status: mcp.ServerStatus{State: mcp.StateConnected},
+						Tools: []mcp.ToolEntry{
+							{
+								Name:     "mcp__ext__search",
+								ServerID: "srv-ext",
+								RawName:  "search",
+								Approval: mcp.ToolApprovalMeta{Subject: "mcp__ext__search"},
+							},
+						},
+						AlwaysAllowed: map[string]bool{},
+						UsesOAuth:     true,
 					},
-				},
-				AlwaysAllowed: map[string]bool{},
-				UsesOAuth:     true,
+				}
 			},
+			OnToggleServer:        func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnTogglePinned:        func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnTogglePerSession:    func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnToggleTrustReadOnly: func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnToggleToolAlwaysAllow: func(_, _ string, allow bool) error {
+				allowCalled = allow
+				return nil
+			},
+			OnReconnectServer: func(string) error { reconnectCalled = true; return nil },
+			OnOAuthLogin:      func(string) error { oauthCalled = true; return nil },
 		},
-		OnToggleServer:        func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-		OnTogglePinned:        func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-		OnTogglePerSession:    func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-		OnToggleTrustReadOnly: func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-		OnToggleToolAlwaysAllow: func(_, _ string, allow bool) error {
-			allowCalled = allow
-			return nil
-		},
-		OnReconnectServer: func(string) error { reconnectCalled = true; return nil },
-		OnOAuthLogin:      func(string) error { oauthCalled = true; return nil },
 	}
 
 	tester := ui.NewTester(func() {
@@ -386,9 +390,11 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 	runsTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildHookRunsModal(runsState, HookRunsHost{
-			Records: []hooks.RunRecord{
-				{ID: "hk-s1", SessionID: "s1", Event: hooks.EventPreToolUse, Command: "cmd-s1", Status: hooks.RunStatusOK},
-				{ID: "hk-s2", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "cmd-s2", Status: hooks.RunStatusBlocked},
+			Records: func() []hooks.RunRecord {
+				return []hooks.RunRecord{
+					{ID: "hk-s1", SessionID: "s1", Event: hooks.EventPreToolUse, Command: "cmd-s1", Status: hooks.RunStatusOK},
+					{ID: "hk-s2", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "cmd-s2", Status: hooks.RunStatusBlocked},
+				}
 			},
 		})
 	}, 880, 720)

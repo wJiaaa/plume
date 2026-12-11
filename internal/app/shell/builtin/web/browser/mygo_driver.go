@@ -332,13 +332,13 @@ func (d *MyGoDriver) ClearSiteData() error {
 func (d *MyGoDriver) policyOptionsFor(sessionID string, extraRoots []string) domain.PolicyOptions {
 	var opts domain.PolicyOptions
 	if d.app != nil {
-		if d.app.RT != nil && d.app.RT.DataDir != "" {
-			opts.DataDir = d.app.RT.DataDir
+		if d.app.RT != nil && d.app.RT.Data != nil && d.app.RT.Data.DataDir != "" {
+			opts.DataDir = d.app.RT.Data.DataDir
 		} else {
 			opts.DataDir = d.app.DataDir
 		}
-		if d.app.RT != nil && d.app.RT.Store != nil && strings.TrimSpace(sessionID) != "" {
-			if sum, err := d.app.RT.Store.Get(context.Background(), sessionID); err == nil {
+		if d.app.RT != nil && d.app.RT.Data != nil && d.app.RT.Data.Store != nil && strings.TrimSpace(sessionID) != "" {
+			if sum, err := d.app.RT.Data.Store.Get(context.Background(), sessionID); err == nil {
 				opts.CWD = sum.CWD
 			}
 		} else if d.app.RT == nil || !d.app.RT.HasDispatch() {

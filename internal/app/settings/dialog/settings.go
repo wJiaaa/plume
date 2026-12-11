@@ -32,19 +32,17 @@ var (
 )
 
 func (a *view) buildSettingsOverlay() {
-	openReader := func() bool {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Settings.SettingsOpen
-	}
+	a.WatchSettingsDomainBridge()
+	ss := a.SettingsSignals()
+	openReader := ss.Open.Get
 	reducedFn := func() bool {
-		_ = a.Signals.Watch(kit.DomainTheme)
-		_ = a.Signals.Watch(kit.DomainSettings)
-		return a.ReduceMotion()
+		_ = ss.ReduceMotion.Get()
+		return a.WatchReduceMotion()
 	}
 	track := &a.host.overlayTrack
 	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
-	prewarm := useSettingsPrewarm(openReader, &a.host.prewarmDone, func() {
+	prewarm := useSettingsPrewarm(openReader, func() bool { return a.Settings.SettingsOpen }, &a.host.prewarmDone, func() {
+		a.SyncSettingsSignals()
 		a.Signals.Notify(kit.DomainSettings)
 	})
 	winSize := ui.Current().Size()
@@ -80,25 +78,19 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 	r := theme.Reader()
 	leavingReader := func() bool { return !openReader() }
 
+	ss := a.SettingsSignals()
 	type sectionState struct {
 		open bool
 		sec  state.SettingsSectionID
 	}
 	readSection := func() sectionState {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return sectionState{a.Settings.SettingsOpen, a.Settings.SettingsSection}
+		return sectionState{open: ss.Open.Get(), sec: ss.Section.Get()}
 	}
 	if !prewarmOnly {
-		initSt := ui.Untrack(readSection)
-		a.syncSectionLifecycle(initSt.open, initSt.sec)
 		firstSec := true
 		ui.Watch(readSection, func(next, prev sectionState) {
-			if firstSec {
+			if firstSec || next.open != prev.open || next.sec != prev.sec {
 				firstSec = false
-				return
-			}
-			if next.open != prev.open || next.sec != prev.sec {
 				a.syncSectionLifecycle(next.open, next.sec)
 			}
 		})
@@ -108,8 +100,9 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 		if !a.Settings.SettingsOpen {
 			return
 		}
-		a.Overlays.ModelMenuOpen = false
+		a.Overlays.ModelMenu.Open = false
 		a.Settings.SettingsOpen = false
+		a.SyncSettingsSignals()
 		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	}
 
@@ -158,6 +151,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 		}
 
 		host.Children(func() {
+			// 名称显式订阅所属窗口语言，避免仅依赖全局 i18n 通知的去重状态。
 			card := ui.Row().Key("settings-card").Style(
 				s.Width(func() s.Length {
 					sz := winSize.Get()
@@ -173,7 +167,9 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
 				}),
-			).Role(ui.RoleDialog).Label(locales.SettingsTitle).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+			).Role(ui.RoleDialog).Label(func() string {
+				return locales.In(c.Locale()).SettingsTitle()
+			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 			if !prewarmOnly {
 				ui.Effect(func() {
 					if animating.Get() || !openReader() {
@@ -207,6 +203,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 							return
 						}
 						a.Settings.SettingsOpen = false
+						a.SyncSettingsSignals()
 						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						if a.host.ToggleCmdK != nil {
 							a.host.ToggleCmdK()
@@ -217,8 +214,9 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 							return
 						}
 						a.Settings.SettingsOpen = false
-						a.Overlays.CmdKOpen = false
+						a.Overlays.CmdK.Open = false
 						a.CloseTransientPopovers()
+						a.SyncSettingsSignals()
 						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						if a.host.OpenSession != nil {
 							a.host.OpenSession("")
@@ -263,13 +261,13 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			})
 		})
 
+		ss := a.SettingsSignals()
 		type pageKey struct {
 			sec state.SettingsSectionID
 			loc string
 		}
 		ui.DynamicOn(func() pageKey {
-			_ = a.Signals.Watch(kit.DomainSettings)
-			return pageKey{sec: a.Settings.SettingsSection, loc: c.Locale()}
+			return pageKey{sec: ss.Section.Get(), loc: c.Locale()}
 		}, func(pk pageKey) {
 			m := locales.In(pk.loc)
 			padAttr := func(top, bottom, wideX float32) s.Attr {
@@ -321,15 +319,16 @@ func (a *view) buildSettingsBreadcrumb() {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ss := a.SettingsSignals()
 	type crumbKey struct {
 		sec             state.SettingsSectionID
 		detailName, loc string
 	}
 	ui.Row().Key("settings-breadcrumb").Style(s.Align(s.Center), s.Gap(10), s.Shrink(1), s.MinWidth(0)).Children(func() {
 		ui.DynamicOn(func() crumbKey {
-			_ = a.Signals.Watch(kit.DomainSettings)
+			_ = ss.PluginDetailRev.Get()
 			loc := c.Locale()
-			return crumbKey{a.Settings.SettingsSection, a.activePluginDetailName(locales.In(loc)), loc}
+			return crumbKey{ss.Section.Get(), a.activePluginDetailName(locales.In(loc)), loc}
 		}, func(ck crumbKey) {
 			m := locales.In(ck.loc)
 			ui.Text(m.SettingsTitle()).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(inkMuted), s.NoShrink(true))

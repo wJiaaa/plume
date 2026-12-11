@@ -7,10 +7,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 // Usage 汇总一组 token 用量。
@@ -128,65 +127,65 @@ func (s *Store) SetHarnessID(ctx context.Context, sessionID, harnessID string) (
 
 // Delete 永久删除单个会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
-	s.mu.Lock()
-	if s.drafts != nil {
-		s.drafts.dropMem(sessionID)
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		if s.drafts != nil {
+			s.drafts.dropMem(sessionID)
+		}
+		if _, err := rw.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
+			return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
+		}
+		sqlitedb.ReclaimAfterDelete(ctx, rw, s.path)
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
-		s.mu.Unlock()
-		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
-	}
-	s.reclaimAfterDeleteLocked(ctx)
-	s.mu.Unlock()
 	s.fireDeleted(sessionID)
 	return nil
 }
 
-// DeleteTree 在单锁单事务内收集 rootID 及其全部直接子会话并级联删除，
+// DeleteTree 在单写锁单事务内收集 rootID 及其全部直接子会话并级联删除，
 // 经外键 CASCADE 清理 records/drafts/draft_chunks/queue 与按引用归属释放 media_refs，完整保留 spend 账本。
 func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error) {
 	rid := strings.TrimSpace(rootID)
 	if rid == "" {
 		return nil, nil
 	}
-	s.mu.Lock()
-	rows, err := s.db.Query(ctx, `
-		SELECT id FROM sessions
-		WHERE id = ? OR parent_id = ?
-		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, rowid ASC
-	`, rid, rid, rid)
+	var ids []string
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, `
+			SELECT id FROM sessions
+			WHERE id = ? OR parent_id = ?
+			ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, rowid ASC
+		`, rid, rid, rid)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
+		}
+		ids = scanSessionIDs(rows.Values)
+		if len(ids) == 0 {
+			return nil
+		}
+		if s.drafts != nil {
+			for _, id := range ids {
+				s.drafts.dropMem(id)
+			}
+		}
+		stmts := make([]sqlitedb.Statement, 0, len(ids))
+		for i := len(ids) - 1; i >= 0; i-- {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "DELETE FROM sessions WHERE id = ?",
+				Args: []any{ids[i]},
+			})
+		}
+		if _, err := rw.Transaction(ctx, stmts); err != nil {
+			return locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
+		}
+		sqlitedb.ReclaimAfterDelete(ctx, rw, s.path)
+		return nil
+	})
 	if err != nil {
-		s.mu.Unlock()
-		return nil, locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
+		return nil, err
 	}
-	ids := make([]string, 0, len(rows.Values))
-	for _, row := range rows.Values {
-		if id, ok := row[0].(string); ok && id != "" {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		s.mu.Unlock()
-		return nil, nil
-	}
-	if s.drafts != nil {
-		for _, id := range ids {
-			s.drafts.dropMem(id)
-		}
-	}
-	stmts := make([]sqlite.Statement, 0, len(ids))
-	for i := len(ids) - 1; i >= 0; i-- {
-		stmts = append(stmts, sqlite.Statement{
-			SQL:  "DELETE FROM sessions WHERE id = ?",
-			Args: []any{ids[i]},
-		})
-	}
-	if _, err := s.db.Transaction(ctx, stmts); err != nil {
-		s.mu.Unlock()
-		return nil, locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
-	}
-	s.reclaimAfterDeleteLocked(ctx)
-	s.mu.Unlock()
 	for _, id := range ids {
 		s.fireDeleted(id)
 	}
@@ -281,8 +280,8 @@ func (s *Store) PurgeBefore(ctx context.Context, cutoffMs int64) (int, error) {
 	return len(ids), err
 }
 
-// deleteSessionsWithChildrenLocked 在持锁状态下收集 roots 及其直接子会话并单事务级联删除，返回全部被删 ID。
-func (s *Store) deleteSessionsWithChildrenLocked(ctx context.Context, roots []string) ([]string, error) {
+// deleteSessionsWithChildrenOn 在持写锁状态下收集 roots 及其直接子会话并单事务级联删除，返回全部被删 ID。
+func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.DB, roots []string) ([]string, error) {
 	if len(roots) == 0 {
 		return nil, nil
 	}
@@ -297,12 +296,12 @@ func (s *Store) deleteSessionsWithChildrenLocked(ctx context.Context, roots []st
 		all = append(all, id)
 	}
 	for _, pid := range all {
-		rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE parent_id = ?", pid)
+		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE parent_id = ?", pid)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range rows.Values {
-			if cid, ok := r[0].(string); ok && cid != "" && !seen[cid] {
+		for _, cid := range scanSessionIDs(rows.Values) {
+			if !seen[cid] {
 				seen[cid] = true
 				children = append(children, cid)
 			}
@@ -314,29 +313,34 @@ func (s *Store) deleteSessionsWithChildrenLocked(ctx context.Context, roots []st
 			s.drafts.dropMem(id)
 		}
 	}
-	stmts := make([]sqlite.Statement, len(ordered))
+	stmts := make([]sqlitedb.Statement, len(ordered))
 	for i, id := range ordered {
-		stmts[i] = sqlite.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}}
+		stmts[i] = sqlitedb.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}}
 	}
-	if _, err := s.db.Transaction(ctx, stmts); err != nil {
+	if _, err := rw.Transaction(ctx, stmts); err != nil {
 		return nil, err
 	}
-	s.reclaimAfterDeleteLocked(ctx)
+	sqlitedb.ReclaimAfterDelete(ctx, rw, s.path)
 	return ordered, nil
 }
 
 // PurgeBeforeIDs 删除 updated_at 早于 cutoffMs 的会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
 func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, error) {
-	s.mu.Lock()
-	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at < ?", cutoffMs)
+	var ids []string
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE updated_at < ?", cutoffMs)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
+		}
+		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
+		if derr != nil {
+			return locales.Wrap(locales.SessionErrPurgeExpired(derr.Error()), derr)
+		}
+		ids = deleted
+		return nil
+	})
 	if err != nil {
-		s.mu.Unlock()
-		return nil, locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
-	}
-	ids, err := s.deleteSessionsWithChildrenLocked(ctx, scanSessionIDs(rows.Values))
-	s.mu.Unlock()
-	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+		return nil, err
 	}
 	for _, id := range ids {
 		s.fireDeleted(id)
@@ -346,8 +350,8 @@ func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, e
 
 func scanSessionIDs(rows [][]any) []string {
 	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if id, ok := row[0].(string); ok && id != "" {
+	for _, r := range rows {
+		if id := sqlitedb.RowOf(r).String(0); id != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -356,16 +360,21 @@ func scanSessionIDs(rows [][]any) []string {
 
 // PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的会话及其子会话，返回被删 ID 列表并触发 OnDeleted。
 func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
-	s.mu.Lock()
-	rows, err := s.db.Query(ctx, "SELECT id FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs)
+	var ids []string
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE updated_at >= ? AND updated_at <= ?", startMs, endMs)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+		}
+		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
+		if derr != nil {
+			return locales.Wrap(locales.SessionErrPurgeExpired(derr.Error()), derr)
+		}
+		ids = deleted
+		return nil
+	})
 	if err != nil {
-		s.mu.Unlock()
-		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
-	}
-	ids, err := s.deleteSessionsWithChildrenLocked(ctx, scanSessionIDs(rows.Values))
-	s.mu.Unlock()
-	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
+		return nil, err
 	}
 	for _, id := range ids {
 		s.fireDeleted(id)
@@ -373,24 +382,23 @@ func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]st
 	return ids, nil
 }
 
-// DeleteAllArchived 删除全部已归档会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
+// DeleteAllArchived 利用 Schema v6 archived 投影列索引删除全部已归档会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
 func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
-	s.mu.Lock()
-	summaries, err := s.listLocked(ctx)
-	if err != nil {
-		s.mu.Unlock()
-		return nil, err
-	}
-	var roots []string
-	for _, item := range summaries {
-		if item.Archived {
-			roots = append(roots, item.ID)
+	var ids []string
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE archived = 1")
+		if err != nil {
+			return locales.Wrap(locales.SessionErrList(err.Error()), err)
 		}
-	}
-	ids, err := s.deleteSessionsWithChildrenLocked(ctx, roots)
-	s.mu.Unlock()
+		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
+		if derr != nil {
+			return locales.Wrap(locales.SessionErrClearArchived(derr.Error()), derr)
+		}
+		ids = deleted
+		return nil
+	})
 	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrClearArchived(err.Error()), err)
+		return nil, err
 	}
 	for _, id := range ids {
 		s.fireDeleted(id)

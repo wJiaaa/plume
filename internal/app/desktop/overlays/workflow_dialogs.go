@@ -21,20 +21,9 @@ import (
 // buildRevertWithFilesDialog 渲染「撤回消息 / 编辑重发」时的文件变更预演与双按钮确认弹窗。
 func (a *view) buildRevertWithFilesDialog() {
 	r := theme.Reader()
-	type revertKey struct {
-		open, checking, submitting, isEdit, allSafe, unrecorded bool
-		files, warns                                            int
-	}
-	ui.DynamicOn(func() revertKey {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		st := a.AgentRuntime.Workflow.RevertModal
-		if st == nil {
-			return revertKey{}
-		}
-		allSafe := !st.Checking && len(st.Plan.Files) > 0 && st.Plan.AllSafe()
-		return revertKey{true, st.Checking, st.Submitting, st.IsEditResend, allSafe, st.Plan.Unrecorded, len(st.Plan.Files), len(st.Plan.Warnings)}
-	}, func(rk revertKey) {
-		if !rk.open || a.AgentRuntime.Workflow.RevertModal == nil {
+	ovSig := a.OverlaySignals()
+	ui.DynamicOn(ovSig.WorkflowRevertKey.Get, func(key uint64) {
+		if key == 0 || a.AgentRuntime.Workflow.RevertModal == nil {
 			return
 		}
 		a.renderRevertWithFilesDialog(r)
@@ -82,7 +71,7 @@ func (a *view) renderRevertWithFilesDialog(r ui.Reader[theme.Palette]) {
 			if !st.Submitting {
 				a.AgentRuntime.Workflow.RevertModal = nil
 				a.ClearConfirmTarget()
-				a.Signals.Notify(kit.DomainOverlays)
+				a.SyncConfirmDialogSignals()
 			}
 		},
 		Body: func() {
@@ -98,7 +87,7 @@ func (a *view) renderRevertWithFilesDialog(r ui.Reader[theme.Palette]) {
 		spec.OnAlternate = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.Signals.Notify(kit.DomainOverlays)
+				a.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
@@ -109,7 +98,7 @@ func (a *view) renderRevertWithFilesDialog(r ui.Reader[theme.Palette]) {
 		spec.OnConfirm = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.Signals.Notify(kit.DomainOverlays)
+				a.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(true)
 			}
 		}
@@ -121,7 +110,7 @@ func (a *view) renderRevertWithFilesDialog(r ui.Reader[theme.Palette]) {
 		spec.OnConfirm = func() {
 			if !st.Checking && !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.Signals.Notify(kit.DomainOverlays)
+				a.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
@@ -239,11 +228,11 @@ func (a *view) buildDeliveryUndoConfirmDialog() {
 		OnCancel: func() {
 			a.AgentRuntime.Workflow.UndoConfirm = nil
 			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
 			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncConfirmDialogSignals()
 			if a.host.ExecuteDeliveryUndo != nil {
 				a.host.ExecuteDeliveryUndo()
 			}
@@ -252,7 +241,7 @@ func (a *view) buildDeliveryUndoConfirmDialog() {
 }
 
 func (a *view) buildRevertConfirmDialog() {
-	if a.Overlays.RevertConfirm == nil {
+	if a.Overlays.Confirms.Revert == nil {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
@@ -260,13 +249,13 @@ func (a *view) buildRevertConfirmDialog() {
 		Title: ui.Untrack(locales.RevertConfirmTitle), Detail: ui.Untrack(locales.RevertConfirmDetail),
 		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: ui.Untrack(locales.RevertConfirmButton), ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() {
-			a.Overlays.RevertConfirm = nil
+			a.Overlays.Confirms.Revert = nil
 			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
 			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncConfirmDialogSignals()
 			if a.host.ConfirmRevertMessage != nil {
 				a.host.ConfirmRevertMessage()
 			}
@@ -276,7 +265,7 @@ func (a *view) buildRevertConfirmDialog() {
 
 // buildRetryConfirmDialog 对齐旧 Plume ResumeRow.tsx 的「重新生成这次回答？」确认框，避免误丢长回合工作。
 func (a *view) buildRetryConfirmDialog() {
-	if !a.Overlays.RetryConfirm {
+	if !a.Overlays.Confirms.Retry {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
@@ -284,19 +273,20 @@ func (a *view) buildRetryConfirmDialog() {
 		Title: ui.Untrack(locales.RetryConfirmTitle), Detail: ui.Untrack(locales.RetryConfirmDetail),
 		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: ui.Untrack(locales.RetryConfirmButton), ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() {
-			a.Overlays.RetryConfirm = false
+			a.Overlays.Confirms.Retry = false
 			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
-			targetSID := a.Overlays.TargetSessionID
-			a.Overlays.RetryConfirm = false
+			targetSID := a.Overlays.Confirms.TargetSessionID
+			if targetSID == "" {
+				targetSID = a.ActiveSessionID()
+			}
+			a.Overlays.Confirms.Retry = false
 			a.ClearConfirmTarget()
-			a.Signals.Notify(kit.DomainOverlays)
-			if targetSID != "" && a.host.RetryLastTurnFor != nil {
-				a.host.RetryLastTurnFor(targetSID)
-			} else if a.host.RetryLastTurn != nil {
-				a.host.RetryLastTurn()
+			a.SyncConfirmDialogSignals()
+			if a.host.RetryLastTurn != nil {
+				a.host.RetryLastTurn(targetSID)
 			}
 		},
 	})

@@ -15,11 +15,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func wtLocFn(c *ui.Context, fn func(locales.Messages) string) func() string {
-	return func() string { return fn(locales.In(c.Locale())) }
+func wtLocFn(fn func(locales.Messages) string) func() string {
+	return func() string { return fn(locales.In(locales.ActiveLocale())) }
 }
 
-func wtLocNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+func wtLocNow() locales.Messages { return locales.In(ui.Untrack(locales.ActiveLocale)) }
 
 func (p *Plugin) wtReducedFn(r ui.Reader[theme.Palette]) func() bool {
 	tr := theme.ReducedOf(r)
@@ -38,7 +38,7 @@ func (p *Plugin) BuildWorktreeComposerBar(sessionID string) {
 	if sid == "" {
 		return
 	}
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	slotKey := p.composerSlotKey(sid)
 
 	type wtChipKey struct {
@@ -77,9 +77,9 @@ func (p *Plugin) BuildWorktreeComposerBar(sessionID string) {
 	}, func(ck wtChipKey) {
 		switch ck.kind {
 		case 1:
-			p.buildCreateFailedChip(r, c, slotKey, sid)
+			p.buildCreateFailedChip(r, slotKey, sid)
 		case 2:
-			p.buildWorktreeChip(r, c, slotKey, sid, ck.branch, ck.detached, ck.conflicted, ck.ahead, ck.behind)
+			p.buildWorktreeChip(r, slotKey, sid, ck.branch, ck.detached, ck.conflicted, ck.ahead, ck.behind)
 		}
 	})
 
@@ -93,7 +93,7 @@ func (p *Plugin) BuildWorktreeComposerBar(sessionID string) {
 		snap, ok := p.snapshotOf(sid)
 		return ok && strings.TrimSpace(snap.Record.Error) != ""
 	}, overlay.PopoverHostOptions{}, func() {
-		p.buildCreateFailedPopover(r, c, slotKey, sid)
+		p.buildCreateFailedPopover(r, slotKey, sid)
 	})
 	overlay.PopoverHost(func() bool {
 		_ = p.watchComposerMenu()
@@ -104,7 +104,7 @@ func (p *Plugin) BuildWorktreeComposerBar(sessionID string) {
 		snap, ok := p.snapshotOf(sid)
 		return ok && snap.Record.HasActiveWorktree()
 	}, overlay.PopoverHostOptions{}, func() {
-		p.buildWorktreeMenuPopover(r, c, slotKey, sid)
+		p.buildWorktreeMenuPopover(r, slotKey, sid)
 	})
 }
 
@@ -224,13 +224,13 @@ func lenMapBool(m *map[string]bool) int {
 	return len(*m)
 }
 
-func (p *Plugin) buildCreateFailedChip(r ui.Reader[theme.Palette], c *ui.Context, slotKey, sid string) {
+func (p *Plugin) buildCreateFailedChip(r ui.Reader[theme.Palette], slotKey, sid string) {
 	openMemo := ui.NewMemo(func() bool {
 		_ = p.watchComposerMenu()
 		return p.composer.failOpen && p.composer.failSessionID == sid && p.composer.failSlotKey == slotKey
 	})
 	anchorPtr := p.failAnchorFor(slotKey)
-	titleFn := wtLocFn(c, locales.Messages.WtFailedTitle)
+	titleFn := wtLocFn(locales.Messages.WtFailedTitle)
 
 	btn := ui.ButtonBase().Key("wt-fail-chip-"+slotKey).Group().Style(
 		s.Height(24), s.Padding(0, 7), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
@@ -258,7 +258,7 @@ func (p *Plugin) buildCreateFailedChip(r ui.Reader[theme.Palette], c *ui.Context
 	})
 }
 
-func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Context, slotKey, sid string) {
+func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], slotKey, sid string) {
 	if !p.composer.failOpen || p.composer.failSessionID != sid || p.composer.failSlotKey != slotKey {
 		return
 	}
@@ -277,7 +277,7 @@ func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Cont
 		Surface:   overlay.SurfacePanel,
 		NoScroll:  true,
 		Role:      ui.RoleDialog,
-		Label:     func() string { return wtLocNow(c).WtFailedTitle() },
+		Label:     func() string { return wtLocNow().WtFailedTitle() },
 		OnClose:   closeFail,
 		Body: func(ui.Element) {
 			ui.DynamicOn(func() string {
@@ -298,9 +298,9 @@ func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Cont
 				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warning), s.NoShrink(true))
-						ui.Text(wtLocFn(c, locales.Messages.WtFailedTitle)).Style(s.FontSize(uiSize), s.TextColor(ink), s.SingleLine(true))
+						ui.Text(wtLocFn(locales.Messages.WtFailedTitle)).Style(s.FontSize(uiSize), s.TextColor(ink), s.SingleLine(true))
 					})
-					ui.Text(wtLocFn(c, locales.Messages.WtFailedDetail)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted))
+					ui.Text(wtLocFn(locales.Messages.WtFailedDetail)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted))
 					ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
 						ui.Text(errText).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 					})
@@ -310,7 +310,7 @@ func (p *Plugin) buildCreateFailedPopover(r ui.Reader[theme.Palette], c *ui.Cont
 	})
 }
 
-func (p *Plugin) buildWorktreeChip(r ui.Reader[theme.Palette], c *ui.Context, slotKey, sid, branch string, detached, conflicted bool, ahead, behind int) {
+func (p *Plugin) buildWorktreeChip(r ui.Reader[theme.Palette], slotKey, sid, branch string, detached, conflicted bool, ahead, behind int) {
 	uiSize := max(float32(12), p.uiFontSize()-1)
 	openMemo := ui.NewMemo(func() bool {
 		_ = p.watchComposerMenu()

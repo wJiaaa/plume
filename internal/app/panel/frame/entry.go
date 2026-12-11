@@ -335,7 +335,7 @@ func HasDiagnosticsPopoverOpen(s *state.App) bool {
 
 // TriggerEndpointDiscoveryForSession 按需触发指定会话后台任务的端口发现（供环境卡片打开等外部入口一行调用）。
 func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
-	if a == nil || a.RT == nil || a.RT.BgJobs == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.BgJobs == nil {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
@@ -343,7 +343,7 @@ func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
 		sid = a.CurrentID
 	}
 	if sid != "" {
-		(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.BgJobs.List(sid))
+		(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.Ext.BgJobs.List(sid))
 	}
 }
 

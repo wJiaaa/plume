@@ -370,7 +370,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 		if !ok {
 			t.Fatalf("dark=%v 未找到主输入框", dark)
 		}
-		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValue())
+		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValueFor(dark))
 		plainAccent := countAccentTintedPixels(h.tester.Image(), inputRect, pal.Accent, pal.Float)
 
 		h.app.Composer.PendingDraft = "/review @alpha.go https://example.com"
@@ -477,7 +477,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	swTester.Frame()
 	typeComposerRunes(swTester, "**popout**")
 	swTester.Frame()
-	swDraft := &sw.EnsurePane().Composer
+	swDraft := sw.EnsurePane().EnsureComposer()
 	if swDraft.Input != "**popout**" {
 		t.Fatalf("独立窗键入粗体失败：got=%q", swDraft.Input)
 	}

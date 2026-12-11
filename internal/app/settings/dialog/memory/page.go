@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -22,7 +23,6 @@ func BuildMemoryPage(st *State, host Host) {
 		return
 	}
 	st.mount(host)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	r := theme.Reader()
 	themeReduced := theme.ReducedOf(r)
@@ -39,15 +39,15 @@ func BuildMemoryPage(st *State, host Host) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Icon(ic.Brain).Style(s.Width(17), s.Height(17), s.TextColor(inkMuted), s.NoShrink(true))
-					ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					ui.Text(locales.MemTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 				})
-				ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+				ui.Text(locales.MemSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
 			action.IconButton(action.IconSpec{
 				Key:      "memory-refresh-btn",
 				Icon:     ic.Refresh,
-				Label:    func() string { return lbl.Refresh },
-				Tooltip:  func() string { return lbl.Refresh },
+				Label:    locales.MemRefresh,
+				Tooltip:  locales.MemRefresh,
 				Size:     theme.HeightMD,
 				IconSize: 13.5,
 				Tone:     action.IconToneMuted,
@@ -58,43 +58,50 @@ func BuildMemoryPage(st *State, host Host) {
 			})
 		})
 
-		buildSwitchesCard(r, st, host, lbl)
+		buildSwitchesCard(r, st, host)
 
 		ui.Show(func() bool { return !st.projectEnabledSig.Get() }, func() {
 			feedback.Banner(feedback.BannerSpec{
 				Key:    "memory-project-disabled-banner",
 				Tone:   feedback.BannerWarning,
 				Icon:   ic.Alert,
-				Title:  func() string { return lbl.ProjectDisabledBanner },
-				Detail: func() string { return lbl.ProjectDisabledDetail },
+				Title:  locales.MemProjectDisabledBanner,
+				Detail: locales.MemProjectDisabledDetail,
 			})
 		})
 
-		ui.DynamicOn(st.pageRev.Get, func(uint64) {
-			if st.LoadError != "" {
+		type memErrBannerKey struct {
+			loadErr   string
+			actionErr string
+		}
+		ui.DynamicOn(func() memErrBannerKey {
+			_ = st.pageRev.Get()
+			return memErrBannerKey{loadErr: st.LoadError, actionErr: st.ActionError}
+		}, func(ek memErrBannerKey) {
+			if ek.loadErr != "" {
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-load-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Detail: func() string { return st.LoadError },
+					Detail: func() string { return ek.loadErr },
 				})
 			}
-			if st.ActionError != "" {
+			if ek.actionErr != "" {
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "memory-action-error",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Detail: func() string { return st.ActionError },
+					Detail: func() string { return ek.actionErr },
 				})
 			}
 		})
 
-		buildUserMemorySection(r, st, host, lbl, ic)
-		buildProjectMemorySection(r, st, host, lbl, ic, reducedFn)
+		buildUserMemorySection(r, st, host, ic)
+		buildProjectMemorySection(r, st, host, ic, reducedFn)
 	})
 }
 
-func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels) {
+func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host) {
 	autoSumDisabledReason := strings.TrimSpace(host.AutoSummarizeDisabledReason)
 	ui.Column().Key("memory-switches-card").Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -102,17 +109,17 @@ func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Lab
 			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		buildSwitchRow(r, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, "", st.userEnabledSig, false, func(on bool) {
+		buildSwitchRow(r, "memory-sw-user", locales.MemSwitchUserTitle, locales.MemSwitchUserDetail, "", st.userEnabledSig, false, func(on bool) {
 			next := st.Settings
 			next.UserEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(r, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, "", st.projectEnabledSig, true, func(on bool) {
+		buildSwitchRow(r, "memory-sw-project", locales.MemSwitchProjectTitle, locales.MemSwitchProjectDetail, "", st.projectEnabledSig, true, func(on bool) {
 			next := st.Settings
 			next.ProjectEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(r, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, true, func(on bool) {
+		buildSwitchRow(r, "memory-sw-autosum", locales.MemSwitchAutoSumTitle, locales.MemSwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, true, func(on bool) {
 			if autoSumDisabledReason != "" {
 				return
 			}
@@ -123,7 +130,7 @@ func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host, lbl Lab
 	})
 }
 
-func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail, disabledReason string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
+func buildSwitchRow(r ui.Reader[theme.Palette], key string, title, detail func() string, disabledReason string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
 	disabled := strings.TrimSpace(disabledReason) != ""
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -146,14 +153,14 @@ func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail, disabledReas
 				)
 			}
 		})
-		sw := form.SwitchDisabled(key, "开关："+title, checked, disabled, onChange)
+		sw := form.SwitchDisabled(key, func() string { return locales.MemSwitchAria(title()) }, checked, disabled, onChange)
 		if disabled {
 			sw.Tooltip(disabledReason)
 		}
 	})
 }
 
-func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, ic Icons) {
+func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, ic Icons) {
 	userPath := ""
 	if host.Store != nil {
 		userPath = host.Store.UserMemoryFilePath()
@@ -162,7 +169,7 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lb
 
 	ui.Column().Key("memory-user-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(lbl.UserSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.MemUserSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 		})
 
 		ui.Column().Key("memory-user-card").Style(
@@ -171,16 +178,17 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lb
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			buildAddUserMemoryBar(r, st, host, lbl, ic)
+			buildAddUserMemoryBar(r, st, host, ic)
 			ui.DynamicOn(st.pageRev.Get, func(uint64) {
 				userPrompted := userLatestPromptedAt(st.UserEntries)
+				userEntriesLen := len(st.UserEntries)
 				buildMemoryFileRow(r, memoryRowSpec{
 					Key:            "memory-file-user",
 					Icon:           ic.Book,
-					Title:          lbl.UserFileTitle,
-					Badge:          lbl.UserFileBadge,
+					Title:          locales.MemUserFileTitle,
+					Badge:          locales.MemUserFileBadge,
 					BadgeTone:      display.BadgeInfo,
-					StatusText:     lbl.EntriesCount(len(st.UserEntries)),
+					StatusText:     func() string { return locales.MemEntriesCount(userEntriesLen) },
 					Path:           userPath,
 					LastPromptedAt: userPrompted,
 					ClearDisabled:  len(st.UserEntries) == 0,
@@ -188,8 +196,8 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lb
 					OnView: func() {
 						st.setPreview(&PreviewFile{
 							Kind:           "user",
-							Title:          lbl.UserFileTitle,
-							Badge:          lbl.UserFileBadge,
+							Title:          locales.MemUserFileTitle(),
+							Badge:          locales.MemUserFileBadge(),
 							Path:           userPath,
 							Content:        formatUserMemoryContent(st.UserEntries),
 							LastPromptedAt: userPrompted,
@@ -198,18 +206,18 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, lb
 					OnClear: func() {
 						st.setClearTarget(&ClearTarget{
 							Kind:        ClearKindUserAll,
-							Title:       lbl.ClearUserTitle,
-							Detail:      lbl.ClearUserDetail(len(st.UserEntries)),
-							ConfirmText: lbl.ConfirmDelete,
+							Title:       locales.MemClearUserTitle(),
+							Detail:      locales.MemClearUserDetail(len(st.UserEntries)),
+							ConfirmText: locales.MemConfirmDelete(),
 						})
 					},
-				}, lbl, ic)
+				}, ic)
 			})
 		})
 	})
 }
 
-func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, lbl Labels, ic Icons) {
+func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("memory-add-user-bar").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
@@ -226,7 +234,7 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, lbl
 			}),
 		).Children(func() {
 			ti := ui.TextInputBase(st.newUserDraftSig).
-				Placeholder(lbl.AddUserPlaceholder).
+				Placeholder(locales.MemAddUserPlaceholder).
 				OnChange(func() {
 					st.NewUserDraft = st.newUserDraftSig.Peek()
 					if st.ActionError != "" {
@@ -249,7 +257,7 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, lbl
 			ti.Key("memory-add-user-in").
 				Ref(&st.NewUserHandle).
 				FocusBind(st.focusSig, "new-user-memory").
-				Label(lbl.AddUserAction).
+				Label(locales.MemAddUserAction).
 				Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		})
@@ -258,7 +266,7 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, lbl
 		ui.DynamicOn(emptyDraft.Get, func(isEmpty bool) {
 			action.Button(action.ButtonSpec{
 				Key:      "memory-add-user-btn",
-				Label:    func() string { return lbl.AddUserAction },
+				Label:    locales.MemAddUserAction,
 				Icon:     ic.Plus,
 				Tone:     action.ToneOutline,
 				Size:     action.SizeMD,

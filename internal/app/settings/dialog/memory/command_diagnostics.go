@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/core/commands"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
@@ -40,7 +41,6 @@ func sameCommandDiagSnapshot(a, b commandDiagSnapshot) bool {
 // 通过组件级信号、TTL 定时刷新与可选工作区监听避免高频重扫。
 func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 	c := ui.Current()
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	appDataDir := strings.TrimSpace(host.AppDataDir)
@@ -59,10 +59,10 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 	}
 
 	readWS := func() string {
-		if host.WorkspaceDirFunc != nil {
-			return host.WorkspaceDirFunc()
+		if host.WorkspaceDir != nil {
+			return host.WorkspaceDir()
 		}
-		return host.WorkspaceDir
+		return ""
 	}
 
 	scanOnce := func(rawWS string) commandDiagSnapshot {
@@ -120,9 +120,12 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 		}
 	})
 
-	if host.WorkspaceDirFunc != nil {
+	if host.WorkspaceDir != nil {
 		lastWS := initWS
-		ui.Watch(host.WorkspaceDirFunc, func(nextWS, _ string) {
+		ui.Watch(func() string {
+			_ = snapRev.Get()
+			return host.WorkspaceDir()
+		}, func(nextWS, _ string) {
 			if nextWS == lastWS {
 				return
 			}
@@ -137,14 +140,14 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 	ui.Column().Key("cmd-diag-section").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space8)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(lbl.CmdDiagTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
-				ui.Text(lbl.CmdDiagSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+				ui.Text(locales.MemCmdDiagTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(locales.MemCmdDiagSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-diag-refresh-btn",
 				Icon:     ic.Refresh,
-				Label:    func() string { return lbl.Refresh + "命令诊断" },
-				Tooltip:  func() string { return lbl.Refresh },
+				Label:    locales.MemCmdDiagRefreshLabel,
+				Tooltip:  locales.MemRefresh,
 				Size:     theme.HeightMD,
 				IconSize: 13.5,
 				Tone:     action.IconToneMuted,
@@ -162,10 +165,10 @@ func BuildCommandDiagnosticsSection(host CommandDiagnosticsHost) {
 					builtins = append(builtins, item)
 				}
 			}
-			buildCommandSourcesCard(r, snap.sources, snap.dirExists, host.OnOpenDir, lbl, ic)
-			buildCommandShadowsCard(r, snap.result.Shadows, lbl)
-			buildCommandErrorsCard(r, snap.result.Diagnostics, lbl)
-			buildCommandBuiltinsCard(r, builtins, lbl, ic)
+			buildCommandSourcesCard(r, snap.sources, snap.dirExists, host.OnOpenDir, ic)
+			buildCommandShadowsCard(r, snap.result.Shadows)
+			buildCommandErrorsCard(r, snap.result.Diagnostics)
+			buildCommandBuiltinsCard(r, builtins, ic)
 		})
 	})
 }
@@ -187,14 +190,14 @@ func diagCardStyle(r ui.Reader[theme.Palette]) s.Attr {
 	)
 }
 
-func buildCommandSourcesCard(r ui.Reader[theme.Palette], sources []commands.Source, existsFlags []bool, onOpenDir func(string), lbl Labels, ic Icons) {
+func buildCommandSourcesCard(r ui.Reader[theme.Palette], sources []commands.Source, existsFlags []bool, onOpenDir func(string), ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	ui.Column().Key("cmd-diag-sources-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdSourcesTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.MemCmdSourcesTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			ui.Text(strconv.Itoa(len(sources))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		for idx, src := range sources {
@@ -216,13 +219,13 @@ func buildCommandSourcesCard(r ui.Reader[theme.Palette], sources []commands.Sour
 				ui.Text(dir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 				if exists {
 					display.Badge(display.BadgeSpec{
-						Text: func() string { return lbl.CmdDirExistsBadge },
+						Text: locales.MemCmdDirExistsBadge,
 						Tone: display.BadgeSuccess,
 						Dot:  true,
 					})
 				} else {
 					display.Badge(display.BadgeSpec{
-						Text: func() string { return lbl.CmdDirMissingBadge },
+						Text: locales.MemCmdDirMissingBadge,
 						Tone: display.BadgeNeutral,
 					})
 				}
@@ -242,19 +245,19 @@ func buildCommandSourcesCard(r ui.Reader[theme.Palette], sources []commands.Sour
 	})
 }
 
-func buildCommandShadowsCard(r ui.Reader[theme.Palette], shadows []skills.CommandShadow, lbl Labels) {
+func buildCommandShadowsCard(r ui.Reader[theme.Palette], shadows []skills.CommandShadow) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	ui.Column().Key("cmd-diag-shadows-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdShadowsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.MemCmdShadowsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			ui.Text(strconv.Itoa(len(shadows))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		if len(shadows) == 0 {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Text(lbl.CmdShadowsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+				ui.Text(locales.MemCmdShadowsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			return
 		}
@@ -276,19 +279,19 @@ func buildCommandShadowsCard(r ui.Reader[theme.Palette], shadows []skills.Comman
 	})
 }
 
-func buildCommandErrorsCard(r ui.Reader[theme.Palette], diags []commands.Diagnostic, lbl Labels) {
+func buildCommandErrorsCard(r ui.Reader[theme.Palette], diags []commands.Diagnostic) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	ui.Column().Key("cmd-diag-errors-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdErrorsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.MemCmdErrorsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			ui.Text(strconv.Itoa(len(diags))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		if len(diags) == 0 {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16), s.BorderColor(lineSoft), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-				ui.Text(lbl.CmdErrorsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+				ui.Text(locales.MemCmdErrorsEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			return
 		}
@@ -315,14 +318,14 @@ func buildCommandErrorsCard(r ui.Reader[theme.Palette], diags []commands.Diagnos
 	})
 }
 
-func buildCommandBuiltinsCard(r ui.Reader[theme.Palette], builtins []skills.CommandItem, lbl Labels, ic Icons) {
+func buildCommandBuiltinsCard(r ui.Reader[theme.Palette], builtins []skills.CommandItem, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	ui.Column().Key("cmd-diag-builtins-card").Style(diagCardStyle(r)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CmdBuiltinsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.MemCmdBuiltinsTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			ui.Text(strconv.Itoa(len(builtins))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		})
 		for _, item := range builtins {
@@ -343,7 +346,7 @@ func buildCommandBuiltinsCard(r ui.Reader[theme.Palette], builtins []skills.Comm
 					}
 				})
 				display.Badge(display.BadgeSpec{
-					Text: func() string { return lbl.CmdReadOnlyBadge },
+					Text: locales.MemCmdReadOnlyBadge,
 					Tone: display.BadgeNeutral,
 				})
 			})

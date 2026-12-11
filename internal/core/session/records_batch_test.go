@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestStoreAppendRecordsAtomicCommitAndMetadata(t *testing.T) {
@@ -118,14 +119,17 @@ func TestStoreAppendRecordsRollsBackEntireBatchOnMidTxFailure(t *testing.T) {
 	}
 
 	// 注入 SQLite 触发器：令批量插入的第二条记录（seq=2）必然失败，验证第一条（seq=1）与会话摘要整批回滚。
-	if _, err := st.db.Execute(ctx, `
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(ctx, `
 		CREATE TRIGGER fail_second_record
 		BEFORE INSERT ON records
 		WHEN NEW.seq = 2
 		BEGIN
 			SELECT RAISE(ABORT, 'injected mid-batch failure');
 		END;
-	`); err != nil {
+	`)
+		return err
+	}); err != nil {
 		t.Fatalf("create trigger failed: %v", err)
 	}
 

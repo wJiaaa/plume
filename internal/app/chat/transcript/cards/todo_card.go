@@ -4,6 +4,7 @@ package cards
 
 import (
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,6 +24,9 @@ const (
 	TodoFloatMinColumnWidth float32 = 772
 	todoCardTranscriptMaxH  float32 = 420
 	todoEnterOffsetY        float32 = 8
+	rightPlanEnterDur               = 160 * time.Millisecond
+	rightPlanEnterOffsetY   float32 = 6
+	rightPlanFadeOutDur             = 90 * time.Millisecond
 )
 
 type todoCardMotionState struct {
@@ -58,77 +62,6 @@ func attachTodoEnterEffect(card ui.Element, mst *todoCardMotionState, reduced bo
 		}
 		return s.Transform{}
 	}))
-}
-
-// HasActiveUnifiedPlan 报告指定会话是否存在活跃的统一计划（Draft/Reviewing/Running/Paused/Done）。
-func HasActiveUnifiedPlan(a *state.App, view *state.SessionView, sid string) bool {
-	if a == nil {
-		return false
-	}
-	key := planSessionKey(view, sid)
-	if FindPendingPlanForSession(a, key) != nil {
-		return true
-	}
-	if plans := a.AgentRuntime.Workflow.Plans; plans != nil && key != "" {
-		st := plans.Get(key)
-		return st != nil && st.Plan != nil && len(st.Plan.Steps) > 0
-	}
-	return false
-}
-
-// isUnifiedPlanDone 报告统一计划是否已全部完结（PhaseDone 或非 Draft/Reviewing 态且全部步骤均已 settled）。
-func isUnifiedPlanDone(st *statewf.SessionPlanState) bool {
-	if st == nil || st.Plan == nil || len(st.Plan.Steps) == 0 {
-		return false
-	}
-	ph := st.Plan.Phase
-	if ph == workflow.PhaseDraft || ph == workflow.PhaseReviewing {
-		return false
-	}
-	if ph == workflow.PhaseDone {
-		return true
-	}
-	for _, sp := range st.Plan.Steps {
-		if !workflow.IsTodoSettled(sp.State) {
-			return false
-		}
-	}
-	return true
-}
-
-// ShouldEmbedPlanInTranscript 仅在 Draft/Reviewing 草案审核或用户显式偏好会话末尾模式且计划未完成时在对话流挂载计划卡；
-// 计划进入 PhaseDone 全部完成后自动消失不再常驻；常规执行/暂停/收起态计划卡回归底部输入框正上方专属停靠区。
-func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid string) bool {
-	if a == nil || view == nil {
-		return false
-	}
-	key := planSessionKey(view, sid)
-	if FindPendingPlanForSession(a, key) != nil {
-		return true
-	}
-	if plans := a.AgentRuntime.Workflow.Plans; plans != nil && key != "" {
-		if st := plans.Get(key); st != nil && st.Plan != nil && len(st.Plan.Steps) > 0 {
-			if isUnifiedPlanDone(st) {
-				return false
-			}
-			ph := st.Plan.Phase
-			return ph == workflow.PhaseDraft || ph == workflow.PhaseReviewing || a.Prefs.TodoInTranscript()
-		}
-	}
-	return a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
-}
-
-// HasVisiblePlanCard 报告会话是否已在对话流、宽屏右上角栏或输入框正上方停靠区展示统一计划卡片（用于隐藏重复未完成提示行）。
-func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool {
-	if ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid) {
-		return true
-	}
-	if a != nil {
-		if envState := a.EnvCardStateFor(a.Overlays.RenderPane); envState != nil && envState.RightPlanDocked && HasRightDockedPlan(a, view, sid) {
-			return true
-		}
-	}
-	return false
 }
 
 func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, colWidthFn, colHeightFn func() float32) {
@@ -186,6 +119,208 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 
 func BuildDockedTodoCard(a *state.App, h *Host, view *state.SessionView, stageHeight float32) {
 	BuildDockedTodoCardLive(a, h, view, func() float32 { return stageHeight }, func() bool { return true })
+}
+
+// BuildDockedTodoCardForPane 在宽屏右侧独立栏（概览卡正下方）常驻挂载跨会话复用的计划卡片槽：
+// - 随上方概览卡 180ms 弹簧高度自然协同上下移位；
+// - 同有计划会话间切换外框稳定不卸载，仅内部 agentplan.Card 响应式刷新快照；
+// - 跨会话无→有新现播放 160ms 轻浮显影（Opacity 0→1 + Y:+6px→0，零 Scale）；
+// - 跨会话有→无切无立即 IgnoreInput(true) 并播放 90ms 原地净淡出（Opacity 1→0）后卸载不占位。
+func BuildDockedTodoCardForPane(
+	a *state.App,
+	h *Host,
+	cp *state.ChatPane,
+	readView func() *state.SessionView,
+	stageHeightFn func() float32,
+	envOpenFn func() bool,
+) {
+	if a == nil || readView == nil {
+		return
+	}
+	c := ui.Current()
+	pal := theme.Reader()
+	readRed := reducedReader(a, pal, false)
+	readMsgs := localeMsgsReader(c, locales.Messages{})
+	a.AgentRuntime.Workflow.EnsureInit()
+	plans := a.AgentRuntime.Workflow.Plans
+	envState := a.EnvCardStateFor(cp)
+
+	type rightPlanState struct {
+		sv      *state.SessionView
+		sid     string
+		planKey string
+		visible bool
+	}
+	stateMemo := ui.NewMemo(func() rightPlanState {
+		watchAppDomains(a, kit.DomainSettings, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		sv := readView()
+		if sv == nil {
+			return rightPlanState{}
+		}
+		sid := sv.UiKey()
+		pk := planSessionKey(sv, "")
+		_ = plans.SessionSignal(pk).Get()
+		return rightPlanState{
+			sv:      sv,
+			sid:     sid,
+			planKey: pk,
+			visible: HasRightDockedPlan(a, sv, ""),
+		}
+	})
+
+	enterSpec := ui.Animation{Duration: rightPlanEnterDur, Ease: anim.EasePlumeOut, NonMotion: true}
+	fadeOutEase := ui.Easing(func(t float32) float32 { return t * t })
+	exitSpec := ui.Animation{Duration: rightPlanFadeOutDur, Ease: fadeOutEase, NonMotion: true}
+
+	initSt := ui.Untrack(stateMemo.Get)
+	initAlpha := float32(0)
+	if initSt.visible {
+		initAlpha = 1
+	}
+	alphaAnim := ui.NewAnimated(initAlpha, enterSpec)
+	offsetYAnim := ui.NewAnimated(float32(0), enterSpec)
+
+	firstVisWatch := true
+	ui.Watch(func() bool { return stateMemo.Get().visible }, func(nowVis, wasVis bool) {
+		if firstVisWatch {
+			firstVisWatch = false
+			return
+		}
+		if nowVis {
+			if !wasVis {
+				if ui.Untrack(readRed) {
+					alphaAnim.Jump(1)
+					offsetYAnim.Jump(0)
+				} else {
+					alphaAnim.Jump(0)
+					offsetYAnim.Jump(rightPlanEnterOffsetY)
+					alphaAnim.Animate(1, enterSpec)
+					offsetYAnim.Animate(0, enterSpec)
+				}
+			}
+			return
+		}
+		if ui.Untrack(readRed) {
+			alphaAnim.Jump(0)
+			offsetYAnim.Jump(0)
+			return
+		}
+		offsetYAnim.Jump(0)
+		alphaAnim.Animate(0, exitSpec)
+	})
+
+	mountedMemo := ui.NewMemo(func() bool {
+		return stateMemo.Get().visible || alphaAnim.Get() > 0.005
+	})
+
+	var lastActiveSnap agentplan.Snapshot
+	hasLastActiveSnap := false
+	ui.Watch(mountedMemo.Get, func(on, _ bool) {
+		if !on && envState != nil {
+			envState.RightPlanHeight = 0
+		}
+	})
+
+	listMaxH := func() float32 {
+		sh := float32(0)
+		if stageHeightFn != nil {
+			sh = stageHeightFn()
+		}
+		frac := statewf.TodoCardListVHFraction
+		if envOpenFn != nil && !envOpenFn() {
+			frac = 0.56
+		}
+		return statewf.ClampTodoListMaxH(sh, sh*frac-statewf.TodoCardChromeHeight)
+	}
+
+	ui.Show(mountedMemo, func() {
+		slot := ui.Box().Key("todo-dock-slot").Style(
+			s.Width(s.Fill), s.Shrink(0),
+			ui.LiveOpacity(alphaAnim),
+			ui.LivePose(func() s.Transform {
+				if y := offsetYAnim.Get(); y > 0.05 || y < -0.05 {
+					return s.Transform{Y: y}
+				}
+				return s.Transform{}
+			}),
+		).IgnoreInput(func() bool { return !stateMemo.Get().visible })
+		if cp != nil {
+			slot.Ref(&cp.RightPlanHandle)
+		}
+		slotSize := slot.Size()
+		ui.Watch(slotSize.Get, func(sz, _ ui.Size) {
+			if envState != nil {
+				envState.RightPlanHeight = sz.Height
+			}
+		})
+		ui.OnCleanup(func() {
+			if envState != nil {
+				envState.RightPlanHeight = 0
+			}
+		})
+
+		slot.Children(func() {
+			curInit := ui.Untrack(stateMemo.Get)
+			initialOpen, exists := a.AgentRuntime.Workflow.TodoOpen[curInit.sid]
+			if !exists {
+				initialOpen = true
+			}
+			openSig := ui.NewSignal(initialOpen)
+			scrollSt := ui.NewScrollState()
+			firstSIDWatch := true
+			ui.Watch(func() string { return stateMemo.Get().sid }, func(nextSID, _ string) {
+				if firstSIDWatch {
+					firstSIDWatch = false
+					return
+				}
+				if nextSID == "" {
+					return
+				}
+				nextOpen, ok := a.AgentRuntime.Workflow.TodoOpen[nextSID]
+				if !ok {
+					nextOpen = true
+				}
+				openSig.Set(nextOpen)
+				scrollSt.ScrollTo(0, 0)
+			})
+			readCur := func() (*state.SessionView, string, string) {
+				st := ui.Untrack(stateMemo.Get)
+				return st.sv, st.sid, st.planKey
+			}
+			readModel := func() (string, string) {
+				sv, _, pk := readCur()
+				if st := plans.Get(pk); st != nil && st.Plan != nil && strings.TrimSpace(st.Plan.ModelName) != "" {
+					return st.Plan.ProviderID, st.Plan.ModelName
+				}
+				tl := ExtractSessionTodoTimelineCached(a, sv)
+				return tl.ModelID, tl.ModelName
+			}
+			agentplan.Card(agentplan.Options{
+				Key:         "todo-dock-card",
+				Floating:    true,
+				Open:        openSig,
+				ScrollState: scrollSt,
+				Labels:      func() agentplan.Labels { return buildAgentPlanLabels(readMsgs()) },
+				Hooks:       buildAgentPlanHooks("dock", readModel, readRed),
+				Snapshot: func() agentplan.Snapshot {
+					st := stateMemo.Get()
+					if !st.visible && hasLastActiveSnap {
+						return lastActiveSnap
+					}
+					if st.sv == nil {
+						return lastActiveSnap
+					}
+					sn := buildAgentPlanSnapshot(a, st.sv, ExtractSessionTodoTimelineCached(a, st.sv), resolveTodoStepState(st.sv), listMaxH(), true, readMsgs())
+					if sn.Status != agentplan.StatusCompleted {
+						lastActiveSnap = sn
+						hasLastActiveSnap = true
+					}
+					return sn
+				},
+				Callbacks: buildDynamicUnifiedPlanCallbacks(a, h.orEmpty(), readCur),
+			})
+		})
+	})
 }
 
 // BuildDockedTodoCardLive 在宽屏右侧独立栏（环境卡片正下方）渲染执行/暂停态统一计划或旧待办清单，
@@ -271,8 +406,33 @@ func buildTodoSlot(
 	a *state.App, h *Host, view *state.SessionView, mst *todoCardMotionState,
 	slotKey string, floating, compactHint, unified bool, allowed func() bool, listMaxH func() float32,
 ) {
-	pal := theme.Reader()
+	pal, renderPane := theme.Reader(), a.Overlays.RenderPane
 	readRed := reducedReader(a, pal, false)
+	readPaneSID := func() string {
+		if renderPane != nil {
+			if renderPane.SessionID != "" {
+				return renderPane.SessionID
+			}
+			if !renderPane.IsPrimary() || a.Composer.Panes.IsSplit() {
+				return ""
+			}
+		}
+		return a.CurrentID
+	}
+	readPaneView := func() *state.SessionView {
+		if renderPane != nil {
+			return a.ViewForPane(renderPane)
+		}
+		return a.CurrentView()
+	}
+	initPaneSID := readPaneSID()
+	trackByView := view != nil && readPaneView() == view
+	sessionSwitched := func() bool {
+		if trackByView {
+			return readPaneView() != view
+		}
+		return readPaneSID() != initPaneSID
+	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(planSessionKey(view, ""))
 	visibleMemo := ui.NewMemo(func() bool {
@@ -280,6 +440,9 @@ func buildTodoSlot(
 		_ = planSig.Get()
 		if unified {
 			_ = a.Signals.Watch(kit.DomainOverlays)
+		}
+		if sessionSwitched() {
+			return false
 		}
 		sid := ""
 		if view != nil {
@@ -309,12 +472,11 @@ func buildTodoSlot(
 			exitProg.Jump(1)
 			return
 		}
-		// 若仅是切换展示槽位（如偏好切换或 Draft→Running 移至停靠区）或启用减弱动效，则单帧瞬切卸载避免双卡重影；
-		// 仅当计划全部完结彻底消失时播放平滑退场动画，结束后卸载整个槽位确保 dockH 彻底归 0。
-		relocated := ui.Untrack(func() bool {
+		// 会话切换、切换展示槽位或启用减弱动效时单帧瞬切卸载，严禁旧会话卡片在新会话上播放退场幽灵动画；
+		// 仅同一会话内计划全部完结彻底消失时播放平滑退场动画。
+		if sessionSwitched() || readRed() || ui.Untrack(func() bool {
 			return HasVisiblePlanCard(a, view, "") || HasOpenSessionTodos(a, view)
-		})
-		if relocated || readRed() {
+		}) {
 			exitProg.Jump(0)
 			return
 		}
@@ -322,7 +484,8 @@ func buildTodoSlot(
 	})
 
 	mountedMemo := ui.NewMemo(func() bool {
-		return visibleMemo.Get() || exitProg.Get() > 0.005
+		watchAppDomains(a, kit.DomainChat)
+		return !sessionSwitched() && (visibleMemo.Get() || exitProg.Get() > 0.005)
 	})
 	ui.Show(mountedMemo, func() {
 		clip := ui.Box().Key(slotKey).Style(s.Width(s.Fill), s.Shrink(0))
@@ -442,179 +605,4 @@ func buildTodoCardShell(
 		Callbacks: buildUnifiedPlanCallbacks(a, h, view, sid, planKey),
 	})
 	attachTodoEnterEffect(card, mst, ui.Untrack(readRed))
-}
-
-func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, sid, planKey string) agentplan.Callbacks {
-	plans := a.AgentRuntime.Workflow.Plans
-	ensurePlanLoaded := func() {
-		if plans.Get(planKey) != nil {
-			return
-		}
-		if pa := FindPendingPlanForSession(a, planKey); pa != nil && pa.PlanPayload != nil {
-			_, mName := resolveTodoModelBrand(a, "")
-			plans.LoadDraftFromPayload(planKey, pa.Req.ID, mName, "", pa.PlanPayload)
-			return
-		}
-		if tl := ExtractSessionTodoTimelineCached(a, view); len(tl.Items) > 0 {
-			plans.SyncTodos(planKey, tl.PlanTitle, tl.Items, tl.Report)
-		}
-	}
-	resolvePendingReqID := func() string {
-		if st := plans.Get(planKey); st != nil && strings.TrimSpace(st.RequestID) != "" {
-			return st.RequestID
-		}
-		if pa := FindPendingPlanForSession(a, planKey); pa != nil {
-			return pa.Req.ID
-		}
-		return ""
-	}
-	readUnfinished := func() (todoStepState, int) {
-		if st := plans.Get(planKey); st != nil && st.Plan != nil {
-			unfinished := 0
-			for _, sp := range st.Plan.Steps {
-				if !workflow.IsTodoSettled(sp.State) {
-					unfinished++
-				}
-			}
-			return resolveTodoStepState(view), unfinished
-		}
-		return resolveTodoStepState(view), CountIncompleteTodos(view)
-	}
-	openDetail := func(stepID string) {
-		tl := ExtractSessionTodoTimelineCached(a, view)
-		ensurePlanLoaded()
-		if stepID == "" {
-			if st := plans.Get(planKey); st != nil && st.Plan != nil {
-				stepID = pickDefaultDetailStepID(st.Plan.Steps)
-			} else if len(tl.Items) > 0 {
-				stepID = pickDefaultDetailTodoID(tl.Items)
-			}
-		}
-		if stepID != "" {
-			plans.SelectStep(planKey, stepID)
-		}
-		if h.OpenPlanPanel == nil {
-			return
-		}
-		reqID := resolvePendingReqID()
-		title, md := "", ""
-		if st := plans.Get(planKey); st != nil && st.Plan != nil {
-			title = strings.TrimSpace(st.Plan.Title)
-			md = st.Plan.RenderMarkdown()
-		}
-		h.OpenPlanPanel(planKey, reqID, title, "", md)
-	}
-	return agentplan.Callbacks{
-		OnToggleOpen: func(open bool) { a.AgentRuntime.Workflow.TodoOpen[sid] = open },
-		OnSelectStep: func(stepID string) {
-			ensurePlanLoaded()
-			if stepID != "" {
-				plans.SelectStep(planKey, stepID)
-			}
-			// Draft 草案态点击步骤标题用于原地编辑改名，不自动抢焦弹出右侧面板（可点顶栏「详情」打开）；
-			// 非 Draft 执行态无原地编辑，主动点击任意步骤直接打开右侧 panel/plan 定位该步骤详情。
-			if !isPlanDraftPhase(a, view, planKey) {
-				openDetail(stepID)
-			}
-		},
-		OnOpenDetail: func() { openDetail("") },
-		OnEditStep: func(stepID, newTitle string) {
-			ensurePlanLoaded()
-			plans.RenameStep(planKey, stepID, newTitle)
-		},
-		OnReorderStep: func(fromIdx, toIdx int) {
-			ensurePlanLoaded()
-			plans.ReorderStep(planKey, fromIdx, toIdx)
-		},
-		OnAddStep: func(title string) {
-			ensurePlanLoaded()
-			plans.AddStep(planKey, title)
-		},
-		OnDeleteStep: func(stepID string) {
-			ensurePlanLoaded()
-			plans.DeleteStep(planKey, stepID)
-		},
-		OnKeepPlanning: func() {
-			ensurePlanLoaded()
-			reqID, feedback := resolvePendingReqID(), ""
-			if rev := a.AgentRuntime.Workflow.PlanReviews[reqID]; rev != nil {
-				feedback = rev.CombineNotes()
-			}
-			if reply, ok := plans.BuildPlanReplyForKeepPlanning(planKey, feedback); ok && reqID != "" && h.ResolvePlanApproval != nil {
-				h.ResolvePlanApproval(reqID, reply)
-			}
-		},
-		OnApprove: func() {
-			ensurePlanLoaded()
-			reqID, note := resolvePendingReqID(), ""
-			if rev := a.AgentRuntime.Workflow.PlanReviews[reqID]; rev != nil {
-				note = rev.CommentNotes()
-			}
-			if reply, _, ok := plans.BuildPlanReplyForApprove(planKey, false, false, "", note); ok && reqID != "" && h.ResolvePlanApproval != nil {
-				h.ResolvePlanApproval(reqID, reply)
-			}
-		},
-		OnRetryStep: func(stepID string) {
-			plans.UpdateStepState(planKey, stepID, workflow.TodoInProgress, "")
-			st, n := readUnfinished()
-			st.Failed = true
-			triggerTodoCarryOn(a, h, view.Id, st, n, "")
-		},
-		OnSkipStep: func(stepID string) {
-			plans.UpdateStepState(planKey, stepID, workflow.TodoSkipped, "")
-			triggerTodoSkipStep(a, h, view.Id, stepID)
-		},
-	}
-}
-
-func pickDefaultDetailStepID(steps []workflow.PlanStep) string {
-	var firstFailed, lastDone string
-	for _, sp := range steps {
-		switch sp.State {
-		case workflow.TodoInProgress:
-			return sp.ID
-		case workflow.TodoFailed:
-			if firstFailed == "" {
-				firstFailed = sp.ID
-			}
-		case workflow.TodoCompleted:
-			lastDone = sp.ID
-		}
-	}
-	if firstFailed != "" {
-		return firstFailed
-	}
-	if lastDone != "" {
-		return lastDone
-	}
-	if len(steps) > 0 {
-		return steps[0].ID
-	}
-	return ""
-}
-
-func pickDefaultDetailTodoID(items []workflow.TodoItem) string {
-	var firstFailed, lastDone string
-	for _, it := range items {
-		switch it.Status {
-		case workflow.TodoInProgress:
-			return it.ID
-		case workflow.TodoFailed:
-			if firstFailed == "" {
-				firstFailed = it.ID
-			}
-		case workflow.TodoCompleted:
-			lastDone = it.ID
-		}
-	}
-	if firstFailed != "" {
-		return firstFailed
-	}
-	if lastDone != "" {
-		return lastDone
-	}
-	if len(items) > 0 {
-		return items[0].ID
-	}
-	return ""
 }

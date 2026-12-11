@@ -75,7 +75,7 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 	}
 
 	// 3. ConfirmModelSwitchAndResend 也必须拦截跨引擎切换。
-	a.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
+	a.Overlays.Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
 		SessionID: "s-agy",
 		ModelID:   a.Models[4].Id,
 		ModelIdx:  4,

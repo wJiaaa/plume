@@ -330,10 +330,10 @@ func isPluginSettingsSection(sec state.SettingsSectionID) bool {
 }
 
 func (a *view) hasPluginSettingsChildOverlay() bool {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return false
 	}
-	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
+	for _, soc := range a.RT.Ext.Plugins.AllSettingsOverlayContributors() {
 		if soc.HasSettingsOverlay() {
 			return true
 		}
@@ -342,20 +342,20 @@ func (a *view) hasPluginSettingsChildOverlay() bool {
 }
 
 func (a *view) resetPluginSettingsOverlays() {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return
 	}
-	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
+	for _, soc := range a.RT.Ext.Plugins.AllSettingsOverlayContributors() {
 		soc.ResetSettingsOverlays()
 	}
 }
 
 func (a *view) activePluginDetailName(m locales.Messages) string {
-	if a.Settings.SettingsSection != state.SecPlugins || a.RT == nil || a.RT.Plugins == nil {
+	if a.Settings.SettingsSection != state.SecPlugins || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return ""
 	}
 	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {
-		for _, item := range a.RT.Plugins.Catalog(m) {
+		for _, item := range a.RT.Ext.Plugins.Catalog(m) {
 			if item.ID == selectedID && item.HasSettings {
 				return item.Name
 			}

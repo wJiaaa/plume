@@ -67,12 +67,16 @@ func TestT1PopoutToastOwnershipLifecycleAllCases(t *testing.T) {
 		RT:        &state.Runtime{},
 	}
 	h := &Host{
-		SessionTitleByID:     func(string) string { return "会话 A" },
-		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.Folder },
-		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "文件" },
-		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
-		BuildSinglePanelTabContent: func(*state.PanelTab, float32) {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		SessionPopoutHost: SessionPopoutHost{
+			SessionTitleByID: func(string) string { return "会话 A" },
+		},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.Folder },
+			PanelTabLabel:        func(*state.PanelTab, locales.Messages) string { return "文件" },
+			PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
+			BuildSinglePanelTabContent: func(*state.PanelTab, float32) {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+			},
 		},
 	}
 	v := &view{App: a, host: h}

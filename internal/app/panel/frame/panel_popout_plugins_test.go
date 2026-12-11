@@ -78,7 +78,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 
 	mainWVCalls := 0
 	a := &state.App{
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		CurrentID: "sess-main",
 		Panels: state.PanelHostState{
 			PanelOpen: true,
@@ -167,7 +167,7 @@ func TestPruneDisabledPluginTabsClosesPopoutPanelWindows(t *testing.T) {
 	var cleaned bool
 	var a *state.App
 	a = &state.App{
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		// 故意让主窗 PanelTabs 为空，验证即使主窗无标签仍能清理停用插件的弹出窗。
 		Panels: state.PanelHostState{
 			PanelTabs:    nil,

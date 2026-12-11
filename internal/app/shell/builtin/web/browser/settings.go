@@ -59,7 +59,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	c, r := ui.Current(), theme.Reader()
 	initSt := p.settings.Get()
 	p.ensureSettingsSignals(initSt)
-	initM := locNow(c)
+	initM := locNow()
 
 	notifVer := ui.NewSignal(p.uiNotif.Version())
 	ui.OnCleanup(p.uiNotif.Watch(c, func() { notifVer.Set(p.uiNotif.Version()) }))
@@ -91,8 +91,8 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		p.buildSettingsCard(r, "browser-set-routing", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-					ui.Text(locFn(c, locales.Messages.BrowserSettingsDefaultOpenTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-					ui.Text(locFn(c, locales.Messages.BrowserSettingsDefaultOpenDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+					ui.Text(locFn(locales.Messages.BrowserSettingsDefaultOpenTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(locFn(locales.Messages.BrowserSettingsDefaultOpenDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 				})
 				form.Switch("browser-set-default-open", initM.BrowserSettingsDefaultOpenTitle(), defaultOpenSig, func(on bool) {
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.DefaultOpenLinks = on })
@@ -105,8 +105,8 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		p.buildSettingsCard(r, "browser-set-search", func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-					ui.Text(locFn(c, locales.Messages.BrowserSettingsSearchEngineTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-					ui.Text(locFn(c, locales.Messages.BrowserSettingsSearchEngineDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+					ui.Text(locFn(locales.Messages.BrowserSettingsSearchEngineTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(locFn(locales.Messages.BrowserSettingsSearchEngineDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 				})
 				form.Select(form.SelectSpec{
 					Key:   "browser-set-engine-sel",
@@ -147,8 +147,8 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		// 3. 书签管理（输入框常驻不丢焦，列表按需响应更新）。
 		p.buildSettingsCard(r, "browser-set-bookmarks", func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(locFn(c, locales.Messages.BrowserSettingsBookmarksTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(locFn(c, locales.Messages.BrowserSettingsBookmarksDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+				ui.Text(locFn(locales.Messages.BrowserSettingsBookmarksTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(locFn(locales.Messages.BrowserSettingsBookmarksDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 				ui.Row().Style(s.Width(150)).Children(func() {
@@ -173,7 +173,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 				})
 				action.Button(action.ButtonSpec{
 					Key:   "browser-bm-add-btn",
-					Label: locFn(c, locales.Messages.BrowserBookmarkAdd),
+					Label: locFn(locales.Messages.BrowserBookmarkAdd),
 					Icon:  icons.Plus,
 					Tone:  action.ToneOutline,
 					Size:  action.SizeSM,
@@ -205,7 +205,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 				return p.settings.Get().Bookmarks
 			}, slices.Equal)
 			ui.Show(func() bool { return len(bmListMemo.Get()) == 0 }, func() {
-				ui.Text(locFn(c, locales.Messages.BrowserBookmarkEmpty)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+				ui.Text(locFn(locales.Messages.BrowserBookmarkEmpty)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			})
 			ui.For(bmListMemo, func(b domain.Bookmark) string { return b.ID }, func(b domain.Bookmark) {
 				ui.Row().Key("browser-set-bm-"+b.ID).Style(
@@ -218,7 +218,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 					action.IconButton(action.IconSpec{
 						Key:        "browser-bm-del-" + b.ID,
 						Icon:       icons.Trash2,
-						Label:      locFn(c, locales.Messages.BrowserBookmarkRemove),
+						Label:      locFn(locales.Messages.BrowserBookmarkRemove),
 						Size:       theme.HeightXS,
 						IconSize:   12,
 						Tone:       action.IconToneDangerHover,
@@ -233,12 +233,12 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		})
 
 		// 4. macOS Chrome Cookie 单向同步与独立分区数据清理。
-		p.buildChromeSyncSettingsCard(r, c, chromeSyncSig, revFn)
+		p.buildChromeSyncSettingsCard(r, chromeSyncSig, revFn)
 	})
 }
 
 func (p *Plugin) buildChromeSyncSettingsCard(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	chromeSyncSig *ui.Signal[bool], revFn func() [3]uint64,
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -249,11 +249,11 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 	p.buildSettingsCard(r, "browser-set-chrome-sync", func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(locFn(c, locales.Messages.BrowserSettingsChromeSyncTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(locFn(c, locales.Messages.BrowserSettingsChromeSyncDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+				ui.Text(locFn(locales.Messages.BrowserSettingsChromeSyncTitle)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(locFn(locales.Messages.BrowserSettingsChromeSyncDesc)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 			})
 			if runtime.GOOS == "darwin" {
-				form.Switch("browser-set-chrome-switch", locNow(c).BrowserSettingsChromeSyncTitle(), chromeSyncSig, func(on bool) {
+				form.Switch("browser-set-chrome-switch", locNow().BrowserSettingsChromeSyncTitle(), chromeSyncSig, func(on bool) {
 					profile := p.settings.Get().ChromeProfile
 					_, _ = p.settings.Update(func(ds *domain.Settings) { ds.ChromeCookieSync = on })
 					p.runAsyncIfEnabled(func(runCtx context.Context) { _ = p.syncer.Configure(runCtx, on, profile) })
@@ -268,7 +268,7 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 			}
 		})
 		if runtime.GOOS != "darwin" {
-			ui.Text(locFn(c, locales.Messages.BrowserSettingsChromeSyncUnsupported)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+			ui.Text(locFn(locales.Messages.BrowserSettingsChromeSyncUnsupported)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 		} else {
 			type syncViewKey struct {
 				enabled, fda bool
@@ -285,10 +285,10 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 				if sk.fda {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Icon(icons.ShieldAlert).Style(s.Width(14), s.Height(14), s.TextColor(warn), s.NoShrink(true))
-						ui.Text(locFn(c, locales.Messages.BrowserSettingsChromeFdaNeeded)).Style(s.FontSize(theme.FontCaption), s.TextColor(warn), s.Grow(1), s.MinWidth(0))
+						ui.Text(locFn(locales.Messages.BrowserSettingsChromeFdaNeeded)).Style(s.FontSize(theme.FontCaption), s.TextColor(warn), s.Grow(1), s.MinWidth(0))
 						action.Button(action.ButtonSpec{
 							Key:   "browser-fda-guide-btn",
-							Label: locFn(c, locales.Messages.BrowserSettingsChromeFdaGuide),
+							Label: locFn(locales.Messages.BrowserSettingsChromeFdaGuide),
 							Tone:  action.ToneOutline,
 							Size:  action.SizeXS,
 							OnClick: func() {
@@ -307,7 +307,7 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 					ui.Text(fmt.Sprintf("Synced: %d", sk.count)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
 					action.Button(action.ButtonSpec{
 						Key:     "browser-chrome-sync-now",
-						Label:   locFn(c, locales.Messages.BrowserSettingsChromeSyncNow),
+						Label:   locFn(locales.Messages.BrowserSettingsChromeSyncNow),
 						Icon:    icons.RefreshCw,
 						Tone:    action.ToneOutline,
 						Size:    action.SizeXS,
@@ -323,7 +323,7 @@ func (p *Plugin) buildChromeSyncSettingsCard(
 		).Children(func() {
 			action.Button(action.ButtonSpec{
 				Key:     "browser-clear-data-btn",
-				Label:   locFn(c, locales.Messages.BrowserSettingsClearDataBtn),
+				Label:   locFn(locales.Messages.BrowserSettingsClearDataBtn),
 				Icon:    icons.Trash2,
 				Tone:    action.ToneDangerOutline,
 				Size:    action.SizeSM,
@@ -373,13 +373,13 @@ func (p *Plugin) ResetSettingsOverlays() {
 
 func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 	p.ensureSignals()
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 
 	overlay.PopoverHost(func() bool {
 		_ = p.settingsRev.Get()
 		return p.settingsUI.engineMenuOpen
 	}, overlay.PopoverHostOptions{}, func() {
-		curEngine, curM := p.settings.Get().SearchEngine, locNow(c)
+		curEngine, curM := p.settings.Get().SearchEngine, locNow()
 		overlay.Popover(overlay.PopoverSpec{
 			Key:          "browser-engine-popover",
 			Anchor:       p.settingsUI.engineAnchor,
@@ -421,7 +421,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 		return p.settingsUI.clearConfirmOpen
 	}
 	ui.Show(showClearConfirm, func() {
-		curM := locNow(c)
+		curM := locNow()
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "browser-clear-backdrop",
 			DialogKey:    "browser-clear-dialog",
@@ -437,7 +437,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			OnCancel:     func() { p.setClearConfirmOpen(false) },
 			OnConfirm: func() {
 				p.settingsUI.clearConfirmOpen = false
-				doneText := locNow(c).BrowserSettingsClearDataDone()
+				doneText := locNow().BrowserSettingsClearDataDone()
 				p.runAsyncIfEnabled(func(context.Context) {
 					if err := p.driver.ClearSiteData(); err != nil {
 						p.notifyToast(err.Error(), true)

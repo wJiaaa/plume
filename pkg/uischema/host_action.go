@@ -8,6 +8,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
+// MaxHostActionPayloadKeys 等常量限定 HostAction 载荷键数、深度与尺寸调整上限。
 const (
 	// MaxHostActionPayloadKeys 是 HostAction.Payload 顶层允许的最大键数。
 	MaxHostActionPayloadKeys = 32
@@ -25,6 +26,7 @@ const (
 // HostActionKind 表示插件可经 ui.host_action 或 window.plume 桥接触发的 12 类受控宿主动作。
 type HostActionKind string
 
+// HostActionNotify 等常量定义插件通过 UI Schema 触发的受控宿主动作类型枚举。
 const (
 	HostActionNotify         HostActionKind = "notify"
 	HostActionOpenPanel      HostActionKind = "openPanel"

@@ -25,7 +25,12 @@ func TestRegistryJobsAttentionExcludesDevServerAndIncludesMonitor(t *testing.T) 
 	ctxDevOnly := ProviderContext{
 		Messages: locales.In("zh-Hans"),
 		Now:      now,
-		Host:     environment.Host{SessionID: "s1", Prefs: environment.Prefs{Open: false}},
+		Host: environment.Host{
+			ContextHost: environment.ContextHost{
+				SessionID: "s1",
+				Prefs:     func() environment.Prefs { return environment.Prefs{Open: false} },
+			},
+		},
 		Jobs: []bgjobs.JobSnapshot{
 			{
 				ID:          "job-dev",
@@ -68,7 +73,8 @@ func TestRegistryJobsAttentionExcludesDevServerAndIncludesMonitor(t *testing.T) 
 	}
 
 	// 场景 3：隐藏 jobs 分节后，仅保留 wakeups 的 attention。
-	ctxWithMon.Host.Prefs = ctxWithMon.Host.Prefs.ToggleHidden(SectionJobs)
+	hiddenPrefs := ctxWithMon.Host.Prefs().ToggleHidden(SectionJobs)
+	ctxWithMon.Host.Prefs = func() environment.Prefs { return hiddenPrefs }
 	attHidden := reg.CollectAttention(ctxWithMon)
 	if len(attHidden) != 1 || !strings.Contains(attHidden[0], "1 个检查待触发") {
 		t.Fatalf("隐藏 jobs 分节后应剔除其 attention，got=%v", attHidden)
@@ -131,13 +137,15 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		Runtime:  rt,
 		Now:      now,
 		Host: environment.Host{
-			SessionID:  "s-reg",
-			CWD:        "/repo/plume",
-			HasProject: true,
-			Reduced:    true,
-			PrefsFunc:  prefsSig.Get,
-			OnSavePrefs: func(next environment.Prefs) {
-				prefsSig.Set(next)
+			ContextHost: environment.ContextHost{
+				SessionID:  "s-reg",
+				CWD:        "/repo/plume",
+				HasProject: true,
+				Reduced:    true,
+				Prefs:      prefsSig.Get,
+				OnSavePrefs: func(next environment.Prefs) {
+					prefsSig.Set(next)
+				},
 			},
 		},
 		ProjectID: "proj-1",
@@ -205,14 +213,14 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 	if ranScriptID != "dev" {
 		t.Fatalf("点击主脚本应运行 dev，got=%q", ranScriptID)
 	}
-	if err := tester.Click(DefaultLabels().ScriptActions); err != nil {
+	if err := tester.Click(locales.EnvRegScriptActions()); err != nil {
 		t.Fatalf("点击脚本菜单下拉按钮失败：%v", err)
 	}
 	tester.Frame()
 	if !rt.ScriptsMenuOpen {
 		t.Fatalf("点击下拉按钮应打开脚本菜单")
 	}
-	if err := tester.Click(DefaultLabels().EditScriptLabel("启动开发")); err != nil {
+	if err := tester.Click(locales.EnvRegEditScriptLabel("启动开发")); err != nil {
 		t.Fatalf("点击脚本下拉菜单中的编辑按钮失败：%v", err)
 	}
 	tester.Frame()
@@ -277,12 +285,14 @@ func TestWakeupsSectionLiveTimerTicksAndCleansUpOnUnmount(t *testing.T) {
 		Runtime:  rt,
 		// 刻意保留 Now 为零值，验证 Retained Mode 下整秒定时器驱动刷新与卸载清理。
 		Host: environment.Host{
-			SessionID:   "s-live-wake",
-			CWD:         "/repo/plume",
-			HasProject:  true,
-			Reduced:     true,
-			PrefsFunc:   prefsSig.Get,
-			OnSavePrefs: func(next environment.Prefs) { prefsSig.Set(next) },
+			ContextHost: environment.ContextHost{
+				SessionID:   "s-live-wake",
+				CWD:         "/repo/plume",
+				HasProject:  true,
+				Reduced:     true,
+				Prefs:       prefsSig.Get,
+				OnSavePrefs: func(next environment.Prefs) { prefsSig.Set(next) },
+			},
 		},
 		Wakeups: []wakeups.Entry{
 			{

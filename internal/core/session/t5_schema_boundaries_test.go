@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestT5SchemaVersionZeroThreeBoundaries(t *testing.T) {
@@ -94,7 +95,7 @@ func TestT5SchemaVersionZeroThreeBoundaries(t *testing.T) {
 			t.Fatalf("异构 SQLite 打开行为变化：%v", err)
 		}
 		defer func() { _ = st.Close() }()
-		rows, err := st.db.Query(ctx, "SELECT body FROM foreign_notes WHERE id = 1")
+		rows, err := st.eng.QueryRowsRO(ctx, "SELECT body FROM foreign_notes WHERE id = 1")
 		if err != nil || len(rows.Values) != 1 || rows.Values[0][0] != "external-data-keep" {
 			t.Fatalf("异构 SQLite 中的原有业务表数据不得被覆盖丢失：rows=%+v err=%v", rows, err)
 		}
@@ -204,7 +205,7 @@ func TestT5FutureVersionAndUncheckpointedWALProbeBoundary(t *testing.T) {
 			t.Fatalf("探测打开失败：%v", err)
 		}
 		verRows, err := probeDB.Query(ctx, "PRAGMA user_version")
-		if err != nil || len(verRows.Values) == 0 || asInt(verRows.Values[0][0]) != 3 {
+		if err != nil || len(verRows.Values) == 0 || sqlitedb.RowOf(verRows.Values[0]).Int(0) != 3 {
 			_ = probeDB.Close()
 			t.Fatalf("探测应读到 user_version=3，got=%+v err=%v", verRows, err)
 		}

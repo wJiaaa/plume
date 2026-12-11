@@ -287,8 +287,8 @@ func (e *PluginTurnEngine) resolveStore(k *agent.Kernel) *session.Store {
 	if k != nil && k.Store() != nil {
 		return k.Store()
 	}
-	if e.cfg.Runtime != nil {
-		return e.cfg.Runtime.Store
+	if e.cfg.Runtime != nil && e.cfg.Runtime.Data != nil {
+		return e.cfg.Runtime.Data.Store
 	}
 	return nil
 }
@@ -300,8 +300,8 @@ func (e *PluginTurnEngine) resolveFileChanges(k *agent.Kernel) *filechanges.Mana
 	if k != nil && k.FileChangesManager() != nil {
 		return k.FileChangesManager()
 	}
-	if e.cfg.Runtime != nil {
-		return e.cfg.Runtime.FileChanges
+	if e.cfg.Runtime != nil && e.cfg.Runtime.Data != nil {
+		return e.cfg.Runtime.Data.FileChanges
 	}
 	return nil
 }
@@ -358,7 +358,7 @@ func BuildToolContext(
 			tc.Store = store
 		}
 		if tc.Scratch == nil && rt != nil {
-			tc.Scratch = rt.ScratchMgr
+			tc.Scratch = rt.Data.ScratchMgr
 		}
 		return tc
 	}
@@ -368,7 +368,7 @@ func BuildToolContext(
 		Store: store, HumanRequester: req.HumanRequester, LaunchPlanSession: req.LaunchPlanSession, OnPlanApproved: req.OnPlanApproved,
 	}
 	if rt != nil {
-		tc.Scratch = rt.ScratchMgr
+		tc.Scratch = rt.Data.ScratchMgr
 	}
 	tc.SetApprover(req.Approver)
 	return tc

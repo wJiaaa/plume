@@ -35,15 +35,21 @@ func TestGitActionsInitVisibilityAndClick(t *testing.T) {
 	hostRev := ui.NewSignal(0)
 	var initCWD string
 	host := Host{
-		SessionID:      "sess-init",
-		CWD:            "/work/plain-project",
-		HasProject:     false,
-		Reduced:        true,
-		Prefs:          Prefs{Open: true},
-		GitRepoChecked: true,
-		GitIsRepo:      false,
-		OnInitGit: func(cwd string) {
-			initCWD = cwd
+		ContextHost: ContextHost{
+			SessionID:  "sess-init",
+			CWD:        "/work/plain-project",
+			HasProject: false,
+			Reduced:    true,
+			Prefs:      func() Prefs { return Prefs{Open: true} },
+		},
+		GitStatusHost: GitStatusHost{
+			GitRepoChecked: true,
+			GitIsRepo:      false,
+		},
+		GitActionsHost: GitActionsHost{
+			OnInitGit: func(cwd string) {
+				initCWD = cwd
+			},
 		},
 	}
 
@@ -87,19 +93,25 @@ func TestGitBranchWorktreeReadonlyRow(t *testing.T) {
 	hostRev := ui.NewSignal(0)
 	loadCalled := false
 	host := Host{
-		SessionID:      "sess-wt",
-		CWD:            "/work/wt",
-		HasProject:     true,
-		Reduced:        true,
-		Prefs:          Prefs{Open: true},
-		GitRepoChecked: true,
-		GitIsRepo:      true,
-		GitStatus: &gitutil.Status{
-			IsRepo:      true,
-			Branch:      DefaultWorktreeBranchPrefix + "1234abcd",
-			RemoteState: gitutil.RemoteNone,
+		ContextHost: ContextHost{
+			SessionID:  "sess-wt",
+			CWD:        "/work/wt",
+			HasProject: true,
+			Reduced:    true,
+			Prefs:      func() Prefs { return Prefs{Open: true} },
 		},
-		OnLoadBranches: func(string) { loadCalled = true },
+		GitStatusHost: GitStatusHost{
+			GitRepoChecked: true,
+			GitIsRepo:      true,
+			GitStatus: &gitutil.Status{
+				IsRepo:      true,
+				Branch:      DefaultWorktreeBranchPrefix + "1234abcd",
+				RemoteState: gitutil.RemoteNone,
+			},
+		},
+		GitActionsHost: GitActionsHost{
+			OnLoadBranches: func(string) { loadCalled = true },
+		},
 	}
 
 	tester := newGitSectionTester(st, &host, hostRev, 720, 480)
@@ -124,25 +136,31 @@ func TestGitBranchMenuSearchSwitchAndCreate(t *testing.T) {
 	branchesSig := ui.NewSignalFunc[*gitutil.BranchList](nil, nil)
 	var loadedCWD, switchedBranch, createdBranch string
 	host := Host{
-		SessionID:       "sess-br",
-		CWD:             "/work/repo",
-		HasProject:      true,
-		Reduced:         true,
-		Prefs:           Prefs{Open: true},
-		GitRepoChecked:  true,
-		GitIsRepo:       true,
-		GitBranchesFunc: branchesSig.Get,
-		GitStatus: &gitutil.Status{
-			IsRepo:      true,
-			Branch:      "main",
-			Upstream:    "origin/main",
-			Ahead:       2,
-			Behind:      1,
-			RemoteState: gitutil.RemoteTracking,
+		ContextHost: ContextHost{
+			SessionID:  "sess-br",
+			CWD:        "/work/repo",
+			HasProject: true,
+			Reduced:    true,
+			Prefs:      func() Prefs { return Prefs{Open: true} },
 		},
-		OnLoadBranches: func(cwd string) { loadedCWD = cwd },
-		OnSwitchBranch: func(_, b string) { switchedBranch = b },
-		OnCreateBranch: func(_, b string) { createdBranch = b },
+		GitStatusHost: GitStatusHost{
+			GitRepoChecked: true,
+			GitIsRepo:      true,
+			GitBranches:    branchesSig.Get,
+			GitStatus: &gitutil.Status{
+				IsRepo:      true,
+				Branch:      "main",
+				Upstream:    "origin/main",
+				Ahead:       2,
+				Behind:      1,
+				RemoteState: gitutil.RemoteTracking,
+			},
+		},
+		GitActionsHost: GitActionsHost{
+			OnLoadBranches: func(cwd string) { loadedCWD = cwd },
+			OnSwitchBranch: func(_, b string) { switchedBranch = b },
+			OnCreateBranch: func(_, b string) { createdBranch = b },
+		},
 	}
 
 	tester := newGitSectionTester(st, &host, hostRev, 760, 520)
@@ -202,26 +220,32 @@ func TestGitActionsQuickActionDefaultConfirmAndMenu(t *testing.T) {
 	var refreshedCWD string
 
 	host := Host{
-		SessionID:      "sess-act",
-		CWD:            "/work/repo",
-		HasProject:     true,
-		Reduced:        true,
-		Prefs:          Prefs{Open: true},
-		GitRepoChecked: true,
-		GitIsRepo:      true,
-		GitStatus: &gitutil.Status{
-			IsRepo:          true,
-			Branch:          "feat/demo",
-			IsDefaultBranch: false,
-			RemoteState:     gitutil.RemoteTracking,
-			Remote:          "origin",
-			Upstream:        "origin/feat/demo",
-			Changes:         []gitutil.FileChange{{Path: "a.go", Unstaged: true}},
+		ContextHost: ContextHost{
+			SessionID:  "sess-act",
+			CWD:        "/work/repo",
+			HasProject: true,
+			Reduced:    true,
+			Prefs:      func() Prefs { return Prefs{Open: true} },
 		},
-		OnRefreshGit:       func(cwd string) { refreshedCWD = cwd },
-		OnOpenCommitDialog: func(cwd string) { openedCommitCWD = cwd },
-		OnGitAction: func(_ string, action GitActionKind, _ string) {
-			ranActions = append(ranActions, action)
+		GitStatusHost: GitStatusHost{
+			GitRepoChecked: true,
+			GitIsRepo:      true,
+			GitStatus: &gitutil.Status{
+				IsRepo:          true,
+				Branch:          "feat/demo",
+				IsDefaultBranch: false,
+				RemoteState:     gitutil.RemoteTracking,
+				Remote:          "origin",
+				Upstream:        "origin/feat/demo",
+				Changes:         []gitutil.FileChange{{Path: "a.go", Unstaged: true}},
+			},
+		},
+		GitActionsHost: GitActionsHost{
+			OnRefreshGit:       func(cwd string) { refreshedCWD = cwd },
+			OnOpenCommitDialog: func(cwd string) { openedCommitCWD = cwd },
+			OnGitAction: func(_ string, action GitActionKind, _ string) {
+				ranActions = append(ranActions, action)
+			},
 		},
 	}
 
@@ -328,20 +352,24 @@ func TestGitSectionsRightClickHideAndRestore(t *testing.T) {
 	st := &State{}
 	prefsSig := ui.NewSignalFunc(Prefs{Open: true}, nil)
 	host := Host{
-		SessionID:      "sess-hide",
-		CWD:            "/work/repo",
-		HasProject:     true,
-		Reduced:        true,
-		PrefsFunc:      prefsSig.Get,
-		GitRepoChecked: true,
-		GitIsRepo:      true,
-		GitStatus: &gitutil.Status{
-			IsRepo:      true,
-			Branch:      "feat/hide-me",
-			RemoteState: gitutil.RemoteNone,
-			Changes:     []gitutil.FileChange{{Path: "x.go", Unstaged: true}},
+		ContextHost: ContextHost{
+			SessionID:   "sess-hide",
+			CWD:         "/work/repo",
+			HasProject:  true,
+			Reduced:     true,
+			Prefs:       prefsSig.Get,
+			OnSavePrefs: func(next Prefs) { prefsSig.Set(next) },
 		},
-		OnSavePrefs: func(next Prefs) { prefsSig.Set(next) },
+		GitStatusHost: GitStatusHost{
+			GitRepoChecked: true,
+			GitIsRepo:      true,
+			GitStatus: &gitutil.Status{
+				IsRepo:      true,
+				Branch:      "feat/hide-me",
+				RemoteState: gitutil.RemoteNone,
+				Changes:     []gitutil.FileChange{{Path: "x.go", Unstaged: true}},
+			},
+		},
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.6)

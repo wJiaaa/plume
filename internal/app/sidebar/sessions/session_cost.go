@@ -224,7 +224,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt {
 		return cached.Stats, cached.Spend, cached.HasSpend, true
 	}
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		var st session.Stats
 		if v := a.Views[summary.ID]; v != nil {
 			for _, msg := range v.Messages {
@@ -260,7 +260,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 
 	sid := summary.ID
 	updatedAt := summary.UpdatedAt
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	go func() {
 		st, err := store.Stats(ctx, sid)
 		var spend session.SpendSummary
@@ -289,7 +289,8 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				HasSpend:  hasSpend,
 				Loaded:    true,
 			}
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.NotifyHoverCardStats()
+			a.Signals.Notify(kit.DomainSidebar)
 		})
 	}()
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {

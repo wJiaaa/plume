@@ -11,6 +11,7 @@ import (
 // ProgressStage 标识一次上下文压缩的当前阶段。
 type ProgressStage string
 
+// ProgressRunning 等常量枚举对话上下文压缩过程中的阶段状态。
 const (
 	ProgressRunning       ProgressStage = "running"
 	ProgressRetrying      ProgressStage = "retrying"

@@ -18,10 +18,12 @@ func TestReferencesEmptyHiddenButInMenuCatalog(t *testing.T) {
 
 	st := &State{}
 	host := Host{
-		SessionID: "sess-ref-empty",
-		CWD:       "/work/plume",
-		Reduced:   true,
-		Prefs:     Prefs{Open: true},
+		ContextHost: ContextHost{
+			SessionID: "sess-ref-empty",
+			CWD:       "/work/plume",
+			Reduced:   true,
+			Prefs:     func() Prefs { return Prefs{Open: true} },
+		},
 	}
 
 	var sections []SectionSnapshot
@@ -124,20 +126,24 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 	var openedFile string
 	openedImageIdx := -1
 	host := Host{
-		SessionID: "sess-ref-full",
-		CWD:       "/work/plume",
-		Reduced:   true,
-		RefFiles:  files,
-		RefImages: images,
-		PrefsFunc: prefsSig.Get,
-		OnSavePrefs: func(next Prefs) {
-			prefsSig.Set(next)
+		ContextHost: ContextHost{
+			SessionID: "sess-ref-full",
+			CWD:       "/work/plume",
+			Reduced:   true,
+			Prefs:     prefsSig.Get,
+			OnSavePrefs: func(next Prefs) {
+				prefsSig.Set(next)
+			},
 		},
-		OnOpenFile: func(path string) {
-			openedFile = path
-		},
-		OnOpenImage: func(index int) {
-			openedImageIdx = index
+		ReferenceHost: ReferenceHost{
+			RefFiles:  files,
+			RefImages: images,
+			OnOpenFile: func(path string) {
+				openedFile = path
+			},
+			OnOpenImage: func(index int) {
+				openedImageIdx = index
+			},
 		},
 	}
 

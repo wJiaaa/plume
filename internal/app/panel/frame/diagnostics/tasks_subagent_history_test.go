@@ -33,16 +33,17 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 	p.Reduced = true
 
 	var openedExternal, openedFile string
+	jobs := []bgjobs.JobSnapshot{{
+		ID: "job-1", SessionID: "s1", Command: "npm run dev", Description: "开发服务",
+		Status: bgjobs.StatusRunning, LogPath: logPath, StartedAt: now.Add(-10 * time.Second),
+	}}
 	host := TasksHost{
-		SessionID:   "s1",
-		Shown:       true,
-		Reduced:     true,
-		Now:         now,
-		ScratchRoot: dir,
-		Jobs: []bgjobs.JobSnapshot{{
-			ID: "job-1", SessionID: "s1", Command: "npm run dev", Description: "开发服务",
-			Status: bgjobs.StatusRunning, LogPath: logPath, StartedAt: now.Add(-10 * time.Second),
-		}},
+		SessionID:      func() string { return "s1" },
+		Shown:          true,
+		Reduced:        true,
+		Now:            now,
+		ScratchRoot:    dir,
+		Jobs:           func() []bgjobs.JobSnapshot { return jobs },
 		OnOpenExternal: func(rawURL string) { openedExternal = rawURL },
 		OnOpenFile:     func(path string) error { openedFile = path; return nil },
 	}
@@ -66,7 +67,7 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 	}
 
 	// 打开完整日志模态框并点击「用编辑器打开」：已有日志路径直接交给 OnOpenFile。
-	st.OpenFullLog(host.Jobs[0])
+	st.OpenFullLog(jobs[0])
 	st.SetFullLogResult("job-1", "hello full log\n", false, "")
 	SyncTasksState(st)
 	tester.Frame()

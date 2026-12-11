@@ -145,7 +145,7 @@ func newUITestHarness(t *testing.T, cwd string) *uiTestHarness {
 	}
 	reg := stateplugins.NewRegistry()
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
-	rt.Plugins = reg
+	rt.Ext.Plugins = reg
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:        rt,
@@ -223,7 +223,7 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 	}
 
 	// 1. 构造一条从原会话继承来的旧建议卡（OriginSessionID != current）。
-	forked, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	forked, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: repoDir, ForkedFrom: h.origin.ID, Title: "Forked Child",
 	})
 	if err != nil {
@@ -237,7 +237,7 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 	}
 
 	// 2. 构造 HandOffCard 指向一个在跑的移交会话。
-	handedChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	handedChild, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: repoDir, Title: "移交执行会话",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "call-ho-1", ReportBack: true},
 	})
@@ -338,7 +338,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	now := h.plugin.Service().Now()
 
 	// 1. 构造 2 个派生顶层会话：一个在跑，一个等审批（用于 HandedOffStrip 与环境卡片「关联会话」）。
-	runChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	runChild, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "跑单测会话",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "c-run", Name: "tester", ReportBack: true},
 	})
@@ -346,7 +346,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	runChild.CreatedAt = now.Add(-45 * time.Second).UnixMilli()
-	waitChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	waitChild, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "数据库迁移",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "c-wait", Name: "migrator", ReportBack: true},
 	})
@@ -354,7 +354,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitChild.CreatedAt = now.Add(-3 * time.Minute).UnixMilli()
-	forkChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	forkChild, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "分叉实验会话", ForkedFrom: h.origin.ID,
 	})
 	if err != nil {
@@ -410,7 +410,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 
 	reqCard := stateplugins.RequestCardReq{
 		PaneID: "primary", SessionID: h.origin.ID, RequestID: "offer-ui-1",
-		Kind: string(state.RequestKindOffer), Title: "独立修样式", ExtraCount: 1,
+		Kind: string(state.RequestKindOffer), Title: "独立修样式", ExtraCount: func() int { return 1 },
 	}
 	if !h.plugin.MatchRequestCard(reqCard) {
 		t.Fatal("plugin must match RequestKindOffer via RequestCardContributor")
@@ -543,26 +543,28 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 
 	// 验证 SessionEventSubscriber：turn.finished 触发 400 字自动汇报入 CollabHub 以及延迟归档。
 	wakeCh := make(chan string, 4)
-	h.app.RT.CollabHub.Close()
-	h.app.RT.CollabHub = delivery.NewCollabHub(delivery.CollabHubOptions{
-		Window: 5 * time.Millisecond,
-		OnWake: func(sid string, _ delivery.ReadyKind) {
-			select {
-			case wakeCh <- sid:
-			default:
-			}
+	h.app.RT.Collab.Close()
+	h.app.RT.Collab.Coordinator = delivery.NewCoordinator(delivery.CoordinatorOptions{
+		Hub: delivery.CollabHubOptions{
+			Window: 5 * time.Millisecond,
+			OnWake: func(sid string, _ delivery.ReadyKind) {
+				select {
+				case wakeCh <- sid:
+				default:
+				}
+			},
 		},
 	})
-	t.Cleanup(func() { h.app.RT.CollabHub.Close() })
-	_ = h.app.RT.Store.Append(context.Background(), h.origin.ID, llm.Message{
+	t.Cleanup(func() { h.app.RT.Collab.Close() })
+	_ = h.app.RT.Data.Store.Append(context.Background(), h.origin.ID, llm.Message{
 		Role:    llm.RoleAssistant,
 		Content: []llm.Content{{Type: "tool_use", ID: "c-run", Name: domain.ToolSpawnSession}},
 	})
-	_ = h.app.RT.Store.Append(context.Background(), runChild.ID, llm.Message{
+	_ = h.app.RT.Data.Store.Append(context.Background(), runChild.ID, llm.Message{
 		Role:    llm.RoleAssistant,
 		Content: []llm.Content{{Type: "text", Text: strings.Repeat("报", 450)}},
 	})
-	h.app.RT.TurnCauses.SetCause(runChild.ID, delivery.TurnCause{By: delivery.CauseLaunch, SourceID: h.origin.ID})
+	h.app.RT.Collab.Causes().SetCause(runChild.ID, delivery.TurnCause{By: delivery.CauseLaunch, SourceID: h.origin.ID})
 	h.plugin.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventTurnStarted, SessionID: runChild.ID})
 	h.plugin.Service().MarkPendingArchive(runChild.ID)
 	h.plugin.OnSessionEvent(stateplugins.SessionEvent{
@@ -576,7 +578,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for 400-char spawned report wake")
 	}
-	batch, ok := h.app.RT.CollabHub.ConsumeBoundary(h.origin.ID, false, nil, false)
+	batch, ok := h.app.RT.Collab.Hub().ConsumeBoundary(h.origin.ID, false, nil, false)
 	if !ok || len(batch.Items) == 0 || batch.Items[0].Spawned == nil ||
 		batch.Items[0].Spawned.Title != "跑单测会话" ||
 		!strings.HasSuffix(batch.Items[0].Spawned.Body, "…") ||

@@ -166,7 +166,9 @@ func (a *view) buildSidebarProjectGroup(
 	}
 
 	wrap.Children(func() {
-		headWrap := ui.Box().Key(rowKey+"-head").Style(s.Width(s.Fill), s.Height(32), s.NoShrink(true))
+		headWrap := ui.Box().Key(rowKey+"-head").Style(
+			s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		)
 		if sticky.Register != nil {
 			sticky.Register(proj.ID, headWrap, wrap, 32, func() bool {
 				return !sidebarsess.IsSectionCollapsed(a.App, secKey)
@@ -244,7 +246,7 @@ func (a *view) buildProjectHeaderShell(
 	})
 
 	shell = ui.Box().Key(rowKey).Style(
-		s.Width(s.Fill), s.Height(32),
+		s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			bg := s.Transparent
 			if revealMemo.Get() {
@@ -275,7 +277,7 @@ func (a *view) buildProjectHeaderShell(
 
 	shell.Children(func() {
 		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-			s.Width(s.Fill), s.Height(32), s.Padding(0, 8, 0, 10),
+			s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8, 0, 10),
 			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
 		).Label(func() string { return locales.SidebarProjectLabel(proj.Name) })
 		btn.OnPress(func(down bool) {
@@ -292,7 +294,7 @@ func (a *view) buildProjectHeaderShell(
 		consumeDrag := a.bindProjectRowDrag(btn, projIdx, proj, canDragProj, openMenuAtPoint)
 
 		btn.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.DynamicOn(open, func(isOpen bool) {
 					folderIcon := icons.Folder
 					if isOpen {
@@ -325,7 +327,7 @@ func (a *view) buildProjectHeaderShell(
 		ui.Show(revealMemo, func() {
 			theme.ApplyMotion(
 				ui.Row().Key(rowKey+"-actions").Style(
-					s.Position(s.Absolute), s.Right(6), s.Top(5), s.Height(22), s.Gap(2), s.Align(s.Center),
+					s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(4), s.Gap(2), s.Align(s.Center),
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {

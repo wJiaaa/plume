@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestSummaryOrthogonalSemantics(t *testing.T) {
@@ -34,8 +35,7 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 	}
 
 	spawnedNew := Summary{
-		ID:          "spawn-1",
-		SpawnedFrom: "top-1",
+		ID: "spawn-1",
 		SpawnedFromMeta: &SpawnedFromInfo{
 			SessionID:  "top-1",
 			ToolCallID: "call-1",
@@ -52,9 +52,14 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 		t.Fatalf("SpawnOriginID/ParentID 异常：origin=%q parent=%q", spawnedNew.SpawnOriginID(), spawnedNew.ParentID())
 	}
 
-	spawnedLegacy := Summary{ID: "spawn-legacy", SpawnedFrom: "top-1"}
-	if spawnedLegacy.IsChild() || spawnedLegacy.IsSubsession() || spawnedLegacy.SessionKind() != SessionKindTop || spawnedLegacy.SpawnOriginID() != "top-1" || spawnedLegacy.ParentID() != "top-1" {
-		t.Fatalf("旧版顶层 SpawnedFrom 字符串兼容异常：%+v", spawnedLegacy)
+	var spawnedLegacy Summary
+	if err := json.Unmarshal([]byte(`{"id":"spawn-legacy","spawnedFrom":"top-1"}`), &spawnedLegacy); err != nil {
+		t.Fatalf("反序列化旧版顶层 spawnedFrom 字符串失败：%v", err)
+	}
+	if spawnedLegacy.IsChild() || spawnedLegacy.IsSubsession() || spawnedLegacy.SessionKind() != SessionKindTop ||
+		spawnedLegacy.SpawnedFromMeta == nil || spawnedLegacy.SpawnedFromMeta.SessionID != "top-1" ||
+		spawnedLegacy.SpawnOriginID() != "top-1" || spawnedLegacy.ParentID() != "top-1" {
+		t.Fatalf("旧版顶层 spawnedFrom 字符串边界折算异常：%+v", spawnedLegacy)
 	}
 
 	forked := Summary{ID: "fork-1", ForkedFrom: "top-1"}
@@ -123,7 +128,7 @@ func TestSchemaV3ToV4MigrationBackupAndBackfill(t *testing.T) {
 	}
 
 	// 验证 parent_id 列与 idx_sessions_parent 索引均已创建并准确回填。
-	idxRows, err := store.db.Query(ctx, "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_sessions_parent'")
+	idxRows, err := store.eng.QueryRowsRO(ctx, "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_sessions_parent'")
 	if err != nil || len(idxRows.Values) != 1 {
 		t.Fatalf("应存在 idx_sessions_parent 索引，rows=%+v err=%v", idxRows, err)
 	}
@@ -269,7 +274,7 @@ func TestCreateWithOptionsValidationAndAtomicity(t *testing.T) {
 	if reloaded.IsChild() || reloaded.IsSubsession() || reloaded.SessionKind() != SessionKindTop {
 		t.Fatalf("顶层派生会话不得标记为子会话：%+v", reloaded)
 	}
-	if reloaded.SpawnedFrom != root.ID || reloaded.SpawnedFromMeta == nil ||
+	if reloaded.SpawnOriginID() != root.ID || reloaded.SpawnedFromMeta == nil ||
 		reloaded.SpawnedFromMeta.CallIn != child.ID || reloaded.SpawnedFromMeta.ToolCallID != "call-99" ||
 		reloaded.SpawnedFromMeta.Name != "worker-ok" || !reloaded.SpawnedFromMeta.ReportBack {
 		t.Fatalf("SpawnedFromMeta 持久化不完整：%+v", reloaded)
@@ -467,8 +472,8 @@ func TestDeleteTreeCascadeMediaRefCountKeepSpendAndTreeQueries(t *testing.T) {
 	}
 	// 子表（records/drafts/queue）全部级联清空。
 	for _, tbl := range []string{"records", "drafts", "draft_chunks", "queue"} {
-		r, qErr := store.db.Query(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE session_id IN (?, ?, ?)", tbl), root.ID, child1.ID, child2.ID)
-		if qErr != nil || asInt(r.Values[0][0]) != 0 {
+		r, qErr := store.eng.QueryRowsRO(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE session_id IN (?, ?, ?)", tbl), root.ID, child1.ID, child2.ID)
+		if qErr != nil || sqlitedb.RowOf(r.Values[0]).Int(0) != 0 {
 			t.Fatalf("表 %s 未级联清空：rows=%+v err=%v", tbl, r, qErr)
 		}
 	}

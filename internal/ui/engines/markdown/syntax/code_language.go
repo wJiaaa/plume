@@ -1,3 +1,4 @@
+// code_language.go 将 Markdown 代码围栏语言名称映射为 MyGo editor 词法器，未知语言保持纯文本避免误高亮。
 package syntax
 
 import (

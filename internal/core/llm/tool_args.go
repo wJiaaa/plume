@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
+// VisionOmittedPlaceholder 与 ResponsesVisionOmittedPlaceholder 是在目标模型不支持视觉输入时写入请求体的图片降级占位文本。
 const (
 	VisionOmittedPlaceholder          = "[image omitted: model does not support vision]"
 	ResponsesVisionOmittedPlaceholder = "[图片未发送：当前模型不支持读图]"
@@ -108,6 +110,7 @@ func NormalizeOpenAIUsage(promptTokens, completionTokens, cacheRead, cacheWrite 
 	return u
 }
 
+// NormalizeAnthropicImageMediaType 校验并归一化图片 MIME 类型以符合 Anthropic 支持列表，不合法时返回 false。
 func NormalizeAnthropicImageMediaType(mediaType string) (string, bool) {
 	mt := strings.ToLower(strings.TrimSpace(mediaType))
 	if mt == "" {
@@ -232,40 +235,14 @@ func SaveMediaAsset(mediaDir, name string, raw []byte, mediaType string) (relPat
 	return filename, mt, ds, nil
 }
 
-func writeFileAtomicSimple(dst string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func writeFileAtomicSimple(dst string, data []byte, _ os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".plume-wire-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	_ = os.Chmod(tmpPath, perm) // 权限微调失败不阻断原子重命名。
-	if err := os.Rename(tmpPath, dst); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return atomicfile.WritePrivate(dst, data)
 }
 
+// SupportsImagesFlag 解析可选视觉能力开关指针；未显式配置（nil）时默认视为支持图像输入。
 func SupportsImagesFlag(opt *bool) bool {
 	return opt == nil || *opt
 }

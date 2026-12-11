@@ -44,8 +44,8 @@ func (a *view) isSessionVisibleOnScreen(sid string) bool {
 	if a.CurrentID == sid {
 		return true
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if sl := a.RT.Ext.Plugins.ActiveStageLayout(); sl != nil {
 			return slices.Contains(sl.VisibleSessionIDs(), sid)
 		}
 	}
@@ -97,8 +97,8 @@ func (a *view) notificationEntries(m locales.Messages) []NotificationEntry {
 			out = append(out, cand)
 		}
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		for _, item := range a.RT.Plugins.NotificationItems(m) {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		for _, item := range a.RT.Ext.Plugins.NotificationItems(m) {
 			targetSID := strings.TrimSpace(item.SessionID)
 			if targetSID != "" {
 				if sum, ok := a.FindSession(targetSID); ok && isHiddenSubsessionSummary(sum) {
@@ -145,13 +145,13 @@ func (a *view) unreadNotificationCount() int {
 		}
 	}
 	n := len(seenSessions)
-	if a.RT != nil && a.RT.Plugins != nil {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
 		loc := ""
 		if a.Host.ChosenLocale != nil {
 			loc = a.Host.ChosenLocale()
 		}
 		seenPlugin := map[string]bool{}
-		for i, item := range a.RT.Plugins.NotificationItems(locales.In(loc)) {
+		for i, item := range a.RT.Ext.Plugins.NotificationItems(locales.In(loc)) {
 			if !item.Unread {
 				continue
 			}
@@ -309,7 +309,7 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 		}
 	}
 	a.Settings.SettingsOpen = false
-	a.Overlays.CmdKOpen = false
+	a.Overlays.CmdK.Open = false
 	a.CloseTransientPopovers()
 	a.LeavePluginRailPage()
 	a.AgentRuntime.LeaveExtensions()

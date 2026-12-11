@@ -10,26 +10,28 @@ import (
 )
 
 func TestPreferencesLightDarkIndependentAppearanceAndBackwardCompat(t *testing.T) {
-	// 1. 仅含旧字段的 preferences.json 必须无缝回退到浅/深两套访问器。
-	legacyJSON := `{"accentColor":"#FF5500","uiFont":"Inter, sans-serif","contrast":0.75}`
-	var legacy Preferences
-	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+	// 1. 仅含旧字段的 preferences.json 必须在加载边界单次升级到浅/深两套单轨字段。
+	legacyJSON := []byte(`{"accentColor":"#FF5500","uiFont":"Inter, sans-serif","contrast":0.75}`)
+	legacy := DefaultPreferences()
+	if err := json.Unmarshal(legacyJSON, &legacy); err != nil {
 		t.Fatalf("反序列化旧偏好失败：%v", err)
 	}
+	if upgraded, err := UpgradeRawPreferences(legacyJSON, &legacy); err != nil || !upgraded {
+		t.Fatalf("边界升级旧偏好失败：upgraded=%v err=%v", upgraded, err)
+	}
 	if legacy.AccentHexFor(false) != "#FF5500" || legacy.AccentHexFor(true) != "#FF5500" {
-		t.Fatalf("旧 AccentColor 应同时回退给浅/深模式：light=%q dark=%q", legacy.AccentHexFor(false), legacy.AccentHexFor(true))
+		t.Fatalf("旧 AccentColor 应同时升级到浅/深模式：light=%q dark=%q", legacy.AccentHexFor(false), legacy.AccentHexFor(true))
 	}
 	if legacy.UiFontStackFor(false) != "Inter, sans-serif" || legacy.UiFontStackFor(true) != "Inter, sans-serif" {
-		t.Fatalf("旧 UIFont 应同时回退给浅/深模式：light=%q dark=%q", legacy.UiFontStackFor(false), legacy.UiFontStackFor(true))
+		t.Fatalf("旧 UIFont 应同时升级到浅/深模式：light=%q dark=%q", legacy.UiFontStackFor(false), legacy.UiFontStackFor(true))
 	}
 	if legacy.ContrastValueFor(false) != 0.75 || legacy.ContrastValueFor(true) != 0.75 {
-		t.Fatalf("旧 Contrast 应同时回退给浅/深模式：light=%v dark=%v", legacy.ContrastValueFor(false), legacy.ContrastValueFor(true))
+		t.Fatalf("旧 Contrast 应同时升级到浅/深模式：light=%v dark=%v", legacy.ContrastValueFor(false), legacy.ContrastValueFor(true))
 	}
 
 	// 2. 设置独立 Light* / Dark* 字段后，两套模式完全隔离互不干扰。
 	lc, dc := 0.35, 0.88
 	ind := Preferences{
-		AccentColor:      "#FF5500",
 		LightAccentColor: "#1F9D6B",
 		DarkAccentColor:  "#3ECF8E",
 		LightUIFont:      "SF Pro Text",

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 const (
@@ -345,43 +347,12 @@ func cloneBinding(b Binding) Binding {
 }
 
 func writeJSONAtomic(path string, v any) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("sidechat: mkdir %s: %w", dir, err)
-	}
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return fmt.Errorf("sidechat: marshal %s: %w", filepath.Base(path), err)
-	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("sidechat: create temp: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
+	js := jsonstore.New(jsonstore.Options[any]{
+		Path:   path,
+		Indent: true,
+	})
+	if err := js.Save(v); err != nil {
+		return fmt.Errorf("sidechat: save %s: %w", filepath.Base(path), err)
 	}
 	return nil
 }

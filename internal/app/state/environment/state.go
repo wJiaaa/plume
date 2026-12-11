@@ -153,7 +153,9 @@ type State struct {
 	AllReferences       bool
 	ActiveSessionID     string
 	ActiveCWD           string
+	CardHandle          ui.Element
 	LastCardHeight      float32
+	RightPlanHeight     float32
 	OverlayOpen         bool
 	DockedActive        bool
 	RightPlanDocked     bool // 宽屏右侧独立栏当前是否承接执行态 Task Plan 卡片（与 DockedActive 正交）
@@ -353,11 +355,11 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	if s.ActiveSessionID != sessionID {
 		s.closeMenusQuiet()
 		s.OverlayOpen = false
-		s.DockedActive = false
-		s.RightPlanDocked = false
 		s.OverlayVisible = false
 		s.AllReferences = false
-		s.LastCardHeight = 0
+		if !s.DockedActive {
+			s.LastCardHeight = 0
+		}
 		if s.BodyScroll != nil {
 			s.BodyScroll.ScrollTo(0, 0)
 		}
@@ -378,46 +380,54 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	s.ActiveCWD = cwd
 }
 
-// Host 向环境卡片视图注入当前会话快照、持久化偏好与宿主动作回调，避免视图层反向依赖 internal/app。
-type Host struct {
-	SessionID  string
-	CWD        string
-	HasProject bool
-	Running    bool
-	Reduced    bool
+// ContextHost 封装环境卡片的当前会话上下文、偏好读写与形态/子菜单门控回调（10 字段）。
+type ContextHost struct {
+	SessionID       string
+	CWD             string
+	HasProject      bool
+	Running         bool
+	Reduced         bool
+	Prefs           func() Prefs // 响应式偏好读取器（1.0 Retained 视图实时读取，确保折叠/显隐平滑过渡）
+	OnSavePrefs     func(Prefs)
+	Mode            CardMode
+	HasOpenSubMenu  func() bool // 响应式子菜单/外部模态打开探测（用于门控 ModeOverlay 的 Esc 快捷键）
+	OnCloseSubMenus func()
+}
 
-	Prefs       Prefs
-	PrefsFunc   func() Prefs // 可选响应式偏好读取器（1.0 Retained 视图优先读取，确保折叠/显隐平滑过渡）
-	OnSavePrefs func(Prefs)
-
-	Mode               CardMode
-	HasOpenSubMenu     bool
-	HasOpenSubMenuFunc func() bool // 可选响应式子菜单/外部模态打开探测（用于门控 ModeOverlay 的 Esc 快捷键）
-	OnCloseSubMenus    func()
-
+// OpenTargetHost 封装「打开方式」本机编辑器目标清单与打开回调（4 字段）。
+type OpenTargetHost struct {
 	OpenTargets        []OpenTarget
 	SelectedOpenID     string
 	OnOpenProject      func(targetID, cwd string)
 	OnSelectOpenTarget func(targetID string)
+}
 
+// GitStatusHost 封装环境卡片 Git 仓库探测与分支只读快照状态（8 字段）。
+type GitStatusHost struct {
 	GitStatus            *gitutil.Status
-	GitBranches          *gitutil.BranchList
-	GitBranchesFunc      func() *gitutil.BranchList
+	GitBranches          func() *gitutil.BranchList
 	GitRepoChecked       bool
 	GitIsRepo            bool
 	GitRepoProblem       string
 	GitDefaultBranch     string
 	GitSwitching         bool
 	WorktreeBranchPrefix string
-	OnRefreshGit         func(cwd string)
-	OnLoadBranches       func(cwd string)
-	OnInitGit            func(cwd string)
-	OnSwitchBranch       func(cwd, branch string)
-	OnCreateBranch       func(cwd, branch string)
-	OnOpenCommitDialog   func(cwd string)
-	OnGitAction          func(cwd string, action GitActionKind, message string)
-	OnGenerateCommitMsg  func(cwd string)
+}
 
+// GitActionsHost 封装环境卡片 Git 刷新、初始化、切分支与提交推送回调（8 字段）。
+type GitActionsHost struct {
+	OnRefreshGit        func(cwd string)
+	OnLoadBranches      func(cwd string)
+	OnInitGit           func(cwd string)
+	OnSwitchBranch      func(cwd, branch string)
+	OnCreateBranch      func(cwd, branch string)
+	OnOpenCommitDialog  func(cwd string)
+	OnGitAction         func(cwd string, action GitActionKind, message string)
+	OnGenerateCommitMsg func(cwd string)
+}
+
+// ReferenceHost 封装会话引用文件、图片与已批准计划的清单及打开回调（6 字段）。
+type ReferenceHost struct {
 	RefFiles      []ReferenceFile
 	RefImages     []ReferenceImage
 	ApprovedPlans []ApprovedPlanRef
@@ -426,16 +436,25 @@ type Host struct {
 	OnOpenPlan    func(plan ApprovedPlanRef)
 }
 
+// Host 组合环境卡片所需的五个正交子契约，避免视图层反向依赖 internal/app。
+type Host struct {
+	ContextHost
+	OpenTargetHost
+	GitStatusHost
+	GitActionsHost
+	ReferenceHost
+}
+
 func (h Host) currentPrefs() Prefs {
-	if h.PrefsFunc != nil {
-		return h.PrefsFunc()
+	if h.Prefs != nil {
+		return h.Prefs()
 	}
-	return h.Prefs
+	return Prefs{}
 }
 
 func (h Host) hasOpenSubMenu() bool {
-	if h.HasOpenSubMenuFunc != nil {
-		return h.HasOpenSubMenuFunc()
+	if h.HasOpenSubMenu != nil {
+		return h.HasOpenSubMenu()
 	}
-	return h.HasOpenSubMenu
+	return false
 }

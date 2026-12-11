@@ -45,19 +45,15 @@ func (a *view) activePanelAtPoint(x, y float32) (*state.PanelTab, ui.Rect) {
 
 func (a *view) dispatchAttachToPane(target *state.ChatPane, paths []string) {
 	if target != nil && !target.IsChild() && !target.IsPopout() {
-		a.Overlays.TargetPaneID = target.ID
-		a.Overlays.TargetSessionID = target.SessionID
+		a.Overlays.Confirms.TargetPaneID = target.ID
+		a.Overlays.Confirms.TargetSessionID = target.SessionID
 		if a.Composer.Panes.PaneByID(target.ID) != nil {
 			a.Composer.Panes.SetActive(target.ID)
 		}
 		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}
-	if a.host.AttachFilePathsFor != nil {
-		a.host.AttachFilePathsFor(target, paths)
-		return
-	}
 	if a.host.AttachFilePaths != nil {
-		a.host.AttachFilePaths(paths)
+		a.host.AttachFilePaths(target, paths)
 	}
 }
 

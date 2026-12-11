@@ -16,17 +16,17 @@ import (
 )
 
 func (a *view) hasModalBackdropOpen() bool {
-	return a.Overlays.OnboardingOpen || a.Settings.SettingsOpen || a.Overlays.Lightbox != nil || a.Overlays.CmdKOpen ||
+	return a.Overlays.OnboardingOpen || a.Settings.SettingsOpen || a.Overlays.Lightbox.Active != nil || a.Overlays.CmdK.Open ||
 		a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
 		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
 		(a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
 		callBool(a.host.HasSettingsCommandsOverlay) ||
-		a.Overlays.FullAccessConfirm || a.Overlays.RevertConfirm != nil || a.Overlays.RetryConfirm ||
+		a.Overlays.Confirms.FullAccess || a.Overlays.Confirms.Revert != nil || a.Overlays.Confirms.Retry ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
-		a.Settings.ArchivedClearConfirm || a.Overlays.StoragePurgeConfirm != nil || len(a.Overlays.ArchivedBatchDeleteIDs) > 0 ||
-		a.Overlays.TerminalCloseConfirm != nil || a.Overlays.TerminalRename != nil ||
-		a.Overlays.FileDeleteConfirm != nil || a.Overlays.FileConflictConfirm != nil ||
-		a.Overlays.FileCandidatesMenu != nil || a.Overlays.ModelSwitchConfirm != nil ||
+		a.Settings.ArchivedClearConfirm || a.Overlays.Confirms.StoragePurge != nil || len(a.Overlays.Confirms.ArchivedBatchDeleteIDs) > 0 ||
+		a.Overlays.Confirms.TerminalClose != nil || a.Overlays.Confirms.TerminalRename != nil ||
+		a.Overlays.Confirms.FileDelete != nil || a.Overlays.Confirms.FileConflict != nil ||
+		a.Overlays.Popovers.FileCandidates != nil || a.Overlays.Confirms.ModelSwitch != nil ||
 		callBool(a.host.HasExtensionsModalOpen) ||
 		callBool(a.host.HasDiagnosticsModalOpen)
 }
@@ -40,14 +40,14 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 	if a.Settings.SettingsOpen && callBool(a.host.HasSettingsChildOverlay) {
 		return true
 	}
-	if a.Overlays.Lightbox != nil || a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
+	if a.Overlays.Lightbox.Active != nil || a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
 		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
-		a.Overlays.FullAccessConfirm || a.Overlays.RevertConfirm != nil || a.Overlays.RetryConfirm ||
+		a.Overlays.Confirms.FullAccess || a.Overlays.Confirms.Revert != nil || a.Overlays.Confirms.Retry ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
-		a.Settings.ArchivedClearConfirm || a.Overlays.StoragePurgeConfirm != nil || len(a.Overlays.ArchivedBatchDeleteIDs) > 0 ||
-		a.Overlays.TerminalCloseConfirm != nil || a.Overlays.TerminalRename != nil ||
-		a.Overlays.FileDeleteConfirm != nil || a.Overlays.FileConflictConfirm != nil ||
-		a.Overlays.FileCandidatesMenu != nil || a.Overlays.ModelSwitchConfirm != nil ||
+		a.Settings.ArchivedClearConfirm || a.Overlays.Confirms.StoragePurge != nil || len(a.Overlays.Confirms.ArchivedBatchDeleteIDs) > 0 ||
+		a.Overlays.Confirms.TerminalClose != nil || a.Overlays.Confirms.TerminalRename != nil ||
+		a.Overlays.Confirms.FileDelete != nil || a.Overlays.Confirms.FileConflict != nil ||
+		a.Overlays.Popovers.FileCandidates != nil || a.Overlays.Confirms.ModelSwitch != nil ||
 		callBool(a.host.HasExtensionsModalOpen) ||
 		callBool(a.host.HasDiagnosticsModalOpen) {
 		return true
@@ -55,7 +55,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 	if a.Settings.SettingsOpen && !allowSettings {
 		return true
 	}
-	if a.Overlays.CmdKOpen && !allowCmdK {
+	if a.Overlays.CmdK.Open && !allowCmdK {
 		return true
 	}
 	return false

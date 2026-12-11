@@ -17,6 +17,7 @@ import (
 	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands/symbols"
+	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/vault"
 	"plume/internal/ui/tokens/theme"
 )
@@ -58,8 +59,8 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 		if allProviderSpecs[i].ID != id {
 			t.Fatalf("allProviderSpecs[%d] 顺序漂移：got=%q want=%q", i, allProviderSpecs[i].ID, id)
 		}
-		if _, ok := tester.Find(allProviderSpecs[i].Name); !ok {
-			t.Fatalf("网页搜索页缺少搜索源 %q，texts=%v", allProviderSpecs[i].Name, tester.Texts())
+		if _, ok := tester.Find(allProviderSpecs[i].displayName()); !ok {
+			t.Fatalf("网页搜索页缺少搜索源 %q，texts=%v", allProviderSpecs[i].displayName(), tester.Texts())
 		}
 	}
 
@@ -114,7 +115,7 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	}
 
 	// 自动模式下配置 2 把 Key 必须高亮多 Key 歧义告警并提供一键选源入口。
-	ambTitle := DefaultLabels().AmbiguousTitle
+	ambTitle := locales.SidxAmbiguousTitle()
 	if _, ok := tester.Find(ambTitle); !ok {
 		t.Fatalf("多 Key 自动模式应显示歧义提醒 Banner，texts=%v", tester.Texts())
 	}
@@ -192,7 +193,7 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	if st.View.Provider != websearch.ProviderExa || st.ExpandedKey != websearch.KeyExa || st.FocusField != "key-exa" {
 		t.Fatalf("选择未配置 Key 的搜索源应自动展开并聚焦其密钥框：provider=%q expanded=%q focus=%q", st.View.Provider, st.ExpandedKey, st.FocusField)
 	}
-	if _, ok := tester.Find(DefaultLabels().MissingKeyTitle("Exa")); !ok {
+	if _, ok := tester.Find(locales.SidxMissingKeyTitle("Exa")); !ok {
 		t.Fatalf("固定无密钥搜索源时顶部应展示缺密钥提醒，texts=%v", tester.Texts())
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "填写密钥"); ok {
@@ -344,7 +345,7 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatalf("点击 Go 复制路径失败：%v", err)
 	}
 	tester.Frame()
-	if copiedText != "/usr/local/bin/gopls" || copiedToast != DefaultLabels().CopyPathToast {
+	if copiedText != "/usr/local/bin/gopls" || copiedToast != locales.SidxCopyPathToast() {
 		t.Fatalf("复制 Go 路径回调异常：text=%q toast=%q", copiedText, copiedToast)
 	}
 
@@ -361,7 +362,7 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatalf("点击复制 TS 安装命令失败：%v", err)
 	}
 	tester.Frame()
-	if copiedText != tsCmd || copiedToast != DefaultLabels().CopyCmdToast {
+	if copiedText != tsCmd || copiedToast != locales.SidxCopyCmdToast() {
 		t.Fatalf("复制 TS 命令回调异常：text=%q toast=%q", copiedText, copiedToast)
 	}
 	if _, ok := tester.Find("已复制"); !ok {

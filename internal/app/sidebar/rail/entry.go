@@ -245,11 +245,11 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 
 // activePageSidebar 返回当前激活独立页对应的自定义左侧栏贡献者（扩展中心或默认对话态返回 nil）。
 func (a *view) activePageSidebar(m locales.Messages) (state.RailPageSidebarContributor, string) {
-	if a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage == "" || a.RT == nil || a.RT.Plugins == nil {
+	if a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage == "" || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return nil, ""
 	}
 	pageID := a.Overlays.ActivePluginRailPage
-	if sc := a.RT.Plugins.RailPageSidebarContributorFor(pageID, m); sc != nil {
+	if sc := a.RT.Ext.Plugins.RailPageSidebarContributorFor(pageID, m); sc != nil {
 		return sc, pageID
 	}
 	return nil, ""
@@ -337,7 +337,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 
 func (a *view) isCmdKOpenLive() bool {
 	_ = a.Signals.Watch(kit.DomainOverlays)
-	return a.Overlays.CmdKOpen
+	return a.Overlays.CmdK.Open
 }
 
 func (a *view) buildSidebarToggleButton() {

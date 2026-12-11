@@ -13,10 +13,10 @@ import (
 
 func enabledPlugin[T any](a *state.App, id string) (T, bool) {
 	var zero T
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.IsEnabled(id) {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || !a.RT.Ext.Plugins.IsEnabled(id) {
 		return zero, false
 	}
-	p, ok := a.RT.Plugins.Plugin(id)
+	p, ok := a.RT.Ext.Plugins.Plugin(id)
 	if !ok {
 		return zero, false
 	}
@@ -32,8 +32,8 @@ func OpenURL(
 	forceExternal bool,
 	fallback func(rawURL, sessionID string, forceExternal bool) error,
 ) error {
-	if a != nil && a.RT != nil && a.RT.Plugins != nil {
-		for _, opener := range a.RT.Plugins.LinkOpeners() {
+	if a != nil && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		for _, opener := range a.RT.Ext.Plugins.LinkOpeners() {
 			if opener == nil {
 				continue
 			}
@@ -65,11 +65,11 @@ func SessionWorktreeMark(a *state.App, sessionID string) (branch string, detache
 
 // CollectSessionDeleteNotes 遍历所有已启用的 DeleteNoteContributor，聚合删除指定会话前的结构化风险提示。
 func CollectSessionDeleteNotes(a *state.App, sessionID string) []stateplugins.SessionDeleteNote {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return nil
 	}
 	var notes []stateplugins.SessionDeleteNote
-	for _, contrib := range a.RT.Plugins.DeleteNoteContributors() {
+	for _, contrib := range a.RT.Ext.Plugins.DeleteNoteContributors() {
 		if contrib == nil {
 			continue
 		}
@@ -132,10 +132,10 @@ func RestoreSessionWorktreeIfNeeded(a *state.App, sessionID string) (string, err
 
 // BuildComposerChips 按确定性顺序渲染所有已启用 ComposerChipContributor 在输入框工具区贡献的状态小签。
 func BuildComposerChips(a *state.App, sessionID string) {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return
 	}
-	for _, contrib := range a.RT.Plugins.ComposerChipContributors() {
+	for _, contrib := range a.RT.Ext.Plugins.ComposerChipContributors() {
 		if contrib == nil {
 			continue
 		}

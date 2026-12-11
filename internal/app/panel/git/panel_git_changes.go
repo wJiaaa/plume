@@ -45,11 +45,6 @@ type gitChangesToolbarKey struct {
 	loc                                string
 }
 
-type gitCleanKey struct {
-	rev int
-	loc string
-}
-
 type gitCommentsKey struct {
 	root  string
 	count int
@@ -89,21 +84,19 @@ func (a *view) buildGitChangesView(tab *state.PanelTab, st *state.GitPanelState)
 	host.Children(func() {
 		ui.DynamicOn(isCleanMemo.Get, func(clean bool) {
 			if clean {
-				ui.DynamicOn(watchRev(panelRev, func() gitCleanKey {
-					return gitCleanKey{rev: st.StatusRev, loc: c.Locale()}
-				}), func(k gitCleanKey) {
-					m := locales.In(k.loc)
-					kit.PanelPlaceholder(kit.PlaceholderSpec{
-						Key:       fmt.Sprintf("git-clean-%d", tab.Id),
-						Icon:      icons.Check,
-						IconSize:  30,
-						IconColor: pal.Peek().InkFaint,
-						Title:     func() string { return m.GitCleanTitle() },
-						Subtitle:  func() string { return ComputeGitSyncPlan(st.Status, m).EmptyBody },
-						SubColor:  pal.Peek().InkMuted,
-						SubSize:   13,
-						Gap:       8,
-					})
+				kit.PanelPlaceholder(kit.PlaceholderSpec{
+					Key:       fmt.Sprintf("git-clean-%d", tab.Id),
+					Icon:      icons.Check,
+					IconSize:  30,
+					IconColor: pal.Peek().InkFaint,
+					Title:     locales.GitCleanTitle,
+					Subtitle: func() string {
+						_ = panelRev.Get()
+						return ComputeGitSyncPlan(st.Status, locales.In(c.Locale())).EmptyBody
+					},
+					SubColor: pal.Peek().InkMuted,
+					SubSize:  13,
+					Gap:      8,
 				})
 				return
 			}

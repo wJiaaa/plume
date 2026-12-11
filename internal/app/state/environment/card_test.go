@@ -79,12 +79,14 @@ func TestBuildToggleAttentionDotAndClickToggle(t *testing.T) {
 	st := &State{}
 	prefsSig := ui.NewSignalFunc(Prefs{Open: false}, nil)
 	host := Host{
-		SessionID: "sess-1",
-		CWD:       "/repo/demo",
-		Reduced:   true,
-		PrefsFunc: prefsSig.Get,
-		OnSavePrefs: func(next Prefs) {
-			prefsSig.Set(next)
+		ContextHost: ContextHost{
+			SessionID: "sess-1",
+			CWD:       "/repo/demo",
+			Reduced:   true,
+			Prefs:     prefsSig.Get,
+			OnSavePrefs: func(next Prefs) {
+				prefsSig.Set(next)
+			},
 		},
 	}
 	extra := []SectionSnapshot{
@@ -170,23 +172,27 @@ func TestOpenInSplitRowAndMenuPersistence(t *testing.T) {
 	zedBmp := makeTestBitmap(color.RGBA{R: 40, G: 130, B: 230, A: 255})
 
 	hostBase := Host{
-		SessionID: "sess-openin",
-		CWD:       "/work/plume",
-		Reduced:   true,
-		PrefsFunc: prefsSig.Get,
-		OpenTargets: []OpenTarget{
-			{ID: "zed", Label: "Zed", Icon: zedBmp},
-			{ID: "vscode", Label: "VS Code"},
-			{ID: "reveal", Label: "在访达中显示"},
+		ContextHost: ContextHost{
+			SessionID:   "sess-openin",
+			CWD:         "/work/plume",
+			Reduced:     true,
+			Prefs:       prefsSig.Get,
+			OnSavePrefs: func(next Prefs) { prefsSig.Set(next) },
 		},
-		OnSavePrefs: func(next Prefs) { prefsSig.Set(next) },
-		OnOpenProject: func(targetID, cwd string) {
-			openedTarget = targetID
-			openedCWD = cwd
-		},
-		OnSelectOpenTarget: func(targetID string) {
-			savedTarget = targetID
-			selectedSig.Set(targetID)
+		OpenTargetHost: OpenTargetHost{
+			OpenTargets: []OpenTarget{
+				{ID: "zed", Label: "Zed", Icon: zedBmp},
+				{ID: "vscode", Label: "VS Code"},
+				{ID: "reveal", Label: "在访达中显示"},
+			},
+			OnOpenProject: func(targetID, cwd string) {
+				openedTarget = targetID
+				openedCWD = cwd
+			},
+			OnSelectOpenTarget: func(targetID string) {
+				savedTarget = targetID
+				selectedSig.Set(targetID)
+			},
 		},
 	}
 
@@ -252,16 +258,20 @@ func TestCardRightClickSectionsMenuAndEmptyRecovery(t *testing.T) {
 	st := &State{}
 	prefsSig := ui.NewSignalFunc(Prefs{Open: true}, nil)
 	host := Host{
-		SessionID: "sess-menu",
-		CWD:       "/work/plume",
-		Reduced:   true,
-		PrefsFunc: prefsSig.Get,
-		OpenTargets: []OpenTarget{
-			{ID: "zed", Label: "Zed"},
-			{ID: "reveal", Label: "在访达中显示"},
+		ContextHost: ContextHost{
+			SessionID:   "sess-menu",
+			CWD:         "/work/plume",
+			Reduced:     true,
+			Prefs:       prefsSig.Get,
+			OnSavePrefs: func(next Prefs) { prefsSig.Set(next) },
 		},
-		SelectedOpenID: "zed",
-		OnSavePrefs:    func(next Prefs) { prefsSig.Set(next) },
+		OpenTargetHost: OpenTargetHost{
+			OpenTargets: []OpenTarget{
+				{ID: "zed", Label: "Zed"},
+				{ID: "reveal", Label: "在访达中显示"},
+			},
+			SelectedOpenID: "zed",
+		},
 	}
 
 	tester := ui.NewTester(func() {
@@ -334,12 +344,14 @@ func TestCardGroupCollapseRunningDotAndExitMotion(t *testing.T) {
 	st := &State{}
 	prefsSig := ui.NewSignalFunc(Prefs{Open: true}, nil)
 	host := Host{
-		SessionID: "sess-group",
-		CWD:       "/work/plume",
-		Reduced:   false,
-		PrefsFunc: prefsSig.Get,
-		OnSavePrefs: func(next Prefs) {
-			prefsSig.Set(next)
+		ContextHost: ContextHost{
+			SessionID: "sess-group",
+			CWD:       "/work/plume",
+			Reduced:   false,
+			Prefs:     prefsSig.Get,
+			OnSavePrefs: func(next Prefs) {
+				prefsSig.Set(next)
+			},
 		},
 	}
 
@@ -459,10 +471,12 @@ func TestOpenInEmptyCWDCatalogAndBodyScrollOverflow(t *testing.T) {
 
 	st := &State{}
 	emptyHost := Host{
-		SessionID: "sess-empty-cwd",
-		CWD:       "",
-		Reduced:   true,
-		Prefs:     Prefs{Open: true},
+		ContextHost: ContextHost{
+			SessionID: "sess-empty-cwd",
+			CWD:       "",
+			Reduced:   true,
+			Prefs:     func() Prefs { return Prefs{Open: true} },
+		},
 	}
 	var snap SectionSnapshot
 	tester := ui.NewTester(func() {
@@ -512,13 +526,15 @@ func TestResponsiveCardModeOverlayDismissAndSyncStageWidth(t *testing.T) {
 	st := &State{}
 	prefsSig := ui.NewSignalFunc(Prefs{Open: true}, nil)
 	host := Host{
-		SessionID: "sess-responsive",
-		CWD:       "/work/plume",
-		Reduced:   true,
-		Mode:      ModeOverlay,
-		PrefsFunc: prefsSig.Get,
-		OnSavePrefs: func(next Prefs) {
-			prefsSig.Set(next)
+		ContextHost: ContextHost{
+			SessionID: "sess-responsive",
+			CWD:       "/work/plume",
+			Reduced:   true,
+			Mode:      ModeOverlay,
+			Prefs:     prefsSig.Get,
+			OnSavePrefs: func(next Prefs) {
+				prefsSig.Set(next)
+			},
 		},
 	}
 	sections := []SectionSnapshot{

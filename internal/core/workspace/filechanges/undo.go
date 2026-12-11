@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"plume/internal/core/workspace"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // RevertFile 描述撤回/编辑重发预演中的单个受影响文件状态。
@@ -333,20 +334,17 @@ func applySingleUndoOp(cwd string, op undoOp) error {
 	}
 
 	if op.restore == nil {
-		// 撤销新建文件：直接删除。
-		return retryWinBusy(func() error {
-			err := os.Remove(op.path)
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		})
+		// 撤销新建文件：直接删除（Windows 遇文件句柄瞬时占用时短退避重试）。
+		return removeFileIfPresent(op.path)
 	}
 
-	// 同目录 O_CREATE|O_EXCL 写临时文件再原子重命名替换。
+	// 同目录 O_CREATE|O_EXCL 按原文件权限写临时文件，再经 atomicfile.RenameWithRetry 原子替换。
 	dir := filepath.Dir(op.path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	if op.restorePerm == 0o600 {
+		return atomicfile.WritePrivate(op.path, []byte(*op.restore))
 	}
 	tmpPath := filepath.Join(dir, ".plume-undo-"+newUUIDv4())
 	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, op.restorePerm)
@@ -367,28 +365,32 @@ func applySingleUndoOp(cwd string, op undoOp) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := retryWinBusy(func() error { return os.Rename(tmpPath, op.path) }); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, op.path); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
 	return nil
 }
 
-func retryWinBusy(fn func() error) error {
-	err := fn()
-	if err == nil || runtime.GOOS != "windows" {
-		return err
+func removeFileIfPresent(path string) error {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 8
 	}
-	for i := 0; i < 8; i++ {
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		lastErr = err
 		low := strings.ToLower(err.Error())
 		if !strings.Contains(low, "being used") && !strings.Contains(low, "access is denied") && !strings.Contains(low, "sharing violation") {
 			return err
 		}
-		time.Sleep(20 * time.Millisecond)
-		err = fn()
-		if err == nil {
-			return nil
+		if i+1 < attempts {
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	return err
+	return lastErr
 }

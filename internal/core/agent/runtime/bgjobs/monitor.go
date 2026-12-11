@@ -11,6 +11,7 @@ import (
 	"plume/internal/infra/redact"
 )
 
+// MonitorGatherDelay 等常量定义后台监视器输出聚批延迟、最小投递间隔与单次字符限额。
 const (
 	MonitorGatherDelay        = 1 * time.Second
 	MonitorMinInterval        = 10 * time.Second
@@ -148,6 +149,7 @@ func newMonitorRunner(cfg MonitorConfig) *monitorRunner {
 	return m
 }
 
+// Feed 线程安全地向监视器缓冲注入新输出分片并触发聚批投递调度。
 func (m *monitorRunner) Feed(chunk string) {
 	if chunk == "" {
 		return
@@ -194,12 +196,14 @@ func (m *monitorRunner) Feed(chunk string) {
 	}
 }
 
+// SelfStopped 线程安全地报告监视器是否因触发自停条件而主动结束。
 func (m *monitorRunner) SelfStopped() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.selfStopped
 }
 
+// Close 并发安全且幂等地停止监视器内部定时器并标记关闭。
 func (m *monitorRunner) Close() {
 	m.mu.Lock()
 	if m.closed {

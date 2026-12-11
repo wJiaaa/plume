@@ -383,8 +383,8 @@ func (a *view) buildProjectMenu() {
 			})
 			sessions.SessionMenuItem(a.App, "pmenu-git", icons.GitBranch, locales.ProjectMenuOpenGit(), false, 0, func() {
 				closeMenu()
-				if a.host.OpenGitPanelFor != nil {
-					a.host.OpenGitPanelFor(projCopy.Path)
+				if a.host.OpenGitPanel != nil {
+					a.host.OpenGitPanel(projCopy.Path)
 				}
 			})
 			kit.PopoverMenuSeparator()

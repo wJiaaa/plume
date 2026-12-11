@@ -56,7 +56,7 @@ type ctxPopoverView struct {
 }
 
 func (a *view) buildContextPopover() {
-	if !a.Overlays.ContextMenuOpen {
+	if !a.Overlays.Popovers.ContextOpen {
 		return
 	}
 	resolveUsage := func() (state.ContextUsageInfo, bool) {
@@ -70,7 +70,7 @@ func (a *view) buildContextPopover() {
 		return state.ContextUsageInfo{}, false
 	}
 	if _, ok := resolveUsage(); !ok {
-		a.Overlays.ContextMenuOpen = false
+		a.Overlays.Popovers.ContextOpen = false
 		a.ClearAnchorPane()
 		return
 	}
@@ -85,7 +85,7 @@ func (a *view) buildContextPopover() {
 	kit.Popover(kit.PopoverSpec{
 		Key:       "context-popover",
 		Column:    state.AnchorPaneHandle(a.App),
-		Anchor:    state.AnchorButtonHandle(a.App, func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }, a.Overlays.ContextBtnHandle),
+		Anchor:    state.AnchorButtonHandle(a.App, func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }, a.Overlays.Popovers.ContextBtnHandle),
 		Placement: kit.PopoverTop,
 		Align:     kit.PopoverAlignCenter,
 		Width:     kit.PopoverWidthPanel,
@@ -94,20 +94,22 @@ func (a *view) buildContextPopover() {
 		Role:      ui.RoleDialog,
 		Label:     func() string { return ui.Untrack(locales.ContextMenuLabel) },
 		OnClose: func() {
-			a.Overlays.ContextMenuOpen = false
+			a.Overlays.Popovers.ContextOpen = false
 			a.ClearAnchorPane()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncContextPopoverSignals()
 		},
 		Body: func(_ ui.Element) {
+			ovSig := a.OverlaySignals()
 			var lastSnap ctxUsageSnap
 			usageMemo := ui.NewMemoFunc(func() ctxUsageSnap {
 				_ = a.Signals.Watch(kit.DomainChat)
 				_ = a.Signals.Watch(kit.DomainComposer)
 				_ = a.Signals.Watch(kit.DomainSettings)
-				_ = a.Signals.Watch(kit.DomainOverlays)
+				_ = ovSig.ContextMenuOpen.Get()
+				_ = ovSig.ContextAnchorPane.Get()
 				info, ok := resolveUsage()
 				if !ok {
-					if lastSnap.ok && !a.Overlays.ContextMenuOpen {
+					if lastSnap.ok && !a.Overlays.Popovers.ContextOpen {
 						return lastSnap
 					}
 					return ctxUsageSnap{}
@@ -126,9 +128,9 @@ func (a *view) buildContextPopover() {
 				activeMain: activeMain, activeCache: activeCache, memoryFilesOpen: memoryFilesOpen,
 				onOpenFile: func(path, title string) {
 					if a.host.OpenMemoryFilePreview != nil {
-						a.Overlays.ContextMenuOpen = false
+						a.Overlays.Popovers.ContextOpen = false
 						a.ClearAnchorPane()
-						a.Signals.Notify(kit.DomainOverlays)
+						a.SyncContextPopoverSignals()
 						a.host.OpenMemoryFilePreview(path, title)
 					}
 				},

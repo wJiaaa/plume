@@ -21,8 +21,8 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
 	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
 	sideX, sideY := int(kit.RailWidth)+40, 300
@@ -109,7 +109,7 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
 
 	h.tester.SetDark(true)
@@ -145,8 +145,8 @@ func TestRailSkinStudioModalAndThemeTransition(t *testing.T) {
 		t.Fatal("不应再渲染旧活动栏「切换明暗主题」按钮")
 	}
 
-	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("点击顶栏「搜索」打开命令面板失败：%v", err)
@@ -202,8 +202,8 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
 	// 定位输入框卡片空白底色像素（composer-input 右上无占位符区域，完全位于 composer-card 内部）。
 	inputRect, ok := h.tester.Find("消息")

@@ -291,16 +291,16 @@ func TestLineageCoversParentSessionIDAndSpawnedFromMetaDirs(t *testing.T) {
 		{ID: "root"},
 		{ID: "child-true", ParentSessionID: "root"},
 		{ID: "fork-from-child", ForkedFrom: "child-true"},
-		{ID: "spawn-legacy", SpawnedFrom: "root"},
-		{ID: "spawn-meta", SpawnedFromMetaID: "root"},
+		{ID: "spawn-a", SpawnedFrom: "root"},
+		{ID: "spawn-meta", SpawnedFrom: "root"},
 		{ID: "spawn-meta-child", ParentSessionID: "spawn-meta"},
 		{ID: "isolated"},
 	}
 
 	got := LineageIDs(sessions, "spawn-meta-child")
-	want := []string{"spawn-meta-child", "child-true", "fork-from-child", "root", "spawn-legacy", "spawn-meta"}
+	want := []string{"spawn-meta-child", "child-true", "fork-from-child", "root", "spawn-a", "spawn-meta"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("双向 BFS 应连通 ParentSessionID/ForkedFrom/SpawnedFrom/SpawnedFromMetaID：want=%v got=%v", want, got)
+		t.Fatalf("双向 BFS 应连通 ParentSessionID/ForkedFrom/SpawnedFrom：want=%v got=%v", want, got)
 	}
 
 	dirs, err := LineageDirs(mgr, sessions, "spawn-meta-child")

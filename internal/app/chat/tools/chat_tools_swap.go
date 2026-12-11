@@ -159,15 +159,15 @@ func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bg
 	return bgjobs.JobSnapshot{}, false
 }
 func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	if tc == nil || !tc.Done || a.RT == nil || a.RT.BgJobs == nil {
+	if tc == nil || !tc.Done || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.BgJobs == nil {
 		return bgjobs.JobSnapshot{}, false
 	}
 	if tc.Name == "bash" || tc.Name == "monitor" {
-		return a.RT.BgJobs.JobByToolCall(sessionID, tc.Id)
+		return a.RT.Ext.BgJobs.JobByToolCall(sessionID, tc.Id)
 	}
 	if tc.Name == "bash_output" {
 		jobID := cmp.Or(strings.TrimSpace(ExtractToolJSONString(tc.Details, "jobId")), strings.TrimSpace(ExtractToolJSONString(tc.EffectiveInput(), "job_id")))
-		for _, snap := range a.RT.BgJobs.List(sessionID) {
+		for _, snap := range a.RT.Ext.BgJobs.List(sessionID) {
 			if jobID != "" && snap.ID == jobID {
 				return snap, true
 			}
@@ -190,7 +190,7 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry
 	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && snap.Status == bgjobs.StatusStopped {
 		return "stopped"
 	}
-	if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") && a.RT != nil && a.RT.Wakeups != nil && a.RT.Wakeups.IsCallDropped(sessionID, tc.Id) {
+	if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Wakeups != nil && a.RT.Ext.Wakeups.IsCallDropped(sessionID, tc.Id) {
 		return "stopped"
 	}
 	return ""
@@ -247,7 +247,7 @@ func (a *view) buildSingleBgJobBadge(cp *state.ChatPane, groupKey string, snap b
 }
 
 func approvalClaimed(a *state.App, sessionID string) bool {
-	return a != nil && sessionID != "" && a.RT != nil && a.RT.ApprovalClaims != nil && a.RT.ApprovalClaims.IsClaimed(sessionID)
+	return a != nil && sessionID != "" && a.RT != nil && a.RT.Collab != nil && a.RT.Collab.ApprovalClaims != nil && a.RT.Collab.ApprovalClaims.IsClaimed(sessionID)
 }
 func isUnclaimedDirectChildApproval(a *state.App, parentSID, reqSID string) bool {
 	if a == nil || parentSID == "" || reqSID == "" || parentSID == reqSID || approvalClaimed(a, reqSID) {
@@ -407,9 +407,11 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
 		return true
 	}
+	activePane := a.ActivePane()
 	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
-			return pa.Kind == statewf.RequestKindPlan || (pa.Kind == statewf.RequestKindQuestion && (pa.Req.ID == "" || pa.Req.ID != a.Overlays.CollapsedApprovalID))
+			collapsed := pa.Req.ID != "" && (pa.Req.ID == a.Overlays.CollapsedApprovalID || (activePane != nil && pa.Req.ID == activePane.CollapsedApprovalID))
+			return pa.Kind == statewf.RequestKindPlan || (pa.Kind == statewf.RequestKindQuestion && !collapsed)
 		}
 	}
 	return false

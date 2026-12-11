@@ -12,6 +12,7 @@ import (
 // Code 是 Plume 插件协议 v2 冻结的 18 个稳定错误码。
 type Code string
 
+// CodeInvalidManifest 等常量定义插件线协议与宿主加载期的稳定错误码枚举。
 const (
 	CodeInvalidManifest      Code = "invalid_manifest"
 	CodeIncompatible         Code = "incompatible"

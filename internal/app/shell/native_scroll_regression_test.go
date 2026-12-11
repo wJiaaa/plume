@@ -159,6 +159,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 		h.tester.Advance(16 * time.Millisecond)
 	}
 	sessionBCleanPix := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
+	cleanBScrollY := kit.ScrollY(h.app.CurrentView().ScrollState)
 
 	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("切回会话 A", func() bool {
@@ -178,9 +179,17 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 		return vb != nil && vb.Id == sB.ID && !vb.Loading && len(vb.Messages) == 4
 	})
 	h.tester.Frame()
-	sessionBFirstFramePix := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
-	if !bytes.Equal(sessionBCleanPix, sessionBFirstFramePix) {
-		t.Fatal("会话 A 拉出橡皮筋后立即切换至会话 B，首帧正文像素即应与干净基线完全一致（不得串入 Translate 位移）")
+	if vb := h.app.CurrentView(); vb != nil && math.Abs(float64(kit.ScrollY(vb.ScrollState)-cleanBScrollY)) > 0.5 {
+		t.Fatalf("会话 A 拉出橡皮筋后立即切换至会话 B，首帧滚动位置不应发生漂移：want=%.2f got=%.2f", cleanBScrollY, kit.ScrollY(vb.ScrollState))
+	}
+	// 等待 #018 B2 115ms 纯透明度呼吸显影收敛后，验证整块区域像素与干净基线严格一致（零残余橡皮筋位移）。
+	for range 9 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	sessionBSettledPix := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
+	if !bytes.Equal(sessionBCleanPix, sessionBSettledPix) {
+		t.Fatal("会话 A 拉出橡皮筋后切换至会话 B，正文像素应与干净基线完全一致（不得串入 Translate 位移）")
 	}
 
 	// 5. 减弱动态效果：开启后滚轮应 1 帧直达目标且无越界橡皮筋。

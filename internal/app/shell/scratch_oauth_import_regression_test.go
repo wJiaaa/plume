@@ -110,31 +110,7 @@ func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
 	}, nil)
 	h.tester.Frame()
 
-	// 3. 构造临时旧版 ~/.plume（含明文 Key），触发预览确认框而非盲导，并验证确认后明文 Key 被丢弃。
-	legacyDir := t.TempDir()
-	legacySettings := `{"providers":[{"id":"legacy-relay","name":"Legacy Relay","api":"openai-chat-completions","baseUrl":"https://legacy.example.com/v1","apiKey":"sk-plain-must-ignore","enabled":true,"models":[{"modelId":"gpt-4o"}]}]}`
-	if err := os.WriteFile(filepath.Join(legacyDir, "settings.json"), []byte(legacySettings), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.app.LegacyHomeDir = legacyDir
-	setproviders.OpenLegacyPlumeImportPreview(&h.app.App)
-	h.applyUntil("legacy import preview modal", func() bool {
-		return h.app.Settings.SettingsModels.LegacyImportModal != nil
-	})
-	modal := h.app.Settings.SettingsModels.LegacyImportModal
-	if modal.Scan.ProviderCount != 1 || modal.Scan.IgnoredPlainKeyCount != 1 {
-		t.Fatalf("旧版扫描摘要异常: %+v", modal.Scan)
-	}
-	h.tester.Frame()
-	setproviders.ConfirmLegacyPlumeImport(&h.app.App, &h.app.settings.providers)
-	h.applyUntil("legacy import completed", func() bool {
-		return h.app.Settings.SettingsModels.LegacyImportModal == nil
-	})
-	if len(h.app.Providers) != 1 || h.app.Providers[0].ID != "legacy-relay" || h.app.Providers[0].APIKey != "" {
-		t.Fatalf("旧版导入后应落盘供应商且严格丢弃明文 Key：got=%+v", h.app.Providers)
-	}
-
-	// 4. Store.Save 严格拒绝保留 ID chatgpt / magpie。
+	// 3. Store.Save 严格拒绝保留 ID chatgpt / magpie。
 	if err := setproviders.EnsureProviderStore(&h.app.App).Save([]llm.ProviderConfig{{
 		ID: "chatgpt", Name: "Fake", API: llm.APIOpenAIResponses, BaseURL: "https://evil.test/v1", Enabled: true,
 	}}); err == nil {
@@ -149,12 +125,12 @@ func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
 	}
 	h.app.Settings.ArchivedClearConfirm = false
 	h.app.Settings.SettingsOpen = false
-	h.app.Overlays.ModelMenuOpen = true
+	h.app.Overlays.ModelMenu.Open = true
 	h.app.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
 	if deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, false, false) {
 		t.Fatal("主界面打开模型菜单或关闭设置后残留模型子态不应锁死菜单/托盘导航")
 	}
-	h.app.Overlays.ModelMenuOpen = false
+	h.app.Overlays.ModelMenu.Open = false
 	h.app.Settings.SettingsModels.FetchModal = nil
 
 	// 6. 数据库 Timestamp == 0 加载为 zero time，不产生 1970-01-01。

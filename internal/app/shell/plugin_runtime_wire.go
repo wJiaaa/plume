@@ -104,10 +104,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		}
 	})
 	unregUI, unregCmd, unsubObs := func() {}, func() {}, func() {}
-	if rt != nil && rt.Plugins != nil {
-		unregUI = rt.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{ID: "plume.external-ui-adapter", Contributor: extUI})
-		unregCmd = rt.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{ID: "plume.external-commands-mentions", Contributor: cmdBridge})
-		unsubObs = rt.Plugins.Subscribe(func(ev stateplugins.SessionEvent) {
+	if rt != nil && rt.Ext != nil && rt.Ext.Plugins != nil {
+		unregUI = rt.Ext.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{ID: "plume.external-ui-adapter", Contributor: extUI})
+		unregCmd = rt.Ext.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{ID: "plume.external-commands-mentions", Contributor: cmdBridge})
+		unsubObs = rt.Ext.Plugins.Subscribe(func(ev stateplugins.SessionEvent) {
 			switch ev.Kind {
 			case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed, stateplugins.EventSessionDeleted,
 				stateplugins.EventSessionArchived, stateplugins.EventTurnStarted, stateplugins.EventTurnFinished:
@@ -362,9 +362,9 @@ func (a *app) resolveHostPanelKind(pluginID, target string) state.PanelTabKind {
 	if k, ok := hostPanelKindByName[strings.ToLower(strings.TrimSpace(target))]; ok {
 		return k
 	}
-	if !strings.HasPrefix(target, "ext:") && pluginID != "" && a.RT != nil && a.RT.Plugins != nil {
+	if !strings.HasPrefix(target, "ext:") && pluginID != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
 		ext := "ext:" + pluginID + ":" + target
-		if a.RT.Plugins.PanelTabContributorFor(ext, locales.Messages{}) != nil {
+		if a.RT.Ext.Plugins.PanelTabContributorFor(ext, locales.Messages{}) != nil {
 			return state.PanelTabKind(ext)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/workspace"
 )
 
+// ModelOutputChars 等常量定义后台作业输出缓冲面向模型截断、内存保底与头部冻结的字符数预算。
 const (
 	ModelOutputChars    = 35_400
 	MaxJobOutputChars   = 60_000

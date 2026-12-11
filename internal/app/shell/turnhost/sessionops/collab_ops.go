@@ -24,12 +24,11 @@ func SessionLinksFromSummaries(sessions []session.Summary) []scratch.SessionLink
 			continue
 		}
 		links = append(links, scratch.SessionLink{
-			ID:                s.ID,
-			ParentSessionID:   s.ParentSessionID,
-			ParentID:          s.ParentID(),
-			ForkedFrom:        s.ForkedFrom,
-			SpawnedFrom:       s.SpawnedFrom,
-			SpawnedFromMetaID: s.SpawnOriginID(),
+			ID:              s.ID,
+			ParentSessionID: s.ParentSessionID,
+			ParentID:        s.ParentID(),
+			ForkedFrom:      s.ForkedFrom,
+			SpawnedFrom:     s.SpawnOriginID(),
 		})
 	}
 	return links
@@ -114,12 +113,12 @@ func MarkHumanTurnStart(rt *state.Runtime, sessionID string) {
 	if sid == "" {
 		return
 	}
-	if rt.TurnCauses != nil {
-		rt.TurnCauses.SetCause(sid, delivery.TurnCause{By: delivery.CauseHuman})
+	if rt.Collab.Causes() != nil {
+		rt.Collab.Causes().SetCause(sid, delivery.TurnCause{By: delivery.CauseHuman})
 	}
-	if rt.CollabHub != nil {
-		rt.CollabHub.SetStopped(sid, false)
-		rt.CollabHub.RecordHumanTurn(sid)
+	if rt.Collab.Hub() != nil {
+		rt.Collab.Hub().SetStopped(sid, false)
+		rt.Collab.Hub().RecordHumanTurn(sid)
 	}
 }
 
@@ -132,12 +131,12 @@ func MarkHumanSteer(rt *state.Runtime, sessionID string) {
 	if sid == "" {
 		return
 	}
-	if rt.TurnCauses != nil {
-		rt.TurnCauses.PromoteHuman(sid)
+	if rt.Collab.Causes() != nil {
+		rt.Collab.Causes().PromoteHuman(sid)
 	}
-	if rt.CollabHub != nil {
-		rt.CollabHub.SetStopped(sid, false)
-		rt.CollabHub.RecordHumanTurn(sid)
+	if rt.Collab.Hub() != nil {
+		rt.Collab.Hub().SetStopped(sid, false)
+		rt.Collab.Hub().RecordHumanTurn(sid)
 	}
 }
 
@@ -150,8 +149,8 @@ func EnsureTurnCauseForStart(rt *state.Runtime, sessionID string) {
 	if sid == "" {
 		return
 	}
-	if rt.TurnCauses != nil {
-		if cur, ok := rt.TurnCauses.Current(sid); ok && !cur.IsHuman() {
+	if rt.Collab.Causes() != nil {
+		if cur, ok := rt.Collab.Causes().Current(sid); ok && !cur.IsHuman() {
 			return
 		}
 	}
@@ -160,22 +159,22 @@ func EnsureTurnCauseForStart(rt *state.Runtime, sessionID string) {
 
 // MarkBackgroundWakeCause 在后台任务或定时唤醒触发会话续跑时解析触发来源（沿用自有等待态或落为 CauseReport，绝不提权为 human）。
 func MarkBackgroundWakeCause(rt *state.Runtime, sessionID string) {
-	if rt == nil || rt.TurnCauses == nil {
+	if rt == nil || rt.Collab == nil || rt.Collab.Causes() == nil {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	rt.TurnCauses.ConsumeForWake(sid, delivery.TurnCause{By: delivery.CauseReport})
+	rt.Collab.Causes().ConsumeForWake(sid, delivery.TurnCause{By: delivery.CauseReport})
 }
 
 // MarkTurnFinishedCause 在单轮结束时清退当前触发来源，保留等待自有后台子任务返回时的继承快照。
 func MarkTurnFinishedCause(rt *state.Runtime, sessionID string) {
-	if rt == nil || rt.TurnCauses == nil || strings.TrimSpace(sessionID) == "" {
+	if rt == nil || rt.Collab == nil || rt.Collab.Causes() == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	rt.TurnCauses.FinishTurn(strings.TrimSpace(sessionID))
+	rt.Collab.Causes().FinishTurn(strings.TrimSpace(sessionID))
 }
 
 // IsHiddenSubsession 判断会话是否为不应在侧栏和主舞台单独打开的插件归属会话（真子会话或独立插件会话）。
@@ -252,8 +251,8 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 	a.LeavePluginRailPage()
 	a.CloseTransientPopovers()
 	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
-	if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID != sessionID {
-		a.Overlays.RevertConfirm = nil
+	if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID != sessionID {
+		a.Overlays.Confirms.Revert = nil
 	}
 	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID {
 		a.AgentRuntime.Workflow.RevertModal = nil

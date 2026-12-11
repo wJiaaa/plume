@@ -51,7 +51,11 @@ func TestCodeThemesCatalogAndLegacyMigration(t *testing.T) {
 		{"tokyo", "plume-light", "plume-dark"},
 	}
 	for _, tc := range legacyCases {
-		pr := state.Preferences{CodeTheme: tc.legacy}
+		pr := state.DefaultPreferences()
+		raw := []byte(`{"codeTheme":"` + tc.legacy + `"}`)
+		if upgraded, err := state.UpgradeRawPreferences(raw, &pr); err != nil || !upgraded {
+			t.Fatalf("旧值 %q 升级失败: upgraded=%v err=%v", tc.legacy, upgraded, err)
+		}
 		if got := pr.CodeLightThemeID(); got != tc.wantLight {
 			t.Errorf("旧值 %q 浅色映射 got=%q want=%q", tc.legacy, got, tc.wantLight)
 		}

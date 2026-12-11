@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,7 +12,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
@@ -27,11 +31,10 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view { return &view{App: a, host: h.orEmpty()} }
 
-// paneComposer 统一绑定单个窗格（或单屏兼容主窗格）的输入草稿、补全态与元素引用视图。
+// paneComposer 统一绑定单个聊天窗格的输入草稿、补全态与元素引用视图。
 type paneComposer struct {
 	app                     *state.App
 	cp                      *pane.ChatPane
-	isLegacy                bool
 	draft                   *pane.ComposerDraftState
 	ac                      *pane.ComposerAutocompleteState
 	histCursor              *int
@@ -42,7 +45,7 @@ func (pc paneComposer) sid() string {
 	if pc.cp != nil && pc.cp.SessionID != "" {
 		return pc.cp.SessionID
 	}
-	if pc.isLegacy && pc.app != nil {
+	if pc.cp != nil && pc.cp.IsPrimary() && pc.app != nil && !pc.app.Composer.Panes.IsSplit() {
 		return pc.app.CurrentID
 	}
 	return ""
@@ -72,28 +75,16 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	if cp == nil {
 		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	}
-	if a.IsLegacyPrimaryPane(cp) {
-		return paneComposer{
-			app:        a.App,
-			cp:         cp,
-			isLegacy:   true,
-			draft:      &a.Composer.ComposerDraftState,
-			ac:         &a.Composer.Ac,
-			histCursor: &a.Composer.InputHistoryCursor,
-			paneEl:     &a.ChatPaneHandle,
-			compEl:     &a.Composer.ComposerHandle,
-			inputEl:    &a.Composer.InputHandle,
-		}
-	}
+	comp := cp.EnsureComposer()
 	return paneComposer{
 		app:        a.App,
 		cp:         cp,
-		draft:      &cp.Composer.ComposerDraftState,
-		ac:         &cp.Composer.Ac,
-		histCursor: &cp.Composer.InputHistoryCursor,
+		draft:      &comp.ComposerDraftState,
+		ac:         &comp.Ac,
+		histCursor: &comp.InputHistoryCursor,
 		paneEl:     &cp.PaneHandle,
-		compEl:     &cp.Composer.ComposerHandle,
-		inputEl:    &cp.Composer.InputHandle,
+		compEl:     &comp.ComposerHandle,
+		inputEl:    &comp.InputHandle,
 	}
 }
 
@@ -118,24 +109,19 @@ func (a *view) syncDraftCrossWindow(pc paneComposer) {
 	}
 }
 func (a *view) openAttachmentsDialogFor(pc paneComposer) {
-	if a.host.AddAttachmentsFromDialogFor != nil {
-		a.host.AddAttachmentsFromDialogFor(pc.cp)
-	} else if a.host.AddAttachmentsFromDialog != nil {
-		a.host.AddAttachmentsFromDialog()
+	if a.host.AddAttachmentsFromDialog != nil {
+		a.host.AddAttachmentsFromDialog(pc.cp)
 	}
 }
 func (a *view) tryPasteClipboardImageFor(pc paneComposer) bool {
-	if a.host.TryPasteClipboardImageFor != nil {
-		return a.host.TryPasteClipboardImageFor(pc.cp)
-	}
 	if a.host.TryPasteClipboardImage != nil {
-		return a.host.TryPasteClipboardImage()
+		return a.host.TryPasteClipboardImage(pc.cp)
 	}
 	return false
 }
 
 func (a *view) hasModelForPane(pc paneComposer) bool {
-	if pc.isLegacy {
+	if pc.cp != nil && pc.cp.IsPrimary() && !a.Composer.Panes.IsSplit() {
 		_, ok := a.ActiveModel()
 		return ok
 	}
@@ -180,8 +166,8 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		*pc.histCursor, pc.draft.InputHistoryBackup = -1, ""
 		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}
-	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Plugins != nil {
-		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(sid, inv.Name, inv.Rest)) || (inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, sid, inv.Name, inv.Rest)) {
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if (inv.Trigger == '/' && a.RT.Ext.Plugins.ExecuteSlashCommand(sid, inv.Name, inv.Rest)) || (inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, sid, inv.Name, inv.Rest)) {
 			clearDraft()
 			return
 		}
@@ -421,4 +407,225 @@ func pathWithinDir(target, dir string) bool {
 	}
 	rel, err := filepath.Rel(filepath.Clean(absDir), filepath.Clean(absTarget))
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
+}
+
+const (
+	composerAuxSpringDur   = 150 * time.Millisecond
+	composerAuxFadeInDur   = 130 * time.Millisecond
+	composerAuxFadeInStart = float32(0.20)
+)
+
+// buildComposerAuxSlot 收拢底部常驻输入框上方的跨会话辅助条（HandedOffStrip、底部停靠计划卡、内联待办与排队消息条）：
+// - 无辅助条时严格 0px 占位不引入空白缝隙；
+// - 跨会话切换时旧卡同步卸载零残影，槽高沿 150ms 临界阻尼弹簧平滑收放，新辅助条伴随 130ms 轻淡入；
+// - ReduceMotion 启用时严格 0ms 单帧到位，同会话交互走原生流式布局不受二次延迟。
+func (a *view) buildComposerAuxSlot(
+	pc paneComposer,
+	pal ui.Reader[theme.Palette],
+	centered, isChild bool,
+	currentView func() *state.SessionView,
+	resolveOuterW func() float32,
+) {
+	c := ui.Current()
+	readRed := a.reducedReader(pal)
+	auxSpring := ui.Animation{
+		Spring:    ui.SpringOptions{Duration: composerAuxSpringDur, Bounce: 0},
+		NonMotion: true,
+	}
+	fadeSpec := ui.Animation{Duration: composerAuxFadeInDur, Ease: anim.EasePlumeOut, NonMotion: true}
+
+	type auxSessKey struct {
+		sv       *state.SessionView
+		sid, loc string
+	}
+	viewKeyMemo := ui.NewMemo(func() auxSessKey {
+		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		if sv := currentView(); sv != nil {
+			return auxSessKey{sv: sv, sid: pc.sid(), loc: c.Locale()}
+		}
+		return auxSessKey{}
+	})
+	queueViewMemo := ui.NewMemo(func() *state.SessionView {
+		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		return currentView()
+	})
+
+	auxHeightAnim := ui.NewAnimated(float32(0), auxSpring)
+	auxFadeAnim := ui.NewAnimated(float32(1), fadeSpec)
+	auxSpringActive := ui.NewSignal(false)
+	var innerSize ui.Reader[ui.Size]
+	lastAuxH := float32(0)
+	lastSpringTarget := float32(-1)
+	prevSpringCur := float32(-1)
+	springWaitLayout := false
+
+	settleLoop := ui.OnFrame(func(_ ui.Frame) bool {
+		if !auxSpringActive.Peek() {
+			pc.cp.AuxSlotAnimating = false
+			return false
+		}
+		target := float32(0)
+		if innerSize != nil {
+			target = max(float32(0), innerSize.Peek().Height)
+		}
+		if springWaitLayout {
+			springWaitLayout = false
+			lastSpringTarget = target
+			prevSpringCur = auxHeightAnim.Peek()
+			if ui.Untrack(readRed) {
+				auxHeightAnim.Jump(target)
+			} else {
+				auxHeightAnim.Animate(target, auxSpring)
+			}
+			return true
+		}
+		if math.Abs(float64(target-lastSpringTarget)) > 0.5 {
+			lastSpringTarget = target
+			prevSpringCur = auxHeightAnim.Peek()
+			if ui.Untrack(readRed) {
+				auxHeightAnim.Jump(target)
+			} else {
+				auxHeightAnim.Animate(target, auxSpring)
+			}
+			return true
+		}
+		cur := auxHeightAnim.Peek()
+		velSmall := prevSpringCur >= 0 && math.Abs(float64(cur-prevSpringCur)) <= 0.15
+		prevSpringCur = cur
+		if velSmall && math.Abs(float64(cur-target)) <= 0.5 {
+			lastAuxH = target
+			auxSpringActive.Set(false)
+			pc.cp.AuxSlotAnimating = false
+			if pc.cp.DockSnapPending {
+				pc.cp.DockSnapPending = false
+				h := pc.cp.EnsureComposerDockH().Peek()
+				c.Post(func() { pc.cp.CompleteDockSnap(h) })
+			}
+			return false
+		}
+		return true
+	})
+	settleLoop.Stop()
+	ui.OnCleanup(func() {
+		settleLoop.Stop()
+		pc.cp.AuxSlotAnimating = false
+	})
+
+	initKey := ui.Untrack(viewKeyMemo.Get)
+	lastSV, lastSID := initKey.sv, initKey.sid
+	firstSessWatch := true
+	ui.Watch(viewKeyMemo.Get, func(cur, _ auxSessKey) {
+		if firstSessWatch {
+			firstSessWatch = false
+			return
+		}
+		switched := cur.sv != nil && lastSV != nil && cur.sv != lastSV && cur.sid != lastSID
+		lastSV, lastSID = cur.sv, cur.sid
+		if !switched {
+			return
+		}
+		if ui.Untrack(readRed) {
+			auxSpringActive.Set(false)
+			pc.cp.AuxSlotAnimating = false
+			auxFadeAnim.Jump(1)
+			return
+		}
+		startH := lastAuxH
+		if auxSpringActive.Peek() {
+			startH = auxHeightAnim.Peek()
+		}
+		auxHeightAnim.Jump(startH)
+		lastSpringTarget = startH
+		springWaitLayout = true
+		auxSpringActive.Set(true)
+		pc.cp.AuxSlotAnimating = true
+		auxFadeAnim.Jump(composerAuxFadeInStart)
+		auxFadeAnim.Animate(1, fadeSpec)
+		settleLoop.Start()
+	})
+
+	colWFn := pc.cp.MainColWidthReader(resolveOuterW)
+	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.App, pc.cp) }
+
+	slot := ui.Box().Key(pc.scoped("composer-aux-slot"))
+	slot.Children(func() {
+		inner := ui.Column().Key(pc.scoped("composer-aux-inner")).Style(
+			s.Width(s.Fill), s.Gap(8),
+			ui.LiveOpacity(auxFadeAnim),
+			s.Dynamic(func() s.Attr {
+				if !auxSpringActive.Get() || readRed() {
+					return s.Attr{}
+				}
+				return s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0))
+			}),
+		)
+		innerSize = inner.Size()
+		inner.Children(func() {
+			if !centered {
+				ui.DynamicOn(viewKeyMemo.Get, func(k auxSessKey) {
+					if k.sv == nil {
+						return
+					}
+					if !isChild {
+						cards.BuildHandedOffStripForSession(a.App, a.host.Cards, locales.In(k.loc), pc.cp.ID, k.sid)
+						cards.BuildDockedComposerPlanLive(a.App, a.host.Cards, k.sv)
+					}
+					anim.InlineRelayFade(
+						pc.scoped("todo-inline-relay"),
+						suppressTodo,
+						func() bool { return cards.HasOpenSessionTodos(a.App, k.sv) },
+						readRed,
+						func() {
+							cards.BuildInlineTodoCardLive(a.App, a.host.Cards, k.sv, colWFn, suppressTodo)
+						},
+					)
+				})
+			}
+			ui.DynamicOn(queueViewMemo.Get, func(sv *state.SessionView) {
+				if sv != nil {
+					a.buildSessionQueueSlotFor(sv, pc)
+				}
+			})
+		})
+	})
+
+	hasAuxMemo := ui.NewMemo(func() bool {
+		return a.hasComposerAuxContent(pc, centered, isChild, currentView, suppressTodo)
+	})
+
+	slot.Style(
+		s.Width(s.Fill),
+		s.Dynamic(func() s.Attr {
+			if auxSpringActive.Get() && !readRed() {
+				h := max(float32(0), auxHeightAnim.Get())
+				mb := min(float32(8), h)
+				return s.Of(s.Overflow(s.Clip), s.Height(s.Px(h)), s.Margin(0, 0, mb, 0))
+			}
+			if hasAuxMemo.Get() {
+				return s.Margin(0, 0, 8, 0)
+			}
+			return s.Attr{}
+		}),
+	)
+
+	if innerSize != nil {
+		ui.Watch(func() float32 {
+			return innerSize.Get().Height
+		}, func(h, _ float32) {
+			if !auxSpringActive.Peek() {
+				lastAuxH = max(float32(0), h)
+				return
+			}
+			target := max(float32(0), h)
+			springWaitLayout = false
+			if math.Abs(float64(target-lastSpringTarget)) > 0.5 {
+				lastSpringTarget = target
+				if ui.Untrack(readRed) {
+					auxHeightAnim.Jump(target)
+				} else {
+					auxHeightAnim.Animate(target, auxSpring)
+				}
+			}
+		})
+	}
 }

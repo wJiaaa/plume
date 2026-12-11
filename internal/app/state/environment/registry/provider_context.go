@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -30,12 +31,11 @@ func (subagentsProvider) ID() environment.SectionID { return SectionSubagents }
 func (subagentsProvider) Place() environment.Place  { return environment.PlaceBackground }
 func (subagentsProvider) Order() int                { return 5 }
 func (subagentsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionSubagents
+	return ctx.Messages.EnvRegSectionSubagents()
 }
 func (subagentsProvider) Attention(ProviderContext) string { return "" }
 
 func (subagentsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	running := false
 	for _, it := range ctx.Subagents {
 		if it.Running {
@@ -47,7 +47,7 @@ func (subagentsProvider) Build(ctx ProviderContext) environment.SectionSnapshot 
 		ID:        SectionSubagents,
 		Place:     environment.PlaceBackground,
 		Order:     5,
-		Label:     lbl.SectionSubagents,
+		Label:     ctx.Messages.EnvRegSectionSubagents(),
 		ShowCount: true,
 		ItemCount: len(ctx.Subagents),
 		Running:   running,
@@ -55,6 +55,7 @@ func (subagentsProvider) Build(ctx ProviderContext) environment.SectionSnapshot 
 	if len(ctx.Subagents) == 0 {
 		return snap
 	}
+	snap.Label = untrackedSay(locales.EnvRegSectionSubagents)
 	snap.HasContent = true
 	items := ctx.Subagents
 	snap.Render = func() {
@@ -88,7 +89,7 @@ func (subagentsProvider) Build(ctx ProviderContext) environment.SectionSnapshot 
 				})
 			}
 			if len(items) > len(visible) && ctx.OnOpenAllSubagents != nil {
-				renderEnvViewAllLink("env-subagents-view-all", lbl.ViewAllAction, ctx.OnOpenAllSubagents)
+				renderEnvViewAllLink("env-subagents-view-all", locales.EnvRegViewAllAction(), ctx.OnOpenAllSubagents)
 			}
 		})
 	}
@@ -104,12 +105,11 @@ func (sideQuestionsProvider) ID() environment.SectionID { return SectionSideQues
 func (sideQuestionsProvider) Place() environment.Place  { return environment.PlaceBackground }
 func (sideQuestionsProvider) Order() int                { return 8 }
 func (sideQuestionsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionSideQuestions
+	return ctx.Messages.EnvRegSectionSideQuestions()
 }
 func (sideQuestionsProvider) Attention(ProviderContext) string { return "" }
 
 func (sideQuestionsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	running := false
 	for _, it := range ctx.SideQuestions {
 		if it.Running {
@@ -121,7 +121,7 @@ func (sideQuestionsProvider) Build(ctx ProviderContext) environment.SectionSnaps
 		ID:        SectionSideQuestions,
 		Place:     environment.PlaceBackground,
 		Order:     8,
-		Label:     lbl.SectionSideQuestions,
+		Label:     ctx.Messages.EnvRegSectionSideQuestions(),
 		ShowCount: true,
 		ItemCount: len(ctx.SideQuestions),
 		Running:   running,
@@ -129,6 +129,7 @@ func (sideQuestionsProvider) Build(ctx ProviderContext) environment.SectionSnaps
 	if len(ctx.SideQuestions) == 0 {
 		return snap
 	}
+	snap.Label = untrackedSay(locales.EnvRegSectionSideQuestions)
 	snap.HasContent = true
 	items := ctx.SideQuestions
 	snap.Render = func() {
@@ -152,7 +153,7 @@ func (sideQuestionsProvider) Build(ctx ProviderContext) environment.SectionSnaps
 					key:         "env-sideq-" + strconv.Itoa(idx),
 					icon:        icons.MessagesSquare,
 					title:       title,
-					actionLabel: lbl.OpenAction,
+					actionLabel: locales.EnvRegOpenAction(),
 					running:     it.Running,
 					tooltip:     title,
 					onClick:     onClick,
@@ -172,23 +173,23 @@ func (skillsProvider) ID() environment.SectionID { return SectionSkills }
 func (skillsProvider) Place() environment.Place  { return environment.PlaceOutput }
 func (skillsProvider) Order() int                { return 95 }
 func (skillsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionSkills
+	return ctx.Messages.EnvRegSectionSkills()
 }
 func (skillsProvider) Attention(ProviderContext) string { return "" }
 
 func (skillsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:        SectionSkills,
 		Place:     environment.PlaceOutput,
 		Order:     95,
-		Label:     lbl.SectionSkills,
+		Label:     ctx.Messages.EnvRegSectionSkills(),
 		ShowCount: true,
 		ItemCount: len(ctx.Skills),
 	}
 	if len(ctx.Skills) == 0 {
 		return snap
 	}
+	snap.Label = untrackedSay(locales.EnvRegSectionSkills)
 	snap.HasContent = true
 	items := ctx.Skills
 	snap.Render = func() {

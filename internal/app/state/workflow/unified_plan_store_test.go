@@ -191,15 +191,14 @@ func TestUnifiedPlanManagerKeepPlanningAndApproveInPlace(t *testing.T) {
 	if !mgr.UpdateStepState("sess-1", "step-1", corewf.TodoCompleted, "") {
 		t.Fatal("UpdateStepState(completed) 失败")
 	}
-	if !mgr.UpdateExecutionReport("sess-1", corewf.PlanReport{
-		Summary:      "核心底座全部交付并验证通过",
-		Verification: "go test -race 全绿",
-	}) {
-		t.Fatal("UpdateExecutionReport 失败")
+	for _, stp := range mgr.ActivePlan("sess-1").Steps {
+		if stp.State != corewf.TodoCompleted {
+			mgr.UpdateStepState("sess-1", stp.ID, corewf.TodoCompleted, "")
+		}
 	}
 	donePlan := mgr.ActivePlan("sess-1")
-	if donePlan.Phase != corewf.PhaseDone || donePlan.Report == nil || donePlan.Report.Summary != "核心底座全部交付并验证通过" || donePlan.Report.GeneratedAt != fixedNow.UnixMilli() {
-		t.Fatalf("完成态报告异常: %+v", donePlan)
+	if donePlan.Phase != corewf.PhaseDone || donePlan.UpdatedAt != fixedNow.UnixMilli() {
+		t.Fatalf("完成态阶段或更新时间异常: %+v", donePlan)
 	}
 }
 
@@ -214,7 +213,7 @@ func TestUnifiedPlanManagerAutoModeTodosAndRuntimeCleanup(t *testing.T) {
 	st := rt.Plans.SyncTodos("sess-auto", "快速修复 Bug", []corewf.TodoItem{
 		{ID: "1", Content: "定位根因", Status: corewf.TodoCompleted, DurationSec: 8, Files: []string{"bug.go"}},
 		{ID: "2", Content: "提交修复", Status: corewf.TodoInProgress},
-	}, nil)
+	})
 	if st == nil || st.Plan.Phase != corewf.PhaseRunning || st.Plan.Goal != "快速修复 Bug" {
 		t.Fatalf("普通模式 SyncTodos 应直接进入 PhaseRunning: %+v", st)
 	}
@@ -223,10 +222,10 @@ func TestUnifiedPlanManagerAutoModeTodosAndRuntimeCleanup(t *testing.T) {
 	rt.Plans.SyncTodos("sess-auto", "快速修复 Bug", []corewf.TodoItem{
 		{ID: "1", Content: "定位根因", Status: corewf.TodoCompleted, DurationSec: 8},
 		{ID: "2", Content: "提交修复", Status: corewf.TodoCompleted, DurationSec: 12, Files: []string{"bug_test.go"}},
-	}, nil)
+	})
 	done := rt.Plans.ActivePlan("sess-auto")
-	if done == nil || done.PlanID != planID || done.Phase != corewf.PhaseDone || done.Report == nil || done.Report.CompletedCount != 2 || len(done.Report.FilesChanged) != 2 {
-		t.Fatalf("执行同步收口异常（应保留 PlanID、前步文件并自动汇总报告）: %+v", done)
+	if done == nil || done.PlanID != planID || done.Phase != corewf.PhaseDone || len(done.Steps) != 2 || len(done.Steps[0].Files) != 1 || len(done.Steps[1].Files) != 1 {
+		t.Fatalf("执行同步收口异常（应保留 PlanID 与前步文件并切入 PhaseDone）: %+v", done)
 	}
 
 	rt.CleanupSession("sess-auto", "sess-auto")
@@ -285,18 +284,18 @@ func TestUnifiedPlanKeepPlanningIDCollisionAndNewExecutionClearsStaleReport(t *t
 		t.Fatalf("DismissDraft 应清理被拒绝草案，got=%+v", mgr.Get("sess-fix"))
 	}
 
-	// 验证同会话完成后启动新任务时清除旧 Report，不跨计划污染。
+	// 验证同会话完成后启动新任务时正常切回 PhaseRunning。
 	mgr.SyncTodos("sess-fix", "任务一", []corewf.TodoItem{
 		{ID: "step-1", Content: "完成任务一", Status: corewf.TodoCompleted},
-	}, &corewf.PlanReport{Summary: "任务一旧报告", CompletedCount: 1})
-	if st := mgr.ActivePlan("sess-fix"); st == nil || st.Phase != corewf.PhaseDone || st.Report == nil {
-		t.Fatalf("任务一应为 PhaseDone 且带报告: %+v", st)
+	})
+	if st := mgr.ActivePlan("sess-fix"); st == nil || st.Phase != corewf.PhaseDone {
+		t.Fatalf("任务一应为 PhaseDone: %+v", st)
 	}
 	mgr.SyncTodos("sess-fix", "任务二", []corewf.TodoItem{
 		{ID: "step-1", Content: "执行任务二", Status: corewf.TodoInProgress},
-	}, nil)
-	if st := mgr.ActivePlan("sess-fix"); st == nil || st.Phase != corewf.PhaseRunning || st.Report != nil {
-		t.Fatalf("任务二开始后应切回 PhaseRunning 并清空任务一旧报告: %+v", st)
+	})
+	if st := mgr.ActivePlan("sess-fix"); st == nil || st.Phase != corewf.PhaseRunning {
+		t.Fatalf("任务二开始后应切回 PhaseRunning: %+v", st)
 	}
 
 	// 验证 ProjectLegacyTodos 对 TodoFailed 输出 ProjectedPlanFailed 且可操作。

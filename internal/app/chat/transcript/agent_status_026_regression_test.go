@@ -57,7 +57,7 @@ func TestIssue026LogicalOrderRunningStatusAboveTailAndIdleStatusAboveFooter(t *t
 		a.Prefs.ShowThinking = true
 		reg := stateplugins.NewRegistry()
 		a.RT = state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
-		a.RT.Plugins = reg
+		a.RT.Ext.Plugins = reg
 		t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 		spy := &spyRoundStatusPlugin{
@@ -296,7 +296,7 @@ func TestIssue026RenderedGeometryCapsuleStrictlyAboveRunningTailAndIdleFooter(t 
 	a := newWiringTestApp()
 	reg := stateplugins.NewRegistry()
 	a.RT = state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
-	a.RT.Plugins = reg
+	a.RT.Ext.Plugins = reg
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 	initSnap := &agentstatus.Snapshot{

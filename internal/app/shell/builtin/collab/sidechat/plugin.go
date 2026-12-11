@@ -177,8 +177,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	if p.app != nil {
 		p.reconcileLiveSessions()
 		p.hookStoreTruncation()
-		if p.app.RT != nil && p.app.RT.ChildTasks != nil {
-			p.app.RT.ChildTasks.SetOnChange(p.handleChildTaskChange)
+		if p.app.RT != nil && p.app.RT.Collab != nil && p.app.RT.Collab.ChildTasks() != nil {
+			p.app.RT.Collab.ChildTasks().SetOnChange(p.handleChildTaskChange)
 		}
 	}
 	p.enabled.Store(true)
@@ -188,8 +188,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 热停用侧边聊天插件：立即释放所有审批认领、清理弹窗态并退场右侧面板标签。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
-	if p.app != nil && p.app.RT != nil && p.app.RT.ChildTasks != nil {
-		p.app.RT.ChildTasks.SetOnChange(nil)
+	if p.app != nil && p.app.RT != nil && p.app.RT.Collab != nil && p.app.RT.Collab.ChildTasks() != nil {
+		p.app.RT.Collab.ChildTasks().SetOnChange(nil)
 	}
 	p.childPane.ReleaseAll()
 
@@ -222,7 +222,7 @@ func (p *Plugin) AgentHooks() []agent.Hook {
 	p.mu.RUnlock()
 	var store *session.Store
 	if p.app != nil {
-		store = p.app.RT.Store
+		store = p.app.RT.Data.Store
 	}
 	return []agent.Hook{
 		sidechatdomain.NewHook(sidechatdomain.HookDeps{
@@ -245,7 +245,7 @@ func (p *Plugin) AllowToolForSession(sessionID, toolName string) bool {
 	}
 	var store *session.Store
 	if p.app != nil {
-		store = p.app.RT.Store
+		store = p.app.RT.Data.Store
 	}
 	return sidechatdomain.AllowToolForSession(store, p.lookupSessionBg, sessionID, toolName)
 }
@@ -298,8 +298,8 @@ func (p *Plugin) forgetSessionState(sessionID string) {
 	if ch != nil {
 		ch.ForgetSession(sessionID)
 	}
-	if p.app != nil && p.app.RT.ApprovalClaims != nil {
-		p.app.RT.ApprovalClaims.ForgetSession(sessionID)
+	if p.app != nil && p.app.RT.Collab.ApprovalClaims != nil {
+		p.app.RT.Collab.ApprovalClaims.ForgetSession(sessionID)
 	}
 	p.SyncApprovalClaims()
 	p.notifyDomains(kit.DomainPanel, kit.DomainOverlays, kit.DomainPlugins)
@@ -315,10 +315,10 @@ func (p *Plugin) handleTurnFinished(sessionID string) {
 		}
 		return
 	}
-	if p.app != nil && p.app.RT.ChildTasks != nil {
-		for _, task := range p.app.RT.ChildTasks.ListForParent(sessionID) {
+	if p.app != nil && p.app.RT.Collab.ChildTasks() != nil {
+		for _, task := range p.app.RT.Collab.ChildTasks().ListForParent(sessionID) {
 			if task.Status == "running" {
-				p.app.RT.ChildTasks.Complete(task.ID)
+				p.app.RT.Collab.ChildTasks().Complete(task.ID)
 			}
 		}
 	}

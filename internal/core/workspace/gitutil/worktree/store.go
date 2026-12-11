@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -266,29 +268,5 @@ func writeJSONAtomic(target string, v any) error {
 		return err
 	}
 	data = append(data, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".wt-tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) } // 原子替换失败时回收临时文件
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close() // 写入失败时关闭句柄以便删除
-		cleanup()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close() // 改权限失败时关闭句柄以便删除
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return atomicfile.WritePrivate(target, data)
 }

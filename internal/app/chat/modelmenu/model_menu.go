@@ -41,13 +41,13 @@ func (a *view) toggleModelStar(id string) {
 		if st == id {
 			a.Prefs.StarredModels = append(a.Prefs.StarredModels[:i], a.Prefs.StarredModels[i+1:]...)
 			a.SavePreferences()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SyncModelMenuSignals()
 			return
 		}
 	}
 	a.Prefs.StarredModels = append(a.Prefs.StarredModels, id)
 	a.SavePreferences()
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SyncModelMenuSignals()
 }
 
 // filterModelGroups 对齐 Plume model-grouping.ts filterGroups：
@@ -110,26 +110,26 @@ func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []i
 
 func (a *view) openModelMenuFor(cp *state.ChatPane) {
 	a.CloseTransientPopovers()
-	a.Overlays.ModelMenuOpen = true
+	a.Overlays.ModelMenu.Open = true
 	a.SetAnchorPane(cp)
-	a.Overlays.ModelMenuQuery = ""
-	a.Overlays.ModelMenuPrevQuery = ""
-	a.Overlays.ModelMenuPick = state.RailPickAll
-	a.Overlays.ModelMenuActive = 0
-	a.Overlays.ModelMenuKeyed = false
-	kit.EnsureScroll(&a.Overlays.ModelMenuScroll).ScrollTo(0, 0)
-	a.Overlays.ModelMenuPtrInit = false
-	a.Overlays.ModelMenuLastPtr = ui.Point{X: -1, Y: -1}
-	a.Signals.Notify(kit.DomainOverlays)
+	a.Overlays.ModelMenu.Query = ""
+	a.Overlays.ModelMenu.PrevQuery = ""
+	a.Overlays.ModelMenu.Pick = state.RailPickAll
+	a.Overlays.ModelMenu.Active = 0
+	a.Overlays.ModelMenu.Keyed = false
+	kit.EnsureScroll(&a.Overlays.ModelMenu.Scroll).ScrollTo(0, 0)
+	a.Overlays.ModelMenu.PtrInit = false
+	a.Overlays.ModelMenu.LastPtr = ui.Point{X: -1, Y: -1}
+	a.SyncModelMenuSignals()
 }
 
 func (a *view) closeModelMenu() {
-	if !a.Overlays.ModelMenuOpen {
+	if !a.Overlays.ModelMenu.Open {
 		return
 	}
-	a.Overlays.ModelMenuOpen = false
+	a.Overlays.ModelMenu.Open = false
 	a.ClearAnchorPane()
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SyncModelMenuSignals()
 }
 
 // composerModelTriggerLabel 返回当前激活窗格生效模型及其展示名称（重名时带供应商前缀）。
@@ -211,7 +211,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	})
 	openHereMemo := ui.NewMemo(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.ModelMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+		return a.Overlays.ModelMenu.Open && (a.Overlays.Popovers.AnchorPaneID == "" || cp == nil || a.Overlays.Popovers.AnchorPaneID == cp.ID)
 	})
 	isReduced := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
@@ -243,8 +243,8 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	if cp != nil {
 		cp.ModelBtnHandle = btn
 	}
-	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		a.Overlays.ModelBtnHandle = btn
+	if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
+		a.Overlays.ModelMenu.BtnHandle = btn
 	}
 
 	// 厂商标和名字按模型换 key：外层宽度以无过冲临界阻尼弹簧平滑伸缩，内部先轻快退旧再接力落新，丝滑且零重影。
@@ -264,8 +264,20 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
 
+	lastScope := ui.Untrack(scopeMemo.Get)
+	lastModelLabel := ui.Untrack(modelSnapMemo.Get).label
+	slotMounted := false
+	ui.Watch(modelSnapMemo.Get, func(ms, _ triggerModelSnap) {
+		if scopeMemo.Peek() == lastScope {
+			lastModelLabel = ms.label
+		}
+	})
+	fadeSpec := ui.Animation{Duration: 110 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
 	btn.Children(func() {
 		ui.DynamicOn(scopeMemo.Get, func(scope string) {
+			curLabel := ui.Untrack(modelSnapMemo.Get).label
+			fadeCross := slotMounted && scope != lastScope && curLabel != lastModelLabel && !ui.Untrack(isReduced)
+			slotMounted, lastScope, lastModelLabel = true, scope, curLabel
 			animW := anim.AnimateToOrJump(targetSlotWMemo.Get, ui.Animation{
 				Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
 			}, isReduced)
@@ -273,6 +285,11 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 				s.Height(24), s.Shrink(1), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Start), s.Overflow(s.Clip),
 				s.Width(func() s.Length { return s.Px(animW.Get()) }),
 			)
+			if fadeCross {
+				fadeAnim := ui.NewAnimated(float32(0.25), fadeSpec)
+				fadeAnim.Animate(1, fadeSpec)
+				slot.Style(ui.LiveOpacity(fadeAnim))
+			}
 			slot.Children(func() {
 				ui.DynamicOn(modelSnapMemo.Get, func(ms triggerModelSnap) {
 					row := ui.Row().Key(paneScopedKey(cp, "composer-model-"+ms.id)).Style(

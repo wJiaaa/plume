@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/host/transport"
 	"plume/internal/plugin/host/trust"
 )
@@ -352,7 +353,7 @@ func copyFileVerified(srcPath, dstPath, wantSHA string, wantSize, maxBytes int64
 		_ = os.Remove(tmpPath)
 		return 0, fmt.Errorf("chmod staged file: %w", err)
 	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, dstPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return 0, fmt.Errorf("publish staged file: %w", err)
 	}

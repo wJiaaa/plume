@@ -331,23 +331,27 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	// 外部引擎仅在轮末按真实 Usage 记账一次，严禁使用 lastEstimate 伪造 InputTokens。
 	if acc.kernel != nil && usage != nil && acc.sessionID != "" {
 		turns := stepIdx + 1
-		_ = acc.kernel.RecordSpend(ctx, agent.SpendRecord{
-			SessionID:   acc.sessionID,
-			Timestamp:   nowMs,
+		rec := session.SpendRecord{
+			SessionID:  acc.sessionID,
+			Timestamp:  nowMs,
+			Provider:   acc.agentID,
+			Model:      acc.model.ModelID,
+			Input:      usage.Input,
+			Output:     usage.Output,
+			CacheRead:  usage.CacheRead,
+			CacheWrite: usage.CacheWrite,
+			Turns:      &turns,
+		}
+		if totalTools > 0 {
+			tc, te, tm := totalTools, toolErrors, toolMS
+			rec.Tools, rec.ToolErrors, rec.ToolMS = &tc, &te, &tm
+		}
+		_ = acc.kernel.RecordSpend(ctx, agent.TurnSpendInput{
+			Record:      rec,
 			StartedAt:   turnStartedAt,
 			FirstWordAt: turnFirstWordAt,
 			FinishedAt:  nowMs,
-			Provider:    acc.agentID,
-			Model:       acc.model.ModelID,
 			Pricing:     acc.pricing,
-			Input:       usage.Input,
-			Output:      usage.Output,
-			CacheRead:   usage.CacheRead,
-			CacheWrite:  usage.CacheWrite,
-			Tools:       totalTools,
-			ToolErrors:  toolErrors,
-			ToolMS:      toolMS,
-			Turns:       &turns,
 		})
 	}
 	result.Reply, result.ReplySeq, result.Steps = replyMsg, lastSeq, stepIdx+1

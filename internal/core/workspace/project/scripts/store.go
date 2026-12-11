@@ -9,11 +9,14 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // ScriptIcon 是项目脚本支持的 6 种图标枚举（与 Electron scripts/types.ts 对齐）。
 type ScriptIcon string
 
+// IconPlay 等常量定义项目快捷脚本卡片可选的语义图标标识。
 const (
 	IconPlay      ScriptIcon = "play"
 	IconTest      ScriptIcon = "test"
@@ -59,6 +62,7 @@ type Settings struct {
 // RepoScriptsStatus 表示读取 <projectRoot>/.plume/scripts.json 的结果状态。
 type RepoScriptsStatus string
 
+// RepoScriptsMissing、RepoScriptsOK 与 RepoScriptsInvalid 表示仓库配置文件的加载与校验状态。
 const (
 	RepoScriptsMissing RepoScriptsStatus = "missing"
 	RepoScriptsOK      RepoScriptsStatus = "ok"
@@ -305,9 +309,5 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WritePrivate(s.path, raw)
 }

@@ -107,7 +107,7 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	}
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if !a.Overlays.ModelMenuOpen {
+	if !a.Overlays.ModelMenu.Open {
 		t.Fatal("模型菜单应已打开")
 	}
 
@@ -144,8 +144,8 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 		tt.MoveTo(tc.rect.Center())
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
-		if a.Overlays.ModelMenuActive != tc.wantIdx {
-			t.Fatalf("鼠标移至第 %d 行后 ModelMenuActive 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, a.Overlays.ModelMenuActive)
+		if a.Overlays.ModelMenu.Active != tc.wantIdx {
+			t.Fatalf("鼠标移至第 %d 行后 ModelMenuActive 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, a.Overlays.ModelMenu.Active)
 		}
 		img := tt.Image()
 		gotCur := sampleRowTopStripeColor(img, tc.rect)
@@ -163,27 +163,27 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	tt.MoveTo(pt1)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if a.Overlays.ModelMenuActive != 1 {
-		t.Fatalf("移至第 1 行后 active 应为 1，got=%d", a.Overlays.ModelMenuActive)
+	if a.Overlays.ModelMenu.Active != 1 {
+		t.Fatalf("移至第 1 行后 active 应为 1，got=%d", a.Overlays.ModelMenu.Active)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if a.Overlays.ModelMenuActive != 2 {
-		t.Fatalf("按 ↓ 后 active 应为 2，got=%d", a.Overlays.ModelMenuActive)
+	if a.Overlays.ModelMenu.Active != 2 {
+		t.Fatalf("按 ↓ 后 active 应为 2，got=%d", a.Overlays.ModelMenu.Active)
 	}
 	// 重绘、按修饰键、原地滚屏引发 rehover 以及 1px 微抖动均不得抢焦。
-	a.Overlays.ModelMenuScroll.ScrollTo(0, 28)
+	a.Overlays.ModelMenu.Scroll.ScrollTo(0, 28)
 	tt.Frame()
-	a.Overlays.ModelMenuScroll.ScrollTo(0, 0)
+	a.Overlays.ModelMenu.Scroll.ScrollTo(0, 0)
 	tt.Frame()
 	tt.HoldModifiers(ui.Shift)
 	tt.HoldModifiers(0)
 	tt.MoveTo(ui.Point{X: pt1.X + 1, Y: pt1.Y})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if a.Overlays.ModelMenuActive != 2 {
-		t.Fatalf("键盘锁定时静止/微抖鼠标不应抢焦，active 应保持 2，got=%d", a.Overlays.ModelMenuActive)
+	if a.Overlays.ModelMenu.Active != 2 {
+		t.Fatalf("键盘锁定时静止/微抖鼠标不应抢焦，active 应保持 2，got=%d", a.Overlays.ModelMenu.Active)
 	}
 	imgLocked := tt.Image()
 	if colorDiffRGBA(sampleRowTopStripeColor(imgLocked, r2), bgActiveRef) > 4 {
@@ -196,13 +196,13 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	// 3. 鼠标真实移动 >= 2px（仍在第 1 行内或移至第 0 行）：立刻解锁并切回鼠标跟随。
 	tt.MoveTo(ui.Point{X: pt1.X + 4, Y: pt1.Y})
 	tt.Frame()
-	if a.Overlays.ModelMenuActive != 1 {
-		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", a.Overlays.ModelMenuActive)
+	if a.Overlays.ModelMenu.Active != 1 {
+		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", a.Overlays.ModelMenu.Active)
 	}
 	tt.MoveTo(r0.Center())
 	tt.Frame()
-	if a.Overlays.ModelMenuActive != 0 {
-		t.Fatalf("解锁后移至第 0 行应实时跟随，got=%d", a.Overlays.ModelMenuActive)
+	if a.Overlays.ModelMenu.Active != 0 {
+		t.Fatalf("解锁后移至第 0 行应实时跟随，got=%d", a.Overlays.ModelMenu.Active)
 	}
 
 	assertModelMenuReactiveClean(t, tt)

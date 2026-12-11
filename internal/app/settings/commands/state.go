@@ -61,8 +61,7 @@ type State struct {
 
 // Host 注入宿主项目列表、内置命令列表与实际 IO/桌面动作回调。
 type Host struct {
-	Projects       []ProjectChoice
-	ProjectsFn     func() []ProjectChoice
+	Projects       func() []ProjectChoice
 	Builtins       []BuiltinItem
 	DataDir        string
 	Reduced        bool
@@ -75,10 +74,10 @@ type Host struct {
 }
 
 func (h Host) currentProjects() []ProjectChoice {
-	if h.ProjectsFn != nil {
-		return h.ProjectsFn()
+	if h.Projects != nil {
+		return h.Projects()
 	}
-	return h.Projects
+	return nil
 }
 
 func (s *State) ensureSignals() {
@@ -260,6 +259,8 @@ func (s *State) ResetOverlays() {
 	if s == nil {
 		return
 	}
+	changed := s.ScopeMenuOpen || s.Creating || s.CreateBusy ||
+		s.CreateName != "" || s.CreateError != "" || s.CreateFocus || s.DeleteTarget != nil
 	s.ScopeMenuOpen = false
 	s.Creating = false
 	s.CreateBusy = false
@@ -267,7 +268,7 @@ func (s *State) ResetOverlays() {
 	s.CreateError = ""
 	s.CreateFocus = false
 	s.DeleteTarget = nil
-	if s.pageRev != nil {
+	if changed && s.pageRev != nil {
 		s.Notify()
 	}
 }

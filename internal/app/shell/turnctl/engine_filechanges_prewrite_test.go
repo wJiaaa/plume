@@ -96,7 +96,7 @@ func TestPluginEngineNonGitPreWriteSnapshotAndUndo(t *testing.T) {
 		t.Fatalf("涉及 .env 应保留敏感文件告警，got=%+v", reply.FileChanges)
 	}
 
-	restored, err := a.RT.FileChanges.UndoFiles(sum.ID, ws, ids, nil)
+	restored, err := a.RT.Data.FileChanges.UndoFiles(sum.ID, ws, ids, nil)
 	if err != nil || len(restored) != 3 {
 		t.Fatalf("UndoFiles 失败: restored=%v err=%v", restored, err)
 	}
@@ -142,7 +142,7 @@ func TestPluginEngineNonGitPreWriteSnapshotAndUndo(t *testing.T) {
 	if r5 == nil || len(r5.IDs) != 2 {
 		t.Fatalf("多文件 changes[] 搭配单 DiffPath 应同时保留两个文件快照，got=%+v", r5)
 	}
-	if _, err := a.RT.FileChanges.UndoFiles(sum.ID, ws, r5.IDs, nil); err != nil {
+	if _, err := a.RT.Data.FileChanges.UndoFiles(sum.ID, ws, r5.IDs, nil); err != nil {
 		t.Fatalf("UndoFiles multi failed: %v", err)
 	}
 	if rawB, err := os.ReadFile(fileB); err != nil || string(rawB) != "b1\n" {

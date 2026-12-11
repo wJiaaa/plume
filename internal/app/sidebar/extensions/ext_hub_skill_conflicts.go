@@ -13,6 +13,7 @@ import (
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
@@ -91,7 +92,7 @@ func buildExpandableDiagNotice(
 
 func buildSkillConflictsSection(
 	st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
-	conflicts []skills.ConflictGroup, lbl Labels, ic Icons,
+	conflicts []skills.ConflictGroup, ic Icons,
 ) {
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -108,7 +109,7 @@ func buildSkillConflictsSection(
 		drawDashedBorder(painter, rect, cur.Line.Alpha(theme.Lerp(0.85, 0.95, cur.DarkMix)), 6, 4, 1)
 	})
 	box.Children(func() {
-		headBtn := ui.ButtonBase().Key("ext-skill-conflicts-head").Style(s.Width(s.Fill), s.Height(38), s.Cursor(s.CursorPointer)).Label(lbl.ConflictSection)
+		headBtn := ui.ButtonBase().Key("ext-skill-conflicts-head").Style(s.Width(s.Fill), s.Height(38), s.Cursor(s.CursorPointer)).Label(locales.ExtConflictSection)
 		headBtn.OnClick(func() {
 			if st.DiffConflict != nil {
 				st.CloseConflictDiff()
@@ -130,13 +131,13 @@ func buildSkillConflictsSection(
 						return 0
 					}),
 				)
-				ui.Textf("%d 组%s", len(conflicts), lbl.ConflictSection).
+				ui.Textf("%d 组%s", len(conflicts), locales.ExtConflictSection()).
 					Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(inkMuted))
 			})
 		})
 		ui.Show(openFn, func() {
 			for _, grp := range conflicts {
-				buildShadowedConflictCard(r, st, sig, host, grp, lbl)
+				buildShadowedConflictCard(r, st, sig, host, grp)
 			}
 		})
 	})
@@ -145,7 +146,7 @@ func buildSkillConflictsSection(
 // buildShadowedConflictCard 渲染单组同名遮蔽技能对比行，支持展开逐行 diff 并一键「改用那个」。
 func buildShadowedConflictCard(
 	r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
-	grp skills.ConflictGroup, lbl Labels,
+	grp skills.ConflictGroup,
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -159,7 +160,7 @@ func buildShadowedConflictCard(
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(grp.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
 			display.Badge(display.BadgeSpec{
-				Text: func() string { return lbl.ConflictWinner },
+				Text: locales.ExtConflictWinner,
 				Tone: display.BadgeSuccess,
 				Dot:  true,
 			})
@@ -183,7 +184,7 @@ func buildShadowedConflictCard(
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					display.Badge(display.BadgeSpec{
-						Text: func() string { return lbl.ConflictShadowed },
+						Text: locales.ExtConflictShadowed,
 						Tone: display.BadgeWarning,
 					})
 					ui.Text(scopeLabelSkill(shadowed.Scope, shadowed.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
@@ -195,9 +196,9 @@ func buildShadowedConflictCard(
 						Size: action.SizeSM,
 						Label: func() string {
 							if diffOpenFn() {
-								return lbl.ConflictHideDiff
+								return locales.ExtConflictHideDiff()
 							}
-							return lbl.ConflictDiffBtn
+							return locales.ExtConflictDiffBtn()
 						},
 						OnClick: func() {
 							if ui.Untrack(diffOpenFn) {
@@ -221,7 +222,7 @@ func buildShadowedConflictCard(
 
 					action.Button(action.ButtonSpec{
 						Key:   "ext-conflict-use-" + shadowed.Path,
-						Label: func() string { return lbl.ConflictUseThat },
+						Label: locales.ExtConflictUseThat,
 						Tone:  action.TonePrimary,
 						Size:  action.SizeSM,
 						OnClick: func() {

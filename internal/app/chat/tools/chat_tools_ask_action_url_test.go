@@ -283,13 +283,13 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	}
 
 	// 打开权限菜单并尝试切换完全访问，验证弹出确认框。
-	a.Overlays.PermMenuOpen = true
+	a.Overlays.Popovers.PermOpen = true
 	a.SetAnchorPane(cp)
 	a.Signals.Notify(kit.DomainOverlays)
 	tt.Advance(120 * time.Millisecond)
 	RequestPermissionModeChange(a, h, agent.PermissionFull)
 	tt.Advance(120 * time.Millisecond)
-	if !a.Overlays.FullAccessConfirm {
+	if !a.Overlays.Confirms.FullAccess {
 		t.Fatal("切换到完全访问模式应打开确认弹窗")
 	}
 	assertCleanReactive(t, tt)

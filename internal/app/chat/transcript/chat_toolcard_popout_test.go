@@ -72,7 +72,7 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 
 	mainWVCalls := 0
 	a := &state.App{
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		CurrentID: "sess-1",
 		Host: state.HostBridgeState{
 			NewWebView: func(mygo.WebViewOptions) (*mygo.WebView, error) {
@@ -84,7 +84,8 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 
 	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 	sv := &state.SessionView{Id: "sess-1"}
-	cp := &pane.ChatPane{ID: "primary", SessionID: "sess-1"}
+	cp := pane.NewChatPane("primary", pane.ModeFull)
+	cp.SessionID = "sess-1"
 	members := []state.ToolGroupMember{{
 		Call: &state.ToolCallEntry{Id: "call-1", Name: "web_preview", Done: true},
 	}}

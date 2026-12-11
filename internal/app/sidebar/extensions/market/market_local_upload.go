@@ -20,6 +20,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -78,17 +79,18 @@ func OpenLocalPluginDirForReview(st *stateext.HubState, dir string) {
 }
 
 func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, error) {
+	msgs := locales.In(locales.ActiveLocale())
 	cleanDir := filepath.Clean(strings.TrimSpace(srcDir))
 	if cleanDir == "" || cleanDir == "." {
-		return stateext.LocalPluginPreview{}, errors.New("未选择有效的本地插件目录")
+		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrInvalidDir())
 	}
 	info, err := os.Lstat(cleanDir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return stateext.LocalPluginPreview{}, errors.New("所选路径不是有效的真实目录（不允许符号链接）")
+		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrNotRealDir())
 	}
-	rawManifest, err := readBoundedManifestNoSymlink(cleanDir)
+	rawManifest, err := readBoundedManifestNoSymlink(cleanDir, msgs)
 	if err != nil {
-		return stateext.LocalPluginPreview{}, fmt.Errorf("读取 manifest.json 失败：%w", err)
+		return stateext.LocalPluginPreview{}, locales.Wrap(msgs.ExtLocalUploadErrReadManifest(err.Error()), err)
 	}
 	var doc struct {
 		ManifestVersion int    `json:"manifestVersion"`
@@ -112,18 +114,18 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		} `json:"capabilities"`
 	}
 	if err := json.Unmarshal(rawManifest, &doc); err != nil {
-		return stateext.LocalPluginPreview{}, fmt.Errorf("解析 manifest.json 失败：%w", err)
+		return stateext.LocalPluginPreview{}, locales.Wrap(msgs.ExtLocalUploadErrParseManifest(err.Error()), err)
 	}
 	if doc.ManifestVersion != coremarket.ProtocolVersionV2 {
-		return stateext.LocalPluginPreview{}, fmt.Errorf("仅支持 v2 插件清单（manifestVersion 须为 2，当前为 %d）", doc.ManifestVersion)
+		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrUnsupportedVersion(doc.ManifestVersion))
 	}
 	id := strings.TrimSpace(doc.ID)
 	if id == "" {
-		return stateext.LocalPluginPreview{}, errors.New("manifest.json 缺少合法插件 id")
+		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrMissingID())
 	}
 	rt := strings.TrimSpace(doc.Runtime)
 	if rt != coremarket.RuntimeNode && rt != coremarket.RuntimeNativeBin {
-		return stateext.LocalPluginPreview{}, fmt.Errorf("不支持的插件运行轨道：%q（仅支持 node 或 native-bin）", rt)
+		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrUnsupportedRuntime(rt))
 	}
 
 	domainSet := map[string]struct{}{}
@@ -205,17 +207,17 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
-func readBoundedManifestNoSymlink(baseDir string) ([]byte, error) {
+func readBoundedManifestNoSymlink(baseDir string, msgs locales.Messages) ([]byte, error) {
 	full := filepath.Join(baseDir, "manifest.json")
 	info, err := os.Lstat(full)
 	if err != nil {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("本地插件禁止包含符号链接")
+		return nil, errors.New(msgs.ExtLocalUploadErrSymlinkForbidden())
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("manifest.json 不是普通文件")
+		return nil, errors.New(msgs.ExtLocalUploadErrManifestNotRegular())
 	}
 	f, err := os.Open(full)
 	if err != nil {
@@ -227,7 +229,7 @@ func readBoundedManifestNoSymlink(baseDir string) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(raw)) > maxLocalManifestBytes {
-		return nil, fmt.Errorf("manifest.json 超出 %d 字节上限", maxLocalManifestBytes)
+		return nil, errors.New(msgs.ExtLocalUploadErrManifestTooLarge(int(maxLocalManifestBytes)))
 	}
 	return raw, nil
 }
@@ -256,7 +258,7 @@ func BuildLocalUploadReviewDialog(
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "market-local-upload-backdrop",
 			DialogKey:   "market-local-upload-dialog",
-			Label:       func() string { return "审阅并信任本地插件" },
+			Label:       locales.ExtLocalUploadReviewTitle,
 			Width:       540,
 			BlockClose:  func() bool { return st.LocalUpload.Submitting },
 			OnClose:     closeReview,
@@ -264,7 +266,7 @@ func BuildLocalUploadReviewDialog(
 				ui.Column().Key("market-local-upload-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Icon(icons.ShieldAlert).Style(s.Width(18), s.Height(18), s.TextColor(lc.Warning), s.NoShrink(true))
-						ui.Text("审阅并信任本地插件").Style(
+						ui.Text(locales.ExtLocalUploadReviewTitle).Style(
 							s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
 						)
 					})
@@ -280,7 +282,7 @@ func BuildLocalUploadReviewDialog(
 								s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12),
 								s.Gap(theme.Space6), s.BorderWidth(1), cardStyle,
 							).Children(func() {
-								ui.Text("正在后台校验插件清单并计算 SHA-256 指纹…").Style(s.FontSize(theme.FontControl), s.TextColor(lc.InkMuted))
+								ui.Text(locales.ExtLocalUploadInspecting).Style(s.FontSize(theme.FontControl), s.TextColor(lc.InkMuted))
 								if pv.SrcDir != "" {
 									ui.Text(pv.SrcDir).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(lc.InkFaint), s.SingleLine(true))
 								}
@@ -290,12 +292,10 @@ func BuildLocalUploadReviewDialog(
 							buildLocalUploadPermissions(lc, pv)
 							buildLocalUploadFingerprints(r, pv)
 							feedback.Banner(feedback.BannerSpec{
-								Key:  "market-local-upload-warn",
-								Tone: feedback.BannerWarning,
-								Icon: icons.TriangleAlert,
-								Detail: func() string {
-									return "本地插件未经官方 Ed25519 签名；确认信任后将按上方指纹写入本地信任表，文件变动后需重新审阅。"
-								},
+								Key:    "market-local-upload-warn",
+								Tone:   feedback.BannerWarning,
+								Icon:   icons.TriangleAlert,
+								Detail: locales.ExtLocalUploadUnsignedWarn,
 							})
 						}
 						if up.Error != "" {
@@ -305,7 +305,7 @@ func BuildLocalUploadReviewDialog(
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
 							Key:      "market-local-upload-cancel",
-							Label:    func() string { return "取消" },
+							Label:    locales.ExtCancel,
 							Tone:     action.ToneSecondary,
 							Size:     action.SizeXL,
 							Disabled: submittingFn,
@@ -318,9 +318,9 @@ func BuildLocalUploadReviewDialog(
 							Label: func() string {
 								_ = sig.Rev.Get()
 								if st.LocalUpload.Submitting {
-									return "安装中…"
+									return locales.ExtMarketInstalling()
 								}
-								return "确认信任并安装"
+								return locales.ExtLocalUploadConfirmInstall()
 							},
 							Disabled: confirmDisabledFn,
 							OnClick: func() {
@@ -364,18 +364,21 @@ func buildLocalUploadMetaSummary(lc LiveColors, pv stateext.LocalPluginPreview) 
 			)
 			ui.Text(pv.ID).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
 			if pv.Version != "" {
+				ver := pv.Version
 				display.Badge(display.BadgeSpec{
-					Text:     func() string { return "v" + pv.Version },
+					Text:     func() string { return "v" + ver },
 					Tone:     display.BadgeNeutral,
 					Outlined: true,
 				})
 			}
+			rt := pv.Runtime
 			display.Badge(display.BadgeSpec{
-				Text: func() string { return RuntimeDisplayLabel(pv.Runtime) },
+				Text: func() string { return RuntimeDisplayLabel(rt) },
 				Tone: display.BadgeInfo,
 			})
+			proto := pv.ProtocolVersion
 			display.Badge(display.BadgeSpec{
-				Text:     func() string { return fmt.Sprintf("Protocol v%d", pv.ProtocolVersion) },
+				Text:     func() string { return fmt.Sprintf("Protocol v%d", proto) },
 				Tone:     display.BadgeNeutral,
 				Outlined: true,
 			})
@@ -390,13 +393,13 @@ func buildLocalUploadMetaSummary(lc LiveColors, pv stateext.LocalPluginPreview) 
 
 func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) {
 	ui.Column().Key("market-local-perms").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Text("申请的权限与边界").Style(
+		ui.Text(locales.ExtLocalUploadPermsTitle).Style(
 			s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
 		)
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 			if len(pv.Capabilities) == 0 {
 				display.Badge(display.BadgeSpec{
-					Text: func() string { return "未申请额外宿主能力" },
+					Text: locales.ExtLocalUploadNoExtraCaps,
 					Tone: display.BadgeNeutral,
 				})
 			} else {
@@ -425,7 +428,7 @@ func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) 
 			if strings.EqualFold(pv.Observe, "all") {
 				display.Badge(display.BadgeSpec{
 					Key:  "local-observe-all",
-					Text: func() string { return "observe: all（观察全部会话）" },
+					Text: locales.ExtLocalUploadObserveAllBadge,
 					Tone: display.BadgeWarning,
 					Dot:  true,
 				})
@@ -433,23 +436,21 @@ func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) 
 			if strings.EqualFold(pv.Manage, "sessions") {
 				display.Badge(display.BadgeSpec{
 					Key:  "local-manage-sessions",
-					Text: func() string { return "manage: sessions（会话代管）" },
+					Text: locales.ExtLocalUploadManageSessionsBadge,
 					Tone: display.BadgeDanger,
 					Dot:  true,
 				})
 			}
 		})
-		buildLocalBadgeRow(lc.R, "网络域名白名单：", "local-dom", pv.NetworkDomains, display.BadgeInfo)
-		buildLocalBadgeRow(lc.R, "外部执行引擎：", "local-engine", pv.Engines, display.BadgeWarning)
-		buildLocalBadgeRow(lc.R, "宿主代管程序白名单：", "local-bin", pv.ProcessBinaries, display.BadgeDanger)
+		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadDomainWhitelist, "local-dom", pv.NetworkDomains, display.BadgeInfo)
+		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadEnginesLabel, "local-engine", pv.Engines, display.BadgeWarning)
+		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadBinaryWhitelist, "local-bin", pv.ProcessBinaries, display.BadgeDanger)
 		if len(pv.ProcessBinaries) > 0 {
 			feedback.Banner(feedback.BannerSpec{
-				Key:  "market-local-procstdio-warn",
-				Tone: feedback.BannerDanger,
-				Icon: icons.ShieldAlert,
-				Detail: func() string {
-					return "高危权限提示：该插件声明了 process.stdio 能力，信任后可请求宿主启动并与上述白名单内的本机程序通信，请仅信任来源可靠的插件。"
-				},
+				Key:    "market-local-procstdio-warn",
+				Tone:   feedback.BannerDanger,
+				Icon:   icons.ShieldAlert,
+				Detail: locales.ExtLocalUploadProcStdioWarn,
 			})
 		}
 	})

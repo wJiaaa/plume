@@ -16,6 +16,7 @@ import (
 
 	corememory "plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -280,7 +281,7 @@ func TestCommandDiagnosticsSectionFourDirsShadowsErrorsAndBuiltins(t *testing.T)
 		theme.With(p, func() {
 			BuildCommandDiagnosticsSection(CommandDiagnosticsHost{
 				Manager:      mgr,
-				WorkspaceDir: ws,
+				WorkspaceDir: func() string { return ws },
 			})
 		})
 	}, 900, 1080)
@@ -319,10 +320,10 @@ func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T)
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		BuildCommandDiagnosticsSection(CommandDiagnosticsHost{
-			Manager:          mgr,
-			WorkspaceDirFunc: wsSig.Get,
-			CacheTTL:         2 * time.Second,
-			OnScan:           func() { scanCount++ },
+			Manager:      mgr,
+			WorkspaceDir: wsSig.Get,
+			CacheTTL:     2 * time.Second,
+			OnScan:       func() { scanCount++ },
 		})
 	}, 900, 1080)
 
@@ -554,7 +555,7 @@ func TestBuildMemoryPageDisablesAutoSummarizeWhenUnavailable(t *testing.T) {
 		t.Fatalf("记忆设置页应展示自动总结不可用原因，texts=%q", tester.Texts())
 	}
 	before := st.Settings.AutoSummarizeEnabled
-	_ = tester.Click("开关：" + DefaultLabels().SwitchAutoSumTitle)
+	_ = tester.Click("开关：" + locales.MemSwitchAutoSumTitle())
 	tester.Frame()
 	if st.Settings.AutoSummarizeEnabled != before {
 		t.Fatalf("置灰态点击自动总结开关不得改写 AutoSummarizeEnabled: before=%v after=%v", before, st.Settings.AutoSummarizeEnabled)

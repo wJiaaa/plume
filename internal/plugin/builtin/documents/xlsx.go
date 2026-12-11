@@ -16,6 +16,37 @@ type xlsxSheetRef struct {
 	path string
 }
 
+type xlsxSharedStringsParser struct {
+	out   []string
+	cur   strings.Builder
+	inSI  bool
+	inT   bool
+	inRPh bool
+}
+
+type xlsxSheetParser struct {
+	shared      []string
+	budgetBytes int
+
+	rows       [][]Cell
+	rowNums    []int
+	curRow     []Cell
+	curRowNum  int
+	nextRowNum int
+	maxColSeen int
+	totalRows  int
+	bytesUsed  int
+
+	inRow   bool
+	inCell  bool
+	inV     bool
+	inT     bool
+	colIdx  int
+	curCol  int
+	cType   string
+	cellVal strings.Builder
+}
+
 func parseXLSX(ctx context.Context, raw []byte) (*Preview, error) {
 	za, err := openZipSafe(ctx, raw)
 	if err != nil {
@@ -80,16 +111,8 @@ func parseXLSXSharedStrings(ctx context.Context, za *zipArchive) ([]string, erro
 		return nil, nil
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var (
-		out      []string
-		cur      strings.Builder
-		inSI     bool
-		inT      bool
-		inRPh    bool
-		tokCount int
-	)
-	for {
-		tokCount++
+	p := &xlsxSharedStringsParser{}
+	for tokCount := 1; ; tokCount++ {
 		if tokCount&4095 == 0 {
 			if err := checkCtx(ctx); err != nil {
 				return nil, err
@@ -99,132 +122,142 @@ func parseXLSXSharedStrings(ctx context.Context, za *zipArchive) ([]string, erro
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "si":
-				inSI = true
-				cur.Reset()
-			case "rPh":
-				inRPh = true
-			case "t":
-				if inSI && !inRPh {
-					inT = true
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "t":
-				inT = false
-			case "rPh":
-				inRPh = false
-			case "si":
-				if inSI {
-					out = append(out, cur.String())
-					inSI = false
-					if len(out) >= 300_000 {
-						return out, nil
-					}
-				}
-			}
-		case xml.CharData:
-			if inSI && inT && !inRPh {
-				cur.Write(t)
-			}
+		if p.handleToken(tok) {
+			return p.out, nil
 		}
 	}
-	return out, nil
+	return p.out, nil
+}
+
+func (p *xlsxSharedStringsParser) handleToken(tok xml.Token) bool {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		p.onStart(t.Name.Local)
+	case xml.EndElement:
+		return p.onEnd(t.Name.Local)
+	case xml.CharData:
+		if p.inSI && p.inT && !p.inRPh {
+			p.cur.Write(t)
+		}
+	}
+	return false
+}
+
+func (p *xlsxSharedStringsParser) onStart(local string) {
+	switch local {
+	case "si":
+		p.inSI = true
+		p.cur.Reset()
+	case "rPh":
+		p.inRPh = true
+	case "t":
+		if p.inSI && !p.inRPh {
+			p.inT = true
+		}
+	}
+}
+
+func (p *xlsxSharedStringsParser) onEnd(local string) bool {
+	switch local {
+	case "t":
+		p.inT = false
+	case "rPh":
+		p.inRPh = false
+	case "si":
+		if !p.inSI {
+			return false
+		}
+		p.out = append(p.out, p.cur.String())
+		p.inSI = false
+		return len(p.out) >= 300_000
+	}
+	return false
 }
 
 func parseXLSXWorkbookSheets(ctx context.Context, za *zipArchive) ([]xlsxSheetRef, error) {
-	relTargets := map[string]string{}
-	if data, err := za.readEntry("xl/_rels/workbook.xml.rels", 2*1024*1024); err == nil {
-		dec := xml.NewDecoder(bytes.NewReader(data))
-		for {
-			tok, err := dec.Token()
-			if err != nil {
-				break
-			}
-			se, ok := tok.(xml.StartElement)
-			if !ok || se.Name.Local != "Relationship" {
-				continue
-			}
-			var id, target string
-			for _, a := range se.Attr {
-				if a.Name.Local == "Id" {
-					id = a.Value
-				} else if a.Name.Local == "Target" {
-					target = a.Value
-				}
-			}
-			if id != "" && target != "" {
-				relTargets[id] = resolveOOXMLTarget("xl", target)
-			}
-		}
-	}
+	relTargets := parseXLSXRelTargets(za)
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
-	var sheets []xlsxSheetRef
-	if data, err := za.readEntry("xl/workbook.xml", 4*1024*1024); err == nil {
-		dec := xml.NewDecoder(bytes.NewReader(data))
-		idx := 0
-		for {
-			tok, err := dec.Token()
-			if err != nil {
-				break
-			}
-			se, ok := tok.(xml.StartElement)
-			if !ok || se.Name.Local != "sheet" {
-				continue
-			}
-			idx++
-			var name, rid string
-			for _, a := range se.Attr {
-				if a.Name.Local == "name" {
-					name = a.Value
-				} else if a.Name.Local == "id" {
-					rid = a.Value
-				}
-			}
-			p := relTargets[rid]
-			if p == "" {
-				p = fmt.Sprintf("xl/worksheets/sheet%d.xml", idx)
-			}
-			if name == "" {
-				name = fmt.Sprintf("Sheet%d", idx)
-			}
-			sheets = append(sheets, xlsxSheetRef{name: name, path: p})
+	return parseXLSXSheetEntries(za, relTargets), nil
+}
+
+func parseXLSXRelTargets(za *zipArchive) map[string]string {
+	relTargets := map[string]string{}
+	data, err := za.readEntry("xl/_rels/workbook.xml.rels", 2*1024*1024)
+	if err != nil {
+		return relTargets
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "Relationship" {
+			continue
+		}
+		id, target := findAttrPair(se.Attr, "Id", "Target")
+		if id != "" && target != "" {
+			relTargets[id] = resolveOOXMLTarget("xl", target)
 		}
 	}
-	return sheets, nil
+	return relTargets
+}
+
+func parseXLSXSheetEntries(za *zipArchive, relTargets map[string]string) []xlsxSheetRef {
+	data, err := za.readEntry("xl/workbook.xml", 4*1024*1024)
+	if err != nil {
+		return nil
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var sheets []xlsxSheetRef
+	idx := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "sheet" {
+			continue
+		}
+		idx++
+		name, rid := findAttrPair(se.Attr, "name", "id")
+		p := relTargets[rid]
+		if p == "" {
+			p = fmt.Sprintf("xl/worksheets/sheet%d.xml", idx)
+		}
+		if name == "" {
+			name = fmt.Sprintf("Sheet%d", idx)
+		}
+		sheets = append(sheets, xlsxSheetRef{name: name, path: p})
+	}
+	return sheets
+}
+
+func findAttrPair(attrs []xml.Attr, keyA, keyB string) (string, string) {
+	var valA, valB string
+	for _, a := range attrs {
+		switch a.Name.Local {
+		case keyA:
+			valA = a.Value
+		case keyB:
+			valB = a.Value
+		}
+	}
+	return valA, valB
 }
 
 func parseXLSXSheet(ctx context.Context, name string, data []byte, shared []string, budgetBytes int) (GridTable, int, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var (
-		rows       [][]Cell
-		rowNums    []int
-		curRow     []Cell
-		curRowNum  int
-		nextRowNum = 1
-		maxColSeen int
-		totalRows  int
-		bytesUsed  int
-
-		inRow   bool
-		inCell  bool
-		inV     bool
-		inT     bool
-		colIdx  int
-		curCol  int
-		cType   string
-		cellVal strings.Builder
-		tokCnt  int
-	)
-
-	for {
-		tokCnt++
+	p := &xlsxSheetParser{
+		shared:      shared,
+		budgetBytes: budgetBytes,
+		nextRowNum:  1,
+	}
+	for tokCnt := 1; ; tokCnt++ {
 		if tokCnt&4095 == 0 {
 			if err := checkCtx(ctx); err != nil {
 				return GridTable{}, 0, err
@@ -234,99 +267,143 @@ func parseXLSXSheet(ctx context.Context, name string, data []byte, shared []stri
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "row":
-				inRow = true
-				curRowNum = nextRowNum
-				for _, a := range t.Attr {
-					if a.Name.Local == "r" {
-						if r, err := strconv.Atoi(a.Value); err == nil && r > 0 {
-							curRowNum = r
-						}
-					}
-				}
-				nextRowNum = curRowNum + 1
-				colIdx = 0
-				curRow = nil
-			case "c":
-				if inRow {
-					inCell = true
-					cType = ""
-					cellVal.Reset()
-					refCol := colIdx
-					for _, a := range t.Attr {
-						if a.Name.Local == "t" {
-							cType = a.Value
-						} else if a.Name.Local == "r" {
-							if c, r, ok := parseCellRef(a.Value); ok {
-								refCol = c
-								if r > 0 {
-									curRowNum = r
-								}
-							}
-						}
-					}
-					curCol = refCol
-					colIdx = refCol + 1
-				}
-			case "v":
-				if inCell {
-					inV = true
-				}
-			case "t":
-				if inCell {
-					inT = true
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "v":
-				inV = false
-			case "t":
-				inT = false
-			case "c":
-				if inCell {
-					cell := decodeXLSXCell(cType, cellVal.String(), shared)
-					if curCol >= 0 {
-						if curCol+1 > maxColSeen && (cell.Text != "" || len(rows) < MaxRows) {
-							if curCol+1 > maxColSeen {
-								maxColSeen = curCol + 1
-							}
-						}
-						if len(rows) < MaxRows && curCol < MaxCols && cell.Text != "" {
-							if curCol >= len(curRow) {
-								next := make([]Cell, curCol+1)
-								copy(next, curRow)
-								curRow = next
-							}
-							curRow[curCol] = cell
-							bytesUsed += len(cell.Text) + 4
-							if bytesUsed > budgetBytes {
-								return GridTable{}, bytesUsed, ErrOutputTooLarge
-							}
-						}
-					}
-					inCell = false
-				}
-			case "row":
-				if inRow {
-					totalRows++
-					if len(rows) < MaxRows {
-						rows = append(rows, curRow)
-						rowNums = append(rowNums, curRowNum)
-					}
-					inRow = false
-				}
-			}
-		case xml.CharData:
-			if inV || inT {
-				cellVal.Write(t)
-			}
+		if err := p.handleToken(tok); err != nil {
+			return GridTable{}, p.bytesUsed, err
 		}
 	}
-	return finalizeGridTable(name, rows, rowNums, maxColSeen, totalRows), bytesUsed, nil
+	return finalizeGridTable(name, p.rows, p.rowNums, p.maxColSeen, p.totalRows), p.bytesUsed, nil
+}
+
+func (p *xlsxSheetParser) handleToken(tok xml.Token) error {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		p.onStart(t)
+	case xml.EndElement:
+		return p.onEnd(t.Name.Local)
+	case xml.CharData:
+		if p.inV || p.inT {
+			p.cellVal.Write(t)
+		}
+	}
+	return nil
+}
+
+func (p *xlsxSheetParser) onStart(se xml.StartElement) {
+	switch se.Name.Local {
+	case "row":
+		p.startRow(se.Attr)
+	case "c":
+		p.startCell(se.Attr)
+	case "v":
+		if p.inCell {
+			p.inV = true
+		}
+	case "t":
+		if p.inCell {
+			p.inT = true
+		}
+	}
+}
+
+func (p *xlsxSheetParser) onEnd(local string) error {
+	switch local {
+	case "v":
+		p.inV = false
+	case "t":
+		p.inT = false
+	case "c":
+		return p.endCell()
+	case "row":
+		p.endRow()
+	}
+	return nil
+}
+
+func (p *xlsxSheetParser) startRow(attrs []xml.Attr) {
+	p.inRow = true
+	p.curRowNum = p.nextRowNum
+	for _, a := range attrs {
+		if a.Name.Local != "r" {
+			continue
+		}
+		if r, err := strconv.Atoi(a.Value); err == nil && r > 0 {
+			p.curRowNum = r
+		}
+	}
+	p.nextRowNum = p.curRowNum + 1
+	p.colIdx = 0
+	p.curRow = nil
+}
+
+func (p *xlsxSheetParser) startCell(attrs []xml.Attr) {
+	if !p.inRow {
+		return
+	}
+	p.inCell = true
+	p.cType = ""
+	p.cellVal.Reset()
+	refCol := p.colIdx
+	for _, a := range attrs {
+		switch a.Name.Local {
+		case "t":
+			p.cType = a.Value
+		case "r":
+			refCol = p.applyCellRef(a.Value, refCol)
+		}
+	}
+	p.curCol = refCol
+	p.colIdx = refCol + 1
+}
+
+func (p *xlsxSheetParser) applyCellRef(rawRef string, fallbackCol int) int {
+	c, r, ok := parseCellRef(rawRef)
+	if !ok {
+		return fallbackCol
+	}
+	if r > 0 {
+		p.curRowNum = r
+	}
+	return c
+}
+
+func (p *xlsxSheetParser) endCell() error {
+	if !p.inCell {
+		return nil
+	}
+	p.inCell = false
+	cell := decodeXLSXCell(p.cType, p.cellVal.String(), p.shared)
+	if p.curCol < 0 {
+		return nil
+	}
+	if p.curCol+1 > p.maxColSeen && (cell.Text != "" || len(p.rows) < MaxRows) {
+		p.maxColSeen = p.curCol + 1
+	}
+	if len(p.rows) >= MaxRows || p.curCol >= MaxCols || cell.Text == "" {
+		return nil
+	}
+	if p.curCol >= len(p.curRow) {
+		next := make([]Cell, p.curCol+1)
+		copy(next, p.curRow)
+		p.curRow = next
+	}
+	p.curRow[p.curCol] = cell
+	p.bytesUsed += len(cell.Text) + 4
+	if p.bytesUsed > p.budgetBytes {
+		return ErrOutputTooLarge
+	}
+	return nil
+}
+
+func (p *xlsxSheetParser) endRow() {
+	if !p.inRow {
+		return
+	}
+	p.totalRows++
+	if len(p.rows) < MaxRows {
+		p.rows = append(p.rows, p.curRow)
+		p.rowNums = append(p.rowNums, p.curRowNum)
+	}
+	p.inRow = false
 }
 
 func decodeXLSXCell(cType, raw string, shared []string) Cell {

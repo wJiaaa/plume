@@ -11,13 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
-
-// mygo 的 sqlite 建表与 PRAGMA user_version 校验定义在 schema.go。
 
 // 会话结构分类常量（由 ParentSessionID 与 Owner 正交决定）。
 const (
@@ -66,7 +63,6 @@ type Summary struct {
 	ParentSessionID string           `json:"parentId,omitempty"`
 	Owner           string           `json:"owner,omitempty"`
 	ForkedFrom      string           `json:"forkedFrom,omitempty"`
-	SpawnedFrom     string           `json:"spawnedFrom,omitempty"`
 	SpawnedFromMeta *SpawnedFromInfo `json:"spawnedFromMeta,omitempty"`
 	Steward         string           `json:"steward,omitempty"`
 	PinModel        bool             `json:"pinModel,omitempty"`
@@ -102,14 +98,34 @@ func (s Summary) SessionKind() string {
 	}
 }
 
-// SpawnOriginID 返回顶层派生会话的来源会话 ID（优先 SpawnedFromMeta.SessionID，兼容回落 SpawnedFrom）。
-func (s Summary) SpawnOriginID() string {
-	if s.SpawnedFromMeta != nil {
-		if id := strings.TrimSpace(s.SpawnedFromMeta.SessionID); id != "" {
-			return id
+// UnmarshalJSON 在反序列化边界自动将旧版顶层字符串 "spawnedFrom" 折算入 SpawnedFromMeta；
+// 若已存在完整 SpawnedFromMeta.SessionID 则保持原元信息不覆盖。
+func (s *Summary) UnmarshalJSON(data []byte) error {
+	type summaryAlias Summary
+	var aux struct {
+		summaryAlias
+		SpawnedFromStr string `json:"spawnedFrom,omitempty"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*s = Summary(aux.summaryAlias)
+	if originID := strings.TrimSpace(aux.SpawnedFromStr); originID != "" {
+		if s.SpawnedFromMeta == nil {
+			s.SpawnedFromMeta = &SpawnedFromInfo{SessionID: originID}
+		} else if strings.TrimSpace(s.SpawnedFromMeta.SessionID) == "" {
+			s.SpawnedFromMeta.SessionID = originID
 		}
 	}
-	return strings.TrimSpace(s.SpawnedFrom)
+	return nil
+}
+
+// SpawnOriginID 返回顶层派生会话的来源会话 ID（唯一权威字段为 SpawnedFromMeta.SessionID）。
+func (s Summary) SpawnOriginID() string {
+	if s.SpawnedFromMeta == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.SpawnedFromMeta.SessionID)
 }
 
 // ParentID 返回父/来源会话 ID（优先真子会话 ParentSessionID，兼容回落 SpawnOriginID 与 ForkedFrom）。
@@ -131,6 +147,21 @@ func (s Summary) IsSubsession() bool {
 // storedParentID 计算落入 SQLite sessions.parent_id 列的真父会话 ID（顶层 SpawnedFrom 与 ForkedFrom 均为空）。
 func storedParentID(s Summary) string {
 	return strings.TrimSpace(s.ParentSessionID)
+}
+
+func storedProjectID(s Summary) string {
+	return strings.TrimSpace(s.ProjectID)
+}
+
+func storedOwner(s Summary) string {
+	return strings.TrimSpace(s.Owner)
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // RecordDeliveryMeta 预留单条消息记录的后台投递/汇报关联元数据。
@@ -182,17 +213,15 @@ type CreateOptions struct {
 	AllowReportWithoutToolCall bool
 }
 
-// Store 是一个会话库，可以在任意 goroutine 里并发使用；写操作由 mu 串行化以防丢更新与序号冲突。
+// Store 是一个基于 L0 sqlitedb 双句柄 WAL 引擎的会话库，可在任意 goroutine 中安全并发使用：
+// 只读方法经独立 RO 句柄无锁并发查询并在锁外解码 JSON，写方法经引擎写锁串行化防止丢更新与序号冲突。
 type Store struct {
-	mu                sync.Mutex
-	db                *sqlite.DB
-	path              string
-	closed            bool
-	drafts            *draftManager
-	walThresholdBytes int64
-	hookMu            sync.RWMutex
-	onDeleted         []func(sessionID string)
-	onTruncated       []func(sessionID string, removedToolCallIDs []string)
+	eng         *sqlitedb.Engine
+	path        string
+	drafts      *draftManager
+	hookMu      sync.RWMutex
+	onDeleted   []func(sessionID string)
+	onTruncated []func(sessionID string, removedToolCallIDs []string)
 }
 
 // Path 返回当前会话库的文件路径。
@@ -200,23 +229,31 @@ func (s *Store) Path() string {
 	return s.path
 }
 
-// Close 刷盘活跃草稿、停止草稿定时器并关闭 SQLite 连接。
+// Close 刷盘活跃草稿、停止草稿定时器并关闭底层 SQLite 读写双句柄。
 func (s *Store) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	if s == nil {
 		return nil
 	}
-	// 先阻止新增 UpdateDraft 并停止定时器，再在同锁内一次性刷盘并关库，彻底消除丢草稿窗口。
+	// 先阻止新增 UpdateDraft 并停止定时器，再在写锁内一次性刷盘并关库，彻底消除丢草稿窗口。
 	if s.drafts != nil {
 		s.drafts.markClosing()
 	}
-	flushErr := s.flushAllDraftsLocked(context.Background())
-	s.closed = true
+	var flushErr error
+	if s.eng != nil {
+		err := s.eng.ExecWrite(context.Background(), func(rw *sqlitedb.DB) error {
+			return s.flushAllDraftsLocked(context.Background(), rw)
+		})
+		if err != nil && !errors.Is(err, sqlitedb.ErrClosed) {
+			flushErr = err
+		}
+	}
 	if s.drafts != nil {
 		s.drafts.stopAll()
 	}
-	closeErr := s.db.Close()
+	var closeErr error
+	if s.eng != nil {
+		closeErr = s.eng.Close()
+	}
 	return errors.Join(flushErr, closeErr)
 }
 
@@ -230,154 +267,199 @@ func (s *Store) CreateInProject(ctx context.Context, projectID, cwd string) (Sum
 	return s.CreateWithOptions(ctx, CreateOptions{ProjectID: projectID, CWD: cwd})
 }
 
-// CreateWithOptions 在单锁内校验血缘约束并原子写入新会话，消除先建后改导致的中间态。
+// CreateWithOptions 在单写锁内校验血缘约束并原子写入新会话及关系投影列，消除先建后改导致的中间态。
 func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	parentID, owner := strings.TrimSpace(opts.ParentID), strings.TrimSpace(opts.Owner)
-	if parentID != "" {
-		if owner == "" {
-			return Summary{}, errors.New("session: child session requires non-empty owner")
-		}
-		if opts.SpawnedFrom != nil {
-			return Summary{}, errors.New("session: child session cannot also set spawnedFrom")
-		}
-		parentSum, _, err := s.readSummary(ctx, parentID)
-		if err != nil {
-			return Summary{}, err
-		}
-		if parentSum.IsChild() {
-			return Summary{}, fmt.Errorf("%w: parent %s is already a child session", ErrNestedChild, parentID)
-		}
-		if parentSum.Archived {
-			return Summary{}, fmt.Errorf("%w: parent %s", ErrArchivedSender, parentID)
-		}
-	}
-
-	var spawnMeta *SpawnedFromInfo
-	var spawnOrigin string
-	if opts.SpawnedFrom != nil {
-		info := *opts.SpawnedFrom
-		originID := strings.TrimSpace(info.SessionID)
-		if originID == "" {
-			return Summary{}, errors.New("session: spawnedFrom.sessionId is required")
-		}
-		if info.Name != "" && !IsValidSpawnName(info.Name) {
-			return Summary{}, fmt.Errorf("%w: %q", ErrBadSpawnName, info.Name)
-		}
-		toolCallID := strings.TrimSpace(info.ToolCallID)
-		if info.ReportBack && toolCallID == "" && !opts.AllowReportWithoutToolCall {
-			return Summary{}, ErrReportNeedsCall
-		}
-		originSum, _, err := s.readSummary(ctx, originID)
-		if err != nil {
-			return Summary{}, err
-		}
-		if originSum.IsChild() {
-			return Summary{}, fmt.Errorf("%w: origin %s is a child session", ErrNestedChild, originID)
-		}
-		if originSum.Archived {
-			return Summary{}, fmt.Errorf("%w: origin %s", ErrArchivedSender, originID)
-		}
-		if info.CallIn != "" {
-			callInID := strings.TrimSpace(info.CallIn)
-			if callInID == "" {
-				return Summary{}, ErrBadSpawnCallIn
+	var created Summary
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		parentID := strings.TrimSpace(opts.ParentID)
+		owner := strings.TrimSpace(opts.Owner)
+		if parentID != "" {
+			if owner == "" {
+				return errors.New("session: child session requires non-empty owner")
 			}
-			callInSum, _, err := s.readSummary(ctx, callInID)
+			if opts.SpawnedFrom != nil {
+				return errors.New("session: child session cannot also set spawnedFrom")
+			}
+			parentSum, _, err := readSummaryOn(ctx, rw, parentID)
 			if err != nil {
-				return Summary{}, fmt.Errorf("%w: %v", ErrBadSpawnCallIn, err)
+				return err
 			}
-			if !callInSum.IsChild() || strings.TrimSpace(callInSum.ParentSessionID) != originID {
-				return Summary{}, fmt.Errorf("%w: %s is not a direct child of %s", ErrBadSpawnCallIn, callInID, originID)
+			if parentSum.IsChild() {
+				return fmt.Errorf("%w: parent %s is already a child session", ErrNestedChild, parentID)
 			}
-			if callInSum.Archived {
-				return Summary{}, fmt.Errorf("%w: callIn %s", ErrArchivedSender, callInID)
+			if parentSum.Archived {
+				return fmt.Errorf("%w: parent %s", ErrArchivedSender, parentID)
 			}
-			info.CallIn = callInID
 		}
-		info.SessionID, info.ToolCallID = originID, toolCallID
-		spawnMeta, spawnOrigin = &info, originID
-	}
 
-	now := time.Now().UnixMilli()
-	summary := Summary{
-		ID:              newID(),
-		Title:           strings.TrimSpace(opts.Title),
-		TitleEdited:     opts.TitleEdited,
-		ProjectID:       opts.ProjectID,
-		CWD:             opts.CWD,
-		ParentSessionID: parentID,
-		Owner:           owner,
-		ForkedFrom:      strings.TrimSpace(opts.ForkedFrom),
-		SpawnedFrom:     spawnOrigin,
-		SpawnedFromMeta: spawnMeta,
-		Steward:         strings.TrimSpace(opts.Steward),
-		PinModel:        opts.PinModel,
-		Model:           strings.TrimSpace(opts.Model),
-		ThinkingEffort:  strings.TrimSpace(opts.ThinkingEffort),
-		HarnessID:       strings.TrimSpace(opts.HarnessID),
-		CreatedAt:       now,
-		UpdatedAt:       now,
-	}
-	body, err := json.Marshal(summary)
+		var spawnMeta *SpawnedFromInfo
+		if opts.SpawnedFrom != nil {
+			info := *opts.SpawnedFrom
+			originID := strings.TrimSpace(info.SessionID)
+			if originID == "" {
+				return errors.New("session: spawnedFrom.sessionId is required")
+			}
+			if info.Name != "" && !IsValidSpawnName(info.Name) {
+				return fmt.Errorf("%w: %q", ErrBadSpawnName, info.Name)
+			}
+			toolCallID := strings.TrimSpace(info.ToolCallID)
+			if info.ReportBack && toolCallID == "" && !opts.AllowReportWithoutToolCall {
+				return ErrReportNeedsCall
+			}
+			originSum, _, err := readSummaryOn(ctx, rw, originID)
+			if err != nil {
+				return err
+			}
+			if originSum.IsChild() {
+				return fmt.Errorf("%w: origin %s is a child session", ErrNestedChild, originID)
+			}
+			if originSum.Archived {
+				return fmt.Errorf("%w: origin %s", ErrArchivedSender, originID)
+			}
+			if info.CallIn != "" {
+				callInID := strings.TrimSpace(info.CallIn)
+				if callInID == "" {
+					return ErrBadSpawnCallIn
+				}
+				callInSum, _, err := readSummaryOn(ctx, rw, callInID)
+				if err != nil {
+					return fmt.Errorf("%w: %v", ErrBadSpawnCallIn, err)
+				}
+				if !callInSum.IsChild() || strings.TrimSpace(callInSum.ParentSessionID) != originID {
+					return fmt.Errorf("%w: %s is not a direct child of %s", ErrBadSpawnCallIn, callInID, originID)
+				}
+				if callInSum.Archived {
+					return fmt.Errorf("%w: callIn %s", ErrArchivedSender, callInID)
+				}
+				info.CallIn = callInID
+			}
+			info.SessionID = originID
+			info.ToolCallID = toolCallID
+			spawnMeta = &info
+		}
+
+		now := time.Now().UnixMilli()
+		summary := Summary{
+			ID:              newID(),
+			Title:           strings.TrimSpace(opts.Title),
+			TitleEdited:     opts.TitleEdited,
+			ProjectID:       opts.ProjectID,
+			CWD:             opts.CWD,
+			ParentSessionID: parentID,
+			Owner:           owner,
+			ForkedFrom:      strings.TrimSpace(opts.ForkedFrom),
+			SpawnedFromMeta: spawnMeta,
+			Steward:         strings.TrimSpace(opts.Steward),
+			PinModel:        opts.PinModel,
+			Model:           strings.TrimSpace(opts.Model),
+			ThinkingEffort:  strings.TrimSpace(opts.ThinkingEffort),
+			HarnessID:       strings.TrimSpace(opts.HarnessID),
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		body, err := json.Marshal(summary)
+		if err != nil {
+			return err
+		}
+		_, err = rw.Execute(
+			ctx,
+			`INSERT INTO sessions (id, updated_at, summary, parent_id, project_id, owner, archived, pinned)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			summary.ID,
+			now,
+			string(body),
+			storedParentID(summary),
+			storedProjectID(summary),
+			storedOwner(summary),
+			boolToInt(summary.Archived),
+			boolToInt(summary.Pinned),
+		)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrCreate(err.Error()), err)
+		}
+		created = summary
+		return nil
+	})
 	if err != nil {
 		return Summary{}, err
 	}
-	_, err = s.db.Execute(
-		ctx,
-		"INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES (?, ?, ?, ?)",
-		summary.ID, now, string(body), storedParentID(summary),
-	)
-	if err != nil {
-		return Summary{}, locales.Wrap(locales.SessionErrCreate(err.Error()), err)
-	}
-	return summary, nil
+	return created, nil
 }
 
-func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int, error) {
-	rows, err := s.db.Query(ctx, `
+func readSummaryRawOn(ctx context.Context, db *sqlitedb.DB, sessionID string) (string, int, error) {
+	rows, err := db.Query(ctx, `
 		SELECT s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
 		FROM sessions s
 		WHERE s.id = ?
 	`, sessionID)
 	if err != nil {
-		return Summary{}, 0, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
+		return "", 0, locales.Wrap(locales.SessionErrRead(sessionID, err.Error()), err)
 	}
 	if len(rows.Values) == 0 {
-		return Summary{}, 0, errors.New(locales.SessionErrNotFound(sessionID))
+		return "", 0, errors.New(locales.SessionErrNotFound(sessionID))
 	}
-	rawSummary, ok := rows.Values[0][0].(string)
+	row := sqlitedb.RowOf(rows.Values[0])
+	rawSummary, ok := row.Raw(0).(string)
 	if !ok {
-		return Summary{}, 0, errors.New(locales.SessionErrReadSessionSummary(sessionID, "invalid summary column"))
+		return "", 0, errors.New(locales.SessionErrReadSessionSummary(sessionID, "invalid summary column"))
 	}
+	return rawSummary, row.Int(1), nil
+}
+
+func decodeSummary(sessionID, rawSummary string) (Summary, error) {
 	var summary Summary
 	if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
-		return Summary{}, 0, locales.Wrap(locales.SessionErrReadSessionSummary(sessionID, err.Error()), err)
+		return Summary{}, locales.Wrap(locales.SessionErrReadSessionSummary(sessionID, err.Error()), err)
 	}
-	return summary, asInt(rows.Values[0][1]), nil
+	return summary, nil
+}
+
+func readSummaryOn(ctx context.Context, db *sqlitedb.DB, sessionID string) (Summary, int, error) {
+	rawSummary, count, err := readSummaryRawOn(ctx, db, sessionID)
+	if err != nil {
+		return Summary{}, 0, err
+	}
+	summary, err := decodeSummary(sessionID, rawSummary)
+	if err != nil {
+		return Summary{}, 0, err
+	}
+	return summary, count, nil
 }
 
 func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func(*Summary)) (Summary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	summary, count, err := s.readSummary(ctx, sessionID)
+	var updated Summary
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		summary, count, err := readSummaryOn(ctx, rw, sessionID)
+		if err != nil {
+			return err
+		}
+		mutate(&summary)
+		summary.MessageCount = count
+		body, err := json.Marshal(summary)
+		if err != nil {
+			return err
+		}
+		if _, err := rw.Execute(
+			ctx,
+			`UPDATE sessions
+			 SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
+			 WHERE id = ?`,
+			summary.UpdatedAt,
+			string(body),
+			storedParentID(summary),
+			storedProjectID(summary),
+			storedOwner(summary),
+			boolToInt(summary.Archived),
+			boolToInt(summary.Pinned),
+			sessionID,
+		); err != nil {
+			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
+		}
+		updated = summary
+		return nil
+	})
 	if err != nil {
 		return Summary{}, err
 	}
-	mutate(&summary)
-	summary.MessageCount = count
-	body, err := json.Marshal(summary)
-	if err != nil {
-		return Summary{}, err
-	}
-	if _, err := s.db.Execute(
-		ctx,
-		"UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
-		summary.UpdatedAt, string(body), storedParentID(summary), sessionID,
-	); err != nil {
-		return Summary{}, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
-	}
-	return summary, nil
+	return updated, nil
 }

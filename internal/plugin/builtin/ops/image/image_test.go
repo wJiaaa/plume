@@ -162,10 +162,17 @@ func TestImageToolHashEditLineageOutsideApprovalAndGalleryFiltering(t *testing.T
 		t.Fatalf("expected 2 top-level images in gallery (excluding child session), got %d", totalTop)
 	}
 
-	// 4. 项目外路径在无审批器时必须拒绝（status=denied）
-	outDenied := tool.Execute(context.Background(), tc, json.RawMessage(`{"prompt":"edit outside","images":[`+strconvQuote(outsideFile)+`]}`))
+	// 4. 请求批准模式下，项目外路径在无审批器时必须拒绝（status=denied）
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "isolated-tmp"))
+	askTC := &agent.ToolContext{
+		SessionID:  "main-sess",
+		CallID:     "call-ask-outside",
+		Scope:      workspace.Scope{CWD: wsDir, DataDir: dir},
+		Permission: agent.PermissionAsk,
+	}
+	outDenied := tool.Execute(context.Background(), askTC, json.RawMessage(`{"prompt":"edit outside","images":[`+strconvQuote(outsideFile)+`]}`))
 	if !outDenied.IsError || outDenied.Status != "denied" {
-		t.Fatalf("expected denied for outside workspace image path, got %+v", outDenied)
+		t.Fatalf("expected denied for outside workspace image path in PermissionAsk, got %+v", outDenied)
 	}
 }
 

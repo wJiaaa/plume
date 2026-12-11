@@ -270,7 +270,7 @@ func (p *Plugin) galleryTargetSessionExists(sid string) bool {
 	if sid == "" {
 		return false
 	}
-	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil && len(p.app.Sessions) > 0 {
+	if p.app != nil && p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil && len(p.app.Sessions) > 0 {
 		if _, ok := p.app.FindSession(sid); ok {
 			return true
 		}

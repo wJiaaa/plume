@@ -183,7 +183,11 @@ func encodeOpenAIResponsesInputCompat(
 					if c.ToolUseID == "" {
 						continue
 					}
-					outputVal, extraImgs, err := encodeResponsesToolResultOutput(c, mediaDir, supportsImages, lifted, msgImgCount)
+					outputVal, extraImgs, err := encodeResponsesToolResultOutput(c, mediaDir, responsesImageOpts{
+						supportsImages: supportsImages,
+						lifted:         lifted,
+						batchCount:     msgImgCount,
+					})
 					if err != nil {
 						return nil, err
 					}
@@ -261,22 +265,28 @@ func countOpenAIMessageImages(parts []llm.Content) int {
 	return max(1, n)
 }
 
-func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsImages, lifted bool, batchCount int) (any, []map[string]any, error) {
+type responsesImageOpts struct {
+	supportsImages bool
+	lifted         bool
+	batchCount     int
+}
+
+func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts responsesImageOpts) (any, []map[string]any, error) {
 	if len(tr.Images) == 0 {
 		return tr.Result, nil, nil
 	}
-	if !supportsImages {
+	if !opts.supportsImages {
 		text := tr.Result
 		for range tr.Images {
 			text = appendLineText(text, llm.ResponsesVisionOmittedPlaceholder)
 		}
 		return text, nil, nil
 	}
-	if lifted {
+	if opts.lifted {
 		text := tr.Result
 		var hoisted []map[string]any
 		for _, img := range tr.Images {
-			dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir, batchCount)
+			dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir, opts.batchCount)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -295,7 +305,7 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, supportsIm
 	}
 	hasImage := false
 	for _, img := range tr.Images {
-		dataURI, _, err := encodeImageDataURIWithMIME(img, mediaDir, batchCount)
+		dataURI, _, err := encodeImageDataURIWithMIME(img, mediaDir, opts.batchCount)
 		if err != nil {
 			return nil, nil, err
 		}

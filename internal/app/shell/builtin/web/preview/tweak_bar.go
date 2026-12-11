@@ -22,7 +22,7 @@ import (
 
 func (p *Plugin) buildTweakBar(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
+
 	keyPrefix string,
 	snap domain.Snapshot,
 	revFn func() [2]uint64,
@@ -98,7 +98,7 @@ func (p *Plugin) buildTweakBar(
 					return !p.hostMgr.cardSnapshot(snap.ID).tweakDirty || p.isSessionReadOnlyMain(snap.SessionID)
 				},
 				OnClick: func() {
-					p.SendTweakChanges(snap, locales.In(ui.Untrack(c.Locale)))
+					p.SendTweakChanges(snap, locales.In(ui.Untrack(locales.ActiveLocale)))
 					p.bumpUI()
 				},
 			})

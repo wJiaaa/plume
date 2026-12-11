@@ -221,8 +221,11 @@ func (a *view) buildPlanPickerPopover(
 	tabID := tab.Id
 	// 待审计划无标题时回落的文案参与条件拼装，语言并进条目重建键，避免浮层构建体直接读语言。
 	type pickerKey struct {
-		rev    uint64
-		locale string
+		hasPending   bool
+		pendingID    string
+		pendingTitle string
+		plansSig     uint64
+		locale       string
 	}
 	kit.Popover(kit.PopoverSpec{
 		Key:       fmt.Sprintf("plan-picker-%d", tabID),
@@ -237,7 +240,22 @@ func (a *view) buildPlanPickerPopover(
 		},
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(func() pickerKey {
-				return pickerKey{rev: revTick(), locale: c.Locale()}
+				_ = revTick()
+				pending, _, _ := a.syncPlanMetadata(st)
+				k := pickerKey{locale: c.Locale()}
+				if pending != nil && pending.PlanPayload != nil {
+					k.hasPending = true
+					k.pendingID = pending.Req.ID
+					k.pendingTitle = pending.PlanPayload.Title
+				}
+				h := uint64(14695981039346656037)
+				h = kit.FnvMixUint64(h, uint64(len(st.Plans)))
+				for _, item := range st.Plans {
+					h = kit.FnvMixString(h, item.File)
+					h = kit.FnvMixString(h, item.Title)
+				}
+				k.plansSig = h
+				return k
 			}, func(k pickerKey) {
 				m := locales.In(k.locale)
 				pending, _, _ := a.syncPlanMetadata(st)
@@ -249,10 +267,13 @@ func (a *view) buildPlanPickerPopover(
 						label = m.PlanPanelTab()
 					}
 					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-						Key:      fmt.Sprintf("plan-pick-pending-%d", tabID),
-						Icon:     icons.FileText,
-						Title:    label,
-						Selected: func() bool { return st.RequestID != "" && st.RequestID == reqID },
+						Key:   fmt.Sprintf("plan-pick-pending-%d", tabID),
+						Icon:  icons.FileText,
+						Title: label,
+						Selected: func() bool {
+							_ = revTick()
+							return st.RequestID != "" && st.RequestID == reqID
+						},
 						OnClick: func() {
 							st.Title = pp.Title
 							st.FilePath = pp.File
@@ -269,10 +290,13 @@ func (a *view) buildPlanPickerPopover(
 				for idx, item := range st.Plans {
 					pl := item
 					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-						Key:      fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
-						Icon:     icons.FileText,
-						Title:    pl.Title,
-						Selected: func() bool { return st.RequestID == "" && pl.File == st.FilePath },
+						Key:   fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
+						Icon:  icons.FileText,
+						Title: pl.Title,
+						Selected: func() bool {
+							_ = revTick()
+							return st.RequestID == "" && pl.File == st.FilePath
+						},
 						OnClick: func() {
 							st.Title = pl.Title
 							st.FilePath = pl.File

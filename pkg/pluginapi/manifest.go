@@ -11,6 +11,7 @@ import (
 // RuntimeKind 表示 v2 插件后端运行轨道。
 type RuntimeKind string
 
+// RuntimeNativeBin 与 RuntimeNode 定义插件清单声明的进程运行时形态。
 const (
 	RuntimeNativeBin RuntimeKind = "native-bin"
 	RuntimeNode      RuntimeKind = "node"
@@ -36,6 +37,7 @@ type AssetDigest struct {
 // ActivationMode 表示插件激活策略。
 type ActivationMode string
 
+// ActivationOnDemand 与 ActivationOnStartup 定义插件激活时机策略。
 const (
 	ActivationOnDemand  ActivationMode = "onDemand"
 	ActivationOnStartup ActivationMode = "onStartup"
@@ -138,6 +140,7 @@ type ResourceSchemeDecl struct {
 // SearchHintRoot 表示 process.stdio 候选搜索目录允许的 7 大受控根锚点白名单。
 type SearchHintRoot string
 
+// SearchHintRootHome 等常量定义跨平台二进制探测路径的锚点根目录枚举。
 const (
 	SearchHintRootHome         SearchHintRoot = "HOME"
 	SearchHintRootPath         SearchHintRoot = "PATH"
@@ -174,6 +177,7 @@ type CapabilityGrant struct {
 // UISlotKind 表示 v2 插件可声明的隔离 HTML 槽位与原生轻槽位类型。
 type UISlotKind string
 
+// UISlotPage 等常量定义插件可声明的全部宿主 UI 扩展槽位类型。
 const (
 	// 第一层：隔离 HTML 视图槽位
 	UISlotPage             UISlotKind = "page"

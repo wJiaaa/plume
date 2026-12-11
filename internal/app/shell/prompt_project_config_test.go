@@ -201,10 +201,10 @@ func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testin
 	ctx := context.Background()
 
 	// 1. 准备两套不同身份预设，选中 "coding" 绑定到原会话 s1。
-	if h.app.RT.PromptPresets == nil {
-		h.app.RT.PromptPresets = prompt.NewPresetStore(h.app.DataDir, nil)
+	if h.app.RT.Data.PromptPresets == nil {
+		h.app.RT.Data.PromptPresets = prompt.NewPresetStore(h.app.DataDir, nil)
 	}
-	ps := h.app.RT.PromptPresets
+	ps := h.app.RT.Data.PromptPresets
 	if err := ps.Select("coding"); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testin
 
 	// 3. 切回 s1 并撤回至第 0 条（清空会话）：应同步清理内存 CompactionRuns/ContextEstimate/LastStop，并 Forget(s1) 使下轮采用最新全局 general 身份。
 	h.app.sessions.OpenSession(s1.ID)
-	h.app.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"}
+	h.app.Overlays.Confirms.Revert = &state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"}
 	sessionops.ConfirmRevertMessage(&h.app.App)
 	h.applyUntil("等待撤回清空完成", func() bool { return !v1.Truncating && len(v1.Messages) == 0 })
 	if len(v1.CompactionRuns) != 0 || v1.ContextEstimate != nil || v1.LastStop != nil {

@@ -281,8 +281,8 @@ func resolveMarketStore(s *state.App) *coremarket.Store {
 	if s == nil {
 		return nil
 	}
-	if s.RT != nil && s.RT.MarketStore != nil {
-		return s.RT.MarketStore
+	if s.RT != nil && s.RT.Ext != nil && s.RT.Ext.MarketStore != nil {
+		return s.RT.Ext.MarketStore
 	}
 	if strings.TrimSpace(s.DataDir) != "" {
 		return coremarket.NewStore(s.DataDir)

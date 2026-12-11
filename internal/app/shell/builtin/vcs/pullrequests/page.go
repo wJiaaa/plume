@@ -52,7 +52,7 @@ func (p *Plugin) BuildRailPage(_ locales.Messages, pageID string, width, _ float
 		return
 	}
 	p.ensureSignals()
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	reducedFn := p.prReducedFn(r, false)
 
 	stageMemo := ui.NewMemo(func() prStageKey {
@@ -91,23 +91,23 @@ func (p *Plugin) BuildRailPage(_ locales.Messages, pageID string, width, _ float
 	).Children(func() {
 		ui.DynamicOn(stageMemo.Get, func(sk prStageKey) {
 			if sk.signedOut {
-				p.buildSignedOutStagePane(r, c)
+				p.buildSignedOutStagePane(r)
 				return
 			}
 			if sk.selectedKey == "" {
-				p.buildEmptyDetailPane(r, c)
+				p.buildEmptyDetailPane(r)
 				return
 			}
-			p.buildDetailPane(r, c, sk.selectedKey, max(float32(320), width), reducedFn)
+			p.buildDetailPane(r, sk.selectedKey, max(float32(320), width), reducedFn)
 		})
 	})
 
 	ui.Show(p.pageBool(func() bool { return p.pendingConfirm != nil }), func() {
-		p.buildReviewConfirmDialog(r, c)
+		p.buildReviewConfirmDialog(r)
 	})
 }
 
-func (p *Plugin) buildSignedOutStagePane(r ui.Reader[theme.Palette], c *ui.Context) {
+func (p *Plugin) buildSignedOutStagePane(r ui.Reader[theme.Palette]) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("pr-stage-signed-out").Style(
@@ -116,11 +116,11 @@ func (p *Plugin) buildSignedOutStagePane(r ui.Reader[theme.Palette], c *ui.Conte
 		s.Padding(theme.Space24), s.Gap(theme.Space12), s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
 		ui.Icon(icons.GitPullRequestArrow).Style(s.Width(24), s.Height(24), s.TextColor(inkFaint))
-		ui.Text(prLocFn(c, locales.Messages.PrEmptyNoAccountsTitle)).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.TextAlign(s.Center))
-		ui.Text(prLocFn(c, locales.Messages.PrHostsSupported)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.TextAlign(s.Center))
+		ui.Text(prLocFn(locales.Messages.PrEmptyNoAccountsTitle)).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.TextAlign(s.Center))
+		ui.Text(prLocFn(locales.Messages.PrHostsSupported)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.TextAlign(s.Center))
 		action.Button(action.ButtonSpec{
 			Key:     "pr-stage-open-hosting-settings",
-			Label:   prLocFn(c, locales.Messages.PrEmptyAddAccount),
+			Label:   prLocFn(locales.Messages.PrEmptyAddAccount),
 			Icon:    icons.UserPlus,
 			Tone:    action.ToneOutline,
 			Size:    action.SizeMD,
@@ -158,7 +158,7 @@ func (p *Plugin) openHostingSettings() {
 }
 
 func (p *Plugin) buildSidebarAccountPills(
-	r ui.Reader[theme.Palette], c *ui.Context, kp string,
+	r ui.Reader[theme.Palette], kp string,
 	listSnapMemo *ui.Memo[*prListSnap], reducedFn func() bool,
 ) {
 	acctIDsMemo := ui.NewMemoFunc(func() []string {
@@ -202,7 +202,7 @@ func (p *Plugin) buildSidebarAccountPills(
 	}
 
 	ui.Row().Key(kp+"pr-acct-tabs").Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		allFn := prLocFn(c, locales.Messages.PrFilterAll)
+		allFn := prLocFn(locales.Messages.PrFilterAll)
 		emitPill(kp+"pr-acct-tab-all", allFn, p.pageRevBool(func() bool { return p.filterAccount == "" }), 0, func() {
 			p.filterAccount = ""
 			p.bumpPage()
@@ -397,8 +397,8 @@ func (p *Plugin) buildSidebarPRRow(
 					action.IconButton(action.IconSpec{
 						Key:        rowKey + "-ext",
 						Icon:       icons.ExternalLink,
-						Label:      prLocFn(c, locales.Messages.PrOpenExternal),
-						Tooltip:    prLocFn(c, locales.Messages.PrOpenExternal),
+						Label:      prLocFn(locales.Messages.PrOpenExternal),
+						Tooltip:    prLocFn(locales.Messages.PrOpenExternal),
 						Size:       22,
 						IconSize:   13,
 						ShrinkZero: true,

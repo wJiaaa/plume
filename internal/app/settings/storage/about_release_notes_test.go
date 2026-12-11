@@ -106,7 +106,7 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 	tester.Frame()
 
 	// 模拟打开存储清理确认弹窗并点击取消，验证响应式挂载卸载与信号干净度。
-	a.Overlays.StoragePurgeConfirm = &state.StoragePurgeConfirmState{Days: 30}
+	a.Overlays.Confirms.StoragePurge = &state.StoragePurgeConfirmState{Days: 30}
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find(m.SettingsStoragePurgeConfirmTitle()); !ok {
@@ -116,7 +116,7 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 		t.Fatalf("点击确认弹窗取消失败：%v", err)
 	}
 	tester.Frame()
-	if a.Overlays.StoragePurgeConfirm != nil {
+	if a.Overlays.Confirms.StoragePurge != nil {
 		t.Fatalf("取消后应清空 StoragePurgeConfirm")
 	}
 	assertCleanSignals(t, tester)

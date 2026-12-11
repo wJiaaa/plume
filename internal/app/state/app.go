@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
@@ -27,22 +28,22 @@ type App struct {
 	Signals kit.UISignals
 
 	// 数据目录、偏好与模型网关（主线程独占）
-	DataDir, ErrorText, GatewayError, ChatgptAccountLabel, LegacyHomeDir string
-	AgentRuntime                                                         AgentRuntimeState
-	NewModel                                                             ModelFactory
-	PendingToasts                                                        []ui.Toast
-	Prefs                                                                Preferences
-	Gateway                                                              magpie.Gateway
-	MagpieFallback                                                       providers.MagpieFallbackTracker
-	Providers, ChatgptProviders, PluginProviders                         []llm.ProviderConfig
-	ProviderRegistry                                                     *providers.Registry
-	ProviderStore                                                        *providers.Store
-	ChatgptSource                                                        *providers.ChatGPTSource
-	ProviderHTTPClient                                                   *http.Client
-	OpenExternalURL                                                      func(string) error
-	NewProviderModel                                                     func(ComposerModel) agent.Model
-	Models                                                               []ComposerModel
-	ModelIdx                                                             int
+	DataDir, ErrorText, GatewayError, ChatgptAccountLabel string
+	AgentRuntime                                          AgentRuntimeState
+	NewModel                                              ModelFactory
+	PendingToasts                                         []ui.Toast
+	Prefs                                                 Preferences
+	Gateway                                               magpie.Gateway
+	MagpieFallback                                        providers.MagpieFallbackTracker
+	Providers, ChatgptProviders, PluginProviders          []llm.ProviderConfig
+	ProviderRegistry                                      *providers.Registry
+	ProviderStore                                         *providers.Store
+	ChatgptSource                                         *providers.ChatGPTSource
+	ProviderHTTPClient                                    *http.Client
+	OpenExternalURL                                       func(string) error
+	NewProviderModel                                      func(ComposerModel) agent.Model
+	Models                                                []ComposerModel
+	ModelIdx                                              int
 
 	// 会话列表、视图缓存与导航历史
 	Sessions              []session.Summary
@@ -183,18 +184,39 @@ func (a *App) SessionUIEntryFor(sessionID string) *SessionUIEntry {
 func (a *App) SavePreferences() {
 	if a.RT != nil {
 		a.RT.PublishConfig(RuntimeConfig{RetryPolicy: a.Prefs.ResolvedRetryPolicy()})
-		if a.RT.AlwaysAllow != nil {
-			a.Prefs.AlwaysAllow = a.RT.AlwaysAllow.List()
+		if a.RT.Data != nil && a.RT.Data.AlwaysAllow != nil {
+			a.Prefs.AlwaysAllow = a.RT.Data.AlwaysAllow.List()
 		}
 	}
+	a.SyncSettingsSignals()
 	body, err := json.MarshalIndent(a.Prefs, "", "  ")
 	if err != nil {
 		a.ErrorText = err.Error()
 		return
 	}
-	if a.RT != nil && a.RT.PrefsWriter != nil {
-		a.RT.PrefsWriter.Write(body)
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.PrefsWriter != nil {
+		a.RT.Data.PrefsWriter.Write(body)
 	}
+}
+
+// AppearanceColorsSnap、AppearanceModeSnap 与 CodeAppearanceSnap 供设置子域消费细粒度外观快照，避免直引 state/prefs。
+type AppearanceColorsSnap = prefs.AppearanceColorsSnap
+type AppearanceModeSnap = prefs.AppearanceModeSnap
+type CodeAppearanceSnap = prefs.CodeAppearanceSnap
+
+// WatchSettingsDomainBridge 挂载粗粒度 DomainSettings/DomainOverlays 到细粒度信号的唯一差量桥接。
+func (a *App) WatchSettingsDomainBridge() {
+	_ = a.SettingsSignals()
+	firstSync := true
+	ui.Watch(func() uint64 {
+		return a.Signals.Watch(kit.DomainSettings) ^ (a.Signals.Watch(kit.DomainOverlays) << 1)
+	}, func(_, _ uint64) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		a.SyncSettingsSignals()
+	})
 }
 
 type toastWindowOwner struct {
@@ -503,18 +525,26 @@ func (a *App) SyncKeepAwake() {
 
 // CloseTransientPopovers 统一关闭全部临时下拉弹层、右键菜单、悬停预览卡与划词浮条。
 func (a *App) CloseTransientPopovers() {
+	hadOther := a.SessionList.Menu != nil || a.Workspace.ProjectMenu != nil ||
+		a.SessionList.ProjectSortMenuOpen || a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen ||
+		a.SessionList.Shortcuts.HasOverlay() || a.Overlays.Popovers.PermOpen ||
+		a.Overlays.Popovers.NotifyOpen || a.Overlays.Popovers.ThinkingOpen || a.Overlays.Popovers.ThinkingHelpOpen ||
+		a.SkinStudio.QuickPopoverOpen || a.Panels.PanelAddMenuOpen || a.Composer.QuotePreviewID != "" ||
+		a.Overlays.Popovers.FileCandidates != nil || a.Composer.Ac.Open || len(a.Panels.SessionWindows) > 0
 	a.DismissSidebarHoverCard()
-	a.CloseSessionMenu()
+	if a.SessionList.Menu != nil {
+		a.CloseSessionMenu()
+	}
 	a.Workspace.ProjectMenu = nil
 	a.SessionList.ProjectSortMenuOpen, a.Workspace.ProjectPickerOpen, a.Workspace.BranchMenuOpen = false, false, false
 	a.SessionList.Shortcuts.CloseTransient()
-	a.Overlays.PermMenuOpen, a.Overlays.ModelMenuOpen = false, false
-	a.Overlays.NotifyMenuOpen, a.Overlays.ContextMenuOpen = false, false
-	a.Overlays.ThinkingMenuOpen, a.Overlays.ThinkingHelpOpen = false, false
+	a.Overlays.Popovers.PermOpen, a.Overlays.ModelMenu.Open = false, false
+	a.Overlays.Popovers.NotifyOpen, a.Overlays.Popovers.ContextOpen = false, false
+	a.Overlays.Popovers.ThinkingOpen, a.Overlays.Popovers.ThinkingHelpOpen = false, false
 	a.SkinStudio.DismissQuickPopover()
 	a.ClosePanelAddMenu()
 	a.Composer.QuotePreviewID = ""
-	a.Overlays.FileCandidatesMenu = nil
+	a.Overlays.Popovers.FileCandidates = nil
 	a.Composer.Ac.Open = false
 	a.Overlays.EnvCard.CloseTransient()
 	a.AgentRuntime.Workflow.ClosePopovers()
@@ -523,7 +553,10 @@ func (a *App) CloseTransientPopovers() {
 	if v := a.CurrentView(); v != nil {
 		v.SelQuote.Dismiss()
 	}
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SyncOverlaySignals()
+	if hadOther || a.Overlays.Reactive == nil {
+		a.Signals.Notify(kit.DomainOverlays)
+	}
 }
 
 // ResolvedCodeFont 返回带中文回退链的最终生效代码字体栈。
@@ -542,7 +575,7 @@ func (a *App) OpenImageLightbox(images []LightboxImage, index int) {
 
 // CloseImageLightbox 关闭当前图片灯箱。
 func (a *App) CloseImageLightbox() {
-	a.Overlays.Lightbox = nil
+	a.Overlays.Lightbox.Active = nil
 	a.Signals.Notify(kit.DomainOverlays)
 }
 

@@ -230,21 +230,23 @@ func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testin
 	type cmdCall struct{ agentID, cwd string }
 	var calls []cmdCall
 	host := &Host{
-		EngineSlashCommands: func(agentID, cwd string) []commands.Entry {
-			calls = append(calls, cmdCall{agentID: agentID, cwd: cwd})
-			if agentID == "minimal" {
+		MediaHost: MediaHost{
+			EngineSlashCommands: func(agentID, cwd string) []commands.Entry {
+				calls = append(calls, cmdCall{agentID: agentID, cwd: cwd})
+				if agentID == "minimal" {
+					return []commands.Entry{
+						{Name: "compact", Description: "should be ignored"},
+						{Name: "global-help", Description: "引擎全局命令"},
+					}
+				}
 				return []commands.Entry{
 					{Name: "compact", Description: "should be ignored"},
-					{Name: "global-help", Description: "引擎全局命令"},
+					{Name: "plan", Description: "should be ignored"},
+					{Name: "review", Description: "审查当前分支改动", ArgumentHint: "[branch]"},
+					{Name: "REVIEW", Description: "duplicate"},
+					{Name: "audit", Description: "执行静态检查"},
 				}
-			}
-			return []commands.Entry{
-				{Name: "compact", Description: "should be ignored"},
-				{Name: "plan", Description: "should be ignored"},
-				{Name: "review", Description: "审查当前分支改动", ArgumentHint: "[branch]"},
-				{Name: "REVIEW", Description: "duplicate"},
-				{Name: "audit", Description: "执行静态检查"},
-			}
+			},
 		},
 	}
 
@@ -356,8 +358,10 @@ func TestManualCompactGuardedWhenEngineDisablesCompact(t *testing.T) {
 
 	submitted := false
 	host := &Host{
-		SubmitComposer: func(string, bool, func(string)) {
-			submitted = true
+		TurnQueueHost: TurnQueueHost{
+			SubmitComposer: func(string, bool, func(string)) {
+				submitted = true
+			},
 		},
 	}
 	v := newView(a, host)

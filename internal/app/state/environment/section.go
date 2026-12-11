@@ -5,9 +5,13 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -173,4 +177,387 @@ func HasAnyVisibleContent(prefs Prefs, sections []SectionSnapshot) bool {
 // CardSurfaceColor 返回环境卡片的实底表面色，与同列停靠的计划卡片统一采用 p.Float，保证深/浅主题同列双卡明度一致。
 func CardSurfaceColor(p theme.Palette) s.Color {
 	return p.Float
+}
+
+const (
+	// CardHeightSpringDur 是宽屏常驻概览卡片外框高度变化的临界阻尼弹簧时长（无过冲、连点实时转向）。
+	CardHeightSpringDur = 180 * time.Millisecond
+	// CardSectionRevealDur 是概览卡片中会话专属动态区块新现时的轻柔淡入上浮时长。
+	CardSectionRevealDur = 140 * time.Millisecond
+	// CardSectionRevealOffsetY 是会话专属动态区块新现时的垂直轻上浮位移。
+	CardSectionRevealOffsetY float32 = 4
+)
+
+// CardBandKey 汇总单个环境卡片分区的细粒度签名、可见性与当前会话标识，驱动 ui.DynamicOn 精确增量刷新。
+type CardBandKey struct {
+	Sig        uint64
+	HasVisible bool
+	SessionID  string
+}
+
+// CardBandSource 定义单个环境卡片分区的细粒度签名读取器与惰性快照构建函数。
+type CardBandSource struct {
+	Key   func() CardBandKey
+	Build func() []SectionSnapshot
+}
+
+// CardLiveSpec 为常驻外框环境卡片 BuildCardLive 提供响应式上下文、可用高度与五段独立分区源。
+type CardLiveSpec struct {
+	Context        func() ContextHost
+	MaxAvailHeight func() float32
+	Quick          CardBandSource
+	Head           CardBandSource
+	VCS            CardBandSource
+	Body           CardBandSource
+	Foot           CardBandSource
+}
+
+// IsSessionScopedSection 报告环境卡片分区是否属于会话专属动态区块（跨会话新现淡入、切走瞬卸）。
+func IsSessionScopedSection(place Place) bool {
+	return place == PlaceBackground || place == PlaceOutput || place == PlaceFoot
+}
+
+// attachSectionReveal 为新出现的会话专属区块附加纯 GPU 140ms 淡入与 4px 轻上浮落位，禁用 Scale 与 Mask。
+func attachSectionReveal(el ui.Element, reduced bool) {
+	if reduced {
+		return
+	}
+	spec := ui.Animation{Duration: CardSectionRevealDur, Ease: theme.EasePlumeOut, NonMotion: true}
+	prog := ui.NewAnimated(float32(0), spec)
+	prog.Animate(1, spec)
+	el.Style(
+		ui.LiveOpacity(prog),
+		ui.LivePose(func() s.Transform {
+			if k := prog.Get(); k < 0.999 {
+				return s.Transform{Y: CardSectionRevealOffsetY * (1 - k)}
+			}
+			return s.Transform{}
+		}),
+	)
+}
+
+func shouldRevealSessionSection(mountedReady bool, prevSID, curSID string, prevIDs map[SectionID]bool, secID SectionID) bool {
+	if !mountedReady {
+		return false
+	}
+	if prevSID != "" && curSID != "" && prevSID != curSID {
+		return true
+	}
+	return !prevIDs[secID]
+}
+
+func recordBandSectionIDs(secs []SectionSnapshot) map[SectionID]bool {
+	if len(secs) == 0 {
+		return nil
+	}
+	out := make(map[SectionID]bool, len(secs))
+	for _, sec := range secs {
+		out[sec.ID] = true
+	}
+	return out
+}
+
+func bandTopBorderAttr(r ui.Reader[theme.Palette], hasAbove func() bool) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if !hasAbove() {
+			return s.Attr{}
+		}
+		return s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(r.Get().LineFloat))
+	})
+}
+
+func buildLiveStaticBand(
+	r ui.Reader[theme.Palette],
+	key string,
+	bandKey *ui.Memo[CardBandKey],
+	buildFn func() []SectionSnapshot,
+	hasAbove func() bool,
+) {
+	ui.Show(func() bool { return bandKey.Get().HasVisible }, func() {
+		attrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space4, theme.Space6)}
+		if hasAbove != nil {
+			attrs = append(attrs, bandTopBorderAttr(r, hasAbove))
+		}
+		ui.Column().Key(key).Style(attrs...).Children(func() {
+			ui.DynamicOn(bandKey.Get, func(k CardBandKey) {
+				if !k.HasVisible || buildFn == nil {
+					return
+				}
+				for _, sec := range ui.Untrack(buildFn) {
+					if sec.Render == nil {
+						continue
+					}
+					render := sec.Render
+					ui.Column().Key("env-sec-" + string(sec.ID)).Style(s.Width(s.Fill)).Children(func() {
+						render()
+					})
+				}
+			})
+		})
+	})
+}
+
+// BuildCardLive 渲染宽屏常驻外框环境卡片：
+// 外框 env-card 与顶栏跨会话零销毁重建，五段分区各自通过细粒度签名按需增量更新；
+// 高度变化走 180ms 临界阻尼弹簧平滑伸缩，会话专属动态区切走瞬卸、新现播放 140ms 淡入与 4px 轻上浮。
+func BuildCardLive(st *State, spec CardLiveSpec) {
+	if st == nil || spec.Context == nil {
+		return
+	}
+	c := ui.Current()
+	r := theme.Reader()
+	initCtx := ui.Untrack(spec.Context)
+	st.ResetForSession(initCtx.SessionID, initCtx.CWD)
+	st.OverlayVisible = false
+
+	readReduced := func() bool {
+		return spec.Context().Reduced || r.Get().Reduced
+	}
+	peekReduced := func() bool {
+		return ui.Untrack(spec.Context).Reduced || r.Peek().Reduced
+	}
+	wantOpenFn := func() bool {
+		_ = st.Version()
+		ctx := spec.Context()
+		return st.IsEffectiveOpen(ModeDocked, Host{ContextHost: ctx}.currentPrefs())
+	}
+
+	quickKey := ui.NewMemo(spec.Quick.Key)
+	headKey := ui.NewMemo(spec.Head.Key)
+	vcsKey := ui.NewMemo(spec.VCS.Key)
+	bodyKey := ui.NewMemo(spec.Body.Key)
+	footKey := ui.NewMemo(spec.Foot.Key)
+	hasAnyMemo := ui.NewMemo(func() bool {
+		return quickKey.Get().HasVisible ||
+			headKey.Get().HasVisible ||
+			vcsKey.Get().HasVisible ||
+			bodyKey.Get().HasVisible ||
+			footKey.Get().HasVisible
+	})
+
+	heightSpring := ui.Animation{
+		Spring:    ui.SpringOptions{Duration: CardHeightSpringDur, Bounce: 0},
+		NonMotion: true,
+	}
+	heightAnim := ui.NewAnimated(float32(0), heightSpring)
+	heightReady := ui.NewSignal(false)
+	borderPad := float32(2)
+	lastTargetH := float32(0)
+
+	card := ui.Column().Key("env-card").Ref(&st.CardHandle).Style(
+		s.Width(s.Fill), s.MaxHeight(s.Percent(100)),
+		s.Shrink(1), s.MinHeight(0),
+		s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard), s.BorderColor(cur.LineFloat),
+				s.Background(CardSurfaceColor(cur)), theme.PopoverShadowAttr(cur.DarkMix),
+			)
+		}),
+		s.Dynamic(func() s.Attr {
+			if readReduced() || !heightReady.Get() {
+				return s.Attr{}
+			}
+			if h := heightAnim.Get(); h > 0 {
+				return s.Height(s.Px(h))
+			}
+			return s.Attr{}
+		}),
+	)
+	card.IgnoreInput(func() bool { return !wantOpenFn() })
+	card.ObserveInput(func(ev ui.InputEvent) {
+		if !ui.Untrack(wantOpenFn) {
+			return
+		}
+		if ev.Kind != ui.InputPointerDown || ev.Button != 1 || st.SectionsMenu {
+			return
+		}
+		b := card.Bounds()
+		st.CloseMenus()
+		st.SectionsMenu = true
+		st.UsePointAnchor = true
+		st.SectionsPoint = ui.Point{X: b.X + ev.X, Y: b.Y + ev.Y}
+		st.Touch()
+	})
+
+	cardSize := card.Size()
+	ui.Watch(func() float32 {
+		if !wantOpenFn() {
+			return 0
+		}
+		return cardSize.Get().Height
+	}, func(h, _ float32) {
+		st.LastCardHeight = h
+	})
+
+	cardMounted := false
+	c.Post(func() { cardMounted = true })
+
+	prevBodySID, prevFootSID := initCtx.SessionID, initCtx.SessionID
+	var prevBodyIDs, prevFootIDs map[SectionID]bool
+	firstBodyWatch, firstFootWatch := true, true
+	ui.Watch(bodyKey.Get, func(k, _ CardBandKey) {
+		if firstBodyWatch {
+			firstBodyWatch = false
+			return
+		}
+		if !k.HasVisible {
+			prevBodySID = k.SessionID
+			prevBodyIDs = nil
+		}
+	})
+	ui.Watch(footKey.Get, func(k, _ CardBandKey) {
+		if firstFootWatch {
+			firstFootWatch = false
+			return
+		}
+		if !k.HasVisible {
+			prevFootSID = k.SessionID
+			prevFootIDs = nil
+		}
+	})
+
+	var contentSize ui.Reader[ui.Size]
+	card.Children(func() {
+		content := ui.Column().Key("env-card-content").Style(
+			s.Width(s.Fill),
+			s.Dynamic(func() s.Attr {
+				maxH := float32(0)
+				if spec.MaxAvailHeight != nil {
+					maxH = spec.MaxAvailHeight()
+				}
+				if readReduced() || !heightReady.Get() {
+					if maxH > 0 {
+						return s.MaxHeight(s.Px(max(float32(120), maxH-borderPad)))
+					}
+					return s.Attr{}
+				}
+				if maxH > 0 {
+					return s.Of(
+						s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+						s.MaxHeight(s.Px(max(float32(120), maxH-borderPad))),
+					)
+				}
+				return s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0))
+			}),
+		)
+		contentSize = content.Size()
+		content.Children(func() {
+			topHost := Host{ContextHost: ContextHost{
+				OnCloseSubMenus: func() {
+					if fn := ui.Untrack(spec.Context).OnCloseSubMenus; fn != nil {
+						fn()
+					}
+				},
+			}}
+			buildCardTopHeader(r, st, topHost)
+
+			buildLiveStaticBand(r, "env-card-quick", quickKey, spec.Quick.Build, nil)
+			buildLiveStaticBand(r, "env-card-head", headKey, spec.Head.Build, func() bool {
+				return quickKey.Get().HasVisible
+			})
+			buildLiveStaticBand(r, "env-card-vcs", vcsKey, spec.VCS.Build, func() bool {
+				return quickKey.Get().HasVisible || headKey.Get().HasVisible
+			})
+
+			ui.Show(func() bool { return bodyKey.Get().HasVisible }, func() {
+				bodyScroll := st.EnsureBodyScroll()
+				ui.Column().Key("env-card-body-wrap").Style(
+					s.Width(s.Fill), s.Shrink(1), s.MinHeight(0),
+					bandTopBorderAttr(r, func() bool {
+						return quickKey.Get().HasVisible || headKey.Get().HasVisible || vcsKey.Get().HasVisible
+					}),
+				).Children(func() {
+					layout.NativeScroll("env-card-body", bodyScroll, layout.NativeScrollOptions{
+						FitContent:  true,
+						GuardNested: true,
+						TopInset:    2,
+						BottomInset: 6,
+					}, func() {
+						ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space8, 0)).Children(func() {
+							ui.DynamicOn(bodyKey.Get, func(k CardBandKey) {
+								if !k.HasVisible || spec.Body.Build == nil {
+									return
+								}
+								secs := ui.Untrack(spec.Body.Build)
+								host := Host{ContextHost: ui.Untrack(spec.Context)}
+								for i, sec := range secs {
+									reveal := shouldRevealSessionSection(cardMounted, prevBodySID, k.SessionID, prevBodyIDs, sec.ID)
+									buildGroupWithReveal(r, host, sec, i > 0, readReduced, reveal)
+								}
+								prevBodySID = k.SessionID
+								prevBodyIDs = recordBandSectionIDs(secs)
+							})
+						})
+					})
+					buildCardBodyBottomFade(r, bodyScroll)
+				})
+			})
+
+			ui.Show(func() bool { return !hasAnyMemo.Get() }, func() {
+				ui.DynamicOn(c.Locale, func(loc string) {
+					buildEmptySectionsPrompt(locales.In(loc), st)
+				})
+			})
+
+			ui.Show(func() bool { return footKey.Get().HasVisible }, func() {
+				ui.Column().Key("env-card-foot").Style(
+					s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space4, theme.Space6),
+					bandTopBorderAttr(r, func() bool {
+						return quickKey.Get().HasVisible || headKey.Get().HasVisible || vcsKey.Get().HasVisible || bodyKey.Get().HasVisible
+					}),
+				).Children(func() {
+					ui.DynamicOn(footKey.Get, func(k CardBandKey) {
+						if !k.HasVisible || spec.Foot.Build == nil {
+							return
+						}
+						secs := ui.Untrack(spec.Foot.Build)
+						for _, sec := range secs {
+							if sec.Render == nil {
+								continue
+							}
+							render := sec.Render
+							secEl := ui.Column().Key("env-sec-" + string(sec.ID)).Style(s.Width(s.Fill))
+							if shouldRevealSessionSection(cardMounted, prevFootSID, k.SessionID, prevFootIDs, sec.ID) {
+								attachSectionReveal(secEl, ui.Untrack(readReduced))
+							}
+							secEl.Children(func() { render() })
+						}
+						prevFootSID = k.SessionID
+						prevFootIDs = recordBandSectionIDs(secs)
+					})
+				})
+			})
+		})
+	})
+
+	if contentSize != nil {
+		ui.Watch(func() float32 {
+			return contentSize.Get().Height
+		}, func(innerH, _ float32) {
+			if innerH <= 0 {
+				return
+			}
+			if !heightReady.Peek() {
+				if ch := cardSize.Peek().Height; ch >= innerH && ch-innerH <= 6 {
+					borderPad = ch - innerH
+				}
+				target := innerH + borderPad
+				lastTargetH = target
+				heightAnim.Jump(target)
+				heightReady.Set(true)
+				return
+			}
+			target := innerH + borderPad
+			if target-lastTargetH <= 0.5 && lastTargetH-target <= 0.5 {
+				return
+			}
+			lastTargetH = target
+			if peekReduced() {
+				heightAnim.Jump(target)
+			} else {
+				heightAnim.Animate(target, heightSpring)
+			}
+		})
+	}
 }

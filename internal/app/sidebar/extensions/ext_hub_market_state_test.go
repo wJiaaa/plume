@@ -60,19 +60,23 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 
 	host := HubHost{
 		Reduced: true,
-		PluginSources: []coremarket.ResolvedPluginSource{
-			{ID: "com.plumeai.acp", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/com.plumeai.acp"},
-			{ID: "com.plumeai.codex", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/com.plumeai.codex", Shadows: []string{"market:/tmp/plugins/com.plumeai.codex"}},
-			{ID: "vendor.devpath", Origin: coremarket.OriginEnvPath, Dir: "/tmp/dev/vendor.devpath"},
-			{ID: "vendor.marketok", Origin: coremarket.OriginMarket, Dir: "/tmp/plugins/vendor.marketok"},
-			{ID: "vendor.marketonly", Origin: coremarket.OriginMarket, Dir: "/tmp/plugins/vendor.marketonly"},
+		PluginSources: func() []coremarket.ResolvedPluginSource {
+			return []coremarket.ResolvedPluginSource{
+				{ID: "com.plumeai.acp", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/com.plumeai.acp"},
+				{ID: "com.plumeai.codex", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/com.plumeai.codex", Shadows: []string{"market:/tmp/plugins/com.plumeai.codex"}},
+				{ID: "vendor.devpath", Origin: coremarket.OriginEnvPath, Dir: "/tmp/dev/vendor.devpath"},
+				{ID: "vendor.marketok", Origin: coremarket.OriginMarket, Dir: "/tmp/plugins/vendor.marketok"},
+				{ID: "vendor.marketonly", Origin: coremarket.OriginMarket, Dir: "/tmp/plugins/vendor.marketonly"},
+			}
 		},
-		PluginMeta: map[string]stateext.InstalledPluginMeta{
-			"com.plumeai.acp":   {ID: "com.plumeai.acp", Origin: "local", Dir: "/tmp/local-plugins/com.plumeai.acp", Status: "enabled"},
-			"com.plumeai.codex": {ID: "com.plumeai.codex", Origin: "local", Dir: "/tmp/local-plugins/com.plumeai.codex", Status: "enabled"},
-			"vendor.devpath":    {ID: "vendor.devpath", Origin: "env", Dir: "/tmp/dev/vendor.devpath", Status: "enabled"},
-			"vendor.marketok":   {ID: "vendor.marketok", Origin: "market", Dir: "/tmp/plugins/vendor.marketok", Status: "enabled"},
-			"vendor.marketonly": {ID: "vendor.marketonly", Origin: "market", Dir: "/tmp/plugins/vendor.marketonly", Status: "enabled"},
+		PluginMeta: func() map[string]stateext.InstalledPluginMeta {
+			return map[string]stateext.InstalledPluginMeta{
+				"com.plumeai.acp":   {ID: "com.plumeai.acp", Origin: "local", Dir: "/tmp/local-plugins/com.plumeai.acp", Status: "enabled"},
+				"com.plumeai.codex": {ID: "com.plumeai.codex", Origin: "local", Dir: "/tmp/local-plugins/com.plumeai.codex", Status: "enabled"},
+				"vendor.devpath":    {ID: "vendor.devpath", Origin: "env", Dir: "/tmp/dev/vendor.devpath", Status: "enabled"},
+				"vendor.marketok":   {ID: "vendor.marketok", Origin: "market", Dir: "/tmp/plugins/vendor.marketok", Status: "enabled"},
+				"vendor.marketonly": {ID: "vendor.marketonly", Origin: "market", Dir: "/tmp/plugins/vendor.marketonly", Status: "enabled"},
+			}
 		},
 		OnInstallMarketEntry:   func(coremarket.Entry) {},
 		OnUninstallMarketEntry: func(coremarket.Entry) {},
@@ -179,15 +183,19 @@ func TestMarketCatalogReflectsPluginRuntimeStatesDisabledPendingAndFailed(t *tes
 
 	host := HubHost{
 		Reduced: true,
-		PluginSources: []coremarket.ResolvedPluginSource{
-			{ID: "vendor.disabled", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/vendor.disabled"},
-			{ID: "vendor.pending", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/vendor.pending"},
-			{ID: "vendor.failed", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/vendor.failed"},
+		PluginSources: func() []coremarket.ResolvedPluginSource {
+			return []coremarket.ResolvedPluginSource{
+				{ID: "vendor.disabled", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/vendor.disabled"},
+				{ID: "vendor.pending", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/vendor.pending"},
+				{ID: "vendor.failed", Origin: coremarket.OriginLocal, Dir: "/tmp/local-plugins/vendor.failed"},
+			}
 		},
-		PluginMeta: map[string]stateext.InstalledPluginMeta{
-			"vendor.disabled": {ID: "vendor.disabled", Origin: "local", Dir: "/tmp/local-plugins/vendor.disabled", Status: "disabled"},
-			"vendor.pending":  {ID: "vendor.pending", Origin: "local", Dir: "/tmp/local-plugins/vendor.pending", Status: "unavailable", LocalTrustPending: true},
-			"vendor.failed":   {ID: "vendor.failed", Origin: "local", Dir: "/tmp/local-plugins/vendor.failed", Status: "unavailable", Reason: "manifest_invalid"},
+		PluginMeta: func() map[string]stateext.InstalledPluginMeta {
+			return map[string]stateext.InstalledPluginMeta{
+				"vendor.disabled": {ID: "vendor.disabled", Origin: "local", Dir: "/tmp/local-plugins/vendor.disabled", Status: "disabled"},
+				"vendor.pending":  {ID: "vendor.pending", Origin: "local", Dir: "/tmp/local-plugins/vendor.pending", Status: "unavailable", LocalTrustPending: true},
+				"vendor.failed":   {ID: "vendor.failed", Origin: "local", Dir: "/tmp/local-plugins/vendor.failed", Status: "unavailable", Reason: "manifest_invalid"},
+			}
 		},
 	}
 

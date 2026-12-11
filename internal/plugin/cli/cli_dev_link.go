@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/host/trust"
 )
 
@@ -142,7 +143,7 @@ func writeShimAtomic(shimPath string, data []byte, perm os.FileMode) error {
 	if err := os.Chmod(tmpName, perm); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, shimPath); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpName, shimPath); err != nil {
 		return err
 	}
 	cleanup = false

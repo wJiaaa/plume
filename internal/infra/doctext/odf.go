@@ -9,6 +9,31 @@ import (
 	"strings"
 )
 
+type odpExtractor struct {
+	sections []string
+	bodyBuf  strings.Builder
+	notesBuf strings.Builder
+	inPage   bool
+	inNotes  bool
+	inPara   bool
+	pageNum  int
+}
+
+type odsExtractor struct {
+	sections   []string
+	totalChars int
+	sc         sheetCollector
+	curRow     []string
+	cellBuf    strings.Builder
+	sheetName  string
+	repeatCols int
+	inTable    bool
+	inRow      bool
+	inCell     bool
+	inP        bool
+	stopped    bool
+}
+
 func extractODT(raw []byte) (*Result, error) {
 	_, byName, err := openZipBytes(raw)
 	if err != nil {
@@ -48,73 +73,87 @@ func extractODP(raw []byte) (*Result, error) {
 		return nil, err
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var sections []string
-	var bodyBuf, notesBuf strings.Builder
-	inPage, inNotes, inPara := false, false, false
-	pageNum := 0
-
+	ex := &odpExtractor{}
 	for {
 		tok, err := dec.Token()
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "page":
-				inPage = true
-				pageNum++
-				bodyBuf.Reset()
-				notesBuf.Reset()
-			case "notes":
-				inNotes = true
-			case "p", "h":
-				inPara = true
-			case "tab":
-				if inPara {
-					writeODPTarget(&bodyBuf, &notesBuf, inNotes, "\t")
-				}
-			case "line-break":
-				if inPara {
-					writeODPTarget(&bodyBuf, &notesBuf, inNotes, "\n")
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "p", "h":
-				if inPara {
-					writeODPTarget(&bodyBuf, &notesBuf, inNotes, "\n")
-					inPara = false
-				}
-			case "notes":
-				inNotes = false
-			case "page":
-				if inPage {
-					body := TidyText(bodyBuf.String())
-					notes := TidyText(notesBuf.String())
-					var sec strings.Builder
-					fmt.Fprintf(&sec, "## 第 %d 页", pageNum)
-					if body != "" {
-						sec.WriteByte('\n')
-						sec.WriteString(body)
-					}
-					if notes != "" {
-						sec.WriteString("\n（备注）")
-						sec.WriteString(notes)
-					}
-					if body != "" || notes != "" {
-						sections = append(sections, sec.String())
-					}
-					inPage = false
-				}
-			}
-		case xml.CharData:
-			if inPage && inPara {
-				writeODPTarget(&bodyBuf, &notesBuf, inNotes, string(t))
-			}
+		ex.handleToken(tok)
+	}
+	return finalizeResult(strings.Join(ex.sections, "\n\n"), ex.pageNum), nil
+}
+
+func (e *odpExtractor) handleToken(tok xml.Token) {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		e.onStart(t.Name.Local)
+	case xml.EndElement:
+		e.onEnd(t.Name.Local)
+	case xml.CharData:
+		if e.inPage && e.inPara {
+			writeODPTarget(&e.bodyBuf, &e.notesBuf, e.inNotes, string(t))
 		}
 	}
-	return finalizeResult(strings.Join(sections, "\n\n"), pageNum), nil
+}
+
+func (e *odpExtractor) onStart(local string) {
+	switch local {
+	case "page":
+		e.inPage = true
+		e.pageNum++
+		e.bodyBuf.Reset()
+		e.notesBuf.Reset()
+	case "notes":
+		e.inNotes = true
+	case "p", "h":
+		e.inPara = true
+	case "tab":
+		if e.inPara {
+			writeODPTarget(&e.bodyBuf, &e.notesBuf, e.inNotes, "\t")
+		}
+	case "line-break":
+		if e.inPara {
+			writeODPTarget(&e.bodyBuf, &e.notesBuf, e.inNotes, "\n")
+		}
+	}
+}
+
+func (e *odpExtractor) onEnd(local string) {
+	switch local {
+	case "p", "h":
+		if e.inPara {
+			writeODPTarget(&e.bodyBuf, &e.notesBuf, e.inNotes, "\n")
+			e.inPara = false
+		}
+	case "notes":
+		e.inNotes = false
+	case "page":
+		e.finishPage()
+	}
+}
+
+func (e *odpExtractor) finishPage() {
+	if !e.inPage {
+		return
+	}
+	e.inPage = false
+	body := TidyText(e.bodyBuf.String())
+	notes := TidyText(e.notesBuf.String())
+	if body == "" && notes == "" {
+		return
+	}
+	var sec strings.Builder
+	fmt.Fprintf(&sec, "## 第 %d 页", e.pageNum)
+	if body != "" {
+		sec.WriteByte('\n')
+		sec.WriteString(body)
+	}
+	if notes != "" {
+		sec.WriteString("\n（备注）")
+		sec.WriteString(notes)
+	}
+	e.sections = append(e.sections, sec.String())
 }
 
 func extractODS(raw []byte) (*Result, error) {
@@ -132,98 +171,130 @@ func extractODS(raw []byte) (*Result, error) {
 		return nil, err
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var sections []string
-	totalChars := 0
-	var sc sheetCollector
-	var curRow []string
-	var cellBuf strings.Builder
-	sheetName := ""
-	repeatCols := 1
-	inTable, inRow, inCell, inP := false, false, false, false
-
-	for totalChars < maxSheetOutputChars {
+	ex := &odsExtractor{repeatCols: 1}
+	for ex.totalChars < maxSheetOutputChars && !ex.stopped {
 		tok, err := dec.Token()
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "table":
-				inTable = true
-				sc = sheetCollector{}
-				sheetName = "Sheet"
-				for _, a := range t.Attr {
-					if a.Name.Local == "name" && a.Value != "" {
-						sheetName = a.Value
-					}
-				}
-			case "table-row":
-				if inTable {
-					inRow = true
-					curRow = nil
-				}
-			case "table-cell":
-				if inRow {
-					inCell = true
-					cellBuf.Reset()
-					repeatCols = 1
-					for _, a := range t.Attr {
-						if a.Name.Local == "number-columns-repeated" {
-							if n, err := strconv.Atoi(a.Value); err == nil && n > 1 && n <= 256 {
-								repeatCols = n
-							}
-						}
-					}
-				}
-			case "p":
-				if inCell {
-					inP = true
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "p":
-				inP = false
-			case "table-cell":
-				if inCell {
-					val := strings.TrimSpace(cellBuf.String())
-					if val != "" || repeatCols <= 16 {
-						for k := 0; k < repeatCols && len(curRow) < 2048; k++ {
-							curRow = append(curRow, val)
-						}
-					}
-					inCell = false
-				}
-			case "table-row":
-				if inRow {
-					if !appendODSRowWithLimit(&sc, curRow) {
-						if csvBody := sc.CSV(); csvBody != "" {
-							sec := fmt.Sprintf("## %s\n%s", sheetName, csvBody)
-							sections = append(sections, sec)
-							totalChars += len(sec)
-						}
-						return finalizeResult(strings.Join(sections, "\n\n"), len(sections)), nil
-					}
-				}
-				inRow = false
-			case "table":
-				if inTable {
-					if csvBody := sc.CSV(); csvBody != "" {
-						sec := fmt.Sprintf("## %s\n%s", sheetName, csvBody)
-						sections = append(sections, sec)
-						totalChars += len(sec)
-					}
-					inTable = false
-				}
-			}
-		case xml.CharData:
-			if inCell && inP {
-				cellBuf.Write(t)
-			}
+		ex.handleToken(tok)
+	}
+	return finalizeResult(strings.Join(ex.sections, "\n\n"), len(ex.sections)), nil
+}
+
+func (e *odsExtractor) handleToken(tok xml.Token) {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		e.onStart(t)
+	case xml.EndElement:
+		e.onEnd(t.Name.Local)
+	case xml.CharData:
+		if e.inCell && e.inP {
+			e.cellBuf.Write(t)
 		}
 	}
-	return finalizeResult(strings.Join(sections, "\n\n"), len(sections)), nil
+}
+
+func (e *odsExtractor) onStart(se xml.StartElement) {
+	switch se.Name.Local {
+	case "table":
+		e.startTable(se.Attr)
+	case "table-row":
+		if e.inTable {
+			e.inRow = true
+			e.curRow = nil
+		}
+	case "table-cell":
+		e.startCell(se.Attr)
+	case "p":
+		if e.inCell {
+			e.inP = true
+		}
+	}
+}
+
+func (e *odsExtractor) onEnd(local string) {
+	switch local {
+	case "p":
+		e.inP = false
+	case "table-cell":
+		e.endCell()
+	case "table-row":
+		e.endRow()
+	case "table":
+		e.endTable()
+	}
+}
+
+func (e *odsExtractor) startTable(attrs []xml.Attr) {
+	e.inTable = true
+	e.sc = sheetCollector{}
+	e.sheetName = "Sheet"
+	for _, a := range attrs {
+		if a.Name.Local == "name" && a.Value != "" {
+			e.sheetName = a.Value
+		}
+	}
+}
+
+func (e *odsExtractor) startCell(attrs []xml.Attr) {
+	if !e.inRow {
+		return
+	}
+	e.inCell = true
+	e.cellBuf.Reset()
+	e.repeatCols = 1
+	for _, a := range attrs {
+		if a.Name.Local != "number-columns-repeated" {
+			continue
+		}
+		if n, err := strconv.Atoi(a.Value); err == nil && n > 1 && n <= 256 {
+			e.repeatCols = n
+		}
+	}
+}
+
+func (e *odsExtractor) endCell() {
+	if !e.inCell {
+		return
+	}
+	e.inCell = false
+	val := strings.TrimSpace(e.cellBuf.String())
+	if val == "" && e.repeatCols > 16 {
+		return
+	}
+	for k := 0; k < e.repeatCols && len(e.curRow) < 2048; k++ {
+		e.curRow = append(e.curRow, val)
+	}
+}
+
+func (e *odsExtractor) endRow() {
+	if !e.inRow {
+		return
+	}
+	e.inRow = false
+	if !appendODSRowWithLimit(&e.sc, e.curRow) {
+		e.flushSection()
+		e.stopped = true
+	}
+}
+
+func (e *odsExtractor) endTable() {
+	if !e.inTable {
+		return
+	}
+	e.flushSection()
+	e.inTable = false
+}
+
+func (e *odsExtractor) flushSection() {
+	csvBody := e.sc.CSV()
+	if csvBody == "" {
+		return
+	}
+	sec := fmt.Sprintf("## %s\n%s", e.sheetName, csvBody)
+	e.sections = append(e.sections, sec)
+	e.totalChars += len(sec)
 }
 
 func writeODPTarget(body, notes *strings.Builder, inNotes bool, s string) {
@@ -243,33 +314,42 @@ func extractODFText(data []byte) string {
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "p", "h":
-				inPara = true
-			case "tab":
-				if inPara {
-					b.WriteByte('\t')
-				}
-			case "line-break":
-				if inPara {
-					b.WriteByte('\n')
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "p", "h":
-				b.WriteByte('\n')
-				inPara = false
-			}
-		case xml.CharData:
-			if inPara {
-				b.Write(t)
-			}
-		}
+		inPara = stepODFTextToken(&b, inPara, tok)
 	}
 	return b.String()
+}
+
+func stepODFTextToken(b *strings.Builder, inPara bool, tok xml.Token) bool {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		return stepODFTextStart(b, inPara, t.Name.Local)
+	case xml.EndElement:
+		if t.Name.Local == "p" || t.Name.Local == "h" {
+			b.WriteByte('\n')
+			return false
+		}
+	case xml.CharData:
+		if inPara {
+			b.Write(t)
+		}
+	}
+	return inPara
+}
+
+func stepODFTextStart(b *strings.Builder, inPara bool, local string) bool {
+	switch local {
+	case "p", "h":
+		return true
+	case "tab":
+		if inPara {
+			b.WriteByte('\t')
+		}
+	case "line-break":
+		if inPara {
+			b.WriteByte('\n')
+		}
+	}
+	return inPara
 }
 
 func extractODFHeaderFooterText(data []byte) string {
@@ -281,32 +361,46 @@ func extractODFHeaderFooterText(data []byte) string {
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "header", "footer", "header-left", "footer-left":
-				inHF = true
-			case "p", "h":
-				if inHF {
-					inPara = true
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "header", "footer", "header-left", "footer-left":
-				inHF = false
-				inPara = false
-			case "p", "h":
-				if inPara {
-					b.WriteByte('\n')
-					inPara = false
-				}
-			}
-		case xml.CharData:
-			if inHF && inPara {
-				b.Write(t)
-			}
-		}
+		inHF, inPara = stepODFHeaderFooterToken(&b, inHF, inPara, tok)
 	}
 	return b.String()
+}
+
+func stepODFHeaderFooterToken(b *strings.Builder, inHF, inPara bool, tok xml.Token) (bool, bool) {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		return stepODFHeaderFooterStart(inHF, inPara, t.Name.Local)
+	case xml.EndElement:
+		return stepODFHeaderFooterEnd(b, inHF, inPara, t.Name.Local)
+	case xml.CharData:
+		if inHF && inPara {
+			b.Write(t)
+		}
+	}
+	return inHF, inPara
+}
+
+func stepODFHeaderFooterStart(inHF, inPara bool, local string) (bool, bool) {
+	switch local {
+	case "header", "footer", "header-left", "footer-left":
+		return true, inPara
+	case "p", "h":
+		if inHF {
+			return inHF, true
+		}
+	}
+	return inHF, inPara
+}
+
+func stepODFHeaderFooterEnd(b *strings.Builder, inHF, inPara bool, local string) (bool, bool) {
+	switch local {
+	case "header", "footer", "header-left", "footer-left":
+		return false, false
+	case "p", "h":
+		if inPara {
+			b.WriteByte('\n')
+			return inHF, false
+		}
+	}
+	return inHF, inPara
 }

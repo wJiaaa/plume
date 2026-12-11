@@ -370,10 +370,10 @@ func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string
 		return
 	}
 	s, ok := a.FindSession(sessionID)
-	if !ok || s.ProjectID != "" || s.CWD != "" || a.RT == nil || a.RT.Store == nil {
+	if !ok || s.ProjectID != "" || s.CWD != "" || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
-	store := a.RT.Store
+	store := a.RT.Data.Store
 	hasDispatch := a.RT.HasDispatch()
 	update := a.RT.Dispatch
 	sid := sessionID

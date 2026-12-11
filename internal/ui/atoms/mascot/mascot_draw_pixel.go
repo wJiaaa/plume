@@ -193,7 +193,20 @@ func drawPixelMascot(painter *ui.Painter, _ *ui.Path, r ui.Rect, pose Pose, col 
 	g.rect(scrX+1, scrY, 8, 1, s.Hex("#ffffff").Alpha(alpha*0.07))
 
 	// 6. 屏幕内像素眼与表情。
-	drawPixelEyes(g, scrX, scrY, step, pose, col, alpha, isThink, isWrite, isDone, isErr, isStop)
+	eyeMood := pixelEyeNormal
+	switch {
+	case isErr:
+		eyeMood = pixelEyeError
+	case isStop:
+		eyeMood = pixelEyeStop
+	case isDone:
+		eyeMood = pixelEyeDone
+	case isThink:
+		eyeMood = pixelEyeThink
+	case isWrite:
+		eyeMood = pixelEyeWrite
+	}
+	drawPixelEyes(g, scrX, scrY, step, pose, col, alpha, eyeMood)
 
 	// 7. 专属像素道具：thinking 右上 9×5 像素思考云（3 颗跑马灯点）/ writing 下方 16×3 闪烁键盘。
 	if pose.ThinkWeight > 0.25 {
@@ -204,10 +217,18 @@ func drawPixelMascot(painter *ui.Painter, _ *ui.Path, r ui.Rect, pose Pose, col 
 	}
 }
 
-func drawPixelEyes(
-	g pixelGrid, scrX, scrY int, step int64, pose Pose, col ResolvedColors, alpha float32,
-	isThink, isWrite, isDone, isErr, isStop bool,
-) {
+type pixelEyeMood uint8
+
+const (
+	pixelEyeNormal pixelEyeMood = iota
+	pixelEyeThink
+	pixelEyeWrite
+	pixelEyeDone
+	pixelEyeError
+	pixelEyeStop
+)
+
+func drawPixelEyes(g pixelGrid, scrX, scrY int, step int64, pose Pose, col ResolvedColors, alpha float32, mood pixelEyeMood) {
 	eyeCol := col.PixelEye.Alpha(alpha)
 
 	// 悬停视线（整像素偏移 ±1）。
@@ -218,8 +239,8 @@ func drawPixelEyes(
 		hoverDX = -1
 	}
 
-	switch {
-	case isErr:
+	switch mood {
+	case pixelEyeError:
 		// 危险玫红色 3×3 像素叉眼 × ×（严格 5 像素 X 锐利清晰）。
 		errCol := col.PixelErrorEye.Alpha(alpha)
 		for _, ox := range [2]int{scrX + 1, scrX + 6} {
@@ -230,12 +251,12 @@ func drawPixelEyes(
 			g.px(ox, oy+2, errCol)
 			g.px(ox+2, oy+2, errCol)
 		}
-	case isStop:
+	case pixelEyeStop:
 		// 屏暗像素闭眼 - -。
 		dimEye := eyeCol.Alpha(alpha * 0.62)
 		g.rect(scrX+2, scrY+2, 2, 1, dimEye)
 		g.rect(scrX+6, scrY+2, 2, 1, dimEye)
-	case isDone:
+	case pixelEyeDone:
 		// ^ ^ 像素笑眼 + 脸颊 1×1 像素腮红。
 		for _, ox := range [2]int{scrX + 1, scrX + 6} {
 			g.px(ox+1, scrY+1, eyeCol)
@@ -245,11 +266,11 @@ func drawPixelEyes(
 		blush := col.PixelBlush.Alpha(alpha)
 		g.px(scrX, scrY+3, blush)
 		g.px(scrX+9, scrY+3, blush)
-	case isThink:
+	case pixelEyeThink:
 		// 眼缩 2×2 向右看（望向右上思考云）。
 		g.rect(scrX+3, scrY+1, 2, 2, eyeCol)
 		g.rect(scrX+7, scrY+1, 2, 2, eyeCol)
-	case isWrite:
+	case pixelEyeWrite:
 		// 眼俯视扫描（2×2 位于屏幕下缘并左右巡检）。
 		scan := int((step / 10) % 4)
 		dx := 0

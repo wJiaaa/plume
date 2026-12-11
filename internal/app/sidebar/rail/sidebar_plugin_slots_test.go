@@ -79,7 +79,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 		},
 		CurrentID:   "s1",
 		SessionList: sidebarsess.NewSessionListState(),
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(string) bool { return false },

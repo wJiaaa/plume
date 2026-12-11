@@ -59,6 +59,7 @@ type ModelContextResult struct {
 // StepEndAction 表示 step.end 钩子对单步收尾的控制指令。
 type StepEndAction string
 
+// StepEndPass 等常量定义单步结束后钩子返回的控制流处置动作。
 const (
 	StepEndPass     StepEndAction = ""
 	StepEndContinue StepEndAction = "continue"

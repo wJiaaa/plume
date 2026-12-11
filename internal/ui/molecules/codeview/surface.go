@@ -128,10 +128,11 @@ func codeInkOf(ct *editor.Theme, p theme.Palette) s.Color {
 }
 
 func renderLiveSpans(
-	r ui.Reader[theme.Palette], initP theme.Palette, full, preview []ui.Span,
+	r ui.Reader[theme.Palette], full, preview []ui.Span,
 	clipped bool, expanded *ui.Signal[bool], lineHeight float32, grow bool,
 	rebuild func(cur theme.Palette) ([]ui.Span, []ui.Span),
 ) {
+	initP := r.Peek()
 	attrs := []s.Attr{s.LineHeight(lineHeight)}
 	if grow {
 		attrs = append(attrs, s.Grow(1), s.MinWidth(0))

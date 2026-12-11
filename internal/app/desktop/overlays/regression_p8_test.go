@@ -18,11 +18,13 @@ import (
 func TestP8CmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 	a := &state.App{Prefs: state.DefaultPreferences()}
 	a.Prefs.ReduceMotion = "off"
-	a.Overlays.CmdKOpen = true
-	a.Overlays.CmdKActive = 0
+	a.Overlays.CmdK.Open = true
+	a.Overlays.CmdK.Active = 0
 
 	h := &Host{
-		ProjectNameForSession: func(session.Summary) string { return "" },
+		SessionActionsHost: SessionActionsHost{
+			ProjectNameForSession: func(session.Summary) string { return "" },
+		},
 	}
 	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
 
@@ -48,19 +50,19 @@ func TestP8CmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 			t.Fatalf("Cmd+K 开启期间 .Modal() 应屏蔽底层按钮无障碍节点：%#v", info)
 		}
 	}
-	if !a.Overlays.CmdKInputHandle.Valid() || !ui.Untrack(a.Overlays.CmdKInputHandle.Focused) {
-		t.Fatalf("Cmd+K 打开后搜索框应自动获焦：valid=%v", a.Overlays.CmdKInputHandle.Valid())
+	if !a.Overlays.CmdK.InputHandle.Valid() || !ui.Untrack(a.Overlays.CmdK.InputHandle.Focused) {
+		t.Fatalf("Cmd+K 打开后搜索框应自动获焦：valid=%v", a.Overlays.CmdK.InputHandle.Valid())
 	}
 	tester.Key(0, ui.KeyDown)
 	tester.Frame()
-	if a.Overlays.CmdKActive != 1 {
-		t.Fatalf("Cmd+K 按 ↓ 应移动选中项至 1，got=%d", a.Overlays.CmdKActive)
+	if a.Overlays.CmdK.Active != 1 {
+		t.Fatalf("Cmd+K 按 ↓ 应移动选中项至 1，got=%d", a.Overlays.CmdK.Active)
 	}
 
 	// 2. 按 Esc 触发关闭进入 120ms 退场淡出期：仅推进 32ms，.Modal() 须已立即卸除，底层按钮立刻可点。
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if a.Overlays.CmdKOpen {
+	if a.Overlays.CmdK.Open {
 		t.Fatal("按 Esc 应立即关闭 CmdKOpen")
 	}
 	tester.Advance(32 * time.Millisecond)
@@ -79,7 +81,7 @@ func TestP8CmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 func TestP8ContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 	a := &state.App{Prefs: state.DefaultPreferences()}
 	a.Prefs.ReduceMotion = "on"
-	a.Overlays.ContextMenuOpen = true
+	a.Overlays.Popovers.ContextOpen = true
 
 	usage := state.ContextUsageInfo{
 		UsedTokens:  42000,
@@ -98,14 +100,16 @@ func TestP8ContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 		},
 	}
 	h := &Host{
-		CurrentContextUsage: func() (state.ContextUsageInfo, bool) { return usage, true },
+		SessionActionsHost: SessionActionsHost{
+			CurrentContextUsage: func() (state.ContextUsageInfo, bool) { return usage, true },
+		},
 	}
 	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ui.ButtonBase().Key("ctx-anchor").Ref(&a.Overlays.ContextBtnHandle).Style(
+			ui.ButtonBase().Key("ctx-anchor").Ref(&a.Overlays.Popovers.ContextBtnHandle).Style(
 				s.Position(s.Absolute), s.Left(300), s.Top(520), s.Width(80), s.Height(28),
 			).Label("ctx")
 			(&view{App: a, host: h}).buildContextPopover()

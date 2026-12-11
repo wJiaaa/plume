@@ -72,12 +72,12 @@ func New(a *state.App, h *Host) *Plugin {
 	var deps sessionsdomain.HostDeps
 	if a != nil {
 		deps = sessionsdomain.HostDeps{
-			Store:        a.RT.Store,
+			Store:        a.RT.Data.Store,
 			ListSessions: p.listSessionsSafe,
-			Hub:          a.RT.CollabHub,
-			Ledger:       a.RT.LetterLedger,
-			Causes:       a.RT.TurnCauses,
-			Pacer:        a.RT.PeerPacer,
+			Hub:          a.RT.Collab.Hub(),
+			Ledger:       a.RT.Collab.Ledger(),
+			Causes:       a.RT.Collab.Causes(),
+			Pacer:        a.RT.Collab.PeerPacer,
 			LiveStatus:   p.liveStatusSafe,
 			OnLetterSent: func(letter delivery.PeerLetter, _ delivery.LetterReceipt) {
 				p.trackLetterID(letter.ID)
@@ -126,7 +126,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.mu.Unlock()
 
 	if p.app != nil {
-		if ledger := p.app.RT.LetterLedger; ledger != nil {
+		if ledger := p.app.RT.Collab.Ledger(); ledger != nil {
 			ledger.SetOnChange(p.handleLedgerChange)
 		}
 	}
@@ -144,8 +144,8 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	clear(p.live)
 	p.mu.Unlock()
 
-	if p.app != nil && p.app.RT.LetterLedger != nil {
-		p.app.RT.LetterLedger.SetOnChange(nil)
+	if p.app != nil && p.app.RT.Collab.Ledger() != nil {
+		p.app.RT.Collab.Ledger().SetOnChange(nil)
 	}
 	p.notifyUIMounts()
 	if host != nil {
@@ -261,14 +261,14 @@ func (p *Plugin) cleanupSessionState(sessionID, reason string, deleted bool) {
 	if p.app == nil {
 		return
 	}
-	if hub := p.app.RT.CollabHub; hub != nil {
+	if hub := p.app.RT.Collab.Hub(); hub != nil {
 		hub.CancelSession(sessionID, delivery.CancelClosed)
 	}
-	if ledger := p.app.RT.LetterLedger; ledger != nil {
+	if ledger := p.app.RT.Collab.Ledger(); ledger != nil {
 		ledger.CloseForSession(sessionID, reason)
 	}
-	if deleted && p.app.RT.PeerPacer != nil {
-		p.app.RT.PeerPacer.ForgetSession(sessionID)
+	if deleted && p.app.RT.Collab.PeerPacer != nil {
+		p.app.RT.Collab.PeerPacer.ForgetSession(sessionID)
 	}
 	p.requestRepaint()
 }
@@ -310,7 +310,7 @@ func (p *Plugin) ledger() *delivery.LetterLedger {
 	if p == nil || p.app == nil {
 		return nil
 	}
-	return p.app.RT.LetterLedger
+	return p.app.RT.Collab.Ledger()
 }
 
 func (p *Plugin) requestRepaint() {
@@ -363,8 +363,8 @@ func (p *Plugin) listSessionsSafe(ctx context.Context) ([]session.Summary, error
 	if p == nil || p.app == nil {
 		return nil, nil
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		return p.app.RT.Store.List(ctx)
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		return p.app.RT.Data.Store.List(ctx)
 	}
 	if p.app.RT != nil && p.app.RT.HasDispatch() {
 		return nil, nil
@@ -378,8 +378,8 @@ func (p *Plugin) findSessionSafe(sessionID string) (session.Summary, bool) {
 	if p == nil || p.app == nil || sessionID == "" {
 		return session.Summary{}, false
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if s, err := p.app.RT.Store.Get(context.Background(), sessionID); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if s, err := p.app.RT.Data.Store.Get(context.Background(), sessionID); err == nil {
 			return s, true
 		}
 		return session.Summary{}, false

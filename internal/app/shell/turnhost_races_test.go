@@ -296,9 +296,11 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		mu.Unlock()
 		return &scriptedToolModel{toolName: "", finalTxt: "重发完成"}
 	}
-	h.app.chat.transcript.BeginInlineEditFor(sB.ID, msgB)
+	paneB := state.NewChatPane("secondary", state.ModeFull)
+	paneB.SessionID = sB.ID
+	h.app.chat.transcript.BeginInlineEdit(paneB, msgB)
 	if !msgB.InlineEditing || msgA.InlineEditing {
-		t.Fatalf("BeginInlineEditFor 应仅开启 sB 消息编辑态：msgB=%v msgA=%v", msgB.InlineEditing, msgA.InlineEditing)
+		t.Fatalf("BeginInlineEdit 应仅开启 sB 消息编辑态：msgB=%v msgA=%v", msgB.InlineEditing, msgA.InlineEditing)
 	}
 	msgB.InlineEditDraft = "B 的编辑问题"
 	h.app.NewModel = func(_ magpie.Gateway, modelID string) agent.Model {
@@ -307,7 +309,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		mu.Unlock()
 		return compactStubModel{}
 	}
-	h.app.chat.transcript.SubmitInlineEditFor(sB.ID, msgB)
+	h.app.chat.transcript.SubmitInlineEdit(paneB, msgB)
 	h.applyUntil("等待 sB 编辑重发完成", func() bool {
 		v := h.app.Views[sB.ID]
 		return !v.Truncating && v.Cancel == nil && len(v.Messages) >= 2 && strings.Contains(v.Messages[0].Text, "B 的编辑问题")
@@ -334,7 +336,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	mu.Lock()
 	usedModelID = ""
 	mu.Unlock()
-	h.app.desktop.overlays.RetryLastTurnFor(sB.ID)
+	h.app.desktop.overlays.RetryLastTurn(sB.ID)
 	h.applyUntil("等待 sB RetryLastTurnFor 完成", func() bool {
 		v := h.app.Views[sB.ID]
 		return !v.Truncating && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[len(v.Messages)-1].Done
@@ -348,7 +350,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 
 	// 4. 对非激活会话 sB 快捷撤回最后一条消息：恢复草稿至 sB，不污染 sA 输入框与消息。
 	lastUserB := h.app.Views[sB.ID].Messages[0]
-	h.app.chat.transcript.RequestRevertMessageFor(sB.ID, lastUserB, true)
+	h.app.chat.transcript.RequestRevertMessage(paneB, lastUserB, true)
 	h.applyUntil("等待 sB 撤回写库完成", func() bool {
 		return !h.app.Views[sB.ID].Truncating && len(h.app.Views[sB.ID].Messages) == 0
 	})
@@ -370,9 +372,9 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		{Id: 29, Seq: 0, Mine: true, Text: "B 分叉源问题", Done: true},
 		forkReplyB,
 	}
-	h.app.chat.transcript.ForkAtMessageFor(sB.ID, forkReplyB)
+	h.app.chat.transcript.ForkAtMessage(paneB, forkReplyB)
 	h.applyUntil("等待 sB 分叉完成", func() bool {
-		return !h.app.Overlays.ForkingSession && h.app.CurrentID != sA.ID
+		return !h.app.Overlays.Confirms.ForkingSession && h.app.CurrentID != sA.ID
 	})
 	forkedID := h.app.CurrentID
 	forkedMsgs, err := h.store.Messages(ctx, forkedID)

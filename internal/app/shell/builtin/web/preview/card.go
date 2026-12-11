@@ -253,7 +253,7 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 			ui.Show(func() bool { return stateMemo.Get().hasTweaks }, func() {
 				action.Button(action.ButtonSpec{
 					Key:   cardKey + "-tweak-btn",
-					Label: locFn(c, locales.Messages.PreviewWebTweakToggle),
+					Label: locFn(locales.Messages.PreviewWebTweakToggle),
 					Icon:  icons.Sliders,
 					Tone:  action.ToneGhost,
 					Size:  action.SizeXS,
@@ -267,18 +267,18 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 			action.IconButton(action.IconSpec{
 				Key:        cardKey + "-copy-png",
 				Icon:       icons.Copy,
-				Label:      locFn(c, locales.Messages.PreviewWebCopyFullPage),
-				Tooltip:    locFn(c, locales.Messages.PreviewWebCopyFullPage),
+				Label:      locFn(locales.Messages.PreviewWebCopyFullPage),
+				Tooltip:    locFn(locales.Messages.PreviewWebCopyFullPage),
 				Size:       theme.HeightSM,
 				IconSize:   13,
 				ShrinkZero: true,
-				OnClick:    func() { p.copyFullPageAsync(stateMemo.Peek().snap.ID, locNow(c)) },
+				OnClick:    func() { p.copyFullPageAsync(stateMemo.Peek().snap.ID, locNow()) },
 			})
 			action.IconButton(action.IconSpec{
 				Key:        cardKey + "-move-panel",
 				Icon:       icons.SquareArrowOutUpRight,
-				Label:      locFn(c, locales.Messages.PreviewWebMoveToPanel),
-				Tooltip:    locFn(c, locales.Messages.PreviewWebMoveToPanel),
+				Label:      locFn(locales.Messages.PreviewWebMoveToPanel),
+				Tooltip:    locFn(locales.Messages.PreviewWebMoveToPanel),
 				Size:       theme.HeightSM,
 				IconSize:   13,
 				ShrinkZero: true,
@@ -286,7 +286,7 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 			})
 		})
 
-		ui.DynamicOn(stageMemo.Get, func(sk previewCardStageKey) { p.buildCardStage(r, c, cardKey, sid, sk) })
+		ui.DynamicOn(stageMemo.Get, func(sk previewCardStageKey) { p.buildCardStage(r, cardKey, sid, sk) })
 
 		ui.DynamicOn(func() string { return stateMemo.Get().lastErr }, func(errText string) {
 			if errText == "" {
@@ -303,12 +303,12 @@ func (p *Plugin) buildPublishedCard(cardKey string, initialSnap domain.Snapshot,
 			return st.hasTweaks && st.tweakOpen && !st.movedToPanel
 		}
 		ui.Show(showTweakBar, func() {
-			p.buildTweakBar(r, c, cardKey, stateMemo.Peek().snap, revFn)
+			p.buildTweakBar(r, cardKey, stateMemo.Peek().snap, revFn)
 		})
 	})
 }
 
-func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], c *ui.Context, cardKey, sessionID string, sk previewCardStageKey) {
+func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], cardKey, sessionID string, sk previewCardStageKey) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
@@ -317,10 +317,10 @@ func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], c *ui.Context, cardK
 	if sk.movedToPanel {
 		ui.Row().Key(cardKey+"-moved").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10), s.Align(s.Center), s.Background(sidebarBg)).Children(func() {
 			ui.Icon(icons.Columns).Style(s.Width(16), s.Height(16), s.TextColor(accent), s.NoShrink(true))
-			ui.Text(locFn(c, locales.Messages.PreviewWebMovedToPanelNotice)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+			ui.Text(locFn(locales.Messages.PreviewWebMovedToPanelNotice)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
 				Key:   cardKey + "-return",
-				Label: locFn(c, locales.Messages.PreviewWebReturnToChat),
+				Label: locFn(locales.Messages.PreviewWebReturnToChat),
 				Tone:  action.ToneOutline,
 				Size:  action.SizeXS,
 				OnClick: func() {
@@ -352,7 +352,7 @@ func (p *Plugin) buildCardStage(r ui.Reader[theme.Palette], c *ui.Context, cardK
 	stage := ui.ButtonBase().Key(cardKey+"-poster").Style(
 		s.Width(s.Fill), s.Height(min(sk.cardH, 300)), s.Overflow(s.Clip),
 		s.Background(sidebarBg), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer), theme.HoverOf(r),
-	).Label(locFn(c, locales.Messages.PreviewWebClickToActivate)).OnHover(hoveredSig.Set).OnClick(func() {
+	).Label(locFn(locales.Messages.PreviewWebClickToActivate)).OnHover(hoveredSig.Set).OnClick(func() {
 		p.hostMgr.ActivateInChatForSession(sessionID, sk.snapID)
 		p.bumpUI()
 	})

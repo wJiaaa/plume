@@ -62,15 +62,6 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 					},
 				})
 				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-					Key:   "models-import-legacy",
-					Icon:  icons.Folder,
-					Title: m.ProviderLegacyImport(),
-					OnClick: func() {
-						closeTransfer()
-						setproviders.OpenLegacyPlumeImportPreview(a.App)
-					},
-				})
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
 					Key:      "models-export",
 					Icon:     icons.ArrowUpRight,
 					Title:    m.ProviderTransferExport(),

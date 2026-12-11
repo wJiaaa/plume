@@ -98,7 +98,7 @@ func TestSidebarGroupsShowsSecondaryAndStageVisibleEmptySession(t *testing.T) {
 		},
 		CurrentID:   "s-main",
 		SessionList: NewSessionListState(),
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{HasPendingApprovalForSession: func(string) bool { return false }}
 
@@ -137,7 +137,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 		Sessions:    []session.Summary{{ID: "s1", Title: "测试会话", MessageCount: 1}},
 		CurrentID:   "s1",
 		SessionList: NewSessionListState(),
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
 		OpenSessionWindow:     func(string) {},
@@ -206,7 +206,7 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 		Views:       map[string]*state.SessionView{},
 		Drafts:      map[string]state.SessionDraft{},
 		SessionList: NewSessionListState(),
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{ForgetSessionScratchAsync: func(...string) {}}
 

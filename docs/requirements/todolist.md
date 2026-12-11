@@ -1,9 +1,9 @@
 # Plume 产品需求与体验升级总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 23:59`<br>
-> **最新基线**：`HEAD=d3ef47fa` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，已融合上游零重建语言热切换与 650 行单文件规范，全仓反恶意压行门禁保持 0 违规零豁免硬约束）<br>
+> **最后更新时间**：`2026-12-11 20:31`<br>
+> **最新基线**：`HEAD=13917496` / `github.com/egoist/mygo@v1.0.0-beta.8`（纯 MyGo 1.0 响应式体系，`satin-mygo` 已内收至 `internal/ui/tokens/motion`，UI/UX 设计系统 `#015` 73/73 已合入主干，`#016` 120/120、`#017` 22/22、`#018` 12/12 与缺陷 `#028`–`#033` 63/63 已全部验收 PASS 待提交，全仓反恶意压行、UI 组合与后端契约门禁保持零豁免硬约束）<br>
 > **目录与命名规范**：与 `docs/issues/` 保持完全一致的日期分目录归档规范，独立需求规格书统一存放于 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **需求统计**：共 **15 项**（`P0 × 5` / `P1 × 10`）。`#001` 至 `#010` 与 `#015` 共 11 项已实现并验收；`#011`、`#012`、`#013` 共 3 项已完成工程验收待用户人工确认；`#014` 待实施。
+> **需求统计**：共 **18 项**（`P0 × 6` / `P1 × 12`）。`#001` 至 `#010`、`#015` 至 `#018` 共 14 项已实现并验收；`#011`、`#012`、`#013` 共 3 项已完成工程验收待用户人工确认；`#014` 1 项待实施（核心积压已由 `#015` 与 `#016` 全覆盖分治）。
 
 ---
 
@@ -25,7 +25,10 @@
 | `#012` | `2026-12-10 09:54` | **P1** | `[~] 工程验收通过` | `d3ef47fa` | 项目架构、重复实现封装与可维护性验收 | 六域 218 包盘点冻结分母 `17`，完成 E1–E3/E5–E17 迁移与 E4 契约裁决，覆盖率 **`16/17 = 94.1% > 50%`** 且逐批独立 A1–A8 PASS，结清 5 项结构债；真机 Windows 运行与用户人工验收待确认 | [详情](2026-12-10/012-20261210-0954-cohesive-abstractions-and-maintainability.md) |
 | `#013` | `2026-12-10 15:10` | **P0** | `[~] 工程验收通过` | `d3ef47fa` + 收口提交 | 统一交互动效封装、原子化组合式 UI 底座与全链路体验精修 | B1–B6 全批实现、菜单右抖根治与全站浮层动效单一来源收口、逐文件精查、全量 `make check`/`make merge-parity`/受影响包 `-race`/严格 120FPS 4/4 与后台 Metal E2E+2× 视觉审图全绿 PASS，本地 `Plume.app` 已重建重启；待用户实机人工验收 | [详情](2026-12-10/013-20261210-1510-unified-ui-primitives-motion-and-ux-polish.md) |
 | `#014` | `2026-12-10 17:15` | **P1** | `[ ] 待实施` | 待交付 | 全仓原子化、高聚合低耦合深度审计与长效维护收口方案 | 基于 `HEAD=d3ef47fa` 全仓 223 包 / 1,719 文件 AST 审计建档，固化硬红线基线并登记 G1–G7 细粒度维护缺口待分批收口 | [详情](2026-12-10/014-20261210-1715-architecture-cohesion-coupling-deep-audit.md) |
-| `#015` | `2026-12-10 18:20` | **P1** | `[x] 已实现` | 待提交 | UI/UX 设计系统规范落地与 CI 机械门禁建设逐项 TodoList | 已实现并验收 PASS（**73/73 · 100.0%** Phase A–F 全闭环：U1–U7 AST 门禁/39 自测/169 条目双向棘轮且 L2 U1 与全仓 U2–U7 全零豁免、13 路三端导入矩阵清 42 包/123 过期边 0 残留、L2 33 文件/`#hex` 9 文件/`ClipPath`/流光字全收口、`make check`/`race-changed` 36/36/120FPS 4/4/8 屏快照/后台 Metal E2E 零故障全绿） | [详情](2026-12-10/015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md) |
+| `#015` | `2026-12-10 18:20` | **P1** | `[x] 已实现` | `13917496` | UI/UX 设计系统规范落地与 CI 机械门禁建设逐项 TodoList | 已实现并验收 PASS（**73/73 · 100.0%** Phase A–F 全闭环：U1–U7 AST 门禁/39 自测/169 条目双向棘轮且 L2 U1 与全仓 U2–U7 全零豁免、13 路三端导入矩阵清 42 包/123 过期边 0 残留、L2 33 文件/`#hex` 9 文件/`ClipPath`/流光字全收口、`make check`/`race-changed` 36/36/120FPS 4/4/8 屏快照/后台 Metal E2E 零故障全绿） | [详情](2026-12-10/015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md) |
+| `#016` | `2026-12-10 21:35` | **P1** | `[x] 已实现` | 待提交 | 后端内核、统一数据层与纯血 MyGo 1.0 单轨架构逐项 TodoList | 已实现并全栈终验 PASS（**120/120 · 100.0%** Phase A–H 全闭环：B1–B7 零豁免空基线与 47/47 自测、L0 `sqlitedb` v6 无锁读 819 RO/0 BUSY + `jsonstore` 与 42 处裸写盘归零、零双轨与 `pane.ChatPane` 单轨、细粒度信号零重建、`Runtime`/`OverlayUIState`/7大`Host` 解耦、3,418 词条 `infra/locales` 与 225 包纯净 `doc.go`、`make check-full`/`check-sdk`/`race`/120FPS 4/4/8 屏快照/后台 Metal E2E 全绿） | [详情](2026-12-10/016-20261210-2135-backend-data-and-pure-mygo10-single-track-todolist.md) |
+| `#017` | `2026-12-11 03:20` | **P0** | `[x] 已实现` | 待提交 | 跨平台在线自动更新与二进制差分增量更新（Online & Delta OTA）逐项 TodoList | 已实现并全栈终验 PASS（**22/22 · 100.0%** Phase A–E 全闭环：L0 `internal/infra/platform/ota` 落地 Ed25519 双层验签 + `zstd` 差分 + HTTP `Range` 真断点续传与失败自动回退全量 + 三端原子替换自愈回滚，`mygo.json` 与 `release.yml` 包体定型前置 + 最近 3 版滚动差分矩阵，本地实测补丁缩减 `93.64%–99.99%`；L3 增量节省对比/速率/6h 巡检预下载与退出刷盘；`make check`/`check-sdk`/17 包 `-race`/120FPS 4/4 及 2× 双主题后台 E2E 与弹窗 3 态审图全绿） | [详情](2026-12-11/017-20261211-0320-online-delta-incremental-update.md) / [架构规范](../features/online-incremental-update.md) |
+| `#018` | `2026-12-11 18:48` | **P1** | `[x] 已实现` | 待提交 | 会话切换分层微流体转场与右侧概览（环境）卡片顺滑呼吸动效 | 已实现并全栈终验 PASS（**12/12 · 100.0%** Phase A–D 全闭环，接续 `#031` 零拖影地基：修复 `ResetForSession` 误清 `DockedActive`/`RightPlanDocked`、停靠概览卡外框常驻 + `180ms` 临界阻尼弹簧高度与按分区细粒度更新、专属区块 `140ms` 轻浮落位、计划卡 `160ms`/`90ms` 联动、中栏 `0.30→1.0` `110–120ms` 不白屏轻呼吸、顶栏/模型/幽灵词 `110ms` 淡切与辅助条 `150ms` 弹簧；通过 `make check`、`-race`、120FPS 4/4 与后台 E2E 2× 宽屏双卡及连续快切双主题审图全绿） | [详情](2026-12-11/018-20261211-1848-session-switch-and-env-card-micro-transitions.md) |
 
 ---
 
@@ -147,7 +150,41 @@
   - [x] **Phase C（3/3 · 100.0%）**：升级 `check-imports.sh` + `check_imports.py` 为 13 路三端并发并集反向紧致门禁并默认强制开启，精准清理全仓 42 包 / 123 条过期未用允许边（0 残留），通过 6 项隔离反例、`make check-sdk` 与 `make check-fast` 独立验收 PASS。
   - [x] **Phase D（35/35 · 100.0%）**：完成 `D0` `ClickableBox`（`ToneBare`/`HostElement`）补齐与 D1–D7 全部 33 个 L2 文件收口（`MenuItem` 瘦身至 60 行、`markdown/image.go` 收口无主题辅助并入 U1 白名单、`nativeui/render_layout.go` 清零全仓 U5 末项），同步联动 `ALLOWED_MATRIX` 实现 L2 `internal/ui/**` U1 与全仓 U5 双归零（独立验收 PASS）。
   - [x] **Phase E（12/12 · 100.0%）**：完成 U2 9 文件 `#hex` 收口（`tokens/theme` 稳守 12/12、`markdown/syntax/theme.go` 零依赖入 U2 白名单）、`settings_appearance_theme_cards.go` 纯矢量半平面裁剪清零 U4 与 `primitive.Text.Glide` 彻底替代 `PlumeGlideText`/`Hooks.ActiveTitle`，基线收紧至 169/276，L2 U1 及全仓 U2–U7 全零豁免硬约束（18 包无缓存单测与 `check-fast` 独立验收 PASS）。
-  - [x] **Phase F（4/4 · 100.0%）**：完成 `make check`（216 非 `shell` + 427 `shell` 5 分片 + `pkg` + Windows 交叉编译 + `check-plugin-sdk`）、`make race-changed`（36/36 零竞态）、`TestPerf120FPSBudgetsGate`（4/4 达标）、`make snapshots`（补齐 `Makefile:74` `-trimpath=false` 后 8 屏一键 PASS）、后台 Metal E2E（2480×1520 零错误/零 `clipMasker`）及 `ARCHITECTURE.md`（223 包）/`ADR-0005` 架构文档结项终验 PASS。
+  - [x] **Phase F（4/4 · 100.0%）**：完成 `make check`（216 非 `shell` + 427 `shell` 5 分片 + `pkg` + Windows 交叉编译 + `check-plugin-sdk`）、`make race-changed`（36/36 零竞态）、`TestPerf120FPSBudgetsGate`（4/4 达标）、`make snapshots`（补齐 `Makefile:74` `-trimpath=false` 后 8 屏一键 PASS）、后台 Metal E2E（2480×1520 零错误/零 `clipMasker`）及 `ARCHITECTURE.md`（223 包）/`ADR-0005` 架构文档结项终验 PASS（已合入 `13917496`）。
+
+### `#016` 后端内核、统一数据层与纯血 MyGo 1.0 单轨架构逐项 TodoList（`2026-12-10 21:35`｜P1｜`[x] 已实现 · 120/120 (100.0%)`）
+
+- **详情文档**：[016-20261210-2135-backend-data-and-pure-mygo10-single-track-todolist.md](2026-12-10/016-20261210-2135-backend-data-and-pure-mygo10-single-track-todolist.md)（主规范：[backend-data-and-pure-mygo10-architecture.md](../features/backend-data-and-pure-mygo10-architecture.md)）
+- **分阶段进度（总计 `120 / 120 · 100.0%`，Phase A–H 全链路闭环验收 PASS）**：
+  - [x] **Phase A（4/4 · 100.0%）**：落地 12 章后端内核、统一数据层与纯血 MyGo 1.0 单轨架构规范，同步 `ARCHITECTURE.md`、`AGENTS.md`（含 SQLite 真实白名单修正）及 `#016` 120 项 TodoList 双端索引闭环。
+  - [x] **Phase B（14/14 · 100.0%）**：落地 `scripts/ci/check-backend-contracts.sh` + `backend_contracts_ast.go.tmpl`（B1–B7 Go AST 规则、160 条目/269 处双向棘轮基线、47/47 Python 3.9.6 自测全绿）并完成四级 CI 流水线挂接与独立验收 PASS。
+  - [x] **Phase C（26/26 · 100.0%）**：建成 L0 `internal/infra/storage/{sqlitedb,jsonstore}`，完成 `diagnostics.db` 与 `sessions.db` Schema v6 关系投影列及 `QueryRO` 无锁并发读迁移（结清 `SD-5`），全量收口 42 处裸写盘并达成 `B2=0, B3=0`，独立验收 PASS。
+  - [x] **Phase D（10/10 · 100.0%）**：落地 `preferences_upgrade.go` 边界单次归一化并净删 `Preferences` 5 组双轨字段与 `codetheme.MapLegacy`，单轨化 `Summary.SpawnedFrom`、`draft_codec`、`UnifiedPlan`（净删 `PlanReport` 死代码）与 `SpendRecord`，退役旧 Electron `legacy_import*` 并补全黄金升级语料回归，独立验收 PASS。
+  - [x] **Phase E（22/22 · 100.0%）**：已清零 L3 全部 `Value/Func` 双轨、值传 `theme.Palette`（`B7=0`）、`kit.DomainAll`、`c *ui.Context` 同步冗余（-47 处）、`DynamicOn` 递增版本反模式（-24 处），完成 `DomainSettings` 与 `DomainOverlays` 六大热路径浮层细粒度信号原位升级（零跨浮层/整页重建 PASS）。
+  - [x] **Phase F（16/16 · 100.0%）**：统一主槽/分屏槽/独立弹出窗非空 `*pane.ChatPane` 契约，合并 8 `Host` 全部 14 对 `Foo/FooFor`（`B1=0`），清零 22 文件 / 28 处 `IsLegacyPrimaryPane`（结清 `SD-2`，`B4=0`），达成全仓 B1–B7 零豁免空基线，补齐三窗格隔离回归单测 PASS。
+  - [x] **Phase G（24/24 · 100.0%）**：完成 `delivery.Coordinator`、`state.Runtime` 四大子域句柄与四步优雅关停序、`OverlayUIState` 零锁纯主线程拆分（结清 `SD-3`）、7 个巨型 `Host` 子契约拆解与 `wire*.go` 模块化、7 处 L3 巨型 `Labels` 迁入 `infra/locales`（3,418 词条，`B6=0`）与 G3 全部 11/11 项（`B5=0`、全仓 0 个 `>=300L` 函数、3 巨型测试拆分）。
+  - [x] **Phase H（4/4 · 100.0%）**：`backend-contracts-baseline.txt` 0 条目空基线全仓零豁免封板（`--no-baseline` 1,750 文件 0 违规、`--self-test` 47/47、13/13 静态门禁），通过 `make check-full`（5m23s，431 `shell` tests + Windows 双模块交叉编译）、`make check-sdk`（12/12 反例）、全仓 `make race`（221+2 包 0 竞态）、10 会话 SQLite 并发基准（819 次无锁 RO 读 / 0 `SQLITE_BUSY`）、严格 120FPS 4/4（`previewDrift=0.0px`）、8 屏快照、后台 Metal E2E（2480×1520）及 `ARCHITECTURE.md`（225 包）/`ADR-0005` 文档终验 PASS。
+
+### `#017` 跨平台在线自动更新与二进制差分增量更新（Online & Delta OTA）逐项 TodoList（`2026-12-11 03:20`｜P0｜`[x] 已实现 · 22/22 (100.0%)`）
+
+- **详情文档**：[017-20261211-0320-online-delta-incremental-update.md](2026-12-11/017-20261211-0320-online-delta-incremental-update.md)（主规范：[online-incremental-update.md](../features/online-incremental-update.md)）
+- **架构边界与核心目标**：修复 `mygo.json` 缺少 `updater` 配置、`.github/workflows/release.yml` 后置塞入 `plume-plugin` 破坏签名一致性、零历史基线差分与暂停重试清零重下等 4 处断层；严守 `internal/infra`（7/7）/`internal/core`（7/7）/`internal/app/desktop`（7/7）满额扇出红线，L0 增量更新引擎落位于 `internal/infra/platform/ota`（纯标准库 + `klauspost/compress/zstd` + `crypto/ed25519`，所有本地落盘统一经 `infra/storage/{atomicfile,jsonstore}`），交付跨 macOS / Windows / Linux 验签差分更新与原子替换热重启闭环。
+- **分阶段进度（总计 `22 / 22 · 100.0%`，Phase A–E 全链路闭环验收 PASS）**：
+  - [x] **Phase A（6/6 · 100.0%）**：新建 L0 `internal/infra/platform/ota`（`doc.go`、`manifest.go`、`archive_hash.go`、`delta.go`、`delta_index.go`、`downloader.go`、`engine.go`），落地 `UpdateManifest` 协议、SemVer 防降级与 Ed25519 双层验签、跨平台确定性基线哈希、纯 Go + `zstd` 差分、HTTP `Range`/`ETag` 真断点续传与校验失败自动无缝回退全量包，同步更新 `ALLOWED_MATRIX` 并通过 L0 全套单测。
+  - [x] **Phase B（4/4 · 100.0%）**：完成三端原子安装替换与热重启执行器（`installer_darwin.go` 同卷 `.prev` 备份+签名校验原子换 `.app`、`installer_windows.go` `.old` 重命名换 exe 与启动自清、`installer_linux.go` AppImage/可执行文件 `0755` 原子替换），补齐失败自愈回滚沙箱单测及 Windows 双模块交叉编译验证 PASS。
+  - [x] **Phase C（5/5 · 100.0%）**：落地离线 OTA 产物与滚动差分生成工具（`internal/infra/platform/ota/otagen` + `scripts/release/gen_ota_artifacts.{sh,ps1}`），配置 `mygo.json` 公开清单端点与 Ed25519 公钥（零私钥入库），重构 `.github/workflows/release.yml` 为「先注入 `plume-plugin` + `slim_macos_app.sh` 瘦身 + 最终代码签名定型，再拉取最近 3 个历史 Release 生成 `.patch` 矩阵与签名 `update-*.json`」，本地 `v0.1.0 -> v0.1.1` 实测补丁体积缩减 `93.64%–99.99%`（远超 `≥ 80%` 目标）。
+  - [x] **Phase D（4/4 · 100.0%）**：扩展 `internal/app/state/desktop.go` 与 `internal/app/desktop/updater/{updater.go,ota_adapter.go}` 接入 L0 `ota` 引擎（零锁 `atomic.Pointer`、防 TOCTOU 二次验签、真断点暂停/继续不归零、6 小时静默巡检与小补丁后台预下载、退出 `ShutdownAndFlush` 安全刷盘），补齐 `infra/locales` 双语词条（`B6=0`），升级更新弹窗与「设置 → 关于」展示增量体积/节省百分比、速率、渠道切换与一键重启完成更新（100% 复用 `atoms/primitive`）。
+  - [x] **Phase E（3/3 · 100.0%）**：补齐 `updater` 与 `settings_about` 的 `ui.NewTester` 交互与语言热切单测，通过全套 `make check`、`make check-sdk`、受影响 17 包 `-race`、`TestPerf120FPSBudgetsGate` 4/4 与后台 `-tags=e2e` 2× Retina 浅/深双主题关于页及版本更新弹窗 3 态审图全部 PASS。
+
+### `#018` 会话切换分层微流体转场与右侧概览（环境）卡片顺滑呼吸动效（`2026-12-11 18:48`｜P1｜`[x] 已实现 · 12/12 (100.0%)`）
+
+- **详情文档**：[018-20261211-1848-session-switch-and-env-card-micro-transitions.md](2026-12-11/018-20261211-1848-session-switch-and-env-card-micro-transitions.md)
+- **定位与核心体验升级**：衔接 `#031` 零拖影/零错位地基，消除连续切会话时全屏 `0ms` 咔嚓硬切与概览卡片高度硬砸硬缩的生硬感；同步根治 `ResetForSession` 切会话误清 `DockedActive`/`RightPlanDocked` 导致首帧闪空及巨型 `watchEnvCardSig` 引发整卡高频销毁重建，落地 `110–180ms` 纯 GPU、可打断、稳态停钟、`ReduceMotion` 瞬切的分层微流体转场。
+- **分阶段进度（总计 `12 / 12 · 100.0%`，Phase A–D 全链路闭环验收 PASS）**：
+  - [x] **Phase A（4/4 · 100.0%）**：修复 `ResetForSession` 保留宽屏停靠态、常驻化概览卡外框并拆分 `watchEnvCardSig` 按分区细粒度更新、落地 `180ms` 临界阻尼弹簧高度伸缩与会话专属区块切走零残留、新现 `140ms` 轻浮显影。
+  - [x] **Phase B（3/3 · 100.0%）**：右侧停靠计划卡随概览卡协同移位并配 `160ms` 轻浮显影 / `90ms` 原地净淡出（`IgnoreInput(true)`），中栏对话正文落地即刻卸载旧流 + `Opacity 0.30→1.0`（不白屏）`110–120ms` 轻呼吸落定，顶部标题栏同步 `110ms` 轻量无叠字切换。
+  - [x] **Phase C（2/2 · 100.0%）**：底部常驻输入框辅助条（「已暂停」「排队消息」）改为 `150ms` 临界阻尼弹簧收放 + `130ms` 轻淡入，模型/档位标签与幽灵提示词补齐 `110ms` 轻量淡切且零同帧叠字。
+  - [x] **Phase D（3/3 · 100.0%）**：补齐先红后绿多帧回归单测（覆盖外框零重建、5 次狂点实时转向、稳态停钟、`ReduceMotion` 瞬切与双卡联动），通过全量 `make check`、受影响包无缓存 `-race`、严格 120FPS 4/4 与后台 `-tags=e2e` 2× Retina 宽屏双卡（`2920×1760`）及连续快切双主题审图全部 PASS。
 
 ---
 
@@ -162,3 +199,5 @@
 | **联合 Swarm 批次 8（已验收 PASS）** | **需求 `#008`**（协同 P0 缺陷 `#025` + 需求 `#009` 阶段 A 零新增把关 + 无损融合上游 `2964a156`） | 根治 8 并发子智能体 7.3GB 内存/365% CPU 崩溃与主线程 `lstat`（`#025`），按定稿极简规范彻底去过度设计（`#008`），批次 8 全部新增/修改行 `0` 新增压行违规，双主题 2× 真机全 7 项硬指标与 3 组 Metal `sample` 全零终验 PASS |
 | **联合 Swarm 批次 9（已验收 PASS）** | **需求 `#009`**（协同缺陷 `#024` 与 650 行单文件新规：`20282907` / `901e2262`–`76152c4b` / `683961f4`） | 升级 `AGENTS.md` + 落地 `scripts/ci/check-code-readability.sh`（Go AST 5 规则 + 36/36 自测）+ 7 路垂直域并行公共封装降重清零全部 **347 文件 / 1,487 处**违规与 2 处 R5 重命名 + 基线归零启用全仓 1,707 文件零豁免硬约束，全量 `make check` / `make check-sdk` / 109 包 `-race` / 120FPS 4/4 / 真渲染与语言切换回归 100% PASS |
 | **联合 Swarm 批次 10（已验收 PASS）** | **需求 `#010`**（协同 P0 缺陷 `#026` / `#027`：`4d0351e8` / `4d14db51` / `c76f1b22` / `dba311ee`） | 3 路零冲突落地运行态胶囊排序与 3×2 六点呼吸脉冲点阵、侧边栏悬停三层状态机根治与极简 2–3 行、计划卡去总报告并完成自动平滑消失/去执行底栏/去右侧栏联动并净删 3 份死代码文件与 `cards.Host.OpenPlanPanel` 死字段；双主题 2× 实机 Metal 与整窗审图、全量 `make check`（1,704 文件 0 违规 + 416 `shell` 单测 + Windows 交叉编译）、11 改动包 `-race`、严格 120FPS 4/4 与 8+9 回归 100% PASS |
+| **架构与双门禁治理批次（已验收 PASS / 部分待人工确认）** | **需求 `#011`–`#013`**（`d3ef47fa`，工程验收 PASS 待人工确认）+ **需求 `#015`**（`13917496`，73/73 已合入）+ **需求 `#016`**（120/120 全栈终验 PASS，待提交） | 完成 MyGo 1.0 零双轨收口、U1–U7 UI 组合门禁与三端 13 路 `ALLOWED_MATRIX` 紧致化、B1–B7 后端契约零豁免空基线、L0 `sqlitedb`/`jsonstore` 统一落盘、3,418 词条 `infra/locales` 与 225 包纯净 `doc.go`，为后续功能与缺陷治理奠定零豁免工程底座 |
+| **2026-12-11 缺陷清零、分层微流体转场与在线增量更新协同批次（已验收 PASS，待提交）** | **需求 `#017`**（P0，Online & Delta OTA，`22/22`）+ **需求 `#018`**（P1，会话切换与概览卡微流体转场，`12/12`）+ **缺陷 `#028`–`#033`**（`P0 × 4` / `P1 × 2`，`63/63`） | 全部 **97/97（100.0%）** 逐项全闭环：严守目录扇出 `≤ 7`（L0 `ota` 落位于 `internal/infra/platform/ota`）、单包 `≤ 12`、单文件 `≤ 650` 行与零 R1–R5/U1–U7/B1–B7 违规；通过全量 `make check`（9 项零豁免静态门禁 + `pkg` 6 包 + 根模块 220 包 + `shell` 435 用例 5 分片 + Windows 双模块交叉编译）、`make check-sdk`（12 反例）、全部受影响包 `-race`、严格 120FPS 4/4（`0.15ms / 0.12ms / 1.04ms / 1.25ms`，`previewDrift=0.0px`）、零干扰后台 `-tags=e2e` 2× Retina 浅/深双主题 5 项全量审图及正式版 `make build`（瘦身重签 `69.36 MiB`，零 `plugins/automation` 桩）并后台无焦点重启本地 `Plume.app` 全部 **PASS** |

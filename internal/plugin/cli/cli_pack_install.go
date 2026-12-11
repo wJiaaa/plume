@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 type packSummary struct {
@@ -190,7 +191,7 @@ func packPluginTarGz(srcRoot, outPath string, m pluginapi.Manifest) (int64, stri
 	if err := f.Close(); err != nil {
 		return 0, "", err
 	}
-	if err := os.Rename(tmpPath, outPath); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, outPath); err != nil {
 		return 0, "", err
 	}
 	committed = true
@@ -367,14 +368,14 @@ func atomicReplaceDir(staging, dest string) error {
 	_ = os.RemoveAll(backup) // 清理历史中断遗留的同名备份目录
 	hasOld := false
 	if _, err := os.Stat(dest); err == nil {
-		if err := os.Rename(dest, backup); err != nil {
+		if err := atomicfile.RenameWithRetry(dest, backup); err != nil {
 			return err
 		}
 		hasOld = true
 	}
-	if err := os.Rename(staging, dest); err != nil {
+	if err := atomicfile.RenameWithRetry(staging, dest); err != nil {
 		if hasOld {
-			_ = os.Rename(backup, dest) // 尽力回滚旧目录
+			_ = atomicfile.RenameWithRetry(backup, dest) // 尽力回滚旧目录
 		}
 		return err
 	}

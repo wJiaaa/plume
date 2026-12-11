@@ -44,8 +44,6 @@ func (a *view) updateRetryRule(kind llm.FailureKind, mutate func(*llm.RetryRule)
 	}
 	norm := llm.NormalizeRetryPolicy(pol)
 	a.Prefs.RetryPolicy = &norm
-	a.Prefs.RetryEnabled = nil
-	a.Prefs.RetryMaxAttempts = 0
 	a.SavePreferences()
 	if a.host.NotifyPopoutWindows != nil {
 		a.host.NotifyPopoutWindows()
@@ -73,10 +71,10 @@ func (a *view) buildRetrySettingsSection(m locales.Messages) {
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ss := a.SettingsSignals()
 	reducedFn := func() bool {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainTheme)
-		return a.ReduceMotion()
+		_ = ss.ReduceMotion.Get()
+		return a.WatchReduceMotion()
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
@@ -106,9 +104,9 @@ func (a *view) buildRetryFaultRow(
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	ss := a.SettingsSignals()
 	openReader := func() bool {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		return a.Settings.RetryOpenKind == kind
+		return ss.RetryOpenKind.Get() == kind
 	}
 	hovered := ui.NewSignal(false)
 
@@ -151,7 +149,7 @@ func (a *view) buildRetryFaultRow(
 					ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(inkFaint))
 				})
 				ui.Text(func() string {
-					_ = a.Signals.Watch(kit.DomainSettings)
+					_ = ss.RetryRev.Get()
 					return formatRetryRuleSummary(m, a.retryRuleFor(kind))
 				}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(inkMuted), s.NoShrink(true))
 			})
@@ -162,6 +160,7 @@ func (a *view) buildRetryFaultRow(
 			} else {
 				a.Settings.RetryOpenKind = kind
 			}
+			a.SyncSettingsSignals()
 			a.Signals.Notify(kit.DomainSettings)
 		})
 
@@ -194,8 +193,9 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 	maxWaitSig := ui.NewSignal(float64(initMaxWait))
 	linearSig := ui.NewSignal(initLinear)
 
+	ss := a.SettingsSignals()
 	firstSync := true
-	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(ss.RetryRev.Get, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return

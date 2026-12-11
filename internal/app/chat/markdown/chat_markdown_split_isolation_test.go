@@ -104,10 +104,7 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		OpenMarkdownImageLightbox: func(_, _, cwd string, msgID int, url, title string) {
 			lightboxes = append(lightboxes, lightboxEvent{cwd: cwd, msgID: msgID, url: url, title: title})
 		},
-		SendChoiceCardMessage: func(cardKey, text string) {
-			sentChoicesFallback = append(sentChoicesFallback, choiceEvent{cardKey: cardKey, text: text})
-		},
-		SendChoiceCardMessageFor: func(sessionID, cardKey, text string) {
+		SendChoiceCardMessage: func(sessionID, cardKey, text string) {
 			sentChoicesFor = append(sentChoicesFor, choiceEvent{sessionID: sessionID, cardKey: cardKey, text: text})
 		},
 		DismissChoiceCard: func(sessionID, cardKey string) {
@@ -170,14 +167,11 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		t.Fatalf("ModeChild 子窗格应将 choices 回落渲染为带复制按钮的普通代码块，texts=%q", tester.Texts())
 	}
 
-	// 2. 点击非激活副窗格的选择项，优先走 SendChoiceCardMessageFor 且 sessionID/cardKey 必须精确指向 sess-B 而非激活的 sess-A。
+	// 2. 点击非激活副窗格的选择项，走单轨 SendChoiceCardMessage 且 sessionID/cardKey 必须精确指向 sess-B 而非激活的 sess-A。
 	if err := tester.Click("选择乙"); err != nil {
 		t.Fatalf("点击副窗格「选择乙」失败：%v", err)
 	}
 	tester.Frame()
-	if len(sentChoicesFallback) != 0 {
-		t.Fatalf("已注册 SendChoiceCardMessageFor 时不应触发旧回落回调：%+v", sentChoicesFallback)
-	}
 	if len(sentChoicesFor) != 1 || sentChoicesFor[0].sessionID != "sess-B" || !strings.HasPrefix(sentChoicesFor[0].cardKey, "sess-B:") || sentChoicesFor[0].text != "执行乙" {
 		t.Fatalf("非激活副窗格 choices 回调串位：%+v", sentChoicesFor)
 	}
@@ -188,18 +182,7 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	if len(sentChoicesFor) != 2 || sentChoicesFor[1].sessionID != "sess-A" || !strings.HasPrefix(sentChoicesFor[1].cardKey, "sess-A:") || sentChoicesFor[1].text != "执行甲" {
 		t.Fatalf("主窗格 choices 回调异常：%+v", sentChoicesFor)
 	}
-
-	// 2b. 当未注册 SendChoiceCardMessageFor 时应平滑回落到旧 SendChoiceCardMessage。
-	savedSendFor := host.SendChoiceCardMessageFor
-	host.SendChoiceCardMessageFor = nil
-	if err := tester.Click("备选乙"); err != nil {
-		t.Fatalf("点击副窗格「备选乙」验证回落失败：%v", err)
-	}
-	tester.Frame()
-	host.SendChoiceCardMessageFor = savedSendFor
-	if len(sentChoicesFallback) != 1 || !strings.HasPrefix(sentChoicesFallback[0].cardKey, "sess-B:") || sentChoicesFallback[0].text != "备选执行乙" {
-		t.Fatalf("SendChoiceCardMessageFor 为 nil 时回落旧回调异常：%+v", sentChoicesFallback)
-	}
+	_ = sentChoicesFallback
 
 	// 3. 点击非激活副窗格的 <details> 折叠头，必须锁定 sess-B 的 HoldUntil，不得触碰 sess-A。
 	if err := tester.Click("展开乙"); err != nil {

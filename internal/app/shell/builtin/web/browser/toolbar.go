@@ -73,8 +73,8 @@ func (p *Plugin) buildToolbar(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-back-" + sessionID,
 			Icon:       icons.ArrowLeft,
-			Label:      locFn(c, locales.Messages.BrowserBack),
-			Tooltip:    locFn(c, locales.Messages.BrowserBack),
+			Label:      locFn(locales.Messages.BrowserBack),
+			Tooltip:    locFn(locales.Messages.BrowserBack),
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
@@ -87,8 +87,8 @@ func (p *Plugin) buildToolbar(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-fwd-" + sessionID,
 			Icon:       icons.ArrowRight,
-			Label:      locFn(c, locales.Messages.BrowserForward),
-			Tooltip:    locFn(c, locales.Messages.BrowserForward),
+			Label:      locFn(locales.Messages.BrowserForward),
+			Tooltip:    locFn(locales.Messages.BrowserForward),
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
@@ -99,7 +99,7 @@ func (p *Plugin) buildToolbar(
 			},
 		})
 		buildReactiveToggleIconBtn(
-			r, "browser-reload-"+sessionID, locFn(c, locales.Messages.BrowserReload),
+			r, "browser-reload-"+sessionID, locFn(locales.Messages.BrowserReload),
 			loadingMemo.Get, func() bool { return false }, noTabFn, icons.RefreshCw, icons.Close,
 			func() {
 				p.runToolbarNavAction(stateMemo.Peek().handle, "reload")
@@ -124,7 +124,7 @@ func (p *Plugin) buildToolbar(
 				OnChange:    func(v string) { p.addrDrafts[sessionID] = v },
 				OnTextKey: func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEnter {
-						p.navigateFromOmnibox(locNow(c), sessionID, cwd, draftSig.Peek(), p.consumePendingNewTab(sessionID))
+						p.navigateFromOmnibox(locNow(), sessionID, cwd, draftSig.Peek(), p.consumePendingNewTab(sessionID))
 						return true
 					}
 					return false
@@ -159,8 +159,8 @@ func (p *Plugin) buildToolbar(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-vp-btn-" + sessionID,
 			Icon:       icons.Monitor,
-			Label:      locFn(c, locales.Messages.BrowserViewportLabel),
-			Tooltip:    locFn(c, locales.Messages.BrowserViewportLabel),
+			Label:      locFn(locales.Messages.BrowserViewportLabel),
+			Tooltip:    locFn(locales.Messages.BrowserViewportLabel),
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
@@ -175,8 +175,8 @@ func (p *Plugin) buildToolbar(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-inspect-btn-" + sessionID,
 			Icon:       icons.Telescope,
-			Label:      locFn(c, locales.Messages.BrowserInspect),
-			Tooltip:    locFn(c, locales.Messages.BrowserInspect),
+			Label:      locFn(locales.Messages.BrowserInspect),
+			Tooltip:    locFn(locales.Messages.BrowserInspect),
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
@@ -187,8 +187,8 @@ func (p *Plugin) buildToolbar(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-devtools-" + sessionID,
 			Icon:       icons.Code2,
-			Label:      locFn(c, locales.Messages.BrowserDevTools),
-			Tooltip:    locFn(c, locales.Messages.BrowserDevTools),
+			Label:      locFn(locales.Messages.BrowserDevTools),
+			Tooltip:    locFn(locales.Messages.BrowserDevTools),
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
@@ -202,8 +202,8 @@ func (p *Plugin) buildToolbar(
 		action.IconButton(action.IconSpec{
 			Key:        "browser-ext-open-" + sessionID,
 			Icon:       icons.ExternalLink,
-			Label:      locFn(c, locales.Messages.BrowserOpenExternal),
-			Tooltip:    locFn(c, locales.Messages.BrowserOpenExternal),
+			Label:      locFn(locales.Messages.BrowserOpenExternal),
+			Tooltip:    locFn(locales.Messages.BrowserOpenExternal),
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
@@ -214,7 +214,7 @@ func (p *Plugin) buildToolbar(
 					return
 				}
 				if _, isLocal, vErr := domain.ValidateOpenURLScheme(curURL); vErr != nil || isLocal {
-					p.notifyToast(locNow(c).BrowserSchemeBlocked(), true)
+					p.notifyToast(locNow().BrowserSchemeBlocked(), true)
 					return
 				}
 				if err := mygo.Shell.OpenExternal(curURL); err != nil {
@@ -224,7 +224,7 @@ func (p *Plugin) buildToolbar(
 		})
 	})
 
-	ui.Show(vpOpenMemo.Get, func() { p.buildViewportPopover(r, c, sessionID, stateMemo) })
+	ui.Show(vpOpenMemo.Get, func() { p.buildViewportPopover(r, sessionID, stateMemo) })
 
 	// 地址栏输入与当前 URL 不同且命中书签时，展示轻量书签联想快捷行。
 	type suggestKey struct {
@@ -256,7 +256,7 @@ func (p *Plugin) buildToolbar(
 					Icon:    icons.StarFilled,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
-					OnClick: func() { p.navigateFromOmnibox(locNow(c), sessionID, cwd, b.URL, p.consumePendingNewTab(sessionID)) },
+					OnClick: func() { p.navigateFromOmnibox(locNow(), sessionID, cwd, b.URL, p.consumePendingNewTab(sessionID)) },
 				})
 			}
 		})
@@ -311,7 +311,7 @@ func buildReactiveToggleIconBtn(
 }
 
 func (p *Plugin) buildViewportPopover(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	sessionID string, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -323,14 +323,14 @@ func (p *Plugin) buildViewportPopover(
 		Align:        overlay.AlignEnd,
 		Width:        220,
 		HandleEscape: true,
-		Label:        func() string { return locNow(c).BrowserViewportLabel() },
+		Label:        func() string { return locNow().BrowserViewportLabel() },
 		OnClose: func() {
 			p.viewportMenuOpen = false
 			p.bumpOverlay()
 		},
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(func() domain.ViewportSpec { return stateMemo.Get().curVP }, func(curVP domain.ViewportSpec) {
-				curM := locNow(c)
+				curM := locNow()
 				presets := []struct {
 					preset domain.ViewportPreset
 					label  string
@@ -358,7 +358,7 @@ func (p *Plugin) buildViewportPopover(
 				}
 				overlay.MenuSeparator()
 				ui.Row().Key("browser-zoom-row").Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(locFn(c, locales.Messages.BrowserZoomLabel)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
+					ui.Text(locFn(locales.Messages.BrowserZoomLabel)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
 					updateZoom := func(delta float64) {
 						if st := stateMemo.Peek(); st.activeTab != nil {
 							p.applyViewportFromUI(sessionID, st.activeTab.ID, domain.ViewportSpec{

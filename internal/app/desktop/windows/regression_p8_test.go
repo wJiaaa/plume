@@ -29,19 +29,23 @@ func TestP8PanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	var bodyEl ui.Element
 
 	h := &Host{
-		ResolvedDarkTarget:   func() bool { return darkTarget },
-		EffectiveDarkTarget:  func() bool { return darkTarget },
-		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return tabIcon },
-		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
-		PanelTabLabelFor: func(_ *state.PanelTab, m locales.Messages) string {
-			if m.WindowUnpin() == "Unpin" {
-				return tabTitleEN
-			}
-			return tabTitleZH
+		WindowChromeHost: WindowChromeHost{
+			ResolvedDarkTarget:  func() bool { return darkTarget },
+			EffectiveDarkTarget: func() bool { return darkTarget },
 		},
-		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
-			bodyMounts++
-			ui.Box().Key("pw-body-probe").Ref(&bodyEl).Style(s.Width(s.Fill), s.Height(s.Fill))
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return tabIcon },
+			PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
+			PanelTabLabel: func(_ *state.PanelTab, m locales.Messages) string {
+				if m.WindowUnpin() == "Unpin" {
+					return tabTitleEN
+				}
+				return tabTitleZH
+			},
+			BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
+				bodyMounts++
+				ui.Box().Key("pw-body-probe").Ref(&bodyEl).Style(s.Width(s.Fill), s.Height(s.Fill))
+			},
 		},
 	}
 
@@ -137,12 +141,16 @@ func TestP8SessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	var paneEl ui.Element
 
 	h := &Host{
-		ResolvedDarkTarget:  func() bool { return darkTarget },
-		EffectiveDarkTarget: func() bool { return darkTarget },
-		SessionTitleByID:    func(string) string { return sessTitle },
-		BuildChatPaneFor: func(_ *state.ChatPane) {
-			paneMounts++
-			ui.Box().Key("sw-pane-probe").Ref(&paneEl).Style(s.Grow(1), s.Height(s.Fill))
+		WindowChromeHost: WindowChromeHost{
+			ResolvedDarkTarget:  func() bool { return darkTarget },
+			EffectiveDarkTarget: func() bool { return darkTarget },
+		},
+		SessionPopoutHost: SessionPopoutHost{
+			SessionTitleByID: func(string) string { return sessTitle },
+			BuildChatPaneFor: func(_ *state.ChatPane) {
+				paneMounts++
+				ui.Box().Key("sw-pane-probe").Ref(&paneEl).Style(s.Grow(1), s.Height(s.Fill))
+			},
 		},
 	}
 

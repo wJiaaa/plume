@@ -73,7 +73,7 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	}
 
 	app := &state.App{
-		RT:       &state.Runtime{Plugins: reg},
+		RT:       &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		Models:   []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
 		ModelIdx: 0,
 	}

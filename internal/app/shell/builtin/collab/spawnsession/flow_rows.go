@@ -13,19 +13,16 @@ import (
 )
 
 type spawnBtnSpec struct {
-	key        string
-	label      string
-	labelFn    func() string
-	tooltip    string
-	tooltipFn  func() string
-	icon       *ui.SVG
-	iconSize   float32
-	height     float32
-	fontSize   float32
-	primary    bool
-	disabled   bool
-	disabledFn func() bool
-	onClick    func()
+	key      string
+	label    func() string
+	tooltip  func() string
+	icon     *ui.SVG
+	iconSize float32
+	height   float32
+	fontSize float32
+	primary  bool
+	disabled func() bool
+	onClick  func()
 }
 
 // buildSpawnActionBtn 按 Electron button.size.md(32px) / sm(26px) 与 primary / subtle 语义渲染按钮。
@@ -43,10 +40,10 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 		weight = theme.WeightMedium
 	}
 	isDisabled := func() bool {
-		if spec.disabledFn != nil {
-			return spec.disabledFn()
+		if spec.disabled != nil {
+			return spec.disabled()
 		}
-		return spec.disabled
+		return false
 	}
 	enabledFn := func() bool { return !isDisabled() }
 
@@ -62,9 +59,6 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 			hoverFg, pressFg = cur.Ink, cur.Ink
 		}
 		base := s.Of(s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg))
-		if spec.disabledFn == nil && spec.disabled {
-			return base
-		}
 		return s.Of(
 			base,
 			s.When(enabledFn,
@@ -80,19 +74,13 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		btnStyle, theme.HoverOf(r),
 	)
-	if spec.labelFn != nil {
-		btn.Label(spec.labelFn)
-	} else {
+	if spec.label != nil {
 		btn.Label(spec.label)
 	}
-	if spec.disabledFn != nil {
-		btn.Disabled(spec.disabledFn)
-	} else {
+	if spec.disabled != nil {
 		btn.Disabled(spec.disabled)
 	}
-	if spec.tooltipFn != nil {
-		btn.Tooltip(spec.tooltipFn)
-	} else if spec.tooltip != "" {
+	if spec.tooltip != nil {
 		btn.Tooltip(spec.tooltip)
 	}
 
@@ -101,9 +89,6 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 			return s.TextColor(cur.Shell)
 		}
 		base := s.TextColor(cur.InkMuted)
-		if spec.disabledFn == nil && spec.disabled {
-			return base
-		}
 		return s.Of(
 			base,
 			s.When(enabledFn,
@@ -123,9 +108,7 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 				ui.Icon(spec.icon).Style(s.Width(sz), s.Height(sz), s.NoShrink(true), fgStyle)
 			}
 			txtAttrs := []s.Attr{s.FontSize(fs), s.FontWeight(weight), s.SingleLine(true), fgStyle}
-			if spec.labelFn != nil {
-				ui.Text(spec.labelFn).Style(txtAttrs...)
-			} else {
+			if spec.label != nil {
 				ui.Text(spec.label).Style(txtAttrs...)
 			}
 		})
@@ -141,24 +124,21 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 
 type spawnFlowRowSpec struct {
 	key            string
-	verb           string
-	verbFn         func() string
+	verb           func() string
 	summary        string
-	trailing       string
-	trailingFn     func() string
+	trailing       func() string
 	trailingDanger bool
 	running        bool
 	showChevron    bool
-	label          string
-	labelFn        func() string
+	label          func() string
 	appReduced     bool
 	onClick        func()
 }
 
 // buildSpawnFlowRow 渲染无边框、无底色、按内容自适应宽度且固定 24px 高的过程行（对齐 Electron FlowRow + flow.css）。
 func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
-	hasVerb := spec.verbFn != nil || spec.verb != ""
-	hasTrailing := spec.trailingFn != nil || spec.trailing != ""
+	hasVerb := spec.verb != nil
+	hasTrailing := spec.trailing != nil
 
 	renderInner := func(interactive bool) {
 		fgAttr := func(base, hover func(theme.Palette) s.Color) s.Attr {
@@ -177,9 +157,7 @@ func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 		mutedFn := func(cur theme.Palette) s.Color { return cur.InkMuted }
 		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MaxWidth(s.Percent(100))).Children(func() {
 			ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), fgAttr(faintFn, mutedFn), s.NoShrink(true))
-			if spec.verbFn != nil {
-				ui.Text(spec.verbFn).Style(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.NoShrink(true))
-			} else if spec.verb != "" {
+			if spec.verb != nil {
 				ui.Text(spec.verb).Style(s.FontSize(13), fgAttr(faintFn, mutedFn), s.SingleLine(true), s.NoShrink(true))
 			}
 			if hasVerb && spec.summary != "" {
@@ -219,9 +197,7 @@ func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 				if spec.trailingDanger {
 					trailAttr = s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
 				}
-				if spec.trailingFn != nil {
-					ui.Text(spec.trailingFn).Style(s.FontSize(13), trailAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true))
-				} else {
+				if spec.trailing != nil {
 					ui.Text(spec.trailing).Style(s.FontSize(13), trailAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true))
 				}
 			}
@@ -253,17 +229,12 @@ func buildSpawnFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) }),
 		theme.HoverOf(r),
 	)
-	if spec.labelFn != nil {
-		btn.Label(spec.labelFn)
-	} else {
-		ariaLabel := strings.TrimSpace(spec.label)
-		if ariaLabel == "" {
-			ariaLabel = strings.TrimSpace(spec.summary)
-		}
-		if ariaLabel == "" {
-			ariaLabel = strings.TrimSpace(spec.verb)
-		}
+	if spec.label != nil {
+		btn.Label(spec.label)
+	} else if ariaLabel := strings.TrimSpace(spec.summary); ariaLabel != "" {
 		btn.Label(ariaLabel)
+	} else if spec.verb != nil {
+		btn.Label(spec.verb)
 	}
 	btn.Children(func() {
 		renderInner(true)
@@ -275,7 +246,7 @@ func (p *Plugin) buildWritingSpawnRow(r ui.Reader[theme.Palette], readTxt func()
 	appReduced := !theme.IsBound() && p.app != nil && p.app.ReduceMotion()
 	buildSpawnFlowRow(r, spawnFlowRowSpec{
 		key:        cardKey + "-writing",
-		verbFn:     func() string { return readTxt().cardWritingPrefix },
+		verb:       func() string { return readTxt().cardWritingPrefix },
 		summary:    strings.TrimSpace(title),
 		running:    true,
 		appReduced: appReduced,
@@ -311,13 +282,13 @@ func (p *Plugin) buildStartedFlowRow(r ui.Reader[theme.Palette], readTxt func() 
 	}
 	buildSpawnFlowRow(r, spawnFlowRowSpec{
 		key:            cardKey + "-started",
-		verbFn:         verbFn,
+		verb:           verbFn,
 		summary:        strings.TrimSpace(title),
-		trailingFn:     trailingFn,
+		trailing:       trailingFn,
 		trailingDanger: st.failed,
 		running:        st.running,
 		showChevron:    targetID != "",
-		labelFn:        labelFn,
+		label:          labelFn,
 		appReduced:     appReduced,
 		onClick:        onClick,
 	})
@@ -325,9 +296,9 @@ func (p *Plugin) buildStartedFlowRow(r ui.Reader[theme.Palette], readTxt func() 
 
 func (p *Plugin) buildNotedFlowRow(r ui.Reader[theme.Palette], cardKey string, verbFn func() string, title string, trailingFn func() string) {
 	buildSpawnFlowRow(r, spawnFlowRowSpec{
-		key:        cardKey + "-noted",
-		verbFn:     verbFn,
-		summary:    strings.TrimSpace(title),
-		trailingFn: trailingFn,
+		key:      cardKey + "-noted",
+		verb:     verbFn,
+		summary:  strings.TrimSpace(title),
+		trailing: trailingFn,
 	})
 }

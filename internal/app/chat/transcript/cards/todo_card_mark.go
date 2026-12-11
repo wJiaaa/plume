@@ -388,3 +388,214 @@ func ResolveTodoPlacement(a *state.App, envDocked bool, colWidth float32) TodoPl
 	}
 	return TodoPlacementNone
 }
+
+func buildUnifiedPlanCallbacks(a *state.App, h *Host, view *state.SessionView, sid, planKey string) agentplan.Callbacks {
+	return buildDynamicUnifiedPlanCallbacks(a, h, func() (*state.SessionView, string, string) {
+		return view, sid, planKey
+	})
+}
+
+func buildDynamicUnifiedPlanCallbacks(
+	a *state.App,
+	h *Host,
+	readCur func() (*state.SessionView, string, string),
+) agentplan.Callbacks {
+	plans := a.AgentRuntime.Workflow.Plans
+	ensurePlanLoaded := func(view *state.SessionView, planKey string) {
+		if planKey == "" || plans.Get(planKey) != nil {
+			return
+		}
+		if pa := FindPendingPlanForSession(a, planKey); pa != nil && pa.PlanPayload != nil {
+			_, mName := resolveTodoModelBrand(a, "")
+			plans.LoadDraftFromPayload(planKey, pa.Req.ID, mName, "", pa.PlanPayload)
+			return
+		}
+		if tl := ExtractSessionTodoTimelineCached(a, view); len(tl.Items) > 0 {
+			plans.SyncTodos(planKey, tl.PlanTitle, tl.Items)
+		}
+	}
+	resolvePendingReqID := func(planKey string) string {
+		if st := plans.Get(planKey); st != nil && strings.TrimSpace(st.RequestID) != "" {
+			return st.RequestID
+		}
+		if pa := FindPendingPlanForSession(a, planKey); pa != nil {
+			return pa.Req.ID
+		}
+		return ""
+	}
+	readUnfinished := func(view *state.SessionView, planKey string) (todoStepState, int) {
+		if st := plans.Get(planKey); st != nil && st.Plan != nil {
+			unfinished := 0
+			for _, sp := range st.Plan.Steps {
+				if !workflow.IsTodoSettled(sp.State) {
+					unfinished++
+				}
+			}
+			return resolveTodoStepState(view), unfinished
+		}
+		return resolveTodoStepState(view), CountIncompleteTodos(view)
+	}
+	openDetail := func(stepID string) {
+		view, _, planKey := readCur()
+		if view == nil {
+			return
+		}
+		tl := ExtractSessionTodoTimelineCached(a, view)
+		ensurePlanLoaded(view, planKey)
+		if stepID == "" {
+			if st := plans.Get(planKey); st != nil && st.Plan != nil {
+				stepID = pickDefaultDetailStepID(st.Plan.Steps)
+			} else if len(tl.Items) > 0 {
+				stepID = pickDefaultDetailTodoID(tl.Items)
+			}
+		}
+		if stepID != "" {
+			plans.SelectStep(planKey, stepID)
+		}
+		if h.OpenPlanPanel == nil {
+			return
+		}
+		reqID := resolvePendingReqID(planKey)
+		title, md := "", ""
+		if st := plans.Get(planKey); st != nil && st.Plan != nil {
+			title = strings.TrimSpace(st.Plan.Title)
+			md = st.Plan.RenderMarkdown()
+		}
+		h.OpenPlanPanel(planKey, reqID, title, "", md)
+	}
+	return agentplan.Callbacks{
+		OnToggleOpen: func(open bool) {
+			if _, sid, _ := readCur(); sid != "" {
+				a.AgentRuntime.Workflow.TodoOpen[sid] = open
+			}
+		},
+		OnSelectStep: func(stepID string) {
+			view, _, planKey := readCur()
+			if view == nil {
+				return
+			}
+			ensurePlanLoaded(view, planKey)
+			if stepID != "" {
+				plans.SelectStep(planKey, stepID)
+			}
+			// Draft 草案态点击步骤标题用于原地编辑改名，不自动抢焦弹出右侧面板（可点顶栏「详情」打开）；
+			// 非 Draft 执行态无原地编辑，主动点击任意步骤直接打开右侧 panel/plan 定位该步骤详情。
+			if !isPlanDraftPhase(a, view, planKey) {
+				openDetail(stepID)
+			}
+		},
+		OnOpenDetail: func() { openDetail("") },
+		OnEditStep: func(stepID, newTitle string) {
+			view, _, planKey := readCur()
+			ensurePlanLoaded(view, planKey)
+			plans.RenameStep(planKey, stepID, newTitle)
+		},
+		OnReorderStep: func(fromIdx, toIdx int) {
+			view, _, planKey := readCur()
+			ensurePlanLoaded(view, planKey)
+			plans.ReorderStep(planKey, fromIdx, toIdx)
+		},
+		OnAddStep: func(title string) {
+			view, _, planKey := readCur()
+			ensurePlanLoaded(view, planKey)
+			plans.AddStep(planKey, title)
+		},
+		OnDeleteStep: func(stepID string) {
+			view, _, planKey := readCur()
+			ensurePlanLoaded(view, planKey)
+			plans.DeleteStep(planKey, stepID)
+		},
+		OnKeepPlanning: func() {
+			view, _, planKey := readCur()
+			ensurePlanLoaded(view, planKey)
+			reqID, feedback := resolvePendingReqID(planKey), ""
+			if rev := a.AgentRuntime.Workflow.PlanReviews[reqID]; rev != nil {
+				feedback = rev.CombineNotes()
+			}
+			if reply, ok := plans.BuildPlanReplyForKeepPlanning(planKey, feedback); ok && reqID != "" && h.ResolvePlanApproval != nil {
+				h.ResolvePlanApproval(reqID, reply)
+			}
+		},
+		OnApprove: func() {
+			view, _, planKey := readCur()
+			ensurePlanLoaded(view, planKey)
+			reqID, note := resolvePendingReqID(planKey), ""
+			if rev := a.AgentRuntime.Workflow.PlanReviews[reqID]; rev != nil {
+				note = rev.CommentNotes()
+			}
+			if reply, _, ok := plans.BuildPlanReplyForApprove(planKey, false, false, "", note); ok && reqID != "" && h.ResolvePlanApproval != nil {
+				h.ResolvePlanApproval(reqID, reply)
+			}
+		},
+		OnRetryStep: func(stepID string) {
+			view, _, planKey := readCur()
+			if view == nil {
+				return
+			}
+			plans.UpdateStepState(planKey, stepID, workflow.TodoInProgress, "")
+			st, n := readUnfinished(view, planKey)
+			st.Failed = true
+			triggerTodoCarryOn(a, h, view.Id, st, n, "")
+		},
+		OnSkipStep: func(stepID string) {
+			view, _, planKey := readCur()
+			if view == nil {
+				return
+			}
+			plans.UpdateStepState(planKey, stepID, workflow.TodoSkipped, "")
+			triggerTodoSkipStep(a, h, view.Id, stepID)
+		},
+	}
+}
+
+func pickDefaultDetailStepID(steps []workflow.PlanStep) string {
+	var firstFailed, lastDone string
+	for _, sp := range steps {
+		switch sp.State {
+		case workflow.TodoInProgress:
+			return sp.ID
+		case workflow.TodoFailed:
+			if firstFailed == "" {
+				firstFailed = sp.ID
+			}
+		case workflow.TodoCompleted:
+			lastDone = sp.ID
+		}
+	}
+	if firstFailed != "" {
+		return firstFailed
+	}
+	if lastDone != "" {
+		return lastDone
+	}
+	if len(steps) > 0 {
+		return steps[0].ID
+	}
+	return ""
+}
+
+func pickDefaultDetailTodoID(items []workflow.TodoItem) string {
+	var firstFailed, lastDone string
+	for _, it := range items {
+		switch it.Status {
+		case workflow.TodoInProgress:
+			return it.ID
+		case workflow.TodoFailed:
+			if firstFailed == "" {
+				firstFailed = it.ID
+			}
+		case workflow.TodoCompleted:
+			lastDone = it.ID
+		}
+	}
+	if firstFailed != "" {
+		return firstFailed
+	}
+	if lastDone != "" {
+		return lastDone
+	}
+	if len(items) > 0 {
+		return items[0].ID
+	}
+	return ""
+}

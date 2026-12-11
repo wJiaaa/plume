@@ -13,6 +13,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,16 +206,23 @@ func TestPreviewCopyFullPageWritesClipboardAndRejectsMissingWriter(t *testing.T)
 		tp    string
 	}
 	toastCh := make(chan toastEvent, 8)
+	var uiMu sync.Mutex
 	var a *state.App
 	a = &state.App{
 		DataDir: dir,
 		RT: state.NewRuntime(state.RuntimeOptions{
 			DataDir: dir,
 			Dispatch: func(fn func()) {
+				uiMu.Lock()
 				prev := len(a.PendingToasts)
 				fn()
+				var added []toastEvent
 				for i := prev; i < len(a.PendingToasts); i++ {
-					toastCh <- toastEvent{title: a.PendingToasts[i].Title, tp: a.PendingToasts[i].Type}
+					added = append(added, toastEvent{title: a.PendingToasts[i].Title, tp: a.PendingToasts[i].Type})
+				}
+				uiMu.Unlock()
+				for _, ev := range added {
+					toastCh <- ev
 				}
 			},
 		}),

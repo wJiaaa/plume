@@ -25,49 +25,7 @@ func (s *State) ensureSignals(host Host) {
 		s.memoryModelSig = ui.NewSignal(strings.TrimSpace(host.MemoryModel))
 		s.sideChatModelSig = ui.NewSignal(strings.TrimSpace(host.SideChatModel))
 		s.hostRev = ui.NewSignal(uint64(0))
-		s.snapshotHostMeta(host)
 	}
-}
-
-func (s *State) snapshotHostMeta(host Host) bool {
-	changed := !equalPickerOptions(s.chatModels, host.ChatModels) ||
-		!equalPickerOptions(s.imageModels, host.ImageModels) ||
-		s.effectiveImageHint != strings.TrimSpace(host.EffectiveImageHint) ||
-		s.autoTitleEnabled != host.AutoTitleEnabled ||
-		s.memoryAvailable != host.MemoryAvailable ||
-		s.memoryAutoEnabled != host.MemoryAutoEnabled ||
-		s.sideChatEnabled != host.SideChatEnabled ||
-		s.reduced != host.Reduced
-	s.chatModels = clonePickerOptions(host.ChatModels)
-	s.imageModels = clonePickerOptions(host.ImageModels)
-	s.effectiveImageHint = strings.TrimSpace(host.EffectiveImageHint)
-	s.autoTitleEnabled = host.AutoTitleEnabled
-	s.memoryAvailable = host.MemoryAvailable
-	s.memoryAutoEnabled = host.MemoryAutoEnabled
-	s.sideChatEnabled = host.SideChatEnabled
-	s.reduced = host.Reduced
-	return changed
-}
-
-func clonePickerOptions(src []modelpicker.Option) []modelpicker.Option {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make([]modelpicker.Option, len(src))
-	copy(dst, src)
-	return dst
-}
-
-func equalPickerOptions(a, b []modelpicker.Option) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *State) mount(host Host) {
@@ -100,80 +58,73 @@ func reactiveMessages(fallback locales.Messages) func() locales.Messages {
 }
 
 func (s *State) chatModelsOf(host Host) []modelpicker.Option {
-	if host.ChatModelsFunc != nil {
-		return host.ChatModelsFunc()
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.chatModels
 	}
-	return host.ChatModels
+	if host.ChatModels != nil {
+		return host.ChatModels()
+	}
+	return nil
 }
 
 func (s *State) imageModelsOf(host Host) []modelpicker.Option {
-	if host.ImageModelsFunc != nil {
-		return host.ImageModelsFunc()
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.imageModels
 	}
-	return host.ImageModels
+	if host.ImageModels != nil {
+		return host.ImageModels()
+	}
+	return nil
 }
 
 func (s *State) effectiveImageHintOf(host Host) string {
-	if host.EffectiveImageHintFunc != nil {
-		return strings.TrimSpace(host.EffectiveImageHintFunc())
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.effectiveImageHint
 	}
-	return strings.TrimSpace(host.EffectiveImageHint)
+	if host.EffectiveImageHint != nil {
+		return strings.TrimSpace(host.EffectiveImageHint())
+	}
+	return ""
 }
 
 func (s *State) autoTitleEnabledOf(host Host) bool {
-	if host.AutoTitleEnabledFunc != nil {
-		return host.AutoTitleEnabledFunc()
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.autoTitleEnabled
 	}
-	return host.AutoTitleEnabled
+	if host.AutoTitleEnabled != nil {
+		return host.AutoTitleEnabled()
+	}
+	return false
 }
 
 func (s *State) memoryAvailableOf(host Host) bool {
-	if host.MemoryAvailableFunc != nil {
-		return host.MemoryAvailableFunc()
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.memoryAvailable
 	}
-	return host.MemoryAvailable
+	if host.MemoryAvailable != nil {
+		return host.MemoryAvailable()
+	}
+	return false
 }
 
 func (s *State) memoryAutoEnabledOf(host Host) bool {
-	if host.MemoryAutoEnabledFunc != nil {
-		return host.MemoryAutoEnabledFunc()
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.memoryAutoEnabled
 	}
-	return host.MemoryAutoEnabled
+	if host.MemoryAutoEnabled != nil {
+		return host.MemoryAutoEnabled()
+	}
+	return false
 }
 
 func (s *State) sideChatEnabledOf(host Host) bool {
-	if host.SideChatEnabledFunc != nil {
-		return host.SideChatEnabledFunc()
-	}
 	if s.hostRev != nil {
 		_ = s.hostRev.Get()
-		return s.sideChatEnabled
 	}
-	return host.SideChatEnabled
+	if host.SideChatEnabled != nil {
+		return host.SideChatEnabled()
+	}
+	return false
 }
 
 func (s *State) reducedOf(host Host, r ui.Reader[theme.Palette]) func() bool {
@@ -182,13 +133,12 @@ func (s *State) reducedOf(host Host, r ui.Reader[theme.Palette]) func() bool {
 		if themeReduced() {
 			return true
 		}
-		if host.ReducedFunc != nil {
-			return host.ReducedFunc()
-		}
 		if s.hostRev != nil {
 			_ = s.hostRev.Get()
-			return s.reduced
 		}
-		return host.Reduced
+		if host.Reduced != nil {
+			return host.Reduced()
+		}
+		return false
 	}
 }

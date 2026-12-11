@@ -256,7 +256,7 @@ func ShellGuidance(shell ShellInfo) []string {
 func buildGuidelinesText(chosen string, in SystemPromptInput) string {
 	fixed := append([]string{}, fixedGuidelineLines()...)
 	fixed = append(fixed, outsideGuideline(in.PermissionMode, in.ReadOnly, in.DataDir))
-	fixed = append(fixed, isolationGuideline(in.IsGitRepo, in.IsolatedWorktree))
+	fixed = append(fixed, isolationGuideline(in))
 	c := strings.TrimSpace(chosen)
 	if c == "" {
 		return "Guidelines:\n" + bulletLines(fixed)
@@ -289,11 +289,11 @@ func outsideGuideline(permissionMode string, readOnly bool, dataDir string) stri
 	}
 }
 
-func isolationGuideline(isGitRepo, isolatedWorktree bool) string {
+func isolationGuideline(in SystemPromptInput) string {
 	where := "copy what you need somewhere outside the project and do it there"
-	if isolatedWorktree {
+	if in.IsolatedWorktree {
 		where = "do it right here — this directory is already an isolated copy that the user's main working tree does not see"
-	} else if isGitRepo {
+	} else if in.IsGitRepo {
 		where = "do it in an isolated copy made with `git worktree add` outside the repository"
 	}
 	return "When you change code to get evidence rather than to deliver the fix — adding logging to see an ordering, forcing a state to reproduce a bug, deleting things to bisect — " +

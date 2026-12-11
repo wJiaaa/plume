@@ -173,7 +173,7 @@ func (a *view) syncSessionModelAndEffortOnSwitch() {
 		m := a.CurrentComposerModel(a.ModelIdx)
 		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
 	}
-	a.Overlays.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
+	a.Overlays.Popovers.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
@@ -260,7 +260,7 @@ func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 			break
 		}
 	}
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
 	if a.Composer.SessionModelPersistGen == nil {
@@ -268,7 +268,7 @@ func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 	}
 	a.Composer.SessionModelPersistGen[sessionID]++
 	gen := a.Composer.SessionModelPersistGen[sessionID]
-	store, update := a.RT.Store, a.RT.DispatchFn()
+	store, update := a.RT.Data.Store, a.RT.DispatchFn()
 	run := func() {
 		updated, err := store.SetModelThinkingAndHarness(context.Background(), sessionID, modelID, effort, harnessID, updateHarness)
 		if update == nil {
@@ -292,8 +292,8 @@ func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 		})
 	}
 	// 优先走串行 DBWriter 队列，保证快切模型/思考档位 A -> B 时磁盘落盘严格按 UI 提交顺序收敛为 B。
-	if a.RT.DBWriter != nil {
-		a.RT.DBWriter.Submit(run)
+	if a.RT.Data.DBWriter != nil {
+		a.RT.Data.DBWriter.Submit(run)
 		return
 	}
 	go run()
@@ -319,7 +319,7 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 		return
 	}
 	if curIdx != index && a.sessionIsConnectingOrRetrying(targetSID) {
-		a.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
+		a.Overlays.Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
 			SessionID: targetSID,
 			ModelIdx:  index,
 			ModelID:   chosen.Id,

@@ -12,6 +12,7 @@ import (
 // TodoStatus 表示待办项的合法状态（pending / in_progress / completed / failed / skipped）。
 type TodoStatus string
 
+// TodoPending 等常量枚举待办列表单条任务项的状态机枚举值。
 const (
 	TodoPending    TodoStatus = "pending"
 	TodoInProgress TodoStatus = "in_progress"
@@ -60,12 +61,11 @@ type TodoStats struct {
 
 // TodoDetails 序列化存入 tool_result.details，供前端待办浮卡、统一计划卡片与历史回放零歧义读取。
 type TodoDetails struct {
-	PlanID string      `json:"planId,omitempty"`
-	Goal   string      `json:"goal,omitempty"`
-	Phase  PlanPhase   `json:"phase,omitempty"`
-	Todos  []TodoItem  `json:"todos"`
-	Stats  TodoStats   `json:"stats"`
-	Report *PlanReport `json:"report,omitempty"`
+	PlanID string     `json:"planId,omitempty"`
+	Goal   string     `json:"goal,omitempty"`
+	Phase  PlanPhase  `json:"phase,omitempty"`
+	Todos  []TodoItem `json:"todos"`
+	Stats  TodoStats  `json:"stats"`
 }
 
 // SoloTodoNote 在模型本步只调用了 todo_write 且有其他工具可用时附加到工具结果中，提醒其紧接着推进实质工作。

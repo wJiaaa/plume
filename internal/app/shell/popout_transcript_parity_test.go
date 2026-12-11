@@ -266,7 +266,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	// 2. 独立窗内触发重试确认框与图片灯箱，均只渲染于独立窗。
 	h.app.SessionList.Rename = nil
 	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
-	h.app.Overlays.RetryConfirm = true
+	h.app.Overlays.Confirms.Retry = true
 	h.app.OpenImageLightboxFor(sw.Pane.ID, []state.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
 	h.notifyAll()
 	swTester.Frame()
@@ -277,20 +277,20 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	if h.tester.HasText(m.RetryConfirmTitle()) {
 		t.Fatalf("独立窗重试确认框不得串弹到主窗，main texts=%v", h.tester.Texts())
 	}
-	if h.app.Overlays.Lightbox == nil || h.app.Overlays.Lightbox.PaneID != sw.Pane.ID {
-		t.Fatalf("灯箱应归属独立窗格 %q，got=%+v", sw.Pane.ID, h.app.Overlays.Lightbox)
+	if h.app.Overlays.Lightbox.Active == nil || h.app.Overlays.Lightbox.Active.PaneID != sw.Pane.ID {
+		t.Fatalf("灯箱应归属独立窗格 %q，got=%+v", sw.Pane.ID, h.app.Overlays.Lightbox.Active)
 	}
 
 	// 3. 挂载文件候选菜单与撤回确认后直接关闭独立窗，全部瞬态必须彻底清零。
-	h.app.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: sB.ID}
-	h.app.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
+	h.app.Overlays.Confirms.Revert = &state.RevertConfirmState{SessionID: sB.ID}
+	h.app.Overlays.Popovers.FileCandidates = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Overlays.RetryConfirm || h.app.Overlays.RevertConfirm != nil || h.app.Overlays.Lightbox != nil ||
-		h.app.Overlays.FileCandidatesMenu != nil || h.app.SessionList.Menu != nil ||
-		h.app.Overlays.AnchorPaneID != "" || h.app.Overlays.TargetPaneID != "" {
+	if h.app.Overlays.Confirms.Retry || h.app.Overlays.Confirms.Revert != nil || h.app.Overlays.Lightbox.Active != nil ||
+		h.app.Overlays.Popovers.FileCandidates != nil || h.app.SessionList.Menu != nil ||
+		h.app.Overlays.Popovers.AnchorPaneID != "" || h.app.Overlays.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗后必须清空所有归属浮层与确认框态：retry=%v revert=%v lb=%v fc=%v menu=%v anchor=%q target=%q",
-			h.app.Overlays.RetryConfirm, h.app.Overlays.RevertConfirm != nil, h.app.Overlays.Lightbox != nil,
-			h.app.Overlays.FileCandidatesMenu != nil, h.app.SessionList.Menu != nil, h.app.Overlays.AnchorPaneID, h.app.Overlays.TargetPaneID)
+			h.app.Overlays.Confirms.Retry, h.app.Overlays.Confirms.Revert != nil, h.app.Overlays.Lightbox.Active != nil,
+			h.app.Overlays.Popovers.FileCandidates != nil, h.app.SessionList.Menu != nil, h.app.Overlays.Popovers.AnchorPaneID, h.app.Overlays.Confirms.TargetPaneID)
 	}
 }
 

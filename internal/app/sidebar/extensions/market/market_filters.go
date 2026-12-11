@@ -47,7 +47,7 @@ func computeFilterBarKey(st *stateext.HubState, sig *HubSignals, tab stateext.Hu
 }
 
 // BuildTabFilterBar 按当前一级分类提取货架名并根据视口宽度自适应计算内联货架数后渲染筛选条。
-func BuildTabFilterBar(st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel string) {
+func BuildTabFilterBar(st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel func() string) {
 	if st == nil {
 		return
 	}
@@ -64,7 +64,7 @@ func BuildTabFilterBar(st *stateext.HubState, installedLabel, allLabel, moreLabe
 }
 
 // BuildTabFilterBarFor 为指定一级分类渲染筛选条；interactive 为 false（滑轨退场层）时跳过共享句柄绑定与弹层渲染。
-func BuildTabFilterBarFor(st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel string) {
+func BuildTabFilterBarFor(st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel func() string) {
 	if st == nil {
 		return
 	}
@@ -84,7 +84,7 @@ func BuildTabFilterBarFor(st *stateext.HubState, tab stateext.HubTab, interactiv
 // BuildFilterBar 渲染单行筛选条：「已安装」（Blocks 图标）｜「全部分类」（LayoutGrid 图标）+ 货架签（超出收进「更多」）。
 func BuildFilterBar(
 	st *stateext.HubState, tab stateext.HubTab,
-	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int,
+	shelves []string, installedLabel, allLabel, moreLabel, otherLabel func() string, maxInline int,
 ) {
 	if st == nil {
 		return
@@ -95,7 +95,7 @@ func BuildFilterBar(
 
 func buildFilterBarWithSignals(
 	st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
-	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int, interactive bool,
+	shelves []string, installedLabel, allLabel, moreLabel, otherLabel func() string, maxInline int, interactive bool,
 ) {
 	r := theme.Reader()
 	filterSig := sig.FilterSignal(tab)
@@ -114,13 +114,13 @@ func buildFilterBarWithSignals(
 	}
 	nameOf := func(cat string) string {
 		if cat == coremarket.UnfiledCategory {
-			return otherLabel
+			return readLabel(otherLabel)
 		}
 		return cat
 	}
 
 	ui.Row().Key("market-filters-"+string(tab)).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4)).Children(func() {
-		buildFilterChip("market-f-installed-"+string(tab), installedLabel, icons.Blocks,
+		buildFilterChip("market-f-installed-"+string(tab), labelReader(installedLabel), icons.Blocks,
 			func() bool { return filterSig.Get() == stateext.FilterInstalled },
 			func() {
 				if interactive {
@@ -134,7 +134,7 @@ func buildFilterBarWithSignals(
 			style.Background(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Line })),
 			style.Margin(0, theme.Space6), style.NoShrink(true),
 		)
-		buildFilterChip("market-f-all-"+string(tab), allLabel, icons.LayoutGrid,
+		buildFilterChip("market-f-all-"+string(tab), labelReader(allLabel), icons.LayoutGrid,
 			func() bool { return filterSig.Get() == stateext.FilterAll },
 			func() {
 				if interactive {
@@ -145,7 +145,7 @@ func buildFilterBarWithSignals(
 		)
 		for _, cat := range visible {
 			shelf := cat
-			buildFilterChip("market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), shelfIconFor(shelf),
+			buildFilterChip("market-f-shelf-"+string(tab)+"-"+shelf, func() string { return nameOf(shelf) }, shelfIconFor(shelf),
 				func() bool { return filterSig.Get() == shelf },
 				func() {
 					if interactive {
@@ -156,14 +156,14 @@ func buildFilterBarWithSignals(
 			)
 		}
 		if len(overflow) > 0 {
-			buildOverflowShelvesButton(st, sig, tab, filterSig, overflow, moreLabel, nameOf, interactive)
+			buildOverflowShelvesButton(st, sig, tab, filterSig, overflow, labelReader(moreLabel), nameOf, interactive)
 		}
 	})
 }
 
 func buildOverflowShelvesButton(
 	st *stateext.HubState, sig *HubSignals, tab stateext.HubTab,
-	filterSig *ui.Signal[string], overflow []string, moreLabel string, nameOf func(string) string, interactive bool,
+	filterSig *ui.Signal[string], overflow []string, moreLabel func() string, nameOf func(string) string, interactive bool,
 ) {
 	r := theme.Reader()
 	activeCat := func() (string, bool) {
@@ -228,7 +228,7 @@ func buildOverflowShelvesButton(
 				if cat, ok := activeCat(); ok {
 					return nameOf(cat)
 				}
-				return moreLabel
+				return moreLabel()
 			}).Style(
 				style.FontSize(marketFontLabel),
 				style.FontWeight(style.Weight(theme.WeightRegular)),
@@ -280,7 +280,7 @@ func buildOverflowShelvesButton(
 	})
 }
 
-func buildFilterChip(key, label string, icon *ui.SVG, activeFn func() bool, onClick func()) {
+func buildFilterChip(key string, label func() string, icon *ui.SVG, activeFn func() bool, onClick func()) {
 	r := theme.Reader()
 	btn := ui.ButtonBase().Key(key).Group().Style(
 		style.Height(theme.HeightForm), style.Padding(0, 14), style.Radius(16),

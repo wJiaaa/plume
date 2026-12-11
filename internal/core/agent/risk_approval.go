@@ -101,6 +101,7 @@ const DefaultApprovalHookOrder = 1000
 // ToolApproveDecision 描述 tool.approve before 钩子对当前审批请求的建议裁决。
 type ToolApproveDecision string
 
+// ToolApprovePass 等常量定义工具执行前风险拦截钩子返回的审批裁决。
 const (
 	ToolApprovePass  ToolApproveDecision = ""
 	ToolApproveAllow ToolApproveDecision = "allow"
@@ -144,14 +145,23 @@ type ToolApproveOutcome struct {
 	Error          string           `json:"error,omitempty"`
 }
 
-// IsProtectedApproval 判定审批请求是否属于不可被任何外层钩子放行的提权请求或写 Plume 数据目录操作。
+// IsProtectedApproval 按默认受限模式判定审批请求是否属于不可被任何外层钩子放行的提权请求或写 Plume 数据目录操作。
 func IsProtectedApproval(scope workspace.Scope, req ApprovalRequest) (isEscalation bool, isDataDirWrite bool) {
+	return IsProtectedApprovalFor(scope, PermissionAuto, false, req)
+}
+
+// IsProtectedApprovalFor 按实际权限档与计划只读态判定审批请求是否受硬保护，与 approval.EvaluateBash 语义保持 100% 一致：
+// 在非只读 PermissionFull 档下，bash/monitor 携带 escalate=true 若未命中硬红线（DataDir/密钥/持久化后门）不视为提权保护；
+// 外部插件特权能力 process.escalate 与写 Plume 数据目录在任意档位始终受硬保护。
+func IsProtectedApprovalFor(scope workspace.Scope, perm PermissionMode, readOnly bool, req ApprovalRequest) (isEscalation bool, isDataDirWrite bool) {
 	isEscalation = req.IsEscalation
 	var input map[string]any
 	if len(req.ToolInput) > 0 {
 		_ = json.Unmarshal(req.ToolInput, &input)
 	}
-	if approvalBoolArg(input, "escalate") {
+	permNorm := approval.PermissionMode(NormalizePermissionMode(perm))
+	escalateArg := approvalBoolArg(input, "escalate")
+	if escalateArg && (permNorm != approval.PermissionFull || readOnly) {
 		isEscalation = true
 	}
 	name := strings.TrimSpace(req.ToolName)
@@ -164,7 +174,7 @@ func IsProtectedApproval(scope workspace.Scope, req ApprovalRequest) (isEscalati
 			cmd = strings.TrimSpace(req.Detail)
 		}
 		if cmd != "" {
-			if approval.EvaluateBash(scope, cmd, approval.PermissionAuto, false, isEscalation, "").MustAskHuman {
+			if approval.EvaluateBash(scope, cmd, permNorm, readOnly, escalateArg, "").MustAskHuman {
 				isEscalation = true
 			}
 			if CommandWritesDataDir(cmd, scope) {
@@ -188,6 +198,10 @@ func IsProtectedApproval(scope workspace.Scope, req ApprovalRequest) (isEscalati
 		}
 	}
 	return isEscalation, isDataDirWrite
+}
+
+func isSessionScopedApprovalSubject(subject string) bool {
+	return strings.HasPrefix(strings.TrimSpace(subject), "browser:eval:")
 }
 
 func isProtectedDataDirTarget(scope workspace.Scope, raw string) bool {
@@ -279,9 +293,10 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	}
 
 	origReason, origDetail := req.Reason, req.Detail
-	isEsc, isDataWrite := IsProtectedApproval(tc.Scope, req)
+	isEsc, isDataWrite := IsProtectedApprovalFor(tc.Scope, tc.Permission, tc.EffectiveReadOnly, req)
 	protected := isEsc || isDataWrite
 	noAlways := protected || tc.DisableAlwaysAllow
+	sessionScoped := isSessionScopedApprovalSubject(req.Subject)
 	req.IsEscalation = isEsc
 	if noAlways {
 		req.AllowAlways = false
@@ -351,7 +366,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 
 	approved, dec, source, appErr := false, DecisionDeny, "", error(nil)
 	switch {
-	case !noAlways && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
+	case !noAlways && !sessionScoped && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
 		approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
 	case !protected && preDec == ToolApproveAllow:
 		approved, dec, source = true, DecisionAllowOnce, "hook"
@@ -383,7 +398,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 			approved, dec, source = false, DecisionDeny, "hook"
 		}
 	}
-	if approved && dec == DecisionAlwaysAllow && !noAlways && source == "human" {
+	if approved && dec == DecisionAlwaysAllow && !noAlways && !sessionScoped && source == "human" {
 		tc.saveAlwaysAllow(req)
 	}
 	return finish(approved, dec, source, appErr)

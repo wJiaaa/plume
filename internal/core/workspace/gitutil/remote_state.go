@@ -20,6 +20,7 @@ import (
 // RemoteState 描述当前检出与远端跟踪分支的关系，供同步行按钮与空态文案统一消费。
 type RemoteState string
 
+// RemoteTracking 等常量枚举当前 Git 分支与上游远端分支的同步跟踪状态。
 const (
 	RemoteTracking   RemoteState = "tracking"
 	RemoteNoUpstream RemoteState = "no-upstream"

@@ -246,3 +246,51 @@ func TestPaneLazyScrollStatesAndReset(t *testing.T) {
 			cp.Composer.AttachmentChips.Inserted, cp.Composer.AttachmentChips.StripScroll == s1, cp.Composer.AttachmentChips.Version)
 	}
 }
+
+func TestManagerPrimaryComposerBindingAndSwapCloseInvariants(t *testing.T) {
+	shared := NewComposerUIState()
+	var m Manager
+	m.BindPrimaryComposer(shared)
+	m.EnsureInit()
+
+	if m.Primary == nil || m.Primary.Kind != PanePrimary || m.Primary.Composer != shared {
+		t.Fatalf("Primary 必须绑定 PanePrimary 与唯一共享输入框容器：got=%+v", m.Primary)
+	}
+	m.Primary.SessionID = "sess-left"
+	m.Primary.Composer.Input = "左侧草稿"
+	m.Primary.CollapsedApprovalID = "req-left"
+
+	sec, ok := m.OpenSecondary("sess-right")
+	if !ok || sec == nil || sec.Kind != PaneSplit || sec.Composer == nil || sec.Composer == shared {
+		t.Fatalf("Secondary 必须绑定 PaneSplit 与独立输入框容器：ok=%v sec=%+v", ok, sec)
+	}
+	sec.Composer.Input = "右侧草稿"
+	sec.CollapsedApprovalID = "req-right"
+
+	// 互换左右窗格后，Primary.Composer 仍须锁定 shared 容器且两侧会话与草稿精确互换。
+	if !m.Swap() {
+		t.Fatal("Swap 应成功")
+	}
+	if m.Primary.Composer != shared || m.Secondary.Composer == shared {
+		t.Fatal("Swap 后主槽必须持续锁定 shared 容器，右槽保持独立容器")
+	}
+	if m.Primary.Kind != PanePrimary || m.Secondary.Kind != PaneSplit {
+		t.Fatalf("Swap 后 PaneKind 异常：primary=%v secondary=%v", m.Primary.Kind, m.Secondary.Kind)
+	}
+	if m.Primary.SessionID != "sess-right" || m.Primary.Composer.Input != "右侧草稿" || m.Primary.CollapsedApprovalID != "req-right" {
+		t.Fatalf("Swap 后左槽业务状态未互换：sid=%q input=%q collapsed=%q",
+			m.Primary.SessionID, m.Primary.Composer.Input, m.Primary.CollapsedApprovalID)
+	}
+	if m.Secondary.SessionID != "sess-left" || m.Secondary.Composer.Input != "左侧草稿" || m.Secondary.CollapsedApprovalID != "req-left" {
+		t.Fatalf("Swap 后右槽业务状态未互换：sid=%q input=%q collapsed=%q",
+			m.Secondary.SessionID, m.Secondary.Composer.Input, m.Secondary.CollapsedApprovalID)
+	}
+
+	// 关闭 Primary 将 Secondary 晋升为 Primary 后，Primary.Composer 依然锁定 shared 且完整继承原右槽草稿。
+	if !m.ClosePane(PrimaryID) || m.IsSplit() {
+		t.Fatal("ClosePane(PrimaryID) 应回退为单屏")
+	}
+	if m.Primary.Composer != shared || m.Primary.Kind != PanePrimary || m.Primary.SessionID != "sess-left" || m.Primary.Composer.Input != "左侧草稿" {
+		t.Fatalf("ClosePane(PrimaryID) 晋升后主槽不变量被破坏：primary=%+v input=%q", m.Primary, m.Primary.Composer.Input)
+	}
+}

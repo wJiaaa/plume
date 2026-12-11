@@ -36,22 +36,11 @@ type view struct {
 	host *Host
 }
 
-type appearanceRev struct {
-	settings uint64
-	theme    uint64
-}
-
-func (a *view) appearanceRevision() appearanceRev {
-	return appearanceRev{
-		settings: a.Signals.Watch(kit.DomainSettings),
-		theme:    a.Signals.Watch(kit.DomainTheme),
-	}
-}
-
-func watchAppearanceSignal[T comparable](a *view, read func() T) *ui.Signal[T] {
+// watchFineSignal 仅订阅单一细粒度来源信号，值变化时才差量同步派生控件信号，避免跨控件串扰。
+func watchFineSignal[S comparable, T comparable](src ui.Reader[S], read func() T) *ui.Signal[T] {
 	sig := ui.NewSignal(read())
 	firstSync := true
-	ui.Watch(a.appearanceRevision, func(_, _ appearanceRev) {
+	ui.Watch(src.Get, func(_, _ S) {
 		if firstSync {
 			firstSync = false
 			return
@@ -61,6 +50,35 @@ func watchAppearanceSignal[T comparable](a *view, read func() T) *ui.Signal[T] {
 		}
 	})
 	return sig
+}
+
+func (a *view) newDarkModeMemo() *ui.Memo[bool] {
+	r := theme.Reader()
+	ss := a.SettingsSignals()
+	return ui.NewMemo(func() bool {
+		themePref := ss.Theme.Get()
+		_ = a.Signals.Watch(kit.DomainTheme)
+		palDark := r.Get().Dark
+		if a.host.ActiveSkinOverride != nil {
+			if skin := a.host.ActiveSkinOverride(); skin != nil {
+				return skin.Dark
+			}
+		}
+		switch mygo.ThemeSource(themePref) {
+		case mygo.ThemeDark:
+			return true
+		case mygo.ThemeLight:
+			return false
+		default:
+			if palDark {
+				return true
+			}
+			if a.host.ResolvedDarkTarget != nil {
+				return a.host.ResolvedDarkTarget()
+			}
+			return false
+		}
+	})
 }
 
 func (a *view) activeStudioSkinInfo(m locales.Messages) (string, string, bool) {
@@ -101,5 +119,6 @@ func (a *view) saveAndNotify(domains ...kit.UIDomain) {
 
 // BuildAppearancePage 渲染「设置 › 外观」页面。
 func BuildAppearancePage(a *state.App, h *Host, m locales.Messages) {
+	a.WatchSettingsDomainBridge()
 	(&view{App: a, host: h.orEmpty()}).buildAppearancePage(m)
 }

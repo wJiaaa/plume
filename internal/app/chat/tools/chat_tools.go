@@ -279,7 +279,7 @@ func paneScopedKey(cp *state.ChatPane, name string) string {
 }
 func paneSessionID(a *state.App, cp *state.ChatPane) string {
 	if cp != nil {
-		if a != nil && a.IsLegacyPrimaryPane(cp) {
+		if a != nil && cp.IsPrimary() && !a.Composer.Panes.IsSplit() {
 			a.EnsurePanes()
 		}
 		return cp.SessionID
@@ -290,27 +290,25 @@ func paneSessionID(a *state.App, cp *state.ChatPane) string {
 	return ""
 }
 func paneCollapsedApprovalPtr(a *state.App, cp *state.ChatPane) *string {
-	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+	if cp == nil && a != nil {
+		cp = a.ActivePane()
+	}
+	if cp != nil {
 		return &cp.CollapsedApprovalID
 	}
-	return &a.Overlays.CollapsedApprovalID
+	if a != nil {
+		return &a.Overlays.CollapsedApprovalID
+	}
+	return nil
 }
 func clearPaneCollapsedApproval(a *state.App, id string) {
-	if a == nil || id == "" {
-		return
-	}
-	if a.Overlays.CollapsedApprovalID == id {
-		a.Overlays.CollapsedApprovalID = ""
-	}
-	for _, cp := range a.VisiblePanes() {
-		if cp != nil && cp.CollapsedApprovalID == id {
-			cp.CollapsedApprovalID = ""
-		}
+	if a != nil {
+		a.ClearCollapsedApprovalID(id)
 	}
 }
 func focusPaneComposerInput(a *state.App, cp *state.ChatPane) {
-	if cp != nil && cp.Composer.InputHandle != (ui.Element{}) {
-		cp.Composer.InputHandle.Focus()
+	if cp != nil && cp.EnsureComposer().InputHandle != (ui.Element{}) {
+		cp.EnsureComposer().InputHandle.Focus()
 	} else if a != nil && a.Composer.InputHandle != (ui.Element{}) {
 		a.Composer.InputHandle.Focus()
 	}

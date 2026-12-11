@@ -1,10 +1,17 @@
 package running
 
 import (
+	"math"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestFormatWelcomeUserName(t *testing.T) {
@@ -64,4 +71,94 @@ func TestGreetingForLocalizedTimeOfDay(t *testing.T) {
 			t.Fatalf("hour=%d 英文空用户名不符：got=%q want=%q", tc.hour, got, tc.enAnon)
 		}
 	}
+}
+
+func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *testing.T) {
+	assertNear := func(label string, got, want, tol float32) {
+		t.Helper()
+		if float32(math.Abs(float64(got-want))) > tol {
+			t.Fatalf("%s: got=%.2f want=%.2f (diff=%.2f > tol=%.2f)", label, got, want, got-want, tol)
+		}
+	}
+
+	app := &state.App{
+		Prefs:       state.DefaultPreferences(),
+		SidebarOpen: true,
+	}
+	app.EnsurePanes()
+
+	sidebarWSig := ui.NewSignal(float32(260))
+	compHSig := ui.NewSignal(float32(105))
+	var paneBox, compEl ui.Element
+	host := &Host{
+		BuildComposer: func(centered bool) {
+			compEl = ui.Box().Key("mock-composer").Style(
+				s.Width(s.Fill),
+				s.Height(func() s.Length { return s.Px(compHSig.Get()) }),
+			)
+		},
+	}
+
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	tester := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(44, 8, 8, 0)).Children(func() {
+				ui.Box().Style(
+					s.Width(func() s.Length { return s.Px(sidebarWSig.Get()) }),
+					s.Height(s.Fill),
+					s.NoShrink(true),
+				)
+				paneBox = ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+				paneBox.Children(func() {
+					BuildWelcomeFor(app, host, app.PrimaryPane(), nil)
+				})
+			})
+		})
+	}, 1100, 760)
+	defer tester.Close()
+
+	settleAndAssertCentered := func(stage string) {
+		t.Helper()
+		for range 4 {
+			tester.Frame()
+		}
+		paneR := paneBox.Bounds()
+		logoR, ok := tester.Find("Plume Logo")
+		if !ok {
+			t.Fatalf("[%s] 找不到 Plume Logo", stage)
+		}
+		compR := compEl.Bounds()
+		assertNear(stage+" logo center X", logoR.X+logoR.W/2, paneR.X+paneR.W/2, 1.5)
+		assertNear(stage+" composer center X", compR.X+compR.W/2, paneR.X+paneR.W/2, 1.5)
+		// 原版上 9 / 下 11 光学居中 + 底部 24px 留白：精确验证顶部留白比例，绝不出现强偏移或错位。
+		contentH := (compR.Y + compR.H) - logoR.Y
+		free := max(float32(0), paneR.H-contentH-48-24)
+		wantTop := paneR.Y + 24 + free*(9.0/20.0)
+		assertNear(stage+" optical 9:11 top Y", logoR.Y, wantTop, 2.5)
+	}
+
+	// 1. 默认常规窗口（带侧边栏）。
+	settleAndAssertCentered("normal-1100x760-sidebar")
+
+	// 2. 双击放大至高宽大屏（带侧边栏）：水平与垂直均严格 50:50 居中。
+	tester.Resize(1512, 960)
+	settleAndAssertCentered("zoomed-1512x960-sidebar")
+
+	// 3. 超大屏收起侧边栏：依然严格水平垂直居中。
+	sidebarWSig.Set(0)
+	app.SidebarOpen = false
+	app.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
+	tester.Resize(1728, 1080)
+	settleAndAssertCentered("zoomed-1728x1080-no-sidebar")
+
+	// 4. 缩回窄矮窗口再切回放大窗口并撑高多行输入：全程保持严格水平垂直居中。
+	tester.Resize(640, 560)
+	settleAndAssertCentered("narrow-640x560")
+
+	sidebarWSig.Set(260)
+	app.SidebarOpen = true
+	app.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
+	tester.Resize(1440, 900)
+	compHSig.Set(185)
+	settleAndAssertCentered("zoomed-1440x900-multiline")
 }

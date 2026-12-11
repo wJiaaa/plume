@@ -162,7 +162,7 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		}
 	}
 
-	// 4. 进入 PhaseDone 且携带完整 PlanReport：计划卡平滑退场彻底消失，绝不渲染总报告/验证结论/查看完整报告，dockH 精准归 64.0px！
+	// 4. 进入 PhaseDone：计划卡平滑退场彻底消失，绝不渲染总报告/验证结论/查看完整报告，dockH 精准归 64.0px！
 	plans.SyncExecutionPlan(sid, &workflow.UnifiedPlan{
 		PlanID: "plan-010",
 		Title:  draft.Title,
@@ -171,14 +171,6 @@ func TestRequirement010PlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *tes
 		Steps: []workflow.PlanStep{
 			{ID: "s1", Title: "删除总报告与绿框验证结论", State: workflow.TodoCompleted, DurationSec: 15},
 			{ID: "s2", Title: "取消执行态底栏与右侧联动", State: workflow.TodoCompleted, DurationSec: 18},
-		},
-		Report: &workflow.PlanReport{
-			Summary:          "全部计划步骤已完成并验证通过。",
-			Highlights:       []string{"移除灰底总报告与验证结论框"},
-			FilesChanged:     []string{"plan_card.go"},
-			Verification:     "go test -race 全绿",
-			TotalDurationSec: 33,
-			CompletedCount:   2,
 		},
 	})
 	a.Signals.Notify(kit.DomainChat)
@@ -252,14 +244,13 @@ func TestRequirement010LegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing
 		t.Fatalf("未完成纯 todo_write 应渲染于底部停靠区，dockH=%.1f", dockEl.Bounds().H)
 	}
 
-	// 全部 todo_write 步骤完成（附带 Report）：卡片平滑退场消失且 dockH 精准归回纯输入框高度。
+	// 全部 todo_write 步骤完成：卡片平滑退场消失且 dockH 精准归回纯输入框高度。
 	doneDet, _ := json.Marshal(workflow.TodoDetails{
 		Goal: "纯 todo_write 完成态自动隐藏测试",
 		Todos: []workflow.TodoItem{
 			{ID: "1", Content: "步骤一已完成", Status: workflow.TodoCompleted},
 			{ID: "2", Content: "步骤二进行中", Status: workflow.TodoCompleted},
 		},
-		Report: &workflow.PlanReport{Summary: "不应显示的遗留总报告", Verification: "不应显示的验证结论"},
 	})
 	view.Messages[1].ToolCalls = append(view.Messages[1].ToolCalls, &state.ToolCallEntry{
 		Id: "td-2", Name: "todo_write", Done: true, Details: doneDet,

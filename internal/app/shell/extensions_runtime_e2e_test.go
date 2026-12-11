@@ -28,7 +28,7 @@ func TestPhase6EndToEndWiring(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	bundle := h.app.RT.ExtBundle
+	bundle := h.app.RT.Ext.ExtBundle
 	if bundle == nil || bundle.Skills == nil || bundle.MCP == nil || bundle.Hooks == nil || bundle.Memory == nil || bundle.LSP == nil || bundle.Symbols == nil {
 		t.Fatalf("Phase 6 扩展总成 ExtBundle 未随 newApp 完整初始化")
 	}

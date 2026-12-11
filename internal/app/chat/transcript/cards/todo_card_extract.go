@@ -167,7 +167,6 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 	var (
 		initialIDs        map[string]bool
 		latestItems       []workflow.TodoItem
-		latestReport      *workflow.PlanReport
 		approvedPlanTitle string
 		todoGoal          string
 		lastModelID       string
@@ -184,7 +183,7 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 		addedByAgent = map[string]bool{}
 		startAt, doneAt = map[string]time.Time{}, map[string]time.Time{}
 		donePos = map[string]statewf.TodoToolPos{}
-		tracker, latestReport = statewf.NewStepSpanTracker(), nil
+		tracker = statewf.NewStepSpanTracker()
 		approvedPlanTitle, todoGoal = "", ""
 		planCycleMsgIdx, cycleReset = mi, true
 	}
@@ -231,9 +230,6 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 			if g := strings.TrimSpace(det.Goal); g != "" {
 				todoGoal = g
 			}
-			if det.Report != nil {
-				latestReport = det.Report.Clone()
-			}
 			if planCycleMsgIdx < 0 {
 				planCycleMsgIdx = mi
 			}
@@ -266,7 +262,7 @@ func buildTodoTimelineSnapEx(a *state.App, view *state.SessionView, sig string) 
 			latestItems = items
 		}
 	}
-	snap.Items, snap.Report = latestItems, latestReport
+	snap.Items = latestItems
 	if len(latestItems) == 0 {
 		return snap, cycleReset
 	}
@@ -466,4 +462,75 @@ func FindPendingPlanForSession(a *state.App, sid string) *state.PendingApproval 
 		}
 	}
 	return nil
+}
+
+// HasActiveUnifiedPlan 报告指定会话是否存在活跃的统一计划（Draft/Reviewing/Running/Paused/Done）。
+func HasActiveUnifiedPlan(a *state.App, view *state.SessionView, sid string) bool {
+	if a == nil {
+		return false
+	}
+	key := planSessionKey(view, sid)
+	if FindPendingPlanForSession(a, key) != nil {
+		return true
+	}
+	if plans := a.AgentRuntime.Workflow.Plans; plans != nil && key != "" {
+		st := plans.Get(key)
+		return st != nil && st.Plan != nil && len(st.Plan.Steps) > 0
+	}
+	return false
+}
+
+// isUnifiedPlanDone 报告统一计划是否已全部完结（PhaseDone 或非 Draft/Reviewing 态且全部步骤均已 settled）。
+func isUnifiedPlanDone(st *statewf.SessionPlanState) bool {
+	if st == nil || st.Plan == nil || len(st.Plan.Steps) == 0 {
+		return false
+	}
+	ph := st.Plan.Phase
+	if ph == workflow.PhaseDraft || ph == workflow.PhaseReviewing {
+		return false
+	}
+	if ph == workflow.PhaseDone {
+		return true
+	}
+	for _, sp := range st.Plan.Steps {
+		if !workflow.IsTodoSettled(sp.State) {
+			return false
+		}
+	}
+	return true
+}
+
+// ShouldEmbedPlanInTranscript 仅在 Draft/Reviewing 草案审核或用户显式偏好会话末尾模式且计划未完成时在对话流挂载计划卡；
+// 计划进入 PhaseDone 全部完成后自动消失不再常驻；常规执行/暂停/收起态计划卡回归底部输入框正上方专属停靠区。
+func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid string) bool {
+	if a == nil || view == nil {
+		return false
+	}
+	key := planSessionKey(view, sid)
+	if FindPendingPlanForSession(a, key) != nil {
+		return true
+	}
+	if plans := a.AgentRuntime.Workflow.Plans; plans != nil && key != "" {
+		if st := plans.Get(key); st != nil && st.Plan != nil && len(st.Plan.Steps) > 0 {
+			if isUnifiedPlanDone(st) {
+				return false
+			}
+			ph := st.Plan.Phase
+			return ph == workflow.PhaseDraft || ph == workflow.PhaseReviewing || a.Prefs.TodoInTranscript()
+		}
+	}
+	return a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
+}
+
+// HasVisiblePlanCard 报告会话是否已在对话流、宽屏右上角栏或输入框正上方停靠区展示统一计划卡片（用于隐藏重复未完成提示行）。
+func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool {
+	if ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid) {
+		return true
+	}
+	if a != nil {
+		if envState := a.EnvCardStateFor(a.Overlays.RenderPane); envState != nil && envState.RightPlanDocked && HasRightDockedPlan(a, view, sid) {
+			return true
+		}
+	}
+	return false
 }

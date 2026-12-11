@@ -103,7 +103,7 @@ func writePrivateWith(path string, data []byte, ops writeOps) (retErr error) {
 	closed := false
 	renamed := false
 	defer func() {
-		retErr = cleanupTemp(tmp, f, closed, renamed, ops.remove, retErr)
+		retErr = cleanupTemp(tmp, f, tempCleanupState{closed: closed, renamed: renamed}, ops.remove, retErr)
 	}()
 
 	if err := writeAndSyncTemp(f, data); err != nil {
@@ -174,19 +174,23 @@ func renameWithRetry(
 	return lastErr
 }
 
+type tempCleanupState struct {
+	closed  bool
+	renamed bool
+}
+
 func cleanupTemp(
 	tmp string,
 	f tempFile,
-	closed bool,
-	renamed bool,
+	state tempCleanupState,
 	remove func(string) error,
 	retErr error,
 ) error {
-	if renamed {
+	if state.renamed {
 		return retErr
 	}
 	var cleanupErrs []error
-	if !closed {
+	if !state.closed {
 		if cerr := f.Close(); cerr != nil {
 			cleanupErrs = append(cleanupErrs, fmt.Errorf("atomicfile: close temp on failure: %w", cerr))
 		}

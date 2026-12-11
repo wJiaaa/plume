@@ -3,7 +3,6 @@
 package market
 
 import (
-	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -11,6 +10,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -18,20 +18,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// CatalogCallbacks 聚合市场目录列表卡片触发的打开详情、一键安装、本机插件来源/运行态快照与可选 1.0 响应式读源。
+// CatalogCallbacks 聚合市场目录列表卡片触发的打开详情、一键安装与 1.0 响应式读源。
 type CatalogCallbacks struct {
 	OnOpenDetail  func(entry coremarket.Entry)
 	OnInstall     func(entry coremarket.Entry)
 	OnBrowseAll   func()
-	PluginSources []coremarket.ResolvedPluginSource
-	PluginMeta    map[string]stateext.InstalledPluginMeta
+	PluginSources func() []coremarket.ResolvedPluginSource
+	PluginMeta    func() map[string]stateext.InstalledPluginMeta
 
-	// 可选 1.0 响应式读源：非空时优先于静态字段与参数使用。
-	EntriesFunc       func() []coremarket.Entry
-	ColsFunc          func() int
-	QueryFunc         func() string
-	PluginSourcesFunc func() []coremarket.ResolvedPluginSource
-	PluginMetaFunc    func() map[string]stateext.InstalledPluginMeta
+	// 可选 1.0 响应式读源：非空时优先于参数使用。
+	EntriesFunc func() []coremarket.Entry
+	ColsFunc    func() int
+	QueryFunc   func() string
 }
 
 // CountOutdatedEntries 统计目录快照中存在可用更新的已安装条目数量。
@@ -133,7 +131,7 @@ func BuildCatalogView(
 					Key:    "market-catalog-err",
 					Tone:   feedback.BannerWarning,
 					Icon:   icons.TriangleAlert,
-					Detail: func() string { return "无法连接在线目录，当前显示已缓存条目：" + errMsg },
+					Detail: func() string { return locales.ExtMarketOfflineCached(errMsg) },
 				})
 			})
 		})
@@ -143,26 +141,27 @@ func BuildCatalogView(
 			case 0:
 				ui.Box().Key("market-catalog-loading").Style(s.Width(s.Fill), s.Padding(theme.Space24, 0, 0, 0)).Children(func() {
 					feedback.EmptyState(feedback.EmptySpec{
-						Key:   "market-loading-state",
-						Icon:  icons.Store,
-						Title: func() string { return "正在读取在线目录…" },
-						Subtitle: func() string {
-							return "正在连接插件市场索引，稍后将展示可安装的技能合集与连接器。"
-						},
+						Key:      "market-loading-state",
+						Icon:     icons.Store,
+						Title:    locales.ExtMarketLoadingTitle,
+						Subtitle: locales.ExtMarketLoadingSubtitle,
 					})
 				})
 				return
 			case 1:
-				title, sub := "该分类暂无可展示条目", "请稍后点击刷新重试，或切换到「已安装」查看本机项目。"
+				titleFn := locales.ExtMarketEmptyCategoryTitle
+				subFn := locales.ExtMarketEmptyCategorySubtitle
 				if lk.query != "" {
-					title, sub = "没有匹配的结果", fmt.Sprintf("搜索关键词：%q", lk.query)
+					q := lk.query
+					titleFn = locales.ExtMarketNoMatchTitle
+					subFn = func() string { return locales.ExtMarketNoMatchQuery(q) }
 				}
 				ui.Box().Key("market-catalog-empty-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
 					feedback.EmptyState(feedback.EmptySpec{
 						Key:      "market-catalog-empty",
 						Icon:     icons.Store,
-						Title:    func() string { return title },
-						Subtitle: func() string { return sub },
+						Title:    titleFn,
+						Subtitle: subFn,
 					})
 				})
 				return
@@ -176,14 +175,20 @@ func BuildCatalogView(
 				shelves := coremarket.Shelves(filtered)
 				ui.Column().Key("market-plugin-shelves").Style(s.Width(s.Fill), s.Gap(theme.Space24), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
 					for _, shelf := range shelves {
-						title := shelf.Category
-						if title == coremarket.UnfiledCategory {
-							title = otherLabel
+						shelfCat := shelf.Category
+						titleFn := func() string {
+							if shelfCat == coremarket.UnfiledCategory {
+								if otherLabel != "" {
+									return otherLabel
+								}
+								return locales.ExtFilterOther()
+							}
+							return shelfCat
 						}
 						items := shelf.Entries
-						ui.Column().Key("market-shelf-" + shelf.Category).Style(s.Width(s.Fill)).Children(func() {
-							BuildShelfHeader("market-shelf-hd-"+shelf.Category, title, len(items), "", false, nil)
-							BuildCardGrid("market-shelf-grid-"+shelf.Category, lk.cols, len(items), func(idx int) {
+						ui.Column().Key("market-shelf-" + shelfCat).Style(s.Width(s.Fill)).Children(func() {
+							BuildShelfHeader("market-shelf-hd-"+shelfCat, titleFn, len(items), "", false, nil)
+							BuildCardGrid("market-shelf-grid-"+shelfCat, lk.cols, len(items), func(idx int) {
 								renderCard(items[idx])
 							})
 						})
@@ -193,12 +198,13 @@ func BuildCatalogView(
 			}
 
 			ui.Box().Key("market-flat-grid-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0)).Children(func() {
+				colsVal, countVal := lk.cols, len(filtered)
 				BuildCardGridWindowed(CardGridWindowSpec{
 					Key:            "market-flat-grid-" + string(tab) + "-" + lk.filter,
-					Cols:           lk.cols,
-					Count:          len(filtered),
+					Cols:           func() int { return colsVal },
+					Count:          func() int { return countVal },
 					ScrollState:    st.HubScrollState(),
-					ViewHeightFunc: func() float32 { return sig.ScrollViewH.Get() },
+					ViewHeight:     func() float32 { return sig.ScrollViewH.Get() },
 					ContentTopFunc: func() (float32, bool) { return sig.ScrollContentTop.Get(), sig.ScrollContentReady.Get() },
 					Render:         func(idx int) { renderCard(filtered[idx]) },
 				})
@@ -227,12 +233,13 @@ func BuildCatalogCard(
 	snap coremarket.CatalogSnapshot, logo *ui.Bitmap, busyID string, otherLabel string, cb CatalogCallbacks,
 ) {
 	r := theme.Reader()
-	sources, meta := cb.PluginSources, cb.PluginMeta
-	if cb.PluginSourcesFunc != nil {
-		sources = cb.PluginSourcesFunc()
+	var sources []coremarket.ResolvedPluginSource
+	if cb.PluginSources != nil {
+		sources = cb.PluginSources()
 	}
-	if cb.PluginMetaFunc != nil {
-		meta = cb.PluginMetaFunc()
+	var meta map[string]stateext.InstalledPluginMeta
+	if cb.PluginMeta != nil {
+		meta = cb.PluginMeta()
 	}
 	itemState := ResolveCatalogItemState(snap, entry, sources, meta)
 	buildCatalogCardFrame(r, entry, logo, otherLabel, cb, func() {
@@ -252,12 +259,13 @@ func buildCatalogCardLive(
 	buildCatalogCardFrame(r, entry, logo, otherLabel, cb, func() {
 		ui.DynamicOn(func() cardActionKey {
 			_ = sig.Rev.Get()
-			sources, meta := cb.PluginSources, cb.PluginMeta
-			if cb.PluginSourcesFunc != nil {
-				sources = cb.PluginSourcesFunc()
+			var sources []coremarket.ResolvedPluginSource
+			if cb.PluginSources != nil {
+				sources = cb.PluginSources()
 			}
-			if cb.PluginMetaFunc != nil {
-				meta = cb.PluginMetaFunc()
+			var meta map[string]stateext.InstalledPluginMeta
+			if cb.PluginMeta != nil {
+				meta = cb.PluginMeta()
 			}
 			return cardActionKey{
 				st:   ResolveCatalogItemState(st.Market.Catalog, entry, sources, meta),
@@ -296,10 +304,7 @@ func buildCatalogCardFrame(
 				})
 				renderAction()
 			})
-			desc := strings.TrimSpace(item.Description)
-			if desc == "" {
-				desc = "暂无说明"
-			}
+			rawDesc := strings.TrimSpace(item.Description)
 			descBtn := ui.ButtonBase().Key("market-card-desc-"+item.ID).Style(s.Width(s.Fill), s.Cursor(s.CursorPointer)).Label(item.Name)
 			descBtn.OnClick(func() {
 				if cb.OnOpenDetail != nil {
@@ -307,7 +312,12 @@ func buildCatalogCardFrame(
 				}
 			})
 			descBtn.Children(func() {
-				ui.Text(desc).Style(s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2), s.Width(s.Fill))
+				descStyle := []s.Attr{s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2), s.Width(s.Fill)}
+				if rawDesc != "" {
+					ui.Text(rawDesc).Style(descStyle...)
+				} else {
+					ui.Text(locales.ExtMarketNoDescription).Style(descStyle...)
+				}
 			})
 			ui.Spacer().Style(s.MinHeight(theme.Space4))
 			buildCatalogCardFooter(r, item, otherLabel)
@@ -324,7 +334,7 @@ func buildCatalogCardAction(
 		if !item.CanDirectInstall() {
 			action.Button(action.ButtonSpec{
 				Key:   "market-card-view-" + item.ID,
-				Label: func() string { return "查看" },
+				Label: locales.ExtMarketActionView,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -336,11 +346,12 @@ func buildCatalogCardAction(
 			return
 		}
 		if item.Kind == coremarket.KindSkill {
+			itemName := item.Name
 			action.IconButton(action.IconSpec{
 				Key:      "market-card-plus-" + item.ID,
 				Icon:     icons.Plus,
-				Label:    func() string { return "安装 " + item.Name },
-				Tooltip:  func() string { return "安装" },
+				Label:    func() string { return locales.ExtMarketInstallNamed(itemName) },
+				Tooltip:  locales.ExtMarketActionInstall,
 				Size:     theme.HeightSM,
 				IconSize: 13.5,
 				Radius:   r.Peek().RSM,
@@ -354,13 +365,13 @@ func buildCatalogCardAction(
 			})
 			return
 		}
-		lbl := "安装"
+		lblFn := locales.ExtMarketActionInstall
 		if busy {
-			lbl = "安装中…"
+			lblFn = locales.ExtMarketInstalling
 		}
 		action.Button(action.ButtonSpec{
 			Key:      "market-card-install-" + item.ID,
-			Label:    func() string { return lbl },
+			Label:    lblFn,
 			Tone:     action.ToneOutline,
 			Size:     action.SizeSM,
 			Disabled: func() bool { return busy },
@@ -374,13 +385,13 @@ func buildCatalogCardAction(
 	}
 
 	if st.CanUpdate {
-		lbl := "更新"
+		lblFn := locales.ExtMarketActionUpdate
 		if busy {
-			lbl = "更新中…"
+			lblFn = locales.ExtMarketUpdating
 		}
 		action.Button(action.ButtonSpec{
 			Key:      "market-card-update-" + item.ID,
-			Label:    func() string { return lbl },
+			Label:    lblFn,
 			Tone:     action.ToneAccent,
 			Size:     action.SizeSM,
 			Disabled: func() bool { return busy },
@@ -392,31 +403,32 @@ func buildCatalogCardAction(
 		})
 		return
 	}
-	statusText := func(txt string, colFn func(theme.Palette) s.Color) {
+	statusText := func(txtFn func() string, colFn func(theme.Palette) s.Color) {
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
-			ui.Text(txt).Style(s.FontSize(marketFontCaption), s.TextColor(theme.ColorOf(r, colFn)), s.SingleLine(true))
+			ui.Text(txtFn).Style(s.FontSize(marketFontCaption), s.TextColor(theme.ColorOf(r, colFn)), s.SingleLine(true))
 		})
 	}
 	if st.Failed {
-		statusText("加载失败", func(cur theme.Palette) s.Color { return cur.Danger })
+		statusText(locales.ExtMarketStatusLoadFailed, func(cur theme.Palette) s.Color { return cur.Danger })
 		return
 	}
 	if st.PendingTrust {
-		statusText("待授权", func(cur theme.Palette) s.Color { return cur.Warning })
+		statusText(locales.ExtMarketStatusPendingTrust, func(cur theme.Palette) s.Color { return cur.Warning })
 		return
 	}
 	if st.Disabled {
-		statusText("已停用", func(cur theme.Palette) s.Color { return cur.InkFaint })
+		statusText(locales.ExtMarketStatusDisabled, func(cur theme.Palette) s.Color { return cur.InkFaint })
 		return
 	}
-	if originLbl := CatalogOriginLabel(st.Origin); originLbl != "" {
+	if hasCatalogOriginBadge(st.Origin) {
+		origin := st.Origin
 		tone, outlined := display.BadgeInfo, false
-		if st.Origin == coremarket.OriginBuiltin {
+		if origin == coremarket.OriginBuiltin {
 			tone, outlined = display.BadgeNeutral, true
 		}
 		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
 			display.Badge(display.BadgeSpec{
-				Text:     func() string { return originLbl },
+				Text:     func() string { return CatalogOriginLabel(origin) },
 				Tone:     tone,
 				Outlined: outlined,
 				FontSize: theme.FontCaption,
@@ -427,6 +439,6 @@ func buildCatalogCardAction(
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
 		ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint), s.NoShrink(true))
-		ui.Text("已安装").Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+		ui.Text(locales.ExtFilterInstalled).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 	})
 }

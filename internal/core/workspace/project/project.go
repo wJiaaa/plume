@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/jsonstore"
 )
 
 // PermissionRank 对齐三档权限模式（与 agent.PermissionMode 同名，数值越小越严格）。
@@ -110,43 +111,17 @@ func Load(dataDir string) ([]Project, error) {
 	return out, nil
 }
 
-// Save 通过同目录唯一 0600 临时文件原子写入 dataDir/projects.json。
+// Save 通过统一泛型 jsonstore（0700 目录 + 0600 临时文件 fsync 原子替换）写入 dataDir/projects.json。
 func Save(dataDir string, list []Project) error {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
 	clean := make([]Project, 0, len(list))
 	for _, p := range list {
 		clean = append(clean, normalizeProject(p))
 	}
-	body, err := json.MarshalIndent(projectsFile{Projects: clean}, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dataDir, ".projects-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, filePath(dataDir)); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	store := jsonstore.New[projectsFile](jsonstore.Options[projectsFile]{
+		Path:   filePath(dataDir),
+		Indent: true,
+	})
+	return store.Save(projectsFile{Projects: clean})
 }
 
 // New 根据主目录创建一个新项目（校验目录存在并规范化路径）。

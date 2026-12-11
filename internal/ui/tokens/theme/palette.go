@@ -1,3 +1,4 @@
+// palette.go 定义 Plume 全站语义色板 Palette、分层圆角基准、强调色与对比度色阶计算及 Oklab 插值原语。
 package theme
 
 import (

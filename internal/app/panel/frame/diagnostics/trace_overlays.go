@@ -9,6 +9,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -18,7 +19,6 @@ func BuildTraceOverlays(st *statediag.TracePanelState, host TraceHost) {
 	if st == nil {
 		return
 	}
-	lbl := host.Labels.Resolve()
 	bridge, _ := acquireTraceBridge(st)
 	watchExternalRevision(host.Revision, bridge.syncFromState)
 
@@ -31,10 +31,10 @@ func BuildTraceOverlays(st *statediag.TracePanelState, host TraceHost) {
 	}
 
 	overlay.PopoverHost(bridge.filterMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
-		buildTraceFilterPopover(st, bridge, resolveEntries, lbl)
+		buildTraceFilterPopover(st, bridge, resolveEntries)
 	})
 	overlay.PopoverHost(bridge.exportMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
-		buildTraceExportPopover(st, host, bridge, resolveEntries, lbl)
+		buildTraceExportPopover(st, host, bridge, resolveEntries)
 	})
 }
 
@@ -42,7 +42,6 @@ func buildTraceFilterPopover(
 	st *statediag.TracePanelState,
 	bridge *traceBridge,
 	resolveEntries func() []corediag.Entry,
-	lbl Labels,
 ) {
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "diag-trace-filter-popover",
@@ -53,18 +52,34 @@ func buildTraceFilterPopover(
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.Filter },
+		Label:     locales.DiagFilter,
 		OnClose: func() {
 			st.FilterMenuOpen = false
 			bridge.filterMenuOpen.Set(false)
 		},
 		Body: func(ui.Element) {
-			ui.DynamicOn(bridge.rev.Get, func(_ uint64) {
+			c := ui.Current()
+			type filterMenuKey struct {
+				countsSig uint64
+				locale    string
+			}
+			ui.DynamicOn(func() filterMenuKey {
+				_ = bridge.rev.Get()
+				counts := statediag.SourceCounts(resolveEntries())
+				h := uint64(14695981039346656037)
+				for _, src := range corediag.AllSources {
+					h = diagFnvMixU64(h, uint64(counts[src]))
+				}
+				return filterMenuKey{countsSig: h, locale: c.Locale()}
+			}, func(_ filterMenuKey) {
 				counts := statediag.SourceCounts(resolveEntries())
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "diag-filter-src-all",
-					Title:    lbl.FilterAll,
-					Selected: func() bool { return len(st.SelectedSources) == 0 },
+					Key:   "diag-filter-src-all",
+					Title: locales.DiagFilterAll(),
+					Selected: func() bool {
+						_ = bridge.rev.Get()
+						return len(st.SelectedSources) == 0
+					},
 					OnClick: func() {
 						st.ClearSources()
 						bridge.bump()
@@ -78,10 +93,13 @@ func buildTraceFilterPopover(
 						trailing = strconv.Itoa(cnt)
 					}
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:          "diag-filter-src-" + string(src),
-						Title:        lbl.SourceText(src),
-						Label:        lbl.Filter + " · " + lbl.SourceText(src),
-						Selected:     func() bool { return st.SelectedSources[src] },
+						Key:   "diag-filter-src-" + string(src),
+						Title: diagSourceText(src),
+						Label: locales.DiagFilter() + " · " + diagSourceText(src),
+						Selected: func() bool {
+							_ = bridge.rev.Get()
+							return st.SelectedSources[src]
+						},
 						TrailingText: trailing,
 						OnClick: func() {
 							st.ToggleSource(src)
@@ -91,12 +109,15 @@ func buildTraceFilterPopover(
 				}
 
 				overlay.MenuSeparator()
-				overlay.MenuSection("diag-filter-status-head", lbl.StatusLabel, theme.Space4)
+				overlay.MenuSection("diag-filter-status-head", locales.DiagStatusLabel(), theme.Space4)
 				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "diag-filter-st-all",
-					Title:    lbl.FilterAll,
-					Label:    lbl.StatusLabel + " · " + lbl.FilterAll,
-					Selected: func() bool { return st.SelectedStatus == "" },
+					Key:   "diag-filter-st-all",
+					Title: locales.DiagFilterAll(),
+					Label: locales.DiagStatusLabel() + " · " + locales.DiagFilterAll(),
+					Selected: func() bool {
+						_ = bridge.rev.Get()
+						return st.SelectedStatus == ""
+					},
 					OnClick: func() {
 						st.SelectedStatus = ""
 						bridge.bump()
@@ -105,10 +126,13 @@ func buildTraceFilterPopover(
 				for _, rawSt := range statediag.AllStatuses {
 					status := rawSt
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:      "diag-filter-st-" + string(status),
-						Title:    lbl.StatusText(status),
-						Label:    lbl.StatusLabel + " · " + lbl.StatusText(status),
-						Selected: func() bool { return st.SelectedStatus == status },
+						Key:   "diag-filter-st-" + string(status),
+						Title: diagStatusText(status),
+						Label: locales.DiagStatusLabel() + " · " + diagStatusText(status),
+						Selected: func() bool {
+							_ = bridge.rev.Get()
+							return st.SelectedStatus == status
+						},
 						OnClick: func() {
 							st.SelectedStatus = status
 							bridge.bump()
@@ -125,7 +149,6 @@ func buildTraceExportPopover(
 	host TraceHost,
 	bridge *traceBridge,
 	resolveEntries func() []corediag.Entry,
-	lbl Labels,
 ) {
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "diag-trace-export-popover",
@@ -136,7 +159,7 @@ func buildTraceExportPopover(
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.Export },
+		Label:     locales.DiagExport,
 		OnClose: func() {
 			st.Export.MenuOpen = false
 			bridge.exportMenuOpen.Set(false)
@@ -144,7 +167,7 @@ func buildTraceExportPopover(
 		Body: func(ui.Element) {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   "diag-export-json",
-				Title: lbl.ExportJSON,
+				Title: locales.DiagExportJSON(),
 				OnClick: func() {
 					st.Export.MenuOpen = false
 					bridge.exportMenuOpen.Set(false)
@@ -154,7 +177,7 @@ func buildTraceExportPopover(
 			})
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   "diag-export-md",
-				Title: lbl.ExportMD,
+				Title: locales.DiagExportMD(),
 				OnClick: func() {
 					st.Export.MenuOpen = false
 					bridge.exportMenuOpen.Set(false)

@@ -67,8 +67,8 @@ func (a *view) currentPanelSessionID() string {
 	if a.Overlays.RenderPane != nil {
 		return strings.TrimSpace(a.Overlays.RenderPane.SessionID)
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		if sid := strings.TrimSpace(a.RT.Plugins.ActiveStageSessionID()); sid != "" {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if sid := strings.TrimSpace(a.RT.Ext.Plugins.ActiveStageSessionID()); sid != "" {
 			return sid
 		}
 	}
@@ -136,10 +136,10 @@ func (a *view) canOpenPanelKind(kind state.PanelTabKind) bool {
 }
 
 func (a *view) panelTabMeta(tab *state.PanelTab, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
-	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	return a.RT.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
+	return a.RT.Ext.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
 }
 
 func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
@@ -169,42 +169,43 @@ func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unrea
 }
 
 func (a *view) interceptPluginPanelClose(tab *state.PanelTab) bool {
-	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) {
 		return false
 	}
 	tabID := tab.Id
-	return a.RT.Plugins.InterceptClosePanelTab(tabID, string(tab.Kind), func() {
+	intercepted := a.RT.Ext.Plugins.InterceptClosePanelTab(tabID, string(tab.Kind), func() {
 		a.forceClosePanelTab(tabID)
+		a.Signals.Notify(kit.DomainPlugins)
 	})
+	if intercepted {
+		a.Signals.Notify(kit.DomainPlugins)
+	}
+	return intercepted
 }
 
 func (a *view) buildPluginPanelOverlays() {
-	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
+	if a == nil || a.App == nil || (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) {
 		return
 	}
 	type overlayKey struct {
-		panelVer   uint64
-		overlayVer uint64
-		pluginVer  uint64
-		locale     string
+		pluginVer uint64
+		locale    string
 	}
 	ui.DynamicOn(func() overlayKey {
 		return overlayKey{
-			panelVer:   a.Signals.Watch(kit.DomainPanel),
-			overlayVer: a.Signals.Watch(kit.DomainOverlays),
-			pluginVer:  a.Signals.Watch(kit.DomainPlugins),
-			locale:     locales.ActiveLocale(),
+			pluginVer: a.Signals.Watch(kit.DomainPlugins),
+			locale:    locales.ActiveLocale(),
 		}
 	}, func(k overlayKey) {
-		a.RT.Plugins.BuildPanelTabOverlays(locales.In(k.locale))
+		a.RT.Ext.Plugins.BuildPanelTabOverlays(locales.In(k.locale))
 	})
 }
 
-// focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
+// focusActivePaneComposer 将焦点归还当前激活窗格的输入框。
 func (a *view) focusActivePaneComposer() {
-	if cp := a.ActivePane(); cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		if cp.Composer.InputHandle.Valid() {
-			cp.Composer.InputHandle.Focus()
+	if cp := a.ActivePane(); cp != nil {
+		if h := cp.EnsureComposer().InputHandle; h.Valid() {
+			h.Focus()
 		}
 		return
 	}
@@ -226,7 +227,7 @@ func (a *view) pruneDisabledSessionPanelTabs() {
 		removedActive := false
 		for _, tab := range st.Tabs {
 			if tab == nil || isBuiltinPanelKind(tab.Kind) ||
-				(a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil) {
+				(a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil) {
 				kept = append(kept, tab)
 				continue
 			}
@@ -307,8 +308,8 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (
 	if sessionID == "" && a.Overlays.RenderPane != nil && a.Overlays.RenderPane.SessionID != "" {
 		sessionID = a.Overlays.RenderPane.SessionID
 	}
-	if sessionID == "" && a.RT != nil && a.RT.Plugins != nil {
-		sessionID = a.RT.Plugins.ActiveStageSessionID()
+	if sessionID == "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		sessionID = a.RT.Ext.Plugins.ActiveStageSessionID()
 	}
 	if sessionID == "" {
 		sessionID = a.ActiveSessionID()
@@ -331,7 +332,7 @@ func (a *view) pruneDisabledPopoutPanelWindows() bool {
 		if pw == nil || pw.Closing || pw.Tab == nil || isBuiltinPanelKind(pw.Tab.Kind) {
 			continue
 		}
-		if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(pw.Tab.Kind), locales.Messages{}) != nil {
+		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.PanelTabContributorFor(string(pw.Tab.Kind), locales.Messages{}) != nil {
 			continue
 		}
 		stale = append(stale, pw)

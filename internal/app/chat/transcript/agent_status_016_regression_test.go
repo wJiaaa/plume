@@ -71,7 +71,7 @@ func TestIssue016AgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveSta
 	a := newWiringTestApp()
 	reg := stateplugins.NewRegistry()
 	a.RT = state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
-	a.RT.Plugins = reg
+	a.RT.Ext.Plugins = reg
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
 	initSnap := &agentstatus.Snapshot{

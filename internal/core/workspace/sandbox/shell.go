@@ -13,6 +13,7 @@ import (
 // ShellKind 标识底层命令解释器族。
 type ShellKind string
 
+// ShellPOSIX、ShellPowerShell 与 ShellCmd 枚举受支持的宿主机命令解释器类型。
 const (
 	ShellPOSIX      ShellKind = "posix"
 	ShellPowerShell ShellKind = "powershell"

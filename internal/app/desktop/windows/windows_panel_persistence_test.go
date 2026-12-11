@@ -80,10 +80,14 @@ func TestSessionPanelPersistenceIsolatesWidthWithoutTouchingGlobalPref(t *testin
 			},
 		},
 		RT: &state.Runtime{
-			PrefsWriter: pw,
+			Data: &state.DataHub{PrefsWriter: pw},
 		},
 	}
-	h := &Host{ResetPanelHeaderTransient: func() {}}
+	h := &Host{
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			ResetPanelHeaderTransient: func() {},
+		},
+	}
 
 	// 1. 持久化会话 A：写入 PanelSessions["s-a"].Width = 510，不改动全局 Prefs.PanelWidth。
 	SyncCurrentSessionPanelPersistence(a)
@@ -145,13 +149,17 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 			DarkContrast:     &darkContrast,
 			ReduceMotion:     "on",
 		},
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
-		ResolvedDarkTarget:  func() bool { return darkTarget },
-		EffectiveDarkTarget: func() bool { return darkTarget },
-		ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
-		SessionTitleByID:    func(string) string { return "独立窗会话" },
+		WindowChromeHost: WindowChromeHost{
+			ResolvedDarkTarget:  func() bool { return darkTarget },
+			EffectiveDarkTarget: func() bool { return darkTarget },
+			ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
+		},
+		SessionPopoutHost: SessionPopoutHost{
+			SessionTitleByID: func(string) string { return "独立窗会话" },
+		},
 	}
 
 	sw := &state.SessionPopoutWindow{SessionID: "s-pop"}
@@ -226,15 +234,17 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
 	h := &Host{
-		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.FileText },
-		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "README.md" },
-		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
-		CleanupPanelTab:      func(*state.PanelTab) {},
-		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
-			btn := ui.ButtonBase().Key("preview-md-img").Style(s.Width(80), s.Height(40)).Label("预览图")
-			btn.OnClick(func() {
-				overlays.OpenSingleMarkdownImageLightbox(a, docDir, imgPath, "预览图")
-			})
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.FileText },
+			PanelTabLabel:        func(*state.PanelTab, locales.Messages) string { return "README.md" },
+			PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
+			CleanupPanelTab:      func(*state.PanelTab) {},
+			BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
+				btn := ui.ButtonBase().Key("preview-md-img").Style(s.Width(80), s.Height(40)).Label("预览图")
+				btn.OnClick(func() {
+					overlays.OpenSingleMarkdownImageLightbox(a, docDir, imgPath, "预览图")
+				})
+			},
 		},
 	}
 
@@ -251,14 +261,14 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	}
 	tester.Frame()
 	assertReactiveClean(t, tester)
-	if a.Overlays.Lightbox == nil {
+	if a.Overlays.Lightbox.Active == nil {
 		t.Fatal("独立面板窗点击图片应打开灯箱")
 	}
-	if a.Overlays.Lightbox.PaneID != "popout:panel:7" {
-		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", a.Overlays.Lightbox.PaneID, "popout:panel:7")
+	if a.Overlays.Lightbox.Active.PaneID != "popout:panel:7" {
+		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", a.Overlays.Lightbox.Active.PaneID, "popout:panel:7")
 	}
-	if !a.IsPopoutPaneID(a.Overlays.Lightbox.PaneID) {
-		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", a.Overlays.Lightbox.PaneID)
+	if !a.IsPopoutPaneID(a.Overlays.Lightbox.Active.PaneID) {
+		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", a.Overlays.Lightbox.Active.PaneID)
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").LightboxCloseLabel()); !ok {
 		t.Fatalf("独立面板窗内应实际挂载灯箱关闭按钮，all=%+v", tester.AccessAll())
@@ -266,7 +276,7 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 
 	// 2. 关闭独立面板窗时应顺带清理归属该窗的灯箱。
 	ClosePanelWindow(a, h, pw, true)
-	if a.Overlays.Lightbox != nil {
-		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱：got=%+v", a.Overlays.Lightbox)
+	if a.Overlays.Lightbox.Active != nil {
+		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱：got=%+v", a.Overlays.Lightbox.Active)
 	}
 }

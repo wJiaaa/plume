@@ -1,4 +1,4 @@
-// drafts.go 实现追加式流式草稿（drafts/draft_chunks，80ms 或 8KB 刷盘）与崩溃重启恢复 StopAborted。
+// drafts.go 实现追加式流式草稿（drafts/draft_chunks，80ms 或 8KB 刷盘）与原生界面块状态持久化。
 package session
 
 import (
@@ -10,9 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 const (
@@ -23,7 +22,7 @@ const (
 	// DraftGrowthTail 为快速判定文本追加而非中途改写的尾部比对窗口。
 	DraftGrowthTail = 64
 	// WALCheckpointThresholdBytes 为 WAL 文件达到 16MiB 时自动执行 TRUNCATE checkpoint 的阈值。
-	WALCheckpointThresholdBytes int64 = 16 * 1024 * 1024
+	WALCheckpointThresholdBytes int64 = sqlitedb.DefaultWALCheckpointThresholdBytes
 )
 
 type sessionDraft struct {
@@ -149,31 +148,33 @@ func (s *Store) HasPendingDraft(sessionID string) bool {
 // FlushDraft 将指定会话内存中积攒的增量草稿原子追加写入 drafts / draft_chunks。
 // 若写入失败，已摘出的 pending 片段会原样回滚至队首待后续重试，绝不静默丢失流式进度。
 func (s *Store) FlushDraft(ctx context.Context, sessionID string) error {
-	if s.drafts == nil || sessionID == "" {
+	if s.drafts == nil || s.eng == nil || sessionID == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		return s.flushDraftLocked(ctx, rw, sessionID)
+	})
+	if errors.Is(err, sqlitedb.ErrClosed) {
 		return nil
 	}
-	return s.flushDraftLocked(ctx, sessionID)
+	return err
 }
 
 // FlushAllDrafts 刷盘全部会话尚未落盘的流式草稿（用于导出或 Close 前收尾）。
 func (s *Store) FlushAllDrafts(ctx context.Context) error {
-	if s.drafts == nil {
+	if s.drafts == nil || s.eng == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		return s.flushAllDraftsLocked(ctx, rw)
+	})
+	if errors.Is(err, sqlitedb.ErrClosed) {
 		return nil
 	}
-	return s.flushAllDraftsLocked(ctx)
+	return err
 }
 
-func (s *Store) flushAllDraftsLocked(ctx context.Context) error {
+func (s *Store) flushAllDraftsLocked(ctx context.Context, rw *sqlitedb.DB) error {
 	if s.drafts == nil {
 		return nil
 	}
@@ -186,7 +187,7 @@ func (s *Store) flushAllDraftsLocked(ctx context.Context) error {
 
 	var firstErr error
 	for _, id := range ids {
-		if err := s.flushDraftLocked(ctx, id); err != nil && firstErr == nil {
+		if err := s.flushDraftLocked(ctx, rw, id); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -195,19 +196,23 @@ func (s *Store) flushAllDraftsLocked(ctx context.Context) error {
 
 // DropDraft 同步清除指定会话的内存缓冲与磁盘 drafts / draft_chunks 记录。
 func (s *Store) DropDraft(ctx context.Context, sessionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.drafts != nil {
-		s.drafts.dropMem(sessionID)
-	}
-	if s.closed {
+	if s == nil || s.eng == nil {
 		return nil
 	}
-	_, err := s.db.Execute(ctx, "DELETE FROM drafts WHERE session_id = ?", sessionID)
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		if s.drafts != nil {
+			s.drafts.dropMem(sessionID)
+		}
+		_, err := rw.Execute(ctx, "DELETE FROM drafts WHERE session_id = ?", sessionID)
+		return err
+	})
+	if errors.Is(err, sqlitedb.ErrClosed) {
+		return nil
+	}
 	return err
 }
 
-func (s *Store) flushDraftLocked(ctx context.Context, sessionID string) error {
+func (s *Store) flushDraftLocked(ctx context.Context, rw *sqlitedb.DB, sessionID string) error {
 	s.drafts.mu.Lock()
 	d, ok := s.drafts.entries[sessionID]
 	if !ok {
@@ -238,14 +243,14 @@ func (s *Store) flushDraftLocked(ctx context.Context, sessionID string) error {
 		s.restorePending(sessionID, d, inflight)
 		return err
 	}
-	var stmts []sqlite.Statement
+	var stmts []sqlitedb.Statement
 	if !headWritten {
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "INSERT OR REPLACE INTO drafts (session_id, head, updated_at) VALUES (?, ?, ?)",
 			Args: []any{sessionID, string(headJSON), updatedAt},
 		})
 	} else {
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "UPDATE drafts SET head = ?, updated_at = ? WHERE session_id = ?",
 			Args: []any{string(headJSON), updatedAt, sessionID},
 		})
@@ -256,13 +261,13 @@ func (s *Store) flushDraftLocked(ctx context.Context, sessionID string) error {
 			s.restorePending(sessionID, d, inflight)
 			return merr
 		}
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "INSERT INTO draft_chunks (session_id, n, body) VALUES (?, ?, ?)",
 			Args: []any{sessionID, chunkN, string(bodyJSON)},
 		})
 	}
-	if _, err := s.db.Transaction(ctx, stmts); err != nil {
-		if isForeignKeyErr(err) {
+	if _, err := rw.Transaction(ctx, stmts); err != nil {
+		if sqlitedb.IsForeignKeyError(err) {
 			// 目标会话已被外部删除：丢弃该会话内存草稿，避免永久重试泄漏。
 			s.drafts.dropMem(sessionID)
 		} else {
@@ -279,8 +284,6 @@ func (s *Store) flushDraftLocked(ctx context.Context, sessionID string) error {
 		}
 	}
 	s.drafts.mu.Unlock()
-
-	s.maybeCheckpointWALLocked(ctx)
 	return nil
 }
 
@@ -311,20 +314,23 @@ const (
 // ErrNativeUIStateTooLarge 在单块原生界面状态载荷超过 MaxNativeUIStateBytes 时返回。
 var ErrNativeUIStateTooLarge = errors.New("session: native ui state payload too large")
 
-// LoadNativeUIStates 读取指定会话已保存的全部原生界面块状态快照（key -> JSON）。
+// LoadNativeUIStates 经无锁只读 WAL 句柄读取指定会话已保存的全部原生界面块状态快照（key -> JSON）。
 func (s *Store) LoadNativeUIStates(ctx context.Context, sessionID string) (map[string]json.RawMessage, error) {
-	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil, errors.New("session: store is closed")
-	}
-	items, err := s.readRawNativeUIStatesLocked(ctx, sessionID)
+	rows, err := s.eng.QueryRowsRO(
+		ctx,
+		"SELECT block_key, state_json, updated_at FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC",
+		sessionID,
+	)
 	if err != nil {
+		if errors.Is(err, sqlitedb.ErrClosed) {
+			return nil, errors.New("session: store is closed")
+		}
 		return nil, err
 	}
+	items := scanRawNativeUIStateRows(rows.Values)
 	if len(items) > MaxNativeUIStatesPerSession {
 		items = items[:MaxNativeUIStatesPerSession]
 	}
@@ -341,52 +347,54 @@ func (s *Store) SaveNativeUIState(ctx context.Context, sessionID, blockKey strin
 }
 
 func (s *Store) saveNativeUIStateAt(ctx context.Context, sessionID, blockKey string, stateJSON json.RawMessage, now int64) error {
-	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
 		return nil
 	}
 	if len(stateJSON) > MaxNativeUIStateBytes {
 		return fmt.Errorf("%w: %d > %d", ErrNativeUIStateTooLarge, len(stateJSON), MaxNativeUIStateBytes)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		cntRows, err := rw.Query(ctx, "SELECT COUNT(*) FROM native_ui_states WHERE session_id = ?", sessionID)
+		if err != nil {
+			return err
+		}
+		curCount := 0
+		if len(cntRows.Values) > 0 {
+			curCount = sqlitedb.RowOf(cntRows.Values[0]).Int(0)
+		}
+		stmts := []sqlitedb.Statement{{
+			SQL: "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?) " +
+				"ON CONFLICT(session_id, block_key) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at " +
+				"WHERE excluded.updated_at >= native_ui_states.updated_at",
+			Args: []any{sessionID, blockKey, string(stateJSON), now},
+		}}
+		if curCount >= MaxNativeUIStatesPerSession {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL: "DELETE FROM native_ui_states WHERE session_id = ? AND (SELECT COUNT(*) FROM native_ui_states WHERE session_id = ?) > ? " +
+					"AND rowid NOT IN (SELECT rowid FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?)",
+				Args: []any{sessionID, sessionID, MaxNativeUIStatesPerSession, sessionID, MaxNativeUIStatesPerSession},
+			})
+		}
+		_, err = rw.Transaction(ctx, stmts)
+		return err
+	})
+	if errors.Is(err, sqlitedb.ErrClosed) {
 		return errors.New("session: store is closed")
 	}
-	cntRows, err := s.db.Query(ctx, "SELECT COUNT(*) FROM native_ui_states WHERE session_id = ?", sessionID)
-	if err != nil {
-		return err
-	}
-	curCount := 0
-	if len(cntRows.Values) > 0 && len(cntRows.Values[0]) > 0 {
-		curCount = asInt(cntRows.Values[0][0])
-	}
-	stmts := []sqlite.Statement{{
-		SQL: "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?) " +
-			"ON CONFLICT(session_id, block_key) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at " +
-			"WHERE excluded.updated_at >= native_ui_states.updated_at",
-		Args: []any{sessionID, blockKey, string(stateJSON), now},
-	}}
-	if curCount >= MaxNativeUIStatesPerSession {
-		stmts = append(stmts, sqlite.Statement{
-			SQL: "DELETE FROM native_ui_states WHERE session_id = ? AND (SELECT COUNT(*) FROM native_ui_states WHERE session_id = ?) > ? " +
-				"AND rowid NOT IN (SELECT rowid FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?)",
-			Args: []any{sessionID, sessionID, MaxNativeUIStatesPerSession, sessionID, MaxNativeUIStatesPerSession},
-		})
-	}
-	_, err = s.db.Transaction(ctx, stmts)
 	return err
 }
 
 // ClearNativeUIStates 删除指定会话下全部原生界面块持久化状态。
 func (s *Store) ClearNativeUIStates(ctx context.Context, sessionID string) error {
-	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(ctx, "DELETE FROM native_ui_states WHERE session_id = ?", sessionID)
+		return err
+	})
+	if errors.Is(err, sqlitedb.ErrClosed) {
 		return errors.New("session: store is closed")
 	}
-	_, err := s.db.Execute(ctx, "DELETE FROM native_ui_states WHERE session_id = ?", sessionID)
 	return err
 }

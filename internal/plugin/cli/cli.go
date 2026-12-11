@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // DefaultSDKVersion 是 plume-plugin build 写入 dist/build.json 的默认 SDK 语义版本。
@@ -192,6 +193,9 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if perm == 0o600 {
+		return atomicfile.WritePrivate(path, data)
+	}
 	tmp, err := os.CreateTemp(dir, ".plume-cli-*.tmp")
 	if err != nil {
 		return err
@@ -217,7 +221,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.Chmod(tmpName, perm); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpName, path); err != nil {
 		return err
 	}
 	cleanup = false

@@ -14,6 +14,7 @@ import (
 // Language 标识进程池维度上的语言服务大类（TS/JS 共用 typescript 服务，C/C++ 共用 cpp 服务）。
 type Language string
 
+// LangTypeScript 等常量标识内置支持自动探测的编程语言服务器类型。
 const (
 	LangTypeScript Language = "typescript"
 	LangPython     Language = "python"

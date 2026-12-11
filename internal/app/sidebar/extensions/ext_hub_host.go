@@ -18,6 +18,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -26,14 +27,11 @@ var SyncHubState = extmarket.SyncHubState
 
 // RailNavHost 描述活动栏多页面导航项所需的外部上下文与切换回调（零 *state.App 耦合）。
 type RailNavHost struct {
-	Revision            *ui.Signal[uint64]
-	SettingsOpen        bool
-	SettingsOpenFunc    func() bool
-	ExtensionsBadge     int
-	ExtensionsBadgeFunc func() int
-	Labels              Labels
-	Icons               Icons
-	OnSelectPage        func(page stateext.SidebarPage)
+	Revision        *ui.Signal[uint64]
+	SettingsOpen    func() bool
+	ExtensionsBadge func() int
+	Icons           Icons
+	OnSelectPage    func(page stateext.SidebarPage)
 }
 
 type railNavSignals struct {
@@ -70,8 +68,8 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 	})
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	ic := host.Icons.Resolve()
-	chatLabel := liveLocaleLabel(host.Labels.RailChat, locales.Messages.SidebarPageChats)
-	extLabel := liveLocaleLabel(host.Labels.RailExtensions, locales.Messages.SidebarNavMarketplace)
+	chatLabel := locales.SidebarPageChats
+	extLabel := locales.SidebarNavMarketplace
 	selectPage := func(next stateext.SidebarPage) {
 		nav.SwitchTo(next)
 		sig.sync()
@@ -80,17 +78,17 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 		}
 	}
 	isSettingsOpen := func() bool {
-		if host.SettingsOpenFunc != nil {
-			return host.SettingsOpenFunc()
+		if host.SettingsOpen != nil {
+			return host.SettingsOpen()
 		}
-		return host.SettingsOpen
+		return false
 	}
 	readBadge := func() int {
 		_ = sig.rev.Get()
-		if host.ExtensionsBadgeFunc != nil {
-			return host.ExtensionsBadgeFunc()
+		if host.ExtensionsBadge != nil {
+			return host.ExtensionsBadge()
 		}
-		return host.ExtensionsBadge
+		return 0
 	}
 	isPageActive := func(target stateext.SidebarPage) func() bool {
 		return extmarket.OnRev(sig.rev, func() bool {
@@ -139,67 +137,90 @@ type PluginDetailInfo struct {
 	HasSettings, HasInlineSettings                            bool
 }
 
-// HubHost 向「插件市场」中心页注入全部数据源与业务回调，完全解耦 *state.App。
-// 带 Func 后缀的字段与 Revision 为 1.0 可选响应式读源，缺省时回退对应静态字段。
+// WorkspaceContextHost 描述插件市场中心的窗口环境、项目切换与通用外部动作上下文（11 字段）。
+type WorkspaceContextHost struct {
+	Revision           *ui.Signal[uint64]
+	WorkspaceDir       string
+	HasTopWindowHeader bool
+	Reduced            bool
+	Icons              Icons
+	Projects           func() []stateext.ProjectOption
+	OnRefresh          func()
+	OnSelectProject    func(string)
+	OnOpenURL          func(string)
+	OnCopyText         func(string)
+	OnOpenPath         func(path string) error
+}
+
+// MarketOpsHost 描述在线插件市场目录、安装卸载、详情文档与本地上传创建操作（12 字段）。
+type MarketOpsHost struct {
+	PluginSources          func() []coremarket.ResolvedPluginSource
+	PluginMeta             func() map[string]stateext.InstalledPluginMeta
+	PluginDetailMeta       func(pluginID string) (PluginDetailInfo, bool)
+	OnEnsureMarketCatalog  func(force bool)
+	OnInstallMarketEntry   func(entry coremarket.Entry)
+	OnUninstallMarketEntry func(entry coremarket.Entry)
+	OnLoadMarketReadme     func(entry coremarket.Entry)
+	OnUpdateAllMarket      func()
+	OnTryMarketPrompt      func(string)
+	OnCreatePluginWithAI   func()
+	OnPickLocalPluginDir   func(onPicked func(dir string))
+	OnConfirmLocalUpload   func(approval LocalUploadApproval) error
+}
+
+// SkillsOpsHost 描述自定义技能目录、加载结果与开关/编辑/对比/删除操作（11 字段）。
+type SkillsOpsHost struct {
+	PersonalSkillsDir       string
+	SkillResult             func() skills.SkillLoadResult
+	OnWriteSkillWithAgent   func()
+	OnOpenPersonalSkillsDir func()
+	OnToggleSkill           func(skillPath string, enabled bool) error
+	OnToggleCollection      func(collectionID string, enabled bool) error
+	OnSetPreferred          func(skillName, chosenPath string) error
+	OnDiffSkills            func(winnerPath, shadowedPath string) ([]skills.DiffLine, error)
+	OnReadSkillFile         func(skillPath string) (string, error)
+	OnSaveSkillFile         func(skillPath, content string) error
+	OnTrashSkill            func(skillPath string) error
+}
+
+// MCPConnectorsHost 描述 MCP 连接器列表、配置开关、工具授权、重连与 OAuth 生命周期操作（12 字段）。
+type MCPConnectorsHost struct {
+	Connectors              func() []stateext.ConnectorItem
+	OnToggleServer          func(serverID string, enabled bool) error
+	OnTogglePinned          func(serverID string, pinned bool) error
+	OnTogglePerSession      func(serverID string, perSession bool) error
+	OnToggleTrustReadOnly   func(serverID string, trust bool) error
+	OnToggleToolAlwaysAllow func(serverID, subject string, allow bool) error
+	OnReconnectServer       func(serverID string) error
+	OnSaveServer            func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error
+	OnDeleteServer          func(serverID string) error
+	OnOAuthLogin            func(serverID string) error
+	OnCancelOAuth           func(serverID string) error
+	OnOAuthLogout           func(serverID string) error
+}
+
+// PluginsOpsHost 描述已安装/本地插件、代管态、内联设置、Magpie 汇总与插件级变量配置操作（11 字段）。
+type PluginsOpsHost struct {
+	Magpie                    stateext.MagpieSummary
+	Plugins                   []stateext.PluginReserveEntry
+	StewardActivePluginID     func() string
+	StewardDisplayName        func() string
+	OnClaimSteward            func(pluginID string) error
+	OnStopSteward             func()
+	OnInspectLocalDir         func(dir string)
+	OnOpenPluginSettings      func(pluginID string)
+	OnUninstallLocalPlugin    func(pluginID string) error
+	BuildPluginInlineSettings func(pluginID string) bool
+	OnSavePluginVars          func(serverID string, vars []mcp.VarDraft) error
+}
+
+// HubHost 通过 5 个 ≤12 字段正交子契约组合，向「插件市场」中心页注入响应式数据源与业务回调，完全解耦 *state.App。
 type HubHost struct {
-	Revision                            *ui.Signal[uint64]
-	WorkspaceDir, PersonalSkillsDir     string
-	HasTopWindowHeader, Reduced         bool
-	Labels                              Labels
-	Icons                               Icons
-	Projects                            []stateext.ProjectOption
-	ProjectsFunc                        func() []stateext.ProjectOption
-	SkillResult                         skills.SkillLoadResult
-	SkillResultFunc                     func() skills.SkillLoadResult
-	Connectors                          []stateext.ConnectorItem
-	ConnectorsFunc                      func() []stateext.ConnectorItem
-	Magpie                              stateext.MagpieSummary
-	Plugins                             []stateext.PluginReserveEntry
-	PluginSources                       []coremarket.ResolvedPluginSource
-	PluginSourcesFunc                   func() []coremarket.ResolvedPluginSource
-	PluginMeta                          map[string]stateext.InstalledPluginMeta
-	PluginMetaFunc                      func() map[string]stateext.InstalledPluginMeta
-	PluginDetailMeta                    func(pluginID string) (PluginDetailInfo, bool)
-	StewardActivePluginID               string
-	StewardActiveFunc                   func() string
-	StewardDisplayName                  string
-	StewardDisplayNameFunc              func() string
-	OnRefresh, OnWriteSkillWithAgent    func()
-	OnOpenPersonalSkillsDir             func()
-	OnCreatePluginWithAI, OnStopSteward func()
-	OnUpdateAllMarket                   func()
-	OnOpenURL, OnCopyText               func(string)
-	OnSelectProject, OnTryMarketPrompt  func(string)
-	OnInspectLocalDir                   func(dir string)
-	OnOpenPluginSettings                func(pluginID string)
-	OnOpenPath                          func(path string) error
-	OnEnsureMarketCatalog               func(force bool)
-	OnInstallMarketEntry                func(entry coremarket.Entry)
-	OnUninstallMarketEntry              func(entry coremarket.Entry)
-	OnLoadMarketReadme                  func(entry coremarket.Entry)
-	OnPickLocalPluginDir                func(onPicked func(dir string))
-	OnConfirmLocalUpload                func(approval LocalUploadApproval) error
-	OnUninstallLocalPlugin              func(pluginID string) error
-	OnClaimSteward                      func(pluginID string) error
-	BuildPluginInlineSettings           func(pluginID string) bool
-	OnToggleSkill                       func(skillPath string, enabled bool) error
-	OnToggleCollection                  func(collectionID string, enabled bool) error
-	OnSetPreferred                      func(skillName, chosenPath string) error
-	OnDiffSkills                        func(winnerPath, shadowedPath string) ([]skills.DiffLine, error)
-	OnReadSkillFile                     func(skillPath string) (string, error)
-	OnSaveSkillFile                     func(skillPath, content string) error
-	OnTrashSkill                        func(skillPath string) error
-	OnToggleServer                      func(serverID string, enabled bool) error
-	OnTogglePinned                      func(serverID string, pinned bool) error
-	OnTogglePerSession                  func(serverID string, perSession bool) error
-	OnToggleTrustReadOnly               func(serverID string, trust bool) error
-	OnToggleToolAlwaysAllow             func(serverID, subject string, allow bool) error
-	OnReconnectServer                   func(serverID string) error
-	OnSaveServer                        func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error
-	OnSavePluginVars                    func(serverID string, vars []mcp.VarDraft) error
-	OnDeleteServer                      func(serverID string) error
-	OnOAuthLogin, OnCancelOAuth         func(serverID string) error
-	OnOAuthLogout                       func(serverID string) error
+	WorkspaceContextHost
+	MarketOpsHost
+	SkillsOpsHost
+	MCPConnectorsHost
+	PluginsOpsHost
 }
 
 // BuildHubTopBar 在窗口顶行（红绿灯右侧）绘制 Electron 风格面包屑「插件市场 › 分类 [› 详情名]」。
@@ -210,10 +231,9 @@ func BuildHubTopBar(st *stateext.HubState, host HubHost) {
 	st.EnsureInit()
 	sig, _ := extmarket.AcquireHubSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
-	lbl := host.Labels.Resolve()
 	extmarket.BuildBreadcrumbsDynamic(
-		st, liveLocaleLabel(host.Labels.HubRoot, locales.Messages.SidebarNavMarketplace),
-		func() string { return hubTabLabel(sig.ActiveTab.Get(), lbl) },
+		st, locales.SidebarNavMarketplace,
+		func() string { return hubTabLabel(sig.ActiveTab.Get()) },
 		func() string { return resolveBreadcrumbLeaf(st, host) },
 	)
 }
@@ -229,7 +249,7 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	sig, _ := extmarket.AcquireHubSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
-	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
+	ic := host.Icons.Resolve()
 	if host.OnEnsureMarketCatalog != nil && !st.Market.Catalog.Loaded && !st.Market.CatalogLoading && st.Market.Catalog.CatalogError == "" {
 		host.OnEnsureMarketCatalog(false)
 	}
@@ -294,20 +314,20 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 								extmarket.BuildDetailView(
 									st, entry, lookupDetailReadme(st, entry),
 									st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError,
-									"其他", detailCallbacksFor(st, sig, host, entry),
+									"", detailCallbacksFor(st, sig, host, entry),
 								)
 							})
 							return
 						}
 					}
-					buildHubMainContainer(st, sig, host, colsFn, lbl, ic, reducedFn)
+					buildHubMainContainer(st, sig, host, colsFn, ic, reducedFn)
 				})
 			})
 		})
 	})
 }
 
-func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, lbl Labels, ic Icons, reducedFn func() bool) {
+func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, colsFn func() int, ic Icons, reducedFn func() bool) {
 	initReduced := ui.Untrack(reducedFn)
 	extmarket.BuildTabSlideLayout(
 		sig.ActiveTab,
@@ -324,9 +344,9 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 			return st.Market.ScrollViewH
 		},
 		initReduced,
-		func() { buildMarketKindHeader(st, sig, host, lbl) },
+		func() { buildMarketKindHeader(st, sig, host) },
 		func(tab stateext.HubTab, interactive bool) {
-			extmarket.BuildTabFilterBarFor(st, tab, interactive, "已安装", "全部分类", "更多", "其他")
+			extmarket.BuildTabFilterBarFor(st, tab, interactive, locales.ExtFilterInstalled, locales.ExtFilterAll, locales.ExtFilterMore, locales.ExtFilterOther)
 			if interactive {
 				buildHubNotices(st, sig, ic)
 			}
@@ -334,13 +354,13 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 				switch tab {
 				case stateext.TabConnectors:
 					if installed {
-						buildConnectorsTab(st, sig, host, colsFn, lbl, ic)
+						buildConnectorsTab(st, sig, host, colsFn, ic)
 						return
 					}
-					extmarket.BuildCatalogView(st, stateext.TabConnectors, 0, nil, "", "其他", catalogCallbacksForTab(st, sig, host, coremarket.KindConnector, colsFn))
+					extmarket.BuildCatalogView(st, stateext.TabConnectors, 0, nil, "", "", catalogCallbacksForTab(st, sig, host, coremarket.KindConnector, colsFn))
 				case stateext.TabPlugins:
 					if installed {
-						buildPluginsReserveTab(st, sig, host, colsFn, lbl, ic)
+						buildPluginsReserveTab(st, sig, host, colsFn, ic)
 						return
 					}
 					ui.DynamicOn(func() bool {
@@ -348,49 +368,59 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 						return len(coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindPlugin)) == 0 && !st.Market.CatalogLoading
 					}, func(useReserve bool) {
 						if useReserve {
-							buildPluginsReserveTab(st, sig, host, colsFn, lbl, ic)
+							buildPluginsReserveTab(st, sig, host, colsFn, ic)
 							return
 						}
-						extmarket.BuildCatalogView(st, stateext.TabPlugins, 0, nil, "", "其他", catalogCallbacksForTab(st, sig, host, coremarket.KindPlugin, colsFn))
+						extmarket.BuildCatalogView(st, stateext.TabPlugins, 0, nil, "", "", catalogCallbacksForTab(st, sig, host, coremarket.KindPlugin, colsFn))
 					})
 				default:
 					if installed {
-						buildSkillsTab(st, sig, host, colsFn, lbl, ic)
+						buildSkillsTab(st, sig, host, colsFn, ic)
 						return
 					}
-					extmarket.BuildCatalogView(st, stateext.TabSkills, 0, nil, "", "其他", catalogCallbacksForTab(st, sig, host, coremarket.KindSkill, colsFn))
+					extmarket.BuildCatalogView(st, stateext.TabSkills, 0, nil, "", "", catalogCallbacksForTab(st, sig, host, coremarket.KindSkill, colsFn))
 				}
 			})
 		},
 	)
 }
 
-func buildMarketKindHeader(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels) {
+func buildMarketKindHeader(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost) {
 	extmarket.BuildKindHeader(st, extmarket.KindHeaderSpec{
-		TabPluginsLabel: lbl.TabPlugins, TabSkillsLabel: lbl.TabSkills, TabConnectorsLabel: lbl.TabConnectors,
-		SearchPlaceholderFunc: func() string {
+		TabPluginsLabel:    locales.ExtTabPlugins,
+		TabSkillsLabel:     locales.ExtTabSkills,
+		TabConnectorsLabel: locales.ExtTabConnectors,
+		SearchPlaceholder: func() string {
 			if t := sig.ActiveTab.Peek(); t == stateext.TabConnectors {
-				return lbl.SearchConnector
+				return locales.ExtSearchConnector()
 			} else if t == stateext.TabSkills {
-				return lbl.SearchSkills
+				return locales.ExtSearchSkills()
 			}
-			return lbl.SearchPlugins
+			return locales.ExtSearchPlugins()
 		},
-		ClearSearchLabel: lbl.ClearSearch, RefreshLabel: lbl.Refresh, AddSkillLabel: "添加技能", AddConnectorLabel: lbl.AddConnector,
-		PersonalLabel: "个人技能", ProjectsLabel: "项目", WriteSkillLabel: "让 Agent 写一个", WriteSkillDetail: "新建对话并在输入框填入创建技能的引导语",
-		OpenSkillDirLabel: "打开个人技能目录", OpenSkillDirDetail: "在文件管理器中查看个人 SKILL.md 目录", ProjectsFunc: host.projects,
-		ShowRefresh: host.OnRefresh != nil || host.OnEnsureMarketCatalog != nil,
-		ShowProjectFunc: func() bool {
+		ClearSearchLabel:   locales.ExtClearSearch,
+		RefreshLabel:       locales.ExtRefresh,
+		AddSkillLabel:      locales.ExtAddSkillLabel,
+		AddConnectorLabel:  locales.ExtAddConnector,
+		PersonalLabel:      locales.ExtPersonalSkillsLabel,
+		ProjectsLabel:      locales.ExtProjectsLabel,
+		WriteSkillLabel:    locales.ExtWriteSkillLabel,
+		WriteSkillDetail:   locales.ExtWriteSkillDetail,
+		OpenSkillDirLabel:  locales.ExtOpenSkillDirLabel,
+		OpenSkillDirDetail: locales.ExtOpenSkillDirDetail,
+		Projects:           host.projects,
+		ShowRefresh:        func() bool { return host.OnRefresh != nil || host.OnEnsureMarketCatalog != nil },
+		ShowProject: func() bool {
 			return sig.ActiveTab.Get() == stateext.TabSkills && sig.SkillsFilter.Get() == stateext.FilterInstalled
 		},
-		ShowAddSkillFunc: func() bool {
+		ShowAddSkill: func() bool {
 			return sig.ActiveTab.Get() == stateext.TabSkills && (host.OnWriteSkillWithAgent != nil || host.OnOpenPersonalSkillsDir != nil)
 		},
-		ShowAddConnFunc: func() bool { return sig.ActiveTab.Get() == stateext.TabConnectors },
-		ShowNewPluginFunc: func() bool {
+		ShowAddConn: func() bool { return sig.ActiveTab.Get() == stateext.TabConnectors },
+		ShowNewPlugin: func() bool {
 			return sig.ActiveTab.Get() == stateext.TabPlugins && (host.OnCreatePluginWithAI != nil || host.OnPickLocalPluginDir != nil)
 		},
-		OutdatedCountFunc: func() int {
+		OutdatedCount: func() int {
 			_ = sig.Rev.Get()
 			return extmarket.CountOutdatedEntriesForSources(st.Market.Catalog, host.pluginSources())
 		},
@@ -417,4 +447,112 @@ func buildMarketKindHeader(st *stateext.HubState, sig *extmarket.HubSignals, hos
 			sig.SyncFromState()
 		},
 	})
+}
+
+// Icons 聚合扩展中心与对话区扩展组件引用的线形 SVG 图标（全部复用 internal/ui/tokens/icons）。
+type Icons struct {
+	Chat         *ui.SVG
+	Extensions   *ui.SVG
+	Skills       *ui.SVG
+	Connectors   *ui.SVG
+	Plugins      *ui.SVG
+	Search       *ui.SVG
+	Refresh      *ui.SVG
+	Plus         *ui.SVG
+	Close        *ui.SVG
+	Chevron      *ui.SVG
+	ChevronLeft  *ui.SVG
+	Edit         *ui.SVG
+	Trash        *ui.SVG
+	Pin          *ui.SVG
+	Globe        *ui.SVG
+	Terminal     *ui.SVG
+	Webhook      *ui.SVG
+	History      *ui.SVG
+	Brain        *ui.SVG
+	BookOpen     *ui.SVG
+	Alert        *ui.SVG
+	Warning      *ui.SVG
+	Check        *ui.SVG
+	ShieldCheck  *ui.SVG
+	ShieldAlert  *ui.SVG
+	Lock         *ui.SVG
+	Copy         *ui.SVG
+	ExternalLink *ui.SVG
+	CheckSquare  *ui.SVG
+	Square       *ui.SVG
+	Compare      *ui.SVG
+	Code         *ui.SVG
+	Layers       *ui.SVG
+}
+
+// Resolve 补齐未覆盖的默认图标，确保零空指针渲染。
+func (ic Icons) Resolve() Icons {
+	pick := func(v, def *ui.SVG) *ui.SVG {
+		if v != nil {
+			return v
+		}
+		return def
+	}
+	return Icons{
+		Chat:         pick(ic.Chat, icons.MessagesSquare),
+		Extensions:   pick(ic.Extensions, icons.Store),
+		Skills:       pick(ic.Skills, icons.Sparkles),
+		Connectors:   pick(ic.Connectors, icons.Plug),
+		Plugins:      pick(ic.Plugins, icons.Layers),
+		Search:       pick(ic.Search, icons.Search),
+		Refresh:      pick(ic.Refresh, icons.RefreshCw),
+		Plus:         pick(ic.Plus, icons.Plus),
+		Close:        pick(ic.Close, icons.Close),
+		Chevron:      pick(ic.Chevron, icons.Chevron),
+		ChevronLeft:  pick(ic.ChevronLeft, icons.ChevronLeft),
+		Edit:         pick(ic.Edit, icons.Pencil),
+		Trash:        pick(ic.Trash, icons.Trash2),
+		Pin:          pick(ic.Pin, icons.Pin),
+		Globe:        pick(ic.Globe, icons.Globe),
+		Terminal:     pick(ic.Terminal, icons.SquareTerminal),
+		Webhook:      pick(ic.Webhook, icons.Webhook),
+		History:      pick(ic.History, icons.History),
+		Brain:        pick(ic.Brain, icons.Brain),
+		BookOpen:     pick(ic.BookOpen, icons.BookOpen),
+		Alert:        pick(ic.Alert, icons.CircleAlert),
+		Warning:      pick(ic.Warning, icons.TriangleAlert),
+		Check:        pick(ic.Check, icons.CheckCircle),
+		ShieldCheck:  pick(ic.ShieldCheck, icons.ShieldCheck),
+		ShieldAlert:  pick(ic.ShieldAlert, icons.ShieldAlert),
+		Lock:         pick(ic.Lock, icons.Lock),
+		Copy:         pick(ic.Copy, icons.Copy),
+		ExternalLink: pick(ic.ExternalLink, icons.ExternalLink),
+		CheckSquare:  pick(ic.CheckSquare, icons.CheckSquare),
+		Square:       pick(ic.Square, icons.Square),
+		Compare:      pick(ic.Compare, icons.GitCompare),
+		Code:         pick(ic.Code, icons.Code2),
+		Layers:       pick(ic.Layers, icons.Layers),
+	}
+}
+
+func readOrZero[T any](fn func() T) T {
+	if fn != nil {
+		return fn()
+	}
+	var zero T
+	return zero
+}
+
+func (h HubHost) projects() []stateext.ProjectOption  { return readOrZero(h.Projects) }
+func (h HubHost) skillResult() skills.SkillLoadResult { return readOrZero(h.SkillResult) }
+func (h HubHost) connectors() []stateext.ConnectorItem {
+	return readOrZero(h.Connectors)
+}
+func (h HubHost) pluginSources() []coremarket.ResolvedPluginSource {
+	return readOrZero(h.PluginSources)
+}
+func (h HubHost) pluginMeta() map[string]stateext.InstalledPluginMeta {
+	return readOrZero(h.PluginMeta)
+}
+func (h HubHost) stewardActiveID() string {
+	return readOrZero(h.StewardActivePluginID)
+}
+func (h HubHost) stewardDisplayName() string {
+	return readOrZero(h.StewardDisplayName)
 }

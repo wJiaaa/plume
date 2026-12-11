@@ -186,7 +186,7 @@ func (a *view) moveOrCopyFilePaths(st *state.FilesPanelState, srcs []string, dst
 		}
 		if !overwrite {
 			if _, err := os.Lstat(dst); err == nil {
-				a.Overlays.FileConflictConfirm = &state.FileConflictConfirmState{
+				a.Overlays.Confirms.FileConflict = &state.FileConflictConfirmState{
 					St:     st,
 					Srcs:   append([]string(nil), srcs...),
 					DstDir: dstDir,
@@ -304,7 +304,7 @@ func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []st
 	if len(valid) == 0 {
 		return
 	}
-	a.Overlays.FileDeleteConfirm = &state.FileDeleteConfirmState{St: st, Paths: valid}
+	a.Overlays.Confirms.FileDelete = &state.FileDeleteConfirmState{St: st, Paths: valid}
 	a.Signals.Notify(kit.DomainOverlays)
 	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})
@@ -315,11 +315,11 @@ func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []st
 }
 
 func (a *view) confirmPermanentDeleteFiles() {
-	dc := a.Overlays.FileDeleteConfirm
+	dc := a.Overlays.Confirms.FileDelete
 	if dc == nil {
 		return
 	}
-	a.Overlays.FileDeleteConfirm = nil
+	a.Overlays.Confirms.FileDelete = nil
 	a.Signals.Notify(kit.DomainOverlays)
 	roots := a.allowedFilesRoots(dc.St)
 	valid := make([]string, 0, len(dc.Paths))

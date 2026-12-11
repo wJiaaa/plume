@@ -24,10 +24,9 @@ func (p *Plugin) DecorateSidebarRow(
 	if p == nil || !p.enabled.Load() || req.SessionID == "" {
 		return stateplugins.SidebarRowDecoration{}
 	}
-	pal := theme.Peek()
 	cfg := p.currentSettings()
 	if req.Status == stateplugins.SidebarRowApproval {
-		return p.buildApprovalDecoration(req, pal, m, cfg)
+		return p.buildApprovalDecoration(req, m, cfg)
 	}
 	if p.tracker != nil {
 		p.tracker.ClearPaused(req.SessionID)
@@ -35,15 +34,15 @@ func (p *Plugin) DecorateSidebarRow(
 	if !p.isCompletedCard(req, cfg) {
 		return stateplugins.SidebarRowDecoration{}
 	}
-	return p.buildDoneDecoration(req, pal, m, cfg)
+	return p.buildDoneDecoration(req, m, cfg)
 }
 
 func (p *Plugin) buildApprovalDecoration(
 	req stateplugins.SidebarRowStyleReq,
-	pal theme.Palette,
 	m locales.Messages,
 	cfg domain.Settings,
 ) stateplugins.SidebarRowDecoration {
+	pal := theme.Reader().Peek()
 	warnCol := pal.Warning
 	textCol := warnCol.MixOklab(pal.Ink, theme.Lerp(0.12, 0, pal.DarkMix))
 	tip := m.SidebarStatusApproval()
@@ -89,7 +88,7 @@ func (p *Plugin) buildApprovalDecoration(
 				s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 			).Label(tipFn).Tooltip(tipFn).Children(func() {
 				ui.Icon(icons.CircleHelp).Style(
-					s.Width(14), s.Height(14),
+					s.Width(14), s.Height(14), s.NoShrink(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
 						return cur.Warning.MixOklab(cur.Icon, theme.Lerp(0.18, 0.28, cur.DarkMix))
 					})),
@@ -151,10 +150,10 @@ func (p *Plugin) isCompletedCard(req stateplugins.SidebarRowStyleReq, cfg domain
 
 func (p *Plugin) buildDoneDecoration(
 	req stateplugins.SidebarRowStyleReq,
-	pal theme.Palette,
 	m locales.Messages,
 	cfg domain.Settings,
 ) stateplugins.SidebarRowDecoration {
+	pal := theme.Reader().Peek()
 	okCol := pal.Ok
 	textCol := okCol.MixOklab(pal.Ink, theme.Lerp(0.28, 0, pal.DarkMix))
 	label := ""

@@ -4,16 +4,23 @@ package extensions
 
 import (
 	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/oauth"
 	"plume/internal/core/agent/runtime/mcp/store"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/overlay"
@@ -29,17 +36,17 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	r := theme.Reader()
 	sig, _ := extmarket.AcquireHubSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
-	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
+	ic := host.Icons.Resolve()
 
-	buildSkillTrashConfirm(r, st, sig, host, lbl, ic)
-	buildSkillEditorDialog(r, st, sig, host, lbl, ic)
-	buildDeleteServerConfirm(r, st, sig, host, lbl, ic)
-	buildServerEditorDialog(r, st, sig, host, host.Labels, ic)
+	buildSkillTrashConfirm(r, st, sig, host, ic)
+	buildSkillEditorDialog(r, st, sig, host, ic)
+	buildDeleteServerConfirm(r, st, sig, host, ic)
+	buildServerEditorDialog(r, st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
 }
 
-func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
+func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
 	ui.Show(sig.TrashOpen, func() {
 		target := st.TrashTarget
 		if target == nil {
@@ -48,16 +55,16 @@ func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, s
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "ext-skill-trash-backdrop",
 			DialogKey:    "ext-skill-trash-dialog",
-			Label:        lbl.SkillTrashTitle,
+			Label:        locales.ExtSkillTrashTitle(),
 			Width:        420,
 			Icon:         ic.Trash,
 			IconColor:    r.Peek().Danger,
 			Title:        fmt.Sprintf("将技能「%s」移至废纸篓？", target.Name),
-			Detail:       lbl.SkillTrashDetail + "\n路径：" + target.Path,
+			Detail:       locales.ExtSkillTrashDetail() + "\n路径：" + target.Path,
 			CancelKey:    "ext-skill-trash-cancel",
-			CancelLabel:  func() string { return lbl.Cancel },
+			CancelLabel:  locales.ExtCancel,
 			ConfirmKey:   "ext-skill-trash-confirm",
-			ConfirmLabel: lbl.SkillTrashConfirm,
+			ConfirmLabel: locales.ExtSkillTrashConfirm(),
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     extmarket.WithSync(st.CloseTrashConfirm, sig.SyncFromState),
 			OnConfirm: func() {
@@ -77,7 +84,7 @@ func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, s
 	})
 }
 
-func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
+func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	ui.Show(sig.SkillEditorOpen, func() {
 		ed := &st.SkillEditor
@@ -86,7 +93,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-skill-ed-backdrop",
 			DialogKey:   "ext-skill-ed-dialog",
-			Label:       func() string { return lbl.SkillEditTitle },
+			Label:       locales.ExtSkillEditTitle,
 			Width:       stateext.SkillEditorWidth,
 			BlockClose:  sig.SkillEditorSaving.Peek,
 			OnEscape: func() bool {
@@ -106,7 +113,14 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 					ui.Box().Key("ext-skill-ed-focus-anchor").Style(style.Position(style.Absolute), style.Width(0), style.Height(0)).FocusBind(sig.SkillEditorFocus, "dialog")
 					ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
 						ui.Icon(ic.Edit).Style(style.Width(16), style.Height(16), style.TextColor(lc.InkMuted), style.NoShrink(true))
-						ui.Textf("%s · %s", lbl.SkillEditTitle, ed.SkillName).Style(style.FontSize(theme.FontH2), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(lc.Ink))
+						skillName := ed.SkillName
+						ui.Text(func() string {
+							return fmt.Sprintf("%s · %s", locales.ExtSkillEditTitle(), skillName)
+						}).Style(
+							style.FontSize(theme.FontH2),
+							style.FontWeight(style.Weight(theme.WeightSemibold)),
+							style.TextColor(lc.Ink),
+						)
 					})
 					ui.Text(ed.SkillPath).Style(style.Font("monospace"), style.FontSize(theme.FontLabel), style.TextColor(lc.InkFaint), style.SingleLine(true))
 					ui.Box().Key("ext-skill-ed-box").Style(
@@ -135,7 +149,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 								style.Font("monospace"), style.FontSize(theme.FontControl),
 								style.LineHeight(1.45), style.TextColor(lc.Ink),
 							).
-							Label(lbl.SkillEditTitle).
+							Label(locales.ExtSkillEditTitle).
 							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 					})
 					ui.Show(func() bool { return sig.SkillEditorError.Get() != "" }, func() {
@@ -144,7 +158,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 					ui.Row().Key("ext-skill-ed-footer").Style(style.Width(style.Fill), style.NoShrink(true), style.Justify(style.End), style.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
 							Key:      "ext-skill-ed-cancel",
-							Label:    func() string { return lbl.Cancel },
+							Label:    locales.ExtCancel,
 							Tone:     action.ToneSecondary,
 							Size:     action.SizeXL,
 							Disabled: sig.SkillEditorSaving.Get,
@@ -152,7 +166,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 						})
 						action.Button(action.ButtonSpec{
 							Key:   "ext-skill-ed-save",
-							Label: func() string { return lbl.Save },
+							Label: locales.ExtSave,
 							Tone:  action.TonePrimary,
 							Size:  action.SizeXL,
 							Disabled: func() bool {
@@ -187,7 +201,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 	})
 }
 
-func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons) {
+func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
 	ui.Show(sig.DeleteServerOpen, func() {
 		target := st.DeleteServerTarget
 		if target == nil {
@@ -196,16 +210,16 @@ func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState,
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "ext-srv-del-backdrop",
 			DialogKey:    "ext-srv-del-dialog",
-			Label:        lbl.ConnectorDeleteTitle,
+			Label:        locales.ExtConnectorDeleteTitle(),
 			Width:        420,
 			Icon:         ic.Trash,
 			IconColor:    r.Peek().Danger,
 			Title:        fmt.Sprintf("删除连接器「%s」？", target.Name),
-			Detail:       lbl.ConnectorDeleteDesc,
+			Detail:       locales.ExtConnectorDeleteDesc(),
 			CancelKey:    "ext-srv-del-cancel",
-			CancelLabel:  func() string { return lbl.Cancel },
+			CancelLabel:  locales.ExtCancel,
 			ConfirmKey:   "ext-srv-del-confirm",
-			ConfirmLabel: lbl.Delete,
+			ConfirmLabel: locales.ExtDelete(),
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     extmarket.WithSync(st.CloseDeleteServerConfirm, sig.SyncFromState),
 			OnConfirm: func() {
@@ -240,22 +254,21 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 			st.Market.SetFilter(tab, stateext.FilterInstalled)
 			sig.SyncFromState()
 		},
-		OnTryPrompt:  host.OnTryMarketPrompt,
-		OnOpenURL:    host.OnOpenURL,
-		PluginDir:    pluginDir,
-		ActiveOrigin: src.Origin,
-		ActiveOriginFunc: func() coremarket.PluginOrigin {
+		OnTryPrompt: host.OnTryMarketPrompt,
+		OnOpenURL:   host.OnOpenURL,
+		PluginDir:   pluginDir,
+		ActiveOrigin: func() coremarket.PluginOrigin {
 			if curSrc, ok := findPluginSource(host.pluginSources(), entry.ID); ok {
 				return curSrc.Origin
 			}
 			return ""
 		},
-		Runtime:                firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
-		ObserveScope:           firstNonEmpty(meta.Observe, info.Observe),
-		ManageScope:            firstNonEmpty(meta.Manage, info.Manage),
-		ExtraPermissions:       mergeUniqueStrings(meta.Capabilities, info.Permissions),
-		StewardActiveFunc:      host.stewardActiveID,
-		StewardDisplayNameFunc: host.stewardDisplayName,
+		Runtime:               firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
+		ObserveScope:          firstNonEmpty(meta.Observe, info.Observe),
+		ManageScope:           firstNonEmpty(meta.Manage, info.Manage),
+		ExtraPermissions:      mergeUniqueStrings(meta.Capabilities, info.Permissions),
+		StewardActivePluginID: host.stewardActiveID,
+		StewardDisplayName:    host.stewardDisplayName,
 		ReadmeFunc: func() (string, bool, string) {
 			return lookupDetailReadme(st, entry), st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError
 		},
@@ -410,9 +423,9 @@ func findPluginSource(sources []coremarket.ResolvedPluginSource, id string) (cor
 
 func catalogCallbacksForTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, kind coremarket.Kind, colsFn func() int) extmarket.CatalogCallbacks {
 	return extmarket.CatalogCallbacks{
-		ColsFunc:          colsFn,
-		PluginSourcesFunc: host.pluginSources,
-		PluginMetaFunc:    host.pluginMeta,
+		ColsFunc:      colsFn,
+		PluginSources: host.pluginSources,
+		PluginMeta:    host.pluginMeta,
 		EntriesFunc: func() []coremarket.Entry {
 			_ = sig.Rev.Get()
 			return coremarket.EntriesByKind(st.Market.Catalog.Entries, kind)
@@ -429,5 +442,138 @@ func catalogCallbacksForTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 			st.Market.SetFilter(st.ActiveTab, stateext.FilterAll)
 			sig.SyncFromState()
 		},
+	}
+}
+
+func scopeLabelSkill(scope skills.SkillScope, origin skills.SkillOrigin) string {
+	switch scope {
+	case skills.SkillScopeWorkspace:
+		return locales.ExtScopeSkillWorkspace(string(origin))
+	case skills.SkillScopeUser:
+		return locales.ExtScopeSkillUser(string(origin))
+	case skills.SkillScopeMagpie:
+		return locales.ExtScopeSkillMagpie()
+	case skills.SkillScopePlugin:
+		return locales.ExtScopeSkillPlugin()
+	default:
+		return string(scope)
+	}
+}
+
+func serverStateColor(p theme.Palette, state mcp.ServerState) style.Color {
+	switch state {
+	case mcp.StateConnected:
+		return p.Ok
+	case mcp.StateConnecting, mcp.StateReconnecting:
+		return p.Accent
+	case mcp.StateNeedsLogin:
+		return p.Warning
+	case mcp.StateFailed, mcp.StateMissing:
+		return p.Danger
+	default:
+		return p.InkFaint
+	}
+}
+
+func serverStateLabel(st mcp.ServerStatus) string {
+	switch st.State {
+	case mcp.StateConnected:
+		return locales.ExtStateConnected()
+	case mcp.StateConnecting:
+		return locales.ExtStateConnecting()
+	case mcp.StateReconnecting:
+		if st.Attempt != nil && st.Attempt.Of > 0 {
+			return locales.ExtStateReconnectingAt(st.Attempt.At, st.Attempt.Of)
+		}
+		return locales.ExtStateReconnecting()
+	case mcp.StateNeedsLogin:
+		return loginReasonText(st.LoginReason)
+	case mcp.StateMissing:
+		return locales.ExtStateMissing()
+	case mcp.StateFailed:
+		return locales.ExtStateFailed()
+	case mcp.StateDisabled:
+		return locales.ExtStateDisabled()
+	default:
+		return string(st.State)
+	}
+}
+
+func loginReasonText(r oauth.LoginReason) string {
+	switch r {
+	case oauth.ReasonExpired:
+		return locales.ExtLoginExpired()
+	case oauth.ReasonScope:
+		return locales.ExtLoginScope()
+	case oauth.ReasonIssuer:
+		return locales.ExtLoginIssuer()
+	default:
+		return locales.ExtLoginNeeded()
+	}
+}
+
+func hookStatusLabel(st hooks.RunStatus) string {
+	switch st {
+	case hooks.RunStatusOK:
+		return locales.ExtHookStatusOK()
+	case hooks.RunStatusBlocked:
+		return locales.ExtHookStatusBlocked()
+	case hooks.RunStatusUntrusted:
+		return locales.ExtHookStatusUntrusted()
+	case hooks.RunStatusFailed:
+		return locales.ExtHookStatusFailed()
+	case hooks.RunStatusTimeout:
+		return locales.ExtHookStatusTimeout()
+	case hooks.RunStatusAsync:
+		return locales.ExtHookStatusAsync()
+	default:
+		return string(st)
+	}
+}
+
+func shortPath(p string) string {
+	clean := strings.TrimSpace(p)
+	if clean == "" {
+		return ""
+	}
+	base, parent := filepath.Base(clean), filepath.Base(filepath.Dir(clean))
+	if parent == "." || parent == string(filepath.Separator) || parent == "" {
+		return base
+	}
+	return parent + "/" + base
+}
+
+func formatTimestamp(ts time.Time) string {
+	if ts.IsZero() {
+		return ""
+	}
+	return ts.Local().Format("2006-01-02 15:04:05")
+}
+
+func formatDurationMs(ms int64) string {
+	if ms < 1000 {
+		return strconv.FormatInt(ms, 10) + "ms"
+	}
+	return fmt.Sprintf("%.2fs", float64(ms)/1000)
+}
+
+func connectorSubPanelStyle(lc extmarket.LiveColors) []style.Attr {
+	return []style.Attr{
+		style.Width(style.Fill),
+		style.Padding(theme.Space10, theme.Space12),
+		style.Gap(theme.Space8),
+		style.BorderWidth(1, 0, 0, 0),
+		lc.InputPanel(),
+	}
+}
+
+func connectorToolRowStyle(boxAttr style.Attr) []style.Attr {
+	return []style.Attr{
+		style.Width(style.Fill),
+		style.Padding(theme.Space6, theme.Space8),
+		style.BorderWidth(1),
+		boxAttr,
+		style.Align(style.Center),
+		style.Gap(theme.Space8),
 	}
 }

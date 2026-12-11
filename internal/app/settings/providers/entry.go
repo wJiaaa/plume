@@ -61,10 +61,6 @@ func BootstrapProvidersAndGateway(a *state.App, h *Host) error {
 	return (&view{App: a, host: h.orEmpty()}).bootstrapProvidersAndGateway()
 }
 
-func BuildLegacyPlumeImportDialog(a *state.App, h *Host, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildLegacyPlumeImportDialog(m)
-}
-
 // BuildProviderTestButton 渲染供应商连通性测试按钮，并透传 Host 以便 ChatGPT 失效重建后通知独立窗刷新。
 func BuildProviderTestButton(a *state.App, h *Host, providerID string, testing, hasRes bool, res llm.ProviderTestResult, m locales.Messages, beforeTest func()) {
 	(&view{App: a, host: h.orEmpty()}).buildProviderTestButton(providerID, testing, hasRes, res, m, beforeTest)
@@ -105,10 +101,6 @@ func ChatgptDisplayProviders(a *state.App) []llm.ProviderConfig {
 
 func ClearProviderAPIKey(a *state.App, h *Host, providerID string) {
 	(&view{App: a, host: h.orEmpty()}).clearProviderAPIKey(providerID)
-}
-
-func ConfirmLegacyPlumeImport(a *state.App, h *Host) {
-	(&view{App: a, host: h.orEmpty()}).confirmLegacyPlumeImport()
 }
 
 func ConfirmProviderImport(a *state.App, h *Host, chosen []llm.ProviderConfig) {
@@ -161,10 +153,6 @@ func ImageModels(a *state.App) []state.ComposerModel {
 
 func LoadProviders(a *state.App, h *Host) error {
 	return (&view{App: a, host: h.orEmpty()}).loadProviders()
-}
-
-func OpenLegacyPlumeImportPreview(a *state.App) {
-	(&view{App: a}).openLegacyPlumeImportPreview()
 }
 
 func OpenProviderImportPicker(a *state.App) {

@@ -51,7 +51,7 @@ func (t *Controller) StartAutoTitleAsync(
 		if titleCtx.Err() != nil {
 			return
 		}
-		updated, ok, err := generateAutoTitle(titleCtx, a.RT.Store, turnAgent, titleModel, sid, firstText, providerID, modelID, pricing)
+		updated, ok, err := generateAutoTitle(titleCtx, a.RT.Data.Store, turnAgent, titleModel, sid, firstText, providerID, modelID, pricing)
 		if err != nil && titleCtx.Err() == nil {
 			log.Printf("plume: auto-title generation failed for session %q: %v", sid, err)
 		}
@@ -76,8 +76,8 @@ func (t *Controller) AdoptDraft(view *state.SessionView, summary session.Summary
 func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary, planMode bool) bool {
 	a := t.App
 	if view == nil || view.Disposed {
-		if a.RT != nil && a.RT.Store != nil && summary.ID != "" {
-			store, update, sid := a.RT.Store, a.RT.DispatchFn(), summary.ID
+		if a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil && summary.ID != "" {
+			store, update, sid := a.RT.Data.Store, a.RT.DispatchFn(), summary.ID
 			doneTurn := a.RT.TrackTurn()
 			go func() {
 				defer doneTurn()
@@ -96,7 +96,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 		a.AgentRuntime.Workflow.EnsureInit()
 		a.AgentRuntime.Workflow.PlanModeBySess[summary.ID] = true
 	}
-	if len(view.Queue) > 0 && a.RT != nil && a.RT.Store != nil {
+	if len(view.Queue) > 0 && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
 		pending := make([]session.QueueItem, len(view.Queue))
 		copy(pending, view.Queue)
 		if a.RT.Agent != nil {
@@ -106,7 +106,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 				}
 			}
 		}
-		store, update, sid := a.RT.Store, a.RT.DispatchFn(), summary.ID
+		store, update, sid := a.RT.Data.Store, a.RT.DispatchFn(), summary.ID
 		t.SubmitQueueDB(func() {
 			for _, item := range pending {
 				var qErr error
@@ -280,13 +280,26 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	}
 	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
 	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
-		if view.Id != "" && a.RT != nil && a.RT.CollabHub != nil && a.RT.CollabHub.ReadyCount(view.Id) > 0 && t.WakeCollabSession != nil {
+		if view.Id != "" && a.RT != nil && a.RT.Collab != nil && a.RT.Collab.Hub() != nil && a.RT.Collab.Hub().ReadyCount(view.Id) > 0 && t.WakeCollabSession != nil {
 			t.WakeCollabSession(view.Id)
 			if view.Cancel != nil {
 				return
 			}
 		}
+		if view.Id != "" && a.RT != nil && a.RT.Agent != nil && a.RT.Agent.DeliveryBus().PendingBackgroundNoticeCount(view.Id) > 0 {
+			t.OnBackgroundNoticesReady(view.Id)
+			if view.Cancel != nil {
+				return
+			}
+		}
 		t.ScheduleIdleCompactionForView(view)
+	}
+
+	if view.Id != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.BgJobs != nil && a.RT.Ext.BgJobs.PendingCount(view.Id) > 0 {
+		bgJobs, sid, lifeCtx := a.RT.Ext.BgJobs, view.Id, a.RT.LifeCtx
+		a.RT.Spawn(func() {
+			bgJobs.ProbeStanding(lifeCtx, sid)
+		})
 	}
 
 	if view.Id != "" && !reply.Stopped {
@@ -315,6 +328,8 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 					OnAction: func() { t.Sessions.OpenSession(sessionID) },
 				})
 			}
+		} else if !hiddenSub {
+			sidebarsess.SetSessionActivity(a, sessionID, state.ActivityNone)
 		}
 		if a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil {
 			if target, ok := sessionops.ResolveDesktopNotifyTarget(a, sessionID); ok {
@@ -348,11 +363,14 @@ func (t *Controller) StopSession(sessionID string) {
 	view.PendingSendNow = nil
 	view.PendingResend = nil
 	t.UnsteerSessionQueue(view, false)
+	if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+		a.RT.Agent.DeliveryBus().ClearBackgroundNotices(view.Id)
+	}
 	view.Cancel()
 	if canceled := turnhost.StopSessionRuntime(a, view.Id); canceled > 0 {
 		turnhost.NotifyStoppedWithWakeups(a, canceled)
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
 	deskwin.NotifyPopoutWindows(a)
 	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})

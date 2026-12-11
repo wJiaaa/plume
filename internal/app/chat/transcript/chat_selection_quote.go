@@ -85,10 +85,10 @@ func (a *view) pluginSelectionActions(
 	quote, from string,
 	msgs locales.Messages,
 ) []stateplugins.SelectionActionItem {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return nil
 	}
-	return a.RT.Plugins.SelectionActions(stateplugins.SelectionActionReq{
+	return a.RT.Ext.Plugins.SelectionActions(stateplugins.SelectionActionReq{
 		PaneID:       paneID(cp),
 		SessionID:    paneSessionID(cp, view),
 		SelectedText: quote,
@@ -179,7 +179,7 @@ func (a *view) buildSelectionQuoteHostCore(
 			q.Reset()
 			return selQuoteGeom{}
 		}
-		popoutBlocked := cp != nil && cp.IsPopout() && (a.HasPopoutModalOpen(cp.ID) || a.Overlays.AnchorPaneID == cp.ID)
+		popoutBlocked := cp != nil && cp.IsPopout() && (a.HasPopoutModalOpen(cp.ID) || a.Overlays.Popovers.AnchorPaneID == cp.ID)
 		mainBlocked := (cp == nil || !cp.IsPopout()) && a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
 		if popoutBlocked || mainBlocked {
 			return selQuoteGeom{}
@@ -226,7 +226,7 @@ func (a *view) buildSelectionQuoteHostCore(
 				col = cp.PaneHandle.Bounds()
 			}
 		}
-		if col.W <= 0 && a.IsLegacyPrimaryPane(cp) && a.ChatPaneHandle.Valid() {
+		if col.W <= 0 && (cp == nil || cp.IsPrimary()) && a.ChatPaneHandle.Valid() {
 			col = a.ChatPaneHandle.Bounds()
 		}
 		minX, maxX := kit.PopoverEdgeMargin+halfW, winSize.Get().Width-kit.PopoverEdgeMargin-halfW

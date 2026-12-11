@@ -130,7 +130,6 @@ func (r *RuntimeState) CloseMenus() {
 // ProviderContext 汇聚当前会话环境卡片渲染与 attention 计算所需的全部只读快照与宿主回调。
 type ProviderContext struct {
 	Messages locales.Messages
-	Labels   Labels
 	Icons    Icons
 	EnvState *environment.State
 	Runtime  *RuntimeState
@@ -192,14 +191,10 @@ func (ctx ProviderContext) now() time.Time {
 }
 
 func (ctx ProviderContext) prefs() environment.Prefs {
-	if ctx.Host.PrefsFunc != nil {
-		return ctx.Host.PrefsFunc()
+	if ctx.Host.Prefs != nil {
+		return ctx.Host.Prefs()
 	}
-	return ctx.Host.Prefs
-}
-
-func (ctx ProviderContext) labels() Labels {
-	return ctx.Labels.Resolve()
+	return environment.Prefs{}
 }
 
 func (ctx ProviderContext) icons() Icons {
@@ -228,7 +223,7 @@ func NewRegistry() *Registry {
 func NewDefaultRegistry() *Registry {
 	r := NewRegistry()
 	r.Register(NewQuickPanelsProvider())
-	RegisterLegacyProviders(r)
+	RegisterCoreProviders(r)
 	r.Register(NewScriptsProvider())
 	r.Register(NewSubagentsProvider())
 	r.Register(NewSideQuestionsProvider())
@@ -357,8 +352,8 @@ func (r *Registry) BuildCard(ctx ProviderContext, stageWidth float32) []environm
 	sections := r.BuildSections(ctx)
 	host := ctx.Host
 	if rt := ctx.Runtime; rt != nil {
-		prevFn, prevBool := host.HasOpenSubMenuFunc, host.HasOpenSubMenu
-		host.HasOpenSubMenuFunc = func() bool {
+		prevFn := host.HasOpenSubMenu
+		host.HasOpenSubMenu = func() bool {
 			_ = rt.Version()
 			if rt.ScriptsMenuOpen || rt.PluginsMenuOpen {
 				return true
@@ -366,7 +361,7 @@ func (r *Registry) BuildCard(ctx ProviderContext, stageWidth float32) []environm
 			if prevFn != nil {
 				return prevFn()
 			}
-			return prevBool
+			return false
 		}
 	}
 	environment.BuildCard(ctx.Messages, ctx.EnvState, host, stageWidth, sections)

@@ -1,4 +1,4 @@
-// agent_runtime.go 定义后台并发运行时域 Runtime 与主线程工作流/诊断/扩展界面状态 AgentRuntimeState。
+// agent_runtime.go 定义后台并发运行时域 Runtime 及其四大只读子域句柄（UI、Data、Collab、Ext）与四步优雅关停序。
 package state
 
 import (
@@ -47,7 +47,10 @@ const (
 	RailNavPlacementShortcutList = stateplugins.RailNavPlacementShortcutList
 )
 
-var NormalizedRailNavPlacement, EffectiveRailNavDefaultSlot = stateplugins.NormalizedRailNavPlacement, stateplugins.EffectiveRailNavDefaultSlot
+var (
+	NormalizedRailNavPlacement  = stateplugins.NormalizedRailNavPlacement
+	EffectiveRailNavDefaultSlot = stateplugins.EffectiveRailNavDefaultSlot
+)
 
 // RuntimeConfig 是主线程单向发布给后台协程的只读配置快照，作为两域之间唯一的运行期热读配置通道。
 type RuntimeConfig struct{ RetryPolicy llm.RetryPolicy }
@@ -62,254 +65,230 @@ type RuntimeOptions struct {
 	InitialConfig   RuntimeConfig
 }
 
-// Runtime 是后台并发执行域的唯一宿主句柄。
-// 所有并发服务与串行落盘器在 NewRuntime 构造期一次性就绪且指针拓扑不可变；
-// 后台协程仅持有 *Runtime 与主线程拍好的值快照，回写 UI 状态必须经 Dispatch 回到主线程。
-type Runtime struct {
-	DataDir       string
-	LifeCtx       context.Context
-	LifeCancel    context.CancelFunc
-	Store         *session.Store
-	Agent         *agent.Kernel
-	AlwaysAllow   *agent.AlwaysAllowStore
-	PrefsWriter   *storageprefs.Writer
-	DBWriter      *actor.SerialQueue
-	ProjectWriter *actor.SerialQueue
-	MediaGC       *actor.LatestWorker[map[string]bool]
+// PopoutFocusTracker 无锁追踪当前处于聚焦状态的独立弹出窗口集合，供后台协程与跨线程安全查询（零 Mutex）。
+type PopoutFocusTracker struct {
+	focused sync.Map
+	count   atomic.Int32
+}
 
-	PromptPresets  *prompt.PresetStore
-	ScratchMgr     *scratch.Manager
-	FileChanges    *filechanges.Manager
-	ApprovalClaims *statewf.ApprovalClaims
-	CollabHub      *delivery.CollabHub
-	TurnCauses     *delivery.CauseTracker
-	LetterLedger   *delivery.LetterLedger
-	SpawnedReports *delivery.SpawnedReportTracker
-	ChildTasks     *delivery.ChildTaskTracker
-	PeerPacer      *guard.PeerPacer
-	Waiters        guard.PendingWaiters
-	Plugins        *stateplugins.Registry
+// SetFocused 幂等更新指定独立窗口句柄的聚焦状态并维护原子计数。
+func (t *PopoutFocusTracker) SetFocused(key any, focused bool) {
+	if t == nil || key == nil {
+		return
+	}
+	if focused {
+		if _, loaded := t.focused.LoadOrStore(key, struct{}{}); !loaded {
+			t.count.Add(1)
+		}
+		return
+	}
+	if _, loaded := t.focused.LoadAndDelete(key); loaded {
+		t.count.Add(-1)
+	}
+}
 
-	// Phase 5/6 后台运行时引擎（主线程初始化后只读指针）
-	BgJobs             *bgjobs.Manager
-	Wakeups            *wakeups.Manager
-	Diagnostics        *corediag.Store
-	Scripts            *corescripts.Store
-	WorktreeInit       corescripts.WorktreeInitRunner
-	TermExec           bgjobs.TerminalExecutor
-	EnvRegistry        *envreg.Registry
-	ExtBundle          *toolsext.Bundle
-	MarketClient       *market.Client
-	MarketStore        *market.Store
-	MarketAutoUpdater  *market.AutoUpdater
-	IsStewardActiveFn  func() bool
-	OnSessionTruncated func(sessionID string)
-	OnSessionForked    func(sourceSessionID, forkedSessionID string)
-	dispatchMu         sync.Mutex
-	dispatch           func(fn func())
-	pendingDispatch    []func()
-	asyncUI            bool
-	dispatchClosed     bool
-	closedCh           chan struct{}
-	config             atomic.Pointer[RuntimeConfig]
-	currentSessionID   atomic.Value
-	turnWG             sync.WaitGroup
-	closeOnce          sync.Once
+// HasFocused 无锁报告当前是否存在任意聚焦中的独立弹出窗口。
+func (t *PopoutFocusTracker) HasFocused() bool {
+	return t != nil && t.count.Load() > 0
+}
+
+// UIDispatcher 独占管理后台协程向 UI 主线程的安全派发、启动 FIFO 缓冲、停机唤醒与独立窗聚焦追踪。
+// 内部仅持有一把短临界区互斥锁 dispatchMu，严禁在持锁状态下调用外部回调函数。
+type UIDispatcher struct {
+	PopoutFocus *PopoutFocusTracker
+
+	lifeCtx    context.Context
+	dispatchMu sync.Mutex
+	dispatch   func(fn func())
+	pending    []func()
+	asyncUI    bool
+	closed     bool
+	closedCh   chan struct{}
 }
 
 const maxPendingStartupDispatches = 256
 
-// NewRuntime 一次性创建并初始化全部后台并发服务、协作中枢与串行落盘队列。
-func NewRuntime(opts RuntimeOptions) *Runtime {
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
-	ledger := delivery.NewLetterLedger()
-	childTasks := delivery.NewChildTaskTracker()
-
-	r := &Runtime{
-		DataDir:        opts.DataDir,
-		LifeCtx:        lifeCtx,
-		LifeCancel:     lifeCancel,
-		Store:          opts.Store,
-		AlwaysAllow:    agent.NewAlwaysAllowStore(opts.DataDir),
-		PrefsWriter:    storageprefs.NewWriter(opts.DataDir, opts.OnPrefsWriteErr),
-		DBWriter:       actor.NewSerialQueue(),
-		ProjectWriter:  actor.NewSerialQueue(),
-		PromptPresets:  prompt.NewPresetStore(opts.DataDir, opts.TrashItem),
-		ScratchMgr:     scratch.NewManager(opts.DataDir),
-		FileChanges:    filechanges.NewManager(opts.DataDir),
-		ApprovalClaims: statewf.NewApprovalClaims(),
-		TurnCauses:     delivery.NewCauseTracker(),
-		LetterLedger:   ledger,
-		SpawnedReports: delivery.NewSpawnedReportTracker(),
-		ChildTasks:     childTasks,
-		CollabHub:      delivery.NewCollabHub(delivery.CollabHubOptions{Ledger: ledger}),
-		PeerPacer:      guard.NewPeerPacer(),
-		Waiters:        childTasks,
-		dispatch:       opts.Dispatch,
-		asyncUI:        opts.Dispatch != nil,
-		closedCh:       make(chan struct{}),
+// NewUIDispatcher 构造 UI 主线程派发子句柄并初始化独立的 PopoutFocus 追踪器。
+func NewUIDispatcher(lifeCtx context.Context, dispatch func(fn func())) *UIDispatcher {
+	return &UIDispatcher{
+		PopoutFocus: &PopoutFocusTracker{},
+		lifeCtx:     lifeCtx,
+		dispatch:    dispatch,
+		asyncUI:     dispatch != nil,
+		closedCh:    make(chan struct{}),
 	}
-	if opts.Store != nil && opts.DataDir != "" {
-		store := opts.Store
-		mediaDir := filepath.Join(opts.DataDir, "session-media")
-		r.MediaGC = actor.NewLatestWorker[map[string]bool](func(keep map[string]bool) {
-			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, keep); err != nil {
-				log.Printf("plume: media gc failed: %v", err)
-			}
-		})
-	}
-	cfg := opts.InitialConfig
-	if cfg.RetryPolicy == (llm.RetryPolicy{}) {
-		cfg.RetryPolicy = llm.DefaultRetryPolicy()
-	}
-	r.PublishConfig(cfg)
-	return r
 }
 
-// ExpectAsyncDispatch 声明当前 Runtime 处于生产异步 UI 生命周期：
+// ExpectAsyncDispatch 声明当前生命周期处于生产异步 UI 模式：
 // 在 BindDispatch 绑定真窗口前，PostUI 与 CallUI 均进入启动 FIFO 缓冲，绝不在后台线程内联执行。
-func (r *Runtime) ExpectAsyncDispatch() {
-	if r == nil {
+func (u *UIDispatcher) ExpectAsyncDispatch() {
+	if u == nil {
 		return
 	}
-	r.dispatchMu.Lock()
-	if !r.dispatchClosed {
-		r.asyncUI = true
+	u.dispatchMu.Lock()
+	if !u.closed {
+		u.asyncUI = true
 	}
-	r.dispatchMu.Unlock()
+	u.dispatchMu.Unlock()
 }
 
 // BindDispatch 绑定（或解绑）主线程 UI 调度函数；首次绑定非空调度器时按 FIFO 冲刷启动期缓冲回调。
-func (r *Runtime) BindDispatch(fn func(fn func())) {
-	if r == nil {
+func (u *UIDispatcher) BindDispatch(fn func(fn func())) {
+	if u == nil {
 		return
 	}
-	r.dispatchMu.Lock()
-	if r.dispatchClosed {
-		r.dispatchMu.Unlock()
+	u.dispatchMu.Lock()
+	if u.closed {
+		u.dispatchMu.Unlock()
 		return
 	}
-	r.dispatch = fn
+	u.dispatch = fn
 	if fn != nil {
-		r.asyncUI = true
+		u.asyncUI = true
 	}
 	var queued []func()
-	if fn != nil && len(r.pendingDispatch) > 0 {
-		queued = r.pendingDispatch
-		r.pendingDispatch = nil
+	if fn != nil && len(u.pending) > 0 {
+		queued = u.pending
+		u.pending = nil
 	}
-	r.dispatchMu.Unlock()
+	u.dispatchMu.Unlock()
 	for _, cb := range queued {
 		fn(cb)
 	}
 }
 
-// HasDispatch 报告当前是否已绑定活跃的 UI 主线程调度器且 Runtime 尚未关停。
-func (r *Runtime) HasDispatch() bool {
-	if r == nil {
+// HasDispatch 报告当前是否已绑定活跃的 UI 主线程调度器且尚未关停。
+func (u *UIDispatcher) HasDispatch() bool {
+	if u == nil {
 		return false
 	}
-	r.dispatchMu.Lock()
-	ok := !r.dispatchClosed && r.dispatch != nil
-	r.dispatchMu.Unlock()
+	u.dispatchMu.Lock()
+	ok := !u.closed && u.dispatch != nil
+	u.dispatchMu.Unlock()
 	return ok
 }
 
-// DispatchFn 在已绑定主线程调度器时返回 r.Dispatch，未绑定（如无头单测）时返回 nil 供调用方走同步内联路径。
-func (r *Runtime) DispatchFn() func(func()) {
-	if !r.HasDispatch() {
+// DispatchFn 在已绑定主线程调度器时返回 u.Dispatch，未绑定（如无头单测）时返回 nil。
+func (u *UIDispatcher) DispatchFn() func(func()) {
+	if !u.HasDispatch() {
 		return nil
 	}
-	return r.Dispatch
+	return u.Dispatch
 }
 
-func (r *Runtime) enqueuePendingLocked(fn func()) {
-	if len(r.pendingDispatch) >= maxPendingStartupDispatches {
-		copy(r.pendingDispatch, r.pendingDispatch[1:])
-		r.pendingDispatch[len(r.pendingDispatch)-1] = fn
-		return
+// Closed 返回在 UIDispatcher.Close 关停时关闭的只读通道；未初始化时返回 nil。
+func (u *UIDispatcher) Closed() <-chan struct{} {
+	if u == nil {
+		return nil
 	}
-	r.pendingDispatch = append(r.pendingDispatch, fn)
+	return u.closedCh
 }
 
-// Dispatch 将回调安全投递至 UI 主线程执行：
-// 若尚处于启动期（未绑定主窗且未关停），先按 FIFO 暂存待 BindDispatch 后回放；关停后安全忽略。
-func (r *Runtime) Dispatch(fn func()) {
-	if r == nil || fn == nil {
+func (u *UIDispatcher) enqueuePendingLocked(fn func()) {
+	if len(u.pending) >= maxPendingStartupDispatches {
+		copy(u.pending, u.pending[1:])
+		u.pending[len(u.pending)-1] = fn
 		return
 	}
-	r.dispatchMu.Lock()
-	if r.dispatchClosed {
-		r.dispatchMu.Unlock()
+	u.pending = append(u.pending, fn)
+}
+
+// Dispatch 将回调安全投递至 UI 主线程执行：启动未绑定时入 FIFO 缓冲，关停后安全忽略。
+func (u *UIDispatcher) Dispatch(fn func()) {
+	if u == nil || fn == nil {
 		return
 	}
-	d := r.dispatch
+	u.dispatchMu.Lock()
+	if u.closed {
+		u.dispatchMu.Unlock()
+		return
+	}
+	d := u.dispatch
 	if d == nil {
-		r.enqueuePendingLocked(fn)
-		r.dispatchMu.Unlock()
+		u.enqueuePendingLocked(fn)
+		u.dispatchMu.Unlock()
 		return
 	}
-	r.dispatchMu.Unlock()
+	u.dispatchMu.Unlock()
 	d(fn)
 }
 
-// PostUI 将回调投递至 UI 主线程执行：
-// 生产异步模式（已绑定或已声明 ExpectAsyncDispatch）下绝不在后台线程内联执行（未绑定先入启动缓冲、关停后安全丢弃）；
-// 仅在未关停且未启用异步调度的无头单测中同步内联执行。
-func (r *Runtime) PostUI(fn func()) {
+// PostUI 将回调投递至 UI 主线程执行：异步模式下绝不在后台线程内联执行；未启用异步调度的无头单测可同步内联。
+func (u *UIDispatcher) PostUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if r == nil {
+	if u == nil {
 		fn()
 		return
 	}
-	r.dispatchMu.Lock()
-	if r.dispatchClosed {
-		r.dispatchMu.Unlock()
+	u.dispatchMu.Lock()
+	if u.closed {
+		u.dispatchMu.Unlock()
 		return
 	}
-	d := r.dispatch
+	d := u.dispatch
 	if d == nil {
-		if r.asyncUI {
-			r.enqueuePendingLocked(fn)
-			r.dispatchMu.Unlock()
+		if u.asyncUI {
+			u.enqueuePendingLocked(fn)
+			u.dispatchMu.Unlock()
 			return
 		}
-		r.dispatchMu.Unlock()
+		u.dispatchMu.Unlock()
 		fn()
 		return
 	}
-	r.dispatchMu.Unlock()
+	u.dispatchMu.Unlock()
 	d(fn)
 }
 
-// CallUI 供后台协程在 UI 主线程同步执行 fn 并等待结果；仅在未启用异步调度的无头单测中同步内联执行。
-// 若在 fn 尚未开始前 ctx 取消、LifeCtx 取消或 Runtime 关停，原子取消并立即返回 false（保证 fn 事后永不执行）；
-// 若取消时 fn 已在主线程开始执行，则等待该次短回调完成并返回 true，杜绝调用方与主线程争用栈变量。
-// 严禁在 UI 主线程已绑定异步调度器时调用本方法（否则会等待自身事件循环）。
-func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
+// CallUI 供后台协程在 UI 主线程同步执行 fn 并等待完成；若 ctx、lifeCtx 取消或派发器关闭则立即返回 false 且保证 fn 永不迟发执行。
+func (u *UIDispatcher) CallUI(ctx context.Context, fn func()) bool {
+	if u == nil {
+		return callUIInline(ctx, nil, fn)
+	}
+	return u.callUIWithLife(ctx, u.lifeCtx, fn)
+}
+
+func callUIInline(ctx, lifeCtx context.Context, fn func()) bool {
 	if fn == nil {
 		return false
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return false
 	}
-	if r == nil {
+	if lifeCtx != nil && lifeCtx.Err() != nil {
+		return false
+	}
+	fn()
+	return true
+}
+
+func (u *UIDispatcher) callUIWithLife(ctx, lifeCtx context.Context, fn func()) bool {
+	if fn == nil {
+		return false
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if lifeCtx == nil && u != nil {
+		lifeCtx = u.lifeCtx
+	}
+	if lifeCtx != nil && lifeCtx.Err() != nil {
+		return false
+	}
+	if u == nil {
 		fn()
 		return true
 	}
-	if r.LifeCtx != nil && r.LifeCtx.Err() != nil {
+	u.dispatchMu.Lock()
+	if u.closed {
+		u.dispatchMu.Unlock()
 		return false
 	}
-	r.dispatchMu.Lock()
-	if r.dispatchClosed {
-		r.dispatchMu.Unlock()
-		return false
-	}
-	d := r.dispatch
-	if d == nil && !r.asyncUI {
-		r.dispatchMu.Unlock()
+	d := u.dispatch
+	if d == nil && !u.asyncUI {
+		u.dispatchMu.Unlock()
 		fn()
 		return true
 	}
@@ -323,25 +302,25 @@ func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
 		fn()
 	}
 	if d == nil {
-		r.enqueuePendingLocked(wrapped)
-		r.dispatchMu.Unlock()
+		u.enqueuePendingLocked(wrapped)
+		u.dispatchMu.Unlock()
 	} else {
-		r.dispatchMu.Unlock()
+		u.dispatchMu.Unlock()
 		d(wrapped)
 	}
 	var ctxDone, lifeDone <-chan struct{}
 	if ctx != nil {
 		ctxDone = ctx.Done()
 	}
-	if r.LifeCtx != nil {
-		lifeDone = r.LifeCtx.Done()
+	if lifeCtx != nil {
+		lifeDone = lifeCtx.Done()
 	}
 	select {
 	case <-done:
 		return true
 	case <-ctxDone:
 	case <-lifeDone:
-	case <-r.closedCh:
+	case <-u.closedCh:
 	}
 	if execState.CompareAndSwap(0, 2) {
 		return false
@@ -350,22 +329,276 @@ func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
 	return true
 }
 
-// Close 幂等关停全部后台服务与串行写盘队列：
-// 先解绑 UI 调度器并通知等待方退出，再取消生命周期与排空写盘队列，杜绝停泵后通道型调度器 ABBA 死锁。
+// Close 幂等封闭派发器并立即关闭 closedCh 唤醒全部阻塞中的 CallUI 返回 false。
+func (u *UIDispatcher) Close() {
+	if u == nil {
+		return
+	}
+	u.dispatchMu.Lock()
+	if u.closed {
+		u.dispatchMu.Unlock()
+		return
+	}
+	u.closed = true
+	u.dispatch = nil
+	u.pending = nil
+	if u.closedCh != nil {
+		close(u.closedCh)
+	}
+	u.dispatchMu.Unlock()
+}
+
+// DataHub 集中持有数据目录、会话/诊断存储、持久化设置库及全部串行落盘写队列（构造期一次建齐）。
+type DataHub struct {
+	DataDir       string
+	Store         *session.Store
+	Diagnostics   *corediag.Store
+	PrefsWriter   *storageprefs.Writer
+	DBWriter      *actor.SerialQueue
+	ProjectWriter *actor.SerialQueue
+	AlwaysAllow   *agent.AlwaysAllowStore
+	PromptPresets *prompt.PresetStore
+	ScratchMgr    *scratch.Manager
+	FileChanges   *filechanges.Manager
+	MediaGC       *actor.LatestWorker[map[string]bool]
+}
+
+// FlushDB 阻塞等待此前提交至 DBWriter 的全部串行写库任务执行完毕。
+func (d *DataHub) FlushDB() {
+	if d != nil && d.DBWriter != nil {
+		d.DBWriter.Flush()
+	}
+}
+
+// TriggerMediaGC 将最新活跃草稿媒体保留集合提交给防抖单工作协程执行孤儿媒体清理。
+func (d *DataHub) TriggerMediaGC(keep map[string]bool) {
+	if d != nil && d.MediaGC != nil {
+		d.MediaGC.Trigger(keep)
+	}
+}
+
+// Close 按依赖逆序排空并关闭 MediaGC、串行写队列（DB/Project/Prefs）、诊断库与会话草稿落盘队列。
+func (d *DataHub) Close() {
+	if d == nil {
+		return
+	}
+	if d.MediaGC != nil {
+		d.MediaGC.Close()
+	}
+	if d.DBWriter != nil {
+		d.DBWriter.Close()
+	}
+	if d.ProjectWriter != nil {
+		d.ProjectWriter.Close()
+	}
+	if d.PrefsWriter != nil {
+		d.PrefsWriter.Close()
+	}
+	if d.Diagnostics != nil {
+		if err := d.Diagnostics.Close(); err != nil {
+			log.Printf("plume: close diagnostics.db failed: %v", err)
+		}
+	}
+	if d.Store != nil {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := d.Store.FlushAllDrafts(flushCtx); err != nil {
+			log.Printf("plume: flush session drafts failed: %v", err)
+		}
+		cancel()
+	}
+}
+
+// CollabHub 收口多智能体协作协调器（嵌入 L1 *delivery.Coordinator）、防死循环流控守卫与审批认领表。
+type CollabHub struct {
+	*delivery.Coordinator
+	PeerPacer      *guard.PeerPacer
+	Waiters        guard.PendingWaiters
+	ApprovalClaims *statewf.ApprovalClaims
+}
+
+// NewCollabHub 创建并装配完整的协作子域句柄，默认将 Waiters 绑定为内嵌的 Coordinator。
+func NewCollabHub() *CollabHub {
+	coord := delivery.NewCoordinator(delivery.CoordinatorOptions{})
+	return &CollabHub{
+		Coordinator:    coord,
+		PeerPacer:      guard.NewPeerPacer(),
+		Waiters:        coord,
+		ApprovalClaims: statewf.NewApprovalClaims(),
+	}
+}
+
+// OnSessionStopped 在会话停止时委托协作协调器取消子任务并保持来信安全投递语义。
+func (c *CollabHub) OnSessionStopped(sessionID string) {
+	if c == nil || sessionID == "" || c.Coordinator == nil {
+		return
+	}
+	c.Coordinator.OnSessionStopped(sessionID)
+}
+
+// OnSessionArchived 在会话归档时结清协作中枢投递与来信账本。
+func (c *CollabHub) OnSessionArchived(sessionID string) {
+	if c == nil || sessionID == "" || c.Coordinator == nil {
+		return
+	}
+	c.Coordinator.OnSessionArchived(sessionID)
+}
+
+// OnSessionDeleted 在会话永久删除时清理全部协作组件、审批认领与流控计数。
+func (c *CollabHub) OnSessionDeleted(sessionID string) {
+	if c == nil || sessionID == "" {
+		return
+	}
+	if c.Coordinator != nil {
+		c.Coordinator.OnSessionDeleted(sessionID)
+	}
+	if c.PeerPacer != nil {
+		c.PeerPacer.ForgetSession(sessionID)
+	}
+	if c.ApprovalClaims != nil {
+		c.ApprovalClaims.ForgetSession(sessionID)
+	}
+}
+
+// Close 幂等关停内嵌协作协调器。
+func (c *CollabHub) Close() {
+	if c != nil && c.Coordinator != nil {
+		c.Coordinator.Close()
+	}
+}
+
+// ExtensionHub 聚合后台任务、定时唤醒、仓库脚本/工作树、扩展包、插件市场与插件注册表。
+type ExtensionHub struct {
+	Plugins            *stateplugins.Registry
+	BgJobs             *bgjobs.Manager
+	Wakeups            *wakeups.Manager
+	Scripts            *corescripts.Store
+	WorktreeInit       corescripts.WorktreeInitRunner
+	TermExec           bgjobs.TerminalExecutor
+	EnvRegistry        *envreg.Registry
+	ExtBundle          *toolsext.Bundle
+	MarketClient       *market.Client
+	MarketStore        *market.Store
+	MarketAutoUpdater  *market.AutoUpdater
+	IsStewardActiveFn  func() bool
+	OnSessionTruncated func(sessionID string)
+	OnSessionForked    func(sourceSessionID, forkedSessionID string)
+	ShutdownPlugins    func(ctx context.Context) error
+}
+
+// Close 按序关停外部/内置插件宿主进程树、后台任务、定时唤醒及扩展子系统。
+func (e *ExtensionHub) Close(ctx context.Context) {
+	if e == nil {
+		return
+	}
+	if e.ShutdownPlugins != nil {
+		if err := e.ShutdownPlugins(ctx); err != nil {
+			log.Printf("plume: shutdown plugins warning: %v", err)
+		}
+	}
+	if e.BgJobs != nil {
+		e.BgJobs.CloseAll()
+	}
+	if e.Wakeups != nil {
+		e.Wakeups.Close()
+	}
+	if e.ExtBundle != nil {
+		if err := e.ExtBundle.Close(ctx); err != nil {
+			log.Printf("plume: close ext bundle warning: %v", err)
+		}
+	}
+}
+
+// Runtime 是后台并发执行域的唯一宿主句柄，由 UI、Data、Collab、Ext 四大只读子域句柄组成。
+// 所有子域句柄在 NewRuntime 构造期一次性就绪且指针拓扑不可变；后台协程回写 UI 状态必须经 Dispatch 回到主线程。
+type Runtime struct {
+	UI     *UIDispatcher
+	Data   *DataHub
+	Collab *CollabHub
+	Ext    *ExtensionHub
+
+	LifeCtx    context.Context
+	LifeCancel context.CancelFunc
+	Agent      *agent.Kernel
+
+	config           atomic.Pointer[RuntimeConfig]
+	currentSessionID atomic.Value
+	turnWG           sync.WaitGroup
+	uiOnce           sync.Once
+	closeOnce        sync.Once
+}
+
+func (r *Runtime) ensureUI() *UIDispatcher {
+	if r == nil {
+		return nil
+	}
+	if r.UI != nil {
+		return r.UI
+	}
+	r.uiOnce.Do(func() {
+		if r.UI == nil {
+			r.UI = NewUIDispatcher(r.LifeCtx, nil)
+		}
+	})
+	return r.UI
+}
+
+// NewRuntime 一次性创建并初始化 UI 派发器、数据写队列、协作协调器与扩展子域句柄。
+func NewRuntime(opts RuntimeOptions) *Runtime {
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+
+	data := &DataHub{
+		DataDir:       opts.DataDir,
+		Store:         opts.Store,
+		AlwaysAllow:   agent.NewAlwaysAllowStore(opts.DataDir),
+		PrefsWriter:   storageprefs.NewWriter(opts.DataDir, opts.OnPrefsWriteErr),
+		DBWriter:      actor.NewSerialQueue(),
+		ProjectWriter: actor.NewSerialQueue(),
+		PromptPresets: prompt.NewPresetStore(opts.DataDir, opts.TrashItem),
+		ScratchMgr:    scratch.NewManager(opts.DataDir),
+		FileChanges:   filechanges.NewManager(opts.DataDir),
+	}
+	if opts.Store != nil && opts.DataDir != "" {
+		store := opts.Store
+		mediaDir := filepath.Join(opts.DataDir, "session-media")
+		data.MediaGC = actor.NewLatestWorker[map[string]bool](func(keep map[string]bool) {
+			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, keep); err != nil {
+				log.Printf("plume: media gc failed: %v", err)
+			}
+		})
+	}
+
+	r := &Runtime{
+		UI:         NewUIDispatcher(lifeCtx, opts.Dispatch),
+		Data:       data,
+		Collab:     NewCollabHub(),
+		Ext:        &ExtensionHub{},
+		LifeCtx:    lifeCtx,
+		LifeCancel: lifeCancel,
+	}
+	cfg := opts.InitialConfig
+	if cfg.RetryPolicy == (llm.RetryPolicy{}) {
+		cfg.RetryPolicy = llm.DefaultRetryPolicy()
+	}
+	r.PublishConfig(cfg)
+	return r
+}
+
+// Close 按固定四步优雅关停序幂等回收后台运行时：
+//  1. 封闭 UIDispatcher 并立即唤醒所有阻塞中的 CallUI 返回 false（根除主线程停泵后 AB-BA 死锁）；
+//  2. 取消 LifeCtx、执行 onBeforeWait 并限时等待活跃 Turn 协程收敛；
+//  3. 执行 onAfterWait，关停 Collab 协作协调器与 Ext 外部/内置插件宿主进程树及后台任务；
+//  4. 按依赖逆序排空并关闭 Data 的 MediaGC / DBWriter / ProjectWriter / PrefsWriter / Diagnostics / Sessions 草稿队列。
 func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterWait func()) {
 	if r == nil {
 		return
 	}
 	r.closeOnce.Do(func() {
-		r.dispatchMu.Lock()
-		r.dispatchClosed = true
-		r.dispatch = nil
-		r.pendingDispatch = nil
-		if r.closedCh != nil {
-			close(r.closedCh)
+		// Step 1: 封闭 UI 派发器并立刻唤醒全部阻塞 CallUI。
+		if r.UI != nil {
+			r.UI.Close()
 		}
-		r.dispatchMu.Unlock()
 
+		// Step 2: 取消全局生命周期上下文并限时等待活跃 Turn 收敛。
 		if r.LifeCancel != nil {
 			r.LifeCancel()
 		}
@@ -384,23 +617,23 @@ func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterW
 		case <-turnsDone:
 		case <-time.After(waitTimeout):
 		}
+
+		// Step 3: 关停协作中枢与外部/内置插件宿主进程树及后台扩展子系统。
 		if onAfterWait != nil {
 			onAfterWait()
 		}
-		if r.CollabHub != nil {
-			r.CollabHub.Close()
+		if r.Collab != nil {
+			r.Collab.Close()
 		}
-		if r.MediaGC != nil {
-			r.MediaGC.Close()
+		if r.Ext != nil {
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			r.Ext.Close(shutCtx)
+			shutCancel()
 		}
-		if r.DBWriter != nil {
-			r.DBWriter.Close()
-		}
-		if r.PrefsWriter != nil {
-			r.PrefsWriter.Close()
-		}
-		if r.ProjectWriter != nil {
-			r.ProjectWriter.Close()
+
+		// Step 4: 按依赖逆序排空并关闭媒体清理、写盘队列、诊断库与会话草稿队列。
+		if r.Data != nil {
+			r.Data.Close()
 		}
 	})
 }

@@ -27,7 +27,7 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	if h.app.RT.BgJobs == nil || h.app.RT.Wakeups == nil || h.app.RT.Diagnostics == nil {
+	if h.app.RT.Ext.BgJobs == nil || h.app.RT.Ext.Wakeups == nil || h.app.RT.Data.Diagnostics == nil {
 		t.Fatalf("Phase 5 运行时引擎未随 newApp 正确初始化")
 	}
 
@@ -39,19 +39,19 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	})
 
 	// 写入一条含敏感密钥的诊断记录，验证调用轨迹面板拉取时已彻底脱敏且正常渲染。
-	h.app.RT.Diagnostics.RecordObservation(corediag.Observation{
+	h.app.RT.Data.Diagnostics.RecordObservation(corediag.Observation{
 		SessionID: sid,
 		Source:    corediag.SourceToolCall,
 		Status:    corediag.StatusDone,
 		ToolName:  "bash",
 		Summary:   "curl -H 'Authorization: Bearer sk-secret-token-1234567890'",
 	})
-	if err := h.app.RT.Scripts.SetGlobal([]corescripts.ProjectScript{
+	if err := h.app.RT.Ext.Scripts.SetGlobal([]corescripts.ProjectScript{
 		{ID: "dev", Name: "Dev Server", Command: "npm run dev", Icon: corescripts.IconPlay},
 	}, ""); err != nil {
 		t.Fatalf("保存全局脚本失败: %v", err)
 	}
-	if _, _, err := h.app.RT.Wakeups.ScheduleWakeup(sid, "call-wake-1", 120, "检查状态", "轮询部署进度"); err != nil {
+	if _, _, err := h.app.RT.Ext.Wakeups.ScheduleWakeup(sid, "call-wake-1", 120, "检查状态", "轮询部署进度"); err != nil {
 		t.Fatalf("注册唤醒失败: %v", err)
 	}
 
@@ -98,15 +98,15 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	if !canceledFlag {
 		t.Fatalf("stopSession 未调用 view.Cancel")
 	}
-	if rem := h.app.RT.Wakeups.List(sid); len(rem) != 0 {
+	if rem := h.app.RT.Ext.Wakeups.List(sid); len(rem) != 0 {
 		t.Fatalf("stopSession 后唤醒应已清空，剩余=%d", len(rem))
 	}
 
 	// 5. 删除会话级联清空 diagnostics.db 记录。
-	if err := h.app.RT.Store.Delete(context.Background(), sid); err != nil {
+	if err := h.app.RT.Data.Store.Delete(context.Background(), sid); err != nil {
 		t.Fatalf("删除会话失败: %v", err)
 	}
-	obs, err := h.app.RT.Diagnostics.List(sid)
+	obs, err := h.app.RT.Data.Diagnostics.List(sid)
 	if err != nil {
 		t.Fatalf("读取诊断记录失败: %v", err)
 	}

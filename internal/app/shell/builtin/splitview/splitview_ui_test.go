@@ -59,8 +59,8 @@ func newSplitTestHarness(t *testing.T) *splitTestHarness {
 			SessionPanels: map[string]*state.SessionPanelState{},
 		},
 		RT: &state.Runtime{
-			Plugins:     reg,
-			PrefsWriter: writer,
+			Data: &state.DataHub{PrefsWriter: writer},
+			Ext:  &state.ExtensionHub{Plugins: reg},
 		},
 	}
 	a.Prefs.ReduceMotion = "on"
@@ -69,8 +69,10 @@ func newSplitTestHarness(t *testing.T) *splitTestHarness {
 	plg := New(a, &Host{
 		RestoreSessionPanelState: func(sid string) {
 			deskwin.RestoreSessionPanelState(a, &deskwin.Host{
-				CleanupPanelTab:           func(*state.PanelTab) { h.cleanedTabs++ },
-				ResetPanelHeaderTransient: func() {},
+				PanelPopoutMetaHost: deskwin.PanelPopoutMetaHost{
+					CleanupPanelTab:           func(*state.PanelTab) { h.cleanedTabs++ },
+					ResetPanelHeaderTransient: func() {},
+				},
 			}, sid)
 		},
 		SyncOpenPanelsWorkspace: func(bool) { h.workspaceRef++ },
@@ -270,11 +272,11 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 	if h.app.Prefs.ChatSplitRatio != 0 {
 		t.Fatalf("aligned with Electron: drag share must stay in-memory without writing Prefs.ChatSplitRatio, got %v", h.app.Prefs.ChatSplitRatio)
 	}
-	h.app.RT.PrefsWriter.Close()
+	h.app.RT.Data.PrefsWriter.Close()
 	if rawPrefs, err := os.ReadFile(prefstore.Path(h.dir)); err == nil && strings.Contains(string(rawPrefs), `"chatSplitRatio"`) {
 		t.Fatalf("aligned with Electron: chatSplitRatio must not be persisted on disk: raw=%s", string(rawPrefs))
 	}
-	h.app.RT.PrefsWriter = prefstore.NewWriter(h.dir, nil)
+	h.app.RT.Data.PrefsWriter = prefstore.NewWriter(h.dir, nil)
 
 	// 3. 拖拽中途触发 PressCanceled：立即清态并回滚至起点比例，不卡死。
 	shareBeforeCancel := h.plugin.Controller().Share()

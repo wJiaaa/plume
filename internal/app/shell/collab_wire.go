@@ -37,7 +37,7 @@ func (a *app) wireCollabHub() {
 	if a == nil || a.RT == nil {
 		return
 	}
-	hub := a.RT.CollabHub
+	hub := a.RT.Collab.Hub()
 	if a.RT.Agent != nil && hub != nil {
 		a.RT.Agent.SetCollabHub(hub)
 	}
@@ -48,7 +48,7 @@ func (a *app) wireCollabHub() {
 	}
 	if a.sessions != nil {
 		a.sessions.OnSessionLoaded = func(sid string) {
-			if a.RT != nil && a.RT.CollabHub != nil && a.RT.CollabHub.ReadyCount(sid) > 0 {
+			if a.RT != nil && a.RT.Collab != nil && a.RT.Collab.Hub() != nil && a.RT.Collab.Hub().ReadyCount(sid) > 0 {
 				a.wakeCollabSessionOnUI(sid)
 			}
 		}
@@ -87,19 +87,19 @@ func (a *app) wireCollabHub() {
 			},
 		})
 	}
-	if a.RT.Store != nil {
+	if a.RT.Data.Store != nil {
 		rt := a.RT
-		a.RT.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+		a.RT.Data.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 			if sessionID == "" {
 				return
 			}
 			if rt.Agent != nil {
 				rt.Agent.ResetRepetitionWatch(sessionID)
 			}
-			if rt.CollabHub != nil {
+			if rt.Collab.Hub() != nil {
 				for _, callID := range removedToolCallIDs {
 					if callID != "" {
-						rt.CollabHub.InvalidateItem(sessionID, callID)
+						rt.Collab.Hub().InvalidateItem(sessionID, callID)
 					}
 				}
 			}
@@ -111,7 +111,7 @@ func (a *app) wireCollabHub() {
 // 若会话正在运行则保留在 ready 队列，由 Agent.SendTurn 在下一个步骤边界消费。
 func (a *app) wakeCollabSessionOnUI(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
-	if sid == "" || a == nil || a.RT == nil || a.RT.CollabHub == nil || a.turns == nil {
+	if sid == "" || a == nil || a.RT == nil || a.RT.Collab == nil || a.RT.Collab.Hub() == nil || a.turns == nil {
 		return
 	}
 	summary, found := a.FindSession(sid)
@@ -121,7 +121,7 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 	v := a.Views[sid]
 	if v != nil && v.Cancel != nil {
 		// 外部引擎运行中优先经 SteerEngineTurn 实时注入；原生引擎继续留待 Agent.SendTurn 步骤边界消费。
-		a.turns.TrySteerActiveEngineCollab(v, a.RT.CollabHub)
+		a.turns.TrySteerActiveEngineCollab(v, a.RT.Collab.Hub())
 		return
 	}
 	if v != nil && (v.Disposed || v.Loading || v.Truncating || v.Compacting) {
@@ -131,11 +131,11 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 		return
 	}
 	if v == nil {
-		if a.RT.CollabHub.ReadyCount(sid) == 0 {
+		if a.RT.Collab.Hub().ReadyCount(sid) == 0 {
 			return
 		}
 		// 存在持久化存储时先走正式加载流程，防止空壳 SessionView 占坑后导致历史消息与队列在 UI 中隐身。
-		if a.RT.Store != nil && a.sessions != nil {
+		if a.RT.Data.Store != nil && a.sessions != nil {
 			a.sessions.ShowSession(sid)
 			return
 		}
@@ -149,7 +149,7 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 		}
 		a.Views[sid] = v
 	}
-	batch, ok := a.RT.CollabHub.ConsumeBoundary(sid, true, nil, true)
+	batch, ok := a.RT.Collab.Hub().ConsumeBoundary(sid, true, nil, true)
 	if !ok || batch.Empty() {
 		return
 	}
@@ -159,7 +159,7 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 	}
 	a.turns.DeliverBackgroundBatchToView(v, batch.Text, meta)
 	if v.Cancel == nil && len(v.Queue) == 0 {
-		a.RT.CollabHub.RestoreHeld(sid, batch)
+		a.RT.Collab.Hub().RestoreHeld(sid, batch)
 	}
 }
 
@@ -193,7 +193,7 @@ func (h *capextHost) ScanUsage(ctx context.Context, req capext.UsageScanRequest)
 }
 
 func (h *capextHost) collectChanges(ctx context.Context, sid string) (session.Summary, filechanges.Summary, error) {
-	if h.rt.FileChanges == nil || h.store == nil {
+	if h.rt.Data.FileChanges == nil || h.store == nil {
 		return session.Summary{}, filechanges.Summary{}, errors.New("file changes unavailable")
 	}
 	sum, err := h.store.Get(ctx, sid)
@@ -212,7 +212,7 @@ func (h *capextHost) collectChanges(ctx context.Context, sid string) (session.Su
 			}
 		}
 	}
-	return sum, h.rt.FileChanges.CollectTurnSummary(sid, sum.CWD, refs), nil
+	return sum, h.rt.Data.FileChanges.CollectTurnSummary(sid, sum.CWD, refs), nil
 }
 
 func (h *capextHost) List(ctx context.Context, sid string) (any, error) {
@@ -221,10 +221,10 @@ func (h *capextHost) List(ctx context.Context, sid string) (any, error) {
 }
 
 func (h *capextHost) Include(_ context.Context, sid, path string) error {
-	if h.rt.FileChanges == nil || h.rt.FileChanges.Store == nil {
+	if h.rt.Data.FileChanges == nil || h.rt.Data.FileChanges.Store == nil {
 		return errors.New("file changes unavailable")
 	}
-	release, cur, stat, warn, err := h.rt.FileChanges.CaptureBeforeToolWrite(path, h.dataDir)
+	release, cur, stat, warn, err := h.rt.Data.FileChanges.CaptureBeforeToolWrite(path, h.dataDir)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func (h *capextHost) Include(_ context.Context, sid, path string) error {
 	if cur == nil {
 		return os.ErrNotExist
 	}
-	_, err = h.rt.FileChanges.Store.Record(sid, path, nil, cur, filechanges.SourceCommand, nil, stat)
+	_, err = h.rt.Data.FileChanges.Store.Record(sid, path, nil, cur, filechanges.SourceCommand, nil, stat)
 	return err
 }
 
@@ -257,7 +257,7 @@ func (h *capextHost) Revert(ctx context.Context, sid, path string) error {
 	if err = h.runUI(ctx, func() { running = turnhost.RunningCWDs(&h.app.App, sid) }); err != nil {
 		return err
 	}
-	_, err = h.rt.FileChanges.UndoFiles(sid, sum.CWD, ids, running)
+	_, err = h.rt.Data.FileChanges.UndoFiles(sid, sum.CWD, ids, running)
 	return err
 }
 

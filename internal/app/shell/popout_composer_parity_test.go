@@ -297,9 +297,9 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	}
 
 	// 3. 展开模型菜单与完全访问确认框期间关闭独立窗，必须清理全局状态避免锁死主窗。
-	h.app.Overlays.ModelMenuOpen = true
+	h.app.Overlays.ModelMenu.Open = true
 	h.app.SetAnchorPane(sw.Pane)
-	h.app.Overlays.FullAccessConfirm = true
+	h.app.Overlays.Confirms.FullAccess = true
 	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
 	h.notifyAll()
 	swTester.Frame()
@@ -312,8 +312,8 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 		t.Fatalf("独立窗触发的完全访问确认框不得同时渲染在主窗，main texts=%v", h.tester.Texts())
 	}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Overlays.ModelMenuOpen || h.app.Overlays.AnchorPaneID != "" || h.app.Overlays.FullAccessConfirm || h.app.Overlays.TargetPaneID != "" {
+	if h.app.Overlays.ModelMenu.Open || h.app.Overlays.Popovers.AnchorPaneID != "" || h.app.Overlays.Confirms.FullAccess || h.app.Overlays.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：model=%v anchor=%q full=%v target=%q",
-			h.app.Overlays.ModelMenuOpen, h.app.Overlays.AnchorPaneID, h.app.Overlays.FullAccessConfirm, h.app.Overlays.TargetPaneID)
+			h.app.Overlays.ModelMenu.Open, h.app.Overlays.Popovers.AnchorPaneID, h.app.Overlays.Confirms.FullAccess, h.app.Overlays.Confirms.TargetPaneID)
 	}
 }

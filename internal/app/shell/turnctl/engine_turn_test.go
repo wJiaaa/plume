@@ -176,7 +176,11 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	tc.EngineRunner = runner
 	tc.SidebarSess = &sidebarsess.Host{AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers }}
 	tc.ChatModelMenu = &chatmodelmenu.Host{}
-	tc.TurnHost = &turnhost.Host{CreateTurnModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} }}
+	tc.TurnHost = &turnhost.Host{
+		TurnOps: turnhost.TurnOps{
+			CreateTurnModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
+		},
+	}
 	return tc, sc, a, st, updates, engModel
 }
 
@@ -740,7 +744,7 @@ func TestPluginEngineToolDoneDiffPreviewAndNonGitSnapshot(t *testing.T) {
 	if stored[3].FileChanges == nil || len(stored[3].FileChanges.IDs) != 1 {
 		t.Fatalf("SQLite 持久化的最终步缺少 FileChanges: %+v", stored[3].FileChanges)
 	}
-	if _, err := a.RT.FileChanges.UndoFiles(sum.ID, ws, stored[3].FileChanges.IDs, nil); err != nil {
+	if _, err := a.RT.Data.FileChanges.UndoFiles(sum.ID, ws, stored[3].FileChanges.IDs, nil); err != nil {
 		t.Fatalf("非 Git Diff 快照 UndoFiles 失败: %v", err)
 	}
 	if raw, err := os.ReadFile(targetFile); err != nil || string(raw) != "before\n" {

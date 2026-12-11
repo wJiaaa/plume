@@ -54,7 +54,7 @@ func (h *HostContext) registry() *stateplugins.Registry {
 		return h.reg
 	}
 	if h.app != nil {
-		return h.app.RT.Plugins
+		return h.app.RT.Ext.Plugins
 	}
 	return nil
 }
@@ -88,7 +88,7 @@ func (h *HostContext) Store() *session.Store {
 	if h == nil || h.app == nil || h.app.RT == nil {
 		return nil
 	}
-	return h.app.RT.Store
+	return h.app.RT.Data.Store
 }
 
 // AgentRegistry 返回核心 Agent 工具与钩子注册表（未初始化时为 nil）。

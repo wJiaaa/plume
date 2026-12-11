@@ -136,8 +136,9 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 	updates := make(chan func(), 8)
 	a := &state.App{
 		RT: &state.Runtime{
-			Store:   store,
-			Plugins: reg,
+			UI:   state.NewUIDispatcher(nil, nil),
+			Data: &state.DataHub{Store: store},
+			Ext:  &state.ExtensionHub{Plugins: reg},
 		},
 		Sessions:    list,
 		SessionList: NewSessionListState(),
@@ -200,7 +201,7 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 		SessionList: NewSessionListState(),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
-	a.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	a.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID:       "task-1",
 		ParentID: "parent-2",
 		ChildID:  "sub-agent-2",

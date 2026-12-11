@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
@@ -26,21 +27,18 @@ func BuildPage(st *State, host Host) {
 	}
 	st.ensureSignals()
 
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	ui.Column().Key("hooks-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
-		buildHeader(host, lbl, ic)
-		buildScopeBar(st, host, lbl, ic)
-		if lbl.BoundaryBannerTitle != "" || lbl.BoundaryBannerDetail != "" {
-			feedback.Banner(feedback.BannerSpec{
-				Key:    "hooks-engine-boundary-banner",
-				Tone:   feedback.BannerInfo,
-				Icon:   ic.Info,
-				Title:  func() string { return lbl.BoundaryBannerTitle },
-				Detail: func() string { return lbl.BoundaryBannerDetail },
-			})
-		}
+		buildHeader(host, ic)
+		buildScopeBar(st, host, ic)
+		feedback.Banner(feedback.BannerSpec{
+			Key:    "hooks-engine-boundary-banner",
+			Tone:   feedback.BannerInfo,
+			Icon:   ic.Info,
+			Title:  locales.HooksBoundaryBannerTitle,
+			Detail: locales.HooksBoundaryBannerDetail,
+		})
 
 		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			grouped := entriesByEvent(st)
@@ -55,8 +53,8 @@ func BuildPage(st *State, host Host) {
 					Key:    "hooks-pending-banner",
 					Tone:   feedback.BannerWarning,
 					Icon:   ic.Shield,
-					Title:  func() string { return lbl.PendingBannerTitle(len(st.Inspection.Pending)) },
-					Detail: func() string { return lbl.PendingBannerDetail },
+					Title:  func() string { return locales.HooksPendingBannerTitle(len(st.Inspection.Pending)) },
+					Detail: locales.HooksPendingBannerDetail,
 				})
 			}
 
@@ -65,7 +63,7 @@ func BuildPage(st *State, host Host) {
 					Key:    "hooks-load-error-banner",
 					Tone:   feedback.BannerDanger,
 					Icon:   ic.Alert,
-					Title:  func() string { return lbl.LoadErrorTitle },
+					Title:  locales.HooksLoadErrorTitle,
 					Detail: func() string { return st.LoadError },
 				})
 			}
@@ -80,15 +78,15 @@ func BuildPage(st *State, host Host) {
 			}
 
 			if totalCount == 0 {
-				buildEmptyCard(st, lbl, ic)
+				buildEmptyCard(st, ic)
 			}
 
-			buildEventGroups(st, host, grouped, lbl, ic)
+			buildEventGroups(st, host, grouped, ic)
 		})
 	})
 }
 
-func buildHeader(host Host, lbl Labels, ic Icons) {
+func buildHeader(host Host, ic Icons) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -96,18 +94,19 @@ func buildHeader(host Host, lbl Labels, ic Icons) {
 		ui.Column().Style(s.Grow(1), s.MinWidth(220), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Icon(ic.Hook).Style(s.Width(17), s.Height(17), s.TextColor(inkMuted), s.NoShrink(true))
-				ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(locales.HooksTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
 			})
-			ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+			ui.Text(locales.HooksSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-			recordsLabel := lbl.ViewRecords
+			recordsLabel := locales.HooksViewRecords
 			if host.RecentRecordsCount > 0 {
-				recordsLabel = fmt.Sprintf("%s · %d", lbl.ViewRecords, host.RecentRecordsCount)
+				cnt := host.RecentRecordsCount
+				recordsLabel = func() string { return fmt.Sprintf("%s · %d", locales.HooksViewRecords(), cnt) }
 			}
 			action.Button(action.ButtonSpec{
 				Key:      "hooks-view-records-btn",
-				Label:    func() string { return recordsLabel },
+				Label:    recordsLabel,
 				Icon:     ic.History,
 				Tone:     action.ToneOutline,
 				Size:     action.SizeMD,
@@ -122,16 +121,19 @@ func buildHeader(host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
+func buildScopeBar(st *State, host Host, ic Icons) {
 	ui.Row().Key("hooks-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-		form.Segmented("hooks-scope-seg", st.scopeSegSig, []string{lbl.ScopeGlobal, lbl.ScopeProject}, false, func(scopeIdx int) {
+		form.SegmentedOptions("hooks-scope-seg", st.scopeSegSig, []form.SegmentedOption{
+			{Label: locales.HooksScopeGlobal},
+			{Label: locales.HooksScopeProject},
+		}, false, func(scopeIdx int) {
 			if scopeIdx == 1 {
 				if proj := selectedProject(st, host.Projects); proj != nil {
 					st.SelectProject(proj.ID)
 					Reload(st, host)
 				} else {
 					st.scopeSegSig.Set(0)
-					st.ActionError = lbl.NoProjectsHint
+					st.ActionError = locales.HooksNoProjectsHint()
 					st.notifyPage()
 				}
 				return
@@ -143,7 +145,7 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 		ui.Show(func() bool { return st.scopeSegSig.Get() == 1 && len(host.Projects) > 0 }, func() {
 			form.Select(form.SelectSpec{
 				Key:   "hooks-project-select",
-				Label: lbl.ProjectsGroup,
+				Label: locales.HooksProjectsGroup(),
 				Value: func() string {
 					_ = st.pageRev.Get()
 					if proj := selectedProject(st, host.Projects); proj != nil {
@@ -163,13 +165,13 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 		ui.Spacer()
 
 		ui.DynamicOn(st.showAllSig.Get, func(showAll bool) {
-			filterLabel := lbl.ShowConfiguredOnly
+			filterLabel := locales.HooksShowConfiguredOnly
 			if !showAll {
-				filterLabel = lbl.ShowAllEvents
+				filterLabel = locales.HooksShowAllEvents
 			}
 			action.Button(action.ButtonSpec{
 				Key:   "hooks-filter-events-btn",
-				Label: func() string { return filterLabel },
+				Label: filterLabel,
 				Tone:  action.ToneGhost,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -183,8 +185,8 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 		action.IconButton(action.IconSpec{
 			Key:      "hooks-refresh-btn",
 			Icon:     ic.Refresh,
-			Label:    func() string { return lbl.Refresh },
-			Tooltip:  func() string { return lbl.Refresh },
+			Label:    locales.HooksRefresh,
+			Tooltip:  locales.HooksRefresh,
 			Size:     theme.HeightMD,
 			IconSize: 13.5,
 			Tone:     action.IconToneMuted,
@@ -195,7 +197,7 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 		})
 		action.Button(action.ButtonSpec{
 			Key:   "hooks-add-btn",
-			Label: func() string { return lbl.AddHook },
+			Label: locales.HooksAddHook,
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
@@ -206,11 +208,11 @@ func buildScopeBar(st *State, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildEmptyCard(st *State, lbl Labels, ic Icons) {
+func buildEmptyCard(st *State, ic Icons) {
 	r := theme.Reader()
-	title, detail := lbl.EmptyGlobalTitle, lbl.EmptyGlobalDetail
+	title, detail := locales.HooksEmptyGlobalTitle, locales.HooksEmptyGlobalDetail
 	if st.Scope == ScopeProject {
-		title, detail = lbl.EmptyProjectTitle, lbl.EmptyProjectDetail
+		title, detail = locales.HooksEmptyProjectTitle, locales.HooksEmptyProjectDetail
 	}
 	ui.Column().Key("hooks-empty-card").Style(
 		s.Width(s.Fill), s.Padding(theme.Space20, theme.Space16),
@@ -228,7 +230,7 @@ func buildEmptyCard(st *State, lbl Labels, ic Icons) {
 		)
 		action.Button(action.ButtonSpec{
 			Key:   "hooks-empty-add-btn",
-			Label: func() string { return lbl.AddHook },
+			Label: locales.HooksAddHook,
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,

@@ -393,6 +393,6 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 	a.CloseTransientPopovers()
 	cp := make([]LightboxImage, len(images))
 	copy(cp, images)
-	a.Overlays.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
+	a.Overlays.Lightbox.Active = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
 	a.Signals.Notify(kit.DomainOverlays)
 }

@@ -87,7 +87,7 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 	ctx := context.Background()
 	sA, _ := h.store.CreateInProject(ctx, proj.ID, dir)
 	sB := session.Summary{ID: "child-b", Title: "B", ForkedFrom: sA.ID, MessageCount: 1}
-	sC := session.Summary{ID: "child-c", Title: "C", SpawnedFrom: sB.ID, MessageCount: 1}
+	sC := session.Summary{ID: "child-c", Title: "C", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: sB.ID}, MessageCount: 1}
 	sA.Title = "A"
 	sA.MessageCount = 1
 	h.app.Sessions = []session.Summary{sA, sB, sC}
@@ -169,8 +169,8 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "问"}, {Id: 2, Mine: false, Done: false, Retry: &llm.RetryNotice{Attempt: 1}}},
 	}
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
-	if h.app.Overlays.ModelSwitchConfirm == nil || h.app.Overlays.ModelSwitchConfirm.SessionID != s2.ID {
-		t.Fatalf("等待重试时切模型应弹出确认框，got=%+v", h.app.Overlays.ModelSwitchConfirm)
+	if h.app.Overlays.Confirms.ModelSwitch == nil || h.app.Overlays.Confirms.ModelSwitch.SessionID != s2.ID {
+		t.Fatalf("等待重试时切模型应弹出确认框，got=%+v", h.app.Overlays.Confirms.ModelSwitch)
 	}
 
 	// Cmd+K 副标题显示所属项目名。

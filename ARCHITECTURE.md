@@ -2,7 +2,7 @@
 
 Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 的原生 GPU 渲染桌面架构并成为 `main` 默认基线：整个应用是单进程原生 Go 程序，无 Electron 或内嵌浏览器（原 Electron 实现保留在历史提交 `1f220b04`，如需追溯可执行 `git show 1f220b04:ARCHITECTURE.md`）。
 
-全仓原子化分层架构与硬红线决策见 [docs/adr/0005-atomic-modular-architecture.md](docs/adr/0005-atomic-modular-architecture.md)，原生 UI/UX 五层原子封装与七大渲染子系统规范见 [docs/features/ui-ux-design-system.md](docs/features/ui-ux-design-system.md)，插件 v2 架构、Node/Go 双轨、双层 UI 与纯标准库契约子模块边界见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)、[docs/adr/0006-plugin-v2-architecture.md](docs/adr/0006-plugin-v2-architecture.md)、[docs/plugins/v2.md](docs/plugins/v2.md) 与 [docs/features/plugins-and-market.md](docs/features/plugins-and-market.md)。
+全仓原子化分层架构与硬红线决策见 [docs/adr/0005-atomic-modular-architecture.md](docs/adr/0005-atomic-modular-architecture.md)，原生 UI/UX 五层原子封装与七大渲染子系统规范见 [docs/features/ui-ux-design-system.md](docs/features/ui-ux-design-system.md)，后端运行时内核、L0 统一持久化数据底座与纯血 MyGo 1.0 零双轨架构规范见 [docs/features/backend-data-and-pure-mygo10-architecture.md](docs/features/backend-data-and-pure-mygo10-architecture.md)，插件 v2 架构、Node/Go 双轨、双层 UI 与纯标准库契约子模块边界见 [docs/adr/0002-native-plugin-boundary.md](docs/adr/0002-native-plugin-boundary.md)、[docs/adr/0006-plugin-v2-architecture.md](docs/adr/0006-plugin-v2-architecture.md)、[docs/plugins/v2.md](docs/plugins/v2.md) 与 [docs/features/plugins-and-market.md](docs/features/plugins-and-market.md)。
 
 ## 架构关键决策
 
@@ -14,7 +14,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | 模型配置 | 单独表单或 Magpie 插件 | 统一多服务商管理（Anthropic / OpenAI / Gemini / ChatGPT OAuth / 自定义端点）+ Magpie 双向网关编辑 + 共享 `modelpicker` 选择器 |
 | 动效与滚动 | `motion.css` 与浏览器滚动 | 主题/动效统一经 `internal/ui/tokens/motion` 与 `internal/ui/tokens/theme` 门面封装（CI 强制防裸调）；全站滚动统一走 `internal/ui/atoms/layout.NativeScroll` 与 `AttachNativeListPhysics`（原生滚动物理 + 独立统一 Overlay 滚动块） |
 
-## 目录全景（双模块共 223 个生产包：根 `plume` + 216 个 `internal/` 原子包 + 6 个 `pkg/` 契约包）
+## 目录全景（双模块共 225 个生产包：根 `plume` + 218 个 `internal/` 原子包 + 6 个 `pkg/` 契约包）
 
 > 硬性工程红线（零豁免）：根目录仅 2 个 `.go` 文件；`internal/` 仅 5 个顶层大域；全仓任意代码目录直接子目录扇出 **≤ 7**；全仓任意 Go 包手写生产 `.go` 文件数 **≤ 12**；所有手写生产 `.go` 文件 **≤ 650 行**（零压行 AST 违规）。
 
@@ -22,8 +22,8 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | :--- | :---: | :---: | :--- |
 | `main.go`、`automation_e2e.go` | L3 入口 | 1 | 极薄根目录入口（≤ 30 行，仅调 `shell.Run()`）与唯一 `-tags=e2e` 自动化构建桩；`resources/icon.png` 仅留安装包图标源 |
 | `pkg/{pluginapi,uischema,pluginsdk,internal/*}` | L0 契约 | 6 | 独立纯标准库 Go 契约子模块（`module github.com/wJiaaa/plume/pkg`，`go 1.22.0`，含 `pluginapi`、`uischema`、`pluginsdk/{.,plugintest}`、`internal/{manifestcheck,strictjson}`，零第三方依赖与 cgo） |
-| `internal/infra/` | L0 底座 | 12 | 零业务、零 GUI 基础设施原子层：`assets/`、`doctext/`、`locales/`、`netguard/`、`platform/{.,screencap}`、`redact/`、`storage/{actor,applog,atomicfile,prefs,vault}` |
-| `internal/core/` | L1 领域 | 48 | 零 GUI 核心业务领域层：`llm/{.,catalog,transfer,anthropic,openai,ops,images}`（7）、`providers/{.,magpie}`（2）、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（11）、`session/`（1，Schema v5）、`agent/{.,compaction,delivery,guard,prompt,workflow,tools/{.,ext,runtime},runtime/{bgjobs,diagnostics,hooks,lsp/{.,transport},mcp/{.,content,oauth,store,transport},wakeups,websearch}}`（20）、`commands/{.,market,memory,skills,symbols}`（5）、`skinstudio/{.,background}`（2） |
+| `internal/infra/` | L0 底座 | 14 | 零业务、零 GUI 基础设施原子层：`assets/`、`doctext/`、`locales/`、`netguard/`、`platform/{.,screencap}`、`redact/`、`storage/{actor,applog,atomicfile,jsonstore,prefs,sqlitedb,vault}` |
+| `internal/core/` | L1 领域 | 48 | 零 GUI 核心业务领域层：`llm/{.,catalog,transfer,anthropic,openai,ops,images}`（7）、`providers/{.,magpie}`（2）、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（11）、`session/`（1，Schema v6 关系投影 + RO 无锁并发读）、`agent/{.,compaction,delivery,guard,prompt,workflow,tools/{.,ext,runtime},runtime/{bgjobs,diagnostics,hooks,lsp/{.,transport},mcp/{.,content,oauth,store,transport},wakeups,websearch}}`（20）、`commands/{.,market,memory,skills,symbols}`（5）、`skinstudio/{.,background}`（2） |
 | `internal/plugin/` | L1/L3 插件 | 37 | 内置与外部原生插件微内核：`builtin/*`（18，零 GUI）、`host/*`（7，纯标准库 + 契约包）、`sandbox/`（1）、`runtime/*`（8，含热重载与生产拒绝型沙箱注入）、`harness/`（1）、`cli/{.,plume-plugin}`（2） |
 | `internal/ui/` | L2 UI | 33 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/{theme,motion,icons,codetheme}`（4）→ `atoms/{action,display,edgefade,feedback,layout/{.,viewport},mascot,primitive}`（8）→ `molecules/{agentplan/{.,status},codeview,diffstream,docgrid,form,overlay/{.,lightbox},table}`（9）→ `engines/{annotate,backdrop/{.,liquidglass},thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}`（12） |
 | `internal/app/state/` | L3 状态内核 | 13 | 共享状态内核与动作契约：`state`（主线程 `App` 零锁 + `Runtime` 并发隔离）、`anim`、`diagnostics`、`environment/{.,registry}`、`extensions/{.,plugins}`、`kit/{.,enginecaps,modelpicker,pane}`、`prefs`、`workflow` |
@@ -33,7 +33,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `internal/app/sidebar/` | L3 侧栏与市场 | 6 | `sessions` → `projects` → `rail/{.,meters}` + `extensions/{.,market}` |
 | `internal/app/chat/` | L3 对话引擎 | 8 | 无环 DAG：`filelink`、`modelmenu` → `markdown` → `tools` → `running` → `composer` → `transcript/{.,cards}` |
 | `internal/app/shell/` | L3 应用主壳 | 29 | 唯一全仓装配点：`shell`、`pluginui`、`screenhost`、`sessionctl`、`turnctl/{.,engine}`、`turnhost/{.,marketops,sessionops}`、`builtin/{.,childchat,collab/*,ops/*,scheduled,splitview,vcs/*,web/*}`（20） |
-| `scripts/ci/`、`.github/workflows/` | 工程治理 | — | 8 项并发静态红线（含 13 路三端并集 `check-imports.sh`、`check-code-readability.sh` 与 `check-ui-composition.sh` 双向棘轮）、`shell` 多进程分片、`race-changed.sh` 定向竞态与 12 项仓库外 SDK 反例 |
+| `scripts/ci/`、`.github/workflows/` | 工程治理 | — | 9 项并发静态红线（含 13 路三端并集 `check-imports.sh`、`check-code-readability.sh`、`check-ui-composition.sh` 与 `check-backend-contracts.sh` 零豁免 B1–B7 双向棘轮）、`shell` 多进程分片、`race-changed.sh` 定向竞态与 12 项仓库外 SDK 反例 |
 
 ## 严格单向无环依赖边界（由 `scripts/ci/check-imports.sh` 机械强制）
 
@@ -56,7 +56,7 @@ plume (main.go + automation_e2e.go)
         │         core/{llm/*,providers/*,workspace/*,session,agent/*,commands/*,skinstudio/*}
         │         plugin/builtin/{collab/*,documents,ops/*,scheduled,splitview,vcs/*,web/*}
         └──→ L0 基础设施与契约底座 (零业务、零 GUI)：
-                  infra/{assets,doctext,locales,netguard,platform/*,redact,storage/{actor,applog,atomicfile,prefs,vault}}
+                  infra/{assets,doctext,locales,netguard,platform/*,redact,storage/{actor,applog,atomicfile,jsonstore,prefs,sqlitedb,vault}}
                   P (github.com/wJiaaa/plume/pkg: pluginapi, uischema, pluginsdk/*, internal/* — 6 包纯标准库零 cgo)
 ```
 

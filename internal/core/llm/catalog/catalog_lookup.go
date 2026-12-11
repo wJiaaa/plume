@@ -5,7 +5,10 @@
 package catalog
 
 import (
+	"bytes"
+	"compress/gzip"
 	_ "embed"
+	"io"
 	"net/url"
 	"plume/internal/core/llm"
 	"regexp"
@@ -14,8 +17,10 @@ import (
 	"sync"
 )
 
-//go:embed catalogdata/model-catalog.json
-var bundledCatalogJSON []byte
+//go:embed catalogdata/model-catalog.json.gz
+var bundledCatalogGzip []byte
+
+const maxBundledCatalogBytes = 16 << 20
 
 type catalogEndpointIndex struct {
 	provider CatalogProvider
@@ -33,8 +38,21 @@ var (
 	activeCatalog *catalogIndex
 )
 
+func decodeBundledCatalog(gz []byte) ([]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	return io.ReadAll(io.LimitReader(zr, maxBundledCatalogBytes))
+}
+
 func init() {
-	doc, err := ParseCatalog(bundledCatalogJSON)
+	raw, err := decodeBundledCatalog(bundledCatalogGzip)
+	if err != nil {
+		panic("invalid bundled model catalog gzip: " + err.Error())
+	}
+	doc, err := ParseCatalog(raw)
 	if err != nil {
 		panic("invalid bundled model catalog: " + err.Error())
 	}

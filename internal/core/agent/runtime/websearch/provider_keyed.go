@@ -152,10 +152,16 @@ func newKeyedProvider(id string, readKey func() string, client *http.Client, end
 	}
 }
 
-func (p *keyedProvider) ID() string           { return p.spec.id }
-func (p *keyedProvider) Name() string         { return p.spec.name }
+// ID 返回该密钥型搜索提供方的稳定标识符。
+func (p *keyedProvider) ID() string { return p.spec.id }
+
+// Name 返回该密钥型搜索提供方的展示名称。
+func (p *keyedProvider) Name() string { return p.spec.name }
+
+// Keyless 返回 KeylessNone，标识必须配置有效 API Key 才可启用。
 func (p *keyedProvider) Keyless() KeylessMode { return KeylessNone }
 
+// Available 实时读取密钥回调并报告当前是否已配置非空 API Key。
 func (p *keyedProvider) Available() bool {
 	if p.readKey == nil {
 		return false
@@ -163,6 +169,7 @@ func (p *keyedProvider) Available() bool {
 	return strings.TrimSpace(p.readKey()) != ""
 }
 
+// Search 携带已配置的 API Key 调用对应商业搜索接口并解析结构化结果。
 func (p *keyedProvider) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
 	key := ""
 	if p.readKey != nil {

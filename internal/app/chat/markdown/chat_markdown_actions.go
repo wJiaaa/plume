@@ -264,8 +264,8 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		ctx := activeUICtx(fallbackCtx)
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
 			filelink.HandleMarkdownLinkClickFor(a.App, a.host.FileLink, dest, cwd, sessionID)
-			if fromPopout && a.Overlays.FileCandidatesMenu != nil {
-				a.Overlays.FileCandidatesMenu.PaneID = popoutPaneID
+			if fromPopout && a.Overlays.Popovers.FileCandidates != nil {
+				a.Overlays.Popovers.FileCandidates.PaneID = popoutPaneID
 				a.Signals.Notify(kit.DomainOverlays)
 			}
 			return
@@ -283,7 +283,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 				}
 				if safe := filelink.FilterSafeCandidatePaths(a.App, cands); len(safe) > 0 {
 					a.CloseTransientPopovers()
-					a.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{
+					a.Overlays.Popovers.FileCandidates = &state.FileCandidatesMenuState{
 						PaneID:     popoutPaneID,
 						Raw:        ref.Written,
 						Line:       ref.Line,
@@ -300,7 +300,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.Overlays.ShiftHeld &&
-				((a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
+				((a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
 				if err := a.host.OpenURL(dest, sessionID, a.Overlays.ShiftHeld); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				}

@@ -121,7 +121,12 @@ func TestMascotAllFourVariantsDistinctAndAllStatesLightDark(t *testing.T) {
 
 func TestMascotBlend420msZeroLayersAndTerminalStopAllVariants(t *testing.T) {
 	// 验证首帧落位在 StaticPose，420ms 平滑缓入不跳帧。
-	ctrl := newMascotController(VariantPebble, StateThinking, 42, false, false, false, false, time.Unix(100, 0))
+	ctrl := newMascotController(mascotControllerOpts{
+		variant:   VariantPebble,
+		initState: StateThinking,
+		seed:      42,
+		now:       time.Unix(100, 0),
+	})
 	firstPose, firstFPS := ctrl.sample(time.Unix(101, 0), false)
 	wantStatic := StaticPose(StateThinking)
 	if math.Abs(float64(firstPose.DotX-wantStatic.DotX)) > 0.01 || math.Abs(float64(firstPose.BodyTilt-wantStatic.BodyTilt)) > 0.01 {
@@ -303,7 +308,12 @@ func TestMascotKinematicsOrbitBlinkHoverSpringAndPixelStepClock(t *testing.T) {
 	}
 
 	// 3. Pixel 严格采用 25fps（40ms 步进时钟）。
-	pxCtrl := newMascotController(VariantPixel, StateThinking, 1, false, false, false, false, time.Unix(0, 0))
+	pxCtrl := newMascotController(mascotControllerOpts{
+		variant:   VariantPixel,
+		initState: StateThinking,
+		seed:      1,
+		now:       time.Unix(0, 0),
+	})
 	_, pxFPS := pxCtrl.sample(time.Unix(0, 0), false)
 	if pxFPS != pixelFrameRate {
 		t.Fatalf("Pixel 家族活动态应请求 25fps（40ms 步进时钟），got=%v", pxFPS)

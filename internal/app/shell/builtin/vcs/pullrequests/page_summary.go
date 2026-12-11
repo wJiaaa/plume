@@ -21,7 +21,7 @@ import (
 )
 
 func (p *Plugin) buildSummaryView(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	key string, pr forge.PRSummary, detail *forge.PRDetail, loading bool, reducedFn func() bool,
 ) {
 	now := p.now()
@@ -52,7 +52,7 @@ func (p *Plugin) buildSummaryView(
 				}
 				if !at.IsZero() {
 					ui.Text("·").Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
-					ui.Text(func() string { return kit.SessionAgeFor(locales.In(c.Locale()), at, now) }).Style(
+					ui.Text(func() string { return kit.SessionAgeFor(locales.In(locales.ActiveLocale()), at, now) }).Style(
 						s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 					)
 				}
@@ -62,11 +62,11 @@ func (p *Plugin) buildSummaryView(
 			})
 
 			// 3. 5 行对齐元数据（分支 / 审查者 / 评论 / 检查 / 状态）
-			p.buildMetaGrid(r, c, pr, detail)
+			p.buildMetaGrid(r, pr, detail)
 
 			if loading && detail == nil {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space16, 0)).Children(func() {
-					ui.Text(prLocFn(c, locales.Messages.PrRefreshing)).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
+					ui.Text(prLocFn(locales.Messages.PrRefreshing)).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
 				})
 				return
 			}
@@ -74,7 +74,7 @@ func (p *Plugin) buildSummaryView(
 			// 4. Flat 折叠分区（零背景卡片，仅区与区之间 1px LineSoft 顶线，响应折叠不重建摘要视图）
 			ui.Column().Key("pr-summary-sections-"+key).Style(s.Width(s.Fill), s.Margin(theme.Space16, 0, theme.Space12, 0)).Children(func() {
 				descOpen := p.pageBoolMemo(func() bool { return p.summaryOpen })
-				buildFlatDisclosure(r, "pr-sec-desc-"+key, prLocFn(c, locales.Messages.PrSectionDescription), "", true, descOpen, reducedFn, nil, func() {
+				buildFlatDisclosure(r, "pr-sec-desc-"+key, prLocFn(locales.Messages.PrSectionDescription), "", true, descOpen, reducedFn, nil, func() {
 					p.summaryOpen = !p.summaryOpen
 					p.bumpPage()
 				}, func() {
@@ -83,7 +83,7 @@ func (p *Plugin) buildSummaryView(
 						body = strings.TrimSpace(detail.Body)
 					}
 					if body == "" {
-						ui.Text(prLocFn(c, locales.Messages.PrNoDescription)).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
+						ui.Text(prLocFn(locales.Messages.PrNoDescription)).Style(s.FontSize(theme.FontSmall), s.TextColor(inkFaint))
 						return
 					}
 					p.buildPRMarkdown(r, "pr-desc-md-"+key, body)
@@ -95,15 +95,15 @@ func (p *Plugin) buildSummaryView(
 				}
 				if len(checks) > 0 {
 					checksOpen := p.pageBoolMemo(func() bool { return p.checksOpen })
-					buildFlatDisclosure(r, "pr-sec-checks-"+key, prLocFn(c, locales.Messages.PrSectionChecks), fmt.Sprintf("%d", len(checks)), false, checksOpen, reducedFn, nil, func() {
+					buildFlatDisclosure(r, "pr-sec-checks-"+key, prLocFn(locales.Messages.PrSectionChecks), fmt.Sprintf("%d", len(checks)), false, checksOpen, reducedFn, nil, func() {
 						p.checksOpen = !p.checksOpen
 						p.bumpPage()
 					}, func() {
-						p.buildChecksList(r, c, key, checks)
+						p.buildChecksList(r, key, checks)
 					})
 				}
 
-				entries := buildActivityEntries(prLocNow(c), pr, detail)
+				entries := buildActivityEntries(prLocNow(), pr, detail)
 				if len(entries) > 0 {
 					var trailing func()
 					if pr.WebURL != "" {
@@ -111,8 +111,8 @@ func (p *Plugin) buildSummaryView(
 							action.IconButton(action.IconSpec{
 								Key:        "pr-act-ext-" + key,
 								Icon:       icons.ExternalLink,
-								Label:      prLocFn(c, locales.Messages.PrAllInBrowser),
-								Tooltip:    prLocFn(c, locales.Messages.PrAllInBrowser),
+								Label:      prLocFn(locales.Messages.PrAllInBrowser),
+								Tooltip:    prLocFn(locales.Messages.PrAllInBrowser),
 								Size:       22,
 								IconSize:   12,
 								ShrinkZero: true,
@@ -121,11 +121,11 @@ func (p *Plugin) buildSummaryView(
 						}
 					}
 					actOpen := p.pageBoolMemo(func() bool { return p.activityOpen })
-					buildFlatDisclosure(r, "pr-sec-activity-"+key, prLocFn(c, locales.Messages.PrSectionActivity), fmt.Sprintf("%d", len(entries)), false, actOpen, reducedFn, trailing, func() {
+					buildFlatDisclosure(r, "pr-sec-activity-"+key, prLocFn(locales.Messages.PrSectionActivity), fmt.Sprintf("%d", len(entries)), false, actOpen, reducedFn, trailing, func() {
 						p.activityOpen = !p.activityOpen
 						p.bumpPage()
 					}, func() {
-						p.buildActivityList(r, c, key, pr.BaseURL, entries, now, reducedFn)
+						p.buildActivityList(r, key, pr.BaseURL, entries, now, reducedFn)
 					})
 				}
 			})
@@ -134,19 +134,19 @@ func (p *Plugin) buildSummaryView(
 			ui.Row().Style(s.Width(s.Fill)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:      "pr-ask-agent-btn",
-					Label:    prLocFn(c, locales.Messages.PrAskAgent),
+					Label:    prLocFn(locales.Messages.PrAskAgent),
 					Icon:     icons.MessageSquare,
 					IconSize: 13,
 					Tone:     action.ToneGhost,
 					Size:     action.SizeSM,
-					OnClick:  func() { p.handoffPRToAgent(prLocNow(c), pr, detail, false) },
+					OnClick:  func() { p.handoffPRToAgent(prLocNow(), pr, detail, false) },
 				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], c *ui.Context, pr forge.PRSummary, detail *forge.PRDetail) {
+func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], pr forge.PRSummary, detail *forge.PRDetail) {
 	var checks []forge.CheckItem
 	var reviewers []forge.PRReviewer
 	commentCount, fileCount := pr.CommentCount, pr.ChangedFiles
@@ -168,7 +168,7 @@ func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], c *ui.Context, pr for
 	chipBgAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Background(cur.Card)) })
 
 	ui.Column().Key("pr-meta-"+pr.Key()).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
-		buildMetaRow(r, icons.GitBranch, prLocFn(c, locales.Messages.PrMetaBranch), func() {
+		buildMetaRow(r, icons.GitBranch, prLocFn(locales.Messages.PrMetaBranch), func() {
 			if pr.HeadBranch != "" {
 				ui.Text(pr.HeadBranch).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
 			}
@@ -184,16 +184,16 @@ func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], c *ui.Context, pr for
 			}
 		})
 
-		buildMetaRow(r, icons.Users, prLocFn(c, locales.Messages.PrMetaReviewers), func() {
+		buildMetaRow(r, icons.Users, prLocFn(locales.Messages.PrMetaReviewers), func() {
 			if len(reviewers) == 0 {
-				ui.Text(prLocFn(c, locales.Messages.PrMetaNoReviewers)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+				ui.Text(prLocFn(locales.Messages.PrMetaNoReviewers)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 				return
 			}
 			for _, rv := range reviewers {
 				rev := rv
 				ui.Row().Style(s.NoShrink(true), s.Padding(theme.Space2, theme.Space6), s.Gap(theme.Space4), chipBgAttr, s.Align(s.Center)).Children(func() {
 					ui.Text(rev.Login).Style(s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
-					ui.Text(func() string { return prVerdictLabel(locales.In(c.Locale()), rev.State) }).Style(
+					ui.Text(func() string { return prVerdictLabel(locales.In(locales.ActiveLocale()), rev.State) }).Style(
 						s.FontSize(theme.FontCaption),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return prVerdictColor(cur, rev.State) })),
 						s.SingleLine(true),
@@ -202,26 +202,26 @@ func (p *Plugin) buildMetaGrid(r ui.Reader[theme.Palette], c *ui.Context, pr for
 			}
 		})
 
-		buildMetaRow(r, icons.MessageSquare, prLocFn(c, locales.Messages.PrMetaComments), func() {
+		buildMetaRow(r, icons.MessageSquare, prLocFn(locales.Messages.PrMetaComments), func() {
 			ui.Text(func() string { return locales.PrMetaCommentCount(commentCount) }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
 		})
 
-		buildMetaRow(r, icons.Circle, prLocFn(c, locales.Messages.PrSectionChecks), func() {
+		buildMetaRow(r, icons.Circle, prLocFn(locales.Messages.PrSectionChecks), func() {
 			ui.Text(func() string {
-				lbl, _ := prChecksSummaryText(r.Peek(), locales.In(c.Locale()), pr.Checks, checks)
+				lbl, _ := prChecksSummaryText(r.Peek(), locales.In(locales.ActiveLocale()), pr.Checks, checks)
 				return lbl
 			}).Style(
 				s.FontSize(theme.FontCaption),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					_, col := prChecksSummaryText(cur, prLocNow(c), pr.Checks, checks)
+					_, col := prChecksSummaryText(cur, prLocNow(), pr.Checks, checks)
 					return col
 				})),
 				s.SingleLine(true),
 			)
 		})
 
-		buildMetaRow(r, icons.GitPullRequest, prLocFn(c, locales.Messages.PrMetaStatus), func() {
-			ui.Text(func() string { return prMergeStatusLabel(locales.In(c.Locale()), pr) }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
+		buildMetaRow(r, icons.GitPullRequest, prLocFn(locales.Messages.PrMetaStatus), func() {
+			ui.Text(func() string { return prMergeStatusLabel(locales.In(locales.ActiveLocale()), pr) }).Style(s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true))
 			for _, lb := range pr.Labels {
 				ui.Box().Style(s.NoShrink(true), s.Padding(theme.Space2, theme.Space6), chipBgAttr).Children(func() {
 					ui.Text(lb).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
@@ -293,7 +293,7 @@ func buildFlatDisclosure(
 	})
 }
 
-func (p *Plugin) buildChecksList(r ui.Reader[theme.Palette], c *ui.Context, prKey string, raw []forge.CheckItem) {
+func (p *Plugin) buildChecksList(r ui.Reader[theme.Palette], prKey string, raw []forge.CheckItem) {
 	checks := append([]forge.CheckItem(nil), raw...)
 	rank := func(st forge.CheckState) int {
 		switch st {
@@ -323,9 +323,9 @@ func (p *Plugin) buildChecksList(r ui.Reader[theme.Palette], c *ui.Context, prKe
 					return s.Of(s.Radius(cur.RSM), s.Background(s.Transparent), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 				}),
 			)
-			ic, _, _ := prCheckItemLook(r.Peek(), prLocNow(c), item.Conclusion)
+			ic, _, _ := prCheckItemLook(r.Peek(), prLocNow(), item.Conclusion)
 			colFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
-				_, col, _ := prCheckItemLook(cur, prLocNow(c), item.Conclusion)
+				_, col, _ := prCheckItemLook(cur, prLocNow(), item.Conclusion)
 				return col
 			})
 			row.Children(func() {
@@ -336,8 +336,8 @@ func (p *Plugin) buildChecksList(r ui.Reader[theme.Palette], c *ui.Context, prKe
 						action.IconButton(action.IconSpec{
 							Key:        fmt.Sprintf("pr-chk-url-%s-%d", prKey, i),
 							Icon:       icons.ExternalLink,
-							Label:      prLocFn(c, locales.Messages.PrOpenExternal),
-							Tooltip:    prLocFn(c, locales.Messages.PrOpenExternal),
+							Label:      prLocFn(locales.Messages.PrOpenExternal),
+							Tooltip:    prLocFn(locales.Messages.PrOpenExternal),
 							Size:       22,
 							IconSize:   12,
 							ShrinkZero: true,
@@ -346,7 +346,7 @@ func (p *Plugin) buildChecksList(r ui.Reader[theme.Palette], c *ui.Context, prKe
 					})
 				}
 				ui.Text(func() string {
-					_, _, txt := prCheckItemLook(r.Peek(), locales.In(c.Locale()), item.Conclusion)
+					_, _, txt := prCheckItemLook(r.Peek(), locales.In(locales.ActiveLocale()), item.Conclusion)
 					return txt
 				}).Style(
 					s.FontSize(theme.FontCaption), s.TextColor(colFn), s.SingleLine(true), s.NoShrink(true),

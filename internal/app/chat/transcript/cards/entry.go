@@ -216,6 +216,20 @@ func SmoothEffectiveFloatingDockHeight(
 	expandFloorSig *ui.Signal[float32],
 	exitingSigs ...*ui.Signal[bool],
 ) ui.Reader[float32] {
+	return SmoothEffectiveFloatingDockHeightWithEpoch(floating, dockHSig, floatHSig, reduced, expandFloorSig, nil, nil, exitingSigs...)
+}
+
+// SmoothEffectiveFloatingDockHeightWithEpoch 在 SmoothEffectiveFloatingDockHeight 基础上感知跨会话测量世代 epochSig：
+// 会话切换后首次测量无论增高还是变矮一律同步 Jump 瞬切到位，直到首帧布局完成（snapDoneSig）才退出瞬切窗口，
+// 根除 180ms 跨会话底栏留白与实底遮罩滑落。
+func SmoothEffectiveFloatingDockHeightWithEpoch(
+	floating bool,
+	dockHSig, floatHSig *ui.Signal[float32],
+	reduced func() bool,
+	expandFloorSig *ui.Signal[float32],
+	epochSig, snapDoneSig *ui.Signal[uint64],
+	exitingSigs ...*ui.Signal[bool],
+) ui.Reader[float32] {
 	if !floating || (dockHSig == nil && floatHSig == nil) {
 		return ui.NewSignal(float32(0))
 	}
@@ -234,7 +248,9 @@ func SmoothEffectiveFloatingDockHeight(
 	shrinkAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
 	initH := readRaw()
 	smooth := ui.NewAnimated(initH, shrinkAnim)
-	measured, pending, alive := initH > 0, false, true
+	measured := initH > 0 && epochSig == nil
+	snapEpoch := epochSig != nil
+	pending, alive := false, true
 	ui.OnCleanup(func() { alive = false })
 	applyTarget := func() {
 		pending = false
@@ -242,8 +258,8 @@ func SmoothEffectiveFloatingDockHeight(
 			return
 		}
 		target, cur := readRaw(), smooth.Peek()
-		instant := !measured || target >= cur-0.5 || (reduced != nil && reduced())
-		if target > 0 {
+		instant := snapEpoch || !measured || target >= cur-0.5 || (reduced != nil && reduced())
+		if !snapEpoch && target > 0 {
 			measured = true
 		}
 		anim.JumpOrAnimate(smooth, target, shrinkAnim, instant)
@@ -253,6 +269,36 @@ func SmoothEffectiveFloatingDockHeight(
 			pending = true
 			c.Post(applyTarget)
 		}
+	}
+	if epochSig != nil {
+		firstEpoch := true
+		ui.Watch(epochSig.Get, func(_, _ uint64) {
+			if firstEpoch {
+				firstEpoch = false
+				return
+			}
+			frozenExitH = 0
+			measured = false
+			snapEpoch = true
+		})
+	}
+	if snapDoneSig != nil {
+		firstDone := true
+		ui.Watch(snapDoneSig.Get, func(_, _ uint64) {
+			if firstDone {
+				firstDone = false
+				return
+			}
+			if !alive || !snapEpoch {
+				return
+			}
+			target := readRaw()
+			snapEpoch = false
+			if target > 0 {
+				measured = true
+				smooth.Jump(target)
+			}
+		})
 	}
 	if exitingSig != nil {
 		ui.Watch(exitingSig.Get, func(exiting, _ bool) {
@@ -274,7 +320,24 @@ func SmoothEffectiveFloatingDockHeight(
 			}
 		})
 	}
-	ui.Watch(func() [2]float32 { return [2]float32{getDim(dockHSig), getDim(floatHSig)} }, func(_, _ [2]float32) { schedule() })
+	firstDimWatch := true
+	ui.Watch(func() [2]float32 { return [2]float32{getDim(dockHSig), getDim(floatHSig)} }, func(_, _ [2]float32) {
+		if firstDimWatch {
+			firstDimWatch = false
+			return
+		}
+		if snapEpoch && alive {
+			if target := readRaw(); target > 0 {
+				smooth.Jump(target)
+			}
+			if snapDoneSig == nil {
+				snapEpoch = false
+				measured = true
+			}
+			return
+		}
+		schedule()
+	})
 	return smooth
 }
 
@@ -298,13 +361,56 @@ func SmoothFloatingDockBottom(sig *ui.Signal[float32], extra float32, reduced fu
 // - 退场结束解冻、首帧未测量、或槽内无卡片（含待办卡刚被抑制弹出新审批卡）时瞬切对齐最新 dockH；
 // - 稳态展示审批卡期间，输入框增高/缩矮按 200ms EasePlumeOut 平滑跟移。
 func SmoothFloatingDockBottomWithFreeze(sig, floatHSig *ui.Signal[float32], frozen *ui.Signal[bool], extra float32, reduced func() bool) ui.Reader[float32] {
+	return SmoothFloatingDockBottomWithEpoch(sig, floatHSig, frozen, nil, nil, extra, reduced)
+}
+
+// SmoothFloatingDockBottomWithEpoch 在 SmoothFloatingDockBottomWithFreeze 基础上感知跨会话世代 epochSig 与首帧完成信号 snapDoneSig：
+// 切会话后首次测量无论增高还是变矮一律 Jump 瞬切，避免浮动审批槽残留跨会话滑移。
+func SmoothFloatingDockBottomWithEpoch(
+	sig, floatHSig *ui.Signal[float32],
+	frozen *ui.Signal[bool],
+	epochSig, snapDoneSig *ui.Signal[uint64],
+	extra float32,
+	reduced func() bool,
+) ui.Reader[float32] {
 	if sig == nil {
 		return ui.NewSignal(extra)
 	}
 	moveAnim := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
 	initH := max(float32(0), ui.Untrack(sig.Get))
 	smooth := ui.NewAnimated(initH, moveAnim)
-	measured := initH > 0
+	measured := initH > 0 && epochSig == nil
+	snapEpoch := epochSig != nil
+	alive := true
+	ui.OnCleanup(func() { alive = false })
+	if epochSig != nil {
+		firstEpoch := true
+		ui.Watch(epochSig.Get, func(_, _ uint64) {
+			if firstEpoch {
+				firstEpoch = false
+				return
+			}
+			measured = false
+			snapEpoch = true
+		})
+	}
+	if snapDoneSig != nil {
+		firstDone := true
+		ui.Watch(snapDoneSig.Get, func(_, _ uint64) {
+			if firstDone {
+				firstDone = false
+				return
+			}
+			if !alive || !snapEpoch {
+				return
+			}
+			snapEpoch = false
+			if target := max(float32(0), sig.Peek()); target > 0 {
+				measured = true
+				smooth.Jump(target)
+			}
+		})
+	}
 	if frozen != nil {
 		ui.Watch(frozen.Get, func(isFrozen, wasFrozen bool) {
 			if isFrozen {
@@ -326,9 +432,12 @@ func SmoothFloatingDockBottomWithFreeze(sig, floatHSig *ui.Signal[float32], froz
 		}
 		target := max(float32(0), next)
 		slotEmpty := floatHSig != nil && floatHSig.Peek() <= 0.5
-		instant := !measured || target <= 0 || slotEmpty || (reduced != nil && reduced())
-		if target > 0 {
+		instant := snapEpoch || !measured || target <= 0 || slotEmpty || (reduced != nil && reduced())
+		if target > 0 && (!snapEpoch || snapDoneSig == nil) {
 			measured = true
+			if snapDoneSig == nil {
+				snapEpoch = false
+			}
 		}
 		anim.JumpOrAnimate(smooth, target, moveAnim, instant)
 	})

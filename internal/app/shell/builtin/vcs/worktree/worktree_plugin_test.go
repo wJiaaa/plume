@@ -488,8 +488,10 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	leftPane := &state.ChatPane{ID: "primary", SessionID: "s-left"}
-	rightPane := &state.ChatPane{ID: "secondary", SessionID: "s-right"}
+	leftPane := state.NewChatPane("primary", state.ModeFull)
+	leftPane.SessionID = "s-left"
+	rightPane := state.NewChatPane("secondary", state.ModeFull)
+	rightPane.SessionID = "s-right"
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))

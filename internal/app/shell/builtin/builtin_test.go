@@ -326,7 +326,11 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 	a.Prefs.SetPluginEnabled("plume.second", false)
 
 	var openedSessions []string
-	bh := &Host{OpenSession: func(id string) { openedSessions = append(openedSessions, id) }}
+	bh := &Host{
+		SessionOps: SessionOps{
+			OpenSession: func(id string) { openedSessions = append(openedSessions, id) },
+		},
+	}
 
 	var deactOrder []string
 	var deactMu sync.Mutex
@@ -374,7 +378,7 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 		t.Fatalf("InitWithPlugins failed: %v", err)
 	}
 
-	reg := a.RT.Plugins
+	reg := a.RT.Ext.Plugins
 	agentReg := a.RT.Agent.Registry()
 	if !reg.IsEnabled("plume.first") || reg.IsEnabled("plume.second") {
 		t.Fatalf("unexpected initial states: first=%v second=%v", reg.IsEnabled("plume.first"), reg.IsEnabled("plume.second"))
@@ -395,7 +399,7 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 
 	// 验证 HostContext 能力：DataDir、Prefs Save/Load、Toast、OpenSession、Subscribe。
 	hc, ok := firstCtx.(*HostContext)
-	if !ok || hc.DataDir() != dir || hc.Store() != a.RT.Store || hc.AgentRegistry() != agentReg {
+	if !ok || hc.DataDir() != dir || hc.Store() != a.RT.Data.Store || hc.AgentRegistry() != agentReg {
 		t.Fatalf("HostContext metadata mismatch: hc=%+v", hc)
 	}
 	type cfg struct {
@@ -438,7 +442,7 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 	}
 
 	// 验证落盘到 preferences.json。
-	a.RT.PrefsWriter.Close()
+	a.RT.Data.PrefsWriter.Close()
 	rawPrefs, err := os.ReadFile(prefstore.Path(dir))
 	if err != nil {
 		t.Fatalf("read persisted preferences failed: %v", err)
@@ -494,7 +498,7 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 	defer Shutdown(context.Background(), a)
 
 	// 1. 验证 Catalog 合并内置与外部条目，且外部条目带 unavailable + isolation_unavailable。
-	cat := a.RT.Plugins.Catalog(locales.In("zh-Hans"))
+	cat := a.RT.Ext.Plugins.Catalog(locales.In("zh-Hans"))
 	if len(cat) != 2 {
 		t.Fatalf("expected 2 merged catalog entries (1 builtin + 1 external), got %+v", cat)
 	}
@@ -522,7 +526,7 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 	if _, err := hookRT.Host().Call(context.Background(), "vendor.signed/ext_ping", json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("wake external hook plugin failed: %v", err)
 	}
-	AttachExternalRuntime(a.RT.Plugins, hookRT)
+	AttachExternalRuntime(a.RT.Ext.Plugins, hookRT)
 
 	PublishEvent(a, stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged, SessionID: "s-ignore"})
 	PublishEvent(a, stateplugins.SessionEvent{
@@ -588,7 +592,7 @@ func TestBuiltinConcurrentRaceSafety(t *testing.T) {
 	}
 	defer Shutdown(context.Background(), a)
 
-	hc := NewHostContext(a, nil, a.RT.Plugins, p.manifest.ID)
+	hc := NewHostContext(a, nil, a.RT.Ext.Plugins, p.manifest.ID)
 	// 主线程串行改写插件启停与偏好，同时后台多协程并发读取 Catalog / 订阅 / 广播事件，验证零锁无竞态。
 	var wg sync.WaitGroup
 	for g := 0; g < 6; g++ {
@@ -596,7 +600,7 @@ func TestBuiltinConcurrentRaceSafety(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 30; i++ {
-				_ = a.RT.Plugins.Catalog(locales.Messages{})
+				_ = a.RT.Ext.Plugins.Catalog(locales.Messages{})
 				unsub := hc.Subscribe(func(stateplugins.SessionEvent) {})
 				PublishTurnStarted(a.RT, "sess-race", "", "")
 				unsub()
@@ -619,7 +623,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	}
 	defer Shutdown(context.Background(), a)
 
-	reg := a.RT.Plugins
+	reg := a.RT.Ext.Plugins
 	if reg == nil {
 		t.Fatal("expected plugin registry initialized")
 	}
@@ -742,8 +746,10 @@ func TestDefaultBuiltinPluginsPreserveNilHostCallbacks(t *testing.T) {
 
 	var submitted []string
 	bh := &Host{
-		SubmitComposer: func(raw string, _ bool, _ func(string)) {
-			submitted = append(submitted, raw)
+		TurnOps: TurnOps{
+			SubmitComposer: func(raw string, _ bool, _ func(string)) {
+				submitted = append(submitted, raw)
+			},
 		},
 	}
 	if err := Init(a, nil, bh); err != nil {
@@ -751,7 +757,7 @@ func TestDefaultBuiltinPluginsPreserveNilHostCallbacks(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
 
-	if !a.RT.Plugins.ExecuteSlashCommand("top-1", "review", "") {
+	if !a.RT.Ext.Plugins.ExecuteSlashCommand("top-1", "review", "") {
 		t.Fatal("expected /review slash command consumed")
 	}
 	if len(submitted) != 1 || !strings.Contains(submitted[0], "review") {
@@ -795,9 +801,11 @@ func TestOpenURLDynamicSlotRoutingAndBrowserFallback(t *testing.T) {
 	var browserExternal []string
 	var fallbackCalls []string
 	bh := &Host{
-		OpenExternal: func(rawURL, _ string, _ bool) error {
-			browserExternal = append(browserExternal, rawURL)
-			return nil
+		ExtensionOps: ExtensionOps{
+			OpenExternal: func(rawURL, _ string, _ bool) error {
+				browserExternal = append(browserExternal, rawURL)
+				return nil
+			},
 		},
 	}
 	if err := Init(a, nil, bh); err != nil {
@@ -805,17 +813,17 @@ func TestOpenURLDynamicSlotRoutingAndBrowserFallback(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
 
-	if len(a.RT.Plugins.LinkOpeners()) == 0 {
+	if len(a.RT.Ext.Plugins.LinkOpeners()) == 0 {
 		t.Fatal("expected plume.browser registered in LinkOpeners slot")
 	}
-	if len(a.RT.Plugins.DeleteNoteContributors()) == 0 || len(a.RT.Plugins.ComposerChipContributors()) == 0 {
+	if len(a.RT.Ext.Plugins.DeleteNoteContributors()) == 0 || len(a.RT.Ext.Plugins.ComposerChipContributors()) == 0 {
 		t.Fatal("expected plume.worktree registered in DeleteNoteContributors and ComposerChipContributors slots")
 	}
 
 	var extEnabled atomic.Bool
 	extEnabled.Store(true)
 	var extOpened []string
-	unreg := a.RT.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
+	unreg := a.RT.Ext.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
 		ID:       "vendor.custom-opener",
 		Priority: 10,
 		Enabled:  extEnabled.Load,
@@ -941,7 +949,7 @@ func TestCollectSessionDeleteNotesAggregatesMultipleContributors(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
 
-	a.RT.Plugins.SetExternalContributors(
+	a.RT.Ext.Plugins.SetExternalContributors(
 		stateplugins.ExternalContributor{
 			ID:       "ext.disabled",
 			Priority: 5,
@@ -1010,7 +1018,7 @@ func TestCollectSessionDeleteNotesAggregatesMultipleContributors(t *testing.T) {
 	if err := SetPluginEnabled(a, nil, "plume.note-wt", false); err != nil {
 		t.Fatal(err)
 	}
-	a.RT.Plugins.SetExternalContributors(stateplugins.ExternalContributor{
+	a.RT.Ext.Plugins.SetExternalContributors(stateplugins.ExternalContributor{
 		ID:       "ext.high",
 		Priority: 10,
 		Contributor: &facadeSlotStub{
@@ -1024,7 +1032,7 @@ func TestCollectSessionDeleteNotesAggregatesMultipleContributors(t *testing.T) {
 		t.Fatalf("non-branch external note compat mismatch: ok=%v branch=%q unmerged=%d files=%v", ok, branch, unmerged, files)
 	}
 
-	a.RT.Plugins.SetExternalContributors()
+	a.RT.Ext.Plugins.SetExternalContributors()
 	if _, _, _, ok := WorktreeDeleteWarning(a, "sess-del-1"); ok {
 		t.Fatal("expected WorktreeDeleteWarning false when no contributors remain")
 	}
@@ -1050,7 +1058,7 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
 
-	a.RT.Plugins.SetExternalContributors(
+	a.RT.Ext.Plugins.SetExternalContributors(
 		stateplugins.ExternalContributor{
 			ID:       "ext.chip-off",
 			Priority: 5,

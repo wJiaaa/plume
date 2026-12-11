@@ -22,12 +22,15 @@ type bashOutputTool struct {
 	deps Deps
 }
 
+// ReadOnly 返回 false，bash_output 支持可选终止运行中的后台作业。
 func (bashOutputTool) ReadOnly() bool { return false }
 
+// Meta 返回 bash_output 工具的系统提示词元信息。
 func (bashOutputTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "bash_output", Kind: prompt.ToolKindJob, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 bash_output 工具的 JSON Schema 定义。
 func (bashOutputTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name: "bash_output",
@@ -45,6 +48,7 @@ func (bashOutputTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 读取或等待后台命令作业的增量输出，并支持按请求停止作业。
 func (t bashOutputTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	var args struct {
 		JobID       string `json:"job_id"`
@@ -122,7 +126,7 @@ func formatRunningWaitTimeout(snap bgjobs.JobSnapshot, waitSec int) agent.ToolOu
 	if snap.LogPath != "" {
 		fmt.Fprintf(&b, "\n\n[log file: %s (%s)]", snap.LogPath, snap.LogAddress)
 	}
-	det, _ := json.Marshal(buildJobDetails(snap, false, false))
+	det, _ := json.Marshal(buildJobDetails(snap, jobDetailsFlags{}))
 	return agent.ToolOutput{
 		Content: b.String(),
 		Summary: fmt.Sprintf("后台运行中：%s", snap.ID),
@@ -146,7 +150,7 @@ func formatReadOutputResult(res bgjobs.ReadResult) agent.ToolOutput {
 	if !res.Truncated && snap.LogPath != "" {
 		fmt.Fprintf(&out, "\n\n[log file: %s (%s)]", snap.LogPath, snap.LogAddress)
 	}
-	det, _ := json.Marshal(buildJobDetails(snap, res.Truncated, res.Killed))
+	det, _ := json.Marshal(buildJobDetails(snap, jobDetailsFlags{truncated: res.Truncated, killed: res.Killed}))
 	summary := fmt.Sprintf("后台输出 %s（%s）", snap.ID, statusText)
 	if res.Killed {
 		summary = fmt.Sprintf("已停止后台任务 %s", snap.ID)
@@ -180,7 +184,12 @@ func describeJobStatus(snap bgjobs.JobSnapshot, killed bool) string {
 	return string(snap.Status)
 }
 
-func buildJobDetails(snap bgjobs.JobSnapshot, truncated, killed bool) map[string]any {
+type jobDetailsFlags struct {
+	truncated bool
+	killed    bool
+}
+
+func buildJobDetails(snap bgjobs.JobSnapshot, flags jobDetailsFlags) map[string]any {
 	m := map[string]any{
 		"kind":      "bash_output",
 		"id":        snap.ID,
@@ -188,8 +197,8 @@ func buildJobDetails(snap bgjobs.JobSnapshot, truncated, killed bool) map[string
 		"command":   snap.Command,
 		"status":    string(snap.Status),
 		"running":   snap.FinishedAt == nil,
-		"truncated": truncated,
-		"killed":    killed,
+		"truncated": flags.truncated,
+		"killed":    flags.killed,
 	}
 	if snap.ExitCode != nil {
 		m["exitCode"] = *snap.ExitCode

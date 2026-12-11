@@ -210,8 +210,8 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 	// 尝试切到「完全访问」必须弹确认对话框。
 	chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionFull)
 	h.settle()
-	if !h.app.Overlays.FullAccessConfirm || !h.tester.HasText("开启完全访问？") {
-		t.Fatalf("切到完全访问前应弹确认框，fullAccessConfirm=%v texts=%q", h.app.Overlays.FullAccessConfirm, h.tester.Texts())
+	if !h.app.Overlays.Confirms.FullAccess || !h.tester.HasText("开启完全访问？") {
+		t.Fatalf("切到完全访问前应弹确认框，fullAccessConfirm=%v texts=%q", h.app.Overlays.Confirms.FullAccess, h.tester.Texts())
 	}
 	if err := h.tester.Click("确认开启"); err != nil {
 		t.Fatal(err)

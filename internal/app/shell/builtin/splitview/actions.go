@@ -239,7 +239,10 @@ func (p *Plugin) syncPanesFromController() {
 	}
 
 	if mgr.Secondary == nil {
-		mgr.Secondary = pane.NewChatPane(pane.SecondaryID, pane.ModeFull)
+		mgr.Secondary = pane.NewChatPaneWithComposer(pane.SecondaryID, pane.ModeFull, pane.PaneSplit, pane.NewComposerUIState())
+	} else {
+		mgr.Secondary.Kind = pane.PaneSplit
+		mgr.Secondary.EnsureComposer()
 	}
 	if st.OtherSide == splitdomain.SideLeft {
 		mgr.Primary.SessionID = st.OtherSessionID
@@ -265,21 +268,18 @@ func (p *Plugin) captureDraftSnapshot() splitDraftSnapshot {
 	if a == nil {
 		return splitDraftSnapshot{}
 	}
+	mgr := a.EnsurePanes()
 	snap := splitDraftSnapshot{
-		wasSplit:      a.Composer.Panes.IsSplit(),
+		wasSplit:      mgr.IsSplit(),
 		prevCurrentID: a.CurrentID,
 	}
-	if !snap.wasSplit {
-		saveDraftState(a, a.CurrentID, &a.Composer.ComposerDraftState)
-		return snap
+	if mgr.Primary != nil {
+		snap.prevPrimaryID = mgr.Primary.SessionID
+		saveDraftState(a, mgr.Primary.SessionID, &mgr.Primary.EnsureComposer().ComposerDraftState)
 	}
-	if a.Composer.Panes.Primary != nil {
-		snap.prevPrimaryID = a.Composer.Panes.Primary.SessionID
-		saveDraftState(a, a.Composer.Panes.Primary.SessionID, &a.Composer.Panes.Primary.Composer.ComposerDraftState)
-	}
-	if a.Composer.Panes.Secondary != nil {
-		snap.prevSecondaryID = a.Composer.Panes.Secondary.SessionID
-		saveDraftState(a, a.Composer.Panes.Secondary.SessionID, &a.Composer.Panes.Secondary.Composer.ComposerDraftState)
+	if mgr.Secondary != nil {
+		snap.prevSecondaryID = mgr.Secondary.SessionID
+		saveDraftState(a, mgr.Secondary.SessionID, &mgr.Secondary.EnsureComposer().ComposerDraftState)
 	}
 	return snap
 }
@@ -290,21 +290,25 @@ func (p *Plugin) restoreDraftsAfterTransition(snap splitDraftSnapshot) {
 	if a == nil {
 		return
 	}
-	if !a.Composer.Panes.IsSplit() {
-		if snap.wasSplit || a.CurrentID != snap.prevCurrentID {
+	mgr := a.EnsurePanes()
+	if !mgr.IsSplit() {
+		if a.CurrentID != snap.prevPrimaryID {
 			if p.shellHost.RestoreDraft != nil {
 				p.shellHost.RestoreDraft(a.CurrentID)
-			} else {
-				loadDraftState(a, a.CurrentID, &a.Composer.ComposerDraftState, &a.Composer.InputHistoryCursor)
+			} else if mgr.Primary != nil {
+				comp := mgr.Primary.EnsureComposer()
+				loadDraftState(a, a.CurrentID, &comp.ComposerDraftState, &comp.InputHistoryCursor)
 			}
 		}
 		return
 	}
-	if a.Composer.Panes.Primary != nil && (!snap.wasSplit || a.Composer.Panes.Primary.SessionID != snap.prevPrimaryID) {
-		loadDraftState(a, a.Composer.Panes.Primary.SessionID, &a.Composer.Panes.Primary.Composer.ComposerDraftState, &a.Composer.Panes.Primary.Composer.InputHistoryCursor)
+	if mgr.Primary != nil && mgr.Primary.SessionID != snap.prevPrimaryID {
+		comp := mgr.Primary.EnsureComposer()
+		loadDraftState(a, mgr.Primary.SessionID, &comp.ComposerDraftState, &comp.InputHistoryCursor)
 	}
-	if a.Composer.Panes.Secondary != nil && (!snap.wasSplit || a.Composer.Panes.Secondary.SessionID != snap.prevSecondaryID) {
-		loadDraftState(a, a.Composer.Panes.Secondary.SessionID, &a.Composer.Panes.Secondary.Composer.ComposerDraftState, &a.Composer.Panes.Secondary.Composer.InputHistoryCursor)
+	if mgr.Secondary != nil && (!snap.wasSplit || mgr.Secondary.SessionID != snap.prevSecondaryID) {
+		comp := mgr.Secondary.EnsureComposer()
+		loadDraftState(a, mgr.Secondary.SessionID, &comp.ComposerDraftState, &comp.InputHistoryCursor)
 	}
 }
 

@@ -262,7 +262,7 @@ func TestBindPluginExtendedCapabilitiesEnrichesCatalogEnginesAndSurfacesErrors(t
 
 	a := &app{
 		App: state.App{
-			RT:      &state.Runtime{Plugins: pluginReg},
+			RT:      &state.Runtime{Ext: &state.ExtensionHub{Plugins: pluginReg}},
 			Prefs:   state.DefaultPreferences(),
 			DataDir: dataDir,
 		},

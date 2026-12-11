@@ -125,7 +125,7 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 		}
 		a.CloseTransientPopovers()
 		paneID := a.WindowPopoutPaneID()
-		a.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{
+		a.Overlays.Popovers.FileCandidates = &state.FileCandidatesMenuState{
 			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
@@ -148,7 +148,7 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 	}
 	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 		if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.Overlays.ShiftHeld &&
-			((a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
+			((a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
 			targetSID := sessionID
 			if targetSID == "" {
 				targetSID = a.ActiveSessionID()
@@ -291,7 +291,7 @@ func (a *view) filterSafeCandidatePaths(cands []string) []string {
 func (a *view) buildFileCandidatesPopover() {
 	menuMemo := ui.NewMemoFunc(func() *state.FileCandidatesMenuState {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		st := a.Overlays.FileCandidatesMenu
+		st := a.Overlays.Popovers.FileCandidates
 		if st == nil || len(st.Candidates) == 0 {
 			return nil
 		}
@@ -314,7 +314,7 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 	winSize := c.Size()
 	titleFn := locales.MdFileCandidatesTitle
 	closeMenu := func() {
-		a.Overlays.FileCandidatesMenu = nil
+		a.Overlays.Popovers.FileCandidates = nil
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 

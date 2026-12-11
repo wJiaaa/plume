@@ -192,10 +192,10 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 		a.onWorkspaceChanged()
 	}
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
-	if a.RT == nil || a.RT.Store == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
-	store, update := a.RT.Store, a.RT.Dispatch
+	store, update := a.RT.Data.Store, a.RT.Dispatch
 	go func() {
 		updated, err := store.MoveToProject(context.Background(), sessionID, projectID, cwd)
 		update(func() {

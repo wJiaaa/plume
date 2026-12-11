@@ -199,7 +199,7 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 
 	// 1. 加载中强制保持 loading=true，在独立窗内输入并按回车不得吞字。
 	h.app.Views[s1.ID].Loading = true
-	swDraft := &sw.EnsurePane().Composer
+	swDraft := sw.EnsurePane().EnsureComposer()
 	swDraft.Input = "加载中输入的文字"
 	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
 	swTester.Frame()
@@ -258,12 +258,12 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	// 无子模态时按 Cmd+K 应关设置页并开命令面板。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if h.app.Settings.SettingsOpen || !h.app.Overlays.CmdKOpen {
-		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.Overlays.CmdKOpen)
+	if h.app.Settings.SettingsOpen || !h.app.Overlays.CmdK.Open {
+		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.Overlays.CmdK.Open)
 	}
 
 	// 重新打开设置页且无子模态时按 Cmd+N 应关设置页并开新对话。
-	h.app.Overlays.CmdKOpen = false
+	h.app.Overlays.CmdK.Open = false
 	h.app.Settings.SettingsOpen = true
 	h.app.Signals.Notify()
 	h.settle()
@@ -281,8 +281,8 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.Overlays.CmdKOpen {
-		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.Overlays.CmdKOpen)
+	if !h.app.Settings.SettingsOpen || h.app.Overlays.CmdK.Open {
+		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.Overlays.CmdK.Open)
 	}
 }
 
@@ -320,7 +320,7 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 	}
 	// 立即关闭库，制造必败的 TruncateFrom 错误。
 	_ = brokenStore.Close()
-	h.app.RT.Store = brokenStore
+	h.app.RT.Data.Store = brokenStore
 
 	m0 := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
 	m1 := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}

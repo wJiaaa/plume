@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 var (
@@ -181,37 +183,6 @@ func PruneOrphans(dataDir string, keepFiles ...string) (int, error) {
 	return removed, nil
 }
 
-func writeFileAtomic(path string, body []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".bg-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpPath) // 写入失败时回收临时文件
-		}
-	}()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+func writeFileAtomic(path string, body []byte, _ os.FileMode) error {
+	return atomicfile.WritePrivate(path, body)
 }

@@ -63,7 +63,16 @@ func buildExternalPluginRow(m locales.Messages, st *State, host Host, item state
 	id := item.ID
 	buildPluginItemShell(m, st, host, item, topDivider, "plugin-ext-", s.Start, func() {
 		buildCapabilityBadges(item.ID, item.Capabilities, maxCapabilityBadges)
-		ui.DynamicOn(st.pageRev.Get, func(uint64) {
+		ui.DynamicOn(func() pluginDiagKey {
+			_ = st.pageRev.Get()
+			if cur, ok := findPluginByID(catalogOf(host, m), id); ok {
+				return makePluginDiagKey(cur)
+			}
+			return pluginDiagKey{}
+		}, func(dk pluginDiagKey) {
+			if !dk.present {
+				return
+			}
 			if cur, ok := findPluginByID(catalogOf(host, m), id); ok {
 				buildExternalDiagnosticLine(m, cur)
 			}
@@ -86,7 +95,14 @@ func buildPluginItemShell(
 			ui.Row().Style(s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(infoAlign), s.Gap(theme.Space12)).Children(func() {
 				buildPluginLeadingIcon(item.Icon)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-					ui.DynamicOn(st.pageRev.Get, func(uint64) {
+					ui.DynamicOn(func() pluginTitleKey {
+						_ = st.pageRev.Get()
+						cur := item
+						if found, ok := findPluginByID(catalogOf(host, m), id); ok {
+							cur = found
+						}
+						return makePluginTitleKey(cur)
+					}, func(pluginTitleKey) {
 						cur := item
 						if found, ok := findPluginByID(catalogOf(host, m), id); ok {
 							cur = found
@@ -183,6 +199,46 @@ func buildPluginLeadingIcon(icon *ui.SVG) {
 	).Children(func() {
 		ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 	})
+}
+
+type pluginTitleKey struct {
+	name      string
+	version   string
+	status    stateplugins.PluginStatus
+	source    stateplugins.PluginSource
+	category  stateplugins.PluginCategory
+	runtime   string
+	origin    string
+	toolCount int
+}
+
+func makePluginTitleKey(item stateplugins.PluginOverview) pluginTitleKey {
+	return pluginTitleKey{
+		name:      item.Name,
+		version:   strings.TrimSpace(item.Version),
+		status:    item.Status,
+		source:    item.Source,
+		category:  item.Category,
+		runtime:   strings.TrimSpace(item.Runtime),
+		origin:    strings.TrimSpace(item.Origin),
+		toolCount: item.ToolCount,
+	}
+}
+
+type pluginDiagKey struct {
+	present           bool
+	status            stateplugins.PluginStatus
+	reason            string
+	localTrustPending bool
+}
+
+func makePluginDiagKey(item stateplugins.PluginOverview) pluginDiagKey {
+	return pluginDiagKey{
+		present:           true,
+		status:            item.Status,
+		reason:            strings.TrimSpace(item.Reason),
+		localTrustPending: item.LocalTrustPending,
+	}
 }
 
 func buildPluginTitleLine(m locales.Messages, item stateplugins.PluginOverview) {

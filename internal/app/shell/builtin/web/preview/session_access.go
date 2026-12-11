@@ -104,10 +104,10 @@ func (p *Plugin) isSessionReadOnlyBridge(sessionID string) bool {
 }
 
 func (p *Plugin) isPlanModeReadOnly(sessionID string) bool {
-	if p.app == nil || p.app.RT == nil || p.app.RT.Store == nil {
+	if p.app == nil || p.app.RT == nil || p.app.RT.Data == nil || p.app.RT.Data.Store == nil {
 		return false
 	}
-	if rec, err := p.app.RT.Store.Context(context.Background(), sessionID); err == nil && rec.PlanMode {
+	if rec, err := p.app.RT.Data.Store.Context(context.Background(), sessionID); err == nil && rec.PlanMode {
 		return true
 	}
 	return false

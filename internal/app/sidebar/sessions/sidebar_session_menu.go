@@ -151,9 +151,9 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	r := theme.Reader()
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	var mainPluginItems, openInPluginItems []stateplugins.SidebarMenuItem
-	if a.RT != nil && a.RT.Plugins != nil {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
 		req := SidebarSessionReq(a.App, summary, menu.BelowAnchor)
-		for _, item := range a.RT.Plugins.SidebarMenuItems(req, m) {
+		for _, item := range a.RT.Ext.Plugins.SidebarMenuItems(req, m) {
 			if item.Placement == stateplugins.SidebarMenuOpenIn {
 				openInPluginItems = append(openInPluginItems, item)
 			} else {
@@ -163,7 +163,6 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	}
 
 	mainCtx := sessionMenuMainCtx{
-		c:                    c,
 		r:                    r,
 		menu:                 menu,
 		summary:              summary,
@@ -213,7 +212,6 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 }
 
 type sessionMenuMainCtx struct {
-	c                    *ui.Context
 	r                    ui.Reader[theme.Palette]
 	menu                 *state.SessionMenuState
 	summary              session.Summary
@@ -229,7 +227,8 @@ type sessionMenuMainCtx struct {
 }
 
 func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
-	c, r, menu, summary, m := ctx.c, ctx.r, ctx.menu, ctx.summary, ctx.m
+	c := ui.Current()
+	r, menu, summary, m := ctx.r, ctx.menu, ctx.summary, ctx.m
 	popoutPaneID, isRunning, mainPluginItems := ctx.popoutPaneID, ctx.isRunning, ctx.mainPluginItems
 	closeMenu, stopLeaveTimer, scheduleSubmenuLeave := ctx.closeMenu, ctx.stopLeaveTimer, ctx.scheduleSubmenuLeave
 	disposed, openInRowHovered := ctx.disposed, ctx.openInRowHovered

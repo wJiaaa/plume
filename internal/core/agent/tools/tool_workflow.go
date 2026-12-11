@@ -17,6 +17,7 @@ import (
 // todoWriteTool 维护会话统一执行计划与待办清单（支持 goal/detail_markdown/files/report 扩展与全部旧字段兼容）。
 type todoWriteTool struct{}
 
+// Definition 返回 todo_write 工具的 JSON Schema 定义。
 func (todoWriteTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "todo_write",
@@ -25,12 +26,15 @@ func (todoWriteTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// ReadOnly 返回 false，更新任务列表会修改会话工作流状态。
 func (todoWriteTool) ReadOnly() bool { return false }
 
+// Meta 返回 todo_write 工具的系统提示词元信息。
 func (todoWriteTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "todo_write", Kind: prompt.ToolKindWatch, Builtin: true}
 }
 
+// Execute 校验并全量替换当前会话的结构化待办任务列表。
 func (todoWriteTool) Execute(_ context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
 	var in workflow.TodoWriteInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -47,6 +51,7 @@ func (todoWriteTool) Execute(_ context.Context, tc *agent.ToolContext, raw json.
 // askUserTool 向用户发出单选/多选问题卡片（走 30 分钟非审批通道，绕过权限模式与 alwaysAllow）。
 type askUserTool struct{}
 
+// Definition 返回 ask_user 工具的 JSON Schema 定义。
 func (askUserTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "ask_user",
@@ -77,12 +82,15 @@ func (askUserTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// ReadOnly 返回 false，向用户发起交互式提问会挂起当前推演等待人工回复。
 func (askUserTool) ReadOnly() bool { return false }
 
+// Meta 返回 ask_user 工具的系统提示词元信息。
 func (askUserTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "ask_user", Kind: prompt.ToolKindWatch, Builtin: true}
 }
 
+// Execute 向前端弹出问答表单并阻塞等待用户作答或取消。
 func (askUserTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
 	var in workflow.AskUserInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -134,6 +142,7 @@ func (askUserTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 // submitPlanTool 将结构化计划落盘至 <scratchDir>/plans/ 并走 30 分钟非审批通道交由用户审核、Keep planning 复核或批准执行。
 type submitPlanTool struct{}
 
+// Definition 返回 submit_plan 工具的 JSON Schema 定义。
 func (submitPlanTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "submit_plan",
@@ -142,12 +151,15 @@ func (submitPlanTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// ReadOnly 返回 false，提交计划会触发人工审批与执行模式流转。
 func (submitPlanTool) ReadOnly() bool { return false }
 
+// Meta 返回 submit_plan 工具的系统提示词元信息。
 func (submitPlanTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "submit_plan", Kind: prompt.ToolKindWatch, Builtin: true}
 }
 
+// Execute 提交执行计划草案供用户审阅确认并阻塞等待审批结果。
 func (submitPlanTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
 	var in workflow.PlanInput
 	if err := json.Unmarshal(raw, &in); err != nil {

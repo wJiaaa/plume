@@ -11,6 +11,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
@@ -22,7 +23,6 @@ func buildJobCard(
 	bridge *tasksBridge,
 	jobID string,
 	lookupJob func(string) (bgjobs.JobSnapshot, bool),
-	lbl Labels,
 	ic Icons,
 	scrollHere bool,
 ) {
@@ -72,7 +72,7 @@ func buildJobCard(
 	}
 
 	card.Children(func() {
-		buildJobCardHeader(st, host, bridge, jobID, lookupJob, isExpanded, lbl, ic)
+		buildJobCardHeader(st, host, bridge, jobID, lookupJob, isExpanded, ic)
 
 		epsMemo := ui.NewMemoFunc(func() []bgjobs.ServiceEndpoint {
 			job, ok := lookupJob(jobID)
@@ -82,7 +82,7 @@ func buildJobCard(
 			return st.EndpointsFor(job)
 		}, slices.Equal)
 		ui.Show(func() bool { return len(epsMemo.Get()) > 0 }, func() {
-			buildJobEndpoints(host, jobID, epsMemo, lbl, ic)
+			buildJobEndpoints(host, jobID, epsMemo, ic)
 		})
 
 		ui.Show(func() bool {
@@ -101,7 +101,7 @@ func buildJobCard(
 		})
 
 		ui.Show(isExpanded, func() {
-			buildJobExpandedBody(st, host, bridge, jobID, lookupJob, lbl)
+			buildJobExpandedBody(st, host, bridge, jobID, lookupJob)
 		})
 	})
 }
@@ -113,7 +113,6 @@ func buildJobCardHeader(
 	jobID string,
 	lookupJob func(string) (bgjobs.JobSnapshot, bool),
 	isExpanded func() bool,
-	lbl Labels,
 	ic Icons,
 ) {
 	jobTitle := func(job bgjobs.JobSnapshot) string {
@@ -186,7 +185,7 @@ func buildJobCardHeader(
 					job, ok := lookupJob(jobID)
 					return ok && job.Kind == bgjobs.KindMonitor
 				}, func() {
-					display.Badge(display.BadgeSpec{Text: func() string { return lbl.MonitorBadge }, Tone: display.BadgeInfo})
+					display.Badge(display.BadgeSpec{Text: locales.DiagMonitorBadge, Tone: display.BadgeInfo})
 				})
 			})
 		})
@@ -211,7 +210,7 @@ func buildJobCardHeader(
 				busy:     bridge.busyJobID.Get() == jobID,
 			}
 			if ended {
-				ph.badge, ph.tone = jobOutcomeBadge(job, lbl)
+				ph.badge, ph.tone = jobOutcomeBadge(job)
 			}
 			return ph
 		})
@@ -239,7 +238,7 @@ func buildJobCardHeader(
 			)
 
 			if ph.stopping {
-				display.Badge(display.BadgeSpec{Text: func() string { return lbl.JobStopping }, Tone: display.BadgeWarning})
+				display.Badge(display.BadgeSpec{Text: locales.DiagJobStopping, Tone: display.BadgeWarning})
 				ui.ButtonBase().Key("diag-job-kill-"+jobID).Style(
 					s.Width(theme.HeightSM), s.Height(theme.HeightSM),
 					s.Align(s.Center), s.Justify(s.Center),
@@ -250,7 +249,7 @@ func buildJobCardHeader(
 						}
 						return s.Of(attrs...)
 					}),
-				).Label(lbl.ForceKill).Tooltip(lbl.ForceKill).Disabled(ph.busy).
+				).Label(locales.DiagForceKill).Tooltip(locales.DiagForceKill).Disabled(ph.busy).
 					OnClick(func() {
 						if job, ok := peekJob(host, jobID); ok {
 							st.RequestForceKill(job)
@@ -273,7 +272,7 @@ func buildJobCardHeader(
 					}
 					return s.Of(attrs...)
 				}),
-			).Label(lbl.Stop).Tooltip(lbl.Stop).Disabled(ph.busy).
+			).Label(locales.DiagStop).Tooltip(locales.DiagStop).Disabled(ph.busy).
 				OnClick(func() {
 					if host.OnStopJob == nil {
 						return
@@ -298,7 +297,6 @@ func buildJobEndpoints(
 	host TasksHost,
 	jobID string,
 	epsReader ui.Reader[[]bgjobs.ServiceEndpoint],
-	lbl Labels,
 	ic Icons,
 ) {
 	pal := theme.Reader()
@@ -361,15 +359,15 @@ func buildJobEndpoints(
 						action.IconButton(action.IconSpec{
 							Key:      rowKey + "-open",
 							Icon:     ic.OpenBuiltin,
-							Label:    func() string { return lbl.OpenBuiltin },
-							Tooltip:  func() string { return lbl.OpenBuiltin },
+							Label:    locales.DiagOpenBuiltin,
+							Tooltip:  locales.DiagOpenBuiltin,
 							Size:     theme.HeightXS,
 							IconSize: 12,
 							OnClick:  func() { host.OnOpenURL(ep.URL, host.currentSessionID()) },
 						})
 					}
 					if host.OnOpenExternal != nil {
-						extLabel := lbl.OpenSystem
+						extLabel := locales.DiagOpenSystem()
 						if host.OnOpenURL == nil {
 							extLabel = "在浏览器中打开"
 						}
@@ -386,8 +384,8 @@ func buildJobEndpoints(
 				}
 				action.CopyButton(action.CopySpec{
 					Key:      rowKey + "-copy",
-					Label:    lbl.CopyURL,
-					Tooltip:  lbl.CopyURL,
+					Label:    locales.DiagCopyURL(),
+					Tooltip:  locales.DiagCopyURL(),
 					Text:     func() string { return copyVal },
 					Size:     theme.HeightXS,
 					IconSize: 12,

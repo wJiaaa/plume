@@ -277,10 +277,10 @@ func TestTopRightMetersPlacedLeftOfEnvironmentToggle(t *testing.T) {
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
 	h.tester.Resize(1280, 820)
 
-	reg := h.app.RT.Plugins
+	reg := h.app.RT.Ext.Plugins
 	if reg == nil {
 		reg = stateplugins.NewRegistry()
-		h.app.RT.Plugins = reg
+		h.app.RT.Ext.Plugins = reg
 	}
 	reg.RegisterExternalContributor(stateplugins.ExternalContributor{
 		ID: "ext-titlebar-meters",

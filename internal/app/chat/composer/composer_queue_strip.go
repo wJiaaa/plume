@@ -30,41 +30,68 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 声明 composer 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
-type Host struct {
-	ModelMenu *modelmenu.Host
-	Running   *chatrun.Host
-	Tools     *chattools.Host
-	Cards     *cards.Host
+// ChromeHost 封装输入框嵌入的子域宿主、顶底栏扩展槽与设置入口回调（10 字段）。
+type ChromeHost struct {
+	ModelMenu                   *modelmenu.Host
+	Running                     *chatrun.Host
+	Tools                       *chattools.Host
+	Cards                       *cards.Host
+	BuildSetupStatusBar         func()
+	BuildComposerExtWidgets     func()
+	BuildComposerWorkspaceBar   func()
+	EffectivePermissionLabelFor func(m locales.Messages, cwd string) string
+	OpenCommandsSettings        func()
+	SelectSettingsProvider      func(id string)
+}
 
-	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar func()
-	EffectivePermissionLabelFor                                             func(m locales.Messages, cwd string) string
-	AddAttachmentsFromDialogFor                                             func(cp *pane.ChatPane)
-	AddAttachmentsFromDialog, OpenCommandsSettings                          func()
-	NotifyPopoutWindows, StopCurrent                                        func()
-	TryPasteClipboardImageFor                                               func(cp *pane.ChatPane) bool
-	TryPasteClipboardImage                                                  func() bool
-	RemoveQuote, SelectSettingsProvider, ShowSession, OpenSession           func(id string)
-	SyncSessionWindowDraft, StopSession                                     func(sessionID string)
-	MediaThumbBitmapState                                                   func(path string, maxSide int) (*ui.Bitmap, bool)
-	OpenFilePreview                                                         func(path string)
-	CopyImageToClipboard                                                    func(path string) error
-	CurrentScopeRoots                                                       func() []string
-	DisposeSessionView                                                      func(v *state.SessionView)
-	PushDraftToSessionWindow                                                func(sessionID, text string)
-	SubmitComposer                                                          func(raw string, later bool, setText func(string))
-	SubmitPopoutComposer                                                    func(sessionID, raw string, later bool, setText func(string))
-	SendMessageToViewWithDelivery                                           func(
+// MediaHost 封装输入框附件、剪贴板贴图、引文移除与补全数据源回调（8 字段）。
+type MediaHost struct {
+	AddAttachmentsFromDialog func(cp *pane.ChatPane)
+	TryPasteClipboardImage   func(cp *pane.ChatPane) bool
+	RemoveQuote              func(id string)
+	MediaThumbBitmapState    func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenFilePreview          func(path string)
+	CopyImageToClipboard     func(path string) error
+	CurrentScopeRoots        func() []string
+	EngineSlashCommands      func(agentID, cwd string) []commands.Entry
+}
+
+// SessionSyncHost 封装输入框跨窗口草稿同步、会话跳转、计划模式与快捷键转发回调（8 字段）。
+type SessionSyncHost struct {
+	NotifyPopoutWindows      func()
+	ShowSession              func(id string)
+	OpenSession              func(id string)
+	DisposeSessionView       func(v *state.SessionView)
+	SyncSessionWindowDraft   func(sessionID string)
+	PushDraftToSessionWindow func(sessionID, text string)
+	TogglePlanMode           func(cp *pane.ChatPane)
+	HandleGlobalKey          func(mods ui.Modifiers, key ui.Key) bool
+}
+
+// TurnQueueHost 封装输入框消息提交、停机控制与待发队列重排操作回调（10 字段）。
+type TurnQueueHost struct {
+	SubmitComposer                func(raw string, later bool, setText func(string))
+	SubmitPopoutComposer          func(sessionID, raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery func(
 		v *state.SessionView, allowCreate bool, raw string,
 		atts []state.PendingAttachment, qs []state.DraftQuote,
 		deliver commands.Delivery, later bool,
 	)
-	TogglePlanModeFor                                                         func(sessionID string)
-	TogglePlanMode                                                            func()
-	MoveQueueItem                                                             func(v *state.SessionView, itemID string, delta int)
-	PromoteQueueItemToSteer, SendQueueItemNow, RemoveQueueItem, EditQueueItem func(v *state.SessionView, itemID string)
-	EngineSlashCommands                                                       func(agentID, cwd string) []commands.Entry
-	HandleGlobalKey                                                           func(mods ui.Modifiers, key ui.Key) bool
+	StopCurrent             func()
+	StopSession             func(sessionID string)
+	MoveQueueItem           func(v *state.SessionView, itemID string, delta int)
+	PromoteQueueItemToSteer func(v *state.SessionView, itemID string)
+	SendQueueItemNow        func(v *state.SessionView, itemID string)
+	RemoveQueueItem         func(v *state.SessionView, itemID string)
+	EditQueueItem           func(v *state.SessionView, itemID string)
+}
+
+// Host 组合 composer 包所需的四个正交跨业务域子契约，取代隐式 state.Bus 访问。
+type Host struct {
+	ChromeHost
+	MediaHost
+	SessionSyncHost
+	TurnQueueHost
 }
 
 func (h *Host) orEmpty() *Host {
@@ -76,8 +103,27 @@ func (h *Host) orEmpty() *Host {
 
 type queueRowSnap struct {
 	exists, steered, sortable, running bool
-	idx, steeredCount                  int
+	idx, steeredCount, totalCount      int
 	preview, text                      string
+}
+
+type queueMoreMenuKey struct {
+	locale   string
+	actsHash uint64
+}
+
+func queueMoreActionsHash(acts []stateplugins.QueueActionItem) uint64 {
+	var h uint64 = 1
+	for _, act := range acts {
+		h = kit.FnvMixString(h, act.Key)
+		h = kit.FnvMixString(h, act.Label)
+		if act.Disabled {
+			h = kit.FnvMixString(h, "1")
+		} else {
+			h = kit.FnvMixString(h, "0")
+		}
+	}
+	return h
 }
 
 // buildQueueStripFor 复刻现代极简排队卡片：独立圆角浮层白卡 + 可折叠顶栏 + 极净消息列表与 1.0 OnPointer 拖拽排序。
@@ -88,14 +134,10 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 	openSig, dragRev := ui.NewSignal(true), ui.NewSignal(0)
 	bumpDrag := func() { dragRev.Set(dragRev.Peek() + 1) }
 
-	// 排队 ID 列表用 slices.Equal 短路：流式吐 token 期间队列 ID 列表未变时零重建、零 OnCleanup、不断拖拽。
+	// 排队 ID 列表用 slices.Equal 短路且仅包含人类排队项：流式吐 token 期间 ID 未变时零重建、不断拖拽。
 	queueIDsMemo := ui.NewMemoFunc(func() []string {
 		a.watchDomains(kit.DomainChat, kit.DomainComposer)
-		ids := make([]string, len(view.Queue))
-		for i, it := range view.Queue {
-			ids[i] = it.ID
-		}
-		return ids
+		return humanQueueIDs(view.Queue)
 	}, slices.Equal)
 	ui.Watch(func() uint64 {
 		var h uint64 = 1
@@ -104,15 +146,18 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 		}
 		return h
 	}, func(_, _ uint64) {
-		if view.QueueDragging && (len(view.Queue)-countSteeredQueueItems(view.Queue) <= 1 || !queueHasDragTarget(view)) {
+		human := humanQueueItems(view.Queue)
+		if view.QueueDragging && (len(human)-countSteeredQueueItems(human) <= 1 || !queueHasDragTarget(view)) {
 			resetQueueDrag(view)
 			bumpDrag()
 		}
 	})
 
+	enterSpec := motion.CollapseSpec()
+	enterSpec.HasExit = false
 	ui.Column().Key(pc.scoped("queue-strip")).Style(
 		s.Width(s.Fill), s.Padding(8, 12, 8, 14), s.Gap(2), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.MotionAttr(motion.CollapseSpec()),
+		theme.MotionAttr(enterSpec),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			shadowCol := s.RGBA(0, 0, 0, kit.LerpFloat32(0.06, 0.28, cur.DarkMix))
 			return s.Of(
@@ -160,14 +205,6 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 	})
 }
 
-func countSteeredQueueItems(items []session.QueueItem) (n int) {
-	for _, it := range items {
-		if it.Steered {
-			n++
-		}
-	}
-	return n
-}
 func buildQueuePillBadge(
 	key string,
 	pal ui.Reader[theme.Palette],
@@ -254,9 +291,10 @@ func (a *view) buildQueueItemRow(
 	const rowH float32 = 32
 	snapMemo := ui.NewMemo(func() queueRowSnap {
 		a.watchDomains(kit.DomainChat, kit.DomainComposer)
-		steeredCount := countSteeredQueueItems(view.Queue)
-		normalSortable := len(view.Queue)-steeredCount > 1
-		for idx, q := range view.Queue {
+		human := humanQueueItems(view.Queue)
+		steeredCount := countSteeredQueueItems(human)
+		normalSortable := len(human)-steeredCount > 1
+		for idx, q := range human {
 			if q.ID == itemID {
 				return queueRowSnap{
 					exists:       true,
@@ -265,6 +303,7 @@ func (a *view) buildQueueItemRow(
 					running:      view.Cancel != nil,
 					idx:          idx,
 					steeredCount: steeredCount,
+					totalCount:   len(human),
 					preview:      queueItemPreview(q, readMsgs()),
 					text:         q.Text,
 				}
@@ -386,9 +425,9 @@ func (a *view) bindQueueRowDrag(
 			if !view.QueueDragging {
 				return
 			}
-			minDelta, maxDelta := -float32(view.QueueDragFrom-sn.steeredCount)*rowH, float32(len(view.Queue)-1-view.QueueDragFrom)*rowH
+			minDelta, maxDelta := -float32(view.QueueDragFrom-sn.steeredCount)*rowH, float32(sn.totalCount-1-view.QueueDragFrom)*rowH
 			view.QueueDragDeltaY = min(max(rawDY, minDelta), maxDelta)
-			view.QueueDragTo = min(max(view.QueueDragFrom+int(math.Round(float64(view.QueueDragDeltaY/rowH))), sn.steeredCount), len(view.Queue)-1)
+			view.QueueDragTo = min(max(view.QueueDragFrom+int(math.Round(float64(view.QueueDragDeltaY/rowH))), sn.steeredCount), sn.totalCount-1)
 			bumpDrag()
 		case ui.PointerRelease:
 			if view.QueueDragID != itemID {
@@ -398,8 +437,8 @@ func (a *view) bindQueueRowDrag(
 			resetQueueDrag(view)
 			if dragging {
 				bumpDrag()
-				if from != to && from >= sn.steeredCount && from < len(view.Queue) && a.host.MoveQueueItem != nil {
-					a.host.MoveQueueItem(view, itemID, to-from)
+				if from != to && from >= sn.steeredCount && from < sn.totalCount && a.host.MoveQueueItem != nil {
+					a.host.MoveQueueItem(view, itemID, resolveHumanMoveDelta(view.Queue, from, to))
 					a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 				}
 			}
@@ -415,11 +454,11 @@ func (a *view) bindQueueRowDrag(
 	}
 	el.OnShortcut(0, ui.KeyUp, func() {
 		if sn := snapMemo.Peek(); sn.sortable && sn.idx > sn.steeredCount {
-			moveBy(-1)
+			moveBy(resolveHumanMoveDelta(view.Queue, sn.idx, sn.idx-1))
 		}
 	}).OnShortcut(0, ui.KeyDown, func() {
-		if sn := snapMemo.Peek(); sn.sortable && sn.idx+1 < len(view.Queue) {
-			moveBy(1)
+		if sn := snapMemo.Peek(); sn.sortable && sn.idx+1 < sn.totalCount {
+			moveBy(resolveHumanMoveDelta(view.Queue, sn.idx, sn.idx+1))
 		}
 	})
 	ui.OnCleanup(func() { clearDrag(false) })
@@ -443,7 +482,7 @@ func (a *view) buildQueueRowActions(
 	}
 	pluginActsMemo := ui.NewMemoFunc(func() []stateplugins.QueueActionItem {
 		a.watchDomains(kit.DomainPlugins)
-		if a.RT == nil || a.RT.Plugins == nil {
+		if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 			return nil
 		}
 		req := stateplugins.QueueActionReq{
@@ -453,9 +492,10 @@ func (a *view) buildQueueRowActions(
 			ItemText:  snapMemo.Get().text,
 			IsChild:   pc.cp.IsChild(),
 		}
-		return a.RT.Plugins.QueueActions(req, readMsgs())
+		return a.RT.Ext.Plugins.QueueActions(req, readMsgs())
 	}, nil)
 
+	c := ui.Current()
 	hasPluginActs := ui.NewMemo(func() bool { return len(pluginActsMemo.Get()) > 0 })
 	moreOpen := ui.NewSignal(false)
 	var moreEl ui.Element
@@ -463,6 +503,7 @@ func (a *view) buildQueueRowActions(
 	msgFn := func(f func(locales.Messages) string) func() string {
 		return func() string { return f(readMsgs()) }
 	}
+	moreLabel := msgFn(locales.Messages.CommonMoreActions)
 	actionBtn := func(prefix string, icon *ui.SVG, label func(locales.Messages) string, danger bool, fn func(*state.SessionView, string)) {
 		lbl := msgFn(label)
 		a.queueIconButton(pc.scoped(prefix+itemID), icon, lbl, lbl, danger, runItem(fn))
@@ -496,8 +537,8 @@ func (a *view) buildQueueRowActions(
 			kit.IconButton(kit.IconButtonSpec{
 				Key:      pc.scoped("qmore-" + itemID),
 				Icon:     icons.MoreHorizontal,
-				Label:    func() string { return "更多操作" },
-				Tooltip:  func() string { return "更多操作" },
+				Label:    moreLabel,
+				Tooltip:  moreLabel,
 				Size:     26,
 				IconSize: 14,
 				Radius:   p.RSM,
@@ -516,33 +557,43 @@ func (a *view) buildQueueRowActions(
 			Align:     kit.PopoverAlignEnd,
 			Width:     180,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return "更多操作" },
+			Label:     moreLabel,
 			OnClose:   func() { moreOpen.Set(false) },
 			Body: func(_ ui.Element) {
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-					Key:   pc.scoped("qmore-edit-" + itemID),
-					Icon:  icons.Pencil,
-					Label: ui.Untrack(readMsgs).ChatEditMessageLabel(),
-					OnClick: func() {
-						moreOpen.Set(false)
-						runItem(a.host.EditQueueItem)()
-					},
-				})
-				for _, item := range ui.Untrack(pluginActsMemo.Get) {
-					act := item
+				ui.DynamicOn(func() queueMoreMenuKey {
+					return queueMoreMenuKey{
+						locale:   c.Locale(),
+						actsHash: queueMoreActionsHash(pluginActsMemo.Get()),
+					}
+				}, func(k queueMoreMenuKey) {
+					editLabel := locales.In(k.locale).ChatEditMessageLabel()
 					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
-						Key:      pc.scoped("qplug-" + itemID + "-" + act.Key),
-						Icon:     act.Icon,
-						Label:    act.Label,
-						Disabled: act.Disabled,
+						Key:   pc.scoped("qmore-edit-" + itemID),
+						Icon:  icons.Pencil,
+						Title: editLabel,
+						Label: editLabel,
 						OnClick: func() {
 							moreOpen.Set(false)
-							if act.OnClick != nil {
-								act.OnClick()
-							}
+							runItem(a.host.EditQueueItem)()
 						},
 					})
-				}
+					for _, item := range pluginActsMemo.Peek() {
+						act := item
+						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							Key:      pc.scoped("qplug-" + itemID + "-" + act.Key),
+							Icon:     act.Icon,
+							Title:    act.Label,
+							Label:    act.Label,
+							Disabled: act.Disabled,
+							OnClick: func() {
+								moreOpen.Set(false)
+								if act.OnClick != nil {
+									act.OnClick()
+								}
+							},
+						})
+					}
+				})
 			},
 		})
 	})
@@ -564,7 +615,4 @@ func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip func() strin
 		Tone:     tone,
 		OnClick:  onClick,
 	})
-}
-func queueHasDragTarget(view *state.SessionView) bool {
-	return slices.ContainsFunc(view.Queue, func(it session.QueueItem) bool { return it.ID == view.QueueDragID && !it.Steered })
 }

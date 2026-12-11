@@ -147,3 +147,91 @@ func (p *ChatPane) SetApprovalExpandFloor(h float32) {
 		setMeasuredDim(p.EnsureApprovalExpandFloor(), h, true)
 	}
 }
+
+// EnsureStageW 返回窗格实时总宽度（未扣除右侧停靠栏）的响应式信号，供首帧同步对齐舞台宽度。
+func (p *ChatPane) EnsureStageW() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.StageWSig == nil {
+		initW := p.StageW
+		if initW <= 0 {
+			initW = p.PaneRect.W
+		}
+		p.StageWSig = ui.NewSignal(initW)
+	}
+	return p.StageWSig
+}
+
+// SetStageW 同步更新窗格总宽度与响应式信号（阈值 0.5px 防抖）。
+func (p *ChatPane) SetStageW(w float32) {
+	if p == nil || w <= 0 {
+		return
+	}
+	p.StageW = w
+	setMeasuredDim(p.EnsureStageW(), w, false)
+}
+
+// EnsureEffDockH 返回当前窗格底部联合占高平滑结果（effDockH）的响应式观测信号。
+func (p *ChatPane) EnsureEffDockH() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.EffDockHSig == nil {
+		p.EffDockHSig = ui.NewSignal(float32(0))
+	}
+	return p.EffDockHSig
+}
+
+// SetEffDockH 记录当前窗格底部联合占高平滑值（允许归零，阈值 0.5px 防抖）。
+func (p *ChatPane) SetEffDockH(h float32) {
+	if p != nil {
+		setMeasuredDim(p.EnsureEffDockH(), h, true)
+	}
+}
+
+// EnsureSessionEpoch 返回窗格会话切换世代信号，用于驱动跨会话底部占高与停靠动画首帧瞬切。
+func (p *ChatPane) EnsureSessionEpoch() *ui.Signal[uint64] {
+	if p == nil {
+		return nil
+	}
+	if p.SessionEpochSig == nil {
+		p.SessionEpochSig = ui.NewSignal(uint64(0))
+	}
+	return p.SessionEpochSig
+}
+
+// EnsureDockSnapDone 返回会话切换后首帧底部输入区测量完成信号，供底栏平滑高度机结束瞬切窗口。
+func (p *ChatPane) EnsureDockSnapDone() *ui.Signal[uint64] {
+	if p == nil {
+		return nil
+	}
+	if p.DockSnapDoneSig == nil {
+		p.DockSnapDoneSig = ui.NewSignal(uint64(0))
+	}
+	return p.DockSnapDoneSig
+}
+
+// CompleteDockSnap 在切会话首帧 DrawOver 后由 c.Post 调用，落地最新 dockH 并关闭瞬切窗口。
+func (p *ChatPane) CompleteDockSnap(h float32) {
+	if p == nil {
+		return
+	}
+	if h > 0 {
+		p.SetComposerDockH(h)
+	}
+	sig := p.EnsureDockSnapDone()
+	sig.Set(sig.Peek() + 1)
+}
+
+// BumpSessionEpoch 递增窗格跨会话测量世代，并立即清零旧会话的审批退场/展开预推态。
+func (p *ChatPane) BumpSessionEpoch() {
+	if p == nil {
+		return
+	}
+	p.SetApprovalExiting(false)
+	p.SetApprovalExpandFloor(0)
+	p.DockSnapPending = true
+	sig := p.EnsureSessionEpoch()
+	sig.Set(sig.Peek() + 1)
+}

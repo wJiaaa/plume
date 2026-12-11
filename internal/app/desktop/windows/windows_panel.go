@@ -53,8 +53,12 @@ func (a *view) popoutPanelTab(tabID int) {
 		Tab:            tab,
 	}
 
+	tabLabel := ""
+	if a.host.PanelTabLabel != nil {
+		tabLabel = a.host.PanelTabLabel(tab, locales.In(locales.ActiveLocale()))
+	}
 	opts := mygo.WindowOptions{
-		Title:          a.host.PanelTabLabel(tab) + " — Plume",
+		Title:          tabLabel + " — Plume",
 		Width:          720,
 		Height:         560,
 		MinWidth:       360,
@@ -105,8 +109,12 @@ func (a *view) popoutPanelTab(tabID int) {
 		if a.host.PanelTabNeedsCloseConfirm(pw.Tab) {
 			e.PreventDefault()
 			a.RT.Dispatch(func() {
-				a.Overlays.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
-					Title:  a.host.PanelTabLabel(pw.Tab),
+				closeTitle := ""
+				if a.host.PanelTabLabel != nil {
+					closeTitle = a.host.PanelTabLabel(pw.Tab, locales.In(locales.ActiveLocale()))
+				}
+				a.Overlays.Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+					Title:  closeTitle,
 					Popout: pw,
 				}
 				a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
@@ -177,7 +185,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		return
 	}
 	a.Settings.SettingsOpen = false
-	a.Overlays.CmdKOpen = false
+	a.Overlays.CmdK.Open = false
 	a.CloseTransientPopovers()
 	pw.Docking = true
 	ownerID := pw.OwnerSessionID
@@ -308,8 +316,8 @@ func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
 			ui.Text(func() string {
 				a.Signals.Watch(kit.DomainPanel)
 				m := locales.In(c.Locale())
-				if a.host.PanelTabLabelFor != nil {
-					return a.host.PanelTabLabelFor(pw.Tab, m)
+				if a.host.PanelTabLabel != nil {
+					return a.host.PanelTabLabel(pw.Tab, m)
 				}
 				return ""
 			}).Style(

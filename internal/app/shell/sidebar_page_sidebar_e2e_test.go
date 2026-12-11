@@ -90,7 +90,7 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 	dumpSSHSidebarShot(t, h, "01_ssh_light_empty")
 
 	// 2. 向内置 plume.ssh 插件加密主机库写入多环境主机，验证置顶/分组/未分组渲染。
-	rawPlug, ok := h.app.RT.Plugins.Plugin(domainssh.PluginID)
+	rawPlug, ok := h.app.RT.Ext.Plugins.Plugin(domainssh.PluginID)
 	if !ok {
 		t.Fatal("未找到已注册的 plume.ssh 内置插件")
 	}
@@ -247,7 +247,7 @@ func TestPullRequestsCustomSidebarFullShellE2E(t *testing.T) {
 	}
 
 	// 2. 向内置 plume.pull-requests 注入 mock 账号与 PR，验证已登录侧栏刷新胶囊齐平、分组列表与选中切换。
-	rawPlug, ok := h.app.RT.Plugins.Plugin(domainpr.PluginID)
+	rawPlug, ok := h.app.RT.Ext.Plugins.Plugin(domainpr.PluginID)
 	if !ok {
 		t.Fatal("未找到已注册的 plume.pull-requests 内置插件")
 	}

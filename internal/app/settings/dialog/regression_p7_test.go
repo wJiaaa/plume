@@ -96,7 +96,7 @@ func TestP7RetryNumberFieldContinuousStepKeepsFocus(t *testing.T) {
 func TestP7PersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.RT.ExtBundle = &toolsext.Bundle{
+	h.app.RT.Ext.ExtBundle = &toolsext.Bundle{
 		Memory: corememory.NewStore(h.app.DataDir, nil),
 	}
 	// 写入已持久化的自定义指令，验证二次打开后丢弃脏草稿并还原持久化内容。
@@ -291,7 +291,7 @@ func TestP7SettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 func TestP7CommandsDiagnosticsReactsToWorkspaceSwitch(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.RT.ExtBundle = &toolsext.Bundle{
+	h.app.RT.Ext.ExtBundle = &toolsext.Bundle{
 		Commands: &skills.CommandManager{
 			AppDataDir: h.app.DataDir,
 			ClaudeHome: t.TempDir(),

@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state/environment"
 	"plume/internal/core/workspace/project/scripts"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
@@ -26,19 +27,18 @@ func (scriptsProvider) ID() environment.SectionID { return SectionScripts }
 func (scriptsProvider) Place() environment.Place  { return environment.PlaceHead }
 func (scriptsProvider) Order() int                { return 10 }
 func (scriptsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionScripts
+	return ctx.Messages.EnvRegSectionScripts()
 }
 
 // Attention 始终返回空字符串：项目脚本（含运行中 dev server）不点亮顶栏 attention。
 func (scriptsProvider) Attention(ProviderContext) string { return "" }
 
 func (scriptsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:    SectionScripts,
 		Place: environment.PlaceHead,
 		Order: 10,
-		Label: lbl.SectionScripts,
+		Label: ctx.Messages.EnvRegSectionScripts(),
 	}
 	if !ctx.Host.HasProject && strings.TrimSpace(ctx.ProjectID) == "" {
 		return snap
@@ -68,7 +68,6 @@ func resolvePrimaryScript(ctx ProviderContext) (scripts.ProjectScript, bool) {
 }
 
 func renderScriptsEntry(ctx ProviderContext) {
-	lbl := ctx.labels()
 	ic := ctx.icons()
 	rt := ctx.Runtime
 	var openFunc func() bool
@@ -104,7 +103,7 @@ func renderScriptsEntry(ctx ProviderContext) {
 			targetURL = fmt.Sprintf("http://127.0.0.1:%d/", run.Port)
 		}
 		if targetURL != "" {
-			tip = lbl.OpenPortTip(targetURL)
+			tip = ctx.Messages.EnvRegOpenPortTip(targetURL)
 			onClick = func() { ctx.openURL(targetURL) }
 		} else if run.JobID != "" && ctx.OnOpenJob != nil {
 			sid := ctx.Host.SessionID
@@ -112,8 +111,10 @@ func renderScriptsEntry(ctx ProviderContext) {
 			onClick = func() { ctx.OnOpenJob(sid, jid) }
 		}
 		var onStop func()
+		actionLabel := ""
 		if ctx.OnStopScript != nil {
 			onStop = func() { ctx.OnStopScript(run) }
+			actionLabel = locales.EnvRegStopAction()
 		}
 		table.EnvironmentRow(table.EnvironmentRowSpec{
 			Key:            "env-scripts-running",
@@ -124,7 +125,7 @@ func renderScriptsEntry(ctx ProviderContext) {
 			RingColor:      environment.CardSurfaceColor(theme.Peek()),
 			Tip:            tip,
 			OnClick:        onClick,
-			ActionLabel:    lbl.StopAction,
+			ActionLabel:    actionLabel,
 			ActionDisabled: rt != nil && rt.BusyScriptID == run.ScriptID && run.ScriptID != "",
 			OnAction:       onStop,
 		})
@@ -138,9 +139,9 @@ func renderScriptsEntry(ctx ProviderContext) {
 			Key:       "env-scripts-split",
 			Icon:      ic.ScriptIcon(prim.Icon),
 			Title:     prim.Name,
-			Tip:       lbl.RunScriptTip(prim.Name),
-			AriaLabel: lbl.SectionScripts,
-			MenuLabel: lbl.ScriptActions,
+			Tip:       ctx.Messages.EnvRegRunScriptTip(prim.Name),
+			AriaLabel: ctx.Messages.EnvRegSectionScripts(),
+			MenuLabel: ctx.Messages.EnvRegScriptActions(),
 			Open:      openFunc,
 			Anchor:    anchor,
 			OnClick: func() {
@@ -162,9 +163,9 @@ func renderScriptsEntry(ctx ProviderContext) {
 		table.EnvironmentSplitRow(table.EnvironmentSplitRowSpec{
 			Key:         "env-scripts-import-entry",
 			Icon:        ic.Configure,
-			Title:       lbl.SectionScripts,
-			AriaLabel:   lbl.SectionScripts,
-			MenuLabel:   lbl.ScriptActions,
+			Title:       locales.EnvRegSectionScripts(),
+			AriaLabel:   ctx.Messages.EnvRegSectionScripts(),
+			MenuLabel:   ctx.Messages.EnvRegScriptActions(),
 			Open:        openFunc,
 			Anchor:      anchor,
 			OnMenuClick: toggleMenu,
@@ -176,7 +177,7 @@ func renderScriptsEntry(ctx ProviderContext) {
 	table.EnvironmentRow(table.EnvironmentRowSpec{
 		Key:   "env-scripts-empty-add",
 		Icon:  ic.Add,
-		Title: lbl.AddProjectScript,
+		Title: locales.EnvRegAddProjectScript(),
 		OnClick: func() {
 			if ctx.OnAddScript != nil {
 				ctx.OnAddScript()
@@ -190,7 +191,6 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 	if rt == nil {
 		return
 	}
-	lbl := ctx.labels()
 	ic := ctx.icons()
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       "env-scripts-popover",
@@ -202,7 +202,7 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 		MaxHeight: overlay.PopoverMaxHeight,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.ScriptActions },
+		Label:     locales.EnvRegScriptActions,
 		OnClose: func() {
 			rt.ScriptsMenuOpen = false
 			rt.Touch()
@@ -216,7 +216,7 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 				if len(ctx.Scripts) > 0 {
 					overlay.MenuSeparator()
 				}
-				overlay.MenuSection("env-scripts-repo-head", lbl.FromRepoFile, theme.Space4)
+				overlay.MenuSection("env-scripts-repo-head", locales.EnvRegFromRepoFile(), theme.Space4)
 				for i, raw := range ctx.ImportableScripts {
 					cand := raw
 					overlay.MenuItem(overlay.MenuItemSpec{
@@ -225,7 +225,7 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 						Icon:         ic.ScriptIcon(cand.Icon),
 						IconSize:     14,
 						TrailingIcon: ic.Import,
-						Tooltip:      lbl.ImportLabel(cand.Name),
+						Tooltip:      locales.EnvRegImportLabel(cand.Name),
 						OnClick: func() {
 							rt.ScriptsMenuOpen = false
 							rt.Touch()
@@ -241,7 +241,7 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 			}
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      "env-script-add",
-				Title:    lbl.AddScript,
+				Title:    locales.EnvRegAddScript(),
 				Icon:     ic.Add,
 				IconSize: 14,
 				OnClick: func() {
@@ -258,7 +258,6 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 
 func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderContext) {
 	r := theme.Reader()
-	lbl := ctx.labels()
 	ic := ctx.icons()
 	rt := ctx.Runtime
 	row := ui.Row().Key(key).Style(
@@ -306,8 +305,8 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 			action.IconButton(action.IconSpec{
 				Key:      key + "-edit",
 				Icon:     ic.Edit,
-				Label:    func() string { return lbl.EditScriptLabel(sc.Name) },
-				Tooltip:  func() string { return lbl.EditScriptLabel(sc.Name) },
+				Label:    func() string { return locales.EnvRegEditScriptLabel(sc.Name) },
+				Tooltip:  func() string { return locales.EnvRegEditScriptLabel(sc.Name) },
 				Size:     22,
 				IconSize: 12,
 				Radius:   r.Peek().RSM,

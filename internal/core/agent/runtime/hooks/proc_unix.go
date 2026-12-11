@@ -37,4 +37,5 @@ func startHookProcess(cmd *exec.Cmd) (*hookProcHandle, error) {
 	return &hookProcHandle{}, nil
 }
 
+// Close 释放 Unix 钩子进程组句柄（Unix 平台无需额外内核资源回收）。
 func (h *hookProcHandle) Close() {}

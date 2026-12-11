@@ -63,7 +63,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 		ID:          "test-ext-ui",
 		Contributor: extAdapter,
 	})
-	h.app.RT.Plugins = reg
+	h.app.RT.Ext.Plugins = reg
 
 	// 1. 发布纯图标 composer_item 与 native_settings，验证按钮显示、点击携带 gestureToken。
 	h.app.PluginSurfaces.SetSurfaces([]pluginsurface.Surface{

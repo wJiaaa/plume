@@ -162,8 +162,8 @@ type Plugin struct {
 func New(a *state.App, h *Host) *Plugin {
 	dataDir := ""
 	if a != nil {
-		if a.RT != nil && strings.TrimSpace(a.RT.DataDir) != "" {
-			dataDir = strings.TrimSpace(a.RT.DataDir)
+		if a.RT != nil && strings.TrimSpace(a.RT.Data.DataDir) != "" {
+			dataDir = strings.TrimSpace(a.RT.Data.DataDir)
 		} else {
 			dataDir = strings.TrimSpace(a.DataDir)
 		}

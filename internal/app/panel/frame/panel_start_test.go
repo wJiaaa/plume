@@ -83,14 +83,6 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 				},
 			},
 		},
-		Composer: state.ComposerUIState{
-			Ac: state.ComposerAutocompleteState{
-				Skills: []state.LocalSkill{
-					{Name: "unslop", Description: "去除 AI 味文案", Path: "/skills/unslop/SKILL.md"},
-					{Name: "mygo-maintenance", Description: "MyGo 原生维护指南", Path: "/skills/mygo-maintenance/SKILL.md"},
-				},
-			},
-		},
 		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{
 				"/repo": {
@@ -111,8 +103,14 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 			NextPanelTabID:   1,
 		},
 		RT: &state.Runtime{
-			Wakeups: wakesMgr,
+			Ext: &state.ExtensionHub{
+				Wakeups: wakesMgr,
+			},
 		},
+	}
+	a.Composer.Ac.Skills = []state.LocalSkill{
+		{Name: "unslop", Description: "去除 AI 味文案", Path: "/skills/unslop/SKILL.md"},
+		{Name: "mygo-maintenance", Description: "MyGo 原生维护指南", Path: "/skills/mygo-maintenance/SKILL.md"},
 	}
 
 	h := &Host{

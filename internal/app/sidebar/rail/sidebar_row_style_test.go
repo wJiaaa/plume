@@ -107,7 +107,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		},
 		CurrentID:   "s-idle",
 		SessionList: sidebarsess.NewSessionListState(),
-		RT:          &state.Runtime{Plugins: reg},
+		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	a.SessionList.Activity["s-done"] = state.ActivityDone
 

@@ -58,16 +58,16 @@ func BuildPRSection(
 		}
 		key := pr.Key
 		items = append(items, SectionItem{
-			Key:         key,
-			Title:       title,
-			Subtitle:    pr.Repo,
-			Trailing:    fmt.Sprintf("#%d", pr.Number),
-			Tooltip:     fmt.Sprintf("#%d %s (%s)", pr.Number, title, pr.Repo),
-			SearchText:  fmt.Sprintf("%s #%d %s", pr.Repo, pr.Number, title),
-			Icon:        ic,
-			IconColorFn: icColFn,
-			Tone:        tone,
-			Running:     itemRunning,
+			Key:        key,
+			Title:      title,
+			Subtitle:   pr.Repo,
+			Trailing:   fmt.Sprintf("#%d", pr.Number),
+			Tooltip:    fmt.Sprintf("#%d %s (%s)", pr.Number, title, pr.Repo),
+			SearchText: fmt.Sprintf("%s #%d %s", pr.Repo, pr.Number, title),
+			Icon:       ic,
+			IconColor:  icColFn,
+			Tone:       tone,
+			Running:    itemRunning,
 			OnClick: func() {
 				if onOpenPR != nil {
 					onOpenPR(key)

@@ -74,9 +74,13 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-active",
 		Prefs:     state.Preferences{ReduceMotion: "on"},
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
-	h := &Host{ProjectNameForSession: func(session.Summary) string { return "" }}
+	h := &Host{
+		SessionActionsHost: SessionActionsHost{
+			ProjectNameForSession: func(session.Summary) string { return "" },
+		},
+	}
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -86,8 +90,8 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 
 	// 1. 打开 Cmd+K 并按插件自定义关键字过滤，点击执行。
-	a.Overlays.CmdKOpen = true
-	a.Overlays.CmdKQuery = "dual-pane"
+	a.Overlays.CmdK.Open = true
+	a.Overlays.CmdK.Query = "dual-pane"
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Frame()
@@ -101,22 +105,22 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 		t.Fatalf("点击插件 Cmd+K 条目失败: %v", err)
 	}
 	tester.Frame()
-	if stub.ran != 1 || a.Overlays.CmdKOpen {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdKOpen)
+	if stub.ran != 1 || a.Overlays.CmdK.Open {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdK.Open)
 	}
 
 	// 2. 再次打开 Cmd+K，通过回车执行聚焦条目。
-	a.Overlays.CmdKOpen = true
-	a.Overlays.CmdKQuery = "splitview"
-	a.Overlays.CmdKActive = 0
+	a.Overlays.CmdK.Open = true
+	a.Overlays.CmdK.Query = "splitview"
+	a.Overlays.CmdK.Active = 0
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Frame()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if stub.ran != 2 || a.Overlays.CmdKOpen {
-		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdKOpen)
+	if stub.ran != 2 || a.Overlays.CmdK.Open {
+		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdK.Open)
 	}
 	assertReactiveClean(t, tester)
 }
@@ -147,11 +151,13 @@ func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
 				"s-bg":    state.ActivityDone,
 			},
 		},
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
-		HasPendingApprovalForSession: func(string) bool { return false },
-		IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+		SessionActionsHost: SessionActionsHost{
+			HasPendingApprovalForSession: func(string) bool { return false },
+			IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+		},
 	}
 
 	m := locales.In("zh-Hans")
@@ -242,9 +248,13 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"sess-1": {Id: "sess-1"},
 		},
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
-	h := &Host{OpenSession: func(string) {}}
+	h := &Host{
+		SessionActionsHost: SessionActionsHost{
+			OpenSession: func(string) {},
+		},
+	}
 	a.Overlays.EnvCard.SectionsMenu = false
 
 	tester := ui.NewTester(func() {
@@ -354,12 +364,14 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 				"sub-orphan": state.ActivityFailed,
 			},
 		},
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
-		HasPendingApprovalForSession: func(sid string) bool { return sid == "sub-child" },
-		IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
-		OpenSession:                  func(sid string) { opened = append(opened, sid) },
+		SessionActionsHost: SessionActionsHost{
+			HasPendingApprovalForSession: func(sid string) bool { return sid == "sub-child" },
+			IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+			OpenSession:                  func(sid string) { opened = append(opened, sid) },
+		},
 	}
 
 	m := locales.In("zh-Hans")
@@ -383,10 +395,10 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	}
 
 	// 渲染通知菜单并分别点击插件通知项与归并后的父会话通知项。
-	a.Overlays.NotifyMenuOpen = true
+	a.Overlays.Popovers.NotifyOpen = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ui.Box().Key("notify-btn").Style(s.Width(28), s.Height(28)).Ref(&a.Overlays.NotifyBtnHandle)
+			ui.Box().Key("notify-btn").Style(s.Width(28), s.Height(28)).Ref(&a.Overlays.Popovers.NotifyBtnHandle)
 			(&view{App: a, host: h}).buildNotifyMenu()
 		})
 	}, 640, 480)
@@ -400,7 +412,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 		t.Fatalf("带 OnClick 的插件通知项应调用自定义回调：clicked=%d opened=%v", plug.pluginClicked, opened)
 	}
 
-	a.Overlays.NotifyMenuOpen = true
+	a.Overlays.Popovers.NotifyOpen = true
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("父顶层会话 · " + m.NotifyStatusApproval()); err != nil {

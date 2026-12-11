@@ -67,8 +67,10 @@ func newHubSlideFixture(pluginCount int, includeConnectors, extraShelves bool) *
 	}
 	fx.hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
 	fx.host = HubHost{
-		HasTopWindowHeader: true,
-		OnLoadMarketReadme: func(e coremarket.Entry) { fx.openedIDs = append(fx.openedIDs, e.ID) },
+		WorkspaceContextHost: WorkspaceContextHost{HasTopWindowHeader: true},
+		MarketOpsHost: MarketOpsHost{
+			OnLoadMarketReadme: func(e coremarket.Entry) { fx.openedIDs = append(fx.openedIDs, e.ID) },
+		},
 	}
 	return fx
 }

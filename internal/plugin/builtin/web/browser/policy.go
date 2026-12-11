@@ -5,11 +5,13 @@ package browser
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"plume/internal/core/workspace"
@@ -284,6 +286,9 @@ func hasRawTraversalSegment(p string) bool {
 
 func isSensitiveLocalPath(realPath, homeDir, dataDir string) bool {
 	canonTarget := workspace.CanonicalizePath(realPath)
+	if workspace.IsSecretPath(canonTarget) {
+		return true
+	}
 	slashed := strings.ToLower(filepath.ToSlash(canonTarget))
 	blockedPrefixes := []string{
 		"/etc/", "/private/etc/", "/var/db/", "/private/var/db/",
@@ -352,4 +357,192 @@ func looksLikeHostOrLoopback(s string) bool {
 	}
 	dot := strings.LastIndexByte(host, '.')
 	return dot > 0 && dot < len(host)-1 && len(host)-dot-1 >= 2
+}
+
+// isCanonicalMirrorOrigin 放行安全的同站规范镜像跳转（禁止 HTTPS→HTTP 降级、禁止私网/回环与任意兄弟子域）：
+// 1. 同一主机的 http→https 升级或裸域↔www. 切换；
+// 2. 必应官方区域镜像（www.bing.com / bing.com / cn.bing.com / global.bing.com）；
+// 3. 维基百科桌面端↔移动版（<lang>.wikipedia.org ↔ <lang>.m.wikipedia.org）。
+func isCanonicalMirrorOrigin(fromOrigin, toOrigin string) bool {
+	fromScheme, _, fromHost, ok1 := NormalizeOrigin(fromOrigin)
+	toScheme, _, toHost, ok2 := NormalizeOrigin(toOrigin)
+	if !ok1 || !ok2 || IsPrivateOrLoopbackHost(fromHost) || IsPrivateOrLoopbackHost(toHost) {
+		return false
+	}
+	if fromScheme == "https" && toScheme != "https" {
+		return false
+	}
+	fromURL, err1 := url.Parse(fromOrigin)
+	toURL, err2 := url.Parse(toOrigin)
+	if err1 != nil || err2 != nil || fromURL.Port() != toURL.Port() {
+		return false
+	}
+	if strings.TrimPrefix(fromHost, "www.") == strings.TrimPrefix(toHost, "www.") {
+		return true
+	}
+	if toScheme == "https" && isBingOfficialHost(fromHost) && isBingOfficialHost(toHost) {
+		return true
+	}
+	return toScheme == "https" && sameWikipediaLangHost(fromHost, toHost)
+}
+
+func isBingOfficialHost(host string) bool {
+	switch host {
+	case "bing.com", "www.bing.com", "cn.bing.com", "global.bing.com":
+		return true
+	default:
+		return false
+	}
+}
+
+func sameWikipediaLangHost(a, b string) bool {
+	normWiki := func(h string) (string, bool) {
+		if !strings.HasSuffix(h, ".wikipedia.org") {
+			return "", false
+		}
+		prefix := strings.TrimSuffix(strings.TrimSuffix(h, ".wikipedia.org"), ".m")
+		if prefix == "" || strings.Contains(prefix, ".") {
+			return "", false
+		}
+		return prefix, true
+	}
+	la, ok1 := normWiki(a)
+	lb, ok2 := normWiki(b)
+	return ok1 && ok2 && la == lb
+}
+
+func hasRealPageTitle(title, pageURL string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" || t == strings.TrimSpace(pageURL) {
+		return false
+	}
+	lower := strings.ToLower(t)
+	return !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://")
+}
+
+// IsCloudMetadataHost 判断主机名或 IP 是否命中云元数据服务或高危 SSRF 地址黑名单
+// （如 169.254.0.0/16、fe80::/10、fd00:ec2::254、100.100.100.200、192.0.0.192、0.0.0.0 与主流云厂商 metadata 主机名）。
+// 本地回环开发地址（localhost / 127.0.0.1 / ::1）不在此黑名单中，以便「完全访问」下顺畅调试本地页面。
+func IsCloudMetadataHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.Trim(host, "[]")))
+	h = strings.TrimSuffix(h, ".")
+	if h == "" {
+		return false
+	}
+	switch h {
+	case "metadata", "metadata.google.internal", "metadata.goog",
+		"instance-data", "instance-data.ec2.internal",
+		"metadata.azure.internal", "metadata.tencentyun.com", "metadata.aliyun.internal":
+		return true
+	}
+	if strings.HasSuffix(h, ".metadata.internal") || strings.HasSuffix(h, ".metadata.google.internal") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return isCloudMetadataAddr(addr)
+	}
+	// 按 WHATWG URL IPv4 解析器规则复检 1–4 段十进制/十六进制(0x)/八进制(0前缀)及缩略段编码
+	// （如 0251.0376.0251.0376、0xa9.0xfe.0xa9.0xfe、169.254.43518、169.16689662、2852039166）。
+	if addr, ok := parseWHATWGIPv4(h); ok {
+		return isCloudMetadataAddr(addr)
+	}
+	return false
+}
+
+func parseWHATWGIPv4(host string) (netip.Addr, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) == 0 || len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	nums := make([]uint64, len(parts))
+	for i, part := range parts {
+		n, ok := parseWHATWGIPv4Number(part)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		nums[i] = n
+	}
+	lastIdx := len(nums) - 1
+	for i := 0; i < lastIdx; i++ {
+		if nums[i] > 255 {
+			return netip.Addr{}, false
+		}
+	}
+	maxLast := uint64(1) << (8 * uint(5-len(nums)))
+	if nums[lastIdx] >= maxLast {
+		return netip.Addr{}, false
+	}
+	var ip uint32
+	for i := 0; i < lastIdx; i++ {
+		ip += uint32(nums[i]) << (8 * uint(3-i))
+	}
+	ip += uint32(nums[lastIdx])
+	return netip.AddrFrom4([4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)}), true
+}
+
+func parseWHATWGIPv4Number(part string) (uint64, bool) {
+	if part == "" {
+		return 0, false
+	}
+	base := 10
+	digits := part
+	if strings.HasPrefix(part, "0x") {
+		base = 16
+		digits = part[2:]
+		if digits == "" {
+			return 0, true
+		}
+	} else if len(part) > 1 && part[0] == '0' {
+		base = 8
+		digits = part[1:]
+	}
+	for i := 0; i < len(digits); i++ {
+		c := digits[i]
+		switch base {
+		case 8:
+			if c < '0' || c > '7' {
+				return 0, false
+			}
+		case 10:
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+		case 16:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return 0, false
+			}
+		}
+	}
+	v, err := strconv.ParseUint(digits, base, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+func isCloudMetadataAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	if addr.Is4() {
+		b := addr.As4()
+		if (b[0] == 100 && b[1] == 100 && b[2] == 100 && b[3] == 200) ||
+			(b[0] == 192 && b[1] == 0 && b[2] == 0 && b[3] == 192) {
+			return true
+		}
+	}
+	if addr.String() == "fd00:ec2::254" {
+		return true
+	}
+	return false
+}
+
+// IsCloudMetadataURL 判断 http/https URL 的目标主机是否命中云元数据/SSRF 黑名单。
+func IsCloudMetadataURL(rawURL string) bool {
+	_, _, host, ok := NormalizeOrigin(rawURL)
+	if !ok {
+		return false
+	}
+	return IsCloudMetadataHost(host)
 }

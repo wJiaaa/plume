@@ -257,7 +257,7 @@ func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildHookRunsModal(runsState, HookRunsHost{
-			Records:    records,
+			Records:    func() []hooks.RunRecord { return records },
 			OnCopyText: func(text string) { copied = text },
 		})
 	}, 900, 760)

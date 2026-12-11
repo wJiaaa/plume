@@ -18,6 +18,7 @@ import (
 // APIFormat 定义供应商使用的上游模型协议格式，与 Electron 版 Plume 保持完全一致。
 type APIFormat string
 
+// APIOpenAIResponses 等常量标识当前支持的三大上游大模型线协议格式。
 const (
 	APIOpenAIResponses   APIFormat = "openai-responses"
 	APIOpenAIChat        APIFormat = "openai-chat-completions"

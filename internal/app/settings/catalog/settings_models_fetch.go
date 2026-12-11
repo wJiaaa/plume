@@ -158,15 +158,15 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 						BottomInset: 4,
 					}, func() {
 						type fetchListKey struct {
-							query    string
-							listRev  uint64
-							settings uint64
+							query   string
+							rowsSig uint64
 						}
 						ui.DynamicOn(func() fetchListKey {
+							_ = listRev.Get()
+							_ = a.Signals.Watch(kit.DomainSettings)
 							return fetchListKey{
-								query:    searchSig.Get(),
-								listRev:  listRev.Get(),
-								settings: a.Signals.Watch(kit.DomainSettings),
+								query:   searchSig.Get(),
+								rowsSig: fetchSyncRowsSignature(computeRows(), d.Unchecked),
 							}
 						}, func(k fetchListKey) {
 							query := k.query
@@ -216,19 +216,18 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 				})
 
 				type fetchFooterKey struct {
-					listRev  uint64
-					settings uint64
+					toAdd    int
+					toRemove int
 				}
 				ui.DynamicOn(func() fetchFooterKey {
-					return fetchFooterKey{
-						listRev:  listRev.Get(),
-						settings: a.Signals.Watch(kit.DomainSettings),
-					}
-				}, func(fetchFooterKey) {
-					rows := computeRows()
-					toAdd, toRemove := FetchChangeOf(rows, d.Unchecked)
-					edits := len(toAdd) + len(toRemove)
+					_ = listRev.Get()
+					_ = a.Signals.Watch(kit.DomainSettings)
+					toAdd, toRemove := FetchChangeOf(computeRows(), d.Unchecked)
+					return fetchFooterKey{toAdd: len(toAdd), toRemove: len(toRemove)}
+				}, func(fk fetchFooterKey) {
+					edits := fk.toAdd + fk.toRemove
 					apply := func() {
+						toAdd, toRemove := FetchChangeOf(computeRows(), d.Unchecked)
 						setproviders.ApplyFetchedModels(a.App, a.host.Providers, d.ProviderID, toAdd, toRemove)
 						closeModal()
 					}
@@ -239,16 +238,16 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 								ui.Text(m.FetchModelsNoChanges()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 								return
 							}
-							if len(toAdd) > 0 {
-								ui.Text(m.FetchModelsToAdd(len(toAdd))).Style(
+							if fk.toAdd > 0 {
+								ui.Text(m.FetchModelsToAdd(fk.toAdd)).Style(
 									s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(accent), s.SingleLine(true),
 								)
 							}
-							if len(toAdd) > 0 && len(toRemove) > 0 {
+							if fk.toAdd > 0 && fk.toRemove > 0 {
 								ui.Text("·").Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 							}
-							if len(toRemove) > 0 {
-								ui.Text(m.FetchModelsToRemove(len(toRemove))).Style(
+							if fk.toRemove > 0 {
+								ui.Text(m.FetchModelsToRemove(fk.toRemove)).Style(
 									s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(danger), s.SingleLine(true),
 								)
 							}
@@ -257,10 +256,10 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 						applyLabel, applyTone := m.FetchModelsApply(), overlay.DialogTonePrimary
 						switch {
 						case edits == 0:
-						case len(toRemove) == 0:
-							applyLabel = m.FetchModelsApplyAdd(len(toAdd))
-						case len(toAdd) == 0:
-							applyLabel, applyTone = m.FetchModelsApplyRemove(len(toRemove)), overlay.DialogToneDanger
+						case fk.toRemove == 0:
+							applyLabel = m.FetchModelsApplyAdd(fk.toAdd)
+						case fk.toAdd == 0:
+							applyLabel, applyTone = m.FetchModelsApplyRemove(fk.toRemove), overlay.DialogToneDanger
 						default:
 							applyLabel = m.FetchModelsApplyBoth(edits)
 						}
@@ -270,4 +269,27 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 			})
 		},
 	})
+}
+
+func fetchSyncRowsSignature(rows FetchSyncRows, unchecked map[string]bool) uint64 {
+	h := uint64(14695981039346656037)
+	mixRow := func(r FetchSyncRow) {
+		h = kit.FnvMixString(h, r.ModelID)
+		h = kit.FnvMixBool(h, r.Listed)
+		h = kit.FnvMixBool(h, r.Custom)
+		h = kit.FnvMixBool(h, unchecked[r.ModelID])
+		if r.Existing != nil {
+			h = kit.FnvMixString(h, r.Existing.Name)
+			h = kit.FnvMixUint64(h, uint64(r.Existing.ContextWindow))
+		}
+	}
+	h = kit.FnvMixUint64(h, uint64(len(rows.Configured)))
+	for _, r := range rows.Configured {
+		mixRow(r)
+	}
+	h = kit.FnvMixUint64(h, uint64(len(rows.Available)))
+	for _, r := range rows.Available {
+		mixRow(r)
+	}
+	return h
 }

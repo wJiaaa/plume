@@ -2,7 +2,6 @@
 package storage
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -11,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -62,15 +62,12 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	return SelectAboutReleaseNotes(raw, locale)
 }
 
-func (a *view) buildCurrentVersionNotesSection(curVersion, locale string) {
+func (a *view) buildCurrentVersionNotesSection(m locales.Messages, curVersion, locale string) {
 	notes := CurrentVersionAboutNotes(curVersion, locale)
 	if notes == "" {
 		return
 	}
-	sectionTitle := fmt.Sprintf("当前版本更新日志（v%s）", strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
-	if !isZhLocale(locale) {
-		sectionTitle = fmt.Sprintf("What's New in v%s", strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
-	}
+	sectionTitle := m.SettingsAboutCurrentNotesSection(strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
 	inkMuted := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })
 	kit.SettingsSectionBlock(sectionTitle, func() {
 		ui.Column().Key("about-current-release-notes").Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(6)).Children(func() {

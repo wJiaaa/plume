@@ -154,7 +154,7 @@ func BuildCard(m locales.Messages, st *State, host Host, stageWidth float32, sec
 		if dockedFlow {
 			attrs = append(attrs, s.Shrink(1), s.MinHeight(0))
 		}
-		card := ui.Column().Key("env-card").Style(attrs...)
+		card := ui.Column().Key("env-card").Ref(&st.CardHandle).Style(attrs...)
 		card.IgnoreInput(func() bool {
 			return !wantOpenSig.Get() || (dockedFlow && host.Mode != ModeDocked)
 		})
@@ -379,46 +379,67 @@ func buildCardBody(r ui.Reader[theme.Palette], st *State, host Host, sections []
 	if withTopBorder {
 		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
-	bodyScroll := st.EnsureBodyScroll()
 	ui.Column().Key("env-card-body-wrap").Style(attrs...).Children(func() {
-		layout.NativeScroll("env-card-body", bodyScroll, layout.NativeScrollOptions{
-			FitContent:  true,
-			GuardNested: true,
-			TopInset:    2,
-			BottomInset: 6,
-		}, func() {
-			ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space8, 0)).Children(func() {
-				for i, sec := range sections {
-					buildGroup(r, host, sec, i > 0, readReduced)
-				}
-			})
+		buildCardBodyScroll(r, st, host, sections, readReduced, nil, "", "")
+	})
+}
+
+func buildCardBodyScroll(
+	r ui.Reader[theme.Palette],
+	st *State,
+	host Host,
+	sections []SectionSnapshot,
+	readReduced func() bool,
+	revealIDs map[SectionID]bool,
+	prevSID, curSID string,
+) {
+	bodyScroll := st.EnsureBodyScroll()
+	layout.NativeScroll("env-card-body", bodyScroll, layout.NativeScrollOptions{
+		FitContent:  true,
+		GuardNested: true,
+		TopInset:    2,
+		BottomInset: 6,
+	}, func() {
+		ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space8, 0)).Children(func() {
+			for i, sec := range sections {
+				reveal := revealIDs != nil && shouldRevealSessionSection(true, prevSID, curSID, revealIDs, sec.ID)
+				buildGroupWithReveal(r, host, sec, i > 0, readReduced, reveal)
+			}
 		})
-		// 当下方仍有未滚到底的内容时，叠加纯 GPU 20px 底缘渐隐雾，彻底杜绝文字被底边框一刀切平。
-		showFade := ui.NewMemo(func() bool {
-			return bodyScroll.MaxY()-bodyScroll.Y() > 0.5
-		})
-		ui.Show(showFade, func() {
-			fadeBox := ui.Box().Key("env-card-body-fade").Style(
-				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(20), s.ZIndex(4),
-			).IgnoreInput(true)
-			theme.RepaintOn(fadeBox, r)
-			fadeBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-				if rect.W <= 0 || rect.H <= 0 {
-					return
-				}
-				surf := CardSurfaceColor(r.Peek())
-				const bands = 6
-				bh := rect.H / bands
-				for i := 0; i < bands; i++ {
-					t := float32(i+1) / bands
-					painter.Fill(ui.Rect{X: rect.X, Y: rect.Y + float32(i)*bh, W: rect.W, H: bh + 0.5}, surf.Alpha(t*t*0.95), 0)
-				}
-			})
+	})
+	buildCardBodyBottomFade(r, bodyScroll)
+}
+
+func buildCardBodyBottomFade(r ui.Reader[theme.Palette], bodyScroll *ui.ScrollState) {
+	// 当下方仍有未滚到底的内容时，叠加纯 GPU 20px 底缘渐隐雾，彻底杜绝文字被底边框一刀切平。
+	showFade := ui.NewMemo(func() bool {
+		return bodyScroll.MaxY()-bodyScroll.Y() > 0.5
+	})
+	ui.Show(showFade, func() {
+		fadeBox := ui.Box().Key("env-card-body-fade").Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(20), s.ZIndex(4),
+		).IgnoreInput(true)
+		theme.RepaintOn(fadeBox, r)
+		fadeBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			if rect.W <= 0 || rect.H <= 0 {
+				return
+			}
+			surf := CardSurfaceColor(r.Peek())
+			const bands = 6
+			bh := rect.H / bands
+			for i := 0; i < bands; i++ {
+				t := float32(i+1) / bands
+				painter.Fill(ui.Rect{X: rect.X, Y: rect.Y + float32(i)*bh, W: rect.W, H: bh + 0.5}, surf.Alpha(t*t*0.95), 0)
+			}
 		})
 	})
 }
 
 func buildGroup(r ui.Reader[theme.Palette], host Host, sec SectionSnapshot, withTopBorder bool, readReduced func() bool) {
+	buildGroupWithReveal(r, host, sec, withTopBorder, readReduced, false)
+}
+
+func buildGroupWithReveal(r ui.Reader[theme.Palette], host Host, sec SectionSnapshot, withTopBorder bool, readReduced func() bool, reveal bool) {
 	secID := sec.ID
 	isCollapsed := ui.NewMemo(func() bool {
 		return host.currentPrefs().IsCollapsed(secID)
@@ -430,7 +451,11 @@ func buildGroup(r ui.Reader[theme.Palette], host Host, sec SectionSnapshot, with
 		groupAttrs = append(groupAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
 
-	ui.Column().Key("env-group-" + string(secID)).Style(groupAttrs...).Children(func() {
+	groupEl := ui.Column().Key("env-group-" + string(secID)).Style(groupAttrs...)
+	if reveal {
+		attachSectionReveal(groupEl, ui.Untrack(readReduced))
+	}
+	groupEl.Children(func() {
 		ui.Box().Key("env-group-head-" + string(secID)).Style(s.Width(s.Fill)).Children(func() {
 			hoveredSig := ui.NewSignal(false)
 			btn := ui.ButtonBase().Key("env-group-toggle-"+string(secID)).Group().Style(

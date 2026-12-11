@@ -27,6 +27,7 @@ var (
 // ChangeSource 区分直接文件工具写入（可安全自动撤）与命令副作用观测（仅展示不可自动撤）。
 type ChangeSource string
 
+// SourceTool 与 SourceCommand 区分文件变更记录来源于内建文件工具还是 Shell 命令观测。
 const (
 	SourceTool    ChangeSource = "tool"
 	SourceCommand ChangeSource = "command"
@@ -35,6 +36,7 @@ const (
 // UndoProblem 标识单文件无法安全自动撤销的具体原因。
 type UndoProblem string
 
+// ProblemNone 等常量枚举无法安全自动撤销单文件变更的具体阻断原因。
 const (
 	ProblemNone        UndoProblem = ""
 	ProblemCommand     UndoProblem = "command"

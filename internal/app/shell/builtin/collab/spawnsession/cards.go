@@ -205,18 +205,18 @@ func (p *Plugin) buildPendingSpawnCard(r ui.Reader[theme.Palette], m locales.Mes
 					canStart := prop.CanStart()
 					buildSpawnActionBtn(r, spawnBtnSpec{
 						key: cardKey + "-start",
-						labelFn: func() string {
+						label: func() string {
 							txt := readTxt()
 							if startingFn() {
 								return txt.cardStartingBtn
 							}
 							return txt.cardStartBtn
 						},
-						tooltipFn:  func() string { return readTxt().cardStartTip },
-						height:     26,
-						fontSize:   13,
-						primary:    true,
-						disabledFn: func() bool { return startingFn() || !canStart },
+						tooltip:  func() string { return readTxt().cardStartTip },
+						height:   26,
+						fontSize: 13,
+						primary:  true,
+						disabled: func() bool { return startingFn() || !canStart },
 						onClick: func() {
 							p.startProposalFromCard(sessionID, prop, draft)
 						},

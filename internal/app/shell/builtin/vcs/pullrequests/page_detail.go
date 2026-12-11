@@ -27,14 +27,14 @@ type prDetailSnap struct {
 	gen     int
 }
 
-func (p *Plugin) buildEmptyDetailPane(r ui.Reader[theme.Palette], c *ui.Context) {
+func (p *Plugin) buildEmptyDetailPane(r ui.Reader[theme.Palette]) {
 	ui.Column().Key("pr-detail-empty").Style(
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(44), s.NoShrink(true))
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Padding(theme.Space24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(prLocFn(c, locales.Messages.PrSelectHintTitle)).Style(
+			ui.Text(prLocFn(locales.Messages.PrSelectHintTitle)).Style(
 				s.FontSize(theme.FontSmall),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.TextAlign(s.Center),
@@ -100,7 +100,7 @@ func (p *Plugin) sampleDetailSnap(prKey string) *prDetailSnap {
 	return &prDetailSnap{summary: curSummary, detail: detail, loading: loading, errText: errText, gen: gen}
 }
 
-func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key string, paneWidth float32, reducedFn func() bool) {
+func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], key string, paneWidth float32, reducedFn func() bool) {
 	detailMemo := ui.NewMemo(func() *prDetailSnap {
 		_ = p.pageRevFn()
 		return p.sampleDetailSnap(key)
@@ -128,11 +128,11 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 			s.NoShrink(true), s.Width(s.Fill), s.Height(44),
 			s.Padding(0, theme.Space12), s.Gap(theme.Space4), s.Align(s.Center),
 		).Children(func() {
-			buildSubtlePillButton(r, "pr-tab-summary", prLocFn(c, locales.Messages.PrSectionSummary), func() bool { return activeTabFn() == "summary" }, func() {
+			buildSubtlePillButton(r, "pr-tab-summary", prLocFn(locales.Messages.PrSectionSummary), func() bool { return activeTabFn() == "summary" }, func() {
 				p.detailTab = "summary"
 				p.bumpPage()
 			})
-			buildSubtlePillButton(r, "pr-tab-code", prLocFn(c, locales.Messages.PrTabCode), func() bool { return activeTabFn() == "code" }, func() {
+			buildSubtlePillButton(r, "pr-tab-code", prLocFn(locales.Messages.PrTabCode), func() bool { return activeTabFn() == "code" }, func() {
 				p.detailTab = "code"
 				p.bumpPage()
 			})
@@ -140,8 +140,8 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 			action.IconButton(action.IconSpec{
 				Key:        "pr-detail-reload-btn",
 				Icon:       icons.RefreshCw,
-				Label:      prLocFn(c, locales.Messages.PrReload),
-				Tooltip:    prLocFn(c, locales.Messages.PrReload),
+				Label:      prLocFn(locales.Messages.PrReload),
+				Tooltip:    prLocFn(locales.Messages.PrReload),
 				Size:       26,
 				IconSize:   13,
 				Disabled:   func() bool { return detailMemo.Get().loading },
@@ -152,8 +152,8 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 				action.IconButton(action.IconSpec{
 					Key:        "pr-open-web-btn",
 					Icon:       icons.ExternalLink,
-					Label:      prLocFn(c, locales.Messages.PrOpenExternal),
-					Tooltip:    prLocFn(c, locales.Messages.PrOpenExternal),
+					Label:      prLocFn(locales.Messages.PrOpenExternal),
+					Tooltip:    prLocFn(locales.Messages.PrOpenExternal),
 					Size:       26,
 					IconSize:   13,
 					ShrinkZero: true,
@@ -163,14 +163,14 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 			action.IconButton(action.IconSpec{
 				Key:        "pr-review-agent-btn",
 				Icon:       icons.Bot,
-				Label:      prLocFn(c, locales.Messages.PrReviewWithAgent),
-				Tooltip:    prLocFn(c, locales.Messages.PrReviewWithAgent),
+				Label:      prLocFn(locales.Messages.PrReviewWithAgent),
+				Tooltip:    prLocFn(locales.Messages.PrReviewWithAgent),
 				Size:       26,
 				IconSize:   13,
 				ShrinkZero: true,
 				OnClick: func() {
 					st := detailMemo.Peek()
-					p.handoffPRToAgent(prLocNow(c), st.summary, st.detail, true)
+					p.handoffPRToAgent(prLocNow(), st.summary, st.detail, true)
 				},
 			})
 		})
@@ -188,7 +188,7 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 				ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(danger), s.Grow(1), s.MinWidth(0), s.LineHeight(1.4))
 				action.Button(action.ButtonSpec{
 					Key:     "pr-detail-retry-" + key,
-					Label:   prLocFn(c, locales.Messages.CommonRetry),
+					Label:   prLocFn(locales.Messages.CommonRetry),
 					Tone:    action.ToneOutline,
 					Size:    action.SizeXS,
 					OnClick: reloadDetail,
@@ -208,7 +208,7 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 			st := detailMemo.Peek()
 			if bk.tab == "code" {
 				if st.detail != nil {
-					p.buildPRDiffSection(prLocNow(c), key, st.detail.Diff, paneWidth, reducedFn)
+					p.buildPRDiffSection(prLocNow(), key, st.detail.Diff, paneWidth, reducedFn)
 					return
 				}
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -221,11 +221,11 @@ func (p *Plugin) buildDetailPane(r ui.Reader[theme.Palette], c *ui.Context, key 
 				})
 				return
 			}
-			p.buildSummaryView(r, c, key, st.summary, st.detail, bk.loading, reducedFn)
+			p.buildSummaryView(r, key, st.summary, st.detail, bk.loading, reducedFn)
 		})
 
 		// 底部审查条常驻挂载，不随摘要/代码 Tab 或折叠开关重建失焦。
-		p.buildReviewComposerBar(prLocNow(c), detailMemo.Peek().summary)
+		p.buildReviewComposerBar(prLocNow(), detailMemo.Peek().summary)
 	})
 }
 
@@ -271,7 +271,7 @@ func buildActivityEntries(m locales.Messages, pr forge.PRSummary, detail *forge.
 	return out
 }
 
-func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, prKey, baseURL string, entries []activityEntry, now time.Time, reducedFn func() bool) {
+func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], prKey, baseURL string, entries []activityEntry, now time.Time, reducedFn func() bool) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -297,7 +297,7 @@ func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, pr
 						ui.Text(e.sha).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 					}
 					if !e.at.IsZero() {
-						ui.Text(func() string { return kit.SessionAgeFor(locales.In(c.Locale()), e.at, now) }).Style(
+						ui.Text(func() string { return kit.SessionAgeFor(locales.In(locales.ActiveLocale()), e.at, now) }).Style(
 							s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 						)
 					}
@@ -331,7 +331,7 @@ func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, pr
 						p.buildAvatar(r, e.author, e.avatarURL, baseURL, 18)
 						ui.Text(e.author).Style(s.FontSize(theme.FontSmall), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
 						if e.reviewState != "" {
-							ui.Text(func() string { return prVerdictLabel(locales.In(c.Locale()), e.reviewState) }).Style(
+							ui.Text(func() string { return prVerdictLabel(locales.In(locales.ActiveLocale()), e.reviewState) }).Style(
 								s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 							)
 						}
@@ -345,7 +345,7 @@ func (p *Plugin) buildActivityList(r ui.Reader[theme.Palette], c *ui.Context, pr
 						})
 						ui.Show(openMemo.Get, func() { ui.Spacer() })
 						if !e.at.IsZero() {
-							ui.Text(func() string { return kit.SessionAgeFor(locales.In(c.Locale()), e.at, now) }).Style(
+							ui.Text(func() string { return kit.SessionAgeFor(locales.In(locales.ActiveLocale()), e.at, now) }).Style(
 								s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
 							)
 						}

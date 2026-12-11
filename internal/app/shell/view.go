@@ -26,7 +26,7 @@ type shellLayoutSnap struct {
 	winW, winH, sidebarW, maxSidebarW, panelW, minPanelW, maxPanelW, panelToggleRight, panelTogglePad, topInsetH, headerStart, headerEnd, navStartX, collapsedPad float32
 	bar                                                                                                                                                           ui.TitleBar
 	narrowDrawer, inlineSidebarOpen, panelOpen, wantPanelMax, inExtensions, inStandalonePage                                                                      bool
-	railPageID                                                                                                                                                    string
+	railPageID, sessionID                                                                                                                                         string
 }
 
 type shellFrameGeom struct {
@@ -77,6 +77,7 @@ func (a *app) view() {
 	})
 	ui.Effect(func() {
 		a.watchDomains(kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
+		a.OverlaySignals().WatchAllOverlaySignals()
 		a.syncPluginUIFrame()
 	})
 	a.registerGlobalShortcuts()
@@ -139,7 +140,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			winW: winW, winH: winH, bar: bar, narrowDrawer: narrowDrawer, inlineSidebarOpen: inlineOpen,
 			sidebarW: sidebarW, maxSidebarW: maxSidebarW, panelW: panelW, minPanelW: minPanelW, maxPanelW: maxPanelW,
 			panelOpen: a.Panels.PanelOpen, wantPanelMax: a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized,
-			inExtensions: inExtensions, railPageID: railPageID, inStandalonePage: inExtensions || railPage != nil,
+			inExtensions: inExtensions, railPageID: railPageID, sessionID: a.CurrentID, inStandalonePage: inExtensions || railPage != nil,
 			panelToggleRight: max(kit.CardInset+8, bar.Right+8), panelTogglePad: max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset),
 			topInsetH: max(bar.Height, topBase), headerStart: max(bar.Left, float32(12)), headerEnd: bar.Right,
 			navStartX: navStartX, collapsedPad: max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10),
@@ -163,7 +164,27 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
 	sidebarOpenAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().inlineSidebarOpen) }, slideAnim, reducedFn)
-	panelOpenAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().panelOpen) }, slideAnim, reducedFn)
+	initLS := ui.Untrack(layoutMemo.Get)
+	panelOpenAnim := ui.NewAnimated(boolToFloat32(initLS.panelOpen), slideAnim)
+	type panelOpenWatchKey struct {
+		sid  string
+		open bool
+	}
+	lastPanelOpenSID := initLS.sessionID
+	firstPanelOpenWatch := true
+	ui.Watch(func() panelOpenWatchKey {
+		ls := layoutMemo.Get()
+		return panelOpenWatchKey{sid: ls.sessionID, open: ls.panelOpen}
+	}, func(cur, _ panelOpenWatchKey) {
+		if firstPanelOpenWatch {
+			firstPanelOpenWatch = false
+			return
+		}
+		switched := cur.sid != lastPanelOpenSID
+		lastPanelOpenSID = cur.sid
+		target := boolToFloat32(cur.open)
+		anim.JumpOrAnimate(panelOpenAnim, target, slideAnim, switched || ui.Untrack(reducedFn))
+	})
 	baseStackedAt := func(ls shellLayoutSnap, openP float32) bool {
 		if ls.inStandalonePage || ls.winW <= 0 {
 			return false
@@ -171,23 +192,52 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		_, curSideW, leftInset := inlineMetrics(ls, openP)
 		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), ls.winW-curSideW-leftInset-kit.CardInset), max(float32(0), ls.winH-ls.topInsetH-kit.CardInset-2), false)
 	}
-	wasMax := false
-	panelMaxAnim := theme.AnimateToOrJump(func() float32 {
+	wasMax := initLS.wantPanelMax
+	panelMaxAnim := ui.NewAnimated(boolToFloat32(initLS.wantPanelMax), slideAnim)
+	type panelMaxWatchKey struct {
+		sid        string
+		wantMax    bool
+		panelOpen  bool
+		openMoving bool
+	}
+	lastPanelMaxSID := initLS.sessionID
+	firstPanelMaxWatch := true
+	ui.Watch(func() panelMaxWatchKey {
 		ls := layoutMemo.Get()
-		if ls.wantPanelMax {
+		openMoving := !ls.panelOpen && panelOpenAnim.Get() > panelframe.SplitProgressSnapEps
+		return panelMaxWatchKey{
+			sid:        ls.sessionID,
+			wantMax:    ls.wantPanelMax,
+			panelOpen:  ls.panelOpen,
+			openMoving: openMoving,
+		}
+	}, func(cur, _ panelMaxWatchKey) {
+		if firstPanelMaxWatch {
+			firstPanelMaxWatch = false
+			return
+		}
+		switched := cur.sid != lastPanelMaxSID
+		lastPanelMaxSID = cur.sid
+		if switched {
+			wasMax = cur.wantMax
+			panelMaxAnim.Jump(boolToFloat32(cur.wantMax))
+			return
+		}
+		ls := layoutMemo.Peek()
+		openP, _ := snapSplitProgress(sidebarOpenAnim.Peek(), ls.inlineSidebarOpen)
+		stacked := baseStackedAt(ls, openP)
+		var target float32
+		if cur.wantMax {
 			wasMax = true
-			return 1
+			target = 1
+		} else if !cur.panelOpen && wasMax && !stacked && cur.openMoving {
+			target = 1
+		} else {
+			wasMax = false
+			target = 0
 		}
-		openP, _ := snapSplitProgress(sidebarOpenAnim.Peek(), ls.inlineSidebarOpen)
-		if !ls.panelOpen && wasMax && !baseStackedAt(ls, openP) && panelOpenAnim.Get() > panelframe.SplitProgressSnapEps {
-			return 1
-		}
-		wasMax = false
-		return 0
-	}, slideAnim, func() bool {
-		ls := layoutMemo.Get()
-		openP, _ := snapSplitProgress(sidebarOpenAnim.Peek(), ls.inlineSidebarOpen)
-		return reducedFn() || (!ls.panelOpen && (baseStackedAt(ls, openP) || panelOpenAnim.Peek() <= panelframe.SplitProgressSnapEps))
+		instant := ui.Untrack(reducedFn) || (!cur.panelOpen && (stacked || panelOpenAnim.Peek() <= panelframe.SplitProgressSnapEps))
+		anim.JumpOrAnimate(panelMaxAnim, target, slideAnim, instant)
 	})
 
 	geomMemo := ui.NewMemo(func() shellFrameGeom {
@@ -236,20 +286,36 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		}
 	})
 	firstGeomSync := true
-	ui.Watch(func() [7]float32 {
+	ui.Watch(func() [8]float32 {
 		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
 		ls, g := layoutMemo.Get(), geomMemo.Get()
-		stageActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
-		return [7]float32{ls.winW, ls.sidebarW, g.curSidebarW, ls.panelW, g.geom.CurPanelW, a.stageColumnSigSlot(stageActive), g.stageW}
-	}, func(cur, _ [7]float32) {
+		stageActive := a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.ActiveStageLayout() != nil
+		return [8]float32{ls.winW, ls.sidebarW, g.curSidebarW, ls.panelW, g.geom.CurPanelW, a.stageColumnSigSlot(stageActive), g.stageW, g.stageH}
+	}, func(cur, _ [8]float32) {
 		a.ChatSplit.ColumnSig = [6]float32{cur[0], cur[1], cur[2], cur[3], cur[4], cur[5]}
 		if cur[6] > 0 && !a.Composer.Panes.IsSplit() {
+			a.ChatSplit.StageW = cur[6]
+			if cur[7] > 0 {
+				a.ChatSplit.StageH = cur[7]
+			}
 			prevDocked, prevOverlay := a.Overlays.EnvCard.DockedActive, a.Overlays.EnvCard.OverlayOpen
 			if firstGeomSync {
+				if p := a.Composer.Panes.Primary; p != nil {
+					p.StageW = cur[6]
+					if cur[7] > 0 {
+						p.StageH = cur[7]
+					}
+				}
 				if _, changed := a.Overlays.EnvCard.SyncStageWidthQuiet(cur[6]); changed {
 					c.Post(a.Overlays.EnvCard.Touch)
 				}
 			} else {
+				if p := a.PrimaryPane(); p != nil {
+					p.SetStageW(cur[6])
+					if cur[7] > 0 {
+						p.StageH = cur[7]
+					}
+				}
 				a.Overlays.EnvCard.SyncStageWidth(cur[6])
 			}
 			if a.Overlays.EnvCard.DockedActive != prevDocked || a.Overlays.EnvCard.OverlayOpen != prevOverlay {
@@ -312,15 +378,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 	outerBackdrop := func() {
 		if a.buildBackdropLayer != nil {
 			ui.Box().Key("backdrop-host-outer").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() {
-				ui.DynamicOn(func() [3]uint64 {
-					return [3]uint64{
-						a.Signals.Watch(kit.DomainPlugins),
-						a.Signals.Watch(kit.DomainSettings),
-						a.Signals.Watch(kit.DomainTheme),
-					}
-				}, func([3]uint64) {
-					a.buildBackdropLayer("outer")
-				})
+				a.buildBackdropLayer("outer")
 			})
 		}
 	}

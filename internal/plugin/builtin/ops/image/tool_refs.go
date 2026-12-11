@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	imgclient "plume/internal/core/llm/images"
+	"plume/internal/core/workspace/approval"
 )
 
 const (
@@ -245,24 +246,34 @@ func (t *Tool) resolveInputImages(ctx context.Context, tc *agent.ToolContext, re
 			continue
 		}
 
-		// 本地路径：项目外路径必须经人工审批确认
-		resolved, outside, err := resolveLocalRefPath(tc, ref)
-		if err != nil {
-			return resolvedInputImages{}, false, err
+		// 本地路径：统一委托 approval.EvaluateRead 裁决（遵循三档权限矩阵与密钥/DataDir 硬保护）。
+		if tc == nil {
+			return resolvedInputImages{}, true, nil
 		}
-		if outside {
-			if tc == nil {
-				return resolvedInputImages{}, true, nil
+		scope := tc.Scope
+		if strings.TrimSpace(scope.DataDir) == "" && strings.TrimSpace(t.host.DataDir) != "" {
+			scope.DataDir = t.host.DataDir
+		}
+		readDec := approval.EvaluateRead(scope, ref, approval.PermissionMode(tc.Permission))
+		resolved := readDec.Path
+		if resolved == "" {
+			var rErr error
+			resolved, rErr = resolveAbsRealPath(ref)
+			if rErr != nil {
+				return resolvedInputImages{}, false, rErr
 			}
+		}
+		if readDec.NeedAsk {
 			allowed, appErr := tc.Approve(ctx, agent.ApprovalRequest{
-				ToolName:    ToolName,
-				Title:       "Read image outside project",
-				Summary:     resolved,
-				Reason:      "image_generate requested a reference image outside the current workspace.",
-				Detail:      resolved,
-				Subject:     "image_read:" + filepath.Dir(resolved),
-				Plugin:      PluginID,
-				AllowAlways: true,
+				ToolName:     ToolName,
+				Title:        "Read image outside project",
+				Summary:      resolved,
+				Reason:       readDec.Reason,
+				Detail:       resolved,
+				Subject:      readDec.Subject,
+				Plugin:       readDec.Plugin,
+				AllowAlways:  readDec.AllowAlways && !readDec.MustAskHuman,
+				IsEscalation: readDec.MustAskHuman,
 			})
 			if appErr != nil {
 				return resolvedInputImages{}, false, appErr
@@ -350,36 +361,6 @@ func resolveAbsRealPath(raw string) (string, error) {
 		return realPath, nil
 	}
 	return abs, nil
-}
-
-func resolveLocalRefPath(tc *agent.ToolContext, raw string) (resolved string, outside bool, err error) {
-	p := filepath.Clean(raw)
-	if !filepath.IsAbs(p) && tc != nil && strings.TrimSpace(tc.Scope.CWD) != "" {
-		p = filepath.Join(tc.Scope.CWD, p)
-	}
-	abs, err := resolveAbsRealPath(p)
-	if err != nil {
-		return "", true, err
-	}
-	if tc == nil {
-		return abs, true, nil
-	}
-	roots := make([]string, 0, 1+len(tc.Scope.ExtraRoots))
-	if strings.TrimSpace(tc.Scope.CWD) != "" {
-		roots = append(roots, tc.Scope.CWD)
-	}
-	roots = append(roots, tc.Scope.ExtraRoots...)
-	for _, r := range roots {
-		if pathWithinDir(r, abs) {
-			return abs, false, nil
-		}
-	}
-	for _, allowed := range tc.Scope.AllowedPaths {
-		if cleanAllowed, err := resolveAbsRealPath(allowed); err == nil && cleanAllowed == abs {
-			return abs, false, nil
-		}
-	}
-	return abs, true, nil
 }
 
 func pathWithinDir(root, target string) bool {

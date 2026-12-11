@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
@@ -26,15 +27,13 @@ import (
 type ElicitationHost struct {
 	Revision *ui.Signal[uint64]
 	Reduced  bool
-	Labels   Labels
 	Icons    Icons
 
-	// FilterBySession 为 true 时，即使 CurrentSessionID 为空（例如处于欢迎页）也启用会话隔离。
-	FilterBySession      bool
-	CurrentSessionID     string
-	CurrentSessionIDFunc func() string
-	OnSwitchSession      func(sessionID string)
-	OnAnswer             func(req mcp.ElicitContext, ans mcp.ElicitAnswer) error
+	// FilterBySession 为 true 时，即使 CurrentSessionID 返回空（例如处于欢迎页）也启用会话隔离。
+	FilterBySession  bool
+	CurrentSessionID func() string
+	OnSwitchSession  func(sessionID string)
+	OnAnswer         func(req mcp.ElicitContext, ans mcp.ElicitAnswer) error
 }
 
 type elicitSignals struct {
@@ -76,7 +75,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 	lc := extmarket.NewLiveColors()
 	sig := acquireElicitSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
-	lbl, ic := host.Labels.Resolve(), host.Icons.Resolve()
+	ic := host.Icons.Resolve()
 
 	type cardKey struct {
 		hasActive bool
@@ -85,9 +84,9 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 	}
 	ui.DynamicOn(func() cardKey {
 		_ = sig.rev.Get()
-		curSID := host.CurrentSessionID
-		if host.CurrentSessionIDFunc != nil {
-			curSID = host.CurrentSessionIDFunc()
+		curSID := ""
+		if host.CurrentSessionID != nil {
+			curSID = host.CurrentSessionID()
 		}
 		if st.Active == nil {
 			return cardKey{}
@@ -179,7 +178,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 			ui.Row().Key("ext-elicit-actions").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 14, 10, 14), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:        "ext-elicit-cancel",
-					Label:      func() string { return lbl.ElicitCancel },
+					Label:      locales.ExtElicitCancel,
 					Tone:       action.ToneGhost,
 					Size:       action.SizeMD,
 					Pill:       true,
@@ -192,7 +191,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 				ui.Spacer()
 				action.Button(action.ButtonSpec{
 					Key:        "ext-elicit-decline",
-					Label:      func() string { return lbl.ElicitDecline },
+					Label:      locales.ExtElicitDecline,
 					Icon:       ic.Close,
 					IconSize:   12.5,
 					Tone:       action.ToneOutline,
@@ -206,7 +205,7 @@ func BuildElicitationCard(st *stateext.ElicitationState, host ElicitationHost) {
 				})
 				action.Button(action.ButtonSpec{
 					Key:        "ext-elicit-accept",
-					Label:      func() string { return lbl.ElicitSubmit },
+					Label:      locales.ExtElicitSubmit,
 					Icon:       ic.Check,
 					IconSize:   12.5,
 					Tone:       action.TonePrimary,

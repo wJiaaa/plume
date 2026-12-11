@@ -66,10 +66,11 @@ func ensureAttachmentLabelsFor(atts []state.PendingAttachment, m locales.Message
 	}
 }
 
-func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m locales.Messages, p theme.Palette) []richinput.InlineChip {
+func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
 	if draft == nil || len(draft.Attachments) == 0 {
 		return nil
 	}
+	p := theme.Reader().Peek()
 	ensureAttachmentLabelsFor(draft.Attachments, m)
 	chips := make([]richinput.InlineChip, len(draft.Attachments))
 	for i, att := range draft.Attachments {
@@ -223,7 +224,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m, theme.Peek())
+	chips := a.buildComposerInlineChipsFor(draft, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 	a.Signals.Notify(kit.DomainComposer)
@@ -261,7 +262,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m, theme.Peek())
+	chips := a.buildComposerInlineChipsFor(draft, m)
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
@@ -283,7 +284,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, card
 	relabelPendingAttachments(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m, theme.Peek())
+	chips := a.buildComposerInlineChipsFor(draft, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
@@ -319,10 +320,10 @@ type dollarCommandContributor interface {
 }
 
 func (a *view) appendPluginDollarCommandItems(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return out
 	}
-	for _, cc := range a.RT.Plugins.CommandContributors() {
+	for _, cc := range a.RT.Ext.Plugins.CommandContributors() {
 		dc, ok := cc.(dollarCommandContributor)
 		if !ok {
 			continue

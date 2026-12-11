@@ -95,7 +95,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 		})
 	}
 	fx := &slideTestFixture{pr: pr, ssh: ssh}
-	fx.app = &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}, Sessions: sessions}
+	fx.app = &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}, Sessions: sessions}
 	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, "pull-requests", "ssh", "scheduled"})
 	fx.app.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions})
 	fx.host = &Host{

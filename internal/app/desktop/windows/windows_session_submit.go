@@ -106,7 +106,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 		return
 	}
 	cp := sw.EnsurePane()
-	draft := &cp.Composer
+	draft := cp.EnsureComposer()
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 {
 		return
@@ -126,7 +126,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			a.executeSessionWindowPlan(sw, inv.Rest, later, setText)
 			return
 		default:
-			if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ExecuteSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
+			if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.ExecuteSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
 				a.clearSessionWindowInput(sw, setText)
 				return
 			}

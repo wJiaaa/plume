@@ -1,3 +1,4 @@
+// reveal.go 实现流式 Markdown 内容的分粒度渐进显露与平滑淡入（Reveal），含未闭合语法尾端保护。
 package syntax
 
 import (

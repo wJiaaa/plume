@@ -18,11 +18,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func locFn(c *ui.Context, fn func(locales.Messages) string) func() string {
-	return func() string { return fn(locales.In(c.Locale())) }
+func locFn(fn func(locales.Messages) string) func() string {
+	return func() string { return fn(locales.In(locales.ActiveLocale())) }
 }
 
-func locNow(c *ui.Context) locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
+func locNow() locales.Messages { return locales.In(ui.Untrack(locales.ActiveLocale)) }
 
 func cardChromeAttr(r ui.Reader[theme.Palette]) s.Attr {
 	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {

@@ -73,8 +73,8 @@ func (t *Controller) TurnEngineFor(
 		if t != nil && t.App != nil {
 			rt = t.App.RT
 			if rt != nil {
-				fcMgr = rt.FileChanges
-				dataDir = rt.DataDir
+				fcMgr = rt.Data.FileChanges
+				dataDir = rt.Data.DataDir
 			}
 		}
 		return turnengine.NewPluginTurnEngine(turnengine.PluginEngineConfig{
@@ -169,7 +169,7 @@ func (t *Controller) buildCompactFunc(sid string, mdl state.ComposerModel) turnh
 		pricing   *llm.ModelPricing
 	)
 	if t.App.RT != nil {
-		store, turnAgent = t.App.RT.Store, t.App.RT.Agent
+		store, turnAgent = t.App.RT.Data.Store, t.App.RT.Agent
 	}
 	cwd := t.App.SessionCWD(sid)
 	if !enginecaps.IsExternalEngine(mdl) {
@@ -178,6 +178,13 @@ func (t *Controller) buildCompactFunc(sid string, mdl state.ComposerModel) turnh
 	}
 	eng := t.TurnEngineFor(mdl, store, turnAgent, turnModel, pricing, nil)
 	return func(ctx context.Context, req turnhost.CompactExecRequest) (bool, session.CompactionRun, *session.ContextEstimate, error) {
+		if req.Manual && t.App.RT != nil && req.SessionID != "" {
+			rt, targetID := t.App.RT, req.SessionID
+			defer rt.Dispatch(func() {
+				// 紧接主线程 finishManualCompaction 将 Compacting 归零后，唤醒压缩期间暂存的系统后台通知。
+				t.OnBackgroundNoticesReady(targetID)
+			})
+		}
 		res, err := eng.CompactSession(ctx, turnengine.CompactRequest{
 			SessionID:    req.SessionID,
 			CWD:          cwd,
@@ -215,7 +222,7 @@ func (t *Controller) executeEngineCompact(
 	}
 	var store *session.Store
 	if t.App != nil && t.App.RT != nil {
-		store = t.App.RT.Store
+		store = t.App.RT.Data.Store
 	}
 	eng := t.TurnEngineFor(model, store, nil, nil, nil, nil)
 	res, err := eng.CompactSession(ctx, turnengine.CompactRequest{
@@ -265,7 +272,7 @@ func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, fir
 		trimmedText = string(runes[:turnengine.MaxTitleInputRunes])
 	}
 	a, rt := t.App, t.App.RT
-	store, parentCtx := rt.Store, cmp.Or(rt.LifeCtx, context.Background())
+	store, parentCtx := rt.Data.Store, cmp.Or(rt.LifeCtx, context.Background())
 	eng := t.TurnEngineFor(model, store, rt.Agent, nil, nil, nil)
 	notify := updateAndNotify
 	if notify == nil {

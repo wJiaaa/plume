@@ -28,7 +28,7 @@ import (
 func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	}
 	h.app.RT.WaitTurns()
 	h.app.RT.FlushDB()
-	ctxRec, err := h.app.RT.Store.Context(context.Background(), sess.ID)
+	ctxRec, err := h.app.RT.Data.Store.Context(context.Background(), sess.ID)
 	if err != nil {
 		t.Fatalf("load context: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	h.settle()
 	h.app.RT.WaitTurns()
 	h.app.RT.FlushDB()
-	ctxRec, err = h.app.RT.Store.Context(context.Background(), sess.ID)
+	ctxRec, err = h.app.RT.Data.Store.Context(context.Background(), sess.ID)
 	if err != nil || ctxRec.DismissedChoiceCard == firstKey || !slices.Contains(h.tester.Texts(), "卡二：") {
 		t.Fatalf("第二张卡关闭失败或未累积写入: ctxRec=%+v err=%v", ctxRec, err)
 	}
@@ -123,11 +123,11 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	s1, err := h.app.RT.Store.Create(context.Background())
+	s1, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create s1: %v", err)
 	}
-	s2, err := h.app.RT.Store.Create(context.Background())
+	s2, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create s2: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestWave4ReviewPanelRefreshAfterUndo(t *testing.T) {
 func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -359,20 +359,20 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	}
 
 	// 2. TruncateFrom(0) 清空所有消息后 sessions.context 仍保留 PlanMode=true。
-	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.app.RT.Store.UpdateContext(context.Background(), sess.ID, func(cur *session.ContextRecord) {
+	if err := h.app.RT.Data.Store.UpdateContext(context.Background(), sess.ID, func(cur *session.ContextRecord) {
 		cur.PlanMode = true
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.app.RT.Store.TruncateFrom(context.Background(), sess.ID, 0); err != nil {
+	if _, err := h.app.RT.Data.Store.TruncateFrom(context.Background(), sess.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	ctxRec, err := h.app.RT.Store.Context(context.Background(), sess.ID)
+	ctxRec, err := h.app.RT.Data.Store.Context(context.Background(), sess.ID)
 	if err != nil || !ctxRec.PlanMode {
 		t.Fatalf("TruncateFrom(0) 清空全部消息后仍须保留 PlanMode=true，实际=%+v err=%v", ctxRec, err)
 	}
@@ -427,7 +427,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.Overlays.ModelMenuOpen = true
+	h.app.Overlays.ModelMenu.Open = true
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.Key1)
@@ -438,7 +438,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 		t.Fatalf("非模态菜单打开时问答卡不得抢吞 1/Enter，实际=%+v", resp)
 	default:
 	}
-	h.app.Overlays.ModelMenuOpen = false
+	h.app.Overlays.ModelMenu.Open = false
 	h.app.Signals.Notify()
 
 	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。
@@ -498,7 +498,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}

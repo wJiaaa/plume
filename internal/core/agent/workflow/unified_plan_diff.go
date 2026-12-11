@@ -1,11 +1,10 @@
-// unified_plan_diff.go 提供 Draft 用户修订结构化 Diff 计算、AI Review/执行指令提示词生成与完成报告汇聚纯函数。
+// unified_plan_diff.go 提供 Draft 用户修订结构化 Diff 计算与 AI Review/执行指令提示词生成纯函数。
 package workflow
 
 import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 // StepRename 记录单步节点标题修订。
@@ -292,94 +291,4 @@ func writeRevisionDiffLines(b *strings.Builder, diff PlanRevisionDiff) {
 		}
 		fmt.Fprintf(b, "- Edited node [%s] (%s): %s\n", ed.StepID, ed.Title, strings.Join(parts, "; "))
 	}
-}
-
-// SynthesizePlanReport 根据最终步骤状态、子活动、涉及文件与模型总评自动汇聚结构化 PlanReport。
-func SynthesizePlanReport(plan *UnifiedPlan, modelSummary string, now time.Time) PlanReport {
-	if now.IsZero() {
-		now = time.Now()
-	}
-	rep := PlanReport{GeneratedAt: now.UnixMilli()}
-	if plan == nil {
-		rep.Summary = strings.TrimSpace(modelSummary)
-		return rep
-	}
-
-	var highlights, filesRaw, verifyNotes []string
-	for _, st := range plan.Steps {
-		if st.DurationSec > 0 {
-			rep.TotalDurationSec += st.DurationSec
-		}
-		filesRaw = append(filesRaw, st.Files...)
-		switch st.State {
-		case TodoCompleted:
-			rep.CompletedCount++
-			title := strings.TrimSpace(st.Title)
-			if title != "" {
-				if note := strings.TrimSpace(st.Note); note != "" {
-					highlights = append(highlights, title+" — "+note)
-				} else {
-					highlights = append(highlights, title)
-				}
-			}
-			if isVerificationText(title) {
-				if len(st.Substeps) > 0 {
-					verifyNotes = append(verifyNotes, st.Substeps[len(st.Substeps)-1])
-				} else {
-					verifyNotes = append(verifyNotes, title)
-				}
-			}
-		case TodoSkipped:
-			rep.SkippedCount++
-		case TodoFailed:
-			rep.FailedCount++
-		}
-		for _, sub := range st.Substeps {
-			if f := extractBacktickFiles(sub); len(f) > 0 {
-				filesRaw = append(filesRaw, f...)
-			}
-			if isVerificationText(sub) {
-				verifyNotes = append(verifyNotes, strings.TrimSpace(sub))
-			}
-		}
-	}
-
-	rep.FilesChanged = cleanStringSlice(filesRaw, true)
-	rep.Highlights = cleanStringSlice(highlights, true)
-	if len(verifyNotes) > 0 {
-		rep.Verification = strings.Join(cleanStringSlice(verifyNotes, true), "; ")
-	}
-	rep.Summary = strings.TrimSpace(modelSummary)
-	if rep.Summary == "" {
-		rep.Summary = buildFallbackReportSummary(plan, rep)
-	}
-	return rep
-}
-
-func isVerificationText(text string) bool {
-	low := strings.ToLower(strings.TrimSpace(text))
-	for _, kw := range []string{"test", "verify", "check", "lint", "vet", "build", "验证", "测试", "检查", "构建"} {
-		if strings.Contains(low, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-func buildFallbackReportSummary(plan *UnifiedPlan, rep PlanReport) string {
-	goal := ""
-	if plan != nil {
-		goal = plan.DisplayGoal()
-	}
-	counts := fmt.Sprintf("%d completed", rep.CompletedCount)
-	if rep.SkippedCount > 0 {
-		counts += fmt.Sprintf(", %d skipped", rep.SkippedCount)
-	}
-	if rep.FailedCount > 0 {
-		counts += fmt.Sprintf(", %d failed", rep.FailedCount)
-	}
-	if goal != "" {
-		return fmt.Sprintf("%s (%s)", goal, counts)
-	}
-	return fmt.Sprintf("Plan finished (%s)", counts)
 }

@@ -4,7 +4,7 @@ package diagnostics
 import (
 	"context"
 
-	"github.com/egoist/mygo/plugins/sqlite"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 const (
@@ -22,7 +22,7 @@ type pendingPartMark struct {
 
 type writeItem struct {
 	sessionID  string
-	stmts      []sqlite.Statement
+	stmts      []sqlitedb.Statement
 	partMarks  []pendingPartMark
 	approxByte int64
 }
@@ -172,17 +172,15 @@ func (s *Store) commitBatch(batch []writeItem) {
 		}
 	}()
 
-	stmts := make([]sqlite.Statement, 0, totalStmts)
+	stmts := make([]sqlitedb.Statement, 0, totalStmts)
 	for i := range batch {
 		stmts = append(stmts, batch[i].stmts...)
 	}
 
-	s.mu.Lock()
 	var err error
-	if !s.dbClosed && s.db != nil {
-		_, err = s.db.Transaction(context.Background(), stmts)
+	if s.eng != nil {
+		_, err = s.eng.Tx(context.Background(), stmts)
 	}
-	s.mu.Unlock()
 
 	if err != nil && s.parts != nil {
 		for i := range batch {

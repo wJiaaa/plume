@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"plume/internal/core/llm"
 )
@@ -32,20 +31,20 @@ func TestUnifiedPlanLegacyJSONCompatibility(t *testing.T) {
 		t.Fatalf("旧版步骤子段落应归入 DetailMarkdown，实际=%q", up.Steps[0].DetailMarkdown)
 	}
 
-	// 2. 旧版三态 todo_write TodoDetails（未完成 -> PhaseRunning；全部完成 -> PhaseDone + 自动汇聚报告）。
+	// 2. 旧版三态 todo_write TodoDetails（未完成 -> PhaseRunning；全部完成 -> PhaseDone，并兼容忽略历史 report 字段）。
 	legacyRunningTodo := json.RawMessage(`{"todos":[{"id":"1","content":"设计接口","status":"completed"},{"id":"2","content":"编写实现","status":"in_progress"}]}`)
 	upRun, ok := DecodeUnifiedPlanJSON(legacyRunningTodo)
 	if !ok || upRun.Phase != PhaseRunning || len(upRun.Steps) != 2 || upRun.Steps[1].State != TodoInProgress {
 		t.Fatalf("旧版运行中 TodoDetails 升级异常: ok=%v up=%+v", ok, upRun)
 	}
 
-	legacyDoneTodo := json.RawMessage(`{"todos":[{"id":"1","content":"实现核心","status":"completed","durationSec":15},{"id":"2","content":"运行单测","status":"skipped"}]}`)
+	legacyDoneTodo := json.RawMessage(`{"todos":[{"id":"1","content":"实现核心","status":"completed","durationSec":15},{"id":"2","content":"运行单测","status":"skipped"}],"report":{"summary":"legacy report"}}`)
 	upDone, ok := DecodeUnifiedPlanJSON(legacyDoneTodo)
-	if !ok || upDone.Phase != PhaseDone || upDone.Report == nil {
-		t.Fatalf("旧版全完成 TodoDetails 应升级为 PhaseDone 并自动汇聚报告: ok=%v up=%+v", ok, upDone)
+	if !ok || upDone.Phase != PhaseDone || len(upDone.Steps) != 2 || upDone.Steps[0].DurationSec != 15 {
+		t.Fatalf("旧版全完成 TodoDetails 应升级为 PhaseDone: ok=%v up=%+v", ok, upDone)
 	}
-	if upDone.Report.CompletedCount != 1 || upDone.Report.SkippedCount != 1 || upDone.Report.TotalDurationSec != 15 {
-		t.Fatalf("自动汇聚报告统计异常: %+v", upDone.Report)
+	if upDone.Steps[0].State != TodoCompleted || upDone.Steps[1].State != TodoSkipped {
+		t.Fatalf("旧版已完成和跳过步骤的状态应完整保留: %+v", upDone.Steps)
 	}
 
 	// 3. 蛇形/驼峰别名反序列化（模型工具入参兼容）。
@@ -177,41 +176,8 @@ func TestBuildPlanRevisionDiffAndUserRevisionPrompt(t *testing.T) {
 	}
 }
 
-func TestSynthesizePlanReportAndLatestUnifiedPlanMerge(t *testing.T) {
-	now := time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)
-	plan := &UnifiedPlan{
-		PlanID: "plan-99",
-		Goal:   "上线统一计划模式",
-		Phase:  PhaseDone,
-		Steps: []PlanStep{
-			{
-				ID: "step-1", Title: "落地核心模型", State: TodoCompleted, DurationSec: 25,
-				Files: []string{"internal/core/agent/workflow/unified_plan.go"}, Note: "100% 兼容旧 JSON",
-			},
-			{
-				ID: "step-2", Title: "可选清理任务", State: TodoSkipped,
-			},
-			{
-				ID: "step-3", Title: "运行全量单元测试", State: TodoCompleted, DurationSec: 18,
-				Substeps: []string{"Edited `internal/core/agent/tools/tool_workflow.go`", "Ran go test -race: all passed"},
-			},
-		},
-	}
-	rep := SynthesizePlanReport(plan, "", now)
-	if rep.CompletedCount != 2 || rep.SkippedCount != 1 || rep.FailedCount != 0 || rep.TotalDurationSec != 43 {
-		t.Fatalf("报告统计异常: %+v", rep)
-	}
-	if rep.GeneratedAt != now.UnixMilli() || !strings.Contains(rep.Summary, "上线统一计划模式") {
-		t.Fatalf("报告时间或默认总评异常: %+v", rep)
-	}
-	if len(rep.FilesChanged) != 2 || rep.FilesChanged[1] != "internal/core/agent/tools/tool_workflow.go" {
-		t.Fatalf("报告应合并步骤文件与 substeps 反引号文件: %+v", rep.FilesChanged)
-	}
-	if !strings.Contains(rep.Verification, "go test -race") {
-		t.Fatalf("报告应抽取验证结论: %+v", rep)
-	}
-
-	// 验证 LatestUnifiedPlan 融合已批准 submit_plan（含详案/批注）与后续 todo_write（含动态新增步与完成报告）。
+func TestLatestUnifiedPlanMerge(t *testing.T) {
+	// 验证 LatestUnifiedPlan 融合已批准 submit_plan（含详案/批注）与后续 todo_write（含动态新增步）。
 	planDet, _ := json.Marshal(PlanDetails{
 		PlanID: "plan-99",
 		Title:  "上线统一计划模式",
@@ -230,7 +196,6 @@ func TestSynthesizePlanReportAndLatestUnifiedPlanMerge(t *testing.T) {
 			{ID: "step-1", Content: "落地核心模型", Status: TodoCompleted, DurationSec: 20},
 			{ID: "step-extra", Content: "补充回归测试", Status: TodoCompleted, DurationSec: 10},
 		},
-		Report: &rep,
 	})
 	msgs := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", Details: planDet}}},
@@ -246,9 +211,6 @@ func TestSynthesizePlanReportAndLatestUnifiedPlanMerge(t *testing.T) {
 	if !merged.Steps[1].AddedByAgent {
 		t.Fatalf("执行期动态新增步骤应自动标 AddedByAgent=true: %+v", merged.Steps[1])
 	}
-	if merged.Report == nil || merged.Report.CompletedCount != 2 {
-		t.Fatalf("融合后应保留结构化完成报告: %+v", merged.Report)
-	}
 }
 
 func TestLatestUnifiedPlanIgnoresOlderTodoAndHandoff(t *testing.T) {
@@ -256,7 +218,6 @@ func TestLatestUnifiedPlanIgnoresOlderTodoAndHandoff(t *testing.T) {
 		PlanID: "plan-old",
 		Phase:  PhaseDone,
 		Todos:  []TodoItem{{ID: "step-1", Content: "旧任务", Status: TodoCompleted}},
-		Report: &PlanReport{Summary: "旧任务完成报告", CompletedCount: 1},
 	})
 	newPlanDet, _ := json.Marshal(PlanDetails{
 		PlanID: "plan-new",
@@ -280,7 +241,7 @@ func TestLatestUnifiedPlanIgnoresOlderTodoAndHandoff(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", Name: "submit_plan", Details: handoffPlanDet}}},
 	}
 	got := LatestUnifiedPlan(msgs)
-	if got == nil || got.PlanID != "plan-new" || got.Phase != PhaseRunning || got.Report != nil {
+	if got == nil || got.PlanID != "plan-new" || got.Phase != PhaseRunning {
 		t.Fatalf("新批准计划不应被更早历史 todo_write 覆写或受 handoff 污染: %+v", got)
 	}
 }

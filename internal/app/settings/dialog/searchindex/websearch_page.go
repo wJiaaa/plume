@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -20,7 +21,6 @@ func BuildWebSearchPage(st *WebSearchState, host WebSearchHost) {
 	if st == nil {
 		return
 	}
-	c := ui.Current()
 	ensureWebSearchLoaded(st, host)
 	st.ensureSignals()
 	ui.OnCleanup(func() {
@@ -46,58 +46,54 @@ func BuildWebSearchPage(st *WebSearchState, host WebSearchHost) {
 		}
 	}
 
-	ui.DynamicOn(c.Locale, func(locale string) {
-		en := isEnglishLocale(locale)
-		lbl := host.Labels.ResolveForLocale(locale)
-		ui.Column().Key("websearch-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
-			ui.Column().Key("websearch-header").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(lbl.WebTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
-				ui.Text(lbl.WebSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
-			})
+	ui.Column().Key("websearch-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
+		ui.Column().Key("websearch-header").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+			ui.Text(locales.SidxWebTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+			ui.Text(locales.SidxWebSubtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+		})
 
-			ui.DynamicOn(st.rev.Get, func(_ uint64) {
-				ensureWebSearchLoaded(st, host)
-				routing := resolveWebSearchRouting(st.View, en)
-				buildWebSearchStatus(st, host, routing, en, lbl, ic)
-				if st.LoadError != "" {
-					feedback.Banner(feedback.BannerSpec{
-						Key:    "websearch-load-error",
-						Tone:   feedback.BannerDanger,
-						Icon:   ic.Alert,
-						Detail: func() string { return st.LoadError },
-					})
-				}
-				if st.ActionError != "" {
-					feedback.Banner(feedback.BannerSpec{
-						Key:    "websearch-action-error",
-						Tone:   feedback.BannerDanger,
-						Icon:   ic.Alert,
-						Detail: func() string { return st.ActionError },
-					})
-				}
-			})
+		ui.DynamicOn(st.rev.Get, func(_ uint64) {
+			ensureWebSearchLoaded(st, host)
+			routing := resolveWebSearchRouting(st.View)
+			buildWebSearchStatus(st, host, routing, ic)
+			if st.LoadError != "" {
+				feedback.Banner(feedback.BannerSpec{
+					Key:    "websearch-load-error",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Detail: func() string { return st.LoadError },
+				})
+			}
+			if st.ActionError != "" {
+				feedback.Banner(feedback.BannerSpec{
+					Key:    "websearch-action-error",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Detail: func() string { return st.ActionError },
+				})
+			}
+		})
 
-			buildWebSearchSection("websearch-group-keyed", lbl.KeyedGroupTitle, func() {
-				for _, spec := range keyedSpecs {
-					buildProviderRow(st, host, spec, en, reducedFn, lbl, ic)
-				}
-			})
+		buildWebSearchSection("websearch-group-keyed", locales.SidxKeyedGroupTitle, func() {
+			for _, spec := range keyedSpecs {
+				buildProviderRow(st, host, spec, reducedFn, ic)
+			}
+		})
 
-			buildWebSearchSection("websearch-group-keyless", lbl.KeylessGroupTitle, func() {
-				for _, spec := range keylessSpecs {
-					buildProviderRow(st, host, spec, en, reducedFn, lbl, ic)
-				}
-			})
+		buildWebSearchSection("websearch-group-keyless", locales.SidxKeylessGroupTitle, func() {
+			for _, spec := range keylessSpecs {
+				buildProviderRow(st, host, spec, reducedFn, ic)
+			}
+		})
 
-			ui.Row().Key("websearch-trust-note").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
-				ui.Icon(ic.Info).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.Margin(2, 0, 0, 0), s.NoShrink(true))
-				ui.Text(lbl.TrustNote).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaint), s.Grow(1), s.MinWidth(0))
-			})
+		ui.Row().Key("websearch-trust-note").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
+			ui.Icon(ic.Info).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+			ui.Text(locales.SidxTrustNote).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaint), s.Grow(1), s.MinWidth(0))
 		})
 	})
 }
 
-func buildWebSearchSection(key, title string, rows func()) {
+func buildWebSearchSection(key string, title func() string, rows func()) {
 	r := theme.Reader()
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		buildSectionTitle(r, title)
@@ -119,16 +115,17 @@ func syncExpandedKeyFromFocus(st *WebSearchState) {
 	}
 }
 
-func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSearchRouting, en bool, lbl Labels, ic Icons) {
+func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSearchRouting, ic Icons) {
 	r := theme.Reader()
 	if routing.isAmbiguous {
-		buildWarningNotice("websearch-ambiguous-banner", ic.Alert, lbl.AmbiguousTitle, lbl.AmbiguousDetail(routing.configuredNames), func() {
+		names := routing.configuredNames
+		buildWarningNotice("websearch-ambiguous-banner", ic.Alert, locales.SidxAmbiguousTitle, func() string { return ambiguousDetailText(names) }, func() {
 			for _, kid := range routing.configuredKeys {
 				id := string(kid)
-				name := providerDisplayNameLocale(id, en)
+				name := providerDisplayName(id)
 				action.Button(action.ButtonSpec{
 					Key:     "websearch-quick-pick-" + id,
-					Label:   func() string { return lbl.QuickUseProvider(name) },
+					Label:   func() string { return locales.SidxQuickUseProvider(name) },
 					Tone:    action.ToneCard,
 					Size:    action.SizeSM,
 					OnClick: func() { _ = SetSearchProvider(st, host, id) }, // 错误写入 st.ActionError 横幅。
@@ -139,13 +136,13 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 	}
 
 	if routing.pinnedMissingKey {
-		name := providerDisplayNameLocale(routing.effectiveID, en)
+		name := providerDisplayName(routing.effectiveID)
 		keyID := routing.pinnedKeyID
-		buildWarningNotice("websearch-missing-key-banner", ic.Alert, lbl.MissingKeyTitle(name), lbl.MissingKeyDetail, func() {
+		buildWarningNotice("websearch-missing-key-banner", ic.Alert, func() string { return locales.SidxMissingKeyTitle(name) }, locales.SidxMissingKeyDetail, func() {
 			ui.Show(func() bool { return st.expandedSig.Get() != keyID }, func() {
 				action.Button(action.ButtonSpec{
 					Key:   "websearch-fill-missing-key",
-					Label: func() string { return lbl.FillKeyAction },
+					Label: locales.SidxFillKeyAction,
 					Tone:  action.TonePrimary,
 					Size:  action.SizeSM,
 					OnClick: func() {
@@ -156,7 +153,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 			})
 			action.Button(action.ButtonSpec{
 				Key:     "websearch-missing-reset-auto",
-				Label:   func() string { return lbl.ResetAutoAction },
+				Label:   locales.SidxResetAutoAction,
 				Tone:    action.ToneCard,
 				Size:    action.SizeSM,
 				OnClick: func() { _ = SetSearchProvider(st, host, "") }, // 错误写入 st.ActionError 横幅。
@@ -165,15 +162,15 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 		return
 	}
 
-	modeTag := lbl.ModePinnedTag
+	modeTag := locales.SidxModePinnedTag
 	if routing.isAuto {
 		if len(routing.configuredKeys) == 0 {
-			modeTag = lbl.ModeAutoFallbackTag
+			modeTag = locales.SidxModeAutoFallbackTag
 		} else {
-			modeTag = lbl.ModeAutoTag
+			modeTag = locales.SidxModeAutoTag
 		}
 	}
-	activeName := providerDisplayNameLocale(routing.effectiveID, en)
+	activeName := providerDisplayName(routing.effectiveID)
 
 	ui.Row().Key("websearch-status-bar").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Align(s.Center), s.BorderWidth(1),
@@ -183,7 +180,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 	).Children(func() {
 		ui.Row().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Wrap(true), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space4)).Children(func() {
 			buildStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
-			ui.Text(lbl.ActiveProviderLabel).Style(
+			ui.Text(locales.SidxActiveProviderLabel).Style(
 				s.FontSize(theme.FontCaption),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 				s.SingleLine(true),
@@ -195,7 +192,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 				s.SingleLine(true),
 			)
 			display.Badge(display.BadgeSpec{
-				Text:     func() string { return modeTag },
+				Text:     modeTag,
 				Tone:     display.BadgeNeutral,
 				FontSize: theme.FontMicro,
 			})
@@ -203,7 +200,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 		if !routing.isAuto {
 			action.Button(action.ButtonSpec{
 				Key:     "websearch-reset-auto",
-				Label:   func() string { return lbl.ResetAutoAction },
+				Label:   locales.SidxResetAutoAction,
 				Tone:    action.ToneGhost,
 				Size:    action.SizeSM,
 				OnClick: func() { _ = SetSearchProvider(st, host, "") }, // 错误写入 st.ActionError 横幅。
@@ -212,7 +209,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 	})
 }
 
-func buildWarningNotice(key string, icon *ui.SVG, title, detail string, actions func()) {
+func buildWarningNotice(key string, icon *ui.SVG, title, detail func() string, actions func()) {
 	r := theme.Reader()
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10), s.BorderWidth(1),
@@ -230,7 +227,7 @@ func buildWarningNotice(key string, icon *ui.SVG, title, detail string, actions 
 					s.FontWeight(s.Weight(theme.WeightMedium)),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
-				if detail != "" {
+				if detail != nil {
 					ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 				}
 			})
@@ -275,7 +272,7 @@ func buildRadioCircle(selected, autoActive bool, hovered *ui.Signal[bool], ic Ic
 	}
 }
 
-func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs providerRowState, lbl Labels, ic Icons) {
+func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs providerRowState, ic Icons) {
 	r := theme.Reader()
 	okCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 	warnCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
@@ -285,34 +282,36 @@ func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs p
 		case rs.showSaved:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(okCol), s.NoShrink(true))
-				ui.Text(lbl.KeySavedStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(okCol), s.SingleLine(true))
+				ui.Text(locales.SidxKeySavedStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(okCol), s.SingleLine(true))
 			})
 		case rs.hasKey:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(okCol), s.NoShrink(true))
-				ui.Text(lbl.KeyConfiguredStatus).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
+				ui.Text(locales.SidxKeyConfiguredStatus).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
 			})
 		case rs.selected:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(warnCol), s.NoShrink(true))
-				ui.Text(lbl.KeyMissingStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(warnCol), s.SingleLine(true))
+				ui.Text(locales.SidxKeyMissingStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(warnCol), s.SingleLine(true))
 			})
 		}
 
-		btnLabel := lbl.ConfigureKeyAction
-		accessLabel := lbl.ConfigureKeyNamed(name)
+		btnLabel := locales.SidxConfigureKeyAction
+		accessLabel := func() string { return locales.SidxConfigureKeyNamed(name) }
 		tone := action.ToneOutline
 		icon := ic.ChevronDown
 		if rs.hasKey {
-			btnLabel, accessLabel, tone = lbl.ManageKeyAction, lbl.ManageKeyNamed(name), action.ToneGhost
+			btnLabel = locales.SidxManageKeyAction
+			accessLabel = func() string { return locales.SidxManageKeyNamed(name) }
+			tone = action.ToneGhost
 		}
 		if rs.expanded {
-			btnLabel, tone, icon = lbl.CollapseKeyAction, action.ToneSecondary, ic.ChevronUp
+			btnLabel, tone, icon = locales.SidxCollapseKeyAction, action.ToneSecondary, ic.ChevronUp
 		}
 		keyID := spec.KeyID
 		action.Button(action.ButtonSpec{
 			Key:      "websearch-key-toggle-" + spec.ID,
-			Label:    func() string { return btnLabel },
+			Label:    btnLabel,
 			Icon:     icon,
 			IconSize: 11,
 			Tone:     tone,

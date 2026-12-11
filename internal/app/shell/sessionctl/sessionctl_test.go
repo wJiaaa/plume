@@ -15,10 +15,10 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 		RT:     rt,
 		Drafts: map[string]state.SessionDraft{},
 		Composer: state.ComposerUIState{
-			InputHistoryCursor: -1,
-			SessionUIStore:     map[string]*state.SessionUIEntry{},
+			SessionUIStore: map[string]*state.SessionUIEntry{},
 		},
 	}
+	a.Composer.InitDefaults()
 	ctrl := New(a)
 
 	a.Prefs.SelectedProjectID = "proj-a"
@@ -185,10 +185,10 @@ func TestOpenSessionDraftIndicatorLifecycle(t *testing.T) {
 		},
 		Drafts: map[string]state.SessionDraft{},
 		Composer: state.ComposerUIState{
-			InputHistoryCursor: -1,
-			SessionUIStore:     map[string]*state.SessionUIEntry{},
+			SessionUIStore: map[string]*state.SessionUIEntry{},
 		},
 	}
+	a.Composer.InitDefaults()
 	ctrl := New(a)
 
 	// 在 s-1 输入未发送草稿并切走，应记录 s-1 有草稿且清空当前输入框。

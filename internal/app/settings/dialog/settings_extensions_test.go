@@ -51,8 +51,10 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	v := &view{
 		App: &state.App{
 			RT: &state.Runtime{
-				ExtBundle: &toolsext.Bundle{
-					Memory: memStore,
+				Ext: &state.ExtensionHub{
+					ExtBundle: &toolsext.Bundle{
+						Memory: memStore,
+					},
 				},
 			},
 			Settings: state.SettingsUIState{
@@ -265,7 +267,7 @@ func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 	})
 
 	app := newNarrowSettingsApp(t)
-	app.RT = &state.Runtime{Plugins: reg}
+	app.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
 	app.Settings.SettingsOpen = true
 	app.Settings.SettingsSection = state.SecPlugins
 

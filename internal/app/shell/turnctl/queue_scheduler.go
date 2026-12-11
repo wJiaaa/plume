@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -39,8 +40,8 @@ func (t *Controller) SubmitComposer(raw string, later bool, setText func(string)
 		t.SendFromComposerCore(raw, later, setText)
 		return
 	}
-	if inv, ok := commands.ParseInvocation(trimmed); ok && a.RT != nil && a.RT.Plugins != nil {
-		if (inv.Trigger == '/' && a.RT.Plugins.HasSlashCommand(inv.Name)) ||
+	if inv, ok := commands.ParseInvocation(trimmed); ok && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if (inv.Trigger == '/' && a.RT.Ext.Plugins.HasSlashCommand(inv.Name)) ||
 			(inv.Trigger == '$' && chatcomposer.HasPluginDollarCommand(a, inv.Name)) {
 			t.SendFromComposerCore(raw, later, setText)
 			return
@@ -86,7 +87,7 @@ func (t *Controller) SendFromComposerCore(text string, later bool, setText func(
 			})
 			return
 		default:
-			if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ExecuteSlashCommand(a.ActiveSessionID(), inv.Name, inv.Rest) {
+			if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.ExecuteSlashCommand(a.ActiveSessionID(), inv.Name, inv.Rest) {
 				chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
 				return
 			}
@@ -158,8 +159,122 @@ func (t *Controller) SendMessageToView(view *state.SessionView, allowCreateDraft
 	t.SendMessageToViewWithDelivery(view, allowCreateDraft, rawText, atts, quotes, commands.DeliveryDefault, false)
 }
 
+// DeliverBackgroundNotice 将后台任务/监视器/定时唤醒通知压入 DeliveryBus 系统后台通知槽（400ms 聚合、按 sourceID 去重/可撤回），
+// 不直接塞入面向人类手动输入的 view.Queue。
+func (t *Controller) DeliverBackgroundNotice(sessionID, sourceID, payload string) {
+	sid := strings.TrimSpace(sessionID)
+	body := strings.TrimSpace(payload)
+	if t == nil || t.App == nil || t.App.RT == nil || sid == "" || body == "" {
+		return
+	}
+	if t.App.RT.Agent != nil {
+		srcID, kind := delivery.ExtractBackgroundSourceID(body)
+		if sourceID != "" {
+			srcID = sourceID
+		}
+		t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(delivery.SystemNotice{
+			SessionID: sid,
+			SourceID:  srcID,
+			Kind:      kind,
+			Payload:   body,
+			At:        time.Now(),
+		})
+		return
+	}
+	t.App.RT.Dispatch(func() {
+		if v := t.App.Views[sid]; v != nil && !v.Disposed {
+			t.DeliverBackgroundMessageToView(v, body)
+		}
+	})
+}
+
+// OnBackgroundNoticesReady 在 UI 主线程响应 DeliveryBus 后台系统通知聚合就绪：
+// 运行态交由内置 Harness 步骤边界或外部引擎实时 Steer 消费；空闲态启动 Synthetic 后台跟进轮；临界不可启动态挂入 Bus.OnIdle。
+func (t *Controller) OnBackgroundNoticesReady(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || t.App == nil || t.App.RT == nil || t.App.RT.Agent == nil || sid == "" {
+		return
+	}
+	a := t.App
+	bus := a.RT.Agent.DeliveryBus()
+	if bus.PendingBackgroundNoticeCount(sid) == 0 {
+		return
+	}
+	if summary, found := a.FindSession(sid); found && summary.Archived {
+		bus.ClearBackgroundNotices(sid)
+		return
+	}
+	v := a.Views[sid]
+	if v == nil || v.Disposed {
+		if v != nil && v.Disposed {
+			bus.ClearBackgroundNotices(sid)
+		}
+		return
+	}
+	if v.Cancel != nil {
+		// 外部引擎运行中优先经 SteerEngineTurn 实时注入；内置 Harness 留待下一个 step boundary / ending 静默消费。
+		_ = t.TrySteerActiveEngineBackgroundNotices(v)
+		return
+	}
+	if v.Loading || v.Truncating || v.Compacting || bus.State(sid) != delivery.StateIdle {
+		if bus.State(sid) != delivery.StateIdle {
+			rt := a.RT
+			bus.OnIdle(sid, func() {
+				rt.Dispatch(func() { t.OnBackgroundNoticesReady(sid) })
+			})
+		}
+		return
+	}
+	// 若存在未发的人类排队消息（如用户中止后暂存），保留后台通知在 DeliveryBus，待下一轮边界静默消费而不强启暂停队列。
+	if len(v.Queue) > 0 {
+		return
+	}
+	if err := chatmodelmenu.ValidateSessionEngineAvailable(a, sid); err != nil {
+		return
+	}
+	if _, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, sid); !ok {
+		return
+	}
+	notices := bus.DrainBackgroundNotices(sid)
+	if len(notices) == 0 {
+		return
+	}
+	body, meta := delivery.FormatSystemNoticesBatch(notices)
+	if strings.TrimSpace(body) == "" {
+		return
+	}
+	t.DeliverBackgroundBatchToView(v, body, meta)
+	if v.Cancel == nil {
+		bus.RestoreBackgroundNotices(sid, notices)
+	}
+}
+
 // DeliverBackgroundMessageToView 由后台任务/唤醒器在主线程向目标会话投递非人类触发的跟进消息。
+// 运行态系统后台通知自动转入 DeliveryBus 系统后台通知槽，绝不污染人类排队列表；空闲态以 Synthetic 后台跟进轮直接启动。
 func (t *Controller) DeliverBackgroundMessageToView(view *state.SessionView, payload string) {
+	if view == nil || strings.TrimSpace(payload) == "" {
+		return
+	}
+	if delivery.IsBackgroundSystemPayload(payload) {
+		srcID, kind := delivery.ExtractBackgroundSourceID(payload)
+		notice := delivery.SystemNotice{
+			SessionID: view.Id,
+			SourceID:  srcID,
+			Kind:      kind,
+			Payload:   payload,
+			At:        time.Now(),
+		}
+		if (view.Cancel != nil || len(view.Queue) > 0) && view.Id != "" && t.App != nil && t.App.RT != nil && t.App.RT.Agent != nil {
+			t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(notice)
+			if view.Cancel != nil {
+				_ = t.TrySteerActiveEngineBackgroundNotices(view)
+			}
+			return
+		}
+		body, meta := delivery.FormatSystemNoticesBatch([]delivery.SystemNotice{notice})
+		t.DeliverBackgroundBatchToView(view, body, meta)
+		return
+	}
 	t.DeliverBackgroundBatchToView(view, payload, nil)
 }
 
@@ -276,7 +391,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 			t.EnqueueSteeredToView(view, outText, images, fileRefs...)
 			return
 		}
-		t.enqueueToViewWithDelivery(view, outText, images, deliveryMeta, fileRefs...)
+		t.enqueueToViewWithDelivery(view, outText, images, isHuman, deliveryMeta, fileRefs...)
 		return
 	}
 
@@ -285,7 +400,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 	}
 
 	if len(view.Queue) > 0 && (deliver != commands.DeliverySteer || later) {
-		t.enqueueToViewWithDelivery(view, outText, images, deliveryMeta, fileRefs...)
+		t.enqueueToViewWithDelivery(view, outText, images, isHuman, deliveryMeta, fileRefs...)
 		next := view.Queue[0]
 		view.Queue = view.Queue[1:]
 		if a.RT.Agent != nil && view.Id != "" {

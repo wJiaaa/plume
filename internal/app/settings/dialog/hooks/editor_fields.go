@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
@@ -78,14 +79,14 @@ func buildSwitchRow(r ui.Reader[theme.Palette], key, title, detail string, check
 	})
 }
 
-func matcherPlaceholder(ev corehooks.Event, lbl Labels) string {
+func matcherPlaceholder(ev corehooks.Event) string {
 	if corehooks.IsToolEvent(ev) {
-		return lbl.MatcherHintTool
+		return locales.HooksMatcherHintTool()
 	}
 	switch ev {
 	case corehooks.EventSessionStart, corehooks.EventStopFailure, corehooks.EventSessionEnd:
-		return lbl.MatcherHintReason
+		return locales.HooksMatcherHintReason()
 	default:
-		return lbl.MatcherHintGeneral
+		return locales.HooksMatcherHintGeneral()
 	}
 }

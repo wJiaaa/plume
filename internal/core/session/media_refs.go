@@ -1,4 +1,4 @@
-// media_refs.go 维护 media_refs 媒体引用索引、孤儿媒体回收、会话与树血缘查询及生命周期钩子。
+// media_refs.go 维护 media_refs 媒体引用索引、孤儿媒体回收、无锁只读会话树查询及生命周期钩子。
 package session
 
 import (
@@ -10,10 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 const defaultMediaGCGrace = 60 * time.Second
@@ -71,60 +70,68 @@ func extractMediaPaths(msg llm.Message) []string {
 	return out
 }
 
-func (s *Store) rebuildSessionMediaRefsLocked(ctx context.Context, sessionID string) error {
-	rows, err := s.db.Query(ctx, "SELECT body FROM records WHERE session_id = ?", sessionID)
+func rebuildSessionMediaRefsOn(ctx context.Context, rw *sqlitedb.DB, sessionID string) error {
+	rows, err := rw.Query(ctx, "SELECT body FROM records WHERE session_id = ?", sessionID)
 	if err != nil {
 		return err
 	}
 	seen := map[string]bool{}
-	for _, row := range rows.Values {
-		body, _ := row[0].(string)
+	for _, r := range rows.Values {
 		var msg llm.Message
-		if json.Unmarshal([]byte(body), &msg) == nil {
+		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &msg) == nil {
 			for _, p := range extractMediaPaths(msg) {
 				seen[p] = true
 			}
 		}
 	}
-	stmts := []sqlite.Statement{{SQL: "DELETE FROM media_refs WHERE session_id = ?", Args: []any{sessionID}}}
+	stmts := []sqlitedb.Statement{{SQL: "DELETE FROM media_refs WHERE session_id = ?", Args: []any{sessionID}}}
 	for p := range seen {
-		stmts = append(stmts, sqlite.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, p}})
+		stmts = append(stmts, sqlitedb.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, p}})
 	}
-	_, err = s.db.Transaction(ctx, stmts)
+	_, err = rw.Transaction(ctx, stmts)
 	return err
 }
 
-// ReferencedMediaPaths 返回当前仍被任意会话（records 与 queue）引用的媒体文件名集合。
+// ReferencedMediaPaths 经无锁只读 WAL 句柄返回当前仍被任意会话（records 与 queue）引用的媒体文件名集合。
 func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	refs := map[string]bool{}
-	rows, err := s.db.Query(ctx, "SELECT DISTINCT media_path FROM media_refs")
+	var (
+		mediaRows sqlitedb.Rows
+		queueRows sqlitedb.Rows
+	)
+	err := s.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		var qerr error
+		mediaRows, qerr = ro.Query(ctx, "SELECT DISTINCT media_path FROM media_refs")
+		if qerr != nil {
+			return qerr
+		}
+		// 排队表查询失败不阻断已收集到的正式消息媒体引用。
+		queueRows, _ = ro.Query(ctx, "SELECT body FROM queue")
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range rows.Values {
-		if p, ok := row[0].(string); ok && p != "" {
+
+	refs := map[string]bool{}
+	for _, r := range mediaRows.Values {
+		if p := sqlitedb.RowOf(r).String(0); p != "" {
 			refs[filepath.Base(p)] = true
 		}
 	}
 	// 同时保留排队队列里待发消息引用的图片与 session-media 附件副本，防止刚排队就被误删。
-	if qRows, qErr := s.db.Query(ctx, "SELECT body FROM queue"); qErr == nil {
-		for _, row := range qRows.Values {
-			body, _ := row[0].(string)
-			var item QueueItem
-			if json.Unmarshal([]byte(body), &item) != nil {
-				continue
+	for _, r := range queueRows.Values {
+		var item QueueItem
+		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &item) != nil {
+			continue
+		}
+		for _, att := range item.Attachments {
+			if att.Type == "image" && strings.TrimSpace(att.Path) != "" {
+				refs[filepath.Base(strings.TrimSpace(att.Path))] = true
 			}
-			for _, att := range item.Attachments {
-				if att.Type == "image" && strings.TrimSpace(att.Path) != "" {
-					refs[filepath.Base(strings.TrimSpace(att.Path))] = true
-				}
-			}
-			for _, ref := range item.FileRefs {
-				if name := extractSessionMediaName(ref.Path); name != "" {
-					refs[name] = true
-				}
+		}
+		for _, ref := range item.FileRefs {
+			if name := extractSessionMediaName(ref.Path); name != "" {
+				refs[name] = true
 			}
 		}
 	}
@@ -230,6 +237,7 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 	return removed, nil
 }
 
+// OnDeleted 注册会话被删除后的生命周期回调。
 func (s *Store) OnDeleted(fn func(sessionID string)) {
 	if s == nil || fn == nil {
 		return
@@ -267,26 +275,35 @@ func (s *Store) fireTruncated(sessionID string, removedCallIDs []string) {
 	}
 }
 
-// List 按最近更新在前返回全部会话（含已归档），并附带实际消息数。
+// List 经独立只读 WAL 句柄无锁返回全部会话（按最近更新在前，含已归档），并在锁外解码 JSON。
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.listLocked(ctx)
-}
-
-func (s *Store) listLocked(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.Query(ctx, `SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id) FROM sessions s ORDER BY s.updated_at DESC, s.rowid DESC`)
+	rows, err := s.eng.QueryRowsRO(
+		ctx,
+		`SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		 FROM sessions s
+		 ORDER BY s.updated_at DESC, s.rowid DESC`,
+	)
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
 	}
 	return scanSummaryRows(rows.Values), nil
 }
 
-// Get 读取单个会话的摘要元数据（包含 ParentSessionID / SpawnedFromMeta / ForkedFrom 血缘关系）。
+// Get 经独立只读 WAL 句柄无锁读取单个会话的摘要元数据，并在锁外解码 JSON。
 func (s *Store) Get(ctx context.Context, sessionID string) (Summary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sum, count, err := s.readSummary(ctx, sessionID)
+	var (
+		rawSummary string
+		count      int
+	)
+	err := s.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		var rerr error
+		rawSummary, count, rerr = readSummaryRawOn(ctx, ro, sessionID)
+		return rerr
+	})
+	if err != nil {
+		return Summary{}, err
+	}
+	sum, err := decodeSummary(sessionID, rawSummary)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -296,10 +313,11 @@ func (s *Store) Get(ctx context.Context, sessionID string) (Summary, error) {
 
 func scanSummaryRows(values [][]any) []Summary {
 	summaries := make([]Summary, 0, len(values))
-	for _, row := range values {
-		id, _ := row[0].(string)
-		updatedAt := asInt64(row[1])
-		rawSummary, _ := row[2].(string)
+	for _, r := range values {
+		row := sqlitedb.RowOf(r)
+		id := row.String(0)
+		updatedAt := row.Int64(1)
+		rawSummary := row.String(2)
 		var summary Summary
 		if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
 			// 单条损坏摘要降级为只读占位，不拖垮整个会话列表加载。
@@ -308,21 +326,19 @@ func scanSummaryRows(values [][]any) []Summary {
 		if summary.ID == "" {
 			summary.ID = id
 		}
-		summary.MessageCount = asInt(row[3])
+		summary.MessageCount = row.Int(3)
 		summaries = append(summaries, summary)
 	}
 	return summaries
 }
 
-// ListChildren 返回指定父会话下的全部直接真子会话（依赖 idx_sessions_parent 索引）。
+// ListChildren 经无锁只读 WAL 句柄返回指定父会话下的全部直接真子会话（依赖 idx_sessions_parent 索引）。
 func (s *Store) ListChildren(ctx context.Context, parentID string) ([]Summary, error) {
 	pid := strings.TrimSpace(parentID)
 	if pid == "" {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, `
+	rows, err := s.eng.QueryRowsRO(ctx, `
 		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
 		FROM sessions s
 		WHERE s.parent_id = ?
@@ -334,15 +350,13 @@ func (s *Store) ListChildren(ctx context.Context, parentID string) ([]Summary, e
 	return scanSummaryRows(rows.Values), nil
 }
 
-// ListWithChildren 返回 rootID 及其全部直接子会话，根会话始终位于首位。
+// ListWithChildren 经无锁只读 WAL 句柄返回 rootID 及其全部直接子会话，根会话始终位于首位。
 func (s *Store) ListWithChildren(ctx context.Context, rootID string) ([]Summary, error) {
 	rid := strings.TrimSpace(rootID)
 	if rid == "" {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, `
+	rows, err := s.eng.QueryRowsRO(ctx, `
 		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
 		FROM sessions s
 		WHERE s.id = ? OR s.parent_id = ?
@@ -354,39 +368,32 @@ func (s *Store) ListWithChildren(ctx context.Context, rootID string) ([]Summary,
 	return scanSummaryRows(rows.Values), nil
 }
 
-// ListLiveIDs 轻量返回 sessions 表中全部存活会话 ID（仅查主键列），供插件启动期孤儿对账使用。
+// ListLiveIDs 经无锁只读 WAL 句柄轻量返回 sessions 表中全部存活会话 ID，供插件启动期孤儿对账使用。
 func (s *Store) ListLiveIDs(ctx context.Context) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "SELECT id FROM sessions ORDER BY rowid ASC")
+	rows, err := s.eng.QueryRowsRO(ctx, "SELECT id FROM sessions ORDER BY rowid ASC")
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
 	}
-	ids := make([]string, 0, len(rows.Values))
-	for _, row := range rows.Values {
-		if id, ok := row[0].(string); ok && id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
+	return scanSessionIDs(rows.Values), nil
 }
 
-func (s *Store) collectRemovedToolCallIDsLocked(ctx context.Context, sessionID string, fromSeq int) ([]string, error) {
-	rows, err := s.db.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq >= ? ORDER BY seq", sessionID, fromSeq)
+func collectRemovedToolCallIDsOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, fromSeq int) ([]string, error) {
+	rows, err := rw.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq >= ? ORDER BY seq", sessionID, fromSeq)
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
 	seen := make(map[string]bool)
-	for _, row := range rows.Values {
-		raw, _ := row[0].(string)
+	for _, r := range rows.Values {
+		raw := sqlitedb.RowOf(r).String(0)
 		var msg llm.Message
 		if raw == "" || json.Unmarshal([]byte(raw), &msg) != nil {
 			continue
 		}
 		for _, part := range msg.Content {
 			if part.Type == "tool_use" && part.ID != "" && !seen[part.ID] {
-				seen[part.ID], ids = true, append(ids, part.ID)
+				seen[part.ID] = true
+				ids = append(ids, part.ID)
 			}
 		}
 	}

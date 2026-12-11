@@ -42,6 +42,7 @@ var outlineCodeExts = map[string]bool{
 
 type readTool struct{}
 
+// ReadOnly 返回 true，文件与资源读取属于只读操作。
 func (readTool) ReadOnly() bool { return true }
 
 // Meta 返回 read 文件读取工具的元数据。
@@ -49,6 +50,7 @@ func (readTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "read", Kind: prompt.ToolKindView, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 read 工具的 JSON Schema 定义。
 func (readTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "read",
@@ -67,6 +69,7 @@ func (readTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 校验访问边界后读取本地文件、图片或虚拟资源协议内容，并按半开行区间切片返回。
 func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	rawInput := normalizeReadArgs(input)
 	var args struct {

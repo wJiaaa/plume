@@ -41,11 +41,11 @@ func TestTracePanelMemoAvoidsQuadraticEntriesScan(t *testing.T) {
 
 	entriesCalls := 0
 	host := TraceHost{
-		SessionID:  "sess-perf",
-		PanelWidth: 960,
+		SessionID:  func() string { return "sess-perf" },
+		PanelWidth: func() float32 { return 960 },
 		Shown:      true,
 		Reduced:    true,
-		EntriesFunc: func() []corediag.Entry {
+		Entries: func() []corediag.Entry {
 			entriesCalls++
 			return entries
 		},

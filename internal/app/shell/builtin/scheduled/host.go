@@ -48,7 +48,7 @@ func (h schedHost) IsSessionRunning(ctx context.Context, sessionID string) bool 
 }
 
 func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, error) {
-	if h.p == nil || h.p.app == nil || h.p.app.RT == nil || h.p.app.RT.Store == nil {
+	if h.p == nil || h.p.app == nil || h.p.app.RT == nil || h.p.app.RT.Data == nil || h.p.app.RT.Data.Store == nil {
 		return "", domain.ErrHostUnavailable
 	}
 	a := h.p.app
@@ -62,7 +62,7 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 		hasLastSum bool
 	)
 	if sid := strings.TrimSpace(task.LastSessionID); sid != "" {
-		if got, err := a.RT.Store.Get(ctx, sid); err == nil {
+		if got, err := a.RT.Data.Store.Get(ctx, sid); err == nil {
 			lastSum, hasLastSum = got, true
 		}
 	}
@@ -95,7 +95,7 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 	}
 
 	// 3. 通过 Store.CreateWithOptions 在绑定项目/目录下创建全新顶层会话并持久化外部引擎 HarnessID。
-	sum, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
+	sum, err := a.RT.Data.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID:   projectID,
 		CWD:         cwd,
 		Title:       task.Name,
@@ -108,8 +108,8 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 	}
 
 	// 3. 记录本轮来源为 CauseRuntime，防止定时任务自发链式开会话提权。
-	if a.RT.TurnCauses != nil {
-		a.RT.TurnCauses.SetCause(sum.ID, delivery.TurnCause{
+	if a.RT.Collab.Causes() != nil {
+		a.RT.Collab.Causes().SetCause(sum.ID, delivery.TurnCause{
 			By:       delivery.CauseRuntime,
 			SourceID: task.ID,
 			PluginID: domain.PluginID,
@@ -119,13 +119,13 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 	// 4. 启动 Turn 前先落盘 RecordRunStartedWithAgent（持久化任务自身 AgentID，独立于 LastSessionID 历史清理），失败则回收孤儿会话。
 	if st := h.p.Store(); st != nil {
 		if _, recErr := st.RecordRunStartedWithAgent(task.ID, sum.ID, scheduledModelHarnessID(model), h.p.now()); recErr != nil {
-			_ = a.RT.Store.Delete(context.WithoutCancel(ctx), sum.ID)
+			_ = a.RT.Data.Store.Delete(context.WithoutCancel(ctx), sum.ID)
 			return "", fmt.Errorf("record scheduled run start: %w", recErr)
 		}
 	}
 	rollbackRun := func() {
 		bg := context.WithoutCancel(ctx)
-		_ = a.RT.Store.Delete(bg, sum.ID)
+		_ = a.RT.Data.Store.Delete(bg, sum.ID)
 		if st := h.p.Store(); st != nil {
 			_, _ = st.ClearSessionRef(sum.ID)
 		}
@@ -194,13 +194,13 @@ func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
 	if a.IsRunning(cleanID) {
 		return true
 	}
-	if a.RT.ChildTasks != nil {
-		if cnt, _ := a.RT.ChildTasks.PendingSummary(cleanID); cnt > 0 {
+	if a.RT.Collab.ChildTasks() != nil {
+		if cnt, _ := a.RT.Collab.ChildTasks().PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}
-	if a.RT.Waiters != nil {
-		if cnt, _ := a.RT.Waiters.PendingSummary(cleanID); cnt > 0 {
+	if a.RT.Collab.Waiters != nil {
+		if cnt, _ := a.RT.Collab.Waiters.PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}
@@ -211,8 +211,8 @@ func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
 			}
 		}
 	}
-	if a.RT.BgJobs != nil {
-		for _, job := range a.RT.BgJobs.List(cleanID) {
+	if a.RT.Ext.BgJobs != nil {
+		for _, job := range a.RT.Ext.BgJobs.List(cleanID) {
 			if job.FinishedAt != nil {
 				continue
 			}

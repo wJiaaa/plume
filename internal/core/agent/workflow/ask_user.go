@@ -11,6 +11,7 @@ import (
 // HumanRequestKind 区分非审批人工请求通道中的问答与计划审批两类请求。
 type HumanRequestKind string
 
+// HumanKindQuestion 与 HumanKindPlan 区分人工确认卡片是自由问答还是计划审批。
 const (
 	HumanKindQuestion HumanRequestKind = "question"
 	HumanKindPlan     HumanRequestKind = "plan"

@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -412,10 +413,20 @@ func recordCommitOneshotSpend(
 		return
 	}
 	nowMs, turns := time.Now().UnixMilli(), 1
-	_ = ag.RecordSpend(ctx, agent.SpendRecord{
-		SessionID: sessionID, Timestamp: nowMs, StartedAt: startedAt, FinishedAt: nowMs,
-		Provider: cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.ProviderID)), Model: cfg.ModelID, Pricing: pricing,
-		Input: max(0, usage.InputTokens), Output: max(0, usage.OutputTokens),
-		CacheRead: max(0, usage.CacheReadTokens), CacheWrite: max(0, usage.CacheWriteTokens), Turns: &turns,
+	_ = ag.RecordSpend(ctx, agent.TurnSpendInput{
+		Record: session.SpendRecord{
+			SessionID:  sessionID,
+			Timestamp:  nowMs,
+			Provider:   cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.ProviderID)),
+			Model:      cfg.ModelID,
+			Input:      max(0, usage.InputTokens),
+			Output:     max(0, usage.OutputTokens),
+			CacheRead:  max(0, usage.CacheReadTokens),
+			CacheWrite: max(0, usage.CacheWriteTokens),
+			Turns:      &turns,
+		},
+		StartedAt:  startedAt,
+		FinishedAt: nowMs,
+		Pricing:    pricing,
 	})
 }

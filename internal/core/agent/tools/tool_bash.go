@@ -27,6 +27,7 @@ var bashAutoBackgroundDelay = toolsruntime.DefaultAutoBackgroundDelay
 
 type bashTool struct{}
 
+// ReadOnly 返回 false，Shell 命令执行可能修改文件系统或外部环境。
 func (bashTool) ReadOnly() bool { return false }
 
 // Meta 返回 bash 命令工具的元数据。
@@ -34,6 +35,7 @@ func (bashTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "bash", Kind: prompt.ToolKindCommand, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 bash 工具的 JSON Schema 定义。
 func (bashTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "bash",
@@ -65,6 +67,7 @@ type bashArgs struct {
 	Justification   string `json:"justification"`
 }
 
+// Execute 按审批矩阵与沙箱策略执行 Shell 命令并采集流式输出与文件变更。
 func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	var args bashArgs
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Command) == "" {
@@ -160,6 +163,7 @@ type liveToolWriter struct {
 	droppedBytes int
 }
 
+// Write 实现 io.Writer，线程安全地累积输出并在节流窗口到达时推送实时增量回调。
 func (w *liveToolWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	if remain := maxBashCaptureBytes - w.buf.Len(); remain > 0 {
@@ -188,6 +192,7 @@ func (w *liveToolWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Flush 线程安全地立即冲刷尚未推送的剩余实时输出片段。
 func (w *liveToolWriter) Flush() {
 	w.mu.Lock()
 	var flush string
@@ -201,6 +206,7 @@ func (w *liveToolWriter) Flush() {
 	}
 }
 
+// String 线程安全地返回已累积的工具输出文本副本。
 func (w *liveToolWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()

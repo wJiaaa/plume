@@ -89,8 +89,8 @@ func New(a *state.App, h *Host) *Plugin {
 	sh := h.orEmpty()
 	dataDir := ""
 	if a != nil {
-		if a.RT != nil && a.RT.DataDir != "" {
-			dataDir = a.RT.DataDir
+		if a.RT != nil && a.RT.Data != nil && a.RT.Data.DataDir != "" {
+			dataDir = a.RT.Data.DataDir
 		} else {
 			dataDir = a.DataDir
 		}

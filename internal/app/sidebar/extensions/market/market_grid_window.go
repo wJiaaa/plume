@@ -22,13 +22,10 @@ const (
 // CardGridWindowSpec 描述大卡片网格在 1.0 Retained Mode 下的响应式窗口化参数。
 type CardGridWindowSpec struct {
 	Key            string
-	Cols           int
-	ColsFunc       func() int
-	Count          int
-	CountFunc      func() int
+	Cols           func() int
+	Count          func() int
 	ScrollState    *ui.ScrollState
-	ViewHeight     float32
-	ViewHeightFunc func() float32
+	ViewHeight     func() float32
 	ContentTopFunc func() (float32, bool)
 	RowHeight      float32 // 0 时默认 defaultMarketGridRowH (124)
 	Render         func(idx int)
@@ -56,9 +53,9 @@ func BuildCardGridWindowed(spec CardGridWindowSpec) {
 		return
 	}
 	readCols := func() int {
-		cols := spec.Cols
-		if spec.ColsFunc != nil {
-			cols = spec.ColsFunc()
+		cols := 1
+		if spec.Cols != nil {
+			cols = spec.Cols()
 		}
 		if cols < 1 {
 			return 1
@@ -66,16 +63,16 @@ func BuildCardGridWindowed(spec CardGridWindowSpec) {
 		return cols
 	}
 	readCount := func() int {
-		if spec.CountFunc != nil {
-			return max(0, spec.CountFunc())
+		if spec.Count != nil {
+			return max(0, spec.Count())
 		}
-		return max(0, spec.Count)
+		return 0
 	}
 	readViewH := func() float32 {
-		if spec.ViewHeightFunc != nil {
-			return spec.ViewHeightFunc()
+		if spec.ViewHeight != nil {
+			return spec.ViewHeight()
 		}
-		return spec.ViewHeight
+		return 0
 	}
 	rowH := spec.RowHeight
 	if rowH < 60 {

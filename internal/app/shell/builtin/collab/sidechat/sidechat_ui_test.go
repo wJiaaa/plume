@@ -134,7 +134,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 
 	reg := stateplugins.NewRegistry()
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
-	rt.Plugins = reg
+	rt.Ext.Plugins = reg
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:        rt,
@@ -197,8 +197,8 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 	}
 	t.Cleanup(func() {
 		_ = reg.ShutdownAll(context.Background())
-		if a.RT.CollabHub != nil {
-			a.RT.CollabHub.Close()
+		if a.RT.Collab.Hub() != nil {
+			a.RT.Collab.Hub().Close()
 		}
 	})
 	return h
@@ -271,7 +271,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	if !tester.HasText("侧边聊天") || !tester.HasText("围绕当前对话聊一聊") {
 		t.Fatalf("空侧边聊天应渲染居中空态，texts=%q", tester.Texts())
 	}
-	if !h.app.RT.ApprovalClaims.IsClaimed(side1) {
+	if !h.app.RT.Collab.ApprovalClaims.IsClaimed(side1) {
 		t.Fatalf("expected side1 %s approval claimed while visible", side1)
 	}
 	if !h.plugin.AllowToolForSession(side1, sidechatdomain.ToolReadMainChat) {
@@ -291,7 +291,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	}
 	tester.Frame()
 	tester.Frame()
-	if !h.app.RT.ApprovalClaims.IsClaimed(side2) {
+	if !h.app.RT.Collab.ApprovalClaims.IsClaimed(side2) {
 		t.Fatalf("expected active tab2 side2 %s approval claimed", side2)
 	}
 
@@ -319,7 +319,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	}
 
 	// 4. 极简无边框 TaskStrip：无「交办给主会话」折叠卡片头，直接展示任务标题并支持撤回。
-	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID:          "ct-1",
 		ParentID:    h.parent.ID,
 		ChildID:     side1,
@@ -338,7 +338,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 		t.Fatalf("click withdraw task failed: %v", err)
 	}
 	tester.Frame()
-	if tk, ok := h.app.RT.ChildTasks.Get("ct-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
+	if tk, ok := h.app.RT.Collab.ChildTasks().Get("ct-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
 		t.Fatalf("expected ct-1 cancelled, got %+v ok=%v", tk, ok)
 	}
 
@@ -360,9 +360,9 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 
 	// 6. 收起侧边聊天面板（⌥⌘S）自动释放全部审批认领。
 	h.plugin.ToggleSideChatPanel(h.parent.ID)
-	if h.app.Panels.PanelOpen || h.app.RT.ApprovalClaims.IsClaimed(side1) || h.app.RT.ApprovalClaims.IsClaimed(side2) {
+	if h.app.Panels.PanelOpen || h.app.RT.Collab.ApprovalClaims.IsClaimed(side1) || h.app.RT.Collab.ApprovalClaims.IsClaimed(side2) {
 		t.Fatalf("closing panel must release all approval claims: open=%v c1=%v c2=%v",
-			h.app.Panels.PanelOpen, h.app.RT.ApprovalClaims.IsClaimed(side1), h.app.RT.ApprovalClaims.IsClaimed(side2))
+			h.app.Panels.PanelOpen, h.app.RT.Collab.ApprovalClaims.IsClaimed(side1), h.app.RT.Collab.ApprovalClaims.IsClaimed(side2))
 	}
 	h.plugin.ToggleSideChatPanel(h.parent.ID)
 	tester.Frame()

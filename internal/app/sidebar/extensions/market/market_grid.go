@@ -318,7 +318,7 @@ func BuildTintMark(name string, size, radius float32, dimmed bool) {
 }
 
 // BuildShelfHeader 绘制 Electron 风格无外框分组头（语义标题 + 淡色数字 + 可选截断路径/说明 + 右侧轻动作）。
-func BuildShelfHeader(key, title string, count int, meta string, monoMeta bool, actions func()) {
+func BuildShelfHeader[T ui.StringValue](key string, title T, count int, meta string, monoMeta bool, actions func()) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })

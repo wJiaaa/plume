@@ -124,7 +124,7 @@ func TestStartedFlowRowNoBorderNoRunningBadgeAndClearsFailedOnRead(t *testing.T)
 	h := newUITestHarness(t, "")
 	m := locales.In("zh-Hans")
 
-	child, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	child, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "统计 internal 原子包分布",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "call-started-flow", ReportBack: true},
 	})

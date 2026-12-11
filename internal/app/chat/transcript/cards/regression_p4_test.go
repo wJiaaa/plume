@@ -151,7 +151,7 @@ func TestHandedOffStripUpdatesStepWithoutBreakingReactiveChecks(t *testing.T) {
 		CurrentID: "parent-s",
 		Sessions: []session.Summary{
 			{ID: "parent-s", Title: "主会话"},
-			{ID: "child-s", Title: "代码评审助手", SpawnedFrom: "parent-s", CreatedAt: 100},
+			{ID: "child-s", Title: "代码评审助手", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "parent-s"}, CreatedAt: 100},
 		},
 		Views: map[string]*state.SessionView{
 			"child-s": {Id: "child-s", Cancel: func() {}, ActiveToolStep: "正在扫描 diff"},

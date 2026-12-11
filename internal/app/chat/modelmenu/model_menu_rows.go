@@ -187,7 +187,7 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 
 	openFn := func() bool {
 		_ = rc.collapseRev.Get()
-		return rc.querySig.Get() != "" || !rc.a.Overlays.ModelMenuCollapsed[ref.sectionKey]
+		return rc.querySig.Get() != "" || !rc.a.Overlays.ModelMenu.Collapsed[ref.sectionKey]
 	}
 	head := ui.ButtonBase().Key(ref.key).Group().Style(
 		s.Width(s.Fill), s.Height(modelMenuSectionHeadHeight), s.Padding(0, 8), s.Gap(6),
@@ -219,11 +219,11 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 		)
 	})
 	head.OnClick(func() {
-		folded := rc.querySig.Peek() == "" && rc.a.Overlays.ModelMenuCollapsed[ref.sectionKey]
-		if rc.a.Overlays.ModelMenuCollapsed == nil {
-			rc.a.Overlays.ModelMenuCollapsed = map[string]bool{}
+		folded := rc.querySig.Peek() == "" && rc.a.Overlays.ModelMenu.Collapsed[ref.sectionKey]
+		if rc.a.Overlays.ModelMenu.Collapsed == nil {
+			rc.a.Overlays.ModelMenu.Collapsed = map[string]bool{}
 		}
-		rc.a.Overlays.ModelMenuCollapsed[ref.sectionKey] = !folded
+		rc.a.Overlays.ModelMenu.Collapsed[ref.sectionKey] = !folded
 		rc.collapseRev.Set(rc.collapseRev.Peek() + 1)
 	})
 }
@@ -303,7 +303,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 	}, anim.HoverFadeAnimation(), rc.readRed)
 
 	starredMemo := ui.NewMemo(func() bool {
-		_ = rc.a.Signals.Watch(kit.DomainOverlays)
+		_ = rc.a.OverlaySignals().ModelMenuCatalogRev.Get()
 		return rc.a.IsModelStarred(rowData.Get().modelID)
 	})
 	starTipMemo := ui.NewMemo(func() string {

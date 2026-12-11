@@ -51,12 +51,12 @@ func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	uiQueue := make(chan func(), 16)
 	rt.BindDispatch(func(fn func()) { uiQueue <- fn })
-	rt.Diagnostics = diagStore
-	rt.BgJobs = bgjobs.NewManager(nil, nil, nil)
-	rt.ChildTasks.Enqueue(delivery.ChildTask{
+	rt.Data.Diagnostics = diagStore
+	rt.Ext.BgJobs = bgjobs.NewManager(nil, nil, nil)
+	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID: "tk-a", ParentID: "sess-A", ChildID: "c-a", Title: "TaskAlpha", Status: delivery.ChildTaskRunning,
 	})
-	rt.ChildTasks.Enqueue(delivery.ChildTask{
+	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID: "tk-b", ParentID: "sess-B", ChildID: "c-b", Title: "TaskBeta", Status: delivery.ChildTaskRunning,
 	})
 
@@ -107,8 +107,8 @@ func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("等待 sess-A 轨迹异步回调超时")
 	}
-	if th.SessionIDFunc() != "sess-A" || trh.SessionIDFunc() != "sess-A" {
-		t.Fatalf("初始诊断宿主应指向 sess-A：tasks=%q trace=%q", th.SessionIDFunc(), trh.SessionIDFunc())
+	if th.SessionID() != "sess-A" || trh.SessionID() != "sess-A" {
+		t.Fatalf("初始诊断宿主应指向 sess-A：tasks=%q trace=%q", th.SessionID(), trh.SessionID())
 	}
 
 	// 切换到 sess-B：闭包实时返回 sess-B。
@@ -116,11 +116,11 @@ func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	a.AgentRuntime.TracePanel.ActiveSessionID = ""
 	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays, kit.DomainPanel)
 	tt.Frame()
-	if th.SessionIDFunc() != "sess-B" || trh.SessionIDFunc() != "sess-B" {
-		t.Fatalf("切会话后诊断宿主闭包应实时指向 sess-B：tasks=%q trace=%q", th.SessionIDFunc(), trh.SessionIDFunc())
+	if th.SessionID() != "sess-B" || trh.SessionID() != "sess-B" {
+		t.Fatalf("切会话后诊断宿主闭包应实时指向 sess-B：tasks=%q trace=%q", th.SessionID(), trh.SessionID())
 	}
-	if trh.SessionTitleFunc() != "会话B" {
-		t.Fatalf("切会话后 Trace 标题应实时指向 会话B，got=%q", trh.SessionTitleFunc())
+	if trh.SessionTitle() != "会话B" {
+		t.Fatalf("切会话后 Trace 标题应实时指向 会话B，got=%q", trh.SessionTitle())
 	}
 
 	palSig.Set(darkPal)

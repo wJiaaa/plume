@@ -56,6 +56,82 @@ func sidebarRowTitleColor(dec stateplugins.SidebarRowDecoration, p theme.Palette
 	return p.Ink
 }
 
+type sidebarTrailKey struct {
+	sel        bool
+	col        bool
+	showDraft  bool
+	reduced    bool
+	widgetTick uint64
+	foldedSig  uint64
+	pillSig    uint64
+	badgesSig  uint64
+	ageText    string
+	locale     string
+}
+
+func (a *view) computeSidebarTrailKey(
+	summary session.Summary,
+	opts sessionRowOpts,
+	selected, collapsed bool,
+	dec stateplugins.SidebarRowDecoration,
+	reduced bool,
+	widgetTick uint64,
+	now time.Time,
+	locale string,
+) sidebarTrailKey {
+	m := locales.In(locale)
+	k := sidebarTrailKey{
+		sel:        selected,
+		col:        collapsed,
+		showDraft:  !selected && a.HasSessionDraft(summary.ID),
+		reduced:    reduced,
+		widgetTick: widgetTick,
+		locale:     locale,
+	}
+	if len(opts.children) > 0 && collapsed {
+		h := uint64(14695981039346656037)
+		h = kit.FnvMixUint64(h, uint64(len(opts.children)))
+		for _, ch := range opts.children {
+			r := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, ch.ID)
+			h = kit.FnvMixString(h, string(r.Mark))
+			h = kit.FnvMixUint64(h, uint64(r.WaitingCount))
+			h = kit.FnvMixUint64(h, uint64(r.RunningCount))
+		}
+		k.foldedSig = h
+	}
+	if dec.Active && dec.Pill != nil {
+		p := *dec.Pill
+		h := uint64(14695981039346656037)
+		h = kit.FnvMixString(h, p.Text)
+		h = kit.FnvMixString(h, p.Tooltip)
+		h = kit.FnvMixBool(h, p.Mono)
+		h = kit.FnvMixBool(h, p.Icon != nil)
+		h = kit.FnvMixUint64(h, uint64(p.TextColor.R)<<24|uint64(p.TextColor.G)<<16|uint64(p.TextColor.B)<<8|uint64(p.TextColor.A))
+		h = kit.FnvMixUint64(h, uint64(p.BgColor.R)<<24|uint64(p.BgColor.G)<<16|uint64(p.BgColor.B)<<8|uint64(p.BgColor.A))
+		h = kit.FnvMixUint64(h, uint64(p.BorderColor.R)<<24|uint64(p.BorderColor.G)<<16|uint64(p.BorderColor.B)<<8|uint64(p.BorderColor.A))
+		k.pillSig = h
+	}
+	if (!dec.Active || !dec.HideDefaultBadges) && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if badges := a.RT.Ext.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), m); len(badges) > 0 {
+			h := uint64(14695981039346656037)
+			h = kit.FnvMixUint64(h, uint64(len(badges)))
+			for _, b := range badges {
+				h = kit.FnvMixString(h, b.Key)
+				h = kit.FnvMixString(h, b.Label)
+				h = kit.FnvMixString(h, b.Tooltip)
+				h = kit.FnvMixBool(h, b.Icon != nil)
+				h = kit.FnvMixBool(h, b.Muted)
+				h = kit.FnvMixUint64(h, uint64(b.Color.R)<<24|uint64(b.Color.G)<<16|uint64(b.Color.B)<<8|uint64(b.Color.A))
+			}
+			k.badgesSig = h
+		}
+	}
+	if !k.showDraft && (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
+		k.ageText = kit.SessionAgeFor(m, time.UnixMilli(summary.UpdatedAt), now)
+	}
+	return k
+}
+
 func (a *view) buildSidebarRowTrailing(
 	rowKey string, summary session.Summary, opts sessionRowOpts,
 	selected, collapsed bool, dec stateplugins.SidebarRowDecoration, reduced bool,
@@ -68,8 +144,8 @@ func (a *view) buildSidebarRowTrailing(
 	if dec.Active && dec.Pill != nil {
 		buildSidebarRowPill(rowKey, *dec.Pill, r)
 	}
-	if (!dec.Active || !dec.HideDefaultBadges) && a.RT != nil && a.RT.Plugins != nil {
-		if badges := a.RT.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), m); len(badges) > 0 {
+	if (!dec.Active || !dec.HideDefaultBadges) && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if badges := a.RT.Ext.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), m); len(badges) > 0 {
 			sidebarsess.BuildSidebarBadges(rowKey, badges)
 		}
 	}
@@ -87,7 +163,8 @@ func (a *view) buildSidebarRowTrailing(
 	} else if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
 		at := time.UnixMilli(summary.UpdatedAt)
 		ui.Text(kit.SessionAgeFor(m, at, now)).Style(
-			s.FontSize(12), s.TextColor(inkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
+			s.FontSize(12), s.LineHeight(1.2), s.FontFeatures("tnum"),
+			s.TextColor(inkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
 		).Tooltip(sidebarsess.SessionExactTime(at))
 	}
 }
@@ -97,12 +174,12 @@ func (a *view) resolveSidebarRowDecoration(
 	selected, hovered, pressed, reveal, reduced bool,
 	now time.Time, m locales.Messages,
 ) stateplugins.SidebarRowDecoration {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return stateplugins.SidebarRowDecoration{}
 	}
 	rollup := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID)
 	status := mapRollupToRowStatus(rollup, selected)
-	return a.RT.Plugins.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+	return a.RT.Ext.Plugins.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
 		SessionID: summary.ID, ParentID: summary.ParentID(), ProjectID: summary.ProjectID, Title: summary.Title,
 		Status: status, ActiveRunCount: rollup.ActiveRunCount, BackgroundCount: rollup.BackgroundCount, WaitingCount: rollup.WaitingCount,
 		Selected: selected, Visible: selected, Hovered: hovered, Pressed: pressed, RevealActions: reveal,
@@ -115,7 +192,7 @@ func mapRollupToRowStatus(rollup sidebarsess.SessionRollupStatus, visible bool) 
 	switch {
 	case rollup.WaitingCount > 0:
 		return stateplugins.SidebarRowApproval
-	case rollup.RunningCount > 0:
+	case rollup.ActiveRunCount > 0:
 		return stateplugins.SidebarRowRunning
 	case !visible && rollup.HasFailed:
 		return stateplugins.SidebarRowFailed
@@ -137,7 +214,7 @@ func buildSidebarRowPill(rowKey string, pill stateplugins.SidebarRowPill, r ui.R
 		return cur.InkMuted
 	})
 	attrs := []s.Attr{
-		s.Height(20), s.Padding(0, 7), s.NoShrink(true), s.Align(s.Center), s.Gap(4),
+		s.Height(20), s.Padding(0, 7), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Gap(4),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			fg := pill.TextColor
 			if fg == (s.Color{}) {
@@ -162,7 +239,10 @@ func buildSidebarRowPill(rowKey string, pill stateplugins.SidebarRowPill, r ui.R
 			ui.Icon(pill.Icon).Style(s.Width(10), s.Height(10), s.TextColor(fgFn), s.NoShrink(true))
 		}
 		if pill.Text != "" {
-			txtAttrs := []s.Attr{s.FontSize(11), s.FontWeight(600), s.TextColor(fgFn), s.SingleLine(true)}
+			txtAttrs := []s.Attr{
+				s.FontSize(11), s.FontWeight(600), s.LineHeight(1), s.FontFeatures("tnum"),
+				s.TextColor(fgFn), s.SingleLine(true),
+			}
 			if pill.Mono {
 				txtAttrs = append(txtAttrs, s.Font("monospace"))
 			}
@@ -216,7 +296,10 @@ func sidebarRowShellAttr(dec stateplugins.SidebarRowDecoration, selected, reveal
 }
 
 func reactiveStatusDot(size float32, col func() s.Color, hollow bool) ui.Element {
-	attrs := []s.Attr{s.Width(size), s.Height(size), s.Radius(size / 2), s.NoShrink(true)}
+	attrs := []s.Attr{
+		s.Width(size), s.Height(size), s.Radius(size / 2),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	}
 	if hollow {
 		attrs = append(attrs, s.BorderWidth(1.2), s.BorderColor(col))
 	} else {
@@ -236,11 +319,8 @@ func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Pale
 		slot.Tooltip(m.SidebarStatusApproval()).Children(func() {
 			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning }), false)
 		})
-	case rollup.RunningCount > 0:
+	case rollup.ActiveRunCount > 0:
 		reduced, tip := a.ReduceMotion() || r.Peek().Reduced, m.SidebarStatusRunning()
-		if rollup.ActiveRunCount == 0 && rollup.BackgroundCount > 0 {
-			tip = "等待后台任务"
-		}
 		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
 		slot.Label(tip).Tooltip(tip).Children(func() {
@@ -307,7 +387,7 @@ func (a *view) isSessionHighlighted(sid string) bool {
 	} else if a.CurrentID == sid {
 		return true
 	}
-	return a.RT != nil && a.RT.Plugins != nil && slices.Contains(a.RT.Plugins.VisibleStageSessionIDs(), sid)
+	return a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && slices.Contains(a.RT.Ext.Plugins.VisibleStageSessionIDs(), sid)
 }
 
 func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix string) {
@@ -363,7 +443,7 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 	})
 	btn.OnClick(func() {
 		a.CloseTransientPopovers()
-		a.Overlays.CmdKOpen = false
+		a.Overlays.CmdK.Open = false
 		if a.host.OpenUpdateDialog != nil {
 			a.host.OpenUpdateDialog()
 			a.Signals.Notify(kit.DomainOverlays)

@@ -65,8 +65,10 @@ func newBrowserSearchProvider(backend BrowserSearchBackend, client *http.Client,
 	}
 }
 
+// ID 返回内置浏览器搜索提供方的稳定标识符。
 func (p *browserSearchProvider) ID() string { return ProviderBrowser }
 
+// Name 返回内置浏览器搜索提供方包含当前引擎名的展示名称。
 func (p *browserSearchProvider) Name() string {
 	if p.backend != nil {
 		if eng := strings.TrimSpace(p.backend.EngineName()); eng != "" {
@@ -76,12 +78,15 @@ func (p *browserSearchProvider) Name() string {
 	return "内置浏览器（必应 · 免配置免费）"
 }
 
+// Available 报告当前运行环境下的内置浏览器搜索后端是否就绪可用。
 func (p *browserSearchProvider) Available() bool {
 	return p.backend != nil && p.backend.Available()
 }
 
+// Keyless 返回 KeylessDefault，标识内置浏览器搜索默认无需配置 API Key。
 func (p *browserSearchProvider) Keyless() KeylessMode { return KeylessDefault }
 
+// Search 通过内置浏览器引擎执行网页搜索并返回结构化结果列表。
 func (p *browserSearchProvider) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
 	if p.backend == nil || !p.backend.Available() {
 		return SearchResult{}, &SearchError{

@@ -47,7 +47,7 @@ func TestOfferCardEnterExitMotionAndReactiveExtraCount(t *testing.T) {
 	reqCard := stateplugins.RequestCardReq{
 		PaneID: "primary", SessionID: h.origin.ID, RequestID: "offer-motion-1",
 		Kind: "session_offer", Title: "独立修浮动卡动效",
-		ExtraCountReader: extraSig.Get,
+		ExtraCount: extraSig.Get,
 	}
 
 	tt := ui.NewTester(func() {

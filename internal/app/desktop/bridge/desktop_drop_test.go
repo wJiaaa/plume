@@ -29,15 +29,15 @@ func TestDispatchFileDropHitsTargetPaneRect(t *testing.T) {
 		HasSkinStudioDialog:        func() bool { return false },
 		HasMainGitDialog:           func() bool { return false },
 		HasSettingsCommandsOverlay: func() bool { return false },
-		AttachFilePaths: func(paths []string) {
+		AttachFilePaths: func(_ *state.ChatPane, paths []string) {
 			attached = append(attached, paths...)
 		},
 	}
 
 	// 命中右侧窗格：应切换到右窗格并记录目标窗格/会话后附加文件。
 	DispatchFileDrop(a, h, []string{"/tmp/demo.txt"}, 720, 300)
-	if a.Composer.Panes.ActiveID != right.ID || a.Overlays.TargetPaneID != right.ID || a.Overlays.TargetSessionID != "sess-right" {
-		t.Fatalf("拖放到右屏应命中并激活右窗格，active=%q targetPane=%q targetSess=%q", a.Composer.Panes.ActiveID, a.Overlays.TargetPaneID, a.Overlays.TargetSessionID)
+	if a.Composer.Panes.ActiveID != right.ID || a.Overlays.Confirms.TargetPaneID != right.ID || a.Overlays.Confirms.TargetSessionID != "sess-right" {
+		t.Fatalf("拖放到右屏应命中并激活右窗格，active=%q targetPane=%q targetSess=%q", a.Composer.Panes.ActiveID, a.Overlays.Confirms.TargetPaneID, a.Overlays.Confirms.TargetSessionID)
 	}
 	if len(attached) != 1 || attached[0] != "/tmp/demo.txt" {
 		t.Fatalf("应派发 AttachFilePaths，got=%v", attached)
@@ -73,7 +73,7 @@ func TestDispatchFileDropRoutesToChildPaneAndBlocksReadOnlySubagents(t *testing.
 		HasSkinStudioDialog:        func() bool { return false },
 		HasMainGitDialog:           func() bool { return false },
 		HasSettingsCommandsOverlay: func() bool { return false },
-		AttachFilePathsFor: func(cp *state.ChatPane, paths []string) {
+		AttachFilePaths: func(cp *state.ChatPane, paths []string) {
 			gotTarget = cp
 			gotPaths = append([]string(nil), paths...)
 		},

@@ -77,7 +77,7 @@ func TestP8ThemeSwitchZeroRebuildAndCleanReactive(t *testing.T) {
 	if err != nil || tab == nil || sideID == "" {
 		t.Fatalf("openNewSidePanelTab: %v", err)
 	}
-	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID: "sc-p8-task", ParentID: h.parent.ID, ChildID: sideID,
 		Title: "侧边核对 API 兼容", Instruction: "检查热切主题零重建", Status: delivery.ChildTaskQueued,
 	})

@@ -117,6 +117,7 @@ func (a *app) wireSettingsHosts() {
 		RestoreSessionPanelState:          func(sid string) { deskwin.RestoreSessionPanelState(s, &a.desktop.windows, sid) },
 		ResumePendingUpdate:               bind0(s, deskupdater.ResumePendingUpdate),
 		SetSessionActivity:                bind2(s, sidebarsess.SetSessionActivity),
+		SetUpdateChannel:                  bind1(s, deskupdater.SetUpdateChannel),
 		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
 		UpdateProgressRatio:               bind0R(s, deskupdater.UpdateProgressRatio),
 	}
@@ -292,16 +293,21 @@ func (a *app) wireSidebarHosts() {
 		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time) {
 			sidebarrail.BuildSessionTreeNodes(s, &a.sidebar.rail, kp, pid, nodes, roots, drag, now)
 		},
-		BuildWorktreeComposerBar:          func(sid string) { shellbuiltin.BuildWorktreeComposerBar(s, sid) },
-		SessionHasWorktree:                func(sid string) bool { return shellbuiltin.SessionHasWorktree(s, sid) },
-		WorktreePickForProject:            func(pid string) bool { return shellbuiltin.WorktreePickForProject(s, pid) },
-		SetWorktreePickForProject:         func(pid string, on bool) { shellbuiltin.SetWorktreePickForProject(s, pid, on) },
-		DisposeSessionView:                a.sessions.DisposeSessionView,
-		InvalidateAutocompleteCaches:      bind0(s, chatcomposer.InvalidateAutocompleteCaches),
-		NotifyPopoutWindows:               bind0(s, deskwin.NotifyPopoutWindows),
-		OpenFilesPanelFor:                 func(cwd string, extra []string) { panelfiles.OpenFilesPanelFor(s, &a.panels.files, cwd, extra) },
-		OpenGitPanel:                      func() { panelgit.OpenGitPanel(s, &a.panels.git) },
-		OpenGitPanelFor:                   func(cwd string) { panelgit.OpenGitPanelFor(s, &a.panels.git, cwd) },
+		BuildWorktreeComposerBar:     func(sid string) { shellbuiltin.BuildWorktreeComposerBar(s, sid) },
+		SessionHasWorktree:           func(sid string) bool { return shellbuiltin.SessionHasWorktree(s, sid) },
+		WorktreePickForProject:       func(pid string) bool { return shellbuiltin.WorktreePickForProject(s, pid) },
+		SetWorktreePickForProject:    func(pid string, on bool) { shellbuiltin.SetWorktreePickForProject(s, pid, on) },
+		DisposeSessionView:           a.sessions.DisposeSessionView,
+		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
+		NotifyPopoutWindows:          bind0(s, deskwin.NotifyPopoutWindows),
+		OpenFilesPanelFor:            func(cwd string, extra []string) { panelfiles.OpenFilesPanelFor(s, &a.panels.files, cwd, extra) },
+		OpenGitPanel: func(cwd string) {
+			if cwd != "" {
+				panelgit.OpenGitPanelFor(s, &a.panels.git, cwd)
+				return
+			}
+			panelgit.OpenGitPanel(s, &a.panels.git)
+		},
 		OpenSession:                       a.sessions.OpenSession,
 		ReloadSessions:                    a.sessions.ReloadSessions,
 		ShowSession:                       a.sessions.ShowSession,
@@ -340,7 +346,7 @@ func (a *app) runOneshotText(ctx context.Context, model state.ComposerModel, ses
 	var store *session.Store
 	var turnAgent *agent.Kernel
 	if a.RT != nil {
-		store, turnAgent = a.RT.Store, a.RT.Agent
+		store, turnAgent = a.RT.Data.Store, a.RT.Agent
 	}
 	var turnModel agent.Model
 	var pricing *llm.ModelPricing

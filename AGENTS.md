@@ -18,9 +18,9 @@
    - **全仓原子单包上限 ≤ 12**：全仓任意单个 Go 包（含 `internal/app/shell`）手写生产 `.go` 文件数不得超过 **12 个**（历史豁免基线已彻底清零移除）。
 3. **严格自底向上单向依赖白名单（`scripts/ci/check-imports.sh`）**
    - 任何包不得反向引用根包 `plume`；除根 `main.go` 外，任何包不得反向引用 `plume/internal/app/shell`。
-   - **L0/L1 与 `plugin/host` 零 GUI 依赖**：`internal/infra/**`、`internal/core/**` 与 `internal/plugin/host/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader`（仅受控纯 Go SQLite 白名单 `{core/session, core/agent/runtime/diagnostics, core/documents, core/commands/memory, core/imagegen}` 允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
+   - **L0/L1 与 `plugin/host` 零 GUI 依赖（后端与数据层权威规范详见 `docs/features/backend-data-and-pure-mygo10-architecture.md`）**：`internal/infra/**`、`internal/core/**` 与 `internal/plugin/host/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader`（仅受控纯 Go SQLite 白名单 `{core/session, core/agent/runtime/diagnostics, plugin/builtin/documents, plugin/builtin/web/browser}`——并按 `#016` 统一收归 L0 `infra/storage/sqlitedb`——允许 `mygo/plugins/sqlite`，`infra/locales` 允许 `mygo/i18n`；所有配置与 JSON 持久化写盘统一经 `infra/storage/{atomicfile,jsonstore}`，严禁裸调 `os.WriteFile`/`os.Rename`）。
    - **L2 UI 四级单向递增**：`internal/ui/tokens` → `atoms` → `molecules` → `engines` 严禁逆向依赖，且全系零 `*app`、零业务领域包、零 `plugin/host` 与 `pkg/pluginsdk` 依赖（仅 `tokens/codetheme` 允许 `infra/locales`，`engines/pluginsurface` 允许 `pkg/uischema`）。
-   - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 六个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经各包最小显式 `Host` 结构体由 `internal/app/shell/wire*.go` 装配，主线程状态收敛在 `state.App`（零互斥锁），并发状态收敛在 `state.Runtime`（`scripts/ci/check-app-concurrency.sh` 强制检查）。
+   - **L3 垂直业务域零横向互引与零双轨契约**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 六个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经各包最小显式单轨 `Host` 子契约（严禁新增 `Foo/FooFunc` 或 `Foo/FooFor` 双轨字段）由 `internal/app/shell/wire*.go` 装配，主线程状态收敛在 `state.App`（零互斥锁），并发状态收敛在 `state.Runtime`（`scripts/ci/check-app-concurrency.sh` 强制检查）。
    - `internal/app/**` 与根包 `plume` 严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`，必须经 `internal/plugin/runtime` 装配。
    - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。
 4. **原生插件生产安全红线（ADR-0002）**
@@ -47,12 +47,12 @@
 3. **函数与结构体高内聚**
    - 业务逻辑/算法函数目标 **≤ 80 行**，UI 布局构建函数目标 **≤ 120 行**，嵌套深度不超过 4 层；超过时优先提取语义清晰的子函数或纯计算辅助函数。
    - 新增模块共享状态归入 `internal/app/state` 对应子文件或命名子结构体，纯通用展示/无状态辅助归入 `internal/app/state/kit`，新交互域归入对应 `internal/app/<domain>/<atom>` 原子包，严禁把业务逻辑堆回 `internal/app/shell`。
-4. **文件命名即模块位置**
+4. **文件命名即模块位置与纯净 `doc.go` 规范**
    - 各原子包统一按 `<领域前缀>_<子职责>.go` 命名（例如 `panel_git_diff_item.go`、`settings_models_fetch.go`、`chat_tools_approval.go`、`tool_bash.go`），确保仅浏览目录树即可秒定位源码。
-   - 每个独立 Go 包提供清晰的包级注释（`doc.go` 或主文件顶部），每个生产文件顶部用 1–3 行中文注释说明该文件的单一职责与核心入口。
-5. **注释与代码风格**
-   - 全仓库使用 `gofmt` 标准格式，注释使用简洁准确的中文，聚焦**职责边界、设计意图、非显而易见的不变量与陷阱原因**（不写复述代码的废话注释）。
-   - 所有跨包导出的类型、常量、函数与方法必须有规范 GoDoc 注释。
+   - 每个独立 Go 包必须提供清晰的包级中文注释（优先使用纯净 `doc.go`：仅含包职责边界与不变量注释及 `package` 声明，严禁在 `doc.go` 中塞入 `type`/`func`/`var`/`const` 代码声明）；每个生产文件顶部必须用 1–3 行中文注释说明该文件的单一职责与核心入口。
+5. **三级中文注释与低认知负荷代码风格**
+   - 全仓库使用 `gofmt` 标准格式，注释使用简洁准确的中文，聚焦**职责边界、设计意图、线程/锁所有权、失败原子性、非显而易见的不变量与陷阱原因**（不写复述代码的废话注释）；L3 应用层界面文案统一走 `internal/infra/locales` 响应式词条，禁止自建大型硬编码中文 `Labels` 透传表。
+   - 所有跨包导出的类型、常量、函数与方法必须有规范中文 GoDoc 注释；避免 `≥ 2` 个位置布尔参数（改用具名 `Options`/`Spec`）。
 
 ---
 

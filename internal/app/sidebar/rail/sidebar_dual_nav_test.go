@@ -38,7 +38,7 @@ func newExtendedDualNavRegistry(t *testing.T, extra ...*stubShortcutPlugin) *sta
 
 func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	reg := newShortcutTestRegistry(t)
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
@@ -115,7 +115,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 
 func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	reg := newShortcutTestRegistry(t)
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -226,7 +226,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 		{id: "plume.audit", specs: []stateplugins.RailPageSpec{{ID: "audit", Title: "审计", Icon: icons.Shield}}},
 	}
 	reg := newExtendedDualNavRegistry(t, extra...)
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	// 给顶部导航放 6 项触发横向宽度/数量溢出，同时给快捷列表放 6 项触发纵向数量溢出（>4）。
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, "scheduled", "ssh", "notes", "metrics", "deploy"})
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, "gallery", "pull-requests", "audit", "extra1"})
@@ -334,7 +334,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 		}}},
 	}
 	reg := newExtendedDualNavRegistry(t, extra...)
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -436,7 +436,7 @@ func dumpEditMotionShot(t *testing.T, tester *ui.Tester, name string) {
 
 func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	reg := newShortcutTestRegistry(t)
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, "scheduled", "pull-requests", "gallery"})
 	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}

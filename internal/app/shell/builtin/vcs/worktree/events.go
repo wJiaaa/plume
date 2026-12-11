@@ -214,8 +214,8 @@ func (p *Plugin) syncSessionCWD(sessionID, projectID, newCWD string) {
 	if p.app == nil || strings.TrimSpace(newCWD) == "" {
 		return
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil && strings.TrimSpace(projectID) != "" {
-		if updated, err := p.app.RT.Store.MoveToProject(p.lifeContext(), sessionID, projectID, newCWD); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil && strings.TrimSpace(projectID) != "" {
+		if updated, err := p.app.RT.Data.Store.MoveToProject(p.lifeContext(), sessionID, projectID, newCWD); err == nil {
 			p.runUI(func() {
 				if p.shellHost.ReplaceSessionSummary != nil {
 					p.shellHost.ReplaceSessionSummary(updated)

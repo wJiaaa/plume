@@ -73,7 +73,7 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 			GitStatus:     &gitutil.Status{IsRepo: true, Branch: "main", Added: 3, Removed: 1, Changes: []gitutil.FileChange{{Path: "a.go"}, {Path: "b.go"}}},
 		},
 	}
-	h := &Host{OpenGitPanel: func() {}}
+	h := &Host{OpenGitPanel: func(string) {}}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true

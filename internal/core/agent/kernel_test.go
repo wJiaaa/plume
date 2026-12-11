@@ -34,7 +34,9 @@ func TestKernelRecordSpendPureNumericAndPricingTiers(t *testing.T) {
 	k := NewKernel(store, nil)
 
 	// 1. 零用量请求必须静默跳过，不污染账本。
-	if err := k.RecordSpend(ctx, SpendRecord{SessionID: sum.ID, Provider: "anthropic", Model: "claude-sonnet"}); err != nil {
+	if err := k.RecordSpend(ctx, TurnSpendInput{
+		Record: session.SpendRecord{SessionID: sum.ID, Provider: "anthropic", Model: "claude-sonnet"},
+	}); err != nil {
 		t.Fatalf("zero-usage RecordSpend err=%v", err)
 	}
 	if recs, _ := store.ListSpend(ctx, sum.ID); len(recs) != 0 {
@@ -55,21 +57,25 @@ func TestKernelRecordSpendPureNumericAndPricingTiers(t *testing.T) {
 			Output:      22.5,
 		}},
 	}
-	err := k.RecordSpend(ctx, SpendRecord{
-		SessionID:   sum.ID,
+	thinkingMS := int64(80)
+	toolsCount, toolErrors, toolMS := 2, 1, int64(120)
+	err := k.RecordSpend(ctx, TurnSpendInput{
+		Record: session.SpendRecord{
+			SessionID:  sum.ID,
+			Provider:   "anthropic",
+			Model:      "claude-sonnet-4",
+			Input:      150_000,
+			CacheRead:  100_000,
+			Output:     20_000,
+			ThinkingMS: &thinkingMS,
+			Tools:      &toolsCount,
+			ToolErrors: &toolErrors,
+			ToolMS:     &toolMS,
+		},
 		StartedAt:   1000,
 		FirstWordAt: 1200,
 		FinishedAt:  1600,
-		Provider:    "anthropic",
-		Model:       "claude-sonnet-4",
 		Pricing:     pricing,
-		Input:       150_000,
-		CacheRead:   100_000,
-		Output:      20_000,
-		ThinkingMS:  80,
-		Tools:       2,
-		ToolErrors:  1,
-		ToolMS:      120,
 	})
 	if err != nil {
 		t.Fatalf("RecordSpend failed: %v", err)

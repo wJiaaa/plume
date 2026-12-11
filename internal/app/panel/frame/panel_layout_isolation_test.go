@@ -97,7 +97,7 @@ func TestPanelDefaultWidthInvariantAcrossSidebarToggle(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "sess-undragged",
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 
 	const winW float32 = 1508
@@ -399,7 +399,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 				ActivePanelTabID: 1,
 				NextPanelTabID:   1,
 			},
-			RT: &state.Runtime{Plugins: reg},
+			RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		}
 		h := &Host{
 			SyncCurrentSessionPanelPersistence: func() {},

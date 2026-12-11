@@ -33,7 +33,7 @@ func TestQuotePathsForShellPOSIXAndWindows(t *testing.T) {
 func TestDispatchFileDropRoutesByRectAndModals(t *testing.T) {
 	a := &state.App{}
 	h := &deskbridge.Host{
-		AttachFilePaths: func(paths []string) {
+		AttachFilePaths: func(_ *state.ChatPane, paths []string) {
 			for _, p := range paths {
 				a.Composer.Attachments = append(a.Composer.Attachments, state.PendingAttachment{Name: filepath.Base(p)})
 			}

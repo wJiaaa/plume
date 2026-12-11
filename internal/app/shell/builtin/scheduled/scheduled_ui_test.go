@@ -157,7 +157,7 @@ func newUIHarness(t *testing.T) *uiHarness {
 
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: sessStore})
 	rt.LifeCtx = lifeCtx
-	rt.Plugins = reg
+	rt.Ext.Plugins = reg
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
 	a := &state.App{
@@ -389,7 +389,7 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	if !ok || sum.IsChild() || sum.ProjectID != "proj-beta" || sum.CWD != h.betaDir {
 		t.Fatalf("expected new top-level session bound to proj-beta, got ok=%v sum=%+v", ok, sum)
 	}
-	cause, hasCause := h.app.RT.TurnCauses.Current(launchedSID)
+	cause, hasCause := h.app.RT.Collab.Causes().Current(launchedSID)
 	if !hasCause || cause.By != delivery.CauseRuntime || cause.PluginID != domain.PluginID {
 		t.Fatalf("expected TurnCause=CauseRuntime, got has=%v cause=%+v", hasCause, cause)
 	}
@@ -549,11 +549,11 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	alertTester.Frame()
 
 	// 点击通知条目：有会话 ID 跳失败会话，无会话 ID 跳定时任务页。
-	h.app.Overlays.NotifyMenuOpen = true
+	h.app.Overlays.Popovers.NotifyOpen = true
 	for _, n := range notifs {
 		n.OnClick()
 	}
-	if h.app.Overlays.NotifyMenuOpen {
+	if h.app.Overlays.Popovers.NotifyOpen {
 		t.Fatal("clicking notification item should close NotifyMenuOpen")
 	}
 	if h.plugin.UnseenFailureCount() != 0 {
@@ -812,13 +812,13 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	}
 
 	// 1. 未结束的子智能体（ChildTasks queued/running）阻塞叠跑。
-	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID: "ct-sub-1", ParentID: sid, ChildID: "sub-child-1", Title: "后台审阅", Status: delivery.ChildTaskRunning,
 	})
 	if !host.IsSessionRunning(context.Background(), sid) {
 		t.Fatal("active subagent task must mark parent session running for overlap guard")
 	}
-	h.app.RT.ChildTasks.Complete("ct-sub-1")
+	h.app.RT.Collab.ChildTasks().Complete("ct-sub-1")
 	if host.IsSessionRunning(context.Background(), sid) {
 		t.Fatal("completed subagent task should release overlap guard")
 	}
@@ -826,12 +826,12 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	// 2. 运行中的一次性后台命令阻塞叠跑；monitor、dev server 与 schedule_wakeup 不阻塞。
 	bgMgr := bgjobs.NewManager(scratch.NewManager(t.TempDir()), nil, nil)
 	t.Cleanup(func() { bgMgr.CloseAll() })
-	h.app.RT.BgJobs = bgMgr
+	h.app.RT.Ext.BgJobs = bgMgr
 
 	// 2a. schedule_wakeup 唤醒定时器不阻塞。
 	wMgr := wakeups.NewManager(nil, nil)
 	t.Cleanup(func() { wMgr.Close() })
-	h.app.RT.Wakeups = wMgr
+	h.app.RT.Ext.Wakeups = wMgr
 	_, _, _ = wMgr.ScheduleWakeup(sid, "wc-1", 3600, "check status", "poll")
 	if host.IsSessionRunning(context.Background(), sid) {
 		t.Fatal("schedule_wakeup must NOT block scheduled overlap guard")

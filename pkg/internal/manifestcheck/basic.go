@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 )
 
+// 插件清单与线协议共享的版本、体积与条目上限常量。
 const (
 	// ProtocolVersion 为 v2 线协议主版本。
 	ProtocolVersion = 2

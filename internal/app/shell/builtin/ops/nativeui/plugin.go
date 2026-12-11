@@ -132,9 +132,9 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 	if ev.Kind == stateplugins.EventSessionDeleted {
 		p.diags.Clear(ev.SessionID)
-		if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
+		if p.app != nil && p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
 			sid := ev.SessionID
-			store := p.app.RT.Store
+			store := p.app.RT.Data.Store
 			p.app.RT.Spawn(func() { _ = store.ClearNativeUIStates(context.Background(), sid) })
 		}
 	}
@@ -175,8 +175,8 @@ func (p *Plugin) isTopLevelSession(sessionID string) bool {
 		s  session.Summary
 		ok bool
 	)
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if got, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if got, err := p.app.RT.Data.Store.Get(context.Background(), sid); err == nil {
 			s, ok = got, true
 		}
 	} else if p.app.RT == nil || !p.app.RT.HasDispatch() {

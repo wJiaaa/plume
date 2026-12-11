@@ -345,10 +345,10 @@ func FindTurnToolCall(view *state.SessionView, cur *state.ChatMessage, callID st
 
 // ReloadSessions 异步重读侧栏会话列表，并在更新后刷新托盘与弹出窗口。
 func ReloadSessions(a *state.App) {
-	if a == nil || a.RT == nil || a.RT.Store == nil {
+	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
-	rt, store := a.RT, a.RT.Store
+	rt, store := a.RT, a.RT.Data.Store
 	rt.Spawn(func() {
 		list, err := store.List(context.Background())
 		rt.Dispatch(func() {

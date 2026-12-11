@@ -9,6 +9,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
@@ -23,7 +24,6 @@ func buildTraceDetailDrawer(
 	filteredMemo *ui.Memo[*traceEntriesSnapshot],
 	narrowMemo *ui.Memo[bool],
 	panelWFn func() float32,
-	lbl Labels,
 	ic Icons,
 ) {
 	pal := theme.Reader()
@@ -37,7 +37,7 @@ func buildTraceDetailDrawer(
 
 	// 宽面板下左侧渲染 8px 可拖拽分栏缝（同步支持键盘左右方向键微调宽度 360–720px）。
 	ui.Show(func() bool { return !narrowMemo.Get() }, func() {
-		buildTraceDetailResizer(st, bridge, lbl)
+		buildTraceDetailResizer(st, bridge)
 	})
 
 	drawer := ui.Column().Key("diag-trace-detail").Style(
@@ -58,30 +58,45 @@ func buildTraceDetailDrawer(
 				s.BorderWidth(0, 0, 0, 1), s.BorderColor(cur.LineSoft),
 			)
 		}),
-	).Label(lbl.Details)
+	).Label(locales.DiagDetails)
 
 	drawer.Children(func() {
-		buildTraceDetailHead(st, bridge, lookupSelected, filteredMemo, lbl, ic)
-		buildTraceDetailTabs(st, bridge, lbl)
+		buildTraceDetailHead(st, bridge, lookupSelected, filteredMemo, ic)
+		buildTraceDetailTabs(st, bridge)
 
 		layout.NativeScroll("diag-trace-detail-scroll", st.DetailScrollState(), layout.NativeScrollOptions{
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
+			c := ui.Current()
 			ui.Column().Key("diag-trace-detail-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space10)).Children(func() {
 				type traceDetailKey struct {
-					rev   uint64
-					tab   statediag.TraceDetailTab
-					selID string
+					tab      statediag.TraceDetailTab
+					selID    string
+					entrySig uint64
+					locale   string
 				}
 				ui.DynamicOn(func() traceDetailKey {
+					_ = bridge.rev.Get()
+					tab := statediag.TraceDetailTab(bridge.detailTab.Get())
+					selID := bridge.selectedID.Get()
+					loc := c.Locale()
+					if selID == "" {
+						return traceDetailKey{tab: tab, locale: loc}
+					}
+					allSnap := allMemo.Get()
+					entry, ok := allSnap.lookup(selID)
+					if !ok {
+						return traceDetailKey{tab: tab, selID: selID, locale: loc}
+					}
 					return traceDetailKey{
-						rev:   bridge.rev.Get(),
-						tab:   statediag.TraceDetailTab(bridge.detailTab.Get()),
-						selID: bridge.selectedID.Get(),
+						tab:      tab,
+						selID:    selID,
+						entrySig: traceDetailContentSignature(st, entry, allSnap.entries),
+						locale:   loc,
 					}
 				}, func(k traceDetailKey) {
-					if k.selID == "" {
+					if k.selID == "" || k.entrySig == 0 {
 						return
 					}
 					allSnap := ui.Untrack(allMemo.Get)
@@ -91,11 +106,11 @@ func buildTraceDetailDrawer(
 					}
 					switch k.tab {
 					case statediag.TraceTabInfo:
-						buildDetailInfoTab(entry, host, lbl, ic)
+						buildDetailInfoTab(entry, host, ic)
 					case statediag.TraceTabRaw:
-						buildDetailRawTab(entry, host, lbl, ic)
+						buildDetailRawTab(entry, host, ic)
 					default:
-						buildDetailContentTab(st, bridge, entry, allSnap.entries, host, lbl, ic)
+						buildDetailContentTab(st, bridge, entry, allSnap.entries, host, ic)
 					}
 				})
 			})
@@ -103,7 +118,81 @@ func buildTraceDetailDrawer(
 	})
 }
 
-func buildTraceDetailResizer(st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {
+func diagFnvMixU64(h, v uint64) uint64 {
+	const prime = 1099511628211
+	h ^= v
+	return h * prime
+}
+
+func diagFnvMixStr(h uint64, s string) uint64 {
+	const prime = 1099511628211
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime
+	}
+	return diagFnvMixU64(h, 0xff)
+}
+
+func traceDetailContentSignature(st *statediag.TracePanelState, entry corediag.Entry, all []corediag.Entry) uint64 {
+	h := uint64(14695981039346656037)
+	h = diagFnvMixU64(h, uint64(entry.Seq))
+	h = diagFnvMixStr(h, string(entry.Source))
+	h = diagFnvMixStr(h, string(entry.Status))
+	h = diagFnvMixStr(h, entry.Provider)
+	h = diagFnvMixStr(h, entry.Model)
+	h = diagFnvMixStr(h, entry.CallID)
+	h = diagFnvMixStr(h, entry.RequestID)
+	h = diagFnvMixU64(h, uint64(entry.StartedAt))
+	h = diagFnvMixU64(h, uint64(entry.FinishedAt))
+	h = diagFnvMixU64(h, uint64(entry.DurationMs))
+	h = diagFnvMixStr(h, entry.Summary)
+	h = diagFnvMixStr(h, entry.Input)
+	h = diagFnvMixStr(h, entry.Output)
+	h = diagFnvMixStr(h, entry.Detail)
+	if entry.Usage != nil {
+		h = diagFnvMixU64(h, uint64(entry.Usage.Input))
+		h = diagFnvMixU64(h, uint64(entry.Usage.Output))
+		h = diagFnvMixU64(h, uint64(entry.Usage.CacheRead))
+		h = diagFnvMixU64(h, uint64(entry.Usage.CacheWrite))
+		h = diagFnvMixU64(h, uint64(entry.Usage.CostUSD*1e6))
+	}
+	if entry.RequestID != "" && st.LoadedRequestID == entry.RequestID {
+		h = diagFnvMixStr(h, st.LoadedRequestJSON)
+	}
+	if entry.RequestID != "" {
+		h = diagFnvMixStr(h, st.LoadedRequestErr)
+	}
+	h = diagFnvMixU64(h, uint64(len(entry.Hooks)))
+	for _, hk := range entry.Hooks {
+		h = diagFnvMixStr(h, hk.Hook)
+		h = diagFnvMixStr(h, hk.Inner)
+		h = diagFnvMixU64(h, uint64(len(hk.Layers)))
+		for _, layer := range hk.Layers {
+			h = diagFnvMixStr(h, layer.Plugin)
+			h = diagFnvMixU64(h, uint64(layer.Order))
+			h = diagFnvMixStr(h, layer.Outcome)
+			if layer.ChangedInput {
+				h = diagFnvMixU64(h, 1)
+			}
+			if layer.ChangedOutput {
+				h = diagFnvMixU64(h, 2)
+			}
+		}
+	}
+	related := statediag.RelatedEntries(all, entry)
+	h = diagFnvMixU64(h, uint64(len(related)))
+	for _, rel := range related {
+		h = diagFnvMixStr(h, rel.ID)
+		h = diagFnvMixU64(h, uint64(rel.Seq))
+		h = diagFnvMixStr(h, string(rel.Source))
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
+}
+
+func buildTraceDetailResizer(st *statediag.TracePanelState, bridge *traceBridge) {
 	pal := theme.Reader()
 	var dragStartWinX float32
 
@@ -111,7 +200,7 @@ func buildTraceDetailResizer(st *statediag.TracePanelState, bridge *traceBridge,
 		s.Width(8), s.Height(s.Fill), s.NoShrink(true),
 		s.Cursor(s.CursorResizeColumn), s.Background(s.Transparent),
 		theme.HoverOf(pal),
-	).Role(ui.RoleSeparator).Label(lbl.ResizeDetail).
+	).Role(ui.RoleSeparator).Label(locales.DiagResizeDetail).
 		Ref(&st.DetailResizeFocus).
 		FocusBind(bridge.focusField, "trace-resizer")
 
@@ -178,7 +267,6 @@ func buildTraceDetailHead(
 	bridge *traceBridge,
 	lookupSelected func() (corediag.Entry, bool),
 	filteredMemo *ui.Memo[*traceEntriesSnapshot],
-	lbl Labels,
 	ic Icons,
 ) {
 	hasPrev := ui.NewMemo(func() bool {
@@ -197,8 +285,8 @@ func buildTraceDetailHead(
 		action.IconButton(action.IconSpec{
 			Key:      "diag-trace-detail-close",
 			Icon:     ic.Back,
-			Label:    func() string { return lbl.CloseDetail },
-			Tooltip:  func() string { return lbl.CloseDetail },
+			Label:    locales.DiagCloseDetail,
+			Tooltip:  locales.DiagCloseDetail,
 			Size:     theme.HeightSM,
 			IconSize: 14,
 			OnClick:  bridge.clearSelection,
@@ -208,7 +296,7 @@ func buildTraceDetailHead(
 			if !ok {
 				return ""
 			}
-			return fmt.Sprintf("#%d · %s", entry.Seq, lbl.SourceText(entry.Source))
+			return fmt.Sprintf("#%d · %s", entry.Seq, diagSourceText(entry.Source))
 		}).Style(
 			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
@@ -218,8 +306,8 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-prev",
 				Icon:     ic.Prev,
-				Label:    func() string { return lbl.Previous },
-				Tooltip:  func() string { return lbl.Previous },
+				Label:    locales.DiagPrevious,
+				Tooltip:  locales.DiagPrevious,
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				OnClick: func() {
@@ -232,8 +320,8 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-prev",
 				Icon:     ic.Prev,
-				Label:    func() string { return lbl.Previous },
-				Tooltip:  func() string { return lbl.Previous },
+				Label:    locales.DiagPrevious,
+				Tooltip:  locales.DiagPrevious,
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				Disabled: func() bool { return true },
@@ -244,8 +332,8 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-next",
 				Icon:     ic.Next,
-				Label:    func() string { return lbl.Next },
-				Tooltip:  func() string { return lbl.Next },
+				Label:    locales.DiagNext,
+				Tooltip:  locales.DiagNext,
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				OnClick: func() {
@@ -258,8 +346,8 @@ func buildTraceDetailHead(
 			action.IconButton(action.IconSpec{
 				Key:      "diag-trace-detail-next",
 				Icon:     ic.Next,
-				Label:    func() string { return lbl.Next },
-				Tooltip:  func() string { return lbl.Next },
+				Label:    locales.DiagNext,
+				Tooltip:  locales.DiagNext,
 				Size:     theme.HeightSM,
 				IconSize: 14,
 				Disabled: func() bool { return true },
@@ -268,14 +356,18 @@ func buildTraceDetailHead(
 	})
 }
 
-func buildTraceDetailTabs(st *statediag.TracePanelState, bridge *traceBridge, lbl Labels) {
+func buildTraceDetailTabs(st *statediag.TracePanelState, bridge *traceBridge) {
 	pal := theme.Reader()
 	ui.Row().Key("diag-trace-detail-tabs").Style(
 		s.Width(s.Fill), s.NoShrink(true),
 		s.Padding(0, theme.Space8, theme.Space6, theme.Space8),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		form.Segmented("diag-trace-detail-seg", bridge.detailTab, []string{lbl.TabContent, lbl.TabInfo, lbl.TabRaw}, true, func(tab int) {
+		form.SegmentedOptions("diag-trace-detail-seg", bridge.detailTab, []form.SegmentedOption{
+			{Label: locales.DiagTabContent},
+			{Label: locales.DiagTabInfo},
+			{Label: locales.DiagTabRaw},
+		}, true, func(tab int) {
 			st.DetailTab = statediag.TraceDetailTab(tab)
 			st.DetailScrollState().ScrollTo(0, 0)
 		})
@@ -288,7 +380,6 @@ func buildDetailContentTab(
 	entry corediag.Entry,
 	all []corediag.Entry,
 	host TraceHost,
-	lbl Labels,
 	ic Icons,
 ) {
 	pal := theme.Reader()
@@ -305,15 +396,15 @@ func buildDetailContentTab(
 	if st.LoadedRequestErr != "" && entry.RequestID != "" {
 		ui.Text(st.LoadedRequestErr).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
 	}
-	buildDetailCodeBlock("input", lbl.Input, inputText, host, lbl, ic)
-	buildDetailCodeBlock("output", lbl.Output, entry.Output, host, lbl, ic)
-	buildDetailCodeBlock("detail", lbl.Details, entry.Detail, host, lbl, ic)
-	buildHookLayersSection(entry.Hooks, lbl)
+	buildDetailCodeBlock("input", locales.DiagInput(), inputText, host, ic)
+	buildDetailCodeBlock("output", locales.DiagOutput(), entry.Output, host, ic)
+	buildDetailCodeBlock("detail", locales.DiagDetails(), entry.Detail, host, ic)
+	buildHookLayersSection(entry.Hooks)
 
 	related := statediag.RelatedEntries(all, entry)
 	if len(related) > 0 {
 		ui.Column().Key("diag-detail-related").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-			ui.Text(lbl.Related).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
+			ui.Text(locales.DiagRelated).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			for _, raw := range related {
 				other := raw
 				btn := ui.ButtonBase().Key("diag-rel-"+other.ID).Style(
@@ -321,11 +412,11 @@ func buildDetailContentTab(
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Radius(cur.RSM), s.Background(s.Transparent), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 					}),
-				).Label(fmt.Sprintf("#%d · %s", other.Seq, lbl.SourceText(other.Source))).
+				).Label(fmt.Sprintf("#%d · %s", other.Seq, diagSourceText(other.Source))).
 					OnClick(func() { bridge.selectEntry(other) })
 				btn.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-						ui.Text(fmt.Sprintf("#%d · %s", other.Seq, lbl.SourceText(other.Source))).Style(
+						ui.Text(fmt.Sprintf("#%d · %s", other.Seq, diagSourceText(other.Source))).Style(
 							s.FontSize(theme.FontSmall), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						ui.Icon(ic.LinkJump).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))

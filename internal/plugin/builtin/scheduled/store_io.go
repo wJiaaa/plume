@@ -9,10 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 type persistedPayload struct {
@@ -208,49 +209,16 @@ func (s *Store) saveLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("scheduled: create store dir: %w", err)
-	}
-	body, err := json.MarshalIndent(persistedPayload{
+	js := jsonstore.New(jsonstore.Options[persistedPayload]{
+		Path:   s.path,
+		Indent: true,
+	})
+	if err := js.Save(persistedPayload{
 		Version: 1,
 		Tasks:   s.orderedLocked(),
-	}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("scheduled: encode tasks store: %w", err)
+	}); err != nil {
+		return fmt.Errorf("scheduled: save tasks store: %w", err)
 	}
-	body = append(body, '\n')
-
-	tmp, err := os.CreateTemp(dir, "tasks-*.tmp")
-	if err != nil {
-		return fmt.Errorf("scheduled: create temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("scheduled: write temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("scheduled: fsync temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("scheduled: close temp file: %w", err)
-	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		return fmt.Errorf("scheduled: chmod temp file: %w", err)
-	}
-	if err := os.Rename(tmpPath, s.path); err != nil {
-		return fmt.Errorf("scheduled: rename temp file: %w", err)
-	}
-	cleanup = false
 	return nil
 }
 

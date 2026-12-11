@@ -325,7 +325,7 @@ func (p *Plugin) NotificationItems(m locales.Messages) []stateplugins.Notificati
 			OnClick: func() {
 				if p.app != nil {
 					p.app.OpenPluginRailPage(domain.RailPageID)
-					p.app.Overlays.NotifyMenuOpen = false
+					p.app.Overlays.Popovers.NotifyOpen = false
 					p.app.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar, kit.DomainSettings)
 				}
 				p.setRightOpen(true)

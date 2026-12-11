@@ -13,6 +13,7 @@ import (
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/hooks"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -24,7 +25,6 @@ import (
 // PendingHooksHost 向待审核项目钩子横幅与逐条审查弹窗注入工作树独立批准/拒绝回调（零 *state.App 耦合）。
 type PendingHooksHost struct {
 	Revision  *ui.Signal[uint64]
-	Labels    Labels
 	Icons     Icons
 	OnApprove func(workspaceDir, fingerprint string) error
 	OnReject  func(workspaceDir, fingerprint string) error
@@ -74,7 +74,6 @@ func BuildPendingHooksBanner(st *stateext.PendingHooksState, host PendingHooksHo
 	}
 	sig := acquirePendingHooksSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	type bannerKey struct {
@@ -102,7 +101,7 @@ func BuildPendingHooksBanner(st *stateext.PendingHooksState, host PendingHooksHo
 				Actions: func() {
 					action.Button(action.ButtonSpec{
 						Key:     "ext-pending-hooks-open",
-						Label:   func() string { return lbl.PendingHooksBtn },
+						Label:   locales.ExtPendingHooksBtn,
 						Tone:    action.TonePrimary,
 						Size:    action.SizeSM,
 						OnClick: extmarket.WithSync(st.OpenDialog, sig.sync),
@@ -123,7 +122,6 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 	r := lc.R
 	sig := acquirePendingHooksSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	closeDialog := extmarket.WithSync(st.CloseDialog, sig.sync)
 
@@ -151,7 +149,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-pending-hooks-backdrop",
 			DialogKey:   "ext-pending-hooks-dialog",
-			Label:       func() string { return lbl.PendingHooksTitle },
+			Label:       locales.ExtPendingHooksTitle,
 			Width:       stateext.PendingHooksDialogWidth,
 			BlockClose:  sig.busy.Peek,
 			OnClose:     closeDialog,
@@ -161,7 +159,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Icon(ic.ShieldAlert).Style(s.Width(17), s.Height(17), s.TextColor(lc.Warning), s.NoShrink(true))
-						ui.Text(lbl.PendingHooksTitle).Style(
+						ui.Text(locales.ExtPendingHooksTitle).Style(
 							s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
 						)
 						ui.Spacer()
@@ -218,7 +216,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 							ui.For(fpsMemo, func(fp string) string { return fp }, func(fp string) {
 								for _, item := range st.Pending {
 									if item.Fingerprint == fp {
-										buildPendingHookCard(lc, st, sig, host, item, lbl, ic)
+										buildPendingHookCard(lc, st, sig, host, item, ic)
 										break
 									}
 								}
@@ -233,7 +231,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 					ui.Row().Key("ext-pending-hooks-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						action.Button(action.ButtonSpec{
 							Key:      "ext-ph-close",
-							Label:    func() string { return lbl.Close },
+							Label:    locales.ExtClose,
 							Tone:     action.ToneSecondary,
 							Size:     action.SizeXL,
 							Disabled: busyFn,
@@ -242,7 +240,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						ui.Spacer()
 						action.Button(action.ButtonSpec{
 							Key:      "ext-ph-reject-sel",
-							Label:    func() string { return lbl.PendingRejectSel },
+							Label:    locales.ExtPendingRejectSel,
 							Tone:     action.ToneDanger,
 							Size:     action.SizeXL,
 							Disabled: noSelFn,
@@ -250,7 +248,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 						})
 						action.Button(action.ButtonSpec{
 							Key:      "ext-ph-approve-sel",
-							Label:    func() string { return lbl.PendingApproveSel },
+							Label:    locales.ExtPendingApproveSel,
 							Tone:     action.TonePrimary,
 							Size:     action.SizeXL,
 							Disabled: noSelFn,
@@ -265,7 +263,7 @@ func BuildPendingHooksDialog(st *stateext.PendingHooksState, host PendingHooksHo
 
 func buildPendingHookCard(
 	lc extmarket.LiveColors, st *stateext.PendingHooksState, sig *pendingHooksSignals,
-	host PendingHooksHost, item hooks.ResolvedHook, lbl Labels, ic Icons,
+	host PendingHooksHost, item hooks.ResolvedHook, ic Icons,
 ) {
 	r := lc.R
 	fp := item.Fingerprint
@@ -318,7 +316,7 @@ func buildPendingHookCard(
 
 			action.Button(action.ButtonSpec{
 				Key:      "ext-ph-reject-" + fp,
-				Label:    func() string { return lbl.PendingReject },
+				Label:    locales.ExtPendingReject,
 				Tone:     action.ToneDangerOutline,
 				Size:     action.SizeXS,
 				Disabled: busyFn,
@@ -326,7 +324,7 @@ func buildPendingHookCard(
 			})
 			action.Button(action.ButtonSpec{
 				Key:      "ext-ph-approve-" + fp,
-				Label:    func() string { return lbl.PendingApprove },
+				Label:    locales.ExtPendingApprove,
 				Tone:     action.TonePrimary,
 				Size:     action.SizeXS,
 				Disabled: busyFn,
@@ -415,7 +413,7 @@ func applyHubErr(st *stateext.HubState, err error) bool {
 	return true
 }
 
-func buildMagpieSummaryCard(mag stateext.MagpieSummary, lbl Labels, ic Icons) {
+func buildMagpieSummaryCard(mag stateext.MagpieSummary, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	ui.Column().Key("ext-magpie-card").Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8), s.BorderWidth(1),
@@ -425,7 +423,7 @@ func buildMagpieSummaryCard(mag stateext.MagpieSummary, lbl Labels, ic Icons) {
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Icon(ic.Globe).Style(s.Width(15), s.Height(15), s.TextColor(lc.Accent), s.NoShrink(true))
-			ui.Text(lbl.MagpieTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink))
+			ui.Text(locales.ExtMagpieTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink))
 			display.Badge(display.BadgeSpec{
 				Text: func() string { return "只读接管" },
 				Tone: display.BadgeInfo,

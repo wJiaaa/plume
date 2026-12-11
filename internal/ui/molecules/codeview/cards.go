@@ -101,7 +101,7 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 			previewCmd, cmdLines, cmdClipped := ClipSpansForPreview(cmdSpans, previewCommandLines, previewCommandChars, initP.InkFaint)
 			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12, 9, 12), s.Gap(7), s.Align(s.Start)).Children(func() {
 				renderShellPromptMarker(r, spec.FontFamily, size, 1.48)
-				renderLiveSpans(r, initP, cmdSpans, previewCmd, cmdClipped, cmdExpanded, 1.48, true, func(cur theme.Palette) ([]ui.Span, []ui.Span) {
+				renderLiveSpans(r, cmdSpans, previewCmd, cmdClipped, cmdExpanded, 1.48, true, func(cur theme.Palette) ([]ui.Span, []ui.Span) {
 					full := TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, cur)
 					prev, _, _ := ClipSpansForPreview(full, previewCommandLines, previewCommandChars, cur.InkFaint)
 					return full, prev
@@ -148,7 +148,7 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 			meta := formatCountMeta(fmtOut, lb)
 			buildSectionBar(r, spec.Key+"-out", secTitle, meta, spec.IsError,
 				spec.Output, lb.CopyOutput, lb.Copy, lb.Copied, spec.OutCopied, spec.CodeTheme)
-			renderExpandableSpans(r, initP, spec.Key+"-out", fmtOut, lb, previewOutputLines, previewOutputChars, outExpanded, spec.Reduced, func(cur theme.Palette) []ui.Span {
+			renderExpandableSpans(r, spec.Key+"-out", fmtOut, lb, previewOutputLines, previewOutputChars, outExpanded, spec.Reduced, func(cur theme.Palette) []ui.Span {
 				return FormatOutput(spec.Output, "", spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, spec.CodeTheme, cur).Spans
 			})
 		}
@@ -189,7 +189,7 @@ func OutputCard(spec OutputCardSpec) ui.Element {
 		buildSectionBar(r, spec.Key+"-hdr", title, meta, spec.IsError,
 			spec.Raw, lb.CopyOutput, lb.Copy, lb.Copied, spec.Copied, spec.CodeTheme)
 		renderSectionDivider(r)
-		renderExpandableSpans(r, initP, spec.Key+"-body", fmtOut, lb, previewOutputLines, previewOutputChars, expanded, spec.Reduced, func(cur theme.Palette) []ui.Span {
+		renderExpandableSpans(r, spec.Key+"-body", fmtOut, lb, previewOutputLines, previewOutputChars, expanded, spec.Reduced, func(cur theme.Palette) []ui.Span {
 			return FormatOutput(spec.Raw, spec.ToolHint, spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, spec.CodeTheme, cur).Spans
 		})
 	})
@@ -248,12 +248,12 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 		if spec.IsShell {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(padTop, padRight, padBottom, padLeft), s.Gap(gap), s.Align(s.Start)).Children(func() {
 				renderShellPromptMarker(r, spec.FontFamily, size, lh)
-				renderLiveSpans(r, initP, spans, previewSpans, clipped, expanded, lh, true, rebuildSpans)
+				renderLiveSpans(r, spans, previewSpans, clipped, expanded, lh, true, rebuildSpans)
 			})
 			return
 		}
 		ui.Box().Style(s.Width(s.Fill), s.Padding(padTop, padRight, padBottom, padLeft)).Children(func() {
-			renderLiveSpans(r, initP, spans, previewSpans, clipped, expanded, lh, false, rebuildSpans)
+			renderLiveSpans(r, spans, previewSpans, clipped, expanded, lh, false, rebuildSpans)
 		})
 	}
 	renderToggle := func() {
@@ -314,13 +314,14 @@ func renderShellPromptMarker(r ui.Reader[theme.Palette], fontFamily string, size
 }
 
 func renderExpandableSpans(
-	r ui.Reader[theme.Palette], initP theme.Palette,
+	r ui.Reader[theme.Palette],
 	key string, fmtOut FormattedOutput, lb Labels, maxLines, maxChars int,
 	expanded *ui.Signal[bool], reduced bool, rebuildFull func(cur theme.Palette) []ui.Span,
 ) {
+	initP := r.Peek()
 	preview, totalLines, clipped := ClipSpansForPreview(fmtOut.Spans, maxLines, maxChars, initP.InkFaint)
 	ui.Box().Style(s.Width(s.Fill), s.Padding(8, 14, 10, 12)).Children(func() {
-		renderLiveSpans(r, initP, fmtOut.Spans, preview, clipped, expanded, 1.5, false, func(cur theme.Palette) ([]ui.Span, []ui.Span) {
+		renderLiveSpans(r, fmtOut.Spans, preview, clipped, expanded, 1.5, false, func(cur theme.Palette) ([]ui.Span, []ui.Span) {
 			full := rebuildFull(cur)
 			prev, _, _ := ClipSpansForPreview(full, maxLines, maxChars, cur.InkFaint)
 			return full, prev

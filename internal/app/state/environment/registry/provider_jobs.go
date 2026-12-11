@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state/environment"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
@@ -25,7 +26,7 @@ func (jobsProvider) ID() environment.SectionID { return SectionJobs }
 func (jobsProvider) Place() environment.Place  { return environment.PlaceBackground }
 func (jobsProvider) Order() int                { return 10 }
 func (jobsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionJobs
+	return ctx.Messages.EnvRegSectionJobs()
 }
 
 // Attention 严格只统计仍在运行的监视器（KindMonitor）；普通后台命令与 dev server（含 Standing/端口）绝不点亮 attention。
@@ -36,11 +37,10 @@ func (jobsProvider) Attention(ctx ProviderContext) string {
 			monitors++
 		}
 	}
-	return ctx.labels().JobsAttention(monitors)
+	return jobsAttentionText(ctx.Messages, monitors)
 }
 
 func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	running := activeJobs(ctx.Jobs)
 	totalCount := len(running)
 	if ctx.QuickPanelsEnabled && len(ctx.Jobs) > totalCount {
@@ -50,7 +50,7 @@ func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 		ID:        SectionJobs,
 		Place:     environment.PlaceBackground,
 		Order:     10,
-		Label:     lbl.SectionJobs,
+		Label:     ctx.Messages.EnvRegSectionJobs(),
 		ShowCount: true,
 		ItemCount: totalCount,
 		Running:   len(running) > 0,
@@ -59,6 +59,7 @@ func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	if totalCount == 0 && strings.TrimSpace(ctx.JobsError) == "" {
 		return snap
 	}
+	snap.Label = untrackedSay(locales.EnvRegSectionJobs)
 	snap.HasContent = true
 	snap.Render = func() {
 		renderJobsSection(ctx, running)
@@ -96,7 +97,6 @@ func firstJobEndpoint(job bgjobs.JobSnapshot, epMap map[string][]bgjobs.ServiceE
 
 func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 	r := theme.Reader()
-	lbl := ctx.labels()
 	ic := ctx.icons()
 	ringCol := environment.CardSurfaceColor(r.Peek())
 
@@ -118,10 +118,10 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 				title = strings.TrimSpace(job.Command)
 			}
 			ep, hasPort := firstJobEndpoint(job, ctx.Endpoints)
-			fact := buildJobFact(isMonitor, hasPort, ep.Port, lbl.MonitorBadge)
+			fact := buildJobFact(isMonitor, hasPort, ep.Port, ctx.Messages.EnvRegMonitorBadge())
 			tip := job.Command
 			if isMonitor {
-				tip = lbl.MonitorTip + "\n" + job.Command
+				tip = ctx.Messages.EnvRegMonitorTip() + "\n" + job.Command
 			}
 			var onClick func()
 			if ctx.OnOpenJob != nil {
@@ -133,10 +133,12 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 				onClick = func() { ctx.openURL(u) }
 			}
 			var onStop func()
+			actionLabel := ""
 			if ctx.OnStopJob != nil {
 				sid := ctx.Host.SessionID
 				jid := job.ID
 				onStop = func() { ctx.OnStopJob(sid, jid) }
+				actionLabel = locales.EnvRegStopAction()
 			}
 			busy := job.Status == bgjobs.StatusStopping || (ctx.Runtime != nil && ctx.Runtime.BusyJobID == job.ID)
 			table.EnvironmentRow(table.EnvironmentRowSpec{
@@ -148,7 +150,7 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 				RingColor:      ringCol,
 				Tip:            tip,
 				OnClick:        onClick,
-				ActionLabel:    lbl.StopAction,
+				ActionLabel:    actionLabel,
 				ActionDisabled: busy,
 				OnAction:       onStop,
 			})
@@ -187,7 +189,7 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 			}
 			if len(ctx.Jobs) > len(running)+shownHist && ctx.OnOpenJob != nil {
 				sid := ctx.Host.SessionID
-				renderEnvViewAllLink("env-jobs-view-all", lbl.ViewAllAction, func() {
+				renderEnvViewAllLink("env-jobs-view-all", locales.EnvRegViewAllAction(), func() {
 					ctx.OnOpenJob(sid, "")
 				})
 			}

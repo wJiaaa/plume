@@ -86,8 +86,8 @@ func (p *Plugin) lookupSessionUI(sessionID string) (session.Summary, bool) {
 	if s, ok := p.app.FindSession(sid); ok {
 		return s, true
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if s, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if s, err := p.app.RT.Data.Store.Get(context.Background(), sid); err == nil {
 			return s, true
 		}
 	}
@@ -121,8 +121,8 @@ func (p *Plugin) createSideChatSession(parentID string) (session.Summary, error)
 	}
 
 	var created session.Summary
-	if p.app != nil && p.app.RT.Store != nil {
-		sum, err := p.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	if p.app != nil && p.app.RT.Data.Store != nil {
+		sum, err := p.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 			ProjectID:      parent.ProjectID,
 			CWD:            parent.CWD,
 			ParentID:       pid,
@@ -169,8 +169,8 @@ func (p *Plugin) sideSessionHasMessages(sideID string) bool {
 	if sum, ok := p.lookupSessionUI(sid); ok && sum.MessageCount > 0 {
 		return true
 	}
-	if p.app.RT.Store != nil {
-		if msgs, err := p.app.RT.Store.Messages(context.Background(), sid); err == nil && len(msgs) > 0 {
+	if p.app.RT.Data.Store != nil {
+		if msgs, err := p.app.RT.Data.Store.Messages(context.Background(), sid); err == nil && len(msgs) > 0 {
 			return true
 		}
 	}
@@ -192,8 +192,8 @@ func (p *Plugin) deleteSideChatSession(sideID string) {
 		}
 		a.DismissApprovalsForSession(sid)
 		a.RT.OnSessionDeleted(sid)
-		if a.RT.Store != nil {
-			_, _ = a.RT.Store.DeleteTree(context.Background(), sid)
+		if a.RT.Data.Store != nil {
+			_, _ = a.RT.Data.Store.DeleteTree(context.Background(), sid)
 		}
 		delete(a.Views, sid)
 		kept := a.Sessions[:0]
@@ -270,20 +270,20 @@ func (p *Plugin) cancelInFlightTasksOnParentTruncated(parentID string) {
 	}
 	ctx := context.Background()
 	removedIDs := map[string]bool{}
-	if p.app.RT.ChildTasks != nil {
-		for _, tk := range p.app.RT.ChildTasks.ListForParent(parentID) {
+	if p.app.RT.Collab.ChildTasks() != nil {
+		for _, tk := range p.app.RT.Collab.ChildTasks().ListForParent(parentID) {
 			if tk.Status.IsTerminal() {
 				continue
 			}
-			p.app.RT.ChildTasks.Cancel(tk.ID, "parent_truncated")
+			p.app.RT.Collab.ChildTasks().Cancel(tk.ID, "parent_truncated")
 			removedIDs[tk.ID] = true
 		}
 	}
-	if p.app.RT.Store != nil {
-		if items, err := p.app.RT.Store.ListQueue(ctx, parentID); err == nil {
+	if p.app.RT.Data.Store != nil {
+		if items, err := p.app.RT.Data.Store.ListQueue(ctx, parentID); err == nil {
 			for _, it := range items {
 				if removedIDs[it.ID] || (it.Origin == "child" && it.FromPlugin == sidechatdomain.PluginID) {
-					_ = p.app.RT.Store.RemoveQueueItem(ctx, parentID, it.ID)
+					_ = p.app.RT.Data.Store.RemoveQueueItem(ctx, parentID, it.ID)
 					removedIDs[it.ID] = true
 				}
 			}

@@ -19,6 +19,7 @@ import (
 
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -297,11 +298,7 @@ func (s *Store) writeIndexLocked(items map[string]InstalledItem) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	tmp := s.indexPath() + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.indexPath())
+	return atomicfile.WritePrivate(s.indexPath(), raw)
 }
 
 func validEntryID(id string) bool {

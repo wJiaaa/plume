@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -176,6 +177,9 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if mode == 0o600 {
+		return atomicfile.WritePrivate(path, body)
+	}
 	tmp, err := os.CreateTemp(dir, ".img-*.tmp")
 	if err != nil {
 		return err
@@ -202,7 +206,7 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, path); err != nil {
 		return err
 	}
 	ok = true

@@ -19,6 +19,7 @@ import (
 	"runtime"
 
 	"plume/internal/infra/netguard"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -296,15 +297,15 @@ func atomicReplaceFile(srcPath, dstPath string) error {
 			return fmt.Errorf("noderuntime: remove non-regular destination %s: %w", dstPath, remErr)
 		}
 	}
-	if err := os.Rename(srcPath, dstPath); err == nil {
+	if err := atomicfile.RenameWithRetry(srcPath, dstPath); err == nil {
 		return nil
 	} else if runtime.GOOS != "windows" {
 		return fmt.Errorf("noderuntime: atomic rename to %s: %w", dstPath, err)
 	}
-	// Windows 覆写只读文件前需先清只读属性并删除旧目标；若失败由后续 os.Rename 暴露错误。
+	// Windows 覆写只读文件前需先清只读属性并删除旧目标；若失败由后续 atomicfile.RenameWithRetry 暴露错误。
 	_ = os.Chmod(dstPath, 0o600)
 	_ = os.Remove(dstPath)
-	if err := os.Rename(srcPath, dstPath); err != nil {
+	if err := atomicfile.RenameWithRetry(srcPath, dstPath); err != nil {
 		return fmt.Errorf("noderuntime: replace file %s: %w", dstPath, err)
 	}
 	return nil

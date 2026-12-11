@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // OpenStore 打开并加载 <dataDir>/plugins/plume.subagents/subagents.json；文件不存在时初始化空库。
@@ -120,38 +122,15 @@ func (s *Store) flushLocked() error {
 	return writeFileAtomic(s.path, append(body, '\n'))
 }
 
-// writeFileAtomic 使用同目录临时文件 Write + Sync + Close + Rename 实现崩溃安全的原子落盘。
+// writeFileAtomic 使用 atomicfile.WritePrivate 实现崩溃安全的 0600 原子落盘并尽力刷新父目录元数据。
 func writeFileAtomic(dst string, data []byte) error {
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".subagents-*.tmp")
-	if err != nil {
+	if err := atomicfile.WritePrivate(dst, data); err != nil {
 		return err
 	}
-	tmpPath, cleanup := tmp.Name(), true
-	defer func() {
-		if cleanup {
-			// 写盘失败时尽力回收临时文件，不覆盖主错误。
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmpPath, dst); err != nil {
-		return err
-	}
-	cleanup = false
 	if d, openErr := os.Open(dir); openErr == nil {
 		_ = d.Sync()
 		_ = d.Close()
@@ -251,7 +230,7 @@ func writeDefinitionAtomic(root, dir, targetPath, original, expectedRev string, 
 		if sha256Hex(string(diskRaw)) != expectedRev {
 			return ErrDefModified
 		}
-		return os.Rename(tmpPath, targetPath)
+		return atomicfile.RenameWithRetry(tmpPath, targetPath)
 	}
 	if err := os.Link(tmpPath, targetPath); err != nil {
 		if errors.Is(err, os.ErrExist) {

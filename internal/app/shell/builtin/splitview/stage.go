@@ -281,8 +281,8 @@ func (p *Plugin) buildSplitPane(
 				Width:     initSlot.Width,
 				Height:    bodyH,
 				HeaderSlot: stateplugins.StageHeaderSlot{
-					ShowClose:    initLay.SplitRendered,
-					CloseTipFunc: locales.SplitClosePane,
+					ShowClose: initLay.SplitRendered,
+					CloseTip:  locales.SplitClosePane,
 					OnClose: func() {
 						p.CloseScreen(ui.Untrack(slotMemo.Get).SessionID)
 					},

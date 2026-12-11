@@ -38,7 +38,7 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	opts.OnLink = func(dest string) {
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.Overlays.ShiftHeld &&
-				((a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
+				((a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
 				if err := a.host.OpenURL(dest, a.ActiveSessionID(), a.Overlays.ShiftHeld); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				}

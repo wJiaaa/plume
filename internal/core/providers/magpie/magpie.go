@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // 都在数据目录的 `magpie/` 下。
@@ -122,6 +123,11 @@ func Setup(dataDir string) error {
 			_ = os.Remove(tmpPath)
 			return err
 		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
 		if err := tmp.Chmod(0o644); err != nil {
 			_ = tmp.Close()
 			_ = os.Remove(tmpPath)
@@ -131,7 +137,7 @@ func Setup(dataDir string) error {
 			_ = os.Remove(tmpPath)
 			return err
 		}
-		if err := os.Rename(tmpPath, path); err != nil {
+		if err := atomicfile.RenameWithRetry(tmpPath, path); err != nil {
 			_ = os.Remove(tmpPath)
 			return err
 		}

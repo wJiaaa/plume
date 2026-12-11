@@ -286,7 +286,12 @@ func ClickableBox(spec ClickableBoxSpec) ui.Element {
 		active := readActive()
 		selected := readSelected()
 		reduced := readReduced()
-		return clickableLookAttr(cur, spec, active, selected, disabled, reduced)
+		return clickableLookAttr(cur, spec, clickableLookState{
+			active:   active,
+			selected: selected,
+			disabled: disabled,
+			reduced:  reduced,
+		})
 	}))
 	if len(spec.ExtraStyle) > 0 {
 		attrs = append(attrs, spec.ExtraStyle...)
@@ -451,12 +456,19 @@ func buildClickableLayoutAttrs(spec ClickableBoxSpec) []s.Attr {
 	return attrs
 }
 
-func clickableLookAttr(cur theme.Palette, spec ClickableBoxSpec, active, selected, disabled, reduced bool) s.Attr {
+type clickableLookState struct {
+	active   bool
+	selected bool
+	disabled bool
+	reduced  bool
+}
+
+func clickableLookAttr(cur theme.Palette, spec ClickableBoxSpec, st clickableLookState) s.Attr {
 	rad := spec.CustomRadius
 	if rad <= 0 {
 		rad = ResolveRadius(cur, spec.Radius)
 	}
-	col := ResolveBoxColors(cur, spec.Tone, active, selected, disabled)
+	col := ResolveBoxColors(cur, spec.Tone, st.active, st.selected, st.disabled)
 	parts := make([]s.Attr, 0, 8)
 	parts = append(parts, s.Radius(rad), s.Background(col.Bg), s.TextColor(col.Fg))
 	if col.HasBorder {
@@ -464,7 +476,7 @@ func clickableLookAttr(cur theme.Palette, spec ClickableBoxSpec, active, selecte
 	} else {
 		parts = append(parts, s.BorderWidth(0))
 	}
-	if disabled {
+	if st.disabled {
 		parts = append(parts, s.Cursor(s.CursorDefault))
 		return s.Of(parts...)
 	}
@@ -493,7 +505,7 @@ func clickableLookAttr(cur theme.Palette, spec ClickableBoxSpec, active, selecte
 	if col.HasBorder && col.PressBorder.IsSet() {
 		pressParts = append(pressParts, s.BorderColor(col.PressBorder))
 	}
-	if spec.PressScale > 0 && !reduced {
+	if spec.PressScale > 0 && !st.reduced {
 		pressParts = append(pressParts, s.Scale(spec.PressScale))
 	}
 	if len(pressParts) > 0 {

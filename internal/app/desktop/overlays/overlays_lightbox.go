@@ -55,7 +55,7 @@ func (a *view) buildImageLightboxFor(match func(*state.ImageLightboxState) bool)
 	watchReduced := func() bool { return reducedOf() || a.WatchReduceMotion() }
 	readLB := func() *state.ImageLightboxState {
 		a.Signals.Watch(kit.DomainOverlays)
-		if lb := a.Overlays.Lightbox; match(lb) {
+		if lb := a.Overlays.Lightbox.Active; match(lb) {
 			return lb
 		}
 		return nil

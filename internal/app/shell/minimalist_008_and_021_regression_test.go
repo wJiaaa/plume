@@ -53,14 +53,14 @@ func dump008RetinaPNG(t *testing.T, h *harness, dir, name string) {
 
 func seed008MultiRoundSession(t *testing.T, h *harness) (*session.Summary, *state.SessionView, *collabsubagents.Plugin) {
 	t.Helper()
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "需求 008 与 021 多回合核验"
 	h.app.Sessions = []session.Summary{sess}
 
-	rawPlugin, ok := h.app.RT.Plugins.Plugin(subagentsdomain.PluginID)
+	rawPlugin, ok := h.app.RT.Ext.Plugins.Plugin(subagentsdomain.PluginID)
 	if !ok {
 		t.Fatalf("未注册内置插件 %s", subagentsdomain.PluginID)
 	}

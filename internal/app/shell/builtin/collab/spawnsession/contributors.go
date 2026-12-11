@@ -161,16 +161,16 @@ func (p *Plugin) hasSessionBackgroundWork(sid string) bool {
 	}
 	id := strings.TrimSpace(sid)
 	if p.app.RT != nil {
-		if p.app.RT.BgJobs != nil && p.app.RT.BgJobs.PendingCount(id) > 0 {
+		if p.app.RT.Ext.BgJobs != nil && p.app.RT.Ext.BgJobs.PendingCount(id) > 0 {
 			return true
 		}
-		if p.app.RT.ChildTasks != nil {
-			if cnt, _ := p.app.RT.ChildTasks.PendingSummary(id); cnt > 0 {
+		if p.app.RT.Collab.ChildTasks() != nil {
+			if cnt, _ := p.app.RT.Collab.ChildTasks().PendingSummary(id); cnt > 0 {
 				return true
 			}
 		}
-		if p.app.RT.Waiters != nil {
-			if cnt, _ := p.app.RT.Waiters.PendingSummary(id); cnt > 0 {
+		if p.app.RT.Collab.Waiters != nil {
+			if cnt, _ := p.app.RT.Collab.Waiters.PendingSummary(id); cnt > 0 {
 				return true
 			}
 		}

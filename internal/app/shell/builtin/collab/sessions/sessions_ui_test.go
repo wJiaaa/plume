@@ -121,7 +121,7 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 		},
 		RT: func() *state.Runtime {
 			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
-			rt.Plugins = reg
+			rt.Ext.Plugins = reg
 			t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 			return rt
 		}(),
@@ -138,8 +138,8 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 	}
 	t.Cleanup(func() {
 		_ = reg.ShutdownAll(context.Background())
-		if a.RT.CollabHub != nil {
-			a.RT.CollabHub.Close()
+		if a.RT.Collab.Hub() != nil {
+			a.RT.Collab.Hub().Close()
 		}
 	})
 	return &uiTestHarness{app: a, reg: reg, plugin: plg, host: host}
@@ -147,7 +147,7 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 
 func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 	h := newUITestHarness(t)
-	ledger := h.app.RT.LetterLedger
+	ledger := h.app.RT.Collab.Ledger()
 
 	// 模拟双分屏：左屏 s-main（当前焦点），右屏 s-worker（另一屏）。
 	mgr := h.app.EnsurePanes()
@@ -315,8 +315,8 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 
 func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 	h := newUITestHarness(t)
-	ledger := h.app.RT.LetterLedger
-	pacer := h.app.RT.PeerPacer
+	ledger := h.app.RT.Collab.Ledger()
+	pacer := h.app.RT.Collab.PeerPacer
 
 	// 验证 Manifest 与 AgentContributor 工具隔离策略。
 	mf := h.plugin.Manifest()
@@ -464,7 +464,7 @@ func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 
 func TestPluginConcurrentEventsAndStatsRace(t *testing.T) {
 	h := newUITestHarness(t)
-	ledger := h.app.RT.LetterLedger
+	ledger := h.app.RT.Collab.Ledger()
 
 	var wg sync.WaitGroup
 	for g := 0; g < 6; g++ {

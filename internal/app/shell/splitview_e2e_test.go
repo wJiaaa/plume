@@ -87,7 +87,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	if !h.app.RT.Plugins.IsEnabled(splitdomain.PluginID) {
+	if !h.app.RT.Ext.Plugins.IsEnabled(splitdomain.PluginID) {
 		t.Fatalf("shellbuiltin.Init 后应默认启用 %s", splitdomain.PluginID)
 	}
 
@@ -310,10 +310,10 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	// 窗口缩到 880×900（窗口 >= 760px，但减去 Rail 48 + 侧栏 ~248 后工作区舞台 < 641px）：临时降级为当前焦点 s2 单屏。
 	h.tester.Resize(880, 900)
 	h.settle()
-	if h.app.RT.Plugins.ActiveStageLayout() == nil {
+	if h.app.RT.Ext.Plugins.ActiveStageLayout() == nil {
 		t.Fatal("工作区 < 641px 临时降级期间分屏内存态应保持激活以便拉宽恢复")
 	}
-	if vis := h.app.RT.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s2.ID}) {
+	if vis := h.app.RT.Ext.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s2.ID}) {
 		t.Fatalf("临时降级期间可见会话应仅剩当前焦点 s2，got=%v", vis)
 	}
 	if h.tester.HasText("左屏独家对话正文") || !h.tester.HasText("右屏独家对话正文") {
@@ -326,7 +326,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	// 拉宽回 1600×900：自动无损恢复双屏。
 	h.tester.Resize(1600, 900)
 	h.settle()
-	if vis := h.app.RT.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s1.ID, s2.ID}) {
+	if vis := h.app.RT.Ext.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s1.ID, s2.ID}) {
 		t.Fatalf("拉宽回 1600px 应自动恢复双屏可见集合 [s1 s2]，got=%v", vis)
 	}
 	if !h.tester.HasText("左屏独家对话正文") || !h.tester.HasText("右屏独家对话正文") {
@@ -407,7 +407,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatalf("在设置 › 插件页热停用双会话分屏失败: %v", err)
 	}
 	h.settle()
-	if h.app.RT.Plugins.IsEnabled(splitdomain.PluginID) {
+	if h.app.RT.Ext.Plugins.IsEnabled(splitdomain.PluginID) {
 		t.Fatal("热停用后注册表应标记 plume.split-view 为停用")
 	}
 	if h.app.Composer.Panes.IsSplit() || h.app.CurrentID != activeBeforeDisable || h.app.Composer.Panes.Primary.SessionID != activeBeforeDisable {
@@ -727,7 +727,7 @@ func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 	// 5. 1280×900（常见笔记本宽，侧栏开 + 右侧面板开）下左右两个会话与右侧面板三栏共存，不隐藏非焦点会话。
 	h.tester.Resize(1280, 900)
 	h.settle()
-	if vis := h.app.RT.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s1.ID, s2.ID}) {
+	if vis := h.app.RT.Ext.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s1.ID, s2.ID}) {
 		t.Fatalf("1280×900 侧栏与右侧面板全开时应保持双会话同时可见，got=%v", vis)
 	}
 	left1280 := h.app.Composer.Panes.Primary.PaneRect

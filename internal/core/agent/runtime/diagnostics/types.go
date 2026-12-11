@@ -6,6 +6,7 @@ import "encoding/json"
 // Source 标识一条调用轨迹条目的来源类别（含重试在内共 15 种 Source）。
 type Source string
 
+// SourceSystem 等常量标识诊断事件流中各类上下文块与执行轨迹的来源分类。
 const (
 	SourceSystem     Source = "system"
 	SourceContext    Source = "context"
@@ -34,6 +35,7 @@ var AllSources = []Source{
 // Status 标识一条轨迹条目的终态或运行状态。
 type Status string
 
+// StatusRunning 等常量枚举诊断条目（轮次、工具调用或子任务）的运行状态。
 const (
 	StatusRunning     Status = "running"
 	StatusDone        Status = "done"

@@ -27,7 +27,7 @@ func (p *Plugin) ResetSettingsOverlays() {
 
 // BuildSettingsOverlays 在宿主顶层 Overlay 槽位渲染工作树设置页的删除确认对话框。
 func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
@@ -45,7 +45,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 			return
 		}
 		item := *target
-		curM := wtLocNow(c)
+		curM := wtLocNow()
 		closeDlg := func() { p.ResetSettingsOverlays() }
 
 		overlay.ModalDialog(overlay.ModalDialogSpec{
@@ -57,7 +57,7 @@ func (p *Plugin) BuildSettingsOverlays(_ locales.Messages) {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Icon(icons.TriangleAlert).Style(s.Width(16), s.Height(16), s.TextColor(danger), s.NoShrink(true))
-						ui.Text(wtLocFn(c, locales.Messages.WtSettingsDeleteConfirmTitle)).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(ink))
+						ui.Text(wtLocFn(locales.Messages.WtSettingsDeleteConfirmTitle)).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(ink))
 					})
 					ui.Text(func() string {
 						return locales.WtSettingsDeleteConfirmDetail(item.Record.Root, item.Record.Branch)

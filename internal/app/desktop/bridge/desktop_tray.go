@@ -109,7 +109,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 							return
 						}
 						b.App.Settings.SettingsOpen = false
-						b.App.Overlays.CmdKOpen = false
+						b.App.Overlays.CmdK.Open = false
 						b.App.CloseTransientPopovers()
 						b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						host.OpenSession(sid)
@@ -137,7 +137,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						return
 					}
 					b.App.Settings.SettingsOpen = false
-					b.App.Overlays.CmdKOpen = false
+					b.App.Overlays.CmdK.Open = false
 					b.App.CloseTransientPopovers()
 					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 					host.OpenSession("")
@@ -155,8 +155,8 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					if b.App.Overlays.CmdKOpen {
-						b.App.Overlays.CmdKOpen = false
+					if b.App.Overlays.CmdK.Open {
+						b.App.Overlays.CmdK.Open = false
 						b.App.Signals.Notify(kit.DomainOverlays)
 						return
 					}
@@ -165,9 +165,9 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					}
 					b.App.Settings.SettingsOpen = false
 					b.App.CloseTransientPopovers()
-					b.App.Overlays.CmdKOpen = true
-					b.App.Overlays.CmdKQuery = ""
-					b.App.Overlays.CmdKActive = 0
+					b.App.Overlays.CmdK.Open = true
+					b.App.Overlays.CmdK.Query = ""
+					b.App.Overlays.CmdK.Active = 0
 					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				})
 			},
@@ -181,7 +181,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, true) {
 						return
 					}
-					b.App.Overlays.CmdKOpen = false
+					b.App.Overlays.CmdK.Open = false
 					b.App.CloseTransientPopovers()
 					b.App.Settings.SettingsOpen = true
 					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)

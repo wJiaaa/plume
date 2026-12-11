@@ -298,11 +298,29 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 			default:
 			}
 		}
-		if a.Overlays.CollapsedApprovalID == pa.Req.ID {
-			a.Overlays.CollapsedApprovalID = ""
-		}
+		a.ClearCollapsedApprovalID(pa.Req.ID)
 	}
 	a.Overlays.Approvals = kept
+}
+
+// ClearCollapsedApprovalID 清除所有主舞台窗格、独立弹出窗与全局兼容槽中匹配指定请求 ID 的折叠审批标记。
+func (a *App) ClearCollapsedApprovalID(id string) {
+	if a == nil || id == "" {
+		return
+	}
+	if a.Overlays.CollapsedApprovalID == id {
+		a.Overlays.CollapsedApprovalID = ""
+	}
+	for _, cp := range a.VisiblePanes() {
+		if cp != nil && cp.CollapsedApprovalID == id {
+			cp.CollapsedApprovalID = ""
+		}
+	}
+	for _, sw := range a.Panels.SessionWindows {
+		if sw != nil && sw.Pane != nil && sw.Pane.CollapsedApprovalID == id {
+			sw.Pane.CollapsedApprovalID = ""
+		}
+	}
 }
 
 func isTurnAnchorUserMessage(m *ChatMessage) bool {

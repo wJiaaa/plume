@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/commands/symbols"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
 )
@@ -92,7 +93,6 @@ func RebuildIndex(st *IndexState, host IndexHost, wsRoot string) error {
 	if st == nil || strings.TrimSpace(wsRoot) == "" {
 		return nil
 	}
-	lbl := host.Labels.Resolve()
 	if st.rebuildCancel != nil {
 		st.rebuildCancel()
 		st.rebuildCancel = nil
@@ -117,7 +117,7 @@ func RebuildIndex(st *IndexState, host IndexHost, wsRoot string) error {
 			}
 			return symbols.IndexStats{}, nil
 		}
-		return symbols.IndexStats{}, errors.New(lbl.IndexerUnavailable)
+		return symbols.IndexStats{}, errors.New(locales.SidxIndexerUnavailable())
 	}
 
 	applyResult := func(stats symbols.IndexStats, err error) {
@@ -168,7 +168,6 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 	if st == nil {
 		return nil
 	}
-	lbl := host.Labels.Resolve()
 	trimmed := strings.TrimSpace(st.Query)
 	if st.searchCancel != nil {
 		st.searchCancel()
@@ -188,7 +187,7 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		return nil
 	}
 	if utf8.RuneCountInString(trimmed) < symbols.MinInteractiveQueryRunes {
-		st.QueryHint = lbl.QueryTooShort
+		st.QueryHint = locales.SidxQueryTooShort()
 		st.LastQuery = ""
 		st.Result = symbols.SearchResult{}
 		st.HasResult = false
@@ -198,7 +197,7 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 
 	st.QueryHint = ""
 	if strings.TrimSpace(wsRoot) == "" {
-		st.SearchError = lbl.NoWorkspaceHint
+		st.SearchError = locales.SidxNoWorkspaceHint()
 		st.notifySearch()
 		return symbols.ErrWorkspaceRequired
 	}
@@ -215,14 +214,14 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		if host.Indexer != nil {
 			return symbols.QueryWorkspace(ctx, host.Indexer, wsRoot, opts)
 		}
-		return symbols.SearchResult{}, errors.New(lbl.IndexerUnavailable)
+		return symbols.SearchResult{}, errors.New(locales.SidxIndexerUnavailable())
 	}
 	applyResult := func(res symbols.SearchResult, err error) {
 		st.Searching = false
 		st.searchCancel = nil
 		if err != nil {
 			if errors.Is(err, symbols.ErrQueryTooShort) {
-				st.QueryHint = lbl.QueryTooShort
+				st.QueryHint = locales.SidxQueryTooShort()
 			} else {
 				st.SearchError = err.Error()
 			}
@@ -273,7 +272,6 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 		return
 	}
 	st.ensureSignals()
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
 	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
@@ -287,7 +285,7 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 			MaxHeight: overlay.PopoverMaxHeight,
 			Surface:   overlay.SurfaceMenu,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return lbl.WorkspaceLabel },
+			Label:     locales.SidxWorkspaceLabel,
 			OnClose: func() {
 				st.setProjectMenu(false)
 			},
@@ -297,7 +295,7 @@ func BuildIndexOverlays(st *IndexState, host IndexHost) {
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:              "index-ws-opt-" + pr.ID,
 						Title:            pr.Name,
-						Label:            lbl.WorkspaceLabel + " · " + pr.Name,
+						Label:            locales.SidxWorkspaceLabel() + " · " + pr.Name,
 						Icon:             ic.Folder,
 						IconSize:         14,
 						Selected:         func() bool { return pr.RootPath == wsRoot },

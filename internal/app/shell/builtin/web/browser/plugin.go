@@ -198,12 +198,12 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		}
 	}
 	p.enabled.Store(true)
-	if p.app != nil && p.app.RT != nil && p.app.RT.ExtBundle != nil {
-		if p.app.RT.ExtBundle.SearchEngine != nil {
-			p.app.RT.ExtBundle.SearchEngine.SetBrowserBackend(p.searchRunner)
+	if p.app != nil && p.app.RT != nil && p.app.RT.Ext != nil && p.app.RT.Ext.ExtBundle != nil {
+		if p.app.RT.Ext.ExtBundle.SearchEngine != nil {
+			p.app.RT.Ext.ExtBundle.SearchEngine.SetBrowserBackend(p.searchRunner)
 		}
-		if p.app.RT.ExtBundle.Fetcher != nil {
-			p.app.RT.ExtBundle.Fetcher.SetBrowserRenderer(p.searchRunner)
+		if p.app.RT.Ext.ExtBundle.Fetcher != nil {
+			p.app.RT.Ext.ExtBundle.Fetcher.SetBrowserRenderer(p.searchRunner)
 		}
 	}
 
@@ -221,12 +221,12 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用并立即取消插件运行上下文、释放后台同步协程、吊销全部本地令牌与关闭 WebView 句柄。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
-	if p.app != nil && p.app.RT != nil && p.app.RT.ExtBundle != nil {
-		if p.app.RT.ExtBundle.SearchEngine != nil {
-			p.app.RT.ExtBundle.SearchEngine.SetBrowserBackend(nil)
+	if p.app != nil && p.app.RT != nil && p.app.RT.Ext != nil && p.app.RT.Ext.ExtBundle != nil {
+		if p.app.RT.Ext.ExtBundle.SearchEngine != nil {
+			p.app.RT.Ext.ExtBundle.SearchEngine.SetBrowserBackend(nil)
 		}
-		if p.app.RT.ExtBundle.Fetcher != nil {
-			p.app.RT.ExtBundle.Fetcher.SetBrowserRenderer(nil)
+		if p.app.RT.Ext.ExtBundle.Fetcher != nil {
+			p.app.RT.Ext.ExtBundle.Fetcher.SetBrowserRenderer(nil)
 		}
 	}
 	old := p.life.Swap(nil)

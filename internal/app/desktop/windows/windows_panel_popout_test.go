@@ -97,14 +97,16 @@ func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "sess-main",
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
-		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.Folder },
-		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "项目文件" },
-		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
-		BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.Folder },
+			PanelTabLabel:        func(*state.PanelTab, locales.Messages) string { return "项目文件" },
+			PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
+			BuildSinglePanelTabContent: func(_ *state.PanelTab, _ float32) {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+			},
 		},
 	}
 
@@ -148,12 +150,16 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 		},
 	}
 	h := &Host{
-		SessionTitleByID: func(string) string { return "独立窗会话" },
-		BuildBackdropLayer: func(scope string) {
-			scopes = append(scopes, scope)
+		WindowChromeHost: WindowChromeHost{
+			BuildBackdropLayer: func(scope string) {
+				scopes = append(scopes, scope)
+			},
 		},
-		BuildComposerFor: func(_ *state.ChatPane) {
-			ui.Box().Key("stub-composer").Style(s.Height(40), s.Width(s.Fill))
+		SessionPopoutHost: SessionPopoutHost{
+			SessionTitleByID: func(string) string { return "独立窗会话" },
+			BuildComposerFor: func(_ *state.ChatPane) {
+				ui.Box().Key("stub-composer").Style(s.Height(40), s.Width(s.Fill))
+			},
 		},
 	}
 	sw := &state.SessionPopoutWindow{
@@ -226,23 +232,29 @@ func TestDockPanelWindowDedupesSingletonPluginPanels(t *testing.T) {
 	var cleaned []int
 	a := &state.App{
 		CurrentID: "s1",
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		Panels: state.PanelHostState{
 			PanelOpen: true,
 		},
 	}
 	h := &Host{
-		Bridge: &bridge.Host{
-			HasSkinStudioDialog:     func() bool { return false },
-			HasMainGitDialog:        func() bool { return false },
-			HasSettingsChildOverlay: func() bool { return false },
+		WindowChromeHost: WindowChromeHost{
+			Bridge: &bridge.Host{
+				HasSkinStudioDialog:     func() bool { return false },
+				HasMainGitDialog:        func() bool { return false },
+				HasSettingsChildOverlay: func() bool { return false },
+			},
 		},
-		CleanupPanelTab: func(tab *state.PanelTab) {
-			if tab != nil {
-				cleaned = append(cleaned, tab.Id)
-			}
+		SessionPopoutHost: SessionPopoutHost{
+			OpenSession: func(string) {},
 		},
-		OpenSession: func(string) {},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			CleanupPanelTab: func(tab *state.PanelTab) {
+				if tab != nil {
+					cleaned = append(cleaned, tab.Id)
+				}
+			},
+		},
 	}
 
 	// 1. Multiple == false：主窗已存在 dupTab(Id=2)，停靠 popTab(Id=1) 必须清理 dupTab，仅保留 popTab。

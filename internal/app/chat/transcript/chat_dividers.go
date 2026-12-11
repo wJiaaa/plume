@@ -145,7 +145,7 @@ func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members
 			continue
 		}
 		hasAnsweredBy = hasAnsweredBy || strings.TrimSpace(mb.Call.AnsweredBy) != ""
-		if !hasPlugin && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
+		if !hasPlugin && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
 			hasPlugin = true
 		}
 	}
@@ -223,9 +223,9 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 					pending = nil
 				}
 				for idx, mb := range members {
-					if mb.Call != nil && a.RT != nil && a.RT.Plugins != nil {
+					if mb.Call != nil && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
 						req := a.buildToolCardReqFor(cp, sid, mb.Call, width)
-						if a.RT.Plugins.FindToolCardContributor(req) != nil {
+						if a.RT.Ext.Plugins.FindToolCardContributor(req) != nil {
 							flushPending(false)
 							pluginMembers = append(pluginMembers, mb)
 							singleMember := []state.ToolGroupMember{mb}
@@ -403,10 +403,10 @@ func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.Trans
 	}
 }
 func (a *view) buildExternalTurnFooterFor(cp *pane.ChatPane, sid string, msgID int) {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasTurnFooter(sid) {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || !a.RT.Ext.Plugins.HasTurnFooter(sid) {
 		return
 	}
-	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() { a.RT.Plugins.BuildTurnFooter(sid) })
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() { a.RT.Ext.Plugins.BuildTurnFooter(sid) })
 }
 
 func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatPane, width float32) {
@@ -414,7 +414,7 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 		cp.Child.RenderTurnFooter(width)
 		return
 	}
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return
 	}
 	sid := paneSessionID(cp, view)
@@ -424,7 +424,7 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 		cardID = view.UiKey()
 	}
 	ui.Column().Key(paneScopedKey(cp, "plugin-conv-cards-"+cardID)).Style(s.Width(s.Fill), s.Padding(8, 0, 6, 0)).Children(func() {
-		a.RT.Plugins.BuildConversationCards(stateplugins.ConversationCardReq{
+		a.RT.Ext.Plugins.BuildConversationCards(stateplugins.ConversationCardReq{
 			SessionID:     sid,
 			CardID:        cardID,
 			Width:         width,
@@ -438,7 +438,7 @@ func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatP
 
 // buildTranscriptAgentStatusFor 在对话流归属回合的独立稳定行渲染插件状态胶囊（按回合独立 Key 与响应式任务子集）。
 func (a *view) buildTranscriptAgentStatusFor(view *state.SessionView, cp *pane.ChatPane, it state.TranscriptItem, readSnap func() transcriptSnap) {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return
 	}
 	c := ui.Current()
@@ -449,7 +449,7 @@ func (a *view) buildTranscriptAgentStatusFor(view *state.SessionView, cp *pane.C
 	readTaskIDs := func() []string { return readSnap().statusGroups[rowKey] }
 	ui.Column().Key(paneScopedKey(cp, "agent-status-row-"+rowKey)).Style(s.Width(s.Fill), s.Padding(2, 0, 4, 0)).Children(func() {
 		ui.DynamicOn(c.Locale, func(loc string) {
-			a.RT.Plugins.BuildTranscriptStatus(locales.In(loc), stateplugins.TranscriptStatusReq{
+			a.RT.Ext.Plugins.BuildTranscriptStatus(locales.In(loc), stateplugins.TranscriptStatusReq{
 				PaneID: paneID(cp), SessionID: sid, CWD: cwd, IsChild: isChild,
 				RoundIdx: it.RoundIdx, GroupKey: it.GroupKey, ReadTaskIDs: readTaskIDs,
 			})

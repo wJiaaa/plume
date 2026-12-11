@@ -194,10 +194,10 @@ func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) 
 }
 
 func collectBgTasksSection(a *state.App, sid string, cb CollectCallbacks) SectionSnapshot {
-	if a == nil || sid == "" || a.RT == nil || a.RT.BgJobs == nil {
+	if a == nil || sid == "" || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.BgJobs == nil {
 		return SectionSnapshot{ID: SectionBackgroundTasks}
 	}
-	jobs := a.RT.BgJobs.List(sid)
+	jobs := a.RT.Ext.BgJobs.List(sid)
 	if len(jobs) == 0 {
 		return SectionSnapshot{ID: SectionBackgroundTasks}
 	}
@@ -289,8 +289,8 @@ func collectGoalsSection(a *state.App, sid string, plans []harvestPlan, cb Colle
 			},
 		})
 	}
-	if a != nil && sid != "" && a.RT != nil && a.RT.Wakeups != nil {
-		for _, raw := range a.RT.Wakeups.List(sid) {
+	if a != nil && sid != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Wakeups != nil {
+		for _, raw := range a.RT.Ext.Wakeups.List(sid) {
 			w := raw
 			if w.Running {
 				running = true

@@ -1,16 +1,15 @@
-// draft_codec.go 实现流式草稿增量计算（take/merge/assemble）与 WAL 16MiB 自动 TRUNCATE 检查点维护。
+// draft_codec.go 实现流式草稿增量计算（take/merge/assemble）、崩溃重启恢复与 WAL 检查点转发。
 package session
 
 import (
 	"context"
 	"encoding/json"
-	"os"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 // DraftHead 保存正在流式生成中的助手消息元信息（存入 drafts.head）。
@@ -36,42 +35,14 @@ type draftBlock struct {
 
 // CheckpointIfNeeded 在 WAL 文件达到阈值（默认 16MiB）时执行 PRAGMA wal_checkpoint(TRUNCATE)，返回是否触发。
 func (s *Store) CheckpointIfNeeded(ctx context.Context) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	if s == nil || s.eng == nil {
 		return false, nil
 	}
-	return s.checkpointIfNeededLocked(ctx)
-}
-
-func (s *Store) maybeCheckpointWALLocked(ctx context.Context) {
-	_, _ = s.checkpointIfNeededLocked(ctx)
-}
-
-func (s *Store) checkpointIfNeededLocked(ctx context.Context) (bool, error) {
-	if isInMemorySQLitePath(s.path) {
+	triggered, err := s.eng.CheckpointIfNeeded(ctx)
+	if errors.Is(err, sqlitedb.ErrClosed) {
 		return false, nil
 	}
-	threshold := s.walThresholdBytes
-	if threshold <= 0 {
-		threshold = WALCheckpointThresholdBytes
-	}
-	info, err := os.Stat(s.path + "-wal")
-	if err != nil || info.Size() < threshold {
-		return false, nil
-	}
-	if _, err := s.db.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (s *Store) reclaimAfterDeleteLocked(ctx context.Context) {
-	if isInMemorySQLitePath(s.path) {
-		return
-	}
-	_, _ = s.db.Query(ctx, "PRAGMA incremental_vacuum")
-	_, _ = s.db.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	return triggered, err
 }
 
 func filterDraftBlocks(content []llm.Content) []draftBlock {
@@ -81,12 +52,8 @@ func filterDraftBlocks(content []llm.Content) []draftBlock {
 		case "text":
 			out = append(out, draftBlock{Type: "text", Text: c.Text})
 		case "thinking":
-			// 思考块正文固定保存在 llm.Content.Thinking，兼容回退极少数旧构造写入 Text 的情况。
-			txt := c.Thinking
-			if txt == "" && c.Text != "" {
-				txt = c.Text
-			}
-			out = append(out, draftBlock{Type: "thinking", Text: txt})
+			// 思考块正文固定保存在 llm.Content.Thinking，单轨直读不再回退读取 Text。
+			out = append(out, draftBlock{Type: "thinking", Text: c.Thinking})
 		}
 	}
 	return out
@@ -214,142 +181,118 @@ func assembleDraftContent(chunks [][]DraftPiece) []llm.Content {
 
 // recoverDrafts 在启动打开数据库时把未收尾的流式草稿拼装为 StopAborted 助手消息并原子写回 records。
 func (s *Store) recoverDrafts(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, `
-		SELECT d.session_id, d.head, d.updated_at, s.summary
-		FROM drafts d
-		JOIN sessions s ON s.id = d.session_id
-	`)
-	if err != nil {
-		return err
-	}
-	for _, row := range rows.Values {
-		sid, _ := row[0].(string)
-		rawHead, _ := row[1].(string)
-		draftUpdated := asInt64(row[2])
-		rawSummary, _ := row[3].(string)
-		if sid == "" {
-			continue
-		}
-		chunkRows, err := s.db.Query(ctx, "SELECT body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", sid)
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, `
+			SELECT d.session_id, d.head, d.updated_at, s.summary
+			FROM drafts d
+			JOIN sessions s ON s.id = d.session_id
+		`)
 		if err != nil {
 			return err
 		}
-		chunks := make([][]DraftPiece, 0, len(chunkRows.Values))
-		for _, cr := range chunkRows.Values {
-			rawBody, _ := cr[0].(string)
-			var pcs []DraftPiece
-			if json.Unmarshal([]byte(rawBody), &pcs) == nil && len(pcs) > 0 {
-				chunks = append(chunks, pcs)
+		for _, r := range rows.Values {
+			row := sqlitedb.RowOf(r)
+			sid := row.String(0)
+			rawHead := row.String(1)
+			draftUpdated := row.Int64(2)
+			rawSummary := row.String(3)
+			if sid == "" {
+				continue
 			}
-		}
-		content := assembleDraftContent(chunks)
-		if len(content) == 0 {
-			if _, err := s.db.Execute(ctx, "DELETE FROM drafts WHERE session_id = ?", sid); err != nil {
+			chunkRows, err := rw.Query(ctx, "SELECT body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", sid)
+			if err != nil {
 				return err
 			}
-			continue
-		}
+			chunks := make([][]DraftPiece, 0, len(chunkRows.Values))
+			for _, cr := range chunkRows.Values {
+				var pcs []DraftPiece
+				if json.Unmarshal([]byte(sqlitedb.RowOf(cr).String(0)), &pcs) == nil && len(pcs) > 0 {
+					chunks = append(chunks, pcs)
+				}
+			}
+			content := assembleDraftContent(chunks)
+			if len(content) == 0 {
+				if _, err := rw.Execute(ctx, "DELETE FROM drafts WHERE session_id = ?", sid); err != nil {
+					return err
+				}
+				continue
+			}
 
-		var head DraftHead
-		_ = json.Unmarshal([]byte(rawHead), &head)
-		if head.Timestamp == 0 {
-			head.Timestamp = draftUpdated
-		}
-		msg := llm.Message{
-			Role:       llm.RoleAssistant,
-			Content:    content,
-			Model:      head.Model,
-			Provider:   head.Provider,
-			Timestamp:  head.Timestamp,
-			StopReason: llm.StopAborted,
-		}
-		msgJSON, err := json.Marshal(msg)
-		if err != nil {
-			return err
-		}
+			var head DraftHead
+			_ = json.Unmarshal([]byte(rawHead), &head)
+			if head.Timestamp == 0 {
+				head.Timestamp = draftUpdated
+			}
+			msg := llm.Message{
+				Role:       llm.RoleAssistant,
+				Content:    content,
+				Model:      head.Model,
+				Provider:   head.Provider,
+				Timestamp:  head.Timestamp,
+				StopReason: llm.StopAborted,
+			}
+			msgJSON, err := json.Marshal(msg)
+			if err != nil {
+				return err
+			}
 
-		seqRows, err := s.db.Query(ctx, "SELECT COALESCE(MAX(seq), -1) + 1, COUNT(*) FROM records WHERE session_id = ?", sid)
-		if err != nil {
-			return err
+			seqRows, err := rw.Query(ctx, "SELECT COALESCE(MAX(seq), -1) + 1, COUNT(*) FROM records WHERE session_id = ?", sid)
+			if err != nil {
+				return err
+			}
+			nextSeq := 0
+			count := 0
+			if len(seqRows.Values) > 0 {
+				sr := sqlitedb.RowOf(seqRows.Values[0])
+				nextSeq = sr.Int(0)
+				count = sr.Int(1)
+			}
+			var summary Summary
+			if json.Unmarshal([]byte(rawSummary), &summary) != nil {
+				summary = Summary{ID: sid, CreatedAt: draftUpdated, UpdatedAt: draftUpdated}
+			}
+			if summary.ID == "" {
+				summary.ID = sid
+			}
+			if draftUpdated > summary.UpdatedAt {
+				summary.UpdatedAt = draftUpdated
+			}
+			summary.MessageCount = count + 1
+			summaryJSON, err := json.Marshal(summary)
+			if err != nil {
+				return err
+			}
+			stmts := []sqlitedb.Statement{
+				{
+					SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+					Args: []any{sid, nextSeq, string(msgJSON)},
+				},
+				{
+					SQL: `UPDATE sessions
+						  SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
+						  WHERE id = ?`,
+					Args: []any{
+						summary.UpdatedAt,
+						string(summaryJSON),
+						storedParentID(summary),
+						storedProjectID(summary),
+						storedOwner(summary),
+						boolToInt(summary.Archived),
+						boolToInt(summary.Pinned),
+						sid,
+					},
+				},
+				{
+					SQL:  "DELETE FROM drafts WHERE session_id = ?",
+					Args: []any{sid},
+				},
+			}
+			if _, err := rw.Transaction(ctx, stmts); err != nil {
+				return err
+			}
 		}
-		nextSeq, count := 0, 0
-		if len(seqRows.Values) > 0 {
-			nextSeq = asInt(seqRows.Values[0][0])
-			count = asInt(seqRows.Values[0][1])
-		}
-		var summary Summary
-		if json.Unmarshal([]byte(rawSummary), &summary) != nil {
-			summary = Summary{ID: sid, CreatedAt: draftUpdated, UpdatedAt: draftUpdated}
-		}
-		if summary.ID == "" {
-			summary.ID = sid
-		}
-		if draftUpdated > summary.UpdatedAt {
-			summary.UpdatedAt = draftUpdated
-		}
-		summary.MessageCount = count + 1
-		summaryJSON, err := json.Marshal(summary)
-		if err != nil {
-			return err
-		}
-		stmts := []sqlite.Statement{
-			{
-				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
-				Args: []any{sid, nextSeq, string(msgJSON)},
-			},
-			{
-				SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
-				Args: []any{summary.UpdatedAt, string(summaryJSON), storedParentID(summary), sid},
-			},
-			{
-				SQL:  "DELETE FROM drafts WHERE session_id = ?",
-				Args: []any{sid},
-			},
-		}
-		if _, err := s.db.Transaction(ctx, stmts); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func asInt(v any) int {
-	switch n := v.(type) {
-	case int64:
-		return int(n)
-	case int:
-		return n
-	case float64:
-		return int(n)
-	default:
-		return 0
-	}
-}
-
-func asInt64(v any) int64 {
-	switch n := v.(type) {
-	case int64:
-		return n
-	case int:
-		return int64(n)
-	case float64:
-		return int64(n)
-	default:
-		return 0
-	}
-}
-
-func asFloat64(v any) float64 {
-	switch n := v.(type) {
-	case float64:
-		return n
-	case int64:
-		return float64(n)
-	case int:
-		return float64(n)
-	default:
-		return 0
-	}
+		return nil
+	})
 }
 
 type rawDraftRow struct {
@@ -363,32 +306,25 @@ type rawDraftChunk struct {
 	body string
 }
 
-func (s *Store) readRawDraftLocked(ctx context.Context, sessionID string) (*rawDraftRow, error) {
-	rows, err := s.db.Query(ctx, "SELECT head, updated_at FROM drafts WHERE session_id = ?", sessionID)
+func readRawDraftOn(ctx context.Context, db *sqlitedb.DB, sessionID string) (*rawDraftRow, error) {
+	rows, err := db.Query(ctx, "SELECT head, updated_at FROM drafts WHERE session_id = ?", sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows.Values) == 0 {
 		return nil, nil
 	}
-	head, _ := rows.Values[0][0].(string)
-	updatedAt := asInt64(rows.Values[0][1])
-	cRows, err := s.db.Query(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", sessionID)
+	row := sqlitedb.RowOf(rows.Values[0])
+	head := row.String(0)
+	updatedAt := row.Int64(1)
+	cRows, err := db.Query(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", sessionID)
 	if err != nil {
 		return nil, err
 	}
 	chunks := make([]rawDraftChunk, 0, len(cRows.Values))
 	for _, r := range cRows.Values {
-		body, _ := r[1].(string)
-		chunks = append(chunks, rawDraftChunk{n: asInt(r[0]), body: body})
+		cr := sqlitedb.RowOf(r)
+		chunks = append(chunks, rawDraftChunk{n: cr.Int(0), body: cr.String(1)})
 	}
 	return &rawDraftRow{head: head, updatedAt: updatedAt, chunks: chunks}, nil
-}
-
-func isForeignKeyErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "foreign key") || strings.Contains(msg, "constraint failed")
 }

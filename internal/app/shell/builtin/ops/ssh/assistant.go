@@ -95,8 +95,8 @@ func (p *Plugin) isAssistantSession(sessionID string) bool {
 	}
 	// AllowToolForSession 可能在后台 Agent 协程并发调用，严禁无锁遍历主线程切片 p.app.Sessions，
 	// 仅允许通过线程安全的 RT.Store.Get 校验归属并缓存至原子指针 p.assistantID。
-	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
-		if sum, err := p.app.RT.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
+	if p.app != nil && p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if sum, err := p.app.RT.Data.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
 			cp := sid
 			p.assistantID.CompareAndSwap(nil, &cp)
 			return true
@@ -127,8 +127,8 @@ func (p *Plugin) EnsureAssistantSession() string {
 		}
 	}
 	var created session.Summary
-	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
-		sum, err := p.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	if p.app != nil && p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		sum, err := p.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 			Owner: domain.AssistantOwnerID,
 			Model: modelID,
 			Title: "SSH Ops Assistant",
@@ -225,8 +225,8 @@ func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
 		return ctx.DataDir()
 	}
 	if p.app != nil {
-		if p.app.RT != nil && strings.TrimSpace(p.app.RT.DataDir) != "" {
-			return p.app.RT.DataDir
+		if p.app.RT != nil && strings.TrimSpace(p.app.RT.Data.DataDir) != "" {
+			return p.app.RT.Data.DataDir
 		}
 		if strings.TrimSpace(p.app.DataDir) != "" {
 			return p.app.DataDir

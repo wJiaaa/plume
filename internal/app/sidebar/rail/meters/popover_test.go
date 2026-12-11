@@ -50,7 +50,7 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 		},
 	})
 
-	a := &state.App{RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -109,7 +109,7 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 		},
 	})
 
-	a := &state.App{RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{OpenPluginSettings: func(id string) { opened = id }}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -165,7 +165,7 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 			},
 		},
 	})
-	a := &state.App{RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true

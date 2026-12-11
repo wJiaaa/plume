@@ -77,7 +77,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	// 真机渲染核验：240px 默认侧栏放 4 项 [主页, SSH 主机, 画廊, 定时任务]，依次点每一项（含最右 4 字「定时任务」），
 	// 所有 4 项始终全部可见、绝不挤走左侧或自身且不越出侧栏右缘。
 	reg := newShortcutTestRegistry(t)
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, "ssh", "gallery", "scheduled"})
 	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
@@ -134,7 +134,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 			t.Fatal(err)
 		}
 	}
-	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false

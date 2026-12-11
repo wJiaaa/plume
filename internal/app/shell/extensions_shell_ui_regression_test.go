@@ -140,7 +140,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, ".plume", "scripts.json"), []byte(`{"scripts":[{"name":"Repo Lint","command":"echo lint"}]}`), 0o600); err != nil {
 		t.Fatalf("write scripts.json: %v", err)
 	}
-	if err := h.app.RT.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+	if err := h.app.RT.Ext.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
 		Events: map[hooks.Event][]hooks.MatcherGroup{
 			hooks.EventSessionEnd: {{
 				Hooks: []hooks.HookDefinition{{Type: "command", Command: "echo archived"}},
@@ -164,14 +164,14 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 		}
 	}
 	h.app.Signals.Notify()
-	if err := h.app.RT.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
+	if err := h.app.RT.Ext.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
 		{ID: "sc-dev", Name: "Dev NoURL", Command: "echo dev", StopOnArchive: true},
 	}, ""); err != nil {
 		t.Fatalf("配置项目脚本失败: %v", err)
 	}
 
 	stubExec := &stubUITermExec{}
-	h.app.RT.TermExec = stubExec
+	h.app.RT.Ext.TermExec = stubExec
 
 	// 1. UI 主线程启动脚本：必须命中 RunFromUIWithExit 而非阻塞 Run。
 	turnhost.RunProjectScript(&h.app.App, sid, proj.ID, cwd, "sc-dev")
@@ -222,18 +222,18 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	}
 
 	// 6. 归档会话全量级联清理（同时验证 bus_wire 修复 deleted/wasArchived 反转 bug）。
-	if _, _, err := h.app.RT.Wakeups.ScheduleWakeup(sid, "call-arch-1", 120, "归档前唤醒", "检查"); err != nil {
+	if _, _, err := h.app.RT.Ext.Wakeups.ScheduleWakeup(sid, "call-arch-1", 120, "归档前唤醒", "检查"); err != nil {
 		t.Fatalf("注册归档测试唤醒失败: %v", err)
 	}
 	h.app.settings.storage.OnSessionArchivedOrDeleted(sid, false, false)
 	if !slices.Contains(stubExec.closedTags, corescripts.StopOnArchiveTag) {
 		t.Fatalf("归档会话必须经 CloseByTagImmediate 关闭 StopOnArchiveTag 终端: %v", stubExec.closedTags)
 	}
-	if rem := h.app.RT.Wakeups.List(sid); len(rem) != 0 {
+	if rem := h.app.RT.Ext.Wakeups.List(sid); len(rem) != 0 {
 		t.Fatalf("归档会话必须取消挂起唤醒，剩余=%d", len(rem))
 	}
 	hasArchivedHook := func() bool {
-		for _, r := range h.app.RT.ExtBundle.Hooks.Records().RecentBySession(sid) {
+		for _, r := range h.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(sid) {
 			if r.Event == hooks.EventSessionEnd {
 				return true
 			}
@@ -248,7 +248,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 			case <-ticker.C:
 			case <-deadline:
 				ticker.Stop()
-				t.Fatalf("归档会话必须异步触发 SessionEnd(archived) 钩子，记录=%+v", h.app.RT.ExtBundle.Hooks.Records().RecentBySession(sid))
+				t.Fatalf("归档会话必须异步触发 SessionEnd(archived) 钩子，记录=%+v", h.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(sid))
 			}
 		}
 		ticker.Stop()
@@ -256,7 +256,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 
 	// 7. 验证 WorktreeInit 与 SetupBar 完整接线（结束后自动清零等待条）。
 	wtStub := &stubWorktreeRunner{}
-	h.app.RT.WorktreeInit = wtStub
+	h.app.RT.Ext.WorktreeInit = wtStub
 	out, err := turnhost.RunWorktreeInitForSession(&h.app.App, context.Background(), corescripts.WorktreeInitRequest{
 		SessionID: sid, ProjectID: proj.ID, ProjectRoot: cwd, WorktreePath: cwd,
 	})
@@ -284,7 +284,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 	extraRoot := t.TempDir()
 
 	// 1. 注册一条总是返回 allow 的 PermissionRequest 钩子，验证写受保护 DataDir 时 WrapExtensionsApprover 仍强制落回人工审批。
-	if err := h.app.RT.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+	if err := h.app.RT.Ext.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
 		Events: map[hooks.Event][]hooks.MatcherGroup{
 			hooks.EventPermissionRequest: {{
 				Matcher: "write",
@@ -371,7 +371,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 		fakeNow   = time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local)
 		fireCount int
 	)
-	oldWake := h.app.RT.Wakeups
+	oldWake := h.app.RT.Ext.Wakeups
 	testWake := wakeups.NewManagerWithClock(func(wakeups.FireEvent) {
 		clockMu.Lock()
 		fireCount++
@@ -381,10 +381,10 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 		defer clockMu.Unlock()
 		return fakeNow
 	})
-	h.app.RT.Wakeups = testWake
+	h.app.RT.Ext.Wakeups = testWake
 	defer func() {
 		testWake.Close()
-		h.app.RT.Wakeups = oldWake
+		h.app.RT.Ext.Wakeups = oldWake
 	}()
 
 	if _, err := testWake.CreateCron(s1, "call-cron-1", "*/5 * * * *", "检查状态", "巡检", true); err != nil {
@@ -559,7 +559,7 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	skillFile := filepath.Join(skillDir, "SKILL.md")
 	_ = os.WriteFile(skillFile, []byte("---\nname: blocked-skill\ndescription: 已禁用技能\n---\nbody\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(cmdDir, "use-skill.md"), []byte("请使用 $blocked-skill 完成任务"), 0o600)
-	if err := h.app.RT.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, false); err != nil {
+	if err := h.app.RT.Ext.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, false); err != nil {
 		t.Fatalf("禁用测试技能失败: %v", err)
 	}
 	h.app.sessions.OpenSession(sid)
@@ -586,7 +586,7 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	}
 
 	// 重新启用技能并失效缓存，再次展开必须正常注入 <referenced_skills>。
-	if err := h.app.RT.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, true); err != nil {
+	if err := h.app.RT.Ext.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, true); err != nil {
 		t.Fatalf("启用测试技能失败: %v", err)
 	}
 	chatcomposer.InvalidateAutocompleteCaches(&h.app.App)

@@ -157,7 +157,7 @@ func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *
 		return
 	}
 	if p.app != nil {
-		p.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
+		p.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 			ID:          item.ID,
 			ParentID:    payload.ParentID,
 			ChildID:     payload.ChildID,
@@ -222,7 +222,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 	}
 
 	var created session.Summary
-	if p.app != nil && p.app.RT.Store != nil {
+	if p.app != nil && p.app.RT.Data.Store != nil {
 		var spawn *session.SpawnedFromInfo
 		if strings.TrimSpace(payload.ParentID) != "" {
 			spawn = &session.SpawnedFromInfo{
@@ -232,7 +232,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 				ReportBack: st.ReportBack,
 			}
 		}
-		sum, err := p.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+		sum, err := p.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 			ProjectID:                  parent.ProjectID,
 			CWD:                        parent.CWD,
 			SpawnedFrom:                spawn,
@@ -255,11 +255,10 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 	} else {
 		now := time.Now().UnixMilli()
 		created = session.Summary{
-			ID:          newUIID("spawn"),
-			Title:       payload.Title,
-			ProjectID:   parent.ProjectID,
-			CWD:         parent.CWD,
-			SpawnedFrom: payload.ParentID,
+			ID:        newUIID("spawn"),
+			Title:     payload.Title,
+			ProjectID: parent.ProjectID,
+			CWD:       parent.CWD,
 			SpawnedFromMeta: &session.SpawnedFromInfo{
 				SessionID:  payload.ParentID,
 				ToolCallID: payload.CallID,

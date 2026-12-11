@@ -13,6 +13,7 @@ import (
 // StewardObserveScope 描述插件对会话的观察范围（"" 或 "all"）。
 type StewardObserveScope string
 
+// StewardObserveNone 与 StewardObserveAll 定义守护插件可观察的会话可见范围。
 const (
 	StewardObserveNone StewardObserveScope = ""
 	StewardObserveAll  StewardObserveScope = "all"
@@ -26,6 +27,7 @@ func ValidStewardObserveScope(s StewardObserveScope) bool {
 // StewardManageScope 描述插件对会话的独占管理范围（"" 或 "sessions"）。
 type StewardManageScope string
 
+// StewardManageNone 与 StewardManageSessions 定义守护插件可托管的会话控制范围。
 const (
 	StewardManageNone     StewardManageScope = ""
 	StewardManageSessions StewardManageScope = "sessions"
@@ -173,6 +175,7 @@ type ShortcutTriggeredEvent struct {
 // SettingsNavGroup 表示插件设置页在宿主设置弹窗左侧导航栏中的分组位置。
 type SettingsNavGroup string
 
+// SettingsNavBasic 等常量定义插件设置页在宿主导航栏中的归属分组。
 const (
 	SettingsNavBasic SettingsNavGroup = "basic"
 	SettingsNavAgent SettingsNavGroup = "agent"
@@ -303,6 +306,7 @@ func (c EngineCapabilities) EffectiveApprovalGranularity() string {
 // EngineFilePreImageState 描述文件变更事件写前/删除状态，区分新建空文件、清空/删除与未知前像语义。
 type EngineFilePreImageState string
 
+// EngineFilePreImagePresent 等常量描述外部引擎修改文件前的基线快照存在状态。
 const (
 	EngineFilePreImagePresent EngineFilePreImageState = "present"
 	EngineFilePreImageMissing EngineFilePreImageState = "missing"

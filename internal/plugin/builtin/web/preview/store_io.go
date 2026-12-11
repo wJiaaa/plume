@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 func (s *Store) sessionFilePath(sid string) string {
@@ -23,9 +25,6 @@ func (s *Store) persistSessionLocked(sid string) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
 	ids := s.bySess[sid]
 	payload := persistedSessionFile{
 		SessionID: sid,
@@ -36,34 +35,11 @@ func (s *Store) persistSessionLocked(sid string) error {
 			payload.Snapshots = append(payload.Snapshots, cloneSnapshot(snap))
 		}
 	}
-	body, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dir, ".preview-sess-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	js := jsonstore.New(jsonstore.Options[persistedSessionFile]{
+		Path:   path,
+		Indent: true,
+	})
+	return js.Save(payload)
 }
 
 func (s *Store) loadAllFromDisk() {

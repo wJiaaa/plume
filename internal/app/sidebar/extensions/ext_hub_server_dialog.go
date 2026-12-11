@@ -13,6 +13,7 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
@@ -21,18 +22,17 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, rawLbl Labels, ic Icons) {
-	c := ui.Current()
+func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
 	lc := extmarket.NewLiveColors()
 	ui.Show(sig.ServerEditorOpen, func() {
 		ed := &st.ServerEditor
 		editing := ed.EditingID != ""
-		titleFn := pickExtText(c, rawLbl.AddConnector, "添加连接器", "Add Connector")
+		titleFn := locales.ExtAddConnector
 		if editing {
-			titleFn = pickExtText(c, "", "编辑连接器", "Edit Connector")
+			titleFn = locales.ExtEditConnector
 		}
-		cancelFn := pickExtText(c, rawLbl.Cancel, "取消", "Cancel")
-		saveFn := pickExtText(c, rawLbl.Save, "保存", "Save")
+		cancelFn := locales.ExtCancel
+		saveFn := locales.ExtSave
 		ui.Watch(sig.ServerEditorFocus.Get, func(cur, _ string) { ed.FocusField = cur })
 		isInputFocused := func() bool {
 			f := sig.ServerEditorFocus.Peek()
@@ -62,7 +62,7 @@ func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, 
 						ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink))
 					})
 					layout.NativeScroll("ext-srv-ed-scroll", nil, layout.NativeScrollOptions{TopInset: 4, BottomInset: 4}, func() {
-						buildServerEditorFields(c, lc, ed, sig, rawLbl, ic)
+						buildServerEditorFields(lc, ed, sig, ic)
 					})
 					ui.Show(func() bool { return sig.ServerEditorError.Get() != "" }, func() {
 						ui.Text(sig.ServerEditorError).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(lc.Danger))
@@ -82,7 +82,7 @@ func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, 
 							Tone:     action.TonePrimary,
 							Size:     action.SizeXL,
 							Disabled: sig.ServerEditorSaving.Get,
-							OnClick:  func() { saveServerEditor(c, st, sig, host) },
+							OnClick:  func() { saveServerEditor(st, sig, host) },
 						})
 					})
 				})
@@ -91,7 +91,7 @@ func buildServerEditorDialog(_ ui.Reader[theme.Palette], st *stateext.HubState, 
 	})
 }
 
-func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateext.ServerEditorState, sig *extmarket.HubSignals, rawLbl Labels, ic Icons) {
+func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorState, sig *extmarket.HubSignals, ic Icons) {
 	transportSig := ui.NewSignal(ed.Transport)
 	trIdxSig := ui.NewSignal(transportIndex(ed.Transport))
 	varsRev := ui.NewSignal[uint64](0)
@@ -115,11 +115,10 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 		ed.Error = ""
 		sig.ServerEditorError.Set("")
 	}
-	t := func(zh, en string) func() string { return pickExtText(c, "", zh, en) }
 
 	ui.Column().Key("ext-srv-ed-fields").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(t("服务器名称", "Server name")).Style(
+			ui.Text(locales.ExtServerNameLabel).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
 			)
 			buildModalFocusInput(modalFocusInputSpec{
@@ -128,8 +127,8 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 				Ref:         &ed.NameHandle,
 				FocusSig:    sig.ServerEditorFocus,
 				FocusValue:  "name",
-				Label:       t("服务器名称", "Server name"),
-				Placeholder: t("例如：GitHub / Postgres", "e.g. GitHub / Postgres"),
+				Label:       locales.ExtServerNameLabel,
+				Placeholder: locales.ExtServerNamePlaceholder,
 				SyncRev:     sig.Rev,
 				OnChanged:   clearErr,
 			})
@@ -142,10 +141,10 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 				}
 				scopeSig := ui.NewSignal(scopeInit)
 				ui.Column().Style(s.Gap(theme.Space4)).Children(func() {
-					ui.Text(t("配置作用域", "Scope")).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
+					ui.Text(locales.ExtScopeLabel).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
 					form.SegmentedOptions("ext-srv-scope", scopeSig, []form.SegmentedOption{
-						{Label: t("用户级", "User")},
-						{Label: t("项目级", "Project")},
+						{Label: locales.ExtScopeUser},
+						{Label: locales.ExtScopeProject},
 					}, true, func(sel int) {
 						if sel == 1 {
 							ed.Scope = store.ScopeProject
@@ -156,7 +155,7 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 				})
 			}
 			ui.Column().Style(s.Gap(theme.Space4)).Children(func() {
-				ui.Text(t("传输协议", "Transport")).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
+				ui.Text(locales.ExtTransportLabel).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkMuted))
 				form.Segmented("ext-srv-transport", trIdxSig, []string{"stdio", "http", "sse"}, true, func(sel int) {
 					ed.Transport = indexToTransport(sel)
 					transportSig.Set(ed.Transport)
@@ -167,7 +166,7 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 		ui.DynamicOn(transportSig.Get, func(tr mcp.TransportKind) {
 			if tr == mcp.TransportStdio {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(t("启动命令", "Command")).Style(
+					ui.Text(locales.ExtCommandLabel).Style(
 						s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
 					)
 					buildModalFocusInput(modalFocusInputSpec{
@@ -176,15 +175,15 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 						Ref:         &ed.CommandHandle,
 						FocusSig:    sig.ServerEditorFocus,
 						FocusValue:  "command",
-						Label:       t("启动命令", "Command"),
-						Placeholder: t("例如：npx / uvx / python3", "e.g. npx / uvx / python3"),
+						Label:       locales.ExtCommandLabel,
+						Placeholder: locales.ExtCommandPlaceholder,
 						Mono:        true,
 						SyncRev:     sig.Rev,
 						OnChanged:   clearErr,
 					})
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(t("命令参数（每行一个）", "Arguments (one per line)")).Style(
+					ui.Text(locales.ExtArgsMultilineLabel).Style(
 						s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
 					)
 					argsSig := ui.NewSignal(ed.ArgsText)
@@ -209,14 +208,14 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 								s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.4),
 								s.TextColor(lc.Ink), s.PlaceholderColor(lc.InkFaint),
 							).
-							Label(t("命令参数", "Arguments")).
+							Label(locales.ExtArgsLabel).
 							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 					})
 				})
 				return
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(t("服务端点 URL", "Endpoint URL")).Style(
+				ui.Text(locales.ExtServerEndpointURLLabel).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink),
 				)
 				buildModalFocusInput(modalFocusInputSpec{
@@ -225,7 +224,7 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 					Ref:         &ed.URLHandle,
 					FocusSig:    sig.ServerEditorFocus,
 					FocusValue:  "url",
-					Label:       t("服务端点 URL", "Endpoint URL"),
+					Label:       locales.ExtServerEndpointURLLabel,
 					Placeholder: func() string { return "https://mcp.example.com/sse" },
 					Mono:        true,
 					SyncRev:     sig.Rev,
@@ -237,14 +236,14 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string {
 					if transportSig.Get() != mcp.TransportStdio {
-						return pickExtText(c, "", "HTTP 请求头（机密值自动掩码保护）", "HTTP headers (secrets auto-masked)")()
+						return locales.ExtHttpHeadersMasked()
 					}
-					return pickExtText(c, "", "环境变量（机密值自动掩码保护）", "Environment variables (secrets auto-masked)")()
+					return locales.ExtEnvVarsMasked()
 				}).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink))
 				ui.Spacer()
 				action.Button(action.ButtonSpec{
 					Key:   "ext-srv-add-var",
-					Label: t("添加变量", "Add variable"),
+					Label: locales.ExtAddVarBtn,
 					Icon:  ic.Plus,
 					Tone:  action.ToneOutline,
 					Size:  action.SizeSM,
@@ -259,10 +258,10 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 				FocusSig:      sig.ServerEditorFocus,
 				TrashIcon:     ic.Trash,
 				KeyPrefix:     "ext-srv",
-				NameLabel:     t("键名", "Key"),
-				ValueLabel:    t("值", "Value"),
-				SecretHolder:  t("••••••••（已保存，留空保持不变）", "•••••••• (saved, leave blank to keep)"),
-				DeleteLabel:   t("删除变量行", "Remove variable"),
+				NameLabel:     locales.ExtKeyNameLabel,
+				ValueLabel:    locales.ExtKeyValueLabel,
+				SecretHolder:  locales.ExtSecretSavedKeepPlaceholder,
+				DeleteLabel:   locales.ExtRemoveVarRowLabel,
 				DeleteSize:    theme.HeightMD,
 				DeleteIconSz:  13,
 				ReadVars:      func() []stateext.ServerVarRow { return ed.Vars },
@@ -277,20 +276,20 @@ func buildServerEditorFields(c *ui.Context, lc extmarket.LiveColors, ed *stateex
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			pinnedTitle := pickExtText(c, rawLbl.ConnectorPinned, "常驻（Pinned）", "Pinned")
-			perSessTitle := pickExtText(c, rawLbl.ConnectorPerSession, "每会话独立（PerSession）", "Per-session isolated")
-			trustTitle := pickExtText(c, rawLbl.ConnectorTrustRO, "信任只读注解", "Trust read-only annotations")
-			buildExtSwitchRow("ext-srv-sw-pinned", pinnedTitle, t("直接向模型暴露全部工具，跳过按需搜索代理。", "Expose all tools directly to the model, bypassing on-demand search."), pinnedSig, false, func(on bool) { ed.Pinned = on })
-			buildExtSwitchRow("ext-srv-sw-persess", perSessTitle, t("每个会话启动独立进程与上下文，不跨会话复用。", "Run an isolated process and context per session instead of sharing."), perSessSig, true, func(on bool) { ed.PerSession = on })
-			buildExtSwitchRow("ext-srv-sw-ro", trustTitle, t("信任服务端声明的只读非破坏性注解以减少重复审批。", "Trust server read-only annotations to reduce repeated approval prompts."), trustSig, true, func(on bool) { ed.TrustReadOnly = on })
+			pinnedTitle := locales.ExtConnectorPinnedFull
+			perSessTitle := locales.ExtConnectorPerSessionFull
+			trustTitle := locales.ExtConnectorTrustRO
+			buildExtSwitchRow("ext-srv-sw-pinned", pinnedTitle, locales.ExtSwitchPinnedDetail, pinnedSig, false, func(on bool) { ed.Pinned = on })
+			buildExtSwitchRow("ext-srv-sw-persess", perSessTitle, locales.ExtSwitchPerSessionDetail, perSessSig, true, func(on bool) { ed.PerSession = on })
+			buildExtSwitchRow("ext-srv-sw-ro", trustTitle, locales.ExtSwitchTrustRODetail, trustSig, true, func(on bool) { ed.TrustReadOnly = on })
 		})
 	})
 }
 
-func saveServerEditor(c *ui.Context, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost) {
+func saveServerEditor(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost) {
 	ed := &st.ServerEditor
 	if code := ed.ValidateCode(); code != "" {
-		ed.Error = serverDraftErrorText(c, code)
+		ed.Error = serverDraftErrorText(code)
 		sig.ServerEditorError.Set(ed.Error)
 		return
 	}
@@ -311,23 +310,23 @@ func saveServerEditor(c *ui.Context, st *stateext.HubState, sig *extmarket.HubSi
 		return
 	}
 	st.ActionError = ""
-	st.ActionNotice = extTextNow(c, fmt.Sprintf("已保存连接器「%s」。", draft.Name), fmt.Sprintf("Saved connector %q.", draft.Name))
+	st.ActionNotice = locales.ExtSavedConnectorNotice(draft.Name)
 	ed.Close()
 	sig.SyncFromState()
 }
 
-func serverDraftErrorText(c *ui.Context, code string) string {
+func serverDraftErrorText(code string) string {
 	switch code {
 	case "badName":
-		return extTextNow(c, "请填写有效的服务器名称。", "Enter a valid server name.")
+		return locales.ExtErrBadName()
 	case "badCommand":
-		return extTextNow(c, "stdio 模式下必须填写启动命令。", "Command is required for stdio transport.")
+		return locales.ExtErrBadCommand()
 	case "badUrl":
-		return extTextNow(c, "远程连接器 URL 必须以 http:// 或 https:// 开头。", "Remote connector URL must start with http:// or https://.")
+		return locales.ExtErrBadURL()
 	case "badVar":
-		return extTextNow(c, "存在不合法的环境变量名或 HTTP 请求头名称。", "Invalid environment variable or HTTP header name.")
+		return locales.ExtErrBadVar()
 	default:
-		return extTextNow(c, "连接器配置校验失败，请检查表单内容。", "Connector validation failed. Check the form fields.")
+		return locales.ExtErrValidationFailed()
 	}
 }
 
@@ -519,26 +518,24 @@ func connectorEndpointText(cfg mcp.ServerConfig) string {
 	return cfg.URL
 }
 
-func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, item stateext.ConnectorItem, pv *stateext.PluginVarsDraft, _ Labels, _ Icons) {
-	c := ui.Current()
+func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, item stateext.ConnectorItem, pv *stateext.PluginVarsDraft, _ Icons) {
 	lc := extmarket.NewLiveColors()
-	t := func(zh, en string) func() string { return pickExtText(c, "", zh, en) }
 	cfg := item.Config
 	focusSig, errSig := ui.NewSignal(pv.FocusField), ui.NewSignal(pv.Error)
 	ui.Watch(focusSig.Get, func(cur, _ string) { pv.FocusField = cur })
 	ui.Column().Key("ext-plugin-vars-" + cfg.ID).Style(connectorSubPanelStyle(lc)...).Children(func() {
-		ui.Text(t("插件连接器变量（${NAME}）", "Plugin connector variables (${NAME})")).Style(
+		ui.Text(func() string { return locales.ExtPluginVarsTitle("{NAME}") }).Style(
 			s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
 		)
 		if len(pv.Slots) == 0 {
-			ui.Text(t("该插件连接器未声明需要填写的 ${NAME} 变量。", "No ${NAME} variables declared for this plugin connector.")).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkFaint))
+			ui.Text(func() string { return locales.ExtPluginVarsEmpty("{NAME}") }).Style(s.FontSize(theme.FontCaption), s.TextColor(lc.InkFaint))
 		}
 		for i := range pv.Slots {
 			idx := i
 			sl := &pv.Slots[i]
-			holder := t("输入变量值", "Enter value")
+			holder := locales.ExtPluginVarPlaceholder
 			if sl.Secret && sl.Filled && !sl.Changed {
-				holder = t("••••••••（已填写，输入新值替换或点清除）", "•••••••• (set, enter a new value or clear)")
+				holder = locales.ExtPluginVarSecretPlaceholder
 			}
 			filledSig := ui.NewSignal(sl.Filled)
 			extmarket.SyncSignalOnRev(sig.Rev, filledSig, func() bool { return sl.Filled })
@@ -551,9 +548,9 @@ func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host
 						s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.Ink), s.SingleLine(true),
 					)
 					if sl.Missing {
-						display.Badge(display.BadgeSpec{Text: t("必填", "Required"), Tone: display.BadgeWarning})
+						display.Badge(display.BadgeSpec{Text: locales.ExtBadgeRequired, Tone: display.BadgeWarning})
 					} else if sl.Filled {
-						display.Badge(display.BadgeSpec{Text: t("已填", "Set"), Tone: display.BadgeSuccess})
+						display.Badge(display.BadgeSpec{Text: locales.ExtBadgeSet, Tone: display.BadgeSuccess})
 					}
 				})
 				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -574,7 +571,7 @@ func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host
 				})
 				action.Button(action.ButtonSpec{
 					Key:      fmt.Sprintf("ext-pvar-clear-%s-%s", cfg.ID, slotName),
-					Label:    func() string { return t("清除 "+slotName, "Clear "+slotName)() },
+					Label:    func() string { return locales.ExtClearNamed(slotName) },
 					Tone:     action.ToneGhost,
 					Size:     action.SizeXS,
 					Disabled: func() bool { return !filledSig.Get() && valSig.Get() == "" },
@@ -593,7 +590,7 @@ func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space6)).Children(func() {
 			action.Button(action.ButtonSpec{
 				Key:   "ext-pvar-cancel-" + cfg.ID,
-				Label: pickExtText(c, host.Labels.Cancel, "取消", "Cancel"),
+				Label: locales.ExtCancel,
 				Tone:  action.ToneGhost,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -603,7 +600,7 @@ func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host
 			})
 			action.Button(action.ButtonSpec{
 				Key:   "ext-pvar-save-" + cfg.ID,
-				Label: t("保存变量", "Save variables"),
+				Label: locales.ExtSaveVarsBtn,
 				Tone:  action.TonePrimary,
 				Size:  action.SizeSM,
 				OnClick: func() {
@@ -620,7 +617,7 @@ func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host
 						return
 					}
 					st.ActionError = ""
-					st.ActionNotice = extTextNow(c, fmt.Sprintf("已更新插件连接器「%s」变量。", cfg.Name), fmt.Sprintf("Updated variables for plugin connector %q.", cfg.Name))
+					st.ActionNotice = locales.ExtUpdatedPluginVarsNotice(cfg.Name)
 					st.ClosePluginVars(cfg.ID)
 					sig.SyncFromState()
 				},

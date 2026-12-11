@@ -1,9 +1,9 @@
 # Plume 缺陷与性能问题修复总清单（TodoList）
 
-> **最后更新时间**：`2026-12-10 07:22`  
-> **最新基线**：`HEAD=dba311ee` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；Plume 仓库侧全部 25 项可修复缺陷与 10 项产品需求已 100% 闭环，全仓反恶意压行门禁保持 0 违规零豁免硬约束）  
+> **最后更新时间**：`2026-12-11 20:31`  
+> **最新基线**：`HEAD=13917496` / `github.com/egoist/mygo@v1.0.0-beta.8`（初始排查基线：`HEAD=2f455a5b` / `mygo@v1.0.0-beta.4`；Plume 仓库侧全部 31 项可修复缺陷 `#001`–`#021`、`#024`–`#033` 已 100% 闭环，其中 `2026-12-11` 新增 `#028`–`#033` 共 6 项 `63/63` 已全部完成全量门禁与零干扰后台 E2E 2× 双主题验收待统一提交，全仓反恶意压行、UI 组合与后端契约门禁保持 0 违规零豁免硬约束）  
 > **目录与命名规范**：按日期分目录归档，独立 Issue 详情统一存放于 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<slug>.md`（连续序号 + 创建日期时间 + 语义短名）  
-> **问题统计**：共 **27 项已核实任务**（`P0 × 15` / `P1 × 7` / `P2 × 5`）—— **Plume 仓库侧全部 25 项可修复缺陷已修复并验收通过（`#001`–`#021`、`#024`–`#027`，本仓待办 0 遗留）**，其余 **2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建，27/27 项均已明确归档收口）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
+> **问题统计**：共 **33 项已核实任务**（`P0 × 19` / `P1 × 9` / `P2 × 5`）—— **Plume 仓库侧全部 31 项可修复缺陷已修复并验收通过（`#001`–`#021`、`#024`–`#033`，本仓待办 0 遗留；`#028`–`#033` `63/63 · 100.0%` 工作区待提交）**，其余 **2 项待 MyGo 上游修复**（`#022` 编辑器挂载读语言、`#023` 跨 goroutine 语言读取误记，均致切换语言整窗重建，33/33 项均已明确归档收口）；另有 **1 项**（`VibrancyHUD` 默认毛玻璃）经源码核验排除单列，转入文末性能背景附注。
 
 ---
 
@@ -38,6 +38,12 @@
 | `#025` | `2026-12-09 23:36` | **P0** | `[x] 已修复` | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 多智能体并发 7.3GB 内存/365% CPU 崩溃、计划卡与胶囊倒置压盖、过度设计蓝框违背 Arc 原版、步骤明细未默认收起及胶囊撞字 | 已核实并验收 PASS（8 并发压测 `TotalAlloc -95.3%` 至 `28.11MB`、`repeatHit=99.8%`、`ListTasks=0B`；3 组真机 Metal `sample` `waitLast=0/syncAtlas=0/clipMasker=0/main_thread_lstat=0`；双主题 2× 实机全 7 项硬指标 PASS） | [025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md](2026-12-09/025-20261209-2336-multiagent-memory-explosion-plan-order-and-step-collapse.md) |
 | `#026` | `2026-12-10 06:26` | **P0** | `[x] 已修复` | `4d0351e8` | 运行态多智能体状态胶囊落位于思考行下方倒置与 `StateWorking` 残留蓝色转圈环 | 已核实并验收 PASS（拆离 `HasTail → ItemTail` 固化运行态 `ItemAgentStatus < ItemTail` 与空闲态 `ItemAgentStatus < ItemFooter`；3×2 六点呼吸脉冲点阵 0 蓝像素替代转圈环；5 项先红后绿回归与双主题 2× 实渲染全绿） | [026-20261210-0626-running-agent-capsule-order-and-spinner-removal.md](2026-12-10/026-20261210-0626-running-agent-capsule-order-and-spinner-removal.md) |
 | `#027` | `2026-12-10 06:26` | **P0** | `[x] 已修复` | `4d14db51` | 侧边栏悬停卡片点击瞬间左上角闪屏复活、160ms 退场误杀隔壁行与点击后原行无响应 | 已核实并验收 PASS（三层状态机隔离 + `PressSidebarHoverCard` 保锚点无损退场 + 60ms 跨行接力 + 150ms 点击保护窗微移唤醒 + 估算高度消除假高度 224 跳动仅 `0.2px`；6 项先红后绿单测与整窗 2× 双主题 6 步实测 PASS） | [027-20261210-0626-sidebar-hover-card-flash-and-flaky-state-machine.md](2026-12-10/027-20261210-0626-sidebar-hover-card-flash-and-flaky-state-machine.md) |
+| `#028` | `2026-12-11 03:20` | **P1** | `[x] 已修复` | 待提交 | 左侧边栏对话与项目列表行内容未绝对垂直居中 | 已核实并验收 PASS（**11/11 · 100.0%**：`mainBtn`/内层 `ui.Row` 改 `Height(Fill)`+`Align(Center)`、悬停槽改 `Top(0)/Bottom(0)`、胶囊补齐居中与 `LineHeight(1)`/`tnum`、单行标题收口 `1.2` 行高；先红后绿几何单测 `0.00 DIP` 偏移 + 2× 双主题后台 E2E 审图全过） | [028-20261211-0320-sidebar-row-vertical-centering.md](2026-12-11/028-20261211-0320-sidebar-row-vertical-centering.md) |
+| `#029` | `2026-12-11 03:20` | **P0** | `[x] 已修复` | 待提交 | 开启「完全访问」(`PermissionFull`) 后仍频繁弹出授权确认卡片 | 已核实并验收 PASS（**12/12 · 100.0%**：内置浏览器 `open`/`checkPageApproved`/`act(eval)` 接入 `PermissionFull` 免审并保留 SSRF/`file://` 凭据保护、`EvaluateBash`/`risk_approval` 修正 `escalate` 判定序、`ops/image` 收口委托 `EvaluateRead`、`CheckWrite` 对齐分级；表驱动先红后绿单测与 `-race` 全绿） | [029-20261211-0320-full-access-redundant-approvals.md](2026-12-11/029-20261211-0320-full-access-redundant-approvals.md) |
+| `#030` | `2026-12-11 03:26` | **P0** | `[x] 已修复` | 待提交 | 对话任务已完成但左侧边栏依然卡在蓝紫呼吸灯 Loading 状态 | 已核实并验收 PASS（**10/10 · 100.0%**：`SidebarRowRunning` 剥离 `BgJobs.PendingCount`、`PublishTurnFinished` 补齐 `DomainSidebar`、`bgjobs` 支持无协议头监听识别且 OS 端口 `LISTEN` 自动晋升 `standing=true`；回合完结同帧退呼吸停钟且不卡交付卡，先红后绿与 `-race` 全绿） | [030-20261211-0326-completed-session-stuck-loading-indicator.md](2026-12-11/030-20261211-0326-completed-session-stuck-loading-indicator.md) |
+| `#031` | `2026-12-11 03:53` | **P0** | `[x] 已修复` | 待提交 | 切换会话时出现明显拖影及不自然的跨帧内容排版跳变状态 | 已核实并验收 PASS（**12/12 · 100.0%**：面板/停靠栏切会话瞬切门控 + 首帧几何预置 + 跨会话 `ComposerDockH` 世代隔离首帧 `Jump` + `flagExiting` 零残留 + `mode==2` 输入框常驻与 `richinput` 零叠字；15 帧 `0.0px` 蠕动回归、120FPS 4/4 与 2× 双主题连点切会话 E2E 审图全过） | [031-20261211-0353-session-switch-ghosting-and-unnatural-transition.md](2026-12-11/031-20261211-0353-session-switch-ghosting-and-unnatural-transition.md) |
+| `#032` | `2026-12-11 03:56` | **P0** | `[x] 已修复` | 待提交 | 模型执行过程中后台任务 (`<background_job ...>`) 涌入并刷屏用户「排队消息」列表 | 已核实并验收 PASS（**11/11 · 100.0%**：`delivery` 专用后台通知槽 + 步骤边界 `Synthetic/MidTurn` 静默消费 + `bash_output`/`Kill` 自动 `Retract` + 强制 `Origin="background"` + 排队卡严格过滤仅渲染人类消息；4 后台任务零污染排队 UI 且零重复唤醒，`-race` 全绿） | [032-20261211-0356-background-job-flooding-user-queue-strip.md](2026-12-11/032-20261211-0356-background-job-flooding-user-queue-strip.md) |
+| `#033` | `2026-12-11 03:56` | **P1** | `[x] 已修复` | 待提交 | 「排队消息」行右侧更多菜单 (`...`) 弹层缺少操作项文字文案 | 已核实并验收 PASS（**7/7 · 100.0%**：补齐 `Title` 并支持语言热切 + `commonMoreActions` 迁入 `infra/locales` + `overlay/menu.go` `Label→Title` 双层兜底 + 全仓 40 文件/91 处普查顺修 `delivery_popover.go`；可见 `tester.Texts()` 与 2× 双主题 E2E 审图全过） | [033-20261211-0356-queue-strip-more-menu-missing-item-titles.md](2026-12-11/033-20261211-0356-queue-strip-more-menu-missing-item-titles.md) |
 
 ---
 
@@ -278,6 +284,59 @@
   - [x] 落地三层状态机隔离（悬停意图层 / 光标驻留与 150ms 点击保护层 / 展示与退场层），`PressSidebarHoverCard` 保持锚点原地平滑淡出且不反转 `Leaving=true`，`finishHoverCardLeave` 零误杀新行并引入 60ms 跨行原地接力、点击保护窗后微移（`≥3px`）恢复弹卡与 `estimateSessionCardHeight` 消除假高度跳动。
   - [x] 协同需求 `#010-A` 通过 6 项先红后绿回归单测、`-race` 与完整 `shell` 1240×760 整窗 2× 双主题 6 步全交互实测审图（0 左上角闪屏、0 幽灵复活、跨行顺滑接力、底部边界行首帧跳动仅 `0.2px`）PASS。
 
+### `#028` 左侧边栏对话与项目列表行内容未绝对垂直居中（`2026-12-11 03:20`｜P1｜`[x] 已修复 · 11/11 (100.0%)`）
+- **详情文档**：[028-20261211-0320-sidebar-row-vertical-centering.md](2026-12-11/028-20261211-0320-sidebar-row-vertical-centering.md)
+- **核心现象**：左侧边栏（顶部导航项、项目折叠行、会话列表行——尤其是带审批倒计时胶囊与 `BorderWidth(1)` 装饰描边行）内部图标、单行文字与右侧胶囊/悬停按钮整体视觉重心偏下约 `1.0–1.5 DIP`（2× Retina 下 `2–3 px`），胶囊数字上下留白不均。
+- **关键定位**：`internal/app/sidebar/rail/sidebar_rows.go:171, 212, 315, 398` + `internal/app/shell/builtin/ops/sessioncards/decorate.go:71, 179`（`shell` 注入 `BorderWidth(1)` 后内高降为 `30px`，但 `mainBtn` 仍硬编码 `Height(32)` 且悬停槽硬编码 `Top(5), Height(22)` 致中轴下沉 `+1.0 DIP`，`mainBtn` 与内层 `ui.Row` 漏设 `Height(Fill)` + `Align(Center)`）；同类波及 `sidebar_projects.go`、`sidebar_shortcuts.go`、`sidebar.go`、`sidebar_shell.go`、`sidebar_row_style.go`、`sidebar_session.go` 与单行 `1.45` 行盒。
+- **修复与验收（待提交，11 / 11 · 100.0%）**：
+  - [x] **Phase A（4/4）**：`sidebar_rows.go` 改为 `Height(Fill)` + `Align(Center)` 继承、`motion_scroll_text.go` 单行标题收口 `1.2` 行高、悬停槽改 `Top(0), Bottom(0), Align(Center)`、校准 `buildSidebarRowPill` 居中与 `LineHeight(1)` + `tnum`、`TestSessionCardsBorderedRowVerticalCentering` 实证待审批/完成态装饰行中轴偏移 `0.00 DIP`。
+  - [x] **Phase B（4/4）**：完成 `sidebar_projects.go`、`sidebar_shortcuts.go`、`sidebar.go`、`sidebar_shell.go` 与 `BuildSidebarBadges` 全量同构行垂直居中与紧凑度量治理。
+  - [x] **Phase C（3/3）**：新增先红后绿几何回归 `sidebar_row_vertical_centering_test.go`（修复前装饰行偏移 `+1.00 DIP` 红灯，修复后全类行严格 `0.00 DIP ≤ 0.5 DIP`），受影响包 `-race`、全量门禁与后台 `-tags=e2e` 2× Retina（`2480×1520`）浅/深双主题全窗及装饰行审图全部 PASS。
+
+### `#029` 开启「完全访问」(`PermissionFull`) 后仍频繁弹出授权确认卡片（`2026-12-11 03:20`｜P0｜`[x] 已修复 · 12/12 (100.0%)`）
+- **详情文档**：[029-20261211-0320-full-access-redundant-approvals.md](2026-12-11/029-20261211-0320-full-access-redundant-approvals.md)
+- **核心现象**：会话已显式切换为「完全访问」（`agent.PermissionFull`），智能体执行内置浏览器 `browser_act(eval)` / `browser_open` / 跨域跳转、携带 `escalate: true` 的命令、读取工作区外图片或修改常规开发配置时仍频繁弹窗拦截（其中 `eval`/`escalate` 甚至仅支持「允许一次」）。
+- **关键定位**：`internal/plugin/builtin/web/browser/tools.go:70, 147, 169-204, 353`（完全忽略 `PermissionFull`）、`internal/core/workspace/approval/matrix.go:187-203` 与 `internal/core/agent/risk_approval.go:154`（`EvaluateBash` 在判 `PermissionFull` 前提前短路 `if escalate`）、`internal/plugin/builtin/ops/image/tool_refs.go:253-273`（绕过 `approval.EvaluateRead`）、`internal/core/workspace/policy.go:63-106, 313-324`（`CheckWrite` 与 `bash` 分级不对称）。
+- **修复与验收（待提交，12 / 12 · 100.0%）**：
+  - [x] **Phase A（4/4）**：打通 `browser_open`、`checkPageApproved` 与 `browser_act(eval)` 在 `!EffectiveReadOnly && PermissionFull` 下自动放行（`PermissionAuto` 下为 `eval` 提供同源会话级授权），同时保留云元数据黑名单与 `file://` 经 `EvaluateRead` 的机密凭证保护。
+  - [x] **Phase B（5/5）**：修正 `EvaluateBash` 与 `risk_approval.go` 中 `escalate` 优先级（先守 `<DataDir>`/私钥/持久化后门硬红线，再放行 `PermissionFull`），`ops/image` 收口委托 `EvaluateRead`，对齐 `CheckWrite` 与 `risk_assess.go` 分级并复查 `capimpl`/MCP/LSP 旁路无遗漏。
+  - [x] **Phase C（3/3）**：补齐表驱动先红后绿权限矩阵单测（断言 `PermissionFull` 零冗余弹窗、`<DataDir>`/私钥/后门 100% 拦截且 `EffectiveReadOnly` Plan 模式绝不越权），通过全套 `-race` 与全量 `make check` 绿灯 PASS。
+
+### `#030` 对话任务已完成但左侧边栏依然卡在蓝紫呼吸灯 Loading 状态（`2026-12-11 03:26`｜P0｜`[x] 已修复 · 10/10 (100.0%)`）
+- **详情文档**：[030-20261211-0326-completed-session-stuck-loading-indicator.md](2026-12-11/030-20261211-0326-completed-session-stuck-loading-indicator.md)
+- **核心现象**：主对话回答与任务已完全结束（底部已呈现操作栏与空闲发送按钮），左侧边栏多条项目/聊天会话仍持续闪烁蓝紫色呼吸圆点（`DrawPlumeBreathe` Loading 态），既未进入完成态也不停止动画。
+- **关键定位**：`internal/app/sidebar/sessions/sidebar_session.go:138, 203-238` + `internal/app/sidebar/rail/sidebar_row_style.go:195, 286-297`（将 `BgJobs.PendingCount(sid) > 0` 无差别并入 `SidebarRowRunning` 遮蔽 `SidebarRowDone`）；`internal/core/agent/runtime/bgjobs/{serving.go,endpoints.go}`（非 TTY 管道缓冲或无 `http://` 前缀监听日志未识别，且 OS 监听端口探测未回写晋升 `entry.standing = true`）；`internal/app/shell/turnctl/turn_lifecycle.go:296`、`sessioncards/decorate.go:144` 与 `internal/app/shell/builtin/event_bridge.go:238-245`（当前可见会话完成反馈被吞且 `PublishTurnFinished` 漏通知 `kit.DomainSidebar`）。
+- **修复与验收（待提交，10 / 10 · 100.0%）**：
+  - [x] **Phase A（4/4）**：将 `BgJobs.PendingCount` 从 `SidebarRowRunning` 彻底剥离（仅绑真实模型/子智能体推演中），校准状态优先级并在 `PublishTurnFinished` 补齐 `kit.DomainSidebar` 通知，确保回合结束同帧退出呼吸动画并停钟。
+  - [x] **Phase B（3/3）**：增强 `bgjobs/serving.go` 无协议头监听输出识别，打通 `endpoints.go` OS 端口 `LISTEN` 检测自动晋升 `entry.standing = true` 并回调刷新，确认对话尾区交付卡不被后台预览服务阻塞。
+  - [x] **Phase C（3/3）**：补齐 `bgjobs` 静默缓冲监听归零及侧边栏退出 `SidebarRowRunning` 停钟先红后绿回归单测，通过受影响包 `-race` 与全量 `make check` 绿灯 PASS。
+
+### `#031` 切换会话时出现明显拖影及不自然的跨帧内容排版跳变状态（`2026-12-11 03:53`｜P0｜`[x] 已修复 · 12/12 (100.0%)`）
+- **详情文档**：[031-20261211-0353-session-switch-ghosting-and-unnatural-transition.md](2026-12-11/031-20261211-0353-session-switch-ghosting-and-unnatural-transition.md)
+- **核心现象**：切换存在底部停靠卡、右侧面板状态或幽灵建议词差异的会话时，切换瞬间输入框与上方停靠区出现旧文字/旧卡片残影叠字拖影，且新会话上屏后 `180–320ms` 内仍出现底部留白滑落、正文与输入框二次左右跳动及右侧面板跨会话挤压。
+- **关键定位**：`internal/app/chat/transcript/chat.go:97-123, 332-338, 370-374` + `internal/app/chat/transcript/cards/entry.go:221-244`（跨会话共享 `cp.ComposerDockH` 触发 `180ms` 假缩回、`dockProgress` `280ms` 弹簧、`DrawOver`+`c.Post` 宽度滞后 1–2 帧与 `mode==2` 全树重建）；`internal/app/shell/view.go:164`（`panelOpenAnim` `320ms` 弹簧未区分切会话）；`todo_card.go:295-332`、`composer_queue_strip.go:142`、`chat_transcript.go:564`（`flagExiting`/`exitProg` 跨会话残影）与 `internal/ui/engines/richinput/ghost.go:54-112`（空态占位符与幽灵建议词同帧叠绘）。
+- **修复与验收（待提交，12 / 12 · 100.0%）**：
+  - [x] **Phase A（4/4）**：为 `panelOpenAnim`/`panelMaxAnim`/`dockProgress` 接入会话切换瞬切门控（`Jump`），并同步预置首帧精确 `stageW`/`MainColWidth` 与 `RestoreSessionPanelState` 终态宽度对齐。
+  - [x] **Phase B（5/5）**：隔离跨会话 `ComposerDockH`/`ApprovalFloatH` 测量世代首帧瞬跳，阻断 `todo_card`/`queue-strip`/浮动卡跨会话 `flagExiting` 幽灵残留，解耦 `mode==2` 常驻底部输入框外壳并加固 `richinput/ghost.go` 零叠字互斥重绘。
+  - [x] **Phase C（3/3）**：新增 `ui.NewTester` 15 帧逐帧切会话先红后绿回归（断言全程 `0.0px` 跨帧蠕动且第 1 帧零旧会话残字），验证同会话微动效与 `TestPerf120FPSBudgetsGate` 4/4 无退化，全套 `-race`、全量 `make check` 及后台 `-tags=e2e` 2× Retina（`2480×1520`）浅/深双主题连续切会话（含 5 次连点快切）审图全部 PASS。
+
+### `#032` 模型执行过程中后台任务 (`<background_job ...>`) 涌入并刷屏用户「排队消息」列表（`2026-12-11 03:56`｜P0｜`[x] 已修复 · 11/11 (100.0%)`）
+- **详情文档**：[032-20261211-0356-background-job-flooding-user-queue-strip.md](2026-12-11/032-20261211-0356-background-job-flooding-user-queue-strip.md)
+- **核心现象**：智能体长回合内执行多项耗时命令时，用户未发送任何排队消息，输入框上方却自动弹出「排队消息」卡片并塞满原始 `<background_job id="..." command="...">` XML 及面向人类消息的插话/立即发送/删除按钮（误点甚至打断主任务）。
+- **关键定位**：`internal/core/agent/tools/runtime/bash_exec.go:27, 200-235` + `internal/core/agent/runtime/bgjobs/{manager.go:390-411,manager_ops.go:108}`（满 `120s` 转后台退出即吐 XML 且同轮 `bash_output` 读完无撤回机制）；`internal/app/shell/app.go:233-239` + `internal/app/shell/turnctl/{queue_scheduler.go:162-171,299,queue_ops.go:47-55}`（与人类 `view.Queue` 混用、运行中未走步骤边界静默注入且 `deliveryMeta=nil` 致 `Origin` 留空冒充人类消息）；`internal/app/chat/composer/{chat_composer.go:213,composer_queue_strip.go:97,232}`（UI 未过滤非人类队列项）。
+- **修复与验收（待提交，11 / 11 · 100.0%）**：
+  - [x] **Phase A（4/4）**：在 `internal/core/agent/delivery/` 扩展按 `(sessionID, sourceID)` 键控的系统后台通知槽，并在 `harness/step_observe.go` 步骤边界与外部引擎边界静默消费为 `Synthetic: true, MidTurn: true`，重构 `app.go`/`queue_scheduler.go` 后台接线彻底与 `view.Queue` 解耦。
+  - [x] **Phase B（4/4）**：`bgjobs` 在 `bash_output` 终态读取或 `Kill` 时自动 `Retract` 未消费通知；`queue_ops.go` 强制写入 `Origin="background"`；`composer_queue_strip.go` 严格过滤仅展示人类排队消息，并核查 `group_merge.go` 折叠展示不裸露 XML。
+  - [x] **Phase C（3/3）**：补齐 4 后台任务退出零污染排队 UI、步骤边界静默接收、`bash_output` 自动撤回零重复唤醒及人类真实排队交互回归单测，通过受影响包 `-race` 与全量 `make check` 绿灯 PASS。
+
+### `#033` 「排队消息」行右侧更多菜单 (`...`) 弹层缺少操作项文字文案（`2026-12-11 03:56`｜P1｜`[x] 已修复 · 7/7 (100.0%)`）
+- **详情文档**：[033-20261211-0356-queue-strip-more-menu-missing-item-titles.md](2026-12-11/033-20261211-0356-queue-strip-more-menu-missing-item-titles.md)
+- **核心现象**：点击「排队消息」行右侧 `...` 更多操作按钮弹出浮层菜单时，菜单内「编辑消息」与插件扩展动作（如「在侧边聊天中打开」）仅渲染左侧小图标，右侧操作文字区域完全空白。
+- **关键定位**：`internal/app/chat/composer/composer_queue_strip.go:515-516, 533, 536-558`（构造 `PopoverMenuItemSpec` 时误把可见文案填给无障碍 `Label` 而漏传 `Title`，且 `"更多操作"` 硬编码中文未入 `infra/locales`）；`internal/ui/molecules/overlay/menu.go:13-22, 240, 326`（仅做 `Title → Label` 单向回退，缺 `Label → Title` 反向安全兜底）。
+- **修复与验收（待提交，7 / 7 · 100.0%）**：
+  - [x] **T1–T4（4/4）**：在 `composer_queue_strip.go` 经 `ui.DynamicOn` 监听 `(c.Locale(), pluginActsMemo)` 补齐菜单项 `Title` 并支持零重建语言热切，新增 `commonMoreActions` 词条入 `infra/locales`，在 `overlay/menu.go` 入口与渲染层双层兜底 `Label → Title`，完成全仓 40 文件 / 91 处菜单字面量普查并顺修 `delivery_popover.go:311` 同类漏传 `Title` 缺陷。
+  - [x] **T5–T7（3/3）**：新增先红后绿回归（显式断言可见 `tester.Texts()`、像素墨水与中英热切零重建，及 `overlay/menu.go` 回退单测），通过 11 包 `-race`、全量 `make check` 及 2× Retina 浅/深双主题全窗与局部特写审图（图标与「编辑消息」「在侧边聊天中打开」文案清晰居中对齐）全部 PASS。
+
 ---
 
 ## 核验说明与性能背景附注
@@ -291,7 +350,7 @@
   - 修复 `#005` 移除左侧栏 3 处 `el.Mask` 时，毛玻璃区域严禁简单覆盖不透明底色渐变补丁，避免开启 `VibrancyHUD` 时产生色差切边或白条；
   - 修复 `#001` 移除 `sidebar-body` 的 `DrawOver` 二次叠色时，须在明暗双主题 × `VibrancyHUD` 开/关全部 4 种组合下核验底色连续性。
 
-### 2. 落地批次与集成提交记录（全部已完成并验收 PASS）
+### 2. 落地批次与集成提交记录
 
 | 批次 | 包含 Issue | 集成提交 | 协同落盘与验收说明 |
 |---|---|---|---|
@@ -307,3 +366,4 @@
 | **批次 8B（已完成并验收 PASS：8 并发内存/CPU 根治、极致极简去过度设计、主线程零 `lstat` 与上游零重建 i18n 无损融合）** | **`#025`**（协同需求 `#008` + 需求 `#009` 阶段 A 零新增压行把关） | `b7b4c316` / `ac54d029` / `cba0d3fa` / `4f3973e2` / `17539794` / `fadaa0de` / `f25649ac` | 8 并发内存压测 `TotalAlloc=28.11MB (-95.3%) / HeapAlloc=+2.12MB / repeatHit=99.8% / ListTasks=0B`；3 组真机 Metal `sample` 全部 `waitLast=0 / syncAtlas=0 / clipMasker=0 / main_thread_lstat=0`；双主题 2× 真机逐项亲审全 7 项硬指标 **VERDICT: PASS**；无损融合上游 `2964a156` 零重建语言热切换与 Windows 并发治理，全量 `make check`、`make check-sdk`、严格 120FPS 4/4（`0.16ms / 0.17ms / 0.88ms / 1.02ms`）、重点包 `-race` 与 `make merge-parity` 全部 **PASS** |
 | **批次 9（已完成并验收 PASS：Go AST 反恶意压行门禁落地、7 路垂直域公共封装降重清零 347 文件 / 1,487 处与全仓零豁免硬约束）** | **`#024`**（协同需求 `#009` + 650 行单文件规范升级） | `20282907` / `901e2262` / `7d8cb2ff` / `2b556005` / `ffe876a6` / `c5a73380` / `8d072aa7` / `76152c4b` / `683961f4` | 落地 Go AST 5 规则可读性门禁（36/36 自测全绿）并接入 `check.sh`/`check-fast.sh`；7 路垂直域零冲突清零全部 **347 文件 / 1,487 处**历史压行违规（含 2 处 R5 语义重命名）并清零基线启用全仓 1,707 生产文件 0 违规零豁免硬约束；全量 `make check`（212 非 `shell` + `pkg` + 416 `shell` 单测 + Windows 双模块交叉编译）、`make check-sdk`（12/12 反例）、109 改动子包 `-race`、`audit_mygo10_leftovers`（4 项全 0）、严格 120FPS 4/4（`0.16ms / 0.19ms / 0.87ms / 1.07ms`，`previewDrift=0.0px`）与真渲染/零重建语言切换回归（9+8 项）全部 **PASS** |
 | **批次 10（已完成并验收 PASS：运行态胶囊排序与六点呼吸点阵、侧边栏悬停状态机根治与极简 2–3 行、计划卡去总报告/去执行底栏/去右侧栏联动）** | **`#026` + `#027`**（协同需求 `#010`） | `4d0351e8` / `4d14db51` / `c76f1b22` / `dba311ee` | 3 路零冲突落地并清理 2 处死字段/旧测收口：运行态胶囊固化于 `ItemTail` 上方且改用 0 蓝像素 3×2 六点呼吸脉冲点阵；侧边栏悬停三层状态机根治左上角闪屏/幽灵复活/跨行扼杀/点击无响应并精简至 2–3 行；计划卡净删 3 份死代码文件、完成自动平滑消失（`dockH` 0.0px 归零）、去执行态底栏且彻底取消点击步骤及草案自动弹右侧计划栏；全量 `make check`（1,704 文件 0 压行违规 + 416 `shell` 单测 + Windows 双模块交叉编译）、11 改动子包 `-race`、`audit_mygo10_leftovers`（4 项全 0）、严格 120FPS 4/4（`0.17ms / 0.13ms / 1.06ms / 1.14ms`，`previewDrift=0.0px`）、真渲染/零重建语言切换回归（8+9 项）与双主题 2× 实机 Metal/整窗审图全部 **PASS** |
+| **批次 11（已完成并验收 PASS：侧栏垂直居中、完全访问免审、完成态卡 Loading、切会话零拖影、后台队列解耦与排队菜单文案）** | **`#028`–`#033`**（协同需求 `#017` + `#018`） | 待提交 | 全部 6 项缺陷（`63/63 · 100.0%`）与协同需求 `#017`（`22/22`）/`#018`（`12/12`）共 **97/97** 逐项全闭环：通过全量 `make check`（9 项零豁免静态门禁 + `pkg` 6 包 + 根模块 220 包 + `shell` 435 用例 5 分片 + Windows 双模块交叉编译）、`make check-sdk`（12 项反例）、全部受影响包 `-race`、严格 120FPS 4/4（`0.15ms / 0.12ms / 1.04ms / 1.25ms`，`previewDrift=0.0px`）、零干扰后台 `-tags=e2e` 2× Retina（`2480×1520` / 宽屏 `2920×1760`）浅/深双主题审图及正式版 `make build`（瘦身重签 `69.36 MiB`，零 `plugins/automation` 桩）并后台无焦点重启本地 `Plume.app` 全部 **PASS** |

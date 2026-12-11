@@ -62,7 +62,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 		},
 	}
 	app := &state.App{
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		CurrentID: "top-1",
 		Sessions: []session.Summary{
 			{ID: "top-1"},
@@ -166,7 +166,7 @@ func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) 
 		Text:      "说明\n```ui\n<Card title=\"工具卡\"><Text text=\"完成\" /></Card>\n```\n:followup[保持原样]",
 	}
 	app := &state.App{
-		RT:        &state.Runtime{Plugins: reg},
+		RT:        &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 		CurrentID: "top-sparse",
 		Sessions:  []session.Summary{{ID: "top-sparse"}},
 		Views:     map[string]*state.SessionView{"top-sparse": sv},

@@ -166,7 +166,7 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildSetupStatusBar(bar, DefaultLabels(), Icons{}, t0.Add(12*time.Second))
+		BuildSetupStatusBar(bar, Icons{}, t0.Add(12*time.Second))
 		BuildPage(st, host)
 		BuildOverlays(st, host)
 	}, 840, 760)

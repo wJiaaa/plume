@@ -220,56 +220,12 @@ func (m *UnifiedPlanManager) UpdateStepState(sid, stepID string, state corewf.To
 	cur.Error = trimmedErr
 	if corewf.AllCompleted(corewf.PlanStepsToTodos(st.Plan.Steps)) {
 		st.Plan.Phase = corewf.PhaseDone
-		if st.Plan.Report == nil {
-			rep := corewf.SynthesizePlanReport(st.Plan, "", m.now())
-			st.Plan.Report = &rep
-		}
 	} else if state == corewf.TodoInProgress || state == corewf.TodoPending {
 		if st.Plan.Phase == corewf.PhasePaused || st.Plan.Phase == corewf.PhaseDone {
 			st.Plan.Phase = corewf.PhaseRunning
 		}
-		st.Plan.Report = nil
 	}
 	m.emit(st, PlanChangeStepState, cur.ID)
-	return true
-}
-
-// UpdateExecutionReport 写入并融合结构化完成报告；缺失统计或总评字段自动由步骤执行结果汇聚补全。
-func (m *UnifiedPlanManager) UpdateExecutionReport(sid string, report corewf.PlanReport) bool {
-	st := m.Get(sid)
-	if st == nil || st.Plan == nil {
-		return false
-	}
-	merged := corewf.SynthesizePlanReport(st.Plan, report.Summary, m.now())
-	if hl := trimNonEmptyStrings(report.Highlights); len(hl) > 0 {
-		merged.Highlights = hl
-	}
-	if fc := dedupStrings(report.FilesChanged); len(fc) > 0 {
-		merged.FilesChanged = dedupStrings(append(merged.FilesChanged, fc...))
-	}
-	if v := strings.TrimSpace(report.Verification); v != "" {
-		merged.Verification = v
-	}
-	if report.TotalDurationSec > 0 {
-		merged.TotalDurationSec = report.TotalDurationSec
-	}
-	if report.CompletedCount > 0 {
-		merged.CompletedCount = report.CompletedCount
-	}
-	if report.SkippedCount > 0 {
-		merged.SkippedCount = report.SkippedCount
-	}
-	if report.FailedCount > 0 {
-		merged.FailedCount = report.FailedCount
-	}
-	if report.GeneratedAt > 0 {
-		merged.GeneratedAt = report.GeneratedAt
-	}
-	st.Plan.Report = &merged
-	if corewf.AllCompleted(corewf.PlanStepsToTodos(st.Plan.Steps)) || st.Plan.Phase == corewf.PhaseRunning {
-		st.Plan.Phase = corewf.PhaseDone
-	}
-	m.emit(st, PlanChangeReport, "")
 	return true
 }
 
@@ -339,7 +295,7 @@ func (m *UnifiedPlanManager) LoadDraftFromPayload(sid, requestID, modelName, pro
 	return m.LoadDraft(sid, requestID, draft)
 }
 
-// SyncFromTodoTool 将一次成功的 todo_write 工具结果/入参直接同步入统一计划运行态（普通自动模式跳过草案直进 Running，全完自动汇聚 PlanReport）。
+// SyncFromTodoTool 将一次成功的 todo_write 工具结果/入参直接同步入统一计划运行态（普通自动模式跳过草案直进 Running）。
 func (m *UnifiedPlanManager) SyncFromTodoTool(sid, modelName string, details, input json.RawMessage) *SessionPlanState {
 	if m == nil || strings.TrimSpace(sid) == "" {
 		return nil
@@ -350,7 +306,7 @@ func (m *UnifiedPlanManager) SyncFromTodoTool(sid, modelName string, details, in
 	} else if len(input) > 0 {
 		var in corewf.TodoWriteInput
 		if json.Unmarshal(input, &in) == nil && in.Todos != nil {
-			det = corewf.TodoDetails{PlanID: in.PlanID, Goal: in.Goal, Phase: in.Phase, Todos: in.Todos, Report: in.Report}
+			det = corewf.TodoDetails{PlanID: in.PlanID, Goal: in.Goal, Phase: in.Phase, Todos: in.Todos}
 		}
 	}
 	if len(det.Todos) == 0 {

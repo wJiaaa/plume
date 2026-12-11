@@ -50,6 +50,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
@@ -170,7 +171,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		SessionList: sidebarsess.NewSessionListState(),
 		Host: state.HostBridgeState{
 			ApplyThemeSource:    mygo.Theme.SetSource,
-			Updater:             deskupdater.MygoUpdaterAdapter{},
+			Updater:             deskupdater.NewDefaultUpdater(dataDir),
+			Upd:                 state.UpdateState{Channel: pref.ResolvedUpdateChannel()},
 			NewPopoutWindow:     deskwin.DefaultPopoutWindowFactory,
 			OpenFileDialog:      mygo.Dialog.Open,
 			OpenDirDialog:       mygo.Dialog.Open,
@@ -193,51 +195,62 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			ArchivedSelected: map[string]bool{},
 		},
 		Composer: state.ComposerUIState{
-			InputHistoryCursor: -1,
-			Ac:                 state.ComposerAutocompleteState{PendingCursor: -1},
-			SessionUIStore:     map[string]*state.SessionUIEntry{},
+			SessionUIStore: map[string]*state.SessionUIEntry{},
 		},
 		Overlays: state.OverlayUIState{
-			ModelMenuPick:    state.RailPickAll,
-			ModelMenuLastPtr: ui.Point{X: -1, Y: -1},
+			ModelMenu: state.ModelMenuUIState{
+				Pick:    state.RailPickAll,
+				LastPtr: ui.Point{X: -1, Y: -1},
+			},
 		},
 		PluginSurfaces: pluginsurface.NewState(nil),
 	}}
 	if pref.PreMagpieModel != "" {
 		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
 	}
-	rt.AlwaysAllow.SetOnChange(func() {
+	rt.Data.AlwaysAllow.SetOnChange(func() {
 		rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays) })
 	})
+	a.Composer.InitDefaults()
+	a.EnsurePanes()
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.AgentRuntime.Workflow.FileChanges = rt.FileChanges
+	a.AgentRuntime.Workflow.FileChanges = rt.Data.FileChanges
 	a.sessions = sessionctl.New(&a.App)
 	a.turns = turnctl.New(&a.App, a.sessions)
 	a.claimStewardFn = func(string) error { return errors.New("plugin runtime unavailable") }
 	a.stopStewardFn = func() { a.AgentRuntime.Steward = state.StewardBannerState{} }
 	a.wireHosts()
 	panelskinstudio.InitSkinStudio(&a.App, &a.panels.skinstudio)
+	deskupdater.CleanupOldFilesAsync(&a.App)
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
 		skinstudio.RegisterTool(reg, a.SkinStudio.Store)
 		rt.Agent = agent.NewKernel(store, reg)
-		rt.Agent.SetAlwaysAllowStore(rt.AlwaysAllow)
-		rt.Agent.SetPresetStore(rt.PromptPresets)
-		rt.Agent.SetScratchManager(rt.ScratchMgr)
-		rt.Agent.SetFileChangesManager(rt.FileChanges)
+		rt.Agent.SetAlwaysAllowStore(rt.Data.AlwaysAllow)
+		rt.Agent.SetPresetStore(rt.Data.PromptPresets)
+		rt.Agent.SetScratchManager(rt.Data.ScratchMgr)
+		rt.Agent.SetFileChangesManager(rt.Data.FileChanges)
 		a.wireCollabHub()
 		turnhost.InitJobsRuntime(&a.App, reg, &a.panels.terminal, func(sid, payload string) {
 			if sid != "" && payload != "" {
-				rt.Dispatch(func() {
-					if v := a.Views[sid]; v != nil && !v.Disposed {
-						a.turns.DeliverBackgroundMessageToView(v, payload)
-					}
-				})
+				sourceID, _ := delivery.ExtractBackgroundSourceID(payload)
+				a.turns.DeliverBackgroundNotice(sid, sourceID, payload)
 			}
 		})
+		if a.RT.Ext.BgJobs != nil && rt.Agent != nil {
+			bus := rt.Agent.DeliveryBus()
+			a.RT.Ext.BgJobs.SetOnRetract(func(sid, jobID string) {
+				bus.RetractBackgroundNotice(sid, jobID)
+			})
+			bus.SetBackgroundFlushHook(func(sid string) {
+				rt.Dispatch(func() {
+					a.turns.OnBackgroundNoticesReady(sid)
+				})
+			})
+		}
 		turnhost.InitExtensionsRuntime(&a.App, &a.turnHost, reg)
-		fcStore, lifeCtx := rt.FileChanges.Store, rt.LifeCtx
+		fcStore, lifeCtx := rt.Data.FileChanges.Store, rt.LifeCtx
 		rt.Spawn(func() {
 			if lifeCtx != nil && lifeCtx.Err() != nil {
 				return
@@ -273,16 +286,14 @@ func (a *app) close() {
 		if a.Draft != nil && a.Draft.Cancel != nil {
 			a.Draft.Cancel()
 		}
-		if a.Host.Upd.Cancel != nil {
-			a.Host.Upd.Cancel()
-		}
+		deskupdater.ShutdownAndFlush(&a.App, deskupdater.DefaultShutdownFlushTimeout)
 		a.AgentRuntime.ExtensionsHub.CancelAllOAuth()
 		a.SessionList.HoverCard.CancelLoad()
 	}, func() {
 		if a.screenHost != nil {
 			a.screenHost.CloseAll()
 		}
-		if a.RT.Plugins != nil {
+		if a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
 			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			if err := shellbuiltin.Shutdown(shutCtx, &a.App); err != nil {
 				log.Printf("builtin plugins shutdown warning: %v", err)
@@ -290,8 +301,6 @@ func (a *app) close() {
 			shutCancel()
 		}
 		deskwin.CloseAllSessionTerminals(&a.App, &a.desktop.windows)
-		turnhost.CloseJobsRuntime(&a.App)
-		turnhost.CloseExtensionsRuntime(&a.App)
 	})
 }
 
@@ -328,7 +337,7 @@ func (a *app) pluginDetailMeta(pluginID string) (turnhost.PluginDetailInfo, bool
 	}
 	for _, e := range rt.CatalogSnapshot() {
 		if e.ID == pluginID {
-			hasInline := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.SettingsContributorFor(e.ID) != nil
+			hasInline := a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.SettingsContributorFor(e.ID) != nil
 			return turnhost.PluginDetailInfo{
 				ID: e.ID, Name: e.Name, Description: e.Description, Version: e.Version,
 				Runtime: e.Runtime, Observe: e.Observe, Manage: e.Manage,

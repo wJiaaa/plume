@@ -63,7 +63,7 @@ func BuildApprovalGuard(
 		}
 		escalate := extractBoolArg(input, "escalate")
 		reason := extractStringArg(input, "reason")
-		if escalate {
+		if escalate && (perm != approval.PermissionFull || readOnly) {
 			guard.ElevationRequired = true
 		}
 		if cmd != "" {

@@ -30,6 +30,7 @@ type Host struct {
 	RestoreSessionPanelState          func(sessionID string)
 	ResumePendingUpdate               func()
 	SetSessionActivity                func(id string, mark state.SessionActivity)
+	SetUpdateChannel                  func(channel string)
 	SyncSessionModelAndEffortOnSwitch func()
 	UpdateProgressRatio               func() float32
 }
@@ -49,8 +50,14 @@ type view struct {
 // BuildAboutPage 渲染「设置 › 关于」页面。
 func BuildAboutPage(a *state.App, h *Host, m locales.Messages) {
 	v := &view{App: a, host: h.orEmpty()}
-	// 关于页按语言挑选更新日志并走中英分支，语言作为显式键，避免构建体读语言触发整窗重建。
-	ui.DynamicOn(ui.Current().Locale, func(locale string) { v.buildAboutPage(m, locale) })
+	// 关于页按语言挑选更新日志并刷新全部双语词条；语言仅作为 DynamicOn 键读取，避免构建体读语言触发整窗重建。
+	ui.DynamicOn(ui.Current().Locale, func(locale string) {
+		msg := m
+		if locale != "" {
+			msg = locales.In(locale)
+		}
+		v.buildAboutPage(msg, locale)
+	})
 }
 
 // BuildStorageAndArchiveConfirmDialogs 渲染存储清理与已归档批量删除的二次确认弹窗。

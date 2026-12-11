@@ -33,7 +33,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		return
 	}
 	p.ensureSignals()
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 
 	acctsMemo := ui.NewMemoFunc(func() []domain.AccountView {
 		_ = p.settingsRev.Get()
@@ -65,7 +65,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		ui.Row().Key("pr-settings-top-actions").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			action.Button(action.ButtonSpec{
 				Key:     "pr-settings-add-btn",
-				Label:   prLocFn(c, locales.Messages.PrSettingsAddAccount),
+				Label:   prLocFn(locales.Messages.PrSettingsAddAccount),
 				Icon:    icons.Plus,
 				Tone:    action.TonePrimary,
 				Size:    action.SizeMD,
@@ -74,7 +74,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 			ui.Show(func() bool { return len(acctsMemo.Get()) > 0 }, func() {
 				action.Button(action.ButtonSpec{
 					Key:     "pr-settings-open-page-btn",
-					Label:   prLocFn(c, locales.Messages.PrCmdOpenTitle),
+					Label:   prLocFn(locales.Messages.PrCmdOpenTitle),
 					Icon:    icons.GitPullRequestArrow,
 					Tone:    action.ToneOutline,
 					Size:    action.SizeMD,
@@ -87,7 +87,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		ui.Show(func() bool { return len(acctsMemo.Get()) == 0 }, func() {
 			display.Card(display.CardSpec{Key: "pr-settings-empty-card"}, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(prLocFn(c, locales.Messages.PrSettingsNoAccounts)).Style(
+					ui.Text(prLocFn(locales.Messages.PrSettingsNoAccounts)).Style(
 						s.FontSize(theme.FontCaption), s.LineHeight(1.5),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					)
@@ -98,16 +98,16 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 		ui.Show(func() bool { return len(acctsMemo.Get()) > 0 }, func() {
 			ui.Column().Key("pr-settings-acct-list").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 				ui.For(acctsMemo, func(a domain.AccountView) string { return a.ID }, func(acct domain.AccountView) {
-					p.buildAccountCard(r, c, acct)
+					p.buildAccountCard(r, acct)
 				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a domain.AccountView) {
+func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], a domain.AccountView) {
 	meta := forge.MetaFor(a.Platform)
-	curM := prLocNow(c)
+	curM := prLocNow()
 	tokText, tokTone := curM.PrSettingsTokenSaved(), display.BadgeSuccess
 	if !a.HasToken {
 		tokText, tokTone = curM.PrSettingsTokenMissing(), display.BadgeWarning
@@ -158,8 +158,8 @@ func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a d
 				action.IconButton(action.IconSpec{
 					Key:        "pr-acct-edit-" + a.ID,
 					Icon:       icons.Pencil,
-					Label:      prLocFn(c, locales.Messages.PrSettingsEditAccount),
-					Tooltip:    prLocFn(c, locales.Messages.PrSettingsEditAccount),
+					Label:      prLocFn(locales.Messages.PrSettingsEditAccount),
+					Tooltip:    prLocFn(locales.Messages.PrSettingsEditAccount),
 					Size:       28,
 					IconSize:   14,
 					ShrinkZero: true,
@@ -171,8 +171,8 @@ func (p *Plugin) buildAccountCard(r ui.Reader[theme.Palette], c *ui.Context, a d
 				action.IconButton(action.IconSpec{
 					Key:        "pr-acct-del-" + a.ID,
 					Icon:       icons.Trash2,
-					Label:      prLocFn(c, locales.Messages.PrSettingsDeleteBtn),
-					Tooltip:    prLocFn(c, locales.Messages.PrSettingsDeleteBtn),
+					Label:      prLocFn(locales.Messages.PrSettingsDeleteBtn),
+					Tooltip:    prLocFn(locales.Messages.PrSettingsDeleteBtn),
 					Size:       28,
 					IconSize:   14,
 					Tone:       action.IconToneGhost,

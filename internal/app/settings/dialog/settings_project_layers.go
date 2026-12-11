@@ -134,6 +134,7 @@ func (a *view) ensureProjectLayersLoaded() {
 		}
 		update(func() {
 			applyFound(found)
+			a.NotifySettingsProjectLayers()
 			a.Signals.Notify(kit.DomainSettings)
 		})
 	})
@@ -153,8 +154,15 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+	ss := a.SettingsSignals()
 	ui.DynamicOn(func() projectLayersKey {
-		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = ss.ProjectLayersRev.Get()
+		_ = ss.PermissionMode.Get()
+		_ = ss.ThinkingEffort.Get()
+		_ = ss.DefaultChatModel.Get()
+		_ = ss.DefaultImageModel.Get()
+		_ = ss.RetryRev.Get()
+		_ = ss.Section.Get()
 		a.ensureProjectLayersLoaded()
 		st := &a.Settings.ProjectLayers
 		return projectLayersKey{loaded: st.Loaded, sig: st.Sig, gen: st.Gen, count: len(st.Items)}
@@ -220,26 +228,35 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 // buildChatWorkspaceRootRow 渲染通用设置页的「聊天临时工作区目录」行，支持原生目录选择、安全校验内联提示与一键恢复默认。
 func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	errSig := ui.NewSignal("")
-	danger := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Danger })
-	ui.DynamicOn(func() string {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		return a.ChatWorkspaceRoot() + "\x00" + strings.TrimSpace(a.Prefs.ChatWorkspaceRoot)
-	}, func(string) {
-		curRoot := a.ChatWorkspaceRoot()
-		hasCustom := strings.TrimSpace(a.Prefs.ChatWorkspaceRoot) != ""
-		isEN := strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
-		rowTitle, detail, resetLbl, pickLbl, resetToast := "聊天临时工作区",
-			"无项目聊天写脚本或运行命令时使用的默认沙箱目录："+curRoot, "恢复默认", "更改目录", "已恢复默认聊天临时工作区目录"
-		if isEN {
-			rowTitle, detail, resetLbl, pickLbl, resetToast = "Scratch Workspace",
-				"Default sandbox folder for standalone chats without a project: "+curRoot, "Reset default", "Choose folder", "Reset to default scratch workspace"
-		}
-		kit.SettingsRow(rowTitle, detail, func() {
+	r := theme.Reader()
+	ss := a.SettingsSignals()
+	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	isEN := strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
+	rowTitle, detailPrefix, resetLbl, pickLbl, resetToast := "聊天临时工作区",
+		"无项目聊天写脚本或运行命令时使用的默认沙箱目录：", "恢复默认", "更改目录", "已恢复默认聊天临时工作区目录"
+	if isEN {
+		rowTitle, detailPrefix, resetLbl, pickLbl, resetToast = "Scratch Workspace",
+			"Default sandbox folder for standalone chats without a project: ", "Reset default", "Choose folder", "Reset to default scratch workspace"
+	}
+	ui.Row().Key("set-chat-ws-row").Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(14, theme.Space16),
+		s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
+			ui.Text(rowTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(func() string {
+				_ = ss.ChatWorkspaceRoot.Get()
+				return detailPrefix + a.ChatWorkspaceRoot()
+			}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint)).Selectable()
+		})
+		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, func() string { return m.SettingsRevealInFinder() }, func() {
-					mygo.Shell.ShowItemInFolder(curRoot)
+					mygo.Shell.ShowItemInFolder(a.ChatWorkspaceRoot())
 				})
-				if hasCustom {
+				ui.Show(func() bool { return ss.ChatWorkspaceRoot.Get() != "" }, func() {
 					kit.SettingsButton("set-chat-ws-reset", resetLbl, func() {
 						a.Prefs.ChatWorkspaceRoot = ""
 						errSig.Set("")
@@ -247,7 +264,7 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 						a.PushToast(ui.Toast{Title: resetToast, Type: "success"})
 						a.Signals.Notify(kit.DomainSettings)
 					})
-				}
+				})
 				kit.SettingsButton("set-chat-ws-pick", pickLbl, func() {
 					dlg := a.Host.OpenDirDialog
 					if dlg == nil || a.RT == nil || !a.RT.HasDispatch() {
@@ -324,18 +341,19 @@ func alwaysAllowSignature(grants []agent.AlwaysAllowGrant) uint64 {
 
 func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 	r := theme.Reader()
+	ss := a.SettingsSignals()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.DynamicOn(func() uint64 {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		if a.RT != nil && a.RT.AlwaysAllow != nil {
-			return alwaysAllowSignature(a.RT.AlwaysAllow.List())
+		_ = ss.AlwaysAllowRev.Get()
+		if a.RT != nil && a.RT.Data != nil && a.RT.Data.AlwaysAllow != nil {
+			return alwaysAllowSignature(a.RT.Data.AlwaysAllow.List())
 		}
 		return alwaysAllowSignature(nil)
 	}, func(uint64) {
 		var grants []agent.AlwaysAllowGrant
-		if a.RT != nil && a.RT.AlwaysAllow != nil {
-			grants = a.RT.AlwaysAllow.List()
+		if a.RT != nil && a.RT.Data != nil && a.RT.Data.AlwaysAllow != nil {
+			grants = a.RT.Data.AlwaysAllow.List()
 		}
 		detail := m.SettingsAlwaysAllowEmpty()
 		if len(grants) > 0 {
@@ -354,9 +372,10 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 						Tone:  action.ToneGhost,
 						Size:  action.SizeSM,
 						OnClick: func() {
-							if err := a.RT.AlwaysAllow.Clear(); err != nil {
+							if err := a.RT.Data.AlwaysAllow.Clear(); err != nil {
 								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 							}
+							a.SyncSettingsSignals()
 							a.Signals.Notify(kit.DomainSettings)
 						},
 					})
@@ -379,9 +398,10 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 								Tone:  action.ToneGhost,
 								Size:  action.SizeSM,
 								OnClick: func() {
-									if err := a.RT.AlwaysAllow.Revoke(grant); err != nil {
+									if err := a.RT.Data.AlwaysAllow.Revoke(grant); err != nil {
 										a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 									}
+									a.SyncSettingsSignals()
 									a.Signals.Notify(kit.DomainSettings)
 								},
 							})

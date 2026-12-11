@@ -20,7 +20,7 @@ import (
 func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -385,7 +385,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 func TestAskUserCardElectronParity(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}

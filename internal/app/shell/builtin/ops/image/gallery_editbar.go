@@ -74,9 +74,12 @@ func (p *Plugin) buildGalleryEditBar(
 						return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line), s.Background(cur.Elevated))
 					}),
 				).Children(func() {
-					ui.DynamicOn(p.markedRev.Get, func(uint64) {
-						if p.markedBmp != nil {
-							ui.Image(p.markedBmp).Fit(ui.Cover).Style(
+					ui.DynamicOn(func() *ui.Bitmap {
+						_ = p.markedRev.Get()
+						return p.markedBmp
+					}, func(bmp *ui.Bitmap) {
+						if bmp != nil {
+							ui.Image(bmp).Fit(ui.Cover).Style(
 								s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 							)
 							return
@@ -352,10 +355,7 @@ func (p *Plugin) sessionHasNonEmptyDraft(sid string) bool {
 		if vp == nil || strings.TrimSpace(vp.SessionID) != sid {
 			continue
 		}
-		d := &vp.Composer.ComposerDraftState
-		if p.app.IsLegacyPrimaryPane(vp) {
-			d = &p.app.Composer.ComposerDraftState
-		}
+		d := &vp.EnsureComposer().ComposerDraftState
 		if strings.TrimSpace(d.Input) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0 {
 			return true
 		}

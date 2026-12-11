@@ -293,7 +293,14 @@ func (a *App) DismissSidebarHoverCard() {
 	rm.HoverSince = time.Time{}
 	rm.LeaveSince = time.Time{}
 
-	if hadHover || hadRail {
+	if hadHover {
+		if a.Overlays.Reactive != nil {
+			a.SyncHoverCardSignals()
+		} else {
+			a.Signals.Notify(kit.DomainOverlays)
+		}
+	}
+	if hadRail {
 		a.Signals.Notify(kit.DomainOverlays)
 	}
 }

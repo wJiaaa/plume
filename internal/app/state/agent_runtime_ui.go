@@ -2,7 +2,9 @@
 package state
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +20,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -90,8 +91,8 @@ func (a *App) IsStewardActiveNow() bool {
 	if a == nil {
 		return false
 	}
-	if a.RT != nil && a.RT.IsStewardActiveFn != nil {
-		return a.RT.IsStewardActiveFn()
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.IsStewardActiveFn != nil {
+		return a.RT.Ext.IsStewardActiveFn()
 	}
 	return a.AgentRuntime.Steward.Active
 }
@@ -106,12 +107,66 @@ func ApplyProjectRetryPolicy(base llm.RetryPolicy, ov *project.RetryPolicyConfig
 	return prefs.ApplyProjectRetryPolicy(base, ov)
 }
 
-// Closed 返回在 Runtime.Close 开始关停时关闭的信号通道；零值 Runtime 返回 nil。
-func (r *Runtime) Closed() <-chan struct{} {
-	if r == nil {
+// ExpectAsyncDispatch 委托至 UI 派发子句柄，声明生产异步 UI 生命周期。
+func (r *Runtime) ExpectAsyncDispatch() {
+	if u := r.ensureUI(); u != nil {
+		u.ExpectAsyncDispatch()
+	}
+}
+
+// BindDispatch 委托至 UI 派发子句柄绑定（或解绑）主线程调度函数并 FIFO 回放启动期缓冲回调。
+func (r *Runtime) BindDispatch(fn func(fn func())) {
+	if u := r.ensureUI(); u != nil {
+		u.BindDispatch(fn)
+	}
+}
+
+// HasDispatch 委托至 UI 派发子句柄报告当前是否已绑定活跃调度器且未关停。
+func (r *Runtime) HasDispatch() bool {
+	return r != nil && r.UI != nil && r.UI.HasDispatch()
+}
+
+// DispatchFn 在已绑定主线程调度器时返回 r.Dispatch，未绑定时返回 nil 供无头测试走同步内联路径。
+func (r *Runtime) DispatchFn() func(func()) {
+	if !r.HasDispatch() {
 		return nil
 	}
-	return r.closedCh
+	return r.Dispatch
+}
+
+// Dispatch 委托至 UI 派发子句柄将回调投递至 UI 主线程。
+func (r *Runtime) Dispatch(fn func()) {
+	if u := r.ensureUI(); u != nil {
+		u.Dispatch(fn)
+	}
+}
+
+// PostUI 委托至 UI 派发子句柄安全投递回调；r 为 nil 时同步内联执行以兼容轻量无头单测。
+func (r *Runtime) PostUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if r == nil {
+		fn()
+		return
+	}
+	r.ensureUI().PostUI(fn)
+}
+
+// CallUI 委托至 UI 派发子句柄在主线程同步执行 fn，同时实时遵循 r.LifeCtx 取消状态。
+func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
+	if r == nil {
+		return callUIInline(ctx, nil, fn)
+	}
+	return r.ensureUI().callUIWithLife(ctx, r.LifeCtx, fn)
+}
+
+// Closed 返回在 Runtime.Close 开始关停时关闭的信号通道；零值 Runtime 返回 nil。
+func (r *Runtime) Closed() <-chan struct{} {
+	if r == nil || r.UI == nil {
+		return nil
+	}
+	return r.UI.Closed()
 }
 
 // PublishConfig 向后台协程单向发布最新的只读运行时配置快照。
@@ -186,71 +241,38 @@ func (r *Runtime) WaitTurns() {
 	}
 }
 
-// FlushDB 阻塞等待此前提交至 DBWriter 的全部串行写库任务执行完毕。
+// FlushDB 阻塞等待此前提交至 Data.DBWriter 的全部串行写库任务执行完毕。
 func (r *Runtime) FlushDB() {
-	if r != nil && r.DBWriter != nil {
-		r.DBWriter.Flush()
+	if r != nil && r.Data != nil {
+		r.Data.FlushDB()
 	}
 }
 
 // TriggerMediaGC 将最新活跃草稿媒体保留集合提交给防抖单工作协程执行孤儿媒体清理。
 func (r *Runtime) TriggerMediaGC(keep map[string]bool) {
-	if r != nil && r.MediaGC != nil {
-		r.MediaGC.Trigger(keep)
+	if r != nil && r.Data != nil {
+		r.Data.TriggerMediaGC(keep)
 	}
 }
 
 // OnSessionStopped 在会话被用户停止时同步通知协作中枢与子任务追踪器（零锁委托）。
 func (r *Runtime) OnSessionStopped(sessionID string) {
-	if r == nil || sessionID == "" {
-		return
-	}
-	if r.CollabHub != nil {
-		r.CollabHub.SetStopped(sessionID, true)
-	}
-	if r.ChildTasks != nil {
-		r.ChildTasks.CancelByParentStop(sessionID)
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionStopped(sessionID)
 	}
 }
 
 // OnSessionArchived 在会话归档时结清协作中枢投递与来信账本（零锁委托）。
 func (r *Runtime) OnSessionArchived(sessionID string) {
-	if r == nil || sessionID == "" {
-		return
-	}
-	if r.CollabHub != nil {
-		r.CollabHub.CancelSession(sessionID, delivery.CancelClosed)
-	}
-	if r.LetterLedger != nil {
-		r.LetterLedger.CloseForSession(sessionID, "session_archived")
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionArchived(sessionID)
 	}
 }
 
 // OnSessionDeleted 在会话永久删除时清理全部协作、审批认领与流控运行态（零锁委托）。
 func (r *Runtime) OnSessionDeleted(sessionID string) {
-	if r == nil || sessionID == "" {
-		return
-	}
-	if r.CollabHub != nil {
-		r.CollabHub.CancelSession(sessionID, delivery.CancelClosed)
-	}
-	if r.LetterLedger != nil {
-		r.LetterLedger.CloseForSession(sessionID, "session_deleted")
-	}
-	if r.ChildTasks != nil {
-		r.ChildTasks.ForgetSession(sessionID)
-	}
-	if r.PeerPacer != nil {
-		r.PeerPacer.ForgetSession(sessionID)
-	}
-	if r.ApprovalClaims != nil {
-		r.ApprovalClaims.ForgetSession(sessionID)
-	}
-	if r.TurnCauses != nil {
-		r.TurnCauses.Clear(sessionID)
-	}
-	if r.SpawnedReports != nil {
-		r.SpawnedReports.ForgetSession(sessionID)
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionDeleted(sessionID)
 	}
 }
 
@@ -401,3 +423,181 @@ type (
 	PageSidebarReq             = stateplugins.PageSidebarReq
 	RailPageSidebarContributor = stateplugins.RailPageSidebarContributor
 )
+
+// UpdateStatus 标识应用自动更新状态机的顶层生命周期状态。
+type UpdateStatus uint8
+
+const (
+	UpdateIdle UpdateStatus = iota
+	UpdateChecking
+	UpdateUpToDate
+	UpdateAvailable
+	UpdateDownloading
+	UpdatePaused
+	UpdateReady
+	UpdateUnsupported
+	UpdateError
+)
+
+// UpdatePhase 标识在线增量更新在下载、验签、差分合成与回退全量过程中的细粒度阶段。
+type UpdatePhase string
+
+const (
+	UpdatePhaseNone              UpdatePhase = ""
+	UpdatePhaseChecking          UpdatePhase = "checking"
+	UpdatePhasePreparingBaseline UpdatePhase = "preparing_baseline"
+	UpdatePhaseDownloadingPatch  UpdatePhase = "downloading_patch"
+	UpdatePhaseVerifyingPatch    UpdatePhase = "verifying_patch"
+	UpdatePhaseApplyingPatch     UpdatePhase = "applying_patch"
+	UpdatePhaseFallbackFull      UpdatePhase = "fallback_full"
+	UpdatePhaseDownloadingFull   UpdatePhase = "downloading_full"
+	UpdatePhaseVerifyingFull     UpdatePhase = "verifying_full"
+	UpdatePhaseReady             UpdatePhase = "ready"
+	UpdatePhaseInstalling        UpdatePhase = "installing"
+)
+
+// UpdateReleaseMeta 描述可安装更新版本的渠道、增量/全量体积与节省比例快照。
+type UpdateReleaseMeta struct {
+	Channel      string
+	IsDelta      bool
+	FullSize     int64
+	DeltaSize    int64
+	SavedBytes   int64
+	SavedPercent float64
+}
+
+// UpdateProgress 描述单次下载、验签、差分应用或回退全量时的细粒度进度与传输速率快照。
+type UpdateProgress struct {
+	Phase          UpdatePhase
+	IsDelta        bool
+	Downloaded     int64
+	Total          int64
+	BytesPerSec    float64
+	SavedBytes     int64
+	SavedPercent   float64
+	Resumed        bool
+	FallbackUsed   bool
+	FallbackReason string
+}
+
+// UpdateRelease 描述单个可安装的应用更新发行版本句柄。
+type UpdateRelease interface {
+	Version() string
+	Notes() string
+	Install(ctx context.Context, progress func(downloaded, total int64)) error
+}
+
+// DeltaUpdateRelease 扩展 UpdateRelease，为 L0 OTA 增量更新提供体积对比、细粒度阶段进度、
+// 断点状态清理与安装前复验重启闭环能力。
+type DeltaUpdateRelease interface {
+	UpdateRelease
+	Metadata() UpdateReleaseMeta
+	PrepareWithProgress(ctx context.Context, onProgress func(UpdateProgress)) error
+	ApplyAndRelaunch(ctx context.Context) error
+	ResetDownloadState() error
+}
+
+// AppUpdater 抽象应用自动更新检测与重启安装适配器。
+type AppUpdater interface {
+	Enabled() bool
+	Check(ctx context.Context) (UpdateRelease, error)
+	Relaunch()
+}
+
+// ChannelAppUpdater 扩展 AppUpdater，支持按更新发布渠道（stable / beta）拉取对应清单。
+type ChannelAppUpdater interface {
+	AppUpdater
+	CheckForChannel(ctx context.Context, channel string) (UpdateRelease, error)
+}
+
+// CleanupAppUpdater 抽象应用启动期残留旧版本备份文件（.old / .prev）的静默清理能力。
+type CleanupAppUpdater interface {
+	CleanupOldFiles() error
+}
+
+// UpdateState 保存自动更新检查结果、增量体积对比、细粒度下载阶段、速率、后台预下载与弹窗状态（主线程独占）。
+type UpdateState struct {
+	Status           UpdateStatus
+	Phase            UpdatePhase
+	Version          string
+	Notes            string
+	Channel          string
+	ErrText          string
+	Downloaded       int64
+	Total            int64
+	SpeedBytesPerSec float64
+	IsDelta          bool
+	FullSize         int64
+	DeltaSize        int64
+	SavedBytes       int64
+	SavedPercent     float64
+	Resumed          bool
+	FallbackUsed     bool
+	FallbackReason   string
+	PreDownloaded    bool
+	AutoPreDownload  bool
+	CheckedAt        time.Time
+	Release          UpdateRelease
+	Cancel           context.CancelFunc
+	ActiveDone       chan struct{}
+	Paused           bool
+	OpGen            uint64
+	DialogOpen       bool
+	NotesScroll      *ui.ScrollState
+}
+
+// EffectiveTotalBytes 返回用于进度计算的有效总字节数（优先实时 Total，回退至当前模式预期体积）。
+func (u UpdateState) EffectiveTotalBytes() int64 {
+	if u.Total > 0 {
+		return u.Total
+	}
+	if u.IsDelta && !u.FallbackUsed && u.DeltaSize > 0 {
+		return u.DeltaSize
+	}
+	if u.FullSize > 0 {
+		return u.FullSize
+	}
+	return 0
+}
+
+// FormatByteSize 将字节数格式化为面向用户的紧凑人类可读单位（如 4.2 MB / 820 KB）。
+func FormatByteSize(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n < kb:
+		return fmt.Sprintf("%d B", n)
+	case n < mb:
+		return fmt.Sprintf("%.1f KB", float64(n)/float64(kb))
+	case n < gb:
+		return fmt.Sprintf("%.1f MB", float64(n)/float64(mb))
+	default:
+		return fmt.Sprintf("%.2f GB", float64(n)/float64(gb))
+	}
+}
+
+// FormatByteSpeed 将每秒字节数格式化为传输速率文本（≤0 返回空串）。
+func FormatByteSpeed(bps float64) string {
+	if bps <= 0 || math.IsNaN(bps) || math.IsInf(bps, 0) {
+		return ""
+	}
+	return FormatByteSize(int64(math.Round(bps))) + "/s"
+}
+
+// FormatSavedPercent 将节省百分比四舍五入并钳制在 [0, 99] 区间，避免 99.99% 误显为 100%。
+func FormatSavedPercent(pct float64) int {
+	if pct <= 0 || math.IsNaN(pct) || math.IsInf(pct, 0) {
+		return 0
+	}
+	v := int(math.Round(pct))
+	if v > 99 {
+		return 99
+	}
+	return v
+}

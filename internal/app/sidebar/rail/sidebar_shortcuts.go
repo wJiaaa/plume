@@ -211,7 +211,7 @@ func (a *view) buildSidebarShortcutRow(
 
 	var shell ui.Element
 	shell = ui.Box().Key(rowKey).Style(
-		s.Width(s.Fill), s.Height(30),
+		s.Width(s.Fill), s.Height(30), s.Align(s.Center), s.Justify(s.Center),
 		s.Opacity(func() float32 {
 			if canDrag() && isDragging() && st.Drag.ItemID == itemID {
 				return 0.42
@@ -255,7 +255,7 @@ func (a *view) buildSidebarShortcutRow(
 
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10),
+			s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8, 0, 10),
 			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
 		).Label(func() string { return liveItem().Title }).IgnoreInput(closingFn)
 		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
@@ -279,8 +279,8 @@ func (a *view) buildSidebarShortcutRow(
 
 		hotFn := func() bool { return activeFn() || (!closingFn() && (hoveredSig.Get() || pressedSig.Get())) }
 		mainBtn.Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-				ui.Box().Style(s.NoShrink(true), s.TextColor(func() s.Color {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.TextColor(func() s.Color {
 					cur := r.Get()
 					if hotFn() {
 						return cur.Ink
@@ -293,7 +293,7 @@ func (a *view) buildSidebarShortcutRow(
 				})
 				ui.Box().Key(rowKey+"-ic-gap").Style(s.Width(8), s.NoShrink(true))
 				ui.Text(func() string { return liveItem().Title }).Style(
-					s.FontSize(13.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.FontSize(13.5), s.LineHeight(1.2), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 						w, col := theme.WeightRegular, cur.InkMuted
 						if activeFn() {

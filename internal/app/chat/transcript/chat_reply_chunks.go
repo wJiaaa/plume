@@ -457,11 +457,13 @@ func (a *view) computeTranscriptSnap(
 	}
 	hasLater := endRound < totalRounds
 	var statusGroups map[string][]string
-	if !hasLater && ((!isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid)) || (isChild && cp.Child.RenderTurnFooter != nil)) {
+	hasConvCards := !isChild && a.RT != nil && a.RT.Ext != nil &&
+		a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.HasConversationCards(sid)
+	if !hasLater && (hasConvCards || (isChild && cp.Child.RenderTurnFooter != nil)) {
 		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
 	}
-	if !isChild && a.RT != nil && a.RT.Plugins != nil {
-		if grps := a.RT.Plugins.TranscriptStatusGroups(sid, false, cards.CollectTranscriptRoundRefs(view.Messages)); len(grps) > 0 {
+	if !isChild && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if grps := a.RT.Ext.Plugins.TranscriptStatusGroups(sid, false, cards.CollectTranscriptRoundRefs(view.Messages)); len(grps) > 0 {
 			items, statusGroups = cards.SpliceAgentStatusGroups(items, sessionKey, startRound, endRound, hasLater, grps)
 			items = ensureFooterAfterAgentStatus(items)
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
+// MaxEngineDiffBytes 等常量定义外部执行引擎 v2.1 协议的载荷限额与审批模式枚举。
 const (
 	// MaxEngineDiffBytes 为 engine.turn_event 单侧 Diff 内容（diffOld / diffNew）的最大字节数（256 KiB）。
 	MaxEngineDiffBytes = 256 * 1024

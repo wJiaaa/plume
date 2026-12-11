@@ -14,6 +14,7 @@ import (
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -30,7 +31,6 @@ const (
 // MemoryModalHost 向记忆文件只读预览弹窗注入外部打开与复制回调（零 *state.App 耦合）。
 type MemoryModalHost struct {
 	Revision   *ui.Signal[uint64]
-	Labels     Labels
 	Icons      Icons
 	OnOpenPath func(path string) error
 	OnCopyText func(text string)
@@ -121,7 +121,6 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 	r := lc.R
 	sig := acquireMemoryModalSignals(st)
 	extmarket.WatchExternalRevision(host.Revision, sig.sync)
-	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	closeModal := extmarket.WithSync(st.Close, sig.sync)
 
@@ -160,14 +159,14 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 							})
 						})
 						display.Badge(display.BadgeSpec{
-							Text:     func() string { return lbl.MemoryReadOnly },
+							Text:     locales.ExtMemoryReadOnly,
 							Tone:     display.BadgeNeutral,
 							Outlined: true,
 						})
 						action.IconButton(action.IconSpec{
 							Key:      "ext-mem-modal-x",
 							Icon:     ic.Close,
-							Label:    func() string { return lbl.Close },
+							Label:    locales.ExtClose,
 							Size:     theme.HeightMD,
 							IconSize: 14,
 							OnClick:  closeModal,
@@ -189,7 +188,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 								if ts := st.LastPromptedTime(); !ts.IsZero() {
 									return "最后进入提示词时间：" + formatTimestamp(ts)
 								}
-								return "最后进入提示词时间：" + lbl.MemoryNeverPrompt
+								return "最后进入提示词时间：" + locales.ExtMemoryNeverPrompt()
 							}).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(lc.Ink))
 							ui.Show(hasCharsFn, func() {
 								ui.Text(charsLineFn).Style(
@@ -229,7 +228,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 										Tone: feedback.BannerInfo,
 										Icon: ic.Alert,
 										Detail: func() string {
-											return fmt.Sprintf("内容较长，仅预览前 %d 行（上限 %d KiB）；请点击下方「%s」查看完整文件。", len(lines), maxMemoryPreviewBytes/1024, lbl.OpenExternal)
+											return fmt.Sprintf("内容较长，仅预览前 %d 行（上限 %d KiB）；请点击下方「%s」查看完整文件。", len(lines), maxMemoryPreviewBytes/1024, locales.ExtOpenExternal())
 										},
 									})
 								}
@@ -246,7 +245,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 						ui.Show(canCopyFn, func() {
 							action.Button(action.ButtonSpec{
 								Key:     "ext-mem-copy",
-								Label:   func() string { return lbl.Copy },
+								Label:   locales.ExtCopy,
 								Icon:    ic.Copy,
 								Tone:    action.ToneOutline,
 								Size:    action.SizeMD,
@@ -256,7 +255,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 						ui.Show(canOpenFn, func() {
 							action.Button(action.ButtonSpec{
 								Key:   "ext-mem-open-ext",
-								Label: func() string { return lbl.OpenExternal },
+								Label: locales.ExtOpenExternal,
 								Icon:  ic.ExternalLink,
 								Tone:  action.ToneOutline,
 								Size:  action.SizeMD,
@@ -269,7 +268,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 							})
 						})
 						ui.Spacer()
-						overlay.DialogActionButton("ext-mem-close", lbl.Close, overlay.DialogToneSecondary, false, closeModal)
+						overlay.DialogActionButton("ext-mem-close", locales.ExtClose(), overlay.DialogToneSecondary, false, closeModal)
 					})
 				})
 			},
@@ -432,13 +431,13 @@ func toggleCollection(st *stateext.HubState, sig *extmarket.HubSignals, host Hub
 	}
 }
 
-func hubTabLabel(tab stateext.HubTab, lbl Labels) string {
+func hubTabLabel(tab stateext.HubTab) string {
 	switch stateext.NormalizeHubTab(tab) {
 	case stateext.TabSkills:
-		return lbl.TabSkills
+		return locales.ExtTabSkills()
 	case stateext.TabConnectors:
-		return lbl.TabConnectors
+		return locales.ExtTabConnectors()
 	default:
-		return lbl.TabPlugins
+		return locales.ExtTabPlugins()
 	}
 }

@@ -91,10 +91,20 @@ func renderEnvSelectRow(r ui.Reader[theme.Palette], spec EnvironmentSplitRowSpec
 	}
 
 	iconAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return envSplitColorAttr(cur.InkFaint, cur.Ink, spec.Working, !disabled, true, spec.Open)
+		return envSplitColorAttr(cur.InkFaint, cur.Ink, envSplitColorOpts{
+			lit:          spec.Working,
+			interactive:  !disabled,
+			includeFocus: true,
+			openFunc:     spec.Open,
+		})
 	})
 	titleAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return envSplitColorAttr(cur.Ink.Alpha(0.85), cur.Ink, spec.Working, !disabled, true, spec.Open)
+		return envSplitColorAttr(cur.Ink.Alpha(0.85), cur.Ink, envSplitColorOpts{
+			lit:          spec.Working,
+			interactive:  !disabled,
+			includeFocus: true,
+			openFunc:     spec.Open,
+		})
 	})
 
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -283,13 +293,20 @@ func attachEnvHoverEnter(el ui.Element, onHover func()) {
 	})
 }
 
-func envSplitColorAttr(base, hot s.Color, lit, interactive, includeFocus bool, openFunc func() bool) s.Attr {
-	if lit {
+type envSplitColorOpts struct {
+	lit          bool
+	interactive  bool
+	includeFocus bool
+	openFunc     func() bool
+}
+
+func envSplitColorAttr(base, hot s.Color, opts envSplitColorOpts) s.Attr {
+	if opts.lit {
 		return s.TextColor(hot)
 	}
-	attr := envInteractiveTextAttr(base, hot, interactive, includeFocus)
-	if openFunc != nil {
-		return s.Of(attr, s.When(openFunc, s.TextColor(hot)))
+	attr := envInteractiveTextAttr(base, hot, opts.interactive, opts.includeFocus)
+	if opts.openFunc != nil {
+		return s.Of(attr, s.When(opts.openFunc, s.TextColor(hot)))
 	}
 	return attr
 }

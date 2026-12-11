@@ -162,7 +162,7 @@ func (cp *ChildPane) Release(paneID string) {
 		if entry != nil {
 			unregisterVisibleChildPane(appRef, entry.pane)
 		}
-		if appRef.Overlays.AnchorPaneID == id {
+		if appRef.Overlays.Popovers.AnchorPaneID == id {
 			appRef.ClearAnchorPane()
 		}
 	}
@@ -182,7 +182,7 @@ func (cp *ChildPane) ReleaseAll() {
 		if entry != nil {
 			if entry.app != nil {
 				unregisterVisibleChildPane(entry.app, entry.pane)
-				if entry.app.Overlays.AnchorPaneID == id {
+				if entry.app.Overlays.Popovers.AnchorPaneID == id {
 					anchorClears = append(anchorClears, entry.app)
 				}
 			}
@@ -204,8 +204,8 @@ func (cp *ChildPane) ReleaseAll() {
 
 func (cp *ChildPane) syncClaim(a *state.App, entry *paneEntry, paneID string, opts Options) {
 	onClaim := opts.OnClaim
-	if onClaim == nil && a != nil && a.RT != nil && a.RT.ApprovalClaims != nil {
-		onClaim = a.RT.ApprovalClaims.Claim
+	if onClaim == nil && a != nil && a.RT != nil && a.RT.Collab != nil && a.RT.Collab.ApprovalClaims != nil {
+		onClaim = a.RT.Collab.ApprovalClaims.Claim
 	}
 	wantClaim := opts.ClaimApprovals && opts.SessionID != "" && onClaim != nil
 
@@ -331,10 +331,8 @@ func (cp *ChildPane) Build(a *state.App, opts Options) {
 				if isModalOpen() || len(files) == 0 {
 					return
 				}
-				if cp.host != nil && cp.host.AttachFilePathsFor != nil {
-					cp.host.AttachFilePathsFor(chatPane, files)
-				} else if cp.host != nil && cp.host.AttachFilePaths != nil {
-					cp.host.AttachFilePaths(files)
+				if cp.host != nil && cp.host.AttachFilePaths != nil {
+					cp.host.AttachFilePaths(chatPane, files)
 				}
 			})
 		}

@@ -294,12 +294,6 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 				cp.Phase = corewf.PhaseRunning
 			}
 		}
-		if cp.Phase == corewf.PhaseDone && cp.Report == nil && len(cp.Steps) > 0 {
-			rep := corewf.SynthesizePlanReport(cp, "", m.now())
-			cp.Report = &rep
-		} else if cp.Phase != corewf.PhaseDone {
-			cp.Report = nil
-		}
 		st := &SessionPlanState{
 			SessionID:     sid,
 			Plan:          cp,
@@ -325,12 +319,6 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 	}
 	if corewf.AllCompleted(corewf.PlanStepsToTodos(merged.Steps)) {
 		merged.Phase = corewf.PhaseDone
-		if merged.Report == nil {
-			rep := corewf.SynthesizePlanReport(merged, "", m.now())
-			merged.Report = &rep
-		}
-	} else {
-		merged.Report = nil
 	}
 	existing.Plan = merged
 	existing.RequestID = ""
@@ -340,11 +328,10 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 }
 
 // SyncTodos 是普通自动模式与执行中 todo_write 直接同步到统一计划运行态的便捷入口。
-func (m *UnifiedPlanManager) SyncTodos(sid, goal string, items []corewf.TodoItem, report *corewf.PlanReport) *SessionPlanState {
+func (m *UnifiedPlanManager) SyncTodos(sid, goal string, items []corewf.TodoItem) *SessionPlanState {
 	det := corewf.TodoDetails{
-		Goal:   strings.TrimSpace(goal),
-		Todos:  slices.Clone(items),
-		Report: report.Clone(),
+		Goal:  strings.TrimSpace(goal),
+		Todos: slices.Clone(items),
 	}
 	up := corewf.UpgradeLegacyTodoDetails(det, "", sid)
 	return m.SyncExecutionPlan(sid, up)

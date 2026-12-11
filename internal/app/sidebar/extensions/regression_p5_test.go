@@ -45,7 +45,7 @@ func TestP5ExtensionDialogsTwoStageEscape(t *testing.T) {
 	}
 	skillTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(hub, HubHost{Reduced: true})
+		BuildHubOverlays(hub, HubHost{WorkspaceContextHost: WorkspaceContextHost{Reduced: true}})
 	}, 960, 760)
 	skillTester.Frame()
 
@@ -65,7 +65,7 @@ func TestP5ExtensionDialogsTwoStageEscape(t *testing.T) {
 	hub.ServerEditor.OpenNew("user")
 	srvTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(hub, HubHost{Reduced: true})
+		BuildHubOverlays(hub, HubHost{WorkspaceContextHost: WorkspaceContextHost{Reduced: true}})
 	}, 960, 760)
 	srvTester.Frame()
 
@@ -94,7 +94,7 @@ func TestP5ServerDialogExternalRevPreservesVarInputAndFocus(t *testing.T) {
 	extRev := ui.NewSignal[uint64](0)
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHubOverlays(hub, HubHost{Reduced: true, Revision: extRev})
+		BuildHubOverlays(hub, HubHost{WorkspaceContextHost: WorkspaceContextHost{Reduced: true, Revision: extRev}})
 	}, 960, 760)
 	tester.Frame()
 
@@ -178,7 +178,11 @@ func TestP5MarketDetailReactiveInstallAndFilterMorePreservesAnchor(t *testing.T)
 	filterHub.Market.Catalog = coremarket.CatalogSnapshot{Entries: filterEntries, Loaded: true}
 	filterTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		extmarket.BuildTabFilterBarFor(filterHub, stateext.TabPlugins, true, "已安装", "全部", "更多", "其他")
+		extmarket.BuildTabFilterBarFor(
+			filterHub, stateext.TabPlugins, true,
+			func() string { return "已安装" }, func() string { return "全部" },
+			func() string { return "更多" }, func() string { return "其他" },
+		)
 	}, 800, 120)
 	filterTester.Frame()
 

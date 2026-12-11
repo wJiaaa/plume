@@ -234,7 +234,7 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 		if len(rRefs) == 0 || len(rIDs) != 1 {
 			t.Fatalf("回放后应保留可撤回快照引用: refs=%+v ids=%v", rRefs, rIDs)
 		}
-		if _, err := a.RT.FileChanges.UndoFiles(sum.ID, ws, rIDs, nil); err != nil {
+		if _, err := a.RT.Data.FileChanges.UndoFiles(sum.ID, ws, rIDs, nil); err != nil {
 			t.Fatalf("UndoFiles 失败: %v", err)
 		}
 		if raw, err := os.ReadFile(filepath.Join(ws, "app.txt")); err != nil || string(raw) != "before\n" {

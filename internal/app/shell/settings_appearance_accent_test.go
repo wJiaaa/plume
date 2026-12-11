@@ -14,15 +14,21 @@ import (
 )
 
 func TestBatch3AccentHexCompatPresetsAndFonts(t *testing.T) {
-	// 老配置仅有 Accent 下标时无损继承。
-	pLegacy := state.Preferences{Accent: 2}
-	if pLegacy.ResolvedAccentColor() != setdialog.AccentPresets[2].Color {
-		t.Fatalf("历史 Accent 下标 2 应映射到对应预设色：got=%+v", pLegacy.ResolvedAccentColor())
+	// 老配置仅有 accent 下标时经加载边界无损升级至浅/深单轨强调色。
+	pLegacy := state.DefaultPreferences()
+	if upgraded, err := state.UpgradeRawPreferences([]byte(`{"accent":2}`), &pLegacy); err != nil || !upgraded {
+		t.Fatalf("历史 accent 下标升级失败：upgraded=%v err=%v", upgraded, err)
 	}
-	// 新字段 AccentColor 优先于历史 Accent 下标。
-	pCustom := state.Preferences{Accent: 2, AccentColor: "#FF5500"}
-	if pCustom.ResolvedAccentColor() != s.Hex("#FF5500") {
-		t.Fatalf("自定义 AccentColor 应优先于下标：got=%+v", pCustom.ResolvedAccentColor())
+	if pLegacy.ResolvedAccentColorFor(false) != setdialog.AccentPresets[2].Color || pLegacy.ResolvedAccentColorFor(true) != setdialog.AccentPresets[2].Color {
+		t.Fatalf("历史 Accent 下标 2 应映射到对应预设色：light=%+v dark=%+v", pLegacy.ResolvedAccentColorFor(false), pLegacy.ResolvedAccentColorFor(true))
+	}
+	// 旧字段 accentColor 优先于历史 accent 下标。
+	pCustom := state.DefaultPreferences()
+	if upgraded, err := state.UpgradeRawPreferences([]byte(`{"accent":2,"accentColor":"#FF5500"}`), &pCustom); err != nil || !upgraded {
+		t.Fatalf("自定义 accentColor 升级失败：upgraded=%v err=%v", upgraded, err)
+	}
+	if pCustom.ResolvedAccentColorFor(false) != s.Hex("#FF5500") || pCustom.ResolvedAccentColorFor(true) != s.Hex("#FF5500") {
+		t.Fatalf("自定义 AccentColor 应优先于下标：light=%+v dark=%+v", pCustom.ResolvedAccentColorFor(false), pCustom.ResolvedAccentColorFor(true))
 	}
 
 	// withHanFallback 应在 monospace 之前插入跨平台中文字体回退且不重复。

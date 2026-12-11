@@ -1,3 +1,4 @@
+// l10n.go 提供 Markdown 渲染引擎内置控件（复制代码、复制为 Markdown、图片占位等）的多语言文案映射。
 package syntax
 
 import "strings"

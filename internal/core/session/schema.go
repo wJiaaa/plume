@@ -1,4 +1,5 @@
-// schema.go 定义 sessions.db 版本常量、建表迁移、升级前 VACUUM INTO 热备与 PRAGMA user_version 安全校验。
+// schema.go 定义 sessions.db Schema v6 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v6）、
+// 基于 L0 sqlitedb.Engine 的安全打开入口及版本校验。
 package session
 
 import (
@@ -7,37 +8,35 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
-	"time"
-
-	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
-// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本。
-const CurrentSchemaVersion = 5
+// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v6：含高频过滤关系投影列与复合索引）。
+const CurrentSchemaVersion = 6
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
-var ErrSchemaTooNew = errors.New("session schema version is newer than supported")
+var ErrSchemaTooNew = sqlitedb.ErrSchemaTooNew
 
-// mygo 的 sqlite 一次只执行一条语句，所以按条列。
-var setup = []string{
-	"PRAGMA auto_vacuum = INCREMENTAL",
-	"PRAGMA foreign_keys = ON",
-	"PRAGMA journal_mode = WAL",
-	"PRAGMA synchronous = NORMAL",
-	"PRAGMA journal_size_limit = 16777216",
-	"PRAGMA busy_timeout = 5000",
+// sessionBaselineDDL 包含 Schema v6 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖（结清 SD-5）。
+var sessionBaselineDDL = []string{
 	`CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		updated_at INTEGER NOT NULL,
 		summary TEXT NOT NULL,
 		context TEXT,
-		parent_id TEXT NOT NULL DEFAULT ''
+		parent_id TEXT NOT NULL DEFAULT '',
+		project_id TEXT NOT NULL DEFAULT '',
+		owner TEXT NOT NULL DEFAULT '',
+		archived INTEGER NOT NULL DEFAULT 0,
+		pinned INTEGER NOT NULL DEFAULT 0
 	)`,
+	`CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_sessions_list ON sessions(archived, pinned DESC, updated_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC)`,
 	`CREATE TABLE IF NOT EXISTS records (
 		id INTEGER PRIMARY KEY,
 		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -118,6 +117,20 @@ var setup = []string{
 	`CREATE INDEX IF NOT EXISTS idx_native_ui_states_session ON native_ui_states(session_id, updated_at DESC)`,
 }
 
+func sessionSchemaSpec() sqlitedb.SchemaSpec {
+	return sqlitedb.SchemaSpec{
+		CurrentVersion: CurrentSchemaVersion,
+		BaselineDDL:    sessionBaselineDDL,
+		Migrations: []sqlitedb.MigrationStep{
+			{ToVersion: 2, Apply: migrateToV2},
+			{ToVersion: 3, Apply: migrateToV3},
+			{ToVersion: 4, Apply: migrateToV4},
+			{ToVersion: 5, Apply: migrateToV5},
+			{ToVersion: 6, Apply: migrateV5ToV6},
+		},
+	}
+}
+
 // Open 打开 path 的会话库并执行 PRAGMA user_version 校验、升级前热备份、建表迁移与崩溃草稿恢复；
 // 若库版本高于当前代码支持上限，立即关闭且不写入任何变更。
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -125,123 +138,162 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func openStore(ctx context.Context, path string, runRecovery bool) (*Store, error) {
-	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
+	eng, err := sqlitedb.Open(ctx, sqlitedb.Config{
+		Path:                        path,
+		Schema:                      sessionSchemaSpec(),
+		WALCheckpointThresholdBytes: WALCheckpointThresholdBytes,
+		JournalSizeLimitBytes:       WALCheckpointThresholdBytes,
+		AutoVacuumIncremental:       true,
+	})
 	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
-	}
-	// 先设置纯连接级 busy_timeout（不修改磁盘库文件），避免短暂锁竞争直接触发致命启动退出。
-	_, _ = db.Query(ctx, "PRAGMA busy_timeout = 5000")
-	verRows, err := db.Query(ctx, "PRAGMA user_version")
-	if err != nil {
-		_ = db.Close()
-		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
-	}
-	curVer := 0
-	if len(verRows.Values) > 0 && len(verRows.Values[0]) > 0 {
-		curVer = asInt(verRows.Values[0][0])
-	}
-	if curVer > CurrentSchemaVersion {
-		_ = db.Close()
-		return nil, fmt.Errorf("%s: %w", locales.SessionSchemaTooNew(curVer, CurrentSchemaVersion), ErrSchemaTooNew)
-	}
-
-	// 仅对真实磁盘上已有旧版本库在变更结构前做 VACUUM INTO 热备份，防迁移中途断电或异常损库。
-	if curVer > 0 && curVer < CurrentSchemaVersion && !isInMemorySQLitePath(path) {
-		if _, serr := os.Stat(path); serr == nil {
-			if berr := backupBeforeUpgrade(ctx, db, path, curVer); berr != nil {
-				_ = db.Close()
-				return nil, locales.Wrap(locales.SessionErrInitDB(path, berr.Error()), berr)
-			}
+		if errors.Is(err, ErrSchemaTooNew) {
+			return nil, fmt.Errorf("%s: %w", locales.SessionSchemaTooNew(0, CurrentSchemaVersion), err)
 		}
-	}
-
-	for _, statement := range setup {
-		// PRAGMA journal_mode 等会返回一行，Execute 不收返回行的语句，统一用 Query。
-		if _, err := db.Query(ctx, statement); err != nil {
-			_ = db.Close()
-			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
-		}
+		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
 	}
 	store := &Store{
-		db:                db,
-		path:              path,
-		drafts:            newDraftManager(),
-		walThresholdBytes: WALCheckpointThresholdBytes,
-	}
-	if curVer < CurrentSchemaVersion {
-		if curVer < 2 {
-			if err := store.backfillMediaRefs(ctx); err != nil {
-				_ = db.Close()
-				return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
-			}
-		}
-		if curVer < 4 {
-			if err := store.migrateToV4(ctx); err != nil {
-				_ = db.Close()
-				return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
-			}
-		}
-		if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)); err != nil {
-			_ = db.Close()
-			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
-		}
+		eng:    eng,
+		path:   eng.Path(),
+		drafts: newDraftManager(),
 	}
 	if runRecovery {
 		if err := store.recoverDrafts(ctx); err != nil {
-			_ = db.Close()
+			_ = eng.Close()
 			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 		}
 	}
 	return store, nil
 }
 
-func isInMemorySQLitePath(path string) bool {
-	p := strings.TrimSpace(path)
-	return p == "" || p == ":memory:" || strings.HasPrefix(p, "file::memory:")
-}
-
-func backupBeforeUpgrade(ctx context.Context, db *sqlite.DB, dbPath string, fromVer int) error {
-	dst := fmt.Sprintf("%s.v%d.bak", dbPath, fromVer)
-	if _, err := os.Stat(dst); err == nil {
-		dst = fmt.Sprintf("%s.v%d-%d.bak", dbPath, fromVer, time.Now().UnixMilli())
-	}
-	return vacuumIntoAtomic(ctx, db, dbPath, dst)
-}
-
 // SchemaVersion 返回当前打开的数据库 PRAGMA user_version。
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(ctx, "PRAGMA user_version")
-	if err != nil {
-		return 0, err
+	if s == nil || s.eng == nil {
+		return 0, sqlitedb.ErrClosed
 	}
-	if len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
-		return 0, nil
-	}
-	return asInt(rows.Values[0][0]), nil
+	return s.eng.ReadSchemaVersion(ctx)
 }
 
-func (s *Store) backfillMediaRefs(ctx context.Context) error {
+func execMigrationDDL(ctx context.Context, rw *sqlitedb.DB, stmts []string) error {
+	for _, stmt := range stmts {
+		if _, err := rw.Query(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateToV2(ctx context.Context, rw *sqlitedb.DB) error {
+	ddl := []string{
+		`CREATE TABLE IF NOT EXISTS sessions (
+			id TEXT PRIMARY KEY,
+			updated_at INTEGER NOT NULL,
+			summary TEXT NOT NULL,
+			context TEXT
+		)`,
+		sessionBaselineDDL[4], // records
+		sessionBaselineDDL[5], // queue
+		sessionBaselineDDL[6], // media_refs
+		sessionBaselineDDL[7], // idx_media_refs_path
+	}
+	if err := execMigrationDDL(ctx, rw, ddl); err != nil {
+		return err
+	}
+	return backfillMediaRefs(ctx, rw)
+}
+
+func migrateToV3(ctx context.Context, rw *sqlitedb.DB) error {
+	ddl := []string{
+		sessionBaselineDDL[8],  // drafts
+		sessionBaselineDDL[9],  // draft_chunks
+		sessionBaselineDDL[10], // spend
+		sessionBaselineDDL[11], // idx_spend_session_id
+		sessionBaselineDDL[12], // idx_spend_ts
+	}
+	return execMigrationDDL(ctx, rw, ddl)
+}
+
+func migrateToV4(ctx context.Context, rw *sqlitedb.DB) error {
+	hasParent, err := sqlitedb.TableHasColumn(ctx, rw, "sessions", "parent_id")
+	if err != nil {
+		return err
+	}
+	if !hasParent {
+		if _, err := rw.Query(ctx, "ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if _, err := rw.Query(ctx, "CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)"); err != nil {
+		return err
+	}
+	return backfillParentIDs(ctx, rw)
+}
+
+func migrateToV5(ctx context.Context, rw *sqlitedb.DB) error {
+	ddl := []string{
+		sessionBaselineDDL[13], // native_ui_states
+		sessionBaselineDDL[14], // idx_native_ui_states_session
+	}
+	return execMigrationDDL(ctx, rw, ddl)
+}
+
+func migrateV5ToV6(ctx context.Context, rw *sqlitedb.DB) error {
+	// 兜底确保非 sessions 表在任意旧库路径下齐全。
+	if err := execMigrationDDL(ctx, rw, sessionBaselineDDL[4:]); err != nil {
+		return err
+	}
+	cols := []struct {
+		name string
+		ddl  string
+	}{
+		{"parent_id", "ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"},
+		{"project_id", "ALTER TABLE sessions ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"},
+		{"owner", "ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT ''"},
+		{"archived", "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"},
+		{"pinned", "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, col := range cols {
+		has, err := sqlitedb.TableHasColumn(ctx, rw, "sessions", col.name)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := rw.Query(ctx, col.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	indexes := []string{
+		`CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_list ON sessions(archived, pinned DESC, updated_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC)`,
+	}
+	if err := execMigrationDDL(ctx, rw, indexes); err != nil {
+		return err
+	}
+	return backfillSessionProjections(ctx, rw)
+}
+
+func backfillMediaRefs(ctx context.Context, rw *sqlitedb.DB) error {
 	const batchSize = 500
 	var lastRowID int64
 	for {
-		rows, err := s.db.Query(ctx, "SELECT rowid, session_id, body FROM records WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
+		rows, err := rw.Query(ctx, "SELECT rowid, session_id, body FROM records WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
 		if err != nil {
 			return err
 		}
 		if len(rows.Values) == 0 {
 			return nil
 		}
-		var stmts []sqlite.Statement
-		for _, row := range rows.Values {
-			nextID := asInt64(row[0])
+		var stmts []sqlitedb.Statement
+		for _, r := range rows.Values {
+			row := sqlitedb.RowOf(r)
+			nextID := row.Int64(0)
 			if nextID <= lastRowID {
 				return fmt.Errorf("invalid rowid progression during media_refs backfill: %d <= %d", nextID, lastRowID)
 			}
 			lastRowID = nextID
-			sid, _ := row[1].(string)
-			body, _ := row[2].(string)
+			sid := row.String(1)
+			body := row.String(2)
 			if sid == "" || body == "" {
 				continue
 			}
@@ -250,14 +302,14 @@ func (s *Store) backfillMediaRefs(ctx context.Context) error {
 				continue
 			}
 			for _, media := range extractMediaPaths(msg) {
-				stmts = append(stmts, sqlite.Statement{
+				stmts = append(stmts, sqlitedb.Statement{
 					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
 					Args: []any{sid, media},
 				})
 			}
 		}
 		if len(stmts) > 0 {
-			if _, err := s.db.Transaction(ctx, stmts); err != nil {
+			if _, err := rw.Transaction(ctx, stmts); err != nil {
 				return err
 			}
 		}
@@ -267,58 +319,28 @@ func (s *Store) backfillMediaRefs(ctx context.Context) error {
 	}
 }
 
-func tableHasColumn(ctx context.Context, db *sqlite.DB, table, column string) (bool, error) {
-	rows, err := db.Query(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
-	if err != nil {
-		return false, err
-	}
-	for _, row := range rows.Values {
-		if len(row) > 1 {
-			if name, ok := row[1].(string); ok && strings.EqualFold(name, column) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
-func (s *Store) migrateToV4(ctx context.Context) error {
-	hasParent, err := tableHasColumn(ctx, s.db, "sessions", "parent_id")
-	if err != nil {
-		return err
-	}
-	if !hasParent {
-		if _, err := s.db.Query(ctx, "ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"); err != nil {
-			return err
-		}
-	}
-	if _, err := s.db.Query(ctx, "CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)"); err != nil {
-		return err
-	}
-	return s.backfillParentIDs(ctx)
-}
-
-func (s *Store) backfillParentIDs(ctx context.Context) error {
+func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {
 	const batchSize = 500
 	var lastRowID int64
 	for {
-		rows, err := s.db.Query(ctx, "SELECT rowid, id, summary, parent_id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
+		rows, err := rw.Query(ctx, "SELECT rowid, id, summary, parent_id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
 		if err != nil {
 			return err
 		}
 		if len(rows.Values) == 0 {
 			return nil
 		}
-		var stmts []sqlite.Statement
-		for _, row := range rows.Values {
-			nextID := asInt64(row[0])
+		var stmts []sqlitedb.Statement
+		for _, r := range rows.Values {
+			row := sqlitedb.RowOf(r)
+			nextID := row.Int64(0)
 			if nextID <= lastRowID {
 				return fmt.Errorf("invalid rowid progression during parent_id backfill: %d <= %d", nextID, lastRowID)
 			}
 			lastRowID = nextID
-			id, _ := row[1].(string)
-			rawSummary, _ := row[2].(string)
-			curParent, _ := row[3].(string)
+			id := row.String(1)
+			rawSummary := row.String(2)
+			curParent := row.String(3)
 			if id == "" || rawSummary == "" {
 				continue
 			}
@@ -327,14 +349,74 @@ func (s *Store) backfillParentIDs(ctx context.Context) error {
 				continue
 			}
 			if want := storedParentID(sum); want != curParent {
-				stmts = append(stmts, sqlite.Statement{
+				stmts = append(stmts, sqlitedb.Statement{
 					SQL:  "UPDATE sessions SET parent_id = ? WHERE id = ?",
 					Args: []any{want, id},
 				})
 			}
 		}
 		if len(stmts) > 0 {
-			if _, err := s.db.Transaction(ctx, stmts); err != nil {
+			if _, err := rw.Transaction(ctx, stmts); err != nil {
+				return err
+			}
+		}
+		if len(rows.Values) < batchSize {
+			return nil
+		}
+	}
+}
+
+func backfillSessionProjections(ctx context.Context, rw *sqlitedb.DB) error {
+	const batchSize = 500
+	var lastRowID int64
+	for {
+		rows, err := rw.Query(
+			ctx,
+			"SELECT rowid, id, summary, parent_id, project_id, owner, archived, pinned FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?",
+			lastRowID, batchSize,
+		)
+		if err != nil {
+			return err
+		}
+		if len(rows.Values) == 0 {
+			return nil
+		}
+		var stmts []sqlitedb.Statement
+		for _, r := range rows.Values {
+			row := sqlitedb.RowOf(r)
+			nextID := row.Int64(0)
+			if nextID <= lastRowID {
+				return fmt.Errorf("invalid rowid progression during v6 projection backfill: %d <= %d", nextID, lastRowID)
+			}
+			lastRowID = nextID
+			id := row.String(1)
+			rawSummary := row.String(2)
+			if id == "" || rawSummary == "" {
+				continue
+			}
+			var sum Summary
+			if json.Unmarshal([]byte(rawSummary), &sum) != nil {
+				continue
+			}
+			wantParent := storedParentID(sum)
+			wantProject := storedProjectID(sum)
+			wantOwner := storedOwner(sum)
+			wantArchived := boolToInt(sum.Archived)
+			wantPinned := boolToInt(sum.Pinned)
+			if wantParent == row.String(3) &&
+				wantProject == row.String(4) &&
+				wantOwner == row.String(5) &&
+				wantArchived == row.Int(6) &&
+				wantPinned == row.Int(7) {
+				continue
+			}
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "UPDATE sessions SET parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ? WHERE id = ?",
+				Args: []any{wantParent, wantProject, wantOwner, wantArchived, wantPinned, id},
+			})
+		}
+		if len(stmts) > 0 {
+			if _, err := rw.Transaction(ctx, stmts); err != nil {
 				return err
 			}
 		}

@@ -434,7 +434,12 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 		h.tester.MoveTo(ui.Point{X: actRect.X + actRect.W/2, Y: actRect.Y + actRect.H/2})
 		h.tester.Frame()
 	}
-	host := envview.Host{SessionID: h.app.CurrentID, CWD: cwd}
+	host := envview.Host{
+		ContextHost: envview.ContextHost{
+			SessionID: h.app.CurrentID,
+			CWD:       cwd,
+		},
+	}
 	panelgit.PopulateEnvironmentGitHost(&h.app.App, &h.app.panels.git, &host, cwd)
 	if host.OnRefreshGit != nil {
 		host.OnRefreshGit(cwd)

@@ -55,6 +55,12 @@ func (a *app) wireChatHosts() {
 	simpleRevertFor := func(sid string, msg *state.ChatMessage, isLastUser bool) {
 		sessionops.RequestRevertMessageSimpleFor(s, sid, msg, isLastUser, func() { sessionops.ConfirmRevertMessage(s) })
 	}
+	paneSID := func(cp *state.ChatPane) string {
+		if cp != nil && cp.SessionID != "" {
+			return cp.SessionID
+		}
+		return s.ActiveSessionID()
+	}
 	reqRevertFor := func(sid string, msg *state.ChatMessage, isLastUser bool) {
 		turnhost.RequestRevertWithFilesFor(s, sid, msg, isLastUser, simpleRevertFor)
 	}
@@ -98,10 +104,10 @@ func (a *app) wireChatHosts() {
 		},
 		RunCommandInTerminal: func(raw string) { panelterminal.RunCommandInTerminal(s, &a.panels.terminal, raw) },
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
-		SendChoiceCardMessage: func(cardKey, text string) {
-			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, s.CurrentID, cardKey, text)
-		},
-		SendChoiceCardMessageFor: func(sid, cardKey, text string) {
+		SendChoiceCardMessage: func(sid, cardKey, text string) {
+			if sid == "" {
+				sid = s.ActiveSessionID()
+			}
 			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, sid, cardKey, text)
 		},
 		SendNativeUIMessage: func(sid, key, disp, model string) bool {
@@ -131,7 +137,7 @@ func (a *app) wireChatHosts() {
 		},
 		ResolvePlanApproval: func(id string, reply statewf.PlanReply) { turnhost.ResolvePlanApproval(s, id, reply) },
 		RetryTurnFromTodo: func() {
-			a.Overlays.RetryConfirm = true
+			a.Overlays.Confirms.Retry = true
 			a.Signals.Notify(kit.DomainOverlays)
 		},
 		StopCurrent: a.turns.StopCurrent,
@@ -142,8 +148,7 @@ func (a *app) wireChatHosts() {
 		BuildThinkingBlock: func(sv *state.SessionView, m *state.ChatMessage, live bool) {
 			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, sv, m, live)
 		},
-		EffectivePermission:     bind0R3(s, sidebarproj.EffectivePermission),
-		EffectivePermissionFor:  a.turns.EffectivePermissionFor,
+		EffectivePermission:     a.turns.EffectivePermissionFor,
 		HasAnyOverlayOpen:       a.hasAnyOverlayOpen,
 		HasModalBackdropOpen:    hasModalBackdrop,
 		OpenFilePreview:         openFilePreview,
@@ -162,64 +167,7 @@ func (a *app) wireChatHosts() {
 			chatcomposer.BuildComposer(s, &a.chat.composer, centered)
 		},
 	}
-	a.chat.composer = chatcomposer.Host{
-		ModelMenu:                 &a.chat.modelmenu,
-		Running:                   &a.chat.running,
-		Tools:                     &a.chat.tools,
-		Cards:                     &a.chat.cards,
-		BuildSetupStatusBar:       bind0(s, setdialog.BuildSetupStatusBar),
-		BuildComposerExtWidgets:   func() { turnhost.BuildComposerExtWidgets(s, &a.turnHost) },
-		BuildComposerWorkspaceBar: bind0H(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
-		EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
-			eff, _, _ := a.turns.EffectivePermissionFor(cwd)
-			return chattools.PermissionModeLabelFor(m, eff)
-		},
-		AddAttachmentsFromDialogFor: a.sessions.AddAttachmentsFromDialogFor,
-		AddAttachmentsFromDialog:    a.sessions.AddAttachmentsFromDialog,
-		TryPasteClipboardImageFor:   a.sessions.TryPasteClipboardImageFor,
-		TryPasteClipboardImage:      a.sessions.TryPasteClipboardImage,
-		RemoveQuote:                 a.sessions.RemoveQuote,
-		MediaThumbBitmapState:       mediaThumb,
-		OpenFilePreview:             openFilePreview,
-		CopyImageToClipboard:        a.copyMediaImageToClipboard,
-		CurrentScopeRoots: func() []string {
-			scope := sidebarproj.CurrentScope(s)
-			var roots []string
-			if scope.CWD != "" {
-				roots = append(roots, scope.CWD)
-			}
-			for _, extra := range scope.ExtraRoots {
-				if extra != "" && !slices.Contains(roots, extra) {
-					roots = append(roots, extra)
-				}
-			}
-			return roots
-		},
-		SelectSettingsProvider:   bind1(s, setproviders.SelectSettingsProvider),
-		OpenCommandsSettings:     bind0(s, setdialog.OpenCommandsSettings),
-		EngineSlashCommands:      a.engineSlashCommands,
-		DisposeSessionView:       a.sessions.DisposeSessionView,
-		ShowSession:              a.sessions.ShowSession,
-		OpenSession:              a.sessions.OpenSession,
-		SyncSessionWindowDraft:   bind1(s, deskwin.SyncSessionWindowDraftByID),
-		PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
-		NotifyPopoutWindows:      notifyPopout,
-		SubmitComposer:           a.turns.SubmitComposer,
-		SubmitPopoutComposer: func(sid, raw string, later bool, setText func(string)) {
-			deskwin.SubmitPopoutComposer(s, &a.desktop.windows, sid, raw, later, setText)
-		},
-		SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
-		StopSession:                   a.turns.StopSession,
-		StopCurrent:                   a.turns.StopCurrent,
-		TogglePlanModeFor:             bind1(s, turnhost.TogglePlanModeFor),
-		TogglePlanMode:                func() { turnhost.TogglePlanModeFor(s, s.CurrentID) },
-		MoveQueueItem:                 a.turns.MoveQueueItem,
-		PromoteQueueItemToSteer:       a.turns.PromoteQueueItemToSteer,
-		SendQueueItemNow:              a.turns.SendQueueItemNow,
-		RemoveQueueItem:               a.turns.RemoveQueueItem,
-		EditQueueItem:                 a.turns.EditQueueItem,
-		HandleGlobalKey:               a.handleRichInputConflictShortcut,
-	}
+	a.chat.composer = a.buildComposerHost(notifyPopout, openFilePreview, mediaThumb, paneSID)
 	a.chat.transcript = chattranscript.Host{
 		Composer:               &a.chat.composer,
 		Markdown:               &a.chat.markdown,
@@ -231,8 +179,7 @@ func (a *app) wireChatHosts() {
 		SyncSessionWindowDraft: bind1(s, deskwin.SyncSessionWindowDraftByID),
 		HasModalBackdropOpen:   hasModalBackdrop,
 		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
-		AttachFilePathsFor:     a.sessions.AttachFilePathsFor,
-		AttachFilePaths:        a.sessions.AttachFilePaths,
+		AttachFilePaths:        a.sessions.AttachFilePathsFor,
 		BuildEnvironmentCard: func(sv *state.SessionView, width float32) {
 			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, sv, width)
 		},
@@ -242,21 +189,19 @@ func (a *app) wireChatHosts() {
 		RetryLastTurnFor: func(sid string) {
 			sessionops.RetryLastTurnFor(s, &a.chat.modelmenu, sid, a.turns.TruncateAndRunTurn)
 		},
-		RequestRevertMessageFor: reqRevertFor,
-		RequestRevertMessage:    func(msg *state.ChatMessage, isLastUser bool) { reqRevertFor("", msg, isLastUser) },
-		BeginInlineEditFor:      func(sid string, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, sid, msg) },
-		BeginInlineEdit:         func(msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, "", msg) },
-		ForkAtMessageFor: func(sid string, msg *state.ChatMessage) {
-			sessionops.ForkAtMessageFor(s, sid, msg, a.sessions.OpenSession)
+		RequestRevertMessage: func(cp *state.ChatPane, msg *state.ChatMessage, isLastUser bool) {
+			reqRevertFor(paneSID(cp), msg, isLastUser)
 		},
-		ForkAtMessage:         func(msg *state.ChatMessage) { sessionops.ForkAtMessageFor(s, "", msg, a.sessions.OpenSession) },
+		BeginInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
+			sessionops.BeginInlineEditFor(s, paneSID(cp), msg)
+		},
+		ForkAtMessage: func(cp *state.ChatPane, msg *state.ChatMessage) {
+			sessionops.ForkAtMessageFor(s, paneSID(cp), msg, a.sessions.OpenSession)
+		},
 		OpenHookRunsModal:     bind1(s, turnhost.OpenHookRunsModal),
 		MediaThumbBitmapState: mediaThumb,
-		SubmitInlineEditFor: func(sid string, msg *state.ChatMessage) {
-			sessionops.SubmitInlineEditFor(s, &a.chat.modelmenu, sid, msg, reqEditResend, a.turns.TruncateAndRunTurn)
-		},
-		SubmitInlineEdit: func(msg *state.ChatMessage) {
-			sessionops.SubmitInlineEditFor(s, &a.chat.modelmenu, "", msg, reqEditResend, a.turns.TruncateAndRunTurn)
+		SubmitInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
+			sessionops.SubmitInlineEditFor(s, &a.chat.modelmenu, paneSID(cp), msg, reqEditResend, a.turns.TruncateAndRunTurn)
 		},
 		CancelInlineEdit: sessionops.CancelInlineEdit,
 		StopSteward: func() {
@@ -277,6 +222,78 @@ func (a *app) wireChatHosts() {
 		}
 		return nil
 	})
+}
+
+func (a *app) buildComposerHost(
+	notifyPopout func(),
+	openFilePreview func(string),
+	mediaThumb func(string, int) (*ui.Bitmap, bool),
+	paneSID func(*state.ChatPane) string,
+) chatcomposer.Host {
+	s := &a.App
+	return chatcomposer.Host{
+		ChromeHost: chatcomposer.ChromeHost{
+			ModelMenu:                 &a.chat.modelmenu,
+			Running:                   &a.chat.running,
+			Tools:                     &a.chat.tools,
+			Cards:                     &a.chat.cards,
+			BuildSetupStatusBar:       bind0(s, setdialog.BuildSetupStatusBar),
+			BuildComposerExtWidgets:   func() { turnhost.BuildComposerExtWidgets(s, &a.turnHost) },
+			BuildComposerWorkspaceBar: bind0H(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
+			EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
+				eff, _, _ := a.turns.EffectivePermissionFor(cwd)
+				return chattools.PermissionModeLabelFor(m, eff)
+			},
+			OpenCommandsSettings:   bind0(s, setdialog.OpenCommandsSettings),
+			SelectSettingsProvider: bind1(s, setproviders.SelectSettingsProvider),
+		},
+		MediaHost: chatcomposer.MediaHost{
+			AddAttachmentsFromDialog: a.sessions.AddAttachmentsFromDialogFor,
+			TryPasteClipboardImage:   a.sessions.TryPasteClipboardImageFor,
+			RemoveQuote:              a.sessions.RemoveQuote,
+			MediaThumbBitmapState:    mediaThumb,
+			OpenFilePreview:          openFilePreview,
+			CopyImageToClipboard:     a.copyMediaImageToClipboard,
+			CurrentScopeRoots: func() []string {
+				scope := sidebarproj.CurrentScope(s)
+				var roots []string
+				if scope.CWD != "" {
+					roots = append(roots, scope.CWD)
+				}
+				for _, extra := range scope.ExtraRoots {
+					if extra != "" && !slices.Contains(roots, extra) {
+						roots = append(roots, extra)
+					}
+				}
+				return roots
+			},
+			EngineSlashCommands: a.engineSlashCommands,
+		},
+		SessionSyncHost: chatcomposer.SessionSyncHost{
+			NotifyPopoutWindows:      notifyPopout,
+			ShowSession:              a.sessions.ShowSession,
+			OpenSession:              a.sessions.OpenSession,
+			DisposeSessionView:       a.sessions.DisposeSessionView,
+			SyncSessionWindowDraft:   bind1(s, deskwin.SyncSessionWindowDraftByID),
+			PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
+			TogglePlanMode:           func(cp *state.ChatPane) { turnhost.TogglePlanModeFor(s, paneSID(cp)) },
+			HandleGlobalKey:          a.handleRichInputConflictShortcut,
+		},
+		TurnQueueHost: chatcomposer.TurnQueueHost{
+			SubmitComposer: a.turns.SubmitComposer,
+			SubmitPopoutComposer: func(sid, raw string, later bool, setText func(string)) {
+				deskwin.SubmitPopoutComposer(s, &a.desktop.windows, sid, raw, later, setText)
+			},
+			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
+			StopCurrent:                   a.turns.StopCurrent,
+			StopSession:                   a.turns.StopSession,
+			MoveQueueItem:                 a.turns.MoveQueueItem,
+			PromoteQueueItemToSteer:       a.turns.PromoteQueueItemToSteer,
+			SendQueueItemNow:              a.turns.SendQueueItemNow,
+			RemoveQueueItem:               a.turns.RemoveQueueItem,
+			EditQueueItem:                 a.turns.EditQueueItem,
+		},
+	}
 }
 
 func (a *app) approveLocalTrust(ctx context.Context, pluginID string, devMode bool) error {

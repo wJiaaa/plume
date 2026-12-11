@@ -29,8 +29,8 @@ func (h *hostAdapter) CreateSessionWorktree(ctx context.Context, sessionID, proj
 	if err != nil {
 		return "", "", "", err
 	}
-	if h.p != nil && h.p.app != nil && h.p.app.RT != nil && h.p.app.RT.Plugins != nil {
-		h.p.app.RT.Plugins.PublishEvent(stateplugins.SessionEvent{
+	if h.p != nil && h.p.app != nil && h.p.app.RT != nil && h.p.app.RT.Ext != nil && h.p.app.RT.Ext.Plugins != nil {
+		h.p.app.RT.Ext.Plugins.PublishEvent(stateplugins.SessionEvent{
 			Kind:      stateplugins.EventSessionOpened,
 			SessionID: sessionID,
 			ProjectID: projectID,
@@ -64,8 +64,8 @@ func (p *Plugin) canShowWorktreeOption(sessionID string) bool {
 	if p == nil || p.app == nil {
 		return false
 	}
-	if p.app.RT != nil && p.app.RT.Plugins != nil {
-		if _, ok := p.app.RT.Plugins.Plugin("plume.worktree"); ok && !p.app.RT.Plugins.IsEnabled("plume.worktree") {
+	if p.app.RT != nil && p.app.RT.Ext != nil && p.app.RT.Ext.Plugins != nil {
+		if _, ok := p.app.RT.Ext.Plugins.Plugin("plume.worktree"); ok && !p.app.RT.Ext.Plugins.IsEnabled("plume.worktree") {
 			return false
 		}
 	}

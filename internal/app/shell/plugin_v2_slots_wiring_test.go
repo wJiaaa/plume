@@ -139,10 +139,10 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	h.settle()
 
 	stub := &stubV2ShellSlots{}
-	if h.app.RT.Plugins == nil {
-		h.app.RT.Plugins = stateplugins.NewRegistry()
+	if h.app.RT.Ext.Plugins == nil {
+		h.app.RT.Ext.Plugins = stateplugins.NewRegistry()
 	}
-	unreg := h.app.RT.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
+	unreg := h.app.RT.Ext.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
 		ID: "test.v2.all-slots", Contributor: stub,
 	})
 	defer unreg()
@@ -337,10 +337,10 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 	h.settle()
 
 	stub := &stubV2ShellSlots{openTermHandled: true, runTermHandled: true}
-	if h.app.RT.Plugins == nil {
-		h.app.RT.Plugins = stateplugins.NewRegistry()
+	if h.app.RT.Ext.Plugins == nil {
+		h.app.RT.Ext.Plugins = stateplugins.NewRegistry()
 	}
-	unreg := h.app.RT.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
+	unreg := h.app.RT.Ext.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
 		ID: "test.v2.terminal", Contributor: stub,
 	})
 	defer unreg()

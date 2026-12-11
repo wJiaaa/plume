@@ -3,6 +3,7 @@ package richinput
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -22,7 +23,11 @@ func canShowGhostSuggestion(doc *richtext.Document, value *ui.Signal[string], op
 	if value != nil && value.Get() != "" {
 		return false
 	}
-	return doc == nil || doc.Text().Len() == 0
+	if doc != nil {
+		_ = doc.Version()
+		return doc.Text().Len() == 0
+	}
+	return true
 }
 
 func (o Options) placeholder() string {
@@ -39,8 +44,11 @@ func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string],
 	if value != nil && value.Get() != "" {
 		return false
 	}
-	if doc != nil && doc.Text().Len() != 0 {
-		return false
+	if doc != nil {
+		_ = doc.Version()
+		if doc.Text().Len() != 0 {
+			return false
+		}
 	}
 	if strings.TrimSpace(opts.ghostSuggestion()) != "" {
 		return true
@@ -63,52 +71,85 @@ func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts 
 		pal = theme.Reader()
 	}
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	hasGhost := func() bool { return strings.TrimSpace(opts.ghostSuggestion()) != "" }
+	ghostMemo := ui.NewMemo(func() string { return strings.TrimSpace(opts.ghostSuggestion()) })
+	hasGhostMemo := ui.NewMemo(func() bool { return ghostMemo.Get() != "" })
+	ghostFadeSpec := ui.Animation{Duration: 110 * time.Millisecond, Ease: theme.EasePlumeOut, NonMotion: true}
+	ghostAlpha := ui.NewAnimated(float32(1), ghostFadeSpec)
+	prevGhost := ui.Untrack(ghostMemo.Get)
+	ghostMounted := false
+	c.Post(func() { ghostMounted = true })
+	ui.Watch(ghostMemo.Get, func(next, _ string) {
+		changed := next != prevGhost
+		prevGhost = next
+		if !changed || next == "" || !ghostMounted {
+			return
+		}
+		if pal.Peek().Reduced {
+			ghostAlpha.Jump(1)
+			return
+		}
+		ghostAlpha.Jump(0.15)
+		ghostAlpha.Animate(1, ghostFadeSpec)
+	})
 	row := ui.Row().Key(key+"-ghost").Style(
 		s.Position(s.Absolute),
 		s.Top(opts.PadTop), s.Left(opts.PadLeft), s.Right(opts.PadRight),
 		s.Align(s.Center), s.Gap(theme.Space8),
 	).IgnoreInput(true)
+	ui.Watch(func() [2]string {
+		return [2]string{ghostMemo.Get(), strings.TrimSpace(opts.placeholder())}
+	}, func(_, _ [2]string) {
+		if row.Valid() {
+			row.Repaint()
+		}
+	})
 	row.Children(func() {
-		ui.Show(hasGhost, func() {
-			ui.Text(func() string { return strings.TrimSpace(opts.ghostSuggestion()) }).Style(
-				s.FontSize(fontSize), s.LineHeight(lineHeight),
-				s.TextColor(faintCol),
-				s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-			).Unselectable()
-			ui.Box().Style(
-				s.Height(18), s.Padding(0, 5), s.BorderWidth(1),
-				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RXS),
-						s.BorderColor(cur.LineSoft),
-						s.Background(cur.Card.Alpha(theme.Lerp(0.65, 0.55, cur.DarkMix))),
-					)
-				}),
+		ui.Show(hasGhostMemo.Get, func() {
+			ui.Row().Key(key+"-ghost-fade").Style(
+				s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8),
+				ui.LiveOpacity(ghostAlpha),
 			).Children(func() {
-				ui.Text(opts.ghostHint).Style(
-					s.FontSize(theme.FontMicro),
+				ui.Text(ghostMemo.Get).Style(
+					s.FontSize(fontSize), s.LineHeight(lineHeight),
 					s.TextColor(faintCol),
-					s.SingleLine(true),
+					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				).Unselectable()
+				ui.Box().Style(
+					s.Height(18), s.Padding(0, 5), s.BorderWidth(1),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RXS),
+							s.BorderColor(cur.LineSoft),
+							s.Background(cur.Card.Alpha(theme.Lerp(0.65, 0.55, cur.DarkMix))),
+						)
+					}),
+				).Children(func() {
+					ui.Text(opts.ghostHint).Style(
+						s.FontSize(theme.FontMicro),
+						s.TextColor(faintCol),
+						s.SingleLine(true),
+					).Unselectable()
+				})
 			})
 		}, func() {
 			lineH := fontSize * lineHeight
 			attr := s.Of(s.FontSize(fontSize), s.LineHeight(lineHeight), s.SingleLine(true), s.Ellipsis("…"))
 			ph := ui.Box().Key(key+"-placeholder").Style(s.Grow(1), s.MinWidth(0), s.Height(lineH), s.Overflow(s.Clip))
 			theme.RepaintOn(ph, pal)
-			if opts.Placeholder != nil {
-				ui.Watch(func() string {
-					_ = pal.Get()
-					return opts.Placeholder()
-				}, func(_, _ string) {
-					if ph.Valid() {
-						ph.Repaint()
-					}
-				})
-			}
+			ui.Watch(func() [2]string {
+				_ = pal.Get()
+				return [2]string{ghostMemo.Get(), strings.TrimSpace(opts.placeholder())}
+			}, func(_, _ [2]string) {
+				if ph.Valid() {
+					ph.Repaint()
+				}
+			})
 			ph.Draw(func(painter *ui.Painter, r ui.Rect) {
+				// 幽灵跟进建议与占位符严格互斥：只要当前存在幽灵建议词立即短路禁绘，杜绝切会话瞬间双层叠字。
+				if ghostMemo.Peek() != "" || strings.TrimSpace(ui.Untrack(opts.ghostSuggestion)) != "" {
+					return
+				}
 				text := strings.TrimSpace(ui.Untrack(opts.placeholder))
 				if r.W > 0 && text != "" {
 					painter.Text(c.ShapeText(text, attr, r.W), r.X, r.Y, pal.Peek().InkFaint)

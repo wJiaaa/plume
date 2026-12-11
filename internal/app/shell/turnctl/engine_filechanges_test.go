@@ -139,7 +139,7 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 			t.Fatalf("SQLite 落盘 FileChanges.IDs 数量异常: %+v", storedRefs)
 		}
 
-		fcMgr := a.RT.FileChanges
+		fcMgr := a.RT.Data.FileChanges
 		turnSum := fcMgr.CollectTurnSummary(sum.ID, ws, storedRefs)
 		if len(turnSum.Files) != 2 || !turnSum.Files[0].CanUndo || !turnSum.Files[1].CanUndo {
 			t.Fatalf("原生文件交付摘要应全部支持一键撤回: %+v", turnSum)
@@ -212,7 +212,7 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 		}
 
 		ids := res.Reply.FileChanges.IDs
-		if _, err := a.RT.FileChanges.UndoFiles(sum.ID, ws, ids, nil); err != nil {
+		if _, err := a.RT.Data.FileChanges.UndoFiles(sum.ID, ws, ids, nil); err != nil {
 			t.Fatalf("UndoFiles 失败: %v", err)
 		}
 		if raw, err := os.ReadFile(filepath.Join(ws, "note.txt")); err != nil || string(raw) != "v1\n" {
@@ -309,7 +309,7 @@ func TestPluginEngineFileChangesReadOnlySkipsObservation(t *testing.T) {
 	if entries, rErr := os.ReadDir(filepath.Join(a.DataDir, "changes")); rErr == nil && len(entries) > 0 {
 		t.Fatalf("只读轮次不应在 changes 目录创建快照: %v", entries)
 	}
-	rel, lErr := a.RT.FileChanges.Lock.BeginUndoFor(ws)
+	rel, lErr := a.RT.Data.FileChanges.Lock.BeginUndoFor(ws)
 	if lErr != nil {
 		t.Fatalf("只读轮次不得遗留 ChangeLock: %v", lErr)
 	}
@@ -491,10 +491,10 @@ func TestPluginEngineFileChangesConcurrentDifferentProjectsDoNotBlock(t *testing
 	if len(idsA) != 1 || len(idsB) != 1 {
 		t.Fatalf("两项目应各自独立记录 1 条变更快照: idsA=%v idsB=%v", idsA, idsB)
 	}
-	if _, err := a.RT.FileChanges.UndoFiles(sumA.ID, repoA, idsA, nil); err != nil {
+	if _, err := a.RT.Data.FileChanges.UndoFiles(sumA.ID, repoA, idsA, nil); err != nil {
 		t.Fatalf("Undo repoA failed: %v", err)
 	}
-	if _, err := a.RT.FileChanges.UndoFiles(sumB.ID, repoB, idsB, nil); err != nil {
+	if _, err := a.RT.Data.FileChanges.UndoFiles(sumB.ID, repoB, idsB, nil); err != nil {
 		t.Fatalf("Undo repoB failed: %v", err)
 	}
 	if rawA, _ := os.ReadFile(filepath.Join(repoA, "a.txt")); string(rawA) != "a-old\n" {
@@ -514,7 +514,7 @@ func TestPluginEngineFileChangesRejectsWhenUndoBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	relUndo, err := a.RT.FileChanges.Lock.BeginUndoFor(ws)
+	relUndo, err := a.RT.Data.FileChanges.Lock.BeginUndoFor(ws)
 	if err != nil {
 		t.Fatalf("BeginUndoFor: %v", err)
 	}
@@ -592,7 +592,7 @@ func TestEngineFileChangesMultiTurnSameFileUndo(t *testing.T) {
 	if len(ids) != 2 {
 		t.Fatalf("两轮修改同一文件应记录 2 条快照 ID，got=%+v", refs)
 	}
-	fcMgr := a.RT.FileChanges
+	fcMgr := a.RT.Data.FileChanges
 	plan := fcMgr.ComputeRevertPlan(sum.ID, ws, refs)
 	if !plan.AllSafe() || len(plan.Files) != 1 || plan.Files[0].Problem != filechanges.ProblemNone {
 		t.Fatalf("多轮修改同文件预演不得报 ProblemInterleaved，got=%+v", plan)
@@ -640,11 +640,11 @@ func TestEngineFileChangesMultiTurnSameFileUndo(t *testing.T) {
 			}
 		}
 		drefs := collectStoredChangeRefs(t, dst, dsum.ID)
-		dplan := da.RT.FileChanges.ComputeRevertPlan(dsum.ID, wsDel, drefs)
+		dplan := da.RT.Data.FileChanges.ComputeRevertPlan(dsum.ID, wsDel, drefs)
 		if !dplan.AllSafe() || len(dplan.Files) != 1 || dplan.Files[0].Problem != filechanges.ProblemNone {
 			t.Fatalf("多轮修改后删除预演不得报 ProblemInterleaved: %+v", dplan)
 		}
-		if _, err := da.RT.FileChanges.UndoFiles(dsum.ID, wsDel, flattenRefIDs(drefs), nil); err != nil {
+		if _, err := da.RT.Data.FileChanges.UndoFiles(dsum.ID, wsDel, flattenRefIDs(drefs), nil); err != nil {
 			t.Fatalf("多轮修改后删除 UndoFiles 失败: %v", err)
 		}
 		got, err := os.ReadFile(filepath.Join(wsDel, "del.go"))

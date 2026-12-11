@@ -70,7 +70,7 @@ func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 			go func() { h.updates <- fn }()
 		}
 	})
-	h.app.RT.MarketClient = nil
+	h.app.RT.Ext.MarketClient = nil
 	h.app.Host.ReadClipboardFiles = nil
 	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model { return &scriptedModel{} }
 	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {

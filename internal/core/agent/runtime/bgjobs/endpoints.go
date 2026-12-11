@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// MaxEndpointsPerJob 限定单个后台作业最多追踪的探测端点数量上限。
 const (
 	MaxEndpointsPerJob = 16
 	httpProbeTimeout   = 700 * time.Millisecond
@@ -43,12 +44,7 @@ func DiscoverEndpoints(ctx context.Context, jobs []JobSnapshot) map[string][]Ser
 	}
 
 	parentMap, listeners, osErr := snapshotOSListeners(ctx)
-	childrenMap := map[int][]int{}
-	if osErr == nil {
-		for pid, ppid := range parentMap {
-			childrenMap[ppid] = append(childrenMap[ppid], pid)
-		}
-	}
+	childrenMap := buildChildrenMap(parentMap, osErr == nil)
 
 	for _, job := range active {
 		advByPort := map[int]AdvertisedURL{}
@@ -114,6 +110,72 @@ func DiscoverEndpoints(ctx context.Context, jobs []JobSnapshot) map[string][]Ser
 		}
 	}
 	return out
+}
+
+// discoverLocalTCPListeners 仅基于 OS 监听套接字快照确认指定运行中后台进程树是否正在 LISTEN 本机 TCP 端口（零 HTTP 探测延迟）。
+func discoverLocalTCPListeners(
+	ctx context.Context,
+	snapFn func(context.Context) (map[int]int, []tcpListener, error),
+	jobs []JobSnapshot,
+) map[string][]tcpListener {
+	if snapFn == nil {
+		snapFn = snapshotOSListeners
+	}
+	var active []JobSnapshot
+	for _, j := range jobs {
+		if j.FinishedAt == nil && j.PID > 0 {
+			active = append(active, j)
+		}
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	parentMap, listeners, err := snapFn(ctx)
+	if err != nil || len(listeners) == 0 {
+		return nil
+	}
+	childrenMap := buildChildrenMap(parentMap, true)
+	out := make(map[string][]tcpListener)
+	for _, job := range active {
+		desc := collectDescendants(job.PID, childrenMap)
+		seen := map[string]bool{}
+		var matched []tcpListener
+		for _, l := range listeners {
+			if !desc[l.PID] || l.Port <= 0 || !isLocalListenerHost(l.Host) {
+				continue
+			}
+			host := normalizeLocalHost(l.Host)
+			key := fmt.Sprintf("%s:%d", host, l.Port)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			matched = append(matched, tcpListener{PID: l.PID, Host: host, Port: l.Port})
+			if len(matched) >= MaxEndpointsPerJob {
+				break
+			}
+		}
+		if len(matched) > 0 {
+			out[job.ID] = matched
+		}
+	}
+	return out
+}
+
+func buildChildrenMap(parentMap map[int]int, ok bool) map[int][]int {
+	childrenMap := map[int][]int{}
+	if !ok {
+		return childrenMap
+	}
+	for pid, ppid := range parentMap {
+		childrenMap[ppid] = append(childrenMap[ppid], pid)
+	}
+	return childrenMap
+}
+
+func isLocalListenerHost(host string) bool {
+	clean := normalizeLocalHost(host)
+	return clean == "127.0.0.1" || clean == "localhost"
 }
 
 func collectDescendants(rootPID int, children map[int][]int) map[int]bool {

@@ -3,7 +3,6 @@ package content
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 var (
@@ -155,42 +156,13 @@ func (s *DocumentStore) SaveBytes(sessionID string, data []byte, mime, name stri
 	return &DocumentRef{ID: id, Name: resolved, Bytes: len(data)}, nil
 }
 
-func writeDocAtomic(dir, target string, data []byte) error {
-	var randBuf [6]byte
-	if _, err := rand.Read(randBuf[:]); err != nil {
-		return fmt.Errorf("mcp documents: rand tmp name: %w", err)
-	}
-	tmp := filepath.Join(dir, ".tmp-"+hex.EncodeToString(randBuf[:]))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("mcp documents: create tmp: %w", err)
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = f.Close() // 异常提前退出时关闭临时文件描述符
-		}
-		_ = os.Remove(tmp) // 清理未成功 rename 的临时文件，成功 rename 后忽略 ErrNotExist
-	}()
-	if _, werr := f.Write(data); werr != nil {
-		return fmt.Errorf("mcp documents: write body: %w", werr)
-	}
-	if serr := f.Sync(); serr != nil {
-		return fmt.Errorf("mcp documents: sync: %w", serr)
-	}
-	if cerr := f.Close(); cerr != nil {
-		return fmt.Errorf("mcp documents: close: %w", cerr)
-	}
-	closed = true
-	if cherr := os.Chmod(tmp, 0o600); cherr != nil {
-		return fmt.Errorf("mcp documents: chmod: %w", cherr)
-	}
-	if rerr := os.Rename(tmp, target); rerr != nil {
+func writeDocAtomic(_, target string, data []byte) error {
+	if err := atomicfile.WritePrivate(target, data); err != nil {
 		// 内容寻址快照若已被并发写入就绪，直接复用目标文件。
 		if info, serr := os.Lstat(target); serr == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)) {
 			return nil
 		}
-		return fmt.Errorf("mcp documents: rename: %w", rerr)
+		return fmt.Errorf("mcp documents: write atomic: %w", err)
 	}
 	return nil
 }

@@ -63,7 +63,7 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	h.app.setGateway(testGateway)
 	h.tester.Resize(1280, 860)
 
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	wideDockedBeforeDone := h.app.Overlays.EnvCard.RightPlanDocked
 	baseDockHBeforeDone := cp.EnsureComposerDockH().Peek()
 
-	// 4. 推进全部步骤完成进入 PhaseDone（即使携带 PlanReport）：计划卡片平滑退场消失、绝不渲染总报告/验证结论/查看完整报告，dockH 精准归回纯输入框高度！
+	// 4. 推进全部步骤完成进入 PhaseDone：计划卡片平滑退场消失、绝不渲染总报告/验证结论/查看完整报告，dockH 精准归回纯输入框高度！
 	curSteps := plans.Get(sess.ID).Plan.Steps
 	doneTodos := make([]workflow.TodoItem, len(curSteps))
 	for i, sp := range curSteps {
@@ -295,13 +295,6 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 	doneDetails, _ := json.Marshal(workflow.TodoDetails{
 		Goal:  draftPlan.Goal,
 		Todos: doneTodos,
-		Report: &workflow.PlanReport{
-			Summary:        "全部 4 步均已落地并通过门禁验证。",
-			Highlights:     []string{"打通 Draft 原地编辑与 AI Review 合并", "完成同实例原地变形与报告汇聚"},
-			FilesChanged:   []string{"internal/app/chat/transcript/cards/todo_card.go"},
-			Verification:   "go test -race 全绿",
-			CompletedCount: len(doneTodos),
-		},
 	})
 	plans.SyncFromToolDone(sess.ID, draftPlan.Goal, "todo_write", doneDetails, nil)
 	h.app.Signals.Notify()
@@ -341,13 +334,13 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 			Items: []agentstatus.AgentItem{{ID: "sa-1", Title: "核验双栏联动", Role: "verify", Avatar: display.Avatar{Color: "blue"}, MascotState: mascot.StateWriting, State: agentstatus.StateWorking}},
 		},
 	}
-	if h.app.RT.Plugins == nil {
-		h.app.RT.Plugins = stateplugins.NewRegistry()
+	if h.app.RT.Ext.Plugins == nil {
+		h.app.RT.Ext.Plugins = stateplugins.NewRegistry()
 	}
-	if err := h.app.RT.Plugins.Register(spyStatus); err != nil {
+	if err := h.app.RT.Ext.Plugins.Register(spyStatus); err != nil {
 		t.Fatalf("注册 spy006AgentStatusPlugin 失败: %v", err)
 	}
-	if err := h.app.RT.Plugins.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
+	if err := h.app.RT.Ext.Plugins.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("激活 spy006AgentStatusPlugin 失败: %v", err)
 	}
 	h.app.Signals.Notify(kit.DomainPlugins, kit.DomainChat, kit.DomainPanel)
@@ -363,7 +356,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed006And018(t *testing.T) 
 	h.app.setGateway(testGateway)
 	h.tester.Resize(1200, 820)
 
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -446,7 +439,7 @@ func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 		t.Fatalf("write demo file: %v", err)
 	}
 
-	sess, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{CWD: tmpDir})
+	sess, err := h.app.RT.Data.Store.CreateWithOptions(context.Background(), session.CreateOptions{CWD: tmpDir})
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -571,7 +564,7 @@ func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 	}
 
 	// 6. 验证 OnOpenSubagent 支持按 ToolCallID 反查并精准聚焦子 Agent 面板。
-	if rawPlugin, ok := h.app.RT.Plugins.Plugin(subagentsdomain.PluginID); ok {
+	if rawPlugin, ok := h.app.RT.Ext.Plugins.Plugin(subagentsdomain.PluginID); ok {
 		if saPlugin, ok := rawPlugin.(*collabsubagents.Plugin); ok {
 			_ = saPlugin.Registry().Store().SaveTaskMemory(subagentsdomain.TaskRecord{
 				ID: "task-dual-9", ParentID: sess.ID, SessionID: "child-sess-9",

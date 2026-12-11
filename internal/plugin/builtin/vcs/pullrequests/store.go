@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/vault"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 )
@@ -87,7 +88,7 @@ func (s *Store) loadDisk() error {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		ts := s.clock().UTC().Format("20060102T150405")
 		backupPath := fmt.Sprintf("%s.bad-%s", s.path, ts)
-		if rerr := os.Rename(s.path, backupPath); rerr != nil {
+		if rerr := atomicfile.RenameWithRetry(s.path, backupPath); rerr != nil {
 			return fmt.Errorf("accounts file corrupted (%s): %w (backup rename failed: %v)", s.path, err, rerr)
 		}
 		return fmt.Errorf("accounts file corrupted and backed up to %s: %w", backupPath, err)
@@ -338,15 +339,7 @@ func (s *Store) persistLocked(list []forge.Account) error {
 		return err
 	}
 	payload = append(payload, '\n')
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", s.path, os.Getpid(), newAccountID()[:8])
-	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.WritePrivate(s.path, payload)
 }
 
 func newAccountID() string {

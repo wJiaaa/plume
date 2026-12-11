@@ -285,7 +285,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.Rail
 		mainBtn.OnClick(func() {
 			a.CloseTransientPopovers()
 			a.SessionList.RailMeter.Suppressed = OverflowID
-			a.Overlays.CmdKOpen = false
+			a.Overlays.CmdK.Open = false
 			a.SkinStudio.DialogOpen = false
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 			if a.host.OpenPluginSettings != nil && item.PluginID != "" {

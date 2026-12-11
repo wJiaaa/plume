@@ -94,6 +94,216 @@ func mergeUniquePlanFiles(groups ...[]string) []string {
 	return out
 }
 
+func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execStepSnap {
+	_ = planRev()
+	_ = a.Signals.Watch(kit.DomainChat)
+	plans := a.AgentRuntime.Workflow.Plans
+	if plans == nil {
+		return execStepSnap{}
+	}
+	st := plans.Get(sid)
+	if st == nil || st.Plan == nil {
+		return execStepSnap{}
+	}
+	up, docDir := st.Plan, ""
+	if strings.TrimSpace(up.PlanFile) != "" {
+		docDir = filepath.Dir(up.PlanFile)
+	}
+	tl := a.lookupTodoTimeline(sid)
+	fullGoal := strings.TrimSpace(tl.FullGoal)
+	if fullGoal == "" {
+		fullGoal = strings.TrimSpace(up.DisplayGoal())
+	}
+	var (
+		doneCnt, failCnt, skipCnt, totalSec int
+		outline                             = make([]execOutlineStep, 0, len(up.Steps))
+		selIdx                              = -1
+		selStep                             corewf.PlanStep
+	)
+	for i, step := range up.Steps {
+		meta := tl.StepMeta[step.ID]
+		dur := step.DurationSec
+		if dur <= 0 {
+			dur = meta.DurationSec
+		}
+		switch step.State {
+		case corewf.TodoCompleted:
+			doneCnt++
+			if dur > 0 {
+				totalSec += dur
+			}
+		case corewf.TodoFailed:
+			failCnt++
+		case corewf.TodoSkipped:
+			skipCnt++
+		}
+		outline = append(outline, execOutlineStep{
+			id: step.ID, title: step.Title, state: effectiveStepStatus(up.Phase, step.State), durationSec: dur,
+		})
+		if step.ID == stepID {
+			selIdx = i
+			selStep = corewf.ClonePlanStep(step)
+			if selStep.DurationSec <= 0 && meta.DurationSec > 0 {
+				selStep.DurationSec = meta.DurationSec
+			}
+			if selStep.Error == "" && meta.Error != "" {
+				selStep.Error = meta.Error
+			}
+			if selStep.Note == "" && meta.Note != "" {
+				selStep.Note = meta.Note
+			}
+		}
+	}
+	if totalSec <= 0 && tl.TotalDoneSec > 0 {
+		totalSec = tl.TotalDoneSec
+	}
+	if selIdx < 0 {
+		return execStepSnap{
+			total: len(up.Steps), phase: up.Phase, docDir: docDir, fullGoal: fullGoal,
+			doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec, outline: outline,
+		}
+	}
+	selMeta := tl.StepMeta[selStep.ID]
+	subs := slices.Clone(selMeta.Substeps)
+	if len(subs) == 0 && len(selStep.Substeps) > 0 {
+		for idx, raw := range selStep.Substeps {
+			if txt := strings.TrimSpace(raw); txt != "" {
+				subs = append(subs, statewf.TodoSubstepMeta{
+					ID: fmt.Sprintf("lit-%s-%d", selStep.ID, idx), Kind: statewf.InferSubstepKindFromText(txt),
+					Literal: txt, State: statewf.TodoSubstepDone,
+				})
+			}
+		}
+	}
+	return execStepSnap{
+		found: true, step: selStep, index: selIdx, total: len(up.Steps), phase: up.Phase, docDir: docDir,
+		fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
+		summary: strings.TrimSpace(selMeta.Summary), substeps: subs,
+		mergedFiles: mergeUniquePlanFiles(selStep.Files, selMeta.Files), outline: outline,
+	}
+}
+
+func (a *view) buildExecStepHeadCard(keyPrefix string, rc planReactiveColors, snapMemo *ui.Memo[execStepSnap], msgsFn func() locales.Messages) {
+	planSectionCard(keyPrefix+"-head", func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(10), s.MinWidth(0)).Children(func() {
+			ui.Box().Style(s.Margin(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
+				planStatusGlyph(keyPrefix+"-glyph", func() corewf.TodoStatus {
+					sn := snapMemo.Get()
+					return effectiveStepStatus(sn.phase, sn.step.State)
+				}, a.ReduceMotion)
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+				ui.Text(func() string { return snapMemo.Get().step.Title }).Style(
+					s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
+					s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+				)
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
+					planPillBadge(keyPrefix+"-pos", func() string {
+						sn := snapMemo.Get()
+						return msgsFn().PlanDetailStepCounter(sn.index+1, sn.total)
+					}, false, planMutedBadgeColors)
+					planPillBadge(keyPrefix+"-st", func() string {
+						sn := snapMemo.Get()
+						return planStepStateLabel(effectiveStepStatus(sn.phase, sn.step.State), msgsFn())
+					}, true, func(cur theme.Palette) planBadgeColors {
+						sn := snapMemo.Get()
+						return planStepStateColors(effectiveStepStatus(sn.phase, sn.step.State), cur)
+					})
+					ui.Show(func() bool { return formatPlanDuration(snapMemo.Get().step.DurationSec) != "" }, func() {
+						ui.Row().Style(s.Height(theme.HeightXS), s.Padding(0, 4), s.Gap(4), s.Align(s.Center)).Children(func() {
+							ui.Icon(icons.Clock).Style(s.Width(11), s.Height(11), s.TextColor(rc.inkFaint), s.NoShrink(true))
+							ui.Text(func() string { return formatPlanDuration(snapMemo.Get().step.DurationSec) }).Style(
+								s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(rc.inkMuted), s.SingleLine(true),
+							)
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveColors, snapMemo *ui.Memo[execStepSnap], msgsFn func() locales.Messages) {
+	ui.Column().Key(keyPrefix+"-error-card").Style(
+		s.Width(s.Fill), s.Padding(12, 14), s.Gap(9), s.BorderWidth(1), s.NoShrink(true),
+		theme.StyleOf(rc.pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Background(cur.Danger.Alpha(theme.Lerp(0.07, 0.13, cur.DarkMix))),
+				s.BorderColor(cur.Danger.Alpha(theme.Lerp(0.28, 0.36, cur.DarkMix))),
+			)
+		}),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Icon(icons.CircleAlert).Style(s.Width(14), s.Height(14), s.TextColor(rc.danger), s.NoShrink(true))
+			ui.Text(func() string { return msgsFn().PlanNodeErrorHeading() }).Style(
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(rc.danger), s.SingleLine(true),
+			)
+		})
+		ui.Show(func() bool { return strings.TrimSpace(snapMemo.Get().step.Error) != "" }, func() {
+			ui.Text(func() string { return snapMemo.Get().step.Error }).Style(
+				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+			)
+		})
+		if a.host.OnRetryStep != nil || a.host.OnSkipStep != nil {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				if a.host.OnRetryStep != nil {
+					action.Button(action.ButtonSpec{
+						Key: keyPrefix + "-retry", Icon: icons.RotateCcw,
+						Label: func() string { return msgsFn().PlanNodeRetryButton() },
+						Tone:  action.TonePrimary, Size: action.SizeMD, IconSize: 12,
+						OnClick: func() { a.host.OnRetryStep(stepID) },
+					})
+				}
+				if a.host.OnSkipStep != nil {
+					action.Button(action.ButtonSpec{
+						Key: keyPrefix + "-skip", Icon: icons.SkipForward,
+						Label: func() string { return msgsFn().PlanNodeSkipButton() },
+						Tone:  action.ToneOutline, Size: action.SizeMD, IconSize: 12,
+						OnClick: func() { a.host.OnSkipStep(stepID) },
+					})
+				}
+			})
+		}
+	})
+}
+
+func (a *view) buildExecStepDesignCard(
+	keyPrefix, docDir string, rc planReactiveColors, snapMemo *ui.Memo[execStepSnap],
+	designMDSig *ui.Signal[string], notesKey *ui.Memo[string], msgsFn func() locales.Messages, zhFn func() bool,
+) {
+	planSectionCard(keyPrefix+"-design", func() {
+		planSectionHeading(func() string {
+			sn := snapMemo.Get()
+			if strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" && len(sn.step.Comments) == 0 && sn.summary != "" {
+				if zhFn() {
+					return "执行摘要"
+				}
+				return "Delivery Summary"
+			}
+			return msgsFn().PlanNodeDesignHeading()
+		}, "", nil)
+		ui.Show(func() bool { return strings.TrimSpace(designMDSig.Get()) != "" }, func() {
+			a.buildPlanMarkdownBlock(keyPrefix+"-design-md", designMDSig, docDir)
+		})
+		ui.DynamicOn(notesKey.Get, func(_ string) {
+			sn := ui.Untrack(snapMemo.Get)
+			if strings.TrimSpace(sn.step.Note) != "" {
+				ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(rc.inkMuted), s.Width(s.Fill))
+			}
+			if sn.summary != "" && sn.summary != strings.TrimSpace(sn.step.Note) {
+				ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(rc.ink), s.Width(s.Fill))
+			}
+			for idx, cm := range sn.step.Comments {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(5, 6), s.Gap(6), s.Align(s.Start)).Children(func() {
+					ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(rc.inkFaint), s.NoShrink(true))
+					ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkMuted), s.Grow(1), s.MinWidth(0))
+				})
+			}
+		})
+	})
+}
+
 func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func() uint64, scrollSt *ui.ScrollState) {
 	c := ui.Current()
 	rc := newPlanReactiveColors()
@@ -103,103 +313,13 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 		return loc == "" || strings.HasPrefix(loc, "zh")
 	}
 	plans := a.AgentRuntime.Workflow.Plans
-
-	readSnap := func() execStepSnap {
-		_ = planRev()
-		_ = a.Signals.Watch(kit.DomainChat)
-		if plans == nil {
-			return execStepSnap{}
-		}
-		st := plans.Get(sid)
-		if st == nil || st.Plan == nil {
-			return execStepSnap{}
-		}
-		up, docDir := st.Plan, ""
-		if strings.TrimSpace(up.PlanFile) != "" {
-			docDir = filepath.Dir(up.PlanFile)
-		}
-		tl := a.lookupTodoTimeline(sid)
-		fullGoal := strings.TrimSpace(tl.FullGoal)
-		if fullGoal == "" {
-			fullGoal = strings.TrimSpace(up.DisplayGoal())
-		}
-		var (
-			doneCnt, failCnt, skipCnt, totalSec int
-			outline                             = make([]execOutlineStep, 0, len(up.Steps))
-			selIdx                              = -1
-			selStep                             corewf.PlanStep
-		)
-		for i, step := range up.Steps {
-			meta := tl.StepMeta[step.ID]
-			dur := step.DurationSec
-			if dur <= 0 {
-				dur = meta.DurationSec
-			}
-			switch step.State {
-			case corewf.TodoCompleted:
-				doneCnt++
-				if dur > 0 {
-					totalSec += dur
-				}
-			case corewf.TodoFailed:
-				failCnt++
-			case corewf.TodoSkipped:
-				skipCnt++
-			}
-			outline = append(outline, execOutlineStep{
-				id: step.ID, title: step.Title, state: effectiveStepStatus(up.Phase, step.State), durationSec: dur,
-			})
-			if step.ID == stepID {
-				selIdx = i
-				selStep = corewf.ClonePlanStep(step)
-				if selStep.DurationSec <= 0 && meta.DurationSec > 0 {
-					selStep.DurationSec = meta.DurationSec
-				}
-				if selStep.Error == "" && meta.Error != "" {
-					selStep.Error = meta.Error
-				}
-				if selStep.Note == "" && meta.Note != "" {
-					selStep.Note = meta.Note
-				}
-			}
-		}
-		if totalSec <= 0 && tl.TotalDoneSec > 0 {
-			totalSec = tl.TotalDoneSec
-		}
-		if selIdx < 0 {
-			return execStepSnap{
-				total: len(up.Steps), phase: up.Phase, docDir: docDir, fullGoal: fullGoal,
-				doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec, outline: outline,
-			}
-		}
-		selMeta := tl.StepMeta[selStep.ID]
-		subs := slices.Clone(selMeta.Substeps)
-		if len(subs) == 0 && len(selStep.Substeps) > 0 {
-			for idx, raw := range selStep.Substeps {
-				if txt := strings.TrimSpace(raw); txt != "" {
-					subs = append(subs, statewf.TodoSubstepMeta{
-						ID: fmt.Sprintf("lit-%s-%d", selStep.ID, idx), Kind: statewf.InferSubstepKindFromText(txt),
-						Literal: txt, State: statewf.TodoSubstepDone,
-					})
-				}
-			}
-		}
-		return execStepSnap{
-			found: true, step: selStep, index: selIdx, total: len(up.Steps), phase: up.Phase, docDir: docDir,
-			fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
-			summary: strings.TrimSpace(selMeta.Summary), substeps: subs,
-			mergedFiles: mergeUniquePlanFiles(selStep.Files, selMeta.Files), outline: outline,
-		}
-	}
+	readSnap := func() execStepSnap { return a.readExecStepSnap(sid, stepID, planRev) }
 
 	initSnap := ui.Untrack(readSnap)
 	if !initSnap.found {
 		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key:       fmt.Sprintf("plan-exec-empty-%d", tabID),
-			Icon:      icons.ListChecks,
-			IconSize:  26,
-			Title:     locales.PlanDetailNoStepSelected,
-			PadBottom: 20,
+			Key: fmt.Sprintf("plan-exec-empty-%d", tabID), Icon: icons.ListChecks, IconSize: 26,
+			Title: locales.PlanDetailNoStepSelected, PadBottom: 20,
 		})
 		return
 	}
@@ -244,7 +364,6 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 
 	keyPrefix := fmt.Sprintf("plan-exec-%d-%s", tabID, stepID)
 	a.buildPlanDetailScrollBody(keyPrefix+"-scroll", scrollSt, func() {
-		// 1. 计划总览摘要条（完整未截断计划总目标 + 3px 细腻进度条 + 步数/耗时统计）
 		ui.Show(func() bool {
 			sn := snapMemo.Get()
 			return sn.fullGoal != "" || sn.total > 1
@@ -253,140 +372,24 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			planLineDivider()
 		})
 
-		// 2. 当前选中节点标题、与中栏同源的 3×2 六点脉冲状态图标与极简元信息（零套娃边框）
-		planSectionCard(keyPrefix+"-head", func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(10), s.MinWidth(0)).Children(func() {
-				ui.Box().Style(s.Margin(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
-					planStatusGlyph(keyPrefix+"-glyph", func() corewf.TodoStatus {
-						sn := snapMemo.Get()
-						return effectiveStepStatus(sn.phase, sn.step.State)
-					}, a.ReduceMotion)
-				})
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-					ui.Text(func() string { return snapMemo.Get().step.Title }).Style(
-						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
-						s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
-					)
-					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-						planPillBadge(keyPrefix+"-pos", func() string {
-							sn := snapMemo.Get()
-							return msgsFn().PlanDetailStepCounter(sn.index+1, sn.total)
-						}, false, planMutedBadgeColors)
-						planPillBadge(keyPrefix+"-st", func() string {
-							sn := snapMemo.Get()
-							return planStepStateLabel(effectiveStepStatus(sn.phase, sn.step.State), msgsFn())
-						}, true, func(cur theme.Palette) planBadgeColors {
-							sn := snapMemo.Get()
-							return planStepStateColors(effectiveStepStatus(sn.phase, sn.step.State), cur)
-						})
-						ui.Show(func() bool { return formatPlanDuration(snapMemo.Get().step.DurationSec) != "" }, func() {
-							ui.Row().Style(s.Height(theme.HeightXS), s.Padding(0, 4), s.Gap(4), s.Align(s.Center)).Children(func() {
-								ui.Icon(icons.Clock).Style(s.Width(11), s.Height(11), s.TextColor(rc.inkFaint), s.NoShrink(true))
-								ui.Text(func() string { return formatPlanDuration(snapMemo.Get().step.DurationSec) }).Style(
-									s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(rc.inkMuted), s.SingleLine(true),
-								)
-							})
-						})
-					})
-				})
-			})
-		})
+		a.buildExecStepHeadCard(keyPrefix, rc, snapMemo, msgsFn)
 
-		// 3. 失败报错区 + 内联 Retry / Skip（仅在失败态呈现）
 		ui.Show(func() bool {
 			sn := snapMemo.Get()
 			return sn.step.State == corewf.TodoFailed || strings.TrimSpace(sn.step.Error) != ""
 		}, func() {
-			ui.Column().Key(keyPrefix+"-error-card").Style(
-				s.Width(s.Fill), s.Padding(12, 14), s.Gap(9), s.BorderWidth(1), s.NoShrink(true),
-				theme.StyleOf(rc.pal, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RBtn),
-						s.Background(cur.Danger.Alpha(theme.Lerp(0.07, 0.13, cur.DarkMix))),
-						s.BorderColor(cur.Danger.Alpha(theme.Lerp(0.28, 0.36, cur.DarkMix))),
-					)
-				}),
-			).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(14), s.Height(14), s.TextColor(rc.danger), s.NoShrink(true))
-					ui.Text(func() string { return msgsFn().PlanNodeErrorHeading() }).Style(
-						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(rc.danger), s.SingleLine(true),
-					)
-				})
-				ui.Show(func() bool { return strings.TrimSpace(snapMemo.Get().step.Error) != "" }, func() {
-					ui.Text(func() string { return snapMemo.Get().step.Error }).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
-					)
-				})
-				if a.host.OnRetryStep != nil || a.host.OnSkipStep != nil {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						if a.host.OnRetryStep != nil {
-							action.Button(action.ButtonSpec{
-								Key:      keyPrefix + "-retry",
-								Icon:     icons.RotateCcw,
-								Label:    func() string { return msgsFn().PlanNodeRetryButton() },
-								Tone:     action.TonePrimary,
-								Size:     action.SizeMD,
-								IconSize: 12,
-								OnClick:  func() { a.host.OnRetryStep(stepID) },
-							})
-						}
-						if a.host.OnSkipStep != nil {
-							action.Button(action.ButtonSpec{
-								Key:      keyPrefix + "-skip",
-								Icon:     icons.SkipForward,
-								Label:    func() string { return msgsFn().PlanNodeSkipButton() },
-								Tone:     action.ToneOutline,
-								Size:     action.SizeMD,
-								IconSize: 12,
-								OnClick:  func() { a.host.OnSkipStep(stepID) },
-							})
-						}
-					})
-				}
-			})
+			a.buildExecStepErrorCard(keyPrefix, stepID, rc, snapMemo, msgsFn)
 		})
 
-		// 4. 计划节点设计说明、AI 交付摘要与批注（直出纯净文档正文，零套娃外框）
 		ui.Show(func() bool {
 			sn := snapMemo.Get()
 			return strings.TrimSpace(sn.step.DetailMarkdown) != "" || len(sn.step.Comments) > 0 ||
 				strings.TrimSpace(sn.step.Note) != "" || sn.summary != ""
 		}, func() {
 			planLineDivider()
-			planSectionCard(keyPrefix+"-design", func() {
-				planSectionHeading(func() string {
-					sn := snapMemo.Get()
-					if strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" && len(sn.step.Comments) == 0 && sn.summary != "" {
-						if zhFn() {
-							return "执行摘要"
-						}
-						return "Delivery Summary"
-					}
-					return msgsFn().PlanNodeDesignHeading()
-				}, "", nil)
-				ui.Show(func() bool { return strings.TrimSpace(designMDSig.Get()) != "" }, func() {
-					a.buildPlanMarkdownBlock(keyPrefix+"-design-md", designMDSig, initSnap.docDir)
-				})
-				ui.DynamicOn(notesKey.Get, func(_ string) {
-					sn := ui.Untrack(snapMemo.Get)
-					if strings.TrimSpace(sn.step.Note) != "" {
-						ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(rc.inkMuted), s.Width(s.Fill))
-					}
-					if sn.summary != "" && sn.summary != strings.TrimSpace(sn.step.Note) {
-						ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(rc.ink), s.Width(s.Fill))
-					}
-					for idx, cm := range sn.step.Comments {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(5, 6), s.Gap(6), s.Align(s.Start)).Children(func() {
-							ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(rc.inkFaint), s.NoShrink(true))
-							ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkMuted), s.Grow(1), s.MinWidth(0))
-						})
-					}
-				})
-			})
+			a.buildExecStepDesignCard(keyPrefix, initSnap.docDir, rc, snapMemo, designMDSig, notesKey, msgsFn, zhFn)
 		})
 
-		// 5. 本步真实操作明细（创建/编辑/读取/命令/测试/子智能体，点击文件项直达预览）
 		ui.Show(func() bool { return len(snapMemo.Get().substeps) > 0 }, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-activity-card", func() {
@@ -397,7 +400,6 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			})
 		})
 
-		// 6. 计划节点声明的目标文件与实际产出文件（极简无框 + 1px 行分隔，点击打开预览）
 		ui.Show(func() bool { return len(snapMemo.Get().mergedFiles) > 0 }, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-files-card", func() {
@@ -417,7 +419,6 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			})
 		})
 
-		// 7. 纯空白态克制说明（仅在尚无设计说明、无交付摘要、无操作明细且无文件时显示，避免整页大白板）
 		ui.Show(func() bool {
 			sn := snapMemo.Get()
 			return strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" &&
@@ -426,7 +427,6 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			buildPlanEmptyStepHint(keyPrefix+"-hint", rc, snapMemo, zhFn)
 		})
 
-		// 8. 全部步骤大纲列表（单页纵览全部进度，点击任意步即时切换详情聚焦）
 		ui.Show(func() bool { return len(snapMemo.Get().outline) > 1 }, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-outline-card", func() {

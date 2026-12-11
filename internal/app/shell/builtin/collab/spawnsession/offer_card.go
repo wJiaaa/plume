@@ -135,12 +135,12 @@ func (p *Plugin) buildOfferCard(m locales.Messages, paneID string, offer domain.
 					s.Width(s.Fill), s.Padding(4, 16, 12, 16), s.Align(s.Center), s.Gap(6), s.Wrap(true),
 				).Children(func() {
 					buildSpawnActionBtn(r, spawnBtnSpec{
-						key:       barKey + "-never",
-						labelFn:   func() string { return readTxt().offerNeverAskBtn },
-						tooltipFn: func() string { return readTxt().offerNeverTip },
-						icon:      icons.BellOff,
-						iconSize:  14,
-						height:    32,
+						key:      barKey + "-never",
+						label:    func() string { return readTxt().offerNeverAskBtn },
+						tooltip:  func() string { return readTxt().offerNeverTip },
+						icon:     icons.BellOff,
+						iconSize: 14,
+						height:   32,
 						onClick: func() {
 							p.svc.ResolveOffer(offer.ID, domain.OfferDecision{Action: domain.OfferNeverAsk})
 						},
@@ -148,7 +148,7 @@ func (p *Plugin) buildOfferCard(m locales.Messages, paneID string, offer domain.
 					ui.Spacer()
 					buildSpawnActionBtn(r, spawnBtnSpec{
 						key:      barKey + "-stay",
-						labelFn:  func() string { return readTxt().offerStayHereBtn },
+						label:    func() string { return readTxt().offerStayHereBtn },
 						icon:     icons.MessageCircle,
 						iconSize: 14,
 						height:   32,
@@ -159,13 +159,13 @@ func (p *Plugin) buildOfferCard(m locales.Messages, paneID string, offer domain.
 					ui.Row().Style(s.Margin(0, 0, 0, 6), s.MinWidth(0), s.Align(s.Center), s.Gap(4)).Children(func() {
 						p.buildCompactModelControls(r, m, readTxt, barKey, draft, appReduced, true)
 						buildSpawnActionBtn(r, spawnBtnSpec{
-							key:       barKey + "-open",
-							labelFn:   func() string { return readTxt().offerOpenNewBtn },
-							tooltipFn: func() string { return readTxt().offerNewTip },
-							icon:      icons.SquarePen,
-							iconSize:  14,
-							height:    32,
-							primary:   true,
+							key:      barKey + "-open",
+							label:    func() string { return readTxt().offerOpenNewBtn },
+							tooltip:  func() string { return readTxt().offerNewTip },
+							icon:     icons.SquarePen,
+							iconSize: 14,
+							height:   32,
+							primary:  true,
 							onClick: func() {
 								p.svc.ResolveOffer(offer.ID, domain.OfferDecision{
 									Action:         domain.OfferAccept,

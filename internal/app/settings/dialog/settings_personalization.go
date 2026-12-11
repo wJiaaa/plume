@@ -24,16 +24,16 @@ func (a *view) deactivatePersonalizationSettings() {
 }
 
 func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
-	if a.RT != nil && a.RT.PromptPresets != nil {
-		return a.RT.PromptPresets
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.PromptPresets != nil {
+		return a.RT.Data.PromptPresets
 	}
 	trashFn := a.Host.TrashPathFn
 	if trashFn == nil {
 		trashFn = mygo.Shell.TrashItem
 	}
 	if a.RT != nil {
-		a.RT.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
-		return a.RT.PromptPresets
+		a.RT.Data.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
+		return a.RT.Data.PromptPresets
 	}
 	return prompt.NewPresetStore(a.DataDir, trashFn)
 }

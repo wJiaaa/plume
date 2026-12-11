@@ -54,7 +54,9 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 		AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers },
 	}
 	tc.TurnHost = &turnhost.Host{
-		CreateTurnModel: func(m state.ComposerModel) agent.Model { return noopModel{} },
+		TurnOps: turnhost.TurnOps{
+			CreateTurnModel: func(m state.ComposerModel) agent.Model { return noopModel{} },
+		},
 	}
 	return a, st, sc, tc, updates
 }

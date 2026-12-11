@@ -379,8 +379,7 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 		}
 		return nil
 	}
-	host.GitBranches = readBranches()
-	host.GitBranchesFunc = func() *gitutil.BranchList {
+	host.GitBranches = func() *gitutil.BranchList {
 		_ = a.Signals.Watch(kit.DomainComposer)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return readBranches()

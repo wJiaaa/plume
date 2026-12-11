@@ -82,7 +82,7 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 				s.Padding(theme.Space16, theme.Space16, theme.Space24, theme.Space16),
 				s.Gap(theme.Space2),
 			).Children(func() {
-				buildSearchHeader(c, st, data, resolveData, lblFn, querySig, rev, notify, host)
+				buildSearchHeader(st, data, resolveData, lblFn, querySig, rev, notify, host)
 
 				ui.Box().Style(s.Height(theme.Space6), s.NoShrink(true))
 
@@ -112,12 +112,23 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 				})
 
 				type startSectionsKey struct {
-					rev    uint64
-					query  string
-					locale string
+					query       string
+					locale      string
+					sectionsSig uint64
 				}
 				ui.DynamicOn(func() startSectionsKey {
-					return startSectionsKey{rev: rev.Get(), query: querySig.Get(), locale: c.Locale()}
+					_ = rev.Get()
+					query := querySig.Get()
+					loc := c.Locale()
+					lbl := LabelsFor(loc)
+					curData := resolveData(loc)
+					filteredQuick := FilterQuickEntries(curData.Quick, curData.PluginItems, query)
+					filteredSec := BuildFilteredSections(curData.Sections, host.IsSectionHidden, query, lbl)
+					return startSectionsKey{
+						query:       query,
+						locale:      loc,
+						sectionsSig: startSectionsSignature(st, filteredQuick, filteredSec, strings.TrimSpace(query) != ""),
+					}
 				}, func(k startSectionsKey) {
 					lbl := LabelsFor(k.locale)
 					curData := resolveData(k.locale)
@@ -140,8 +151,68 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 	})
 }
 
+func startFnvMixU64(h, v uint64) uint64 {
+	const prime = 1099511628211
+	h ^= v
+	return h * prime
+}
+
+func startFnvMixStr(h uint64, s string) uint64 {
+	const prime = 1099511628211
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime
+	}
+	return startFnvMixU64(h, 0xff)
+}
+
+func startSectionsSignature(st *state.StartPaneState, filteredQuick []QuickEntry, filteredSec FilteredResult, searching bool) uint64 {
+	h := uint64(14695981039346656037)
+	if len(filteredQuick) == 0 {
+		h = startFnvMixU64(h, 1)
+	}
+	if filteredSec.HasAnyNonEmpty {
+		h = startFnvMixU64(h, 2)
+	}
+	h = startFnvMixU64(h, uint64(filteredSec.HiddenNonEmpty))
+	h = startFnvMixU64(h, uint64(len(filteredSec.Sections)))
+	for _, sec := range filteredSec.Sections {
+		expanded := searching || st.IsExpanded(string(sec.ID))
+		h = startFnvMixStr(h, string(sec.ID))
+		h = startFnvMixU64(h, uint64(sec.Count()))
+		if sec.Running {
+			h = startFnvMixU64(h, 3)
+		}
+		if expanded {
+			h = startFnvMixU64(h, 4)
+		}
+		h = startFnvMixStr(h, sec.ViewAllLabel)
+		if sec.OnViewAll != nil {
+			h = startFnvMixU64(h, 5)
+		}
+		visible := sec.Items
+		if !expanded && len(visible) > DefaultPreviewLimit {
+			visible = visible[:DefaultPreviewLimit]
+		} else if len(visible) > MaxExpandedItems {
+			visible = visible[:MaxExpandedItems]
+		}
+		h = startFnvMixU64(h, uint64(len(visible)))
+		for _, item := range visible {
+			h = startFnvMixStr(h, item.Key)
+			h = startFnvMixStr(h, item.Title)
+			h = startFnvMixStr(h, item.Subtitle)
+			h = startFnvMixStr(h, item.Trailing)
+			h = startFnvMixStr(h, item.Tooltip)
+			h = startFnvMixU64(h, uint64(item.Tone))
+			if item.Running {
+				h = startFnvMixU64(h, 6)
+			}
+		}
+	}
+	return h
+}
+
 func buildSearchHeader(
-	c *ui.Context,
 	st *state.StartPaneState,
 	data ViewData,
 	resolveData func(string) ViewData,
@@ -151,6 +222,7 @@ func buildSearchHeader(
 	notify func(),
 	host Host,
 ) {
+	c := ui.Current()
 	keyPrefix := data.KeyPrefix
 	ui.Row().Key(keyPrefix+"panel-start-search-row").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6),

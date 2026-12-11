@@ -30,8 +30,12 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			},
 		}
 		deps := CallbackDeps{
-			App:             app,
-			Host:            &Host{SyncOpenPanelsWorkspace: onSync},
+			App: app,
+			Host: &Host{
+				WorkspaceOps: WorkspaceOps{
+					SyncOpenPanelsWorkspace: onSync,
+				},
+			},
 			View:            view,
 			CurReply:        &curReply,
 			ScopeCWD:        cwd,

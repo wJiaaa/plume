@@ -109,7 +109,7 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 		Drafts: map[string]state.SessionDraft{},
 		RT: func() *state.Runtime {
 			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
-			rt.Plugins = reg
+			rt.Ext.Plugins = reg
 			t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 			return rt
 		}(),
@@ -276,7 +276,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if !tester.HasText("正在扫描 internal/app/shell/builtin/register.go") {
 		t.Fatalf("expected embedded ChildPane live message in dark theme; texts=%q", tester.Texts())
 	}
-	if h.app.RT.ApprovalClaims.IsClaimed("child-run") {
+	if h.app.RT.Collab.ApprovalClaims.IsClaimed("child-run") {
 		t.Fatal("subagents panel must NOT claim approvals so they bubble above main composer")
 	}
 
@@ -517,7 +517,7 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.RT.Store = store
+	h.app.RT.Data.Store = store
 	h.app.CurrentID = parent.ID
 	h.app.Composer.Panes.Primary.SessionID = parent.ID
 	h.plugin.hookStoreTruncation()

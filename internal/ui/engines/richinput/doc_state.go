@@ -166,11 +166,24 @@ func (s *State) SetMarkdown(md string, value *string) {
 	s.SetMarkdownWithChips(md, value, nil, s.lastAvailW, s.lastFontSize, s.lastLineHeight)
 }
 
+// ClearIMEPreedit 清空当前 IME 组合输入态与预编辑串，适用于跨会话复用输入框时的状态隔离。
+func (s *State) ClearIMEPreedit() {
+	if s == nil {
+		return
+	}
+	if s.Composing() || s.PreeditText() != "" {
+		s.setIMEPreedit("")
+		return
+	}
+	s.imeGen++
+}
+
 // SetMarkdownWithChips 用指定 Markdown 与当前芯片清单重置文档内容、清空撤销栈并同步写回 value。
 func (s *State) SetMarkdownWithChips(md string, value *string, chips []InlineChip, availW, fontSize, lineHeight float32) {
 	s.rememberChipMetrics(availW, fontSize, lineHeight)
 	doc := s.EnsureDoc()
 	doc.SetText(s.parseMarkdownWithChips(md, chips, s.lastAvailW, s.lastFontSize, s.lastLineHeight))
+	doc.SetTypingAttributes(richtext.Attributes{})
 	n := doc.Text().Len()
 	doc.SetSelection(n, n)
 	if value != nil {
@@ -179,6 +192,7 @@ func (s *State) SetMarkdownWithChips(md string, value *string, chips []InlineChi
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
+	s.ClearIMEPreedit()
 	s.pruneDrawnChips()
 }
 

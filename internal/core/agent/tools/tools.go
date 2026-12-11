@@ -103,6 +103,7 @@ type cappedBuffer struct {
 	limit int
 }
 
+// Write 实现 io.Writer，在达到 limit 字节上限前写入内存缓冲并丢弃超出字节同时置位 truncated。
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	if remain := c.limit - c.buf.Len(); remain > 0 {
 		if len(p) > remain {
@@ -114,6 +115,7 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// String 返回当前缓冲中已保存的字符串内容。
 func (c *cappedBuffer) String() string { return c.buf.String() }
 
 // textLayout 记录文件原有的 UTF-8 BOM 与行尾符（LF / CRLF），写回时无损保真。

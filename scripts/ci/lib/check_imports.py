@@ -184,6 +184,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state",
         "plume/internal/app/state/kit",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/engines/annotate",
         "plume/internal/ui/tokens/icons",
@@ -208,6 +209,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/doctext",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/app/desktop/onboarding": {
         "plume/internal/app/state",
@@ -251,8 +253,10 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state",
         "plume/internal/app/state/kit",
         "plume/internal/infra/locales",
+        "plume/internal/infra/platform/ota",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/layout",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/theme",
     },
@@ -316,6 +320,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/diagnostics",
         "plume/internal/core/agent/runtime/bgjobs",
         "plume/internal/core/agent/runtime/diagnostics",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
@@ -336,6 +341,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent",
         "plume/internal/core/llm",
         "plume/internal/core/llm/ops",
+        "plume/internal/core/session",
         "plume/internal/core/workspace/gitutil",
         "plume/internal/infra/locales",
         "plume/internal/ui/atoms/layout",
@@ -483,6 +489,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/app/settings/dialog/hooks": {
         "plume/internal/core/agent/runtime/hooks",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
@@ -497,6 +504,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/commands",
         "plume/internal/core/commands/memory",
         "plume/internal/core/commands/skills",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
@@ -533,6 +541,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/settings/dialog/scripts": {
         "plume/internal/app/state/diagnostics",
         "plume/internal/core/workspace/project/scripts",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
@@ -547,6 +556,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/runtime/lsp",
         "plume/internal/core/agent/runtime/websearch",
         "plume/internal/core/commands/symbols",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
@@ -591,7 +601,6 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/feedback",
-        "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
@@ -600,6 +609,8 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/kit",
         "plume/internal/infra/assets",
         "plume/internal/infra/locales",
+        "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/theme",
     },
@@ -990,6 +1001,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/runtime/websearch",
         "plume/internal/core/commands",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/builtin/web/browser",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
@@ -1034,6 +1046,7 @@ ALLOWED_MATRIX = {
         f"{P}/pluginapi",
         "plume/internal/infra/locales",
         "plume/internal/infra/platform/screencap",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/runtime/capext",
         "plume/internal/ui/engines/annotate",
         "plume/internal/ui/tokens/icons",
@@ -1146,6 +1159,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/filechanges",
         "plume/internal/core/workspace/project/scripts",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/turnhost/marketops": {
@@ -1195,6 +1209,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/extensions",
         "plume/internal/core/commands/market",
         "plume/internal/infra/assets",
+        "plume/internal/infra/locales",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
@@ -1433,6 +1448,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/locales",
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/jsonstore",
     },
     "plume/internal/core/agent/compaction": {
         "plume/internal/core/agent/workflow",
@@ -1451,6 +1467,7 @@ ALLOWED_MATRIX = {
     "plume/internal/core/agent/prompt": {
         "plume/internal/core/llm",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/agent/runtime/bgjobs": {
         "plume/internal/core/workspace",
@@ -1460,6 +1477,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/core/agent/runtime/diagnostics": {
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/sqlitedb",
     },
     "plume/internal/core/agent/runtime/hooks": {
         "plume/internal/core/agent/runtime/diagnostics",
@@ -1491,6 +1509,7 @@ ALLOWED_MATRIX = {
     "plume/internal/core/agent/runtime/mcp/content": {
         "plume/internal/core/commands",
         "plume/internal/core/workspace/scratch",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/agent/runtime/mcp/oauth": {
         "plume/internal/infra/netguard",
@@ -1562,6 +1581,7 @@ ALLOWED_MATRIX = {
     "plume/internal/core/agent/workflow": {
         "plume/internal/core/llm",
         "plume/internal/core/session",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/commands": set(),
     "plume/internal/core/commands/market": {
@@ -1573,10 +1593,12 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/core/commands/memory": {
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/commands/skills": {
         "plume/internal/core/commands",
         "plume/internal/core/workspace/resources",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/commands/symbols": set(),
     "plume/internal/core/llm": {
@@ -1620,6 +1642,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm",
         "plume/internal/infra/locales",
         "plume/internal/infra/storage/atomicfile",
+        "plume/internal/infra/storage/sqlitedb",
     },
     "plume/internal/core/skinstudio": {
         f"{P}/uischema",
@@ -1627,8 +1650,11 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
         "plume/internal/core/skinstudio/background",
+        "plume/internal/infra/storage/atomicfile",
     },
-    "plume/internal/core/skinstudio/background": set(),
+    "plume/internal/core/skinstudio/background": {
+        "plume/internal/infra/storage/atomicfile",
+    },
     "plume/internal/core/workspace": {
         "plume/internal/infra/locales",
     },
@@ -1640,22 +1666,27 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm",
         "plume/internal/core/workspace",
         "plume/internal/core/workspace/gitutil",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/workspace/gitutil": {
         "plume/internal/infra/locales",
     },
     "plume/internal/core/workspace/gitutil/worktree": {
         "plume/internal/core/workspace/gitutil",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/workspace/project": {
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/jsonstore",
     },
     "plume/internal/core/workspace/project/scripts": {
         "plume/internal/core/agent/runtime/bgjobs",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/workspace/resources": {
         "plume/internal/core/workspace",
         "plume/internal/core/workspace/scratch",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/core/workspace/sandbox": {
         "plume/internal/core/workspace",
@@ -1670,13 +1701,30 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/netguard": set(),
     "plume/internal/infra/platform": set(),
+    "plume/internal/infra/platform/ota": {
+        "plume/internal/infra/storage/atomicfile",
+        "plume/internal/infra/storage/jsonstore",
+    },
+    "plume/internal/infra/platform/ota/otagen": {
+        "plume/internal/infra/platform/ota",
+    },
     "plume/internal/infra/platform/screencap": set(),
     "plume/internal/infra/redact": set(),
     "plume/internal/infra/storage/actor": set(),
-    "plume/internal/infra/storage/applog": set(),
+    "plume/internal/infra/storage/applog": {
+        "plume/internal/infra/storage/atomicfile",
+    },
     "plume/internal/infra/storage/atomicfile": set(),
+    "plume/internal/infra/storage/jsonstore": {
+        "plume/internal/infra/storage/actor",
+        "plume/internal/infra/storage/atomicfile",
+    },
     "plume/internal/infra/storage/prefs": {
         "plume/internal/infra/storage/actor",
+        "plume/internal/infra/storage/atomicfile",
+    },
+    "plume/internal/infra/storage/sqlitedb": {
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/infra/storage/vault": {
         "plume/internal/infra/storage/atomicfile",
@@ -1688,6 +1736,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm",
         "plume/internal/core/workspace",
         "plume/internal/core/workspace/scratch",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/plugin/builtin/collab/sessions": {
         "plume/internal/core/agent",
@@ -1708,6 +1757,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm",
         "plume/internal/core/session",
         "plume/internal/core/workspace/gitutil",
+        "plume/internal/infra/storage/jsonstore",
     },
     "plume/internal/plugin/builtin/collab/spawnsession": {
         "plume/internal/core/agent",
@@ -1725,6 +1775,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
         "plume/internal/core/workspace/resources",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/plugin/builtin/collab/subagents/native": {
         "plume/internal/plugin/builtin/collab/subagents",
@@ -1736,6 +1787,8 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent",
         "plume/internal/core/llm",
         "plume/internal/core/llm/images",
+        "plume/internal/core/workspace/approval",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/plugin/builtin/ops/nativeui": {
         "plume/internal/core/agent",
@@ -1749,18 +1802,22 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/plugin/builtin/ops/usage": {
         "plume/internal/core/session",
     },
-    "plume/internal/plugin/builtin/scheduled": set(),
+    "plume/internal/plugin/builtin/scheduled": {
+        "plume/internal/infra/storage/jsonstore",
+    },
     "plume/internal/plugin/builtin/splitview": set(),
     "plume/internal/plugin/builtin/vcs/pullrequests": {
         "plume/internal/core/agent",
         "plume/internal/core/llm",
         "plume/internal/core/workspace/gitutil",
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/vault",
         "plume/internal/plugin/builtin/vcs/pullrequests/forge",
     },
@@ -1773,15 +1830,19 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
         "plume/internal/core/workspace",
+        "plume/internal/core/workspace/approval",
+        "plume/internal/infra/storage/jsonstore",
     },
     "plume/internal/plugin/builtin/web/preview": {
         "plume/internal/core/agent",
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",
         "plume/internal/core/workspace",
+        "plume/internal/infra/storage/jsonstore",
     },
     "plume/internal/plugin/cli": {
         f"{P}/pluginapi",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/host/trust",
     },
     "plume/internal/plugin/cli/plume-plugin": {
@@ -1803,6 +1864,7 @@ ALLOWED_MATRIX = {
     "plume/internal/plugin/host": {
         f"{P}/pluginapi",
         f"{P}/uischema",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/host/capgate",
         "plume/internal/plugin/host/steward",
         "plume/internal/plugin/host/transport",
@@ -1827,6 +1889,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/plugin/host/trust": {
         f"{P}/pluginapi",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/plugin/host/uibatch": {
         f"{P}/uischema",
@@ -1885,6 +1948,7 @@ ALLOWED_MATRIX = {
         f"{P}/pluginapi",
         "plume/internal/core/llm",
         "plume/internal/core/providers",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/runtime/procstdio",
     },
     "plume/internal/plugin/runtime/mcpbridge": {
@@ -1895,12 +1959,14 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/plugin/runtime/noderuntime": {
         "plume/internal/infra/netguard",
+        "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/plugin/runtime/procstdio": {
         f"{P}/pluginapi",
         "plume/internal/core/workspace",
         "plume/internal/core/workspace/sandbox",
         "plume/internal/infra/redact",
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/host/capgate",
     },
     "plume/internal/plugin/sandbox": {
@@ -2120,11 +2186,15 @@ DOMAIN_OR_BASE = {
     "plume/internal/infra/locales",
     "plume/internal/infra/netguard",
     "plume/internal/infra/platform",
+    "plume/internal/infra/platform/ota",
+    "plume/internal/infra/platform/ota/otagen",
     "plume/internal/infra/platform/screencap",
     "plume/internal/infra/redact",
     "plume/internal/infra/storage/applog",
     "plume/internal/infra/storage/atomicfile",
+    "plume/internal/infra/storage/jsonstore",
     "plume/internal/infra/storage/prefs",
+    "plume/internal/infra/storage/sqlitedb",
     "plume/internal/infra/storage/vault",
     "plume/internal/plugin/builtin/collab/review",
     "plume/internal/plugin/builtin/collab/sessions",
@@ -2363,6 +2433,14 @@ def main(argv=None) -> int:
                 )
                 if is_zero_gui_pkg and is_forbidden_ui_import(dep):
                     pkg_error(f"领域/基础包 {imp_path} 禁止依赖 UI/动效库: {dep}")
+                if dep == "github.com/egoist/mygo/plugins/sqlite" or dep.startswith("github.com/egoist/mygo/plugins/sqlite/"):
+                    allowed_sqlite_pkgs = {
+                        "plume/internal/infra/storage/sqlitedb",
+                        "plume/internal/plugin/builtin/documents",
+                        "plume/internal/plugin/builtin/web/browser",
+                    }
+                    if imp_path not in allowed_sqlite_pkgs:
+                        pkg_error(f"包 {imp_path} 禁止直引 SQLite（须经 plume/internal/infra/storage/sqlitedb）: {dep}")
                 if (imp_path == "plume/internal/plugin/host" or imp_path.startswith("plume/internal/plugin/host/")) and dep.startswith(
                     "github.com/egoist/mygo"
                 ):
@@ -2398,9 +2476,10 @@ def main(argv=None) -> int:
     if mods != [P]:
         add_error(f"pkg/ 的 go list -m all 只能包含 [{P}]，实际为: {mods}")
 
-    # 校验 internal/plugin/host 传递依赖只含自身子包、P/pluginapi、P/uischema 与标准库、无 cgo。
+    # 校验 internal/plugin/host 传递依赖只含自身子包、纯标准库原语 atomicfile、P/pluginapi、P/uischema 与标准库、无 cgo。
     host_deps = parse_json_stream(args.host_deps)
     allowed_host_nonstd = {
+        "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/host",
         "plume/internal/plugin/host/capgate",
         "plume/internal/plugin/host/services",

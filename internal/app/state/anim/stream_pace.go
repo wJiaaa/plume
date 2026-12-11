@@ -1,3 +1,4 @@
+// stream_pace.go 实现流式文本按时间线平滑放出的节拍器（StreamPace），吸收网络突发放字并保证可见前缀单调递增。
 package anim
 
 import (

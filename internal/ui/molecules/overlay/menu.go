@@ -230,9 +230,13 @@ func renderMenuItemLabels(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine
 	if spec.Monospace {
 		titleAttrs = append(titleAttrs, s.Font("monospace"))
 	}
+	title := spec.Title
+	if title == "" {
+		title = spec.Label
+	}
 	if !twoLine {
 		titleAttrs = append(titleAttrs, s.Grow(1), s.MinWidth(0))
-		ui.Text(spec.Title).Style(titleAttrs...)
+		ui.Text(title).Style(titleAttrs...)
 		return
 	}
 	gap := float32(1)
@@ -240,7 +244,7 @@ func renderMenuItemLabels(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine
 		gap = 2
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(gap)).Children(func() {
-		ui.Text(spec.Title).Style(titleAttrs...)
+		ui.Text(title).Style(titleAttrs...)
 		subAttrs := []s.Attr{s.TextColor(inkFaint)}
 		if spec.MultilineSubtitle {
 			subAttrs = append(subAttrs, s.FontSize(theme.FontCaption), s.LineHeight(1.4))
@@ -321,6 +325,9 @@ func renderMenuItemTrailing(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLi
 func MenuItem(spec MenuItemSpec) ui.Element {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	if spec.Title == "" && spec.Label != "" {
+		spec.Title = spec.Label
+	}
 	label := spec.Label
 	if label == "" {
 		label = spec.Title

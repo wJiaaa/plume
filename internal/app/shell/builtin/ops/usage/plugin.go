@@ -232,14 +232,14 @@ func (p *Plugin) autoRefreshLoop(ctx context.Context) {
 
 // RefreshAsync 在后台线程拉取全库 spend 账本与会话列表并推送回主线程重绘。
 func (p *Plugin) RefreshAsync() {
-	if !p.enabled.Load() || p.app == nil || p.app.RT == nil || p.app.RT.Store == nil {
+	if !p.enabled.Load() || p.app == nil || p.app.RT == nil || p.app.RT.Data == nil || p.app.RT.Data.Store == nil {
 		return
 	}
 	if !p.loading.CompareAndSwap(false, true) {
 		return
 	}
 	rt := p.app.RT
-	store := rt.Store
+	store := rt.Data.Store
 	var ctx context.Context
 	if st := p.life.Load(); st != nil {
 		ctx = st.runCtx

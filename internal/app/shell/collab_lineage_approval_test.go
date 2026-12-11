@@ -193,7 +193,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	var seenCause delivery.TurnCause
 	var seenCauseOK bool
 	probe.onExec = func(_ *agent.ToolContext) {
-		seenCause, seenCauseOK = h.app.RT.TurnCauses.Current(parent.ID)
+		seenCause, seenCauseOK = h.app.RT.Collab.Causes().Current(parent.ID)
 	}
 	h.app.RT.Agent.Registry().RegisterTool(probe)
 
@@ -201,17 +201,17 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return toolModel }
 
 	// 预先登记子任务，验证 Waiters 已接线到 ChildTasks 并可被 PendingSummary 查询。
-	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID:       "ct-1",
 		ParentID: parent.ID,
 		ChildID:  child.ID,
 		Title:    "后台构建",
 		Status:   delivery.ChildTaskRunning,
 	})
-	if h.app.RT.Waiters == nil {
+	if h.app.RT.Collab.Waiters == nil {
 		t.Fatal("newApp 必须初始化 AgentRuntime.Waiters")
 	}
-	if n, summary := h.app.RT.Waiters.PendingSummary(parent.ID); n != 1 || !strings.Contains(summary, "后台构建") {
+	if n, summary := h.app.RT.Collab.Waiters.PendingSummary(parent.ID); n != 1 || !strings.Contains(summary, "后台构建") {
 		t.Fatalf("Waiters.PendingSummary 异常：n=%d summary=%q", n, summary)
 	}
 
@@ -226,10 +226,10 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 		return v != nil && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[len(v.Messages)-1].Done
 	})
 
-	parentDir, _ := h.app.RT.ScratchMgr.SessionDir(parent.ID)
-	childDir, _ := h.app.RT.ScratchMgr.SessionDir(child.ID)
-	spawnedDir, _ := h.app.RT.ScratchMgr.SessionDir(spawned.ID)
-	unrelatedDir, _ := h.app.RT.ScratchMgr.SessionDir(unrelated.ID)
+	parentDir, _ := h.app.RT.Data.ScratchMgr.SessionDir(parent.ID)
+	childDir, _ := h.app.RT.Data.ScratchMgr.SessionDir(child.ID)
+	spawnedDir, _ := h.app.RT.Data.ScratchMgr.SessionDir(spawned.ID)
+	unrelatedDir, _ := h.app.RT.Data.ScratchMgr.SessionDir(unrelated.ID)
 
 	probe.mu.Lock()
 	gotDirs := append([]string(nil), probe.scratchDirs...)
@@ -251,7 +251,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	if err := h.store.Delete(ctx, spawned.ID); err != nil {
 		t.Fatal(err)
 	}
-	afterCut := sessionops.ResolveLineageScratchDirs(h.app.RT.ScratchMgr, h.store, h.app.Sessions, parent.ID)
+	afterCut := sessionops.ResolveLineageScratchDirs(h.app.RT.Data.ScratchMgr, h.store, h.app.Sessions, parent.ID)
 	if slices.Contains(afterCut, spawnedDir) {
 		t.Fatalf("派生会话删除后同脉临时区必须自动断链，got=%v", afterCut)
 	}
@@ -264,8 +264,8 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 		ToSessionID:   parent.ID,
 		Text:          "请稍后查收接口改动",
 	}
-	h.app.RT.LetterLedger.Record(letter, delivery.LetterQueued)
-	h.app.RT.CollabHub.EnqueueLetter(letter)
+	h.app.RT.Collab.Ledger().Record(letter, delivery.LetterQueued)
+	h.app.RT.Collab.Hub().EnqueueLetter(letter)
 
 	view := h.app.Views[parent.ID]
 	canceled := false
@@ -274,21 +274,21 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	if !canceled {
 		t.Fatal("stopSession 应取消在途轮次")
 	}
-	rec, ok := h.app.RT.LetterLedger.Get(letter.ID)
+	rec, ok := h.app.RT.Collab.Ledger().Get(letter.ID)
 	if !ok || rec.Fate != delivery.LetterHeld {
 		t.Fatalf("stopSession 必须保信至 held 而不丢信，got=%+v ok=%v", rec, ok)
 	}
-	task, ok := h.app.RT.ChildTasks.Get("ct-1")
+	task, ok := h.app.RT.Collab.ChildTasks().Get("ct-1")
 	if !ok || task.Status != delivery.ChildTaskCancelled || task.CancelledBy != "parent_stop" {
 		t.Fatalf("stopSession 必须调用 ChildTasks.CancelByParentStop，got=%+v ok=%v", task, ok)
 	}
 
 	// 验证运行中插话升格 TurnCause 为 CauseHuman（防提权但允许人类纠偏升格）。
-	h.app.RT.TurnCauses.SetCause(parent.ID, delivery.TurnCause{By: delivery.CausePeer, SourceID: unrelated.ID})
+	h.app.RT.Collab.Causes().SetCause(parent.ID, delivery.TurnCause{By: delivery.CausePeer, SourceID: unrelated.ID})
 	view.Cancel = func() {}
 	view.Queue = []session.QueueItem{{ID: "q-steer-1", Text: "请按人类新指令改用方案 B"}}
 	h.app.turns.PromoteQueueItemToSteer(view, "q-steer-1")
-	if !h.app.RT.TurnCauses.CanAutoSpawn(parent.ID) {
+	if !h.app.RT.Collab.Causes().CanAutoSpawn(parent.ID) {
 		t.Fatal("人类 promoteQueueItemToSteer 必须将轮次来源升格为 CauseHuman")
 	}
 	view.Cancel = nil
@@ -325,10 +325,10 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	}
 	lArchP := delivery.PeerLetter{ID: "let-arch-p", FromSessionID: "peer-x", ToSessionID: archParent.ID, Text: "归档前来信 P"}
 	lArchC := delivery.PeerLetter{ID: "let-arch-c", FromSessionID: "peer-x", ToSessionID: archChild.ID, Text: "归档前来信 C"}
-	h.app.RT.LetterLedger.Record(lArchP, delivery.LetterQueued)
-	h.app.RT.LetterLedger.Record(lArchC, delivery.LetterQueued)
-	h.app.RT.CollabHub.EnqueueLetter(lArchP)
-	h.app.RT.CollabHub.EnqueueLetter(lArchC)
+	h.app.RT.Collab.Ledger().Record(lArchP, delivery.LetterQueued)
+	h.app.RT.Collab.Ledger().Record(lArchC, delivery.LetterQueued)
+	h.app.RT.Collab.Hub().EnqueueLetter(lArchP)
+	h.app.RT.Collab.Hub().EnqueueLetter(lArchC)
 
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, archParent.ID, true)
 	h.applyUntil("等待归档落盘", func() bool {
@@ -339,7 +339,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		t.Fatal("归档会话绝不能杀死正在运行的活跃轮次")
 	}
 	for _, lid := range []string{lArchP.ID, lArchC.ID} {
-		rec, ok := h.app.RT.LetterLedger.Get(lid)
+		rec, ok := h.app.RT.Collab.Ledger().Get(lid)
 		if !ok || rec.Fate != delivery.LetterClosed {
 			t.Fatalf("归档必须结清父子未读来信 %s 为 LetterClosed，got=%+v", lid, rec)
 		}
@@ -385,7 +385,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 
 	scratchDirs := make([]string, 0, 3)
 	for _, sid := range []string{parent.ID, childA.ID, childB.ID} {
-		dir, dErr := h.app.RT.ScratchMgr.EnsureSessionDir(sid)
+		dir, dErr := h.app.RT.Data.ScratchMgr.EnsureSessionDir(sid)
 		if dErr != nil {
 			t.Fatal(dErr)
 		}
@@ -395,15 +395,15 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		scratchDirs = append(scratchDirs, dir)
 	}
 
-	h.app.RT.ApprovalClaims.Claim(childA.ID, "subagents-pane")
-	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{ID: "ct-del", ParentID: parent.ID, ChildID: childA.ID, Title: "待删子任务"})
-	h.app.RT.PeerPacer.Commit(parent.ID, childA.ID, "hello peer")
+	h.app.RT.Collab.ApprovalClaims.Claim(childA.ID, "subagents-pane")
+	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{ID: "ct-del", ParentID: parent.ID, ChildID: childA.ID, Title: "待删子任务"})
+	h.app.RT.Collab.PeerPacer.Commit(parent.ID, childA.ID, "hello peer")
 	for _, item := range []struct {
 		id, to string
 	}{{"let-del-p", parent.ID}, {"let-del-a", childA.ID}, {"let-del-b", childB.ID}} {
 		l := delivery.PeerLetter{ID: item.id, FromSessionID: "other", ToSessionID: item.to, Text: "删除前未读信"}
-		h.app.RT.LetterLedger.Record(l, delivery.LetterQueued)
-		h.app.RT.CollabHub.EnqueueLetter(l)
+		h.app.RT.Collab.Ledger().Record(l, delivery.LetterQueued)
+		h.app.RT.Collab.Hub().EnqueueLetter(l)
 	}
 
 	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, parent.ID)
@@ -430,17 +430,17 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	if h.app.Views[childA.ID] != nil {
 		t.Fatal("已删子会话视图必须从 a.Views 移除")
 	}
-	if h.app.RT.ApprovalClaims.IsClaimed(childA.ID) {
+	if h.app.RT.Collab.ApprovalClaims.IsClaimed(childA.ID) {
 		t.Fatal("删除后必须清理子会话 ApprovalClaims")
 	}
-	if got := h.app.RT.ChildTasks.ListForParent(parent.ID); len(got) != 0 {
+	if got := h.app.RT.Collab.ChildTasks().ListForParent(parent.ID); len(got) != 0 {
 		t.Fatalf("删除后必须清理 ChildTasks，got=%+v", got)
 	}
-	if h.app.RT.PeerPacer.PairCount() != 0 {
-		t.Fatalf("删除后必须清理 PeerPacer 配对记录，got=%d", h.app.RT.PeerPacer.PairCount())
+	if h.app.RT.Collab.PeerPacer.PairCount() != 0 {
+		t.Fatalf("删除后必须清理 PeerPacer 配对记录，got=%d", h.app.RT.Collab.PeerPacer.PairCount())
 	}
 	for _, lid := range []string{"let-del-p", "let-del-a", "let-del-b"} {
-		rec, ok := h.app.RT.LetterLedger.Get(lid)
+		rec, ok := h.app.RT.Collab.Ledger().Get(lid)
 		if !ok || rec.Fate != delivery.LetterClosed {
 			t.Fatalf("删除后未读来信 %s 必须结清为 LetterClosed，got=%+v", lid, rec)
 		}
@@ -562,7 +562,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	if !tester.HasText("执行诊断脚本") || !tester.HasText("来自 代码审计子代理") {
 		t.Fatalf("未认领直接子会话审批应冒泡至父会话并标注来源，实际=%q", tester.Texts())
 	}
-	if a.RT.ApprovalClaims.IsClaimed("sess-child") {
+	if a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("未挂载 ChildPane 前不应处于认领态")
 	}
 
@@ -571,7 +571,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	tester.Frame()
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
-	if !a.RT.ApprovalClaims.IsClaimed("sess-child") {
+	if !a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("ChildPane 开启 ClaimApprovals 后必须登记 ApprovalClaims")
 	}
 	if tester.HasText("来自 代码审计子代理") {
@@ -594,7 +594,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.SetDark(true)
 	tester.Frame()
-	if a.RT.ApprovalClaims.IsClaimed("sess-child") {
+	if a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("Release 后必须解除审批认领")
 	}
 	if !tester.HasText("执行诊断脚本") || !tester.HasText("来自 代码审计子代理") {
@@ -711,7 +711,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			a.Signals.Watch(kit.DomainAll)
+			a.Signals.Watch(kit.DomainChat)
 			ui.Column().Key("m2-transcript-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
 			})

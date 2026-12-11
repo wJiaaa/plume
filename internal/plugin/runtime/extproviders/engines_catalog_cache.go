@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -226,37 +227,7 @@ func (s *catalogDiskStore) writeFileAtomicLocked(path string, doc engineCatalogD
 		return err
 	}
 	raw = append(raw, '\n')
-	tmp, err := os.CreateTemp(dir, "_engine-catalog-cache-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	keepTmp := false
-	defer func() {
-		if !keepTmp {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	keepTmp = true
-	return nil
+	return atomicfile.WritePrivate(path, raw)
 }
 
 func cloneCatalogCacheEntry(in engineCatalogCacheEntry) engineCatalogCacheEntry {

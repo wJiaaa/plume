@@ -82,8 +82,8 @@ func (h *Host) clearMutationGens(ids []string) {
 
 // submitSessionDBWrite 将侧栏会话摘要写库提交至 Runtime.DBWriter 串行队列（FIFO 保序），避免并发写库乱序。
 func (a *view) submitSessionDBWrite(fn func()) {
-	if a.RT != nil && a.RT.DBWriter != nil {
-		a.RT.DBWriter.Submit(fn)
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.DBWriter != nil {
+		a.RT.Data.DBWriter.Submit(fn)
 		return
 	}
 	if a.RT != nil {

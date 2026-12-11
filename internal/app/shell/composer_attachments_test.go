@@ -173,10 +173,10 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: img1Rect.X + img1Rect.W/2, Y: img1Rect.Y + img1Rect.H/2})
 	h.settle()
-	if h.app.Overlays.Lightbox == nil {
+	if h.app.Overlays.Lightbox.Active == nil {
 		t.Fatal("左键单击图片芯片应打开全屏看图器")
 	}
-	h.app.Overlays.Lightbox = nil
+	h.app.Overlays.Lightbox.Active = nil
 	h.notifyAll()
 	h.settle()
 
@@ -257,7 +257,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 		if !ok {
 			t.Fatalf("dark=%v 未找到主输入框", dark)
 		}
-		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValue())
+		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValueFor(dark))
 		snap := h.tester.Image()
 		if px := countNonBackgroundPixels(snap, inputRect, pal.Float); px < 120 {
 			t.Fatalf("dark=%v 含芯片输入框渲染像素过少：px=%d", dark, px)

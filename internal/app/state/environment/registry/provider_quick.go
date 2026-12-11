@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -30,17 +31,16 @@ func (quickPanelsProvider) ID() environment.SectionID { return SectionQuickPanel
 func (quickPanelsProvider) Place() environment.Place  { return environment.PlaceHead }
 func (quickPanelsProvider) Order() int                { return -10 }
 func (quickPanelsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionQuickPanels
+	return ctx.Messages.EnvRegSectionQuickPanels()
 }
 func (quickPanelsProvider) Attention(ProviderContext) string { return "" }
 
 func (quickPanelsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:    SectionQuickPanels,
 		Place: environment.PlaceHead,
 		Order: -10,
-		Label: lbl.SectionQuickPanels,
+		Label: ctx.Messages.EnvRegSectionQuickPanels(),
 	}
 	if !ctx.QuickPanelsEnabled {
 		return snap
@@ -53,16 +53,15 @@ func (quickPanelsProvider) Build(ctx ProviderContext) environment.SectionSnapsho
 }
 
 func renderQuickPanelsSection(ctx ProviderContext) {
-	lbl := ctx.labels()
 	rt := ctx.Runtime
 	badge := ""
 	if ctx.ReviewBadgeCount > 0 {
 		badge = strconv.Itoa(ctx.ReviewBadgeCount)
 	}
 	ui.Column().Key("env-quick-panels").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		renderQuickPanelRow("env-quick-review", icons.FileDiff, lbl.QuickReview, badge, false, nil, nil, ctx.OnOpenReview)
-		renderQuickPanelRow("env-quick-files", icons.FolderOpen, lbl.QuickFiles, "", false, nil, nil, ctx.OnOpenFiles)
-		renderQuickPanelRow("env-quick-terminal", icons.SquareTerminal, lbl.QuickTerminal, "", false, nil, nil, ctx.OnOpenTerminal)
+		renderQuickPanelRow("env-quick-review", icons.FileDiff, locales.EnvRegQuickReview(), badge, false, nil, nil, ctx.OnOpenReview)
+		renderQuickPanelRow("env-quick-files", icons.FolderOpen, locales.EnvRegQuickFiles(), "", false, nil, nil, ctx.OnOpenFiles)
+		renderQuickPanelRow("env-quick-terminal", icons.SquareTerminal, locales.EnvRegQuickTerminal(), "", false, nil, nil, ctx.OnOpenTerminal)
 
 		var anchor *ui.Element
 		var openFn func() bool
@@ -73,7 +72,7 @@ func renderQuickPanelsSection(ctx ProviderContext) {
 				return rt.PluginsMenuOpen
 			}
 		}
-		renderQuickPanelRow("env-quick-plugins", icons.Puzzle, lbl.QuickPlugins, "", true, anchor, openFn, func() {
+		renderQuickPanelRow("env-quick-plugins", icons.Puzzle, locales.EnvRegQuickPlugins(), "", true, anchor, openFn, func() {
 			if ctx.EnvState != nil {
 				ctx.EnvState.CloseMenus()
 			}
@@ -187,7 +186,6 @@ func buildPluginsMenuPopover(ctx ProviderContext) {
 	if rt == nil {
 		return
 	}
-	lbl := ctx.labels()
 	closeMenu := func() {
 		rt.PluginsMenuOpen = false
 		rt.Touch()
@@ -202,11 +200,11 @@ func buildPluginsMenuPopover(ctx ProviderContext) {
 		MaxHeight: pluginsPopoverMaxH,
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
-		Label:     func() string { return lbl.QuickPlugins },
+		Label:     locales.EnvRegQuickPlugins,
 		OnClose:   closeMenu,
 		Body: func(ui.Element) {
 			if len(ctx.PluginEntries) == 0 {
-				overlay.MenuEmpty(lbl.PluginsEmpty)
+				overlay.MenuEmpty(locales.EnvRegPluginsEmpty())
 			} else {
 				prevGroup := ""
 				for _, raw := range ctx.PluginEntries {
@@ -237,7 +235,7 @@ func buildPluginsMenuPopover(ctx ProviderContext) {
 				overlay.MenuSeparator()
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "env-plug-market",
-					Title:    lbl.PluginsMarket,
+					Title:    locales.EnvRegPluginsMarket(),
 					Icon:     icons.Puzzle,
 					IconSize: 14,
 					OnClick: func() {

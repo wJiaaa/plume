@@ -24,6 +24,7 @@ type safeRoundTripper struct {
 	allowLoopback bool
 }
 
+// RoundTrip 实现 http.RoundTripper，经受 SSRF 拨号守卫保护的底层传输发起 OAuth HTTP 请求。
 func (s *safeRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return s.tr.RoundTrip(req)
 }

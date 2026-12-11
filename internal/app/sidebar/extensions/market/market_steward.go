@@ -11,6 +11,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
@@ -19,11 +20,12 @@ import (
 )
 
 type stewardViewSnap struct {
-	statusText string
-	statusTone display.BadgeTone
-	installed  bool
-	isCurrent  bool
-	disabled   bool
+	holder      string
+	statusTone  display.BadgeTone
+	installed   bool
+	isCurrent   bool
+	otherActive bool
+	disabled    bool
 }
 
 func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
@@ -36,33 +38,35 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 	snapMemo := ui.NewMemo(func() stewardViewSnap {
 		_ = sig.Rev.Get()
 		installed := installedFn != nil && installedFn()
-		activeID := cb.StewardActivePluginID
-		if cb.StewardActiveFunc != nil {
-			activeID = cb.StewardActiveFunc()
+		activeID := ""
+		if cb.StewardActivePluginID != nil {
+			activeID = cb.StewardActivePluginID()
 		}
-		displayName := cb.StewardDisplayName
-		if cb.StewardDisplayNameFunc != nil {
-			displayName = cb.StewardDisplayNameFunc()
+		displayName := ""
+		if cb.StewardDisplayName != nil {
+			displayName = cb.StewardDisplayName()
 		}
 		isCurrent := activeID != "" && activeID == entry.ID
 		otherActive := activeID != "" && !isCurrent
-		statusText, statusTone := "未开启", display.BadgeNeutral
+		holder := ""
+		statusTone := display.BadgeNeutral
 		if isCurrent {
-			statusText, statusTone = "当前代管中", display.BadgeWarning
+			statusTone = display.BadgeWarning
 		} else if otherActive {
-			holder := displayName
+			holder = displayName
 			if holder == "" {
 				holder = activeID
 			}
-			statusText, statusTone = "由 "+holder+" 代管", display.BadgeInfo
+			statusTone = display.BadgeInfo
 		}
 		disabled := (!installed && !isCurrent) || (!isCurrent && cb.OnClaimSteward == nil) || (isCurrent && cb.OnStopSteward == nil)
 		return stewardViewSnap{
-			statusText: statusText,
-			statusTone: statusTone,
-			installed:  installed,
-			isCurrent:  isCurrent,
-			disabled:   disabled,
+			holder:      holder,
+			statusTone:  statusTone,
+			installed:   installed,
+			isCurrent:   isCurrent,
+			otherActive: otherActive,
+			disabled:    disabled,
 		}
 	})
 
@@ -76,39 +80,43 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(warnCol), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
-				ui.Text("独占代管会话（Steward）").Style(style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(ink))
-				type badgeKey struct {
-					text string
-					tone display.BadgeTone
-				}
-				ui.DynamicOn(func() badgeKey {
-					s := snapMemo.Get()
-					return badgeKey{text: s.statusText, tone: s.statusTone}
-				}, func(bk badgeKey) {
+				ui.Text(locales.ExtStewardSectionTitle).Style(style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(ink))
+				ui.DynamicOn(func() display.BadgeTone {
+					return snapMemo.Get().statusTone
+				}, func(tone display.BadgeTone) {
 					display.Badge(display.BadgeSpec{
-						Key:  "market-detail-steward-status",
-						Text: func() string { return bk.text },
-						Tone: bk.tone,
+						Key: "market-detail-steward-status",
+						Text: func() string {
+							s := snapMemo.Get()
+							if s.isCurrent {
+								return locales.ExtStewardStatusCurrent()
+							}
+							if s.otherActive {
+								return locales.ExtStewardStatusHeldBy(s.holder)
+							}
+							return locales.ExtStewardStatusOff()
+						},
+						Tone: tone,
 						Dot:  true,
 					})
 				})
 			})
-			ui.Text("安全边界：代管插件发起的转话一律标注为「来源未核实」，且代管期间永久禁用「以后不再问」永久授权；全局仅允许一个插件独占代管。").
+			ui.Text(locales.ExtStewardSecurityNotice).
 				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(inkMuted))
 			ui.Show(func() bool {
 				s := snapMemo.Get()
 				return !s.installed && !s.isCurrent
 			}, func() {
-				ui.Text("请先安装该插件后再开启独占代管授权。").Style(style.FontSize(theme.FontCaption), style.TextColor(inkFaint))
+				ui.Text(locales.ExtStewardInstallFirstHint).Style(style.FontSize(theme.FontCaption), style.TextColor(inkFaint))
 			})
 		})
 		buildStewardSwitch(
 			"market-detail-steward-switch",
 			func() string {
 				if snapMemo.Get().isCurrent {
-					return "停止独占代管"
+					return locales.ExtStewardStopLabel()
 				}
-				return "开启独占代管"
+				return locales.ExtStewardStartLabel()
 			},
 			func() bool { return snapMemo.Get().isCurrent },
 			func() bool { return snapMemo.Get().disabled },
@@ -121,7 +129,7 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 					if cb.OnStopSteward != nil {
 						cb.OnStopSteward()
 						st.ActionError = ""
-						st.ActionNotice = "已停止插件会话代管。"
+						st.ActionNotice = locales.In(locales.ActiveLocale()).ExtStewardStoppedNotice()
 						sig.SyncFromState()
 					}
 					return
@@ -185,29 +193,39 @@ func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID stri
 	}
 	r := theme.Reader()
 	sig, _ := AcquireHubSignals(st)
+	type stewardConfirmKey struct {
+		pid  string
+		lang string
+	}
 	ui.Show(func() bool { return strings.TrimSpace(sig.StewardConfirmID.Get()) != "" }, func() {
-		ui.DynamicOn(sig.StewardConfirmID.Get, func(pid string) {
-			pid = strings.TrimSpace(pid)
-			if pid == "" {
+		ui.DynamicOn(func() stewardConfirmKey {
+			return stewardConfirmKey{
+				pid:  strings.TrimSpace(sig.StewardConfirmID.Get()),
+				lang: locales.ActiveLocale(),
+			}
+		}, func(ck stewardConfirmKey) {
+			if ck.pid == "" {
 				return
 			}
+			pid := ck.pid
 			name := st.StewardConfirmName
 			if name == "" {
 				name = pid
 			}
+			msgs := locales.In(ck.lang)
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "market-steward-confirm-backdrop",
 				DialogKey:    "market-steward-confirm-dialog",
-				Label:        "确认开启 Steward 独占代管",
+				Label:        msgs.ExtStewardConfirmAria(),
 				Width:        460,
 				Icon:         icons.ShieldAlert,
 				IconColor:    r.Peek().Warning,
-				Title:        fmt.Sprintf("授权「%s」独占代管会话？", name),
-				Detail:       "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 代管转话一律标注为「来源未核实」\n• 代管期间永久禁用审批中的「以后不再问」永久授权",
+				Title:        msgs.ExtStewardConfirmTitle(name),
+				Detail:       msgs.ExtStewardConfirmDetail(),
 				CancelKey:    "market-steward-confirm-cancel",
-				CancelLabel:  func() string { return "取消" },
+				CancelLabel:  locales.ExtCancel,
 				ConfirmKey:   "market-steward-confirm-ok",
-				ConfirmLabel: "确认开启代管",
+				ConfirmLabel: msgs.ExtStewardConfirmOk(),
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel: func() {
 					st.CloseStewardConfirm()
@@ -225,7 +243,7 @@ func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID stri
 						return
 					}
 					st.ActionError = ""
-					st.ActionNotice = fmt.Sprintf("已授权「%s」独占代管会话。", name)
+					st.ActionNotice = locales.In(locales.ActiveLocale()).ExtStewardClaimedNotice(name)
 					sig.SyncFromState()
 				},
 			})
@@ -291,7 +309,7 @@ func buildDetailPromptsSection(entry coremarket.Entry, onTry func(string)) {
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Accent })
 	ui.Column().Key("market-detail-prompts").Style(style.Width(style.Fill), style.Gap(theme.Space8)).Children(func() {
-		ui.Text("试试这样问").Style(style.FontSize(marketFontDetail), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted))
+		ui.Text(locales.ExtMarketTryPromptsTitle).Style(style.FontSize(marketFontDetail), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted))
 		for i, pr := range entry.Prompts {
 			promptText := strings.TrimSpace(pr)
 			if promptText == "" {
@@ -337,11 +355,11 @@ func buildDetailReadmeSection(
 	}
 	renderBody := func(rawBody string, loading bool, errText string) {
 		if loading && strings.TrimSpace(rawBody) == "" {
-			ui.Text("正在加载详细介绍…").Style(style.FontSize(marketFontDetail), style.TextColor(inkFaint))
+			ui.Text(locales.ExtMarketLoadingReadme).Style(style.FontSize(marketFontDetail), style.TextColor(inkFaint))
 			return
 		}
-		if strings.TrimSpace(errText) != "" && strings.TrimSpace(rawBody) == "" {
-			ui.Text("读取 README 失败："+errText).Style(style.FontSize(marketFontDetail), style.TextColor(inkFaint))
+		if reason := strings.TrimSpace(errText); reason != "" && strings.TrimSpace(rawBody) == "" {
+			ui.Text(func() string { return locales.ExtMarketReadmeError(reason) }).Style(style.FontSize(marketFontDetail), style.TextColor(inkFaint))
 			return
 		}
 		body := strings.TrimSpace(rawBody)
@@ -349,7 +367,7 @@ func buildDetailReadmeSection(
 			body = strings.TrimSpace(entry.Description)
 		}
 		if body == "" {
-			ui.Text("该条目未提供更多介绍。").Style(style.FontSize(marketFontDetail), style.TextColor(inkFaint))
+			ui.Text(locales.ExtMarketNoMoreReadme).Style(style.FontSize(marketFontDetail), style.TextColor(inkFaint))
 			return
 		}
 		markdown.View(body, mdOpts)

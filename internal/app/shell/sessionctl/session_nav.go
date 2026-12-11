@@ -31,7 +31,7 @@ func (s *Controller) ReloadSessions() {
 
 func (s *Controller) publishSessionMetaEvent(kind stateplugins.SessionEventKind, sessionID, paneID string) {
 	a := s.App
-	if a.RT == nil || a.RT.Plugins == nil || sessionID == "" {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil || sessionID == "" {
 		return
 	}
 	ev := stateplugins.SessionEvent{
@@ -44,7 +44,7 @@ func (s *Controller) publishSessionMetaEvent(kind stateplugins.SessionEventKind,
 		ev.ParentID = sum.ParentID()
 		ev.ProjectID = sum.ProjectID
 	}
-	a.RT.Plugins.PublishEvent(ev)
+	a.RT.Ext.Plugins.PublishEvent(ev)
 }
 
 func (s *Controller) otherSplitPaneFor(sessionID string) *pane.ChatPane {
@@ -77,6 +77,9 @@ func (s *Controller) focusOtherSplitPane(target *pane.ChatPane, sessionID string
 	}
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
 	deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
+	if s.SyncStageGeometry != nil {
+		s.SyncStageGeometry()
+	}
 	if s.SyncOpenPanels != nil {
 		s.SyncOpenPanels(false)
 	}
@@ -105,12 +108,19 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 	if inSplit {
 		if ap := a.Composer.Panes.Active(); ap != nil {
 			ap.SessionID = sessionID
+			ap.BumpSessionEpoch()
 		}
+	} else if ap := a.ActivePane(); ap != nil {
+		ap.SessionID = sessionID
+		ap.BumpSessionEpoch()
 	}
 	s.RestoreDraft(sessionID)
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
 	if inSplit {
 		deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
+	}
+	if s.SyncStageGeometry != nil {
+		s.SyncStageGeometry()
 	}
 	if keepFocus {
 		dst, _ := s.ActiveDraftStorage()
@@ -152,6 +162,10 @@ func (s *Controller) OpenLooseNewChat() {
 		a.Draft = nil
 	}
 	s.RestoreDraft("")
+	if ap := a.ActivePane(); ap != nil {
+		ap.SessionID = ""
+		ap.BumpSessionEpoch()
+	}
 	s.ShowSession("")
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout)
@@ -226,7 +240,7 @@ func (s *Controller) ShowSession(sessionID string) {
 		a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 		return
 	}
-	if a.Views[sessionID] != nil || a.RT == nil || a.RT.Store == nil {
+	if a.Views[sessionID] != nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
 	view := &state.SessionView{
@@ -238,7 +252,7 @@ func (s *Controller) ShowSession(sessionID string) {
 	a.Views[sessionID] = view
 	a.AgentRuntime.Workflow.EnsureInit()
 	startPlanRev := a.AgentRuntime.Workflow.PlanModeRev[sessionID]
-	rt, store := a.RT, a.RT.Store
+	rt, store := a.RT, a.RT.Data.Store
 	rt.Spawn(func() {
 		records, err := store.Records(context.Background(), sessionID)
 		var queue []session.QueueItem

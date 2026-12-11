@@ -39,56 +39,81 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 汇聚全部内置插件与 HostContext 所需的显式壳层回调与子宿主。
-type Host struct {
-	AllDisplayProviders           func() []llm.ProviderConfig
+// SessionOps 封装内置插件访问会话导航、子会话窗格与会话元数据的显式回调（11 字段）。
+type SessionOps struct {
+	ChildChat             *childchat.Host
+	ContinueSession       func(sessionID string)
+	NewChatInProject      func(projectID string)
+	OpenSession           func(sessionID string)
+	OpenSessionWindow     func(sessionID string)
+	ReplaceSessionSummary func(sum session.Summary)
+	RestoreDraft          func(sessionID string)
+	SessionTitleByID      func(id string) string
+	SetSessionActivity    func(sessionID string, activity state.SessionActivity)
+	SetSessionArchived    func(sessionID string, archived bool)
+	ShowSession           func(id string)
+}
+
+// TurnOps 封装内置插件驱动对话输入、排队与模型轮次的显式回调（11 字段）。
+type TurnOps struct {
 	ApplyComposerDraft            func(sessionID, text string, appendMode bool, attachPaths []string)
 	AttachFilePaths               func(paths []string)
-	ChildChat                     *childchat.Host
-	ContinueSession               func(sessionID string)
-	CopyImageToClipboard          func(path string) error
-	HasAnyWindowFocused           func() bool
-	HasAnnotateOpen               func() bool
 	HasPendingApprovalForSession  func(sessionID string) bool
-	MainWindow                    func() *mygo.Window
-	MediaBitmapState              func(path string) (*ui.Bitmap, bool)
-	MediaThumbBitmapState         func(path string, maxSide int) (*ui.Bitmap, bool)
 	ModelForSession               func(sessionID string) (state.ComposerModel, bool)
-	NewChatInProject              func(projectID string)
-	OnWorkspaceChanged            func()
-	OpenAnnotateWithCallback      func(srcPath, sessionID string, onAttach func(rawPNG []byte))
-	OpenExternal                  func(rawURL, sessionID string, forceExternal bool) error
-	OpenFilePreview               func(path string)
-	OpenSession                   func(sessionID string)
-	OpenSessionWindow             func(sessionID string)
-	OpenURL                       func(rawURL, sessionID string, forceExternal bool) error
-	PlumeEditorTheme              func(pal theme.Palette, bg s.Color) *editor.Theme
 	PumpIdleQueueHead             func(v *state.SessionView) (string, bool)
-	PushDraftToSessionWindow      func(sessionID, text string)
-	RefreshGitStatusFor           func(cwd string, force bool)
 	RemoveQueueItem               func(v *state.SessionView, itemID string)
-	ReplaceSessionSummary         func(sum session.Summary)
-	RestoreDraft                  func(sessionID string)
-	RestoreSessionPanelState      func(sessionID string)
-	RevealPath                    func(path string)
-	RunWorktreeInit               func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	SendMessageToViewWithDelivery func(
 		v *state.SessionView, allowCreate bool, raw string,
 		atts []state.PendingAttachment, qs []state.DraftQuote,
 		deliver commands.Delivery, later bool,
 	)
-	SendQueueItemNow                   func(v *state.SessionView, itemID string)
-	SessionTitleByID                   func(id string) string
-	SetSessionActivity                 func(sessionID string, activity state.SessionActivity)
-	SetSessionArchived                 func(sessionID string, archived bool)
-	ShowSession                        func(id string)
-	StartTurn                          func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
-	StopSession                        func(sessionID string)
-	SubmitComposer                     func(raw string, later bool, setText func(string))
+	SendQueueItemNow func(v *state.SessionView, itemID string)
+	StartTurn        func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+	StopSession      func(sessionID string)
+	SubmitComposer   func(raw string, later bool, setText func(string))
+}
+
+// WorkspaceOps 封装内置插件联动工作区、面板持久化与工作树脚本的显式回调（10 字段）。
+type WorkspaceOps struct {
+	OnWorkspaceChanged                 func()
+	OpenFilePreview                    func(path string)
+	RefreshGitStatusFor                func(cwd string, force bool)
+	RestoreSessionPanelState           func(sessionID string)
+	RevealPath                         func(path string)
+	RunWorktreeInit                    func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	SyncCurrentSessionPanelPersistence func()
 	SyncOpenPanelsWorkspace            func(force bool)
 	SyncSessionModelAndEffortOnSwitch  func()
 	TogglePanelKindShortcut            func(kind state.PanelTabKind)
+}
+
+// OverlayOps 封装内置插件访问窗口焦点、图片标注与媒体缩略图的显式回调（8 字段）。
+type OverlayOps struct {
+	CopyImageToClipboard     func(path string) error
+	HasAnyWindowFocused      func() bool
+	HasAnnotateOpen          func() bool
+	MainWindow               func() *mygo.Window
+	MediaBitmapState         func(path string) (*ui.Bitmap, bool)
+	MediaThumbBitmapState    func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenAnnotateWithCallback func(srcPath, sessionID string, onAttach func(rawPNG []byte))
+	PushDraftToSessionWindow func(sessionID, text string)
+}
+
+// ExtensionOps 封装内置插件访问供应商清单、外链与编辑器主题的显式回调（4 字段）。
+type ExtensionOps struct {
+	AllDisplayProviders func() []llm.ProviderConfig
+	OpenExternal        func(rawURL, sessionID string, forceExternal bool) error
+	OpenURL             func(rawURL, sessionID string, forceExternal bool) error
+	PlumeEditorTheme    func(pal theme.Palette, bg s.Color) *editor.Theme
+}
+
+// Host 组合全部内置插件与 HostContext 所需的五个正交子契约。
+type Host struct {
+	SessionOps
+	TurnOps
+	WorkspaceOps
+	OverlayOps
+	ExtensionOps
 }
 
 func (h *Host) orEmpty() *Host {
@@ -242,7 +267,7 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, h *Host, list ...s
 	}
 	sh := h.orEmpty()
 	reg := stateplugins.NewRegistry()
-	a.RT.Plugins = reg
+	a.RT.Ext.Plugins = reg
 
 	var persistReady atomic.Bool
 
@@ -350,11 +375,11 @@ func syncPluginAgentContribution(a *state.App, reg *stateplugins.Registry, p sta
 
 // SetPluginEnabled 在运行期带完整宿主上下文热启用或热停用指定内置插件（主线程调用）。
 func SetPluginEnabled(a *state.App, h *Host, pluginID string, enabled bool) error {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return stateplugins.ErrPluginNotFound
 	}
 	sh := h.orEmpty()
-	reg := a.RT.Plugins
+	reg := a.RT.Ext.Plugins
 	if err := reg.SetEnabled(pluginID, enabled, func(id string) stateplugins.HostContext {
 		return NewHostContext(a, sh, reg, id)
 	}); err != nil {
@@ -370,10 +395,10 @@ func SetPluginEnabled(a *state.App, h *Host, pluginID string, enabled bool) erro
 
 // Shutdown 在应用退出时按注册逆序停用全部已激活内置插件，并解绑外部事件桥接与同步状态。
 func Shutdown(ctx context.Context, a *state.App) error {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return nil
 	}
-	reg := a.RT.Plugins
+	reg := a.RT.Ext.Plugins
 	reg.SetExternalEventHook(nil)
 	reg.SetExternalToggle(nil)
 	BindNativeSubagentMetaResolver(nil)

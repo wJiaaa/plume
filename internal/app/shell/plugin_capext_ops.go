@@ -40,8 +40,8 @@ func (a *app) bindPluginExtendedCapabilities(pluginRT *pluginruntime.Runtime, st
 		return
 	}
 	a.bindExternalEngineModels(pluginRT)
-	if reg := pluginRT.AgentRegistry(); reg != nil && a.RT.Plugins != nil {
-		a.RT.Plugins.SetExternalEngineEnricher(func(pluginID string) (out []stateplugins.PluginEngineOverview) {
+	if reg := pluginRT.AgentRegistry(); reg != nil && a.RT.Ext.Plugins != nil {
+		a.RT.Ext.Plugins.SetExternalEngineEnricher(func(pluginID string) (out []stateplugins.PluginEngineOverview) {
 			cwd := a.CurrentSessionCWD()
 			for _, ag := range reg.ListAgents() {
 				if ag.Builtin || ag.PluginID != pluginID {
@@ -103,43 +103,43 @@ func formatOptionalUTC(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 func (h *capextHost) ListJobs(_ context.Context, sid string) (any, error) {
-	if h.rt.BgJobs == nil {
+	if h.rt.Ext.BgJobs == nil {
 		return []any{}, nil
 	}
-	return h.rt.BgJobs.List(sid), nil
+	return h.rt.Ext.BgJobs.List(sid), nil
 }
 func (h *capextHost) StopJob(_ context.Context, _, jobID string) error {
-	if h.rt.BgJobs == nil {
+	if h.rt.Ext.BgJobs == nil {
 		return errors.New("background jobs manager unavailable")
 	}
-	return h.rt.BgJobs.Kill(jobID, false)
+	return h.rt.Ext.BgJobs.Kill(jobID, false)
 }
 func (h *capextHost) JobOutput(ctx context.Context, sid, jobID string) (string, error) {
-	if h.rt.BgJobs == nil {
+	if h.rt.Ext.BgJobs == nil {
 		return "", errors.New("background jobs manager unavailable")
 	}
-	res, err := h.rt.BgJobs.ReadOutput(ctx, sid, jobID, false)
+	res, err := h.rt.Ext.BgJobs.ReadOutput(ctx, sid, jobID, false)
 	return res.Output, err
 }
 func (h *capextHost) ScratchDir(_ context.Context, sid string) (string, error) {
-	if h.rt.ScratchMgr == nil {
+	if h.rt.Data.ScratchMgr == nil {
 		return "", errors.New("scratch manager unavailable")
 	}
-	return h.rt.ScratchMgr.EnsureSessionDir(sid)
+	return h.rt.Data.ScratchMgr.EnsureSessionDir(sid)
 }
 func (h *capextHost) ListWakeups(_ context.Context, sid string) (any, error) {
-	if h.rt.Wakeups == nil {
+	if h.rt.Ext.Wakeups == nil {
 		return []any{}, nil
 	}
-	return h.rt.Wakeups.List(sid), nil
+	return h.rt.Ext.Wakeups.List(sid), nil
 }
 func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupScheduleRequest) (capext.WakeupInfo, error) {
-	if h.rt.Wakeups == nil {
+	if h.rt.Ext.Wakeups == nil {
 		return capext.WakeupInfo{}, errors.New("wakeups manager unavailable")
 	}
 	reason, cron := cmp.Or(strings.TrimSpace(req.Reason), "plugin wakeup"), strings.TrimSpace(req.CronExpr)
 	if cron != "" {
-		e, err := h.rt.Wakeups.CreateCron(req.SessionID, req.CallID, cron, req.Prompt, reason, req.Recurring)
+		e, err := h.rt.Ext.Wakeups.CreateCron(req.SessionID, req.CallID, cron, req.Prompt, reason, req.Recurring)
 		if err != nil {
 			return capext.WakeupInfo{}, err
 		}
@@ -155,7 +155,7 @@ func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupSchedule
 			ExpiresAt: formatOptionalUTC(e.ExpiresAt),
 		}, nil
 	}
-	e, clamped, err := h.rt.Wakeups.ScheduleWakeup(req.SessionID, req.CallID, req.DelaySeconds, req.Prompt, reason)
+	e, clamped, err := h.rt.Ext.Wakeups.ScheduleWakeup(req.SessionID, req.CallID, req.DelaySeconds, req.Prompt, reason)
 	if err != nil {
 		return capext.WakeupInfo{}, err
 	}
@@ -171,10 +171,10 @@ func (h *capextHost) ScheduleWakeup(_ context.Context, req capext.WakeupSchedule
 	}, nil
 }
 func (h *capextHost) CancelWakeup(_ context.Context, sid, wid string) error {
-	if h.rt.Wakeups == nil {
+	if h.rt.Ext.Wakeups == nil {
 		return errors.New("wakeups manager unavailable")
 	}
-	if _, ok := h.rt.Wakeups.Delete(sid, wid); !ok {
+	if _, ok := h.rt.Ext.Wakeups.Delete(sid, wid); !ok {
 		return fmt.Errorf("wakeup %q not found: %w", wid, os.ErrNotExist)
 	}
 	return nil

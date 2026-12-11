@@ -30,7 +30,7 @@ const settingsPrewarmDelay = 3 * time.Second
 
 // useSettingsPrewarm 在关闭态延迟触发一次不可见的单帧预挂载，提前热身文本排版与字形缓存；
 // 用户提前打开设置或作用域清理时立即取消定时器；若外部静默改写了 SettingsOpen 却未发信号，触发 onLateOpen 补齐同步。
-func useSettingsPrewarm(openReader func() bool, doneFlag *bool, onLateOpen func()) ui.Reader[bool] {
+func useSettingsPrewarm(openReader, rawOpen func() bool, doneFlag *bool, onLateOpen func()) ui.Reader[bool] {
 	c := ui.Current()
 	prewarmSig := ui.NewSignal(false)
 	done := func() bool { return doneFlag != nil && *doneFlag }
@@ -39,7 +39,13 @@ func useSettingsPrewarm(openReader func() bool, doneFlag *bool, onLateOpen func(
 			*doneFlag = true
 		}
 	}
-	if ui.Untrack(openReader) {
+	isRawOpen := func() bool {
+		if rawOpen != nil && rawOpen() {
+			return true
+		}
+		return ui.Untrack(openReader)
+	}
+	if isRawOpen() {
 		markDone()
 	}
 	var cancel func()
@@ -57,7 +63,7 @@ func useSettingsPrewarm(openReader func() bool, doneFlag *bool, onLateOpen func(
 				return
 			}
 			markDone()
-			if ui.Untrack(openReader) {
+			if isRawOpen() {
 				if onLateOpen != nil {
 					onLateOpen()
 				}
@@ -126,10 +132,10 @@ func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
 }
 
 func (a *view) externalSettingsNavEntries(m locales.Messages) []stateplugins.SettingsNavEntry {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return nil
 	}
-	return a.RT.Plugins.SettingsNavEntries(m)
+	return a.RT.Ext.Plugins.SettingsNavEntries(m)
 }
 
 func (a *view) externalSettingsNavByGroup(m locales.Messages) map[string][]stateplugins.SettingsNavEntry {
@@ -156,27 +162,25 @@ func (a *view) findExternalSettingsNavEntry(m locales.Messages, pluginID string)
 func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 	c := ui.Current()
 	r := theme.Reader()
+	ss := a.SettingsSignals()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	type navKey struct {
-		metrics  settingsNavMetrics
-		loc      string
-		fontSize float32
-		extSig   uint64
+		metrics settingsNavMetrics
+		loc     string
+		extSig  uint64
 	}
 	ui.DynamicOn(func() navKey {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainTheme)
+		_ = a.Signals.Watch(kit.DomainPlugins)
 		loc := c.Locale()
 		extSig := uint64(0)
 		for _, e := range a.externalSettingsNavEntries(locales.In(loc)) {
 			extSig = kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(extSig, e.GroupID), e.SectionID), e.Title)
 		}
 		return navKey{
-			metrics:  computeSettingsNavMetrics(winSize.Get().Width),
-			loc:      loc,
-			fontSize: a.Prefs.FontSizeValue(),
-			extSig:   extSig,
+			metrics: computeSettingsNavMetrics(winSize.Get().Width),
+			loc:     loc,
+			extSig:  extSig,
 		}
 	}, func(nk navKey) {
 		m := locales.In(nk.loc)
@@ -189,8 +193,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 		}
 		renderNavItem := func(id state.SettingsSectionID, label string, icon *ui.SVG) {
 			isSel := func() bool {
-				_ = a.Signals.Watch(kit.DomainSettings)
-				return a.Settings.SettingsSection == id
+				return ss.Section.Get() == id
 			}
 			hovered := ui.NewSignal(false)
 			attrs := []s.Attr{
@@ -237,7 +240,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 						kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
 					})
 					ui.Text(label).Style(
-						s.FontSize(nk.fontSize), s.TextColor(ink),
+						s.FontSize(ss.FontSize.Get), s.TextColor(ink),
 						s.FontWeight(theme.WeightRegular), s.When(isSel, s.FontWeight(theme.WeightMedium)),
 						s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
@@ -268,7 +271,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 						ui.Column().Key("sgrp-" + group.ID).Style(s.Gap(1)).Children(func() {
 							if !nk.metrics.compact {
 								ui.Text(group.Title(m)).Style(
-									s.FontSize(nk.fontSize-2), s.FontWeight(theme.WeightRegular),
+									s.FontSize(func() float32 { return ss.FontSize.Get() - 2 }), s.FontWeight(theme.WeightRegular),
 									s.LineHeight(1.45), s.TextColor(inkMuted), s.Padding(theme.Space12, 0, theme.Space6, 0),
 								)
 							}
@@ -289,16 +292,17 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 // hasSettingsChildOverlay 返回当前是否有叠加在设置弹窗之上的子弹窗或浮层，避免外侧点击/Escape 误关设置。
 func (a *view) hasSettingsChildOverlay() bool {
 	ov := &a.Overlays
-	return ov.ModelMenuOpen ||
+	cf := &ov.Confirms
+	return ov.ModelMenu.Open ||
 		(a.Settings.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
 		(a.Settings.SettingsSection == state.SecCommands && a.commandsState().HasChildOverlay()) ||
 		(a.Settings.SettingsSection == state.SecPersonalization && a.personalizationState().HasChildOverlay()) ||
 		(a.Settings.SettingsSection == state.SecScripts && a.AgentRuntime.ScriptsSettings.HasChildOverlay()) ||
 		a.hasExtSettingsChildOverlay() || a.AgentRuntime.HookRunsModal.Open ||
 		a.HasSessionDialog() || a.HasProjectDialog() || (a.host.HasSkinStudioDialog != nil && a.host.HasSkinStudioDialog()) ||
-		a.Settings.ArchivedClearConfirm || ov.StoragePurgeConfirm != nil || len(ov.ArchivedBatchDeleteIDs) > 0 ||
-		ov.TerminalCloseConfirm != nil || ov.TerminalRename != nil || ov.FileDeleteConfirm != nil || ov.FileConflictConfirm != nil ||
-		ov.ModelSwitchConfirm != nil || ov.FullAccessConfirm || ov.RevertConfirm != nil || ov.RetryConfirm || ov.Lightbox != nil ||
+		a.Settings.ArchivedClearConfirm || cf.StoragePurge != nil || len(cf.ArchivedBatchDeleteIDs) > 0 ||
+		cf.TerminalClose != nil || cf.TerminalRename != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
+		cf.ModelSwitch != nil || cf.FullAccess || cf.Revert != nil || cf.Retry || ov.Lightbox.Active != nil ||
 		a.Settings.ColorPickerKey != "" || a.Settings.StorageDatePickerOpen
 }
 

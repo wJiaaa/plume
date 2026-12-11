@@ -29,7 +29,7 @@ func sidebarGroupsSignature(sessions []session.Summary, projects []project.Proje
 	h = kit.FnvMixUint64(h, uint64(len(sessions)))
 	for i := range sessions {
 		item := &sessions[i]
-		for _, v := range []string{item.ID, item.Title, item.ProjectID, item.ForkedFrom, item.SpawnedFrom, item.SpawnOriginID(), item.ParentSessionID, item.Owner} {
+		for _, v := range []string{item.ID, item.Title, item.ProjectID, item.ForkedFrom, item.SpawnOriginID(), item.ParentSessionID, item.Owner} {
 			h = kit.FnvMixString(h, v)
 		}
 		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, item.Pinned), item.Archived), item.Unread)
@@ -59,8 +59,8 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 	for _, id := range paneVis {
 		sig = kit.FnvMixString(sig, "pane:"+id)
 	}
-	if a.RT != nil && a.RT.Plugins != nil {
-		stageVis := a.RT.Plugins.VisibleStageSessionIDs()
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		stageVis := a.RT.Ext.Plugins.VisibleStageSessionIDs()
 		sig = kit.FnvMixUint64(sig, uint64(len(stageVis)))
 		for _, id := range stageVis {
 			sig = kit.FnvMixString(sig, "stage:"+id)

@@ -6,6 +6,7 @@ import (
 	"regexp"
 )
 
+// MaxMatchItems 等常量限定 HTML 视图卡片匹配规则条数与期望高度像素范围。
 const (
 	// MaxMatchItems 是 HTMLSurfaceSpec 的扩展名、语言与工具匹配白名单最大条目数。
 	MaxMatchItems = 32
@@ -94,6 +95,7 @@ func (s SlotKind) Valid() bool {
 // EnvPosition 表示 env_section 原生轻槽位在会话环境卡片中的插入位置。
 type EnvPosition string
 
+// EnvPositionTop 等常量定义插件环境卡片在环境栏中的相对停靠位置。
 const (
 	EnvPositionTop         EnvPosition = "top"
 	EnvPositionBeforeTools EnvPosition = "before_tools"
@@ -297,6 +299,7 @@ func validateSkinTokens(skinID, mode string, tokens map[string]string) error {
 // ReplyTransformScope 表示零 IPC 回复文本改写规则的作用域。
 type ReplyTransformScope string
 
+// ReplyScopeAll、ReplyScopeProse 与 ReplyScopeCode 定义回复渲染变换的作用范围。
 const (
 	ReplyScopeAll   ReplyTransformScope = "all"
 	ReplyScopeProse ReplyTransformScope = "prose"

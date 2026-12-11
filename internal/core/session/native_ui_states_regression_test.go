@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestNativeUIStatesExportBackupAndHardening(t *testing.T) {
@@ -74,10 +76,10 @@ func TestNativeUIStatesExportBackupAndHardening(t *testing.T) {
 		t.Fatalf("单会话导出不应混入其它会话状态：got=%+v err=%v", otherStates, err)
 	}
 
-	// 4. 内存降级热备（collectMemoryExportStatements / exportMemoryDBFallback）必须完整复制 native_ui_states。
+	// 4. 整库热备（sqlitedb.Engine.Backup / VacuumIntoBackup）必须完整复制 native_ui_states。
 	memBakPath := filepath.Join(dir, "mem-fallback.db")
-	if err := exportMemoryDBFallback(ctx, store.db, memBakPath); err != nil {
-		t.Fatalf("exportMemoryDBFallback 失败：%v", err)
+	if err := store.eng.Backup(ctx, memBakPath); err != nil {
+		t.Fatalf("Backup 失败：%v", err)
 	}
 	memStore, err := Open(ctx, memBakPath)
 	if err != nil {
@@ -149,8 +151,17 @@ func TestCollectMemoryExportStatementsSkipsMissingNativeUIStates(t *testing.T) {
 	if _, err := raw.Execute(ctx, `INSERT INTO sessions (id, updated_at, summary) VALUES ('s1', 1, '{"id":"s1"}')`); err != nil {
 		t.Fatalf("插入失败：%v", err)
 	}
-	stmts, err := collectMemoryExportStatements(ctx, raw)
-	if err != nil || len(stmts) != 1 {
-		t.Fatalf("无 native_ui_states 表的旧库应安全跳过：stmts=%d err=%v", len(stmts), err)
+	bakPath := filepath.Join(t.TempDir(), "legacy-mem-bak.db")
+	if err := sqlitedb.VacuumIntoBackup(ctx, raw, bakPath); err != nil {
+		t.Fatalf("无 native_ui_states 表的旧内存库热备应成功：err=%v", err)
+	}
+	bakDB, err := sqlite.Open(ctx, bakPath, sqlite.OpenOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("打开旧内存库热备失败：%v", err)
+	}
+	defer func() { _ = bakDB.Close() }()
+	rows, err := bakDB.Query(ctx, "SELECT id FROM sessions")
+	if err != nil || len(rows.Values) != 1 || sqlitedb.RowOf(rows.Values[0]).String(0) != "s1" {
+		t.Fatalf("旧内存库热备内容异常：rows=%+v err=%v", rows.Values, err)
 	}
 }

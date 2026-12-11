@@ -213,7 +213,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 
 					if len(pinned) == 0 && len(a.Projects) == 0 && len(loose) == 0 {
 						ui.Column().Key(keyPrefix+"sidebar-empty").Style(
-							s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center),
+							s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center), s.Justify(s.Center),
 						).Children(func() {
 							ui.Text(locales.SidebarEmptyLine1).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(inkFaint))
 							ui.Text(locales.SidebarEmptyLine2).Style(s.FontSize(13), s.LineHeight(1.625), s.TextColor(inkFaint))
@@ -350,8 +350,10 @@ func (a *view) sectionHeader(
 	onToggle func(), actionLabel func() string, onAction, extraActions func(),
 ) ui.Element {
 	r := theme.Reader()
-	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Height(28), s.NoShrink(true)}
+	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)}
+	var actionTop float32
 	if !first {
+		actionTop = 16
 		wrapAttrs = append(wrapAttrs, s.Padding(16, 0, 0, 0), s.Height(44))
 	}
 	wrap := ui.Box().Key("box-" + key).Style(wrapAttrs...)
@@ -371,14 +373,18 @@ func (a *view) sectionHeader(
 	wrap.Children(func() {
 		ui.Show(showSelf, func() {
 			renderContent := func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
-					ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(fgColor), s.SingleLine(true))
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
+					ui.Text(title).Style(
+						s.FontSize(13), s.LineHeight(1.2), s.FontWeight(theme.WeightMedium), s.TextColor(fgColor), s.SingleLine(true),
+					)
 					if collapsible {
 						anim.RotatingChevronReveal(open, func() bool { return !open() || hoveredSig.Get() }, 12, inkMuted, false)
 					}
 					ui.Spacer()
 					ui.Show(func() bool { return !open() }, func() {
-						summaryRow := ui.Row().Key(key+"-summary").Style(s.MinWidth(20), s.Justify(s.End), s.Align(s.Center))
+						summaryRow := ui.Row().Key(key+"-summary").Style(
+							s.Height(s.Fill), s.MinWidth(20), s.Justify(s.End), s.Align(s.Center),
+						)
 						if onAction != nil || extraActions != nil {
 							alpha := anim.AnimateToOrJump(func() float32 {
 								if hoveredSig.Get() {
@@ -409,12 +415,13 @@ func (a *view) sectionHeader(
 			}
 			if collapsible {
 				header := ui.ButtonBase().Key(key).Style(
-					s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
+					s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8),
+					s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
 				).Label(title)
 				header.Children(renderContent)
 				header.OnClick(onToggle)
 			} else {
-				ui.Row().Key(key).Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Align(s.Center)).Children(renderContent)
+				ui.Row().Key(key).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center)).Children(renderContent)
 			}
 			if onAction != nil || extraActions != nil {
 				ui.Show(func() bool {
@@ -422,7 +429,9 @@ func (a *view) sectionHeader(
 					return hoveredSig.Get() || (extraActions != nil && a.SessionList.ProjectSortMenuOpen)
 				}, func() {
 					theme.ApplyMotion(
-						ui.Row().Key(key+"-actions").Style(s.Position(s.Absolute), s.Right(6), s.Bottom(0), s.Height(28), s.Align(s.Center), s.Gap(2)),
+						ui.Row().Key(key+"-actions").Style(
+							s.Position(s.Absolute), s.Top(actionTop), s.Bottom(0), s.Right(4), s.Align(s.Center), s.Gap(2),
+						),
 						anim.HoverRevealTransition(),
 					).Children(func() {
 						if extraActions != nil {

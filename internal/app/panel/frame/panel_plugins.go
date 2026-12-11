@@ -94,14 +94,14 @@ func formatPanelShortcutHint(hint string) string {
 // listedPanelCatalog 返回内建面板与已启用插件动态面板合并后的完整面板目录。
 func (a *view) listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	entries := listedPanelCatalog(m)
-	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
+	if a == nil || a.App == nil || (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) {
 		return entries
 	}
 	seen := make(map[state.PanelTabKind]struct{}, len(entries))
 	for _, e := range entries {
 		seen[e.kind] = struct{}{}
 	}
-	for _, spec := range a.RT.Plugins.PanelSpecs(m) {
+	for _, spec := range a.RT.Ext.Plugins.PanelSpecs(m) {
 		kind := state.PanelTabKind(strings.TrimSpace(spec.Kind))
 		if kind == "" {
 			continue
@@ -134,10 +134,10 @@ func (a *view) listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 }
 
 func (a *view) findPluginPanel(kind string, m locales.Messages) (stateplugins.PanelTabContributor, stateplugins.PluginPanelSpec, bool) {
-	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) || strings.TrimSpace(kind) == "" {
+	if a == nil || a.App == nil || (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) || strings.TrimSpace(kind) == "" {
 		return nil, stateplugins.PluginPanelSpec{}, false
 	}
-	for _, pc := range a.RT.Plugins.PanelTabContributors() {
+	for _, pc := range a.RT.Ext.Plugins.PanelTabContributors() {
 		for _, spec := range pc.PanelSpecs(m) {
 			if spec.Kind == kind {
 				a.rememberPluginPanelMeta(spec)
@@ -348,7 +348,7 @@ func (a *view) pruneDisabledPluginTabs(notify bool) bool {
 			kept = append(kept, tab)
 			continue
 		}
-		if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil {
+		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && a.RT.Ext.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil {
 			kept = append(kept, tab)
 			continue
 		}
@@ -371,7 +371,7 @@ func (a *view) pruneDisabledPluginTabs(notify bool) bool {
 		a.Panels.PanelOpen = false
 		a.Panels.PanelHeader.Maximized = false
 		a.syncPanelPersistence()
-		if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
+		if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenu.Open && !a.HasSessionDialog() && !a.HasProjectDialog() {
 			a.focusActivePaneComposer()
 		}
 		if notify {

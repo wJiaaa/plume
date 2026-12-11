@@ -44,10 +44,10 @@ type DeliveryRowSpec struct {
 // TryBuildPluginToolCard 查询已启用 ChatCardContributor 是否声明接管目标工具调用卡片；
 // 命中时交由插件自绘并返回 true，未命中返回 false 由宿主回落默认工具组渲染。
 func TryBuildPluginToolCard(a *state.App, m locales.Messages, req stateplugins.ToolCardReq) bool {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return false
 	}
-	cc := a.RT.Plugins.FindToolCardContributor(req)
+	cc := a.RT.Ext.Plugins.FindToolCardContributor(req)
 	if cc == nil {
 		return false
 	}
@@ -77,8 +77,8 @@ func BuildDeliveryRow(a *state.App, h *Host, m locales.Messages, spec DeliveryRo
 		Width:         spec.Width,
 	}
 	render := func() {
-		if a != nil && a.RT != nil && a.RT.Plugins != nil {
-			if cc := a.RT.Plugins.FindDeliveryRowContributor(req); cc != nil {
+		if a != nil && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			if cc := a.RT.Ext.Plugins.FindDeliveryRowContributor(req); cc != nil {
 				cc.BuildDeliveryRow(m, req)
 				return
 			}

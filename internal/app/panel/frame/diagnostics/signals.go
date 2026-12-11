@@ -4,6 +4,9 @@ package diagnostics
 
 import (
 	"encoding/json"
+	"fmt"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"sync"
 	"time"
 
@@ -42,20 +45,14 @@ type traceBridge struct {
 	filterMenuOpen *ui.Signal[bool]
 	exportMenuOpen *ui.Signal[bool]
 
-	sessionID     string
-	sessionIDFn   func() string
+	sessionID     func() string
 	onReadRequest func(sessionID, requestID string) (*corediag.RequestPayload, error)
 	entriesFn     func() []corediag.Entry
 }
 
 func (b *traceBridge) currentSessionID() string {
-	if b != nil && b.sessionIDFn != nil {
-		if sid := b.sessionIDFn(); sid != "" {
-			return sid
-		}
-	}
-	if b != nil {
-		return b.sessionID
+	if b != nil && b.sessionID != nil {
+		return b.sessionID()
 	}
 	return ""
 }
@@ -399,4 +396,163 @@ func newTraceMemos(
 		return buildTraceEntriesSnapshot(st.FilterEntries(allMemo.Get().entries))
 	})
 	return allMemo, timelineMemo, filteredMemo
+}
+
+// Icons 允许总装层注入扩展图标；未注入字段自动回退 internal/ui/tokens/icons 现有图标。
+type Icons struct {
+	Tasks       *ui.SVG
+	Trace       *ui.SVG
+	Filter      *ui.SVG
+	Refresh     *ui.SVG
+	CollapseAll *ui.SVG
+	ExpandAll   *ui.SVG
+	Follow      *ui.SVG
+	Export      *ui.SVG
+	Stop        *ui.SVG
+	ForceKill   *ui.SVG
+	OpenBuiltin *ui.SVG
+	OpenSystem  *ui.SVG
+	Copy        *ui.SVG
+	Back        *ui.SVG
+	Prev        *ui.SVG
+	Next        *ui.SVG
+	Terminal    *ui.SVG
+	Tokens      *ui.SVG
+	Alert       *ui.SVG
+	Chevron     *ui.SVG
+	LinkJump    *ui.SVG
+}
+
+// Resolve 返回补齐默认图标后的 Icons 副本。
+func (ic Icons) Resolve() Icons {
+	pick := func(cur, fallback *ui.SVG) *ui.SVG {
+		if cur != nil {
+			return cur
+		}
+		return fallback
+	}
+	return Icons{
+		Tasks:       pick(ic.Tasks, icons.ListTodo),
+		Trace:       pick(ic.Trace, icons.History),
+		Filter:      pick(ic.Filter, icons.ListFilter),
+		Refresh:     pick(ic.Refresh, icons.RefreshCw),
+		CollapseAll: pick(ic.CollapseAll, icons.ChevronsDownUp),
+		ExpandAll:   pick(ic.ExpandAll, icons.ChevronsUpDown),
+		Follow:      pick(ic.Follow, icons.ArrowDownToLine),
+		Export:      pick(ic.Export, icons.Download),
+		Stop:        pick(ic.Stop, icons.Stop),
+		ForceKill:   pick(ic.ForceKill, icons.Close),
+		OpenBuiltin: pick(ic.OpenBuiltin, icons.Globe),
+		OpenSystem:  pick(ic.OpenSystem, icons.ExternalLink),
+		Copy:        pick(ic.Copy, icons.Copy),
+		Back:        pick(ic.Back, icons.ArrowLeft),
+		Prev:        pick(ic.Prev, icons.ChevronLeft),
+		Next:        pick(ic.Next, icons.Chevron),
+		Terminal:    pick(ic.Terminal, icons.SquareTerminal),
+		Tokens:      pick(ic.Tokens, icons.Zap),
+		Alert:       pick(ic.Alert, icons.CircleAlert),
+		Chevron:     pick(ic.Chevron, icons.Chevron),
+		LinkJump:    pick(ic.LinkJump, icons.ArrowUpRight),
+	}
+}
+
+func diagSourceText(src corediag.Source) string {
+	switch src {
+	case corediag.SourceSystem:
+		return locales.DiagSourceSystem()
+	case corediag.SourceContext:
+		return locales.DiagSourceContext()
+	case corediag.SourceUser:
+		return locales.DiagSourceUser()
+	case corediag.SourceThinking:
+		return locales.DiagSourceThinking()
+	case corediag.SourceAssistant:
+		return locales.DiagSourceAssistant()
+	case corediag.SourceToolCall:
+		return locales.DiagSourceToolCall()
+	case corediag.SourceToolResult:
+		return locales.DiagSourceToolResult()
+	case corediag.SourceSubagent:
+		return locales.DiagSourceSubagent()
+	case corediag.SourceCompaction:
+		return locales.DiagSourceCompaction()
+	case corediag.SourceRequest:
+		return locales.DiagSourceRequest()
+	case corediag.SourceLifecycle:
+		return locales.DiagSourceLifecycle()
+	case corediag.SourceNotice:
+		return locales.DiagSourceNotice()
+	case corediag.SourceApproval:
+		return locales.DiagSourceApproval()
+	case corediag.SourceHook:
+		return locales.DiagSourceHook()
+	default:
+		return string(src)
+	}
+}
+
+func diagStatusText(st corediag.Status) string {
+	switch st {
+	case corediag.StatusRunning:
+		return locales.DiagStatusRunning()
+	case corediag.StatusDone:
+		return locales.DiagStatusDone()
+	case corediag.StatusError:
+		return locales.DiagStatusError()
+	case corediag.StatusCancelled:
+		return locales.DiagStatusCancelled()
+	case corediag.StatusInterrupted:
+		return locales.DiagStatusInterrupted()
+	default:
+		return string(st)
+	}
+}
+
+// FormatElapsedSec 按整秒格式化运行时长（0s / 1m05s / 1h02m）。
+func FormatElapsedSec(from, now time.Time) string {
+	if from.IsZero() {
+		return "0s"
+	}
+	sec := int(now.Sub(from) / time.Second)
+	if sec < 0 {
+		sec = 0
+	}
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	if sec < 3600 {
+		return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
+	}
+	return fmt.Sprintf("%dh%02dm", sec/3600, (sec/60)%60)
+}
+
+// FormatDurationMs 格式化毫秒耗时（<1000ms 展示 N ms，其余展示整秒/分秒）。
+func FormatDurationMs(ms int64) string {
+	if ms < 0 {
+		ms = 0
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%d ms", ms)
+	}
+	sec := (ms + 500) / 1000
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
+}
+
+// FormatMillisClock 格式化 Unix 毫秒时间戳为本地时分秒。
+func FormatMillisClock(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Local().Format("15:04:05")
+}
+
+// FormatMillisDateTime 格式化 Unix 毫秒时间戳为本地完整日期时间。
+func FormatMillisDateTime(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
 }

@@ -8,6 +8,12 @@
     "dir": "internal/infra/locales",
     "source": "zh-Hans"
   },
+  "updates": {
+    "publicKey": "vfH9uw2as+YQH7GmZJGXyV7x8k3/iFO+0sJBfsdJS1w=",
+    "github": "wJiaaa/plume",
+    "tagPrefix": "v",
+    "deltas": 3
+  },
   "macos": { "minimumSystemVersion": "13.0" },
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }

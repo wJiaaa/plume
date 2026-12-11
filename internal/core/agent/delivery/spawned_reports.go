@@ -358,6 +358,11 @@ func (t *SpawnedReportTracker) ForgetSession(sessionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.lingers, sessionID)
+	for spawnedID, rep := range t.lingers {
+		if rep.OriginID == sessionID {
+			delete(t.lingers, spawnedID)
+		}
+	}
 	if originID, ok := t.byChild[sessionID]; ok {
 		t.removeSiblingLocked(originID, sessionID)
 	}

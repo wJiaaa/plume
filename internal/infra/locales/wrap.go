@@ -1,3 +1,4 @@
+// wrap.go 提供当前活动语言标签读取与保留底层错误链的本地化错误包装工具。
 package locales
 
 import (

@@ -8,6 +8,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
 
+// ProtocolVersion 等常量定义插件 v2 协议版本、签名与载荷上限及运行时硬约束。
 const (
 	// ProtocolVersion 为 v2 线协议主版本。
 	ProtocolVersion = 2
@@ -150,6 +151,7 @@ func (id Identity) Validate() error {
 // EventHook 是 v2 异步只读生命周期事件名称枚举。
 type EventHook string
 
+// EventSessionOpened 等常量定义宿主广播给插件的只读生命周期事件名。
 const (
 	EventSessionOpened   EventHook = "session.opened"
 	EventSessionClosed   EventHook = "session.closed"
@@ -174,6 +176,7 @@ func ValidEventHook(h EventHook) bool {
 // HookOutcome 是 turn.finished 事件的终态枚举。
 type HookOutcome string
 
+// OutcomeCompleted 等常量表示单轮执行或工具调用结束时的终态结果。
 const (
 	OutcomeCompleted HookOutcome = "completed"
 	OutcomeCancelled HookOutcome = "cancelled"
@@ -188,6 +191,7 @@ func ValidHookOutcome(o HookOutcome) bool {
 // InterceptorHook 是 v2 六大分阶段洋葱拦截钩子名称枚举。
 type InterceptorHook string
 
+// InterceptPromptSubmit 等常量定义插件可挂载的请求/工具拦截点标识。
 const (
 	InterceptPromptSubmit   InterceptorHook = "prompt.submit"
 	InterceptModelContext   InterceptorHook = "model.context"
@@ -211,6 +215,7 @@ func ValidInterceptorHook(h InterceptorHook) bool {
 // InterceptorPhase 表示同步洋葱拦截器的订阅或触发阶段。
 type InterceptorPhase string
 
+// PhaseBefore、PhaseAfter 与 PhaseBoth 定义拦截器在调用前后的介入阶段。
 const (
 	PhaseBefore InterceptorPhase = "before"
 	PhaseAfter  InterceptorPhase = "after"
@@ -225,6 +230,7 @@ func ValidInterceptorPhase(p InterceptorPhase) bool {
 // Capability 是 v2 受控宿主能力声明枚举（覆盖 12 类能力域）。
 type Capability string
 
+// CapToolsList 等常量定义插件在清单中声明并经宿主鉴权的全部能力位枚举。
 const (
 	CapToolsList          Capability = "tools.list"
 	CapToolsSync          Capability = "tools.sync"

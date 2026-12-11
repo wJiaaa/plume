@@ -11,6 +11,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
@@ -95,15 +96,19 @@ func CountOutdatedEntriesForSources(snap coremarket.CatalogSnapshot, sources []c
 	return n
 }
 
+func hasCatalogOriginBadge(origin coremarket.PluginOrigin) bool {
+	return origin == coremarket.OriginLocal || origin == coremarket.OriginEnvPath || origin == coremarket.OriginBuiltin
+}
+
 // CatalogOriginLabel 返回非市场来源在目录卡片上的区分徽标文案；市场版或未知来源返回空字符串。
 func CatalogOriginLabel(origin coremarket.PluginOrigin) string {
 	switch origin {
 	case coremarket.OriginLocal:
-		return "本地版"
+		return locales.ExtMarketOriginBadgeLocal()
 	case coremarket.OriginEnvPath:
-		return "开发版"
+		return locales.ExtMarketOriginBadgeDev()
 	case coremarket.OriginBuiltin:
-		return "内置"
+		return locales.ExtMarketOriginBadgeBuiltin()
 	default:
 		return ""
 	}
@@ -113,13 +118,13 @@ func CatalogOriginLabel(origin coremarket.PluginOrigin) string {
 func DetailInstalledBannerText(origin coremarket.PluginOrigin) string {
 	switch origin {
 	case coremarket.OriginLocal:
-		return "本地版本"
+		return locales.ExtMarketBannerLocal()
 	case coremarket.OriginEnvPath:
-		return "开发路径版本"
+		return locales.ExtMarketBannerDevPath()
 	case coremarket.OriginBuiltin:
-		return "内置版本"
+		return locales.ExtMarketBannerBuiltin()
 	default:
-		return "已安装到本地"
+		return locales.ExtMarketBannerInstalled()
 	}
 }
 
@@ -167,14 +172,14 @@ func BuildPluginSourceCard(
 	st *stateext.HubState,
 	src coremarket.ResolvedPluginSource, cb PluginSourceCardCallbacks,
 ) {
-	originText := "市场"
+	originFn := locales.ExtMarketSourceMarket
 	switch src.Origin {
 	case coremarket.OriginLocal:
-		originText = "本地"
+		originFn = locales.ExtMarketSourceLocal
 	case coremarket.OriginEnvPath:
-		originText = "开发路径"
+		originFn = locales.ExtMarketSourceDevPath
 	case coremarket.OriginBuiltin:
-		originText = "内置"
+		originFn = locales.ExtMarketSourceBuiltin
 	}
 	shadowsMarket := false
 	for _, sh := range src.Shadows {
@@ -209,10 +214,10 @@ func BuildPluginSourceCard(
 				titleBtn.Children(func() {
 					ui.Text(id).Style(s.Font("monospace"), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Width(s.Fill))
 				})
-				display.Badge(display.BadgeSpec{Text: func() string { return originText }, Tone: display.BadgeInfo})
+				display.Badge(display.BadgeSpec{Text: originFn, Tone: display.BadgeInfo})
 				if shadowsMarket {
 					display.Badge(display.BadgeSpec{
-						Text: func() string { return "覆盖市场版" },
+						Text: locales.ExtMarketOverridesMarket,
 						Tone: display.BadgeWarning,
 					})
 				}
@@ -223,7 +228,8 @@ func BuildPluginSourceCard(
 			}
 			if detail != "" {
 				if cb.OnOpenDetail != nil {
-					descBtn := ui.ButtonBase().Key("ext-plugin-src-desc-"+id).Style(s.Width(s.Fill), s.Cursor(s.CursorPointer)).Label("查看详情 " + id)
+					descBtn := ui.ButtonBase().Key("ext-plugin-src-desc-"+id).Style(s.Width(s.Fill), s.Cursor(s.CursorPointer)).
+						Label(func() string { return locales.ExtMarketViewDetailNamed(id) })
 					descBtn.OnClick(func() { cb.OnOpenDetail(id) })
 					descBtn.Children(func() {
 						ui.Text(detail).Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.MaxLines(2), s.Width(s.Fill))
@@ -233,14 +239,14 @@ func BuildPluginSourceCard(
 				}
 			}
 			if src.Origin == coremarket.OriginLocal && cb.OnUninstallLocal != nil {
-				btnLabel, btnIcon := "卸载本地版", icons.Trash2
+				btnLabelFn, btnIcon := locales.ExtMarketUninstallLocal, icons.Trash2
 				if shadowsMarket {
-					btnLabel, btnIcon = "卸载本地版并恢复市场版", icons.RotateCcw
+					btnLabelFn, btnIcon = locales.ExtMarketUninstallLocalRestore, icons.RotateCcw
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space4, 0, 0, 0)).Children(func() {
 					action.Button(action.ButtonSpec{
 						Key:   "ext-plugin-uninstall-local-" + id,
-						Label: func() string { return btnLabel },
+						Label: btnLabelFn,
 						Icon:  btnIcon,
 						Tone:  action.ToneDangerOutline,
 						Size:  action.SizeSM,
@@ -260,11 +266,13 @@ func BuildPluginSourceCard(
 func buildCatalogCardFooter(r ui.Reader[theme.Palette], item coremarket.Entry, otherLabel string) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if item.Kind == coremarket.KindSkill {
+		skillsCount := item.SkillsCount
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
-			if item.SkillsCount > 0 {
+			if skillsCount > 0 {
 				ui.Row().Style(s.Align(s.Center), s.Gap(3), s.NoShrink(true)).Children(func() {
 					ui.Icon(icons.Layers).Style(s.Width(11), s.Height(11), s.TextColor(inkFaint), s.NoShrink(true))
-					ui.Textf("%d 技能", item.SkillsCount).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+					ui.Text(func() string { return locales.ExtMarketSkillsCount(skillsCount) }).
+						Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 				})
 			}
 			if item.Author != "" {
@@ -284,7 +292,7 @@ func buildCatalogCardFooter(r ui.Reader[theme.Palette], item coremarket.Entry, o
 			if item.Author != "" {
 				ui.Text(item.Author).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.Shrink(1))
 			}
-			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory && cat != otherLabel {
+			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory && (otherLabel == "" || cat != otherLabel) {
 				ui.Text(cat).Style(s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			}
 		})
@@ -303,16 +311,17 @@ func RuntimeDisplayLabel(raw string) string {
 	}
 }
 
-func buildLocalBadgeRow(r ui.Reader[theme.Palette], label, keyPrefix string, items []string, tone display.BadgeTone) {
+func buildLocalBadgeRow(r ui.Reader[theme.Palette], labelFn func() string, keyPrefix string, items []string, tone display.BadgeTone) {
 	if len(items) == 0 {
 		return
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		ui.Text(labelFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 		for idx, item := range items {
+			val := item
 			display.Badge(display.BadgeSpec{
 				Key:      fmt.Sprintf("%s-%d", keyPrefix, idx),
-				Text:     func() string { return item },
+				Text:     func() string { return val },
 				Tone:     tone,
 				Outlined: true,
 			})
@@ -328,7 +337,7 @@ func buildLocalUploadFingerprints(_ ui.Reader[theme.Palette], pv stateext.LocalP
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Text("SHA-256 指纹").Style(
+		ui.Text(locales.ExtMarketSha256Title).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.InkMuted),
 		)
 		if pv.ManifestSHA256 != "" {

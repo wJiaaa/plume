@@ -76,9 +76,10 @@ func TestBrowserEvalRequiresExplicitApprovalNoAlwaysAllow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = harness.NewDefaultHarness(ag).RunTurn(context.Background(), model, agent.TurnRequest{
-		SessionID: sess.ID,
-		Text:      "test eval approval",
-		Scope:     workspace.Scope{CWD: tmp},
+		SessionID:  sess.ID,
+		Text:       "test eval approval",
+		Scope:      workspace.Scope{CWD: tmp},
+		Permission: agent.PermissionAsk,
 		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			if req.ToolName == ToolOpen {
 				openApprovals.Add(1)

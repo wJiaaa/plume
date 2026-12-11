@@ -162,7 +162,7 @@ func (a *view) buildTranscriptTailLiveFor(
 		if !tk.aborted {
 			retryAction = func() {
 				a.SetConfirmTarget(paneID(cp), sid)
-				a.Overlays.RetryConfirm = true
+				a.Overlays.Confirms.Retry = true
 				a.Signals.Notify(kit.DomainOverlays)
 			}
 		}
@@ -403,10 +403,8 @@ func (a *view) buildUserMessageActionsFor(
 					Disabled: func() bool { return sessionRunning },
 					OnClick: func() {
 						a.SetConfirmTarget(paneID(cp), sid)
-						if sid != "" && a.host.RequestRevertMessageFor != nil {
-							a.host.RequestRevertMessageFor(sid, m, isLastUser)
-						} else if a.host.RequestRevertMessage != nil {
-							a.host.RequestRevertMessage(m, isLastUser)
+						if a.host.RequestRevertMessage != nil {
+							a.host.RequestRevertMessage(cp, m, isLastUser)
 						}
 					},
 				})
@@ -420,10 +418,8 @@ func (a *view) buildUserMessageActionsFor(
 					Radius:   theme.Peek().RBtn,
 					Disabled: func() bool { return sessionRunning || !isLastUser },
 					OnClick: func() {
-						if sid != "" && a.host.BeginInlineEditFor != nil {
-							a.host.BeginInlineEditFor(sid, m)
-						} else if a.host.BeginInlineEdit != nil {
-							a.host.BeginInlineEdit(m)
+						if a.host.BeginInlineEdit != nil {
+							a.host.BeginInlineEdit(cp, m)
 						}
 						a.Signals.Notify(kit.DomainChat)
 					},
@@ -440,10 +436,8 @@ func (a *view) buildUserMessageActionsFor(
 					Radius:   theme.Peek().RBtn,
 					Rotate90: true,
 					OnClick: func() {
-						if sid != "" && a.host.ForkAtMessageFor != nil {
-							a.host.ForkAtMessageFor(sid, m)
-						} else if a.host.ForkAtMessage != nil {
-							a.host.ForkAtMessage(m)
+						if a.host.ForkAtMessage != nil {
+							a.host.ForkAtMessage(cp, m)
 						}
 					},
 				})
@@ -514,8 +508,8 @@ func (a *view) buildReplyActionsFor(
 		if hookSID == "" {
 			hookSID = a.CurrentID
 		}
-		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.ExtBundle != nil && a.RT.ExtBundle.Hooks != nil &&
-			a.RT.ExtBundle.Hooks.Records() != nil && len(a.RT.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
+		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.ExtBundle != nil && a.RT.Ext.ExtBundle.Hooks != nil &&
+			a.RT.Ext.ExtBundle.Hooks.Records() != nil && len(a.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
 			kit.IconButton(kit.IconButtonSpec{
 				Key:      paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)),
 				Icon:     icons.Webhook,
@@ -530,8 +524,8 @@ func (a *view) buildReplyActionsFor(
 				},
 			})
 		}
-		if a.RT != nil && a.RT.Plugins != nil {
-			a.RT.Plugins.BuildReplyActions(sid)
+		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			a.RT.Ext.Plugins.BuildReplyActions(sid)
 		}
 	})
 	a.buildExternalTurnFooterFor(cp, sid, m.Id)

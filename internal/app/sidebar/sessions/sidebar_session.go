@@ -36,7 +36,8 @@ const (
 )
 
 // SessionRollupStatus 汇总单个顶层会话及其隐藏子会话树的聚合状态，
-// 优先级严格遵循：waiting（待审批） > running（运行中/后台任务） > failed > done。
+// 优先级严格遵循：waiting（待审批） > running（真实模型/子会话推演中） > failed > done。
+// 遗留的后台托管进程仅统计在 BackgroundCount，绝不触发 RunningCount 或侧栏呼吸灯。
 type SessionRollupStatus struct {
 	Mark            GroupActivityMark
 	WaitingCount    int
@@ -131,11 +132,11 @@ func (a *view) hasPendingApproval(id string) bool {
 }
 
 func (a *view) hasRunningBackground(id string) bool {
-	if id == "" || a.RT == nil || a.RT.BgJobs == nil {
+	if id == "" || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.BgJobs == nil {
 		return false
 	}
 	// 仅计入未结束的一次性后台任务，排除常驻监视器 RunningMonitorsCount，避免常驻监控误亮运行灯。
-	return a.RT.BgJobs.PendingCount(id) > 0
+	return a.RT.Ext.BgJobs.PendingCount(id) > 0
 }
 
 // hasRunningSessionOrSubsessions 校验目标会话或其名下任意隐藏子会话（含活跃子 Agent / 侧边聊天）是否正在运行。
@@ -146,8 +147,8 @@ func (a *view) hasRunningSessionOrSubsessions(id string) bool {
 	if a.IsRunning(id) {
 		return true
 	}
-	if a.RT != nil && a.RT.ChildTasks != nil {
-		if pending, _ := a.RT.ChildTasks.PendingSummary(id); pending > 0 {
+	if a.RT != nil && a.RT.Collab != nil && a.RT.Collab.ChildTasks() != nil {
+		if pending, _ := a.RT.Collab.ChildTasks().PendingSummary(id); pending > 0 {
 			return true
 		}
 	}
@@ -199,7 +200,8 @@ func (a *view) rootTopLevelParent(s session.Summary) string {
 	}
 }
 
-// sessionStatusRollup 汇总目标会话及其全部未归档隐藏子会话的状态并按 waiting > running > failed > done 定级。
+// sessionStatusRollup 汇总目标会话及其全部未归档隐藏子会话的状态并按 waiting > running(真实推演) > failed > done 定级。
+// 后台托管进程数（BgJobs.PendingCount）仅记入 BackgroundCount，不触发 RunningCount 蓝紫呼吸灯，避免回合完成后卡在 Loading 态。
 func (a *view) sessionStatusRollup(id string) SessionRollupStatus {
 	var st SessionRollupStatus
 	if id == "" {
@@ -213,12 +215,10 @@ func (a *view) sessionStatusRollup(id string) SessionRollupStatus {
 		bgWaiting := a.hasRunningBackground(sid)
 		if activeRun {
 			st.ActiveRunCount++
+			st.RunningCount++
 		}
 		if bgWaiting {
 			st.BackgroundCount++
-		}
-		if activeRun || bgWaiting {
-			st.RunningCount++
 		}
 		switch a.SessionActivity(sid) {
 		case state.ActivityFailed:
@@ -282,7 +282,7 @@ func SidebarSessionReq(a *state.App, s session.Summary, inTitleBar bool) statepl
 }
 
 func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, id string, deleted, archived bool) {
-	if (a.RT == nil || a.RT.Plugins == nil) || id == "" {
+	if (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) || id == "" {
 		return
 	}
 	ev := stateplugins.SessionEvent{
@@ -296,7 +296,7 @@ func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, 
 		ev.ParentID = s.ParentID()
 		ev.ProjectID = s.ProjectID
 	}
-	a.RT.Plugins.PublishEvent(ev)
+	a.RT.Ext.Plugins.PublishEvent(ev)
 }
 
 func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
@@ -351,7 +351,7 @@ func BuildSidebarBadges(rowKey string, badges []stateplugins.SidebarBadge) {
 		})
 		pill := ui.Row().Key(rowKey+"-badge-"+key).Style(
 			s.Height(16), s.MinWidth(16), s.Padding(0, 5), s.Radius(4), s.NoShrink(true),
-			s.Align(s.Center), s.Gap(3), s.Background(bg),
+			s.Align(s.Center), s.Justify(s.Center), s.Gap(3), s.Background(bg),
 		)
 		if b.Tooltip != "" {
 			pill.Tooltip(b.Tooltip)
@@ -361,7 +361,11 @@ func BuildSidebarBadges(rowKey string, badges []stateplugins.SidebarBadge) {
 				ui.Icon(b.Icon).Style(s.Width(10), s.Height(10), s.TextColor(fg), s.NoShrink(true))
 			}
 			if b.Label != "" {
-				ui.Text(b.Label).Style(s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.TextColor(fg), s.SingleLine(true))
+				ui.Text(b.Label).Style(
+					s.FontSize(10.5), s.FontWeight(theme.WeightMedium),
+					s.LineHeight(1), s.FontFeatures("tnum"),
+					s.TextColor(fg), s.SingleLine(true),
+				)
 			}
 		})
 	}
@@ -374,7 +378,7 @@ func (a *view) isSessionVisibleInStage(id string) bool {
 	if id == a.CurrentID || slices.Contains(a.Composer.Panes.VisibleSessionIDs(), id) {
 		return true
 	}
-	return a.RT != nil && a.RT.Plugins != nil && slices.Contains(a.RT.Plugins.VisibleStageSessionIDs(), id)
+	return a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil && slices.Contains(a.RT.Ext.Plugins.VisibleStageSessionIDs(), id)
 }
 
 // shouldShowSessionInSidebar 过滤掉隐藏子会话与 0 消息无标题空壳会话（保留顶层 SpawnedFrom 会话及有事/有草稿会话）。

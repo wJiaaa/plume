@@ -186,21 +186,24 @@ func (a *view) buildProjectHoverCard(
 		return 92
 	}
 
+	ovSig := a.OverlaySignals()
 	ui.Overlay(func() {
 		card := ui.Column().Key("sidebar-project-card").Style(
 			s.Position(s.Absolute),
 			s.Left(func() s.Length {
-				_ = a.Signals.Watch(kit.DomainOverlays)
+				rect := ovSig.HoverCardRect.Get()
+				_ = ovSig.HoverCardID.Get()
 				ws := winSize.Get()
 				h := effectiveHeight()
-				x, _ := computeHoverCardPosition(a.SessionList.HoverCard.ShownRect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
+				x, _ := computeHoverCardPosition(rect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(x)
 			}),
 			s.Top(func() s.Length {
-				_ = a.Signals.Watch(kit.DomainOverlays)
+				rect := ovSig.HoverCardRect.Get()
+				_ = ovSig.HoverCardID.Get()
 				ws := winSize.Get()
 				h := effectiveHeight()
-				_, y := computeHoverCardPosition(a.SessionList.HoverCard.ShownRect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
+				_, y := computeHoverCardPosition(rect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(y)
 			}),
 			s.MinWidth(projectCardMinWidth), s.MaxWidth(projectCardMaxWidth),
@@ -260,9 +263,8 @@ func (a *view) buildProjectHoverCard(
 				folders   string
 			}
 			ui.DynamicOn(func() projectCardKey {
-				_ = a.Signals.Watch(kit.DomainOverlays)
+				pid := ovSig.HoverCardID.Get()
 				_ = a.Signals.Watch(kit.DomainSidebar)
-				pid := a.SessionList.HoverCard.ShownID
 				pr, _ := a.FindProject(pid)
 				if pr == nil {
 					return projectCardKey{}

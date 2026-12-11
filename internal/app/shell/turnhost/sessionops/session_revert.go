@@ -31,7 +31,7 @@ func RequestRevertMessageSimpleFor(
 		return
 	}
 	if isLastUser {
-		a.Overlays.RevertConfirm = &state.RevertConfirmState{
+		a.Overlays.Confirms.Revert = &state.RevertConfirmState{
 			SessionID: view.Id,
 			Seq:       msg.Seq,
 			Restore:   msg.Text,
@@ -54,7 +54,7 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 	if r := []rune(preview); len(r) > 60 {
 		preview = string(r[:60]) + "…"
 	}
-	a.Overlays.RevertConfirm = &state.RevertConfirmState{
+	a.Overlays.Confirms.Revert = &state.RevertConfirmState{
 		SessionID: view.Id,
 		Seq:       msg.Seq,
 		Preview:   preview,
@@ -65,14 +65,14 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 
 // ConfirmRevertMessage 执行撤回确认：仅向目标会话恢复草稿，截断写库失败时按会话精确回滚内存与草稿。
 func ConfirmRevertMessage(a *state.App) {
-	if a == nil || a.Overlays.RevertConfirm == nil {
+	if a == nil || a.Overlays.Confirms.Revert == nil {
 		return
 	}
-	st := a.Overlays.RevertConfirm
-	a.Overlays.RevertConfirm = nil
+	st := a.Overlays.Confirms.Revert
+	a.Overlays.Confirms.Revert = nil
 	a.Signals.Notify(kit.DomainOverlays)
 	view := a.Views[st.SessionID]
-	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Store == nil {
+	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Data.Store == nil {
 		return
 	}
 	view.Truncating = true
@@ -105,8 +105,8 @@ func ConfirmRevertMessage(a *state.App) {
 		// 撤回前立刻抢占取消在途后台空闲压缩，防止过期压缩结果脏写覆盖。
 		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
 	}
-	rt, store, sid, seq := a.RT, a.RT.Store, st.SessionID, st.Seq
-	presets, lifeCtx, onTruncated := rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
+	rt, store, sid, seq := a.RT, a.RT.Data.Store, st.SessionID, st.Seq
+	presets, lifeCtx, onTruncated := rt.Data.PromptPresets, rt.LifeCtx, rt.Ext.OnSessionTruncated
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
@@ -156,21 +156,30 @@ func ConfirmRevertMessage(a *state.App) {
 }
 
 func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.SessionDraft) {
-	if a.CurrentID == sid {
-		textUnchanged := (a.Composer.PendingDraftSet && a.Composer.PendingDraft == restored.Text) || (!a.Composer.PendingDraftSet && a.Composer.Input == restored.Text)
-		if textUnchanged && slices.Equal(a.Composer.Attachments, restored.Attachments) && state.DraftQuotesEqual(a.Composer.Quotes, restored.Quotes) {
-			saveSessionDraftStore(a, sid, prev)
-			a.Composer.Input = prev.Text
-			a.Composer.PendingDraft = prev.Text
-			a.Composer.PendingDraftSet = true
-			a.Composer.PendingDraftFromPopout = false
-			a.Composer.AttachmentChips.Reset()
-			a.Composer.QuoteChips.Reset()
-			a.Composer.Attachments = append([]state.PendingAttachment(nil), prev.Attachments...)
-			a.Composer.Quotes = append([]state.DraftQuote(nil), prev.Quotes...)
-			deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
+	if mgr := a.EnsurePanes(); mgr != nil {
+		var target *state.ChatPane
+		if sid != "" {
+			target = mgr.PaneForSession(sid)
+		} else if !mgr.IsSplit() {
+			target = mgr.Primary
 		}
-		return
+		if target != nil {
+			comp := target.EnsureComposer()
+			textUnchanged := (comp.PendingDraftSet && comp.PendingDraft == restored.Text) || (!comp.PendingDraftSet && comp.Input == restored.Text)
+			if textUnchanged && slices.Equal(comp.Attachments, restored.Attachments) && state.DraftQuotesEqual(comp.Quotes, restored.Quotes) {
+				saveSessionDraftStore(a, sid, prev)
+				comp.Input = prev.Text
+				comp.PendingDraft = prev.Text
+				comp.PendingDraftSet = true
+				comp.PendingDraftFromPopout = false
+				comp.AttachmentChips.Reset()
+				comp.QuoteChips.Reset()
+				comp.Attachments = append([]state.PendingAttachment(nil), prev.Attachments...)
+				comp.Quotes = append([]state.DraftQuote(nil), prev.Quotes...)
+				deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
+			}
+			return
+		}
 	}
 	cur := SnapshotSessionDraft(a, sid)
 	if cur.Text == restored.Text && slices.Equal(cur.Attachments, restored.Attachments) && state.DraftQuotesEqual(cur.Quotes, restored.Quotes) {
@@ -205,7 +214,7 @@ func TruncateAndRunTurnWithHook(
 	onTruncated func(sessionID string),
 	fileRefs ...llm.FileAttachment,
 ) {
-	if a == nil || a.RT.Store == nil || view == nil || view.Disposed || view.Truncating || view.Compacting || view.Cancel != nil {
+	if a == nil || a.RT.Data.Store == nil || view == nil || view.Disposed || view.Truncating || view.Compacting || view.Cancel != nil {
 		return
 	}
 	view.Truncating = true
@@ -221,10 +230,10 @@ func TruncateAndRunTurnWithHook(
 	if a.RT.Agent != nil && view.Id != "" {
 		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
 	}
-	rt, store, sid := a.RT, a.RT.Store, view.Id
-	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
-	if onTruncated == nil {
-		onTruncated = rt.OnSessionTruncated
+	rt, store, sid := a.RT, a.RT.Data.Store, view.Id
+	presets, lifeCtx := rt.Data.PromptPresets, rt.LifeCtx
+	if onTruncated == nil && rt.Ext != nil {
+		onTruncated = rt.Ext.OnSessionTruncated
 	}
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {

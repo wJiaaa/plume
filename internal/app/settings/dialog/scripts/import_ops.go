@@ -2,6 +2,7 @@
 package scripts
 
 import (
+	"plume/internal/infra/locales"
 	"strings"
 	"time"
 
@@ -49,12 +50,12 @@ func persistScopeScripts(host Host, proj *statediag.ProjectChoice, list []coresc
 }
 
 // SaveEditorScript 将编辑弹窗表单保存至当前作用域（支持新建与修改，维护工作树初始化互斥不变量）。
-func SaveEditorScript(st *statediag.ScriptsSettingsState, host Host, lbl Labels) error {
+func SaveEditorScript(st *statediag.ScriptsSettingsState, host Host) error {
 	if st == nil {
 		return nil
 	}
 	proj := selectedProject(st, host.Projects)
-	built, errMsg := st.Editor.BuildScript(lbl.NameRequired, lbl.CommandRequired)
+	built, errMsg := st.Editor.BuildScript(locales.ScriptsNameRequired(), locales.ScriptsCommandRequired())
 	if errMsg != "" {
 		st.Editor.Error = errMsg
 		Notify(st)
@@ -175,7 +176,7 @@ func ResetProjectScope(st *statediag.ScriptsSettingsState, host Host) error {
 // ImportFromRepoScripts 调用 corescripts.LoadRepoScripts 只读解析 <projectRoot>/.plume/scripts.json：
 // - 解析失败：在 st.Import.Error 写入错误信息（顶部红框展示）；
 // - 解析成功：按命令原文与忽略大小写名称双向去重后导入并反馈导入数，绝不自动运行脚本！
-func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl Labels, now time.Time) (imported int, skipped int, err error) {
+func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, now time.Time) (imported int, skipped int, err error) {
 	if st == nil {
 		return 0, 0, nil
 	}
@@ -197,12 +198,12 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 	case corescripts.RepoScriptsInvalid:
 		st.Import.Error = strings.TrimSpace(res.Error)
 		if st.Import.Error == "" {
-			st.Import.Error = lbl.RepoInvalidTitle
+			st.Import.Error = locales.ScriptsRepoInvalidTitle()
 		}
 		Notify(st)
 		return 0, 0, nil
 	case corescripts.RepoScriptsMissing:
-		st.Import.LastNotice = lbl.RepoMissingNotice
+		st.Import.LastNotice = locales.ScriptsRepoMissingNotice()
 		st.Import.LastNoticeAt = now
 		Notify(st)
 		return 0, 0, nil
@@ -214,7 +215,7 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 	skipped = len(res.Scripts) - len(importable)
 	if len(importable) == 0 {
 		st.Import.LastSkippedCount = skipped
-		st.Import.LastNotice = lbl.ImportAllDuplicate
+		st.Import.LastNotice = locales.ScriptsImportAllDuplicate()
 		st.Import.LastNoticeAt = now
 		Notify(st)
 		return 0, skipped, nil
@@ -240,14 +241,14 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 
 	st.Import.LastImportedCount = actuallyImported
 	st.Import.LastSkippedCount = skipped
-	st.Import.LastNotice = lbl.ImportedSummary(actuallyImported, skipped)
+	st.Import.LastNotice = scriptsImportedSummary(actuallyImported, skipped)
 	st.Import.LastNoticeAt = now
 	Notify(st)
 	return actuallyImported, skipped, nil
 }
 
 // ImportSingleRepoCandidate 单条导入仓库候选脚本（同样按命令原文与忽略大小写名称去重，绝不自动运行）。
-func ImportSingleRepoCandidate(st *statediag.ScriptsSettingsState, host Host, cand corescripts.ProjectScript, lbl Labels, now time.Time) (bool, error) {
+func ImportSingleRepoCandidate(st *statediag.ScriptsSettingsState, host Host, cand corescripts.ProjectScript, now time.Time) (bool, error) {
 	if st == nil {
 		return false, nil
 	}
@@ -258,7 +259,7 @@ func ImportSingleRepoCandidate(st *statediag.ScriptsSettingsState, host Host, ca
 	existing, _ := currentScriptsForScope(host, proj)
 	filtered := corescripts.FilterImportableScripts(existing, []corescripts.ProjectScript{cand})
 	if len(filtered) == 0 {
-		st.Import.LastNotice = lbl.ImportAllDuplicate
+		st.Import.LastNotice = locales.ScriptsImportAllDuplicate()
 		st.Import.LastNoticeAt = now
 		Notify(st)
 		return false, nil
@@ -271,7 +272,7 @@ func ImportSingleRepoCandidate(st *statediag.ScriptsSettingsState, host Host, ca
 	}
 	st.Import.LastImportedCount = 1
 	st.Import.LastSkippedCount = 0
-	st.Import.LastNotice = lbl.ImportedSummary(1, 0)
+	st.Import.LastNotice = scriptsImportedSummary(1, 0)
 	st.Import.LastNoticeAt = now
 	Notify(st)
 	return true, nil

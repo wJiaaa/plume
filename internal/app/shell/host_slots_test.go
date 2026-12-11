@@ -181,7 +181,7 @@ func registerHostSlotTestPlugin(t *testing.T, a *state.App, plug stateplugins.Bu
 	if err := reg.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("ActivateAll failed: %v", err)
 	}
-	a.RT.Plugins = reg
+	a.RT.Ext.Plugins = reg
 	a.Signals.Notify()
 	return reg
 }
@@ -229,15 +229,15 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 3. CmdKEntries 合并、关键字检索与点击执行。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	h.app.Overlays.CmdKQuery = "host-slot-split"
+	h.app.Overlays.CmdK.Query = "host-slot-split"
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	if err := h.tester.Click("切换双屏布局"); err != nil {
 		t.Fatalf("Cmd+K 未命中插件命令条目：%v", err)
 	}
 	h.settle()
-	if plug.cmdKHits != 1 || h.app.Overlays.CmdKOpen {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", plug.cmdKHits, h.app.Overlays.CmdKOpen)
+	if plug.cmdKHits != 1 || h.app.Overlays.CmdK.Open {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", plug.cmdKHits, h.app.Overlays.CmdK.Open)
 	}
 
 	// 4. HandleGlobalShortcut 派发及模态弹窗门控。
@@ -315,7 +315,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	}
 
 	// 热停用插件后平滑回退单屏并恢复单会话渲染。
-	if err := h.app.RT.Plugins.SetEnabled(plug.id, false, func(string) stateplugins.HostContext { return nil }); err != nil {
+	if err := h.app.RT.Ext.Plugins.SetEnabled(plug.id, false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("热停用插件失败: %v", err)
 	}
 	h.app.Composer.Panes.ClosePane(pane.SecondaryID)

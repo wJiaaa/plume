@@ -162,7 +162,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	// 运行中一次性后台命令阻塞末轮，但开发服务器（Standing）与监视器（KindMonitor）不阻塞。
 	mgr := bgjobs.NewManager(nil, nil, nil)
 	defer mgr.CloseAll()
-	a.RT = &state.Runtime{BgJobs: mgr}
+	a.RT = &state.Runtime{Ext: &state.ExtensionHub{BgJobs: mgr}}
 	oneShot, err := mgr.Launch(bgjobs.LaunchRequest{SessionID: "s1", ToolCallID: "t-one", Command: "sleep 5", Kind: bgjobs.KindCommand})
 	if err != nil {
 		t.Fatalf("launch oneshot: %v", err)

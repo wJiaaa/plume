@@ -24,10 +24,10 @@ type welcomeLineState struct {
 }
 
 func (a *view) resolveWelcomeLine(loc string) welcomeLineState {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return welcomeLineState{}
 	}
-	wc := a.RT.Plugins.ActiveWelcomeLineContributor()
+	wc := a.RT.Ext.Plugins.ActiveWelcomeLineContributor()
 	if wc == nil {
 		return welcomeLineState{}
 	}
@@ -91,9 +91,13 @@ func (a *view) buildWelcomeLine(
 					s.FontSize(subSize), s.LineHeight(subLH), s.LetterSpacing(subTracking),
 					s.TextColor(inkMutedCol), s.TextAlign(s.Center),
 				)
+				target := cp
+				if target == nil {
+					target = a.ActivePane()
+				}
 				draft := &a.Composer.ComposerDraftState
-				if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-					draft = &cp.Composer.ComposerDraftState
+				if target != nil {
+					draft = &target.EnsureComposer().ComposerDraftState
 				}
 				if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeLineAnimatedKey != key {
 					draft.WelcomeLineAnimatedKey = key

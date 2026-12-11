@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // KnownHost 查询指定 host:port 的已信任指纹。
@@ -174,29 +175,7 @@ func randomShortHex() string {
 }
 
 func writeFileAtomic0600(path string, data []byte) error {
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", path, os.Getpid(), randomShortHex())
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = f.Close()
-		}
-		_ = os.Remove(tmp)
-	}()
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	closed = true
-	return os.Rename(tmp, path)
+	return atomicfile.WritePrivate(path, data)
 }
 
 // RedactHostSecrets 将文本中出现的已保存 SSH 主机明文密码替换为 [REDACTED]。

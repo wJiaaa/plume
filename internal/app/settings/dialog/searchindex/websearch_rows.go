@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/motion"
@@ -29,21 +30,19 @@ func buildProviderRow(
 	st *WebSearchState,
 	host WebSearchHost,
 	spec providerMeta,
-	en bool,
 	reducedFn func() bool,
-	lbl Labels,
 	ic Icons,
 ) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	name := spec.displayName(en)
+	name := spec.displayName()
 	rowHovered := ui.NewSignal(false)
 
 	rowState := ui.NewMemo(func() providerRowState {
 		_ = st.rev.Get()
-		routing := resolveWebSearchRouting(st.View, en)
+		routing := resolveWebSearchRouting(st.View)
 		hasKey := spec.NeedsKey && st.View.Keys[spec.KeyID]
 		expanded := spec.NeedsKey && st.expandedSig.Get() == spec.KeyID
 		showSaved := spec.NeedsKey && hasKey && st.savedKeySig.Get() == spec.KeyID
@@ -105,20 +104,20 @@ func buildProviderRow(
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(2), s.Wrap(true)).Children(func() {
 							ui.Text(name).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
-							ui.Text(spec.costText(en)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+							ui.Text(spec.costText).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 						})
-						ui.Text(spec.descText(en)).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+						ui.Text(spec.descText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
 					})
 				})
 			})
 
 			if spec.NeedsKey {
 				ui.DynamicOn(rowState.Get, func(rs providerRowState) {
-					buildKeyRowActions(st, spec, name, rs, lbl, ic)
+					buildKeyRowActions(st, spec, name, rs, ic)
 				})
 			} else if spec.KeylessMode == websearch.KeylessDefault {
 				ui.Show(func() bool { return rowState.Get().autoActive }, func() {
-					ui.Text(lbl.KeylessAutoHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(locales.SidxKeylessAutoHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 				})
 			}
 		})
@@ -126,13 +125,13 @@ func buildProviderRow(
 		if spec.NeedsKey {
 			expandedMemo := ui.NewMemo(func() bool { return st.expandedSig.Get() == spec.KeyID })
 			display.CollapseDynamic("websearch-key-collapse-"+spec.ID, expandedMemo, reducedFn, func() {
-				buildKeyDrawer(st, host, spec, name, lbl, ic)
+				buildKeyDrawer(st, host, spec, name, ic)
 			})
 		}
 	})
 }
 
-func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, name string, lbl Labels, ic Icons) {
+func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, name string, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -190,9 +189,9 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 				in := ui.TextInputBase(draftSig).
 					Placeholder(func() string {
 						if hasKeyMemo.Get() {
-							return lbl.MaskedKeyPlaceholder
+							return locales.SidxMaskedKeyPlaceholder()
 						}
-						return lbl.EmptyKeyPlaceholder
+						return locales.SidxEmptyKeyPlaceholder()
 					}).
 					Password(func() bool { return !showPlainSig.Get() }).
 					OnChange(func() {
@@ -220,9 +219,9 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 
 				ui.Show(func() bool { return draftSig.Get() != "" }, func() {
 					ui.DynamicOn(showPlainSig.Get, func(plain bool) {
-						eyeIcon, eyeLabel := ic.Eye, lbl.ShowKeyLabel(name)
+						eyeIcon, eyeLabel := ic.Eye, locales.SidxShowKeyLabel(name)
 						if plain {
-							eyeIcon, eyeLabel = ic.EyeOff, lbl.HideKeyLabel(name)
+							eyeIcon, eyeLabel = ic.EyeOff, locales.SidxHideKeyLabel(name)
 						}
 						action.IconButton(action.IconSpec{
 							Key:      "websearch-eye-" + spec.ID,
@@ -242,22 +241,22 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 				ui.DynamicOn(func() bool { return strings.TrimSpace(draftSig.Get()) == "" }, func(disabled bool) {
 					action.Button(action.ButtonSpec{
 						Key:      "websearch-save-" + spec.ID,
-						Label:    func() string { return lbl.SaveKeyAction },
+						Label:    locales.SidxSaveKeyAction,
 						Tone:     action.TonePrimary,
 						Size:     action.SizeLG,
 						Disabled: func() bool { return disabled },
 						OnClick:  saveKey,
-					}).Label(lbl.SaveKeyNamed(name))
+					}).Label(locales.SidxSaveKeyNamed(name))
 				})
 
 				ui.Show(hasKeyMemo, func() {
 					action.Button(action.ButtonSpec{
 						Key:     "websearch-clear-" + spec.ID,
-						Label:   func() string { return lbl.ClearKeyAction },
+						Label:   locales.SidxClearKeyAction,
 						Tone:    action.ToneDangerOutline,
 						Size:    action.SizeLG,
 						OnClick: func() { st.setConfirmClear(keyID) },
-					}).Label(lbl.ClearKeyNamed(name))
+					}).Label(locales.SidxClearKeyNamed(name))
 				})
 			})
 		})
@@ -267,15 +266,15 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 				ui.Icon(ic.Lock).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
 				ui.Text(func() string {
 					if hasKeyMemo.Get() {
-						return lbl.VaultSavedHint
+						return locales.SidxVaultSavedHint()
 					}
-					return lbl.VaultHint
+					return locales.SidxVaultHint()
 				}).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.Grow(1), s.MinWidth(0))
 			})
 			if signup := websearch.SignupURLs[keyID]; signup != "" && host.OnOpenURL != nil {
 				action.Button(action.ButtonSpec{
 					Key:     "websearch-signup-" + spec.ID,
-					Label:   func() string { return lbl.GetKeyAction },
+					Label:   locales.SidxGetKeyAction,
 					Icon:    ic.ExternalLink,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,

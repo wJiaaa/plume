@@ -90,6 +90,7 @@ func computeHookWaitDelay(ctx context.Context, event Event, hookTimeout time.Dur
 	return delay
 }
 
+// Execute 按请求超时与环境约束启动并等待外部钩子命令执行，汇总退出码与截断输出。
 func (osCommandExecutor) Execute(ctx context.Context, req ExecRequest) ExecResult {
 	started := time.Now()
 	timeout := req.Timeout
@@ -253,6 +254,7 @@ type limitedBuffer struct {
 	limit int
 }
 
+// Write 实现 io.Writer，在达到 limit 上限前写入内存缓冲并丢弃超出字节。
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	if b.limit <= 0 {
 		return len(p), nil
@@ -269,6 +271,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Bytes 返回当前缓冲中已保留的字节切片视图。
 func (b *limitedBuffer) Bytes() []byte {
 	return b.buf.Bytes()
 }

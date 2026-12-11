@@ -267,8 +267,8 @@ func (p *Plugin) isTopLevelSession(sessionID string) bool {
 		s  session.Summary
 		ok bool
 	)
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if found, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if found, err := p.app.RT.Data.Store.Get(context.Background(), sid); err == nil {
 			s, ok = found, true
 		}
 	} else if !p.app.RT.HasDispatch() {

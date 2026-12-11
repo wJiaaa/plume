@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state/environment"
 	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
@@ -26,7 +27,7 @@ func (wakeupsProvider) ID() environment.SectionID { return SectionWakeups }
 func (wakeupsProvider) Place() environment.Place  { return environment.PlaceBackground }
 func (wakeupsProvider) Order() int                { return 20 }
 func (wakeupsProvider) Title(ctx ProviderContext) string {
-	return ctx.labels().SectionWakeups
+	return ctx.Messages.EnvRegSectionWakeups()
 }
 
 // Attention 汇总全部待触发的检查、定时任务与轮询数量，供收起态点亮环境开关圆点。
@@ -49,16 +50,15 @@ func (wakeupsProvider) Attention(ctx ProviderContext) string {
 			}
 		}
 	}
-	return ctx.labels().WakeupsAttention(checkIns, prompts, loops)
+	return wakeupsAttentionText(ctx.Messages, checkIns, prompts, loops)
 }
 
 func (wakeupsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	lbl := ctx.labels()
 	snap := environment.SectionSnapshot{
 		ID:        SectionWakeups,
 		Place:     environment.PlaceBackground,
 		Order:     20,
-		Label:     lbl.SectionWakeups,
+		Label:     ctx.Messages.EnvRegSectionWakeups(),
 		ShowCount: true,
 		ItemCount: len(ctx.Wakeups),
 		Attention: (wakeupsProvider{}).Attention(ctx),
@@ -66,6 +66,7 @@ func (wakeupsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 	if len(ctx.Wakeups) == 0 {
 		return snap
 	}
+	snap.Label = untrackedSay(locales.EnvRegSectionWakeups)
 	snap.HasContent = true
 	snap.Render = func() {
 		renderWakeupsSection(ctx)
@@ -96,7 +97,6 @@ func WakeupProgressAndUrgent(w wakeups.Entry, now time.Time) (progress *float32,
 
 func renderWakeupsSection(ctx ProviderContext) {
 	c := ui.Current()
-	lbl := ctx.labels()
 	ic := ctx.icons()
 	tick := ui.NewSignal(uint64(0))
 	// 有活跃倒计时项且未注入固定测试时钟时，按整秒驱动进度线与最后 60s 紧迫色跃迁。
@@ -130,21 +130,23 @@ func renderWakeupsSection(ctx ProviderContext) {
 					rowIcon = ic.Loop
 				}
 				var onCancel func()
+				actionLabel := ""
 				if ctx.OnCancelWakeup != nil {
 					sid := ctx.Host.SessionID
 					wid := w.ID
 					onCancel = func() { ctx.OnCancelWakeup(sid, wid) }
+					actionLabel = locales.EnvRegCancelAction()
 				}
 				busy := ctx.Runtime != nil && ctx.Runtime.BusyWakeupID == w.ID
 				table.EnvironmentRow(table.EnvironmentRowSpec{
 					Key:            "env-wakeup-" + w.ID,
 					Icon:           rowIcon,
 					Title:          wakeupTitle(w),
-					Detail:         wakeupDetail(w, now, lbl),
+					Detail:         wakeupDetail(ctx.Messages, w, now),
 					Progress:       progress,
 					Urgent:         urgent,
-					Tip:            wakeupTooltip(w, now, lbl),
-					ActionLabel:    lbl.CancelAction,
+					Tip:            wakeupTooltip(ctx.Messages, w, now),
+					ActionLabel:    actionLabel,
 					ActionDisabled: busy,
 					OnAction:       onCancel,
 				})
@@ -165,19 +167,19 @@ func wakeupTitle(w wakeups.Entry) string {
 	return w.ID
 }
 
-func wakeupDetail(w wakeups.Entry, now time.Time, lbl Labels) string {
+func wakeupDetail(m locales.Messages, w wakeups.Entry, now time.Time) string {
 	when := formatWhen(w.NextAt, now)
 	switch {
 	case w.Kind == wakeups.KindWakeup:
-		return lbl.PlanCheckIn + " · " + when
+		return m.EnvRegPlanCheckIn() + " · " + when
 	case w.Kind == wakeups.KindCronRecur || w.Recurring:
-		return lbl.PlanLoop + " · " + lbl.NextAt(when)
+		return m.EnvRegPlanLoop() + " · " + m.EnvRegNextAt(when)
 	default:
-		return lbl.PlanPrompt + " · " + when
+		return m.EnvRegPlanPrompt() + " · " + when
 	}
 }
 
-func wakeupTooltip(w wakeups.Entry, now time.Time, lbl Labels) string {
+func wakeupTooltip(m locales.Messages, w wakeups.Entry, now time.Time) string {
 	var parts []string
 	if c := strings.TrimSpace(w.CronExpr); c != "" {
 		parts = append(parts, c)
@@ -186,7 +188,7 @@ func wakeupTooltip(w wakeups.Entry, now time.Time, lbl Labels) string {
 		parts = append(parts, pr)
 	}
 	if !w.ExpiresAt.IsZero() {
-		parts = append(parts, lbl.ExpiresAt(formatWhen(w.ExpiresAt, now)))
+		parts = append(parts, m.EnvRegExpiresAt(formatWhen(w.ExpiresAt, now)))
 	}
 	return strings.Join(parts, "\n")
 }

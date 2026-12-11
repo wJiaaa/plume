@@ -28,7 +28,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	if p.engine == nil {
 		return
 	}
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	cfg := p.currentConfig()
 	if !p.settings.initialized {
 		p.settings.initialized = true
@@ -66,17 +66,17 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	})
 
 	ui.Column().Key("wt-settings-root").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
-		p.buildSettingsConfigCard(r, c, rootSig, keepSig, fetchSig, autoCleanSig)
-		p.buildSettingsManagedList(r, c)
+		p.buildSettingsConfigCard(r, rootSig, keepSig, fetchSig, autoCleanSig)
+		p.buildSettingsManagedList(r)
 	})
 }
 
 func (p *Plugin) buildSettingsConfigCard(
-	r ui.Reader[theme.Palette], c *ui.Context,
+	r ui.Reader[theme.Palette],
 	rootSig, keepSig *ui.Signal[string],
 	fetchSig, autoCleanSig *ui.Signal[bool],
 ) {
-	initM := wtLocNow(c)
+	initM := wtLocNow()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -96,8 +96,8 @@ func (p *Plugin) buildSettingsConfigCard(
 	).Children(func() {
 		// 1. 存放目录（支持相对家目录解析 + 选择目录按钮）
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(wtLocFn(c, locales.Messages.WtSettingsRootLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			ui.Text(wtLocFn(c, locales.Messages.WtSettingsRootDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
+			ui.Text(wtLocFn(locales.Messages.WtSettingsRootLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(wtLocFn(locales.Messages.WtSettingsRootDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(0, 10), s.BorderWidth(1), s.Align(s.Center), inputShellAttr).Children(func() {
 					in := ui.TextInputBase(rootSig).Placeholder(locales.WtSettingsRootPlaceholder)
@@ -109,7 +109,7 @@ func (p *Plugin) buildSettingsConfigCard(
 						return false
 					})
 					in.Key("wt-cfg-root-in").
-						Label(wtLocFn(c, locales.Messages.WtSettingsRootLabel)).
+						Label(wtLocFn(locales.Messages.WtSettingsRootLabel)).
 						Style(s.FontSize(12.5), inputTextAttr, s.Grow(1), s.MinWidth(0)).
 						Ref(&p.settings.rootInput).
 						OnFocus(func(focused bool) {
@@ -125,7 +125,7 @@ func (p *Plugin) buildSettingsConfigCard(
 				})
 				action.Button(action.ButtonSpec{
 					Key:     "wt-cfg-root-choose",
-					Label:   wtLocFn(c, locales.Messages.WtSettingsRootChoose),
+					Label:   wtLocFn(locales.Messages.WtSettingsRootChoose),
 					Icon:    icons.FolderOpen,
 					Tone:    action.ToneOutline,
 					Size:    action.SizeSM,
@@ -143,8 +143,8 @@ func (p *Plugin) buildSettingsConfigCard(
 		// 2. 创建前先获取远端更新（默认关）
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsFetchLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsFetchDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsFetchLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsFetchDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			})
 			form.Switch("wt-cfg-fetch-switch", initM.WtSettingsFetchLabel(), fetchSig, func(next bool) {
 				updated := p.currentConfig()
@@ -158,8 +158,8 @@ func (p *Plugin) buildSettingsConfigCard(
 		// 3. 自动清理已归档工作树（默认关）
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsAutoCleanLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsAutoCleanDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsAutoCleanLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsAutoCleanDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			})
 			form.Switch("wt-cfg-autoclean-switch", initM.WtSettingsAutoCleanLabel(), autoCleanSig, func(next bool) {
 				updated := p.currentConfig()
@@ -173,8 +173,8 @@ func (p *Plugin) buildSettingsConfigCard(
 		// 4. 保留上限 1..100 + 立即清理（全常驻控件 + DisabledFunc，零 ui.Dynamic）
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsKeepLimitLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(wtLocFn(c, locales.Messages.WtSettingsKeepLimitDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsKeepLimitLabel)).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(wtLocFn(locales.Messages.WtSettingsKeepLimitDesc)).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 				action.IconButton(action.IconSpec{
@@ -197,7 +197,7 @@ func (p *Plugin) buildSettingsConfigCard(
 						return false
 					})
 					in.Key("wt-cfg-keep-in").
-						Label(wtLocFn(c, locales.Messages.WtSettingsKeepLimitLabel)).
+						Label(wtLocFn(locales.Messages.WtSettingsKeepLimitLabel)).
 						Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 						Ref(&p.settings.keepInput).
 						OnFocus(func(focused bool) {
@@ -223,7 +223,7 @@ func (p *Plugin) buildSettingsConfigCard(
 				})
 				action.Button(action.ButtonSpec{
 					Key:      "wt-cfg-clean-now",
-					Label:    wtLocFn(c, locales.Messages.WtSettingsCleanNow),
+					Label:    wtLocFn(locales.Messages.WtSettingsCleanNow),
 					Tone:     action.ToneOutline,
 					Size:     action.SizeSM,
 					Disabled: p.settingsBool(func() bool { return p.cleaning.Load() }),

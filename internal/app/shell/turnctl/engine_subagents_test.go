@@ -60,7 +60,7 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 	defer rt.Close(time.Second, nil, nil)
 	preg := stateplugins.NewRegistry()
-	rt.Plugins = preg
+	rt.Ext.Plugins = preg
 	app := &state.App{DataDir: t.TempDir(), RT: rt}
 	subPlugin := collabsubagents.New(app, nil)
 	if err := preg.Register(subPlugin); err != nil {
@@ -134,7 +134,7 @@ func TestPluginEngineFinalizeConvergesUnfinishedNativeSubagents(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 	defer rt.Close(time.Second, nil, nil)
 	preg := stateplugins.NewRegistry()
-	rt.Plugins = preg
+	rt.Ext.Plugins = preg
 	app := &state.App{DataDir: t.TempDir(), RT: rt}
 	subPlugin := collabsubagents.New(app, nil)
 	if err := preg.Register(subPlugin); err != nil {

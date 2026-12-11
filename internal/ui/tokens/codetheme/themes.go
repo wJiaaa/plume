@@ -209,32 +209,6 @@ func FindDark(id string) Spec {
 	return DarkThemes[0]
 }
 
-// MapLegacy 将旧版单一 codeTheme 偏好值映射到对应的浅色或深色主题 ID。
-func MapLegacy(legacy string, dark bool) string {
-	switch legacy {
-	case "github":
-		if dark {
-			return "github-dark"
-		}
-		return "github-light"
-	case "one":
-		if dark {
-			return "one-dark-pro"
-		}
-		return "one-light"
-	case "catppuccin":
-		if dark {
-			return "catppuccin-mocha"
-		}
-		return "catppuccin-latte"
-	default:
-		if dark {
-			return DefaultDarkID
-		}
-		return DefaultLightID
-	}
-}
-
 // MixColor 在浅/深两种颜色间按明暗混合度执行 Oklab 插值，边界值直接收敛无抖动。
 func MixColor(light, dark s.Color, mix float32) s.Color {
 	switch {

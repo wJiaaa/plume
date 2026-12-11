@@ -39,17 +39,20 @@ func TestTrySteerActiveEngineCollabAccepted(t *testing.T) {
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 	readyCh := make(chan struct{}, 2)
-	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
-		Window: 10 * time.Millisecond,
-		OnWake: func(string, delivery.ReadyKind) {
-			select {
-			case readyCh <- struct{}{}:
-			default:
-			}
+	a.RT.Collab.Close()
+	a.RT.Collab.Coordinator = delivery.NewCoordinator(delivery.CoordinatorOptions{
+		Hub: delivery.CollabHubOptions{
+			Window: 10 * time.Millisecond,
+			OnWake: func(string, delivery.ReadyKind) {
+				select {
+				case readyCh <- struct{}{}:
+				default:
+				}
+			},
 		},
 	})
-	defer hub.Close()
-	a.RT.CollabHub = hub
+	hub := a.RT.Collab.Hub()
+	defer a.RT.Collab.Close()
 
 	sum, err := st.Create(context.Background())
 	if err != nil {
@@ -140,17 +143,20 @@ func TestTrySteerActiveEngineCollabRejectedRestoresReadyAndWakesOnTurnEndRace(t 
 
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 	readyCh := make(chan struct{}, 2)
-	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
-		Window: 10 * time.Millisecond,
-		OnWake: func(string, delivery.ReadyKind) {
-			select {
-			case readyCh <- struct{}{}:
-			default:
-			}
+	a.RT.Collab.Close()
+	a.RT.Collab.Coordinator = delivery.NewCoordinator(delivery.CoordinatorOptions{
+		Hub: delivery.CollabHubOptions{
+			Window: 10 * time.Millisecond,
+			OnWake: func(string, delivery.ReadyKind) {
+				select {
+				case readyCh <- struct{}{}:
+				default:
+				}
+			},
 		},
 	})
-	defer hub.Close()
-	a.RT.CollabHub = hub
+	hub := a.RT.Collab.Hub()
+	defer a.RT.Collab.Close()
 
 	var wokeCount atomic.Int32
 	tc.WakeCollabSession = func(sid string) {

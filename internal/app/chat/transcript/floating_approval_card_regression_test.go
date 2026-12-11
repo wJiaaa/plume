@@ -88,15 +88,15 @@ func (p *stubCountingRequestCardPlugin) MatchRequestCard(req stateplugins.Reques
 
 func (p *stubCountingRequestCardPlugin) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	p.buildCalls++
-	p.lastExtra = req.ExtraCountReader
+	p.lastExtra = req.ExtraCount
 	ui.Column().Key("stub-plugin-offer-"+req.RequestID).Style(
 		s.Width(s.Fill), s.Padding(12, 16), s.Radius(theme.Peek().RDialog),
 		s.Background(theme.Peek().Float), s.BorderWidth(1), s.BorderColor(theme.Peek().Line),
 	).Role(ui.RoleDialog).Label("插件询问卡").Children(func() {
 		ui.Text("插件询问卡正文").Style(s.FontSize(14), s.TextColor(theme.Peek().Ink))
-		ui.Show(func() bool { return req.ExtraCountReader != nil && req.ExtraCountReader() > 0 }, func() {
+		ui.Show(func() bool { return req.ExtraCount != nil && req.ExtraCount() > 0 }, func() {
 			ui.Text(func() string {
-				return "排队+" + string(rune('0'+req.ExtraCountReader()))
+				return "排队+" + string(rune('0'+req.ExtraCount()))
 			}).Style(s.FontSize(12), s.TextColor(theme.Peek().InkFaint))
 		})
 	})
@@ -304,7 +304,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	if err := reg.Register(stubPlug); err != nil {
 		t.Fatalf("register stub plugin: %v", err)
 	}
-	a.RT = &state.Runtime{Plugins: reg}
+	a.RT = &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}
 
 	sv := makeMultiRoundView("sess-stable-003", 6, false)
 	a.CurrentID = sv.Id
@@ -465,7 +465,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("插件询问卡在 DomainPlugins 与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
 	}
 	if !tt.HasText("排队+1") {
-		t.Fatalf("插件询问卡应通过 ExtraCountReader 响应式更新排队角标，texts=%q", tt.Texts())
+		t.Fatalf("插件询问卡应通过 ExtraCount 响应式更新排队角标，texts=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }

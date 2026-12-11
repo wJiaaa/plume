@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -325,15 +327,7 @@ func writeLibraryFileAtomic(filePath string, lib persistedLibrary) error {
 		return err
 	}
 	payload = append(payload, '\n')
-	tmpPath := filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, payload, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return atomicfile.WritePrivate(filePath, payload)
 }
 
 func hasSkinID(custom []StudioSkin, id string) bool {

@@ -14797,6 +14797,18 @@ func (msgs Messages) CommonMore() string {
 	return Catalog.Format(msgs.locale, "commonMore", nil)
 }
 
+// CommonMoreActions says "更多操作"
+// in the language the app shows.
+func CommonMoreActions() string {
+	return i18n.Say(func(l string) string { return In(l).CommonMoreActions() })
+}
+
+// CommonMoreActions says "更多操作"
+// in the language of msgs.
+func (msgs Messages) CommonMoreActions() string {
+	return Catalog.Format(msgs.locale, "commonMoreActions", nil)
+}
+
 // PanelFullScreenLabel says "全屏"
 // in the language the app shows.
 func PanelFullScreenLabel() string {
@@ -33995,4 +34007,9052 @@ func StewardStopButton() string {
 // in the language of msgs.
 func (msgs Messages) StewardStopButton() string {
 	return Catalog.Format(msgs.locale, "stewardStopButton", nil)
+}
+
+// SidxWebTitle says "网页搜索"
+// in the language the app shows.
+func SidxWebTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxWebTitle() })
+}
+
+// SidxWebTitle says "网页搜索"
+// in the language of msgs.
+func (msgs Messages) SidxWebTitle() string {
+	return Catalog.Format(msgs.locale, "sidxWebTitle", nil)
+}
+
+// SidxWebSubtitle says "让 Agent 免费联网检索最新资料：默认通过内置浏览器搜必应，也可按需配置高速 API …"
+// in the language the app shows.
+func SidxWebSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxWebSubtitle() })
+}
+
+// SidxWebSubtitle says "让 Agent 免费联网检索最新资料：默认通过内置浏览器搜必应，也可按需配置高速 API …"
+// in the language of msgs.
+func (msgs Messages) SidxWebSubtitle() string {
+	return Catalog.Format(msgs.locale, "sidxWebSubtitle", nil)
+}
+
+// SidxActiveProviderLabel says "当前生效"
+// in the language the app shows.
+func SidxActiveProviderLabel() string {
+	return i18n.Say(func(l string) string { return In(l).SidxActiveProviderLabel() })
+}
+
+// SidxActiveProviderLabel says "当前生效"
+// in the language of msgs.
+func (msgs Messages) SidxActiveProviderLabel() string {
+	return Catalog.Format(msgs.locale, "sidxActiveProviderLabel", nil)
+}
+
+// SidxModeAutoTag says "自动选源"
+// in the language the app shows.
+func SidxModeAutoTag() string {
+	return i18n.Say(func(l string) string { return In(l).SidxModeAutoTag() })
+}
+
+// SidxModeAutoTag says "自动选源"
+// in the language of msgs.
+func (msgs Messages) SidxModeAutoTag() string {
+	return Catalog.Format(msgs.locale, "sidxModeAutoTag", nil)
+}
+
+// SidxModeAutoFallbackTag says "默认免费"
+// in the language the app shows.
+func SidxModeAutoFallbackTag() string {
+	return i18n.Say(func(l string) string { return In(l).SidxModeAutoFallbackTag() })
+}
+
+// SidxModeAutoFallbackTag says "默认免费"
+// in the language of msgs.
+func (msgs Messages) SidxModeAutoFallbackTag() string {
+	return Catalog.Format(msgs.locale, "sidxModeAutoFallbackTag", nil)
+}
+
+// SidxModePinnedTag says "已固定"
+// in the language the app shows.
+func SidxModePinnedTag() string {
+	return i18n.Say(func(l string) string { return In(l).SidxModePinnedTag() })
+}
+
+// SidxModePinnedTag says "已固定"
+// in the language of msgs.
+func (msgs Messages) SidxModePinnedTag() string {
+	return Catalog.Format(msgs.locale, "sidxModePinnedTag", nil)
+}
+
+// SidxResetAutoAction says "恢复自动"
+// in the language the app shows.
+func SidxResetAutoAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxResetAutoAction() })
+}
+
+// SidxResetAutoAction says "恢复自动"
+// in the language of msgs.
+func (msgs Messages) SidxResetAutoAction() string {
+	return Catalog.Format(msgs.locale, "sidxResetAutoAction", nil)
+}
+
+// SidxMissingKeyTitle says "已固定使用 {name}，但尚未配置 API Key"
+// in the language the app shows.
+func SidxMissingKeyTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxMissingKeyTitle(name) })
+}
+
+// SidxMissingKeyTitle says "已固定使用 {name}，但尚未配置 API Key"
+// in the language of msgs.
+func (msgs Messages) SidxMissingKeyTitle(name string) string {
+	return Catalog.Format(msgs.locale, "sidxMissingKeyTitle", map[string]any{"name": name})
+}
+
+// SidxMissingKeyDetail says "填写并保存该搜索源密钥后即可正常搜索，也可先恢复自动选源。"
+// in the language the app shows.
+func SidxMissingKeyDetail() string {
+	return i18n.Say(func(l string) string { return In(l).SidxMissingKeyDetail() })
+}
+
+// SidxMissingKeyDetail says "填写并保存该搜索源密钥后即可正常搜索，也可先恢复自动选源。"
+// in the language of msgs.
+func (msgs Messages) SidxMissingKeyDetail() string {
+	return Catalog.Format(msgs.locale, "sidxMissingKeyDetail", nil)
+}
+
+// SidxFillKeyAction says "填写密钥"
+// in the language the app shows.
+func SidxFillKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxFillKeyAction() })
+}
+
+// SidxFillKeyAction says "填写密钥"
+// in the language of msgs.
+func (msgs Messages) SidxFillKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxFillKeyAction", nil)
+}
+
+// SidxAmbiguousTitle says "已配置多把 API Key，请指定默认搜索源"
+// in the language the app shows.
+func SidxAmbiguousTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxAmbiguousTitle() })
+}
+
+// SidxAmbiguousTitle says "已配置多把 API Key，请指定默认搜索源"
+// in the language of msgs.
+func (msgs Messages) SidxAmbiguousTitle() string {
+	return Catalog.Format(msgs.locale, "sidxAmbiguousTitle", nil)
+}
+
+// SidxAmbiguousDetail says "当前已保存 {names} …"
+// in the language the app shows.
+func SidxAmbiguousDetail(names string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxAmbiguousDetail(names) })
+}
+
+// SidxAmbiguousDetail says "当前已保存 {names} …"
+// in the language of msgs.
+func (msgs Messages) SidxAmbiguousDetail(names string) string {
+	return Catalog.Format(msgs.locale, "sidxAmbiguousDetail", map[string]any{"names": names})
+}
+
+// SidxListSep says "、"
+// in the language the app shows.
+func SidxListSep() string {
+	return i18n.Say(func(l string) string { return In(l).SidxListSep() })
+}
+
+// SidxListSep says "、"
+// in the language of msgs.
+func (msgs Messages) SidxListSep() string {
+	return Catalog.Format(msgs.locale, "sidxListSep", nil)
+}
+
+// SidxQuickUseProvider says "使用 {name}"
+// in the language the app shows.
+func SidxQuickUseProvider(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxQuickUseProvider(name) })
+}
+
+// SidxQuickUseProvider says "使用 {name}"
+// in the language of msgs.
+func (msgs Messages) SidxQuickUseProvider(name string) string {
+	return Catalog.Format(msgs.locale, "sidxQuickUseProvider", map[string]any{"name": name})
+}
+
+// SidxKeyedGroupTitle says "推荐搜索源（需 API Key）"
+// in the language the app shows.
+func SidxKeyedGroupTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeyedGroupTitle() })
+}
+
+// SidxKeyedGroupTitle says "推荐搜索源（需 API Key）"
+// in the language of msgs.
+func (msgs Messages) SidxKeyedGroupTitle() string {
+	return Catalog.Format(msgs.locale, "sidxKeyedGroupTitle", nil)
+}
+
+// SidxKeylessGroupTitle says "免配置搜索源"
+// in the language the app shows.
+func SidxKeylessGroupTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeylessGroupTitle() })
+}
+
+// SidxKeylessGroupTitle says "免配置搜索源"
+// in the language of msgs.
+func (msgs Messages) SidxKeylessGroupTitle() string {
+	return Catalog.Format(msgs.locale, "sidxKeylessGroupTitle", nil)
+}
+
+// SidxKeyConfiguredStatus says "已配置"
+// in the language the app shows.
+func SidxKeyConfiguredStatus() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeyConfiguredStatus() })
+}
+
+// SidxKeyConfiguredStatus says "已配置"
+// in the language of msgs.
+func (msgs Messages) SidxKeyConfiguredStatus() string {
+	return Catalog.Format(msgs.locale, "sidxKeyConfiguredStatus", nil)
+}
+
+// SidxKeySavedStatus says "已保存"
+// in the language the app shows.
+func SidxKeySavedStatus() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeySavedStatus() })
+}
+
+// SidxKeySavedStatus says "已保存"
+// in the language of msgs.
+func (msgs Messages) SidxKeySavedStatus() string {
+	return Catalog.Format(msgs.locale, "sidxKeySavedStatus", nil)
+}
+
+// SidxKeyMissingStatus says "缺少密钥"
+// in the language the app shows.
+func SidxKeyMissingStatus() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeyMissingStatus() })
+}
+
+// SidxKeyMissingStatus says "缺少密钥"
+// in the language of msgs.
+func (msgs Messages) SidxKeyMissingStatus() string {
+	return Catalog.Format(msgs.locale, "sidxKeyMissingStatus", nil)
+}
+
+// SidxKeylessAutoHint says "未配密钥时自动使用"
+// in the language the app shows.
+func SidxKeylessAutoHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeylessAutoHint() })
+}
+
+// SidxKeylessAutoHint says "未配密钥时自动使用"
+// in the language of msgs.
+func (msgs Messages) SidxKeylessAutoHint() string {
+	return Catalog.Format(msgs.locale, "sidxKeylessAutoHint", nil)
+}
+
+// SidxConfigureKeyAction says "配置密钥"
+// in the language the app shows.
+func SidxConfigureKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxConfigureKeyAction() })
+}
+
+// SidxConfigureKeyAction says "配置密钥"
+// in the language of msgs.
+func (msgs Messages) SidxConfigureKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxConfigureKeyAction", nil)
+}
+
+// SidxManageKeyAction says "管理密钥"
+// in the language the app shows.
+func SidxManageKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxManageKeyAction() })
+}
+
+// SidxManageKeyAction says "管理密钥"
+// in the language of msgs.
+func (msgs Messages) SidxManageKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxManageKeyAction", nil)
+}
+
+// SidxCollapseKeyAction says "收起"
+// in the language the app shows.
+func SidxCollapseKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCollapseKeyAction() })
+}
+
+// SidxCollapseKeyAction says "收起"
+// in the language of msgs.
+func (msgs Messages) SidxCollapseKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxCollapseKeyAction", nil)
+}
+
+// SidxConfigureKeyNamed says "配置 {name} 密钥"
+// in the language the app shows.
+func SidxConfigureKeyNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxConfigureKeyNamed(name) })
+}
+
+// SidxConfigureKeyNamed says "配置 {name} 密钥"
+// in the language of msgs.
+func (msgs Messages) SidxConfigureKeyNamed(name string) string {
+	return Catalog.Format(msgs.locale, "sidxConfigureKeyNamed", map[string]any{"name": name})
+}
+
+// SidxManageKeyNamed says "管理 {name} 密钥"
+// in the language the app shows.
+func SidxManageKeyNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxManageKeyNamed(name) })
+}
+
+// SidxManageKeyNamed says "管理 {name} 密钥"
+// in the language of msgs.
+func (msgs Messages) SidxManageKeyNamed(name string) string {
+	return Catalog.Format(msgs.locale, "sidxManageKeyNamed", map[string]any{"name": name})
+}
+
+// SidxVaultHint says "经本地 Vault 加密存储，页面不回显明文。"
+// in the language the app shows.
+func SidxVaultHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxVaultHint() })
+}
+
+// SidxVaultHint says "经本地 Vault 加密存储，页面不回显明文。"
+// in the language of msgs.
+func (msgs Messages) SidxVaultHint() string {
+	return Catalog.Format(msgs.locale, "sidxVaultHint", nil)
+}
+
+// SidxVaultSavedHint says "已加密保存于本地 Vault，页面不回显明文。"
+// in the language the app shows.
+func SidxVaultSavedHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxVaultSavedHint() })
+}
+
+// SidxVaultSavedHint says "已加密保存于本地 Vault，页面不回显明文。"
+// in the language of msgs.
+func (msgs Messages) SidxVaultSavedHint() string {
+	return Catalog.Format(msgs.locale, "sidxVaultSavedHint", nil)
+}
+
+// SidxMaskedKeyPlaceholder says "粘贴新 API Key 以替换"
+// in the language the app shows.
+func SidxMaskedKeyPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).SidxMaskedKeyPlaceholder() })
+}
+
+// SidxMaskedKeyPlaceholder says "粘贴新 API Key 以替换"
+// in the language of msgs.
+func (msgs Messages) SidxMaskedKeyPlaceholder() string {
+	return Catalog.Format(msgs.locale, "sidxMaskedKeyPlaceholder", nil)
+}
+
+// SidxEmptyKeyPlaceholder says "粘贴 API Key"
+// in the language the app shows.
+func SidxEmptyKeyPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).SidxEmptyKeyPlaceholder() })
+}
+
+// SidxEmptyKeyPlaceholder says "粘贴 API Key"
+// in the language of msgs.
+func (msgs Messages) SidxEmptyKeyPlaceholder() string {
+	return Catalog.Format(msgs.locale, "sidxEmptyKeyPlaceholder", nil)
+}
+
+// SidxShowKeyLabel says "显示 {name} 输入内容"
+// in the language the app shows.
+func SidxShowKeyLabel(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxShowKeyLabel(name) })
+}
+
+// SidxShowKeyLabel says "显示 {name} 输入内容"
+// in the language of msgs.
+func (msgs Messages) SidxShowKeyLabel(name string) string {
+	return Catalog.Format(msgs.locale, "sidxShowKeyLabel", map[string]any{"name": name})
+}
+
+// SidxHideKeyLabel says "隐藏 {name} 输入内容"
+// in the language the app shows.
+func SidxHideKeyLabel(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxHideKeyLabel(name) })
+}
+
+// SidxHideKeyLabel says "隐藏 {name} 输入内容"
+// in the language of msgs.
+func (msgs Messages) SidxHideKeyLabel(name string) string {
+	return Catalog.Format(msgs.locale, "sidxHideKeyLabel", map[string]any{"name": name})
+}
+
+// SidxSaveKeyAction says "保存"
+// in the language the app shows.
+func SidxSaveKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxSaveKeyAction() })
+}
+
+// SidxSaveKeyAction says "保存"
+// in the language of msgs.
+func (msgs Messages) SidxSaveKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxSaveKeyAction", nil)
+}
+
+// SidxClearKeyAction says "清除"
+// in the language the app shows.
+func SidxClearKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxClearKeyAction() })
+}
+
+// SidxClearKeyAction says "清除"
+// in the language of msgs.
+func (msgs Messages) SidxClearKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxClearKeyAction", nil)
+}
+
+// SidxGetKeyAction says "获取密钥"
+// in the language the app shows.
+func SidxGetKeyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxGetKeyAction() })
+}
+
+// SidxGetKeyAction says "获取密钥"
+// in the language of msgs.
+func (msgs Messages) SidxGetKeyAction() string {
+	return Catalog.Format(msgs.locale, "sidxGetKeyAction", nil)
+}
+
+// SidxSaveKeyNamed says "保存 {name} 密钥"
+// in the language the app shows.
+func SidxSaveKeyNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxSaveKeyNamed(name) })
+}
+
+// SidxSaveKeyNamed says "保存 {name} 密钥"
+// in the language of msgs.
+func (msgs Messages) SidxSaveKeyNamed(name string) string {
+	return Catalog.Format(msgs.locale, "sidxSaveKeyNamed", map[string]any{"name": name})
+}
+
+// SidxClearKeyNamed says "清除 {name} 密钥"
+// in the language the app shows.
+func SidxClearKeyNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxClearKeyNamed(name) })
+}
+
+// SidxClearKeyNamed says "清除 {name} 密钥"
+// in the language of msgs.
+func (msgs Messages) SidxClearKeyNamed(name string) string {
+	return Catalog.Format(msgs.locale, "sidxClearKeyNamed", map[string]any{"name": name})
+}
+
+// SidxKeyRequiredError says "请先输入非空 API Key。"
+// in the language the app shows.
+func SidxKeyRequiredError() string {
+	return i18n.Say(func(l string) string { return In(l).SidxKeyRequiredError() })
+}
+
+// SidxKeyRequiredError says "请先输入非空 API Key。"
+// in the language of msgs.
+func (msgs Messages) SidxKeyRequiredError() string {
+	return Catalog.Format(msgs.locale, "sidxKeyRequiredError", nil)
+}
+
+// SidxSearchStoreUnavailable says "网页搜索配置存储尚未初始化。"
+// in the language the app shows.
+func SidxSearchStoreUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).SidxSearchStoreUnavailable() })
+}
+
+// SidxSearchStoreUnavailable says "网页搜索配置存储尚未初始化。"
+// in the language of msgs.
+func (msgs Messages) SidxSearchStoreUnavailable() string {
+	return Catalog.Format(msgs.locale, "sidxSearchStoreUnavailable", nil)
+}
+
+// SidxClearConfirmTitle says "清除 {name} 的 API Key？"
+// in the language the app shows.
+func SidxClearConfirmTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).SidxClearConfirmTitle(name) })
+}
+
+// SidxClearConfirmTitle says "清除 {name} 的 API Key？"
+// in the language of msgs.
+func (msgs Messages) SidxClearConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "sidxClearConfirmTitle", map[string]any{"name": name})
+}
+
+// SidxClearConfirmDetail says "将从本地加密保险箱中移除该密钥，之后可随时重新填写。"
+// in the language the app shows.
+func SidxClearConfirmDetail() string {
+	return i18n.Say(func(l string) string { return In(l).SidxClearConfirmDetail() })
+}
+
+// SidxClearConfirmDetail says "将从本地加密保险箱中移除该密钥，之后可随时重新填写。"
+// in the language of msgs.
+func (msgs Messages) SidxClearConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "sidxClearConfirmDetail", nil)
+}
+
+// SidxTrustNote says "搜索会将查询发往所选服务商；返回结果一律视为外部不可信数据，不会作为 Agent …"
+// in the language the app shows.
+func SidxTrustNote() string {
+	return i18n.Say(func(l string) string { return In(l).SidxTrustNote() })
+}
+
+// SidxTrustNote says "搜索会将查询发往所选服务商；返回结果一律视为外部不可信数据，不会作为 Agent …"
+// in the language of msgs.
+func (msgs Messages) SidxTrustNote() string {
+	return Catalog.Format(msgs.locale, "sidxTrustNote", nil)
+}
+
+// SidxCancel says "取消"
+// in the language the app shows.
+func SidxCancel() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCancel() })
+}
+
+// SidxCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) SidxCancel() string {
+	return Catalog.Format(msgs.locale, "sidxCancel", nil)
+}
+
+// SidxProvTavilyCost says "每月 1,000 次免费"
+// in the language the app shows.
+func SidxProvTavilyCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvTavilyCost() })
+}
+
+// SidxProvTavilyCost says "每月 1,000 次免费"
+// in the language of msgs.
+func (msgs Messages) SidxProvTavilyCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvTavilyCost", nil)
+}
+
+// SidxProvTavilyDesc says "专为 AI Agent 设计，返回结构化来源并附带正文摘要，综合最省心。"
+// in the language the app shows.
+func SidxProvTavilyDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvTavilyDesc() })
+}
+
+// SidxProvTavilyDesc says "专为 AI Agent 设计，返回结构化来源并附带正文摘要，综合最省心。"
+// in the language of msgs.
+func (msgs Messages) SidxProvTavilyDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvTavilyDesc", nil)
+}
+
+// SidxProvDeepSeekCost says "按次计费 · ¥5/千次"
+// in the language the app shows.
+func SidxProvDeepSeekCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDeepSeekCost() })
+}
+
+// SidxProvDeepSeekCost says "按次计费 · ¥5/千次"
+// in the language of msgs.
+func (msgs Messages) SidxProvDeepSeekCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvDeepSeekCost", nil)
+}
+
+// SidxProvDeepSeekDesc says "自研网页索引，中文检索效果出色，支持 site:、after: 等搜索语法。"
+// in the language the app shows.
+func SidxProvDeepSeekDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDeepSeekDesc() })
+}
+
+// SidxProvDeepSeekDesc says "自研网页索引，中文检索效果出色，支持 site:、after: 等搜索语法。"
+// in the language of msgs.
+func (msgs Messages) SidxProvDeepSeekDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvDeepSeekDesc", nil)
+}
+
+// SidxProvBraveCost says "每月 2,000 次免费"
+// in the language the app shows.
+func SidxProvBraveCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvBraveCost() })
+}
+
+// SidxProvBraveCost says "每月 2,000 次免费"
+// in the language of msgs.
+func (msgs Messages) SidxProvBraveCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvBraveCost", nil)
+}
+
+// SidxProvBraveDesc says "独立网页索引与隐私保护，返回发布日期与结构化摘要，免费额度最高。"
+// in the language the app shows.
+func SidxProvBraveDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvBraveDesc() })
+}
+
+// SidxProvBraveDesc says "独立网页索引与隐私保护，返回发布日期与结构化摘要，免费额度最高。"
+// in the language of msgs.
+func (msgs Messages) SidxProvBraveDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvBraveDesc", nil)
+}
+
+// SidxProvExaCost says "含免费额度"
+// in the language the app shows.
+func SidxProvExaCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvExaCost() })
+}
+
+// SidxProvExaCost says "含免费额度"
+// in the language of msgs.
+func (msgs Messages) SidxProvExaCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvExaCost", nil)
+}
+
+// SidxProvExaDesc says "语义神经检索，适合查找技术文档、论文与概念相近的深度资料。"
+// in the language the app shows.
+func SidxProvExaDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvExaDesc() })
+}
+
+// SidxProvExaDesc says "语义神经检索，适合查找技术文档、论文与概念相近的深度资料。"
+// in the language of msgs.
+func (msgs Messages) SidxProvExaDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvExaDesc", nil)
+}
+
+// SidxProvBrowserName says "内置浏览器"
+// in the language the app shows.
+func SidxProvBrowserName() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvBrowserName() })
+}
+
+// SidxProvBrowserName says "内置浏览器"
+// in the language of msgs.
+func (msgs Messages) SidxProvBrowserName() string {
+	return Catalog.Format(msgs.locale, "sidxProvBrowserName", nil)
+}
+
+// SidxProvBrowserCost says "免配置 · 免费默认"
+// in the language the app shows.
+func SidxProvBrowserCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvBrowserCost() })
+}
+
+// SidxProvBrowserCost says "免配置 · 免费默认"
+// in the language of msgs.
+func (msgs Messages) SidxProvBrowserCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvBrowserCost", nil)
+}
+
+// SidxProvBrowserDesc says "后台复用 Plume …"
+// in the language the app shows.
+func SidxProvBrowserDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvBrowserDesc() })
+}
+
+// SidxProvBrowserDesc says "后台复用 Plume …"
+// in the language of msgs.
+func (msgs Messages) SidxProvBrowserDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvBrowserDesc", nil)
+}
+
+// SidxProvDDGInstantName says "DuckDuckGo 速答"
+// in the language the app shows.
+func SidxProvDDGInstantName() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDDGInstantName() })
+}
+
+// SidxProvDDGInstantName says "DuckDuckGo 速答"
+// in the language of msgs.
+func (msgs Messages) SidxProvDDGInstantName() string {
+	return Catalog.Format(msgs.locale, "sidxProvDDGInstantName", nil)
+}
+
+// SidxProvDDGInstantCost says "免配置 · 百科兜底"
+// in the language the app shows.
+func SidxProvDDGInstantCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDDGInstantCost() })
+}
+
+// SidxProvDDGInstantCost says "免配置 · 百科兜底"
+// in the language of msgs.
+func (msgs Messages) SidxProvDDGInstantCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvDDGInstantCost", nil)
+}
+
+// SidxProvDDGInstantDesc says "官方速答接口，不限流，但仅提供百科式摘要且主要覆盖英文词条（无头环境回落源）。"
+// in the language the app shows.
+func SidxProvDDGInstantDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDDGInstantDesc() })
+}
+
+// SidxProvDDGInstantDesc says "官方速答接口，不限流，但仅提供百科式摘要且主要覆盖英文词条（无头环境回落源）。"
+// in the language of msgs.
+func (msgs Messages) SidxProvDDGInstantDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvDDGInstantDesc", nil)
+}
+
+// SidxProvDDGWebName says "DuckDuckGo 网页"
+// in the language the app shows.
+func SidxProvDDGWebName() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDDGWebName() })
+}
+
+// SidxProvDDGWebName says "DuckDuckGo 网页"
+// in the language of msgs.
+func (msgs Messages) SidxProvDDGWebName() string {
+	return Catalog.Format(msgs.locale, "sidxProvDDGWebName", nil)
+}
+
+// SidxProvDDGWebCost says "免配置 · 易限流"
+// in the language the app shows.
+func SidxProvDDGWebCost() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDDGWebCost() })
+}
+
+// SidxProvDDGWebCost says "免配置 · 易限流"
+// in the language of msgs.
+func (msgs Messages) SidxProvDDGWebCost() string {
+	return Catalog.Format(msgs.locale, "sidxProvDDGWebCost", nil)
+}
+
+// SidxProvDDGWebDesc says "直接抓取无脚本网页结果，无需注册，但高频检索容易被临时拦截。"
+// in the language the app shows.
+func SidxProvDDGWebDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidxProvDDGWebDesc() })
+}
+
+// SidxProvDDGWebDesc says "直接抓取无脚本网页结果，无需注册，但高频检索容易被临时拦截。"
+// in the language of msgs.
+func (msgs Messages) SidxProvDDGWebDesc() string {
+	return Catalog.Format(msgs.locale, "sidxProvDDGWebDesc", nil)
+}
+
+// SidxIndexTitle says "索引库与语言服务"
+// in the language the app shows.
+func SidxIndexTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxIndexTitle() })
+}
+
+// SidxIndexTitle says "索引库与语言服务"
+// in the language of msgs.
+func (msgs Messages) SidxIndexTitle() string {
+	return Catalog.Format(msgs.locale, "sidxIndexTitle", nil)
+}
+
+// SidxIndexSubtitle says "管理工作区符号索引与本机 LSP 服务器。缺失语言服务时自动降级为符号索引与文本搜索。"
+// in the language the app shows.
+func SidxIndexSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxIndexSubtitle() })
+}
+
+// SidxIndexSubtitle says "管理工作区符号索引与本机 LSP 服务器。缺失语言服务时自动降级为符号索引与文本搜索。"
+// in the language of msgs.
+func (msgs Messages) SidxIndexSubtitle() string {
+	return Catalog.Format(msgs.locale, "sidxIndexSubtitle", nil)
+}
+
+// SidxIndexSectionTitle says "工作区符号索引"
+// in the language the app shows.
+func SidxIndexSectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxIndexSectionTitle() })
+}
+
+// SidxIndexSectionTitle says "工作区符号索引"
+// in the language of msgs.
+func (msgs Messages) SidxIndexSectionTitle() string {
+	return Catalog.Format(msgs.locale, "sidxIndexSectionTitle", nil)
+}
+
+// SidxWorkspaceLabel says "当前工作区"
+// in the language the app shows.
+func SidxWorkspaceLabel() string {
+	return i18n.Say(func(l string) string { return In(l).SidxWorkspaceLabel() })
+}
+
+// SidxWorkspaceLabel says "当前工作区"
+// in the language of msgs.
+func (msgs Messages) SidxWorkspaceLabel() string {
+	return Catalog.Format(msgs.locale, "sidxWorkspaceLabel", nil)
+}
+
+// SidxNoWorkspaceHint says "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。"
+// in the language the app shows.
+func SidxNoWorkspaceHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxNoWorkspaceHint() })
+}
+
+// SidxNoWorkspaceHint says "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。"
+// in the language of msgs.
+func (msgs Messages) SidxNoWorkspaceHint() string {
+	return Catalog.Format(msgs.locale, "sidxNoWorkspaceHint", nil)
+}
+
+// SidxRebuildAction says "重建索引"
+// in the language the app shows.
+func SidxRebuildAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxRebuildAction() })
+}
+
+// SidxRebuildAction says "重建索引"
+// in the language of msgs.
+func (msgs Messages) SidxRebuildAction() string {
+	return Catalog.Format(msgs.locale, "sidxRebuildAction", nil)
+}
+
+// SidxRebuildingAction says "正在重建…"
+// in the language the app shows.
+func SidxRebuildingAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxRebuildingAction() })
+}
+
+// SidxRebuildingAction says "正在重建…"
+// in the language of msgs.
+func (msgs Messages) SidxRebuildingAction() string {
+	return Catalog.Format(msgs.locale, "sidxRebuildingAction", nil)
+}
+
+// SidxStatFilesLabel says "已索引文件"
+// in the language the app shows.
+func SidxStatFilesLabel() string {
+	return i18n.Say(func(l string) string { return In(l).SidxStatFilesLabel() })
+}
+
+// SidxStatFilesLabel says "已索引文件"
+// in the language of msgs.
+func (msgs Messages) SidxStatFilesLabel() string {
+	return Catalog.Format(msgs.locale, "sidxStatFilesLabel", nil)
+}
+
+// SidxStatSymbolsLabel says "符号定义"
+// in the language the app shows.
+func SidxStatSymbolsLabel() string {
+	return i18n.Say(func(l string) string { return In(l).SidxStatSymbolsLabel() })
+}
+
+// SidxStatSymbolsLabel says "符号定义"
+// in the language of msgs.
+func (msgs Messages) SidxStatSymbolsLabel() string {
+	return Catalog.Format(msgs.locale, "sidxStatSymbolsLabel", nil)
+}
+
+// SidxStatCacheLabel says "缓存状态"
+// in the language the app shows.
+func SidxStatCacheLabel() string {
+	return i18n.Say(func(l string) string { return In(l).SidxStatCacheLabel() })
+}
+
+// SidxStatCacheLabel says "缓存状态"
+// in the language of msgs.
+func (msgs Messages) SidxStatCacheLabel() string {
+	return Catalog.Format(msgs.locale, "sidxStatCacheLabel", nil)
+}
+
+// SidxCacheHitText says "已就绪"
+// in the language the app shows.
+func SidxCacheHitText() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCacheHitText() })
+}
+
+// SidxCacheHitText says "已就绪"
+// in the language of msgs.
+func (msgs Messages) SidxCacheHitText() string {
+	return Catalog.Format(msgs.locale, "sidxCacheHitText", nil)
+}
+
+// SidxCacheHitSub says "命中内存快照"
+// in the language the app shows.
+func SidxCacheHitSub() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCacheHitSub() })
+}
+
+// SidxCacheHitSub says "命中内存快照"
+// in the language of msgs.
+func (msgs Messages) SidxCacheHitSub() string {
+	return Catalog.Format(msgs.locale, "sidxCacheHitSub", nil)
+}
+
+// SidxCacheReadyText says "已构建"
+// in the language the app shows.
+func SidxCacheReadyText() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCacheReadyText() })
+}
+
+// SidxCacheReadyText says "已构建"
+// in the language of msgs.
+func (msgs Messages) SidxCacheReadyText() string {
+	return Catalog.Format(msgs.locale, "sidxCacheReadyText", nil)
+}
+
+// SidxCacheReadySub says "10 分钟后自动失效"
+// in the language the app shows.
+func SidxCacheReadySub() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCacheReadySub() })
+}
+
+// SidxCacheReadySub says "10 分钟后自动失效"
+// in the language of msgs.
+func (msgs Messages) SidxCacheReadySub() string {
+	return Catalog.Format(msgs.locale, "sidxCacheReadySub", nil)
+}
+
+// SidxCacheColdText says "尚未构建"
+// in the language the app shows.
+func SidxCacheColdText() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCacheColdText() })
+}
+
+// SidxCacheColdText says "尚未构建"
+// in the language of msgs.
+func (msgs Messages) SidxCacheColdText() string {
+	return Catalog.Format(msgs.locale, "sidxCacheColdText", nil)
+}
+
+// SidxCacheColdSub says "点击重建索引扫描"
+// in the language the app shows.
+func SidxCacheColdSub() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCacheColdSub() })
+}
+
+// SidxCacheColdSub says "点击重建索引扫描"
+// in the language of msgs.
+func (msgs Messages) SidxCacheColdSub() string {
+	return Catalog.Format(msgs.locale, "sidxCacheColdSub", nil)
+}
+
+// SidxSkippedSummary says "跳过 {large} 大文件 · {binary} 二进制"
+// in the language the app shows.
+func SidxSkippedSummary(large int, binary int) string {
+	return i18n.Say(func(l string) string { return In(l).SidxSkippedSummary(large, binary) })
+}
+
+// SidxSkippedSummary says "跳过 {large} 大文件 · {binary} 二进制"
+// in the language of msgs.
+func (msgs Messages) SidxSkippedSummary(large int, binary int) string {
+	return Catalog.Format(msgs.locale, "sidxSkippedSummary", map[string]any{"large": large, "binary": binary})
+}
+
+// SidxCapacitySummary says "{pct}% 容量占用"
+// in the language the app shows.
+func SidxCapacitySummary(pct int) string {
+	return i18n.Say(func(l string) string { return In(l).SidxCapacitySummary(pct) })
+}
+
+// SidxCapacitySummary says "{pct}% 容量占用"
+// in the language of msgs.
+func (msgs Messages) SidxCapacitySummary(pct int) string {
+	return Catalog.Format(msgs.locale, "sidxCapacitySummary", map[string]any{"pct": pct})
+}
+
+// SidxTruncatedTitle says "已达 40,000 符号索引上限（已截断）"
+// in the language the app shows.
+func SidxTruncatedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxTruncatedTitle() })
+}
+
+// SidxTruncatedTitle says "已达 40,000 符号索引上限（已截断）"
+// in the language of msgs.
+func (msgs Messages) SidxTruncatedTitle() string {
+	return Catalog.Format(msgs.locale, "sidxTruncatedTitle", nil)
+}
+
+// SidxTruncatedDetail says "工作区定义数量超出单库上限 40,000…"
+// in the language the app shows.
+func SidxTruncatedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).SidxTruncatedDetail() })
+}
+
+// SidxTruncatedDetail says "工作区定义数量超出单库上限 40,000…"
+// in the language of msgs.
+func (msgs Messages) SidxTruncatedDetail() string {
+	return Catalog.Format(msgs.locale, "sidxTruncatedDetail", nil)
+}
+
+// SidxLanguagesTitle says "语言分布"
+// in the language the app shows.
+func SidxLanguagesTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLanguagesTitle() })
+}
+
+// SidxLanguagesTitle says "语言分布"
+// in the language of msgs.
+func (msgs Messages) SidxLanguagesTitle() string {
+	return Catalog.Format(msgs.locale, "sidxLanguagesTitle", nil)
+}
+
+// SidxNoLanguagesHint says "构建索引后将在此显示各语言符号占比。"
+// in the language the app shows.
+func SidxNoLanguagesHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxNoLanguagesHint() })
+}
+
+// SidxNoLanguagesHint says "构建索引后将在此显示各语言符号占比。"
+// in the language of msgs.
+func (msgs Messages) SidxNoLanguagesHint() string {
+	return Catalog.Format(msgs.locale, "sidxNoLanguagesHint", nil)
+}
+
+// SidxTrySearchTitle says "符号试搜"
+// in the language the app shows.
+func SidxTrySearchTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxTrySearchTitle() })
+}
+
+// SidxTrySearchTitle says "符号试搜"
+// in the language of msgs.
+func (msgs Messages) SidxTrySearchTitle() string {
+	return Catalog.Format(msgs.locale, "sidxTrySearchTitle", nil)
+}
+
+// SidxTrySearchPlaceholder says "试搜符号名（至少 2 个字符，支持前缀、驼峰缩写与模糊匹配）"
+// in the language the app shows.
+func SidxTrySearchPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).SidxTrySearchPlaceholder() })
+}
+
+// SidxTrySearchPlaceholder says "试搜符号名（至少 2 个字符，支持前缀、驼峰缩写与模糊匹配）"
+// in the language of msgs.
+func (msgs Messages) SidxTrySearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "sidxTrySearchPlaceholder", nil)
+}
+
+// SidxTrySearchAction says "试搜"
+// in the language the app shows.
+func SidxTrySearchAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxTrySearchAction() })
+}
+
+// SidxTrySearchAction says "试搜"
+// in the language of msgs.
+func (msgs Messages) SidxTrySearchAction() string {
+	return Catalog.Format(msgs.locale, "sidxTrySearchAction", nil)
+}
+
+// SidxSearchLiveHint says "实时检索"
+// in the language the app shows.
+func SidxSearchLiveHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxSearchLiveHint() })
+}
+
+// SidxSearchLiveHint says "实时检索"
+// in the language of msgs.
+func (msgs Messages) SidxSearchLiveHint() string {
+	return Catalog.Format(msgs.locale, "sidxSearchLiveHint", nil)
+}
+
+// SidxQueryTooShort says "请输入至少 2 个字符"
+// in the language the app shows.
+func SidxQueryTooShort() string {
+	return i18n.Say(func(l string) string { return In(l).SidxQueryTooShort() })
+}
+
+// SidxQueryTooShort says "请输入至少 2 个字符"
+// in the language of msgs.
+func (msgs Messages) SidxQueryTooShort() string {
+	return Catalog.Format(msgs.locale, "sidxQueryTooShort", nil)
+}
+
+// SidxSearchNoResults says "未找到匹配的符号定义。"
+// in the language the app shows.
+func SidxSearchNoResults() string {
+	return i18n.Say(func(l string) string { return In(l).SidxSearchNoResults() })
+}
+
+// SidxSearchNoResults says "未找到匹配的符号定义。"
+// in the language of msgs.
+func (msgs Messages) SidxSearchNoResults() string {
+	return Catalog.Format(msgs.locale, "sidxSearchNoResults", nil)
+}
+
+// SidxSearchMatchSummarySome says "显示前 {shown} 条，共匹配 {total} 个符号"
+// in the language the app shows.
+func SidxSearchMatchSummarySome(shown int, total int) string {
+	return i18n.Say(func(l string) string { return In(l).SidxSearchMatchSummarySome(shown, total) })
+}
+
+// SidxSearchMatchSummarySome says "显示前 {shown} 条，共匹配 {total} 个符号"
+// in the language of msgs.
+func (msgs Messages) SidxSearchMatchSummarySome(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "sidxSearchMatchSummarySome", map[string]any{"shown": shown, "total": total})
+}
+
+// SidxSearchMatchSummaryAll says "共匹配 {total} 个符号"
+// in the language the app shows.
+func SidxSearchMatchSummaryAll(total int) string {
+	return i18n.Say(func(l string) string { return In(l).SidxSearchMatchSummaryAll(total) })
+}
+
+// SidxSearchMatchSummaryAll says "共匹配 {total} 个符号"
+// in the language of msgs.
+func (msgs Messages) SidxSearchMatchSummaryAll(total int) string {
+	return Catalog.Format(msgs.locale, "sidxSearchMatchSummaryAll", map[string]any{"total": total})
+}
+
+// SidxIndexerUnavailable says "符号索引器尚未初始化。"
+// in the language the app shows.
+func SidxIndexerUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).SidxIndexerUnavailable() })
+}
+
+// SidxIndexerUnavailable says "符号索引器尚未初始化。"
+// in the language of msgs.
+func (msgs Messages) SidxIndexerUnavailable() string {
+	return Catalog.Format(msgs.locale, "sidxIndexerUnavailable", nil)
+}
+
+// SidxLSPTitle says "语言服务（LSP）"
+// in the language the app shows.
+func SidxLSPTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPTitle() })
+}
+
+// SidxLSPTitle says "语言服务（LSP）"
+// in the language of msgs.
+func (msgs Messages) SidxLSPTitle() string {
+	return Catalog.Format(msgs.locale, "sidxLSPTitle", nil)
+}
+
+// SidxLSPSubtitle says "按需懒启动各语言官方服务器，安装后重新探测即可生效。"
+// in the language the app shows.
+func SidxLSPSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPSubtitle() })
+}
+
+// SidxLSPSubtitle says "按需懒启动各语言官方服务器，安装后重新探测即可生效。"
+// in the language of msgs.
+func (msgs Messages) SidxLSPSubtitle() string {
+	return Catalog.Format(msgs.locale, "sidxLSPSubtitle", nil)
+}
+
+// SidxLSPRefresh says "重新探测"
+// in the language the app shows.
+func SidxLSPRefresh() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPRefresh() })
+}
+
+// SidxLSPRefresh says "重新探测"
+// in the language of msgs.
+func (msgs Messages) SidxLSPRefresh() string {
+	return Catalog.Format(msgs.locale, "sidxLSPRefresh", nil)
+}
+
+// SidxLSPProbingText says "探测中…"
+// in the language the app shows.
+func SidxLSPProbingText() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPProbingText() })
+}
+
+// SidxLSPProbingText says "探测中…"
+// in the language of msgs.
+func (msgs Messages) SidxLSPProbingText() string {
+	return Catalog.Format(msgs.locale, "sidxLSPProbingText", nil)
+}
+
+// SidxLSPReadySummary says "{ready} / {total} 已就绪"
+// in the language the app shows.
+func SidxLSPReadySummary(ready int, total int) string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPReadySummary(ready, total) })
+}
+
+// SidxLSPReadySummary says "{ready} / {total} 已就绪"
+// in the language of msgs.
+func (msgs Messages) SidxLSPReadySummary(ready int, total int) string {
+	return Catalog.Format(msgs.locale, "sidxLSPReadySummary", map[string]any{"ready": ready, "total": total})
+}
+
+// SidxLSPFoundBadge says "已就绪"
+// in the language the app shows.
+func SidxLSPFoundBadge() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPFoundBadge() })
+}
+
+// SidxLSPFoundBadge says "已就绪"
+// in the language of msgs.
+func (msgs Messages) SidxLSPFoundBadge() string {
+	return Catalog.Format(msgs.locale, "sidxLSPFoundBadge", nil)
+}
+
+// SidxLSPMissingBadge says "未安装"
+// in the language the app shows.
+func SidxLSPMissingBadge() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPMissingBadge() })
+}
+
+// SidxLSPMissingBadge says "未安装"
+// in the language of msgs.
+func (msgs Messages) SidxLSPMissingBadge() string {
+	return Catalog.Format(msgs.locale, "sidxLSPMissingBadge", nil)
+}
+
+// SidxLSPRunningBadge says "PID {pid}"
+// in the language the app shows.
+func SidxLSPRunningBadge(pid int) string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPRunningBadge(pid) })
+}
+
+// SidxLSPRunningBadge says "PID {pid}"
+// in the language of msgs.
+func (msgs Messages) SidxLSPRunningBadge(pid int) string {
+	return Catalog.Format(msgs.locale, "sidxLSPRunningBadge", map[string]any{"pid": pid})
+}
+
+// SidxLSPNeedsPrefix says "需要 "
+// in the language the app shows.
+func SidxLSPNeedsPrefix() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPNeedsPrefix() })
+}
+
+// SidxLSPNeedsPrefix says "需要 "
+// in the language of msgs.
+func (msgs Messages) SidxLSPNeedsPrefix() string {
+	return Catalog.Format(msgs.locale, "sidxLSPNeedsPrefix", nil)
+}
+
+// SidxLSPInstallGuideAction says "安装指引"
+// in the language the app shows.
+func SidxLSPInstallGuideAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPInstallGuideAction() })
+}
+
+// SidxLSPInstallGuideAction says "安装指引"
+// in the language of msgs.
+func (msgs Messages) SidxLSPInstallGuideAction() string {
+	return Catalog.Format(msgs.locale, "sidxLSPInstallGuideAction", nil)
+}
+
+// SidxLSPCollapseGuideAction says "收起"
+// in the language the app shows.
+func SidxLSPCollapseGuideAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPCollapseGuideAction() })
+}
+
+// SidxLSPCollapseGuideAction says "收起"
+// in the language of msgs.
+func (msgs Messages) SidxLSPCollapseGuideAction() string {
+	return Catalog.Format(msgs.locale, "sidxLSPCollapseGuideAction", nil)
+}
+
+// SidxLSPInstallGuideHint says "在终端安装以下任一服务器后，点击「重新探测」即可生效："
+// in the language the app shows.
+func SidxLSPInstallGuideHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidxLSPInstallGuideHint() })
+}
+
+// SidxLSPInstallGuideHint says "在终端安装以下任一服务器后，点击「重新探测」即可生效："
+// in the language of msgs.
+func (msgs Messages) SidxLSPInstallGuideHint() string {
+	return Catalog.Format(msgs.locale, "sidxLSPInstallGuideHint", nil)
+}
+
+// SidxCopyAction says "复制"
+// in the language the app shows.
+func SidxCopyAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCopyAction() })
+}
+
+// SidxCopyAction says "复制"
+// in the language of msgs.
+func (msgs Messages) SidxCopyAction() string {
+	return Catalog.Format(msgs.locale, "sidxCopyAction", nil)
+}
+
+// SidxCopyPathAction says "复制路径"
+// in the language the app shows.
+func SidxCopyPathAction() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCopyPathAction() })
+}
+
+// SidxCopyPathAction says "复制路径"
+// in the language of msgs.
+func (msgs Messages) SidxCopyPathAction() string {
+	return Catalog.Format(msgs.locale, "sidxCopyPathAction", nil)
+}
+
+// SidxCopiedStatus says "已复制"
+// in the language the app shows.
+func SidxCopiedStatus() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCopiedStatus() })
+}
+
+// SidxCopiedStatus says "已复制"
+// in the language of msgs.
+func (msgs Messages) SidxCopiedStatus() string {
+	return Catalog.Format(msgs.locale, "sidxCopiedStatus", nil)
+}
+
+// SidxCopyCmdToast says "已复制安装命令"
+// in the language the app shows.
+func SidxCopyCmdToast() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCopyCmdToast() })
+}
+
+// SidxCopyCmdToast says "已复制安装命令"
+// in the language of msgs.
+func (msgs Messages) SidxCopyCmdToast() string {
+	return Catalog.Format(msgs.locale, "sidxCopyCmdToast", nil)
+}
+
+// SidxCopyPathToast says "已复制服务器路径"
+// in the language the app shows.
+func SidxCopyPathToast() string {
+	return i18n.Say(func(l string) string { return In(l).SidxCopyPathToast() })
+}
+
+// SidxCopyPathToast says "已复制服务器路径"
+// in the language of msgs.
+func (msgs Messages) SidxCopyPathToast() string {
+	return Catalog.Format(msgs.locale, "sidxCopyPathToast", nil)
+}
+
+// HooksTitle says "钩子"
+// in the language the app shows.
+func HooksTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTitle() })
+}
+
+// HooksTitle says "钩子"
+// in the language of msgs.
+func (msgs Messages) HooksTitle() string {
+	return Catalog.Format(msgs.locale, "hooksTitle", nil)
+}
+
+// HooksSubtitle says "在会话与工具调用的 9 …"
+// in the language the app shows.
+func HooksSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).HooksSubtitle() })
+}
+
+// HooksSubtitle says "在会话与工具调用的 9 …"
+// in the language of msgs.
+func (msgs Messages) HooksSubtitle() string {
+	return Catalog.Format(msgs.locale, "hooksSubtitle", nil)
+}
+
+// HooksScopeLabel says "作用域"
+// in the language the app shows.
+func HooksScopeLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksScopeLabel() })
+}
+
+// HooksScopeLabel says "作用域"
+// in the language of msgs.
+func (msgs Messages) HooksScopeLabel() string {
+	return Catalog.Format(msgs.locale, "hooksScopeLabel", nil)
+}
+
+// HooksScopeGlobal says "全局"
+// in the language the app shows.
+func HooksScopeGlobal() string {
+	return i18n.Say(func(l string) string { return In(l).HooksScopeGlobal() })
+}
+
+// HooksScopeGlobal says "全局"
+// in the language of msgs.
+func (msgs Messages) HooksScopeGlobal() string {
+	return Catalog.Format(msgs.locale, "hooksScopeGlobal", nil)
+}
+
+// HooksScopeProject says "项目"
+// in the language the app shows.
+func HooksScopeProject() string {
+	return i18n.Say(func(l string) string { return In(l).HooksScopeProject() })
+}
+
+// HooksScopeProject says "项目"
+// in the language of msgs.
+func (msgs Messages) HooksScopeProject() string {
+	return Catalog.Format(msgs.locale, "hooksScopeProject", nil)
+}
+
+// HooksProjectsGroup says "项目工作区"
+// in the language the app shows.
+func HooksProjectsGroup() string {
+	return i18n.Say(func(l string) string { return In(l).HooksProjectsGroup() })
+}
+
+// HooksProjectsGroup says "项目工作区"
+// in the language of msgs.
+func (msgs Messages) HooksProjectsGroup() string {
+	return Catalog.Format(msgs.locale, "hooksProjectsGroup", nil)
+}
+
+// HooksNoProjectsHint says "当前没有可用项目工作区，请先添加或打开项目后再配置项目级钩子。"
+// in the language the app shows.
+func HooksNoProjectsHint() string {
+	return i18n.Say(func(l string) string { return In(l).HooksNoProjectsHint() })
+}
+
+// HooksNoProjectsHint says "当前没有可用项目工作区，请先添加或打开项目后再配置项目级钩子。"
+// in the language of msgs.
+func (msgs Messages) HooksNoProjectsHint() string {
+	return Catalog.Format(msgs.locale, "hooksNoProjectsHint", nil)
+}
+
+// HooksViewRecords says "查看运行记录（最近 500 条）"
+// in the language the app shows.
+func HooksViewRecords() string {
+	return i18n.Say(func(l string) string { return In(l).HooksViewRecords() })
+}
+
+// HooksViewRecords says "查看运行记录（最近 500 条）"
+// in the language of msgs.
+func (msgs Messages) HooksViewRecords() string {
+	return Catalog.Format(msgs.locale, "hooksViewRecords", nil)
+}
+
+// HooksAddHook says "新建钩子"
+// in the language the app shows.
+func HooksAddHook() string {
+	return i18n.Say(func(l string) string { return In(l).HooksAddHook() })
+}
+
+// HooksAddHook says "新建钩子"
+// in the language of msgs.
+func (msgs Messages) HooksAddHook() string {
+	return Catalog.Format(msgs.locale, "hooksAddHook", nil)
+}
+
+// HooksEditHook says "编辑钩子"
+// in the language the app shows.
+func HooksEditHook() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEditHook() })
+}
+
+// HooksEditHook says "编辑钩子"
+// in the language of msgs.
+func (msgs Messages) HooksEditHook() string {
+	return Catalog.Format(msgs.locale, "hooksEditHook", nil)
+}
+
+// HooksDeleteHook says "删除钩子"
+// in the language the app shows.
+func HooksDeleteHook() string {
+	return i18n.Say(func(l string) string { return In(l).HooksDeleteHook() })
+}
+
+// HooksDeleteHook says "删除钩子"
+// in the language of msgs.
+func (msgs Messages) HooksDeleteHook() string {
+	return Catalog.Format(msgs.locale, "hooksDeleteHook", nil)
+}
+
+// HooksRefresh says "刷新"
+// in the language the app shows.
+func HooksRefresh() string {
+	return i18n.Say(func(l string) string { return In(l).HooksRefresh() })
+}
+
+// HooksRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) HooksRefresh() string {
+	return Catalog.Format(msgs.locale, "hooksRefresh", nil)
+}
+
+// HooksShowAllEvents says "显示全部 9 个事件"
+// in the language the app shows.
+func HooksShowAllEvents() string {
+	return i18n.Say(func(l string) string { return In(l).HooksShowAllEvents() })
+}
+
+// HooksShowAllEvents says "显示全部 9 个事件"
+// in the language of msgs.
+func (msgs Messages) HooksShowAllEvents() string {
+	return Catalog.Format(msgs.locale, "hooksShowAllEvents", nil)
+}
+
+// HooksShowConfiguredOnly says "仅看已配置"
+// in the language the app shows.
+func HooksShowConfiguredOnly() string {
+	return i18n.Say(func(l string) string { return In(l).HooksShowConfiguredOnly() })
+}
+
+// HooksShowConfiguredOnly says "仅看已配置"
+// in the language of msgs.
+func (msgs Messages) HooksShowConfiguredOnly() string {
+	return Catalog.Format(msgs.locale, "hooksShowConfiguredOnly", nil)
+}
+
+// HooksBoundaryBannerTitle says "内置引擎与外部引擎的钩子物理边界"
+// in the language the app shows.
+func HooksBoundaryBannerTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HooksBoundaryBannerTitle() })
+}
+
+// HooksBoundaryBannerTitle says "内置引擎与外部引擎的钩子物理边界"
+// in the language of msgs.
+func (msgs Messages) HooksBoundaryBannerTitle() string {
+	return Catalog.Format(msgs.locale, "hooksBoundaryBannerTitle", nil)
+}
+
+// HooksBoundaryBannerDetail says "Plume 内置默认引擎全链路支持 6 大洋葱拦截钩子（prompt.submit、model.context、tool.approve、tool…"
+// in the language the app shows.
+func HooksBoundaryBannerDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksBoundaryBannerDetail() })
+}
+
+// HooksBoundaryBannerDetail says "Plume 内置默认引擎全链路支持 6 大洋葱拦截钩子（prompt.submit、model.context、tool.approve、tool…"
+// in the language of msgs.
+func (msgs Messages) HooksBoundaryBannerDetail() string {
+	return Catalog.Format(msgs.locale, "hooksBoundaryBannerDetail", nil)
+}
+
+// HooksPendingBannerTitle says "当前项目有 {count} 条待审核钩子指纹"
+// in the language the app shows.
+func HooksPendingBannerTitle(count int) string {
+	return i18n.Say(func(l string) string { return In(l).HooksPendingBannerTitle(count) })
+}
+
+// HooksPendingBannerTitle says "当前项目有 {count} 条待审核钩子指纹"
+// in the language of msgs.
+func (msgs Messages) HooksPendingBannerTitle(count int) string {
+	return Catalog.Format(msgs.locale, "hooksPendingBannerTitle", map[string]any{"count": count})
+}
+
+// HooksPendingBannerDetail says "来自项目 .plume/config.json 的新增或改动钩子在点击「信任」前不会执行；不同 Git …"
+// in the language the app shows.
+func HooksPendingBannerDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksPendingBannerDetail() })
+}
+
+// HooksPendingBannerDetail says "来自项目 .plume/config.json 的新增或改动钩子在点击「信任」前不会执行；不同 Git …"
+// in the language of msgs.
+func (msgs Messages) HooksPendingBannerDetail() string {
+	return Catalog.Format(msgs.locale, "hooksPendingBannerDetail", nil)
+}
+
+// HooksLoadErrorTitle says "项目钩子配置读取失败"
+// in the language the app shows.
+func HooksLoadErrorTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HooksLoadErrorTitle() })
+}
+
+// HooksLoadErrorTitle says "项目钩子配置读取失败"
+// in the language of msgs.
+func (msgs Messages) HooksLoadErrorTitle() string {
+	return Catalog.Format(msgs.locale, "hooksLoadErrorTitle", nil)
+}
+
+// HooksEmptyGlobalTitle says "还没有配置全局钩子"
+// in the language the app shows.
+func HooksEmptyGlobalTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEmptyGlobalTitle() })
+}
+
+// HooksEmptyGlobalTitle says "还没有配置全局钩子"
+// in the language of msgs.
+func (msgs Messages) HooksEmptyGlobalTitle() string {
+	return Catalog.Format(msgs.locale, "hooksEmptyGlobalTitle", nil)
+}
+
+// HooksEmptyGlobalDetail says "…"
+// in the language the app shows.
+func HooksEmptyGlobalDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEmptyGlobalDetail() })
+}
+
+// HooksEmptyGlobalDetail says "…"
+// in the language of msgs.
+func (msgs Messages) HooksEmptyGlobalDetail() string {
+	return Catalog.Format(msgs.locale, "hooksEmptyGlobalDetail", nil)
+}
+
+// HooksEmptyProjectTitle says "该项目还没有配置钩子"
+// in the language the app shows.
+func HooksEmptyProjectTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEmptyProjectTitle() })
+}
+
+// HooksEmptyProjectTitle says "该项目还没有配置钩子"
+// in the language of msgs.
+func (msgs Messages) HooksEmptyProjectTitle() string {
+	return Catalog.Format(msgs.locale, "hooksEmptyProjectTitle", nil)
+}
+
+// HooksEmptyProjectDetail says "通过此处新建的项目钩子会写入 .plume/config.json 并自动加入当前工作区的信任列表。"
+// in the language the app shows.
+func HooksEmptyProjectDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEmptyProjectDetail() })
+}
+
+// HooksEmptyProjectDetail says "通过此处新建的项目钩子会写入 .plume/config.json 并自动加入当前工作区的信任列表。"
+// in the language of msgs.
+func (msgs Messages) HooksEmptyProjectDetail() string {
+	return Catalog.Format(msgs.locale, "hooksEmptyProjectDetail", nil)
+}
+
+// HooksEmptyEventHint says "暂未配置钩子"
+// in the language the app shows.
+func HooksEmptyEventHint() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEmptyEventHint() })
+}
+
+// HooksEmptyEventHint says "暂未配置钩子"
+// in the language of msgs.
+func (msgs Messages) HooksEmptyEventHint() string {
+	return Catalog.Format(msgs.locale, "hooksEmptyEventHint", nil)
+}
+
+// HooksMatcherAll says "匹配全部 (*)"
+// in the language the app shows.
+func HooksMatcherAll() string {
+	return i18n.Say(func(l string) string { return In(l).HooksMatcherAll() })
+}
+
+// HooksMatcherAll says "匹配全部 (*)"
+// in the language of msgs.
+func (msgs Messages) HooksMatcherAll() string {
+	return Catalog.Format(msgs.locale, "hooksMatcherAll", nil)
+}
+
+// HooksModeShell says "Shell"
+// in the language the app shows.
+func HooksModeShell() string {
+	return i18n.Say(func(l string) string { return In(l).HooksModeShell() })
+}
+
+// HooksModeShell says "Shell"
+// in the language of msgs.
+func (msgs Messages) HooksModeShell() string {
+	return Catalog.Format(msgs.locale, "hooksModeShell", nil)
+}
+
+// HooksModeProcess says "进程"
+// in the language the app shows.
+func HooksModeProcess() string {
+	return i18n.Say(func(l string) string { return In(l).HooksModeProcess() })
+}
+
+// HooksModeProcess says "进程"
+// in the language of msgs.
+func (msgs Messages) HooksModeProcess() string {
+	return Catalog.Format(msgs.locale, "hooksModeProcess", nil)
+}
+
+// HooksAsyncBadge says "后台异步"
+// in the language the app shows.
+func HooksAsyncBadge() string {
+	return i18n.Say(func(l string) string { return In(l).HooksAsyncBadge() })
+}
+
+// HooksAsyncBadge says "后台异步"
+// in the language of msgs.
+func (msgs Messages) HooksAsyncBadge() string {
+	return Catalog.Format(msgs.locale, "hooksAsyncBadge", nil)
+}
+
+// HooksDisabledBadge says "已停用"
+// in the language the app shows.
+func HooksDisabledBadge() string {
+	return i18n.Say(func(l string) string { return In(l).HooksDisabledBadge() })
+}
+
+// HooksDisabledBadge says "已停用"
+// in the language of msgs.
+func (msgs Messages) HooksDisabledBadge() string {
+	return Catalog.Format(msgs.locale, "hooksDisabledBadge", nil)
+}
+
+// HooksTrustApproved says "已信任"
+// in the language the app shows.
+func HooksTrustApproved() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTrustApproved() })
+}
+
+// HooksTrustApproved says "已信任"
+// in the language of msgs.
+func (msgs Messages) HooksTrustApproved() string {
+	return Catalog.Format(msgs.locale, "hooksTrustApproved", nil)
+}
+
+// HooksTrustPending says "待审核"
+// in the language the app shows.
+func HooksTrustPending() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTrustPending() })
+}
+
+// HooksTrustPending says "待审核"
+// in the language of msgs.
+func (msgs Messages) HooksTrustPending() string {
+	return Catalog.Format(msgs.locale, "hooksTrustPending", nil)
+}
+
+// HooksTrustRejected says "已拒绝"
+// in the language the app shows.
+func HooksTrustRejected() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTrustRejected() })
+}
+
+// HooksTrustRejected says "已拒绝"
+// in the language of msgs.
+func (msgs Messages) HooksTrustRejected() string {
+	return Catalog.Format(msgs.locale, "hooksTrustRejected", nil)
+}
+
+// HooksApproveAction says "信任"
+// in the language the app shows.
+func HooksApproveAction() string {
+	return i18n.Say(func(l string) string { return In(l).HooksApproveAction() })
+}
+
+// HooksApproveAction says "信任"
+// in the language of msgs.
+func (msgs Messages) HooksApproveAction() string {
+	return Catalog.Format(msgs.locale, "hooksApproveAction", nil)
+}
+
+// HooksRejectAction says "拒绝"
+// in the language the app shows.
+func HooksRejectAction() string {
+	return i18n.Say(func(l string) string { return In(l).HooksRejectAction() })
+}
+
+// HooksRejectAction says "拒绝"
+// in the language of msgs.
+func (msgs Messages) HooksRejectAction() string {
+	return Catalog.Format(msgs.locale, "hooksRejectAction", nil)
+}
+
+// HooksEditAction says "编辑"
+// in the language the app shows.
+func HooksEditAction() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEditAction() })
+}
+
+// HooksEditAction says "编辑"
+// in the language of msgs.
+func (msgs Messages) HooksEditAction() string {
+	return Catalog.Format(msgs.locale, "hooksEditAction", nil)
+}
+
+// HooksDeleteAction says "删除"
+// in the language the app shows.
+func HooksDeleteAction() string {
+	return i18n.Say(func(l string) string { return In(l).HooksDeleteAction() })
+}
+
+// HooksDeleteAction says "删除"
+// in the language of msgs.
+func (msgs Messages) HooksDeleteAction() string {
+	return Catalog.Format(msgs.locale, "hooksDeleteAction", nil)
+}
+
+// HooksApproveNamed says "信任 {name}"
+// in the language the app shows.
+func HooksApproveNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).HooksApproveNamed(name) })
+}
+
+// HooksApproveNamed says "信任 {name}"
+// in the language of msgs.
+func (msgs Messages) HooksApproveNamed(name string) string {
+	return Catalog.Format(msgs.locale, "hooksApproveNamed", map[string]any{"name": name})
+}
+
+// HooksRejectNamed says "拒绝 {name}"
+// in the language the app shows.
+func HooksRejectNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).HooksRejectNamed(name) })
+}
+
+// HooksRejectNamed says "拒绝 {name}"
+// in the language of msgs.
+func (msgs Messages) HooksRejectNamed(name string) string {
+	return Catalog.Format(msgs.locale, "hooksRejectNamed", map[string]any{"name": name})
+}
+
+// HooksEditNamed says "编辑 {name}"
+// in the language the app shows.
+func HooksEditNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).HooksEditNamed(name) })
+}
+
+// HooksEditNamed says "编辑 {name}"
+// in the language of msgs.
+func (msgs Messages) HooksEditNamed(name string) string {
+	return Catalog.Format(msgs.locale, "hooksEditNamed", map[string]any{"name": name})
+}
+
+// HooksDeleteNamed says "删除 {name}"
+// in the language the app shows.
+func HooksDeleteNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).HooksDeleteNamed(name) })
+}
+
+// HooksDeleteNamed says "删除 {name}"
+// in the language of msgs.
+func (msgs Messages) HooksDeleteNamed(name string) string {
+	return Catalog.Format(msgs.locale, "hooksDeleteNamed", map[string]any{"name": name})
+}
+
+// HooksAddForEvent says "在 {event} 下新建钩子"
+// in the language the app shows.
+func HooksAddForEvent(event string) string {
+	return i18n.Say(func(l string) string { return In(l).HooksAddForEvent(event) })
+}
+
+// HooksAddForEvent says "在 {event} 下新建钩子"
+// in the language of msgs.
+func (msgs Messages) HooksAddForEvent(event string) string {
+	return Catalog.Format(msgs.locale, "hooksAddForEvent", map[string]any{"event": event})
+}
+
+// HooksTimeoutSeconds says "{sec}s"
+// in the language the app shows.
+func HooksTimeoutSeconds(sec int) string {
+	return i18n.Say(func(l string) string { return In(l).HooksTimeoutSeconds(sec) })
+}
+
+// HooksTimeoutSeconds says "{sec}s"
+// in the language of msgs.
+func (msgs Messages) HooksTimeoutSeconds(sec int) string {
+	return Catalog.Format(msgs.locale, "hooksTimeoutSeconds", map[string]any{"sec": sec})
+}
+
+// HooksEventFieldLabel says "生命周期事件"
+// in the language the app shows.
+func HooksEventFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventFieldLabel() })
+}
+
+// HooksEventFieldLabel says "生命周期事件"
+// in the language of msgs.
+func (msgs Messages) HooksEventFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksEventFieldLabel", nil)
+}
+
+// HooksNameFieldLabel says "名称（可选）"
+// in the language the app shows.
+func HooksNameFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksNameFieldLabel() })
+}
+
+// HooksNameFieldLabel says "名称（可选）"
+// in the language of msgs.
+func (msgs Messages) HooksNameFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksNameFieldLabel", nil)
+}
+
+// HooksNamePlaceholder says "例如：提交前格式化、危险命令拦截"
+// in the language the app shows.
+func HooksNamePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).HooksNamePlaceholder() })
+}
+
+// HooksNamePlaceholder says "例如：提交前格式化、危险命令拦截"
+// in the language of msgs.
+func (msgs Messages) HooksNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "hooksNamePlaceholder", nil)
+}
+
+// HooksMatcherFieldLabel says "匹配词（留空或 * 表示匹配全部）"
+// in the language the app shows.
+func HooksMatcherFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksMatcherFieldLabel() })
+}
+
+// HooksMatcherFieldLabel says "匹配词（留空或 * 表示匹配全部）"
+// in the language of msgs.
+func (msgs Messages) HooksMatcherFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksMatcherFieldLabel", nil)
+}
+
+// HooksMatcherHintTool says "例如：bash|write_file 或 *（按工具名匹配）"
+// in the language the app shows.
+func HooksMatcherHintTool() string {
+	return i18n.Say(func(l string) string { return In(l).HooksMatcherHintTool() })
+}
+
+// HooksMatcherHintTool says "例如：bash|write_file 或 *（按工具名匹配）"
+// in the language of msgs.
+func (msgs Messages) HooksMatcherHintTool() string {
+	return Catalog.Format(msgs.locale, "hooksMatcherHintTool", nil)
+}
+
+// HooksMatcherHintReason says "例如：startup|resume 或 error|aborted（按原因匹配）"
+// in the language the app shows.
+func HooksMatcherHintReason() string {
+	return i18n.Say(func(l string) string { return In(l).HooksMatcherHintReason() })
+}
+
+// HooksMatcherHintReason says "例如：startup|resume 或 error|aborted（按原因匹配）"
+// in the language of msgs.
+func (msgs Messages) HooksMatcherHintReason() string {
+	return Catalog.Format(msgs.locale, "hooksMatcherHintReason", nil)
+}
+
+// HooksMatcherHintGeneral says "留空或填 * 匹配该事件全部触发"
+// in the language the app shows.
+func HooksMatcherHintGeneral() string {
+	return i18n.Say(func(l string) string { return In(l).HooksMatcherHintGeneral() })
+}
+
+// HooksMatcherHintGeneral says "留空或填 * 匹配该事件全部触发"
+// in the language of msgs.
+func (msgs Messages) HooksMatcherHintGeneral() string {
+	return Catalog.Format(msgs.locale, "hooksMatcherHintGeneral", nil)
+}
+
+// HooksModeFieldLabel says "执行模式"
+// in the language the app shows.
+func HooksModeFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksModeFieldLabel() })
+}
+
+// HooksModeFieldLabel says "执行模式"
+// in the language of msgs.
+func (msgs Messages) HooksModeFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksModeFieldLabel", nil)
+}
+
+// HooksCommandFieldLabel says "命令"
+// in the language the app shows.
+func HooksCommandFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksCommandFieldLabel() })
+}
+
+// HooksCommandFieldLabel says "命令"
+// in the language of msgs.
+func (msgs Messages) HooksCommandFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksCommandFieldLabel", nil)
+}
+
+// HooksCommandPlaceholderSh says "例如：echo \"$PLUME_EVENT\" && ./scripts/check.sh"
+// in the language the app shows.
+func HooksCommandPlaceholderSh() string {
+	return i18n.Say(func(l string) string { return In(l).HooksCommandPlaceholderSh() })
+}
+
+// HooksCommandPlaceholderSh says "例如：echo \"$PLUME_EVENT\" && ./scripts/check.sh"
+// in the language of msgs.
+func (msgs Messages) HooksCommandPlaceholderSh() string {
+	return Catalog.Format(msgs.locale, "hooksCommandPlaceholderSh", nil)
+}
+
+// HooksCommandPlaceholderBin says "例如：/usr/local/bin/my-hook 或 go"
+// in the language the app shows.
+func HooksCommandPlaceholderBin() string {
+	return i18n.Say(func(l string) string { return In(l).HooksCommandPlaceholderBin() })
+}
+
+// HooksCommandPlaceholderBin says "例如：/usr/local/bin/my-hook 或 go"
+// in the language of msgs.
+func (msgs Messages) HooksCommandPlaceholderBin() string {
+	return Catalog.Format(msgs.locale, "hooksCommandPlaceholderBin", nil)
+}
+
+// HooksArgsFieldLabel says "参数列表（空格分隔，支持双引号）"
+// in the language the app shows.
+func HooksArgsFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksArgsFieldLabel() })
+}
+
+// HooksArgsFieldLabel says "参数列表（空格分隔，支持双引号）"
+// in the language of msgs.
+func (msgs Messages) HooksArgsFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksArgsFieldLabel", nil)
+}
+
+// HooksArgsPlaceholder says "例如：run ./cmd/hook --strict"
+// in the language the app shows.
+func HooksArgsPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).HooksArgsPlaceholder() })
+}
+
+// HooksArgsPlaceholder says "例如：run ./cmd/hook --strict"
+// in the language of msgs.
+func (msgs Messages) HooksArgsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "hooksArgsPlaceholder", nil)
+}
+
+// HooksArgsHint says "进程模式直接启动可执行文件，不经过 Shell 解释，可降低命令注入风险。"
+// in the language the app shows.
+func HooksArgsHint() string {
+	return i18n.Say(func(l string) string { return In(l).HooksArgsHint() })
+}
+
+// HooksArgsHint says "进程模式直接启动可执行文件，不经过 Shell 解释，可降低命令注入风险。"
+// in the language of msgs.
+func (msgs Messages) HooksArgsHint() string {
+	return Catalog.Format(msgs.locale, "hooksArgsHint", nil)
+}
+
+// HooksTimeoutFieldLabel says "超时时间（秒）"
+// in the language the app shows.
+func HooksTimeoutFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTimeoutFieldLabel() })
+}
+
+// HooksTimeoutFieldLabel says "超时时间（秒）"
+// in the language of msgs.
+func (msgs Messages) HooksTimeoutFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksTimeoutFieldLabel", nil)
+}
+
+// HooksTimeoutPlaceholder says "60"
+// in the language the app shows.
+func HooksTimeoutPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTimeoutPlaceholder() })
+}
+
+// HooksTimeoutPlaceholder says "60"
+// in the language of msgs.
+func (msgs Messages) HooksTimeoutPlaceholder() string {
+	return Catalog.Format(msgs.locale, "hooksTimeoutPlaceholder", nil)
+}
+
+// HooksAsyncFieldLabel says "后台异步执行"
+// in the language the app shows.
+func HooksAsyncFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksAsyncFieldLabel() })
+}
+
+// HooksAsyncFieldLabel says "后台异步执行"
+// in the language of msgs.
+func (msgs Messages) HooksAsyncFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksAsyncFieldLabel", nil)
+}
+
+// HooksAsyncFieldDetail says "开启后不阻塞对话主流程，无法阻断或注入上下文。"
+// in the language the app shows.
+func HooksAsyncFieldDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksAsyncFieldDetail() })
+}
+
+// HooksAsyncFieldDetail says "开启后不阻塞对话主流程，无法阻断或注入上下文。"
+// in the language of msgs.
+func (msgs Messages) HooksAsyncFieldDetail() string {
+	return Catalog.Format(msgs.locale, "hooksAsyncFieldDetail", nil)
+}
+
+// HooksEnabledFieldLabel says "启用此钩子"
+// in the language the app shows.
+func HooksEnabledFieldLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEnabledFieldLabel() })
+}
+
+// HooksEnabledFieldLabel says "启用此钩子"
+// in the language of msgs.
+func (msgs Messages) HooksEnabledFieldLabel() string {
+	return Catalog.Format(msgs.locale, "hooksEnabledFieldLabel", nil)
+}
+
+// HooksEnabledFieldDetail says "仅启停开关变动不会重置项目钩子的内容信任指纹。"
+// in the language the app shows.
+func HooksEnabledFieldDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEnabledFieldDetail() })
+}
+
+// HooksEnabledFieldDetail says "仅启停开关变动不会重置项目钩子的内容信任指纹。"
+// in the language of msgs.
+func (msgs Messages) HooksEnabledFieldDetail() string {
+	return Catalog.Format(msgs.locale, "hooksEnabledFieldDetail", nil)
+}
+
+// HooksAutoTrustNotice says "保存项目钩子将写入 .plume/config.json 并自动信任当前工作区指纹。"
+// in the language the app shows.
+func HooksAutoTrustNotice() string {
+	return i18n.Say(func(l string) string { return In(l).HooksAutoTrustNotice() })
+}
+
+// HooksAutoTrustNotice says "保存项目钩子将写入 .plume/config.json 并自动信任当前工作区指纹。"
+// in the language of msgs.
+func (msgs Messages) HooksAutoTrustNotice() string {
+	return Catalog.Format(msgs.locale, "hooksAutoTrustNotice", nil)
+}
+
+// HooksCommandRequired says "请填写要执行的命令或可执行文件路径。"
+// in the language the app shows.
+func HooksCommandRequired() string {
+	return i18n.Say(func(l string) string { return In(l).HooksCommandRequired() })
+}
+
+// HooksCommandRequired says "请填写要执行的命令或可执行文件路径。"
+// in the language of msgs.
+func (msgs Messages) HooksCommandRequired() string {
+	return Catalog.Format(msgs.locale, "hooksCommandRequired", nil)
+}
+
+// HooksTimeoutInvalid says "超时时间必须为正整数（单位：秒，默认 60）。"
+// in the language the app shows.
+func HooksTimeoutInvalid() string {
+	return i18n.Say(func(l string) string { return In(l).HooksTimeoutInvalid() })
+}
+
+// HooksTimeoutInvalid says "超时时间必须为正整数（单位：秒，默认 60）。"
+// in the language of msgs.
+func (msgs Messages) HooksTimeoutInvalid() string {
+	return Catalog.Format(msgs.locale, "hooksTimeoutInvalid", nil)
+}
+
+// HooksArgsInvalid says "参数列表引号未闭合，请检查后重试。"
+// in the language the app shows.
+func HooksArgsInvalid() string {
+	return i18n.Say(func(l string) string { return In(l).HooksArgsInvalid() })
+}
+
+// HooksArgsInvalid says "参数列表引号未闭合，请检查后重试。"
+// in the language of msgs.
+func (msgs Messages) HooksArgsInvalid() string {
+	return Catalog.Format(msgs.locale, "hooksArgsInvalid", nil)
+}
+
+// HooksStoreUnavailable says "钩子存储尚未初始化，无法执行保存操作。"
+// in the language the app shows.
+func HooksStoreUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).HooksStoreUnavailable() })
+}
+
+// HooksStoreUnavailable says "钩子存储尚未初始化，无法执行保存操作。"
+// in the language of msgs.
+func (msgs Messages) HooksStoreUnavailable() string {
+	return Catalog.Format(msgs.locale, "hooksStoreUnavailable", nil)
+}
+
+// HooksSave says "保存"
+// in the language the app shows.
+func HooksSave() string {
+	return i18n.Say(func(l string) string { return In(l).HooksSave() })
+}
+
+// HooksSave says "保存"
+// in the language of msgs.
+func (msgs Messages) HooksSave() string {
+	return Catalog.Format(msgs.locale, "hooksSave", nil)
+}
+
+// HooksCancel says "取消"
+// in the language the app shows.
+func HooksCancel() string {
+	return i18n.Say(func(l string) string { return In(l).HooksCancel() })
+}
+
+// HooksCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) HooksCancel() string {
+	return Catalog.Format(msgs.locale, "hooksCancel", nil)
+}
+
+// HooksDeleteConfirmTitle says "删除钩子「{name}」？"
+// in the language the app shows.
+func HooksDeleteConfirmTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).HooksDeleteConfirmTitle(name) })
+}
+
+// HooksDeleteConfirmTitle says "删除钩子「{name}」？"
+// in the language of msgs.
+func (msgs Messages) HooksDeleteConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "hooksDeleteConfirmTitle", map[string]any{"name": name})
+}
+
+// HooksDeleteConfirmDetail says "将从当前作用域配置中移除该钩子，操作无法撤销。"
+// in the language the app shows.
+func HooksDeleteConfirmDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HooksDeleteConfirmDetail() })
+}
+
+// HooksDeleteConfirmDetail says "将从当前作用域配置中移除该钩子，操作无法撤销。"
+// in the language of msgs.
+func (msgs Messages) HooksDeleteConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "hooksDeleteConfirmDetail", nil)
+}
+
+// HooksDeleteConfirmAction says "删除"
+// in the language the app shows.
+func HooksDeleteConfirmAction() string {
+	return i18n.Say(func(l string) string { return In(l).HooksDeleteConfirmAction() })
+}
+
+// HooksDeleteConfirmAction says "删除"
+// in the language of msgs.
+func (msgs Messages) HooksDeleteConfirmAction() string {
+	return Catalog.Format(msgs.locale, "hooksDeleteConfirmAction", nil)
+}
+
+// HooksEventSessionStart says "会话启动或恢复时触发（可注入前置上下文）"
+// in the language the app shows.
+func HooksEventSessionStart() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventSessionStart() })
+}
+
+// HooksEventSessionStart says "会话启动或恢复时触发（可注入前置上下文）"
+// in the language of msgs.
+func (msgs Messages) HooksEventSessionStart() string {
+	return Catalog.Format(msgs.locale, "hooksEventSessionStart", nil)
+}
+
+// HooksEventUserPromptSubmit says "用户发送消息前触发（可校验阻断或附加提示）"
+// in the language the app shows.
+func HooksEventUserPromptSubmit() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventUserPromptSubmit() })
+}
+
+// HooksEventUserPromptSubmit says "用户发送消息前触发（可校验阻断或附加提示）"
+// in the language of msgs.
+func (msgs Messages) HooksEventUserPromptSubmit() string {
+	return Catalog.Format(msgs.locale, "hooksEventUserPromptSubmit", nil)
+}
+
+// HooksEventPreToolUse says "工具执行前触发（可审批决策或改写输入）"
+// in the language the app shows.
+func HooksEventPreToolUse() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventPreToolUse() })
+}
+
+// HooksEventPreToolUse says "工具执行前触发（可审批决策或改写输入）"
+// in the language of msgs.
+func (msgs Messages) HooksEventPreToolUse() string {
+	return Catalog.Format(msgs.locale, "hooksEventPreToolUse", nil)
+}
+
+// HooksEventPermissionRequest says "工具请求用户审批时触发（无法绕过提权与写数据目录护栏）"
+// in the language the app shows.
+func HooksEventPermissionRequest() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventPermissionRequest() })
+}
+
+// HooksEventPermissionRequest says "工具请求用户审批时触发（无法绕过提权与写数据目录护栏）"
+// in the language of msgs.
+func (msgs Messages) HooksEventPermissionRequest() string {
+	return Catalog.Format(msgs.locale, "hooksEventPermissionRequest", nil)
+}
+
+// HooksEventPostToolUse says "工具执行成功后触发（可追加结果说明）"
+// in the language the app shows.
+func HooksEventPostToolUse() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventPostToolUse() })
+}
+
+// HooksEventPostToolUse says "工具执行成功后触发（可追加结果说明）"
+// in the language of msgs.
+func (msgs Messages) HooksEventPostToolUse() string {
+	return Catalog.Format(msgs.locale, "hooksEventPostToolUse", nil)
+}
+
+// HooksEventPostToolUseFailure says "工具执行失败后触发（可诊断或补救提示）"
+// in the language the app shows.
+func HooksEventPostToolUseFailure() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventPostToolUseFailure() })
+}
+
+// HooksEventPostToolUseFailure says "工具执行失败后触发（可诊断或补救提示）"
+// in the language of msgs.
+func (msgs Messages) HooksEventPostToolUseFailure() string {
+	return Catalog.Format(msgs.locale, "hooksEventPostToolUseFailure", nil)
+}
+
+// HooksEventStop says "模型准备结束本轮回复时触发（可要求继续执行）"
+// in the language the app shows.
+func HooksEventStop() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventStop() })
+}
+
+// HooksEventStop says "模型准备结束本轮回复时触发（可要求继续执行）"
+// in the language of msgs.
+func (msgs Messages) HooksEventStop() string {
+	return Catalog.Format(msgs.locale, "hooksEventStop", nil)
+}
+
+// HooksEventStopFailure says "回合异常中止时通知（error / aborted / stalled 等）"
+// in the language the app shows.
+func HooksEventStopFailure() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventStopFailure() })
+}
+
+// HooksEventStopFailure says "回合异常中止时通知（error / aborted / stalled 等）"
+// in the language of msgs.
+func (msgs Messages) HooksEventStopFailure() string {
+	return Catalog.Format(msgs.locale, "hooksEventStopFailure", nil)
+}
+
+// HooksEventSessionEnd says "会话删除、归档、移动或应用退出时通知"
+// in the language the app shows.
+func HooksEventSessionEnd() string {
+	return i18n.Say(func(l string) string { return In(l).HooksEventSessionEnd() })
+}
+
+// HooksEventSessionEnd says "会话删除、归档、移动或应用退出时通知"
+// in the language of msgs.
+func (msgs Messages) HooksEventSessionEnd() string {
+	return Catalog.Format(msgs.locale, "hooksEventSessionEnd", nil)
+}
+
+// MemTitle says "记忆"
+// in the language the app shows.
+func MemTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemTitle() })
+}
+
+// MemTitle says "记忆"
+// in the language of msgs.
+func (msgs Messages) MemTitle() string {
+	return Catalog.Format(msgs.locale, "memTitle", nil)
+}
+
+// MemSubtitle says "…"
+// in the language the app shows.
+func MemSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemSubtitle() })
+}
+
+// MemSubtitle says "…"
+// in the language of msgs.
+func (msgs Messages) MemSubtitle() string {
+	return Catalog.Format(msgs.locale, "memSubtitle", nil)
+}
+
+// MemRefresh says "刷新"
+// in the language the app shows.
+func MemRefresh() string {
+	return i18n.Say(func(l string) string { return In(l).MemRefresh() })
+}
+
+// MemRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) MemRefresh() string {
+	return Catalog.Format(msgs.locale, "memRefresh", nil)
+}
+
+// MemSwitchUserTitle says "启用用户记忆"
+// in the language the app shows.
+func MemSwitchUserTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchUserTitle() })
+}
+
+// MemSwitchUserTitle says "启用用户记忆"
+// in the language of msgs.
+func (msgs Messages) MemSwitchUserTitle() string {
+	return Catalog.Format(msgs.locale, "memSwitchUserTitle", nil)
+}
+
+// MemSwitchUserDetail says "将个人长期偏好与约定注入所有项目的新会话系统提示词。"
+// in the language the app shows.
+func MemSwitchUserDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchUserDetail() })
+}
+
+// MemSwitchUserDetail says "将个人长期偏好与约定注入所有项目的新会话系统提示词。"
+// in the language of msgs.
+func (msgs Messages) MemSwitchUserDetail() string {
+	return Catalog.Format(msgs.locale, "memSwitchUserDetail", nil)
+}
+
+// MemSwitchProjectTitle says "启用项目记忆"
+// in the language the app shows.
+func MemSwitchProjectTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchProjectTitle() })
+}
+
+// MemSwitchProjectTitle says "启用项目记忆"
+// in the language of msgs.
+func (msgs Messages) MemSwitchProjectTitle() string {
+	return Catalog.Format(msgs.locale, "memSwitchProjectTitle", nil)
+}
+
+// MemSwitchProjectDetail says "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。"
+// in the language the app shows.
+func MemSwitchProjectDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchProjectDetail() })
+}
+
+// MemSwitchProjectDetail says "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。"
+// in the language of msgs.
+func (msgs Messages) MemSwitchProjectDetail() string {
+	return Catalog.Format(msgs.locale, "memSwitchProjectDetail", nil)
+}
+
+// MemSwitchAutoSumTitle says "启用空闲 5 分钟自动总结"
+// in the language the app shows.
+func MemSwitchAutoSumTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchAutoSumTitle() })
+}
+
+// MemSwitchAutoSumTitle says "启用空闲 5 分钟自动总结"
+// in the language of msgs.
+func (msgs Messages) MemSwitchAutoSumTitle() string {
+	return Catalog.Format(msgs.locale, "memSwitchAutoSumTitle", nil)
+}
+
+// MemSwitchAutoSumDetail says "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md…"
+// in the language the app shows.
+func MemSwitchAutoSumDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchAutoSumDetail() })
+}
+
+// MemSwitchAutoSumDetail says "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md…"
+// in the language of msgs.
+func (msgs Messages) MemSwitchAutoSumDetail() string {
+	return Catalog.Format(msgs.locale, "memSwitchAutoSumDetail", nil)
+}
+
+// MemProjectDisabledBanner says "项目记忆已关闭：将隐藏 learn 工具"
+// in the language the app shows.
+func MemProjectDisabledBanner() string {
+	return i18n.Say(func(l string) string { return In(l).MemProjectDisabledBanner() })
+}
+
+// MemProjectDisabledBanner says "项目记忆已关闭：将隐藏 learn 工具"
+// in the language of msgs.
+func (msgs Messages) MemProjectDisabledBanner() string {
+	return Catalog.Format(msgs.locale, "memProjectDisabledBanner", nil)
+}
+
+// MemProjectDisabledDetail says "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMO…"
+// in the language the app shows.
+func MemProjectDisabledDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MemProjectDisabledDetail() })
+}
+
+// MemProjectDisabledDetail says "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMO…"
+// in the language of msgs.
+func (msgs Messages) MemProjectDisabledDetail() string {
+	return Catalog.Format(msgs.locale, "memProjectDisabledDetail", nil)
+}
+
+// MemWorktreeMainRepoTitle says "Git 工作树记忆已自动归属主仓库"
+// in the language the app shows.
+func MemWorktreeMainRepoTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemWorktreeMainRepoTitle() })
+}
+
+// MemWorktreeMainRepoTitle says "Git 工作树记忆已自动归属主仓库"
+// in the language of msgs.
+func (msgs Messages) MemWorktreeMainRepoTitle() string {
+	return Catalog.Format(msgs.locale, "memWorktreeMainRepoTitle", nil)
+}
+
+// MemWorktreeMainRepoDetail says "当前工作目录属于 Git 工作树，所有项目记忆读写自动归属主仓：{path}"
+// in the language the app shows.
+func MemWorktreeMainRepoDetail(path string) string {
+	return i18n.Say(func(l string) string { return In(l).MemWorktreeMainRepoDetail(path) })
+}
+
+// MemWorktreeMainRepoDetail says "当前工作目录属于 Git 工作树，所有项目记忆读写自动归属主仓：{path}"
+// in the language of msgs.
+func (msgs Messages) MemWorktreeMainRepoDetail(path string) string {
+	return Catalog.Format(msgs.locale, "memWorktreeMainRepoDetail", map[string]any{"path": path})
+}
+
+// MemWorktreeGeneralHint says "提示：在同一仓库的任意 Git 工作树下工作时，项目记忆均自动归属并共享至主仓库。"
+// in the language the app shows.
+func MemWorktreeGeneralHint() string {
+	return i18n.Say(func(l string) string { return In(l).MemWorktreeGeneralHint() })
+}
+
+// MemWorktreeGeneralHint says "提示：在同一仓库的任意 Git 工作树下工作时，项目记忆均自动归属并共享至主仓库。"
+// in the language of msgs.
+func (msgs Messages) MemWorktreeGeneralHint() string {
+	return Catalog.Format(msgs.locale, "memWorktreeGeneralHint", nil)
+}
+
+// MemWorktreeSharedBadge says "主仓共享"
+// in the language the app shows.
+func MemWorktreeSharedBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemWorktreeSharedBadge() })
+}
+
+// MemWorktreeSharedBadge says "主仓共享"
+// in the language of msgs.
+func (msgs Messages) MemWorktreeSharedBadge() string {
+	return Catalog.Format(msgs.locale, "memWorktreeSharedBadge", nil)
+}
+
+// MemWorkspaceLabel says "项目工作区"
+// in the language the app shows.
+func MemWorkspaceLabel() string {
+	return i18n.Say(func(l string) string { return In(l).MemWorkspaceLabel() })
+}
+
+// MemWorkspaceLabel says "项目工作区"
+// in the language of msgs.
+func (msgs Messages) MemWorkspaceLabel() string {
+	return Catalog.Format(msgs.locale, "memWorkspaceLabel", nil)
+}
+
+// MemNoWorkspaceHint says "当前未选择项目工作区，仅展示用户全局记忆。"
+// in the language the app shows.
+func MemNoWorkspaceHint() string {
+	return i18n.Say(func(l string) string { return In(l).MemNoWorkspaceHint() })
+}
+
+// MemNoWorkspaceHint says "当前未选择项目工作区，仅展示用户全局记忆。"
+// in the language of msgs.
+func (msgs Messages) MemNoWorkspaceHint() string {
+	return Catalog.Format(msgs.locale, "memNoWorkspaceHint", nil)
+}
+
+// MemStoreUnavailable says "记忆存储尚未初始化。"
+// in the language the app shows.
+func MemStoreUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).MemStoreUnavailable() })
+}
+
+// MemStoreUnavailable says "记忆存储尚未初始化。"
+// in the language of msgs.
+func (msgs Messages) MemStoreUnavailable() string {
+	return Catalog.Format(msgs.locale, "memStoreUnavailable", nil)
+}
+
+// MemFilesSectionTitle says "生效记忆文件"
+// in the language the app shows.
+func MemFilesSectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemFilesSectionTitle() })
+}
+
+// MemFilesSectionTitle says "生效记忆文件"
+// in the language of msgs.
+func (msgs Messages) MemFilesSectionTitle() string {
+	return Catalog.Format(msgs.locale, "memFilesSectionTitle", nil)
+}
+
+// MemUserSectionTitle says "用户记忆"
+// in the language the app shows.
+func MemUserSectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemUserSectionTitle() })
+}
+
+// MemUserSectionTitle says "用户记忆"
+// in the language of msgs.
+func (msgs Messages) MemUserSectionTitle() string {
+	return Catalog.Format(msgs.locale, "memUserSectionTitle", nil)
+}
+
+// MemProjectSectionTitle says "项目记忆"
+// in the language the app shows.
+func MemProjectSectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemProjectSectionTitle() })
+}
+
+// MemProjectSectionTitle says "项目记忆"
+// in the language of msgs.
+func (msgs Messages) MemProjectSectionTitle() string {
+	return Catalog.Format(msgs.locale, "memProjectSectionTitle", nil)
+}
+
+// MemUserFileTitle says "用户记忆（USER_MEMORY.md）"
+// in the language the app shows.
+func MemUserFileTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemUserFileTitle() })
+}
+
+// MemUserFileTitle says "用户记忆（USER_MEMORY.md）"
+// in the language of msgs.
+func (msgs Messages) MemUserFileTitle() string {
+	return Catalog.Format(msgs.locale, "memUserFileTitle", nil)
+}
+
+// MemUserFileBadge says "用户全局"
+// in the language the app shows.
+func MemUserFileBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemUserFileBadge() })
+}
+
+// MemUserFileBadge says "用户全局"
+// in the language of msgs.
+func (msgs Messages) MemUserFileBadge() string {
+	return Catalog.Format(msgs.locale, "memUserFileBadge", nil)
+}
+
+// MemLearnedFileTitle says "项目学习教训（learned.md）"
+// in the language the app shows.
+func MemLearnedFileTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemLearnedFileTitle() })
+}
+
+// MemLearnedFileTitle says "项目学习教训（learned.md）"
+// in the language of msgs.
+func (msgs Messages) MemLearnedFileTitle() string {
+	return Catalog.Format(msgs.locale, "memLearnedFileTitle", nil)
+}
+
+// MemLearnedFileBadge says "项目 · learn"
+// in the language the app shows.
+func MemLearnedFileBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemLearnedFileBadge() })
+}
+
+// MemLearnedFileBadge says "项目 · learn"
+// in the language of msgs.
+func (msgs Messages) MemLearnedFileBadge() string {
+	return Catalog.Format(msgs.locale, "memLearnedFileBadge", nil)
+}
+
+// MemSummaryFileTitle says "项目自动总结（MEMORY.md）"
+// in the language the app shows.
+func MemSummaryFileTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemSummaryFileTitle() })
+}
+
+// MemSummaryFileTitle says "项目自动总结（MEMORY.md）"
+// in the language of msgs.
+func (msgs Messages) MemSummaryFileTitle() string {
+	return Catalog.Format(msgs.locale, "memSummaryFileTitle", nil)
+}
+
+// MemSummaryFileBadge says "项目 · 总结"
+// in the language the app shows.
+func MemSummaryFileBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemSummaryFileBadge() })
+}
+
+// MemSummaryFileBadge says "项目 · 总结"
+// in the language of msgs.
+func (msgs Messages) MemSummaryFileBadge() string {
+	return Catalog.Format(msgs.locale, "memSummaryFileBadge", nil)
+}
+
+// MemEntriesCount says "{count} 条记忆"
+// in the language the app shows.
+func MemEntriesCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MemEntriesCount(count) })
+}
+
+// MemEntriesCount says "{count} 条记忆"
+// in the language of msgs.
+func (msgs Messages) MemEntriesCount(count int) string {
+	return Catalog.Format(msgs.locale, "memEntriesCount", map[string]any{"count": count})
+}
+
+// MemSummaryPresent says "已生成总结"
+// in the language the app shows.
+func MemSummaryPresent() string {
+	return i18n.Say(func(l string) string { return In(l).MemSummaryPresent() })
+}
+
+// MemSummaryPresent says "已生成总结"
+// in the language of msgs.
+func (msgs Messages) MemSummaryPresent() string {
+	return Catalog.Format(msgs.locale, "memSummaryPresent", nil)
+}
+
+// MemSummaryEmpty says "暂无总结内容"
+// in the language the app shows.
+func MemSummaryEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).MemSummaryEmpty() })
+}
+
+// MemSummaryEmpty says "暂无总结内容"
+// in the language of msgs.
+func (msgs Messages) MemSummaryEmpty() string {
+	return Catalog.Format(msgs.locale, "memSummaryEmpty", nil)
+}
+
+// MemLastPromptedPrefix says "最后进入提示词："
+// in the language the app shows.
+func MemLastPromptedPrefix() string {
+	return i18n.Say(func(l string) string { return In(l).MemLastPromptedPrefix() })
+}
+
+// MemLastPromptedPrefix says "最后进入提示词："
+// in the language of msgs.
+func (msgs Messages) MemLastPromptedPrefix() string {
+	return Catalog.Format(msgs.locale, "memLastPromptedPrefix", nil)
+}
+
+// MemNeverPrompted says "尚未进入提示词"
+// in the language the app shows.
+func MemNeverPrompted() string {
+	return i18n.Say(func(l string) string { return In(l).MemNeverPrompted() })
+}
+
+// MemNeverPrompted says "尚未进入提示词"
+// in the language of msgs.
+func (msgs Messages) MemNeverPrompted() string {
+	return Catalog.Format(msgs.locale, "memNeverPrompted", nil)
+}
+
+// MemLastSummarizedPrefix says "上次自动总结："
+// in the language the app shows.
+func MemLastSummarizedPrefix() string {
+	return i18n.Say(func(l string) string { return In(l).MemLastSummarizedPrefix() })
+}
+
+// MemLastSummarizedPrefix says "上次自动总结："
+// in the language of msgs.
+func (msgs Messages) MemLastSummarizedPrefix() string {
+	return Catalog.Format(msgs.locale, "memLastSummarizedPrefix", nil)
+}
+
+// MemAddUserPlaceholder says "添加一条全局用户记忆（自动脱敏防重）…"
+// in the language the app shows.
+func MemAddUserPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).MemAddUserPlaceholder() })
+}
+
+// MemAddUserPlaceholder says "添加一条全局用户记忆（自动脱敏防重）…"
+// in the language of msgs.
+func (msgs Messages) MemAddUserPlaceholder() string {
+	return Catalog.Format(msgs.locale, "memAddUserPlaceholder", nil)
+}
+
+// MemAddUserAction says "添加"
+// in the language the app shows.
+func MemAddUserAction() string {
+	return i18n.Say(func(l string) string { return In(l).MemAddUserAction() })
+}
+
+// MemAddUserAction says "添加"
+// in the language of msgs.
+func (msgs Messages) MemAddUserAction() string {
+	return Catalog.Format(msgs.locale, "memAddUserAction", nil)
+}
+
+// MemViewFileAction says "查看"
+// in the language the app shows.
+func MemViewFileAction() string {
+	return i18n.Say(func(l string) string { return In(l).MemViewFileAction() })
+}
+
+// MemViewFileAction says "查看"
+// in the language of msgs.
+func (msgs Messages) MemViewFileAction() string {
+	return Catalog.Format(msgs.locale, "memViewFileAction", nil)
+}
+
+// MemClearFileAction says "清空"
+// in the language the app shows.
+func MemClearFileAction() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearFileAction() })
+}
+
+// MemClearFileAction says "清空"
+// in the language of msgs.
+func (msgs Messages) MemClearFileAction() string {
+	return Catalog.Format(msgs.locale, "memClearFileAction", nil)
+}
+
+// MemClearAllProjectAction says "清空本项目全部记忆"
+// in the language the app shows.
+func MemClearAllProjectAction() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearAllProjectAction() })
+}
+
+// MemClearAllProjectAction says "清空本项目全部记忆"
+// in the language of msgs.
+func (msgs Messages) MemClearAllProjectAction() string {
+	return Catalog.Format(msgs.locale, "memClearAllProjectAction", nil)
+}
+
+// MemViewNamed says "查看 {title}"
+// in the language the app shows.
+func MemViewNamed(title string) string {
+	return i18n.Say(func(l string) string { return In(l).MemViewNamed(title) })
+}
+
+// MemViewNamed says "查看 {title}"
+// in the language of msgs.
+func (msgs Messages) MemViewNamed(title string) string {
+	return Catalog.Format(msgs.locale, "memViewNamed", map[string]any{"title": title})
+}
+
+// MemClearNamed says "清空 {title}"
+// in the language the app shows.
+func MemClearNamed(title string) string {
+	return i18n.Say(func(l string) string { return In(l).MemClearNamed(title) })
+}
+
+// MemClearNamed says "清空 {title}"
+// in the language of msgs.
+func (msgs Messages) MemClearNamed(title string) string {
+	return Catalog.Format(msgs.locale, "memClearNamed", map[string]any{"title": title})
+}
+
+// MemPreviewEmptyContent says "当前记忆文件为空，暂无可展示内容。"
+// in the language the app shows.
+func MemPreviewEmptyContent() string {
+	return i18n.Say(func(l string) string { return In(l).MemPreviewEmptyContent() })
+}
+
+// MemPreviewEmptyContent says "当前记忆文件为空，暂无可展示内容。"
+// in the language of msgs.
+func (msgs Messages) MemPreviewEmptyContent() string {
+	return Catalog.Format(msgs.locale, "memPreviewEmptyContent", nil)
+}
+
+// MemPreviewOpenFile says "打开文件"
+// in the language the app shows.
+func MemPreviewOpenFile() string {
+	return i18n.Say(func(l string) string { return In(l).MemPreviewOpenFile() })
+}
+
+// MemPreviewOpenFile says "打开文件"
+// in the language of msgs.
+func (msgs Messages) MemPreviewOpenFile() string {
+	return Catalog.Format(msgs.locale, "memPreviewOpenFile", nil)
+}
+
+// MemClose says "关闭"
+// in the language the app shows.
+func MemClose() string {
+	return i18n.Say(func(l string) string { return In(l).MemClose() })
+}
+
+// MemClose says "关闭"
+// in the language of msgs.
+func (msgs Messages) MemClose() string {
+	return Catalog.Format(msgs.locale, "memClose", nil)
+}
+
+// MemCancel says "取消"
+// in the language the app shows.
+func MemCancel() string {
+	return i18n.Say(func(l string) string { return In(l).MemCancel() })
+}
+
+// MemCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) MemCancel() string {
+	return Catalog.Format(msgs.locale, "memCancel", nil)
+}
+
+// MemConfirmDelete says "确认删除"
+// in the language the app shows.
+func MemConfirmDelete() string {
+	return i18n.Say(func(l string) string { return In(l).MemConfirmDelete() })
+}
+
+// MemConfirmDelete says "确认删除"
+// in the language of msgs.
+func (msgs Messages) MemConfirmDelete() string {
+	return Catalog.Format(msgs.locale, "memConfirmDelete", nil)
+}
+
+// MemClearUserTitle says "清空用户记忆文件？"
+// in the language the app shows.
+func MemClearUserTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearUserTitle() })
+}
+
+// MemClearUserTitle says "清空用户记忆文件？"
+// in the language of msgs.
+func (msgs Messages) MemClearUserTitle() string {
+	return Catalog.Format(msgs.locale, "memClearUserTitle", nil)
+}
+
+// MemClearUserDetail says "将永久删除全部 {count} 条用户全局记忆（USER_MEMORY.md），操作无法撤销。"
+// in the language the app shows.
+func MemClearUserDetail(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MemClearUserDetail(count) })
+}
+
+// MemClearUserDetail says "将永久删除全部 {count} 条用户全局记忆（USER_MEMORY.md），操作无法撤销。"
+// in the language of msgs.
+func (msgs Messages) MemClearUserDetail(count int) string {
+	return Catalog.Format(msgs.locale, "memClearUserDetail", map[string]any{"count": count})
+}
+
+// MemClearLearnedTitle says "清空项目 learned.md？"
+// in the language the app shows.
+func MemClearLearnedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearLearnedTitle() })
+}
+
+// MemClearLearnedTitle says "清空项目 learned.md？"
+// in the language of msgs.
+func (msgs Messages) MemClearLearnedTitle() string {
+	return Catalog.Format(msgs.locale, "memClearLearnedTitle", nil)
+}
+
+// MemClearLearnedDetail says "将删除本项目 learned.md 中的全部 {count} 条学习教训（保留 MEMORY.md），操作无法撤销。"
+// in the language the app shows.
+func MemClearLearnedDetail(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MemClearLearnedDetail(count) })
+}
+
+// MemClearLearnedDetail says "将删除本项目 learned.md 中的全部 {count} 条学习教训（保留 MEMORY.md），操作无法撤销。"
+// in the language of msgs.
+func (msgs Messages) MemClearLearnedDetail(count int) string {
+	return Catalog.Format(msgs.locale, "memClearLearnedDetail", map[string]any{"count": count})
+}
+
+// MemClearSummaryTitle says "删除项目 MEMORY.md？"
+// in the language the app shows.
+func MemClearSummaryTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearSummaryTitle() })
+}
+
+// MemClearSummaryTitle says "删除项目 MEMORY.md？"
+// in the language of msgs.
+func (msgs Messages) MemClearSummaryTitle() string {
+	return Catalog.Format(msgs.locale, "memClearSummaryTitle", nil)
+}
+
+// MemClearSummaryDetail says "将删除后台自动总结生成的 MEMORY.md（保留 learned.md），下次满足空闲窗口时可重新生成。"
+// in the language the app shows.
+func MemClearSummaryDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearSummaryDetail() })
+}
+
+// MemClearSummaryDetail says "将删除后台自动总结生成的 MEMORY.md（保留 learned.md），下次满足空闲窗口时可重新生成。"
+// in the language of msgs.
+func (msgs Messages) MemClearSummaryDetail() string {
+	return Catalog.Format(msgs.locale, "memClearSummaryDetail", nil)
+}
+
+// MemClearProjectTitle says "清空本项目全部记忆？"
+// in the language the app shows.
+func MemClearProjectTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemClearProjectTitle() })
+}
+
+// MemClearProjectTitle says "清空本项目全部记忆？"
+// in the language of msgs.
+func (msgs Messages) MemClearProjectTitle() string {
+	return Catalog.Format(msgs.locale, "memClearProjectTitle", nil)
+}
+
+// MemClearProjectDetailWithSummary says "将清空本项目全部记忆目录（共 {count} 条 learned.md 教训，含 MEMORY.md …"
+// in the language the app shows.
+func MemClearProjectDetailWithSummary(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MemClearProjectDetailWithSummary(count) })
+}
+
+// MemClearProjectDetailWithSummary says "将清空本项目全部记忆目录（共 {count} 条 learned.md 教训，含 MEMORY.md …"
+// in the language of msgs.
+func (msgs Messages) MemClearProjectDetailWithSummary(count int) string {
+	return Catalog.Format(msgs.locale, "memClearProjectDetailWithSummary", map[string]any{"count": count})
+}
+
+// MemClearProjectDetailNoSummary says "将清空本项目全部记忆目录（共 {count} 条 learned.md 教训，不含 MEMORY.md），操作无法撤销。"
+// in the language the app shows.
+func MemClearProjectDetailNoSummary(count int) string {
+	return i18n.Say(func(l string) string { return In(l).MemClearProjectDetailNoSummary(count) })
+}
+
+// MemClearProjectDetailNoSummary says "将清空本项目全部记忆目录（共 {count} 条 learned.md 教训，不含 MEMORY.md），操作无法撤销。"
+// in the language of msgs.
+func (msgs Messages) MemClearProjectDetailNoSummary(count int) string {
+	return Catalog.Format(msgs.locale, "memClearProjectDetailNoSummary", map[string]any{"count": count})
+}
+
+// MemCmdDiagTitle says "命令目录与发现诊断"
+// in the language the app shows.
+func MemCmdDiagTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdDiagTitle() })
+}
+
+// MemCmdDiagTitle says "命令目录与发现诊断"
+// in the language of msgs.
+func (msgs Messages) MemCmdDiagTitle() string {
+	return Catalog.Format(msgs.locale, "memCmdDiagTitle", nil)
+}
+
+// MemCmdDiagSubtitle says "实时按 4 目录优先级扫描（兼读 .plume 与 .claude…"
+// in the language the app shows.
+func MemCmdDiagSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdDiagSubtitle() })
+}
+
+// MemCmdDiagSubtitle says "实时按 4 目录优先级扫描（兼读 .plume 与 .claude…"
+// in the language of msgs.
+func (msgs Messages) MemCmdDiagSubtitle() string {
+	return Catalog.Format(msgs.locale, "memCmdDiagSubtitle", nil)
+}
+
+// MemCmdSourcesTitle says "扫描目录优先级（高 → 低）"
+// in the language the app shows.
+func MemCmdSourcesTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdSourcesTitle() })
+}
+
+// MemCmdSourcesTitle says "扫描目录优先级（高 → 低）"
+// in the language of msgs.
+func (msgs Messages) MemCmdSourcesTitle() string {
+	return Catalog.Format(msgs.locale, "memCmdSourcesTitle", nil)
+}
+
+// MemCmdShadowsTitle says "遮蔽来源"
+// in the language the app shows.
+func MemCmdShadowsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdShadowsTitle() })
+}
+
+// MemCmdShadowsTitle says "遮蔽来源"
+// in the language of msgs.
+func (msgs Messages) MemCmdShadowsTitle() string {
+	return Catalog.Format(msgs.locale, "memCmdShadowsTitle", nil)
+}
+
+// MemCmdShadowsEmpty says "当前无被遮蔽的同名自定义命令。"
+// in the language the app shows.
+func MemCmdShadowsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdShadowsEmpty() })
+}
+
+// MemCmdShadowsEmpty says "当前无被遮蔽的同名自定义命令。"
+// in the language of msgs.
+func (msgs Messages) MemCmdShadowsEmpty() string {
+	return Catalog.Format(msgs.locale, "memCmdShadowsEmpty", nil)
+}
+
+// MemCmdErrorsTitle says "加载错与告警明细"
+// in the language the app shows.
+func MemCmdErrorsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdErrorsTitle() })
+}
+
+// MemCmdErrorsTitle says "加载错与告警明细"
+// in the language of msgs.
+func (msgs Messages) MemCmdErrorsTitle() string {
+	return Catalog.Format(msgs.locale, "memCmdErrorsTitle", nil)
+}
+
+// MemCmdErrorsEmpty says "所有命令文件均正常解析，无加载错误。"
+// in the language the app shows.
+func MemCmdErrorsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdErrorsEmpty() })
+}
+
+// MemCmdErrorsEmpty says "所有命令文件均正常解析，无加载错误。"
+// in the language of msgs.
+func (msgs Messages) MemCmdErrorsEmpty() string {
+	return Catalog.Format(msgs.locale, "memCmdErrorsEmpty", nil)
+}
+
+// MemCmdBuiltinsTitle says "内置只读命令"
+// in the language the app shows.
+func MemCmdBuiltinsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdBuiltinsTitle() })
+}
+
+// MemCmdBuiltinsTitle says "内置只读命令"
+// in the language of msgs.
+func (msgs Messages) MemCmdBuiltinsTitle() string {
+	return Catalog.Format(msgs.locale, "memCmdBuiltinsTitle", nil)
+}
+
+// MemCmdReadOnlyBadge says "只读"
+// in the language the app shows.
+func MemCmdReadOnlyBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdReadOnlyBadge() })
+}
+
+// MemCmdReadOnlyBadge says "只读"
+// in the language of msgs.
+func (msgs Messages) MemCmdReadOnlyBadge() string {
+	return Catalog.Format(msgs.locale, "memCmdReadOnlyBadge", nil)
+}
+
+// MemCmdDirExistsBadge says "已扫描"
+// in the language the app shows.
+func MemCmdDirExistsBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdDirExistsBadge() })
+}
+
+// MemCmdDirExistsBadge says "已扫描"
+// in the language of msgs.
+func (msgs Messages) MemCmdDirExistsBadge() string {
+	return Catalog.Format(msgs.locale, "memCmdDirExistsBadge", nil)
+}
+
+// MemCmdDirMissingBadge says "未创建"
+// in the language the app shows.
+func MemCmdDirMissingBadge() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdDirMissingBadge() })
+}
+
+// MemCmdDirMissingBadge says "未创建"
+// in the language of msgs.
+func (msgs Messages) MemCmdDirMissingBadge() string {
+	return Catalog.Format(msgs.locale, "memCmdDirMissingBadge", nil)
+}
+
+// MemCmdDiagRefreshLabel says "刷新命令诊断"
+// in the language the app shows.
+func MemCmdDiagRefreshLabel() string {
+	return i18n.Say(func(l string) string { return In(l).MemCmdDiagRefreshLabel() })
+}
+
+// MemCmdDiagRefreshLabel says "刷新命令诊断"
+// in the language of msgs.
+func (msgs Messages) MemCmdDiagRefreshLabel() string {
+	return Catalog.Format(msgs.locale, "memCmdDiagRefreshLabel", nil)
+}
+
+// ScriptsTitle says "项目脚本"
+// in the language the app shows.
+func ScriptsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsTitle() })
+}
+
+// ScriptsTitle says "项目脚本"
+// in the language of msgs.
+func (msgs Messages) ScriptsTitle() string {
+	return Catalog.Format(msgs.locale, "scriptsTitle", nil)
+}
+
+// ScriptsSubtitle says "配置常用命令，在会话环境卡片里一键运行，或在新建工作树时自动初始化。"
+// in the language the app shows.
+func ScriptsSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsSubtitle() })
+}
+
+// ScriptsSubtitle says "配置常用命令，在会话环境卡片里一键运行，或在新建工作树时自动初始化。"
+// in the language of msgs.
+func (msgs Messages) ScriptsSubtitle() string {
+	return Catalog.Format(msgs.locale, "scriptsSubtitle", nil)
+}
+
+// ScriptsScopeLabel says "配置范围"
+// in the language the app shows.
+func ScriptsScopeLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsScopeLabel() })
+}
+
+// ScriptsScopeLabel says "配置范围"
+// in the language of msgs.
+func (msgs Messages) ScriptsScopeLabel() string {
+	return Catalog.Format(msgs.locale, "scriptsScopeLabel", nil)
+}
+
+// ScriptsGlobalDefaults says "全局默认"
+// in the language the app shows.
+func ScriptsGlobalDefaults() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsGlobalDefaults() })
+}
+
+// ScriptsGlobalDefaults says "全局默认"
+// in the language of msgs.
+func (msgs Messages) ScriptsGlobalDefaults() string {
+	return Catalog.Format(msgs.locale, "scriptsGlobalDefaults", nil)
+}
+
+// ScriptsProjectsGroup says "项目"
+// in the language the app shows.
+func ScriptsProjectsGroup() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsProjectsGroup() })
+}
+
+// ScriptsProjectsGroup says "项目"
+// in the language of msgs.
+func (msgs Messages) ScriptsProjectsGroup() string {
+	return Catalog.Format(msgs.locale, "scriptsProjectsGroup", nil)
+}
+
+// ScriptsInheritingGlobal says "当前继承全局默认脚本；编辑或添加后将为该项目保存独立配置。"
+// in the language the app shows.
+func ScriptsInheritingGlobal() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsInheritingGlobal() })
+}
+
+// ScriptsInheritingGlobal says "当前继承全局默认脚本；编辑或添加后将为该项目保存独立配置。"
+// in the language of msgs.
+func (msgs Messages) ScriptsInheritingGlobal() string {
+	return Catalog.Format(msgs.locale, "scriptsInheritingGlobal", nil)
+}
+
+// ScriptsProjectOverride says "当前使用该项目独立脚本配置。"
+// in the language the app shows.
+func ScriptsProjectOverride() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsProjectOverride() })
+}
+
+// ScriptsProjectOverride says "当前使用该项目独立脚本配置。"
+// in the language of msgs.
+func (msgs Messages) ScriptsProjectOverride() string {
+	return Catalog.Format(msgs.locale, "scriptsProjectOverride", nil)
+}
+
+// ScriptsResetToGlobal says "重置为全局默认"
+// in the language the app shows.
+func ScriptsResetToGlobal() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsResetToGlobal() })
+}
+
+// ScriptsResetToGlobal says "重置为全局默认"
+// in the language of msgs.
+func (msgs Messages) ScriptsResetToGlobal() string {
+	return Catalog.Format(msgs.locale, "scriptsResetToGlobal", nil)
+}
+
+// ScriptsResetConfirmTitle says "重置「{name}」的脚本配置？"
+// in the language the app shows.
+func ScriptsResetConfirmTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsResetConfirmTitle(name) })
+}
+
+// ScriptsResetConfirmTitle says "重置「{name}」的脚本配置？"
+// in the language of msgs.
+func (msgs Messages) ScriptsResetConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "scriptsResetConfirmTitle", map[string]any{"name": name})
+}
+
+// ScriptsResetConfirmDetail says "将移除该项目的独立脚本配置，恢复继承全局默认脚本。"
+// in the language the app shows.
+func ScriptsResetConfirmDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsResetConfirmDetail() })
+}
+
+// ScriptsResetConfirmDetail says "将移除该项目的独立脚本配置，恢复继承全局默认脚本。"
+// in the language of msgs.
+func (msgs Messages) ScriptsResetConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsResetConfirmDetail", nil)
+}
+
+// ScriptsResetConfirmAction says "重置"
+// in the language the app shows.
+func ScriptsResetConfirmAction() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsResetConfirmAction() })
+}
+
+// ScriptsResetConfirmAction says "重置"
+// in the language of msgs.
+func (msgs Messages) ScriptsResetConfirmAction() string {
+	return Catalog.Format(msgs.locale, "scriptsResetConfirmAction", nil)
+}
+
+// ScriptsAddScript says "添加脚本"
+// in the language the app shows.
+func ScriptsAddScript() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsAddScript() })
+}
+
+// ScriptsAddScript says "添加脚本"
+// in the language of msgs.
+func (msgs Messages) ScriptsAddScript() string {
+	return Catalog.Format(msgs.locale, "scriptsAddScript", nil)
+}
+
+// ScriptsEditScript says "编辑脚本"
+// in the language the app shows.
+func ScriptsEditScript() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsEditScript() })
+}
+
+// ScriptsEditScript says "编辑脚本"
+// in the language of msgs.
+func (msgs Messages) ScriptsEditScript() string {
+	return Catalog.Format(msgs.locale, "scriptsEditScript", nil)
+}
+
+// ScriptsDeleteScript says "删除脚本"
+// in the language the app shows.
+func ScriptsDeleteScript() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsDeleteScript() })
+}
+
+// ScriptsDeleteScript says "删除脚本"
+// in the language of msgs.
+func (msgs Messages) ScriptsDeleteScript() string {
+	return Catalog.Format(msgs.locale, "scriptsDeleteScript", nil)
+}
+
+// ScriptsDeleteConfirmTitle says "删除脚本「{name}」？"
+// in the language the app shows.
+func ScriptsDeleteConfirmTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsDeleteConfirmTitle(name) })
+}
+
+// ScriptsDeleteConfirmTitle says "删除脚本「{name}」？"
+// in the language of msgs.
+func (msgs Messages) ScriptsDeleteConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "scriptsDeleteConfirmTitle", map[string]any{"name": name})
+}
+
+// ScriptsDeleteConfirmDetail says "删除后无法撤销。"
+// in the language the app shows.
+func ScriptsDeleteConfirmDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsDeleteConfirmDetail() })
+}
+
+// ScriptsDeleteConfirmDetail says "删除后无法撤销。"
+// in the language of msgs.
+func (msgs Messages) ScriptsDeleteConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsDeleteConfirmDetail", nil)
+}
+
+// ScriptsDeleteConfirmAction says "删除"
+// in the language the app shows.
+func ScriptsDeleteConfirmAction() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsDeleteConfirmAction() })
+}
+
+// ScriptsDeleteConfirmAction says "删除"
+// in the language of msgs.
+func (msgs Messages) ScriptsDeleteConfirmAction() string {
+	return Catalog.Format(msgs.locale, "scriptsDeleteConfirmAction", nil)
+}
+
+// ScriptsImportFromRepoBtn says "从 .plume/scripts.json 导入"
+// in the language the app shows.
+func ScriptsImportFromRepoBtn() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsImportFromRepoBtn() })
+}
+
+// ScriptsImportFromRepoBtn says "从 .plume/scripts.json 导入"
+// in the language of msgs.
+func (msgs Messages) ScriptsImportFromRepoBtn() string {
+	return Catalog.Format(msgs.locale, "scriptsImportFromRepoBtn", nil)
+}
+
+// ScriptsRepoInvalidTitle says ".plume/scripts.json 解析失败"
+// in the language the app shows.
+func ScriptsRepoInvalidTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsRepoInvalidTitle() })
+}
+
+// ScriptsRepoInvalidTitle says ".plume/scripts.json 解析失败"
+// in the language of msgs.
+func (msgs Messages) ScriptsRepoInvalidTitle() string {
+	return Catalog.Format(msgs.locale, "scriptsRepoInvalidTitle", nil)
+}
+
+// ScriptsRepoMissingNotice says "项目根目录下未找到 .plume/scripts.json。"
+// in the language the app shows.
+func ScriptsRepoMissingNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsRepoMissingNotice() })
+}
+
+// ScriptsRepoMissingNotice says "项目根目录下未找到 .plume/scripts.json。"
+// in the language of msgs.
+func (msgs Messages) ScriptsRepoMissingNotice() string {
+	return Catalog.Format(msgs.locale, "scriptsRepoMissingNotice", nil)
+}
+
+// ScriptsImportedSummary says "已导入 {imported} 条脚本，未自动运行。"
+// in the language the app shows.
+func ScriptsImportedSummary(imported int) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsImportedSummary(imported) })
+}
+
+// ScriptsImportedSummary says "已导入 {imported} 条脚本，未自动运行。"
+// in the language of msgs.
+func (msgs Messages) ScriptsImportedSummary(imported int) string {
+	return Catalog.Format(msgs.locale, "scriptsImportedSummary", map[string]any{"imported": imported})
+}
+
+// ScriptsImportedSummarySkipped says "已导入 {imported} 条脚本（跳过 {skipped} 条重复项），未自动运行。"
+// in the language the app shows.
+func ScriptsImportedSummarySkipped(imported int, skipped int) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsImportedSummarySkipped(imported, skipped) })
+}
+
+// ScriptsImportedSummarySkipped says "已导入 {imported} 条脚本（跳过 {skipped} 条重复项），未自动运行。"
+// in the language of msgs.
+func (msgs Messages) ScriptsImportedSummarySkipped(imported int, skipped int) string {
+	return Catalog.Format(msgs.locale, "scriptsImportedSummarySkipped", map[string]any{"imported": imported, "skipped": skipped})
+}
+
+// ScriptsImportAllDuplicate says "仓库脚本均已存在，未重复导入。"
+// in the language the app shows.
+func ScriptsImportAllDuplicate() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsImportAllDuplicate() })
+}
+
+// ScriptsImportAllDuplicate says "仓库脚本均已存在，未重复导入。"
+// in the language of msgs.
+func (msgs Messages) ScriptsImportAllDuplicate() string {
+	return Catalog.Format(msgs.locale, "scriptsImportAllDuplicate", nil)
+}
+
+// ScriptsRepoSectionTitle says "仓库脚本（.plume/scripts.json）"
+// in the language the app shows.
+func ScriptsRepoSectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsRepoSectionTitle() })
+}
+
+// ScriptsRepoSectionTitle says "仓库脚本（.plume/scripts.json）"
+// in the language of msgs.
+func (msgs Messages) ScriptsRepoSectionTitle() string {
+	return Catalog.Format(msgs.locale, "scriptsRepoSectionTitle", nil)
+}
+
+// ScriptsRepoSectionDetail says "为安全起见不会自动执行仓库中的脚本；可按需显式导入到本项目配置。"
+// in the language the app shows.
+func ScriptsRepoSectionDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsRepoSectionDetail() })
+}
+
+// ScriptsRepoSectionDetail says "为安全起见不会自动执行仓库中的脚本；可按需显式导入到本项目配置。"
+// in the language of msgs.
+func (msgs Messages) ScriptsRepoSectionDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsRepoSectionDetail", nil)
+}
+
+// ScriptsImportSingleAction says "导入"
+// in the language the app shows.
+func ScriptsImportSingleAction() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsImportSingleAction() })
+}
+
+// ScriptsImportSingleAction says "导入"
+// in the language of msgs.
+func (msgs Messages) ScriptsImportSingleAction() string {
+	return Catalog.Format(msgs.locale, "scriptsImportSingleAction", nil)
+}
+
+// ScriptsEmptyGlobalTitle says "还没有全局默认脚本"
+// in the language the app shows.
+func ScriptsEmptyGlobalTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsEmptyGlobalTitle() })
+}
+
+// ScriptsEmptyGlobalTitle says "还没有全局默认脚本"
+// in the language of msgs.
+func (msgs Messages) ScriptsEmptyGlobalTitle() string {
+	return Catalog.Format(msgs.locale, "scriptsEmptyGlobalTitle", nil)
+}
+
+// ScriptsEmptyGlobalDetail says "在这里添加的脚本会自动供所有未单独配置的项目继承。"
+// in the language the app shows.
+func ScriptsEmptyGlobalDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsEmptyGlobalDetail() })
+}
+
+// ScriptsEmptyGlobalDetail says "在这里添加的脚本会自动供所有未单独配置的项目继承。"
+// in the language of msgs.
+func (msgs Messages) ScriptsEmptyGlobalDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsEmptyGlobalDetail", nil)
+}
+
+// ScriptsEmptyProjectTitle says "这个项目还没有脚本"
+// in the language the app shows.
+func ScriptsEmptyProjectTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsEmptyProjectTitle() })
+}
+
+// ScriptsEmptyProjectTitle says "这个项目还没有脚本"
+// in the language of msgs.
+func (msgs Messages) ScriptsEmptyProjectTitle() string {
+	return Catalog.Format(msgs.locale, "scriptsEmptyProjectTitle", nil)
+}
+
+// ScriptsEmptyProjectDetail says "添加开发服务、测试、检查或工作树初始化脚本，方便随时一键运行。"
+// in the language the app shows.
+func ScriptsEmptyProjectDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsEmptyProjectDetail() })
+}
+
+// ScriptsEmptyProjectDetail says "添加开发服务、测试、检查或工作树初始化脚本，方便随时一键运行。"
+// in the language of msgs.
+func (msgs Messages) ScriptsEmptyProjectDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsEmptyProjectDetail", nil)
+}
+
+// ScriptsMoveUp says "上移"
+// in the language the app shows.
+func ScriptsMoveUp() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsMoveUp() })
+}
+
+// ScriptsMoveUp says "上移"
+// in the language of msgs.
+func (msgs Messages) ScriptsMoveUp() string {
+	return Catalog.Format(msgs.locale, "scriptsMoveUp", nil)
+}
+
+// ScriptsMoveDown says "下移"
+// in the language the app shows.
+func ScriptsMoveDown() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsMoveDown() })
+}
+
+// ScriptsMoveDown says "下移"
+// in the language of msgs.
+func (msgs Messages) ScriptsMoveDown() string {
+	return Catalog.Format(msgs.locale, "scriptsMoveDown", nil)
+}
+
+// ScriptsEditNamed says "编辑 {name}"
+// in the language the app shows.
+func ScriptsEditNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsEditNamed(name) })
+}
+
+// ScriptsEditNamed says "编辑 {name}"
+// in the language of msgs.
+func (msgs Messages) ScriptsEditNamed(name string) string {
+	return Catalog.Format(msgs.locale, "scriptsEditNamed", map[string]any{"name": name})
+}
+
+// ScriptsDeleteNamed says "删除 {name}"
+// in the language the app shows.
+func ScriptsDeleteNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsDeleteNamed(name) })
+}
+
+// ScriptsDeleteNamed says "删除 {name}"
+// in the language of msgs.
+func (msgs Messages) ScriptsDeleteNamed(name string) string {
+	return Catalog.Format(msgs.locale, "scriptsDeleteNamed", map[string]any{"name": name})
+}
+
+// ScriptsNameLabel says "名称"
+// in the language the app shows.
+func ScriptsNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsNameLabel() })
+}
+
+// ScriptsNameLabel says "名称"
+// in the language of msgs.
+func (msgs Messages) ScriptsNameLabel() string {
+	return Catalog.Format(msgs.locale, "scriptsNameLabel", nil)
+}
+
+// ScriptsNamePlaceholder says "例如：启动开发服务、测试"
+// in the language the app shows.
+func ScriptsNamePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsNamePlaceholder() })
+}
+
+// ScriptsNamePlaceholder says "例如：启动开发服务、测试"
+// in the language of msgs.
+func (msgs Messages) ScriptsNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "scriptsNamePlaceholder", nil)
+}
+
+// ScriptsChooseIcon says "选择图标"
+// in the language the app shows.
+func ScriptsChooseIcon() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsChooseIcon() })
+}
+
+// ScriptsChooseIcon says "选择图标"
+// in the language of msgs.
+func (msgs Messages) ScriptsChooseIcon() string {
+	return Catalog.Format(msgs.locale, "scriptsChooseIcon", nil)
+}
+
+// ScriptsCommandLabel says "命令"
+// in the language the app shows.
+func ScriptsCommandLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsCommandLabel() })
+}
+
+// ScriptsCommandLabel says "命令"
+// in the language of msgs.
+func (msgs Messages) ScriptsCommandLabel() string {
+	return Catalog.Format(msgs.locale, "scriptsCommandLabel", nil)
+}
+
+// ScriptsCommandPlaceholder says "pnpm dev"
+// in the language the app shows.
+func ScriptsCommandPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsCommandPlaceholder() })
+}
+
+// ScriptsCommandPlaceholder says "pnpm dev"
+// in the language of msgs.
+func (msgs Messages) ScriptsCommandPlaceholder() string {
+	return Catalog.Format(msgs.locale, "scriptsCommandPlaceholder", nil)
+}
+
+// ScriptsPreviewURLLabel says "预览地址（可选）"
+// in the language the app shows.
+func ScriptsPreviewURLLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsPreviewURLLabel() })
+}
+
+// ScriptsPreviewURLLabel says "预览地址（可选）"
+// in the language of msgs.
+func (msgs Messages) ScriptsPreviewURLLabel() string {
+	return Catalog.Format(msgs.locale, "scriptsPreviewURLLabel", nil)
+}
+
+// ScriptsPreviewURLHolder says "http://localhost:5173"
+// in the language the app shows.
+func ScriptsPreviewURLHolder() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsPreviewURLHolder() })
+}
+
+// ScriptsPreviewURLHolder says "http://localhost:5173"
+// in the language of msgs.
+func (msgs Messages) ScriptsPreviewURLHolder() string {
+	return Catalog.Format(msgs.locale, "scriptsPreviewURLHolder", nil)
+}
+
+// ScriptsPreviewURLHint says "留空则不打开预览。"
+// in the language the app shows.
+func ScriptsPreviewURLHint() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsPreviewURLHint() })
+}
+
+// ScriptsPreviewURLHint says "留空则不打开预览。"
+// in the language of msgs.
+func (msgs Messages) ScriptsPreviewURLHint() string {
+	return Catalog.Format(msgs.locale, "scriptsPreviewURLHint", nil)
+}
+
+// ScriptsAutoOpenPreview says "运行脚本时自动打开预览地址"
+// in the language the app shows.
+func ScriptsAutoOpenPreview() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsAutoOpenPreview() })
+}
+
+// ScriptsAutoOpenPreview says "运行脚本时自动打开预览地址"
+// in the language of msgs.
+func (msgs Messages) ScriptsAutoOpenPreview() string {
+	return Catalog.Format(msgs.locale, "scriptsAutoOpenPreview", nil)
+}
+
+// ScriptsRunOnWorktree says "新建对话工作树时自动运行"
+// in the language the app shows.
+func ScriptsRunOnWorktree() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsRunOnWorktree() })
+}
+
+// ScriptsRunOnWorktree says "新建对话工作树时自动运行"
+// in the language of msgs.
+func (msgs Messages) ScriptsRunOnWorktree() string {
+	return Catalog.Format(msgs.locale, "scriptsRunOnWorktree", nil)
+}
+
+// ScriptsRunOnWorktreeDetail says "同一配置内最多一条脚本作为工作树初始化脚本。"
+// in the language the app shows.
+func ScriptsRunOnWorktreeDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsRunOnWorktreeDetail() })
+}
+
+// ScriptsRunOnWorktreeDetail says "同一配置内最多一条脚本作为工作树初始化脚本。"
+// in the language of msgs.
+func (msgs Messages) ScriptsRunOnWorktreeDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsRunOnWorktreeDetail", nil)
+}
+
+// ScriptsWaitForSetup says "等待初始化完成后再启动对话"
+// in the language the app shows.
+func ScriptsWaitForSetup() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsWaitForSetup() })
+}
+
+// ScriptsWaitForSetup says "等待初始化完成后再启动对话"
+// in the language of msgs.
+func (msgs Messages) ScriptsWaitForSetup() string {
+	return Catalog.Format(msgs.locale, "scriptsWaitForSetup", nil)
+}
+
+// ScriptsWaitForSetupDetail says "开启后首轮对话会等待此脚本退出，期间可随时打开终端查看。"
+// in the language the app shows.
+func ScriptsWaitForSetupDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsWaitForSetupDetail() })
+}
+
+// ScriptsWaitForSetupDetail says "开启后首轮对话会等待此脚本退出，期间可随时打开终端查看。"
+// in the language of msgs.
+func (msgs Messages) ScriptsWaitForSetupDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsWaitForSetupDetail", nil)
+}
+
+// ScriptsStopOnArchive says "归档或删除会话时自动停止"
+// in the language the app shows.
+func ScriptsStopOnArchive() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsStopOnArchive() })
+}
+
+// ScriptsStopOnArchive says "归档或删除会话时自动停止"
+// in the language of msgs.
+func (msgs Messages) ScriptsStopOnArchive() string {
+	return Catalog.Format(msgs.locale, "scriptsStopOnArchive", nil)
+}
+
+// ScriptsStopOnArchiveDetail says "适合开发服务等长期运行的脚本，每次运行使用独立终端标签。"
+// in the language the app shows.
+func ScriptsStopOnArchiveDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsStopOnArchiveDetail() })
+}
+
+// ScriptsStopOnArchiveDetail says "适合开发服务等长期运行的脚本，每次运行使用独立终端标签。"
+// in the language of msgs.
+func (msgs Messages) ScriptsStopOnArchiveDetail() string {
+	return Catalog.Format(msgs.locale, "scriptsStopOnArchiveDetail", nil)
+}
+
+// ScriptsNameRequired says "请填写脚本名称。"
+// in the language the app shows.
+func ScriptsNameRequired() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsNameRequired() })
+}
+
+// ScriptsNameRequired says "请填写脚本名称。"
+// in the language of msgs.
+func (msgs Messages) ScriptsNameRequired() string {
+	return Catalog.Format(msgs.locale, "scriptsNameRequired", nil)
+}
+
+// ScriptsCommandRequired says "请填写要执行的命令。"
+// in the language the app shows.
+func ScriptsCommandRequired() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsCommandRequired() })
+}
+
+// ScriptsCommandRequired says "请填写要执行的命令。"
+// in the language of msgs.
+func (msgs Messages) ScriptsCommandRequired() string {
+	return Catalog.Format(msgs.locale, "scriptsCommandRequired", nil)
+}
+
+// ScriptsSave says "保存"
+// in the language the app shows.
+func ScriptsSave() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsSave() })
+}
+
+// ScriptsSave says "保存"
+// in the language of msgs.
+func (msgs Messages) ScriptsSave() string {
+	return Catalog.Format(msgs.locale, "scriptsSave", nil)
+}
+
+// ScriptsCancel says "取消"
+// in the language the app shows.
+func ScriptsCancel() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsCancel() })
+}
+
+// ScriptsCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) ScriptsCancel() string {
+	return Catalog.Format(msgs.locale, "scriptsCancel", nil)
+}
+
+// ScriptsBadgeInit says "工作树初始化"
+// in the language the app shows.
+func ScriptsBadgeInit() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsBadgeInit() })
+}
+
+// ScriptsBadgeInit says "工作树初始化"
+// in the language of msgs.
+func (msgs Messages) ScriptsBadgeInit() string {
+	return Catalog.Format(msgs.locale, "scriptsBadgeInit", nil)
+}
+
+// ScriptsBadgeWait says "等待完成"
+// in the language the app shows.
+func ScriptsBadgeWait() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsBadgeWait() })
+}
+
+// ScriptsBadgeWait says "等待完成"
+// in the language of msgs.
+func (msgs Messages) ScriptsBadgeWait() string {
+	return Catalog.Format(msgs.locale, "scriptsBadgeWait", nil)
+}
+
+// ScriptsBadgeStopOnArchive says "归档时停止"
+// in the language the app shows.
+func ScriptsBadgeStopOnArchive() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsBadgeStopOnArchive() })
+}
+
+// ScriptsBadgeStopOnArchive says "归档时停止"
+// in the language of msgs.
+func (msgs Messages) ScriptsBadgeStopOnArchive() string {
+	return Catalog.Format(msgs.locale, "scriptsBadgeStopOnArchive", nil)
+}
+
+// ScriptsBadgePreview says "自动预览"
+// in the language the app shows.
+func ScriptsBadgePreview() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsBadgePreview() })
+}
+
+// ScriptsBadgePreview says "自动预览"
+// in the language of msgs.
+func (msgs Messages) ScriptsBadgePreview() string {
+	return Catalog.Format(msgs.locale, "scriptsBadgePreview", nil)
+}
+
+// ScriptsBadgeDev says "dev"
+// in the language the app shows.
+func ScriptsBadgeDev() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsBadgeDev() })
+}
+
+// ScriptsBadgeDev says "dev"
+// in the language of msgs.
+func (msgs Messages) ScriptsBadgeDev() string {
+	return Catalog.Format(msgs.locale, "scriptsBadgeDev", nil)
+}
+
+// ScriptsSetupRunning says "正在运行工作树初始化脚本「{name}」…"
+// in the language the app shows.
+func ScriptsSetupRunning(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsSetupRunning(name) })
+}
+
+// ScriptsSetupRunning says "正在运行工作树初始化脚本「{name}」…"
+// in the language of msgs.
+func (msgs Messages) ScriptsSetupRunning(name string) string {
+	return Catalog.Format(msgs.locale, "scriptsSetupRunning", map[string]any{"name": name})
+}
+
+// ScriptsViewTerminal says "查看终端"
+// in the language the app shows.
+func ScriptsViewTerminal() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsViewTerminal() })
+}
+
+// ScriptsViewTerminal says "查看终端"
+// in the language of msgs.
+func (msgs Messages) ScriptsViewTerminal() string {
+	return Catalog.Format(msgs.locale, "scriptsViewTerminal", nil)
+}
+
+// ScriptsIconPlay says "运行"
+// in the language the app shows.
+func ScriptsIconPlay() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsIconPlay() })
+}
+
+// ScriptsIconPlay says "运行"
+// in the language of msgs.
+func (msgs Messages) ScriptsIconPlay() string {
+	return Catalog.Format(msgs.locale, "scriptsIconPlay", nil)
+}
+
+// ScriptsIconTest says "测试"
+// in the language the app shows.
+func ScriptsIconTest() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsIconTest() })
+}
+
+// ScriptsIconTest says "测试"
+// in the language of msgs.
+func (msgs Messages) ScriptsIconTest() string {
+	return Catalog.Format(msgs.locale, "scriptsIconTest", nil)
+}
+
+// ScriptsIconLint says "检查"
+// in the language the app shows.
+func ScriptsIconLint() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsIconLint() })
+}
+
+// ScriptsIconLint says "检查"
+// in the language of msgs.
+func (msgs Messages) ScriptsIconLint() string {
+	return Catalog.Format(msgs.locale, "scriptsIconLint", nil)
+}
+
+// ScriptsIconConfigure says "配置"
+// in the language the app shows.
+func ScriptsIconConfigure() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsIconConfigure() })
+}
+
+// ScriptsIconConfigure says "配置"
+// in the language of msgs.
+func (msgs Messages) ScriptsIconConfigure() string {
+	return Catalog.Format(msgs.locale, "scriptsIconConfigure", nil)
+}
+
+// ScriptsIconBuild says "构建"
+// in the language the app shows.
+func ScriptsIconBuild() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsIconBuild() })
+}
+
+// ScriptsIconBuild says "构建"
+// in the language of msgs.
+func (msgs Messages) ScriptsIconBuild() string {
+	return Catalog.Format(msgs.locale, "scriptsIconBuild", nil)
+}
+
+// ScriptsIconDebug says "调试"
+// in the language the app shows.
+func ScriptsIconDebug() string {
+	return i18n.Say(func(l string) string { return In(l).ScriptsIconDebug() })
+}
+
+// ScriptsIconDebug says "调试"
+// in the language of msgs.
+func (msgs Messages) ScriptsIconDebug() string {
+	return Catalog.Format(msgs.locale, "scriptsIconDebug", nil)
+}
+
+// DiagTasksTitle says "后台任务"
+// in the language the app shows.
+func DiagTasksTitle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTasksTitle() })
+}
+
+// DiagTasksTitle says "后台任务"
+// in the language of msgs.
+func (msgs Messages) DiagTasksTitle() string {
+	return Catalog.Format(msgs.locale, "diagTasksTitle", nil)
+}
+
+// DiagTaskEmpty says "还没有后台任务或子 Agent"
+// in the language the app shows.
+func DiagTaskEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTaskEmpty() })
+}
+
+// DiagTaskEmpty says "还没有后台任务或子 Agent"
+// in the language of msgs.
+func (msgs Messages) DiagTaskEmpty() string {
+	return Catalog.Format(msgs.locale, "diagTaskEmpty", nil)
+}
+
+// DiagFilterAll says "全部"
+// in the language the app shows.
+func DiagFilterAll() string {
+	return i18n.Say(func(l string) string { return In(l).DiagFilterAll() })
+}
+
+// DiagFilterAll says "全部"
+// in the language of msgs.
+func (msgs Messages) DiagFilterAll() string {
+	return Catalog.Format(msgs.locale, "diagFilterAll", nil)
+}
+
+// DiagJobRunning says "运行中"
+// in the language the app shows.
+func DiagJobRunning() string {
+	return i18n.Say(func(l string) string { return In(l).DiagJobRunning() })
+}
+
+// DiagJobRunning says "运行中"
+// in the language of msgs.
+func (msgs Messages) DiagJobRunning() string {
+	return Catalog.Format(msgs.locale, "diagJobRunning", nil)
+}
+
+// DiagJobEnded says "已结束"
+// in the language the app shows.
+func DiagJobEnded() string {
+	return i18n.Say(func(l string) string { return In(l).DiagJobEnded() })
+}
+
+// DiagJobEnded says "已结束"
+// in the language of msgs.
+func (msgs Messages) DiagJobEnded() string {
+	return Catalog.Format(msgs.locale, "diagJobEnded", nil)
+}
+
+// DiagJobStopped says "已停止"
+// in the language the app shows.
+func DiagJobStopped() string {
+	return i18n.Say(func(l string) string { return In(l).DiagJobStopped() })
+}
+
+// DiagJobStopped says "已停止"
+// in the language of msgs.
+func (msgs Messages) DiagJobStopped() string {
+	return Catalog.Format(msgs.locale, "diagJobStopped", nil)
+}
+
+// DiagJobDone says "完成"
+// in the language the app shows.
+func DiagJobDone() string {
+	return i18n.Say(func(l string) string { return In(l).DiagJobDone() })
+}
+
+// DiagJobDone says "完成"
+// in the language of msgs.
+func (msgs Messages) DiagJobDone() string {
+	return Catalog.Format(msgs.locale, "diagJobDone", nil)
+}
+
+// DiagJobFailed says "失败"
+// in the language the app shows.
+func DiagJobFailed() string {
+	return i18n.Say(func(l string) string { return In(l).DiagJobFailed() })
+}
+
+// DiagJobFailed says "失败"
+// in the language of msgs.
+func (msgs Messages) DiagJobFailed() string {
+	return Catalog.Format(msgs.locale, "diagJobFailed", nil)
+}
+
+// DiagJobStopping says "停止中"
+// in the language the app shows.
+func DiagJobStopping() string {
+	return i18n.Say(func(l string) string { return In(l).DiagJobStopping() })
+}
+
+// DiagJobStopping says "停止中"
+// in the language of msgs.
+func (msgs Messages) DiagJobStopping() string {
+	return Catalog.Format(msgs.locale, "diagJobStopping", nil)
+}
+
+// DiagExitCode says "退出码"
+// in the language the app shows.
+func DiagExitCode() string {
+	return i18n.Say(func(l string) string { return In(l).DiagExitCode() })
+}
+
+// DiagExitCode says "退出码"
+// in the language of msgs.
+func (msgs Messages) DiagExitCode() string {
+	return Catalog.Format(msgs.locale, "diagExitCode", nil)
+}
+
+// DiagQueued says "排队中"
+// in the language the app shows.
+func DiagQueued() string {
+	return i18n.Say(func(l string) string { return In(l).DiagQueued() })
+}
+
+// DiagQueued says "排队中"
+// in the language of msgs.
+func (msgs Messages) DiagQueued() string {
+	return Catalog.Format(msgs.locale, "diagQueued", nil)
+}
+
+// DiagSubagent says "子 Agent"
+// in the language the app shows.
+func DiagSubagent() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSubagent() })
+}
+
+// DiagSubagent says "子 Agent"
+// in the language of msgs.
+func (msgs Messages) DiagSubagent() string {
+	return Catalog.Format(msgs.locale, "diagSubagent", nil)
+}
+
+// DiagMonitorBadge says "监视"
+// in the language the app shows.
+func DiagMonitorBadge() string {
+	return i18n.Say(func(l string) string { return In(l).DiagMonitorBadge() })
+}
+
+// DiagMonitorBadge says "监视"
+// in the language of msgs.
+func (msgs Messages) DiagMonitorBadge() string {
+	return Catalog.Format(msgs.locale, "diagMonitorBadge", nil)
+}
+
+// DiagStop says "停止"
+// in the language the app shows.
+func DiagStop() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStop() })
+}
+
+// DiagStop says "停止"
+// in the language of msgs.
+func (msgs Messages) DiagStop() string {
+	return Catalog.Format(msgs.locale, "diagStop", nil)
+}
+
+// DiagForceKill says "强制结束"
+// in the language the app shows.
+func DiagForceKill() string {
+	return i18n.Say(func(l string) string { return In(l).DiagForceKill() })
+}
+
+// DiagForceKill says "强制结束"
+// in the language of msgs.
+func (msgs Messages) DiagForceKill() string {
+	return Catalog.Format(msgs.locale, "diagForceKill", nil)
+}
+
+// DiagKillConfirmTitle says "强制结束这个任务？"
+// in the language the app shows.
+func DiagKillConfirmTitle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagKillConfirmTitle() })
+}
+
+// DiagKillConfirmTitle says "强制结束这个任务？"
+// in the language of msgs.
+func (msgs Messages) DiagKillConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "diagKillConfirmTitle", nil)
+}
+
+// DiagCancel says "取消"
+// in the language the app shows.
+func DiagCancel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCancel() })
+}
+
+// DiagCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) DiagCancel() string {
+	return Catalog.Format(msgs.locale, "diagCancel", nil)
+}
+
+// DiagOutput says "输出"
+// in the language the app shows.
+func DiagOutput() string {
+	return i18n.Say(func(l string) string { return In(l).DiagOutput() })
+}
+
+// DiagOutput says "输出"
+// in the language of msgs.
+func (msgs Messages) DiagOutput() string {
+	return Catalog.Format(msgs.locale, "diagOutput", nil)
+}
+
+// DiagInput says "输入"
+// in the language the app shows.
+func DiagInput() string {
+	return i18n.Say(func(l string) string { return In(l).DiagInput() })
+}
+
+// DiagInput says "输入"
+// in the language of msgs.
+func (msgs Messages) DiagInput() string {
+	return Catalog.Format(msgs.locale, "diagInput", nil)
+}
+
+// DiagNoOutput says "没有输出"
+// in the language the app shows.
+func DiagNoOutput() string {
+	return i18n.Say(func(l string) string { return In(l).DiagNoOutput() })
+}
+
+// DiagNoOutput says "没有输出"
+// in the language of msgs.
+func (msgs Messages) DiagNoOutput() string {
+	return Catalog.Format(msgs.locale, "diagNoOutput", nil)
+}
+
+// DiagLoading says "正在读取…"
+// in the language the app shows.
+func DiagLoading() string {
+	return i18n.Say(func(l string) string { return In(l).DiagLoading() })
+}
+
+// DiagLoading says "正在读取…"
+// in the language of msgs.
+func (msgs Messages) DiagLoading() string {
+	return Catalog.Format(msgs.locale, "diagLoading", nil)
+}
+
+// DiagTailNotice says "这里只显示最后 256 KiB，完整输出可在文件中查看。"
+// in the language the app shows.
+func DiagTailNotice() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTailNotice() })
+}
+
+// DiagTailNotice says "这里只显示最后 256 KiB，完整输出可在文件中查看。"
+// in the language of msgs.
+func (msgs Messages) DiagTailNotice() string {
+	return Catalog.Format(msgs.locale, "diagTailNotice", nil)
+}
+
+// DiagFullOutput says "查看完整日志"
+// in the language the app shows.
+func DiagFullOutput() string {
+	return i18n.Say(func(l string) string { return In(l).DiagFullOutput() })
+}
+
+// DiagFullOutput says "查看完整日志"
+// in the language of msgs.
+func (msgs Messages) DiagFullOutput() string {
+	return Catalog.Format(msgs.locale, "diagFullOutput", nil)
+}
+
+// DiagFullLogTitle says "完整日志（最多 2 MiB）"
+// in the language the app shows.
+func DiagFullLogTitle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagFullLogTitle() })
+}
+
+// DiagFullLogTitle says "完整日志（最多 2 MiB）"
+// in the language of msgs.
+func (msgs Messages) DiagFullLogTitle() string {
+	return Catalog.Format(msgs.locale, "diagFullLogTitle", nil)
+}
+
+// DiagFullLogTruncated says "日志超过 2 MiB，仅展示开头 2 MiB 内容。"
+// in the language the app shows.
+func DiagFullLogTruncated() string {
+	return i18n.Say(func(l string) string { return In(l).DiagFullLogTruncated() })
+}
+
+// DiagFullLogTruncated says "日志超过 2 MiB，仅展示开头 2 MiB 内容。"
+// in the language of msgs.
+func (msgs Messages) DiagFullLogTruncated() string {
+	return Catalog.Format(msgs.locale, "diagFullLogTruncated", nil)
+}
+
+// DiagOutputGone says "没有找到这次运行的任务输出"
+// in the language the app shows.
+func DiagOutputGone() string {
+	return i18n.Say(func(l string) string { return In(l).DiagOutputGone() })
+}
+
+// DiagOutputGone says "没有找到这次运行的任务输出"
+// in the language of msgs.
+func (msgs Messages) DiagOutputGone() string {
+	return Catalog.Format(msgs.locale, "diagOutputGone", nil)
+}
+
+// DiagPortFailed says "端口查询失败：{reason}"
+// in the language the app shows.
+func DiagPortFailed(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).DiagPortFailed(reason) })
+}
+
+// DiagPortFailed says "端口查询失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) DiagPortFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "diagPortFailed", map[string]any{"reason": reason})
+}
+
+// DiagOpenBuiltin says "打开"
+// in the language the app shows.
+func DiagOpenBuiltin() string {
+	return i18n.Say(func(l string) string { return In(l).DiagOpenBuiltin() })
+}
+
+// DiagOpenBuiltin says "打开"
+// in the language of msgs.
+func (msgs Messages) DiagOpenBuiltin() string {
+	return Catalog.Format(msgs.locale, "diagOpenBuiltin", nil)
+}
+
+// DiagOpenSystem says "在系统浏览器打开"
+// in the language the app shows.
+func DiagOpenSystem() string {
+	return i18n.Say(func(l string) string { return In(l).DiagOpenSystem() })
+}
+
+// DiagOpenSystem says "在系统浏览器打开"
+// in the language of msgs.
+func (msgs Messages) DiagOpenSystem() string {
+	return Catalog.Format(msgs.locale, "diagOpenSystem", nil)
+}
+
+// DiagCopyURL says "复制服务地址"
+// in the language the app shows.
+func DiagCopyURL() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCopyURL() })
+}
+
+// DiagCopyURL says "复制服务地址"
+// in the language of msgs.
+func (msgs Messages) DiagCopyURL() string {
+	return Catalog.Format(msgs.locale, "diagCopyURL", nil)
+}
+
+// DiagCopy says "复制"
+// in the language the app shows.
+func DiagCopy() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCopy() })
+}
+
+// DiagCopy says "复制"
+// in the language of msgs.
+func (msgs Messages) DiagCopy() string {
+	return Catalog.Format(msgs.locale, "diagCopy", nil)
+}
+
+// DiagCopied says "已复制"
+// in the language the app shows.
+func DiagCopied() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCopied() })
+}
+
+// DiagCopied says "已复制"
+// in the language of msgs.
+func (msgs Messages) DiagCopied() string {
+	return Catalog.Format(msgs.locale, "diagCopied", nil)
+}
+
+// DiagTraceTitle says "调用轨迹"
+// in the language the app shows.
+func DiagTraceTitle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTraceTitle() })
+}
+
+// DiagTraceTitle says "调用轨迹"
+// in the language of msgs.
+func (msgs Messages) DiagTraceTitle() string {
+	return Catalog.Format(msgs.locale, "diagTraceTitle", nil)
+}
+
+// DiagTraceSearch says "搜索轨迹…"
+// in the language the app shows.
+func DiagTraceSearch() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTraceSearch() })
+}
+
+// DiagTraceSearch says "搜索轨迹…"
+// in the language of msgs.
+func (msgs Messages) DiagTraceSearch() string {
+	return Catalog.Format(msgs.locale, "diagTraceSearch", nil)
+}
+
+// DiagClearSearch says "清除搜索"
+// in the language the app shows.
+func DiagClearSearch() string {
+	return i18n.Say(func(l string) string { return In(l).DiagClearSearch() })
+}
+
+// DiagClearSearch says "清除搜索"
+// in the language of msgs.
+func (msgs Messages) DiagClearSearch() string {
+	return Catalog.Format(msgs.locale, "diagClearSearch", nil)
+}
+
+// DiagFilter says "筛选"
+// in the language the app shows.
+func DiagFilter() string {
+	return i18n.Say(func(l string) string { return In(l).DiagFilter() })
+}
+
+// DiagFilter says "筛选"
+// in the language of msgs.
+func (msgs Messages) DiagFilter() string {
+	return Catalog.Format(msgs.locale, "diagFilter", nil)
+}
+
+// DiagRefresh says "刷新"
+// in the language the app shows.
+func DiagRefresh() string {
+	return i18n.Say(func(l string) string { return In(l).DiagRefresh() })
+}
+
+// DiagRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) DiagRefresh() string {
+	return Catalog.Format(msgs.locale, "diagRefresh", nil)
+}
+
+// DiagCollapseAll says "收起所有轮次"
+// in the language the app shows.
+func DiagCollapseAll() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCollapseAll() })
+}
+
+// DiagCollapseAll says "收起所有轮次"
+// in the language of msgs.
+func (msgs Messages) DiagCollapseAll() string {
+	return Catalog.Format(msgs.locale, "diagCollapseAll", nil)
+}
+
+// DiagExpandAll says "展开所有轮次"
+// in the language the app shows.
+func DiagExpandAll() string {
+	return i18n.Say(func(l string) string { return In(l).DiagExpandAll() })
+}
+
+// DiagExpandAll says "展开所有轮次"
+// in the language of msgs.
+func (msgs Messages) DiagExpandAll() string {
+	return Catalog.Format(msgs.locale, "diagExpandAll", nil)
+}
+
+// DiagFollowLatest says "跟随最新"
+// in the language the app shows.
+func DiagFollowLatest() string {
+	return i18n.Say(func(l string) string { return In(l).DiagFollowLatest() })
+}
+
+// DiagFollowLatest says "跟随最新"
+// in the language of msgs.
+func (msgs Messages) DiagFollowLatest() string {
+	return Catalog.Format(msgs.locale, "diagFollowLatest", nil)
+}
+
+// DiagExport says "导出"
+// in the language the app shows.
+func DiagExport() string {
+	return i18n.Say(func(l string) string { return In(l).DiagExport() })
+}
+
+// DiagExport says "导出"
+// in the language of msgs.
+func (msgs Messages) DiagExport() string {
+	return Catalog.Format(msgs.locale, "diagExport", nil)
+}
+
+// DiagExportJSON says "导出 JSON"
+// in the language the app shows.
+func DiagExportJSON() string {
+	return i18n.Say(func(l string) string { return In(l).DiagExportJSON() })
+}
+
+// DiagExportJSON says "导出 JSON"
+// in the language of msgs.
+func (msgs Messages) DiagExportJSON() string {
+	return Catalog.Format(msgs.locale, "diagExportJSON", nil)
+}
+
+// DiagExportMD says "导出 Markdown"
+// in the language the app shows.
+func DiagExportMD() string {
+	return i18n.Say(func(l string) string { return In(l).DiagExportMD() })
+}
+
+// DiagExportMD says "导出 Markdown"
+// in the language of msgs.
+func (msgs Messages) DiagExportMD() string {
+	return Catalog.Format(msgs.locale, "diagExportMD", nil)
+}
+
+// DiagExportedOK says "已导出 {format}（{count} 条）"
+// in the language the app shows.
+func DiagExportedOK(format string, count int) string {
+	return i18n.Say(func(l string) string { return In(l).DiagExportedOK(format, count) })
+}
+
+// DiagExportedOK says "已导出 {format}（{count} 条）"
+// in the language of msgs.
+func (msgs Messages) DiagExportedOK(format string, count int) string {
+	return Catalog.Format(msgs.locale, "diagExportedOK", map[string]any{"format": format, "count": count})
+}
+
+// DiagTimelineLabel says "调用时间线"
+// in the language the app shows.
+func DiagTimelineLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTimelineLabel() })
+}
+
+// DiagTimelineLabel says "调用时间线"
+// in the language of msgs.
+func (msgs Messages) DiagTimelineLabel() string {
+	return Catalog.Format(msgs.locale, "diagTimelineLabel", nil)
+}
+
+// DiagClearRange says "清除时间筛选"
+// in the language the app shows.
+func DiagClearRange() string {
+	return i18n.Say(func(l string) string { return In(l).DiagClearRange() })
+}
+
+// DiagClearRange says "清除时间筛选"
+// in the language of msgs.
+func (msgs Messages) DiagClearRange() string {
+	return Catalog.Format(msgs.locale, "diagClearRange", nil)
+}
+
+// DiagTraceEmpty says "还没有运行记录"
+// in the language the app shows.
+func DiagTraceEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTraceEmpty() })
+}
+
+// DiagTraceEmpty says "还没有运行记录"
+// in the language of msgs.
+func (msgs Messages) DiagTraceEmpty() string {
+	return Catalog.Format(msgs.locale, "diagTraceEmpty", nil)
+}
+
+// DiagTraceNoMatch says "没有匹配的记录"
+// in the language the app shows.
+func DiagTraceNoMatch() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTraceNoMatch() })
+}
+
+// DiagTraceNoMatch says "没有匹配的记录"
+// in the language of msgs.
+func (msgs Messages) DiagTraceNoMatch() string {
+	return Catalog.Format(msgs.locale, "diagTraceNoMatch", nil)
+}
+
+// DiagTurnLabel says "第 {turn} 轮"
+// in the language the app shows.
+func DiagTurnLabel(turn int) string {
+	return i18n.Say(func(l string) string { return In(l).DiagTurnLabel(turn) })
+}
+
+// DiagTurnLabel says "第 {turn} 轮"
+// in the language of msgs.
+func (msgs Messages) DiagTurnLabel(turn int) string {
+	return Catalog.Format(msgs.locale, "diagTurnLabel", map[string]any{"turn": turn})
+}
+
+// DiagToolsLabel says "工具调用"
+// in the language the app shows.
+func DiagToolsLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagToolsLabel() })
+}
+
+// DiagToolsLabel says "工具调用"
+// in the language of msgs.
+func (msgs Messages) DiagToolsLabel() string {
+	return Catalog.Format(msgs.locale, "diagToolsLabel", nil)
+}
+
+// DiagTokensLabel says "Token"
+// in the language the app shows.
+func DiagTokensLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTokensLabel() })
+}
+
+// DiagTokensLabel says "Token"
+// in the language of msgs.
+func (msgs Messages) DiagTokensLabel() string {
+	return Catalog.Format(msgs.locale, "diagTokensLabel", nil)
+}
+
+// DiagDetails says "详情"
+// in the language the app shows.
+func DiagDetails() string {
+	return i18n.Say(func(l string) string { return In(l).DiagDetails() })
+}
+
+// DiagDetails says "详情"
+// in the language of msgs.
+func (msgs Messages) DiagDetails() string {
+	return Catalog.Format(msgs.locale, "diagDetails", nil)
+}
+
+// DiagResizeDetail says "调整记录详情宽度"
+// in the language the app shows.
+func DiagResizeDetail() string {
+	return i18n.Say(func(l string) string { return In(l).DiagResizeDetail() })
+}
+
+// DiagResizeDetail says "调整记录详情宽度"
+// in the language of msgs.
+func (msgs Messages) DiagResizeDetail() string {
+	return Catalog.Format(msgs.locale, "diagResizeDetail", nil)
+}
+
+// DiagCloseDetail says "返回"
+// in the language the app shows.
+func DiagCloseDetail() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCloseDetail() })
+}
+
+// DiagCloseDetail says "返回"
+// in the language of msgs.
+func (msgs Messages) DiagCloseDetail() string {
+	return Catalog.Format(msgs.locale, "diagCloseDetail", nil)
+}
+
+// DiagPrevious says "上一条"
+// in the language the app shows.
+func DiagPrevious() string {
+	return i18n.Say(func(l string) string { return In(l).DiagPrevious() })
+}
+
+// DiagPrevious says "上一条"
+// in the language of msgs.
+func (msgs Messages) DiagPrevious() string {
+	return Catalog.Format(msgs.locale, "diagPrevious", nil)
+}
+
+// DiagNext says "下一条"
+// in the language the app shows.
+func DiagNext() string {
+	return i18n.Say(func(l string) string { return In(l).DiagNext() })
+}
+
+// DiagNext says "下一条"
+// in the language of msgs.
+func (msgs Messages) DiagNext() string {
+	return Catalog.Format(msgs.locale, "diagNext", nil)
+}
+
+// DiagTabContent says "内容"
+// in the language the app shows.
+func DiagTabContent() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTabContent() })
+}
+
+// DiagTabContent says "内容"
+// in the language of msgs.
+func (msgs Messages) DiagTabContent() string {
+	return Catalog.Format(msgs.locale, "diagTabContent", nil)
+}
+
+// DiagTabInfo says "信息"
+// in the language the app shows.
+func DiagTabInfo() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTabInfo() })
+}
+
+// DiagTabInfo says "信息"
+// in the language of msgs.
+func (msgs Messages) DiagTabInfo() string {
+	return Catalog.Format(msgs.locale, "diagTabInfo", nil)
+}
+
+// DiagTabRaw says "原始记录"
+// in the language the app shows.
+func DiagTabRaw() string {
+	return i18n.Say(func(l string) string { return In(l).DiagTabRaw() })
+}
+
+// DiagTabRaw says "原始记录"
+// in the language of msgs.
+func (msgs Messages) DiagTabRaw() string {
+	return Catalog.Format(msgs.locale, "diagTabRaw", nil)
+}
+
+// DiagRelated says "关联记录"
+// in the language the app shows.
+func DiagRelated() string {
+	return i18n.Say(func(l string) string { return In(l).DiagRelated() })
+}
+
+// DiagRelated says "关联记录"
+// in the language of msgs.
+func (msgs Messages) DiagRelated() string {
+	return Catalog.Format(msgs.locale, "diagRelated", nil)
+}
+
+// DiagStatusLabel says "状态"
+// in the language the app shows.
+func DiagStatusLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStatusLabel() })
+}
+
+// DiagStatusLabel says "状态"
+// in the language of msgs.
+func (msgs Messages) DiagStatusLabel() string {
+	return Catalog.Format(msgs.locale, "diagStatusLabel", nil)
+}
+
+// DiagProviderLabel says "供应商"
+// in the language the app shows.
+func DiagProviderLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagProviderLabel() })
+}
+
+// DiagProviderLabel says "供应商"
+// in the language of msgs.
+func (msgs Messages) DiagProviderLabel() string {
+	return Catalog.Format(msgs.locale, "diagProviderLabel", nil)
+}
+
+// DiagModelLabel says "模型"
+// in the language the app shows.
+func DiagModelLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagModelLabel() })
+}
+
+// DiagModelLabel says "模型"
+// in the language of msgs.
+func (msgs Messages) DiagModelLabel() string {
+	return Catalog.Format(msgs.locale, "diagModelLabel", nil)
+}
+
+// DiagCallIDLabel says "调用 ID"
+// in the language the app shows.
+func DiagCallIDLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagCallIDLabel() })
+}
+
+// DiagCallIDLabel says "调用 ID"
+// in the language of msgs.
+func (msgs Messages) DiagCallIDLabel() string {
+	return Catalog.Format(msgs.locale, "diagCallIDLabel", nil)
+}
+
+// DiagRequestID says "请求 ID"
+// in the language the app shows.
+func DiagRequestID() string {
+	return i18n.Say(func(l string) string { return In(l).DiagRequestID() })
+}
+
+// DiagRequestID says "请求 ID"
+// in the language of msgs.
+func (msgs Messages) DiagRequestID() string {
+	return Catalog.Format(msgs.locale, "diagRequestID", nil)
+}
+
+// DiagStartedLabel says "开始"
+// in the language the app shows.
+func DiagStartedLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStartedLabel() })
+}
+
+// DiagStartedLabel says "开始"
+// in the language of msgs.
+func (msgs Messages) DiagStartedLabel() string {
+	return Catalog.Format(msgs.locale, "diagStartedLabel", nil)
+}
+
+// DiagEndedLabel says "结束"
+// in the language the app shows.
+func DiagEndedLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagEndedLabel() })
+}
+
+// DiagEndedLabel says "结束"
+// in the language of msgs.
+func (msgs Messages) DiagEndedLabel() string {
+	return Catalog.Format(msgs.locale, "diagEndedLabel", nil)
+}
+
+// DiagElapsedLabel says "耗时"
+// in the language the app shows.
+func DiagElapsedLabel() string {
+	return i18n.Say(func(l string) string { return In(l).DiagElapsedLabel() })
+}
+
+// DiagElapsedLabel says "耗时"
+// in the language of msgs.
+func (msgs Messages) DiagElapsedLabel() string {
+	return Catalog.Format(msgs.locale, "diagElapsedLabel", nil)
+}
+
+// DiagHooksTitle says "经过的钩子"
+// in the language the app shows.
+func DiagHooksTitle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHooksTitle() })
+}
+
+// DiagHooksTitle says "经过的钩子"
+// in the language of msgs.
+func (msgs Messages) DiagHooksTitle() string {
+	return Catalog.Format(msgs.locale, "diagHooksTitle", nil)
+}
+
+// DiagHookNext says "往里交"
+// in the language the app shows.
+func DiagHookNext() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookNext() })
+}
+
+// DiagHookNext says "往里交"
+// in the language of msgs.
+func (msgs Messages) DiagHookNext() string {
+	return Catalog.Format(msgs.locale, "diagHookNext", nil)
+}
+
+// DiagHookAnswered says "自己给了结果，没往里交"
+// in the language the app shows.
+func DiagHookAnswered() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookAnswered() })
+}
+
+// DiagHookAnswered says "自己给了结果，没往里交"
+// in the language of msgs.
+func (msgs Messages) DiagHookAnswered() string {
+	return Catalog.Format(msgs.locale, "diagHookAnswered", nil)
+}
+
+// DiagHookFailed says "出错"
+// in the language the app shows.
+func DiagHookFailed() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookFailed() })
+}
+
+// DiagHookFailed says "出错"
+// in the language of msgs.
+func (msgs Messages) DiagHookFailed() string {
+	return Catalog.Format(msgs.locale, "diagHookFailed", nil)
+}
+
+// DiagHookChgIn says "改了参数"
+// in the language the app shows.
+func DiagHookChgIn() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookChgIn() })
+}
+
+// DiagHookChgIn says "改了参数"
+// in the language of msgs.
+func (msgs Messages) DiagHookChgIn() string {
+	return Catalog.Format(msgs.locale, "diagHookChgIn", nil)
+}
+
+// DiagHookChgOut says "改了结果"
+// in the language the app shows.
+func DiagHookChgOut() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookChgOut() })
+}
+
+// DiagHookChgOut says "改了结果"
+// in the language of msgs.
+func (msgs Messages) DiagHookChgOut() string {
+	return Catalog.Format(msgs.locale, "diagHookChgOut", nil)
+}
+
+// DiagHookRan says "本体执行"
+// in the language the app shows.
+func DiagHookRan() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookRan() })
+}
+
+// DiagHookRan says "本体执行"
+// in the language of msgs.
+func (msgs Messages) DiagHookRan() string {
+	return Catalog.Format(msgs.locale, "diagHookRan", nil)
+}
+
+// DiagHookStopped says "本体按外层的设定停下，没有执行"
+// in the language the app shows.
+func DiagHookStopped() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookStopped() })
+}
+
+// DiagHookStopped says "本体按外层的设定停下，没有执行"
+// in the language of msgs.
+func (msgs Messages) DiagHookStopped() string {
+	return Catalog.Format(msgs.locale, "diagHookStopped", nil)
+}
+
+// DiagHookUnreached says "没走到本体"
+// in the language the app shows.
+func DiagHookUnreached() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookUnreached() })
+}
+
+// DiagHookUnreached says "没走到本体"
+// in the language of msgs.
+func (msgs Messages) DiagHookUnreached() string {
+	return Catalog.Format(msgs.locale, "diagHookUnreached", nil)
+}
+
+// DiagHookAsked says "弹卡问人"
+// in the language the app shows.
+func DiagHookAsked() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookAsked() })
+}
+
+// DiagHookAsked says "弹卡问人"
+// in the language of msgs.
+func (msgs Messages) DiagHookAsked() string {
+	return Catalog.Format(msgs.locale, "diagHookAsked", nil)
+}
+
+// DiagHookNotAsked says "没问人"
+// in the language the app shows.
+func DiagHookNotAsked() string {
+	return i18n.Say(func(l string) string { return In(l).DiagHookNotAsked() })
+}
+
+// DiagHookNotAsked says "没问人"
+// in the language of msgs.
+func (msgs Messages) DiagHookNotAsked() string {
+	return Catalog.Format(msgs.locale, "diagHookNotAsked", nil)
+}
+
+// DiagStartedTurn says "开始运行"
+// in the language the app shows.
+func DiagStartedTurn() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStartedTurn() })
+}
+
+// DiagStartedTurn says "开始运行"
+// in the language of msgs.
+func (msgs Messages) DiagStartedTurn() string {
+	return Catalog.Format(msgs.locale, "diagStartedTurn", nil)
+}
+
+// DiagEndedTurn says "运行结束"
+// in the language the app shows.
+func DiagEndedTurn() string {
+	return i18n.Say(func(l string) string { return In(l).DiagEndedTurn() })
+}
+
+// DiagEndedTurn says "运行结束"
+// in the language of msgs.
+func (msgs Messages) DiagEndedTurn() string {
+	return Catalog.Format(msgs.locale, "diagEndedTurn", nil)
+}
+
+// DiagSourceSystem says "系统提示词"
+// in the language the app shows.
+func DiagSourceSystem() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceSystem() })
+}
+
+// DiagSourceSystem says "系统提示词"
+// in the language of msgs.
+func (msgs Messages) DiagSourceSystem() string {
+	return Catalog.Format(msgs.locale, "diagSourceSystem", nil)
+}
+
+// DiagSourceContext says "上下文注入"
+// in the language the app shows.
+func DiagSourceContext() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceContext() })
+}
+
+// DiagSourceContext says "上下文注入"
+// in the language of msgs.
+func (msgs Messages) DiagSourceContext() string {
+	return Catalog.Format(msgs.locale, "diagSourceContext", nil)
+}
+
+// DiagSourceUser says "用户消息"
+// in the language the app shows.
+func DiagSourceUser() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceUser() })
+}
+
+// DiagSourceUser says "用户消息"
+// in the language of msgs.
+func (msgs Messages) DiagSourceUser() string {
+	return Catalog.Format(msgs.locale, "diagSourceUser", nil)
+}
+
+// DiagSourceThinking says "思维链"
+// in the language the app shows.
+func DiagSourceThinking() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceThinking() })
+}
+
+// DiagSourceThinking says "思维链"
+// in the language of msgs.
+func (msgs Messages) DiagSourceThinking() string {
+	return Catalog.Format(msgs.locale, "diagSourceThinking", nil)
+}
+
+// DiagSourceAssistant says "模型回复"
+// in the language the app shows.
+func DiagSourceAssistant() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceAssistant() })
+}
+
+// DiagSourceAssistant says "模型回复"
+// in the language of msgs.
+func (msgs Messages) DiagSourceAssistant() string {
+	return Catalog.Format(msgs.locale, "diagSourceAssistant", nil)
+}
+
+// DiagSourceToolCall says "工具调用"
+// in the language the app shows.
+func DiagSourceToolCall() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceToolCall() })
+}
+
+// DiagSourceToolCall says "工具调用"
+// in the language of msgs.
+func (msgs Messages) DiagSourceToolCall() string {
+	return Catalog.Format(msgs.locale, "diagSourceToolCall", nil)
+}
+
+// DiagSourceToolResult says "工具结果"
+// in the language the app shows.
+func DiagSourceToolResult() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceToolResult() })
+}
+
+// DiagSourceToolResult says "工具结果"
+// in the language of msgs.
+func (msgs Messages) DiagSourceToolResult() string {
+	return Catalog.Format(msgs.locale, "diagSourceToolResult", nil)
+}
+
+// DiagSourceSubagent says "后台送达"
+// in the language the app shows.
+func DiagSourceSubagent() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceSubagent() })
+}
+
+// DiagSourceSubagent says "后台送达"
+// in the language of msgs.
+func (msgs Messages) DiagSourceSubagent() string {
+	return Catalog.Format(msgs.locale, "diagSourceSubagent", nil)
+}
+
+// DiagSourceCompaction says "上下文压缩"
+// in the language the app shows.
+func DiagSourceCompaction() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceCompaction() })
+}
+
+// DiagSourceCompaction says "上下文压缩"
+// in the language of msgs.
+func (msgs Messages) DiagSourceCompaction() string {
+	return Catalog.Format(msgs.locale, "diagSourceCompaction", nil)
+}
+
+// DiagSourceRequest says "模型请求"
+// in the language the app shows.
+func DiagSourceRequest() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceRequest() })
+}
+
+// DiagSourceRequest says "模型请求"
+// in the language of msgs.
+func (msgs Messages) DiagSourceRequest() string {
+	return Catalog.Format(msgs.locale, "diagSourceRequest", nil)
+}
+
+// DiagSourceLifecycle says "执行状态"
+// in the language the app shows.
+func DiagSourceLifecycle() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceLifecycle() })
+}
+
+// DiagSourceLifecycle says "执行状态"
+// in the language of msgs.
+func (msgs Messages) DiagSourceLifecycle() string {
+	return Catalog.Format(msgs.locale, "diagSourceLifecycle", nil)
+}
+
+// DiagSourceNotice says "诊断与重试"
+// in the language the app shows.
+func DiagSourceNotice() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceNotice() })
+}
+
+// DiagSourceNotice says "诊断与重试"
+// in the language of msgs.
+func (msgs Messages) DiagSourceNotice() string {
+	return Catalog.Format(msgs.locale, "diagSourceNotice", nil)
+}
+
+// DiagSourceApproval says "审批"
+// in the language the app shows.
+func DiagSourceApproval() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceApproval() })
+}
+
+// DiagSourceApproval says "审批"
+// in the language of msgs.
+func (msgs Messages) DiagSourceApproval() string {
+	return Catalog.Format(msgs.locale, "diagSourceApproval", nil)
+}
+
+// DiagSourceHook says "钩子"
+// in the language the app shows.
+func DiagSourceHook() string {
+	return i18n.Say(func(l string) string { return In(l).DiagSourceHook() })
+}
+
+// DiagSourceHook says "钩子"
+// in the language of msgs.
+func (msgs Messages) DiagSourceHook() string {
+	return Catalog.Format(msgs.locale, "diagSourceHook", nil)
+}
+
+// DiagStatusRunning says "进行中"
+// in the language the app shows.
+func DiagStatusRunning() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStatusRunning() })
+}
+
+// DiagStatusRunning says "进行中"
+// in the language of msgs.
+func (msgs Messages) DiagStatusRunning() string {
+	return Catalog.Format(msgs.locale, "diagStatusRunning", nil)
+}
+
+// DiagStatusDone says "完成"
+// in the language the app shows.
+func DiagStatusDone() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStatusDone() })
+}
+
+// DiagStatusDone says "完成"
+// in the language of msgs.
+func (msgs Messages) DiagStatusDone() string {
+	return Catalog.Format(msgs.locale, "diagStatusDone", nil)
+}
+
+// DiagStatusError says "失败"
+// in the language the app shows.
+func DiagStatusError() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStatusError() })
+}
+
+// DiagStatusError says "失败"
+// in the language of msgs.
+func (msgs Messages) DiagStatusError() string {
+	return Catalog.Format(msgs.locale, "diagStatusError", nil)
+}
+
+// DiagStatusCancelled says "已取消"
+// in the language the app shows.
+func DiagStatusCancelled() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStatusCancelled() })
+}
+
+// DiagStatusCancelled says "已取消"
+// in the language of msgs.
+func (msgs Messages) DiagStatusCancelled() string {
+	return Catalog.Format(msgs.locale, "diagStatusCancelled", nil)
+}
+
+// DiagStatusInterrupted says "未记录完成"
+// in the language the app shows.
+func DiagStatusInterrupted() string {
+	return i18n.Say(func(l string) string { return In(l).DiagStatusInterrupted() })
+}
+
+// DiagStatusInterrupted says "未记录完成"
+// in the language of msgs.
+func (msgs Messages) DiagStatusInterrupted() string {
+	return Catalog.Format(msgs.locale, "diagStatusInterrupted", nil)
+}
+
+// ExtRailChat says "对话"
+// in the language the app shows.
+func ExtRailChat() string {
+	return i18n.Say(func(l string) string { return In(l).ExtRailChat() })
+}
+
+// ExtRailChat says "对话"
+// in the language of msgs.
+func (msgs Messages) ExtRailChat() string {
+	return Catalog.Format(msgs.locale, "extRailChat", nil)
+}
+
+// ExtRailExtensions says "插件市场"
+// in the language the app shows.
+func ExtRailExtensions() string {
+	return i18n.Say(func(l string) string { return In(l).ExtRailExtensions() })
+}
+
+// ExtRailExtensions says "插件市场"
+// in the language of msgs.
+func (msgs Messages) ExtRailExtensions() string {
+	return Catalog.Format(msgs.locale, "extRailExtensions", nil)
+}
+
+// ExtHubRoot says "插件市场"
+// in the language the app shows.
+func ExtHubRoot() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHubRoot() })
+}
+
+// ExtHubRoot says "插件市场"
+// in the language of msgs.
+func (msgs Messages) ExtHubRoot() string {
+	return Catalog.Format(msgs.locale, "extHubRoot", nil)
+}
+
+// ExtTabSkills says "技能"
+// in the language the app shows.
+func ExtTabSkills() string {
+	return i18n.Say(func(l string) string { return In(l).ExtTabSkills() })
+}
+
+// ExtTabSkills says "技能"
+// in the language of msgs.
+func (msgs Messages) ExtTabSkills() string {
+	return Catalog.Format(msgs.locale, "extTabSkills", nil)
+}
+
+// ExtTabConnectors says "连接器"
+// in the language the app shows.
+func ExtTabConnectors() string {
+	return i18n.Say(func(l string) string { return In(l).ExtTabConnectors() })
+}
+
+// ExtTabConnectors says "连接器"
+// in the language of msgs.
+func (msgs Messages) ExtTabConnectors() string {
+	return Catalog.Format(msgs.locale, "extTabConnectors", nil)
+}
+
+// ExtTabPlugins says "插件"
+// in the language the app shows.
+func ExtTabPlugins() string {
+	return i18n.Say(func(l string) string { return In(l).ExtTabPlugins() })
+}
+
+// ExtTabPlugins says "插件"
+// in the language of msgs.
+func (msgs Messages) ExtTabPlugins() string {
+	return Catalog.Format(msgs.locale, "extTabPlugins", nil)
+}
+
+// ExtRefresh says "刷新"
+// in the language the app shows.
+func ExtRefresh() string {
+	return i18n.Say(func(l string) string { return In(l).ExtRefresh() })
+}
+
+// ExtRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) ExtRefresh() string {
+	return Catalog.Format(msgs.locale, "extRefresh", nil)
+}
+
+// ExtAddConnector says "添加连接器"
+// in the language the app shows.
+func ExtAddConnector() string {
+	return i18n.Say(func(l string) string { return In(l).ExtAddConnector() })
+}
+
+// ExtAddConnector says "添加连接器"
+// in the language of msgs.
+func (msgs Messages) ExtAddConnector() string {
+	return Catalog.Format(msgs.locale, "extAddConnector", nil)
+}
+
+// ExtEditConnector says "编辑连接器"
+// in the language the app shows.
+func ExtEditConnector() string {
+	return i18n.Say(func(l string) string { return In(l).ExtEditConnector() })
+}
+
+// ExtEditConnector says "编辑连接器"
+// in the language of msgs.
+func (msgs Messages) ExtEditConnector() string {
+	return Catalog.Format(msgs.locale, "extEditConnector", nil)
+}
+
+// ExtSearchSkills says "搜索技能…"
+// in the language the app shows.
+func ExtSearchSkills() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSearchSkills() })
+}
+
+// ExtSearchSkills says "搜索技能…"
+// in the language of msgs.
+func (msgs Messages) ExtSearchSkills() string {
+	return Catalog.Format(msgs.locale, "extSearchSkills", nil)
+}
+
+// ExtSearchConnector says "搜索连接器…"
+// in the language the app shows.
+func ExtSearchConnector() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSearchConnector() })
+}
+
+// ExtSearchConnector says "搜索连接器…"
+// in the language of msgs.
+func (msgs Messages) ExtSearchConnector() string {
+	return Catalog.Format(msgs.locale, "extSearchConnector", nil)
+}
+
+// ExtSearchPlugins says "搜索插件…"
+// in the language the app shows.
+func ExtSearchPlugins() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSearchPlugins() })
+}
+
+// ExtSearchPlugins says "搜索插件…"
+// in the language of msgs.
+func (msgs Messages) ExtSearchPlugins() string {
+	return Catalog.Format(msgs.locale, "extSearchPlugins", nil)
+}
+
+// ExtClearSearch says "清空搜索"
+// in the language the app shows.
+func ExtClearSearch() string {
+	return i18n.Say(func(l string) string { return In(l).ExtClearSearch() })
+}
+
+// ExtClearSearch says "清空搜索"
+// in the language of msgs.
+func (msgs Messages) ExtClearSearch() string {
+	return Catalog.Format(msgs.locale, "extClearSearch", nil)
+}
+
+// ExtBack says "返回"
+// in the language the app shows.
+func ExtBack() string {
+	return i18n.Say(func(l string) string { return In(l).ExtBack() })
+}
+
+// ExtBack says "返回"
+// in the language of msgs.
+func (msgs Messages) ExtBack() string {
+	return Catalog.Format(msgs.locale, "extBack", nil)
+}
+
+// ExtCancel says "取消"
+// in the language the app shows.
+func ExtCancel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtCancel() })
+}
+
+// ExtCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) ExtCancel() string {
+	return Catalog.Format(msgs.locale, "extCancel", nil)
+}
+
+// ExtSave says "保存"
+// in the language the app shows.
+func ExtSave() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSave() })
+}
+
+// ExtSave says "保存"
+// in the language of msgs.
+func (msgs Messages) ExtSave() string {
+	return Catalog.Format(msgs.locale, "extSave", nil)
+}
+
+// ExtDelete says "删除"
+// in the language the app shows.
+func ExtDelete() string {
+	return i18n.Say(func(l string) string { return In(l).ExtDelete() })
+}
+
+// ExtDelete says "删除"
+// in the language of msgs.
+func (msgs Messages) ExtDelete() string {
+	return Catalog.Format(msgs.locale, "extDelete", nil)
+}
+
+// ExtClose says "关闭"
+// in the language the app shows.
+func ExtClose() string {
+	return i18n.Say(func(l string) string { return In(l).ExtClose() })
+}
+
+// ExtClose says "关闭"
+// in the language of msgs.
+func (msgs Messages) ExtClose() string {
+	return Catalog.Format(msgs.locale, "extClose", nil)
+}
+
+// ExtEdit says "编辑"
+// in the language the app shows.
+func ExtEdit() string {
+	return i18n.Say(func(l string) string { return In(l).ExtEdit() })
+}
+
+// ExtEdit says "编辑"
+// in the language of msgs.
+func (msgs Messages) ExtEdit() string {
+	return Catalog.Format(msgs.locale, "extEdit", nil)
+}
+
+// ExtCopy says "复制"
+// in the language the app shows.
+func ExtCopy() string {
+	return i18n.Say(func(l string) string { return In(l).ExtCopy() })
+}
+
+// ExtCopy says "复制"
+// in the language of msgs.
+func (msgs Messages) ExtCopy() string {
+	return Catalog.Format(msgs.locale, "extCopy", nil)
+}
+
+// ExtOpenExternal says "在外部打开"
+// in the language the app shows.
+func ExtOpenExternal() string {
+	return i18n.Say(func(l string) string { return In(l).ExtOpenExternal() })
+}
+
+// ExtOpenExternal says "在外部打开"
+// in the language of msgs.
+func (msgs Messages) ExtOpenExternal() string {
+	return Catalog.Format(msgs.locale, "extOpenExternal", nil)
+}
+
+// ExtReadOnly says "只读"
+// in the language the app shows.
+func ExtReadOnly() string {
+	return i18n.Say(func(l string) string { return In(l).ExtReadOnly() })
+}
+
+// ExtReadOnly says "只读"
+// in the language of msgs.
+func (msgs Messages) ExtReadOnly() string {
+	return Catalog.Format(msgs.locale, "extReadOnly", nil)
+}
+
+// ExtSkillsEmpty says "尚未发现自定义技能，可在工作区 .plume/skills 或个人技能目录中创建 SKILL.md。"
+// in the language the app shows.
+func ExtSkillsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillsEmpty() })
+}
+
+// ExtSkillsEmpty says "尚未发现自定义技能，可在工作区 .plume/skills 或个人技能目录中创建 SKILL.md。"
+// in the language of msgs.
+func (msgs Messages) ExtSkillsEmpty() string {
+	return Catalog.Format(msgs.locale, "extSkillsEmpty", nil)
+}
+
+// ExtSkillsNoMatch says "未找到匹配当前搜索条件的技能。"
+// in the language the app shows.
+func ExtSkillsNoMatch() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillsNoMatch() })
+}
+
+// ExtSkillsNoMatch says "未找到匹配当前搜索条件的技能。"
+// in the language of msgs.
+func (msgs Messages) ExtSkillsNoMatch() string {
+	return Catalog.Format(msgs.locale, "extSkillsNoMatch", nil)
+}
+
+// ExtCollectionEnableAll says "整组开关"
+// in the language the app shows.
+func ExtCollectionEnableAll() string {
+	return i18n.Say(func(l string) string { return In(l).ExtCollectionEnableAll() })
+}
+
+// ExtCollectionEnableAll says "整组开关"
+// in the language of msgs.
+func (msgs Messages) ExtCollectionEnableAll() string {
+	return Catalog.Format(msgs.locale, "extCollectionEnableAll", nil)
+}
+
+// ExtSkillManualOnly says "仅手动触发"
+// in the language the app shows.
+func ExtSkillManualOnly() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillManualOnly() })
+}
+
+// ExtSkillManualOnly says "仅手动触发"
+// in the language of msgs.
+func (msgs Messages) ExtSkillManualOnly() string {
+	return Catalog.Format(msgs.locale, "extSkillManualOnly", nil)
+}
+
+// ExtSkillTrashTitle says "将技能移至废纸篓？"
+// in the language the app shows.
+func ExtSkillTrashTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillTrashTitle() })
+}
+
+// ExtSkillTrashTitle says "将技能移至废纸篓？"
+// in the language of msgs.
+func (msgs Messages) ExtSkillTrashTitle() string {
+	return Catalog.Format(msgs.locale, "extSkillTrashTitle", nil)
+}
+
+// ExtSkillTrashDetail says "整个技能目录将被安全移至系统废纸篓，必要时可从废纸篓恢复。"
+// in the language the app shows.
+func ExtSkillTrashDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillTrashDetail() })
+}
+
+// ExtSkillTrashDetail says "整个技能目录将被安全移至系统废纸篓，必要时可从废纸篓恢复。"
+// in the language of msgs.
+func (msgs Messages) ExtSkillTrashDetail() string {
+	return Catalog.Format(msgs.locale, "extSkillTrashDetail", nil)
+}
+
+// ExtSkillTrashConfirm says "移至废纸篓"
+// in the language the app shows.
+func ExtSkillTrashConfirm() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillTrashConfirm() })
+}
+
+// ExtSkillTrashConfirm says "移至废纸篓"
+// in the language of msgs.
+func (msgs Messages) ExtSkillTrashConfirm() string {
+	return Catalog.Format(msgs.locale, "extSkillTrashConfirm", nil)
+}
+
+// ExtSkillEditTitle says "编辑技能"
+// in the language the app shows.
+func ExtSkillEditTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSkillEditTitle() })
+}
+
+// ExtSkillEditTitle says "编辑技能"
+// in the language of msgs.
+func (msgs Messages) ExtSkillEditTitle() string {
+	return Catalog.Format(msgs.locale, "extSkillEditTitle", nil)
+}
+
+// ExtConflictSection says "同名技能遮蔽对比"
+// in the language the app shows.
+func ExtConflictSection() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConflictSection() })
+}
+
+// ExtConflictSection says "同名技能遮蔽对比"
+// in the language of msgs.
+func (msgs Messages) ExtConflictSection() string {
+	return Catalog.Format(msgs.locale, "extConflictSection", nil)
+}
+
+// ExtConflictWinner says "当前优胜来源"
+// in the language the app shows.
+func ExtConflictWinner() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConflictWinner() })
+}
+
+// ExtConflictWinner says "当前优胜来源"
+// in the language of msgs.
+func (msgs Messages) ExtConflictWinner() string {
+	return Catalog.Format(msgs.locale, "extConflictWinner", nil)
+}
+
+// ExtConflictShadowed says "被遮蔽来源"
+// in the language the app shows.
+func ExtConflictShadowed() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConflictShadowed() })
+}
+
+// ExtConflictShadowed says "被遮蔽来源"
+// in the language of msgs.
+func (msgs Messages) ExtConflictShadowed() string {
+	return Catalog.Format(msgs.locale, "extConflictShadowed", nil)
+}
+
+// ExtConflictDiffBtn says "对比内容"
+// in the language the app shows.
+func ExtConflictDiffBtn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConflictDiffBtn() })
+}
+
+// ExtConflictDiffBtn says "对比内容"
+// in the language of msgs.
+func (msgs Messages) ExtConflictDiffBtn() string {
+	return Catalog.Format(msgs.locale, "extConflictDiffBtn", nil)
+}
+
+// ExtConflictHideDiff says "收起对比"
+// in the language the app shows.
+func ExtConflictHideDiff() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConflictHideDiff() })
+}
+
+// ExtConflictHideDiff says "收起对比"
+// in the language of msgs.
+func (msgs Messages) ExtConflictHideDiff() string {
+	return Catalog.Format(msgs.locale, "extConflictHideDiff", nil)
+}
+
+// ExtConflictUseThat says "改用那个"
+// in the language the app shows.
+func ExtConflictUseThat() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConflictUseThat() })
+}
+
+// ExtConflictUseThat says "改用那个"
+// in the language of msgs.
+func (msgs Messages) ExtConflictUseThat() string {
+	return Catalog.Format(msgs.locale, "extConflictUseThat", nil)
+}
+
+// ExtConnectorsEmpty says "尚未配置 MCP 连接器，点击右上角「添加连接器」开始接入外部工具与资源。"
+// in the language the app shows.
+func ExtConnectorsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorsEmpty() })
+}
+
+// ExtConnectorsEmpty says "尚未配置 MCP 连接器，点击右上角「添加连接器」开始接入外部工具与资源。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorsEmpty() string {
+	return Catalog.Format(msgs.locale, "extConnectorsEmpty", nil)
+}
+
+// ExtConnectorsNoMatch says "未找到匹配当前搜索条件的连接器。"
+// in the language the app shows.
+func ExtConnectorsNoMatch() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorsNoMatch() })
+}
+
+// ExtConnectorsNoMatch says "未找到匹配当前搜索条件的连接器。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorsNoMatch() string {
+	return Catalog.Format(msgs.locale, "extConnectorsNoMatch", nil)
+}
+
+// ExtConnectorPinned says "常驻"
+// in the language the app shows.
+func ExtConnectorPinned() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorPinned() })
+}
+
+// ExtConnectorPinned says "常驻"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorPinned() string {
+	return Catalog.Format(msgs.locale, "extConnectorPinned", nil)
+}
+
+// ExtConnectorPinnedFull says "常驻（Pinned）"
+// in the language the app shows.
+func ExtConnectorPinnedFull() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorPinnedFull() })
+}
+
+// ExtConnectorPinnedFull says "常驻（Pinned）"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorPinnedFull() string {
+	return Catalog.Format(msgs.locale, "extConnectorPinnedFull", nil)
+}
+
+// ExtConnectorPerSession says "每会话独立"
+// in the language the app shows.
+func ExtConnectorPerSession() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorPerSession() })
+}
+
+// ExtConnectorPerSession says "每会话独立"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorPerSession() string {
+	return Catalog.Format(msgs.locale, "extConnectorPerSession", nil)
+}
+
+// ExtConnectorPerSessionFull says "每会话独立（PerSession）"
+// in the language the app shows.
+func ExtConnectorPerSessionFull() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorPerSessionFull() })
+}
+
+// ExtConnectorPerSessionFull says "每会话独立（PerSession）"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorPerSessionFull() string {
+	return Catalog.Format(msgs.locale, "extConnectorPerSessionFull", nil)
+}
+
+// ExtConnectorTrustRO says "信任只读注解"
+// in the language the app shows.
+func ExtConnectorTrustRO() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorTrustRO() })
+}
+
+// ExtConnectorTrustRO says "信任只读注解"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorTrustRO() string {
+	return Catalog.Format(msgs.locale, "extConnectorTrustRO", nil)
+}
+
+// ExtConnectorReconnect says "重连"
+// in the language the app shows.
+func ExtConnectorReconnect() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorReconnect() })
+}
+
+// ExtConnectorReconnect says "重连"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorReconnect() string {
+	return Catalog.Format(msgs.locale, "extConnectorReconnect", nil)
+}
+
+// ExtConnectorToolsToggle says "工具与审批"
+// in the language the app shows.
+func ExtConnectorToolsToggle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorToolsToggle() })
+}
+
+// ExtConnectorToolsToggle says "工具与审批"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolsToggle() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolsToggle", nil)
+}
+
+// ExtConnectorAlwaysAllow says "始终允许"
+// in the language the app shows.
+func ExtConnectorAlwaysAllow() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorAlwaysAllow() })
+}
+
+// ExtConnectorAlwaysAllow says "始终允许"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorAlwaysAllow() string {
+	return Catalog.Format(msgs.locale, "extConnectorAlwaysAllow", nil)
+}
+
+// ExtConnectorOAuthLogin says "OAuth 登录"
+// in the language the app shows.
+func ExtConnectorOAuthLogin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorOAuthLogin() })
+}
+
+// ExtConnectorOAuthLogin says "OAuth 登录"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorOAuthLogin() string {
+	return Catalog.Format(msgs.locale, "extConnectorOAuthLogin", nil)
+}
+
+// ExtConnectorOAuthReauth says "重新授权"
+// in the language the app shows.
+func ExtConnectorOAuthReauth() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorOAuthReauth() })
+}
+
+// ExtConnectorOAuthReauth says "重新授权"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorOAuthReauth() string {
+	return Catalog.Format(msgs.locale, "extConnectorOAuthReauth", nil)
+}
+
+// ExtConnectorOAuthBusy says "正在授权…"
+// in the language the app shows.
+func ExtConnectorOAuthBusy() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorOAuthBusy() })
+}
+
+// ExtConnectorOAuthBusy says "正在授权…"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorOAuthBusy() string {
+	return Catalog.Format(msgs.locale, "extConnectorOAuthBusy", nil)
+}
+
+// ExtConnectorOAuthLogout says "退出登录"
+// in the language the app shows.
+func ExtConnectorOAuthLogout() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorOAuthLogout() })
+}
+
+// ExtConnectorOAuthLogout says "退出登录"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorOAuthLogout() string {
+	return Catalog.Format(msgs.locale, "extConnectorOAuthLogout", nil)
+}
+
+// ExtConnectorDeleteTitle says "删除 MCP 连接器？"
+// in the language the app shows.
+func ExtConnectorDeleteTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorDeleteTitle() })
+}
+
+// ExtConnectorDeleteTitle says "删除 MCP 连接器？"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorDeleteTitle() string {
+	return Catalog.Format(msgs.locale, "extConnectorDeleteTitle", nil)
+}
+
+// ExtConnectorDeleteDesc says "将从配置中移除该连接器并断开其当前连接，操作不可撤销。"
+// in the language the app shows.
+func ExtConnectorDeleteDesc() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorDeleteDesc() })
+}
+
+// ExtConnectorDeleteDesc says "将从配置中移除该连接器并断开其当前连接，操作不可撤销。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorDeleteDesc() string {
+	return Catalog.Format(msgs.locale, "extConnectorDeleteDesc", nil)
+}
+
+// ExtMagpieTitle says "Magpie 资源库接管"
+// in the language the app shows.
+func ExtMagpieTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMagpieTitle() })
+}
+
+// ExtMagpieTitle says "Magpie 资源库接管"
+// in the language of msgs.
+func (msgs Messages) ExtMagpieTitle() string {
+	return Catalog.Format(msgs.locale, "extMagpieTitle", nil)
+}
+
+// ExtPluginsPhaseTitle says "v2 插件运行时（Node / Native 双轨）"
+// in the language the app shows.
+func ExtPluginsPhaseTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginsPhaseTitle() })
+}
+
+// ExtPluginsPhaseTitle says "v2 插件运行时（Node / Native 双轨）"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsPhaseTitle() string {
+	return Catalog.Format(msgs.locale, "extPluginsPhaseTitle", nil)
+}
+
+// ExtPluginsPhaseDetail says "支持从市场安装、让 Agent 生成或从本地目录上传 v2 插件，并在 OS …"
+// in the language the app shows.
+func ExtPluginsPhaseDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginsPhaseDetail() })
+}
+
+// ExtPluginsPhaseDetail says "支持从市场安装、让 Agent 生成或从本地目录上传 v2 插件，并在 OS …"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsPhaseDetail() string {
+	return Catalog.Format(msgs.locale, "extPluginsPhaseDetail", nil)
+}
+
+// ExtPluginsSavedTitle says "配置文件已保留的 plugins 段条目"
+// in the language the app shows.
+func ExtPluginsSavedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginsSavedTitle() })
+}
+
+// ExtPluginsSavedTitle says "配置文件已保留的 plugins 段条目"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsSavedTitle() string {
+	return Catalog.Format(msgs.locale, "extPluginsSavedTitle", nil)
+}
+
+// ExtPluginsSavedEmpty says "当前 servers.json 中尚未保存任何 plugins 配置条目。"
+// in the language the app shows.
+func ExtPluginsSavedEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginsSavedEmpty() })
+}
+
+// ExtPluginsSavedEmpty says "当前 servers.json 中尚未保存任何 plugins 配置条目。"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsSavedEmpty() string {
+	return Catalog.Format(msgs.locale, "extPluginsSavedEmpty", nil)
+}
+
+// ExtElicitSubmit says "提交"
+// in the language the app shows.
+func ExtElicitSubmit() string {
+	return i18n.Say(func(l string) string { return In(l).ExtElicitSubmit() })
+}
+
+// ExtElicitSubmit says "提交"
+// in the language of msgs.
+func (msgs Messages) ExtElicitSubmit() string {
+	return Catalog.Format(msgs.locale, "extElicitSubmit", nil)
+}
+
+// ExtElicitDecline says "拒绝提供"
+// in the language the app shows.
+func ExtElicitDecline() string {
+	return i18n.Say(func(l string) string { return In(l).ExtElicitDecline() })
+}
+
+// ExtElicitDecline says "拒绝提供"
+// in the language of msgs.
+func (msgs Messages) ExtElicitDecline() string {
+	return Catalog.Format(msgs.locale, "extElicitDecline", nil)
+}
+
+// ExtElicitCancel says "取消"
+// in the language the app shows.
+func ExtElicitCancel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtElicitCancel() })
+}
+
+// ExtElicitCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) ExtElicitCancel() string {
+	return Catalog.Format(msgs.locale, "extElicitCancel", nil)
+}
+
+// ExtPendingHooksBtn says "逐条审查"
+// in the language the app shows.
+func ExtPendingHooksBtn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPendingHooksBtn() })
+}
+
+// ExtPendingHooksBtn says "逐条审查"
+// in the language of msgs.
+func (msgs Messages) ExtPendingHooksBtn() string {
+	return Catalog.Format(msgs.locale, "extPendingHooksBtn", nil)
+}
+
+// ExtPendingHooksTitle says "审查当前工作树待审核项目钩子"
+// in the language the app shows.
+func ExtPendingHooksTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPendingHooksTitle() })
+}
+
+// ExtPendingHooksTitle says "审查当前工作树待审核项目钩子"
+// in the language of msgs.
+func (msgs Messages) ExtPendingHooksTitle() string {
+	return Catalog.Format(msgs.locale, "extPendingHooksTitle", nil)
+}
+
+// ExtPendingApprove says "批准信任"
+// in the language the app shows.
+func ExtPendingApprove() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPendingApprove() })
+}
+
+// ExtPendingApprove says "批准信任"
+// in the language of msgs.
+func (msgs Messages) ExtPendingApprove() string {
+	return Catalog.Format(msgs.locale, "extPendingApprove", nil)
+}
+
+// ExtPendingReject says "拒绝"
+// in the language the app shows.
+func ExtPendingReject() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPendingReject() })
+}
+
+// ExtPendingReject says "拒绝"
+// in the language of msgs.
+func (msgs Messages) ExtPendingReject() string {
+	return Catalog.Format(msgs.locale, "extPendingReject", nil)
+}
+
+// ExtPendingApproveSel says "批准所选"
+// in the language the app shows.
+func ExtPendingApproveSel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPendingApproveSel() })
+}
+
+// ExtPendingApproveSel says "批准所选"
+// in the language of msgs.
+func (msgs Messages) ExtPendingApproveSel() string {
+	return Catalog.Format(msgs.locale, "extPendingApproveSel", nil)
+}
+
+// ExtPendingRejectSel says "拒绝所选"
+// in the language the app shows.
+func ExtPendingRejectSel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPendingRejectSel() })
+}
+
+// ExtPendingRejectSel says "拒绝所选"
+// in the language of msgs.
+func (msgs Messages) ExtPendingRejectSel() string {
+	return Catalog.Format(msgs.locale, "extPendingRejectSel", nil)
+}
+
+// ExtHookRunsTitle says "钩子运行记录（最近 500 条）"
+// in the language the app shows.
+func ExtHookRunsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookRunsTitle() })
+}
+
+// ExtHookRunsTitle says "钩子运行记录（最近 500 条）"
+// in the language of msgs.
+func (msgs Messages) ExtHookRunsTitle() string {
+	return Catalog.Format(msgs.locale, "extHookRunsTitle", nil)
+}
+
+// ExtHookRunsEmpty says "当前筛选条件下没有钩子运行记录。"
+// in the language the app shows.
+func ExtHookRunsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookRunsEmpty() })
+}
+
+// ExtHookRunsEmpty says "当前筛选条件下没有钩子运行记录。"
+// in the language of msgs.
+func (msgs Messages) ExtHookRunsEmpty() string {
+	return Catalog.Format(msgs.locale, "extHookRunsEmpty", nil)
+}
+
+// ExtMemoryReadOnly says "只读"
+// in the language the app shows.
+func ExtMemoryReadOnly() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMemoryReadOnly() })
+}
+
+// ExtMemoryReadOnly says "只读"
+// in the language of msgs.
+func (msgs Messages) ExtMemoryReadOnly() string {
+	return Catalog.Format(msgs.locale, "extMemoryReadOnly", nil)
+}
+
+// ExtMemoryNeverPrompt says "尚未进入提示词"
+// in the language the app shows.
+func ExtMemoryNeverPrompt() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMemoryNeverPrompt() })
+}
+
+// ExtMemoryNeverPrompt says "尚未进入提示词"
+// in the language of msgs.
+func (msgs Messages) ExtMemoryNeverPrompt() string {
+	return Catalog.Format(msgs.locale, "extMemoryNeverPrompt", nil)
+}
+
+// ExtAddSkillLabel says "添加技能"
+// in the language the app shows.
+func ExtAddSkillLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtAddSkillLabel() })
+}
+
+// ExtAddSkillLabel says "添加技能"
+// in the language of msgs.
+func (msgs Messages) ExtAddSkillLabel() string {
+	return Catalog.Format(msgs.locale, "extAddSkillLabel", nil)
+}
+
+// ExtPersonalSkillsLabel says "个人技能"
+// in the language the app shows.
+func ExtPersonalSkillsLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPersonalSkillsLabel() })
+}
+
+// ExtPersonalSkillsLabel says "个人技能"
+// in the language of msgs.
+func (msgs Messages) ExtPersonalSkillsLabel() string {
+	return Catalog.Format(msgs.locale, "extPersonalSkillsLabel", nil)
+}
+
+// ExtProjectsLabel says "项目"
+// in the language the app shows.
+func ExtProjectsLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtProjectsLabel() })
+}
+
+// ExtProjectsLabel says "项目"
+// in the language of msgs.
+func (msgs Messages) ExtProjectsLabel() string {
+	return Catalog.Format(msgs.locale, "extProjectsLabel", nil)
+}
+
+// ExtWriteSkillLabel says "让 Agent 写一个"
+// in the language the app shows.
+func ExtWriteSkillLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtWriteSkillLabel() })
+}
+
+// ExtWriteSkillLabel says "让 Agent 写一个"
+// in the language of msgs.
+func (msgs Messages) ExtWriteSkillLabel() string {
+	return Catalog.Format(msgs.locale, "extWriteSkillLabel", nil)
+}
+
+// ExtWriteSkillDetail says "新建对话并在输入框填入创建技能的引导语"
+// in the language the app shows.
+func ExtWriteSkillDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtWriteSkillDetail() })
+}
+
+// ExtWriteSkillDetail says "新建对话并在输入框填入创建技能的引导语"
+// in the language of msgs.
+func (msgs Messages) ExtWriteSkillDetail() string {
+	return Catalog.Format(msgs.locale, "extWriteSkillDetail", nil)
+}
+
+// ExtOpenSkillDirLabel says "打开个人技能目录"
+// in the language the app shows.
+func ExtOpenSkillDirLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtOpenSkillDirLabel() })
+}
+
+// ExtOpenSkillDirLabel says "打开个人技能目录"
+// in the language of msgs.
+func (msgs Messages) ExtOpenSkillDirLabel() string {
+	return Catalog.Format(msgs.locale, "extOpenSkillDirLabel", nil)
+}
+
+// ExtOpenSkillDirDetail says "在文件管理器中查看个人 SKILL.md 目录"
+// in the language the app shows.
+func ExtOpenSkillDirDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtOpenSkillDirDetail() })
+}
+
+// ExtOpenSkillDirDetail says "在文件管理器中查看个人 SKILL.md 目录"
+// in the language of msgs.
+func (msgs Messages) ExtOpenSkillDirDetail() string {
+	return Catalog.Format(msgs.locale, "extOpenSkillDirDetail", nil)
+}
+
+// ExtFilterInstalled says "已安装"
+// in the language the app shows.
+func ExtFilterInstalled() string {
+	return i18n.Say(func(l string) string { return In(l).ExtFilterInstalled() })
+}
+
+// ExtFilterInstalled says "已安装"
+// in the language of msgs.
+func (msgs Messages) ExtFilterInstalled() string {
+	return Catalog.Format(msgs.locale, "extFilterInstalled", nil)
+}
+
+// ExtFilterAll says "全部分类"
+// in the language the app shows.
+func ExtFilterAll() string {
+	return i18n.Say(func(l string) string { return In(l).ExtFilterAll() })
+}
+
+// ExtFilterAll says "全部分类"
+// in the language of msgs.
+func (msgs Messages) ExtFilterAll() string {
+	return Catalog.Format(msgs.locale, "extFilterAll", nil)
+}
+
+// ExtFilterMore says "更多"
+// in the language the app shows.
+func ExtFilterMore() string {
+	return i18n.Say(func(l string) string { return In(l).ExtFilterMore() })
+}
+
+// ExtFilterMore says "更多"
+// in the language of msgs.
+func (msgs Messages) ExtFilterMore() string {
+	return Catalog.Format(msgs.locale, "extFilterMore", nil)
+}
+
+// ExtFilterOther says "其他"
+// in the language the app shows.
+func ExtFilterOther() string {
+	return i18n.Say(func(l string) string { return In(l).ExtFilterOther() })
+}
+
+// ExtFilterOther says "其他"
+// in the language of msgs.
+func (msgs Messages) ExtFilterOther() string {
+	return Catalog.Format(msgs.locale, "extFilterOther", nil)
+}
+
+// ExtRuntimeSandboxReady says "OS 沙箱已就绪"
+// in the language the app shows.
+func ExtRuntimeSandboxReady() string {
+	return i18n.Say(func(l string) string { return In(l).ExtRuntimeSandboxReady() })
+}
+
+// ExtRuntimeSandboxReady says "OS 沙箱已就绪"
+// in the language of msgs.
+func (msgs Messages) ExtRuntimeSandboxReady() string {
+	return Catalog.Format(msgs.locale, "extRuntimeSandboxReady", nil)
+}
+
+// ExtInstalledV2Plugins says "已安装 v2 插件"
+// in the language the app shows.
+func ExtInstalledV2Plugins() string {
+	return i18n.Say(func(l string) string { return In(l).ExtInstalledV2Plugins() })
+}
+
+// ExtInstalledV2Plugins says "已安装 v2 插件"
+// in the language of msgs.
+func (msgs Messages) ExtInstalledV2Plugins() string {
+	return Catalog.Format(msgs.locale, "extInstalledV2Plugins", nil)
+}
+
+// ExtPluginsEmptySub says "可切换到「全部分类」从市场安装，或点击右上角「新建插件」让 Agent …"
+// in the language the app shows.
+func ExtPluginsEmptySub() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginsEmptySub() })
+}
+
+// ExtPluginsEmptySub says "可切换到「全部分类」从市场安装，或点击右上角「新建插件」让 Agent …"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsEmptySub() string {
+	return Catalog.Format(msgs.locale, "extPluginsEmptySub", nil)
+}
+
+// ExtPluginsNoMatchTitle says "未找到匹配的已保留插件配置"
+// in the language the app shows.
+func ExtPluginsNoMatchTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginsNoMatchTitle() })
+}
+
+// ExtPluginsNoMatchTitle says "未找到匹配的已保留插件配置"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsNoMatchTitle() string {
+	return Catalog.Format(msgs.locale, "extPluginsNoMatchTitle", nil)
+}
+
+// ExtSearchQueryPrefix says "当前关键词：{query}"
+// in the language the app shows.
+func ExtSearchQueryPrefix(query string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtSearchQueryPrefix(query) })
+}
+
+// ExtSearchQueryPrefix says "当前关键词：{query}"
+// in the language of msgs.
+func (msgs Messages) ExtSearchQueryPrefix(query string) string {
+	return Catalog.Format(msgs.locale, "extSearchQueryPrefix", map[string]any{"query": query})
+}
+
+// ExtInlineEditTitle says "卡片内编辑"
+// in the language the app shows.
+func ExtInlineEditTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtInlineEditTitle() })
+}
+
+// ExtInlineEditTitle says "卡片内编辑"
+// in the language of msgs.
+func (msgs Messages) ExtInlineEditTitle() string {
+	return Catalog.Format(msgs.locale, "extInlineEditTitle", nil)
+}
+
+// ExtFullEditDialogBtn says "完整编辑弹窗"
+// in the language the app shows.
+func ExtFullEditDialogBtn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtFullEditDialogBtn() })
+}
+
+// ExtFullEditDialogBtn says "完整编辑弹窗"
+// in the language of msgs.
+func (msgs Messages) ExtFullEditDialogBtn() string {
+	return Catalog.Format(msgs.locale, "extFullEditDialogBtn", nil)
+}
+
+// ExtHttpHeaders says "HTTP 请求头"
+// in the language the app shows.
+func ExtHttpHeaders() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHttpHeaders() })
+}
+
+// ExtHttpHeaders says "HTTP 请求头"
+// in the language of msgs.
+func (msgs Messages) ExtHttpHeaders() string {
+	return Catalog.Format(msgs.locale, "extHttpHeaders", nil)
+}
+
+// ExtEnvVars says "环境变量"
+// in the language the app shows.
+func ExtEnvVars() string {
+	return i18n.Say(func(l string) string { return In(l).ExtEnvVars() })
+}
+
+// ExtEnvVars says "环境变量"
+// in the language of msgs.
+func (msgs Messages) ExtEnvVars() string {
+	return Catalog.Format(msgs.locale, "extEnvVars", nil)
+}
+
+// ExtHttpHeadersMasked says "HTTP 请求头（机密值自动掩码保护）"
+// in the language the app shows.
+func ExtHttpHeadersMasked() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHttpHeadersMasked() })
+}
+
+// ExtHttpHeadersMasked says "HTTP 请求头（机密值自动掩码保护）"
+// in the language of msgs.
+func (msgs Messages) ExtHttpHeadersMasked() string {
+	return Catalog.Format(msgs.locale, "extHttpHeadersMasked", nil)
+}
+
+// ExtEnvVarsMasked says "环境变量（机密值自动掩码保护）"
+// in the language the app shows.
+func ExtEnvVarsMasked() string {
+	return i18n.Say(func(l string) string { return In(l).ExtEnvVarsMasked() })
+}
+
+// ExtEnvVarsMasked says "环境变量（机密值自动掩码保护）"
+// in the language of msgs.
+func (msgs Messages) ExtEnvVarsMasked() string {
+	return Catalog.Format(msgs.locale, "extEnvVarsMasked", nil)
+}
+
+// ExtNameLabel says "名称"
+// in the language the app shows.
+func ExtNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtNameLabel() })
+}
+
+// ExtNameLabel says "名称"
+// in the language of msgs.
+func (msgs Messages) ExtNameLabel() string {
+	return Catalog.Format(msgs.locale, "extNameLabel", nil)
+}
+
+// ExtConnectorNameLabel says "连接器名称"
+// in the language the app shows.
+func ExtConnectorNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorNameLabel() })
+}
+
+// ExtConnectorNameLabel says "连接器名称"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorNameLabel() string {
+	return Catalog.Format(msgs.locale, "extConnectorNameLabel", nil)
+}
+
+// ExtConnectorNamePlaceholder says "例如：GitHub"
+// in the language the app shows.
+func ExtConnectorNamePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorNamePlaceholder() })
+}
+
+// ExtConnectorNamePlaceholder says "例如：GitHub"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "extConnectorNamePlaceholder", nil)
+}
+
+// ExtEndpointURLLabel says "端点 URL"
+// in the language the app shows.
+func ExtEndpointURLLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtEndpointURLLabel() })
+}
+
+// ExtEndpointURLLabel says "端点 URL"
+// in the language of msgs.
+func (msgs Messages) ExtEndpointURLLabel() string {
+	return Catalog.Format(msgs.locale, "extEndpointURLLabel", nil)
+}
+
+// ExtServerEndpointURLLabel says "服务端点 URL"
+// in the language the app shows.
+func ExtServerEndpointURLLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtServerEndpointURLLabel() })
+}
+
+// ExtServerEndpointURLLabel says "服务端点 URL"
+// in the language of msgs.
+func (msgs Messages) ExtServerEndpointURLLabel() string {
+	return Catalog.Format(msgs.locale, "extServerEndpointURLLabel", nil)
+}
+
+// ExtCommandLabel says "启动命令"
+// in the language the app shows.
+func ExtCommandLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtCommandLabel() })
+}
+
+// ExtCommandLabel says "启动命令"
+// in the language of msgs.
+func (msgs Messages) ExtCommandLabel() string {
+	return Catalog.Format(msgs.locale, "extCommandLabel", nil)
+}
+
+// ExtCommandPlaceholder says "例如：npx / uvx / python3"
+// in the language the app shows.
+func ExtCommandPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtCommandPlaceholder() })
+}
+
+// ExtCommandPlaceholder says "例如：npx / uvx / python3"
+// in the language of msgs.
+func (msgs Messages) ExtCommandPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extCommandPlaceholder", nil)
+}
+
+// ExtArgsMultilineLabel says "命令参数（每行一个）"
+// in the language the app shows.
+func ExtArgsMultilineLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtArgsMultilineLabel() })
+}
+
+// ExtArgsMultilineLabel says "命令参数（每行一个）"
+// in the language of msgs.
+func (msgs Messages) ExtArgsMultilineLabel() string {
+	return Catalog.Format(msgs.locale, "extArgsMultilineLabel", nil)
+}
+
+// ExtArgsLabel says "命令参数"
+// in the language the app shows.
+func ExtArgsLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtArgsLabel() })
+}
+
+// ExtArgsLabel says "命令参数"
+// in the language of msgs.
+func (msgs Messages) ExtArgsLabel() string {
+	return Catalog.Format(msgs.locale, "extArgsLabel", nil)
+}
+
+// ExtAddVarBtn says "添加变量"
+// in the language the app shows.
+func ExtAddVarBtn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtAddVarBtn() })
+}
+
+// ExtAddVarBtn says "添加变量"
+// in the language of msgs.
+func (msgs Messages) ExtAddVarBtn() string {
+	return Catalog.Format(msgs.locale, "extAddVarBtn", nil)
+}
+
+// ExtVarNameLabel says "变量名"
+// in the language the app shows.
+func ExtVarNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtVarNameLabel() })
+}
+
+// ExtVarNameLabel says "变量名"
+// in the language of msgs.
+func (msgs Messages) ExtVarNameLabel() string {
+	return Catalog.Format(msgs.locale, "extVarNameLabel", nil)
+}
+
+// ExtVarValueLabel says "变量值"
+// in the language the app shows.
+func ExtVarValueLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtVarValueLabel() })
+}
+
+// ExtVarValueLabel says "变量值"
+// in the language of msgs.
+func (msgs Messages) ExtVarValueLabel() string {
+	return Catalog.Format(msgs.locale, "extVarValueLabel", nil)
+}
+
+// ExtKeyNameLabel says "键名"
+// in the language the app shows.
+func ExtKeyNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtKeyNameLabel() })
+}
+
+// ExtKeyNameLabel says "键名"
+// in the language of msgs.
+func (msgs Messages) ExtKeyNameLabel() string {
+	return Catalog.Format(msgs.locale, "extKeyNameLabel", nil)
+}
+
+// ExtKeyValueLabel says "值"
+// in the language the app shows.
+func ExtKeyValueLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtKeyValueLabel() })
+}
+
+// ExtKeyValueLabel says "值"
+// in the language of msgs.
+func (msgs Messages) ExtKeyValueLabel() string {
+	return Catalog.Format(msgs.locale, "extKeyValueLabel", nil)
+}
+
+// ExtSecretKeepPlaceholder says "••••••••（留空保持不变）"
+// in the language the app shows.
+func ExtSecretKeepPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSecretKeepPlaceholder() })
+}
+
+// ExtSecretKeepPlaceholder says "••••••••（留空保持不变）"
+// in the language of msgs.
+func (msgs Messages) ExtSecretKeepPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extSecretKeepPlaceholder", nil)
+}
+
+// ExtSecretSavedKeepPlaceholder says "••••••••（已保存，留空保持不变）"
+// in the language the app shows.
+func ExtSecretSavedKeepPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSecretSavedKeepPlaceholder() })
+}
+
+// ExtSecretSavedKeepPlaceholder says "••••••••（已保存，留空保持不变）"
+// in the language of msgs.
+func (msgs Messages) ExtSecretSavedKeepPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extSecretSavedKeepPlaceholder", nil)
+}
+
+// ExtRemoveVarLabel says "删除变量"
+// in the language the app shows.
+func ExtRemoveVarLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtRemoveVarLabel() })
+}
+
+// ExtRemoveVarLabel says "删除变量"
+// in the language of msgs.
+func (msgs Messages) ExtRemoveVarLabel() string {
+	return Catalog.Format(msgs.locale, "extRemoveVarLabel", nil)
+}
+
+// ExtRemoveVarRowLabel says "删除变量行"
+// in the language the app shows.
+func ExtRemoveVarRowLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtRemoveVarRowLabel() })
+}
+
+// ExtRemoveVarRowLabel says "删除变量行"
+// in the language of msgs.
+func (msgs Messages) ExtRemoveVarRowLabel() string {
+	return Catalog.Format(msgs.locale, "extRemoveVarRowLabel", nil)
+}
+
+// ExtServerNameLabel says "服务器名称"
+// in the language the app shows.
+func ExtServerNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtServerNameLabel() })
+}
+
+// ExtServerNameLabel says "服务器名称"
+// in the language of msgs.
+func (msgs Messages) ExtServerNameLabel() string {
+	return Catalog.Format(msgs.locale, "extServerNameLabel", nil)
+}
+
+// ExtServerNamePlaceholder says "例如：GitHub / Postgres"
+// in the language the app shows.
+func ExtServerNamePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtServerNamePlaceholder() })
+}
+
+// ExtServerNamePlaceholder says "例如：GitHub / Postgres"
+// in the language of msgs.
+func (msgs Messages) ExtServerNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "extServerNamePlaceholder", nil)
+}
+
+// ExtScopeLabel says "配置作用域"
+// in the language the app shows.
+func ExtScopeLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeLabel() })
+}
+
+// ExtScopeLabel says "配置作用域"
+// in the language of msgs.
+func (msgs Messages) ExtScopeLabel() string {
+	return Catalog.Format(msgs.locale, "extScopeLabel", nil)
+}
+
+// ExtScopeUser says "用户级"
+// in the language the app shows.
+func ExtScopeUser() string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeUser() })
+}
+
+// ExtScopeUser says "用户级"
+// in the language of msgs.
+func (msgs Messages) ExtScopeUser() string {
+	return Catalog.Format(msgs.locale, "extScopeUser", nil)
+}
+
+// ExtScopeProject says "项目级"
+// in the language the app shows.
+func ExtScopeProject() string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeProject() })
+}
+
+// ExtScopeProject says "项目级"
+// in the language of msgs.
+func (msgs Messages) ExtScopeProject() string {
+	return Catalog.Format(msgs.locale, "extScopeProject", nil)
+}
+
+// ExtTransportLabel says "传输协议"
+// in the language the app shows.
+func ExtTransportLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtTransportLabel() })
+}
+
+// ExtTransportLabel says "传输协议"
+// in the language of msgs.
+func (msgs Messages) ExtTransportLabel() string {
+	return Catalog.Format(msgs.locale, "extTransportLabel", nil)
+}
+
+// ExtSwitchPinnedDetail says "直接向模型暴露全部工具，跳过按需搜索代理。"
+// in the language the app shows.
+func ExtSwitchPinnedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSwitchPinnedDetail() })
+}
+
+// ExtSwitchPinnedDetail says "直接向模型暴露全部工具，跳过按需搜索代理。"
+// in the language of msgs.
+func (msgs Messages) ExtSwitchPinnedDetail() string {
+	return Catalog.Format(msgs.locale, "extSwitchPinnedDetail", nil)
+}
+
+// ExtSwitchPerSessionDetail says "每个会话启动独立进程与上下文，不跨会话复用。"
+// in the language the app shows.
+func ExtSwitchPerSessionDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSwitchPerSessionDetail() })
+}
+
+// ExtSwitchPerSessionDetail says "每个会话启动独立进程与上下文，不跨会话复用。"
+// in the language of msgs.
+func (msgs Messages) ExtSwitchPerSessionDetail() string {
+	return Catalog.Format(msgs.locale, "extSwitchPerSessionDetail", nil)
+}
+
+// ExtSwitchTrustRODetail says "信任服务端声明的只读非破坏性注解以减少重复审批。"
+// in the language the app shows.
+func ExtSwitchTrustRODetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSwitchTrustRODetail() })
+}
+
+// ExtSwitchTrustRODetail says "信任服务端声明的只读非破坏性注解以减少重复审批。"
+// in the language of msgs.
+func (msgs Messages) ExtSwitchTrustRODetail() string {
+	return Catalog.Format(msgs.locale, "extSwitchTrustRODetail", nil)
+}
+
+// ExtSavedConnectorNotice says "已保存连接器「{name}」。"
+// in the language the app shows.
+func ExtSavedConnectorNotice(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtSavedConnectorNotice(name) })
+}
+
+// ExtSavedConnectorNotice says "已保存连接器「{name}」。"
+// in the language of msgs.
+func (msgs Messages) ExtSavedConnectorNotice(name string) string {
+	return Catalog.Format(msgs.locale, "extSavedConnectorNotice", map[string]any{"name": name})
+}
+
+// ExtErrBadName says "请填写有效的服务器名称。"
+// in the language the app shows.
+func ExtErrBadName() string {
+	return i18n.Say(func(l string) string { return In(l).ExtErrBadName() })
+}
+
+// ExtErrBadName says "请填写有效的服务器名称。"
+// in the language of msgs.
+func (msgs Messages) ExtErrBadName() string {
+	return Catalog.Format(msgs.locale, "extErrBadName", nil)
+}
+
+// ExtErrBadCommand says "stdio 模式下必须填写启动命令。"
+// in the language the app shows.
+func ExtErrBadCommand() string {
+	return i18n.Say(func(l string) string { return In(l).ExtErrBadCommand() })
+}
+
+// ExtErrBadCommand says "stdio 模式下必须填写启动命令。"
+// in the language of msgs.
+func (msgs Messages) ExtErrBadCommand() string {
+	return Catalog.Format(msgs.locale, "extErrBadCommand", nil)
+}
+
+// ExtErrBadURL says "远程连接器 URL 必须以 http:// 或 https:// 开头。"
+// in the language the app shows.
+func ExtErrBadURL() string {
+	return i18n.Say(func(l string) string { return In(l).ExtErrBadURL() })
+}
+
+// ExtErrBadURL says "远程连接器 URL 必须以 http:// 或 https:// 开头。"
+// in the language of msgs.
+func (msgs Messages) ExtErrBadURL() string {
+	return Catalog.Format(msgs.locale, "extErrBadURL", nil)
+}
+
+// ExtErrBadVar says "存在不合法的环境变量名或 HTTP 请求头名称。"
+// in the language the app shows.
+func ExtErrBadVar() string {
+	return i18n.Say(func(l string) string { return In(l).ExtErrBadVar() })
+}
+
+// ExtErrBadVar says "存在不合法的环境变量名或 HTTP 请求头名称。"
+// in the language of msgs.
+func (msgs Messages) ExtErrBadVar() string {
+	return Catalog.Format(msgs.locale, "extErrBadVar", nil)
+}
+
+// ExtErrValidationFailed says "连接器配置校验失败，请检查表单内容。"
+// in the language the app shows.
+func ExtErrValidationFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ExtErrValidationFailed() })
+}
+
+// ExtErrValidationFailed says "连接器配置校验失败，请检查表单内容。"
+// in the language of msgs.
+func (msgs Messages) ExtErrValidationFailed() string {
+	return Catalog.Format(msgs.locale, "extErrValidationFailed", nil)
+}
+
+// ExtPluginVarsTitle says "插件连接器变量（${NAME}）"
+// in the language the app shows.
+func ExtPluginVarsTitle(NAME string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginVarsTitle(NAME) })
+}
+
+// ExtPluginVarsTitle says "插件连接器变量（${NAME}）"
+// in the language of msgs.
+func (msgs Messages) ExtPluginVarsTitle(NAME string) string {
+	return Catalog.Format(msgs.locale, "extPluginVarsTitle", map[string]any{"NAME": NAME})
+}
+
+// ExtPluginVarsEmpty says "该插件连接器未声明需要填写的 ${NAME} 变量。"
+// in the language the app shows.
+func ExtPluginVarsEmpty(NAME string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginVarsEmpty(NAME) })
+}
+
+// ExtPluginVarsEmpty says "该插件连接器未声明需要填写的 ${NAME} 变量。"
+// in the language of msgs.
+func (msgs Messages) ExtPluginVarsEmpty(NAME string) string {
+	return Catalog.Format(msgs.locale, "extPluginVarsEmpty", map[string]any{"NAME": NAME})
+}
+
+// ExtPluginVarPlaceholder says "输入变量值"
+// in the language the app shows.
+func ExtPluginVarPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginVarPlaceholder() })
+}
+
+// ExtPluginVarPlaceholder says "输入变量值"
+// in the language of msgs.
+func (msgs Messages) ExtPluginVarPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extPluginVarPlaceholder", nil)
+}
+
+// ExtPluginVarSecretPlaceholder says "••••••••（已填写，输入新值替换或点清除）"
+// in the language the app shows.
+func ExtPluginVarSecretPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).ExtPluginVarSecretPlaceholder() })
+}
+
+// ExtPluginVarSecretPlaceholder says "••••••••（已填写，输入新值替换或点清除）"
+// in the language of msgs.
+func (msgs Messages) ExtPluginVarSecretPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extPluginVarSecretPlaceholder", nil)
+}
+
+// ExtBadgeRequired says "必填"
+// in the language the app shows.
+func ExtBadgeRequired() string {
+	return i18n.Say(func(l string) string { return In(l).ExtBadgeRequired() })
+}
+
+// ExtBadgeRequired says "必填"
+// in the language of msgs.
+func (msgs Messages) ExtBadgeRequired() string {
+	return Catalog.Format(msgs.locale, "extBadgeRequired", nil)
+}
+
+// ExtBadgeSet says "已填"
+// in the language the app shows.
+func ExtBadgeSet() string {
+	return i18n.Say(func(l string) string { return In(l).ExtBadgeSet() })
+}
+
+// ExtBadgeSet says "已填"
+// in the language of msgs.
+func (msgs Messages) ExtBadgeSet() string {
+	return Catalog.Format(msgs.locale, "extBadgeSet", nil)
+}
+
+// ExtClearNamed says "清除 {name}"
+// in the language the app shows.
+func ExtClearNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtClearNamed(name) })
+}
+
+// ExtClearNamed says "清除 {name}"
+// in the language of msgs.
+func (msgs Messages) ExtClearNamed(name string) string {
+	return Catalog.Format(msgs.locale, "extClearNamed", map[string]any{"name": name})
+}
+
+// ExtSaveVarsBtn says "保存变量"
+// in the language the app shows.
+func ExtSaveVarsBtn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtSaveVarsBtn() })
+}
+
+// ExtSaveVarsBtn says "保存变量"
+// in the language of msgs.
+func (msgs Messages) ExtSaveVarsBtn() string {
+	return Catalog.Format(msgs.locale, "extSaveVarsBtn", nil)
+}
+
+// ExtStateConnected says "已连接"
+// in the language the app shows.
+func ExtStateConnected() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateConnected() })
+}
+
+// ExtStateConnected says "已连接"
+// in the language of msgs.
+func (msgs Messages) ExtStateConnected() string {
+	return Catalog.Format(msgs.locale, "extStateConnected", nil)
+}
+
+// ExtStateConnecting says "连接中"
+// in the language the app shows.
+func ExtStateConnecting() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateConnecting() })
+}
+
+// ExtStateConnecting says "连接中"
+// in the language of msgs.
+func (msgs Messages) ExtStateConnecting() string {
+	return Catalog.Format(msgs.locale, "extStateConnecting", nil)
+}
+
+// ExtStateReconnecting says "重连中"
+// in the language the app shows.
+func ExtStateReconnecting() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateReconnecting() })
+}
+
+// ExtStateReconnecting says "重连中"
+// in the language of msgs.
+func (msgs Messages) ExtStateReconnecting() string {
+	return Catalog.Format(msgs.locale, "extStateReconnecting", nil)
+}
+
+// ExtStateReconnectingAt says "重连中 ({at}/{of})"
+// in the language the app shows.
+func ExtStateReconnectingAt(at int, of int) string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateReconnectingAt(at, of) })
+}
+
+// ExtStateReconnectingAt says "重连中 ({at}/{of})"
+// in the language of msgs.
+func (msgs Messages) ExtStateReconnectingAt(at int, of int) string {
+	return Catalog.Format(msgs.locale, "extStateReconnectingAt", map[string]any{"at": at, "of": of})
+}
+
+// ExtStateMissing says "缺少变量"
+// in the language the app shows.
+func ExtStateMissing() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateMissing() })
+}
+
+// ExtStateMissing says "缺少变量"
+// in the language of msgs.
+func (msgs Messages) ExtStateMissing() string {
+	return Catalog.Format(msgs.locale, "extStateMissing", nil)
+}
+
+// ExtStateFailed says "连接失败"
+// in the language the app shows.
+func ExtStateFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateFailed() })
+}
+
+// ExtStateFailed says "连接失败"
+// in the language of msgs.
+func (msgs Messages) ExtStateFailed() string {
+	return Catalog.Format(msgs.locale, "extStateFailed", nil)
+}
+
+// ExtStateDisabled says "已停用"
+// in the language the app shows.
+func ExtStateDisabled() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStateDisabled() })
+}
+
+// ExtStateDisabled says "已停用"
+// in the language of msgs.
+func (msgs Messages) ExtStateDisabled() string {
+	return Catalog.Format(msgs.locale, "extStateDisabled", nil)
+}
+
+// ExtLoginExpired says "授权已过期"
+// in the language the app shows.
+func ExtLoginExpired() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLoginExpired() })
+}
+
+// ExtLoginExpired says "授权已过期"
+// in the language of msgs.
+func (msgs Messages) ExtLoginExpired() string {
+	return Catalog.Format(msgs.locale, "extLoginExpired", nil)
+}
+
+// ExtLoginScope says "需补充权限"
+// in the language the app shows.
+func ExtLoginScope() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLoginScope() })
+}
+
+// ExtLoginScope says "需补充权限"
+// in the language of msgs.
+func (msgs Messages) ExtLoginScope() string {
+	return Catalog.Format(msgs.locale, "extLoginScope", nil)
+}
+
+// ExtLoginIssuer says "需重新验证"
+// in the language the app shows.
+func ExtLoginIssuer() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLoginIssuer() })
+}
+
+// ExtLoginIssuer says "需重新验证"
+// in the language of msgs.
+func (msgs Messages) ExtLoginIssuer() string {
+	return Catalog.Format(msgs.locale, "extLoginIssuer", nil)
+}
+
+// ExtLoginNeeded says "需要 OAuth 登录"
+// in the language the app shows.
+func ExtLoginNeeded() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLoginNeeded() })
+}
+
+// ExtLoginNeeded says "需要 OAuth 登录"
+// in the language of msgs.
+func (msgs Messages) ExtLoginNeeded() string {
+	return Catalog.Format(msgs.locale, "extLoginNeeded", nil)
+}
+
+// ExtHookStatusOK says "正常"
+// in the language the app shows.
+func ExtHookStatusOK() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookStatusOK() })
+}
+
+// ExtHookStatusOK says "正常"
+// in the language of msgs.
+func (msgs Messages) ExtHookStatusOK() string {
+	return Catalog.Format(msgs.locale, "extHookStatusOK", nil)
+}
+
+// ExtHookStatusBlocked says "已阻断"
+// in the language the app shows.
+func ExtHookStatusBlocked() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookStatusBlocked() })
+}
+
+// ExtHookStatusBlocked says "已阻断"
+// in the language of msgs.
+func (msgs Messages) ExtHookStatusBlocked() string {
+	return Catalog.Format(msgs.locale, "extHookStatusBlocked", nil)
+}
+
+// ExtHookStatusUntrusted says "未信任"
+// in the language the app shows.
+func ExtHookStatusUntrusted() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookStatusUntrusted() })
+}
+
+// ExtHookStatusUntrusted says "未信任"
+// in the language of msgs.
+func (msgs Messages) ExtHookStatusUntrusted() string {
+	return Catalog.Format(msgs.locale, "extHookStatusUntrusted", nil)
+}
+
+// ExtHookStatusFailed says "失败"
+// in the language the app shows.
+func ExtHookStatusFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookStatusFailed() })
+}
+
+// ExtHookStatusFailed says "失败"
+// in the language of msgs.
+func (msgs Messages) ExtHookStatusFailed() string {
+	return Catalog.Format(msgs.locale, "extHookStatusFailed", nil)
+}
+
+// ExtHookStatusTimeout says "超时"
+// in the language the app shows.
+func ExtHookStatusTimeout() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookStatusTimeout() })
+}
+
+// ExtHookStatusTimeout says "超时"
+// in the language of msgs.
+func (msgs Messages) ExtHookStatusTimeout() string {
+	return Catalog.Format(msgs.locale, "extHookStatusTimeout", nil)
+}
+
+// ExtHookStatusAsync says "后台"
+// in the language the app shows.
+func ExtHookStatusAsync() string {
+	return i18n.Say(func(l string) string { return In(l).ExtHookStatusAsync() })
+}
+
+// ExtHookStatusAsync says "后台"
+// in the language of msgs.
+func (msgs Messages) ExtHookStatusAsync() string {
+	return Catalog.Format(msgs.locale, "extHookStatusAsync", nil)
+}
+
+// ExtScopeSkillWorkspace says "项目 · {origin}"
+// in the language the app shows.
+func ExtScopeSkillWorkspace(origin string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeSkillWorkspace(origin) })
+}
+
+// ExtScopeSkillWorkspace says "项目 · {origin}"
+// in the language of msgs.
+func (msgs Messages) ExtScopeSkillWorkspace(origin string) string {
+	return Catalog.Format(msgs.locale, "extScopeSkillWorkspace", map[string]any{"origin": origin})
+}
+
+// ExtScopeSkillUser says "个人 · {origin}"
+// in the language the app shows.
+func ExtScopeSkillUser(origin string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeSkillUser(origin) })
+}
+
+// ExtScopeSkillUser says "个人 · {origin}"
+// in the language of msgs.
+func (msgs Messages) ExtScopeSkillUser(origin string) string {
+	return Catalog.Format(msgs.locale, "extScopeSkillUser", map[string]any{"origin": origin})
+}
+
+// ExtScopeSkillMagpie says "Magpie 只读"
+// in the language the app shows.
+func ExtScopeSkillMagpie() string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeSkillMagpie() })
+}
+
+// ExtScopeSkillMagpie says "Magpie 只读"
+// in the language of msgs.
+func (msgs Messages) ExtScopeSkillMagpie() string {
+	return Catalog.Format(msgs.locale, "extScopeSkillMagpie", nil)
+}
+
+// ExtScopeSkillPlugin says "插件合集"
+// in the language the app shows.
+func ExtScopeSkillPlugin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtScopeSkillPlugin() })
+}
+
+// ExtScopeSkillPlugin says "插件合集"
+// in the language of msgs.
+func (msgs Messages) ExtScopeSkillPlugin() string {
+	return Catalog.Format(msgs.locale, "extScopeSkillPlugin", nil)
+}
+
+// EnvRegSectionQuickPanels says "快捷入口"
+// in the language the app shows.
+func EnvRegSectionQuickPanels() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionQuickPanels() })
+}
+
+// EnvRegSectionQuickPanels says "快捷入口"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionQuickPanels() string {
+	return Catalog.Format(msgs.locale, "envRegSectionQuickPanels", nil)
+}
+
+// EnvRegSectionScripts says "项目脚本"
+// in the language the app shows.
+func EnvRegSectionScripts() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionScripts() })
+}
+
+// EnvRegSectionScripts says "项目脚本"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionScripts() string {
+	return Catalog.Format(msgs.locale, "envRegSectionScripts", nil)
+}
+
+// EnvRegSectionSubagents says "子代理"
+// in the language the app shows.
+func EnvRegSectionSubagents() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionSubagents() })
+}
+
+// EnvRegSectionSubagents says "子代理"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionSubagents() string {
+	return Catalog.Format(msgs.locale, "envRegSectionSubagents", nil)
+}
+
+// EnvRegSectionSideQuestions says "侧边提问"
+// in the language the app shows.
+func EnvRegSectionSideQuestions() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionSideQuestions() })
+}
+
+// EnvRegSectionSideQuestions says "侧边提问"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionSideQuestions() string {
+	return Catalog.Format(msgs.locale, "envRegSectionSideQuestions", nil)
+}
+
+// EnvRegSectionJobs says "后台任务"
+// in the language the app shows.
+func EnvRegSectionJobs() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionJobs() })
+}
+
+// EnvRegSectionJobs says "后台任务"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionJobs() string {
+	return Catalog.Format(msgs.locale, "envRegSectionJobs", nil)
+}
+
+// EnvRegSectionWakeups says "定时任务"
+// in the language the app shows.
+func EnvRegSectionWakeups() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionWakeups() })
+}
+
+// EnvRegSectionWakeups says "定时任务"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionWakeups() string {
+	return Catalog.Format(msgs.locale, "envRegSectionWakeups", nil)
+}
+
+// EnvRegSectionSkills says "已用技能"
+// in the language the app shows.
+func EnvRegSectionSkills() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionSkills() })
+}
+
+// EnvRegSectionSkills says "已用技能"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionSkills() string {
+	return Catalog.Format(msgs.locale, "envRegSectionSkills", nil)
+}
+
+// EnvRegSectionCompactions says "压缩记录"
+// in the language the app shows.
+func EnvRegSectionCompactions() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegSectionCompactions() })
+}
+
+// EnvRegSectionCompactions says "压缩记录"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionCompactions() string {
+	return Catalog.Format(msgs.locale, "envRegSectionCompactions", nil)
+}
+
+// EnvRegQuickReview says "审查"
+// in the language the app shows.
+func EnvRegQuickReview() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegQuickReview() })
+}
+
+// EnvRegQuickReview says "审查"
+// in the language of msgs.
+func (msgs Messages) EnvRegQuickReview() string {
+	return Catalog.Format(msgs.locale, "envRegQuickReview", nil)
+}
+
+// EnvRegQuickFiles says "文件"
+// in the language the app shows.
+func EnvRegQuickFiles() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegQuickFiles() })
+}
+
+// EnvRegQuickFiles says "文件"
+// in the language of msgs.
+func (msgs Messages) EnvRegQuickFiles() string {
+	return Catalog.Format(msgs.locale, "envRegQuickFiles", nil)
+}
+
+// EnvRegQuickTerminal says "终端"
+// in the language the app shows.
+func EnvRegQuickTerminal() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegQuickTerminal() })
+}
+
+// EnvRegQuickTerminal says "终端"
+// in the language of msgs.
+func (msgs Messages) EnvRegQuickTerminal() string {
+	return Catalog.Format(msgs.locale, "envRegQuickTerminal", nil)
+}
+
+// EnvRegQuickPlugins says "插件"
+// in the language the app shows.
+func EnvRegQuickPlugins() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegQuickPlugins() })
+}
+
+// EnvRegQuickPlugins says "插件"
+// in the language of msgs.
+func (msgs Messages) EnvRegQuickPlugins() string {
+	return Catalog.Format(msgs.locale, "envRegQuickPlugins", nil)
+}
+
+// EnvRegPluginsMarket says "插件市场"
+// in the language the app shows.
+func EnvRegPluginsMarket() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegPluginsMarket() })
+}
+
+// EnvRegPluginsMarket says "插件市场"
+// in the language of msgs.
+func (msgs Messages) EnvRegPluginsMarket() string {
+	return Catalog.Format(msgs.locale, "envRegPluginsMarket", nil)
+}
+
+// EnvRegPluginsEmpty says "暂无已安装插件面板"
+// in the language the app shows.
+func EnvRegPluginsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegPluginsEmpty() })
+}
+
+// EnvRegPluginsEmpty says "暂无已安装插件面板"
+// in the language of msgs.
+func (msgs Messages) EnvRegPluginsEmpty() string {
+	return Catalog.Format(msgs.locale, "envRegPluginsEmpty", nil)
+}
+
+// EnvRegOpenAction says "打开"
+// in the language the app shows.
+func EnvRegOpenAction() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegOpenAction() })
+}
+
+// EnvRegOpenAction says "打开"
+// in the language of msgs.
+func (msgs Messages) EnvRegOpenAction() string {
+	return Catalog.Format(msgs.locale, "envRegOpenAction", nil)
+}
+
+// EnvRegViewAllAction says "查看全部"
+// in the language the app shows.
+func EnvRegViewAllAction() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegViewAllAction() })
+}
+
+// EnvRegViewAllAction says "查看全部"
+// in the language of msgs.
+func (msgs Messages) EnvRegViewAllAction() string {
+	return Catalog.Format(msgs.locale, "envRegViewAllAction", nil)
+}
+
+// EnvRegAddProjectScript says "添加项目脚本"
+// in the language the app shows.
+func EnvRegAddProjectScript() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegAddProjectScript() })
+}
+
+// EnvRegAddProjectScript says "添加项目脚本"
+// in the language of msgs.
+func (msgs Messages) EnvRegAddProjectScript() string {
+	return Catalog.Format(msgs.locale, "envRegAddProjectScript", nil)
+}
+
+// EnvRegAddScript says "添加脚本"
+// in the language the app shows.
+func EnvRegAddScript() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegAddScript() })
+}
+
+// EnvRegAddScript says "添加脚本"
+// in the language of msgs.
+func (msgs Messages) EnvRegAddScript() string {
+	return Catalog.Format(msgs.locale, "envRegAddScript", nil)
+}
+
+// EnvRegScriptActions says "脚本菜单"
+// in the language the app shows.
+func EnvRegScriptActions() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegScriptActions() })
+}
+
+// EnvRegScriptActions says "脚本菜单"
+// in the language of msgs.
+func (msgs Messages) EnvRegScriptActions() string {
+	return Catalog.Format(msgs.locale, "envRegScriptActions", nil)
+}
+
+// EnvRegFromRepoFile says "来自 .plume/scripts.json"
+// in the language the app shows.
+func EnvRegFromRepoFile() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegFromRepoFile() })
+}
+
+// EnvRegFromRepoFile says "来自 .plume/scripts.json"
+// in the language of msgs.
+func (msgs Messages) EnvRegFromRepoFile() string {
+	return Catalog.Format(msgs.locale, "envRegFromRepoFile", nil)
+}
+
+// EnvRegRunScriptTip says "运行 {name}"
+// in the language the app shows.
+func EnvRegRunScriptTip(name string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegRunScriptTip(name) })
+}
+
+// EnvRegRunScriptTip says "运行 {name}"
+// in the language of msgs.
+func (msgs Messages) EnvRegRunScriptTip(name string) string {
+	return Catalog.Format(msgs.locale, "envRegRunScriptTip", map[string]any{"name": name})
+}
+
+// EnvRegEditScriptLabel says "编辑 {name}"
+// in the language the app shows.
+func EnvRegEditScriptLabel(name string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegEditScriptLabel(name) })
+}
+
+// EnvRegEditScriptLabel says "编辑 {name}"
+// in the language of msgs.
+func (msgs Messages) EnvRegEditScriptLabel(name string) string {
+	return Catalog.Format(msgs.locale, "envRegEditScriptLabel", map[string]any{"name": name})
+}
+
+// EnvRegImportLabel says "导入 {name}"
+// in the language the app shows.
+func EnvRegImportLabel(name string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegImportLabel(name) })
+}
+
+// EnvRegImportLabel says "导入 {name}"
+// in the language of msgs.
+func (msgs Messages) EnvRegImportLabel(name string) string {
+	return Catalog.Format(msgs.locale, "envRegImportLabel", map[string]any{"name": name})
+}
+
+// EnvRegOpenPortTip says "打开 {url}"
+// in the language the app shows.
+func EnvRegOpenPortTip(url string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegOpenPortTip(url) })
+}
+
+// EnvRegOpenPortTip says "打开 {url}"
+// in the language of msgs.
+func (msgs Messages) EnvRegOpenPortTip(url string) string {
+	return Catalog.Format(msgs.locale, "envRegOpenPortTip", map[string]any{"url": url})
+}
+
+// EnvRegMonitorBadge says "监视"
+// in the language the app shows.
+func EnvRegMonitorBadge() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegMonitorBadge() })
+}
+
+// EnvRegMonitorBadge says "监视"
+// in the language of msgs.
+func (msgs Messages) EnvRegMonitorBadge() string {
+	return Catalog.Format(msgs.locale, "envRegMonitorBadge", nil)
+}
+
+// EnvRegMonitorTip says "有新输出就会叫醒 agent，每送一批就是一轮"
+// in the language the app shows.
+func EnvRegMonitorTip() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegMonitorTip() })
+}
+
+// EnvRegMonitorTip says "有新输出就会叫醒 agent，每送一批就是一轮"
+// in the language of msgs.
+func (msgs Messages) EnvRegMonitorTip() string {
+	return Catalog.Format(msgs.locale, "envRegMonitorTip", nil)
+}
+
+// EnvRegStopAction says "停止"
+// in the language the app shows.
+func EnvRegStopAction() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegStopAction() })
+}
+
+// EnvRegStopAction says "停止"
+// in the language of msgs.
+func (msgs Messages) EnvRegStopAction() string {
+	return Catalog.Format(msgs.locale, "envRegStopAction", nil)
+}
+
+// EnvRegCancelAction says "取消"
+// in the language the app shows.
+func EnvRegCancelAction() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegCancelAction() })
+}
+
+// EnvRegCancelAction says "取消"
+// in the language of msgs.
+func (msgs Messages) EnvRegCancelAction() string {
+	return Catalog.Format(msgs.locale, "envRegCancelAction", nil)
+}
+
+// EnvRegPlanCheckIn says "检查"
+// in the language the app shows.
+func EnvRegPlanCheckIn() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegPlanCheckIn() })
+}
+
+// EnvRegPlanCheckIn says "检查"
+// in the language of msgs.
+func (msgs Messages) EnvRegPlanCheckIn() string {
+	return Catalog.Format(msgs.locale, "envRegPlanCheckIn", nil)
+}
+
+// EnvRegPlanPrompt says "定时任务"
+// in the language the app shows.
+func EnvRegPlanPrompt() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegPlanPrompt() })
+}
+
+// EnvRegPlanPrompt says "定时任务"
+// in the language of msgs.
+func (msgs Messages) EnvRegPlanPrompt() string {
+	return Catalog.Format(msgs.locale, "envRegPlanPrompt", nil)
+}
+
+// EnvRegPlanLoop says "轮询"
+// in the language the app shows.
+func EnvRegPlanLoop() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegPlanLoop() })
+}
+
+// EnvRegPlanLoop says "轮询"
+// in the language of msgs.
+func (msgs Messages) EnvRegPlanLoop() string {
+	return Catalog.Format(msgs.locale, "envRegPlanLoop", nil)
+}
+
+// EnvRegNextAt says "下次 {when}"
+// in the language the app shows.
+func EnvRegNextAt(when string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegNextAt(when) })
+}
+
+// EnvRegNextAt says "下次 {when}"
+// in the language of msgs.
+func (msgs Messages) EnvRegNextAt(when string) string {
+	return Catalog.Format(msgs.locale, "envRegNextAt", map[string]any{"when": when})
+}
+
+// EnvRegExpiresAt says "{when} 到期"
+// in the language the app shows.
+func EnvRegExpiresAt(when string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegExpiresAt(when) })
+}
+
+// EnvRegExpiresAt says "{when} 到期"
+// in the language of msgs.
+func (msgs Messages) EnvRegExpiresAt(when string) string {
+	return Catalog.Format(msgs.locale, "envRegExpiresAt", map[string]any{"when": when})
+}
+
+// EnvRegCompactionCount says "压缩过 {count} 次"
+// in the language the app shows.
+func EnvRegCompactionCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegCompactionCount(count) })
+}
+
+// EnvRegCompactionCount says "压缩过 {count} 次"
+// in the language of msgs.
+func (msgs Messages) EnvRegCompactionCount(count int) string {
+	return Catalog.Format(msgs.locale, "envRegCompactionCount", map[string]any{"count": count})
+}
+
+// EnvRegJobsAttention says "{count} 个监视在跑"
+// in the language the app shows.
+func EnvRegJobsAttention(count int) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegJobsAttention(count) })
+}
+
+// EnvRegJobsAttention says "{count} 个监视在跑"
+// in the language of msgs.
+func (msgs Messages) EnvRegJobsAttention(count int) string {
+	return Catalog.Format(msgs.locale, "envRegJobsAttention", map[string]any{"count": count})
+}
+
+// EnvRegWakeupsCheckInCount says "{count} 个检查"
+// in the language the app shows.
+func EnvRegWakeupsCheckInCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegWakeupsCheckInCount(count) })
+}
+
+// EnvRegWakeupsCheckInCount says "{count} 个检查"
+// in the language of msgs.
+func (msgs Messages) EnvRegWakeupsCheckInCount(count int) string {
+	return Catalog.Format(msgs.locale, "envRegWakeupsCheckInCount", map[string]any{"count": count})
+}
+
+// EnvRegWakeupsPromptCount says "{count} 个定时任务"
+// in the language the app shows.
+func EnvRegWakeupsPromptCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegWakeupsPromptCount(count) })
+}
+
+// EnvRegWakeupsPromptCount says "{count} 个定时任务"
+// in the language of msgs.
+func (msgs Messages) EnvRegWakeupsPromptCount(count int) string {
+	return Catalog.Format(msgs.locale, "envRegWakeupsPromptCount", map[string]any{"count": count})
+}
+
+// EnvRegWakeupsLoopCount says "{count} 个轮询"
+// in the language the app shows.
+func EnvRegWakeupsLoopCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegWakeupsLoopCount(count) })
+}
+
+// EnvRegWakeupsLoopCount says "{count} 个轮询"
+// in the language of msgs.
+func (msgs Messages) EnvRegWakeupsLoopCount(count int) string {
+	return Catalog.Format(msgs.locale, "envRegWakeupsLoopCount", map[string]any{"count": count})
+}
+
+// EnvRegWakeupsAttention says "{items}待触发"
+// in the language the app shows.
+func EnvRegWakeupsAttention(items string) string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegWakeupsAttention(items) })
+}
+
+// EnvRegWakeupsAttention says "{items}待触发"
+// in the language of msgs.
+func (msgs Messages) EnvRegWakeupsAttention(items string) string {
+	return Catalog.Format(msgs.locale, "envRegWakeupsAttention", map[string]any{"items": items})
+}
+
+// EnvRegWakeupsSep says "、"
+// in the language the app shows.
+func EnvRegWakeupsSep() string {
+	return i18n.Say(func(l string) string { return In(l).EnvRegWakeupsSep() })
+}
+
+// EnvRegWakeupsSep says "、"
+// in the language of msgs.
+func (msgs Messages) EnvRegWakeupsSep() string {
+	return Catalog.Format(msgs.locale, "envRegWakeupsSep", nil)
+}
+
+// ExtUpdatedPluginVarsNotice says "已更新插件连接器「{name}」变量。"
+// in the language the app shows.
+func ExtUpdatedPluginVarsNotice(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtUpdatedPluginVarsNotice(name) })
+}
+
+// ExtUpdatedPluginVarsNotice says "已更新插件连接器「{name}」变量。"
+// in the language of msgs.
+func (msgs Messages) ExtUpdatedPluginVarsNotice(name string) string {
+	return Catalog.Format(msgs.locale, "extUpdatedPluginVarsNotice", map[string]any{"name": name})
+}
+
+// ExtReserveStatusDefault says "默认状态"
+// in the language the app shows.
+func ExtReserveStatusDefault() string {
+	return i18n.Say(func(l string) string { return In(l).ExtReserveStatusDefault() })
+}
+
+// ExtReserveStatusDefault says "默认状态"
+// in the language of msgs.
+func (msgs Messages) ExtReserveStatusDefault() string {
+	return Catalog.Format(msgs.locale, "extReserveStatusDefault", nil)
+}
+
+// ExtReserveStatusEnabled says "已保留启用"
+// in the language the app shows.
+func ExtReserveStatusEnabled() string {
+	return i18n.Say(func(l string) string { return In(l).ExtReserveStatusEnabled() })
+}
+
+// ExtReserveStatusEnabled says "已保留启用"
+// in the language of msgs.
+func (msgs Messages) ExtReserveStatusEnabled() string {
+	return Catalog.Format(msgs.locale, "extReserveStatusEnabled", nil)
+}
+
+// ExtReserveStatusDisabled says "已保留停用"
+// in the language the app shows.
+func ExtReserveStatusDisabled() string {
+	return i18n.Say(func(l string) string { return In(l).ExtReserveStatusDisabled() })
+}
+
+// ExtReserveStatusDisabled says "已保留停用"
+// in the language of msgs.
+func (msgs Messages) ExtReserveStatusDisabled() string {
+	return Catalog.Format(msgs.locale, "extReserveStatusDisabled", nil)
+}
+
+// ExtReserveEnvCount says "环境变量 {count} 项"
+// in the language the app shows.
+func ExtReserveEnvCount(count string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtReserveEnvCount(count) })
+}
+
+// ExtReserveEnvCount says "环境变量 {count} 项"
+// in the language of msgs.
+func (msgs Messages) ExtReserveEnvCount(count string) string {
+	return Catalog.Format(msgs.locale, "extReserveEnvCount", map[string]any{"count": count})
+}
+
+// ExtConnectorExternalNotice says "该连接器由外部资源库只读托管，仅支持管理下方单工具「始终允许」权限。"
+// in the language the app shows.
+func ExtConnectorExternalNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorExternalNotice() })
+}
+
+// ExtConnectorExternalNotice says "该连接器由外部资源库只读托管，仅支持管理下方单工具「始终允许」权限。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorExternalNotice() string {
+	return Catalog.Format(msgs.locale, "extConnectorExternalNotice", nil)
+}
+
+// ExtConnectorPluginNotice says "该连接器由插件 .mcp.json 声明，可启停、填写变量并管理下方单工具「始终允许」权限。"
+// in the language the app shows.
+func ExtConnectorPluginNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorPluginNotice() })
+}
+
+// ExtConnectorPluginNotice says "该连接器由插件 .mcp.json 声明，可启停、填写变量并管理下方单工具「始终允许」权限。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorPluginNotice() string {
+	return Catalog.Format(msgs.locale, "extConnectorPluginNotice", nil)
+}
+
+// ExtConnectorTrustROHint says "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。"
+// in the language the app shows.
+func ExtConnectorTrustROHint() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorTrustROHint() })
+}
+
+// ExtConnectorTrustROHint says "开启后，带只读注解且非破坏性的工具在非严格审批模式下免逐次确认。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorTrustROHint() string {
+	return Catalog.Format(msgs.locale, "extConnectorTrustROHint", nil)
+}
+
+// ExtConnectorNoTools says "当前未暴露任何工具（请先连接服务器）。"
+// in the language the app shows.
+func ExtConnectorNoTools() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorNoTools() })
+}
+
+// ExtConnectorNoTools says "当前未暴露任何工具（请先连接服务器）。"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorNoTools() string {
+	return Catalog.Format(msgs.locale, "extConnectorNoTools", nil)
+}
+
+// ExtConnectorToolDestructive says "破坏性"
+// in the language the app shows.
+func ExtConnectorToolDestructive() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorToolDestructive() })
+}
+
+// ExtConnectorToolDestructive says "破坏性"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolDestructive() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolDestructive", nil)
+}
+
+// ExtConnectorToolReadOnly says "只读注解"
+// in the language the app shows.
+func ExtConnectorToolReadOnly() string {
+	return i18n.Say(func(l string) string { return In(l).ExtConnectorToolReadOnly() })
+}
+
+// ExtConnectorToolReadOnly says "只读注解"
+// in the language of msgs.
+func (msgs Messages) ExtConnectorToolReadOnly() string {
+	return Catalog.Format(msgs.locale, "extConnectorToolReadOnly", nil)
+}
+
+// MemSwitchAria says "开关：{title}"
+// in the language the app shows.
+func MemSwitchAria(title string) string {
+	return i18n.Say(func(l string) string { return In(l).MemSwitchAria(title) })
+}
+
+// MemSwitchAria says "开关：{title}"
+// in the language of msgs.
+func (msgs Messages) MemSwitchAria(title string) string {
+	return Catalog.Format(msgs.locale, "memSwitchAria", map[string]any{"title": title})
+}
+
+// ExtMarketOfflineCached says "无法连接在线目录，当前显示已缓存条目：{reason}"
+// in the language the app shows.
+func ExtMarketOfflineCached(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketOfflineCached(reason) })
+}
+
+// ExtMarketOfflineCached says "无法连接在线目录，当前显示已缓存条目：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOfflineCached(reason string) string {
+	return Catalog.Format(msgs.locale, "extMarketOfflineCached", map[string]any{"reason": reason})
+}
+
+// ExtMarketLoadingTitle says "正在读取在线目录…"
+// in the language the app shows.
+func ExtMarketLoadingTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketLoadingTitle() })
+}
+
+// ExtMarketLoadingTitle says "正在读取在线目录…"
+// in the language of msgs.
+func (msgs Messages) ExtMarketLoadingTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketLoadingTitle", nil)
+}
+
+// ExtMarketLoadingSubtitle says "正在连接插件市场索引，稍后将展示可安装的技能合集与连接器。"
+// in the language the app shows.
+func ExtMarketLoadingSubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketLoadingSubtitle() })
+}
+
+// ExtMarketLoadingSubtitle says "正在连接插件市场索引，稍后将展示可安装的技能合集与连接器。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketLoadingSubtitle() string {
+	return Catalog.Format(msgs.locale, "extMarketLoadingSubtitle", nil)
+}
+
+// ExtMarketEmptyCategoryTitle says "该分类暂无可展示条目"
+// in the language the app shows.
+func ExtMarketEmptyCategoryTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketEmptyCategoryTitle() })
+}
+
+// ExtMarketEmptyCategoryTitle says "该分类暂无可展示条目"
+// in the language of msgs.
+func (msgs Messages) ExtMarketEmptyCategoryTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketEmptyCategoryTitle", nil)
+}
+
+// ExtMarketEmptyCategorySubtitle says "请稍后点击刷新重试，或切换到「已安装」查看本机项目。"
+// in the language the app shows.
+func ExtMarketEmptyCategorySubtitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketEmptyCategorySubtitle() })
+}
+
+// ExtMarketEmptyCategorySubtitle says "请稍后点击刷新重试，或切换到「已安装」查看本机项目。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketEmptyCategorySubtitle() string {
+	return Catalog.Format(msgs.locale, "extMarketEmptyCategorySubtitle", nil)
+}
+
+// ExtMarketNoMatchTitle says "没有匹配的结果"
+// in the language the app shows.
+func ExtMarketNoMatchTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketNoMatchTitle() })
+}
+
+// ExtMarketNoMatchTitle says "没有匹配的结果"
+// in the language of msgs.
+func (msgs Messages) ExtMarketNoMatchTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketNoMatchTitle", nil)
+}
+
+// ExtMarketNoMatchQuery says "搜索关键词：\"{query}\""
+// in the language the app shows.
+func ExtMarketNoMatchQuery(query string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketNoMatchQuery(query) })
+}
+
+// ExtMarketNoMatchQuery says "搜索关键词：\"{query}\""
+// in the language of msgs.
+func (msgs Messages) ExtMarketNoMatchQuery(query string) string {
+	return Catalog.Format(msgs.locale, "extMarketNoMatchQuery", map[string]any{"query": query})
+}
+
+// ExtMarketNoDescription says "暂无说明"
+// in the language the app shows.
+func ExtMarketNoDescription() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketNoDescription() })
+}
+
+// ExtMarketNoDescription says "暂无说明"
+// in the language of msgs.
+func (msgs Messages) ExtMarketNoDescription() string {
+	return Catalog.Format(msgs.locale, "extMarketNoDescription", nil)
+}
+
+// ExtMarketActionView says "查看"
+// in the language the app shows.
+func ExtMarketActionView() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketActionView() })
+}
+
+// ExtMarketActionView says "查看"
+// in the language of msgs.
+func (msgs Messages) ExtMarketActionView() string {
+	return Catalog.Format(msgs.locale, "extMarketActionView", nil)
+}
+
+// ExtMarketInstallNamed says "安装 {name}"
+// in the language the app shows.
+func ExtMarketInstallNamed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketInstallNamed(name) })
+}
+
+// ExtMarketInstallNamed says "安装 {name}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketInstallNamed(name string) string {
+	return Catalog.Format(msgs.locale, "extMarketInstallNamed", map[string]any{"name": name})
+}
+
+// ExtMarketActionInstall says "安装"
+// in the language the app shows.
+func ExtMarketActionInstall() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketActionInstall() })
+}
+
+// ExtMarketActionInstall says "安装"
+// in the language of msgs.
+func (msgs Messages) ExtMarketActionInstall() string {
+	return Catalog.Format(msgs.locale, "extMarketActionInstall", nil)
+}
+
+// ExtMarketInstalling says "安装中…"
+// in the language the app shows.
+func ExtMarketInstalling() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketInstalling() })
+}
+
+// ExtMarketInstalling says "安装中…"
+// in the language of msgs.
+func (msgs Messages) ExtMarketInstalling() string {
+	return Catalog.Format(msgs.locale, "extMarketInstalling", nil)
+}
+
+// ExtMarketActionUpdate says "更新"
+// in the language the app shows.
+func ExtMarketActionUpdate() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketActionUpdate() })
+}
+
+// ExtMarketActionUpdate says "更新"
+// in the language of msgs.
+func (msgs Messages) ExtMarketActionUpdate() string {
+	return Catalog.Format(msgs.locale, "extMarketActionUpdate", nil)
+}
+
+// ExtMarketUpdating says "更新中…"
+// in the language the app shows.
+func ExtMarketUpdating() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUpdating() })
+}
+
+// ExtMarketUpdating says "更新中…"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdating() string {
+	return Catalog.Format(msgs.locale, "extMarketUpdating", nil)
+}
+
+// ExtMarketStatusLoadFailed says "加载失败"
+// in the language the app shows.
+func ExtMarketStatusLoadFailed() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketStatusLoadFailed() })
+}
+
+// ExtMarketStatusLoadFailed says "加载失败"
+// in the language of msgs.
+func (msgs Messages) ExtMarketStatusLoadFailed() string {
+	return Catalog.Format(msgs.locale, "extMarketStatusLoadFailed", nil)
+}
+
+// ExtMarketStatusPendingTrust says "待授权"
+// in the language the app shows.
+func ExtMarketStatusPendingTrust() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketStatusPendingTrust() })
+}
+
+// ExtMarketStatusPendingTrust says "待授权"
+// in the language of msgs.
+func (msgs Messages) ExtMarketStatusPendingTrust() string {
+	return Catalog.Format(msgs.locale, "extMarketStatusPendingTrust", nil)
+}
+
+// ExtMarketStatusDisabled says "已停用"
+// in the language the app shows.
+func ExtMarketStatusDisabled() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketStatusDisabled() })
+}
+
+// ExtMarketStatusDisabled says "已停用"
+// in the language of msgs.
+func (msgs Messages) ExtMarketStatusDisabled() string {
+	return Catalog.Format(msgs.locale, "extMarketStatusDisabled", nil)
+}
+
+// ExtMarketOriginBadgeLocal says "本地版"
+// in the language the app shows.
+func ExtMarketOriginBadgeLocal() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketOriginBadgeLocal() })
+}
+
+// ExtMarketOriginBadgeLocal says "本地版"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOriginBadgeLocal() string {
+	return Catalog.Format(msgs.locale, "extMarketOriginBadgeLocal", nil)
+}
+
+// ExtMarketOriginBadgeDev says "开发版"
+// in the language the app shows.
+func ExtMarketOriginBadgeDev() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketOriginBadgeDev() })
+}
+
+// ExtMarketOriginBadgeDev says "开发版"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOriginBadgeDev() string {
+	return Catalog.Format(msgs.locale, "extMarketOriginBadgeDev", nil)
+}
+
+// ExtMarketOriginBadgeBuiltin says "内置"
+// in the language the app shows.
+func ExtMarketOriginBadgeBuiltin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketOriginBadgeBuiltin() })
+}
+
+// ExtMarketOriginBadgeBuiltin says "内置"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOriginBadgeBuiltin() string {
+	return Catalog.Format(msgs.locale, "extMarketOriginBadgeBuiltin", nil)
+}
+
+// ExtMarketBannerLocal says "本地版本"
+// in the language the app shows.
+func ExtMarketBannerLocal() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketBannerLocal() })
+}
+
+// ExtMarketBannerLocal says "本地版本"
+// in the language of msgs.
+func (msgs Messages) ExtMarketBannerLocal() string {
+	return Catalog.Format(msgs.locale, "extMarketBannerLocal", nil)
+}
+
+// ExtMarketBannerDevPath says "开发路径版本"
+// in the language the app shows.
+func ExtMarketBannerDevPath() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketBannerDevPath() })
+}
+
+// ExtMarketBannerDevPath says "开发路径版本"
+// in the language of msgs.
+func (msgs Messages) ExtMarketBannerDevPath() string {
+	return Catalog.Format(msgs.locale, "extMarketBannerDevPath", nil)
+}
+
+// ExtMarketBannerBuiltin says "内置版本"
+// in the language the app shows.
+func ExtMarketBannerBuiltin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketBannerBuiltin() })
+}
+
+// ExtMarketBannerBuiltin says "内置版本"
+// in the language of msgs.
+func (msgs Messages) ExtMarketBannerBuiltin() string {
+	return Catalog.Format(msgs.locale, "extMarketBannerBuiltin", nil)
+}
+
+// ExtMarketBannerInstalled says "已安装到本地"
+// in the language the app shows.
+func ExtMarketBannerInstalled() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketBannerInstalled() })
+}
+
+// ExtMarketBannerInstalled says "已安装到本地"
+// in the language of msgs.
+func (msgs Messages) ExtMarketBannerInstalled() string {
+	return Catalog.Format(msgs.locale, "extMarketBannerInstalled", nil)
+}
+
+// ExtMarketSourceMarket says "市场"
+// in the language the app shows.
+func ExtMarketSourceMarket() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketSourceMarket() })
+}
+
+// ExtMarketSourceMarket says "市场"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceMarket() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceMarket", nil)
+}
+
+// ExtMarketSourceLocal says "本地"
+// in the language the app shows.
+func ExtMarketSourceLocal() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketSourceLocal() })
+}
+
+// ExtMarketSourceLocal says "本地"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceLocal() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceLocal", nil)
+}
+
+// ExtMarketSourceDevPath says "开发路径"
+// in the language the app shows.
+func ExtMarketSourceDevPath() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketSourceDevPath() })
+}
+
+// ExtMarketSourceDevPath says "开发路径"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceDevPath() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceDevPath", nil)
+}
+
+// ExtMarketSourceBuiltin says "内置"
+// in the language the app shows.
+func ExtMarketSourceBuiltin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketSourceBuiltin() })
+}
+
+// ExtMarketSourceBuiltin says "内置"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceBuiltin() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceBuiltin", nil)
+}
+
+// ExtMarketOverridesMarket says "覆盖市场版"
+// in the language the app shows.
+func ExtMarketOverridesMarket() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketOverridesMarket() })
+}
+
+// ExtMarketOverridesMarket says "覆盖市场版"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOverridesMarket() string {
+	return Catalog.Format(msgs.locale, "extMarketOverridesMarket", nil)
+}
+
+// ExtMarketViewDetailNamed says "查看详情 {id}"
+// in the language the app shows.
+func ExtMarketViewDetailNamed(id string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketViewDetailNamed(id) })
+}
+
+// ExtMarketViewDetailNamed says "查看详情 {id}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketViewDetailNamed(id string) string {
+	return Catalog.Format(msgs.locale, "extMarketViewDetailNamed", map[string]any{"id": id})
+}
+
+// ExtMarketUninstallLocal says "卸载本地版"
+// in the language the app shows.
+func ExtMarketUninstallLocal() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUninstallLocal() })
+}
+
+// ExtMarketUninstallLocal says "卸载本地版"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUninstallLocal() string {
+	return Catalog.Format(msgs.locale, "extMarketUninstallLocal", nil)
+}
+
+// ExtMarketUninstallLocalRestore says "卸载本地版并恢复市场版"
+// in the language the app shows.
+func ExtMarketUninstallLocalRestore() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUninstallLocalRestore() })
+}
+
+// ExtMarketUninstallLocalRestore says "卸载本地版并恢复市场版"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUninstallLocalRestore() string {
+	return Catalog.Format(msgs.locale, "extMarketUninstallLocalRestore", nil)
+}
+
+// ExtMarketSkillsCount says "{count} 技能"
+// in the language the app shows.
+func ExtMarketSkillsCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketSkillsCount(count) })
+}
+
+// ExtMarketSkillsCount says "{count} 技能"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSkillsCount(count int) string {
+	return Catalog.Format(msgs.locale, "extMarketSkillsCount", map[string]any{"count": count})
+}
+
+// ExtMarketSha256Title says "SHA-256 指纹"
+// in the language the app shows.
+func ExtMarketSha256Title() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketSha256Title() })
+}
+
+// ExtMarketSha256Title says "SHA-256 指纹"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSha256Title() string {
+	return Catalog.Format(msgs.locale, "extMarketSha256Title", nil)
+}
+
+// ExtMarketUpdateAll says "全部更新"
+// in the language the app shows.
+func ExtMarketUpdateAll() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUpdateAll() })
+}
+
+// ExtMarketUpdateAll says "全部更新"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdateAll() string {
+	return Catalog.Format(msgs.locale, "extMarketUpdateAll", nil)
+}
+
+// ExtMarketUpdateToVersion says "更新到 v{version}"
+// in the language the app shows.
+func ExtMarketUpdateToVersion(version string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUpdateToVersion(version) })
+}
+
+// ExtMarketUpdateToVersion says "更新到 v{version}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdateToVersion(version string) string {
+	return Catalog.Format(msgs.locale, "extMarketUpdateToVersion", map[string]any{"version": version})
+}
+
+// ExtMarketActionUninstall says "卸载"
+// in the language the app shows.
+func ExtMarketActionUninstall() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketActionUninstall() })
+}
+
+// ExtMarketActionUninstall says "卸载"
+// in the language of msgs.
+func (msgs Messages) ExtMarketActionUninstall() string {
+	return Catalog.Format(msgs.locale, "extMarketActionUninstall", nil)
+}
+
+// ExtMarketHomepage says "主页"
+// in the language the app shows.
+func ExtMarketHomepage() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketHomepage() })
+}
+
+// ExtMarketHomepage says "主页"
+// in the language of msgs.
+func (msgs Messages) ExtMarketHomepage() string {
+	return Catalog.Format(msgs.locale, "extMarketHomepage", nil)
+}
+
+// ExtMarketPermissionsTitle says "权限声明"
+// in the language the app shows.
+func ExtMarketPermissionsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketPermissionsTitle() })
+}
+
+// ExtMarketPermissionsTitle says "权限声明"
+// in the language of msgs.
+func (msgs Messages) ExtMarketPermissionsTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketPermissionsTitle", nil)
+}
+
+// ExtMarketObserveAllBadge says "可观察全部会话（observe: all）"
+// in the language the app shows.
+func ExtMarketObserveAllBadge() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketObserveAllBadge() })
+}
+
+// ExtMarketObserveAllBadge says "可观察全部会话（observe: all）"
+// in the language of msgs.
+func (msgs Messages) ExtMarketObserveAllBadge() string {
+	return Catalog.Format(msgs.locale, "extMarketObserveAllBadge", nil)
+}
+
+// ExtMarketObserveAllNotice says "注意：该插件声明了 observe: all，启用后可订阅并读取所有会话事件与内容。"
+// in the language the app shows.
+func ExtMarketObserveAllNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketObserveAllNotice() })
+}
+
+// ExtMarketObserveAllNotice says "注意：该插件声明了 observe: all，启用后可订阅并读取所有会话事件与内容。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketObserveAllNotice() string {
+	return Catalog.Format(msgs.locale, "extMarketObserveAllNotice", nil)
+}
+
+// ExtMarketGotoInstalledSkills says "前往 技能 › 已安装 管理"
+// in the language the app shows.
+func ExtMarketGotoInstalledSkills() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketGotoInstalledSkills() })
+}
+
+// ExtMarketGotoInstalledSkills says "前往 技能 › 已安装 管理"
+// in the language of msgs.
+func (msgs Messages) ExtMarketGotoInstalledSkills() string {
+	return Catalog.Format(msgs.locale, "extMarketGotoInstalledSkills", nil)
+}
+
+// ExtMarketGotoInstalledConnectors says "前往 连接器 › 已安装 配置密钥与工具"
+// in the language the app shows.
+func ExtMarketGotoInstalledConnectors() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketGotoInstalledConnectors() })
+}
+
+// ExtMarketGotoInstalledConnectors says "前往 连接器 › 已安装 配置密钥与工具"
+// in the language of msgs.
+func (msgs Messages) ExtMarketGotoInstalledConnectors() string {
+	return Catalog.Format(msgs.locale, "extMarketGotoInstalledConnectors", nil)
+}
+
+// ExtMarketGotoInstalledPlugins says "前往 插件 › 已安装 管理"
+// in the language the app shows.
+func ExtMarketGotoInstalledPlugins() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketGotoInstalledPlugins() })
+}
+
+// ExtMarketGotoInstalledPlugins says "前往 插件 › 已安装 管理"
+// in the language of msgs.
+func (msgs Messages) ExtMarketGotoInstalledPlugins() string {
+	return Catalog.Format(msgs.locale, "extMarketGotoInstalledPlugins", nil)
+}
+
+// ExtMarketCollapseConfig says "收起配置"
+// in the language the app shows.
+func ExtMarketCollapseConfig() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketCollapseConfig() })
+}
+
+// ExtMarketCollapseConfig says "收起配置"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCollapseConfig() string {
+	return Catalog.Format(msgs.locale, "extMarketCollapseConfig", nil)
+}
+
+// ExtMarketExpandConfig says "展开配置"
+// in the language the app shows.
+func ExtMarketExpandConfig() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketExpandConfig() })
+}
+
+// ExtMarketExpandConfig says "展开配置"
+// in the language of msgs.
+func (msgs Messages) ExtMarketExpandConfig() string {
+	return Catalog.Format(msgs.locale, "extMarketExpandConfig", nil)
+}
+
+// ExtMarketConfigurePlugin says "配置插件"
+// in the language the app shows.
+func ExtMarketConfigurePlugin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketConfigurePlugin() })
+}
+
+// ExtMarketConfigurePlugin says "配置插件"
+// in the language of msgs.
+func (msgs Messages) ExtMarketConfigurePlugin() string {
+	return Catalog.Format(msgs.locale, "extMarketConfigurePlugin", nil)
+}
+
+// ExtLocalUploadErrInvalidDir says "未选择有效的本地插件目录"
+// in the language the app shows.
+func ExtLocalUploadErrInvalidDir() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrInvalidDir() })
+}
+
+// ExtLocalUploadErrInvalidDir says "未选择有效的本地插件目录"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrInvalidDir() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrInvalidDir", nil)
+}
+
+// ExtLocalUploadErrNotRealDir says "所选路径不是有效的真实目录（不允许符号链接）"
+// in the language the app shows.
+func ExtLocalUploadErrNotRealDir() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrNotRealDir() })
+}
+
+// ExtLocalUploadErrNotRealDir says "所选路径不是有效的真实目录（不允许符号链接）"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrNotRealDir() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrNotRealDir", nil)
+}
+
+// ExtLocalUploadErrReadManifest says "读取 manifest.json 失败：{reason}"
+// in the language the app shows.
+func ExtLocalUploadErrReadManifest(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrReadManifest(reason) })
+}
+
+// ExtLocalUploadErrReadManifest says "读取 manifest.json 失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrReadManifest(reason string) string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrReadManifest", map[string]any{"reason": reason})
+}
+
+// ExtLocalUploadErrParseManifest says "解析 manifest.json 失败：{reason}"
+// in the language the app shows.
+func ExtLocalUploadErrParseManifest(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrParseManifest(reason) })
+}
+
+// ExtLocalUploadErrParseManifest says "解析 manifest.json 失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrParseManifest(reason string) string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrParseManifest", map[string]any{"reason": reason})
+}
+
+// ExtLocalUploadErrUnsupportedVersion says "仅支持 v2 插件清单（manifestVersion 须为 2，当前为 {version}）"
+// in the language the app shows.
+func ExtLocalUploadErrUnsupportedVersion(version int) string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrUnsupportedVersion(version) })
+}
+
+// ExtLocalUploadErrUnsupportedVersion says "仅支持 v2 插件清单（manifestVersion 须为 2，当前为 {version}）"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrUnsupportedVersion(version int) string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrUnsupportedVersion", map[string]any{"version": version})
+}
+
+// ExtLocalUploadErrMissingID says "manifest.json 缺少合法插件 id"
+// in the language the app shows.
+func ExtLocalUploadErrMissingID() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrMissingID() })
+}
+
+// ExtLocalUploadErrMissingID says "manifest.json 缺少合法插件 id"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrMissingID() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrMissingID", nil)
+}
+
+// ExtLocalUploadErrUnsupportedRuntime says "不支持的插件运行轨道：{runtime}（仅支持 node 或 native-bin）"
+// in the language the app shows.
+func ExtLocalUploadErrUnsupportedRuntime(runtime string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrUnsupportedRuntime(runtime) })
+}
+
+// ExtLocalUploadErrUnsupportedRuntime says "不支持的插件运行轨道：{runtime}（仅支持 node 或 native-bin）"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrUnsupportedRuntime(runtime string) string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrUnsupportedRuntime", map[string]any{"runtime": runtime})
+}
+
+// ExtLocalUploadErrSymlinkForbidden says "本地插件禁止包含符号链接"
+// in the language the app shows.
+func ExtLocalUploadErrSymlinkForbidden() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrSymlinkForbidden() })
+}
+
+// ExtLocalUploadErrSymlinkForbidden says "本地插件禁止包含符号链接"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrSymlinkForbidden() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrSymlinkForbidden", nil)
+}
+
+// ExtLocalUploadErrManifestNotRegular says "manifest.json 不是普通文件"
+// in the language the app shows.
+func ExtLocalUploadErrManifestNotRegular() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrManifestNotRegular() })
+}
+
+// ExtLocalUploadErrManifestNotRegular says "manifest.json 不是普通文件"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrManifestNotRegular() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrManifestNotRegular", nil)
+}
+
+// ExtLocalUploadErrManifestTooLarge says "manifest.json 超出 {limit} 字节上限"
+// in the language the app shows.
+func ExtLocalUploadErrManifestTooLarge(limit int) string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadErrManifestTooLarge(limit) })
+}
+
+// ExtLocalUploadErrManifestTooLarge says "manifest.json 超出 {limit} 字节上限"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadErrManifestTooLarge(limit int) string {
+	return Catalog.Format(msgs.locale, "extLocalUploadErrManifestTooLarge", map[string]any{"limit": limit})
+}
+
+// ExtLocalUploadReviewTitle says "审阅并信任本地插件"
+// in the language the app shows.
+func ExtLocalUploadReviewTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadReviewTitle() })
+}
+
+// ExtLocalUploadReviewTitle says "审阅并信任本地插件"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadReviewTitle() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadReviewTitle", nil)
+}
+
+// ExtLocalUploadInspecting says "正在后台校验插件清单并计算 SHA-256 指纹…"
+// in the language the app shows.
+func ExtLocalUploadInspecting() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadInspecting() })
+}
+
+// ExtLocalUploadInspecting says "正在后台校验插件清单并计算 SHA-256 指纹…"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadInspecting() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadInspecting", nil)
+}
+
+// ExtLocalUploadUnsignedWarn says "本地插件未经官方 Ed25519 …"
+// in the language the app shows.
+func ExtLocalUploadUnsignedWarn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadUnsignedWarn() })
+}
+
+// ExtLocalUploadUnsignedWarn says "本地插件未经官方 Ed25519 …"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadUnsignedWarn() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadUnsignedWarn", nil)
+}
+
+// ExtLocalUploadConfirmInstall says "确认信任并安装"
+// in the language the app shows.
+func ExtLocalUploadConfirmInstall() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadConfirmInstall() })
+}
+
+// ExtLocalUploadConfirmInstall says "确认信任并安装"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadConfirmInstall() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadConfirmInstall", nil)
+}
+
+// ExtLocalUploadPermsTitle says "申请的权限与边界"
+// in the language the app shows.
+func ExtLocalUploadPermsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadPermsTitle() })
+}
+
+// ExtLocalUploadPermsTitle says "申请的权限与边界"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadPermsTitle() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadPermsTitle", nil)
+}
+
+// ExtLocalUploadNoExtraCaps says "未申请额外宿主能力"
+// in the language the app shows.
+func ExtLocalUploadNoExtraCaps() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadNoExtraCaps() })
+}
+
+// ExtLocalUploadNoExtraCaps says "未申请额外宿主能力"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadNoExtraCaps() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadNoExtraCaps", nil)
+}
+
+// ExtLocalUploadObserveAllBadge says "observe: all（观察全部会话）"
+// in the language the app shows.
+func ExtLocalUploadObserveAllBadge() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadObserveAllBadge() })
+}
+
+// ExtLocalUploadObserveAllBadge says "observe: all（观察全部会话）"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadObserveAllBadge() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadObserveAllBadge", nil)
+}
+
+// ExtLocalUploadManageSessionsBadge says "manage: sessions（会话代管）"
+// in the language the app shows.
+func ExtLocalUploadManageSessionsBadge() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadManageSessionsBadge() })
+}
+
+// ExtLocalUploadManageSessionsBadge says "manage: sessions（会话代管）"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadManageSessionsBadge() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadManageSessionsBadge", nil)
+}
+
+// ExtLocalUploadDomainWhitelist says "网络域名白名单："
+// in the language the app shows.
+func ExtLocalUploadDomainWhitelist() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadDomainWhitelist() })
+}
+
+// ExtLocalUploadDomainWhitelist says "网络域名白名单："
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadDomainWhitelist() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadDomainWhitelist", nil)
+}
+
+// ExtLocalUploadEnginesLabel says "外部执行引擎："
+// in the language the app shows.
+func ExtLocalUploadEnginesLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadEnginesLabel() })
+}
+
+// ExtLocalUploadEnginesLabel says "外部执行引擎："
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadEnginesLabel() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadEnginesLabel", nil)
+}
+
+// ExtLocalUploadBinaryWhitelist says "宿主代管程序白名单："
+// in the language the app shows.
+func ExtLocalUploadBinaryWhitelist() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadBinaryWhitelist() })
+}
+
+// ExtLocalUploadBinaryWhitelist says "宿主代管程序白名单："
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadBinaryWhitelist() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadBinaryWhitelist", nil)
+}
+
+// ExtLocalUploadProcStdioWarn says "高危权限提示：该插件声明了 process.stdio …"
+// in the language the app shows.
+func ExtLocalUploadProcStdioWarn() string {
+	return i18n.Say(func(l string) string { return In(l).ExtLocalUploadProcStdioWarn() })
+}
+
+// ExtLocalUploadProcStdioWarn says "高危权限提示：该插件声明了 process.stdio …"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadProcStdioWarn() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadProcStdioWarn", nil)
+}
+
+// ExtMarketNewPlugin says "新建插件"
+// in the language the app shows.
+func ExtMarketNewPlugin() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketNewPlugin() })
+}
+
+// ExtMarketNewPlugin says "新建插件"
+// in the language of msgs.
+func (msgs Messages) ExtMarketNewPlugin() string {
+	return Catalog.Format(msgs.locale, "extMarketNewPlugin", nil)
+}
+
+// ExtMarketWritePluginWithAI says "让 Agent 写一个"
+// in the language the app shows.
+func ExtMarketWritePluginWithAI() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketWritePluginWithAI() })
+}
+
+// ExtMarketWritePluginWithAI says "让 Agent 写一个"
+// in the language of msgs.
+func (msgs Messages) ExtMarketWritePluginWithAI() string {
+	return Catalog.Format(msgs.locale, "extMarketWritePluginWithAI", nil)
+}
+
+// ExtMarketWritePluginWithAIDesc says "新建对话并预填 $plume-plugin 技能引导"
+// in the language the app shows.
+func ExtMarketWritePluginWithAIDesc() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketWritePluginWithAIDesc() })
+}
+
+// ExtMarketWritePluginWithAIDesc says "新建对话并预填 $plume-plugin 技能引导"
+// in the language of msgs.
+func (msgs Messages) ExtMarketWritePluginWithAIDesc() string {
+	return Catalog.Format(msgs.locale, "extMarketWritePluginWithAIDesc", nil)
+}
+
+// ExtMarketUploadLocal says "从本地上传"
+// in the language the app shows.
+func ExtMarketUploadLocal() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUploadLocal() })
+}
+
+// ExtMarketUploadLocal says "从本地上传"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUploadLocal() string {
+	return Catalog.Format(msgs.locale, "extMarketUploadLocal", nil)
+}
+
+// ExtMarketUploadLocalDesc says "选择本地 v2 插件目录并审阅权限与 SHA-256 指纹"
+// in the language the app shows.
+func ExtMarketUploadLocalDesc() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketUploadLocalDesc() })
+}
+
+// ExtMarketUploadLocalDesc says "选择本地 v2 插件目录并审阅权限与 SHA-256 指纹"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUploadLocalDesc() string {
+	return Catalog.Format(msgs.locale, "extMarketUploadLocalDesc", nil)
+}
+
+// ExtStewardStatusOff says "未开启"
+// in the language the app shows.
+func ExtStewardStatusOff() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardStatusOff() })
+}
+
+// ExtStewardStatusOff says "未开启"
+// in the language of msgs.
+func (msgs Messages) ExtStewardStatusOff() string {
+	return Catalog.Format(msgs.locale, "extStewardStatusOff", nil)
+}
+
+// ExtStewardStatusCurrent says "当前代管中"
+// in the language the app shows.
+func ExtStewardStatusCurrent() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardStatusCurrent() })
+}
+
+// ExtStewardStatusCurrent says "当前代管中"
+// in the language of msgs.
+func (msgs Messages) ExtStewardStatusCurrent() string {
+	return Catalog.Format(msgs.locale, "extStewardStatusCurrent", nil)
+}
+
+// ExtStewardStatusHeldBy says "由 {name} 代管"
+// in the language the app shows.
+func ExtStewardStatusHeldBy(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardStatusHeldBy(name) })
+}
+
+// ExtStewardStatusHeldBy says "由 {name} 代管"
+// in the language of msgs.
+func (msgs Messages) ExtStewardStatusHeldBy(name string) string {
+	return Catalog.Format(msgs.locale, "extStewardStatusHeldBy", map[string]any{"name": name})
+}
+
+// ExtStewardSectionTitle says "独占代管会话（Steward）"
+// in the language the app shows.
+func ExtStewardSectionTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardSectionTitle() })
+}
+
+// ExtStewardSectionTitle says "独占代管会话（Steward）"
+// in the language of msgs.
+func (msgs Messages) ExtStewardSectionTitle() string {
+	return Catalog.Format(msgs.locale, "extStewardSectionTitle", nil)
+}
+
+// ExtStewardSecurityNotice says "…"
+// in the language the app shows.
+func ExtStewardSecurityNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardSecurityNotice() })
+}
+
+// ExtStewardSecurityNotice says "…"
+// in the language of msgs.
+func (msgs Messages) ExtStewardSecurityNotice() string {
+	return Catalog.Format(msgs.locale, "extStewardSecurityNotice", nil)
+}
+
+// ExtStewardInstallFirstHint says "请先安装该插件后再开启独占代管授权。"
+// in the language the app shows.
+func ExtStewardInstallFirstHint() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardInstallFirstHint() })
+}
+
+// ExtStewardInstallFirstHint says "请先安装该插件后再开启独占代管授权。"
+// in the language of msgs.
+func (msgs Messages) ExtStewardInstallFirstHint() string {
+	return Catalog.Format(msgs.locale, "extStewardInstallFirstHint", nil)
+}
+
+// ExtStewardStopLabel says "停止独占代管"
+// in the language the app shows.
+func ExtStewardStopLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardStopLabel() })
+}
+
+// ExtStewardStopLabel says "停止独占代管"
+// in the language of msgs.
+func (msgs Messages) ExtStewardStopLabel() string {
+	return Catalog.Format(msgs.locale, "extStewardStopLabel", nil)
+}
+
+// ExtStewardStartLabel says "开启独占代管"
+// in the language the app shows.
+func ExtStewardStartLabel() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardStartLabel() })
+}
+
+// ExtStewardStartLabel says "开启独占代管"
+// in the language of msgs.
+func (msgs Messages) ExtStewardStartLabel() string {
+	return Catalog.Format(msgs.locale, "extStewardStartLabel", nil)
+}
+
+// ExtStewardStoppedNotice says "已停止插件会话代管。"
+// in the language the app shows.
+func ExtStewardStoppedNotice() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardStoppedNotice() })
+}
+
+// ExtStewardStoppedNotice says "已停止插件会话代管。"
+// in the language of msgs.
+func (msgs Messages) ExtStewardStoppedNotice() string {
+	return Catalog.Format(msgs.locale, "extStewardStoppedNotice", nil)
+}
+
+// ExtStewardConfirmAria says "确认开启 Steward 独占代管"
+// in the language the app shows.
+func ExtStewardConfirmAria() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardConfirmAria() })
+}
+
+// ExtStewardConfirmAria says "确认开启 Steward 独占代管"
+// in the language of msgs.
+func (msgs Messages) ExtStewardConfirmAria() string {
+	return Catalog.Format(msgs.locale, "extStewardConfirmAria", nil)
+}
+
+// ExtStewardConfirmTitle says "授权「{name}」独占代管会话？"
+// in the language the app shows.
+func ExtStewardConfirmTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardConfirmTitle(name) })
+}
+
+// ExtStewardConfirmTitle says "授权「{name}」独占代管会话？"
+// in the language of msgs.
+func (msgs Messages) ExtStewardConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "extStewardConfirmTitle", map[string]any{"name": name})
+}
+
+// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• …"
+// in the language the app shows.
+func ExtStewardConfirmDetail() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardConfirmDetail() })
+}
+
+// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• …"
+// in the language of msgs.
+func (msgs Messages) ExtStewardConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "extStewardConfirmDetail", nil)
+}
+
+// ExtStewardConfirmOk says "确认开启代管"
+// in the language the app shows.
+func ExtStewardConfirmOk() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardConfirmOk() })
+}
+
+// ExtStewardConfirmOk says "确认开启代管"
+// in the language of msgs.
+func (msgs Messages) ExtStewardConfirmOk() string {
+	return Catalog.Format(msgs.locale, "extStewardConfirmOk", nil)
+}
+
+// ExtStewardClaimedNotice says "已授权「{name}」独占代管会话。"
+// in the language the app shows.
+func ExtStewardClaimedNotice(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardClaimedNotice(name) })
+}
+
+// ExtStewardClaimedNotice says "已授权「{name}」独占代管会话。"
+// in the language of msgs.
+func (msgs Messages) ExtStewardClaimedNotice(name string) string {
+	return Catalog.Format(msgs.locale, "extStewardClaimedNotice", map[string]any{"name": name})
+}
+
+// ExtStewardErrHostUnavailable says "当前宿主尚未接入插件代管运行时"
+// in the language the app shows.
+func ExtStewardErrHostUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).ExtStewardErrHostUnavailable() })
+}
+
+// ExtStewardErrHostUnavailable says "当前宿主尚未接入插件代管运行时"
+// in the language of msgs.
+func (msgs Messages) ExtStewardErrHostUnavailable() string {
+	return Catalog.Format(msgs.locale, "extStewardErrHostUnavailable", nil)
+}
+
+// ExtMarketTryPromptsTitle says "试试这样问"
+// in the language the app shows.
+func ExtMarketTryPromptsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketTryPromptsTitle() })
+}
+
+// ExtMarketTryPromptsTitle says "试试这样问"
+// in the language of msgs.
+func (msgs Messages) ExtMarketTryPromptsTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketTryPromptsTitle", nil)
+}
+
+// ExtMarketLoadingReadme says "正在加载详细介绍…"
+// in the language the app shows.
+func ExtMarketLoadingReadme() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketLoadingReadme() })
+}
+
+// ExtMarketLoadingReadme says "正在加载详细介绍…"
+// in the language of msgs.
+func (msgs Messages) ExtMarketLoadingReadme() string {
+	return Catalog.Format(msgs.locale, "extMarketLoadingReadme", nil)
+}
+
+// ExtMarketReadmeError says "读取 README 失败：{reason}"
+// in the language the app shows.
+func ExtMarketReadmeError(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketReadmeError(reason) })
+}
+
+// ExtMarketReadmeError says "读取 README 失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketReadmeError(reason string) string {
+	return Catalog.Format(msgs.locale, "extMarketReadmeError", map[string]any{"reason": reason})
+}
+
+// ExtMarketNoMoreReadme says "该条目未提供更多介绍。"
+// in the language the app shows.
+func ExtMarketNoMoreReadme() string {
+	return i18n.Say(func(l string) string { return In(l).ExtMarketNoMoreReadme() })
+}
+
+// ExtMarketNoMoreReadme says "该条目未提供更多介绍。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketNoMoreReadme() string {
+	return Catalog.Format(msgs.locale, "extMarketNoMoreReadme", nil)
+}
+
+// UpdaterDialogTitle says "软件更新"
+// in the language the app shows.
+func UpdaterDialogTitle() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterDialogTitle() })
+}
+
+// UpdaterDialogTitle says "软件更新"
+// in the language of msgs.
+func (msgs Messages) UpdaterDialogTitle() string {
+	return Catalog.Format(msgs.locale, "updaterDialogTitle", nil)
+}
+
+// UpdaterDialogNewVersionTitle says "发现新版本 v{version}"
+// in the language the app shows.
+func UpdaterDialogNewVersionTitle(version string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterDialogNewVersionTitle(version) })
+}
+
+// UpdaterDialogNewVersionTitle says "发现新版本 v{version}"
+// in the language of msgs.
+func (msgs Messages) UpdaterDialogNewVersionTitle(version string) string {
+	return Catalog.Format(msgs.locale, "updaterDialogNewVersionTitle", map[string]any{"version": version})
+}
+
+// UpdaterDialogCurrentToTarget says "当前版本 v{current}，可更新至 v{target}。"
+// in the language the app shows.
+func UpdaterDialogCurrentToTarget(current string, target string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterDialogCurrentToTarget(current, target) })
+}
+
+// UpdaterDialogCurrentToTarget says "当前版本 v{current}，可更新至 v{target}。"
+// in the language of msgs.
+func (msgs Messages) UpdaterDialogCurrentToTarget(current string, target string) string {
+	return Catalog.Format(msgs.locale, "updaterDialogCurrentToTarget", map[string]any{"current": current, "target": target})
+}
+
+// UpdaterDialogWhatsNew says "更新内容"
+// in the language the app shows.
+func UpdaterDialogWhatsNew() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterDialogWhatsNew() })
+}
+
+// UpdaterDialogWhatsNew says "更新内容"
+// in the language of msgs.
+func (msgs Messages) UpdaterDialogWhatsNew() string {
+	return Catalog.Format(msgs.locale, "updaterDialogWhatsNew", nil)
+}
+
+// UpdaterButtonLater says "稍后"
+// in the language the app shows.
+func UpdaterButtonLater() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonLater() })
+}
+
+// UpdaterButtonLater says "稍后"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonLater() string {
+	return Catalog.Format(msgs.locale, "updaterButtonLater", nil)
+}
+
+// UpdaterButtonRestartLater says "稍后重启"
+// in the language the app shows.
+func UpdaterButtonRestartLater() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonRestartLater() })
+}
+
+// UpdaterButtonRestartLater says "稍后重启"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonRestartLater() string {
+	return Catalog.Format(msgs.locale, "updaterButtonRestartLater", nil)
+}
+
+// UpdaterButtonPause says "暂停"
+// in the language the app shows.
+func UpdaterButtonPause() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonPause() })
+}
+
+// UpdaterButtonPause says "暂停"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonPause() string {
+	return Catalog.Format(msgs.locale, "updaterButtonPause", nil)
+}
+
+// UpdaterButtonResume says "继续"
+// in the language the app shows.
+func UpdaterButtonResume() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonResume() })
+}
+
+// UpdaterButtonResume says "继续"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonResume() string {
+	return Catalog.Format(msgs.locale, "updaterButtonResume", nil)
+}
+
+// UpdaterButtonClose says "关闭"
+// in the language the app shows.
+func UpdaterButtonClose() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonClose() })
+}
+
+// UpdaterButtonClose says "关闭"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonClose() string {
+	return Catalog.Format(msgs.locale, "updaterButtonClose", nil)
+}
+
+// UpdaterButtonRetry says "重试"
+// in the language the app shows.
+func UpdaterButtonRetry() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonRetry() })
+}
+
+// UpdaterButtonRetry says "重试"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonRetry() string {
+	return Catalog.Format(msgs.locale, "updaterButtonRetry", nil)
+}
+
+// UpdaterButtonRelaunchApply says "立即重启完成更新"
+// in the language the app shows.
+func UpdaterButtonRelaunchApply() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterButtonRelaunchApply() })
+}
+
+// UpdaterButtonRelaunchApply says "立即重启完成更新"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonRelaunchApply() string {
+	return Catalog.Format(msgs.locale, "updaterButtonRelaunchApply", nil)
+}
+
+// UpdaterDeltaBadge says "增量更新"
+// in the language the app shows.
+func UpdaterDeltaBadge() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterDeltaBadge() })
+}
+
+// UpdaterDeltaBadge says "增量更新"
+// in the language of msgs.
+func (msgs Messages) UpdaterDeltaBadge() string {
+	return Catalog.Format(msgs.locale, "updaterDeltaBadge", nil)
+}
+
+// UpdaterDeltaSavings says "增量更新 {delta}（全量 {full}，节省 {percent}%）"
+// in the language the app shows.
+func UpdaterDeltaSavings(delta string, full string, percent int) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterDeltaSavings(delta, full, percent) })
+}
+
+// UpdaterDeltaSavings says "增量更新 {delta}（全量 {full}，节省 {percent}%）"
+// in the language of msgs.
+func (msgs Messages) UpdaterDeltaSavings(delta string, full string, percent int) string {
+	return Catalog.Format(msgs.locale, "updaterDeltaSavings", map[string]any{"delta": delta, "full": full, "percent": percent})
+}
+
+// UpdaterFullSizeLabel says "完整安装包 {full}"
+// in the language the app shows.
+func UpdaterFullSizeLabel(full string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterFullSizeLabel(full) })
+}
+
+// UpdaterFullSizeLabel says "完整安装包 {full}"
+// in the language of msgs.
+func (msgs Messages) UpdaterFullSizeLabel(full string) string {
+	return Catalog.Format(msgs.locale, "updaterFullSizeLabel", map[string]any{"full": full})
+}
+
+// UpdaterProgressPaused says "已暂停下载 {percent}%"
+// in the language the app shows.
+func UpdaterProgressPaused(percent int) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterProgressPaused(percent) })
+}
+
+// UpdaterProgressPaused says "已暂停下载 {percent}%"
+// in the language of msgs.
+func (msgs Messages) UpdaterProgressPaused(percent int) string {
+	return Catalog.Format(msgs.locale, "updaterProgressPaused", map[string]any{"percent": percent})
+}
+
+// UpdaterProgressPausedBytes says "已暂停下载 {percent}%（{downloaded} / {total}）"
+// in the language the app shows.
+func UpdaterProgressPausedBytes(percent int, downloaded string, total string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterProgressPausedBytes(percent, downloaded, total) })
+}
+
+// UpdaterProgressPausedBytes says "已暂停下载 {percent}%（{downloaded} / {total}）"
+// in the language of msgs.
+func (msgs Messages) UpdaterProgressPausedBytes(percent int, downloaded string, total string) string {
+	return Catalog.Format(msgs.locale, "updaterProgressPausedBytes", map[string]any{"percent": percent, "downloaded": downloaded, "total": total})
+}
+
+// UpdaterProgressDownloading says "正在下载… {percent}%"
+// in the language the app shows.
+func UpdaterProgressDownloading(percent int) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterProgressDownloading(percent) })
+}
+
+// UpdaterProgressDownloading says "正在下载… {percent}%"
+// in the language of msgs.
+func (msgs Messages) UpdaterProgressDownloading(percent int) string {
+	return Catalog.Format(msgs.locale, "updaterProgressDownloading", map[string]any{"percent": percent})
+}
+
+// UpdaterProgressDownloadingBytes says "正在下载… {percent}%（{downloaded} / {total}）"
+// in the language the app shows.
+func UpdaterProgressDownloadingBytes(percent int, downloaded string, total string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterProgressDownloadingBytes(percent, downloaded, total) })
+}
+
+// UpdaterProgressDownloadingBytes says "正在下载… {percent}%（{downloaded} / {total}）"
+// in the language of msgs.
+func (msgs Messages) UpdaterProgressDownloadingBytes(percent int, downloaded string, total string) string {
+	return Catalog.Format(msgs.locale, "updaterProgressDownloadingBytes", map[string]any{"percent": percent, "downloaded": downloaded, "total": total})
+}
+
+// UpdaterProgressDownloadingSpeed says "正在下载… {percent}%（{downloaded} / {total} · {speed}）"
+// in the language the app shows.
+func UpdaterProgressDownloadingSpeed(percent int, downloaded string, total string, speed string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterProgressDownloadingSpeed(percent, downloaded, total, speed) })
+}
+
+// UpdaterProgressDownloadingSpeed says "正在下载… {percent}%（{downloaded} / {total} · {speed}）"
+// in the language of msgs.
+func (msgs Messages) UpdaterProgressDownloadingSpeed(percent int, downloaded string, total string, speed string) string {
+	return Catalog.Format(msgs.locale, "updaterProgressDownloadingSpeed", map[string]any{"percent": percent, "downloaded": downloaded, "total": total, "speed": speed})
+}
+
+// UpdaterPhasePreparingBaseline says "正在核验本地基线指纹…"
+// in the language the app shows.
+func UpdaterPhasePreparingBaseline() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhasePreparingBaseline() })
+}
+
+// UpdaterPhasePreparingBaseline says "正在核验本地基线指纹…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhasePreparingBaseline() string {
+	return Catalog.Format(msgs.locale, "updaterPhasePreparingBaseline", nil)
+}
+
+// UpdaterPhaseDownloadingPatch says "正在下载增量补丁…"
+// in the language the app shows.
+func UpdaterPhaseDownloadingPatch() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhaseDownloadingPatch() })
+}
+
+// UpdaterPhaseDownloadingPatch says "正在下载增量补丁…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhaseDownloadingPatch() string {
+	return Catalog.Format(msgs.locale, "updaterPhaseDownloadingPatch", nil)
+}
+
+// UpdaterPhaseVerifyingSignature says "正在校验签名与完整性…"
+// in the language the app shows.
+func UpdaterPhaseVerifyingSignature() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhaseVerifyingSignature() })
+}
+
+// UpdaterPhaseVerifyingSignature says "正在校验签名与完整性…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhaseVerifyingSignature() string {
+	return Catalog.Format(msgs.locale, "updaterPhaseVerifyingSignature", nil)
+}
+
+// UpdaterPhaseApplyingPatch says "正在应用二进制差分补丁…"
+// in the language the app shows.
+func UpdaterPhaseApplyingPatch() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhaseApplyingPatch() })
+}
+
+// UpdaterPhaseApplyingPatch says "正在应用二进制差分补丁…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhaseApplyingPatch() string {
+	return Catalog.Format(msgs.locale, "updaterPhaseApplyingPatch", nil)
+}
+
+// UpdaterPhaseFallbackFull says "补丁异常，正在自动切换全量包续传…"
+// in the language the app shows.
+func UpdaterPhaseFallbackFull() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhaseFallbackFull() })
+}
+
+// UpdaterPhaseFallbackFull says "补丁异常，正在自动切换全量包续传…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhaseFallbackFull() string {
+	return Catalog.Format(msgs.locale, "updaterPhaseFallbackFull", nil)
+}
+
+// UpdaterPhaseDownloadingFull says "正在下载完整安装包…"
+// in the language the app shows.
+func UpdaterPhaseDownloadingFull() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhaseDownloadingFull() })
+}
+
+// UpdaterPhaseDownloadingFull says "正在下载完整安装包…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhaseDownloadingFull() string {
+	return Catalog.Format(msgs.locale, "updaterPhaseDownloadingFull", nil)
+}
+
+// UpdaterPhaseInstalling says "正在安装更新并重启…"
+// in the language the app shows.
+func UpdaterPhaseInstalling() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPhaseInstalling() })
+}
+
+// UpdaterPhaseInstalling says "正在安装更新并重启…"
+// in the language of msgs.
+func (msgs Messages) UpdaterPhaseInstalling() string {
+	return Catalog.Format(msgs.locale, "updaterPhaseInstalling", nil)
+}
+
+// UpdaterStatusPausedVersion says "已暂停下载 v{version}（{percent}%）"
+// in the language the app shows.
+func UpdaterStatusPausedVersion(version string, percent int) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterStatusPausedVersion(version, percent) })
+}
+
+// UpdaterStatusPausedVersion says "已暂停下载 v{version}（{percent}%）"
+// in the language of msgs.
+func (msgs Messages) UpdaterStatusPausedVersion(version string, percent int) string {
+	return Catalog.Format(msgs.locale, "updaterStatusPausedVersion", map[string]any{"version": version, "percent": percent})
+}
+
+// UpdaterStatusPreDownloadedReady says "新版本 v{version} 已后台就绪，重启即可完成更新"
+// in the language the app shows.
+func UpdaterStatusPreDownloadedReady(version string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterStatusPreDownloadedReady(version) })
+}
+
+// UpdaterStatusPreDownloadedReady says "新版本 v{version} 已后台就绪，重启即可完成更新"
+// in the language of msgs.
+func (msgs Messages) UpdaterStatusPreDownloadedReady(version string) string {
+	return Catalog.Format(msgs.locale, "updaterStatusPreDownloadedReady", map[string]any{"version": version})
+}
+
+// UpdaterPreDownloadedToast says "新版本 v{version} 已就绪，重启即可完成更新"
+// in the language the app shows.
+func UpdaterPreDownloadedToast(version string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterPreDownloadedToast(version) })
+}
+
+// UpdaterPreDownloadedToast says "新版本 v{version} 已就绪，重启即可完成更新"
+// in the language of msgs.
+func (msgs Messages) UpdaterPreDownloadedToast(version string) string {
+	return Catalog.Format(msgs.locale, "updaterPreDownloadedToast", map[string]any{"version": version})
+}
+
+// UpdaterInstallFailedToast says "安装更新失败：{reason}"
+// in the language the app shows.
+func UpdaterInstallFailedToast(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterInstallFailedToast(reason) })
+}
+
+// UpdaterInstallFailedToast says "安装更新失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) UpdaterInstallFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "updaterInstallFailedToast", map[string]any{"reason": reason})
+}
+
+// UpdaterChannelTitle says "更新渠道"
+// in the language the app shows.
+func UpdaterChannelTitle() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterChannelTitle() })
+}
+
+// UpdaterChannelTitle says "更新渠道"
+// in the language of msgs.
+func (msgs Messages) UpdaterChannelTitle() string {
+	return Catalog.Format(msgs.locale, "updaterChannelTitle", nil)
+}
+
+// UpdaterChannelDetail says "稳定版仅推送正式版本；预览版可提前体验新特性"
+// in the language the app shows.
+func UpdaterChannelDetail() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterChannelDetail() })
+}
+
+// UpdaterChannelDetail says "稳定版仅推送正式版本；预览版可提前体验新特性"
+// in the language of msgs.
+func (msgs Messages) UpdaterChannelDetail() string {
+	return Catalog.Format(msgs.locale, "updaterChannelDetail", nil)
+}
+
+// UpdaterChannelStable says "稳定版"
+// in the language the app shows.
+func UpdaterChannelStable() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterChannelStable() })
+}
+
+// UpdaterChannelStable says "稳定版"
+// in the language of msgs.
+func (msgs Messages) UpdaterChannelStable() string {
+	return Catalog.Format(msgs.locale, "updaterChannelStable", nil)
+}
+
+// UpdaterChannelBeta says "预览版"
+// in the language the app shows.
+func UpdaterChannelBeta() string {
+	return i18n.Say(func(l string) string { return In(l).UpdaterChannelBeta() })
+}
+
+// UpdaterChannelBeta says "预览版"
+// in the language of msgs.
+func (msgs Messages) UpdaterChannelBeta() string {
+	return Catalog.Format(msgs.locale, "updaterChannelBeta", nil)
+}
+
+// SettingsAboutCurrentNotesSection says "当前版本更新日志（v{version}）"
+// in the language the app shows.
+func SettingsAboutCurrentNotesSection(version string) string {
+	return i18n.Say(func(l string) string { return In(l).SettingsAboutCurrentNotesSection(version) })
+}
+
+// SettingsAboutCurrentNotesSection says "当前版本更新日志（v{version}）"
+// in the language of msgs.
+func (msgs Messages) SettingsAboutCurrentNotesSection(version string) string {
+	return Catalog.Format(msgs.locale, "settingsAboutCurrentNotesSection", map[string]any{"version": version})
 }

@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/scratch"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -44,11 +45,14 @@ func MediaThumbPath(mediaDir, filename string, maxSide int) string {
 	return filepath.Join(mediaDir, "thumbs", stem+ext)
 }
 
-// writeFileAtomic 将 data 写入同目录临时文件并 fsync 后原子 rename 覆盖 dst，写入失败绝不破坏原文件。
+// WriteFileAtomic 将 data 写入同目录临时文件并 fsync 后原子 rename 覆盖 dst，写入失败绝不破坏原文件。
 func WriteFileAtomic(dst string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	if perm == 0o600 {
+		return atomicfile.WritePrivate(dst, data)
 	}
 	tmp, err := os.CreateTemp(dir, ".plume-tmp-*")
 	if err != nil {
@@ -74,7 +78,7 @@ func WriteFileAtomic(dst string, data []byte, perm os.FileMode) error {
 	if err := os.Chmod(tmpPath, perm); err != nil {
 		log.Printf("plume: writeFileAtomic chmod %s: %v", tmpPath, err)
 	}
-	if err := os.Rename(tmpPath, dst); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, dst); err != nil {
 		_ = os.Remove(tmpPath) // 覆盖失败后尽力回收临时文件
 		return err
 	}
@@ -209,7 +213,7 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 
 // garbageCollectMediaAsync 在后台按 media_refs 经 Runtime.MediaGC 防抖清理孤儿原图与 thumbs/ 缩略图。
 func (a *view) garbageCollectMediaAsync() {
-	if a.RT == nil || a.RT.MediaGC == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.MediaGC == nil {
 		return
 	}
 	a.RT.TriggerMediaGC(a.activeDraftMediaKeepSet())
@@ -218,10 +222,10 @@ func (a *view) garbageCollectMediaAsync() {
 // pruneOrphanScratchAsync 先快照当前磁盘上已有的 scratch 会话目录，再查数据库全量存活会话（含已归档），
 // 仅清理「先于查询就存在且已不在数据库内」的孤儿目录，避免先查后扫的 TOCTOU 误删刚新建的会话目录。
 func (a *view) pruneOrphanScratchAsync() {
-	if a.RT == nil || a.RT.Store == nil || a.DataDir == "" {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || a.DataDir == "" {
 		return
 	}
-	store, dataDir := a.RT.Store, a.DataDir
+	store, dataDir := a.RT.Data.Store, a.DataDir
 	go func() {
 		mgr := scratch.NewManager(dataDir)
 		entries, err := os.ReadDir(mgr.Root())

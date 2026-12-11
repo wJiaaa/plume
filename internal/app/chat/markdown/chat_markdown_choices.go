@@ -110,7 +110,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 					pickedLabel = pick.Label
 				}
 			}
-			canSend := done && (a.host.SendChoiceCardMessageFor != nil || a.host.SendChoiceCardMessage != nil)
+			canSend := done && a.host.SendChoiceCardMessage != nil
 			return choiceRenderKey{
 				code: code, valid: true, done: done, dismissed: dismissed, outcome: outcome,
 				pickedLabel: pickedLabel, errMsg: a.AgentRuntime.Workflow.ChoiceError[cardKey],
@@ -271,10 +271,8 @@ func (a *view) renderChoiceOptionButton(pal ui.Reader[theme.Palette], renderKey 
 	if canSend {
 		btn.OnClick(func() {
 			a.AgentRuntime.Workflow.PrimeChoicePickLabel(cardKey, it.Label)
-			if a.host.SendChoiceCardMessageFor != nil {
-				a.host.SendChoiceCardMessageFor(targetSessionID, cardKey, it.Send)
-			} else if a.host.SendChoiceCardMessage != nil {
-				a.host.SendChoiceCardMessage(cardKey, it.Send)
+			if a.host.SendChoiceCardMessage != nil {
+				a.host.SendChoiceCardMessage(targetSessionID, cardKey, it.Send)
 			}
 			a.Signals.Notify(kit.DomainChat)
 		})

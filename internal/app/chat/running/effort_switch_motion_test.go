@@ -76,11 +76,18 @@ func TestThinkingTriggerSessionSwitchUpdatesInstantlyWithoutRoll(t *testing.T) {
 	tester.Advance(35 * time.Millisecond)
 	tester.Frame()
 	switchPix35 := append([]byte(nil), tester.Image().Pix...)
-	tester.Advance(240 * time.Millisecond)
+	tester.Advance(100 * time.Millisecond)
+	tester.Frame()
+	switchPix135 := append([]byte(nil), tester.Image().Pix...)
+	tester.Advance(140 * time.Millisecond)
 	tester.Frame()
 	switchPixEnd := tester.Image().Pix
-	if !bytes.Equal(switchPix0, switchPix35) || !bytes.Equal(switchPix35, switchPixEnd) {
-		t.Fatal("切换会话当帧推理强度像素应直接落定，不得残留退场或翻落动画")
+	// #018 C2：跨会话切换不同推理强度执行 110ms 轻量淡入，无退场叠字与翻落，135ms 后完全收敛。
+	if bytes.Equal(switchPix0, switchPix35) {
+		t.Fatal("跨会话切换不同推理强度时应播放 110ms 轻量淡切过渡")
+	}
+	if !bytes.Equal(switchPix135, switchPixEnd) {
+		t.Fatal("跨会话推理强度淡切在 135ms 后应已完全收敛，不得残留多余动画")
 	}
 
 	// 2. 同会话内手动调整推理强度：仍应保留先退后进的 VerticalRollTransition。

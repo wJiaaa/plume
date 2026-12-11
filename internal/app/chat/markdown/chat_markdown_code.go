@@ -84,7 +84,7 @@ func (a *view) buildCodeBlock(b *markdown.CodeBlockView, msgID int, sessionID, p
 }
 
 func (a *view) mountPluginOrPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessionID, paneID string) bool {
-	if b == nil || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if b == nil || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return false
 	}
 	hasContributor := ui.NewMemo(func() bool {
@@ -94,7 +94,7 @@ func (a *view) mountPluginOrPlainCodeBlock(b *markdown.CodeBlockView, msgID int,
 		}
 		code := strings.TrimSuffix(b.Code(), "\n")
 		req := a.buildPluginCodeBlockReq(b, msgID, sessionID, paneID, code)
-		return a.RT.Plugins.FindCodeBlockContributor(req) != nil
+		return a.RT.Ext.Plugins.FindCodeBlockContributor(req) != nil
 	})
 	ui.Show(hasContributor, func() {
 		code := ui.Untrack(b.Code)
@@ -294,11 +294,11 @@ func (a *view) buildPluginCodeBlockReq(b *markdown.CodeBlockView, msgID int, ses
 }
 
 func (a *view) renderPluginCodeBlock(b *markdown.CodeBlockView, msgID int, sessionID, paneID, code string) bool {
-	if b == nil || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if b == nil || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return false
 	}
 	req := a.buildPluginCodeBlockReq(b, msgID, sessionID, paneID, code)
-	cb := a.RT.Plugins.FindCodeBlockContributor(req)
+	cb := a.RT.Ext.Plugins.FindCodeBlockContributor(req)
 	if cb == nil {
 		return false
 	}

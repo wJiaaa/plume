@@ -17,6 +17,20 @@ type xlsxSheetRef struct {
 	path string
 }
 
+type xlsxCSVParser struct {
+	shared   []string
+	sc       sheetCollector
+	curCells []sparseCell
+	cellType string
+	cellVal  strings.Builder
+	inRow    bool
+	inCell   bool
+	inV      bool
+	inT      bool
+	colIdx   int
+	curCol   int
+}
+
 func extractXLSX(raw []byte) (*Result, error) {
 	_, byName, err := openZipBytes(raw)
 	if err != nil {
@@ -90,163 +104,209 @@ func parseXLSXSharedStrings(f *zip.File, budget *zipBudget) []string {
 }
 
 func parseXLSXWorkbookSheets(byName map[string]*zip.File, budget *zipBudget) []xlsxSheetRef {
-	relTargets := map[string]string{}
-	if rf, ok := byName["xl/_rels/workbook.xml.rels"]; ok {
-		if data, err := budget.readEntry(rf, 2*1024*1024); err == nil {
-			dec := xml.NewDecoder(bytes.NewReader(data))
-			for {
-				tok, err := dec.Token()
-				if err != nil {
-					break
-				}
-				se, ok := tok.(xml.StartElement)
-				if !ok || se.Name.Local != "Relationship" {
-					continue
-				}
-				var id, target string
-				for _, a := range se.Attr {
-					if a.Name.Local == "Id" {
-						id = a.Value
-					} else if a.Name.Local == "Target" {
-						target = a.Value
-					}
-				}
-				if id != "" && target != "" {
-					clean := strings.TrimPrefix(path.Clean(path.Join("xl", strings.TrimPrefix(target, "/"))), "/")
-					if strings.HasPrefix(target, "/xl/") {
-						clean = strings.TrimPrefix(target, "/")
-					}
-					relTargets[id] = clean
-				}
-			}
-		}
-	}
-	var sheets []xlsxSheetRef
-	if wf, ok := byName["xl/workbook.xml"]; ok {
-		if data, err := budget.readEntry(wf, 4*1024*1024); err == nil {
-			dec := xml.NewDecoder(bytes.NewReader(data))
-			idx := 0
-			for {
-				tok, err := dec.Token()
-				if err != nil {
-					break
-				}
-				se, ok := tok.(xml.StartElement)
-				if !ok || se.Name.Local != "sheet" {
-					continue
-				}
-				idx++
-				var name, rid string
-				for _, a := range se.Attr {
-					if a.Name.Local == "name" {
-						name = a.Value
-					} else if a.Name.Local == "id" {
-						rid = a.Value
-					}
-				}
-				p := relTargets[rid]
-				if p == "" {
-					p = fmt.Sprintf("xl/worksheets/sheet%d.xml", idx)
-				}
-				if name == "" {
-					name = fmt.Sprintf("Sheet%d", idx)
-				}
-				sheets = append(sheets, xlsxSheetRef{name: name, path: p})
-			}
-		}
-	}
-	return sheets
+	relTargets := parseXLSXRelTargets(byName["xl/_rels/workbook.xml.rels"], budget)
+	return parseXLSXSheetEntries(byName["xl/workbook.xml"], budget, relTargets)
 }
 
-func parseXLSXSheetCSV(data []byte, shared []string) string {
+func parseXLSXRelTargets(rf *zip.File, budget *zipBudget) map[string]string {
+	relTargets := map[string]string{}
+	if rf == nil {
+		return relTargets
+	}
+	data, err := budget.readEntry(rf, 2*1024*1024)
+	if err != nil {
+		return relTargets
+	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var sc sheetCollector
-	var curCells []sparseCell
-	var cellType string
-	var cellVal strings.Builder
-	inRow, inCell, inV, inT := false, false, false, false
-	colIdx := 0
-	curCol := 0
-
-	for !sc.stopped {
+	for {
 		tok, err := dec.Token()
 		if err != nil {
 			break
 		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "row":
-				inRow = true
-				curCells = curCells[:0]
-				colIdx = 0
-			case "c":
-				if inRow {
-					inCell = true
-					cellType = ""
-					cellVal.Reset()
-					refCol := colIdx
-					for _, a := range t.Attr {
-						if a.Name.Local == "t" {
-							cellType = a.Value
-						} else if a.Name.Local == "r" {
-							if c := parseExcelColIndex(a.Value); c >= 0 {
-								refCol = c
-							}
-						}
-					}
-					curCol = refCol
-					colIdx = refCol + 1
-				}
-			case "v":
-				if inCell {
-					inV = true
-				}
-			case "t":
-				if inCell {
-					inT = true
-				}
-			}
-		case xml.EndElement:
-			switch t.Name.Local {
-			case "v":
-				inV = false
-			case "t":
-				inT = false
-			case "c":
-				if inCell {
-					val := cellVal.String()
-					if cellType == "s" {
-						if idx, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && idx >= 0 && idx < len(shared) {
-							val = shared[idx]
-						}
-					} else if cellType == "b" {
-						if strings.TrimSpace(val) == "1" {
-							val = "TRUE"
-						} else {
-							val = "FALSE"
-						}
-					}
-					if val != "" && len(curCells) < 2048 {
-						curCells = append(curCells, sparseCell{col: curCol, val: val})
-					}
-					inCell = false
-				}
-			case "row":
-				if inRow {
-					if !sc.AddRow(curCells) {
-						return sc.CSV()
-					}
-				}
-				inRow = false
-			}
-		case xml.CharData:
-			if inV || inT {
-				cellVal.Write(t)
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "Relationship" {
+			continue
+		}
+		id, target := findXMLAttrPair(se.Attr, "Id", "Target")
+		if id != "" && target != "" {
+			relTargets[id] = cleanXLSXRelTarget(target)
+		}
+	}
+	return relTargets
+}
+
+func cleanXLSXRelTarget(target string) string {
+	if strings.HasPrefix(target, "/xl/") {
+		return strings.TrimPrefix(target, "/")
+	}
+	return strings.TrimPrefix(path.Clean(path.Join("xl", strings.TrimPrefix(target, "/"))), "/")
+}
+
+func parseXLSXSheetEntries(wf *zip.File, budget *zipBudget, relTargets map[string]string) []xlsxSheetRef {
+	if wf == nil {
+		return nil
+	}
+	data, err := budget.readEntry(wf, 4*1024*1024)
+	if err != nil {
+		return nil
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var sheets []xlsxSheetRef
+	idx := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "sheet" {
+			continue
+		}
+		idx++
+		name, rid := findXMLAttrPair(se.Attr, "name", "id")
+		p := relTargets[rid]
+		if p == "" {
+			p = fmt.Sprintf("xl/worksheets/sheet%d.xml", idx)
+		}
+		if name == "" {
+			name = fmt.Sprintf("Sheet%d", idx)
+		}
+		sheets = append(sheets, xlsxSheetRef{name: name, path: p})
+	}
+	return sheets
+}
+
+func findXMLAttrPair(attrs []xml.Attr, keyA, keyB string) (string, string) {
+	var valA, valB string
+	for _, a := range attrs {
+		switch a.Name.Local {
+		case keyA:
+			valA = a.Value
+		case keyB:
+			valB = a.Value
+		}
+	}
+	return valA, valB
+}
+
+func parseXLSXSheetCSV(data []byte, shared []string) string {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	p := &xlsxCSVParser{shared: shared}
+	for !p.sc.stopped {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		if !p.handleToken(tok) {
+			return p.sc.CSV()
+		}
+	}
+	return p.sc.CSV()
+}
+
+func (p *xlsxCSVParser) handleToken(tok xml.Token) bool {
+	switch t := tok.(type) {
+	case xml.StartElement:
+		p.onStart(t)
+	case xml.EndElement:
+		return p.onEnd(t.Name.Local)
+	case xml.CharData:
+		if p.inV || p.inT {
+			p.cellVal.Write(t)
+		}
+	}
+	return true
+}
+
+func (p *xlsxCSVParser) onStart(se xml.StartElement) {
+	switch se.Name.Local {
+	case "row":
+		p.inRow = true
+		p.curCells = p.curCells[:0]
+		p.colIdx = 0
+	case "c":
+		p.startCell(se.Attr)
+	case "v":
+		if p.inCell {
+			p.inV = true
+		}
+	case "t":
+		if p.inCell {
+			p.inT = true
+		}
+	}
+}
+
+func (p *xlsxCSVParser) onEnd(local string) bool {
+	switch local {
+	case "v":
+		p.inV = false
+	case "t":
+		p.inT = false
+	case "c":
+		p.endCell()
+	case "row":
+		return p.endRow()
+	}
+	return true
+}
+
+func (p *xlsxCSVParser) startCell(attrs []xml.Attr) {
+	if !p.inRow {
+		return
+	}
+	p.inCell = true
+	p.cellType = ""
+	p.cellVal.Reset()
+	refCol := p.colIdx
+	for _, a := range attrs {
+		switch a.Name.Local {
+		case "t":
+			p.cellType = a.Value
+		case "r":
+			if c := parseExcelColIndex(a.Value); c >= 0 {
+				refCol = c
 			}
 		}
 	}
-	return sc.CSV()
+	p.curCol = refCol
+	p.colIdx = refCol + 1
+}
+
+func (p *xlsxCSVParser) endCell() {
+	if !p.inCell {
+		return
+	}
+	p.inCell = false
+	val := decodeXLSXCSVCell(p.cellType, p.cellVal.String(), p.shared)
+	if val != "" && len(p.curCells) < 2048 {
+		p.curCells = append(p.curCells, sparseCell{col: p.curCol, val: val})
+	}
+}
+
+func (p *xlsxCSVParser) endRow() bool {
+	if !p.inRow {
+		return true
+	}
+	p.inRow = false
+	return p.sc.AddRow(p.curCells)
+}
+
+func decodeXLSXCSVCell(cellType, val string, shared []string) string {
+	switch cellType {
+	case "s":
+		if idx, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && idx >= 0 && idx < len(shared) {
+			return shared[idx]
+		}
+		return val
+	case "b":
+		if strings.TrimSpace(val) == "1" {
+			return "TRUE"
+		}
+		return "FALSE"
+	default:
+		return val
+	}
 }
 
 func extractZipListing(raw []byte) (*Result, error) {

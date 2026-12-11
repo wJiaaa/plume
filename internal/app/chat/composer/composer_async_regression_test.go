@@ -33,8 +33,10 @@ func TestFinishAsyncComposerSendSingleToSplitToSingleUnlocksOriginAc(t *testing.
 
 	var sent []string
 	h := &Host{
-		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-			sent = append(sent, rawText)
+		TurnQueueHost: TurnQueueHost{
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+				sent = append(sent, rawText)
+			},
 		},
 	}
 
@@ -70,8 +72,10 @@ func TestFinishAsyncComposerSendAbortsWhenAttachmentsOrQuotesChanged(t *testing.
 		a.Composer.Attachments = []state.PendingAttachment{{Id: "a1", Name: "one.png", IsImage: true}}
 		a.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "quote 1", From: "assistant"}}
 		h := &Host{
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-				sent = append(sent, rawText)
+			TurnQueueHost: TurnQueueHost{
+				SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+					sent = append(sent, rawText)
+				},
 			},
 		}
 		return a, h, &sent

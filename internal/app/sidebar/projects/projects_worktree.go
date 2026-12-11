@@ -17,8 +17,8 @@ import (
 )
 
 func (a *view) isWorktreePluginEnabled() bool {
-	if a.RT != nil && a.RT.Plugins != nil {
-		return a.RT.Plugins.IsEnabled("plume.worktree")
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		return a.RT.Ext.Plugins.IsEnabled("plume.worktree")
 	}
 	return true
 }

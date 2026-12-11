@@ -97,10 +97,10 @@ func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
 }
 
 func (a *view) buildSessionPluginToolbar(m locales.Messages, sessionID string) {
-	if (a.RT == nil || a.RT.Plugins == nil) || sessionID == "" {
+	if (a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil) || sessionID == "" {
 		return
 	}
-	for _, plug := range a.RT.Plugins.EnabledPlugins() {
+	for _, plug := range a.RT.Ext.Plugins.EnabledPlugins() {
 		if tc, ok := plug.(sessionToolbarContributor); ok {
 			tc.BuildSessionToolbar(m, sessionID)
 		}
@@ -308,7 +308,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				}
 				sid := sw.SessionID
 				a.Settings.SettingsOpen = false
-				a.Overlays.CmdKOpen = false
+				a.Overlays.CmdK.Open = false
 				a.CloseTransientPopovers()
 				a.closeSessionWindow(sid)
 				a.host.OpenSession(sid)

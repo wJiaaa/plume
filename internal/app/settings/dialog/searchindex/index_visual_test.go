@@ -13,6 +13,7 @@ import (
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/commands/symbols"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -110,7 +111,7 @@ func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 				}
 			}
 
-			searchField, ok := tester.AccessByRole(ui.RoleTextField, DefaultLabels().TrySearchTitle)
+			searchField, ok := tester.AccessByRole(ui.RoleTextField, locales.SidxTrySearchTitle())
 			if !ok {
 				t.Fatalf("%s 未找到试搜输入框", tc.name)
 			}

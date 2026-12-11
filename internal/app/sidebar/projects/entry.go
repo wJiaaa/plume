@@ -29,8 +29,7 @@ type Host struct {
 	InvalidateAutocompleteCaches      func()
 	NotifyPopoutWindows               func()
 	OpenFilesPanelFor                 func(cwd string, extra []string)
-	OpenGitPanel                      func()
-	OpenGitPanelFor                   func(cwd string)
+	OpenGitPanel                      func(cwd string)
 	OpenSession                       func(sessionID string)
 	ReloadSessions                    func()
 	ShowSession                       func(sessionID string)
@@ -114,7 +113,7 @@ func BuildProjectPickerPopover(a *state.App, h *Host) {
 // ToggleProjectPickerFor 切换打开或关闭目标窗格的项目选择器浮层（供顶栏项目面包屑与工作区条共用）。
 func ToggleProjectPickerFor(a *state.App, cp *state.ChatPane) {
 	v := &view{App: a}
-	pickerOpen := a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+	pickerOpen := a.Workspace.ProjectPickerOpen && (a.Overlays.Popovers.AnchorPaneID == "" || cp == nil || a.Overlays.Popovers.AnchorPaneID == cp.ID)
 	if pickerOpen {
 		v.closeProjectPicker()
 		return

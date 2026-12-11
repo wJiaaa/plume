@@ -40,6 +40,7 @@ type Anthropic struct {
 	config AnthropicConfig
 }
 
+// NewAnthropic 根据指定配置构造 Anthropic Messages 协议流式客户端实例。
 func NewAnthropic(config AnthropicConfig) *Anthropic {
 	return &Anthropic{config: config}
 }

@@ -3,6 +3,7 @@ package hooks
 
 import (
 	"errors"
+	"plume/internal/infra/locales"
 	"strconv"
 	"strings"
 
@@ -152,13 +153,12 @@ func entriesByEvent(st *State) map[corehooks.Event][]HookEntry {
 }
 
 // SaveEditorHook 校验编辑弹窗表单并持久化；项目作用域固定调用 SaveProjectHooks(..., true) 自动信任。
-func SaveEditorHook(st *State, host Host, lbl Labels) error {
+func SaveEditorHook(st *State, host Host) error {
 	if st == nil {
 		return nil
 	}
 	ed := &st.Editor
 	ed.Error = ""
-	lbl = lbl.Resolve()
 
 	syncErr := func(msg string) {
 		ed.Error = msg
@@ -168,20 +168,20 @@ func SaveEditorHook(st *State, host Host, lbl Labels) error {
 	}
 
 	if host.Store == nil {
-		syncErr(lbl.StoreUnavailable)
-		return errors.New(lbl.StoreUnavailable)
+		syncErr(locales.HooksStoreUnavailable())
+		return errors.New(locales.HooksStoreUnavailable())
 	}
 	cmd := strings.TrimSpace(ed.Command)
 	if cmd == "" {
-		syncErr(lbl.CommandRequired)
-		return errors.New(lbl.CommandRequired)
+		syncErr(locales.HooksCommandRequired())
+		return errors.New(locales.HooksCommandRequired())
 	}
 	timeoutSec := 60
 	if raw := strings.TrimSpace(ed.TimeoutText); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			syncErr(lbl.TimeoutInvalid)
-			return errors.New(lbl.TimeoutInvalid)
+			syncErr(locales.HooksTimeoutInvalid())
+			return errors.New(locales.HooksTimeoutInvalid())
 		}
 		timeoutSec = n
 	}
@@ -194,7 +194,7 @@ func SaveEditorHook(st *State, host Host, lbl Labels) error {
 	if mode == corehooks.ModeProcess {
 		parsed, err := parseArgs(ed.ArgsText)
 		if err != nil {
-			syncErr(lbl.ArgsInvalid)
+			syncErr(locales.HooksArgsInvalid())
 			return err
 		}
 		args = parsed
@@ -237,7 +237,7 @@ func SaveEditorHook(st *State, host Host, lbl Labels) error {
 	if st.Scope == ScopeProject {
 		proj := selectedProject(st, host.Projects)
 		if proj == nil || strings.TrimSpace(proj.RootPath) == "" {
-			saveErr = errors.New(lbl.NoProjectsHint)
+			saveErr = errors.New(locales.HooksNoProjectsHint())
 		} else {
 			saveErr = host.Store.SaveProjectHooks(proj.RootPath, cur, true)
 		}
@@ -269,7 +269,7 @@ func DeleteConfirmedHook(st *State, host Host) error {
 	st.ActionError = ""
 
 	if host.Store == nil {
-		st.ActionError = DefaultLabels().StoreUnavailable
+		st.ActionError = locales.HooksStoreUnavailable()
 		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
@@ -286,7 +286,7 @@ func DeleteConfirmedHook(st *State, host Host) error {
 	if st.Scope == ScopeProject {
 		proj := selectedProject(st, host.Projects)
 		if proj == nil {
-			err = errors.New(DefaultLabels().NoProjectsHint)
+			err = errors.New(locales.HooksNoProjectsHint())
 		} else {
 			// 删除条目时不强制批量重信任其他既有待审核条目，保持既有信任边界安全。
 			err = host.Store.SaveProjectHooks(proj.RootPath, next, false)
@@ -313,13 +313,13 @@ func SetProjectHookTrust(st *State, host Host, fingerprint string, approve bool)
 	}
 	st.ActionError = ""
 	if host.Store == nil {
-		st.ActionError = DefaultLabels().StoreUnavailable
+		st.ActionError = locales.HooksStoreUnavailable()
 		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
 	proj := selectedProject(st, host.Projects)
 	if proj == nil {
-		st.ActionError = DefaultLabels().NoProjectsHint
+		st.ActionError = locales.HooksNoProjectsHint()
 		st.notifyPage()
 		return errors.New(st.ActionError)
 	}

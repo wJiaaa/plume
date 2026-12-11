@@ -88,8 +88,8 @@ func (a *view) panelConsumesEscape() bool {
 			return true
 		}
 	default:
-		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Plugins != nil {
-			return a.RT.Plugins.PanelConsumesEscape(tab.Id, string(tab.Kind))
+		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			return a.RT.Ext.Plugins.PanelConsumesEscape(tab.Id, string(tab.Kind))
 		}
 	}
 	return false
@@ -142,7 +142,7 @@ func (a *view) closePanel() {
 	a.Panels.PanelOpen = false
 	a.Panels.PanelHeader.Maximized = false
 	a.syncPanelPersistence()
-	if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
+	if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenu.Open && !a.HasSessionDialog() && !a.HasProjectDialog() {
 		a.focusActivePaneComposer()
 	}
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
@@ -188,8 +188,8 @@ func (a *view) newTerminalTab() *state.PanelTab {
 
 func (a *view) addTerminalTab() {
 	a.ClosePanelAddMenu()
-	if a.RT != nil && a.RT.Plugins != nil {
-		if handled, err := a.RT.Plugins.OpenTerminal(stateplugins.TerminalOpenReq{SessionID: a.CurrentID, CWD: a.CurrentSessionCWD()}); handled {
+	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+		if handled, err := a.RT.Ext.Plugins.OpenTerminal(stateplugins.TerminalOpenReq{SessionID: a.CurrentID, CWD: a.CurrentSessionCWD()}); handled {
 			if err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
@@ -315,7 +315,7 @@ func (a *view) closePanelTab(id int) {
 			continue
 		}
 		if terminal.PanelTabNeedsCloseConfirm(a.App, tab) {
-			a.Overlays.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
+			a.Overlays.Confirms.TerminalClose = &state.TerminalCloseConfirmState{
 				TabID: tab.Id,
 				Title: PanelTabLabel(tab),
 			}
@@ -351,7 +351,7 @@ func (a *view) forceClosePanelTab(id int) {
 	if len(a.Panels.PanelTabs) == 0 {
 		a.Panels.ActivePanelTabID, a.Panels.PanelOpen, a.Panels.PanelHeader.Maximized = 0, false, false
 		a.syncPanelPersistence()
-		if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
+		if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenu.Open && !a.HasSessionDialog() && !a.HasProjectDialog() {
 			a.focusActivePaneComposer()
 		}
 		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
@@ -385,12 +385,12 @@ func (a *view) cleanupPanelTab(tab *state.PanelTab) {
 			tab.Preview.StopLoad()
 			tab.Preview.CleanupMedia()
 		}
-		if a.RT != nil && a.RT.Plugins != nil {
-			a.RT.Plugins.CleanupDocumentViewer(fmt.Sprintf("tab-%d", tab.Id))
+		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			a.RT.Ext.Plugins.CleanupDocumentViewer(fmt.Sprintf("tab-%d", tab.Id))
 		}
 	default:
-		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Plugins != nil {
-			a.RT.Plugins.CleanupPanelTab(tab.Id, string(tab.Kind))
+		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Plugins != nil {
+			a.RT.Ext.Plugins.CleanupPanelTab(tab.Id, string(tab.Kind))
 		}
 	}
 }

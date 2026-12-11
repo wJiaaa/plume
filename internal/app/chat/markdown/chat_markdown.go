@@ -123,13 +123,15 @@ func plumeMarkdownTheme(
 func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 	if p.Animating && !p.HasSkin {
 		q := kit.QuantizedDarkMix(p.DarkMix)
-		contrast := a.Prefs.ContrastValue()
+		lightC := a.Prefs.ContrastValueFor(false)
+		darkC := a.Prefs.ContrastValueFor(true)
+		contrast := lightC + (darkC-lightC)*float64(q)
 		base := a.Prefs.CustomBaseColors()
 		animKey := state.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
 		if !a.Composer.MdAnimPalValid || a.Composer.MdAnimPalKey != animKey {
 			a.Composer.MdAnimPal = kit.MixPalette(
-				kit.PlumePaletteWithColors(false, p.Accent, contrast, base),
-				kit.PlumePaletteWithColors(true, p.Accent, contrast, base),
+				kit.PlumePaletteWithColors(false, p.Accent, lightC, base),
+				kit.PlumePaletteWithColors(true, p.Accent, darkC, base),
 				q,
 			)
 			a.Composer.MdAnimPalKey = animKey
@@ -142,7 +144,7 @@ func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 	cs.Font = a.ResolvedCodeFont()
 	key := state.MdThemeKey{
 		Palette:         p,
-		UiFont:          a.Prefs.UiFontStack(),
+		UiFont:          a.Prefs.UiFontStackFor(p.DarkMix >= 0.5),
 		CodeFont:        cs.Font,
 		FontSize:        a.Prefs.FontSizeValue() + 1,
 		CodeFontSize:    cs.FontSize,

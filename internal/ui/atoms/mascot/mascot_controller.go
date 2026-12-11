@@ -31,21 +31,39 @@ type mascotController struct {
 	lastW, lastH                          float32
 }
 
-func newMascotController(variant Variant, initState State, seed uint32, staticMode, paused, reduced, hovered bool, now time.Time) *mascotController {
+type mascotControllerOpts struct {
+	variant    Variant
+	initState  State
+	seed       uint32
+	staticMode bool
+	paused     bool
+	reduced    bool
+	hovered    bool
+	now        time.Time
+}
+
+type mascotHoverState struct {
+	pointerHover bool
+	hostHovered  bool
+	hasPointer   bool
+}
+
+func newMascotController(opts mascotControllerOpts) *mascotController {
+	now := opts.now
 	if now.IsZero() {
 		now = time.Unix(0, 0)
 	}
 	ctrl := &mascotController{
-		variant: variant, state: initState, stateSince: now, originTime: now, seed: seed,
-		staticMode: staticMode, paused: paused, reduced: reduced,
-		hostHovered: hovered, lastSpringAt: now,
+		variant: opts.variant, state: opts.initState, stateSince: now, originTime: now, seed: opts.seed,
+		staticMode: opts.staticMode, paused: opts.paused, reduced: opts.reduced,
+		hostHovered: opts.hovered, lastSpringAt: now,
 	}
-	isTerminal := initState == StateDone || initState == StateError || initState == StateStopped
-	if staticMode || reduced || isTerminal {
+	isTerminal := opts.initState == StateDone || opts.initState == StateError || opts.initState == StateStopped
+	if opts.staticMode || opts.reduced || isTerminal {
 		ctrl.stateSince = now.Add(-2 * time.Second)
 	} else {
 		ctrl.pendingIntro = true
-		ctrl.fromPose = StaticPose(initState)
+		ctrl.fromPose = StaticPose(opts.initState)
 	}
 	return ctrl
 }
@@ -63,11 +81,11 @@ func (m *mascotController) setState(next State, now time.Time) {
 	m.blending, m.blendStart, m.state, m.stateSince = true, now, next, now
 }
 
-func (m *mascotController) setHover(ptr, host, hasPtr bool, now time.Time) {
-	m.pointerHover, m.hostHovered, m.hasPointer = ptr, host, hasPtr
-	if !ptr && !host {
+func (m *mascotController) setHover(hv mascotHoverState, now time.Time) {
+	m.pointerHover, m.hostHovered, m.hasPointer = hv.pointerHover, hv.hostHovered, hv.hasPointer
+	if !hv.pointerHover && !hv.hostHovered {
 		m.targetLookX, m.targetLookY = 0, 0
-	} else if !hasPtr && host {
+	} else if !hv.hasPointer && hv.hostHovered {
 		m.targetLookX, m.targetLookY = 0.25, -0.20
 	}
 	m.lastSpringAt = now

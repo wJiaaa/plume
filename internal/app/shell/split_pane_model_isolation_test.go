@@ -152,7 +152,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	childPane.SessionID = childSess.ID
 
 	// 打开锚定到子窗格的模型菜单并通过界面点击选择「模型 B」。
-	h.app.Overlays.ModelMenuOpen = true
+	h.app.Overlays.ModelMenu.Open = true
 	h.app.SetAnchorPane(childPane)
 	h.app.Signals.Notify()
 	h.settle()
@@ -175,7 +175,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	}
 
 	// 打开锚定到子窗格的思考强度弹层，向最右端点击切换为最高档。
-	h.app.Overlays.ThinkingMenuOpen = true
+	h.app.Overlays.Popovers.ThinkingOpen = true
 	h.app.SetAnchorPane(childPane)
 	h.app.Signals.Notify()
 	h.settle()
@@ -261,7 +261,7 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
 	}
 
-	h.app.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
+	h.app.Overlays.Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
 		SessionID: s1.ID,
 		ModelID:   modelB,
 		ModelIdx:  1,

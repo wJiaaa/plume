@@ -209,7 +209,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 		t.Fatalf("恢复后卡片应重新展示 %q，画面=%q", revealLabel, h.tester.Texts())
 	}
 
-	h.app.RT.PrefsWriter.Close()
+	h.app.RT.Data.PrefsWriter.Close()
 	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读 preferences.json 失败: %v", err)

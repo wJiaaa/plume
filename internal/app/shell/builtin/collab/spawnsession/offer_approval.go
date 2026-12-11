@@ -101,9 +101,7 @@ func (p *Plugin) removeOfferApprovalLocked(a *state.App, offerID string) {
 	kept := a.Overlays.Approvals[:0]
 	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Req.ID == offerID {
-			if a.Overlays.CollapsedApprovalID == offerID {
-				a.Overlays.CollapsedApprovalID = ""
-			}
+			a.ClearCollapsedApprovalID(offerID)
 			continue
 		}
 		kept = append(kept, pa)
@@ -142,10 +140,9 @@ func (p *Plugin) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	if !ok {
 		return false
 	}
-	readExtra := req.ExtraCountReader
+	readExtra := req.ExtraCount
 	if readExtra == nil {
-		extra := req.ExtraCount
-		readExtra = func() int { return extra }
+		readExtra = func() int { return 0 }
 	}
 	p.buildOfferCard(locales.Messages{}, req.PaneID, offer, readExtra, req.HostManagedMotion)
 	return true

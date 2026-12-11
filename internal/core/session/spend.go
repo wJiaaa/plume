@@ -1,4 +1,4 @@
-// spend.go 实现独立无外键的 spend 费用与用量账本（完整 34 列可空字段、按会话与小时桶统计）。
+// spend.go 实现独立无外键的 spend 费用与用量账本（完整 34 列可空字段、无锁只读统计与根会话归约）。
 package session
 
 import (
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 // MinStreamMS 为计入有效吐字速度（stream_ms）的最小流式时长阈值（毫秒）。
@@ -16,6 +17,7 @@ const MinStreamMS int64 = 100
 // CacheMissCause 枚举缓存前缀未命中原因（与旧版 spend.miss_cause 保持一致）。
 type CacheMissCause string
 
+// MissCauseTools 等常量枚举导致模型 Prompt 缓存未命中的归因分类。
 const (
 	MissCauseTools      CacheMissCause = "tools"
 	MissCausePrompt     CacheMissCause = "prompt"
@@ -105,29 +107,42 @@ const selectSpendColumns = `id, session_id, ts, provider, model, input, output, 
 
 // RecordSpend 追加一条账本记录至 spend 表；删除会话或截断消息均不影响已写入账本。
 func (s *Store) RecordSpend(ctx context.Context, rec SpendRecord) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if rec.Timestamp == 0 {
 		rec.Timestamp = time.Now().UnixMilli()
 	}
-	res, err := s.db.Execute(ctx, insertSpendSQL, spendArgs(rec)...)
+	var lastID int64
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		res, err := rw.Execute(ctx, insertSpendSQL, spendArgs(rec)...)
+		if err != nil {
+			return fmt.Errorf("session: record spend: %w", err)
+		}
+		lastID = res.LastInsertID
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("session: record spend: %w", err)
+		return 0, err
 	}
-	s.maybeCheckpointWALLocked(ctx)
-	return res.LastInsertID, nil
+	return lastID, nil
 }
 
-// ListSpend 返回指定会话的全部账本记录（按 id 升序）。
+// ListSpend 经无锁只读 WAL 句柄返回指定会话的全部账本记录（按 id 升序）。
 func (s *Store) ListSpend(ctx context.Context, sessionID string) ([]SpendRecord, error) {
-	rows, err := s.db.Query(ctx, "SELECT "+selectSpendColumns+" FROM spend WHERE session_id = ? ORDER BY id ASC", sessionID)
+	rows, err := s.eng.QueryRowsRO(ctx, "SELECT "+selectSpendColumns+" FROM spend WHERE session_id = ? ORDER BY id ASC", sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("session: list spend: %w", err)
 	}
 	return scanSpendRows(rows.Values), nil
 }
 
-// QuerySpend 按时间区间 [fromMs, toMs] 查询全库账本记录（包含已删除会话与无 session_id 的插件/标题调用）。
+func listSpendOn(ctx context.Context, db *sqlitedb.DB, sessionID string) ([]SpendRecord, error) {
+	rows, err := db.Query(ctx, "SELECT "+selectSpendColumns+" FROM spend WHERE session_id = ? ORDER BY id ASC", sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("session: list spend: %w", err)
+	}
+	return scanSpendRows(rows.Values), nil
+}
+
+// QuerySpend 经无锁只读 WAL 句柄按时间区间 [fromMs, toMs] 查询全库账本记录（包含已删除会话与无 session_id 的调用）。
 // 若 fromMs <= 0 表示不限下界；若 toMs <= 0 表示不限上界。
 func (s *Store) QuerySpend(ctx context.Context, fromMs, toMs int64) ([]SpendRecord, error) {
 	query := "SELECT " + selectSpendColumns + " FROM spend WHERE 1=1"
@@ -141,7 +156,7 @@ func (s *Store) QuerySpend(ctx context.Context, fromMs, toMs int64) ([]SpendReco
 		args = append(args, toMs)
 	}
 	query += " ORDER BY ts ASC, id ASC"
-	rows, err := s.db.Query(ctx, query, args...)
+	rows, err := s.eng.QueryRowsRO(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("session: query spend: %w", err)
 	}
@@ -179,7 +194,7 @@ func (s *Store) SessionSpend(ctx context.Context, sessionID string) (SpendSummar
 	return summary, nil
 }
 
-// UsageHourly 按小时桶聚合指定时间区间内的全库用量与花费（向下取整，兼容任意正负时间戳）。
+// UsageHourly 经无锁只读 WAL 句柄按小时桶聚合指定时间区间内的全库用量与花费（向下取整，兼容任意正负时间戳）。
 func (s *Store) UsageHourly(ctx context.Context, fromMs, toMs int64) ([]HourlyUsageBucket, error) {
 	query := `SELECT
 		CASE WHEN ts >= 0 THEN (ts / 3600000) * 3600000
@@ -197,55 +212,59 @@ func (s *Store) UsageHourly(ctx context.Context, fromMs, toMs int64) ([]HourlyUs
 		args = append(args, toMs)
 	}
 	query += " GROUP BY bucket ORDER BY bucket ASC"
-	rows, err := s.db.Query(ctx, query, args...)
+	rows, err := s.eng.QueryRowsRO(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("session: query hourly usage: %w", err)
 	}
 	out := make([]HourlyUsageBucket, 0, len(rows.Values))
-	for _, row := range rows.Values {
-		if len(row) < 7 {
+	for _, r := range rows.Values {
+		row := sqlitedb.RowOf(r)
+		if row.Len() < 7 {
 			continue
 		}
 		out = append(out, HourlyUsageBucket{
-			HourStartMs: asInt64(row[0]),
-			Entries:     asInt(row[1]),
-			TotalCost:   asFloat64(row[2]),
+			HourStartMs: row.Int64(0),
+			Entries:     row.Int(1),
+			TotalCost:   row.Float64(2),
 			Usage: Usage{
-				Input:      asInt(row[3]),
-				Output:     asInt(row[4]),
-				CacheRead:  asInt(row[5]),
-				CacheWrite: asInt(row[6]),
+				Input:      row.Int(3),
+				Output:     row.Int(4),
+				CacheRead:  row.Int(5),
+				CacheWrite: row.Int(6),
 			},
 		})
 	}
 	return out, nil
 }
 
-// RootSessionID 沿 sessions.parent_id 向上归约到顶层会话 ID，用于将真子会话计费归入顶层会话；
+// RootSessionID 经无锁只读 WAL 句柄沿 sessions.parent_id 向上归约到顶层会话 ID，用于将真子会话计费归入顶层会话；
 // 顶层 SpawnedFrom 与普通 ForkedFrom 会话均返回自身 ID。
 func (s *Store) RootSessionID(ctx context.Context, id string) (string, error) {
 	cur := strings.TrimSpace(id)
 	if cur == "" {
 		return "", nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	visited := map[string]bool{cur: true}
-	for depth := 0; depth < 16; depth++ {
-		rows, err := s.db.Query(ctx, "SELECT parent_id FROM sessions WHERE id = ?", cur)
-		if err != nil {
-			return "", locales.Wrap(locales.SessionErrRead(cur, err.Error()), err)
+	err := s.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		visited := map[string]bool{cur: true}
+		for depth := 0; depth < 16; depth++ {
+			rows, err := ro.Query(ctx, "SELECT parent_id FROM sessions WHERE id = ?", cur)
+			if err != nil {
+				return locales.Wrap(locales.SessionErrRead(cur, err.Error()), err)
+			}
+			if len(rows.Values) == 0 {
+				return nil
+			}
+			parent := strings.TrimSpace(sqlitedb.RowOf(rows.Values[0]).String(0))
+			if parent == "" || visited[parent] {
+				return nil
+			}
+			visited[parent] = true
+			cur = parent
 		}
-		if len(rows.Values) == 0 || len(rows.Values[0]) == 0 {
-			return cur, nil
-		}
-		parent, _ := rows.Values[0][0].(string)
-		parent = strings.TrimSpace(parent)
-		if parent == "" || visited[parent] {
-			return cur, nil
-		}
-		visited[parent] = true
-		cur = parent
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
 	return cur, nil
 }
@@ -255,10 +274,7 @@ func spendArgs(rec SpendRecord) []any {
 	if rec.SessionID != "" {
 		sid = rec.SessionID
 	}
-	priced := 0
-	if rec.Priced {
-		priced = 1
-	}
+	priced := boolToInt(rec.Priced)
 	var streamMS any
 	if rec.StreamMS != nil && *rec.StreamMS >= MinStreamMS {
 		streamMS = *rec.StreamMS
@@ -285,50 +301,48 @@ func spendArgs(rec SpendRecord) []any {
 
 func scanSpendRows(rows [][]any) []SpendRecord {
 	out := make([]SpendRecord, 0, len(rows))
-	for _, row := range rows {
-		if len(row) < 34 {
+	for _, r := range rows {
+		row := sqlitedb.RowOf(r)
+		if row.Len() < 34 {
 			continue
 		}
-		sid, _ := row[1].(string)
-		prov, _ := row[3].(string)
-		model, _ := row[4].(string)
 		out = append(out, SpendRecord{
-			ID:            asInt64(row[0]),
-			SessionID:     sid,
-			Timestamp:     asInt64(row[2]),
-			Provider:      prov,
-			Model:         model,
-			Input:         asInt(row[5]),
-			Output:        asInt(row[6]),
-			CacheRead:     asInt(row[7]),
-			CacheWrite:    asInt(row[8]),
-			Cost:          asFloat64(row[9]),
-			Priced:        asInt(row[10]) != 0,
-			AttemptOutput: asInt(row[11]),
-			StreamMS:      scanOptInt64(row[12]),
-			FirstTokenMS:  scanOptInt64(row[13]),
-			DurationMS:    scanOptInt64(row[14]),
-			ThinkingMS:    scanOptInt64(row[15]),
-			Prompt:        scanOptInt(row[16]),
+			ID:            row.Int64(0),
+			SessionID:     row.String(1),
+			Timestamp:     row.Int64(2),
+			Provider:      row.String(3),
+			Model:         row.String(4),
+			Input:         row.Int(5),
+			Output:        row.Int(6),
+			CacheRead:     row.Int(7),
+			CacheWrite:    row.Int(8),
+			Cost:          row.Float64(9),
+			Priced:        row.Bool(10),
+			AttemptOutput: row.Int(11),
+			StreamMS:      row.Int64Ptr(12),
+			FirstTokenMS:  row.Int64Ptr(13),
+			DurationMS:    row.Int64Ptr(14),
+			ThinkingMS:    row.Int64Ptr(15),
+			Prompt:        row.IntPtr(16),
 			Parts: SpendParts{
-				System:         scanOptFloat64(row[17]),
-				Instructions:   scanOptFloat64(row[18]),
-				Skills:         scanOptFloat64(row[19]),
-				ToolDefs:       scanOptFloat64(row[20]),
-				User:           scanOptFloat64(row[21]),
-				Injected:       scanOptFloat64(row[22]),
-				Assistant:      scanOptFloat64(row[23]),
-				ToolResults:    scanOptFloat64(row[24]),
-				OutputThinking: scanOptFloat64(row[25]),
-				OutputReply:    scanOptFloat64(row[26]),
+				System:         row.Float64Ptr(17),
+				Instructions:   row.Float64Ptr(18),
+				Skills:         row.Float64Ptr(19),
+				ToolDefs:       row.Float64Ptr(20),
+				User:           row.Float64Ptr(21),
+				Injected:       row.Float64Ptr(22),
+				Assistant:      row.Float64Ptr(23),
+				ToolResults:    row.Float64Ptr(24),
+				OutputThinking: row.Float64Ptr(25),
+				OutputReply:    row.Float64Ptr(26),
 			},
-			Turns:      scanOptInt(row[27]),
-			Tools:      scanOptInt(row[28]),
-			ToolErrors: scanOptInt(row[29]),
-			ToolMS:     scanOptInt64(row[30]),
-			MissTokens: scanOptInt(row[31]),
-			MissCost:   scanOptFloat64(row[32]),
-			MissCause:  scanOptCause(row[33]),
+			Turns:      row.IntPtr(27),
+			Tools:      row.IntPtr(28),
+			ToolErrors: row.IntPtr(29),
+			ToolMS:     row.Int64Ptr(30),
+			MissTokens: row.IntPtr(31),
+			MissCost:   row.Float64Ptr(32),
+			MissCause:  scanOptCause(row.Raw(33)),
 		})
 	}
 	return out
@@ -353,30 +367,6 @@ func optFloat64(p *float64) any {
 		return nil
 	}
 	return *p
-}
-
-func scanOptInt(v any) *int {
-	if v == nil {
-		return nil
-	}
-	n := asInt(v)
-	return &n
-}
-
-func scanOptInt64(v any) *int64 {
-	if v == nil {
-		return nil
-	}
-	n := asInt64(v)
-	return &n
-}
-
-func scanOptFloat64(v any) *float64 {
-	if v == nil {
-		return nil
-	}
-	f := asFloat64(v)
-	return &f
 }
 
 func scanOptCause(v any) *CacheMissCause {

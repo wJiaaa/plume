@@ -8,7 +8,6 @@ import (
 	"hash"
 	"hash/fnv"
 	"strings"
-	"time"
 
 	"plume/internal/core/agent/workflow"
 )
@@ -79,7 +78,7 @@ func (w *TodoSigHasher) WriteBytes(b []byte) {
 }
 func (w *TodoSigHasher) Sum64() uint64 { return w.h.Sum64() }
 
-// DecodeTodoDetails 优先从 tool_result.details 解码完整 TodoDetails（含 Goal/Phase/Todos/Report），缺失时回退解码 input。
+// DecodeTodoDetails 优先从 tool_result.details 解码完整 TodoDetails（含 Goal/Phase/Todos），缺失时回退解码 input。
 func DecodeTodoDetails(details, input json.RawMessage) (workflow.TodoDetails, bool) {
 	if len(details) > 0 {
 		var det workflow.TodoDetails
@@ -90,7 +89,7 @@ func DecodeTodoDetails(details, input json.RawMessage) (workflow.TodoDetails, bo
 	if len(input) > 0 {
 		var in workflow.TodoWriteInput
 		if json.Unmarshal(input, &in) == nil && in.Todos != nil {
-			return workflow.TodoDetails{PlanID: in.PlanID, Goal: in.Goal, Phase: in.Phase, Todos: in.Todos, Report: in.Report}, true
+			return workflow.TodoDetails{PlanID: in.PlanID, Goal: in.Goal, Phase: in.Phase, Todos: in.Todos}, true
 		}
 	}
 	return workflow.TodoDetails{}, false
@@ -119,23 +118,6 @@ func ResolveActivePlanSnapshot(plans *UnifiedPlanManager, sid string, pendingPay
 		}
 	}
 	return nil, nil
-}
-
-// BuildReportFromPlan 为已完成计划返回完整 PlanReport（优先已有报告并融合 fallbackTotalSec，缺失时自动汇聚）。
-func BuildReportFromPlan(up *workflow.UnifiedPlan, fallbackTotalSec int) *workflow.PlanReport {
-	if up == nil || len(up.Steps) == 0 {
-		return nil
-	}
-	var rep workflow.PlanReport
-	if up.Report != nil {
-		rep = *up.Report.Clone()
-	} else {
-		rep = workflow.SynthesizePlanReport(up, "", time.Time{})
-	}
-	if rep.TotalDurationSec <= 0 && fallbackTotalSec > 0 {
-		rep.TotalDurationSec = fallbackTotalSec
-	}
-	return &rep
 }
 
 // DecodeApprovedPlanTitle 从已批准的 submit_plan 详情中提取计划标题（优先 Title，其次首级 Markdown 标题）。
@@ -225,7 +207,6 @@ type ProjectedPlan struct {
 	Steps                           []ProjectedStep
 	TotalDoneSec, ActiveStepNum     int
 	HasHeadAction, Reviewing        bool
-	Report                          *workflow.PlanReport
 }
 
 // ProjectUnifiedPlan 将 UnifiedPlan 与时间线追踪态合并为与 UI 框架解耦的纯 Go 展示投影。
@@ -317,13 +298,9 @@ func ProjectUnifiedPlan(up *workflow.UnifiedPlan, planSt *SessionPlanState, tl T
 	case up.Phase == workflow.PhaseRunning && (hasActive || running), hasActive && running:
 		status = ProjectedPlanRunning
 	}
-	var rep *workflow.PlanReport
-	if status == ProjectedPlanCompleted {
-		rep = BuildReportFromPlan(up, totalDoneSec)
-	}
 	return ProjectedPlan{
 		Goal: goal, ModelName: modelName, SelectedStepID: selectedID, Status: status, Steps: steps,
-		TotalDoneSec: totalDoneSec, ActiveStepNum: activeStepNum, HasHeadAction: hasActive && canActGlobal, Report: rep,
+		TotalDoneSec: totalDoneSec, ActiveStepNum: activeStepNum, HasHeadAction: hasActive && canActGlobal,
 	}
 }
 
@@ -368,10 +345,6 @@ func ProjectLegacyTodos(tl TodoTimelineSnap, running, paused, failed, canActGlob
 	case hasActive && paused:
 		status = ProjectedPlanPaused
 	}
-	var rep *workflow.PlanReport
-	if status == ProjectedPlanCompleted {
-		rep = tl.Report
-	}
 	return ProjectedPlan{
 		Goal:          tl.PlanTitle,
 		ModelName:     tl.ModelName,
@@ -380,7 +353,6 @@ func ProjectLegacyTodos(tl TodoTimelineSnap, running, paused, failed, canActGlob
 		TotalDoneSec:  tl.TotalDoneSec,
 		ActiveStepNum: activeStepNum,
 		HasHeadAction: hasActive && canActGlobal,
-		Report:        rep,
 	}
 }
 

@@ -22,7 +22,7 @@ func TestCreateDialogBusyErrorProjectDirFallbackAndEscape(t *testing.T) {
 	createCalls := 0
 
 	host := &Host{
-		Projects: []ProjectChoice{{Path: "work/alpha", Name: "Alpha"}},
+		Projects: func() []ProjectChoice { return []ProjectChoice{{Path: "work/alpha", Name: "Alpha"}} },
 		DataDir:  "/app/data",
 		Reduced:  true,
 		OnCreate: func(name string, scope domaincmd.Scope, cwd string) {
@@ -167,9 +167,11 @@ func TestScopeSwitchBeforeScanUpdatesProjectDirAndClearsStaleTaken(t *testing.T)
 	// OnScopeChanged 故意不回填 ProjectDir 或 Result，模拟异步扫盘尚未返回时的窗口期。
 	host := &Host{
 		DataDir: "/data",
-		Projects: []ProjectChoice{
-			{Path: "/work/alpha", Name: "Alpha"},
-			{Path: "/work/beta", Name: "Beta"},
+		Projects: func() []ProjectChoice {
+			return []ProjectChoice{
+				{Path: "/work/alpha", Name: "Alpha"},
+				{Path: "/work/beta", Name: "Beta"},
+			}
 		},
 		Reduced:        true,
 		OnScopeChanged: func(string) {},

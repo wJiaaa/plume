@@ -21,6 +21,7 @@ const MaxCount = 4
 // Protocol 标识生图上游使用的接口协议路径。
 type Protocol string
 
+// ProtocolImages 与 ProtocolChat 定义上游生图接口所采用的协议路由类型。
 const (
 	ProtocolImages Protocol = "images"
 	ProtocolChat   Protocol = "chat"
@@ -29,6 +30,7 @@ const (
 // Quality 枚举受支持的生图清晰度档位。
 type Quality string
 
+// QualityLow 至 QualityMax 定义生图请求的清晰度档位枚举。
 const (
 	QualityLow    Quality = "low"
 	QualityMedium Quality = "medium"
@@ -39,6 +41,7 @@ const (
 // Background 枚举生图背景透明模式。
 type Background string
 
+// BackgroundOpaque 与 BackgroundTransparent 定义生成图像的背景透明选项。
 const (
 	BackgroundOpaque      Background = "opaque"
 	BackgroundTransparent Background = "transparent"
@@ -83,6 +86,7 @@ type Result struct {
 // ErrorKind 对上游生图错误做结构化分类，以决定是否允许 404/405 协议回退。
 type ErrorKind string
 
+// ErrRouteUnsupported 等常量标识生图接口失败的标准化错误分类。
 const (
 	ErrRouteUnsupported ErrorKind = "route_unsupported"
 	ErrAuth             ErrorKind = "auth"
@@ -100,6 +104,7 @@ type APIError struct {
 	RetryAfterMs int64
 }
 
+// Error 实现 error 接口，格式化返回生图接口的状态码、错误分类与上游消息。
 func (e *APIError) Error() string {
 	if e == nil {
 		return ""

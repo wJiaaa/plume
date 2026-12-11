@@ -26,6 +26,7 @@ import (
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 func postUI(s *state.App, fn func()) {
@@ -42,18 +43,18 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 	}
 	mktStore := coremarket.NewStore(s.DataDir)
 	mktClient := coremarket.NewClient(coremarket.ClientOptions{})
-	s.RT.MarketStore = mktStore
-	s.RT.MarketClient = mktClient
+	s.RT.Ext.MarketStore = mktStore
+	s.RT.Ext.MarketClient = mktClient
 	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = mktStore.ListInstalled()
 
 	host := h.orEmpty()
 	cfg := toolsext.BundleConfig{
 		DataDir:              s.DataDir,
-		Scratch:              s.RT.ScratchMgr,
-		Diagnostics:          s.RT.Diagnostics,
+		Scratch:              s.RT.Data.ScratchMgr,
+		Diagnostics:          s.RT.Data.Diagnostics,
 		TrashFunc:            mygo.Shell.TrashItem,
 		PluginsFn:            mktStore.SkillPluginBundles,
-		AlwaysAllow:          s.RT.AlwaysAllow,
+		AlwaysAllow:          s.RT.Data.AlwaysAllow,
 		WebFetchBlockPrivate: true,
 		SessionSource:        newStoreSessionSource(s.RT),
 		Summarizer:           newAppMemorySummarizer(s, host),
@@ -72,8 +73,8 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 			}
 		},
 		MCPOnToolsChanged: func(_ []mcp.ToolEntry) {
-			if reg != nil && s.RT.ExtBundle != nil {
-				toolsext.SyncMCPToolsToRegistry(reg, s.RT.ExtBundle)
+			if reg != nil && s.RT.Ext.ExtBundle != nil {
+				toolsext.SyncMCPToolsToRegistry(reg, s.RT.Ext.ExtBundle)
 			}
 			refresh := func() {
 				InvalidateExtensionsHubCache(s)
@@ -95,7 +96,7 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 		log.Printf("plume: init phase 6 ext bundle failed: %v", err)
 		return
 	}
-	s.RT.ExtBundle = bundle
+	s.RT.Ext.ExtBundle = bundle
 
 	if reg != nil {
 		toolsext.RegisterTools(reg, bundle)
@@ -111,8 +112,8 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 		registerSessionResourceProvider(s)
 		toolsext.BindAgentLifecycle(s.RT.Agent, bundle)
 	}
-	if s.RT.Store != nil {
-		s.RT.Store.OnDeleted(func(sessionID string) {
+	if s.RT.Data.Store != nil {
+		s.RT.Data.Store.OnDeleted(func(sessionID string) {
 			bundle.OnSessionDeleted(sessionID)
 		})
 	}
@@ -134,15 +135,15 @@ func WrapExtensionsApprover(
 	effectiveReadOnly bool,
 	base agent.Approver,
 ) agent.Approver {
-	if rt == nil || rt.ExtBundle == nil {
+	if rt == nil || rt.Ext == nil || rt.Ext.ExtBundle == nil {
 		return base
 	}
-	hb := rt.ExtBundle.HooksBridge()
+	hb := rt.Ext.ExtBundle.HooksBridge()
 	if hb == nil {
 		return base
 	}
 	if strings.TrimSpace(scope.DataDir) == "" {
-		scope.DataDir = rt.DataDir
+		scope.DataDir = rt.Data.DataDir
 	}
 	tc := &agent.ToolContext{
 		SessionID:         sessionID,
@@ -156,10 +157,10 @@ func WrapExtensionsApprover(
 // onSessionArchivedExtensions 在会话归档时受 s.RT.LifeCtx 管理异步触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态，
 // 避免慢外部钩子或慢子进程关闭阻塞 UI 主线程。
 func onSessionArchivedExtensions(s *state.App, sessionID, cwd string) {
-	if s == nil || s.RT.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.RT.Ext.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	b := s.RT.ExtBundle
+	b := s.RT.Ext.ExtBundle
 	if cwd == "" {
 		cwd = b.SessionCWD(sessionID)
 	}
@@ -195,11 +196,11 @@ func onSessionArchivedExtensions(s *state.App, sessionID, cwd string) {
 
 // OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 LSP/Memory/SkillTools、刷新待审核项目钩子并增量同步项目 MCP。
 func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
-	if s == nil || s.RT.ExtBundle == nil {
+	if s == nil || s.RT.Ext.ExtBundle == nil {
 		return
 	}
 	if strings.TrimSpace(sessionID) != "" {
-		s.RT.ExtBundle.OnSessionWorkspaceChanged(sessionID, cwd)
+		s.RT.Ext.ExtBundle.OnSessionWorkspaceChanged(sessionID, cwd)
 	}
 	InvalidateExtensionsHubCache(s)
 	RefreshPendingHooksForWorkspace(s, cwd)
@@ -208,26 +209,26 @@ func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
 
 // CloseExtensionsRuntime 在应用退出时触发 ≤2s SessionEnd(quit) 钩子并释放全部扩展子系统协程与子进程。
 func CloseExtensionsRuntime(s *state.App) {
-	if s == nil || s.RT.ExtBundle == nil {
+	if s == nil || s.RT.Ext.ExtBundle == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.RT.ExtBundle.Close(ctx); err != nil {
+	if err := s.RT.Ext.ExtBundle.Close(ctx); err != nil {
 		log.Printf("plume: close phase 6 ext bundle: %v", err)
 	}
 }
 
 // RefreshPendingHooksForWorkspace 按当前工作目录/工作树扫描待审核项目钩子并同步到输入框横幅状态。
 func RefreshPendingHooksForWorkspace(s *state.App, cwd string) {
-	if s == nil || s.RT.ExtBundle == nil || s.RT.ExtBundle.HooksStore == nil {
+	if s == nil || s.RT.Ext.ExtBundle == nil || s.RT.Ext.ExtBundle.HooksStore == nil {
 		return
 	}
 	dir := strings.TrimSpace(cwd)
 	if dir == "" {
 		s.AgentRuntime.PendingHooks.SyncWorkspace("", "", nil)
 	} else {
-		insp := s.RT.ExtBundle.HooksStore.InspectWorkspace(dir)
+		insp := s.RT.Ext.ExtBundle.HooksStore.InspectWorkspace(dir)
 		s.AgentRuntime.PendingHooks.SyncInspection(insp)
 	}
 	sidebarext.SyncPendingHooksState(&s.AgentRuntime.PendingHooks)
@@ -303,7 +304,7 @@ func readSkillFileSafe(path string) (string, error) {
 }
 
 func saveSkillFileSafe(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0o600)
+	return atomicfile.WritePrivate(path, []byte(content))
 }
 
 func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResult {
@@ -326,7 +327,7 @@ func marketOpsDeps(s *state.App, th *Host) marketops.Deps {
 		OpenSession:                  host.OpenSession,
 		UpsertMCPServers:             upsertMarketMCPServers,
 		DeleteMCPServer: func(app *state.App, sid string) error {
-			return deleteMCPServerByID(app, app.RT.ExtBundle, sid)
+			return deleteMCPServerByID(app, app.RT.Ext.ExtBundle, sid)
 		},
 		RefreshPlugins:      host.RefreshPlugins,
 		InspectLocalDir:     host.InspectLocalDir,
@@ -343,10 +344,10 @@ func SyncMarketAutoUpdateResult(s *state.App, h *Host, sum coremarket.UpdateAllS
 }
 
 func registerSessionResourceProvider(s *state.App) {
-	if s == nil || s.RT.Agent == nil || s.RT.Store == nil {
+	if s == nil || s.RT.Agent == nil || s.RT.Data.Store == nil {
 		return
 	}
-	store := s.RT.Store
+	store := s.RT.Data.Store
 	listFn := func(ctx context.Context) ([]toolsext.SessionResourceSummary, error) {
 		list, err := store.List(ctx)
 		if err != nil {

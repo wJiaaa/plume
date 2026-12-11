@@ -49,7 +49,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-choice": view},
 	}
 	host := &Host{
-		SendChoiceCardMessageFor: func(_ string, cardKey, text string) {
+		SendChoiceCardMessage: func(_ string, cardKey, text string) {
 			lastCardKey = cardKey
 			// 模拟 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态。
 			app.AgentRuntime.Workflow.EnsureInit()
@@ -112,7 +112,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 	}
 	tester.Frame()
 	if lastCardKey == "" {
-		t.Fatalf("点击后应触发 SendChoiceCardMessageFor")
+		t.Fatalf("点击后应触发 SendChoiceCardMessage")
 	}
 	if !tester.HasText("两条路都查过了，改动范围已经确认；还没有动任何文件。") || !tester.HasText("这次走哪一条？") || !tester.HasText("方案 A") {
 		t.Fatalf("瞬时已选态应保留摘要、问题与答案，texts=%q", tester.Texts())

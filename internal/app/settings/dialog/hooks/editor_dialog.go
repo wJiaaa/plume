@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
@@ -97,7 +98,7 @@ func (es *hookEditorSignals) syncFrom(ed *EditorState) {
 	}
 }
 
-func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
+func buildHookEditorDialog(st *State, host Host, ic Icons) {
 	ed := &st.Editor
 	if !ed.Open {
 		return
@@ -116,9 +117,9 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 		ed.FocusField = next
 	})
 
-	title := lbl.AddHook
+	title := locales.HooksAddHook()
 	if ed.Editing {
-		title = lbl.EditHook
+		title = locales.HooksEditHook()
 	}
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -174,15 +175,15 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					buildEditorFields(r, st.Scope == ScopeProject, ed, es, lbl, ic)
+					buildEditorFields(r, st.Scope == ScopeProject, ed, es, ic)
 				})
 
 				ui.Row().Key("hooks-editor-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
 					ui.DynamicOn(footerMemo.Get, func(fs footerBtnState) {
-						overlay.DialogActionButton("hooks-ed-cancel", lbl.Cancel, overlay.DialogToneSecondary, fs.saving, st.closeEditor)
-						overlay.DialogActionButton("hooks-ed-save", lbl.Save, overlay.DialogTonePrimary, !fs.canSave, func() {
-							_ = SaveEditorHook(st, host, lbl) // 校验与落盘错误由 ed.Error 内联展示。
+						overlay.DialogActionButton("hooks-ed-cancel", locales.HooksCancel(), overlay.DialogToneSecondary, fs.saving, st.closeEditor)
+						overlay.DialogActionButton("hooks-ed-save", locales.HooksSave(), overlay.DialogTonePrimary, !fs.canSave, func() {
+							_ = SaveEditorHook(st, host) // 校验与落盘错误由 ed.Error 内联展示。
 						})
 					})
 				})
@@ -191,7 +192,7 @@ func buildHookEditorDialog(st *State, host Host, lbl Labels, ic Icons) {
 	})
 }
 
-func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorState, es *hookEditorSignals, lbl Labels, ic Icons) {
+func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorState, es *hookEditorSignals, ic Icons) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
@@ -217,7 +218,7 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 	ui.Column().Key("hooks-ed-fields").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		// 1. 生命周期事件选择网格（9 大事件直接展示，避免模态嵌套 Popover）
 		ui.Column().Key("hooks-ed-event-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.EventFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.HooksEventFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			ui.Row().Key("hooks-ed-event-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 				for _, rawEv := range corehooks.AllEvents {
 					ev := rawEv
@@ -245,29 +246,32 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 					})
 				}
 			})
-			ui.Show(func() bool { return lbl.EventDescriptions[es.event.Get()] != "" }, func() {
-				ui.Text(func() string { return lbl.EventDescriptions[es.event.Get()] }).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+			ui.Show(func() bool { return eventDescriptionText(es.event.Get()) != "" }, func() {
+				ui.Text(func() string { return eventDescriptionText(es.event.Get()) }).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 			})
 		})
 
 		// 2. 匹配词输入
 		ui.Column().Key("hooks-ed-matcher-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.MatcherFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.HooksMatcherFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			buildFocusInput(r, fieldBoxAttr, "hooks-ed-matcher", es.matcher, &ed.Matcher, &ed.MatcherHandle, es.focus, "matcher",
-				lbl.MatcherFieldLabel, func() string { return matcherPlaceholder(es.event.Get(), lbl) }, true, ed, clearErr)
+				locales.HooksMatcherFieldLabel(), func() string { return matcherPlaceholder(es.event.Get()) }, true, ed, clearErr)
 		})
 
 		// 3. 名称（可选）
 		ui.Column().Key("hooks-ed-name-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.NameFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.HooksNameFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			buildFocusInput(r, fieldBoxAttr, "hooks-ed-name", es.name, &ed.Name, &ed.NameHandle, es.focus, "name",
-				lbl.NameFieldLabel, lbl.NamePlaceholder, false, ed, clearErr)
+				locales.HooksNameFieldLabel(), locales.HooksNamePlaceholder(), false, ed, clearErr)
 		})
 
 		// 4. 执行模式切换（Shell / 进程）
 		ui.Column().Key("hooks-ed-mode-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.ModeFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			form.Segmented("hooks-ed-mode-seg", es.modeSeg, []string{lbl.ModeShell, lbl.ModeProcess}, false, func(modeIdx int) {
+			ui.Text(locales.HooksModeFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			form.SegmentedOptions("hooks-ed-mode-seg", es.modeSeg, []form.SegmentedOption{
+				{Label: locales.HooksModeShell},
+				{Label: locales.HooksModeProcess},
+			}, false, func(modeIdx int) {
 				if modeIdx == 1 {
 					ed.Mode = corehooks.ModeProcess
 				} else {
@@ -283,30 +287,30 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 
 		// 5. 命令与参数
 		ui.Column().Key("hooks-ed-cmd-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.CommandFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.HooksCommandFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			buildFocusInput(r, fieldBoxAttr, "hooks-ed-cmd", es.cmd, &ed.Command, &ed.CommandHandle, es.focus, "command",
-				lbl.CommandFieldLabel, func() string {
+				locales.HooksCommandFieldLabel(), func() string {
 					if es.modeSeg.Get() == 1 {
-						return lbl.CommandPlaceholderBin
+						return locales.HooksCommandPlaceholderBin()
 					}
-					return lbl.CommandPlaceholderSh
+					return locales.HooksCommandPlaceholderSh()
 				}, true, ed, clearErr)
 		})
 
 		ui.Show(func() bool { return es.modeSeg.Get() == 1 }, func() {
 			ui.Column().Key("hooks-ed-args-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(lbl.ArgsFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(locales.HooksArgsFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				buildFocusInput(r, fieldBoxAttr, "hooks-ed-args", es.args, &ed.ArgsText, &ed.ArgsHandle, es.focus, "args",
-					lbl.ArgsFieldLabel, lbl.ArgsPlaceholder, true, ed, clearErr)
-				ui.Text(lbl.ArgsHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+					locales.HooksArgsFieldLabel(), locales.HooksArgsPlaceholder(), true, ed, clearErr)
+				ui.Text(locales.HooksArgsHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 			})
 		})
 
 		// 6. 超时时间（秒）
 		ui.Column().Key("hooks-ed-timeout-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(lbl.TimeoutFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.HooksTimeoutFieldLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			buildFocusInput(r, fieldBoxAttr, "hooks-ed-timeout", es.timeout, &ed.TimeoutText, &ed.TimeoutHandle, es.focus, "timeout",
-				lbl.TimeoutFieldLabel, lbl.TimeoutPlaceholder, true, ed, clearErr)
+				locales.HooksTimeoutFieldLabel(), locales.HooksTimeoutPlaceholder(), true, ed, clearErr)
 		})
 
 		// 7. 后台异步与启用开关
@@ -316,10 +320,10 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			buildSwitchRow(r, "hooks-ed-async", lbl.AsyncFieldLabel, lbl.AsyncFieldDetail, es.async, false, func(on bool) {
+			buildSwitchRow(r, "hooks-ed-async", locales.HooksAsyncFieldLabel(), locales.HooksAsyncFieldDetail(), es.async, false, func(on bool) {
 				ed.Async = on
 			})
-			buildSwitchRow(r, "hooks-ed-enabled", lbl.EnabledFieldLabel, lbl.EnabledFieldDetail, es.enabled, true, func(on bool) {
+			buildSwitchRow(r, "hooks-ed-enabled", locales.HooksEnabledFieldLabel(), locales.HooksEnabledFieldDetail(), es.enabled, true, func(on bool) {
 				ed.Enabled = on
 			})
 		})
@@ -329,7 +333,7 @@ func buildEditorFields(r ui.Reader[theme.Palette], isProject bool, ed *EditorSta
 				Key:    "hooks-ed-autotrust-banner",
 				Tone:   feedback.BannerInfo,
 				Icon:   ic.Approve,
-				Detail: func() string { return lbl.AutoTrustNotice },
+				Detail: locales.HooksAutoTrustNotice,
 			})
 		}
 

@@ -162,7 +162,16 @@ func View[S StateValue](state S, opts Options) ui.Element {
 		baseColor = ColorByName(opts.ColorName)
 	}
 
-	ctrl := newMascotController(variant, initState, initSeed, opts.Static, opts.Paused, palReader.Peek().Reduced, opts.Hovered, c.Now())
+	ctrl := newMascotController(mascotControllerOpts{
+		variant:    variant,
+		initState:  initState,
+		seed:       initSeed,
+		staticMode: opts.Static,
+		paused:     opts.Paused,
+		reduced:    palReader.Peek().Reduced,
+		hovered:    opts.Hovered,
+		now:        c.Now(),
+	})
 	if opts.HostHovered != nil {
 		ctrl.hostHovered = ui.Untrack(opts.HostHovered)
 	}
@@ -180,13 +189,21 @@ func View[S StateValue](state S, opts Options) ui.Element {
 	}
 	if opts.HostHovered != nil {
 		ui.Watch(opts.HostHovered, func(next, _ bool) {
-			ctrl.setHover(ctrl.pointerHover, next, ctrl.hasPointer, c.Now())
+			ctrl.setHover(mascotHoverState{
+				pointerHover: ctrl.pointerHover,
+				hostHovered:  next,
+				hasPointer:   ctrl.hasPointer,
+			}, c.Now())
 			el.Repaint()
 		})
 	}
 	if !opts.DisableHover {
 		el.OnHover(func(in bool) {
-			ctrl.setHover(in, ctrl.hostHovered, in && ctrl.hasPointer, c.Now())
+			ctrl.setHover(mascotHoverState{
+				pointerHover: in,
+				hostHovered:  ctrl.hostHovered,
+				hasPointer:   in && ctrl.hasPointer,
+			}, c.Now())
 			el.Repaint()
 		})
 		el.OnPointerMove(func(x, y float32) {

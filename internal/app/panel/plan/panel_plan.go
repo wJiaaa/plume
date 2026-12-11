@@ -25,7 +25,7 @@ type planPaneMode uint8
 const (
 	planPaneEmpty planPaneMode = iota
 	planPaneUnified
-	planPaneLegacy
+	planPaneMarkdown
 )
 
 func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
@@ -150,7 +150,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		return plans.SessionSignal(sid).Get()
 	}
 
-	legacyDocMode := ui.NewSignal(false)
+	markdownDocMode := ui.NewSignal(false)
 	type navFocus struct {
 		sid    string
 		stepID string
@@ -173,8 +173,8 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 			firstNav = false
 			return
 		}
-		if legacyDocMode.Peek() && (next.sid != prev.sid || next.stepID != prev.stepID) {
-			legacyDocMode.Set(false)
+		if markdownDocMode.Peek() && (next.sid != prev.sid || next.stepID != prev.stepID) {
+			markdownDocMode.Set(false)
 		}
 	})
 
@@ -222,7 +222,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 			}
 			mdTextSig.Set(tab.Plan.Markdown)
 		}
-		legacyDocMode.Set(true)
+		markdownDocMode.Set(true)
 		bump()
 	}
 
@@ -238,14 +238,14 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 
 	modeMemo := ui.NewMemo(func() planPaneMode {
 		_ = revTick()
-		if hasUnified() && !legacyDocMode.Get() {
+		if hasUnified() && !markdownDocMode.Get() {
 			return planPaneUnified
 		}
 		st := tab.Plan
 		if st == nil || (!st.Loading && strings.TrimSpace(st.Markdown) == "" && strings.TrimSpace(st.FilePath) == "") {
 			return planPaneEmpty
 		}
-		return planPaneLegacy
+		return planPaneMarkdown
 	})
 
 	ui.Column().Key(fmt.Sprintf("plan-pane-%d", tab.Id)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
@@ -253,15 +253,15 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 			switch mode {
 			case planPaneUnified:
 				a.buildUnifiedPlanPane(tab, sidMemo, planRev, openRawMarkdown)
-			case planPaneLegacy:
+			case planPaneMarkdown:
 				var onBackUnified func()
 				if ui.Untrack(hasUnified) {
 					onBackUnified = func() {
-						legacyDocMode.Set(false)
+						markdownDocMode.Set(false)
 						bump()
 					}
 				}
-				a.buildLegacyPlanPane(tab, revTick, extMenuOpen, &extMenuEl, mdOpts, mdTextSig, selectedQuote, quoteInput, noteInput, &lastAutoQuote, bump, onBackUnified)
+				a.buildMarkdownPlanPane(tab, revTick, extMenuOpen, &extMenuEl, mdOpts, mdTextSig, selectedQuote, quoteInput, noteInput, &lastAutoQuote, bump, onBackUnified)
 			default:
 				kit.PanelPlaceholder(kit.PlaceholderSpec{
 					Key:       fmt.Sprintf("plan-empty-%d", tab.Id),
@@ -278,7 +278,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 	kit.PopoverHost(func() bool {
 		_ = revTick()
 		st := tab.Plan
-		if st == nil || !st.PickerOpen || modeMemo.Get() != planPaneLegacy {
+		if st == nil || !st.PickerOpen || modeMemo.Get() != planPaneMarkdown {
 			return false
 		}
 		_, _, totalChoices := a.syncPlanMetadata(st)
@@ -289,7 +289,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 
 	kit.PopoverHost(func() bool {
 		_ = revTick()
-		return modeMemo.Get() == planPaneLegacy && extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
+		return modeMemo.Get() == planPaneMarkdown && extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
 	}, kit.PopoverHostOptions{}, func() {
 		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen)
 	})

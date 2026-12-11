@@ -48,3 +48,48 @@ func TestWriterFIFOAtomicAndPermissions(t *testing.T) {
 		t.Fatalf("文件名应为 preferences.json，实际 %s", Path(dir))
 	}
 }
+
+func TestWriteRawAtomicFailurePreservesOriginalAndCleansTmp(t *testing.T) {
+	dir := t.TempDir()
+	want := []byte(`{"theme":"dark","v":1}`)
+	if err := WriteRaw(dir, want); err != nil {
+		t.Fatalf("首次 WriteRaw 失败: %v", err)
+	}
+	info, err := os.Stat(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("WriteRaw 权限应为 0600，实际 %04o", info.Mode().Perm())
+	}
+
+	// 将目标替换为目录制造原子重命名失败，验证无临时文件残留。
+	failDir := t.TempDir()
+	targetAsDir := Path(failDir)
+	if err := os.MkdirAll(filepath.Join(targetAsDir, "keep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteRaw(failDir, []byte(`{"broken":true}`)); err == nil {
+		t.Fatal("目标为非空目录时 WriteRaw 应返回错误")
+	}
+	entries, err := os.ReadDir(failDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "preferences.json" {
+		t.Fatalf("失败后不应残留临时文件，实际目录项: %v", entries)
+	}
+
+	// 正常覆写后原数据按新内容完整替换。
+	next := []byte(`{"theme":"light","v":2}`)
+	if err := WriteRaw(dir, next); err != nil {
+		t.Fatalf("覆写 WriteRaw 失败: %v", err)
+	}
+	got, err := os.ReadFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(next) {
+		t.Fatalf("覆写内容不符: got=%q want=%q", got, next)
+	}
+}

@@ -12,45 +12,43 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// DetailCallbacks 定义详情页交互回调与已安装插件运行态元信息注入。
+// DetailCallbacks 定义详情页交互回调与已安装插件运行态元信息注入（单轨 StewardActivePluginID 函数读源）。
 type DetailCallbacks struct {
-	OnBack                 func()
-	OnInstall              func(entry coremarket.Entry)
-	OnUninstall            func(entry coremarket.Entry)
-	OnUninstallLocal       func()
-	OnGoToInstalled        func(tab stateext.HubTab)
-	OnTryPrompt            func(prompt string)
-	OnOpenURL              func(rawURL string)
-	PluginDir              string
-	ActiveOrigin           coremarket.PluginOrigin
-	ActiveOriginFunc       func() coremarket.PluginOrigin
-	Runtime                string
-	ObserveScope           string
-	ManageScope            string
-	ExtraPermissions       []string
-	StewardActivePluginID  string
-	StewardActiveFunc      func() string
-	StewardDisplayName     string
-	StewardDisplayNameFunc func() string
-	ReadmeFunc             func() (body string, loading bool, errText string)
-	HasSettings            bool
-	OnClaimSteward         func(pluginID string) error
-	OnStopSteward          func()
-	OnOpenPluginSettings   func(pluginID string)
-	BuildInlineSettings    func() bool
+	OnBack                func()
+	OnInstall             func(entry coremarket.Entry)
+	OnUninstall           func(entry coremarket.Entry)
+	OnUninstallLocal      func()
+	OnGoToInstalled       func(tab stateext.HubTab)
+	OnTryPrompt           func(prompt string)
+	OnOpenURL             func(rawURL string)
+	PluginDir             string
+	ActiveOrigin          func() coremarket.PluginOrigin
+	Runtime               string
+	ObserveScope          string
+	ManageScope           string
+	ExtraPermissions      []string
+	StewardActivePluginID func() string
+	StewardDisplayName    func() string
+	ReadmeFunc            func() (body string, loading bool, errText string)
+	HasSettings           bool
+	OnClaimSteward        func(pluginID string) error
+	OnStopSteward         func()
+	OnOpenPluginSettings  func(pluginID string)
+	BuildInlineSettings   func() bool
 }
 
 func (cb DetailCallbacks) activeOrigin() coremarket.PluginOrigin {
-	if cb.ActiveOriginFunc != nil {
-		return cb.ActiveOriginFunc()
+	if cb.ActiveOrigin != nil {
+		return cb.ActiveOrigin()
 	}
-	return cb.ActiveOrigin
+	return ""
 }
 
 type detailInstallSnap struct {
@@ -153,7 +151,7 @@ func buildDetailActionRow(
 				if cb.OnUninstallLocal != nil && (!nonMarketActive || activeOrigin == coremarket.OriginLocal) {
 					action.Button(action.ButtonSpec{
 						Key:      "market-detail-uninstall-local",
-						Label:    func() string { return "卸载本地版" },
+						Label:    locales.ExtMarketUninstallLocal,
 						Icon:     icons.Trash2,
 						Tone:     action.ToneDangerOutline,
 						Size:     action.SizeXL,
@@ -164,13 +162,13 @@ func buildDetailActionRow(
 				return
 			}
 			if entry.CanDirectInstall() {
-				lbl := "安装"
+				lblFn := locales.ExtMarketActionInstall
 				if busy {
-					lbl = "安装中…"
+					lblFn = locales.ExtMarketInstalling
 				}
 				action.Button(action.ButtonSpec{
 					Key:      "market-detail-install",
-					Label:    func() string { return lbl },
+					Label:    lblFn,
 					Icon:     icons.Download,
 					Tone:     action.TonePrimary,
 					Size:     action.SizeXL,
@@ -185,13 +183,14 @@ func buildDetailActionRow(
 			return
 		}
 		if outdated && entry.CanDirectInstall() {
-			lbl := "更新到 v" + entry.Version
+			ver := entry.Version
+			lblFn := func() string { return locales.ExtMarketUpdateToVersion(ver) }
 			if busy {
-				lbl = "更新中…"
+				lblFn = locales.ExtMarketUpdating
 			}
 			action.Button(action.ButtonSpec{
 				Key:      "market-detail-update",
-				Label:    func() string { return lbl },
+				Label:    lblFn,
 				Tone:     action.ToneAccent,
 				Size:     action.SizeXL,
 				Disabled: func() bool { return busy },
@@ -204,7 +203,7 @@ func buildDetailActionRow(
 		}
 		action.Button(action.ButtonSpec{
 			Key:      "market-detail-uninstall",
-			Label:    func() string { return "卸载" },
+			Label:    locales.ExtMarketActionUninstall,
 			Icon:     icons.Trash2,
 			Tone:     action.ToneDangerOutline,
 			Size:     action.SizeXL,
@@ -233,7 +232,8 @@ func buildDetailMetaBadges(
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6), style.Padding(theme.Space2, 0, 0, 0)).Children(func() {
 		if entry.Author != "" {
-			display.Badge(display.BadgeSpec{Text: func() string { return entry.Author }, Tone: display.BadgeNeutral})
+			author := entry.Author
+			display.Badge(display.BadgeSpec{Text: func() string { return author }, Tone: display.BadgeNeutral})
 		}
 		ui.DynamicOn(func() string {
 			cur := installMemo.Get()
@@ -267,12 +267,21 @@ func buildDetailMetaBadges(
 		}
 		if cat := strings.TrimSpace(entry.Category); cat != "" && cat != coremarket.UnfiledCategory {
 			display.Badge(display.BadgeSpec{Text: func() string { return cat }, Tone: display.BadgeInfo})
-		} else if entry.Category == coremarket.UnfiledCategory && otherLabel != "" {
-			display.Badge(display.BadgeSpec{Text: func() string { return otherLabel }, Tone: display.BadgeNeutral})
+		} else if entry.Category == coremarket.UnfiledCategory {
+			display.Badge(display.BadgeSpec{
+				Text: func() string {
+					if otherLabel != "" {
+						return otherLabel
+					}
+					return locales.ExtFilterOther()
+				},
+				Tone: display.BadgeNeutral,
+			})
 		}
 		if entry.License != "" {
+			lic := entry.License
 			display.Badge(display.BadgeSpec{
-				Text:     func() string { return entry.License },
+				Text:     func() string { return lic },
 				Tone:     display.BadgeNeutral,
 				Outlined: true,
 			})
@@ -280,7 +289,7 @@ func buildDetailMetaBadges(
 		if hp := strings.TrimSpace(entry.Homepage); hp != "" && cb.OnOpenURL != nil {
 			action.Button(action.ButtonSpec{
 				Key:     "market-detail-homepage",
-				Label:   func() string { return "主页" },
+				Label:   locales.ExtMarketHomepage,
 				Icon:    icons.ArrowUpRight,
 				Tone:    action.ToneGhost,
 				Size:    action.SizeSM,
@@ -313,14 +322,14 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 		}),
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
-			ui.Text("权限声明").Style(
+			ui.Text(locales.ExtMarketPermissionsTitle).Style(
 				style.FontSize(marketFontDetail), style.FontWeight(style.Weight(theme.WeightMedium)),
 				style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })),
 			)
 			if observeAll {
 				display.Badge(display.BadgeSpec{
 					Key:  "market-detail-observe-all",
-					Text: func() string { return "可观察全部会话（observe: all）" },
+					Text: locales.ExtMarketObserveAllBadge,
 					Tone: display.BadgeWarning,
 					Dot:  true,
 				})
@@ -330,9 +339,10 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 				extra, shown = len(shown)-8, shown[:8]
 			}
 			for i, perm := range shown {
+				val := perm
 				display.Badge(display.BadgeSpec{
 					Key:      fmt.Sprintf("market-detail-perm-%d", i),
-					Text:     func() string { return perm },
+					Text:     func() string { return val },
 					Tone:     display.BadgeNeutral,
 					Outlined: true,
 					FontSize: theme.FontMicro,
@@ -347,7 +357,7 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 			}
 		})
 		if observeAll {
-			ui.Text("注意：该插件声明了 observe: all，启用后可订阅并读取所有会话事件与内容。").Style(
+			ui.Text(locales.ExtMarketObserveAllNotice).Style(
 				style.FontSize(theme.FontCaption),
 				style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })),
 			)
@@ -357,12 +367,12 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 
 func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installMemo *ui.Memo[detailInstallSnap], cb DetailCallbacks) {
 	r := theme.Reader()
-	targetTab, targetLabel := stateext.TabSkills, "前往 技能 › 已安装 管理"
+	targetTab, targetLabelFn := stateext.TabSkills, locales.ExtMarketGotoInstalledSkills
 	switch entry.Kind {
 	case coremarket.KindConnector:
-		targetTab, targetLabel = stateext.TabConnectors, "前往 连接器 › 已安装 配置密钥与工具"
+		targetTab, targetLabelFn = stateext.TabConnectors, locales.ExtMarketGotoInstalledConnectors
 	case coremarket.KindPlugin:
-		targetTab, targetLabel = stateext.TabPlugins, "前往 插件 › 已安装 管理"
+		targetTab, targetLabelFn = stateext.TabPlugins, locales.ExtMarketGotoInstalledPlugins
 	}
 	expandedFn := func() bool {
 		_ = sig.Rev.Get()
@@ -399,9 +409,9 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 					Key: "market-detail-inline-settings",
 					Label: func() string {
 						if expandedFn() {
-							return "收起配置"
+							return locales.ExtMarketCollapseConfig()
 						}
-						return "展开配置"
+						return locales.ExtMarketExpandConfig()
 					},
 					Icon: icons.Sliders,
 					Tone: action.ToneOutline,
@@ -415,7 +425,7 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 			if cb.HasSettings && cb.OnOpenPluginSettings != nil {
 				action.Button(action.ButtonSpec{
 					Key:     "market-detail-open-settings",
-					Label:   func() string { return "配置插件" },
+					Label:   locales.ExtMarketConfigurePlugin,
 					Icon:    icons.Settings,
 					Tone:    action.ToneOutline,
 					Size:    action.SizeSM,
@@ -425,7 +435,7 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 			if cb.OnGoToInstalled != nil {
 				action.Button(action.ButtonSpec{
 					Key:     "market-detail-goto-installed",
-					Label:   func() string { return targetLabel },
+					Label:   targetLabelFn,
 					Tone:    action.ToneOutline,
 					Size:    action.SizeSM,
 					OnClick: func() { cb.OnGoToInstalled(targetTab) },

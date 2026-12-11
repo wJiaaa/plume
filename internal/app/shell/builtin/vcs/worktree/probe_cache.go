@@ -211,8 +211,8 @@ func (p *Plugin) collectSessionIDs(ctx context.Context, snapExisting, snapActive
 	if p.app == nil {
 		return existing, active, false
 	}
-	if p.app.RT != nil && p.app.RT.Store != nil {
-		if list, err := p.app.RT.Store.List(ctx); err == nil {
+	if p.app.RT != nil && p.app.RT.Data != nil && p.app.RT.Data.Store != nil {
+		if list, err := p.app.RT.Data.Store.List(ctx); err == nil {
 			for _, s := range list {
 				existing[s.ID] = true
 				if !s.Archived {

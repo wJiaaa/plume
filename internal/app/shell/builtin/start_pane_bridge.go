@@ -23,7 +23,7 @@ import (
 // CollectStartPanePlugins 汇总当前会话全部已启用内置与外部插件向开始页贡献的数据快照（零阻塞、零锁）。
 func CollectStartPanePlugins(a *state.App, sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot {
 	var snap state.StartPanePluginSnapshot
-	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return snap
 	}
 	sid := strings.TrimSpace(sessionID)
@@ -73,7 +73,7 @@ func CollectStartPanePlugins(a *state.App, sessionID, cwd string, m locales.Mess
 
 	// 聚合全部已启用插件声明的独立工作区页（如画廊、拉取请求、定时任务、SSH 连接及第三方扩展页），供「插件 >」菜单展示。
 	seenPage := map[string]struct{}{}
-	for _, rc := range a.RT.Plugins.RailPageContributors() {
+	for _, rc := range a.RT.Ext.Plugins.RailPageContributors() {
 		if rc == nil {
 			continue
 		}

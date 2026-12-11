@@ -19,7 +19,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
-	"plume/internal/core/workspace/gitutil"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 )
@@ -102,7 +101,8 @@ func (a *view) saveEnvironmentCardPrefs(next envview.Prefs) {
 	norm := next.Normalized()
 	a.Prefs.EnvironmentCard = &norm
 	a.SavePreferences()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.NotifyEnvCardChanged()
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // populateEnvironmentRefHost 从当前会话消息流按序去重采集文件引用与图片缩略图（零同步磁盘 I/O）并挂接预览/灯箱回调。
@@ -281,21 +281,22 @@ func (a *view) environmentHostFor(
 	cwd := a.SessionCWD(sessionID)
 	proj := a.ProjectForSession(sessionID)
 	host := envview.Host{
-		SessionID:  sessionID,
-		CWD:        cwd,
-		HasProject: proj != nil,
-		Running:    a.IsRunning(sessionID),
-		Reduced:    a.ReduceMotion(),
-		Prefs:      a.Prefs.EnvironmentCardPrefs(),
-		PrefsFunc: func() envview.Prefs {
-			_ = a.Signals.Watch(kit.DomainSettings)
-			_ = a.Signals.Watch(kit.DomainOverlays)
-			return a.Prefs.EnvironmentCardPrefs()
+		ContextHost: envview.ContextHost{
+			SessionID:  sessionID,
+			CWD:        cwd,
+			HasProject: proj != nil,
+			Running:    a.IsRunning(sessionID),
+			Reduced:    a.ReduceMotion(),
+			Prefs: func() envview.Prefs {
+				_ = a.Signals.Watch(kit.DomainSettings)
+				_ = a.OverlaySignals().EnvCardRev.Get()
+				return a.Prefs.EnvironmentCardPrefs()
+			},
+			OnSavePrefs:     a.saveEnvironmentCardPrefs,
+			Mode:            envview.ResolveCardMode(envState.LastStageWidth),
+			HasOpenSubMenu:  func() bool { return envRt.ScriptsMenuOpen || envRt.PluginsMenuOpen },
+			OnCloseSubMenus: func() { envRt.CloseMenus() },
 		},
-		OnSavePrefs:     a.saveEnvironmentCardPrefs,
-		Mode:            envview.ResolveCardMode(envState.LastStageWidth),
-		HasOpenSubMenu:  envRt.ScriptsMenuOpen || envRt.PluginsMenuOpen,
-		OnCloseSubMenus: func() { envRt.CloseMenus() },
 	}
 	if !includeDetails {
 		return host
@@ -354,7 +355,7 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 					a.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
 					a.AgentRuntime.RepoScriptsCache.At = time.Now()
 					a.AgentRuntime.RepoScriptsCache.Loading = false
-					a.Signals.Notify(kit.DomainOverlays)
+					a.NotifyEnvCardChanged()
 				})
 			}()
 		}
@@ -363,73 +364,6 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 		return nil
 	}
 	return corescripts.FilterImportableScripts(configured, cache.Scripts)
-}
-
-// watchEnvCardSig 订阅影响环境卡片主体结构变化的渲染域并返回内容签名（不含折叠/隐藏偏好），
-// 宽屏模式拒绝在悬浮槽位重复渲染，确保 Git 探测与引用变更实时刷新且不打断分组折叠动画。
-func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, dockSlot, hasPaneHost bool) uint64 {
-	for _, d := range []kit.UIDomain{kit.DomainOverlays, kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins} {
-		_ = a.Signals.Watch(d)
-	}
-	_, _ = envState.Version(), envRt.Version()
-	mode := envview.ResolveCardMode(envState.LastStageWidth)
-	if !dockSlot && hasPaneHost && mode == envview.ModeDocked {
-		return 0
-	}
-	open := envState.IsEffectiveOpen(mode, a.Prefs.EnvironmentCardPrefs())
-	if !dockSlot && !open {
-		if prog, moving, _ := envState.Motion.Sample(c.Now()); !moving && prog <= 0.001 {
-			return 0
-		}
-	}
-	cwd := a.SessionCWD(sid)
-	h := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(14695981039346656037, sid), cwd), uint64(mode)), envState.DockedActive), open)
-	h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixString(h, a.Prefs.PreferredEditor), a.Workspace.BranchSwitching), a.Workspace.GitStatusBusy && a.Workspace.GitStatusPath == cwd)
-	var st *gitutil.Status
-	if a.Workspace.GitStatusPath == cwd && a.Workspace.GitStatus != nil {
-		st = a.Workspace.GitStatus
-	} else if cached, ok := a.Workspace.GitStatusCache[cwd]; ok {
-		st = &cached
-	}
-	if st != nil {
-		h = kit.FnvMixBool(h, true)
-		h = kit.FnvMixBool(h, st.IsRepo)
-		h = kit.FnvMixString(h, st.Branch)
-		h = kit.FnvMixString(h, st.ErrReason)
-		h = kit.FnvMixUint64(h, uint64(len(st.Changes)))
-		h = kit.FnvMixUint64(h, uint64(st.Ahead))
-		h = kit.FnvMixUint64(h, uint64(st.Behind))
-		h = kit.FnvMixBool(h, st.Upstream != "")
-	} else {
-		h = kit.FnvMixBool(h, false)
-	}
-	if sv != nil {
-		h = kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(len(sv.Messages))), uint64(len(sv.CompactionRuns)))
-	}
-	if a.RT != nil && a.RT.BgJobs != nil && sid != "" {
-		h = kit.FnvMixUint64(h, uint64(len(a.RT.BgJobs.List(sid))))
-	}
-	if a.RT != nil && a.RT.Wakeups != nil && sid != "" {
-		h = kit.FnvMixUint64(h, uint64(len(a.RT.Wakeups.List(sid))))
-	}
-	if a.AgentRuntime.RunningScripts != nil && a.AgentRuntime.RunningScripts[sid] != nil {
-		h = kit.FnvMixString(h, a.AgentRuntime.RunningScripts[sid].JobID)
-	}
-	subCount, sideCount := 0, 0
-	for _, s := range a.Sessions {
-		if s.Archived || s.ParentID() != sid {
-			continue
-		}
-		switch strings.TrimSpace(s.Owner) {
-		case "plume.subagents":
-			subCount++
-		case "plume.side-chat":
-			sideCount++
-		}
-	}
-	h = kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(subCount)), uint64(sideCount))
-	h = kit.FnvMixString(h, c.Locale())
-	return kit.FnvMixUint64(h, uint64(len(a.AgentRuntime.RepoScriptsCache.Scripts)))
 }
 
 func collectOverviewSkillsUsed(sv *state.SessionView, cwd string) []envreg.SkillItem {

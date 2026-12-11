@@ -353,7 +353,7 @@ func (a *view) buildUserBubbleBodyFor(
 	})
 }
 
-// buildInlineMessageEditorFor 在用户气泡原地展开编辑框，提交时优先调用会话级 SubmitInlineEditFor。
+// buildInlineMessageEditorFor 在用户气泡原地展开编辑框，提交时按显式窗格调用 SubmitInlineEdit。
 func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
 	sid := paneSessionID(cp, view)
 	draftSig := ui.NewSignal(m.InlineEditDraft)
@@ -362,10 +362,8 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 	submitEdit := func() {
 		m.InlineEditDraft = draftSig.Peek()
 		a.SetConfirmTarget(paneID(cp), sid)
-		if sid != "" && a.host.SubmitInlineEditFor != nil {
-			a.host.SubmitInlineEditFor(sid, m)
-		} else if a.host.SubmitInlineEdit != nil {
-			a.host.SubmitInlineEdit(m)
+		if a.host.SubmitInlineEdit != nil {
+			a.host.SubmitInlineEdit(cp, m)
 		}
 		a.Signals.Notify(kit.DomainChat)
 	}

@@ -92,7 +92,6 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 			pane = a.ActivePane()
 		}
 		m := locales.In(snap.locale)
-		isLegacy := a.IsLegacyPrimaryPane(pane)
 		curProj := a.ProjectForSession(snap.sid)
 		a.ensureWorkspaceGitStatusFor(snap.cwd)
 		a.ensureWorkspaceConfigFor(snap.cwd)
@@ -100,18 +99,18 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		uiSize := max(float32(12), snap.fontSize-1)
 		pickerOpenHere := func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
-			return a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || pane == nil || a.Overlays.AnchorPaneID == pane.ID)
+			return a.Workspace.ProjectPickerOpen && (a.Overlays.Popovers.AnchorPaneID == "" || pane == nil || a.Overlays.Popovers.AnchorPaneID == pane.ID)
 		}
 		branchOpenHere := func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
-			return a.Workspace.BranchMenuOpen && (a.Overlays.AnchorPaneID == "" || pane == nil || a.Overlays.AnchorPaneID == pane.ID)
+			return a.Workspace.BranchMenuOpen && (a.Overlays.Popovers.AnchorPaneID == "" || pane == nil || a.Overlays.Popovers.AnchorPaneID == pane.ID)
 		}
 
 		ui.Row().Key(paneScopedKey(pane, "composer-workspace-bar")).Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 8, 3, 8), s.Gap(2),
 		).Children(func() {
-			a.buildWorkspaceProjectChip(pane, isLegacy, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
-			a.buildWorkspaceGitChip(pane, isLegacy, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
+			a.buildWorkspaceProjectChip(pane, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
+			a.buildWorkspaceGitChip(pane, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
 			a.buildWorkspaceWorktreeControl(pane, snap.sid, curProj, gitSt, m)
 			ui.Box().Style(s.Grow(1), s.MinWidth(8))
 			a.buildWorkspaceChangesControls(pane, snap.cwd, gitSt, uiSize, r, m)
@@ -120,7 +119,7 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 }
 
 func (a *view) buildWorkspaceProjectChip(
-	cp *state.ChatPane, isLegacy bool, projName string, hasProj bool,
+	cp *state.ChatPane, projName string, hasProj bool,
 	pickerOpenHere func() bool, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	projLabel, projIcon, projTip := m.SidebarSectionChats(), icons.MessageSquare, m.SidebarSectionChats()
@@ -147,7 +146,7 @@ func (a *view) buildWorkspaceProjectChip(
 		if cp != nil {
 			cp.ProjectPickerHandle = pBtn
 		}
-		if isLegacy || cp == nil {
+		if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
 			a.Workspace.ProjectPickerHandle = pBtn
 		}
 		pBtn.Children(func() {
@@ -206,7 +205,7 @@ func (a *view) buildWorkspaceProjectChip(
 }
 
 func (a *view) buildWorkspaceGitChip(
-	cp *state.ChatPane, isLegacy bool, sid, cwd string, gitSt *gitutil.Status,
+	cp *state.ChatPane, sid, cwd string, gitSt *gitutil.Status,
 	branchOpenHere func() bool, uiSize float32, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	if cwd == "" || gitSt == nil {
@@ -249,7 +248,7 @@ func (a *view) buildWorkspaceGitChip(
 		if cp != nil {
 			cp.BranchChipHandle = gBtn
 		}
-		if isLegacy || cp == nil {
+		if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
 			a.Workspace.BranchChipHandle = gBtn
 		}
 		gBtn.Children(func() {
@@ -313,10 +312,8 @@ func (a *view) buildWorkspaceChangesControls(cp *state.ChatPane, cwd string, git
 	statSize := max(float32(12), uiSize-1)
 	targetCWD := cwd
 	openGit := func() {
-		if targetCWD != "" && a.host.OpenGitPanelFor != nil {
-			a.host.OpenGitPanelFor(targetCWD)
-		} else if a.host.OpenGitPanel != nil {
-			a.host.OpenGitPanel()
+		if a.host.OpenGitPanel != nil {
+			a.host.OpenGitPanel(targetCWD)
 		}
 		if cp != nil && cp.IsPopout() {
 			if a.RT != nil && a.RT.HasDispatch() {

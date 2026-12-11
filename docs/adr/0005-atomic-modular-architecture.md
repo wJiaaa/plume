@@ -1,6 +1,6 @@
 # ADR-0005：全仓原子化分层架构与低耦合高内聚目录规范
 
-- 状态：已采纳（取代 [ADR-0004](0004-thin-root-and-layered-governance.md) 的存量主壳平铺策略，继承其薄根入口与 `resources/` 资产净化红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效；**2026-12 修订**：单文件上限由 400 行升级为 **≤ 650 行 + 零反压行 AST 门禁**，并增补 `check-ui-composition.sh` UI 组合规范门禁，见 `AGENTS.md §2–§3`）
+- 状态：已采纳（取代 [ADR-0004](0004-thin-root-and-layered-governance.md) 的存量主壳平铺策略，继承其薄根入口与 `resources/` 资产净化红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效；**2026-12 修订**：单文件上限由 400 行升级为 **≤ 650 行 + 零反压行 AST 门禁**，并增补 `check-ui-composition.sh` UI 组合规范门禁与 `check-backend-contracts.sh` 后端/数据/单轨契约零豁免 B1–B7 门禁，见 `AGENTS.md §2–§3`）
 - 适用范围：Plume 双模块仓库（`module plume` 与 `module github.com/wJiaaa/plume/pkg`）
 
 ## 背景与痛点
@@ -27,7 +27,7 @@
    - `resources/` 仅留安装包图标源 `icon.png`；运行期图片/SVG 一律归入 `internal/infra/assets/`；
    - `pkg/` 保持独立 `go.mod`、纯 Go 标准库、零第三方依赖、零 cgo。
 
-### 2. 初版定型原子分层快照（2026 初版双模块 89 包基线；现行演进至 223 包实时全景见 `ARCHITECTURE.md`）
+### 2. 初版定型原子分层快照（2026 初版双模块 89 包基线；现行演进至 225 包实时全景见 `ARCHITECTURE.md`）
 
 ```text
 plume/
@@ -69,4 +69,4 @@ plume/
 ### 3. 演进与验证要求
 
 - 本重构按 `infra` → `core & plugin` → `ui` → `app` 四个阶段逐层推进，每一阶段完结必须保证全量 `make check && make race` 全部绿灯，零行为回归、零测试删减。
-- 所有 4 阶段收官后，`scripts/ci/check-package-layout.sh`、`scripts/ci/check-file-size.sh`、`scripts/ci/check-code-readability.sh`、`scripts/ci/check-imports.sh` 与 `scripts/ci/check-ui-composition.sh` 协同锁定现行硬红线：**目录扇出 ≤ 7、全仓任意单包生产文件 ≤ 12、单文件 ≤ 650 行（零 AST 压行违规）、根目录仅 2 个 Go 文件、双模块 223 包三端并集零过期允许边、以及 L2 U1 与全仓 U2–U7 零豁免 UI 组合规范**。
+- 所有 4 阶段收官后，`scripts/ci/check-package-layout.sh`、`scripts/ci/check-file-size.sh`、`scripts/ci/check-code-readability.sh`、`scripts/ci/check-imports.sh`、`scripts/ci/check-ui-composition.sh` 与 `scripts/ci/check-backend-contracts.sh` 协同锁定现行硬红线：**目录扇出 ≤ 7、全仓任意单包生产文件 ≤ 12、单文件 ≤ 650 行（零 AST 压行违规）、根目录仅 2 个 Go 文件、双模块 225 包三端并集零过期允许边、L2 U1 与全仓 U2–U7 零豁免 UI 组合规范，以及全仓 B1–B7 零豁免后端单轨与统一存储契约**。

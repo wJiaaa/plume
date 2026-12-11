@@ -29,8 +29,10 @@ type skillToolDetails struct {
 	Instructions bool              `json:"instructions,omitempty"`
 }
 
+// ReadOnly 返回 true，加载技能说明文档属于只读操作。
 func (*skillTool) ReadOnly() bool { return true }
 
+// Meta 返回 skill 工具的系统提示词元信息。
 func (*skillTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:    skills.ToolName,
@@ -40,6 +42,7 @@ func (*skillTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 skill 工具的 JSON Schema 定义。
 func (*skillTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        skills.ToolName,
@@ -61,6 +64,7 @@ func (*skillTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 按名称检索并展开对应技能的 SKILL.md 指导全文。
 func (t *skillTool) Execute(_ context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.Skills == nil || t.bundle.SkillTools == nil {
 		return agent.ToolOutput{Content: "技能引擎未初始化。", IsError: true, Summary: "加载技能失败"}
@@ -132,8 +136,10 @@ type learnToolDetails struct {
 	Updated          bool   `json:"updated,omitempty"`
 }
 
+// ReadOnly 返回 false，持久化学习记忆会写入本地知识存储。
 func (*learnTool) ReadOnly() bool { return false }
 
+// Meta 返回 learn 工具的系统提示词元信息。
 func (*learnTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:    memory.LearnToolName,
@@ -142,6 +148,7 @@ func (*learnTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 learn 工具的 JSON Schema 定义。
 func (*learnTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        memory.LearnToolName,
@@ -163,6 +170,7 @@ func (*learnTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 校验并持久化用户偏好或项目经验条目。
 func (t *learnTool) Execute(_ context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.Memory == nil {
 		return agent.ToolOutput{Content: "记忆存储未初始化。", IsError: true, Summary: "记录记忆失败"}
@@ -233,8 +241,10 @@ type symbolToolDetails struct {
 	SymbolCount  int    `json:"symbolCount"`
 }
 
+// ReadOnly 返回 true，代码符号索引查询属于只读操作。
 func (*symbolTool) ReadOnly() bool { return true }
 
+// Meta 返回 symbol 工具的系统提示词元信息。
 func (*symbolTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:    "symbol",
@@ -244,6 +254,7 @@ func (*symbolTool) Meta() prompt.ToolMeta {
 	}
 }
 
+// Definition 返回 symbol 工具的 JSON Schema 定义。
 func (*symbolTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "symbol",
@@ -281,6 +292,7 @@ func (*symbolTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 在工作区代码索引中检索符号定义、引用或文件大纲。
 func (t *symbolTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.bundle == nil || t.bundle.Symbols == nil {
 		return agent.ToolOutput{Content: "符号索引器未初始化。", IsError: true, Summary: "查找符号失败"}

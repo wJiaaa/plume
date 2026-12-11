@@ -158,13 +158,13 @@ func (a *view) setAllProjectsCollapsed(collapsed bool) {
 }
 
 func (a *view) saveProjects() {
-	if a.RT == nil || a.RT.ProjectWriter == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.ProjectWriter == nil {
 		return
 	}
 	rt := a.RT
 	dataDir := a.DataDir
 	snap := cloneProjects(a.Projects)
-	rt.ProjectWriter.Submit(func() {
+	rt.Data.ProjectWriter.Submit(func() {
 		if err := project.Save(dataDir, snap); err != nil {
 			msg := locales.ProjectSaveFailed(err.Error())
 			rt.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) })

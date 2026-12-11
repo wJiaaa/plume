@@ -41,6 +41,7 @@ type writeTargetInfo struct {
 	effectiveDataDir string
 	inDataDir        bool
 	inScratch        bool
+	mustAskHuman     bool
 	isSensitive      bool
 }
 
@@ -127,12 +128,15 @@ func (r *Router) validateWriteTarget(scope workspace.Scope, rawPath string) (wri
 		effectiveDataDir: effectiveDataDir,
 		inDataDir:        inDataDir,
 		inScratch:        inScratch,
+		mustAskHuman:     !inScratch && (wDec.IsSecret || wDec.MustAskHuman),
 		isSensitive:      !inScratch && (wDec.IsSecret || wDec.IsSensitiveWrite),
 	}, nil
 }
 
 func (r *Router) approveFileCommit(ctx context.Context, tc *agent.ToolContext, caller capgate.CallerIdentity, target writeTargetInfo, content string) error {
-	if target.inDataDir || target.isSensitive {
+	perm := agent.NormalizePermissionMode(tc.Permission)
+	needProtectedAsk := target.inDataDir || target.mustAskHuman || (target.isSensitive && perm != agent.PermissionFull)
+	if needProtectedAsk {
 		if !isSafePluginID(caller.PluginID) {
 			return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
 		}

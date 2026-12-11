@@ -46,8 +46,8 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 		Views:     map[string]*state.SessionView{},
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
-	a.RT.BgJobs = bgjobs.NewManager(nil, nil, nil)
-	a.RT.ChildTasks.Enqueue(delivery.ChildTask{
+	a.RT.Ext.BgJobs = bgjobs.NewManager(nil, nil, nil)
+	a.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID: "task-1", ParentID: "sess-1", ChildID: "child-1", Title: "审阅 Diff", Status: delivery.ChildTaskRunning,
 	})
 	a.Sessions = []session.Summary{
@@ -59,7 +59,7 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 	if err := reg.Register(stub); err != nil {
 		t.Fatal(err)
 	}
-	a.RT.Plugins = reg
+	a.RT.Ext.Plugins = reg
 
 	var stoppedSession string
 	v := &view{App: a, host: &Host{StopSession: func(id string) { stoppedSession = id }}}
@@ -67,8 +67,9 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 	if host.OnOpenURL != nil {
 		t.Fatal("无内置浏览器时 tasksHost 不应同时注入 OnOpenURL 造成双外部打开按钮")
 	}
-	if len(host.Subagents) != 2 {
-		t.Fatalf("tasksHost 应注入 ChildTasks + 历史子会话共 2 项，got=%d (%+v)", len(host.Subagents), host.Subagents)
+	subs := host.Subagents()
+	if len(subs) != 2 {
+		t.Fatalf("tasksHost 应注入 ChildTasks + 历史子会话共 2 项，got=%d (%+v)", len(subs), subs)
 	}
 	host.OnOpenSubagent("sess-1", "task-1")
 	if stub.openedParent != "sess-1" || stub.openedTask != "task-1" {
@@ -80,7 +81,7 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 	if stoppedSession != "child-1" {
 		t.Fatalf("OnStopSubagent 应中止子会话 child-1，got=%q", stoppedSession)
 	}
-	if tk, ok := a.RT.ChildTasks.Get("task-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
+	if tk, ok := a.RT.Collab.ChildTasks().Get("task-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
 		t.Fatalf("OnStopSubagent 应将 ChildTask 置为 cancelled，got=%+v", tk)
 	}
 
@@ -129,8 +130,11 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	var updateCalls atomic.Int32
 	a := &state.App{
 		RT: &state.Runtime{
-			Store:       store,
-			Diagnostics: diagStore,
+			UI: state.NewUIDispatcher(nil, nil),
+			Data: &state.DataHub{
+				Store:       store,
+				Diagnostics: diagStore,
+			},
 		},
 		CurrentID: sum.ID,
 		Sessions:  []session.Summary{refreshedSum},
@@ -151,14 +155,15 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 
 	a.Panels.PanelRect.W = 400
 	host := v.traceHost(true, 820)
-	if host.PanelWidth != 820 {
-		t.Fatalf("traceHost 应优先采用当帧 bodyW 避免跨阈值滞后 1 帧：got=%.1f want=820", host.PanelWidth)
+	if w := host.PanelWidth(); w != 820 {
+		t.Fatalf("traceHost 应优先采用当帧 bodyW 避免跨阈值滞后 1 帧：got=%.1f want=820", w)
 	}
-	if len(host.Entries) != 2 {
-		t.Fatalf("diagnostics.db 为空时应回退还原历史会话 2 条记录，got=%d (%+v)", len(host.Entries), host.Entries)
+	entries := host.Entries()
+	if len(entries) != 2 {
+		t.Fatalf("diagnostics.db 为空时应回退还原历史会话 2 条记录，got=%d (%+v)", len(entries), entries)
 	}
-	if host.Entries[0].Source != corediag.SourceUser || host.Entries[1].Source != corediag.SourceAssistant {
-		t.Fatalf("还原来源不符：%+v", host.Entries)
+	if entries[0].Source != corediag.SourceUser || entries[1].Source != corediag.SourceAssistant {
+		t.Fatalf("还原来源不符：%+v", entries)
 	}
 	// 再次渲染不应重复查库触发 Update。
 	before := updateCalls.Load()

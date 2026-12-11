@@ -69,7 +69,7 @@ func TestDeleteAllArchivedCleansPopoutPanelsAndCancelsRunning(t *testing.T) {
 	s := seedTestSession(t, h, "待清空已归档", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},
 	})
-	if _, err := h.app.RT.Store.SetArchived(context.Background(), s.ID, true); err != nil {
+	if _, err := h.app.RT.Data.Store.SetArchived(context.Background(), s.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	h.app.sessions.ReloadSessions()
@@ -193,7 +193,7 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 	}
 	// 关闭队列写盘器确保串行队列全部落盘后核对 SQLite 顺序。
 	h.app.RT.FlushDB()
-	dbItems, err := h.app.RT.Store.ListQueue(context.Background(), s.ID)
+	dbItems, err := h.app.RT.Data.Store.ListQueue(context.Background(), s.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -307,7 +307,7 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 				a.Signals.Notify(kit.DomainSettings)
 			})
 			kit.SettingsDangerButton("arch-batch-delete", m.SettingsArchivedBatchDelete(), func() {
-				a.Overlays.ArchivedBatchDeleteIDs = append([]string(nil), a.archivedSelectedIDs(resolveData(true).archived)...)
+				a.Overlays.Confirms.ArchivedBatchDeleteIDs = append([]string(nil), a.archivedSelectedIDs(resolveData(true).archived)...)
 				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			})
 		})

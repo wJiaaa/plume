@@ -16,6 +16,7 @@ import (
 // FrameKind 表示线协议信封的三种类型。
 type FrameKind string
 
+// KindRequest、KindResponse 与 KindNotify 定义 JSON-RPC 线协议帧方向类型。
 const (
 	KindRequest  FrameKind = "request"
 	KindResponse FrameKind = "response"
@@ -25,6 +26,7 @@ const (
 // Op 表示 Plume v2 线协议定义的全部 35 个操作名（含 v2.1 引擎与受控子进程流操作）。
 type Op string
 
+// OpHello 等常量定义宿主与插件进程间全部双向线协议操作码（Op）。
 const (
 	OpHello             Op = "hello"
 	OpPing              Op = "ping"

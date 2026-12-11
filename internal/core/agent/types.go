@@ -148,6 +148,7 @@ func NormalizePermissionMode(mode PermissionMode) PermissionMode {
 // ApprovalDecision 是人在审批卡上的回应。
 type ApprovalDecision string
 
+// DecisionDeny、DecisionAllowOnce 与 DecisionAlwaysAllow 定义用户对工具审批请求的三种裁决结果。
 const (
 	DecisionDeny        ApprovalDecision = "deny"
 	DecisionAllowOnce   ApprovalDecision = "allow_once"

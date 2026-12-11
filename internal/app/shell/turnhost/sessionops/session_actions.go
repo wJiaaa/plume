@@ -82,11 +82,20 @@ func SnapshotSessionDraft(a *state.App, sessionID string) state.SessionDraft {
 	if a == nil {
 		return state.SessionDraft{}
 	}
-	if sessionID == a.CurrentID {
-		return state.SessionDraft{
-			Text:        a.Composer.Input,
-			Attachments: append([]state.PendingAttachment(nil), a.Composer.Attachments...),
-			Quotes:      append([]state.DraftQuote(nil), a.Composer.Quotes...),
+	if mgr := a.EnsurePanes(); mgr != nil {
+		var target *state.ChatPane
+		if sessionID != "" {
+			target = mgr.PaneForSession(sessionID)
+		} else if !mgr.IsSplit() {
+			target = mgr.Primary
+		}
+		if target != nil {
+			comp := target.EnsureComposer()
+			return state.SessionDraft{
+				Text:        comp.Input,
+				Attachments: append([]state.PendingAttachment(nil), comp.Attachments...),
+				Quotes:      append([]state.DraftQuote(nil), comp.Quotes...),
+			}
 		}
 	}
 	if a.Drafts != nil {
@@ -123,18 +132,23 @@ func RestoreSessionDraft(a *state.App, sessionID, text string, atts []state.Pend
 		Attachments: clonedAtts,
 		Quotes:      prev.Quotes,
 	})
-	if sessionID == a.CurrentID {
-		applyDraftState(&a.Composer.ComposerDraftState, &a.Composer.InputHistoryCursor, text, clonedAtts, focus)
+	if mgr := a.EnsurePanes(); mgr != nil {
+		var target *state.ChatPane
+		if sessionID != "" {
+			target = mgr.PaneForSession(sessionID)
+		} else if !mgr.IsSplit() {
+			target = mgr.Primary
+		}
+		if target != nil {
+			comp := target.EnsureComposer()
+			applyDraftState(&comp.ComposerDraftState, &comp.InputHistoryCursor, text, clonedAtts, focus)
+		}
 	}
 	if sessionID != "" {
-		if mgr := a.EnsurePanes(); mgr != nil {
-			if p := mgr.PaneForSession(sessionID); p != nil {
-				applyDraftState(&p.Composer.ComposerDraftState, &p.Composer.InputHistoryCursor, text, clonedAtts, focus)
-			}
-		}
 		for _, cp := range a.Composer.VisibleChildPanes {
 			if cp != nil && cp.SessionID == sessionID {
-				applyDraftState(&cp.Composer.ComposerDraftState, &cp.Composer.InputHistoryCursor, text, clonedAtts, focus)
+				comp := cp.EnsureComposer()
+				applyDraftState(&comp.ComposerDraftState, &comp.InputHistoryCursor, text, clonedAtts, focus)
 			}
 		}
 		deskwin.PushDraftToSessionWindow(a, sessionID, text)
@@ -296,10 +310,10 @@ func SubmitInlineEditFor(
 // ForkAtMessageFor 从指定会话的目标消息分叉出新会话并切换打开，用户消息分叉时将正文与附件放回新会话草稿。
 func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, openSession func(string)) {
 	view := ResolveViewForMessage(a, sessionID, msg)
-	if a == nil || view == nil || view.Disposed || view.Id == "" || msg == nil || msg.Seq < 0 || a.RT.Store == nil || a.Overlays.ForkingSession {
+	if a == nil || view == nil || view.Disposed || view.Id == "" || msg == nil || msg.Seq < 0 || a.RT.Data.Store == nil || a.Overlays.Confirms.ForkingSession {
 		return
 	}
-	a.Overlays.ForkingSession = true
+	a.Overlays.Confirms.ForkingSession = true
 	a.Signals.Notify(kit.DomainOverlays)
 	throughSeq := msg.Seq
 	var restoreMsg *state.ChatMessage
@@ -310,8 +324,8 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		cp.FileRefs = append([]llm.FileAttachment(nil), msg.FileRefs...)
 		restoreMsg = &cp
 	}
-	rt, store, sid := a.RT, a.RT.Store, view.Id
-	presets, lifeCtx, onForked := rt.PromptPresets, rt.LifeCtx, rt.OnSessionForked
+	rt, store, sid := a.RT, a.RT.Data.Store, view.Id
+	presets, lifeCtx, onForked := rt.Data.PromptPresets, rt.LifeCtx, rt.Ext.OnSessionForked
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
@@ -325,7 +339,7 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 			onForked(sid, forked.ID)
 		}
 		apply := func() {
-			a.Overlays.ForkingSession = false
+			a.Overlays.Confirms.ForkingSession = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.AppForkFailedToast(err.Error()), Type: "error"})
 				return
@@ -361,7 +375,7 @@ func ForgetSessionScratchAsync(s *state.App, ids ...string) {
 		return
 	}
 	deskmedia.ForgetSessionScratchAsync(s, ids...)
-	presets := s.RT.PromptPresets
+	presets := s.RT.Data.PromptPresets
 	fc := s.AgentRuntime.Workflow.FileChanges
 	hasFC := fc != nil && fc.Store != nil
 	if len(ids) > 0 && (presets != nil || hasFC) {

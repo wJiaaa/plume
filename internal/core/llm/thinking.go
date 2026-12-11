@@ -261,6 +261,7 @@ func ThinkingBudget(level ThinkingEffort) int {
 	}
 }
 
+// MapAnthropicEffort 将通用 ThinkingEffort 档位映射为 Anthropic Messages API 的 effort 字符串。
 func MapAnthropicEffort(level ThinkingEffort) string {
 	switch level {
 	case ThinkingMinimal:
@@ -288,21 +289,25 @@ func thinkingModelName(modelID string) string {
 	return lower
 }
 
+// ThinkingAlwaysOn 报告指定模型是否强制开启思考模式且不允许彻底关闭。
 func ThinkingAlwaysOn(modelID string) bool {
 	name := thinkingModelName(modelID)
 	return strings.Contains(name, "glm-5.3") || strings.Contains(name, "kimi-k3") || name == "k3"
 }
 
+// ThinkingEffortOnly 报告指定模型是否仅接受 effort 档位参数而不支持显式 budget_tokens。
 func ThinkingEffortOnly(modelID string) bool {
 	name := thinkingModelName(modelID)
 	return strings.Contains(name, "kimi-k3") || name == "k3"
 }
 
+// ChatRefusesThinkingNone 报告指定模型在 Chat Completions 接口下是否拒绝 reasoning_effort="none"。
 func ChatRefusesThinkingNone(modelID string) bool {
 	name := thinkingModelName(modelID)
 	return strings.Contains(name, "gemini") || strings.Contains(name, "gemma")
 }
 
+// ResponsesRefusesThinkingNone 报告指定模型在 Responses 接口下是否拒绝 reasoning.effort="none"。
 func ResponsesRefusesThinkingNone(modelID string) bool {
 	name := thinkingModelName(modelID)
 	return ChatRefusesThinkingNone(name) || strings.HasPrefix(name, "o1") || strings.HasPrefix(name, "o3") || strings.HasPrefix(name, "o4") || strings.HasPrefix(name, "gpt-5")

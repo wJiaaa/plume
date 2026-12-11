@@ -126,8 +126,8 @@ func ResolveTurnProjectConfigWithTightened(
 	}
 
 	scratchDir := ""
-	if rt != nil && rt.ScratchMgr != nil && sessionID != "" {
-		if dir, err := rt.ScratchMgr.SessionDir(sessionID); err == nil {
+	if rt != nil && rt.Data != nil && rt.Data.ScratchMgr != nil && sessionID != "" {
+		if dir, err := rt.Data.ScratchMgr.SessionDir(sessionID); err == nil {
 			scratchDir = dir
 		}
 	}

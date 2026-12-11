@@ -119,7 +119,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 			ActivePanelTabID: 1,
 			NextPanelTabID:   1,
 		},
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
 		SyncCurrentSessionPanelPersistence: func() {},

@@ -61,7 +61,7 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 			{ID: "a2", Title: "历史归档会话二", ProjectID: "p1", Archived: true, MessageCount: 4, UpdatedAt: now - 7200_000},
 		},
 	}
-	app.RT = &state.Runtime{AlwaysAllow: agent.NewAlwaysAllowStore(dir)}
+	app.RT = &state.Runtime{Data: &state.DataHub{AlwaysAllow: agent.NewAlwaysAllowStore(dir)}}
 	app.Prefs.ReduceMotion = "on"
 	return app
 }
@@ -411,4 +411,36 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 		}
 		assertInsideRight(t, "1048/API Key", keyIn.Bounds, dlg)
 	})
+}
+
+// 连续创建独立窗口后切到相同语言，弹窗名称仍须跟随各自的窗口信号。
+func TestSettingsDialogLocaleFollowsWindow(t *testing.T) {
+	for i := 0; i < 2; i++ {
+		app := newNarrowSettingsApp(t)
+		app.Settings.SettingsSection = state.SecAbout
+		p := theme.Compute(true, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		host := newNarrowSettingsHost()
+		builds := 0
+		tester := ui.NewTesterWith(func() {
+			builds++
+			ui.Current().Root().Style(s.Background(p.Shell))
+			theme.With(p, func() { BuildSettingsOverlay(app, host) })
+		}, 760, 640, ui.TesterOptions{Now: time.Now()})
+		if i == 0 {
+			tester.SetLocale("zh-Hans")
+		}
+		for _, loc := range []string{"en", "zh-Hans", "en"} {
+			tester.SetLocale(loc)
+			tester.Frame()
+			want := locales.In(loc).SettingsTitle()
+			if _, ok := tester.AccessByRole(ui.RoleDialog, want); !ok {
+				t.Fatalf("窗口 %d 切换到 %s 后 Dialog 名称应为 %q", i+1, loc, want)
+			}
+			if builds != 1 {
+				t.Fatalf("窗口 %d 切换到 %s 后根视图发生重建：%d", i+1, loc, builds)
+			}
+			assertCleanDialogInternalSignals(t, tester)
+		}
+	}
 }

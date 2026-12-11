@@ -22,12 +22,18 @@ const topLevelWakeupErr = "Wakeup and cron tools are only available in top-level
 
 type scheduleWakeupTool struct{ deps Deps }
 
-func (scheduleWakeupTool) ReadOnly() bool     { return false }
+// ReadOnly 返回 false，登记延迟唤醒会修改会话调度表。
+func (scheduleWakeupTool) ReadOnly() bool { return false }
+
+// TopLevelOnly 返回 true，仅顶层会话允许预约延迟唤醒。
 func (scheduleWakeupTool) TopLevelOnly() bool { return true }
+
+// Meta 返回 schedule_wakeup 工具的系统提示词元信息。
 func (scheduleWakeupTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "schedule_wakeup", Kind: prompt.ToolKindWatch, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 schedule_wakeup 工具的 JSON Schema 定义。
 func (scheduleWakeupTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name: "schedule_wakeup",
@@ -46,6 +52,7 @@ func (scheduleWakeupTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 为当前会话预约一次延迟自动唤醒任务。
 func (t scheduleWakeupTool) Execute(_ context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if tc == nil || !tc.IsTopLevel {
 		return agent.ToolOutput{Content: topLevelWakeupErr, IsError: true, Summary: "schedule_wakeup 仅限顶层会话使用"}
@@ -94,12 +101,18 @@ func (t scheduleWakeupTool) Execute(_ context.Context, tc *agent.ToolContext, in
 
 type cronCreateTool struct{ deps Deps }
 
-func (cronCreateTool) ReadOnly() bool     { return false }
+// ReadOnly 返回 false，创建定时任务会写入会话调度表。
+func (cronCreateTool) ReadOnly() bool { return false }
+
+// TopLevelOnly 返回 true，仅顶层会话允许创建定时任务。
 func (cronCreateTool) TopLevelOnly() bool { return true }
+
+// Meta 返回 cron_create 工具的系统提示词元信息。
 func (cronCreateTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "cron_create", Kind: prompt.ToolKindWatch, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 cron_create 工具的 JSON Schema 定义。
 func (cronCreateTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name: "cron_create",
@@ -119,6 +132,7 @@ func (cronCreateTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 校验 Cron 表达式并在唤醒管理器中登记一次性或周期定时任务。
 func (t cronCreateTool) Execute(_ context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if tc == nil || !tc.IsTopLevel {
 		return agent.ToolOutput{Content: topLevelWakeupErr, IsError: true, Summary: "cron_create 仅限顶层会话使用"}
@@ -182,12 +196,18 @@ func (t cronCreateTool) Execute(_ context.Context, tc *agent.ToolContext, input 
 
 type cronListTool struct{ deps Deps }
 
-func (cronListTool) ReadOnly() bool     { return true }
+// ReadOnly 返回 true，列举定时任务列表为只读查询。
+func (cronListTool) ReadOnly() bool { return true }
+
+// TopLevelOnly 返回 true，仅顶层会话可查阅会话级定时任务列表。
 func (cronListTool) TopLevelOnly() bool { return true }
+
+// Meta 返回 cron_list 工具的系统提示词元信息。
 func (cronListTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "cron_list", Kind: prompt.ToolKindWatch, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 cron_list 工具的 JSON Schema 定义。
 func (cronListTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "cron_list",
@@ -196,6 +216,7 @@ func (cronListTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 返回当前会话下全部活跃的唤醒与定时任务清单。
 func (t cronListTool) Execute(_ context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
 	if tc == nil || !tc.IsTopLevel {
 		return agent.ToolOutput{Content: topLevelWakeupErr, IsError: true, Summary: "cron_list 仅限顶层会话使用"}
@@ -228,12 +249,18 @@ func (t cronListTool) Execute(_ context.Context, tc *agent.ToolContext, _ json.R
 
 type cronDeleteTool struct{ deps Deps }
 
-func (cronDeleteTool) ReadOnly() bool     { return false }
+// ReadOnly 返回 false，删除定时任务会变更调度状态。
+func (cronDeleteTool) ReadOnly() bool { return false }
+
+// TopLevelOnly 返回 true，仅顶层会话可取消定时任务。
 func (cronDeleteTool) TopLevelOnly() bool { return true }
+
+// Meta 返回 cron_delete 工具的系统提示词元信息。
 func (cronDeleteTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "cron_delete", Kind: prompt.ToolKindWatch, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 cron_delete 工具的 JSON Schema 定义。
 func (cronDeleteTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "cron_delete",
@@ -248,6 +275,7 @@ func (cronDeleteTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 按任务 ID 取消当前会话下的指定定时或唤醒任务。
 func (t cronDeleteTool) Execute(_ context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if tc == nil || !tc.IsTopLevel {
 		return agent.ToolOutput{Content: topLevelWakeupErr, IsError: true, Summary: "cron_delete 仅限顶层会话使用"}

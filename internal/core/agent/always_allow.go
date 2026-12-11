@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 const (
@@ -232,37 +234,11 @@ func (s *AlwaysAllowStore) writeAtomic(grants []AlwaysAllowGrant) error {
 	if grants == nil {
 		grants = []AlwaysAllowGrant{}
 	}
-	body, err := json.MarshalIndent(grants, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dataDir, ".always-allow-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, s.path()); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	store := jsonstore.New[[]AlwaysAllowGrant](jsonstore.Options[[]AlwaysAllowGrant]{
+		Path:   s.path(),
+		Indent: true,
+	})
+	return store.Save(grants)
 }
 
 // SetAlwaysAllowStore 注入本机持久化永久授权存储，供工具审批与设置页撤销实时共享。

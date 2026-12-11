@@ -216,8 +216,8 @@ func (p *Plugin) emitEvent(ev stateplugins.SessionEvent) {
 		p.host.EmitEvent(ev)
 		return
 	}
-	if p.app != nil && p.app.RT.Plugins != nil {
-		p.app.RT.Plugins.PublishEvent(ev)
+	if p.app != nil && p.app.RT.Ext.Plugins != nil {
+		p.app.RT.Ext.Plugins.PublishEvent(ev)
 	}
 }
 

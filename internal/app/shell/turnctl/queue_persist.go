@@ -23,8 +23,8 @@ func (t *Controller) SubmitQueueDB(fn func()) {
 	if fn == nil {
 		return
 	}
-	if t.App.RT != nil && t.App.RT.DBWriter != nil {
-		t.App.RT.DBWriter.Submit(fn)
+	if t.App.RT != nil && t.App.RT.Data != nil && t.App.RT.Data.DBWriter != nil {
+		t.App.RT.Data.DBWriter.Submit(fn)
 		return
 	}
 	fn()
@@ -33,10 +33,10 @@ func (t *Controller) SubmitQueueDB(fn func()) {
 // RemoveQueueItemDB 从 SQLite 队列表中异步移除指定项。
 func (t *Controller) RemoveQueueItemDB(sid, itemID string) {
 	a := t.App
-	if sid == "" || a.RT == nil || a.RT.Store == nil {
+	if sid == "" || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
-	rt, store := a.RT, a.RT.Store
+	rt, store := a.RT, a.RT.Data.Store
 	t.SubmitQueueDB(func() {
 		if err := store.RemoveQueueItem(context.Background(), sid, itemID); err != nil {
 			rt.Dispatch(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
@@ -47,10 +47,10 @@ func (t *Controller) RemoveQueueItemDB(sid, itemID string) {
 // PersistQueueItem 将队列项写入 SQLite 并在回流主线程时仅回填元数据，不整结构体覆盖。
 func (t *Controller) PersistQueueItem(view *state.SessionView, item session.QueueItem, prependSteps int) {
 	a := t.App
-	if view.Id == "" || a.RT == nil || a.RT.Store == nil {
+	if view.Id == "" || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
-	rt, store, sid := a.RT, a.RT.Store, view.Id
+	rt, store, sid := a.RT, a.RT.Data.Store, view.Id
 	t.SubmitQueueDB(func() {
 		var (
 			saved session.QueueItem
@@ -130,6 +130,53 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 	return true
 }
 
+// TrySteerActiveEngineBackgroundNotices 尝试将 DeliveryBus 系统后台通知槽中的待消费通知实时注入正在运行的外部引擎回合；
+// 外部引擎拒绝或报错时将通知安全退回 DeliveryBus（绝不污染人类排队队列），若此时主回合恰已结束则立刻触发空闲续发。
+func (t *Controller) TrySteerActiveEngineBackgroundNotices(view *state.SessionView) bool {
+	if t == nil || t.App == nil || t.App.RT == nil || t.App.RT.Agent == nil || t.EngineRunner == nil || view == nil || view.Id == "" || view.Disposed {
+		return false
+	}
+	run, ok := t.lookupActiveEngine(view.Id)
+	if !ok {
+		return false
+	}
+	bus := t.App.RT.Agent.DeliveryBus()
+	notices := bus.DrainBackgroundNotices(view.Id)
+	if len(notices) == 0 {
+		return false
+	}
+	body, meta := delivery.FormatSystemNoticesBatch(notices)
+	if strings.TrimSpace(body) == "" {
+		return false
+	}
+	rt, runner, sid := t.App.RT, t.EngineRunner, view.Id
+	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
+	ro := run.ReadOnly
+	rt.Spawn(func() {
+		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
+		defer cancel()
+		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
+			TurnID:         run.TurnID,
+			SessionID:      run.SessionID,
+			EngineID:       run.EngineID,
+			Text:           body,
+			PermissionMode: run.PermissionMode,
+			ReadOnly:       &ro,
+		})
+		if err != nil || !accepted {
+			bus.RestoreBackgroundNotices(sid, notices)
+			rt.Dispatch(func() {
+				if !view.Disposed && view.Cancel == nil && bus.PendingBackgroundNoticeCount(sid) > 0 {
+					t.OnBackgroundNoticesReady(sid)
+				}
+			})
+			return
+		}
+		t.applyAcceptedEngineCollabDelivery(parentCtx, view, run, body, meta)
+	})
+	return true
+}
+
 func (t *Controller) applyAcceptedEngineCollabDelivery(
 	parentCtx context.Context,
 	view *state.SessionView,
@@ -139,7 +186,7 @@ func (t *Controller) applyAcceptedEngineCollabDelivery(
 ) {
 	rt := t.App.RT
 	if run.Acc != nil {
-		if handled, seq, postFn := run.Acc.AcceptMidTurnDelivery(parentCtx, rt.Store, run.SessionID, text, meta); handled {
+		if handled, seq, postFn := run.Acc.AcceptMidTurnDelivery(parentCtx, rt.Data.Store, run.SessionID, text, meta); handled {
 			if postFn != nil {
 				postFn()
 			}
@@ -149,7 +196,7 @@ func (t *Controller) applyAcceptedEngineCollabDelivery(
 			return
 		}
 	}
-	seq := turnengine.PersistMidTurnDeliveryMessage(parentCtx, rt.Store, run.SessionID, text, meta)
+	seq := turnengine.PersistMidTurnDeliveryMessage(parentCtx, rt.Data.Store, run.SessionID, text, meta)
 	t.dispatchDeliveryBubbleToView(view, text, meta, seq)
 }
 

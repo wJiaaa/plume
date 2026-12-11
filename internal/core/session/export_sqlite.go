@@ -12,16 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
-
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 // ExportSessionSQLite 将单个会话及其消息、排队、活跃草稿（drafts/draft_chunks）、媒体引用、原生界面块状态与 spend 账本原子导出到独立 SQLite 文件。
 func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath string) error {
-	if err := protectSourceDB(s.path, dstPath); err != nil {
+	if err := s.eng.ProtectSourcePath(dstPath); err != nil {
 		return err
 	}
 
@@ -33,37 +32,35 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		spends   []SpendRecord
 		uiStates []rawNativeUIStateRow
 	)
-	err := func() error {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.closed {
-			return errors.New("session: store is closed")
-		}
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
 		if s.drafts != nil {
-			if ferr := s.flushDraftLocked(ctx, sessionID); ferr != nil {
+			if ferr := s.flushDraftLocked(ctx, rw, sessionID); ferr != nil {
 				return fmt.Errorf("session: flush draft before export: %w", ferr)
 			}
 		}
 		var rerr error
-		if summary, _, rerr = s.readSummary(ctx, sessionID); rerr != nil {
+		if summary, _, rerr = readSummaryOn(ctx, rw, sessionID); rerr != nil {
 			return rerr
 		}
-		if records, rerr = s.recordsLocked(ctx, sessionID); rerr != nil {
+		if records, rerr = recordsOn(ctx, rw, sessionID); rerr != nil {
 			return rerr
 		}
-		if queue, rerr = s.ListQueue(ctx, sessionID); rerr != nil {
+		if queue, rerr = listQueueOn(ctx, rw, sessionID); rerr != nil {
 			return rerr
 		}
-		if draftRow, rerr = s.readRawDraftLocked(ctx, sessionID); rerr != nil {
+		if draftRow, rerr = readRawDraftOn(ctx, rw, sessionID); rerr != nil {
 			return rerr
 		}
-		if uiStates, rerr = s.readRawNativeUIStatesLocked(ctx, sessionID); rerr != nil {
+		if uiStates, rerr = readRawNativeUIStatesOn(ctx, rw, sessionID); rerr != nil {
 			return rerr
 		}
-		spends, rerr = s.ListSpend(ctx, sessionID)
+		spends, rerr = listSpendOn(ctx, rw, sessionID)
 		return rerr
-	}()
+	})
 	if err != nil {
+		if errors.Is(err, sqlitedb.ErrClosed) {
+			return errors.New("session: store is closed")
+		}
 		return err
 	}
 
@@ -73,18 +70,19 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 // ExportAllSQLite 将整个会话库（含 sessions/records/queue/media_refs/drafts/draft_chunks/spend 及已删会话账本）
 // 原子导出为独立的单文件 SQLite 快照。
 func (s *Store) ExportAllSQLite(ctx context.Context, dstPath string) error {
-	if err := protectSourceDB(s.path, dstPath); err != nil {
+	if err := s.eng.ProtectSourcePath(dstPath); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		if err := s.flushAllDraftsLocked(ctx, rw); err != nil {
+			return fmt.Errorf("session: flush drafts before full export: %w", err)
+		}
+		return sqlitedb.VacuumIntoBackup(ctx, rw, dstPath)
+	})
+	if errors.Is(err, sqlitedb.ErrClosed) {
 		return errors.New("session: store is closed")
 	}
-	if err := s.flushAllDraftsLocked(ctx); err != nil {
-		return fmt.Errorf("session: flush drafts before full export: %w", err)
-	}
-	return vacuumIntoAtomic(ctx, s.db, s.path, dstPath)
+	return err
 }
 
 func writeSingleSessionSQLite(
@@ -121,22 +119,32 @@ func writeSingleSessionSQLite(
 	if err != nil {
 		return failOut(err)
 	}
-	stmts := make([]sqlite.Statement, 0, 1+len(records)+len(queue)+len(spends)+len(uiStates)+4)
-	stmts = append(stmts, sqlite.Statement{
-		SQL:  "INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES (?, ?, ?, ?)",
-		Args: []any{summary.ID, summary.UpdatedAt, string(summaryBody), storedParentID(summary)},
+	stmts := make([]sqlitedb.Statement, 0, 1+len(records)+len(queue)+len(spends)+len(uiStates)+4)
+	stmts = append(stmts, sqlitedb.Statement{
+		SQL: `INSERT INTO sessions (id, updated_at, summary, parent_id, project_id, owner, archived, pinned)
+			  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		Args: []any{
+			summary.ID,
+			summary.UpdatedAt,
+			string(summaryBody),
+			storedParentID(summary),
+			storedProjectID(summary),
+			storedOwner(summary),
+			boolToInt(summary.Archived),
+			boolToInt(summary.Pinned),
+		},
 	})
 	for _, r := range records {
 		msgBody, merr := marshalRecordBody(r)
 		if merr != nil {
 			return failOut(merr)
 		}
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 			Args: []any{summary.ID, r.Seq, string(msgBody)},
 		})
 		for _, media := range extractMediaPaths(r.Message) {
-			stmts = append(stmts, sqlite.Statement{
+			stmts = append(stmts, sqlitedb.Statement{
 				SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
 				Args: []any{summary.ID, media},
 			})
@@ -147,52 +155,47 @@ func writeSingleSessionSQLite(
 		if qerr != nil {
 			return failOut(qerr)
 		}
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "INSERT INTO queue (id, session_id, seq, body, created_at) VALUES (?, ?, ?, ?, ?)",
 			Args: []any{q.ID, summary.ID, i, string(qBody), q.CreatedAt},
 		})
 	}
 	if draft != nil {
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "INSERT INTO drafts (session_id, head, updated_at) VALUES (?, ?, ?)",
 			Args: []any{summary.ID, draft.head, draft.updatedAt},
 		})
 		for _, c := range draft.chunks {
-			stmts = append(stmts, sqlite.Statement{
+			stmts = append(stmts, sqlitedb.Statement{
 				SQL:  "INSERT INTO draft_chunks (session_id, n, body) VALUES (?, ?, ?)",
 				Args: []any{summary.ID, c.n, c.body},
 			})
 		}
 	}
 	for _, sp := range spends {
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  insertSpendSQL,
 			Args: spendArgs(sp),
 		})
 	}
 	for _, st := range uiStates {
-		stmts = append(stmts, sqlite.Statement{
+		stmts = append(stmts, sqlitedb.Statement{
 			SQL:  "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?)",
 			Args: []any{summary.ID, st.blockKey, st.stateJSON, st.updatedAt},
 		})
 	}
 
-	if _, err := out.db.Transaction(ctx, stmts); err != nil {
+	if _, err := out.eng.Tx(ctx, stmts); err != nil {
 		return failOut(locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err))
 	}
-	if _, err := out.db.Query(ctx, "PRAGMA journal_mode = DELETE"); err != nil {
-		return failOut(locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err))
-	}
-	if err := out.Close(); err != nil {
+	if err := out.eng.CloseAsSingleFile(ctx); err != nil {
 		cleanup()
-		return err
+		return locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err)
 	}
 	if err := os.Chmod(tmpPath, 0o600); err != nil {
 		cleanup()
 		return err
 	}
-	_ = os.Remove(tmpPath + "-wal")
-	_ = os.Remove(tmpPath + "-shm")
 	if err := atomicfile.RenameWithRetry(tmpPath, dstPath); err != nil {
 		cleanup()
 		return err
@@ -200,19 +203,33 @@ func writeSingleSessionSQLite(
 	return nil
 }
 
-// ExportMarkdown 将单个会话格式化为可读的 Markdown 文档（不含思考块，保留正文、附件名称及后台送达/会话来信/子智能体回报）。
+// ExportMarkdown 经无锁只读 WAL 句柄读取单个会话并在锁外解码格式化为可读 Markdown 文档
+// （不含思考块，保留正文、附件名称及后台送达/会话来信/子智能体回报）。
 func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, error) {
-	s.mu.Lock()
-	summary, _, err := s.readSummary(ctx, sessionID)
+	var (
+		rawSummary string
+		recRows    sqlitedb.Rows
+	)
+	err := s.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		var rerr error
+		rawSummary, _, rerr = readSummaryRawOn(ctx, ro, sessionID)
+		if rerr != nil {
+			return rerr
+		}
+		recRows, rerr = ro.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
+		if rerr != nil {
+			return locales.Wrap(locales.SessionErrReadMessages(sessionID, rerr.Error()), rerr)
+		}
+		return nil
+	})
 	if err != nil {
-		s.mu.Unlock()
 		return "", err
 	}
-	records, err := s.recordsLocked(ctx, sessionID)
-	s.mu.Unlock()
+	summary, err := decodeSummary(sessionID, rawSummary)
 	if err != nil {
 		return "", err
 	}
+	records := decodeRecordRows(recRows.Values)
 	title := cmp.Or(strings.TrimSpace(summary.Title), locales.SessionExportUntitled())
 	var b strings.Builder
 	b.WriteString("# " + title + "\n\n")

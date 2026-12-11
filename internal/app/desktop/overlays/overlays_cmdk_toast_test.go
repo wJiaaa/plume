@@ -52,11 +52,15 @@ func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
 
 	skinActive := false
 	a := &state.App{
-		RT: &state.Runtime{Plugins: reg},
+		RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
 	h := &Host{
-		HasActiveStudioSkin:   func() bool { return skinActive },
-		ProjectNameForSession: func(session.Summary) string { return "" },
+		OverlayCoreHost: OverlayCoreHost{
+			HasActiveStudioSkin: func() bool { return skinActive },
+		},
+		SessionActionsHost: SessionActionsHost{
+			ProjectNameForSession: func(session.Summary) string { return "" },
+		},
 	}
 
 	m := locales.In("zh-Hans")
@@ -124,9 +128,11 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 		Drafts:    map[string]state.SessionDraft{},
 	}
 	h := &Host{
-		OpenSession: func(sid string) {
-			openedSID = sid
-			a.CurrentID = sid
+		SessionActionsHost: SessionActionsHost{
+			OpenSession: func(sid string) {
+				openedSID = sid
+				a.CurrentID = sid
+			},
 		},
 	}
 
@@ -199,11 +205,17 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s1", CWD: dir}},
 	}
 	h := &Host{
-		TogglePanelKindShortcut: func(kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
-		OpenFilesPanel:          func() { called["files"] = true },
-		OpenGitPanel:            func() { called["git"] = true },
-		OpenSkinStudio:          func() { called["skin"] = true },
-		ProjectNameForSession:   func(session.Summary) string { return "" },
+		OverlayCoreHost: OverlayCoreHost{
+			OpenSkinStudio: func() { called["skin"] = true },
+		},
+		SessionActionsHost: SessionActionsHost{
+			ProjectNameForSession: func(session.Summary) string { return "" },
+		},
+		PanelNavigationHost: PanelNavigationHost{
+			TogglePanelKindShortcut: func(kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
+			OpenFilesPanel:          func() { called["files"] = true },
+			OpenGitPanel:            func() { called["git"] = true },
+		},
 	}
 	v := &view{App: a, host: h}
 	m := locales.In("zh-Hans")
@@ -273,10 +285,12 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 		CurrentID: "s1",
 	}
 	h := &Host{
-		OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
-			annotateCalls++
-			gotSrc = src
-			gotFromBubble = fromBubble
+		OverlayCoreHost: OverlayCoreHost{
+			OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
+				annotateCalls++
+				gotSrc = src
+				gotFromBubble = fromBubble
+			},
 		},
 	}
 	tester := ui.NewTester(func() {

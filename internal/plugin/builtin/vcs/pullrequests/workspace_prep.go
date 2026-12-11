@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/infra/redact"
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 )
 
@@ -69,7 +70,7 @@ func EnsurePRWorkspace(baseDir string, pr forge.PRSummary, detail *forge.PRDetai
 
 	content := RenderPRMarkdown(pr, detail)
 	mdPath = filepath.Join(dirPath, "PR.md")
-	if err := os.WriteFile(mdPath, []byte(content), 0o600); err != nil {
+	if err := atomicfile.WritePrivate(mdPath, []byte(content)); err != nil {
 		return "", "", err
 	}
 	return dirPath, mdPath, nil

@@ -22,6 +22,7 @@ import (
 // Mode 控制受限命令能写多少文件系统。
 type Mode string
 
+// ModeReadOnly、ModeWorkspaceWrite 与 ModeFullAccess 定义命令沙箱允许的文件系统写入级别。
 const (
 	ModeReadOnly       Mode = "read-only"
 	ModeWorkspaceWrite Mode = "workspace-write"
@@ -138,6 +139,7 @@ func (p *PreparedCmd) Run() error {
 
 type unavailableError struct{}
 
+// Error 实现 error 接口，按当前语言环境返回沙箱不可用提示文案。
 func (unavailableError) Error() string { return locales.SandboxUnavailable() }
 
 // ErrUnavailable 表示当前平台或环境无法兑现所请求的沙箱约束（fail-closed）。

@@ -72,7 +72,7 @@ func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHu
 		return cache
 	}
 
-	b := s.RT.ExtBundle
+	b := s.RT.Ext.ExtBundle
 	skillRes := loadSkillsForWorkspace(b, cleanCWD)
 	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
 	plugins := stateext.PluginEntriesFromConfig(userCfg)
@@ -123,10 +123,10 @@ func readUserMCPConfig(s *state.App, path string) (store.ConfigFile, error) {
 	if err != nil {
 		return store.ConfigFile{}, err
 	}
-	if s == nil || s.RT.ExtBundle == nil || s.RT.ExtBundle.Vault == nil {
+	if s == nil || s.RT.Ext.ExtBundle == nil || s.RT.Ext.ExtBundle.Vault == nil {
 		return cfg, nil
 	}
-	v := s.RT.ExtBundle.Vault
+	v := s.RT.Ext.ExtBundle.Vault
 	openedSrvs, err := store.OpenServers(cfg.Servers, v)
 	if err != nil {
 		return store.ConfigFile{}, err
@@ -141,8 +141,8 @@ func readUserMCPConfig(s *state.App, path string) (store.ConfigFile, error) {
 }
 
 func writeUserMCPConfig(s *state.App, path string, cfg store.ConfigFile) error {
-	if s != nil && s.RT.ExtBundle != nil && s.RT.ExtBundle.Vault != nil {
-		v := s.RT.ExtBundle.Vault
+	if s != nil && s.RT.Ext.ExtBundle != nil && s.RT.Ext.ExtBundle.Vault != nil {
+		v := s.RT.Ext.ExtBundle.Vault
 		sealedSrvs, err := store.SealServers(cfg.Servers, v)
 		if err != nil {
 			return err

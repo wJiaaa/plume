@@ -1,3 +1,4 @@
+// ui_batch.go 实现纯 Go 插件 UI 文档按帧（最高 60Hz）合批投递、每插件数量与总字节预算控制及不可变快照发布。
 package uibatch
 
 import (

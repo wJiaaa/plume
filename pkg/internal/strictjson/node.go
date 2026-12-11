@@ -15,6 +15,7 @@ import (
 // Kind 表示严格 JSON AST 节点的值类型。
 type Kind uint8
 
+// KindNull 至 KindObject 定义严格 JSON AST 节点支持的值类型枚举。
 const (
 	KindNull Kind = iota
 	KindBool

@@ -142,9 +142,9 @@ func (a *view) buildTerminalCloseConfirmDialog() {
 
 	ui.Show(func() bool {
 		_ = overlayRev.Get()
-		return a.Overlays.TerminalCloseConfirm != nil
+		return a.Overlays.Confirms.TerminalClose != nil
 	}, func() {
-		st := a.Overlays.TerminalCloseConfirm
+		st := a.Overlays.Confirms.TerminalClose
 		if st == nil {
 			return
 		}
@@ -163,12 +163,12 @@ func (a *view) buildTerminalCloseConfirmDialog() {
 				ConfirmLabel: m.PanelTerminalCloseConfirmButton(),
 				ConfirmTone:  kit.DialogToneDanger,
 				OnCancel: func() {
-					a.Overlays.TerminalCloseConfirm = nil
+					a.Overlays.Confirms.TerminalClose = nil
 					a.Signals.Notify(kit.DomainOverlays)
 				},
 				OnConfirm: func() {
-					target := a.Overlays.TerminalCloseConfirm
-					a.Overlays.TerminalCloseConfirm = nil
+					target := a.Overlays.Confirms.TerminalClose
+					a.Overlays.Confirms.TerminalClose = nil
 					a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
 					if target == nil {
 						return
@@ -192,7 +192,7 @@ func (a *view) openTerminalRenameDialog(tab *state.PanelTab) {
 	if tab == nil || tab.Kind != state.PanelTerminal {
 		return
 	}
-	a.Overlays.TerminalRename = &state.TerminalRenameState{
+	a.Overlays.Confirms.TerminalRename = &state.TerminalRenameState{
 		TabID:        tab.Id,
 		Draft:        tab.CustomTitle,
 		FocusPending: true,
@@ -215,11 +215,11 @@ func (a *view) findTerminalPanelTab(tabID int) *state.PanelTab {
 }
 
 func (a *view) commitTerminalRename() {
-	st := a.Overlays.TerminalRename
+	st := a.Overlays.Confirms.TerminalRename
 	if st == nil {
 		return
 	}
-	a.Overlays.TerminalRename = nil
+	a.Overlays.Confirms.TerminalRename = nil
 	if tab := a.findTerminalPanelTab(st.TabID); tab != nil && tab.Kind == state.PanelTerminal {
 		tab.CustomTitle = strings.TrimSpace(st.Draft)
 		if a.host.SyncCurrentSessionPanelPersistence != nil {
@@ -238,9 +238,9 @@ func (a *view) buildTerminalRenameDialog() {
 
 	ui.Show(func() bool {
 		_ = overlayRev.Get()
-		return a.Overlays.TerminalRename != nil
+		return a.Overlays.Confirms.TerminalRename != nil
 	}, func() {
-		st := a.Overlays.TerminalRename
+		st := a.Overlays.Confirms.TerminalRename
 		if st == nil {
 			return
 		}
@@ -248,7 +248,7 @@ func (a *view) buildTerminalRenameDialog() {
 		st.FocusPending = false
 
 		closeDialog := func() {
-			a.Overlays.TerminalRename = nil
+			a.Overlays.Confirms.TerminalRename = nil
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 

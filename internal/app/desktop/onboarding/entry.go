@@ -60,7 +60,7 @@ func Open(a *state.App, st *State, now time.Time) {
 	}
 	a.CloseTransientPopovers()
 	a.Settings.SettingsOpen = false
-	a.Overlays.CmdKOpen = false
+	a.Overlays.CmdK.Open = false
 	a.Overlays.OnboardingOpen = true
 	st.Reset(now)
 	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)

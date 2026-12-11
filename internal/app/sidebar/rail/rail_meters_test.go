@@ -30,7 +30,7 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 	p.Reduced = true
 
 	countButtons := func(reg *stateplugins.Registry) int {
-		a := &state.App{RT: &state.Runtime{Plugins: reg}}
+		a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 		h := &Host{
 			ToggleCmdK:              func() {},
 			UnreadNotificationCount: func() int { return 0 },
@@ -98,7 +98,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 		},
 	})
 
-	a := &state.App{RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{
 		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
@@ -199,7 +199,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 		Contributor: &stubRailMeterContributor{items: items},
 	})
 
-	a := &state.App{RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{
 		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
@@ -249,7 +249,7 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 			},
 		},
 	})
-	a2 := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg2}}
+	a2 := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg2}}}
 	h2 := &Host{
 		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		UnreadNotificationCount: func() int { return 0 },
@@ -311,7 +311,7 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 			},
 		},
 	})
-	a4 := &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg4}}
+	a4 := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg4}}}
 	h4 := &Host{
 		Sessions:                &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		UnreadNotificationCount: func() int { return 0 },
@@ -400,7 +400,7 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 		},
 	})
 
-	a := &state.App{RT: &state.Runtime{Plugins: reg}}
+	a := &state.App{RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
 	h := &Host{
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },

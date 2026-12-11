@@ -1,7 +1,50 @@
-// queue_ops.go 提供内存中队列的安全插话排序、防越界拖拽校验与延迟出队发送原语。
+// queue_ops.go 提供内存中队列的安全插话排序、防越界拖拽校验、延迟出队发送原语，以及步骤边界插话请求副本说明构造。
 package delivery
 
-import "plume/internal/core/session"
+import (
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+)
+
+const (
+	// SteerNoteText 附加在步骤边界刚接入的插话用户消息之前/之后，提醒模型结合新要求调整接下来的步骤。
+	SteerNoteText = "[The user sent a steering message while you were working. Incorporate this new direction into your next step without losing valid work already done.]"
+	// InterruptedSteerNoteText 用于用户主动取消前一步并改发新消息时的请求副本说明。
+	InterruptedSteerNoteText = "[The user interrupted the previous step to redirect you. Address their latest message directly.]"
+)
+
+// WithSteeringNote 在发往模型的消息切片副本中，为最近一条带 Steered 标记的用户消息附加轻量系统引导说明；
+// 原切片与磁盘记录保持完全不变。
+func WithSteeringNote(messages []llm.Message, interrupted bool) []llm.Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	targetIdx := -1
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == llm.RoleUser && !messages[i].IsToolResultOnly() && !messages[i].Synthetic {
+			if messages[i].Steered {
+				targetIdx = i
+			}
+			break
+		}
+	}
+	if targetIdx < 0 {
+		return messages
+	}
+	note := SteerNoteText
+	if interrupted {
+		note = InterruptedSteerNoteText
+	}
+	out := make([]llm.Message, len(messages))
+	copy(out, messages)
+	msg := out[targetIdx]
+	content := make([]llm.Content, 0, len(msg.Content)+1)
+	content = append(content, llm.Content{Type: "text", Text: note})
+	content = append(content, msg.Content...)
+	msg.Content = content
+	out[targetIdx] = msg
+	return out
+}
 
 // InsertSteeredInSlice 将插话项插入切片内所有已有 Steered 项之后、所有普通排队项之前，保持相对顺序稳定。
 func InsertSteeredInSlice(queue []session.QueueItem, item session.QueueItem) []session.QueueItem {

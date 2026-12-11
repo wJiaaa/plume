@@ -19,13 +19,18 @@ type monitorTool struct {
 	deps Deps
 }
 
-func (monitorTool) ReadOnly() bool     { return false }
+// ReadOnly 返回 false，启动后台监视器会派生持续运行的子进程。
+func (monitorTool) ReadOnly() bool { return false }
+
+// TopLevelOnly 返回 true，仅允许顶层会话挂载长期后台流式监视器。
 func (monitorTool) TopLevelOnly() bool { return true }
 
+// Meta 返回 monitor 工具的系统提示词元信息。
 func (monitorTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "monitor", Kind: prompt.ToolKindWatch, Plugin: "plume.tools", Builtin: true}
 }
 
+// Definition 返回 monitor 工具的 JSON Schema 定义。
 func (monitorTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name: "monitor",
@@ -60,6 +65,7 @@ func (monitorTool) Definition() llm.ToolDefinition {
 	}
 }
 
+// Execute 启动流式监视命令并将其输出事件按聚批策略回报至当前会话。
 func (t monitorTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	var args struct {
 		Command        string `json:"command"`

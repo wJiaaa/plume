@@ -32,11 +32,13 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 			FocusMainWindow: func() { focusedMain++ },
 		},
 		Overlays: state.OverlayUIState{
-			FileCandidatesMenu: &state.FileCandidatesMenuState{
-				PaneID:     cp.ID,
-				Raw:        "main.go",
-				Line:       42,
-				Candidates: []string{"/tmp/repo/a/main.go", "/tmp/repo/b/main.go"},
+			Popovers: state.PopoversUIState{
+				FileCandidates: &state.FileCandidatesMenuState{
+					PaneID:     cp.ID,
+					Raw:        "main.go",
+					Line:       42,
+					Candidates: []string{"/tmp/repo/a/main.go", "/tmp/repo/b/main.go"},
+				},
 			},
 		},
 	}
@@ -66,7 +68,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	if openedPath != "/tmp/repo/b/main.go" || openedLine != 42 {
 		t.Fatalf("点击候选项应打开目标文件并定位行号：path=%q line=%d", openedPath, openedLine)
 	}
-	if a.Overlays.FileCandidatesMenu != nil {
+	if a.Overlays.Popovers.FileCandidates != nil {
 		t.Fatal("点击候选项后应关闭候选浮层")
 	}
 	if focusedMain != 1 || dispatched == 0 {

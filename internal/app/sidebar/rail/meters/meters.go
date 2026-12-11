@@ -100,10 +100,10 @@ func (a *view) resetRailMeterState() {
 }
 
 func (a *view) visibleRailMeters() []state.RailMeterItem {
-	if a.RT == nil || a.RT.Plugins == nil {
+	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
 		return nil
 	}
-	items := a.RT.Plugins.RailMeters()
+	items := a.RT.Ext.Plugins.RailMeters()
 	if len(items) > railMeterMaxVisible {
 		return items[:railMeterMaxVisible]
 	}
@@ -346,7 +346,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item state.RailM
 	btn.OnClick(func() {
 		a.CloseTransientPopovers()
 		a.SessionList.RailMeter.Suppressed = item.ID
-		a.Overlays.CmdKOpen = false
+		a.Overlays.CmdK.Open = false
 		a.SkinStudio.DialogOpen = false
 		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		if a.host.OpenPluginSettings != nil && item.PluginID != "" {

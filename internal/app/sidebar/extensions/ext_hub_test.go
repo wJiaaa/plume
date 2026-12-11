@@ -55,23 +55,33 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 
 	enabledTrue := true
 	host := HubHost{
-		Reduced: true,
-		SkillResult: skills.SkillLoadResult{
-			Skills: []skills.Skill{
-				{Name: "alpha-skill", Description: "处理 Alpha 任务", Path: "/u/alpha/SKILL.md", Collection: "personal", Enabled: true},
-				{Name: "beta-skill", Description: "处理 Beta 任务", Path: "/u/beta/SKILL.md", Collection: "personal", Enabled: true},
-			},
-			Collections: []skills.CollectionSummary{
-				{ID: "personal", Label: "个人技能", Total: 2, EnabledCnt: 2, AllEnabled: true},
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		SkillsOpsHost: SkillsOpsHost{
+			SkillResult: func() skills.SkillLoadResult {
+				return skills.SkillLoadResult{
+					Skills: []skills.Skill{
+						{Name: "alpha-skill", Description: "处理 Alpha 任务", Path: "/u/alpha/SKILL.md", Collection: "personal", Enabled: true},
+						{Name: "beta-skill", Description: "处理 Beta 任务", Path: "/u/beta/SKILL.md", Collection: "personal", Enabled: true},
+					},
+					Collections: []skills.CollectionSummary{
+						{ID: "personal", Label: "个人技能", Total: 2, EnabledCnt: 2, AllEnabled: true},
+					},
+				}
 			},
 		},
-		Connectors: []stateext.ConnectorItem{
-			{Config: mcp.ServerConfig{ID: "srv-gh", Name: "GitHub MCP", Transport: mcp.TransportStdio, Enabled: true}, Status: mcp.ServerStatus{State: mcp.StateConnected}},
-			{Config: mcp.ServerConfig{ID: "srv-pg", Name: "Postgres MCP", Transport: mcp.TransportStdio, Enabled: true}, Status: mcp.ServerStatus{State: mcp.StateConnected}},
+		MCPConnectorsHost: MCPConnectorsHost{
+			Connectors: func() []stateext.ConnectorItem {
+				return []stateext.ConnectorItem{
+					{Config: mcp.ServerConfig{ID: "srv-gh", Name: "GitHub MCP", Transport: mcp.TransportStdio, Enabled: true}, Status: mcp.ServerStatus{State: mcp.StateConnected}},
+					{Config: mcp.ServerConfig{ID: "srv-pg", Name: "Postgres MCP", Transport: mcp.TransportStdio, Enabled: true}, Status: mcp.ServerStatus{State: mcp.StateConnected}},
+				}
+			},
 		},
-		Plugins: []stateext.PluginReserveEntry{
-			{PluginID: "acme.figma", Enabled: &enabledTrue, EnvCount: 1},
-			{PluginID: "acme.linear", EnvCount: 2},
+		PluginsOpsHost: PluginsOpsHost{
+			Plugins: []stateext.PluginReserveEntry{
+				{PluginID: "acme.figma", Enabled: &enabledTrue, EnvCount: 1},
+				{PluginID: "acme.linear", EnvCount: 2},
+			},
 		},
 	}
 
@@ -82,7 +92,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(48), s.Height(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 				BuildRailNavItems(&nav, RailNavHost{
-					ExtensionsBadge: 2,
+					ExtensionsBadge: func() int { return 2 },
 					OnSelectPage: func(page stateext.SidebarPage) {
 						switchedPages = append(switchedPages, page)
 						pageSig.Set(page)
@@ -238,47 +248,51 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 	var toggledColVal bool
 	var savedSkillPath, savedSkillBody string
 	host := HubHost{
-		WorkspaceDir:    wsDir,
-		Reduced:         true,
-		SkillResultFunc: func() skills.SkillLoadResult { return res },
-		OnReadSkillFile: func(skillPath string) (string, error) {
-			raw, err := os.ReadFile(skillPath)
-			return string(raw), err
+		WorkspaceContextHost: WorkspaceContextHost{
+			WorkspaceDir: wsDir,
+			Reduced:      true,
 		},
-		OnSaveSkillFile: func(skillPath, content string) error {
-			savedSkillPath = skillPath
-			savedSkillBody = content
-			return os.WriteFile(skillPath, []byte(content), 0o600)
-		},
-		OnToggleCollection: func(collectionID string, enabled bool) error {
-			toggledColID = collectionID
-			toggledColVal = enabled
-			if err := mgr.SetCollectionEnabled(wsDir, collectionID, enabled); err != nil {
-				return err
-			}
-			res = reload()
-			return nil
-		},
-		OnToggleSkill: func(skillPath string, enabled bool) error {
-			if err := mgr.SetEnabled(wsDir, []string{skillPath}, enabled); err != nil {
-				return err
-			}
-			res = reload()
-			return nil
-		},
-		OnSetPreferred: func(skillName, chosenPath string) error {
-			if err := mgr.SetPreferred(wsDir, skillName, chosenPath); err != nil {
-				return err
-			}
-			res = reload()
-			return nil
-		},
-		OnTrashSkill: func(skillPath string) error {
-			if err := mgr.DeleteSkill(wsDir, skillPath); err != nil {
-				return err
-			}
-			res = reload()
-			return nil
+		SkillsOpsHost: SkillsOpsHost{
+			SkillResult: func() skills.SkillLoadResult { return res },
+			OnReadSkillFile: func(skillPath string) (string, error) {
+				raw, err := os.ReadFile(skillPath)
+				return string(raw), err
+			},
+			OnSaveSkillFile: func(skillPath, content string) error {
+				savedSkillPath = skillPath
+				savedSkillBody = content
+				return os.WriteFile(skillPath, []byte(content), 0o600)
+			},
+			OnToggleCollection: func(collectionID string, enabled bool) error {
+				toggledColID = collectionID
+				toggledColVal = enabled
+				if err := mgr.SetCollectionEnabled(wsDir, collectionID, enabled); err != nil {
+					return err
+				}
+				res = reload()
+				return nil
+			},
+			OnToggleSkill: func(skillPath string, enabled bool) error {
+				if err := mgr.SetEnabled(wsDir, []string{skillPath}, enabled); err != nil {
+					return err
+				}
+				res = reload()
+				return nil
+			},
+			OnSetPreferred: func(skillName, chosenPath string) error {
+				if err := mgr.SetPreferred(wsDir, skillName, chosenPath); err != nil {
+					return err
+				}
+				res = reload()
+				return nil
+			},
+			OnTrashSkill: func(skillPath string) error {
+				if err := mgr.DeleteSkill(wsDir, skillPath); err != nil {
+					return err
+				}
+				res = reload()
+				return nil
+			},
 		},
 	}
 
@@ -418,43 +432,47 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 	var savedDraft *mcp.ServerDraft
 
 	host := HubHost{
-		Reduced:        true,
-		ConnectorsFunc: func() []stateext.ConnectorItem { return connectors },
-		Magpie: stateext.MagpieSummary{
-			Connected:                true,
-			RootDir:                  "/Users/demo/.plume/magpie",
-			SkillCount:               4,
-			GlobalInstructionPresent: true,
-			MCPServerCount:           2,
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		PluginsOpsHost: PluginsOpsHost{
+			Magpie: stateext.MagpieSummary{
+				Connected:                true,
+				RootDir:                  "/example/.plume/magpie",
+				SkillCount:               4,
+				GlobalInstructionPresent: true,
+				MCPServerCount:           2,
+			},
 		},
-		OnTogglePinned: func(id string, pinned bool) error {
-			pinnedCalled = pinned
-			connectors[0].Config.Pinned = pinned
-			return nil
-		},
-		OnTogglePerSession: func(id string, perSession bool) error {
-			perSessionCalled = perSession
-			connectors[0].Config.PerSession = perSession
-			return nil
-		},
-		OnToggleTrustReadOnly: func(id string, trust bool) error {
-			trustCalled = trust
-			connectors[0].Config.TrustReadOnly = trust
-			return nil
-		},
-		OnToggleToolAlwaysAllow: func(id, subject string, allow bool) error {
-			allowedToolSubject = subject
-			connectors[0].AlwaysAllowed[subject] = allow
-			return nil
-		},
-		OnOAuthLogin: func(id string) error {
-			oauthCalled = true
-			return nil
-		},
-		OnSaveServer: func(_ store.ConfigScope, _ string, draft mcp.ServerDraft) error {
-			cp := draft
-			savedDraft = &cp
-			return nil
+		MCPConnectorsHost: MCPConnectorsHost{
+			Connectors: func() []stateext.ConnectorItem { return connectors },
+			OnTogglePinned: func(id string, pinned bool) error {
+				pinnedCalled = pinned
+				connectors[0].Config.Pinned = pinned
+				return nil
+			},
+			OnTogglePerSession: func(id string, perSession bool) error {
+				perSessionCalled = perSession
+				connectors[0].Config.PerSession = perSession
+				return nil
+			},
+			OnToggleTrustReadOnly: func(id string, trust bool) error {
+				trustCalled = trust
+				connectors[0].Config.TrustReadOnly = trust
+				return nil
+			},
+			OnToggleToolAlwaysAllow: func(id, subject string, allow bool) error {
+				allowedToolSubject = subject
+				connectors[0].AlwaysAllowed[subject] = allow
+				return nil
+			},
+			OnOAuthLogin: func(id string) error {
+				oauthCalled = true
+				return nil
+			},
+			OnSaveServer: func(_ store.ConfigScope, _ string, draft mcp.ServerDraft) error {
+				cp := draft
+				savedDraft = &cp
+				return nil
+			},
 		},
 	}
 
@@ -543,16 +561,20 @@ func TestSkillsGridHidesCardAbsolutePathsAndExpandsDiagnostics(t *testing.T) {
 	hub.EnsureInit()
 
 	host := HubHost{
-		Reduced:           true,
-		PersonalSkillsDir: "/tmp/app/skills",
-		SkillResult: skills.SkillLoadResult{
-			Skills: []skills.Skill{
-				{Name: "skill-one", Description: "第一条技能说明", Path: "/u/.agents/skills/skill-one/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: true},
-				{Name: "skill-two", Description: "第二条技能说明", Path: "/u/.agents/skills/skill-two/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: true},
-				{Name: "skill-three", Description: "第三条技能说明", Path: "/u/.agents/skills/skill-three/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: false},
-			},
-			Diagnostics: []skills.SkillDiagnostic{
-				{Path: "/u/.agents/skills/broken-link/SKILL.md", Problem: skills.SkillProblemSymlink, Warning: false},
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		SkillsOpsHost: SkillsOpsHost{
+			PersonalSkillsDir: "/tmp/app/skills",
+			SkillResult: func() skills.SkillLoadResult {
+				return skills.SkillLoadResult{
+					Skills: []skills.Skill{
+						{Name: "skill-one", Description: "第一条技能说明", Path: "/u/.agents/skills/skill-one/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: true},
+						{Name: "skill-two", Description: "第二条技能说明", Path: "/u/.agents/skills/skill-two/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: true},
+						{Name: "skill-three", Description: "第三条技能说明", Path: "/u/.agents/skills/skill-three/SKILL.md", Root: "/u/.agents/skills", Scope: skills.SkillScopeUser, Origin: skills.SkillOriginAgents, Collection: "agents", Enabled: false},
+					},
+					Diagnostics: []skills.SkillDiagnostic{
+						{Path: "/u/.agents/skills/broken-link/SKILL.md", Problem: skills.SkillProblemSymlink, Warning: false},
+					},
+				}
 			},
 		},
 	}
@@ -635,21 +657,27 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 	var uninstalledIDs []string
 	renderOverlays := ui.NewSignal(true)
 	host := HubHost{
-		Reduced: true,
-		PluginSources: []coremarket.ResolvedPluginSource{
-			{ID: "vendor.shadow", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.shadow", Shadows: []string{"market:/tmp/market/vendor.shadow"}},
-			{ID: "vendor.onlylocal", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.onlylocal"},
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		MarketOpsHost: MarketOpsHost{
+			PluginSources: func() []coremarket.ResolvedPluginSource {
+				return []coremarket.ResolvedPluginSource{
+					{ID: "vendor.shadow", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.shadow", Shadows: []string{"market:/tmp/market/vendor.shadow"}},
+					{ID: "vendor.onlylocal", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.onlylocal"},
+				}
+			},
+			OnCreatePluginWithAI: func() { createdWithAI = true },
+			OnPickLocalPluginDir: func(onPicked func(string)) { onPicked(localDir) },
+			OnConfirmLocalUpload: func(approval LocalUploadApproval) error {
+				confirmedApproval = approval
+				return nil
+			},
 		},
-		OnCreatePluginWithAI: func() { createdWithAI = true },
-		OnPickLocalPluginDir: func(onPicked func(string)) { onPicked(localDir) },
-		OnInspectLocalDir:    func(dir string) { inspectedDir = dir },
-		OnConfirmLocalUpload: func(approval LocalUploadApproval) error {
-			confirmedApproval = approval
-			return nil
-		},
-		OnUninstallLocalPlugin: func(id string) error {
-			uninstalledIDs = append(uninstalledIDs, id)
-			return nil
+		PluginsOpsHost: PluginsOpsHost{
+			OnInspectLocalDir: func(dir string) { inspectedDir = dir },
+			OnUninstallLocalPlugin: func(id string) error {
+				uninstalledIDs = append(uninstalledIDs, id)
+				return nil
+			},
 		},
 	}
 
@@ -784,58 +812,66 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	var claimedStewardID string
 	renderOverlays := ui.NewSignal(true)
 	host := HubHost{
-		Reduced: true,
-		PluginSources: []coremarket.ResolvedPluginSource{
-			{ID: "vendor.purelocal", Origin: coremarket.OriginLocal, Dir: localDir},
-		},
-		PluginMeta: map[string]stateext.InstalledPluginMeta{
-			"vendor.purelocal": {
-				ID:                "vendor.purelocal",
-				Dir:               localDir,
-				Origin:            "local",
-				Runtime:           coremarket.RuntimeNode,
-				Observe:           "all",
-				Manage:            "sessions",
-				Capabilities:      []string{"storage"},
-				HasSettings:       true,
-				HasInlineSettings: true,
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		MarketOpsHost: MarketOpsHost{
+			PluginSources: func() []coremarket.ResolvedPluginSource {
+				return []coremarket.ResolvedPluginSource{
+					{ID: "vendor.purelocal", Origin: coremarket.OriginLocal, Dir: localDir},
+				}
+			},
+			PluginMeta: func() map[string]stateext.InstalledPluginMeta {
+				return map[string]stateext.InstalledPluginMeta{
+					"vendor.purelocal": {
+						ID:                "vendor.purelocal",
+						Dir:               localDir,
+						Origin:            "local",
+						Runtime:           coremarket.RuntimeNode,
+						Observe:           "all",
+						Manage:            "sessions",
+						Capabilities:      []string{"storage"},
+						HasSettings:       true,
+						HasInlineSettings: true,
+					},
+				}
+			},
+			PluginDetailMeta: func(id string) (PluginDetailInfo, bool) {
+				if id != "vendor.purelocal" {
+					return PluginDetailInfo{}, false
+				}
+				return PluginDetailInfo{
+					ID:                "vendor.purelocal",
+					Name:              "Pure Local Helper",
+					Description:       "仅保存在本地目录的 v2 助手插件",
+					Version:           "0.4.2",
+					Runtime:           coremarket.RuntimeNode,
+					ProtocolVersion:   coremarket.ProtocolVersionV2,
+					Observe:           "all",
+					Manage:            "sessions",
+					Permissions:       []string{"network"},
+					Dir:               localDir,
+					HasSettings:       true,
+					HasInlineSettings: true,
+				}, true
+			},
+			OnLoadMarketReadme: func(entry coremarket.Entry) {
+				loadedEntry = entry
+				hub.Market.Readmes[entry.ID+"@"+entry.Version] = "# 本地插件文档\n\n![本地截图](assets/preview.png)"
 			},
 		},
-		PluginDetailMeta: func(id string) (PluginDetailInfo, bool) {
-			if id != "vendor.purelocal" {
-				return PluginDetailInfo{}, false
-			}
-			return PluginDetailInfo{
-				ID:                "vendor.purelocal",
-				Name:              "Pure Local Helper",
-				Description:       "仅保存在本地目录的 v2 助手插件",
-				Version:           "0.4.2",
-				Runtime:           coremarket.RuntimeNode,
-				ProtocolVersion:   coremarket.ProtocolVersionV2,
-				Observe:           "all",
-				Manage:            "sessions",
-				Permissions:       []string{"network"},
-				Dir:               localDir,
-				HasSettings:       true,
-				HasInlineSettings: true,
-			}, true
+		PluginsOpsHost: PluginsOpsHost{
+			BuildPluginInlineSettings: func(pluginID string) bool {
+				if pluginID != "vendor.purelocal" {
+					return false
+				}
+				ui.Text("纯本地插件内联配置区").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
+				return true
+			},
+			OnClaimSteward: func(pluginID string) error {
+				claimedStewardID = pluginID
+				return nil
+			},
+			OnUninstallLocalPlugin: func(string) error { return nil },
 		},
-		OnLoadMarketReadme: func(entry coremarket.Entry) {
-			loadedEntry = entry
-			hub.Market.Readmes[entry.ID+"@"+entry.Version] = "# 本地插件文档\n\n![本地截图](assets/preview.png)"
-		},
-		BuildPluginInlineSettings: func(pluginID string) bool {
-			if pluginID != "vendor.purelocal" {
-				return false
-			}
-			ui.Text("纯本地插件内联配置区").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
-			return true
-		},
-		OnClaimSteward: func(pluginID string) error {
-			claimedStewardID = pluginID
-			return nil
-		},
-		OnUninstallLocalPlugin: func(string) error { return nil },
 	}
 
 	tester := ui.NewTester(func() {

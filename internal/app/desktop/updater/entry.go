@@ -2,6 +2,8 @@
 package updater
 
 import (
+	"time"
+
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,54 +25,82 @@ type view struct {
 	host *Host
 }
 
+// AppVersionString 返回当前应用语义化版本号字符串。
 func AppVersionString(a *state.App) string {
 	return (&view{App: a}).appVersionString()
 }
 
+// CheckForUpdates 发起一次手动或后台静默更新检查。
 func CheckForUpdates(a *state.App, manual bool) {
 	(&view{App: a}).checkForUpdates(manual)
 }
 
+// SetUpdateChannel 切换更新订阅渠道（stable / beta）、持久化偏好并在空闲时自动刷新检查。
+func SetUpdateChannel(a *state.App, channel string) {
+	(&view{App: a}).setUpdateChannel(channel)
+}
+
+// HasUpdateIndicator 报告侧栏底部是否应展示更新提醒角标。
 func HasUpdateIndicator(a *state.App) bool {
 	return (&view{App: a}).hasUpdateIndicator()
 }
 
+// InstallPendingUpdate 开始或继续下载当前已发现的待安装更新包。
 func InstallPendingUpdate(a *state.App) {
 	(&view{App: a}).installPendingUpdate()
 }
 
+// PausePendingUpdate 暂停当前下载并保留已下载字节偏移与 .part/.meta 断点文件。
 func PausePendingUpdate(a *state.App) {
 	(&view{App: a}).pausePendingUpdate()
 }
 
+// ResumePendingUpdate 从暂停断点无缝继续下载更新包（绝不清零已有进度）。
 func ResumePendingUpdate(a *state.App) {
 	(&view{App: a}).resumePendingUpdate()
 }
 
+// CancelPendingUpdate 取消当前下载并清理暂存分片回到待下载状态。
 func CancelPendingUpdate(a *state.App) {
 	(&view{App: a}).cancelPendingUpdate()
 }
 
+// ShutdownAndFlush 在应用退出时安全取消正在进行的下载协程并限时等待 .part/.meta 刷盘落位。
+func ShutdownAndFlush(a *state.App, timeout time.Duration) {
+	(&view{App: a}).shutdownAndFlush(timeout)
+}
+
+// CleanupOldFilesAsync 在应用启动期非阻塞静默清理上次更新替换残留的 .old / .prev 备份文件。
+func CleanupOldFilesAsync(a *state.App) {
+	(&view{App: a}).cleanupOldFilesAsync()
+}
+
+// IsOpenAtLogin 返回当前缓存的系统开机自启开关状态。
 func IsOpenAtLogin(a *state.App) bool {
 	return (&view{App: a}).isOpenAtLogin()
 }
 
+// OpenAboutAndCheckUpdates 打开设置页「关于」分区并触发手动检查更新。
 func OpenAboutAndCheckUpdates(a *state.App) {
 	(&view{App: a}).openAboutAndCheckUpdates()
 }
 
+// RelaunchForUpdate 对已就绪的更新包执行复验安装并热重启应用。
 func RelaunchForUpdate(a *state.App) {
 	(&view{App: a}).relaunchForUpdate()
 }
 
+// ToggleOpenAtLogin 切换系统开机自启设置并同步托盘菜单。
 func ToggleOpenAtLogin(a *state.App, enabled bool) {
 	(&view{App: a}).toggleOpenAtLogin(enabled)
 }
 
+// UpdateProgressRatio 返回当前更新下载的归一化进度比例（[0, 1]）。
 func UpdateProgressRatio(a *state.App) float32 {
 	return (&view{App: a}).updateProgressRatio()
 }
 
+// StartAutoUpdateLoop 启动按偏好周期执行的后台静默巡检协程。
 func StartAutoUpdateLoop(a *state.App, stopCh <-chan struct{}) {
 	(&view{App: a}).startAutoUpdateLoop(stopCh)
 }

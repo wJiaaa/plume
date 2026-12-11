@@ -43,6 +43,7 @@ type procHandle struct {
 	closed bool
 }
 
+// Close 并发安全且幂等地关闭 Windows Job Object 内核句柄。
 func (h *procHandle) Close() {
 	if h == nil {
 		return
@@ -55,6 +56,7 @@ func (h *procHandle) Close() {
 	h.mu.Unlock()
 }
 
+// Kill 并发安全地终止 Windows Job Object 及其内全部子进程，无 Job 时回退杀主进程。
 func (h *procHandle) Kill(cmd *exec.Cmd, force bool) error {
 	if h != nil {
 		h.mu.Lock()

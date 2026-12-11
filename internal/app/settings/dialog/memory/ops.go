@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"plume/internal/infra/locales"
 	"runtime"
 	"strings"
 	"sync"
@@ -107,7 +108,7 @@ func SaveSettings(st *State, host Host, next corememory.Settings) error {
 	}
 	st.ActionError = ""
 	if host.Store == nil {
-		st.ActionError = host.Labels.Resolve().StoreUnavailable
+		st.ActionError = locales.MemStoreUnavailable()
 		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
@@ -134,7 +135,7 @@ func AddUserMemory(st *State, host Host) error {
 	}
 	st.ActionError = ""
 	if host.Store == nil {
-		st.ActionError = host.Labels.Resolve().StoreUnavailable
+		st.ActionError = locales.MemStoreUnavailable()
 		st.notifyPage()
 		return errors.New(st.ActionError)
 	}
@@ -171,7 +172,7 @@ func ExecuteClear(st *State, host Host) error {
 	st.setClearTarget(nil)
 	st.ActionError = ""
 	if host.Store == nil {
-		st.ActionError = host.Labels.Resolve().StoreUnavailable
+		st.ActionError = locales.MemStoreUnavailable()
 		st.notifyPage()
 		return errors.New(st.ActionError)
 	}

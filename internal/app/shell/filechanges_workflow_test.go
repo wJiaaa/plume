@@ -29,7 +29,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	if err := os.WriteFile(absPath, []byte(beforeContent), 0o644); err != nil {
 		t.Fatalf("write before: %v", err)
 	}
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -52,13 +52,13 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 		t.Fatalf("expected recorded FileChangeRef, got %+v", ref)
 	}
 
-	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "请修改配置文件"}},
 	}); err != nil {
 		t.Fatalf("append user: %v", err)
 	}
-	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role: llm.RoleAssistant,
 		Content: []llm.Content{
 			{Type: "tool_use", ID: "call-1", Name: "write", Input: []byte(`{"path":"` + relPath + `"}`)},
@@ -66,7 +66,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	}); err != nil {
 		t.Fatalf("append asst: %v", err)
 	}
-	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role: llm.RoleUser,
 		Content: []llm.Content{
 			{Type: "tool_result", ToolUseID: "call-1", Text: "ok", Changes: ref},
@@ -74,7 +74,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	}); err != nil {
 		t.Fatalf("append tool_result: %v", err)
 	}
-	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role:    llm.RoleAssistant,
 		Content: []llm.Content{{Type: "text", Text: "已经修改完成。"}},
 	}); err != nil {
@@ -163,7 +163,7 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 	h.app.setGateway(testGateway)
 	cwd := t.TempDir()
 
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	h.tester.SetDark(false)
 	cwd := t.TempDir()
 
-	sess, err := h.app.RT.Store.Create(context.Background())
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		if !strings.Contains(h.app.Composer.Input, "请修改配置文件") && !strings.Contains(h.app.Composer.PendingDraft, "请修改配置文件") {
 			t.Fatalf("撤回后应恢复原用户草稿，input=%q pending=%q", h.app.Composer.Input, h.app.Composer.PendingDraft)
 		}
-		msgs, err := h.app.RT.Store.Messages(context.Background(), sid)
+		msgs, err := h.app.RT.Data.Store.Messages(context.Background(), sid)
 		if err != nil || len(msgs) != 0 {
 			t.Fatalf("数据库记录应同步截断，err=%v len=%d", err, len(msgs))
 		}

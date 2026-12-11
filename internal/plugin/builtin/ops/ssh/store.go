@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/vault"
 )
 
@@ -117,7 +118,7 @@ func (s *Store) quarantineCorruptLocked() error {
 	if _, err := os.Stat(badPath); err == nil {
 		badPath = fmt.Sprintf("%s.bad-%d-%s", s.filePath, ts, randomShortHex())
 	}
-	if err := os.Rename(s.filePath, badPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := atomicfile.RenameWithRetry(s.filePath, badPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("ssh: quarantine corrupt vault: %w", err)
 	}
 	s.hosts = nil

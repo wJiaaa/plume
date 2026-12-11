@@ -3,6 +3,7 @@ package running
 
 import (
 	"math"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -63,7 +64,7 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 			options, idx := a.thinkingModelAndOptions(cp)
 			opt := options[idx]
 			lbl := opt.Label(m)
-			menuOpen := a.Overlays.ThinkingMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+			menuOpen := a.Overlays.Popovers.ThinkingOpen && (a.Overlays.Popovers.AnchorPaneID == "" || cp == nil || a.Overlays.Popovers.AnchorPaneID == cp.ID)
 			return triggerSnap{optVal: string(opt.Value), optLabel: lbl, tip: m.EffortTriggerTooltip(lbl), menuOpen: menuOpen}
 		})
 		activeHover := ui.NewMemo(func() bool { return snapMemo.Get().menuOpen || hoveredSig.Get() })
@@ -91,8 +92,8 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 		if cp != nil {
 			cp.ThinkingBtnHandle = btn
 		}
-		if cp == nil || a.IsLegacyPrimaryPane(cp) {
-			a.Overlays.ThinkingBtnHandle = btn
+		if cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit()) {
+			a.Overlays.Popovers.ThinkingBtnHandle = btn
 		}
 
 		roll := anim.VerticalRollTransition()
@@ -115,10 +116,28 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 				kit.AnimatedIcon(paneScopedKey(cp, "effort-brain"), icons.Brain, 14, s.Color{}, activeHover)
 			})
 			if !iconOnly {
+				lastScope := ui.Untrack(scopeMemo.Get)
+				lastOptLabel := ui.Untrack(snapMemo.Get).optLabel
+				slotMounted := false
+				ui.Watch(snapMemo.Get, func(sn, _ triggerSnap) {
+					if scopeMemo.Peek() == lastScope {
+						lastOptLabel = sn.optLabel
+					}
+				})
+				fadeSpec := ui.Animation{Duration: 110 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
 				ui.DynamicOn(scopeMemo.Get, func(scope string) {
-					ui.Box().Key(paneScopedKey(cp, "effort-trigger-slot:"+scope)).Style(
+					curLabel := ui.Untrack(snapMemo.Get).optLabel
+					fadeCross := slotMounted && scope != lastScope && curLabel != lastOptLabel && !ui.Untrack(readRed)
+					slotMounted, lastScope, lastOptLabel = true, scope, curLabel
+					slot := ui.Box().Key(paneScopedKey(cp, "effort-trigger-slot:"+scope)).Style(
 						s.Height(22), s.Justify(s.Center), s.Align(s.Center), s.Overflow(s.Clip),
-					).Children(func() {
+					)
+					if fadeCross {
+						fadeAnim := ui.NewAnimated(float32(0.25), fadeSpec)
+						fadeAnim.Animate(1, fadeSpec)
+						slot.Style(ui.LiveOpacity(fadeAnim))
+					}
+					slot.Children(func() {
 						ui.DynamicOn(func() string { return snapMemo.Get().optVal }, func(val string) {
 							lblBox := ui.Box().Key(paneScopedKey(cp, "effort-trigger-label-"+val))
 							if !ui.Untrack(readRed) {
@@ -146,10 +165,10 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 			if open {
 				options, idx := a.thinkingModelAndOptions(cp)
 				_ = options
-				a.Overlays.ThinkingMenuOpen = true
-				a.Overlays.ThinkingHelpOpen = false
+				a.Overlays.Popovers.ThinkingOpen = true
+				a.Overlays.Popovers.ThinkingHelpOpen = false
 				a.SetAnchorPane(cp)
-				a.Overlays.ThinkingSliderVal = float64(idx)
+				a.Overlays.Popovers.ThinkingSliderVal = float64(idx)
 			} else {
 				a.ClearAnchorPane()
 			}
@@ -163,10 +182,10 @@ func (a *view) buildThinkingMenu() {
 	kit.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSettings)
-		return a.Overlays.ThinkingMenuOpen
+		return a.Overlays.Popovers.ThinkingOpen
 	}, kit.PopoverHostOptions{}, func() {
 		if len(a.Models) == 0 {
-			a.Overlays.ThinkingMenuOpen = false
+			a.Overlays.Popovers.ThinkingOpen = false
 			return
 		}
 		c := ui.Current()
@@ -204,10 +223,10 @@ func (a *view) buildThinkingMenu() {
 		})
 		helpOpenMemo := ui.NewMemo(func() bool {
 			_ = a.Signals.Watch(kit.DomainOverlays)
-			return a.Overlays.ThinkingHelpOpen
+			return a.Overlays.Popovers.ThinkingHelpOpen
 		})
 
-		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ThinkingBtnHandle }, a.Overlays.ThinkingBtnHandle)
+		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ThinkingBtnHandle }, a.Overlays.Popovers.ThinkingBtnHandle)
 		kit.Popover(kit.PopoverSpec{
 			Key:         "thinking-menu",
 			Anchor:      anchorBtn,
@@ -220,8 +239,8 @@ func (a *view) buildThinkingMenu() {
 			Role:        ui.RoleGroup,
 			Label:       func() string { return initMsgs.EffortTitle() },
 			OnClose: func() {
-				a.Overlays.ThinkingMenuOpen = false
-				a.Overlays.ThinkingHelpOpen = false
+				a.Overlays.Popovers.ThinkingOpen = false
+				a.Overlays.Popovers.ThinkingHelpOpen = false
 				a.ClearAnchorPane()
 				a.Signals.Notify(kit.DomainOverlays)
 			},
@@ -256,7 +275,7 @@ func (a *view) buildThinkingMenu() {
 							Radius:   pal.Peek().RBtn,
 							Active:   helpOpenMemo.Get,
 							OnClick: func() {
-								a.Overlays.ThinkingHelpOpen = !a.Overlays.ThinkingHelpOpen
+								a.Overlays.Popovers.ThinkingHelpOpen = !a.Overlays.Popovers.ThinkingHelpOpen
 								a.Signals.Notify(kit.DomainOverlays)
 							},
 						})
@@ -397,7 +416,7 @@ func (a *view) buildEffortDotSlider(
 
 	slider.OnChange(func() {
 		nextIdx := min(max(0, int(math.Round(sliderSig.Peek()))), maxIdx)
-		a.Overlays.ThinkingSliderVal = float64(nextIdx)
+		a.Overlays.Popovers.ThinkingSliderVal = float64(nextIdx)
 		if float64(nextIdx) != sliderSig.Peek() {
 			sliderSig.Set(float64(nextIdx))
 		}

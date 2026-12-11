@@ -15,11 +15,11 @@ import (
 // ExportSessionMarkdown 经系统保存框导出单个会话为 Markdown。
 func (s *Controller) ExportSessionMarkdown(sessionID string) {
 	a := s.App
-	if a.RT == nil || a.RT.Store == nil || a.Host.SaveFileDialog == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || a.Host.SaveFileDialog == nil {
 		return
 	}
 	title := sanitizeFilename(s.SessionTitleByID(sessionID))
-	rt, store, saveDlg := a.RT, a.RT.Store, a.Host.SaveFileDialog
+	rt, store, saveDlg := a.RT, a.RT.Data.Store, a.Host.SaveFileDialog
 	rt.Spawn(func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
 			Title:       locales.AppExportMarkdownTitle(),
@@ -52,11 +52,11 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 // ExportSessionSQLite 经系统保存框导出单个会话为独立 SQLite 文件。
 func (s *Controller) ExportSessionSQLite(sessionID string) {
 	a := s.App
-	if a.RT == nil || a.RT.Store == nil || a.Host.SaveFileDialog == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || a.Host.SaveFileDialog == nil {
 		return
 	}
 	title := sanitizeFilename(s.SessionTitleByID(sessionID))
-	rt, store, saveDlg := a.RT, a.RT.Store, a.Host.SaveFileDialog
+	rt, store, saveDlg := a.RT, a.RT.Data.Store, a.Host.SaveFileDialog
 	rt.Spawn(func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
 			Title:       locales.AppExportSQLiteTitle(),
@@ -86,10 +86,10 @@ func (s *Controller) ExportSessionSQLite(sessionID string) {
 // ExportAllSQLite 导出整个会话库。
 func (s *Controller) ExportAllSQLite() {
 	a := s.App
-	if a.RT == nil || a.RT.Store == nil || a.Host.SaveFileDialog == nil {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || a.Host.SaveFileDialog == nil {
 		return
 	}
-	rt, store, saveDlg := a.RT, a.RT.Store, a.Host.SaveFileDialog
+	rt, store, saveDlg := a.RT, a.RT.Data.Store, a.Host.SaveFileDialog
 	rt.Spawn(func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
 			Title:       locales.AppExportAllTitle(),

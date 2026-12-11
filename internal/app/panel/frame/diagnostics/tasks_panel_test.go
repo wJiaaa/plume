@@ -61,12 +61,12 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 	var stopCalls []bool
 
 	host := TasksHost{
-		SessionID:   "s1",
+		SessionID:   func() string { return "s1" },
 		Shown:       true,
 		Reduced:     true,
 		Now:         now,
 		ScratchRoot: dir,
-		JobsFunc:    func() []bgjobs.JobSnapshot { return jobs },
+		Jobs:        func() []bgjobs.JobSnapshot { return jobs },
 		OnDiscoverEndpoints: func(sid string, _ []bgjobs.JobSnapshot) {
 			discoverCalls++
 			st.SetEndpoints(sid, map[string][]bgjobs.ServiceEndpoint{

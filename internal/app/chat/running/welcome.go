@@ -195,14 +195,30 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		return welcomeLayout{70, 16, 8, cg, 24 * fs, 1.3, -0.35 * fs, 14 * fs, 1.45, -0.05 * fs}
 	})
 
+	target := cp
+	if target == nil {
+		target = a.ActivePane()
+	}
 	draft := &a.Composer.ComposerDraftState
-	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		draft = &cp.Composer.ComposerDraftState
+	if target != nil {
+		draft = &target.EnsureComposer().ComposerDraftState
 	}
 	welcomeShown := draft.WelcomeShown
 	welcomeScroll := draft.EnsureWelcomeScroll()
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
+	viewportHMemo := ui.NewMemo(func() float32 {
+		if scSize != nil {
+			if h := scSize.Get().Height; h > 0 {
+				return h
+			}
+		}
+		if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
+			return h
+		}
+		return draft.WelcomeLastH
+	})
+
 	anim.NativeScroll(paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
 		TopInset:        6,
 		BottomInset:     6,
@@ -211,20 +227,11 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		ui.Column().Style(
 			s.Width(s.Fill),
 			s.MinHeight(func() s.Length {
-				if scSize != nil {
-					if h := scSize.Get().Height; h > 0 {
-						draft.WelcomeLastH = h
-						return s.Px(h)
-					}
-				}
-				if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
+				h := viewportHMemo.Get()
+				if h > 0 {
 					draft.WelcomeLastH = h
-					return s.Px(h)
 				}
-				if draft.WelcomeLastH > 0 {
-					return s.Px(draft.WelcomeLastH)
-				}
-				return s.Px(0)
+				return s.Px(h)
 			}),
 			s.Align(s.Center),
 			s.Padding(0, 24, 24, 24),
@@ -290,7 +297,7 @@ func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reade
 	if cp != nil && cp.StageH > 0 {
 		return cp.StageH
 	}
-	if (cp == nil || a.IsLegacyPrimaryPane(cp)) && a.ChatSplit.StageH > 0 {
+	if (cp == nil || (cp.IsPrimary() && !a.Composer.Panes.IsSplit())) && a.ChatSplit.StageH > 0 {
 		return a.ChatSplit.StageH
 	}
 	if cp != nil && cp.PaneRect.H > 0 {

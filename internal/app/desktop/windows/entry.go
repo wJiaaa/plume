@@ -12,47 +12,44 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义多窗口（独立会话窗、独立面板窗）与会话面板持久化所需的最小跨大域回调契约。
-type Host struct {
-	Bridge   *bridge.Host
-	Overlays *overlays.Host
+// WindowChromeHost 封装独立窗口共用外观主题、桥接、浮层与工作区同步回调（9 字段）。
+type WindowChromeHost struct {
+	Bridge               *bridge.Host
+	Overlays             *overlays.Host
+	ActiveSkinOverride   func() *theme.SkinOverride
+	BuildBackdropLayer   func(scope string)
+	EffectiveDarkTarget  func() bool
+	ResolvedDarkTarget   func() bool
+	ResolvedThemePalette func() theme.Palette
+	OnWorkspaceChanged   func()
+	SyncStageGeometry    func()
+}
 
-	ActiveSkinOverride            func() *theme.SkinOverride
+// SessionPopoutHost 封装独立会话弹出窗的视图构建、选区观察与会话生命周期回调（10 字段）。
+type SessionPopoutHost struct {
+	BuildChatPaneFor                 func(cp *state.ChatPane)
+	BuildChatTitleControlFor         func(sessionID string, cp *state.ChatPane)
+	BuildComposerFor                 func(cp *state.ChatPane)
+	ObserveSelectionQuotePopoutInput func(sw *state.SessionPopoutWindow, ev ui.InputEvent)
+	OpenCommandsSettings             func()
+	OpenSession                      func(sessionID string)
+	ShowSession                      func(sessionID string)
+	SessionTitleByID                 func(id string) string
+	DisposeSessionView               func(view *state.SessionView)
+	SaveCurrentDraft                 func()
+}
+
+// SessionTurnHost 封装独立会话弹出窗的草稿清理、命令展开、压缩、模型解析与提交发送回调（7 字段）。
+type SessionTurnHost struct {
 	ApplySessionProjectForClear   func(sessionID string)
-	BuildBackdropLayer            func(scope string)
-	BuildChatPaneFor              func(cp *state.ChatPane)
-	BuildChatTitleControlFor      func(sessionID string, cp *state.ChatPane)
-	BuildComposerFor              func(cp *state.ChatPane)
-	BuildSinglePanelTabContent    func(tab *state.PanelTab, frozenTermW float32)
-	CleanupPanelTab               func(tab *state.PanelTab)
 	ClearComposerDraft            func(setText func(string))
-	DisposeSessionView            func(view *state.SessionView)
-	EffectiveDarkTarget           func() bool
 	ExecuteCompactForSession      func(sessionID, note string, clearDraft func(), pushToast func(ui.Toast))
 	ExpandComposerForSessionAsync func(
 		sessionID, raw string,
 		onDone func(text string, deliver commands.Delivery, errMsg string),
 	) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
-	LoadFilePreview                  func(st *state.PreviewPanelState)
-	ModelForSession                  func(sessionID string) (state.ComposerModel, bool)
-	ObserveSelectionQuotePopoutInput func(sw *state.SessionPopoutWindow, ev ui.InputEvent)
-	OnWorkspaceChanged               func()
-	OpenCommandsSettings             func()
-	OpenSession                      func(sessionID string)
-	PanelTabHasGitDialog             func(tab *state.PanelTab) bool
-	PanelTabIcon                     func(tab *state.PanelTab) *ui.SVG
-	PanelTabLabel                    func(tab *state.PanelTab) string
-	PanelTabLabelFor                 func(tab *state.PanelTab, m locales.Messages) string
-	PanelTabNeedsCloseConfirm        func(tab *state.PanelTab) bool
-	PreviewRelPath                   func(clean string) string
-	RebindFilesPanel                 func(st *state.FilesPanelState, cwd string, extra []string, force bool)
-	RefreshGitPanel                  func(st *state.GitPanelState)
-	RefreshPreviewIfChanged          func(st *state.PreviewPanelState)
-	ResetPanelHeaderTransient        func()
-	ResolvedDarkTarget               func() bool
-	ResolvedThemePalette             func() theme.Palette
-	SaveCurrentDraft                 func()
-	SendMessageToViewWithDelivery    func(
+	ModelForSession               func(sessionID string) (state.ComposerModel, bool)
+	SendMessageToViewWithDelivery func(
 		view *state.SessionView,
 		allowCreateDraft bool,
 		rawText string,
@@ -61,10 +58,37 @@ type Host struct {
 		deliver commands.Delivery,
 		later bool,
 	)
-	SessionTitleByID  func(id string) string
-	ShowSession       func(sessionID string)
-	StartTerminal     func(tab *state.PanelTab)
 	TogglePlanModeFor func(sessionID string)
+}
+
+// PanelPopoutMetaHost 封装独立面板弹出窗的标签元信息、关闭确认与通用内容渲染回调（7 字段）。
+type PanelPopoutMetaHost struct {
+	BuildSinglePanelTabContent func(tab *state.PanelTab, frozenTermW float32)
+	CleanupPanelTab            func(tab *state.PanelTab)
+	PanelTabHasGitDialog       func(tab *state.PanelTab) bool
+	PanelTabIcon               func(tab *state.PanelTab) *ui.SVG
+	PanelTabLabel              func(tab *state.PanelTab, m locales.Messages) string
+	PanelTabNeedsCloseConfirm  func(tab *state.PanelTab) bool
+	ResetPanelHeaderTransient  func()
+}
+
+// PanelPopoutContentHost 封装独立面板弹出窗内文件树、预览、Git 与终端生命周期回调（6 字段）。
+type PanelPopoutContentHost struct {
+	LoadFilePreview         func(st *state.PreviewPanelState)
+	PreviewRelPath          func(clean string) string
+	RebindFilesPanel        func(st *state.FilesPanelState, cwd string, extra []string, force bool)
+	RefreshGitPanel         func(st *state.GitPanelState)
+	RefreshPreviewIfChanged func(st *state.PreviewPanelState)
+	StartTerminal           func(tab *state.PanelTab)
+}
+
+// Host 组合多窗口（独立会话窗、独立面板窗）与会话面板持久化所需的五个正交子契约。
+type Host struct {
+	WindowChromeHost
+	SessionPopoutHost
+	SessionTurnHost
+	PanelPopoutMetaHost
+	PanelPopoutContentHost
 }
 
 func (h *Host) orEmpty() *Host {
