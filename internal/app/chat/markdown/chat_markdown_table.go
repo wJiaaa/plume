@@ -387,7 +387,13 @@ func (a *view) buildMarkdownTable(d *parser.Document, tableIdx int, opts *markdo
 				painter.FillGradient(r, ui.LinearGradient{From: sh.Alpha(0), To: sh.Alpha(0.92), Angle: 90}, 0)
 			})
 		})
-		table.HorizontalScrollThumb("mdtbl-hthumb-"+tableKey, hscroll, availWMemo, naturalWMemo, hoveredSig, reduced)
+		thumbContentW := func() float32 {
+			if wrappedSig.Get() {
+				return 0
+			}
+			return naturalWMemo.Get()
+		}
+		table.HorizontalScrollThumb("mdtbl-hthumb-"+tableKey, hscroll, availWMemo, thumbContentW, hoveredSig, reduced)
 		ui.Show(showActionsMemo, func() {
 			defaultH := th.FontSize*th.LineHeight + 2*padY
 			a.buildMarkdownTableWrapOverlay(c, pal, tableKey, defaultH, &headRowSize, hscroll, wrappedSig, hoveredSig, actionsHoveredSig, readRed)
