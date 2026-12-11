@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
@@ -37,6 +38,7 @@ type transcriptRowCtx struct {
 	lastReplyRevealed *ui.Signal[bool]
 	initialMsgIDs     map[int]bool
 	arriveTracker     *anim.UserBubbleArriveTracker
+	tailHandoff       *chatrun.HandoffState
 	chipCopyMap       map[ui.Element]map[int]string
 	bumpWindow        func()
 }
@@ -289,6 +291,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	c.Post(func() { mountedAtInit = false })
 	wrapSize := wrap.Size()
 	arriveTracker := anim.NewUserBubbleArriveTracker()
+	tailHandoff := chatrun.NewHandoffState()
 	chipCopyMap := map[ui.Element]map[int]string{}
 	for _, msg := range view.Messages {
 		if msg != nil {
@@ -309,7 +312,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			rowCtx := &transcriptRowCtx{
 				view: view, cp: cp, vp: vp, mdOpts: mdOpts, readSnap: snapMemo.Get, readCols: colMetrics.Get,
 				readHoveredTurn: hoveredTurn.Get, readFollow: followMemo.Get, lastReplyRevealed: lastReplyRevealed,
-				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, chipCopyMap: chipCopyMap, bumpWindow: bumpWindow,
+				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, tailHandoff: tailHandoff, chipCopyMap: chipCopyMap, bumpWindow: bumpWindow,
 			}
 			selectHost := ui.Box().Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
 			listItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem { return snapMemo.Get().listItems }, cards.TranscriptItemsEqual)
@@ -426,15 +429,19 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 
 	rowKey := it.Key
 	readBubbleW := func() float32 { return readCols().bubbleMaxW }
-	buildTail := func() {
-		a.buildTranscriptTailLiveFor(
+	buildTail := func(handoff *chatrun.HandoffState) {
+		a.buildTranscriptTailLiveWithHandoffFor(
 			view,
 			cp,
 			func() []*state.ChatMessage { return readSnap().tail.turnMsgs },
 			func() *state.ChatMessage { return readSnap().tail.lastReply },
 			func() bool { return readSnap().tail.running },
 			lastReplyRevealed.Get,
+			handoff,
 		)
+	}
+	if it.Kind == state.ItemThinking || it.Kind == state.ItemToolGroup || it.Kind == state.ItemRetry {
+		rc.tailHandoff.Clear()
 	}
 	switch it.Kind {
 	case state.ItemShowEarlier, state.ItemShowLater:
@@ -502,7 +509,9 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 			turn := it.Turn
 			a.buildReplyChunkSegmentFor(view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, rowKey, readSnap, func() bool { return readHoveredTurn() == turn })
 		} else {
-			a.buildReplySegmentFor(view, cp, mdOpts, it.Msg, 0, false, false, nil, false, readSnap, readFollow, makeReplyRevealCallback(readSnap, rowKey, it.Msg, lastReplyRevealed))
+			handoff := rc.consumeReplyHandoff(it.Msg, rowKey)
+			onReveal := makeReplyRevealCallback(readSnap, rowKey, it.Msg, lastReplyRevealed)
+			a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, it.Msg, 0, false, false, nil, false, readSnap, readFollow, onReveal, handoff)
 		}
 	case state.ItemFooter:
 		if !isChildSuppressedReply(view, cp, it.Msg) {
@@ -527,12 +536,16 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 	case state.ItemConversationCard:
 		a.buildConversationCardsFor(view, cp, ui.Untrack(readBubbleW))
 	case state.ItemTail:
-		buildTail()
+		var handoff *chatrun.HandoffState
+		if it.TopGap == tailAfterUserTopGap {
+			handoff = rc.tailHandoff
+		}
+		buildTail(handoff)
 	case state.ItemAgentStatus:
 		a.buildTranscriptAgentStatusFor(view, cp, it, readSnap)
 	}
 	ui.Show(func() bool { return snapItemHasTail(readSnap(), rowKey) }, func() {
-		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(buildTail)
+		ui.Column().Key(paneScopedKey(cp, "embedded-tail")).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() { buildTail(nil) })
 	})
 }
 

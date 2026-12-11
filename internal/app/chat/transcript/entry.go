@@ -405,11 +405,22 @@ func appendTranscriptTailIfNeeded(items []state.TranscriptItem, messages []*stat
 	return appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
 }
 
+const (
+	// tailDefaultTopGap 是尾槽紧跟在助手正文、工具组或状态卡片下方时的紧凑上间距，与 embedded-tail 一致。
+	tailDefaultTopGap float32 = 6
+	// tailAfterUserTopGap 是等待态运行指示行直接紧跟用户消息时的上间距，与首段 ItemReply 的 TopGap=12 对齐以消除切正文下坠。
+	tailAfterUserTopGap float32 = 12
+)
+
 func newTranscriptTailItem(lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) state.TranscriptItem {
+	return newTranscriptTailItemWithGap(lastTurn, lastReply, running, tailDefaultTopGap)
+}
+
+func newTranscriptTailItemWithGap(lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool, topGap float32) state.TranscriptItem {
 	return state.TranscriptItem{
 		Kind:          state.ItemTail,
 		Key:           "transcript-tail",
-		TopGap:        6,
+		TopGap:        topGap,
 		RoundIdx:      -1,
 		TurnMessages:  lastTurn,
 		LastReplyMsg:  lastReply,
@@ -431,6 +442,7 @@ func detachEmbeddedTail(item *state.TranscriptItem) (state.TranscriptItem, bool)
 }
 
 func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {
+	topGap := tailDefaultTopGap
 	if len(items) > 0 {
 		switch items[len(items)-1].Kind {
 		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
@@ -440,9 +452,35 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 			last.LastReplyMsg = lastReply
 			last.SessionActive = running
 			return items
+		case state.ItemUser:
+			topGap = tailAfterUserTopGap
 		}
 	}
-	return append(items, newTranscriptTailItem(lastTurn, lastReply, running))
+	return append(items, newTranscriptTailItemWithGap(lastTurn, lastReply, running, topGap))
+}
+
+func snapPrecededByUser(sn transcriptSnap, key string) bool {
+	for i := 1; i < len(sn.items); i++ {
+		if sn.items[i].Key == key {
+			return sn.items[i-1].Kind == state.ItemUser
+		}
+	}
+	return false
+}
+
+func (rc *transcriptRowCtx) consumeReplyHandoff(m *state.ChatMessage, rowKey string) *chatrun.HandoffSnapshot {
+	// tailHandoff 归属当前 transcript 实例且仅在渲染过活跃等待行后记录，因此首轮发送（即使 m.Id 在首帧已入 initialMsgIDs）也能平滑交接。
+	if rc == nil || rc.tailHandoff == nil || m == nil || m.Done {
+		return nil
+	}
+	if !snapPrecededByUser(ui.Untrack(rc.readSnap), rowKey) {
+		return nil
+	}
+	snap, ok := rc.tailHandoff.Consume(m.Id)
+	if !ok {
+		return nil
+	}
+	return &snap
 }
 
 func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *state.SessionView, out *VisiblePluginCards) {

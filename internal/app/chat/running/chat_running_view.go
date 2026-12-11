@@ -42,7 +42,7 @@ type runningStatus struct {
 }
 
 func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, msg *state.ChatMessage) {
-	a.buildRunningIndicatorReactive(sv, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return msg })
+	a.buildRunningIndicatorReactive(sv, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return msg }, nil)
 }
 
 // buildRunningIndicatorReactive 对齐旧 Plume RunningRow.tsx + RunningIndicator.tsx：
@@ -50,7 +50,13 @@ func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPan
 // - 正在流式输出正文时占 28px 透明槽不晃动，断流满 2 秒重新浮现；
 // - 思考与流式工具参数均驱动进展、心电图、估算 token 与速率；
 // - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + CountUp 缓走。
-func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
+func (a *view) buildRunningIndicatorReactive(
+	sv *state.SessionView,
+	cp *state.ChatPane,
+	readTurnMsgs func() []*state.ChatMessage,
+	readMsg func() *state.ChatMessage,
+	handoff *HandoffState,
+) {
 	c := ui.Current()
 	pal := theme.Reader()
 	palRed := theme.ReducedOf(pal)
@@ -233,14 +239,22 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		firstMount = false
 		switch mk.mode {
 		case 0:
+			if handoff != nil {
+				handoff.ClearTurn(mk.turnKey)
+			}
 			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				anim.DrawStatusSpinner(14, inkMutedCol, ui.Untrack(readRed))
 				ui.Text(func() string { return snapMemo.Get().waitText }).Style(s.FontSize(13), s.TextColor(inkMutedCol), s.SingleLine(true))
 			})
 		case 1:
+			if handoff != nil {
+				if m := ui.Untrack(readMsg); m == nil || m.Done {
+					handoff.ClearTurn(mk.turnKey)
+				}
+			}
 			ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("run-slot-%d", mk.turnKey))).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true))
 		default:
-			a.renderRunningActiveRow(cp, mk.turnKey, pal, readRed, skipArrivalFade, snapMemo)
+			a.renderRunningActiveRow(cp, mk.turnKey, pal, readRed, skipArrivalFade, snapMemo, handoff)
 		}
 	})
 }
@@ -252,6 +266,7 @@ func (a *view) renderRunningActiveRow(
 	readRed func() bool,
 	skipArrivalFade bool,
 	snapMemo *ui.Memo[runningViewSnap],
+	handoff *HandoffState,
 ) {
 	reduced := ui.Untrack(readRed)
 	curPal := pal.Peek()
@@ -312,6 +327,60 @@ func (a *view) renderRunningActiveRow(
 		}
 	}
 	initSn := ui.Untrack(snapMemo.Get)
+	if handoff != nil {
+		type handoffSyncKey struct {
+			phrase, elapsed, statusText string
+			tokens                      int
+			showRate, showTrace, warn   bool
+			arrivalsLen                 int
+		}
+		readSyncKey := func() handoffSyncKey {
+			sn := snapMemo.Get()
+			ph := phraseMemo.Get()
+			st := statusMemo.Get()
+			statusText := ""
+			if sn.statusText != "" {
+				statusText = st.text
+			}
+			return handoffSyncKey{
+				phrase:      ph.text,
+				elapsed:     kit.FormatElapsed(sn.elapsed),
+				statusText:  statusText,
+				tokens:      sn.tokens,
+				showRate:    sn.showRate,
+				showTrace:   sn.showTrace,
+				warn:        sn.statusText != "" && st.warn,
+				arrivalsLen: len(sn.arrivals),
+			}
+		}
+		ui.Watch(readSyncKey, func(k handoffSyncKey, _ handoffSyncKey) {
+			sn := ui.Untrack(snapMemo.Get)
+			tokensText := ""
+			if k.tokens > 0 {
+				shownTokens := max(1, int(math.Round(float64(ui.Untrack(tokensAnim.Get)))))
+				tokensText = "↓ " + kit.FormatTokens(shownTokens) + " tokens"
+			}
+			rateText := ""
+			if k.showRate {
+				if r := ui.Untrack(rateAnim.Get); r >= 0.05 {
+					rateText = fmt.Sprintf("%.1f tok/s", r)
+				}
+			}
+			handoff.Record(HandoffSnapshot{
+				TurnKey:     turnKey,
+				ModelID:     sn.modelID,
+				ModelName:   sn.modelName,
+				Phrase:      k.phrase,
+				ElapsedText: k.elapsed,
+				TokensText:  tokensText,
+				RateText:    rateText,
+				ShowTrace:   k.showTrace,
+				Arrivals:    slices.Clone(sn.arrivals),
+				StatusText:  k.statusText,
+				StatusWarn:  k.warn,
+			})
+		})
+	}
 	hasPhrase := func() bool { return strings.TrimSpace(phraseMemo.Get().text) != "" }
 	stageBaseCol := func() s.Color {
 		cur := pal.Get()

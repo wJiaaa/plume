@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmd "plume/internal/app/chat/markdown"
+	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
@@ -52,6 +53,23 @@ func (a *view) buildReplySegmentFor(
 	readSnap func() transcriptSnap,
 	readFollow func() bool,
 	onReveal func(bool),
+) {
+	a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, m, userSeq, isLastRound, showActions, stats, sessionRunning, readSnap, readFollow, onReveal, nil)
+}
+
+func (a *view) buildReplySegmentWithHandoffFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	mdOpts *markdown.Options,
+	m *state.ChatMessage,
+	userSeq int,
+	isLastRound, showActions bool,
+	stats *state.TurnFooterStats,
+	sessionRunning bool,
+	readSnap func() transcriptSnap,
+	readFollow func() bool,
+	onReveal func(bool),
+	handoff *chatrun.HandoffSnapshot,
 ) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4))
 	colHovered := ui.NewSignal(false)
@@ -198,11 +216,37 @@ func (a *view) buildReplySegmentFor(
 		}
 		ui.Show(func() bool { return !suppressedSig.Get() }, func() {
 			var mdEl *markdown.ViewElement
-			caughtUp := a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
-				mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
-				mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
-				return mdEl.Element
-			})
+			var caughtUp ui.Reader[bool]
+			renderReply := func() {
+				caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
+					mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
+					mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
+					return mdEl.Element
+				})
+			}
+			if handoff != nil {
+				hasVisibleReply := ui.NewMemo(func() bool {
+					return streamDoneSig.Get() || markdown.HasVisibleStreamText(renderedSig.Get())
+				})
+				var hm chatrun.HandoffMotion
+				hostBox := ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("reply-handoff-host-%d", m.Id))).Style(s.Width(s.Fill))
+				var replyWrap ui.Element
+				hostBox.Children(func() {
+					replyWrap = ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("reply-handoff-body-%d", m.Id))).Style(s.Width(s.Fill))
+					replyWrap.Children(renderReply)
+					hm = chatrun.BuildHandoffOverlay(cp, m.Id, *handoff, hasVisibleReply.Get, isReduced)
+				})
+				// 必须在 Children 创建 hm 之后绑定动态样式与纯 GPU 淡入通道，确保首帧即订阅。
+				replyWrap.Style(ui.LiveOpacity(hm.ReplyAlpha.Get), ui.LivePose(hm.ReplyPose.Get))
+				hostBox.Style(s.Dynamic(func() s.Attr {
+					if hm.OverlayAlive != nil && hm.OverlayAlive.Get() && !hasVisibleReply.Get() {
+						return s.MinHeight(28)
+					}
+					return s.Attr{}
+				}))
+			} else {
+				renderReply()
+			}
 			type revealState struct {
 				rev bool
 				act replyActionSig

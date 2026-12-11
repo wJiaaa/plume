@@ -302,6 +302,13 @@ func ensureFooterAfterAgentStatus(items []state.TranscriptItem) []state.Transcri
 			if hasTail {
 				out = append(out, tail)
 			}
+			if i < len(items) && items[i].Kind == state.ItemTail && items[i].TopGap != tailDefaultTopGap {
+				// 状态胶囊插在原独立等待行前时，尾槽不再紧跟用户消息，恢复紧凑 6pt 间距。
+				normalized := items[i]
+				normalized.TopGap = tailDefaultTopGap
+				out = append(out, normalized)
+				i++
+			}
 			continue
 		}
 		out = append(out, items[i])
@@ -318,6 +325,7 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 		last := &out[len(out)-1]
 		if last.Kind == state.ItemTail {
 			tail := *last
+			tail.TopGap = tailDefaultTopGap
 			out[len(out)-1] = card
 			return append(out, tail)
 		}

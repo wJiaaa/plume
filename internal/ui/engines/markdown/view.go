@@ -152,6 +152,20 @@ func StreamFrom[V ui.StringValue, D ui.BoolValue](src V, done D, initialShown in
 	return buildWithShown(stringReader(src), func() bool { return !d() }, initialShown, o)
 }
 
+// HasVisibleStreamText 判断流式前缀经尾部语法修整后是否已具备可显示的字符内容，
+// 用于避免模型首帧仅吐出裸围栏/标题/表头标记被暂缓隐藏时提前撤走等待指示器。
+func HasVisibleStreamText(src string) bool {
+	display, _ := completeStreamTail(src)
+	for i := 0; i < len(display); i++ {
+		switch display[i] {
+		case ' ', '\t', '\r', '\n':
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func stringReader[V ui.StringValue](v V) func() string {
 	switch x := any(v).(type) {
 	case func() string:

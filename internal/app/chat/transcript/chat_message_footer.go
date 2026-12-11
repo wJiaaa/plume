@@ -109,6 +109,17 @@ func (a *view) buildTranscriptTailLiveFor(
 	readLast func() *state.ChatMessage,
 	readRunning, readRevealed func() bool,
 ) {
+	a.buildTranscriptTailLiveWithHandoffFor(view, cp, readTurnMsgs, readLast, readRunning, readRevealed, nil)
+}
+
+func (a *view) buildTranscriptTailLiveWithHandoffFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	readTurnMsgs func() []*state.ChatMessage,
+	readLast func() *state.ChatMessage,
+	readRunning, readRevealed func() bool,
+	handoff *chatrun.HandoffState,
+) {
 	c, pal, sid := ui.Current(), theme.Reader(), paneSessionID(cp, view)
 	readMsgs := localeMsgsReader(c)
 	modeMemo := ui.NewMemo(func() tailRenderKey {
@@ -146,7 +157,7 @@ func (a *view) buildTranscriptTailLiveFor(
 		case 0:
 			return
 		case 1:
-			chatrun.BuildRunningIndicatorForLive(a.App, view, cp, readTurnMsgs, readLast)
+			chatrun.BuildRunningIndicatorForLiveWithHandoff(a.App, view, cp, readTurnMsgs, readLast, handoff)
 			return
 		}
 		var continueAction, retryAction func()

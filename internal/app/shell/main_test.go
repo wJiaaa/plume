@@ -366,7 +366,7 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 		t.Fatalf("等首字满 15 秒应提示静候回音，画面上是 %q", h.tester.Texts())
 	}
 
-	// 正文开始流式输出：当帧隐藏运行行；持续出字超过 1.2s 攒稳速率期间仍保持隐藏。
+	// 正文开始流式输出：等待态指示行经同位交接平滑淡出（90ms）后彻底卸载；持续出字超过 1.2s 攒稳速率期间仍保持隐藏。
 	sendChunk := func(part string) {
 		t.Helper()
 		want := h.app.CurrentView().Messages[1].Text + part
@@ -374,8 +374,9 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 		h.applyUntil("收到正文增量", func() bool { return h.app.CurrentView().Messages[1].Text == want })
 	}
 	sendChunk("第一段正文内容")
+	h.tester.Advance(200 * time.Millisecond)
 	if h.tester.HasText("Thinking…") || h.tester.HasText("Writing…") || h.tester.HasText("tokens") || h.tester.HasText("tok/s") || h.tester.HasText("静候回音") {
-		t.Fatalf("正文开始输出后应立即隐藏运行行，画面上是 %q", h.tester.Texts())
+		t.Fatalf("正文开始输出并走完交接淡出后应彻底隐藏运行行，画面上是 %q", h.tester.Texts())
 	}
 	for range 3 {
 		h.tester.Advance(500 * time.Millisecond)

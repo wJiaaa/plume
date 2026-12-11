@@ -35,12 +35,25 @@ func BuildRunningIndicatorFor(a *state.App, sv *state.SessionView, cp *state.Cha
 
 // BuildRunningIndicatorLive 为流式追加回合消息挂载 Retained 响应式运行状态指示行，保持思考球、短语保持与读数缓走连续。
 func BuildRunningIndicatorLive(a *state.App, sv *state.SessionView, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
-	(&view{App: a}).buildRunningIndicatorReactive(sv, a.ActivePane(), readTurnMsgs, readMsg)
+	(&view{App: a}).buildRunningIndicatorReactive(sv, a.ActivePane(), readTurnMsgs, readMsg, nil)
 }
 
 // BuildRunningIndicatorForLive 为指定 ChatPane 挂载 Retained 响应式运行状态指示行。
 func BuildRunningIndicatorForLive(a *state.App, sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
-	(&view{App: a}).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg)
+	(&view{App: a}).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, nil)
+}
+
+// BuildRunningIndicatorForLiveWithHandoff 在常规响应式运行指示行之上额外采集等待态快照，
+// 供紧随其后顶替同一位置的首段流式正文做无空帧交叉淡出。
+func BuildRunningIndicatorForLiveWithHandoff(
+	a *state.App,
+	sv *state.SessionView,
+	cp *state.ChatPane,
+	readTurnMsgs func() []*state.ChatMessage,
+	readMsg func() *state.ChatMessage,
+	handoff *HandoffState,
+) {
+	(&view{App: a}).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, handoff)
 }
 
 func BuildThinkingMenu(a *state.App, h *Host) {
