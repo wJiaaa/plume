@@ -1,6 +1,6 @@
 # Plume 跨平台在线自动更新与二进制差分增量更新（Online & Delta OTA）架构规范
 
-> **状态**：已实现并验收 PASS（22/22 · 100.0%，关联需求：`docs/requirements/2026-12-11/017-20261211-0320-online-delta-incremental-update.md`）  
+> **状态**：已实现并验收 PASS（22/22 · 100.0%，云舟任务 `#7`、`#8` 已闭环）  
 > **覆盖平台**：macOS（`arm64` / `amd64` `.app`）、Windows（`amd64` / `arm64`）、Linux（`amd64` / `arm64`）  
 > **架构落位**：L0 `internal/infra/platform/ota`（严守 `internal/infra` 7/7 满额扇出红线；`internal/infra/platform` 现仅 1/7 子目录） + L3 `internal/app/desktop/updater` + `.github/workflows/release.yml`
 

@@ -9,7 +9,7 @@
 - `docs/adr/`：架构决策记录（ADR），命名 `NNNN-<kebab-slug>.md`（4 位顺序号），记录关键分层边界、安全红线与不可逆演进决策。
 - `docs/features/`：长期产品能力与界面功能规格（含刻意移除特性的防回退记录），命名 `<kebab-slug>.md`。
 - `docs/plugins/`：插件体系与外部 SDK 契约文档（如 `v2.md`）。
-- `docs/issues/` 与 `docs/requirements/`：**历史归档只读目录**，不再新建文档或维护双轨 `todolist.md`；所有新缺陷、新需求与常规优化统一按 `.agents/skills/plume-flows-authoring` 在云舟建单追踪（长期架构决策落 `docs/adr/`、长期产品/设计规格落 `docs/features/`，并在云舟描述中引用仓库相对路径）。
+- 日常缺陷、需求与优化统一按 `.agents/skills/plume-flows-authoring` 在云舟建单追踪，不在 `docs/` 下新建任务跟踪目录（长期架构决策落 `docs/adr/`、长期产品/设计规格落 `docs/features/`，并在云舟描述中按需引用仓库相对路径）。
 
 ### 2. 新建与维护流程
 
@@ -25,7 +25,7 @@
 
 ## 检查点
 
-- 新增或修改 `docs/` 后未在 `docs/` 根目录平铺散落文件，未向历史只读的 `docs/issues/` 或 `docs/requirements/` 新增文档，ADR 序号顺延无跳号。
+- 新增或修改 `docs/` 后未在 `docs/` 根目录平铺散落文件，未在 `docs/` 下重建一次性任务目录，ADR 序号顺延无跳号。
 - 提交前对本次改动文档执行敏感词与本机路径正则自检，确认 **0 命中**：
 
 ```bash
