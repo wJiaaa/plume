@@ -2,6 +2,11 @@
 
 本文件是 Plume 仓库面向**人类开发者与 AI 编程助手**的权威工程规范单一事实源。所有新增代码、重构与评审均须遵守本规范红线：开发期走 L1/L2 极速并发增量闭环，合并推送与 CI 由 `bash scripts/ci/check.sh` 兜底全量门禁。
 
+> **云舟（Flows）协作与闭环约束**：
+> - **独立 Profile**：本仓库关联独立 profile `plume`。所有 `flows-cli` 命令或脚本前必须显式附加 `FLOWS_CLI_PROFILE=plume`（如 `FLOWS_CLI_PROFILE=plume flows-cli ...`），不要使用默认 profile 或指向其他站点的 `flows-mcp`。
+> - **项目级 Skill 优先**：本仓库内的云舟任务建单、描述、子任务、Todo、标签、评论与关单，一律遵循项目内置的 `.agents/skills/plume-flows-{authoring,lifecycle,ship}`（优先于全局通用 Flows Skill）。
+> - **提交与收尾联动**：涉及云舟任务的 Git Commit 标题末尾统一附 `(flows #<id>)`（多任务写 `(flows #17, #18)`）；未经用户要求不私自 `commit`/`push`，但**一旦用户要求提交代码，须同步走完 `plume-flows-ship` 的验收评论、提交登记、Todo 勾选与关单闭环**，不再等用户事后单独提醒。
+
 ---
 
 ## 1. 全仓原子化分层架构与模块边界（CI 强制，详见 ADR-0005）
@@ -155,12 +160,10 @@ make install-hooks
    - `docs/adr/`：架构决策记录（ADR），命名 `NNNN-<kebab-slug>.md`（4 位顺序号），记录关键分层边界、安全红线与不可逆演进决策。
    - `docs/features/`：长期产品能力与界面功能规格（含刻意移除特性的防回退记录），命名 `<kebab-slug>.md`。
    - `docs/plugins/`：插件体系与外部 SDK 契约文档（如 `v2.md`）。
-   - `docs/issues/`：经核实的缺陷与性能问题追踪目录，总索引固定为 `docs/issues/todolist.md`；独立详情按创建日期分目录归档，命名 `docs/issues/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<kebab-slug>.md`（3 位全局递增序号 + 创建日期时间 + 英文语义短名）。
-   - `docs/requirements/`：新需求与交互/视觉设计规格目录，风格与 `docs/issues/` 对齐，总索引固定为 `docs/requirements/todolist.md`；独立详情命名 `docs/requirements/YYYY-MM-DD/NNN-YYYYMMDD-HHMM-<kebab-slug>.md`。
+   - `docs/issues/` 与 `docs/requirements/`：**历史归档只读目录**，不再新建文档或维护双轨 `todolist.md`；所有新缺陷、新需求与常规优化统一在云舟建单追踪（仅长期架构决策落 `docs/adr/`，长期产品/设计规格落 `docs/features/`，并在云舟描述中引用仓库相对路径）。
 2. **新建与维护 `.md` 文档流程**
-   - **选区与取号**：按文档类型落入上述 5 个子目录；新建 ADR、Issue 或 Requirement 前先核对对应目录或 `todolist.md` 当前最大序号并顺延 `+1`，严禁跳号或复用旧号。
-   - **先核实后建档**：Issue 须附源码行号或可复现量化现象，排除误报后再建档；Requirement 须写清需求目标、交互/动效规格、代码落地范围与可验证验收标准。
-   - **双端同步更新**：新增或完结 Issue / Requirement 时，须同步更新对应 `todolist.md` 的总览索引表、统计口径、关联提交号与勾选项，保持索引与详情文档一致。
+   - **选区与取号**：长期架构与规格按类型落入 `docs/adr/`、`docs/features/`、`docs/plugins/`；新建 ADR 前先核对 `docs/adr/` 当前最大序号并顺延 `+1`，严禁跳号或复用旧号。
+   - **单一事实源**：不在云舟任务描述与 `docs/` 间整篇复制粘贴；大规格落 `docs/features/` 或 `docs/adr/`，云舟卡片只写面向协作者的精简目标、验收标准与文档相对路径。
 3. **Git 公开提交零敏感信息红线（提交前必查）**
    - **严禁写入本机路径与宿主标识**：禁止出现 `/Users/<name>/...`、`C:\Users\...`、桌面/下载目录路径、本机进程 PID、本地录屏或截图缓存文件名（如 `iShot_*.mp4`、`media_*`、`paste-attachments/*`）；代码引用一律使用仓库相对路径，媒体取证统一泛化表述（如「桌面端 60fps 复现录屏」「真机复现截图」）。
    - **严禁写入凭据与网络隐私**：禁止出现任何 API Key / Token（`sk-*`、`AIza*`、`ghp_*`、真实 Bearer 令牌、私钥、Cookie）、真实邮箱/账号密码、内网或私网 IP（`10.x`、`100.x`、`192.168.x`）、内网域名与服务器资产信息（文档示例代码统一使用 `example.com` / `${token}` 占位符）。
