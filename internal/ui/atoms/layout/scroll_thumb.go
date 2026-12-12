@@ -113,11 +113,10 @@ type overlayScrollbarRuntime struct {
 	hasLastY   bool
 	lastY      float32
 
-	metrics        *ui.Memo[overlayBarMetrics]
-	opacityAnim    *ui.Animated
-	trackAlphaAnim ui.Reader[float32]
-	widthAnim      ui.Reader[float32]
-	interactive    *ui.Memo[bool]
+	metrics     *ui.Memo[overlayBarMetrics]
+	opacityAnim *ui.Animated
+	widthAnim   ui.Reader[float32]
+	interactive *ui.Memo[bool]
 }
 
 func newOverlayScrollbarRuntime(
@@ -230,18 +229,6 @@ func (rt *overlayScrollbarRuntime) bindMetricsAndMotion() {
 		}
 		theme.JumpOrAnimate(rt.opacityAnim, target, ui.Animation{Duration: dur, Ease: easeOut, NonMotion: true}, ui.Untrack(rt.reducedFn))
 	})
-
-	rt.trackAlphaAnim = theme.AnimateToOrJump(func() float32 {
-		dm := rt.palReader.Get().DarkMix
-		switch {
-		case rt.draggingSig.Get():
-			return theme.Lerp(0.05, 0.08, dm)
-		case rt.cfg.readEdgeHot() || rt.zoneHoveredSig.Get():
-			return theme.Lerp(0.04, 0.06, dm)
-		default:
-			return 0
-		}
-	}, ui.Animation{Duration: 150 * time.Millisecond, Ease: easeOut, NonMotion: true}, rt.reducedFn)
 
 	rt.widthAnim = theme.AnimateToOrJump(func() float32 {
 		if rt.draggingSig.Get() || rt.cfg.readEdgeHot() || rt.zoneHoveredSig.Get() {
@@ -415,20 +402,6 @@ func (rt *overlayScrollbarRuntime) renderHitZones() {
 }
 
 func (rt *overlayScrollbarRuntime) renderVisualTrack() {
-	ui.Show(func() bool { return rt.trackAlphaAnim.Get() > 0.002 }, func() {
-		slotW := overlayBarHoverWidth + 2
-		ui.Box().Key(rt.cfg.barKey+"-slot").Style(
-			s.Position(s.Absolute),
-			s.Top(2),
-			s.Right(max(float32(0), rt.cfg.rightInset-1)),
-			s.Width(slotW),
-			s.Height(func() s.Length { return s.Px(max(float32(0), rt.metrics.Get().trackH-4)) }),
-			s.Radius(slotW/2),
-			s.Background(func() s.Color { return rt.palReader.Get().Ink.Alpha(rt.trackAlphaAnim.Get()) }),
-			s.ZIndex(0),
-		).IgnoreInput(true)
-	})
-
 	ui.Show(func() bool {
 		m := rt.metrics.Get()
 		h := min(m.thumbH, max(float32(0), m.trackH-m.thumbTop))

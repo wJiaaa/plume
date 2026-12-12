@@ -319,9 +319,20 @@ func TestOverlayScrollbarHiddenPassThroughAndWakeDragPageClick(t *testing.T) {
 		t.Fatalf("不可见滚动条不得吞右侧点击或误翻页：clicks=%d st.Y=%.1f", rightBtnClicks, st.Y())
 	}
 
-	// 2. 指针移入最右缘唤醒滚动条并推进淡入（>12% 可见），随后点击下方轨道应平滑向下翻页。
+	// 2. 指针移入最右缘唤醒滚动条并推进淡入（>12% 可见），验证仅绘制滑块、无轨道底槽背景，随后点击下方轨道平滑向下翻页。
 	tester.MoveTo(ui.Point{X: 395, Y: 250})
 	tester.Advance(64 * time.Millisecond)
+	if img := tester.Image(); img != nil {
+		off := img.PixOffset(395, 200)
+		if img.Pix[off] != p.Shell.R || img.Pix[off+1] != p.Shell.G || img.Pix[off+2] != p.Shell.B {
+			t.Fatalf("悬停右缘时滑块外轨道区不得绘制底槽背景：got=(%d,%d,%d) want=(%d,%d,%d)",
+				img.Pix[off], img.Pix[off+1], img.Pix[off+2], p.Shell.R, p.Shell.G, p.Shell.B)
+		}
+		thumbOff := img.PixOffset(395, 20)
+		if img.Pix[thumbOff] == p.Shell.R && img.Pix[thumbOff+1] == p.Shell.G && img.Pix[thumbOff+2] == p.Shell.B {
+			t.Fatal("悬停右缘推进淡入后顶部滑块像素应清晰可见")
+		}
+	}
 	tester.ClickAt(ui.Point{X: 395, Y: 250})
 	for range 20 {
 		tester.Advance(16 * time.Millisecond)
@@ -330,13 +341,20 @@ func TestOverlayScrollbarHiddenPassThroughAndWakeDragPageClick(t *testing.T) {
 		t.Fatalf("唤醒并淡入可见后点击下方轨道应向下平滑翻页，got st.Y=%.1f", st.Y())
 	}
 
-	// 3. 拖动滑块应跟手移动，松手后正确清态不粘滞。
+	// 3. 拖动滑块应跟手移动且轨道空白区保持透明无底槽，松手后正确清态不粘滞。
 	beforeDrag := st.Y()
 	tester.MoveTo(ui.Point{X: 395, Y: 60})
 	tester.Advance(48 * time.Millisecond)
 	tester.Press(ui.Point{X: 395, Y: 60}, 0)
 	tester.MoveTo(ui.Point{X: 395, Y: 160})
 	tester.Frame()
+	if img := tester.Image(); img != nil {
+		off := img.PixOffset(395, 10)
+		if img.Pix[off] != p.Shell.R || img.Pix[off+1] != p.Shell.G || img.Pix[off+2] != p.Shell.B {
+			t.Fatalf("拖拽滑块时轨道空白区不得绘制底槽背景：got=(%d,%d,%d) want=(%d,%d,%d)",
+				img.Pix[off], img.Pix[off+1], img.Pix[off+2], p.Shell.R, p.Shell.G, p.Shell.B)
+		}
+	}
 	tester.Release(ui.Point{X: 395, Y: 160})
 	tester.Frame()
 	if st.Y() <= beforeDrag+100 {
