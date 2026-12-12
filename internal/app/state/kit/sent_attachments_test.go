@@ -8,6 +8,8 @@ import (
 	"plume/internal/infra/locales"
 )
 
+const archiveStub = `[Attached file: pack.zip (application/zip) (at "/tmp/pack.zip") — contents not included]`
+
 func TestUserSpokenTextAndStripCompatibility(t *testing.T) {
 	// 1. 优先返回已存 DisplayText。
 	if got := UserSpokenText("[Attached folder: 文件 — folder at \"/a\"; contents not included, read it with your tools if needed]\n\n【文件】看下这个目录", "【文件】看下这个目录"); got != "【文件】看下这个目录" {
@@ -15,19 +17,19 @@ func TestUserSpokenTextAndStripCompatibility(t *testing.T) {
 	}
 
 	// 2. 老消息缺失 DisplayText 时自动剥离 MyGo 文件夹 stub 与动态围栏。
-	rawFolder := FormatAttachmentFolderPrompt("文件", "/Users/demo/文件") + "\n\n【文件】看下这个目录"
+	const onlyFolder = `[Attached folder: 文件 — folder at "/tmp/文件"; contents not included, read it with your tools if needed]`
+	rawFolder := onlyFolder + "\n\n【文件】看下这个目录"
 	if got := UserSpokenText(rawFolder, ""); got != "【文件】看下这个目录" {
 		t.Fatalf("无 DisplayText 时应剥离文件夹提示头，got=%q", got)
 	}
 
 	// 3. 仅发送未落位文件夹且无正文时不得回退泄出原始提示块。
-	onlyFolder := FormatAttachmentFolderPrompt("文件", "/Users/demo/文件")
 	if got := UserSpokenText(onlyFolder, ""); got != "" {
 		t.Fatalf("纯附件无正文应剥离为空串，got=%q", got)
 	}
 
 	// 4. 保留前置引文块并剥离其后的附件块。
-	withQuote := "> 引用一行\n\n" + FormatAttachmentBodilessStub("pack.zip", "application/zip", "/tmp/pack.zip") + "\n\n【pack.zip】解压看看"
+	withQuote := "> 引用一行\n\n" + archiveStub + "\n\n【pack.zip】解压看看"
 	if got := UserSpokenText(withQuote, ""); got != "> 引用一行\n\n【pack.zip】解压看看" {
 		t.Fatalf("带前置引文时应保留引文并剥离附件块，got=%q", got)
 	}
@@ -110,7 +112,7 @@ func TestResolveSentAttachmentsAndSplitUserBubbleText(t *testing.T) {
 	}
 }
 
-func TestSentBubbleCacheHitInvalidationAndZeroAlloc(t *testing.T) {
+func TestResolveSentBubbleAndZeroAlloc(t *testing.T) {
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")
 	bigBody := "```text\n// 附件：big.log\n" + strings.Repeat("ERROR line payload\n", 2000) + "```\n\n【big.log】分析一下"
@@ -125,7 +127,7 @@ func TestSentBubbleCacheHitInvalidationAndZeroAlloc(t *testing.T) {
 	}); allocs != 0 {
 		t.Fatalf("looksBodilessInRawText 应零分配，got=%.1f", allocs)
 	}
-	bodilessBig := FormatAttachmentBodilessStub("pack.zip", "application/zip", "/tmp/pack.zip") + "\n\n" + bigBody
+	bodilessBig := archiveStub + "\n\n" + bigBody
 	if allocs := testing.AllocsPerRun(20, func() {
 		if !looksBodilessInRawText(bodilessBig, "pack.zip") {
 			t.Fatal("含 contents not included 标记的附件应命中")
@@ -134,26 +136,26 @@ func TestSentBubbleCacheHitInvalidationAndZeroAlloc(t *testing.T) {
 		t.Fatalf("含 bodiless 标记扫描也应零分配，got=%.1f", allocs)
 	}
 
-	// 2. SentBubbleCache 首次解析大附件老消息（缺失 DisplayText），稳态重入 0 分配，变更输入/语言立刻失效刷新。
-	var cache SentBubbleCache
-	cache.Ensure(bigBody, "", imgs, refs, "zh-Hans", zh)
-	if cache.Spoken != "【big.log】分析一下" || !cache.HasChips || len(cache.Files) != 2 || cache.Files[0].Label != "图片 1" {
-		t.Fatalf("首次缓存解析异常: spoken=%q hasChips=%v files=%+v", cache.Spoken, cache.HasChips, cache.Files)
+	bubble := ResolveSentBubble(bigBody, "", imgs, refs, zh)
+	if bubble.Spoken != "【big.log】分析一下" || !bubble.HasChips || len(bubble.Files) != 2 || bubble.Files[0].Label != "图片 1" {
+		t.Fatalf("大附件老消息解析异常: spoken=%q hasChips=%v files=%+v", bubble.Spoken, bubble.HasChips, bubble.Files)
 	}
 	if allocs := testing.AllocsPerRun(50, func() {
-		cache.Ensure(bigBody, "", imgs, refs, "zh-Hans", zh)
+		plain := ResolveSentBubble("普通消息", "", nil, nil, zh)
+		if plain.Spoken != "普通消息" || plain.HasChips {
+			t.Fatal("纯文本解析结果异常")
+		}
 	}); allocs != 0 {
-		t.Fatalf("SentBubbleCache 命中时应零分配，got=%.1f", allocs)
+		t.Fatalf("纯文本气泡解析应零分配，got=%.1f", allocs)
 	}
 
 	// 切换语言后未持久化 Label 的图片标签应随之刷新。
-	cache.Ensure(bigBody, "", imgs, refs, "en", en)
-	if cache.Files[0].Label != "Image 1" {
-		t.Fatalf("切换语言后缓存未刷新，got=%+v", cache.Files[0])
+	bubble = ResolveSentBubble(bigBody, "", imgs, refs, en)
+	if bubble.Files[0].Label != "Image 1" {
+		t.Fatalf("未按当前语言解析标签，got=%+v", bubble.Files[0])
 	}
-	// 正文变更后缓存刷新。
-	cache.Ensure(bigBody, "【big.log】新问题", imgs, refs, "en", en)
-	if cache.Spoken != "【big.log】新问题" {
-		t.Fatalf("DisplayText 变更后缓存未刷新，got=%q", cache.Spoken)
+	bubble = ResolveSentBubble(bigBody, "【big.log】新问题", imgs, refs, en)
+	if bubble.Spoken != "【big.log】新问题" {
+		t.Fatalf("未采用变更后的 DisplayText，got=%q", bubble.Spoken)
 	}
 }

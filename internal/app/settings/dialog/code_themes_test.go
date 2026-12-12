@@ -127,6 +127,7 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 	}
 
 	// 切换到常规页验证默认权限、平台与未安装外部编辑器/reveal 目标保留。
+	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "zed", Name: "Zed"}}))
 	h.app.Settings.SettingsSection = state.SecGeneral
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	if _, ok := kit.PreferredEditorFor(h.app.Prefs.PreferredEditor); ok {

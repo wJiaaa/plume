@@ -475,6 +475,7 @@ func (a *view) watchEnvBandHeadSig(c *ui.Context, sid, cwd string, envState *env
 	}
 	h := kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(14695981039346656037, cwd), projID), c.Locale())
 	h = kit.FnvMixString(h, a.Prefs.PreferredEditor)
+	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainEditors))
 	h = kit.FnvMixBool(kit.FnvMixBool(h, prefs.IsHidden(envview.SectionOpenIn)), prefs.IsHidden(envreg.SectionScripts))
 	h = kit.FnvMixString(h, envRt.BusyScriptID)
 	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Scripts != nil && projID != "" {

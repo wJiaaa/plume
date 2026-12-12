@@ -48,6 +48,40 @@ func TestScanInstalledEditorsCapturesAppPath(t *testing.T) {
 	}
 }
 
+func TestInstalledEditorSnapshotsAreIndependent(t *testing.T) {
+	installed := []kit.DetectedEditor{{ID: "zed"}, {ID: "vscode"}}
+	t.Cleanup(kit.SetEditorsCacheForTest(installed))
+	installed[0].ID = "changed"
+	detected := kit.DetectInstalledEditors()
+	detected[1].ID = "changed"
+	cached, ready := kit.CachedInstalledEditors()
+	if !ready || len(cached) != 2 || cached[0].ID != "zed" || cached[1].ID != "vscode" {
+		t.Fatalf("外部修改污染编辑器缓存：ready=%t editors=%v", ready, cached)
+	}
+	cached[0].ID = "changed"
+	if editor, ok := kit.PreferredEditorCachedFor(""); !ok || editor.ID != "zed" {
+		t.Fatalf("缓存快照被写回：%+v", editor)
+	}
+}
+
+func TestPreferredEditorSelection(t *testing.T) {
+	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "zed"}, {ID: "vscode"}}))
+	for _, test := range []struct{ pref, want string }{
+		{"", "zed"}, {" vscode ", "vscode"}, {"missing", "zed"}, {" reveal ", ""},
+	} {
+		for _, selectEditor := range []func(string) (kit.DetectedEditor, bool){kit.PreferredEditorFor, kit.PreferredEditorCachedFor} {
+			editor, ok := selectEditor(test.pref)
+			if editor.ID != test.want || ok != (test.want != "") {
+				t.Fatalf("偏好 %q：got=(%q, %t) want=%q", test.pref, editor.ID, ok, test.want)
+			}
+		}
+	}
+	t.Cleanup(kit.SetEditorsCacheForTest(nil))
+	if _, ok := kit.PreferredEditorFor("vscode"); ok {
+		t.Fatal("空安装列表不应选中编辑器")
+	}
+}
+
 func TestEnclosingMacAppBundleResolvesSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("仅验证类 Unix 符号链接到 .app 包解析")

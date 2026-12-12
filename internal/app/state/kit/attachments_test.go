@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"strings"
 	"testing"
 
 	"plume/internal/infra/locales"
@@ -78,7 +77,7 @@ func TestLooksBinaryAndPlaceholderDisplayName(t *testing.T) {
 	}
 }
 
-func TestAttachmentIconAndPromptFormatters(t *testing.T) {
+func TestAttachmentIconAndColor(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0)
 	if ic, _ := AttachmentIconAndColor("main.go", AttachmentKindText, p); ic != icons.FileCode {
 		t.Fatalf(".go 应返回 FileCode 图标")
@@ -88,14 +87,5 @@ func TestAttachmentIconAndPromptFormatters(t *testing.T) {
 	}
 	if ic, col := AttachmentIconAndColor("docs", AttachmentKindFolder, p); ic != icons.Folder || col != theme.FolderIconColor(p.DarkMix) {
 		t.Fatalf("目录应返回 Folder 图标及语义文件夹蓝，got col=%+v", col)
-	}
-
-	folderPrompt := FormatAttachmentFolderPrompt("docs", "/tmp/work/docs")
-	if !strings.Contains(folderPrompt, "[Attached folder: docs") || !strings.Contains(folderPrompt, `"/tmp/work/docs"`) {
-		t.Fatalf("目录提示块格式异常：%q", folderPrompt)
-	}
-	stub := FormatAttachmentBodilessStub("pack.zip", "application/zip", "/tmp/pack.zip")
-	if !strings.Contains(stub, "[Attached file: pack.zip (application/zip)") || !strings.HasSuffix(stub, "contents not included]") {
-		t.Fatalf("bodiless 提示块格式异常：%q", stub)
 	}
 }

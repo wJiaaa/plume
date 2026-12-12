@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -90,7 +91,7 @@ var (
 func SetEditorsCacheForTest(list []DetectedEditor) func() {
 	editorsCacheMu.Lock()
 	prevDone, prevList := editorsCacheDone, editorsCacheList
-	editorsCacheList = list
+	editorsCacheList = slices.Clone(list)
 	editorsCacheDone = true
 	editorsCacheMu.Unlock()
 	return func() {
@@ -100,27 +101,26 @@ func SetEditorsCacheForTest(list []DetectedEditor) func() {
 	}
 }
 
-// CachedInstalledEditors 无阻塞读取已预热的本机编辑器缓存；尚未完成扫描时返回 ok=false。
+// CachedInstalledEditors 只读缓存，返回独立的列表快照；尚未完成扫描时返回 ok=false。
 func CachedInstalledEditors() ([]DetectedEditor, bool) {
-	editorsCacheMu.RLock()
-	defer editorsCacheMu.RUnlock()
-	if !editorsCacheDone {
-		return nil, false
-	}
-	out := make([]DetectedEditor, len(editorsCacheList))
-	copy(out, editorsCacheList)
-	return out, true
+	editors, ready := installedEditors(false)
+	return slices.Clone(editors), ready
 }
 
-// DetectInstalledEditors 返回已探测到的本机代码编辑器（零阻塞；首次按 PATH/常见目录扫描）。
+// DetectInstalledEditors 供用户操作获取独立的列表快照，缓存未就绪时同步扫描 PATH 和常见目录。
 func DetectInstalledEditors() []DetectedEditor {
+	editors, _ := installedEditors(true)
+	return slices.Clone(editors)
+}
+
+// installedEditors 返回包内只读列表。发布后只整体替换，单项查询无需持锁遍历或复制切片。
+func installedEditors(allowScan bool) ([]DetectedEditor, bool) {
 	editorsCacheMu.RLock()
-	if editorsCacheDone {
-		out := editorsCacheList
-		editorsCacheMu.RUnlock()
-		return out
-	}
+	editors, ready := editorsCacheList, editorsCacheDone
 	editorsCacheMu.RUnlock()
+	if ready || !allowScan {
+		return editors, ready
+	}
 
 	found := ScanInstalledEditors(nil)
 	editorsCacheMu.Lock()
@@ -128,9 +128,9 @@ func DetectInstalledEditors() []DetectedEditor {
 		editorsCacheList = found
 		editorsCacheDone = true
 	}
-	out := editorsCacheList
+	editors = editorsCacheList
 	editorsCacheMu.Unlock()
-	return out
+	return editors, true
 }
 
 // PrewarmDesktopAppProbes 在宿主就绪后后台扫描已装编辑器、解码图标与默认浏览器名。
@@ -308,47 +308,32 @@ func ScanInstalledEditors(installedPaths map[string]string) []DetectedEditor {
 	return found
 }
 
-// PreferredEditorFor 根据偏好编辑器 ID 返回首选已安装编辑器；显式 reveal 时返回 false。
-func PreferredEditorFor(prefRaw string) (DetectedEditor, bool) {
-	pref := strings.TrimSpace(prefRaw)
-	if pref == PreferredEditorReveal {
+// SelectPreferredEditor 在给定列表中选择偏好编辑器；自动或未安装时选首项，显式 reveal 时不选。
+func SelectPreferredEditor(editors []DetectedEditor, preference string) (DetectedEditor, bool) {
+	preferred := strings.TrimSpace(preference)
+	if preferred == PreferredEditorReveal || len(editors) == 0 {
 		return DetectedEditor{}, false
 	}
-	eds := DetectInstalledEditors()
-	if len(eds) == 0 {
-		return DetectedEditor{}, false
-	}
-	if pref != "" {
-		for _, ed := range eds {
-			if ed.ID == pref {
-				return ed, true
+	if preferred != "" {
+		for _, editor := range editors {
+			if editor.ID == preferred {
+				return editor, true
 			}
 		}
 	}
-	return eds[0], true
+	return editors[0], true
+}
+
+// PreferredEditorFor 供打开文件时选择编辑器；显式 reveal 时跳过磁盘探测。
+func PreferredEditorFor(preference string) (DetectedEditor, bool) {
+	editors, _ := installedEditors(strings.TrimSpace(preference) != PreferredEditorReveal)
+	return SelectPreferredEditor(editors, preference)
 }
 
 // PreferredEditorCachedFor 仅从预热缓存读取首选编辑器，避免在渲染/悬停热路径触发阻塞探测。
-func PreferredEditorCachedFor(prefRaw string) (DetectedEditor, bool) {
-	pref := strings.TrimSpace(prefRaw)
-	if pref == PreferredEditorReveal {
-		return DetectedEditor{}, false
-	}
-	editorsCacheMu.RLock()
-	done := editorsCacheDone
-	eds := editorsCacheList
-	editorsCacheMu.RUnlock()
-	if !done || len(eds) == 0 {
-		return DetectedEditor{}, false
-	}
-	if pref != "" {
-		for _, ed := range eds {
-			if ed.ID == pref {
-				return ed, true
-			}
-		}
-	}
-	return eds[0], true
+func PreferredEditorCachedFor(preference string) (DetectedEditor, bool) {
+	editors, _ := installedEditors(false)
+	return SelectPreferredEditor(editors, preference)
 }
 
 func startDetachedCommand(cmd *exec.Cmd) error {

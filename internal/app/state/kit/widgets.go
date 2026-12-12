@@ -168,6 +168,7 @@ const (
 	DomainSettings
 	DomainOverlays
 	DomainPlugins
+	DomainEditors
 	domainCount
 )
 

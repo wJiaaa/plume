@@ -11,6 +11,7 @@ import (
 	envview "plume/internal/app/state/environment"
 	envreg "plume/internal/app/state/environment/registry"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -580,12 +581,18 @@ func (a *view) buildEnvironmentOverlaysFor(cp *state.ChatPane) {
 	if sid == "" || envState == nil {
 		return
 	}
-	sv := a.Views[sid]
-	loc := ui.Untrack(ui.Current().Locale)
-	m := locales.In(loc)
-	host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
-	ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, true)
-	reg := a.ensureEnvRegistry()
-	sections := mergeEnvironmentSections(reg.BuildSections(ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
-	reg.BuildOverlays(ctx, sections)
+	build := func() {
+		loc := ui.Untrack(ui.Current().Locale)
+		m := locales.In(loc)
+		host := a.environmentHostFor(m, sid, a.Views[sid], envState, envRt, true)
+		ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, true)
+		reg := a.ensureEnvRegistry()
+		sections := mergeEnvironmentSections(reg.BuildSections(ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+		reg.BuildOverlays(ctx, sections)
+	}
+	if envState.OpenInMenu {
+		ui.DynamicOn(a.Signals.Signal(kit.DomainEditors).Get, func(uint64) { build() })
+		return
+	}
+	build()
 }

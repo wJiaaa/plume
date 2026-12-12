@@ -265,6 +265,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 		ui.Show(func() bool { return hdrMemo.Get().path != "" }, func() {
 			openTipFn := func() string {
 				_ = a.Signals.Watch(kit.DomainSettings)
+				_ = a.Signals.Watch(kit.DomainEditors)
 				return a.previewExternalOpenTooltip(locales.In(c.Locale()), hdrMemo.Get().mode)
 			}
 			kit.IconButton(kit.IconButtonSpec{

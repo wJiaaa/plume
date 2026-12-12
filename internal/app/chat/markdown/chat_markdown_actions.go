@@ -108,46 +108,15 @@ func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref state.WorkspaceFileRef, 
 			a.openMarkdownFileFor(ref, fromPopout)
 		})
 		if !filelink.IsAppBundlePath(ref.AbsPath) {
-			if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
-				ed := prefEd
-				item := menu.Item(msgs.MdContextOpenInEditor(ed.Name))
-				if ed.MenuIcon != nil {
-					item.Icon(ed.MenuIcon)
-				}
-				item.OnClick(func() {
-					if err := kit.OpenPathInEditor(ed, ref.AbsPath, ref.Line); err != nil {
-						a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-					}
-				})
-			}
 			defaultLabel := msgs.MdContextOpenDefault()
 			if name := filelink.MarkdownDefaultAppName("file://"+filepath.ToSlash(ref.AbsPath), ctx); name != "" {
 				defaultLabel = fmt.Sprintf("%s（%s）", defaultLabel, name)
 			}
-			editors := kit.DetectInstalledEditors()
-			if len(editors) > 0 {
-				menu.Submenu(msgs.MdContextOpenWith(), func(sub *ui.Menu) {
-					for _, ed := range editors {
-						editorChoice := ed
-						item := sub.Item(editorChoice.Name)
-						if editorChoice.MenuIcon != nil {
-							item.Icon(editorChoice.MenuIcon)
-						}
-						item.OnClick(func() {
-							if err := kit.OpenPathInEditor(editorChoice, ref.AbsPath, ref.Line); err != nil {
-								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-							}
-						})
-					}
-					sub.Separator()
-					sub.Item(defaultLabel).OnClick(func() {
-						a.openMarkdownPathDefault(ref.AbsPath)
-					})
-				})
-			} else {
-				menu.Item(defaultLabel).OnClick(func() {
-					a.openMarkdownPathDefault(ref.AbsPath)
-				})
+			addDefault := func(parent *ui.Menu) {
+				parent.Item(defaultLabel).OnClick(func() { a.openMarkdownPathDefault(ref.AbsPath) })
+			}
+			if !filelink.BuildEditorMenu(menu, ref, msgs, a.Prefs.PreferredEditor, a.PushToast, addDefault) {
+				addDefault(menu)
 			}
 		}
 	}

@@ -319,12 +319,17 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messa
 
 func (a *view) buildPreferredEditorRow(m locales.Messages) {
 	ss := a.SettingsSignals()
+	type editorKey struct {
+		preference string
+		revision   uint64
+	}
 	kit.SettingsRow(m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), func() {
-		ui.DynamicOn(ss.PreferredEditor.Get, func(pref string) {
-			eds := kit.DetectInstalledEditors()
-			curLabel := m.SettingsPreferredEditorAuto()
+		ui.DynamicOn(func() editorKey {
+			return editorKey{ss.PreferredEditor.Get(), a.Signals.Watch(kit.DomainEditors)}
+		}, func(key editorKey) {
+			pref := key.preference
+			var curLabel string
 			var curIcon ui.ImageSource
-			matchedInstalled := pref == "" || pref == kit.PreferredEditorReveal
 			switch pref {
 			case "":
 				curLabel = m.SettingsPreferredEditorAuto()
@@ -332,18 +337,15 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 				curLabel = kit.PreferredEditorRevealLabel(m)
 				curIcon = icons.FolderOpen
 			default:
-				for _, ed := range eds {
-					if ed.ID == pref {
-						curLabel = ed.Name
-						if ed.Bitmap != nil {
-							curIcon = ed.Bitmap
-						}
-						matchedInstalled = true
-						break
+				editors, ready := kit.CachedInstalledEditors()
+				curLabel = kit.KnownEditorDisplayName(pref)
+				if editor, ok := kit.SelectPreferredEditor(editors, pref); ok && editor.ID == pref {
+					curLabel = editor.Name
+					if editor.Bitmap != nil {
+						curIcon = editor.Bitmap
 					}
-				}
-				if !matchedInstalled {
-					curLabel = m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
+				} else if ready {
+					curLabel = m.SettingsPreferredEditorNotInstalled(curLabel)
 				}
 			}
 			applyEditor := func(val string) {
@@ -362,13 +364,17 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 				Width:        196,
 			})
 			sel.Menu(func(menu *ui.Menu) {
+				editors := kit.DetectInstalledEditors()
+				matchedInstalled := pref == "" || pref == kit.PreferredEditorReveal
 				menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").OnClick(func() { applyEditor("") })
 				menu.Item(kit.PreferredEditorRevealLabel(m)).Checked(pref == kit.PreferredEditorReveal).OnClick(func() { applyEditor(kit.PreferredEditorReveal) })
-				if len(eds) > 0 || !matchedInstalled {
+				if len(editors) > 0 || !matchedInstalled {
 					menu.Separator()
 				}
-				for _, ed := range eds {
-					choice := ed
+				for _, choice := range editors {
+					if choice.ID == pref {
+						matchedInstalled = true
+					}
 					item := menu.Item(choice.Name).Checked(pref == choice.ID)
 					if choice.MenuIcon != nil {
 						item.Icon(choice.MenuIcon)
@@ -376,7 +382,8 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 					item.OnClick(func() { applyEditor(choice.ID) })
 				}
 				if !matchedInstalled {
-					menu.Item(curLabel).Checked(true).OnClick(func() { applyEditor(pref) })
+					missing := m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
+					menu.Item(missing).Checked(true).OnClick(func() { applyEditor(pref) })
 				}
 			})
 		})

@@ -162,6 +162,39 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 	}
 }
 
+// BuildEditorMenu 为已校验的普通文件添加首选编辑器与打开方式；无编辑器时由调用方决定默认项位置。
+func BuildEditorMenu(
+	menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages,
+	preferred string, notify func(ui.Toast), addDefault func(*ui.Menu),
+) bool {
+	editors := kit.DetectInstalledEditors()
+	if len(editors) == 0 {
+		return false
+	}
+	addEditor := func(parent *ui.Menu, label string, editor kit.DetectedEditor) {
+		item := parent.Item(label)
+		if editor.MenuIcon != nil {
+			item.Icon(editor.MenuIcon)
+		}
+		item.OnClick(func() {
+			if err := kit.OpenPathInEditor(editor, ref.AbsPath, ref.Line); err != nil {
+				notify(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+		})
+	}
+	if editor, ok := kit.SelectPreferredEditor(editors, preferred); ok {
+		addEditor(menu, msgs.MdContextOpenInEditor(editor.Name), editor)
+	}
+	menu.Submenu(msgs.MdContextOpenWith(), func(sub *ui.Menu) {
+		for _, editor := range editors {
+			addEditor(sub, editor.Name, editor)
+		}
+		sub.Separator()
+		addDefault(sub)
+	})
+	return true
+}
+
 // buildMarkdownLinkContextMenu 渲染文件签右键菜单（含「所选编辑器打开」「打开方式▸」与复制路径 Toast）及外链动态浏览器名菜单。
 func (a *view) buildMarkdownLinkContextMenu(m *ui.Menu, dest, cwd string) {
 	a.buildMarkdownLinkContextMenuFor(m, dest, cwd, a.ActiveSessionID())
@@ -204,39 +237,13 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 				a.openFilePreviewFromContext(ref.AbsPath, ref.Line, a.WindowPopout() != nil)
 			})
 			if !isBundle {
-				if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
-					ed := prefEd
-					item := m.Item(locales.MdContextOpenInEditor(ed.Name))
-					if ed.MenuIcon != nil {
-						item.Icon(ed.MenuIcon)
-					}
-					item.OnClick(func() {
-						if err := kit.OpenPathInEditor(ed, ref.AbsPath, ref.Line); err != nil {
-							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-						}
-					})
+				msgs := locales.In(c.Locale())
+				addDefault := func(sub *ui.Menu) {
+					sub.Item(msgs.MdContextOpenDefault()).OnClick(func() { a.openLocalPathChecked(ref.AbsPath) })
 				}
-				editors := kit.DetectInstalledEditors()
-				m.Submenu(locales.MdContextOpenWith(), func(sub *ui.Menu) {
-					for _, ed := range editors {
-						editorChoice := ed
-						item := sub.Item(editorChoice.Name)
-						if editorChoice.MenuIcon != nil {
-							item.Icon(editorChoice.MenuIcon)
-						}
-						item.OnClick(func() {
-							if err := kit.OpenPathInEditor(editorChoice, ref.AbsPath, ref.Line); err != nil {
-								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-							}
-						})
-					}
-					if len(editors) > 0 {
-						sub.Separator()
-					}
-					sub.Item(locales.MdContextOpenDefault()).OnClick(func() {
-						a.openLocalPathChecked(ref.AbsPath)
-					})
-				})
+				if !BuildEditorMenu(m, ref, msgs, a.Prefs.PreferredEditor, a.PushToast, addDefault) {
+					m.Submenu(msgs.MdContextOpenWith(), addDefault)
+				}
 			}
 		}
 		m.Item(locales.SettingsRevealInFinder()).OnClick(func() {

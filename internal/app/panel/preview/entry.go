@@ -202,11 +202,8 @@ func (a *view) currentWorkspaceRoots() []string {
 
 func (a *view) previewExternalOpenTooltip(m locales.Messages, mode state.PreviewMode) string {
 	if previewShouldUseCodeEditor(mode) {
-		pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-		if pref != kit.PreferredEditorReveal {
-			if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
-				return m.MdContextOpenInEditor(ed.Name)
-			}
+		if ed, ok := kit.PreferredEditorCachedFor(a.Prefs.PreferredEditor); ok {
+			return m.MdContextOpenInEditor(ed.Name)
 		}
 	}
 	return m.PreviewOpenDefault()
@@ -217,14 +214,11 @@ func (a *view) openPreviewExternally(st *state.PreviewPanelState) {
 		return
 	}
 	if previewShouldUseCodeEditor(st.Mode) {
-		pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-		if pref != kit.PreferredEditorReveal {
-			if ed, ok := kit.PreferredEditorFor(pref); ok {
-				if err := kit.OpenPathInEditor(ed, st.Path, 0); err != nil {
-					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				}
-				return
+		if ed, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
+			if err := kit.OpenPathInEditor(ed, st.Path, 0); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
+			return
 		}
 	}
 	var err error

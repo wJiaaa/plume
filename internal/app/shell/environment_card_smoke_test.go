@@ -131,6 +131,35 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	}
 }
 
+func TestEnvironmentCardRefreshesOpenEditorMenu(t *testing.T) {
+	t.Cleanup(kit.SetEditorsCacheForTest(nil))
+	host := newHarness(t)
+	host.app.Prefs.ReduceMotion = "on"
+	host.app.Prefs.PreferredEditor = ""
+	host.app.setGateway(testGateway)
+	seedEnvironmentSession(t, host, "编辑器预热", t.TempDir(), []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "打开工作区"}}},
+	})
+	messages := locales.In("zh-Hans")
+	if err := host.tester.Click(messages.EnvToggleLabel()); err != nil {
+		t.Fatal(err)
+	}
+	host.settle()
+	card := &host.app.Overlays.EnvCard
+	card.OpenInMenu = true
+	card.Touch()
+	host.tester.Frame()
+	if !host.tester.HasExactText(kit.PreferredEditorRevealLabel(messages)) {
+		t.Fatal("空列表应保留文件管理器选项")
+	}
+	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "test", Name: "Test Editor"}}))
+	host.app.Signals.Notify(kit.DomainEditors)
+	host.tester.Frame()
+	if !host.tester.HasExactText(messages.EnvOpenInApp("Test Editor")) || !host.tester.HasExactText("Test Editor") {
+		t.Fatalf("环境卡片与已展开的打开方式菜单未同步：%q", host.tester.Texts())
+	}
+}
+
 // TestEnvironmentCardRightClickMenuAndPersistence 验证宽屏并排态下右键菜单隐藏/恢复分区与 preferences.json 持久化往返。
 func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h := newHarness(t)

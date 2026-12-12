@@ -134,7 +134,7 @@ func (t *Controller) appendTurnMessagesOnUI(
 	fromWelcome := view.Id == "" && wasFirstTurn
 	if !isContinue {
 		if len(fileRefs) > 0 {
-			displayText = deskmedia.StripInlineAttachmentBlocks(text)
+			displayText = kit.StripInlineAttachmentBlocks(text)
 		}
 		if stripped := kit.StripTrailingInterfaceValues(text); displayText == "" && stripped != text {
 			displayText = stripped

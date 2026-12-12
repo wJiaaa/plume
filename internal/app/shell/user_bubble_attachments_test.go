@@ -349,7 +349,9 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	// 4. 老会话缺失 DisplayText（如旧版本已落盘记录）加载后同样剥离 [Attached folder: ...] 并渲染芯片。
 	legacyFolder := filepath.Join(dir, "legacy-dir")
 	_ = os.MkdirAll(legacyFolder, 0o755)
-	legacyRaw := kit.FormatAttachmentFolderPrompt("legacy-dir", legacyFolder) + "\n\n【legacy-dir】看看老消息"
+	legacyRaw, _ := deskmedia.ComposeOutgoingPayloadWithQuotes("【legacy-dir】看看老消息", nil, []state.PendingAttachment{
+		{Name: "legacy-dir", IsFolder: true, SourcePath: legacyFolder},
+	})
 	legacySess := seedTestSession(t, h, "老会话兼容", []llm.Message{
 		{
 			Role:        llm.RoleUser,
@@ -381,7 +383,9 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	// 5. 步骤边界插话（Steered）落盘必须保留 DisplayText，重载后同样渲染为芯片不泄露附件头。
 	steerFolder := filepath.Join(dir, "steer-dir")
 	_ = os.MkdirAll(steerFolder, 0o755)
-	steerRaw := kit.FormatAttachmentFolderPrompt("steer-dir", steerFolder) + "\n\n【steer-dir】插话检查"
+	steerRaw, _ := deskmedia.ComposeOutgoingPayloadWithQuotes("【steer-dir】插话检查", nil, []state.PendingAttachment{
+		{Name: "steer-dir", IsFolder: true, SourcePath: steerFolder},
+	})
 	steerItem := sessionops.NewQueueItem(steerRaw, nil, llm.FileAttachment{Name: "steer-dir", Label: "steer-dir", Path: steerFolder, Kind: "folder"})
 	steerItem.Steered = true
 	if steerItem.DisplayText != "【steer-dir】插话检查" {

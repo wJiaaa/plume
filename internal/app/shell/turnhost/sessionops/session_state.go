@@ -11,7 +11,6 @@ import (
 	"time"
 
 	chattools "plume/internal/app/chat/tools"
-	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -122,7 +121,7 @@ func NewQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachm
 	seq := nextQueueItemSeq.Add(1)
 	display := ""
 	if len(fileRefs) > 0 {
-		if stripped := deskmedia.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
+		if stripped := kit.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
 			display = stripped
 		}
 	}

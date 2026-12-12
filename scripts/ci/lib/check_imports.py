@@ -211,6 +211,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/doctext",
         "plume/internal/infra/locales",
         "plume/internal/infra/storage/atomicfile",
+        "plume/internal/ui/engines/richinput",
     },
     "plume/internal/app/desktop/onboarding": {
         "plume/internal/app/state",

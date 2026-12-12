@@ -142,7 +142,12 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 			return
 		default:
 		}
-		window.Update(func() { host.NotifyPopoutWindows() })
+		window.Update(func() {
+			a.Signals.Notify(kit.DomainEditors)
+			if host.NotifyPopoutWindows != nil {
+				host.NotifyPopoutWindows()
+			}
+		})
 	})
 	a.Host.OpenAtLogin = mygo.App.OpenAtLogin
 	a.Host.SetOpenAtLogin = mygo.App.SetOpenAtLogin

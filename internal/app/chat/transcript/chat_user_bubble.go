@@ -85,43 +85,47 @@ func (a *view) buildUserBubbleFor(
 	chipCopyMap map[ui.Element]map[int]string,
 ) {
 	c, pal := ui.Current(), theme.Reader()
-	loc := ui.Untrack(c.Locale)
 	readMsgs := localeMsgsReader(c)
 	readRed := a.reducedReader(pal)
-	msgs, cwd, reduced := locales.In(loc), a.paneCWD(cp, view), ui.Untrack(readRed)
+	cwd, reduced := a.paneCWD(cp, view), ui.Untrack(readRed)
 
 	row := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Align(s.End))
 	rowHovered := ui.NewSignal(false)
 	row.OnHover(rowHovered.Set)
 
-	editingMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat)
-		return m != nil && m.InlineEditing
-	})
-	if m != nil && !m.InlineEditing {
+	if !m.InlineEditing {
 		anim.ApplyUserBubbleArrive(arriveTracker, row, m.Id, m.SentAt, freshMount, reduced)
 	}
 
-	var bubbleCache kit.SentBubbleCache
-	bubbleCache.Ensure(m.Text, m.DisplayText, m.Images, m.FileRefs, loc, msgs)
-	sentFiles := bubbleCache.Files
-	var lbImages []state.LightboxImage
-	for _, img := range m.Images {
-		name := img.Name
-		if name == "" {
-			name = msgs.ChatImageAttachmentFallback()
-		}
-		lbImages = append(lbImages, state.LightboxImage{Title: name, Path: img.Path, FromBubble: true})
+	type bubbleKey struct {
+		editing bool
+		locale  string
 	}
-
 	row.Children(func() {
-		ui.DynamicOn(editingMemo.Get, func(editing bool) {
-			if editing {
+		ui.DynamicOn(func() bubbleKey {
+			a.watchDomains(kit.DomainChat)
+			key := bubbleKey{editing: m.InlineEditing}
+			if !key.editing && (len(m.Images) > 0 || len(m.FileRefs) > 0) {
+				key.locale = c.Locale()
+			}
+			return key
+		}, func(key bubbleKey) {
+			if key.editing {
 				a.buildInlineMessageEditorFor(view, cp, m, pal, readMsgs)
 				return
 			}
-			a.buildUserBubbleImagesFor(cp, m, sentFiles, lbImages, readMsgs, pal)
-			a.buildUserBubbleBodyFor(view, cp, m, &bubbleCache, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap)
+			messages := ui.Untrack(readMsgs)
+			bubble := kit.ResolveSentBubble(m.Text, m.DisplayText, m.Images, m.FileRefs, messages)
+			lbImages := make([]state.LightboxImage, 0, len(m.Images))
+			for _, image := range m.Images {
+				name := image.Name
+				if name == "" {
+					name = messages.ChatImageAttachmentFallback()
+				}
+				lbImages = append(lbImages, state.LightboxImage{Title: name, Path: image.Path, FromBubble: true})
+			}
+			a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal)
+			a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap)
 			ui.Box().Style(s.Padding(4, 4, 0, 0)).Children(func() {
 				a.buildUserMessageActionsFor(view, cp, m, row, rowHovered.Get, readLastUser, readRunning)
 			})
@@ -209,7 +213,7 @@ func (a *view) buildUserBubbleBodyFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	m *state.ChatMessage,
-	bubbleCache *kit.SentBubbleCache,
+	bubble kit.SentBubble,
 	lbImages []state.LightboxImage,
 	cwd string,
 	readColW func() float32,
@@ -218,7 +222,7 @@ func (a *view) buildUserBubbleBodyFor(
 	pal ui.Reader[theme.Palette],
 	chipCopyMap map[ui.Element]map[int]string,
 ) {
-	spoken := bubbleCache.Spoken
+	spoken := bubble.Spoken
 	if strings.TrimSpace(spoken) == "" {
 		return
 	}
@@ -259,10 +263,10 @@ func (a *view) buildUserBubbleBodyFor(
 			return s.Attr{}
 		}))
 		bodyBox.Children(func() {
-			if bubbleCache.HasChips {
+			if bubble.HasChips {
 				sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
-				chipSegs := make([]display.InlineChipSegment, 0, len(bubbleCache.Segments))
-				for segIdx, seg := range bubbleCache.Segments {
+				chipSegs := make([]display.InlineChipSegment, 0, len(bubble.Segments))
+				for segIdx, seg := range bubble.Segments {
 					if seg.File == nil {
 						chipSegs = append(chipSegs, display.InlineChipSegment{Text: seg.Text})
 						continue

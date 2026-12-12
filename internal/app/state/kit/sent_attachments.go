@@ -32,6 +32,24 @@ type SentTextSegment struct {
 	File *SentAttachment
 }
 
+// SentBubble 是用户气泡一次挂载所需的正文、附件与芯片片段。
+type SentBubble struct {
+	Spoken   string
+	Files    []SentAttachment
+	Segments []SentTextSegment
+	HasChips bool
+}
+
+// ResolveSentBubble 从同一条消息解析展示正文和附件，按展示标签匹配行内芯片。
+func ResolveSentBubble(rawText, displayText string, images []llm.Content, fileRefs []llm.FileAttachment, messages locales.Messages) SentBubble {
+	bubble := SentBubble{
+		Spoken: UserSpokenText(rawText, displayText),
+		Files:  ResolveSentAttachments(images, fileRefs, rawText, messages),
+	}
+	bubble.Segments, bubble.HasChips = SplitUserBubbleText(bubble.Spoken, bubble.Files)
+	return bubble
+}
+
 // UserSpokenText 返回用户消息用于气泡展示、复制、历史翻阅与编辑的纯正文：
 // 优先采用落盘的 DisplayText；缺失或为空时兜底剥离拼装进原始载荷的附件块、路径提示头与 <interface-values>。
 func UserSpokenText(rawText, displayText string) string {
@@ -243,7 +261,7 @@ func StripInlineAttachmentBlocks(msgText string) string {
 			leadingQuotes = append(leadingQuotes, strings.Join(qLines, "\n"))
 			continue
 		}
-		if tail, ok := stripLeadingMyGoAttachmentFence(rem); ok {
+		if _, _, tail, ok := ParseLeadingAttachmentFence(rem); ok {
 			rem = stripLeadingTruncationNote(strings.TrimLeft(tail, "\n"))
 			continue
 		}
@@ -306,22 +324,21 @@ func stripLeadingTruncationNote(s string) string {
 	return s
 }
 
-func stripLeadingMyGoAttachmentFence(s string) (tail string, ok bool) {
-	i := 0
-	for i < len(s) && s[i] == '`' {
-		i++
+// ParseLeadingAttachmentFence 解析开头的动态反引号附件块，返回完整标题行、正文和闭合围栏后的原文。
+func ParseLeadingAttachmentFence(text string) (header, body, tail string, ok bool) {
+	width := 0
+	for width < len(text) && text[width] == '`' {
+		width++
 	}
-	if i < 3 || !strings.HasPrefix(s[i:], "text\n// 附件：") {
-		return "", false
+	if width < 3 || !strings.HasPrefix(text[width:], "text\n// 附件：") {
+		return "", "", "", false
 	}
-	fence := s[:i]
-	afterOpen := s[i+len("text\n"):]
-	hdrEnd := strings.IndexByte(afterOpen, '\n')
-	if hdrEnd < 0 {
-		return "", false
+	header, rest, ok := strings.Cut(text[width+len("text\n"):], "\n")
+	if !ok {
+		return "", "", "", false
 	}
-	bodyStart := afterOpen[hdrEnd+1:]
-	return findClosingFence(bodyStart, fence)
+	body, tail, ok = findClosingFence(rest, text[:width])
+	return header, body, tail, ok
 }
 
 func stripLeadingElectronAttachmentBlock(s string) (tail string, ok bool) {
@@ -339,7 +356,7 @@ func stripLeadingElectronAttachmentBlock(s string) (tail string, ok bool) {
 		}
 		fence := afterHdr[:i]
 		bodyStart := dropFirstLine(afterHdr)
-		if rest, closed := findClosingFence(bodyStart, fence); closed {
+		if _, rest, closed := findClosingFence(bodyStart, fence); closed {
 			return stripLeadingTruncationNote(strings.TrimLeft(rest, "\n")), true
 		}
 		return "", false
@@ -347,18 +364,18 @@ func stripLeadingElectronAttachmentBlock(s string) (tail string, ok bool) {
 	return afterHdr, true
 }
 
-func findClosingFence(bodyStart, fence string) (tail string, ok bool) {
+func findClosingFence(bodyStart, fence string) (body, tail string, ok bool) {
 	closeMarker := "\n" + fence
 	searchPos := 0
 	for {
 		rel := strings.Index(bodyStart[searchPos:], closeMarker)
 		if rel < 0 {
-			return "", false
+			return "", "", false
 		}
 		idx := searchPos + rel
 		afterClose := bodyStart[idx+len(closeMarker):]
 		if afterClose == "" || afterClose[0] == '\n' {
-			return afterClose, true
+			return bodyStart[:idx], afterClose, true
 		}
 		searchPos = idx + 1
 	}

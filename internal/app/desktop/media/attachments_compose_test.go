@@ -134,6 +134,22 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 	}
 }
 
+func TestAttachmentPromptFormat(t *testing.T) {
+	payload, _ := ComposeOutgoingPayloadWithQuotes("", nil, []state.PendingAttachment{
+		{Name: "docs", IsFolder: true, SourcePath: "/tmp/work/docs"},
+		{Name: "pack.zip", Bodiless: true, MediaType: "application/zip", SourcePath: "/tmp/pack.zip"},
+		{Name: "data.bin", Bodiless: true},
+	})
+	want := `[Attached folder: docs — folder at "/tmp/work/docs"; contents not included, read it with your tools if needed]
+
+[Attached file: pack.zip (application/zip) (at "/tmp/pack.zip") — contents not included]
+
+[Attached file: data.bin (application/octet-stream) — contents not included]`
+	if payload != want {
+		t.Fatalf("附件提示块格式异常：%q", payload)
+	}
+}
+
 func TestComposeOutgoingPayloadWithInlineQuotes(t *testing.T) {
 	q1 := state.DraftQuote{Id: "q-1", Text: "临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n第二行说明", From: "assistant"}
 	q2 := state.DraftQuote{Id: "q-2", Text: "在干净的临时 worktree 中跑 make check", From: "assistant"}
@@ -155,8 +171,12 @@ func TestComposeOutgoingPayloadWithInlineQuotes(t *testing.T) {
 	// 3. 行内引文 + 文本附件：附件围栏位于头部，剥离附件块后完整保留原位引文与附件占位符。
 	att := state.PendingAttachment{Id: "a1", Name: "main.go", Kind: kit.AttachmentKindText, TextBody: "package main"}
 	mixed, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】 请看 【main.go】", []state.DraftQuote{q1}, []state.PendingAttachment{att})
-	stripped := StripInlineAttachmentBlocks(mixed)
+	stripped := kit.StripInlineAttachmentBlocks(mixed)
 	if strings.Contains(stripped, "// 附件：") || strings.Contains(stripped, "quote:q-1") || !strings.Contains(stripped, "> 临时副本中还原") || !strings.Contains(stripped, "请看 【main.go】") {
 		t.Fatalf("行内引文+附件剥离结果异常:\nmixed:\n%s\nstripped:\n%s", mixed, stripped)
+	}
+	partial, _ := ComposeOutgoingPayloadWithQuotes("【普通】 【quote:q-1】", []state.DraftQuote{{Text: "无编号"}, q1, q2}, nil)
+	if partial != "> 无编号\n\n> "+q2.Text+"\n\n【普通】\n\n"+wantOnly {
+		t.Fatalf("未落位引文应按原顺序前置且保留普通方括号：%q", partial)
 	}
 }

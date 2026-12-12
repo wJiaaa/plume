@@ -35,14 +35,9 @@ func (a *view) focusMainWindowIf(fromPopout bool) {
 	}
 }
 
-// environmentOpenTargets 读取已预热的本机编辑器缓存组装「打开方式」目标列表，
-// 渲染热路径绝不同步调 os.Stat/LookPath；仅在首次展开下拉菜单且尚未预热时补读。
-func (a *view) environmentOpenTargets(m locales.Messages, envState *envview.State) ([]envview.OpenTarget, string) {
-	eds, done := kit.CachedInstalledEditors()
-	if !done && envState != nil && envState.OpenInMenu {
-		eds = kit.DetectInstalledEditors()
-	}
-
+// environmentOpenTargets 从同一份缓存快照组装「打开方式」列表和默认目标。
+func (a *view) environmentOpenTargets(m locales.Messages) ([]envview.OpenTarget, string) {
+	eds, _ := kit.CachedInstalledEditors()
 	targets := make([]envview.OpenTarget, 0, len(eds)+1)
 	for _, ed := range eds {
 		targets = append(targets, envview.OpenTarget{
@@ -56,17 +51,10 @@ func (a *view) environmentOpenTargets(m locales.Messages, envState *envview.Stat
 		Label: kit.PreferredEditorRevealLabel(m),
 	})
 
-	selectedID := strings.TrimSpace(a.Prefs.PreferredEditor)
-	if selectedID == "" {
-		if ed, ok := kit.PreferredEditorCachedFor(a.Prefs.PreferredEditor); ok {
-			selectedID = ed.ID
-		} else if len(eds) > 0 {
-			selectedID = eds[0].ID
-		} else {
-			selectedID = kit.PreferredEditorReveal
-		}
+	if editor, ok := kit.SelectPreferredEditor(eds, a.Prefs.PreferredEditor); ok {
+		return targets, editor.ID
 	}
-	return targets, selectedID
+	return targets, kit.PreferredEditorReveal
 }
 
 func (a *view) openCWDWithTarget(targetID, cwd string) {
@@ -78,16 +66,16 @@ func (a *view) openCWDWithTarget(targetID, cwd string) {
 		mygo.Shell.ShowItemInFolder(cwd)
 		return
 	}
-	for _, ed := range kit.DetectInstalledEditors() {
-		if ed.ID == targetID {
-			if err := kit.OpenPathInEditor(ed, cwd, 0); err != nil {
-				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-			return
+	editors := kit.DetectInstalledEditors()
+	editor, found := kit.SelectPreferredEditor(editors, a.Prefs.PreferredEditor)
+	for _, candidate := range editors {
+		if candidate.ID == targetID {
+			editor, found = candidate, true
+			break
 		}
 	}
-	if ed, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
-		if err := kit.OpenPathInEditor(ed, cwd, 0); err != nil {
+	if found {
+		if err := kit.OpenPathInEditor(editor, cwd, 0); err != nil {
 			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
 		return
@@ -301,9 +289,7 @@ func (a *view) environmentHostFor(
 	if !includeDetails {
 		return host
 	}
-	targets, selectedID := a.environmentOpenTargets(m, envState)
-	host.OpenTargets = targets
-	host.SelectedOpenID = selectedID
+	host.OpenTargets, host.SelectedOpenID = a.environmentOpenTargets(m)
 	host.OnOpenProject = a.openCWDWithTarget
 	host.OnSelectOpenTarget = func(targetID string) {
 		a.Prefs.PreferredEditor = strings.TrimSpace(targetID)

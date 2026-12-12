@@ -140,11 +140,10 @@ func (a *view) buildPlanToolbar(
 			ui.Show(hasPath, func() {
 				openTipFn := func() string {
 					_ = a.Signals.Watch(kit.DomainSettings)
+					_ = a.Signals.Watch(kit.DomainEditors)
 					m := msgsFn()
-					if pref := strings.TrimSpace(a.Prefs.PreferredEditor); pref != kit.PreferredEditorReveal {
-						if ed, ok := kit.PreferredEditorCachedFor(pref); ok {
-							return m.MdContextOpenInEditor(ed.Name)
-						}
+					if ed, ok := kit.PreferredEditorCachedFor(a.Prefs.PreferredEditor); ok {
+						return m.MdContextOpenInEditor(ed.Name)
 					}
 					return m.PlanOpenExternalTip()
 				}
@@ -319,14 +318,11 @@ func (a *view) openPlanFileExternal(path string) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
-	if pref != kit.PreferredEditorReveal {
-		if ed, ok := kit.PreferredEditorFor(pref); ok {
-			if err := kit.OpenPathInEditor(ed, path, 0); err != nil {
-				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-			return
+	if ed, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
+		if err := kit.OpenPathInEditor(ed, path, 0); err != nil {
+			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
+		return
 	}
 	if err := mygo.Shell.OpenPath(path); err != nil {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -340,8 +336,6 @@ func (a *view) buildPlanExternalAppMenu(
 	open *ui.Signal[bool],
 ) {
 	c := ui.Current()
-	editors := kit.DetectInstalledEditors()
-	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
 	var anchorEl ui.Element
 	if anchor != nil {
 		anchorEl = *anchor
@@ -356,9 +350,16 @@ func (a *view) buildPlanExternalAppMenu(
 		Label:     locales.PlanSwitchExternalAppTip,
 		OnClose:   func() { open.Set(false) },
 		Body: func(_ ui.Element) {
-			// 系统默认/访达菜单项标题由 m 生成纯字符串，语言作为 DynamicOn 键，只重建菜单项、不重放浮层出场动效。
-			ui.DynamicOn(c.Locale, func(locale string) {
-				m := locales.In(locale)
+			type menuKey struct {
+				locale   string
+				revision uint64
+			}
+			ui.DynamicOn(func() menuKey {
+				return menuKey{c.Locale(), a.Signals.Watch(kit.DomainEditors)}
+			}, func(key menuKey) {
+				m := locales.In(key.locale)
+				editors, _ := kit.CachedInstalledEditors()
+				pref := strings.TrimSpace(a.Prefs.PreferredEditor)
 				for _, item := range editors {
 					ed := item
 					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{

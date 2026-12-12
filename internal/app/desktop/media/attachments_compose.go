@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/doctext"
+	"plume/internal/ui/engines/richinput"
 )
 
 const (
@@ -71,22 +72,45 @@ func formatMarkdownBlockquote(raw string) string {
 // expandInlineQuotesInText 将正文中的【quote:<id>】内联占位符按原位展开为 Markdown 引用块，
 // 并返回展开后的正文与未在正文中引用的剩余引文（兼容旧调用方或未落位引文）。
 func expandInlineQuotesInText(text string, quotes []state.DraftQuote) (string, []state.DraftQuote) {
-	if len(quotes) == 0 {
-		return strings.TrimSpace(text), nil
+	if len(quotes) == 0 || !strings.Contains(text, "【") {
+		return strings.TrimSpace(text), quotes
 	}
-	slots := make([]kit.InlineQuoteSlot, len(quotes))
-	for i, q := range quotes {
-		slots[i] = kit.InlineQuoteSlot{Token: q.ChipToken(), Text: q.Text}
+	chips := make([]richinput.InlineChip, 0, len(quotes))
+	indexByToken := make(map[string]int, len(quotes))
+	for index, quote := range quotes {
+		if token := quote.ChipToken(); token != "" {
+			chips = append(chips, richinput.InlineChip{ID: token, Token: token})
+			indexByToken[token] = index
+		}
 	}
-	expanded, unplacedIdx := kit.ExpandInlineQuoteSlots(text, slots)
-	if len(unplacedIdx) == 0 {
-		return expanded, nil
+	hits := richinput.ScanChipPlaceholders(text, chips)
+	if len(hits) == 0 {
+		return strings.TrimSpace(text), quotes
 	}
-	unplaced := make([]state.DraftQuote, 0, len(unplacedIdx))
-	for _, idx := range unplacedIdx {
-		unplaced = append(unplaced, quotes[idx])
+	placed := make([]bool, len(quotes))
+	blocks := make([]string, 0, len(hits)*2+1)
+	cursor := 0
+	for _, hit := range hits {
+		if before := strings.TrimSpace(text[cursor:hit.Start]); before != "" {
+			blocks = append(blocks, before)
+		}
+		index := indexByToken[hit.Chip.ID]
+		placed[index] = true
+		if quoted := formatMarkdownBlockquote(quotes[index].Text); quoted != "" {
+			blocks = append(blocks, quoted)
+		}
+		cursor = hit.End
 	}
-	return expanded, unplaced
+	if tail := strings.TrimSpace(text[cursor:]); tail != "" {
+		blocks = append(blocks, tail)
+	}
+	var unplaced []state.DraftQuote
+	for index, quote := range quotes {
+		if !placed[index] {
+			unplaced = append(unplaced, quote)
+		}
+	}
+	return strings.Join(blocks, "\n\n"), unplaced
 }
 
 func sanitizeAttachmentName(name string) string {
@@ -101,7 +125,7 @@ func formatNonImageAttachmentBlock(att state.PendingAttachment) string {
 		name = sanitizeAttachmentName(filepath.Base(att.SourcePath))
 	}
 	if att.IsFolder || att.Kind == kit.AttachmentKindFolder {
-		return kit.FormatAttachmentFolderPrompt(name, att.SourcePath)
+		return fmt.Sprintf("[Attached folder: %s — folder at %q; contents not included, read it with your tools if needed]", name, att.SourcePath)
 	}
 	if att.ImageOnly {
 		return fmt.Sprintf("[Attached PDF: %s (at %q) — has no text layer (scan or image-only document); reading it needs OCR]", name, att.SourcePath)
@@ -115,7 +139,13 @@ func formatNonImageAttachmentBlock(att state.PendingAttachment) string {
 		if mt == "" {
 			mt = "application/octet-stream"
 		}
-		return kit.FormatAttachmentBodilessStub(name, mt, att.SourcePath)
+		if mime := strings.TrimSpace(mt); mime != "" {
+			name += " (" + mime + ")"
+		}
+		if path := strings.TrimSpace(att.SourcePath); path != "" {
+			name += fmt.Sprintf(" (at %q)", path)
+		}
+		return "[Attached file: " + name + " — contents not included]"
 	}
 
 	body := strings.TrimRight(att.TextBody, "\n")
@@ -234,7 +264,7 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 	if msg.DisplayText != "" {
 		return msg.DisplayText, atts
 	}
-	return StripInlineAttachmentBlocks(msg.Text), atts
+	return kit.StripInlineAttachmentBlocks(msg.Text), atts
 }
 
 // extractInlineAttachmentBody 从消息文本中按动态围栏与完整路径优先提取指定未截断附件正文（防同名串内容与内嵌 ``` 截断）。
@@ -247,7 +277,7 @@ func extractInlineAttachmentBody(msgText, name, srcPath string) string {
 	fallback := ""
 	rem := msgText
 	for len(rem) > 0 {
-		fenceLen, headerLine, body, tail, ok := parseLeadingAttachmentFence(rem)
+		headerLine, body, tail, ok := kit.ParseLeadingAttachmentFence(rem)
 		if !ok {
 			nl := strings.IndexByte(rem, '\n')
 			if nl < 0 {
@@ -256,7 +286,6 @@ func extractInlineAttachmentBody(msgText, name, srcPath string) string {
 			rem = rem[nl+1:]
 			continue
 		}
-		_ = fenceLen
 		isTruncated := strings.HasPrefix(strings.TrimLeft(tail, "\n"), "[only the first ")
 		if !isTruncated {
 			if wantExact != "" && headerLine == wantExact {
@@ -269,44 +298,6 @@ func extractInlineAttachmentBody(msgText, name, srcPath string) string {
 		rem = tail
 	}
 	return fallback
-}
-
-// parseLeadingAttachmentFence 解析位于 s 开头的动态反引号附件围栏块（```...text\n// 附件：...\n<body>\n```...）。
-func parseLeadingAttachmentFence(s string) (fenceLen int, headerLine, body, tail string, ok bool) {
-	i := 0
-	for i < len(s) && s[i] == '`' {
-		i++
-	}
-	if i < 3 || !strings.HasPrefix(s[i:], "text\n// 附件：") {
-		return 0, "", "", "", false
-	}
-	fence := s[:i]
-	afterOpen := s[i+len("text\n"):]
-	hdrEnd := strings.IndexByte(afterOpen, '\n')
-	if hdrEnd < 0 {
-		return 0, "", "", "", false
-	}
-	headerLine = afterOpen[:hdrEnd]
-	bodyStart := afterOpen[hdrEnd+1:]
-	closeMarker := "\n" + fence
-	searchPos := 0
-	for {
-		rel := strings.Index(bodyStart[searchPos:], closeMarker)
-		if rel < 0 {
-			return 0, "", "", "", false
-		}
-		idx := searchPos + rel
-		afterClose := bodyStart[idx+len(closeMarker):]
-		if afterClose == "" || afterClose[0] == '\n' {
-			return i, headerLine, bodyStart[:idx], afterClose, true
-		}
-		searchPos = idx + 1
-	}
-}
-
-// StripInlineAttachmentBlocks 剥离拼装进消息头部的附件围栏块与路径 stub（兼容前置 > 引文块），还原用户原始输入正文。
-func StripInlineAttachmentBlocks(msgText string) string {
-	return kit.StripInlineAttachmentBlocks(msgText)
 }
 
 // RecomposeInlineEditText 保留原消息中的非图片附件块，将用户行内编辑后的新正文重新拼装为待发送正文。
@@ -326,8 +317,4 @@ func RecomposeInlineEditText(a *state.App, msg *state.ChatMessage, edited string
 	}
 	outText, _ := ComposeOutgoingPayloadWithQuotes(edited, nil, fileOnly)
 	return outText
-}
-
-func stripInlineAttachmentBlocks(msgText string) string {
-	return StripInlineAttachmentBlocks(msgText)
 }

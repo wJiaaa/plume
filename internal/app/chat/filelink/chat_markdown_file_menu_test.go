@@ -2,6 +2,7 @@
 package filelink
 
 import (
+	"slices"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -9,7 +10,58 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 )
+
+func TestEditorMenuSelectionAndDefaultLocation(t *testing.T) {
+	msgs := locales.In("zh-Hans")
+	editors := []kit.DetectedEditor{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
+	for _, test := range []struct {
+		name      string
+		installed []kit.DetectedEditor
+		preferred string
+		labels    []string
+	}{
+		{"preferred", editors, "second", []string{msgs.MdContextOpenInEditor("Second"), msgs.MdContextOpenWith()}},
+		{"reveal", editors, kit.PreferredEditorReveal, []string{msgs.MdContextOpenWith()}},
+		{"none", nil, "", []string{msgs.MdContextOpenDefault()}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Cleanup(kit.SetEditorsCacheForTest(test.installed))
+			opened := false
+			tester := ui.NewTester(func() {
+				ui.Text("file").ContextMenu(func(menu *ui.Menu) {
+					addDefault := func(parent *ui.Menu) {
+						parent.Item(msgs.MdContextOpenDefault()).OnClick(func() { opened = true })
+					}
+					notify := func(ui.Toast) { t.Fatal("不应启动编辑器") }
+					if !BuildEditorMenu(menu, state.WorkspaceFileRef{}, msgs, test.preferred, notify, addDefault) {
+						addDefault(menu)
+					}
+				})
+			}, 300, 160)
+			defer tester.Close()
+			tester.SetSystemMenus(true)
+			tester.Frame()
+			if err := tester.RightClick("file"); err != nil {
+				t.Fatal(err)
+			}
+			path := []string{msgs.MdContextOpenWith(), msgs.MdContextOpenDefault()}
+			if len(test.installed) == 0 {
+				path = path[1:]
+			}
+			if !slices.Equal(tester.Menu(), test.labels) {
+				t.Fatalf("菜单项不符：%v", tester.Menu())
+			}
+			if err := tester.ChooseMenuItem(path...); err != nil || !opened {
+				t.Fatalf("默认打开方式未触发：%v", err)
+			}
+			if len(tester.Untracked())+len(tester.StaticEffects())+len(tester.OwnedWrites()) != 0 {
+				t.Fatal("菜单存在响应式违规")
+			}
+		})
+	}
+}
 
 func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	var openedPath string

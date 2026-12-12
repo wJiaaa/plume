@@ -1,4 +1,4 @@
-// attachments.go 提供对齐 Electron 版的附件门类识别、二进制嗅探、占位名编号、图标映射与模型提示词格式化纯函数。
+// attachments.go 提供对齐 Electron 版的附件门类识别、二进制嗅探、占位名编号与图标映射纯函数。
 // 本文件不依赖 internal/app/state，供 desktop/media、chat/composer 与 shell 零环复用。
 package kit
 
@@ -6,16 +6,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -265,132 +261,4 @@ func AttachmentIconAndColor(name string, kind AttachmentKind, p theme.Palette) (
 	default:
 		return icons.File, col
 	}
-}
-
-// FormatAttachmentFolderPrompt 生成发给模型的文件夹路径提示块（固定英文，不随界面语言改变）。
-func FormatAttachmentFolderPrompt(name, path string) string {
-	return fmt.Sprintf("[Attached folder: %s — folder at %s; contents not included, read it with your tools if needed]", name, strconv.Quote(path))
-}
-
-// FormatAttachmentBodilessStub 生成发给模型的无内容二进制/大文件提示块（固定英文，不随界面语言改变）。
-func FormatAttachmentBodilessStub(name, mimeType, path string) string {
-	var b strings.Builder
-	b.WriteString("[Attached file: ")
-	b.WriteString(name)
-	if mime := strings.TrimSpace(mimeType); mime != "" {
-		b.WriteString(" (")
-		b.WriteString(mime)
-		b.WriteString(")")
-	}
-	if clean := strings.TrimSpace(path); clean != "" {
-		b.WriteString(" (at ")
-		b.WriteString(strconv.Quote(clean))
-		b.WriteString(")")
-	}
-	b.WriteString(" — contents not included]")
-	return b.String()
-}
-
-// SentBubbleCache 按消息原始内容、附件元数据与语言缓存用户气泡的解析结果，
-// 避免流式输出或滚动期间每帧重复剥离大附件正文、扫描 bodiless 标记与切分内联芯片。
-type SentBubbleCache struct {
-	rawText     string
-	displayText string
-	locale      string
-	images      []llm.Content
-	fileRefs    []llm.FileAttachment
-	valid       bool
-
-	Spoken   string
-	Files    []SentAttachment
-	Segments []SentTextSegment
-	HasChips bool
-}
-
-// Ensure 在输入或语言未变时直接复用缓存，变化时重新计算正文、附件清单与内联芯片切分结果。
-func (c *SentBubbleCache) Ensure(rawText, displayText string, images []llm.Content, fileRefs []llm.FileAttachment, locale string, m locales.Messages) {
-	if c.valid &&
-		c.rawText == rawText &&
-		c.displayText == displayText &&
-		c.locale == locale &&
-		sameImageAttachments(c.images, images) &&
-		slices.Equal(c.fileRefs, fileRefs) {
-		return
-	}
-	c.rawText = rawText
-	c.displayText = displayText
-	c.locale = locale
-	c.images = append(c.images[:0], images...)
-	c.fileRefs = append(c.fileRefs[:0], fileRefs...)
-	c.Spoken = UserSpokenText(rawText, displayText)
-	c.Files = ResolveSentAttachments(images, fileRefs, rawText, m)
-	c.Segments, c.HasChips = SplitUserBubbleText(c.Spoken, c.Files)
-	c.valid = true
-}
-
-func sameImageAttachments(a, b []llm.Content) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name || a[i].Label != b[i].Label || a[i].Path != b[i].Path || a[i].SourcePath != b[i].SourcePath {
-			return false
-		}
-	}
-	return true
-}
-
-// InlineQuoteSlot 描述待展开的一条行内引文占位标识与正文。
-type InlineQuoteSlot struct {
-	Token string
-	Text  string
-}
-
-// ExpandInlineQuoteSlots 将正文中的【quote:<id>】占位符原位展开为 Markdown 引用块，并返回未在正文中出现的槽位索引。
-func ExpandInlineQuoteSlots(text string, slots []InlineQuoteSlot) (string, []int) {
-	if len(slots) == 0 {
-		return strings.TrimSpace(text), nil
-	}
-	chips := make([]richinput.InlineChip, 0, len(slots))
-	idxByToken := make(map[string]int, len(slots))
-	allUnplaced := make([]int, len(slots))
-	for i, slot := range slots {
-		allUnplaced[i] = i
-		if slot.Token != "" {
-			chips = append(chips, richinput.InlineChip{ID: slot.Token, Token: slot.Token})
-			idxByToken[slot.Token] = i
-		}
-	}
-	if len(chips) == 0 || !strings.Contains(text, "【") {
-		return strings.TrimSpace(text), allUnplaced
-	}
-	hits := richinput.ScanChipPlaceholders(text, chips)
-	if len(hits) == 0 {
-		return strings.TrimSpace(text), allUnplaced
-	}
-	placed := make([]bool, len(slots))
-	var blocks []string
-	cursor := 0
-	for _, hit := range hits {
-		if before := strings.TrimSpace(text[cursor:hit.Start]); before != "" {
-			blocks = append(blocks, before)
-		}
-		if idx, ok := idxByToken[hit.Chip.ID]; ok {
-			placed[idx] = true
-			if q := strings.TrimSpace(slots[idx].Text); q != "" {
-				blocks = append(blocks, "> "+strings.ReplaceAll(q, "\n", "\n> "))
-			}
-		}
-		cursor = hit.End
-	}
-	if tail := strings.TrimSpace(text[cursor:]); tail != "" {
-		blocks = append(blocks, tail)
-	}
-	var unplaced []int
-	for i := range slots {
-		if !placed[i] {
-			unplaced = append(unplaced, i)
-		}
-	}
-	return strings.Join(blocks, "\n\n"), unplaced
 }
