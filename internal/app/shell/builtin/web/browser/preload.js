@@ -142,17 +142,129 @@
     return { url: location.href, title: document.title || "", inputs, widgets };
   }
 
-  function showVirtualClick(x, y) {
+  function getOverlay() {
+    return window.__plumeOverlay || null;
+  }
+
+  function withPassthrough(fn) {
+    const ov = getOverlay();
+    if (ov && typeof ov.withPassthrough === "function") {
+      return ov.withPassthrough(fn);
+    }
+    return fn();
+  }
+
+  function isOverlayEl(el) {
+    const ov = getOverlay();
+    return !!(ov && typeof ov.isOverlayNode === "function" && ov.isOverlayNode(el));
+  }
+
+  function moveVirtualCursor(x, y, tagText, opts) {
+    const ov = getOverlay();
+    if (ov && typeof ov.moveCursor === "function") {
+      ov.moveCursor(x, y, tagText, opts);
+      return;
+    }
+    if (opts && opts.ripple) {
+      showVirtualClick(x, y);
+    }
+  }
+
+  function elementReadableText(el) {
+    if (!el) return "";
+    const txt = (
+      el.getAttribute("aria-label") ||
+      el.innerText ||
+      el.getAttribute("placeholder") ||
+      el.getAttribute("title") ||
+      el.value ||
+      ""
+    ).trim();
+    return txt.length > 48 ? txt.slice(0, 48) + "…" : txt;
+  }
+
+  function isSensitiveField(el, req) {
+    const tp = el && el.getAttribute ? (el.getAttribute("type") || "").toLowerCase() : "";
+    if (tp === "password") return true;
+    const joined = (
+      (req && req.selector ? req.selector : "") +
+      " " +
+      (req && req.label ? req.label : "") +
+      " " +
+      (el && el.getAttribute ? (el.getAttribute("name") || "") + " " + (el.getAttribute("autocomplete") || "") : "")
+    ).toLowerCase();
+    return /password|passwd|pwd|passcode|secret|token|otp|密码|验证码/.test(joined);
+  }
+
+  function dispatchPointerAndMouse(el, names, x, y, buttons) {
+    if (!el) return;
+    const base = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: buttons || 0 };
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
+      try {
+        if (name.startsWith("pointer") && typeof PointerEvent === "function") {
+          el.dispatchEvent(new PointerEvent(name, Object.assign({ pointerId: 1, pointerType: "mouse", isPrimary: true }, base)));
+        } else {
+          el.dispatchEvent(new MouseEvent(name, base));
+        }
+      } catch (_) {}
+    }
+  }
+
+  function setNativeInputValue(el, value) {
+    const str = String(value ?? "");
+    const tag = el.tagName ? el.tagName.toLowerCase() : "";
+    let setter = null;
+    if (tag === "input" && window.HTMLInputElement) {
+      const desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+      setter = desc && desc.set;
+    } else if (tag === "textarea" && window.HTMLTextAreaElement) {
+      const desc = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value");
+      setter = desc && desc.set;
+    }
+    if (setter) {
+      setter.call(el, str);
+    } else if ("value" in el) {
+      el.value = str;
+    } else if (el.isContentEditable) {
+      el.textContent = str;
+    }
     try {
-      const ring = document.createElement("div");
-      ring.style.cssText = `position:fixed;left:${x - 14}px;top:${y - 14}px;width:28px;height:28px;border-radius:50%;border:2px solid #2563eb;background:rgba(37,99,235,0.18);pointer-events:none;z-index:2147483647;transition:transform .28s ease,opacity .28s ease;transform:scale(.6);opacity:1;`;
-      document.documentElement.appendChild(ring);
-      requestAnimationFrame(() => {
-        ring.style.transform = "scale(1.45)";
-        ring.style.opacity = "0";
-      });
-      setTimeout(() => ring.remove(), 320);
+      el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, data: str, inputType: "insertText" }));
     } catch (_) {}
+    try {
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, data: str, inputType: "insertText" }));
+    } catch (_) {
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function resolvePointTarget(selector, x, y) {
+    let el = null;
+    let cx = x || 0;
+    let cy = y || 0;
+    let rect = null;
+    if (selector) {
+      el = document.querySelector(selector);
+      if (!el) return { err: "element not found: " + selector };
+      el.scrollIntoView({ block: "center", inline: "center" });
+      rect = el.getBoundingClientRect();
+      cx = Math.round(rect.left + rect.width / 2);
+      cy = Math.round(rect.top + rect.height / 2);
+    } else {
+      el = document.elementFromPoint(cx, cy);
+      if (!el || isOverlayEl(el)) return { err: "no element at point" };
+      rect = el.getBoundingClientRect();
+    }
+    return { el, cx, cy, rect };
+  }
+
+  function showVirtualClick(x, y) {
+    const ov = getOverlay();
+    if (ov && typeof ov.showClickRipple === "function") {
+      ov.showClickRipple(x, y);
+    }
   }
 
   function readSnapshot(selector, offset, maxChars) {
@@ -211,7 +323,7 @@
   }
 
   function performAct(req) {
-    const out = performActInner(req);
+    const out = withPassthrough(() => performActInner(req));
     const dialogs = drainDialogs();
     if (dialogs.length > 0) {
       out.dialogs = dialogs;
@@ -221,23 +333,22 @@
 
   function performActInner(req) {
     const action = (req && req.action) || "";
-    if (action === "click" || action === "hover" || action === "type") {
-      let el = null;
-      let cx = req.x || 0, cy = req.y || 0;
-      if (req.selector) {
-        el = document.querySelector(req.selector);
-        if (!el) return { ok: false, message: "element not found: " + req.selector };
-        el.scrollIntoView({ block: "center", inline: "center" });
-        const r = el.getBoundingClientRect();
-        cx = Math.round(r.left + r.width / 2);
-        cy = Math.round(r.top + r.height / 2);
-      } else {
-        el = document.elementFromPoint(cx, cy);
-        if (!el) return { ok: false, message: "no element at point" };
+    const reqLabel = (req && req.label ? String(req.label) : "").trim();
+    if (action === "click" || action === "hover" || action === "type" || action === "move") {
+      const res = resolvePointTarget(req.selector, req.x, req.y);
+      if (res.err) {
+        if (action === "move" && !req.selector) {
+          const mx = req.x || 0, my = req.y || 0;
+          moveVirtualCursor(mx, my, reqLabel || "移动", {});
+          return { ok: true, message: "moved to " + mx + "," + my };
+        }
+        return { ok: false, message: res.err };
       }
+      const { el, cx, cy, rect } = res;
+      const targetText = reqLabel || elementReadableText(el);
       if (action === "click") {
         const hit = document.elementFromPoint(cx, cy);
-        if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+        if (hit && !isOverlayEl(hit) && hit !== el && !el.contains(hit) && !hit.contains(el)) {
           return {
             ok: false,
             occluded: true,
@@ -245,36 +356,119 @@
             occludedSelector: cssPath(hit),
           };
         }
-        showVirtualClick(cx, cy);
+        moveVirtualCursor(cx, cy, targetText ? "点击 " + targetText : "点击", { press: true, ripple: true });
+        dispatchPointerAndMouse(el, ["pointerover", "pointerenter", "pointermove", "mouseover", "mouseenter", "mousemove", "pointerdown", "mousedown"], cx, cy, 1);
         el.focus && el.focus();
+        dispatchPointerAndMouse(el, ["pointerup", "mouseup"], cx, cy, 0);
         el.click();
-        return { ok: true, message: "clicked " + cssPath(el) };
+        return { ok: true, message: "clicked " + cssPath(el), targetText };
       }
-      if (action === "hover") {
-        el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: cx, clientY: cy }));
-        el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true, clientX: cx, clientY: cy }));
-        return { ok: true, message: "hovered " + cssPath(el) };
+      if (action === "hover" || action === "move") {
+        moveVirtualCursor(cx, cy, targetText || (action === "hover" ? "悬停" : "移动"), {});
+        dispatchPointerAndMouse(el, ["pointerover", "pointerenter", "pointermove", "mouseover", "mouseenter", "mousemove"], cx, cy, 0);
+        return { ok: true, message: (action === "hover" ? "hovered " : "moved to ") + cssPath(el), targetText };
       }
       if (action === "type") {
+        const sensitive = isSensitiveField(el, req);
+        moveVirtualCursor(cx, cy, sensitive ? "输入敏感内容" : (targetText ? "填写 " + targetText : "输入"), { press: true, ripple: true });
+        dispatchPointerAndMouse(el, ["pointerdown", "mousedown", "pointerup", "mouseup"], cx, cy, 0);
         el.focus && el.focus();
-        if ("value" in el) {
-          el.value = String(req.text ?? "");
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-        return { ok: true, message: "typed into " + cssPath(el) };
+        setNativeInputValue(el, req.text ?? "");
+        return { ok: true, message: "typed into " + cssPath(el), targetText: sensitive ? "" : targetText };
       }
     }
+    if (action === "drag") {
+      const start = resolvePointTarget(req.selector, req.x, req.y);
+      if (start.err) return { ok: false, message: "drag start: " + start.err };
+      let tx = req.toX || 0, ty = req.toY || 0, endEl = null, endRect = null;
+      if (req.toSelector) {
+        const endRes = resolvePointTarget(req.toSelector, 0, 0);
+        if (endRes.err) return { ok: false, message: "drag target: " + endRes.err };
+        tx = endRes.cx;
+        ty = endRes.cy;
+        endEl = endRes.el;
+        endRect = endRes.rect;
+      } else {
+        endEl = document.elementFromPoint(tx, ty) || document.body;
+      }
+      const targetText = reqLabel || elementReadableText(start.el);
+      moveVirtualCursor(start.cx, start.cy, targetText ? "拖拽 " + targetText : "拖拽", { press: true });
+      dispatchPointerAndMouse(start.el, ["pointerdown", "mousedown"], start.cx, start.cy, 1);
+      try {
+        start.el.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, clientX: start.cx, clientY: start.cy }));
+      } catch (_) {}
+      const steps = 6;
+      for (let i = 1; i <= steps; i++) {
+        const px = Math.round(start.cx + ((tx - start.cx) * i) / steps);
+        const py = Math.round(start.cy + ((ty - start.cy) * i) / steps);
+        dispatchPointerAndMouse(document.elementFromPoint(px, py) || start.el, ["pointermove", "mousemove"], px, py, 1);
+      }
+      moveVirtualCursor(tx, ty, targetText ? "松开 " + targetText : "完成拖拽", { ripple: true });
+      if (endEl) {
+        try {
+          endEl.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, clientX: tx, clientY: ty }));
+          endEl.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: tx, clientY: ty }));
+        } catch (_) {}
+        dispatchPointerAndMouse(endEl, ["pointerup", "mouseup"], tx, ty, 0);
+      }
+      try {
+        start.el.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, clientX: tx, clientY: ty }));
+      } catch (_) {}
+      return { ok: true, message: "dragged to " + tx + "," + ty, targetText };
+    }
     if (action === "scroll") {
-      window.scrollBy(req.dx || 0, req.dy || 0);
+      const dx = req.dx || 0;
+      const dy = req.dy || 0;
+      const ov = getOverlay();
+      if (ov && window.innerWidth > 0 && window.innerHeight > 0) {
+        const pos = ov.cursorPos();
+        const cx = pos.placed ? pos.x : Math.round(window.innerWidth * 0.5);
+        const cy = pos.placed ? pos.y : Math.round(window.innerHeight * 0.5);
+        moveVirtualCursor(cx, cy, dy < 0 ? "向上滚动" : "向下滚动", {});
+      }
+      window.scrollBy(dx, dy);
       return { ok: true, message: "scrolled" };
     }
     if (action === "press") {
       const target = document.activeElement || document.body;
       const key = req.key || "Enter";
-      target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-      target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+      const code = key.length === 1 ? "Key" + key.toUpperCase() : key;
+      const keyEvt = { key, code, bubbles: true, cancelable: true };
+      const downOk = target.dispatchEvent(new KeyboardEvent("keydown", keyEvt));
+      if (key.length === 1 || key === "Enter") {
+        target.dispatchEvent(new KeyboardEvent("keypress", keyEvt));
+      }
+      if (downOk && key === "Enter" && target && target.form) {
+        try {
+          if (typeof target.form.requestSubmit === "function") target.form.requestSubmit();
+          else target.form.submit();
+        } catch (_) {}
+      } else if (downOk && key === "Escape" && target && typeof target.blur === "function") {
+        target.blur();
+      }
+      target.dispatchEvent(new KeyboardEvent("keyup", keyEvt));
       return { ok: true, message: "pressed " + key };
+    }
+    if (action === "wait_for") {
+      const state = (req.state || "visible").toLowerCase();
+      let selMatched = true;
+      if (req.selector) {
+        const found = document.querySelector(req.selector);
+        if (state === "attached") selMatched = !!found;
+        else if (state === "detached") selMatched = !found;
+        else if (state === "hidden") selMatched = !found || !isVisible(found);
+        else selMatched = !!found && isVisible(found);
+      }
+      let textMatched = true;
+      if (req.text) {
+        const bodyText = (document.body && document.body.innerText) || "";
+        const hasText = bodyText.includes(String(req.text));
+        textMatched = state === "hidden" || state === "detached" ? !hasText : hasText;
+      }
+      if (selMatched && textMatched) {
+        return { ok: true, message: "condition satisfied" };
+      }
+      return { ok: false, message: "waiting for condition (" + (req.selector || req.text || state) + ")" };
     }
     if (action === "eval") {
       if (!agentMode) {
@@ -290,29 +484,35 @@
     return { ok: false, message: "unsupported action: " + action };
   }
 
-  let hoverBox = null;
-  function ensureHoverBox() {
-    if (hoverBox) return hoverBox;
-    hoverBox = document.createElement("div");
-    hoverBox.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #2563eb;background:rgba(37,99,235,0.12);display:none;";
-    document.documentElement.appendChild(hoverBox);
-    return hoverBox;
+  function compactInspectLabel(el) {
+    if (!el || !el.tagName) return "";
+    let out = el.tagName.toLowerCase();
+    if (el.id) {
+      out += "#" + String(el.id).trim().slice(0, 24);
+      return out;
+    }
+    if (typeof el.className === "string" && el.className.trim()) {
+      const cls = el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2);
+      if (cls.length) out += "." + cls.join(".");
+    }
+    return out.slice(0, 36);
   }
   function onInspectMove(e) {
     if (!inspectMode) return;
     const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || el === hoverBox) return;
+    if (!el || isOverlayEl(el)) return;
     const r = el.getBoundingClientRect();
-    const b = ensureHoverBox();
-    b.style.display = "block";
-    b.style.left = r.left + "px";
-    b.style.top = r.top + "px";
-    b.style.width = r.width + "px";
-    b.style.height = r.height + "px";
+    const ov = getOverlay();
+    if (ov && typeof ov.inspectHover === "function") {
+      ov.inspectHover(r, compactInspectLabel(el), `${Math.round(r.width)}×${Math.round(r.height)}`);
+    }
   }
-  function setInspect(on) {
+  function setInspect(on, keepPulse) {
     inspectMode = !!on;
-    if (hoverBox) hoverBox.style.display = "none";
+    const ov = getOverlay();
+    if (!keepPulse && ov && typeof ov.inspectClear === "function") {
+      ov.inspectClear();
+    }
     if (inspectMode) {
       lastInspect = null;
       document.addEventListener("mousemove", onInspectMove, true);
@@ -327,9 +527,13 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || el === hoverBox) return;
+    if (!el || isOverlayEl(el)) return;
     const cs = window.getComputedStyle(el);
     const r = el.getBoundingClientRect();
+    const ov = getOverlay();
+    if (ov && typeof ov.inspectPickPulse === "function") {
+      ov.inspectPickPulse(r);
+    }
     lastInspect = {
       url: location.href,
       title: document.title || "",
@@ -349,7 +553,7 @@
         height: Math.round(r.height) + "px",
       },
     };
-    setInspect(false);
+    setInspect(false, true);
   }
   function popInspect() {
     if (!lastInspect) return "";

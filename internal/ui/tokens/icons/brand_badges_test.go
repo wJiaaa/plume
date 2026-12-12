@@ -27,10 +27,19 @@ func TestBrandBadgesResolveDomainsFilesAndTools(t *testing.T) {
 	if got := ResolveColoredToolBadge("skill", "", "", ""); got != BadgeSkill {
 		t.Fatalf("skill 工具应命中专用技能徽标而非默认搜索放大镜，实际=%v", got)
 	}
+	if got := ResolveColoredToolBadge("browser_act", "", "", ""); got != BadgeBrowser {
+		t.Fatalf("browser_act 应命中专用彩色浏览器徽标，实际=%v", got)
+	}
+	if got := ResolveColoredToolBadge("browser_open", "", "", "https://example.com"); got != BadgeBrowser {
+		t.Fatalf("普通站点 browser_open 应命中专用彩色浏览器徽标，实际=%v", got)
+	}
+	if got := ResolveColoredToolBadge("browser_open", "", "", "https://github.com/wJiaaa/plume"); got != BadgeGitHub {
+		t.Fatalf("GitHub 站点 browser_open 应命中 GitHub 品牌徽标，实际=%v", got)
+	}
 }
 
 func TestBrandBadgesRenderTrueMulticolorPixels(t *testing.T) {
-	for _, b := range []*BrandBadge{BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGo, BadgeTypeScript, BadgeSkill} {
+	for _, b := range []*BrandBadge{BadgeBrowser, BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGo, BadgeTypeScript, BadgeSkill} {
 		tester := ui.NewTester(func() {
 			// 在显式带纯黑 TextColor 的父容器内使用 ui.Image 渲染，验证绝不会被单色蒙版糊黑。
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#ffffff")), s.TextColor(s.Hex("#000000")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {

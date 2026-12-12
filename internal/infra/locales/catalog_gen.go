@@ -43056,3 +43056,507 @@ func SettingsAboutCurrentNotesSection(version string) string {
 func (msgs Messages) SettingsAboutCurrentNotesSection(version string) string {
 	return Catalog.Format(msgs.locale, "settingsAboutCurrentNotesSection", map[string]any{"version": version})
 }
+
+// BrowserAgentLockTitle says "AI 正在操作浏览器"
+// in the language the app shows.
+func BrowserAgentLockTitle() string {
+	return i18n.Say(func(l string) string { return In(l).BrowserAgentLockTitle() })
+}
+
+// BrowserAgentLockTitle says "AI 正在操作浏览器"
+// in the language of msgs.
+func (msgs Messages) BrowserAgentLockTitle() string {
+	return Catalog.Format(msgs.locale, "browserAgentLockTitle", nil)
+}
+
+// BrowserAgentLockHint says "完成后自动恢复控制"
+// in the language the app shows.
+func BrowserAgentLockHint() string {
+	return i18n.Say(func(l string) string { return In(l).BrowserAgentLockHint() })
+}
+
+// BrowserAgentLockHint says "完成后自动恢复控制"
+// in the language of msgs.
+func (msgs Messages) BrowserAgentLockHint() string {
+	return Catalog.Format(msgs.locale, "browserAgentLockHint", nil)
+}
+
+// BrowserAgentLockTooltip says "AI 正在操作浏览器，完成后自动恢复操作"
+// in the language the app shows.
+func BrowserAgentLockTooltip() string {
+	return i18n.Say(func(l string) string { return In(l).BrowserAgentLockTooltip() })
+}
+
+// BrowserAgentLockTooltip says "AI 正在操作浏览器，完成后自动恢复操作"
+// in the language of msgs.
+func (msgs Messages) BrowserAgentLockTooltip() string {
+	return Catalog.Format(msgs.locale, "browserAgentLockTooltip", nil)
+}
+
+// BrowserAgentStopTakeover says "停止并接管"
+// in the language the app shows.
+func BrowserAgentStopTakeover() string {
+	return i18n.Say(func(l string) string { return In(l).BrowserAgentStopTakeover() })
+}
+
+// BrowserAgentStopTakeover says "停止并接管"
+// in the language of msgs.
+func (msgs Messages) BrowserAgentStopTakeover() string {
+	return Catalog.Format(msgs.locale, "browserAgentStopTakeover", nil)
+}
+
+// BrowserOpenPanelButton says "查看浏览器"
+// in the language the app shows.
+func BrowserOpenPanelButton() string {
+	return i18n.Say(func(l string) string { return In(l).BrowserOpenPanelButton() })
+}
+
+// BrowserOpenPanelButton says "查看浏览器"
+// in the language of msgs.
+func (msgs Messages) BrowserOpenPanelButton() string {
+	return Catalog.Format(msgs.locale, "browserOpenPanelButton", nil)
+}
+
+// ToolVerbBrowserOpen says "打开网页"
+// in the language the app shows.
+func ToolVerbBrowserOpen() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserOpen() })
+}
+
+// ToolVerbBrowserOpen says "打开网页"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserOpen() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserOpen", nil)
+}
+
+// ToolVerbBrowserOpening says "正在打开网页"
+// in the language the app shows.
+func ToolVerbBrowserOpening() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserOpening() })
+}
+
+// ToolVerbBrowserOpening says "正在打开网页"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserOpening() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserOpening", nil)
+}
+
+// ToolVerbBrowserClick says "点击"
+// in the language the app shows.
+func ToolVerbBrowserClick() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserClick() })
+}
+
+// ToolVerbBrowserClick says "点击"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserClick() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserClick", nil)
+}
+
+// ToolVerbBrowserClicking says "正在点击"
+// in the language the app shows.
+func ToolVerbBrowserClicking() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserClicking() })
+}
+
+// ToolVerbBrowserClicking says "正在点击"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserClicking() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserClicking", nil)
+}
+
+// ToolVerbBrowserType says "填写"
+// in the language the app shows.
+func ToolVerbBrowserType() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserType() })
+}
+
+// ToolVerbBrowserType says "填写"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserType() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserType", nil)
+}
+
+// ToolVerbBrowserTyping says "正在填写"
+// in the language the app shows.
+func ToolVerbBrowserTyping() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserTyping() })
+}
+
+// ToolVerbBrowserTyping says "正在填写"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserTyping() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserTyping", nil)
+}
+
+// ToolVerbBrowserTypeSecret says "填写敏感内容"
+// in the language the app shows.
+func ToolVerbBrowserTypeSecret() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserTypeSecret() })
+}
+
+// ToolVerbBrowserTypeSecret says "填写敏感内容"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserTypeSecret() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserTypeSecret", nil)
+}
+
+// ToolVerbBrowserTypingSecret says "正在填写敏感内容"
+// in the language the app shows.
+func ToolVerbBrowserTypingSecret() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserTypingSecret() })
+}
+
+// ToolVerbBrowserTypingSecret says "正在填写敏感内容"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserTypingSecret() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserTypingSecret", nil)
+}
+
+// ToolVerbBrowserHover says "悬停"
+// in the language the app shows.
+func ToolVerbBrowserHover() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserHover() })
+}
+
+// ToolVerbBrowserHover says "悬停"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserHover() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserHover", nil)
+}
+
+// ToolVerbBrowserHovering says "正在悬停"
+// in the language the app shows.
+func ToolVerbBrowserHovering() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserHovering() })
+}
+
+// ToolVerbBrowserHovering says "正在悬停"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserHovering() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserHovering", nil)
+}
+
+// ToolVerbBrowserMove says "移动光标"
+// in the language the app shows.
+func ToolVerbBrowserMove() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserMove() })
+}
+
+// ToolVerbBrowserMove says "移动光标"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserMove() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserMove", nil)
+}
+
+// ToolVerbBrowserMoving says "正在移动光标"
+// in the language the app shows.
+func ToolVerbBrowserMoving() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserMoving() })
+}
+
+// ToolVerbBrowserMoving says "正在移动光标"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserMoving() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserMoving", nil)
+}
+
+// ToolVerbBrowserDrag says "拖拽"
+// in the language the app shows.
+func ToolVerbBrowserDrag() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserDrag() })
+}
+
+// ToolVerbBrowserDrag says "拖拽"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserDrag() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserDrag", nil)
+}
+
+// ToolVerbBrowserDragging says "正在拖拽"
+// in the language the app shows.
+func ToolVerbBrowserDragging() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserDragging() })
+}
+
+// ToolVerbBrowserDragging says "正在拖拽"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserDragging() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserDragging", nil)
+}
+
+// ToolVerbBrowserScroll says "滚动页面"
+// in the language the app shows.
+func ToolVerbBrowserScroll() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserScroll() })
+}
+
+// ToolVerbBrowserScroll says "滚动页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserScroll() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserScroll", nil)
+}
+
+// ToolVerbBrowserScrolling says "正在滚动页面"
+// in the language the app shows.
+func ToolVerbBrowserScrolling() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserScrolling() })
+}
+
+// ToolVerbBrowserScrolling says "正在滚动页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserScrolling() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserScrolling", nil)
+}
+
+// ToolVerbBrowserPress says "按键"
+// in the language the app shows.
+func ToolVerbBrowserPress() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserPress() })
+}
+
+// ToolVerbBrowserPress says "按键"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserPress() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserPress", nil)
+}
+
+// ToolVerbBrowserPressing says "正在按键"
+// in the language the app shows.
+func ToolVerbBrowserPressing() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserPressing() })
+}
+
+// ToolVerbBrowserPressing says "正在按键"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserPressing() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserPressing", nil)
+}
+
+// ToolVerbBrowserWait says "等待页面响应"
+// in the language the app shows.
+func ToolVerbBrowserWait() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserWait() })
+}
+
+// ToolVerbBrowserWait says "等待页面响应"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserWait() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserWait", nil)
+}
+
+// ToolVerbBrowserWaiting says "正在等待页面"
+// in the language the app shows.
+func ToolVerbBrowserWaiting() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserWaiting() })
+}
+
+// ToolVerbBrowserWaiting says "正在等待页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserWaiting() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserWaiting", nil)
+}
+
+// ToolVerbBrowserWaitFor says "等待就绪"
+// in the language the app shows.
+func ToolVerbBrowserWaitFor() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserWaitFor() })
+}
+
+// ToolVerbBrowserWaitFor says "等待就绪"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserWaitFor() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserWaitFor", nil)
+}
+
+// ToolVerbBrowserWaitingFor says "正在等待"
+// in the language the app shows.
+func ToolVerbBrowserWaitingFor() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserWaitingFor() })
+}
+
+// ToolVerbBrowserWaitingFor says "正在等待"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserWaitingFor() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserWaitingFor", nil)
+}
+
+// ToolVerbBrowserRead says "读取页面"
+// in the language the app shows.
+func ToolVerbBrowserRead() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserRead() })
+}
+
+// ToolVerbBrowserRead says "读取页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserRead() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserRead", nil)
+}
+
+// ToolVerbBrowserReading says "正在读取页面"
+// in the language the app shows.
+func ToolVerbBrowserReading() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserReading() })
+}
+
+// ToolVerbBrowserReading says "正在读取页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserReading() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserReading", nil)
+}
+
+// ToolVerbBrowserNav says "切换页面"
+// in the language the app shows.
+func ToolVerbBrowserNav() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserNav() })
+}
+
+// ToolVerbBrowserNav says "切换页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserNav() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserNav", nil)
+}
+
+// ToolVerbBrowserNaving says "正在切换页面"
+// in the language the app shows.
+func ToolVerbBrowserNaving() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserNaving() })
+}
+
+// ToolVerbBrowserNaving says "正在切换页面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserNaving() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserNaving", nil)
+}
+
+// ToolVerbBrowserEval says "执行页面脚本"
+// in the language the app shows.
+func ToolVerbBrowserEval() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserEval() })
+}
+
+// ToolVerbBrowserEval says "执行页面脚本"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserEval() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserEval", nil)
+}
+
+// ToolVerbBrowserEvaling says "正在执行页面脚本"
+// in the language the app shows.
+func ToolVerbBrowserEvaling() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserEvaling() })
+}
+
+// ToolVerbBrowserEvaling says "正在执行页面脚本"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserEvaling() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserEvaling", nil)
+}
+
+// ToolVerbBrowserSteps says "连续操作浏览器 {count} 步"
+// in the language the app shows.
+func ToolVerbBrowserSteps(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserSteps(count) })
+}
+
+// ToolVerbBrowserSteps says "连续操作浏览器 {count} 步"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserSteps(count int) string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserSteps", map[string]any{"count": count})
+}
+
+// ToolVerbBrowserStepsRunning says "正在连续操作浏览器（{count} 步）"
+// in the language the app shows.
+func ToolVerbBrowserStepsRunning(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserStepsRunning(count) })
+}
+
+// ToolVerbBrowserStepsRunning says "正在连续操作浏览器（{count} 步）"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserStepsRunning(count int) string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserStepsRunning", map[string]any{"count": count})
+}
+
+// ToolVerbBrowserTabs says "管理标签页"
+// in the language the app shows.
+func ToolVerbBrowserTabs() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserTabs() })
+}
+
+// ToolVerbBrowserTabs says "管理标签页"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserTabs() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserTabs", nil)
+}
+
+// ToolVerbBrowserTabsRunning says "正在管理标签页"
+// in the language the app shows.
+func ToolVerbBrowserTabsRunning() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserTabsRunning() })
+}
+
+// ToolVerbBrowserTabsRunning says "正在管理标签页"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserTabsRunning() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserTabsRunning", nil)
+}
+
+// ToolVerbBrowserViewport says "调整浏览器视口"
+// in the language the app shows.
+func ToolVerbBrowserViewport() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserViewport() })
+}
+
+// ToolVerbBrowserViewport says "调整浏览器视口"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserViewport() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserViewport", nil)
+}
+
+// ToolVerbBrowserViewportRunning says "正在调整浏览器视口"
+// in the language the app shows.
+func ToolVerbBrowserViewportRunning() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserViewportRunning() })
+}
+
+// ToolVerbBrowserViewportRunning says "正在调整浏览器视口"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserViewportRunning() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserViewportRunning", nil)
+}
+
+// ToolVerbBrowserScreenshot says "截取网页画面"
+// in the language the app shows.
+func ToolVerbBrowserScreenshot() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserScreenshot() })
+}
+
+// ToolVerbBrowserScreenshot says "截取网页画面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserScreenshot() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserScreenshot", nil)
+}
+
+// ToolVerbBrowserScreenshotting says "正在截取网页画面"
+// in the language the app shows.
+func ToolVerbBrowserScreenshotting() string {
+	return i18n.Say(func(l string) string { return In(l).ToolVerbBrowserScreenshotting() })
+}
+
+// ToolVerbBrowserScreenshotting says "正在截取网页画面"
+// in the language of msgs.
+func (msgs Messages) ToolVerbBrowserScreenshotting() string {
+	return Catalog.Format(msgs.locale, "toolVerbBrowserScreenshotting", nil)
+}
+
+// ToolGroupBrowserOps says "浏览器操作 {count} 步"
+// in the language the app shows.
+func ToolGroupBrowserOps(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ToolGroupBrowserOps(count) })
+}
+
+// ToolGroupBrowserOps says "浏览器操作 {count} 步"
+// in the language of msgs.
+func (msgs Messages) ToolGroupBrowserOps(count int) string {
+	return Catalog.Format(msgs.locale, "toolGroupBrowserOps", map[string]any{"count": count})
+}

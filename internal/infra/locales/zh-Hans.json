@@ -8717,5 +8717,71 @@
         "example": "0.1.0"
       }
     }
+  },
+  "browserAgentLockTitle": "AI 正在操作浏览器",
+  "browserAgentLockHint": "完成后自动恢复控制",
+  "browserAgentLockTooltip": "AI 正在操作浏览器，完成后自动恢复操作",
+  "browserAgentStopTakeover": "停止并接管",
+  "browserOpenPanelButton": "查看浏览器",
+  "toolVerbBrowserOpen": "打开网页",
+  "toolVerbBrowserOpening": "正在打开网页",
+  "toolVerbBrowserClick": "点击",
+  "toolVerbBrowserClicking": "正在点击",
+  "toolVerbBrowserType": "填写",
+  "toolVerbBrowserTyping": "正在填写",
+  "toolVerbBrowserTypeSecret": "填写敏感内容",
+  "toolVerbBrowserTypingSecret": "正在填写敏感内容",
+  "toolVerbBrowserHover": "悬停",
+  "toolVerbBrowserHovering": "正在悬停",
+  "toolVerbBrowserMove": "移动光标",
+  "toolVerbBrowserMoving": "正在移动光标",
+  "toolVerbBrowserDrag": "拖拽",
+  "toolVerbBrowserDragging": "正在拖拽",
+  "toolVerbBrowserScroll": "滚动页面",
+  "toolVerbBrowserScrolling": "正在滚动页面",
+  "toolVerbBrowserPress": "按键",
+  "toolVerbBrowserPressing": "正在按键",
+  "toolVerbBrowserWait": "等待页面响应",
+  "toolVerbBrowserWaiting": "正在等待页面",
+  "toolVerbBrowserWaitFor": "等待就绪",
+  "toolVerbBrowserWaitingFor": "正在等待",
+  "toolVerbBrowserRead": "读取页面",
+  "toolVerbBrowserReading": "正在读取页面",
+  "toolVerbBrowserNav": "切换页面",
+  "toolVerbBrowserNaving": "正在切换页面",
+  "toolVerbBrowserEval": "执行页面脚本",
+  "toolVerbBrowserEvaling": "正在执行页面脚本",
+  "toolVerbBrowserSteps": "连续操作浏览器 {count} 步",
+  "@toolVerbBrowserSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolVerbBrowserStepsRunning": "正在连续操作浏览器（{count} 步）",
+  "@toolVerbBrowserStepsRunning": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolVerbBrowserTabs": "管理标签页",
+  "toolVerbBrowserTabsRunning": "正在管理标签页",
+  "toolVerbBrowserViewport": "调整浏览器视口",
+  "toolVerbBrowserViewportRunning": "正在调整浏览器视口",
+  "toolVerbBrowserScreenshot": "截取网页画面",
+  "toolVerbBrowserScreenshotting": "正在截取网页画面",
+  "toolGroupBrowserOps": "浏览器操作 {count} 步",
+  "@toolGroupBrowserOps": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
   }
 }

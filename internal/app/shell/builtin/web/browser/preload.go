@@ -17,6 +17,9 @@ import (
 	domain "plume/internal/plugin/builtin/web/browser"
 )
 
+//go:embed preload_overlay.js
+var browserPreloadOverlayJS string
+
 //go:embed preload.js
 var browserPreloadJS string
 
@@ -25,12 +28,12 @@ var browserSERPExtractJS string
 
 // PreloadScript 返回注入 PageOptions.PreloadScript（配合 PreloadAllFrames: true）的脚本文本。
 func PreloadScript() string {
-	return browserPreloadJS
+	return browserPreloadOverlayJS + "\n" + browserPreloadJS
 }
 
 // SearchPreloadScript 返回后台搜索与渲染兜底 WebView 专用的 Preload 脚本文本（含 SERP 与正文提取器）。
 func SearchPreloadScript() string {
-	return browserPreloadJS + "\n" + browserSERPExtractJS
+	return browserPreloadOverlayJS + "\n" + browserPreloadJS + "\n" + browserSERPExtractJS
 }
 
 type slotNavPolicy struct {

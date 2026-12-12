@@ -1,5 +1,5 @@
-// Package browser 实现 plume.browser（内置浏览器，CanDisable: false）的 L3 原生桌面插件适配器：
-// 提供 OpenURL 外链分流、5 个 browser_* 工具与内置技能、右侧多标签面板、快捷键、设置页与会话清理。
+// Package browser 实现 plume.browser（内置浏览器，内置不可卸载、支持热停用 CanDisable: true）的 L3 原生桌面插件适配器：
+// 提供 OpenURL 外链分流、5 个 browser_* 工具与内置技能、右侧多标签面板、虚拟光标锁态、快捷键、设置页与会话清理。
 // plugin.go 定义 Plugin 主结构体、Host 契约、Manifest、生命周期 Activate/Deactivate、OpenURL 分流与事件订阅。
 package browser
 
@@ -41,6 +41,7 @@ type Host struct {
 	MainWindow                         func() *mygo.Window
 	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
 	PushDraftToSessionWindow           func(sessionID, text string)
+	StopSession                        func(sessionID string)
 	SyncCurrentSessionPanelPersistence func()
 }
 
@@ -130,8 +131,9 @@ func New(a *state.App, h *Host) *Plugin {
 	p.syncer.SetOnStatus(func(domain.ChromeSyncStatus) { p.requestRepaint() })
 	p.searchRunner = NewWebViewSearchRunner(p)
 	p.tools, p.batchSC = domain.NewTools(p.mgr, domain.ToolOptions{
-		DataDir:      dataDir,
-		OnPageOpened: p.onAgentOpenedPage,
+		DataDir:         dataDir,
+		OnPageOpened:    p.onAgentOpenedPage,
+		OnAgentActivity: p.onAgentActivity,
 	})
 	p.hooks = []agent.Hook{
 		domain.NewSkillPromptHook(),
@@ -146,7 +148,7 @@ func (p *Plugin) Manager() *domain.Manager { return p.mgr }
 // SettingsStore 返回浏览器持久化配置存储。
 func (p *Plugin) SettingsStore() *domain.SettingsStore { return p.settings }
 
-// Manifest 声明 plume.browser 为不可停用（CanDisable: false）的内置工作区核心插件。
+// Manifest 声明 plume.browser 为默认开启、不可卸载但允许用户热停用（CanDisable: true）的内置工作区插件。
 func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 	return stateplugins.BuiltinManifest{
 		ID:             domain.PluginID,
@@ -156,7 +158,7 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 		Category:       stateplugins.CategoryWorkspace,
 		Icon:           icons.Compass,
 		DefaultEnabled: true,
-		CanDisable:     false,
+		CanDisable:     true,
 		Capabilities:   []string{"agent.tools", "agent.hooks", "panel.tabs", "commands", "settings"},
 	}
 }
@@ -240,7 +242,11 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.mgr.CloseAll()
 	RevokeAllLocalHTML()
 	p.driver.Close()
+	p.closeAllBrowserPanels()
 	p.uiNotif.Clear()
+	if old != nil && old.host != nil {
+		old.host.RequestRepaint()
+	}
 	return nil
 }
 
@@ -314,14 +320,70 @@ func (p *Plugin) openBackgroundTab(sessionID, rawURL string) {
 	p.requestRepaint()
 }
 
-func (p *Plugin) onAgentOpenedPage(_, _ string) {
+func (p *Plugin) onAgentOpenedPage(sessionID, _ string) {
+	p.requestRepaint()
+	p.postAutoRevealPanel(sessionID)
+}
+
+func (p *Plugin) onAgentActivity(sessionID, _, _ string) {
+	p.requestRepaint()
+	p.postAutoRevealPanel(sessionID)
+}
+
+// postAutoRevealPanel 从后台工具协程安全切回 UI 主线程，仅当目标会话正是当前活跃会话时自动展开内置浏览器面板。
+func (p *Plugin) postAutoRevealPanel(sessionID string) {
+	if !p.enabled.Load() || p.app == nil || p.app.RT == nil || !p.app.RT.HasDispatch() {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	p.app.RT.PostUI(func() {
+		if !p.enabled.Load() || p.app == nil {
+			return
+		}
+		active := strings.TrimSpace(p.app.ActiveSessionID())
+		if sid != "" && active != "" && sid != active {
+			return
+		}
+		p.ensurePanelOpen(sid)
+		p.bumpPanel()
+	})
+}
+
+// OpenPanelForSession 在 UI 主线程展开或聚焦指定会话对应的右侧内置浏览器面板（供对话流胶囊快捷跳转）。
+func (p *Plugin) OpenPanelForSession(sessionID string) {
+	if !p.enabled.Load() {
+		return
+	}
+	p.ensurePanelOpen(sessionID)
+	p.bumpPanel()
+}
+
+// stopAgentAndUnlock 在 UI 主线程响应「停止并接管」按钮：先立即解除浏览器锁定，再中断当前会话的 AI 轮次。
+func (p *Plugin) stopAgentAndUnlock(sessionID string) {
+	p.mgr.ReleaseAgentLock(sessionID, "user_stop")
+	if p.shellHost != nil && p.shellHost.StopSession != nil {
+		p.shellHost.StopSession(sessionID)
+	}
+	p.bumpPanel()
 	p.requestRepaint()
 }
 
 // --- AgentContributor ---
 
-func (p *Plugin) AgentTools() []agent.Tool { return p.tools }
-func (p *Plugin) AgentHooks() []agent.Hook { return p.hooks }
+func (p *Plugin) AgentTools() []agent.Tool {
+	if !p.enabled.Load() {
+		return nil
+	}
+	return p.tools
+}
+
+func (p *Plugin) AgentHooks() []agent.Hook {
+	if !p.enabled.Load() {
+		return nil
+	}
+	return p.hooks
+}
+
 func (p *Plugin) AllowToolForSession(_ string, _ string) bool {
 	return p.enabled.Load()
 }
@@ -334,6 +396,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 	switch ev.Kind {
 	case stateplugins.EventTurnStarted:
+		p.mgr.ReleaseAgentLock(ev.SessionID, "turn_started")
 		p.batchSC.ResetTurn(ev.SessionID, ev.TurnID)
 	case stateplugins.EventTurnFinished:
 		p.mgr.OnTurnFinished(ev.SessionID)

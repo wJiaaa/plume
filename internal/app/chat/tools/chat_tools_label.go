@@ -269,6 +269,8 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			add(tc.Name, fp, failed)
 		case "web_search", "web_fetch":
 			add("web", "", failed)
+		case "browser_open", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+			add("browser", "", failed)
 		case "ls", "glob", "grep", "bash", "bash_output", "recall", "symbol":
 			add(tc.Name, "", failed)
 		case "bg_delivery":
@@ -303,6 +305,8 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			phrase = formatSubagentGroupPhrase(zh, b.count, false)
 		case "web":
 			phrase = m.ToolVerbWebSearch()
+		case "browser":
+			phrase = m.ToolGroupBrowserOps(b.count)
 		case "read":
 			phrase = m.ToolGroupReadFiles(b.count)
 		case "ls":
@@ -367,6 +371,8 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 			counts[tc.Name]++
 		case "mcp_search", "mcp_call":
 			counts["mcp"]++
+		case "browser_open", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+			counts["browser"]++
 		default:
 			if isSubagentDispatchTool(tc.Name) {
 				counts["subagent"]++
@@ -384,6 +390,7 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		label func(int) string
 	}{
 		{"subagent", func(n int) string { return formatSubagentGroupPhrase(zh, n, true) }},
+		{"browser", m.ToolGroupBrowserOps},
 		{"read", m.ToolGroupReadFiles}, {"ls", m.ToolGroupListDirs}, {"glob", m.ToolGroupFindFiles},
 		{"grep", m.ToolGroupSearch}, {"write", m.ToolGroupCreateFiles}, {"edit", m.ToolGroupEditFiles},
 		{"bash", m.ToolGroupRunCommands}, {"bash_output", m.ToolGroupBashOutput}, {"recall", m.ToolGroupRecall},

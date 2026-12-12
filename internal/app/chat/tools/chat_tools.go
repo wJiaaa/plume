@@ -66,6 +66,7 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"read": icons.FileText, "write": icons.FilePlus, "edit": icons.FileCode, "ls": icons.FolderTree, "glob": icons.Search, "grep": icons.Search, "recall": icons.Search,
 	"bash": icons.Terminal, "bash_output": icons.ListTodo, "bg_delivery": icons.Terminal, "monitor": icons.Eye, "schedule_wakeup": icons.AlarmClock,
 	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat, "skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
+	"browser_open": icons.Compass, "browser_act": icons.Compass, "browser_tabs": icons.Compass, "browser_viewport": icons.Compass, "browser_screenshot": icons.Compass,
 	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain, "lsp": icons.Code2, "symbol": icons.Code2, "skin_studio_theme": icons.Palette,
 	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
 	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
@@ -106,6 +107,8 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 		return "terminal"
 	case "web_search", "web_fetch":
 		return "web"
+	case "browser_open", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+		return "browser"
 	case "mcp_search", "mcp_call":
 		return "mcp"
 	default:
@@ -165,6 +168,16 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbWebSearch()
 	case "web_fetch":
 		return m.ToolVerbWebFetch()
+	case "browser_open":
+		return m.ToolVerbBrowserOpen()
+	case "browser_act":
+		return m.BrowserPanelTitle()
+	case "browser_tabs":
+		return m.ToolVerbBrowserTabs()
+	case "browser_viewport":
+		return m.ToolVerbBrowserViewport()
+	case "browser_screenshot":
+		return m.ToolVerbBrowserScreenshot()
 	case "mcp_search":
 		return m.ToolVerbMCPSearch()
 	case "mcp_call":

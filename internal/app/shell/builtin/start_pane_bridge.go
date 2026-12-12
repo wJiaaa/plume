@@ -101,7 +101,15 @@ func CollectStartPanePlugins(a *state.App, sessionID, cwd string, m locales.Mess
 			})
 		}
 	}
+	// CollectStartPanePlugins 汇总当前会话的内置与外部插件起始页信息。
 	return snap
+}
+
+// OpenBrowserPanel 在内置浏览器插件启用时展开或聚焦指定会话的右侧内置浏览器面板（须在 UI 主线程调用）。
+func OpenBrowserPanel(a *state.App, sessionID string) {
+	if bp, ok := enabledPlugin[*webbrowser.Plugin](a, "plume.browser"); ok {
+		bp.OpenPanelForSession(sessionID)
+	}
 }
 
 // OpenBrowserOmnibox 将开始页搜索/网址输入交给内置浏览器打开或搜索，失败时通过 Toast 反馈。

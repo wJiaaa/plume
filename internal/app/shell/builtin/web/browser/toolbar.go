@@ -49,8 +49,11 @@ func (p *Plugin) buildToolbar(
 	})
 
 	loadingMemo := ui.NewMemo(func() bool { return stateMemo.Get().loading })
+	lockedMemo := ui.NewMemo(func() bool { return stateMemo.Get().agentLock.Locked })
 	noTabFn := func() bool { return stateMemo.Get().activeTab == nil }
 	noURLFn := func() bool { return stateMemo.Get().curURL == "" }
+	navDisabledFn := func() bool { return noTabFn() || lockedMemo.Get() }
+	urlActionDisabledFn := func() bool { return noURLFn() || lockedMemo.Get() }
 	bookmarkedMemo := ui.NewMemo(func() bool {
 		_ = p.bookmarkRev.Get()
 		u := stateMemo.Get().curURL
@@ -58,11 +61,37 @@ func (p *Plugin) buildToolbar(
 	})
 	vpOpenMemo := ui.NewMemo(func() bool {
 		_ = p.overlayRev.Get()
-		return p.viewportMenuOpen && stateMemo.Get().activeTab != nil
+		return p.viewportMenuOpen && stateMemo.Get().activeTab != nil && !lockedMemo.Get()
 	})
 	inspectActiveMemo := ui.NewMemo(func() bool {
 		_ = p.inspectRev.Get()
-		return p.inspectActive
+		return p.inspectActive && !lockedMemo.Get()
+	})
+	// 进入 Agent 独占锁定态时，自动把地址栏同步为当前操作页地址并收起冲突的视口/元素检查浮层。
+	firstLockSync := true
+	ui.Watch(func() string {
+		st := stateMemo.Get()
+		if !st.agentLock.Locked {
+			return ""
+		}
+		return st.curURL
+	}, func(cur, _ string) {
+		if firstLockSync {
+			firstLockSync = false
+			return
+		}
+		if cur != "" {
+			p.setAddrDraft(sessionID, cur)
+		}
+		if p.viewportMenuOpen {
+			p.viewportMenuOpen = false
+			p.bumpOverlay()
+		}
+		if p.inspectActive {
+			p.inspectActive = false
+			p.stopInspectPoller()
+			p.bumpInspect()
+		}
 	})
 
 	ui.Row().Key("browser-toolbar-"+sessionID).Style(
@@ -74,12 +103,15 @@ func (p *Plugin) buildToolbar(
 			Key:        "browser-back-" + sessionID,
 			Icon:       icons.ArrowLeft,
 			Label:      locFn(locales.Messages.BrowserBack),
-			Tooltip:    locFn(locales.Messages.BrowserBack),
+			Tooltip:    func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserBack()) },
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
-			Disabled:   func() bool { return !stateMemo.Get().canBack },
+			Disabled:   func() bool { return !stateMemo.Get().canBack || lockedMemo.Get() },
 			OnClick: func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
 				p.runToolbarNavAction(stateMemo.Peek().handle, "back")
 				p.bumpPanel()
 			},
@@ -88,63 +120,82 @@ func (p *Plugin) buildToolbar(
 			Key:        "browser-fwd-" + sessionID,
 			Icon:       icons.ArrowRight,
 			Label:      locFn(locales.Messages.BrowserForward),
-			Tooltip:    locFn(locales.Messages.BrowserForward),
+			Tooltip:    func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserForward()) },
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
-			Disabled:   func() bool { return !stateMemo.Get().canFwd },
+			Disabled:   func() bool { return !stateMemo.Get().canFwd || lockedMemo.Get() },
 			OnClick: func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
 				p.runToolbarNavAction(stateMemo.Peek().handle, "forward")
 				p.bumpPanel()
 			},
 		})
 		buildReactiveToggleIconBtn(
-			r, "browser-reload-"+sessionID, locFn(locales.Messages.BrowserReload),
-			loadingMemo.Get, func() bool { return false }, noTabFn, icons.RefreshCw, icons.Close,
+			r, "browser-reload-"+sessionID, func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserReload()) },
+			loadingMemo.Get, func() bool { return false }, navDisabledFn, icons.RefreshCw, icons.Close,
 			func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
 				p.runToolbarNavAction(stateMemo.Peek().handle, "reload")
 				p.bumpPanel()
 			},
 		)
 
-		// 地址与书签搜索输入框（常驻挂载，不随收藏/检查/刷新重建）。
+		// 地址与书签搜索输入框（Agent 锁定时置灰禁用，防止人工改址打断自动化）。
 		ui.Row().Key("browser-addr-wrap-"+sessionID).Style(s.Grow(1), s.MinWidth(120), s.Align(s.Center)).Children(func() {
-			_, _ = form.TextField(form.TextFieldSpec{
-				BoxKey:      "browser-addr-box-" + sessionID,
-				InputKey:    "browser-addr-in-" + sessionID,
-				Value:       draftSig,
-				Label:       locales.BrowserAddressPlaceholder,
-				Placeholder: locales.BrowserAddressPlaceholder,
-				PrefixIcon:  icons.Globe,
-				Height:      theme.HeightSM,
-				FontSize:    theme.FontCaption,
-				CardBg:      true,
-				AutoFocus:   autoFocus,
-				Ref:         addrEl,
-				OnChange:    func(v string) { p.addrDrafts[sessionID] = v },
-				OnTextKey: func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter {
-						p.navigateFromOmnibox(locNow(), sessionID, cwd, draftSig.Peek(), p.consumePendingNewTab(sessionID))
-						return true
-					}
-					return false
-				},
+			ui.DynamicOn(lockedMemo.Get, func(locked bool) {
+				_, _ = form.TextField(form.TextFieldSpec{
+					BoxKey:      "browser-addr-box-" + sessionID,
+					InputKey:    "browser-addr-in-" + sessionID,
+					Value:       draftSig,
+					Label:       locales.BrowserAddressPlaceholder,
+					Placeholder: locales.BrowserAddressPlaceholder,
+					PrefixIcon:  icons.Globe,
+					Height:      theme.HeightSM,
+					FontSize:    theme.FontCaption,
+					CardBg:      true,
+					Disabled:    locked,
+					AutoFocus:   autoFocus && !locked,
+					Ref:         addrEl,
+					OnChange: func(v string) {
+						if !stateMemo.Peek().agentLock.Locked {
+							p.addrDrafts[sessionID] = v
+						}
+					},
+					OnTextKey: func(k ui.TextKey) bool {
+						if stateMemo.Peek().agentLock.Locked {
+							return true
+						}
+						if k.Key == ui.KeyEnter {
+							p.navigateFromOmnibox(locNow(), sessionID, cwd, draftSig.Peek(), p.consumePendingNewTab(sessionID))
+							return true
+						}
+						return false
+					},
+				})
 			})
 		})
 
 		// 收藏书签星标按钮（常驻 ButtonBase 保持稳定 nodeID 与 Tooltip）。
 		starTip := func() string {
+			if lockedMemo.Get() {
+				return locales.BrowserAgentLockTooltip()
+			}
 			if bookmarkedMemo.Get() {
 				return locales.BrowserBookmarkRemove()
 			}
 			return locales.BrowserBookmarkAdd()
 		}
 		buildReactiveToggleIconBtn(
-			r, "browser-star-"+sessionID, starTip, bookmarkedMemo.Get, bookmarkedMemo.Get, noURLFn,
+			r, "browser-star-"+sessionID, starTip, bookmarkedMemo.Get, bookmarkedMemo.Get, urlActionDisabledFn,
 			icons.Star, icons.StarFilled,
 			func() {
 				st := stateMemo.Peek()
-				if st.curURL == "" {
+				if st.curURL == "" || st.agentLock.Locked {
 					return
 				}
 				if p.settings.HasBookmark(st.curURL) {
@@ -160,14 +211,17 @@ func (p *Plugin) buildToolbar(
 			Key:        "browser-vp-btn-" + sessionID,
 			Icon:       icons.Monitor,
 			Label:      locFn(locales.Messages.BrowserViewportLabel),
-			Tooltip:    locFn(locales.Messages.BrowserViewportLabel),
+			Tooltip:    func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserViewportLabel()) },
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
 			Ref:        &p.viewportAnchor,
 			Active:     vpOpenMemo.Get,
-			Disabled:   noTabFn,
+			Disabled:   navDisabledFn,
 			OnClick: func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
 				p.viewportMenuOpen = !p.viewportMenuOpen
 				p.bumpOverlay()
 			},
@@ -176,24 +230,32 @@ func (p *Plugin) buildToolbar(
 			Key:        "browser-inspect-btn-" + sessionID,
 			Icon:       icons.Telescope,
 			Label:      locFn(locales.Messages.BrowserInspect),
-			Tooltip:    locFn(locales.Messages.BrowserInspect),
+			Tooltip:    func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserInspect()) },
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
 			Active:     inspectActiveMemo.Get,
-			Disabled:   noTabFn,
-			OnClick:    func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
+			Disabled:   navDisabledFn,
+			OnClick: func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
+				p.toggleInspectMode(sessionID, stateMemo.Peek().handle)
+			},
 		})
 		action.IconButton(action.IconSpec{
 			Key:        "browser-devtools-" + sessionID,
 			Icon:       icons.Code2,
 			Label:      locFn(locales.Messages.BrowserDevTools),
-			Tooltip:    locFn(locales.Messages.BrowserDevTools),
+			Tooltip:    func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserDevTools()) },
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
-			Disabled:   noTabFn,
+			Disabled:   navDisabledFn,
 			OnClick: func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
 				if mp, ok := stateMemo.Peek().handle.(*mygoPage); ok {
 					mp.ToggleDevTools()
 				}
@@ -203,21 +265,21 @@ func (p *Plugin) buildToolbar(
 			Key:        "browser-ext-open-" + sessionID,
 			Icon:       icons.ExternalLink,
 			Label:      locFn(locales.Messages.BrowserOpenExternal),
-			Tooltip:    locFn(locales.Messages.BrowserOpenExternal),
+			Tooltip:    func() string { return lockAwareTip(lockedMemo.Get(), locales.BrowserOpenExternal()) },
 			Size:       theme.HeightSM,
 			IconSize:   13.5,
 			ShrinkZero: true,
-			Disabled:   noURLFn,
+			Disabled:   urlActionDisabledFn,
 			OnClick: func() {
-				curURL := stateMemo.Peek().curURL
-				if curURL == "" {
+				st := stateMemo.Peek()
+				if st.agentLock.Locked || st.curURL == "" {
 					return
 				}
-				if _, isLocal, vErr := domain.ValidateOpenURLScheme(curURL); vErr != nil || isLocal {
+				if _, isLocal, vErr := domain.ValidateOpenURLScheme(st.curURL); vErr != nil || isLocal {
 					p.notifyToast(locNow().BrowserSchemeBlocked(), true)
 					return
 				}
-				if err := mygo.Shell.OpenExternal(curURL); err != nil {
+				if err := mygo.Shell.OpenExternal(st.curURL); err != nil {
 					p.notifyToast(err.Error(), true)
 				}
 			},
@@ -226,17 +288,17 @@ func (p *Plugin) buildToolbar(
 
 	ui.Show(vpOpenMemo.Get, func() { p.buildViewportPopover(r, sessionID, stateMemo) })
 
-	// 地址栏输入与当前 URL 不同且命中书签时，展示轻量书签联想快捷行。
+	// 地址栏输入与当前 URL 不同且命中书签时，展示轻量书签联想快捷行（锁定期间隐藏）。
 	type suggestKey struct {
-		hasTab        bool
-		draft, curURL string
-		bmRev         uint64
+		hasTab, locked bool
+		draft, curURL  string
+		bmRev          uint64
 	}
 	ui.DynamicOn(func() suggestKey {
 		st := stateMemo.Get()
-		return suggestKey{st.activeTab != nil, draftSig.Get(), st.curURL, p.bookmarkRev.Get()}
+		return suggestKey{st.activeTab != nil, st.agentLock.Locked, draftSig.Get(), st.curURL, p.bookmarkRev.Get()}
 	}, func(sk suggestKey) {
-		if !sk.hasTab || sk.draft == "" || sk.draft == sk.curURL {
+		if !sk.hasTab || sk.locked || sk.draft == "" || sk.draft == sk.curURL {
 			return
 		}
 		hits := p.settings.MatchBookmarks(sk.draft, 5)
@@ -263,6 +325,13 @@ func (p *Plugin) buildToolbar(
 	})
 }
 
+func lockAwareTip(locked bool, normal string) string {
+	if locked {
+		return locales.BrowserAgentLockTooltip()
+	}
+	return normal
+}
+
 // buildReactiveToggleIconBtn 保持外层 ButtonBase 常驻（稳定 nodeID 与 Tooltip），仅按状态切换内部图标与样式。
 func buildReactiveToggleIconBtn(
 	r ui.Reader[theme.Palette], key string, tipFn func() string,
@@ -274,7 +343,7 @@ func buildReactiveToggleIconBtn(
 		s.Dynamic(func() s.Attr {
 			cur, dis, act := r.Get(), disabledFn(), activeFn()
 			if dis {
-				return s.Of(s.Radius(cur.RBtn), s.Background(s.Transparent), s.TextColor(cur.Icon.Alpha(theme.IconDisabledAlpha)), s.Cursor(s.CursorDefault), theme.HoverAttr(cur.Animating))
+				return s.Of(s.Radius(cur.RBtn), s.Background(s.Transparent), s.TextColor(cur.InkFaint), s.Cursor(s.CursorDefault), theme.HoverAttr(cur.Animating))
 			}
 			bg, fg := s.Transparent, cur.Icon
 			if act {

@@ -19,6 +19,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -123,6 +124,9 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 			if popSID := p.focusedBrowserPopoutSession(); popSID != "" {
 				targetSID = popSID
 			}
+			if p.mgr.AgentLock(targetSID).Locked {
+				return
+			}
 			p.startNewBlankTab(targetSID)
 		})
 	}
@@ -171,13 +175,73 @@ func (p *Plugin) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyRe
 				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent.Alpha(0.75) })),
 			)
 		})
-		p.buildInspectBar(r, sid, stateMemo)
 		ui.DynamicOn(vpMemo.Get, func(vk browserViewportKey) {
 			if !vk.hasTab {
 				p.buildEmptyStartView(r, c, sid, req.CWD)
 				return
 			}
 			p.buildWebViewViewport(r, sid, vk, stateMemo)
+		})
+		p.buildBottomActionDock(r, sid, stateMemo)
+	})
+}
+
+// buildBottomActionDock 在浏览器视口底部正中渲染统一克制的悬浮控制胶囊：
+// Agent 独占操作期间展示极简红色「停止」胶囊，非锁定态按需展示轻盈「选取元素」或「已选元素」浮囊。
+func (p *Plugin) buildBottomActionDock(
+	r ui.Reader[theme.Palette],
+	sessionID string, stateMemo *ui.Memo[*browserPanelSnap],
+) {
+	type bottomDockKey struct {
+		locked        bool
+		inspectActive bool
+		card          *InspectCapture
+	}
+	dockMemo := ui.NewMemo(func() bottomDockKey {
+		locked := stateMemo.Get().agentLock.Locked
+		_ = p.inspectRev.Get()
+		if locked {
+			return bottomDockKey{locked: true}
+		}
+		return bottomDockKey{
+			inspectActive: p.inspectActive,
+			card:          p.inspectCard,
+		}
+	})
+
+	ui.DynamicOn(dockMemo.Get, func(dk bottomDockKey) {
+		if !dk.locked && !dk.inspectActive && dk.card == nil {
+			return
+		}
+		ui.Row().Key("browser-bottom-dock-"+sessionID).Style(
+			s.Width(s.Fill), s.NoShrink(true),
+			s.Justify(s.Center), s.Align(s.Center),
+			s.Padding(theme.Space8, theme.Space12, theme.Space16, theme.Space12),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() {
+			if dk.locked {
+				pillWrap := ui.Box().Key("browser-agent-stop-wrap-" + sessionID).Style(
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RPill), theme.DialogShadowAttr(cur.DarkMix))
+					}),
+				)
+				theme.ApplyMotion(pillWrap, motion.ToastSpec())
+				pillWrap.Children(func() {
+					action.Button(action.ButtonSpec{
+						Key:      "browser-agent-stop-" + sessionID,
+						Label:    locFn(locales.Messages.CommonStop),
+						Tooltip:  locFn(locales.Messages.BrowserAgentStopTakeover),
+						Icon:     icons.Stop,
+						IconSize: 13,
+						Tone:     action.ToneDanger,
+						Size:     action.SizeXL,
+						Pill:     true,
+						OnClick:  func() { p.stopAgentAndUnlock(sessionID) },
+					})
+				})
+				return
+			}
+			p.buildInspectDockPill(r, sessionID, stateMemo, dk.inspectActive, dk.card)
 		})
 	})
 }
@@ -186,6 +250,7 @@ func (p *Plugin) buildInnerTabStrip(
 	r ui.Reader[theme.Palette],
 	sessionID string, stateMemo *ui.Memo[*browserPanelSnap],
 ) {
+	lockedMemo := ui.NewMemo(func() bool { return stateMemo.Get().agentLock.Locked })
 	tabIDsMemo := ui.NewMemoFunc(func() []string {
 		tabs := stateMemo.Get().tabs
 		ids := make([]string, len(tabs))
@@ -216,15 +281,19 @@ func (p *Plugin) buildInnerTabStrip(
 			})
 			pill := ui.Row().Key("browser-tab-"+tabID).Style(
 				s.Height(24), s.MaxWidth(160), s.Padding(0, theme.Space6), s.Gap(theme.Space4),
-				s.Align(s.Center), s.BorderWidth(1), s.Cursor(s.CursorPointer),
+				s.Align(s.Center), s.BorderWidth(1),
 				s.Dynamic(func() s.Attr {
-					cur, active := r.Get(), isActiveMemo.Get()
+					cur, active, locked := r.Get(), isActiveMemo.Get(), lockedMemo.Get()
 					bg, border := s.Transparent, s.Transparent
 					if active {
 						bg, border = cur.Card, cur.LineSoft
 					}
-					parts := []s.Attr{s.Radius(cur.RBtn), s.BorderColor(border), s.Background(bg), theme.HoverAttr(cur.Animating)}
-					if !active {
+					cursor := s.CursorPointer
+					if locked {
+						cursor = s.CursorDefault
+					}
+					parts := []s.Attr{s.Radius(cur.RBtn), s.BorderColor(border), s.Background(bg), s.Cursor(cursor), theme.HoverAttr(cur.Animating)}
+					if !active && !locked {
 						parts = append(parts, s.Hover(s.Background(cur.CardHover)))
 					}
 					return s.Of(parts...)
@@ -248,13 +317,20 @@ func (p *Plugin) buildInnerTabStrip(
 					IconSize:   10,
 					NoTooltip:  true,
 					ShrinkZero: true,
+					Disabled:   lockedMemo.Get,
 					OnClick: func() {
+						if stateMemo.Peek().agentLock.Locked {
+							return
+						}
 						_ = p.mgr.CloseTab(sessionID, tabID)
 						p.bumpPanel()
 					},
 				})
 			})
 			pill.OnClick(func() {
+				if stateMemo.Peek().agentLock.Locked {
+					return
+				}
 				t, _ := findTab(stateMemo.Peek().tabs)
 				_, _ = p.mgr.SwitchTab(sessionID, tabID, false)
 				p.setAddrDraft(sessionID, t.URL)
@@ -270,6 +346,7 @@ func (p *Plugin) buildInnerTabStrip(
 			Size:       24,
 			IconSize:   13,
 			ShrinkZero: true,
+			Disabled:   lockedMemo.Get,
 			OnClick:    func() { p.startNewBlankTab(sessionID) },
 		})
 	})

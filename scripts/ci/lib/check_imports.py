@@ -130,6 +130,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/agent/runtime/wakeups",
         "plume/internal/core/workspace",
         "plume/internal/infra/locales",
+        "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/molecules/codeview",
         "plume/internal/ui/tokens/icons",

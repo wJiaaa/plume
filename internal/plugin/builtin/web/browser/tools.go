@@ -21,9 +21,10 @@ import (
 
 // ToolOptions 配置浏览器工具组的外部回调与数据目录。
 type ToolOptions struct {
-	DataDir      string
-	HomeDir      string
-	OnPageOpened func(sessionID, tabID string)
+	DataDir         string
+	HomeDir         string
+	OnPageOpened    func(sessionID, tabID string)
+	OnAgentActivity func(sessionID, tabID, actionLabel string)
 }
 
 // NewTools 构建全套 5 个内置浏览器 Agent 工具及配套短路追踪器。
@@ -115,18 +116,35 @@ func (t *openTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 	} else if target.Kind == TargetLocalHTML && target.LocalPath != "" {
 		t.mgr.ApproveFile(sid, target.LocalPath)
 	}
+	openLabel := "打开 " + target.DisplayLabel
+	t.mgr.SetAgentLock(sid, "", openLabel, 0, 0)
 	info, handle, err := t.mgr.OpenTab(ctx, sid, target, in.NewTab, true)
 	if err != nil {
+		t.mgr.ReleaseAgentLock(sid, "open_failed")
 		t.sc.RecordFailure(tc, err.Error())
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "browser_open 失败"}
 	}
+	t.mgr.SetAgentLock(sid, info.ID, openLabel, 0, 0)
 	if t.opts.OnPageOpened != nil {
 		t.opts.OnPageOpened(sid, info.ID)
 	}
+	if t.opts.OnAgentActivity != nil {
+		t.opts.OnAgentActivity(sid, info.ID, openLabel)
+	}
 	snap, err := t.mgr.WaitStable(ctx, handle, time.Duration(DefaultStableWaitMs)*time.Millisecond)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil {
+			t.mgr.ReleaseAgentLock(sid, "cancelled")
+		}
 		t.sc.RecordFailure(tc, err.Error())
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	if wall := DetectWall(snap.WallSignals); wall.Wall != WallNone {
+		// 遇到登录墙或人机验证墙时立即解除操作锁，交由用户在内置浏览器中完成验证。
+		t.mgr.ReleaseAgentLock(sid, "wall:"+string(wall.Wall))
+	} else {
+		// 页面打开完成进入模型思考间隙，保持锁定并将页面光标切换为思考四点脉冲态。
+		t.mgr.SetAgentThinking(sid, info.ID)
 	}
 	return formatPageSnapshotOutput(info, snap, nil, "已打开 "+target.DisplayLabel)
 }
@@ -148,173 +166,200 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return agent.ToolOutput{Content: "invalid browser_act input: " + err.Error(), IsError: true, SkipRepetition: true}
 	}
-	action := strings.ToLower(strings.TrimSpace(in.Action))
-	isReadOnlyAction := action == "read"
-	if !isReadOnlyAction {
+	steps, sErr := buildActSteps(in)
+	if sErr != nil {
+		return agent.ToolOutput{Content: sErr.Error(), IsError: true, SkipRepetition: true}
+	}
+	isSingleReadOnly := len(steps) == 1 && steps[0].Action == "read"
+	if !isSingleReadOnly {
 		if tc != nil && tc.EffectiveReadOnly {
-			msg := fmt.Sprintf("计划模式（只读）下禁止执行 browser_act(%s) 写交互或页面脚本。", action)
+			msg := fmt.Sprintf("计划模式（只读）下禁止执行 browser_act(%s) 写交互或页面脚本。", steps[0].Action)
 			t.sc.RecordFailure(tc, msg)
-			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "计划只读模式已拒绝 " + action}
+			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "计划只读模式已拒绝 " + steps[0].Action}
 		}
 		if reason, tripped := t.sc.Check(tc); tripped {
-			return shortCircuitOutput(ToolAct+":"+action, reason)
+			return shortCircuitOutput(ToolAct+":"+steps[0].Action, reason)
 		}
 	}
 
 	sid := sessionIDFromTC(tc)
 	info, handle, err := t.mgr.ResolveHandle(ctx, sid, in.TabID, true)
 	if err != nil {
-		if !isReadOnlyAction {
+		if !isSingleReadOnly {
 			t.sc.RecordFailure(tc, err.Error())
 		}
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
 	}
-
-	curURL := firstNonEmpty(handle.URL(), info.URL)
-	siteLabel, approved, denyReason := checkPageApprovedForContext(t.mgr, tc, t.opts, curURL, info.LocalPath)
-	if !approved {
-		msg := denyReason
-		if msg == "" {
-			msg = fmt.Sprintf("当前页面 %s 未获审批，请先通过 browser_open 重新向用户审批后再执行 %s。", firstNonEmpty(siteLabel, curURL), action)
+	if isSingleReadOnly {
+		curURL := firstNonEmpty(handle.URL(), info.URL)
+		siteLabel, approved, denyReason := checkPageApprovedForContext(t.mgr, tc, t.opts, curURL, info.LocalPath)
+		if !approved {
+			msg := firstNonEmpty(denyReason, fmt.Sprintf("当前页面 %s 未获审批，请先通过 browser_open 重新向用户审批后再执行 read。", firstNonEmpty(siteLabel, curURL)))
+			return denyUnapprovedPage(info, handle, msg, "未获批页面操作已拦截")
 		}
-		if !isReadOnlyAction {
-			t.sc.RecordFailure(tc, msg)
-		}
-		return denyUnapprovedPage(info, handle, msg, "未获批页面操作已拦截")
-	}
-
-	if isReadOnlyAction {
 		offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
-		snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{
-			Selector: strings.TrimSpace(in.Selector),
-			Offset:   offset,
-			MaxChars: maxChars,
-		})
+		snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{Selector: steps[0].Selector, Offset: offset, MaxChars: maxChars})
 		if rErr != nil {
 			return agent.ToolOutput{Content: rErr.Error(), IsError: true}
+		}
+		if wall := DetectWall(snap.WallSignals); wall.Wall != WallNone {
+			t.mgr.ReleaseAgentLock(sid, "wall:"+string(wall.Wall))
 		}
 		return formatPageSnapshotOutput(info, snap, nil, "已读取页面内容")
 	}
 
-	// eval 脚本执行权限矩阵：
-	//  - PermissionFull（非只读 Plan 模式）且页面已通过安全红线校验：直接放行；
-	//  - PermissionAuto 默认模式：支持同站点会话级「始终允许该站点执行脚本」（不跨会话、不跨 Origin 复用）；
-	//  - PermissionAsk / DisableAlwaysAllow / 云元数据页面：每次均须人工显式确认（AllowAlways=false）。
-	// 审批通过后重读页面地址严格复核 origin/localPath 未漂移，彻底堵死审批等待期 TOCTOU。
-	if action == "eval" {
-		if tc == nil {
-			msg := "browser_act(eval) 需要人工高危审批，当前缺少审批上下文已拒绝执行"
-			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
+	var (
+		allDialogs  []DialogRecord
+		stepRecords []map[string]any
+		lastOutcome ActOutcome
+		batchMode   = len(in.Steps) > 0
+	)
+	for idx, stepReq := range steps {
+		if ctx.Err() != nil {
+			t.mgr.ReleaseAgentLock(sid, "cancelled")
+			t.sc.RecordFailure(tc, ctx.Err().Error())
+			return agent.ToolOutput{Content: ctx.Err().Error(), IsError: true, Status: "stopped"}
 		}
-		perm := agent.NormalizePermissionMode(tc.Permission)
-		isMetadata := IsCloudMetadataURL(curURL)
-		skipEvalApproval := !isMetadata && (isFullAccessInteractive(tc) ||
-			(perm == agent.PermissionAuto && !tc.DisableAlwaysAllow && t.mgr.IsEvalApproved(sid, siteLabel)))
-		if !skipEvalApproval {
-			scriptPreview := strings.TrimSpace(in.Script)
-			if len([]rune(scriptPreview)) > 160 {
-				scriptPreview = string([]rune(scriptPreview)[:160]) + "…"
+		curURL := firstNonEmpty(handle.URL(), info.URL)
+		siteLabel, approved, denyReason := checkPageApprovedForContext(t.mgr, tc, t.opts, curURL, info.LocalPath)
+		if !approved {
+			msg := firstNonEmpty(denyReason, fmt.Sprintf("当前页面 %s 未获审批，请先通过 browser_open 重新向用户审批后再执行 %s。", firstNonEmpty(siteLabel, curURL), stepReq.Action))
+			t.sc.RecordFailure(tc, msg)
+			return denyUnapprovedPage(info, handle, msg, "未获批页面操作已拦截")
+		}
+		if stepReq.Action == "eval" {
+			if out, blocked := t.approveEvalStep(ctx, tc, sid, info, handle, curURL, siteLabel, stepReq.Script); blocked {
+				return out
 			}
-			allowSessionAlways := perm == agent.PermissionAuto && !tc.DisableAlwaysAllow && !isMetadata
-			reason := ""
-			if isMetadata {
-				reason = "目标页面命中云元数据/SSRF 黑名单，禁止自动放行或永久授权，必须人工显式确认。"
-			} else if allowSessionAlways {
-				reason = "可选择在本会话内始终允许该站点执行脚本；切换站点或新建会话将重新确认。"
+		}
+
+		actLabel := DescribeActLabel(stepReq)
+		if stepReq.Action != "read" {
+			stepIdx, stepTot := 0, 0
+			if batchMode {
+				stepIdx, stepTot = idx+1, len(steps)
 			}
-			dec, aErr := tc.ApproveDecision(ctx, agent.ApprovalRequest{
-				ToolName:     ToolAct,
-				Title:        fmt.Sprintf("在 %s 执行页面脚本 (eval)", siteLabel),
-				Summary:      scriptPreview,
-				Reason:       reason,
-				Detail:       fmt.Sprintf("目标页面：%s\n\n脚本内容：\n%s", curURL, in.Script),
-				Subject:      "browser:eval:" + siteLabel,
-				Plugin:       PluginID,
-				AllowAlways:  allowSessionAlways,
-				IsEscalation: isMetadata,
-			})
-			if aErr != nil {
-				t.sc.RecordFailure(tc, aErr.Error())
-				return agent.ToolOutput{Content: "approval error: " + aErr.Error(), IsError: true, Status: "stopped"}
+			t.mgr.SetAgentLock(sid, info.ID, actLabel, stepIdx, stepTot)
+			if t.opts.OnAgentActivity != nil {
+				t.opts.OnAgentActivity(sid, info.ID, actLabel)
 			}
-			if dec != agent.DecisionAllowOnce && dec != agent.DecisionAlwaysAllow {
-				msg := fmt.Sprintf("用户拒绝在 %s 执行页面脚本 (eval)", siteLabel)
-				t.sc.RecordFailure(tc, msg)
-				return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
+		}
+
+		var (
+			outcome ActOutcome
+			aErr    error
+		)
+		switch stepReq.Action {
+		case "read":
+			offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
+			snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{Selector: stepReq.Selector, Offset: offset, MaxChars: maxChars})
+			if rErr != nil {
+				aErr = rErr
+			} else {
+				outcome = ActOutcome{OK: true, Message: "read snapshot", Value: snap.Title, Dialogs: snap.Dialogs}
+				if wall := DetectWall(snap.WallSignals); wall.Wall != WallNone {
+					t.mgr.ReleaseAgentLock(sid, "wall:"+string(wall.Wall))
+				}
 			}
-			afterURL := firstNonEmpty(handle.URL(), info.URL)
-			afterLabel, afterApproved, _ := checkPageApprovedForContext(t.mgr, tc, t.opts, afterURL, info.LocalPath)
-			if !afterApproved || afterLabel != siteLabel {
-				msg := fmt.Sprintf("browser_act(eval) 已中止：审批等待期间页面从 %s 变更为 %s，请通过 browser_open 重新审批。", siteLabel, firstNonEmpty(afterLabel, afterURL))
-				t.sc.RecordFailure(tc, msg)
-				return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "页面站点变更，已中止 eval"}
+		case "wait_for":
+			outcome, aErr = runWaitForCondition(ctx, handle, stepReq)
+		default:
+			outcome, aErr = handle.Act(ctx, stepReq)
+		}
+		if aErr != nil {
+			if ctx.Err() != nil {
+				t.mgr.ReleaseAgentLock(sid, "cancelled")
 			}
-			if allowSessionAlways && dec == agent.DecisionAlwaysAllow {
-				t.mgr.ApproveEvalOrigin(sid, siteLabel)
+			t.sc.RecordFailure(tc, aErr.Error())
+			return agent.ToolOutput{Content: aErr.Error(), IsError: true, Summary: fmt.Sprintf("browser_act(%s) 失败", stepReq.Action)}
+		}
+		allDialogs = MergeDialogs(allDialogs, outcome.Dialogs)
+		lastOutcome = outcome
+		if !outcome.OK {
+			msg := outcome.Message
+			if outcome.Occluded {
+				msg = fmt.Sprintf("click blocked: target element is occluded by %s (%s). Dismiss the covering element or scroll before retrying.", outcome.OccludedBy, outcome.OccludedSelector)
+			}
+			if msg == "" {
+				msg = fmt.Sprintf("browser_act(%s) failed", stepReq.Action)
+			}
+			t.sc.RecordFailure(tc, msg)
+			payloadMap := map[string]any{
+				"tabId": info.ID, "action": stepReq.Action, "ok": false,
+				"occluded": outcome.Occluded, "occludedBy": outcome.OccludedBy,
+				"occludedSelector": outcome.OccludedSelector, "error": msg,
+			}
+			if batchMode {
+				payloadMap["completedSteps"] = idx
+				payloadMap["failedStep"] = idx
+				payloadMap["totalSteps"] = len(steps)
+				payloadMap["steps"] = stepRecords
+			}
+			if len(allDialogs) > 0 {
+				payloadMap["dialogs"] = allDialogs
+			}
+			payload, _ := json.Marshal(payloadMap)
+			return agent.ToolOutput{Content: string(payload), IsError: true, Summary: msg}
+		}
+		if batchMode {
+			rec := map[string]any{"index": idx, "action": stepReq.Action, "ok": true, "message": outcome.Message}
+			if outcome.TargetText != "" {
+				rec["targetText"] = outcome.TargetText
+			}
+			stepRecords = append(stepRecords, rec)
+			if idx+1 < len(steps) {
+				if pErr := paceBatchVisualStep(ctx, handle, stepReq.Action, steps[idx+1].Action); pErr != nil {
+					t.mgr.ReleaseAgentLock(sid, "cancelled")
+					t.sc.RecordFailure(tc, pErr.Error())
+					return agent.ToolOutput{Content: pErr.Error(), IsError: true, Status: "stopped"}
+				}
 			}
 		}
 	}
 
-	waitMs := in.WaitMs
-	if waitMs > DefaultStableWaitMs {
-		waitMs = DefaultStableWaitMs
-	}
-	outcome, aErr := handle.Act(ctx, ActRequest{
-		Action:   action,
-		Selector: strings.TrimSpace(in.Selector),
-		Text:     in.Text,
-		X:        in.X,
-		Y:        in.Y,
-		DX:       in.DX,
-		DY:       in.DY,
-		Key:      strings.TrimSpace(in.Key),
-		Script:   in.Script,
-		WaitMs:   waitMs,
-	})
-	if aErr != nil {
-		t.sc.RecordFailure(tc, aErr.Error())
-		return agent.ToolOutput{Content: aErr.Error(), IsError: true, Summary: fmt.Sprintf("browser_act(%s) 失败", action)}
-	}
-	if !outcome.OK {
-		msg := outcome.Message
-		if outcome.Occluded {
-			msg = fmt.Sprintf("click blocked: target element is occluded by %s (%s). Dismiss the covering element or scroll before retrying.", outcome.OccludedBy, outcome.OccludedSelector)
-		}
-		if msg == "" {
-			msg = fmt.Sprintf("browser_act(%s) failed", action)
-		}
-		t.sc.RecordFailure(tc, msg)
-		payloadMap := map[string]any{
-			"tabId": info.ID, "action": action, "ok": false,
-			"occluded": outcome.Occluded, "occludedBy": outcome.OccludedBy,
-			"occludedSelector": outcome.OccludedSelector, "error": msg,
-		}
-		if len(outcome.Dialogs) > 0 {
-			payloadMap["dialogs"] = outcome.Dialogs
-		}
-		payload, _ := json.Marshal(payloadMap)
-		return agent.ToolOutput{Content: string(payload), IsError: true, Summary: msg}
-	}
+	lastOutcome.Dialogs = allDialogs
 	if in.Read {
 		offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
 		snap, rErr := handle.ReadSnapshot(ctx, PageReadRequest{Offset: offset, MaxChars: maxChars})
 		if rErr != nil {
 			return agent.ToolOutput{Content: rErr.Error(), IsError: true}
 		}
-		return formatPageSnapshotOutput(info, snap, &outcome, fmt.Sprintf("已执行 %s 并读取页面", action))
+		if wall := DetectWall(snap.WallSignals); wall.Wall != WallNone {
+			t.mgr.ReleaseAgentLock(sid, "wall:"+string(wall.Wall))
+		} else {
+			t.mgr.SetAgentThinking(sid, info.ID)
+		}
+		summary := fmt.Sprintf("已执行 %s 并读取页面", steps[len(steps)-1].Action)
+		if batchMode {
+			summary = fmt.Sprintf("已完成 %d 步浏览器操作并读取页面", len(steps))
+		}
+		return formatPageSnapshotOutput(info, snap, &lastOutcome, summary)
 	}
 	res := map[string]any{
 		"tabId": info.ID, "url": handle.URL(), "title": handle.Title(),
-		"action": action, "ok": true, "message": outcome.Message,
+		"action": steps[len(steps)-1].Action, "ok": true, "message": lastOutcome.Message,
 	}
-	if outcome.Value != nil {
-		res["value"] = outcome.Value
+	if lastOutcome.TargetText != "" {
+		res["targetText"] = lastOutcome.TargetText
 	}
-	if len(outcome.Dialogs) > 0 {
-		res["dialogs"] = outcome.Dialogs
+	if lastOutcome.Value != nil {
+		res["value"] = lastOutcome.Value
 	}
+	if batchMode {
+		res["completedSteps"] = len(steps)
+		res["totalSteps"] = len(steps)
+		res["steps"] = stepRecords
+	}
+	if len(allDialogs) > 0 {
+		res["dialogs"] = allDialogs
+	}
+	t.mgr.SetAgentThinking(sid, info.ID)
 	rawOut, _ := json.Marshal(res)
-	return agent.ToolOutput{Content: string(rawOut), Summary: fmt.Sprintf("browser_act(%s)", action)}
+	summary := fmt.Sprintf("browser_act(%s)", steps[0].Action)
+	if batchMode {
+		summary = fmt.Sprintf("已完成 %d 步浏览器操作", len(steps))
+	}
+	return agent.ToolOutput{Content: string(rawOut), Details: rawOut, Summary: summary}
 }
 
 // --- 3. browser_tabs ---
@@ -438,7 +483,7 @@ func (t *screenshotTool) Execute(ctx context.Context, tc *agent.ToolContext, raw
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
 	}
-	body, _ := json.Marshal(map[string]any{
+	rawOut, _ := json.Marshal(map[string]any{
 		"tabId": info.ID, "url": shot.URL, "title": shot.Title,
 		"width": shot.Width, "height": shot.Height, "bytes": len(shot.PNG),
 	})
@@ -446,7 +491,7 @@ func (t *screenshotTool) Execute(ctx context.Context, tc *agent.ToolContext, raw
 	if len(shot.PNG) > 0 {
 		imgs = []llm.Content{{Type: "image", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(shot.PNG)}}
 	}
-	return agent.ToolOutput{Content: string(body), Images: imgs, Summary: fmt.Sprintf("页面截图 %dx%d", shot.Width, shot.Height)}
+	return agent.ToolOutput{Content: string(rawOut), Details: rawOut, Images: imgs, Summary: fmt.Sprintf("页面截图 %dx%d", shot.Width, shot.Height)}
 }
 
 func denyUnapprovedPage(info TabInfo, handle PageHandle, msg, summary string) agent.ToolOutput {

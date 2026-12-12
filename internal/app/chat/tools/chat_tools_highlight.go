@@ -83,7 +83,11 @@ func ToolCallColoredBadge(tc *state.ToolCallEntry) *icons.BrandBadge {
 		return icons.BadgeSearch
 	}
 	args := tc.EnsureParsedArgs()
-	hint := strings.Join([]string{args.URL, args.Query, tc.Summary}, " ")
+	detailURL := ""
+	if isBrowserToolName(tc.Name) {
+		detailURL = ExtractToolJSONString(tc.Details, "url")
+	}
+	hint := strings.Join([]string{args.URL, detailURL, args.Query, tc.Summary}, " ")
 	if isWebToolName(tc.Name) {
 		if urls := extractURLsFromText(tc.Result, 1); len(urls) > 0 {
 			hint += " " + urls[0]
@@ -116,8 +120,20 @@ func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icon
 		if tc == nil {
 			continue
 		}
+		if isBrowserToolName(tc.Name) {
+			push(icons.BadgeBrowser)
+		}
 		if u := tc.EnsureParsedArgs().URL; u != "" {
-			push(icons.ResolveBrandBadgeForHost(u))
+			if b := icons.ResolveBrandBadgeForHost(u); b != nil && (!isBrowserToolName(tc.Name) || b != icons.BadgeWeb) {
+				push(b)
+			}
+		}
+		if isBrowserToolName(tc.Name) {
+			if du := ExtractToolJSONString(tc.Details, "url"); du != "" {
+				if b := icons.ResolveBrandBadgeForHost(du); b != nil && b != icons.BadgeWeb {
+					push(b)
+				}
+			}
 		}
 		if isWebToolName(tc.Name) {
 			for _, u := range extractURLsFromText(tc.Result, 4) {
@@ -228,15 +244,28 @@ func renderToolLeadingIcon(ik, toolName string, badge *icons.BrandBadge, reduced
 	}
 }
 
+func isBrowserCallGroup(calls []*state.ToolCallEntry) bool {
+	for _, tc := range calls {
+		if tc != nil && isBrowserToolName(tc.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 func groupLeadingIconKey(sn toolGroupSnap) string {
 	if len(sn.calls) == 0 {
 		return ""
 	}
-	if sn.singleBgLive || (sn.runningCount > 0 && (!sn.single || !sn.calls[0].StartedAt.IsZero())) {
-		return "spin"
-	}
 	if sn.failedCount > 0 && sn.failedCount == len(sn.calls) {
 		return "fail"
+	}
+	// 内置浏览器工具组在运行态与完成态均常驻展示专属彩色浏览器图标，让用户在上下文一眼识别“正在操作浏览器”。
+	if isBrowserCallGroup(sn.calls) {
+		return "badge:" + icons.BadgeBrowser.ID
+	}
+	if sn.singleBgLive || (sn.runningCount > 0 && (!sn.single || !sn.calls[0].StartedAt.IsZero())) {
+		return "spin"
 	}
 	if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) == 1 {
 		return "badge:" + badges[0].ID

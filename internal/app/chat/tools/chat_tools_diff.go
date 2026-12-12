@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -210,6 +211,8 @@ func SummarizeToolInput(name string, raw json.RawMessage) string {
 			cmd = string(r[:60]) + "…"
 		}
 		return cmd
+	case "browser_open":
+		return formatBrowserHostOrBase(ExtractToolJSONString(raw, "url"))
 	default:
 		return cmp.Or(ExtractToolJSONString(raw, "path"), SummarizeToolInput("bash", raw),
 			ExtractToolJSONString(raw, "pattern"), ExtractToolJSONString(raw, "query"), ExtractToolJSONString(raw, "label"),
@@ -268,6 +271,8 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 	switch tc.Name {
 	case "stop_subagent", "yield", "spawn_session", "hand_off_to_session", "dismiss_task", "archive_session":
 		return formatSubagentToolLabel(m, tc, running)
+	case "browser_open", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+		return formatBrowserToolLabel(m, tc, running), true
 	case "bg_delivery":
 		lbl := strings.TrimSpace(tc.Summary)
 		if lbl == "" {
@@ -401,4 +406,184 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 		}
 		return ToolCallLabel{}, false
 	}
+}
+
+func isBrowserToolName(name string) bool {
+	switch name {
+	case "browser_open", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+		return true
+	default:
+		return false
+	}
+}
+
+func formatBrowserHostOrBase(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	if u, err := url.Parse(trimmed); err == nil && u.Host != "" {
+		return strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	}
+	return filepath.Base(trimmed)
+}
+
+func compactBrowserSelector(sel string) string {
+	s := strings.TrimSpace(sel)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(s, ">"); idx >= 0 && idx+1 < len(s) {
+		s = strings.TrimSpace(s[idx+1:])
+	}
+	if r := []rune(s); len(r) > 28 {
+		return string(r[:28]) + "…"
+	}
+	return s
+}
+
+func isSensitiveBrowserInput(sel, label string) bool {
+	joined := strings.ToLower(strings.TrimSpace(sel) + " " + strings.TrimSpace(label))
+	for _, kw := range []string{"password", "passwd", "pwd", "passcode", "secret", "token", "otp", "密码", "验证码"} {
+		if strings.Contains(joined, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatBrowserToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool) ToolCallLabel {
+	raw := tc.EffectiveInput()
+	hostNote := formatBrowserHostOrBase(cmp.Or(ExtractToolJSONString(tc.Details, "url"), ExtractToolJSONString(raw, "url")))
+	titleNote := strings.TrimSpace(ExtractToolJSONString(tc.Details, "title"))
+	if r := []rune(titleNote); len(r) > 24 {
+		titleNote = string(r[:24]) + "…"
+	}
+	switch tc.Name {
+	case "browser_open":
+		verb := m.ToolVerbBrowserOpen()
+		if running {
+			verb = m.ToolVerbBrowserOpening()
+		}
+		note := ""
+		if titleNote != "" && !strings.EqualFold(titleNote, hostNote) {
+			note = titleNote
+		}
+		return ToolCallLabel{Verb: verb, Subject: hostNote, Note: note}
+	case "browser_tabs":
+		verb := m.ToolVerbBrowserTabs()
+		if running {
+			verb = m.ToolVerbBrowserTabsRunning()
+		}
+		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "action"))}
+	case "browser_viewport":
+		verb := m.ToolVerbBrowserViewport()
+		if running {
+			verb = m.ToolVerbBrowserViewportRunning()
+		}
+		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "preset"))}
+	case "browser_screenshot":
+		verb := m.ToolVerbBrowserScreenshot()
+		if running {
+			verb = m.ToolVerbBrowserScreenshotting()
+		}
+		return ToolCallLabel{Verb: verb, Subject: cmp.Or(hostNote, titleNote)}
+	default:
+		return formatBrowserActLabel(m, tc, raw, hostNote, running)
+	}
+}
+
+func formatBrowserActLabel(m locales.Messages, tc *state.ToolCallEntry, raw json.RawMessage, hostNote string, running bool) ToolCallLabel {
+	var parsed struct {
+		Action   string `json:"action"`
+		Selector string `json:"selector"`
+		Text     string `json:"text"`
+		Key      string `json:"key"`
+		Label    string `json:"label"`
+		Steps    []struct {
+			Action   string `json:"action"`
+			Selector string `json:"selector"`
+			Text     string `json:"text"`
+			Key      string `json:"key"`
+			Label    string `json:"label"`
+		} `json:"steps"`
+	}
+	_ = json.Unmarshal(raw, &parsed)
+	if len(parsed.Steps) > 1 {
+		verb := m.ToolVerbBrowserSteps(len(parsed.Steps))
+		if running {
+			verb = m.ToolVerbBrowserStepsRunning(len(parsed.Steps))
+		}
+		last := parsed.Steps[len(parsed.Steps)-1]
+		subj := cmp.Or(strings.TrimSpace(last.Label), hostNote)
+		note := ""
+		if hostNote != "" && subj != hostNote {
+			note = hostNote
+		}
+		return ToolCallLabel{Verb: verb, Subject: subj, Note: note}
+	}
+	act := parsed.Action
+	sel := parsed.Selector
+	text := parsed.Text
+	key := parsed.Key
+	lbl := parsed.Label
+	if len(parsed.Steps) == 1 {
+		s0 := parsed.Steps[0]
+		act = s0.Action
+		sel = s0.Selector
+		text = s0.Text
+		key = s0.Key
+		lbl = s0.Label
+	}
+	act = strings.ToLower(strings.TrimSpace(act))
+	target := cmp.Or(strings.TrimSpace(lbl), strings.TrimSpace(ExtractToolJSONString(tc.Details, "targetText")), compactBrowserSelector(sel))
+	pick := func(doneVerb, runVerb string) string {
+		if running {
+			return runVerb
+		}
+		return doneVerb
+	}
+	var verb, subj string
+	switch act {
+	case "click":
+		verb, subj = pick(m.ToolVerbBrowserClick(), m.ToolVerbBrowserClicking()), target
+	case "type":
+		if isSensitiveBrowserInput(sel, lbl) {
+			verb = pick(m.ToolVerbBrowserTypeSecret(), m.ToolVerbBrowserTypingSecret())
+		} else {
+			verb = pick(m.ToolVerbBrowserType(), m.ToolVerbBrowserTyping())
+			preview := strings.TrimSpace(text)
+			if r := []rune(preview); len(r) > 20 {
+				preview = string(r[:20]) + "…"
+			}
+			subj = cmp.Or(target, preview)
+		}
+	case "hover":
+		verb, subj = pick(m.ToolVerbBrowserHover(), m.ToolVerbBrowserHovering()), target
+	case "move":
+		verb, subj = pick(m.ToolVerbBrowserMove(), m.ToolVerbBrowserMoving()), target
+	case "drag":
+		verb, subj = pick(m.ToolVerbBrowserDrag(), m.ToolVerbBrowserDragging()), target
+	case "scroll":
+		verb = pick(m.ToolVerbBrowserScroll(), m.ToolVerbBrowserScrolling())
+	case "press":
+		verb, subj = pick(m.ToolVerbBrowserPress(), m.ToolVerbBrowserPressing()), strings.TrimSpace(key)
+	case "wait_for":
+		verb, subj = pick(m.ToolVerbBrowserWaitFor(), m.ToolVerbBrowserWaitingFor()), cmp.Or(target, strings.TrimSpace(text))
+	case "wait":
+		verb = pick(m.ToolVerbBrowserWait(), m.ToolVerbBrowserWaiting())
+	case "read":
+		verb, subj = pick(m.ToolVerbBrowserRead(), m.ToolVerbBrowserReading()), cmp.Or(target, hostNote)
+	case "back", "forward", "reload":
+		verb, subj = pick(m.ToolVerbBrowserNav(), m.ToolVerbBrowserNaving()), hostNote
+	case "eval":
+		verb, subj = pick(m.ToolVerbBrowserEval(), m.ToolVerbBrowserEvaling()), hostNote
+	default:
+		verb, subj = m.BrowserPanelTitle(), cmp.Or(target, hostNote)
+	}
+	note := ""
+	if hostNote != "" && subj != hostNote {
+		note = hostNote
+	}
+	return ToolCallLabel{Verb: verb, Subject: subj, Note: note}
 }

@@ -245,6 +245,9 @@ func (p *Plugin) startNewBlankTab(sessionID string) {
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
 	}
+	if p.mgr.AgentLock(sid).Locked {
+		return
+	}
 	p.ensurePanelOpen(sid)
 	p.setAddrDraft(sid, "")
 	p.addrFocused[sid] = true
@@ -326,6 +329,45 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
 	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+}
+
+// closeAllBrowserPanels 在插件热停用时收敛关闭主窗与弹出窗中全部内置浏览器面板标签（须在 UI 主线程调用）。
+func (p *Plugin) closeAllBrowserPanels() {
+	if p.app == nil {
+		return
+	}
+	a := p.app
+	kind := state.PanelTabKind(domain.PanelKind)
+	removed := false
+	kept := a.Panels.PanelTabs[:0]
+	for _, tab := range a.Panels.PanelTabs {
+		if tab != nil && tab.Kind == kind {
+			removed = true
+			delete(p.popoutState, tab.Id)
+			continue
+		}
+		kept = append(kept, tab)
+	}
+	if removed {
+		a.Panels.PanelTabs = kept
+		if a.ActivePanelTab() == nil {
+			a.Panels.ActivePanelTabID = 0
+			a.Panels.PanelOpen = false
+		}
+	}
+	for _, pw := range a.Panels.PanelWindows {
+		if pw != nil && !pw.Closing && pw.Tab != nil && pw.Tab.Kind == kind && pw.Win != nil {
+			pw.Closing = true
+			pw.Win.Close()
+			removed = true
+		}
+	}
+	if removed {
+		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+			p.shellHost.SyncCurrentSessionPanelPersistence()
+		}
+		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainPlugins)
+	}
 }
 
 const browserAsyncOpTimeout = 30 * time.Second

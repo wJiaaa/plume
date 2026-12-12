@@ -223,6 +223,7 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			MainWindow:                         sh.MainWindow,
 			OpenExternal:                       sh.OpenExternal,
 			PushDraftToSessionWindow:           sh.PushDraftToSessionWindow,
+			StopSession:                        sh.StopSession,
 			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
 		}),
 		webpreview.New(a, &webpreview.Host{

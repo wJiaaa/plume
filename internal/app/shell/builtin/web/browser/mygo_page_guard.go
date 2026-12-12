@@ -16,18 +16,20 @@ import (
 )
 
 type mygoPageState struct {
-	policyOpts     domain.PolicyOptions
-	lastURL        string
-	lastTitle      string
-	localToken     string
-	agentMode      bool
-	lastBlockedNav string
-	crashed        bool
-	lastCrashAt    time.Time
-	inspectOn      bool
-	loading        bool
-	canGoBack      bool
-	canGoForward   bool
+	policyOpts      domain.PolicyOptions
+	lastURL         string
+	lastTitle       string
+	localToken      string
+	agentMode       bool
+	agentModeSynced bool
+	lockState       domain.AgentLockState
+	lastBlockedNav  string
+	crashed         bool
+	lastCrashAt     time.Time
+	inspectOn       bool
+	loading         bool
+	canGoBack       bool
+	canGoForward    bool
 }
 
 func newMyGoPage(driver *MyGoDriver, sessionID, tabID string, wv *mygo.WebView, lastURL, lastTitle string, polOpts domain.PolicyOptions) *mygoPage {

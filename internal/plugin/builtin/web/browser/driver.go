@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ViewportPreset 定义内置浏览器支持的视口预设名称。
@@ -134,16 +135,22 @@ type PageSnapshot struct {
 
 // ActRequest 描述 browser_act 的单次交互参数（JSON 字段名与 preload.js 桥接契约严格一致）。
 type ActRequest struct {
-	Action   string `json:"action"`
-	Selector string `json:"selector,omitempty"`
-	Text     string `json:"text,omitempty"`
-	X        int    `json:"x,omitempty"`
-	Y        int    `json:"y,omitempty"`
-	DX       int    `json:"dx,omitempty"`
-	DY       int    `json:"dy,omitempty"`
-	Key      string `json:"key,omitempty"`
-	Script   string `json:"script,omitempty"`
-	WaitMs   int    `json:"waitMs,omitempty"`
+	Action     string `json:"action"`
+	Selector   string `json:"selector,omitempty"`
+	Text       string `json:"text,omitempty"`
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	ToX        int    `json:"toX,omitempty"`
+	ToY        int    `json:"toY,omitempty"`
+	ToSelector string `json:"toSelector,omitempty"`
+	DX         int    `json:"dx,omitempty"`
+	DY         int    `json:"dy,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Script     string `json:"script,omitempty"`
+	WaitMs     int    `json:"waitMs,omitempty"`
+	TimeoutMs  int    `json:"timeoutMs,omitempty"`
+	State      string `json:"state,omitempty"`
+	Label      string `json:"label,omitempty"`
 }
 
 // ActOutcome 描述一次交互动作的执行回执。
@@ -151,10 +158,35 @@ type ActOutcome struct {
 	OK               bool           `json:"ok"`
 	Message          string         `json:"message,omitempty"`
 	Value            any            `json:"value,omitempty"`
+	TargetText       string         `json:"targetText,omitempty"`
 	Occluded         bool           `json:"occluded,omitempty"`
 	OccludedBy       string         `json:"occludedBy,omitempty"`
 	OccludedSelector string         `json:"occludedSelector,omitempty"`
 	Dialogs          []DialogRecord `json:"dialogs,omitempty"`
+}
+
+const (
+	// LockPhaseActing 表示 Agent 正在网页上执行点击、输入、滚动等实时交互动作。
+	LockPhaseActing = "acting"
+	// LockPhaseThinking 表示浏览器仍处于锁定保护态，Agent 正在阅读页面并推理下一步动作。
+	LockPhaseThinking = "thinking"
+)
+
+// AgentLockState 描述单个会话内置浏览器的 Agent 独占操作锁定状态。
+type AgentLockState struct {
+	Locked      bool      `json:"locked"`
+	Phase       string    `json:"phase,omitempty"`
+	TabID       string    `json:"tabId,omitempty"`
+	ActionLabel string    `json:"actionLabel,omitempty"`
+	StepIndex   int       `json:"stepIndex,omitempty"`
+	StepTotal   int       `json:"stepTotal,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
+}
+
+// AgentLockSyncPage 是可选的页面锁态同步接口，由真实 WebView 句柄实现以控制网页内虚拟光标与防误触遮罩。
+type AgentLockSyncPage interface {
+	SyncAgentLock(state AgentLockState)
 }
 
 // ScreenshotResult 描述一次页面截图的 PNG 字节与尺寸。
@@ -391,4 +423,105 @@ func closeHandles(handles []PageHandle) {
 			h.Close()
 		}
 	}
+}
+
+// IsSensitiveBrowserTarget 根据选择器或标签判断当前输入是否为密码等敏感凭据字段（用于界面脱敏）。
+func IsSensitiveBrowserTarget(selector, label string) bool {
+	joined := strings.ToLower(strings.TrimSpace(selector) + " " + strings.TrimSpace(label))
+	for _, kw := range []string{"password", "passwd", "pwd", "passcode", "secret", "token", "otp", "验证码", "密码"} {
+		if strings.Contains(joined, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// DescribeActLabel 将单步浏览器动作转换为供虚拟光标微标与锁定提示条展示的简洁中文短语。
+func DescribeActLabel(req ActRequest) string {
+	act := strings.ToLower(strings.TrimSpace(req.Action))
+	target := strings.TrimSpace(req.Label)
+	if target == "" {
+		target = compactSelectorLabel(req.Selector)
+	}
+	switch act {
+	case "click":
+		if target != "" {
+			return fmt.Sprintf("点击「%s」", target)
+		}
+		return "点击页面元素"
+	case "type":
+		if IsSensitiveBrowserTarget(req.Selector, req.Label) {
+			return "输入敏感内容"
+		}
+		if target != "" {
+			return fmt.Sprintf("填写「%s」", target)
+		}
+		return "输入文本"
+	case "hover":
+		if target != "" {
+			return fmt.Sprintf("悬停「%s」", target)
+		}
+		return "悬停元素"
+	case "move":
+		if target != "" {
+			return fmt.Sprintf("移动到「%s」", target)
+		}
+		return "移动虚拟光标"
+	case "drag":
+		if target != "" {
+			return fmt.Sprintf("拖拽「%s」", target)
+		}
+		return "拖拽页面元素"
+	case "scroll":
+		if req.DY < 0 {
+			return "向上滚动页面"
+		}
+		return "向下滚动页面"
+	case "press":
+		if k := strings.TrimSpace(req.Key); k != "" {
+			return fmt.Sprintf("按下 %s", k)
+		}
+		return "按键操作"
+	case "wait_for":
+		if target != "" {
+			return fmt.Sprintf("等待「%s」就绪", target)
+		}
+		if t := strings.TrimSpace(req.Text); t != "" {
+			return fmt.Sprintf("等待「%s」出现", trimRunes(t, 16))
+		}
+		return "等待页面就绪"
+	case "wait":
+		return "短暂等待页面响应"
+	case "back":
+		return "返回上一页"
+	case "forward":
+		return "前进下一页"
+	case "reload":
+		return "刷新当前页面"
+	case "eval":
+		return "执行页面脚本"
+	case "read":
+		return "读取页面内容"
+	default:
+		return "操作浏览器"
+	}
+}
+
+func compactSelectorLabel(sel string) string {
+	s := strings.TrimSpace(sel)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(s, ">"); idx >= 0 && idx+1 < len(s) {
+		s = strings.TrimSpace(s[idx+1:])
+	}
+	return trimRunes(s, 24)
+}
+
+func trimRunes(s string, maxLen int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxLen {
+		return string(r)
+	}
+	return string(r[:maxLen]) + "…"
 }

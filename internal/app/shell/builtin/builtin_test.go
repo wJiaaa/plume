@@ -707,9 +707,18 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	if got := len(reg.GeneralSettingsContributors()); got < len(generalSettingsIDs) {
 		t.Fatalf("expected at least %d GeneralSettingsContributors, got %d", len(generalSettingsIDs), got)
 	}
-	// plume.browser 不可停用（CanDisable: false）。
-	if err := SetPluginEnabled(a, nil, "plume.browser", false); err == nil {
-		t.Fatal("expected plume.browser to reject disabling (CanDisable=false)")
+	// plume.browser 不可卸载，但支持用户热停用并热恢复（CanDisable: true）。
+	if err := SetPluginEnabled(a, nil, "plume.browser", false); err != nil {
+		t.Fatalf("disable plume.browser failed: %v", err)
+	}
+	if reg.IsEnabled("plume.browser") {
+		t.Fatal("expected plume.browser disabled")
+	}
+	if err := SetPluginEnabled(a, nil, "plume.browser", true); err != nil {
+		t.Fatalf("re-enable plume.browser failed: %v", err)
+	}
+	if !reg.IsEnabled("plume.browser") {
+		t.Fatal("expected plume.browser re-enabled")
 	}
 	// plume.preview 可热停用并重新启用。
 	if err := SetPluginEnabled(a, nil, "plume.preview", false); err != nil {

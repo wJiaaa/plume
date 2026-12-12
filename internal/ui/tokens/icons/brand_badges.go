@@ -125,6 +125,10 @@ var (
 		"")
 
 	// 彩色语义工具图标（替代单薄灰线）
+	BadgeBrowser = dualBadge("browser", "Browser",
+		`<circle cx="12" cy="12" r="10.2" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1"/><circle cx="12" cy="12" r="7.4" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/><polygon points="15.8,8.2 13.4,13.4 8.2,15.8 10.6,10.6" fill="#2563eb"/><polygon points="15.8,8.2 13.4,13.4 10.6,10.6" fill="#ef4444"/><circle cx="12" cy="12" r="1.15" fill="#ffffff"/>`,
+		`<circle cx="12" cy="12" r="10.2" fill="#0f2942" stroke="#38bdf8" stroke-width="1"/><circle cx="12" cy="12" r="7.4" fill="#172554" stroke="#60a5fa" stroke-width="1.5"/><polygon points="15.8,8.2 13.4,13.4 8.2,15.8 10.6,10.6" fill="#60a5fa"/><polygon points="15.8,8.2 13.4,13.4 10.6,10.6" fill="#f87171"/><circle cx="12" cy="12" r="1.15" fill="#f8fafc"/>`)
+
 	BadgeWeb = dualBadge("web", "Web",
 		`<circle cx="12" cy="12" r="10.2" fill="#e0f2fe"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#0284c7" stroke-width="1.6"/><ellipse cx="12" cy="12" rx="3.4" ry="7.2" fill="none" stroke="#0ea5e9" stroke-width="1.5"/><path d="M5 12h14" stroke="#0284c7" stroke-width="1.5"/>`,
 		`<circle cx="12" cy="12" r="10.2" fill="#0c2d48"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#38bdf8" stroke-width="1.6"/><ellipse cx="12" cy="12" rx="3.4" ry="7.2" fill="none" stroke="#7dd3fc" stroke-width="1.5"/><path d="M5 12h14" stroke="#38bdf8" stroke-width="1.5"/>`)
@@ -248,6 +252,15 @@ func ResolveColoredToolBadge(toolName, path, command, hintText string) *BrandBad
 		return BadgeWeb
 	case "web_fetch":
 		return ResolveBrandBadgeForHost(path + " " + hintText)
+	case "browser_open":
+		if strings.Contains(lowHint, "http://") || strings.Contains(lowHint, "https://") {
+			if b := ResolveBrandBadgeForHost(hintText); b != nil && b != BadgeWeb {
+				return b
+			}
+		}
+		return BadgeBrowser
+	case "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+		return BadgeBrowser
 	case "read":
 		if path != "" {
 			return ResolveBrandBadgeForFile(path)

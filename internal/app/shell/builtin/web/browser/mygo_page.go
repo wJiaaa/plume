@@ -71,6 +71,7 @@ func (p *mygoPage) wireEvents() {
 				if !strings.HasPrefix(u, domain.LocalScheme+"://") && u != "" {
 					s.lastURL = u
 				}
+				s.agentModeSynced = false
 				s.crashed = false
 				s.canGoBack = back
 				s.canGoForward = fwd
@@ -88,6 +89,15 @@ func (p *mygoPage) wireEvents() {
 		pg.OnDidFinishLoad(func() {
 			done := false
 			p.syncNavFlagsFromPage(pg, &done)
+			st := p.loadState()
+			// 新文档加载完成后自动重放 Agent 模式与锁定遮罩，避免跨页跳转期间漏锁或虚拟光标消失。
+			if st.agentMode {
+				p.evalAsyncWithTimeout("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(true)", 1500*time.Millisecond)
+				p.updateState(func(s *mygoPageState) { s.agentModeSynced = true })
+			}
+			if st.lockState.Locked {
+				p.pushLockOverlayAsync(st.lockState)
+			}
 			p.notifyUI()
 		}),
 		pg.OnDidFailLoad(func(_ *mygo.LoadError) {
@@ -253,6 +263,10 @@ func (p *mygoPage) CanGoBack() bool    { return p.loadState().canGoBack }
 func (p *mygoPage) CanGoForward() bool { return p.loadState().canGoForward }
 
 func (p *mygoPage) SetAgentMode(agentActive bool) {
+	prev := p.loadState()
+	if prev.agentMode == agentActive && prev.agentModeSynced {
+		return
+	}
 	p.updateState(func(s *mygoPageState) {
 		s.agentMode = agentActive
 	})
@@ -260,9 +274,49 @@ func (p *mygoPage) SetAgentMode(agentActive bool) {
 		if pg := p.wv.Page(); pg != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			defer cancel()
-			_, _ = pg.EvalContext(ctx, fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive))
+			if _, err := pg.EvalContext(ctx, fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive)); err == nil {
+				p.updateState(func(s *mygoPageState) {
+					if s.agentMode == agentActive {
+						s.agentModeSynced = true
+					}
+				})
+			}
 		}
 	}
+}
+
+// SyncAgentLock 实现 domain.AgentLockSyncPage，把会话级锁定态与当前动作提示异步推送至页面 Shadow DOM 遮罩。
+func (p *mygoPage) SyncAgentLock(st domain.AgentLockState) {
+	if p == nil {
+		return
+	}
+	p.updateState(func(s *mygoPageState) {
+		s.lockState = st
+	})
+	p.pushLockOverlayAsync(st)
+}
+
+func (p *mygoPage) pushLockOverlayAsync(st domain.AgentLockState) {
+	if p == nil || p.wv == nil || p.wv.IsDestroyed() {
+		return
+	}
+	raw, err := json.Marshal(struct {
+		Locked      bool   `json:"locked"`
+		Phase       string `json:"phase,omitempty"`
+		ActionLabel string `json:"actionLabel,omitempty"`
+		StepIndex   int    `json:"stepIndex,omitempty"`
+		StepTotal   int    `json:"stepTotal,omitempty"`
+	}{
+		Locked:      st.Locked,
+		Phase:       st.Phase,
+		ActionLabel: st.ActionLabel,
+		StepIndex:   st.StepIndex,
+		StepTotal:   st.StepTotal,
+	})
+	if err != nil {
+		return
+	}
+	p.evalAsyncWithTimeout("window.__plumeBrowserSetLock && window.__plumeBrowserSetLock("+string(raw)+")", 1500*time.Millisecond)
 }
 
 func (p *mygoPage) ReadSnapshot(ctx context.Context, req domain.PageReadRequest) (domain.PageSnapshot, error) {

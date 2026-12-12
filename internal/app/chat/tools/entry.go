@@ -30,6 +30,7 @@ type Host struct {
 	EffectivePermission     func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
 	HasModalBackdropOpen    func() bool
+	OpenBrowserPanel        func(sessionID string)
 	OpenFilePreview         func(filePath string)
 	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
 	OpenSession             func(sessionID string)

@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -189,7 +190,9 @@ func (a *view) renderToolGroupWrap(
 					ui.DynamicOn(func() string { return groupLeadingIconKey(snapMemo.Get()) }, func(ik string) {
 						if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 {
 							var badge *icons.BrandBadge
-							if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) == 1 {
+							if ik == "badge:"+icons.BadgeBrowser.ID {
+								badge = icons.BadgeBrowser
+							} else if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) == 1 {
 								badge = badges[0]
 							}
 							renderToolLeadingIcon(ik, sn.calls[0].Name, badge, a.ReduceMotion())
@@ -234,6 +237,26 @@ func (a *view) renderToolGroupWrap(
 						a.buildSingleBgJobBadge(cp, groupKey, sn.singleBgJob, sn.calls[0].StartedAt)
 					}
 				}
+			})
+			ui.Show(func() bool {
+				if a.host == nil || a.host.OpenBrowserPanel == nil {
+					return false
+				}
+				sn := snapMemo.Get()
+				return isBrowserCallGroup(sn.calls) && (sn.isLive || sn.open)
+			}, func() {
+				action.Button(action.ButtonSpec{
+					Key:   paneScopedKey(cp, "toolgrp-open-browser-"+groupKey),
+					Label: func() string { return readMsgs().BrowserOpenPanelButton() },
+					Icon:  icons.Compass,
+					Tone:  action.ToneGhost,
+					Size:  action.SizeXS,
+					OnClick: func() {
+						if a.host != nil && a.host.OpenBrowserPanel != nil {
+							a.host.OpenBrowserPanel(sid)
+						}
+					},
+				})
 			})
 		})
 		hdr.OnClick(func() {
@@ -354,10 +377,16 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 				stMark = "failed"
 			}
 		}
-		if running {
-			ik = "spin"
-		} else if realFail {
+		if realFail {
 			ik = "fail"
+		} else if isBrowserToolName(tc.Name) {
+			if b := ToolCallColoredBadge(tc); b != nil {
+				ik = "badge:" + b.ID
+			} else {
+				ik = "badge:" + icons.BadgeBrowser.ID
+			}
+		} else if running {
+			ik = "spin"
 		} else if b := ToolCallColoredBadge(tc); b != nil {
 			ik = "badge:" + b.ID
 		}

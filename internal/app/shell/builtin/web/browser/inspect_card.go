@@ -23,8 +23,8 @@ import (
 	"plume/internal/infra/storage/atomicfile"
 	domain "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -34,6 +34,7 @@ type browserPanelSnap struct {
 	handle                            domain.PageHandle
 	curURL, curTitle                  string
 	curVP                             domain.ViewportSpec
+	agentLock                         domain.AgentLockState
 	canBack, canFwd, loading, crashed bool
 	wv                                *mygo.WebView
 }
@@ -46,12 +47,25 @@ func locNow() locales.Messages { return locales.In(ui.Untrack(locales.ActiveLoca
 
 func (p *Plugin) samplePanelSnap(sid string, shown bool) *browserPanelSnap {
 	tabs := p.mgr.ListTabs(sid)
+	lock := p.mgr.AgentLock(sid)
 	var activeTab *domain.TabInfo
-	for i := range tabs {
-		if tabs[i].ActiveForUser {
-			t := tabs[i]
-			activeTab = &t
-			break
+	// Agent 独占操作锁定期间优先跟随展示 Agent 正在操作的标签页，让用户实时看到虚拟光标轨迹。
+	if lock.Locked && lock.TabID != "" {
+		for i := range tabs {
+			if tabs[i].ID == lock.TabID {
+				t := tabs[i]
+				activeTab = &t
+				break
+			}
+		}
+	}
+	if activeTab == nil {
+		for i := range tabs {
+			if tabs[i].ActiveForUser {
+				t := tabs[i]
+				activeTab = &t
+				break
+			}
 		}
 	}
 	if activeTab == nil && len(tabs) > 0 {
@@ -70,7 +84,7 @@ func (p *Plugin) samplePanelSnap(sid string, shown bool) *browserPanelSnap {
 			}
 		}
 	}
-	snap := &browserPanelSnap{tabs: tabs, activeTab: activeTab, handle: handle}
+	snap := &browserPanelSnap{tabs: tabs, activeTab: activeTab, handle: handle, agentLock: lock}
 	if activeTab != nil {
 		snap.curURL = activeTab.URL
 		snap.curTitle = activeTab.Title
@@ -159,90 +173,106 @@ func (p *Plugin) startInspectPoller(sessionID string, mp *mygoPage) {
 	}()
 }
 
-func (p *Plugin) buildInspectBar(
+// buildInspectDockPill 在浏览器底部居中渲染极简圆角选取胶囊（单行元素摘要与清爽动作，零杂乱 HTML 源码块）。
+func (p *Plugin) buildInspectDockPill(
 	r ui.Reader[theme.Palette], sessionID string,
 	stateMemo *ui.Memo[*browserPanelSnap],
+	active bool, card *InspectCapture,
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	barStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return s.Of(s.Background(cur.Card), s.BorderWidth(0, 0, 1, 0), s.BorderColor(cur.LineSoft))
+	pillStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(
+			s.Radius(cur.RPill), s.Background(cur.Elevated),
+			s.BorderWidth(1), s.BorderColor(cur.Line),
+			theme.DialogShadowAttr(cur.DarkMix),
+		)
 	})
 
-	type inspectBarKey struct {
-		active bool
-		card   *InspectCapture
+	if active {
+		pill := ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
+			s.Height(34), s.MaxWidth(s.Percent(92)),
+			s.Padding(0, theme.Space6, 0, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center), pillStyle,
+		)
+		theme.ApplyMotion(pill, motion.ToastSpec())
+		pill.Children(func() {
+			ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(accent), s.NoShrink(true))
+			ui.Text(locFn(locales.Messages.BrowserInspectActive)).Style(
+				s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
+			)
+			action.IconButton(action.IconSpec{
+				Key:        "browser-inspect-cancel",
+				Icon:       icons.Close,
+				Label:      locFn(locales.Messages.BrowserInspectCancel),
+				Tooltip:    locFn(locales.Messages.BrowserInspectCancel),
+				Size:       24,
+				IconSize:   13,
+				ShrinkZero: true,
+				OnClick:    func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
+			})
+		})
+		return
 	}
-	ui.DynamicOn(func() inspectBarKey {
-		_ = p.inspectRev.Get()
-		return inspectBarKey{active: p.inspectActive, card: p.inspectCard}
-	}, func(ik inspectBarKey) {
-		active, card := ik.active, ik.card
-		if active {
-			ui.Row().Key("browser-inspect-banner-"+sessionID).Style(
-				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center), barStyle,
-			).Children(func() {
-				ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(accent), s.NoShrink(true))
-				ui.Text(locFn(locales.Messages.BrowserInspectActive)).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
-				)
-				action.Button(action.ButtonSpec{
-					Key:     "browser-inspect-cancel",
-					Label:   locFn(locales.Messages.BrowserInspectCancel),
-					Tone:    action.ToneGhost,
-					Size:    action.SizeXS,
-					OnClick: func() { p.toggleInspectMode(sessionID, stateMemo.Peek().handle) },
-				})
-			})
-			return
+	if card == nil {
+		return
+	}
+
+	dimText := formatInspectDimensions(card.Styles)
+	pill := ui.Row().Key("browser-inspect-card-"+sessionID).Style(
+		s.Height(36), s.MaxWidth(s.Percent(94)),
+		s.Padding(0, theme.Space8, 0, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center), pillStyle,
+	)
+	theme.ApplyMotion(pill, motion.ToastSpec())
+	pill.Children(func() {
+		ui.Icon(icons.Telescope).Style(s.Width(13), s.Height(13), s.TextColor(accent), s.NoShrink(true))
+		ui.Text(firstNonEmptyString(strings.TrimSpace(card.Selector), strings.TrimSpace(card.Tag))).Style(
+			s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+			s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+		)
+		if dimText != "" {
+			ui.Text(dimText).Style(
+				s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true),
+			)
 		}
-		if card == nil {
-			return
-		}
-		ui.Column().Key("browser-inspect-card-"+sessionID).Style(
-			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6), barStyle,
-		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				display.Badge(display.BadgeSpec{
-					Key:  "browser-inspect-tag",
-					Text: locales.BrowserInspectTitle,
-					Tone: display.BadgeInfo,
-				})
-				ui.Text(card.Selector).Style(
-					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-					s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-				)
-				action.Button(action.ButtonSpec{
-					Key:   "browser-inspect-send",
-					Label: locFn(locales.Messages.BrowserInspectSendToAgent),
-					Icon:  icons.Send,
-					Tone:  action.TonePrimary,
-					Size:  action.SizeXS,
-					OnClick: func() {
-						p.sendInspectFromUI(sessionID, card, stateMemo.Peek().handle, locNow().BrowserInspectSentToast())
-					},
-				})
-				action.IconButton(action.IconSpec{
-					Key:      "browser-inspect-dismiss",
-					Icon:     icons.Close,
-					Label:    locFn(locales.Messages.BrowserInspectCancel),
-					Size:     theme.HeightXS,
-					IconSize: 12,
-					OnClick: func() {
-						p.inspectCard = nil
-						p.bumpInspect()
-					},
-				})
-			})
-			if snippet := strings.TrimSpace(card.OuterHTML); snippet != "" {
-				if len(snippet) > 160 {
-					snippet = snippet[:160] + "…"
-				}
-				ui.Text(snippet).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
-			}
+		action.Button(action.ButtonSpec{
+			Key:      "browser-inspect-send",
+			Label:    locFn(locales.Messages.BrowserInspectSendToAgent),
+			Icon:     icons.Send,
+			IconSize: 11.5,
+			Tone:     action.ToneAccent,
+			Size:     action.SizeSM,
+			Pill:     true,
+			OnClick: func() {
+				p.sendInspectFromUI(sessionID, card, stateMemo.Peek().handle, locNow().BrowserInspectSentToast())
+			},
+		})
+		action.IconButton(action.IconSpec{
+			Key:        "browser-inspect-dismiss",
+			Icon:       icons.Close,
+			Label:      locFn(locales.Messages.BrowserInspectCancel),
+			Tooltip:    locFn(locales.Messages.BrowserInspectCancel),
+			Size:       24,
+			IconSize:   13,
+			ShrinkZero: true,
+			OnClick: func() {
+				p.inspectCard = nil
+				p.bumpInspect()
+			},
 		})
 	})
+}
+
+func formatInspectDimensions(styles map[string]string) string {
+	if len(styles) == 0 {
+		return ""
+	}
+	w := strings.TrimSuffix(strings.TrimSpace(styles["width"]), "px")
+	h := strings.TrimSuffix(strings.TrimSpace(styles["height"]), "px")
+	if w == "" || h == "" || w == "0" || h == "0" {
+		return ""
+	}
+	return w + "×" + h
 }
 
 // sendInspectFromUI 在主线程按钮点击时安全回填元素上下文；真实 *mygoPage 截图移入后台防 await 重入。

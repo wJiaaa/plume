@@ -19,21 +19,47 @@ type openInput struct {
 	NewTab bool   `json:"newTab,omitempty"`
 }
 
+type actStepInput struct {
+	Action     string `json:"action"`
+	Selector   string `json:"selector,omitempty"`
+	Text       string `json:"text,omitempty"`
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	ToX        int    `json:"toX,omitempty"`
+	ToY        int    `json:"toY,omitempty"`
+	ToSelector string `json:"toSelector,omitempty"`
+	DX         int    `json:"dx,omitempty"`
+	DY         int    `json:"dy,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Script     string `json:"script,omitempty"`
+	WaitMs     int    `json:"waitMs,omitempty"`
+	TimeoutMs  int    `json:"timeoutMs,omitempty"`
+	State      string `json:"state,omitempty"`
+	Label      string `json:"label,omitempty"`
+}
+
 type actInput struct {
-	TabID    string `json:"tabId,omitempty"`
-	Action   string `json:"action"`
-	Selector string `json:"selector,omitempty"`
-	Text     string `json:"text,omitempty"`
-	X        int    `json:"x,omitempty"`
-	Y        int    `json:"y,omitempty"`
-	DX       int    `json:"dx,omitempty"`
-	DY       int    `json:"dy,omitempty"`
-	Key      string `json:"key,omitempty"`
-	Script   string `json:"script,omitempty"`
-	WaitMs   int    `json:"waitMs,omitempty"`
-	Read     bool   `json:"read,omitempty"`
-	Offset   int    `json:"offset,omitempty"`
-	MaxChars int    `json:"maxChars,omitempty"`
+	TabID      string         `json:"tabId,omitempty"`
+	Action     string         `json:"action,omitempty"`
+	Selector   string         `json:"selector,omitempty"`
+	Text       string         `json:"text,omitempty"`
+	X          int            `json:"x,omitempty"`
+	Y          int            `json:"y,omitempty"`
+	ToX        int            `json:"toX,omitempty"`
+	ToY        int            `json:"toY,omitempty"`
+	ToSelector string         `json:"toSelector,omitempty"`
+	DX         int            `json:"dx,omitempty"`
+	DY         int            `json:"dy,omitempty"`
+	Key        string         `json:"key,omitempty"`
+	Script     string         `json:"script,omitempty"`
+	WaitMs     int            `json:"waitMs,omitempty"`
+	TimeoutMs  int            `json:"timeoutMs,omitempty"`
+	State      string         `json:"state,omitempty"`
+	Label      string         `json:"label,omitempty"`
+	Steps      []actStepInput `json:"steps,omitempty"`
+	Read       bool           `json:"read,omitempty"`
+	Offset     int            `json:"offset,omitempty"`
+	MaxChars   int            `json:"maxChars,omitempty"`
 }
 
 type tabsInput struct {
@@ -219,29 +245,52 @@ func openToolDef() llm.ToolDefinition {
 	}
 }
 
+func actStepSchemaProps() map[string]any {
+	actions := []string{
+		"read", "click", "type", "hover", "move", "drag",
+		"scroll", "press", "eval", "wait", "wait_for", "back", "forward", "reload",
+	}
+	return map[string]any{
+		"action":     map[string]any{"type": "string", "enum": actions},
+		"selector":   map[string]any{"type": "string"},
+		"text":       map[string]any{"type": "string"},
+		"x":          map[string]any{"type": "integer"},
+		"y":          map[string]any{"type": "integer"},
+		"toX":        map[string]any{"type": "integer"},
+		"toY":        map[string]any{"type": "integer"},
+		"toSelector": map[string]any{"type": "string"},
+		"dx":         map[string]any{"type": "integer"},
+		"dy":         map[string]any{"type": "integer"},
+		"key":        map[string]any{"type": "string"},
+		"script":     map[string]any{"type": "string"},
+		"waitMs":     map[string]any{"type": "integer"},
+		"timeoutMs":  map[string]any{"type": "integer", "description": "Timeout in ms for wait_for (default 5000, max 10000)."},
+		"state":      map[string]any{"type": "string", "enum": []string{"visible", "hidden", "attached", "detached"}},
+		"label":      map[string]any{"type": "string", "description": "Short human-readable target name for virtual cursor & live status (e.g. '登录按钮', '搜索框')."},
+	}
+}
+
 func actToolDef() llm.ToolDefinition {
+	props := actStepSchemaProps()
+	props["tabId"] = map[string]any{"type": "string"}
+	props["read"] = map[string]any{"type": "boolean"}
+	props["offset"] = map[string]any{"type": "integer"}
+	props["maxChars"] = map[string]any{"type": "integer"}
+	props["steps"] = map[string]any{
+		"type":        "array",
+		"description": "Optional ordered list of up to 20 actions to execute consecutively in one call (e.g. type -> click -> wait_for -> click). Stops immediately on first failure.",
+		"items": map[string]any{
+			"type":       "object",
+			"properties": actStepSchemaProps(),
+			"required":   []string{"action"},
+		},
+	}
 	return llm.ToolDefinition{
 		Name:        ToolAct,
-		Description: "Interact with or read a built-in browser tab. Supports read, click, type, hover, scroll, press, eval, wait, back, forward, and reload. Set read=true to return updated text and interactive elements after an action.",
+		Description: "Interact with or read a built-in browser tab. Supports single action or batched `steps` pipeline: read, click, type, hover, move, drag, scroll, press, eval, wait, wait_for, back, forward, and reload. Set read=true to return updated text and interactive elements after execution.",
 		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"tabId":    map[string]any{"type": "string"},
-				"action":   map[string]any{"type": "string", "enum": []string{"read", "click", "type", "hover", "scroll", "press", "eval", "wait", "back", "forward", "reload"}},
-				"selector": map[string]any{"type": "string"},
-				"text":     map[string]any{"type": "string"},
-				"x":        map[string]any{"type": "integer"},
-				"y":        map[string]any{"type": "integer"},
-				"dx":       map[string]any{"type": "integer"},
-				"dy":       map[string]any{"type": "integer"},
-				"key":      map[string]any{"type": "string"},
-				"script":   map[string]any{"type": "string"},
-				"waitMs":   map[string]any{"type": "integer"},
-				"read":     map[string]any{"type": "boolean"},
-				"offset":   map[string]any{"type": "integer"},
-				"maxChars": map[string]any{"type": "integer"},
-			},
-			"required": []string{"action"},
+			"type":       "object",
+			"properties": props,
 		},
 	}
 }
@@ -422,7 +471,132 @@ const (
 	MaxInteractiveElements = 120
 	// DefaultStableWaitMs 是 browser_open 等待正文稳定的最大时长（5 秒）。
 	DefaultStableWaitMs = 5000
+	// MaxActSteps 限制单次 browser_act 批量流水线最多包含的步骤数。
+	MaxActSteps = 20
+	// DefaultWaitForTimeoutMs 是 wait_for 条件等待默认超时时长（5 秒）。
+	DefaultWaitForTimeoutMs = 5000
+	// MaxWaitForTimeoutMs 是 wait_for 条件等待允许的最大超时时长（10 秒）。
+	MaxWaitForTimeoutMs = 10000
 )
+
+func stepToActRequest(st actStepInput) ActRequest {
+	waitMs := st.WaitMs
+	if waitMs > DefaultStableWaitMs {
+		waitMs = DefaultStableWaitMs
+	}
+	timeoutMs := st.TimeoutMs
+	if timeoutMs <= 0 {
+		timeoutMs = DefaultWaitForTimeoutMs
+	}
+	if timeoutMs > MaxWaitForTimeoutMs {
+		timeoutMs = MaxWaitForTimeoutMs
+	}
+	return ActRequest{
+		Action:     strings.ToLower(strings.TrimSpace(st.Action)),
+		Selector:   strings.TrimSpace(st.Selector),
+		Text:       st.Text,
+		X:          st.X,
+		Y:          st.Y,
+		ToX:        st.ToX,
+		ToY:        st.ToY,
+		ToSelector: strings.TrimSpace(st.ToSelector),
+		DX:         st.DX,
+		DY:         st.DY,
+		Key:        strings.TrimSpace(st.Key),
+		Script:     st.Script,
+		WaitMs:     waitMs,
+		TimeoutMs:  timeoutMs,
+		State:      strings.ToLower(strings.TrimSpace(st.State)),
+		Label:      strings.TrimSpace(st.Label),
+	}
+}
+
+func buildActSteps(in actInput) ([]ActRequest, error) {
+	if len(in.Steps) > 0 {
+		if len(in.Steps) > MaxActSteps {
+			return nil, fmt.Errorf("browser_act steps exceeds limit (%d > %d)", len(in.Steps), MaxActSteps)
+		}
+		out := make([]ActRequest, 0, len(in.Steps))
+		for i, st := range in.Steps {
+			req := stepToActRequest(st)
+			if req.Action == "" {
+				return nil, fmt.Errorf("browser_act steps[%d] missing action", i)
+			}
+			out = append(out, req)
+		}
+		return out, nil
+	}
+	req := stepToActRequest(actStepInput{
+		Action: in.Action, Selector: in.Selector, Text: in.Text,
+		X: in.X, Y: in.Y, ToX: in.ToX, ToY: in.ToY, ToSelector: in.ToSelector,
+		DX: in.DX, DY: in.DY, Key: in.Key, Script: in.Script,
+		WaitMs: in.WaitMs, TimeoutMs: in.TimeoutMs, State: in.State, Label: in.Label,
+	})
+	if req.Action == "" {
+		return nil, fmt.Errorf("browser_act requires action or non-empty steps")
+	}
+	return []ActRequest{req}, nil
+}
+
+// approveEvalStep 执行 browser_act(eval) 的权限审批矩阵与审批后 Origin TOCTOU 复核。
+func (t *actTool) approveEvalStep(
+	ctx context.Context, tc *agent.ToolContext, sid string,
+	info TabInfo, handle PageHandle, curURL, siteLabel, script string,
+) (agent.ToolOutput, bool) {
+	if tc == nil {
+		msg := "browser_act(eval) 需要人工高危审批，当前缺少审批上下文已拒绝执行"
+		return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}, true
+	}
+	perm := agent.NormalizePermissionMode(tc.Permission)
+	isMetadata := IsCloudMetadataURL(curURL)
+	skipEvalApproval := !isMetadata && (isFullAccessInteractive(tc) ||
+		(perm == agent.PermissionAuto && !tc.DisableAlwaysAllow && t.mgr.IsEvalApproved(sid, siteLabel)))
+	if skipEvalApproval {
+		return agent.ToolOutput{}, false
+	}
+	scriptPreview := strings.TrimSpace(script)
+	if len([]rune(scriptPreview)) > 160 {
+		scriptPreview = string([]rune(scriptPreview)[:160]) + "…"
+	}
+	allowSessionAlways := perm == agent.PermissionAuto && !tc.DisableAlwaysAllow && !isMetadata
+	reason := ""
+	if isMetadata {
+		reason = "目标页面命中云元数据/SSRF 黑名单，禁止自动放行或永久授权，必须人工显式确认。"
+	} else if allowSessionAlways {
+		reason = "可选择在本会话内始终允许该站点执行脚本；切换站点或新建会话将重新确认。"
+	}
+	dec, aErr := tc.ApproveDecision(ctx, agent.ApprovalRequest{
+		ToolName:     ToolAct,
+		Title:        fmt.Sprintf("在 %s 执行页面脚本 (eval)", siteLabel),
+		Summary:      scriptPreview,
+		Reason:       reason,
+		Detail:       fmt.Sprintf("目标页面：%s\n\n脚本内容：\n%s", curURL, script),
+		Subject:      "browser:eval:" + siteLabel,
+		Plugin:       PluginID,
+		AllowAlways:  allowSessionAlways,
+		IsEscalation: isMetadata,
+	})
+	if aErr != nil {
+		t.sc.RecordFailure(tc, aErr.Error())
+		return agent.ToolOutput{Content: "approval error: " + aErr.Error(), IsError: true, Status: "stopped"}, true
+	}
+	if dec != agent.DecisionAllowOnce && dec != agent.DecisionAlwaysAllow {
+		msg := fmt.Sprintf("用户拒绝在 %s 执行页面脚本 (eval)", siteLabel)
+		t.sc.RecordFailure(tc, msg)
+		return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}, true
+	}
+	afterURL := firstNonEmpty(handle.URL(), info.URL)
+	afterLabel, afterApproved, _ := checkPageApprovedForContext(t.mgr, tc, t.opts, afterURL, info.LocalPath)
+	if !afterApproved || afterLabel != siteLabel {
+		msg := fmt.Sprintf("browser_act(eval) 已中止：审批等待期间页面从 %s 变更为 %s，请通过 browser_open 重新审批。", siteLabel, firstNonEmpty(afterLabel, afterURL))
+		t.sc.RecordFailure(tc, msg)
+		return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "页面站点变更，已中止 eval"}, true
+	}
+	if allowSessionAlways && dec == agent.DecisionAlwaysAllow {
+		t.mgr.ApproveEvalOrigin(sid, siteLabel)
+	}
+	return agent.ToolOutput{}, false
+}
 
 //go:embed skill_browser.md
 var builtinSkillMarkdown string

@@ -19,6 +19,7 @@ type Manager struct {
 	settings            *SettingsStore
 	sessions            map[string]*sessionPool
 	turnActive          map[string]bool
+	agentLocks          map[string]AgentLockState
 	approvedOrigins     map[string]map[string]struct{}
 	approvedFiles       map[string]map[string]struct{}
 	approvedEvalOrigins map[string]map[string]struct{}
@@ -42,6 +43,7 @@ func NewManager(driver BrowserDriver, settings *SettingsStore) *Manager {
 		settings:            settings,
 		sessions:            map[string]*sessionPool{},
 		turnActive:          map[string]bool{},
+		agentLocks:          map[string]AgentLockState{},
 		approvedOrigins:     map[string]map[string]struct{}{},
 		approvedFiles:       map[string]map[string]struct{}{},
 		approvedEvalOrigins: map[string]map[string]struct{}{},
@@ -344,6 +346,9 @@ func (m *Manager) ensureTabHandle(
 		if vp.Preset != ViewportResponsive || vp.Zoom != 1.0 || vp.Width > 0 {
 			_ = h.SetViewport(ctx, vp)
 		}
+		if curLock := m.AgentLock(sid); curLock.Locked {
+			syncLockToHandles([]PageHandle{h}, curLock)
+		}
 		if cb != nil {
 			cb()
 		}
@@ -387,25 +392,30 @@ func (m *Manager) MarkTurnUsingBrowser(sessionID string) {
 	m.mu.Unlock()
 }
 
-// OnTurnFinished 在轮次结束后解除该会话的轮次保活锁并执行一次 LRU 检查。
+// OnTurnFinished 在轮次结束后解除该会话的轮次保活锁、释放操作锁定并执行一次 LRU 检查。
 func (m *Manager) OnTurnFinished(sessionID string) {
 	sid := normalizeSessionID(sessionID)
 	m.mu.Lock()
 	delete(m.turnActive, sid)
+	wasLocked, unlockHandles := m.clearLockLocked(sid)
 	toClose := m.evictExcessSessionsLocked()
 	cb := m.onChange
 	m.mu.Unlock()
+	if wasLocked {
+		syncLockToHandles(unlockHandles, AgentLockState{Locked: false, Reason: "turn_finished"})
+	}
 	closeHandles(toClose)
-	if len(toClose) > 0 && cb != nil {
+	if (len(toClose) > 0 || wasLocked) && cb != nil {
 		cb()
 	}
 }
 
-// OnSessionDeleted 在会话删除时关闭并清理该会话的全部标签页与资源。
+// OnSessionDeleted 在会话删除时关闭并清理该会话的全部标签页、锁态与资源。
 func (m *Manager) OnSessionDeleted(sessionID string) {
 	sid := normalizeSessionID(sessionID)
 	m.mu.Lock()
 	delete(m.turnActive, sid)
+	delete(m.agentLocks, sid)
 	delete(m.approvedOrigins, sid)
 	delete(m.approvedFiles, sid)
 	delete(m.approvedEvalOrigins, sid)
@@ -451,6 +461,7 @@ func (m *Manager) CloseAll() {
 	}
 	clear(m.sessions)
 	clear(m.turnActive)
+	clear(m.agentLocks)
 	clear(m.approvedOrigins)
 	clear(m.approvedFiles)
 	clear(m.approvedEvalOrigins)

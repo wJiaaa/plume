@@ -184,12 +184,20 @@ func (m *Manager) CloseTab(sessionID, tabID string) error {
 	if pool.agentActiveID == removed.id {
 		pool.agentActiveID = fallbackTabID(pool.tabs, idx)
 	}
+	var unlockHandles []PageHandle
+	releasedLock := false
+	if curLock, locked := m.agentLocks[sid]; locked && (curLock.TabID == removed.id || len(pool.tabs) == 0) {
+		releasedLock, unlockHandles = m.clearLockLocked(sid)
+	}
 	handle := removed.handle
 	removed.handle = nil
 	removed.loaded = false
 	cb := m.onChange
 	revokeTab := m.onTabRevoke
 	m.mu.Unlock()
+	if releasedLock {
+		syncLockToHandles(unlockHandles, AgentLockState{Locked: false, Reason: "tab_closed"})
+	}
 	if revokeTab != nil {
 		revokeTab(sid, removed.id)
 	}
@@ -274,7 +282,7 @@ func (m *Manager) WaitStable(ctx context.Context, h PageHandle, maxWait time.Dur
 	}
 	deadline := time.NewTimer(maxWait)
 	defer deadline.Stop()
-	ticker := time.NewTicker(120 * time.Millisecond)
+	ticker := time.NewTicker(80 * time.Millisecond)
 	defer ticker.Stop()
 
 	var lastSnap PageSnapshot
@@ -362,4 +370,198 @@ func (m *Manager) IsTurnActive(sessionID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.turnActive[sid]
+}
+
+// AgentLock 返回指定会话当前的 Agent 独占操作锁定状态快照（纯内存无阻塞，供 UI 帧安全读取）。
+func (m *Manager) AgentLock(sessionID string) AgentLockState {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.agentLocks[sid]
+}
+
+// SetAgentLock 开启或刷新指定会话的 Agent 独占操作锁，并在解锁互斥锁后把锁态同步到该会话已加载的页面句柄。
+func (m *Manager) SetAgentLock(sessionID, tabID, actionLabel string, stepIndex, stepTotal int) AgentLockState {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	prev := m.agentLocks[sid]
+	resolvedTab := strings.TrimSpace(tabID)
+	if resolvedTab == "" {
+		if pool := m.sessions[sid]; pool != nil {
+			resolvedTab = firstNonEmpty(pool.agentActiveID, prev.TabID)
+		} else {
+			resolvedTab = prev.TabID
+		}
+	}
+	next := AgentLockState{
+		Locked:      true,
+		Phase:       LockPhaseActing,
+		TabID:       resolvedTab,
+		ActionLabel: strings.TrimSpace(actionLabel),
+		StepIndex:   stepIndex,
+		StepTotal:   stepTotal,
+		UpdatedAt:   time.Now(),
+	}
+	m.agentLocks[sid] = next
+	m.turnActive[sid] = true
+	handles := m.loadedHandlesLocked(sid)
+	cb := m.onChange
+	m.mu.Unlock()
+
+	syncLockToHandles(handles, next)
+	if cb != nil {
+		cb()
+	}
+	return next
+}
+
+// SetAgentThinking 将已锁定的浏览器会话柔切为思考等待态，提示网页虚拟光标展示 2×2 呼吸点阵与思考计时。
+func (m *Manager) SetAgentThinking(sessionID, tabID string) AgentLockState {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	cur, ok := m.agentLocks[sid]
+	if !ok || !cur.Locked {
+		m.mu.Unlock()
+		return AgentLockState{}
+	}
+	resolvedTab := strings.TrimSpace(tabID)
+	if resolvedTab == "" {
+		resolvedTab = cur.TabID
+	}
+	next := AgentLockState{
+		Locked:    true,
+		Phase:     LockPhaseThinking,
+		TabID:     resolvedTab,
+		UpdatedAt: time.Now(),
+	}
+	m.agentLocks[sid] = next
+	handles := m.loadedHandlesLocked(sid)
+	cb := m.onChange
+	m.mu.Unlock()
+
+	syncLockToHandles(handles, next)
+	if cb != nil {
+		cb()
+	}
+	return next
+}
+
+// ReleaseAgentLock 幂等解除指定会话的 Agent 独占操作锁，并异步通知页面撤销拦截遮罩与 UI 恢复工具栏交互。
+func (m *Manager) ReleaseAgentLock(sessionID, reason string) bool {
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	wasLocked, handles := m.clearLockLocked(sid)
+	cb := m.onChange
+	m.mu.Unlock()
+	if !wasLocked {
+		return false
+	}
+	syncLockToHandles(handles, AgentLockState{Locked: false, Reason: strings.TrimSpace(reason), UpdatedAt: time.Now()})
+	if cb != nil {
+		cb()
+	}
+	return true
+}
+
+func (m *Manager) clearLockLocked(sid string) (bool, []PageHandle) {
+	cur, ok := m.agentLocks[sid]
+	delete(m.agentLocks, sid)
+	if !ok || !cur.Locked {
+		return false, nil
+	}
+	return true, m.loadedHandlesLocked(sid)
+}
+
+func (m *Manager) loadedHandlesLocked(sid string) []PageHandle {
+	pool := m.sessions[sid]
+	if pool == nil || len(pool.tabs) == 0 {
+		return nil
+	}
+	out := make([]PageHandle, 0, len(pool.tabs))
+	for _, t := range pool.tabs {
+		if t.handle != nil {
+			out = append(out, t.handle)
+		}
+	}
+	return out
+}
+
+func syncLockToHandles(handles []PageHandle, st AgentLockState) {
+	for _, h := range handles {
+		if sp, ok := h.(AgentLockSyncPage); ok && sp != nil {
+			sp.SyncAgentLock(st)
+		}
+	}
+}
+
+// paceBatchVisualStep 在真实 WebView 的多步流水线相邻写动作间插入 210ms 可取消视觉节拍，让圆润光标滑行与波纹清晰舒展且零拖慢单测。
+func paceBatchVisualStep(ctx context.Context, h PageHandle, curAction, nextAction string) error {
+	if _, isVisual := h.(AgentLockSyncPage); !isVisual {
+		return nil
+	}
+	if curAction == "read" || curAction == "wait" || curAction == "wait_for" || nextAction == "read" {
+		return nil
+	}
+	t := time.NewTimer(210 * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// runWaitForCondition 按 50ms 周期轮询条件是否就绪（支持 ctx 随时取消），命中即立刻放行。
+func runWaitForCondition(ctx context.Context, h PageHandle, req ActRequest) (ActOutcome, error) {
+	if req.Selector == "" && strings.TrimSpace(req.Text) == "" {
+		return ActOutcome{OK: false, Message: "wait_for requires selector or text"}, nil
+	}
+	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = time.Duration(DefaultWaitForTimeoutMs) * time.Millisecond
+	}
+	if timeout > time.Duration(MaxWaitForTimeoutMs)*time.Millisecond {
+		timeout = time.Duration(MaxWaitForTimeoutMs) * time.Millisecond
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	checkOnce := func() (ActOutcome, bool, error) {
+		out, err := h.Act(ctx, req)
+		if err != nil {
+			return ActOutcome{}, false, err
+		}
+		if out.OK {
+			return out, true, nil
+		}
+		return out, false, nil
+	}
+	lastOut, done, err := checkOnce()
+	if err != nil || done {
+		return lastOut, err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ActOutcome{}, ctx.Err()
+		case <-deadline.C:
+			msg := lastOut.Message
+			if msg == "" {
+				msg = fmt.Sprintf("wait_for timed out after %dms", timeout.Milliseconds())
+			}
+			return ActOutcome{OK: false, Message: msg, Dialogs: lastOut.Dialogs}, nil
+		case <-ticker.C:
+			out, matched, pollErr := checkOnce()
+			if pollErr != nil {
+				return ActOutcome{}, pollErr
+			}
+			lastOut = out
+			if matched {
+				return out, nil
+			}
+		}
+	}
 }
