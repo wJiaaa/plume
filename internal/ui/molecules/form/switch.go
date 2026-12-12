@@ -37,7 +37,7 @@ func SwitchDisabled[L ui.StringValue](key string, label L, checked *ui.Signal[bo
 			return s.Of(
 				s.Background(cur.Line),
 				s.When(checked, s.Background(cur.Accent)),
-				theme.HoverWithAttr(switchTrackMotion, cur.Animating),
+				theme.HoverWithAttr(switchTrackMotion, cur.Animating || cur.Reduced),
 			)
 		}),
 		s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),

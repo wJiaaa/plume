@@ -161,3 +161,66 @@ func TestFormControlsThemeSwitchZeroColorLag(t *testing.T) {
 		t.Fatalf("after palette settled, form controls must not spawn spurious 120-180ms Hover/FieldFocus color transitions")
 	}
 }
+
+func TestSwitchTrackColorUpdatesOnToggle(t *testing.T) {
+	checked := ui.NewSignal(true)
+	reduced := ui.NewSignal(false)
+	var sw ui.Element
+	tt := ui.NewTester(func() {
+		pal := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     true,
+				Accent:   theme.AccentBlue,
+				Contrast: 0.6,
+				Reduced:  reduced.Get(),
+			}
+		})
+		theme.Bind(pal)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(s.Palette.Background)).Children(func() {
+			sw = Switch("sw-track", "内置浏览器", checked, nil)
+		})
+	}, 160, 80)
+	defer tt.Close()
+	tt.Frame()
+
+	sampleTrack := func() (r, g, b uint8) {
+		rect := sw.Bounds()
+		// 轨道宽 38、高 22：开启时旋钮在右，关闭时旋钮在左；采样避开当前旋钮的一侧。
+		x := int(rect.X + 8)
+		if !checked.Peek() {
+			x = int(rect.X + rect.W - 8)
+		}
+		y := int(rect.Y + rect.H/2)
+		px := tt.Image().RGBAAt(x, y)
+		return px.R, px.G, px.B
+	}
+
+	r0, g0, b0 := sampleTrack()
+	if b0 <= r0+40 {
+		t.Fatalf("checked=true expected blue accent track, got rgb(%d,%d,%d)", r0, g0, b0)
+	}
+
+	// 1. 常规动效下关闭并推进 300ms：轨道必须从蓝色落定为中性灰。
+	checked.Set(false)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	r1, g1, b1 := sampleTrack()
+	if b1 > r1+25 {
+		t.Fatalf("checked=false after 300ms expected neutral track, still bluish rgb(%d,%d,%d)", r1, g1, b1)
+	}
+
+	// 2. ReducedMotion=true 时开启→关闭：当帧必须直接切回中性灰，不得滞留蓝色。
+	checked.Set(true)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	reduced.Set(true)
+	tt.Frame()
+	checked.Set(false)
+	tt.Frame()
+	r2, g2, b2 := sampleTrack()
+	if b2 > r2+25 {
+		t.Fatalf("reduced=true checked=false expected immediate neutral track, got rgb(%d,%d,%d)", r2, g2, b2)
+	}
+}
