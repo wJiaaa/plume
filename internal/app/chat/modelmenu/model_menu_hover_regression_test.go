@@ -207,3 +207,98 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 
 	assertModelMenuReactiveClean(t, tt)
 }
+
+func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
+	models := make([]state.ComposerModel, 0, 10)
+	for i := range 10 {
+		prov, provID := "OpenAI", "openai"
+		if i >= 5 {
+			prov, provID = "Anthropic", "anthropic"
+		}
+		models = append(models, state.ComposerModel{
+			Id:            fmt.Sprintf("%s/model-%02d", provID, i),
+			ProviderID:    provID,
+			Provider:      prov,
+			ModelID:       fmt.Sprintf("model-%02d", i),
+			Name:          fmt.Sprintf("model-%02d", i),
+			Window:        "256K",
+			ContextTokens: 256_000,
+		})
+	}
+	a := &state.App{
+		Models:    models,
+		CurrentID: "s-reclick-primary",
+		ModelIdx:  9,
+	}
+	a.Prefs.ReduceMotion = "on"
+	a.EnsurePanes()
+	primary := a.Composer.Panes.Primary
+	primary.SessionID = "s-reclick-primary"
+	secondary, _ := a.Composer.Panes.OpenSecondary("s-reclick-secondary")
+	if secondary == nil {
+		t.Fatal("打开副窗格失败")
+	}
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Gap(24), s.Align(s.End)).Children(func() {
+			BuildModelTriggerFor(a, nil, false, primary)
+			BuildModelTriggerFor(a, nil, false, secondary)
+		})
+		BuildModelMenu(a, nil)
+	}, 720, 560)
+	defer tt.Close()
+
+	tt.Frame()
+	clickAt := func(pt ui.Point) {
+		tt.Press(pt, 0)
+		tt.Frame()
+		tt.Release(pt)
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
+
+	primaryRect := primary.ModelBtnHandle.Bounds()
+	secondaryRect := secondary.ModelBtnHandle.Bounds()
+	if primaryRect.W <= 0 || secondaryRect.W <= 0 {
+		t.Fatalf("模型触发按钮未完成布局：primary=%+v secondary=%+v", primaryRect, secondaryRect)
+	}
+
+	// 1. 主窗格按钮：打开 -> 再次点击同一坐标关闭 -> 重新打开 -> 再次关闭。
+	clickAt(primaryRect.Center())
+	if !a.Overlays.ModelMenu.Open || a.Overlays.Popovers.AnchorPaneID != primary.ID {
+		t.Fatalf("首次点击主窗格按钮应打开模型菜单：open=%v anchor=%q", a.Overlays.ModelMenu.Open, a.Overlays.Popovers.AnchorPaneID)
+	}
+	if _, ok := tt.Find("选择模型"); !ok {
+		t.Fatal("模型菜单打开后应渲染弹层卡片")
+	}
+
+	clickAt(primaryRect.Center())
+	if a.Overlays.ModelMenu.Open {
+		t.Fatal("再次点击主窗格模型触发按钮应关闭模型菜单")
+	}
+	if _, ok := tt.Find("选择模型"); ok {
+		t.Fatal("关闭后不应继续残留模型菜单卡片")
+	}
+
+	clickAt(primaryRect.Center())
+	if !a.Overlays.ModelMenu.Open {
+		t.Fatal("第三次点击主窗格模型触发按钮应重新打开模型菜单")
+	}
+
+	// 2. 分屏跨窗格切换：从主窗格已展开态转点副窗格按钮应切到副窗格，再点副窗格按钮应关闭。
+	clickAt(secondaryRect.Center())
+	if !a.Overlays.ModelMenu.Open || a.Overlays.Popovers.AnchorPaneID != secondary.ID {
+		t.Fatalf("转点副窗格按钮应切换锚点至副窗格：open=%v anchor=%q", a.Overlays.ModelMenu.Open, a.Overlays.Popovers.AnchorPaneID)
+	}
+
+	clickAt(secondaryRect.Center())
+	if a.Overlays.ModelMenu.Open {
+		t.Fatal("再次点击副窗格模型触发按钮应关闭模型菜单")
+	}
+
+	assertModelMenuReactiveClean(t, tt)
+}

@@ -209,9 +209,14 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		model, _ := a.composerModelTriggerLabelFor(cp)
 		return modelTriggerTooltip(readMsgs(), model)
 	})
+	// 因为 openModelMenuFor/closeModelMenu 仅通过 SyncModelMenuSignals 同步细粒度信号，所以这里必须订阅细粒度信号，避免触发器与再次点击关闭读到陈旧状态。
+	ovSig := a.OverlaySignals()
 	openHereMemo := ui.NewMemo(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Overlays.ModelMenu.Open && (a.Overlays.Popovers.AnchorPaneID == "" || cp == nil || a.Overlays.Popovers.AnchorPaneID == cp.ID)
+		if !ovSig.ModelMenuOpen.Get() {
+			return false
+		}
+		anchorID := ovSig.ModelMenuAnchorPane.Get()
+		return anchorID == "" || cp == nil || anchorID == cp.ID
 	})
 	isReduced := func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)

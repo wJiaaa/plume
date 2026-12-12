@@ -646,19 +646,22 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal("再次点击推理强度按钮关闭菜单后不应聚焦消息输入框")
 	}
 
-	// 4. 模型菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
-	modelName := testGateway.Models[0].Name
-	if err := h.tester.Click(modelName); err != nil {
-		t.Fatal(err)
+	// 4. 模型菜单：点开 -> 按真实触发按钮坐标再点一次关闭（避免误点弹层内同名模型行），不应聚焦消息输入框。
+	modelBtnRect := h.app.Composer.Panes.Primary.ModelBtnHandle.Bounds()
+	if modelBtnRect.W <= 0 || modelBtnRect.H <= 0 {
+		t.Fatalf("模型触发按钮未完成布局：%v", modelBtnRect)
 	}
-	h.settle()
+	clickModelTrigger := func() {
+		h.tester.Press(modelBtnRect.Center(), 0)
+		h.tester.Frame()
+		h.tester.Release(modelBtnRect.Center())
+		h.settle()
+	}
+	clickModelTrigger()
 	if !h.app.Overlays.ModelMenu.Open {
 		t.Fatal("点击模型按钮应打开模型菜单")
 	}
-	if err := h.tester.Click(modelName); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
+	clickModelTrigger()
 	if h.app.Overlays.ModelMenu.Open {
 		t.Fatal("再次点击模型按钮应关闭模型菜单")
 	}
