@@ -172,6 +172,35 @@ func (p *mygoPage) notifyUI() {
 	}
 }
 
+func (p *mygoPage) notifyMetaUI() {
+	if p.driver != nil && p.driver.onPageMeta != nil {
+		p.driver.onPageMeta(p.sessionID, p.tabID)
+		return
+	}
+	p.notifyUI()
+}
+
+// applyTitleUpdate 去重并应用网页标题变更，仅在非空标题实际变化时触发元数据刷新，
+// 避免 SPA 高频重复上报同名标题导致无谓 UI 重绘。
+func (p *mygoPage) applyTitleUpdate(rawTitle string) bool {
+	trimmed := strings.TrimSpace(rawTitle)
+	if trimmed == "" {
+		return false
+	}
+	changed := false
+	p.updateState(func(s *mygoPageState) {
+		if s.lastTitle != trimmed {
+			s.lastTitle = trimmed
+			changed = true
+		}
+	})
+	if !changed {
+		return false
+	}
+	p.notifyMetaUI()
+	return true
+}
+
 // popupPageAdapter 抽象 *mygo.Page 的安全守卫挂接面，便于无头回归测试验证真弹窗全拒权限与导航拦截。
 type popupPageAdapter interface {
 	SetPermissionHandler(fn func(req mygo.PermissionRequest) bool)

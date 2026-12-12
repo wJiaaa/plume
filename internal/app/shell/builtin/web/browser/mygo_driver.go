@@ -80,6 +80,7 @@ type MyGoDriver struct {
 	approvedCheck    atomic.Pointer[func(sessionID, rawURL string) bool]
 	onBgOpen         func(sessionID, rawURL string)
 	onPageNote       func()
+	onPageMeta       func(sessionID, tabID string)
 	pendingPopups    atomic.Pointer[[]time.Time]
 	nowFn            func() time.Time
 	popupHookOff     atomic.Pointer[func()]

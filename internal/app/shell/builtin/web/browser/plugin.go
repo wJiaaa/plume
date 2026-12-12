@@ -40,7 +40,6 @@ var (
 type Host struct {
 	MainWindow                         func() *mygo.Window
 	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
-	PushDraftToSessionWindow           func(sessionID, text string)
 	StopSession                        func(sessionID string)
 	SyncCurrentSessionPanelPersistence func()
 }
@@ -122,13 +121,14 @@ func New(a *state.App, h *Host) *Plugin {
 		emptyAddrEls:  map[string]*ui.Element{},
 		popoutState:   map[int]bool{},
 	}
-	p.driver = NewMyGoDriver(a, sh.MainWindow, p.openBackgroundTab, p.requestRepaint)
+	p.driver = NewMyGoDriver(a, sh.MainWindow, p.openBackgroundTab, p.notifyLocalUI)
+	p.driver.onPageMeta = p.onPageMetaChanged
 	p.mgr = domain.NewManager(p.driver, st)
 	p.mgr.SetOnChange(p.requestRepaint)
 	p.mgr.SetRevokeCallbacks(RevokeLocalHTMLByTab, RevokeLocalHTMLBySession, RevokeAllLocalHTML)
 	p.driver.SetApprovedOriginChecker(p.mgr.IsOriginApproved)
 	p.syncer = domain.NewChromeSyncer(nil, p.driver)
-	p.syncer.SetOnStatus(func(domain.ChromeSyncStatus) { p.requestRepaint() })
+	p.syncer.SetOnStatus(func(domain.ChromeSyncStatus) { p.notifyLocalUI() })
 	p.searchRunner = NewWebViewSearchRunner(p)
 	p.tools, p.batchSC = domain.NewTools(p.mgr, domain.ToolOptions{
 		DataDir:         dataDir,
@@ -430,17 +430,85 @@ func (p *Plugin) lifeCtx() context.Context {
 	return context.Background()
 }
 
-func (p *Plugin) requestRepaint() {
+func (p *Plugin) notifyLocalUI() {
 	p.uiNotif.Notify()
-	if st := p.life.Load(); st != nil && st.host != nil {
-		st.host.RequestRepaint()
+}
+
+// notifyPanelDomain 仅经主线程调度通知 kit.DomainPanel（覆盖主面板顶栏、弹出窗标题栏与开始页），
+// 不再经 HostContext.RequestRepaint 广播 kit.DomainPlugins，避免浏览器常态事件触发聊天区 snapMemo 重建。
+func (p *Plugin) notifyPanelDomain() {
+	if p.app == nil || p.app.RT == nil {
 		return
 	}
-	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
-		p.app.RT.PostUI(func() {
-			p.app.Signals.Notify(kit.DomainPanel, kit.DomainSettings, kit.DomainPlugins)
-		})
+	p.app.RT.Dispatch(func() {
+		if !p.enabled.Load() {
+			return
+		}
+		p.app.Signals.Notify(kit.DomainPanel)
+	})
+}
+
+// onPageMetaChanged 处理网页标题或主地址变化：始终刷新浏览器内部视图，
+// 仅当该页属于当前可见面板标题、弹出窗标题或开始页展示范围时补发 kit.DomainPanel。
+func (p *Plugin) onPageMetaChanged(sessionID, tabID string) {
+	p.uiNotif.Notify()
+	if p.app == nil || p.app.RT == nil {
+		return
 	}
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(tabID)
+	p.app.RT.Dispatch(func() {
+		if !p.enabled.Load() || !p.shouldNotifyPanelForPageMeta(sid, tid) {
+			return
+		}
+		p.app.Signals.Notify(kit.DomainPanel)
+	})
+}
+
+// shouldNotifyPanelForPageMeta 在 UI 主线程判断某标签元数据变化是否影响外层面板或弹出窗标题。
+func (p *Plugin) shouldNotifyPanelForPageMeta(sessionID, tabID string) bool {
+	if p.app == nil {
+		return false
+	}
+	a := p.app
+	activeSID := strings.TrimSpace(a.ActiveSessionID())
+	kind := state.PanelTabKind(domain.PanelKind)
+
+	// 独立浏览器弹出窗顶栏订阅 kit.DomainPanel，若同会话激活标签变更标题须同步刷新。
+	if pw := findOpenBrowserPopout(a, kind, sessionID); pw != nil {
+		ownerSID := strings.TrimSpace(pw.OwnerSessionID)
+		if (ownerSID == "" || sessionID == "" || ownerSID == sessionID) && p.isActiveUserTab(sessionID, tabID) {
+			return true
+		}
+	}
+	if !a.Panels.PanelOpen {
+		return false
+	}
+	if sessionID != "" && activeSID != "" && sessionID != activeSID {
+		return false
+	}
+	activePanel := a.ActivePanelTab()
+	if activePanel == nil || activePanel.Kind == state.PanelStart {
+		return true
+	}
+	return a.FindPanelTabByKind(kind) != nil && p.isActiveUserTab(sessionID, tabID)
+}
+
+func (p *Plugin) isActiveUserTab(sessionID, tabID string) bool {
+	if p.mgr == nil || tabID == "" {
+		return false
+	}
+	for _, t := range p.mgr.ListTabs(sessionID) {
+		if t.ID == tabID {
+			return t.ActiveForUser
+		}
+	}
+	return false
+}
+
+func (p *Plugin) requestRepaint() {
+	p.uiNotif.Notify()
+	p.notifyPanelDomain()
 }
 
 func (p *Plugin) notifyToast(text string, isErr bool) {

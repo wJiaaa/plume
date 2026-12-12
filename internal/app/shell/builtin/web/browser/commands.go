@@ -131,7 +131,8 @@ func (p *Plugin) bumpAndNotify(sig *ui.Signal[uint64], domains ...kit.UIDomain) 
 	}
 }
 
-func (p *Plugin) bumpPanel()    { p.bumpAndNotify(p.panelRev, kit.DomainPanel, kit.DomainPlugins) }
+// bumpPanel 仅刷新浏览器面板内部信号与外层面板域，不广播 kit.DomainPlugins，避免连带失效聊天区快照。
+func (p *Plugin) bumpPanel()    { p.bumpAndNotify(p.panelRev, kit.DomainPanel) }
 func (p *Plugin) bumpBookmark() { p.bumpAndNotify(p.bookmarkRev, kit.DomainSettings) }
 func (p *Plugin) bumpInspect()  { p.bumpSignal(p.inspectRev) }
 func (p *Plugin) bumpOverlay()  { p.bumpSignal(p.overlayRev) }
@@ -194,9 +195,7 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Keywords: []string{"browser", "settings", "bookmarks", "cookies", "浏览器设置"}, Icon: icons.Settings,
 			Run: func() {
 				if p.app != nil {
-					p.app.Settings.SettingsSection = state.SecBrowser
-					p.app.Settings.SettingsOpen = true
-					p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					p.app.OpenSettings(state.SecBrowser)
 				}
 			},
 		},

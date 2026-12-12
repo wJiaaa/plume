@@ -67,24 +67,28 @@ func (p *mygoPage) wireEvents() {
 		}),
 		pg.OnDidNavigate(func(u string) {
 			back, fwd := pg.CanGoBack(), pg.CanGoForward()
+			urlChanged := false
 			p.updateState(func(s *mygoPageState) {
-				if !strings.HasPrefix(u, domain.LocalScheme+"://") && u != "" {
+				if !strings.HasPrefix(u, domain.LocalScheme+"://") && u != "" && s.lastURL != u {
 					s.lastURL = u
+					urlChanged = true
 				}
 				s.agentModeSynced = false
 				s.crashed = false
 				s.canGoBack = back
 				s.canGoForward = fwd
 			})
+			if urlChanged {
+				p.notifyMetaUI()
+				return
+			}
 			p.notifyUI()
 		}),
 		pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
-			p.updateState(func(s *mygoPageState) {
-				if strings.TrimSpace(e.Title) != "" {
-					s.lastTitle = strings.TrimSpace(e.Title)
-				}
-			})
-			p.notifyUI()
+			if e == nil {
+				return
+			}
+			p.applyTitleUpdate(e.Title)
 		}),
 		pg.OnDidFinishLoad(func() {
 			done := false

@@ -172,12 +172,16 @@
         pointer-events: none;
         z-index: 6;
         opacity: 0;
+        visibility: hidden;
         transform: translate3d(-80px, -80px, 0);
-        transition: opacity 180ms ease;
-        will-change: transform, opacity;
+        transition: opacity 180ms ease, visibility 0s linear 180ms;
+        will-change: auto;
       }
       .plume-cursor.visible {
         opacity: 1;
+        visibility: visible;
+        transition: opacity 180ms ease, visibility 0s;
+        will-change: transform, opacity;
       }
       .plume-cursor-anchor {
         position: relative;
@@ -229,12 +233,15 @@
         grid-template-rows: 5px 5px;
         gap: 4px;
         opacity: 0;
+        visibility: hidden;
         transform: scale(0.74);
-        transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 160ms;
       }
       .plume-cursor.thinking .plume-thinking-dots {
         opacity: 1;
+        visibility: visible;
         transform: scale(1);
+        transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
       }
       .plume-thinking-dot {
         width: 5px;
@@ -242,11 +249,14 @@
         border-radius: 50%;
         background: var(--plume-dot-color);
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+        animation: none;
+      }
+      .plume-cursor.visible.thinking .plume-thinking-dot {
         animation: plumeDotPulse 1.32s ease-in-out infinite;
       }
-      .plume-thinking-dot:nth-child(2) { animation-delay: 0.22s; }
-      .plume-thinking-dot:nth-child(4) { animation-delay: 0.44s; }
-      .plume-thinking-dot:nth-child(3) { animation-delay: 0.66s; }
+      .plume-cursor.visible.thinking .plume-thinking-dot:nth-child(2) { animation-delay: 0.22s; }
+      .plume-cursor.visible.thinking .plume-thinking-dot:nth-child(4) { animation-delay: 0.44s; }
+      .plume-cursor.visible.thinking .plume-thinking-dot:nth-child(3) { animation-delay: 0.66s; }
       @keyframes plumeDotPulse {
         0%, 100% { opacity: 0.24; transform: scale(0.86); }
         45% { opacity: 1; transform: scale(1.04); }
@@ -324,6 +334,7 @@
         background: rgba(59, 130, 246, 0.08);
         box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.12);
         opacity: 0;
+        visibility: hidden;
         transition:
           left 95ms cubic-bezier(0.22, 1, 0.36, 1),
           top 95ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -331,10 +342,21 @@
           height 95ms cubic-bezier(0.22, 1, 0.36, 1),
           opacity 130ms ease,
           transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-          background 150ms ease;
+          background 150ms ease,
+          visibility 0s linear 130ms;
       }
       .plume-inspect-box.visible {
         opacity: 1;
+        visibility: visible;
+        transition:
+          left 95ms cubic-bezier(0.22, 1, 0.36, 1),
+          top 95ms cubic-bezier(0.22, 1, 0.36, 1),
+          width 95ms cubic-bezier(0.22, 1, 0.36, 1),
+          height 95ms cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 130ms ease,
+          transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+          background 150ms ease,
+          visibility 0s;
       }
       .plume-inspect-box.picked {
         background: rgba(59, 130, 246, 0.18);
@@ -360,13 +382,21 @@
         white-space: nowrap;
         overflow: hidden;
         opacity: 0;
+        visibility: hidden;
         transition:
           left 95ms cubic-bezier(0.22, 1, 0.36, 1),
           top 95ms cubic-bezier(0.22, 1, 0.36, 1),
-          opacity 130ms ease;
+          opacity 130ms ease,
+          visibility 0s linear 130ms;
       }
       .plume-inspect-tag.visible {
         opacity: 1;
+        visibility: visible;
+        transition:
+          left 95ms cubic-bezier(0.22, 1, 0.36, 1),
+          top 95ms cubic-bezier(0.22, 1, 0.36, 1),
+          opacity 130ms ease,
+          visibility 0s;
       }
       .plume-inspect-name {
         color: var(--plume-inspect-tag-fg);
@@ -378,7 +408,8 @@
         flex-shrink: 0;
       }
       @media (prefers-reduced-motion: reduce) {
-        .plume-thinking-dot { animation: none; opacity: 0.8; }
+        .plume-thinking-dot,
+        .plume-cursor.visible.thinking .plume-thinking-dot { animation: none; opacity: 0.8; }
         .plume-arrow-wrap, .plume-thinking-dots, .plume-inspect-box, .plume-inspect-tag { transition: opacity 90ms ease; }
       }
     `;
@@ -603,10 +634,28 @@
     moveRafId = requestAnimationFrame(step);
   }
 
+  function stopCursorMotion() {
+    if (moveRafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = 0;
+    }
+    if (pressTimer) {
+      clearTimeout(pressTimer);
+      pressTimer = 0;
+    }
+  }
+
   function applyLockVisuals() {
+    const on = !!lockState.locked;
+    // 解锁态且从未挂载遮罩时无需懒建 Shadow DOM，避免空页长期挂出无用覆盖层。
+    if (!on && !hostEl) {
+      stopThinkingTicker();
+      stopCursorMotion();
+      curMode = "acting";
+      return;
+    }
     if (!ensureOverlayDOM()) return;
     syncPageTone();
-    const on = !!lockState.locked;
     shieldEl.classList.toggle("locked", on);
     if (on) {
       if (hideCursorTimer) {
@@ -628,12 +677,21 @@
         scheduleAutoThinking();
       }
     } else {
+      const wasThinking = curMode === "thinking";
       stopThinkingTicker();
+      curMode = "acting";
       if (hideCursorTimer) clearTimeout(hideCursorTimer);
+      // 思考态解锁立即摘除 visible，第一时间停掉 plumeDotPulse 动画并平滑淡出（保留 thinking 类至淡出完成，避免闪回箭头）。
+      if (wasThinking) {
+        cursorEl.classList.remove("visible");
+      }
       hideCursorTimer = setTimeout(() => {
+        hideCursorTimer = 0;
         if (!lockState.locked && cursorEl) {
+          stopCursorMotion();
           cursorEl.classList.remove("visible");
           cursorEl.classList.remove("thinking");
+          cursorEl.classList.remove("pressing");
         }
       }, 220);
     }
@@ -752,7 +810,13 @@
       scheduleAutoThinking();
     } else {
       hideCursorTimer = setTimeout(() => {
-        if (!lockState.locked && cursorEl) cursorEl.classList.remove("visible");
+        hideCursorTimer = 0;
+        if (!lockState.locked && cursorEl) {
+          stopCursorMotion();
+          cursorEl.classList.remove("visible");
+          cursorEl.classList.remove("thinking");
+          cursorEl.classList.remove("pressing");
+        }
       }, 900);
     }
   }
